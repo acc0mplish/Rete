@@ -18,6 +18,7 @@
 - 방법은 참조된 정본 파일의 절 제목(`## N.`, `## 부록 X`, 하위 절 `### ...`)과 대조하는 것이다. 교차 참조 표에 등재된 정본 파일이 실재해야 한다. `해당 단계에서 작성` 또는 `2026-12-23 재작성`으로 표기된 절·부록은 실재 대조 대신 교차 참조 표 등재 여부로 대조한다. 실재하는 절을 가리키지 않거나 표에 없는 정본 참조는 위반 1건이다.
 - 체커 검사 항목화는 하지 않는다. `docs/prd/check_prd_consistency_v5.py`는 부록·교차 참조 링크를 검사하지 않으므로 v5 체커 항목으로 편입하지 않는다(M0-19가 v5 체커를 소유한다). 교차 참조·부록 검사의 원본은 별도 스크립트 `docs/prd/check_appendices.py`(W3 소유)다. 이 스크립트가 이 문서의 교차 참조 실재, 개명 교체 표(PRD-rest 부록 E) 참조 실재, 부록 H 변환 가능성, core.identity 자기 행, agent 시드 실재를 검사한다.
 - 통과 기준은 미실재 참조 0건과 `python3 docs/prd/check_appendices.py` PASS다. 1건 이상이면 FAIL이며 WARN으로 낮추지 않는다.
+- 음성 픽스처 테스트는 `docs/prd/tests/test_check_appendices.py`에 두며, 부록 H 행 위반·provisional 4행 누락·PRD-rest 부록 E 허공 참조가 각각 FAIL을 내는지 검사한다. 검사 명령은 `python3 -m unittest discover -s docs/prd/tests -v`다.
 
 ## 0. 결정 요약
 
