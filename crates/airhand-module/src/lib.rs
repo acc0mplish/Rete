@@ -15,6 +15,8 @@
 //! * [`reason`]: closed reason-code set contract.
 //! * [`constraints`]: constraint type and merge-algebra contract.
 //! * [`audit`]: audit event type contract.
+//! * [`identity`]: identity schema, registration-proof verification, group
+//!   membership, pinning/revocation/clone decisions and server authentication.
 //! * [`adapter`]: input adapter ports (policy, entitlement, capability).
 //!
 //! The dependency allowlist is empty; `scripts/check-deps.py` verifies that
@@ -27,6 +29,7 @@ pub mod adapter;
 pub mod audit;
 pub mod constraints;
 pub mod decision;
+pub mod identity;
 pub mod manifest;
 pub mod reason;
 pub mod registry;
