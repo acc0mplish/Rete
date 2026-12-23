@@ -341,6 +341,8 @@ type ModuleId = String        // 점 표기 소문자, 예: media.mic. 불변
 type GrantId = String         // 상품 grant 이름. 값은 `ui.branding` 하나이며 상품 토큰의 grant 필드와 같아야 한다.
 type SharedDataId = String    // 공유 데이터 식별자, 예: address-book, pairing, layout
 type MigrationRef = { from: u32, to: u32, path: String }
+type SettingKind = Bool | Int { min: i64, max: i64 } | String { max_bytes: u32 } | Enum([String])
+type SettingsSchema = { keys: [{ key: String, kind: SettingKind }] }  // 설정 스키마 필드 형식 (동결, E-03)
 type AssetRef = { name: String, kind: Driver | Helper | Installer, platforms: [Platform] }
 type ServiceRef = { name: String, kind: Accessibility | Foreground | Broadcast | SystemService, platforms: [Platform] }
 type RuntimePath = UsbDevicePath | DirectPath | RelayPath | LocalNetwork
@@ -393,6 +395,7 @@ ModuleManifest {
   role_code_paths: { host: [String], controller: [String], relay: [String], agent: [String], local: [String], server: [String] },
   policy_tags: [String],              // 정책 그룹 템플릿용 (예: shell, file-transfer)
   default_enabled: bool,
+  settings_schema: Option<SettingsSchema>,  // 신설(E-03). None=설정 없음, Some=설정 키 스키마
   settings_version: u32,
   data_version: u32,
   migration: Option<MigrationRef>,    // 설정/데이터 마이그레이션 경로
@@ -546,6 +549,93 @@ Permission 매핑 (동결): 9종 전수 × 플랫폼 축 표가 원본이며, �
 | `permissions[]` | 선언 권한 집합이 있는 모듈은 그 권한마다, 모듈 roles에 포함되고 Permission 표 선언 가능 역할에 있으며 (permission, platform, role) 셀이 `—`가 아닌 (platform, role) 조합 전부를 선언한다. 부분집합 선언은 금지하며 누락·초과 조합은 매니페스트 검증 실패다. 항목 정규형(동결): 권한마다 역할별 항목 1개, `roles`는 단일 역할만 담고, `platforms`는 그 역할의 유효 플랫폼 전부를 Platform enum 순서로 나열하며, 항목 순서는 Permission enum 순서 다음 Role enum 순서다. 유효 조합이 0인 역할은 항목을 생략한다(빈 platforms 항목 금지). 정규형이 아닌 항목 분리는 검증 실패다. platforms는 61종 표의 해당 역할 platforms를 넘을 수 없다. Agent 역할은 Permission 표에서 Host와 같은 OS 권한 요구로 선언한다(선언 가능 역할에 Agent가 있는 권한만). 선언 권한 집합: `media.mic`/`media.audio`=Microphone, `media.camera`=Camera, `core.capture-encode`=ScreenCapture, `core.input`=InputInjection+Accessibility, `display.virtual`=DriverInstall, `system.autostart`=Autostart, `clipboard.files`/`files.manager`=FileAccess, `core.host`/`server.relay`=NetworkListen, 그 외는 빈 목록 |
 | `protocol` | 광고 모듈만 선언한다. extension_id는 PRD-2 부록 C, wire 범위·lanes·max_frame_bytes·queue_bytes·drop_policy·max_subsessions 수치는 PRD-2 부록 G 모듈별 protocol 수치표가 원본이다. 비광고·tombstone은 None |
 | `role_code_paths` | 소유 단위는 정규화된 repo 상대 경로다. 중괄호 문자열 선언은 금지하고 전개한 경로를 각각 선언하며, glob(`*`)은 패턴 그대로 선언하되 디렉터리는 말미 `/`로 표기한다. 정규화: 축약 경로는 `client/src-tauri/src/` 기준 상대 경로로 풀고(`host/**` 포함), `link/src/**`는 `crates/airhand-link/src/**`로, `metal/**`는 `client/src-tauri/src/metal/**`로 푼다. 맨 파일명(`.rs` 등)은 `client/src-tauri/src/` 기준이며, 예외는 `codec.riv`의 `encoder/mod.rs`=`client/src-tauri/src/host/encoder/mod.rs` 하나뿐이다. 비경로 토큰은 경로로 선언하지 않고 해당 소유 필드(`protocol_variants`·config 키·env 등)에 선언한다: variant 표기(`X::Y`), config 섹션·키, env 이름, 데이터그램 이름, 경로 없는 컴포넌트명(`.tsx` 맨 파일명 포함, 실물은 `core.ui-shell` 컨테이너 잔여), 외부 크레이트명, `사용자:` 이후 나열. 토큰 정의(동결): INVENTORY 현재 위치 셀의 백틱 토큰 전부 + 백틱 없는 variant·컴포넌트·데이터그램 표기 전부이며, 전 토큰이 경로/비경로로 분류돼야 한다. 역할 배정은 접두가 아니라 모듈 roles가 우선한다. 배정 규칙: `**/host/**`=host, `crates/airhand-link/src/controller/**`·`client/src/lib/**`=controller, `client/src/`(lib 제외)=local(`core.ui-shell` 컨테이너), `web/**`(`web/src/**` 포함, Rust 서버 코드 auth.rs·http.rs·main.rs)=server, `android/**`=local, `server/src/**`=모듈 roles의 relay/server, `crates/airhand-proto/**`와 `crates/airhand-link/` 직속·`files/`·`direct/`는 공유 경로다. 배정 역할이 모듈 roles에 없으면 공유 경로로 전 역할에 동일 기재한다. 경로 없는 기존 모듈 2종(`session.diagnostics`, `session.view-only`, INVENTORY 2절 '전용 파일 없음')은 전 역할 빈 목록을 허용하되 비경로 소유 선언이 필수이며, 시드 산출물에 비경로 소유를 포함해 검사한다. 경로 소유가 없는 역할은 빈 목록을 허용한다. exact 동일 경로의 복수 모듈 선언은 공유 허용 목록 8건만 허용한다: `client/src-tauri/src/host/virtual_display/`(display.topology·display.virtual·display.privacy), `client/src-tauri/src/host/capture/`(core.capture-encode·app.remote), `server/src/broker/`(server.relay·server.limits), `crates/airhand-proto/src/files.rs`(core.proto·clipboard.files), `crates/airhand-proto/src/terminal.rs`(core.proto·terminal), `client/src-tauri/src/host/gate.rs`(core.host·core.identity), `client/src-tauri/src/console.rs`(core.ui-shell·console.web), `crates/airhand-link/src/console.rs`(codec.riv·console.web). 목록에 있으나 실제 중복이 없는 썩은 예외도 검증 실패다. 접두 겹침은 구체 선언이 우선하고 컨테이너 선언은 잔여 파일 소유로 해석한다(잔여 집합은 파일시스템 열거에서 구체 선언을 뺀 것으로 계산한다). agent 키는 공유 경로와 예외 표(`terminal`: `crates/airhand-link/src/host/terminal.rs`·`client/src-tauri/src/host/terminal/`, `core.identity`: `client/src-tauri/src/config.rs`·`client/src-tauri/src/host/gate.rs`)만 기재하고, host 목록 전체 복사는 `terminal`·`core.identity`만 허용한다. 산출물 검사는 공유 경로를 제외한 전용 경로의 모듈 단위 부재를 검사한다. 검증: 전 모듈 합집합은 INVENTORY 정규화 경로 집합과 양방향 차집합 0건, exact 경로는 파일시스템 실재 대조를 통과해야 하며(M0 시드 동결 시 CI 상시 실행), roles에 없는 역할 키는 빈 목록, 신규 모듈은 진입 단계 도달 전까지 빈 목록을 허용하고 도달 시 선언이 필수다 |
+
+스키마 전 필드 값·기본값 표 (동결, E-03; 61종 표·위 잔여 필드 동결 표와 함께 원본). 위 표에 있는 필드는 위 표의 해당 행이 원본이며 아래 표는 그 참조를 포함해 전 39필드를 열거한다. 아래 "위 표"는 위 잔여 필드 동결 표의 해당 행을 가리킨다. 여기 값 원본 또는 기본값 규칙 밖의 값은 매니페스트 검증 실패다.
+
+| 필드 | 값 원본 또는 기본값 규칙 |
+|---|---|
+| `schema_version` | 값 원본: 이 절 스키마 버전. M0 값 1 고정, 1이 아니면 검증 실패 |
+| `id` | 값 원본: 61종 표의 모듈 ID. 61종 밖·중복 ID 금지 |
+| `version` | 값 원본: 모듈 배포 패키지(Cargo.toml 또는 package.json) 버전 SemVer. 패키지 버전이 없는 모듈 시드는 `0.1.0` |
+| `kind` | 값 원본: 61종 표 `kind` |
+| `depends_on` | 값 원본: 부록 H의 해당 모듈 행. 암묵 의존(`core.proto`·`core.link`)은 선언하지 않는다. 신규 모듈은 진입 단계 전 빈 목록 허용(시드는 빈 목록), 진입 단계 도달 시 부록 H 행 필수 |
+| `conflicts_with` | 기본값 빈 목록(61종 전부). 선언이 추가되면 모듈 ID만, 중복·자기 참조·`sharing: Exclusive` 중복 금지 |
+| `platforms` | 값 원본: 61종 표 역할별 platforms |
+| `roles` | 값 원본: 61종 표 roles |
+| `entitlement` | 위 표 `entitlement` 행 |
+| `sharing` | 위 표 `sharing` 행 |
+| `permissions[]` | 위 표 `permissions[]` 행 |
+| `protocol` | 위 표 `protocol` 행 |
+| `tombstone_extension_id` | 값 원본: PRD-2 부록 C. 광고 제외(tombstone) 14종만 부록 C 배정 번호를 값으로 갖고 나머지 47종(`ui.branding` 포함)은 None |
+| `protocol_variants` | 값 원본: INVENTORY 3·4·7절(세션 variant·FileMsg·데이터그램·SessionMode·DeviceAction·Refusal)에서 그 모듈이 소유한 식별자. 없으면 빈 목록. 신규 모듈 진입 전 빈 목록 허용(시드는 빈 목록) |
+| `commands` | 값 원본: INVENTORY 5절 Tauri 커맨드 31종의 소유 모듈. 없으면 빈 목록 |
+| `config_keys` | 값 원본: INVENTORY 6절 config 키 25종+섹션 7종의 소유 모듈. 없으면 빈 목록 |
+| `actions` | 값 원본: INVENTORY 5절 Action 21종의 소유 모듈. 없으면 빈 목록 |
+| `advertised_actions` | 값 원본: PRD-2 부록 I. 광고 18종은 부록 I 행의 host·controller 이름 목록 그대로, 비광고·tombstone은 빈 목록 |
+| `notice_kinds` | 값 원본: INVENTORY 7절 Notice 9종의 소유 모듈. 없으면 빈 목록 |
+| `shared_fields` | 값 원본: INVENTORY 6절 주소록 `[[device]]` 필드 16종의 소유 모듈. 없으면 빈 목록 |
+| `provisional_declarations` | 값 원본: PRD-1 4장 경계 애매 4건의 소유 모듈·식별자 표(E-02 원본). 소유 모듈만 해당 식별자를 넣고 나머지는 빈 목록 |
+| `read_only_semantics` | 값 원본: 6장 `read_only` 의미 대응표. 표에 있는 모듈만 그 값, 표에 없는 모듈은 None |
+| `advertise_priority` | 광고 모듈(`protocol`이 있고 tombstone 아님) 기본값 1, 비광고·tombstone은 0. 동률이면 `extension_id` 오름차순으로 먼저 생략 |
+| `session_modes` | 위 표 `session_modes` 행 |
+| `coalesce_key` | 전 61종 None. 합성 테스트 모듈 60002(`synthetic-coalesce`)만 `Some("synthetic-coalesce")`이며 PRD-2 부록 G가 원본 |
+| `role_code_paths` | 위 표 `role_code_paths` 행 |
+| `policy_tags` | 위 표 `policy_tags` 행 |
+| `default_enabled` | 위 표 `default_enabled` 행 |
+| `settings_schema` | 아래 설정 스키마 필드 절이 원본. 기본값: 설정 스키마 없는 모듈 None, 설정 키 있는 모듈 Some(키 집합은 그 모듈 소유 스칼라 config 키와 같음) |
+| `settings_version` | 기본값 0(61종 시드). 값 원본: 설정 스키마 개정 번호. `settings_schema`가 바뀔 때마다 +1. 0보다 크면 `migration` 필수 |
+| `data_version` | 기본값 0(61종 시드). 값 원본: 모듈 데이터 형식 개정 번호. 데이터 형식이 바뀔 때마다 +1. 0보다 크면 `migration` 필수 |
+| `migration` | 기본값 None(61종 시드). `settings_version` 또는 `data_version`이 0보다 크면 Some 필수. `MigrationRef.from < to`, `to`는 현재 버전, `path`는 이름 규약 표를 따른다 |
+| `data_retention` | 기본값 `KeepOnDisable`(61종 시드). 모듈 작업 게이트에서 `DeleteOnDisable` 또는 `KeepDays(u32)`(1 이상) 선언 가능. 0일 금지 |
+| `shared_data` | 기본값 빈 목록(61종 시드). 값 원본: 모듈이 선언하는 `SharedDataId`(주소록·페어링·레이아웃 등). 중복 금지 |
+| `assets` | 기본값 빈 목록(61종 시드). 선언 시 이름 규약 표를 따르고 플랫폼은 모듈 platforms 안이어야 한다 |
+| `services` | 기본값 빈 목록(61종 시드). 선언 시 이름 규약 표를 따르고 플랫폼은 모듈 platforms 안이어야 한다 |
+| `ui_surfaces` | 기본값 빈 목록(61종 시드). 값 원본: registry-driven UI가 선언하는 표면 목록. 중복 금지 |
+| `audit_events` | 기본값 빈 목록(61종 시드). 모듈 작업 게이트에서 아래 감사 이벤트 대응표의 `AuditEventKind`만 선언, 중복 금지. 체인 앵커(10)는 선언 금지 |
+| `lifecycle_hooks` | 기본값 빈 목록(61종 시드). 중복 금지 |
+
+설정 스키마 필드 (동결, E-03). 매니페스트에 `settings_schema: Option<SettingsSchema>`를 신설한다. 형식은 스키마 블록의 `SettingKind`·`SettingsSchema`이며 문자열 옵션 목록이 아니라 타입 있는 스키마만 허용한다(P4).
+
+- 값 원본: 모듈이 소유한 스칼라 config 키(INVENTORY 6절 config 키 25종 중 섹션 7종 제외)가 없으면 None, 있으면 Some이고 `keys`는 그 모듈 소유 스칼라 config 키 전부와 정확히 같아야 한다(누락·초과·중복·섹션 이름 금지). `kind`는 기존 `client/src-tauri/src/config.rs` 필드 타입 대응이다: bool=Bool, 정수=Int{min,max}, 문자열·경로=String{max_bytes:256}, 열거=Enum(값 목록).
+- 설정 없는 모듈 규칙: `settings_schema`가 None인 모듈은 설정을 가질 수 없다. 그 모듈에 대한 PRD-3 정책 번들의 고정 설정 키는 미지 키로 번들 거부이며, 모듈 설정 읽기·쓰기와 설정 UI 항목도 없다. Some인 모듈의 고정 설정 키가 `keys`에 없어도 번들 거부다.
+- PRD-3 고정 설정 값은 String이므로 `SettingKind`별로 파싱한다: Bool은 `"true"` 또는 `"false"`, Int는 최단 십진수이고 min..=max 안, String은 바이트 길이 max_bytes 이하, Enum은 값 목록 중 하나다. 파싱 실패는 번들 거부다.
+- 검증: 위반은 매니페스트 검증 실패(M0-02)이며 설정 스키마 없는 모듈의 설정 선언은 어떤 경로로도 허용하지 않는다.
+
+감사 이벤트 대응표 (동결, E-03 원본; M0-02 소비). PRD-1 `AuditEventKind` 4종(session·module·policy·approval)과 PRD-3 11장 감사 이벤트 값표 11종(0–10)의 대응은 이 표가 원본이며 코드에서 따로 동결하지 않는다.
+
+| PRD-3 값 | 이벤트 | AuditEventKind | 귀속 규칙 |
+|---|---|---|---|
+| 0 | 세션 시작 | session | 세션 범위 |
+| 1 | 세션 종료 | session | 세션 범위 |
+| 2 | 모듈 거부 | approval (사유 5 `approval_denied`), 그 외 module | approval 귀속은 사유 코드 5인 경우 하나다 |
+| 3 | 정책 적용 | policy | |
+| 4 | 모듈 활성화 | module | |
+| 5 | 모듈 비활성화 | module | |
+| 6 | break-glass | policy | 정책 변경의 즉시 해제 |
+| 7 | 상품 판정 실패(`ui.branding` 전용) | module | 모듈 `ui.branding` 전용, 사유 6 또는 7 |
+| 8 | 파일·포트 요약 | session | 세션당 집계 |
+| 9 | 미확인 핸드셰이크 | session | 세션 전 핸드셰이크 집계 |
+| 10 | 체인 앵커 | 없음(저장소 내부 레코드) | 어떤 모듈도 선언하지 않는다 |
+
+- approval 귀속: `approval` 종류는 값 2에서 사유 코드 5(`approval_denied`, PRD-2 부록 G)인 경우에만 매핑한다. 승인 허가·승인 요청은 별도 감사 이벤트 값이 없으며 다른 값은 `approval`로 매핑하지 않는다.
+- 상품 판정 실패(7): `module` 종류이며 모듈 필드가 `ui.branding`이고 사유가 6(`entitlement_required`) 또는 7(`entitlement_expired`)일 때만 허용한다. `ui.branding`만 이 이벤트를 선언·발생시킬 수 있고 다른 모듈·다른 사유는 검증 실패다.
+- 체인 앵커(10): 어느 `AuditEventKind`에도 속하지 않는 감사 저장소 내부 레코드다. 모듈 필드는 빈 문자열, 사유는 255, 상대 기기·세션 ID는 전부 0이며 어떤 매니페스트의 `audit_events`도 이를 선언하지 않는다.
+- 표에 없는 값·값과 종류의 조합은 M0-02 검증 실패이며 코드가 임의 대응을 만들지 않는다. `audit_events` 기본값은 빈 목록이고 모듈 작업 게이트에서 이 표의 종류만 선언한다.
+
+소비자 없는 필드 단계 배정 표 (동결, E-03). 소비자는 필드 값을 읽어 런타임 동작·판정·집행을 정하는 코드다. M0-02 정적 검증·M0-03 코드 생성·M0-04 시드 생성·M0-05 인벤토리 검사는 M0 소비자로 세지 않으며 아래 표에 넣지 않는다. 아래 표가 소비자 없는 필드 전수이고, 표에 없는 필드는 M0 검증·코드 생성·판정 엔진·인벤토리 검사 소비자가 있다.
+
+| 필드·항목 | M0 시드 값 | 소비자 없는 기간 | 첫 소비 단계 | 소비자 |
+|---|---|---|---|---|
+| `settings_schema` | 설정 스키마 필드 절의 기본값 | M0 | M1 | 정책 번들 검증기(고정 설정 키·값 검증) |
+| `settings_version`, `data_version`, `migration` | 0, 0, None | M0–M1 | M2 | 프로필 패키징·모듈 로더(설정·데이터 마이그레이션·롤백) |
+| `assets`, `services` | 빈 목록 | M0–M1 | M2 | 설치 프로그램·프로필 교체(자산·서비스 설치·제거) |
+| `lifecycle_hooks` | 빈 목록 | M0 | M1(OnEnable·OnDisable·OnPolicyDeny), M4(OnEntitlementExpire) | 모듈 관리자·정책 엔진(M1), 상품 판정기(M4) |
+| `data_retention` | `KeepOnDisable`(61종) | M0–M1 | M2 | 모듈 데이터 정리·사용자 삭제 |
+| `shared_data` | 빈 목록 | M0 | M1(페어링), M2(주소록·레이아웃) | `core.identity`(M1), `devices.address-book`·`core.controller`(M2) |
+| `audit_events` | 빈 목록 | M0 | M1 | 로컬 감사 저장소·이벤트 기록기(M1) |
+| 매니페스트 서명 배포·검증 실패 | 스키마 필드 없음(서명 없는 매니페스트) | M0–M1 | M2 | 릴리스 파이프라인·설치 프로그램(검증 실패 시 `temporarily_unavailable` 표시·감사) |
+
+소비자 없는 상태로 시드가 동결되는 항목 목록: `settings_schema`, `settings_version`, `data_version`, `migration`, `assets`, `services`, `lifecycle_hooks`, `data_retention`, `shared_data`, `audit_events`, 그리고 매니페스트 서명 배포·검증 실패(스키마 필드 없음). 이 항목들은 M0 시드에 위 값으로 동결되고 첫 소비 단계 전까지 필드 삭제·의미 변경을 하지 않는다.
 
 - 양쪽 역할 모듈은 `media.audio`, `media.mic`, `media.camera`, `input.gamepad`, `display.virtual`, `display.privacy`, `display.extension`, `app.remote`, `session.annotation`, `clipboard.text-image`, `clipboard.files`, `terminal`, `session.direct`이며 이 중 `terminal`·`media.audio`는 Agent 역할도 선언한다(61종 표). 호스트 전용은 `session.view-only`(강등 정책), `session.device-action`, `session.host-mute`다. 로컬 전용(Local 역할)은 `devices.address-book`, `system.update`, `console.web`, `console.tv`다.
 - 순환 금지. `core.capture-encode ↔ codec.riv` 상호 의존은 해소한다: 캡처·인코딩 코어는 코덱 플러그인 인터페이스에만 의존하고, `codec.riv`가 그 인터페이스를 구현하는 쪽으로 단방향화한다. riv가 빠지면 다른 코덱으로 동작한다.
