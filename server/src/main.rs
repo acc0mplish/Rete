@@ -145,9 +145,10 @@ async fn main() -> Result<()> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
-    let max_sessions: usize = env_or("AIRHAND_MAX_SESSIONS", "4")
+    let default_sessions = broker::Config::DEFAULT_MAX_SESSIONS_PER_HOST.to_string();
+    let max_sessions: usize = env_or("AIRHAND_MAX_SESSIONS", &default_sessions)
         .parse()
-        .unwrap_or(4)
+        .unwrap_or(broker::Config::DEFAULT_MAX_SESSIONS_PER_HOST)
         .max(1);
     let number = |key: &str, default: usize| -> usize {
         env_or(key, &default.to_string())

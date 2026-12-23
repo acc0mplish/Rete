@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 
 use airhand_proto::datagram;
 use airhand_proto::framing;
-use airhand_proto::handshake::{Confirm, ExtensionPosition, HandshakeError, PublicKey, SessionMode};
+use airhand_proto::handshake::{
+    Confirm, ExtensionPosition, HandshakeError, PublicKey, SessionMode,
+};
 use airhand_proto::session::{
     ControllerDatagram, ControllerMsg, DirectOffer, HostDatagram, InputEvent, MAX_CLIPBOARD_TEXT,
     QualitySettings, StreamView,

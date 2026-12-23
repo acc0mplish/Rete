@@ -117,6 +117,8 @@ pub struct Config {
 }
 
 impl Config {
+    /// Host-wide concurrent sessions (PRD-1 P7 count table: 4, new and resume both counted)
+    pub const DEFAULT_MAX_SESSIONS_PER_HOST: usize = 4;
     pub const DEFAULT_MAX_CONNS_PER_IP: usize = 128;
     pub const DEFAULT_NEW_CODES_PER_IP: usize = 30;
     /// 发起之后不开流的会话占着槽位到配对超时（20 多秒）：一分钟 6 个，平均占着 2 个多，

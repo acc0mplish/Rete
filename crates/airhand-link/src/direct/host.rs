@@ -262,7 +262,10 @@ impl DirectHub {
             let expected = self.expected.notified();
             let to = self.state.lock().unwrap().expecting.get(&fp).cloned();
             if let Some(to) = to {
-                to.send(conn.clone()).await.ok().context("the session ended")?;
+                to.send(conn.clone())
+                    .await
+                    .ok()
+                    .context("the session ended")?;
                 return Ok(conn);
             }
             expected.await;
@@ -595,10 +598,7 @@ mod tests {
         assert_eq!(source_key(a), source_key(b));
         assert_ne!(source_key(a), source_key(c));
         let mapped: SocketAddr = "[::ffff:203.0.113.9]:5000".parse().unwrap();
-        assert_eq!(
-            source_key(mapped),
-            "203.0.113.9".parse::<IpAddr>().unwrap()
-        );
+        assert_eq!(source_key(mapped), "203.0.113.9".parse::<IpAddr>().unwrap());
     }
 
     #[tokio::test]
@@ -648,9 +648,13 @@ mod tests {
     async fn direct_hub_counts_rejected_quic_accepts_per_source() {
         let (relay, _relay_peer) = quic_pair().await;
         let (socket, punch, runtime) = crate::direct::bind("127.0.0.1:0".parse().unwrap()).unwrap();
-        let endpoint =
-            Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, socket, runtime)
-                .unwrap();
+        let endpoint = Endpoint::new_with_abstract_socket(
+            quinn::EndpointConfig::default(),
+            None,
+            socket,
+            runtime,
+        )
+        .unwrap();
         let (hub, _task) = DirectHub::start(&endpoint, &punch, &relay).unwrap();
         let local = hub.endpoint.local_addr().unwrap();
         let addr = if local.ip().is_unspecified() {
@@ -679,7 +683,10 @@ mod tests {
             }
         };
         for i in 0..SOURCE_PER_MINUTE {
-            assert!(refused().await, "attempt {i} should be refused without offering");
+            assert!(
+                refused().await,
+                "attempt {i} should be refused without offering"
+            );
         }
         let _offering = hub.offering();
         // With an offering session the 21st is still refused at QUIC accept by the per-minute cap.

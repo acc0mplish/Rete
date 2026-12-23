@@ -18,10 +18,10 @@ use airhand_proto::signal::{
 use airhand_proto::{CODE_MAX, CODE_MIN, SessionLane, datagram};
 use quinn::VarInt;
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
-use super::limits::{FAIL_LIMIT, limiter_key, registration_key};
+use super::limits::{FAIL_LIMIT, FAIL_WINDOW, limiter_key, registration_key};
 use super::registry::MAX_WAITING;
 use super::tokens::{ct_eq, hmac_sha256};
 use super::*;
@@ -2061,6 +2061,104 @@ async fn clipboard_files_cross_the_relay_both_ways() {
     );
     drop(session);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Current rows pinned: relay connects 6/min, host sessions 4, source connections 128,
+/// wrong-code failures 20 per 10 minutes.
+#[test]
+fn relay_rate_limits_are_frozen_at_current_values() {
+    assert_eq!(Config::DEFAULT_CONNECTS_PER_MINUTE, 6);
+    assert_eq!(Config::DEFAULT_MAX_SESSIONS_PER_HOST, 4);
+    assert_eq!(Config::DEFAULT_MAX_CONNS_PER_IP, 128);
+    assert_eq!(FAIL_LIMIT, 20);
+    assert_eq!(FAIL_WINDOW, Duration::from_secs(10 * 60));
+}
+
+/// Current row behavior: the relay allows 6 connects per minute per source+code by default.
+#[tokio::test]
+async fn relay_connect_limit_defaults_to_six_per_minute() {
+    let (broker, cfg) = start_cfg(Config {
+        max_sessions_per_host: 8,
+        connects_per_minute: Config::DEFAULT_CONNECTS_PER_MINUTE,
+        ..test_config(None)
+    })
+    .await;
+    let (mut host, id) = register(&cfg, None).await;
+    let mut ctrl = connect_signal(&cfg, Role::Controller, None).await.unwrap();
+    for req in 0..6 {
+        assert!(
+            ask(&mut ctrl, req, id.code, None).await.is_ok(),
+            "request {req}"
+        );
+        assert!(matches!(next(&mut host).await, ServerMsg::Incoming { .. }));
+    }
+    assert_eq!(
+        ask(&mut ctrl, 6, id.code, None).await.unwrap_err(),
+        ConnectError::RateLimited
+    );
+    assert_eq!(broker.stats().sessions, 6);
+}
+
+/// Current row behavior: at most 4 sessions per host by default, new and resume alike.
+#[tokio::test]
+async fn host_session_limit_defaults_to_four() {
+    let (broker, cfg) = start_cfg(Config {
+        max_sessions_per_host: Config::DEFAULT_MAX_SESSIONS_PER_HOST,
+        ..test_config(None)
+    })
+    .await;
+    let (mut host, id) = register(&cfg, None).await;
+    let mut ctrl = connect_signal(&cfg, Role::Controller, None).await.unwrap();
+    let mut token = None;
+    for req in 0..4 {
+        let grant = ask(&mut ctrl, req, id.code, None).await.unwrap();
+        token = Some(grant.resume);
+        assert!(matches!(next(&mut host).await, ServerMsg::Incoming { .. }));
+    }
+    assert_eq!(
+        ask(&mut ctrl, 10, id.code, None).await.unwrap_err(),
+        ConnectError::Busy
+    );
+    assert_eq!(
+        ask(&mut ctrl, 11, id.code, token).await.unwrap_err(),
+        ConnectError::Busy
+    );
+    assert_eq!(broker.stats().sessions, 4);
+}
+
+/// Current row behavior: 128 concurrent connections per source (IPv6 grouped by /64).
+#[test]
+fn source_connection_limit_defaults_to_128() {
+    let broker = Broker::new(test_config(None)).unwrap();
+    let ip = limiter_key("203.0.113.9".parse().unwrap());
+    let slots: Vec<_> = (0..Config::DEFAULT_MAX_CONNS_PER_IP)
+        .map(|i| broker.admit(ip).unwrap_or_else(|| panic!("connection {i}")))
+        .collect();
+    assert!(broker.admit(ip).is_none());
+
+    let v6 = limiter_key("2001:db8:1:2:aaaa::1".parse().unwrap());
+    let v6_slots: Vec<_> = (0..Config::DEFAULT_MAX_CONNS_PER_IP)
+        .map(|i| {
+            broker
+                .admit(v6)
+                .unwrap_or_else(|| panic!("v6 connection {i}"))
+        })
+        .collect();
+    assert!(
+        broker
+            .admit(limiter_key("2001:db8:1:2:bbbb::9".parse().unwrap()))
+            .is_none(),
+        "the same /64 shares the limit"
+    );
+    assert!(
+        broker
+            .admit(limiter_key("203.0.113.10".parse().unwrap()))
+            .is_some()
+    );
+
+    drop(slots);
+    assert!(broker.admit(ip).is_some());
+    drop(v6_slots);
 }
 
 /// 新分配的控制码按来源限量；取回自己原来的控制码不算

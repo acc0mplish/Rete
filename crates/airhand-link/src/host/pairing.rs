@@ -389,6 +389,49 @@ mod tests {
         assert!(store.last().paired.is_empty());
     }
 
+    /// Current row pinned: global pairing failures cap at 5 including in-flight attempts,
+    /// and exhausting the budget persists the lock.
+    #[test]
+    fn pairing_failure_budget_is_frozen_at_five() {
+        assert_eq!(MAX_FAILURES, 5);
+        let store = Saved::default();
+        let p = Pairing::new(None, store.clone());
+        let mut in_flight: Vec<_> = (0..4).map(|_| p.begin().unwrap()).collect();
+        assert_eq!(p.pending(), 4);
+        drop(in_flight.pop());
+        assert!(!p.state().locked);
+        in_flight.push(p.begin().unwrap());
+        assert!(
+            p.begin().is_none(),
+            "1 failure + 4 in-flight attempts use the whole budget"
+        );
+        drop(in_flight);
+        assert!(p.state().locked);
+        assert!(store.last().locked, "the lock is saved across restarts");
+        assert!(p.begin().is_none());
+    }
+
+    /// The per-pairing-key limit is separate from the global pairing lock: changing the
+    /// pairing code does not clear an exhausted key window.
+    #[tokio::test]
+    async fn pairing_key_limit_is_separate_from_global_lock() {
+        use crate::host::limits::PAIRING_KEY_LIMIT;
+        let p = Pairing::new(None, Saved::default());
+        let peer = key();
+        for _ in 0..PAIRING_KEY_LIMIT {
+            assert!(p.limits().admit_handshake(&peer));
+        }
+        assert!(!p.limits().admit_handshake(&peer));
+        p.new_code();
+        p.forget();
+        p.reset();
+        assert!(!p.state().locked);
+        assert!(
+            !p.limits().admit_handshake(&peer),
+            "key lockout is independent from the global pairing lock"
+        );
+    }
+
     /// 再配对一次不会重复记；记太多了忘掉最早的
     #[test]
     fn paired_controllers_are_deduplicated_and_bounded() {
