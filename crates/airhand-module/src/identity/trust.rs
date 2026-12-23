@@ -112,12 +112,14 @@ pub fn rotate_org_pin(
 /// `[issued u64, version u64, [revocation ID bstr 16], signature bstr 64]`.
 ///
 /// Ownership: PRD-3 9장 freezes server-distributed revocation but not its wire
-/// format or domain. This fixture format is owned by M0-09 and signed under
-/// [`DEVICE_REVOCATION_SIGNATURE_DOMAIN`] (`airhand-device-revocation-v1`),
-/// which is deliberately separate from the PRD-1 6장 remote-approval
-/// admin-key revocation list (`airhand-revocation-v1`, owned by M1). The
-/// four-element shape is similar, but signatures never cross-verify because
-/// the signed domain differs.
+/// format or domain. This fixture format is **M0-09-local and not
+/// wire-frozen**; [`DEVICE_REVOCATION_SIGNATURE_DOMAIN`]
+/// (`airhand-device-revocation-v1`) is not in the PRD-rest frozen domain
+/// inventory and M0-08/M1 must not use it on the wire without a PRD freeze.
+/// It is deliberately separate from the PRD-1 6장 remote-approval admin-key
+/// revocation list (`airhand-revocation-v1`, owned by M1). The four-element
+/// shape is similar, but signatures never cross-verify because the signed
+/// domain differs.
 ///
 /// Entries are canonical when sorted in byte order with duplicates removed;
 /// decoding rejects non-canonical order or duplicates.

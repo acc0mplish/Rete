@@ -17,12 +17,15 @@
 //!
 //! Device revocation list ownership: PRD-3 9장 freezes the device revocation
 //! list as server-distributed but not its wire format or signature domain.
-//! M0-09 owns the fixture list [`DeviceRevocationList`] with domain
-//! [`DEVICE_REVOCATION_SIGNATURE_DOMAIN`] (`airhand-device-revocation-v1`),
-//! kept disjoint from PRD-1 6장's remote-approval admin-key revocation list
-//! domain [`REMOTE_APPROVAL_REVOCATION_DOMAIN`] (`airhand-revocation-v1`).
-//! Decisions accept only [`VerifiedDeviceRevocationList`], which can be built
-//! only by [`accept_device_revocation_list`] after signature verification.
+//! [`DeviceRevocationList`] and [`DEVICE_REVOCATION_SIGNATURE_DOMAIN`]
+//! (`airhand-device-revocation-v1`) are **M0-09 fixture-local and not
+//! wire-frozen**; the domain is absent from the PRD-rest frozen domain
+//! inventory and M0-08/M1 must not put it on the wire without a PRD freeze.
+//! It is kept disjoint from PRD-1 6장's remote-approval admin-key revocation
+//! list domain [`REMOTE_APPROVAL_REVOCATION_DOMAIN`]
+//! (`airhand-revocation-v1`). Decisions accept only
+//! [`VerifiedDeviceRevocationList`], which can be built only by
+//! [`accept_device_revocation_list`] after signature verification.
 //!
 //! Cryptography stays behind [`IdentityCrypto`]. The core assembles the exact
 //! bytes to verify and interprets the port's verdict; it never links a hash or

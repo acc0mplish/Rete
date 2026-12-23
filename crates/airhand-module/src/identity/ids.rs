@@ -18,10 +18,14 @@ pub const REGISTER_SIGNATURE_DOMAIN: &str = "airhand-register-v1";
 
 /// Signature domain for the M0-09 device-revocation fixture list.
 ///
+/// **M0-09 fixture-local only; not wire-frozen.** This string is not in the
+/// PRD-rest-categories.md frozen signature/derivation domain inventory.
 /// PRD-3 9장 freezes device revocation as a server-distributed list but does
-/// not freeze its wire format or domain. M0-09 owns this fixture domain and
-/// keeps it disjoint from the PRD-1 6장 remote-approval admin-key revocation
-/// list domain [`REMOTE_APPROVAL_REVOCATION_DOMAIN`].
+/// not freeze its wire format or domain. M0-08 and M1 (and later milestones)
+/// must not adopt or emit this domain on the wire without first freezing a
+/// domain in the PRD; treat it as a test-fixture constant kept disjoint from
+/// the PRD-1 6장 remote-approval admin-key revocation list domain
+/// [`REMOTE_APPROVAL_REVOCATION_DOMAIN`].
 pub const DEVICE_REVOCATION_SIGNATURE_DOMAIN: &str = "airhand-device-revocation-v1";
 
 /// PRD-1 6장 remote-approval revocation-list domain (admin-key revocation,
