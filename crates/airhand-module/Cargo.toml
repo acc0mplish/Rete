@@ -1,0 +1,11 @@
+[package]
+name = "airhand-module"
+description = "Airhand module system pure core: manifest, registry, five-layer decision, reason codes, constraints and audit boundaries without IO or cryptography"
+version = "0.5.7"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Pure decision core: no dependencies. IO and cryptography stay behind the
+# adapter boundary in src/adapter.rs; scripts/check-deps.py enforces the
+# dependency allowlist (currently empty).

@@ -1,0 +1,32 @@
+//! Pure module-system core for Airhand: manifest, registry, five-layer decision,
+//! reason codes, constraints and audit event types.
+//!
+//! This crate holds no IO and no cryptography. It never reads a policy bundle,
+//! verifies a product token, parses a capability advertisement, or touches the
+//! network. Those jobs belong to the adapter layer: [`adapter`] defines the
+//! ports the adapters implement, and they hand already-verified inputs to the
+//! pure core.
+//!
+//! Module boundaries (types and classification tables land in M0-02):
+//!
+//! * [`manifest`]: module manifest schema and validation contract.
+//! * [`registry`]: compile-time registry and generated bindings contract.
+//! * [`decision`]: five-layer decision engine contract.
+//! * [`reason`]: closed reason-code set contract.
+//! * [`constraints`]: constraint type and merge-algebra contract.
+//! * [`audit`]: audit event type contract.
+//! * [`adapter`]: input adapter ports (policy, entitlement, capability).
+//!
+//! The dependency allowlist is empty; `scripts/check-deps.py` verifies that
+//! `airhand-module` has zero IO or cryptography dependencies.
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+pub mod adapter;
+pub mod audit;
+pub mod constraints;
+pub mod decision;
+pub mod manifest;
+pub mod reason;
+pub mod registry;

@@ -92,6 +92,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "airhand-module"
+version = "0.5.7"
+
+[[package]]
 name = "airhand-proto"
 version = "0.5.7"
 dependencies = [
