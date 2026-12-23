@@ -15,13 +15,14 @@ Exclusions come only from the explicit golden/fixture path list; comments and
 docs are always scanned.
 
 Baseline immutability: PRs must not regenerate the baseline. CI/R1 verifies
-that the baseline file diff against the base commit is 0. Updates to the
-baseline require a separate approved PR. --write-baseline is not for normal
-PR use.
+that the baseline file diff against the base commit is 0 with
+--check-baseline-unchanged REF. Updates to the baseline require a separate
+approved PR. --write-baseline is not for normal PR use.
 
 Usage:
   python3 scripts/string_guard.py
   python3 scripts/string_guard.py --root PATH --baseline PATH --excludes PATH
+  python3 scripts/string_guard.py --check-baseline-unchanged 532e38e
   python3 scripts/string_guard.py --write-baseline   (freeze/regenerate; not CI)
 """
 from __future__ import annotations
@@ -47,7 +48,7 @@ HAN_RE = re.compile(
     + "]"
 )
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
-EXCLUDE_PATH_RE = re.compile(r"(?i)golden|fixture")
+GOLDEN_FIXTURE_SEGMENTS = frozenset({"golden", "fixture", "fixtures"})
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_ROOT = SCRIPT_DIR.parent
@@ -77,10 +78,11 @@ class ScanResult:
 def load_excludes(path: Path) -> list[str]:
     """Read the golden/fixture exclusion list.
 
-    Every entry must name a golden or fixture path/glob; comments and docs may
-    never be excluded. Patterns are relative to the repository root and use
-    PurePosixPath.match semantics (a leading **/ is also matched relative to
-    the root).
+    Every entry must have a path segment exactly equal to golden, fixture, or
+    fixtures. Comments and docs may never be excluded: any entry with a docs
+    path segment is rejected even if it also has a golden/fixture segment.
+    Patterns are relative to the repository root and use PurePosixPath.match
+    semantics (a leading **/ is also matched relative to the root).
     """
     patterns: list[str] = []
     for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -91,13 +93,19 @@ def load_excludes(path: Path) -> list[str]:
             item = item[2:]
         if not item:
             continue
-        if item.startswith("/") or ".." in PurePosixPath(item).parts:
+        segments = PurePosixPath(item).parts
+        if item.startswith("/") or ".." in segments:
             raise ValueError(
                 f"{path}:{lineno}: exclusion must be a relative path/glob: {item!r}"
             )
-        if not EXCLUDE_PATH_RE.search(item):
+        if any(segment.lower() == "docs" for segment in segments):
             raise ValueError(
-                f"{path}:{lineno}: only golden/fixture paths may be excluded: {item!r}"
+                f"{path}:{lineno}: docs paths may never be excluded: {item!r}"
+            )
+        if not any(segment in GOLDEN_FIXTURE_SEGMENTS for segment in segments):
+            raise ValueError(
+                f"{path}:{lineno}: only path segments exactly golden/fixture/fixtures "
+                f"may be excluded: {item!r}"
             )
         patterns.append(item)
     return patterns
@@ -187,6 +195,40 @@ def write_baseline(scan: ScanResult, path: Path) -> None:
     path.write_text("\n".join(rows) + "\n", encoding="utf-8")
 
 
+def check_baseline_unchanged(root: Path, baseline: Path, ref: str) -> int:
+    baseline = baseline.resolve()
+    try:
+        relpath = baseline.relative_to(root).as_posix()
+    except ValueError:
+        print(
+            f"ERROR: baseline must be inside --root to check git diff: {baseline}",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        current = baseline.read_bytes()
+    except OSError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    completed = subprocess.run(
+        ["git", "-C", str(root), "show", f"{ref}:{relpath}"],
+        capture_output=True,
+    )
+    if completed.returncode != 0:
+        detail = completed.stderr.decode("utf-8", "replace").strip()
+        print(f"ERROR: git show {ref}:{relpath} failed: {detail}", file=sys.stderr)
+        return 2
+    if current != completed.stdout:
+        print(
+            f"FAIL: baseline {relpath} differs from {ref}:{relpath} "
+            "(baseline immutability violated; update requires a separate approved PR)",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"OK: baseline {relpath} unchanged from {ref}:{relpath}")
+    return 0
+
+
 def find_violations(
     scan: ScanResult, baseline: dict[str, int]
 ) -> list[tuple[str, str, int, int]]:
@@ -210,14 +252,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
     parser.add_argument("--excludes", type=Path, default=DEFAULT_EXCLUDES)
     parser.add_argument(
+        "--check-baseline-unchanged",
+        metavar="REF",
+        help="fail if --baseline bytes differ from REF:<baseline path>",
+    )
+    parser.add_argument(
         "--write-baseline",
         action="store_true",
         help="write the current multiset to --baseline instead of checking",
     )
     parser.add_argument("--max-reported", type=int, default=20)
     args = parser.parse_args(argv)
+    if args.write_baseline and args.check_baseline_unchanged is not None:
+        parser.error("--write-baseline and --check-baseline-unchanged are mutually exclusive")
 
     root = args.root.resolve()
+    if args.check_baseline_unchanged is not None:
+        return check_baseline_unchanged(root, args.baseline, args.check_baseline_unchanged)
     try:
         patterns = load_excludes(args.excludes)
         scan = scan_repo(root, patterns)

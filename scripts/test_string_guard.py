@@ -232,12 +232,81 @@ class StringGuardTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("FAIL: 2 new or increased Han string(s)", result.stderr)
 
+    def test_golden_and_fixture_segments_accepted(self) -> None:
+        root, baseline, excludes = self.make_fixture(
+            BASE_FILES,
+            excludes=("**/golden/**", "tests/fixtures/**"),
+        )
+        self.write_file(root, "tests/golden/add.txt", "Golden: " + HAN_ALTERNATE + "\n")
+        self.write_file(root, "tests/fixtures/add.txt", "Fixture: " + HAN_ALTERNATE + "\n")
+        self.git(root, "add", "-A")
+        result = self.run_guard(root, baseline, excludes)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OK:", result.stdout)
+
     def test_non_golden_exclusion_is_rejected(self) -> None:
         root, baseline, excludes = self.make_fixture(BASE_FILES)
-        excludes.write_text("docs/**\n", encoding="utf-8")
+        excludes.write_text("src/**\n", encoding="utf-8")
         result = self.run_guard(root, baseline, excludes)
         self.assertEqual(result.returncode, 2)
-        self.assertIn("golden/fixture", result.stderr)
+        self.assertIn("golden/fixture/fixtures", result.stderr)
+
+    def test_exclusion_requires_exact_segment(self) -> None:
+        root, baseline, excludes = self.make_fixture(BASE_FILES)
+        excludes.write_text("tests/fixture.txt\n", encoding="utf-8")
+        result = self.run_guard(root, baseline, excludes)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("golden/fixture/fixtures", result.stderr)
+
+    def test_docs_fixture_exclusion_is_rejected(self) -> None:
+        root, baseline, excludes = self.make_fixture(BASE_FILES)
+        excludes.write_text("docs/fixture.md\n", encoding="utf-8")
+        result = self.run_guard(root, baseline, excludes)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("docs paths may never be excluded", result.stderr)
+
+    def test_baseline_unchanged_check(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        work = Path(tmp.name)
+        root = work / "repo"
+        root.mkdir()
+        for rel, content in BASE_FILES.items():
+            self.write_file(root, rel, content)
+        excludes = work / "excludes.txt"
+        excludes.write_text("", encoding="utf-8")
+        baseline = root / "scripts/string_guard_baseline.tsv"
+        baseline.parent.mkdir(parents=True)
+
+        self.git(root, "init", "-q")
+        self.git(root, "add", "-A")
+        result = self.run_guard(root, baseline, excludes, "--write-baseline")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.git(root, "add", "-A")
+        self.git(
+            root,
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "base",
+        )
+
+        result = self.run_guard(
+            root, baseline, excludes, "--check-baseline-unchanged", "HEAD"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OK: baseline", result.stdout)
+
+        baseline.write_text("# changed\n" + baseline.read_text(encoding="utf-8"), encoding="utf-8")
+        result = self.run_guard(
+            root, baseline, excludes, "--check-baseline-unchanged", "HEAD"
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("FAIL: baseline", result.stderr)
 
 
 if __name__ == "__main__":
