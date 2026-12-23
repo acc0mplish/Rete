@@ -1,7 +1,7 @@
 # M0 작업 이슈 분해 (2026-12-23, 재적대검토 R2 반영 재개정)
 
 기준: 정본 PRD-1·2·3 (2026-12-23 수정 반영), INVENTORY.md (코드 airhand@f7d4a90, 2026-12-23 재생성), DECISIONS-gate.md G1–G8, 과거 적대검토 두 건(`REVIEW-M0-issues.md`, `REVIEW-M0-issues-r2.md`의 R2-B1–B7·Major 12. 원문은 저장소에 없다).
-식별자는 개명 게이트 전이라 전부 `airhand-*`를 쓴다. 이 파일은 이슈 분해 문서이며, GitHub 이슈 생성은 주인님 승인 후 별도로 한다.
+식별자는 개명 게이트 전이라 전부 `airhand-*`를 쓴다. 이 파일은 이슈 분해 문서이며, GitHub 등록은 완료했다(2026-12-24, 매핑은 `M0-issue-map.md`).
 확정 결정 (2026-12-23): 정책 번들·감사는 M1 수직 절편으로 이동한다(G8 유지). 상품 토큰(`ui.branding`)은 M4다. 기능 60종은 전부 무료이며 유료 상품은 브랜딩 테마 하나다(PRD-1 0장 10). golden-bytes는 스파이크로 분리해 첫 착수 배치에 넣는다.
 
 ## 0. M0 범위와 게이트 동결
@@ -254,10 +254,12 @@
 ### M0-19. 상시 CI 게이트 묶음
 
 - 근거: PRD-1 2장 성공 지표, 5장 CI 게이트, PRD-3 16장 M0 행(SBOM)
-- 작업: 일반 PR CI(빌드·테스트)를 포함해 다음을 상시 CI에 넣는다: v5 일관성 체커(편입 완료: `docs/prd/check_prd_consistency_v5.py`, 실행 명령 `python3 docs/prd/check_prd_consistency_v5.py docs/prd`, 기대 출력 FAIL 0 / WARN 0. 소유는 이 이슈. 체커 FAIL 0은 닫힘 근거가 아님을 CI 문서에 명시), 인벤토리 생성기 `python3 docs/prd/gen_inventory.py --check`(rc 0), completeness(M0-05), 매니페스트 드리프트(M0-03), role_code_paths 실재 대조(M0-06), 프로필 빌드 매트릭스 19셀 최종 실행(M0-17 하네스와 테스트 빌드 정의, M0-20 파일럿 등록), 스토어 권한 대조, 신규 문자열 가드(M0-26), SBOM 생성. SBOM은 CycloneDX JSON 형식으로 워크스페이스 전체 의존성을 대상으로 생성해 CI 산출물로 보관하고, 생성 실패 시 CI 실패로 한다. 19셀 물리 실행은 OS별 러너 분담 표(Windows·macOS·Linux·Android·iOS·Web·Server 셀을 어느 러너가 맡는지)로 동결하고 한 장비 로컬 실행을 전제하지 않는다. CI 예산은 셀별 실측 기준선을 기록하고, 최근 실행 중앙값(기준선 이후 최근 5회, 투입 시 조정) 대비 120%를 넘으면 실패로 한다. 단발 초과는 경고로 남기고, 연속 2회 이상 초과할 때만 실패로 한다(공유 러너 편차에 따른 오탐 방지). 시드 동결 전 잠정 매트릭스 결과는 게이트 증거로 쓰지 않으며, 동결 후 재실행 결과만 M0-21 증거로 인정한다. 각 이슈 수용 기준의 "CI 재현"은 이 이슈 투입 시점부터 성립하며, 투입 전에는 로컬 재현으로 판정한다(순환 해소).
+- 작업: 일반 PR CI(빌드·테스트)를 포함해 다음을 상시 CI에 넣는다: v5 일관성 체커(편입 완료: `docs/prd/check_prd_consistency_v5.py`, 실행 명령 `python3 docs/prd/check_prd_consistency_v5.py docs/prd`, 기대 출력 FAIL 0 / WARN 0. 소유는 이 이슈. 체커 FAIL 0은 닫힘 근거가 아님을 CI 문서에 명시), 인벤토리 생성기 `python3 docs/prd/gen_inventory.py --check`(rc 0), completeness(M0-05), 매니페스트 드리프트(M0-03), 부록 참조 검사 `python3 docs/prd/check_appendices.py docs/prd`(PASS), role_code_paths 실재 대조(M0-06), 프로필 빌드 매트릭스 19셀 최종 실행(M0-17 하네스와 테스트 빌드 정의, M0-20 파일럿 등록), 스토어 권한 대조, 신규 문자열 가드(M0-26), 매니페스트 시드 문자열 en/ko 검사(시드 생성 M0-04 이후 `python3 scripts/string_guard.py`, 기준선 불변 검사 `python3 scripts/string_guard.py --check-baseline-unchanged <PR 베이스 커밋>` diff 0(초기 PR은 기준선을 포함한 커밋을 증거로 사용, 이후 PR/M0-19는 PR 베이스 커밋 사용), 기준선 재생성 금지), SBOM 생성. SBOM은 CycloneDX JSON 형식으로 워크스페이스 전체 의존성을 대상으로 생성해 CI 산출물로 보관하고, 생성 실패 시 CI 실패로 한다. 19셀 물리 실행은 OS별 러너 분담 표(Windows·macOS·Linux·Android·iOS·Web·Server 셀을 어느 러너가 맡는지)로 동결하고 한 장비 로컬 실행을 전제하지 않는다. CI 예산은 셀별 실측 기준선을 기록하고, 최근 실행 중앙값(기준선 이후 최근 5회, 투입 시 조정) 대비 120%를 넘으면 실패로 한다. 단발 초과는 경고로 남기고, 연속 2회 이상 초과할 때만 실패로 한다(공유 러너 편차에 따른 오탐 방지). 시드 동결 전 잠정 매트릭스 결과는 게이트 증거로 쓰지 않으며, 동결 후 재실행 결과만 M0-21 증거로 인정한다. 각 이슈 수용 기준의 "CI 재현"은 이 이슈 투입 시점부터 성립하며, 투입 전에는 로컬 재현으로 판정한다(순환 해소).
 - 수용 기준:
   - [ ] 게이트 목록을 분모로, 각 게이트가 의도적 위반 커밋에서 실패함을 재현
   - [ ] SBOM 산출물 생성과 형식 검증, CI 소요 시간 기준선 기록과 중앙값 120% 규칙(단발 경고, 연속 실패) 동작
+  - [ ] 매니페스트 시드 문자열 en/ko 검사와 기준선 불변 검사가 M0-19 CI 투입 목록에 등록되고 실행됨
+  - [ ] 부록 참조 검사 `docs/prd/check_appendices.py`가 PASS하고 PRD-1 부록 H/E 검사 증거가 CI에 남음
 - 의존: M0-03, M0-05, M0-06, M0-17, M0-20, M0-25, M0-26. 크기: M. 게이트: **게이트**(완료 게이트 집행). PR 1개: 가능(게이트별 단계 투입이면 분할).
 
 ### M0-21. M0 게이트 검증 패키지

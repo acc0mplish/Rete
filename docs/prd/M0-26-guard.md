@@ -16,3 +16,6 @@
   - `python3 scripts/string_guard.py --write-baseline`은 동결 기준선을 만들 때만 쓰고 CI에서는 실행하지 않는다. 새 중국어 문자열을 허용하려고 기준선을 재생성하지 않는다.
 - 수용 기준 대응: fixture에 중국어 문자열을 추가하면 실패하고, 기존 잔존 문자열은 기준선으로 통과하며, 기준선 항목을 지우지 않고 문자열을 바꾸면 실패한다.
 - M0-19 인계: 매니페스트 시드 문자열 en/ko 검사는 시드 생성(M0-04) 뒤 M0-19 CI에서 실행한다. M0-04 이전에는 시드 문자열이 없으므로 이 가드에 포함하지 않는다. 이 노트는 인계 기록이며, 메인 세션이 M0-19 큐에 `python3 scripts/string_guard.py`(신규 문자열 가드, 매니페스트 시드 문자열 en/ko 검사는 M0-04 이후 실행)와 `python3 scripts/string_guard.py --check-baseline-unchanged <PR 베이스 커밋>`(기준선 diff 0)을 둘 다 등록한다. 워크플로 파일은 수정하지 않는다.
+
+## 중국어 제거 병행 트랙
+- 별도 이슈: [#39](https://github.com/acc0mplish/Rete/issues/39) — 소유자 Main, 완료 게이트: 제거 완료·로케일 모듈 분리(제거 완료 후)·가드 통과·기준선 불변 diff 0·v5 FAIL 0/WARN 0. M0 완료를 막지 않는다.

@@ -115,4 +115,4 @@
 - 경계 애매 4건의 식별자와 소유 모듈(`provisional_declarations`): PRD-1 4장은 4건을 식별자로 적지 않았다. E-02. 미결.
 - 데스크톱 세션 내 terminal 하위 세션(N7): 도입 시 별도 보안 검토. M1 범위 밖. 미결.
 - 메타데이터 누수 완화(T1)의 padding·cover traffic 도입 여부: 별도 결정. 미결.
-- 중국어 제거 트랙의 소유자와 완료 게이트(M0-26과 M0-issues 7장). 미결.
+- 중국어 제거 트랙의 소유자와 완료 게이트(M0-26과 M0-issues 7장): [이슈 #39](https://github.com/acc0mplish/Rete/issues/39) — 소유자 Main, 완료 게이트는 제거 완료·로케일 모듈 분리 순서(제거 완료 후)·가드 통과·기준선 불변 diff 0·v5 FAIL 0/WARN 0. M0 완료를 막지 않는다.
