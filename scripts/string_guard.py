@@ -14,6 +14,11 @@ grows, fails. File moves and removals do not change the multiset and pass.
 Exclusions come only from the explicit golden/fixture path list; comments and
 docs are always scanned.
 
+Baseline immutability: PRs must not regenerate the baseline. CI/R1 verifies
+that the baseline file diff against the base commit is 0. Updates to the
+baseline require a separate approved PR. --write-baseline is not for normal
+PR use.
+
 Usage:
   python3 scripts/string_guard.py
   python3 scripts/string_guard.py --root PATH --baseline PATH --excludes PATH

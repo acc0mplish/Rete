@@ -120,6 +120,19 @@ class StringGuardTests(unittest.TestCase):
         self.assertIn("FAIL:", result.stderr)
         self.assertIn("baseline 0 -> current 1", result.stderr)
 
+    def test_adding_han_to_existing_string_fails(self) -> None:
+        root, baseline, excludes = self.make_fixture(BASE_FILES)
+        self.write_file(
+            root,
+            "src/main.rs",
+            'fn main() { println!("hello ' + HAN_ITEM + '"); }\n',
+        )
+        self.git(root, "add", "-A")
+        result = self.run_guard(root, baseline, excludes)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("FAIL:", result.stderr)
+        self.assertIn("baseline 0 -> current 1", result.stderr)
+
     def test_removing_baseline_entry_fails(self) -> None:
         root, baseline, excludes = self.make_fixture(BASE_FILES)
         line = 'const title = "' + HAN_ITEM + '";'
@@ -130,6 +143,20 @@ class StringGuardTests(unittest.TestCase):
             if not row.startswith(digest + "\t")
         ]
         baseline.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        result = self.run_guard(root, baseline, excludes)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("baseline 0 -> current 1", result.stderr)
+
+    def test_changing_baseline_entry_fails(self) -> None:
+        root, baseline, excludes = self.make_fixture(BASE_FILES)
+        line = 'const title = "' + HAN_ITEM + '";'
+        digest = hashlib.sha256(line.encode("utf-8")).hexdigest()
+        replacement = "f" * 64
+        text = baseline.read_text(encoding="utf-8")
+        baseline.write_text(
+            text.replace(digest + "\t", replacement + "\t"),
+            encoding="utf-8",
+        )
         result = self.run_guard(root, baseline, excludes)
         self.assertEqual(result.returncode, 1)
         self.assertIn("baseline 0 -> current 1", result.stderr)
