@@ -10,7 +10,7 @@
 
 | ID | GitHub | 제목 | 상태 |
 |---|---|---|---|
-| M0-01 | [#2](https://github.com/acc0mplish/Rete/issues/2) | `airhand-module` 순수 코어 크레이트 골격과 어댑터 경계 | 열림 |
+| M0-01 | [#2](https://github.com/acc0mplish/Rete/issues/2) | `airhand-module` 순수 코어 크레이트 골격과 어댑터 경계 | 완료 |
 | M0-02 | [#12](https://github.com/acc0mplish/Rete/issues/12) | 매니페스트 스키마 타입과 검증 규칙 구현 | 열림 |
 | M0-03 | [#17](https://github.com/acc0mplish/Rete/issues/17) | 레지스트리 코드 생성과 드리프트 검사 | 열림 |
 | M0-04 | [#15](https://github.com/acc0mplish/Rete/issues/15) | 61종 매니페스트 시드 전 필드 생성 | 열림 |
@@ -32,18 +32,18 @@
 | M0-23 | [#22](https://github.com/acc0mplish/Rete/issues/22) | 승인·거부 variant 코덱과 append 인코딩 동결 집행 | 열림 |
 | M0-24 | [#23](https://github.com/acc0mplish/Rete/issues/23) | 판정 입력 조립 어댑터 | 열림 |
 | M0-25 | [#25](https://github.com/acc0mplish/Rete/issues/25) | 프런트엔드 모듈 경계 (lazy chunk·registry-driven UI) | 열림 |
-| M0-26 | [#8](https://github.com/acc0mplish/Rete/issues/8) | 신규 문자열 en/ko 가드와 중국어 제거 트랙 연결 | 열림 |
+| M0-26 | [#8](https://github.com/acc0mplish/Rete/issues/8) | 신규 문자열 en/ko 가드와 중국어 제거 트랙 연결 | 완료 |
 | M0-27 | [#14](https://github.com/acc0mplish/Rete/issues/14) | P7 rate limit 신규 계수 구현 (호스트 측) | 열림 |
 
 ## M0 선행 errata (5)
 
 | ID | GitHub | 제목 | 상태 |
 |---|---|---|---|
-| E-01 | [#4](https://github.com/acc0mplish/Rete/issues/4) | PRD-1 부록 H 조건 산문·core.identity 자기 행·agent 죽은 노드 | 열림 |
-| E-02 | [#5](https://github.com/acc0mplish/Rete/issues/5) | PRD-1 부록 E 참조·정본 교차 참조 검사·P7 계수 잔여·provisional 매핑 | 열림 |
-| E-03 | [#3](https://github.com/acc0mplish/Rete/issues/3) | 매니페스트 나머지 필드 값·기본값, 감사 이벤트 대응, 설정 스키마 필드, 소비자 없는 필드의 단계 배정 | 열림 |
-| E-04 | [#6](https://github.com/acc0mplish/Rete/issues/6) | PRD-2 negotiated 하한 전달·큐 공정성·malformed envelope 처분표 | 열림 |
-| E-08 | [#7](https://github.com/acc0mplish/Rete/issues/7) | 판정 입력 의미론 동결 (M0 선행) | 열림 |
+| E-01 | [#4](https://github.com/acc0mplish/Rete/issues/4) | PRD-1 부록 H 조건 산문·core.identity 자기 행·agent 죽은 노드 | 완료 |
+| E-02 | [#5](https://github.com/acc0mplish/Rete/issues/5) | PRD-1 부록 E 참조·정본 교차 참조 검사·P7 계수 잔여·provisional 매핑 | 완료 |
+| E-03 | [#3](https://github.com/acc0mplish/Rete/issues/3) | 매니페스트 나머지 필드 값·기본값, 감사 이벤트 대응, 설정 스키마 필드, 소비자 없는 필드의 단계 배정 | 완료 |
+| E-04 | [#6](https://github.com/acc0mplish/Rete/issues/6) | PRD-2 negotiated 하한 전달·큐 공정성·malformed envelope 처분표 | 완료 |
+| E-08 | [#7](https://github.com/acc0mplish/Rete/issues/7) | 판정 입력 의미론 동결 (M0 선행) | 완료 |
 
 ## M1 선행 errata (2)
 
