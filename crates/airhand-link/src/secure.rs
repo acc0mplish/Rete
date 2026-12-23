@@ -738,6 +738,9 @@ pub trait PairingAttempt: Send {
     fn code(&self) -> &str;
     /// 在本机同一把锁下检查代际并记住控制端，成功才返回 true。
     fn complete(self: Box<Self>, key: PublicKey, name: &str) -> bool;
+    /// Abandon this reservation without charging the failed-attempt budget or the global
+    /// pairing lock (used when the attempt is rejected by a rate limit).
+    fn cancel(self: Box<Self>);
 }
 
 /// 被控端：自己是谁，认得哪些控制端，配对尝试的本机预算（见 [`crate::host::pairing`]，各平台自己保存）。
@@ -932,6 +935,11 @@ where
     if let Some(limits) = p.gate.limits()
         && !limits.admit_handshake(&secured.peer)
     {
+        // A rate-limit rejection is not a pairing failure: release the booking made at
+        // handshake start without charging the global pairing failure budget.
+        if let Some(attempt) = pairing.take() {
+            attempt.cancel();
+        }
         fail(send, HandshakeError::PairingUnavailable).await;
         bail!("too many handshake attempts from this controller");
     }
@@ -1115,6 +1123,9 @@ mod tests {
             self.gate.known.lock().unwrap().insert(key);
             self.completed = true;
             true
+        }
+        fn cancel(mut self: Box<Self>) {
+            self.completed = true;
         }
     }
     impl Drop for TestAttempt<'_> {
@@ -1483,6 +1494,78 @@ mod tests {
         gate.known.lock().unwrap().insert(*other.public());
         let (c, h) = run(&gate, &other, host_key, None).await;
         assert!(c.is_ok());
+        assert!(h.is_ok());
+    }
+
+    /// A Pairing attempt rejected by the pairing-key limit releases its pairing booking
+    /// without charging the global pairing failure budget: repeated rejections must not
+    /// lock global pairing, and another controller can still pair.
+    #[tokio::test]
+    async fn rate_limited_pairing_attempts_do_not_lock_global_pairing() {
+        let gate = TestGate::new(Some("482913"));
+        let me = Identity::generate();
+        for _ in 0..crate::host::limits::PAIRING_KEY_LIMIT {
+            assert!(gate.limits.admit_handshake(me.public()));
+        }
+        assert!(!gate.limits.admit_handshake(me.public()));
+        for _ in 0..crate::host::pairing::MAX_FAILURES {
+            let (c, h) = run(&gate, &me, None, Some("482913")).await;
+            assert!(h.is_err());
+            assert_eq!(problem(c), Problem::PairingUnavailable);
+        }
+        assert_eq!(gate.failures.load(Ordering::Relaxed), 0);
+        assert!(!gate.is_known(me.public()));
+        let fresh = Identity::generate();
+        let (c, h) = run(&gate, &fresh, None, Some("482913")).await;
+        assert!(c.is_ok(), "{:?}", c.err());
+        assert!(h.is_ok());
+        assert!(gate.is_known(fresh.public()));
+    }
+
+    /// Pairing-key budget is charged only once the peer static key is derivable (after
+    /// Noise authenticates it). Malformed/unknown inits, bad host keys and wrong pairing
+    /// codes do not consume it (the last are counted by the global pairing budget).
+    #[tokio::test]
+    async fn pairing_key_budget_ignores_attempts_without_a_peer_key() {
+        let gate = TestGate::new(Some("482913"));
+        let me = Identity::generate();
+        for _ in 0..crate::host::limits::PAIRING_KEY_LIMIT - 1 {
+            assert!(gate.limits.admit_handshake(me.public()));
+        }
+        for _ in 0..crate::host::limits::PAIRING_KEY_LIMIT {
+            for init in [
+                framing::to_vec(&HandshakeInit {
+                    pattern: Pattern::Unknown(7),
+                    pake: None,
+                    noise: vec![1, 2, 3],
+                }),
+                vec![0xff; 3],
+            ] {
+                let ((_cr, _cw), (hr, mut hw)) = pipes();
+                assert!(
+                    respond(&init, &mut hw, async { Ok(hr) }, responder(&gate))
+                        .await
+                        .is_err()
+                );
+            }
+        }
+        // Bad host key (IK decrypt fails) also has no peer key to charge.
+        let stale = *Identity::generate().public();
+        for _ in 0..crate::host::limits::PAIRING_KEY_LIMIT {
+            let (c, h) = run(&gate, &me, Some(stale), None).await;
+            assert_eq!(problem(c), Problem::HostKeyChanged);
+            assert!(h.is_err());
+        }
+        // Wrong pairing codes cannot be attributed to a peer key either.
+        for _ in 0..crate::host::limits::PAIRING_KEY_LIMIT {
+            let (c, h) = run(&gate, &me, None, Some("000000")).await;
+            assert_eq!(problem(c), Problem::PairingFailed);
+            assert!(h.is_err());
+        }
+        // The 10th keyed attempt for this peer is still allowed.
+        gate.known.lock().unwrap().insert(*me.public());
+        let (c, h) = run(&gate, &me, Some(*gate.me.public()), None).await;
+        assert!(c.is_ok(), "{:?}", c.err());
         assert!(h.is_ok());
     }
 

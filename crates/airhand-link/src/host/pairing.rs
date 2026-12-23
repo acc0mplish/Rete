@@ -248,6 +248,14 @@ impl PairingAttempt for Attempt<'_> {
         self.pairing.store.changed(&st.saved);
         true
     }
+
+    fn cancel(mut self: Box<Self>) {
+        let mut st = self.pairing.lock();
+        if st.generation == self.generation {
+            st.pending = st.pending.saturating_sub(1);
+        }
+        self.completed = true;
+    }
 }
 
 impl Drop for Attempt<'_> {
@@ -409,6 +417,29 @@ mod tests {
         assert!(p.state().locked);
         assert!(store.last().locked, "the lock is saved across restarts");
         assert!(p.begin().is_none());
+    }
+
+    /// Cancelling a rate-limited pairing booking releases the pending slot without
+    /// charging the failed-attempt budget or locking global pairing.
+    #[test]
+    fn cancelling_a_pairing_booking_does_not_spend_the_budget() {
+        let store = Saved::default();
+        let p = Pairing::new(None, store.clone());
+        for _ in 0..MAX_FAILURES {
+            p.begin().expect("booking still available").cancel();
+        }
+        assert_eq!(p.pending(), 0);
+        assert!(!p.state().locked);
+        p.begin().expect("booking still available").cancel();
+        // A real failed attempt still charges the budget and locks after five.
+        drop(p.begin().unwrap());
+        assert_eq!(p.pending(), 0);
+        assert!(!p.state().locked);
+        for _ in 0..MAX_FAILURES - 1 {
+            drop(p.begin().unwrap());
+        }
+        assert!(p.state().locked);
+        assert!(store.last().locked);
     }
 
     /// The per-pairing-key limit is separate from the global pairing lock: changing the
