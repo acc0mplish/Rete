@@ -998,7 +998,7 @@ where
 }
 
 /// 告诉控制端握手失败了（明文，见 `HandshakeReply::error`）。发不出去也没关系
-async fn fail<W: AsyncWrite + Unpin>(send: &mut W, e: HandshakeError) {
+pub(crate) async fn fail<W: AsyncWrite + Unpin>(send: &mut W, e: HandshakeError) {
     let _ = send_step(
         send,
         &HandshakeReply {

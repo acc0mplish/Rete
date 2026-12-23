@@ -931,6 +931,161 @@ mod tests {
         assert_eq!(calls, [DeviceAction::Shutdown]);
     }
 
+    /// P7 미확인 핸드셰이크: 호스트 전체 동시 8개. 핸드셰이크 시작에 자리를 잡고 9번째는 거부하며,
+    /// Confirm을 받으면 자리를 돌려준다.
+    #[tokio::test]
+    async fn unconfirmed_handshakes_are_capped_at_eight_and_confirm_releases_a_slot() {
+        use crate::Problem;
+        use crate::controller::establish;
+        use crate::host::limits::{HostLimits, MAX_UNCONFIRMED_HANDSHAKES};
+        use crate::host::streams::HostStreams;
+        use crate::lanes::Router;
+        use crate::secure::{Identity, InitiatorParams, controller_intro, initiate};
+        use airhand_proto::handshake::PublicKey;
+
+        struct Limited {
+            me: Identity,
+            limits: Arc<HostLimits>,
+        }
+        impl Gate for Limited {
+            fn identity(&self) -> Identity {
+                self.me.clone()
+            }
+            fn is_known(&self, _: &PublicKey) -> bool {
+                true
+            }
+            fn limits(&self) -> Option<&Arc<HostLimits>> {
+                Some(&self.limits)
+            }
+        }
+
+        let host_me = Identity::generate();
+        let limits = Arc::new(HostLimits::new());
+        let gate = Limited {
+            me: host_me.clone(),
+            limits: limits.clone(),
+        };
+        let intro = controller_intro("ctl", "test", Default::default(), false, vec![], false);
+        let (kick, _) = watch::channel(ByeReason::Kicked);
+
+        struct Live {
+            io: HostStreams,
+            initiator: crate::secure::Initiator,
+            client: quinn::Connection,
+            client_router: Arc<Router>,
+            _h: OwnedTask<()>,
+            _c: OwnedTask<()>,
+        }
+        async fn start(
+            host_me: &Identity,
+            intro: &airhand_proto::handshake::ControllerIntro,
+            gate: &Limited,
+            kick: &watch::Sender<ByeReason>,
+            sid: u64,
+            me: &Identity,
+        ) -> Live {
+            let (initiator, init) = initiate(InitiatorParams {
+                code: 123_456,
+                me,
+                host_key: Some(*host_me.public()),
+                pairing: None,
+                intro,
+            })
+            .unwrap();
+            let (client, host) = crate::tests::quic_pair().await;
+            let (client_router, _c) = Router::start(&client);
+            let (router, _h) = Router::start(&host);
+            let inc = Incoming {
+                conn: host,
+                router,
+                session_id: sid,
+                init,
+                code: 123_456,
+                peer: airhand_proto::signal::Peer {
+                    name: "ctl".into(),
+                    ip: "127.0.0.1".parse().unwrap(),
+                },
+                kick: kick.subscribe(),
+                direct: None,
+                file_limit: None,
+            };
+            let (io, _) = HostStreams::open(&inc, 1, 1, gate).await.unwrap();
+            Live {
+                io,
+                initiator,
+                client,
+                client_router,
+                _h,
+                _c,
+            }
+        }
+
+        let mut held = Vec::new();
+        for sid in 1..=MAX_UNCONFIRMED_HANDSHAKES as u64 {
+            let me = Identity::generate();
+            held.push(start(&host_me, &intro, &gate, &kick, sid, &me).await);
+        }
+        assert_eq!(limits.unconfirmed(), MAX_UNCONFIRMED_HANDSHAKES);
+
+        // 9번째: 핸드셰이크 시작에서 거부되고 컨트롤러는 RateLimited를 받는다.
+        let me9 = Identity::generate();
+        let (initiator9, init9) = initiate(InitiatorParams {
+            code: 123_456,
+            me: &me9,
+            host_key: Some(*host_me.public()),
+            pairing: None,
+            intro: &intro,
+        })
+        .unwrap();
+        let (client9, host9) = crate::tests::quic_pair().await;
+        let (client_router9, _c9) = Router::start(&client9);
+        let (router9, _h9) = Router::start(&host9);
+        let inc9 = Incoming {
+            conn: host9,
+            router: router9,
+            session_id: 9,
+            init: init9,
+            code: 123_456,
+            peer: airhand_proto::signal::Peer {
+                name: "ctl".into(),
+                ip: "127.0.0.1".parse().unwrap(),
+            },
+            kick: kick.subscribe(),
+            direct: None,
+            file_limit: None,
+        };
+        let (c, h) = tokio::join!(
+            establish(&client_router9, &client9, 9, initiator9),
+            HostStreams::open(&inc9, 1, 1, &gate),
+        );
+        assert!(h.is_err());
+        assert_eq!(
+            Problem::from_error(c.err().unwrap(), Problem::failed),
+            Problem::RateLimited
+        );
+        assert_eq!(limits.unconfirmed(), MAX_UNCONFIRMED_HANDSHAKES);
+
+        // 1번 세션을 Confirm하면 자리가 하나 돌아온다.
+        let first = held.remove(0);
+        let established = establish(&first.client_router, &first.client, 1, first.initiator)
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while limits.unconfirmed() == MAX_UNCONFIRMED_HANDSHAKES {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the confirmation did not release the slot");
+        assert_eq!(limits.unconfirmed(), MAX_UNCONFIRMED_HANDSHAKES - 1);
+
+        // 이제 새 핸드셰이크가 들어온다.
+        let me10 = Identity::generate();
+        let extra = start(&host_me, &intro, &gate, &kick, 10, &me10).await;
+        assert_eq!(limits.unconfirmed(), MAX_UNCONFIRMED_HANDSHAKES);
+        drop((held, extra, established, first.io));
+    }
+
     #[tokio::test]
     async fn a_kick_during_the_handshake_prevents_start() {
         // current-thread runtime: send before yielding, so drive first sees the pending kick.

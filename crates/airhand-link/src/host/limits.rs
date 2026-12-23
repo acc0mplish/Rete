@@ -1,39 +1,47 @@
-//! 被控端进程内的限速（PRD-1 3장 P7 rate limit 계수표의 신규 호스트 행）。
+//! Host-process rate limits (PRD-1 section 3 P7 count table, new host rows).
 //!
-//! * 페어링 키：상대 공개키 해시마다 슬라이딩 60초에 10회. 넘으면 5분 거부.
-//!   판정 시점에 정상 상대와 IK 재생을 구분할 수 없으므로 면제가 없고, 거부된 시도도 계수한다.
-//!   전역 페어링 잠금([`super::pairing::MAX_FAILURES`])과는 별개다.
+//! * Pairing key: per peer public-key hash, sliding 60 seconds, 10 attempts. Over the limit:
+//!   reject for 5 minutes. At decision time a normal peer and an IK replay cannot be told
+//!   apart, so there are no exemptions and rejected attempts count too. Separate from the
+//!   global pairing failure lock ([`super::pairing::MAX_FAILURES`]).
+//! * Unconfirmed handshakes: host-wide concurrent cap of 8, acquired at handshake start and
+//!   released when the controller confirms (or the handshake/session ends).
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use airhand_proto::handshake::PublicKey;
 use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
-/// 페어링 키의 슬라이딩 윈도
+/// Sliding window for pairing-key attempts.
 pub const PAIRING_KEY_WINDOW: Duration = Duration::from_secs(60);
-/// 페어링 키의 윈도 안 상한
+/// Maximum attempts per pairing key inside the window.
 pub const PAIRING_KEY_LIMIT: usize = 10;
-/// 상한을 넘은 뒤 거부하는 시간
+/// Rejection period after the limit is exceeded.
 pub const PAIRING_KEY_REJECT: Duration = Duration::from_secs(5 * 60);
+/// Host-wide concurrent unconfirmed handshake limit.
+pub const MAX_UNCONFIRMED_HANDSHAKES: usize = 8;
 
-/// 이 수보다 많은 키가 쌓이면 오래된 항목을 정리한다
+/// Prune stale keys once the map grows past this.
 const MAX_TRACKED_KEYS: usize = 4096;
 
 #[derive(Default)]
 struct KeyHits {
-    /// 윈도 안의 시도 시각 (거부된 시도도 포함)
+    /// Attempt timestamps inside the window (rejected attempts included).
     hits: VecDeque<Instant>,
-    /// 이 시각까지 거부한다
+    /// Reject until this instant.
     blocked_until: Option<Instant>,
 }
 
-/// 被控端一个进程一份的限速状态（桌面版和 Android 各自在自己的 `Gate` 里持有一份）
+/// One instance per host process (desktop and Android each hold one in their `Gate`).
 #[derive(Default)]
 pub struct HostLimits {
     pairing_keys: Mutex<HashMap<[u8; 32], KeyHits>>,
+    /// Number of unconfirmed (pre-Confirm) handshakes in flight.
+    unconfirmed: AtomicUsize,
 }
 
 impl HostLimits {
@@ -41,14 +49,31 @@ impl HostLimits {
         Self::default()
     }
 
-    /// 페어링 키：상대 공개키의 SHA-256 해시
+    /// Reserve one unconfirmed handshake slot at handshake start. `None` when
+    /// [`MAX_UNCONFIRMED_HANDSHAKES`] are already in flight, meaning reject.
+    /// The returned guard releases the slot when dropped (on Confirm or when the handshake/session ends).
+    pub fn begin_unconfirmed(self: &Arc<Self>) -> Option<UnconfirmedSlot> {
+        let before = self.unconfirmed.fetch_add(1, Ordering::AcqRel);
+        if before >= MAX_UNCONFIRMED_HANDSHAKES {
+            self.unconfirmed.fetch_sub(1, Ordering::AcqRel);
+            return None;
+        }
+        Some(UnconfirmedSlot(self.clone()))
+    }
+
+    /// Number of unconfirmed handshakes in flight right now.
+    pub fn unconfirmed(&self) -> usize {
+        self.unconfirmed.load(Ordering::Acquire)
+    }
+
+    /// Pairing key: SHA-256 hash of the peer public key.
     pub fn pairing_key(peer: &PublicKey) -> [u8; 32] {
         Sha256::digest(peer).into()
     }
 
-    /// 记一次握手尝试，返回这次是否放行。
-    /// 先计数再判断：被拒绝的尝试也计入滑动窗；超过 [`PAIRING_KEY_LIMIT`] 时从这一刻起拒绝
-    /// [`PAIRING_KEY_REJECT`]。
+    /// Count one handshake attempt and return whether it is allowed.
+    /// The attempt is recorded before the check (rejected attempts count toward the window);
+    /// once the window holds more than [`PAIRING_KEY_LIMIT`], reject for [`PAIRING_KEY_REJECT`].
     pub fn admit_handshake(&self, peer: &PublicKey) -> bool {
         let now = Instant::now();
         let key = Self::pairing_key(peer);
@@ -86,18 +111,29 @@ impl HostLimits {
     }
 }
 
+/// A reserved unconfirmed-handshake slot; releases on drop.
+pub struct UnconfirmedSlot(Arc<HostLimits>);
+
+impl Drop for UnconfirmedSlot {
+    fn drop(&mut self) {
+        self.0.unconfirmed.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn pairing_key_limits_are_frozen() {
+    fn host_rate_limit_values_are_frozen() {
         assert_eq!(PAIRING_KEY_LIMIT, 10);
         assert_eq!(PAIRING_KEY_WINDOW, Duration::from_secs(60));
         assert_eq!(PAIRING_KEY_REJECT, Duration::from_secs(5 * 60));
+        assert_eq!(MAX_UNCONFIRMED_HANDSHAKES, 8);
     }
 
-    /// 60초 안에 10회까지 허용; 11번째는 거부하고 5분 잠근다; 다른 공개키는 영향을 받지 않는다
+    /// Up to 10 attempts in 60 seconds pass; the 11th is rejected and locked for 5 minutes.
+    /// Other public keys are unaffected.
     #[tokio::test]
     async fn pairing_key_allows_ten_in_a_minute_then_rejects_five_minutes() {
         tokio::time::pause();
@@ -109,16 +145,16 @@ mod tests {
         }
         assert!(limits.admit_handshake(&other), "keys are independent");
 
-        // 第 11 次（在 60 秒内）拒绝，并锁 5 分钟
+        // 11th attempt (inside 60 seconds): rejected and locked for 5 minutes.
         assert!(!limits.admit_handshake(&peer));
         tokio::time::advance(PAIRING_KEY_REJECT - Duration::from_secs(1)).await;
-        // 锁还要 1 秒，窗口里早先的 10 次早已滑出也不能放行
+        // One second left on the lock; earlier hits slid out of the window but this still fails.
         assert!(!limits.admit_handshake(&peer));
         tokio::time::advance(Duration::from_secs(1)).await;
         assert!(limits.admit_handshake(&peer));
     }
 
-    /// 滑动窗口：刚好过了 60 秒，最早的那次滑出窗口
+    /// Sliding window: after exactly 60 seconds the oldest attempt slides out.
     #[tokio::test]
     async fn pairing_key_window_slides() {
         tokio::time::pause();
@@ -138,7 +174,7 @@ mod tests {
         assert!(limits.admit_handshake(&peer2), "the old hits slid out");
     }
 
-    /// 被拒绝的尝试也计入窗口：锁过期前攒下的拒绝仍会重新触发上锁
+    /// Rejected attempts are counted: rejected retries near lock expiry re-trigger the lock.
     #[tokio::test]
     async fn rejected_attempts_are_counted() {
         tokio::time::pause();
@@ -148,13 +184,32 @@ mod tests {
             assert!(limits.admit_handshake(&peer));
         }
         assert!(!limits.admit_handshake(&peer));
-        // 锁还剩 50 秒时连续打 10 次（都被拒），每次都计数
+        // 50 seconds before the lock expires, hammer 10 more attempts (all rejected, all counted).
         tokio::time::advance(PAIRING_KEY_REJECT - Duration::from_secs(50)).await;
         for _ in 0..PAIRING_KEY_LIMIT {
             assert!(!limits.admit_handshake(&peer));
         }
-        // 原锁已过期，但最近 60 秒的 10 次拒绝还在窗口里，这次就是第 11 次
+        // The original lock expired, but the 10 rejected attempts are still in the window.
         tokio::time::advance(Duration::from_secs(50)).await;
         assert!(!limits.admit_handshake(&peer));
+    }
+
+    /// Unconfirmed handshakes are capped at 8 host-wide; releasing a slot lets the next in.
+    #[test]
+    fn unconfirmed_handshakes_cap_and_release_on_drop() {
+        let limits = Arc::new(HostLimits::new());
+        let mut held: Vec<_> = (0..MAX_UNCONFIRMED_HANDSHAKES)
+            .map(|_| limits.begin_unconfirmed().expect("under the cap"))
+            .collect();
+        assert_eq!(limits.unconfirmed(), MAX_UNCONFIRMED_HANDSHAKES);
+        assert!(limits.begin_unconfirmed().is_none());
+        assert_eq!(limits.unconfirmed(), MAX_UNCONFIRMED_HANDSHAKES);
+        held.pop();
+        let extra = limits.begin_unconfirmed().expect("a slot was released");
+        assert_eq!(limits.unconfirmed(), MAX_UNCONFIRMED_HANDSHAKES);
+        drop(held);
+        assert_eq!(limits.unconfirmed(), 1);
+        drop(extra);
+        assert_eq!(limits.unconfirmed(), 0);
     }
 }

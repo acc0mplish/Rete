@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use airhand_proto::datagram;
 use airhand_proto::framing;
-use airhand_proto::handshake::{Confirm, ExtensionPosition, PublicKey, SessionMode};
+use airhand_proto::handshake::{Confirm, ExtensionPosition, HandshakeError, PublicKey, SessionMode};
 use airhand_proto::session::{
     ControllerDatagram, ControllerMsg, DirectOffer, HostDatagram, InputEvent, MAX_CLIPBOARD_TEXT,
     QualitySettings, StreamView,
@@ -395,6 +395,18 @@ impl HostStreams {
         let (mut inbox, registration) = inc.router.register(session_id);
         // 握手的回答写进本端的控制通道；控制端要等收到回答才开它的，用到时再等
         let mut send = open_lane(conn, session_id, SessionLane::Control).await?;
+        // P7 미확인 핸드셰이크: 핸드셰이크 시작에 호스트 전체 동시 8개 자리를 잡는다.
+        // Confirm을 받거나 핸드셰이크/세션이 끝나면 가드가 풀리며 돌려준다.
+        let unconfirmed = match gate.limits() {
+            Some(limits) => match limits.begin_unconfirmed() {
+                Some(slot) => Some(slot),
+                None => {
+                    secure::fail(&mut send, HandshakeError::RateLimited).await;
+                    anyhow::bail!("too many unconfirmed handshakes");
+                }
+            },
+            None => None,
+        };
         let (r, control_in) = secure::respond(
             &inc.init,
             &mut send,
@@ -530,6 +542,7 @@ impl HostStreams {
             mic: (inbox.audio, secured.audio.opener),
             express,
             confirm: confirm_tx,
+            unconfirmed,
             control_tx,
             bulk_tx,
             answers: answers_tx,
@@ -627,6 +640,8 @@ struct Readers {
     express: Express,
     /// 解开了控制端的确认
     confirm: oneshot::Sender<()>,
+    /// Unconfirmed-handshake slot: released once the Confirm frame decodes.
+    unconfirmed: Option<super::limits::UnconfirmedSlot>,
     control_tx: mpsc::Sender<Request>,
     bulk_tx: mpsc::Sender<Request>,
     /// 直连的回答交给直连任务
@@ -648,6 +663,7 @@ async fn read_all(r: Readers) -> Result<()> {
         mic: (mut mic_rx, mut mic_opener),
         express,
         confirm,
+        unconfirmed,
         control_tx,
         bulk_tx,
         answers,
@@ -743,6 +759,8 @@ async fn read_all(r: Readers) -> Result<()> {
             .context("the controller's first frame isn't a handshake confirmation")?;
         express.heard();
         let _ = confirm.send(());
+        // Confirm 도착: 미확인 핸드셰이크 자리를 돌려준다.
+        drop(unconfirmed);
         // 这一串过时的输入已经换成了一个"释放所有按键"
         let mut released = false;
         while let Some(m) = next_msg::<ControllerMsg>(&mut control, SessionLane::Control).await? {
@@ -1153,6 +1171,7 @@ mod tests {
             mic: (mic_rx, test_lane(false).1),
             express: express.clone(),
             confirm: oneshot::channel().0,
+            unconfirmed: None,
             control_tx: mpsc::channel(1).0,
             bulk_tx: mpsc::channel(1).0,
             answers: mpsc::channel(1).0,
@@ -1244,6 +1263,7 @@ mod tests {
                 mic: (mic_rx, test_lane(false).1),
                 express: Express::new(|_| {}),
                 confirm,
+                unconfirmed: None,
                 control_tx,
                 bulk_tx: mpsc::channel(1).0,
                 answers: mpsc::channel(1).0,
