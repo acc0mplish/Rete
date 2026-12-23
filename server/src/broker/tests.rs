@@ -1051,6 +1051,8 @@ async fn session_lane_limits_reject_oversized_control_and_wrong_lanes() {
             establish(&ctrl_router, &ctrl.conn, grant.session_id, initiator)
         );
         let ((mut host_io, _), mut link) = (host_io.unwrap(), link.unwrap());
+        host_io.incoming.confirmation().await.unwrap();
+        host_io.incoming.confirmed();
         let text = "x".repeat(100_000);
         // 大剪贴板在大块通道上有效。
         let mut frame = framing::encode(&ControllerMsg::Clipboard { text: text.clone() });
@@ -1966,6 +1968,8 @@ async fn clipboard_files_cross_the_relay_both_ways() {
     };
     let (info, (mut session, _kick)) = tokio::join!(connecting, accepting);
     let sid = info.unwrap().sid;
+    session.incoming.confirmation().await.unwrap();
+    session.incoming.confirmed();
     let host_files = session
         .files
         .clone()

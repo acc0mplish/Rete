@@ -4,12 +4,12 @@
 //! 慢慢就会不一样。现在它们只在这里：
 //!
 //! ```text
-//! 端到端握手（配对过的、输对了配对码的）→ 控制端确认了 → start：Hello、画面…… → confirmed：显示它
+//! End-to-end handshake (paired or correct pairing code) -> controller confirmed -> start: Hello, video... -> confirmed: show it
 //! ```
 //!
-//! * 握手确认前不做平台侧的事（P7）：控制端的确认（控制通道第一帧）到了才 [`Platform::start`]（发 Hello、
-//!   开始采集、配置、声音）和 [`Platform::confirmed`]（显示它、应用防窥等）；[`CONFIRM_TIMEOUT`] 等不到确认就结束
-//!   （见 `airhand_proto::handshake` 的"确认"）；
+//! * No platform-side work before handshake confirmation (P7): call [`Platform::start`] (send Hello,
+//!   start capture, setup, audio) and [`Platform::confirmed`] (show it, apply privacy, etc.); [`CONFIRM_TIMEOUT`] ends the session without confirmation
+//!   (see "confirmation" in `airhand_proto::handshake`);
 //! * 一直回应 Ping，[`PEER_TIMEOUT`] 收不到控制端的任何消息算失联。Ping 和画面确认（控制数据报）在读任务里
 //!   就处理了（确认交给 [`Platform::acks`]），不等这里：这里可能正等着平台重建编码管线（见 [`super::HostStreams`]）；
 //! * 本机用户断开所有控制端（[`Incoming::kick`]）时发 [`HostMsg::Bye`]，然后结束；
@@ -255,19 +255,19 @@ pub trait Platform: Send {
     type Event: Send;
 
     /// 控制端确认了握手（见 `airhand_proto::handshake` 的"确认"）：是真的在连，这时才在托盘、列表里显示它、
-    /// 提醒本机用户、应用防窥模式等。在 [`Platform::start`] 之后调用（确认前不做这些，见 P7）
+    /// Notify the local user, apply privacy mode, etc. Called after [`Platform::start`] (never before Confirm; see P7)
     fn confirmed(&mut self) {}
 
-    /// 画面确认交给谁。确认之后取一次；确认在读任务里就交给它，不经过 [`Platform::request`]
+    /// Who receives video acks. Taken once after confirmation; acks are handed over in the reader task, bypassing [`Platform::request`]
     fn acks(&self) -> Arc<dyn Acks>;
 
-    /// 控制端麦克风的声音交给谁。允许控制时，和画面确认一样确认之后在读任务里就交给它。
+    /// Who receives controller mic audio. When control is allowed, hand it over in the reader task after confirmation, like video acks.
     /// 默认没有（收到的丢掉）：这个平台不接麦克风
     fn mic(&self) -> Option<Arc<dyn MicSink>> {
         None
     }
 
-    /// 会话开始（握手确认之后才调用）：发 [`HostMsg::Hello`] 和开始时的提示，开始采集、配置、声音
+    /// Session start (called only after handshake confirmation): send [`HostMsg::Hello`] and startup notices, start capture, setup, and audio
     fn start(&mut self, start: Start) -> impl Future<Output = Result<()>> + Send;
 
     /// 执行控制端的请求。返回错误时会话结束
@@ -388,8 +388,8 @@ impl<A: Platform, B: Platform> Platform for Either<A, B> {
 /// * `gate`：让不让这个控制端进来（拒绝时返回错误，还没有调用 `platform`）；
 /// * `video_queue` / `audio_queue`：画面、声音的发送队列有多长（见 [`HostStreams::open`]）；
 /// * `on_action`：仅在设备操作会话确认后调用一次，不创建普通会话的 `platform`；
-/// * `platform`：握手通过之后建起这个会话的平台部分；控制端确认了才调用 [`Platform::start`] 和
-///   [`Platform::confirmed`]（确认前不做平台侧的事，见 P7）。
+/// * `platform`: build this session's platform part after handshake admission; call [`Platform::start`] and
+///   [`Platform::confirmed`] (no platform-side work before Confirm; see P7).
 pub async fn serve<P, F, A>(
     inc: Incoming,
     gate: &dyn Gate,
@@ -485,7 +485,7 @@ where
 }
 
 /// 会话的主循环（见模块说明）。正常结束（控制端断开、发了 Bye）时为 `Ok`。
-/// `started`：控制端确认了握手、会话开始了之后调用：这时才开始建直连（见 [`crate::direct`]）
+/// `started`: called after the controller confirms the handshake and the session starts; direct paths start only then (see [`crate::direct`])
 #[allow(clippy::too_many_arguments)]
 async fn drive<P: Platform>(
     session_id: u64,
@@ -553,7 +553,7 @@ async fn drive<P: Platform>(
                 }
                 confirmed = true;
                 info!(session_id, "the controller confirmed the handshake");
-                // 握手确认前不做平台侧的事（P7）：请求、采集、声音、mic、files、直连都在这里之后。
+                // No platform-side work before handshake confirmation (P7): requests, capture, audio, mic, files, and direct path all happen after this.
                 let mut announce = None;
                 let mut applied_view_only = None;
                 if desktop {
@@ -574,13 +574,13 @@ async fn drive<P: Platform>(
                 if let Some(files) = files {
                     files.set_paused(view_only);
                 }
-                // 模式状态定下来之后才让 files、摄像头等确认后的任务开始。
+                // Only after the mode state is settled do post-confirm tasks (files, camera, etc.) start.
                 incoming.confirmed();
                 if !view_only {
                     incoming.set_mic(platform.mic());
                 }
                 incoming.set_acks(platform.acks());
-                // 不等确认就开始采集的时代结束了：Confirm 之后才开始平台会话
+                // Capture no longer starts before confirmation: the platform session starts only after Confirm.
                 platform
                     .start(Start {
                         settings: admitted.settings,
@@ -593,7 +593,7 @@ async fn drive<P: Platform>(
                 if let Some((on, locked)) = announce {
                     out.send(&HostMsg::ViewOnly { on, locked })?;
                 }
-                // 握手期间本机改成仅观看：Start 之后才把模式变化交给平台（不能在 Start 前请求）。
+                // Host switched to view-only during the handshake: hand the mode change to the platform after Start (never request it before Start).
                 if let Some(on) = applied_view_only {
                     platform.request(Request::ViewOnly(on)).await?;
                 }
@@ -1301,7 +1301,7 @@ mod tests {
     #[tokio::test]
     async fn requests_reach_the_platform_and_pings_are_answered() {
         let mut h = session(Admission::Paired);
-        // 确认之后才启动平台会话、把确认交给平台
+        // Start the platform session and hand over confirmation only after Confirm
         h.settle().await;
         h.datagram(ControllerDatagram::Ping { t: 5 });
         h.send(ControllerMsg::Input {
@@ -1336,7 +1336,7 @@ mod tests {
         ));
         assert_eq!(*h.pongs.lock().unwrap(), [5]);
         let mut log = h.log.take();
-        // 平台自己的事、读任务直接交给平台的画面确认，和控制端的其它消息谁先谁后不一定
+        // Platform events and video acks delivered directly by the reader task may interleave with other controller messages
         for c in [Call::Confirmed, Call::Event(9), Call::Ack(3, 9)] {
             remove(&mut log, c);
         }
@@ -1360,8 +1360,8 @@ mod tests {
         assert!((&mut h.task).await.unwrap().is_ok());
     }
 
-    /// Confirm 之前没有平台侧的事：不开采集/编码（Start）、不应用防窥或显示控制端（Confirmed）、
-    /// 不开始直连（Started）、不接 mic、也不执行控制端请求。确认之后才按 Start → Confirmed → Started 顺序。
+    /// No platform-side work before Confirm: no capture/encoding (Start), no privacy curtain or controller display (Confirmed),
+    /// no direct path (Started), no mic sink, and no controller requests. After Confirm the order is Start -> Confirmed -> Started.
     #[tokio::test]
     async fn nothing_starts_before_the_confirmation() {
         let mut h = with_intro(Admitted {
@@ -1370,7 +1370,7 @@ mod tests {
         });
         h.settle().await;
         assert!(h.log.take().is_empty());
-        // 确认前到达的控制端消息/麦克风包（例如重放握手之后紧接着发的）不执行、不交给平台
+        // Controller messages/mic packets arriving before confirmation (e.g. sent right after a replayed handshake) are not executed or passed to the platform
         for msg in [
             ControllerMsg::Privacy { on: true },
             ControllerMsg::Mic { enabled: true },
@@ -1402,13 +1402,13 @@ mod tests {
                 Call::Request(Request::Camera(1)),
             ]
         );
-        // mic sink 也是确认之后才接上：确认没收到的包丢掉，之后的包交给平台
+        // The mic sink is also attached only after confirmation: packets received before confirmation are dropped, later packets go to the platform
         h.express.mic(vec![3]);
         assert_eq!(h.log.take(), [Call::Mic(vec![3])]);
     }
 
-    /// 握手期间本机改成仅观看：不能在 Start 之前对平台调用 Request::ViewOnly；Start 先按仅观看算隐私，
-    /// 随后才应用模式变化，最后 Confirmed。
+    /// Host switched to view-only during the handshake: do not call Request::ViewOnly on the platform before Start; compute Start privacy as view-only,
+    /// then apply the mode change, and finally Confirmed.
     #[tokio::test]
     async fn policy_change_to_view_only_during_handshake_applies_after_start() {
         let mut h = with_intro(admitted(Admission::Known));
@@ -1442,8 +1442,8 @@ mod tests {
         ));
     }
 
-    /// 防窥请求（Intro 里的 privacy）只在 Confirm 之后随 Start 交给平台，防窥应用（Confirmed）在 Start 之后；
-    /// 仅在观看的会话即使 Intro 带着 privacy 也不执行（回归：防窥不是更早的 DoS 入口）。
+    /// Intro privacy reaches the platform only with Start after Confirm, and curtain application (Confirmed) follows Start;
+    /// View-only sessions do not apply intro privacy either (regression: privacy is not an earlier DoS entry).
     #[tokio::test]
     async fn privacy_is_applied_only_after_confirmation() {
         let mut h = with_intro(Admitted {
@@ -1472,7 +1472,7 @@ mod tests {
                 Call::Started,
             ]
         );
-        // Confirm 之前到达的防窥请求不触发平台；Confirm 之后才到平台
+        // A privacy request arriving before Confirm does not reach the platform; it reaches the platform only after Confirm
         let mut h = with_intro(Admitted {
             privacy: true,
             ..admitted(Admission::Known)
@@ -1497,7 +1497,7 @@ mod tests {
             ]
         );
 
-        // 仅观看：Intro 的 privacy 不执行，Confirmed 仍然只在 Confirm 之后
+        // View-only: intro privacy is not applied, and Confirmed still runs only after Confirm
         let mut h = with_intro(Admitted {
             mode: SessionMode::ViewOnly,
             privacy: true,

@@ -78,8 +78,8 @@ def run_one(
     start_ms: int,
 ) -> list[dict]:
     env = os.environ.copy()
-    # 每个 revision 用隔离的 target 目录：共享目标目录会让同一包哈希的产物互相覆盖，
-    # 可能把基线二进制当成移动后的二进制来跑。
+    # Use an isolated target directory per revision: a shared target dir can overwrite artifacts with the same package hash,
+    # and could run the baseline binary as the post-change binary.
     env["CARGO_TARGET_DIR"] = str(tree / "target")
     env.update(
         {
@@ -191,7 +191,7 @@ def main() -> int:
 
     baseline = summarize(baseline_rows)
     after = summarize(after_rows)
-    # 判定は丸める前の中央値で計算する（1 RTT 境界付近で丸めが判定を反転させない）
+    # Judge using unrounded medians (rounding near the 1 RTT boundary must not flip the verdict)
     baseline_latency_median = statistics.median(
         [r["latency_ms"] for r in baseline_rows]
     )

@@ -60,9 +60,9 @@
 //! 只有真正做完了这次握手的控制端发得出来（密钥里有被控端这次的临时密钥）。被控端**解开它之后**才显示这个控制端
 //! （托盘里的列表、手机的提醒），等不到就结束会话。三种模式都这样做（`Noise_XX` 的第 3 条本来就是新鲜的，统一起来简单）。
 //!
-//! 采集、发画面等平台侧的副作用在解开确认之后才开始（PRD-1 P7）：重放握手消息的一方拿不出确认，
-//! 也就不会让被控端打开采集设备、应用防窥或白编码；代价是会话开始多等一个往返（预算 +1 RTT）。
-//! 控制端的输入、设置都在控制通道上，排在确认后面，确认之前不会执行任何一条。
+//! Platform side effects such as capture and video start only after decoding confirmation (PRD-1 P7): a replayed handshake cannot produce confirmation,
+//! replaying a handshake therefore cannot open capture devices, apply privacy, or burn encoding; the cost is one extra round trip before the session starts (+1 RTT budget).
+//! Controller input and settings are on the control channel after confirmation and are never executed before it.
 //!
 //! # 配对
 //!

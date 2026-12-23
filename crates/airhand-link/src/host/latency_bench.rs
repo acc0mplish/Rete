@@ -140,7 +140,7 @@ async fn session_start_latency_bench() {
     let mut latencies = Vec::with_capacity(samples);
     let mut rtts = Vec::with_capacity(samples);
     for i in 0..warmup + samples {
-        // 每个 표본은 새 QUIC 연결을 쓴다. 연결/TLS 핸드셰이크는 표본 측정 전에 끝낸다.
+        // Each sample uses a fresh QUIC connection; connection/TLS handshake finishes before measuring the sample.
         let (client_conn, host_conn, _relay) = crate::tests::lossy_quic_pair(0.0, delay).await;
         let (client_router, _client_router_task) = Router::start(&client_conn);
         let (host_router, _host_router_task) = Router::start(&host_conn);
@@ -167,7 +167,7 @@ async fn session_start_latency_bench() {
         let router = host_router.clone();
         let kick = kick_tx.subscribe();
         let sid = session_id;
-        // 计时从控制器发起会话之前开始：被控端不能在计时开始前先跑握手/平台开始。
+        // Timing starts before the controller initiates the session: the host must not run handshake/platform start before timing begins.
         let t0 = Instant::now();
         let host_task = tokio::spawn(async move {
             serve(

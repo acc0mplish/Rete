@@ -117,8 +117,8 @@ impl Files {
         (files, accept.start())
     }
 
-    /// 同 [`Files::start`]，但先不创建收文件流的任务：返回的 [`FilesAccept`] 在握手确认后才开始
-    /// （P7：Confirm 前不开始 files 任务）。`Files` 句柄本身只是会话状态，不占设备。
+    /// Like [`Files::start`], but does not create the file-stream accept task yet: the returned [`FilesAccept`] starts only after handshake confirmation
+    /// (P7: no files task before Confirm). The `Files` handle is just session state and holds no device.
     pub(crate) fn deferred(
         session_id: u64,
         paths: Paths,
@@ -315,14 +315,14 @@ impl Inner {
     }
 }
 
-/// [`Files::deferred`] 返回的收文件流任务：握手确认后才调用 [`FilesAccept::start`]
+/// File-stream accept task returned by [`Files::deferred`]: call [`FilesAccept::start`] only after handshake confirmation
 pub(crate) struct FilesAccept {
     inner: Arc<Inner>,
     files: LaneStreams,
 }
 
 impl FilesAccept {
-    /// 创建收文件流的任务（丢弃时停止）
+    /// Create the file-stream accept task (stops when dropped)
     pub(crate) fn start(self) -> OwnedTask<()> {
         OwnedTask(tokio::spawn(fetch::accept(self.inner, self.files)))
     }

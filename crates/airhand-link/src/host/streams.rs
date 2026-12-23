@@ -3,7 +3,7 @@
 //!
 //! 发出握手的决定就开通道、交给会话，不等控制端的确认（见 `airhand_proto::handshake` 的"确认"）：确认是控制端
 //! 在控制通道上发的第一帧，读任务解开它时告诉会话（[`ControllerReceiver::confirmation`]），解不开就结束。
-//! 确认前只做连接本身的事：files 任务、摄像头接收、直连都在确认后才开始（P7）；大块通道也等确认后才读。
+//! Before confirmation only connection setup happens: files task, camera receive, and direct path start after confirmation (P7); bulk lane also waits for confirmation.
 //!
 //! Ping 和画面确认是控制数据报（`airhand_proto::session::ControllerDatagram`），在读任务里就处理掉（[`Express`]），
 //! 控制端麦克风的声音数据报也在这里解开、交给平台的 [`MicSink`]。它们都不排进会话的主循环：主循环可能正等着平台做一件慢事（换显示器时要等编码线程退出、建硬件编码器），这期间 Pong
@@ -73,7 +73,7 @@ pub struct HostStreams {
     reader: OwnedTask<Result<()>>,
     /// 直连任务（有直连时才有，见 [`crate::direct::host`]）：会话开始之后（[`HostStreams::started`]）才开始
     direct: Option<OwnedTask<()>>,
-    /// 剪贴板文件处理端和收文件流的任务（见 [`crate::files`]）。收文件流的任务在握手确认后才开始（见 [`read_all`]）。
+    /// Clipboard file handle and accept task (see [`crate::files`]). The accept task starts only after handshake confirmation (see [`read_all`]).
     pub files: Option<Files>,
     started: Arc<Notify>,
     /// 在中转连接上的登记：会话结束时注销
@@ -132,8 +132,10 @@ impl ControllerReceiver {
         std::mem::replace(&mut self.confirm, oneshot::channel().1)
     }
 
-    /// 会话已经处理了确认：让读任务里等确认的任务（files、摄像头、大块通道）开始
-    pub(crate) fn confirmed(&self) {
+    /// The session handled confirmation: start the reader tasks waiting on confirmation (files, camera, bulk).
+    /// `serve` calls this automatically; callers using [`HostStreams::open`] directly call it after
+    /// [`ControllerReceiver::confirmation`] resolves.
+    pub fn confirmed(&self) {
         self.express.confirmed();
     }
 
@@ -168,7 +170,7 @@ pub(crate) struct Express {
     acks: Arc<OnceLock<Arc<dyn Acks>>>,
     mic: Arc<Mutex<Option<Arc<dyn MicSink>>>>,
     camera: watch::Sender<Option<crate::camera::Frame>>,
-    /// 控制端的确认到了（读任务解开控制通道第一帧之后才置真）
+    /// The controller's confirmation arrived (set true only after the reader task decodes the first control-channel frame)
     confirmed: watch::Sender<bool>,
     /// 上次收到控制端消息的时刻（tokio 的时钟：测试里可以拨）
     heard: Arc<Mutex<tokio::time::Instant>>,
@@ -208,12 +210,12 @@ impl Express {
         *self.heard.lock().unwrap() = tokio::time::Instant::now();
     }
 
-    /// 控制端的确认到了（控制通道第一帧解开之后）
+    /// The controller's confirmation arrived (after the first control-channel frame is decoded)
     pub(crate) fn confirmed(&self) {
         self.confirmed.send_replace(true);
     }
 
-    /// 等控制端的确认（确认前为 `false`，确认后一直是 `true`）
+    /// Wait for controller confirmation (`false` before Confirm, always `true` after)
     pub(crate) fn confirmed_rx(&self) -> watch::Receiver<bool> {
         self.confirmed.subscribe()
     }
@@ -514,7 +516,7 @@ impl HostStreams {
         let (echoes_tx, echoes) = mpsc::channel(ECHO_QUEUE);
         let started = Arc::new(Notify::new());
         // 文件消息在读任务里直接处理，不经过平台请求的过滤。仅观看从读任务启动前就暂停。
-        // 收文件流的任务不在 Confirm 前创建（P7）：由读任务解开确认后再开始。
+        // The file-stream accept task is not created before Confirm (P7): it starts after the reader task decodes confirmation.
         let action_only = matches!(admitted.mode, SessionMode::DeviceAction(_));
         let (files, files_accept) = (!action_only)
             .then(|| {
@@ -553,7 +555,7 @@ impl HostStreams {
                     started: started.clone(),
                 })))
             });
-        // 摄像头接收不在 Confirm 前开始（P7）：只先留下资源，读任务解开确认后再收。
+        // Camera receive does not start before Confirm (P7): keep resources only, and start receiving after the reader task decodes confirmation.
         let camera = Some(Camera {
             streams: inbox.video.remove(0),
             opener: openers.remove(0),
@@ -594,7 +596,7 @@ impl HostStreams {
         ))
     }
 
-    /// 控制端的确认到了、会话开始了时通知它（`notify_one`）：这时才开始建直连
+    /// Notify it when the controller's confirmation arrived and the session started (`notify_one`): direct paths start only then
     pub fn started(&self) -> Arc<Notify> {
         self.started.clone()
     }
@@ -647,7 +649,7 @@ impl HostStreams {
 /// 两条路上弹回来的探测最多排着这么多个没交给直连任务（每条路每 250 ms 一个）
 const ECHO_QUEUE: usize = 8;
 
-/// 摄像头接收要用的东西（确认前不开始收）
+/// Resources for camera receive (receiving does not start before Confirm)
 struct Camera {
     streams: crate::lanes::LaneStreams,
     opener: crate::secure::Opener,
@@ -661,9 +663,9 @@ struct Readers {
     bulk: Merge,
     /// 剪贴板文件处理端。
     files: Option<Files>,
-    /// 收文件流的任务，确认后才开始。
+    /// File-stream accept task; starts only after confirmation.
     files_accept: Option<crate::files::FilesAccept>,
-    /// 摄像头接收，确认后才开始。
+    /// Camera receive; starts only after confirmation.
     camera: Option<Camera>,
     /// 控制数据报（Ping、确认、回声）：从哪条路来、整个数据报，和它们的解密端
     datagrams: (mpsc::Receiver<(Via, Bytes)>, Opener),
@@ -769,7 +771,7 @@ async fn read_all(r: Readers) -> Result<()> {
             _ => None,
         }
     };
-    // 大块通道（剪贴板）：结束了不算会话结束，控制通道结束才是。确认前不处理（消息留在通道里）
+    // Bulk lane (clipboard): its end does not end the session; control lane end does. Hold messages until confirmed
     let bulk = async {
         let _ = bulk_confirmed.wait_for(|v| *v).await;
         while let Some(m) = next_msg::<ControllerMsg>(&mut bulk, SessionLane::Bulk).await? {
@@ -796,7 +798,7 @@ async fn read_all(r: Readers) -> Result<()> {
         let _: Confirm = framing::decode_known(&first.data)
             .context("the controller's first frame isn't a handshake confirmation")?;
         express.heard();
-        // 会话处理确认（并定下 files 暂停状态）后才让等确认的任务开工
+        // Tasks waiting for confirmation start only after the session handles Confirm and settles the files pause state
         let _ = confirm.send(());
         // Confirm 도착: 미확인 핸드셰이크 자리를 돌려준다.
         drop(unconfirmed);
@@ -838,7 +840,7 @@ async fn read_all(r: Readers) -> Result<()> {
         }
         Ok(())
     };
-    // 摄像头接收：确认之后才开始收（P7）；流结束也算会话结束（和原来一样）
+    // Camera receive starts only after Confirm (P7); stream end still ends the session as before
     let camera = async move {
         let Some(camera) = camera else {
             return std::future::pending::<Result<()>>().await;
@@ -847,7 +849,7 @@ async fn read_all(r: Readers) -> Result<()> {
         crate::camera::receive(camera.streams, camera.opener, camera.out).await;
         Ok(())
     };
-    // 收文件流的任务：确认之后才创建（P7）。任务结束不算会话结束（和原来一样）
+    // File-stream accept task is created only after Confirm (P7). Its end does not end the session as before
     let files_task = async move {
         let Some(accept) = files_accept else {
             return std::future::pending::<Result<()>>().await;
