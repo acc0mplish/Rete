@@ -1,8 +1,8 @@
 # M0 작업 이슈 분해 (2026-12-23, 재적대검토 R2 반영 재개정)
 
-기준: 정본 PRD-1·2·3 ([M0전] errata 개정 2026-12-23 반영 완료), INVENTORY.md (코드 airhand@b853424), DECISIONS-gate.md G1–G8, 적대검토 `REVIEW-M0-issues.md`와 재적대검토 `REVIEW-M0-issues-r2.md` (R2-B1–B7·Major 12).
+기준: 정본 PRD-1·2·3 (2026-12-23 수정 반영), INVENTORY.md (코드 airhand@f7d4a90, 2026-12-23 재생성), DECISIONS-gate.md G1–G8, 과거 적대검토 두 건(`REVIEW-M0-issues.md`, `REVIEW-M0-issues-r2.md`의 R2-B1–B7·Major 12. 원문은 저장소에 없다).
 식별자는 개명 게이트 전이라 전부 `airhand-*`를 쓴다. 이 파일은 이슈 분해 문서이며, GitHub 이슈 생성은 주인님 승인 후 별도로 한다.
-확정 결정 (2026-12-23): 정책 번들·entitlement 토큰·감사는 M1 수직 절편으로 이동한다(G8 유지). golden-bytes는 스파이크로 분리해 첫 착수 배치에 넣는다.
+확정 결정 (2026-12-23): 정책 번들·감사는 M1 수직 절편으로 이동한다(G8 유지). 상품 토큰(`ui.branding`)은 M4다. 기능 60종은 전부 무료이며 유료 상품은 브랜딩 테마 하나다(PRD-1 0장 10). golden-bytes는 스파이크로 분리해 첫 착수 배치에 넣는다.
 
 ## 0. M0 범위와 게이트 동결
 
@@ -10,27 +10,27 @@
 
 **게이트 정의 (단일 원본).** M0 완료 선언은 아래 두 게이트를 모두 통과할 때만 한다.
 
-- **M0 완료 게이트** (PRD-3 16장 4항목): ① 판정 결정표 테스트 ② 인벤토리 미매핑 0건 ③ 호환 매트릭스 계약 테스트 ④ 프로필 빌드 매트릭스 통과.
+- **M0 완료 게이트** (PRD-3 16장 4항목): ① 판정 결정표 테스트 ② 인벤토리 미매핑 0건 ③ 호환 매트릭스 계약 테스트 ④ 프로필 빌드 매트릭스 중 테스트 빌드 6셀 통과(M0-17 게이트 강도 셀). controller·agent 데스크톱 6셀은 M1 게이트로 유예한다.
 - **시드 동결 게이트** (errata v2 D1, 별도 게이트): `role_code_paths` 파일시스템 실재 대조(M0-06). 통과 전에는 매니페스트 시드를 동결로 선언하지 않는다. golden-bytes(M0-22)는 시드 선언과 무관하므로 시드 동결 게이트에 묶지 않는다.
 - **부록 D golden 게이트**: PRD-2 부록 D가 M0 게이트로 지정한 신규 variant 12행 golden 고정(M0-23이 전수 대조 소유). 범위 완료로 강등하지 않는다.
 
-그 밖의 M0 이슈 완료는 **M0 범위 완료**로 분리 표기한다. 범위 완료는 코드 이슈 전부(M0-01–M0-09, M0-13–M0-20, M0-22–M0-26)와 M0 선행 errata(E-01–E-04, E-07, E-08)의 완료로 정의하며, 4장 체크리스트는 그 증거 목록이다. 범위 완료가 미완이면 게이트를 통과해도 M0 완료로 선언하지 않되, 게이트 통과 사실 자체는 별도로 기록한다. M1 errata(E-05·E-06) 미해소는 게이트 보고서에 명시만 하고 M0 완료를 막지 않는다. 판정 입력 의미론에 닿는 부분은 E-08로 분리해 M0 선행으로 되돌렸으므로 이 선언과 충돌하지 않는다. 로컬 감사 저장과 감사 fail-closed는 M1 전까지 미성립임을 게이트 보고서에 명시한다(G8 공백 명시이며 이관 결정을 뒤집지 않는다).
+그 밖의 M0 이슈 완료는 **M0 범위 완료**로 분리 표기한다. 범위 완료는 코드 이슈 전부(M0-01–M0-09, M0-13–M0-20, M0-22–M0-27)와 M0 선행 errata(E-01–E-04, E-08)의 완료로 정의하며, 4장 체크리스트는 그 증거 목록이다. 범위 완료가 미완이면 게이트를 통과해도 M0 완료로 선언하지 않되, 게이트 통과 사실 자체는 별도로 기록한다. M1 errata(E-05·E-06) 미해소는 게이트 보고서에 명시만 하고 M0 완료를 막지 않는다. 판정 입력 의미론에 닿는 부분은 E-08로 분리해 M0 선행으로 되돌렸으므로 이 선언과 충돌하지 않는다. 로컬 감사 저장과 감사 fail-closed는 M1 전까지 미성립임을 게이트 보고서에 명시한다(G8 공백 명시이며 이관 결정을 뒤집지 않는다).
 게이트 라벨은 **게이트 / 시드 / 범위완료** 3값만 쓴다. 전제·집행 수단 같은 중간 라벨은 쓰지 않는다.
 
 | 구분 | M0에서 동결·구현 | M1 이후로 미룸 |
 |---|---|---|
 | 코어 | `airhand-module` 순수 코어 크레이트 + 입력 어댑터 경계, 판정 입력 조립 어댑터 (PRD-1 5·6장) | `airhand-core` 추출, controller 크레이트 분리 (M1) |
-| 매니페스트 | 스키마·검증 규칙, 60종 시드 전 필드 생성·동결, 레지스트리 코드 생성, completeness 전수 검사 (PRD-1 4·7장) | 기존 Optional 전부 실등록 확산 (M2), 신규 모듈 실값 (M5 진입 시) |
-| 판정 | 5계층 판정 엔진·사유 코드·병합 대수·Pending 상태기계, 결정표 테스트. 정책·entitlement·감사 **입력 타입과 판정 결과 인터페이스**까지 동결 (PRD-1 6장) | 정책 번들 검증·deny 적용·즉시 kill, 토큰 검증·grace 차단, 로컬 감사 저장, 파일럿 세션 실연동 (전부 M1 수직 절편, 5장 이관 목록) |
+| 매니페스트 | 스키마·검증 규칙, 61종 시드 전 필드 생성·동결, 레지스트리 코드 생성, completeness 전수 검사 (PRD-1 4·7장) | 기존 Optional 전부 실등록 확산 (M2), 신규 모듈 실값 (M5 진입 시) |
+| 판정 | 5계층 판정 엔진·사유 코드·병합 대수·Pending 상태기계, 결정표 테스트. 정책·상품 판정(4층 입력 3종)·감사 **입력 타입과 판정 결과 인터페이스**까지 동결 (PRD-1 6장) | 정책 번들 검증·deny 적용·즉시 kill, 로컬 감사 저장, 파일럿 세션 실연동 (M1 수직 절편, 5장 이관 목록), 상품 토큰 검증·발급 (M4) |
 | 프로토콜 | capability 광고 생성·코덱, SESSION 버전 협상·호환 매트릭스, 승인·거부 variant 코덱과 append 인코딩, envelope wire 동결+합성 코덱 테스트, ModuleStandalone 협상 상태기계, golden-bytes 스파이크 (PRD-2 8장·부록 C·D·F·G·I) | envelope 실전 모듈·전송 계층 실연동 (M5), 원격 승인 채널 실연동 (M1, 5장), 데스크톱 내 terminal 하위 세션 (N7, 별도 보안 검토) |
-| 신원 | 신원 스키마와 등록 증명 검증·그룹 소속 판정 인터페이스 (PRD-3 9장) | 등록·발급 서버 (M1에서도 없음, 픽스처 기반), 라이선스 발급·폐기 배포 (M4) |
-| 프로필 | 프로필 시드 정의, feature 게이트 골격, 매트릭스 셀·통과 기준 동결, 산출물 검사 하네스, 테스트 빌드(test-no-terminal/mic) (PRD-1 7장) | controller/agent 출하 빌드 검사 0건 게이트 (M1), 프로필 패키징·공증, 업데이트 자산명 프로필 ID 규칙 집행 (M2) |
+| 신원 | 신원 스키마와 등록 증명 검증·그룹 소속 판정 인터페이스 (PRD-3 9장) | 등록·발급 서버 (M1에서도 없음, 픽스처 기반), 폐기 목록 배포 (M3), 상품 토큰 발급 (M4) |
+| 프로필 | 프로필 시드 정의, feature 게이트 골격, 매트릭스 셀·통과 기준 동결, 산출물 검사 하네스, 테스트 빌드 정의(test-no-terminal/mic feature와 제외 단위, M0-17 소유) (PRD-1 7장) | controller/agent 출하 빌드 검사 0건 게이트 (M1), 프로필 패키징·공증, 업데이트 자산명 프로필 ID 규칙 집행 (M2) |
 | 파일럿·프런트엔드 | terminal/mic 등록·feature 게이트·광고 선언, 모듈별 lazy route/chunk 분리와 registry-driven UI 경계 | terminal+mic 관통 수직 절편 전부 (M1, PRD-3 15장) |
 | CI·문자열 | 상시 CI(v5 체커 저장소 편입 포함), SBOM, 신규 문자열 en/ko 가드 | 릴리스 파이프라인 (M2), 중국어 제거 자체는 병행 별도 트랙(N4) |
 
-비범위 명시: 컨트롤러 토큰 제시 프로토콜(N6), 중국어 제거 자체(병행 트랙, 단 재유입 가드는 M0-26), 가격·billing(N5), 동적 코드 로딩(N3), 서드파티 SDK(N2).
+비범위 명시: 원격 토큰 제시 프로토콜(N6), 중국어 제거 자체(병행 트랙, 단 재유입 가드는 M0-26), 가격·판매 단위(N5), 화이트라벨 빌드(M4, 빌드 설정 작업이며 M0 범위 밖), 동적 코드 로딩(N3), 서드파티 SDK(N2).
 
-크기 표기: S=0.5일 이하, M=1–3일(중앙값 2일), L=4–8일(중앙값 4일, 상한 8일 초과 시 분할 필수). 임계 경로 가중은 중앙값(S 0.5 / M 2 / L 4일)이다. 인력 가정은 1인 순차 착수를 기본으로 하며, 병렬 구간은 인력 추가 시에만 일정 단축으로 환산한다. M0 총량 중앙값은 코드 23개(50인일)+M0 선행 errata 6개(E-01–E-04·E-08 각 M, E-07 S, 합 10.5인일) 기준 **60.5인일**이다. 소프트 간선 꼬리 작업(M0-13 시드 전수 대조, M0-17 매트릭스 재실행)은 M0-19·M0-21 크기에 포함한다. 추정기가 비일관하다(M은 구간 중앙, L은 하한, S는 상한). 구간 중앙으로 통일하면 총량은 69.25인일, 구간 전체로는 약 39–99.5인일이며, L을 6일로 두면 70.5인일이다. 총량 점추정 60.5인일은 낙관값으로만 인용한다. 1인 순차 가정의 기본 일정은 총량 60.5일이고, 임계 경로 수치는 무제한 병렬 하한으로만 인용한다. 수용 기준의 "전수·전 셀"은 각 이슈에 열거한 분모 원본(표·목록·코퍼스)을 기준으로만 판정한다.
+크기 표기: S=0.5일 이하, M=1–3일(중앙값 2일), L=4–8일(중앙값 4일, 상한 8일 초과 시 분할 필수). 임계 경로 가중은 중앙값(S 0.5 / M 2 / L 4일)이다. 인력 가정은 1인 순차 착수를 기본으로 하며, 병렬 구간은 인력 추가 시에만 일정 단축으로 환산한다. M0 총량 중앙값은 코드 24개(54인일)+M0 선행 errata 5개(E-01–E-04·E-08 각 M, 합 10인일) 기준 **64.0인일**이다. 소프트 간선 꼬리 작업(M0-13 시드 전수 대조, M0-17 매트릭스 재실행)은 M0-19·M0-21 크기에 포함한다. 추정기가 비일관하다(M은 구간 중앙, L은 하한, S는 상한). 구간 중앙으로 통일하면 총량은 75.0인일, 구간 전체로는 약 43–107인일이며, L을 6일로 두면 76.0인일이다. 총량 점추정 64.0인일은 낙관값으로만 인용한다. 1인 순차 가정의 기본 일정은 총량 64.0일이고, 임계 경로 수치는 무제한 병렬 하한으로만 인용한다. 수용 기준의 "전수·전 셀"은 각 이슈에 열거한 분모 원본(표·목록·코퍼스)을 기준으로만 판정한다.
 
 ## 1. 코드 이슈 목록 (묶음 순서이며 GitHub 생성 순서는 3장 위상 순서를 따른다)
 
@@ -46,34 +46,34 @@
 ### M0-22. golden-bytes 스파이크 (D2 잔여, 첫 착수 배치)
 
 - 근거: PRD-2 8장 명시 거부 성립 조건·단독 협상 wire 값표·부록 G 헤더 규칙, errata v2 D2
-- 작업: 현 코드(airhand@b853424) 구 디코더에 신 바이트를 직접 먹이는 스파이크다. 다른 이슈 산출물이 필요 없고, 신 컨트롤러 표시 합성은 포함하지 않는다(M0-14 몫). 판정은 셋으로 나눈다. ① append 필드(session_range·capabilities·selected_session_version)를 실은 intro/verdict를 구 디코더가 malformed가 아닌 `Refusal::Incompatible` verdict로 거부하는가(성립해야 함). 조합 분모는 방향 2종(intro·verdict) × append 필드 부분집합 7종(공집합 제외)으로 전수 실측한다. ② mode=u8 6(ModuleStandalone)에 대해 SESSION 1 호스트가 무응답 종료하는가(승인된 G3 예외의 기대 동작 확인이며, 명시 거부 성립을 요구하지 않는다). ③ Refusal 값 5를 구 디코더가 Unknown(5)으로 수신하는가. envelope 헤더 후행 원소는 현 코드에 ModuleControl/ModuleBulk variant 자체가 없어 구 디코더 실측이 무효이므로, 8원소 헤더를 구현한 SESSION 2 합성 디코더 프로토타입으로 후행 원소 건너뜀을 실측하고 결과 소비자는 M0-15다(부록 G: 검증 전 헤더 확장 금지). ① append 실측의 인코딩 조건은 version=2, ControllerIntro 배열 길이 12·HostVerdict 4, 없는 append 필드 null 패딩, `privacy`·`mode`의 `skip_if` 해제로 고정한다.
+- 작업: 현 코드(airhand@f7d4a90) 구 디코더에 신 바이트를 직접 먹이는 스파이크다. 다른 이슈 산출물이 필요 없고, 신 컨트롤러 표시 합성은 포함하지 않는다(M0-14 몫). 판정은 셋으로 나눈다. ① append 필드(session_range·capabilities·selected_session_version)를 실은 메시지를 구 디코더가 malformed가 아닌 종료로 처리하는가(성립해야 함). 방향별 통과 기준이 다르다: intro 방향은 호스트가 `Refusal::Incompatible` verdict를 만드는지, verdict 방향은 구 컨트롤러가 Refusal 없이 `Problem::PeerIncompatible`로 끝나는지(secure.rs:692-697)를 본다. 조합 분모는 방향 2종(intro·verdict) × append 필드 부분집합 7종(공집합 제외)으로 전수 실측한다. ② mode=u8 6(ModuleStandalone)에 대해 SESSION 1 호스트가 평문 `HandshakeReply{error: Malformed}`를 보내고 종료하는가(secure.rs:910-913 fail(); 승인된 G3 예외의 기대 동작 확인이며, 명시 거부 성립을 요구하지 않는다). ③ Refusal 값 5를 구 디코더가 Unknown(5)으로 수신하는가. envelope 헤더 후행 원소는 현 코드에 ModuleControl/ModuleBulk variant 자체가 없어 구 디코더 실측이 무효이므로, 8원소 헤더를 구현한 SESSION 2 합성 디코더 프로토타입으로 후행 원소 건너뜀을 실측하고 결과 소비자는 M0-15다(부록 G: 검증 전 헤더 확장 금지). ① append 실측의 인코딩 조건은 version=2, ControllerIntro 배열 길이 12·HostVerdict 4, 없는 append 필드 null 패딩, `privacy`·`mode`의 `skip_if` 해제로 고정한다.
 - 수용 기준:
   - [ ] 판정 ①②③과 헤더 후행 원소(합성 디코더) 실측 결과가 각각 분리 기록되고, ①의 인코딩 조건(version=2, 배열 길이 12/4, null 패딩, skip_if 해제)이 실측 바이트와 함께 고정됨
   - [ ] ①이 불성립이면 wire 재설계 후속 이슈를 신설하고 M0-13·M0-14·M0-23 착수를 막는 결함으로 보고함(통과를 전제하지 않음)
-  - [ ] ②가 기대 동작과 다르면(예: 크래시, 다른 세션 오염) G3 예외 재검토 결함으로 보고하고 M0-16 착수를 막음
+  - [ ] ②가 기대 동작(Malformed 송신 후 종료)과 다르면(예: 크래시, 다른 세션 오염) G3 예외 재검토 결함으로 보고하고 M0-16 착수를 막음
   - [ ] ③ 또는 헤더 후행 원소 결과가 기대와 다르면 후속 결함 이슈를 신설하고 각각 M0-16·M0-15 착수를 막음
 - 의존: 없음. 크기: S. 게이트: **게이트**(판정 ①은 완료 선언 차단, ②③은 해당 후속 이슈 착수 차단). PR 1개: 가능(스파이크+결과 문서).
 
 ### M0-02. 매니페스트 스키마 타입과 검증 규칙 구현
 
 - 근거: PRD-1 7장 전체(스키마, 이름 규약 표, Permission 표, 검증 표, 잔여 필드 동결 표)
-- 작업: 스키마 타입 전부(ModuleId·GrantId·resource_classes 방향 분리·session_modes·permissions 정규형·protocol 수치·role_code_paths 선언 형식·선언 필드 6종 등)와 검증 규칙을 코드로 옮긴다. roles/platforms 원본 대조, read_only 대조, platforms×roles, depends_on for_role, advertised_actions 길이 규칙 포함. 매니페스트 형식 계약의 소유자는 이 이슈다(M0-03 생성기는 이 계약을 소비한다). 감사 이벤트 타입도 이 이슈가 소유하되, PRD-1 `AuditEventKind` 4종(session·module·policy·approval)과 PRD-3 감사 이벤트 값표 11종(0–10)의 대응표는 코드에서 동결하지 않는다. 대응(approval 귀속, entitlement 실패·체인 앵커의 범주 포함)은 E-03 errata가 정본에 동결하고 이 이슈는 그 표를 소비만 한다(M1 감사 저장이 이 타입을 소비한다).
+- 작업: 스키마 타입 전부(ModuleId·GrantId(상품 grant 하나)·entitlement 필드·session_modes·permissions 정규형·protocol 수치·role_code_paths 선언 형식·선언 필드 6종 등)와 검증 규칙을 코드로 옮긴다. roles/platforms 원본 대조, read_only 대조, platforms×roles, depends_on for_role, advertised_actions 길이 규칙 포함. 매니페스트 형식 계약의 소유자는 이 이슈다(M0-03 생성기는 이 계약을 소비한다). 감사 이벤트 타입도 이 이슈가 소유하되, PRD-1 `AuditEventKind` 4종(session·module·policy·approval)과 PRD-3 감사 이벤트 값표 11종(0–10)의 대응표는 코드에서 동결하지 않는다. 대응(approval 귀속, 상품 판정 실패(7)·체인 앵커의 범주 포함)은 E-03 errata가 정본에 동결하고 이 이슈는 그 표를 소비만 한다(M1 감사 저장이 이 타입을 소비한다).
 - 수용 기준:
   - [ ] PRD-1 7장 검증 표의 행 목록을 분모로, 행마다 위반 픽스처 1개 이상이 거부되고 정상 픽스처가 통과함
-  - [ ] GrantId 형식·tier 일치, 방향별 tier·grant 불일치 거부, `sub_feature` 비-None 거부 테스트 포함
-  - [ ] 승인 4건 집행 검사: `ops.wall`은 lanes=[Control]·drop_policy=Never만 허용(DropOldest·CoalesceLatest 선언 거부), automation 계열 tier=automation과 grant 문자열 동결, 양면 방향 분리 17종, ModuleStandalone session_modes 선언 규칙이 검증에서 강제됨
+  - [ ] `entitlement` 필드가 `ui.branding`에서만 값을 갖고 다른 모듈에 값이 있으면 거부하는 테스트 포함
+  - [ ] 설계 결정 집행 검사: `ops.wall`은 lanes=[Control]·drop_policy=Never만 허용(DropOldest·CoalesceLatest 선언 거부), 기능 모듈의 `entitlement`는 None만 허용하고 `ui.branding`만 값을 가진다, ModuleStandalone session_modes 선언 규칙이 검증에서 강제됨
   - [ ] E-03이 동결한 감사 이벤트 4종↔11종 대응표 전수가 타입에 반영되고, 표에 없는 대응을 코드가 만들지 않음
 - 의존: M0-01, E-03(부분 의존: 스키마 타입 PR은 E-03 없이 착수 가능, 검증 규칙 PR과 감사 이벤트 타입은 E-03 선행). 크기: L. 게이트: 범위완료. PR 1개: 불가(스키마 타입 PR + 검증 규칙 PR로 2분할).
 
-### M0-04. 60종 매니페스트 시드 전 필드 생성
+### M0-04. 61종 매니페스트 시드 전 필드 생성
 
-- 근거: PRD-1 4장(48종+신규 12종=60종), 7장 60종 표·잔여 필드 표·스키마 전 필드, 부록 C·H
-- 작업: 60종 전부의 시드 값을 **전 필드** 생성한다. 필드별 값 원본을 이슈 산출물 표로 명시한다: roles/platforms(7장 표), 잔여 필드(resource_classes 17종 방향 분리, session_modes, permissions, protocol 수치, policy_tags 역방향 값, role_code_paths), depends_on·advertised_actions·sharing·default_enabled·read_only_semantics·선언 필드 6종(actions/notice_kinds/shared_fields/protocol_variants/commands/config_keys/provisional_declarations). 값 원본이 없는 필드는 E-03 기본값 규칙을 적용하고, 어느 쪽인지 표에 표시한다. 신규 모듈은 진입 단계 전 빈 목록 허용 규칙 적용. 카탈로그 주체 표(resource_classes 방향별 주체·tier·grant)를 시드에서 생성해 PRD-3 10장 대표 사례와 대조한다.
+- 근거: PRD-1 4장(48종+신규 12종+ui.branding 1종=61종), 7장 61종 표·잔여 필드 표·스키마 전 필드, 부록 C·H
+- 작업: 61종 전부의 시드 값을 **전 필드** 생성한다. 필드별 값 원본을 이슈 산출물 표로 명시한다: roles/platforms(7장 표), 잔여 필드(entitlement 필드(`ui.branding`만 값), session_modes, permissions, protocol 수치, policy_tags 역방향 값, role_code_paths), depends_on·advertised_actions·sharing·default_enabled·read_only_semantics·선언 필드 6종(actions/notice_kinds/shared_fields/protocol_variants/commands/config_keys/provisional_declarations). 값 원본이 없는 필드는 E-03 기본값 규칙을 적용하고, 어느 쪽인지 표에 표시한다. 신규 모듈은 진입 단계 전 빈 목록 허용 규칙 적용. 카탈로그 상품 표(`entitlement` 필드)를 시드에서 생성해 PRD-3 10장과 대조한다.
 - 수용 기준:
-  - [ ] 시드 60종 전부 M0-02 검증 통과
+  - [ ] 시드 61종 전부 M0-02 검증 통과
   - [ ] 필드별 값 원본 표의 전 필드가 시드와 양방향 차집합 0건(빈 선언 시드는 이 기준에서 탈락함)
-  - [ ] extension_id: 부록 C 배정 32종+합성 3종은 배정값과 일치, 배정 없는 28종은 null, tombstone은 `tombstone_extension_id`로 구분 대조
-  - [ ] 카탈로그 주체 표가 recording·mic·camera·gamepad·clipboard 대표 사례와 automation.cli·automation.mcp·agent.headless(tier=automation, grant 동결)·ops.wall(ControllerLocal, tier=pro)의 방향별 주체·tier·grant와 일치
+  - [ ] extension_id: 부록 C 배정 32종+합성 3종은 배정값과 일치, 배정 없는 29종(`ui.branding` 포함)은 null, tombstone은 `tombstone_extension_id`로 구분 대조
+  - [ ] `entitlement` 필드가 `ui.branding`에만 값을 갖고(상품 grant 값 `ui.branding`) 나머지 60종은 None임을 시드와 대조한다
 - 의존: M0-02, E-01, E-02, E-03. 크기: M. 게이트: **시드**. PR 1개: 가능(생성 스크립트+시드 산출물).
 
 ### M0-03. 레지스트리 코드 생성과 드리프트 검사
@@ -81,16 +81,17 @@
 - 근거: PRD-1 5장 레지스트리 생성과 드리프트 방지, 4장 ID 단일 원본
 - 작업: 매니페스트 단일 원본에서 Rust/TS/Kotlin/Swift 바인딩을 코드 생성하는 생성기와, 생성물이 원본과 어긋나면 실패하는 드리프트 검사를 만든다. 각 앱의 명시적 레지스트리(컴파일 타임 목록) 선언 형식 포함. 동적 등록·리플렉션 금지. 완성 기준은 M0-04 시드 전수로 생성·검사하는 것이다.
 - 수용 기준:
-  - [ ] 시드 60종 전수로 4개 언어 바인딩 생성 후 각 언어 컴파일/타입 검사 통과
+  - [ ] 시드 61종 전수로 4개 언어 바인딩 생성 후 각 언어 컴파일/타입 검사 통과
   - [ ] 원본을 고치고 재생성하지 않으면 드리프트 검사 실패를 재현하는 테스트
 - 의존: M0-02(형식 계약), M0-04(완성 기준). 크기: L. 게이트: 범위완료. PR 1개: 불가(생성기 PR + 언어별 바인딩 PR 분할).
 
 ### M0-05. 인벤토리 completeness 전수 검사기
 
-- 근거: PRD-1 4장 completeness(전수 대조 범위와 추출 원본 동결), INVENTORY 7절
-- 작업: 세 원본군을 전부 추출해 양방향 차집합 0건 + 중복 선언 차단을 검사한다. ① `protocol_variants`: 세션 variant 46종(HostMsg 25+ControllerMsg 21), FileMsg 8종, 데이터그램 7종, SessionMode 6종, DeviceAction 4종, Refusal 5종(INVENTORY 7절 분모를 따르며 PRD-1 4장 분모와의 차이는 이 열거로 단일화한다). ② `commands`: Tauri 커맨드 32종. ③ `config_keys`: config 키 25종+섹션 6종. ④ Action variant 21종·Notice 종류 9종·주소록 `[[device]]` 필드 14종. 추출 원본 파일은 PRD-1 4장 동결 표기(Action=`client/src-tauri/src/lib.rs`의 `enum Action`, Notice=`crates/airhand-proto/src/session.rs`의 `pub enum Notice`, 주소록=`client/src-tauri/src/devices.rs`의 `pub struct Device`)를 따르고, ①–③ 추출 원본 파일 목록도 이슈 산출물에 동결한다. 신규 식별자 규칙(동결): 분모 갱신 수치는 세션 variant 46→58종(부록 D 신규 12행), SessionMode 6→7종(ModuleStandalone), Refusal 5→6종(ModuleStandaloneUnavailable)이며 나머지 분모는 불변이다. 소유 배정은 부록 D 행이 지정한 모듈을 소유자로 하고, ModuleStandalone은 files.manager·net.port-forward 공동 선언, ModuleStandaloneUnavailable은 core.proto 선언으로 한다. 검사 시점: 기준선(airhand@b853424) 차집합은 이 이슈 완료 시점에 판정하고, 신규 식별자는 코드 추가와 매니페스트 선언을 같은 PR에 포함해야 하며 M0-19 CI가 PR마다 재실행한다. 최종 분모(58/7/6)는 M0-21 게이트 시점에 재확인한다. `provisional_declarations[]` 임시 소유권과 경계 애매 4건 처리 포함. 추출기가 코드 원본에서 식별자를 긁는 방식이며, 기대 목록을 검사기 안에 하드코딩해 자기생성으로 통과시키지 않는다.
+- 근거: PRD-1 4장 completeness(전수 대조 범위와 추출 원본 동결), INVENTORY 1절·7절
+- 작업: 기존 `docs/prd/gen_inventory.py`(2026-12-23 작성, `--check`로 드리프트 검사)를 매니페스트 대조까지 확장한다. 새로 만드는 검사기가 아니다. 세 원본군을 전부 추출해 양방향 차집합 0건 + 중복 선언 차단을 검사한다. ① `protocol_variants`: 세션 variant 48종(HostMsg 26+ControllerMsg 22), FileMsg 8종, 데이터그램 7종, SessionMode 6종, DeviceAction 4종, Refusal 5종(INVENTORY 1절·7절 분모를 따른다). ② `commands`: Tauri 커맨드 31종. ③ `config_keys`: config 키 25종+섹션 7종(relay 추가). ④ Action variant 21종·Notice 종류 9종·주소록 `[[device]]` 필드 16종. Action과 config 키의 분모는 전 플랫폼 합집합이다. 추출 원본 파일은 PRD-1 4장 동결 표기(Action=`client/src-tauri/src/lib.rs`의 `enum Action`, Notice=`crates/airhand-proto/src/session.rs`의 `pub enum Notice`, 주소록=`client/src-tauri/src/devices.rs`의 `pub struct Device`)를 따르고, ①–③ 추출 원본 파일 목록도 이슈 산출물에 동결한다. 신규 식별자 규칙(동결): 분모 갱신 수치는 세션 variant 48→60종(부록 D 신규 12행), SessionMode 6→7종(ModuleStandalone), Refusal 5→6종(ModuleStandaloneUnavailable)이며 나머지 분모는 불변이다. 소유 배정은 부록 D 행이 지정한 모듈을 소유자로 하고, ModuleStandalone은 files.manager·net.port-forward 공동 선언, ModuleStandaloneUnavailable은 core.proto 선언으로 한다. 검사 시점: 기준선(airhand@f7d4a90) 차집합은 이 이슈 완료 시점에 판정하고, 신규 식별자는 코드 추가와 매니페스트 선언을 같은 PR에 포함해야 하며 M0-19 CI가 PR마다 재실행한다. 최종 분모(60/7/6)는 M0-21 게이트 시점에 재확인한다. 부록 D의 신규 번호가 INVENTORY 3절의 기존 번호와 겹치면 실패한다(variant 번호 충돌 재발 방지). `provisional_declarations[]` 임시 소유권과 경계 애매 4건 처리 포함. 추출기가 코드 원본에서 식별자를 긁는 방식이며, 기대 목록을 검사기 안에 하드코딩해 자기생성으로 통과시키지 않는다.
 - 수용 기준:
   - [ ] 위 ①–④ 분모 전수에서 미매핑 0건·중복 선언 0건으로 통과
+  - [ ] 부록 D 신규 번호(HostMsg 29–34, ControllerMsg 25–30)와 INVENTORY 3절 기존 번호의 교집합 0건을 검사하고, 겹치는 변형에서 검사 실패를 재현
   - [ ] 선언 하나를 지운 변형과 중복 선언 변형에서 각각 검사 실패 재현
   - [ ] completeness 주장이 "데스크톱+프로토콜 범위"로 한정됨을 검사 출력에 명시
 - 의존: M0-04, E-02. 크기: M. 게이트: **게이트**(완료 게이트 ②). PR 1개: 가능.
@@ -98,7 +99,7 @@
 ### M0-06. role_code_paths 파일시스템 실재 대조와 시드 동결 (D1 잔여)
 
 - 근거: PRD-1 7장 잔여 필드 표 `role_code_paths` 행, errata v2 D1 부분 판정
-- 작업: 기존 기계 검사(48/48 PASS, 경로 108개·비경로 26개)에 exact 경로 파일시스템 실재 대조와 glob·`...` 패턴 대조, 접두 겹침 18건의 잔여 파일 소유 실측을 추가한다. 순환(생성과 같은 분류 함수) 해소: 실재 대조는 파일시스템을 원본으로 한다. 수용은 로컬 재현까지이며 CI 상시 투입은 M0-19가 담당한다.
+- 작업: 기존 기계 검사 수치(48/48 PASS, 경로 108개·비경로 26개, 접두 겹침 18건)는 유실된 원본 기준이라 재현할 수 없으므로 쓰지 않는다. INVENTORY 2절(현재 위치 셀)을 기준으로 다시 측정한다. exact 경로 파일시스템 실재 대조와 glob·`...` 패턴 대조, 접두 겹침의 잔여 파일 소유 실측을 추가한다. 순환(생성과 같은 분류 함수) 해소: 실재 대조는 파일시스템을 원본으로 한다. 수용은 로컬 재현까지이며 CI 상시 투입은 M0-19가 담당한다.
 - 수용 기준:
   - [ ] 전 모듈 exact 경로 실재, glob 패턴 매칭 1건 이상, 공유 허용 목록 8건의 썩은 예외 0건, 차집합 0건이 로컬에서 재현됨
   - [ ] 통과 시 시드 동결 선언 가능
@@ -107,17 +108,16 @@
 ### M0-07. 5계층 판정 엔진과 사유 코드
 
 - 근거: PRD-1 6장 전체(층별 정의, Decision 타입, read_only 대응표, 병합 대수, 사유 코드 14종, 표시 우선순위, snapshot 예외), 7장 개시 방향 규칙, PRD-3 10장 결합 규칙
-- 작업: 순수 코어에 판정 엔진을 구현한다. 층간·양쪽·의존 모듈 제약 합성(read_only OR, expires_at·subsession_limit 최소값, quota 축별 최소값), 표시 우선순위와 감사 대표 사유 분리, 양쪽 판정 병합(호스트 Deny 최종), snapshot 고정과 예외 목록의 판정 입력 표현 포함. 모듈 코드는 제약을 주입받는 형태(P3). 정책 액션·entitlement 판정 결과는 입력 타입으로만 받는다(검증 자체는 M1). 감사 가용성도 판정 입력으로 받는다: 위험 모듈(terminal, files.manager, net.port-forward, automation.mcp, media.mic)은 감사 불가 입력에서 `audit_unavailable`로 fail-closed 거부하고, 비위험 모듈은 감사 불가여도 판정을 진행한다. 우선순위와 위험 집합의 의미론은 E-08이 동결한다. M1 감사 저장 전까지 SESSION 2 실물 릴리스는 금지한다(0장 게이트 보고서 명시와 별개로 출하 조건이다). 개시 방향 규칙을 집행한다: 양쪽 역할 세션 모듈은 양방향 모두 판정, `automation.mcp`만 단계적 개시(로컬 개시 시 controller 항목만, 호스트 자원 접근 개시 시 host 항목 추가 판정, 부족 시 해당 도구 호출만 `entitlement_required` 거부·세션 유지·업셀은 호스트 조직).
+- 작업: 순수 코어에 판정 엔진을 구현한다. 층간·양쪽·의존 모듈 제약 합성(read_only OR, expires_at·subsession_limit 최소값), 표시 우선순위와 감사 대표 사유 분리, 양쪽 판정 병합(호스트 Deny 최종), snapshot 고정과 예외 목록의 판정 입력 표현 포함. 모듈 코드는 제약을 주입받는 형태(P3). 정책 액션과 상품 판정 결과(유효·없음·만료)는 입력 타입으로만 받는다(검증 자체는 M1·M4). 감사 가용성도 판정 입력으로 받는다: 위험 모듈(terminal, files.manager, net.port-forward, automation.mcp, media.mic)은 감사 불가 입력에서 `audit_unavailable`로 fail-closed 거부하고, 비위험 모듈은 감사 불가여도 판정을 진행한다. 우선순위와 위험 집합의 의미론은 E-08이 동결한다. M1 감사 저장 전까지 SESSION 2 실물 릴리스는 금지한다(0장 게이트 보고서 명시와 별개로 출하 조건이다).
 - 수용 기준:
-  - [ ] 판정 결정표 분모(전 셀 통과): 층별 거부 셀 5개(1층 not_included, 2층 disabled_local, 3층 policy_denied, 4층 entitlement_required, 5층 peer_unsupported), 정책 액션 셀 4개(read_only 제약, time_limited 제약, approval_required→Pending, 허용), entitlement 상태 셀 6개(유효, grace 기존 세션 유지, grace 신규 entitlement_expired, 만료, 폐기, 오프라인 미확인), 입력 사유 셀 6개(platform_unavailable, dependency_unavailable, module_busy, session_mode_forbidden, quota_exceeded, temporarily_unavailable), 감사 셀 2개(위험 모듈 감사 불가→audit_unavailable, 비위험 모듈 감사 불가→진행), 병합 대수 셀 7개(read_only OR, expires_at 최소, subsession_limit 최소, quota 동일 축 최소, quota 다른 축 병행, Deny 우선, Pending 전파), read_only 대응표 11개 모듈 셀, snapshot 예외 6개 셀(정책 즉시 deny, time_limited 만료, 승인 만료, 로컬 비활성화, entitlement 폐기, 정책 TTL 만료), 개시 방향 셀 3개(양방향 판정, automation.mcp 로컬 개시, automation.mcp 호스트 개시 부족), E-08 의미론 셀 4개(audience 합성, 번들 생략, 다중 실패 우선순위, 폐기 행). 합계 54셀
+  - [ ] 판정 결정표 분모(전 셀 통과): 층별 거부 셀 4개(1층 not_included, 2층 disabled_local, 3층 policy_denied, 5층 peer_unsupported), 정책 액션 셀 4개(read_only 제약, time_limited 제약, approval_required→Pending, 허용), 상품(4층) 셀 5개(60종 항상 통과, ui.branding 유효 통과, ui.branding 토큰 없음→기본 테마(entitlement_required), ui.branding 만료→기본 테마(entitlement_expired), 상품 판정 실패가 세션·연결·다른 모듈을 끊지 않음), 입력 사유 셀 5개(platform_unavailable, dependency_unavailable, module_busy, session_mode_forbidden, temporarily_unavailable), 감사 셀 2개(위험 모듈 감사 불가→audit_unavailable, 비위험 모듈 감사 불가→진행), 병합 대수 셀 5개(read_only OR, expires_at 최소, subsession_limit 최소, Deny 우선, Pending 전파), read_only 대응표 10개 모듈 셀, snapshot 예외 5개 셀(정책 즉시 deny, time_limited 만료, 승인 만료, 로컬 비활성화, 정책 TTL 만료. 정책 TTL 만료의 기대값은 E-08 stale 입력 의미론), E-08 의미론 셀 3개(audience 합성, 번들 생략, 다중 실패 우선순위). 합계 43셀(read_only 10개 기준).
   - [ ] 사유 코드 enum이 단일 원본이며 숫자값이 PRD-2 부록 G와 일치하는 대조 테스트
-  - [ ] 개시 방향 규칙 테스트: 양방향 판정, automation.mcp 단계적 판정과 도구 호출 단위 거부·업셀 대상
 - 의존: M0-01, M0-02, E-08. 크기: L. 게이트: **게이트**(완료 게이트 ①). PR 1개: 불가(타입+엔진 PR, 결정표 테스트 PR 분할).
 
 ### M0-08. Pending 승인 수명주기 상태기계
 
-- 근거: PRD-1 6장 Pending 수명주기, PRD-2 8장 단독 협상·envelope Pending
-- 작업: request_id 발급, approval_generation(초기값 1, 변경마다 +1, 0 무효), 60초 타임아웃→`approval_denied`, 재요청 rate limit·거부 후 cooldown, 승인자 없는 환경 처리, Confirm 이후에만 생성(P7)을 순수 상태기계로 구현한다. 거부 채널 분리(envelope=Refuse, 기존 variant·단독=ModuleRefusal)의 판정 쪽 인터페이스 포함. wire 코덱은 M0-23이 담당한다.
+- 근거: PRD-1 6장 Pending 승인 상세, PRD-2 8장 단독 협상·envelope Pending
+- 작업: request_id 발급, approval_generation(초기값 1, 변경마다 +1, 0 무효), 60초 타임아웃→`approval_denied`(기산점은 PRD-2 8장 envelope 절: 단독 세션은 중간 상태 진입, 데스크톱 하위 세션은 Pending 생성), 재요청 rate limit·거부 후 cooldown, 승인자 없는 환경 처리, Confirm 이후에만 생성(P7)을 순수 상태기계로 구현한다. 거부 채널 분리(envelope=Refuse, 기존 variant·단독=ModuleRefusal)의 판정 쪽 인터페이스 포함. wire 코덱은 M0-23이 담당한다.
 - 수용 기준:
   - [ ] 상태 전이 목록(대기·승인·거부·시간초과·취소·재요청·경합)을 분모로 전수 테스트
   - [ ] generation 0 입력 거부, stale generation 무시, 종료 확정 뒤 notice 폐기 테스트
@@ -126,7 +126,7 @@
 ### M0-23. 승인·거부 variant 코덱과 append 인코딩 동결 집행
 
 - 근거: PRD-2 8장 거부 사유 정보량 절·envelope 절, 부록 D variant 번호표와 신규 variant payload 인코딩 동결, append 인코딩 동결 규칙
-- 작업: append 구조체(ControllerIntro·HostVerdict)와 인코딩 규칙의 단일 소유자는 이 이슈다. M0-13은 광고 필드를, M0-14는 범위·선택 필드를 이 구조체 계약 위에 얹고 구조체를 직접 편집하지 않는다. `ApprovalNotice`(HostMsg n31/ControllerMsg n28)·`ApprovalCancel`(HostMsg n33/ControllerMsg n27)·`ModuleRefusal`(HostMsg n32/ControllerMsg n29) 코덱을 구현한다. payload는 단일 필드 `#[n(0)]` 중첩 배열 형태 그대로이며, 원소 수·타입이 다르면 그 메시지만 폐기하고 감사 이벤트 타입으로 남긴다. append 인코딩 규칙을 집행한다: ControllerIntro 배열 길이 12·HostVerdict 4 고정, 없는 append 필드는 null 패딩, `privacy`·`mode`의 `skip_if` 해제와 기본값 명시 인코딩, 짧은 배열 수신 시 꼬리 해석, 거부 verdict의 selected·capability 무시. 원격 승인 채널(등록·폴링·관리자 인증서·폐기 목록·grant 소비 기록)의 실연동은 M1 이관 목록에 배정하고, M0는 wire 코덱과 상태기계 인터페이스까지만 한다.
+- 작업: append 구조체(ControllerIntro·HostVerdict)와 인코딩 규칙의 단일 소유자는 이 이슈다. M0-13은 광고 필드를, M0-14는 범위·선택 필드를 이 구조체 계약 위에 얹고 구조체를 직접 편집하지 않는다. `ApprovalNotice`·`ApprovalCancel`·`ModuleRefusal` 코덱을 구현한다(variant 번호는 PRD-2 부록 D). payload는 단일 필드 `#[n(0)]` 중첩 배열 형태 그대로이며, 원소 수·타입이 다르면 그 메시지만 폐기하고 감사 이벤트 타입으로 남긴다. append 인코딩 규칙을 집행한다: ControllerIntro 배열 길이 12·HostVerdict 4 고정, 없는 append 필드는 null 패딩, `privacy`·`mode`의 `skip_if` 해제와 기본값 명시 인코딩, 짧은 배열 수신 시 꼬리 해석, 거부 verdict의 selected·capability 무시. 원격 승인 채널(등록·폴링·관리자 인증서·폐기 목록·grant 소비 기록)의 실연동은 M1 이관 목록에 배정하고, M0는 wire 코덱과 상태기계 인터페이스까지만 한다.
 - 수용 기준:
   - [ ] 부록 D 신규 variant 12행 golden 전수 대조: 승인·거부 6행은 이 이슈, ModuleControl/ModuleBulk 4행은 M0-15, CapabilityUpdate 2행은 M0-13이 고정하고, 전수 대조표의 소유자는 이 이슈다(빠진 행이 있으면 게이트 실패)
   - [ ] append 인코딩 규칙 각 항목(길이 고정·null 패딩·skip_if 해제·짧은 배열·거부 verdict 무시)의 인코딩/디코딩 테스트
@@ -135,38 +135,39 @@
 
 ### M0-09. 신원 스키마와 등록 증명 검증 인터페이스
 
-- 근거: PRD-3 9장 신원 모델, 10장 주체, 형식 동결표의 ID 도출 규칙, G5
-- 작업: 조직 ID, 기기 ID(SHA-256(등록 공개키) 앞 16바이트), subject_id(소유 주체 등록 키 해시 앞 16바이트), 그룹 ID 도출(`airhand-group` 도메인), 등록 증명 CBOR 타입과 서명 검증, 그룹 소속 판정(등록 증명의 조직 서명 그룹 소속만 인정, 자기주장 입력 차단), 서버 축 인증 인터페이스를 구현한다. 등록·발급 서버는 만들지 않으며 M1에서도 픽스처 기반이다(PRD-3 16장). subject_id 실물 출처와 생산자(미등록 기기·로컬·서버 판정에서 소유 주체 등록 키를 누가 제공하는가)는 E-07이 M0-09 착수 전에 확정하고, 이 이슈는 그 생산자 인터페이스를 구현한다.
+- 근거: PRD-3 9장 신원 모델, 형식 동결표의 ID 도출 규칙, G5
+- 작업: 조직 ID, 기기 ID(SHA-256(등록 공개키) 앞 16바이트), 그룹 ID 도출(`airhand-group` 도메인), 등록 증명 CBOR 타입과 서명 검증, 그룹 소속 판정(등록 증명의 조직 서명 그룹 소속만 인정, 자기주장 입력 차단), 서버 축 인증 인터페이스를 구현한다. 등록·발급 서버는 만들지 않으며 M1에서도 픽스처 기반이다(PRD-3 16장).
 - 수용 기준:
   - [ ] ID 도출 픽스처 벡터 테스트(기대값 원본은 형식 동결표 도출 규칙에서 독립 계산)
   - [ ] 그룹 ID와 기기 ID 공간 분리, 서명 변조 등록 증명 거부 테스트
   - [ ] 자기주장 그룹 소속을 입력으로 받지 않음을 타입으로 보장
-  - [ ] 핀 고정·TOFU 금지·폐기 stale·복제 탐지 판정 테스트, subject_id 생산자 부재 시 판정 입력이 명시적으로 비는 테스트
-- 의존: M0-01, E-07. 크기: M. 게이트: 범위완료. PR 1개: 가능.
+  - [ ] 핀 고정·TOFU 금지·폐기 stale·복제 탐지 판정 테스트
+- 의존: M0-01. 크기: M. 게이트: 범위완료. PR 1개: 가능.
 
 ### M0-24. 판정 입력 조립 어댑터
 
 - 근거: PRD-1 5·6·7장(입력 어댑터, 판정 입력, session_modes 게이트), P7 pre-warm 허용 범위
-- 작업: 판정 엔진(M0-07)에 들어갈 입력을 조립하는 어댑터를 구현한다: 1층 프로필 시드 포함 여부, 런타임 토글, 호스트 로컬 정책, 플랫폼 권한(Permission 셀), session_mode 게이트(선언 밖 모드는 열 수 없고 정책은 좁히기만 가능), 의존 폐쇄 평가 입력, 5층 capability 광고 판정 결과, 정책·entitlement 검증 결과(M1 검증기의 출력 타입을 입력으로 받는다), 감사 가용성 입력, 신원·subject_id 입력(M0-09). view-only 강등과 Desktop 세션 내 terminal 금지(N7)의 집행 인터페이스를 포함하고, 실제 세션 경로 집행은 5장 M1 이관 목록에 배정한다. 세션 실연동은 M1이며, M0는 조립·집행 판정까지다. Confirm 전 pre-warm은 순수 계산(판정 입력 조립)만 허용한다.
+- 작업: 판정 엔진(M0-07)에 들어갈 입력을 조립하는 어댑터를 구현한다: 1층 프로필 시드 포함 여부, 런타임 토글, 호스트 로컬 정책, 플랫폼 권한(Permission 셀), session_mode 게이트(선언 밖 모드는 열 수 없고 정책은 좁히기만 가능), 의존 폐쇄 평가 입력, 5층 capability 광고 판정 결과, 정책 결과와 상품 판정 결과(유효·없음·만료, M4 검증기의 출력 타입을 입력으로 받는다), 감사 가용성 입력, 신원 입력(M0-09). view-only 강등과 Desktop 세션 내 terminal 금지(N7)의 집행 인터페이스를 포함하고, 실제 세션 경로 집행은 5장 M1 이관 목록에 배정한다. 세션 실연동은 M1이며, M0는 조립·집행 판정까지다. Confirm 전 pre-warm은 순수 계산(판정 입력 조립)만 허용한다.
 - 수용 기준:
-  - [ ] 입력 종류 목록(프로필 시드·토글·로컬 정책·권한·모드·의존 폐쇄·capability·정책 결과·entitlement 결과·감사 가용성·신원) 11종을 분모로 조립 테스트 전수 통과
+  - [ ] 입력 종류 목록(프로필 시드·토글·로컬 정책·권한·모드·의존 폐쇄·capability·정책 결과·상품 판정 결과·감사 가용성·신원) 11종을 분모로 조립 테스트 전수 통과
   - [ ] session_mode 선언 밖 요청 거부, view-only 강등, Desktop terminal 금지 판정 테스트
+  - [ ] 회귀 테스트: 현 코드의 모드별 허용 기능이 줄지 않는다(PRD-2 매트릭스의 허용 셀이 현 게이트 허용 집합을 포함한다. Extension 세션의 mic·gamepad 허용을 포함한다)
 - 의존: M0-04, M0-07, M0-09. 크기: M. 게이트: 범위완료. PR 1개: 가능.
 
 ### M0-13. capability 광고 생성과 코덱
 
 - 근거: PRD-2 8장 광고 절, 부록 F 광고 내부 스키마, 부록 C extension_id, 부록 I 액션 인덱스
-- 작업: 생성 측과 수신 측을 모두 구현한다. 생성: 시드에서 광고 비트를 만드는 입력 규칙, 광고자 역할 필터(자기 역할 모듈만, 반대 역할 비트·액션 비트셋 0), `advertise_priority` 생략 순서(예산 초과 시 우선순위 낮은 모듈부터 생략), 초기 세대 0·첫 갱신 1과 동세대 갱신 폐기, First safety code 전 전송 게이트. 코덱: M0-23이 소유한 append 구조체 위에 ControllerIntro n(11)·HostVerdict n(3) 광고 필드를 얹고, canonicalization(extension_id 오름차순, 중복·충돌 시 전체 거부→`peer_unsupported`), 바이트 예산(광고 4KiB·모듈 64개·액션 16개, 핸드셰이크 MAX_MSG 16KiB), CapabilityUpdate와 capability_generation 단조 증가. entitlement는 광고하지 않고 정책·토글 꺼짐은 비트 0으로 구분 없이 알린다. 시드 전수 대조는 M0-04 완료 뒤에 붙인다(소프트 의존).
+- 작업: 생성 측과 수신 측을 모두 구현한다. 생성: 시드에서 광고 비트를 만드는 입력 규칙, 광고자 역할 필터(자기 역할 모듈만, 반대 역할 비트·액션 비트셋 0), `advertise_priority` 생략 순서(예산 초과 시 우선순위 낮은 모듈부터 생략), 초기 세대 0·첫 갱신 1과 동세대 갱신 폐기, First safety code 전 전송 게이트. 코덱: M0-23이 소유한 append 구조체 위에 ControllerIntro n(11)·HostVerdict n(3) 광고 필드를 얹고, canonicalization(extension_id 오름차순, 중복·충돌 시 전체 거부→`peer_unsupported`), 바이트 예산(광고 4KiB·모듈 64개·액션 16개, 핸드셰이크 MAX_MSG 16KiB), CapabilityUpdate와 capability_generation 단조 증가. 상품 판정(`ui.branding`)은 광고하지 않고 정책·토글 꺼짐은 비트 0으로 구분 없이 알린다. 시드 전수 대조는 M0-04 완료 뒤에 붙인다(소프트 의존).
 - 수용 기준:
   - [ ] 인코딩 골든 벡터(기대 바이트 원본은 부록 F 스키마에서 독립 작성)와 디코딩 거부 케이스(중복 ID, 예산 초과, 모르는 액션 비트 무시) 테스트
   - [ ] 생성 측 테스트: 역할 필터 위반 항목 무시, 우선순위 생략 순서, 동세대 갱신 폐기, safety code 전 광고 미전송
-  - [ ] CapabilityUpdate 2행(HostMsg n30·ControllerMsg n26) golden 고정, M0-23 전수 대조표에 등록
+  - [ ] CapabilityUpdate 2행(HostMsg·ControllerMsg) golden 고정, M0-23 전수 대조표에 등록
 - 의존: M0-02, M0-23(append 구조체 계약), M0-22(판정 ① 불성립 시 착수 차단), E-04(host 전용 모듈 negotiated 하한 errata — wire 변경 필요 시 M0 게이트 전 결정). 크기: M. 게이트: 범위완료. PR 1개: 가능.
 
 ### M0-14. SESSION 버전 협상과 호환 매트릭스 계약 테스트
 
 - 근거: PRD-2 8장 호환 정책·세대 조합 표·매트릭스 확장 축(G3), 단독 협상 절의 wire 값표
-- 작업: 스칼라 version(최소 세대) + session_range append 협상, 호스트 교집합 최고 버전 선택과 selected_session_version, 무효 범위·floor 규칙을 구현한다. 호환 매트릭스 축을 전부 포함한다: 세대 조합 표 전 셀, `SIGNAL_VERSION`×릴레이 세대 명시 거부, 직접연결 축, 웹 콘솔(서버 측 컨트롤러 버전 판정)·모바일 셀. golden-bytes 실측 자체는 M0-22가 담당하고, 이 이슈는 그 판정을 계약 테스트로 고정하며 신 컨트롤러의 Incompatible 표시 합성(판정 ②의 표시 몫)도 이 이슈가 구현한다. append 구조체는 M0-23 계약을 소비한다.
+- 작업: 스칼라 version(최소 세대) + session_range append 협상, 호스트 교집합 최고 버전 선택과 selected_session_version, 무효 범위·floor 규칙을 구현한다. 호환 매트릭스 축을 전부 포함한다: 세대 조합 표 전 셀, `SIGNAL_VERSION`×릴레이 세대 명시 거부, 직접연결 축, 웹 콘솔(서버 측 컨트롤러 버전 판정)·모바일 셀. golden-bytes 실측 자체는 M0-22가 담당하고, 이 이슈는 그 판정을 계약 테스트로 고정하며 신 컨트롤러가 평문 `HandshakeReply{error: Malformed}`를 Incompatible로 표시하는 합성(판정 ②의 표시 몫)도 이 이슈가 구현한다. 이미 배포된 구 컨트롤러의 표시는 바꿀 수 없다. SESSION 2 출하 규칙(기본은 빌드 플래그): SESSION 2 wire는 빌드 플래그 뒤에 두고 플래그가 꺼진 기본 빌드만 출하한다. 플래그를 쓰지 않으면 SESSION 1 릴리스 브랜치를 유지해야 한다. main에서 핫픽스를 낼 수 없으므로 이 규칙 없이는 M0 이후 SESSION 2를 출하하지 않는다. append 구조체는 M0-23 계약을 소비한다.
 - 수용 기준:
   - [ ] 호환 매트릭스 분모 17셀(세대 조합 13셀+확장 축 4셀) 각 계약 테스트 1개 이상 통과: ① 구(스칼라 1, 범위 없음) 컨트롤러↔신[2,2] 호스트 Incompatible, ② 신[2,2] 컨트롤러↔구 호스트 Incompatible, ③ 신[2,3]↔신[2,2] selected=2 성립, ④ 신[2,3] 컨트롤러↔범위 없는 SESSION 2 호스트 selected 부재 동일시 성립, ⑤ 반대 방향 selected 부재 동일시 성립, ⑥ 교집합 없음 Incompatible+광고 없음, ⑦ 무효 범위(min>max) 거부, ⑧ 스칼라가 범위 밖인 무효 범위 거부, ⑨ intro scalar 범위 밖이나 교집합 있음 수용+교집합 최고값 selected, ⑩ 컨트롤러[3,4]↔호스트[2,3] selected=3 성립, ⑪ selected가 양쪽 범위 밖이거나 scalar보다 작음 컨트롤러 거부, ⑫ 컨트롤러 floor 초과 종료+로컬 감사, ⑬ 호스트 floor가 교집합 최고값보다 높음 Incompatible+페어링 미저장, 확장 축 4셀(SIGNAL_VERSION×릴레이 세대 불일치 명시 거부, 직접연결 SESSION 매트릭스 동일, 웹 콘솔 서버 측 버전 판정, 모바일 SESSION 매트릭스 동일)
   - [ ] M0-22 판정 ①②③과 헤더 후행 원소 결과가 계약 테스트로 고정됨(②는 G3 예외 기대 동작 + 컨트롤러 표시 합성까지 고정)
@@ -175,7 +176,7 @@
 ### M0-15. envelope wire 동결과 합성 코덱·상태기계 테스트
 
 - 근거: PRD-2 8장 envelope 절(G6), 부록 D variant 번호, 부록 G kind×레인·모듈별 protocol 수치표
-- 작업: M0 몫은 wire 동결+golden+합성 코덱 테스트까지다. 선언 모듈(files.manager·net.port-forward)이 M5 진입이라 실전 상대가 없으므로 전송 계층 실연동은 하지 않는다. HostMsg n(28)/(29)·ControllerMsg n(24)/(25) append, 헤더 강제(extension_id·kind·wire_version·subsession_id 홀짝·envelope_generation·negotiated), 프레임 상한, 큐 격리·우선순위 슬롯·기아 방지, drop_policy 3종과 0 센티넬 적용 제외, 하위 세션 상태기계, wire_security_floor 협상을 합성 테스트 모듈 3종(60000/60001/60002)으로 검증한다.
+- 작업: M0 몫은 wire 동결+golden+합성 코덱 테스트까지다. 선언 모듈(files.manager·net.port-forward)이 M5 진입이라 실전 상대가 없으므로 전송 계층 실연동은 하지 않는다. `ModuleControl`·`ModuleBulk` variant append(HostMsg·ControllerMsg, 번호는 PRD-2 부록 D), 헤더 강제(extension_id·kind·wire_version·subsession_id 홀짝·envelope_generation·negotiated), 프레임 상한, 큐 격리·우선순위 슬롯·기아 방지, drop_policy 3종과 0 센티넬 적용 제외, 하위 세션 상태기계, wire_security_floor 협상을 합성 테스트 모듈 3종(60000/60001/60002)으로 검증한다.
 - 수용 기준:
   - [ ] 합성 3종으로 Open/Accept/Refuse/Data/Close 전 경로와 drop_policy 3종 동작 테스트 통과, ModuleControl/ModuleBulk 4행 golden 고정 후 M0-23 전수 대조표에 등록
   - [ ] Accept 전 Data 보류, 미지 subsession Data 폐기, control 전용 모듈 큐 full 동작, malformed 처분표(E-04) 전 셀 테스트
@@ -186,15 +187,15 @@
 - 근거: PRD-2 8장 단독 모듈 세션 협상 절, SessionMode×모듈 허용 매트릭스, PRD-1 7장 session_modes
 - 작업: M0 몫은 협상 상태기계와 합성 테스트까지다(선언 모듈 실물은 M5). coarse 판정 기준(선언 모듈 중 하나라도 포함·지원이면 수락, 전부 불가일 때만 ModuleStandaloneUnavailable), blind 협상(intro 광고, Confirm 직후·Pending 생성 전 세대 0 광고, 광고 수신 전 Open 금지, 10초 미수신 종료), 순서 다이어그램, 중간 상태 규칙(상한 4개, 선언 모듈 Open 1건 예외), coarse/상세 경계 전수 열거, 자동 fallback 금지를 구현한다.
 - 수용 기준:
-  - [ ] coarse 거부 3종(버전·페어링·단독 미지원) 외 정책·entitlement·승인은 상세 단계에서만 거부되는 테스트
+  - [ ] coarse 거부 3종(버전·페어링·단독 미지원) 외 정책·상품 판정·승인은 상세 단계에서만 거부되는 테스트
   - [ ] 한쪽만 컴파일 제거된 경우 Confirm 뒤 Open Refuse `peer_unsupported`, agent 프로필에서 단독 모드 coarse 거부 테스트
 - 의존: M0-13, M0-14, M0-15. 크기: M. 게이트: 범위완료. PR 1개: 가능.
 
 ### M0-17. 프로필 시드·feature 게이트와 산출물 검사 하네스, 매트릭스 기준 동결
 
 - 근거: PRD-1 2장 G2·성공 지표, 7장 프로필 시드·단계표, 부록 H 진입표, 4장 공유 의존성 제거 검사 구분
-- 작업: full/controller/agent/relay/web-console 프로필 시드 정의(포함 단위는 (모듈, 역할) 쌍), feature 게이트 골격, 산출물 검사 하네스를 만든다. 검사 오라클을 동결한다: full 빌드와 테스트 빌드의 산출물 diff에서 제외 모듈 전용 항목만 사라짐을 대조하고, action 문자열 잔존 검사, 스토어 권한 대조를 포함한다. 공유 의존성은 남음을 구분한다. 출하 빌드 검사 0건 게이트 자체는 M1이다.
-- 매트릭스 셀·통과 기준 (동결): 셀은 full·controller·agent × (Windows·macOS·Linux) 9셀, controller × (Android·iOS) 2셀(모바일 바인딩 컴파일 포함, G2 스토어 심사 근거), relay × Server 1셀(relay 모듈 platforms=[Server]라 Linux 셀은 빈 셀이 된다), web-console × (Web+Server) 1셀(서버 컴포넌트까지 검사), test-no-terminal·test-no-mic × (Windows·macOS·Linux) 6셀, 총 19셀이다. 시드 계산의 단계 값은 프로필 단계표 현재 단계(M1)를 전 프로필에 적용한다고 명시한다. 기대 포함 목록 원본은 검사 대상 구현의 출력이 아니라 PRD-1 7장 프로필 시드 규칙에서 독립 계산한 표로 고정한다(자기참조 오라클 금지, PRD-1 7장 diff 오라클 요구). 셀군은 둘로 나눈다. 실물 빌드 셀 15개(full·controller·agent 데스크톱 9셀 + 테스트 빌드 6셀)는 실제 빌드 산출물을 검사하고, 시드 계산 셀 4개(controller 모바일 2셀은 바인딩 컴파일+시드 계산, relay·web-console 2셀은 시드 계산만)는 포함 목록 계산을 검사한다. 셀 통과 기준은 ① 빌드/계산 성공 ② 셀 포함 목록이 독립 기대 표와 일치하고 셀 간 diff가 기대 diff와 일치(같은 코드 반복 빌드 차단) ③ 포함 양성 검사: 기대 목록의 전용 산출물이 실제로 존재함(빈 바이너리 통과 차단, 시드 계산 셀은 기대 목록 비어 있지 않음) ④ 제외 모듈의 전용 의존성·chunk·권한·심볼·문자열·action 문자열이 0건이고 공유 의존성은 잔존으로 구분됨, 넷 전부다. 0건 강도는 셀군별로 분리한다: 테스트 빌드 6셀과 controller/agent 데스크톱 6셀의 호스트 전용 모듈 0건은 M0 게이트 실패 조건이고, full 3셀·시드 계산 4셀의 ④ 실패는 기록만 하고 M1 출하 0건 게이트로 유예한다. M0-19 상시 CI에는 게이트 강도 셀만 차단 조건으로 넣고 유예 셀은 비차단으로 실행한다. 최종 형태 매트릭스 실행의 소유자는 M0-19(CI)와 M0-21(게이트 증거)이며, 이 이슈는 하네스와 잠정 실행까지다. 테스트 빌드 정의 소유자는 M0-20 하나다.
+- 작업: full/controller/agent/relay/web-console 프로필 시드 정의(포함 단위는 (모듈, 역할) 쌍), feature 게이트 골격, 산출물 검사 하네스를 만든다. 테스트 빌드 정의(test-no-terminal·test-no-mic feature와 제외 단위)를 이 이슈가 소유한다. 검사 오라클을 동결한다: full 빌드와 테스트 빌드의 산출물 diff에서 제외 모듈 전용 항목만 사라짐을 대조하고, action 문자열 잔존 검사, 스토어 권한 대조를 포함한다. 공유 의존성은 남음을 구분한다. 출하 빌드 검사 0건 게이트 자체는 M1이다.
+- 매트릭스 셀·통과 기준 (동결): 셀은 full·controller·agent × (Windows·macOS·Linux) 9셀, controller × (Android·iOS) 2셀(모바일 바인딩 컴파일 포함, G2 스토어 심사 근거), relay × Server 1셀(relay 모듈 platforms=[Server]라 Linux 셀은 빈 셀이 된다), web-console × (Web+Server) 1셀(서버 컴포넌트까지 검사), test-no-terminal·test-no-mic × (Windows·macOS·Linux) 6셀, 총 19셀이다. 시드 계산의 단계 값은 프로필 단계표 현재 단계(M1)를 전 프로필에 적용한다고 명시한다. 기대 포함 목록 원본은 검사 대상 구현의 출력이 아니라 PRD-1 7장 프로필 시드 규칙에서 독립 계산한 표로 고정한다(자기참조 오라클 금지, PRD-1 7장 diff 오라클 요구). 셀군은 둘로 나눈다. 실물 빌드 셀 15개(full·controller·agent 데스크톱 9셀 + 테스트 빌드 6셀)는 실제 빌드 산출물을 검사하고, 시드 계산 셀 4개(controller 모바일 2셀은 바인딩 컴파일+시드 계산, relay·web-console 2셀은 시드 계산만)는 포함 목록 계산을 검사한다. 셀 통과 기준은 ① 빌드/계산 성공 ② 셀 포함 목록이 독립 기대 표와 일치하고 셀 간 diff가 기대 diff와 일치(같은 코드 반복 빌드 차단) ③ 포함 양성 검사: 기대 목록의 전용 산출물이 실제로 존재함(빈 바이너리 통과 차단, 시드 계산 셀은 기대 목록 비어 있지 않음) ④ 제외 모듈의 전용 의존성·chunk·권한·심볼·문자열·action 문자열이 0건이고 공유 의존성은 잔존으로 구분됨, 넷 전부다. 0건 강도는 셀군별로 분리한다: 테스트 빌드 6셀의 ④ 실패는 M0 게이트 실패 조건이다. controller 데스크톱 3셀은 호스트 전용 모듈 0건, agent 데스크톱 3셀은 agent 시드 표 밖 모듈 0건을 기준으로 하되 M0에서는 기록만 하고 M1 게이트로 유예한다(agent는 호스트 자원을 제공하는 프로필이라 호스트 전용 0건 기준이 맞지 않는다). full 3셀과 시드 계산 4셀의 ④ 실패도 기록만 하고 M1 출하 0건 게이트로 유예한다. 게이트 강도 셀은 6, 유예 셀은 13이다. M0-19 상시 CI에는 게이트 강도 셀만 차단 조건으로 넣고 유예 셀은 비차단으로 실행한다. 최종 형태 매트릭스 실행의 소유자는 M0-19(CI)와 M0-21(게이트 증거)이며, 이 이슈는 하네스와 잠정 실행까지다. M0-20은 이 정의를 소비만 한다.
 - 수용 기준:
   - [ ] 19셀 목록(실물 빌드 15셀+시드 계산 4셀)을 분모로 하네스가 잠정 실행되고 셀별 기준 ①–④와 강도(게이트/유예) 판정이 기록됨. 이 이슈 완료 시점에 19셀 최종 실행을 요구하지 않으며, 최종 실행은 M0-19, 게이트 증거는 M0-21이 소유한다
   - [ ] 테스트 빌드에서 비활성 모듈 전용 산출물이 검사에 걸리고 공유 의존성은 걸리지 않는 양방향 테스트
@@ -203,28 +204,37 @@
 ### M0-18. Confirm 전 부수효과 화이트리스트 이동 (P7, M0 몫)
 
 - 근거: PRD-1 3장 P7과 rate limit 계수표(원본), E-02
-- 작업: M0 몫과 M1 몫의 분해선을 먼저 긋는다. M0: 현 코드가 Confirm 전에 시작하는 플랫폼 세션 부수효과(캡처·인코더·privacy 커튼·intro settings/audio 적용·files 태스크·direct 연결·카메라·mic 싱크)를 화이트리스트에 맞게 Confirm 뒤로 이동하고, 호스트 측 rate limit 계수 지점을 계수표대로 맞춘다. M1: 파일럿 세션 경로의 잔여 부수효과와 릴레이 측 출발지 제한 집행. pre-warm은 순수 계산만 허용한다. 세션 시작 지연 +1 RTT 기준은 측정 방법을 동결해 검증 가능하게 만든다: 이동 전 코드에서 동일 하드웨어·동일 시나리오로 세션 시작 지연을 표본 100회 측정해 기준선으로 기록하고, 이동 후 같은 방법으로 재측정해 중앙값 차이가 RTT 1회분 이내인지 판정한다.
+- 작업: M0 몫과 M1 몫의 분해선을 먼저 긋는다. M0 이동 대상은 2026-12-23 코드 대조로 확인한 Confirm 전 부수효과다: `platform.start`(캡처·설정·오디오, crates/airhand-link/src/host/session.rs:518, client/src-tauri/src/host/session.rs:990), `started()`에 의한 직접연결 개시(crates/airhand-link/src/host/session.rs:526, direct/host.rs:188에서 해제를 기다리는 태스크), `set_mic`(crates/airhand-link/src/host/session.rs:511), files 태스크 생성(crates/airhand-link/src/host/streams.rs:484), 카메라 수신 태스크 생성(crates/airhand-link/src/host/streams.rs:519)을 화이트리스트에 맞게 Confirm 뒤로 옮긴다. 카메라 장치 열기(`Request::Camera`)는 컨트롤러 요청 처리에서 일어나고 첫 제어 프레임이 Confirm이므로 이미 Confirm 뒤다(client/src-tauri/src/host/session.rs:1186, streams.rs:743). privacy 커튼은 이미 Confirm 뒤에 적용되므로(client/src-tauri/src/host/session.rs:1119-1120, client/src-tauri/src/host/virtual_display/mod.rs:697) 이동 대상에서 빼고 회귀 테스트로 바꾼다. M1: 파일럿 세션 경로의 잔여 부수효과와 릴레이 측 출발지 제한 집행. pre-warm은 순수 계산만 허용한다. 세션 시작 지연 +1 RTT 기준은 측정 방법을 동결해 검증 가능하게 만든다: 이동 전 코드에서 동일 하드웨어·동일 시나리오로 세션 시작 지연을 표본 100회 측정해 기준선으로 기록하고, 이동 후 같은 방법으로 재측정해 중앙값 차이가 RTT 1회분 이내인지 판정한다. rate limit 신규 계수는 M0-27로 분리한다(통합 시 추정 7–10일로 8일 상한을 넘으므로 분할).
 - 수용 기준:
   - [ ] Confirm 전 캡처 장치 열기·커튼 적용이 없음을 세션 테스트로 고정
-  - [ ] 계수표 각 행(분모는 PRD-1 3장 계수표 행 목록)의 상한·윈도·계수 시점 테스트
+  - [ ] privacy 커튼이 Confirm 뒤에 적용됨을 회귀 테스트로 고정(이동 대상 아님)
   - [ ] 기준선 측정 기록과 이동 후 재측정 결과의 중앙값 차이 판정
-- 의존: E-02. 크기: L. 게이트: 범위완료(완료 게이트 4항목에는 포함되지 않는다). PR 1개: 불가(부수효과 이동 PR + rate limit PR 분할).
+- 의존: E-02. 크기: L. 게이트: 범위완료(완료 게이트 4항목에는 포함되지 않는다). PR 1개: 불가(부수효과 이동 PR과 지연 측정 PR 분할).
+
+### M0-27. P7 rate limit 신규 계수 구현 (호스트 측)
+
+- 근거: PRD-1 3장 P7 rate limit 계수표(현행 열), PRD-1 3장 P7 페어링 키 제한, E-02
+- 작업: 계수표의 신규 항목 중 호스트 프로세스가 집행하는 것만 구현한다. (출발지, 코드)별 동시 상한과 출발지 연결 128개의 계수 범위는 릴레이가 집행하므로 M1 몫이다(M0-18 분해선). 페어링 키별 분당 10회(신원 확인 전 시도, 초과 시 5분 거부, 면제 없음), 호스트 전체 미확인 핸드셰이크 동시 8(페어링 슬롯은 핸드셰이크 시작 선점 유지), DirectHub 출발 IP(IPv6 /64) 단위 동시 128개와 슬라이딩 60초 분당 20회(현행은 도착 대기 8개뿐이며 전역 미전달 8이 우선). 릴레이 접속 분당 상한 6회는 현행 값을 유지하며 이 이슈에서 바꾸지 않는다. 계수 시점과 초과 처리는 계수표가 원본이며, 거부된 시도도 계수한다.
+- 수용 기준:
+  - [ ] 신규 3종(페어링 키, 미확인 핸드셰이크, DirectHub 출발지 제한) 각각의 상한·윈도·계수 시점·초과 처리 테스트
+  - [ ] 현행 행(릴레이 분당 6회, 호스트 전체 세션 4, 출발지 연결 128, 페어링 실패 5회)이 현행 값으로 동작함을 회귀 테스트로 고정
+- 의존: E-02. 크기: L(측정 없는 설계 추정이며 하한 4일로 계산: 신규 3종 + 행별 테스트). 게이트: 범위완료. PR 1개: 불가(계수 항목별 PR 분할).
 
 ### M0-25. 프런트엔드 모듈 경계 (lazy chunk·registry-driven UI)
 
 - 근거: PRD-1 2·5·6장(프런트엔드 lazy route/chunk, 사유 코드 UI 조회), 5장 신규 문자열 en/ko
-- 작업: 모듈별 lazy route/chunk 분리 경계를 만들고(xterm chunk 분리 포함), 레지스트리 생성물(M0-03)로 구동되는 UI 등록 방식을 동결한다. 사유 코드 UI 조회(표시 우선순위·문구 원본은 코어 사유 코드), tier 배지 표시 경계를 포함한다. 로케일 파일 분리는 중국어 제거 트랙 완료 후로 미루고, 그 전까지 신규 문자열은 en 원본 + ko로만 추가한다.
+- 작업: 모듈별 lazy route/chunk 분리 경계를 만들고(xterm chunk 분리 포함), 레지스트리 생성물(M0-03)로 구동되는 UI 등록 방식을 동결한다. 사유 코드 UI 조회(표시 우선순위·문구 원본은 코어 사유 코드), 유료 상품 표시 경계(`ui.branding` 설정 표시)를 포함한다. 로케일 파일 분리는 중국어 제거 트랙 완료 후로 미루고, 그 전까지 신규 문자열은 en 원본 + ko로만 추가한다.
 - 수용 기준:
   - [ ] chunk 분리 분모 10개 전수 분리: terminal(xterm 포함), media.mic, media.camera, files.manager, net.port-forward, session.recording, clipboard.text-image, clipboard.files, app.remote, display.extension. terminal 하나만 분리하면 탈락
-  - [ ] test-no-terminal 빌드에서 xterm chunk 부재를 M0-17 검사가 판정할 수 있는 chunk 경계가 존재함(테스트 빌드 정의는 M0-20 소유)
+  - [ ] test-no-terminal 빌드에서 xterm chunk 부재를 M0-17 검사가 판정할 수 있는 chunk 경계가 존재함(테스트 빌드 정의는 M0-17 소유)
   - [ ] 사유 코드 전수(14종)가 UI 조회 테이블에 존재하고 코어 enum과 대조되며, 문구는 M0-26 가드 대상에 포함됨
-  - [ ] tier 배지와 lazy route 등록이 레지스트리 생성물 기준으로 동작하는 테스트
-- 의존: M0-03, M0-07, M0-26(사유 코드 문구 가드). 크기: M. 게이트: 범위완료. PR 1개: 불가(chunk 경계 PR + registry UI PR로 2분할).
+  - [ ] 유료 상품 표시와 lazy route 등록이 레지스트리 생성물 기준으로 동작하는 테스트
+- 의존: M0-03, M0-07, M0-17, M0-26(사유 코드 문구 가드). 크기: M. 게이트: 범위완료. PR 1개: 불가(chunk 경계 PR + registry UI PR로 2분할).
 
 ### M0-26. 신규 문자열 en/ko 가드와 중국어 제거 트랙 연결
 
 - 근거: PRD-1 N4·5장, PRD-3 16장(중국어 제거 병행 트랙, 매니페스트·신규 문자열 en/ko)
-- 작업: 중국어 제거 자체는 병행 별도 트랙이며 이 이슈가 제거를 수행하지 않는다. 제거 트랙은 별도 이슈로 분리해 소유자와 완료 게이트(로케일 모듈 분리는 제거 완료 후)를 그 이슈에 명시하고, M0 완료를 막지 않는다. M0 몫은 재유입 차단이다. 가드 정의(동결): 검출 범위는 한자 통합 한자 영역(U+4E00–U+9FFF, 확장 A U+3400–U+4DBF 포함)이며, 기준선은 파일+문자열 단위 목록으로 고정한다. 제외는 golden·픽스처 파일 목록으로만 허용하고 주석·문서는 제외하지 않는다. 신규·변경 문자열이 en 원본 + ko만 허용되며 기준선에 없는 한자 문자열이 생기면 실패한다. 매니페스트 시드 문자열 en/ko 검사는 시드 생성(M0-04) 뒤 M0-19 CI에서 실행한다.
+- 작업: 중국어 제거 자체는 병행 별도 트랙이며 이 이슈가 제거를 수행하지 않는다. 제거 트랙은 별도 이슈로 분리해 소유자와 완료 게이트(로케일 모듈 분리는 제거 완료 후)를 그 이슈에 명시하고, M0 완료를 막지 않는다. M0 몫은 재유입 차단이다. 가드 정의(동결): 검출 범위는 한자 통합 한자 영역(U+4E00–U+9FFF, 확장 A U+3400–U+4DBF 포함)이며, 기준선은 저장소 전체 문자열의 다중집합으로 고정한다. 파일 이동은 문자열 출현 횟수를 바꾸지 않으므로 통과하고, 출현 횟수가 늘어난 한자 문자열만 막는다. 파일+문자열 기준선은 M0 파일 이동을 모두 실패시키므로 쓰지 않는다. 2026-12-23 실측: docs/ 제외 추적 파일 중 한자 포함 줄 18,422줄, 558개 파일. 제외는 golden·픽스처 파일 목록으로만 허용하고 주석·문서는 제외하지 않는다. 신규·변경 문자열이 en 원본 + ko만 허용되며 기준선에 없는 한자 문자열이 생기면 실패한다. 매니페스트 시드 문자열 en/ko 검사는 시드 생성(M0-04) 뒤 M0-19 CI에서 실행한다.
 - 수용 기준:
   - [ ] 중국어 문자열을 추가한 변형 커밋에서 가드 실패 재현, 기존 잔존은 기준선으로 통과, 기준선 항목을 지우지 않고 문자열을 바꾸면 실패 재현
   - [ ] 매니페스트 문자열 검사가 수용 기준에 포함되고 M0-19 투입 목록에 등록됨
@@ -233,19 +243,19 @@
 ### M0-20. terminal/mic 파일럿의 M0 몫 (등록·게이트·테스트 빌드)
 
 - 근거: PRD-3 15장 파일럿 2종(G7), PRD-1 N7
-- 작업: terminal(단독 세션 전용)과 mic(세션 중간 토글)의 매니페스트 등록 확정, feature 게이트, capability 광고 선언, `test-no-terminal`·`test-no-mic` 테스트 빌드 정의의 단일 소유자로서 빌드와 검사 대상 목록을 만든다(M0-17 하네스와 M0-25 chunk 경계가 이를 소비한다). 정책·승인·감사 관통, remote_terminal 마이그레이션, mic 점유 판정 실연동은 전부 M1이다. 데스크톱 내 terminal 하위 세션은 만들지 않는다(N7).
+- 작업: terminal(단독 세션 전용)과 mic(세션 중간 토글)의 매니페스트 등록 확정, feature 게이트, capability 광고 선언, M0-17이 정의한 `test-no-terminal`·`test-no-mic` 테스트 빌드를 소비해 빌드와 검사 대상 목록을 확정한다(M0-17 하네스와 M0-25 chunk 경계가 이 목록을 쓴다). 정책·승인·감사 관통, remote_terminal 마이그레이션, mic 점유 판정 실연동은 전부 M1이다. 데스크톱 내 terminal 하위 세션은 만들지 않는다(N7).
 - 수용 기준:
   - [ ] test-no-terminal에서 xterm chunk·terminal 전용 코드 부재, test-no-mic에서 mic 전용 코드·권한 부재이되 media.opus·usb.dock 공유 의존성은 남음을 검사가 구분
   - [ ] 두 모듈이 광고에 실리고 판정 입력으로 들어가는 단위 테스트
-- 의존: M0-04, M0-13, M0-17, M0-25, E-03(테스트 빌드 제외 단위). 크기: M. 게이트: 범위완료(M1 파일럿의 전제). PR 1개: 가능.
+- 의존: M0-04, M0-13, M0-17, M0-25. 크기: M. 게이트: 범위완료(M1 파일럿의 전제). PR 1개: 가능.
 
 ### M0-19. 상시 CI 게이트 묶음
 
 - 근거: PRD-1 2장 성공 지표, 5장 CI 게이트, PRD-3 16장 M0 행(SBOM)
-- 작업: 일반 PR CI(빌드·테스트)를 포함해 다음을 상시 CI에 넣는다: v5 일관성 체커(저장소에 편입하고 소유를 이 이슈로 고정한다. 체커 FAIL 0은 닫힘 근거가 아님을 CI 문서에 명시), completeness(M0-05), 매니페스트 드리프트(M0-03), role_code_paths 실재 대조(M0-06), 프로필 빌드 매트릭스 19셀 최종 실행(M0-17 하네스 + M0-20 테스트 빌드), 스토어 권한 대조, 신규 문자열 가드(M0-26), SBOM 생성. SBOM은 CycloneDX JSON 형식으로 워크스페이스 전체 의존성을 대상으로 생성해 CI 산출물로 보관하고, 생성 실패 시 CI 실패로 한다. 19셀 물리 실행은 OS별 러너 분담 표(Windows·macOS·Linux·Android·iOS·Web·Server 셀을 어느 러너가 맡는지)로 동결하고 한 장비 로컬 실행을 전제하지 않는다. CI 예산은 셀별 실측 기준선을 기록하고, 기준선 대비 120% 초과 시 실패로 한다(경고만으로 두지 않는다). 시드 동결 전 잠정 매트릭스 결과는 게이트 증거로 쓰지 않으며, 동결 후 재실행 결과만 M0-21 증거로 인정한다. 각 이슈 수용 기준의 "CI 재현"은 이 이슈 투입 시점부터 성립하며, 투입 전에는 로컬 재현으로 판정한다(순환 해소).
+- 작업: 일반 PR CI(빌드·테스트)를 포함해 다음을 상시 CI에 넣는다: v5 일관성 체커(편입 완료: `docs/prd/check_prd_consistency_v5.py`, 실행 명령 `python3 docs/prd/check_prd_consistency_v5.py docs/prd`, 기대 출력 FAIL 0 / WARN 0. 소유는 이 이슈. 체커 FAIL 0은 닫힘 근거가 아님을 CI 문서에 명시), 인벤토리 생성기 `python3 docs/prd/gen_inventory.py --check`(rc 0), completeness(M0-05), 매니페스트 드리프트(M0-03), role_code_paths 실재 대조(M0-06), 프로필 빌드 매트릭스 19셀 최종 실행(M0-17 하네스와 테스트 빌드 정의, M0-20 파일럿 등록), 스토어 권한 대조, 신규 문자열 가드(M0-26), SBOM 생성. SBOM은 CycloneDX JSON 형식으로 워크스페이스 전체 의존성을 대상으로 생성해 CI 산출물로 보관하고, 생성 실패 시 CI 실패로 한다. 19셀 물리 실행은 OS별 러너 분담 표(Windows·macOS·Linux·Android·iOS·Web·Server 셀을 어느 러너가 맡는지)로 동결하고 한 장비 로컬 실행을 전제하지 않는다. CI 예산은 셀별 실측 기준선을 기록하고, 최근 실행 중앙값(기준선 이후 최근 5회, 투입 시 조정) 대비 120%를 넘으면 실패로 한다. 단발 초과는 경고로 남기고, 연속 2회 이상 초과할 때만 실패로 한다(공유 러너 편차에 따른 오탐 방지). 시드 동결 전 잠정 매트릭스 결과는 게이트 증거로 쓰지 않으며, 동결 후 재실행 결과만 M0-21 증거로 인정한다. 각 이슈 수용 기준의 "CI 재현"은 이 이슈 투입 시점부터 성립하며, 투입 전에는 로컬 재현으로 판정한다(순환 해소).
 - 수용 기준:
   - [ ] 게이트 목록을 분모로, 각 게이트가 의도적 위반 커밋에서 실패함을 재현
-  - [ ] SBOM 산출물 생성과 형식 검증, CI 소요 시간 기준선 기록과 120% 초과 실패 규칙 동작
+  - [ ] SBOM 산출물 생성과 형식 검증, CI 소요 시간 기준선 기록과 중앙값 120% 규칙(단발 경고, 연속 실패) 동작
 - 의존: M0-03, M0-05, M0-06, M0-17, M0-20, M0-25, M0-26. 크기: M. 게이트: **게이트**(완료 게이트 집행). PR 1개: 가능(게이트별 단계 투입이면 분할).
 
 ### M0-21. M0 게이트 검증 패키지
@@ -255,11 +265,11 @@
 - 수용 기준:
   - [ ] 4장 체크리스트 전 항목에 증거 링크(CI 실행·테스트 이름)가 붙음
   - [ ] 게이트 미통과 또는 범위 완료 미완이 있으면 M0 완료로 선언하지 않음
-- 의존: M0 코드 이슈 전부(M0-01–M0-09, M0-13–M0-20, M0-22–M0-26)와 E-01–E-04, E-07, E-08. 크기: S. 게이트: **게이트**. PR 1개: 가능(문서+CI 리포트).
+- 의존: M0 코드 이슈 전부(M0-01–M0-09, M0-13–M0-20, M0-22–M0-27)와 E-01–E-04, E-08. 크기: S. 게이트: **게이트**. PR 1개: 가능(문서+CI 리포트).
 
 ## 2. errata 이슈 묶음 ([M0중] 백로그 + D9)
 
-코드 이슈와 섞지 않는다. 각 errata는 원본 표·문장에서 직접 고치고 옛 문구를 삭제하며, 수정 후 정본 v5 FAIL 0 / WARN 0 유지를 수용 기준에 포함한다. E-01–E-04·E-07·E-08은 M0 선행 errata, E-05·E-06은 M1 선행 errata다(번들·토큰·감사 M1 이동에 따름). errata 간 의존은 없으나 정본 문서 PR은 한 번에 하나씩 순차 병합하고 병합마다 v5 체커를 재실행한다(병렬 문서 PR의 병합·체커 충돌 방지). D10(session_modes 빈 목록 이중 의미)은 errata v2 최소 수정으로 해소됐음을 처분 기록으로 남긴다: 빈 목록 의미는 Desktop만 허용 하나로 고정됐고 게이트 대상은 Host/Controller 역할 Optional로 한정됐다.
+코드 이슈와 섞지 않는다. 각 errata는 원본 표·문장에서 직접 고치고 옛 문구를 삭제하며, 수정 후 정본 v5 FAIL 0 / WARN 0 유지를 수용 기준에 포함한다. E-01–E-04·E-08은 M0 선행 errata, E-05·E-06은 M1 선행 errata다(번들·감사 M1 이동에 따름). E-07은 2026-12-23 삭제했다(subject_id 소비자가 상품 토큰뿐이었다). 번호는 재사용하지 않는다. errata 간 의존은 없으나 정본 문서 PR은 한 번에 하나씩 순차 병합하고 병합마다 v5 체커를 재실행한다(병렬 문서 PR의 병합·체커 충돌 방지). D10(session_modes 빈 목록 이중 의미)은 errata v2 최소 수정으로 해소됐음을 처분 기록으로 남긴다: 빈 목록 의미는 Desktop만 허용 하나로 고정됐고 게이트 대상은 Host/Controller 역할 Optional로 한정됐다.
 
 ### E-01. PRD-1 부록 H 조건 산문·core.identity 자기 행·agent 죽은 노드
 
@@ -271,27 +281,27 @@
   - [ ] 정본 v5 FAIL 0 / WARN 0 유지
 - 의존: 없음. 선행 필요: M0-04, M0-17 착수 전. 크기: M. PR 1개: 가능(문서 PR).
 
-### E-02. PRD-1 부록 E 참조·버전 핀 집행·P7 계수 잔여·provisional 매핑
+### E-02. PRD-1 부록 E 참조·정본 교차 참조 검사·P7 계수 잔여·provisional 매핑
 
 - 근거: [M0중] PRD-1 #6·#8
-- 작업: 부록 E 참조 허공을 실재 절로 연결하거나 삭제하고, 버전 핀 갱신 집행 방법(체커 검사 항목화 여부)을 정한다. P7 계수 잔여와 provisional_declarations 매핑의 미정 부분을 동결한다.
+- 작업: 부록 E 참조 허공을 실재 절로 연결하거나 삭제하고, 정본 교차 참조 검사 방법(체커 검사 항목화 여부)을 정한다. P7 계수 잔여와 provisional_declarations 매핑의 미정 부분을 동결하고, P7 페어링 키 제한의 잔존 위험(IK 재생으로 정상 상대 키를 분당 10회 소진 → 5분 거부)의 완화 방안을 확정한다.
 - 수용 기준:
-  - [ ] 교차 참조 전수 실재 확인 grep 0건, 버전 핀 갱신 집행 방법(체커 검사 항목)이 동결됨
+  - [ ] 교차 참조 전수 실재 확인 grep 0건, 정본 교차 참조 검사 방법(체커 검사 항목)이 동결됨, 페어링 키 잔존 위험의 완화 방안이 확정됨
   - [ ] provisional 4건의 소유 모듈·식별자 표 확정, P7 계수 잔여 행 전수 동결
   - [ ] 정본 v5 FAIL 0 / WARN 0 유지
-- 의존: 없음. 선행 필요: M0-04, M0-05, M0-18 착수 전. 크기: M. PR 1개: 가능.
+- 의존: 없음. 선행 필요: M0-04, M0-05, M0-18, M0-27 착수 전. 크기: M. PR 1개: 가능.
 
-### E-03. 매니페스트 나머지 필드 값·기본값, 감사 이벤트 대응, 설정 스키마 필드, 테스트 빌드 제외 단위, 소비자 없는 필드의 단계 배정
+### E-03. 매니페스트 나머지 필드 값·기본값, 감사 이벤트 대응, 설정 스키마 필드, 소비자 없는 필드의 단계 배정
 
 - 근거: [M0중] PRD-1 N1·N2, 적대검토 M10
-- 작업: 잔여 필드 외 나머지 매니페스트 필드의 값·기본값 규칙을 전수 동결하고, 테스트 빌드에서 모듈을 제외하는 단위(feature·경로·chunk 기준)를 정한다. 감사 이벤트 대응을 정본에 동결한다: PRD-1 `AuditEventKind` 4종(session·module·policy·approval)과 PRD-3 값표 11종(0–10)의 대응표, approval 귀속, entitlement 실패(7)·체인 앵커(10)의 범주를 정해 M0-02가 소비하게 한다(코드 동결 금지). 설정 스키마 필드도 이 errata 범위에 포함한다: 매니페스트에 설정 스키마 선언 필드를 신설할지, 신설하면 필드 형식과 설정 없는 모듈의 규칙(PRD-1: 설정 스키마 없는 모듈은 설정을 가질 수 없다)을 동결한다. 필드는 있으나 소비자가 없는 항목의 단계 배정을 표로 동결한다: 매니페스트 서명 배포·검증 실패 처리, 설정/데이터 마이그레이션·롤백, 자산·서비스 수명주기, `data_retention` 집행이 각각 어느 단계에서 소비자를 갖는지 명시해, 소비자 없는 상태로 시드가 동결되는 항목을 목록으로 남긴다.
+- 작업: 잔여 필드 외 나머지 매니페스트 필드의 값·기본값 규칙을 전수 동결한다(테스트 빌드 제외 단위는 M0-17이 소유한다). 감사 이벤트 대응을 정본에 동결한다: PRD-1 `AuditEventKind` 4종(session·module·policy·approval)과 PRD-3 값표 11종(0–10)의 대응표, approval 귀속, 상품 판정 실패(7, ui.branding 전용)·체인 앵커(10)의 범주를 정해 M0-02가 소비하게 한다(코드 동결 금지). 설정 스키마 필드도 이 errata 범위에 포함한다: 매니페스트에 설정 스키마 선언 필드를 신설할지, 신설하면 필드 형식과 설정 없는 모듈의 규칙(PRD-1: 설정 스키마 없는 모듈은 설정을 가질 수 없다)을 동결한다. 필드는 있으나 소비자가 없는 항목의 단계 배정을 표로 동결한다: 매니페스트 서명 배포·검증 실패 처리, 설정/데이터 마이그레이션·롤백, 자산·서비스 수명주기, `data_retention` 집행이 각각 어느 단계에서 소비자를 갖는지 명시해, 소비자 없는 상태로 시드가 동결되는 항목을 목록으로 남긴다.
 - 수용 기준:
   - [ ] 스키마 전 필드에 값 원본 또는 기본값 규칙이 있고 M0-02 검증 규칙으로 옮길 수 있는 표 형태
   - [ ] 소비자 없는 필드 전수에 단계 배정 표가 존재
-  - [ ] 감사 이벤트 4종↔11종 대응표가 정본에 동결되고 approval·entitlement 실패·체인 앵커 귀속이 정해짐
+  - [ ] 감사 이벤트 4종↔11종 대응표가 정본에 동결되고 approval·상품 판정 실패·체인 앵커 귀속이 정해짐
   - [ ] 설정 스키마 필드 신설 여부와 형식이 동결됨
   - [ ] 정본 v5 FAIL 0 / WARN 0 유지
-- 의존: 없음. 선행 필요: M0-02 검증 규칙 PR, M0-04, M0-17, M0-20 착수 전. 크기: M. PR 1개: 가능.
+- 의존: 없음. 선행 필요: M0-02 검증 규칙 PR, M0-04 착수 전. 크기: M. PR 1개: 가능.
 
 ### E-04. PRD-2 negotiated 하한 전달·큐 공정성·malformed envelope 처분표
 
@@ -313,32 +323,22 @@
   - [ ] 정본 v5 FAIL 0 / WARN 0 유지
 - 의존: 없음. 선행 필요: M1 정책 번들 이슈 착수 전. 크기: M. PR 1개: 가능.
 
-### E-06. PRD-3 감사 앵커·삭제 단위, 픽스처 코퍼스 형식, 폐기 토큰 식별자 (M1 선행)
+### E-06. PRD-3 감사 앵커·삭제 단위, 픽스처 코퍼스 형식 (M1 선행)
 
 - 근거: [M0중] PRD-3 #4·#5, v1 적대검토 D9 일부
-- 작업: 감사 앵커 체인 연결 판정과 삭제 단위의 잔여 미정을 동결한다. 픽스처 코퍼스 페이로드 자리와 HKDF 파라미터를 확정한다. **폐기 토큰 식별자**(폐기 목록이 토큰을 어떤 식별자로 지목하는지)를 동결한다. subject_id 출처는 E-07로, 다중 실패 우선순위·폐기 행은 E-08로 분리했다.
+- 작업: 감사 앵커 체인 연결 판정과 삭제 단위의 잔여 미정을 동결한다. 픽스처 코퍼스 페이로드 자리와 HKDF 파라미터를 확정한다. 다중 실패 우선순위는 E-08로 분리했다.
 - 수용 기준:
-  - [ ] 폐기 토큰 식별자가 형식 동결표에 존재
   - [ ] 코퍼스 형식이 M1 픽스처 로더로 바로 구현 가능
   - [ ] 정본 v5 FAIL 0 / WARN 0 유지
-- 의존: 없음. 선행 필요: M1 토큰·감사 이슈 착수 전. 크기: M. PR 1개: 가능.
-
-### E-07. subject_id 실물 출처와 생산자 확정 (M0 선행)
-
-- 근거: v1 적대검토 D9, R2-B1·R2-M6
-- 작업: subject_id 도출 규칙은 이미 동결돼 있으므로, 미등록 기기·로컬·서버 판정에서 소유 주체 등록 키를 누가 제공하는지 생산자를 확정한다. 생산자가 없는 판정에서 subject_id 입력이 어떻게 비는지도 동결한다.
-- 수용 기준:
-  - [ ] 판정 위치별(호스트·컨트롤러·로컬·서버) subject_id 생산자 표가 존재하고 M0-09 인터페이스로 구현 가능
-  - [ ] 정본 v5 FAIL 0 / WARN 0 유지
-- 의존: 없음. 선행 필요: M0-09 착수 전. 크기: S. PR 1개: 가능.
+- 의존: 없음. 선행 필요: M1 감사 이슈 착수 전. 크기: M. PR 1개: 가능.
 
 ### E-08. 판정 입력 의미론 동결 (M0 선행)
 
 - 근거: [M0중] PRD-3 #1·#2 중 판정 입력 부분, v1 적대검토 D9, R2-B7
-- 작업: M0-07 결정표 셀을 결정하는 의미론만 분리해 동결한다: 복수 audience 합성의 판정 입력 셀, 번들 생략 시 판정 입력 값, 토큰·사유 매핑 다중 실패 우선순위, 폐기 행(사유 코드 선택), 감사 fail-closed의 위험 모듈 집합(terminal, files.manager, net.port-forward, automation.mcp, media.mic)과 다중 실패 시 `audit_unavailable` 우선순위. 사유 코드는 M0에서 enum·wire reason·UI 조회표·감사 대표 사유 네 곳에 동결되므로 이 의미론이 M1로 밀리면 네 곳이 동시에 흔들린다.
+- 작업: M0-07 결정표 셀을 결정하는 의미론만 분리해 동결한다: 복수 audience 합성의 판정 입력 셀, 번들 생략 시 판정 입력 값, 다중 실패 우선순위(감사 가용성·정책 실패), 감사 fail-closed의 위험 모듈 집합(terminal, files.manager, net.port-forward, automation.mcp, media.mic)과 다중 실패 시 `audit_unavailable` 우선순위. 정책 TTL 만료(stale) 입력: 마지막 검증 정책의 deny·제약 유지, 만료 후 72시간이 지나거나 폐기 목록을 72시간 넘게 동기화하지 못하면 위험 모듈 allow 거부, 비위험 모듈의 기존 deny 유지, 등록 해제는 조직 서명 해제 또는 로컬 관리자 재등록으로만 인정(PRD-3 9장 정책 TTL 절이 원본). 사유 코드는 M0에서 enum·wire reason·UI 조회표·감사 대표 사유 네 곳에 동결되므로 이 의미론이 M1로 밀리면 네 곳이 동시에 흔들린다.
 - 수용 기준:
   - [ ] 다중 실패 입력의 기대 결과·사유가 표만으로 결정되고 M0-07 결정표 분모에 셀 목록으로 들어감
-  - [ ] 폐기 행이 매핑표에 존재
+  - [ ] stale 입력 셀의 기대값이 M0-07 snapshot 예외 '정책 TTL 만료' 셀과 일치
   - [ ] 정본 v5 FAIL 0 / WARN 0 유지
 - 의존: 없음. 선행 필요: M0-07 착수 전. 크기: M. PR 1개: 가능.
 
@@ -347,43 +347,35 @@
 하드 간선(완료 전 착수 불가)과 소프트 간선(착수는 가능하나 완성·대조는 선행 완료 뒤)을 구분한다. 본문 각 이슈의 의존 행이 원본이며 아래 그림은 그 요약이다. 부분 의존(E-03→M0-02 검증 PR)은 직렬 합산하지 않는다.
 
 ```text
-errata(M0): E-01 ──> M0-04, M0-17     E-03 ──> M0-02(검증 PR, 부분), M0-04, M0-17, M0-20
-            E-02 ──> M0-04, M0-05, M0-18   E-04 ──> M0-13, M0-15
-            E-07 ──> M0-09             E-08 ──> M0-07
-errata(M1): E-05 ──> M1 번들           E-06 ──> M1 토큰·감사
-
-코드: M0-01 ─┬─> M0-02 ─┬─> M0-04 ─┬─> M0-03 ──> M0-25 ─┬─> M0-19
-             │          │          ├─> M0-05 ───────────────> M0-19
-             │          │          ├─> M0-06 ───────────────> M0-19
-             │          │          ├─> M0-17 ─┬─> M0-19, M0-20
-             │          │          ├─> M0-23  │
-             │          │          └─> M0-24  │
-             │          ├─> M0-07 ─┬─> M0-08 ─> M0-15 ─> M0-16
-             │          │          ├─> M0-23 ─> M0-13 ─┬─> M0-14 ─> M0-16
-             │          │          └─> M0-24, M0-25    └─> M0-15, M0-20
-             │          └─> M0-13 (M0-23 경유)
-             └─> M0-09 ──> M0-24
-      M0-22 ──> M0-13, M0-14, M0-15, M0-23   M0-26 ──> M0-19, M0-25
-      M0-18 <- E-02    M0-20 ──> M0-19    M0-21 <- M0 코드 전부 + E-01–E-04, E-07, E-08
-소프트: M0-06 ─> M0-17(시드 동결 전 매트릭스 결과는 잠정), M0-04 ─> M0-13(시드 전수 대조), M0-08 ─> M0-23(인터페이스 대조)
+M0-02 ← M0-01                      M0-03 ← M0-02, M0-04                M0-04 ← M0-02, E-01, E-02, E-03
+M0-05 ← M0-04, E-02                M0-06 ← M0-04                       M0-07 ← M0-01, M0-02, E-08
+M0-08 ← M0-07                      M0-09 ← M0-01                       M0-13 ← M0-02, M0-22, M0-23, E-04
+M0-14 ← M0-13, M0-22               M0-15 ← M0-02, M0-08, M0-13, M0-22, M0-23, E-04
+M0-16 ← M0-13, M0-14, M0-15        M0-17 ← M0-04, E-01, E-03           M0-18 ← E-02
+M0-19 ← M0-03, M0-05, M0-06, M0-17, M0-20, M0-25, M0-26
+M0-20 ← M0-04, M0-13, M0-17, M0-25 M0-23 ← M0-04, M0-07, M0-22         M0-24 ← M0-04, M0-07, M0-09
+M0-25 ← M0-03, M0-07, M0-17, M0-26 M0-27 ← E-02
+M0-21 ← 코드 이슈 전부(M0-01–M0-27) + E-01–E-04, E-08
+소프트(완성 제약): M0-06 → M0-17, M0-04 → M0-13, M0-08 → M0-23    부분(직렬 상한): E-03 → M0-02
 ```
 
-임계 경로 (하드 간선, 중앙값 가중 S 0.5 / M 2 / L 4일, 부분 의존 제외): 최장 **17.0일, 동률 4개**다.
-- envelope(M0-15 경유): M0-01 → M0-02 → M0-07 → M0-23 → M0-13 → M0-15 → M0-16 → M0-21 = 0.5+4+4+2+2+2+2+0.5 = 17.0일.
-- envelope(M0-14 경유): M0-01 → M0-02 → M0-07 → M0-23 → M0-13 → M0-14 → M0-16 → M0-21 = 17.0일.
-- M0-13→M0-20 경유: M0-01 → M0-02 → M0-07 → M0-23 → M0-13 → M0-20 → M0-19 → M0-21 = 17.0일.
-- 프로필 사슬: M0-01 → M0-02 → M0-04 → M0-03 → M0-25 → M0-20 → M0-19 → M0-21 = 17.0일.
-- 차순위는 15.0일, 여유 0 노드는 29개 중 14개다. 시드 동결 경로 M0-01 → M0-02 → M0-04 → M0-06 = 8.5일.
-이 수치는 무제한 병렬 하한이며 L 중앙값이 구간 하한이라 낙관값이다. 소프트 간선 완성 제약을 넣으면 19.0일, 부분 의존(E-03→M0-02 검증 PR)까지 직렬로 넣으면 상한 20.5일이므로 임계 경로는 **17.0–20.5일 구간**으로만 인용하고 점추정으로 쓰지 않는다. 1인 순차 기본 일정은 총량 60.5일(추정기 통일 시 69.25인일)이다.
+임계 경로 (하드 간선, 중앙값 가중 S 0.5 / M 2 / L 4일, 부분 의존 제외): 최장 **17.0일, 동률 5개**다.
+- 경로 A: M0-01 → M0-02 → M0-04 → M0-03 → M0-25 → M0-20 → M0-19 → M0-21 = 0.5+4+2+4+2+2+2+0.5 = 17.0일.
+- 경로 B: M0-01 → M0-02 → M0-04 → M0-17 → M0-25 → M0-20 → M0-19 → M0-21 = 0.5+4+2+4+2+2+2+0.5 = 17.0일.
+- 경로 C: M0-01 → M0-02 → M0-07 → M0-23 → M0-13 → M0-14 → M0-16 → M0-21 = 0.5+4+4+2+2+2+2+0.5 = 17.0일.
+- 경로 D: M0-01 → M0-02 → M0-07 → M0-23 → M0-13 → M0-15 → M0-16 → M0-21 = 0.5+4+4+2+2+2+2+0.5 = 17.0일.
+- 경로 E: M0-01 → M0-02 → M0-07 → M0-23 → M0-13 → M0-20 → M0-19 → M0-21 = 0.5+4+4+2+2+2+2+0.5 = 17.0일.
+- 차순위는 15.0일이다. 여유 0 노드는 29개 중 15개다(동률 경로 5개의 합집합). 시드 동결 경로 M0-01 → M0-02 → M0-04 → M0-06 = 8.5일.
+이 수치는 무제한 병렬 하한이며 L 중앙값이 구간 하한이라 낙관값이다. 소프트 간선 완성 제약을 넣으면 19.0일, 부분 의존(E-03→M0-02 검증 PR)까지 직렬로 넣으면 상한 20.5일이므로 임계 경로는 **17.0–20.5일 구간**으로만 인용하고 점추정으로 쓰지 않는다. 1인 순차 기본 일정은 총량 64.0일(추정기 통일 시 75.0인일)이다.
 
 리스크 경로 (기간이 아니라 재설계 파급 기준): **M0-22 golden-bytes 판정 ①**. 불성립이면 PRD-2 8장 호환 설계와 G3 재검토까지 파급되고 M0-13·M0-14·M0-15·M0-23 착수가 막히므로 첫 배치에서 먼저 실측한다. 게이트 실패 시 재작업 루프(재설계 errata + 영향 이슈 재착수)도 이 경로에 포함한다. E-04의 negotiated 하한 전달이 wire 변경으로 판정되는 경우도 같은 리스크 경로에 오른다.
 
 병렬 가능 구간 (1인 순차 가정이 기본이며, 아래는 인력 추가 시에만 단축으로 환산):
-- 착수 즉시 독립: M0-22, M0-01, M0-26, E-01·E-02·E-03·E-04·E-07·E-08.
+- 착수 즉시 독립: M0-22, M0-01, M0-26, E-01·E-02·E-03·E-04·E-08.
 - M0-02 이후: M0-04 / M0-07 / M0-09 갈래 (각각 선행 errata 조건).
 - M0-04 이후: M0-03 / M0-05 / M0-06 / M0-17 / M0-23 병렬.
 
-첫 착수 배치 (확정, 1인 순서 고정): **M0-22 golden-bytes 스파이크 → M0-01 → E-03 → E-01**. 스파이크 판정을 0.5일째에 받기 위해 M0-22를 맨 앞에 둔다. E-02·E-04·E-07·E-08·M0-26도 의존이 없어 같은 배치 후보이나, 임계 사슬 진입(E-03·E-01)과 리스크 실측(M0-22)을 먼저 끝내는 순서로 고정한다. M0-18은 E-02 뒤로 미룬다.
+첫 착수 배치 (확정, 1인 순서 고정): **M0-22 golden-bytes 스파이크 → M0-01 → E-03 → E-01**. 스파이크 판정을 0.5일째에 받기 위해 M0-22를 맨 앞에 둔다. E-02·E-04·E-08·M0-26도 의존이 없어 같은 배치 후보이나, 임계 사슬 진입(E-03·E-01)과 리스크 실측(M0-22)을 먼저 끝내는 순서로 고정한다. M0-18·M0-27은 E-02 뒤로 미룬다.
 
 ## 4. M0 완료 판정 체크리스트
 
@@ -393,14 +385,14 @@ errata(M1): E-05 ──> M1 번들           E-06 ──> M1 토큰·감사
 - [ ] 완료 게이트 ① 판정 결정표 테스트 전 셀 통과 (M0-07)
 - [ ] 완료 게이트 ② 인벤토리 미매핑 0건, 분모 ①–④ 전수 (M0-05) — completeness 주장은 데스크톱+프로토콜 범위로 한정 표기
 - [ ] 완료 게이트 ③ 호환 매트릭스 계약 테스트 전 셀 통과 (M0-14)
-- [ ] 완료 게이트 ④ 프로필 빌드 매트릭스 19셀(실물 빌드 15+시드 계산 4) 최종 실행 상시 CI 통과, 게이트 강도 셀(테스트 빌드 6+controller/agent 데스크톱 6) 0건 기준 적용 (M0-17, M0-19, M0-20)
+- [ ] 완료 게이트 ④ 프로필 빌드 매트릭스 19셀(실물 빌드 15+시드 계산 4) 최종 실행 상시 CI 통과, 게이트 강도 셀(테스트 빌드 6셀) 0건 기준 적용, controller·agent 데스크톱 6셀은 기록만 하고 M1 게이트로 유예 (M0-17, M0-19, M0-20)
 - [ ] 시드 동결 게이트: role_code_paths 파일시스템 실재 대조 CI 상시 실행 (M0-06, M0-19)
 - [ ] 부록 D golden 게이트: 신규 variant 12행 golden 전수 대조표 완성 (M0-23 소유, M0-13·M0-15 등록분 포함), golden-bytes 판정 ① 성립 (M0-22)
 
 **범위 완료 (증거 목록)**
 - [ ] 코어 크레이트 골격과 어댑터 경계, IO·암호화 의존 0건 (M0-01)
-- [ ] 매니페스트 스키마·검증 규칙, 감사 이벤트 4종↔11종 대응표, 승인 4건 집행 검사 (M0-02)
-- [ ] 60종 시드 전 필드 검증 통과, 필드별 값 원본 표와 차집합 0건, extension_id 대조 (M0-04)
+- [ ] 매니페스트 스키마·검증 규칙, 감사 이벤트 4종↔11종 대응표, 설계 결정 집행 검사 (M0-02)
+- [ ] 61종 시드 전 필드 검증 통과, 필드별 값 원본 표와 차집합 0건, extension_id 대조 (M0-04)
 - [ ] 레지스트리 코드 생성 4개 언어와 드리프트 검사 동작 (M0-03)
 - [ ] Pending 상태기계 전이 전수 테스트 (M0-08)
 - [ ] 승인·거부 variant 코덱과 append 인코딩 규칙 테스트 (M0-23)
@@ -409,18 +401,18 @@ errata(M1): E-05 ──> M1 번들           E-06 ──> M1 토큰·감사
 - [ ] 판정 입력 조립 어댑터와 신원 검증 인터페이스 (M0-24, M0-09)
 - [ ] test-no-terminal·test-no-mic 검사에서 전용 산출물 부재와 공유 의존성 잔존 구분 (M0-20)
 - [ ] 프런트엔드 lazy chunk 분모 전수 분리와 사유 코드 UI 조회 전수 (M0-25)
-- [ ] P7 화이트리스트 이동과 rate limit 계수표 정합, 지연 기준선 판정 (M0-18)
+- [ ] P7 화이트리스트 이동과 지연 기준선 판정 (M0-18), rate limit 신규 계수 정합 (M0-27)
 - [ ] SBOM 생성·보관, CI 예산 기준선과 120% 초과 실패, 신규 문자열 가드 (M0-19, M0-26)
-- [ ] errata E-01–E-04·E-07·E-08 전부 닫힘, 정본 v5 FAIL 0 유지. M1 errata E-05·E-06 미해소와 감사 fail-closed M1 전 미성립은 게이트 보고서에 명시 (M0-21)
+- [ ] errata E-01–E-04·E-08 전부 닫힘, 정본 v5 FAIL 0 유지. M1 errata E-05·E-06 미해소와 감사 fail-closed M1 전 미성립은 게이트 보고서에 명시 (M0-21)
 
 ## 5. M1 이관 목록 (구 M0-10·M0-11·M0-12와 원격 승인 채널)
 
-번들·토큰·감사는 PRD-3 16장 M1 행의 최소 수직 절편이다. M0가 동결하는 경계는 판정 입력 타입(정책 액션 결과, entitlement 판정 결과), 사유 코드와 기대 사유 매핑 참조, 신원 스키마(M0-09), 감사 이벤트 타입까지다. 검증·적용·저장 실물은 아래 M1 이슈가 담당하며, 형식 동결표는 M1 픽스처 입력이다.
+번들·감사는 PRD-3 16장 M1 행의 최소 수직 절편이다. 상품 토큰은 M4다. M0가 동결하는 경계는 판정 입력 타입(정책 액션 결과, 상품 판정 결과 3종), 사유 코드와 기대 사유 매핑 참조, 신원 스키마(M0-09), 감사 이벤트 타입까지다. 검증·적용·저장 실물은 아래 M1 이슈가 담당하며, 형식 동결표는 M1 픽스처 입력이다.
 
 | 구 ID | M1 이슈 | 내용 | 선행 errata |
 |---|---|---|---|
 | 구 M0-10 | M1 정책 번들 검증·deny 적용 | canonical CBOR, Ed25519 서명 검증(`airhand-policy-v1`), audience 매칭, 롤백 거부, 만료·72시간 유지, 즉시 deny·kill 연동. 액션 합성은 PRD-3 16장이 M3로 미뤘으므로 이 이슈에 넣지 않는다. 미래 발급 거부는 동결값대로 now<발급-300초만 거부한다 | E-05, E-06(코퍼스 형식) |
-| 구 M0-11 | M1 entitlement 토큰 검증·grace 차단 | 토큰 CBOR·서명 검증(`airhand-entitlement-v1`), 주체·기기 대조표 4셀, grace 경계, tier·grant 대조, grace 신규 차단 실연동 | E-06(D9 우선순위·폐기 행·폐기 토큰 식별자) |
+| 구 M0-11 | M4 상품 토큰 검증·발급 (`ui.branding` 전용) | 4층 판정 연결, 토큰 바이트 형식 설계(M4에서 정함), 기본 테마 복귀, 토큰 파일 오프라인 검증, 화이트라벨 빌드 설정(부록 F) 구현 | M0-07 입력 타입(유효·없음·만료) |
 | 구 M0-12 | M1 로컬 감사 저장 | 레코드 CBOR·해시 체인, 프레이밍·꼬리 절단 복구, `audit.lock`, fsync, rate limit·집계, 저장 경로·권한, 용량·보존 삭제와 앵커 교체, 감사 실패 시 fail-closed 연동, grant 소비 기록(단일 소유자는 이 이슈이며 원격 승인 채널은 소비 판정만 참조한다) | E-06(앵커·삭제 단위) |
 | (신규 배정) | M1 원격 승인 채널 | 승인 요청 등록·폴링(2초), 관리자 인증서·폐기 목록 검증, 승인 서명 검증(`airhand-approval-v1` 등), grant 1회 소비 판정(기록 소유는 M1 감사). 전제: 조직 서버 실체(등록·폴링 상대)가 M1에서 무엇인지 착수 전에 확정한다. wire 코덱은 M0-23, 상태기계는 M0-08이 선행 | 없음 |
 | (신규 배정) | M1 세션 경로 집행 | view-only 강등·Desktop terminal 금지(N7)의 실제 세션 경로 집행, snapshot 예외의 M1 집행 소유. 판정 인터페이스는 M0-24, snapshot 판정 입력은 M0-07이 선행 | 없음 |
@@ -429,15 +421,15 @@ errata(M1): E-05 ──> M1 번들           E-06 ──> M1 토큰·감사
 
 | 구 ID | 신 ID·처분 |
 |---|---|
-| M0-01–M0-09 | 유지 (M0-02 감사 타입·승인 4건 집행 추가, M0-04 카탈로그 사례 확장, M0-05 분모·신규 식별자 규칙 확장, M0-07 E-08 선행 추가, M0-09 E-07 선행으로 교체) |
+| M0-01–M0-09 | 유지 (M0-02 감사 타입·설계 결정 집행 추가, M0-04 카탈로그 사례 확장, M0-05 분모·신규 식별자 규칙 확장, M0-07 E-08 선행 추가, M0-09 E-07 선행 삭제(subject_id 소비자 없음)) |
 | M0-10·M0-11·M0-12 | M1 이관 (5장 표) |
-| M0-13–M0-21 | 유지 (M0-13 생성 측·CapabilityUpdate golden·M0-22/23 의존 추가, M0-14 축·표시 합성 확장, M0-15·M0-16 범위 축소, M0-17 매트릭스 19셀·오라클·실행 소유 정정, M0-18 M0/M1 분해선, M0-19 최종 매트릭스 실행·M0-20 의존 추가, M0-21 의존 전 이슈로 확장) |
-| (신규) | M0-22 golden-bytes 스파이크, M0-23 승인·거부 variant 코덱과 append 구조체 단일 소유, M0-24 판정 입력 조립 어댑터, M0-25 프런트엔드 모듈 경계, M0-26 신규 문자열 가드 |
+| M0-13–M0-21 | 유지 (M0-13 생성 측·CapabilityUpdate golden·M0-22/23 의존 추가, M0-14 축·표시 합성 확장, M0-15·M0-16 범위 축소, M0-17 매트릭스 19셀·오라클·실행 소유 정정·테스트 빌드 정의 소유, M0-18 M0/M1 분해선(신규 계수 항목은 M0-27로 분리), M0-19 최종 매트릭스 실행·M0-20 의존 추가, M0-21 의존 전 이슈로 확장) |
+| (신규) | M0-22 golden-bytes 스파이크, M0-23 승인·거부 variant 코덱과 append 구조체 단일 소유, M0-24 판정 입력 조립 어댑터, M0-25 프런트엔드 모듈 경계, M0-26 신규 문자열 가드, M0-27 P7 rate limit 신규 계수 |
 | E-01–E-04 | 유지 (M0 선행) |
-| E-05·E-06 | M1 선행으로 재분류하되 판정 입력 부분은 E-08로, subject_id 출처는 E-07로 분리해 M0 선행으로 승격 |
-| (신규) | E-07 subject_id 출처·생산자, E-08 판정 입력 의미론 |
+| E-05·E-06 | M1 선행으로 재분류하되 판정 입력 부분은 E-08로 분리해 M0 선행으로 승격 |
+| (신규) | E-08 판정 입력 의미론. E-07은 삭제(번호 예약) |
 
-이슈 수: 코드 23개(S 4, M 14, L 5), errata 8개(M0 선행 6, M1 선행 2). GitHub 이전 시 라벨은 `m0`/`errata`/`m1-이관`, 마일스톤은 M0로 붙이고, 의존은 본문 ID 참조를 GitHub 이슈 링크로 바꾼다.
+이슈 수: 코드 24개(S 4, M 14, L 6), errata 7개(M0 선행 5, M1 선행 2; E-07 삭제, 번호 예약), 합계 31개. GitHub 이전 시 라벨은 `m0`/`errata`/`m1-이관`, 마일스톤은 M0로 붙이고, 의존은 본문 ID 참조를 GitHub 이슈 링크로 바꾼다.
 
 ## 7. 착수 후 errata 목록 (표적 개정 범위 밖, r3 잔여)
 
