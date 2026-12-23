@@ -132,6 +132,11 @@ impl ControllerReceiver {
         std::mem::replace(&mut self.confirm, oneshot::channel().1)
     }
 
+    /// 会话已经处理了确认：让读任务里等确认的任务（files、摄像头、大块通道）开始
+    pub(crate) fn confirmed(&self) {
+        self.express.confirmed();
+    }
+
     /// 画面确认从现在起交给 `acks`（只能设一次）。之前收到的丢掉：那时还没发过画面
     pub fn set_acks(&self, acks: Arc<dyn Acks>) {
         let _ = self.express.acks.set(acks);
@@ -791,8 +796,7 @@ async fn read_all(r: Readers) -> Result<()> {
         let _: Confirm = framing::decode_known(&first.data)
             .context("the controller's first frame isn't a handshake confirmation")?;
         express.heard();
-        // 先让文件、摄像头等确认后才开始的任务能开工，再通知会话
-        express.confirmed();
+        // 会话处理确认（并定下 files 暂停状态）后才让等确认的任务开工
         let _ = confirm.send(());
         // Confirm 도착: 미확인 핸드셰이크 자리를 돌려준다.
         drop(unconfirmed);

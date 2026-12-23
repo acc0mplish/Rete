@@ -304,6 +304,19 @@ impl Wanted {
         }
     }
 
+    /// 握手确认后的桌面防窥应用（由 [`Lease::confirm_desktop`] 调用；会话加入 `join` 时不调用）
+    fn confirm_desktop_privacy(
+        &mut self,
+        session_id: u64,
+        first: bool,
+        requested: bool,
+        now: Instant,
+    ) {
+        if HAS_PRIVACY {
+            self.start_privacy(session_id, first, requested, now);
+        }
+    }
+
     fn set_usable(&mut self, usable: bool) {
         self.usable = usable;
         #[cfg(windows)]
@@ -706,7 +719,7 @@ impl Lease {
             displays_changed();
         }
         if HAS_PRIVACY {
-            w.start_privacy(self.session_id, first, requested, Instant::now());
+            w.confirm_desktop_privacy(self.session_id, first, requested, Instant::now());
             publish(&w);
             w.poke();
         }
@@ -1066,6 +1079,30 @@ mod tests {
         assert_eq!(w.capture(t), Capture::Other);
         assert!(w.sessions(t));
         assert!(!w.sessions(t + SESSION_LINGER));
+    }
+
+    /// 真实防窥状态机（Wanted）的回归：会话加入（join）本身不请求防窥；
+    /// Desktop::confirmed -> Lease::confirm_desktop 调用 confirm_desktop_privacy 才请求。
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn curtain_is_requested_only_by_confirmed_desktop() {
+        let now = Instant::now();
+        let mut w = desktop(PrivacyPolicy::Manual);
+        // 会话已经加入（join），还没确认：防窥关着
+        assert!(w.sessions.contains(&1));
+        assert!(!w.privacy(now));
+        assert_eq!(privacy_status(&w, now).state, PrivacyState::Off);
+
+        // 确认握手后 confirm_desktop 的防窥步骤（握手里 requested=true）
+        w.confirm_desktop_privacy(1, true, true, now);
+        assert!(w.privacy(now));
+        assert_eq!(privacy_status(&w, now).state, PrivacyState::Starting);
+
+        // 确认了但握手里没要求（手动策略）：不打开
+        let mut off = desktop(PrivacyPolicy::Manual);
+        off.confirm_desktop_privacy(2, true, false, now);
+        assert!(!off.privacy(now));
+        assert_eq!(privacy_status(&off, now).state, PrivacyState::Off);
     }
 
     #[cfg(any(windows, target_os = "macos"))]

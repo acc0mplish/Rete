@@ -555,6 +555,7 @@ async fn drive<P: Platform>(
                 info!(session_id, "the controller confirmed the handshake");
                 // 握手确认前不做平台侧的事（P7）：请求、采集、声音、mic、files、直连都在这里之后。
                 let mut announce = None;
+                let mut applied_view_only = None;
                 if desktop {
                     let restricted_now = *policy.borrow();
                     if requested.is_some() || locked != restricted_now {
@@ -565,7 +566,7 @@ async fn drive<P: Platform>(
                                 files.set_paused(on);
                             }
                             view_only = on;
-                            platform.request(Request::ViewOnly(on)).await?;
+                            applied_view_only = Some(on);
                         }
                         announce = Some((on, locked));
                     }
@@ -573,6 +574,8 @@ async fn drive<P: Platform>(
                 if let Some(files) = files {
                     files.set_paused(view_only);
                 }
+                // 模式状态定下来之后才让 files、摄像头等确认后的任务开始。
+                incoming.confirmed();
                 if !view_only {
                     incoming.set_mic(platform.mic());
                 }
@@ -589,6 +592,10 @@ async fn drive<P: Platform>(
                 info!(session_id, "session started");
                 if let Some((on, locked)) = announce {
                     out.send(&HostMsg::ViewOnly { on, locked })?;
+                }
+                // 握手期间本机改成仅观看：Start 之后才把模式变化交给平台（不能在 Start 前请求）。
+                if let Some(on) = applied_view_only {
+                    platform.request(Request::ViewOnly(on)).await?;
                 }
                 platform.confirmed();
                 if let Some(t) = terms {
@@ -1398,6 +1405,41 @@ mod tests {
         // mic sink 也是确认之后才接上：确认没收到的包丢掉，之后的包交给平台
         h.express.mic(vec![3]);
         assert_eq!(h.log.take(), [Call::Mic(vec![3])]);
+    }
+
+    /// 握手期间本机改成仅观看：不能在 Start 之前对平台调用 Request::ViewOnly；Start 先按仅观看算隐私，
+    /// 随后才应用模式变化，最后 Confirmed。
+    #[tokio::test]
+    async fn policy_change_to_view_only_during_handshake_applies_after_start() {
+        let mut h = with_intro(admitted(Admission::Known));
+        h.settle().await;
+        h.policy.send_replace(true);
+        h.settle().await;
+        assert!(h.log.take().is_empty());
+
+        h.confirm();
+        h.settle().await;
+        assert_eq!(
+            h.log.take(),
+            [
+                Call::Start(Start {
+                    settings: QualitySettings::default(),
+                    audio: true,
+                    view: Vec::new(),
+                    privacy: false,
+                }),
+                Call::Request(Request::ViewOnly(true)),
+                Call::Confirmed,
+                Call::Started,
+            ]
+        );
+        assert!(matches!(
+            h.received().await[..],
+            [HostMsg::ViewOnly {
+                on: true,
+                locked: true
+            }]
+        ));
     }
 
     /// 防窥请求（Intro 里的 privacy）只在 Confirm 之后随 Start 交给平台，防窥应用（Confirmed）在 Start 之后；

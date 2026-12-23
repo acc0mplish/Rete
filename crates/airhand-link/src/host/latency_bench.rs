@@ -241,4 +241,13 @@ async fn session_start_latency_bench() {
     );
     println!("latency_ms median={l_med:.3} p95={l_p95:.3} min={l_min:.3} max={l_max:.3}");
     println!("rtt_ms median={r_med:.3} p95={r_p95:.3}");
+    if let Ok(path) = std::env::var("AIRHAND_BENCH_RAW") {
+        use std::fmt::Write as _;
+        let mut out = String::from("sample,latency_ms,rtt_ms\n");
+        for (i, (latency, rtt)) in latencies.iter().zip(&rtts).enumerate() {
+            writeln!(out, "{},{latency:.6},{rtt:.6}", i + 1).unwrap();
+        }
+        std::fs::write(&path, out).expect("write raw latency samples");
+        println!("raw={path}");
+    }
 }
