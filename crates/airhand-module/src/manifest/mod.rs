@@ -5,6 +5,7 @@
 //! section 7; the registry tables and validation rules live in sibling modules.
 
 pub mod catalog;
+pub mod seeds;
 mod types;
 mod validate;
 
