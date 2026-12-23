@@ -8,7 +8,7 @@
 use std::sync::{Arc, LazyLock};
 use tokio::sync::watch;
 
-use airhand_link::host::{Admitted, Gate, Pairing, PairingState, PairingStore};
+use airhand_link::host::{Admitted, Gate, HostLimits, Pairing, PairingState, PairingStore};
 use airhand_link::secure::{Identity, PairingAttempt, hex};
 use airhand_proto::handshake::PublicKey;
 use tracing::{info, warn};
@@ -152,6 +152,10 @@ impl Gate for DesktopGate {
 
     fn begin_pairing(&self) -> Option<Box<dyn PairingAttempt + '_>> {
         self.pairing.begin()
+    }
+
+    fn limits(&self) -> Option<&Arc<HostLimits>> {
+        Some(self.pairing.limits())
     }
 
     fn is_known(&self, key: &PublicKey) -> bool {

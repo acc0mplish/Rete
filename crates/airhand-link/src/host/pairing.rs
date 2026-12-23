@@ -10,12 +10,13 @@
 //! * 换配对码、忘掉配对过的控制端之后，之前开始的握手不能再记住控制端（代际）；
 //! * 更换控制码时配对码也换一个、配对过的控制端全部忘掉（[`Pairing::reset`]）。
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use airhand_proto::handshake::PublicKey;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
+use super::limits::HostLimits;
 use crate::secure::{PairingAttempt, hex, unhex32};
 
 /// 未成功和在途的配对尝试合计上限
@@ -58,6 +59,9 @@ pub trait PairingStore: Send + Sync + 'static {
 pub struct Pairing {
     state: Mutex<Inner>,
     store: Box<dyn PairingStore>,
+    /// 호스트 프로세스 전체의 rate limit (P7 계수표의 페어링 키, 미확인 핸드셰이크).
+    /// 전역 페어링 잠금과 별개이며 `new_code`/`forget`/`reset`으로 초기화하지 않는다.
+    limits: Arc<HostLimits>,
 }
 
 struct Inner {
@@ -123,6 +127,7 @@ impl Pairing {
                 generation: 0,
             }),
             store: Box::new(store),
+            limits: Arc::new(HostLimits::new()),
         };
         if fresh {
             let st = pairing.lock();
@@ -138,6 +143,11 @@ impl Pairing {
     /// 现在的配对状态
     pub fn state(&self) -> PairingState {
         self.lock().saved.clone()
+    }
+
+    /// 호스트 프로세스 전체의 rate limit 상태
+    pub fn limits(&self) -> &Arc<HostLimits> {
+        &self.limits
     }
 
     /// 本机用户换一个配对码：暂停的配对也随之恢复，之前开始的配对作废。配对过的控制端不受影响

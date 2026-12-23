@@ -23,6 +23,7 @@
 
 mod clock;
 mod cursor;
+pub mod limits;
 pub mod pairing;
 pub mod queue;
 pub mod session;
@@ -54,6 +55,7 @@ use crate::wire::{read_msg, write_msg};
 pub use crate::secure::{Admission, Gate};
 pub use clock::InputClock;
 pub use cursor::CursorCache;
+pub use limits::HostLimits;
 pub use pairing::{Paired, Pairing, PairingState, PairingStore};
 pub use queue::{Encoded, Outbox, SendError};
 pub use session::{

@@ -200,6 +200,8 @@ open_enum! {
         PairingUnavailable = 3 => "pairingUnavailable",
         /// 消息格式不对
         Malformed = 4 => "malformed",
+        /// 이 상대 공개키의 핸드셰이크가 너무 많거나 미확인 핸드셰이크가 가득 참 (P7 rate limit)
+        RateLimited = 5 => "rateLimited",
     }
 }
 

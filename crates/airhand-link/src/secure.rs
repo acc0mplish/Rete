@@ -728,6 +728,7 @@ fn handshake_problem(e: HandshakeError, pattern: Pattern) -> Problem {
         HandshakeError::UnknownKey if pattern == Pattern::Known => Problem::HostKeyChanged,
         HandshakeError::PairingFailed => Problem::PairingFailed,
         HandshakeError::PairingUnavailable => Problem::PairingUnavailable,
+        HandshakeError::RateLimited => Problem::RateLimited,
         e => Problem::failed(format!("end-to-end handshake failed: {e:?}")),
     }
 }
@@ -748,6 +749,11 @@ pub trait Gate: Send + Sync + 'static {
     fn identity(&self) -> Identity;
     /// 原子地占一个配对名额；None 表示现在不接受配对（暂停了、预算已用完）。
     fn begin_pairing(&self) -> Option<Box<dyn PairingAttempt + '_>> {
+        None
+    }
+    /// 호스트 프로세스 전체의 rate limit (P7). 기본은 없음(테스트 게이트); 실제 게이트는
+    /// [`crate::host::Pairing::limits`]를 돌려준다.
+    fn limits(&self) -> Option<&std::sync::Arc<crate::host::limits::HostLimits>> {
         None
     }
     /// 这个控制端配对过
@@ -916,6 +922,15 @@ where
     };
     let (secured, LaneKeys { opener, mut sealer }) = KeyMaterial::new(Role::Host, &mut hs)?.split();
 
+    // P7 페어링 키: 신원 확인 전(Confirm 전) 시도마다 상대 공개키 해시로 계수한다.
+    // 정상 상대와 IK 재생을 구분할 수 없으므로 면제가 없다. 거부된 시도도 계수한다.
+    if let Some(limits) = p.gate.limits()
+        && !limits.admit_handshake(&secured.peer)
+    {
+        fail(send, HandshakeError::RateLimited).await;
+        bail!("too many handshake attempts from this controller");
+    }
+
     // 先校验版本，只有同一会话格式才可能被接纳。
     let compatible = intro.version == SESSION_VERSION;
     let admission = if !compatible {
@@ -1035,6 +1050,7 @@ mod tests {
         terminal: std::sync::atomic::AtomicBool,
         extension: std::sync::atomic::AtomicBool,
         view_only: tokio::sync::watch::Sender<bool>,
+        limits: std::sync::Arc<crate::host::limits::HostLimits>,
     }
 
     impl TestGate {
@@ -1047,6 +1063,7 @@ mod tests {
                 terminal: Default::default(),
                 extension: Default::default(),
                 view_only: tokio::sync::watch::Sender::new(false),
+                limits: Default::default(),
             }
         }
     }
@@ -1065,6 +1082,9 @@ mod tests {
                 code: self.code.lock().unwrap().clone()?,
                 completed: false,
             }))
+        }
+        fn limits(&self) -> Option<&std::sync::Arc<crate::host::limits::HostLimits>> {
+            Some(&self.limits)
         }
         fn is_known(&self, key: &PublicKey) -> bool {
             self.known.lock().unwrap().contains(key)
@@ -1435,6 +1455,30 @@ mod tests {
         *gate.code.lock().unwrap() = None;
         let (c, _) = run(&gate, &Identity::generate(), None, Some("482913")).await;
         assert_eq!(problem(c), Problem::PairingUnavailable);
+    }
+
+    /// P7 페어링 키: 신원 확인 전 시도는 상대 공개키 해시로 60초에 10회까지. 11번째는 거부되고
+    /// 컨트롤러는 재시도하지 않는 RateLimited를 받는다. 알려진 상대(IK)라도 면제가 없다.
+    #[tokio::test]
+    async fn pairing_key_limit_rejects_the_eleventh_attempt_within_a_minute() {
+        let gate = TestGate::new(Some("482913"));
+        let me = Identity::generate();
+        let host_key = Some(*gate.me.public());
+        gate.known.lock().unwrap().insert(*me.public());
+        for _ in 0..crate::host::limits::PAIRING_KEY_LIMIT {
+            let (c, h) = run(&gate, &me, host_key, None).await;
+            assert!(c.is_ok(), "{:?}", c.err());
+            assert!(h.is_ok());
+        }
+        let (c, h) = run(&gate, &me, host_key, None).await;
+        assert!(h.is_err());
+        assert_eq!(problem(c), Problem::RateLimited);
+        // 다른 공개키는 영향을 받지 않는다
+        let other = Identity::generate();
+        gate.known.lock().unwrap().insert(*other.public());
+        let (c, h) = run(&gate, &other, host_key, None).await;
+        assert!(c.is_ok());
+        assert!(h.is_ok());
     }
 
     /// 中转把录下来的 IK 第 1 条消息重放给被控端：被控端照样回答（它分不出来），但重放的一方拿不出确认，

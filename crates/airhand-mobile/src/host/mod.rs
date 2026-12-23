@@ -22,7 +22,8 @@ use std::time::Duration;
 
 use airhand_link::ServerState;
 use airhand_link::host::{
-    Admission, Encoded, Gate, HostCmd, HostEvents, Outbox, Pairing, PairingState, PairingStore,
+    Admission, Encoded, Gate, HostCmd, HostEvents, HostLimits, Outbox, Pairing, PairingState,
+    PairingStore,
 };
 use airhand_link::secure::{Identity, PairingAttempt};
 use airhand_proto::handshake::PublicKey;
@@ -234,6 +235,10 @@ impl Gate for Shared {
 
     fn begin_pairing(&self) -> Option<Box<dyn PairingAttempt + '_>> {
         self.pairing.begin()
+    }
+
+    fn limits(&self) -> Option<&Arc<HostLimits>> {
+        Some(self.pairing.limits())
     }
 
     fn is_known(&self, key: &PublicKey) -> bool {
