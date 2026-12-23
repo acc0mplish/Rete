@@ -8,11 +8,13 @@
 //! 판정: (이동 후 세션 시작 지연 중앙값) - (이동 전 기준선 중앙값) <= (이동 후 실행에서 잰 RTT 중앙값) 1회분.
 //! 이 하네스는 합성 [`Platform`]을 쓰므로 실제 캡처 장치·하드웨어 지연은 맡지 않는다(별도 실장비 측정 필요).
 //!
-//! 실행:
-//! `AIRHAND_BENCH_LABEL=baseline cargo test -p airhand-link --lib session_start_latency_bench --locked -- --ignored --nocapture`
+//! 실행(기준선·이동 후를 각각 git revision에서 재현하고 JSON 결과를 남김):
+//! `python3 crates/airhand-link/scripts/measure_m0_18_latency.py --base 532e38e --post HEAD`
+//!
+//! 단일 실행: `AIRHAND_BENCH_LABEL=baseline cargo test -p airhand-link --lib session_start_latency_bench --locked -- --ignored --nocapture`
 //!
 //! 환경 변수(기본값): `AIRHAND_BENCH_SAMPLES=100`, `AIRHAND_BENCH_WARMUP=10`, `AIRHAND_BENCH_DELAY_MS=10`,
-//! `AIRHAND_BENCH_START_MS=5`.
+//! `AIRHAND_BENCH_START_MS=5`; `AIRHAND_BENCH_RAW=<csv path>`이면 표본별 CSV를 쓴다.
 
 use std::net::IpAddr;
 use std::sync::Arc;

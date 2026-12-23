@@ -78,6 +78,9 @@ def run_one(
     start_ms: int,
 ) -> list[dict]:
     env = os.environ.copy()
+    # 每个 revision 用隔离的 target 目录：共享目标目录会让同一包哈希的产物互相覆盖，
+    # 可能把基线二进制当成移动后的二进制来跑。
+    env["CARGO_TARGET_DIR"] = str(tree / "target")
     env.update(
         {
             "AIRHAND_BENCH_LABEL": label,
