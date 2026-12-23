@@ -113,6 +113,20 @@ impl Files {
         peer: impl Peer,
         files: LaneStreams,
     ) -> (Self, OwnedTask<()>) {
+        let (files, accept) = Self::deferred(session_id, paths, keys, limit, peer, files);
+        (files, accept.start())
+    }
+
+    /// 同 [`Files::start`]，但先不创建收文件流的任务：返回的 [`FilesAccept`] 在握手确认后才开始
+    /// （P7：Confirm 前不开始 files 任务）。`Files` 句柄本身只是会话状态，不占设备。
+    pub(crate) fn deferred(
+        session_id: u64,
+        paths: Paths,
+        keys: FileKeys,
+        limit: Option<u64>,
+        peer: impl Peer,
+        files: LaneStreams,
+    ) -> (Self, FilesAccept) {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let inner = Arc::new(Inner {
             id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -129,8 +143,11 @@ impl Files {
             closed: watch::Sender::new(false),
             paused: AtomicBool::new(false),
         });
-        let task = OwnedTask(tokio::spawn(fetch::accept(inner.clone(), files)));
-        (Self(inner), task)
+        let accept = FilesAccept {
+            inner: inner.clone(),
+            files,
+        };
+        (Self(inner), accept)
     }
 
     /// 值得告诉用户的事（只能取一次；控制端交给界面）
@@ -295,6 +312,19 @@ impl Inner {
 
     fn is_closed(&self) -> bool {
         self.paused.load(Ordering::Acquire) || *self.closed.borrow()
+    }
+}
+
+/// [`Files::deferred`] 返回的收文件流任务：握手确认后才调用 [`FilesAccept::start`]
+pub(crate) struct FilesAccept {
+    inner: Arc<Inner>,
+    files: LaneStreams,
+}
+
+impl FilesAccept {
+    /// 创建收文件流的任务（丢弃时停止）
+    pub(crate) fn start(self) -> OwnedTask<()> {
+        OwnedTask(tokio::spawn(fetch::accept(self.inner, self.files)))
     }
 }
 

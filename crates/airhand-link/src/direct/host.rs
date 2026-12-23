@@ -2,7 +2,7 @@
 //!
 //! * [`DirectHub`]：被控端和服务器的一条连接上一个。在连中转的 endpoint 上接受控制端连过来的直连，按控制端证书的指纹
 //!   交给那个会话（有会话在发候选地址时才接受：被控端不是一台随便能连的服务器）；
-//! * [`run`]：每个会话一个任务。会话开始之后发一轮候选地址（[`HostMsg::Direct`]，带着本端证书的指纹），等控制端回答
+//! * [`run`]：每个会话一个任务。控制端确认握手之后发一轮候选地址（[`HostMsg::Direct`]，带着本端证书的指纹），等控制端回答
 //!   （带着它的指纹）、打洞、等它连过来（它可能从好几个地址都连上了：用它开了流的那一条，见 [`chosen`]）；
 //!   通了之后接到会话的 [`Paths`] 上，每 [`PROBE_EVERY`] 在两条路上各探测一次（`HostDatagram::Probe`），
 //!   按 [`Selector`] 换路；断了过一会儿再来一轮。
@@ -296,11 +296,11 @@ pub(crate) struct Session {
     pub out: Outbox,
     /// 控制端的回答（[`airhand_proto::session::ControllerMsg::Direct`]，读任务转过来的）
     pub answers: mpsc::Receiver<DirectOffer>,
-    /// 画面的确认交给谁（平台的，会话开始时才有）：换路时告诉它
+    /// 画面的确认交给谁（平台的，确认握手之后才有）：换路时告诉它
     pub acks: Arc<OnceLock<Arc<dyn Acks>>>,
     /// 直连断了要一个关键帧：交给会话
     pub keyframe: mpsc::WeakSender<Request>,
-    /// 会话开始了（发了 Hello）才开始：之前不把本机的地址告诉控制端
+    /// 控制端确认了握手、会话开始了才开始：之前不把本机的地址告诉控制端
     pub started: Arc<Notify>,
 }
 

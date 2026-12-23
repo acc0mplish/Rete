@@ -4,11 +4,12 @@
 //! 慢慢就会不一样。现在它们只在这里：
 //!
 //! ```text
-//! 端到端握手（配对过的、输对了配对码的）→ start：Hello、画面…… ─ 控制端确认了 → confirmed：显示它
+//! 端到端握手（配对过的、输对了配对码的）→ 控制端确认了 → start：Hello、画面…… → confirmed：显示它
 //! ```
 //!
-//! * 会话不等控制端的确认就开始（省一个往返，编码器的初始化也和它重叠），确认了才显示它
-//!   （[`Platform::confirmed`]）；[`CONFIRM_TIMEOUT`] 等不到确认就结束（见 `airhand_proto::handshake` 的"确认"）；
+//! * 握手确认前不做平台侧的事（P7）：控制端的确认（控制通道第一帧）到了才 [`Platform::start`]（发 Hello、
+//!   开始采集、配置、声音）和 [`Platform::confirmed`]（显示它、应用防窥等）；[`CONFIRM_TIMEOUT`] 等不到确认就结束
+//!   （见 `airhand_proto::handshake` 的"确认"）；
 //! * 一直回应 Ping，[`PEER_TIMEOUT`] 收不到控制端的任何消息算失联。Ping 和画面确认（控制数据报）在读任务里
 //!   就处理了（确认交给 [`Platform::acks`]），不等这里：这里可能正等着平台重建编码管线（见 [`super::HostStreams`]）；
 //! * 本机用户断开所有控制端（[`Incoming::kick`]）时发 [`HostMsg::Bye`]，然后结束；
@@ -254,20 +255,19 @@ pub trait Platform: Send {
     type Event: Send;
 
     /// 控制端确认了握手（见 `airhand_proto::handshake` 的"确认"）：是真的在连，这时才在托盘、列表里显示它、
-    /// 提醒本机用户。会话这时已经开始了（[`Platform::start`] 在确认之前：重放的握手消息看不到画面，
-    /// 只是让本机白编码一会儿）
+    /// 提醒本机用户、应用防窥模式等。在 [`Platform::start`] 之后调用（确认前不做这些，见 P7）
     fn confirmed(&mut self) {}
 
-    /// 画面确认交给谁。会话一开始取一次；确认在读任务里就交给它，不经过 [`Platform::request`]
+    /// 画面确认交给谁。确认之后取一次；确认在读任务里就交给它，不经过 [`Platform::request`]
     fn acks(&self) -> Arc<dyn Acks>;
 
-    /// 控制端麦克风的声音交给谁。允许控制时，和画面确认一样在读任务里就交给它。
+    /// 控制端麦克风的声音交给谁。允许控制时，和画面确认一样确认之后在读任务里就交给它。
     /// 默认没有（收到的丢掉）：这个平台不接麦克风
     fn mic(&self) -> Option<Arc<dyn MicSink>> {
         None
     }
 
-    /// 会话开始：发 [`HostMsg::Hello`] 和开始时的提示，开始采集
+    /// 会话开始（握手确认之后才调用）：发 [`HostMsg::Hello`] 和开始时的提示，开始采集、配置、声音
     fn start(&mut self, start: Start) -> impl Future<Output = Result<()>> + Send;
 
     /// 执行控制端的请求。返回错误时会话结束
@@ -388,7 +388,8 @@ impl<A: Platform, B: Platform> Platform for Either<A, B> {
 /// * `gate`：让不让这个控制端进来（拒绝时返回错误，还没有调用 `platform`）；
 /// * `video_queue` / `audio_queue`：画面、声音的发送队列有多长（见 [`HostStreams::open`]）；
 /// * `on_action`：仅在设备操作会话确认后调用一次，不创建普通会话的 `platform`；
-/// * `platform`：握手通过之后建起这个会话的平台部分（控制端还没确认：确认了才调用 [`Platform::confirmed`]）。
+/// * `platform`：握手通过之后建起这个会话的平台部分；控制端确认了才调用 [`Platform::start`] 和
+///   [`Platform::confirmed`]（确认前不做平台侧的事，见 P7）。
 pub async fn serve<P, F, A>(
     inc: Incoming,
     gate: &dyn Gate,
@@ -484,7 +485,7 @@ where
 }
 
 /// 会话的主循环（见模块说明）。正常结束（控制端断开、发了 Bye）时为 `Ok`。
-/// `started`：会话开始了（发了 Hello）之后调用：这时才开始建直连（见 [`crate::direct`]）
+/// `started`：控制端确认了握手、会话开始了之后调用：这时才开始建直连（见 [`crate::direct`]）
 #[allow(clippy::too_many_arguments)]
 async fn drive<P: Platform>(
     session_id: u64,
@@ -506,24 +507,6 @@ async fn drive<P: Platform>(
     }
     let desktop = matches!(admitted.mode, SessionMode::Desktop | SessionMode::ViewOnly);
     let mut view_only = admitted.mode == SessionMode::ViewOnly;
-    incoming.set_acks(platform.acks());
-    if !view_only {
-        incoming.set_mic(platform.mic());
-    }
-    if let Some(files) = files {
-        files.set_paused(view_only);
-    }
-    // 不等确认就开始（见模块说明）
-    platform
-        .start(Start {
-            settings: admitted.settings,
-            audio: admitted.audio,
-            view: admitted.view.clone(),
-            privacy: !view_only && admitted.privacy,
-        })
-        .await?;
-    info!(session_id, "session started");
-    started();
     let mut confirm = incoming.confirmation();
     let mut confirmed = false;
     let confirm_by = Instant::now() + CONFIRM_TIMEOUT;
@@ -545,7 +528,7 @@ async fn drive<P: Platform>(
             out.send(&HostMsg::Bye(ByeReason::Kicked))?;
             return Ok(());
         }
-        if desktop && (requested.is_some() || locked != restricted) {
+        if confirmed && desktop && (requested.is_some() || locked != restricted) {
             locked = restricted;
             let on = requested.take().unwrap_or(view_only) || locked;
             if on != view_only {
@@ -570,10 +553,48 @@ async fn drive<P: Platform>(
                 }
                 confirmed = true;
                 info!(session_id, "the controller confirmed the handshake");
+                // 握手确认前不做平台侧的事（P7）：请求、采集、声音、mic、files、直连都在这里之后。
+                let mut announce = None;
+                if desktop {
+                    let restricted_now = *policy.borrow();
+                    if requested.is_some() || locked != restricted_now {
+                        locked = restricted_now;
+                        let on = requested.take().unwrap_or(view_only) || locked;
+                        if on != view_only {
+                            if let Some(files) = files {
+                                files.set_paused(on);
+                            }
+                            view_only = on;
+                            platform.request(Request::ViewOnly(on)).await?;
+                        }
+                        announce = Some((on, locked));
+                    }
+                }
+                if let Some(files) = files {
+                    files.set_paused(view_only);
+                }
+                if !view_only {
+                    incoming.set_mic(platform.mic());
+                }
+                incoming.set_acks(platform.acks());
+                // 不等确认就开始采集的时代结束了：Confirm 之后才开始平台会话
+                platform
+                    .start(Start {
+                        settings: admitted.settings,
+                        audio: admitted.audio,
+                        view: admitted.view.clone(),
+                        privacy: !view_only && admitted.privacy,
+                    })
+                    .await?;
+                info!(session_id, "session started");
+                if let Some((on, locked)) = announce {
+                    out.send(&HostMsg::ViewOnly { on, locked })?;
+                }
                 platform.confirmed();
                 if let Some(t) = terms {
                     t.confirmed(&admitted.name);
                 }
+                started();
             }
             () = tokio::time::sleep_until(confirm_by), if !confirmed => {
                 bail!("the controller didn't confirm the handshake");
@@ -602,7 +623,7 @@ async fn drive<P: Platform>(
                 out.send(&HostMsg::Bye(reason))?;
                 return Ok(());
             }
-            event = platform.next_event() => {
+            event = platform.next_event(), if confirmed => {
                 if let Some(reason) = platform.event(event).await? {
                     out.send(&HostMsg::Bye(reason))?;
                     return Ok(());
@@ -642,6 +663,8 @@ mod tests {
         Request(Request),
         Event(u32),
         Ack(u32, u64),
+        Started,
+        Mic(Vec<u8>),
     }
 
     #[derive(Clone, Default)]
@@ -668,10 +691,19 @@ mod tests {
         }
     }
 
+    impl MicSink for Log {
+        fn packet(&self, packet: Vec<u8>) {
+            self.push(Call::Mic(packet));
+        }
+    }
+
     impl Platform for Fake {
         type Event = Option<u32>;
         fn acks(&self) -> Arc<dyn Acks> {
             Arc::new(self.log.clone())
+        }
+        fn mic(&self) -> Option<Arc<dyn MicSink>> {
+            Some(Arc::new(self.log.clone()))
         }
         fn confirmed(&mut self) {
             self.log.push(Call::Confirmed);
@@ -759,6 +791,8 @@ mod tests {
             log: log.clone(),
             events,
         };
+        let started_log = log.clone();
+        let started = move || started_log.push(Call::Started);
         let task = tokio::spawn(async move {
             let _bulk = _bulk;
             let mut writer = Writer(OwnedTask(tokio::spawn(std::future::pending())));
@@ -773,7 +807,7 @@ mod tests {
                 &mut kick_rx,
                 &mut writer,
                 &mut None,
-                &|| {},
+                &started,
             )
             .await
         });
@@ -1158,6 +1192,7 @@ mod tests {
                     privacy: false,
                 }),
                 Call::Confirmed,
+                Call::Started,
                 Call::Request(Request::View(vec![StreamView::display(1)])),
                 Call::Request(Request::Settings(fast().sanitized())),
                 Call::Request(Request::Audio(false)),
@@ -1259,7 +1294,7 @@ mod tests {
     #[tokio::test]
     async fn requests_reach_the_platform_and_pings_are_answered() {
         let mut h = session(Admission::Paired);
-        // 会话开始了才把确认交给平台
+        // 确认之后才启动平台会话、把确认交给平台
         h.settle().await;
         h.datagram(ControllerDatagram::Ping { t: 5 });
         h.send(ControllerMsg::Input {
@@ -1294,7 +1329,7 @@ mod tests {
         ));
         assert_eq!(*h.pongs.lock().unwrap(), [5]);
         let mut log = h.log.take();
-        // 确认、平台自己的事、读任务直接交给平台的画面确认，和控制端的其它消息谁先谁后不一定
+        // 平台自己的事、读任务直接交给平台的画面确认，和控制端的其它消息谁先谁后不一定
         for c in [Call::Confirmed, Call::Event(9), Call::Ack(3, 9)] {
             remove(&mut log, c);
         }
@@ -1307,6 +1342,7 @@ mod tests {
                     view: Vec::new(),
                     privacy: false,
                 }),
+                Call::Started,
                 Call::Request(Request::Input(click())),
                 Call::Request(Request::Settings(fast().sanitized())),
                 Call::Request(Request::Clipboard("hi".into())),
@@ -1317,15 +1353,131 @@ mod tests {
         assert!((&mut h.task).await.unwrap().is_ok());
     }
 
-    /// 会话不等确认就开始，确认了才告诉平台（显示控制端、提醒本机用户）
+    /// Confirm 之前没有平台侧的事：不开采集/编码（Start）、不应用防窥或显示控制端（Confirmed）、
+    /// 不开始直连（Started）、不接 mic、也不执行控制端请求。确认之后才按 Start → Confirmed → Started 顺序。
     #[tokio::test]
-    async fn the_session_starts_before_the_confirmation() {
-        let mut h = unconfirmed(Admission::Known);
+    async fn nothing_starts_before_the_confirmation() {
+        let mut h = with_intro(Admitted {
+            privacy: true,
+            ..admitted(Admission::Known)
+        });
         h.settle().await;
-        assert!(matches!(h.log.take()[..], [Call::Start(_)]));
+        assert!(h.log.take().is_empty());
+        // 确认前到达的控制端消息/麦克风包（例如重放握手之后紧接着发的）不执行、不交给平台
+        for msg in [
+            ControllerMsg::Privacy { on: true },
+            ControllerMsg::Mic { enabled: true },
+            ControllerMsg::Camera { generation: 1 },
+        ] {
+            h.send(msg).await;
+        }
+        h.express.mic(vec![1, 2]);
+        h.settle().await;
+        assert!(h.log.take().is_empty());
+        assert!(h.received().await.is_empty());
+
         h.confirm();
         h.settle().await;
-        assert_eq!(h.log.take(), [Call::Confirmed]);
+        let log = h.log.take();
+        assert_eq!(
+            log,
+            [
+                Call::Start(Start {
+                    settings: QualitySettings::default(),
+                    audio: true,
+                    view: Vec::new(),
+                    privacy: true,
+                }),
+                Call::Confirmed,
+                Call::Started,
+                Call::Request(Request::Privacy(true)),
+                Call::Request(Request::Mic(true)),
+                Call::Request(Request::Camera(1)),
+            ]
+        );
+        // mic sink 也是确认之后才接上：确认没收到的包丢掉，之后的包交给平台
+        h.express.mic(vec![3]);
+        assert_eq!(h.log.take(), [Call::Mic(vec![3])]);
+    }
+
+    /// 防窥请求（Intro 里的 privacy）只在 Confirm 之后随 Start 交给平台，防窥应用（Confirmed）在 Start 之后；
+    /// 仅在观看的会话即使 Intro 带着 privacy 也不执行（回归：防窥不是更早的 DoS 入口）。
+    #[tokio::test]
+    async fn privacy_is_applied_only_after_confirmation() {
+        let mut h = with_intro(Admitted {
+            privacy: true,
+            ..admitted(Admission::Known)
+        });
+        h.settle().await;
+        assert!(
+            !h.log
+                .take()
+                .iter()
+                .any(|c| matches!(c, Call::Start(_) | Call::Confirmed))
+        );
+        h.confirm();
+        h.settle().await;
+        assert_eq!(
+            h.log.take(),
+            [
+                Call::Start(Start {
+                    settings: QualitySettings::default(),
+                    audio: true,
+                    view: Vec::new(),
+                    privacy: true,
+                }),
+                Call::Confirmed,
+                Call::Started,
+            ]
+        );
+        // Confirm 之前到达的防窥请求不触发平台；Confirm 之后才到平台
+        let mut h = with_intro(Admitted {
+            privacy: true,
+            ..admitted(Admission::Known)
+        });
+        h.send(ControllerMsg::Privacy { on: false }).await;
+        h.settle().await;
+        assert!(h.log.take().is_empty());
+        h.confirm();
+        h.settle().await;
+        assert_eq!(
+            h.log.take(),
+            [
+                Call::Start(Start {
+                    settings: QualitySettings::default(),
+                    audio: true,
+                    view: Vec::new(),
+                    privacy: true,
+                }),
+                Call::Confirmed,
+                Call::Started,
+                Call::Request(Request::Privacy(false)),
+            ]
+        );
+
+        // 仅观看：Intro 的 privacy 不执行，Confirmed 仍然只在 Confirm 之后
+        let mut h = with_intro(Admitted {
+            mode: SessionMode::ViewOnly,
+            privacy: true,
+            ..admitted(Admission::Known)
+        });
+        h.settle().await;
+        assert!(h.log.take().is_empty());
+        h.confirm();
+        h.settle().await;
+        assert_eq!(
+            h.log.take(),
+            [
+                Call::Start(Start {
+                    settings: QualitySettings::default(),
+                    audio: true,
+                    view: Vec::new(),
+                    privacy: false,
+                }),
+                Call::Confirmed,
+                Call::Started,
+            ]
+        );
     }
 
     /// 等不到确认（重放的握手消息）：会话结束，不显示；读任务没等到确认就结束了也一样
