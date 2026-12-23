@@ -24,6 +24,8 @@
 mod clock;
 mod cursor;
 pub mod limits;
+#[cfg(test)]
+mod latency_bench;
 pub mod pairing;
 pub mod queue;
 pub mod session;
