@@ -2,8 +2,9 @@
 //!
 //! * Pairing key: per peer public-key hash, sliding 60 seconds, 10 attempts. Over the limit:
 //!   reject for 5 minutes. At decision time a normal peer and an IK replay cannot be told
-//!   apart, so there are no exemptions and rejected attempts count too. Separate from the
-//!   global pairing failure lock ([`super::pairing::MAX_FAILURES`]).
+//!   apart, so there are no exemptions. The over-limit attempt is counted, but attempts
+//!   during the rejection block are ignored so the block cannot extend itself. Separate
+//!   from the global pairing failure lock ([`super::pairing::MAX_FAILURES`]).
 //! * Unconfirmed handshakes: host-wide concurrent cap of 8, acquired at handshake start and
 //!   released when the controller confirms (or the handshake/session ends).
 
@@ -72,8 +73,15 @@ impl HostLimits {
     }
 
     /// Count one handshake attempt and return whether it is allowed.
-    /// The attempt is recorded before the check (rejected attempts count toward the window);
-    /// once the window holds more than [`PAIRING_KEY_LIMIT`], reject for [`PAIRING_KEY_REJECT`].
+    ///
+    /// The over-limit attempt is recorded and starts a [`PAIRING_KEY_REJECT`] block.
+    /// Attempts made while blocked are rejected without being recorded and do not extend
+    /// the block; when the block expires the window is reset so a normal peer can retry.
+    ///
+    /// Only call this once the peer static key is derivable (after Noise authenticates it).
+    /// Early failures before that (malformed/unsupported init, bad host key, wrong pairing
+    /// code) cannot be attributed to a peer key and are not charged here; wrong pairing
+    /// codes are counted by the global pairing failure budget instead.
     pub fn admit_handshake(&self, peer: &PublicKey) -> bool {
         let now = Instant::now();
         let key = Self::pairing_key(peer);
@@ -91,6 +99,15 @@ impl HostLimits {
             });
         }
         let entry = keys.entry(key).or_default();
+        if let Some(until) = entry.blocked_until {
+            if now < until {
+                // Rejected attempts during the block do not count or extend it.
+                return false;
+            }
+            // The block expired: start a fresh window.
+            entry.blocked_until = None;
+            entry.hits.clear();
+        }
         while entry
             .hits
             .front()
@@ -99,10 +116,6 @@ impl HostLimits {
             entry.hits.pop_front();
         }
         entry.hits.push_back(now);
-        if entry.blocked_until.is_some_and(|until| now < until) {
-            return false;
-        }
-        entry.blocked_until = None;
         if entry.hits.len() > PAIRING_KEY_LIMIT {
             entry.blocked_until = Some(now + PAIRING_KEY_REJECT);
             return false;
@@ -174,9 +187,10 @@ mod tests {
         assert!(limits.admit_handshake(&peer2), "the old hits slid out");
     }
 
-    /// Rejected attempts are counted: rejected retries near lock expiry re-trigger the lock.
+    /// Rejected attempts during the block neither count nor extend it: once the 5 minutes
+    /// are up, the normal peer can attempt again.
     #[tokio::test]
-    async fn rejected_attempts_are_counted() {
+    async fn rejected_attempts_during_block_do_not_extend_it() {
         tokio::time::pause();
         let limits = HostLimits::new();
         let peer = [5u8; 32];
@@ -184,14 +198,15 @@ mod tests {
             assert!(limits.admit_handshake(&peer));
         }
         assert!(!limits.admit_handshake(&peer));
-        // 50 seconds before the lock expires, hammer 10 more attempts (all rejected, all counted).
+        // 50 seconds before the block expires, hammer 10 more attempts (all rejected and ignored).
         tokio::time::advance(PAIRING_KEY_REJECT - Duration::from_secs(50)).await;
         for _ in 0..PAIRING_KEY_LIMIT {
             assert!(!limits.admit_handshake(&peer));
         }
-        // The original lock expired, but the 10 rejected attempts are still in the window.
+        // The block expires: the window was reset, so the next attempt is allowed.
         tokio::time::advance(Duration::from_secs(50)).await;
-        assert!(!limits.admit_handshake(&peer));
+        assert!(limits.admit_handshake(&peer));
+        assert!(limits.admit_handshake(&peer));
     }
 
     /// Unconfirmed handshakes are capped at 8 host-wide; releasing a slot lets the next in.
