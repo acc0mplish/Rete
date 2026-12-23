@@ -239,17 +239,23 @@ impl DirectHub {
             let conns = self.begin_source_conn(key);
             let hub = self.clone();
             tokio::spawn(async move {
-                let _permit = permit;
                 let _conns = conns;
                 let from = incoming.remote_address();
-                match tokio::time::timeout(CONNECT_TIMEOUT, hub.arrive(incoming)).await {
-                    Ok(Ok(conn)) => {
-                        // 납품한 직결은 닫힐 때까지 출발지 동시 수에 남는다.
-                        let _ = conn.closed().await;
+                let conn = match tokio::time::timeout(CONNECT_TIMEOUT, hub.arrive(incoming)).await {
+                    Ok(Ok(conn)) => conn,
+                    Ok(Err(e)) => {
+                        debug!(%from, "refused a direct connection: {e:#}");
+                        return;
                     }
-                    Ok(Err(e)) => debug!(%from, "refused a direct connection: {e:#}"),
-                    Err(_) => debug!(%from, "a direct connection isn't expected by any session"),
-                }
+                    Err(_) => {
+                        debug!(%from, "a direct connection isn't expected by any session");
+                        return;
+                    }
+                };
+                // Delivered to a session: the global undelivered permit is released now;
+                // the source concurrency slot stays until the delivered connection closes.
+                drop(permit);
+                let _ = conn.closed().await;
             });
         }
     }
@@ -751,6 +757,58 @@ mod tests {
         })
         .await
         .expect("closing the connection released its source concurrency slot");
+    }
+
+    /// The global undelivered permit is released on handoff: more than 8 delivered
+    /// connections from one source are accepted concurrently and counted per source.
+    #[tokio::test]
+    async fn direct_hub_accepts_more_than_eight_delivered_connections() {
+        let (relay, _relay_peer) = quic_pair().await;
+        let (socket, punch, runtime) = crate::direct::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let endpoint = Endpoint::new_with_abstract_socket(
+            quinn::EndpointConfig::default(),
+            None,
+            socket,
+            runtime,
+        )
+        .unwrap();
+        let (hub, _task) = DirectHub::start(&endpoint, &punch, &relay).unwrap();
+        let local = hub.endpoint.local_addr().unwrap();
+        let addr = if local.ip().is_unspecified() {
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), local.port())
+        } else {
+            local
+        };
+        let _offering = hub.offering();
+        let client_endpoint = Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        let mut clients = Vec::new();
+        let mut host_conns = Vec::new();
+        let mut expecting = Vec::new();
+        for i in 0..=MAX_ARRIVING {
+            let cert = Cert::generate().unwrap();
+            let (mut arrived, guard) = hub.expect(cert.fingerprint);
+            let cfg = tls::client_config(&cert, hub.cert.fingerprint).unwrap();
+            let client = client_endpoint
+                .connect_with(cfg, addr, tls::SERVER_NAME)
+                .unwrap()
+                .await
+                .unwrap_or_else(|e| panic!("delivered connection {i} was refused: {e}"));
+            let host_conn = tokio::time::timeout(Duration::from_secs(2), arrived.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            clients.push(client);
+            host_conns.push(host_conn);
+            expecting.push(guard);
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+        }
+        let key = source_key(addr);
+        assert_eq!(
+            hub.sources.lock().unwrap().conns.get(&key),
+            Some(&(MAX_ARRIVING + 1))
+        );
     }
 
     /// 控制端从两个地址都连上了：先到这边的那条它没选（还没来得及关），它在后到的那条上开了控制通道。
