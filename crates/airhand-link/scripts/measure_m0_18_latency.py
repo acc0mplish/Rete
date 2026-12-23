@@ -191,16 +191,23 @@ def main() -> int:
 
     baseline = summarize(baseline_rows)
     after = summarize(after_rows)
-    delta = after["latency_median_ms"] - baseline["latency_median_ms"]
-    rtt = after["rtt_median_ms"]
+    # 判定は丸める前の中央値で計算する（1 RTT 境界付近で丸めが判定を反転させない）
+    baseline_latency_median = statistics.median(
+        [r["latency_ms"] for r in baseline_rows]
+    )
+    baseline_rtt_median = statistics.median([r["rtt_ms"] for r in baseline_rows])
+    after_latency_median = statistics.median([r["latency_ms"] for r in after_rows])
+    after_rtt_median = statistics.median([r["rtt_ms"] for r in after_rows])
+    delta = after_latency_median - baseline_latency_median
+    rtt = after_rtt_median
     ratio = delta / rtt
     passed = delta <= rtt
     judgement = {
-        "criterion": "after_latency_median_ms - baseline_latency_median_ms <= after_rtt_median_ms",
+        "criterion": "after_latency_median_ms - baseline_latency_median_ms <= after_rtt_median_ms (unrounded medians; artifact fields rounded for display)",
         "baseline_latency_median_ms": baseline["latency_median_ms"],
         "after_latency_median_ms": after["latency_median_ms"],
         "delta_median_ms": round(delta, 3),
-        "after_rtt_median_ms": rtt,
+        "after_rtt_median_ms": after["rtt_median_ms"],
         "baseline_rtt_median_ms": baseline["rtt_median_ms"],
         "delta_over_after_rtt": round(ratio, 4),
         "pass": passed,
