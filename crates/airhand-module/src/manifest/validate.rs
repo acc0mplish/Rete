@@ -7,7 +7,8 @@
 //!
 //! * `advertised_actions` length and content -> [`ManifestRule::AdvertisedActionsLength`],
 //!   [`ManifestRule::AdvertisedActionsValue`]
-//! * `advertised_actions` tombstone/non-advertised exception ->
+//! * `advertised_actions` tombstone/non-advertised exception and
+//!   `advertise_priority` ->
 //!   [`ManifestRule::AdvertisedActionsException`]
 //! * roles/platforms table comparison -> [`ManifestRule::RolesPlatformsTable`]
 //! * read-only semantics comparison -> [`ManifestRule::ReadOnlySemantics`]
@@ -19,7 +20,7 @@ use std::fmt;
 use super::catalog;
 use super::types::{
     DataRetention, DropPolicy, GrantId, Lane, ModuleId, ModuleKind, ModuleManifest, Permission,
-    Platform, Role, SessionMode,
+    Platform, Role, SessionMode, Sharing,
 };
 use crate::audit::AuditEventKind;
 
@@ -77,7 +78,8 @@ pub enum ManifestRule {
     AdvertisedActionsLength,
     /// Advertised action names/positions must match appendix I.
     AdvertisedActionsValue,
-    /// Tombstone/non-advertised modules must have empty actions and priority 0.
+    /// `advertise_priority` must match the frozen catalog value; tombstone and
+    /// non-advertised modules must have empty actions and priority 0.
     AdvertisedActionsException,
     /// `build_when.for_role` must equal `depends_on.for_role`.
     DependsOnForRole,
@@ -89,7 +91,8 @@ pub enum ManifestRule {
     SettingsSchema,
     /// Data retention rules.
     DataRetention,
-    /// `conflicts_with` declarations.
+    /// `conflicts_with` declarations, including the prohibition on duplicating
+    /// `sharing: Exclusive` on the same module.
     ConflictsWith,
     /// Duplicate entries in declaration lists.
     DuplicateDeclarations,
@@ -860,6 +863,16 @@ fn validate_advertised_actions(
     if !catalog_module {
         return Ok(());
     }
+    let expected_priority = catalog::advertise_priority(manifest.id.as_str());
+    if manifest.advertise_priority != expected_priority {
+        fail!(
+            ManifestRule::AdvertisedActionsException,
+            manifest,
+            "advertise_priority {} must equal frozen catalog value {}",
+            manifest.advertise_priority,
+            expected_priority
+        );
+    }
     if let Some(expected) = catalog::advertised_actions(manifest.id.as_str()) {
         if manifest.advertised_actions.host.len() != expected.host.len() {
             fail!(
@@ -900,11 +913,11 @@ fn validate_advertised_actions(
 
     let empty = manifest.advertised_actions.host.is_empty()
         && manifest.advertised_actions.controller.is_empty();
-    if !empty || manifest.advertise_priority != 0 {
+    if !empty {
         fail!(
             ManifestRule::AdvertisedActionsException,
             manifest,
-            "tombstone/non-advertised module requires empty advertised_actions and advertise_priority 0"
+            "tombstone/non-advertised module requires empty advertised_actions"
         );
     }
     Ok(())
@@ -1086,6 +1099,10 @@ fn validate_migration_and_settings(manifest: &ModuleManifest) -> Result<(), Mani
         );
     }
 
+    // E-03 freezes a single MigrationRef for both settings and data. Its `to`
+    // is the current version, defined as the highest current revision of the
+    // two version fields (settings_version, data_version).
+    let current_version = manifest.settings_version.max(manifest.data_version);
     if let Some(migration) = &manifest.migration {
         if migration.from >= migration.to {
             fail!(
@@ -1094,6 +1111,15 @@ fn validate_migration_and_settings(manifest: &ModuleManifest) -> Result<(), Mani
                 "migration.from {} must be less than migration.to {}",
                 migration.from,
                 migration.to
+            );
+        }
+        if migration.to != current_version {
+            fail!(
+                ManifestRule::Migration,
+                manifest,
+                "migration.to {} must equal current version {} (max of settings_version and data_version)",
+                migration.to,
+                current_version
             );
         }
         if !is_valid_repo_relative_path(&migration.path, false) {
@@ -1128,6 +1154,17 @@ fn validate_data_retention(manifest: &ModuleManifest) -> Result<(), ManifestErro
 }
 
 fn validate_conflicts(manifest: &ModuleManifest) -> Result<(), ManifestError> {
+    // PRD-1 7장:562 + 643: same-module multi-controller occupancy is expressed
+    // by sharing: Exclusive; a module with Exclusive sharing must not also
+    // duplicate exclusivity through conflicts_with. Cross-module conflicts are
+    // only declared by Shared modules.
+    if manifest.sharing == Sharing::Exclusive && !manifest.conflicts_with.is_empty() {
+        fail!(
+            ManifestRule::ConflictsWith,
+            manifest,
+            "module with sharing: Exclusive must keep conflicts_with empty to avoid duplicating Exclusive"
+        );
+    }
     let mut seen = Vec::new();
     for target in &manifest.conflicts_with {
         if !target.is_valid_format() {

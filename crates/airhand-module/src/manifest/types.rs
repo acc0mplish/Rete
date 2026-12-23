@@ -548,7 +548,8 @@ pub struct SettingsSchema {
 pub struct MigrationRef {
     /// Source version.
     pub from: u32,
-    /// Target version.
+    /// Target version; must equal the current version
+    /// (`max(settings_version, data_version)`).
     pub to: u32,
     /// Repository-root relative path using `/` separators.
     pub path: String,

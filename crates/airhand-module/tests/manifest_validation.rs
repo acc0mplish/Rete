@@ -90,6 +90,11 @@ fn validation_table_row_advertised_actions_length() {
 fn validation_table_row_advertised_actions_exception() {
     assert!(valid_manifest("session.view-only").validate().is_ok());
     assert!(valid_manifest("ui.branding").validate().is_ok());
+    for priority in [0u8, 2, 255] {
+        let mut manifest = valid_manifest("terminal");
+        manifest.advertise_priority = priority;
+        assert_rule(&manifest, ManifestRule::AdvertisedActionsException);
+    }
     let mut manifest = valid_manifest("session.view-only");
     manifest.advertised_actions.host = vec!["open-shell".to_owned()];
     assert_rule(&manifest, ManifestRule::AdvertisedActionsException);
@@ -537,11 +542,49 @@ fn migration_settings_and_retention_rules() {
         assert_rule(&bad, ManifestRule::Migration);
     }
 
+    let mut bad = valid_manifest("terminal");
+    bad.settings_version = 1;
+    bad.migration = Some(MigrationRef {
+        from: 0,
+        to: 99,
+        path: "client/src-tauri/src/config.rs".to_owned(),
+    });
+    assert_rule(&bad, ManifestRule::Migration);
+
+    let mut bad = valid_manifest("terminal");
+    bad.data_version = 2;
+    bad.migration = Some(MigrationRef {
+        from: 0,
+        to: 99,
+        path: "client/src-tauri/src/config.rs".to_owned(),
+    });
+    assert_rule(&bad, ManifestRule::Migration);
+
+    let mut bad_both_versions = valid_manifest("terminal");
+    bad_both_versions.settings_version = 1;
+    bad_both_versions.data_version = 2;
+    bad_both_versions.migration = Some(MigrationRef {
+        from: 0,
+        to: 1,
+        path: "client/src-tauri/src/config.rs".to_owned(),
+    });
+    assert_rule(&bad_both_versions, ManifestRule::Migration);
+
     let mut good = valid_manifest("terminal");
     good.settings_version = 1;
     good.migration = Some(MigrationRef {
         from: 0,
         to: 1,
+        path: "client/src-tauri/src/config.rs".to_owned(),
+    });
+    assert!(good.validate().is_ok());
+
+    let mut good = valid_manifest("terminal");
+    good.settings_version = 1;
+    good.data_version = 2;
+    good.migration = Some(MigrationRef {
+        from: 0,
+        to: 2,
         path: "client/src-tauri/src/config.rs".to_owned(),
     });
     assert!(good.validate().is_ok());
@@ -651,6 +694,16 @@ fn conflicts_and_declaration_list_rules() {
 
     let mut good = valid_manifest("terminal");
     good.conflicts_with = vec![ModuleId::new("core.proto")];
+    assert!(good.validate().is_ok());
+
+    for exclusive in ["media.mic", "display.privacy", "display.virtual"] {
+        let mut bad = valid_manifest(exclusive);
+        bad.conflicts_with = vec![ModuleId::new("terminal")];
+        assert_rule(&bad, ManifestRule::ConflictsWith);
+    }
+
+    let mut good = valid_manifest("ops.wall");
+    good.conflicts_with = vec![ModuleId::new("terminal")];
     assert!(good.validate().is_ok());
 
     let mut bad = valid_manifest("terminal");
