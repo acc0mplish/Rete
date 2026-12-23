@@ -1061,7 +1061,7 @@ mod tests {
         assert!(h.is_err());
         assert_eq!(
             Problem::from_error(c.err().unwrap(), Problem::failed),
-            Problem::RateLimited
+            Problem::PairingUnavailable
         );
         assert_eq!(limits.unconfirmed(), MAX_UNCONFIRMED_HANDSHAKES);
 

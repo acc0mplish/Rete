@@ -399,11 +399,13 @@ impl HostStreams {
         let mut send = open_lane(conn, session_id, SessionLane::Control).await?;
         // P7 미확인 핸드셰이크: 핸드셰이크 시작에 호스트 전체 동시 8개 자리를 잡는다.
         // Confirm을 받거나 핸드셰이크/세션이 끝나면 가드가 풀리며 돌려준다.
+        // M0-27 wire-neutral: reject with the existing PairingUnavailable error (controller
+        // maps it to the final Problem::PairingUnavailable) instead of a new wire variant.
         let unconfirmed = match gate.limits() {
             Some(limits) => match limits.begin_unconfirmed() {
                 Some(slot) => Some(slot),
                 None => {
-                    secure::fail(&mut send, HandshakeError::RateLimited).await;
+                    secure::fail(&mut send, HandshakeError::PairingUnavailable).await;
                     anyhow::bail!("too many unconfirmed handshakes");
                 }
             },

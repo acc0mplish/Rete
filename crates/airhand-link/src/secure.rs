@@ -728,7 +728,6 @@ fn handshake_problem(e: HandshakeError, pattern: Pattern) -> Problem {
         HandshakeError::UnknownKey if pattern == Pattern::Known => Problem::HostKeyChanged,
         HandshakeError::PairingFailed => Problem::PairingFailed,
         HandshakeError::PairingUnavailable => Problem::PairingUnavailable,
-        HandshakeError::RateLimited => Problem::RateLimited,
         e => Problem::failed(format!("end-to-end handshake failed: {e:?}")),
     }
 }
@@ -923,11 +922,17 @@ where
     let (secured, LaneKeys { opener, mut sealer }) = KeyMaterial::new(Role::Host, &mut hs)?.split();
 
     // P7 페어링 키: 신원 확인 전(Confirm 전) 시도마다 상대 공개키 해시로 계수한다.
-    // 정상 상대와 IK 재생을 구분할 수 없으므로 면제가 없다. 거부된 시도도 계수한다.
+    // 정상 상대와 IK 재생을 구분할 수 없으므로 면제가 없다.
+    // M0-27 wire-neutral mapping: no new HandshakeError variant. The existing
+    // PairingUnavailable error means "host does not accept now"; the controller maps it to
+    // Problem::PairingUnavailable, which is final (no auto-reconnect) and covers both the
+    // pairing-key rejection and the host-wide unconfirmed-handshake cap.
+    // The peer key is only derivable after Noise authenticates it, so malformed/unknown
+    // inits, bad host keys and wrong pairing codes are not charged here (see HostLimits).
     if let Some(limits) = p.gate.limits()
         && !limits.admit_handshake(&secured.peer)
     {
-        fail(send, HandshakeError::RateLimited).await;
+        fail(send, HandshakeError::PairingUnavailable).await;
         bail!("too many handshake attempts from this controller");
     }
 
@@ -1458,7 +1463,7 @@ mod tests {
     }
 
     /// P7 페어링 키: 신원 확인 전 시도는 상대 공개키 해시로 60초에 10회까지. 11번째는 거부되고
-    /// 컨트롤러는 재시도하지 않는 RateLimited를 받는다. 알려진 상대(IK)라도 면제가 없다.
+    /// 컨트롤러는 기존 PairingUnavailable(재시도하지 않는 최종 문제)을 받는다. 알려진 상대(IK)라도 면제가 없다.
     #[tokio::test]
     async fn pairing_key_limit_rejects_the_eleventh_attempt_within_a_minute() {
         let gate = TestGate::new(Some("482913"));
@@ -1472,7 +1477,7 @@ mod tests {
         }
         let (c, h) = run(&gate, &me, host_key, None).await;
         assert!(h.is_err());
-        assert_eq!(problem(c), Problem::RateLimited);
+        assert_eq!(problem(c), Problem::PairingUnavailable);
         // 다른 공개키는 영향을 받지 않는다
         let other = Identity::generate();
         gate.known.lock().unwrap().insert(*other.public());
