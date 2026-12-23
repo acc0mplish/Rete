@@ -11,14 +11,14 @@
 | ID | GitHub | 제목 | 상태 |
 |---|---|---|---|
 | M0-01 | [#2](https://github.com/acc0mplish/Rete/issues/2) | `airhand-module` 순수 코어 크레이트 골격과 어댑터 경계 | 완료 |
-| M0-02 | [#12](https://github.com/acc0mplish/Rete/issues/12) | 매니페스트 스키마 타입과 검증 규칙 구현 | 열림 |
+| M0-02 | [#12](https://github.com/acc0mplish/Rete/issues/12) | 매니페스트 스키마 타입과 검증 규칙 구현 | 완료 |
 | M0-03 | [#17](https://github.com/acc0mplish/Rete/issues/17) | 레지스트리 코드 생성과 드리프트 검사 | 열림 |
 | M0-04 | [#15](https://github.com/acc0mplish/Rete/issues/15) | 61종 매니페스트 시드 전 필드 생성 | 열림 |
 | M0-05 | [#18](https://github.com/acc0mplish/Rete/issues/18) | 인벤토리 completeness 전수 검사기 | 열림 |
 | M0-06 | [#19](https://github.com/acc0mplish/Rete/issues/19) | role_code_paths 파일시스템 실재 대조와 시드 동결 (D1 잔여) | 열림 |
 | M0-07 | [#16](https://github.com/acc0mplish/Rete/issues/16) | 5계층 판정 엔진과 사유 코드 | 열림 |
 | M0-08 | [#20](https://github.com/acc0mplish/Rete/issues/20) | Pending 승인 수명주기 상태기계 | 열림 |
-| M0-09 | [#11](https://github.com/acc0mplish/Rete/issues/11) | 신원 스키마와 등록 증명 검증 인터페이스 | 열림 |
+| M0-09 | [#11](https://github.com/acc0mplish/Rete/issues/11) | 신원 스키마와 등록 증명 검증 인터페이스 | 완료 |
 | M0-13 | [#24](https://github.com/acc0mplish/Rete/issues/24) | capability 광고 생성과 코덱 | 열림 |
 | M0-14 | [#26](https://github.com/acc0mplish/Rete/issues/26) | SESSION 버전 협상과 호환 매트릭스 계약 테스트 | 열림 |
 | M0-15 | [#27](https://github.com/acc0mplish/Rete/issues/27) | envelope wire 동결과 합성 코덱·상태기계 테스트 | 열림 |
@@ -33,7 +33,7 @@
 | M0-24 | [#23](https://github.com/acc0mplish/Rete/issues/23) | 판정 입력 조립 어댑터 | 열림 |
 | M0-25 | [#25](https://github.com/acc0mplish/Rete/issues/25) | 프런트엔드 모듈 경계 (lazy chunk·registry-driven UI) | 열림 |
 | M0-26 | [#8](https://github.com/acc0mplish/Rete/issues/8) | 신규 문자열 en/ko 가드와 중국어 제거 트랙 연결 | 완료 |
-| M0-27 | [#14](https://github.com/acc0mplish/Rete/issues/14) | P7 rate limit 신규 계수 구현 (호스트 측) | 열림 |
+| M0-27 | [#14](https://github.com/acc0mplish/Rete/issues/14) | P7 rate limit 신규 계수 구현 (호스트 측) | 완료 |
 
 ## M0 선행 errata (5)
 
