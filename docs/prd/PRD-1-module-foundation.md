@@ -8,13 +8,20 @@
 | 참조 | 정본 파일 | 정본 절 |
 |---|---|---|
 | 8장 (capability·envelope·하위 세션), 부록 C·D·F·G·I | `PRD-2-protocol.md` | 해당 장·부록 |
-| 9장 (신원·정책), 10장 (상품 판정), 11장 (감사), 15장 (파일럿 수명주기) | `PRD-3-policy-entitlement.md` | 해당 장 |
-| 12장 (제품·패키징), 13장 (빌드·CI), 14장 (초기 모듈 카탈로그), 17장 (테스트), 18장 (보안 위협), 19장 (수용 기준), 20장 (열린 결정), 부록 A·B·E | `PRD-rest-categories.md` | 부록 E·18장·20장은 2026-12-23 재작성본이고 나머지는 해당 단계에서 작성한다. 부록 H는 이 문서로 이관·동결됐다 |
+| 9장 (신원·정책), 10장 (상품 판정), 11장 (감사), 15장 (파일럿 수명주기), 16장 (단계·게이트) | `PRD-3-policy-entitlement.md` | 해당 장 |
+| 12장 (제품·패키징), 13장 (빌드·CI), 14장 (초기 모듈 카탈로그), 17장 (테스트), 18장 (보안 위협), 19장 (수용 기준), 20장 (열린 결정), 부록 A·B·E·F | `PRD-rest-categories.md` | 부록 E·F·18장·20장은 2026-12-23 재작성본이고 나머지는 해당 단계에서 작성한다. 부록 H는 이 문서로 이관·동결됐다 |
 | 모듈 인벤토리 전수 대조 | `INVENTORY.md` | 1~7절 (roles/platforms는 이 문서 7장 표가 원본) |
+
+정본 교차 참조 검사 (동결):
+
+- 검사 대상은 이 문서의 장·부록 참조(`N장`, `부록 X`, `PRD-N N장`, `PRD-rest N장`·`부록 X`, `INVENTORY N절`) 전수다.
+- 방법은 참조된 정본 파일의 절 제목(`## N.`, `## 부록 X`, 하위 절 `### ...`)과 대조하는 것이다. 교차 참조 표에 등재된 정본 파일이 실재해야 한다. `해당 단계에서 작성` 또는 `2026-12-23 재작성`으로 표기된 절·부록은 실재 대조 대신 교차 참조 표 등재 여부로 대조한다. 실재하는 절을 가리키지 않거나 표에 없는 정본 참조는 위반 1건이다.
+- 체커 검사 항목화는 하지 않는다. `docs/prd/check_prd_consistency_v5.py`는 부록·교차 참조 링크를 검사하지 않으므로 v5 체커 항목으로 편입하지 않는다(M0-19가 v5 체커를 소유한다). 교차 참조·부록 검사의 원본은 별도 스크립트 `docs/prd/check_appendices.py`(W3 소유)다. 이 스크립트가 이 문서의 교차 참조 실재, 개명 교체 표(PRD-rest 부록 E) 참조 실재, 부록 H 변환 가능성, core.identity 자기 행, agent 시드 실재를 검사한다.
+- 통과 기준은 미실재 참조 0건과 `python3 docs/prd/check_appendices.py` PASS다. 1건 이상이면 FAIL이며 WARN으로 낮추지 않는다.
 
 ## 0. 결정 요약
 
-1. **포크 확정(G1).** 이 포크가 제품이다. upstream 머지는 포기한다. 중국어 제거와 모듈화는 제품 트랙으로 진행하고, 제품명은 **Rete**로 확정한다(2026-12-21). 리브랜딩 값과 시점은 부록 E에 동결한다. 개명은 M2 패키징 전 **개명 게이트**로 한 번에 수행한다. 게이트 전에는 신규 크레이트를 포함해 모든 코드 식별자가 기존 이름 airhand를 쓴다(`airhand-module`이 맞고, `rete-module`은 게이트 통과 후 이름이다). 게이트 조건은 부록 E 교체 대상 항목 완료와 상표·스토어 확인 완료다. M2 리브랜딩 전제: 식별자는 한곳의 빌드 설정에서만 읽는다(PRD-3 16장, 부록 F). wire 문자열 동결 행과 env 병행 수용 행은 예외로 명시한다. wire 문자열(Noise prologue, 페어링 문자열)은 동결 유지한다. 바꾸면 구버전과 핸드셰이크 자체가 깨져 명시 거부조차 성립하지 않기 때문이다.
+1. **포크 확정(G1).** 이 포크가 제품이다. upstream 머지는 포기한다. 중국어 제거와 모듈화는 제품 트랙으로 진행하고, 제품명은 **Rete**로 확정한다(2026-12-21). 개명 교체 값은 `PRD-rest-categories.md` 부록 E(개명 교체 표)에 동결하고, 미결 표기 항목은 사용자 결정 전까지 교체하지 않는다. 개명 시점은 이 항의 개명 게이트(M2 패키징 전)로 동결한다. 개명은 M2 패키징 전 **개명 게이트**로 한 번에 수행한다. 게이트 전에는 신규 크레이트를 포함해 모든 코드 식별자가 기존 이름 airhand를 쓴다(`airhand-module`이 맞고, `rete-module`은 게이트 통과 후 이름이다). 게이트 조건은 이 항에 동결한다: `PRD-rest-categories.md` 부록 E의 교체 대상 항목 완료(미결 항목은 사용자 결정 뒤 확정)와 상표·스토어 확인 완료다. M2 리브랜딩 전제: 식별자는 한곳의 빌드 설정에서만 읽는다(PRD-3 16장, 부록 F). wire 문자열 동결 행과 env 병행 수용 행은 예외로 명시한다. wire 문자열(Noise prologue, 페어링 문자열)은 동결 유지한다. 바꾸면 구버전과 핸드셰이크 자체가 깨져 명시 거부조차 성립하지 않기 때문이다.
 2. enable/disable은 하나의 스위치가 아니라 **5계층**이다: ①컴파일 포함 ②런타임 enable ③정책 허용 ④entitlement(`ui.branding` 상품 전용, 나머지는 항상 통과) ⑤capability 협상. 판정 결과는 `Deny(reason) | Pending(approval) | Allow(constraints)` 타입으로 표현한다.
 3. **배포 모델(G2).** 기본 배포는 단일 full 바이너리이며 유료 잠금은 `ui.branding` 하나에만 건다(2026-12-23 결정). 컴파일 제거는 최소 권한·스토어 심사 프로필(controller/agent)에만 적용한다. 업데이트 자산명에 프로필 ID를 넣어 프로필 간 덮어쓰기를 막는다.
 4. 프로토콜 코어 스키마는 feature로 쪼개지 않는다. 기존 모듈 variant는 유지하고, 신규 모듈만 **opaque bytes envelope**를 control/bulk 레인으로 보낸다(G6). 모르는 모듈·디코딩 실패는 세션을 죽이지 않고 모듈만 거부한다.
@@ -72,19 +79,23 @@
 - P4. **문자열 옵션 금지.** 설정·정책·capability는 타입 있는 스키마로만 표현한다.
 - P5. **릴레이는 payload를 읽지 못한다.** 단, 메타데이터 누수는 존재한다: 역할·이름·OS, 핸드셰이크 패턴과 길이, 레인 종류·수, file 스트림 바이트, 데이터그램 kind로 모듈 사용이 상당 부분 추론된다. 모듈 사용 자체를 숨기는 padding/cover traffic은 별도 결정으로 분리한다(18장).
 - P6. **보안은 무료다.** E2EE·승인·세션 표시·긴급 중지·로컬 감사는 상품 여부와 무관하게 항상 동작한다.
-- P7. **Confirm 전 부수효과 화이트리스트.** Confirm 이전에 허용되는 것은 핸드셰이크 암호 연산, coarse verdict 생성, 연결 자원 할당(상한 있음)뿐이다. 캡처·인코더 시작, privacy 커튼 적용, intro의 settings/audio 적용, files 태스크·direct 연결·카메라 수신·mic 싱크 개시, 모듈 판정, 감사 기록(미확인 핸드셰이크 집계 제외), 승인 요청은 Confirm 이후로 미룬다. 페어링 저장은 8장 거부 종류별 표의 예외를 따른다. 현 코드가 Confirm 전에 시작하는 플랫폼 세션 부수효과는 M0/M1에서 이 화이트리스트에 맞게 이동한다. 단, pre-warm은 Confirm 전에 허용하되 순수 계산만 허용한다: 코덱 협상 준비, 판정 입력 조립. 인코더 컨텍스트 생성 같은 장치 점유·메모리 할당은 Confirm 뒤다. 캡처 장치 열기(카메라 표시등·배타 점유)와 privacy 커튼 적용·해제는 전부 Confirm 뒤다. Confirm 전 커튼 적용은 캡처한 IK 재생만으로 호스트 화면을 가리는 DoS가 되므로 금지한다. 재연결 간격의 화면 노출은 privacy 커튼을 세션 종료 후에도 유지하는 것으로 해결한다. 세션 재개 토큰 같은 새 인증 메커니즘은 도입하지 않는다. 세션 시작 지연 예산은 기준선 대비 +1 RTT 이내로 측정한다. 미확인 핸드셰이크 자원 상한은 호스트 전체 동시 8개다. rate limit은 두 층이다. 릴레이 경유 접속의 출발지 제한은 릴레이가 자기 측에서 수행한다(키: IPv4 주소 또는 IPv6 /64 + 제어 코드, 분당 6회(현행 유지), (출발지, 코드)별 동시 4개(신규)). 직접연결은 릴레이 세션 안의 경로 승격이므로 별도 계수 지점이 없다. DirectHub QUIC 수락 경로는 출발 IP(IPv6는 /64) 단위 동시 128개와 슬라이딩 60초 분당 20회를 QUIC 수락 시점에 적용하며, 전역 미전달 상한 8개가 우선한다. 거부된 시도도 계수한다. 페어링 슬롯 선점은 현 코드의 핸드셰이크 시작 선점을 유지하는 것으로 선언을 정정한다. resume 접속과 호스트 등록 연결은 출발지 연결 상한 128개에 계수한다. 호스트 측 페어링 키는 상대 공개키 해시이며 윈도는 슬라이딩 60초다. 키 제한 소진은 전역 페어링 잠금과 별개이며 면제 경계는 아래 계수표 문장을 따른다. offering 세션이 없을 때의 DirectHub 시도도 계수하고 전역 상한 거부도 분당 계수에 포함한다. 계수는 시도 시점에 하며 계수표가 원본이다: 신규 세션·resume 세션은 출발지 연결 상한 128개와 호스트 전체 세션 상한 4개 양쪽에 계수하고, 호스트 등록 연결은 출발지 연결 상한에만 계수한다. resume 세션은 세션 상한을 넘을 수 없으며 상한 도달 시 신규·resume 모두 같은 순서로 거부한다. 페어링 키 제한 면제는 없다. 판정 시점에 정상 상대와 IK 재생을 구분할 수 없으므로 해시 기준 면제를 두지 않으며, 제한은 모든 시도에 적용한다. 전역 잠금 유발 경로는 잔존 위험으로 인정한다. IK 재생으로 정상 상대의 페어링 키를 분당 10회 소진시키면 그 상대가 5분씩 거부되는데, 이 잔존 위험의 완화 방안은 E-02에서 확정한다.  틀린 코드 시도는 릴레이 실패 제한(10분 20회)을 따르고, 페어링 실패는 전역 5회 소진 시 영속 잠금이다. 윈도는 슬라이딩 60초다. (출발지, 코드)당 동시 세션 4개는 호스트 전체 상한 4개와 같아 단독으로는 방어가 되지 않으므로 신규 구현 항목으로 두고, 호스트 전체 세션 상한 4개는 유지한다. 출발지 전체 연결 상한 128개도 유지한다. resume 접속도 계수한다. 릴레이 분당 상한은 현행 기본값 6회를 유지한다. 근거는 server/src/broker/mod.rs의 DEFAULT_CONNECTS_PER_MINUTE 주석이다: 발급 후 스트림을 열지 않는 세션이 20여 초 슬롯을 점유하므로, 분당 6회면 한 출발지가 평균 2개만 점유하고 분당 20회면 호스트 슬롯 4개를 전부 채울 수 있다. 운영자가 설정으로 바꿀 수 있으며, 값을 올리려면 슬롯 선점 방지가 먼저다. 동결 대상은 키 정의와 제한 존재 자체다. 호스트는 릴레이가 전달하는 출발지 식별자를 신뢰하지 않으며, 페어링 키 제한은 신원 확인 전 단계에 적용하고, 그 외 호스트 측 제한은 신원 확인 후 단계에만 적용한다: 페어링 키 기준 분당 10회, 초과 시 5분 거부. 미확인 핸드셰이크는 전체 동시 상한 8개로만 제한하고, 페어링 슬롯은 핸드셰이크 시작 시 선점한다. 출발지 IP를 호스트에 전달하지 않는다. 전체 상한 8개 잠금 DoS는 릴레이·직접연결 출발지 제한으로 완화하며 잔존 위험으로 수용한다. IK 재생으로 캡처 시작을 반복 유발할 수 없어야 하며, 미확인 핸드셰이크는 rate limit과 집계 감사로만 남긴다.
+- P7. **Confirm 전 부수효과 화이트리스트.** Confirm 이전에 허용되는 것은 핸드셰이크 암호 연산, coarse verdict 생성, 연결 자원 할당(상한 있음)뿐이다. 캡처·인코더 시작, privacy 커튼 적용, intro의 settings/audio 적용, files 태스크·direct 연결·카메라 수신·mic 싱크 개시, 모듈 판정, 감사 기록(미확인 핸드셰이크 집계 제외), 승인 요청은 Confirm 이후로 미룬다. 페어링 저장은 8장 거부 종류별 표의 예외를 따른다. 현 코드가 Confirm 전에 시작하는 플랫폼 세션 부수효과는 M0/M1에서 이 화이트리스트에 맞게 이동한다. 단, pre-warm은 Confirm 전에 허용하되 순수 계산만 허용한다: 코덱 협상 준비, 판정 입력 조립. 인코더 컨텍스트 생성 같은 장치 점유·메모리 할당은 Confirm 뒤다. 캡처 장치 열기(카메라 표시등·배타 점유)와 privacy 커튼 적용·해제는 전부 Confirm 뒤다. Confirm 전 커튼 적용은 캡처한 IK 재생만으로 호스트 화면을 가리는 DoS가 되므로 금지한다. 재연결 간격의 화면 노출은 privacy 커튼을 세션 종료 후에도 유지하는 것으로 해결한다. 세션 재개 토큰 같은 새 인증 메커니즘은 도입하지 않는다. 세션 시작 지연 예산은 기준선 대비 +1 RTT 이내로 측정한다. 미확인 핸드셰이크 자원 상한은 호스트 전체 동시 8개다. rate limit은 두 층이다. 릴레이 경유 접속의 출발지 제한은 릴레이가 자기 측에서 수행한다(키: IPv4 주소 또는 IPv6 /64 + 제어 코드, 분당 6회(현행 유지), (출발지, 코드)별 동시 4개(신규)). 직접연결은 릴레이 세션 안의 경로 승격이므로 별도 계수 지점이 없다. DirectHub QUIC 수락 경로는 출발 IP(IPv6는 /64) 단위 동시 128개와 슬라이딩 60초 분당 20회를 QUIC 수락 시점에 적용하며, 전역 미전달 상한 8개가 우선한다. 거부된 시도도 계수한다. 페어링 슬롯 선점은 현 코드의 핸드셰이크 시작 선점을 유지하는 것으로 선언을 정정한다. resume 접속과 호스트 등록 연결은 출발지 연결 상한 128개에 계수한다. 호스트 측 페어링 키는 상대 공개키 해시이며 윈도는 슬라이딩 60초다. 키 제한 소진은 전역 페어링 잠금과 별개이며 면제 경계는 아래 계수표 문장을 따른다. offering 세션이 없을 때의 DirectHub 시도도 계수하고 전역 상한 거부도 분당 계수에 포함한다. 계수는 시도 시점에 하며 계수표가 원본이다: 신규 세션·resume 세션은 출발지 연결 상한 128개와 호스트 전체 세션 상한 4개 양쪽에 계수하고, 호스트 등록 연결은 출발지 연결 상한에만 계수한다. resume 세션은 세션 상한을 넘을 수 없으며 상한 도달 시 신규·resume 모두 같은 순서로 거부한다. 페어링 키 제한 면제는 없다. 판정 시점에 정상 상대와 IK 재생을 구분할 수 없으므로 해시 기준 면제를 두지 않으며, 제한은 모든 시도에 적용한다. 전역 잠금 유발 경로는 잔존 위험으로 인정한다. IK 재생으로 정상 상대의 페어링 키를 분당 10회 소진시키면 그 상대가 5분씩 거부되는데, 완화 방안은 다음과 같이 확정한다(동결): 5분 거부는 해당 상대 공개키 해시의 신규·재페어링 시도에만 적용하고 이미 확립된 페어링 세션·resume·모듈 세션은 유지한다. 거부 중 반복 시도는 5분 거부를 연장하지 않으며 거부 기간이 끝나면 정상 상대가 다시 시도할 수 있다. IK 재생 시도는 릴레이 경유 접속의 (출발지, 코드) 분당 6회·동시 4개와 DirectHub 출발 IP 동시 128개·분당 20회, 미확인 핸드셰이크 호스트 전체 동시 8개 상한을 먼저 소모하므로 공격자는 분당 10회 소진을 유지하기 위해 더 많은 출발지·연결 자원을 써야 한다. 거부된 시도도 계수하고 정상 상대·IK 재생 구분 면제는 두지 않으며, 남은 위험(정상 상대의 신규 페어링 5분 지연)은 잔존 위험으로 수용한다. 틀린 코드 시도는 릴레이 실패 제한(10분 20회)을 따르고, 페어링 실패는 전역 5회 소진 시 영속 잠금이다. 윈도는 슬라이딩 60초다. (출발지, 코드)당 동시 세션 4개는 호스트 전체 상한 4개와 같아 단독으로는 방어가 되지 않으므로 신규 구현 항목으로 두고, 호스트 전체 세션 상한 4개는 유지한다. 출발지 전체 연결 상한 128개도 유지한다. resume 접속도 계수한다. 릴레이 분당 상한은 현행 기본값 6회를 유지한다. 근거는 server/src/broker/mod.rs의 DEFAULT_CONNECTS_PER_MINUTE 주석이다: 발급 후 스트림을 열지 않는 세션이 20여 초 슬롯을 점유하므로, 분당 6회면 한 출발지가 평균 2개만 점유하고 분당 20회면 호스트 슬롯 4개를 전부 채울 수 있다. 운영자가 설정으로 바꿀 수 있으며, 값을 올리려면 슬롯 선점 방지가 먼저다. 동결 대상은 키 정의와 제한 존재 자체다. 호스트는 릴레이가 전달하는 출발지 식별자를 신뢰하지 않으며, 페어링 키 제한은 신원 확인 전 단계에 적용하고, 그 외 호스트 측 제한은 신원 확인 후 단계에만 적용한다: 페어링 키 기준 분당 10회, 초과 시 5분 거부. 미확인 핸드셰이크는 전체 동시 상한 8개로만 제한하고, 페어링 슬롯은 핸드셰이크 시작 시 선점한다. 출발지 IP를 호스트에 전달하지 않는다. 전체 상한 8개 잠금 DoS는 릴레이·직접연결 출발지 제한으로 완화하며 잔존 위험으로 수용한다. IK 재생으로 캡처 시작을 반복 유발할 수 없어야 하며, 미확인 핸드셰이크는 rate limit과 집계 감사로만 남긴다.
 - P8. **브랜딩은 표시만 바꾼다.** `ui.branding`과 화이트라벨 빌드(부록 F)는 로고·제품 표시 이름·색상·테마 묶음만 바꾼다. 상대 신원, 승인 화면, 세션 표시, 긴급 중지, 경고 문구를 가리거나 바꿀 수 없다. 제작사 표시, MIT 저작권·허가 고지, 실제 앱 식별 정보는 앱 정보 화면에 항상 남긴다. 외부 이미지 로드와 임의 CSS·스크립트는 금지한다.
 
-rate limit 계수표 (동결, P7 원본). 본문 산문과 다르면 이 표가 우선한다.
+rate limit 계수표 (동결, P7 원본). 본문 산문과 다르면 이 표가 우선한다. 계수 잔여 행을 포함해 전 행 동결한다.
 
 | 경로 | 키 | 윈도 | 상한 | 현행 | 계수 시점 | 초과 처리 |
 |---|---|---|---|---|---|---|
 | 릴레이 경유 접속 | 출발지(IPv4 또는 IPv6 /64)+제어 코드 | 슬라이딩 60초 | 분당 6회(현행 유지), (출발지, 코드)별 동시 4개(신규, M1 릴레이 몫. 호스트 전체 상한과 같은 값이라 한 출발지의 슬롯 독점을 막지 못한다) | 분당 6회(IP·코드), 호스트 전체 세션 4, (출발지, 코드)별 동시 상한 없음 | 릴레이 수락 시도 | 거부, 거부 시도도 계수 |
 | 릴레이 틀린 코드 | 출발지+제어 코드 | 10분 | 20회 | 현행 동일(FAIL_LIMIT 20, FAIL_WINDOW 10분, server/src/broker/limits.rs) | 코드 검증 실패 | 제한 |
+| 직접연결 경로 승격 | none | none | 계수하지 않음(릴레이 세션 안 경로 승격) | 현행 동일 | 해당 없음 | 해당 없음 |
 | DirectHub QUIC 수락 | 출발 IP(IPv6 /64) | 슬라이딩 60초 | 분당 20회, 동시 128개, 전역 미전달 8개 우선 | 도착 대기 8개(MAX_ARRIVING)만 있음, 출발지 제한 없음. 분당 20회·동시 128개는 신규 | QUIC 수락 | 거부, 거부 시도도 계수 |
-| 출발지 연결 | 출발지 | 동시 | 128개 (신규·resume·호스트 등록 포함) | 128개(DEFAULT_MAX_CONNS_PER_IP). resume·호스트 등록 계수 여부는 신규 구현 범위 | 연결 수락 | 거부 |
+| DirectHub offering 없음 시도 | 출발 IP(IPv6 /64) | 슬라이딩 60초 | DirectHub QUIC 수락 행과 합산해 분당 20회, 동시 128개, 전역 미전달 8개 우선 | 없음(신규) | DirectHub 시도 | 거부, 거부 시도도 계수 |
+| DirectHub 전역 상한 거부 | 호스트 전역 | 슬라이딩 60초 | 별도 상한 없음(거부 시도는 DirectHub QUIC 수락 행의 출발 IP 분당 20회에 합산) | 없음(신규) | 전역 미전달 8개 초과 거부 시 | 거부, 거부 시도도 계수 |
+| 출발지 연결 | 출발지 | 동시 | 128개 (신규·resume·호스트 등록 포함) | 128개(DEFAULT_MAX_CONNS_PER_IP). resume·호스트 등록 포함은 신규 구현 범위 | 연결 수락 | 거부 |
+| 호스트 등록 연결 | 출발지 | 동시 | 128개(출발지 연결 상한에만 계수, 호스트 전체 세션 상한에는 계수하지 않음) | 128개(DEFAULT_MAX_CONNS_PER_IP) | 연결 수락 | 거부 |
 | 호스트 전체 세션 | 호스트 | 동시 | 4개 (신규·resume 모두 계수, resume도 초과 불가) | 4개 | 세션 성립 시도 | 신규·resume 같은 순서로 거부 |
-| 페어링 키 | 상대 공개키 해시 (면제 없음) | 슬라이딩 60초 | 분당 10회 | 없음(신규) | 신원 확인 전 시도 | 초과 시 5분 거부 |
+| 페어링 키 | 상대 공개키 해시 (면제 없음, 정상 상대·IK 재생 구분 없이 모든 시도 적용) | 슬라이딩 60초 | 분당 10회 | 없음(신규) | 신원 확인 전 시도 | 초과 시 5분 거부 |
 | 페어링 실패 | 전역 | 누적 | 5회 | 5회(MAX_FAILURES, 진행 중 시도 합산) | 페어링 실패 | 영속 잠금 |
 | 미확인 핸드셰이크 | 호스트 전체 | 동시 | 8개, 페어링 슬롯은 핸드셰이크 시작 선점 | 없음(신규) | 핸드셰이크 시작 | 거부 |
 
@@ -92,7 +103,18 @@ rate limit 계수표 (동결, P7 원본). 본문 산문과 다르면 이 표가 
 
 인벤토리 원본은 `INVENTORY.md`다. 모듈은 분해 전 45종, 경계 분해(winsvc 1→4종) 후 인벤토리 기준 48종(Core 8, Shared 7, Optional 20, Platform 9, Server 4)이다. 전수 대조 범위는 INVENTORY 1절의 분모(세션 variant, FileMsg, 데이터그램, SessionMode, Tauri 커맨드, config 키·섹션, Action, Notice, 주소록 필드)이며 미매핑은 0건이다. 검사 스크립트는 세 원본에서 식별자를 긁어 매니페스트의 `protocol_variants`, `commands`, `config_keys` 선언과 양방향 차집합 0건 + 중복 선언 차단을 검사한다.
 
-한계와 경계 사례를 명시한다. Android/iOS 네이티브 표면과 웹 라우트 추출기가 붙기 전까지 completeness 주장은 "데스크톱+프로토콜 범위"까지만 유효하다. 경계 애매 4건의 최종 소유권 확정은 해당 모듈 작업 게이트 조건이지만, 선언 자체는 M0 게이트 조건이다. 검사 스크립트는 코드에서 Action variant 전수, Notice 종류 전수, 주소록 `[[device]]` 필드 전수를 추출해 매니페스트 `actions[]`, `notice_kinds[]`, `shared_fields[]` 선언 합집합과 양방향 차집합 0건 + 중복 선언 차단을 검사한다. 선언이 비거나 추출 집합과 다르면 M0 CI 실패다. 추출 원본 (동결): Action은 `client/src-tauri/src/lib.rs`의 `enum Action`, Notice는 `crates/airhand-proto/src/session.rs`의 `pub enum Notice`, 주소록 필드는 `client/src-tauri/src/devices.rs`의 `pub struct Device` 필드다. `provisional_declarations[]`는 경계 애매 4건 각각을 소유 선언한 모듈이 해당 식별자를 넣어 선언하며, 다른 모듈이 중복 선언하면 CI 실패다. 최종 확정이 안 된 선언은 매니페스트 `provisional_declarations[]`에 식별자를 명시해 임시 소유권임을 표시하며, 임시 표시가 있는 선언은 M0 CI를 통과하되 해당 모듈 작업 게이트에서는 임시 표시가 남아 있으면 실패한다.
+한계와 경계 사례를 명시한다. Android/iOS 네이티브 표면과 웹 라우트 추출기가 붙기 전까지 completeness 주장은 "데스크톱+프로토콜 범위"까지만 유효하다. 경계 애매 4건의 최종 소유권 확정은 해당 모듈 작업 게이트 조건이지만, 선언 자체는 M0 게이트 조건이다. 검사 스크립트는 코드에서 Action variant 전수, Notice 종류 전수, 주소록 `[[device]]` 필드 전수를 추출해 매니페스트 `actions[]`, `notice_kinds[]`, `shared_fields[]` 선언 합집합과 양방향 차집합 0건 + 중복 선언 차단을 검사한다. 선언이 비거나 추출 집합과 다르면 M0 CI 실패다. 추출 원본 (동결): Action은 `client/src-tauri/src/lib.rs`의 `enum Action`, Notice는 `crates/airhand-proto/src/session.rs`의 `pub enum Notice`, 주소록 필드는 `client/src-tauri/src/devices.rs`의 `pub struct Device` 필드다. `provisional_declarations[]`는 아래 표의 경계 애매 4건 각각을 표에 적힌 임시 소유 모듈이 해당 식별자를 넣어 선언하며, 다른 모듈이 중복 선언하면 CI 실패다. 최종 확정이 안 된 선언은 매니페스트 `provisional_declarations[]`에 식별자를 명시해 임시 소유권임을 표시하며, 임시 표시가 있는 선언은 M0 CI를 통과하되 해당 모듈 작업 게이트에서는 임시 표시가 남아 있으면 실패한다.
+
+경계 애매 4건의 식별자·임시 소유 모듈 표 (provisional_declarations, 동결):
+
+| 식별자 | 임시 소유 모듈 | 추출 원본 | 최종 확정 게이트 |
+|---|---|---|---|
+| `quality` | `core.controller` | `client/src-tauri/src/devices.rs` `Device` 필드 | `core.controller` 작업 게이트 |
+| `mouse` | `core.controller` | `client/src-tauri/src/devices.rs` `Device` 필드 | `core.controller` 작업 게이트 |
+| `swap_ctrl_command` | `core.controller` | `client/src-tauri/src/devices.rs` `Device` 필드 | `core.controller` 작업 게이트 |
+| `view_style` | `core.controller` | `client/src-tauri/src/devices.rs` `Device` 필드 | `core.controller` 작업 게이트 |
+
+표의 4건은 `devices.address-book`이 `shared_fields[]`로 선언하되 소유 모듈은 `core.controller`이며, `core.controller`가 매니페스트 `provisional_declarations[]`에 같은 식별자를 선언한다. 다른 모듈의 중복 선언과 표에 없는 식별자의 임시 선언은 CI 실패다. 최종 확정은 표에 적힌 작업 게이트가 소유하며, 확정 전까지 임시 소유권 표시를 유지한다.
 
 1. `app_action` Action variant 21종을 소유 모듈별로 분해해 `actions[]`로 선언한다. 모듈 비활성 테스트 빌드에 그 모듈의 action 문자열이 남으면 검사 실패다.
 2. `host.winsvc`를 4종으로 분해한다: `host.winsvc`(Windows 서비스만), `system.maintenance`(uninstall·ephemeral·sysinfo), `media.metal-decode`(컨트롤러 측 Metal 디코더), `platform.capture-backends`(macOS SCK·x11·wayland 캡처 백엔드). 분해 후 기존 모듈은 48종, 신규 12종과 유료 상품 모듈 1종(`ui.branding`)을 더해 레지스트리 총수는 **61종**이다(기능 60종 무료 + 유료 1종).
@@ -233,7 +255,7 @@ Constraints {
 - 서명 대상: 결정값(승인/거부), 승인자 키 ID, 조직 ID, `request_id`, 호스트 기기 등록 키 해시, 세션 ID(호스트 생성 128비트 nonce), 모듈 extension_id, `params_hash`, 만료 시각 전수다. 서명 대상 배열 순서는 나열 순서를 따른다. 호스트는 결정 서명을 검증할 때 이 필드 전수를 자기가 보낸 요청의 값과 대조하고, 하나라도 다르면 승인을 거부한다.
 - 서명 방식: 서명은 Ed25519다. 서명 바이트는 전 서명(승인·인증서·폐기·등록·폴링) 공통으로 도메인 문자열 + 0x00 + CBOR 배열 바이트 길이 접두사(u32 BE) + 서명 원소를 제외하고 배열 헤더를 원소 수에 맞게 다시 쓴 CBOR 배열 바이트다. 검증도 같은 방식으로 수행하며 비정규 인코딩은 거부한다.
 - 서명 위치: 서명은 등록 payload 마지막 원소와 폴링 요청 본문 마지막 원소에 싣는다. 서명 대상 배열은 서명 원소를 제외한 앞 3원소다. 결정 서명은 `[결정값, 승인자 키 ID, 서명 bstr 64]` 구조이며 인증서 공개키로 검증한다. 폴링 인증 payload는 `[request_id, 폴링 nonce bstr 16, 시각 u64(Unix 초), 서명 bstr 64]`이며 기기 등록 키로 서명한다.
-- 서명 도메인: 승인은 `airhand-approval-v1`(개명 게이트에서 `rete-approval-v1`로 교체, wire 문자열 동결 예외), 폴링은 `airhand-approval-poll-v1`, 등록은 `airhand-approval-register-v1`, 인증서는 `airhand-admin-cert-v1`, 폐기 목록은 `airhand-revocation-v1`이다. 도메인 문자열 교체는 부록 E 행으로 관리하며 게이트 후 1개 메이저 동안 이중 수용한다.
+- 서명 도메인: 승인은 `airhand-approval-v1`(개명 게이트에서 `rete-approval-v1`로 교체, wire 문자열 동결 예외), 폴링은 `airhand-approval-poll-v1`, 등록은 `airhand-approval-register-v1`, 인증서는 `airhand-admin-cert-v1`, 폐기 목록은 `airhand-revocation-v1`이다. 도메인 문자열 교체는 `PRD-rest-categories.md` 부록 E의 서명·파생 도메인 문자열 행으로 관리하며 게이트 후 1개 메이저 동안 이중 수용한다.
 - 필드 타입: 결정값 u8(1=승인, 2=거부), 승인자 키 ID bstr 16, 조직 ID bstr 16, `request_id` bstr 16, 호스트 키 해시 bstr 32(SHA-256), 세션 nonce bstr 16, extension_id u16, `params_hash` bstr 32(SHA-256), 만료 시각 u64(Unix 초)다.
 - 등록 payload: `[request_id, 조직 ID, 호스트 키 해시, 세션 nonce, extension_id, 파라미터 원본 CBOR 맵 바이트, params_hash, 만료, 서명]`이다. 필드 타입은 request_id bstr 16, 조직 ID bstr 16, 호스트 키 해시 bstr 32, 세션 nonce bstr 16, extension_id u16, 파라미터 원본 bstr, params_hash bstr 32, 만료 u64, 서명 bstr 64다. 서버 등록 payload는 서명 조립에 필요한 전 필드를 포함한다.
 - 폴링 응답: `[결정 서명 또는 null, 인증서, 폐기 목록]`이다. 인증서와 폐기 목록은 결정 전에도 항상 싣고, 미등록 request_id는 null 결정으로 응답한다.
@@ -362,7 +384,7 @@ ModuleManifest {
   advertised_actions: { host: [String], controller: [String] }, // 부록 I 영문 이름. 비트 위치는 부록 I 표의 전역 위치이며 역할별 목록은 빈 자리를 건너뛰지 않는다
   notice_kinds: [String],             // 하위 식별자: Notice 종류 소유권 (B4)
   shared_fields: [{ record: String, field: String, version: u32 }],  // 공유 레코드 필드 소유권 (B4)
-  provisional_declarations: [String], // 경계 애매 4건의 임시 소유권 표시. 모듈 작업 게이트에서 잔존 시 실패
+  provisional_declarations: [String], // 경계 애매 4건의 임시 소유권 표시(4장 표). 모듈 작업 게이트에서 잔존 시 실패
   read_only_semantics: Option<ReadOnlyKind>,  // enum: OutputOnly | DownloadOnly | InjectBlocked | ViewOnly. 없으면 액션 수신 불가
   advertise_priority: u8,             // 광고 예산 초과 시 생략 순서 (낮을수록 먼저 생략)
   session_modes: [SessionMode],       // 허용 세션 모드. 비면 Desktop만. ModuleStandalone은 신규 단독 모드 (잔여 필드 표)
@@ -423,7 +445,7 @@ Permission 매핑 (동결): 9종 전수 × 플랫폼 축 표가 원본이며, �
 - 프로필 시드와 역할 포함 규칙: 포함 단위는 (모듈, 역할) 쌍이다. 매니페스트 `role_code_paths`가 역할별 코드 경계를 선언하고 산출물 검사는 이 경로의 심볼·문자열을 검사한다. 시드 계산 순서: 프로필 시드 열거 → 플랫폼 필터(61종 표) → 단계 필터(신규 모듈만, 부록 H 진입표) → 부록 H 역할별 의존 폐쇄. 단계 필터는 신규 모듈에만 적용하고 기존 모듈에는 적용하지 않는다. 프로필·역할 대응: full=Host+Controller+Local, controller=Controller+Local, agent=Agent, relay=Relay+Server, web-console=Controller+Local+Server. 단계 전진은 릴리스 게이트에서 아래 프로필 단계표의 현재 단계를 갱신해 선언한다.
   - `full`: Relay/Server 전용 모듈(`server.relay`, `server.codes`, `server.limits`, `server.web-console`, `account.fleet`, `policy.org`, `audit.collect`, `relay.managed`)을 제외한 전 모듈의 Host·Controller·Local 역할. `console.tv`는 Android에서만, `console.web`은 Web에서만 플랫폼 필터를 통과한다. 신규 모듈은 진입표에서 full로 지정되고 단계에 도달한 것만 포함한다.
   - `controller`: `core.proto`(Controller), `core.link`(Controller), `core.controller`, `core.identity`(Controller), `core.ui-shell`(Local) + Optional의 Controller 역할(진입표에서 full/agent 전용으로 지정된 신규 모듈 제외, 진입표가 시드 규칙보다 우선) + 진입표 controller 지정 신규 모듈(단계 도달 시) + 로컬 전용 Optional(`devices.address-book`, `system.update`) + Platform UI 계열 Local 역할(`system.tray`, `system.autostart`, `system.popout`, `system.wallpaper` — 플랫폼 조건은 61종 표의 local 값이며 플랫폼 필터로 제외되면 시드에서도 빠진다) + 폐쇄. Shared는 역할 단위로만 끌어온다. 호스트 Core(`core.host`, `core.input`, `core.capture-encode`)는 포함하지 않는다.
-  - `agent`: 아래 agent 시드 표. agent 세션은 데스크톱 화면 세션이 아니라 terminal 단독 세션(SessionMode::Terminal)과 files·port-forward 단독 모듈 세션(SessionMode::ModuleStandalone)만 성립한다. M1 agent 프로필은 terminal 단독이며 `agent.headless`는 M5 진입 전까지 시드에 없고, media.audio·session.diagnostics는 agent 시드에 포함하지 않는다. 따라서 agent 폐쇄에 `core.capture-encode`·`core.input`·`display.topology`를 포함하지 않으며, `core.host`(Agent)는 세션·판정·감사 코어만 제공한다.
+  - `agent`: 아래 agent 시드 표. agent 세션은 데스크톱 화면 세션이 아니라 terminal 단독 세션(SessionMode::Terminal)과 `files.manager`·`net.port-forward` 단독 모듈 세션(SessionMode::ModuleStandalone)만 성립한다. M1 agent 프로필은 terminal 단독이며 `agent.headless`는 M5 진입 전까지 시드에 없고, media.audio·session.diagnostics는 agent 시드에 포함하지 않는다. 따라서 agent 폐쇄에 `core.capture-encode`·`core.input`·`display.topology`를 포함하지 않으며, `core.host`(Agent)는 세션·판정·감사 코어만 제공한다. agent 시드 표의 모든 모듈은 7장 61종 표와 부록 H의 실재 모듈이며, `core.identity`는 부록 H 자기 행을 가진다.
   - `relay`: `server.relay`, `server.codes`, `server.limits`(Relay) + 진입표 relay 지정 모듈(단계 도달 시, Server 역할) + 폐쇄(`core.proto`(Relay), `core.link`(Relay) — Relay 역할의 코드 경계는 `role_code_paths.relay`가 선언하는 wire/udp 경로뿐이다). `server.web-console`은 relay가 아니라 web-console 프로필 소속이다.
   - `web-console`: `core.proto`(Controller), `core.link`(Controller), `core.controller`, `console.web`(Local), `server.web-console`(Server) + 웹 콘솔이 실제 제공하는 Optional의 Controller 역할인 `media.audio`·`clipboard.text-image`·`clipboard.files` + 폐쇄(`media.opus`·`clipboard.backend`의 Controller 역할) + 진입표 web-console 지정 모듈(단계 도달 시). `core.identity`·`core.ui-shell`은 포함하지 않는다. 근거: docs/deploy.md 42행(웹 콘솔은 소리·클립보드를 제공한다고 명시), client/src/components/SessionView.tsx의 웹 전용 파일 붙여넣기 안내, crates/airhand-link/src/console.rs의 Connect(clipboard 옵션)·OfferFiles·RemoteList 명령.
   - 테스트 빌드: full에서 대상 모듈의 양쪽 역할을 제외한다.
@@ -540,6 +562,8 @@ Permission 매핑 (동결): 9종 전수 × 플랫폼 축 표가 원본이며, �
 
 `depends_on`은 (모듈, for_role) → (대상 모듈, 대상 역할)로 선언한다. 폐쇄 계산 원본은 이 부록이며 인벤토리 `depends_on`과 다르면 이 부록이 우선한다. 폐쇄는 (모듈, 역할) 노드 그래프로 계산하고 계산 순서는 시드 → 플랫폼 필터 → 폐쇄 → 조건 평가다. `build_when` 빈 목록은 무조건이며 필드 생략은 금지한다. 한쪽만 빈 경우 빈 쪽은 전체로 해석한다. platforms와 roles는 AND다. 참조 분리가 안 된 모듈은 빌드 실패로 판정한다. 아래 표에 없는 의존은 없다. 조건 표기 변환 (동결): "X 빌드 조건"=`build_when{platforms:[X], roles:[for_role], for_role}`, "X/Y 빌드 조건"=platforms=[X,Y], "Macos 조건"=platforms=[Macos], "USB 런타임 조건"=`runtime_when=UsbDevicePath`. 조건 없는 행은 build_when 빈 목록(무조건)이다.
 
+표 열 형식 (동결): `모듈`=`ModuleId`, `for_role`=역할 목록(쉼표 구분) 또는 `all`(61종 표의 해당 모듈 roles 전부), `대상 모듈`=`ModuleId` 또는 `none`, `대상 역할`=역할 또는 `각 역할`(for_role 각각과 같음) 또는 `none`, `build_when`=`none`(빈 목록 `{platforms:[],roles:[],for_role:for_role}`로 전개) 또는 `{platforms:[...],roles:[...],for_role:...}`, `runtime_when`=`none` 또는 `UsbDevicePath`, `비고`=자유 문자열(변환기 무시). 역할 이름은 소문자 토큰(host, controller, agent, relay, local, server)이며 Role enum 값 Host, Controller, Agent, Relay, Local, Server에 대응한다. `for_role=all`은 61종 표의 roles로 전개한다. `데스크톱`=Windows/Macos/Linux, `모바일`=Android/Ios다. 의존이 없는 행은 `대상 모듈=none`, `대상 역할=none`, `build_when=none`, `runtime_when=none`이다. `build_when`이 `none`이 아니면 platforms와 roles는 AND이며 roles에는 해당 for_role만 넣는다. 기계 변환 검사기는 표의 각 행을 이 열 형식으로 파싱해 depends_on으로 변환하며, 열 수·토큰·역할·플랫폼 Enum 위반이나 표 밖 조건 산문이 1건 이상이면 빌드 실패다.
+
 역할 분해 예외는 다음 전부다: `core.ui-shell`(Local)→`core.controller`(Controller), `console.web`(Local)→`core.controller`(Controller), `console.tv`(Local)→`core.controller`(Controller), `server.web-console`(Server)→`console.web`(Local). 그 외 의존의 대상 역할은 의존하는 모듈의 역할과 같다.
 
 | 제외된 의존 상황 | 판정 |
@@ -549,66 +573,97 @@ Permission 매핑 (동결): 9종 전수 × 플랫폼 축 표가 원본이며, �
 | runtime_when 조건이 거짓 | 의존을 개시하지 않고 모듈은 허용한다 |
 | runtime_when 조건이 참인데 의존 모듈이 꺼짐 | `dependency_unavailable`로 거부한다 |
 
-| 모듈 (역할) | 의존 대상 (역할) |
-|---|---|
-| `media.audio` (host/controller) | `media.opus` (host/controller) |
-| `media.mic` (host) | `media.opus` (host), `usb.dock` (host, Windows 빌드 조건 + USB 런타임 조건) |
-| `media.mic` (controller) | `media.opus` (controller) |
-| `media.camera` (host) | `usb.dock` (host, Windows/Linux 빌드 조건) |
-| `media.camera` (controller) | 없음 |
-| `input.gamepad` (host) | `usb.dock` (host, Windows/Linux 빌드 조건) |
-| `input.gamepad` (controller) | 없음 |
-| `display.virtual` (host) | `display.topology` (host) |
-| `display.virtual` (controller) | 없음 |
-| `display.privacy` (host) | `display.topology` (host) |
-| `display.privacy` (controller) | 없음 |
-| `display.extension` (host) | `display.topology` (host) |
-| `display.extension` (controller) | 없음 |
-| `app.remote` (host) | `core.capture-encode` (host) |
-| `app.remote` (controller) | 없음 |
-| `clipboard.text-image` (양쪽) | `clipboard.backend` (각 역할) |
-| `clipboard.files` (양쪽) | `clipboard.backend` (각 역할) |
-| `terminal` (host/controller/agent) | `core.identity` (각 역할) |
-| `media.audio` (agent) | `media.opus` (agent) |
-| `core.host` | host 역할: `display.topology` (host, Windows/Macos/Linux 빌드 조건) |
-| `core.host` (agent 역할) | 없음 (topology·capture·input 제외) |
-| `core.capture-encode` (host) | `display.topology` (host, Windows/Macos/Linux 빌드 조건) |
-| `core.input` (host) | `usb.dock` (host, Windows 빌드 조건) |
-| `server.web-console` (server) | `console.web` (local) |
-| `console.web`, `console.tv` (local) | `core.controller` (controller) |
-| `core.ui-shell` (local) | `core.controller` (controller) |
-| `session.direct` (양쪽) | `core.link` (각 역할) |
-| Shared `usb.dock`, `display.topology` | 호스트 역할만 존재. 컨트롤러 폐쇄에 들어가지 않는다 |
-| `clipboard.backend` (양쪽) | `core.proto` (각 역할) |
-| `session.diagnostics` (양쪽) | `core.link` (각 역할) |
-| `session.annotation` (양쪽) | controller: `core.controller` (controller). host 데스크톱: `core.host` (host), `platform.capture-backends` (host). host 모바일: `core.host` (host) |
-| `core.controller` (controller) | `codec.riv` 디코더 (controller), `session.diagnostics` 수신 측 (controller), `media.metal-decode` (controller, Macos 조건) |
-| 신규 `files.manager`, `net.port-forward`, `session.recording` (양쪽), `ops.wall` (controller) | `core.link` (각 역할). 진입 단계 전까지 시드에 넣지 않는다 |
-| `ops.power` (host) | `system.power` (host), `core.link` (host). 진입 단계 전까지 시드에 넣지 않는다 |
-| `ops.power` (controller) | `core.link` (controller) |
-| `session.view-only` (전 역할) | 없음 (암묵 의존 제외) |
-| `session.device-action` (전 역할) | 없음 (암묵 의존 제외) |
-| `session.host-mute` (전 역할) | 없음 (암묵 의존 제외) |
-| `devices.address-book` (전 역할) | 없음 (암묵 의존 제외) |
-| `system.update` (전 역할) | 없음 (암묵 의존 제외) |
-| `system.tray` (전 역할) | 없음 (암묵 의존 제외) |
-| `system.autostart` (전 역할) | 없음 (암묵 의존 제외) |
-| `system.wallpaper` (전 역할) | 없음 (암묵 의존 제외) |
-| `system.popout` (전 역할) | 없음 (암묵 의존 제외) |
-| `system.awdl` (전 역할) | 없음 (암묵 의존 제외) |
-| `host.winsvc` (전 역할) | 없음 (암묵 의존 제외) |
-| `system.maintenance` (전 역할) | 없음 (암묵 의존 제외) |
-| `server.relay` (전 역할) | 없음 (암묵 의존 제외) |
-| `server.codes` (전 역할) | 없음 (암묵 의존 제외) |
-| `server.limits` (전 역할) | 없음 (암묵 의존 제외) |
-| `core.identity`, `core.input` 외 코어·Shared·Platform 모듈 중 위 행에 모듈로 없는 것 (`system.power`, `platform.capture-backends`, `usb.dock`, `display.topology` 포함) (전 역할) | 없음 (암묵 의존 제외) |
-| 암묵 의존 | 모든 모듈·전 역할의 같은 역할 `core.proto`·`core.link` 의존은 암묵으로 간주해 폐쇄에서 제외하되 (두 모듈 모두 전 역할 노드가 61종 표에 존재한다) 산출물 검사 허용 목록에는 명시한다. 명시 행이 있는 쌍은 명시 행이 우선한다. 그 외 의존은 표에 없으면 없는 것이다 |
-| `media.opus` (host/controller/agent) | 없음 |
-| `codec.riv` (host/controller) | 없음 (코덱 플러그인 인터페이스 구현) |
-| `media.metal-decode` (controller, Macos 조건) | 없음 |
-| 신규 `automation.cli` (local), `automation.mcp` (local/agent), `agent.headless` (agent) | `core.proto` (각 역할). 진입 단계 전까지 시드에 넣지 않는다 |
-| 신규 `account.fleet`, `policy.org`, `audit.collect`, `relay.managed` (server) | `core.proto` (server). 진입 단계 전까지 시드에 넣지 않는다 |
-| 신규 `ui.branding` (local) | `core.ui-shell` (local). 진입 단계(M4) 전까지 시드에 넣지 않는다 |
+| 모듈 | for_role | 대상 모듈 | 대상 역할 | build_when | runtime_when | 비고 |
+|---|---|---|---|---|---|---|
+| `media.audio` | host | `media.opus` | host | none | none | |
+| `media.audio` | controller | `media.opus` | controller | none | none | |
+| `media.audio` | agent | `media.opus` | agent | none | none | |
+| `media.mic` | host | `media.opus` | host | none | none | |
+| `media.mic` | host | `usb.dock` | host | {platforms:[Windows],roles:[host],for_role:host} | UsbDevicePath | |
+| `media.mic` | controller | `media.opus` | controller | none | none | |
+| `media.camera` | host | `usb.dock` | host | {platforms:[Windows,Linux],roles:[host],for_role:host} | none | |
+| `media.camera` | controller | none | none | none | none | |
+| `input.gamepad` | host | `usb.dock` | host | {platforms:[Windows,Linux],roles:[host],for_role:host} | none | |
+| `input.gamepad` | controller | none | none | none | none | |
+| `display.virtual` | host | `display.topology` | host | none | none | |
+| `display.virtual` | controller | none | none | none | none | |
+| `display.privacy` | host | `display.topology` | host | none | none | |
+| `display.privacy` | controller | none | none | none | none | |
+| `display.extension` | host | `display.topology` | host | none | none | |
+| `display.extension` | controller | none | none | none | none | |
+| `app.remote` | host | `core.capture-encode` | host | none | none | |
+| `app.remote` | controller | none | none | none | none | |
+| `clipboard.text-image` | host | `clipboard.backend` | host | none | none | |
+| `clipboard.text-image` | controller | `clipboard.backend` | controller | none | none | |
+| `clipboard.files` | host | `clipboard.backend` | host | none | none | |
+| `clipboard.files` | controller | `clipboard.backend` | controller | none | none | |
+| `terminal` | host | `core.identity` | host | none | none | |
+| `terminal` | controller | `core.identity` | controller | none | none | |
+| `terminal` | agent | `core.identity` | agent | none | none | |
+| `core.host` | host | `display.topology` | host | {platforms:[Windows,Macos,Linux],roles:[host],for_role:host} | none | |
+| `core.host` | agent | none | none | none | none | topology·capture·input 제외 |
+| `core.capture-encode` | host | `display.topology` | host | {platforms:[Windows,Macos,Linux],roles:[host],for_role:host} | none | |
+| `core.input` | host | `usb.dock` | host | {platforms:[Windows],roles:[host],for_role:host} | none | |
+| `server.web-console` | server | `console.web` | local | none | none | |
+| `console.web` | local | `core.controller` | controller | none | none | |
+| `console.tv` | local | `core.controller` | controller | none | none | |
+| `core.ui-shell` | local | `core.controller` | controller | none | none | |
+| `session.direct` | host | `core.link` | host | none | none | |
+| `session.direct` | controller | `core.link` | controller | none | none | |
+| `clipboard.backend` | host | `core.proto` | host | none | none | |
+| `clipboard.backend` | controller | `core.proto` | controller | none | none | |
+| `session.diagnostics` | host | `core.link` | host | none | none | |
+| `session.diagnostics` | controller | `core.link` | controller | none | none | |
+| `session.annotation` | host | `core.host` | host | none | none | |
+| `session.annotation` | host | `platform.capture-backends` | host | {platforms:[Windows,Macos,Linux],roles:[host],for_role:host} | none | host 데스크톱 |
+| `session.annotation` | controller | `core.controller` | controller | none | none | |
+| `core.controller` | controller | `codec.riv` | controller | none | none | 디코더 |
+| `core.controller` | controller | `session.diagnostics` | controller | none | none | 수신 측 |
+| `core.controller` | controller | `media.metal-decode` | controller | {platforms:[Macos],roles:[controller],for_role:controller} | none | |
+| `files.manager` | host | `core.link` | host | none | none | 신규 M5, 진입 단계 전 시드 제외 |
+| `files.manager` | controller | `core.link` | controller | none | none | 신규 M5, 진입 단계 전 시드 제외 |
+| `net.port-forward` | host | `core.link` | host | none | none | 신규 M5, 진입 단계 전 시드 제외 |
+| `net.port-forward` | controller | `core.link` | controller | none | none | 신규 M5, 진입 단계 전 시드 제외 |
+| `session.recording` | host | `core.link` | host | none | none | 신규 M6, 진입 단계 전 시드 제외 |
+| `session.recording` | controller | `core.link` | controller | none | none | 신규 M6, 진입 단계 전 시드 제외 |
+| `ops.wall` | controller | `core.link` | controller | none | none | 신규 M6, 진입 단계 전 시드 제외 |
+| `ops.power` | host | `system.power` | host | none | none | 신규 M6, 진입 단계 전 시드 제외 |
+| `ops.power` | host | `core.link` | host | none | none | 신규 M6, 진입 단계 전 시드 제외 |
+| `ops.power` | controller | `core.link` | controller | none | none | 신규 M6, 진입 단계 전 시드 제외 |
+| `media.opus` | all | none | none | none | none | host/controller/agent |
+| `codec.riv` | host,controller | none | none | none | none | 코덱 플러그인 인터페이스 구현 |
+| `media.metal-decode` | controller | none | none | none | none | Macos 조건 |
+| `automation.cli` | local | `core.proto` | local | none | none | 신규 M5, 진입 단계 전 시드 제외 |
+| `automation.mcp` | local | `core.proto` | local | none | none | 신규 M5, 진입 단계 전 시드 제외 |
+| `automation.mcp` | agent | `core.proto` | agent | none | none | 신규 M5, 진입 단계 전 시드 제외 |
+| `agent.headless` | agent | `core.proto` | agent | none | none | 신규 M5, 진입 단계 전 시드 제외 |
+| `account.fleet` | server | `core.proto` | server | none | none | 신규 M5, 진입 단계 전 시드 제외 |
+| `policy.org` | server | `core.proto` | server | none | none | 신규 M5, 진입 단계 전 시드 제외 |
+| `audit.collect` | server | `core.proto` | server | none | none | 신규 M3, 진입 단계 전 시드 제외 |
+| `relay.managed` | server | `core.proto` | server | none | none | 신규 M6, 진입 단계 전 시드 제외 |
+| `ui.branding` | local | `core.ui-shell` | local | none | none | 신규 M4, 진입 단계 전 시드 제외 |
+| `core.identity` | all | none | none | none | none | 자기 행, 암묵 의존 제외 |
+| `system.power` | host | none | none | none | none | |
+| `platform.capture-backends` | host | none | none | none | none | |
+| `usb.dock` | host | none | none | none | none | Shared, 호스트 역할만 존재. 컨트롤러 폐쇄에 들어가지 않는다 |
+| `display.topology` | host | none | none | none | none | Shared, 호스트 역할만 존재. 컨트롤러 폐쇄에 들어가지 않는다 |
+| `session.view-only` | all | none | none | none | none | 암묵 의존 제외 |
+| `session.device-action` | all | none | none | none | none | 암묵 의존 제외 |
+| `session.host-mute` | all | none | none | none | none | 암묵 의존 제외 |
+| `devices.address-book` | all | none | none | none | none | 암묵 의존 제외 |
+| `system.update` | all | none | none | none | none | 암묵 의존 제외 |
+| `system.tray` | all | none | none | none | none | 암묵 의존 제외 |
+| `system.autostart` | all | none | none | none | none | 암묵 의존 제외 |
+| `system.wallpaper` | all | none | none | none | none | 암묵 의존 제외 |
+| `system.popout` | all | none | none | none | none | 암묵 의존 제외 |
+| `system.awdl` | all | none | none | none | none | 암묵 의존 제외 |
+| `host.winsvc` | all | none | none | none | none | 암묵 의존 제외 |
+| `system.maintenance` | all | none | none | none | none | 암묵 의존 제외 |
+| `server.relay` | all | none | none | none | none | 암묵 의존 제외 |
+| `server.codes` | all | none | none | none | none | 암묵 의존 제외 |
+| `server.limits` | all | none | none | none | none | 암묵 의존 제외 |
+
+- 암묵 의존(동결, 표 행 아님): 모든 모듈·전 역할의 같은 역할 `core.proto`·`core.link` 의존은 암묵으로 간주해 폐쇄에서 제외하되(두 모듈 모두 전 역할 노드가 61종 표에 존재한다) 산출물 검사 허용 목록에는 명시한다. 명시 행이 있는 쌍은 명시 행이 우선한다. 그 외 의존은 표에 없으면 없는 것이다.
 
 신규 모듈 진입표 (원본). 시드는 7장 단계표의 현재 단계에 도달한 행만, 지정 프로필에 한해 포함한다. kind·roles는 7장 61종 표와 같아야 한다.
 
