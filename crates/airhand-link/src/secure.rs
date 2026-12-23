@@ -732,14 +732,23 @@ fn handshake_problem(e: HandshakeError, pattern: Pattern) -> Problem {
     }
 }
 
-/// 一个已占名额的配对尝试。实现必须把失败和在途尝试一起计入本机预算；
-/// 丢弃（包括超时、取消、格式错误）算一次未成功尝试。换配对码后旧尝试不能提交。
+/// A reserved pairing attempt. Implementations must count failures and in-flight
+/// attempts against the host budget. Dropping an unfinished attempt (timeout, malformed
+/// input, wrong code, etc.) counts as one failed attempt. After a pairing-code change,
+/// old attempts must not commit.
+///
+/// M0-27 added the required [`PairingAttempt::cancel`] method (a required-trait API
+/// change): a rate-limit rejection releases the reservation via `cancel` without
+/// charging a failure, so it must not fall back to `Drop` (which counts a failure).
+/// Implementations (e.g. `host::pairing::Attempt`) must override it.
 pub trait PairingAttempt: Send {
     fn code(&self) -> &str;
     /// 在本机同一把锁下检查代际并记住控制端，成功才返回 true。
     fn complete(self: Box<Self>, key: PublicKey, name: &str) -> bool;
     /// Abandon this reservation without charging the failed-attempt budget or the global
-    /// pairing lock (used when the attempt is rejected by a rate limit).
+    /// pairing lock (used when the attempt is rejected by a rate limit). Must be
+    /// overridden by every implementation; the default is intentionally absent so a
+    /// drop-with-failure cannot be mistaken for a clean cancel.
     fn cancel(self: Box<Self>);
 }
 
@@ -930,6 +939,10 @@ where
     // PairingUnavailable error means "host does not accept now"; the controller maps it to
     // Problem::PairingUnavailable, which is final (no auto-reconnect) and covers both the
     // pairing-key rejection and the host-wide unconfirmed-handshake cap.
+    // M0 UX tradeoff: PairingUnavailable's controller wording mentions pairing codes,
+    // which is inaccurate for non-pairing rate limits/unconfirmed-cap rejections.
+    // M0-14 follow-up: give the controller accurate rate-limit/unconfirmed messaging
+    // without a wire change (derive it locally; keep PairingUnavailable on the wire).
     // The peer key is only derivable after Noise authenticates it, so malformed/unknown
     // inits, bad host keys and wrong pairing codes are not charged here (see HostLimits).
     if let Some(limits) = p.gate.limits()

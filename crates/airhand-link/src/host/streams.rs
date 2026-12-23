@@ -401,6 +401,8 @@ impl HostStreams {
         // Confirm을 받거나 핸드셰이크/세션이 끝나면 가드가 풀리며 돌려준다.
         // M0-27 wire-neutral: reject with the existing PairingUnavailable error (controller
         // maps it to the final Problem::PairingUnavailable) instead of a new wire variant.
+        // M0 UX tradeoff: its wording mentions pairing codes; M0-14 follow-up should give
+        // accurate unconfirmed-cap messaging on the controller without a wire change.
         let unconfirmed = match gate.limits() {
             Some(limits) => match limits.begin_unconfirmed() {
                 Some(slot) => Some(slot),
