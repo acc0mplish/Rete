@@ -15,14 +15,17 @@ Exclusions come only from the explicit golden/fixture path list; comments and
 docs are always scanned.
 
 Baseline immutability: PRs must not regenerate the baseline. CI/R1 verifies
-that the baseline file diff against the base commit is 0 with
---check-baseline-unchanged REF. Updates to the baseline require a separate
-approved PR. --write-baseline is not for normal PR use.
+that the baseline file diff against a reference is 0 with
+--check-baseline-unchanged REF. The initial PR bootstrap uses a commit that
+contains the baseline (e.g. d350559) as PR evidence; after baseline
+introduction, PRs and M0-19 use the PR base commit as REF. Updates to the
+baseline require a separate approved PR. --write-baseline is not for normal
+PR use.
 
 Usage:
   python3 scripts/string_guard.py
   python3 scripts/string_guard.py --root PATH --baseline PATH --excludes PATH
-  python3 scripts/string_guard.py --check-baseline-unchanged 532e38e
+  python3 scripts/string_guard.py --check-baseline-unchanged REF
   python3 scripts/string_guard.py --write-baseline   (freeze/regenerate; not CI)
 """
 from __future__ import annotations
