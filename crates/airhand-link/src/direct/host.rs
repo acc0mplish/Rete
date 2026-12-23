@@ -697,6 +697,62 @@ mod tests {
         assert_eq!(sources.conns.get(&key), None);
     }
 
+    /// An accepted direct connection counts toward the source concurrency until it closes.
+    #[tokio::test]
+    async fn direct_hub_tracks_accepted_connection_until_closed() {
+        let (relay, _relay_peer) = quic_pair().await;
+        let (socket, punch, runtime) = crate::direct::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let endpoint = Endpoint::new_with_abstract_socket(
+            quinn::EndpointConfig::default(),
+            None,
+            socket,
+            runtime,
+        )
+        .unwrap();
+        let (hub, _task) = DirectHub::start(&endpoint, &punch, &relay).unwrap();
+        let local = hub.endpoint.local_addr().unwrap();
+        let addr = if local.ip().is_unspecified() {
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), local.port())
+        } else {
+            local
+        };
+        let _offering = hub.offering();
+        let client_cert = Cert::generate().unwrap();
+        let (mut arrived, _expecting) = hub.expect(client_cert.fingerprint);
+        let client_endpoint = Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        let cfg = tls::client_config(&client_cert, hub.cert.fingerprint).unwrap();
+        let client = client_endpoint
+            .connect_with(cfg, addr, tls::SERVER_NAME)
+            .unwrap()
+            .await
+            .unwrap();
+        let host_conn = tokio::time::timeout(Duration::from_secs(2), arrived.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let key = source_key(addr);
+        assert!(
+            hub.sources
+                .lock()
+                .unwrap()
+                .conns
+                .get(&key)
+                .copied()
+                .unwrap_or(0)
+                >= 1,
+            "the accepted connection is counted"
+        );
+        drop(host_conn);
+        client.close(0u32.into(), b"bye");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while hub.sources.lock().unwrap().conns.get(&key).is_some() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("closing the connection released its source concurrency slot");
+    }
+
     /// 控制端从两个地址都连上了：先到这边的那条它没选（还没来得及关），它在后到的那条上开了控制通道。
     /// 这边要用后那条，而不是先连上的那条（那样两边用的不是同一条，直连通了却用不上）
     #[tokio::test]
