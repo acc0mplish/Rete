@@ -114,4 +114,112 @@ impl ReasonCode {
             None => ReasonCode::TemporarilyUnavailable,
         }
     }
+
+    /// Visible reasons in PRD-1 section 6 display-priority order.
+    ///
+    /// `not_included` is not displayed and `quota_exceeded` is reserved with
+    /// no producer, so neither appears in this list.
+    pub const DISPLAY_ORDER: [ReasonCode; 12] = [
+        ReasonCode::DisabledLocal,
+        ReasonCode::SessionModeForbidden,
+        ReasonCode::PeerUnsupported,
+        ReasonCode::PlatformUnavailable,
+        ReasonCode::DependencyUnavailable,
+        ReasonCode::ModuleBusy,
+        ReasonCode::TemporarilyUnavailable,
+        ReasonCode::AuditUnavailable,
+        ReasonCode::ApprovalDenied,
+        ReasonCode::EntitlementRequired,
+        ReasonCode::EntitlementExpired,
+        ReasonCode::PolicyDenied,
+    ];
+
+    /// Returns the display rank; a smaller value is more important.
+    ///
+    /// The order follows PRD-1 section 6 user-actionability priority:
+    /// `disabled_local` > `session_mode_forbidden` > `peer_unsupported` >
+    /// `platform_unavailable` > `dependency_unavailable` > `module_busy` >
+    /// `temporarily_unavailable` > `audit_unavailable` > `approval_denied` >
+    /// `entitlement_*` > `policy_denied` > `not_included`.
+    pub const fn display_priority(self) -> u8 {
+        match self {
+            ReasonCode::DisabledLocal => 0,
+            ReasonCode::SessionModeForbidden => 1,
+            ReasonCode::PeerUnsupported => 2,
+            ReasonCode::PlatformUnavailable => 3,
+            ReasonCode::DependencyUnavailable => 4,
+            ReasonCode::ModuleBusy => 5,
+            ReasonCode::TemporarilyUnavailable => 6,
+            ReasonCode::AuditUnavailable => 7,
+            ReasonCode::ApprovalDenied => 8,
+            ReasonCode::EntitlementRequired | ReasonCode::EntitlementExpired => 9,
+            ReasonCode::PolicyDenied => 10,
+            ReasonCode::NotIncluded => 11,
+            ReasonCode::QuotaExceeded => 12,
+        }
+    }
+
+    /// Returns whether user-facing UI displays this reason.
+    pub const fn is_displayed(self) -> bool {
+        !matches!(self, ReasonCode::NotIncluded | ReasonCode::QuotaExceeded)
+    }
+
+    /// Returns the source category used for audit representative selection.
+    ///
+    /// PRD-1 section 6 separates audit priority from display priority:
+    /// policy first, then entitlement, then everything else.
+    pub const fn audit_category(self) -> ReasonCategory {
+        match self {
+            ReasonCode::PolicyDenied => ReasonCategory::Policy,
+            ReasonCode::EntitlementRequired | ReasonCode::EntitlementExpired => {
+                ReasonCategory::Entitlement
+            }
+            _ => ReasonCategory::Other,
+        }
+    }
+}
+
+/// Source category used for the audit representative reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ReasonCategory {
+    /// Policy layer denial (`policy_denied`).
+    Policy,
+    /// Product entitlement failure (`entitlement_required`,
+    /// `entitlement_expired`).
+    Entitlement,
+    /// Every other reason code.
+    Other,
+}
+
+/// Selects the reason shown in the UI by PRD-1 section 6 display priority.
+///
+/// Returns `None` only for an empty input. Ties are broken by the reason's
+/// numeric wire value so the result is deterministic.
+pub fn select_display_reason(reasons: &[ReasonCode]) -> Option<ReasonCode> {
+    reasons
+        .iter()
+        .copied()
+        .min_by_key(|reason| (reason.display_priority(), *reason))
+}
+
+/// Selects the audit representative reason using the audit priority.
+///
+/// Policy beats entitlement and everything else; within one category the first
+/// reason in the supplied order wins. The full per-layer record remains the
+/// caller's audit payload; this only chooses the single representative field.
+pub fn audit_representative_reason(reasons: &[ReasonCode]) -> Option<ReasonCode> {
+    for category in [
+        ReasonCategory::Policy,
+        ReasonCategory::Entitlement,
+        ReasonCategory::Other,
+    ] {
+        if let Some(reason) = reasons
+            .iter()
+            .copied()
+            .find(|reason| reason.audit_category() == category)
+        {
+            return Some(reason);
+        }
+    }
+    None
 }
