@@ -1,0 +1,5 @@
+# Golden/fixture path exclusions for scripts/string_guard.py.
+# One path or glob per line, relative to the repository root
+# (PurePosixPath.match semantics; a leading **/ also matches at the root).
+# Only golden or fixture paths may be listed here. Never exclude docs or comments.
+# Intentionally empty: no tracked golden/fixture files exist at baseline freeze.
