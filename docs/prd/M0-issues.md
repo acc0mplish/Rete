@@ -45,13 +45,14 @@
 
 ### M0-22. golden-bytes 스파이크 (D2 잔여, 첫 착수 배치)
 
+- 상태: 완료(2026-12-23). 네 판정 모두 기대와 일치한다. 결과 원본은 `M0-22-result.md`다.
 - 근거: PRD-2 8장 명시 거부 성립 조건·단독 협상 wire 값표·부록 G 헤더 규칙, errata v2 D2
-- 작업: 현 코드(airhand@f7d4a90) 구 디코더에 신 바이트를 직접 먹이는 스파이크다. 다른 이슈 산출물이 필요 없고, 신 컨트롤러 표시 합성은 포함하지 않는다(M0-14 몫). 판정은 셋으로 나눈다. ① append 필드(session_range·capabilities·selected_session_version)를 실은 메시지를 구 디코더가 malformed가 아닌 종료로 처리하는가(성립해야 함). 방향별 통과 기준이 다르다: intro 방향은 호스트가 `Refusal::Incompatible` verdict를 만드는지, verdict 방향은 구 컨트롤러가 Refusal 없이 `Problem::PeerIncompatible`로 끝나는지(secure.rs:692-697)를 본다. 조합 분모는 방향 2종(intro·verdict) × append 필드 부분집합 7종(공집합 제외)으로 전수 실측한다. ② mode=u8 6(ModuleStandalone)에 대해 SESSION 1 호스트가 평문 `HandshakeReply{error: Malformed}`를 보내고 종료하는가(secure.rs:910-913 fail(); 승인된 G3 예외의 기대 동작 확인이며, 명시 거부 성립을 요구하지 않는다). ③ Refusal 값 5를 구 디코더가 Unknown(5)으로 수신하는가. envelope 헤더 후행 원소는 현 코드에 ModuleControl/ModuleBulk variant 자체가 없어 구 디코더 실측이 무효이므로, 8원소 헤더를 구현한 SESSION 2 합성 디코더 프로토타입으로 후행 원소 건너뜀을 실측하고 결과 소비자는 M0-15다(부록 G: 검증 전 헤더 확장 금지). ① append 실측의 인코딩 조건은 version=2, ControllerIntro 배열 길이 12·HostVerdict 4, 없는 append 필드 null 패딩, `privacy`·`mode`의 `skip_if` 해제로 고정한다.
+- 작업: 현 코드(airhand@f7d4a90) 구 디코더에 신 바이트를 직접 먹이는 스파이크다. 다른 이슈 산출물이 필요 없고, 신 컨트롤러 표시 합성은 포함하지 않는다(M0-14 몫). 판정은 셋으로 나눈다. ① append 필드(session_range·capabilities·selected_session_version)를 실은 메시지를 구 디코더가 malformed가 아닌 종료로 처리하는가(성립해야 함). 방향별 통과 기준이 다르다: intro 방향은 호스트가 `Refusal::Incompatible` verdict를 만드는지, verdict 방향은 구 컨트롤러가 Refusal 없이 `Problem::PeerIncompatible`로 끝나는지(secure.rs:692-697)를 본다. 조합 분모는 방향별 append 필드 2개의 부분집합 3종씩(공집합 제외), 모두 6종이다. ② mode=u8 6(ModuleStandalone)에 대해 SESSION 1 호스트가 평문 `HandshakeReply{error: Malformed}`를 보내고 종료하는가(secure.rs:910-913 fail(); 승인된 G3 예외의 기대 동작 확인이며, 명시 거부 성립을 요구하지 않는다). ③ Refusal 값 5를 구 디코더가 Unknown(5)으로 수신하는가. envelope 헤더 후행 원소는 현 코드에 ModuleControl/ModuleBulk variant 자체가 없어 구 디코더 실측이 무효이므로, 8원소 헤더를 구현한 SESSION 2 합성 디코더 프로토타입으로 후행 원소 건너뜀을 실측하고 결과 소비자는 M0-15다(부록 G: 검증 전 헤더 확장 금지). ① append 실측의 인코딩 조건은 version=2, ControllerIntro 배열 길이 12·HostVerdict 4, 없는 append 필드 null 패딩, `privacy`·`mode`의 `skip_if` 해제로 고정한다.
 - 수용 기준:
-  - [ ] 판정 ①②③과 헤더 후행 원소(합성 디코더) 실측 결과가 각각 분리 기록되고, ①의 인코딩 조건(version=2, 배열 길이 12/4, null 패딩, skip_if 해제)이 실측 바이트와 함께 고정됨
-  - [ ] ①이 불성립이면 wire 재설계 후속 이슈를 신설하고 M0-13·M0-14·M0-23 착수를 막는 결함으로 보고함(통과를 전제하지 않음)
-  - [ ] ②가 기대 동작(Malformed 송신 후 종료)과 다르면(예: 크래시, 다른 세션 오염) G3 예외 재검토 결함으로 보고하고 M0-16 착수를 막음
-  - [ ] ③ 또는 헤더 후행 원소 결과가 기대와 다르면 후속 결함 이슈를 신설하고 각각 M0-16·M0-15 착수를 막음
+  - [x] 판정 ①②③과 헤더 후행 원소(합성 디코더) 실측 결과가 각각 분리 기록되고, ①의 인코딩 조건(version=2, 배열 길이 12/4, null 패딩, skip_if 해제)이 실측 바이트와 함께 고정됨
+  - [x] ①이 불성립이면 wire 재설계 후속 이슈를 신설하고 M0-13·M0-14·M0-23 착수를 막는 결함으로 보고함(통과를 전제하지 않음)
+  - [x] ②가 기대 동작(Malformed 송신 후 종료)과 다르면(예: 크래시, 다른 세션 오염) G3 예외 재검토 결함으로 보고하고 M0-16 착수를 막음
+  - [x] ③ 또는 헤더 후행 원소 결과가 기대와 다르면 후속 결함 이슈를 신설하고 각각 M0-16·M0-15 착수를 막음
 - 의존: 없음. 크기: S. 게이트: **게이트**(판정 ①은 완료 선언 차단, ②③은 해당 후속 이슈 착수 차단). PR 1개: 가능(스파이크+결과 문서).
 
 ### M0-02. 매니페스트 스키마 타입과 검증 규칙 구현
@@ -167,10 +168,11 @@
 ### M0-14. SESSION 버전 협상과 호환 매트릭스 계약 테스트
 
 - 근거: PRD-2 8장 호환 정책·세대 조합 표·매트릭스 확장 축(G3), 단독 협상 절의 wire 값표
-- 작업: 스칼라 version(최소 세대) + session_range append 협상, 호스트 교집합 최고 버전 선택과 selected_session_version, 무효 범위·floor 규칙을 구현한다. 호환 매트릭스 축을 전부 포함한다: 세대 조합 표 전 셀, `SIGNAL_VERSION`×릴레이 세대 명시 거부, 직접연결 축, 웹 콘솔(서버 측 컨트롤러 버전 판정)·모바일 셀. golden-bytes 실측 자체는 M0-22가 담당하고, 이 이슈는 그 판정을 계약 테스트로 고정하며 신 컨트롤러가 평문 `HandshakeReply{error: Malformed}`를 Incompatible로 표시하는 합성(판정 ②의 표시 몫)도 이 이슈가 구현한다. 이미 배포된 구 컨트롤러의 표시는 바꿀 수 없다. SESSION 2 출하 규칙(기본은 빌드 플래그): SESSION 2 wire는 빌드 플래그 뒤에 두고 플래그가 꺼진 기본 빌드만 출하한다. 플래그를 쓰지 않으면 SESSION 1 릴리스 브랜치를 유지해야 한다. main에서 핫픽스를 낼 수 없으므로 이 규칙 없이는 M0 이후 SESSION 2를 출하하지 않는다. append 구조체는 M0-23 계약을 소비한다.
+- 작업: 스칼라 version(최소 세대) + session_range append 협상, 호스트 교집합 최고 버전 선택과 selected_session_version, 무효 범위·floor 규칙을 구현한다. 호환 매트릭스 축을 전부 포함한다: 세대 조합 표 전 셀, `SIGNAL_VERSION`×릴레이 세대 명시 거부, 직접연결 축, 웹 콘솔(서버 측 컨트롤러 버전 판정)·모바일 셀. golden-bytes 실측 자체는 M0-22가 담당하고, 이 이슈는 그 판정을 계약 테스트로 고정하며 신 컨트롤러가 평문 `HandshakeReply{error: Malformed}`를 Incompatible로 표시하는 합성(판정 ②의 표시 몫)도 이 이슈가 구현한다. 이미 배포된 구 컨트롤러의 표시는 바꿀 수 없다. 구 호스트는 버전 불일치도 페어링 실패로 세어 5회면 페어링을 잠그므로(M0-22 실측), 신 컨트롤러는 Incompatible·Malformed 뒤 같은 호스트로 페어링을 자동 재시도하지 않고 업데이트를 안내한다. 신 호스트는 버전 불일치를 페어링 실패로 세지 않는다. SESSION 2 출하 규칙(기본은 빌드 플래그): SESSION 2 wire는 빌드 플래그 뒤에 두고 플래그가 꺼진 기본 빌드만 출하한다. 플래그를 쓰지 않으면 SESSION 1 릴리스 브랜치를 유지해야 한다. main에서 핫픽스를 낼 수 없으므로 이 규칙 없이는 M0 이후 SESSION 2를 출하하지 않는다. append 구조체는 M0-23 계약을 소비한다.
 - 수용 기준:
   - [ ] 호환 매트릭스 분모 17셀(세대 조합 13셀+확장 축 4셀) 각 계약 테스트 1개 이상 통과: ① 구(스칼라 1, 범위 없음) 컨트롤러↔신[2,2] 호스트 Incompatible, ② 신[2,2] 컨트롤러↔구 호스트 Incompatible, ③ 신[2,3]↔신[2,2] selected=2 성립, ④ 신[2,3] 컨트롤러↔범위 없는 SESSION 2 호스트 selected 부재 동일시 성립, ⑤ 반대 방향 selected 부재 동일시 성립, ⑥ 교집합 없음 Incompatible+광고 없음, ⑦ 무효 범위(min>max) 거부, ⑧ 스칼라가 범위 밖인 무효 범위 거부, ⑨ intro scalar 범위 밖이나 교집합 있음 수용+교집합 최고값 selected, ⑩ 컨트롤러[3,4]↔호스트[2,3] selected=3 성립, ⑪ selected가 양쪽 범위 밖이거나 scalar보다 작음 컨트롤러 거부, ⑫ 컨트롤러 floor 초과 종료+로컬 감사, ⑬ 호스트 floor가 교집합 최고값보다 높음 Incompatible+페어링 미저장, 확장 축 4셀(SIGNAL_VERSION×릴레이 세대 불일치 명시 거부, 직접연결 SESSION 매트릭스 동일, 웹 콘솔 서버 측 버전 판정, 모바일 SESSION 매트릭스 동일)
   - [ ] M0-22 판정 ①②③과 헤더 후행 원소 결과가 계약 테스트로 고정됨(②는 G3 예외 기대 동작 + 컨트롤러 표시 합성까지 고정)
+  - [ ] 버전 불일치 뒤 신 컨트롤러가 페어링을 재시도하지 않고, 신 호스트의 페어링 실패 횟수가 늘지 않음을 테스트로 고정
 - 의존: M0-13, M0-22. 크기: M. 게이트: **게이트**(완료 게이트 ③). PR 1개: 가능.
 
 ### M0-15. envelope wire 동결과 합성 코덱·상태기계 테스트

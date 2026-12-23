@@ -1018,6 +1018,9 @@ pub fn controller_intro(
 }
 
 #[cfg(test)]
+mod m0_22;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashSet;
