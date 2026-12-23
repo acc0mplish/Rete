@@ -16,8 +16,18 @@ pub const GROUP_ID_DOMAIN: &[u8] = b"airhand-group";
 /// Signature domain for the organization signature over a registration proof.
 pub const REGISTER_SIGNATURE_DOMAIN: &str = "airhand-register-v1";
 
-/// Signature domain for the organization signature over a revocation list.
-pub const REVOCATION_SIGNATURE_DOMAIN: &str = "airhand-revocation-v1";
+/// Signature domain for the M0-09 device-revocation fixture list.
+///
+/// PRD-3 9장 freezes device revocation as a server-distributed list but does
+/// not freeze its wire format or domain. M0-09 owns this fixture domain and
+/// keeps it disjoint from the PRD-1 6장 remote-approval admin-key revocation
+/// list domain [`REMOTE_APPROVAL_REVOCATION_DOMAIN`].
+pub const DEVICE_REVOCATION_SIGNATURE_DOMAIN: &str = "airhand-device-revocation-v1";
+
+/// PRD-1 6장 remote-approval revocation-list domain (admin-key revocation,
+/// owned by the M1 remote-approval channel). M0-09 never uses this domain for
+/// device revocation; it is exported so cross-context rejection is testable.
+pub const REMOTE_APPROVAL_REVOCATION_DOMAIN: &str = "airhand-revocation-v1";
 
 macro_rules! id_type {
     ($(#[$meta:meta])* $name:ident, $len:expr) => {

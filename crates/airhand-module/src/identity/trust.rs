@@ -5,9 +5,11 @@
 //! active key uses and current time; this module returns decisions.
 
 use super::cbor::{Decoder, Encoder};
-use super::crypto::{AdminApprovalChannel, IdentityCrypto, RotationChainVerifier};
+use super::crypto::{
+    AdminApprovalChannel, AdminRotationConfirmation, IdentityCrypto, RotationChainVerifier,
+};
 use super::ids::{
-    DeviceId, KeyId, OrgId, PublicKey, REVOCATION_SIGNATURE_DOMAIN, RevocationId, Signature,
+    DEVICE_REVOCATION_SIGNATURE_DOMAIN, DeviceId, KeyId, OrgId, PublicKey, RevocationId, Signature,
     derive_key_id, signature_input,
 };
 use super::proof::{
@@ -29,7 +31,8 @@ pub const REQUEST_NONCE_WINDOW_SECS: u64 = 60;
 ///
 /// Established only through [`pin_org_key_from_admin_channel`] (explicit
 /// administrator approval) or [`rotate_org_pin`] (old-key-signed rotation
-/// chain). TOFU is forbidden: there is no first-contact auto-pinning path.
+/// chain plus separate administrator-app confirmation). TOFU is forbidden:
+/// there is no first-contact auto-pinning path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrgPin {
     org_id: OrgId,
@@ -73,19 +76,28 @@ pub fn pin_org_key_from_admin_channel(
     })
 }
 
-/// Rotates a pinned organization key when the pinned key signs the new key.
+/// Rotates a pinned organization key when the pinned key signs the new key
+/// **and** the administrator app separately confirms the chain replacement.
 ///
-/// A broken chain returns [`IdentityError::RotationChainInvalid`] and requires
-/// administrator re-registration (no recovery path through the rotation
-/// channel). `evidence` is opaque to the core; the port verifies that it is
-/// signed by `pin.public_key()` and approves `new_public_key`.
+/// PRD-3 9장 requires the separate administrator-app confirmation because a
+/// stolen organization key can forge a rotation chain undetectably. A missing
+/// confirmation returns
+/// [`IdentityError::RotationAdminConfirmationMissing`]; a broken chain returns
+/// [`IdentityError::RotationChainInvalid`]; both require administrator
+/// re-registration (no recovery path through the rotation channel). `evidence`
+/// is opaque to the core; the port verifies that it is signed by
+/// `pin.public_key()` and approves `new_public_key`.
 pub fn rotate_org_pin(
     crypto: &impl IdentityCrypto,
     pin: &OrgPin,
     new_public_key: &PublicKey,
     evidence: &[u8],
     verifier: &impl RotationChainVerifier,
+    admin_confirmation: &impl AdminRotationConfirmation,
 ) -> Result<OrgPin, IdentityError> {
+    if !admin_confirmation.confirm_org_key_rotation(pin.org_id(), new_public_key) {
+        return Err(IdentityError::RotationAdminConfirmationMissing);
+    }
     if !verifier.verify_org_key_rotation(pin.org_id(), pin.public_key(), new_public_key, evidence) {
         return Err(IdentityError::RotationChainInvalid);
     }
@@ -96,20 +108,32 @@ pub fn rotate_org_pin(
     })
 }
 
-/// Organization-signed revocation list:
+/// M0-09 device-revocation fixture list:
 /// `[issued u64, version u64, [revocation ID bstr 16], signature bstr 64]`.
+///
+/// Ownership: PRD-3 9장 freezes server-distributed revocation but not its wire
+/// format or domain. This fixture format is owned by M0-09 and signed under
+/// [`DEVICE_REVOCATION_SIGNATURE_DOMAIN`] (`airhand-device-revocation-v1`),
+/// which is deliberately separate from the PRD-1 6장 remote-approval
+/// admin-key revocation list (`airhand-revocation-v1`, owned by M1). The
+/// four-element shape is similar, but signatures never cross-verify because
+/// the signed domain differs.
 ///
 /// Entries are canonical when sorted in byte order with duplicates removed;
 /// decoding rejects non-canonical order or duplicates.
+///
+/// This type is an unverified wire value. All decisions accept only
+/// [`VerifiedDeviceRevocationList`], produced by
+/// [`accept_device_revocation_list`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RevocationList {
+pub struct DeviceRevocationList {
     issued_at: u64,
     version: u64,
     entries: Vec<RevocationId>,
     signature: Signature,
 }
 
-impl RevocationList {
+impl DeviceRevocationList {
     /// Builds a list, sorting and deduplicating entries into canonical order.
     pub fn new(
         issued_at: u64,
@@ -158,12 +182,13 @@ impl RevocationList {
     }
 
     /// Returns the exact bytes the organization key signs: domain
-    /// `airhand-revocation-v1`, `0x00`, u32 BE length, and the canonical CBOR
-    /// array `[issued, version, [ids]]`.
+    /// `airhand-device-revocation-v1` (M0-09 device-revocation fixture domain,
+    /// not the PRD-1 remote-approval `airhand-revocation-v1` domain), `0x00`,
+    /// u32 BE length, and the canonical CBOR array `[issued, version, [ids]]`.
     pub fn signing_input(&self) -> Vec<u8> {
         let mut encoder = Encoder::new();
         self.encode_body(&mut encoder);
-        signature_input(REVOCATION_SIGNATURE_DOMAIN, &encoder.into_bytes())
+        signature_input(DEVICE_REVOCATION_SIGNATURE_DOMAIN, &encoder.into_bytes())
     }
 
     /// Encodes the full four-element list as canonical CBOR.
@@ -207,10 +232,14 @@ impl RevocationList {
     }
 }
 
-/// Verifies the organization signature over a revocation list.
-pub fn verify_revocation_list(
+/// Verifies the device-organization signature over a device revocation list.
+///
+/// The list is signed under the M0-09 device-revocation domain
+/// (`airhand-device-revocation-v1`); a remote-approval list signed under PRD-1
+/// `airhand-revocation-v1` fails here.
+pub fn verify_device_revocation_list(
     crypto: &impl IdentityCrypto,
-    list: &RevocationList,
+    list: &DeviceRevocationList,
     org_public_key: &PublicKey,
 ) -> Result<(), IdentityError> {
     if crypto.verify_ed25519(org_public_key, &list.signing_input(), list.signature()) {
@@ -220,19 +249,89 @@ pub fn verify_revocation_list(
     }
 }
 
-/// Verifies a newly received revocation list and consumes its version.
+/// Device revocation list verified under a pinned organization key.
 ///
-/// Rejects an invalid organization signature, a future issuance time, and a
-/// list whose version is not strictly greater than `last_version` (replay of
-/// an older or duplicate list). Returns the accepted version.
-pub fn accept_revocation_list(
+/// Constructed only by [`accept_device_revocation_list`]; fields are private
+/// and there is no other constructor. All revocation decisions and
+/// [`ServerAuthContext`] take this type, so a forged or unverified wire list
+/// cannot enter a decision at the type level.
+///
+/// ```compile_fail
+/// use airhand_module::identity::{
+///     DeviceRevocationList, ServerAuthContext, SessionId, Signature,
+/// };
+///
+/// let forged = DeviceRevocationList::new(0, 1, Vec::new(), Signature::from_bytes([0; 64]));
+/// let session = SessionId::from_bytes([0; 16]);
+/// let _context = ServerAuthContext {
+///     now: 0,
+///     pin: None,
+///     revocation: Some(&forged),
+///     active_key_uses: &[],
+///     current_session: &session,
+///     required_role: None,
+/// };
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedDeviceRevocationList {
+    list: DeviceRevocationList,
+    org_public_key: PublicKey,
+    org_key_id: KeyId,
+}
+
+impl VerifiedDeviceRevocationList {
+    /// Underlying device revocation list.
+    pub const fn list(&self) -> &DeviceRevocationList {
+        &self.list
+    }
+
+    /// List issuance time (Unix seconds). Staleness is measured from this.
+    pub const fn issued_at(&self) -> u64 {
+        self.list.issued_at()
+    }
+
+    /// Monotonic list version.
+    pub const fn version(&self) -> u64 {
+        self.list.version()
+    }
+
+    /// Canonical sorted revocation identifiers.
+    pub fn entries(&self) -> &[RevocationId] {
+        self.list.entries()
+    }
+
+    /// Organization signature that was verified.
+    pub const fn signature(&self) -> &Signature {
+        self.list.signature()
+    }
+
+    /// Organization public key that verified this list.
+    pub const fn org_public_key(&self) -> &PublicKey {
+        &self.org_public_key
+    }
+
+    /// Organization key ID that verified this list.
+    pub const fn org_key_id(&self) -> &KeyId {
+        &self.org_key_id
+    }
+}
+
+/// Verifies a newly received device revocation list against the pinned
+/// organization key and consumes its version.
+///
+/// Rejects a list signed under another key or domain (including a PRD-1
+/// remote-approval list), a future issuance time, and a list whose version is
+/// not strictly greater than `last_version` (replay of an older or duplicate
+/// list). Returns a [`VerifiedDeviceRevocationList`] bound to `pin`; only this
+/// function constructs that type.
+pub fn accept_device_revocation_list(
     crypto: &impl IdentityCrypto,
-    list: &RevocationList,
-    org_public_key: &PublicKey,
+    list: DeviceRevocationList,
+    pin: &OrgPin,
     last_version: Option<u64>,
     now: u64,
-) -> Result<u64, IdentityError> {
-    verify_revocation_list(crypto, list, org_public_key)?;
+) -> Result<VerifiedDeviceRevocationList, IdentityError> {
+    verify_device_revocation_list(crypto, &list, pin.public_key())?;
     if now < list.issued_at() {
         return Err(IdentityError::RevocationFutureIssued);
     }
@@ -241,17 +340,21 @@ pub fn accept_revocation_list(
             return Err(IdentityError::RevocationVersionReplay);
         }
     }
-    Ok(list.version())
+    Ok(VerifiedDeviceRevocationList {
+        list,
+        org_public_key: *pin.public_key(),
+        org_key_id: *pin.key_id(),
+    })
 }
 
-/// Evaluates a revocation list at `now` for `target`.
+/// Evaluates a verified device revocation list at `now` for `target`.
 ///
 /// * `None` yields [`RevocationState::Unavailable`].
 /// * A future `issued` timestamp is rejected.
 /// * Age is `now - issued`; age greater than 72 hours is stale, exactly 72
 ///   hours is still fresh.
 pub fn evaluate_revocation(
-    list: Option<&RevocationList>,
+    list: Option<&VerifiedDeviceRevocationList>,
     now: u64,
     target: &RevocationId,
 ) -> Result<RevocationState, IdentityError> {
@@ -413,8 +516,10 @@ pub struct ServerAuthContext<'a> {
     pub now: u64,
     /// Pinned organization trust anchor. `None` is rejected as TOFU.
     pub pin: Option<&'a OrgPin>,
-    /// Organization revocation list. `None` fails closed.
-    pub revocation: Option<&'a RevocationList>,
+    /// Signature-verified device revocation list bound to the pinned
+    /// organization key. `None` fails closed; a list verified under another
+    /// organization key is rejected.
+    pub revocation: Option<&'a VerifiedDeviceRevocationList>,
     /// Active key uses observed by the server for clone detection.
     pub active_key_uses: &'a [ActiveKeyUse],
     /// Session presenting this request.
@@ -474,10 +579,11 @@ pub trait DeviceAuthenticator {
 /// Pure server-side authentication decision.
 ///
 /// Verifies the registration proof against the pinned organization key and
-/// current time, requires the device role, checks revocation freshness and
-/// membership (fail-closed on missing or stale lists), and rejects clone
-/// detection. A clone rejection returns both conflicting sessions so the
-/// server can stop both registrations.
+/// current time, requires the device role, checks that the verified revocation
+/// list is bound to the same pinned organization key, checks revocation
+/// freshness and membership (fail-closed on missing or stale lists), and
+/// rejects clone detection. A clone rejection returns both conflicting
+/// sessions so the server can stop both registrations.
 pub fn authenticate_server_device(
     crypto: &impl IdentityCrypto,
     proof_cbor: &[u8],
@@ -490,6 +596,9 @@ pub fn authenticate_server_device(
     };
     let registration = verify_registration_proof_cbor(crypto, proof_cbor, &verify_context)
         .map_err(ServerAuthError::InvalidProof)?;
+    let pin = context
+        .pin
+        .ok_or(ServerAuthError::InvalidProof(IdentityError::TofuForbidden))?;
 
     if let Some(required) = context.required_role {
         let granted = registration.role();
@@ -498,8 +607,14 @@ pub fn authenticate_server_device(
         }
     }
 
+    let Some(revocation_list) = context.revocation else {
+        return Err(ServerAuthError::RevocationUnavailable);
+    };
+    if revocation_list.org_public_key() != pin.public_key() {
+        return Err(ServerAuthError::RevocationOrgMismatch);
+    }
     let revocation = evaluate_revocation(
-        context.revocation,
+        Some(revocation_list),
         context.now,
         registration.revocation_id(),
     )

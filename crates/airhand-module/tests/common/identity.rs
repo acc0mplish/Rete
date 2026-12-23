@@ -4,14 +4,16 @@
 //! (validated against NIST vectors) so the ID derivation vectors are checked
 //! against real SHA-256 digests without adding a dependency to the pure core.
 //! The signature verifier is a deterministic fixture that stands in for the
-//! Ed25519 adapter port.
+//! Ed25519 adapter port. M0-09 tests exercise only the pure port contract;
+//! real Ed25519 verification is an adapter responsibility and is not covered
+//! by these tests.
 
 #![allow(dead_code)]
 
 use airhand_module::identity::{
-    AdminApprovalChannel, ApprovalCodeHash, DeviceId, GroupId, IdentityCrypto, OrgId, OrgPin,
-    PublicKey, RegistrationProof, RevocationId, RotationChainVerifier, Signature, derive_key_id,
-    pin_org_key_from_admin_channel,
+    AdminApprovalChannel, AdminRotationConfirmation, ApprovalCodeHash, DeviceId, GroupId,
+    IdentityCrypto, OrgId, OrgPin, PublicKey, RegistrationProof, RevocationId,
+    RotationChainVerifier, Signature, derive_key_id, pin_org_key_from_admin_channel,
 };
 
 // --- Independent SHA-256 (FIPS 180-4) ---------------------------------------
@@ -198,6 +200,18 @@ impl RotationChainVerifier for TestRotationVerifier {
     }
 }
 
+pub struct TestRotationConfirmation {
+    pub confirmed: bool,
+    pub expected_org: OrgId,
+    pub expected_new: PublicKey,
+}
+
+impl AdminRotationConfirmation for TestRotationConfirmation {
+    fn confirm_org_key_rotation(&self, org_id: &OrgId, new_key: &PublicKey) -> bool {
+        self.confirmed && *org_id == self.expected_org && *new_key == self.expected_new
+    }
+}
+
 // --- Fixed fixtures ---------------------------------------------------------
 
 pub const ORG_A_HEX: &str = "00112233445566778899aabbccddeeff";
@@ -230,6 +244,9 @@ pub fn pk_a() -> PublicKey {
 }
 pub fn pk_b() -> PublicKey {
     PublicKey::from_bytes(hex_to_array(PK_B_HEX))
+}
+pub fn pk_c() -> PublicKey {
+    PublicKey::from_bytes(hex_to_array::<32>(&"c3".repeat(32)))
 }
 pub fn dev_a() -> DeviceId {
     DeviceId::from_bytes(hex_to_array(DEV_A_HEX))

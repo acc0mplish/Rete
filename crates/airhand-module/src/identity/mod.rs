@@ -11,14 +11,25 @@
 //! * group membership derived only from an organization-signed registration
 //!   proof — self-claimed group lists cannot be passed to the membership or
 //!   server-authentication API at the type level;
-//! * organization-key pinning (TOFU is forbidden), revocation-list freshness
-//!   and rollback checks, clone detection and server-side device
-//!   authentication interfaces.
+//! * organization-key pinning (TOFU is forbidden), administrator-confirmed
+//!   rotation, revocation-list freshness and rollback checks, clone detection
+//!   and server-side device authentication interfaces.
+//!
+//! Device revocation list ownership: PRD-3 9장 freezes the device revocation
+//! list as server-distributed but not its wire format or signature domain.
+//! M0-09 owns the fixture list [`DeviceRevocationList`] with domain
+//! [`DEVICE_REVOCATION_SIGNATURE_DOMAIN`] (`airhand-device-revocation-v1`),
+//! kept disjoint from PRD-1 6장's remote-approval admin-key revocation list
+//! domain [`REMOTE_APPROVAL_REVOCATION_DOMAIN`] (`airhand-revocation-v1`).
+//! Decisions accept only [`VerifiedDeviceRevocationList`], which can be built
+//! only by [`accept_device_revocation_list`] after signature verification.
 //!
 //! Cryptography stays behind [`IdentityCrypto`]. The core assembles the exact
 //! bytes to verify and interprets the port's verdict; it never links a hash or
-//! Ed25519 crate (`scripts/check-deps.py` keeps the allowlist empty). Fixture
-//! implementations live in `tests/common`.
+//! Ed25519 crate (`scripts/check-deps.py` keeps the allowlist empty). M0-09
+//! tests exercise only this port contract with a deterministic fixture
+//! verifier; real Ed25519 verification is an adapter responsibility (M1).
+//! Fixture implementations live in `tests/common`.
 //!
 //! The registration/issuance server is deliberately not implemented here
 //! (PRD-3 16장: M1 and beyond remain fixture-based).
@@ -29,11 +40,14 @@ mod ids;
 mod proof;
 mod trust;
 
-pub use crypto::{AdminApprovalChannel, IdentityCrypto, RotationChainVerifier};
+pub use crypto::{
+    AdminApprovalChannel, AdminRotationConfirmation, IdentityCrypto, RotationChainVerifier,
+};
 pub use ids::{
-    ApprovalCodeHash, DeviceId, GROUP_ID_DOMAIN, GroupId, KeyId, OrgId, PublicKey,
-    REGISTER_SIGNATURE_DOMAIN, REVOCATION_SIGNATURE_DOMAIN, RevocationId, Signature,
-    derive_approval_code_hash, derive_device_id, derive_group_id, derive_key_id,
+    ApprovalCodeHash, DEVICE_REVOCATION_SIGNATURE_DOMAIN, DeviceId, GROUP_ID_DOMAIN, GroupId,
+    KeyId, OrgId, PublicKey, REGISTER_SIGNATURE_DOMAIN, REMOTE_APPROVAL_REVOCATION_DOMAIN,
+    RevocationId, Signature, derive_approval_code_hash, derive_device_id, derive_group_id,
+    derive_key_id,
 };
 pub use proof::{
     DeviceRole, GroupMembership, RegistrationProof, RegistrationVerifyContext,
@@ -41,11 +55,12 @@ pub use proof::{
     verify_registration_proof_cbor,
 };
 pub use trust::{
-    ActiveKeyUse, AuthenticatedServerDevice, CloneVerdict, DeviceAuthenticator, OrgPin,
-    REQUEST_CLOCK_SKEW_SECS, REQUEST_NONCE_WINDOW_SECS, REVOCATION_MAX_STALE_SECS, ReplayRejection,
-    RevocationList, ServerAuthContext, SessionId, accept_revocation_list,
-    authenticate_server_device, check_request_freshness, detect_clone, evaluate_revocation,
-    pin_org_key_from_admin_channel, rotate_org_pin, verify_revocation_list,
+    ActiveKeyUse, AuthenticatedServerDevice, CloneVerdict, DeviceAuthenticator,
+    DeviceRevocationList, OrgPin, REQUEST_CLOCK_SKEW_SECS, REQUEST_NONCE_WINDOW_SECS,
+    REVOCATION_MAX_STALE_SECS, ReplayRejection, ServerAuthContext, SessionId,
+    VerifiedDeviceRevocationList, accept_device_revocation_list, authenticate_server_device,
+    check_request_freshness, detect_clone, evaluate_revocation, pin_org_key_from_admin_channel,
+    rotate_org_pin, verify_device_revocation_list,
 };
 
 /// Failures of identity parsing, proof verification and trust decisions.
@@ -78,6 +93,9 @@ pub enum IdentityError {
     ApprovalCodeMismatch,
     /// The organization key rotation chain was not signed by the pinned key.
     RotationChainInvalid,
+    /// The rotation chain was valid but the administrator app did not
+    /// separately confirm the pin replacement (PRD-3 9장).
+    RotationAdminConfirmationMissing,
     /// A revocation list's entries are not canonical (sorted byte order,
     /// no duplicates).
     RevocationListNotCanonical,
@@ -124,6 +142,9 @@ pub enum ServerAuthError {
     /// The revocation list failed evaluation (for example, a future issuance
     /// timestamp).
     RevocationInvalid(IdentityError),
+    /// The verified revocation list was signed for a different organization
+    /// key than the organization key currently pinned.
+    RevocationOrgMismatch,
     /// The proof's revocation identifier appears in the revocation list.
     Revoked,
     /// The proof's device role cannot satisfy the required role.

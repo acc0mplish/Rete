@@ -1,48 +1,45 @@
-//! Pinning, TOFU-forbidden, revocation freshness/rollback, clone/replay
-//! detection and server-side authentication decision tests.
+//! Pinning, TOFU-forbidden, administrator-confirmed rotation, device
+//! revocation freshness/rollback, clone/replay detection and server-side
+//! authentication decision tests.
 
 mod common;
 
 use airhand_module::identity::{
-    ActiveKeyUse, CloneVerdict, DeviceAuthenticator, DeviceRole, IdentityError, OrgPin,
+    ActiveKeyUse, CloneVerdict, DEVICE_REVOCATION_SIGNATURE_DOMAIN, DeviceAuthenticator,
+    DeviceRevocationList, DeviceRole, IdentityError, OrgPin, REMOTE_APPROVAL_REVOCATION_DOMAIN,
     REQUEST_CLOCK_SKEW_SECS, REQUEST_NONCE_WINDOW_SECS, REVOCATION_MAX_STALE_SECS,
-    RegistrationProof, ReplayRejection, RevocationList, RevocationState, ServerAuthContext,
-    ServerAuthError, SessionId, Signature, accept_revocation_list, authenticate_server_device,
-    check_request_freshness, derive_key_id, detect_clone, evaluate_revocation,
-    pin_org_key_from_admin_channel, rotate_org_pin, verify_revocation_list,
+    RegistrationProof, ReplayRejection, RevocationId, RevocationState, ServerAuthContext,
+    ServerAuthError, SessionId, Signature, VerifiedDeviceRevocationList,
+    accept_device_revocation_list, authenticate_server_device, check_request_freshness,
+    derive_key_id, detect_clone, evaluate_revocation, pin_org_key_from_admin_channel,
+    rotate_org_pin, verify_device_revocation_list,
 };
 use common::{
-    EXPIRES_AT, FixtureCrypto, NOW, TestApprovalChannel, TestRotationVerifier, dev_a, fixture_sign,
-    group_a_eng, hex_encode, hex_to_array, hex_to_vec, org_a, pin_for, pk_a, pk_b, revocation_id_a,
-    revocation_id_b, signed_fixture_proof, unsigned_fixture_proof,
+    EXPIRES_AT, FixtureCrypto, NOW, TestApprovalChannel, TestRotationConfirmation,
+    TestRotationVerifier, dev_a, fixture_sign, group_a_eng, hex_encode, hex_to_array, hex_to_vec,
+    org_a, pin_for, pk_a, pk_b, pk_c, revocation_id_a, revocation_id_b, signed_fixture_proof,
+    unsigned_fixture_proof,
 };
 
-const REVOCATION_GOLDEN_SIGN_INPUT_HEX: &str = concat!(
-    "61697268616e642d7265766f636174696f6e2d7631000000002a",
+const DEVICE_REVOCATION_GOLDEN_SIGN_INPUT_HEX: &str = concat!(
+    "61697268616e642d6465766963652d7265766f636174696f6e2d7631000000002a",
     "831a6553f1000782500102030405060708090a0b0c0d0e0f1050aabbccddeeff00112233445566778899",
 );
 
-const REVOCATION_GOLDEN_FULL_HEX: &str = concat!(
+const DEVICE_REVOCATION_GOLDEN_FULL_HEX: &str = concat!(
     "841a6553f1000782500102030405060708090a0b0c0d0e0f1050aabbccddeeff00112233445566778899",
     "5840",
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 );
 
-fn new_org_key() -> airhand_module::identity::PublicKey {
-    airhand_module::identity::PublicKey::from_bytes(hex_to_array::<32>(&"c3".repeat(32)))
-}
-
-fn raw_revocation_list(
+fn raw_device_revocation_list(
     issued_at: u64,
     signature_byte: u8,
     entries: Vec<[u8; 16]>,
-) -> RevocationList {
-    let entries = entries
-        .into_iter()
-        .map(|bytes| airhand_module::identity::RevocationId::from_bytes(bytes))
-        .collect();
-    RevocationList::new(
+) -> DeviceRevocationList {
+    let entries = entries.into_iter().map(RevocationId::from_bytes).collect();
+    DeviceRevocationList::new(
         issued_at,
         7,
         entries,
@@ -50,20 +47,32 @@ fn raw_revocation_list(
     )
 }
 
-fn signed_revocation_list(
+fn signed_device_revocation_list(
     org_key: &airhand_module::identity::PublicKey,
     issued_at: u64,
     version: u64,
-    entries: Vec<airhand_module::identity::RevocationId>,
-) -> RevocationList {
-    let unsigned = RevocationList::new(
+    entries: Vec<RevocationId>,
+) -> DeviceRevocationList {
+    let unsigned = DeviceRevocationList::new(
         issued_at,
         version,
         entries.clone(),
         Signature::from_bytes([0u8; 64]),
     );
     let signature = fixture_sign(org_key, &unsigned.signing_input());
-    RevocationList::new(issued_at, version, entries, signature)
+    DeviceRevocationList::new(issued_at, version, entries, signature)
+}
+
+fn verified_device_list(
+    org_key: &airhand_module::identity::PublicKey,
+    issued_at: u64,
+    version: u64,
+    entries: Vec<RevocationId>,
+    accept_now: u64,
+) -> VerifiedDeviceRevocationList {
+    let pin = pin_for(org_a(), *org_key);
+    let list = signed_device_revocation_list(org_key, issued_at, version, entries);
+    accept_device_revocation_list(&FixtureCrypto, list, &pin, None, accept_now).unwrap()
 }
 
 fn signed_proof_with_role(role: DeviceRole) -> RegistrationProof {
@@ -99,13 +108,13 @@ fn session(byte: u8) -> SessionId {
     SessionId::from_bytes([byte; 16])
 }
 
-fn fresh_list(entries: Vec<airhand_module::identity::RevocationId>) -> RevocationList {
-    signed_revocation_list(&pk_b(), NOW - 100, 7, entries)
+fn fresh_list(entries: Vec<RevocationId>) -> VerifiedDeviceRevocationList {
+    verified_device_list(&pk_b(), NOW - 100, 7, entries, NOW)
 }
 
 fn base_context<'a>(
     pin: &'a OrgPin,
-    revocation: &'a RevocationList,
+    revocation: &'a VerifiedDeviceRevocationList,
     session_id: &'a SessionId,
     active: &'a [ActiveKeyUse],
 ) -> ServerAuthContext<'a> {
@@ -137,13 +146,18 @@ fn admin_channel_pins_org_key_and_refuses_tofu() {
 }
 
 #[test]
-fn pin_rotation_requires_valid_old_key_chain() {
+fn pin_rotation_requires_valid_old_key_chain_and_admin_confirmation() {
     let old_pin = pin_for(org_a(), pk_b());
-    let new_key = new_org_key();
+    let new_key = pk_c();
     let verifier = TestRotationVerifier {
         expected_pinned: pk_b(),
         expected_new: new_key,
         valid: true,
+    };
+    let confirmed = TestRotationConfirmation {
+        confirmed: true,
+        expected_org: org_a(),
+        expected_new: new_key,
     };
     let rotated = rotate_org_pin(
         &FixtureCrypto,
@@ -151,6 +165,7 @@ fn pin_rotation_requires_valid_old_key_chain() {
         &new_key,
         b"old-key-signed-chain",
         &verifier,
+        &confirmed,
     )
     .unwrap();
     assert_eq!(rotated.org_id(), &org_a());
@@ -182,7 +197,43 @@ fn pin_rotation_requires_valid_old_key_chain() {
         Err(IdentityError::InvalidSignature)
     );
 
-    // A broken chain cannot rotate the pin; re-registration is required.
+    // A valid old-key-signed chain alone is not enough: the administrator app
+    // must separately confirm the replacement (PRD-3 9장).
+    let not_confirmed = TestRotationConfirmation {
+        confirmed: false,
+        expected_org: org_a(),
+        expected_new: new_key,
+    };
+    assert_eq!(
+        rotate_org_pin(
+            &FixtureCrypto,
+            &old_pin,
+            &new_key,
+            b"old-key-signed-chain",
+            &verifier,
+            &not_confirmed,
+        ),
+        Err(IdentityError::RotationAdminConfirmationMissing)
+    );
+    let wrong_confirmation = TestRotationConfirmation {
+        confirmed: true,
+        expected_org: org_a(),
+        expected_new: pk_a(),
+    };
+    assert_eq!(
+        rotate_org_pin(
+            &FixtureCrypto,
+            &old_pin,
+            &new_key,
+            b"old-key-signed-chain",
+            &verifier,
+            &wrong_confirmation,
+        ),
+        Err(IdentityError::RotationAdminConfirmationMissing)
+    );
+
+    // A broken chain cannot rotate the pin even with administrator confirmation;
+    // re-registration is required.
     let broken = TestRotationVerifier {
         expected_pinned: pk_b(),
         expected_new: new_key,
@@ -194,7 +245,8 @@ fn pin_rotation_requires_valid_old_key_chain() {
             &old_pin,
             &new_key,
             b"old-key-signed-chain",
-            &broken
+            &broken,
+            &confirmed,
         ),
         Err(IdentityError::RotationChainInvalid)
     );
@@ -209,16 +261,17 @@ fn pin_rotation_requires_valid_old_key_chain() {
             &old_pin,
             &new_key,
             b"other-evidence",
-            &wrong_evidence
+            &wrong_evidence,
+            &confirmed,
         ),
         Err(IdentityError::RotationChainInvalid)
     );
 }
 
 #[test]
-fn revocation_list_cbor_golden_vector_and_canonical_entries() {
+fn device_revocation_list_cbor_golden_vector_and_canonical_entries() {
     // Build from unsorted entries; the constructor canonicalizes to byte order.
-    let list = raw_revocation_list(
+    let list = raw_device_revocation_list(
         1_700_000_000,
         0xbb,
         vec![
@@ -229,10 +282,14 @@ fn revocation_list_cbor_golden_vector_and_canonical_entries() {
     assert_eq!(list.entries(), &[revocation_id_b(), revocation_id_a()]);
     assert_eq!(
         hex_encode(&list.signing_input()),
-        REVOCATION_GOLDEN_SIGN_INPUT_HEX
+        DEVICE_REVOCATION_GOLDEN_SIGN_INPUT_HEX
     );
-    assert_eq!(hex_encode(&list.to_cbor()), REVOCATION_GOLDEN_FULL_HEX);
-    let decoded = RevocationList::from_cbor(&hex_to_vec(REVOCATION_GOLDEN_FULL_HEX)).unwrap();
+    assert_eq!(
+        hex_encode(&list.to_cbor()),
+        DEVICE_REVOCATION_GOLDEN_FULL_HEX
+    );
+    let decoded =
+        DeviceRevocationList::from_cbor(&hex_to_vec(DEVICE_REVOCATION_GOLDEN_FULL_HEX)).unwrap();
     assert_eq!(decoded, list);
     assert_eq!(decoded.version(), 7);
     assert_eq!(decoded.issued_at(), 1_700_000_000);
@@ -245,7 +302,7 @@ fn revocation_list_cbor_golden_vector_and_canonical_entries() {
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     );
     assert_eq!(
-        RevocationList::from_cbor(&hex_to_vec(unsorted_hex)),
+        DeviceRevocationList::from_cbor(&hex_to_vec(unsorted_hex)),
         Err(IdentityError::RevocationListNotCanonical)
     );
 
@@ -257,66 +314,194 @@ fn revocation_list_cbor_golden_vector_and_canonical_entries() {
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     );
     assert_eq!(
-        RevocationList::from_cbor(&hex_to_vec(duplicate_hex)),
+        DeviceRevocationList::from_cbor(&hex_to_vec(duplicate_hex)),
         Err(IdentityError::RevocationListNotCanonical)
     );
 
     // Non-canonical outer array length is rejected.
-    let mut noncanonical = hex_to_vec(REVOCATION_GOLDEN_FULL_HEX);
+    let mut noncanonical = hex_to_vec(DEVICE_REVOCATION_GOLDEN_FULL_HEX);
     noncanonical.splice(0..1, [0x98, 0x04]);
     assert_eq!(
-        RevocationList::from_cbor(&noncanonical),
+        DeviceRevocationList::from_cbor(&noncanonical),
         Err(IdentityError::InvalidEncoding)
     );
 }
 
 #[test]
-fn revocation_list_signature_and_version_replay_rejected() {
+fn device_revocation_domain_does_not_collide_with_remote_approval() {
+    assert_eq!(
+        DEVICE_REVOCATION_SIGNATURE_DOMAIN,
+        "airhand-device-revocation-v1"
+    );
+    assert_eq!(REMOTE_APPROVAL_REVOCATION_DOMAIN, "airhand-revocation-v1");
+    assert_ne!(
+        DEVICE_REVOCATION_SIGNATURE_DOMAIN,
+        REMOTE_APPROVAL_REVOCATION_DOMAIN
+    );
+
+    // Build the same CBOR body signed under the PRD-1 remote-approval
+    // admin-key revocation domain `airhand-revocation-v1` (M1 owned). It must
+    // never be accepted as an M0-09 device revocation list.
+    let unsigned = DeviceRevocationList::new(
+        1_700_000_000,
+        7,
+        vec![revocation_id_a()],
+        Signature::from_bytes([0u8; 64]),
+    );
+    let device_signing_input = unsigned.signing_input();
+    let body_start = DEVICE_REVOCATION_SIGNATURE_DOMAIN.len() + 1 + 4;
+    let body = &device_signing_input[body_start..];
+    let mut remote_signing_input = Vec::new();
+    remote_signing_input.extend_from_slice(REMOTE_APPROVAL_REVOCATION_DOMAIN.as_bytes());
+    remote_signing_input.push(0x00);
+    remote_signing_input.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    remote_signing_input.extend_from_slice(body);
+    let remote_signature = fixture_sign(&pk_b(), &remote_signing_input);
+
+    let remote_context_list =
+        DeviceRevocationList::new(1_700_000_000, 7, vec![revocation_id_a()], remote_signature);
+    let pin = pin_for(org_a(), pk_b());
+    assert_eq!(
+        verify_device_revocation_list(&FixtureCrypto, &remote_context_list, &pk_b()),
+        Err(IdentityError::InvalidSignature)
+    );
+    assert_eq!(
+        accept_device_revocation_list(&FixtureCrypto, remote_context_list, &pin, None, NOW),
+        Err(IdentityError::InvalidSignature)
+    );
+
+    // Conversely, the device list signature is a valid signature over the
+    // device domain only; it differs from the remote-approval signature.
+    let device_list =
+        signed_device_revocation_list(&pk_b(), 1_700_000_000, 7, vec![revocation_id_a()]);
+    let remote_signature_again = fixture_sign(&pk_b(), &remote_signing_input);
+    assert_ne!(
+        device_list.signature().as_bytes(),
+        remote_signature_again.as_bytes()
+    );
+    verify_device_revocation_list(&FixtureCrypto, &device_list, &pk_b()).unwrap();
+}
+
+#[test]
+fn device_revocation_signature_and_version_replay_rejected() {
     let entries = vec![revocation_id_b()];
-    let list = signed_revocation_list(&pk_b(), 1_700_000_000, 7, entries.clone());
-    verify_revocation_list(&FixtureCrypto, &list, &pk_b()).unwrap();
+    let list = signed_device_revocation_list(&pk_b(), 1_700_000_000, 7, entries.clone());
+    verify_device_revocation_list(&FixtureCrypto, &list, &pk_b()).unwrap();
+    let pin = pin_for(org_a(), pk_b());
 
     // Tampered signature or wrong organization key is rejected.
     let mut tampered_bytes = *list.signature().as_bytes();
     tampered_bytes[63] ^= 0x01;
-    let tampered = RevocationList::new(
+    let tampered = DeviceRevocationList::new(
         1_700_000_000,
         7,
         entries.clone(),
         Signature::from_bytes(tampered_bytes),
     );
     assert_eq!(
-        verify_revocation_list(&FixtureCrypto, &tampered, &pk_b()),
+        verify_device_revocation_list(&FixtureCrypto, &tampered, &pk_b()),
         Err(IdentityError::InvalidSignature)
     );
     assert_eq!(
-        verify_revocation_list(&FixtureCrypto, &list, &pk_a()),
+        accept_device_revocation_list(&FixtureCrypto, tampered, &pin, None, NOW),
+        Err(IdentityError::InvalidSignature)
+    );
+    let wrong_pin = pin_for(org_a(), pk_a());
+    assert_eq!(
+        accept_device_revocation_list(&FixtureCrypto, list.clone(), &wrong_pin, None, NOW),
         Err(IdentityError::InvalidSignature)
     );
 
     // Strictly increasing version: 7 is accepted after 6, rejected after 7/8.
+    let accepted =
+        accept_device_revocation_list(&FixtureCrypto, list.clone(), &pin, None, NOW).unwrap();
+    assert_eq!(accepted.version(), 7);
+    assert_eq!(accepted.org_public_key(), &pk_b());
+    assert_eq!(accepted.org_key_id(), pin.key_id());
     assert_eq!(
-        accept_revocation_list(&FixtureCrypto, &list, &pk_b(), None, NOW),
-        Ok(7)
+        accept_device_revocation_list(&FixtureCrypto, list.clone(), &pin, Some(6), NOW)
+            .unwrap()
+            .version(),
+        7
     );
     assert_eq!(
-        accept_revocation_list(&FixtureCrypto, &list, &pk_b(), Some(6), NOW),
-        Ok(7)
-    );
-    assert_eq!(
-        accept_revocation_list(&FixtureCrypto, &list, &pk_b(), Some(7), NOW),
+        accept_device_revocation_list(&FixtureCrypto, list.clone(), &pin, Some(7), NOW),
         Err(IdentityError::RevocationVersionReplay)
     );
     assert_eq!(
-        accept_revocation_list(&FixtureCrypto, &list, &pk_b(), Some(8), NOW),
+        accept_device_revocation_list(&FixtureCrypto, list.clone(), &pin, Some(8), NOW),
         Err(IdentityError::RevocationVersionReplay)
     );
 
     // Future issuance time is rejected even with a valid signature.
-    let future = signed_revocation_list(&pk_b(), NOW + 1, 8, entries);
+    let future = signed_device_revocation_list(&pk_b(), NOW + 1, 8, entries);
     assert_eq!(
-        accept_revocation_list(&FixtureCrypto, &future, &pk_b(), Some(7), NOW),
+        accept_device_revocation_list(&FixtureCrypto, future, &pin, Some(7), NOW),
         Err(IdentityError::RevocationFutureIssued)
+    );
+}
+
+#[test]
+fn forged_fresh_empty_revocation_list_cannot_authenticate_revoked_device() {
+    // A forged "fresh empty" list (no revoked entries, future-ish version,
+    // bogus signature) cannot become a VerifiedDeviceRevocationList.
+    let forged =
+        DeviceRevocationList::new(NOW - 100, 99, Vec::new(), Signature::from_bytes([0x42; 64]));
+    let pin = pin_for(org_a(), pk_b());
+    assert_eq!(
+        accept_device_revocation_list(&FixtureCrypto, forged, &pin, None, NOW),
+        Err(IdentityError::InvalidSignature)
+    );
+
+    // The same forged signature bytes over an otherwise valid body are
+    // rejected too.
+    let signature = Signature::from_bytes([0x42; 64]);
+    let forged_with_fields = DeviceRevocationList::new(NOW - 100, 99, Vec::new(), signature);
+    assert_eq!(
+        verify_device_revocation_list(&FixtureCrypto, &forged_with_fields, &pk_b()),
+        Err(IdentityError::InvalidSignature)
+    );
+
+    // A properly verified list that does not revoke the device authenticates;
+    // the same device is rejected once its revocation identifier is listed.
+    let session_id = session(0x10);
+    let proof_cbor = signed_fixture_proof(&pk_b()).to_cbor();
+    let clean = fresh_list(vec![revocation_id_b()]);
+    let context = base_context(&pin, &clean, &session_id, &[]);
+    assert!(authenticate_server_device(&FixtureCrypto, &proof_cbor, &context).is_ok());
+
+    let revoked = fresh_list(vec![revocation_id_a()]);
+    let context = base_context(&pin, &revoked, &session_id, &[]);
+    assert_eq!(
+        authenticate_server_device(&FixtureCrypto, &proof_cbor, &context),
+        Err(ServerAuthError::Revoked)
+    );
+}
+
+#[test]
+fn revocation_list_signed_by_wrong_org_key_is_rejected_in_authentication() {
+    // Server state pins pk_b for org A. A list signed for another key must not
+    // authenticate devices.
+    let session_id = session(0x10);
+    let proof_cbor = signed_fixture_proof(&pk_b()).to_cbor();
+    let real_pin = pin_for(org_a(), pk_b());
+
+    let wrong_key_list = signed_device_revocation_list(&pk_c(), NOW - 100, 7, Vec::new());
+    assert_eq!(
+        accept_device_revocation_list(&FixtureCrypto, wrong_key_list.clone(), &real_pin, None, NOW),
+        Err(IdentityError::InvalidSignature)
+    );
+
+    // Even if a caller accepted the list under the wrong org pin, using it with
+    // the real pinned organization key is rejected as an organization mismatch.
+    let wrong_pin = pin_for(org_a(), pk_c());
+    let verified_wrong =
+        accept_device_revocation_list(&FixtureCrypto, wrong_key_list, &wrong_pin, None, NOW)
+            .unwrap();
+    let context = base_context(&real_pin, &verified_wrong, &session_id, &[]);
+    assert_eq!(
+        authenticate_server_device(&FixtureCrypto, &proof_cbor, &context),
+        Err(ServerAuthError::RevocationOrgMismatch)
     );
 }
 
@@ -324,7 +509,7 @@ fn revocation_list_signature_and_version_replay_rejected() {
 fn revocation_freshness_stale_boundary_and_membership() {
     assert_eq!(REVOCATION_MAX_STALE_SECS, 72 * 60 * 60);
     let issued = NOW - 100;
-    let list = signed_revocation_list(&pk_b(), issued, 1, vec![revocation_id_a()]);
+    let list = verified_device_list(&pk_b(), issued, 1, vec![revocation_id_a()], NOW);
 
     assert_eq!(
         evaluate_revocation(None, NOW, &revocation_id_a()),
@@ -535,22 +720,24 @@ fn server_authentication_fails_closed_on_revocation_states() {
 
     // Stale list (72h + 1s) rejects; exactly 72h still passes.
     let stale_list =
-        signed_revocation_list(&pk_b(), NOW - REVOCATION_MAX_STALE_SECS - 1, 8, vec![]);
+        verified_device_list(&pk_b(), NOW - REVOCATION_MAX_STALE_SECS - 1, 8, vec![], NOW);
     let context = base_context(&pin, &stale_list, &session_id, &[]);
     assert_eq!(
         authenticate_server_device(&FixtureCrypto, &proof_cbor, &context),
         Err(ServerAuthError::RevocationStale)
     );
-    let boundary_list = signed_revocation_list(&pk_b(), NOW - REVOCATION_MAX_STALE_SECS, 8, vec![]);
+    let boundary_list =
+        verified_device_list(&pk_b(), NOW - REVOCATION_MAX_STALE_SECS, 8, vec![], NOW);
     let context = base_context(&pin, &boundary_list, &session_id, &[]);
     assert!(authenticate_server_device(&FixtureCrypto, &proof_cbor, &context).is_ok());
 
     // Stale list that lists the identifier still reports Revoked.
-    let stale_revoked = signed_revocation_list(
+    let stale_revoked = verified_device_list(
         &pk_b(),
         NOW - REVOCATION_MAX_STALE_SECS - 1,
         8,
         vec![revocation_id_a()],
+        NOW,
     );
     let context = base_context(&pin, &stale_revoked, &session_id, &[]);
     assert_eq!(
@@ -558,11 +745,20 @@ fn server_authentication_fails_closed_on_revocation_states() {
         Err(ServerAuthError::Revoked)
     );
 
-    // Future issuance time is rejected.
-    let future_list = signed_revocation_list(&pk_b(), NOW + 1, 8, vec![]);
-    let context = base_context(&pin, &future_list, &session_id, &[]);
+    // A list verified at a later time whose issuance is in the future relative
+    // to an earlier authentication time is rejected.
+    let future_list = verified_device_list(&pk_b(), NOW + 1000, 9, vec![], NOW + 2000);
+    let future_session = session(0x10);
+    let future_context = ServerAuthContext {
+        now: NOW + 500,
+        pin: Some(&pin),
+        revocation: Some(&future_list),
+        active_key_uses: &[],
+        current_session: &future_session,
+        required_role: None,
+    };
     assert_eq!(
-        authenticate_server_device(&FixtureCrypto, &proof_cbor, &context),
+        authenticate_server_device(&FixtureCrypto, &proof_cbor, &future_context),
         Err(ServerAuthError::RevocationInvalid(
             IdentityError::RevocationFutureIssued
         ))
@@ -614,7 +810,7 @@ fn server_authentication_rejects_unpinned_tampered_expired_and_cloned_devices() 
 
     // Expired registration proof.
     let expired_now = EXPIRES_AT + 1;
-    let fresh_at_expiry = signed_revocation_list(&pk_b(), expired_now - 100, 7, vec![]);
+    let fresh_at_expiry = verified_device_list(&pk_b(), expired_now - 100, 7, vec![], expired_now);
     let expired_context = ServerAuthContext {
         now: expired_now,
         pin: Some(&pin),

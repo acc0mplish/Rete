@@ -7,9 +7,9 @@
 mod common;
 
 use airhand_module::identity::{
-    ApprovalCodeHash, DeviceId, GROUP_ID_DOMAIN, GroupId, KeyId, REGISTER_SIGNATURE_DOMAIN,
-    REVOCATION_SIGNATURE_DOMAIN, derive_approval_code_hash, derive_device_id, derive_group_id,
-    derive_key_id,
+    ApprovalCodeHash, DEVICE_REVOCATION_SIGNATURE_DOMAIN, DeviceId, GROUP_ID_DOMAIN, GroupId,
+    KeyId, REGISTER_SIGNATURE_DOMAIN, REMOTE_APPROVAL_REVOCATION_DOMAIN, derive_approval_code_hash,
+    derive_device_id, derive_group_id, derive_key_id,
 };
 use common::{
     APPROVAL_HASH_A_HEX, DEV_A_HEX, DEV_B_HEX, FixtureCrypto, GROUP_A_ENG_HEX, GROUP_A_OPS_HEX,
@@ -133,7 +133,11 @@ fn group_id_and_device_id_spaces_are_separated() {
     // The domain prefix is frozen by the format table.
     assert_eq!(GROUP_ID_DOMAIN, b"airhand-group");
     assert_eq!(REGISTER_SIGNATURE_DOMAIN, "airhand-register-v1");
-    assert_eq!(REVOCATION_SIGNATURE_DOMAIN, "airhand-revocation-v1");
+    assert_eq!(
+        DEVICE_REVOCATION_SIGNATURE_DOMAIN,
+        "airhand-device-revocation-v1"
+    );
+    assert_eq!(REMOTE_APPROVAL_REVOCATION_DOMAIN, "airhand-revocation-v1");
 }
 
 #[test]
