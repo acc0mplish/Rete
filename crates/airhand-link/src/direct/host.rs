@@ -7,8 +7,8 @@
 //!   通了之后接到会话的 [`Paths`] 上，每 [`PROBE_EVERY`] 在两条路上各探测一次（`HostDatagram::Probe`），
 //!   按 [`Selector`] 换路；断了过一会儿再来一轮。
 
-use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::collections::{HashMap, VecDeque};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -33,6 +33,13 @@ use crate::tasks::OwnedTask;
 
 /// 同时最多这么多条还没交给会话的直连（握手中、等控制端的回答到）
 const MAX_ARRIVING: usize = 8;
+/// DirectHub QUIC 수락: 출발 IP(IPv6 /64) 단위 슬라이딩 60초 분당 20회 (P7 계수표)
+const SOURCE_WINDOW: Duration = Duration::from_secs(60);
+const SOURCE_PER_MINUTE: usize = 20;
+/// DirectHub QUIC 수락: 출발 IP(IPv6 /64) 단위 동시 128개
+const SOURCE_MAX_CONNS: usize = 128;
+/// 이보다 많은 출발지가 쌓이면 오래된 항목을 정리한다
+const MAX_TRACKED_SOURCES: usize = 2048;
 /// 发了候选地址之后最多等控制端的回答这么久
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 /// 收到控制端的回答之后最多等它连过来这么久；连过来的连接最多等它的回答这么久（回答和连接谁先到都可能）
@@ -50,6 +57,74 @@ struct HubState {
     expecting: HashMap<[u8; 32], mpsc::Sender<Connection>>,
 }
 
+/// DirectHub QUIC 수락 시 출발 IP(IPv6 /64)별 제한 상태 (P7 계수표)
+#[derive(Default)]
+struct SourceLimits {
+    /// 최근 60초의 수락 시도 (거부된 시도도 포함)
+    recent: HashMap<IpAddr, VecDeque<Instant>>,
+    /// 지금 살아 있는 이 출발지의 DirectHub 연결 수
+    conns: HashMap<IpAddr, usize>,
+}
+
+impl SourceLimits {
+    /// 수락 시도 하나를 계수하고 허용 여부를 반환한다. 이미 상한이면 거부하되 시도는 계수한다.
+    fn attempt(&mut self, key: IpAddr, now: Instant) -> bool {
+        let hits = self.recent.entry(key).or_default();
+        while hits
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= SOURCE_WINDOW)
+        {
+            hits.pop_front();
+        }
+        hits.push_back(now);
+        let allowed = hits.len() <= SOURCE_PER_MINUTE
+            && self.conns.get(&key).copied().unwrap_or(0) < SOURCE_MAX_CONNS;
+        if self.recent.len() + self.conns.len() > MAX_TRACKED_SOURCES {
+            self.recent.retain(|_, v| {
+                while v
+                    .front()
+                    .is_some_and(|t| now.duration_since(*t) >= SOURCE_WINDOW)
+                {
+                    v.pop_front();
+                }
+                !v.is_empty()
+            });
+            self.conns.retain(|_, n| *n > 0);
+        }
+        allowed
+    }
+}
+
+/// 출발 IP(IPv4 또는 IPv6 /64)
+fn source_key(addr: SocketAddr) -> IpAddr {
+    match addr.ip().to_canonical() {
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+        IpAddr::V6(v6) => {
+            let mut seg = v6.segments();
+            seg[4..].fill(0);
+            IpAddr::V6(seg.into())
+        }
+    }
+}
+
+/// DirectHub가 받아들인 연결 하나의 출발지 동시 수. 연결이 닫히거나 수락이 실패하면 돌려준다.
+struct SourceConn {
+    hub: Arc<DirectHub>,
+    key: IpAddr,
+}
+
+impl Drop for SourceConn {
+    fn drop(&mut self) {
+        let mut sources = self.hub.sources.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = sources.conns.get_mut(&self.key) {
+            *n -= 1;
+            if *n == 0 {
+                sources.conns.remove(&self.key);
+            }
+        }
+    }
+}
+
 /// 被控端和服务器的一条连接上的直连（见模块说明）
 pub struct DirectHub {
     endpoint: Endpoint,
@@ -57,6 +132,8 @@ pub struct DirectHub {
     relay: Connection,
     cert: Cert,
     state: Mutex<HubState>,
+    /// P7 DirectHub QUIC 수락 출발지 제한
+    sources: Mutex<SourceLimits>,
     /// 有会话开始等控制端了
     expected: Notify,
 }
@@ -103,10 +180,26 @@ impl DirectHub {
             relay: relay.clone(),
             cert,
             state: Mutex::default(),
+            sources: Mutex::default(),
             expected: Notify::new(),
         });
         let task = OwnedTask(tokio::spawn(hub.clone().accept()));
         Ok((hub, task))
+    }
+
+    /// 이 출발지의 DirectHub 연결 수를 하나 올리고 가드를 돌려준다.
+    fn begin_source_conn(self: &Arc<Self>, key: IpAddr) -> SourceConn {
+        *self
+            .sources
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .conns
+            .entry(key)
+            .or_default() += 1;
+        SourceConn {
+            hub: self.clone(),
+            key,
+        }
     }
 
     fn offering(self: &Arc<Self>) -> Offering {
@@ -124,18 +217,36 @@ impl DirectHub {
     async fn accept(self: Arc<Self>) {
         let arriving = Arc::new(Semaphore::new(MAX_ARRIVING));
         while let Some(incoming) = self.endpoint.accept().await {
+            // P7 DirectHub QUIC 수락: 출발 IP(IPv6 /64) 단위로 슬라이딩 60초 분당 20회와 동시 128개를
+            // QUIC 수락 시점에 적용한다. 거부된 시도(offering 없음, 전역 미전달 8개 초과 포함)도 계수한다.
+            // 전역 미전달 8개가 우선한다.
+            let key = source_key(incoming.remote_address());
+            let allowed = self
+                .sources
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .attempt(key, Instant::now());
             let wanted = self.state.lock().unwrap().offering > 0;
             let permit = arriving.clone().try_acquire_owned();
-            let (true, Ok(permit)) = (wanted, permit) else {
+            if !allowed || !wanted {
+                incoming.refuse();
+                continue;
+            }
+            let Ok(permit) = permit else {
                 incoming.refuse();
                 continue;
             };
+            let conns = self.begin_source_conn(key);
             let hub = self.clone();
             tokio::spawn(async move {
                 let _permit = permit;
+                let _conns = conns;
                 let from = incoming.remote_address();
                 match tokio::time::timeout(CONNECT_TIMEOUT, hub.arrive(incoming)).await {
-                    Ok(Ok(())) => {}
+                    Ok(Ok(conn)) => {
+                        // 납품한 직결은 닫힐 때까지 출발지 동시 수에 남는다.
+                        let _ = conn.closed().await;
+                    }
                     Ok(Err(e)) => debug!(%from, "refused a direct connection: {e:#}"),
                     Err(_) => debug!(%from, "a direct connection isn't expected by any session"),
                 }
@@ -144,14 +255,15 @@ impl DirectHub {
     }
 
     /// 控制端连过来：握手，按它证书的指纹交给在等它的会话（会话可能还没收到它的回答：等一会儿）
-    async fn arrive(&self, incoming: quinn::Incoming) -> Result<()> {
+    async fn arrive(&self, incoming: quinn::Incoming) -> Result<Connection> {
         let conn = incoming.accept()?.await?;
         let fp = tls::peer_fingerprint(&conn).context("no client certificate")?;
         loop {
             let expected = self.expected.notified();
             let to = self.state.lock().unwrap().expecting.get(&fp).cloned();
             if let Some(to) = to {
-                return to.send(conn).await.ok().context("the session ended");
+                to.send(conn.clone()).await.ok().context("the session ended")?;
+                return Ok(conn);
             }
             expected.await;
         }
@@ -465,6 +577,118 @@ fn apply(s: &Session, sw: Switch) {
 mod tests {
     use super::*;
     use crate::tests::quic_pair;
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn direct_hub_limits_are_frozen() {
+        assert_eq!(SOURCE_PER_MINUTE, 20);
+        assert_eq!(SOURCE_WINDOW, Duration::from_secs(60));
+        assert_eq!(SOURCE_MAX_CONNS, 128);
+        assert_eq!(MAX_ARRIVING, 8);
+    }
+
+    #[test]
+    fn source_key_groups_ipv6_by_64_and_canonicalizes_v4_mapped() {
+        let a: SocketAddr = "[2001:db8:1:2::1]:5000".parse().unwrap();
+        let b: SocketAddr = "[2001:db8:1:2:ffff::9]:6000".parse().unwrap();
+        let c: SocketAddr = "[2001:db8:1:3::1]:5000".parse().unwrap();
+        assert_eq!(source_key(a), source_key(b));
+        assert_ne!(source_key(a), source_key(c));
+        let mapped: SocketAddr = "[::ffff:203.0.113.9]:5000".parse().unwrap();
+        assert_eq!(
+            source_key(mapped),
+            "203.0.113.9".parse::<IpAddr>().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn source_attempts_allow_twenty_per_minute_and_count_rejections() {
+        tokio::time::pause();
+        let mut limits = SourceLimits::default();
+        let key: IpAddr = "203.0.113.9".parse().unwrap();
+        let now = Instant::now();
+        for _ in 0..SOURCE_PER_MINUTE {
+            assert!(limits.attempt(key, now));
+        }
+        // 21st at the same instant is rejected, but still counted.
+        assert!(!limits.attempt(key, now));
+        assert_eq!(limits.recent.get(&key).unwrap().len(), 21);
+        // Another source is independent.
+        assert!(limits.attempt("203.0.113.10".parse().unwrap(), now));
+        // Sliding window: after 60 seconds the old hits slide out.
+        tokio::time::advance(SOURCE_WINDOW).await;
+        assert!(limits.attempt(key, Instant::now()));
+    }
+
+    /// Concurrent connections on the source are capped at 128 even after the
+    /// per-minute window empties, and closing one frees a slot.
+    #[tokio::test]
+    async fn source_concurrent_connections_cap_at_128() {
+        tokio::time::pause();
+        let mut limits = SourceLimits::default();
+        let key: IpAddr = "203.0.113.20".parse().unwrap();
+        for i in 0..SOURCE_MAX_CONNS {
+            if i > 0 && i % SOURCE_PER_MINUTE == 0 {
+                tokio::time::advance(SOURCE_WINDOW + Duration::from_secs(1)).await;
+            }
+            assert!(limits.attempt(key, Instant::now()));
+            *limits.conns.entry(key).or_default() += 1;
+        }
+        tokio::time::advance(SOURCE_WINDOW + Duration::from_secs(1)).await;
+        let now = Instant::now();
+        assert!(!limits.attempt(key, now));
+        assert_eq!(limits.conns.get(&key), Some(&SOURCE_MAX_CONNS));
+        *limits.conns.get_mut(&key).unwrap() -= 1;
+        assert!(limits.attempt(key, now));
+    }
+
+    /// Counting happens at QUIC accept and rejected attempts count: 20 attempts
+    /// refused for lack of an offering session still exhaust the source minute.
+    #[tokio::test]
+    async fn direct_hub_counts_rejected_quic_accepts_per_source() {
+        let (relay, _relay_peer) = quic_pair().await;
+        let (socket, punch, runtime) = crate::direct::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let endpoint =
+            Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, socket, runtime)
+                .unwrap();
+        let (hub, _task) = DirectHub::start(&endpoint, &punch, &relay).unwrap();
+        let local = hub.endpoint.local_addr().unwrap();
+        let addr = if local.ip().is_unspecified() {
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), local.port())
+        } else {
+            local
+        };
+        let host_fp = hub.cert.fingerprint;
+        let client_cert = Cert::generate().unwrap();
+        let client_endpoint = Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        let cfg = tls::client_config(&client_cert, host_fp).unwrap();
+        let refused = || {
+            let cfg = cfg.clone();
+            let client_endpoint = client_endpoint.clone();
+            async move {
+                let connecting = client_endpoint.connect_with(cfg, addr, tls::SERVER_NAME);
+                match connecting {
+                    Ok(connecting) => {
+                        matches!(
+                            tokio::time::timeout(Duration::from_secs(2), connecting).await,
+                            Ok(Err(_))
+                        )
+                    }
+                    Err(_) => true,
+                }
+            }
+        };
+        for i in 0..SOURCE_PER_MINUTE {
+            assert!(refused().await, "attempt {i} should be refused without offering");
+        }
+        let _offering = hub.offering();
+        // With an offering session the 21st is still refused at QUIC accept by the per-minute cap.
+        assert!(refused().await, "the 21st attempt must be rate limited");
+        let key = source_key(addr);
+        let sources = hub.sources.lock().unwrap();
+        assert_eq!(sources.recent.get(&key).map(VecDeque::len), Some(21));
+        assert_eq!(sources.conns.get(&key), None);
+    }
 
     /// 控制端从两个地址都连上了：先到这边的那条它没选（还没来得及关），它在后到的那条上开了控制通道。
     /// 这边要用后那条，而不是先连上的那条（那样两边用的不是同一条，直连通了却用不上）
