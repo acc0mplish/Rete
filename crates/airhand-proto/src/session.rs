@@ -366,6 +366,18 @@ pub enum HostMsg {
     /// 普通桌面可主动创建一组虚拟屏。旧控制端跳过此消息，仍可使用原来的单屏设置。
     #[n(28)]
     VirtualLayout(#[n(0)] Option<VirtualLayoutStatus>),
+    /// SESSION 2 module envelope control variant (PRD-2 appendix D: HostMsg 29).
+    /// Payload is an opaque placeholder; M0-15 owns the envelope header codec.
+    #[n(29)]
+    ModuleControl(#[cbor(n(0), with = "minicbor::bytes")] Vec<u8>),
+    /// SESSION 2 module envelope bulk variant (PRD-2 appendix D: HostMsg 30).
+    /// Payload is an opaque placeholder; M0-15 owns the envelope header codec.
+    #[n(30)]
+    ModuleBulk(#[cbor(n(0), with = "minicbor::bytes")] Vec<u8>),
+    /// SESSION 2 capability update variant (PRD-2 appendix D: HostMsg 31).
+    /// Payload is an opaque placeholder; M0-13 owns the capability update codec.
+    #[n(31)]
+    CapabilityUpdate(#[cbor(n(0), with = "minicbor::bytes")] Vec<u8>),
     /// SESSION 2 approval notice (PRD-2 appendix D: HostMsg 32).
     #[n(32)]
     ApprovalNotice(#[n(0)] ApprovalNotice),
@@ -694,7 +706,9 @@ impl HostMsg {
     pub fn lane(&self) -> SessionLane {
         match self {
             HostMsg::Files(Some(m)) => m.lane(),
-            HostMsg::CursorImage { .. } | HostMsg::Clipboard { .. } => SessionLane::Bulk,
+            HostMsg::CursorImage { .. }
+            | HostMsg::Clipboard { .. }
+            | HostMsg::ModuleBulk(_) => SessionLane::Bulk,
             HostMsg::Files(None) => SessionLane::Control,
             HostMsg::Hello(_)
             | HostMsg::DeviceAction(_)
@@ -719,6 +733,8 @@ impl HostMsg {
             | HostMsg::Gamepad { .. }
             | HostMsg::Rumble { .. }
             | HostMsg::Terminal(_)
+            | HostMsg::ModuleControl(_)
+            | HostMsg::CapabilityUpdate(_)
             | HostMsg::ApprovalNotice(_)
             | HostMsg::ModuleRefusal(_)
             | HostMsg::ApprovalCancel(_) => SessionLane::Control,
@@ -1202,6 +1218,18 @@ pub enum ControllerMsg {
     /// 只在收到 VirtualLayout 能力后发。整体替换本轮布局，不改变防窥开关。
     #[n(24)]
     VirtualLayout(#[n(0)] Vec<VirtualMonitor>),
+    /// SESSION 2 module envelope control variant (PRD-2 appendix D: ControllerMsg 25).
+    /// Payload is an opaque placeholder; M0-15 owns the envelope header codec.
+    #[n(25)]
+    ModuleControl(#[cbor(n(0), with = "minicbor::bytes")] Vec<u8>),
+    /// SESSION 2 module envelope bulk variant (PRD-2 appendix D: ControllerMsg 26).
+    /// Payload is an opaque placeholder; M0-15 owns the envelope header codec.
+    #[n(26)]
+    ModuleBulk(#[cbor(n(0), with = "minicbor::bytes")] Vec<u8>),
+    /// SESSION 2 capability update variant (PRD-2 appendix D: ControllerMsg 27).
+    /// Payload is an opaque placeholder; M0-13 owns the capability update codec.
+    #[n(27)]
+    CapabilityUpdate(#[cbor(n(0), with = "minicbor::bytes")] Vec<u8>),
     /// SESSION 2 approval cancel (PRD-2 appendix D: ControllerMsg 28).
     #[n(28)]
     ApprovalCancel(#[n(0)] ApprovalCancel),
@@ -1218,8 +1246,13 @@ impl ControllerMsg {
         match self {
             Self::Files(Some(m)) => m.lane(),
             Self::Files(None) => SessionLane::Control,
-            Self::Clipboard { .. } => SessionLane::Bulk,
-            Self::Input { .. }
+            Self::Clipboard { .. } | Self::ModuleBulk(_) => SessionLane::Bulk,
+            Self::ModuleControl(_)
+            | Self::CapabilityUpdate(_)
+            | Self::ApprovalCancel(_)
+            | Self::ApprovalNotice(_)
+            | Self::ModuleRefusal(_)
+            | Self::Input { .. }
             | Self::Settings(_)
             | Self::RequestKeyframe { .. }
             | Self::SelectDisplay { .. }

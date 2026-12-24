@@ -140,25 +140,31 @@ fn a_truncated_trailing_element_is_an_error() {
     assert!(framing::decode::<Msg>(&message(29, &header)).is_err());
 }
 
-/// Today's decoders skip the new variants as unknown messages.
+/// M0-05 added the envelope variants to the session enums; they now decode as known
+/// variants instead of being skipped as Unknown. A later number is still skipped.
 #[test]
-fn session_1_skips_the_envelope_variants() {
+fn envelope_variants_decode_after_m0_05() {
     use airhand_proto::session::{ControllerMsg, HostMsg};
     let header = framing::to_vec(&headers()[0]);
     for v in [29, 30] {
         let wire = message(v, &header);
         assert!(matches!(
             framing::decode::<HostMsg>(&wire).unwrap(),
-            Decoded::Unknown(n) if n == i64::from(v)
+            Decoded::Msg(HostMsg::ModuleControl(_) | HostMsg::ModuleBulk(_))
         ));
     }
     for v in [25, 26] {
         let wire = message(v, &header);
         assert!(matches!(
             framing::decode::<ControllerMsg>(&wire).unwrap(),
-            Decoded::Unknown(n) if n == i64::from(v)
+            Decoded::Msg(ControllerMsg::ModuleControl(_) | ControllerMsg::ModuleBulk(_))
         ));
     }
+    let wire = message(35, &header);
+    assert!(matches!(
+        framing::decode::<HostMsg>(&wire).unwrap(),
+        Decoded::Unknown(35)
+    ));
 }
 
 /// Finding for M0-13 and M0-15: the derive cuts trailing `None`s off, so "always 8 elements"

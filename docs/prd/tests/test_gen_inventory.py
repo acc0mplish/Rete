@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Negative and contract tests for the M0-05/M0-06 inventory checker.
+
+Run: python3 -m unittest discover -s docs/prd/tests -v
+"""
+import copy
+import importlib.util
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+GEN_PATH = ROOT / "docs/prd/gen_inventory.py"
+SPEC = importlib.util.spec_from_file_location("gen_inventory", GEN_PATH)
+gen = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(gen)
+
+
+def prepared():
+    gen.errors.clear()
+    ex = gen.extract()
+    own = gen.build_owner_maps()
+    prov_table, prov_declarer, _prov_owner = gen.parse_provisional()
+    modules = copy.deepcopy(gen.load_manifests())
+    return ex, own, prov_table, prov_declarer, modules
+
+
+def run_manifest_checks(modules, ex, own, prov_table, prov_declarer):
+    expected = gen.expected_manifest_owners(own, prov_table, prov_declarer)
+    return gen.check_manifests(modules, ex, expected, prov_table, prov_declarer)
+
+
+class ManifestCompletenessTests(unittest.TestCase):
+    def test_denominators_are_frozen(self):
+        gen.errors.clear()
+        counts = gen.check_denominators(gen.extract())
+        self.assertEqual(counts["session_variants"], 60)
+        self.assertEqual(counts["file_msg"], 8)
+        self.assertEqual(counts["datagram"], 7)
+        self.assertEqual(counts["session_mode"], 7)
+        self.assertEqual(counts["device_action"], 4)
+        self.assertEqual(counts["refusal"], 6)
+        self.assertEqual(counts["commands"], 31)
+        self.assertEqual(counts["config_scalar_keys"], 25)
+        self.assertEqual(counts["config_sections"], 7)
+        self.assertEqual(counts["actions"], 21)
+        self.assertEqual(counts["notice_kinds"], 9)
+        self.assertEqual(counts["device_fields"], 16)
+        self.assertEqual(gen.errors, [])
+
+    def test_declaration_removed_fails(self):
+        ex, own, prov_table, prov_declarer, modules = prepared()
+        for m in modules:
+            if m["id"] == "core.host":
+                m["protocol_variants"].remove("HostMsg::Hello")
+        stats = run_manifest_checks(modules, ex, own, prov_table, prov_declarer)
+        self.assertTrue(any("미매핑 HostMsg::Hello" in e for e in gen.errors), gen.errors)
+        self.assertGreaterEqual(stats["protocol_variants"]["unique"], 0)
+
+    def test_duplicate_declaration_fails(self):
+        ex, own, prov_table, prov_declarer, modules = prepared()
+        for m in modules:
+            if m["id"] == "core.proto":
+                m["protocol_variants"].append("HostMsg::Hello")
+        run_manifest_checks(modules, ex, own, prov_table, prov_declarer)
+        self.assertTrue(
+            any("중복 선언" in e and "HostMsg::Hello" in e for e in gen.errors), gen.errors
+        )
+
+    def test_duplicate_action_declaration_fails(self):
+        ex, own, prov_table, prov_declarer, modules = prepared()
+        for m in modules:
+            if m["id"] == "terminal":
+                m["actions"].append("KickAll")
+        run_manifest_checks(modules, ex, own, prov_table, prov_declarer)
+        self.assertTrue(any("중복 선언" in e and "KickAll" in e for e in gen.errors), gen.errors)
+
+    def test_joint_module_standalone_requires_both_owners(self):
+        ex, own, prov_table, prov_declarer, modules = prepared()
+        for m in modules:
+            if m["id"] == "files.manager":
+                m["protocol_variants"].remove("SessionMode::ModuleStandalone")
+        run_manifest_checks(modules, ex, own, prov_table, prov_declarer)
+        self.assertTrue(
+            any("공동 선언 불일치" in e and "SessionMode::ModuleStandalone" in e for e in gen.errors),
+            gen.errors,
+        )
+
+    def test_provisional_owner_mismatch_fails(self):
+        ex, own, prov_table, prov_declarer, modules = prepared()
+        for m in modules:
+            if m["id"] == "core.controller":
+                m["provisional_declarations"].remove("quality")
+            if m["id"] == "devices.address-book":
+                m["provisional_declarations"].append("quality")
+        run_manifest_checks(modules, ex, own, prov_table, prov_declarer)
+        self.assertTrue(any("quality" in e for e in gen.errors), gen.errors)
+
+    def test_valid_manifests_pass(self):
+        ex, own, prov_table, prov_declarer, modules = prepared()
+        stats = run_manifest_checks(modules, ex, own, prov_table, prov_declarer)
+        self.assertEqual(gen.errors, [])
+        self.assertEqual(stats["protocol_variants"]["unique"], 92)
+        self.assertEqual(stats["protocol_variants"]["entries"], 93)
+        self.assertEqual(stats["commands"]["unique"], 31)
+        self.assertEqual(stats["config_keys"]["unique"], 32)
+        self.assertEqual(stats["actions"]["unique"], 21)
+        self.assertEqual(stats["notice_kinds"]["unique"], 9)
+        self.assertEqual(stats["shared_fields"]["unique"], 16)
+        self.assertEqual(stats["provisional_declarations"]["unique"], 4)
+
+
+class AppendixDtests(unittest.TestCase):
+    def test_appendix_d_overlap_reproduced(self):
+        errors = gen.appendix_d_overlap_errors(
+            [("HostMsg", 28, "ModuleControl")],
+            [("HostMsg", 28, "VirtualLayout")],
+        )
+        self.assertTrue(any("번호 충돌" in e for e in errors), errors)
+
+    def test_overlapping_inventory_variant_fails(self):
+        gen.errors.clear()
+        appendix = gen.parse_appendix_d()
+        inv_text = (ROOT / "docs/prd/INVENTORY.md").read_text(encoding="utf-8")
+        mutated = inv_text.replace("| 28 | `VirtualLayout` | `display.virtual` |", "| 29 | `VirtualLayout` | `display.virtual` |", 1)
+        self.assertNotEqual(mutated, inv_text)
+        gen.check_appendix_d(mutated, gen.extract(), appendix)
+        self.assertTrue(any("번호 충돌" in e for e in gen.errors), gen.errors)
+
+    def test_actual_appendix_d_has_zero_overlap(self):
+        gen.errors.clear()
+        appendix = gen.parse_appendix_d()
+        inv_text = (ROOT / "docs/prd/INVENTORY.md").read_text(encoding="utf-8")
+        new_names = {(d, n) for d, _num, n in appendix}
+        existing = [
+            r for r in gen.parse_inventory_section3(inv_text)
+            if (r[0], r[2]) not in new_names
+        ]
+        self.assertEqual(gen.appendix_d_overlap_errors(appendix, existing), [])
+        info = gen.check_appendix_d(inv_text, gen.extract(), appendix)
+        self.assertEqual(info["intersection"], 0)
+        self.assertEqual(gen.errors, [])
+
+
+class RoleCodePathTests(unittest.TestCase):
+    def test_actual_role_code_paths_pass(self):
+        gen.errors.clear()
+        modules = gen.load_manifests()
+        inv_text = (ROOT / "docs/prd/INVENTORY.md").read_text(encoding="utf-8")
+        info = gen.check_role_paths(modules, inv_text)
+        self.assertEqual(gen.errors, [])
+        self.assertEqual(info["diff"], 0)
+        self.assertEqual(info["shared_paths"], 8)
+        self.assertEqual(info["stale_allowlist"], 0)
+        self.assertGreater(info["exact_paths"], 0)
+        for _pattern, count in info["glob_patterns"]:
+            self.assertGreaterEqual(count, 1)
+        self.assertGreater(info["residual_files"], 0)
+
+    def test_exact_path_missing_fails(self):
+        gen.errors.clear()
+        modules = copy.deepcopy(gen.load_manifests())
+        inv_text = (ROOT / "docs/prd/INVENTORY.md").read_text(encoding="utf-8")
+        for m in modules:
+            if m["id"] == "core.proto":
+                m["role_code_paths"]["host"].append("no/such/file.rs")
+        gen.check_role_paths(modules, inv_text)
+        self.assertTrue(
+            any("exact 경로 없음 no/such/file.rs" in e for e in gen.errors), gen.errors
+        )
+
+    def test_glob_and_ellipsis_matching(self):
+        gen.errors.clear()
+        self.assertTrue(gen.is_pattern("crates/airhand-proto/src/*.rs"))
+        self.assertTrue(gen.is_pattern("crates/airhand-proto/src/..."))
+        self.assertGreaterEqual(gen.pattern_match_count("crates/airhand-proto/src/*.rs"), 1)
+        self.assertGreaterEqual(gen.pattern_match_count("crates/airhand-proto/src/..."), 1)
+        self.assertEqual(gen.pattern_match_count("no/such/*.rs"), 0)
+        self.assertEqual(gen.pattern_match_count("no/such/..."), 0)
+
+    def test_glob_without_match_fails(self):
+        gen.errors.clear()
+        modules = copy.deepcopy(gen.load_manifests())
+        inv_text = (ROOT / "docs/prd/INVENTORY.md").read_text(encoding="utf-8")
+        for m in modules:
+            if m["id"] == "core.proto":
+                m["role_code_paths"]["host"].append("no/such/*.rs")
+        gen.check_role_paths(modules, inv_text)
+        self.assertTrue(
+            any("glob 매칭 0 no/such/*.rs" in e for e in gen.errors), gen.errors
+        )
+
+    def test_stale_shared_allowlist_fails(self):
+        gen.errors.clear()
+        allowlist = gen.parse_shared_allowlist()
+        self.assertEqual(len(allowlist), 8)
+        actual = dict(allowlist)
+        stale_key = next(iter(actual))
+        actual.pop(stale_key)
+        errors = gen.shared_allowlist_errors(allowlist, actual)
+        self.assertTrue(any("썩은 예외" in e and stale_key in e for e in errors), errors)
+
+
+class OutputContractTests(unittest.TestCase):
+    def test_check_output_states_scope_and_seed_freeze(self):
+        proc = subprocess.run(
+            [sys.executable, str(GEN_PATH), "--check"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("데스크톱+프로토콜 범위", proc.stdout)
+        self.assertIn("시드 동결 선언 가능", proc.stdout)
+        self.assertIn("부록 D 신규 variant 12행", proc.stdout)
+
+    def test_inventory_states_scope(self):
+        text = (ROOT / "docs/prd/INVENTORY.md").read_text(encoding="utf-8")
+        self.assertIn("데스크톱+프로토콜 범위", text)
+        self.assertIn("completeness 주장", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

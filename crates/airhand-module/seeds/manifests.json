@@ -57,8 +57,21 @@
       "protocol": null,
       "tombstone_extension_id": null,
       "protocol_variants": [
+        "HostMsg::ModuleControl",
+        "HostMsg::ModuleBulk",
+        "HostMsg::CapabilityUpdate",
+        "HostMsg::ApprovalNotice",
+        "HostMsg::ModuleRefusal",
+        "HostMsg::ApprovalCancel",
+        "ControllerMsg::ModuleControl",
+        "ControllerMsg::ModuleBulk",
+        "ControllerMsg::CapabilityUpdate",
+        "ControllerMsg::ApprovalCancel",
+        "ControllerMsg::ApprovalNotice",
+        "ControllerMsg::ModuleRefusal",
         "SessionMode::Desktop",
-        "Refusal::Incompatible"
+        "Refusal::Incompatible",
+        "Refusal::ModuleStandaloneUnavailable"
       ],
       "commands": [],
       "config_keys": [],
@@ -5276,7 +5289,9 @@
         "max_subsessions": 4
       },
       "tombstone_extension_id": null,
-      "protocol_variants": [],
+      "protocol_variants": [
+        "SessionMode::ModuleStandalone"
+      ],
       "commands": [],
       "config_keys": [],
       "actions": [],
@@ -5518,7 +5533,9 @@
         "max_subsessions": 16
       },
       "tombstone_extension_id": null,
-      "protocol_variants": [],
+      "protocol_variants": [
+        "SessionMode::ModuleStandalone"
+      ],
       "commands": [],
       "config_keys": [],
       "actions": [],

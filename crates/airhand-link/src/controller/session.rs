@@ -1110,8 +1110,12 @@ pub(super) async fn run(
                 }
                 // 对方版本新增的终端消息：跳过
                 HostMsg::Terminal(None) => {}
-                // SESSION 2 approval and refusal notices are delivered by the M1 approval channel.
-                HostMsg::ApprovalNotice(_)
+                // SESSION 2 approval/refusal notices use the M1 approval channel.
+                // Envelope and capability placeholder variants are skipped until M0-15/M0-13.
+                HostMsg::ModuleControl(_)
+                | HostMsg::ModuleBulk(_)
+                | HostMsg::CapabilityUpdate(_)
+                | HostMsg::ApprovalNotice(_)
                 | HostMsg::ModuleRefusal(_)
                 | HostMsg::ApprovalCancel(_) => {}
             }

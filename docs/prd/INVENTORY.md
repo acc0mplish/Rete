@@ -3,31 +3,31 @@
 `gen_inventory.py`가 만든 파일이다. 직접 고치지 말고 생성기의 소유 선언을 고친 뒤 다시 생성한다.
 원본 `INVENTORY.md`(기준 코드 airhand@b853424)는 유실됐다. 이 문서는 2026-12-23에 현 저장소 코드에서 새로 만든 것이며 원본의 복원본이 아니다.
 식별자 집합은 코드에서 추출했고, 소유 모듈 배정은 PRD-1을 기준으로 새로 판단한 값이라 검토가 필요하다.
-범위는 데스크톱·프로토콜·서버·웹 서버다. Android·iOS 네이티브 코드와 `crates/airhand-mobile`은 대조하지 않는다.
+completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android·iOS 네이티브 코드와 `crates/airhand-mobile`은 대조하지 않는다.
 
 ## 1. 분모 요약
 
 | 원본군 | 수 | 최대 번호 | 다음 빈 번호 |
 |---|---|---|---|
-| HostMsg | 26 | 28 | 29 |
-| ControllerMsg | 22 | 24 | 25 |
+| HostMsg | 32 | 34 | 35 |
+| ControllerMsg | 28 | 30 | 31 |
 | FileMsg | 8 | 7 | 8 |
 | ControllerDatagram | 5 | 4 | 5 |
 | HostDatagram | 2 | 1 | 2 |
 | DeviceAction | 4 | 3 | 4 |
-| Refusal | 5 | 4 | 5 |
+| Refusal | 6 | 5 | 6 |
 | Notice | 9 | 8 | 9 |
 | ControllerIntro 필드 | 10 | 9 | 10 |
 | HostVerdict 필드 | 2 | 1 | 2 |
-| SessionMode | 6 | — | — |
+| SessionMode | 7 | — | — |
 | Tauri 커맨드 | 31 | — | — |
 | config 키 | 25 | — | — |
 | config 섹션 | 7 | — | — |
 | Action | 21 | — | — |
 | 주소록 필드 | 16 | — | — |
-| 소스 파일 (테스트 제외) | 303 | — | — |
+| 소스 파일 (테스트 제외) | 306 | — | — |
 
-세션 variant 합계는 48종, 데이터그램 합계는 7종이다. `SIGNAL_VERSION`=10, `SESSION_VERSION`=1.
+세션 variant 합계는 60종, 데이터그램 합계는 7종이다. `SIGNAL_VERSION`=10, `SESSION_VERSION`=1.
 
 ## 2. 모듈과 현재 위치
 
@@ -88,7 +88,7 @@
 
 ## 3. 세션 메시지
 
-### HostMsg — 26종
+### HostMsg — 32종
 
 추출 원본: `crates/airhand-proto/src/session.rs`
 
@@ -120,8 +120,14 @@
 | 26 | `Camera` | `media.camera` |
 | 27 | `Annotation` | `session.annotation` |
 | 28 | `VirtualLayout` | `display.virtual` |
+| 29 | `ModuleControl` | `core.proto` |
+| 30 | `ModuleBulk` | `core.proto` |
+| 31 | `CapabilityUpdate` | `core.proto` |
+| 32 | `ApprovalNotice` | `core.proto` |
+| 33 | `ModuleRefusal` | `core.proto` |
+| 34 | `ApprovalCancel` | `core.proto` |
 
-### ControllerMsg — 22종
+### ControllerMsg — 28종
 
 추출 원본: `crates/airhand-proto/src/session.rs`
 
@@ -149,6 +155,12 @@
 | 22 | `Annotate` | `session.annotation` |
 | 23 | `PositionExtension` | `display.extension` |
 | 24 | `VirtualLayout` | `display.virtual` |
+| 25 | `ModuleControl` | `core.proto` |
+| 26 | `ModuleBulk` | `core.proto` |
+| 27 | `CapabilityUpdate` | `core.proto` |
+| 28 | `ApprovalCancel` | `core.proto` |
+| 29 | `ApprovalNotice` | `core.proto` |
+| 30 | `ModuleRefusal` | `core.proto` |
 
 ## 4. 파일 메시지와 데이터그램
 
@@ -324,7 +336,7 @@
 
 ## 7. 핸드셰이크와 알림
 
-### SessionMode — 6종
+### SessionMode — 7종
 
 추출 원본: `crates/airhand-proto/src/handshake.rs`
 
@@ -336,6 +348,7 @@
 | — | `ViewOnly` | `session.view-only` |
 | — | `Extension` | `display.extension` |
 | — | `DeviceAction` | `session.device-action` |
+| — | `ModuleStandalone` | `files.manager`, `net.port-forward` |
 
 ### DeviceAction — 4종
 
@@ -348,7 +361,7 @@
 | 2 | `Shutdown` | `session.device-action` |
 | 3 | `PowerMenu` | `session.device-action` |
 
-### Refusal — 5종
+### Refusal — 6종
 
 추출 원본: `crates/airhand-proto/src/handshake.rs`
 
@@ -359,6 +372,7 @@
 | 2 | `TerminalUnavailable` | `terminal` |
 | 3 | `ApplicationUnavailable` | `app.remote` |
 | 4 | `ExtensionUnavailable` | `display.extension` |
+| 5 | `ModuleStandaloneUnavailable` | `core.proto` |
 
 ### Notice — 9종
 
@@ -375,3 +389,72 @@
 | 6 | `MissingPermissions` | `core.host` |
 | 7 | `Awdl` | `system.awdl` |
 | 8 | `WindowsToGo` | `host.winsvc` |
+
+## 8. 매니페스트 대조와 추출 원본 (M0-05)
+
+코드에서 추출한 식별자 집합과 `crates/airhand-module/seeds/manifests.json` 선언을 양방향 대조한다.
+
+| 선언 필드 | 고유 식별자 | 선언 항목 | 중복 선언 |
+|---|---|---|---|
+| `protocol_variants` | 92 | 93 | 0 |
+| `commands` | 31 | 31 | 0 |
+| `config_keys` | 32 | 32 | 0 |
+| `actions` | 21 | 21 | 0 |
+| `notice_kinds` | 9 | 9 | 0 |
+| `shared_fields` | 16 | 16 | 0 |
+| `provisional_declarations` | 4 | 4 | 0 |
+
+protocol_variants 공동 선언(ModuleStandalone)은 항목 수에 포함되고 고유 식별자 수에는 한 번만 센다.
+
+추출 원본 (동결):
+
+- `protocol_variants`: `crates/airhand-proto/src/session.rs`의 `enum HostMsg`, `crates/airhand-proto/src/session.rs`의 `enum ControllerMsg`, `crates/airhand-proto/src/files.rs`의 `enum FileMsg`, `crates/airhand-proto/src/session.rs`의 `enum ControllerDatagram`, `crates/airhand-proto/src/session.rs`의 `enum HostDatagram`, `crates/airhand-proto/src/handshake.rs`의 `enum SessionMode`, `crates/airhand-proto/src/handshake.rs`의 `enum DeviceAction`, `crates/airhand-proto/src/handshake.rs`의 `enum Refusal`
+- `commands`: `client/src-tauri/src/lib.rs`의 `tauri::generate_handler![...]`
+- `config_keys`: `client/src-tauri/src/config.rs`, `client/src-tauri/src/config/wayland.rs`, `client/src-tauri/src/config/relays.rs`
+- `actions`: `client/src-tauri/src/lib.rs`의 `enum Action`
+- `notice_kinds`: `crates/airhand-proto/src/session.rs`의 `pub enum Notice`
+- `shared_fields`: `client/src-tauri/src/devices.rs`의 `pub struct Device` 필드
+- completeness 주장 범위: 데스크톱+프로토콜 범위 (Android/iOS 네이티브와 `crates/airhand-mobile` 제외)
+
+## 9. role_code_paths 실재 대조 (M0-06)
+
+매니페스트 `role_code_paths` 합집합 103개와 INVENTORY 2절 정규화 경로 103개의 양방향 차집합은 0건이다.
+exact 경로 103개는 파일시스템에 실재한다. glob·`...` 패턴은 0개이고 각각 1건 이상 매칭한다.
+공유 허용 목록 항목은 8건이며 썩은 예외는 0건이다.
+접두 겹침은 컨테이너 선언 13개에서 158쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 254개 파일이다(전체 피복 파일 326개).
+
+| 잔여 소유 컨테이너 경로 | 소유 모듈 | 잔여 파일 수 | 예시 파일 |
+|---|---|---|---|
+| android/app/src/main/java/app/airhand/android/ui/tv/ | console.tv | 2 | android/app/src/main/java/app/airhand/android/ui/tv/TvActivity.kt |
+| client/src-tauri/src/ | core.ui-shell | 11 | client/src-tauri/src/e2e.rs |
+| client/src-tauri/src/awdl/ | system.awdl | 4 | client/src-tauri/src/awdl/helper.c |
+| client/src-tauri/src/clipboard/ | clipboard.text-image | 1 | client/src-tauri/src/clipboard/image.rs |
+| client/src-tauri/src/clipfiles/ | clipboard.files | 7 | client/src-tauri/src/clipfiles/linux.rs |
+| client/src-tauri/src/config/ | core.identity | 1 | client/src-tauri/src/config/relays.rs |
+| client/src-tauri/src/host/ | core.host | 7 | client/src-tauri/src/host/clock.rs |
+| client/src-tauri/src/host/annotation/ | session.annotation | 5 | client/src-tauri/src/host/annotation/macos.m |
+| client/src-tauri/src/host/audio/ | media.audio | 5 | client/src-tauri/src/host/audio/mod.rs |
+| client/src-tauri/src/host/capture/ | app.remote, core.capture-encode | 9 | client/src-tauri/src/host/capture/dxgi.rs |
+| client/src-tauri/src/host/encoder/ | core.capture-encode | 7 | client/src-tauri/src/host/encoder/av1.rs |
+| client/src-tauri/src/host/encoder/riv/ | codec.riv | 1 | client/src-tauri/src/host/encoder/riv/gpu.rs |
+| client/src-tauri/src/host/input/ | core.input | 16 | client/src-tauri/src/host/input/eis.rs |
+| client/src-tauri/src/host/mic/ | media.mic | 8 | client/src-tauri/src/host/mic/mod.rs |
+| client/src-tauri/src/host/terminal/ | terminal | 5 | client/src-tauri/src/host/terminal/conpty.rs |
+| client/src-tauri/src/host/virtual_display/ | display.privacy, display.topology, display.virtual | 18 | client/src-tauri/src/host/virtual_display/block.rs |
+| client/src-tauri/src/host/wayland/ | platform.capture-backends | 3 | client/src-tauri/src/host/wayland/portal_test.rs |
+| client/src-tauri/src/metal/ | media.metal-decode | 5 | client/src-tauri/src/metal/mod.rs |
+| client/src-tauri/src/update/ | system.update | 3 | client/src-tauri/src/update/install.rs |
+| client/src-tauri/src/winsvc/ | host.winsvc | 6 | client/src-tauri/src/winsvc/agent.rs |
+| client/src/ | core.ui-shell | 27 | client/src/App.tsx |
+| client/src/lib/ | core.controller | 33 | client/src/lib/ack.ts |
+| crates/airhand-link/src/ | core.link | 16 | crates/airhand-link/src/clock.rs |
+| crates/airhand-link/src/controller/ | core.controller | 6 | crates/airhand-link/src/controller/cursor.rs |
+| crates/airhand-link/src/direct/ | session.direct | 7 | crates/airhand-link/src/direct/controller.rs |
+| crates/airhand-link/src/files/ | clipboard.files | 6 | crates/airhand-link/src/files/fetch.rs |
+| crates/airhand-link/src/host/ | core.host | 9 | crates/airhand-link/src/host/clock.rs |
+| crates/airhand-proto/src/ | core.proto | 9 | crates/airhand-proto/src/cbor.rs |
+| server/src/ | server.relay | 2 | server/src/main.rs |
+| server/src/broker/ | server.limits, server.relay | 8 | server/src/broker/lock.rs |
+| web/src/ | server.web-console | 7 | web/src/auth.rs |
+
+seed freeze: passing this check enables the seed freeze declaration (role_code_paths filesystem existence).

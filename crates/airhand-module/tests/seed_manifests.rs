@@ -125,7 +125,7 @@ fn seed_declarations_are_complete_and_new_modules_stay_empty() {
             })
             .sum()
     };
-    assert_eq!(count("protocol_variants"), 78);
+    assert_eq!(count("protocol_variants"), 93);
     assert_eq!(count("commands"), 31);
     assert_eq!(count("config_keys"), 32);
     assert_eq!(count("actions"), 21);
@@ -147,10 +147,18 @@ fn seed_declarations_are_complete_and_new_modules_stay_empty() {
         let id = manifest.id.as_str();
         if catalog::is_new_module(id) {
             assert!(manifest.depends_on.is_empty(), "{id} depends_on");
-            assert!(
-                manifest.protocol_variants.is_empty(),
-                "{id} protocol_variants"
-            );
+            if id == "files.manager" || id == "net.port-forward" {
+                assert_eq!(
+                    manifest.protocol_variants,
+                    vec!["SessionMode::ModuleStandalone".to_owned()],
+                    "{id} protocol_variants"
+                );
+            } else {
+                assert!(
+                    manifest.protocol_variants.is_empty(),
+                    "{id} protocol_variants"
+                );
+            }
             assert!(manifest.commands.is_empty(), "{id} commands");
             assert!(manifest.config_keys.is_empty(), "{id} config_keys");
             assert!(manifest.actions.is_empty(), "{id} actions");

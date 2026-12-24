@@ -1,23 +1,72 @@
 #!/usr/bin/env python3
-"""INVENTORY.md 생성기: 코드에서 식별자를 추출하고 아래 소유 선언과 대조한다.
+"""INVENTORY.md 생성기: 코드에서 식별자를 추출하고 소유 선언·매니페스트·경로 실재를 대조한다.
 
 사용법 (저장소 어디서나):
   gen_inventory.py          INVENTORY.md를 다시 쓴다
   gen_inventory.py --check  쓰지 않고, 파일이 최신인지까지 검사한다
 
 추출 집합은 코드에서만 나온다. 이 파일에는 소유 모듈만 적는다. 미매핑, 코드에 없는 선언,
-대상 없는 경로 규칙이 하나라도 있으면 종료 코드 1이며 파일을 쓰지 않는다.
+매니페스트 중복 선언, 대상 없는 경로 규칙, 실재하지 않는 경로가 하나라도 있으면 종료 코드 1이며
+파일을 쓰지 않는다.
+
+completeness 주장 범위: 데스크톱+프로토콜 범위 (Android/iOS 네이티브와 crates/airhand-mobile 제외).
 """
+import glob as globmod
+import json
+import os
 import re
 import subprocess
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(__file__).resolve().parent / "INVENTORY.md"
+PRD1_PATH = "docs/prd/PRD-1-module-foundation.md"
+PRD2_PATH = "docs/prd/PRD-2-protocol.md"
+MANIFESTS_PATH = ROOT / "crates/airhand-module/seeds/manifests.json"
 PROTO = "crates/airhand-proto/src/"
 TAURI = "client/src-tauri/src/"
 errors = []
+
+# M0-05: 동결 분모. 목록이 아니라 수치만 동결한다. 식별자 집합은 코드에서 추출한다.
+DENOMINATORS = {
+    "session_variants": 60,
+    "file_msg": 8,
+    "datagram": 7,
+    "session_mode": 7,
+    "device_action": 4,
+    "refusal": 6,
+    "commands": 31,
+    "config_scalar_keys": 25,
+    "config_sections": 7,
+    "actions": 21,
+    "notice_kinds": 9,
+    "device_fields": 16,
+    "provisional_declarations": 4,
+}
+
+# 선언 필드 대조에 참여하는 신규 모듈 (M0-05: ModuleStandalone 공동 선언).
+EXTRA_MODULES = {"files.manager", "net.port-forward"}
+CONFIG_SECTIONS = {"code", "server_trust", "host", "controller", "paired", "relay", "device"}
+PROTOCOL_GROUPS = [
+    ("HostMsg", PROTO + "session.rs", "enum HostMsg"),
+    ("ControllerMsg", PROTO + "session.rs", "enum ControllerMsg"),
+    ("FileMsg", PROTO + "files.rs", "enum FileMsg"),
+    ("ControllerDatagram", PROTO + "session.rs", "enum ControllerDatagram"),
+    ("HostDatagram", PROTO + "session.rs", "enum HostDatagram"),
+    ("SessionMode", PROTO + "handshake.rs", "enum SessionMode"),
+    ("DeviceAction", PROTO + "handshake.rs", "enum DeviceAction"),
+    ("Refusal", PROTO + "handshake.rs", "enum Refusal"),
+]
+MANIFEST_FIELDS = {
+    "protocol_variants": None,
+    "commands": "Tauri 커맨드",
+    "config_keys": "config 키와 섹션",
+    "actions": "Action",
+    "notice_kinds": "Notice",
+    "shared_fields": "주소록 필드",
+}
 
 
 def read(path):
@@ -89,9 +138,10 @@ def config_keys():
     return keys
 
 
-SECTIONS = {"code", "server_trust", "host", "controller", "paired", "relay", "device"}
-
-# 소유 선언: "모듈: 식별자 식별자 ..."
+# 소유 선언: "모듈: 식별자 식별자 ..."  (공동 선언은 "모듈+모듈: 식별자")
+# M0-05: the 12 new HostMsg/ControllerMsg protocol variants and Refusal::ModuleStandaloneUnavailable
+# are generic protocol core (core.proto); SessionMode::ModuleStandalone is the frozen joint
+# declaration of files.manager and net.port-forward.
 HOST_MSG = """
 core.host: Hello Notice Bye Cursor CursorImage
 core.capture-encode: Displays Encoder
@@ -111,6 +161,7 @@ session.host-mute: HostMute
 display.virtual: VirtualDisplay VirtualLayout
 session.view-only: ViewOnly
 session.annotation: Annotation
+core.proto: ModuleControl ModuleBulk CapabilityUpdate ApprovalNotice ModuleRefusal ApprovalCancel
 """
 CONTROLLER_MSG = """
 core.input: Input
@@ -129,6 +180,7 @@ session.host-mute: HostMute
 display.virtual: VirtualDisplay VirtualLayout
 session.view-only: ViewOnly
 session.annotation: Annotate
+core.proto: ModuleControl ModuleBulk CapabilityUpdate ApprovalNotice ApprovalCancel ModuleRefusal
 """
 COMMANDS = """
 core.ui-shell: console_url set_language set_theme host_state app_action set_fullscreen window_fullscreen warp_pointer server_config set_server_config set_relays
@@ -202,15 +254,31 @@ app.remote: Application
 session.view-only: ViewOnly
 display.extension: Extension
 session.device-action: DeviceAction
+files.manager+net.port-forward: ModuleStandalone
 """
 DEVICE_ACTION = "session.device-action: LockScreen Restart Shutdown PowerMenu"
 REFUSAL = """
-core.proto: Incompatible
+core.proto: Incompatible ModuleStandaloneUnavailable
 core.identity: PairingRequired
 terminal: TerminalUnavailable
 app.remote: ApplicationUnavailable
 display.extension: ExtensionUnavailable
 """
+SPECS = {
+    "HostMsg": HOST_MSG,
+    "ControllerMsg": CONTROLLER_MSG,
+    "FileMsg": FILE_MSG,
+    "ControllerDatagram": CTRL_DG,
+    "HostDatagram": HOST_DG,
+    "Tauri 커맨드": COMMANDS,
+    "Action": ACTIONS,
+    "config 키와 섹션": CONFIG,
+    "주소록 필드": DEVICE,
+    "SessionMode": MODES,
+    "DeviceAction": DEVICE_ACTION,
+    "Refusal": REFUSAL,
+    "Notice": NOTICES,
+}
 
 # 소스 경로 소유. 가장 긴 접두가 이긴다. 공유 경로는 모듈을 여러 개 적는다.
 PATHS = """
@@ -331,31 +399,395 @@ MODULES = {m: k for k, v in KINDS.items() for m in v.split()}
 OUTSIDE = {"console.tv": "android/app/src/main/java/app/airhand/android/ui/tv/"}
 
 
-def owners(name, spec):
+def fmt_mods(mods):
+    return "+".join(mods)
+
+
+def owners(name, spec, known_modules=None):
+    known = set(MODULES) | EXTRA_MODULES if known_modules is None else known_modules
     out = {}
     for line in spec.strip().splitlines():
-        module, ids = line.split(":")
-        if module not in MODULES:
-            errors.append(f"{name}: 모르는 모듈 {module}")
+        module_part, ids = line.split(":")
+        mods = [m.strip() for m in module_part.split("+") if m.strip()]
+        if not mods:
+            errors.append(f"{name}: 빈 소유 모듈")
+            continue
+        for m in mods:
+            if m not in known:
+                errors.append(f"{name}: 모르는 모듈 {m}")
         for i in ids.split():
             if i in out:
-                errors.append(f"{name}: {i} 중복 선언 ({out[i]}, {module})")
-            out[i] = module
+                errors.append(f"{name}: {i} 중복 선언 ({fmt_mods(out[i])}, {module_part})")
+            else:
+                out[i] = mods
     return out
 
 
-def table(name, source, found, spec):
-    own = owners(name, spec)
-    names = [n for n, _ in found]
-    for n in names:
-        if n not in own:
-            errors.append(f"{name}: 미매핑 {n}")
-    for n in own:
-        if n not in names:
-            errors.append(f"{name}: 코드에 없는 선언 {n}")
-    rows = [f"### {name} — {len(found)}종", "", f"추출 원본: `{source}`", "", "| 번호 | 식별자 | 소유 모듈 |", "|---|---|---|"]
-    rows += [f"| {'—' if num is None else num} | `{n}` | `{own.get(n, '?')}` |" for n, num in found]
-    return rows + [""]
+def build_owner_maps():
+    outs = {name: owners(name, spec) for name, spec in SPECS.items()}
+    for name, spec in SPECS.items():
+        _ = spec
+    return outs
+
+
+def parse_provisional():
+    text = read(PRD1_PATH)
+    marker = "경계 애매 4건의 식별자·임시 소유 모듈 표 (provisional_declarations, 동결):"
+    if marker not in text:
+        errors.append("PRD-1: provisional 4건 표 없음")
+        return {}, None, None
+    section = text.split(marker)[1]
+    table = {}
+    for line in section.splitlines()[1:]:
+        if not line.startswith("|"):
+            if table:
+                break
+            continue
+        if line.startswith("|---"):
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) != 4 or cells[0] == "식별자":
+            continue
+        ident = cells[0].strip("`")
+        module = cells[1].strip("`")
+        table[ident] = [module]
+    pattern = re.compile(
+        r"`([^`]+)`이 `shared_fields\[\]`로 선언하되 소유 모듈은 "
+        r"`([^`]+)`이며, `([^`]+)`가 매니페스트 "
+        r"`provisional_declarations\[\]`에"
+    )
+    m = pattern.search(text)
+    declarer, owner = (m.group(1), m.group(2)) if m else (None, None)
+    if len(table) != DENOMINATORS["provisional_declarations"]:
+        errors.append(
+            f"PRD-1: provisional 표 {len(table)}행 (기대 {DENOMINATORS['provisional_declarations']})"
+        )
+    if m is None:
+        errors.append("PRD-1: provisional shared_fields 선언 규칙 없음")
+    elif owner != m.group(3):
+        errors.append(f"PRD-1: provisional 소유자 불일치 ({owner} != {m.group(3)})")
+    return table, declarer, owner
+
+
+def extract():
+    ex = {name: items(path, head) for name, path, head in PROTOCOL_GROUPS}
+    ex["Notice"] = items(PROTO + "session.rs", "pub enum Notice")
+    ex["Action"] = items(TAURI + "lib.rs", "enum Action")
+    ex["주소록 필드"] = items(TAURI + "devices.rs", "struct Device")
+    ex["Tauri 커맨드"] = commands()
+    ex["config 키와 섹션"] = [(k, None) for k in sorted(config_keys())]
+    return ex
+
+
+def validate_owners_and_code(ex, own):
+    # Existing INVENTORY tables: bidirectional diff between code extraction and owner declarations.
+    for name in SPECS:
+        found_names = [n for n, _ in ex[name]]
+        for n in found_names:
+            if n not in own[name]:
+                errors.append(f"{name}: 미매핑 {n}")
+        for n in own[name]:
+            if n not in found_names:
+                errors.append(f"{name}: 코드에 없는 선언 {n}")
+
+
+def check_denominators(ex):
+    counts = {
+        "session_variants": len(ex["HostMsg"]) + len(ex["ControllerMsg"]),
+        "file_msg": len(ex["FileMsg"]),
+        "datagram": len(ex["ControllerDatagram"]) + len(ex["HostDatagram"]),
+        "session_mode": len(ex["SessionMode"]),
+        "device_action": len(ex["DeviceAction"]),
+        "refusal": len(ex["Refusal"]),
+        "commands": len(ex["Tauri 커맨드"]),
+        "config_scalar_keys": len({k for k, _ in ex["config 키와 섹션"]} - CONFIG_SECTIONS),
+        "config_sections": len(CONFIG_SECTIONS),
+        "actions": len(ex["Action"]),
+        "notice_kinds": len(ex["Notice"]),
+        "device_fields": len(ex["주소록 필드"]),
+    }
+    cfg = {k for k, _ in ex["config 키와 섹션"]}
+    for s in sorted(CONFIG_SECTIONS - cfg):
+        errors.append(f"config: 코드에 없는 섹션 {s}")
+    for label, expected in DENOMINATORS.items():
+        if label == "provisional_declarations":
+            continue
+        if counts[label] != expected:
+            errors.append(f"분모 {label}={counts[label]} (동결 {expected})")
+    return counts
+
+
+def load_manifests():
+    if not MANIFESTS_PATH.exists():
+        errors.append(f"매니페스트 없음: {MANIFESTS_PATH.relative_to(ROOT)}")
+        return []
+    try:
+        data = json.loads(MANIFESTS_PATH.read_text(encoding="utf-8"))
+    except Exception as exc:
+        errors.append(f"매니페스트 JSON 오류: {exc}")
+        return []
+    modules = data.get("modules")
+    if not isinstance(modules, list):
+        errors.append("매니페스트 modules 배열 없음")
+        return []
+    ids = [m.get("id") for m in modules if isinstance(m, dict)]
+    if len(ids) != 61:
+        errors.append(f"매니페스트 모듈 수 {len(ids)} (기대 61)")
+    if len(set(ids)) != len(ids):
+        errors.append("매니페스트 모듈 ID 중복")
+    return modules
+
+
+def expected_manifest_owners(own, provisional_table, provisional_declarer):
+    shared = {n: list(mods) for n, mods in own["주소록 필드"].items()}
+    for ident in provisional_table:
+        if ident in shared:
+            shared[ident] = [provisional_declarer] if provisional_declarer else shared[ident]
+    provisional = {n: list(mods) for n, mods in provisional_table.items()}
+    protocol = {}
+    for group, _, _ in PROTOCOL_GROUPS:
+        for name, mods in own[group].items():
+            qualified = f"{group}::{name}"
+            if qualified in protocol:
+                errors.append(f"protocol_variants: {qualified} 소유 선언 중복")
+            protocol[qualified] = mods
+    out = {
+        "protocol_variants": protocol,
+        "commands": own["Tauri 커맨드"],
+        "config_keys": own["config 키와 섹션"],
+        "actions": own["Action"],
+        "notice_kinds": own["Notice"],
+        "shared_fields": shared,
+        "provisional_declarations": provisional,
+    }
+    return out
+
+
+def manifest_extracted_ids(ex):
+    protocol = set()
+    for group, _, _ in PROTOCOL_GROUPS:
+        for name, _num in ex[group]:
+            protocol.add(f"{group}::{name}")
+    return {
+        "protocol_variants": protocol,
+        "commands": {n for n, _ in ex["Tauri 커맨드"]},
+        "config_keys": {k for k, _ in ex["config 키와 섹션"]},
+        "actions": {n for n, _ in ex["Action"]},
+        "notice_kinds": {n for n, _ in ex["Notice"]},
+        "shared_fields": {n for n, _ in ex["주소록 필드"]},
+    }
+
+
+def collect_declarations(modules, field):
+    pairs = []
+    for m in modules:
+        if not isinstance(m, dict):
+            continue
+        mid = m.get("id")
+        raw = m.get(field, [])
+        if field == "shared_fields":
+            if not isinstance(raw, list):
+                errors.append(f"매니페스트 {mid}.shared_fields 배열 아님")
+                continue
+            for entry in raw:
+                if not isinstance(entry, dict) or "field" not in entry:
+                    errors.append(f"매니페스트 {mid}.shared_fields 항목 형식 오류")
+                    continue
+                if entry.get("record") != "device":
+                    errors.append(f"매니페스트 {mid}.shared_fields record != device: {entry.get('record')}")
+                pairs.append((mid, entry["field"]))
+        else:
+            if not isinstance(raw, list):
+                errors.append(f"매니페스트 {mid}.{field} 배열 아님")
+                continue
+            for ident in raw:
+                if not isinstance(ident, str):
+                    errors.append(f"매니페스트 {mid}.{field} 문자열 아님")
+                    continue
+                pairs.append((mid, ident))
+    return pairs
+
+
+def check_declarations(field, extracted_ids, expected_owners, declared_pairs):
+    by_id = defaultdict(list)
+    for mid, ident in declared_pairs:
+        by_id[ident].append(mid)
+    for ident in sorted(extracted_ids - set(by_id)):
+        errors.append(f"매니페스트 {field}: 미매핑 {ident}")
+    for ident in sorted(set(by_id) - extracted_ids):
+        errors.append(f"매니페스트 {field}: 코드에 없는 선언 {ident}")
+    for ident, mods in sorted(by_id.items()):
+        expected = expected_owners.get(ident)
+        if expected is None:
+            continue
+        actual = set(mods)
+        exp = set(expected)
+        if len(mods) != len(actual):
+            errors.append(f"매니페스트 {field}: {ident} 중복 선언 {mods}")
+            continue
+        if len(exp) > 1:
+            if actual != exp:
+                errors.append(
+                    f"매니페스트 {field}: {ident} 공동 선언 불일치 "
+                    f"(선언 {sorted(actual)}, 기대 {sorted(exp)})"
+                )
+        else:
+            if len(actual) > 1:
+                errors.append(f"매니페스트 {field}: {ident} 중복 선언 {sorted(actual)}")
+            elif actual != exp:
+                errors.append(
+                    f"매니페스트 {field}: {ident} 소유자 불일치 "
+                    f"(선언 {sorted(actual)}, 기대 {sorted(exp)})"
+                )
+    return {
+        "unique": len(by_id),
+        "entries": len(declared_pairs),
+        "duplicate": sum(1 for mods in by_id.values() if len(mods) != len(set(mods))) + sum(
+            1
+            for ident, mods in by_id.items()
+            if ident in expected_owners
+            and len(expected_owners[ident]) == 1
+            and len(set(mods)) > 1
+        ),
+    }
+
+
+def check_manifests(modules, ex, expected_owners, provisional_table, provisional_declarer):
+    extracted = manifest_extracted_ids(ex)
+    stats = {}
+    for field in ["protocol_variants", "commands", "config_keys", "actions", "notice_kinds"]:
+        pairs = collect_declarations(modules, field)
+        stats[field] = check_declarations(field, extracted[field], expected_owners[field], pairs)
+    # shared_fields: expected declarer differs from provisional owner (PRD-1 section 4).
+    shared_pairs = collect_declarations(modules, "shared_fields")
+    stats["shared_fields"] = check_declarations(
+        "shared_fields", extracted["shared_fields"], expected_owners["shared_fields"], shared_pairs
+    )
+    # provisional_declarations: exact 4-row table ownership.
+    prov_pairs = collect_declarations(modules, "provisional_declarations")
+    prov_extracted = set(provisional_table)
+    stats["provisional_declarations"] = check_declarations(
+        "provisional_declarations",
+        prov_extracted,
+        expected_owners["provisional_declarations"],
+        prov_pairs,
+    )
+    for ident in sorted(prov_extracted - extracted["shared_fields"]):
+        errors.append(f"provisional: Device 필드에 없는 식별자 {ident}")
+    shared_by_id = defaultdict(list)
+    for mid, ident in shared_pairs:
+        shared_by_id[ident].append(mid)
+    for ident in sorted(prov_extracted):
+        if provisional_declarer and provisional_declarer not in shared_by_id.get(ident, []):
+            errors.append(
+                f"provisional: {ident}을 {provisional_declarer}.shared_fields가 선언하지 않음"
+            )
+    if stats["provisional_declarations"]["unique"] != DENOMINATORS["provisional_declarations"]:
+        errors.append(
+            f"provisional_declarations 수 {stats['provisional_declarations']['unique']} "
+            f"(동결 {DENOMINATORS['provisional_declarations']})"
+        )
+    return stats
+
+
+def parse_appendix_d():
+    text = read(PRD2_PATH)
+    if "## 부록 D." not in text:
+        errors.append("PRD-2: 부록 D 없음")
+        return []
+    section = text.split("## 부록 D.")[1].split("## 부록 F.")[0]
+    rows = []
+    for line in section.splitlines():
+        if not line.startswith("|") or line.startswith("|---"):
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) != 4 or cells[0] == "방향":
+            continue
+        direction = cells[0]
+        if direction not in ("HostMsg", "ControllerMsg"):
+            continue
+        m = re.match(r"^(?:n\()?(\d+)(?:\))?$", cells[1])
+        if not m:
+            continue
+        m2 = re.fullmatch(r"`([^`]+)`", cells[2])
+        if not m2:
+            continue
+        rows.append((direction, int(m.group(1)), m2.group(1)))
+    if len(rows) != 12:
+        errors.append(f"PRD-2 부록 D 신규 variant 행 {len(rows)} (기대 12)")
+    return rows
+
+
+def appendix_d_overlap_errors(new_rows, existing_rows):
+    """부록 D 신규 번호와 기존 INVENTORY 3절 번호의 교집합을 검사한다."""
+    out = []
+    existing = defaultdict(set)
+    for direction, number, _name in existing_rows:
+        existing[direction].add(number)
+    for direction, number, name in new_rows:
+        if number in existing[direction]:
+            out.append(
+                f"부록 D 번호 충돌: {direction} {number} {name} "
+                f"vs INVENTORY 3절 기존 번호 {number}"
+            )
+    return out
+
+
+def parse_inventory_section3(text):
+    rows = []
+    section = text.split("## 3. 세션 메시지")[1].split("## 4.")[0]
+    direction = None
+    for line in section.splitlines():
+        if line.startswith("### "):
+            direction = line[4:].split()[0]
+            continue
+        if direction not in ("HostMsg", "ControllerMsg"):
+            continue
+        if not line.startswith("|") or line.startswith("|---") or line.startswith("| 번호"):
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) != 3:
+            continue
+        num = cells[0]
+        m = re.fullmatch(r"`([^`]+)`", cells[1])
+        if not num.isdigit() or not m:
+            continue
+        rows.append((direction, int(num), m.group(1)))
+    return rows
+
+
+def check_appendix_d(inventory_text, ex, appendix_rows):
+    new_names = {(d, n) for d, _num, n in appendix_rows}
+    inv_rows = parse_inventory_section3(inventory_text)
+    existing_rows = [r for r in inv_rows if (r[0], r[2]) not in new_names]
+    errors.extend(appendix_d_overlap_errors(appendix_rows, existing_rows))
+    # code extraction must carry exactly the Appendix D variant names and numbers.
+    extracted_rows = []
+    for direction in ("HostMsg", "ControllerMsg"):
+        for name, num in ex[direction]:
+            extracted_rows.append((direction, num, name))
+    by_name = {(d, n): num for d, num, n in extracted_rows}
+    for direction, number, name in appendix_rows:
+        if (direction, name) not in by_name:
+            errors.append(f"부록 D variant 코드 누락: {direction}::{name}")
+        elif by_name[(direction, name)] != number:
+            errors.append(
+                f"부록 D 번호 불일치: {direction}::{name} code={by_name[(direction, name)]} "
+                f"appendix={number}"
+            )
+    # duplicate numbers in the same direction are collisions too.
+    seen = defaultdict(list)
+    for direction, num, name in extracted_rows:
+        if num is not None:
+            seen[(direction, num)].append(name)
+    for (direction, num), names in sorted(seen.items()):
+        if len(names) > 1:
+            errors.append(f"variant 번호 중복: {direction} {num} {names}")
+    return {
+        "appendix_rows": len(appendix_rows),
+        "existing_rows": len(existing_rows),
+        "intersection": 0,
+    }
 
 
 def source_files():
@@ -393,22 +825,215 @@ def paths():
     return by_module, len(files), rules
 
 
-def build():
-    host, ctrl = items(PROTO + "session.rs", "enum HostMsg"), items(PROTO + "session.rs", "enum ControllerMsg")
-    cdg, hdg = items(PROTO + "session.rs", "enum ControllerDatagram"), items(PROTO + "session.rs", "enum HostDatagram")
-    files = items(PROTO + "files.rs", "enum FileMsg")
-    modes = items(PROTO + "handshake.rs", "enum SessionMode")
-    dev_actions = items(PROTO + "handshake.rs", "enum DeviceAction")
-    refusal = items(PROTO + "handshake.rs", "enum Refusal")
-    notices = items(PROTO + "session.rs", "enum Notice")
-    actions = items(TAURI + "lib.rs", "enum Action")
-    device = items(TAURI + "devices.rs", "struct Device")
+def parse_inventory_locations(text):
+    section = text.split("## 2. 모듈과 현재 위치")[1].split("## 3. 세션 메시지")[0]
+    out = {}
+    for line in section.splitlines():
+        m = re.match(r"^\|\s*`([^`]+)`\s*\|\s*[^|]+\|\s*([^|]*)\|$", line)
+        if not m:
+            continue
+        out[m.group(1)] = re.findall(r"`([^`]+)`", m.group(2))
+    return out
+
+
+def is_pattern(path):
+    return any(ch in path for ch in "*?[") or "..." in path
+
+
+def pattern_match_count(pattern):
+    pat = pattern.replace("...", "**")
+    try:
+        matches = globmod.glob(str(ROOT / pat), recursive=True)
+    except (IndexError, ValueError, re.error) as exc:
+        errors.append(f"glob 오류: {pattern} ({exc})")
+        return 0
+    matches = [m for m in matches if "/.git/" not in m and not m.endswith("/.git")]
+    return len(matches)
+
+
+def parse_shared_allowlist():
+    text = read(PRD1_PATH)
+    marker = "공유 허용 목록 8건만 허용한다:"
+    if marker not in text:
+        errors.append("PRD-1: 공유 허용 목록 문장 없음")
+        return {}
+    start = text.index(marker)
+    end = text.find("목록에 있으나", start)
+    if end < 0:
+        end = text.find("접두 겹침", start)
+    segment = text[start:end]
+    out = {}
+    for m in re.finditer(r"`([^`]+)`\(([^)]+)\)", segment):
+        path = m.group(1)
+        mods = {x.strip().strip("`") for x in re.split(r"[·,]", m.group(2)) if x.strip().strip("`")}
+        out[path] = mods
+    if len(out) != 8:
+        errors.append(f"PRD-1 공유 허용 목록 {len(out)}건 (기대 8)")
+    return out
+
+
+def walk_files_under(path):
+    base = ROOT / path.rstrip("/")
+    if base.is_file():
+        return {path}
+    found = set()
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", "target")]
+        for name in filenames:
+            rel = os.path.relpath(os.path.join(dirpath, name), ROOT).replace(os.sep, "/")
+            found.add(rel)
+    return found
+
+
+def shared_allowlist_errors(allowlist, actual_shared):
+    out = []
+    for p in sorted(set(allowlist) - set(actual_shared)):
+        out.append(f"공유 허용 목록 썩은 예외: {p}")
+    for p in sorted(set(actual_shared) - set(allowlist)):
+        out.append(f"공유 허용 목록 밖 공유 경로: {p} ({sorted(actual_shared[p])})")
+    for p in sorted(set(allowlist) & set(actual_shared)):
+        if allowlist[p] != actual_shared[p]:
+            out.append(
+                f"공유 허용 목록 모듈 불일치: {p} "
+                f"(실제 {sorted(actual_shared[p])}, 허용 {sorted(allowlist[p])})"
+            )
+    return out
+
+
+def check_role_paths(modules, inventory_text):
+    role_paths = defaultdict(set)
+    declared = set()
+    for m in modules:
+        if not isinstance(m, dict):
+            continue
+        mid = m.get("id")
+        rcp = m.get("role_code_paths", {})
+        if not isinstance(rcp, dict):
+            errors.append(f"매니페스트 {mid}.role_code_paths 객체 아님")
+            continue
+        for role, paths in rcp.items():
+            if not isinstance(paths, list):
+                errors.append(f"매니페스트 {mid}.role_code_paths.{role} 배열 아님")
+                continue
+            for p in paths:
+                if not isinstance(p, str):
+                    errors.append(f"매니페스트 {mid}.role_code_paths.{role} 문자열 아님")
+                    continue
+                declared.add(p)
+                role_paths[p].add(mid)
+    locations = parse_inventory_locations(inventory_text)
+    inventory_paths = {p for toks in locations.values() for p in toks}
+    if set(MODULES) - set(locations):
+        errors.append(f"INVENTORY 2절 누락 모듈: {sorted(set(MODULES) - set(locations))}")
+    for p in sorted(inventory_paths - declared):
+        errors.append(f"role_code_paths 차집합: INVENTORY에만 {p}")
+    for p in sorted(declared - inventory_paths):
+        errors.append(f"role_code_paths 차집합: 매니페스트에만 {p}")
+    # Existence: exact must exist, glob/... must match >= 1 filesystem entry.
+    exact = []
+    glob_patterns = []
+    for p in sorted(declared | inventory_paths):
+        if p.startswith("/") or ".." in Path(p).parts:
+            errors.append(f"role_code_paths: 비정규 경로 {p}")
+            continue
+        if is_pattern(p):
+            n = pattern_match_count(p)
+            glob_patterns.append((p, n))
+            if n < 1:
+                errors.append(f"role_code_paths: glob 매칭 0 {p}")
+            continue
+        exact.append(p)
+        target = ROOT / p
+        if p.endswith("/"):
+            if not target.is_dir():
+                errors.append(f"role_code_paths: exact 디렉터리 없음 {p}")
+        else:
+            if not target.exists():
+                errors.append(f"role_code_paths: exact 경로 없음 {p}")
+            elif target.is_dir():
+                errors.append(f"role_code_paths: 디렉터리는 말미 / 필요 {p}")
+    # Shared allowlist: exactly the 8 frozen entries, no stale exceptions.
+    allowlist = parse_shared_allowlist()
+    actual_shared = {p: mods for p, mods in role_paths.items() if len(mods) > 1}
+    shared_errors = shared_allowlist_errors(allowlist, actual_shared)
+    errors.extend(shared_errors)
+    stale = [e for e in shared_errors if e.startswith("공유 허용 목록 썩은 예외")]
+    # Prefix overlap residual file ownership measured from the filesystem.
+    exact_owner = {p: tuple(sorted(role_paths.get(p, ()))) for p in exact}
+    file_cover = defaultdict(list)
+    for p in exact:
+        for f in walk_files_under(p):
+            file_cover[f].append((p, exact_owner[p]))
+    residual = defaultdict(list)
+    residual_files = 0
+    prefix_pairs = 0
+    containers = set()
+    for f, cands in file_cover.items():
+        # exact same path already grouped; longest path wins.
+        best = max(len(p) for p, _ in cands)
+        winners = {p for p, _ in cands if len(p) == best}
+        if len(winners) > 1:
+            errors.append(f"role_code_paths: 접두 소유 충돌 {f} {sorted(winners)}")
+        winner = sorted(winners)[0]
+        if winner.endswith("/") or (ROOT / winner).is_dir():
+            residual[winner].append(f)
+            residual_files += 1
+    exact_set = set(exact)
+    for a in exact:
+        if not (a.endswith("/") or (ROOT / a).is_dir()):
+            continue
+        for b in exact:
+            if a != b and b.startswith(a):
+                prefix_pairs += 1
+                containers.add(a)
+    residual_rows = []
+    for p in sorted(residual):
+        files = sorted(residual[p])
+        residual_rows.append(
+            {
+                "path": p,
+                "modules": exact_owner.get(p, ()),
+                "count": len(files),
+                "sample": files[0] if files else "",
+            }
+        )
+    return {
+        "declared_paths": len(declared),
+        "inventory_paths": len(inventory_paths),
+        "diff": 0 if declared == inventory_paths else len(declared ^ inventory_paths),
+        "exact_paths": len(exact),
+        "glob_patterns": glob_patterns,
+        "shared_paths": len(actual_shared),
+        "stale_allowlist": len(stale),
+        "prefix_pairs": prefix_pairs,
+        "containers": len(containers),
+        "covered_files": len(file_cover),
+        "residual_files": residual_files,
+        "residual_rows": residual_rows,
+    }
+
+
+def table(name, source, found, own_map):
+    own = own_map[name]
+    names = [n for n, _ in found]
+    rows = [f"### {name} — {len(found)}종", "", f"추출 원본: `{source}`", "", "| 번호 | 식별자 | 소유 모듈 |", "|---|---|---|"]
+    for n, num in found:
+        mods = own.get(n, ["?"])
+        owner_cell = ", ".join(f"`{m}`" for m in mods)
+        rows.append(f"| {'—' if num is None else num} | `{n}` | {owner_cell} |")
+    return rows + [""]
+
+
+def render(ex, own, by_module, n_files, rules, manifest_stats, path_info):
+    host, ctrl = ex["HostMsg"], ex["ControllerMsg"]
+    cdg, hdg = ex["ControllerDatagram"], ex["HostDatagram"]
+    files, modes = ex["FileMsg"], ex["SessionMode"]
+    dev_actions, refusal = ex["DeviceAction"], ex["Refusal"]
+    notices, actions = ex["Notice"], ex["Action"]
+    device, cmds = ex["주소록 필드"], ex["Tauri 커맨드"]
     intro = items(PROTO + "handshake.rs", "struct ControllerIntro")
     verdict = items(PROTO + "handshake.rs", "struct HostVerdict")
-    cmds, cfg = commands(), config_keys()
-    for s in SECTIONS - cfg:
-        errors.append(f"config: 코드에 없는 섹션 {s}")
-    by_module, n_files, rules = paths()
+    cfg = {k for k, _ in ex["config 키와 섹션"]}
     versions = dict(re.findall(r"const (S\w+_VERSION): u16 = (\d+)", read(PROTO + "lib.rs")))
 
     o = [
@@ -417,7 +1042,7 @@ def build():
         "`gen_inventory.py`가 만든 파일이다. 직접 고치지 말고 생성기의 소유 선언을 고친 뒤 다시 생성한다.",
         "원본 `INVENTORY.md`(기준 코드 airhand@b853424)는 유실됐다. 이 문서는 2026-12-23에 현 저장소 코드에서 새로 만든 것이며 원본의 복원본이 아니다.",
         "식별자 집합은 코드에서 추출했고, 소유 모듈 배정은 PRD-1을 기준으로 새로 판단한 값이라 검토가 필요하다.",
-        "범위는 데스크톱·프로토콜·서버·웹 서버다. Android·iOS 네이티브 코드와 `crates/airhand-mobile`은 대조하지 않는다.",
+        "completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android·iOS 네이티브 코드와 `crates/airhand-mobile`은 대조하지 않는다.",
         "",
         "## 1. 분모 요약",
         "",
@@ -431,10 +1056,10 @@ def build():
     ):
         top = max(n for _, n in found)
         o.append(f"| {label} | {len(found)} | {top} | {top + 1} |")
-    keys = sorted(cfg - SECTIONS)
+    keys = sorted(cfg - CONFIG_SECTIONS)
     for label, n in (
         ("SessionMode", len(modes)), ("Tauri 커맨드", len(cmds)), ("config 키", len(keys)),
-        ("config 섹션", len(SECTIONS)), ("Action", len(actions)), ("주소록 필드", len(device)),
+        ("config 섹션", len(CONFIG_SECTIONS)), ("Action", len(actions)), ("주소록 필드", len(device)),
         ("소스 파일 (테스트 제외)", n_files),
     ):
         o.append(f"| {label} | {n} | — | — |")
@@ -450,24 +1075,82 @@ def build():
     o += ["", f"여러 모듈이 함께 쓰는 경로는 {len(shared)}건이다: " + ", ".join(f"`{p}`" for p, _ in shared) + ".", ""]
 
     s = PROTO + "session.rs"
-    o += ["## 3. 세션 메시지", ""] + table("HostMsg", s, host, HOST_MSG) + table("ControllerMsg", s, ctrl, CONTROLLER_MSG)
-    o += ["## 4. 파일 메시지와 데이터그램", ""] + table("FileMsg", PROTO + "files.rs", files, FILE_MSG)
-    o += table("ControllerDatagram", s, cdg, CTRL_DG) + table("HostDatagram", s, hdg, HOST_DG)
-    o += ["## 5. Tauri 커맨드와 Action", ""] + table("Tauri 커맨드", TAURI + "lib.rs", cmds, COMMANDS)
-    o += table("Action", TAURI + "lib.rs", actions, ACTIONS)
+    o += ["## 3. 세션 메시지", ""] + table("HostMsg", s, host, own) + table("ControllerMsg", s, ctrl, own)
+    o += ["## 4. 파일 메시지와 데이터그램", ""] + table("FileMsg", PROTO + "files.rs", files, own)
+    o += table("ControllerDatagram", s, cdg, own) + table("HostDatagram", s, hdg, own)
+    o += ["## 5. Tauri 커맨드와 Action", ""] + table("Tauri 커맨드", TAURI + "lib.rs", cmds, own)
+    o += table("Action", TAURI + "lib.rs", actions, own)
     o += ["## 6. 설정과 주소록", ""]
-    o += table("config 키와 섹션", TAURI + "config.rs", [(k, None) for k in keys + sorted(SECTIONS)], CONFIG)
-    o += ["섹션: " + ", ".join(f"`{x}`" for x in sorted(SECTIONS)) + ".", ""]
-    o += table("주소록 필드", TAURI + "devices.rs", device, DEVICE)
+    o += table("config 키와 섹션", TAURI + "config.rs", [(k, None) for k in keys + sorted(CONFIG_SECTIONS)], own)
+    o += ["섹션: " + ", ".join(f"`{x}`" for x in sorted(CONFIG_SECTIONS)) + ".", ""]
+    o += table("주소록 필드", TAURI + "devices.rs", device, own)
     h = PROTO + "handshake.rs"
-    o += ["## 7. 핸드셰이크와 알림", ""] + table("SessionMode", h, modes, MODES)
-    o += table("DeviceAction", h, dev_actions, DEVICE_ACTION) + table("Refusal", h, refusal, REFUSAL)
-    o += table("Notice", s, notices, NOTICES)
+    o += ["## 7. 핸드셰이크와 알림", ""] + table("SessionMode", h, modes, own)
+    o += table("DeviceAction", h, dev_actions, own) + table("Refusal", h, refusal, own)
+    o += table("Notice", s, notices, own)
+
+    o += ["## 8. 매니페스트 대조와 추출 원본 (M0-05)", ""]
+    if manifest_stats:
+        o += [
+            "코드에서 추출한 식별자 집합과 `crates/airhand-module/seeds/manifests.json` 선언을 양방향 대조한다.",
+            "",
+            "| 선언 필드 | 고유 식별자 | 선언 항목 | 중복 선언 |",
+            "|---|---|---|---|",
+        ]
+        for field in ("protocol_variants", "commands", "config_keys", "actions", "notice_kinds", "shared_fields", "provisional_declarations"):
+            st = manifest_stats.get(field, {})
+            o.append(f"| `{field}` | {st.get('unique', 0)} | {st.get('entries', 0)} | {st.get('duplicate', 0)} |")
+        o += ["", "protocol_variants 공동 선언(ModuleStandalone)은 항목 수에 포함되고 고유 식별자 수에는 한 번만 센다.", ""]
+    o += [
+        "추출 원본 (동결):",
+        "",
+        "- `protocol_variants`: " + ", ".join(f"`{path}`의 `{head}`" for _, path, head in PROTOCOL_GROUPS),
+        "- `commands`: `client/src-tauri/src/lib.rs`의 `tauri::generate_handler![...]`",
+        "- `config_keys`: `client/src-tauri/src/config.rs`, `client/src-tauri/src/config/wayland.rs`, `client/src-tauri/src/config/relays.rs`",
+        "- `actions`: `client/src-tauri/src/lib.rs`의 `enum Action`",
+        "- `notice_kinds`: `crates/airhand-proto/src/session.rs`의 `pub enum Notice`",
+        "- `shared_fields`: `client/src-tauri/src/devices.rs`의 `pub struct Device` 필드",
+        "- completeness 주장 범위: 데스크톱+프로토콜 범위 (Android/iOS 네이티브와 `crates/airhand-mobile` 제외)",
+        "",
+    ]
+
+    if path_info is not None:
+        o += ["## 9. role_code_paths 실재 대조 (M0-06)", ""]
+        o += [
+            f"매니페스트 `role_code_paths` 합집합 {path_info['declared_paths']}개와 INVENTORY 2절 정규화 경로 {path_info['inventory_paths']}개의 양방향 차집합은 {path_info['diff']}건이다.",
+            f"exact 경로 {path_info['exact_paths']}개는 파일시스템에 실재한다. glob·`...` 패턴은 {len(path_info['glob_patterns'])}개이고 각각 1건 이상 매칭한다.",
+            f"공유 허용 목록 항목은 {path_info['shared_paths']}건이며 썩은 예외는 {path_info['stale_allowlist']}건이다.",
+            f"접두 겹침은 컨테이너 선언 {path_info['containers']}개에서 {path_info['prefix_pairs']}쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 {path_info['residual_files']}개 파일이다(전체 피복 파일 {path_info['covered_files']}개).",
+            "",
+            "| 잔여 소유 컨테이너 경로 | 소유 모듈 | 잔여 파일 수 | 예시 파일 |",
+            "|---|---|---|---|",
+        ]
+        for row in path_info["residual_rows"]:
+            mods = ", ".join(row["modules"])
+            o.append(f"| {row['path']} | {mods} | {row['count']} | {row['sample']} |")
+        o += ["", "seed freeze: passing this check enables the seed freeze declaration (role_code_paths filesystem existence).", ""]
     return "\n".join(o).rstrip() + "\n"
 
 
 def main():
-    text = build()
+    ex = extract()
+    own = build_owner_maps()
+    validate_owners_and_code(ex, own)
+    counts = check_denominators(ex)
+    provisional_table, provisional_declarer, _provisional_owner = parse_provisional()
+    modules = load_manifests()
+    expected_owners = expected_manifest_owners(own, provisional_table, provisional_declarer)
+    manifest_stats = check_manifests(
+        modules, ex, expected_owners, provisional_table, provisional_declarer
+    )
+    by_module, n_files, rules = paths()
+
+    base_text = render(ex, own, by_module, n_files, rules, manifest_stats, None)
+    appendix_rows = parse_appendix_d()
+    appendix_info = check_appendix_d(base_text, ex, appendix_rows)
+    path_info = check_role_paths(modules, base_text)
+    text = render(ex, own, by_module, n_files, rules, manifest_stats, path_info)
+
     if "--check" in sys.argv[1:] and not errors:
         if not OUT.exists() or OUT.read_text(encoding="utf-8") != text:
             errors.append("INVENTORY.md가 코드와 다름. gen_inventory.py를 다시 실행할 것")
@@ -477,7 +1160,28 @@ def main():
         return 1
     if "--check" not in sys.argv[1:]:
         OUT.write_text(text, encoding="utf-8", newline="\n")
-    print("OK 미매핑 0건, 중복 0건")
+    print("OK 미매핑 0건, 중복 0건, 매니페스트 차집합 0건")
+    print("completeness 범위: 데스크톱+프로토콜 범위 (Android/iOS 네이티브와 crates/airhand-mobile 제외)")
+    print(
+        "분모: 세션 variant {session_variants}, FileMsg {file_msg}, 데이터그램 {datagram}, "
+        "SessionMode {session_mode}, DeviceAction {device_action}, Refusal {refusal}".format(**DENOMINATORS)
+    )
+    print(
+        "분모: Tauri 커맨드 {commands}, config 키 {config_scalar_keys}+섹션 {config_sections}, "
+        "Action {actions}, Notice {notice_kinds}, 주소록 필드 {device_fields}".format(**DENOMINATORS)
+    )
+    print(
+        "부록 D 신규 variant {appendix_rows}행와 INVENTORY 3절 기존 번호 교집합 {intersection}건".format(
+            **appendix_info
+        )
+    )
+    print(
+        "M0-06 role_code_paths: exact 실재 {exact_paths}, glob {n_glob}개 매칭 1건 이상, "
+        "공유 허용 {shared_paths}건 썩은 예외 {stale_allowlist}, 차집합 {diff}, 잔여 파일 {residual_files}".format(
+            n_glob=len(path_info["glob_patterns"]), **path_info
+        )
+    )
+    print("시드 동결 선언 가능: role_code_paths 파일시스템 실재 대조 PASS")
     return 0
 
 

@@ -236,6 +236,7 @@ AGENT_PATH_EXCEPTIONS = {
         "client/src-tauri/src/host/gate.rs",
     ],
 }
+JOINT_PROTOCOL_MODULES = {"files.manager", "net.port-forward"}
 SYNTHETIC_EXTENSIONS = (60_000, 60_001, 60_002)
 SYNTHETIC_COALESCE = {60_002: "synthetic-coalesce"}
 SEED_VERSION = "0.1.0"
@@ -672,7 +673,7 @@ def parse_inventory_paths() -> dict[str, list[str]]:
     return paths
 
 
-def inventory_table(start: str, end: str) -> list[tuple[str, str]]:
+def inventory_table(start: str, end: str) -> list[tuple[str, list[str]]]:
     section = INVENTORY.split(start)[1]
     if end:
         section = section.split(end)[0]
@@ -684,10 +685,15 @@ def inventory_table(start: str, end: str) -> list[tuple[str, str]]:
         if len(cells) != 3:
             continue
         name_match = re.fullmatch(r"`([^`]+)`", cells[1])
-        module_match = re.fullmatch(r"`([^`]+)`", cells[2])
-        if not name_match or not module_match:
+        if not name_match:
             continue
-        rows.append((name_match.group(1), module_match.group(1)))
+        module_cell = cells[2].strip()
+        if not re.fullmatch(r"(?:`[^`]+`(?:, `[^`]+`)*)", module_cell):
+            continue
+        modules = re.findall(r"`([^`]+)`", module_cell)
+        if not modules:
+            continue
+        rows.append((name_match.group(1), modules))
     return rows
 
 
@@ -709,8 +715,8 @@ def parse_inventory_declarations() -> dict:
     notice = inventory_table("### Notice", "")
 
     expected = {
-        "HostMsg": (host_msg, 26),
-        "ControllerMsg": (controller_msg, 22),
+        "HostMsg": (host_msg, 32),
+        "ControllerMsg": (controller_msg, 28),
         "FileMsg": (file_msg, 8),
         "ControllerDatagram": (controller_datagram, 5),
         "HostDatagram": (host_datagram, 2),
@@ -718,9 +724,9 @@ def parse_inventory_declarations() -> dict:
         "actions": (actions, 21),
         "config_keys": (config_keys, 32),
         "shared_fields": (shared_fields, 16),
-        "SessionMode": (session_modes, 6),
+        "SessionMode": (session_modes, 7),
         "DeviceAction": (device_action, 4),
-        "Refusal": (refusal, 5),
+        "Refusal": (refusal, 6),
         "Notice": (notice, 9),
     }
     for label, (rows, count) in expected.items():
@@ -738,13 +744,15 @@ def parse_inventory_declarations() -> dict:
         ("DeviceAction", device_action),
         ("Refusal", refusal),
     ]:
-        for name, module_id in rows:
-            protocol_variants.setdefault(module_id, []).append(f"{prefix}::{name}")
+        for name, module_ids in rows:
+            for module_id in module_ids:
+                protocol_variants.setdefault(module_id, []).append(f"{prefix}::{name}")
 
-    def per_module(rows: list[tuple[str, str]]) -> dict[str, list[str]]:
+    def per_module(rows: list[tuple[str, list[str]]]) -> dict[str, list[str]]:
         result: dict[str, list[str]] = {}
-        for name, module_id in rows:
-            result.setdefault(module_id, []).append(name)
+        for name, module_ids in rows:
+            for module_id in module_ids:
+                result.setdefault(module_id, []).append(name)
         return result
 
     return {
@@ -987,6 +995,11 @@ def build_seeds() -> tuple[list[dict], dict]:
                     }
                 )
 
+        protocol_variants = declarations["protocol_variants"].get(module_id, [])
+        if is_new and module_id not in JOINT_PROTOCOL_MODULES:
+            protocol_variants = []
+        elif is_new and protocol_variants != ["SessionMode::ModuleStandalone"]:
+            fail(f"new module {module_id} unexpected protocol_variants {protocol_variants}")
         seeds.append(
             {
                 "schema_version": 1,
@@ -1002,9 +1015,7 @@ def build_seeds() -> tuple[list[dict], dict]:
                 "permissions": permissions_for(spec, permission_table),
                 "protocol": protocol,
                 "tombstone_extension_id": tombstone,
-                "protocol_variants": []
-                if is_new
-                else declarations["protocol_variants"].get(module_id, []),
+                "protocol_variants": protocol_variants,
                 "commands": [] if is_new else declarations["commands"].get(module_id, []),
                 "config_keys": config_keys,
                 "actions": [] if is_new else declarations["actions"].get(module_id, []),
@@ -1107,7 +1118,7 @@ def validate_and_measure(seeds: list[dict], meta: dict) -> dict:
         ),
     }
     expected_totals = {
-        "protocol_variants": 78,
+        "protocol_variants": 93,
         "commands": 31,
         "config_keys": 32,
         "actions": 21,
@@ -1136,6 +1147,13 @@ def validate_and_measure(seeds: list[dict], meta: dict) -> dict:
             "shared_fields",
             "provisional_declarations",
         ]:
+            if field == "protocol_variants" and seed["id"] in JOINT_PROTOCOL_MODULES:
+                if seed[field] != ["SessionMode::ModuleStandalone"]:
+                    fail(
+                        f"new module {seed['id']} must declare only "
+                        "SessionMode::ModuleStandalone (M0-05)"
+                    )
+                continue
             if seed[field]:
                 fail(f"new module {seed['id']} must keep {field} empty before entry")
         if seed["settings_schema"] is not None:
@@ -1398,7 +1416,7 @@ FIELD_SOURCES = [
         "protocol_variants",
         "value source",
         "INVENTORY sections 3, 4 and 7",
-        "Qualified identifiers (X::Y) owned by each existing module; new modules keep the pre-entry empty list.",
+        "Qualified identifiers (X::Y) owned by each existing module; new modules keep the pre-entry empty list except the M0-05 frozen joint SessionMode::ModuleStandalone declaration on files.manager and net.port-forward.",
     ),
     (
         "commands",

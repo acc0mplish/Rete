@@ -35,7 +35,7 @@
 | `permissions` | value source | PRD-1 section 7 Permission table and residual table | Declared permission set crossed with declaration roles and non-dash platform cells in canonical Permission then Role order. | 20 identifiers in 11/61 modules |
 | `protocol` | value source | PRD-2 appendix C and appendix G protocol number table | Some for the 18 advertised modules; None for the 14 tombstones and 29 unassigned modules. | 18/61 Some, 43/61 None |
 | `tombstone_extension_id` | value source | PRD-2 appendix C | Some assigned id for the 14 tombstones only; None for the other 47 seeds. | 14/61 Some, 47/61 None |
-| `protocol_variants` | value source | INVENTORY sections 3, 4 and 7 | Qualified identifiers (X::Y) owned by each existing module; new modules keep the pre-entry empty list. | 78 identifiers in 24/61 modules |
+| `protocol_variants` | value source | INVENTORY sections 3, 4 and 7 | Qualified identifiers (X::Y) owned by each existing module; new modules keep the pre-entry empty list except the M0-05 frozen joint SessionMode::ModuleStandalone declaration on files.manager and net.port-forward. | 93 identifiers in 26/61 modules |
 | `commands` | value source | INVENTORY section 5 Tauri commands | 31 Tauri command names owned by existing modules; new modules keep the pre-entry empty list. | 31 identifiers in 9/61 modules |
 | `config_keys` | value source | INVENTORY section 6 config keys and sections | 25 scalar keys plus 7 sections owned by existing modules; new modules keep the pre-entry empty list. | 32 identifiers in 18/61 modules |
 | `actions` | value source | INVENTORY section 5 Action variants | 21 Action variant names owned by existing modules; new modules keep the pre-entry empty list. | 21 identifiers in 14/61 modules |
@@ -62,7 +62,7 @@
 | `audit_events` | E-03 default | PRD-1 section 7 E-03 field table | Empty list for all 61 seeds. | 0/61 non-empty (all []) |
 | `lifecycle_hooks` | E-03 default | PRD-1 section 7 E-03 field table | Empty list for all 61 seeds. | 0/61 non-empty (all []) |
 
-표의 39필드와 시드 39필드는 양방향 차집합 0건이다(생성기 `--check`가 필드 집합·선언 합집합·빈 선언을 대조한다). 선언 합계: protocol_variants 78, commands 31, config_keys 32, actions 21, notice_kinds 9, shared_fields 16, provisional_declarations 4, depends_on 38, permissions 20.
+표의 39필드와 시드 39필드는 양방향 차집합 0건이다(생성기 `--check`가 필드 집합·선언 합집합·빈 선언을 대조한다). 선언 합계: protocol_variants 93, commands 31, config_keys 32, actions 21, notice_kinds 9, shared_fields 16, provisional_declarations 4, depends_on 38, permissions 20.
 
 ## 선언 값별 원본 대조
 
@@ -70,7 +70,7 @@
 
 | 모듈 | 필드 | 값 | 원본 |
 |---|---|---|---|
-| `core.proto` | `protocol_variants` | SessionMode::Desktop, Refusal::Incompatible | INVENTORY sections 3, 4, 7 |
+| `core.proto` | `protocol_variants` | HostMsg::ModuleControl, HostMsg::ModuleBulk, HostMsg::CapabilityUpdate, HostMsg::ApprovalNotice, HostMsg::ModuleRefusal, HostMsg::ApprovalCancel, ControllerMsg::ModuleControl, ControllerMsg::ModuleBulk, ControllerMsg::CapabilityUpdate, ControllerMsg::ApprovalCancel, ControllerMsg::ApprovalNotice, ControllerMsg::ModuleRefusal, SessionMode::Desktop, Refusal::Incompatible, Refusal::ModuleStandaloneUnavailable | INVENTORY sections 3, 4, 7 |
 | `core.proto` | `role_code_paths` | host=[crates/airhand-proto/src/,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; controller=[crates/airhand-proto/src/,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; relay=[crates/airhand-proto/src/,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; agent=[crates/airhand-proto/src/,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; local=[crates/airhand-proto/src/,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; server=[crates/airhand-proto/src/,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `core.link` | `protocol_variants` | ControllerDatagram::Ping, ControllerDatagram::Ack, ControllerDatagram::Echo, ControllerDatagram::Lost, ControllerDatagram::Report, HostDatagram::Pong, HostDatagram::Probe | INVENTORY sections 3, 4, 7 |
 | `core.link` | `config_keys` | server, server_fp, relay, server_trust | INVENTORY section 6 |
@@ -307,6 +307,7 @@
 | `audit.collect` | `tombstone_extension_id` | 1002 | PRD-2 appendix C |
 | `files.manager` | `permissions` | FileAccess@Host[Windows,Macos,Linux,Ios]; FileAccess@Controller[Windows,Macos,Linux,Ios,Web]; FileAccess@Agent[Windows,Macos,Linux] | PRD-1 Permission table |
 | `files.manager` | `protocol` | ext=1003 wire=1..1 floor=1 lanes=[Control,Bulk] max_frame=2097152 queue=8388608 drop=Never subs=4 | PRD-2 appendix C/G |
+| `files.manager` | `protocol_variants` | SessionMode::ModuleStandalone | INVENTORY sections 3, 4, 7 |
 | `files.manager` | `advertised_actions` | host=[list,transfer,delete] controller=[,,] | PRD-2 appendix I |
 | `files.manager` | `read_only_semantics` | DownloadOnly | PRD-1 section 6 |
 | `files.manager` | `session_modes` | Desktop, ModuleStandalone | PRD-1 residual table |
@@ -316,6 +317,7 @@
 | `automation.mcp` | `tombstone_extension_id` | 1005 | PRD-2 appendix C |
 | `automation.mcp` | `policy_tags` | shell | PRD-3 section 9 reverse map |
 | `net.port-forward` | `protocol` | ext=1006 wire=1..1 floor=1 lanes=[Control,Bulk] max_frame=2097152 queue=4194304 drop=Never subs=16 | PRD-2 appendix C/G |
+| `net.port-forward` | `protocol_variants` | SessionMode::ModuleStandalone | INVENTORY sections 3, 4, 7 |
 | `net.port-forward` | `advertised_actions` | host=[open,close] controller=[,] | PRD-2 appendix I |
 | `net.port-forward` | `session_modes` | Desktop, ModuleStandalone | PRD-1 residual table |
 | `net.port-forward` | `policy_tags` | network | PRD-3 section 9 reverse map |

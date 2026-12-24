@@ -352,10 +352,11 @@ async fn old_host_answers_mode_6_with_malformed() {
             let host = Host::knowing(&me);
             let wire = intro_wire(NEW, Mode::ModuleStandalone, range, caps.then_some(CAPS));
             let (c, h) = to_old_host(&host, &me, pattern, wire).await;
-            assert!(h.unwrap_err().to_string().contains("unknown session mode"));
+            // M0-05 recognizes mode 6, so the host now reaches the version check.
+            assert!(h.is_err());
             assert_eq!(
                 problem(c),
-                Problem::failed("end-to-end handshake failed: Malformed")
+                Problem::failed("the host refused the connection (Incompatible)")
             );
             let wire = intro_wire(1, Mode::Desktop, false, None);
             let (c, h) = to_old_host(&host, &me, Pattern::Known, wire).await;
@@ -363,7 +364,8 @@ async fn old_host_answers_mode_6_with_malformed() {
         }
     }
 
-    // The raw reply: error only, exactly one frame, then the stream closes.
+    // The raw reply: M0-05 decodes mode 6 and the SESSION_VERSION mismatch becomes a
+    // sealed Incompatible verdict instead of a plaintext Malformed error.
     let host = Host::knowing(&me);
     let wire = intro_wire(NEW, Mode::ModuleStandalone, true, Some(CAPS));
     let (_, first) = initiate_raw(&me, &host, Pattern::Known, wire, NEW);
@@ -374,20 +376,20 @@ async fn old_host_answers_mode_6_with_malformed() {
     let mut buf = Vec::new();
     assert!(read_frame(&mut c, MAX_MSG, &mut buf).await.unwrap());
     let reply: HandshakeReply = framing::decode_known(&buf).unwrap();
-    assert_eq!(reply.error, Some(HandshakeError::Malformed));
-    assert!(reply.noise.is_none() && reply.verdict.is_none());
+    assert_eq!(reply.error, None);
+    assert!(reply.noise.is_some() && reply.verdict.is_some());
     assert!(!read_frame(&mut c, MAX_MSG, &mut buf).await.unwrap());
 }
 
-/// Judgement 3: refusal 5 arrives as `Unknown(5)`.
+/// Judgement 3: refusal 5 is now the known `ModuleStandaloneUnavailable` variant (M0-05).
 #[tokio::test]
 async fn old_controller_reads_refusal_5_as_unknown() {
     let wire = verdict_wire(1, Some(5), false, false);
     let verdict: HostVerdict = framing::decode_known(&wire).unwrap();
-    assert_eq!(verdict.refused, Some(Refusal::Unknown(5)));
+    assert_eq!(verdict.refused, Some(Refusal::ModuleStandaloneUnavailable));
     assert_eq!(
         to_old_controller(&wire).await.unwrap_err().to_string(),
-        "the host refused the connection (Unknown(5))"
+        "the host refused the connection (ModuleStandaloneUnavailable)"
     );
     // From a real SESSION 2 host the version check comes first.
     let r = to_old_controller(&verdict_wire(NEW, Some(5), false, false)).await;

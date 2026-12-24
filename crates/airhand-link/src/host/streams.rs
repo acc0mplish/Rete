@@ -343,7 +343,15 @@ pub(crate) fn request(m: ControllerMsg) -> Option<Request> {
         }
         ControllerMsg::Terminal(Some(t)) => Request::Terminal(t),
         // 直连的回答交给直连任务，剪贴板里的文件交给 Files（都在读任务里）；对方版本新增的终端消息跳过
-        ControllerMsg::Direct(_) | ControllerMsg::Files(_) | ControllerMsg::Terminal(None) => {
+        ControllerMsg::Direct(_)
+        | ControllerMsg::Files(_)
+        | ControllerMsg::Terminal(None)
+        | ControllerMsg::ModuleControl(_)
+        | ControllerMsg::ModuleBulk(_)
+        | ControllerMsg::CapabilityUpdate(_)
+        | ControllerMsg::ApprovalCancel(_)
+        | ControllerMsg::ApprovalNotice(_)
+        | ControllerMsg::ModuleRefusal(_) => {
             return None;
         }
         // SESSION 2 approval and refusal notices are delivered by the M1 approval channel.

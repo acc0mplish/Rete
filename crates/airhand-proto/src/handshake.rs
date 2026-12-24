@@ -417,6 +417,8 @@ pub enum SessionMode {
     Extension(ExtensionResolution),
     /// 仅限已配对的双方，解开本次握手的 Confirm 后执行一次，返回结果就结束。
     DeviceAction(DeviceAction),
+    /// Standalone module session without a desktop session (SESSION 2 append, wire value 6).
+    ModuleStandalone,
 }
 
 impl<C> Encode<C> for SessionMode {
@@ -432,6 +434,7 @@ impl<C> Encode<C> for SessionMode {
             Self::ViewOnly => e.u8(3)?,
             Self::Extension(size) => e.array(3)?.u8(4)?.u32(size.width)?.u32(size.height)?,
             Self::DeviceAction(action) => e.array(2)?.u8(5)?.encode(action)?,
+            Self::ModuleStandalone => e.u8(6)?,
         };
         Ok(())
     }
@@ -459,6 +462,7 @@ impl<'b, C> Decode<'b, C> for SessionMode {
         match d.u8()? {
             2 => Ok(Self::Application),
             3 => Ok(Self::ViewOnly),
+            6 => Ok(Self::ModuleStandalone),
             _ => Err(minicbor::decode::Error::message("unknown session mode")),
         }
     }
@@ -574,6 +578,8 @@ open_enum! {
         TerminalUnavailable = 2 => "terminalUnavailable",
         ApplicationUnavailable = 3 => "applicationUnavailable",
         ExtensionUnavailable = 4 => "extensionUnavailable",
+        /// Standalone module session requested but no declared module is available
+        ModuleStandaloneUnavailable = 5 => "moduleStandaloneUnavailable",
     }
 }
 

@@ -97,7 +97,10 @@ impl Place {
             | HostMsg::Files(_)
             // 终端的输出按顺序排队（排满了稍后再试，见 super::terminal）
             | HostMsg::Terminal(_)
-            // SESSION 2 approval and refusal notices share the control lane queue.
+            // SESSION 2 envelope, capability, approval and refusal notices are queued.
+            | HostMsg::ModuleControl(_)
+            | HostMsg::ModuleBulk(_)
+            | HostMsg::CapabilityUpdate(_)
             | HostMsg::ApprovalNotice(_)
             | HostMsg::ModuleRefusal(_)
             | HostMsg::ApprovalCancel(_) => queued(None),
