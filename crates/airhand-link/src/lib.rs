@@ -60,6 +60,7 @@ mod queue;
 pub mod refs;
 #[cfg(feature = "client")]
 pub mod secure;
+pub mod standalone;
 #[cfg(feature = "client")]
 pub mod tasks;
 #[cfg(feature = "client")]

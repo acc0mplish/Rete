@@ -894,6 +894,13 @@ pub trait Gate: Send + Sync + 'static {
     fn session_policy(&self) -> SessionPolicy {
         SessionPolicy::release()
     }
+    /// Declared `ModuleStandalone` modules and their compile/platform
+    /// availability on this host. The default is empty, so hosts without a
+    /// compiled declared module refuse `ModuleStandalone` at the coarse
+    /// verdict stage with `Refusal::ModuleStandaloneUnavailable`.
+    fn standalone_modules(&self) -> Vec<crate::standalone::DeclaredStandaloneModule> {
+        Vec::new()
+    }
 }
 
 /// 被控端为什么让这个控制端进来
@@ -1119,6 +1126,13 @@ where
         }
         SessionMode::Extension(size) if locked || !size.valid() || !p.gate.extension() => {
             Some(Refusal::ExtensionUnavailable)
+        }
+        SessionMode::ModuleStandalone => {
+            let declared = p.gate.standalone_modules();
+            match crate::standalone::host_standalone_coarse(true, true, &declared) {
+                crate::standalone::HostCoarseDecision::Accept => None,
+                crate::standalone::HostCoarseDecision::Refuse(refusal) => Some(refusal.refusal()),
+            }
         }
         _ => None,
     });
