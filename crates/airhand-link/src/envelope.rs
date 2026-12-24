@@ -644,6 +644,21 @@ impl PeerQueues {
                 if !is_data {
                     return EnqueueOutcome::RefuseRequired { reason: 14 };
                 }
+                let droppable: usize = self
+                    .modules
+                    .get(&ext)
+                    .map_or(0, |queue| queue.bulk.iter().map(|old| old.frame_len).sum());
+                let queue_bytes = self.module_bytes(ext);
+                if queue_bytes
+                    .saturating_sub(droppable)
+                    .saturating_add(frame.frame_len)
+                    > cap
+                {
+                    // Even dropping every queued bulk Data frame cannot fit the
+                    // new frame (for example when control frames fill the cap).
+                    // Do not evict existing data that would not make room.
+                    return EnqueueOutcome::DroppedNew(EnqueueReject::DropOldestNoTarget);
+                }
                 let mut dropped = 0usize;
                 loop {
                     let queue = self.modules.get_mut(&ext).expect("module queue exists");
@@ -793,21 +808,20 @@ impl PeerQueues {
         } else {
             self.single_module = None;
             self.single_control_streak = 0;
-            let control_candidates: Vec<u16> = waiting
-                .iter()
-                .copied()
-                .filter(|id| {
-                    self.modules
-                        .get(id)
-                        .is_some_and(|queue| !queue.control.is_empty())
-                })
-                .collect();
-            if !control_candidates.is_empty() {
-                let picked = self.pick_round_robin(&control_candidates);
-                return self.pop_control(picked);
-            }
+            // Multiple modules are waiting: round-robin across all of them,
+            // regardless of lane, so a bulk-only module cannot starve behind
+            // another module's control stream. Within the selected module,
+            // control frames take priority over its own bulk frames.
             let picked = self.pick_round_robin(&waiting);
-            self.pop_bulk(picked)
+            let has_control = self
+                .modules
+                .get(&picked)
+                .is_some_and(|queue| !queue.control.is_empty());
+            if has_control {
+                self.pop_control(picked)
+            } else {
+                self.pop_bulk(picked)
+            }
         }
     }
 
@@ -923,6 +937,8 @@ pub enum DiscardReason {
     OpenerPreAcceptDataViolation,
     /// M-37 frame oversize.
     FrameOversize,
+    /// Header extension_id does not match the subsession's module.
+    ExtensionIdMismatch,
     /// Module does not declare the bulk lane.
     BulkLaneNotSupported,
     /// Module uses legacy zero sentinel; envelope rules do not apply.
@@ -1737,7 +1753,10 @@ impl EnvelopeEndpoint {
         if negotiated.selected_wire < low || negotiated.selected_wire > protocol.wire_max {
             return self.invalid_accept_close(subsession_id, 14);
         }
-        if negotiated.expires_in_secs == Some(0) || negotiated.subsession_limit == 0 {
+        if negotiated.expires_in_secs == Some(0)
+            || negotiated.subsession_limit == 0
+            || negotiated.subsession_limit > protocol.max_subsessions
+        {
             return self.invalid_accept_close(subsession_id, 14);
         }
         let selected = negotiated.selected_wire;
@@ -1831,6 +1850,9 @@ impl EnvelopeEndpoint {
         };
         if subsession.state == SubsessionState::Closed {
             return discard(DiscardReason::PostCloseDataAccept);
+        }
+        if header.extension_id != subsession.extension_id {
+            return discard(DiscardReason::ExtensionIdMismatch);
         }
         if header.negotiated.is_some() || header.payload.is_some() || header.refuse_reason.is_none()
         {
@@ -2099,6 +2121,9 @@ impl EnvelopeEndpoint {
         if subsession.state == SubsessionState::Closed {
             return discard(DiscardReason::PostCloseDataAccept);
         }
+        if header.extension_id != subsession.extension_id {
+            return discard(DiscardReason::ExtensionIdMismatch);
+        }
         if header.negotiated.is_some() || header.refuse_reason.is_some() {
             return discard(DiscardReason::DataCloseForbiddenField);
         }
@@ -2242,12 +2267,15 @@ impl EnvelopeEndpoint {
         if self.side == subsession.opener {
             return Err(EnvelopeError::InvalidState);
         }
-        if constraints.expires_in_secs == Some(0) || constraints.subsession_limit == 0 {
-            return Err(EnvelopeError::InvalidConstraint);
-        }
         let Some(protocol) = self.protocols.get(&subsession.extension_id).cloned() else {
             return Err(EnvelopeError::UnknownModule);
         };
+        if constraints.expires_in_secs == Some(0)
+            || constraints.subsession_limit == 0
+            || constraints.subsession_limit > protocol.max_subsessions
+        {
+            return Err(EnvelopeError::InvalidConstraint);
+        }
         let peer_range = self.peer_advertised.get(&subsession.extension_id).copied();
         let selected = match negotiate_wire(&protocol, peer_range) {
             Ok(selected) => selected,
@@ -2451,6 +2479,18 @@ impl EnvelopeEndpoint {
         let wire_version = subsession
             .selected_wire
             .unwrap_or(subsession.open_wire_version);
+        let (payload, close_reason) = match reason {
+            None => (None, None),
+            Some(name) => {
+                let code = parse_close_payload(Some(name.as_bytes()));
+                let code = match code {
+                    ClosePayload::Absent => 14,
+                    ClosePayload::Reason(code) => normalize_refuse_reason(code),
+                };
+                let canonical = reason_name(code).unwrap_or("temporarily_unavailable");
+                (Some(canonical.as_bytes().to_vec()), Some(code))
+            }
+        };
         let header = EnvelopeHeader {
             extension_id: subsession.extension_id,
             kind: EnvelopeKind::Close,
@@ -2459,14 +2499,9 @@ impl EnvelopeEndpoint {
             envelope_generation: subsession.generation,
             negotiated: None,
             refuse_reason: None,
-            payload: reason.map(|name| name.as_bytes().to_vec()),
+            payload,
         };
         self.queues.enqueue_close(self.side, header.clone());
-        let close_reason = reason.map(|name| parse_close_payload(Some(name.as_bytes())));
-        let close_reason = match close_reason {
-            None | Some(ClosePayload::Absent) => None,
-            Some(ClosePayload::Reason(code)) => Some(code),
-        };
         self.close_subsession(subsession_id, close_reason);
         Ok(header)
     }

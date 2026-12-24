@@ -25,7 +25,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | config 섹션 | 7 | — | — |
 | Action | 21 | — | — |
 | 주소록 필드 | 16 | — | — |
-| 소스 파일 (테스트 제외) | 330 | — | — |
+| 소스 파일 (테스트 제외) | 332 | — | — |
 
 세션 variant 합계는 60종, 데이터그램 합계는 7종이다. `SIGNAL_VERSION`=10, `SESSION_VERSION`=1.
 

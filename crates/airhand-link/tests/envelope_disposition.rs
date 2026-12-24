@@ -920,3 +920,126 @@ fn refuse_reserved_reason_normalize() {
     );
     assert_eq!(ctrl.subsession_state(id), Some(SubsessionState::Closed));
 }
+
+#[test]
+fn wrong_extension_refuse_and_close_do_not_close_other_module() {
+    let mut host = host_with_open(EXT_NEVER, 1);
+    let wrong_refuse = refuse_header(EXT_DROP, 1, 1, 1, 4);
+    expect_discard(
+        host.receive_cbor(&incoming(EnvelopeSide::Host, &wrong_refuse)),
+        DiscardReason::ExtensionIdMismatch,
+    );
+    assert_eq!(host.subsession_state(1), Some(SubsessionState::Opening));
+    assert!(host.drain_outbound().is_empty());
+
+    let wrong_close = close_header(EXT_DROP, 1, 1, 1, None);
+    expect_discard(
+        host.receive_cbor(&incoming(EnvelopeSide::Host, &wrong_close)),
+        DiscardReason::ExtensionIdMismatch,
+    );
+    assert_eq!(host.subsession_state(1), Some(SubsessionState::Opening));
+
+    let mut host = host_active(EXT_NEVER, 1);
+    expect_discard(
+        host.receive_cbor(&incoming(EnvelopeSide::Host, &wrong_refuse)),
+        DiscardReason::ExtensionIdMismatch,
+    );
+    expect_discard(
+        host.receive_cbor(&incoming(EnvelopeSide::Host, &wrong_close)),
+        DiscardReason::ExtensionIdMismatch,
+    );
+    assert_eq!(host.subsession_state(1), Some(SubsessionState::Active));
+    assert!(host.drain_outbound().is_empty());
+}
+
+#[test]
+fn accept_subsession_limit_above_protocol_max_rejected() {
+    let max = synthetic_protocol(EXT_NEVER).max_subsessions;
+    // Local Accept API rejects a limit above protocol.max_subsessions.
+    let mut host = host_with_open(EXT_NEVER, 1);
+    assert_eq!(
+        host.send_accept(
+            1,
+            AcceptConstraints {
+                read_only: false,
+                expires_in_secs: None,
+                subsession_limit: max + 1,
+            }
+        ),
+        Err(airhand_link::envelope::EnvelopeError::InvalidConstraint)
+    );
+    assert_eq!(host.subsession_state(1), Some(SubsessionState::Opening));
+    assert!(host.drain_outbound().is_empty());
+    assert!(
+        host.send_accept(
+            1,
+            AcceptConstraints {
+                read_only: false,
+                expires_in_secs: None,
+                subsession_limit: max,
+            }
+        )
+        .is_ok()
+    );
+    assert_eq!(host.subsession_state(1), Some(SubsessionState::Active));
+
+    // Received Accept with limit above local protocol.max_subsessions closes.
+    let (mut ctrl, id) = controller_opening(EXT_NEVER);
+    let accept = accept_header(EXT_NEVER, id, 1, 1, false, None, max + 1);
+    let result = ctrl.receive_cbor(&incoming(EnvelopeSide::Controller, &accept));
+    assert!(matches!(
+        result.outcome,
+        FrameOutcome::InvalidAcceptClosed {
+            subsession_id,
+            reason: 14
+        } if subsession_id == id
+    ));
+    expect_close(&mut ctrl, b"temporarily_unavailable");
+    assert_eq!(ctrl.subsession_state(id), Some(SubsessionState::Closed));
+}
+
+#[test]
+fn drop_oldest_preserves_existing_frames_when_new_frame_cannot_fit() {
+    let mut queues = PeerQueues::new(synthetic_protocols());
+    let cap = synthetic_protocol(EXT_DROP).queue_bytes as usize;
+    // Control frames occupy 655_360 bytes; one bulk Data frame holds the rest.
+    for id in 0..10u32 {
+        let control = sized_frame(
+            EnvelopeSide::Controller,
+            open_header(EXT_DROP, 1, 1 + id * 2, 1),
+            65_536,
+        );
+        assert_eq!(queues.enqueue_module(control), EnqueueOutcome::Enqueued);
+    }
+    let bulk_len = cap - 655_360;
+    let old = sized_frame(
+        EnvelopeSide::Controller,
+        data_header(EXT_DROP, 31, 1, 1, Some(vec![0xaa])),
+        bulk_len,
+    );
+    assert_eq!(queues.enqueue_module(old), EnqueueOutcome::Enqueued);
+    assert_eq!(queues.module_bytes(EXT_DROP), cap);
+    assert_eq!(queues.queued_bulk_frames(EXT_DROP), 1);
+
+    // Even dropping the only bulk frame leaves insufficient room.
+    let new = sized_frame(
+        EnvelopeSide::Controller,
+        data_header(EXT_DROP, 33, 1, 1, Some(vec![0xbb])),
+        500_000,
+    );
+    assert_eq!(
+        queues.enqueue_module(new),
+        EnqueueOutcome::DroppedNew(EnqueueReject::DropOldestNoTarget)
+    );
+    assert_eq!(queues.module_bytes(EXT_DROP), cap);
+    assert_eq!(queues.queued_bulk_frames(EXT_DROP), 1);
+    let mut retained = Vec::new();
+    while let Some(frame) = queues.next() {
+        if let Some(header) = frame.header {
+            if header.kind == EnvelopeKind::Data {
+                retained.push(header.payload);
+            }
+        }
+    }
+    assert_eq!(retained, vec![Some(vec![0xaa])]);
+}

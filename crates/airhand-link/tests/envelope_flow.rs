@@ -995,3 +995,111 @@ fn header_extension_id_mismatch_discard() {
     );
     assert_eq!(ctrl.subsession_state(id), Some(SubsessionState::Active));
 }
+
+#[test]
+fn mixed_lane_round_robin_prevents_bulk_only_starvation() {
+    for (control_ext, bulk_ext) in [(EXT_NEVER, EXT_DROP), (EXT_DROP, EXT_NEVER)] {
+        let mut queues = PeerQueues::new(synthetic_protocols());
+        for id in 0..12u32 {
+            let control = frame(
+                EnvelopeSide::Controller,
+                open_header(control_ext, 1, 1 + id * 2, 1),
+            );
+            assert_eq!(queues.enqueue_module(control), EnqueueOutcome::Enqueued);
+        }
+        for id in 0..6u32 {
+            let bulk = frame(
+                EnvelopeSide::Controller,
+                data_header(bulk_ext, 3 + id * 2, 1, 1, Some(vec![id as u8])),
+            );
+            assert_eq!(queues.enqueue_module(bulk), EnqueueOutcome::Enqueued);
+        }
+        let first_two: Vec<_> = (0..2).map(|_| queues.next().unwrap()).collect();
+        assert!(
+            first_two
+                .iter()
+                .any(|queued| queued.extension_id == Some(bulk_ext)
+                    && queued.lane == EnvelopeLane::Bulk),
+            "bulk-only module must progress among multiple waiting modules: {first_two:?}"
+        );
+        let mut order = first_two
+            .iter()
+            .map(|queued| queued.extension_id.unwrap())
+            .collect::<Vec<_>>();
+        for _ in 2..12 {
+            order.push(queues.next().unwrap().extension_id.unwrap());
+        }
+        for pair in order.windows(2) {
+            assert_ne!(
+                pair[0], pair[1],
+                "mixed-lane round-robin must alternate modules: {order:?}"
+            );
+        }
+        assert!(order.contains(&bulk_ext));
+    }
+}
+
+#[test]
+fn send_close_normalizes_reason_to_valid_reason_name() {
+    let (mut ctrl, id) = {
+        let mut ctrl = controller_endpoint(all_protocols());
+        let sent = ctrl.send_open(EXT_NEVER, &empty_params()).unwrap();
+        ctrl.drain_outbound();
+        let accept = accept_header(EXT_NEVER, sent.subsession_id, 1, 1, false, None, 4);
+        assert!(matches!(
+            ctrl.receive_cbor(&incoming(EnvelopeSide::Controller, &accept))
+                .outcome,
+            FrameOutcome::Accepted { .. }
+        ));
+        (ctrl, sent.subsession_id)
+    };
+    let close = ctrl.send_close(id, Some("not-a-real-reason")).unwrap();
+    assert_eq!(
+        close.payload.as_deref(),
+        Some(b"temporarily_unavailable".as_slice())
+    );
+    let queued = ctrl.pop_outbound().unwrap();
+    assert_eq!(
+        queued
+            .header
+            .as_ref()
+            .and_then(|header| header.payload.as_deref()),
+        Some(b"temporarily_unavailable".as_slice())
+    );
+
+    let (mut ctrl, id) = {
+        let mut ctrl = controller_endpoint(all_protocols());
+        let sent = ctrl.send_open(EXT_NEVER, &empty_params()).unwrap();
+        ctrl.drain_outbound();
+        let accept = accept_header(EXT_NEVER, sent.subsession_id, 1, 1, false, None, 4);
+        ctrl.receive_cbor(&incoming(EnvelopeSide::Controller, &accept));
+        (ctrl, sent.subsession_id)
+    };
+    let close = ctrl.send_close(id, Some("policy_denied")).unwrap();
+    assert_eq!(close.payload.as_deref(), Some(b"policy_denied".as_slice()));
+
+    let (mut ctrl, id) = {
+        let mut ctrl = controller_endpoint(all_protocols());
+        let sent = ctrl.send_open(EXT_NEVER, &empty_params()).unwrap();
+        ctrl.drain_outbound();
+        let accept = accept_header(EXT_NEVER, sent.subsession_id, 1, 1, false, None, 4);
+        ctrl.receive_cbor(&incoming(EnvelopeSide::Controller, &accept));
+        (ctrl, sent.subsession_id)
+    };
+    let close = ctrl.send_close(id, Some("quota_exceeded")).unwrap();
+    assert_eq!(
+        close.payload.as_deref(),
+        Some(b"temporarily_unavailable".as_slice())
+    );
+
+    let (mut ctrl, id) = {
+        let mut ctrl = controller_endpoint(all_protocols());
+        let sent = ctrl.send_open(EXT_NEVER, &empty_params()).unwrap();
+        ctrl.drain_outbound();
+        let accept = accept_header(EXT_NEVER, sent.subsession_id, 1, 1, false, None, 4);
+        ctrl.receive_cbor(&incoming(EnvelopeSide::Controller, &accept));
+        (ctrl, sent.subsession_id)
+    };
+    let close = ctrl.send_close(id, None).unwrap();
+    assert_eq!(close.payload, None);
+}
