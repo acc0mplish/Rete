@@ -1,0 +1,1654 @@
+{
+ "schema_version": 1,
+ "harness": "crates/airhand-module/scripts/m0_17_harness.py",
+ "oracle": "crates/airhand-module/seeds/profile_matrix.json",
+ "provisional": true,
+ "stage": "M1",
+ "counts": {
+  "cells": 19,
+  "build_cells": 15,
+  "seed_calc_cells": 4,
+  "gate_strength_cells": 6,
+  "deferred_cells": 13
+ },
+ "summary": {
+  "cells": 19,
+  "pass": 4,
+  "fail": 0,
+  "not_run": 15,
+  "deferred_fail": 0,
+  "gate_cells": 6,
+  "gate_pass": 0,
+  "gate_fail": 6
+ },
+ "cells": [
+  {
+   "id": "full-windows",
+   "profile": "full",
+   "platforms": [
+    "Windows"
+   ],
+   "platform_label": "Windows",
+   "group": "build",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "full_release_zero_m1_deferred",
+   "expected_count": 62,
+   "excluded_module_count": 21,
+   "shared_retained": [
+    [
+     "clipboard.backend",
+     "Host"
+    ],
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Host"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "display.topology",
+     "Host"
+    ],
+    [
+     "media.opus",
+     "Host"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "session.diagnostics",
+     "Host"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ],
+    [
+     "usb.dock",
+     "Host"
+    ]
+   ],
+   "build_definition": {
+    "cargo_workspace": "client/src-tauri",
+    "no_default_features": true,
+    "features": [
+     "profile-full"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "2": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "3": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "4": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    }
+   },
+   "blocking": false,
+   "seed_precheck": {
+    "status": "pass",
+    "computed_count": 62,
+    "missing": [],
+    "extra": []
+   },
+   "verdict": "not_run"
+  },
+  {
+   "id": "full-macos",
+   "profile": "full",
+   "platforms": [
+    "Macos"
+   ],
+   "platform_label": "macOS",
+   "group": "build",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "full_release_zero_m1_deferred",
+   "expected_count": 59,
+   "excluded_module_count": 21,
+   "shared_retained": [
+    [
+     "clipboard.backend",
+     "Host"
+    ],
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Host"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "display.topology",
+     "Host"
+    ],
+    [
+     "media.metal-decode",
+     "Controller"
+    ],
+    [
+     "media.opus",
+     "Host"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "session.diagnostics",
+     "Host"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ]
+   ],
+   "build_definition": {
+    "cargo_workspace": "client/src-tauri",
+    "no_default_features": true,
+    "features": [
+     "profile-full"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "2": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "3": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "4": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    }
+   },
+   "blocking": false,
+   "seed_precheck": {
+    "status": "pass",
+    "computed_count": 59,
+    "missing": [],
+    "extra": []
+   },
+   "verdict": "not_run"
+  },
+  {
+   "id": "full-linux",
+   "profile": "full",
+   "platforms": [
+    "Linux"
+   ],
+   "platform_label": "Linux",
+   "group": "build",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "full_release_zero_m1_deferred",
+   "expected_count": 55,
+   "excluded_module_count": 24,
+   "shared_retained": [
+    [
+     "clipboard.backend",
+     "Host"
+    ],
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Host"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "display.topology",
+     "Host"
+    ],
+    [
+     "media.opus",
+     "Host"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "session.diagnostics",
+     "Host"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ],
+    [
+     "usb.dock",
+     "Host"
+    ]
+   ],
+   "build_definition": {
+    "cargo_workspace": "client/src-tauri",
+    "no_default_features": true,
+    "features": [
+     "profile-full"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "2": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "3": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "4": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    }
+   },
+   "blocking": false,
+   "seed_precheck": {
+    "status": "pass",
+    "computed_count": 55,
+    "missing": [],
+    "extra": []
+   },
+   "verdict": "not_run"
+  },
+  {
+   "id": "controller-windows",
+   "profile": "controller",
+   "platforms": [
+    "Windows"
+   ],
+   "platform_label": "Windows",
+   "group": "build",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "host_only_zero_m1_deferred",
+   "expected_count": 28,
+   "excluded_module_count": 33,
+   "shared_retained": [
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ]
+   ],
+   "build_definition": {
+    "cargo_workspace": "client/src-tauri",
+    "no_default_features": true,
+    "features": [
+     "profile-controller"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "2": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "3": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "4": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    }
+   },
+   "blocking": false,
+   "seed_precheck": {
+    "status": "pass",
+    "computed_count": 28,
+    "missing": [],
+    "extra": []
+   },
+   "verdict": "not_run"
+  },
+  {
+   "id": "controller-macos",
+   "profile": "controller",
+   "platforms": [
+    "Macos"
+   ],
+   "platform_label": "macOS",
+   "group": "build",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "host_only_zero_m1_deferred",
+   "expected_count": 29,
+   "excluded_module_count": 32,
+   "shared_retained": [
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "media.metal-decode",
+     "Controller"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ]
+   ],
+   "build_definition": {
+    "cargo_workspace": "client/src-tauri",
+    "no_default_features": true,
+    "features": [
+     "profile-controller"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "2": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "3": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "4": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    }
+   },
+   "blocking": false,
+   "seed_precheck": {
+    "status": "pass",
+    "computed_count": 29,
+    "missing": [],
+    "extra": []
+   },
+   "verdict": "not_run"
+  },
+  {
+   "id": "controller-linux",
+   "profile": "controller",
+   "platforms": [
+    "Linux"
+   ],
+   "platform_label": "Linux",
+   "group": "build",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "host_only_zero_m1_deferred",
+   "expected_count": 27,
+   "excluded_module_count": 34,
+   "shared_retained": [
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ]
+   ],
+   "build_definition": {
+    "cargo_workspace": "client/src-tauri",
+    "no_default_features": true,
+    "features": [
+     "profile-controller"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "2": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "3": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "4": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    }
+   },
+   "blocking": false,
+   "seed_precheck": {
+    "status": "pass",
+    "computed_count": 27,
+    "missing": [],
+    "extra": []
+   },
+   "verdict": "not_run"
+  },
+  {
+   "id": "agent-windows",
+   "profile": "agent",
+   "platforms": [
+    "Windows"
+   ],
+   "platform_label": "Windows",
+   "group": "build",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "outside_agent_seed_m1_deferred",
+   "expected_count": 5,
+   "excluded_module_count": 56,
+   "shared_retained": [],
+   "build_definition": {
+    "cargo_workspace": "client/src-tauri",
+    "no_default_features": true,
+    "features": [
+     "profile-agent"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "2": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "3": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "4": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    }
+   },
+   "blocking": false,
+   "seed_precheck": {
+    "status": "pass",
+    "computed_count": 5,
+    "missing": [],
+    "extra": []
+   },
+   "verdict": "not_run"
+  },
+  {
+   "id": "agent-macos",
+   "profile": "agent",
+   "platforms": [
+    "Macos"
+   ],
+   "platform_label": "macOS",
+   "group": "build",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "outside_agent_seed_m1_deferred",
+   "expected_count": 5,
+   "excluded_module_count": 56,
+   "shared_retained": [],
+   "build_definition": {
+    "cargo_workspace": "client/src-tauri",
+    "no_default_features": true,
+    "features": [
+     "profile-agent"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "2": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "3": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "4": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    }
+   },
+   "blocking": false,
+   "seed_precheck": {
+    "status": "pass",
+    "computed_count": 5,
+    "missing": [],
+    "extra": []
+   },
+   "verdict": "not_run"
+  },
+  {
+   "id": "agent-linux",
+   "profile": "agent",
+   "platforms": [
+    "Linux"
+   ],
+   "platform_label": "Linux",
+   "group": "build",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "outside_agent_seed_m1_deferred",
+   "expected_count": 5,
+   "excluded_module_count": 56,
+   "shared_retained": [],
+   "build_definition": {
+    "cargo_workspace": "client/src-tauri",
+    "no_default_features": true,
+    "features": [
+     "profile-agent"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "2": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "3": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "4": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    }
+   },
+   "blocking": false,
+   "seed_precheck": {
+    "status": "pass",
+    "computed_count": 5,
+    "missing": [],
+    "extra": []
+   },
+   "verdict": "not_run"
+  },
+  {
+   "id": "test-no-terminal-windows",
+   "profile": "full",
+   "platforms": [
+    "Windows"
+   ],
+   "platform_label": "Windows",
+   "group": "build",
+   "strength": "gate",
+   "stage": "M1",
+   "criterion_4_basis": "test_exclusion_unit",
+   "expected_count": 60,
+   "excluded_module_count": 22,
+   "shared_retained": [
+    [
+     "clipboard.backend",
+     "Host"
+    ],
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Host"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "display.topology",
+     "Host"
+    ],
+    [
+     "media.opus",
+     "Host"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "session.diagnostics",
+     "Host"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ],
+    [
+     "usb.dock",
+     "Host"
+    ]
+   ],
+   "build_definition": {
+    "cargo_workspace": "client/src-tauri",
+    "no_default_features": true,
+    "features": [
+     "profile-full",
+     "test-no-terminal"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "2": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "3": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "4": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    }
+   },
+   "blocking": true,
+   "seed_precheck": {
+    "status": "pass",
+    "computed_count": 60,
+    "missing": [],
+    "extra": []
+   },
+   "verdict": "not_run"
+  },
+  {
+   "id": "test-no-terminal-macos",
+   "profile": "full",
+   "platforms": [
+    "Macos"
+   ],
+   "platform_label": "macOS",
+   "group": "build",
+   "strength": "gate",
+   "stage": "M1",
+   "criterion_4_basis": "test_exclusion_unit",
+   "expected_count": 57,
+   "excluded_module_count": 22,
+   "shared_retained": [
+    [
+     "clipboard.backend",
+     "Host"
+    ],
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Host"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "display.topology",
+     "Host"
+    ],
+    [
+     "media.metal-decode",
+     "Controller"
+    ],
+    [
+     "media.opus",
+     "Host"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "session.diagnostics",
+     "Host"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ]
+   ],
+   "build_definition": {
+    "cargo_workspace": "client/src-tauri",
+    "no_default_features": true,
+    "features": [
+     "profile-full",
+     "test-no-terminal"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "2": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "3": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "4": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    }
+   },
+   "blocking": true,
+   "seed_precheck": {
+    "status": "pass",
+    "computed_count": 57,
+    "missing": [],
+    "extra": []
+   },
+   "verdict": "not_run"
+  },
+  {
+   "id": "test-no-terminal-linux",
+   "profile": "full",
+   "platforms": [
+    "Linux"
+   ],
+   "platform_label": "Linux",
+   "group": "build",
+   "strength": "gate",
+   "stage": "M1",
+   "criterion_4_basis": "test_exclusion_unit",
+   "expected_count": 53,
+   "excluded_module_count": 25,
+   "shared_retained": [
+    [
+     "clipboard.backend",
+     "Host"
+    ],
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Host"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "display.topology",
+     "Host"
+    ],
+    [
+     "media.opus",
+     "Host"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "session.diagnostics",
+     "Host"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ],
+    [
+     "usb.dock",
+     "Host"
+    ]
+   ],
+   "build_definition": {
+    "cargo_workspace": "client/src-tauri",
+    "no_default_features": true,
+    "features": [
+     "profile-full",
+     "test-no-terminal"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "2": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "3": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "4": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    }
+   },
+   "blocking": true,
+   "seed_precheck": {
+    "status": "pass",
+    "computed_count": 53,
+    "missing": [],
+    "extra": []
+   },
+   "verdict": "not_run"
+  },
+  {
+   "id": "test-no-mic-windows",
+   "profile": "full",
+   "platforms": [
+    "Windows"
+   ],
+   "platform_label": "Windows",
+   "group": "build",
+   "strength": "gate",
+   "stage": "M1",
+   "criterion_4_basis": "test_exclusion_unit",
+   "expected_count": 60,
+   "excluded_module_count": 22,
+   "shared_retained": [
+    [
+     "clipboard.backend",
+     "Host"
+    ],
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Host"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "display.topology",
+     "Host"
+    ],
+    [
+     "media.opus",
+     "Host"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "session.diagnostics",
+     "Host"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ],
+    [
+     "usb.dock",
+     "Host"
+    ]
+   ],
+   "build_definition": {
+    "cargo_workspace": "client/src-tauri",
+    "no_default_features": true,
+    "features": [
+     "profile-full",
+     "test-no-mic"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "2": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "3": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "4": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    }
+   },
+   "blocking": true,
+   "seed_precheck": {
+    "status": "pass",
+    "computed_count": 60,
+    "missing": [],
+    "extra": []
+   },
+   "verdict": "not_run"
+  },
+  {
+   "id": "test-no-mic-macos",
+   "profile": "full",
+   "platforms": [
+    "Macos"
+   ],
+   "platform_label": "macOS",
+   "group": "build",
+   "strength": "gate",
+   "stage": "M1",
+   "criterion_4_basis": "test_exclusion_unit",
+   "expected_count": 57,
+   "excluded_module_count": 22,
+   "shared_retained": [
+    [
+     "clipboard.backend",
+     "Host"
+    ],
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Host"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "display.topology",
+     "Host"
+    ],
+    [
+     "media.metal-decode",
+     "Controller"
+    ],
+    [
+     "media.opus",
+     "Host"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "session.diagnostics",
+     "Host"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ]
+   ],
+   "build_definition": {
+    "cargo_workspace": "client/src-tauri",
+    "no_default_features": true,
+    "features": [
+     "profile-full",
+     "test-no-mic"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "2": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "3": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "4": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    }
+   },
+   "blocking": true,
+   "seed_precheck": {
+    "status": "pass",
+    "computed_count": 57,
+    "missing": [],
+    "extra": []
+   },
+   "verdict": "not_run"
+  },
+  {
+   "id": "test-no-mic-linux",
+   "profile": "full",
+   "platforms": [
+    "Linux"
+   ],
+   "platform_label": "Linux",
+   "group": "build",
+   "strength": "gate",
+   "stage": "M1",
+   "criterion_4_basis": "test_exclusion_unit",
+   "expected_count": 53,
+   "excluded_module_count": 25,
+   "shared_retained": [
+    [
+     "clipboard.backend",
+     "Host"
+    ],
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Host"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "display.topology",
+     "Host"
+    ],
+    [
+     "media.opus",
+     "Host"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "session.diagnostics",
+     "Host"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ],
+    [
+     "usb.dock",
+     "Host"
+    ]
+   ],
+   "build_definition": {
+    "cargo_workspace": "client/src-tauri",
+    "no_default_features": true,
+    "features": [
+     "profile-full",
+     "test-no-mic"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "2": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "3": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    },
+    "4": {
+     "status": "not_run",
+     "detail": "no artifact bundle for provisional run"
+    }
+   },
+   "blocking": true,
+   "seed_precheck": {
+    "status": "pass",
+    "computed_count": 53,
+    "missing": [],
+    "extra": []
+   },
+   "verdict": "not_run"
+  },
+  {
+   "id": "controller-android",
+   "profile": "controller",
+   "platforms": [
+    "Android"
+   ],
+   "platform_label": "Android",
+   "group": "seed_calc",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "seed_calculation_m1_deferred",
+   "expected_count": 22,
+   "excluded_module_count": 39,
+   "shared_retained": [
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ]
+   ],
+   "build_definition": {
+    "cargo_workspace": "android/native",
+    "no_default_features": true,
+    "binding_compile": true,
+    "features": [
+     "profile-controller"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "pass",
+     "detail": "seed calculation succeeded",
+     "binding_compile": "not_run_in_provisional_environment"
+    },
+    "2": {
+     "status": "pass",
+     "detail": "inclusion list matches independent oracle"
+    },
+    "3": {
+     "status": "pass",
+     "detail": "expected inclusion list is non-empty"
+    },
+    "4": {
+     "status": "pass",
+     "detail": "excluded modules absent; shared dependencies retained in seed"
+    }
+   },
+   "blocking": false,
+   "computed_units": [
+    [
+     "app.remote",
+     "Controller"
+    ],
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "clipboard.files",
+     "Controller"
+    ],
+    [
+     "clipboard.text-image",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "core.controller",
+     "Controller"
+    ],
+    [
+     "core.identity",
+     "Controller"
+    ],
+    [
+     "core.link",
+     "Controller"
+    ],
+    [
+     "core.proto",
+     "Controller"
+    ],
+    [
+     "core.ui-shell",
+     "Local"
+    ],
+    [
+     "devices.address-book",
+     "Local"
+    ],
+    [
+     "display.extension",
+     "Controller"
+    ],
+    [
+     "display.privacy",
+     "Controller"
+    ],
+    [
+     "display.virtual",
+     "Controller"
+    ],
+    [
+     "input.gamepad",
+     "Controller"
+    ],
+    [
+     "media.audio",
+     "Controller"
+    ],
+    [
+     "media.mic",
+     "Controller"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "session.annotation",
+     "Controller"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ],
+    [
+     "session.direct",
+     "Controller"
+    ],
+    [
+     "terminal",
+     "Controller"
+    ]
+   ],
+   "verdict": "pass"
+  },
+  {
+   "id": "controller-ios",
+   "profile": "controller",
+   "platforms": [
+    "Ios"
+   ],
+   "platform_label": "iOS",
+   "group": "seed_calc",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "seed_calculation_m1_deferred",
+   "expected_count": 22,
+   "excluded_module_count": 39,
+   "shared_retained": [
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ]
+   ],
+   "build_definition": {
+    "cargo_workspace": "ios/native",
+    "no_default_features": true,
+    "binding_compile": true,
+    "features": [
+     "profile-controller"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "pass",
+     "detail": "seed calculation succeeded",
+     "binding_compile": "not_run_in_provisional_environment"
+    },
+    "2": {
+     "status": "pass",
+     "detail": "inclusion list matches independent oracle"
+    },
+    "3": {
+     "status": "pass",
+     "detail": "expected inclusion list is non-empty"
+    },
+    "4": {
+     "status": "pass",
+     "detail": "excluded modules absent; shared dependencies retained in seed"
+    }
+   },
+   "blocking": false,
+   "computed_units": [
+    [
+     "app.remote",
+     "Controller"
+    ],
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "clipboard.files",
+     "Controller"
+    ],
+    [
+     "clipboard.text-image",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "core.controller",
+     "Controller"
+    ],
+    [
+     "core.identity",
+     "Controller"
+    ],
+    [
+     "core.link",
+     "Controller"
+    ],
+    [
+     "core.proto",
+     "Controller"
+    ],
+    [
+     "core.ui-shell",
+     "Local"
+    ],
+    [
+     "devices.address-book",
+     "Local"
+    ],
+    [
+     "display.extension",
+     "Controller"
+    ],
+    [
+     "display.privacy",
+     "Controller"
+    ],
+    [
+     "display.virtual",
+     "Controller"
+    ],
+    [
+     "input.gamepad",
+     "Controller"
+    ],
+    [
+     "media.audio",
+     "Controller"
+    ],
+    [
+     "media.mic",
+     "Controller"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "session.annotation",
+     "Controller"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ],
+    [
+     "session.direct",
+     "Controller"
+    ],
+    [
+     "terminal",
+     "Controller"
+    ]
+   ],
+   "verdict": "pass"
+  },
+  {
+   "id": "relay-server",
+   "profile": "relay",
+   "platforms": [
+    "Server"
+   ],
+   "platform_label": "Server",
+   "group": "seed_calc",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "seed_calculation_m1_deferred",
+   "expected_count": 5,
+   "excluded_module_count": 56,
+   "shared_retained": [],
+   "build_definition": {
+    "cargo_workspace": "server",
+    "no_default_features": true,
+    "features": [
+     "profile-relay"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "pass",
+     "detail": "seed calculation succeeded"
+    },
+    "2": {
+     "status": "pass",
+     "detail": "inclusion list matches independent oracle"
+    },
+    "3": {
+     "status": "pass",
+     "detail": "expected inclusion list is non-empty"
+    },
+    "4": {
+     "status": "pass",
+     "detail": "excluded modules absent; shared dependencies retained in seed"
+    }
+   },
+   "blocking": false,
+   "computed_units": [
+    [
+     "core.link",
+     "Relay"
+    ],
+    [
+     "core.proto",
+     "Relay"
+    ],
+    [
+     "server.codes",
+     "Relay"
+    ],
+    [
+     "server.limits",
+     "Relay"
+    ],
+    [
+     "server.relay",
+     "Relay"
+    ]
+   ],
+   "verdict": "pass"
+  },
+  {
+   "id": "web-console-web-server",
+   "profile": "web-console",
+   "platforms": [
+    "Web",
+    "Server"
+   ],
+   "platform_label": "Web+Server",
+   "group": "seed_calc",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "seed_calculation_m1_deferred",
+   "expected_count": 12,
+   "excluded_module_count": 49,
+   "shared_retained": [
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ]
+   ],
+   "build_definition": {
+    "cargo_workspace": "web",
+    "no_default_features": true,
+    "features": [
+     "profile-web-console"
+    ]
+   },
+   "criteria": {
+    "1": {
+     "status": "pass",
+     "detail": "seed calculation succeeded"
+    },
+    "2": {
+     "status": "pass",
+     "detail": "inclusion list matches independent oracle"
+    },
+    "3": {
+     "status": "pass",
+     "detail": "expected inclusion list is non-empty"
+    },
+    "4": {
+     "status": "pass",
+     "detail": "excluded modules absent; shared dependencies retained in seed"
+    }
+   },
+   "blocking": false,
+   "computed_units": [
+    [
+     "clipboard.backend",
+     "Controller"
+    ],
+    [
+     "clipboard.files",
+     "Controller"
+    ],
+    [
+     "clipboard.text-image",
+     "Controller"
+    ],
+    [
+     "codec.riv",
+     "Controller"
+    ],
+    [
+     "console.web",
+     "Local"
+    ],
+    [
+     "core.controller",
+     "Controller"
+    ],
+    [
+     "core.link",
+     "Controller"
+    ],
+    [
+     "core.proto",
+     "Controller"
+    ],
+    [
+     "media.audio",
+     "Controller"
+    ],
+    [
+     "media.opus",
+     "Controller"
+    ],
+    [
+     "server.web-console",
+     "Server"
+    ],
+    [
+     "session.diagnostics",
+     "Controller"
+    ]
+   ],
+   "verdict": "pass"
+  }
+ ],
+ "note": "Provisional M0-17 harness run: seed-calculation cells are evaluated directly; build cells require artifact bundles and remain not_run when bundles are absent. The final matrix run is owned by M0-19 (CI) and gate evidence by M0-21.",
+ "final_matrix_owner": "M0-19 (CI) and M0-21 (gate evidence); this report is provisional"
+}

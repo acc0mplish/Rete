@@ -1,0 +1,645 @@
+#!/usr/bin/env python3
+"""Tests for the M0-17 profile matrix oracle and artifact inspection harness.
+
+Run:
+  python3 crates/airhand-module/scripts/test_m0_17_harness.py
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import m0_17_harness as H  # noqa: E402
+
+
+def load_inputs():
+    repo = H.repo_root()
+    oracle = H.load_oracle(H.default_oracle())
+    manifests = H.load_manifests(H.default_manifests())
+    tokens = H.build_token_index(manifests)
+    return repo, oracle, manifests, tokens
+
+
+def cell_by_id(oracle: dict, cell_id: str) -> dict:
+    return next(cell for cell in oracle["cells"] if cell["id"] == cell_id)
+
+
+def provider_from(oracle: dict, overrides: dict[str, set[tuple[str, str]]] | None = None):
+    overrides = overrides or {}
+
+    def provider(cell: dict) -> set[tuple[str, str]]:
+        if cell["id"] in overrides:
+            return set(overrides[cell["id"]])
+        return H.unit_set(cell["expected_units"])
+
+    return provider
+
+
+def build_bundle(
+    cell: dict,
+    manifests: dict[str, dict],
+    *,
+    marker_override: set[tuple[str, str]] | None = None,
+    drop_units: set[tuple[str, str]] | None = None,
+    extra_artifacts: list[dict] | None = None,
+    omit_permissions: set[str] | None = None,
+    extra_permissions: set[str] | None = None,
+    drop_shared_artifacts: bool = False,
+    succeeded: bool = True,
+    binary_bytes: int = 4096,
+) -> dict:
+    expected = H.unit_set(cell["expected_units"])
+    if marker_override is not None:
+        markers = set(marker_override)
+    else:
+        markers = expected - (drop_units or set())
+    artifacts: list[dict] = [
+        {"kind": "symbol", "name": f"{module}@{role}"}
+        for module, role in H.unit_list(markers)
+    ]
+    included_modules = {module for module, _ in markers}
+    for module in sorted(included_modules):
+        for action in manifests[module].get("actions", []):
+            artifacts.append({"kind": "action", "name": action})
+    permission_cell = {
+        "expected_units": H.unit_list(markers),
+        "platforms": cell["platforms"],
+    }
+    permissions = H.expected_module_permissions(permission_cell, manifests)
+    excluded_store = (
+        set(cell.get("excluded_store_permissions", []))
+        if set(cell["platforms"]) & H.STORE_PLATFORMS
+        else set()
+    )
+    wanted_permissions = (
+        (set(permissions) - excluded_store - set(omit_permissions or set()))
+        | set(extra_permissions or set())
+    )
+    for permission in sorted(wanted_permissions):
+        artifacts.append({"kind": "permission", "name": permission})
+    if "terminal" in included_modules:
+        artifacts.extend(
+            [
+                {"kind": "chunk", "name": "xterm"},
+                {"kind": "action", "name": "SetRemoteTerminal"},
+                {"kind": "action", "name": "EndTerminal"},
+                {"kind": "symbol", "name": "airhand_link::host::terminal::TermHost"},
+                {"kind": "string", "name": "TerminalView.tsx"},
+                {"kind": "string", "name": "host/terminal"},
+            ]
+        )
+    if "media.mic" in included_modules:
+        artifacts.extend(
+            [
+                {"kind": "chunk", "name": "mic-encoder"},
+                {"kind": "string", "name": "mic-worklet.ts"},
+                {"kind": "string", "name": "host/mic"},
+            ]
+        )
+    if "media.opus" in included_modules and not drop_shared_artifacts:
+        artifacts.extend(
+            [
+                {"kind": "dependency", "name": "opus"},
+                {"kind": "symbol", "name": "media.opus::decode"},
+            ]
+        )
+    if "usb.dock" in included_modules and not drop_shared_artifacts:
+        artifacts.extend(
+            [
+                {"kind": "dependency", "name": "airhand-dock"},
+                {"kind": "string", "name": "host/dock"},
+            ]
+        )
+    if "core.proto" in included_modules:
+        # Shared protocol path owned by both core.proto and terminal.
+        artifacts.append({"kind": "string", "name": "crates/airhand-proto/src/terminal.rs"})
+    artifacts.extend(extra_artifacts or [])
+    return {
+        "build": {"succeeded": succeeded},
+        "binary": {"bytes": binary_bytes},
+        "artifacts": artifacts,
+    }
+
+
+def run_with_bundles(
+    bundles: dict[str, dict],
+    *,
+    overrides: dict[str, set[tuple[str, str]]] | None = None,
+    enforce_gate: bool = False,
+    store_repo: Path | None = None,
+    provisional: bool = False,
+) -> dict:
+    repo, oracle, _, _ = load_inputs()
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        for cell_id, bundle in bundles.items():
+            (root / f"{cell_id}.json").write_text(json.dumps(bundle), encoding="utf-8")
+        return H.run_matrix(
+            repo,
+            artifacts_root=root,
+            seed_provider=provider_from(oracle, overrides),
+            enforce_gate=enforce_gate,
+            store_repo=store_repo,
+            provisional=provisional,
+        )
+
+
+def result_by_id(report: dict, cell_id: str) -> dict:
+    return next(cell for cell in report["cells"] if cell["id"] == cell_id)
+
+
+class OracleTests(unittest.TestCase):
+    def test_counts_cells_and_strength(self):
+        _, oracle, _, _ = load_inputs()
+        self.assertEqual(oracle["counts"], {
+            "cells": 19,
+            "build_cells": 15,
+            "seed_calc_cells": 4,
+            "gate_strength_cells": 6,
+            "deferred_cells": 13,
+        })
+        self.assertEqual(oracle["stage"], "M1")
+        self.assertEqual(oracle["profile_stages"], {
+            "full": "M1",
+            "controller": "M1",
+            "agent": "M1",
+            "relay": "M1",
+            "web-console": "M1",
+        })
+        self.assertEqual(len(oracle["cells"]), 19)
+        gate = [cell["id"] for cell in oracle["cells"] if cell["strength"] == "gate"]
+        self.assertEqual(len(gate), 6)
+        self.assertTrue(all("test-no-" in cell_id for cell_id in gate))
+        self.assertTrue(all(
+            cell["group"] == "build" for cell in oracle["cells"] if cell["strength"] == "gate"
+        ))
+
+    def test_generator_is_independent_and_check_mode_passes(self):
+        generator = SCRIPT_DIR / "generate_profile_matrix.py"
+        source = generator.read_text(encoding="utf-8")
+        self.assertNotIn("manifests.json", source)
+        self.assertNotIn("subprocess", source)
+        result = subprocess.run(
+            [sys.executable, str(generator), "--check"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OK: profile matrix oracle matches PRD-1", result.stdout)
+
+    def test_cell_contract_and_build_definitions(self):
+        _, oracle, _, _ = load_inputs()
+        ids = {cell["id"] for cell in oracle["cells"]}
+        expected_ids = {
+            *(f"{profile}-{platform}" for profile in ("full", "controller", "agent")
+              for platform in ("windows", "macos", "linux")),
+            *(f"{test}-{platform}" for test in ("test-no-terminal", "test-no-mic")
+              for platform in ("windows", "macos", "linux")),
+            "controller-android",
+            "controller-ios",
+            "relay-server",
+            "web-console-web-server",
+        }
+        self.assertEqual(ids, expected_ids)
+        for cell in oracle["cells"]:
+            self.assertIn("build_definition", cell)
+            if cell["group"] == "seed_calc":
+                self.assertEqual(cell["strength"], "deferred")
+            if cell["id"] in {"controller-android", "controller-ios"}:
+                self.assertTrue(cell["binding_compile"])
+                self.assertTrue(cell["build_definition"]["binding_compile"])
+        self.assertEqual(
+            cell_by_id(oracle, "relay-server")["expected_units"],
+            [
+                ["core.link", "Relay"],
+                ["core.proto", "Relay"],
+                ["server.codes", "Relay"],
+                ["server.limits", "Relay"],
+                ["server.relay", "Relay"],
+            ],
+        )
+        web = cell_by_id(oracle, "web-console-web-server")
+        self.assertIn(["server.web-console", "Server"], web["expected_units"])
+        self.assertIn(["console.web", "Local"], web["expected_units"])
+        self.assertNotIn(["core.identity", "Controller"], web["expected_units"])
+        self.assertNotIn(["core.ui-shell", "Local"], web["expected_units"])
+
+    def test_expected_tables_are_derived_from_prd_rules(self):
+        _, oracle, _, _ = load_inputs()
+        for platform in ("windows", "macos", "linux"):
+            full = cell_by_id(oracle, f"full-{platform}")
+            no_terminal = cell_by_id(oracle, f"test-no-terminal-{platform}")
+            no_mic = cell_by_id(oracle, f"test-no-mic-{platform}")
+            self.assertEqual(
+                no_terminal["expected_diff_from_full"],
+                [["terminal", "Host"], ["terminal", "Controller"]],
+            )
+            self.assertEqual(
+                no_mic["expected_diff_from_full"],
+                [["media.mic", "Host"], ["media.mic", "Controller"]],
+            )
+            self.assertIn(["media.opus", "Host"], no_mic["expected_units"])
+            self.assertIn(["media.opus", "Controller"], no_mic["expected_units"])
+            if platform != "macos":
+                self.assertIn(["usb.dock", "Host"], no_mic["expected_units"])
+            self.assertIn(["media.opus", "Host"], no_mic["shared_retained"])
+            if platform != "macos":
+                self.assertIn(["usb.dock", "Host"], no_mic["shared_retained"])
+            self.assertNotIn(["core.identity", "Host"], no_terminal["shared_retained"])
+            self.assertIn(["media.opus", "Host"], no_terminal["shared_retained"])
+            self.assertNotIn(["terminal", "Host"], no_terminal["expected_units"])
+            self.assertNotIn(["media.mic", "Host"], no_mic["expected_units"])
+            self.assertNotIn(["terminal", "Host"], full["excluded_modules"])
+            self.assertIn("terminal", no_terminal["excluded_modules"])
+            self.assertIn("media.mic", no_mic["excluded_modules"])
+        agent = cell_by_id(oracle, "agent-macos")
+        self.assertEqual(
+            agent["expected_units"],
+            [
+                ["core.host", "Agent"],
+                ["core.identity", "Agent"],
+                ["core.link", "Agent"],
+                ["core.proto", "Agent"],
+                ["terminal", "Agent"],
+            ],
+        )
+        self.assertNotIn("media.audio", {module for module, _ in agent["expected_units"]})
+        self.assertNotIn("session.diagnostics", {module for module, _ in agent["expected_units"]})
+        controller_android = cell_by_id(oracle, "controller-android")
+        self.assertNotIn("system.autostart", {module for module, _ in controller_android["expected_units"]})
+        self.assertNotIn("system.update", {module for module, _ in controller_android["expected_units"]})
+        self.assertIn(["devices.address-book", "Local"], controller_android["expected_units"])
+
+
+class SeedCellTests(unittest.TestCase):
+    def test_seed_calculation_cells_pass_all_criteria(self):
+        report = run_with_bundles({})
+        for cell_id in ("controller-android", "controller-ios", "relay-server", "web-console-web-server"):
+            result = result_by_id(report, cell_id)
+            self.assertEqual(result["verdict"], "pass", cell_id)
+            for key in ("1", "2", "3", "4"):
+                self.assertEqual(result["criteria"][key]["status"], "pass", (cell_id, key))
+        self.assertEqual(
+            result_by_id(report, "controller-android")["criteria"]["1"]["binding_compile"],
+            "not_run_in_provisional_environment",
+        )
+        self.assertEqual(report["summary"]["pass"], 4)
+        self.assertEqual(report["summary"]["not_run"], 15)
+        self.assertEqual(report["summary"]["gate_fail"], 6)
+
+    def test_seed_calculation_detects_wrong_and_empty_lists(self):
+        _, oracle, _, _ = load_inputs()
+        expected = H.unit_set(cell_by_id(oracle, "controller-android")["expected_units"])
+        missing = set(list(expected)[1:])
+        report = run_with_bundles({}, overrides={"controller-android": missing})
+        result = result_by_id(report, "controller-android")
+        self.assertEqual(result["criteria"]["2"]["status"], "fail")
+        self.assertEqual(result["verdict"], "deferred_fail")
+
+        web_expected = H.unit_set(cell_by_id(oracle, "web-console-web-server")["expected_units"])
+        without_opus = {unit for unit in web_expected if unit[0] != "media.opus"}
+        report = run_with_bundles({}, overrides={"web-console-web-server": without_opus})
+        result = result_by_id(report, "web-console-web-server")
+        self.assertEqual(result["criteria"]["4"]["status"], "fail")
+        self.assertEqual(
+            result["criteria"]["4"]["missing_shared_retained"],
+            [["media.opus", "Controller"]],
+        )
+
+        with_excluded = set(expected) | {("core.host", "Host")}
+        report = run_with_bundles({}, overrides={"controller-android": with_excluded})
+        result = result_by_id(report, "controller-android")
+        self.assertEqual(result["criteria"]["4"]["status"], "fail")
+        self.assertEqual(result["criteria"]["4"]["excluded_present"], [["core.host", "Host"]])
+
+        repo, _, manifests, tokens = load_inputs()
+        empty_cell = copy.deepcopy(cell_by_id(oracle, "relay-server"))
+        empty_cell["expected_units"] = []
+        detail = H.evaluate_cell(
+            empty_cell,
+            manifests,
+            tokens,
+            None,
+            lambda _cell: set(),
+            {},
+        )
+        self.assertEqual(detail["criteria"]["3"]["status"], "fail")
+        self.assertEqual(detail["criteria"]["3"]["detail"], "expected inclusion list is empty")
+
+
+class BidirectionalArtifactTests(unittest.TestCase):
+    def macos_bundles(self, oracle, manifests, **overrides):
+        bundles = {}
+        for cell_id in ("full-macos", "test-no-terminal-macos", "test-no-mic-macos"):
+            cell = cell_by_id(oracle, cell_id)
+            bundles[cell_id] = build_bundle(cell, manifests)
+        for cell_id, changes in overrides.items():
+            cell = cell_by_id(oracle, cell_id)
+            kwargs = dict(changes)
+            if "extra_artifacts_fn" in kwargs:
+                fn = kwargs.pop("extra_artifacts_fn")
+                kwargs["extra_artifacts"] = fn(bundles[cell_id]["artifacts"])
+            bundles[cell_id] = build_bundle(cell, manifests, **kwargs)
+        return bundles
+
+    def test_full_and_test_builds_pass_with_shared_dependencies_retained(self):
+        _, oracle, manifests, _ = load_inputs()
+        bundles = self.macos_bundles(oracle, manifests)
+        # Also exercise Windows so usb.dock retention is checked on a platform that has it.
+        bundles["full-windows"] = build_bundle(cell_by_id(oracle, "full-windows"), manifests)
+        bundles["test-no-mic-windows"] = build_bundle(
+            cell_by_id(oracle, "test-no-mic-windows"), manifests
+        )
+        report = run_with_bundles(bundles)
+        for cell_id in (
+            "full-macos",
+            "test-no-terminal-macos",
+            "test-no-mic-macos",
+            "full-windows",
+            "test-no-mic-windows",
+        ):
+            result = result_by_id(report, cell_id)
+            self.assertEqual(result["verdict"], "pass", (cell_id, result["criteria"]))
+            for key in ("1", "2", "3", "4"):
+                self.assertEqual(result["criteria"][key]["status"], "pass", (cell_id, key))
+        no_terminal = result_by_id(report, "test-no-terminal-macos")
+        self.assertEqual(
+            no_terminal["observed_diff_from_full"],
+            [["terminal", "Host"], ["terminal", "Controller"]],
+        )
+        names = {item["name"] for item in no_terminal["criterion_4"]["shared_retained_classified"]}
+        self.assertIn("crates/airhand-proto/src/terminal.rs", names)
+        no_mic = result_by_id(report, "test-no-mic-macos")
+        self.assertEqual(
+            no_mic["observed_diff_from_full"],
+            [["media.mic", "Host"], ["media.mic", "Controller"]],
+        )
+        self.assertEqual(no_mic["criterion_4"]["violations"], [])
+        no_mic_win = result_by_id(report, "test-no-mic-windows")
+        self.assertIn(["usb.dock", "Host"], no_mic_win["shared_retained"])
+        self.assertNotIn("opus", {item["name"] for item in no_mic_win["criterion_4"]["violations"]})
+        self.assertEqual(no_mic_win["criterion_4"]["violations"], [])
+        self.assertEqual(report["summary"]["gate_pass"], 3)
+
+    def test_terminal_only_artifact_is_caught_and_shared_path_is_not(self):
+        _, oracle, manifests, _ = load_inputs()
+        bundles = self.macos_bundles(oracle, manifests)
+        bundles["test-no-terminal-macos"] = build_bundle(
+            cell_by_id(oracle, "test-no-terminal-macos"),
+            manifests,
+            extra_artifacts=[{"kind": "action", "name": "SetRemoteTerminal"}],
+        )
+        report = run_with_bundles(bundles)
+        result = result_by_id(report, "test-no-terminal-macos")
+        self.assertEqual(result["criteria"]["4"]["status"], "fail")
+        self.assertEqual(result["verdict"], "fail")
+        violation_names = {
+            artifact.get("name", artifact.get("owners"))
+            for artifact in result["criterion_4"]["violations"]
+        }
+        self.assertTrue(any("setremoteterminal" in str(name).lower() for name in violation_names))
+
+    def test_mic_only_artifact_is_caught(self):
+        _, oracle, manifests, _ = load_inputs()
+        bundles = self.macos_bundles(oracle, manifests)
+        bundles["test-no-mic-macos"] = build_bundle(
+            cell_by_id(oracle, "test-no-mic-macos"),
+            manifests,
+            extra_artifacts=[{"kind": "chunk", "name": "mic-encoder"}],
+        )
+        report = run_with_bundles(bundles)
+        result = result_by_id(report, "test-no-mic-macos")
+        self.assertEqual(result["criteria"]["4"]["status"], "fail")
+        self.assertEqual(result["verdict"], "fail")
+        self.assertTrue(any(
+            violation.get("type") == "excluded_artifact"
+            and "media.mic" in violation.get("owners", [])
+            for violation in result["criterion_4"]["violations"]
+        ))
+
+    def test_shared_dependency_removed_fails_but_present_dependency_is_not_flagged(self):
+        _, oracle, manifests, _ = load_inputs()
+        bundles = self.macos_bundles(oracle, manifests)
+        bundles["test-no-mic-windows"] = build_bundle(
+            cell_by_id(oracle, "test-no-mic-windows"), manifests, drop_shared_artifacts=False
+        )
+        bundles["full-windows"] = build_bundle(cell_by_id(oracle, "full-windows"), manifests)
+        report = run_with_bundles(bundles)
+        ok = result_by_id(report, "test-no-mic-windows")
+        self.assertEqual(ok["criteria"]["4"]["status"], "pass")
+        self.assertFalse(any(
+            violation.get("type") == "excluded_artifact"
+            and set(violation.get("owners", [])) & {"media.opus", "usb.dock"}
+            for violation in ok["criterion_4"]["violations"]
+        ))
+        drop = {
+            ("media.opus", "Host"),
+            ("media.opus", "Controller"),
+            ("usb.dock", "Host"),
+        }
+        bundles = self.macos_bundles(oracle, manifests)
+        bundles["full-windows"] = build_bundle(cell_by_id(oracle, "full-windows"), manifests)
+        bundles["test-no-mic-windows"] = build_bundle(
+            cell_by_id(oracle, "test-no-mic-windows"),
+            manifests,
+            drop_units=drop,
+        )
+        report = run_with_bundles(bundles)
+        missing = result_by_id(report, "test-no-mic-windows")
+        self.assertEqual(missing["criteria"]["4"]["status"], "fail")
+        types = {violation["type"] for violation in missing["criterion_4"]["violations"]}
+        self.assertIn("shared_dependency_missing", types)
+        self.assertEqual(missing["verdict"], "fail")
+
+    def test_empty_binary_and_repeated_full_build_are_rejected(self):
+        _, oracle, manifests, _ = load_inputs()
+        bundles = self.macos_bundles(oracle, manifests)
+        bundles["test-no-mic-macos"] = {
+            "build": {"succeeded": True},
+            "binary": {"bytes": 0},
+            "artifacts": [],
+        }
+        report = run_with_bundles(bundles)
+        empty = result_by_id(report, "test-no-mic-macos")
+        self.assertEqual(empty["criteria"]["3"]["status"], "fail")
+        self.assertEqual(empty["verdict"], "fail")
+
+        full_units = H.unit_set(cell_by_id(oracle, "full-macos")["expected_units"])
+        bundles = self.macos_bundles(oracle, manifests)
+        bundles["test-no-terminal-macos"] = build_bundle(
+            cell_by_id(oracle, "test-no-terminal-macos"),
+            manifests,
+            marker_override=full_units,
+        )
+        report = run_with_bundles(bundles)
+        repeated = result_by_id(report, "test-no-terminal-macos")
+        self.assertEqual(repeated["criteria"]["2"]["status"], "fail")
+        self.assertEqual(repeated["observed_diff_from_full"], [])
+        self.assertEqual(repeated["verdict"], "fail")
+
+    def test_store_permissions_compare_and_deferred_strength_is_recorded(self):
+        _, oracle, manifests, _ = load_inputs()
+        # test-no-mic removes microphone permission from store artifacts.
+        bundles = self.macos_bundles(oracle, manifests)
+        report = run_with_bundles(bundles)
+        no_mic = result_by_id(report, "test-no-mic-macos")
+        self.assertEqual(no_mic["criteria"]["4"]["status"], "pass")
+        self.assertTrue(no_mic["criterion_4"]["store_permissions"]["compared"])
+        self.assertNotIn("Microphone", no_mic["criterion_4"]["store_permissions"]["actual"])
+        bundles = self.macos_bundles(oracle, manifests)
+        bundles["test-no-mic-macos"] = build_bundle(
+            cell_by_id(oracle, "test-no-mic-macos"),
+            manifests,
+            extra_permissions={"Microphone"},
+        )
+        report = run_with_bundles(bundles)
+        extra = result_by_id(report, "test-no-mic-macos")
+        self.assertEqual(extra["criteria"]["4"]["status"], "fail")
+        self.assertTrue(any(
+            violation["type"] == "store_permission_extra"
+            and violation["permission"] == "Microphone"
+            for violation in extra["criterion_4"]["violations"]
+        ))
+        # full-macos must keep microphone permission.
+        bundles = self.macos_bundles(oracle, manifests)
+        bundles["full-macos"] = build_bundle(
+            cell_by_id(oracle, "full-macos"),
+            manifests,
+            omit_permissions={"Microphone"},
+        )
+        report = run_with_bundles(bundles)
+        missing = result_by_id(report, "full-macos")
+        self.assertEqual(missing["criteria"]["4"]["status"], "fail")
+        self.assertTrue(any(
+            violation["type"] == "store_permission_missing"
+            and violation["permission"] == "Microphone"
+            for violation in missing["criterion_4"]["violations"]
+        ))
+
+        bundles = self.macos_bundles(oracle, manifests)
+        bundles["controller-macos"] = build_bundle(
+            cell_by_id(oracle, "controller-macos"), manifests
+        )
+        report = run_with_bundles(bundles)
+        controller = result_by_id(report, "controller-macos")
+        self.assertEqual(controller["verdict"], "pass", controller["criteria"])
+        self.assertFalse(controller["blocking"])
+
+        bundles["controller-macos"] = build_bundle(
+            cell_by_id(oracle, "controller-macos"),
+            manifests,
+            extra_permissions={"ScreenCapture"},
+        )
+        report = run_with_bundles(bundles)
+        controller = result_by_id(report, "controller-macos")
+        self.assertEqual(controller["criteria"]["4"]["status"], "fail")
+        self.assertEqual(controller["verdict"], "deferred_fail")
+        self.assertFalse(controller["blocking"])
+
+    def test_repo_store_manifest_comparison_flags_deferred_controller_extra(self):
+        repo, oracle, manifests, _ = load_inputs()
+        bundles = self.macos_bundles(oracle, manifests)
+        bundles["controller-macos"] = build_bundle(
+            cell_by_id(oracle, "controller-macos"), manifests
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for cell_id, bundle in bundles.items():
+                (root / f"{cell_id}.json").write_text(json.dumps(bundle), encoding="utf-8")
+            report = H.run_matrix(
+                repo,
+                artifacts_root=root,
+                seed_provider=provider_from(oracle),
+                store_repo=repo,
+            )
+        full = result_by_id(report, "full-macos")
+        self.assertEqual(full["criterion_4"]["store_permissions"]["repo_manifests"]["extra"], [])
+        controller = result_by_id(report, "controller-macos")
+        repo_store = controller["criterion_4"]["store_permissions"]["repo_manifests"]
+        self.assertIn("ScreenCapture", repo_store["extra"])
+        self.assertEqual(controller["verdict"], "deferred_fail")
+        self.assertFalse(controller["blocking"])
+
+    def test_action_string_check_and_enforce_gate(self):
+        _, oracle, manifests, _ = load_inputs()
+        bundles = self.macos_bundles(oracle, manifests)
+        report = run_with_bundles(bundles, enforce_gate=True)
+        self.assertFalse(report["enforce_gate"]["ok"])
+        self.assertEqual(
+            sorted(report["enforce_gate"]["failures"]),
+            [
+                "test-no-mic-linux",
+                "test-no-mic-windows",
+                "test-no-terminal-linux",
+                "test-no-terminal-windows",
+            ],
+        )
+        bundles = {
+            "full-windows": build_bundle(cell_by_id(oracle, "full-windows"), manifests),
+            **{
+                f"{test}-{platform}": build_bundle(
+                    cell_by_id(oracle, f"{test}-{platform}"), manifests
+                )
+                for test in ("test-no-terminal", "test-no-mic")
+                for platform in ("windows", "macos", "linux")
+            },
+        }
+        # Add a full macOS reference for the macos test cells diff check.
+        bundles["full-macos"] = build_bundle(cell_by_id(oracle, "full-macos"), manifests)
+        bundles["full-linux"] = build_bundle(cell_by_id(oracle, "full-linux"), manifests)
+        report = run_with_bundles(bundles, enforce_gate=True)
+        self.assertTrue(report["enforce_gate"]["ok"], report["enforce_gate"])
+        # Restore a terminal action string in a gate build: blocking failure.
+        bundles["test-no-terminal-linux"] = build_bundle(
+            cell_by_id(oracle, "test-no-terminal-linux"),
+            manifests,
+            extra_artifacts=[{"kind": "string", "name": "SetRemoteTerminal"}],
+        )
+        report = run_with_bundles(bundles, enforce_gate=True)
+        self.assertFalse(report["enforce_gate"]["ok"])
+        self.assertEqual(report["enforce_gate"]["failures"], ["test-no-terminal-linux"])
+
+
+class ProvisionalRecordTests(unittest.TestCase):
+    def test_provisional_record_exists_with_all_19_cells(self):
+        record = H.repo_root() / "crates" / "airhand-module" / "reports" / "m0-17-provisional-matrix.json"
+        self.assertTrue(record.exists(), record)
+        report = json.loads(record.read_text(encoding="utf-8"))
+        self.assertTrue(report["provisional"])
+        self.assertEqual(len(report["cells"]), 19)
+        self.assertEqual(report["summary"]["cells"], 19)
+        self.assertEqual(report["counts"]["gate_strength_cells"], 6)
+        for cell in report["cells"]:
+            self.assertIn("strength", cell)
+            self.assertIn("verdict", cell)
+            for key in ("1", "2", "3", "4"):
+                self.assertIn(cell["criteria"][key]["status"], {"pass", "fail", "not_run"})
+        for cell_id in ("controller-android", "controller-ios", "relay-server", "web-console-web-server"):
+            cell = next(cell for cell in report["cells"] if cell["id"] == cell_id)
+            self.assertEqual(cell["verdict"], "pass")
+            for key in ("1", "2", "3", "4"):
+                self.assertEqual(cell["criteria"][key]["status"], "pass")
+        for cell in report["cells"]:
+            if cell["id"] not in {
+                "controller-android",
+                "controller-ios",
+                "relay-server",
+                "web-console-web-server",
+            }:
+                self.assertEqual(cell["verdict"], "not_run")
+                self.assertEqual(cell["seed_precheck"]["status"], "pass")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
