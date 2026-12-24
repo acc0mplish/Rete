@@ -198,6 +198,7 @@ impl<'b, C> Decode<'b, C> for ModuleRefusal {
 
 fn host_discard(variant: i64) -> Option<(&'static str, DiscardAudit)> {
     match variant {
+        31 => Some(("CapabilityUpdate", DiscardAudit::Module)),
         32 => Some(("ApprovalNotice", DiscardAudit::Approval)),
         33 => Some(("ModuleRefusal", DiscardAudit::Module)),
         34 => Some(("ApprovalCancel", DiscardAudit::Approval)),
@@ -207,6 +208,7 @@ fn host_discard(variant: i64) -> Option<(&'static str, DiscardAudit)> {
 
 fn controller_discard(variant: i64) -> Option<(&'static str, DiscardAudit)> {
     match variant {
+        27 => Some(("CapabilityUpdate", DiscardAudit::Module)),
         28 => Some(("ApprovalCancel", DiscardAudit::Approval)),
         29 => Some(("ApprovalNotice", DiscardAudit::Approval)),
         30 => Some(("ModuleRefusal", DiscardAudit::Module)),

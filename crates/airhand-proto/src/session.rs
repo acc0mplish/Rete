@@ -185,6 +185,7 @@ use minicbor::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 
 use crate::SessionLane;
+pub use crate::advertisement::CapabilityUpdate;
 pub use crate::capability::{ApprovalCancel, ApprovalNotice, ModuleRefusal};
 use crate::cbor::open_enum;
 use crate::files::FileMsg;
@@ -375,9 +376,9 @@ pub enum HostMsg {
     #[n(30)]
     ModuleBulk(#[cbor(n(0), with = "minicbor::bytes")] Vec<u8>),
     /// SESSION 2 capability update variant (PRD-2 appendix D: HostMsg 31).
-    /// Payload is an opaque placeholder; M0-13 owns the capability update codec.
+    /// Payload is `[capability_generation: u32, capabilities: bstr]` nested at n(0).
     #[n(31)]
-    CapabilityUpdate(#[cbor(n(0), with = "minicbor::bytes")] Vec<u8>),
+    CapabilityUpdate(#[n(0)] CapabilityUpdate),
     /// SESSION 2 approval notice (PRD-2 appendix D: HostMsg 32).
     #[n(32)]
     ApprovalNotice(#[n(0)] ApprovalNotice),
@@ -706,9 +707,9 @@ impl HostMsg {
     pub fn lane(&self) -> SessionLane {
         match self {
             HostMsg::Files(Some(m)) => m.lane(),
-            HostMsg::CursorImage { .. }
-            | HostMsg::Clipboard { .. }
-            | HostMsg::ModuleBulk(_) => SessionLane::Bulk,
+            HostMsg::CursorImage { .. } | HostMsg::Clipboard { .. } | HostMsg::ModuleBulk(_) => {
+                SessionLane::Bulk
+            }
             HostMsg::Files(None) => SessionLane::Control,
             HostMsg::Hello(_)
             | HostMsg::DeviceAction(_)
@@ -1227,9 +1228,9 @@ pub enum ControllerMsg {
     #[n(26)]
     ModuleBulk(#[cbor(n(0), with = "minicbor::bytes")] Vec<u8>),
     /// SESSION 2 capability update variant (PRD-2 appendix D: ControllerMsg 27).
-    /// Payload is an opaque placeholder; M0-13 owns the capability update codec.
+    /// Payload is `[capability_generation: u32, capabilities: bstr]` nested at n(0).
     #[n(27)]
-    CapabilityUpdate(#[cbor(n(0), with = "minicbor::bytes")] Vec<u8>),
+    CapabilityUpdate(#[n(0)] CapabilityUpdate),
     /// SESSION 2 approval cancel (PRD-2 appendix D: ControllerMsg 28).
     #[n(28)]
     ApprovalCancel(#[n(0)] ApprovalCancel),

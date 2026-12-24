@@ -28,6 +28,7 @@
 #![warn(missing_docs)]
 
 pub mod adapter;
+pub mod advertisement;
 pub mod assembly;
 pub mod audit;
 pub mod constraints;

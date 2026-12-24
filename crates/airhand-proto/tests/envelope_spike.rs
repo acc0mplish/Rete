@@ -180,11 +180,15 @@ fn session_1_skips_the_envelope_variants() {
 /// M0-15 (envelope header) and M0-13 (capability update) own their codecs.
 #[test]
 fn envelope_and_capability_placeholders_decode_as_opaque() {
+    use airhand_proto::advertisement::CapabilityUpdate;
     use airhand_proto::session::{ControllerMsg, HostMsg};
     for msg in [
         HostMsg::ModuleControl(vec![0xa0]),
         HostMsg::ModuleBulk(vec![0xa0]),
-        HostMsg::CapabilityUpdate(vec![0xa0]),
+        HostMsg::CapabilityUpdate(CapabilityUpdate {
+            capability_generation: 0,
+            capabilities: vec![0xa0],
+        }),
     ] {
         let wire = framing::to_vec(&msg);
         assert!(matches!(
@@ -197,7 +201,10 @@ fn envelope_and_capability_placeholders_decode_as_opaque() {
     for msg in [
         ControllerMsg::ModuleControl(vec![0xa0]),
         ControllerMsg::ModuleBulk(vec![0xa0]),
-        ControllerMsg::CapabilityUpdate(vec![0xa0]),
+        ControllerMsg::CapabilityUpdate(CapabilityUpdate {
+            capability_generation: 0,
+            capabilities: vec![0xa0],
+        }),
     ] {
         let wire = framing::to_vec(&msg);
         assert!(matches!(

@@ -4,13 +4,13 @@
   "rows": [
     {"direction": "HostMsg", "number": 29, "variant": "ModuleControl", "lane": "control", "owner": "M0-15", "golden": null},
     {"direction": "HostMsg", "number": 30, "variant": "ModuleBulk", "lane": "bulk", "owner": "M0-15", "golden": null},
-    {"direction": "HostMsg", "number": 31, "variant": "CapabilityUpdate", "lane": "control", "owner": "M0-13", "golden": null},
+    {"direction": "HostMsg", "number": 31, "variant": "CapabilityUpdate", "lane": "control", "owner": "M0-13", "golden": "82181f818201488186010101020000"},
     {"direction": "HostMsg", "number": 32, "variant": "ApprovalNotice", "lane": "control", "owner": "M0-23", "golden": "821820818650111111111111111111111111111111110c0701182a01"},
     {"direction": "HostMsg", "number": 33, "variant": "ModuleRefusal", "lane": "control", "owner": "M0-23", "golden": "82182181841903eb07182a05"},
     {"direction": "HostMsg", "number": 34, "variant": "ApprovalCancel", "lane": "control", "owner": "M0-23", "golden": "821822818250222222222222222222222222222222221903eb"},
     {"direction": "ControllerMsg", "number": 25, "variant": "ModuleControl", "lane": "control", "owner": "M0-15", "golden": null},
     {"direction": "ControllerMsg", "number": 26, "variant": "ModuleBulk", "lane": "bulk", "owner": "M0-15", "golden": null},
-    {"direction": "ControllerMsg", "number": 27, "variant": "CapabilityUpdate", "lane": "control", "owner": "M0-13", "golden": null},
+    {"direction": "ControllerMsg", "number": 27, "variant": "CapabilityUpdate", "lane": "control", "owner": "M0-13", "golden": "82181b818201488186010101020000"},
     {"direction": "ControllerMsg", "number": 28, "variant": "ApprovalCancel", "lane": "control", "owner": "M0-23", "golden": "82181c818250222222222222222222222222222222221903eb"},
     {"direction": "ControllerMsg", "number": 29, "variant": "ApprovalNotice", "lane": "control", "owner": "M0-23", "golden": "82181d818650111111111111111111111111111111110c0701182a01"},
     {"direction": "ControllerMsg", "number": 30, "variant": "ModuleRefusal", "lane": "control", "owner": "M0-23", "golden": "82181e81841903eb07182a05"}
