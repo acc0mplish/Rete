@@ -11,8 +11,9 @@ This checker proves that:
     complete or gates passed,
   - referenced local paths and commit hashes exist,
   - the Appendix D golden table covers all 12 rows,
-  - the M0-18 artifact still records the synthetic 1.042 RTT failure and no
-    real hardware measurement,
+  - the synthetic M0-18 artifact still records the synthetic 1.042 RTT failure
+    and no real hardware measurement, while the separate real Desktop artifact
+    records the valid real-hardware AC #3 PASS and M1 remote-relay residual,
   - the CI budget baseline is still pending live CI calibration and the
     provisional matrix is still marked provisional_not_gate_evidence.
 
@@ -32,6 +33,12 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_ROOT = SCRIPT_DIR.parents[1]
 CHECKLIST_DOC = "docs/prd/M0-issues.md"
 DEFAULT_REPORT = "docs/prd/M0-gate-report.md"
+M0_18_SYNTHETIC_ARTIFACT = (
+    "crates/airhand-link/bench-results/m0-18-session-start-latency.json"
+)
+M0_18_REAL_DESKTOP_ARTIFACT = (
+    "client/src-tauri/bench-results/m0-18-desktop-session-start-latency.json"
+)
 
 ALLOWED_STATUS = {"증거 확보", "차단", "부분(차단)"}
 GENERATED_IGNORED = {"client/src/lib/riv_web.wasm"}
@@ -93,7 +100,12 @@ REQUIRED_MARKERS = (
     "#13",
     "M0-18",
     "1.042",
+    "0.6899",
+    "600",
+    "3/3",
     "실제 하드웨어",
+    "원격 릴레이",
+    "M1",
     "#30",
     "M0-19",
     "pending_first_live_ci_calibration",
@@ -183,8 +195,8 @@ def check_checklist(text: str, gate: list[str], scope: list[str]) -> list[str]:
                 errors.append(f"{row_id}: missing evidence marker")
     if rows.get("G4", {}).get("status") != "차단":
         errors.append("G4 must be 차단 while the 19-cell live CI run is pending")
-    if rows.get("S12", {}).get("status") != "차단":
-        errors.append("S12 must be 차단 while M0-18 AC3 is unresolved")
+    if rows.get("S12", {}).get("status") != "증거 확보":
+        errors.append("S12 must be 증거 확보 after M0-18 AC3 real-hardware PASS")
     if rows.get("S13", {}).get("status") != "부분(차단)":
         errors.append("S13 must be 부분(차단) while M0-19 budget calibration is pending")
     return errors
@@ -287,35 +299,87 @@ def check_appendix_d(root: Path, text: str) -> list[str]:
 
 def check_m0_18_artifact(root: Path, text: str) -> list[str]:
     errors: list[str] = []
-    path = root / "crates/airhand-link/bench-results/m0-18-session-start-latency.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
+    # Synthetic artifact stays frozen with its failed/blocked metadata shape.
+    synthetic_path = root / M0_18_SYNTHETIC_ARTIFACT
+    data = json.loads(synthetic_path.read_text(encoding="utf-8"))
     judgement = data.get("judgement", {})
     real = data.get("real_hardware_measurement", {})
-    resolved = (
-        real.get("performed") is True
-        and real.get("issue_13_close_blocked") is False
-        and judgement.get("pass") is True
-        and judgement.get("all_runs_pass") is True
-    )
-    if resolved:
-        errors.append("M0-18 artifact is now resolved; refresh M0-gate-report.md blocker B1")
-        return errors
     if real.get("performed") is not False:
-        errors.append("M0-18 artifact must record real_hardware_measurement.performed=false")
+        errors.append(
+            "M0-18 synthetic artifact must keep real_hardware_measurement.performed=false"
+        )
+    if real.get("issue_13_close_blocked") is not True:
+        errors.append(
+            "M0-18 synthetic artifact must keep issue_13_close_blocked=true"
+        )
+    if data.get("gate_decision_request", {}).get("status") != "BLOCKED":
+        errors.append(
+            "M0-18 synthetic artifact must keep gate_decision_request.status=BLOCKED"
+        )
+    if judgement.get("pass") is not False or judgement.get("all_runs_pass") is not False:
+        errors.append("M0-18 synthetic artifact must keep a failed synthetic judgement")
     ratio = judgement.get("pooled_delta_over_after_rtt")
     if not isinstance(ratio, (int, float)):
-        errors.append("M0-18 artifact is missing pooled_delta_over_after_rtt")
+        errors.append("M0-18 synthetic artifact is missing pooled_delta_over_after_rtt")
     else:
         ratio_text = f"{ratio:.3f}"
         if ratio_text not in text:
-            errors.append(f"report must record M0-18 pooled ratio {ratio_text}")
+            errors.append(f"report must record M0-18 synthetic pooled ratio {ratio_text}")
     worst = judgement.get("worst_run_delta_over_after_rtt")
     if isinstance(worst, (int, float)) and f"{worst:.4f}" not in text:
-        errors.append(f"report must record M0-18 worst run ratio {worst:.4f}")
-    if judgement.get("pass") is not False or judgement.get("all_runs_pass") is not False:
-        errors.append("M0-18 artifact must record a failed synthetic judgement")
-    if data.get("gate_decision_request", {}).get("status") != "BLOCKED":
-        errors.append("M0-18 artifact must record gate_decision_request.status=BLOCKED")
+        errors.append(f"report must record M0-18 synthetic worst run ratio {worst:.4f}")
+
+    # Separate real Desktop artifact is the final AC #3 evidence.
+    real_path = root / M0_18_REAL_DESKTOP_ARTIFACT
+    if not real_path.exists():
+        errors.append(f"missing real Desktop M0-18 artifact: {M0_18_REAL_DESKTOP_ARTIFACT}")
+        return errors
+    real_data = json.loads(real_path.read_text(encoding="utf-8"))
+    real_hw = real_data.get("real_hardware_measurement", {})
+    real_judgement = real_data.get("judgement", {})
+    if real_hw.get("performed") is not True:
+        errors.append("real Desktop artifact must record real_hardware_measurement.performed=true")
+    if real_hw.get("video_samples_verified") is not True:
+        errors.append("real Desktop artifact must verify real capture video samples")
+    if real_hw.get("remote_relay_performed") is not False:
+        errors.append("real Desktop artifact must keep remote_relay_performed=false")
+    if not real_hw.get("m1_residual"):
+        errors.append("real Desktop artifact must record the remote relay M1 residual")
+    if real_judgement.get("pass") is not True or real_judgement.get("all_runs_pass") is not True:
+        errors.append("real Desktop artifact must record a PASS judgement")
+    if real_judgement.get("real_capture_verified") is not True:
+        errors.append("real Desktop artifact must record real_capture_verified=true")
+    runs = real_data.get("runs", [])
+    measured = sum(
+        run.get(side, {}).get("samples", 0)
+        for run in runs
+        for side in ("baseline", "after")
+    )
+    if measured != 600:
+        errors.append(
+            f"real Desktop artifact measured sample count is {measured}, expected 600"
+        )
+    runs_passed = real_judgement.get("runs_passed")
+    runs_requested = real_judgement.get("runs_requested")
+    if runs_requested != 3 or runs_passed != 3:
+        errors.append(
+            f"real Desktop artifact runs must be 3/3, got {runs_passed}/{runs_requested}"
+        )
+    real_ratio = real_judgement.get("pooled_delta_over_after_rtt")
+    if not isinstance(real_ratio, (int, float)):
+        errors.append("real Desktop artifact is missing pooled_delta_over_after_rtt")
+    else:
+        ratio_text = f"{real_ratio:.4f}"
+        if ratio_text not in text:
+            errors.append(
+                f"report must record real Desktop pooled ratio {ratio_text}"
+            )
+    for marker in ("600", "3/3", "원격 릴레이", "M1"):
+        if marker not in text:
+            errors.append(f"report must record real Desktop evidence marker {marker}")
+    for rel in (M0_18_SYNTHETIC_ARTIFACT, M0_18_REAL_DESKTOP_ARTIFACT):
+        if f"`{rel}`" not in text:
+            errors.append(f"report must reference {rel}")
     return errors
 
 

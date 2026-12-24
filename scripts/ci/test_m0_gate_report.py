@@ -22,6 +22,7 @@ SPEC.loader.exec_module(report_check)
 ARTIFACT_PATHS = (
     "crates/airhand-proto/tests/golden/appendix_d.json",
     "crates/airhand-link/bench-results/m0-18-session-start-latency.json",
+    "client/src-tauri/bench-results/m0-18-desktop-session-start-latency.json",
     "docs/ci/budget-baseline.json",
     "docs/ci/budget-history.json",
     "crates/airhand-module/reports/m0-17-provisional-matrix.json",
@@ -214,7 +215,7 @@ class ArtifactDriftTests(unittest.TestCase):
         errors = report_check.check_m0_18_artifact(self.root, self.text)
         self.assertTrue(any("1.250" in error for error in errors), errors)
 
-    def test_m0_18_resolved_artifact_requires_report_refresh(self) -> None:
+    def test_m0_18_synthetic_resolution_is_rejected(self) -> None:
         path = self.root / "crates/airhand-link/bench-results/m0-18-session-start-latency.json"
         data = json.loads(path.read_text(encoding="utf-8"))
         data["real_hardware_measurement"]["performed"] = True
@@ -224,7 +225,53 @@ class ArtifactDriftTests(unittest.TestCase):
         data["judgement"]["all_runs_pass"] = True
         path.write_text(json.dumps(data), encoding="utf-8")
         errors = report_check.check_m0_18_artifact(self.root, self.text)
-        self.assertTrue(any("now resolved" in error for error in errors), errors)
+        self.assertTrue(
+            any("synthetic artifact must keep" in error for error in errors), errors
+        )
+
+    def test_m0_18_real_desktop_ratio_drift_fails(self) -> None:
+        path = self.root / "client/src-tauri/bench-results/m0-18-desktop-session-start-latency.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["judgement"]["pooled_delta_over_after_rtt"] = 0.9999
+        path.write_text(json.dumps(data), encoding="utf-8")
+        errors = report_check.check_m0_18_artifact(self.root, self.text)
+        self.assertTrue(any("0.9999" in error for error in errors), errors)
+
+    def test_m0_18_real_desktop_non_pass_is_rejected(self) -> None:
+        path = self.root / "client/src-tauri/bench-results/m0-18-desktop-session-start-latency.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["judgement"]["pass"] = False
+        data["judgement"]["all_runs_pass"] = False
+        path.write_text(json.dumps(data), encoding="utf-8")
+        errors = report_check.check_m0_18_artifact(self.root, self.text)
+        self.assertTrue(
+            any("real Desktop artifact must record a PASS judgement" in error for error in errors),
+            errors,
+        )
+
+    def test_m0_18_real_desktop_requires_video_capture_proof(self) -> None:
+        path = self.root / "client/src-tauri/bench-results/m0-18-desktop-session-start-latency.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["real_hardware_measurement"]["video_samples_verified"] = False
+        path.write_text(json.dumps(data), encoding="utf-8")
+        errors = report_check.check_m0_18_artifact(self.root, self.text)
+        self.assertTrue(
+            any("real capture video samples" in error for error in errors), errors
+        )
+
+    def test_m0_18_real_desktop_requires_remote_relay_residual(self) -> None:
+        path = self.root / "client/src-tauri/bench-results/m0-18-desktop-session-start-latency.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["real_hardware_measurement"]["remote_relay_performed"] = True
+        data["real_hardware_measurement"]["m1_residual"] = ""
+        path.write_text(json.dumps(data), encoding="utf-8")
+        errors = report_check.check_m0_18_artifact(self.root, self.text)
+        self.assertTrue(
+            any("remote_relay_performed=false" in error for error in errors), errors
+        )
+        self.assertTrue(
+            any("remote relay M1 residual" in error for error in errors), errors
+        )
 
     def test_budget_calibrated_requires_report_refresh(self) -> None:
         path = self.root / "docs/ci/budget-baseline.json"
