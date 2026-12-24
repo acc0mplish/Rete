@@ -8,6 +8,7 @@
 use std::sync::{Arc, LazyLock};
 use tokio::sync::watch;
 
+use airhand_link::enforcement::EnforcementHub;
 use airhand_link::host::{Admitted, Gate, HostLimits, Pairing, PairingState, PairingStore};
 use airhand_link::secure::{Identity, PairingAttempt, hex};
 use airhand_proto::handshake::PublicKey;
@@ -18,6 +19,14 @@ use crate::status::StatusHub;
 
 static VIEW_ONLY: LazyLock<watch::Sender<bool>> =
     LazyLock::new(|| watch::Sender::new(config::settings().host_view_only));
+
+static ENFORCEMENT: LazyLock<Arc<EnforcementHub>> =
+    LazyLock::new(|| Arc::new(EnforcementHub::new()));
+
+/// Host-wide M1 enforcement hub shared by policy, runtime toggles and sessions.
+pub(crate) fn enforcement() -> Arc<EnforcementHub> {
+    ENFORCEMENT.clone()
+}
 
 pub struct DesktopGate {
     identity: Identity,
@@ -144,6 +153,10 @@ impl DesktopGate {
 impl Gate for DesktopGate {
     fn view_only(&self) -> watch::Receiver<bool> {
         VIEW_ONLY.subscribe()
+    }
+
+    fn enforcement(&self) -> Option<Arc<EnforcementHub>> {
+        Some(ENFORCEMENT.clone())
     }
 
     fn identity(&self) -> Identity {

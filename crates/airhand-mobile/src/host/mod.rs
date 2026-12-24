@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use airhand_link::ServerState;
+use airhand_link::enforcement::EnforcementHub;
 use airhand_link::host::{
     Admission, Encoded, Gate, HostCmd, HostEvents, HostLimits, Outbox, Pairing, PairingState,
     PairingStore,
@@ -140,6 +141,8 @@ pub(crate) struct Shared {
     pub broadcast: broadcast::Sender<Encoded>,
     controllers: Mutex<Vec<ControllerView>>,
     view_only: watch::Sender<bool>,
+    /// Host-wide M1 enforcement signals for active sessions.
+    enforcement: Arc<EnforcementHub>,
     /// 配对码和配对过的控制端（认的是它们在端到端握手里的公钥，服务器冒充不了），由 Kotlin 保存
     pairing: Pairing,
     /// 本机的端到端加密身份
@@ -229,6 +232,10 @@ impl Gate for Shared {
         self.view_only.subscribe()
     }
 
+    fn enforcement(&self) -> Option<Arc<EnforcementHub>> {
+        Some(self.enforcement.clone())
+    }
+
     fn identity(&self) -> Identity {
         self.identity.clone()
     }
@@ -281,6 +288,7 @@ impl Host {
             broadcast,
             controllers: Mutex::default(),
             view_only: watch::Sender::new(cfg.view_only || cfg.platform == Platform::Ios),
+            enforcement: Arc::new(EnforcementHub::new()),
             pairing,
             identity,
             files: Mutex::default(),

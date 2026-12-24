@@ -25,7 +25,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | config 섹션 | 7 | — | — |
 | Action | 21 | — | — |
 | 주소록 필드 | 16 | — | — |
-| 소스 파일 (테스트 제외) | 339 | — | — |
+| 소스 파일 (테스트 제외) | 340 | — | — |
 
 세션 variant 합계는 60종, 데이터그램 합계는 7종이다. `SIGNAL_VERSION`=10, `SESSION_VERSION`=1.
 
@@ -448,8 +448,8 @@ exact 경로 102개는 파일시스템에 실재한다. glob·`...` 패턴 1개�
 | client/src-tauri/src/update/ | system.update | 3 | client/src-tauri/src/update/install.rs |
 | client/src-tauri/src/winsvc/ | host.winsvc | 6 | client/src-tauri/src/winsvc/agent.rs |
 | client/src/ | core.ui-shell | 48 | client/src/App.tsx |
-| client/src/lib/ | core.controller | 37 | client/src/lib/ack.ts |
-| crates/airhand-link/src/ | core.link | 19 | crates/airhand-link/src/clock.rs |
+| client/src/lib/ | core.controller | 36 | client/src/lib/ack.ts |
+| crates/airhand-link/src/ | core.link | 20 | crates/airhand-link/src/clock.rs |
 | crates/airhand-link/src/controller/ | core.controller | 6 | crates/airhand-link/src/controller/cursor.rs |
 | crates/airhand-link/src/direct/ | session.direct | 7 | crates/airhand-link/src/direct/controller.rs |
 | crates/airhand-link/src/files/ | clipboard.files | 6 | crates/airhand-link/src/files/fetch.rs |

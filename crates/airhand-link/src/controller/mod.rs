@@ -86,6 +86,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::direct;
+use crate::enforcement::SessionModeEnforcer;
 use crate::files::{Files, Provider, RemoteOffer};
 use crate::lanes::Router;
 use crate::secure::{self, Identity, InitiatorParams};
@@ -475,6 +476,7 @@ struct Live {
 
 struct SessionHandle {
     tx: queue::Sender,
+    mode: SessionMode,
     terminal: bool,
     /// 大块通道（剪贴板）：编码好的消息
     bulk: mpsc::Sender<Bytes>,
@@ -498,7 +500,7 @@ struct SessionHandle {
 struct Mic {
     tx: mpsc::Sender<Bytes>,
     /// 界面打开了麦克风（[`Command::Mic`]）：关着的时候交过来的包不发
-    on: AtomicBool,
+    on: Arc<AtomicBool>,
 }
 
 struct Inner {
@@ -759,7 +761,7 @@ impl ControllerService {
         let camera = crate::camera::Feed::new();
         let mic = Mic {
             tx: mic_tx,
-            on: AtomicBool::new(false),
+            on: Arc::new(AtomicBool::new(false)),
         };
         let (file_keys, file_streams) = link.files;
         let (files, files_task) = Files::start(
@@ -821,6 +823,7 @@ impl ControllerService {
                 task: Box::pin(direct),
             },
             mic: (grant.session_id, mic_rx, link.mic),
+            mic_on: mic.on.clone(),
             camera: (camera.clone(), link.camera),
             files: (files.clone(), files_task),
             remote: remote.clone(),
@@ -841,6 +844,7 @@ impl ControllerService {
             sid,
             SessionHandle {
                 tx,
+                mode: session_mode,
                 terminal,
                 bulk: bulk_tx,
                 task: handle.abort_handle(),
@@ -897,7 +901,12 @@ impl ControllerService {
                 (sid, ControllerMsg::View { streams })
             }
             Command::Audio { sid, enabled } => (sid, ControllerMsg::Audio { enabled }),
-            Command::HostMute { sid, on } => (sid, ControllerMsg::HostMute { on }),
+            Command::HostMute { sid, on } => {
+                if !self.module_allowed(sid, "session.host-mute")? {
+                    return Ok(());
+                }
+                (sid, ControllerMsg::HostMute { on })
+            }
             Command::Annotate {
                 sid,
                 generation,
@@ -940,13 +949,17 @@ impl ControllerService {
             Command::Mic { sid, enabled } => {
                 let sessions = self.inner.sessions.lock().unwrap();
                 let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
+                if !self.module_allowed_handle(s, "media.mic") {
+                    s.mic.on.store(false, Ordering::Relaxed);
+                    return Ok(());
+                }
                 s.mic.on.store(enabled, Ordering::Relaxed);
                 return s.tx.send(ControllerMsg::Mic { enabled });
             }
             Command::Camera { sid, generation } => {
                 let sessions = self.inner.sessions.lock().unwrap();
                 let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
-                if s.tx.view_only() || s.terminal {
+                if !self.module_allowed_handle(s, "media.camera") {
                     return Ok(());
                 }
                 s.camera.request(generation);
@@ -955,7 +968,7 @@ impl ControllerService {
             Command::Clipboard { sid, text } => {
                 let sessions = self.inner.sessions.lock().unwrap();
                 let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
-                if s.tx.view_only() {
+                if !self.module_allowed_handle(s, "clipboard.text-image") {
                     return Ok(());
                 }
                 // 文字取代之前公告的文件
@@ -993,6 +1006,9 @@ impl ControllerService {
                 size,
                 resume,
             } => {
+                if !self.module_allowed(sid, "terminal")? {
+                    return Ok(());
+                }
                 let resume = match resume {
                     None => None,
                     Some(r) => Some(Resume {
@@ -1012,6 +1028,9 @@ impl ControllerService {
                 if data.len() > MAX_TERMINAL_INPUT {
                     return Err(Problem::failed("the terminal input is too large"));
                 }
+                if !self.module_allowed(sid, "terminal")? {
+                    return Ok(());
+                }
                 let sessions = self.inner.sessions.lock().unwrap();
                 let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
                 for chunk in data.as_bytes().chunks(MAX_INPUT) {
@@ -1025,6 +1044,9 @@ impl ControllerService {
                 term: id,
                 size,
             } => {
+                if !self.module_allowed(sid, "terminal")? {
+                    return Ok(());
+                }
                 let size = size.sanitized();
                 (sid, terminal(TermRequest::Resize { id, size }))
             }
@@ -1032,10 +1054,31 @@ impl ControllerService {
                 sid,
                 term: id,
                 offset,
-            } => (sid, terminal(TermRequest::Ack { id, offset })),
-            Command::TerminalClose { sid, term: id } => (sid, terminal(TermRequest::Close { id })),
+            } => {
+                if !self.module_allowed(sid, "terminal")? {
+                    return Ok(());
+                }
+                (sid, terminal(TermRequest::Ack { id, offset }))
+            }
+            Command::TerminalClose { sid, term: id } => {
+                if !self.module_allowed(sid, "terminal")? {
+                    return Ok(());
+                }
+                (sid, terminal(TermRequest::Close { id }))
+            }
         };
         self.send(msg.0, msg.1)
+    }
+
+    fn module_allowed(&self, sid: u32, module: &str) -> Result<bool, Problem> {
+        let sessions = self.inner.sessions.lock().unwrap();
+        let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
+        Ok(self.module_allowed_handle(s, module))
+    }
+
+    fn module_allowed_handle(&self, s: &SessionHandle, module: &str) -> bool {
+        let effective = crate::enforcement::effective_wire_mode(s.mode, s.tx.view_only());
+        SessionModeEnforcer::new().module_allowed(module, effective, None)
     }
 
     fn send(&self, sid: u32, msg: ControllerMsg) -> Result<(), Problem> {

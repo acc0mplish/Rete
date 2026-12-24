@@ -935,6 +935,97 @@ impl Snapshot {
             }
         }
     }
+
+    /// Returns the earliest deadline-driven exception instant for this snapshot.
+    ///
+    /// `time_limited` constraints contribute their `expires_at` and pending
+    /// approvals contribute the approval request expiry. M1 execution owners
+    /// use this for timer scheduling; the pending-machine 60-second timeout is
+    /// supplied separately as [`SnapshotSignals::approval_expired`].
+    pub fn next_deadline(&self) -> Option<Timestamp> {
+        match &self.decision {
+            Decision::Allow { constraints } => constraints.expires_at,
+            Decision::Pending { approval, .. } => Some(approval.expires_at),
+            Decision::Deny { .. } => None,
+        }
+    }
+
+    /// Returns the first snapshot exception triggered by live signals.
+    ///
+    /// The order follows PRD-1 section 6: policy immediate deny,
+    /// `time_limited` expiry, approval expiry, local runtime disable, then
+    /// policy TTL expiry. An exception is returned only when it applies to
+    /// this snapshot; for example TTL expiry requires a risky module with an
+    /// unconstrained allow decision.
+    pub fn due_exception(&self, signals: SnapshotSignals) -> Option<SnapshotExceptionKind> {
+        let triggered = [
+            (signals.policy_immediate_deny, SnapshotExceptionKind::PolicyImmediateDeny),
+            (
+                matches!(
+                    &self.decision,
+                    Decision::Allow { constraints }
+                        if constraints
+                            .expires_at
+                            .is_some_and(|expires_at| signals.now >= expires_at)
+                ),
+                SnapshotExceptionKind::TimeLimitedExpired,
+            ),
+            (
+                matches!(
+                    &self.decision,
+                    Decision::Pending { approval, .. }
+                        if signals.approval_expired || signals.now >= approval.expires_at
+                ),
+                SnapshotExceptionKind::ApprovalExpired,
+            ),
+            (signals.local_runtime_disabled, SnapshotExceptionKind::LocalRuntimeDisabled),
+            (
+                signals.policy_stale.blocks_risky_allow(),
+                SnapshotExceptionKind::PolicyTtlExpired,
+            ),
+        ];
+        triggered
+            .into_iter()
+            .find(|(active, kind)| *active && self.exception_applies(*kind))
+            .map(|(_, kind)| kind)
+    }
+
+    /// Evaluates the first exception triggered by live signals, if any.
+    pub fn evaluate_due(
+        &self,
+        signals: SnapshotSignals,
+    ) -> Option<Result<SnapshotExceptionOutcome, DecisionError>> {
+        self.due_exception(signals)
+            .map(|kind| self.evaluate_exception(kind))
+    }
+}
+
+/// Live signals an M1 execution owner feeds to a captured [`Snapshot`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SnapshotSignals {
+    /// Current evaluation instant (Unix seconds).
+    pub now: Timestamp,
+    /// A verified policy evaluation now denies the module immediately.
+    pub policy_immediate_deny: bool,
+    /// The local runtime toggle for the module was switched off.
+    pub local_runtime_disabled: bool,
+    /// The approval lifecycle reports that the pending approval expired.
+    pub approval_expired: bool,
+    /// Current bundle TTL and revocation-list freshness state.
+    pub policy_stale: StalePolicyState,
+}
+
+impl SnapshotSignals {
+    /// Creates neutral signals at instant `now`.
+    pub const fn at(now: Timestamp) -> Self {
+        Self {
+            now,
+            policy_immediate_deny: false,
+            local_runtime_disabled: false,
+            approval_expired: false,
+            policy_stale: StalePolicyState::Fresh,
+        }
+    }
 }
 
 /// Which side owns a module resource during host/controller merge.

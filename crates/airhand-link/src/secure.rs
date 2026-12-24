@@ -894,6 +894,29 @@ pub trait Gate: Send + Sync + 'static {
     fn session_policy(&self) -> SessionPolicy {
         SessionPolicy::release()
     }
+    /// Host-wide M1 enforcement signal hub for active host sessions.
+    ///
+    /// Policy verification, remote approval and local runtime toggles send
+    /// [`crate::enforcement::EnforcementSignal`] values through this hub.
+    /// The default provides no live signals.
+    fn enforcement(&self) -> Option<Arc<crate::enforcement::EnforcementHub>> {
+        None
+    }
+    /// Initial module decision snapshot for a session module (M1).
+    ///
+    /// The host session path freezes this decision at session start and
+    /// tracks the five snapshot exceptions from it. The default is an
+    /// unconstrained allow; policy verification adapters supply verified
+    /// decisions.
+    fn module_decision(
+        &self,
+        _session_id: u64,
+        _module: &str,
+    ) -> airhand_module::decision::Decision {
+        airhand_module::decision::Decision::allow(
+            airhand_module::constraints::Constraints::unconstrained(),
+        )
+    }
     /// Declared `ModuleStandalone` modules and their compile/platform
     /// availability on this host. The default is empty, so hosts without a
     /// compiled declared module refuse `ModuleStandalone` at the coarse
@@ -1116,26 +1139,48 @@ where
     }
     // 终端会话：本机不提供就不让进来。配对照样记下了（配对码是对的），连桌面不用再输一次
     let locked = *p.gate.view_only().borrow();
-    if locked && intro.mode == SessionMode::Desktop {
-        intro.mode = SessionMode::ViewOnly;
-    }
-    let refused = refused.or_else(|| match intro.mode {
-        SessionMode::Terminal if locked || !p.gate.terminal() => Some(Refusal::TerminalUnavailable),
-        SessionMode::Application if locked || !p.gate.application() => {
-            Some(Refusal::ApplicationUnavailable)
+    let requested_mode = intro.mode;
+    let enforcer = crate::enforcement::SessionModeEnforcer::new();
+    let support = crate::enforcement::mode_support(
+        p.gate.terminal(),
+        p.gate.application(),
+        p.gate.extension(),
+    );
+    let mode_admission = enforcer.admit_wire(requested_mode, locked, support);
+    let resolution_valid =
+        !matches!(requested_mode, SessionMode::Extension(size) if !size.valid());
+    let refused = refused.or_else(|| {
+        if !resolution_valid {
+            return Some(Refusal::ExtensionUnavailable);
         }
-        SessionMode::Extension(size) if locked || !size.valid() || !p.gate.extension() => {
-            Some(Refusal::ExtensionUnavailable)
-        }
-        SessionMode::ModuleStandalone if locked => Some(Refusal::ModuleStandaloneUnavailable),
-        SessionMode::ModuleStandalone => {
-            let declared = p.gate.standalone_modules();
-            match crate::standalone::host_standalone_coarse(true, true, &declared) {
-                crate::standalone::HostCoarseDecision::Accept => None,
-                crate::standalone::HostCoarseDecision::Refuse(refusal) => Some(refusal.refusal()),
+        match mode_admission {
+            airhand_module::assembly::SessionAdmission::Open {
+                downgraded_from: Some(_),
+                ..
+            } => {
+                intro.mode = SessionMode::ViewOnly;
+                None
+            }
+            airhand_module::assembly::SessionAdmission::Open {
+                downgraded_from: None,
+                ..
+            } => {
+                if requested_mode == SessionMode::ModuleStandalone {
+                    let declared = p.gate.standalone_modules();
+                    match crate::standalone::host_standalone_coarse(true, true, &declared) {
+                        crate::standalone::HostCoarseDecision::Accept => None,
+                        crate::standalone::HostCoarseDecision::Refuse(refusal) => {
+                            Some(refusal.refusal())
+                        }
+                    }
+                } else {
+                    None
+                }
+            }
+            airhand_module::assembly::SessionAdmission::Refused(refusal) => {
+                crate::enforcement::SessionModeEnforcer::wire_refusal(refusal, requested_mode)
             }
         }
-        _ => None,
     });
     let verdict = HostVerdict {
         version: policy.scalar(),

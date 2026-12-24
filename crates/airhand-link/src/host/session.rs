@@ -27,9 +27,12 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use airhand_module::assembly::SessionAdmission;
+use airhand_module::decision::Decision;
+use airhand_module::reason::ReasonCode;
 use airhand_proto::handshake::{DeviceAction, SessionMode};
 use airhand_proto::session::{
-    ByeReason, DeviceActionStatus, HostMsg, InputEvent, QualitySettings, StreamView,
+    ByeReason, DeviceActionStatus, HostMsg, InputEvent, ModuleRefusal, QualitySettings, StreamView,
 };
 use anyhow::{Result, bail};
 use bytes::Bytes;
@@ -37,6 +40,10 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 use tracing::{info, warn};
 
+use crate::enforcement::{
+    EnforcementHub, EnforcementSignal, ModuleKey, SessionModeEnforcer, SnapshotSupervisor,
+    SubsessionTermination, mode_support, unix_now,
+};
 use super::queue::Outbox;
 use super::streams::{Admitted, ControllerReceiver, HostStreams, Writer};
 #[cfg(not(feature = "test-no-terminal"))]
@@ -301,6 +308,19 @@ pub trait Platform: Send {
         false
     }
 
+    /// Snapshot exception terminated an active module subsession (M1).
+    ///
+    /// The core session stays up; the platform releases module-specific
+    /// resources here. Known pilot modules are terminated by the session loop
+    /// before this hook runs.
+    fn module_terminated(
+        &mut self,
+        _module: &str,
+        _reason: ReasonCode,
+    ) -> impl Future<Output = Result<()>> + Send {
+        std::future::ready(Ok(()))
+    }
+
     /// 终端会话开终端用的（见 [`super::terminal`]）。会话一开始取一次；默认没有：这个平台开不了终端
     /// （它的 [`super::Gate::terminal`] 也不该让终端会话进来）
     #[cfg(not(feature = "test-no-terminal"))]
@@ -388,6 +408,13 @@ impl<A: Platform, B: Platform> Platform for Either<A, B> {
         }
     }
 
+    async fn module_terminated(&mut self, module: &str, reason: ReasonCode) -> Result<()> {
+        match self {
+            Either::Left(a) => a.module_terminated(module, reason).await,
+            Either::Right(b) => b.module_terminated(module, reason).await,
+        }
+    }
+
     #[cfg(not(feature = "test-no-terminal"))]
     fn terminals(&self) -> Option<Arc<TermHost>> {
         match self {
@@ -438,6 +465,8 @@ where
         info!(session_id, "a known controller connected");
     }
     let policy = gate.view_only();
+    let enforcer = SessionModeEnforcer::new();
+    let support = mode_support(gate.terminal(), gate.application(), gate.extension());
     if let SessionMode::DeviceAction(action) = admitted.mode {
         // IK 的第一条消息可被重放：必须先解开本次握手的确认，再检查本机是否已经断开或撤销配对。
         // 不启动采集、终端或输入处理，也不接收第二个操作。
@@ -449,7 +478,10 @@ where
                 confirmed?;
                 if kick.has_changed().unwrap_or(true) || !gate.is_known(&admitted.key) {
                     HostMsg::Bye(ByeReason::Kicked)
-                } else if *policy.borrow() {
+                } else if matches!(
+                    enforcer.admit_wire(admitted.mode, *policy.borrow(), support),
+                    SessionAdmission::Refused(_)
+                ) {
                     HostMsg::DeviceAction(DeviceActionStatus::Unavailable)
                 } else {
                     info!(session_id, ?action, "confirmed device action");
@@ -460,13 +492,20 @@ where
         io.out.send(&reply)?;
         return io.close(session_id, Ok(())).await;
     }
-    // 握手发出决定后，本机设置仍可能改变。
-    if *policy.borrow() {
-        if !matches!(admitted.mode, SessionMode::Desktop | SessionMode::ViewOnly) {
+    // Host settings can change after the verdict: apply the M0-24 pure admission gate again.
+    let restricted = *policy.borrow();
+    match enforcer.admit_wire(admitted.mode, restricted, support) {
+        SessionAdmission::Open {
+            downgraded_from, ..
+        } => {
+            if downgraded_from.is_some() {
+                admitted.mode = SessionMode::ViewOnly;
+            }
+        }
+        SessionAdmission::Refused(_) => {
             io.out.send(&HostMsg::Bye(ByeReason::Kicked))?;
             return io.close(session_id, Ok(())).await;
         }
-        admitted.mode = SessionMode::ViewOnly;
     }
     let out = io.out.clone();
     let started = io.started();
@@ -490,12 +529,19 @@ where
             )
             .await;
     }
-    // 终端会话的终端：会话任务被中止时随之放开（算断掉的，留着等控制端接回来）
+    // A terminal session keeps its terminals while the task runs.
+    // N7: a terminal is opened only when the pure gate allows the terminal module in
+    // the effective session mode (Terminal standalone); Desktop is always forbidden.
     #[cfg(not(feature = "test-no-terminal"))]
-    let mut terms = (admitted.mode == SessionMode::Terminal)
-        .then(|| platform.terminals())
-        .flatten()
-        .map(|host| host.session(admitted.key, session_id, out.clone()));
+    let mut terms = (admitted.mode == SessionMode::Terminal
+        && enforcer
+            .check_wire_module("terminal", admitted.mode, None)
+            .is_allowed())
+    .then(|| platform.terminals())
+    .flatten()
+    .map(|host| host.session(admitted.key, session_id, out.clone()));
+    let module_decision = |sid: u64, module: &str| gate.module_decision(sid, module);
+    let enforcement = gate.enforcement();
     let result = drive(
         session_id,
         &admitted,
@@ -509,6 +555,8 @@ where
         #[cfg(not(feature = "test-no-terminal"))]
         &mut terms,
         &|| started.notify_one(),
+        &module_decision,
+        enforcement,
     )
     .await;
     // 先停掉还拿着发送端的东西，写任务才能把排着的（例如 Bye）发完
@@ -535,6 +583,8 @@ async fn drive<P: Platform>(
     #[cfg(not(feature = "test-no-terminal"))]
     terms: &mut Option<SessionTerms>,
     started: &(dyn Fn() + Sync),
+    module_decision: &(dyn Fn(u64, &str) -> Decision + Sync),
+    enforcement: Option<Arc<EnforcementHub>>,
 ) -> Result<()> {
     // 本机用户可能在端到端握手期间已经点了断开，不能先开始采集再处理这个通知。
     if kick.has_changed().unwrap_or(false) {
@@ -555,6 +605,14 @@ async fn drive<P: Platform>(
     let mut kickable = true;
     let mut locked = false;
     let mut requested = desktop.then_some(view_only);
+    let enforcer = SessionModeEnforcer::new();
+    let audit = enforcement
+        .as_ref()
+        .and_then(|hub| hub.audit_sink());
+    let mut snapshots = SnapshotSupervisor::new(session_id, audit);
+    let mut signals = enforcement.as_ref().map(|hub| hub.subscribe());
+    let mut deadline_at = next_deadline_instant(&snapshots);
+    let mut mic_active = false;
 
     loop {
         if kick.has_changed().unwrap_or(false) {
@@ -580,6 +638,10 @@ async fn drive<P: Platform>(
             out.send(&HostMsg::ViewOnly { on, locked })?;
             if on != view_only {
                 view_only = on;
+                if on && mic_active {
+                    snapshots.release("media.mic", 0);
+                    mic_active = false;
+                }
                 platform.request(Request::ViewOnly(on)).await?;
             }
         }
@@ -636,6 +698,38 @@ async fn drive<P: Platform>(
                 if let Some(on) = applied_view_only {
                     platform.request(Request::ViewOnly(on)).await?;
                 }
+                // Active module snapshots are captured at session start after Confirm.
+                if admitted.mode == SessionMode::Terminal {
+                    let decision = module_decision(session_id, "terminal");
+                    let now = unix_now();
+                    let immediate = matches!(
+                        &decision,
+                        Decision::Deny {
+                            reason: ReasonCode::PolicyDenied
+                        }
+                    );
+                    snapshots.capture(ModuleKey::module("terminal"), decision, now);
+                    deadline_at = next_deadline_instant(&snapshots);
+                    if immediate {
+                        let terminations = snapshots.policy_decision(
+                            "terminal",
+                            &Decision::deny(ReasonCode::PolicyDenied),
+                            now,
+                        );
+                        apply_terminations(
+                            terminations,
+                            session_id,
+                            platform,
+                            incoming,
+                            out,
+                            #[cfg(not(feature = "test-no-terminal"))]
+                            terms,
+                            &mut mic_active,
+                        )
+                        .await?;
+                        deadline_at = next_deadline_instant(&snapshots);
+                    }
+                }
                 platform.confirmed();
                 #[cfg(not(feature = "test-no-terminal"))]
                 if let Some(t) = terms {
@@ -650,15 +744,132 @@ async fn drive<P: Platform>(
                 match req {
                     None => return Ok(()),
                     Some(Request::ViewOnly(on)) => requested = desktop.then_some(on),
-                    Some(req) if (view_only || *policy.borrow()) && !req.allowed_for_viewer() => {}
-                    // 终端不到平台（见 super::terminal）
                     #[cfg(not(feature = "test-no-terminal"))]
-                    Some(Request::Terminal(r)) => match terms {
-                        Some(t) => t.handle(r).await,
-                        None => super::terminal::unavailable(out, &r),
-                    },
+                    Some(Request::Terminal(r)) => {
+                        let effective = if view_only { SessionMode::ViewOnly } else { admitted.mode };
+                        let mode_allowed = enforcer.module_allowed("terminal", effective, None);
+                        let blocked = snapshots.blocked_reason("terminal");
+                        let snapshot = snapshots.decision("terminal").cloned();
+                        if !mode_allowed {
+                            super::terminal::refuse(out, &r, ReasonCode::SessionModeForbidden);
+                        } else if let Some(reason) = blocked {
+                            super::terminal::refuse(out, &r, reason);
+                        } else {
+                            match snapshot {
+                                Some(Decision::Allow { constraints }) => {
+                                    if constraints.read_only
+                                        && matches!(&r, TermRequest::Input { .. })
+                                    {
+                                        // terminal read_only semantics: OutputOnly.
+                                    } else {
+                                        match terms {
+                                            Some(t) => t.handle(r).await,
+                                            None => super::terminal::unavailable(out, &r),
+                                        }
+                                    }
+                                }
+                                Some(Decision::Pending { .. }) => {
+                                    // Pending modules must not start before approval.
+                                }
+                                Some(Decision::Deny { reason }) => {
+                                    super::terminal::refuse(out, &r, reason);
+                                }
+                                None => match terms {
+                                    Some(t) => t.handle(r).await,
+                                    None => super::terminal::unavailable(out, &r),
+                                },
+                            }
+                        }
+                    }
+                    Some(Request::Mic(on)) => {
+                        let effective = if view_only { SessionMode::ViewOnly } else { admitted.mode };
+                        if !enforcer.module_allowed("media.mic", effective, None) {
+                            if on {
+                                send_module_refusal(
+                                    out,
+                                    "media.mic",
+                                    0,
+                                    0,
+                                    ReasonCode::SessionModeForbidden,
+                                );
+                            }
+                        } else if let Some(reason) = snapshots.blocked_reason("media.mic") {
+                            if on {
+                                send_module_refusal(out, "media.mic", 0, 0, reason);
+                            }
+                        } else if !on {
+                            snapshots.release("media.mic", 0);
+                            deadline_at = next_deadline_instant(&snapshots);
+                            if mic_active {
+                                mic_active = false;
+                                platform.request(Request::Mic(false)).await?;
+                            }
+                        } else {
+                            let decision = module_decision(session_id, "media.mic");
+                            match decision {
+                                Decision::Allow { constraints } => {
+                                    if !constraints.read_only {
+                                        platform.request(Request::Mic(true)).await?;
+                                        mic_active = true;
+                                    }
+                                    let now = unix_now();
+                                    snapshots.capture(
+                                        ModuleKey::module("media.mic"),
+                                        Decision::Allow { constraints },
+                                        now,
+                                    );
+                                    deadline_at = next_deadline_instant(&snapshots);
+                                }
+                                Decision::Deny { reason } => {
+                                    send_module_refusal(out, "media.mic", 0, 0, reason);
+                                }
+                                Decision::Pending { .. } => {
+                                    // Approval pending: capture the pending snapshot so expiry is tracked;
+                                    // the remote approval channel owns notice delivery.
+                                    let now = unix_now();
+                                    snapshots.capture(
+                                        ModuleKey::module("media.mic"),
+                                        decision,
+                                        now,
+                                    );
+                                    deadline_at = next_deadline_instant(&snapshots);
+                                }
+                            }
+                        }
+                    }
+                    Some(req) if (view_only || *policy.borrow()) && !req.allowed_for_viewer() => {}
                     Some(req) => platform.request(req).await?,
                 }
+            }
+            signal = next_enforcement_signal(&mut signals), if signals.is_some() => {
+                let terminations = snapshots.on_signal(&signal);
+                apply_terminations(
+                    terminations,
+                    session_id,
+                    platform,
+                    incoming,
+                    out,
+                    #[cfg(not(feature = "test-no-terminal"))]
+                    terms,
+                    &mut mic_active,
+                )
+                .await?;
+                deadline_at = next_deadline_instant(&snapshots);
+            }
+            _ = sleep_until_deadline(deadline_at), if deadline_at.is_some() => {
+                let terminations = snapshots.tick(unix_now());
+                apply_terminations(
+                    terminations,
+                    session_id,
+                    platform,
+                    incoming,
+                    out,
+                    #[cfg(not(feature = "test-no-terminal"))]
+                    terms,
+                    &mut mic_active,
+                )
+                .await?;
+                deadline_at = next_deadline_instant(&snapshots);
             }
             changed = kick.changed(), if kickable => {
                 // 发送端不在了：被控端服务正在结束，会话随之被取消
@@ -690,6 +901,111 @@ async fn drive<P: Platform>(
     }
 }
 
+async fn next_enforcement_signal(
+    receiver: &mut Option<tokio::sync::broadcast::Receiver<EnforcementSignal>>,
+) -> EnforcementSignal {
+    loop {
+        match receiver {
+            Some(rx) => match rx.recv().await {
+                Ok(signal) => return signal,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                    *receiver = None;
+                }
+            },
+            None => std::future::pending().await,
+        }
+    }
+}
+
+async fn sleep_until_deadline(deadline: Option<tokio::time::Instant>) {
+    match deadline {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
+fn next_deadline_instant(snapshots: &SnapshotSupervisor) -> Option<tokio::time::Instant> {
+    snapshots.next_deadline().map(|timestamp| {
+        let remaining = timestamp.saturating_sub(unix_now());
+        tokio::time::Instant::now() + Duration::from_secs(remaining)
+    })
+}
+
+fn send_module_refusal(
+    out: &Outbox,
+    module: &str,
+    subsession_id: u32,
+    terminal_id: u32,
+    reason: ReasonCode,
+) {
+    if let Some(extension_id) = airhand_module::manifest::catalog::extension_id(module) {
+        let _ = out.send(&HostMsg::ModuleRefusal(ModuleRefusal {
+            extension_id,
+            subsession_id,
+            terminal_id,
+            reason: reason.as_u8(),
+        }));
+    }
+}
+
+async fn apply_terminations<P: Platform>(
+    terminations: Vec<SubsessionTermination>,
+    session_id: u64,
+    platform: &mut P,
+    incoming: &ControllerReceiver,
+    out: &Outbox,
+    #[cfg(not(feature = "test-no-terminal"))] terms: &mut Option<SessionTerms>,
+    mic_active: &mut bool,
+) -> Result<()> {
+    for termination in terminations {
+        let module = termination.key.module.as_str();
+        let reason = termination.exception.reason();
+        if module == "terminal" {
+            #[cfg(not(feature = "test-no-terminal"))]
+            let terminal_refused = if let Some(terms) = terms.as_mut() {
+                let mut refused = false;
+                for id in terms.terminate_all() {
+                    send_module_refusal(
+                        out,
+                        "terminal",
+                        termination.key.subsession_id,
+                        id,
+                        reason,
+                    );
+                    refused = true;
+                }
+                refused
+            } else {
+                false
+            };
+            #[cfg(feature = "test-no-terminal")]
+            let terminal_refused = false;
+            if !terminal_refused {
+                send_module_refusal(out, "terminal", termination.key.subsession_id, 0, reason);
+            }
+        } else {
+            send_module_refusal(out, module, termination.key.subsession_id, 0, reason);
+        }
+        if module == "media.mic" && *mic_active {
+            incoming.set_mic(None);
+            *mic_active = false;
+            if let Err(e) = platform.request(Request::Mic(false)).await {
+                warn!(session_id, "can't release microphone after snapshot exception: {e:#}");
+            }
+        }
+        platform.module_terminated(module, reason).await?;
+        warn!(
+            session_id,
+            module,
+            exception = ?termination.exception,
+            reason = ?termination.audit.reason,
+            "snapshot exception terminated a module subsession"
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -714,6 +1030,7 @@ mod tests {
         Started,
         Mic(Vec<u8>),
         Prewarm,
+        ModuleTerminated(String, ReasonCode),
     }
 
     #[derive(Clone, Default)]
@@ -781,6 +1098,11 @@ mod tests {
             }
             Ok(None)
         }
+        async fn module_terminated(&mut self, module: &str, reason: ReasonCode) -> Result<()> {
+            self.log
+                .push(Call::ModuleTerminated(module.to_owned(), reason));
+            Ok(())
+        }
         async fn stop(self) {}
     }
 
@@ -833,7 +1155,30 @@ mod tests {
         with_intro_options(intro, false)
     }
 
+    #[cfg(not(feature = "test-no-terminal"))]
+    type TestTermHost = Option<Arc<TermHost>>;
+    #[cfg(feature = "test-no-terminal")]
+    type TestTermHost = Option<()>;
+
     fn with_intro_options(intro: Admitted, trace_prewarm: bool) -> Harness {
+        with_enforcement(
+            intro,
+            trace_prewarm,
+            Arc::new(|_, _| {
+                Decision::allow(airhand_module::constraints::Constraints::unconstrained())
+            }),
+            None,
+            None,
+        )
+    }
+
+    fn with_enforcement(
+        intro: Admitted,
+        trace_prewarm: bool,
+        module_decision: Arc<dyn Fn(u64, &str) -> Decision + Send + Sync>,
+        enforcement: Option<Arc<EnforcementHub>>,
+        terminal_host: TestTermHost,
+    ) -> Harness {
         let log = Log::default();
         let (to_host, control_in) = mpsc::channel(16);
         let (events_tx, events) = mpsc::channel(16);
@@ -856,6 +1201,11 @@ mod tests {
         let task = tokio::spawn(async move {
             let _bulk = _bulk;
             let mut writer = Writer(OwnedTask(tokio::spawn(std::future::pending())));
+            let decision = move |sid: u64, module: &str| module_decision(sid, module);
+            #[cfg(not(feature = "test-no-terminal"))]
+            let mut terms = terminal_host.map(|host| host.session(intro.key, 7, out.clone()));
+            #[cfg(feature = "test-no-terminal")]
+            let _ = terminal_host;
             drive(
                 7,
                 &intro,
@@ -866,8 +1216,11 @@ mod tests {
                 None,
                 &mut kick_rx,
                 &mut writer,
-                &mut None,
+                #[cfg(not(feature = "test-no-terminal"))]
+                &mut terms,
                 &started,
+                &decision,
+                enforcement,
             )
             .await
         });
@@ -1193,6 +1546,467 @@ mod tests {
             assert!(h.log.take().is_empty());
             assert!(h.task.await.unwrap().is_ok());
         }
+    }
+
+    fn audit_sink() -> (Arc<dyn crate::enforcement::SnapshotAuditSink>, Arc<Mutex<Vec<crate::enforcement::SnapshotAuditRecord>>>) {
+        let records: Arc<Mutex<Vec<crate::enforcement::SnapshotAuditRecord>>> = Arc::default();
+        let captured = records.clone();
+        let sink: Arc<dyn crate::enforcement::SnapshotAuditSink> =
+            Arc::new(move |record: crate::enforcement::SnapshotAuditRecord| {
+                captured.lock().unwrap().push(record);
+            });
+        (sink, records)
+    }
+
+    fn with_mic_decision(
+        decision: Decision,
+    ) -> (
+        Harness,
+        Arc<EnforcementHub>,
+        Arc<Mutex<Vec<crate::enforcement::SnapshotAuditRecord>>>,
+    ) {
+        let (sink, records) = audit_sink();
+        let hub = Arc::new(EnforcementHub::with_audit(sink));
+        let decisions = decision.clone();
+        let h = with_enforcement(
+            admitted(Admission::Known),
+            false,
+            Arc::new(move |_, module| {
+                if module == "media.mic" {
+                    decisions.clone()
+                } else {
+                    Decision::allow(airhand_module::constraints::Constraints::unconstrained())
+                }
+            }),
+            Some(hub.clone()),
+            None,
+        );
+        (h, hub, records)
+    }
+
+    async fn activate_mic(h: &mut Harness) {
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        h.send(ControllerMsg::Mic { enabled: true }).await;
+        h.settle().await;
+        assert!(
+            h.log
+                .take()
+                .contains(&Call::Request(Request::Mic(true))),
+            "mic request must reach the platform only after the module gate allows it"
+        );
+    }
+
+    #[tokio::test]
+    async fn snapshot_path_policy_immediate_deny_terminates_active_mic() {
+        let (mut h, hub, records) = with_mic_decision(Decision::allow(
+            airhand_module::constraints::Constraints::unconstrained(),
+        ));
+        activate_mic(&mut h).await;
+        hub.send(EnforcementSignal::PolicyDecision {
+            session_id: Some(7),
+            module: "media.mic".to_owned(),
+            decision: Decision::deny(ReasonCode::PolicyDenied),
+            now: unix_now(),
+        });
+        h.settle().await;
+        let log = h.log.take();
+        assert!(log.contains(&Call::ModuleTerminated(
+            "media.mic".to_owned(),
+            ReasonCode::PolicyDenied
+        )));
+        assert!(log.contains(&Call::Request(Request::Mic(false))));
+        let audit = records.lock().unwrap().clone();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(audit[0].exception, airhand_module::decision::SnapshotExceptionKind::PolicyImmediateDeny);
+        assert_eq!(audit[0].reason, ReasonCode::PolicyDenied);
+        assert_eq!(audit[0].event, airhand_module::audit::AuditEventValue::ModuleDenied);
+        // The core session continues after the module subsession ends.
+        h.send(ControllerMsg::Settings(fast())).await;
+        h.settle().await;
+        assert!(
+            h.log
+                .take()
+                .contains(&Call::Request(Request::Settings(fast().sanitized())))
+        );
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn snapshot_path_time_limited_expiry_terminates_active_mic() {
+        let deadline = unix_now() + 3600;
+        let (mut h, hub, records) = with_mic_decision(Decision::allow(
+            airhand_module::constraints::Constraints::time_limited(deadline),
+        ));
+        activate_mic(&mut h).await;
+        hub.send(EnforcementSignal::Tick {
+            session_id: Some(7),
+            now: deadline,
+        });
+        h.settle().await;
+        let log = h.log.take();
+        assert!(log.contains(&Call::ModuleTerminated(
+            "media.mic".to_owned(),
+            ReasonCode::PolicyDenied
+        )));
+        let audit = records.lock().unwrap().clone();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(
+            audit[0].exception,
+            airhand_module::decision::SnapshotExceptionKind::TimeLimitedExpired
+        );
+        assert_eq!(audit[0].reason, ReasonCode::PolicyDenied);
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn snapshot_path_approval_expiry_terminates_pending_mic() {
+        let deadline = unix_now() + 3600;
+        let approval = airhand_module::decision::ApprovalRequest {
+            approver: airhand_module::decision::Approver::HostUser,
+            module: airhand_module::manifest::ModuleId::new("media.mic"),
+            peer: airhand_module::decision::PeerKeyHash::zero(),
+            params_hash: airhand_module::decision::ParamsHash::zero(),
+            expires_at: deadline,
+        };
+        let (mut h, hub, records) = with_mic_decision(Decision::pending(approval));
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        h.send(ControllerMsg::Mic { enabled: true }).await;
+        h.settle().await;
+        assert!(
+            !h.log
+                .take()
+                .contains(&Call::Request(Request::Mic(true))),
+            "a pending module must not start before approval"
+        );
+        hub.send(EnforcementSignal::ApprovalExpired {
+            session_id: Some(7),
+            module: "media.mic".to_owned(),
+            now: deadline,
+        });
+        h.settle().await;
+        let log = h.log.take();
+        assert!(log.contains(&Call::ModuleTerminated(
+            "media.mic".to_owned(),
+            ReasonCode::ApprovalDenied
+        )));
+        let audit = records.lock().unwrap().clone();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(
+            audit[0].exception,
+            airhand_module::decision::SnapshotExceptionKind::ApprovalExpired
+        );
+        assert_eq!(audit[0].reason, ReasonCode::ApprovalDenied);
+        assert_eq!(audit[0].kind, airhand_module::audit::AuditEventKind::Approval);
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn snapshot_path_local_runtime_disable_terminates_active_mic() {
+        let (mut h, hub, records) = with_mic_decision(Decision::allow(
+            airhand_module::constraints::Constraints::unconstrained(),
+        ));
+        activate_mic(&mut h).await;
+        hub.send(EnforcementSignal::LocalRuntimeDisabled {
+            session_id: None,
+            module: "media.mic".to_owned(),
+            now: unix_now(),
+        });
+        h.settle().await;
+        let log = h.log.take();
+        assert!(log.contains(&Call::ModuleTerminated(
+            "media.mic".to_owned(),
+            ReasonCode::DisabledLocal
+        )));
+        assert!(log.contains(&Call::Request(Request::Mic(false))));
+        let audit = records.lock().unwrap().clone();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(
+            audit[0].exception,
+            airhand_module::decision::SnapshotExceptionKind::LocalRuntimeDisabled
+        );
+        assert_eq!(audit[0].reason, ReasonCode::DisabledLocal);
+        assert_eq!(
+            audit[0].event,
+            airhand_module::audit::AuditEventValue::ModuleDisabled
+        );
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn snapshot_path_policy_ttl_expiry_terminates_active_risky_mic() {
+        let (mut h, hub, records) = with_mic_decision(Decision::allow(
+            airhand_module::constraints::Constraints::unconstrained(),
+        ));
+        activate_mic(&mut h).await;
+        hub.send(EnforcementSignal::PolicyStale {
+            session_id: Some(7),
+            state: airhand_module::decision::StalePolicyState::ExpiredWithinRetention,
+            now: unix_now(),
+        });
+        h.settle().await;
+        assert!(records.lock().unwrap().is_empty());
+        assert!(!h.log.take().iter().any(|call| matches!(
+            call,
+            Call::ModuleTerminated(..)
+        )));
+        hub.send(EnforcementSignal::PolicyStale {
+            session_id: Some(7),
+            state: airhand_module::decision::StalePolicyState::ExpiredBeyondRetention,
+            now: unix_now(),
+        });
+        h.settle().await;
+        let log = h.log.take();
+        assert!(log.contains(&Call::ModuleTerminated(
+            "media.mic".to_owned(),
+            ReasonCode::PolicyDenied
+        )));
+        let audit = records.lock().unwrap().clone();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(
+            audit[0].exception,
+            airhand_module::decision::SnapshotExceptionKind::PolicyTtlExpired
+        );
+        assert_eq!(audit[0].reason, ReasonCode::PolicyDenied);
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
+    #[tokio::test]
+    async fn desktop_and_view_only_sessions_refuse_terminal_n7_path() {
+        use airhand_proto::terminal::{TermRequest, TermSize};
+
+        let request = || {
+            ControllerMsg::Terminal(Some(TermRequest::Open {
+                id: 1,
+                size: TermSize { cols: 80, rows: 24 },
+                resume: None,
+            }))
+        };
+        for mode in [SessionMode::Desktop, SessionMode::ViewOnly] {
+            let mut h = with_intro(Admitted {
+                mode,
+                ..admitted(Admission::Known)
+            });
+            h.confirm();
+            h.settle().await;
+            let _ = h.received().await;
+            h.log.take();
+            h.send(request()).await;
+            h.settle().await;
+            assert!(
+                !h.log.take().iter().any(|call| matches!(
+                    call,
+                    Call::Request(Request::Terminal(_))
+                )),
+                "terminal must never reach the platform in {mode:?}"
+            );
+            let messages = h.received().await;
+            assert!(
+                messages.iter().any(|message| matches!(
+                    message,
+                    HostMsg::Terminal(Some(airhand_proto::terminal::TermEvent::Failed {
+                        id: 1,
+                        error: airhand_proto::terminal::TermError::Unavailable,
+                        ..
+                    }))
+                )),
+                "{mode:?} must refuse the terminal open: {messages:?}"
+            );
+            assert!(
+                messages.iter().any(|message| matches!(
+                    message,
+                    HostMsg::ModuleRefusal(ModuleRefusal {
+                        extension_id,
+                        subsession_id: 0,
+                        terminal_id: 1,
+                        reason,
+                    }) if *extension_id
+                        == airhand_module::manifest::catalog::extension_id("terminal").unwrap()
+                        && *reason == ReasonCode::SessionModeForbidden.as_u8()
+                )),
+                "{mode:?} must send ModuleRefusal(session_mode_forbidden): {messages:?}"
+            );
+            drop(h.to_host);
+            assert!(h.task.await.unwrap().is_ok());
+        }
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
+    #[tokio::test]
+    async fn snapshot_path_local_disable_kills_terminal_shell_and_forbids_resume() {
+        use crate::host::terminal::{Pty, PtyControl, Shells, SpawnError};
+        use airhand_proto::terminal::{TermEvent, TermRequest, TermSize};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        #[derive(Default)]
+        struct FakeShells {
+            killed: Arc<AtomicBool>,
+        }
+        struct FakeControl {
+            killed: Arc<AtomicBool>,
+            exited: Arc<(Mutex<bool>, std::sync::Condvar)>,
+        }
+        impl PtyControl for FakeControl {
+            fn resize(&self, _: TermSize) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn wait(&self) -> Option<i32> {
+                let (lock, cvar) = &*self.exited;
+                let mut done = lock.lock().unwrap();
+                while !*done {
+                    done = cvar.wait(done).unwrap();
+                }
+                Some(0)
+            }
+            fn kill(&self) {
+                self.killed.store(true, Ordering::SeqCst);
+                let (lock, cvar) = &*self.exited;
+                *lock.lock().unwrap() = true;
+                cvar.notify_all();
+            }
+        }
+        impl Shells for FakeShells {
+            fn spawn(&self, _: TermSize) -> Result<Pty, SpawnError> {
+                let exited = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+                Ok(Pty {
+                    reader: Box::new(std::io::empty()),
+                    writer: Box::new(std::io::sink()),
+                    control: Arc::new(FakeControl {
+                        killed: self.killed.clone(),
+                        exited,
+                    }),
+                })
+            }
+        }
+
+        let shells = Arc::new(FakeShells::default());
+        let killed = shells.killed.clone();
+        let host = TermHost::new(shells);
+        let (sink, records) = audit_sink();
+        let hub = Arc::new(EnforcementHub::with_audit(sink));
+        let mut h = with_enforcement(
+            Admitted {
+                mode: SessionMode::Terminal,
+                ..admitted(Admission::Known)
+            },
+            false,
+            Arc::new(|_, _| {
+                Decision::allow(airhand_module::constraints::Constraints::unconstrained())
+            }),
+            Some(hub.clone()),
+            Some(host.clone()),
+        );
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        h.send(ControllerMsg::Terminal(Some(TermRequest::Open {
+            id: 1,
+            size: TermSize { cols: 80, rows: 24 },
+            resume: None,
+        })))
+        .await;
+        h.settle().await;
+        let opened = h.received().await;
+        assert!(
+            opened.iter().any(|message| matches!(
+                message,
+                HostMsg::Terminal(Some(TermEvent::Opened { id: 1, .. }))
+            )),
+            "{opened:?}"
+        );
+        assert_eq!(host.count(), 1);
+
+        hub.send(EnforcementSignal::LocalRuntimeDisabled {
+            session_id: Some(7),
+            module: "terminal".to_owned(),
+            now: unix_now(),
+        });
+        h.settle().await;
+        assert!(killed.load(Ordering::SeqCst));
+        assert_eq!(host.count(), 0);
+        let log = h.log.take();
+        assert!(log.contains(&Call::ModuleTerminated(
+            "terminal".to_owned(),
+            ReasonCode::DisabledLocal
+        )));
+        let refused = h.received().await;
+        assert!(refused.iter().any(|message| matches!(
+            message,
+            HostMsg::ModuleRefusal(ModuleRefusal {
+                extension_id,
+                subsession_id: 0,
+                terminal_id: 1,
+                reason,
+            }) if *extension_id
+                == airhand_module::manifest::catalog::extension_id("terminal").unwrap()
+                && *reason == ReasonCode::DisabledLocal.as_u8()
+        )));
+        let audit = records.lock().unwrap().clone();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(
+            audit[0].exception,
+            airhand_module::decision::SnapshotExceptionKind::LocalRuntimeDisabled
+        );
+        assert_eq!(audit[0].reason, ReasonCode::DisabledLocal);
+
+        // The core session stays up after the terminal subsession ends.
+        h.send(ControllerMsg::Settings(fast())).await;
+        h.settle().await;
+        assert!(h.log.take().contains(&Call::Request(Request::Settings(
+            fast().sanitized()
+        ))));
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn terminal_session_captures_snapshot_and_policy_deny_terminates_it() {
+        let (sink, records) = audit_sink();
+        let hub = Arc::new(EnforcementHub::with_audit(sink));
+        let decisions = Arc::new(|_: u64, module: &str| {
+            if module == "terminal" {
+                Decision::deny(ReasonCode::PolicyDenied)
+            } else {
+                Decision::allow(airhand_module::constraints::Constraints::unconstrained())
+            }
+        });
+        let mut h = with_enforcement(
+            Admitted {
+                mode: SessionMode::Terminal,
+                ..admitted(Admission::Known)
+            },
+            false,
+            decisions,
+            Some(hub),
+            None,
+        );
+        h.confirm();
+        h.settle().await;
+        let log = h.log.take();
+        assert!(log.contains(&Call::ModuleTerminated(
+            "terminal".to_owned(),
+            ReasonCode::PolicyDenied
+        )));
+        let audit = records.lock().unwrap().clone();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(
+            audit[0].exception,
+            airhand_module::decision::SnapshotExceptionKind::PolicyImmediateDeny
+        );
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
     }
 
     #[tokio::test]

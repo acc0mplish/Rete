@@ -328,6 +328,29 @@ impl TermHost {
         self.terms.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Ends every terminal owned by `controller`, attached or detached.
+    fn kill_for_controller(&self, controller: &PublicKey) {
+        let killed: Vec<_> = {
+            let mut terms = self.terms();
+            let tokens: Vec<_> = terms
+                .iter()
+                .filter(|(_, term)| term.controller == *controller)
+                .map(|(token, _)| *token)
+                .collect();
+            tokens
+                .into_iter()
+                .filter_map(|token| terms.remove(&token))
+                .collect()
+        };
+        if !killed.is_empty() {
+            self.changed.send_replace(());
+            info!(terminals = killed.len(), "ending all remote terminals for policy");
+        }
+        for term in killed {
+            term.kill(None);
+        }
+    }
+
     /// 结束所有终端（本机用户断开所有控制端、更换控制码：断线后留着的也不能再接回去）
     pub fn kill_all(&self) {
         let all: Vec<_> = {
@@ -533,6 +556,26 @@ pub fn unavailable(out: &Outbox, req: &TermRequest) {
     }
 }
 
+/// Refuses a terminal request after the session mode gate (N7 or view-only).
+///
+/// The legacy terminal surface still receives `TermEvent::Failed`; SESSION 2
+/// peers also receive the PRD-2 `ModuleRefusal` with the exact reason code.
+pub fn refuse(out: &Outbox, req: &TermRequest, reason: airhand_module::reason::ReasonCode) {
+    if let TermRequest::Open { id, .. } = *req {
+        unavailable(out, req);
+        if let Some(extension_id) = airhand_module::manifest::catalog::extension_id("terminal") {
+            let _ = out.send(&HostMsg::ModuleRefusal(
+                airhand_proto::session::ModuleRefusal {
+                    extension_id,
+                    subsession_id: 0,
+                    terminal_id: id,
+                    reason: reason.as_u8(),
+                },
+            ));
+        }
+    }
+}
+
 /// 一个终端会话开的终端（见模块说明）
 pub struct SessionTerms {
     host: Arc<TermHost>,
@@ -711,6 +754,26 @@ impl SessionTerms {
             a,
         )));
         self.open.insert(id, (term, task));
+    }
+
+    /// Terminates every terminal of this session and forbids resume.
+    ///
+    /// Used by the M1 snapshot exception owner (policy deny, local disable and
+    /// the other exceptions): both attached and detached terminals owned by
+    /// this controller are killed and removed from the host table.
+    pub fn terminate_all(&mut self) -> Vec<u32> {
+        let session = self.session;
+        let mut ids = Vec::new();
+        for (id, (term, task)) in self.open.drain() {
+            drop(task);
+            let attach = Attach { session, id };
+            if term.kill(Some(attach)) {
+                self.host.remove(&term);
+                ids.push(id);
+            }
+        }
+        self.host.kill_for_controller(&self.controller);
+        ids
     }
 
     /// 先停下发输出的任务，随即解除读线程的流量限制。正常断开和失联的处理相同。
@@ -991,6 +1054,58 @@ mod tests {
             },
             resume: None,
         }
+    }
+
+    #[tokio::test]
+    async fn snapshot_terminate_all_kills_attached_and_detached_and_forbids_resume() {
+        let fakes = Arc::new(Fakes::default());
+        let host = TermHost::new(fakes.clone());
+        let (out, mut rx, _bulk) = queue::channel();
+        let mut terms = host.session(KEY, 1, out);
+        terms.handle(open(1)).await;
+        until(&mut rx, |e| matches!(e, TermEvent::Opened { .. })).await;
+        let (echo, _) = fakes.last();
+        assert_eq!(terms.terminate_all(), vec![1]);
+        assert!(echo.killed.load(Ordering::SeqCst));
+        assert_eq!(host.count(), 0);
+
+        let (out, mut rx, _bulk) = queue::channel();
+        let mut terms = host.session(KEY, 2, out);
+        terms.handle(open(2)).await;
+        let opened = until(&mut rx, |e| matches!(e, TermEvent::Opened { .. })).await;
+        let token = opened
+            .iter()
+            .find_map(|event| match event {
+                TermEvent::Opened { token, .. } => Some(*token),
+                _ => None,
+            })
+            .expect("terminal opened event carries a resume token");
+        terms.handle(TermRequest::DetachAll).await;
+        assert_eq!(host.count(), 1);
+        let (echo, _) = fakes.last();
+        assert!(terms.terminate_all().is_empty());
+        assert!(echo.killed.load(Ordering::SeqCst));
+        assert_eq!(host.count(), 0);
+
+        let (out, mut rx, _bulk) = queue::channel();
+        let mut terms = host.session(KEY, 3, out);
+        terms
+            .handle(TermRequest::Open {
+                id: 1,
+                size: TermSize { cols: 80, rows: 24 },
+                resume: Some(Resume { token, offset: 0 }),
+            })
+            .await;
+        let failed = until(&mut rx, |e| matches!(e, TermEvent::Failed { .. })).await;
+        assert!(matches!(
+            failed[..],
+            [TermEvent::Failed {
+                id: 1,
+                error: TermError::Expired,
+                ..
+            }]
+        ));
+        assert_eq!(host.count(), 0);
     }
 
     #[tokio::test]

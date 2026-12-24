@@ -57,6 +57,13 @@ pub fn allowed() -> bool {
 pub fn set_allowed(on: bool) {
     ALLOWED.send_replace(on);
     if !on {
+        super::gate::enforcement().send(
+            airhand_link::enforcement::EnforcementSignal::LocalRuntimeDisabled {
+                session_id: None,
+                module: "terminal".to_owned(),
+                now: airhand_link::enforcement::unix_now(),
+            },
+        );
         kill_all();
     }
 }

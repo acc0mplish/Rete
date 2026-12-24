@@ -1,0 +1,1091 @@
+//! M1 session-path enforcement interfaces for view-only downgrade, Desktop
+//! terminal ban (N7) and snapshot exception execution ownership.
+//!
+//! The pure judgment lives in `airhand-module`: M0-24 provides
+//! [`airhand_module::assembly::PureSessionModeGate`] and M0-07 provides
+//! [`airhand_module::decision::Snapshot`]. This module is the link-side M1
+//! owner that turns those judgments into decisions the host and controller
+//! session paths use:
+//!
+//! * [`SessionModeEnforcer`] maps wire session modes into the pure gate so
+//!   handshake admission, view-only downgrade and per-module checks (including
+//!   the N7 Desktop terminal ban) share one execution path.
+//! * [`SnapshotSupervisor`] tracks captured module decisions for one session
+//!   and evaluates the five snapshot exceptions through the pure M0-07
+//!   `Snapshot::evaluate_exception` contract.
+//! * [`EnforcementHub`] is the producer-side interface policy verification
+//!   (M1 #32), remote approval polling (M1 #35) and local runtime toggles use
+//!   to deliver live signals to host sessions. Durable audit storage (M1 #34)
+//!   receives [`SnapshotAuditRecord`] values through [`SnapshotAuditSink`].
+//!
+//! Interface versus full execution:
+//!
+//! * Executed here and wired into the real host session path: view-only
+//!   admission/downgrade and request filtering, the Desktop terminal ban and
+//!   its view-only refusal, deadline/signal evaluation for all five snapshot
+//!   exceptions, termination notices for active pilot modules (`terminal` and
+//!   `media.mic`), and audit record emission.
+//! * Interface boundary only: signature/bundle verification and remote
+//!   approval polling are supplied by other M1 issues through
+//!   [`EnforcementSignal`]; durable audit persistence is supplied through
+//!   [`SnapshotAuditSink`]. Envelope/ModuleStandalone subsession wiring uses
+//!   the same supervisor API and remains owned by its M1/M5 integration.
+//!
+//! The pure core never gains IO, timers, channels or cryptography from this
+//! module.
+
+use std::sync::Arc;
+
+use airhand_module::assembly::{
+    ModeSupport, ModuleModeDecision, ModuleModeInput, PureSessionModeGate, SessionAdmission,
+    SessionAdmissionInput, SessionModeEnforcement, SessionRefusal,
+};
+use airhand_module::audit::{AuditEventKind, AuditEventValue, classify_audit_event};
+use airhand_module::constraints::{Constraints, Timestamp};
+use airhand_module::decision::{
+    Decision, Snapshot, SnapshotExceptionKind, SnapshotExceptionOutcome, SnapshotSignals,
+    StalePolicyState,
+};
+use airhand_module::manifest::{
+    ModuleId as ManifestModuleId, ModuleKind, Role, SessionMode as ModuleSessionMode,
+};
+use airhand_module::reason::ReasonCode;
+use airhand_module::registry::{self, ModuleId as RegistryModuleId};
+use airhand_proto::handshake::SessionMode as WireSessionMode;
+use tokio::sync::broadcast;
+
+/// Mapping from a wire session mode to the pure manifest session mode.
+pub fn module_session_mode(mode: WireSessionMode) -> ModuleSessionMode {
+    match mode {
+        WireSessionMode::Desktop => ModuleSessionMode::Desktop,
+        WireSessionMode::Terminal => ModuleSessionMode::Terminal,
+        WireSessionMode::Application => ModuleSessionMode::Application,
+        WireSessionMode::ViewOnly => ModuleSessionMode::ViewOnly,
+        WireSessionMode::Extension(_) => ModuleSessionMode::Extension,
+        WireSessionMode::DeviceAction(_) => ModuleSessionMode::DeviceAction,
+        WireSessionMode::ModuleStandalone => ModuleSessionMode::ModuleStandalone,
+    }
+}
+
+/// Effective wire session mode for controller-side command gates.
+///
+/// A host view-only downgrade overrides the initially requested mode for the
+/// rest of the session.
+pub const fn effective_wire_mode(initial: WireSessionMode, view_only: bool) -> WireSessionMode {
+    if view_only {
+        WireSessionMode::ViewOnly
+    } else {
+        initial
+    }
+}
+
+/// Builds pure mode support from the host gate capabilities.
+///
+/// Device actions have no per-platform support flag; pairing and host policy
+/// are checked by the handshake and the host session path.
+pub const fn mode_support(terminal: bool, application: bool, extension: bool) -> ModeSupport {
+    ModeSupport {
+        terminal,
+        application,
+        extension,
+        device_action: true,
+    }
+}
+
+/// Link-side adapter over the M0-24 pure session mode gate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SessionModeEnforcer;
+
+impl SessionModeEnforcer {
+    /// Creates the enforcer.
+    pub const fn new() -> Self {
+        Self
+    }
+
+    /// Admits a handshake session mode using the pure view-only downgrade and
+    /// mode-support gate.
+    pub fn admit_wire(
+        &self,
+        requested_mode: WireSessionMode,
+        host_view_only: bool,
+        support: ModeSupport,
+    ) -> SessionAdmission {
+        PureSessionModeGate.admit(&SessionAdmissionInput {
+            requested_mode: module_session_mode(requested_mode),
+            host_view_only,
+            support,
+        })
+    }
+
+    /// Maps a pure refusal into the coarse wire refusal used by SESSION 1/2.
+    ///
+    /// Locked `DeviceAction` keeps its existing post-confirm
+    /// `DeviceActionStatus::Unavailable` path instead of inventing a coarse
+    /// wire refusal; the host session path still enforces the lock before
+    /// executing the action.
+    pub fn wire_refusal(
+        refusal: SessionRefusal,
+        requested_mode: WireSessionMode,
+    ) -> Option<airhand_proto::handshake::Refusal> {
+        match refusal {
+            SessionRefusal::TerminalUnavailable => {
+                Some(airhand_proto::handshake::Refusal::TerminalUnavailable)
+            }
+            SessionRefusal::ApplicationUnavailable => {
+                Some(airhand_proto::handshake::Refusal::ApplicationUnavailable)
+            }
+            SessionRefusal::ExtensionUnavailable => {
+                Some(airhand_proto::handshake::Refusal::ExtensionUnavailable)
+            }
+            SessionRefusal::ViewOnlyLocked => match requested_mode {
+                WireSessionMode::ModuleStandalone => {
+                    Some(airhand_proto::handshake::Refusal::ModuleStandaloneUnavailable)
+                }
+                _ => None,
+            },
+            SessionRefusal::DeviceActionUnavailable => None,
+        }
+    }
+
+    /// Returns whether a host session mode needs an actual downgrade to
+    /// ViewOnly after admission.
+    pub fn downgrades_to_view_only(
+        &self,
+        requested_mode: WireSessionMode,
+        observed_host_view_only: bool,
+    ) -> bool {
+        observed_host_view_only && requested_mode == WireSessionMode::Desktop
+    }
+
+    /// Checks one module against the effective session mode using the M0-24
+    /// pure gate and the generated 61-module registry declaration.
+    pub fn check_module(
+        &self,
+        module: &str,
+        effective_mode: ModuleSessionMode,
+        policy_narrowing: Option<&[ModuleSessionMode]>,
+    ) -> ModuleModeDecision {
+        let Some(registry_id) = RegistryModuleId::parse(module) else {
+            return ModuleModeDecision::Deny {
+                reason: ReasonCode::NotIncluded,
+            };
+        };
+        let Some(entry) = registry::entry(registry_id) else {
+            return ModuleModeDecision::Deny {
+                reason: ReasonCode::NotIncluded,
+            };
+        };
+        let gated = entry.kind == ModuleKind::Optional
+            && (entry.roles.contains(&Role::Host) || entry.roles.contains(&Role::Controller));
+        let module_id = ManifestModuleId::new(module);
+        PureSessionModeGate.check_module(&ModuleModeInput {
+            module: &module_id,
+            declared_modes: entry.session_modes,
+            gated,
+            effective_mode,
+            policy_narrowing,
+        })
+    }
+
+    /// Checks one module against an effective wire session mode.
+    pub fn check_wire_module(
+        &self,
+        module: &str,
+        effective_mode: WireSessionMode,
+        policy_narrowing: Option<&[ModuleSessionMode]>,
+    ) -> ModuleModeDecision {
+        self.check_module(
+            module,
+            module_session_mode(effective_mode),
+            policy_narrowing,
+        )
+    }
+
+    /// Returns whether `module` may open in the effective wire session mode.
+    pub fn module_allowed(
+        &self,
+        module: &str,
+        effective_mode: WireSessionMode,
+        policy_narrowing: Option<&[ModuleSessionMode]>,
+    ) -> bool {
+        self.check_wire_module(module, effective_mode, policy_narrowing)
+            .is_allowed()
+    }
+}
+
+/// Identifies one active module subsession inside a host session.
+///
+/// Existing variant and standalone modules use `subsession_id = 0`; envelope
+/// subsessions use the wire subsession identifier.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ModuleKey {
+    /// Manifest module identifier.
+    pub module: String,
+    /// Envelope subsession id, or 0 for legacy/standalone modules.
+    pub subsession_id: u32,
+}
+
+impl ModuleKey {
+    /// Creates a module subsession key.
+    pub fn new(module: impl Into<String>, subsession_id: u32) -> Self {
+        Self {
+            module: module.into(),
+            subsession_id,
+        }
+    }
+
+    /// Creates the module-level key used by legacy and standalone modules.
+    pub fn module(module: impl Into<String>) -> Self {
+        Self::new(module, 0)
+    }
+}
+
+/// Audit record emitted when a snapshot exception terminates a module
+/// subsession. Persistence is owned by the local audit storage M1 issue; the
+/// session path calls the configured [`SnapshotAuditSink`] synchronously.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SnapshotAuditRecord {
+    /// Host session identifier.
+    pub session_id: u64,
+    /// Terminated module identifier.
+    pub module: String,
+    /// Snapshot exception that fired.
+    pub exception: SnapshotExceptionKind,
+    /// Reason code recorded for display and audit.
+    pub reason: ReasonCode,
+    /// PRD-3 audit event value.
+    pub event: AuditEventValue,
+    /// PRD-1 audit event kind selected by the E-03 mapping.
+    pub kind: AuditEventKind,
+    /// Whether the module subsession is terminated.
+    pub terminate_subsession: bool,
+    /// Core session stays up; only the module subsession ends.
+    pub core_session_continues: bool,
+}
+
+/// Audit sink port implemented by M1 local audit storage.
+pub trait SnapshotAuditSink: Send + Sync {
+    /// Records one snapshot exception audit event.
+    fn record(&self, record: SnapshotAuditRecord);
+}
+
+impl<F> SnapshotAuditSink for F
+where
+    F: Fn(SnapshotAuditRecord) + Send + Sync,
+{
+    fn record(&self, record: SnapshotAuditRecord) {
+        self(record);
+    }
+}
+
+/// One module subsession terminated by a snapshot exception.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubsessionTermination {
+    /// Active module subsession key.
+    pub key: ModuleKey,
+    /// Snapshot exception that fired.
+    pub exception: SnapshotExceptionKind,
+    /// Frozen M0-07 outcome (termination, audit and core-session rules).
+    pub outcome: SnapshotExceptionOutcome,
+    /// Audit record delivered to the configured sink.
+    pub audit: SnapshotAuditRecord,
+}
+
+/// Live signals that can trigger snapshot exceptions after session start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EnforcementSignal {
+    /// Verified policy evaluation result for a module (M1 #32).
+    PolicyDecision {
+        /// Target session; `None` applies to every session on the host.
+        session_id: Option<u64>,
+        /// Module the decision belongs to.
+        module: String,
+        /// Current decision for the module.
+        decision: Decision,
+        /// Observation instant (Unix seconds).
+        now: Timestamp,
+    },
+    /// Policy bundle TTL or revocation-list freshness change (M1 #32).
+    PolicyStale {
+        /// Target session; `None` applies to every session on the host.
+        session_id: Option<u64>,
+        /// Current freshness state.
+        state: StalePolicyState,
+        /// Observation instant (Unix seconds).
+        now: Timestamp,
+    },
+    /// Local runtime toggle switched a module off.
+    LocalRuntimeDisabled {
+        /// Target session; `None` applies to every session on the host.
+        session_id: Option<u64>,
+        /// Module that was disabled.
+        module: String,
+        /// Observation instant (Unix seconds).
+        now: Timestamp,
+    },
+    /// Local runtime toggle switched a previously terminated module back on.
+    LocalRuntimeEnabled {
+        /// Target session; `None` applies to every session on the host.
+        session_id: Option<u64>,
+        /// Module that was enabled again.
+        module: String,
+        /// Observation instant (Unix seconds).
+        now: Timestamp,
+    },
+    /// Approval lifecycle or remote approval channel reports expiry (M1 #35).
+    ApprovalExpired {
+        /// Target session; `None` applies to every session on the host.
+        session_id: Option<u64>,
+        /// Module whose pending approval expired.
+        module: String,
+        /// Observation instant (Unix seconds).
+        now: Timestamp,
+    },
+    /// Clock tick for deadline-driven exceptions.
+    Tick {
+        /// Target session; `None` applies to every session on the host.
+        session_id: Option<u64>,
+        /// Current instant (Unix seconds).
+        now: Timestamp,
+    },
+}
+
+impl EnforcementSignal {
+    /// Returns the target session, if the signal is session-scoped.
+    pub fn session_id(&self) -> Option<u64> {
+        match self {
+            EnforcementSignal::PolicyDecision { session_id, .. }
+            | EnforcementSignal::PolicyStale { session_id, .. }
+            | EnforcementSignal::LocalRuntimeDisabled { session_id, .. }
+            | EnforcementSignal::LocalRuntimeEnabled { session_id, .. }
+            | EnforcementSignal::ApprovalExpired { session_id, .. }
+            | EnforcementSignal::Tick { session_id, .. } => *session_id,
+        }
+    }
+
+    /// Returns whether this signal applies to `session_id`.
+    pub fn applies_to(&self, session_id: u64) -> bool {
+        self.session_id().is_none_or(|target| target == session_id)
+    }
+}
+
+/// Producer-side hub shared by host gates and sessions.
+///
+/// M1 policy, approval and runtime-toggle code sends [`EnforcementSignal`]
+/// values here; every subscribed host session evaluates them against its own
+/// active snapshots. The audit sink is shared with sessions for snapshot
+/// exception records.
+pub struct EnforcementHub {
+    tx: broadcast::Sender<EnforcementSignal>,
+    audit: Option<Arc<dyn SnapshotAuditSink>>,
+}
+
+impl std::fmt::Debug for EnforcementHub {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EnforcementHub")
+            .field("subscribers", &self.tx.receiver_count())
+            .field("has_audit", &self.audit.is_some())
+            .finish()
+    }
+}
+
+impl Default for EnforcementHub {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl EnforcementHub {
+    /// Creates a hub without an audit sink.
+    pub fn new() -> Self {
+        let (tx, _) = broadcast::channel(256);
+        Self { tx, audit: None }
+    }
+
+    /// Creates a hub with an audit sink.
+    pub fn with_audit(audit: Arc<dyn SnapshotAuditSink>) -> Self {
+        let (tx, _) = broadcast::channel(256);
+        Self {
+            tx,
+            audit: Some(audit),
+        }
+    }
+
+    /// Publishes a live enforcement signal to subscribed sessions.
+    pub fn send(&self, signal: EnforcementSignal) {
+        let _ = self.tx.send(signal);
+    }
+
+    /// Subscribes one session to live enforcement signals.
+    pub fn subscribe(&self) -> broadcast::Receiver<EnforcementSignal> {
+        self.tx.subscribe()
+    }
+
+    /// Returns the shared audit sink, if configured.
+    pub fn audit_sink(&self) -> Option<Arc<dyn SnapshotAuditSink>> {
+        self.audit.clone()
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ActiveSnapshot {
+    key: ModuleKey,
+    snapshot: Snapshot,
+}
+
+/// Per-session owner of active module snapshots and snapshot exceptions.
+pub struct SnapshotSupervisor {
+    session_id: u64,
+    active: Vec<ActiveSnapshot>,
+    blocked: Vec<(String, ReasonCode)>,
+    audit: Option<Arc<dyn SnapshotAuditSink>>,
+}
+
+impl std::fmt::Debug for SnapshotSupervisor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SnapshotSupervisor")
+            .field("session_id", &self.session_id)
+            .field("active", &self.active)
+            .field("blocked", &self.blocked)
+            .field("has_audit", &self.audit.is_some())
+            .finish()
+    }
+}
+
+impl SnapshotSupervisor {
+    /// Creates a supervisor for `session_id`.
+    pub fn new(session_id: u64, audit: Option<Arc<dyn SnapshotAuditSink>>) -> Self {
+        Self {
+            session_id,
+            active: Vec::new(),
+            blocked: Vec::new(),
+            audit,
+        }
+    }
+
+    /// Captures the frozen decision at session start for one module subsession.
+    pub fn capture(&mut self, key: ModuleKey, decision: Decision, captured_at: Timestamp) {
+        let snapshot = Snapshot::capture(key.module.clone(), decision, captured_at);
+        if let Some(active) = self.active.iter_mut().find(|active| active.key == key) {
+            active.snapshot = snapshot;
+        } else {
+            self.active.push(ActiveSnapshot { key, snapshot });
+        }
+    }
+
+    /// Releases an active module snapshot (normal close or disable).
+    pub fn release(&mut self, module: &str, subsession_id: u32) -> bool {
+        let before = self.active.len();
+        self.active.retain(|active| {
+            active.key.module != module || active.key.subsession_id != subsession_id
+        });
+        self.active.len() != before
+    }
+
+    /// Returns whether any subsession of `module` has an active snapshot.
+    pub fn is_active(&self, module: &str) -> bool {
+        self.active.iter().any(|active| active.key.module == module)
+    }
+
+    /// Number of active snapshots.
+    pub fn active_count(&self) -> usize {
+        self.active.len()
+    }
+
+    /// Returns the active snapshot decision for `module`, if any.
+    pub fn decision(&self, module: &str) -> Option<&Decision> {
+        self.active
+            .iter()
+            .rev()
+            .find(|active| active.key.module == module)
+            .map(|active| &active.snapshot.decision)
+    }
+
+    /// Returns the constraints when the active snapshot allows `module`.
+    pub fn constraints(&self, module: &str) -> Option<Constraints> {
+        match self.decision(module) {
+            Some(Decision::Allow { constraints }) => Some(*constraints),
+            _ => None,
+        }
+    }
+
+    /// Returns the denial reason recorded for `module`, if a snapshot exception
+    /// terminated it and no later allow signal cleared the block.
+    pub fn blocked_reason(&self, module: &str) -> Option<ReasonCode> {
+        self.blocked
+            .iter()
+            .rev()
+            .find(|(name, _)| name == module)
+            .map(|(_, reason)| *reason)
+    }
+
+    /// Clears a blocked module after an explicit allow/enable signal.
+    pub fn clear_blocked(&mut self, module: &str) {
+        self.blocked.retain(|(name, _)| name != module);
+    }
+
+    /// Earliest deadline among active snapshots, for timer scheduling.
+    pub fn next_deadline(&self) -> Option<Timestamp> {
+        self.active
+            .iter()
+            .filter_map(|active| active.snapshot.next_deadline())
+            .min()
+    }
+
+    /// Evaluates one live enforcement signal and returns terminations.
+    pub fn on_signal(&mut self, signal: &EnforcementSignal) -> Vec<SubsessionTermination> {
+        if !signal.applies_to(self.session_id) {
+            return Vec::new();
+        }
+        match signal {
+            EnforcementSignal::PolicyDecision {
+                module,
+                decision,
+                now,
+                ..
+            } => self.policy_decision(module, decision, *now),
+            EnforcementSignal::PolicyStale { state, now, .. } => self.policy_stale(*state, *now),
+            EnforcementSignal::LocalRuntimeDisabled { module, now, .. } => {
+                self.local_runtime_disabled(module, *now)
+            }
+            EnforcementSignal::LocalRuntimeEnabled { module, .. } => {
+                self.clear_blocked(module);
+                Vec::new()
+            }
+            EnforcementSignal::ApprovalExpired { module, now, .. } => {
+                self.approval_expired(module, *now)
+            }
+            EnforcementSignal::Tick { now, .. } => self.tick(*now),
+        }
+    }
+
+    /// Evaluates deadline-driven exceptions at `now`.
+    pub fn tick(&mut self, now: Timestamp) -> Vec<SubsessionTermination> {
+        self.evaluate(|_snapshot| SnapshotSignals::at(now))
+    }
+
+    /// Evaluates a live verified policy decision for `module`.
+    ///
+    /// A policy `Deny(policy_denied)` triggers the policy immediate deny
+    /// exception. Other decisions do not terminate an active snapshot.
+    pub fn policy_decision(
+        &mut self,
+        module: &str,
+        decision: &Decision,
+        now: Timestamp,
+    ) -> Vec<SubsessionTermination> {
+        if matches!(decision, Decision::Allow { .. }) {
+            self.clear_blocked(module);
+            return Vec::new();
+        }
+        let immediate_deny = matches!(
+            decision,
+            Decision::Deny {
+                reason: ReasonCode::PolicyDenied
+            }
+        );
+        if !immediate_deny {
+            return Vec::new();
+        }
+        self.evaluate_matching(module, |_snapshot| SnapshotSignals {
+            policy_immediate_deny: true,
+            ..SnapshotSignals::at(now)
+        })
+    }
+
+    /// Evaluates a policy TTL/revocation freshness change.
+    pub fn policy_stale(
+        &mut self,
+        state: StalePolicyState,
+        now: Timestamp,
+    ) -> Vec<SubsessionTermination> {
+        self.evaluate(|_snapshot| SnapshotSignals {
+            policy_stale: state,
+            ..SnapshotSignals::at(now)
+        })
+    }
+
+    /// Evaluates a local runtime disable for `module`.
+    pub fn local_runtime_disabled(
+        &mut self,
+        module: &str,
+        now: Timestamp,
+    ) -> Vec<SubsessionTermination> {
+        self.evaluate_matching(module, |_snapshot| SnapshotSignals {
+            local_runtime_disabled: true,
+            ..SnapshotSignals::at(now)
+        })
+    }
+
+    /// Evaluates an approval expiry report for `module`.
+    pub fn approval_expired(&mut self, module: &str, now: Timestamp) -> Vec<SubsessionTermination> {
+        self.evaluate_matching(module, |_snapshot| SnapshotSignals {
+            approval_expired: true,
+            ..SnapshotSignals::at(now)
+        })
+    }
+
+    fn evaluate_matching(
+        &mut self,
+        module: &str,
+        signals: impl Fn(&Snapshot) -> SnapshotSignals,
+    ) -> Vec<SubsessionTermination> {
+        let mut out = Vec::new();
+        let active = std::mem::take(&mut self.active);
+        for entry in active {
+            if entry.key.module != module {
+                self.active.push(entry);
+                continue;
+            }
+            self.evaluate_entry(entry, &signals, &mut out);
+        }
+        out
+    }
+
+    fn evaluate(
+        &mut self,
+        signals: impl Fn(&Snapshot) -> SnapshotSignals,
+    ) -> Vec<SubsessionTermination> {
+        let mut out = Vec::new();
+        let active = std::mem::take(&mut self.active);
+        for entry in active {
+            self.evaluate_entry(entry, &signals, &mut out);
+        }
+        out
+    }
+
+    fn evaluate_entry(
+        &mut self,
+        entry: ActiveSnapshot,
+        signals: &impl Fn(&Snapshot) -> SnapshotSignals,
+        out: &mut Vec<SubsessionTermination>,
+    ) {
+        let snapshot_signals = signals(&entry.snapshot);
+        match entry.snapshot.evaluate_due(snapshot_signals) {
+            Some(Ok(outcome)) => {
+                let exception = outcome.kind;
+                let audit = self.audit_record(&entry.key.module, &outcome);
+                if let Some(sink) = &self.audit {
+                    sink.record(audit.clone());
+                }
+                self.blocked.retain(|(name, _)| name != &entry.key.module);
+                self.blocked
+                    .push((entry.key.module.clone(), outcome.audit_reason));
+                out.push(SubsessionTermination {
+                    key: entry.key,
+                    exception,
+                    outcome,
+                    audit,
+                });
+            }
+            Some(Err(_)) => self.active.push(entry),
+            None => self.active.push(entry),
+        }
+    }
+
+    fn audit_record(
+        &self,
+        module: &str,
+        outcome: &SnapshotExceptionOutcome,
+    ) -> SnapshotAuditRecord {
+        let event = snapshot_audit_event(outcome.kind);
+        let manifest_module = ManifestModuleId::new(module);
+        let classification =
+            classify_audit_event(event, Some(outcome.audit_reason), Some(&manifest_module));
+        let kind = classification
+            .ok()
+            .and_then(|classification| classification.kind())
+            .unwrap_or(AuditEventKind::Module);
+        SnapshotAuditRecord {
+            session_id: self.session_id,
+            module: module.to_owned(),
+            exception: outcome.kind,
+            reason: outcome.audit_reason,
+            event,
+            kind,
+            terminate_subsession: outcome.terminate_subsession,
+            core_session_continues: outcome.core_session_continues,
+        }
+    }
+}
+
+/// Maps a snapshot exception to the PRD-3 audit event value.
+pub const fn snapshot_audit_event(kind: SnapshotExceptionKind) -> AuditEventValue {
+    match kind {
+        SnapshotExceptionKind::LocalRuntimeDisabled => AuditEventValue::ModuleDisabled,
+        SnapshotExceptionKind::PolicyImmediateDeny
+        | SnapshotExceptionKind::TimeLimitedExpired
+        | SnapshotExceptionKind::ApprovalExpired
+        | SnapshotExceptionKind::PolicyTtlExpired => AuditEventValue::ModuleDenied,
+    }
+}
+
+/// Returns the current Unix time in seconds for snapshot capture and timers.
+pub fn unix_now() -> Timestamp {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airhand_module::audit::{AuditEventKind, AuditEventValue};
+    use airhand_module::constraints::Constraints;
+    use airhand_module::decision::{ApprovalRequest, Approver, Decision, ParamsHash, PeerKeyHash};
+    use std::sync::Mutex;
+
+    fn enforcer() -> SessionModeEnforcer {
+        SessionModeEnforcer::new()
+    }
+
+    fn all_support() -> ModeSupport {
+        mode_support(true, true, true)
+    }
+
+    #[test]
+    fn view_only_downgrade_gate_matches_m0_24_and_preserves_refusals() {
+        let e = enforcer();
+        assert_eq!(
+            e.admit_wire(WireSessionMode::Desktop, true, all_support()),
+            SessionAdmission::Open {
+                effective_mode: ModuleSessionMode::ViewOnly,
+                downgraded_from: Some(ModuleSessionMode::Desktop),
+            }
+        );
+        assert_eq!(
+            e.admit_wire(WireSessionMode::Desktop, false, all_support()),
+            SessionAdmission::Open {
+                effective_mode: ModuleSessionMode::Desktop,
+                downgraded_from: None,
+            }
+        );
+        for mode in [
+            WireSessionMode::Terminal,
+            WireSessionMode::Application,
+            WireSessionMode::Extension(airhand_proto::handshake::ExtensionResolution {
+                width: 1280,
+                height: 720,
+            }),
+        ] {
+            assert!(matches!(
+                e.admit_wire(mode, true, all_support()),
+                SessionAdmission::Refused(_)
+            ));
+        }
+        assert_eq!(
+            e.admit_wire(WireSessionMode::ModuleStandalone, true, all_support()),
+            SessionAdmission::Refused(SessionRefusal::ViewOnlyLocked)
+        );
+        assert_eq!(
+            e.admit_wire(
+                WireSessionMode::DeviceAction(airhand_proto::handshake::DeviceAction::Restart),
+                true,
+                all_support()
+            ),
+            SessionAdmission::Refused(SessionRefusal::ViewOnlyLocked)
+        );
+        assert_eq!(
+            SessionModeEnforcer::wire_refusal(
+                SessionRefusal::ViewOnlyLocked,
+                WireSessionMode::ModuleStandalone
+            ),
+            Some(airhand_proto::handshake::Refusal::ModuleStandaloneUnavailable)
+        );
+        assert_eq!(
+            SessionModeEnforcer::wire_refusal(
+                SessionRefusal::ViewOnlyLocked,
+                WireSessionMode::DeviceAction(airhand_proto::handshake::DeviceAction::Restart)
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn desktop_terminal_ban_and_view_only_module_matrix_use_pure_gate() {
+        let e = enforcer();
+        assert_eq!(
+            e.check_wire_module("terminal", WireSessionMode::Desktop, None),
+            ModuleModeDecision::Deny {
+                reason: ReasonCode::SessionModeForbidden
+            }
+        );
+        assert!(e.module_allowed("terminal", WireSessionMode::Terminal, None));
+        assert!(!e.module_allowed("terminal", WireSessionMode::ViewOnly, None));
+        assert!(!e.module_allowed(
+            "terminal",
+            WireSessionMode::Extension(airhand_proto::handshake::ExtensionResolution {
+                width: 1280,
+                height: 720,
+            }),
+            None
+        ));
+        assert!(e.module_allowed("media.audio", WireSessionMode::ViewOnly, None));
+        assert!(e.module_allowed("session.direct", WireSessionMode::ViewOnly, None));
+        assert!(e.module_allowed("media.mic", WireSessionMode::Desktop, None));
+        assert!(e.module_allowed(
+            "media.mic",
+            WireSessionMode::Extension(airhand_proto::handshake::ExtensionResolution {
+                width: 1280,
+                height: 720,
+            }),
+            None
+        ));
+        assert!(!e.module_allowed("media.mic", WireSessionMode::ViewOnly, None));
+        assert!(!e.module_allowed("media.camera", WireSessionMode::ViewOnly, None));
+        assert_eq!(
+            effective_wire_mode(WireSessionMode::Desktop, true),
+            WireSessionMode::ViewOnly
+        );
+        assert_eq!(
+            effective_wire_mode(WireSessionMode::Terminal, false),
+            WireSessionMode::Terminal
+        );
+    }
+
+    fn approval(expires_at: Timestamp) -> ApprovalRequest {
+        ApprovalRequest {
+            approver: Approver::HostUser,
+            module: ManifestModuleId::new("terminal"),
+            peer: PeerKeyHash::zero(),
+            params_hash: ParamsHash::zero(),
+            expires_at,
+        }
+    }
+
+    fn harness() -> (SnapshotSupervisor, Arc<Mutex<Vec<SnapshotAuditRecord>>>) {
+        let records: Arc<Mutex<Vec<SnapshotAuditRecord>>> = Arc::default();
+        let sink_records = records.clone();
+        let sink: Arc<dyn SnapshotAuditSink> = Arc::new(move |record: SnapshotAuditRecord| {
+            sink_records.lock().unwrap().push(record);
+        });
+        (SnapshotSupervisor::new(7, Some(sink)), records)
+    }
+
+    fn allow() -> Decision {
+        Decision::allow(Constraints::unconstrained())
+    }
+
+    fn assert_terminated(
+        terminations: &[SubsessionTermination],
+        module: &str,
+        exception: SnapshotExceptionKind,
+        reason: ReasonCode,
+        event: AuditEventValue,
+        kind: AuditEventKind,
+        records: &Arc<Mutex<Vec<SnapshotAuditRecord>>>,
+    ) {
+        assert_eq!(terminations.len(), 1, "{terminations:?}");
+        let termination = &terminations[0];
+        assert_eq!(termination.key, ModuleKey::module(module));
+        assert_eq!(termination.exception, exception);
+        assert_eq!(termination.outcome.decision, Decision::deny(reason));
+        assert!(termination.outcome.terminate_subsession);
+        assert!(termination.outcome.audit_required);
+        assert!(termination.outcome.core_session_continues);
+        assert_eq!(termination.audit.session_id, 7);
+        assert_eq!(termination.audit.module, module);
+        assert_eq!(termination.audit.reason, reason);
+        assert_eq!(termination.audit.event, event);
+        assert_eq!(termination.audit.kind, kind);
+        assert_eq!(
+            records.lock().unwrap().as_slice(),
+            &[termination.audit.clone()]
+        );
+    }
+
+    #[test]
+    fn snapshot_exception_policy_immediate_deny_terminates_and_audits() {
+        let (mut supervisor, records) = harness();
+        supervisor.capture(ModuleKey::module("terminal"), allow(), 10);
+        let terminations = supervisor.on_signal(&EnforcementSignal::PolicyDecision {
+            session_id: Some(7),
+            module: "terminal".to_owned(),
+            decision: Decision::deny(ReasonCode::PolicyDenied),
+            now: 20,
+        });
+        assert_terminated(
+            &terminations,
+            "terminal",
+            SnapshotExceptionKind::PolicyImmediateDeny,
+            ReasonCode::PolicyDenied,
+            AuditEventValue::ModuleDenied,
+            AuditEventKind::Module,
+            &records,
+        );
+        assert!(!supervisor.is_active("terminal"));
+
+        let other = EnforcementSignal::LocalRuntimeDisabled {
+            session_id: Some(8),
+            module: "terminal".to_owned(),
+            now: 20,
+        };
+        assert!(supervisor.on_signal(&other).is_empty());
+    }
+
+    #[test]
+    fn snapshot_exception_time_limited_expiry_terminates_and_audits() {
+        let (mut supervisor, records) = harness();
+        supervisor.capture(
+            ModuleKey::module("terminal"),
+            Decision::allow(Constraints::time_limited(100)),
+            10,
+        );
+        assert!(supervisor.tick(99).is_empty());
+        assert_eq!(supervisor.next_deadline(), Some(100));
+        let terminations = supervisor.tick(100);
+        assert_terminated(
+            &terminations,
+            "terminal",
+            SnapshotExceptionKind::TimeLimitedExpired,
+            ReasonCode::PolicyDenied,
+            AuditEventValue::ModuleDenied,
+            AuditEventKind::Module,
+            &records,
+        );
+        assert!(!supervisor.is_active("terminal"));
+    }
+
+    #[test]
+    fn snapshot_exception_approval_expiry_terminates_and_audits() {
+        let (mut supervisor, records) = harness();
+        supervisor.capture(
+            ModuleKey::module("terminal"),
+            Decision::pending(approval(200)),
+            10,
+        );
+        assert!(supervisor.tick(199).is_empty());
+        let terminations = supervisor.on_signal(&EnforcementSignal::ApprovalExpired {
+            session_id: Some(7),
+            module: "terminal".to_owned(),
+            now: 150,
+        });
+        assert_terminated(
+            &terminations,
+            "terminal",
+            SnapshotExceptionKind::ApprovalExpired,
+            ReasonCode::ApprovalDenied,
+            AuditEventValue::ModuleDenied,
+            AuditEventKind::Approval,
+            &records,
+        );
+        assert!(!supervisor.is_active("terminal"));
+    }
+
+    #[test]
+    fn snapshot_exception_local_runtime_disabled_terminates_and_audits() {
+        let (mut supervisor, records) = harness();
+        supervisor.capture(ModuleKey::module("terminal"), allow(), 10);
+        let terminations = supervisor.on_signal(&EnforcementSignal::LocalRuntimeDisabled {
+            session_id: None,
+            module: "terminal".to_owned(),
+            now: 20,
+        });
+        assert_terminated(
+            &terminations,
+            "terminal",
+            SnapshotExceptionKind::LocalRuntimeDisabled,
+            ReasonCode::DisabledLocal,
+            AuditEventValue::ModuleDisabled,
+            AuditEventKind::Module,
+            &records,
+        );
+        assert!(!supervisor.is_active("terminal"));
+    }
+
+    #[test]
+    fn snapshot_constraints_and_blocked_state_follow_explicit_signals() {
+        let (mut supervisor, records) = harness();
+        supervisor.capture(
+            ModuleKey::module("terminal"),
+            Decision::allow(Constraints::read_only()),
+            10,
+        );
+        assert!(supervisor.constraints("terminal").unwrap().read_only);
+        assert!(supervisor.decision("terminal").unwrap().is_allow());
+        let terminations = supervisor.on_signal(&EnforcementSignal::LocalRuntimeDisabled {
+            session_id: Some(7),
+            module: "terminal".to_owned(),
+            now: 20,
+        });
+        assert_eq!(terminations.len(), 1);
+        assert_eq!(
+            supervisor.blocked_reason("terminal"),
+            Some(ReasonCode::DisabledLocal)
+        );
+        assert!(records.lock().unwrap().len() == 1);
+        assert!(
+            supervisor
+                .on_signal(&EnforcementSignal::LocalRuntimeEnabled {
+                    session_id: Some(7),
+                    module: "terminal".to_owned(),
+                    now: 30,
+                })
+                .is_empty()
+        );
+        assert_eq!(supervisor.blocked_reason("terminal"), None);
+        supervisor.capture(ModuleKey::module("terminal"), allow(), 40);
+        let terminations =
+            supervisor.policy_decision("terminal", &Decision::deny(ReasonCode::PolicyDenied), 50);
+        assert_eq!(terminations.len(), 1);
+        assert_eq!(
+            supervisor.blocked_reason("terminal"),
+            Some(ReasonCode::PolicyDenied)
+        );
+        assert!(
+            supervisor
+                .policy_decision("terminal", &allow(), 60)
+                .is_empty()
+        );
+        assert_eq!(supervisor.blocked_reason("terminal"), None);
+    }
+
+    #[test]
+    fn snapshot_exception_policy_ttl_expiry_terminates_risky_allow_and_audits() {
+        let (mut supervisor, records) = harness();
+        supervisor.capture(ModuleKey::module("terminal"), allow(), 10);
+        assert!(
+            supervisor
+                .policy_stale(StalePolicyState::ExpiredWithinRetention, 20)
+                .is_empty()
+        );
+        assert!(supervisor.is_active("terminal"));
+        let terminations = supervisor.on_signal(&EnforcementSignal::PolicyStale {
+            session_id: Some(7),
+            state: StalePolicyState::RevocationStale,
+            now: 30,
+        });
+        assert_terminated(
+            &terminations,
+            "terminal",
+            SnapshotExceptionKind::PolicyTtlExpired,
+            ReasonCode::PolicyDenied,
+            AuditEventValue::ModuleDenied,
+            AuditEventKind::Module,
+            &records,
+        );
+        assert!(!supervisor.is_active("terminal"));
+
+        // A non-risky module or a policy-constrained risky module is unaffected.
+        let (mut supervisor, records) = harness();
+        supervisor.capture(ModuleKey::module("session.diagnostics"), allow(), 10);
+        assert!(
+            supervisor
+                .policy_stale(StalePolicyState::ExpiredBeyondRetention, 30)
+                .is_empty()
+        );
+        assert!(records.lock().unwrap().is_empty());
+        supervisor.capture(
+            ModuleKey::module("terminal"),
+            Decision::allow(Constraints::read_only()),
+            10,
+        );
+        assert!(
+            supervisor
+                .policy_stale(StalePolicyState::ExpiredBeyondRetention, 30)
+                .is_empty()
+        );
+        assert!(records.lock().unwrap().is_empty());
+    }
+}

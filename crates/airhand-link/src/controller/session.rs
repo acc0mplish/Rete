@@ -596,6 +596,8 @@ pub(super) struct SessionIo {
     pub direct: Direct,
     /// 麦克风：会话 ID、界面交过来的声音包、声音数据报的加密端
     pub mic: (u64, mpsc::Receiver<Bytes>, Sealer),
+    /// Shared microphone toggle; cleared when the host refuses or terminates it.
+    pub mic_on: Arc<AtomicBool>,
     pub camera: (crate::camera::Feed, Sealer),
     /// 剪贴板文件会话和收文件流的任务。
     pub files: (Files, OwnedTask<()>),
@@ -621,6 +623,15 @@ pub(super) enum Mode {
     Browser,
 }
 
+
+fn media_mic_extension_id() -> Option<u16> {
+    airhand_module::manifest::catalog::extension_id("media.mic")
+}
+
+fn media_camera_extension_id() -> Option<u16> {
+    airhand_module::manifest::catalog::extension_id("media.camera")
+}
+
 pub(super) async fn run(
     sid: u32,
     io: SessionIo,
@@ -644,6 +655,7 @@ pub(super) async fn run(
                 task: direct_task,
             },
         mic: (session_id, mut mic_rx, mut mic_sealer),
+        mic_on,
         camera: (camera, camera_sealer),
         files: (files, _files_task),
         remote,
@@ -1112,11 +1124,17 @@ pub(super) async fn run(
                 HostMsg::Terminal(None) => {}
                 // SESSION 2 approval/refusal notices use the M1 approval channel.
                 // Envelope and capability placeholder variants are skipped until M0-15/M0-13.
+                HostMsg::ModuleRefusal(refusal) => {
+                    if Some(refusal.extension_id) == media_mic_extension_id() {
+                        mic_on.store(false, std::sync::atomic::Ordering::Relaxed);
+                    } else if Some(refusal.extension_id) == media_camera_extension_id() {
+                        camera.request(0);
+                    }
+                }
                 HostMsg::ModuleControl(_)
                 | HostMsg::ModuleBulk(_)
                 | HostMsg::CapabilityUpdate(_)
                 | HostMsg::ApprovalNotice(_)
-                | HostMsg::ModuleRefusal(_)
                 | HostMsg::ApprovalCancel(_) => {}
             }
         }
