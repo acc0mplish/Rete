@@ -19,7 +19,7 @@
 | M0-07 | [#16](https://github.com/acc0mplish/Rete/issues/16) | 5계층 판정 엔진과 사유 코드 | 완료 |
 | M0-08 | [#20](https://github.com/acc0mplish/Rete/issues/20) | Pending 승인 수명주기 상태기계 | 완료 |
 | M0-09 | [#11](https://github.com/acc0mplish/Rete/issues/11) | 신원 스키마와 등록 증명 검증 인터페이스 | 완료 |
-| M0-13 | [#24](https://github.com/acc0mplish/Rete/issues/24) | capability 광고 생성과 코덱 | 열림 |
+| M0-13 | [#24](https://github.com/acc0mplish/Rete/issues/24) | capability 광고 생성과 코덱 | 완료 |
 | M0-14 | [#26](https://github.com/acc0mplish/Rete/issues/26) | SESSION 버전 협상과 호환 매트릭스 계약 테스트 | 열림 |
 | M0-15 | [#27](https://github.com/acc0mplish/Rete/issues/27) | envelope wire 동결과 합성 코덱·상태기계 테스트 | 열림 |
 | M0-16 | [#29](https://github.com/acc0mplish/Rete/issues/29) | ModuleStandalone 단독 세션 협상 상태기계 | 열림 |
@@ -31,7 +31,7 @@
 | M0-22 | [#1](https://github.com/acc0mplish/Rete/issues/1) | golden-bytes 스파이크 (D2 잔여, 첫 착수 배치) | 완료 |
 | M0-23 | [#22](https://github.com/acc0mplish/Rete/issues/22) | 승인·거부 variant 코덱과 append 인코딩 동결 집행 | 완료 |
 | M0-24 | [#23](https://github.com/acc0mplish/Rete/issues/23) | 판정 입력 조립 어댑터 | 완료 |
-| M0-25 | [#25](https://github.com/acc0mplish/Rete/issues/25) | 프런트엔드 모듈 경계 (lazy chunk·registry-driven UI) | 열림 |
+| M0-25 | [#25](https://github.com/acc0mplish/Rete/issues/25) | 프런트엔드 모듈 경계 (lazy chunk·registry-driven UI) | 완료 |
 | M0-26 | [#8](https://github.com/acc0mplish/Rete/issues/8) | 신규 문자열 en/ko 가드와 중국어 제거 트랙 연결 | 완료 |
 | M0-27 | [#14](https://github.com/acc0mplish/Rete/issues/14) | P7 rate limit 신규 계수 구현 (호스트 측) | 완료 |
 
