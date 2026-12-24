@@ -37,6 +37,7 @@ pub mod files;
 pub mod framing;
 pub mod handshake;
 pub mod media;
+pub mod negotiation;
 pub mod session;
 pub mod signal;
 mod stream;
@@ -49,7 +50,14 @@ use cbor::open_enum;
 
 /// 信令及中转格式版本（客户端 ⇄ 服务器）。
 pub const SIGNAL_VERSION: u16 = 10;
-/// 端到端会话格式版本（被控端 ⇄ 控制端）。
+/// End-to-end session format generation (host <-> controller).
+///
+/// SESSION 2 wire is behind the default-off `session2` build flag; default
+/// builds remain on SESSION 1 (PRD-2 section 8 release rule).
+#[cfg(feature = "session2")]
+pub const SESSION_VERSION: u16 = 2;
+/// End-to-end session format generation (host <-> controller).
+#[cfg(not(feature = "session2"))]
 pub const SESSION_VERSION: u16 = 1;
 
 /// 信令 QUIC ALPN，具体版本由 Hello 校验。

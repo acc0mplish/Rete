@@ -11,6 +11,7 @@
 //! `airhand_proto::media::frame`），收到的帧解密之后截掉尾巴，画面包照样原样交给界面，不多拷贝。
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::wire::{read_frame, write_msg};
@@ -21,6 +22,10 @@ use airhand_proto::handshake::{
     SEAL_OVERHEAD, SessionMode,
 };
 use airhand_proto::minicbor::{self, Encode};
+use airhand_proto::negotiation::{
+    SESSION_1, SessionAuditEvent, SessionNegotiationError, SessionPolicy, controller_accept,
+    host_select,
+};
 use airhand_proto::session::{QualitySettings, StreamView};
 use airhand_proto::{Role, SESSION_VERSION, SessionLane, datagram};
 use anyhow::{Context, Result, anyhow, bail};
@@ -28,7 +33,7 @@ use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use ring::hkdf;
 use spake2::{Ed25519Group, Identity as PakeId, Password, Spake2};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::Problem;
 
@@ -533,6 +538,11 @@ fn noise_buf() -> Vec<u8> {
     vec![0; MAX_MSG]
 }
 
+/// Release SESSION generation policy for this build.
+pub fn session_policy() -> SessionPolicy {
+    SessionPolicy::release()
+}
+
 /// 控制端握手的结果
 pub struct Initiated {
     pub secured: Secured,
@@ -540,6 +550,8 @@ pub struct Initiated {
     pub opener: Opener,
     /// 控制通道上控制端 → 被控端的发送端（已经发出了确认，计数接着往下数）
     pub sealer: Sealer,
+    /// Negotiated SESSION generation for this session.
+    pub session_version: u16,
 }
 
 /// 控制端怎么证明自己、怎么认被控端
@@ -562,12 +574,24 @@ pub struct Initiator {
     pake: Option<Spake2<Ed25519Group>>,
     /// 介绍（CBOR），`Noise_XX` 时放在第 3 条里
     intro: Vec<u8>,
-    version: u16,
+    policy: SessionPolicy,
+    audit: Option<Arc<dyn Fn(SessionAuditEvent) + Send + Sync>>,
 }
 
 /// 控制端：开始握手，返回第一条消息（[`HandshakeInit`] 的 CBOR，放进 `ClientMsg::Connect::init`）。
 /// 接着在控制通道上用 [`Initiator::finish`] 做完
 pub fn initiate(p: InitiatorParams<'_>) -> Result<(Initiator, Vec<u8>)> {
+    initiate_with_policy(p, SessionPolicy::release(), None)
+}
+
+/// Starts a handshake with an explicit session policy and local audit hook.
+/// Production callers use [`initiate`]; contract tests use this to exercise
+/// every matrix generation and the controller floor audit path.
+pub fn initiate_with_policy(
+    p: InitiatorParams<'_>,
+    policy: SessionPolicy,
+    audit: Option<Arc<dyn Fn(SessionAuditEvent) + Send + Sync>>,
+) -> Result<(Initiator, Vec<u8>)> {
     let pattern = match (p.pairing, p.host_key) {
         (Some(_), _) => Pattern::Pairing,
         (None, Some(_)) => Pattern::Known,
@@ -612,7 +636,8 @@ pub fn initiate(p: InitiatorParams<'_>) -> Result<(Initiator, Vec<u8>)> {
             pattern,
             pake: pake.map(|(s, _)| s),
             intro,
-            version: p.intro.version,
+            policy,
+            audit,
         },
         init,
     ))
@@ -631,7 +656,8 @@ impl Initiator {
             pattern,
             pake,
             intro,
-            version,
+            policy,
+            audit,
         } = self;
         let mut buf = Vec::new();
         read_step(recv, &mut buf).await?;
@@ -689,15 +715,53 @@ impl Initiator {
         let mut verdict = verdict.context("the host sent no verdict")?;
         opener.open(&mut verdict)?;
         let verdict: HostVerdict = framing::decode_known(&verdict)?;
-        if verdict.version != version {
-            return Err(Problem::PeerIncompatible {
-                peer: verdict.version,
-                ours: version,
+        // A refusal carries only the host scalar; selected/capabilities are ignored.
+        // A scalar outside the controller generation support is still incompatibility
+        // (the pre-negotiation exact-match check for deployed SESSION 1 controllers).
+        if verdict.refused.is_some() {
+            let scalar_ok = if policy.is_legacy_session1() {
+                verdict.version == policy.min
+            } else {
+                verdict.version >= policy.min && verdict.version <= policy.max
+            };
+            if !scalar_ok {
+                return Err(Problem::PeerIncompatible {
+                    peer: verdict.version,
+                    ours: policy.scalar(),
+                }
+                .into());
             }
-            .into());
         }
-        match verdict.refused {
-            None => {}
+        let session_version = match verdict.refused {
+            None => {
+                match controller_accept(policy, verdict.version, verdict.selected_session_version) {
+                    Ok(selected) => selected,
+                    Err(e) => {
+                        if let Some(event) = e.audit_event() {
+                            if let Some(audit) = &audit {
+                                audit(event);
+                            }
+                            warn!(
+                                audit = event.name(),
+                                selected = ?match e {
+                                    SessionNegotiationError::ControllerFloorExceeded { selected, .. } => Some(selected),
+                                    _ => None,
+                                },
+                                floor = policy.floor,
+                                "controller terminated the session below its local security floor"
+                            );
+                        }
+                        return Err(controller_negotiation_problem(policy, &verdict, e).into());
+                    }
+                }
+            }
+            Some(Refusal::Incompatible) => {
+                return Err(Problem::PeerIncompatible {
+                    peer: verdict.version,
+                    ours: policy.scalar(),
+                }
+                .into());
+            }
             Some(Refusal::PairingRequired) => return Err(Problem::PairingRequired.into()),
             Some(Refusal::TerminalUnavailable) => {
                 return Err(Problem::TerminalUnavailable.into());
@@ -707,19 +771,51 @@ impl Initiator {
             }
             Some(Refusal::ExtensionUnavailable) => return Err(Problem::ExtensionUnavailable.into()),
             Some(r) => bail!("the host refused the connection ({r:?})"),
-        }
+        };
         // 确认（见 airhand_proto::handshake 的"确认"）：被控端解开它才算本机进来了，重放的握手消息走不到这一步
         let mut confirm = framing::encode_with_spare(&Confirm::default(), SEAL_OVERHEAD);
         sealer.seal_frame(&mut confirm)?;
         tokio::time::timeout(STEP_TIMEOUT, send.write_all(&confirm))
             .await
             .context("the handshake confirmation writer timed out")??;
-        debug!(?pattern, version, safety = %secured.safety, "end-to-end handshake done");
+        debug!(
+            ?pattern,
+            version = session_version,
+            safety = %secured.safety,
+            "end-to-end handshake done"
+        );
         Ok(Initiated {
             secured,
             opener,
             sealer,
+            session_version,
         })
+    }
+}
+
+fn controller_negotiation_problem(
+    policy: SessionPolicy,
+    verdict: &HostVerdict,
+    error: SessionNegotiationError,
+) -> Problem {
+    match error {
+        SessionNegotiationError::ControllerFloorExceeded { selected, floor } => {
+            Problem::PeerIncompatible {
+                peer: selected,
+                ours: floor,
+            }
+        }
+        SessionNegotiationError::SelectedOutOfRange { selected, .. }
+        | SessionNegotiationError::SelectedBelowScalar { selected, .. } => {
+            Problem::PeerIncompatible {
+                peer: selected,
+                ours: policy.scalar(),
+            }
+        }
+        _ => Problem::PeerIncompatible {
+            peer: verdict.version,
+            ours: policy.scalar(),
+        },
     }
 }
 
@@ -728,6 +824,13 @@ fn handshake_problem(e: HandshakeError, pattern: Pattern) -> Problem {
         HandshakeError::UnknownKey if pattern == Pattern::Known => Problem::HostKeyChanged,
         HandshakeError::PairingFailed => Problem::PairingFailed,
         HandshakeError::PairingUnavailable => Problem::PairingUnavailable,
+        // G3 exception: an old host rejects SESSION 2 bytes with a plaintext
+        // Malformed reply. New controllers present that as incompatibility and
+        // ask for the host to be updated.
+        HandshakeError::Malformed => Problem::PeerIncompatible {
+            peer: SESSION_1,
+            ours: SESSION_VERSION,
+        },
         e => Problem::failed(format!("end-to-end handshake failed: {e:?}")),
     }
 }
@@ -786,6 +889,10 @@ pub trait Gate: Send + Sync + 'static {
     fn extension(&self) -> bool {
         false
     }
+    /// Local SESSION generation policy and security floor.
+    fn session_policy(&self) -> SessionPolicy {
+        SessionPolicy::release()
+    }
 }
 
 /// 被控端为什么让这个控制端进来
@@ -807,6 +914,8 @@ pub struct Responded {
     pub opener: Opener,
     pub intro: ControllerIntro,
     pub admission: Admission,
+    /// Negotiated SESSION generation for this session.
+    pub session_version: u16,
 }
 
 pub struct ResponderParams<'a> {
@@ -957,8 +1066,11 @@ where
         bail!("too many handshake attempts from this controller");
     }
 
-    // 先校验版本，只有同一会话格式才可能被接纳。
-    let compatible = intro.version == SESSION_VERSION;
+    // Negotiate the SESSION generation before admission or pairing storage.
+    let policy = p.gate.session_policy();
+    let selection = host_select(policy, intro.version, intro.session_range);
+    let compatible = selection.is_ok();
+    let selected_session_version = selection.ok();
     let admission = if !compatible {
         None
     } else if pattern == Pattern::Pairing {
@@ -978,6 +1090,13 @@ where
     } else {
         None
     };
+    // A version/range/floor incompatibility is not a pairing failure: release the
+    // reservation without charging the global pairing failure budget or storing a pair.
+    if refused == Some(Refusal::Incompatible)
+        && let Some(attempt) = pairing.take()
+    {
+        attempt.cancel();
+    }
     // 配对：解开了第 3 条，配对码就是对的、这次握手也是新鲜的（第 3 条离不开本端这次的临时密钥）：现在就记住它。
     // 配对码可能在这期间换掉了：本机在自己的锁里检查，换掉了就不认（见 airhand_proto::handshake 的"配对"）
     if let (None, Some(attempt)) = (refused, pairing) {
@@ -1003,9 +1122,13 @@ where
         _ => None,
     });
     let verdict = HostVerdict {
-        version: SESSION_VERSION,
+        version: policy.scalar(),
         refused,
-        selected_session_version: None,
+        selected_session_version: if refused.is_none() && policy.advertise_range {
+            selected_session_version
+        } else {
+            None
+        },
         capabilities: None,
     };
     reply.verdict = Some(sealer.seal(&framing::to_vec(&verdict))?);
@@ -1020,6 +1143,7 @@ where
             opener,
             intro,
             admission: admission.expect("checked above"),
+            session_version: selected_session_version.expect("accepted selection"),
         },
         stream,
     ))
@@ -1046,8 +1170,9 @@ pub fn controller_intro(
     view: Vec<StreamView>,
     privacy: bool,
 ) -> ControllerIntro {
+    let policy = SessionPolicy::release();
     ControllerIntro {
-        version: SESSION_VERSION,
+        version: policy.scalar(),
         name: name.to_string(),
         os: os.to_string(),
         settings: settings.sanitized(),
@@ -1057,11 +1182,13 @@ pub fn controller_intro(
         mode: SessionMode::Desktop,
         route: None,
         extension_position: None,
-        session_range: None,
+        session_range: policy.range_wire(),
         capabilities: None,
     }
 }
 
+#[cfg(test)]
+mod m0_14;
 #[cfg(test)]
 mod m0_22;
 
@@ -1632,7 +1759,12 @@ mod tests {
                 version,
                 ..test_intro()
             };
-            let (initiator, init) = initiate(params(&me, None, Some("123456"), &intro)).unwrap();
+            let (initiator, init) = initiate_with_policy(
+                params(&me, None, Some("123456"), &intro),
+                SessionPolicy::new(version, version, version, false),
+                None,
+            )
+            .unwrap();
             let ((mut cr, mut cw), (hr, mut hw)) = pipes();
             let (controller, host) = tokio::join!(
                 initiator.finish(&mut cr, &mut cw),

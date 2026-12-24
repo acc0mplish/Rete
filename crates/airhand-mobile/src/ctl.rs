@@ -367,6 +367,30 @@ mod tests {
         assert!(matches!(c, Cmd::Connect { opts, .. } if opts == ConnectOptions::default()));
     }
 
+    /// Extension axis: mobile controller sessions use the shared core
+    /// controller service and release SESSION policy; the UI cannot inject a
+    /// different generation through the connect JSON.
+    #[test]
+    fn mobile_session_matrix_is_the_shared_core_matrix() {
+        let cmd: Cmd = serde_json::from_value(json!({
+            "cmd": "connect",
+            "code": "123456",
+            "version": 2,
+            "sessionVersion": 2,
+            "sessionRange": [2, 3],
+            "sessionFloor": 99
+        }))
+        .unwrap();
+        let Cmd::Connect { code, opts } = cmd else {
+            panic!("expected a connect command");
+        };
+        assert_eq!(code, "123456");
+        assert_eq!(opts, ConnectOptions::default());
+        let policy = airhand_link::secure::session_policy();
+        assert_eq!(policy, airhand_proto::negotiation::SessionPolicy::release());
+        assert_eq!(policy.scalar(), airhand_proto::SESSION_VERSION);
+    }
+
     #[test]
     fn watching_devices_requires_full_tokens() {
         let mut cmd = json!({

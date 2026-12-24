@@ -20,6 +20,7 @@ impl PairingStore for Store {
 struct Host {
     me: Identity,
     pairing: Pairing,
+    deployed_old_pairing: bool,
 }
 
 impl Host {
@@ -31,7 +32,16 @@ impl Host {
         Self {
             me: Identity::generate(),
             pairing: Pairing::new(Some(saved), Store),
+            deployed_old_pairing: false,
         }
+    }
+
+    /// Emulates a deployed pre-M0-14 host whose pairing attempt was dropped
+    /// without release on a version mismatch.
+    fn deployed_old() -> Self {
+        let mut host = Self::new();
+        host.deployed_old_pairing = true;
+        host
     }
 
     fn knowing(me: &Identity) -> Self {
@@ -54,10 +64,34 @@ impl Gate for Host {
         self.me.clone()
     }
     fn begin_pairing(&self) -> Option<Box<dyn PairingAttempt + '_>> {
-        self.pairing.begin()
+        let inner = self.pairing.begin()?;
+        if self.deployed_old_pairing {
+            Some(Box::new(OldPairingAttempt(inner)))
+        } else {
+            Some(inner)
+        }
     }
     fn is_known(&self, key: &PublicKey) -> bool {
         self.pairing.is_known(key)
+    }
+    fn session_policy(&self) -> SessionPolicy {
+        SessionPolicy::legacy()
+    }
+}
+
+/// Pairing attempt wrapper that keeps the deployed old host behavior (no
+/// release on incompatible generations, so dropping it spends the budget).
+struct OldPairingAttempt<'a>(Box<dyn PairingAttempt + 'a>);
+
+impl PairingAttempt for OldPairingAttempt<'_> {
+    fn code(&self) -> &str {
+        self.0.code()
+    }
+    fn complete(self: Box<Self>, key: PublicKey, name: &str) -> bool {
+        self.0.complete(key, name)
+    }
+    fn cancel(self: Box<Self>) {
+        // Dropping the inner attempt without completing it charges a failure.
     }
 }
 
@@ -85,7 +119,10 @@ mod old_session1_decoder {
     }
 
     impl<'b, C> Decode<'b, C> for OldSessionMode {
-        fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, airhand_proto::minicbor::decode::Error> {
+        fn decode(
+            d: &mut Decoder<'b>,
+            _: &mut C,
+        ) -> Result<Self, airhand_proto::minicbor::decode::Error> {
             if d.datatype()? == airhand_proto::minicbor::data::Type::Bool {
                 return Ok(if d.bool()? {
                     Self::Terminal
@@ -97,13 +134,17 @@ mod old_session1_decoder {
                 return match (d.array()?, d.u8()?) {
                     (Some(3), 4) => Ok(Self::Extension(d.u32()?, d.u32()?)),
                     (Some(2), 5) => Ok(Self::DeviceAction(d.u32()?)),
-                    _ => Err(airhand_proto::minicbor::decode::Error::message("unknown session mode")),
+                    _ => Err(airhand_proto::minicbor::decode::Error::message(
+                        "unknown session mode",
+                    )),
                 };
             }
             match d.u8()? {
                 2 => Ok(Self::Application),
                 3 => Ok(Self::ViewOnly),
-                _ => Err(airhand_proto::minicbor::decode::Error::message("unknown session mode")),
+                _ => Err(airhand_proto::minicbor::decode::Error::message(
+                    "unknown session mode",
+                )),
             }
         }
     }
@@ -132,7 +173,10 @@ mod old_session1_decoder {
     }
 
     impl<'b, C> Decode<'b, C> for OldRefusal {
-        fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, airhand_proto::minicbor::decode::Error> {
+        fn decode(
+            d: &mut Decoder<'b>,
+            _: &mut C,
+        ) -> Result<Self, airhand_proto::minicbor::decode::Error> {
             Ok(Self::from_code(d.u32()?))
         }
     }
@@ -208,22 +252,25 @@ fn verdict_wire(version: u16, refused: Option<u8>, selected: bool, caps: bool) -
     out
 }
 
-/// `initiate` with raw intro bytes. `version` is what the controller compares the verdict with.
+/// `initiate` with raw intro bytes using the legacy SESSION 1 controller policy.
 fn initiate_raw(
     me: &Identity,
     host: &Host,
     pattern: Pattern,
     intro: Vec<u8>,
-    version: u16,
 ) -> (Initiator, Vec<u8>) {
     let placeholder = controller_intro("", "", QualitySettings::default(), false, vec![], false);
-    let (mut initiator, mut first) = initiate(InitiatorParams {
-        code: 123_456,
-        me,
-        host_key: (pattern == Pattern::Known).then(|| *host.me.public()),
-        pairing: (pattern == Pattern::Pairing).then_some(CODE),
-        intro: &placeholder,
-    })
+    let (mut initiator, mut first) = initiate_with_policy(
+        InitiatorParams {
+            code: 123_456,
+            me,
+            host_key: (pattern == Pattern::Known).then(|| *host.me.public()),
+            pairing: (pattern == Pattern::Pairing).then_some(CODE),
+            intro: &placeholder,
+        },
+        SessionPolicy::legacy(),
+        None,
+    )
     .unwrap();
     if pattern == Pattern::Known {
         // IK carries the intro in message 1, so build that message again around the raw bytes.
@@ -249,7 +296,6 @@ fn initiate_raw(
         initiator.hs = hs;
     }
     initiator.intro = intro;
-    initiator.version = version;
     (initiator, first)
 }
 
@@ -260,8 +306,9 @@ async fn to_old_host(
     pattern: Pattern,
     intro: Vec<u8>,
 ) -> (Result<()>, Result<ControllerIntro>) {
-    // SESSION_VERSION here lets the controller read past the version check to the refusal itself.
-    let (initiator, first) = initiate_raw(me, host, pattern, intro, SESSION_VERSION);
+    // The synthetic controller uses the legacy policy so the verdict is
+    // decoded far enough to pin the host's refusal.
+    let (initiator, first) = initiate_raw(me, host, pattern, intro);
     let (c, h) = tokio::io::duplex(1 << 20);
     let controller = async move {
         let (mut r, mut w) = tokio::io::split(c);
@@ -288,13 +335,17 @@ async fn to_old_controller(verdict: &[u8]) -> Result<()> {
         vec![],
         false,
     );
-    let (initiator, first) = initiate(InitiatorParams {
-        code: 123_456,
-        me: &me,
-        host_key: Some(*host.me.public()),
-        pairing: None,
-        intro: &intro,
-    })
+    let (initiator, first) = initiate_with_policy(
+        InitiatorParams {
+            code: 123_456,
+            me: &me,
+            host_key: Some(*host.me.public()),
+            pairing: None,
+            intro: &intro,
+        },
+        SessionPolicy::legacy(),
+        None,
+    )
     .unwrap();
     let init: HandshakeInit = framing::decode_known(&first).unwrap();
     let mut hs = snow::Builder::new(noise(Pattern::Known).unwrap())
@@ -322,6 +373,16 @@ async fn to_old_controller(verdict: &[u8]) -> Result<()> {
 
 fn problem(r: Result<()>) -> Problem {
     Problem::from_error(r.expect_err("expected a failure"), Problem::failed)
+}
+
+/// Pre-M0-14 controller display mapping pinned for already shipped binaries.
+fn old_controller_problem(e: HandshakeError, pattern: Pattern) -> Problem {
+    match e {
+        HandshakeError::UnknownKey if pattern == Pattern::Known => Problem::HostKeyChanged,
+        HandshakeError::PairingFailed => Problem::PairingFailed,
+        HandshakeError::PairingUnavailable => Problem::PairingUnavailable,
+        e => Problem::failed(format!("end-to-end handshake failed: {e:?}")),
+    }
 }
 
 const PATTERNS: [Pattern; 3] = [Pattern::Known, Pattern::First, Pattern::Pairing];
@@ -379,10 +440,7 @@ async fn old_host_refuses_an_extended_intro_as_incompatible() {
                     h.unwrap_err().to_string(),
                     "refused the controller: Incompatible"
                 );
-                assert_eq!(
-                    c.unwrap_err().to_string(),
-                    "the host refused the connection (Incompatible)"
-                );
+                assert_eq!(problem(c), Problem::PeerIncompatible { peer: 1, ours: 1 });
             }
         }
     }
@@ -408,7 +466,9 @@ async fn old_host_reads_the_old_fields_of_an_extended_intro() {
             let (c, h) = to_old_host(&host, &me, pattern, wire).await;
             c.unwrap();
             let mut expected = base.clone();
-            // M0-23 decodes the appended SESSION 2 fields when they are present.
+            // The control bytes carry version 1; older hosts admit the scalar
+            // and M0-23 decodes appended fields when they are present.
+            expected.version = 1;
             expected.session_range = range.then_some([2, 3]);
             expected.capabilities = caps.then_some(CAPS.to_vec());
             assert_eq!(h.unwrap(), expected);
@@ -445,10 +505,20 @@ async fn old_host_answers_mode_6_with_malformed() {
             let err = old_session1_decoder::decode_intro_mode(&wire)
                 .expect_err("old decoder must reject mode 6");
             assert!(err.contains("unknown session mode"), "{err}");
+            // Deployed old controllers displayed a general failure; the new
+            // controller maps the G3 exception to incompatibility.
             assert_eq!(
-                handshake_problem(HandshakeError::Malformed, pattern),
+                old_controller_problem(HandshakeError::Malformed, pattern),
                 Problem::failed("end-to-end handshake failed: Malformed")
             );
+            assert_eq!(
+                handshake_problem(HandshakeError::Malformed, pattern),
+                Problem::PeerIncompatible {
+                    peer: 1,
+                    ours: SESSION_VERSION
+                }
+            );
+            assert!(handshake_problem(HandshakeError::Malformed, pattern).is_final());
             let host = Host::knowing(&me);
             let wire = intro_wire(1, Mode::Desktop, false, None);
             let (c, h) = to_old_host(&host, &me, Pattern::Known, wire).await;
@@ -465,6 +535,50 @@ async fn old_host_answers_mode_6_with_malformed() {
     let decoded: HandshakeReply = framing::decode_known(&raw).unwrap();
     assert_eq!(decoded.error, Some(HandshakeError::Malformed));
     assert!(decoded.noise.is_none() && decoded.verdict.is_none());
+}
+
+/// Judgement 2, display synthesis: the new controller maps the old host's
+/// plaintext `HandshakeReply{error: Malformed}` to a final Incompatible problem.
+#[tokio::test]
+async fn new_controller_displays_plaintext_malformed_as_incompatible() {
+    let (me, host) = (Identity::generate(), Host::new());
+    let intro = controller_intro(
+        "ctl",
+        "test",
+        QualitySettings::default(),
+        true,
+        vec![],
+        false,
+    );
+    let (initiator, _) = initiate(InitiatorParams {
+        code: 123_456,
+        me: &me,
+        host_key: Some(*host.me.public()),
+        pairing: None,
+        intro: &intro,
+    })
+    .unwrap();
+    let (c, mut h) = tokio::io::duplex(1 << 20);
+    send_step(
+        &mut h,
+        &HandshakeReply {
+            error: Some(HandshakeError::Malformed),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let (mut r, mut w) = tokio::io::split(c);
+    let result = initiator.finish(&mut r, &mut w).await.map(drop);
+    let error = problem(result);
+    assert_eq!(
+        error,
+        Problem::PeerIncompatible {
+            peer: 1,
+            ours: SESSION_VERSION
+        }
+    );
+    assert!(error.is_final());
 }
 
 /// Judgement 3: refusal 5 arrives as `Unknown(5)` in the separate SESSION 1 fixture.
@@ -493,7 +607,10 @@ async fn current_decoder_reads_mode_6_and_refusal_5() {
     }
     let mode: airhand_proto::handshake::SessionMode =
         airhand_proto::minicbor::Decode::decode(&mut d, &mut ()).unwrap();
-    assert_eq!(mode, airhand_proto::handshake::SessionMode::ModuleStandalone);
+    assert_eq!(
+        mode,
+        airhand_proto::handshake::SessionMode::ModuleStandalone
+    );
 
     let wire = verdict_wire(1, Some(5), false, false);
     let verdict: HostVerdict = framing::decode_known(&wire).unwrap();
@@ -510,7 +627,7 @@ async fn current_decoder_reads_mode_6_and_refusal_5() {
 #[tokio::test]
 async fn version_mismatch_with_the_right_code_locks_old_host_pairing() {
     for mode in [Mode::Desktop, Mode::ModuleStandalone] {
-        let (me, host) = (Identity::generate(), Host::new());
+        let (me, host) = (Identity::generate(), Host::deployed_old());
         for _ in 0..MAX_FAILURES {
             assert!(!host.pairing.state().locked);
             let wire = intro_wire(NEW, mode, true, Some(CAPS));

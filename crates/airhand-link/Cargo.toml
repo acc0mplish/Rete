@@ -43,6 +43,8 @@ test-hooks = ["client"]
 # crates/airhand-module/src/profile.rs.
 test-no-terminal = []
 test-no-mic = []
+# Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).
+session2 = ["airhand-proto/session2"]
 
 [dependencies]
 # wire、udp 用的（总是有）

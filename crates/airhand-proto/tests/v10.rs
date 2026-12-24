@@ -16,15 +16,16 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn golden<T: Encode<()> + for<'b> Decode<'b, ()>>(value: T, expected: &str) {
+fn golden<T: Encode<()> + for<'b> Decode<'b, ()>>(value: T, expected: impl AsRef<str>) {
     let wire = framing::to_vec(&value);
-    assert_eq!(hex(&wire), expected);
+    assert_eq!(hex(&wire), expected.as_ref());
     let decoded: T = framing::decode_known(&wire).unwrap();
     assert_eq!(framing::to_vec(&decoded), wire);
 }
 
 #[test]
 fn signal_and_handshake_layout() {
+    let v = SESSION_VERSION;
     golden(
         ClientHello::new(Role::Host, "PC".into(), "W".into()),
         "840a006250436157",
@@ -106,7 +107,7 @@ fn signal_and_handshake_layout() {
             session_range: None,
             capabilities: None,
         },
-        "8c01625043615785181e190fa0190438f500f580f4f4f6f6f6f6",
+        format!("8c{v:02x}625043615785181e190fa0190438f500f580f4f4f6f6f6f6"),
     );
     // 终端会话：后面还有一项，没开的防窥模式照样写成 false
     golden(
@@ -124,7 +125,7 @@ fn signal_and_handshake_layout() {
             session_range: None,
             capabilities: None,
         },
-        "8c01625043615785181e190fa0190438f500f480f4f5f6f6f6f6",
+        format!("8c{v:02x}625043615785181e190fa0190438f500f480f4f5f6f6f6f6"),
     );
     golden(
         ControllerIntro {
@@ -141,7 +142,7 @@ fn signal_and_handshake_layout() {
             session_range: None,
             capabilities: None,
         },
-        "8c01625043615785181e190fa0190438f500f480f402f6f6f6f6",
+        format!("8c{v:02x}625043615785181e190fa0190438f500f480f402f6f6f6f6"),
     );
     golden(
         ControllerIntro {
@@ -158,7 +159,7 @@ fn signal_and_handshake_layout() {
             session_range: None,
             capabilities: None,
         },
-        "8c01625043615785181e190fa0190438f500f580f403f6f6f6f6",
+        format!("8c{v:02x}625043615785181e190fa0190438f500f580f403f6f6f6f6"),
     );
     let mode = SessionMode::Extension(ExtensionResolution {
         width: 1080,
@@ -180,7 +181,7 @@ fn signal_and_handshake_layout() {
             session_range: None,
             capabilities: None,
         },
-        "8c01625043615785181e190fa0190438f500f580f48304190438190780f601f6f6",
+        format!("8c{v:02x}625043615785181e190fa0190438f500f580f48304190438190780f601f6f6"),
     );
     golden(
         SessionMode::DeviceAction(DeviceAction::LockScreen),
@@ -207,7 +208,7 @@ fn signal_and_handshake_layout() {
             session_range: None,
             capabilities: None,
         },
-        "8c01625043615785181e190fa0190438f500f580f5f4f6f6f6f6",
+        format!("8c{v:02x}625043615785181e190fa0190438f500f580f5f4f6f6f6f6"),
     );
     golden(
         HostVerdict {
@@ -216,7 +217,7 @@ fn signal_and_handshake_layout() {
             selected_session_version: None,
             capabilities: None,
         },
-        "8401f6f6f6",
+        format!("84{v:02x}f6f6f6"),
     );
     golden(
         HostVerdict {
@@ -225,7 +226,7 @@ fn signal_and_handshake_layout() {
             selected_session_version: None,
             capabilities: None,
         },
-        "840101f6f6",
+        format!("84{v:02x}01f6f6"),
     );
     golden(
         HostVerdict {
@@ -234,7 +235,7 @@ fn signal_and_handshake_layout() {
             selected_session_version: None,
             capabilities: None,
         },
-        "840102f6f6",
+        format!("84{v:02x}02f6f6"),
     );
     golden(Confirm::default(), "a0");
 }

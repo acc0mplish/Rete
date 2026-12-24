@@ -5,6 +5,11 @@ version = "0.5.7"
 edition = "2024"
 license = "MIT"
 
+[features]
+default = []
+# Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).
+session2 = []
+
 [dependencies]
 # 界面 JSON 用到的类型（画质设置、输入事件、开放枚举……）
 serde = { version = "1", features = ["derive"] }

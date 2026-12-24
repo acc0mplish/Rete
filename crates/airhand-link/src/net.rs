@@ -761,6 +761,61 @@ mod tests {
         assert_eq!(right.mapped(&ep).await, got);
     }
 
+    /// Extension axis: SIGNAL_VERSION / relay generation mismatch is an
+    /// explicit rejection on both sides (client reports the server version).
+    #[tokio::test]
+    async fn signal_version_mismatch_is_rejected_explicitly() {
+        let local: SocketAddr = "127.0.0.1:0".parse().unwrap();
+        let ck = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let key = rustls::pki_types::PrivatePkcs8KeyDer::from(ck.signing_key.serialize_der());
+        let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![ck.cert.der().clone()], key.into())
+        .unwrap();
+        tls.alpn_protocols = vec![ALPN.to_vec()];
+        let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap();
+        let server =
+            Endpoint::server(quinn::ServerConfig::with_crypto(Arc::new(crypto)), local).unwrap();
+        let addr = server.local_addr().unwrap();
+        let bad_version = SIGNAL_VERSION + 1;
+        let reply = async {
+            let conn = server.accept().await.unwrap().await.unwrap();
+            let (mut send, mut recv) = conn.accept_bi().await.unwrap();
+            let hello: ClientHello = crate::wire::read_msg(&mut recv, MAX_SIGNAL_MSG, &mut vec![])
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(hello.version, SIGNAL_VERSION);
+            crate::wire::write_msg(
+                &mut send,
+                &ServerHello {
+                    version: bad_version,
+                    file_limit: None,
+                    observed: None,
+                },
+            )
+            .await
+            .unwrap();
+            send.finish().unwrap();
+            let _ = send.stopped().await;
+        };
+        let cfg = LinkConfig::new(addr.to_string(), "", "test", "test").unwrap();
+        let (client, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(connect_signal(&cfg, Role::Controller, None), reply)
+        })
+        .await
+        .unwrap();
+        assert!(matches!(
+            client,
+            Err(Problem::Incompatible { server, client: SIGNAL_VERSION })
+                if server == bad_version
+        ));
+    }
+
     #[test]
     fn fingerprint() {
         let hex = "3a".repeat(32);
