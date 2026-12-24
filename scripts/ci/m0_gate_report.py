@@ -46,12 +46,37 @@ PATH_PREFIXES = (
     "android/",
     "ios/",
 )
-FORBIDDEN_CLAIMS = (
-    "M0 완료로 선언한다",
-    "M0 완료다",
-    "게이트 전체 통과한다",
-    "게이트 전 항목 통과한다",
-    "M0 완료로 판정한다",
+CLAIM_PATTERNS = (
+    (
+        "M0 completion",
+        re.compile(r"(?i)\bM0\b[^.\n|]{0,30}\b(?:complete|completed|completion|done|finished|passed)\b"),
+    ),
+    (
+        "all gates passed",
+        re.compile(
+            r"(?i)\b(?:all\s+)?gates?\s+(?:are\s+|have\s+|was\s+)?(?:passed|pass|green|complete|completed)\b"
+        ),
+    ),
+    (
+        "gate verification passed",
+        re.compile(r"(?i)\bgate\s+verification\s+(?:passed|complete|completed)\b"),
+    ),
+    ("M0 완료 claim", re.compile(r"M0\s*완료")),
+    (
+        "gate pass claim",
+        re.compile(
+            r"(?:게이트\s*(?:전체|전\s*항목|모두|모든)\s*통과|(?:전체|전\s*항목|모두|모든)\s*게이트\s*통과|게이트\s*통과)"
+        ),
+    ),
+)
+SENTENCE_SPLIT = re.compile(
+    r"[.\n|!?;。,:]+|(?:지만|으나|는데|그러나|하지만|반면|며\s+|고\s+|\b(?:but|while|however|although|though)\b)"
+)
+NEGATION_PATTERN = re.compile(
+    r"(?:아니|않|불가|미완료|미확정|미성립|보류|금지|없다|없음|못한다|못함|불가능|전까지|전에는"
+    r"|\b(?:not|no|never|cannot|can't|mustn't|unresolved|blocked|pending|incomplete|"
+    r"without|unless|until|before|none)\b)",
+    re.IGNORECASE,
 )
 REQUIRED_MARKERS = (
     "M0 미완료",
@@ -156,14 +181,27 @@ def check_checklist(text: str, gate: list[str], scope: list[str]) -> list[str]:
     return errors
 
 
+def completion_claims(text: str) -> list[tuple[str, str]]:
+    """Return positive completion claim fragments outside negative context."""
+    claims: list[tuple[str, str]] = []
+    for fragment in SENTENCE_SPLIT.split(text):
+        stripped = fragment.strip()
+        if not stripped or NEGATION_PATTERN.search(stripped):
+            continue
+        for label, pattern in CLAIM_PATTERNS:
+            if pattern.search(stripped):
+                claims.append((label, stripped[:120]))
+                break
+    return claims
+
+
 def check_claims(text: str) -> list[str]:
     errors: list[str] = []
     for marker in REQUIRED_MARKERS:
         if marker not in text:
             errors.append(f"missing required report marker: {marker}")
-    for claim in FORBIDDEN_CLAIMS:
-        if claim in text:
-            errors.append(f"forbidden completion claim: {claim}")
+    for label, fragment in completion_claims(text):
+        errors.append(f"forbidden completion claim ({label}): {fragment}")
     return errors
 
 

@@ -2,13 +2,13 @@
 
 - 작성일: 2026-12-24
 - 소유 이슈: [#31](https://github.com/acc0mplish/Rete/issues/31) (M0-21)
-- 기준 문서: `docs/prd/M0-issues.md` 0장 게이트 정의·4장 M0 완료 판정 체크리스트, PRD-3 16장 M0 게이트, PRD-1 2장 성공 지표, `docs/ci/CI_GATES.md`
+- 기준 문서: `docs/prd/M0-issues.md` 0장 게이트 정의·4장 완료 판정 체크리스트, PRD-3 16장 M0 게이트, PRD-1 2장 성공 지표, `docs/ci/CI_GATES.md`
 - 이 문서는 게이트 증거와 범위 완료 증거를 분리해 모은 감사 추적 문서다. M0 완료 선언이 아니며, 게이트 전체 통과 선언도 아니다.
 
 ## 1. 최종 판정
 
 - 최종 판정: **M0 미완료 (M0 완료 선언 불가)**
-- 판정 규칙: 게이트 6항목이 전부 통과하고 범위 완료 14항목이 전부 완료된 경우에만 M0 완료 판정이 성립한다(`docs/prd/M0-issues.md` 4장).
+- 판정 규칙: 게이트 6항목과 범위 완료 14항목이 모두 충족된 경우에만 완료 판정이 성립한다(`docs/prd/M0-issues.md` 4장).
 - 현재 상태:
   - 완료 게이트 ④(프로필 빌드 매트릭스 19셀 최종 실행)는 차단 B2로 미확인이다.
   - 범위 완료의 M0-18 AC #3은 차단 B1로 미완이며, M0-19는 차단 B2로 부분 미완이다.
@@ -34,7 +34,7 @@
 | G2 | 완료 게이트 ② 인벤토리 미매핑 0건, 분모 ①–④ 전수 (M0-05) — completeness 주장은 데스크톱+프로토콜 범위로 한정 표기 | 증거 확보 | [#18](https://github.com/acc0mplish/Rete/issues/18). 커밋 `8bb5746`, `13c401f`. 검사기 `docs/prd/gen_inventory.py --check`, CI 게이트 `inventory-generator`·`completeness`. 테스트 `test_denominators_are_frozen`·`test_declaration_removed_fails`·`test_duplicate_declaration_fails`·`test_overlapping_inventory_variant_fails`(`docs/prd/tests/test_gen_inventory.py`). completeness 범위는 데스크톱+프로토콜 한정이며 Android/iOS 네이티브와 `crates/airhand-mobile`을 제외한다. 깨끗한 체크아웃에서는 `client/src/lib/riv_web.wasm` 생성 산출물이 없으면 INVENTORY 잔여 파일 수가 1 차이 나므로 CI 선행 단계(`client/scripts/build-riv-web.mjs`)가 필요하다. |
 | G3 | 완료 게이트 ③ 호환 매트릭스 계약 테스트 전 셀 통과 (M0-14) | 증거 확보 | [#26](https://github.com/acc0mplish/Rete/issues/26). 커밋 `db1c773`, `0e76505`. 세대 조합 13셀 테스트 `cell_01_legacy_controller_against_new_host_is_incompatible`에서 `cell_13_host_floor_above_intersection_is_incompatible`까지(`crates/airhand-proto/tests/negotiation.rs`, `crates/airhand-link/src/secure/m0_14.rs`). 확장 축 4셀 `axis_direct_connection_uses_the_same_session_matrix`·`axis_web_console_uses_server_side_controller_version`·`axis_mobile_uses_the_shared_session_matrix`(`crates/airhand-link/src/secure/m0_14.rs`), `signal_version_mismatch_is_rejected_explicitly`(`crates/airhand-link/src/net.rs`), `mobile_session_matrix_is_the_shared_core_matrix`(`crates/airhand-mobile/src/ctl.rs`). M0-22 계약 고정 `session_2_bytes_are_pinned`·`new_controller_displays_plaintext_malformed_as_incompatible`(`crates/airhand-link/src/secure/m0_22.rs`). CI 작업 `rust-tests`. |
 | G4 | 완료 게이트 ④ 프로필 빌드 매트릭스 19셀(실물 빌드 15+시드 계산 4) 최종 실행 상시 CI 통과, 게이트 강도 셀(테스트 빌드 6셀) 0건 기준 적용, controller·agent 데스크톱 6셀은 기록만 하고 M1 게이트로 유예 (M0-17, M0-19, M0-20) | 차단 | [#21](https://github.com/acc0mplish/Rete/issues/21), [#28](https://github.com/acc0mplish/Rete/issues/28), [#30](https://github.com/acc0mplish/Rete/issues/30). 커밋 `eb26aa1`, `46da952`, `00e194f`, `3525b1d`, `70182b4`. 하네스 `crates/airhand-module/scripts/m0_17_harness.py`, 오라클 `crates/airhand-module/seeds/profile_matrix.json`, 테스트 `all_19_cells_match_independent_prd_oracle`·`only_the_six_test_build_cells_are_gate_strength`(`crates/airhand-module/tests/profile_matrix.rs`). CI 게이트 `profile-matrix`·`store-permissions`, 워크플로 작업 `matrix-plan`·`profile-matrix`·`matrix-gate`·`budget`. 잠정 보고서 `crates/airhand-module/reports/m0-17-provisional-matrix.json`은 `provisional_not_gate_evidence`이고 19셀 중 17셀 `not_run`, 게이트 셀 6셀 `not_evaluated`다. 차단 B2. |
-| G5 | 시드 동결 게이트: role_code_paths 파일시스템 실재 대조 CI 상시 실행 (M0-06, M0-19) | 증거 확보 | [#19](https://github.com/acc0mplish/Rete/issues/19), [#18](https://github.com/acc0mplish/Rete/issues/18). 커밋 `8bb5746`, `13c401f`. 검사기 `docs/prd/gen_inventory.py --check`, CI 게이트 `role-code-paths`. 테스트 `test_actual_role_code_paths_pass`·`test_exact_path_missing_fails`·`test_stale_shared_allowlist_fails`·`test_check_output_states_scope_and_seed_freeze`(`docs/prd/tests/test_gen_inventory.py`). 로컬 출력은 `M0-06 role_code_paths: exact 실재 102`와 `시드 동결 선언 가능: role_code_paths 파일시스템 실재 대조 PASS`다. 상시 CI 실제 실행 기록은 B2/M0-19 대기로 미확정이다. |
+| G5 | 시드 동결 게이트: role_code_paths 파일시스템 실재 대조 CI 상시 실행 (M0-06, M0-19) | 증거 확보 | [#19](https://github.com/acc0mplish/Rete/issues/19), [#18](https://github.com/acc0mplish/Rete/issues/18). 커밋 `8bb5746`, `13c401f`. 검사기 `docs/prd/gen_inventory.py --check`, CI 게이트 `role-code-paths`. 테스트 `test_actual_role_code_paths_pass`·`test_exact_path_missing_fails`·`test_stale_shared_allowlist_fails`·`test_check_output_states_scope_and_seed_freeze`(`docs/prd/tests/test_gen_inventory.py`). 로컬 출력은 `M0-06 role_code_paths: exact 실재 102`와 `시드 동결 선언 가능: role_code_paths 파일시스템 실재 대조 PASS`다. 시드 동결 대조 자체의 로컬 증거는 확보했으나, 상시 CI 상시 실행 기록은 차단 B2(M0-19) 대기로 미확정이며, 이 항목의 CI 실행 확인도 B2 해소 후 확정한다. |
 | G6 | 부록 D golden 게이트: 신규 variant 12행 golden 전수 대조표 완성 (M0-23 소유, M0-13·M0-15 등록분 포함), golden-bytes 판정 ① 성립 (M0-22) | 증거 확보 | [#22](https://github.com/acc0mplish/Rete/issues/22), [#24](https://github.com/acc0mplish/Rete/issues/24), [#27](https://github.com/acc0mplish/Rete/issues/27), [#1](https://github.com/acc0mplish/Rete/issues/1). 커밋 `780d22f`, `32ad61e`, `80e6342`, `c30146c`, `e00dff7`, `532e38e`. 대조표 `crates/airhand-proto/tests/golden/appendix_d.json` 12행 전수는 5절에 있다. 테스트 `appendix_d_golden_table_tracks_all_twelve_rows`·`approval_and_refusal_golden_bytes_match_appendix_d_table`(`crates/airhand-proto/tests/session2.rs`), `module_control_and_bulk_four_rows_match_appendix_d_golden_table`(`crates/airhand-proto/tests/envelope.rs`), `capability_update_two_rows_match_m0_23_golden_table`(`crates/airhand-proto/tests/m0_13.rs`), `session_2_bytes_are_pinned`(`crates/airhand-link/src/secure/m0_22.rs`). 판정 ① 성립 근거는 `docs/prd/M0-22-result.md`다. CI 작업 `rust-tests`. |
 
 ## 4. 범위 완료 대조표 (4장 범위 완료 14항목)
@@ -112,7 +112,8 @@
 |---|---|---|
 | `python3 docs/prd/check_prd_consistency_v5.py docs/prd` | `FAIL 0 / WARN 0`, rc 0 | CI 게이트 `v5-consistency` |
 | `python3 docs/prd/check_appendices.py docs/prd` | `PASS: appendix H rows=87, appendix E refs=5, ... fails=0`, rc 0 | CI 게이트 `appendix-references` |
-| `python3 docs/prd/gen_inventory.py --check` | RIV 디코더 산출물 생성 상태에서 rc 0: `OK 미매핑 0건, 중복 0건, 매니페스트 차집합 0건`, `시드 동결 선언 가능: role_code_paths 파일시스템 실재 대조 PASS` | 깨끗한 체크아웃에서는 INVENTORY 잔여 파일 수 차이로 rc 1이며 CI 선행 단계(`client/scripts/build-riv-web.mjs`)가 필요하다 |
+| `(cd client && npm ci --no-audit --no-fund && node scripts/build-riv-web.mjs)` | RIV 디코더 생성 단계, rc 0 | 깨끗한 체크아웃에서 gen_inventory 검사 전에 실행하는 CI 선행 단계 |
+| `python3 docs/prd/gen_inventory.py --check` | RIV 디코더 산출물 생성 상태에서 rc 0: `OK 미매핑 0건, 중복 0건, 매니페스트 차집합 0건`, `시드 동결 선언 가능: role_code_paths 파일시스템 실재 대조 PASS` | 깨끗한 체크아웃에서는 INVENTORY 잔여 파일 수 차이로 rc 1이며 위 RIV 디코더 생성 단계가 필요하다 |
 | `python3 -m unittest discover -s docs/prd/tests` | 21 tests OK, rc 0 (RIV 디코더 산출물 생성 상태) | `test_gen_inventory.py` 음성·계약 테스트 포함 |
 | `python3 scripts/string_guard.py` | `OK: no new or increased Han strings`, rc 0 | CI 게이트 `string-guard` |
 | `python3 scripts/test_string_guard.py` | 17 tests OK, rc 0 | M0-26 |
@@ -122,13 +123,13 @@
 | `cargo test -p airhand-proto --tests --locked` | 109 passed, 0 failed, rc 0 | G3·G6·S6·S7 |
 | `cargo test -p airhand-link --lib --locked` | 247 passed, 0 failed, 1 ignored, rc 0 | G3·S8·S12 |
 | `cargo test -p airhand-link --tests --locked` | 328 passed, 0 failed, 1 ignored, rc 0 | G3·S8·S12 통합 테스트 |
-| `python3 scripts/ci/m0_gate_report.py --check` | `OK: M0 gate report matches 4장 checklist (6 gates + 14 scope items), blockers recorded, artifacts consistent`, rc 0 | 이 보고서 검증 |
-| `python3 scripts/ci/test_m0_gate_report.py` | 16 tests OK, rc 0 | 보고서 검증기 테스트 |
+| `python3 scripts/ci/m0_gate_report.py --check` | `OK: M0 gate report matches 4장 checklist (6 gates + 14 scope items), blockers recorded, artifacts consistent`, rc 0 | 이 보고서 검증, CI 작업 `python-tests` |
+| `python3 scripts/ci/test_m0_gate_report.py` | 16 tests OK, rc 0 | 보고서 검증기 테스트, CI 작업 `python-tests` |
 | `python3 scripts/ci/ci_budget.py check --baseline docs/ci/budget-baseline.json --history docs/ci/budget-history.json` | `BUDGET PENDING`, rc 3 | B2, PASS 아님 |
 | `python3 scripts/ci/run_gates.py --list` | 13 gates, rc 0 | M0-19 게이트 분모 |
 
 ## 9. 결론
 
-- 게이트 6항목 기준으로 4항목은 증거가 확보됐고 1항목(G4)은 차단 B2이며, 시드 동결(G5)과 부록 D golden(G6)은 로컬 증거가 있다. 그러나 상시 CI 실제 실행 기록은 아직 없고, G4 최종 19셀 실행이 미확인이다.
+- 게이트 6항목 기준으로 5항목(G1, G2, G3, G5, G6)은 증거가 확보됐고 1항목(G4)은 차단 B2다. G5의 상시 CI 실행 확인은 B2 대기이며, G4 최종 19셀 실행도 미확인이다.
 - 범위 완료 14항목 기준으로 12항목은 증거가 확보됐고, S12(M0-18 AC #3)는 차단 B1이며, S13(M0-19)은 차단 B2로 부분 미완이다.
 - 따라서 **M0 미완료 (M0 완료 선언 불가)** 상태다. 차단 B1과 B2가 해소되어 실하드웨어 재측정 판정, 첫 실제 CI 보정 예산 기준선, 19셀 OS 매트릭스 최종 실행 증거가 확보되고 이 보고서가 갱신되기 전까지 M0 완료를 선언하지 않는다.

@@ -96,6 +96,45 @@ class ReportContractTests(TempReportMixin, unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("forbidden completion claim", proc.stderr)
 
+    def test_completion_claim_bypass_variants_fail(self) -> None:
+        base = REPORT.read_text(encoding="utf-8")
+        variants = (
+            "M0 완료.",
+            "M0 완료. 게이트 전체 통과.",
+            "M0 완료이며 게이트 전체 통과.",
+            "게이트 전체 통과.",
+            "게이트 전 항목 통과.",
+            "모든 게이트 통과.",
+            "M0 완료다.",
+            "M0 complete.",
+            "M0 is complete.",
+            "All gates passed.",
+            "gates passed",
+            "M0 gates passed",
+            "M0 완료가 아니지만 게이트 전체 통과",
+            "declare M0 complete",
+            "M0 milestone completed",
+        )
+        for variant in variants:
+            with self.subTest(variant=variant):
+                proc = run_report_check(
+                    "--report", str(self.write_report(base + "\n" + variant + "\n"))
+                )
+                self.assertNotEqual(proc.returncode, 0, variant)
+                self.assertIn("forbidden completion claim", proc.stderr, variant)
+
+    def test_negative_completion_statements_are_allowed(self) -> None:
+        allowed = (
+            "M0 미완료 (M0 완료 선언 불가)",
+            "M0 완료 선언이 아니며, 게이트 전체 통과 선언도 아니다.",
+            "게이트 전체 통과나 M0 완료로 선언하지 않는다.",
+            "이 두 errata 미해소는 M0 완료를 막지 않고 게이트 보고서에 명시만 한다.",
+            "M0 is not complete; all gates have not passed.",
+        )
+        for sentence in allowed:
+            with self.subTest(sentence=sentence):
+                self.assertEqual(report_check.completion_claims(sentence), [], sentence)
+
     def test_blocked_status_must_follow_artifacts(self) -> None:
         text = REPORT.read_text(encoding="utf-8")
         lines = text.splitlines()

@@ -168,12 +168,32 @@ budget evaluation on every pull request and push to main. The Android and iOS na
 workspaces contain no unit tests; they are compiled by the `controller-android` and
 `controller-ios` matrix binding-compile cells.
 
+### M0-21 gate report validation
+
+The `python-tests` job also runs the M0-21 gate report validator and its tests on every
+pull request and push to main:
+
+* `python3 scripts/ci/m0_gate_report.py --check` validates
+  `docs/prd/M0-gate-report.md` against the section 4 checklist, evidence paths and commit
+  references, the Appendix D 12-row golden table, the unresolved M0-18 and M0-19 blocker
+  artifacts, and rejects positive M0 completion or gate-pass claims outside negative
+  context. The job checks out full git history (`fetch-depth: 0`) so historical commit
+  references in the report can be verified.
+* `python3 scripts/ci/test_m0_gate_report.py` covers the validator contract and claim
+  bypass variants.
+
+This validation is part of the Python test job, not an additional gate in the 13-gate
+`scripts/ci/gates.py` denominator. Passing it validates the evidence package only; it
+does not close M0-21 or change the unresolved blocker status.
+
 ## Local reproduction
 
 ```bash
 (cd client && npm ci --no-audit --no-fund && node scripts/build-riv-web.mjs)
 python3 scripts/ci/run_gates.py --baseline-ref main --out-dir ci-artifacts/gates
 python3 scripts/ci/test_ci_gates.py
+python3 scripts/ci/m0_gate_report.py --check
+python3 scripts/ci/test_m0_gate_report.py
 python3 scripts/ci/generate_sbom.py --out ci-artifacts/sbom.cyclonedx.json
 python3 scripts/ci/ci_budget.py check \
   --baseline docs/ci/budget-baseline.json --history docs/ci/budget-history.json
