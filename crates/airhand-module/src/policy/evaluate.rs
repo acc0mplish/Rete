@@ -250,6 +250,46 @@ fn default_approval_expires_at(now: u64) -> Timestamp {
     now.saturating_add(300)
 }
 
+/// Records one candidate's fixed setting for `module` and detects conflicts
+/// across all candidate bundles, including bundles received during a running
+/// session.
+///
+/// `active_now` says whether the value may be applied in the current
+/// evaluation. Values from a bundle received during a running session are
+/// tracked for conflict detection but kept out of `fixed_seen`, so a
+/// non-conflicting value waits for the next module session while a conflict
+/// still forces `deny` immediately (E-05 rule 3 + rule 4).
+fn observe_fixed_setting(
+    key: &str,
+    setting: &FixedSetting,
+    active_now: bool,
+    fixed_seen: &mut BTreeMap<String, FixedSetting>,
+    received_seen: &mut BTreeMap<String, FixedSetting>,
+    fixed_conflicts: &mut Vec<String>,
+) {
+    let conflicts_with_existing = fixed_seen
+        .get(key)
+        .is_some_and(|existing| existing != setting)
+        || received_seen
+            .get(key)
+            .is_some_and(|existing| existing != setting);
+    if conflicts_with_existing {
+        if !fixed_conflicts.iter().any(|conflict| conflict == key) {
+            fixed_conflicts.push(key.to_owned());
+        }
+        return;
+    }
+    if active_now {
+        fixed_seen
+            .entry(key.to_owned())
+            .or_insert_with(|| setting.clone());
+    } else {
+        received_seen
+            .entry(key.to_owned())
+            .or_insert_with(|| setting.clone());
+    }
+}
+
 pub(crate) fn evaluate_policy_module(
     candidates: &[PolicyCandidate<'_>],
     request: &PolicyEvaluationRequest<'_>,
@@ -262,6 +302,7 @@ pub(crate) fn evaluate_policy_module(
     let mut any_read_only = false;
     let mut min_time_limit: Option<u32> = None;
     let mut fixed_seen: BTreeMap<String, FixedSetting> = BTreeMap::new();
+    let mut received_fixed_seen: BTreeMap<String, FixedSetting> = BTreeMap::new();
     let mut fixed_conflicts: Vec<String> = Vec::new();
 
     if !device_revoked {
@@ -273,12 +314,30 @@ pub(crate) fn evaluate_policy_module(
                 continue;
             }
 
-            if request.phase == EvaluationPhase::DuringSession && candidate.received_now {
+            let received_during_session =
+                request.phase == EvaluationPhase::DuringSession && candidate.received_now;
+
+            if received_during_session {
                 let mut raw = RawAction::default();
                 bundle_actions_for_module(bundle, request.module, &mut raw);
                 let peer_denied = peer_denied(bundle, request.module, request.peer_id);
                 if raw.deny || peer_denied {
                     any_deny = true;
+                }
+                // Fixed-setting conflicts force deny immediately, but a
+                // non-conflicting value waits for the next module session.
+                for (key, setting) in bundle.fixed_settings() {
+                    if !setting_owned_by(key, request.module) {
+                        continue;
+                    }
+                    observe_fixed_setting(
+                        key,
+                        setting,
+                        false,
+                        &mut fixed_seen,
+                        &mut received_fixed_seen,
+                        &mut fixed_conflicts,
+                    );
                 }
                 // Constraints, approval and allow from a bundle received
                 // during the running session wait for the next module session.
@@ -323,17 +382,14 @@ pub(crate) fn evaluate_policy_module(
                 if !setting_owned_by(key, request.module) {
                     continue;
                 }
-                match fixed_seen.get(key) {
-                    Some(existing) if existing == setting => {}
-                    Some(_) => {
-                        if !fixed_conflicts.contains(key) {
-                            fixed_conflicts.push(key.clone());
-                        }
-                    }
-                    None => {
-                        fixed_seen.insert(key.clone(), setting.clone());
-                    }
-                }
+                observe_fixed_setting(
+                    key,
+                    setting,
+                    true,
+                    &mut fixed_seen,
+                    &mut received_fixed_seen,
+                    &mut fixed_conflicts,
+                );
             }
         }
     }

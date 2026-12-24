@@ -899,6 +899,34 @@ fn e05_bundle_semantics_table_cases() {
         cases.push(Case::new(state, 1, POLICY_DENIED));
     }
 
+    // E-05 rule 3 + rule 4: fixed-setting conflict received during a running
+    // session forces deny immediately, including across received bundles and
+    // against an existing stored bundle.
+    let mut a = fixture.bundle(group_a, 1, i(0), e(0), ApplyPhase::Immediate);
+    a.set_module_action("terminal", BundleAction::Allow);
+    a.set_fixed_setting("remote_terminal", "true", "locked");
+    let mut b = fixture.bundle(group_b, 1, i(0), e(0), ApplyPhase::Immediate);
+    b.set_module_action("terminal", BundleAction::Allow);
+    b.set_fixed_setting("remote_terminal", "false", "locked");
+    let mut state = CaseState::new(now, fixture.org_id(), fixture.device_id);
+    state.groups = group_ids(&groups);
+    state.audience = group_a;
+    state.module = Some("terminal");
+    state.phase = Some("during_session");
+    state.payload = vec![fixture.bytes(a.clone()), fixture.bytes(b.clone())];
+    cases.push(Case::new(state, 1, POLICY_DENIED));
+
+    let stored = fixture.sign(a);
+    let mut state = CaseState::new(now, fixture.org_id(), fixture.device_id);
+    state.groups = group_ids(&groups);
+    state.audience = group_a;
+    state.last_version = 1;
+    state.stored = vec![stored];
+    state.module = Some("terminal");
+    state.phase = Some("during_session");
+    state.payload = vec![fixture.bytes(b)];
+    cases.push(Case::new(state, 1, POLICY_DENIED));
+
     // 8-11. Peer allowlist intersection and omission.
     let p1 = [0x11; 16];
     let p2 = [0x22; 16];

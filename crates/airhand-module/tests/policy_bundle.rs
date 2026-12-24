@@ -1474,6 +1474,112 @@ impl ImmediateDenyEnforcer for RecordingEnforcer {
 }
 
 #[test]
+fn running_session_fixed_setting_conflict_kills_immediately_and_defers_values() {
+    let now = NOW;
+    let rev = RevocationInput::default();
+    let pin = pin();
+    let group = [0x44; 16];
+    let groups = [GroupId::from_bytes(group)];
+    let ctx = context(now, &groups, &pin);
+
+    // Existing active policy locks remote_terminal=true.
+    let mut existing = base_bundle(1, now);
+    existing.set_module_action("terminal", BundleAction::Allow);
+    existing.set_fixed_setting("remote_terminal", "true", "locked");
+
+    // A bundle received during the running session conflicts on the same key.
+    let mut conflict = PolicyBundle::new(
+        org_a(),
+        group,
+        1,
+        now - 10,
+        now + 1_000,
+        issuer(),
+        ApplyPhase::NextSession,
+    );
+    conflict.set_module_action("terminal", BundleAction::Allow);
+    conflict.set_fixed_setting("remote_terminal", "false", "locked");
+
+    let mut store = PolicyStore::new();
+    assert!(receive_at(&mut store, &signed_bytes(existing.clone()), now, &rev).is_accepted());
+    let enforcement = PolicyEnforcementRequest {
+        now,
+        device_id: dev_a(),
+        running_modules: &["terminal"],
+        local_policy: LocalPolicyAction::Allow,
+        peer_id: None,
+        revocation: &rev,
+        audit: AuditAvailability::Available,
+        entitlement: EntitlementState::Valid,
+    };
+    let mut enforcer = RecordingEnforcer::default();
+    let outcome = store.receive_and_enforce(
+        &FixtureCrypto,
+        &ctx,
+        &signed_bytes(conflict),
+        &enforcement,
+        &mut enforcer,
+    );
+    assert!(outcome.is_accepted());
+    assert_eq!(enforcer.directives.len(), 1);
+    assert_eq!(enforcer.directives[0].module.as_str(), "terminal");
+    assert_eq!(enforcer.directives[0].reason, ReasonCode::PolicyDenied);
+    assert!(enforcer.directives[0].terminate_subsession);
+
+    let mut req = request(now, "terminal", &rev);
+    req.phase = EvaluationPhase::DuringSession;
+    let during = store.evaluate(&req).unwrap();
+    assert_eq!(deny_reason(&during.evaluation), ReasonCode::PolicyDenied);
+    // Neither conflicting value is applied, even for the pre-existing key.
+    assert!(during.applied_fixed_settings.is_empty());
+    req.phase = EvaluationPhase::NextSession;
+    let next = store.evaluate(&req).unwrap();
+    assert_eq!(deny_reason(&next.evaluation), ReasonCode::PolicyDenied);
+    assert!(next.applied_fixed_settings.is_empty());
+
+    // Non-conflicting fixed setting from a received-now bundle: no kill, no
+    // value applied during the running session, value applied next session.
+    let mut store = PolicyStore::new();
+    let mut active_allow = base_bundle(1, now);
+    active_allow.set_module_action("terminal", BundleAction::Allow);
+    assert!(receive_at(&mut store, &signed_bytes(active_allow), now, &rev).is_accepted());
+    let mut deferred = PolicyBundle::new(
+        org_a(),
+        group,
+        1,
+        now - 10,
+        now + 1_000,
+        issuer(),
+        ApplyPhase::NextSession,
+    );
+    deferred.set_module_action("terminal", BundleAction::Allow);
+    deferred.set_fixed_setting("remote_terminal", "true", "locked");
+    let mut enforcer = RecordingEnforcer::default();
+    let outcome = store.receive_and_enforce(
+        &FixtureCrypto,
+        &ctx,
+        &signed_bytes(deferred),
+        &enforcement,
+        &mut enforcer,
+    );
+    assert!(outcome.is_accepted());
+    assert!(enforcer.directives.is_empty());
+    req.phase = EvaluationPhase::DuringSession;
+    let during = store.evaluate(&req).unwrap();
+    assert!(during.evaluation.decision.is_allow());
+    assert!(during.applied_fixed_settings.is_empty());
+    req.phase = EvaluationPhase::NextSession;
+    let next = store.evaluate(&req).unwrap();
+    assert!(next.evaluation.decision.is_allow());
+    assert_eq!(
+        next.applied_fixed_settings
+            .get("remote_terminal")
+            .map(String::as_str),
+        Some("true")
+    );
+}
+
+#[test]
 fn apply_phase_one_deny_kills_running_session_immediately_and_defers_non_deny() {
     let now = NOW;
     let rev = RevocationInput::default();
