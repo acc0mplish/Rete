@@ -3,6 +3,8 @@
  "harness": "crates/airhand-module/scripts/m0_17_harness.py",
  "oracle": "crates/airhand-module/seeds/profile_matrix.json",
  "provisional": true,
+ "evidence_status": "provisional_not_gate_evidence",
+ "evidence_reason": "M0-17 provisional harness run: build cells without artifact bundles are not_run; gate-strength cells in this report are not gate passes. Final 19-cell matrix execution is owned by M0-19 and gate evidence by M0-21.",
  "stage": "M1",
  "counts": {
   "cells": 19,
@@ -13,13 +15,26 @@
  },
  "summary": {
   "cells": 19,
-  "pass": 4,
+  "pass": 2,
   "fail": 0,
-  "not_run": 15,
+  "not_run": 17,
   "deferred_fail": 0,
   "gate_cells": 6,
   "gate_pass": 0,
-  "gate_fail": 6
+  "gate_fail": 0,
+  "gate_not_run": 6,
+  "gate_status": "not_evaluated"
+ },
+ "gate_evidence": {
+  "status": "provisional_not_gate_evidence",
+  "gate_status": "not_evaluated",
+  "reason": "M0-17 provisional harness run: build cells without artifact bundles are not_run; gate-strength cells in this report are not gate passes. Final 19-cell matrix execution is owned by M0-19 and gate evidence by M0-21.",
+  "gate_cells": 6,
+  "gate_cells_pass": 0,
+  "gate_cells_fail": 0,
+  "gate_cells_not_run": 6,
+  "final_execution_owner": "M0-19",
+  "gate_evidence_owner": "M0-21"
  },
  "cells": [
   {
@@ -109,7 +124,9 @@
     "missing": [],
     "extra": []
    },
-   "verdict": "not_run"
+   "verdict": "not_run",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "full-macos",
@@ -198,7 +215,9 @@
     "missing": [],
     "extra": []
    },
-   "verdict": "not_run"
+   "verdict": "not_run",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "full-linux",
@@ -287,7 +306,9 @@
     "missing": [],
     "extra": []
    },
-   "verdict": "not_run"
+   "verdict": "not_run",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "controller-windows",
@@ -352,7 +373,9 @@
     "missing": [],
     "extra": []
    },
-   "verdict": "not_run"
+   "verdict": "not_run",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "controller-macos",
@@ -421,7 +444,9 @@
     "missing": [],
     "extra": []
    },
-   "verdict": "not_run"
+   "verdict": "not_run",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "controller-linux",
@@ -486,7 +511,9 @@
     "missing": [],
     "extra": []
    },
-   "verdict": "not_run"
+   "verdict": "not_run",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "agent-windows",
@@ -534,7 +561,9 @@
     "missing": [],
     "extra": []
    },
-   "verdict": "not_run"
+   "verdict": "not_run",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "agent-macos",
@@ -582,7 +611,9 @@
     "missing": [],
     "extra": []
    },
-   "verdict": "not_run"
+   "verdict": "not_run",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "agent-linux",
@@ -630,7 +661,9 @@
     "missing": [],
     "extra": []
    },
-   "verdict": "not_run"
+   "verdict": "not_run",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "test-no-terminal-windows",
@@ -720,7 +753,9 @@
     "missing": [],
     "extra": []
    },
-   "verdict": "not_run"
+   "verdict": "not_run",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "test-no-terminal-macos",
@@ -810,7 +845,9 @@
     "missing": [],
     "extra": []
    },
-   "verdict": "not_run"
+   "verdict": "not_run",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "test-no-terminal-linux",
@@ -900,7 +937,9 @@
     "missing": [],
     "extra": []
    },
-   "verdict": "not_run"
+   "verdict": "not_run",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "test-no-mic-windows",
@@ -990,7 +1029,9 @@
     "missing": [],
     "extra": []
    },
-   "verdict": "not_run"
+   "verdict": "not_run",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "test-no-mic-macos",
@@ -1080,7 +1121,9 @@
     "missing": [],
     "extra": []
    },
-   "verdict": "not_run"
+   "verdict": "not_run",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "test-no-mic-linux",
@@ -1170,7 +1213,9 @@
     "missing": [],
     "extra": []
    },
-   "verdict": "not_run"
+   "verdict": "not_run",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "controller-android",
@@ -1213,9 +1258,10 @@
    },
    "criteria": {
     "1": {
-     "status": "pass",
-     "detail": "seed calculation succeeded",
-     "binding_compile": "not_run_in_provisional_environment"
+     "status": "not_run",
+     "detail": "seed calculation succeeded; binding compile result not supplied",
+     "seed_calculation": "pass",
+     "binding_compile": "not_run"
     },
     "2": {
      "status": "pass",
@@ -1231,6 +1277,11 @@
     }
    },
    "blocking": false,
+   "binding_compile": {
+    "required": true,
+    "status": "not_run",
+    "supplied": false
+   },
    "computed_units": [
     [
      "app.remote",
@@ -1321,7 +1372,9 @@
      "Controller"
     ]
    ],
-   "verdict": "pass"
+   "verdict": "not_run",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "controller-ios",
@@ -1364,9 +1417,10 @@
    },
    "criteria": {
     "1": {
-     "status": "pass",
-     "detail": "seed calculation succeeded",
-     "binding_compile": "not_run_in_provisional_environment"
+     "status": "not_run",
+     "detail": "seed calculation succeeded; binding compile result not supplied",
+     "seed_calculation": "pass",
+     "binding_compile": "not_run"
     },
     "2": {
      "status": "pass",
@@ -1382,6 +1436,11 @@
     }
    },
    "blocking": false,
+   "binding_compile": {
+    "required": true,
+    "status": "not_run",
+    "supplied": false
+   },
    "computed_units": [
     [
      "app.remote",
@@ -1472,7 +1531,9 @@
      "Controller"
     ]
    ],
-   "verdict": "pass"
+   "verdict": "not_run",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "relay-server",
@@ -1536,7 +1597,9 @@
      "Relay"
     ]
    ],
-   "verdict": "pass"
+   "verdict": "pass",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   },
   {
    "id": "web-console-web-server",
@@ -1646,9 +1709,11 @@
      "Controller"
     ]
    ],
-   "verdict": "pass"
+   "verdict": "pass",
+   "evidence_status": "provisional_not_gate_evidence",
+   "counts_as_gate_pass": false
   }
  ],
- "note": "Provisional M0-17 harness run: seed-calculation cells are evaluated directly; build cells require artifact bundles and remain not_run when bundles are absent. The final matrix run is owned by M0-19 (CI) and gate evidence by M0-21.",
- "final_matrix_owner": "M0-19 (CI) and M0-21 (gate evidence); this report is provisional"
+ "note": "PROVISIONAL / NOT GATE EVIDENCE: this report is from M0-17 harness scaffolding. Build cells without artifact bundles are not_run and gate-strength cells are not gate passes. Final 19-cell matrix execution is owned by M0-19; M0-21 owns gate evidence.",
+ "final_matrix_owner": "M0-19 (CI) for final matrix execution; M0-21 for gate evidence"
 }

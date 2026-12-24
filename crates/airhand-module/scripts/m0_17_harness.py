@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -432,11 +433,10 @@ def expected_store_permissions(cell: dict, manifests: dict[str, dict]) -> dict[s
     if not (platforms & STORE_PLATFORMS):
         return {}
     expected = expected_module_permissions(cell, manifests)
-    excluded = set(cell.get("excluded_store_permissions", []))
     return {
         permission: raw
         for permission, raw in expected.items()
-        if permission in STORE_PERMISSION_ALIASES and permission not in excluded
+        if permission in STORE_PERMISSION_ALIASES
     }
 
 
@@ -647,11 +647,46 @@ def run_rust_seed(repo: Path, cell: dict) -> set[tuple[str, str]]:
     ]
     if cell.get("exclusion"):
         command.extend(["--exclude", cell["exclusion"]])
-    result = subprocess.run(command, cwd=repo, capture_output=True, text=True, timeout=180)
+    env = dict(os.environ)
+    # Isolated target directory avoids stale rlibs when several worktrees share
+    # a CARGO_TARGET_DIR; airhand-module has no dependencies, so this is cheap.
+    env["CARGO_TARGET_DIR"] = str(repo / "target" / "m0-17-seed")
+    result = subprocess.run(
+        command, cwd=repo, capture_output=True, text=True, timeout=180, env=env
+    )
     if result.returncode != 0:
         raise RuntimeError(f"seed binary failed for {cell['id']}: {result.stderr.strip()}")
     data = json.loads(result.stdout)
     return unit_set(data["units"])
+
+
+def normalize_binding_compile_result(result) -> dict | None:
+    """Normalizes an optional external binding compile result for seed cells."""
+    if result is None:
+        return None
+    if isinstance(result, bool):
+        status = "pass" if result else "fail"
+        normalized = {"status": status, "succeeded": result}
+    elif isinstance(result, str):
+        token = result.strip().lower()
+        status = "pass" if token in {"pass", "ok", "success", "succeeded"} else (
+            "fail" if token in {"fail", "failed", "error"} else "not_run"
+        )
+        normalized = {"status": status}
+    elif isinstance(result, dict):
+        if "status" in result:
+            token = str(result["status"]).strip().lower()
+            status = "pass" if token in {"pass", "ok", "success", "succeeded"} else (
+                "fail" if token in {"fail", "failed", "error"} else "not_run"
+            )
+        elif "succeeded" in result:
+            status = "pass" if result["succeeded"] else "fail"
+        else:
+            status = "not_run"
+        normalized = {**result, "status": status}
+    else:
+        normalized = {"status": "not_run"}
+    return normalized
 
 
 def evaluate_cell(
@@ -662,6 +697,7 @@ def evaluate_cell(
     seed_provider,
     observed_by_cell: dict[str, set[tuple[str, str]]],
     store_repo: Path | None = None,
+    binding_compile_result=None,
 ) -> dict:
     expected_units = unit_set(cell["expected_units"])
     criteria: dict[str, dict] = {}
@@ -689,15 +725,45 @@ def evaluate_cell(
         seed_error = str(error)
 
     if cell["group"] == "seed_calc":
+        binding_normalized = None
+        if cell.get("binding_compile"):
+            binding_normalized = normalize_binding_compile_result(binding_compile_result)
+            detail["binding_compile"] = {
+                "required": True,
+                "status": binding_normalized["status"] if binding_normalized else "not_run",
+                "supplied": binding_normalized is not None,
+            }
         if computed_units is None:
             criteria["1"] = {"status": "fail", "detail": f"seed calculation failed: {seed_error}"}
             criteria["2"] = {"status": "fail", "detail": "seed calculation unavailable"}
             criteria["3"] = {"status": "fail", "detail": "seed calculation unavailable"}
             criteria["4"] = {"status": "fail", "detail": "seed calculation unavailable"}
         else:
-            criteria["1"] = {"status": "pass", "detail": "seed calculation succeeded"}
             if cell.get("binding_compile"):
-                criteria["1"]["binding_compile"] = "not_run_in_provisional_environment"
+                binding_status = binding_normalized["status"] if binding_normalized else "not_run"
+                if binding_status == "pass":
+                    criteria["1"] = {
+                        "status": "pass",
+                        "detail": "seed calculation and binding compile succeeded",
+                        "seed_calculation": "pass",
+                        "binding_compile": "pass",
+                    }
+                elif binding_status == "fail":
+                    criteria["1"] = {
+                        "status": "fail",
+                        "detail": "binding compile failed",
+                        "seed_calculation": "pass",
+                        "binding_compile": "fail",
+                    }
+                else:
+                    criteria["1"] = {
+                        "status": "not_run",
+                        "detail": "seed calculation succeeded; binding compile result not supplied",
+                        "seed_calculation": "pass",
+                        "binding_compile": "not_run",
+                    }
+            else:
+                criteria["1"] = {"status": "pass", "detail": "seed calculation succeeded"}
             if computed_units == expected_units:
                 criteria["2"] = {"status": "pass", "detail": "inclusion list matches independent oracle"}
             else:
@@ -850,6 +916,7 @@ def run_matrix(
     provisional: bool = False,
     enforce_gate: bool = False,
     store_repo: Path | None = None,
+    binding_compile_results: dict[str, object] | None = None,
 ) -> dict:
     oracle_path = oracle_path or default_oracle()
     manifests_path = manifests_path or default_manifests()
@@ -875,6 +942,7 @@ def run_matrix(
                 seed_provider,
                 observed_by_cell,
                 store_repo=store_repo,
+                binding_compile_result=(binding_compile_results or {}).get(cell["id"]),
             )
         )
     by_id = {result["id"]: result for result in results}
@@ -918,31 +986,88 @@ def run_matrix(
     # Restore oracle cell order in the report.
     order = {cell["id"]: index for index, cell in enumerate(oracle["cells"])}
     results.sort(key=lambda result: order[result["id"]])
+    gate_cells = sum(1 for result in results if result["blocking"])
+    gate_pass = sum(
+        1 for result in results if result["blocking"] and result["verdict"] == "pass"
+    )
+    gate_fail = sum(
+        1 for result in results if result["blocking"] and result["verdict"] == "fail"
+    )
+    gate_not_run = sum(
+        1 for result in results if result["blocking"] and result["verdict"] == "not_run"
+    )
+    if gate_not_run:
+        gate_status = "not_evaluated"
+    elif gate_fail:
+        gate_status = "fail"
+    elif gate_pass == gate_cells:
+        gate_status = "pass"
+    else:
+        gate_status = "partial"
     summary = {
         "cells": len(results),
         "pass": sum(1 for result in results if result["verdict"] == "pass"),
         "fail": sum(1 for result in results if result["verdict"] == "fail"),
         "not_run": sum(1 for result in results if result["verdict"] == "not_run"),
         "deferred_fail": sum(1 for result in results if result["verdict"] == "deferred_fail"),
-        "gate_cells": sum(1 for result in results if result["blocking"]),
-        "gate_pass": sum(
-            1 for result in results if result["blocking"] and result["verdict"] == "pass"
-        ),
-        "gate_fail": sum(
-            1 for result in results if result["blocking"] and result["verdict"] in {"fail", "not_run"}
-        ),
+        "gate_cells": gate_cells,
+        "gate_pass": gate_pass,
+        "gate_fail": gate_fail,
+        "gate_not_run": gate_not_run,
+        "gate_status": gate_status,
     }
+    if provisional:
+        evidence_status = "provisional_not_gate_evidence"
+        evidence_reason = (
+            "M0-17 provisional harness run: build cells without artifact bundles are not_run; "
+            "gate-strength cells in this report are not gate passes. Final 19-cell matrix "
+            "execution is owned by M0-19 and gate evidence by M0-21."
+        )
+    elif gate_status == "pass":
+        evidence_status = "gate_evidence"
+        evidence_reason = "all gate-strength cells passed in this run"
+    else:
+        evidence_status = "not_gate_evidence"
+        evidence_reason = (
+            "gate-strength cells are incomplete or failing; this report is not gate evidence. "
+            "Final matrix execution is owned by M0-19 and gate evidence by M0-21."
+        )
+    for result in results:
+        result["evidence_status"] = evidence_status
+        result["counts_as_gate_pass"] = bool(
+            evidence_status == "gate_evidence" and result["blocking"] and result["verdict"] == "pass"
+        )
     report = {
         "schema_version": 1,
         "harness": "crates/airhand-module/scripts/m0_17_harness.py",
         "oracle": str(oracle_path.relative_to(repo)) if oracle_path.is_absolute() and repo in oracle_path.parents else str(oracle_path),
         "provisional": provisional,
+        "evidence_status": evidence_status,
+        "evidence_reason": evidence_reason,
         "stage": oracle["stage"],
         "counts": oracle["counts"],
         "summary": summary,
+        "gate_evidence": {
+            "status": evidence_status,
+            "gate_status": gate_status,
+            "reason": evidence_reason,
+            "gate_cells": gate_cells,
+            "gate_cells_pass": gate_pass,
+            "gate_cells_fail": gate_fail,
+            "gate_cells_not_run": gate_not_run,
+            "final_execution_owner": "M0-19",
+            "gate_evidence_owner": "M0-21",
+        },
         "cells": results,
-        "note": "Provisional M0-17 harness run: seed-calculation cells are evaluated directly; build cells require artifact bundles and remain not_run when bundles are absent. The final matrix run is owned by M0-19 (CI) and gate evidence by M0-21.",
-        "final_matrix_owner": "M0-19 (CI) and M0-21 (gate evidence); this report is provisional",
+        "note": (
+            "PROVISIONAL / NOT GATE EVIDENCE: this report is from M0-17 harness scaffolding. "
+            "Build cells without artifact bundles are not_run and gate-strength cells are not "
+            "gate passes. Final 19-cell matrix execution is owned by M0-19; M0-21 owns gate evidence."
+            if provisional
+            else "M0-17 harness report. Final 19-cell matrix execution is owned by M0-19; "
+            "M0-21 owns gate evidence."
+        ),
+        "final_matrix_owner": "M0-19 (CI) for final matrix execution; M0-21 for gate evidence",
     }
     if enforce_gate:
         gate_failures = [
@@ -968,11 +1093,24 @@ def main() -> int:
     parser.add_argument("--provisional", action="store_true")
     parser.add_argument("--enforce-gate", action="store_true")
     parser.add_argument("--check-store-manifests", action="store_true")
+    parser.add_argument(
+        "--binding-compile-result",
+        action="append",
+        default=[],
+        metavar="CELL=pass|fail",
+        help="supply the binding compile result for controller mobile seed cells",
+    )
     args = parser.parse_args()
     repo = args.repo.resolve()
     oracle_path = args.oracle.resolve() if args.oracle else default_oracle()
     manifests_path = args.manifests.resolve() if args.manifests else default_manifests()
     artifacts_root = args.artifacts_root.resolve() if args.artifacts_root else None
+    binding_compile_results: dict[str, str] = {}
+    for item in args.binding_compile_result:
+        cell_id, separator, status = item.partition("=")
+        if not separator or not cell_id or status not in {"pass", "fail", "not_run"}:
+            parser.error(f"invalid --binding-compile-result: {item}")
+        binding_compile_results[cell_id] = status
     report = run_matrix(
         repo,
         oracle_path=oracle_path,
@@ -981,6 +1119,7 @@ def main() -> int:
         provisional=args.provisional,
         enforce_gate=args.enforce_gate,
         store_repo=repo if args.check_store_manifests else None,
+        binding_compile_results=binding_compile_results,
     )
     text = json.dumps(report, ensure_ascii=True, indent=1) + "\n"
     if args.out:
@@ -990,7 +1129,9 @@ def main() -> int:
     print(
         f"M0-17 matrix: {summary['cells']} cells; pass={summary['pass']} "
         f"fail={summary['fail']} not_run={summary['not_run']} "
-        f"deferred_fail={summary['deferred_fail']}; gate={summary['gate_pass']}/{summary['gate_cells']}"
+        f"deferred_fail={summary['deferred_fail']}; gate={summary['gate_pass']}/{summary['gate_cells']} "
+        f"pass, gate_fail={summary['gate_fail']}, gate_not_run={summary['gate_not_run']}, "
+        f"gate_status={summary['gate_status']}; evidence={report['evidence_status']}"
     )
     for cell in report["cells"]:
         statuses = ",".join(f"{key}:{cell['criteria'][key]['status']}" for key in ("1", "2", "3", "4"))

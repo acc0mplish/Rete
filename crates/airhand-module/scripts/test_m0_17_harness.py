@@ -76,13 +76,8 @@ def build_bundle(
         "platforms": cell["platforms"],
     }
     permissions = H.expected_module_permissions(permission_cell, manifests)
-    excluded_store = (
-        set(cell.get("excluded_store_permissions", []))
-        if set(cell["platforms"]) & H.STORE_PLATFORMS
-        else set()
-    )
     wanted_permissions = (
-        (set(permissions) - excluded_store - set(omit_permissions or set()))
+        (set(permissions) - set(omit_permissions or set()))
         | set(extra_permissions or set())
     )
     for permission in sorted(wanted_permissions):
@@ -138,6 +133,7 @@ def run_with_bundles(
     enforce_gate: bool = False,
     store_repo: Path | None = None,
     provisional: bool = False,
+    binding_compile_results: dict[str, object] | None = None,
 ) -> dict:
     repo, oracle, _, _ = load_inputs()
     with tempfile.TemporaryDirectory() as directory:
@@ -151,6 +147,7 @@ def run_with_bundles(
             enforce_gate=enforce_gate,
             store_repo=store_repo,
             provisional=provisional,
+            binding_compile_results=binding_compile_results,
         )
 
 
@@ -283,20 +280,59 @@ class OracleTests(unittest.TestCase):
 
 
 class SeedCellTests(unittest.TestCase):
-    def test_seed_calculation_cells_pass_all_criteria(self):
+    def test_seed_calculation_cells_require_binding_compile_result(self):
         report = run_with_bundles({})
+        for cell_id in ("relay-server", "web-console-web-server"):
+            result = result_by_id(report, cell_id)
+            self.assertEqual(result["verdict"], "pass", cell_id)
+            for key in ("1", "2", "3", "4"):
+                self.assertEqual(result["criteria"][key]["status"], "pass", (cell_id, key))
+        for cell_id in ("controller-android", "controller-ios"):
+            result = result_by_id(report, cell_id)
+            self.assertEqual(result["verdict"], "not_run", cell_id)
+            self.assertEqual(result["criteria"]["1"]["status"], "not_run", cell_id)
+            self.assertEqual(result["criteria"]["1"]["binding_compile"], "not_run", cell_id)
+            self.assertEqual(result["criteria"]["1"]["seed_calculation"], "pass", cell_id)
+            for key in ("2", "3", "4"):
+                self.assertEqual(result["criteria"][key]["status"], "pass", (cell_id, key))
+            self.assertFalse(result["binding_compile"]["supplied"])
+        self.assertEqual(report["summary"]["pass"], 2)
+        self.assertEqual(report["summary"]["not_run"], 17)
+        self.assertEqual(report["summary"]["gate_fail"], 0)
+        self.assertEqual(report["summary"]["gate_not_run"], 6)
+        self.assertEqual(report["summary"]["gate_status"], "not_evaluated")
+
+    def test_seed_calculation_cells_pass_with_supplied_binding_compile(self):
+        report = run_with_bundles(
+            {},
+            binding_compile_results={
+                "controller-android": {"status": "pass"},
+                "controller-ios": {"status": "succeeded"},
+            },
+        )
         for cell_id in ("controller-android", "controller-ios", "relay-server", "web-console-web-server"):
             result = result_by_id(report, cell_id)
             self.assertEqual(result["verdict"], "pass", cell_id)
             for key in ("1", "2", "3", "4"):
                 self.assertEqual(result["criteria"][key]["status"], "pass", (cell_id, key))
-        self.assertEqual(
-            result_by_id(report, "controller-android")["criteria"]["1"]["binding_compile"],
-            "not_run_in_provisional_environment",
-        )
+        android = result_by_id(report, "controller-android")
+        self.assertEqual(android["criteria"]["1"]["binding_compile"], "pass")
+        self.assertEqual(android["binding_compile"]["status"], "pass")
+        self.assertTrue(android["binding_compile"]["supplied"])
         self.assertEqual(report["summary"]["pass"], 4)
         self.assertEqual(report["summary"]["not_run"], 15)
-        self.assertEqual(report["summary"]["gate_fail"], 6)
+
+    def test_seed_calculation_binding_compile_failure_fails_criterion_1(self):
+        report = run_with_bundles(
+            {},
+            binding_compile_results={"controller-android": {"status": "fail"}},
+        )
+        android = result_by_id(report, "controller-android")
+        self.assertEqual(android["criteria"]["1"]["status"], "fail")
+        self.assertEqual(android["verdict"], "deferred_fail")
+        ios = result_by_id(report, "controller-ios")
+        self.assertEqual(ios["criteria"]["1"]["status"], "not_run")
+        self.assertEqual(ios["verdict"], "not_run")
 
     def test_seed_calculation_detects_wrong_and_empty_lists(self):
         _, oracle, _, _ = load_inputs()
@@ -488,29 +524,45 @@ class BidirectionalArtifactTests(unittest.TestCase):
         self.assertEqual(repeated["observed_diff_from_full"], [])
         self.assertEqual(repeated["verdict"], "fail")
 
+    def test_test_no_mic_permissions_follow_included_units_on_all_desktop_platforms(self):
+        _, oracle, manifests, _ = load_inputs()
+        for platform in ("macos", "windows", "linux"):
+            cell = cell_by_id(oracle, f"test-no-mic-{platform}")
+            self.assertNotIn("excluded_store_permissions", cell)
+            module_permissions = H.expected_module_permissions(cell, manifests)
+            self.assertIn("Microphone", module_permissions)
+            if platform == "macos":
+                self.assertIn("Microphone", H.expected_store_permissions(cell, manifests))
+            else:
+                self.assertEqual(H.expected_store_permissions(cell, manifests), {})
+            bundles = {
+                f"full-{platform}": build_bundle(cell_by_id(oracle, f"full-{platform}"), manifests),
+                f"test-no-mic-{platform}": build_bundle(cell, manifests),
+            }
+            report = run_with_bundles(bundles)
+            result = result_by_id(report, f"test-no-mic-{platform}")
+            self.assertEqual(result["verdict"], "pass", (platform, result["criteria"]))
+            self.assertEqual(result["criteria"]["4"]["status"], "pass")
+            self.assertIn(
+                "Microphone",
+                result["criterion_4"]["store_permissions"]["actual"],
+                platform,
+            )
+
+            bundles[f"test-no-mic-{platform}"] = build_bundle(
+                cell, manifests, omit_permissions={"Microphone"}
+            )
+            report = run_with_bundles(bundles)
+            missing = result_by_id(report, f"test-no-mic-{platform}")
+            self.assertEqual(missing["criteria"]["4"]["status"], "fail", platform)
+            self.assertTrue(any(
+                violation["type"] == "store_permission_missing"
+                and violation["permission"] == "Microphone"
+                for violation in missing["criterion_4"]["violations"]
+            ), platform)
+
     def test_store_permissions_compare_and_deferred_strength_is_recorded(self):
         _, oracle, manifests, _ = load_inputs()
-        # test-no-mic removes microphone permission from store artifacts.
-        bundles = self.macos_bundles(oracle, manifests)
-        report = run_with_bundles(bundles)
-        no_mic = result_by_id(report, "test-no-mic-macos")
-        self.assertEqual(no_mic["criteria"]["4"]["status"], "pass")
-        self.assertTrue(no_mic["criterion_4"]["store_permissions"]["compared"])
-        self.assertNotIn("Microphone", no_mic["criterion_4"]["store_permissions"]["actual"])
-        bundles = self.macos_bundles(oracle, manifests)
-        bundles["test-no-mic-macos"] = build_bundle(
-            cell_by_id(oracle, "test-no-mic-macos"),
-            manifests,
-            extra_permissions={"Microphone"},
-        )
-        report = run_with_bundles(bundles)
-        extra = result_by_id(report, "test-no-mic-macos")
-        self.assertEqual(extra["criteria"]["4"]["status"], "fail")
-        self.assertTrue(any(
-            violation["type"] == "store_permission_extra"
-            and violation["permission"] == "Microphone"
-            for violation in extra["criterion_4"]["violations"]
-        ))
         # full-macos must keep microphone permission.
         bundles = self.macos_bundles(oracle, manifests)
         bundles["full-macos"] = build_bundle(
@@ -612,32 +664,58 @@ class BidirectionalArtifactTests(unittest.TestCase):
 
 
 class ProvisionalRecordTests(unittest.TestCase):
-    def test_provisional_record_exists_with_all_19_cells(self):
+    def test_provisional_record_is_explicitly_not_gate_evidence(self):
         record = H.repo_root() / "crates" / "airhand-module" / "reports" / "m0-17-provisional-matrix.json"
         self.assertTrue(record.exists(), record)
         report = json.loads(record.read_text(encoding="utf-8"))
         self.assertTrue(report["provisional"])
+        self.assertEqual(report["evidence_status"], "provisional_not_gate_evidence")
+        self.assertIn("M0-19", report["evidence_reason"])
+        self.assertIn("M0-21", report["evidence_reason"])
+        self.assertIn("PROVISIONAL / NOT GATE EVIDENCE", report["note"])
+        self.assertIn("M0-19", report["note"])
+        self.assertIn("M0-21", report["note"])
+        gate_evidence = report["gate_evidence"]
+        self.assertEqual(gate_evidence["status"], "provisional_not_gate_evidence")
+        self.assertEqual(gate_evidence["gate_status"], "not_evaluated")
+        self.assertEqual(gate_evidence["gate_cells_pass"], 0)
+        self.assertEqual(gate_evidence["gate_cells_fail"], 0)
+        self.assertEqual(gate_evidence["gate_cells_not_run"], 6)
+        self.assertEqual(gate_evidence["final_execution_owner"], "M0-19")
+        self.assertEqual(gate_evidence["gate_evidence_owner"], "M0-21")
         self.assertEqual(len(report["cells"]), 19)
         self.assertEqual(report["summary"]["cells"], 19)
+        self.assertEqual(report["summary"]["pass"], 2)
+        self.assertEqual(report["summary"]["not_run"], 17)
+        self.assertEqual(report["summary"]["gate_pass"], 0)
+        self.assertEqual(report["summary"]["gate_fail"], 0)
+        self.assertEqual(report["summary"]["gate_not_run"], 6)
+        self.assertEqual(report["summary"]["gate_status"], "not_evaluated")
         self.assertEqual(report["counts"]["gate_strength_cells"], 6)
         for cell in report["cells"]:
             self.assertIn("strength", cell)
             self.assertIn("verdict", cell)
+            self.assertEqual(cell["evidence_status"], "provisional_not_gate_evidence")
+            self.assertFalse(cell["counts_as_gate_pass"])
             for key in ("1", "2", "3", "4"):
                 self.assertIn(cell["criteria"][key]["status"], {"pass", "fail", "not_run"})
-        for cell_id in ("controller-android", "controller-ios", "relay-server", "web-console-web-server"):
+        for cell_id in ("relay-server", "web-console-web-server"):
             cell = next(cell for cell in report["cells"] if cell["id"] == cell_id)
             self.assertEqual(cell["verdict"], "pass")
             for key in ("1", "2", "3", "4"):
                 self.assertEqual(cell["criteria"][key]["status"], "pass")
+        for cell_id in ("controller-android", "controller-ios"):
+            cell = next(cell for cell in report["cells"] if cell["id"] == cell_id)
+            self.assertEqual(cell["verdict"], "not_run")
+            self.assertEqual(cell["criteria"]["1"]["status"], "not_run")
+            self.assertEqual(cell["criteria"]["1"]["binding_compile"], "not_run")
+            for key in ("2", "3", "4"):
+                self.assertEqual(cell["criteria"][key]["status"], "pass")
         for cell in report["cells"]:
-            if cell["id"] not in {
-                "controller-android",
-                "controller-ios",
-                "relay-server",
-                "web-console-web-server",
-            }:
+            if cell["group"] == "build":
                 self.assertEqual(cell["verdict"], "not_run")
+                for key in ("1", "2", "3", "4"):
+                    self.assertEqual(cell["criteria"][key]["status"], "not_run")
                 self.assertEqual(cell["seed_precheck"]["status"], "pass")
 
 

@@ -83,15 +83,6 @@ TEST_BUILD_EXCLUSIONS = {
     "test-no-mic": {("media.mic", "Host"), ("media.mic", "Controller")},
 }
 
-# Store-level permission dedicated to the test build being removed. The
-# manifest declares Microphone for media.audio too, but the microphone capture
-# permission belongs to the mic pilot (PRD-3 section 15.2); the test build
-# removes it from store artifacts even though media.audio playback remains.
-TEST_BUILD_EXCLUDED_STORE_PERMISSIONS = {
-    "test-no-terminal": [],
-    "test-no-mic": ["Microphone"],
-}
-
 
 def repo_root() -> Path:
     return Path(__file__).resolve().parents[3]
@@ -492,12 +483,6 @@ def cell_definitions() -> list[dict]:
                     "strength": "gate",
                     "exclusion": exclusion,
                     "excluded_units": sorted_units(TEST_BUILD_EXCLUSIONS[exclusion]),
-                    "excluded_store_permissions": TEST_BUILD_EXCLUDED_STORE_PERMISSIONS[exclusion],
-                    "excluded_store_permissions_reason": (
-                        "Microphone is the mic pilot permission (PRD-3 section 15.2); media.audio remains but the test build removes the microphone capture permission from store artifacts"
-                        if TEST_BUILD_EXCLUDED_STORE_PERMISSIONS[exclusion]
-                        else "No store permission is dedicated to this test build exclusion"
-                    ),
                     "build_definition": {
                         "cargo_workspace": "client/src-tauri",
                         "no_default_features": True,

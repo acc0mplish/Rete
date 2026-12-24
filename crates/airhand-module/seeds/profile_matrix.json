@@ -3160,8 +3160,6 @@
      "Controller"
     ]
    ],
-   "excluded_store_permissions": [],
-   "excluded_store_permissions_reason": "No store permission is dedicated to this test build exclusion",
    "build_definition": {
     "cargo_workspace": "client/src-tauri",
     "no_default_features": true,
@@ -3537,8 +3535,6 @@
      "Controller"
     ]
    ],
-   "excluded_store_permissions": [],
-   "excluded_store_permissions_reason": "No store permission is dedicated to this test build exclusion",
    "build_definition": {
     "cargo_workspace": "client/src-tauri",
     "no_default_features": true,
@@ -3902,8 +3898,6 @@
      "Controller"
     ]
    ],
-   "excluded_store_permissions": [],
-   "excluded_store_permissions_reason": "No store permission is dedicated to this test build exclusion",
    "build_definition": {
     "cargo_workspace": "client/src-tauri",
     "no_default_features": true,
@@ -4254,10 +4248,6 @@
      "Controller"
     ]
    ],
-   "excluded_store_permissions": [
-    "Microphone"
-   ],
-   "excluded_store_permissions_reason": "Microphone is the mic pilot permission (PRD-3 section 15.2); media.audio remains but the test build removes the microphone capture permission from store artifacts",
    "build_definition": {
     "cargo_workspace": "client/src-tauri",
     "no_default_features": true,
@@ -4633,10 +4623,6 @@
      "Controller"
     ]
    ],
-   "excluded_store_permissions": [
-    "Microphone"
-   ],
-   "excluded_store_permissions_reason": "Microphone is the mic pilot permission (PRD-3 section 15.2); media.audio remains but the test build removes the microphone capture permission from store artifacts",
    "build_definition": {
     "cargo_workspace": "client/src-tauri",
     "no_default_features": true,
@@ -5000,10 +4986,6 @@
      "Controller"
     ]
    ],
-   "excluded_store_permissions": [
-    "Microphone"
-   ],
-   "excluded_store_permissions_reason": "Microphone is the mic pilot permission (PRD-3 section 15.2); media.audio remains but the test build removes the microphone capture permission from store artifacts",
    "build_definition": {
     "cargo_workspace": "client/src-tauri",
     "no_default_features": true,
