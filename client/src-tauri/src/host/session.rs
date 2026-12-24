@@ -20,14 +20,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use airhand_link::host::{
-    Acks, Either, Flows, Incoming, MicSink, Outbox, Platform, Request, Senders, Start,
+    Acks, Admitted, Either, Flows, Incoming, MicSink, Outbox, Platform, Request, Senders, Start,
     resolve_view, serve,
 };
 use airhand_proto::MAX_STREAMS;
 use airhand_proto::handshake::{ExtensionPosition, ExtensionResolution, SessionMode};
 use airhand_proto::session::{
-    ByeReason, CameraState, DisplayInfo, ExtensionState, HostHello, HostMsg, InputEvent, MicState,
-    Notice, PrivacyState, QualitySettings, StreamView, stricter_short,
+    ByeReason, CameraState, Codec, DisplayInfo, ExtensionState, HostHello, HostMsg, InputEvent,
+    MicState, Notice, PrivacyState, QualitySettings, StreamView, stricter_short,
 };
 use anyhow::Result;
 use bytes::Bytes;
@@ -320,6 +320,8 @@ struct Desktop {
     video: Vec<mpsc::Sender<Bytes>>,
     audio: mpsc::Sender<Bytes>,
     displays: Vec<DisplayInfo>,
+    /// Pure pre-warm results computed before Confirm (PRD-1 P7); consumed by `start`.
+    prewarmed: Option<Prewarmed>,
     /// 每一路画面看哪个显示器（`displays` 里的序号）、按显示的大小要的短边上限：[`resolve_view`] 过的，
     /// 有显示器时至少一路
     view: Vec<StreamView>,
@@ -390,6 +392,17 @@ struct Desktop {
     gamepad_sent: Option<gamepad::Status>,
     /// 接不了手柄（缺驱动、没有权限）时定时再看看
     gamepad_tick: Interval,
+}
+
+/// Pure pre-warm results for [`Desktop::start`], computed before Confirm (PRD-1 P7).
+/// Only pure lookups/calculation live here; capture devices, encoders, curtain, audio, mic, files,
+/// direct paths, camera, and controller requests still start only after Confirm.
+struct Prewarmed {
+    displays: Vec<DisplayInfo>,
+    codecs: Vec<Codec>,
+    encoder_notice: Option<Notice>,
+    hostname: String,
+    os: String,
 }
 
 /// 控制端的麦克风（见 [`super::mic`]）
@@ -474,6 +487,7 @@ impl Desktop {
             video: senders.video,
             audio: senders.audio,
             displays: Vec::new(),
+            prewarmed: None,
             view: Vec::new(),
             settings: QualitySettings::default(),
             flows: Arc::default(),
@@ -992,6 +1006,30 @@ impl Platform for Desktop {
         }
     }
 
+    /// Pure pre-warm before Confirm (PRD-1 P7): display, codec availability, environment notice,
+    /// and host identity lookups only. No capture device, encoder context, curtain, audio, mic,
+    /// files, direct, camera, or request work happens here.
+    async fn prewarm(&mut self, _admitted: &Admitted) {
+        let prewarmed = tokio::task::spawn_blocking(|| {
+            (
+                capture::displays(),
+                super::encoder::available_codecs(),
+                super::encoder::environment_notice(),
+                crate::sysinfo::host_identity(),
+            )
+        })
+        .await;
+        if let Ok((displays, codecs, encoder_notice, (hostname, os))) = prewarmed {
+            self.prewarmed = Some(Prewarmed {
+                displays,
+                codecs,
+                encoder_notice,
+                hostname,
+                os,
+            });
+        }
+    }
+
     async fn start(&mut self, start: Start) -> Result<()> {
         // 不熄屏。屏幕已经熄了的话叫醒它（不然没有新画面）。Windows 要防窥的先不叫：隔离会撤屏，屏保盖好后自己叫；
         // macOS 的防窥采集的还是本机的显示器（调黑了，见 virtual_display），睡着的采集不了，照样叫
@@ -1004,15 +1042,22 @@ impl Platform for Desktop {
         if !self.wake_deferred {
             power::wake_display();
         }
-        let (mut displays, codecs, encoder_notice) = tokio::task::spawn_blocking(|| {
-            (
-                capture::displays(),
-                super::encoder::available_codecs(),
-                super::encoder::environment_notice(),
-            )
-        })
-        .await
-        .unwrap_or_default();
+        let (mut displays, codecs, encoder_notice, hostname, os) = match self.prewarmed.take() {
+            Some(p) => (p.displays, p.codecs, p.encoder_notice, p.hostname, p.os),
+            None => {
+                let (displays, codecs, encoder_notice) = tokio::task::spawn_blocking(|| {
+                    (
+                        capture::displays(),
+                        super::encoder::available_codecs(),
+                        super::encoder::environment_notice(),
+                    )
+                })
+                .await
+                .unwrap_or_default();
+                let (hostname, os) = crate::sysinfo::host_identity();
+                (displays, codecs, encoder_notice, hostname, os)
+            }
+        };
         if displays.is_empty() && self.extension.is_none() && self.screens.can_fill_in() {
             // 本机的显示器关了电源（或者没接）：虚拟显示器马上补上，等它出来再开始，不先告诉控制端"没有显示器"
             info!(
@@ -1040,7 +1085,6 @@ impl Platform for Desktop {
         } else {
             resolve_view(&start.view, self.displays.len(), MAX_STREAMS)
         };
-        let (hostname, os) = crate::sysinfo::host_identity();
         info!(
             session_id = self.session_id,
             displays = self.displays.len(),

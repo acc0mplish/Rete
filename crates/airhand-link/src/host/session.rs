@@ -261,6 +261,14 @@ pub trait Platform: Send {
     /// Notify the local user, apply privacy mode, etc. Called after [`Platform::start`] (never before Confirm; see P7)
     fn confirmed(&mut self) {}
 
+    /// Pure pre-warm before handshake confirmation (PRD-1 P7). Implementations may overlap
+    /// codec-negotiation preparation or display/identity lookup here; they must not open capture
+    /// devices, start encoders, apply the privacy curtain, touch audio/mic/files/direct/camera,
+    /// or perform requests before Confirm. Runs after handshake admission and before waiting for Confirm.
+    fn prewarm(&mut self, _admitted: &Admitted) -> impl Future<Output = ()> + Send {
+        std::future::ready(())
+    }
+
     /// Who receives video acks. Taken once after confirmation; acks are handed over in the reader task, bypassing [`Platform::request`]
     fn acks(&self) -> Arc<dyn Acks>;
 
@@ -319,6 +327,13 @@ impl<A: Platform, B: Platform> Platform for Either<A, B> {
         match self {
             Either::Left(a) => a.confirmed(),
             Either::Right(b) => b.confirmed(),
+        }
+    }
+
+    async fn prewarm(&mut self, admitted: &Admitted) {
+        match self {
+            Either::Left(a) => a.prewarm(admitted).await,
+            Either::Right(b) => b.prewarm(admitted).await,
         }
     }
 
@@ -530,6 +545,9 @@ async fn drive<P: Platform>(
     let mut confirm = incoming.confirmation();
     let mut confirmed = false;
     let confirm_by = Instant::now() + CONFIRM_TIMEOUT;
+    // Pure pre-warm (PRD-1 P7) may overlap the Confirm flight; all capture/curtain/audio/mic/
+    // files/direct/camera/request side effects still happen only after Confirm below.
+    platform.prewarm(admitted).await;
     let mut watchdog = tokio::time::interval(WATCHDOG);
     watchdog.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // 被控端服务还在（踢人的发送端还在）
@@ -694,6 +712,7 @@ mod tests {
         Ack(u32, u64),
         Started,
         Mic(Vec<u8>),
+        Prewarm,
     }
 
     #[derive(Clone, Default)]
@@ -711,6 +730,7 @@ mod tests {
     struct Fake {
         log: Log,
         events: mpsc::Receiver<u32>,
+        trace_prewarm: bool,
     }
 
     impl Acks for Log {
@@ -736,6 +756,11 @@ mod tests {
         }
         fn confirmed(&mut self) {
             self.log.push(Call::Confirmed);
+        }
+        async fn prewarm(&mut self, _admitted: &Admitted) {
+            if self.trace_prewarm {
+                self.log.push(Call::Prewarm);
+            }
         }
         async fn start(&mut self, start: Start) -> Result<()> {
             self.log.push(Call::Start(start));
@@ -804,6 +829,10 @@ mod tests {
     }
 
     fn with_intro(intro: Admitted) -> Harness {
+        with_intro_options(intro, false)
+    }
+
+    fn with_intro_options(intro: Admitted, trace_prewarm: bool) -> Harness {
         let log = Log::default();
         let (to_host, control_in) = mpsc::channel(16);
         let (events_tx, events) = mpsc::channel(16);
@@ -819,6 +848,7 @@ mod tests {
         let mut platform = Fake {
             log: log.clone(),
             events,
+            trace_prewarm,
         };
         let started_log = log.clone();
         let started = move || started_log.push(Call::Started);
@@ -1380,6 +1410,29 @@ mod tests {
         // 控制端断开：正常结束
         drop(h.to_host);
         assert!((&mut h.task).await.unwrap().is_ok());
+    }
+
+    /// Pure pre-warm may run before Confirm without starting any platform side effect; Start/Confirmed still wait for Confirm.
+    #[tokio::test]
+    async fn pure_prewarm_runs_before_confirmation_without_side_effects() {
+        let mut h = with_intro_options(admitted(Admission::Known), true);
+        h.settle().await;
+        assert_eq!(h.log.take(), [Call::Prewarm]);
+        h.confirm();
+        h.settle().await;
+        assert_eq!(
+            h.log.take(),
+            [
+                Call::Start(Start {
+                    settings: QualitySettings::default(),
+                    audio: true,
+                    view: Vec::new(),
+                    privacy: false,
+                }),
+                Call::Confirmed,
+                Call::Started,
+            ]
+        );
     }
 
     /// No platform-side work before Confirm: no capture/encoding (Start), no privacy curtain or controller display (Confirmed),

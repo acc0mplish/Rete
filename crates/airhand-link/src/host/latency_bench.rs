@@ -14,10 +14,14 @@
 //! 단일 실행: `AIRHAND_BENCH_LABEL=baseline cargo test -p airhand-link --lib session_start_latency_bench --locked -- --ignored --nocapture`
 //!
 //! 환경 변수(기본값): `AIRHAND_BENCH_SAMPLES=100`, `AIRHAND_BENCH_WARMUP=10`, `AIRHAND_BENCH_DELAY_MS=10`,
-//! `AIRHAND_BENCH_START_MS=5`; `AIRHAND_BENCH_RAW=<csv path>`이면 표본별 CSV를 쓴다.
+//! `AIRHAND_BENCH_START_MS=5`, `AIRHAND_BENCH_PREWARM_MS=4`; `AIRHAND_BENCH_RAW=<csv path>`이면 표본별 CSV를 쓴다.
+//! `START_MS` is the total simulated pre-Hello platform work. `PREWARM_MS` is the pure pre-warm-eligible
+//! portion: revisions whose host calls `Platform::prewarm` before Confirm overlap it with the Confirm flight
+//! and only pay `START_MS - PREWARM_MS` in `start`; older revisions never call `prewarm` and pay `START_MS`.
 
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use airhand_proto::handshake::PublicKey;
@@ -29,7 +33,9 @@ use airhand_proto::signal::Peer;
 use tokio::sync::watch;
 
 use crate::controller::{FromHost, establish};
-use crate::host::{Acks, Flows, Gate, Incoming, Platform, Request, Senders, Start, serve};
+use crate::host::{
+    Acks, Admitted, Flows, Gate, Incoming, Platform, Request, Senders, Start, serve,
+};
 use crate::lanes::Router;
 use crate::secure::{Identity, InitiatorParams, controller_intro, initiate};
 
@@ -50,7 +56,12 @@ impl Gate for KnownGate {
 
 struct Fake {
     out: crate::host::Outbox,
+    /// Total simulated pre-Hello platform work: pure pre-warm plus post-Confirm start work.
     start: Duration,
+    /// Portion of `start` that is pure pre-warm-eligible computation (codec/display/identity lookup).
+    prewarm: Duration,
+    /// Set when the host calls `Platform::prewarm` before Confirm (old revisions never call it).
+    prewarmed: Arc<AtomicBool>,
 }
 
 impl Platform for Fake {
@@ -60,9 +71,21 @@ impl Platform for Fake {
         Arc::new(Flows::default())
     }
 
+    async fn prewarm(&mut self, _admitted: &Admitted) {
+        if !self.prewarm.is_zero() {
+            tokio::time::sleep(self.prewarm).await;
+        }
+        self.prewarmed.store(true, Ordering::SeqCst);
+    }
+
     async fn start(&mut self, _start: Start) -> anyhow::Result<()> {
-        if !self.start.is_zero() {
-            tokio::time::sleep(self.start).await;
+        let wait = if self.prewarmed.load(Ordering::SeqCst) {
+            self.start.saturating_sub(self.prewarm)
+        } else {
+            self.start
+        };
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
         }
         self.out.send(&HostMsg::Hello(HostHello {
             hostname: "bench".into(),
@@ -129,6 +152,7 @@ async fn session_start_latency_bench() {
     let warmup = env_usize("AIRHAND_BENCH_WARMUP", 10);
     let delay = Duration::from_millis(env_usize("AIRHAND_BENCH_DELAY_MS", 10) as u64);
     let start_delay = Duration::from_millis(env_usize("AIRHAND_BENCH_START_MS", 5) as u64);
+    let prewarm_delay = Duration::from_millis(env_usize("AIRHAND_BENCH_PREWARM_MS", 4) as u64);
 
     let host_id = Identity::generate();
     let ctl_id = Identity::generate();
@@ -167,6 +191,7 @@ async fn session_start_latency_bench() {
         let router = host_router.clone();
         let kick = kick_tx.subscribe();
         let sid = session_id;
+        let prewarmed = Arc::new(AtomicBool::new(false));
         // Timing starts before the controller initiates the session: the host must not run handshake/platform start before timing begins.
         let t0 = Instant::now();
         let host_task = tokio::spawn(async move {
@@ -192,6 +217,8 @@ async fn session_start_latency_bench() {
                 move |_, senders: Senders| Fake {
                     out: senders.out,
                     start: start_delay,
+                    prewarm: prewarm_delay,
+                    prewarmed: prewarmed.clone(),
                 },
             )
             .await
@@ -237,9 +264,10 @@ async fn session_start_latency_bench() {
     let r_med = median(rtts.clone());
     let r_p95 = p95(rtts.clone());
     println!(
-        "session_start_latency label={label} samples={samples} warmup={warmup} delay_ms={} start_ms={}",
+        "session_start_latency label={label} samples={samples} warmup={warmup} delay_ms={} start_ms={} prewarm_ms={}",
         delay.as_millis(),
-        start_delay.as_millis()
+        start_delay.as_millis(),
+        prewarm_delay.as_millis()
     );
     println!("latency_ms median={l_med:.3} p95={l_p95:.3} min={l_min:.3} max={l_max:.3}");
     println!("rtt_ms median={r_med:.3} p95={r_p95:.3}");
