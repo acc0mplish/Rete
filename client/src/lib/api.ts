@@ -10,7 +10,6 @@
 //
 // 和 Rust 之间的 JSON 全都是 camelCase：字段名、枚举值（"h264"、"android"、"quickSettings"），
 // 带字段的联合类型用一个字段标明是哪一种（命令 cmd、事件和输入 type、问题和提示 kind）。
-import { isTauri } from "@tauri-apps/api/core";
 import { tauriBackend } from "./backend/tauri";
 import { webBackend } from "./backend/web";
 import type { MediaView, ViewOutput } from "./console";
@@ -891,7 +890,9 @@ export interface WindowFrame {
   onCloseRequested(cb: () => boolean): () => void;
 }
 
-export const api: Backend = isTauri() ? tauriBackend() : webBackend();
+// Build-profile constant: desktop builds set TAURI_ENV_PLATFORM, so the Vite
+// define removes the web backend (console.web-owned code) from the bundle.
+export const api: Backend = import.meta.env.AIRHAND_DESKTOP ? tauriBackend() : webBackend();
 
 /** Rust 命令失败时返回的是 Problem；其它异常（例如前端自己抛出的）包装成 failed */
 export function toProblem(e: unknown): Problem {

@@ -26,7 +26,7 @@ const clientDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const repoRoot = path.resolve(clientDir, "..");
 const viteBin = path.join(clientDir, "node_modules/vite/bin/vite.js");
 
-function build(outDir: string, feature?: string, profile?: string): void {
+function build(outDir: string, feature?: string, profile?: string, desktop = false): void {
   const env = { ...process.env };
   delete env.AIRHAND_FEATURES;
   delete env.AIRHAND_TEST_NO_TERMINAL;
@@ -34,6 +34,8 @@ function build(outDir: string, feature?: string, profile?: string): void {
   delete env.AIRHAND_EXCLUDE_MODULES;
   delete env.AIRHAND_PROFILE;
   delete env.AIRHAND_BUILD_PROFILE;
+  if (desktop) env.TAURI_ENV_PLATFORM = "macos";
+  else delete env.TAURI_ENV_PLATFORM;
   if (feature) env.AIRHAND_FEATURES = feature;
   if (profile) env.AIRHAND_PROFILE = profile;
   execFileSync(process.execPath, [viteBin, "build", "--outDir", outDir, "--emptyOutDir"], {
@@ -270,6 +272,44 @@ test("full build emits only profile-selected lazy chunk boundaries", () => {
     );
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test("desktop builds exclude console.web web-only modules while the web build keeps them", () => {
+  const webOnly = ["client/src/components/WebUnsupported.tsx", "client/src/lib/backend/web.ts"];
+  const desktopCells: [string, string | undefined][] = [
+    ["full", undefined],
+    ["controller", undefined],
+    ["agent", undefined],
+    ["full", "test-no-terminal"],
+    ["full", "test-no-mic"],
+  ];
+  for (const [profile, feature] of desktopCells) {
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), `rete-desktop-${profile}-${feature ?? "plain"}-`));
+    try {
+      build(outDir, feature, profile, true);
+      const manifest = readManifest(outDir);
+      const sources = new Set<string>(manifest.chunkSources.flatMap((chunk: any) => chunk.sources));
+      for (const file of webOnly) {
+        assert.ok(
+          !sources.has(file),
+          `desktop ${profile}${feature ? ` ${feature}` : ""} leaked console.web-owned ${file}`,
+        );
+      }
+    } finally {
+      fs.rmSync(outDir, { recursive: true, force: true });
+    }
+  }
+  const webOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "rete-web-console-"));
+  try {
+    build(webOutDir, undefined, "full", false);
+    const manifest = readManifest(webOutDir);
+    const sources = new Set<string>(manifest.chunkSources.flatMap((chunk: any) => chunk.sources));
+    for (const file of webOnly) {
+      assert.ok(sources.has(file), `web console build omitted ${file}`);
+    }
+  } finally {
+    fs.rmSync(webOutDir, { recursive: true, force: true });
   }
 });
 

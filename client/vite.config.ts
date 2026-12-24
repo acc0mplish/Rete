@@ -10,6 +10,11 @@ import {
 } from "./src/modules/build-profile.ts";
 import { MODULE_ROUTE_CATALOG } from "./src/modules/route-catalog.ts";
 
+// Tauri's build hook sets TAURI_ENV_PLATFORM. Desktop builds must not carry
+// console.web-owned frontend modules (platforms.local = ["Web"]); the web
+// console build leaves this unset and keeps the real web backend/UI.
+const desktop = !!process.env.TAURI_ENV_PLATFORM;
+
 // M0-25: generated module route table and chunk boundary verification.
 // The virtual module only references active entry files, so excluded test
 // builds never import the excluded module's dynamic chunk.
@@ -27,6 +32,12 @@ function airhandModuleRoutes() {
   const encoderResolvedId = "\0" + encoderId;
   const micExcluded = excludedModules.includes("media.mic");
   const encoderFile = decodeURIComponent(new URL("./src/lib/mic-encoder.ts", import.meta.url).pathname);
+  const webBackendStubId = "virtual:airhand-desktop-web-backend";
+  const webBackendStubResolvedId = "\0" + webBackendStubId;
+  const webUnsupportedStubId = "virtual:airhand-desktop-web-unsupported";
+  const webUnsupportedStubResolvedId = "\0" + webUnsupportedStubId;
+  const webBackendFile = decodeURIComponent(new URL("./src/lib/backend/web.ts", import.meta.url).pathname);
+  const webUnsupportedFile = decodeURIComponent(new URL("./src/components/WebUnsupported.tsx", import.meta.url).pathname);
   const entrySuffix = (entry: string) => `/src/modules/entries/${entry}.tsx`;
   const repoRelative = (id: string): string => {
     const marker = "/client/";
@@ -43,12 +54,37 @@ function airhandModuleRoutes() {
   };
   return {
     name: "airhand-module-routes",
-    resolveId(id: string) {
+    enforce: "pre",
+    async resolveId(id: string, importer: string | undefined, options: { skipSelf?: boolean }) {
       if (id === virtualId) return resolvedId;
       if (id === encoderId) return encoderResolvedId;
+      if (desktop) {
+        if (id === webBackendStubId || id === webBackendStubResolvedId) return webBackendStubResolvedId;
+        if (id === webUnsupportedStubId || id === webUnsupportedStubResolvedId) return webUnsupportedStubResolvedId;
+        const isWebBackendImport = id === "./backend/web" || id === "./backend/web.ts" || id === webBackendFile;
+        const isWebUnsupportedImport =
+          id === "./components/WebUnsupported" || id === "./components/WebUnsupported.tsx" || id === webUnsupportedFile;
+        if ((isWebBackendImport || isWebUnsupportedImport) && (importer || id === webBackendFile || id === webUnsupportedFile)) {
+          if (id === webBackendFile) return webBackendStubResolvedId;
+          if (id === webUnsupportedFile) return webUnsupportedStubResolvedId;
+          const resolved = await this.resolve(id, importer, { ...options, skipSelf: true });
+          if (resolved?.id === webBackendFile) return webBackendStubResolvedId;
+          if (resolved?.id === webUnsupportedFile) return webUnsupportedStubResolvedId;
+        }
+      }
       return null;
     },
     load(id: string) {
+      if (id === webBackendStubResolvedId) {
+        return 'export function webBackend() { throw new Error("web backend is not included in desktop builds"); }\n';
+      }
+      if (id === webUnsupportedStubResolvedId) {
+        return [
+          "export function webUnsupported() { return null; }",
+          "export function WebUnsupported() { return null; }",
+          "",
+        ].join("\n");
+      }
       if (id === encoderResolvedId) {
         if (micExcluded) {
           return [
@@ -149,7 +185,6 @@ function airhandModuleRoutes() {
 }
 
 // Tauri 的构建钩子设置 TAURI_ENV_PLATFORM。桌面版用原生解码器，只有网页控制台需要 Wasm。
-const desktop = !!process.env.TAURI_ENV_PLATFORM;
 if (!desktop) await import("./scripts/build-riv-web.mjs");
 
 

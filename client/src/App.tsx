@@ -25,8 +25,9 @@ const TerminalView = lazy(() => loadModuleEntry<TerminalEntry>("terminal").then(
 export function App() {
   // 语言切换时整个界面重新渲染
   useLang();
-  // 网页版：不是安全页面（HTTPS / localhost）或浏览器太旧，没有视频解码可用
-  const unsupported = webUnsupported();
+  // Web only: insecure pages or older browsers without WebCodecs cannot decode video.
+  // Desktop builds fold AIRHAND_DESKTOP so console.web-owned files stay out of the bundle.
+  const unsupported = import.meta.env.AIRHAND_DESKTOP ? null : webUnsupported();
   return unsupported ? <WebUnsupported reason={unsupported} /> : <Main />;
 }
 
