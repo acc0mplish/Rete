@@ -1202,7 +1202,10 @@ fn host_controller_merge_keeps_host_deny_final_and_controller_local_final() {
             &host_pending,
             &controller_allow
         ),
-        host_pending
+        Decision::pending_with_constraints(
+            approval_for("terminal", Approver::HostUser, 50),
+            Constraints::time_limited(100)
+        )
     );
     assert_eq!(
         merge_host_controller(
@@ -1568,5 +1571,129 @@ fn pending_approval_carries_composed_constraints_for_approval_snapshot() {
             expires_at: Some(900),
             subsession_limit: 2,
         })
+    );
+}
+
+#[test]
+fn pending_constraints_merge_across_host_controller_merge() {
+    // Host pending: read_only + approval.
+    let mut host_input = DecisionInput::allow("terminal");
+    host_input.policy.audiences = vec![
+        AudiencePolicy::module_action("A", PolicyAction::ReadOnly),
+        AudiencePolicy::module_action(
+            "B",
+            PolicyAction::ApprovalRequired {
+                approver: Approver::HostUser,
+                expires_at: 200,
+            },
+        ),
+    ];
+    let host = eval(&host_input);
+    assert_eq!(host.pending_constraints, Some(Constraints::read_only()));
+    assert_eq!(
+        host.decision.pending_constraints(),
+        Some(Constraints::read_only())
+    );
+
+    // Controller pending: time_limited + approval with earlier expiry.
+    let mut controller_input = DecisionInput::allow("terminal");
+    controller_input.policy.audiences = vec![
+        AudiencePolicy::module_action("A", PolicyAction::TimeLimited { expires_at: 300 }),
+        AudiencePolicy::module_action(
+            "B",
+            PolicyAction::ApprovalRequired {
+                approver: Approver::DeviceOwner,
+                expires_at: 100,
+            },
+        ),
+    ];
+    let controller = eval(&controller_input);
+    assert_eq!(
+        controller.pending_constraints,
+        Some(Constraints::time_limited(300))
+    );
+
+    let expected_constraints = Constraints {
+        read_only: true,
+        expires_at: Some(300),
+        subsession_limit: Constraints::UNBOUNDED_SUBSESSION_LIMIT,
+    };
+    let expected = Decision::pending_with_constraints(
+        approval_for("terminal", Approver::DeviceOwner, 100),
+        expected_constraints,
+    );
+
+    let merged = merge_host_controller(
+        ModuleLocation::HostResource,
+        &host.decision,
+        &controller.decision,
+    );
+    assert_eq!(merged, expected);
+    assert_eq!(merged.pending_constraints(), Some(expected_constraints));
+
+    // Reversed side order still keeps the earlier approval expiry and merges
+    // both pending constraint sets.
+    let reversed = merge_host_controller(
+        ModuleLocation::HostResource,
+        &controller.decision,
+        &host.decision,
+    );
+    assert_eq!(reversed, expected);
+
+    // Pending + Allow merges the allow-side constraints into pending constraints.
+    let controller_allow = Decision::allow(Constraints::time_limited(500));
+    let merged_allow = merge_decisions(&host.decision, &controller_allow);
+    assert_eq!(
+        merged_allow,
+        Decision::pending_with_constraints(
+            approval_for("terminal", Approver::HostUser, 200),
+            Constraints {
+                read_only: true,
+                expires_at: Some(500),
+                subsession_limit: Constraints::UNBOUNDED_SUBSESSION_LIMIT,
+            }
+        )
+    );
+
+    // Controller local module keeps the controller pending decision and constraints.
+    let controller_local = merge_host_controller(
+        ModuleLocation::ControllerLocal,
+        &host.decision,
+        &controller.decision,
+    );
+    assert_eq!(controller_local, controller.decision);
+    assert_eq!(
+        controller_local.pending_constraints(),
+        Some(Constraints::time_limited(300))
+    );
+
+    // Dependency pending constraints also merge into the parent's pending constraints.
+    let mut dep_input = DecisionInput::allow("terminal");
+    dep_input.policy.local = PolicyAction::ApprovalRequired {
+        approver: Approver::HostUser,
+        expires_at: 200,
+    };
+    dep_input
+        .conditions
+        .dependencies
+        .push(DependencyInput::active(
+            "core.identity",
+            Decision::pending_with_constraints(
+                approval_for("core.identity", Approver::DeviceOwner, 100),
+                Constraints::read_only(),
+            ),
+        ));
+    let dep_result = eval(&dep_input);
+    assert!(dep_result.decision.is_pending());
+    assert_eq!(
+        dep_result.pending_constraints,
+        Some(Constraints::read_only())
+    );
+    assert_eq!(
+        dep_result.decision,
+        Decision::pending_with_constraints(
+            approval_for("core.identity", Approver::DeviceOwner, 100),
+            Constraints::read_only(),
+        )
     );
 }

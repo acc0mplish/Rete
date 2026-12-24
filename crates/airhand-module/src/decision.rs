@@ -171,9 +171,15 @@ pub enum Decision {
         reason: ReasonCode,
     },
     /// Start is forbidden until approval completes.
+    ///
+    /// The composed constraints are retained here for the approval-time
+    /// snapshot (PRD-1 section 6).
     Pending {
         /// Approval request the module is waiting on.
         approval: ApprovalRequest,
+        /// Constraints composed so far; merge and host/controller merge keep
+        /// them together with the pending state.
+        constraints: Constraints,
     },
     /// The module may start under the injected constraints.
     Allow {
@@ -193,9 +199,20 @@ impl Decision {
         Self::Allow { constraints }
     }
 
-    /// Creates a `Pending` decision.
+    /// Creates a `Pending` decision with unconstrained pending constraints.
     pub const fn pending(approval: ApprovalRequest) -> Self {
-        Self::Pending { approval }
+        Self::pending_with_constraints(approval, Constraints::unconstrained())
+    }
+
+    /// Creates a `Pending` decision carrying the constraints composed so far.
+    pub const fn pending_with_constraints(
+        approval: ApprovalRequest,
+        constraints: Constraints,
+    ) -> Self {
+        Self::Pending {
+            approval,
+            constraints,
+        }
     }
 
     /// Returns the `Deny` reason, if this is a denial.
@@ -229,12 +246,21 @@ impl Decision {
         }
     }
 
+    /// Returns the constraints retained for an approval-time snapshot.
+    pub const fn pending_constraints(&self) -> Option<Constraints> {
+        match self {
+            Decision::Pending { constraints, .. } => Some(*constraints),
+            _ => None,
+        }
+    }
+
     /// Merges two decisions using the frozen algebra.
     ///
     /// Deny wins over Pending and Allow; when both sides deny, the display
-    /// priority reason is chosen. Pending propagates over Allow; when both
-    /// sides are pending the earlier expiry is kept. Allow constraints merge
-    /// through [`Constraints::merge`].
+    /// priority reason is chosen. Pending propagates over Allow; pending
+    /// constraints merge with Allow constraints through
+    /// [`Constraints::merge`]. When both sides are pending the earlier expiry
+    /// wins and both sides' constraints merge.
     pub fn merge(&self, other: &Self) -> Self {
         merge_decisions(self, other)
     }
@@ -252,7 +278,8 @@ fn select_earlier_approval(left: &ApprovalRequest, right: &ApprovalRequest) -> A
 ///
 /// `Deny` > `Pending` > `Allow`. `Allow` constraints merge with
 /// [`Constraints::merge`]. Pending requests propagate; two pending requests
-/// keep the earlier `expires_at` (ties keep `left`).
+/// keep the earlier `expires_at` (ties keep `left`). Pending decisions also
+/// merge their retained constraints with the other side's constraints.
 pub fn merge_decisions(left: &Decision, right: &Decision) -> Decision {
     match (left, right) {
         (Decision::Deny { reason: left }, Decision::Deny { reason: right }) => {
@@ -262,15 +289,40 @@ pub fn merge_decisions(left: &Decision, right: &Decision) -> Decision {
         (Decision::Deny { reason }, _) | (_, Decision::Deny { reason }) => {
             Decision::Deny { reason: *reason }
         }
-        (Decision::Pending { approval: left }, Decision::Pending { approval: right }) => {
+        (
             Decision::Pending {
-                approval: select_earlier_approval(left, right),
-            }
-        }
-        (Decision::Pending { approval }, Decision::Allow { .. })
-        | (Decision::Allow { .. }, Decision::Pending { approval }) => Decision::Pending {
-            approval: approval.clone(),
-        },
+                approval: left,
+                constraints: left_constraints,
+            },
+            Decision::Pending {
+                approval: right,
+                constraints: right_constraints,
+            },
+        ) => Decision::pending_with_constraints(
+            select_earlier_approval(left, right),
+            left_constraints.merge(*right_constraints),
+        ),
+        (
+            Decision::Pending {
+                approval,
+                constraints: pending_constraints,
+            },
+            Decision::Allow {
+                constraints: allow_constraints,
+            },
+        )
+        | (
+            Decision::Allow {
+                constraints: allow_constraints,
+            },
+            Decision::Pending {
+                approval,
+                constraints: pending_constraints,
+            },
+        ) => Decision::pending_with_constraints(
+            approval.clone(),
+            pending_constraints.merge(*allow_constraints),
+        ),
         (Decision::Allow { constraints: left }, Decision::Allow { constraints: right }) => {
             Decision::Allow {
                 constraints: left.merge(*right),
@@ -899,7 +951,7 @@ pub enum ModuleLocation {
 /// * For host resource modules, a host `Deny` is final and keeps the host
 ///   reason. Otherwise both sides merge with [`merge_decisions`], so a
 ///   controller denial still wins over a host allow or pending and constraints
-///   merge across sides.
+///   merge across sides, including constraints retained on pending decisions.
 /// * For controller local modules, the controller decision is final.
 pub fn merge_host_controller(
     location: ModuleLocation,
@@ -1113,7 +1165,11 @@ pub fn evaluate(input: &DecisionInput) -> Result<Evaluation, DecisionError> {
             Decision::Allow { constraints: extra } => {
                 constraints = constraints.merge(*extra);
             }
-            Decision::Pending { approval } => {
+            Decision::Pending {
+                approval,
+                constraints: dependency_constraints,
+            } => {
+                constraints = constraints.merge(*dependency_constraints);
                 pending = Some(match pending {
                     Some(existing) => select_earlier_approval(&existing, approval),
                     None => approval.clone(),
@@ -1186,7 +1242,7 @@ pub fn evaluate(input: &DecisionInput) -> Result<Evaluation, DecisionError> {
     if let Some(approval) = pending {
         return Ok(Evaluation {
             subject,
-            decision: Decision::pending(approval),
+            decision: Decision::pending_with_constraints(approval, constraints),
             pending_constraints: Some(constraints),
             display_reason: None,
             audit_reason: None,
