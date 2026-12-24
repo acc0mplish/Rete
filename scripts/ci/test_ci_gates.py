@@ -648,7 +648,7 @@ class ProfileMatrixTests(unittest.TestCase):
                 encoding="utf-8",
             )
             binary = root / "airhand"
-            binary.write_bytes(b"binary mic-worklet marker")
+            binary.write_bytes(b"binary airhand-mic marker")
             out = root / "bundle.json"
             result = self.run_collector(
                 REPO_ROOT, "test-no-mic-macos", seed, frontend_bundle, dist,
@@ -660,7 +660,7 @@ class ProfileMatrixTests(unittest.TestCase):
             self.assertIn(("symbol", "media.audio@Host"), names)
             self.assertIn(("symbol", "media.audio@Controller"), names)
             self.assertIn(("symbol", "session.view-only@Host"), names)
-            self.assertIn(("string", "mic-worklet"), names)
+            self.assertIn(("string", "airhand-mic"), names)
             self.assertIn(("chunk", "leaked-files-manager.js"), names)
             self.assertIn(("chunk", "shared-index.js"), names)
             self.assertIn(("string", "client/src-tauri/src/host/audio"), names)
