@@ -1,0 +1,5007 @@
+{
+  "issue": "M0-18",
+  "scenario": {
+    "platform": "macOS real Desktop Platform (SessionMode::ViewOnly)",
+    "samples": 100,
+    "warmup": 10,
+    "runs": 3,
+    "profile": "dev",
+    "one_way_delay_ms": 10,
+    "video_timeout_ms": 5000,
+    "quic_connection": "fresh per sample; connection/TLS setup before timing",
+    "latency": "controller establish start -> first HostMsg::Hello",
+    "rtt": "same-session Ping/Pong median",
+    "capture_path": "real Desktop -> Pipeline -> ScreenCaptureKit -> VideoToolbox; every sample must produce a first video packet",
+    "view_only_reason": "ViewOnly keeps the pre-Hello Desktop display/codec path identical to Desktop mode while avoiding input injection and privacy curtain side effects during 100-sample benchmarking",
+    "real_desktop_prewarm": "Only cached resource-free host identity (post R1 P7); no display/codec/capture/encoder/audio/mic/files/direct/camera work before Confirm"
+  },
+  "revisions": {
+    "baseline_pre_change": "532e38ec771570455f09b22491effac44ed61d8e",
+    "after_change": "2299243fdce6ed73d3849cc9192392fa59437d9f"
+  },
+  "machine": {
+    "os": "27.0.1",
+    "os_build": "26A434",
+    "kernel": "27.0.0",
+    "arch": "arm64",
+    "model": "Mac17,9",
+    "cpu": "Apple M5 Pro"
+  },
+  "real_hardware_measurement": {
+    "performed": true,
+    "capture_hardware": "macOS real display via ScreenCaptureKit",
+    "relay": "in-process loopback UDP relay with 10 ms one-way delay",
+    "video_samples_verified": true,
+    "note": "Loopback relay (not a remote internet relay); same host hardware for pre/post."
+  },
+  "gate_decision_request": {
+    "issue": 13,
+    "acceptance_criterion": "AC #3",
+    "status": "PASS",
+    "request": "Review this real Desktop measurement before deciding issue #13 AC #3; issue remains open until reviewed."
+  },
+  "runs": [
+    {
+      "run": 1,
+      "order": [
+        "baseline",
+        "after"
+      ],
+      "baseline": {
+        "samples": 100,
+        "latency_median_ms": 42.134,
+        "latency_p95_ms": 53.076,
+        "latency_min_ms": 37.714,
+        "latency_max_ms": 55.13,
+        "rtt_median_ms": 24.384,
+        "rtt_p95_ms": 24.658,
+        "first_video_median_ms": 156.735,
+        "first_video_p95_ms": 385.222,
+        "displays": 1,
+        "codecs": 2,
+        "real_capture_video_samples": 100,
+        "raw": [
+          {
+            "sample": 1,
+            "latency_ms": 50.41325,
+            "rtt_ms": 24.381416,
+            "first_video_ms": 367.882584,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 2,
+            "latency_ms": 55.13025,
+            "rtt_ms": 24.403125,
+            "first_video_ms": 146.459958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 3,
+            "latency_ms": 51.8735,
+            "rtt_ms": 24.558417,
+            "first_video_ms": 145.629125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 4,
+            "latency_ms": 41.476125,
+            "rtt_ms": 24.560375,
+            "first_video_ms": 145.115917,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 5,
+            "latency_ms": 41.132791,
+            "rtt_ms": 24.038667,
+            "first_video_ms": 160.493708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 6,
+            "latency_ms": 43.1375,
+            "rtt_ms": 24.198125,
+            "first_video_ms": 164.928125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 7,
+            "latency_ms": 41.065417,
+            "rtt_ms": 24.157625,
+            "first_video_ms": 174.104625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 8,
+            "latency_ms": 51.397041,
+            "rtt_ms": 23.75475,
+            "first_video_ms": 150.143541,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 9,
+            "latency_ms": 52.517916,
+            "rtt_ms": 23.946417,
+            "first_video_ms": 170.751791,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 10,
+            "latency_ms": 39.248917,
+            "rtt_ms": 24.769667,
+            "first_video_ms": 386.46625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 11,
+            "latency_ms": 41.240416,
+            "rtt_ms": 22.646959,
+            "first_video_ms": 153.841791,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 12,
+            "latency_ms": 49.898208,
+            "rtt_ms": 23.674542,
+            "first_video_ms": 373.754291,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 13,
+            "latency_ms": 54.226792,
+            "rtt_ms": 24.469792,
+            "first_video_ms": 162.984334,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 14,
+            "latency_ms": 50.370625,
+            "rtt_ms": 23.705708,
+            "first_video_ms": 141.411917,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 15,
+            "latency_ms": 49.307292,
+            "rtt_ms": 23.89325,
+            "first_video_ms": 376.864417,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 16,
+            "latency_ms": 53.076209,
+            "rtt_ms": 23.840333,
+            "first_video_ms": 142.811167,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 17,
+            "latency_ms": 48.097708,
+            "rtt_ms": 24.710458,
+            "first_video_ms": 368.760375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 18,
+            "latency_ms": 39.27,
+            "rtt_ms": 24.463125,
+            "first_video_ms": 152.702209,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 19,
+            "latency_ms": 49.176167,
+            "rtt_ms": 24.424042,
+            "first_video_ms": 136.315042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 20,
+            "latency_ms": 49.830958,
+            "rtt_ms": 24.47725,
+            "first_video_ms": 137.749375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 21,
+            "latency_ms": 38.972708,
+            "rtt_ms": 24.418625,
+            "first_video_ms": 194.296,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 22,
+            "latency_ms": 51.11625,
+            "rtt_ms": 23.693,
+            "first_video_ms": 374.347709,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 23,
+            "latency_ms": 49.900709,
+            "rtt_ms": 23.414875,
+            "first_video_ms": 369.124375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 24,
+            "latency_ms": 40.233209,
+            "rtt_ms": 23.825375,
+            "first_video_ms": 154.855459,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 25,
+            "latency_ms": 38.71975,
+            "rtt_ms": 24.456042,
+            "first_video_ms": 381.816041,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 26,
+            "latency_ms": 48.494375,
+            "rtt_ms": 24.12425,
+            "first_video_ms": 167.494625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 27,
+            "latency_ms": 39.434791,
+            "rtt_ms": 24.482042,
+            "first_video_ms": 160.12125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 28,
+            "latency_ms": 39.473708,
+            "rtt_ms": 24.418875,
+            "first_video_ms": 145.133958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 29,
+            "latency_ms": 40.829042,
+            "rtt_ms": 23.157458,
+            "first_video_ms": 382.357875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 30,
+            "latency_ms": 41.559042,
+            "rtt_ms": 22.851833,
+            "first_video_ms": 165.804125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 31,
+            "latency_ms": 39.691375,
+            "rtt_ms": 23.666458,
+            "first_video_ms": 148.121667,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 32,
+            "latency_ms": 40.676458,
+            "rtt_ms": 23.72675,
+            "first_video_ms": 145.587292,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 33,
+            "latency_ms": 50.769,
+            "rtt_ms": 24.581042,
+            "first_video_ms": 134.474333,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 34,
+            "latency_ms": 41.398875,
+            "rtt_ms": 23.508583,
+            "first_video_ms": 157.273209,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 35,
+            "latency_ms": 51.101,
+            "rtt_ms": 23.576458,
+            "first_video_ms": 139.98425,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 36,
+            "latency_ms": 50.507791,
+            "rtt_ms": 24.801459,
+            "first_video_ms": 201.512875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 37,
+            "latency_ms": 41.273375,
+            "rtt_ms": 23.029042,
+            "first_video_ms": 177.266,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 38,
+            "latency_ms": 40.338083,
+            "rtt_ms": 23.610584,
+            "first_video_ms": 384.255875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 39,
+            "latency_ms": 45.513834,
+            "rtt_ms": 24.481708,
+            "first_video_ms": 166.391459,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 40,
+            "latency_ms": 39.473583,
+            "rtt_ms": 23.168333,
+            "first_video_ms": 166.648792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 41,
+            "latency_ms": 39.345375,
+            "rtt_ms": 24.451959,
+            "first_video_ms": 150.428375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 42,
+            "latency_ms": 50.801,
+            "rtt_ms": 24.412708,
+            "first_video_ms": 137.2,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 43,
+            "latency_ms": 50.58375,
+            "rtt_ms": 23.565458,
+            "first_video_ms": 162.206416,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 44,
+            "latency_ms": 41.067542,
+            "rtt_ms": 24.4305,
+            "first_video_ms": 158.185167,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 45,
+            "latency_ms": 51.714833,
+            "rtt_ms": 24.06175,
+            "first_video_ms": 138.829917,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 46,
+            "latency_ms": 48.68325,
+            "rtt_ms": 23.768708,
+            "first_video_ms": 137.583958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 47,
+            "latency_ms": 52.126916,
+            "rtt_ms": 24.367708,
+            "first_video_ms": 147.90775,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 48,
+            "latency_ms": 39.264375,
+            "rtt_ms": 23.436583,
+            "first_video_ms": 163.689667,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 49,
+            "latency_ms": 49.620917,
+            "rtt_ms": 24.378041,
+            "first_video_ms": 140.032333,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 50,
+            "latency_ms": 39.594542,
+            "rtt_ms": 24.44875,
+            "first_video_ms": 386.512834,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 51,
+            "latency_ms": 42.708625,
+            "rtt_ms": 24.657875,
+            "first_video_ms": 162.266792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 52,
+            "latency_ms": 37.713667,
+            "rtt_ms": 24.489291,
+            "first_video_ms": 390.797709,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 53,
+            "latency_ms": 46.780042,
+            "rtt_ms": 24.6975,
+            "first_video_ms": 169.895125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 54,
+            "latency_ms": 50.745125,
+            "rtt_ms": 24.407292,
+            "first_video_ms": 145.111541,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 55,
+            "latency_ms": 49.330791,
+            "rtt_ms": 24.472375,
+            "first_video_ms": 135.2445,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 56,
+            "latency_ms": 50.000625,
+            "rtt_ms": 24.493625,
+            "first_video_ms": 162.145916,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 57,
+            "latency_ms": 39.575166,
+            "rtt_ms": 24.50225,
+            "first_video_ms": 147.07525,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 58,
+            "latency_ms": 39.983,
+            "rtt_ms": 24.570583,
+            "first_video_ms": 150.337291,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 59,
+            "latency_ms": 53.323042,
+            "rtt_ms": 24.452959,
+            "first_video_ms": 149.153042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 60,
+            "latency_ms": 49.9805,
+            "rtt_ms": 24.455,
+            "first_video_ms": 144.368292,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 61,
+            "latency_ms": 39.600083,
+            "rtt_ms": 23.451625,
+            "first_video_ms": 147.783083,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 62,
+            "latency_ms": 38.001209,
+            "rtt_ms": 24.445,
+            "first_video_ms": 159.592375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 63,
+            "latency_ms": 40.086458,
+            "rtt_ms": 24.432791,
+            "first_video_ms": 169.7495,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 64,
+            "latency_ms": 43.360458,
+            "rtt_ms": 23.575083,
+            "first_video_ms": 155.070333,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 65,
+            "latency_ms": 39.471792,
+            "rtt_ms": 23.586916,
+            "first_video_ms": 386.558583,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 66,
+            "latency_ms": 43.564334,
+            "rtt_ms": 24.464209,
+            "first_video_ms": 153.23825,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 67,
+            "latency_ms": 39.151167,
+            "rtt_ms": 24.406959,
+            "first_video_ms": 165.730792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 68,
+            "latency_ms": 51.506833,
+            "rtt_ms": 23.756083,
+            "first_video_ms": 150.691375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 69,
+            "latency_ms": 39.456417,
+            "rtt_ms": 23.688584,
+            "first_video_ms": 155.79675,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 70,
+            "latency_ms": 37.941417,
+            "rtt_ms": 24.426667,
+            "first_video_ms": 158.569709,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 71,
+            "latency_ms": 38.032667,
+            "rtt_ms": 24.419541,
+            "first_video_ms": 147.924667,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 72,
+            "latency_ms": 37.871291,
+            "rtt_ms": 23.702208,
+            "first_video_ms": 382.736,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 73,
+            "latency_ms": 52.442875,
+            "rtt_ms": 24.437833,
+            "first_video_ms": 152.182291,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 74,
+            "latency_ms": 48.487875,
+            "rtt_ms": 23.940125,
+            "first_video_ms": 141.938708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 75,
+            "latency_ms": 37.761041,
+            "rtt_ms": 23.85575,
+            "first_video_ms": 173.113833,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 76,
+            "latency_ms": 51.858084,
+            "rtt_ms": 24.438667,
+            "first_video_ms": 145.768042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 77,
+            "latency_ms": 40.4245,
+            "rtt_ms": 24.27975,
+            "first_video_ms": 165.941542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 78,
+            "latency_ms": 39.304,
+            "rtt_ms": 24.489084,
+            "first_video_ms": 145.881583,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 79,
+            "latency_ms": 41.308167,
+            "rtt_ms": 24.401625,
+            "first_video_ms": 385.221833,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 80,
+            "latency_ms": 51.773375,
+            "rtt_ms": 24.433583,
+            "first_video_ms": 170.164333,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 81,
+            "latency_ms": 49.224916,
+            "rtt_ms": 22.66425,
+            "first_video_ms": 134.28725,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 82,
+            "latency_ms": 39.572042,
+            "rtt_ms": 23.765333,
+            "first_video_ms": 173.7375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 83,
+            "latency_ms": 43.884416,
+            "rtt_ms": 24.327875,
+            "first_video_ms": 166.846791,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 84,
+            "latency_ms": 50.029209,
+            "rtt_ms": 23.4655,
+            "first_video_ms": 149.759667,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 85,
+            "latency_ms": 39.1615,
+            "rtt_ms": 23.733459,
+            "first_video_ms": 144.955791,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 86,
+            "latency_ms": 50.830209,
+            "rtt_ms": 24.415792,
+            "first_video_ms": 133.524584,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 87,
+            "latency_ms": 39.475083,
+            "rtt_ms": 23.587167,
+            "first_video_ms": 150.163708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 88,
+            "latency_ms": 37.99575,
+            "rtt_ms": 23.465375,
+            "first_video_ms": 164.208167,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 89,
+            "latency_ms": 49.873708,
+            "rtt_ms": 24.455917,
+            "first_video_ms": 164.971958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 90,
+            "latency_ms": 40.489875,
+            "rtt_ms": 24.474584,
+            "first_video_ms": 173.922375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 91,
+            "latency_ms": 39.821792,
+            "rtt_ms": 24.488709,
+            "first_video_ms": 164.734333,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 92,
+            "latency_ms": 51.194667,
+            "rtt_ms": 24.430667,
+            "first_video_ms": 146.115083,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 93,
+            "latency_ms": 39.555208,
+            "rtt_ms": 24.387208,
+            "first_video_ms": 170.856333,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 94,
+            "latency_ms": 37.868792,
+            "rtt_ms": 23.88125,
+            "first_video_ms": 152.847417,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 95,
+            "latency_ms": 51.55375,
+            "rtt_ms": 24.398,
+            "first_video_ms": 165.811333,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 96,
+            "latency_ms": 53.66625,
+            "rtt_ms": 23.809958,
+            "first_video_ms": 143.396792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 97,
+            "latency_ms": 39.969208,
+            "rtt_ms": 24.45175,
+            "first_video_ms": 152.542875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 98,
+            "latency_ms": 49.598167,
+            "rtt_ms": 23.124208,
+            "first_video_ms": 140.3485,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 99,
+            "latency_ms": 38.153917,
+            "rtt_ms": 24.36475,
+            "first_video_ms": 152.999292,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 100,
+            "latency_ms": 38.662334,
+            "rtt_ms": 24.402958,
+            "first_video_ms": 156.196792,
+            "displays": 1,
+            "codecs": 2
+          }
+        ]
+      },
+      "after": {
+        "samples": 100,
+        "latency_median_ms": 63.757,
+        "latency_p95_ms": 77.474,
+        "latency_min_ms": 59.918,
+        "latency_max_ms": 85.109,
+        "rtt_median_ms": 24.401,
+        "rtt_p95_ms": 24.796,
+        "first_video_median_ms": 185.286,
+        "first_video_p95_ms": 412.428,
+        "displays": 1,
+        "codecs": 2,
+        "real_capture_video_samples": 100,
+        "raw": [
+          {
+            "sample": 1,
+            "latency_ms": 61.84825,
+            "rtt_ms": 23.434833,
+            "first_video_ms": 177.601125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 2,
+            "latency_ms": 65.545959,
+            "rtt_ms": 24.681375,
+            "first_video_ms": 183.993375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 3,
+            "latency_ms": 61.266417,
+            "rtt_ms": 24.805875,
+            "first_video_ms": 175.01325,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 4,
+            "latency_ms": 60.582667,
+            "rtt_ms": 24.45775,
+            "first_video_ms": 169.536125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 5,
+            "latency_ms": 65.08475,
+            "rtt_ms": 24.480167,
+            "first_video_ms": 184.181625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 6,
+            "latency_ms": 65.586,
+            "rtt_ms": 24.434125,
+            "first_video_ms": 184.132292,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 7,
+            "latency_ms": 60.406875,
+            "rtt_ms": 24.48825,
+            "first_video_ms": 405.581916,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 8,
+            "latency_ms": 65.217,
+            "rtt_ms": 23.648459,
+            "first_video_ms": 417.350708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 9,
+            "latency_ms": 63.100958,
+            "rtt_ms": 24.460334,
+            "first_video_ms": 177.970708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 10,
+            "latency_ms": 78.9975,
+            "rtt_ms": 24.567834,
+            "first_video_ms": 412.961166,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 11,
+            "latency_ms": 60.496958,
+            "rtt_ms": 24.550333,
+            "first_video_ms": 171.583333,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 12,
+            "latency_ms": 63.732208,
+            "rtt_ms": 23.514625,
+            "first_video_ms": 181.817458,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 13,
+            "latency_ms": 61.115042,
+            "rtt_ms": 24.541375,
+            "first_video_ms": 193.270125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 14,
+            "latency_ms": 80.39175,
+            "rtt_ms": 24.5875,
+            "first_video_ms": 165.7735,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 15,
+            "latency_ms": 75.409667,
+            "rtt_ms": 23.422917,
+            "first_video_ms": 330.042833,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 16,
+            "latency_ms": 61.846,
+            "rtt_ms": 24.220333,
+            "first_video_ms": 180.662791,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 17,
+            "latency_ms": 61.825709,
+            "rtt_ms": 24.569875,
+            "first_video_ms": 180.550042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 18,
+            "latency_ms": 62.84,
+            "rtt_ms": 23.855,
+            "first_video_ms": 176.860541,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 19,
+            "latency_ms": 78.137083,
+            "rtt_ms": 24.389417,
+            "first_video_ms": 192.060666,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 20,
+            "latency_ms": 62.755958,
+            "rtt_ms": 24.447042,
+            "first_video_ms": 186.182125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 21,
+            "latency_ms": 63.8655,
+            "rtt_ms": 23.792042,
+            "first_video_ms": 185.501416,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 22,
+            "latency_ms": 60.843875,
+            "rtt_ms": 24.066792,
+            "first_video_ms": 179.04725,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 23,
+            "latency_ms": 63.781167,
+            "rtt_ms": 23.669375,
+            "first_video_ms": 180.815125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 24,
+            "latency_ms": 65.04075,
+            "rtt_ms": 24.128709,
+            "first_video_ms": 179.078208,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 25,
+            "latency_ms": 62.223833,
+            "rtt_ms": 23.192708,
+            "first_video_ms": 197.647833,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 26,
+            "latency_ms": 62.29025,
+            "rtt_ms": 23.342625,
+            "first_video_ms": 407.70475,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 27,
+            "latency_ms": 65.204917,
+            "rtt_ms": 24.972208,
+            "first_video_ms": 184.124834,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 28,
+            "latency_ms": 76.959542,
+            "rtt_ms": 24.078042,
+            "first_video_ms": 170.107583,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 29,
+            "latency_ms": 63.442,
+            "rtt_ms": 23.49425,
+            "first_video_ms": 187.040792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 30,
+            "latency_ms": 62.185708,
+            "rtt_ms": 23.454375,
+            "first_video_ms": 199.122042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 31,
+            "latency_ms": 63.66625,
+            "rtt_ms": 23.226209,
+            "first_video_ms": 189.456167,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 32,
+            "latency_ms": 64.12825,
+            "rtt_ms": 23.338208,
+            "first_video_ms": 416.876,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 33,
+            "latency_ms": 72.012416,
+            "rtt_ms": 24.398208,
+            "first_video_ms": 190.0425,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 34,
+            "latency_ms": 63.821125,
+            "rtt_ms": 24.41325,
+            "first_video_ms": 179.354083,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 35,
+            "latency_ms": 63.112792,
+            "rtt_ms": 24.408708,
+            "first_video_ms": 179.543667,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 36,
+            "latency_ms": 75.834125,
+            "rtt_ms": 22.890875,
+            "first_video_ms": 171.193417,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 37,
+            "latency_ms": 59.917917,
+            "rtt_ms": 24.771417,
+            "first_video_ms": 176.657125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 38,
+            "latency_ms": 63.383167,
+            "rtt_ms": 24.463166,
+            "first_video_ms": 195.385209,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 39,
+            "latency_ms": 64.664792,
+            "rtt_ms": 24.532833,
+            "first_video_ms": 184.090542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 40,
+            "latency_ms": 63.131917,
+            "rtt_ms": 24.795625,
+            "first_video_ms": 186.646708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 41,
+            "latency_ms": 65.23875,
+            "rtt_ms": 24.333875,
+            "first_video_ms": 187.613708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 42,
+            "latency_ms": 64.996292,
+            "rtt_ms": 24.481667,
+            "first_video_ms": 192.456958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 43,
+            "latency_ms": 62.425375,
+            "rtt_ms": 22.425458,
+            "first_video_ms": 418.228792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 44,
+            "latency_ms": 65.420834,
+            "rtt_ms": 22.958667,
+            "first_video_ms": 189.287334,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 45,
+            "latency_ms": 63.067292,
+            "rtt_ms": 24.307583,
+            "first_video_ms": 181.667667,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 46,
+            "latency_ms": 61.888458,
+            "rtt_ms": 24.478583,
+            "first_video_ms": 166.364208,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 47,
+            "latency_ms": 65.486125,
+            "rtt_ms": 24.415959,
+            "first_video_ms": 197.51125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 48,
+            "latency_ms": 63.998709,
+            "rtt_ms": 24.37375,
+            "first_video_ms": 200.81175,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 49,
+            "latency_ms": 64.520416,
+            "rtt_ms": 24.493584,
+            "first_video_ms": 173.947416,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 50,
+            "latency_ms": 63.179542,
+            "rtt_ms": 24.307458,
+            "first_video_ms": 196.809583,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 51,
+            "latency_ms": 77.320583,
+            "rtt_ms": 23.435917,
+            "first_video_ms": 175.041083,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 52,
+            "latency_ms": 63.567,
+            "rtt_ms": 24.430417,
+            "first_video_ms": 185.553458,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 53,
+            "latency_ms": 60.93525,
+            "rtt_ms": 24.40375,
+            "first_video_ms": 173.692125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 54,
+            "latency_ms": 62.324291,
+            "rtt_ms": 24.566542,
+            "first_video_ms": 410.800541,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 55,
+            "latency_ms": 71.982417,
+            "rtt_ms": 23.713083,
+            "first_video_ms": 185.311583,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 56,
+            "latency_ms": 75.469208,
+            "rtt_ms": 24.450291,
+            "first_video_ms": 245.129625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 57,
+            "latency_ms": 62.331625,
+            "rtt_ms": 22.664917,
+            "first_video_ms": 197.220458,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 58,
+            "latency_ms": 67.936375,
+            "rtt_ms": 23.695625,
+            "first_video_ms": 202.466,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 59,
+            "latency_ms": 62.844792,
+            "rtt_ms": 24.429375,
+            "first_video_ms": 180.805,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 60,
+            "latency_ms": 75.813125,
+            "rtt_ms": 24.392667,
+            "first_video_ms": 301.196167,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 61,
+            "latency_ms": 65.905792,
+            "rtt_ms": 23.782667,
+            "first_video_ms": 187.344542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 62,
+            "latency_ms": 62.131666,
+            "rtt_ms": 24.513459,
+            "first_video_ms": 186.254,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 63,
+            "latency_ms": 63.301833,
+            "rtt_ms": 24.450417,
+            "first_video_ms": 185.497458,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 64,
+            "latency_ms": 77.47425,
+            "rtt_ms": 24.442792,
+            "first_video_ms": 168.460042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 65,
+            "latency_ms": 64.369708,
+            "rtt_ms": 24.404917,
+            "first_video_ms": 175.516625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 66,
+            "latency_ms": 61.67,
+            "rtt_ms": 24.802,
+            "first_video_ms": 411.976709,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 67,
+            "latency_ms": 71.756541,
+            "rtt_ms": 24.41825,
+            "first_video_ms": 197.530833,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 68,
+            "latency_ms": 61.997,
+            "rtt_ms": 24.852291,
+            "first_video_ms": 171.344125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 69,
+            "latency_ms": 63.614416,
+            "rtt_ms": 24.44475,
+            "first_video_ms": 181.156875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 70,
+            "latency_ms": 74.667125,
+            "rtt_ms": 23.032083,
+            "first_video_ms": 170.547833,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 71,
+            "latency_ms": 66.05275,
+            "rtt_ms": 23.795791,
+            "first_video_ms": 188.577208,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 72,
+            "latency_ms": 64.155084,
+            "rtt_ms": 24.374583,
+            "first_video_ms": 409.158959,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 73,
+            "latency_ms": 85.108584,
+            "rtt_ms": 24.434417,
+            "first_video_ms": 176.048625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 74,
+            "latency_ms": 75.395583,
+            "rtt_ms": 24.424584,
+            "first_video_ms": 171.712916,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 75,
+            "latency_ms": 76.668417,
+            "rtt_ms": 23.566959,
+            "first_video_ms": 173.194375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 76,
+            "latency_ms": 62.657917,
+            "rtt_ms": 24.45575,
+            "first_video_ms": 404.599584,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 77,
+            "latency_ms": 65.735417,
+            "rtt_ms": 24.370125,
+            "first_video_ms": 188.816917,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 78,
+            "latency_ms": 62.447792,
+            "rtt_ms": 24.423542,
+            "first_video_ms": 180.631417,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 79,
+            "latency_ms": 62.376542,
+            "rtt_ms": 24.388417,
+            "first_video_ms": 185.260792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 80,
+            "latency_ms": 62.407541,
+            "rtt_ms": 23.684166,
+            "first_video_ms": 187.241458,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 81,
+            "latency_ms": 64.550083,
+            "rtt_ms": 23.939916,
+            "first_video_ms": 205.31775,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 82,
+            "latency_ms": 62.854375,
+            "rtt_ms": 24.449542,
+            "first_video_ms": 179.865291,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 83,
+            "latency_ms": 62.716042,
+            "rtt_ms": 23.676958,
+            "first_video_ms": 181.026042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 84,
+            "latency_ms": 62.218625,
+            "rtt_ms": 24.389125,
+            "first_video_ms": 408.02775,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 85,
+            "latency_ms": 68.141208,
+            "rtt_ms": 24.417334,
+            "first_video_ms": 195.036625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 86,
+            "latency_ms": 64.493417,
+            "rtt_ms": 24.26075,
+            "first_video_ms": 181.573042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 87,
+            "latency_ms": 64.258625,
+            "rtt_ms": 24.585458,
+            "first_video_ms": 176.436667,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 88,
+            "latency_ms": 61.391167,
+            "rtt_ms": 24.460417,
+            "first_video_ms": 412.42775,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 89,
+            "latency_ms": 72.127459,
+            "rtt_ms": 23.593209,
+            "first_video_ms": 193.719834,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 90,
+            "latency_ms": 64.212167,
+            "rtt_ms": 24.475125,
+            "first_video_ms": 187.348083,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 91,
+            "latency_ms": 60.7285,
+            "rtt_ms": 23.392875,
+            "first_video_ms": 197.070084,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 92,
+            "latency_ms": 64.63025,
+            "rtt_ms": 24.479833,
+            "first_video_ms": 182.599959,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 93,
+            "latency_ms": 62.27275,
+            "rtt_ms": 24.425125,
+            "first_video_ms": 181.181333,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 94,
+            "latency_ms": 65.646542,
+            "rtt_ms": 24.38825,
+            "first_video_ms": 187.281458,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 95,
+            "latency_ms": 63.725709,
+            "rtt_ms": 24.41075,
+            "first_video_ms": 171.506959,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 96,
+            "latency_ms": 62.542167,
+            "rtt_ms": 24.45,
+            "first_video_ms": 174.078917,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 97,
+            "latency_ms": 62.652709,
+            "rtt_ms": 24.19275,
+            "first_video_ms": 174.708792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 98,
+            "latency_ms": 63.875833,
+            "rtt_ms": 23.409042,
+            "first_video_ms": 183.197,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 99,
+            "latency_ms": 63.909083,
+            "rtt_ms": 23.613833,
+            "first_video_ms": 179.10425,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 100,
+            "latency_ms": 61.182084,
+            "rtt_ms": 23.596125,
+            "first_video_ms": 189.269959,
+            "displays": 1,
+            "codecs": 2
+          }
+        ]
+      },
+      "judgement": {
+        "criterion": "after_latency_median_ms - baseline_latency_median_ms <= after_rtt_median_ms (unrounded medians; artifact fields rounded for display)",
+        "baseline_latency_median_ms": 42.134,
+        "after_latency_median_ms": 63.757,
+        "delta_median_ms": 21.623,
+        "after_rtt_median_ms": 24.401,
+        "baseline_rtt_median_ms": 24.384,
+        "delta_over_after_rtt": 0.8861,
+        "pass": true
+      }
+    },
+    {
+      "run": 2,
+      "order": [
+        "after",
+        "baseline"
+      ],
+      "baseline": {
+        "samples": 100,
+        "latency_median_ms": 49.497,
+        "latency_p95_ms": 52.745,
+        "latency_min_ms": 36.794,
+        "latency_max_ms": 63.459,
+        "rtt_median_ms": 24.385,
+        "rtt_p95_ms": 24.737,
+        "first_video_median_ms": 157.562,
+        "first_video_p95_ms": 378.556,
+        "displays": 1,
+        "codecs": 2,
+        "real_capture_video_samples": 100,
+        "raw": [
+          {
+            "sample": 1,
+            "latency_ms": 38.437333,
+            "rtt_ms": 23.638417,
+            "first_video_ms": 146.528958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 2,
+            "latency_ms": 39.558,
+            "rtt_ms": 24.265334,
+            "first_video_ms": 158.916792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 3,
+            "latency_ms": 51.180834,
+            "rtt_ms": 24.416666,
+            "first_video_ms": 146.514875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 4,
+            "latency_ms": 37.187875,
+            "rtt_ms": 24.424209,
+            "first_video_ms": 149.671958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 5,
+            "latency_ms": 38.149584,
+            "rtt_ms": 23.874875,
+            "first_video_ms": 149.250459,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 6,
+            "latency_ms": 50.598042,
+            "rtt_ms": 24.278167,
+            "first_video_ms": 139.569334,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 7,
+            "latency_ms": 50.654333,
+            "rtt_ms": 23.902,
+            "first_video_ms": 143.787666,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 8,
+            "latency_ms": 50.847792,
+            "rtt_ms": 24.029875,
+            "first_video_ms": 378.162125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 9,
+            "latency_ms": 51.493084,
+            "rtt_ms": 24.594333,
+            "first_video_ms": 174.450959,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 10,
+            "latency_ms": 38.052,
+            "rtt_ms": 24.426833,
+            "first_video_ms": 155.53175,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 11,
+            "latency_ms": 39.312042,
+            "rtt_ms": 24.455667,
+            "first_video_ms": 154.838458,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 12,
+            "latency_ms": 50.383542,
+            "rtt_ms": 23.426417,
+            "first_video_ms": 148.290375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 13,
+            "latency_ms": 51.425542,
+            "rtt_ms": 23.406,
+            "first_video_ms": 144.81375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 14,
+            "latency_ms": 36.793541,
+            "rtt_ms": 23.819416,
+            "first_video_ms": 148.842916,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 15,
+            "latency_ms": 36.796167,
+            "rtt_ms": 24.39375,
+            "first_video_ms": 156.0775,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 16,
+            "latency_ms": 40.148583,
+            "rtt_ms": 24.442875,
+            "first_video_ms": 170.262167,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 17,
+            "latency_ms": 52.009709,
+            "rtt_ms": 24.439,
+            "first_video_ms": 168.408084,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 18,
+            "latency_ms": 51.873666,
+            "rtt_ms": 24.41975,
+            "first_video_ms": 134.731333,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 19,
+            "latency_ms": 38.275125,
+            "rtt_ms": 22.506834,
+            "first_video_ms": 174.979417,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 20,
+            "latency_ms": 40.5545,
+            "rtt_ms": 24.39875,
+            "first_video_ms": 176.067833,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 21,
+            "latency_ms": 38.982792,
+            "rtt_ms": 23.663125,
+            "first_video_ms": 154.689542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 22,
+            "latency_ms": 38.119583,
+            "rtt_ms": 23.664291,
+            "first_video_ms": 155.118125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 23,
+            "latency_ms": 39.463292,
+            "rtt_ms": 24.422208,
+            "first_video_ms": 152.878792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 24,
+            "latency_ms": 37.8075,
+            "rtt_ms": 24.407458,
+            "first_video_ms": 162.002375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 25,
+            "latency_ms": 39.724417,
+            "rtt_ms": 24.38325,
+            "first_video_ms": 168.498875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 26,
+            "latency_ms": 49.629042,
+            "rtt_ms": 24.414042,
+            "first_video_ms": 141.847792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 27,
+            "latency_ms": 37.8875,
+            "rtt_ms": 24.413166,
+            "first_video_ms": 388.198958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 28,
+            "latency_ms": 46.098292,
+            "rtt_ms": 24.461375,
+            "first_video_ms": 160.389042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 29,
+            "latency_ms": 49.006459,
+            "rtt_ms": 24.505542,
+            "first_video_ms": 221.12125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 30,
+            "latency_ms": 40.026958,
+            "rtt_ms": 23.942208,
+            "first_video_ms": 155.925542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 31,
+            "latency_ms": 50.939417,
+            "rtt_ms": 24.421458,
+            "first_video_ms": 143.45725,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 32,
+            "latency_ms": 49.8895,
+            "rtt_ms": 24.4465,
+            "first_video_ms": 144.47475,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 33,
+            "latency_ms": 50.334666,
+            "rtt_ms": 24.742167,
+            "first_video_ms": 140.972708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 34,
+            "latency_ms": 37.600709,
+            "rtt_ms": 23.416,
+            "first_video_ms": 166.620334,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 35,
+            "latency_ms": 51.986834,
+            "rtt_ms": 24.243583,
+            "first_video_ms": 382.851167,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 36,
+            "latency_ms": 62.4445,
+            "rtt_ms": 24.50975,
+            "first_video_ms": 157.748084,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 37,
+            "latency_ms": 51.5145,
+            "rtt_ms": 24.065583,
+            "first_video_ms": 227.084084,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 38,
+            "latency_ms": 42.224166,
+            "rtt_ms": 24.430167,
+            "first_video_ms": 156.75675,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 39,
+            "latency_ms": 49.687875,
+            "rtt_ms": 24.428667,
+            "first_video_ms": 170.060208,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 40,
+            "latency_ms": 52.318875,
+            "rtt_ms": 24.838042,
+            "first_video_ms": 372.200625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 41,
+            "latency_ms": 38.328291,
+            "rtt_ms": 24.170667,
+            "first_video_ms": 162.342708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 42,
+            "latency_ms": 38.866458,
+            "rtt_ms": 24.42175,
+            "first_video_ms": 174.781583,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 43,
+            "latency_ms": 52.022958,
+            "rtt_ms": 24.505208,
+            "first_video_ms": 145.562708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 44,
+            "latency_ms": 51.0635,
+            "rtt_ms": 23.692917,
+            "first_video_ms": 138.008125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 45,
+            "latency_ms": 50.369958,
+            "rtt_ms": 23.798667,
+            "first_video_ms": 377.454208,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 46,
+            "latency_ms": 39.090667,
+            "rtt_ms": 24.487792,
+            "first_video_ms": 156.923917,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 47,
+            "latency_ms": 36.825291,
+            "rtt_ms": 24.466125,
+            "first_video_ms": 145.0315,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 48,
+            "latency_ms": 49.365834,
+            "rtt_ms": 24.425958,
+            "first_video_ms": 146.289292,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 49,
+            "latency_ms": 51.987833,
+            "rtt_ms": 24.338958,
+            "first_video_ms": 207.024166,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 50,
+            "latency_ms": 52.744583,
+            "rtt_ms": 24.184667,
+            "first_video_ms": 239.119208,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 51,
+            "latency_ms": 52.35125,
+            "rtt_ms": 22.982791,
+            "first_video_ms": 143.747458,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 52,
+            "latency_ms": 48.486333,
+            "rtt_ms": 23.730584,
+            "first_video_ms": 142.201458,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 53,
+            "latency_ms": 51.152875,
+            "rtt_ms": 24.429667,
+            "first_video_ms": 144.697208,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 54,
+            "latency_ms": 51.688166,
+            "rtt_ms": 24.440708,
+            "first_video_ms": 184.065416,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 55,
+            "latency_ms": 40.847916,
+            "rtt_ms": 24.108583,
+            "first_video_ms": 164.951041,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 56,
+            "latency_ms": 51.192208,
+            "rtt_ms": 24.810334,
+            "first_video_ms": 305.273083,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 57,
+            "latency_ms": 40.098917,
+            "rtt_ms": 24.4835,
+            "first_video_ms": 164.195334,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 58,
+            "latency_ms": 38.422542,
+            "rtt_ms": 22.388417,
+            "first_video_ms": 169.862792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 59,
+            "latency_ms": 50.593875,
+            "rtt_ms": 22.750125,
+            "first_video_ms": 173.189666,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 60,
+            "latency_ms": 48.960875,
+            "rtt_ms": 23.605042,
+            "first_video_ms": 140.879667,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 61,
+            "latency_ms": 51.408083,
+            "rtt_ms": 23.7435,
+            "first_video_ms": 168.181792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 62,
+            "latency_ms": 51.225875,
+            "rtt_ms": 24.043583,
+            "first_video_ms": 378.07375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 63,
+            "latency_ms": 45.555209,
+            "rtt_ms": 24.525291,
+            "first_video_ms": 182.014042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 64,
+            "latency_ms": 39.083417,
+            "rtt_ms": 23.743958,
+            "first_video_ms": 388.054709,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 65,
+            "latency_ms": 46.032541,
+            "rtt_ms": 24.485875,
+            "first_video_ms": 157.48325,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 66,
+            "latency_ms": 39.752334,
+            "rtt_ms": 23.888625,
+            "first_video_ms": 386.591917,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 67,
+            "latency_ms": 48.802666,
+            "rtt_ms": 23.82675,
+            "first_video_ms": 172.043875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 68,
+            "latency_ms": 39.040458,
+            "rtt_ms": 24.555375,
+            "first_video_ms": 171.23575,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 69,
+            "latency_ms": 39.753083,
+            "rtt_ms": 24.479791,
+            "first_video_ms": 149.324583,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 70,
+            "latency_ms": 50.920959,
+            "rtt_ms": 24.365125,
+            "first_video_ms": 164.492209,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 71,
+            "latency_ms": 53.938167,
+            "rtt_ms": 23.57875,
+            "first_video_ms": 145.289959,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 72,
+            "latency_ms": 38.197167,
+            "rtt_ms": 24.4555,
+            "first_video_ms": 157.106542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 73,
+            "latency_ms": 50.021417,
+            "rtt_ms": 24.805625,
+            "first_video_ms": 369.043292,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 74,
+            "latency_ms": 44.543917,
+            "rtt_ms": 23.766917,
+            "first_video_ms": 157.640583,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 75,
+            "latency_ms": 51.70825,
+            "rtt_ms": 24.100375,
+            "first_video_ms": 164.305042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 76,
+            "latency_ms": 50.593708,
+            "rtt_ms": 23.161583,
+            "first_video_ms": 142.407083,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 77,
+            "latency_ms": 38.227625,
+            "rtt_ms": 24.377917,
+            "first_video_ms": 153.808417,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 78,
+            "latency_ms": 48.704083,
+            "rtt_ms": 23.687459,
+            "first_video_ms": 145.454958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 79,
+            "latency_ms": 51.701042,
+            "rtt_ms": 22.653167,
+            "first_video_ms": 157.9485,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 80,
+            "latency_ms": 50.312208,
+            "rtt_ms": 24.074334,
+            "first_video_ms": 349.618375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 81,
+            "latency_ms": 41.533,
+            "rtt_ms": 24.410958,
+            "first_video_ms": 161.940708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 82,
+            "latency_ms": 37.861792,
+            "rtt_ms": 24.386041,
+            "first_video_ms": 174.958792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 83,
+            "latency_ms": 51.582625,
+            "rtt_ms": 24.705833,
+            "first_video_ms": 152.425708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 84,
+            "latency_ms": 48.641,
+            "rtt_ms": 24.268542,
+            "first_video_ms": 378.556375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 85,
+            "latency_ms": 63.459166,
+            "rtt_ms": 23.604,
+            "first_video_ms": 163.410458,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 86,
+            "latency_ms": 50.518792,
+            "rtt_ms": 23.633125,
+            "first_video_ms": 373.390708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 87,
+            "latency_ms": 49.684042,
+            "rtt_ms": 24.4835,
+            "first_video_ms": 170.182,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 88,
+            "latency_ms": 50.461875,
+            "rtt_ms": 22.056,
+            "first_video_ms": 157.768125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 89,
+            "latency_ms": 50.44075,
+            "rtt_ms": 24.460708,
+            "first_video_ms": 143.912375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 90,
+            "latency_ms": 39.289709,
+            "rtt_ms": 24.494416,
+            "first_video_ms": 173.48975,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 91,
+            "latency_ms": 53.260875,
+            "rtt_ms": 24.289458,
+            "first_video_ms": 147.705291,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 92,
+            "latency_ms": 50.596416,
+            "rtt_ms": 24.474125,
+            "first_video_ms": 145.469666,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 93,
+            "latency_ms": 38.822542,
+            "rtt_ms": 23.696292,
+            "first_video_ms": 157.246625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 94,
+            "latency_ms": 50.58875,
+            "rtt_ms": 22.729625,
+            "first_video_ms": 147.09275,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 95,
+            "latency_ms": 50.361,
+            "rtt_ms": 24.424041,
+            "first_video_ms": 142.6935,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 96,
+            "latency_ms": 39.660416,
+            "rtt_ms": 24.118291,
+            "first_video_ms": 157.149166,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 97,
+            "latency_ms": 50.052083,
+            "rtt_ms": 24.528375,
+            "first_video_ms": 135.021416,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 98,
+            "latency_ms": 39.135417,
+            "rtt_ms": 24.650875,
+            "first_video_ms": 155.47725,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 99,
+            "latency_ms": 50.627583,
+            "rtt_ms": 24.438958,
+            "first_video_ms": 134.817625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 100,
+            "latency_ms": 49.659042,
+            "rtt_ms": 24.736667,
+            "first_video_ms": 148.357167,
+            "displays": 1,
+            "codecs": 2
+          }
+        ]
+      },
+      "after": {
+        "samples": 100,
+        "latency_median_ms": 63.361,
+        "latency_p95_ms": 72.313,
+        "latency_min_ms": 59.367,
+        "latency_max_ms": 77.607,
+        "rtt_median_ms": 24.397,
+        "rtt_p95_ms": 24.714,
+        "first_video_median_ms": 182.327,
+        "first_video_p95_ms": 414.229,
+        "displays": 1,
+        "codecs": 2,
+        "real_capture_video_samples": 100,
+        "raw": [
+          {
+            "sample": 1,
+            "latency_ms": 64.34525,
+            "rtt_ms": 23.676916,
+            "first_video_ms": 180.369083,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 2,
+            "latency_ms": 63.274875,
+            "rtt_ms": 24.334,
+            "first_video_ms": 180.430084,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 3,
+            "latency_ms": 62.811,
+            "rtt_ms": 23.547292,
+            "first_video_ms": 181.839541,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 4,
+            "latency_ms": 62.716208,
+            "rtt_ms": 24.007917,
+            "first_video_ms": 178.4355,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 5,
+            "latency_ms": 59.367125,
+            "rtt_ms": 24.417917,
+            "first_video_ms": 167.216375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 6,
+            "latency_ms": 63.532667,
+            "rtt_ms": 23.6275,
+            "first_video_ms": 183.9915,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 7,
+            "latency_ms": 64.038667,
+            "rtt_ms": 23.654458,
+            "first_video_ms": 179.776583,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 8,
+            "latency_ms": 63.515583,
+            "rtt_ms": 24.165542,
+            "first_video_ms": 286.652958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 9,
+            "latency_ms": 70.535125,
+            "rtt_ms": 24.458791,
+            "first_video_ms": 190.693209,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 10,
+            "latency_ms": 76.396333,
+            "rtt_ms": 24.445375,
+            "first_video_ms": 170.38275,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 11,
+            "latency_ms": 63.680167,
+            "rtt_ms": 24.438542,
+            "first_video_ms": 182.58,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 12,
+            "latency_ms": 60.935209,
+            "rtt_ms": 22.671583,
+            "first_video_ms": 161.656209,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 13,
+            "latency_ms": 62.248709,
+            "rtt_ms": 24.837708,
+            "first_video_ms": 180.856209,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 14,
+            "latency_ms": 62.691625,
+            "rtt_ms": 24.180667,
+            "first_video_ms": 182.57125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 15,
+            "latency_ms": 65.126875,
+            "rtt_ms": 24.386625,
+            "first_video_ms": 184.056542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 16,
+            "latency_ms": 62.458792,
+            "rtt_ms": 23.468959,
+            "first_video_ms": 204.626834,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 17,
+            "latency_ms": 64.1745,
+            "rtt_ms": 24.512167,
+            "first_video_ms": 181.993959,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 18,
+            "latency_ms": 63.091416,
+            "rtt_ms": 24.436291,
+            "first_video_ms": 206.278625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 19,
+            "latency_ms": 62.375875,
+            "rtt_ms": 24.714417,
+            "first_video_ms": 408.869375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 20,
+            "latency_ms": 63.891292,
+            "rtt_ms": 24.490542,
+            "first_video_ms": 178.449834,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 21,
+            "latency_ms": 63.221583,
+            "rtt_ms": 24.456958,
+            "first_video_ms": 200.092375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 22,
+            "latency_ms": 63.462458,
+            "rtt_ms": 24.515375,
+            "first_video_ms": 172.827625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 23,
+            "latency_ms": 62.714541,
+            "rtt_ms": 24.792291,
+            "first_video_ms": 181.547291,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 24,
+            "latency_ms": 63.681584,
+            "rtt_ms": 24.42125,
+            "first_video_ms": 195.534375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 25,
+            "latency_ms": 64.35675,
+            "rtt_ms": 24.671583,
+            "first_video_ms": 192.21375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 26,
+            "latency_ms": 61.628667,
+            "rtt_ms": 24.429291,
+            "first_video_ms": 172.76875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 27,
+            "latency_ms": 63.124625,
+            "rtt_ms": 24.38125,
+            "first_video_ms": 170.021709,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 28,
+            "latency_ms": 63.390458,
+            "rtt_ms": 24.471834,
+            "first_video_ms": 175.957125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 29,
+            "latency_ms": 61.75075,
+            "rtt_ms": 23.744042,
+            "first_video_ms": 182.598459,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 30,
+            "latency_ms": 63.544958,
+            "rtt_ms": 24.424917,
+            "first_video_ms": 175.416917,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 31,
+            "latency_ms": 62.875375,
+            "rtt_ms": 24.592375,
+            "first_video_ms": 174.330042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 32,
+            "latency_ms": 61.294584,
+            "rtt_ms": 23.437458,
+            "first_video_ms": 266.967042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 33,
+            "latency_ms": 64.563833,
+            "rtt_ms": 24.3955,
+            "first_video_ms": 179.230416,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 34,
+            "latency_ms": 65.209167,
+            "rtt_ms": 24.422958,
+            "first_video_ms": 177.457292,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 35,
+            "latency_ms": 64.433334,
+            "rtt_ms": 24.373292,
+            "first_video_ms": 199.310209,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 36,
+            "latency_ms": 62.910209,
+            "rtt_ms": 22.976042,
+            "first_video_ms": 183.3425,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 37,
+            "latency_ms": 66.679667,
+            "rtt_ms": 23.025333,
+            "first_video_ms": 181.636958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 38,
+            "latency_ms": 63.523625,
+            "rtt_ms": 24.877,
+            "first_video_ms": 180.020208,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 39,
+            "latency_ms": 62.3055,
+            "rtt_ms": 24.353167,
+            "first_video_ms": 181.664625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 40,
+            "latency_ms": 62.496292,
+            "rtt_ms": 23.70375,
+            "first_video_ms": 175.871833,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 41,
+            "latency_ms": 63.710667,
+            "rtt_ms": 23.509792,
+            "first_video_ms": 177.707667,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 42,
+            "latency_ms": 66.901791,
+            "rtt_ms": 23.464875,
+            "first_video_ms": 197.981708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 43,
+            "latency_ms": 77.607333,
+            "rtt_ms": 24.516584,
+            "first_video_ms": 163.195125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 44,
+            "latency_ms": 62.501708,
+            "rtt_ms": 24.512166,
+            "first_video_ms": 175.84225,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 45,
+            "latency_ms": 66.476541,
+            "rtt_ms": 23.583875,
+            "first_video_ms": 406.3155,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 46,
+            "latency_ms": 68.392375,
+            "rtt_ms": 24.479625,
+            "first_video_ms": 185.617167,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 47,
+            "latency_ms": 62.14075,
+            "rtt_ms": 24.556209,
+            "first_video_ms": 179.989542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 48,
+            "latency_ms": 63.782167,
+            "rtt_ms": 24.38625,
+            "first_video_ms": 184.023833,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 49,
+            "latency_ms": 63.145458,
+            "rtt_ms": 22.598959,
+            "first_video_ms": 271.657291,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 50,
+            "latency_ms": 63.708625,
+            "rtt_ms": 24.449375,
+            "first_video_ms": 182.817333,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 51,
+            "latency_ms": 63.934459,
+            "rtt_ms": 24.44075,
+            "first_video_ms": 177.2505,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 52,
+            "latency_ms": 61.481625,
+            "rtt_ms": 24.555458,
+            "first_video_ms": 173.081375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 53,
+            "latency_ms": 64.185542,
+            "rtt_ms": 24.3995,
+            "first_video_ms": 191.106167,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 54,
+            "latency_ms": 61.644583,
+            "rtt_ms": 22.675625,
+            "first_video_ms": 177.52875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 55,
+            "latency_ms": 62.612334,
+            "rtt_ms": 23.989541,
+            "first_video_ms": 340.7645,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 56,
+            "latency_ms": 71.688166,
+            "rtt_ms": 24.383875,
+            "first_video_ms": 417.433291,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 57,
+            "latency_ms": 72.000208,
+            "rtt_ms": 23.879083,
+            "first_video_ms": 182.895791,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 58,
+            "latency_ms": 61.941292,
+            "rtt_ms": 24.379916,
+            "first_video_ms": 167.302875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 59,
+            "latency_ms": 65.166667,
+            "rtt_ms": 24.256459,
+            "first_video_ms": 180.722792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 60,
+            "latency_ms": 62.03325,
+            "rtt_ms": 23.4795,
+            "first_video_ms": 182.487709,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 61,
+            "latency_ms": 63.042125,
+            "rtt_ms": 23.923083,
+            "first_video_ms": 182.165875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 62,
+            "latency_ms": 63.199875,
+            "rtt_ms": 24.318,
+            "first_video_ms": 182.119375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 63,
+            "latency_ms": 64.604458,
+            "rtt_ms": 23.373125,
+            "first_video_ms": 173.393,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 64,
+            "latency_ms": 62.481083,
+            "rtt_ms": 24.499708,
+            "first_video_ms": 253.21125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 65,
+            "latency_ms": 65.449625,
+            "rtt_ms": 24.437958,
+            "first_video_ms": 182.099666,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 66,
+            "latency_ms": 62.1635,
+            "rtt_ms": 23.598917,
+            "first_video_ms": 198.535083,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 67,
+            "latency_ms": 60.649792,
+            "rtt_ms": 22.781333,
+            "first_video_ms": 414.228542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 68,
+            "latency_ms": 65.468459,
+            "rtt_ms": 24.413958,
+            "first_video_ms": 207.338542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 69,
+            "latency_ms": 61.285791,
+            "rtt_ms": 23.572,
+            "first_video_ms": 176.210208,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 70,
+            "latency_ms": 61.696583,
+            "rtt_ms": 24.434,
+            "first_video_ms": 165.906375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 71,
+            "latency_ms": 75.172,
+            "rtt_ms": 23.528416,
+            "first_video_ms": 167.671958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 72,
+            "latency_ms": 67.482084,
+            "rtt_ms": 24.5225,
+            "first_video_ms": 416.909875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 73,
+            "latency_ms": 66.872875,
+            "rtt_ms": 24.422084,
+            "first_video_ms": 180.008708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 74,
+            "latency_ms": 62.433584,
+            "rtt_ms": 23.90875,
+            "first_video_ms": 171.071917,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 75,
+            "latency_ms": 62.197459,
+            "rtt_ms": 23.620875,
+            "first_video_ms": 411.8035,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 76,
+            "latency_ms": 61.14075,
+            "rtt_ms": 23.518584,
+            "first_video_ms": 175.51025,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 77,
+            "latency_ms": 61.349,
+            "rtt_ms": 23.724625,
+            "first_video_ms": 195.7615,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 78,
+            "latency_ms": 62.617667,
+            "rtt_ms": 24.477042,
+            "first_video_ms": 201.197667,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 79,
+            "latency_ms": 61.091583,
+            "rtt_ms": 23.621167,
+            "first_video_ms": 176.694,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 80,
+            "latency_ms": 62.903083,
+            "rtt_ms": 24.3985,
+            "first_video_ms": 178.824792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 81,
+            "latency_ms": 61.9945,
+            "rtt_ms": 23.613208,
+            "first_video_ms": 181.368708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 82,
+            "latency_ms": 64.490125,
+            "rtt_ms": 24.421209,
+            "first_video_ms": 196.863541,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 83,
+            "latency_ms": 63.396,
+            "rtt_ms": 24.444,
+            "first_video_ms": 200.964542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 84,
+            "latency_ms": 62.902917,
+            "rtt_ms": 24.43475,
+            "first_video_ms": 406.594042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 85,
+            "latency_ms": 67.019709,
+            "rtt_ms": 24.378875,
+            "first_video_ms": 188.929292,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 86,
+            "latency_ms": 60.397542,
+            "rtt_ms": 24.442917,
+            "first_video_ms": 162.263417,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 87,
+            "latency_ms": 64.351958,
+            "rtt_ms": 23.632625,
+            "first_video_ms": 186.115,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 88,
+            "latency_ms": 66.065708,
+            "rtt_ms": 24.459,
+            "first_video_ms": 206.264417,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 89,
+            "latency_ms": 63.330708,
+            "rtt_ms": 24.463209,
+            "first_video_ms": 173.848208,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 90,
+            "latency_ms": 63.406209,
+            "rtt_ms": 22.844042,
+            "first_video_ms": 417.233875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 91,
+            "latency_ms": 72.313125,
+            "rtt_ms": 24.40875,
+            "first_video_ms": 186.2525,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 92,
+            "latency_ms": 61.188375,
+            "rtt_ms": 24.068875,
+            "first_video_ms": 408.63325,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 93,
+            "latency_ms": 69.780417,
+            "rtt_ms": 24.662417,
+            "first_video_ms": 192.263042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 94,
+            "latency_ms": 62.129584,
+            "rtt_ms": 24.449625,
+            "first_video_ms": 180.763084,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 95,
+            "latency_ms": 62.613209,
+            "rtt_ms": 24.441375,
+            "first_video_ms": 182.697834,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 96,
+            "latency_ms": 64.541458,
+            "rtt_ms": 23.50675,
+            "first_video_ms": 408.642875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 97,
+            "latency_ms": 62.378542,
+            "rtt_ms": 24.406042,
+            "first_video_ms": 167.188167,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 98,
+            "latency_ms": 63.420208,
+            "rtt_ms": 24.818459,
+            "first_video_ms": 410.057167,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 99,
+            "latency_ms": 72.424417,
+            "rtt_ms": 24.437625,
+            "first_video_ms": 196.009375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 100,
+            "latency_ms": 64.375292,
+            "rtt_ms": 24.458334,
+            "first_video_ms": 418.859292,
+            "displays": 1,
+            "codecs": 2
+          }
+        ]
+      },
+      "judgement": {
+        "criterion": "after_latency_median_ms - baseline_latency_median_ms <= after_rtt_median_ms (unrounded medians; artifact fields rounded for display)",
+        "baseline_latency_median_ms": 49.497,
+        "after_latency_median_ms": 63.361,
+        "delta_median_ms": 13.863,
+        "after_rtt_median_ms": 24.397,
+        "baseline_rtt_median_ms": 24.385,
+        "delta_over_after_rtt": 0.5682,
+        "pass": true
+      }
+    },
+    {
+      "run": 3,
+      "order": [
+        "baseline",
+        "after"
+      ],
+      "baseline": {
+        "samples": 100,
+        "latency_median_ms": 43.528,
+        "latency_p95_ms": 54.318,
+        "latency_min_ms": 35.953,
+        "latency_max_ms": 57.489,
+        "rtt_median_ms": 24.164,
+        "rtt_p95_ms": 24.652,
+        "first_video_median_ms": 156.8,
+        "first_video_p95_ms": 378.876,
+        "displays": 1,
+        "codecs": 2,
+        "real_capture_video_samples": 100,
+        "raw": [
+          {
+            "sample": 1,
+            "latency_ms": 40.165917,
+            "rtt_ms": 24.711042,
+            "first_video_ms": 293.54675,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 2,
+            "latency_ms": 44.9545,
+            "rtt_ms": 24.448875,
+            "first_video_ms": 167.499416,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 3,
+            "latency_ms": 52.965542,
+            "rtt_ms": 24.43125,
+            "first_video_ms": 282.680167,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 4,
+            "latency_ms": 43.16125,
+            "rtt_ms": 24.425875,
+            "first_video_ms": 158.92175,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 5,
+            "latency_ms": 52.147833,
+            "rtt_ms": 24.484917,
+            "first_video_ms": 145.503166,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 6,
+            "latency_ms": 52.357917,
+            "rtt_ms": 24.269875,
+            "first_video_ms": 159.914292,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 7,
+            "latency_ms": 54.135417,
+            "rtt_ms": 23.710334,
+            "first_video_ms": 145.209959,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 8,
+            "latency_ms": 40.699917,
+            "rtt_ms": 24.429791,
+            "first_video_ms": 182.312,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 9,
+            "latency_ms": 54.492708,
+            "rtt_ms": 24.441584,
+            "first_video_ms": 155.925708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 10,
+            "latency_ms": 40.066167,
+            "rtt_ms": 23.447833,
+            "first_video_ms": 157.779334,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 11,
+            "latency_ms": 52.388708,
+            "rtt_ms": 24.389958,
+            "first_video_ms": 137.661417,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 12,
+            "latency_ms": 52.899,
+            "rtt_ms": 24.438708,
+            "first_video_ms": 184.155291,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 13,
+            "latency_ms": 50.737875,
+            "rtt_ms": 24.841041,
+            "first_video_ms": 136.259916,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 14,
+            "latency_ms": 49.358417,
+            "rtt_ms": 24.460625,
+            "first_video_ms": 166.782792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 15,
+            "latency_ms": 41.923416,
+            "rtt_ms": 23.746125,
+            "first_video_ms": 153.853625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 16,
+            "latency_ms": 41.518958,
+            "rtt_ms": 24.40025,
+            "first_video_ms": 156.976083,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 17,
+            "latency_ms": 49.34375,
+            "rtt_ms": 23.811,
+            "first_video_ms": 149.122542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 18,
+            "latency_ms": 41.493917,
+            "rtt_ms": 24.817375,
+            "first_video_ms": 152.747792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 19,
+            "latency_ms": 52.0355,
+            "rtt_ms": 23.782083,
+            "first_video_ms": 132.778209,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 20,
+            "latency_ms": 43.33425,
+            "rtt_ms": 23.852917,
+            "first_video_ms": 149.172417,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 21,
+            "latency_ms": 43.157875,
+            "rtt_ms": 24.481125,
+            "first_video_ms": 159.368792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 22,
+            "latency_ms": 38.999708,
+            "rtt_ms": 23.718792,
+            "first_video_ms": 190.652125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 23,
+            "latency_ms": 42.7795,
+            "rtt_ms": 24.183709,
+            "first_video_ms": 163.792209,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 24,
+            "latency_ms": 35.95275,
+            "rtt_ms": 23.672833,
+            "first_video_ms": 155.9635,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 25,
+            "latency_ms": 41.220542,
+            "rtt_ms": 23.682583,
+            "first_video_ms": 160.999625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 26,
+            "latency_ms": 52.991416,
+            "rtt_ms": 24.420708,
+            "first_video_ms": 147.862458,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 27,
+            "latency_ms": 54.21575,
+            "rtt_ms": 24.414667,
+            "first_video_ms": 142.169542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 28,
+            "latency_ms": 39.734333,
+            "rtt_ms": 24.458833,
+            "first_video_ms": 160.198625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 29,
+            "latency_ms": 53.578417,
+            "rtt_ms": 24.459334,
+            "first_video_ms": 378.54275,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 30,
+            "latency_ms": 49.490917,
+            "rtt_ms": 23.469125,
+            "first_video_ms": 168.05225,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 31,
+            "latency_ms": 40.485709,
+            "rtt_ms": 24.475542,
+            "first_video_ms": 145.754,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 32,
+            "latency_ms": 51.70425,
+            "rtt_ms": 23.499084,
+            "first_video_ms": 146.060291,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 33,
+            "latency_ms": 36.475208,
+            "rtt_ms": 24.484083,
+            "first_video_ms": 159.07425,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 34,
+            "latency_ms": 38.904791,
+            "rtt_ms": 23.959083,
+            "first_video_ms": 148.182583,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 35,
+            "latency_ms": 52.842416,
+            "rtt_ms": 24.46325,
+            "first_video_ms": 136.718958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 36,
+            "latency_ms": 42.024584,
+            "rtt_ms": 24.132875,
+            "first_video_ms": 142.369292,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 37,
+            "latency_ms": 40.38975,
+            "rtt_ms": 24.421541,
+            "first_video_ms": 152.5825,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 38,
+            "latency_ms": 40.454792,
+            "rtt_ms": 24.42825,
+            "first_video_ms": 148.021458,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 39,
+            "latency_ms": 51.066083,
+            "rtt_ms": 24.428542,
+            "first_video_ms": 148.132125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 40,
+            "latency_ms": 42.257667,
+            "rtt_ms": 23.6395,
+            "first_video_ms": 150.663083,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 41,
+            "latency_ms": 41.74625,
+            "rtt_ms": 24.045291,
+            "first_video_ms": 165.108875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 42,
+            "latency_ms": 39.971875,
+            "rtt_ms": 24.457166,
+            "first_video_ms": 387.985083,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 43,
+            "latency_ms": 57.488833,
+            "rtt_ms": 23.651833,
+            "first_video_ms": 151.963291,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 44,
+            "latency_ms": 39.668125,
+            "rtt_ms": 23.893,
+            "first_video_ms": 388.879708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 45,
+            "latency_ms": 48.687,
+            "rtt_ms": 23.705875,
+            "first_video_ms": 176.509542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 46,
+            "latency_ms": 43.7215,
+            "rtt_ms": 23.837709,
+            "first_video_ms": 165.921875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 47,
+            "latency_ms": 51.565167,
+            "rtt_ms": 24.358541,
+            "first_video_ms": 145.630792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 48,
+            "latency_ms": 42.992417,
+            "rtt_ms": 23.718875,
+            "first_video_ms": 385.221917,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 49,
+            "latency_ms": 52.9105,
+            "rtt_ms": 23.815417,
+            "first_video_ms": 183.369542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 50,
+            "latency_ms": 50.440792,
+            "rtt_ms": 23.738625,
+            "first_video_ms": 147.211667,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 51,
+            "latency_ms": 53.102,
+            "rtt_ms": 24.467083,
+            "first_video_ms": 144.687125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 52,
+            "latency_ms": 51.362792,
+            "rtt_ms": 24.3905,
+            "first_video_ms": 137.634959,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 53,
+            "latency_ms": 39.329417,
+            "rtt_ms": 23.646583,
+            "first_video_ms": 148.923334,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 54,
+            "latency_ms": 40.516417,
+            "rtt_ms": 23.716625,
+            "first_video_ms": 149.34725,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 55,
+            "latency_ms": 41.42825,
+            "rtt_ms": 22.894708,
+            "first_video_ms": 154.196625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 56,
+            "latency_ms": 40.731625,
+            "rtt_ms": 24.642791,
+            "first_video_ms": 291.539875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 57,
+            "latency_ms": 48.056542,
+            "rtt_ms": 23.555625,
+            "first_video_ms": 174.282333,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 58,
+            "latency_ms": 51.499417,
+            "rtt_ms": 23.677958,
+            "first_video_ms": 142.863958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 59,
+            "latency_ms": 41.508583,
+            "rtt_ms": 23.599917,
+            "first_video_ms": 378.875541,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 60,
+            "latency_ms": 56.149167,
+            "rtt_ms": 23.896083,
+            "first_video_ms": 201.501917,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 61,
+            "latency_ms": 52.196625,
+            "rtt_ms": 23.42675,
+            "first_video_ms": 138.646458,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 62,
+            "latency_ms": 41.351792,
+            "rtt_ms": 23.80825,
+            "first_video_ms": 170.335125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 63,
+            "latency_ms": 40.708792,
+            "rtt_ms": 23.680334,
+            "first_video_ms": 151.571542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 64,
+            "latency_ms": 50.600291,
+            "rtt_ms": 24.445583,
+            "first_video_ms": 374.199375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 65,
+            "latency_ms": 56.413708,
+            "rtt_ms": 24.513417,
+            "first_video_ms": 151.871083,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 66,
+            "latency_ms": 41.107667,
+            "rtt_ms": 23.668875,
+            "first_video_ms": 162.035125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 67,
+            "latency_ms": 40.949459,
+            "rtt_ms": 24.144833,
+            "first_video_ms": 368.429,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 68,
+            "latency_ms": 53.936209,
+            "rtt_ms": 24.5645,
+            "first_video_ms": 195.392417,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 69,
+            "latency_ms": 40.94275,
+            "rtt_ms": 24.488542,
+            "first_video_ms": 149.100958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 70,
+            "latency_ms": 53.069959,
+            "rtt_ms": 24.469416,
+            "first_video_ms": 379.479584,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 71,
+            "latency_ms": 54.31775,
+            "rtt_ms": 24.540459,
+            "first_video_ms": 159.111334,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 72,
+            "latency_ms": 51.528542,
+            "rtt_ms": 24.533,
+            "first_video_ms": 134.614833,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 73,
+            "latency_ms": 39.599167,
+            "rtt_ms": 23.744084,
+            "first_video_ms": 156.074125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 74,
+            "latency_ms": 51.940083,
+            "rtt_ms": 23.714375,
+            "first_video_ms": 164.212583,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 75,
+            "latency_ms": 53.966625,
+            "rtt_ms": 24.430459,
+            "first_video_ms": 143.890666,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 76,
+            "latency_ms": 52.786458,
+            "rtt_ms": 24.443084,
+            "first_video_ms": 140.814375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 77,
+            "latency_ms": 51.963459,
+            "rtt_ms": 23.402875,
+            "first_video_ms": 134.732292,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 78,
+            "latency_ms": 51.492209,
+            "rtt_ms": 24.444875,
+            "first_video_ms": 143.873584,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 79,
+            "latency_ms": 41.156,
+            "rtt_ms": 23.539292,
+            "first_video_ms": 163.603208,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 80,
+            "latency_ms": 41.830458,
+            "rtt_ms": 24.6525,
+            "first_video_ms": 161.949458,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 81,
+            "latency_ms": 40.418,
+            "rtt_ms": 24.469292,
+            "first_video_ms": 158.629625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 82,
+            "latency_ms": 39.661042,
+            "rtt_ms": 23.362125,
+            "first_video_ms": 166.887542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 83,
+            "latency_ms": 51.146292,
+            "rtt_ms": 24.118458,
+            "first_video_ms": 156.624834,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 84,
+            "latency_ms": 40.573709,
+            "rtt_ms": 23.839375,
+            "first_video_ms": 152.543125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 85,
+            "latency_ms": 53.449292,
+            "rtt_ms": 24.457208,
+            "first_video_ms": 142.29175,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 86,
+            "latency_ms": 39.979583,
+            "rtt_ms": 23.600458,
+            "first_video_ms": 152.800375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 87,
+            "latency_ms": 40.595875,
+            "rtt_ms": 23.717791,
+            "first_video_ms": 155.619,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 88,
+            "latency_ms": 42.547833,
+            "rtt_ms": 24.462458,
+            "first_video_ms": 161.472417,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 89,
+            "latency_ms": 38.253,
+            "rtt_ms": 24.423208,
+            "first_video_ms": 306.446125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 90,
+            "latency_ms": 45.732375,
+            "rtt_ms": 23.440333,
+            "first_video_ms": 161.174875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 91,
+            "latency_ms": 40.361042,
+            "rtt_ms": 24.803625,
+            "first_video_ms": 149.414958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 92,
+            "latency_ms": 40.338084,
+            "rtt_ms": 23.548083,
+            "first_video_ms": 144.903,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 93,
+            "latency_ms": 39.124208,
+            "rtt_ms": 23.641625,
+            "first_video_ms": 163.775,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 94,
+            "latency_ms": 52.8995,
+            "rtt_ms": 23.568875,
+            "first_video_ms": 149.727,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 95,
+            "latency_ms": 51.921208,
+            "rtt_ms": 24.366709,
+            "first_video_ms": 230.905166,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 96,
+            "latency_ms": 45.077417,
+            "rtt_ms": 24.415541,
+            "first_video_ms": 186.780042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 97,
+            "latency_ms": 43.202458,
+            "rtt_ms": 23.560708,
+            "first_video_ms": 163.828458,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 98,
+            "latency_ms": 53.559292,
+            "rtt_ms": 23.423958,
+            "first_video_ms": 196.922792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 99,
+            "latency_ms": 38.667167,
+            "rtt_ms": 23.875667,
+            "first_video_ms": 157.685583,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 100,
+            "latency_ms": 44.465417,
+            "rtt_ms": 24.451833,
+            "first_video_ms": 147.896,
+            "displays": 1,
+            "codecs": 2
+          }
+        ]
+      },
+      "after": {
+        "samples": 100,
+        "latency_median_ms": 65.854,
+        "latency_p95_ms": 77.149,
+        "latency_min_ms": 60.315,
+        "latency_max_ms": 83.93,
+        "rtt_median_ms": 24.162,
+        "rtt_p95_ms": 24.795,
+        "first_video_median_ms": 185.615,
+        "first_video_p95_ms": 416.988,
+        "displays": 1,
+        "codecs": 2,
+        "real_capture_video_samples": 100,
+        "raw": [
+          {
+            "sample": 1,
+            "latency_ms": 77.407541,
+            "rtt_ms": 23.77425,
+            "first_video_ms": 190.99525,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 2,
+            "latency_ms": 64.694167,
+            "rtt_ms": 24.448542,
+            "first_video_ms": 172.791334,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 3,
+            "latency_ms": 65.993875,
+            "rtt_ms": 23.683958,
+            "first_video_ms": 272.9715,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 4,
+            "latency_ms": 83.929708,
+            "rtt_ms": 23.868833,
+            "first_video_ms": 426.521583,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 5,
+            "latency_ms": 68.633458,
+            "rtt_ms": 24.472792,
+            "first_video_ms": 184.594958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 6,
+            "latency_ms": 64.359958,
+            "rtt_ms": 23.394208,
+            "first_video_ms": 179.541208,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 7,
+            "latency_ms": 64.743167,
+            "rtt_ms": 22.785833,
+            "first_video_ms": 180.859459,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 8,
+            "latency_ms": 66.146792,
+            "rtt_ms": 23.680166,
+            "first_video_ms": 176.779667,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 9,
+            "latency_ms": 62.87225,
+            "rtt_ms": 23.855833,
+            "first_video_ms": 174.47925,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 10,
+            "latency_ms": 65.999416,
+            "rtt_ms": 24.484625,
+            "first_video_ms": 416.988125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 11,
+            "latency_ms": 73.3215,
+            "rtt_ms": 23.61075,
+            "first_video_ms": 190.936042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 12,
+            "latency_ms": 67.327625,
+            "rtt_ms": 24.116,
+            "first_video_ms": 178.449875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 13,
+            "latency_ms": 75.904792,
+            "rtt_ms": 23.501208,
+            "first_video_ms": 192.924917,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 14,
+            "latency_ms": 66.728459,
+            "rtt_ms": 24.370834,
+            "first_video_ms": 182.423709,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 15,
+            "latency_ms": 64.8175,
+            "rtt_ms": 24.35525,
+            "first_video_ms": 196.453875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 16,
+            "latency_ms": 68.42425,
+            "rtt_ms": 23.75975,
+            "first_video_ms": 184.816583,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 17,
+            "latency_ms": 62.785375,
+            "rtt_ms": 24.385833,
+            "first_video_ms": 194.453875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 18,
+            "latency_ms": 67.930709,
+            "rtt_ms": 22.697834,
+            "first_video_ms": 182.093709,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 19,
+            "latency_ms": 62.404791,
+            "rtt_ms": 23.692542,
+            "first_video_ms": 194.7515,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 20,
+            "latency_ms": 67.083,
+            "rtt_ms": 24.425667,
+            "first_video_ms": 176.36825,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 21,
+            "latency_ms": 63.953334,
+            "rtt_ms": 23.638375,
+            "first_video_ms": 181.529084,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 22,
+            "latency_ms": 65.0935,
+            "rtt_ms": 23.50275,
+            "first_video_ms": 200.695833,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 23,
+            "latency_ms": 66.307167,
+            "rtt_ms": 24.433792,
+            "first_video_ms": 187.079792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 24,
+            "latency_ms": 62.935833,
+            "rtt_ms": 23.4015,
+            "first_video_ms": 177.967208,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 25,
+            "latency_ms": 65.38825,
+            "rtt_ms": 23.918583,
+            "first_video_ms": 173.494875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 26,
+            "latency_ms": 61.836292,
+            "rtt_ms": 23.661875,
+            "first_video_ms": 182.64275,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 27,
+            "latency_ms": 67.216,
+            "rtt_ms": 24.43025,
+            "first_video_ms": 188.168,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 28,
+            "latency_ms": 64.665125,
+            "rtt_ms": 23.646459,
+            "first_video_ms": 411.246958,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 29,
+            "latency_ms": 73.739208,
+            "rtt_ms": 24.481291,
+            "first_video_ms": 195.702875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 30,
+            "latency_ms": 74.774834,
+            "rtt_ms": 24.474875,
+            "first_video_ms": 160.171667,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 31,
+            "latency_ms": 60.315083,
+            "rtt_ms": 22.654667,
+            "first_video_ms": 183.495458,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 32,
+            "latency_ms": 66.313709,
+            "rtt_ms": 23.738917,
+            "first_video_ms": 183.256667,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 33,
+            "latency_ms": 69.577458,
+            "rtt_ms": 24.437792,
+            "first_video_ms": 204.731,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 34,
+            "latency_ms": 66.882417,
+            "rtt_ms": 22.799167,
+            "first_video_ms": 181.27075,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 35,
+            "latency_ms": 64.942708,
+            "rtt_ms": 24.528042,
+            "first_video_ms": 183.004041,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 36,
+            "latency_ms": 66.598417,
+            "rtt_ms": 24.513333,
+            "first_video_ms": 202.797917,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 37,
+            "latency_ms": 64.989292,
+            "rtt_ms": 24.467583,
+            "first_video_ms": 184.124792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 38,
+            "latency_ms": 65.94225,
+            "rtt_ms": 24.470375,
+            "first_video_ms": 181.095417,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 39,
+            "latency_ms": 60.864334,
+            "rtt_ms": 24.452541,
+            "first_video_ms": 164.37875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 40,
+            "latency_ms": 64.191584,
+            "rtt_ms": 24.438,
+            "first_video_ms": 181.772459,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 41,
+            "latency_ms": 68.521875,
+            "rtt_ms": 24.818167,
+            "first_video_ms": 205.296792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 42,
+            "latency_ms": 67.771417,
+            "rtt_ms": 24.438833,
+            "first_video_ms": 166.897584,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 43,
+            "latency_ms": 66.46475,
+            "rtt_ms": 23.542583,
+            "first_video_ms": 203.33025,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 44,
+            "latency_ms": 66.630917,
+            "rtt_ms": 23.66175,
+            "first_video_ms": 177.055625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 45,
+            "latency_ms": 65.492458,
+            "rtt_ms": 24.44475,
+            "first_video_ms": 414.458791,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 46,
+            "latency_ms": 71.935542,
+            "rtt_ms": 23.43,
+            "first_video_ms": 200.0855,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 47,
+            "latency_ms": 65.355708,
+            "rtt_ms": 24.442958,
+            "first_video_ms": 182.57925,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 48,
+            "latency_ms": 65.549375,
+            "rtt_ms": 23.70125,
+            "first_video_ms": 185.759416,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 49,
+            "latency_ms": 65.698709,
+            "rtt_ms": 24.423458,
+            "first_video_ms": 198.372167,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 50,
+            "latency_ms": 65.290209,
+            "rtt_ms": 23.532167,
+            "first_video_ms": 188.7475,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 51,
+            "latency_ms": 65.069666,
+            "rtt_ms": 23.710292,
+            "first_video_ms": 185.470208,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 52,
+            "latency_ms": 61.65275,
+            "rtt_ms": 23.71975,
+            "first_video_ms": 173.443666,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 53,
+            "latency_ms": 63.726625,
+            "rtt_ms": 24.389167,
+            "first_video_ms": 412.581333,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 54,
+            "latency_ms": 77.149,
+            "rtt_ms": 24.530958,
+            "first_video_ms": 199.143041,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 55,
+            "latency_ms": 66.07025,
+            "rtt_ms": 23.4835,
+            "first_video_ms": 181.406209,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 56,
+            "latency_ms": 65.374875,
+            "rtt_ms": 24.402584,
+            "first_video_ms": 198.646084,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 57,
+            "latency_ms": 64.741834,
+            "rtt_ms": 24.795167,
+            "first_video_ms": 190.104542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 58,
+            "latency_ms": 65.017417,
+            "rtt_ms": 23.65925,
+            "first_video_ms": 200.853125,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 59,
+            "latency_ms": 61.921875,
+            "rtt_ms": 24.535792,
+            "first_video_ms": 414.801708,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 60,
+            "latency_ms": 74.506375,
+            "rtt_ms": 21.977791,
+            "first_video_ms": 194.461875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 61,
+            "latency_ms": 64.509708,
+            "rtt_ms": 24.070417,
+            "first_video_ms": 181.84625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 62,
+            "latency_ms": 66.270167,
+            "rtt_ms": 23.720083,
+            "first_video_ms": 189.686084,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 63,
+            "latency_ms": 66.172375,
+            "rtt_ms": 24.407333,
+            "first_video_ms": 176.607375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 64,
+            "latency_ms": 63.918792,
+            "rtt_ms": 24.428875,
+            "first_video_ms": 409.417458,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 65,
+            "latency_ms": 75.805083,
+            "rtt_ms": 22.982791,
+            "first_video_ms": 188.200083,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 66,
+            "latency_ms": 64.5205,
+            "rtt_ms": 23.693875,
+            "first_video_ms": 182.423291,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 67,
+            "latency_ms": 66.079375,
+            "rtt_ms": 24.374459,
+            "first_video_ms": 171.601417,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 68,
+            "latency_ms": 64.552542,
+            "rtt_ms": 23.001417,
+            "first_video_ms": 410.904083,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 69,
+            "latency_ms": 67.814417,
+            "rtt_ms": 23.785416,
+            "first_video_ms": 192.704709,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 70,
+            "latency_ms": 62.023875,
+            "rtt_ms": 23.593125,
+            "first_video_ms": 187.864,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 71,
+            "latency_ms": 66.028833,
+            "rtt_ms": 24.426125,
+            "first_video_ms": 420.406916,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 72,
+            "latency_ms": 77.186667,
+            "rtt_ms": 24.883458,
+            "first_video_ms": 206.037334,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 73,
+            "latency_ms": 67.814541,
+            "rtt_ms": 24.436917,
+            "first_video_ms": 186.345916,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 74,
+            "latency_ms": 65.275,
+            "rtt_ms": 24.20875,
+            "first_video_ms": 182.610584,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 75,
+            "latency_ms": 65.254792,
+            "rtt_ms": 24.471125,
+            "first_video_ms": 188.974625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 76,
+            "latency_ms": 66.8765,
+            "rtt_ms": 24.4265,
+            "first_video_ms": 417.822792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 77,
+            "latency_ms": 79.406458,
+            "rtt_ms": 23.775,
+            "first_video_ms": 222.928875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 78,
+            "latency_ms": 66.995958,
+            "rtt_ms": 23.710167,
+            "first_video_ms": 172.792041,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 79,
+            "latency_ms": 64.733833,
+            "rtt_ms": 23.751375,
+            "first_video_ms": 181.447625,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 80,
+            "latency_ms": 64.832584,
+            "rtt_ms": 24.479959,
+            "first_video_ms": 179.516667,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 81,
+            "latency_ms": 64.583042,
+            "rtt_ms": 24.437,
+            "first_video_ms": 172.097209,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 82,
+            "latency_ms": 65.836083,
+            "rtt_ms": 23.51875,
+            "first_video_ms": 415.596,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 83,
+            "latency_ms": 74.59125,
+            "rtt_ms": 24.517917,
+            "first_video_ms": 217.448042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 84,
+            "latency_ms": 62.803291,
+            "rtt_ms": 23.616875,
+            "first_video_ms": 181.619041,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 85,
+            "latency_ms": 65.872167,
+            "rtt_ms": 24.215417,
+            "first_video_ms": 425.205042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 86,
+            "latency_ms": 69.377625,
+            "rtt_ms": 23.741625,
+            "first_video_ms": 345.408375,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 87,
+            "latency_ms": 69.411792,
+            "rtt_ms": 23.7165,
+            "first_video_ms": 180.36575,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 88,
+            "latency_ms": 63.165875,
+            "rtt_ms": 23.683333,
+            "first_video_ms": 199.034209,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 89,
+            "latency_ms": 64.790333,
+            "rtt_ms": 24.533,
+            "first_video_ms": 178.320833,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 90,
+            "latency_ms": 63.014625,
+            "rtt_ms": 24.002708,
+            "first_video_ms": 177.5195,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 91,
+            "latency_ms": 62.496958,
+            "rtt_ms": 23.743416,
+            "first_video_ms": 183.008875,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 92,
+            "latency_ms": 69.618417,
+            "rtt_ms": 24.4685,
+            "first_video_ms": 178.096917,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 93,
+            "latency_ms": 62.157875,
+            "rtt_ms": 23.603667,
+            "first_video_ms": 167.446792,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 94,
+            "latency_ms": 66.623584,
+            "rtt_ms": 24.424875,
+            "first_video_ms": 182.619542,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 95,
+            "latency_ms": 63.675167,
+            "rtt_ms": 24.858375,
+            "first_video_ms": 174.277042,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 96,
+            "latency_ms": 66.322458,
+            "rtt_ms": 24.407,
+            "first_video_ms": 177.095917,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 97,
+            "latency_ms": 64.9555,
+            "rtt_ms": 24.465708,
+            "first_video_ms": 225.642917,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 98,
+            "latency_ms": 71.554417,
+            "rtt_ms": 24.909958,
+            "first_video_ms": 179.822833,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 99,
+            "latency_ms": 65.748625,
+            "rtt_ms": 24.47075,
+            "first_video_ms": 411.007917,
+            "displays": 1,
+            "codecs": 2
+          },
+          {
+            "sample": 100,
+            "latency_ms": 67.830958,
+            "rtt_ms": 24.387583,
+            "first_video_ms": 413.35975,
+            "displays": 1,
+            "codecs": 2
+          }
+        ]
+      },
+      "judgement": {
+        "criterion": "after_latency_median_ms - baseline_latency_median_ms <= after_rtt_median_ms (unrounded medians; artifact fields rounded for display)",
+        "baseline_latency_median_ms": 43.528,
+        "after_latency_median_ms": 65.854,
+        "delta_median_ms": 22.326,
+        "after_rtt_median_ms": 24.162,
+        "baseline_rtt_median_ms": 24.164,
+        "delta_over_after_rtt": 0.924,
+        "pass": true
+      }
+    }
+  ],
+  "judgement": {
+    "criterion": "after_latency_median_ms - baseline_latency_median_ms <= after_rtt_median_ms (unrounded medians; artifact fields rounded for display)",
+    "runs_requested": 3,
+    "runs_passed": 3,
+    "all_runs_pass": true,
+    "pooled_baseline_latency_median_ms": 45.535,
+    "pooled_after_latency_median_ms": 64.349,
+    "pooled_delta_median_ms": 18.814,
+    "pooled_after_rtt_median_ms": 24.388,
+    "pooled_delta_over_after_rtt": 0.7715,
+    "worst_run_delta_over_after_rtt": 0.924,
+    "pooled_pass": true,
+    "pass": true,
+    "real_capture_verified": true
+  }
+}
