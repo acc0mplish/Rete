@@ -57,16 +57,10 @@
           "SetRemoteTerminal",
           "EndTerminal"
         ],
-        "commands": [
-          "read_terminal"
-        ],
-        "config_keys": [
-          "remote_terminal",
-          "terminal_shell"
-        ],
+        "commands": [],
+        "config_keys": [],
         "strings": [
           "xterm",
-          "@xterm",
           "term-stage-host",
           "data-terminal-host"
         ],
@@ -83,7 +77,18 @@
         "artifacts": [
           "crates/airhand-proto/src/terminal.rs"
         ],
-        "dependencies": []
+        "dependencies": [],
+        "permissions": []
+      },
+      "m1_deferred": {
+        "commands": [
+          "read_terminal"
+        ],
+        "config_keys": [
+          "remote_terminal",
+          "terminal_shell"
+        ],
+        "reason": "M0-20 gates the Rust read_terminal command and terminal Actions; the frontend backend wrapper and remote_terminal/terminal_shell config parsing stay until the M1 config migration."
       }
     },
     "test-no-mic": {
@@ -136,10 +141,8 @@
         "commands": [],
         "config_keys": [],
         "strings": [
-          "mic-worklet",
-          "MicCapture",
-          "MicEncoder",
-          "data-mic-surface"
+          "data-mic-surface",
+          "airhand-mic"
         ],
         "permissions": [],
         "file_patterns": [
@@ -171,6 +174,11 @@
             "reason": "media.audio declares Microphone for Host and Controller in the frozen manifest seeds, so the canonical permission remains when media.mic is excluded; media.mic owns no exclusive permission."
           }
         ]
+      },
+      "m1_deferred": {
+        "commands": [],
+        "config_keys": [],
+        "reason": "media.mic has no exclusive commands or config keys; terminal config migration does not apply."
       }
     }
   }

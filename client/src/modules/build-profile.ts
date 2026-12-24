@@ -49,6 +49,11 @@ export interface PilotTestBuildTarget {
     readonly excluded_route_modules: readonly ModuleRouteId[];
   };
   readonly exclusive: PilotExclusiveTargets;
+  readonly m1_deferred: {
+    readonly commands: readonly string[];
+    readonly config_keys: readonly string[];
+    readonly reason: string;
+  };
   readonly shared_retained: PilotSharedTargets;
 }
 

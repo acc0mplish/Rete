@@ -340,8 +340,16 @@ fn test_build_targets_consume_m0_17_features_and_keep_shared_dependencies() {
     assert!(no_terminal.exclusive_chunks.contains(&"xterm"));
     assert!(no_terminal.exclusive_code_paths.contains(&"crates/airhand-link/src/host/terminal.rs"));
     assert!(no_terminal.exclusive_actions.contains(&"SetRemoteTerminal"));
-    assert!(no_terminal.exclusive_commands.contains(&"read_terminal"));
-    assert!(no_terminal.exclusive_config_keys.contains(&"remote_terminal"));
+    assert!(no_terminal.exclusive_commands.is_empty());
+    assert!(no_terminal.exclusive_config_keys.is_empty());
+    assert_eq!(no_terminal.m1_deferred_commands, &["read_terminal"]);
+    assert_eq!(
+        no_terminal.m1_deferred_config_keys,
+        &["remote_terminal", "terminal_shell"]
+    );
+    assert!(no_terminal.exclusive_strings.contains(&"xterm"));
+    assert!(no_terminal.exclusive_permissions.is_empty());
+    assert!(no_terminal.shared_permissions.is_empty());
     assert!(no_terminal.shared_artifacts.contains(&"crates/airhand-proto/src/terminal.rs"));
 
     let no_mic = test_build_target("test-no-mic").unwrap();
@@ -353,6 +361,12 @@ fn test_build_targets_consume_m0_17_features_and_keep_shared_dependencies() {
     assert!(no_mic.shared_dependencies.contains(&"airhand-dock"));
     assert!(no_mic.shared_artifacts.contains(&"client/src/lib/opus.ts"));
     assert!(no_mic.shared_artifacts.contains(&"client/src-tauri/src/host/dock.rs"));
+    assert!(no_mic.exclusive_strings.contains(&"data-mic-surface"));
+    assert!(no_mic.exclusive_strings.contains(&"airhand-mic"));
+    assert!(no_mic.exclusive_permissions.is_empty());
+    assert_eq!(no_mic.shared_permissions.len(), 1);
+    assert_eq!(no_mic.shared_permissions[0].permission, "Microphone");
+    assert_eq!(no_mic.shared_permissions[0].shared_with, &["media.audio"]);
 
     // The checked-in frontend target list mirrors the Rust constants.
     for target in &TEST_BUILD_TARGETS {

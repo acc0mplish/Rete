@@ -175,6 +175,12 @@ test("full build emits one lazy chunk boundary for every denominator module", ()
     assert.match(terminalCode, /xterm/i, "terminal chunk must own xterm");
     assert.ok(manifest.dependencyChunks.includes(terminal.files.find((f: string) => f.endsWith(".js"))));
 
+    const fullText = allTextFiles(outDir).map((file) => file.text).join("\n");
+    for (const [feature, target] of Object.entries(PILOT_TEST_BUILDS)) {
+      for (const value of target.exclusive.strings) {
+        assert.ok(fullText.includes(value), `full build should contain ${feature} string ${value}`);
+      }
+    }
     const violations = harnessViolations(boundaryBundle(outDir, manifest));
     assert.ok(
       violations.some((v) => v.type === "excluded_artifact" && v.owners?.includes("terminal")),
@@ -205,6 +211,12 @@ test("test-no-terminal build has no xterm chunk or terminal module code and M0-1
     assert.deepEqual(manifest.dependencyChunks, []);
 
     const files = allTextFiles(outDir);
+    const terminalTarget = pilotTestBuild("test-no-terminal");
+    for (const file of files) {
+      for (const value of terminalTarget.exclusive.strings) {
+        assert.ok(!file.text.includes(value), `test-no-terminal emitted ${value} in ${file.name}`);
+      }
+    }
     assert.equal(files.filter((f) => /xterm/i.test(f.text)).length, 0, "test-no-terminal emitted xterm text");
     assert.equal(files.filter((f) => /@xterm|term-stage-host|data-terminal-host/.test(f.text)).length, 0, "test-no-terminal emitted terminal module code");
 
@@ -232,6 +244,8 @@ test("pilot target list finalizes both test builds and matches the M0-17 oracle"
   assert.ok(terminal.exclusive.chunks.includes("xterm"));
   assert.ok(terminal.exclusive.code_paths.includes("client/src-tauri/src/host/terminal/"));
   assert.deepEqual(terminal.exclusive.permissions, []);
+  assert.deepEqual(terminal.m1_deferred.commands, ["read_terminal"]);
+  assert.deepEqual(terminal.m1_deferred.config_keys, ["remote_terminal", "terminal_shell"]);
 
   const mic = pilotTestBuild("test-no-mic");
   assert.equal(mic.module, "media.mic");
@@ -243,6 +257,8 @@ test("pilot target list finalizes both test builds and matches the M0-17 oracle"
   assert.deepEqual(mic.cargo.features, ["profile-full", "test-no-mic"]);
   assert.ok(mic.exclusive.code_paths.includes("client/src/lib/mic-encoder.ts"));
   assert.deepEqual(mic.exclusive.permissions, []);
+  assert.deepEqual(mic.exclusive.strings, ["data-mic-surface", "airhand-mic"]);
+  assert.deepEqual(mic.m1_deferred.commands, []);
   assert.ok(mic.shared_retained.modules.includes("media.opus"));
   assert.ok(mic.shared_retained.modules.includes("usb.dock"));
   assert.ok(mic.shared_retained.permissions?.some((item) => item.permission === "Microphone"));
@@ -286,7 +302,9 @@ test("test-no-mic build drops mic-only chunks and encoder code but retains share
     }
     const textFiles = allTextFiles(outDir);
     for (const file of textFiles) {
-      assert.ok(!/data-mic-surface|airhand-mic/.test(file.text), `test-no-mic emitted mic-only code in ${file.name}`);
+      for (const value of target.exclusive.strings) {
+        assert.ok(!file.text.includes(value), `test-no-mic emitted ${value} in ${file.name}`);
+      }
     }
     const assets = manifest.files.filter((name: string) => name.endsWith(".js"));
     const emitted = assets.map((name: string) => fs.readFileSync(path.join(outDir, name), "utf8")).join("\n");
@@ -311,6 +329,10 @@ test("test-no-mic build drops mic-only chunks and encoder code but retains share
         fullViolations.some((v) => v.type === "excluded_artifact" && v.owners?.includes("media.mic")),
         `M0-17 harness should flag the full-build mic chunk in test-no-mic: ${JSON.stringify(fullViolations)}`,
       );
+      const fullText = allTextFiles(fullDir).map((file) => file.text).join("\n");
+      for (const value of target.exclusive.strings) {
+        assert.ok(fullText.includes(value), `full build should contain exclusive string ${value}`);
+      }
     } finally {
       fs.rmSync(fullDir, { recursive: true, force: true });
     }

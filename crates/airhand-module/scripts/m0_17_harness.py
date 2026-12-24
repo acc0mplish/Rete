@@ -194,48 +194,279 @@ def load_pilot_targets(path: Path | None = None) -> dict:
     return data.get("test_builds", {})
 
 
+_AUTO = object()
+_RUST_PILOT_TARGETS: dict[tuple[str, int, int], dict] = {}
+
+
+def load_rust_pilot_targets(repo: Path | None = None) -> dict:
+    """Loads the frozen Rust TEST_BUILD_TARGETS table via the module binary."""
+    root = (repo if repo is not None else repo_root()).resolve()
+    binary = root / "crates" / "airhand-module" / "src" / "bin" / "airhand-pilot-targets.rs"
+    source = root / "crates" / "airhand-module" / "src" / "pilot.rs"
+    key = (
+        str(root),
+        binary.stat().st_mtime_ns if binary.exists() else 0,
+        source.stat().st_mtime_ns if source.exists() else 0,
+    )
+    if key in _RUST_PILOT_TARGETS:
+        return _RUST_PILOT_TARGETS[key]
+    env = dict(os.environ)
+    env["CARGO_TARGET_DIR"] = str(root / "target" / "m0-20-pilot")
+    result = subprocess.run(
+        [
+            "cargo",
+            "run",
+            "-q",
+            "-p",
+            "airhand-module",
+            "--bin",
+            "airhand-pilot-targets",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=180,
+        env=env,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"airhand-pilot-targets failed: {result.stderr.strip()}")
+    data = json.loads(result.stdout)
+    targets = data.get("test_builds", {})
+    _RUST_PILOT_TARGETS[key] = targets
+    return targets
+
+
+def _diff_json(expected, actual, path: str, problems: list[str]) -> None:
+    if type(expected) is not type(actual):
+        problems.append(
+            f"{path}: type mismatch JSON={type(actual).__name__} Rust={type(expected).__name__}"
+        )
+        return
+    if isinstance(expected, dict):
+        for key in sorted(set(expected) | set(actual)):
+            child = f"{path}.{key}" if path else key
+            if key not in expected:
+                problems.append(f"{child}: missing from Rust TEST_BUILD_TARGETS (JSON={json.dumps(actual[key])[:160]})")
+            elif key not in actual:
+                problems.append(f"{child}: missing from pilot-targets.json (Rust={json.dumps(expected[key])[:160]})")
+            else:
+                _diff_json(expected[key], actual[key], child, problems)
+    elif isinstance(expected, list):
+        if expected != actual:
+            problems.append(
+                f"{path}: JSON={json.dumps(actual)[:200]} != Rust={json.dumps(expected)[:200]}"
+            )
+    elif expected != actual:
+        problems.append(f"{path}: JSON={json.dumps(actual)} != Rust={json.dumps(expected)}")
+
+
+def _permission_ownership(manifest: dict, value: str, other: dict) -> bool:
+    for entry in manifest.get("permissions", []):
+        if entry.get("permission") != value:
+            continue
+        for candidate in other.get("permissions", []):
+            if candidate.get("permission") != value:
+                continue
+            if set(entry.get("roles", [])) & set(candidate.get("roles", [])) and set(
+                entry.get("platforms", [])
+            ) & set(candidate.get("platforms", [])):
+                return True
+    return False
+
+
+def pilot_permission_sets(module_id: str, manifests: dict[str, dict]) -> tuple[set[str], dict[str, set[str]]]:
+    """Returns (exclusive, shared={permission: owners}) for one module."""
+    manifest = manifests[module_id]
+    exclusive: set[str] = set()
+    shared: dict[str, set[str]] = {}
+    permissions = {entry.get("permission") for entry in manifest.get("permissions", [])}
+    for permission in sorted(value for value in permissions if value):
+        owners = {
+            other_id
+            for other_id, other in manifests.items()
+            if other_id != module_id and _permission_ownership(manifest, permission, other)
+        }
+        if owners:
+            shared[permission] = owners
+        else:
+            exclusive.add(permission)
+    return exclusive, shared
+
+
 def pilot_target_problems(
     oracle: dict,
     targets: dict,
     manifests: dict[str, dict],
+    rust_targets: object = _AUTO,
 ) -> list[str]:
-    """Checks that M0-20 target lists match the frozen M0-17 test cells."""
+    """Checks that M0-20 target lists match M0-17 cells, manifests and Rust."""
     problems: list[str] = []
+    if rust_targets is _AUTO:
+        try:
+            rust_targets = load_rust_pilot_targets()
+        except Exception as error:  # noqa: BLE001 - reported as target problem
+            problems.append(f"Rust TEST_BUILD_TARGETS unavailable: {error}")
+            rust_targets = None
+    elif rust_targets is None:
+        pass
+    if isinstance(rust_targets, dict):
+        _diff_json(rust_targets, targets, "", problems)
+    elif rust_targets is not None:
+        problems.append("Rust TEST_BUILD_TARGETS was not a mapping")
+
     gate_cells = [cell for cell in oracle["cells"] if cell.get("exclusion")]
     oracle_features = {cell["exclusion"] for cell in gate_cells}
     if set(targets) != oracle_features:
         problems.append(
             f"pilot target features {sorted(targets)} != oracle test builds {sorted(oracle_features)}"
         )
+    repo = repo_root()
+    registry_path = repo / "client" / "src" / "generated" / "moduleRegistry.ts"
+    registry_text = registry_path.read_text(encoding="utf-8") if registry_path.exists() else ""
     for feature, target in targets.items():
         module_id = target.get("module")
         if module_id not in manifests:
             problems.append(f"{feature}: unknown module {module_id}")
             continue
         manifest = manifests[module_id]
+        exclusive = target.get("exclusive", {})
+        deferred = target.get("m1_deferred")
+        if not isinstance(deferred, dict):
+            problems.append(f"{feature}: missing m1_deferred mapping")
+            deferred = {}
         excluded_units = [list(unit) for unit in target.get("excluded_units", [])]
         if not excluded_units:
             problems.append(f"{feature}: empty excluded_units")
-        for action in target.get("exclusive", {}).get("actions", []):
+        for action in exclusive.get("actions", []):
             if action not in manifest.get("actions", []):
                 problems.append(f"{feature}: action {action} not owned by {module_id}")
-        for command in target.get("exclusive", {}).get("commands", []):
-            if command not in manifest.get("commands", []):
-                problems.append(f"{feature}: command {command} not owned by {module_id}")
-        for key in target.get("exclusive", {}).get("config_keys", []):
-            if key not in manifest.get("config_keys", []):
-                problems.append(f"{feature}: config key {key} not owned by {module_id}")
+        for field in ("commands", "config_keys"):
+            for value in exclusive.get(field, []):
+                manifest_field = "commands" if field == "commands" else "config_keys"
+                if value not in manifest.get(manifest_field, []):
+                    problems.append(f"{feature}: {field[:-1]} {value} not owned by {module_id}")
+            for value in deferred.get(field, []):
+                manifest_field = "commands" if field == "commands" else "config_keys"
+                if value not in manifest.get(manifest_field, []):
+                    problems.append(f"{feature}: deferred {field[:-1]} {value} not owned by {module_id}")
+        all_commands = set(exclusive.get("commands", []))
+        deferred_commands = set(deferred.get("commands", []))
+        if all_commands & deferred_commands:
+            problems.append(f"{feature}: commands both exclusive and m1_deferred: {sorted(all_commands & deferred_commands)}")
+        unclassified_commands = set(manifest.get("commands", [])) - (all_commands | deferred_commands)
+        if unclassified_commands:
+            problems.append(
+                f"{feature}: unclassified manifest commands {sorted(unclassified_commands)}"
+            )
+        all_keys = set(exclusive.get("config_keys", []))
+        deferred_keys = set(deferred.get("config_keys", []))
+        if all_keys & deferred_keys:
+            problems.append(f"{feature}: config_keys both exclusive and m1_deferred: {sorted(all_keys & deferred_keys)}")
+        unclassified_keys = set(manifest.get("config_keys", [])) - (all_keys | deferred_keys)
+        if unclassified_keys:
+            problems.append(
+                f"{feature}: unclassified manifest config_keys {sorted(unclassified_keys)}"
+            )
+        unclassified_actions = set(manifest.get("actions", [])) - set(exclusive.get("actions", []))
+        if unclassified_actions:
+            problems.append(
+                f"{feature}: unclassified manifest actions {sorted(unclassified_actions)}"
+            )
+        if not isinstance(deferred.get("reason"), str) or not deferred.get("reason", "").strip():
+            problems.append(f"{feature}: m1_deferred reason missing")
+        if not deferred.get("commands") and not deferred.get("config_keys") and not deferred.get("reason"):
+            problems.append(f"{feature}: empty m1_deferred entry")
+
+        chunks = exclusive.get("chunks", [])
+        if not chunks or any(not isinstance(item, str) or not item for item in chunks):
+            problems.append(f"{feature}: exclusive.chunks must be a non-empty string list")
+        entries = exclusive.get("module_entries", [])
+        if not entries:
+            problems.append(f"{feature}: exclusive.module_entries is empty")
+        for entry in entries:
+            if not (repo / entry).exists():
+                problems.append(f"{feature}: module entry does not exist: {entry}")
         declared_paths = {
             path
             for paths in manifest.get("role_code_paths", {}).values()
             for path in paths
         }
-        for path in target.get("exclusive", {}).get("code_paths", []):
+        for path in exclusive.get("code_paths", []):
             if path not in declared_paths:
                 problems.append(f"{feature}: code path {path} not owned by {module_id}")
+            if not (repo / path.rstrip("/")).exists():
+                problems.append(f"{feature}: code path does not exist: {path}")
+        patterns = exclusive.get("file_patterns", [])
+        if not patterns or len(set(patterns)) != len(patterns):
+            problems.append(f"{feature}: exclusive.file_patterns must be a non-empty unique list")
+        for pattern in patterns:
+            if (
+                not isinstance(pattern, str)
+                or not pattern
+                or pattern != pattern.lower()
+                or "/" in pattern
+                or "." in pattern
+            ):
+                problems.append(f"{feature}: invalid exclusive.file_patterns entry {pattern!r}")
+        strings = exclusive.get("strings", [])
+        if not strings or len(set(strings)) != len(strings):
+            problems.append(f"{feature}: exclusive.strings must be a non-empty unique list")
+        registry_lower = registry_text.lower()
+        for value in strings:
+            if not isinstance(value, str) or not value:
+                problems.append(f"{feature}: empty exclusive.strings entry")
+                continue
+            if value.lower() in registry_lower:
+                problems.append(
+                    f"{feature}: exclusive string {value!r} is retained in generated moduleRegistry metadata"
+                )
+            for field in ("actions", "commands", "config_keys"):
+                if value in manifest.get(field, []):
+                    problems.append(
+                        f"{feature}: exclusive string {value!r} collides with retained manifest {field}"
+                    )
+        # Permission ownership: exclusive permissions must be exactly the
+        # excluded module's unshared claims; shared permissions must name every
+        # other module that keeps the claim alive.
+        expected_exclusive, expected_shared = pilot_permission_sets(module_id, manifests)
+        declared_exclusive = exclusive.get("permissions", [])
+        if set(declared_exclusive) != expected_exclusive:
+            problems.append(
+                f"{feature}: exclusive.permissions {sorted(declared_exclusive)} != expected {sorted(expected_exclusive)}"
+            )
+        shared_permissions = target.get("shared_retained", {}).get("permissions", [])
+        seen_shared: set[str] = set()
+        for entry in shared_permissions:
+            if not isinstance(entry, dict):
+                problems.append(f"{feature}: shared_retained.permissions entry must be a mapping")
+                continue
+            permission = entry.get("permission")
+            shared_with = entry.get("shared_with", [])
+            reason = entry.get("reason", "")
+            if permission in seen_shared:
+                problems.append(f"{feature}: duplicate shared permission {permission}")
+            seen_shared.add(permission)
+            if permission not in expected_shared:
+                problems.append(
+                    f"{feature}: shared permission {permission} is not shared by {module_id} with other modules"
+                )
+                continue
+            if sorted(shared_with) != sorted(expected_shared[permission]):
+                problems.append(
+                    f"{feature}: shared permission {permission} owners {sorted(shared_with)} != {sorted(expected_shared[permission])}"
+                )
+            if not isinstance(reason, str) or not reason.strip():
+                problems.append(f"{feature}: shared permission {permission} reason missing")
+        missing_shared = sorted(set(expected_shared) - seen_shared)
+        if missing_shared:
+            problems.append(f"{feature}: missing shared_retained.permissions entries {missing_shared}")
+
         for shared_module in target.get("shared_retained", {}).get("modules", []):
             if shared_module not in manifests:
                 problems.append(f"{feature}: unknown shared module {shared_module}")
+        for artifact in target.get("shared_retained", {}).get("artifacts", []):
+            if not artifact:
+                problems.append(f"{feature}: empty shared artifact")
         for dependency in target.get("shared_retained", {}).get("dependencies", []):
             if not dependency:
                 problems.append(f"{feature}: empty shared dependency")
@@ -282,7 +513,6 @@ def pilot_target_problems(
                             f"{cell['id']}: shared module {shared_module} lost units {unit_list(set(missing))}"
                         )
     return problems
-
 
 def load_oracle(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
@@ -1028,11 +1258,20 @@ def run_matrix(
     manifest_tokens = build_token_index(manifests)
     pilot_targets_file = pilot_targets_path or default_pilot_targets(repo)
     pilot_targets = load_pilot_targets(pilot_targets_file) if pilot_targets_file.exists() else {}
+    rust_pilot_targets = None
+    rust_pilot_error = None
+    if pilot_targets:
+        try:
+            rust_pilot_targets = load_rust_pilot_targets(repo)
+        except Exception as error:  # noqa: BLE001 - recorded as target problem
+            rust_pilot_error = str(error)
     pilot_problems = (
-        pilot_target_problems(oracle, pilot_targets, manifests)
+        pilot_target_problems(oracle, pilot_targets, manifests, rust_targets=rust_pilot_targets)
         if pilot_targets
         else ["missing M0-20 pilot target list"]
     )
+    if rust_pilot_error and not pilot_problems:
+        pilot_problems.append(f"Rust TEST_BUILD_TARGETS unavailable: {rust_pilot_error}")
     if seed_provider is None:
         seed_provider = lambda cell: run_rust_seed(repo, cell)
     observed_by_cell: dict[str, set[tuple[str, str]]] = {}

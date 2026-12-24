@@ -4,20 +4,34 @@
 //! role)` units. This module consumes that definition and freezes the build
 //! and check target lists consumed by the M0-17 artifact harness and the
 //! M0-25 frontend chunk boundaries. The same data is mirrored in
-//! `client/src/modules/pilot-targets.json`; tests keep both sides aligned.
+//! `client/src/modules/pilot-targets.json`; the M0-17 harness compares the full
+//! Rust table with that JSON so both sides cannot drift.
 //!
 //! Policy, approval and audit wiring, the `remote_terminal` config migration
-//! and the real mic lease decision integration are M1 work. M0 only confirms
+//! and the real mic lease decision integration are M1 work. M0 confirms
 //! registration, feature gates, capability advertisement declarations and the
 //! test-build target lists. Terminal is a standalone-session module only (N7
 //! forbids Desktop sub-sessions); mic is a mid-session toggle on Desktop and
-//! Extension sessions.
+//! Extension sessions. Items that remain in test builds until M1 are listed
+//! explicitly in `m1_deferred_*` fields rather than claimed as absent.
 
 use crate::manifest::{ModuleManifest, Permission, Platform, Role, SessionMode};
 use crate::profile::BuildFeature;
 
 /// Pilot module identifiers in frozen order.
 pub const PILOT_MODULES: [&str; 2] = ["terminal", "media.mic"];
+
+/// A permission retained in a test build because another included module also
+/// declares it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SharedPermission {
+    /// Canonical permission name.
+    pub permission: &'static str,
+    /// Included modules that also declare the permission.
+    pub shared_with: &'static [&'static str],
+    /// Why the permission remains in the test build.
+    pub reason: &'static str,
+}
 
 /// One frozen test-build target list entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,28 +44,48 @@ pub struct TestBuildTarget {
     pub roles: &'static [Role],
     /// Cargo workspace used for the test build.
     pub cargo_workspace: &'static str,
+    /// Whether the test build uses `--no-default-features`.
+    pub cargo_no_default_features: bool,
     /// Cargo features for the test build.
     pub cargo_features: &'static [&'static str],
     /// Environment variable consumed by the frontend build.
     pub frontend_env: &'static str,
+    /// Frontend feature names for the test build.
+    pub frontend_features: &'static [&'static str],
+    /// Frontend route modules omitted by the test build.
+    pub frontend_excluded_route_modules: &'static [&'static str],
     /// Dedicated chunks that must be absent.
     pub exclusive_chunks: &'static [&'static str],
+    /// Exact module entries that must be absent.
+    pub exclusive_module_entries: &'static [&'static str],
     /// Exact filenames/patterns that must be absent from emitted assets.
     pub exclusive_file_patterns: &'static [&'static str],
     /// Module-owned code paths that must be absent.
     pub exclusive_code_paths: &'static [&'static str],
     /// Action strings that must be absent.
     pub exclusive_actions: &'static [&'static str],
-    /// Tauri commands that must be absent.
+    /// Commands that must be absent.
     pub exclusive_commands: &'static [&'static str],
     /// Config keys that must be absent.
     pub exclusive_config_keys: &'static [&'static str],
+    /// Runtime strings that must be absent.
+    pub exclusive_strings: &'static [&'static str],
+    /// Permissions exclusive to the excluded module (absent from the build).
+    pub exclusive_permissions: &'static [&'static str],
+    /// Commands explicitly deferred to M1 and therefore retained.
+    pub m1_deferred_commands: &'static [&'static str],
+    /// Config keys explicitly deferred to M1 and therefore retained.
+    pub m1_deferred_config_keys: &'static [&'static str],
+    /// Why the deferred items remain in this test build.
+    pub m1_deferred_reason: &'static str,
     /// Shared modules whose artifacts must remain.
     pub shared_modules: &'static [&'static str],
     /// Shared artifact paths that must remain.
     pub shared_artifacts: &'static [&'static str],
     /// Shared dependencies whose artifacts must remain.
     pub shared_dependencies: &'static [&'static str],
+    /// Shared permissions retained because other included modules need them.
+    pub shared_permissions: &'static [SharedPermission],
 }
 
 /// Frozen M0-20 test-build target lists.
@@ -61,9 +95,13 @@ pub const TEST_BUILD_TARGETS: [TestBuildTarget; 2] = [
         module: "terminal",
         roles: &[Role::Host, Role::Controller],
         cargo_workspace: "client/src-tauri",
+        cargo_no_default_features: true,
         cargo_features: &["profile-full", "test-no-terminal"],
         frontend_env: "AIRHAND_FEATURES",
+        frontend_features: &["test-no-terminal"],
+        frontend_excluded_route_modules: &["terminal"],
         exclusive_chunks: &["module-terminal", "xterm"],
+        exclusive_module_entries: &["client/src/modules/entries/terminal.tsx"],
         exclusive_file_patterns: &["xterm", "terminal-"],
         exclusive_code_paths: &[
             "client/src/components/TerminalView.tsx",
@@ -74,20 +112,30 @@ pub const TEST_BUILD_TARGETS: [TestBuildTarget; 2] = [
             "crates/airhand-link/src/host/terminal.rs",
         ],
         exclusive_actions: &["SetRemoteTerminal", "EndTerminal"],
-        exclusive_commands: &["read_terminal"],
-        exclusive_config_keys: &["remote_terminal", "terminal_shell"],
+        exclusive_commands: &[],
+        exclusive_config_keys: &[],
+        exclusive_strings: &["xterm", "term-stage-host", "data-terminal-host"],
+        exclusive_permissions: &[],
+        m1_deferred_commands: &["read_terminal"],
+        m1_deferred_config_keys: &["remote_terminal", "terminal_shell"],
+        m1_deferred_reason: "M0-20 gates the Rust read_terminal command and terminal Actions; the frontend backend wrapper and remote_terminal/terminal_shell config parsing stay until the M1 config migration.",
         shared_modules: &["core.proto"],
         shared_artifacts: &["crates/airhand-proto/src/terminal.rs"],
         shared_dependencies: &[],
+        shared_permissions: &[],
     },
     TestBuildTarget {
         feature: "test-no-mic",
         module: "media.mic",
         roles: &[Role::Host, Role::Controller],
         cargo_workspace: "client/src-tauri",
+        cargo_no_default_features: true,
         cargo_features: &["profile-full", "test-no-mic"],
         frontend_env: "AIRHAND_FEATURES",
+        frontend_features: &["test-no-mic"],
+        frontend_excluded_route_modules: &["media.mic"],
         exclusive_chunks: &["module-media-mic"],
+        exclusive_module_entries: &["client/src/modules/entries/media-mic.tsx"],
         exclusive_file_patterns: &["media-mic", "mic-encoder", "mic-worklet"],
         exclusive_code_paths: &[
             "client/src-tauri/src/host/mic/",
@@ -98,6 +146,11 @@ pub const TEST_BUILD_TARGETS: [TestBuildTarget; 2] = [
         exclusive_actions: &[],
         exclusive_commands: &[],
         exclusive_config_keys: &[],
+        exclusive_strings: &["data-mic-surface", "airhand-mic"],
+        exclusive_permissions: &[],
+        m1_deferred_commands: &[],
+        m1_deferred_config_keys: &[],
+        m1_deferred_reason: "media.mic has no exclusive commands or config keys; terminal config migration does not apply.",
         shared_modules: &["media.opus", "usb.dock"],
         shared_artifacts: &[
             "client/src/lib/opus.ts",
@@ -105,6 +158,11 @@ pub const TEST_BUILD_TARGETS: [TestBuildTarget; 2] = [
             "crates/airhand-link/src/audio.rs",
         ],
         shared_dependencies: &["opus", "airhand-dock"],
+        shared_permissions: &[SharedPermission {
+            permission: "Microphone",
+            shared_with: &["media.audio"],
+            reason: "media.audio declares Microphone for Host and Controller in the frozen manifest seeds, so the canonical permission remains when media.mic is excluded; media.mic owns no exclusive permission.",
+        }],
     },
 ];
 

@@ -699,6 +699,81 @@ class PilotTargetTests(unittest.TestCase):
         problems = H.pilot_target_problems(oracle_copy, H.load_pilot_targets(), manifests)
         self.assertTrue(any("test-no-terminal-linux" in problem for problem in problems), problems)
 
+    def test_m0_20_rust_table_and_target_list_are_equal(self):
+        _, oracle, manifests, _ = load_inputs()
+        rust = H.load_rust_pilot_targets()
+        targets = H.load_pilot_targets()
+        self.assertEqual(rust, targets)
+        self.assertEqual(H.pilot_target_problems(oracle, targets, manifests, rust_targets=rust), [])
+
+    def test_m0_20_string_and_pattern_tampering_is_detected(self):
+        _, oracle, manifests, _ = load_inputs()
+        for bad_string in ("MicCapture", "MicEncoder", "Microphone"):
+            targets = copy.deepcopy(H.load_pilot_targets())
+            targets["test-no-mic"]["exclusive"]["strings"].append(bad_string)
+            problems = H.pilot_target_problems(oracle, targets, manifests)
+            self.assertTrue(
+                any(bad_string in problem for problem in problems),
+                (bad_string, problems),
+            ), bad_string
+
+        # Semantic checks still catch permission/registry/pattern violations
+        # when the Rust table is tampered in the same way as the JSON.
+        targets = copy.deepcopy(H.load_pilot_targets())
+        targets["test-no-mic"]["exclusive"]["strings"] = ["Microphone"]
+        self.assertTrue(any(
+            "retained in generated moduleRegistry metadata" in problem
+            for problem in H.pilot_target_problems(oracle, targets, manifests, rust_targets=targets)
+        ))
+
+        targets = copy.deepcopy(H.load_pilot_targets())
+        targets["test-no-mic"]["exclusive"]["file_patterns"] = ["mic-encoder.ts"]
+        self.assertTrue(any(
+            "invalid exclusive.file_patterns entry" in problem
+            for problem in H.pilot_target_problems(oracle, targets, manifests, rust_targets=targets)
+        ))
+
+        targets = copy.deepcopy(H.load_pilot_targets())
+        targets["test-no-mic"]["shared_retained"]["permissions"] = []
+        self.assertTrue(any(
+            "missing shared_retained.permissions" in problem
+            for problem in H.pilot_target_problems(oracle, targets, manifests, rust_targets=targets)
+        ))
+
+    def test_m0_20_permission_tampering_is_detected(self):
+        _, oracle, manifests, _ = load_inputs()
+        targets = copy.deepcopy(H.load_pilot_targets())
+        targets["test-no-mic"]["exclusive"]["permissions"] = ["Microphone"]
+        problems = H.pilot_target_problems(oracle, targets, manifests)
+        self.assertTrue(any("exclusive.permissions" in problem for problem in problems), problems)
+        problems = H.pilot_target_problems(oracle, targets, manifests, rust_targets=targets)
+        self.assertTrue(any("exclusive.permissions" in problem for problem in problems), problems)
+        self.assertTrue(any("Microphone" in problem for problem in problems), problems)
+
+        targets = copy.deepcopy(H.load_pilot_targets())
+        targets["test-no-mic"]["shared_retained"]["permissions"][0]["shared_with"] = ["terminal"]
+        problems = H.pilot_target_problems(oracle, targets, manifests, rust_targets=targets)
+        self.assertTrue(any("owners" in problem for problem in problems), problems)
+
+        targets = copy.deepcopy(H.load_pilot_targets())
+        targets["test-no-terminal"]["m1_deferred"]["commands"] = []
+        problems = H.pilot_target_problems(oracle, targets, manifests, rust_targets=targets)
+        self.assertTrue(
+            any("unclassified manifest commands" in problem for problem in problems),
+            problems,
+        )
+
+        targets = copy.deepcopy(H.load_pilot_targets())
+        targets["test-no-terminal"]["exclusive"]["commands"] = ["read_terminal"]
+        targets["test-no-terminal"]["m1_deferred"]["commands"] = []
+        problems = H.pilot_target_problems(oracle, targets, manifests, rust_targets=targets)
+        self.assertFalse(
+            any("unclassified manifest commands" in problem for problem in problems),
+            problems,
+        )
+        problems = H.pilot_target_problems(oracle, targets, manifests)
+        self.assertTrue(any("commands" in problem for problem in problems), problems)
+
     def test_m0_20_target_mismatch_fails_gate_cells(self):
         _, oracle, manifests, _ = load_inputs()
         bundles = {
