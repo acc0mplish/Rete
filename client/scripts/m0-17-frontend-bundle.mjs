@@ -2,9 +2,12 @@
 // Convert a built client's `module-chunks.json` into an M0-17 artifact bundle.
 //
 // Usage: node scripts/m0-17-frontend-bundle.mjs --dist DIR --out FILE
-// Each active module boundary becomes a `chunk` artifact whose name is the
-// emitted file and whose content carries the module id and entry path, so the
-// M0-17 harness classifies excluded module chunks (and xterm) correctly.
+// Every emitted dist file becomes a chunk artifact. Boundary files carry the
+// owning module and entry path so the harness classifies excluded module
+// chunks (and xterm) correctly; non-boundary shared files are still exported
+// so excluded code cannot hide in shared chunks. `module-chunks.json` also
+// carries `chunkSources` (bundled client source paths per chunk), which the CI
+// collector examines against manifest role_code_paths.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -29,16 +32,36 @@ const add = (file, content) => {
   if (fs.existsSync(full)) bytes += fs.statSync(full).size;
   artifacts.push({ kind: "chunk", name: file, content });
 };
-for (const boundary of manifest.boundaries) {
+const boundaryByFile = new Map();
+for (const boundary of manifest.boundaries ?? []) {
+  if (!boundary.present) continue;
+  for (const file of boundary.files) {
+    boundaryByFile.set(file, boundary);
+  }
+}
+for (const file of manifest.files ?? []) {
+  const boundary = boundaryByFile.get(file);
+  add(
+    file,
+    boundary
+      ? `module:${boundary.module} entry:client/src/modules/entries/${boundary.entry}.tsx`
+      : `file:${file}`,
+  );
+}
+// Backward-compatible fallback for manifests that do not enumerate every file.
+for (const boundary of manifest.boundaries ?? []) {
   if (!boundary.present) continue;
   for (const file of boundary.files) {
     add(file, `module:${boundary.module} entry:client/src/modules/entries/${boundary.entry}.tsx`);
   }
 }
-for (const file of manifest.dependencyFiles) add(file, file);
-for (const file of manifest.dependencyChunks) {
+for (const file of manifest.dependencyFiles ?? []) add(file, `file:${file}`);
+for (const file of manifest.dependencyChunks ?? []) {
   const boundary = manifest.boundaries.find((item) => item.files.includes(file));
-  add(file, boundary ? `module:${boundary.module} entry:client/src/modules/entries/${boundary.entry}.tsx` : file);
+  const boundaryContent = boundary
+    ? `module:${boundary.module} entry:client/src/modules/entries/${boundary.entry}.tsx`
+    : `file:${file}`;
+  add(file, boundaryContent);
 }
 const bundle = {
   build: { succeeded: true },

@@ -171,6 +171,7 @@ workspaces contain no unit tests; they are compiled by the `controller-android` 
 ## Local reproduction
 
 ```bash
+(cd client && npm ci --no-audit --no-fund && node scripts/build-riv-web.mjs)
 python3 scripts/ci/run_gates.py --baseline-ref main --out-dir ci-artifacts/gates
 python3 scripts/ci/test_ci_gates.py
 python3 scripts/ci/generate_sbom.py --out ci-artifacts/sbom.cyclonedx.json

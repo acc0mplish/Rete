@@ -273,6 +273,44 @@ test("full build emits only profile-selected lazy chunk boundaries", () => {
   }
 });
 
+test("frontend bundle exporter emits every dist file including shared chunks and chunk sources", () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "rete-bundle-all-"));
+  try {
+    build(outDir, "test-no-terminal");
+    const manifest = readManifest(outDir);
+    const outFile = path.join(outDir, "frontend-bundle.json");
+    execFileSync(
+      process.execPath,
+      [path.join(clientDir, "scripts/m0-17-frontend-bundle.mjs"), "--dist", outDir, "--out", outFile],
+      { cwd: clientDir, stdio: "pipe" },
+    );
+    const bundle = JSON.parse(fs.readFileSync(outFile, "utf8"));
+    const names = new Set(bundle.artifacts.map((artifact: any) => artifact.name));
+    for (const file of manifest.files) {
+      assert.ok(names.has(file), `frontend bundle omitted emitted file ${file}`);
+    }
+    const sharedFile = manifest.files.find((file: string) => /index-[^/]+\.js$/.test(file));
+    assert.ok(sharedFile, "shared index chunk missing");
+    const sharedArtifact = bundle.artifacts.find((artifact: any) => artifact.name === sharedFile);
+    assert.equal(sharedArtifact.content, `file:${sharedFile}`);
+    assert.ok(Array.isArray(manifest.chunkSources));
+    const sharedSources = manifest.chunkSources.find((entry: any) => entry.file === sharedFile);
+    assert.ok(sharedSources && sharedSources.sources.some((source: string) => source.startsWith("client/src/")));
+    assert.ok(
+      !manifest.chunkSources.some((entry: any) =>
+        entry.sources.some((source: string) => /TerminalView|LocalTerminals|lib\/terminal\.ts|term-text/.test(source)),
+      ),
+      "test-no-terminal bundle exposes terminal source paths",
+    );
+    const micBoundary = manifest.boundaries.find((boundary: any) => boundary.module === "media.mic");
+    assert.ok(micBoundary.present);
+    const micArtifact = bundle.artifacts.find((artifact: any) => artifact.name === micBoundary.files[0]);
+    assert.match(micArtifact.content, /module:media\.mic/);
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
 test("test-no-terminal build has no xterm chunk or terminal module code and M0-17 harness sees none", () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "rete-no-terminal-"));
   try {

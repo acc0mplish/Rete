@@ -623,13 +623,24 @@ class ProfileMatrixTests(unittest.TestCase):
                     "name": "leaked-files-manager.js",
                     "content": "module:files.manager entry:client/src/modules/entries/files-manager.tsx",
                 },
+                {
+                    "kind": "chunk",
+                    "name": "shared-index.js",
+                    "content": "file:shared-index.js",
+                },
             ]}), encoding="utf-8")
             dist = root / "dist"
             dist.mkdir()
             manifest = root / "module-chunks.json"
             manifest.write_text(json.dumps({
                 "boundaries": [{"module": "media.audio", "present": True}],
-                "files": ["audio.js", "leaked-files-manager.js"],
+                "files": ["audio.js", "leaked-files-manager.js", "shared-index.js"],
+                "chunkSources": [
+                    {
+                        "file": "shared-index.js",
+                        "sources": ["client/src/lib/mic-encoder.ts", "client/src/lib/audio.ts"],
+                    }
+                ],
             }), encoding="utf-8")
             dep_info = root / "airhand.d"
             dep_info.write_text(
@@ -651,8 +662,30 @@ class ProfileMatrixTests(unittest.TestCase):
             self.assertIn(("symbol", "session.view-only@Host"), names)
             self.assertIn(("string", "mic-worklet"), names)
             self.assertIn(("chunk", "leaked-files-manager.js"), names)
+            self.assertIn(("chunk", "shared-index.js"), names)
             self.assertIn(("string", "client/src-tauri/src/host/audio"), names)
             self.assertTrue(any(kind == "permission" for kind, _ in names))
+            # Excluded media.mic code hidden in a non-boundary shared chunk is caught.
+            self.assertTrue(any(
+                item.get("kind") == "string"
+                and item.get("name") == "client/src/lib/mic-encoder.ts"
+                and item.get("content") == "media.mic"
+                for item in bundle["artifacts"]
+            ))
+            module_dir = REPO_ROOT / "crates/airhand-module/scripts"
+            if str(module_dir) not in sys.path:
+                sys.path.insert(0, str(module_dir))
+            import m0_17_harness as harness  # noqa: E402
+            oracle = harness.load_oracle(harness.default_oracle())
+            cell = next(c for c in oracle["cells"] if c["id"] == "test-no-mic-macos")
+            manifests = harness.load_manifests(harness.default_manifests())
+            tokens = harness.build_token_index(manifests)
+            inspection = harness.inspect_bundle(cell, bundle, manifests, tokens)
+            self.assertTrue(any(
+                violation.get("type") == "excluded_artifact"
+                and "media.mic" in violation.get("owners", [])
+                for violation in inspection["violations"]
+            ), inspection["violations"])
 
             empty = root / "empty-binary"
             empty.write_bytes(b"")

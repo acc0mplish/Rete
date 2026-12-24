@@ -165,7 +165,7 @@ def evidence_tokens(module_id: str, module: dict) -> set[str]:
 def module_evidence(
     module_id: str,
     module: dict,
-    dep_sources: set[str],
+    compiled_sources: set[str],
     route_modules: set[str],
     dist_tokens: set[str],
 ) -> bool:
@@ -178,7 +178,7 @@ def module_evidence(
         # Manifest-only module: its artifact evidence is the compiled profile
         # seed unit (there is no source path to compile).
         return True
-    for rel in dep_sources:
+    for rel in compiled_sources:
         if any(path_matches(path, rel) for path in paths):
             return True
     if module_id in route_modules:
@@ -260,27 +260,36 @@ def main(argv: list[str] | None = None) -> int:
 
     route_modules: set[str] = set()
     frontend_files: list[str] = []
+    frontend_sources: set[str] = set()
     if args.frontend_manifest is not None and args.frontend_manifest.exists():
         manifest = load_json(args.frontend_manifest)
         for boundary in manifest.get("boundaries", []):
             if boundary.get("present"):
                 route_modules.add(str(boundary.get("module")))
         frontend_files = [str(name) for name in manifest.get("files", [])]
+        for chunk in manifest.get("chunkSources", []):
+            if not isinstance(chunk, dict):
+                continue
+            for source in chunk.get("sources", []):
+                if isinstance(source, str) and source:
+                    frontend_sources.add(source)
     dep_sources = parse_dep_info(args.dep_info, root) if args.dep_info else set()
+    compiled_sources = dep_sources | frontend_sources
     tokens = frontend_tokens(args.frontend_dist)
 
     artifacts: list[dict] = []
-    # Preserve every emitted frontend artifact: excluded leaks in any profile
-    # cell reach harness criterion 4.
+    # Preserve every emitted frontend artifact (including shared non-boundary
+    # chunks): excluded leaks in any profile cell reach harness criterion 4.
     artifacts.extend(frontend_artifacts)
 
-    # Emit ownership artifacts for every compiled source matched by a manifest
-    # role_code_paths declaration, selected or excluded.
+    # Emit ownership artifacts for every compiled Rust or bundled frontend
+    # source matched by a manifest role_code_paths declaration, selected or
+    # excluded. This catches excluded module code hiding in shared chunks.
     for module_id, module in sorted(manifests.items()):
         declared_paths: set[str] = set()
         for role_paths in module.get("role_code_paths", {}).values():
             for path in role_paths:
-                if any(path_matches(path, rel) for rel in dep_sources):
+                if any(path_matches(path, rel) for rel in compiled_sources):
                     declared_paths.add(path)
         for path in sorted(declared_paths):
             artifacts.append({
@@ -294,7 +303,7 @@ def main(argv: list[str] | None = None) -> int:
         module = manifests.get(module_id)
         if module is None:
             continue
-        if not module_evidence(module_id, module, dep_sources, route_modules, tokens):
+        if not module_evidence(module_id, module, compiled_sources, route_modules, tokens):
             continue
         for role in sorted(roles):
             artifacts.append({"kind": "symbol", "name": f"{module_id}@{role}"})
@@ -331,8 +340,12 @@ def main(argv: list[str] | None = None) -> int:
             if binary_contains(binary_data, text):
                 artifacts.append({"kind": "string", "name": text})
         for code_path in target.get("exclusive", {}).get("code_paths", []):
-            if any(path_matches(code_path, rel) for rel in dep_sources):
-                artifacts.append({"kind": "string", "name": code_path.rstrip("/")})
+            if any(path_matches(code_path, rel) for rel in compiled_sources):
+                artifacts.append({
+                    "kind": "string",
+                    "name": code_path.rstrip("/"),
+                    "content": target_module,
+                })
 
     deduped: list[dict] = []
     seen = set()

@@ -115,6 +115,17 @@ function airhandModuleRoutes() {
           );
         }
       }
+      const chunkSources = Object.entries(bundle)
+        .filter(([, item]: [string, any]) => item.type === "chunk")
+        .map(([file, item]: [string, any]) => ({
+          file,
+          sources: [...new Set(
+            (Array.isArray(item.moduleIds) ? item.moduleIds : [])
+              .map((id: string) => repoRelative(String(id)))
+              .filter((rel: string) => rel.startsWith("client/src/")),
+          )].sort(),
+        }))
+        .sort((left, right) => left.file.localeCompare(right.file));
       const manifest = {
         schemaVersion: 1,
         profile: selection.profile ?? "full",
@@ -125,6 +136,7 @@ function airhandModuleRoutes() {
         boundaries,
         dependencyFiles: xtermFiles,
         dependencyChunks: xtermChunks,
+        chunkSources,
         files: fileNames,
       };
       this.emitFile({
