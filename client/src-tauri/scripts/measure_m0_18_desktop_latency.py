@@ -64,8 +64,13 @@ def inject_harness(tree: Path, harness: Path) -> None:
     (session_dir / "latency_bench.rs").write_bytes(harness.read_bytes())
     session_rs = tree / "client/src-tauri/src/host/session.rs"
     text = session_rs.read_text()
+    guarded = '#[cfg(all(test, target_os = "macos"))]\nmod latency_bench;\n'
     if "mod latency_bench;" not in text:
-        session_rs.write_text(text + "\n#[cfg(test)]\nmod latency_bench;\n")
+        session_rs.write_text(text + "\n" + guarded)
+    else:
+        old = "#[cfg(test)]\nmod latency_bench;\n"
+        if old in text:
+            session_rs.write_text(text.replace(old, guarded, 1))
     ensure_cargo_dev_deps(tree / "client/src-tauri/Cargo.toml")
 
 
@@ -346,6 +351,7 @@ def main() -> int:
             "capture_path": "real Desktop -> Pipeline -> ScreenCaptureKit -> VideoToolbox; every sample must produce a first video packet",
             "view_only_reason": "ViewOnly keeps the pre-Hello Desktop display/codec path identical to Desktop mode while avoiding input injection and privacy curtain side effects during 100-sample benchmarking",
             "real_desktop_prewarm": "Only cached resource-free host identity (post R1 P7); no display/codec/capture/encoder/audio/mic/files/direct/camera work before Confirm",
+            "remote_relay_residual": "M1: repeat this scenario on a real remote relay/network; R1 accepted loopback delayed UDP real-hardware evidence for AC3.",
         },
         "revisions": {
             "baseline_pre_change": base_rev,
@@ -356,6 +362,8 @@ def main() -> int:
             "performed": True,
             "capture_hardware": "macOS real display via ScreenCaptureKit",
             "relay": "in-process loopback UDP relay with 10 ms one-way delay",
+            "remote_relay_performed": False,
+            "m1_residual": "Repeat on a real remote relay/network; R1 accepted loopback delayed UDP real-hardware evidence for AC3.",
             "video_samples_verified": real_capture_ok,
             "note": "Loopback relay (not a remote internet relay); same host hardware for pre/post.",
         },
@@ -363,7 +371,7 @@ def main() -> int:
             "issue": 13,
             "acceptance_criterion": "AC #3",
             "status": "PASS" if judgement["pass"] else "FAIL",
-            "request": "Review this real Desktop measurement before deciding issue #13 AC #3; issue remains open until reviewed.",
+            "request": "R1 confirmed real-hardware AC3 evidence is valid with loopback relay; remote relay measurement remains M1 residual. Do not close #13 from this script; main updates M0-21 report/checker after merge.",
         },
         "runs": runs,
         "judgement": judgement,

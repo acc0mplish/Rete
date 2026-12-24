@@ -527,6 +527,7 @@ async fn desktop_session_start_latency_bench() -> Result<()> {
     let mut latencies = Vec::with_capacity(samples);
     let mut rtts = Vec::with_capacity(samples);
     let mut video_times = Vec::with_capacity(samples);
+    let mut sample_meta: Vec<(Option<f64>, usize, usize)> = Vec::with_capacity(samples);
     let mut missing_video = 0usize;
     let mut displays_seen = 0usize;
     let mut codecs_seen = 0usize;
@@ -546,6 +547,7 @@ async fn desktop_session_start_latency_bench() -> Result<()> {
             }
             displays_seen = displays_seen.max(sample.displays);
             codecs_seen = codecs_seen.max(sample.codecs);
+            sample_meta.push((sample.first_video_ms, sample.displays, sample.codecs));
             all_notices.extend(sample.notices.iter().cloned());
         }
         if let Some(v) = sample.first_video_ms {
@@ -615,18 +617,14 @@ async fn desktop_session_start_latency_bench() -> Result<()> {
     if let Ok(path) = std::env::var("AIRHAND_BENCH_RAW") {
         use std::fmt::Write as _;
         let mut out = String::from("sample,latency_ms,rtt_ms,first_video_ms,displays,codecs\n");
-        for (i, ((latency, rtt), video)) in latencies
-            .iter()
-            .zip(&rtts)
-            .zip(video_times.iter().map(Some).chain(std::iter::repeat(None)))
-            .enumerate()
-        {
+        for (i, (latency, rtt)) in latencies.iter().zip(&rtts).enumerate() {
+            let (video, displays, codecs) = sample_meta[i];
             let video = video
                 .map(|v| format!("{v:.6}"))
                 .unwrap_or_else(|| "nan".into());
             writeln!(
                 out,
-                "{},{latency:.6},{rtt:.6},{video},{displays_seen},{codecs_seen}",
+                "{},{latency:.6},{rtt:.6},{video},{displays},{codecs}",
                 i + 1
             )
             .unwrap();

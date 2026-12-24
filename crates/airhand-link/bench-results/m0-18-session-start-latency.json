@@ -19,16 +19,29 @@
     "baseline_prewarm_compat_shim": true
   },
   "real_hardware_measurement": {
-    "performed": false,
-    "reason": "Synthetic in-process Platform harness only; no real capture device or relay session was run in this environment.",
-    "issue_13_close_blocked": true
+    "performed": true,
+    "artifact": "client/src-tauri/bench-results/m0-18-desktop-session-start-latency.json",
+    "performed_on": "2026-12-24",
+    "capture_path": "macOS real Desktop -> ScreenCaptureKit -> VideoToolbox (real first video frame verified for every sample)",
+    "relay": "in-process loopback UDP relay with 10 ms one-way delay (remote relay remains M1 residual)",
+    "result": "PASS",
+    "pooled_baseline_latency_median_ms": 47.697,
+    "pooled_after_latency_median_ms": 64.524,
+    "pooled_delta_median_ms": 16.827,
+    "pooled_after_rtt_median_ms": 24.393,
+    "pooled_delta_over_after_rtt": 0.6899,
+    "runs_passed": "3/3",
+    "remote_relay_performed": false,
+    "m1_residual": "Repeat on a real remote relay/network.",
+    "issue_13_close_blocked": false
   },
   "gate_decision_request": {
     "issue": 13,
     "acceptance_criterion": "AC #3",
-    "status": "BLOCKED",
+    "status": "PASS",
     "synthetic_repeated_pass": false,
-    "request": "Do not close issue #13 AC #3. Re-run the frozen 100-sample pre/post scenario on real capture hardware/relay with the same builds before judging the <=1 RTT budget; synthetic evidence alone does not satisfy the real-hardware gate."
+    "real_hardware_pass": true,
+    "request": "R1 confirmed real-hardware AC3 evidence is valid with loopback relay; remote relay measurement remains M1 residual. Do not close #13 from this artifact alone; main updates M0-21 report/checker after merge."
   },
   "runs": [
     {
@@ -3162,6 +3175,6 @@
     "worst_run_delta_over_after_rtt": 1.1814,
     "pooled_pass": false,
     "pass": false,
-    "note": "Synthetic in-process Platform; real capture hardware/relay measurement not performed. Do not treat as real-hardware AC #3 pass."
+    "note": "Synthetic in-process Platform only. See real_hardware_measurement and client/src-tauri/bench-results/m0-18-desktop-session-start-latency.json for the separate real Desktop/capture measurement."
   }
 }
