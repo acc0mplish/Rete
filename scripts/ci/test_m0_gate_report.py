@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Tests for the M0-21 gate report validator (scripts/ci/m0_gate_report.py)."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts/ci/m0_gate_report.py"
+REPORT = ROOT / "docs/prd/M0-gate-report.md"
+
+SPEC = importlib.util.spec_from_file_location("m0_gate_report", SCRIPT)
+report_check = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(report_check)
+
+ARTIFACT_PATHS = (
+    "crates/airhand-proto/tests/golden/appendix_d.json",
+    "crates/airhand-link/bench-results/m0-18-session-start-latency.json",
+    "docs/ci/budget-baseline.json",
+    "docs/ci/budget-history.json",
+    "crates/airhand-module/reports/m0-17-provisional-matrix.json",
+)
+
+
+def run_report_check(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(ROOT), *args],
+        capture_output=True,
+        text=True,
+    )
+
+
+def replace_row_evidence(text: str, row_id: str, evidence: str) -> str:
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if line.startswith(f"| {row_id} |"):
+            cells = line.split("|")
+            cells[-2] = f" {evidence} "
+            lines[index] = "|".join(cells)
+            return "\n".join(lines) + "\n"
+    raise AssertionError(f"row not found: {row_id}")
+
+
+class TempReportMixin:
+    def write_report(self, text: str) -> Path:
+        handle = tempfile.NamedTemporaryFile(
+            "w", suffix=".md", encoding="utf-8", delete=False
+        )
+        handle.write(text)
+        handle.close()
+        path = Path(handle.name)
+        self.addCleanup(path.unlink, missing_ok=True)
+        return path
+
+
+class ReportContractTests(TempReportMixin, unittest.TestCase):
+    def test_checked_in_report_passes(self) -> None:
+        proc = run_report_check()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("OK: M0 gate report matches", proc.stdout)
+
+    def test_missing_gate_row_fails(self) -> None:
+        text = REPORT.read_text(encoding="utf-8")
+        lines = [line for line in text.splitlines() if not line.startswith("| G1 |")]
+        report = self.write_report("\n".join(lines) + "\n")
+        proc = run_report_check("--report", str(report))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("missing checklist row: G1", proc.stderr)
+
+    def test_item_text_mismatch_fails(self) -> None:
+        text = REPORT.read_text(encoding="utf-8")
+        mutated = text.replace(
+            "완료 게이트 ① 판정 결정표 테스트 전 셀 통과 (M0-07)",
+            "완료 게이트 ① 판정 결정표 테스트 전 셀 통과",
+        )
+        proc = run_report_check("--report", str(self.write_report(mutated)))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("G1: checklist item text differs", proc.stderr)
+
+    def test_missing_evidence_fails(self) -> None:
+        text = REPORT.read_text(encoding="utf-8")
+        mutated = replace_row_evidence(text, "S1", "없음")
+        proc = run_report_check("--report", str(self.write_report(mutated)))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("S1: missing evidence marker", proc.stderr)
+
+    def test_premature_completion_claim_fails(self) -> None:
+        text = REPORT.read_text(encoding="utf-8") + "\nM0 완료로 선언한다\n"
+        proc = run_report_check("--report", str(self.write_report(text)))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("forbidden completion claim", proc.stderr)
+
+    def test_blocked_status_must_follow_artifacts(self) -> None:
+        text = REPORT.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        for index, line in enumerate(lines):
+            if line.startswith("| G4 |"):
+                cells = line.split("|")
+                cells[3] = " 증거 확보 "
+                lines[index] = "|".join(cells)
+                break
+        proc = run_report_check("--report", str(self.write_report("\n".join(lines) + "\n")))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("G4 must be", proc.stderr)
+
+    def test_missing_blocker_marker_fails(self) -> None:
+        text = REPORT.read_text(encoding="utf-8").replace("1.042", "unknown")
+        proc = run_report_check("--report", str(self.write_report(text)))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("missing required report marker: 1.042", proc.stderr)
+
+    def test_unknown_path_fails(self) -> None:
+        text = REPORT.read_text(encoding="utf-8") + "\n`crates/airhand-module/src/nope.rs`\n"
+        proc = run_report_check("--report", str(self.write_report(text)))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("missing referenced path: crates/airhand-module/src/nope.rs", proc.stderr)
+
+    def test_unknown_commit_fails(self) -> None:
+        text = REPORT.read_text(encoding="utf-8") + "\n`deadbee`\n"
+        proc = run_report_check("--report", str(self.write_report(text)))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("unknown commit reference: deadbee", proc.stderr)
+
+    def test_missing_ci_gate_id_fails(self) -> None:
+        text = REPORT.read_text(encoding="utf-8").replace("`sbom`", "sbom")
+        proc = run_report_check("--report", str(self.write_report(text)))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("missing CI gate id in report: sbom", proc.stderr)
+
+
+class ArtifactDriftTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        for rel in ARTIFACT_PATHS:
+            destination = self.root / rel
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / rel, destination)
+        self.text = REPORT.read_text(encoding="utf-8")
+
+    def test_checklist_counts(self) -> None:
+        gate, scope = report_check.parse_checklist(ROOT)
+        self.assertEqual(len(gate), 6)
+        self.assertEqual(len(scope), 14)
+
+    def test_appendix_d_missing_row_fails(self) -> None:
+        path = self.root / "crates/airhand-proto/tests/golden/appendix_d.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["rows"].pop()
+        path.write_text(json.dumps(data), encoding="utf-8")
+        errors = report_check.check_appendix_d(self.root, self.text)
+        self.assertTrue(any("row count is 11" in error for error in errors), errors)
+
+    def test_m0_18_ratio_drift_fails(self) -> None:
+        path = self.root / "crates/airhand-link/bench-results/m0-18-session-start-latency.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["judgement"]["pooled_delta_over_after_rtt"] = 1.25
+        path.write_text(json.dumps(data), encoding="utf-8")
+        errors = report_check.check_m0_18_artifact(self.root, self.text)
+        self.assertTrue(any("1.250" in error for error in errors), errors)
+
+    def test_m0_18_resolved_artifact_requires_report_refresh(self) -> None:
+        path = self.root / "crates/airhand-link/bench-results/m0-18-session-start-latency.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["real_hardware_measurement"]["performed"] = True
+        data["real_hardware_measurement"]["issue_13_close_blocked"] = False
+        data["gate_decision_request"]["status"] = "RESOLVED"
+        data["judgement"]["pass"] = True
+        data["judgement"]["all_runs_pass"] = True
+        path.write_text(json.dumps(data), encoding="utf-8")
+        errors = report_check.check_m0_18_artifact(self.root, self.text)
+        self.assertTrue(any("now resolved" in error for error in errors), errors)
+
+    def test_budget_calibrated_requires_report_refresh(self) -> None:
+        path = self.root / "docs/ci/budget-baseline.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        cell = next(iter(data["cells"].values()))
+        cell["status"] = "measured"
+        cell["baseline_seconds"] = 12.0
+        cell["source"] = "measured"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        errors = report_check.check_budget_and_matrix(self.root, self.text)
+        self.assertTrue(any("budget baseline is measured" in error for error in errors), errors)
+
+    def test_provisional_matrix_resolved_requires_report_refresh(self) -> None:
+        path = self.root / "crates/airhand-module/reports/m0-17-provisional-matrix.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["evidence_status"] = "final_gate_evidence"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        errors = report_check.check_budget_and_matrix(self.root, self.text)
+        self.assertTrue(any("no longer provisional" in error for error in errors), errors)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+"""Validate the M0 gate report (M0-21) against the checklist and evidence.
+
+The report at docs/prd/M0-gate-report.md is the single M0-21 evidence package.
+This checker proves that:
+
+  - every checklist item in docs/prd/M0-issues.md section 4 appears with a
+    status and evidence marker,
+  - unresolved blockers (M0-18 issue #13, M0-19 issue #30, M1 errata E-05/E-06,
+    audit fail-closed deferral) are recorded and the report never declares M0
+    complete or gates passed,
+  - referenced local paths and commit hashes exist,
+  - the Appendix D golden table covers all 12 rows,
+  - the M0-18 artifact still records the synthetic 1.042 RTT failure and no
+    real hardware measurement,
+  - the CI budget baseline is still pending live CI calibration and the
+    provisional matrix is still marked provisional_not_gate_evidence.
+
+Usage:
+  python3 scripts/ci/m0_gate_report.py [--root .] [--report PATH]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+DEFAULT_ROOT = SCRIPT_DIR.parents[1]
+CHECKLIST_DOC = "docs/prd/M0-issues.md"
+DEFAULT_REPORT = "docs/prd/M0-gate-report.md"
+
+ALLOWED_STATUS = {"증거 확보", "차단", "부분(차단)"}
+GENERATED_IGNORED = {"client/src/lib/riv_web.wasm"}
+PATH_PREFIXES = (
+    "docs/",
+    "scripts/",
+    "crates/",
+    "client/",
+    "server/",
+    "web/",
+    ".github/",
+    "android/",
+    "ios/",
+)
+FORBIDDEN_CLAIMS = (
+    "M0 완료로 선언한다",
+    "M0 완료다",
+    "게이트 전체 통과한다",
+    "게이트 전 항목 통과한다",
+    "M0 완료로 판정한다",
+)
+REQUIRED_MARKERS = (
+    "M0 미완료",
+    "M0 완료 선언 불가",
+    "#13",
+    "M0-18",
+    "1.042",
+    "실제 하드웨어",
+    "#30",
+    "M0-19",
+    "pending_first_live_ci_calibration",
+    "E-05",
+    "#9",
+    "E-06",
+    "#10",
+    "fail-closed",
+    "미성립",
+)
+
+
+def normalize(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def parse_checklist(root: Path) -> tuple[list[str], list[str]]:
+    path = root / CHECKLIST_DOC
+    text = path.read_text(encoding="utf-8")
+    marker = "## 4. M0 완료 판정 체크리스트"
+    if marker not in text:
+        return [], []
+    section = text.split(marker, 1)[1]
+    section = re.split(r"\n## ", section, maxsplit=1)[0]
+    gate: list[str] = []
+    scope: list[str] = []
+    current = None
+    for line in section.splitlines():
+        if "**게이트" in line:
+            current = gate
+            continue
+        if "**범위 완료" in line:
+            current = scope
+            continue
+        match = re.match(r"^\s*-\s*\[[ x]\]\s+(.*\S)\s*$", line)
+        if match and current is not None:
+            current.append(normalize(match.group(1)))
+    return gate, scope
+
+
+def parse_report_rows(text: str) -> dict[str, dict[str, str]]:
+    rows: dict[str, dict[str, str]] = {}
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if len(cells) < 4:
+            continue
+        if not re.match(r"^[GS]\d+$", cells[0]):
+            continue
+        rows[cells[0]] = {"item": cells[1], "status": cells[2], "evidence": cells[3]}
+    return rows
+
+
+def has_evidence_marker(text: str) -> bool:
+    return bool(re.search(r"`[^`]+`|\[[^\]]+\]\([^)]+\)|#\d+", text))
+
+
+def check_checklist(text: str, gate: list[str], scope: list[str]) -> list[str]:
+    errors: list[str] = []
+    if len(gate) != 6:
+        errors.append(f"checklist gate item count is {len(gate)}, expected 6")
+    if len(scope) != 14:
+        errors.append(f"checklist scope item count is {len(scope)}, expected 14")
+    rows = parse_report_rows(text)
+    expected_ids = {f"G{i}" for i in range(1, len(gate) + 1)} | {
+        f"S{i}" for i in range(1, len(scope) + 1)
+    }
+    extra = sorted(set(rows) - expected_ids)
+    if extra:
+        errors.append(f"unknown checklist row ids: {', '.join(extra)}")
+    for prefix, items in (("G", gate), ("S", scope)):
+        for index, expected_item in enumerate(items, 1):
+            row_id = f"{prefix}{index}"
+            row = rows.get(row_id)
+            if row is None:
+                errors.append(f"missing checklist row: {row_id}")
+                continue
+            if normalize(row["item"]) != expected_item:
+                errors.append(f"{row_id}: checklist item text differs from section 4")
+            status = row["status"]
+            if status not in ALLOWED_STATUS:
+                errors.append(f"{row_id}: unknown status {status!r}")
+            evidence = row["evidence"]
+            if not evidence or not has_evidence_marker(evidence):
+                errors.append(f"{row_id}: missing evidence marker")
+    if rows.get("G4", {}).get("status") != "차단":
+        errors.append("G4 must be 차단 while the 19-cell live CI run is pending")
+    if rows.get("S12", {}).get("status") != "차단":
+        errors.append("S12 must be 차단 while M0-18 AC3 is unresolved")
+    if rows.get("S13", {}).get("status") != "부분(차단)":
+        errors.append("S13 must be 부분(차단) while M0-19 budget calibration is pending")
+    return errors
+
+
+def check_claims(text: str) -> list[str]:
+    errors: list[str] = []
+    for marker in REQUIRED_MARKERS:
+        if marker not in text:
+            errors.append(f"missing required report marker: {marker}")
+    for claim in FORBIDDEN_CLAIMS:
+        if claim in text:
+            errors.append(f"forbidden completion claim: {claim}")
+    return errors
+
+
+def check_paths_and_commits(root: Path, text: str) -> list[str]:
+    errors: list[str] = []
+    seen: set[str] = set()
+    for token in re.findall(r"`([^`]+)`", text):
+        tok = token.strip()
+        if not tok or tok in seen:
+            continue
+        seen.add(tok)
+        if tok in GENERATED_IGNORED:
+            continue
+        if any(tok.startswith(prefix) for prefix in PATH_PREFIXES):
+            if any(ch in tok for ch in "<>") or " " in tok:
+                continue
+            if not (root / tok).exists():
+                errors.append(f"missing referenced path: {tok}")
+        elif re.fullmatch(r"[0-9a-f]{7,12}|[0-9a-f]{40}", tok):
+            proc = subprocess.run(
+                ["git", "-C", str(root), "cat-file", "-e", f"{tok}^{{commit}}"],
+                capture_output=True,
+                text=True,
+            )
+            if proc.returncode != 0:
+                errors.append(f"unknown commit reference: {tok}")
+    return errors
+
+
+def check_ci_gates(text: str) -> list[str]:
+    errors: list[str] = []
+    if str(SCRIPT_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRIPT_DIR))
+    from gates import GATES  # noqa: E402
+
+    for gate in GATES:
+        if f"`{gate.id}`" not in text:
+            errors.append(f"missing CI gate id in report: {gate.id}")
+    return errors
+
+
+def check_appendix_d(root: Path, text: str) -> list[str]:
+    errors: list[str] = []
+    path = root / "crates/airhand-proto/tests/golden/appendix_d.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    rows = data.get("rows", [])
+    expected_keys = {(("HostMsg", number)) for number in range(29, 35)} | {
+        ("ControllerMsg", number) for number in range(25, 31)
+    }
+    actual_keys = {(row.get("direction"), row.get("number")) for row in rows}
+    if len(rows) != 12:
+        errors.append(f"appendix D golden row count is {len(rows)}, expected 12")
+    if actual_keys != expected_keys:
+        errors.append("appendix D golden row keys do not cover HostMsg 29-34 and ControllerMsg 25-30")
+    owner_counts: dict[str, int] = {}
+    for row in rows:
+        owner = row.get("owner", "")
+        owner_counts[owner] = owner_counts.get(owner, 0) + 1
+        label = f"{row.get('direction')} {row.get('number')}"
+        if label not in text:
+            errors.append(f"appendix D row missing from report: {label}")
+        variant = row.get("variant", "")
+        if variant and variant not in text:
+            errors.append(f"appendix D variant missing from report: {variant}")
+        golden = row.get("golden", "")
+        if not golden or golden not in text:
+            errors.append(f"appendix D golden bytes missing from report: {label}")
+    if owner_counts != {"M0-15": 4, "M0-13": 2, "M0-23": 6}:
+        errors.append(f"appendix D owner split is {owner_counts}, expected M0-15=4, M0-13=2, M0-23=6")
+    if "12행" not in text:
+        errors.append("report must state the 12-row appendix D golden table completeness")
+    return errors
+
+
+def check_m0_18_artifact(root: Path, text: str) -> list[str]:
+    errors: list[str] = []
+    path = root / "crates/airhand-link/bench-results/m0-18-session-start-latency.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    judgement = data.get("judgement", {})
+    real = data.get("real_hardware_measurement", {})
+    resolved = (
+        real.get("performed") is True
+        and real.get("issue_13_close_blocked") is False
+        and judgement.get("pass") is True
+        and judgement.get("all_runs_pass") is True
+    )
+    if resolved:
+        errors.append("M0-18 artifact is now resolved; refresh M0-gate-report.md blocker B1")
+        return errors
+    if real.get("performed") is not False:
+        errors.append("M0-18 artifact must record real_hardware_measurement.performed=false")
+    ratio = judgement.get("pooled_delta_over_after_rtt")
+    if not isinstance(ratio, (int, float)):
+        errors.append("M0-18 artifact is missing pooled_delta_over_after_rtt")
+    else:
+        ratio_text = f"{ratio:.3f}"
+        if ratio_text not in text:
+            errors.append(f"report must record M0-18 pooled ratio {ratio_text}")
+    worst = judgement.get("worst_run_delta_over_after_rtt")
+    if isinstance(worst, (int, float)) and f"{worst:.4f}" not in text:
+        errors.append(f"report must record M0-18 worst run ratio {worst:.4f}")
+    if judgement.get("pass") is not False or judgement.get("all_runs_pass") is not False:
+        errors.append("M0-18 artifact must record a failed synthetic judgement")
+    if data.get("gate_decision_request", {}).get("status") != "BLOCKED":
+        errors.append("M0-18 artifact must record gate_decision_request.status=BLOCKED")
+    return errors
+
+
+def check_budget_and_matrix(root: Path, text: str) -> list[str]:
+    errors: list[str] = []
+    baseline = json.loads(
+        (root / "docs/ci/budget-baseline.json").read_text(encoding="utf-8")
+    )
+    history = json.loads((root / "docs/ci/budget-history.json").read_text(encoding="utf-8"))
+    cells = baseline.get("cells", {})
+    pending = bool(cells) and all(
+        cell.get("status") == "pending_measurement"
+        and cell.get("baseline_seconds") is None
+        and cell.get("source") == "pending_first_live_ci_calibration"
+        for cell in cells.values()
+    )
+    if pending:
+        if len(cells) != 19:
+            errors.append(f"budget baseline cell count is {len(cells)}, expected 19")
+        if baseline.get("measurement_status") != "pending_first_live_ci_calibration":
+            errors.append("budget baseline measurement_status must stay pending_first_live_ci_calibration")
+        if history.get("runs"):
+            errors.append("budget history must be empty while baseline is pending")
+        if "pending_first_live_ci_calibration" not in text:
+            errors.append("report must record pending_first_live_ci_calibration")
+    else:
+        if "pending_first_live_ci_calibration" in text:
+            errors.append("budget baseline is measured; refresh M0-gate-report.md blocker B2")
+
+    provisional = json.loads(
+        (root / "crates/airhand-module/reports/m0-17-provisional-matrix.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    if provisional.get("evidence_status") == "provisional_not_gate_evidence":
+        for marker in ("provisional_not_gate_evidence", "not_evaluated"):
+            if marker not in text:
+                errors.append(f"report must record provisional matrix marker {marker}")
+        summary = provisional.get("summary", {})
+        if summary.get("gate_cells") != 6:
+            errors.append("provisional matrix must record 6 gate-strength cells")
+        if summary.get("gate_status") != "not_evaluated":
+            errors.append("provisional matrix gate_status must be not_evaluated")
+    else:
+        errors.append("provisional matrix is no longer provisional; refresh M0-gate-report.md")
+    return errors
+
+
+def validate(root: Path, report: Path) -> list[str]:
+    errors: list[str] = []
+    if not report.exists():
+        return [f"report not found: {report}"]
+    text = report.read_text(encoding="utf-8")
+    gate, scope = parse_checklist(root)
+    errors.extend(check_checklist(text, gate, scope))
+    errors.extend(check_claims(text))
+    errors.extend(check_paths_and_commits(root, text))
+    errors.extend(check_ci_gates(text))
+    errors.extend(check_appendix_d(root, text))
+    errors.extend(check_m0_18_artifact(root, text))
+    errors.extend(check_budget_and_matrix(root, text))
+    return errors
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    parser.add_argument("--report", type=Path, default=None)
+    parser.add_argument("--check", action="store_true", help="validate the report (default action)")
+    args = parser.parse_args(argv)
+    root = args.root.resolve()
+    report = args.report.resolve() if args.report else root / DEFAULT_REPORT
+    errors = validate(root, report)
+    if errors:
+        for error in errors:
+            print(f"FAIL: {error}", file=sys.stderr)
+        print(f"FAIL M0 gate report: {len(errors)} error(s)")
+        return 1
+    print(
+        "OK: M0 gate report matches 4장 checklist (6 gates + 14 scope items), "
+        "blockers recorded, artifacts consistent"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
