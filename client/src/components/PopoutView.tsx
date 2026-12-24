@@ -12,7 +12,7 @@ import { isDesktop, useSession, useSessionTitle, useStore } from "../lib/store";
 import { IconPopIn, IconWarn } from "./Icons";
 import { FullscreenControls, SessionToolbar } from "./SessionToolbar";
 import { SystemShortcuts } from "./SystemShortcuts";
-import { ApplicationStatus } from "./ApplicationPanel";
+import { ApplicationStatus } from "../modules/lazy";
 import { AnnotationPanel, AnnotationToggle } from "./Annotation";
 import { RouteIndicator } from "./Route";
 

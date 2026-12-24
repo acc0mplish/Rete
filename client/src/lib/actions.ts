@@ -8,6 +8,7 @@ import { OS } from "./platform";
 import { RemoteSession, type DesktopMode } from "./session";
 import { emptyDraft, isDesktop, selectedRelay, store, type Session } from "./store";
 import type { TerminalSession } from "./terminal";
+import { loadModuleEntry, type TerminalEntry } from "../modules/runtime";
 
 export { fmtCode } from "./devices";
 
@@ -112,7 +113,7 @@ export async function openTerminal(code: string, opts: OpenOptions = {}): Promis
   pending = attempt;
   let s: TerminalSession;
   try {
-    const { TerminalSession } = await import("./terminal");
+    const { Session: TerminalSession } = await loadModuleEntry<TerminalEntry>("terminal");
     if (pending !== attempt) return;
     s = new TerminalSession(target, code, saved, opts.pairing);
     attempt.session = s;

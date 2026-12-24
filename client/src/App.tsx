@@ -15,11 +15,12 @@ import { setLang, useLang } from "./lib/i18n";
 import { markPlatform } from "./lib/platform";
 import { isDesktop, observeServer, store, useStore } from "./lib/store";
 import { watchVisibility } from "./lib/visibility";
+import { loadModuleEntry, type TerminalEntry } from "./modules/runtime";
 
 markPlatform();
 
 /** 远程终端的标签页（和 xterm.js 一起用到时才加载，见 lib/actions.ts 的 openTerminal） */
-const TerminalView = lazy(() => import("./components/TerminalView").then((m) => ({ default: m.TerminalView })));
+const TerminalView = lazy(() => loadModuleEntry<TerminalEntry>("terminal").then((m) => ({ default: m.View })));
 
 export function App() {
   // 语言切换时整个界面重新渲染

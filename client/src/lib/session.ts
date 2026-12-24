@@ -55,11 +55,12 @@ import {
   type FileEntry,
   type FileError,
 } from "./api";
-import { download as downloadFiles, LocalFiles } from "./files";
+import type { LocalFiles } from "./files";
+import { loadModuleEntry, type AppRemoteEntry, type ClipboardFilesEntry, type MediaCameraEntry, type MediaMicEntry } from "../modules/runtime";
 import * as media from "./media";
 import { AudioOutput } from "./audio";
-import { MicCapture, type MicError } from "./mic";
-import { CameraCapture, type CameraError } from "./camera";
+import type { MicCapture, MicError } from "./mic";
+import type { CameraCapture, CameraError } from "./camera";
 import { ConnectionAttempt } from "./connection-attempt";
 import { extensionResolution, oriented, validVirtualLayout, type ExtensionChoice, type Orientation } from "./connection-form";
 import { watchLocalScreen } from "./local-screen";
@@ -79,7 +80,7 @@ import { fitSize, viewMaxShort } from "./fit";
 import { renderPlan, type Area } from "./enhance";
 import { hitTest, layoutTiles, placeDisplays, type Rect } from "./screens";
 import { Popout } from "./popout";
-import { ApplicationWindow } from "./application-window";
+import type { ApplicationWindow } from "./application-window";
 import { ViewScroll } from "./scroll-style";
 
 /** waiting = 对方掉线了，等它重新上线（服务器会通知，见 hostOnline） */
@@ -240,13 +241,9 @@ export class RemoteSession implements GamepadTarget {
   screenEnabled = false;
   private cameraGeneration = 0;
   private screenGeneration = 0;
-  private readonly camera = new CameraCapture(
-    (generation, port) => this.view.setCamera(generation, port),
-    (error) => {
-      this.cameraError = error;
-      this.setCameraEnabled(false);
-    },
-  );
+  private camera: CameraCapture | null = null;
+  private cameraEntry: Promise<MediaCameraEntry> | null = null;
+  private appWindowClass: typeof ApplicationWindow | null = null;
   /** 对方的防窥模式（hello 之后对方会说）；对方不支持、还没说时为 null：不显示这个开关 */
   privacyState: PrivacyState | null = null;
   /** 没能打开防窥的原因（英文技术信息） */
@@ -278,6 +275,8 @@ export class RemoteSession implements GamepadTarget {
   gamepadEnabled = true;
   /** 对方复制的文件（网页版：等用户点下载，见 files.ts）；没有时为 null */
   remoteFiles: { clip: number; items: FileEntry[] } | null = null;
+  private filesEntry: Promise<ClipboardFilesEntry> | null = null;
+  private filesModule: ClipboardFilesEntry | null = null;
   /** 正在把对方复制的文件取下来：已经取了多少、一共多少（字节） */
   download: { done: number; total: number } | null = null;
   /** 音画同步统计（约每秒更新） */
@@ -356,7 +355,8 @@ export class RemoteSession implements GamepadTarget {
   // 声音：解码在 Worker 里，解出来的直接交给音频线程
   readonly audio = new AudioOutput((port) => this.view.setAudio(port));
   // 麦克风：音频线程采集到的直接交给 Worker 编码、发出去
-  private readonly mic = new MicCapture((port) => this.view.setMic(port));
+  private mic: MicCapture | null = null;
+  private micEntry: Promise<MediaMicEntry> | null = null;
   private foreground = false;
   /** 当前是否已让被控端发送声音 */
   private audioOn = false;
@@ -488,7 +488,63 @@ export class RemoteSession implements GamepadTarget {
       this.notice = { kind: "noOpus" };
       this.setAudioEnabled(false);
     };
-    this.mic.onEnded = (error) => this.micFailed(error);
+    if (this.application) void this.appRemote().catch(() => {});
+    if (api.kind === "web" && !this.application) void this.clipboardFiles().catch(() => {});
+  }
+
+  private clipboardFiles(): Promise<ClipboardFilesEntry> {
+    return (this.filesEntry ??= loadModuleEntry<ClipboardFilesEntry>("clipboard.files").then((entry) => {
+      this.filesModule = entry;
+      return entry;
+    }));
+  }
+
+  private appRemote(): Promise<AppRemoteEntry> {
+    return loadModuleEntry<AppRemoteEntry>("app.remote").then((entry) => {
+      this.appWindowClass = entry.ApplicationWindow;
+      return entry;
+    });
+  }
+
+  private micEntryPromise(): Promise<MediaMicEntry> {
+    return (this.micEntry ??= loadModuleEntry<MediaMicEntry>("media.mic").then((entry) => {
+      const mic = new entry.MicCapture((port) => this.view.setMic(port));
+      mic.onEnded = (error) => this.micFailed(error);
+      this.mic = mic;
+      return entry;
+    }));
+  }
+
+  private cameraEntryPromise(): Promise<MediaCameraEntry> {
+    return (this.cameraEntry ??= loadModuleEntry<MediaCameraEntry>("media.camera").then((entry) => {
+      this.camera = new entry.CameraCapture(
+        (generation, port) => this.view.setCamera(generation, port),
+        (error) => {
+          this.cameraError = error;
+          this.setCameraEnabled(false);
+        },
+      );
+      return entry;
+    }));
+  }
+
+  private startCamera(generation: number): void {
+    const run = (camera: CameraCapture) => {
+      if (!this.cameraEnabled || generation !== this.cameraGeneration || !this.foreground || this.sid === null) return;
+      const started = camera.start(generation);
+      if (started && typeof started.catch === "function") void started.catch(() => {});
+    };
+    if (this.camera) {
+      run(this.camera);
+      return;
+    }
+    void this.cameraEntryPromise().then(() => {
+      if (this.camera) run(this.camera);
+    }).catch(() => {});
+  }
+
+  private stopCamera(): void {
+    this.camera?.stop();
   }
 
   /**
@@ -533,7 +589,8 @@ export class RemoteSession implements GamepadTarget {
     // 桌面版的本机剪贴板由 Rust 端自己同步
     if (api.kind === "web" && !this.application) {
       input.onPaste = (e) => {
-        const files = LocalFiles.fromDataTransfer(e.clipboardData);
+        if (!this.filesModule) void this.clipboardFiles().catch(() => {});
+        const files = this.filesModule?.LocalFiles.fromDataTransfer(e.clipboardData) ?? null;
         if (files && this.offerFiles(files)) e.preventDefault();
       };
     }
@@ -926,8 +983,8 @@ export class RemoteSession implements GamepadTarget {
         if (!this.cameraEnabled || ev.generation !== this.cameraGeneration || !this.foreground || this.sid === null) return;
         if (this.cameraState === ev.state) return;
         this.cameraState = ev.state;
-        if (ev.state === "streaming") void this.camera.start(ev.generation);
-        else if (ev.state === "ready") this.camera.stop();
+        if (ev.state === "streaming") this.startCamera(ev.generation);
+        else if (ev.state === "ready") this.stopCamera();
         else this.setCameraEnabled(false);
         break;
       case "privacy": {
@@ -1775,7 +1832,7 @@ export class RemoteSession implements GamepadTarget {
       this.cameraError = null;
       this.cameraState = "available";
     } else {
-      this.camera.stop();
+      this.stopCamera();
       if (this.cameraState === "ready" || this.cameraState === "streaming") this.cameraState = "available";
     }
     if (this.sid !== null) {
@@ -1960,18 +2017,27 @@ export class RemoteSession implements GamepadTarget {
     if (capture === this.micCapturing) return;
     this.micCapturing = capture;
     if (!capture) {
-      this.mic.stop();
+      this.mic?.stop();
       return;
     }
-    this.mic.start().catch((e: unknown) => {
-      if (this.micCapturing) this.micFailed(typeof e === "string" ? (e as MicError) : "failed");
+    const start = (mic: MicCapture) => {
+      if (!this.micCapturing || this.disposed) return;
+      mic.start().catch((e: unknown) => {
+        if (this.micCapturing) this.micFailed(typeof e === "string" ? (e as MicError) : "failed");
+      });
+    };
+    if (this.mic) start(this.mic);
+    else void this.micEntryPromise().then(() => {
+      if (this.mic) start(this.mic);
+    }).catch(() => {
+      if (this.micCapturing) this.micFailed("unsupported");
     });
   }
 
   /** 本机采集不了麦克风：关掉开关（原因显示在麦克风的菜单里），用户再打开时重试 */
   private micFailed(e: MicError) {
     this.micCapturing = false;
-    this.mic.stop();
+    this.mic?.stop();
     this.micError = e;
     this.micEnabled = false;
     this.syncMic();
@@ -2298,15 +2364,20 @@ export class RemoteSession implements GamepadTarget {
     const frames = api.popouts;
     if (this.application && this.appWindow && frames) {
       popout.root.classList.add("seamless");
-      d.app = new ApplicationWindow(this.appWindow, popout.viewport, (action) => {
-        void frames.app(popout.label, action).catch(() => {});
-      }, (size) => {
-        if (this.disposed || this.sid === null || !this.appInteractive || !this.appWindow
-          || this.popouts.get(name) !== d || popout.hidden) return false;
-        this.command({ cmd: "application", sid: this.sid, window: this.appWindow.id, size });
-        return true;
-      });
-      input.windowDrag = d.app;
+      const bind = (WindowClass: typeof ApplicationWindow) => {
+        if (this.disposed || this.popouts.get(name) !== d || !this.appWindow) return;
+        d.app = new WindowClass(this.appWindow, popout.viewport, (action) => {
+          void frames.app(popout.label, action).catch(() => {});
+        }, (size) => {
+          if (this.disposed || this.sid === null || !this.appInteractive || !this.appWindow
+            || this.popouts.get(name) !== d || popout.hidden) return false;
+          this.command({ cmd: "application", sid: this.sid, window: this.appWindow.id, size });
+          return true;
+        });
+        input.windowDrag = d.app;
+      };
+      if (this.appWindowClass) bind(this.appWindowClass);
+      else void this.appRemote().then((entry) => bind(entry.ApplicationWindow)).catch(() => {});
       // 切到另一个应用后，用户用 Alt+Tab 切回来也应能直接打字；不要在后台反复抢焦点。
       popout.onFocus = () => {
         if (this.appState === "inactive") this.requestActivation();
@@ -2463,6 +2534,7 @@ export class RemoteSession implements GamepadTarget {
     this.emit();
     let last = 0;
     try {
+      const { download: downloadFiles } = await this.clipboardFiles();
       const saved = await downloadFiles(this.link, this.sid, offer.clip, offer.items, (done, total) => {
         this.download = { done, total };
         // 进度条不用每一块都刷新

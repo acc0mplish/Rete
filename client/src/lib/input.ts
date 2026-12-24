@@ -45,7 +45,7 @@
 // 指针锁定、设备像素比例都按画面所在的窗口算（element.ownerDocument），不是主窗口的。
 import type { InputEvent, MouseButton, MouseMode } from "./api";
 import { LocalCursor } from "./cursor.ts";
-import { isPasteKey } from "./files.ts";
+import { isPasteKey } from "./file-protocol.ts";
 import { pageFullscreen } from "./keyboard-lock.ts";
 import { LocalIme } from "./local-ime.ts";
 

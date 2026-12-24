@@ -15,7 +15,7 @@ import { CODEC_LABEL, PRESETS, presetDesc, presetName, presetSettings } from "..
 import { selectedRelay, store, useStore } from "../lib/store";
 import { IconAppWindow, IconArrowRight, IconChevron, IconClipboard, IconClose, IconExtension, IconEye, IconInfo, IconMonitor, IconServer, IconTerminal, IconWarn } from "./Icons";
 import { GlassSelect, LiquidChoices } from "./LiquidGlass";
-import { ExtensionPositionPicker } from "./ExtensionPositionPicker";
+import { ExtensionPositionPicker } from "../modules/lazy";
 import crystal from "./crystal.svg";
 
 const MODES = [

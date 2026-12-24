@@ -24,7 +24,8 @@ import type {
   SessionInfo,
 } from "./api";
 import { validControlCode } from "./connection-form";
-import { FILE_ERRORS, type LocalFiles } from "./files";
+import { FILE_ERRORS } from "./file-protocol";
+import type { LocalFiles } from "./files";
 
 /** 读文件时抛出来的东西变成 FileError（不认识的当作读不了） */
 function fileError(e: unknown): FileError {

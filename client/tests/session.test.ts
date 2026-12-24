@@ -103,6 +103,13 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboa
         );
       },
     },
+    loadModuleEntry: (id: string) => {
+      if (id === "app.remote") return Promise.resolve({ ApplicationWindow });
+      if (id === "media.camera") return Promise.resolve({ CameraCapture: sandbox.CameraCapture });
+      if (id === "media.mic") return Promise.resolve({ MicCapture: sandbox.MicCapture });
+      if (id === "clipboard.files") return Promise.resolve({ LocalFiles: class {}, download: async () => null });
+      return Promise.reject(new Error(id));
+    },
     // 延时发送用的定时器：由测试手动触发
     window: { setTimeout: (fn: () => void) => { timers.push(fn); return timers.length; } },
   };
@@ -119,6 +126,7 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboa
     canvases: [fakeCanvas()], canvasHome: [null], screen: { style: {}, getBoundingClientRect: () => ({ left: 0, top: 0 }) },
     newCanvas(home: any) { const c: any = fakeCanvas(); c.home = home; return c; },
     popouts: new Map(), opening: new Map(),
+    appWindowClass: ApplicationWindow,
     view: { setSync() {}, setAudio() {}, setLayout() {}, dispose() {}, addCanvas() {}, requestKeyframe() { calls.push(["keyframe"]); } },
     frames: [{ w: 16, h: 9 }],
     input: { reset() {} },
@@ -138,7 +146,11 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboa
       stop() { calls.push(["cameraStop"]); }
     };
     sandbox.api.view = () => session.view;
-    return new sandbox.RemoteSession(target, "123456", {}, saved, null, mode, extension);
+    const created = new sandbox.RemoteSession(target, "123456", {}, saved, null, mode, extension);
+    created.camera = new sandbox.CameraCapture(() => {}, () => {});
+    created.mic = new sandbox.MicCapture(() => {});
+    created.appWindowClass = ApplicationWindow;
+    return created;
   };
   return { session, create, calls, timers, store: storeState, sandbox, get screenChanged() { return screenChanged; },
     event: (ev: any) => sink(ev), resolve: () => resolve({ sid: 7, resume: [], hostName: "host", hostOs: "Android" }) };

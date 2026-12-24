@@ -1,0 +1,215 @@
+// M0-25: per-module lazy route/chunk boundaries and test-no-terminal exclusion.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import {
+  MODULE_ROUTE_CATALOG,
+  MODULE_ROUTE_DENOMINATOR,
+  catalogProblems,
+  moduleRouteSpec,
+} from "../src/modules/route-catalog.ts";
+import {
+  activeRouteSpecs,
+  excludedModuleIds,
+  excludedRouteModuleIds,
+  parseBuildSelection,
+} from "../src/modules/build-profile.ts";
+import { APP_REGISTRY, REGISTRY, registryEntry } from "../src/generated/moduleRegistry.ts";
+
+const clientDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(clientDir, "..");
+const viteBin = path.join(clientDir, "node_modules/vite/bin/vite.js");
+
+function build(outDir: string, feature?: string): void {
+  const env = { ...process.env };
+  delete env.AIRHAND_FEATURES;
+  delete env.AIRHAND_TEST_NO_TERMINAL;
+  delete env.AIRHAND_TEST_NO_MIC;
+  delete env.AIRHAND_EXCLUDE_MODULES;
+  if (feature) env.AIRHAND_FEATURES = feature;
+  execFileSync(process.execPath, [viteBin, "build", "--outDir", outDir, "--emptyOutDir"], {
+    cwd: clientDir,
+    env,
+    stdio: "pipe",
+  });
+}
+
+function readManifest(outDir: string) {
+  return JSON.parse(fs.readFileSync(path.join(outDir, "module-chunks.json"), "utf8"));
+}
+
+function allTextFiles(outDir: string): { name: string; text: string }[] {
+  const out: { name: string; text: string }[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (/\.(js|css|html|json)$/.test(entry.name)) {
+        out.push({ name: path.relative(outDir, full), text: fs.readFileSync(full, "utf8") });
+      }
+    }
+  };
+  walk(outDir);
+  return out;
+}
+
+function harnessViolations(bundle: unknown): { type: string; kind?: string; name?: string; owners?: string[] }[] {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rete-m0-25-bundle-"));
+  const bundlePath = path.join(tmp, "bundle.json");
+  fs.writeFileSync(bundlePath, JSON.stringify(bundle));
+  const script = `
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import m0_17_harness as h
+oracle = h.load_oracle(h.default_oracle())
+cell = next(c for c in oracle["cells"] if c["id"] == "test-no-terminal-macos")
+manifests = h.load_manifests(h.default_manifests())
+tokens = h.build_token_index(manifests)
+bundle = json.load(open(sys.argv[2], encoding="utf-8"))
+result = h.inspect_bundle(cell, bundle, manifests, tokens)
+print(json.dumps(result["violations"]))
+`;
+  try {
+    const stdout = execFileSync("python3", ["-B", "-c", script, path.join(repoRoot, "crates/airhand-module/scripts"), bundlePath], {
+      encoding: "utf8",
+    });
+    return JSON.parse(stdout);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+function boundaryBundle(outDir: string, manifest: ReturnType<typeof readManifest>) {
+  const artifacts: { kind: string; name: string; content: string }[] = [];
+  for (const boundary of manifest.boundaries) {
+    if (!boundary.present) continue;
+    for (const file of boundary.files) {
+      artifacts.push({
+        kind: "chunk",
+        name: file,
+        content: `module:${boundary.module} entry:client/src/modules/entries/${boundary.entry}.tsx`,
+      });
+    }
+  }
+  return { build: { succeeded: true }, binary: { bytes: 1 }, artifacts };
+}
+
+test("route catalog covers the 10 denominator modules and matches the generated registry", () => {
+  assert.deepEqual([...MODULE_ROUTE_DENOMINATOR], [
+    "terminal",
+    "media.mic",
+    "media.camera",
+    "files.manager",
+    "net.port-forward",
+    "session.recording",
+    "clipboard.text-image",
+    "clipboard.files",
+    "app.remote",
+    "display.extension",
+  ]);
+  assert.deepEqual(catalogProblems(), []);
+  assert.equal(MODULE_ROUTE_CATALOG.length, 10);
+  assert.ok(Object.isFrozen(MODULE_ROUTE_CATALOG));
+  for (const spec of MODULE_ROUTE_CATALOG) {
+    assert.ok(Object.isFrozen(spec));
+    const manifest = registryEntry(spec.module);
+    assert.equal(manifest.id, spec.module);
+    assert.equal(manifest.kind, "Optional");
+    assert.ok(REGISTRY.some((m) => m.id === spec.module));
+    assert.ok(APP_REGISTRY.includes(spec.module));
+    assert.equal(moduleRouteSpec(spec.module), spec);
+    const entryPath = path.join(clientDir, "src/modules/entries", `${spec.entry}.tsx`);
+    assert.ok(fs.existsSync(entryPath), `missing route entry ${entryPath}`);
+    assert.match(fs.readFileSync(entryPath, "utf8"), new RegExp(`moduleId = "${spec.module.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
+  }
+});
+
+test("build profile exclusions follow the M0-17 test feature names", () => {
+  const full = parseBuildSelection({});
+  assert.deepEqual(excludedModuleIds(full), []);
+  assert.equal(activeRouteSpecs(full).length, 10);
+
+  const noTerminal = parseBuildSelection({ AIRHAND_TEST_NO_TERMINAL: "1" });
+  assert.deepEqual(excludedRouteModuleIds(noTerminal), ["terminal"]);
+  assert.equal(activeRouteSpecs(noTerminal).length, 9);
+  assert.ok(!activeRouteSpecs(noTerminal).some((spec) => spec.module === "terminal"));
+
+  const noMic = parseBuildSelection({ AIRHAND_FEATURES: "profile-full,test-no-mic" });
+  assert.deepEqual(excludedRouteModuleIds(noMic), ["media.mic"]);
+
+  assert.throws(() => excludedModuleIds(parseBuildSelection({ AIRHAND_EXCLUDE_MODULES: "not.a.module" })));
+});
+
+test("full build emits one lazy chunk boundary for every denominator module", () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "rete-full-"));
+  try {
+    build(outDir);
+    const manifest = readManifest(outDir);
+    assert.deepEqual(manifest.excludedRouteModules, []);
+    assert.equal(manifest.boundaries.length, 10);
+    const chunkFiles = new Set<string>();
+    for (const boundary of manifest.boundaries) {
+      assert.equal(boundary.present, true, boundary.module);
+      const js = boundary.files.filter((file: string) => file.endsWith(".js"));
+      assert.ok(js.length >= 1, `${boundary.module} has no JS chunk`);
+      for (const file of js) {
+        assert.ok(fs.existsSync(path.join(outDir, file)), `${boundary.module} chunk missing: ${file}`);
+        assert.ok(!chunkFiles.has(file), `chunk file shared by two boundaries: ${file}`);
+        chunkFiles.add(file);
+      }
+    }
+    const terminal = manifest.boundaries.find((b: any) => b.module === "terminal");
+    const terminalCode = terminal.files
+      .filter((f: string) => f.endsWith(".js"))
+      .map((f: string) => fs.readFileSync(path.join(outDir, f), "utf8"))
+      .join("\n");
+    assert.match(terminalCode, /xterm/i, "terminal chunk must own xterm");
+    assert.ok(manifest.dependencyChunks.includes(terminal.files.find((f: string) => f.endsWith(".js"))));
+
+    const violations = harnessViolations(boundaryBundle(outDir, manifest));
+    assert.ok(
+      violations.some((v) => v.type === "excluded_artifact" && v.owners?.includes("terminal")),
+      `M0-17 harness should flag the full-build terminal chunk in test-no-terminal: ${JSON.stringify(violations)}`,
+    );
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test("test-no-terminal build has no xterm chunk or terminal module code and M0-17 harness sees none", () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "rete-no-terminal-"));
+  try {
+    build(outDir, "test-no-terminal");
+    const manifest = readManifest(outDir);
+    assert.deepEqual(manifest.excludedModules, ["terminal"]);
+    assert.deepEqual(manifest.excludedRouteModules, ["terminal"]);
+    assert.equal(manifest.boundaries.length, 10);
+    const terminal = manifest.boundaries.find((b: any) => b.module === "terminal");
+    assert.equal(terminal.present, false);
+    assert.deepEqual(terminal.files, []);
+    const active = manifest.boundaries.filter((b: any) => b.present);
+    assert.equal(active.length, 9);
+    for (const boundary of active) {
+      assert.ok(boundary.files.some((file: string) => file.endsWith(".js")), `${boundary.module} has no JS chunk`);
+    }
+    assert.deepEqual(manifest.dependencyFiles, []);
+    assert.deepEqual(manifest.dependencyChunks, []);
+
+    const files = allTextFiles(outDir);
+    assert.equal(files.filter((f) => /xterm/i.test(f.text)).length, 0, "test-no-terminal emitted xterm text");
+    assert.equal(files.filter((f) => /@xterm|term-stage-host|data-terminal-host/.test(f.text)).length, 0, "test-no-terminal emitted terminal module code");
+
+    const violations = harnessViolations(boundaryBundle(outDir, manifest));
+    assert.equal(
+      violations.filter((v) => v.owners?.includes("terminal")).length,
+      0,
+      `M0-17 harness still sees terminal artifacts: ${JSON.stringify(violations)}`,
+    );
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});

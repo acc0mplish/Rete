@@ -10,8 +10,9 @@ import { DeviceList } from "./DeviceList";
 import { IconCheck, IconChevron, IconCopy, IconInfo, IconLock, IconMonitor, IconRefresh, IconShieldCheck, IconTerminal, IconWarn } from "./Icons";
 import { PairingCode } from "./PairingCode";
 import { AccessToggle } from "./SettingsView";
+import { loadModuleEntry, type TerminalEntry } from "../modules/runtime";
 
-const LocalTerminals = lazy(() => import("./LocalTerminals"));
+const LocalTerminals = lazy(() => loadModuleEntry<TerminalEntry>("terminal").then((m) => ({ default: m.LocalView })));
 
 export function HomeView() {
   const t = useT();

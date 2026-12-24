@@ -1,12 +1,102 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import {
+  activeRouteSpecs,
+  excludedModuleIds,
+  excludedRouteModuleIds,
+  parseBuildSelection,
+} from "./src/modules/build-profile.ts";
+import { MODULE_ROUTE_CATALOG } from "./src/modules/route-catalog.ts";
+
+// M0-25: generated module route table and chunk boundary verification.
+// The virtual module only references active entry files, so excluded test
+// builds never import the excluded module's dynamic chunk.
+function airhandModuleRoutes() {
+  const selection = parseBuildSelection(process.env);
+  const active = activeRouteSpecs(selection);
+  const excludedRoutes = excludedRouteModuleIds(selection);
+  const excludedModules = excludedModuleIds(selection);
+  const virtualId = "virtual:airhand-module-routes";
+  const resolvedId = "\0" + virtualId;
+  const entrySuffix = (entry: string) => `/src/modules/entries/${entry}.tsx`;
+  return {
+    name: "airhand-module-routes",
+    resolveId(id: string) {
+      return id === virtualId ? resolvedId : null;
+    },
+    load(id: string) {
+      if (id !== resolvedId) return null;
+      const rows = active.map((spec) =>
+        `  { module: ${JSON.stringify(spec.module)}, chunk: ${JSON.stringify(spec.chunk)}, entry: ${JSON.stringify(spec.entry)}, load: () => import(${JSON.stringify(entrySuffix(spec.entry))}) },`
+      );
+      return [
+        `export const BUILD_PROFILE = ${JSON.stringify(selection.profile ?? "full")};`,
+        `export const EXCLUDED_MODULE_IDS = ${JSON.stringify(excludedModules)};`,
+        `export const ACTIVE_MODULE_ROUTES = [`,
+        ...rows,
+        `];`,
+        "",
+      ].join("\n");
+    },
+    generateBundle(_options: unknown, bundle: Record<string, any>) {
+      const fileNames = Object.keys(bundle).sort();
+      const chunks = Object.values(bundle).filter((item: any) => item.type === "chunk") as any[];
+      const boundaries = MODULE_ROUTE_CATALOG.map((spec) => {
+        const suffix = entrySuffix(spec.entry);
+        const entryChunks = chunks.filter((chunk) => {
+          const facade = typeof chunk.facadeModuleId === "string" ? chunk.facadeModuleId : "";
+          const moduleIds: string[] = Array.isArray(chunk.moduleIds) ? chunk.moduleIds : [];
+          return facade.endsWith(suffix) || moduleIds.some((id) => id.endsWith(suffix));
+        });
+        const files = new Set<string>();
+        for (const chunk of entryChunks) {
+          files.add(chunk.fileName);
+          const css = chunk.viteMetadata?.importedCss;
+          if (css) for (const name of css) files.add(name);
+        }
+        const present = entryChunks.length > 0;
+        if (present !== active.some((route) => route.module === spec.module)) {
+          throw new Error(`module route boundary ${spec.module} presence mismatch (present=${present})`);
+        }
+        return { module: spec.module, chunk: spec.chunk, entry: spec.entry, present, files: [...files].sort() };
+      });
+      const xtermFiles = fileNames.filter((name) => /xterm/i.test(name));
+      const xtermChunks = chunks.filter((chunk) => /xterm/i.test(chunk.code ?? "")).map((chunk) => chunk.fileName);
+      if (excludedRoutes.includes("terminal")) {
+        const terminalModules = chunks
+          .flatMap((chunk) => (Array.isArray(chunk.moduleIds) ? chunk.moduleIds : []))
+          .filter((id: string) => /\/(TerminalView\.tsx|LocalTerminals\.tsx|lib\/terminal\.ts|lib\/term-text\.ts)$/.test(id));
+        if (xtermFiles.length > 0 || xtermChunks.length > 0 || terminalModules.length > 0) {
+          throw new Error(
+            `test-no-terminal build still contains terminal code: files=${JSON.stringify(xtermFiles)} chunks=${JSON.stringify(xtermChunks)} modules=${JSON.stringify(terminalModules)}`
+          );
+        }
+      }
+      const manifest = {
+        schemaVersion: 1,
+        profile: selection.profile ?? "full",
+        excludedModules,
+        excludedRouteModules: excludedRoutes,
+        boundaries,
+        dependencyFiles: xtermFiles,
+        dependencyChunks: xtermChunks,
+        files: fileNames,
+      };
+      this.emitFile({
+        type: "asset",
+        fileName: "module-chunks.json",
+        source: JSON.stringify(manifest, null, 2) + "\n",
+      });
+    },
+  };
+}
 
 // Tauri 的构建钩子设置 TAURI_ENV_PLATFORM。桌面版用原生解码器，只有网页控制台需要 Wasm。
 const desktop = !!process.env.TAURI_ENV_PLATFORM;
 if (!desktop) await import("./scripts/build-riv-web.mjs");
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), airhandModuleRoutes()],
   define: { "import.meta.env.AIRHAND_DESKTOP": desktop },
   // 相对路径：网页版放在反向代理的子路径下（例如 https://example.com/airhand/）也能用
   base: "./",

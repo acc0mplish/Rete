@@ -13,7 +13,7 @@ import { watchLocalScreen } from "../lib/local-screen";
 import { ORIENTATIONS } from "../lib/connection-form";
 import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
 import { type MsgKey, t, useT } from "../lib/i18n";
-import { LocalFiles } from "../lib/files";
+import { loadModuleEntry, type ClipboardFilesEntry } from "../modules/runtime";
 import { gamepads } from "../lib/gamepad";
 import { OS } from "../lib/platform";
 import { errorText, gamepadHint, noticeText, sessionStateText } from "../lib/messages";
@@ -56,8 +56,7 @@ import { ShortcutPicker, SystemShortcuts } from "./SystemShortcuts";
 import { FullscreenControls, SessionToolbar } from "./SessionToolbar";
 import { QualityPanel, fmtKbps } from "./QualityPanel";
 import { VirtualDisplayPanel } from "./VirtualDisplayPanel";
-import { ExtensionPositionPicker } from "./ExtensionPositionPicker";
-import { ApplicationPicker, ApplicationStatus, DetachedApplication } from "./ApplicationPanel";
+import { ApplicationPicker, ApplicationStatus, DetachedApplication, ExtensionPositionPicker } from "../modules/lazy";
 import { AnnotationPanel, AnnotationToggle } from "./Annotation";
 
 /** 把会话的 canvas 挂到当前位置（同一时刻只会挂在一个地方） */
@@ -163,6 +162,16 @@ export function SessionView({ s }: { s: RemoteSession }) {
     }
   }, [s.viewOnly]);
   const [toast, setToast] = useState<string | null>(null);
+  const filesModule = useRef<ClipboardFilesEntry | null>(null);
+  useEffect(() => {
+    let live = true;
+    void loadModuleEntry<ClipboardFilesEntry>("clipboard.files").then((entry) => {
+      if (live) filesModule.current = entry;
+    }).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
   const wasAnnotating = useRef(false);
   useEffect(() => {
     // 被控端锁屏或无法显示标注：提示接下来的点击会恢复为操作。
@@ -846,7 +855,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
           e.preventDefault();
           setDropping(false);
           if (!s.clipboardSync) return;
-          const files = LocalFiles.fromDataTransfer(e.dataTransfer);
+          const files = filesModule.current?.LocalFiles.fromDataTransfer(e.dataTransfer) ?? null;
           if (files && s.offerFiles(files)) setToast(t("session.filesOffered"));
         }}
       >

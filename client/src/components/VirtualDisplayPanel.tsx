@@ -5,7 +5,7 @@ import { extensionResolution, resolutionPresets, screenResolution, validVirtualL
 import { t } from "../lib/i18n";
 import type { RemoteSession } from "../lib/session";
 import { GlassSelect } from "./LiquidGlass";
-import { ExtensionPositionPicker } from "./ExtensionPositionPicker";
+import { ExtensionPositionPicker } from "../modules/lazy";
 
 function draft(settings: VirtualDisplaySettings, position: ExtensionPosition = "right") {
   return { width: String(settings.width), height: String(settings.height), scale: settings.scale, position };
