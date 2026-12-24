@@ -20,13 +20,13 @@
 | M0-08 | [#20](https://github.com/acc0mplish/Rete/issues/20) | Pending 승인 수명주기 상태기계 | 완료 |
 | M0-09 | [#11](https://github.com/acc0mplish/Rete/issues/11) | 신원 스키마와 등록 증명 검증 인터페이스 | 완료 |
 | M0-13 | [#24](https://github.com/acc0mplish/Rete/issues/24) | capability 광고 생성과 코덱 | 완료 |
-| M0-14 | [#26](https://github.com/acc0mplish/Rete/issues/26) | SESSION 버전 협상과 호환 매트릭스 계약 테스트 | 열림 |
+| M0-14 | [#26](https://github.com/acc0mplish/Rete/issues/26) | SESSION 버전 협상과 호환 매트릭스 계약 테스트 | 완료 |
 | M0-15 | [#27](https://github.com/acc0mplish/Rete/issues/27) | envelope wire 동결과 합성 코덱·상태기계 테스트 | 완료 |
-| M0-16 | [#29](https://github.com/acc0mplish/Rete/issues/29) | ModuleStandalone 단독 세션 협상 상태기계 | 열림 |
+| M0-16 | [#29](https://github.com/acc0mplish/Rete/issues/29) | ModuleStandalone 단독 세션 협상 상태기계 | 완료 |
 | M0-17 | [#21](https://github.com/acc0mplish/Rete/issues/21) | 프로필 시드·feature 게이트와 산출물 검사 하네스, 매트릭스 기준 동결 | 완료 |
 | M0-18 | [#13](https://github.com/acc0mplish/Rete/issues/13) | Confirm 전 부수효과 화이트리스트 이동 (P7, M0 몫) | 열림 |
 | M0-19 | [#30](https://github.com/acc0mplish/Rete/issues/30) | 상시 CI 게이트 묶음 | 열림 |
-| M0-20 | [#28](https://github.com/acc0mplish/Rete/issues/28) | terminal/mic 파일럿의 M0 몫 (등록·게이트·테스트 빌드) | 열림 |
+| M0-20 | [#28](https://github.com/acc0mplish/Rete/issues/28) | terminal/mic 파일럿의 M0 몫 (등록·게이트·테스트 빌드) | 완료 |
 | M0-21 | [#31](https://github.com/acc0mplish/Rete/issues/31) | M0 게이트 검증 패키지 | 열림 |
 | M0-22 | [#1](https://github.com/acc0mplish/Rete/issues/1) | golden-bytes 스파이크 (D2 잔여, 첫 착수 배치) | 완료 |
 | M0-23 | [#22](https://github.com/acc0mplish/Rete/issues/22) | 승인·거부 variant 코덱과 append 인코딩 동결 집행 | 완료 |
