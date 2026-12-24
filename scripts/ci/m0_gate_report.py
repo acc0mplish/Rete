@@ -61,11 +61,20 @@ CLAIM_PATTERNS = (
         "gate verification passed",
         re.compile(r"(?i)\bgate\s+verification\s+(?:passed|complete|completed)\b"),
     ),
-    ("M0 완료 claim", re.compile(r"M0\s*완료")),
+    (
+        "M0 완료 claim",
+        re.compile(r"M0\s*(?:은|는|이|가|을|를|의|도|에서|으로|로)?\s*완료"),
+    ),
+    (
+        "completed claim",
+        re.compile(r"(?:완료|통과)(?:되었|됐|됨|되었습니다|됐습니다|되었음|됐음|되다|된다|했다|한다)"),
+    ),
     (
         "gate pass claim",
         re.compile(
-            r"(?:게이트\s*(?:전체|전\s*항목|모두|모든)\s*통과|(?:전체|전\s*항목|모두|모든)\s*게이트\s*통과|게이트\s*통과)"
+            r"(?:게이트\s*(?:은|는|이|가|도)?\s*(?:전체|전\s*항목|전부|모두|모든)\s*통과"
+            r"|(?:전체|전\s*항목|전부|모두|모든)\s*게이트\s*(?:은|는|이|가|도)?\s*통과"
+            r"|게이트\s*(?:은|는|이|가|도)?\s*통과)"
         ),
     ),
 )

@@ -124,7 +124,7 @@
 | `cargo test -p airhand-link --lib --locked` | 247 passed, 0 failed, 1 ignored, rc 0 | G3·S8·S12 |
 | `cargo test -p airhand-link --tests --locked` | 328 passed, 0 failed, 1 ignored, rc 0 | G3·S8·S12 통합 테스트 |
 | `python3 scripts/ci/m0_gate_report.py --check` | `OK: M0 gate report matches 4장 checklist (6 gates + 14 scope items), blockers recorded, artifacts consistent`, rc 0 | 이 보고서 검증, CI 작업 `python-tests` |
-| `python3 scripts/ci/test_m0_gate_report.py` | 16 tests OK, rc 0 | 보고서 검증기 테스트, CI 작업 `python-tests` |
+| `python3 scripts/ci/test_m0_gate_report.py` | 18 tests OK, rc 0 | 보고서 검증기 테스트, CI 작업 `python-tests` |
 | `python3 scripts/ci/ci_budget.py check --baseline docs/ci/budget-baseline.json --history docs/ci/budget-history.json` | `BUDGET PENDING`, rc 3 | B2, PASS 아님 |
 | `python3 scripts/ci/run_gates.py --list` | 13 gates, rc 0 | M0-19 게이트 분모 |
 
