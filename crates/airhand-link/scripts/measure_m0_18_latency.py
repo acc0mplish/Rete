@@ -312,6 +312,11 @@ def main() -> int:
             "after_change": post_rev,
             "baseline_prewarm_compat_shim": base_shimmed,
         },
+        "real_hardware_measurement": {
+            "performed": False,
+            "reason": "Synthetic in-process Platform harness only; no real capture device or relay session was run in this environment.",
+            "issue_13_close_blocked": True,
+        },
         "runs": runs,
         "judgement": judgement,
     }
