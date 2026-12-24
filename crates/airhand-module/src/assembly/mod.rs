@@ -25,6 +25,7 @@ pub use dependency::{
 pub use session::{
     ModeSupport, ModuleModeDecision, ModuleModeInput, PureSessionModeGate, SessionAdmission,
     SessionAdmissionInput, SessionGateInput, SessionModeEnforcement, SessionRefusal,
+    module_is_session_gated,
 };
 
 use crate::constraints::Constraints;
@@ -356,10 +357,11 @@ fn manifest_base_constraints(manifest: &ModuleManifest) -> Constraints {
 /// Assembles a [`DecisionInput`] from the eleven pure input kinds.
 ///
 /// This function is infallible and has no side effects. Session admission
-/// refusal or a module outside its declared session mode is represented as
-/// `session_mode_forbidden` so the decision engine returns
-/// `Deny(session_mode_forbidden)`. An unregistered identity ignores verified
-/// organization audience bundles and applies host local policy only.
+/// refusal or a gated module outside its declared session mode is represented
+/// as `session_mode_forbidden` so the decision engine returns
+/// `Deny(session_mode_forbidden)`. Non-gated modules always allow the session
+/// mode gate. An unregistered identity ignores verified organization audience
+/// bundles and stale policy state, applying host local policy only.
 pub fn assemble(request: &AssemblyRequest<'_>) -> DecisionInput {
     let manifest = request.manifest;
     let subject = request.subject;
@@ -373,25 +375,26 @@ pub fn assemble(request: &AssemblyRequest<'_>) -> DecisionInput {
     let gate = PureSessionModeGate;
     let session_mode_forbidden = match gate.admit(&request.session.admission) {
         SessionAdmission::Open { effective_mode, .. } => {
-            let decision = gate.check_module(&ModuleModeInput {
-                module: &manifest.id,
-                declared_modes: &manifest.session_modes,
+            let module_input = ModuleModeInput::from_manifest(
+                manifest,
                 effective_mode,
-                policy_narrowing: request.session.policy_narrowing,
-            });
-            !decision.is_allowed()
+                request.session.policy_narrowing,
+            );
+            !gate.check_module(&module_input).is_allowed()
         }
         SessionAdmission::Refused(_) => true,
     };
 
-    let audiences = match request.identity {
-        IdentityInput::Unregistered => Vec::new(),
-        IdentityInput::Registered { .. } => request.policy.audiences.clone(),
+    let (audiences, stale) = match request.identity {
+        IdentityInput::Unregistered => (Vec::new(), StalePolicyState::Fresh),
+        IdentityInput::Registered { .. } => {
+            (request.policy.audiences.clone(), request.policy.stale)
+        }
     };
     let policy = PolicyInput {
         audiences,
         local: request.local_policy,
-        stale: request.policy.stale,
+        stale,
     };
 
     DecisionInput {

@@ -6,7 +6,7 @@
 //! subsession. Actual session path execution is M1; M0 freezes the judgment
 //! interface and its tests.
 
-use crate::manifest::{ModuleId, SessionMode};
+use crate::manifest::{ModuleId, ModuleKind, ModuleManifest, Role, SessionMode};
 use crate::reason::ReasonCode;
 
 /// Host support for session modes that are not universally available.
@@ -114,19 +114,49 @@ impl SessionAdmission {
     }
 }
 
+/// Returns whether `manifest` is subject to the session mode gate.
+///
+/// PRD-1 section 7 limits the gate to Optional modules that declare a Host or
+/// Controller role. Core, Shared, Platform and Server kinds and Local- or
+/// Agent-only modules are not session-mode gated; their empty `session_modes`
+/// list does not mean Desktop-only.
+pub fn module_is_session_gated(manifest: &ModuleManifest) -> bool {
+    manifest.kind == ModuleKind::Optional
+        && (manifest.roles.contains(&Role::Host) || manifest.roles.contains(&Role::Controller))
+}
+
 /// Per-module mode gate input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModuleModeInput<'a> {
     /// Module requesting to open.
     pub module: &'a ModuleId,
-    /// Manifest `session_modes` declaration. An empty list means Desktop only
-    /// for gated modules.
+    /// Manifest `session_modes` declaration. For gated modules an empty list
+    /// means Desktop only.
     pub declared_modes: &'a [SessionMode],
+    /// Whether the session mode gate applies to this module.
+    pub gated: bool,
     /// Effective session mode after admission and any view-only downgrade.
     pub effective_mode: SessionMode,
     /// Optional policy narrowing. Policy can only remove modes from the
     /// declared set; it can never open an undeclared mode.
     pub policy_narrowing: Option<&'a [SessionMode]>,
+}
+
+impl<'a> ModuleModeInput<'a> {
+    /// Builds module mode gate input from a manifest.
+    pub fn from_manifest(
+        manifest: &'a ModuleManifest,
+        effective_mode: SessionMode,
+        policy_narrowing: Option<&'a [SessionMode]>,
+    ) -> Self {
+        Self {
+            module: &manifest.id,
+            declared_modes: &manifest.session_modes,
+            gated: module_is_session_gated(manifest),
+            effective_mode,
+            policy_narrowing,
+        }
+    }
 }
 
 /// Per-module session mode judgment.
@@ -219,10 +249,15 @@ impl SessionModeEnforcement for PureSessionModeGate {
     }
 
     fn check_module(&self, input: &ModuleModeInput<'_>) -> ModuleModeDecision {
-        if !declared_allows(input.module, input.declared_modes, input.effective_mode) {
+        if !declared_allows(input) {
             return ModuleModeDecision::Deny {
                 reason: ReasonCode::SessionModeForbidden,
             };
+        }
+        // The session mode gate does not apply to non-gated modules, so
+        // declared-mode policy narrowing does not apply to them either.
+        if !input.gated {
+            return ModuleModeDecision::Allow;
         }
         if let Some(narrowed) = input.policy_narrowing
             && !narrowed.contains(&input.effective_mode)
@@ -235,20 +270,27 @@ impl SessionModeEnforcement for PureSessionModeGate {
     }
 }
 
-/// Checks a manifest declaration and the N7 Desktop terminal ban.
-fn declared_allows(module: &ModuleId, declared: &[SessionMode], mode: SessionMode) -> bool {
+/// Checks the N7 Desktop terminal ban and the gated declared-mode rule.
+fn declared_allows(input: &ModuleModeInput<'_>) -> bool {
     // N7: a terminal subsession inside a Desktop session is always forbidden,
     // even if a declaration or policy were to include Desktop.
-    if module.as_str() == "terminal" && mode == SessionMode::Desktop {
+    if input.module.as_str() == "terminal" && input.effective_mode == SessionMode::Desktop {
         return false;
     }
-    if mode == SessionMode::ModuleStandalone {
-        return declared.contains(&SessionMode::ModuleStandalone);
+    // PRD-1 section 7: only Optional modules with Host or Controller roles
+    // are session-mode gated. Non-gated modules allow every mode.
+    if !input.gated {
+        return true;
     }
-    if declared.is_empty() {
-        return mode == SessionMode::Desktop;
+    if input.effective_mode == SessionMode::ModuleStandalone {
+        return input
+            .declared_modes
+            .contains(&SessionMode::ModuleStandalone);
     }
-    declared.contains(&mode)
+    if input.declared_modes.is_empty() {
+        return input.effective_mode == SessionMode::Desktop;
+    }
+    input.declared_modes.contains(&input.effective_mode)
 }
 
 /// Session mode gate inputs carried by the assembly request.

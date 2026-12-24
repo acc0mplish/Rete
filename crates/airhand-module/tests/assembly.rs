@@ -12,7 +12,8 @@ use airhand_module::assembly::{
     AssemblyRequest, CapabilityResult, ClosureError, INPUT_KINDS, IdentityInput, InputKind,
     ModuleModeInput, PermissionInput, PolicyResultInput, ProfileSeed, PureSessionModeGate,
     RuntimeToggle, SessionAdmission, SessionAdmissionInput, SessionModeEnforcement, SessionRefusal,
-    assemble, assemble_prewarm, build_dependency_closure, permissions_available,
+    assemble, assemble_prewarm, build_dependency_closure, module_is_session_gated,
+    permissions_available,
 };
 use airhand_module::constraints::Constraints;
 use airhand_module::decision::{
@@ -326,6 +327,17 @@ fn input_kind_cells() -> Vec<(InputKind, Check)> {
                     identity.groups().len()
                 );
                 expect_deny(&request, ReasonCode::PolicyDenied);
+
+                // Unregistered devices use local policy only: org audience
+                // bundles and their stale state do not apply.
+                request.identity = IdentityInput::Unregistered;
+                request.local_policy = PolicyAction::Allow;
+                request.policy.stale = StalePolicyState::ExpiredBeyondRetention;
+                expect_allow(&request, Constraints::unconstrained());
+                request.identity = IdentityInput::Registered {
+                    registration: &identity,
+                };
+                expect_deny(&request, ReasonCode::PolicyDenied);
             }),
         ),
     ]
@@ -366,6 +378,67 @@ fn decision_input_kinds_denominator_11_all_pass() {
 }
 
 #[test]
+fn non_gated_modules_are_allowed_in_all_session_modes() {
+    let manifests = manifest_set();
+    let gate = PureSessionModeGate;
+    for id in [
+        "core.proto",
+        "core.identity",
+        "media.opus",
+        "display.topology",
+        "console.web",
+        "agent.headless",
+        "ui.branding",
+    ] {
+        let module = manifest(&manifests, id);
+        assert!(
+            !module_is_session_gated(module),
+            "{id} is not an Optional Host/Controller module"
+        );
+        let empty: [SessionMode; 0] = [];
+        for mode in SessionMode::ALL {
+            assert!(
+                gate.check_module(&ModuleModeInput::from_manifest(module, mode, None))
+                    .is_allowed(),
+                "{id} must allow non-gated mode {mode:?}"
+            );
+            assert!(
+                gate.check_module(&ModuleModeInput::from_manifest(module, mode, Some(&empty)))
+                    .is_allowed(),
+                "{id} must not be narrowed by the session mode gate in {mode:?}"
+            );
+        }
+    }
+    for id in [
+        "terminal",
+        "media.mic",
+        "display.virtual",
+        "clipboard.files",
+        "files.manager",
+    ] {
+        assert!(
+            module_is_session_gated(manifest(&manifests, id)),
+            "{id} is gated"
+        );
+    }
+
+    let mut core_proto = AssemblyRequest::new(manifest(&manifests, "core.proto"));
+    core_proto.session.admission.requested_mode = SessionMode::Terminal;
+    expect_allow(&core_proto, Constraints::unconstrained());
+    let mut opus = AssemblyRequest::new(manifest(&manifests, "media.opus"));
+    opus.session.admission.requested_mode = SessionMode::Terminal;
+    expect_allow(&opus, Constraints::unconstrained());
+    let mut topology = AssemblyRequest::new(manifest(&manifests, "display.topology"));
+    topology.subject.role = Role::Host;
+    topology.session.admission.requested_mode = SessionMode::ViewOnly;
+    expect_allow(&topology, Constraints::unconstrained());
+    let mut branding = AssemblyRequest::new(manifest(&manifests, "ui.branding"));
+    branding.subject.role = Role::Local;
+    branding.session.admission.requested_mode = SessionMode::Terminal;
+    expect_allow(&branding, Constraints::unconstrained());
+}
+
+#[test]
 fn session_mode_outside_declaration_is_rejected() {
     assert_eq!(manifest_set().len(), 61);
     let manifests = manifest_set();
@@ -375,6 +448,7 @@ fn session_mode_outside_declaration_is_rejected() {
     let denied = gate.check_module(&ModuleModeInput {
         module: &mic.id,
         declared_modes: &mic.session_modes,
+        gated: module_is_session_gated(mic),
         effective_mode: SessionMode::Terminal,
         policy_narrowing: None,
     });
@@ -398,6 +472,7 @@ fn session_mode_outside_declaration_is_rejected() {
             gate.check_module(&ModuleModeInput {
                 module: &terminal.id,
                 declared_modes: &terminal.session_modes,
+                gated: module_is_session_gated(terminal),
                 effective_mode: mode,
                 policy_narrowing: None,
             }),
@@ -411,6 +486,7 @@ fn session_mode_outside_declaration_is_rejected() {
         gate.check_module(&ModuleModeInput {
             module: &terminal.id,
             declared_modes: &terminal.session_modes,
+            gated: module_is_session_gated(terminal),
             effective_mode: SessionMode::Terminal,
             policy_narrowing: None,
         })
@@ -422,6 +498,7 @@ fn session_mode_outside_declaration_is_rejected() {
         gate.check_module(&ModuleModeInput {
             module: &files.id,
             declared_modes: &files.session_modes,
+            gated: module_is_session_gated(files),
             effective_mode: SessionMode::ModuleStandalone,
             policy_narrowing: None,
         })
@@ -432,6 +509,7 @@ fn session_mode_outside_declaration_is_rejected() {
         gate.check_module(&ModuleModeInput {
             module: &recording.id,
             declared_modes: &recording.session_modes,
+            gated: module_is_session_gated(recording),
             effective_mode: SessionMode::ModuleStandalone,
             policy_narrowing: None,
         }),
@@ -467,6 +545,7 @@ fn view_only_downgrade_is_enforced() {
         gate.check_module(&ModuleModeInput {
             module: &audio.id,
             declared_modes: &audio.session_modes,
+            gated: module_is_session_gated(audio),
             effective_mode: effective,
             policy_narrowing: None,
         })
@@ -477,6 +556,7 @@ fn view_only_downgrade_is_enforced() {
         gate.check_module(&ModuleModeInput {
             module: &direct.id,
             declared_modes: &direct.session_modes,
+            gated: module_is_session_gated(direct),
             effective_mode: effective,
             policy_narrowing: None,
         })
@@ -494,6 +574,7 @@ fn view_only_downgrade_is_enforced() {
             gate.check_module(&ModuleModeInput {
                 module: &module.id,
                 declared_modes: &module.session_modes,
+                gated: module_is_session_gated(module),
                 effective_mode: effective,
                 policy_narrowing: None,
             }),
@@ -508,6 +589,7 @@ fn view_only_downgrade_is_enforced() {
         gate.check_module(&ModuleModeInput {
             module: &virtual_display.id,
             declared_modes: &virtual_display.session_modes,
+            gated: module_is_session_gated(virtual_display),
             effective_mode: effective,
             policy_narrowing: None,
         }),
@@ -558,6 +640,7 @@ fn desktop_terminal_ban_n7_is_always_enforced() {
         gate.check_module(&ModuleModeInput {
             module: &terminal.id,
             declared_modes: &desktop_declared,
+            gated: module_is_session_gated(terminal),
             effective_mode: SessionMode::Desktop,
             policy_narrowing: None,
         }),
@@ -600,6 +683,7 @@ fn policy_can_only_narrow_the_session_mode_gate() {
         gate.check_module(&ModuleModeInput {
             module: &mic.id,
             declared_modes: &mic.session_modes,
+            gated: module_is_session_gated(mic),
             effective_mode: SessionMode::Extension,
             policy_narrowing: Some(&extension_only),
         })
@@ -609,6 +693,7 @@ fn policy_can_only_narrow_the_session_mode_gate() {
         gate.check_module(&ModuleModeInput {
             module: &mic.id,
             declared_modes: &mic.session_modes,
+            gated: module_is_session_gated(mic),
             effective_mode: SessionMode::Extension,
             policy_narrowing: Some(&desktop_only),
         }),
@@ -620,6 +705,7 @@ fn policy_can_only_narrow_the_session_mode_gate() {
         gate.check_module(&ModuleModeInput {
             module: &mic.id,
             declared_modes: &mic.session_modes,
+            gated: module_is_session_gated(mic),
             effective_mode: SessionMode::Terminal,
             policy_narrowing: Some(&terminal_only),
         }),
@@ -907,6 +993,7 @@ fn prd2_matrix_allowed_cells_match_session_mode_gate() {
             let decision = gate.check_module(&ModuleModeInput {
                 module: &module.id,
                 declared_modes: &module.session_modes,
+                gated: module_is_session_gated(module),
                 effective_mode: mode,
                 policy_narrowing: None,
             });
@@ -930,6 +1017,7 @@ fn current_per_mode_allowed_features_are_not_reduced() {
                 gate.check_module(&ModuleModeInput {
                     module: &module.id,
                     declared_modes: &module.session_modes,
+                    gated: module_is_session_gated(module),
                     effective_mode: mode,
                     policy_narrowing: None,
                 })
@@ -945,6 +1033,7 @@ fn current_per_mode_allowed_features_are_not_reduced() {
             gate.check_module(&ModuleModeInput {
                 module: &module.id,
                 declared_modes: &module.session_modes,
+                gated: module_is_session_gated(module),
                 effective_mode: SessionMode::Extension,
                 policy_narrowing: None,
             })
@@ -958,6 +1047,7 @@ fn current_per_mode_allowed_features_are_not_reduced() {
             gate.check_module(&ModuleModeInput {
                 module: &module.id,
                 declared_modes: &module.session_modes,
+                gated: module_is_session_gated(module),
                 effective_mode: SessionMode::ModuleStandalone,
                 policy_narrowing: None,
             })
