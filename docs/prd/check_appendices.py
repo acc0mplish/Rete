@@ -238,14 +238,18 @@ for line in prd1.splitlines():
 
 # Appendix E references must connect to PRD-rest-categories.md.
 cross_table = lost_header = False
+appendix_e_refs = 0
 for line in prd1.splitlines():
     if "교차 참조 대상 (정본)" in line:
         cross_table = True
     if cross_table and line.startswith("|"):
         if "PRD-rest-categories.md" in line and "부록 E" in line:
+            appendix_e_refs += 1
             continue
     if "부록 E" in line and "PRD-rest" not in line:
         fail(f"부록 E 참조가 PRD-rest-categories.md에 연결되지 않음: {line[:80]}")
+    elif "부록 E" in line:
+        appendix_e_refs += 1
 
 # provisional 4-item table.
 prov = re.findall(
@@ -277,7 +281,8 @@ if "완화 방안은 다음과 같이 확정한다" not in prd1:
 
 for f in fails:
     print("FAIL:", f)
-print(f"PASS: appendix H rows={dep_rows}, core.identity self row=yes, "
+print(f"PASS: appendix H rows={dep_rows}, appendix E refs={appendix_e_refs}, "
+      f"core.identity self row=yes, "
       f"agent seed refs=yes, provisional rows={len(prov)}, "
       f"bare chapter refs={bare_chapter_refs}, bare appendix refs={bare_appendix_refs}, "
       f"INVENTORY refs={inventory_refs}, fails={len(fails)}")

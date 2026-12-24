@@ -1,0 +1,290 @@
+# Permanent M0-19 CI gate bundle: docs/PRD gates, string guard, SBOM, profile matrix,
+# general PR build/test, and CI duration budget.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  PYTHONDONTWRITEBYTECODE: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  gates:
+    name: CI gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Resolve baseline immutability reference
+        id: baseline_ref
+        run: |
+          ref="${{ github.event.pull_request.base.sha }}"
+          if [ -z "$ref" ]; then ref="${{ github.event.before }}"; fi
+          if [ -z "$ref" ] || [ "$ref" = "0000000000000000000000000000000000000000" ]; then
+            ref="$(git rev-parse HEAD^ 2>/dev/null || git rev-parse HEAD)"
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "baseline_ref=$ref"
+      - name: Run permanent gate bundle
+        run: |
+          python3 scripts/ci/run_gates.py --root . \
+            --baseline-ref "${{ steps.baseline_ref.outputs.ref }}" \
+            --out-dir ci-artifacts/gates \
+            --json-out ci-artifacts/gates/gate-report.json
+      - name: Generate and validate CycloneDX SBOM artifact
+        run: |
+          python3 scripts/ci/generate_sbom.py --root . \
+            --out ci-artifacts/gates/sbom.cyclonedx.json
+      - name: Upload gate reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-gates
+          path: ci-artifacts/gates/
+          if-no-files-found: error
+      - name: Upload CycloneDX SBOM
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sbom-cyclonedx
+          path: ci-artifacts/gates/sbom.cyclonedx.json
+          if-no-files-found: error
+
+  python-tests:
+    name: CI Python tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: PRD document tests
+        run: python3 -m unittest discover -s docs/prd/tests -v
+      - name: String guard tests
+        run: python3 scripts/test_string_guard.py
+      - name: CI gate violation reproduction tests
+        run: python3 scripts/ci/test_ci_gates.py
+      - name: M0-17 harness and pilot tests
+        run: |
+          python3 crates/airhand-module/scripts/test_m0_17_harness.py
+          python3 crates/airhand-module/scripts/test_registry_bindings.py
+
+  rust-tests:
+    name: Rust workspace tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Workspace tests
+        run: cargo test --workspace --locked
+      - name: Link wire-only tests
+        run: cargo test -p airhand-link --no-default-features --locked
+
+  client-tests:
+    name: Client tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install client dependencies
+        working-directory: client
+        run: npm ci --no-audit --no-fund
+      - name: Client test suite
+        working-directory: client
+        run: npm test
+
+  matrix-plan:
+    name: Plan profile matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Build frozen 19-cell runner matrix
+        id: plan
+        run: |
+          matrix="$(python3 scripts/ci/run_profile_matrix.py --github-matrix --root .)"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "$matrix" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(len(data["include"]), "cells planned")'
+
+  profile-matrix:
+    name: profile-matrix ${{ matrix.cell }}
+    needs: matrix-plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+    continue-on-error: ${{ matrix.strength != 'gate' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix-plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v6
+        if: matrix.platform_group == 'build'
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install Linux build dependencies
+        if: matrix.platform_group == 'build' && matrix.runner_os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ca-certificates curl git file build-essential cmake pkg-config nasm \
+            libssl-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libxkbcommon-dev libpulse-dev libpipewire-0.3-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+      - name: Install Windows NASM (optional)
+        if: matrix.platform_group == 'build' && matrix.runner_os == 'windows'
+        continue-on-error: true
+        run: |
+          choco install nasm -y --no-progress
+          echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+      - name: Install client dependencies
+        if: matrix.platform_group == 'build'
+        working-directory: client
+        run: npm ci --no-audit --no-fund
+      - name: Run matrix cell
+        run: |
+          python3 scripts/ci/run_matrix_cell.py \
+            --root . --cell "${{ matrix.cell }}" \
+            --runner-label "${{ matrix.runner }}" \
+            --out-dir "ci-artifacts/cells/${{ matrix.cell }}" \
+            --timeout 2400
+      - name: Upload cell artifact and timing
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cell-${{ matrix.cell }}
+          path: ci-artifacts/cells/${{ matrix.cell }}/
+          if-no-files-found: warn
+
+  matrix-gate:
+    name: Profile matrix gate
+    needs: [matrix-plan, profile-matrix]
+    if: ${{ always() && needs.matrix-plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: cell-*
+          path: ci-artifacts/downloads
+      - name: Normalize cell artifact directories
+        run: |
+          mkdir -p ci-artifacts/cells
+          shopt -s nullglob
+          for directory in ci-artifacts/downloads/cell-*; do
+            [ -d "$directory" ] || continue
+            cell="${directory##*/cell-}"
+            mkdir -p "ci-artifacts/cells/$cell"
+            cp -R "$directory"/. "ci-artifacts/cells/$cell/"
+          done
+      - name: Run final 19-cell harness and enforce gate cells
+        run: |
+          python3 scripts/ci/run_profile_matrix.py --final --root . \
+            --artifacts-root ci-artifacts/cells \
+            --out ci-artifacts/m0-17-final-matrix.json --enforce-gate
+      - name: Upload final matrix report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: m0-17-final-matrix
+          path: ci-artifacts/m0-17-final-matrix.json
+          if-no-files-found: warn
+
+  budget:
+    name: CI duration budget
+    needs: [gates, profile-matrix, matrix-gate]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          pattern: cell-*
+          path: ci-artifacts/downloads
+      - name: Collect current cell timings
+        run: |
+          if python3 scripts/ci/ci_budget.py collect-timings \
+              --artifacts-dir ci-artifacts/downloads \
+              --out ci-artifacts/budget-current.json; then
+            echo "have_current=1" >> "$GITHUB_ENV"
+          else
+            echo "have_current=0" >> "$GITHUB_ENV"
+          fi
+      - name: Build recent CI history
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp docs/ci/budget-history.json ci-artifacts/budget-history.json
+          if [ "${have_current:-0}" = "1" ]; then
+            python3 scripts/ci/ci_budget.py fetch-github-history \
+              --repo "${{ github.repository }}" --workflow ci.yml \
+              --token "$GITHUB_TOKEN" --current ci-artifacts/budget-current.json \
+              --out ci-artifacts/budget-history.json \
+              || echo "::warning::GitHub Actions history unavailable; using checked-in history"
+            if [ ! -s ci-artifacts/budget-history.json ]; then
+              cp docs/ci/budget-history.json ci-artifacts/budget-history.json
+            fi
+          fi
+      - name: Evaluate 120 percent median budget rule
+        run: |
+          python3 scripts/ci/ci_budget.py check \
+            --baseline docs/ci/budget-baseline.json \
+            --history ci-artifacts/budget-history.json \
+            --json-out ci-artifacts/budget-report.json
+      - name: Upload budget report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-budget-report
+          path: |
+            ci-artifacts/budget-report.json
+            ci-artifacts/budget-history.json
+          if-no-files-found: warn

@@ -124,8 +124,31 @@ def items(path, head):
 
 
 def commands():
-    body = re.search(r"generate_handler!\[(.*?)\]", read(TAURI + "lib.rs"), re.S).group(1)
-    return [(c.split("::")[-1].strip(), None) for c in body.split(",") if c.strip()]
+    text = read(TAURI + "lib.rs")
+    match = re.search(r"generate_handler!\s*\[", text)
+    if not match:
+        return []
+    start = match.end()
+    depth = 1
+    index = start
+    while index < len(text) and depth:
+        if text[index] == "[":
+            depth += 1
+        elif text[index] == "]":
+            depth -= 1
+        index += 1
+    body = text[start:index - 1]
+    body = re.sub(r"//[^\n]*", "", body)
+    body = re.sub(r"#\[[^\]]*\]", "", body)
+    names = []
+    for item in body.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        name = item.split("::")[-1].strip()
+        if name:
+            names.append((name, None))
+    return names
 
 
 def config_keys():

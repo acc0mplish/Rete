@@ -1,0 +1,664 @@
+#!/usr/bin/env python3
+"""M0-19 CI gate tests: intentional violation reproduction, SBOM, budget, matrix.
+
+Run:
+  python3 scripts/ci/test_ci_gates.py
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parents[1]
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import ci_budget  # noqa: E402
+import generate_sbom  # noqa: E402
+from gates import GATES  # noqa: E402
+
+HAN = chr(0x4E2D)
+IGNORE_NAMES = {
+    ".git",
+    ".claude",
+    "target",
+    "node_modules",
+    "ci-artifacts",
+    "dist",
+    "gen",
+    ".gradle",
+    "build",
+    "__pycache__",
+    ".venv",
+}
+
+
+def ignore_dirs(directory: str, names: list[str]) -> set[str]:
+    ignored = {name for name in names if name in IGNORE_NAMES}
+    if Path(directory).name == "client" and "dist" in names:
+        ignored.add("dist")
+    return ignored
+
+
+class Fixture:
+    def __init__(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup = self.temp.cleanup
+        self.root = Path(self.temp.name) / "repo"
+        shutil.copytree(REPO_ROOT, self.root, ignore=ignore_dirs)
+        self.git("init", "-q")
+        self.git("config", "user.email", "ci-gate-test@example.invalid")
+        self.git("config", "user.name", "CI Gate Test")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "base")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.sequence = 0
+
+    def cleanup(self) -> None:
+        self.temp.cleanup()
+
+    def git(self, *args: str) -> str:
+        result = subprocess.run(
+            ["git", "-C", str(self.root), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        return result.stdout
+
+    def reset(self) -> None:
+        self.git("reset", "--hard", "-q", self.base)
+        self.git("clean", "-fdq")
+        artifacts = self.root / "ci-artifacts"
+        if artifacts.exists():
+            shutil.rmtree(artifacts)
+
+    def read(self, rel: str) -> str:
+        return (self.root / rel).read_text(encoding="utf-8")
+
+    def write(self, rel: str, text: str) -> None:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def replace(self, rel: str, old: str, new: str) -> None:
+        text = self.read(rel)
+        if old not in text:
+            raise AssertionError(f"fixture mutation target missing in {rel}: {old!r}")
+        self.write(rel, text.replace(old, new, 1))
+
+    def commit(self, message: str) -> None:
+        self.git("add", "-A")
+        self.sequence += 1
+        self.git("commit", "-q", "-m", f"{message} {self.sequence}")
+
+    def run_gate(self, gate_id: str, baseline_ref: str | None = None) -> subprocess.CompletedProcess[str]:
+        command = [
+            sys.executable,
+            str(self.root / "scripts/ci/run_gates.py"),
+            "--root",
+            str(self.root),
+            "--gate",
+            gate_id,
+            "--out-dir",
+            str(self.root / "ci-artifacts" / "test-gates"),
+        ]
+        if baseline_ref is not None:
+            command.extend(["--baseline-ref", baseline_ref])
+        return subprocess.run(
+            command,
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+
+
+def mutate_v5(root: Path, fixture: Fixture) -> None:
+    path = "docs/prd/PRD-3-policy-entitlement.md"
+    fixture.write(path, fixture.read(path) + "\n포함한다.한다.\n")
+
+
+def mutate_inventory(root: Path, fixture: Fixture) -> None:
+    path = "docs/prd/INVENTORY.md"
+    fixture.write(path, fixture.read(path) + "\n<!-- ci inventory violation -->\n")
+
+
+def mutate_completeness(root: Path, fixture: Fixture) -> None:
+    path = "client/src-tauri/src/lib.rs"
+    fixture.replace(path, "            host_state,\n", "            host_state,\n            ci_unowned_command,\n")
+
+
+def mutate_manifest_drift(root: Path, fixture: Fixture) -> None:
+    path = "client/src/generated/moduleRegistry.ts"
+    fixture.write(path, fixture.read(path) + "// ci manifest drift\n")
+
+
+def mutate_appendices(root: Path, fixture: Fixture) -> None:
+    path = "docs/prd/PRD-1-module-foundation.md"
+    fixture.write(path, fixture.read(path) + "\n- 부록 E 허공 참조 CI 변조\n")
+
+
+def mutate_role_paths(root: Path, fixture: Fixture) -> None:
+    path = "crates/airhand-module/seeds/manifests.json"
+    fixture.replace(path, "crates/airhand-proto/src/terminal.rs", "client/src/ci-missing-role-path.rs")
+
+
+def mutate_profile_matrix(root: Path, fixture: Fixture) -> None:
+    path = "client/src/modules/pilot-targets.json"
+    data = json.loads(fixture.read(path))
+    data["test_builds"]["test-no-mic"]["cargo"]["features"] = ["profile-full", "test-no-terminal"]
+    fixture.write(path, json.dumps(data, ensure_ascii=True, indent=2) + "\n")
+
+
+def mutate_store_permissions(root: Path, fixture: Fixture) -> None:
+    path = "client/src-tauri/Info.plist"
+    fixture.replace(path, "<key>NSMicrophoneUsageDescription</key>", "<key>RemovedMicrophoneUsageDescription</key>")
+
+
+def mutate_string_guard(root: Path, fixture: Fixture) -> None:
+    fixture.write("client/src/lib/ci_guard_violation.ts", f'export const violation = "{HAN}";\n')
+
+
+def mutate_baseline_immutability(root: Path, fixture: Fixture) -> None:
+    path = "scripts/string_guard_baseline.tsv"
+    fixture.write(path, fixture.read(path) + "# ci baseline violation\n")
+
+
+def mutate_manifest_seed_strings(root: Path, fixture: Fixture) -> None:
+    path = "crates/airhand-module/seeds/manifests.json"
+    data = json.loads(fixture.read(path))
+    data["ci_violation"] = HAN
+    fixture.write(path, json.dumps(data, ensure_ascii=True, indent=1) + "\n")
+
+
+def mutate_sbom(root: Path, fixture: Fixture) -> None:
+    path = "Cargo.lock"
+    fixture.write(path, fixture.read(path) + "\n[[package]\nbroken = true\n")
+
+
+def mutate_ci_budget(root: Path, fixture: Fixture) -> None:
+    baseline = json.loads(fixture.read("docs/ci/budget-baseline.json"))
+    history_path = "docs/ci/budget-history.json"
+    history = json.loads(fixture.read(history_path))
+    durations = {
+        cell: entry["baseline_seconds"] * 1.5
+        for cell, entry in baseline["cells"].items()
+    }
+    for index in range(2):
+        history["runs"].append({
+            "run_id": f"ci-overrun-{index + 1}",
+            "started_at": f"2026-12-24T01:0{index}:00Z",
+            "baseline": False,
+            "durations_seconds": durations,
+        })
+    fixture.write(history_path, json.dumps(history, ensure_ascii=True, indent=1) + "\n")
+
+
+VIOLATIONS = {
+    "v5-consistency": mutate_v5,
+    "inventory-generator": mutate_inventory,
+    "completeness": mutate_completeness,
+    "manifest-drift": mutate_manifest_drift,
+    "appendix-references": mutate_appendices,
+    "role-code-paths": mutate_role_paths,
+    "profile-matrix": mutate_profile_matrix,
+    "store-permissions": mutate_store_permissions,
+    "string-guard": mutate_string_guard,
+    "baseline-immutability": mutate_baseline_immutability,
+    "manifest-seed-strings": mutate_manifest_seed_strings,
+    "sbom": mutate_sbom,
+    "ci-budget": mutate_ci_budget,
+}
+
+
+class GateReproductionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.fixture = Fixture()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.fixture.cleanup()
+
+    def setUp(self) -> None:
+        self.fixture.reset()
+
+    def test_gate_denominator_has_one_violation_fixture_per_gate(self) -> None:
+        gate_ids = [gate.id for gate in GATES]
+        self.assertEqual(len(gate_ids), len(set(gate_ids)))
+        self.assertEqual(set(gate_ids), set(VIOLATIONS))
+        self.assertEqual(len(gate_ids), 13)
+        docs = (REPO_ROOT / "docs/ci/CI_GATES.md").read_text(encoding="utf-8")
+        for gate_id in gate_ids:
+            self.assertIn(f"`{gate_id}`", docs, gate_id)
+        self.assertIn("not closure evidence", docs)
+        self.assertIn("FAIL 0", docs)
+
+    def test_all_gates_pass_on_clean_base(self) -> None:
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(self.fixture.root / "scripts/ci/run_gates.py"),
+                "--root",
+                str(self.fixture.root),
+                "--baseline-ref",
+                self.fixture.base,
+                "--out-dir",
+                str(self.fixture.root / "ci-artifacts" / "clean-gates"),
+            ],
+            cwd=self.fixture.root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("GATES 13/13 passed", result.stdout)
+        report = json.loads(
+            (self.fixture.root / "ci-artifacts/clean-gates/gate-report.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(report["denominator"], 13)
+        self.assertEqual(report["failed"], [])
+        self.assertTrue((self.fixture.root / "ci-artifacts/clean-gates/sbom.cyclonedx.json").exists())
+
+    def test_every_gate_fails_on_intentional_violation_commit(self) -> None:
+        for gate in GATES:
+            with self.subTest(gate=gate.id):
+                self.fixture.reset()
+                VIOLATIONS[gate.id](self.fixture.root, self.fixture)
+                self.fixture.commit(f"ci violation {gate.id}")
+                result = self.fixture.run_gate(gate.id, self.fixture.base)
+                self.assertNotEqual(
+                    result.returncode,
+                    0,
+                    f"{gate.id} did not fail on violation:\n{result.stdout}\n{result.stderr}",
+                )
+                self.assertIn("FAIL", result.stdout + result.stderr)
+                self.fixture.reset()
+
+
+class SbomTests(unittest.TestCase):
+    def test_generator_writes_valid_cyclonedx(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "sbom.cdx.json"
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT_DIR / "generate_sbom.py"), "--root", str(REPO_ROOT), "--out", str(out)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(data["bomFormat"], "CycloneDX")
+            self.assertEqual(data["specVersion"], "1.5")
+            self.assertGreater(len(data["components"]), 100)
+            self.assertEqual(generate_sbom.validate_sbom(data), [])
+            ecosystems = {
+                prop["value"]
+                for component in data["components"]
+                for prop in component["properties"]
+                if prop["name"] == "airhand:ecosystem"
+            }
+            self.assertEqual(ecosystems, {"cargo", "npm"})
+            self.assertTrue(any(component["name"] == "serde" for component in data["components"]))
+            self.assertTrue(any(component["name"] == "react" for component in data["components"]))
+
+    def test_format_validation_rejects_bad_documents(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "sbom.cdx.json"
+            subprocess.run(
+                [sys.executable, str(SCRIPT_DIR / "generate_sbom.py"), "--root", str(REPO_ROOT), "--out", str(out)],
+                check=True,
+                capture_output=True,
+            )
+            valid = json.loads(out.read_text(encoding="utf-8"))
+
+        bad = json.loads(json.dumps(valid))
+        bad["bomFormat"] = "SPDX"
+        self.assertTrue(any("bomFormat" in problem for problem in generate_sbom.validate_sbom(bad)))
+
+        bad = json.loads(json.dumps(valid))
+        bad["components"] = []
+        self.assertTrue(any("components" in problem for problem in generate_sbom.validate_sbom(bad)))
+
+        bad = json.loads(json.dumps(valid))
+        bad["components"][1]["bom-ref"] = bad["components"][0]["bom-ref"]
+        self.assertTrue(any("duplicates" in problem for problem in generate_sbom.validate_sbom(bad)))
+
+        bad = json.loads(json.dumps(valid))
+        bad["components"][0]["purl"] = "not-a-purl"
+        self.assertTrue(any("purl" in problem for problem in generate_sbom.validate_sbom(bad)))
+
+        bad = json.loads(json.dumps(valid))
+        bad["metadata"]["timestamp"] = "yesterday"
+        self.assertTrue(any("timestamp" in problem for problem in generate_sbom.validate_sbom(bad)))
+
+    def test_validate_only_cli_fails_on_malformed_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bad.json"
+            path.write_text(json.dumps({"bomFormat": "Nope"}), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT_DIR / "generate_sbom.py"), "--validate-only", str(path)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("FAIL", result.stderr)
+
+
+class BudgetTests(unittest.TestCase):
+    def baseline(self) -> dict:
+        return {
+            "cells": {"cell-a": {"baseline_seconds": 100.0}},
+            "window": 5,
+            "ratio": 1.2,
+            "consecutive": 2,
+        }
+
+    def run_history(self, runs: list[dict]) -> dict:
+        return ci_budget.evaluate(self.baseline(), runs)
+
+    def test_single_exceedance_warns_and_consecutive_fails(self) -> None:
+        over = {"durations_seconds": {"cell-a": 150.0}}
+        single = self.run_history([{"run_id": "r1", "durations_seconds": {"cell-a": 150.0}}])
+        self.assertEqual(single["status"], "warn")
+        self.assertEqual(single["cells"]["cell-a"]["status"], "warning")
+        self.assertEqual(single["cells"]["cell-a"]["consecutive_overruns"], 1)
+
+        double = self.run_history([
+            {"run_id": "r1", "durations_seconds": {"cell-a": 150.0}},
+            {"run_id": "r2", "durations_seconds": {"cell-a": 150.0}},
+        ])
+        self.assertEqual(double["status"], "fail")
+        self.assertEqual(double["cells"]["cell-a"]["status"], "fail")
+        self.assertEqual(double["cells"]["cell-a"]["consecutive_overruns"], 2)
+
+        recovered = self.run_history([
+            {"run_id": "base", "baseline": True, "durations_seconds": {"cell-a": 100.0}},
+            {"run_id": "r1", "durations_seconds": {"cell-a": 150.0}},
+            {"run_id": "r2", "durations_seconds": {"cell-a": 150.0}},
+            {"run_id": "r3", "durations_seconds": {"cell-a": 110.0}},
+        ])
+        self.assertEqual(recovered["status"], "ok")
+        self.assertEqual(recovered["cells"]["cell-a"]["consecutive_overruns"], 0)
+        del over
+
+    def test_recent_five_median_is_the_reference_after_window(self) -> None:
+        prior = [
+            {"run_id": f"r{index}", "durations_seconds": {"cell-a": value}}
+            for index, value in enumerate([100.0, 100.0, 110.0, 118.0, 119.0], 1)
+        ]
+        # Median of the five prior runs is 110, so 120% is 132.
+        adapt = self.run_history(prior + [{"run_id": "r6", "durations_seconds": {"cell-a": 130.0}}])
+        self.assertEqual(adapt["cells"]["cell-a"]["status"], "pass")
+        self.assertEqual(adapt["cells"]["cell-a"]["events"][-1]["reference_source"], "recent-5-median")
+        self.assertAlmostEqual(adapt["cells"]["cell-a"]["events"][-1]["limit_seconds"], 132.0)
+        over = self.run_history(prior + [{"run_id": "r6", "durations_seconds": {"cell-a": 140.0}}])
+        self.assertEqual(over["cells"]["cell-a"]["status"], "warning")
+
+    def test_rollout_uses_baseline_until_five_runs_exist(self) -> None:
+        runs = [
+            {"run_id": f"r{index}", "durations_seconds": {"cell-a": value}}
+            for index, value in enumerate([100.0, 100.0, 100.0, 100.0], 1)
+        ]
+        runs.append({"run_id": "r5", "durations_seconds": {"cell-a": 121.0}})
+        report = self.run_history(runs)
+        event = report["cells"]["cell-a"]["events"][-1]
+        self.assertEqual(event["reference_source"], "baseline-rollout")
+        self.assertAlmostEqual(event["limit_seconds"], 120.0)
+        self.assertEqual(event["status"], "warning")
+
+    def test_cli_returns_zero_for_warn_and_one_for_consecutive_fail(self) -> None:
+        baseline = {
+            "schema_version": 1,
+            "unit": "seconds",
+            "window": 5,
+            "limit_ratio": 1.2,
+            "consecutive_failures": 2,
+            "cells": {"cell-a": {"baseline_seconds": 100.0}},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            baseline_path = root / "baseline.json"
+            baseline_path.write_text(json.dumps(baseline), encoding="utf-8")
+            warn_path = root / "warn.json"
+            warn_path.write_text(json.dumps({"schema_version": 1, "runs": [
+                {"run_id": "r1", "durations_seconds": {"cell-a": 150.0}}
+            ]}), encoding="utf-8")
+            warn = subprocess.run(
+                [sys.executable, str(SCRIPT_DIR / "ci_budget.py"), "check",
+                 "--baseline", str(baseline_path), "--history", str(warn_path)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(warn.returncode, 0, warn.stderr)
+            self.assertIn("BUDGET WARN", warn.stdout)
+            fail_path = root / "fail.json"
+            fail_path.write_text(json.dumps({"schema_version": 1, "runs": [
+                {"run_id": "r1", "durations_seconds": {"cell-a": 150.0}},
+                {"run_id": "r2", "durations_seconds": {"cell-a": 150.0}},
+            ]}), encoding="utf-8")
+            fail = subprocess.run(
+                [sys.executable, str(SCRIPT_DIR / "ci_budget.py"), "check",
+                 "--baseline", str(baseline_path), "--history", str(fail_path)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(fail.returncode, 1)
+            self.assertIn("BUDGET FAIL", fail.stdout)
+
+    def test_checked_in_baseline_covers_all_nineteen_cells(self) -> None:
+        baseline = json.loads((REPO_ROOT / "docs/ci/budget-baseline.json").read_text(encoding="utf-8"))
+        split = json.loads((REPO_ROOT / "scripts/ci/runner_split.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(baseline["cells"]), set(split["cells"]))
+        self.assertEqual(len(baseline["cells"]), 19)
+        oracle = json.loads((REPO_ROOT / "crates/airhand-module/seeds/profile_matrix.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(baseline["cells"]), {cell["id"] for cell in oracle["cells"]})
+        for cell_id, entry in baseline["cells"].items():
+            self.assertGreater(entry["baseline_seconds"], 0)
+            self.assertEqual(entry["runner"], split["cells"][cell_id]["runner"])
+
+    def test_record_updates_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "baseline.json"
+            path.write_text(json.dumps({
+                "schema_version": 1,
+                "window": 5,
+                "limit_ratio": 1.2,
+                "consecutive_failures": 2,
+                "cells": {"cell-a": {"baseline_seconds": 10.0}},
+            }), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT_DIR / "ci_budget.py"), "record",
+                 "--baseline", str(path), "--cell", "cell-a", "--seconds", "42.5",
+                 "--runner", "ubuntu-latest", "--source", "rolled-out"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(data["cells"]["cell-a"]["baseline_seconds"], 42.5)
+            self.assertEqual(data["cells"]["cell-a"]["runner"], "ubuntu-latest")
+
+
+class ProfileMatrixTests(unittest.TestCase):
+    def test_contract_and_runner_split_cover_required_groups(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT_DIR / "run_profile_matrix.py"), "--validate-contract", "--root", str(REPO_ROOT)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("19 cells", result.stdout)
+        self.assertIn("19 runner assignments", result.stdout)
+        split = json.loads((REPO_ROOT / "scripts/ci/runner_split.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(split["cells"]), 19)
+        groups = {
+            group
+            for entry in split["cells"].values()
+            for group in entry.get("groups", [entry["group"]])
+        }
+        required = {"Windows", "macOS", "Linux", "Android", "iOS", "Web", "Server"}
+        self.assertTrue(required <= groups, (required, groups))
+        matrix = subprocess.run(
+            [sys.executable, str(SCRIPT_DIR / "run_profile_matrix.py"), "--github-matrix", "--root", str(REPO_ROOT)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(matrix.returncode, 0, matrix.stderr)
+        include = json.loads(matrix.stdout)["include"]
+        self.assertEqual(len(include), 19)
+        for row in include:
+            self.assertEqual(split["cells"][row["cell"]]["runner"], row["runner"])
+
+    def test_tampered_contract_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            shutil.copytree(REPO_ROOT, root, ignore=ignore_dirs)
+            target = root / "scripts/ci/runner_split.json"
+            split = json.loads(target.read_text(encoding="utf-8"))
+            split["cells"]["full-macos"]["runner"] = "windows-latest"
+            target.write_text(json.dumps(split), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(root / "scripts/ci/run_profile_matrix.py"),
+                 "--validate-contract", "--root", str(root)],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("FAIL", result.stderr)
+
+    def test_collector_emits_markers_permissions_and_pilot_leak(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            seed = root / "seed.json"
+            seed.write_text(json.dumps({
+                "units": [
+                    ["media.audio", "Host"],
+                    ["media.audio", "Controller"],
+                    ["session.view-only", "Host"],
+                ]
+            }), encoding="utf-8")
+            frontend_bundle = root / "frontend.json"
+            frontend_bundle.write_text(json.dumps({"artifacts": []}), encoding="utf-8")
+            dist = root / "dist"
+            dist.mkdir()
+            manifest = root / "module-chunks.json"
+            manifest.write_text(json.dumps({"boundaries": [], "files": []}), encoding="utf-8")
+            dep_info = root / "airhand.d"
+            dep_info.write_text(
+                "airhand: client/src-tauri/src/host/audio/mod.rs client/src-tauri/src/main.rs\n",
+                encoding="utf-8",
+            )
+            binary = root / "airhand"
+            binary.write_bytes(b"binary mic-worklet marker")
+            out = root / "bundle.json"
+            result = subprocess.run(
+                [
+                    sys.executable, str(SCRIPT_DIR / "collect_build_artifacts.py"),
+                    "--root", str(REPO_ROOT), "--cell", "test-no-mic-macos",
+                    "--seed-json", str(seed),
+                    "--frontend-bundle", str(frontend_bundle),
+                    "--frontend-dist", str(dist),
+                    "--frontend-manifest", str(manifest),
+                    "--dep-info", str(dep_info),
+                    "--binary", str(binary),
+                    "--out", str(out),
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            bundle = json.loads(out.read_text(encoding="utf-8"))
+            names = {(item["kind"], item["name"]) for item in bundle["artifacts"]}
+            self.assertIn(("symbol", "media.audio@Host"), names)
+            self.assertIn(("symbol", "media.audio@Controller"), names)
+            self.assertIn(("symbol", "session.view-only@Host"), names)
+            self.assertIn(("string", "mic-worklet"), names)
+            self.assertTrue(any(kind == "permission" for kind, _ in names))
+
+    def test_final_matrix_gate_enforces_gate_cells(self) -> None:
+        module_dir = REPO_ROOT / "crates/airhand-module/scripts"
+        if str(module_dir) not in sys.path:
+            sys.path.insert(0, str(module_dir))
+        import test_m0_17_harness as fixture_helpers  # noqa: E402
+
+        repo, oracle, manifests, _tokens = fixture_helpers.load_inputs()
+        del repo
+        with tempfile.TemporaryDirectory() as directory:
+            artifacts = Path(directory) / "cells"
+            for cell in oracle["cells"]:
+                if cell["group"] != "build":
+                    continue
+                bundle = fixture_helpers.build_bundle(cell, manifests)
+                path = artifacts / cell["id"] / "bundle.json"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(bundle), encoding="utf-8")
+            for cell_id in ("controller-android", "controller-ios"):
+                path = artifacts / cell_id / "result.json"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps({
+                    "cell_id": cell_id,
+                    "binding_compile_status": "pass",
+                }), encoding="utf-8")
+            out = Path(directory) / "report.json"
+            command = [
+                sys.executable, str(SCRIPT_DIR / "run_profile_matrix.py"),
+                "--final", "--root", str(REPO_ROOT),
+                "--artifacts-root", str(artifacts),
+                "--out", str(out), "--enforce-gate",
+            ]
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            report = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(report["summary"]["gate_cells"], 6)
+            self.assertEqual(report["summary"]["gate_pass"], 6)
+            self.assertEqual(report["evidence_status"], "gate_evidence")
+            self.assertTrue(report["enforce_gate"]["ok"])
+
+            # Tamper with one gate cell: an excluded action leaks into test-no-terminal-macos.
+            cell = next(c for c in oracle["cells"] if c["id"] == "test-no-terminal-macos")
+            bundle_path = artifacts / "test-no-terminal-macos" / "bundle.json"
+            bundle = fixture_helpers.build_bundle(
+                cell,
+                manifests,
+                extra_artifacts=[{"kind": "action", "name": "SetRemoteTerminal"}],
+            )
+            bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+            failed = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(failed.returncode, 0)
+            report = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(report["enforce_gate"]["failures"], ["test-no-terminal-macos"])
+
+    def test_cell_runner_rejects_wrong_runner_assignment(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                [
+                    sys.executable, str(SCRIPT_DIR / "run_matrix_cell.py"),
+                    "--root", str(REPO_ROOT), "--cell", "full-windows",
+                    "--runner-label", "ubuntu-latest", "--out-dir", directory,
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("must run on windows-latest", result.stderr)
+
+    def test_workflow_registers_all_gates_matrix_and_artifacts(self) -> None:
+        workflow = (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        for token in (
+            "run_gates.py",
+            "test_ci_gates.py",
+            "fromJSON(needs.matrix-plan.outputs.matrix)",
+            "run_matrix_cell.py",
+            "--enforce-gate",
+            "generate_sbom.py",
+            "sbom-cyclonedx",
+            "ci_budget.py",
+            "actions/upload-artifact",
+            "cargo test --workspace",
+            "npm test",
+        ):
+            self.assertIn(token, workflow, token)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,125 @@
+{
+ "schema_version": 1,
+ "owner": "M0-19",
+ "unit": "seconds",
+ "window": 5,
+ "limit_ratio": 1.2,
+ "consecutive_failures": 2,
+ "rollout_adjustment": "Baseline is recorded per cell at rollout and may be adjusted at introduction with ci_budget.py record; later changes require review.",
+ "cells": {
+  "full-windows": {
+   "baseline_seconds": 900,
+   "runner": "windows-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "full-macos": {
+   "baseline_seconds": 900,
+   "runner": "macos-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "full-linux": {
+   "baseline_seconds": 900,
+   "runner": "ubuntu-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "controller-windows": {
+   "baseline_seconds": 900,
+   "runner": "windows-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "controller-macos": {
+   "baseline_seconds": 900,
+   "runner": "macos-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "controller-linux": {
+   "baseline_seconds": 900,
+   "runner": "ubuntu-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "agent-windows": {
+   "baseline_seconds": 900,
+   "runner": "windows-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "agent-macos": {
+   "baseline_seconds": 900,
+   "runner": "macos-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "agent-linux": {
+   "baseline_seconds": 900,
+   "runner": "ubuntu-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "test-no-terminal-windows": {
+   "baseline_seconds": 900,
+   "runner": "windows-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "test-no-terminal-macos": {
+   "baseline_seconds": 900,
+   "runner": "macos-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "test-no-terminal-linux": {
+   "baseline_seconds": 900,
+   "runner": "ubuntu-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "test-no-mic-windows": {
+   "baseline_seconds": 900,
+   "runner": "windows-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "test-no-mic-macos": {
+   "baseline_seconds": 900,
+   "runner": "macos-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "test-no-mic-linux": {
+   "baseline_seconds": 900,
+   "runner": "ubuntu-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "controller-android": {
+   "baseline_seconds": 600,
+   "runner": "ubuntu-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "controller-ios": {
+   "baseline_seconds": 600,
+   "runner": "macos-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "relay-server": {
+   "baseline_seconds": 180,
+   "runner": "ubuntu-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  },
+  "web-console-web-server": {
+   "baseline_seconds": 240,
+   "runner": "ubuntu-latest",
+   "source": "rollout_calibration",
+   "measured_at": "2026-12-24T00:00:00Z"
+  }
+ }
+}

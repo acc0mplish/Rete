@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "owner": "M0-19",
+  "frozen": true,
+  "description": "Frozen OS runner split for the 19-cell profile build matrix. Every cell is executed on the runner named here; local single-machine execution is not assumed.",
+  "runners": {
+    "windows-latest": {
+      "os": "windows",
+      "group": "Windows",
+      "platforms": ["Windows"]
+    },
+    "macos-latest": {
+      "os": "macos",
+      "group": "macOS",
+      "platforms": ["Macos", "Ios"]
+    },
+    "ubuntu-latest": {
+      "os": "linux",
+      "group": "Linux",
+      "platforms": ["Linux", "Android", "Web", "Server"]
+    }
+  },
+  "cells": {
+    "full-windows": {"runner": "windows-latest", "group": "Windows", "timeout_minutes": 60},
+    "full-macos": {"runner": "macos-latest", "group": "macOS", "timeout_minutes": 60},
+    "full-linux": {"runner": "ubuntu-latest", "group": "Linux", "timeout_minutes": 60},
+    "controller-windows": {"runner": "windows-latest", "group": "Windows", "timeout_minutes": 60},
+    "controller-macos": {"runner": "macos-latest", "group": "macOS", "timeout_minutes": 60},
+    "controller-linux": {"runner": "ubuntu-latest", "group": "Linux", "timeout_minutes": 60},
+    "agent-windows": {"runner": "windows-latest", "group": "Windows", "timeout_minutes": 60},
+    "agent-macos": {"runner": "macos-latest", "group": "macOS", "timeout_minutes": 60},
+    "agent-linux": {"runner": "ubuntu-latest", "group": "Linux", "timeout_minutes": 60},
+    "test-no-terminal-windows": {"runner": "windows-latest", "group": "Windows", "timeout_minutes": 60},
+    "test-no-terminal-macos": {"runner": "macos-latest", "group": "macOS", "timeout_minutes": 60},
+    "test-no-terminal-linux": {"runner": "ubuntu-latest", "group": "Linux", "timeout_minutes": 60},
+    "test-no-mic-windows": {"runner": "windows-latest", "group": "Windows", "timeout_minutes": 60},
+    "test-no-mic-macos": {"runner": "macos-latest", "group": "macOS", "timeout_minutes": 60},
+    "test-no-mic-linux": {"runner": "ubuntu-latest", "group": "Linux", "timeout_minutes": 60},
+    "controller-android": {"runner": "ubuntu-latest", "group": "Android", "timeout_minutes": 40},
+    "controller-ios": {"runner": "macos-latest", "group": "iOS", "timeout_minutes": 40},
+    "relay-server": {"runner": "ubuntu-latest", "group": "Server", "timeout_minutes": 30},
+    "web-console-web-server": {"runner": "ubuntu-latest", "group": "Web+Server", "groups": ["Web", "Server"], "timeout_minutes": 40}
+  }
+}

@@ -3,6 +3,9 @@ client/src/lib/riv_web.wasm
 # Local Cargo overrides for developing the desktop client alongside other repositories.
 /client/.cargo/config.toml
 node_modules/
+__pycache__/
+*.pyc
+ci-artifacts/
 client/dist/
 client/src-tauri/gen/
 # Windows 安装包带的 usbip-win2：打包前由 client/scripts/fetch-usbip-win2.mjs 下载（见 client/src-tauri/windows/usbip/README.md）
