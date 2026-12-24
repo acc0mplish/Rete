@@ -24,7 +24,7 @@
 | M0-15 | [#27](https://github.com/acc0mplish/Rete/issues/27) | envelope wire 동결과 합성 코덱·상태기계 테스트 | 완료 |
 | M0-16 | [#29](https://github.com/acc0mplish/Rete/issues/29) | ModuleStandalone 단독 세션 협상 상태기계 | 완료 |
 | M0-17 | [#21](https://github.com/acc0mplish/Rete/issues/21) | 프로필 시드·feature 게이트와 산출물 검사 하네스, 매트릭스 기준 동결 | 완료 |
-| M0-18 | [#13](https://github.com/acc0mplish/Rete/issues/13) | Confirm 전 부수효과 화이트리스트 이동 (P7, M0 몫) | 열림 |
+| M0-18 | [#13](https://github.com/acc0mplish/Rete/issues/13) | Confirm 전 부수효과 화이트리스트 이동 (P7, M0 몫) | 완료 |
 | M0-19 | [#30](https://github.com/acc0mplish/Rete/issues/30) | 상시 CI 게이트 묶음 | 열림 |
 | M0-20 | [#28](https://github.com/acc0mplish/Rete/issues/28) | terminal/mic 파일럿의 M0 몫 (등록·게이트·테스트 빌드) | 완료 |
 | M0-21 | [#31](https://github.com/acc0mplish/Rete/issues/31) | M0 게이트 검증 패키지 | 열림 |
