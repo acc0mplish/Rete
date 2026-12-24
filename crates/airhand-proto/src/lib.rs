@@ -29,6 +29,7 @@
 //! 控制帧和大部分控制数据报在中转与直连上发送同一份密文，接收端按计数去重。画面、声音走被控端选择的一条路；
 //! 大块消息只走中转。探测和回声在同一条路上往返，为选路提供数据。
 
+pub mod capability;
 pub mod cbor;
 pub mod datagram;
 pub mod files;

@@ -302,7 +302,7 @@ async fn old_host_refuses_an_extended_intro_as_incompatible() {
 #[tokio::test]
 async fn old_host_reads_the_old_fields_of_an_extended_intro() {
     let me = Identity::generate();
-    let expected = controller_intro(
+    let base = controller_intro(
         "ctl",
         "test",
         QualitySettings::default(),
@@ -316,6 +316,10 @@ async fn old_host_reads_the_old_fields_of_an_extended_intro() {
             let wire = intro_wire(1, Mode::Desktop, range, caps.then_some(CAPS));
             let (c, h) = to_old_host(&host, &me, pattern, wire).await;
             c.unwrap();
+            let mut expected = base.clone();
+            // M0-23 decodes the appended SESSION 2 fields when they are present.
+            expected.session_range = range.then_some([2, 3]);
+            expected.capabilities = caps.then_some(CAPS.to_vec());
             assert_eq!(h.unwrap(), expected);
         }
     }

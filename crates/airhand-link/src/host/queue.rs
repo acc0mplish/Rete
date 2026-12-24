@@ -96,7 +96,11 @@ impl Place {
             | HostMsg::Gamepad { .. }
             | HostMsg::Files(_)
             // 终端的输出按顺序排队（排满了稍后再试，见 super::terminal）
-            | HostMsg::Terminal(_) => queued(None),
+            | HostMsg::Terminal(_)
+            // SESSION 2 approval and refusal notices share the control lane queue.
+            | HostMsg::ApprovalNotice(_)
+            | HostMsg::ModuleRefusal(_)
+            | HostMsg::ApprovalCancel(_) => queued(None),
         }
     }
 

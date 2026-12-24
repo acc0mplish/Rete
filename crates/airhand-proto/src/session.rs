@@ -185,6 +185,7 @@ use minicbor::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 
 use crate::SessionLane;
+pub use crate::capability::{ApprovalCancel, ApprovalNotice, ModuleRefusal};
 use crate::cbor::open_enum;
 use crate::files::FileMsg;
 use crate::terminal::{TermEvent, TermRequest};
@@ -365,6 +366,15 @@ pub enum HostMsg {
     /// 普通桌面可主动创建一组虚拟屏。旧控制端跳过此消息，仍可使用原来的单屏设置。
     #[n(28)]
     VirtualLayout(#[n(0)] Option<VirtualLayoutStatus>),
+    /// SESSION 2 approval notice (PRD-2 appendix D: HostMsg 32).
+    #[n(32)]
+    ApprovalNotice(#[n(0)] ApprovalNotice),
+    /// SESSION 2 module refusal (PRD-2 appendix D: HostMsg 33).
+    #[n(33)]
+    ModuleRefusal(#[n(0)] ModuleRefusal),
+    /// SESSION 2 approval cancel (PRD-2 appendix D: HostMsg 34).
+    #[n(34)]
+    ApprovalCancel(#[n(0)] ApprovalCancel),
 }
 
 open_enum! {
@@ -708,7 +718,10 @@ impl HostMsg {
             | HostMsg::Extension { .. }
             | HostMsg::Gamepad { .. }
             | HostMsg::Rumble { .. }
-            | HostMsg::Terminal(_) => SessionLane::Control,
+            | HostMsg::Terminal(_)
+            | HostMsg::ApprovalNotice(_)
+            | HostMsg::ModuleRefusal(_)
+            | HostMsg::ApprovalCancel(_) => SessionLane::Control,
         }
     }
 }
@@ -1189,6 +1202,15 @@ pub enum ControllerMsg {
     /// 只在收到 VirtualLayout 能力后发。整体替换本轮布局，不改变防窥开关。
     #[n(24)]
     VirtualLayout(#[n(0)] Vec<VirtualMonitor>),
+    /// SESSION 2 approval cancel (PRD-2 appendix D: ControllerMsg 28).
+    #[n(28)]
+    ApprovalCancel(#[n(0)] ApprovalCancel),
+    /// SESSION 2 approval notice (PRD-2 appendix D: ControllerMsg 29).
+    #[n(29)]
+    ApprovalNotice(#[n(0)] ApprovalNotice),
+    /// SESSION 2 module refusal (PRD-2 appendix D: ControllerMsg 30).
+    #[n(30)]
+    ModuleRefusal(#[n(0)] ModuleRefusal),
 }
 
 impl ControllerMsg {
@@ -1216,7 +1238,10 @@ impl ControllerMsg {
             | Self::PositionExtension(_)
             | Self::VirtualDisplay(_)
             | Self::VirtualLayout(_)
-            | Self::Terminal(_) => SessionLane::Control,
+            | Self::Terminal(_)
+            | Self::ApprovalCancel(_)
+            | Self::ApprovalNotice(_)
+            | Self::ModuleRefusal(_) => SessionLane::Control,
         }
     }
 }

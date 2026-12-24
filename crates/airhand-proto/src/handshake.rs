@@ -204,37 +204,140 @@ open_enum! {
 }
 
 /// 控制端的介绍，在控制端最后一条 Noise 消息的负载里（加密、认证过）
-#[derive(Encode, Decode, Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ControllerIntro {
-    #[n(0)]
     pub version: u16,
     /// 控制端的名称（空字符串表示不知道）和系统
-    #[n(1)]
     pub name: String,
-    #[n(2)]
     pub os: String,
     /// 开始时的画质：被控端一开始就按它建编码器（之后的变化是 `ControllerMsg::Settings`）
-    #[n(3)]
     pub settings: QualitySettings,
     /// 开始时要不要声音（之后的变化是 `ControllerMsg::Audio`）
-    #[n(4)]
     pub audio: bool,
     /// 开始时看哪几个显示器；空的是只看主显示器。
-    #[n(5)]
     pub view: Vec<crate::session::StreamView>,
-    /// 开始时要不要防窥模式（之后的变化是 `ControllerMsg::Privacy`，见 `crate::session` 的"防窥模式"）：
-    /// 重连时带上，被控端就不会在重连的间隙里把本机屏幕露出来。false 时不写进线上的数组
-    #[cbor(n(6), skip_if = "crate::session::is_false")]
+    /// Initial privacy curtain (later changes use `ControllerMsg::Privacy`):
+    /// sent on reconnect so the host screen is not exposed between reconnects.
+    /// SESSION 2 always encodes it explicitly, including `false`.
     pub privacy: bool,
     /// 会话种类在握手时确定。应用会话在选定窗口之前不发画面，也不能切到桌面。
-    #[cbor(n(7), skip_if = "SessionMode::is_desktop")]
     pub mode: SessionMode,
     /// 只在建立会话时商定。省略仍按时延自动选路。
-    #[n(8)]
     pub route: Option<RoutePolicy>,
     /// 独立扩展屏相对本机桌面的位置。单独追加，旧被控端仍能读原来的 [4, 宽, 高]。
-    #[n(9)]
     pub extension_position: Option<ExtensionPosition>,
+    /// SESSION 2 appended range `[min, max]`; always null-padded when absent.
+    pub session_range: Option<[u16; 2]>,
+    /// SESSION 2 appended opaque capability advertisement bytes; always null-padded when absent.
+    pub capabilities: Option<Vec<u8>>,
+}
+
+impl ControllerIntro {
+    /// Fixed SESSION 2 array length (PRD-2 section 8 append encoding freeze).
+    pub const WIRE_LEN: u64 = 12;
+}
+
+impl<C> Encode<C> for ControllerIntro {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.array(Self::WIRE_LEN)?;
+        e.u16(self.version)?;
+        e.str(&self.name)?;
+        e.str(&self.os)?;
+        Encode::encode(&self.settings, e, ctx)?;
+        e.bool(self.audio)?;
+        Encode::encode(&self.view, e, ctx)?;
+        // skip_if is released for SESSION 2 senders: defaults occupy fixed positions.
+        e.bool(self.privacy)?;
+        Encode::encode(&self.mode, e, ctx)?;
+        Encode::encode(&self.route, e, ctx)?;
+        Encode::encode(&self.extension_position, e, ctx)?;
+        Encode::encode(&self.session_range, e, ctx)?;
+        match &self.capabilities {
+            Some(bytes) => {
+                e.bytes(bytes)?;
+            }
+            None => {
+                e.null()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<'b, C> Decode<'b, C> for ControllerIntro {
+    fn decode(d: &mut minicbor::Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
+        let start = d.position();
+        let len = d.array()?;
+        let mut version = None;
+        let mut name = None;
+        let mut os = None;
+        let mut settings = None;
+        let mut audio = None;
+        let mut view = None;
+        let mut privacy = Some(false);
+        let mut mode = Some(SessionMode::Desktop);
+        let mut route = None;
+        let mut extension_position = None;
+        let mut session_range = None;
+        let mut capabilities = None;
+        let mut i = 0u64;
+        loop {
+            if let Some(n) = len {
+                if i >= n {
+                    break;
+                }
+            } else if d.datatype()? == minicbor::data::Type::Break {
+                d.skip()?;
+                break;
+            }
+            match i {
+                0 => version = Some(d.u16()?),
+                1 => name = Some(d.str()?.to_owned()),
+                2 => os = Some(d.str()?.to_owned()),
+                3 => settings = Some(Decode::decode(d, ctx)?),
+                4 => audio = Some(d.bool()?),
+                5 => view = Some(Decode::decode(d, ctx)?),
+                6 => privacy = Some(d.bool()?),
+                7 => mode = Some(Decode::decode(d, ctx)?),
+                8 => route = Decode::decode(d, ctx)?,
+                9 => extension_position = Decode::decode(d, ctx)?,
+                10 => session_range = Decode::decode(d, ctx)?,
+                11 => capabilities = decode_optional_bytes(d)?,
+                _ => d.skip()?,
+            }
+            i += 1;
+        }
+        let missing = |idx| minicbor::decode::Error::missing_value(idx).at(start);
+        Ok(ControllerIntro {
+            version: version.ok_or_else(|| missing(0))?,
+            name: name.ok_or_else(|| missing(1))?,
+            os: os.ok_or_else(|| missing(2))?,
+            settings: settings.ok_or_else(|| missing(3))?,
+            audio: audio.ok_or_else(|| missing(4))?,
+            view: view.ok_or_else(|| missing(5))?,
+            privacy: privacy.unwrap_or(false),
+            mode: mode.unwrap_or(SessionMode::Desktop),
+            route,
+            extension_position,
+            session_range,
+            capabilities,
+        })
+    }
+}
+
+pub(crate) fn decode_optional_bytes(
+    d: &mut minicbor::Decoder<'_>,
+) -> Result<Option<Vec<u8>>, minicbor::decode::Error> {
+    if d.datatype()? == minicbor::data::Type::Null {
+        d.skip()?;
+        Ok(None)
+    } else {
+        Ok(Some(d.bytes()?.to_vec()))
+    }
 }
 
 #[derive(
@@ -316,12 +419,6 @@ pub enum SessionMode {
     DeviceAction(DeviceAction),
 }
 
-impl SessionMode {
-    fn is_desktop(&self) -> bool {
-        *self == Self::Desktop
-    }
-}
-
 impl<C> Encode<C> for SessionMode {
     fn encode<W: minicbor::encode::Write>(
         &self,
@@ -368,14 +465,102 @@ impl<'b, C> Decode<'b, C> for SessionMode {
 }
 
 /// 被控端的决定（加密，见 [`HandshakeReply::verdict`]）。
-#[derive(Encode, Decode, Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostVerdict {
     /// 被控端的会话版本。
-    #[n(0)]
     pub version: u16,
     /// `None` 表示接受；拒绝时给出原因。
-    #[n(1)]
     pub refused: Option<Refusal>,
+    /// SESSION 2 appended selected session version; null when absent or refused.
+    pub selected_session_version: Option<u16>,
+    /// SESSION 2 appended opaque capability advertisement bytes; null when absent or refused.
+    pub capabilities: Option<Vec<u8>>,
+}
+
+impl HostVerdict {
+    /// Fixed SESSION 2 array length (PRD-2 section 8 append encoding freeze).
+    pub const WIRE_LEN: u64 = 4;
+}
+
+impl<C> Encode<C> for HostVerdict {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.array(Self::WIRE_LEN)?;
+        e.u16(self.version)?;
+        Encode::encode(&self.refused, e, ctx)?;
+        if self.refused.is_some() {
+            // A refusal never advertises a selected version or capabilities.
+            e.null()?;
+            e.null()?;
+        } else {
+            Encode::encode(&self.selected_session_version, e, ctx)?;
+            match &self.capabilities {
+                Some(bytes) => {
+                    e.bytes(bytes)?;
+                }
+                None => {
+                    e.null()?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<'b, C> Decode<'b, C> for HostVerdict {
+    fn decode(d: &mut minicbor::Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
+        let start = d.position();
+        let len = d.array()?;
+        let mut version = None;
+        let mut refused: Option<Refusal> = None;
+        let mut selected_session_version = None;
+        let mut capabilities = None;
+        let mut i = 0u64;
+        loop {
+            if let Some(n) = len {
+                if i >= n {
+                    break;
+                }
+            } else if d.datatype()? == minicbor::data::Type::Break {
+                d.skip()?;
+                break;
+            }
+            match i {
+                0 => version = Some(d.u16()?),
+                1 => refused = Decode::decode(d, ctx)?,
+                2 => {
+                    if refused.is_some() {
+                        d.skip()?;
+                    } else {
+                        selected_session_version = Decode::decode(d, ctx)?;
+                    }
+                }
+                3 => {
+                    if refused.is_some() {
+                        d.skip()?;
+                    } else {
+                        capabilities = decode_optional_bytes(d)?;
+                    }
+                }
+                _ => d.skip()?,
+            }
+            i += 1;
+        }
+        if refused.is_some() {
+            // A refused verdict ignores any selected version or capabilities on the wire.
+            selected_session_version = None;
+            capabilities = None;
+        }
+        Ok(HostVerdict {
+            version: version.ok_or_else(|| minicbor::decode::Error::missing_value(0).at(start))?,
+            refused,
+            selected_session_version,
+            capabilities,
+        })
+    }
 }
 
 open_enum! {

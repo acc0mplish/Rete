@@ -103,8 +103,10 @@ fn signal_and_handshake_layout() {
             mode: SessionMode::Desktop,
             route: None,
             extension_position: None,
+            session_range: None,
+            capabilities: None,
         },
-        "8601625043615785181e190fa0190438f500f580",
+        "8c01625043615785181e190fa0190438f500f580f4f4f6f6f6f6",
     );
     // 终端会话：后面还有一项，没开的防窥模式照样写成 false
     golden(
@@ -119,8 +121,10 @@ fn signal_and_handshake_layout() {
             mode: SessionMode::Terminal,
             route: None,
             extension_position: None,
+            session_range: None,
+            capabilities: None,
         },
-        "8801625043615785181e190fa0190438f500f480f4f5",
+        "8c01625043615785181e190fa0190438f500f480f4f5f6f6f6f6",
     );
     golden(
         ControllerIntro {
@@ -134,8 +138,10 @@ fn signal_and_handshake_layout() {
             mode: SessionMode::Application,
             route: None,
             extension_position: None,
+            session_range: None,
+            capabilities: None,
         },
-        "8801625043615785181e190fa0190438f500f480f402",
+        "8c01625043615785181e190fa0190438f500f480f402f6f6f6f6",
     );
     golden(
         ControllerIntro {
@@ -149,8 +155,10 @@ fn signal_and_handshake_layout() {
             mode: SessionMode::ViewOnly,
             route: None,
             extension_position: None,
+            session_range: None,
+            capabilities: None,
         },
-        "8801625043615785181e190fa0190438f500f580f403",
+        "8c01625043615785181e190fa0190438f500f580f403f6f6f6f6",
     );
     let mode = SessionMode::Extension(ExtensionResolution {
         width: 1080,
@@ -169,8 +177,10 @@ fn signal_and_handshake_layout() {
             mode,
             route: None,
             extension_position: Some(ExtensionPosition::Left),
+            session_range: None,
+            capabilities: None,
         },
-        "8a01625043615785181e190fa0190438f500f580f48304190438190780f601",
+        "8c01625043615785181e190fa0190438f500f580f48304190438190780f601f6f6",
     );
     golden(
         SessionMode::DeviceAction(DeviceAction::LockScreen),
@@ -194,29 +204,37 @@ fn signal_and_handshake_layout() {
             mode: SessionMode::Desktop,
             route: None,
             extension_position: None,
+            session_range: None,
+            capabilities: None,
         },
-        "8701625043615785181e190fa0190438f500f580f5",
+        "8c01625043615785181e190fa0190438f500f580f5f4f6f6f6f6",
     );
     golden(
         HostVerdict {
             version: SESSION_VERSION,
             refused: None,
+            selected_session_version: None,
+            capabilities: None,
         },
-        "8101",
+        "8401f6f6f6",
     );
     golden(
         HostVerdict {
             version: SESSION_VERSION,
             refused: Some(Refusal::PairingRequired),
+            selected_session_version: None,
+            capabilities: None,
         },
-        "820101",
+        "840101f6f6",
     );
     golden(
         HostVerdict {
             version: SESSION_VERSION,
             refused: Some(Refusal::TerminalUnavailable),
+            selected_session_version: None,
+            capabilities: None,
         },
-        "820102",
+        "840102f6f6",
     );
     golden(Confirm::default(), "a0");
 }

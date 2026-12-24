@@ -1005,6 +1005,8 @@ where
     let verdict = HostVerdict {
         version: SESSION_VERSION,
         refused,
+        selected_session_version: None,
+        capabilities: None,
     };
     reply.verdict = Some(sealer.seal(&framing::to_vec(&verdict))?);
     send_step(send, &reply).await?;
@@ -1055,6 +1057,8 @@ pub fn controller_intro(
         mode: SessionMode::Desktop,
         route: None,
         extension_position: None,
+        session_range: None,
+        capabilities: None,
     }
 }
 

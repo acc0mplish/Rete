@@ -10,6 +10,7 @@
 use crate::merge::{Frame, Merge};
 use crate::paths::Paths;
 use airhand_proto::SessionLane;
+use airhand_proto::capability::{SessionDecoded, SessionMessage};
 use airhand_proto::datagram;
 use airhand_proto::framing::{self, Decoded};
 use airhand_proto::handshake::SEAL_OVERHEAD;
@@ -92,22 +93,33 @@ pub(crate) fn open_datagram<T: for<'b> Decode<'b, ()>>(opener: &mut Opener, d: &
     }
 }
 
-/// 一条消息通道（控制、大块）上的消息：解码、检查通道；对方版本新增的消息跳过。通道结束时为 `None`。
-/// 被控端和控制端共用（`M` 是对方发来的消息）。可以放在 `select!` 里（取消不丢消息）
+/// One message from a session lane: decode it, check the lane, and skip unknown
+/// variants or discard known new variants with a malformed payload array. Returns
+/// `None` when the lane ends. Shared by host and controller; safe in `select!`.
 pub(crate) async fn next_msg<M>(merge: &mut Merge, lane: SessionLane) -> Result<Option<M>>
 where
-    M: for<'b> Decode<'b, ()> + LaneOf,
+    M: SessionMessage + LaneOf,
 {
     loop {
         let Some(Frame { data, .. }) = merge.next().await? else {
             return Ok(None);
         };
-        match framing::decode::<M>(&data)? {
-            Decoded::Msg(m) => {
+        match <M as SessionMessage>::decode_session(&data)? {
+            SessionDecoded::Msg(m) => {
                 anyhow::ensure!(m.lane() == lane, "a message on the wrong lane");
                 return Ok(Some(m));
             }
-            Decoded::Unknown(variant) => debug!(variant, "skipping a message from a newer peer"),
+            SessionDecoded::Unknown(variant) => {
+                debug!(variant, "skipping a message from a newer peer")
+            }
+            SessionDecoded::Discarded(discarded) => {
+                tracing::warn!(
+                    variant = discarded.variant,
+                    message = discarded.message,
+                    audit_event = discarded.audit.as_str(),
+                    "discarding a message with a malformed payload"
+                );
+            }
         }
     }
 }
@@ -161,5 +173,100 @@ mod tests {
             })
         ));
         assert!(open_datagram::<ControllerDatagram>(&mut opener, &packet).is_none());
+    }
+
+    fn malformed_new_variant(variant: u16) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut e = airhand_proto::minicbor::Encoder::new(&mut out);
+        e.array(2).unwrap().u16(variant).unwrap().array(1).unwrap();
+        out.extend_from_slice(&[0x80]);
+        out
+    }
+
+    fn sealed_frame(sealer: &mut crate::secure::Sealer, payload: &[u8]) -> Vec<u8> {
+        let mut frame = framing::frame(payload);
+        sealer.seal_frame(&mut frame).unwrap();
+        frame
+    }
+
+    #[tokio::test]
+    async fn malformed_approval_messages_do_not_kill_the_session() {
+        use crate::lanes::LaneStream;
+        use crate::lanes::Via;
+        use crate::secure::test_lane;
+
+        // Controller -> host direction: malformed ApprovalNotice between two valid messages.
+        let (mut sealer, opener) = test_lane(true);
+        let (frames_tx, frames) = mpsc::unbounded_channel();
+        let mut merge = Merge::new(SessionLane::Control, opener, frames);
+        let (client, server) = crate::tests::quic_pair().await;
+        let mut send = client.open_uni().await.unwrap();
+        for payload in [
+            framing::to_vec(&ControllerMsg::SelectDisplay { index: 1 }),
+            malformed_new_variant(29),
+            framing::to_vec(&ControllerMsg::SelectDisplay { index: 2 }),
+        ] {
+            send.write_all(&sealed_frame(&mut sealer, &payload))
+                .await
+                .unwrap();
+        }
+        frames_tx
+            .send(LaneStream {
+                recv: server.accept_uni().await.unwrap(),
+                via: Via::Relay,
+            })
+            .ok();
+        assert!(matches!(
+            next_msg::<ControllerMsg>(&mut merge, SessionLane::Control)
+                .await
+                .unwrap()
+                .unwrap(),
+            ControllerMsg::SelectDisplay { index: 1 }
+        ));
+        assert!(matches!(
+            next_msg::<ControllerMsg>(&mut merge, SessionLane::Control)
+                .await
+                .unwrap()
+                .unwrap(),
+            ControllerMsg::SelectDisplay { index: 2 }
+        ));
+        drop(send);
+
+        // Host -> controller direction: malformed ModuleRefusal is skipped as well.
+        let (mut sealer, opener) = test_lane(true);
+        let (frames_tx, frames) = mpsc::unbounded_channel();
+        let mut merge = Merge::new(SessionLane::Control, opener, frames);
+        let (client, server) = crate::tests::quic_pair().await;
+        let mut send = client.open_uni().await.unwrap();
+        for payload in [
+            framing::to_vec(&HostMsg::MediaPath { direct: false }),
+            malformed_new_variant(33),
+            framing::to_vec(&HostMsg::MediaPath { direct: true }),
+        ] {
+            send.write_all(&sealed_frame(&mut sealer, &payload))
+                .await
+                .unwrap();
+        }
+        frames_tx
+            .send(LaneStream {
+                recv: server.accept_uni().await.unwrap(),
+                via: Via::Relay,
+            })
+            .ok();
+        assert!(matches!(
+            next_msg::<HostMsg>(&mut merge, SessionLane::Control)
+                .await
+                .unwrap()
+                .unwrap(),
+            HostMsg::MediaPath { direct: false }
+        ));
+        assert!(matches!(
+            next_msg::<HostMsg>(&mut merge, SessionLane::Control)
+                .await
+                .unwrap()
+                .unwrap(),
+            HostMsg::MediaPath { direct: true }
+        ));
+        drop(send);
     }
 }
