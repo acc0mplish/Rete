@@ -17,7 +17,10 @@
 //!   `[suppressed_count, window_secs]`. Local events (`3..=6`) must keep the
 //!   frozen empty summary and zero identifiers, so their aggregate record uses
 //!   an empty summary and the verified event-flow count is not stored in the
-//!   summary.
+//!   record. The suppressed count remains available in memory on
+//!   [`PendingAggregate::suppressed_count`] and in [`RateDecision`] before the
+//!   aggregate is written; this is a constraint of the frozen local-event
+//!   verification rule, not a missing aggregate record.
 
 use std::collections::BTreeMap;
 
@@ -78,6 +81,15 @@ pub struct PendingAggregate {
 
 impl PendingAggregate {
     /// Builds the chained aggregate record using `prev_hash`.
+    ///
+    /// The record always carries [`PendingAggregate::suppressed_count`] only
+    /// inside the `[suppressed_count, window_secs]` summary for non-local
+    /// events. Local events (`3..=6`) are bound by the frozen E-06 verifier
+    /// rule to an empty summary and zero identifiers; for those events the
+    /// aggregate record is still written once, but the suppressed count is not
+    /// encoded in the record. Read [`PendingAggregate::suppressed_count`]
+    /// before calling this method when the caller needs to retain that count
+    /// elsewhere.
     pub fn into_record(self, prev_hash: [u8; 32]) -> AuditRecord {
         let summary = if LOCAL_EVENTS.contains(&self.template.event) {
             Vec::new()
@@ -115,6 +127,21 @@ struct SessionState {
     pending: Option<PendingAggregate>,
 }
 
+/// Rate-limit decision computed without mutating limiter state.
+///
+/// Storage code persists a record under `audit.lock` before committing the
+/// plan so that lock, recovery and I/O failures never consume quota or drop a
+/// pending aggregate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RatePlan {
+    pub(crate) window_index: u64,
+    pub(crate) window_secs: u64,
+    pub(crate) write_individual: bool,
+    pub(crate) suppressed: bool,
+    pub(crate) due_aggregate: Option<PendingAggregate>,
+    pub(crate) suppressed_in_window_after: u32,
+}
+
 /// Pure per-session event rate limiter and aggregator.
 #[derive(Clone, Debug)]
 pub struct SessionRateLimiter {
@@ -149,26 +176,72 @@ impl SessionRateLimiter {
         mut template: EventTemplate,
     ) -> RateDecision {
         template.session_id = session_id;
+        let plan = self.plan(session_id, now);
+        self.commit(session_id, now, &template, &plan);
+        RateDecision {
+            write_individual: plan.write_individual,
+            due_aggregate: plan.due_aggregate,
+            suppressed_in_window: plan.suppressed_in_window_after,
+        }
+    }
+
+    /// Computes the admission decision without mutating limiter state.
+    pub(crate) fn plan(&self, session_id: [u8; 16], now: u64) -> RatePlan {
         let window_secs = self.config.window_secs.max(1);
         let window_index = now / window_secs;
+        let state = self.sessions.get(&session_id);
+        let (due_aggregate, base_accepted, base_pending) = match state {
+            Some(state) if state.window_index == window_index => {
+                (None, state.accepted, state.pending.clone())
+            }
+            Some(state) => (state.pending.clone(), 0, None),
+            None => (None, 0, None),
+        };
+        if (base_accepted as usize) < self.config.limit {
+            RatePlan {
+                window_index,
+                window_secs,
+                write_individual: true,
+                suppressed: false,
+                due_aggregate,
+                suppressed_in_window_after: base_pending
+                    .as_ref()
+                    .map_or(0, |pending| pending.suppressed_count),
+            }
+        } else {
+            RatePlan {
+                window_index,
+                window_secs,
+                write_individual: false,
+                suppressed: true,
+                due_aggregate,
+                suppressed_in_window_after: base_pending
+                    .as_ref()
+                    .map_or(1, |pending| pending.suppressed_count.saturating_add(1)),
+            }
+        }
+    }
+
+    /// Commits a previously computed plan to limiter state.
+    pub(crate) fn commit(
+        &mut self,
+        session_id: [u8; 16],
+        now: u64,
+        template: &EventTemplate,
+        plan: &RatePlan,
+    ) {
         let state = self.sessions.entry(session_id).or_insert(SessionState {
-            window_index,
+            window_index: plan.window_index,
             accepted: 0,
             pending: None,
         });
-        let mut due_aggregate = None;
-        if state.window_index != window_index {
-            due_aggregate = state.pending.take();
-            state.window_index = window_index;
+        if plan.due_aggregate.is_some() || state.window_index != plan.window_index {
+            state.window_index = plan.window_index;
             state.accepted = 0;
+            state.pending = None;
         }
-        if (state.accepted as usize) < self.config.limit {
-            state.accepted += 1;
-            RateDecision {
-                write_individual: true,
-                due_aggregate,
-                suppressed_in_window: 0,
-            }
+        if plan.write_individual {
+            state.accepted = state.accepted.saturating_add(1);
         } else {
             match &mut state.pending {
                 Some(pending) => {
@@ -176,22 +249,62 @@ impl SessionRateLimiter {
                     pending.last_timestamp = now;
                 }
                 None => {
+                    let mut template = template.clone();
+                    template.session_id = session_id;
                     state.pending = Some(PendingAggregate {
                         template,
                         suppressed_count: 1,
                         last_timestamp: now,
-                        window_index,
-                        window_secs,
+                        window_index: plan.window_index,
+                        window_secs: plan.window_secs,
                     });
                 }
             }
-            RateDecision {
-                write_individual: false,
-                due_aggregate,
-                suppressed_in_window: state
-                    .pending
-                    .as_ref()
-                    .map_or(0, |pending| pending.suppressed_count),
+        }
+    }
+
+    /// Commits only the consumption of a due previous-window aggregate.
+    ///
+    /// Used when the aggregate record is durable but the current event was not
+    /// admitted, so the old pending aggregate is not restored and the current
+    /// event's quota is left untouched.
+    pub(crate) fn commit_due_only(&mut self, session_id: [u8; 16], plan: &RatePlan) {
+        if plan.due_aggregate.is_none() {
+            return;
+        }
+        let state = self.sessions.entry(session_id).or_insert(SessionState {
+            window_index: plan.window_index,
+            accepted: 0,
+            pending: None,
+        });
+        state.window_index = plan.window_index;
+        state.accepted = 0;
+        state.pending = None;
+    }
+
+    /// Restores a pending aggregate after a flush write failed before the
+    /// record became durable.
+    pub(crate) fn restore_pending(&mut self, pending: PendingAggregate) {
+        let session_id = pending.template.session_id;
+        let accepted = self.config.limit.min(u32::MAX as usize) as u32;
+        match self.sessions.get_mut(&session_id) {
+            Some(state) if state.window_index == pending.window_index => {
+                state.pending = Some(pending);
+            }
+            Some(state) => {
+                state.window_index = pending.window_index;
+                state.accepted = accepted;
+                state.pending = Some(pending);
+            }
+            None => {
+                self.sessions.insert(
+                    session_id,
+                    SessionState {
+                        window_index: pending.window_index,
+                        accepted,
+                        pending: Some(pending),
+                    },
+                );
             }
         }
     }

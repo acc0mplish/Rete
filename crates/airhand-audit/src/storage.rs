@@ -24,6 +24,8 @@ use crate::rate_limit::{EventTemplate, PendingAggregate, RateLimitConfig, Sessio
 use crate::record::{AuditRecord, LOCAL_EVENTS, ZERO_HASH, reason_value};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+#[cfg(test)]
+static FAIL_NEXT_REWRITE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Audit storage configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -204,6 +206,25 @@ impl AuditLog {
 
     /// Appends one typed audit event, applying the per-session rate limit,
     /// startup recovery, fsync and post-append retention/capacity checks.
+    ///
+    /// Failure and retry contract:
+    ///
+    /// * Lock acquisition, startup recovery, verification and pre-append
+    ///   validation happen before the rate limiter plans or commits this
+    ///   event, so quota and any pending previous-window aggregate stay
+    ///   untouched and the append may be retried after resolving the error.
+    /// * A write/fsync failure leaves the append unconfirmed; run recovery or
+    ///   verification before retrying after an I/O error during the write.
+    /// * [`AuditError::PostAppendMaintenance`] means a record was appended and
+    ///   fsynced, but the post-append retention/capacity step failed. The
+    ///   durable record is exposed by [`AuditError::appended_record`] and must
+    ///   NOT be appended again. If that record is this event, do not retry the
+    ///   append; resolve the failure and run [`AuditLog::recover`] or
+    ///   [`AuditLog::delete_if_needed`]. If it is a previous-window aggregate
+    ///   flushed while handling this event, the aggregate has already been
+    ///   consumed in rate-limit state and this event was not appended, so this
+    ///   event may be retried without duplicating the aggregate. Rate-limit
+    ///   state for the durable record is committed.
     #[allow(clippy::too_many_arguments)]
     pub fn append_event(
         &self,
@@ -236,35 +257,63 @@ impl AuditLog {
             peer_device,
             session_id,
         };
-        let decision = {
-            let mut state = lock_state(&self.state);
-            state.rate_limiter.observe(session_id, now, template)
-        };
 
-        let mut outcome = EventAuditOutcome {
-            written: None,
-            aggregate_flushed: None,
-            suppressed: !decision.write_individual,
-            suppressed_in_window: decision.suppressed_in_window,
-            deleted_count: 0,
-        };
-
-        if !decision.write_individual && decision.due_aggregate.is_none() {
-            return Ok(outcome);
-        }
-
+        // Serialize and validate the log before mutating rate-limit state.
         let _lock = AuditLock::acquire_with_timeout(&self.path, self.config.lock_timeout)?;
         let mut current = self.ensure_ready_under_lock(now)?;
 
-        if let Some(aggregate) = decision.due_aggregate {
-            let (record, _next, deleted) =
-                self.append_pending_under_lock(&mut current, aggregate, now)?;
-            outcome.aggregate_flushed = Some(record);
-            outcome.deleted_count += deleted;
+        let plan = {
+            let state = lock_state(&self.state);
+            state.rate_limiter.plan(session_id, now)
+        };
+        let mut outcome = EventAuditOutcome {
+            written: None,
+            aggregate_flushed: None,
+            suppressed: plan.suppressed,
+            suppressed_in_window: plan.suppressed_in_window_after,
+            deleted_count: 0,
+        };
+
+        if !plan.write_individual && plan.due_aggregate.is_none() {
+            let mut state = lock_state(&self.state);
+            state.rate_limiter.commit(session_id, now, &template, &plan);
+            return Ok(outcome);
         }
 
-        if decision.write_individual {
-            let prev = last_hash(&current)?;
+        if let Some(aggregate) = plan.due_aggregate.clone() {
+            match self.append_pending_under_lock(&mut current, aggregate, now) {
+                Ok((record, _next, deleted)) => {
+                    outcome.aggregate_flushed = Some(record);
+                    outcome.deleted_count += deleted;
+                }
+                Err(AppendFailure::BeforeDurable(error)) => {
+                    // Nothing became durable and limiter state was not committed.
+                    return Err(error);
+                }
+                Err(AppendFailure::AfterDurable { record, error }) => {
+                    // Consume the durable previous-window aggregate but do not
+                    // admit the current event.
+                    let mut state = lock_state(&self.state);
+                    state.rate_limiter.commit_due_only(session_id, &plan);
+                    return Err(AuditError::PostAppendMaintenance {
+                        record,
+                        source: error,
+                    });
+                }
+            }
+        }
+
+        if plan.write_individual {
+            let prev = match last_hash(&current) {
+                Ok(prev) => prev,
+                Err(error) => {
+                    if plan.due_aggregate.is_some() {
+                        let mut state = lock_state(&self.state);
+                        state.rate_limiter.commit_due_only(session_id, &plan);
+                    }
+                    return Err(error);
+                }
+            };
             let record = AuditRecord::chained(
                 prev,
                 now,
@@ -275,10 +324,33 @@ impl AuditLog {
                 session_id,
                 summary,
             );
-            let (record, _next, deleted) =
-                self.append_record_under_lock(&mut current, record, now)?;
-            outcome.written = Some(record);
-            outcome.deleted_count += deleted;
+            match self.append_record_under_lock(&mut current, record, now) {
+                Ok((record, _next, deleted)) => {
+                    let mut state = lock_state(&self.state);
+                    state.rate_limiter.commit(session_id, now, &template, &plan);
+                    outcome.written = Some(record);
+                    outcome.deleted_count += deleted;
+                }
+                Err(AppendFailure::BeforeDurable(error)) => {
+                    if plan.due_aggregate.is_some() {
+                        let mut state = lock_state(&self.state);
+                        state.rate_limiter.commit_due_only(session_id, &plan);
+                    }
+                    return Err(error);
+                }
+                Err(AppendFailure::AfterDurable { record, error }) => {
+                    let mut state = lock_state(&self.state);
+                    state.rate_limiter.commit(session_id, now, &template, &plan);
+                    return Err(AuditError::PostAppendMaintenance {
+                        record,
+                        source: error,
+                    });
+                }
+            }
+        } else {
+            // Suppressed current event with a written previous-window aggregate.
+            let mut state = lock_state(&self.state);
+            state.rate_limiter.commit(session_id, now, &template, &plan);
         }
 
         Ok(outcome)
@@ -298,20 +370,38 @@ impl AuditLog {
     }
 
     /// Flushes every pending rate-limit aggregate as one record per session.
+    ///
+    /// The lock and startup/pre-append validation run before pending records
+    /// are drained from memory. If writing fails before an aggregate becomes
+    /// durable, that aggregate and all later aggregates are restored to the
+    /// limiter. An aggregate reported by
+    /// [`AuditError::PostAppendMaintenance`] is already durable and is not
+    /// restored; aggregates durably written before the error are also not
+    /// returned or restored.
     pub fn flush_aggregates(&self, now: u64) -> Result<Vec<AuditRecord>, AuditError> {
+        let _lock = AuditLock::acquire_with_timeout(&self.path, self.config.lock_timeout)?;
+        let mut current = self.ensure_ready_under_lock(now)?;
         let pending = {
             let mut state = lock_state(&self.state);
             state.rate_limiter.flush_all()
         };
-        self.write_pending_aggregates(pending, now)
+        self.write_pending_aggregates_under_lock(pending, now, &mut current)
     }
 
     /// Flushes one session's pending rate-limit aggregate.
+    ///
+    /// The lock and startup/pre-append validation run before the pending
+    /// aggregate is drained, so lock or corruption failures leave it pending
+    /// for a later flush. On a pre-durable write failure the aggregate is
+    /// restored; on [`AuditError::PostAppendMaintenance`] it is durable and is
+    /// not restored.
     pub fn flush_session(
         &self,
         session_id: &[u8; 16],
         now: u64,
     ) -> Result<Option<AuditRecord>, AuditError> {
+        let _lock = AuditLock::acquire_with_timeout(&self.path, self.config.lock_timeout)?;
+        let mut current = self.ensure_ready_under_lock(now)?;
         let pending = {
             let mut state = lock_state(&self.state);
             state.rate_limiter.flush_session(session_id)
@@ -319,26 +409,41 @@ impl AuditLog {
         let Some(pending) = pending else {
             return Ok(None);
         };
-        let written = self.write_pending_aggregates(vec![pending], now)?;
-        Ok(written.into_iter().next())
+        let mut written =
+            self.write_pending_aggregates_under_lock(vec![pending], now, &mut current)?;
+        Ok(written.pop())
     }
 
-    fn write_pending_aggregates(
+    fn write_pending_aggregates_under_lock(
         &self,
         pending: Vec<PendingAggregate>,
         now: u64,
+        current: &mut Vec<u8>,
     ) -> Result<Vec<AuditRecord>, AuditError> {
-        if pending.is_empty() {
-            return Ok(Vec::new());
-        }
-        let _lock = AuditLock::acquire_with_timeout(&self.path, self.config.lock_timeout)?;
-        let mut current = self.ensure_ready_under_lock(now)?;
         let mut written = Vec::with_capacity(pending.len());
-        for aggregate in pending {
-            let (record, next, _deleted) =
-                self.append_pending_under_lock(&mut current, aggregate, now)?;
-            written.push(record);
-            current = next;
+        let mut iter = pending.into_iter();
+        while let Some(aggregate) = iter.next() {
+            match self.append_pending_under_lock(current, aggregate.clone(), now) {
+                Ok((record, _next, _deleted)) => written.push(record),
+                Err(AppendFailure::BeforeDurable(error)) => {
+                    let mut state = lock_state(&self.state);
+                    state.rate_limiter.restore_pending(aggregate);
+                    for remaining in iter {
+                        state.rate_limiter.restore_pending(remaining);
+                    }
+                    return Err(error);
+                }
+                Err(AppendFailure::AfterDurable { record, error }) => {
+                    let mut state = lock_state(&self.state);
+                    for remaining in iter {
+                        state.rate_limiter.restore_pending(remaining);
+                    }
+                    return Err(AuditError::PostAppendMaintenance {
+                        record,
+                        source: error,
+                    });
+                }
+            }
         }
         Ok(written)
     }
@@ -401,8 +506,8 @@ impl AuditLog {
         current: &mut Vec<u8>,
         pending: PendingAggregate,
         now: u64,
-    ) -> Result<(AuditRecord, Vec<u8>, usize), AuditError> {
-        let prev = last_hash(current)?;
+    ) -> Result<(AuditRecord, Vec<u8>, usize), AppendFailure> {
+        let prev = last_hash(current).map_err(AppendFailure::BeforeDurable)?;
         let record = pending.into_record(prev);
         self.append_record_under_lock(current, record, now)
     }
@@ -412,18 +517,18 @@ impl AuditLog {
         current: &mut Vec<u8>,
         record: AuditRecord,
         now: u64,
-    ) -> Result<(AuditRecord, Vec<u8>, usize), AuditError> {
-        let frame = frame_record(&record)?;
+    ) -> Result<(AuditRecord, Vec<u8>, usize), AppendFailure> {
+        let frame = frame_record(&record).map_err(AppendFailure::BeforeDurable)?;
         let mut next = current.clone();
         next.extend_from_slice(&frame);
         let pre_verify = verify_bytes(&next);
         if !pre_verify.valid {
-            return Err(AuditError::Corrupt(format!(
+            return Err(AppendFailure::BeforeDurable(AuditError::Corrupt(format!(
                 "audit log failed verification before append: {:?}",
                 pre_verify.failures
-            )));
+            ))));
         }
-        append_durable(&self.path, &frame)?;
+        append_durable(&self.path, &frame).map_err(AppendFailure::BeforeDurable)?;
 
         let deletion = delete_bytes(
             &next,
@@ -432,19 +537,41 @@ impl AuditLog {
             self.config.retention_secs,
         );
         if !deletion.verify.valid {
-            return Err(AuditError::Corrupt(format!(
-                "post-append retention check failed verification: {:?}",
-                deletion.verify.failures
-            )));
+            return Err(AppendFailure::AfterDurable {
+                record: Box::new(record),
+                error: Box::new(AuditError::Corrupt(format!(
+                    "post-append retention check failed verification: {:?}",
+                    deletion.verify.failures
+                ))),
+            });
         }
         let deleted = deletion.deleted_count;
         if deleted > 0 {
-            rewrite_durable(&self.path, &deletion.output)?;
-            next = deletion.output;
+            match rewrite_durable(&self.path, &deletion.output) {
+                Ok(()) => next = deletion.output,
+                Err(error) => {
+                    return Err(AppendFailure::AfterDurable {
+                        record: Box::new(record),
+                        error: Box::new(error),
+                    });
+                }
+            }
         }
         *current = next.clone();
         Ok((record, next, deleted))
     }
+}
+
+/// Internal distinction between a failed append that is still retryable and an
+/// append that already became durable before post-append maintenance failed.
+enum AppendFailure {
+    /// The record was not appended; rate-limit state may be rolled back.
+    BeforeDurable(AuditError),
+    /// The record was appended and fsynced; do not re-append it.
+    AfterDurable {
+        record: Box<AuditRecord>,
+        error: Box<AuditError>,
+    },
 }
 
 fn lock_state(state: &Mutex<LogState>) -> std::sync::MutexGuard<'_, LogState> {
@@ -488,6 +615,12 @@ fn append_durable(path: &Path, bytes: &[u8]) -> Result<(), AuditError> {
 }
 
 fn rewrite_durable(path: &Path, bytes: &[u8]) -> Result<(), AuditError> {
+    #[cfg(test)]
+    if FAIL_NEXT_REWRITE.swap(false, Ordering::SeqCst) {
+        return Err(AuditError::Io(std::io::Error::other(
+            "injected audit rewrite failure",
+        )));
+    }
     let parent = path
         .parent()
         .ok_or_else(|| AuditError::Path("audit path has no parent".to_owned()))?;
@@ -539,6 +672,19 @@ mod tests {
     use crate::engine::DEFAULT_CAP_BYTES;
     use crate::record::NO_REASON;
 
+    #[cfg(test)]
+    static REWRITE_FAILURE_LOCK: Mutex<()> = Mutex::new(());
+
+    fn unique_log_path(label: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "airhand-audit-storage-unit-{label}-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let path = dir.join("audit.log");
+        (dir, path)
+    }
+
     #[test]
     fn no_reason_constant_matches_frozen_255() {
         assert_eq!(NO_REASON, 255);
@@ -548,12 +694,7 @@ mod tests {
 
     #[test]
     fn appending_to_missing_file_uses_genesis_previous_hash() {
-        let dir = std::env::temp_dir().join(format!(
-            "airhand-audit-storage-unit-{}-{}",
-            std::process::id(),
-            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        let path = dir.join("audit.log");
+        let (dir, path) = unique_log_path("genesis");
         let log = AuditLog::open(&path).unwrap();
         let outcome = log
             .append_event(
@@ -569,6 +710,143 @@ mod tests {
         let written = outcome.written.unwrap();
         assert_eq!(written.prev_hash, ZERO_HASH);
         assert!(log.verify().unwrap().valid);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn post_append_maintenance_failure_reports_durable_record_for_non_duplicate_retry() {
+        let _guard = REWRITE_FAILURE_LOCK.lock().unwrap();
+        let (dir, path) = unique_log_path("post-append");
+        let config = AuditConfig {
+            retention_secs: 100,
+            ..AuditConfig::default()
+        };
+        let log = AuditLog::open_with_config(&path, config).unwrap();
+        let first = log
+            .append_event(
+                1000,
+                AuditEventValue::ModuleDenied,
+                "terminal",
+                Some(ReasonCode::PolicyDenied),
+                [1u8; 16],
+                [2u8; 16],
+                Vec::new(),
+            )
+            .unwrap()
+            .written
+            .unwrap();
+
+        FAIL_NEXT_REWRITE.store(true, Ordering::SeqCst);
+        let error = log
+            .append_event(
+                1101,
+                AuditEventValue::SessionEnd,
+                "",
+                None,
+                [1u8; 16],
+                [2u8; 16],
+                Vec::new(),
+            )
+            .unwrap_err();
+        assert!(error.is_appended(), "{error}");
+        let durable = error.appended_record().expect("durable record").clone();
+        assert_eq!(durable.prev_hash, first.hash);
+        assert_eq!(durable.timestamp, 1101);
+
+        // The second record is durable even though maintenance failed.
+        let bytes = fs::read(&path).unwrap();
+        let scanned = scan(&bytes);
+        assert_eq!(scanned.frames.len(), 2);
+        assert_eq!(scanned.frames[1].record.as_ref().unwrap(), &durable);
+        assert!(verify_bytes(&bytes).valid);
+
+        // Finish maintenance explicitly; no duplicate record is created.
+        let deletion = log.delete_if_needed(1101).unwrap();
+        assert_eq!(deletion.deleted_count, 1);
+        assert!(deletion.verify.valid);
+        let next = log
+            .append_event(
+                1200,
+                AuditEventValue::SessionStart,
+                "",
+                None,
+                [1u8; 16],
+                [2u8; 16],
+                Vec::new(),
+            )
+            .unwrap()
+            .written
+            .unwrap();
+        assert_eq!(next.prev_hash, durable.hash);
+        let verification = log.verify().unwrap();
+        assert!(verification.valid, "{:?}", verification.failures);
+        assert_eq!(verification.complete_frames, 3);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flush_post_append_maintenance_failure_does_not_restore_durable_aggregate() {
+        let _guard = REWRITE_FAILURE_LOCK.lock().unwrap();
+        let (dir, path) = unique_log_path("flush-post-append");
+        let config = AuditConfig {
+            retention_secs: 100,
+            rate_limit: RateLimitConfig {
+                limit: 1,
+                window_secs: 60,
+            },
+            ..AuditConfig::default()
+        };
+        let log = AuditLog::open_with_config(&path, config).unwrap();
+        let session = [2u8; 16];
+        let first = log
+            .append_event(
+                1000,
+                AuditEventValue::ModuleDenied,
+                "terminal",
+                Some(ReasonCode::PolicyDenied),
+                [1u8; 16],
+                session,
+                Vec::new(),
+            )
+            .unwrap()
+            .written
+            .unwrap();
+        let suppressed = log
+            .append_event(
+                1000,
+                AuditEventValue::ModuleDenied,
+                "terminal",
+                Some(ReasonCode::PolicyDenied),
+                [1u8; 16],
+                session,
+                Vec::new(),
+            )
+            .unwrap();
+        assert!(suppressed.suppressed);
+        assert_eq!(suppressed.suppressed_in_window, 1);
+
+        FAIL_NEXT_REWRITE.store(true, Ordering::SeqCst);
+        let error = log.flush_session(&session, 1101).unwrap_err();
+        assert!(error.is_appended(), "{error}");
+        let durable = error.appended_record().expect("durable aggregate").clone();
+        assert_eq!(durable.prev_hash, first.hash);
+        assert_eq!(durable.timestamp, 1000);
+
+        // Durable aggregate is in the file; pending was not restored.
+        let bytes = fs::read(&path).unwrap();
+        let scanned = scan(&bytes);
+        assert_eq!(scanned.frames.len(), 2);
+        assert_eq!(scanned.frames[1].record.as_ref().unwrap(), &durable);
+        assert!(verify_bytes(&bytes).valid);
+        assert!(log.flush_session(&session, 1101).unwrap().is_none());
+
+        let deletion = log.delete_if_needed(1101).unwrap();
+        assert_eq!(deletion.deleted_count, 2);
+        assert_eq!(deletion.retained_count, 0);
+        assert!(deletion.verify.valid);
+        let verification = log.verify().unwrap();
+        assert!(verification.valid);
+        assert_eq!(verification.complete_frames, 1);
         let _ = fs::remove_dir_all(&dir);
     }
 }

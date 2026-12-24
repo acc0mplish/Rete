@@ -4,6 +4,8 @@ use std::io;
 
 use thiserror::Error;
 
+use crate::record::AuditRecord;
+
 /// Canonical CBOR encoding or decoding error.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum CborError {
@@ -63,6 +65,22 @@ pub enum AuditError {
     /// The grant ledger rejected a malformed record.
     #[error("grant ledger is corrupt: {0}")]
     GrantCorrupt(String),
+    /// The record was appended and fsynced, but the post-append retention or
+    /// capacity step failed.
+    ///
+    /// Retry contract: the audit record is already durable and must NOT be
+    /// re-appended, otherwise the log gains a duplicate record. Resolve the
+    /// underlying failure and run [`crate::storage::AuditLog::recover`],
+    /// [`crate::storage::AuditLog::delete_if_needed`] or verification instead.
+    /// The rate-limit quota for the durable record is committed.
+    #[error("audit record was appended durably but post-append maintenance failed: {source}")]
+    PostAppendMaintenance {
+        /// Record already durable in the audit log.
+        record: Box<AuditRecord>,
+        /// Post-append retention/capacity failure.
+        #[source]
+        source: Box<AuditError>,
+    },
 }
 
 /// Recovery guidance attached to recoverable audit failures.
@@ -145,11 +163,30 @@ impl AuditError {
                 kind: AuditFailureKind::Other,
                 recovery: None,
             },
+            AuditError::PostAppendMaintenance { source, .. } => source.failure_guidance(),
         }
     }
 
     /// Returns whether the failure has user-facing recovery guidance.
     pub fn is_recoverable(&self) -> bool {
         self.failure_guidance().recovery.is_some()
+    }
+
+    /// Returns the durable record when the failure happened after append.
+    ///
+    /// `Some(record)` means the record was appended and fsynced and must not
+    /// be retried as a new append. `None` means the append did not become
+    /// durable; resolve the error, run recovery/verification when the failure
+    /// was an I/O error during the write itself, and then retry safely.
+    pub fn appended_record(&self) -> Option<&AuditRecord> {
+        match self {
+            AuditError::PostAppendMaintenance { record, .. } => Some(record.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// Returns true when the record was appended durably before the error.
+    pub fn is_appended(&self) -> bool {
+        self.appended_record().is_some()
     }
 }
