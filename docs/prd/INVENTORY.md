@@ -423,7 +423,7 @@ protocol_variants 공동 선언(ModuleStandalone)은 항목 수에 포함되고 
 매니페스트 `role_code_paths` 합집합 103개와 INVENTORY 2절 정규화 경로 103개의 양방향 차집합은 0건이다.
 exact 경로 102개는 파일시스템에 실재한다. glob·`...` 패턴 1개는 각각 1건 이상 매칭한다.
 공유 허용 목록 항목은 8건이며 썩은 예외는 0건이다.
-접두 겹침은 컨테이너 선언 12개에서 156쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 278개 파일이다(전체 피복 파일 363개).
+접두 겹침은 컨테이너 선언 12개에서 156쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 279개 파일이다(전체 피복 파일 364개).
 
 | 잔여 소유 컨테이너 경로 | 소유 모듈 | 잔여 파일 수 | 예시 파일 |
 |---|---|---|---|
@@ -448,7 +448,7 @@ exact 경로 102개는 파일시스템에 실재한다. glob·`...` 패턴 1개�
 | client/src-tauri/src/update/ | system.update | 3 | client/src-tauri/src/update/install.rs |
 | client/src-tauri/src/winsvc/ | host.winsvc | 6 | client/src-tauri/src/winsvc/agent.rs |
 | client/src/ | core.ui-shell | 48 | client/src/App.tsx |
-| client/src/lib/ | core.controller | 36 | client/src/lib/ack.ts |
+| client/src/lib/ | core.controller | 37 | client/src/lib/ack.ts |
 | crates/airhand-link/src/ | core.link | 20 | crates/airhand-link/src/clock.rs |
 | crates/airhand-link/src/controller/ | core.controller | 6 | crates/airhand-link/src/controller/cursor.rs |
 | crates/airhand-link/src/direct/ | session.direct | 7 | crates/airhand-link/src/direct/controller.rs |
