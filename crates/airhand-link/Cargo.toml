@@ -80,6 +80,7 @@ spake2 = { version = "0.4", optional = true }
 libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
+airhand-module = { path = "../airhand-module" }
 # rt、macros：#[tokio::test]（只有 wire 的时候也要能跑它的测试）；test-util：测试里让时间跳着走
 # （等 10 秒的确认、30 秒的失联不用真的等）
 tokio = { version = "1", features = ["rt", "macros", "test-util"] }

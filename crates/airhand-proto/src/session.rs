@@ -188,6 +188,7 @@ use crate::SessionLane;
 pub use crate::advertisement::CapabilityUpdate;
 pub use crate::capability::{ApprovalCancel, ApprovalNotice, ModuleRefusal};
 use crate::cbor::open_enum;
+use crate::envelope::EnvelopeHeader;
 use crate::files::FileMsg;
 use crate::terminal::{TermEvent, TermRequest};
 
@@ -368,13 +369,11 @@ pub enum HostMsg {
     #[n(28)]
     VirtualLayout(#[n(0)] Option<VirtualLayoutStatus>),
     /// SESSION 2 module envelope control variant (PRD-2 appendix D: HostMsg 29).
-    /// Payload is an opaque placeholder; M0-15 owns the envelope header codec.
     #[n(29)]
-    ModuleControl(#[cbor(n(0), with = "minicbor::bytes")] Vec<u8>),
+    ModuleControl(#[n(0)] EnvelopeHeader),
     /// SESSION 2 module envelope bulk variant (PRD-2 appendix D: HostMsg 30).
-    /// Payload is an opaque placeholder; M0-15 owns the envelope header codec.
     #[n(30)]
-    ModuleBulk(#[cbor(n(0), with = "minicbor::bytes")] Vec<u8>),
+    ModuleBulk(#[n(0)] EnvelopeHeader),
     /// SESSION 2 capability update variant (PRD-2 appendix D: HostMsg 31).
     /// Payload is `[capability_generation: u32, capabilities: bstr]` nested at n(0).
     #[n(31)]
@@ -1220,13 +1219,11 @@ pub enum ControllerMsg {
     #[n(24)]
     VirtualLayout(#[n(0)] Vec<VirtualMonitor>),
     /// SESSION 2 module envelope control variant (PRD-2 appendix D: ControllerMsg 25).
-    /// Payload is an opaque placeholder; M0-15 owns the envelope header codec.
     #[n(25)]
-    ModuleControl(#[cbor(n(0), with = "minicbor::bytes")] Vec<u8>),
+    ModuleControl(#[n(0)] EnvelopeHeader),
     /// SESSION 2 module envelope bulk variant (PRD-2 appendix D: ControllerMsg 26).
-    /// Payload is an opaque placeholder; M0-15 owns the envelope header codec.
     #[n(26)]
-    ModuleBulk(#[cbor(n(0), with = "minicbor::bytes")] Vec<u8>),
+    ModuleBulk(#[n(0)] EnvelopeHeader),
     /// SESSION 2 capability update variant (PRD-2 appendix D: ControllerMsg 27).
     /// Payload is `[capability_generation: u32, capabilities: bstr]` nested at n(0).
     #[n(27)]

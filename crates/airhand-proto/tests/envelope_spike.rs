@@ -176,15 +176,26 @@ fn session_1_skips_the_envelope_variants() {
     }
 }
 
-/// M0-05 declares the envelope/capability variants as opaque placeholders;
-/// M0-15 (envelope header) and M0-13 (capability update) own their codecs.
+/// M0-15 (envelope header) and M0-13 (capability update) codecs decode
+/// through the production enums.
 #[test]
-fn envelope_and_capability_placeholders_decode_as_opaque() {
+fn envelope_and_capability_variants_decode() {
     use airhand_proto::advertisement::CapabilityUpdate;
+    use airhand_proto::envelope::{EnvelopeHeader, EnvelopeKind};
     use airhand_proto::session::{ControllerMsg, HostMsg};
+    let header = EnvelopeHeader {
+        extension_id: 60_000,
+        kind: EnvelopeKind::Open,
+        wire_version: 1,
+        subsession_id: 1,
+        envelope_generation: 1,
+        negotiated: None,
+        refuse_reason: None,
+        payload: Some(vec![0xa0]),
+    };
     for msg in [
-        HostMsg::ModuleControl(vec![0xa0]),
-        HostMsg::ModuleBulk(vec![0xa0]),
+        HostMsg::ModuleControl(header.clone()),
+        HostMsg::ModuleBulk(header.clone()),
         HostMsg::CapabilityUpdate(CapabilityUpdate {
             capability_generation: 0,
             capabilities: vec![0xa0],
@@ -199,8 +210,8 @@ fn envelope_and_capability_placeholders_decode_as_opaque() {
         ));
     }
     for msg in [
-        ControllerMsg::ModuleControl(vec![0xa0]),
-        ControllerMsg::ModuleBulk(vec![0xa0]),
+        ControllerMsg::ModuleControl(header.clone()),
+        ControllerMsg::ModuleBulk(header),
         ControllerMsg::CapabilityUpdate(CapabilityUpdate {
             capability_generation: 0,
             capabilities: vec![0xa0],

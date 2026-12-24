@@ -37,6 +37,7 @@ pub mod console;
 pub mod controller;
 #[cfg(feature = "client")]
 pub mod direct;
+pub mod envelope;
 #[cfg(feature = "client")]
 pub mod files;
 #[cfg(feature = "client")]

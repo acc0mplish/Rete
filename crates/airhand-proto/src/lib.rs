@@ -33,6 +33,7 @@ pub mod advertisement;
 pub mod capability;
 pub mod cbor;
 pub mod datagram;
+pub mod envelope;
 pub mod files;
 pub mod framing;
 pub mod handshake;
