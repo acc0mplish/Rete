@@ -22,9 +22,9 @@
 use std::fmt;
 
 use crate::constraints::{Constraints, Timestamp};
-use crate::identity::OrgId;
+use crate::identity::{OrgId, SessionId};
 use crate::manifest::catalog;
-use crate::manifest::{GrantId, ModuleId, ReadOnlyKind};
+use crate::manifest::{GrantId, ModuleId, ReadOnlyKind, Role};
 use crate::reason::{ReasonCode, audit_representative_reason, select_display_reason};
 
 /// Risky module set frozen by E-08 and PRD-3 section 9.
@@ -77,6 +77,38 @@ impl PeerKeyHash {
     /// Returns the raw bytes.
     pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0
+    }
+}
+
+/// Subject key a judgment is returned for (PRD-1 section 6).
+///
+/// The tuple is `(module, role, peer_key_hash, session_id)`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SubjectKey {
+    /// Module being judged.
+    pub module: ModuleId,
+    /// Role under which the module is judged.
+    pub role: Role,
+    /// Peer key hash bound to the judgment.
+    pub peer_key_hash: PeerKeyHash,
+    /// Session identifier bound to the judgment.
+    pub session_id: SessionId,
+}
+
+impl SubjectKey {
+    /// Creates a subject key from its four frozen components.
+    pub fn new(
+        module: impl Into<ModuleId>,
+        role: Role,
+        peer_key_hash: PeerKeyHash,
+        session_id: SessionId,
+    ) -> Self {
+        Self {
+            module: module.into(),
+            role,
+            peer_key_hash,
+            session_id,
+        }
     }
 }
 
@@ -520,7 +552,11 @@ impl Default for InputConditions {
 pub struct DecisionInput {
     /// Module being judged.
     pub module: ModuleId,
-    /// Peer key hash bound into approval requests.
+    /// Role under which the module is judged; part of the subject key.
+    pub role: Role,
+    /// Session identifier bound into the subject key.
+    pub session_id: SessionId,
+    /// Peer key hash bound into approval requests and the subject key.
     pub peer: PeerKeyHash,
     /// Parameter-map hash bound into approval requests.
     pub params_hash: ParamsHash,
@@ -547,6 +583,8 @@ impl DecisionInput {
     pub fn allow(module: impl Into<ModuleId>) -> Self {
         Self {
             module: module.into(),
+            role: Role::Host,
+            session_id: SessionId::from_bytes([0; 16]),
             peer: PeerKeyHash::zero(),
             params_hash: ParamsHash::zero(),
             included: true,
@@ -570,10 +608,12 @@ pub enum LayerStatus {
         /// Constraints contributed by this layer.
         constraints: Constraints,
     },
-    /// Policy layer requires approval.
+    /// Policy layer requires approval and carries constraints composed so far.
     Pending {
         /// Approval request produced by the policy layer.
         approval: ApprovalRequest,
+        /// Policy constraints retained for the approval-time snapshot.
+        constraints: Constraints,
     },
     /// Layer denied with a reason code.
     Deny {
@@ -635,8 +675,14 @@ pub struct InputFailure {
 /// Successful evaluation result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Evaluation {
+    /// Subject key `(module, role, peer_key_hash, session_id)` the judgment
+    /// is returned for.
+    pub subject: SubjectKey,
     /// Final decision. A `Deny` carries the display-priority reason.
     pub decision: Decision,
+    /// Composed constraints retained while `Pending`, for the approval-time
+    /// snapshot (PRD-1 section 6). `None` for allow and deny.
+    pub pending_constraints: Option<Constraints>,
     /// Display-priority reason for a denial; `None` for allow or pending.
     pub display_reason: Option<ReasonCode>,
     /// Audit representative reason for a denial; `None` for allow or pending.
@@ -951,6 +997,7 @@ fn evaluate_policy_layer(input: &DecisionInput) -> Result<LayerStatus, DecisionE
         });
     }
     if let Some((approver, expires_at)) = composed.approval {
+        let constraints = composed.into_constraints();
         return Ok(LayerStatus::Pending {
             approval: ApprovalRequest {
                 approver,
@@ -959,6 +1006,7 @@ fn evaluate_policy_layer(input: &DecisionInput) -> Result<LayerStatus, DecisionE
                 params_hash: input.params_hash,
                 expires_at,
             },
+            constraints,
         });
     }
     let constraints = composed.into_constraints();
@@ -1025,16 +1073,28 @@ pub fn evaluate(input: &DecisionInput) -> Result<Evaluation, DecisionError> {
         entitlement,
         capability,
     };
+    let subject = SubjectKey {
+        module: input.module.clone(),
+        role: input.role,
+        peer_key_hash: input.peer,
+        session_id: input.session_id,
+    };
 
     let mut constraints = input.base_constraints;
-    if let LayerStatus::Allow {
-        constraints: policy_constraints,
-    } = &layers.policy
-    {
-        constraints = constraints.merge(*policy_constraints);
+    match &layers.policy {
+        LayerStatus::Allow {
+            constraints: policy_constraints,
+        }
+        | LayerStatus::Pending {
+            constraints: policy_constraints,
+            ..
+        } => {
+            constraints = constraints.merge(*policy_constraints);
+        }
+        LayerStatus::Deny { .. } => {}
     }
     let mut pending = match &layers.policy {
-        LayerStatus::Pending { approval } => Some(approval.clone()),
+        LayerStatus::Pending { approval, .. } => Some(approval.clone()),
         _ => None,
     };
 
@@ -1114,7 +1174,9 @@ pub fn evaluate(input: &DecisionInput) -> Result<Evaluation, DecisionError> {
 
     if let Some(reason) = select_display_reason(&reasons) {
         return Ok(Evaluation {
+            subject,
             decision: Decision::deny(reason),
+            pending_constraints: None,
             display_reason: Some(reason),
             audit_reason: audit_representative_reason(&reasons),
             layers,
@@ -1123,7 +1185,9 @@ pub fn evaluate(input: &DecisionInput) -> Result<Evaluation, DecisionError> {
     }
     if let Some(approval) = pending {
         return Ok(Evaluation {
+            subject,
             decision: Decision::pending(approval),
+            pending_constraints: Some(constraints),
             display_reason: None,
             audit_reason: None,
             layers,
@@ -1131,7 +1195,9 @@ pub fn evaluate(input: &DecisionInput) -> Result<Evaluation, DecisionError> {
         });
     }
     Ok(Evaluation {
+        subject,
         decision: Decision::allow(constraints),
+        pending_constraints: None,
         display_reason: None,
         audit_reason: None,
         layers,

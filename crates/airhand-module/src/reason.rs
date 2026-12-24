@@ -170,7 +170,7 @@ impl ReasonCode {
     /// policy first, then entitlement, then everything else.
     pub const fn audit_category(self) -> ReasonCategory {
         match self {
-            ReasonCode::PolicyDenied => ReasonCategory::Policy,
+            ReasonCode::PolicyDenied | ReasonCode::ApprovalDenied => ReasonCategory::Policy,
             ReasonCode::EntitlementRequired | ReasonCode::EntitlementExpired => {
                 ReasonCategory::Entitlement
             }
@@ -182,7 +182,8 @@ impl ReasonCode {
 /// Source category used for the audit representative reason.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ReasonCategory {
-    /// Policy layer denial (`policy_denied`).
+    /// Policy-origin denial (`policy_denied`, and `approval_denied` because
+    /// approval is a policy action).
     Policy,
     /// Product entitlement failure (`entitlement_required`,
     /// `entitlement_expired`).

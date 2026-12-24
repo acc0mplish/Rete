@@ -11,11 +11,12 @@ use airhand_module::decision::{
     ApprovalRequest, Approver, AudiencePolicy, AuditAvailability, Decision, DecisionError,
     DecisionInput, DependencyInput, EntitlementEffect, EntitlementState, Evaluation, LayerStatus,
     ModuleLocation, ParamsHash, PeerKeyHash, PolicyAction, RISKY_MODULES, Snapshot,
-    SnapshotExceptionKind, StalePolicyState, TagPolicyAction, entitlement_effect, evaluate,
-    is_risky, merge_decisions, merge_host_controller, read_only_semantics,
+    SnapshotExceptionKind, StalePolicyState, SubjectKey, TagPolicyAction, entitlement_effect,
+    evaluate, is_risky, merge_decisions, merge_host_controller, read_only_semantics,
 };
+use airhand_module::identity::SessionId;
 use airhand_module::manifest::catalog;
-use airhand_module::manifest::{ModuleId, ReadOnlyKind};
+use airhand_module::manifest::{ModuleId, ReadOnlyKind, Role};
 use airhand_module::reason::{ReasonCode, audit_representative_reason, select_display_reason};
 
 type Check = Box<dyn Fn()>;
@@ -78,6 +79,7 @@ fn expect_pending(input: &DecisionInput, expected: &ApprovalRequest) -> Evaluati
     assert_eq!(result.decision, Decision::pending(expected.clone()));
     assert_eq!(result.display_reason, None);
     assert_eq!(result.audit_reason, None);
+    assert!(result.pending_constraints.is_some());
     result
 }
 
@@ -204,7 +206,14 @@ fn policy_action_cells() -> Vec<Cell> {
                 let result = expect_pending(&input, &expected);
                 assert_eq!(
                     result.layers.policy,
-                    LayerStatus::Pending { approval: expected }
+                    LayerStatus::Pending {
+                        approval: expected,
+                        constraints: Constraints::unconstrained(),
+                    }
+                );
+                assert_eq!(
+                    result.pending_constraints,
+                    Some(Constraints::unconstrained())
                 );
             }),
         ),
@@ -1111,6 +1120,21 @@ fn display_priority_and_audit_representative_reason_are_separate() {
         Some(ReasonCode::PolicyDenied)
     );
 
+    // Approval is a policy action, so approval_denied is in the audit policy
+    // category and beats entitlement and other categories.
+    assert_eq!(
+        audit_representative_reason(&[ReasonCode::EntitlementRequired, ReasonCode::ApprovalDenied]),
+        Some(ReasonCode::ApprovalDenied)
+    );
+    assert_eq!(
+        audit_representative_reason(&[ReasonCode::EntitlementExpired, ReasonCode::ApprovalDenied]),
+        Some(ReasonCode::ApprovalDenied)
+    );
+    assert_eq!(
+        audit_representative_reason(&[ReasonCode::PeerUnsupported, ReasonCode::ApprovalDenied]),
+        Some(ReasonCode::ApprovalDenied)
+    );
+
     assert_eq!(
         select_display_reason(&[ReasonCode::AuditUnavailable, ReasonCode::DisabledLocal]),
         Some(ReasonCode::DisabledLocal)
@@ -1418,5 +1442,131 @@ fn organization_admin_approver_round_trips() {
     assert_eq!(
         Decision::pending(expected.clone()).merge(&Decision::allow(uniform())),
         Decision::pending(expected)
+    );
+}
+
+#[test]
+fn subject_key_round_trips_module_role_peer_and_session() {
+    let peer = PeerKeyHash::from_bytes([11; 32]);
+    let session_id = SessionId::from_bytes([22; 16]);
+
+    let mut allow_input = DecisionInput::allow("terminal");
+    allow_input.role = Role::Controller;
+    allow_input.peer = peer;
+    allow_input.session_id = session_id;
+    let allow = eval(&allow_input);
+    assert_eq!(
+        allow.subject,
+        SubjectKey {
+            module: module("terminal"),
+            role: Role::Controller,
+            peer_key_hash: peer,
+            session_id,
+        }
+    );
+    assert_eq!(
+        allow.subject,
+        SubjectKey::new("terminal", Role::Controller, peer, session_id)
+    );
+
+    let mut deny_input = DecisionInput::allow("terminal");
+    deny_input.role = Role::Controller;
+    deny_input.peer = peer;
+    deny_input.session_id = session_id;
+    deny_input.included = false;
+    let deny = expect_deny(&deny_input, ReasonCode::NotIncluded);
+    assert_eq!(deny.subject, allow.subject);
+
+    let mut pending_input = DecisionInput::allow("terminal");
+    pending_input.role = Role::Host;
+    pending_input.peer = peer;
+    pending_input.session_id = session_id;
+    pending_input.policy.local = PolicyAction::ApprovalRequired {
+        approver: Approver::HostUser,
+        expires_at: 1_000,
+    };
+    let pending = eval(&pending_input);
+    assert!(pending.decision.is_pending());
+    assert_eq!(
+        pending.subject,
+        SubjectKey::new("terminal", Role::Host, peer, session_id)
+    );
+    assert_ne!(pending.subject, allow.subject);
+
+    // Defaults are deterministic for tests and adapter wiring.
+    let default_subject = eval(&DecisionInput::allow("terminal")).subject;
+    assert_eq!(default_subject.role, Role::Host);
+    assert_eq!(default_subject.peer_key_hash, PeerKeyHash::zero());
+    assert_eq!(default_subject.session_id, SessionId::from_bytes([0; 16]));
+}
+
+#[test]
+fn pending_approval_carries_composed_constraints_for_approval_snapshot() {
+    // Audience read_only + approval_required retains the read_only constraint.
+    let mut input = DecisionInput::allow("terminal");
+    input.policy.audiences = vec![
+        AudiencePolicy::module_action("A", PolicyAction::ReadOnly),
+        AudiencePolicy::module_action(
+            "B",
+            PolicyAction::ApprovalRequired {
+                approver: Approver::HostUser,
+                expires_at: 1_000,
+            },
+        ),
+    ];
+    let result = eval(&input);
+    assert!(result.decision.is_pending());
+    assert_eq!(result.pending_constraints, Some(Constraints::read_only()));
+    assert_eq!(
+        result.layers.policy,
+        LayerStatus::Pending {
+            approval: approval_for("terminal", Approver::HostUser, 1_000),
+            constraints: Constraints::read_only(),
+        }
+    );
+
+    // Time-limited constraint + approval retains the earliest expiry.
+    let mut input = DecisionInput::allow("terminal");
+    input.policy.audiences = vec![
+        AudiencePolicy::module_action("A", PolicyAction::TimeLimited { expires_at: 2_000 }),
+        AudiencePolicy::module_action(
+            "B",
+            PolicyAction::ApprovalRequired {
+                approver: Approver::DeviceOwner,
+                expires_at: 1_500,
+            },
+        ),
+    ];
+    let result = eval(&input);
+    assert!(result.decision.is_pending());
+    assert_eq!(
+        result.pending_constraints,
+        Some(Constraints::time_limited(2_000))
+    );
+
+    // Dependency constraints (and the base cap) are retained while pending.
+    let mut input = DecisionInput::allow("terminal");
+    input.base_constraints = Constraints::unconstrained().with_subsession_limit(8);
+    input.policy.local = PolicyAction::ApprovalRequired {
+        approver: Approver::HostUser,
+        expires_at: 1_000,
+    };
+    input.conditions.dependencies.push(DependencyInput::active(
+        "core.identity",
+        Decision::allow(
+            Constraints::read_only()
+                .with_subsession_limit(2)
+                .merge(Constraints::time_limited(900)),
+        ),
+    ));
+    let result = eval(&input);
+    assert!(result.decision.is_pending());
+    assert_eq!(
+        result.pending_constraints,
+        Some(Constraints {
+            read_only: true,
+            expires_at: Some(900),
+            subsession_limit: 2,
+        })
     );
 }
