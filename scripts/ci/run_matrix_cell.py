@@ -44,6 +44,9 @@ def sanitized_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         "AIRHAND_TEST_NO_TERMINAL",
         "AIRHAND_TEST_NO_MIC",
         "AIRHAND_EXCLUDE_MODULES",
+        # A developer-global CARGO_TARGET_DIR must not redirect builds away
+        # from the workspace-local target/ directory that find_binary inspects.
+        "CARGO_TARGET_DIR",
     ):
         env.pop(key, None)
     if extra:
@@ -72,7 +75,12 @@ def run_step(
     return result
 
 
-def run_profile_seed(root: Path, cell: dict, out_dir: Path) -> dict:
+def run_profile_seed(
+    root: Path,
+    cell: dict,
+    out_dir: Path,
+    steps: list[dict] | None = None,
+) -> dict:
     command = [
         "cargo",
         "run",
@@ -89,11 +97,29 @@ def run_profile_seed(root: Path, cell: dict, out_dir: Path) -> dict:
     if cell.get("exclusion"):
         command.extend(["--exclude", cell["exclusion"]])
     env = sanitized_env({"CARGO_TARGET_DIR": str(root / "target" / "m0-17-seed")})
+    started = time.monotonic()
     result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=600)
+    duration = round(time.monotonic() - started, 3)
     if result.returncode != 0:
+        if steps is not None:
+            steps.append({
+                "name": "profile-seed",
+                "command": command,
+                "returncode": result.returncode,
+                "duration_seconds": duration,
+                "stderr_tail": result.stderr[-2000:],
+                "stdout_tail": result.stdout[-2000:],
+            })
         raise RuntimeError(f"profile seed failed: {result.stderr.strip() or result.stdout.strip()}")
     seed = json.loads(result.stdout)
     write_json(out_dir / "seed.json", seed)
+    if steps is not None:
+        steps.append({
+            "name": "profile-seed",
+            "command": command,
+            "returncode": 0,
+            "duration_seconds": duration,
+        })
     return seed
 
 
@@ -115,7 +141,14 @@ def run_binding_compile(root: Path, cell: dict, steps: list[dict], timeout: int)
     ]
     if (workspace / "Cargo.lock").exists():
         command.append("--locked")
-    result = run_step("binding-compile", command, root, sanitized_env(), timeout, steps)
+    result = run_step(
+        "binding-compile",
+        command,
+        root,
+        sanitized_env({"CARGO_TARGET_DIR": str(workspace / "target")}),
+        timeout,
+        steps,
+    )
     return "pass" if result.returncode == 0 else "fail"
 
 
@@ -159,7 +192,7 @@ def run_build_cell(
     client_dir = root / "client"
 
     # Profile seed calculation (compiled Rust binary, independent of the PRD oracle).
-    seed = run_profile_seed(root, cell, out_dir)
+    seed = run_profile_seed(root, cell, out_dir, steps)
 
     # Frontend profile build.
     dist = client_dir / "dist"
@@ -203,7 +236,7 @@ def run_build_cell(
     ]
     if (workspace / "Cargo.lock").exists():
         cargo_command.append("--locked")
-    rust_env = sanitized_env()
+    rust_env = sanitized_env({"CARGO_TARGET_DIR": str(workspace / "target")})
     if runner_os:
         rust_env["TAURI_ENV_PLATFORM"] = runner_os
         rust_env["TAURI_ENV_DEBUG"] = "true"
@@ -280,13 +313,7 @@ def main(argv: list[str] | None = None) -> int:
     binding_status = None
     try:
         if cell["group"] == "seed_calc":
-            run_profile_seed(root, cell, out_dir)
-            steps.append({
-                "name": "profile-seed",
-                "command": ["airhand-profile-seed", cell["profile"], ",".join(cell["platforms"]), cell["stage"]],
-                "returncode": 0,
-                "duration_seconds": 0.0,
-            })
+            run_profile_seed(root, cell, out_dir, steps)
             if cell.get("binding_compile"):
                 binding_status = run_binding_compile(root, cell, steps, args.timeout)
                 status = "pass" if binding_status == "pass" else "fail"

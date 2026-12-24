@@ -1,5 +1,57 @@
 {
  "schema_version": 1,
  "owner": "M0-19",
- "runs": []
+ "runs": [
+  {
+   "run_id": "local-macos-arm64-2026-12-24",
+   "started_at": "2026-12-24T12:33:00Z",
+   "baseline": false,
+   "durations_seconds": {
+    "full-macos": 76.719,
+    "controller-macos": 76.059,
+    "agent-macos": 76.936,
+    "test-no-terminal-macos": 79.723,
+    "test-no-mic-macos": 91.125,
+    "controller-android": 8.436,
+    "controller-ios": 8.378,
+    "relay-server": 1.484,
+    "web-console-web-server": 1.491
+   },
+   "provenance": {
+    "scope": "local_host_not_ci",
+    "run_id": "local-macos-arm64-2026-12-24",
+    "host": {
+     "os": "macOS 27.0.1 (Darwin 27.0.0)",
+     "arch": "arm64",
+     "cpu": "Apple M5 Pro"
+    },
+    "tool_versions": {
+     "rustc": "1.97.1 (8bab26f4f 2026-07-14)",
+     "cargo": "1.97.1 (c980f4866 2026-06-30)",
+     "node": "v26.5.1",
+     "npm": "11.17.0",
+     "python": "3.13.12"
+    },
+    "git_commit": "2299243fdce6ed73d3849cc9192392fa59437d9f",
+    "command_template": "python3 scripts/ci/run_matrix_cell.py --root . --cell <cell> --out-dir ci-artifacts/cells/<cell> --timeout 540",
+    "cache_state": "workspace cargo target and root target/m0-17-seed removed before each cell; client/node_modules installed via npm ci; local cargo registry and npm caches warm; set TAURI_ENV_PLATFORM per runner split",
+    "cells": [
+     "agent-macos",
+     "controller-android",
+     "controller-ios",
+     "controller-macos",
+     "full-macos",
+     "relay-server",
+     "test-no-mic-macos",
+     "test-no-terminal-macos",
+     "web-console-web-server"
+    ],
+    "matrix_harness_evidence_status": "provisional_not_gate_evidence",
+    "matrix_harness_note": "local harness run over collected artifacts: 4 seed cells pass, 5 macOS build cells fail criterion 4 on console.web source paths, 10 Windows/Linux build cells not_run; not gate evidence",
+    "started_at_local": "2026-12-24T21:33:00+09:00",
+    "finished_at_local": "2026-12-24T21:44:14+09:00",
+    "source_tree": "base commit 2299243fdce6ed73d3849cc9192392fa59437d9f plus local calibration fix in scripts/ci/run_matrix_cell.py (workspace CARGO_TARGET_DIR isolation and real profile-seed step timing)"
+   }
+  }
+ ]
 }

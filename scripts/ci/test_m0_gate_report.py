@@ -276,13 +276,45 @@ class ArtifactDriftTests(unittest.TestCase):
     def test_budget_calibrated_requires_report_refresh(self) -> None:
         path = self.root / "docs/ci/budget-baseline.json"
         data = json.loads(path.read_text(encoding="utf-8"))
-        cell = next(iter(data["cells"].values()))
-        cell["status"] = "measured"
-        cell["baseline_seconds"] = 12.0
-        cell["source"] = "measured"
+        data["measurement_status"] = "measured"
+        for cell in data["cells"].values():
+            cell["status"] = "measured"
+            cell["baseline_seconds"] = 12.0
+            cell["source"] = "first_live_ci"
+            cell["measured_at"] = "2026-12-24T00:00:00Z"
         path.write_text(json.dumps(data), encoding="utf-8")
         errors = report_check.check_budget_and_matrix(self.root, self.text)
         self.assertTrue(any("budget baseline is measured" in error for error in errors), errors)
+
+    def test_partial_local_baseline_requires_provenance(self) -> None:
+        path = self.root / "docs/ci/budget-baseline.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["cells"]["full-macos"].pop("provenance")
+        path.write_text(json.dumps(data), encoding="utf-8")
+        errors = report_check.check_budget_and_matrix(self.root, self.text)
+        self.assertTrue(any("provenance.scope=local_host_not_ci" in error for error in errors), errors)
+
+    def test_partial_local_baseline_pending_mismatch_fails(self) -> None:
+        path = self.root / "docs/ci/budget-baseline.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["partial_local_measurement"]["pending_cells"].pop()
+        path.write_text(json.dumps(data), encoding="utf-8")
+        errors = report_check.check_budget_and_matrix(self.root, self.text)
+        self.assertTrue(any("pending_cells does not match" in error for error in errors), errors)
+
+    def test_all_pending_baseline_requires_empty_history(self) -> None:
+        baseline_path = self.root / "docs/ci/budget-baseline.json"
+        data = json.loads(baseline_path.read_text(encoding="utf-8"))
+        for cell in data["cells"].values():
+            cell["status"] = "pending_measurement"
+            cell["baseline_seconds"] = None
+            cell["source"] = "pending_first_live_ci_calibration"
+            cell["measured_at"] = None
+            cell.pop("provenance", None)
+        data.pop("partial_local_measurement", None)
+        baseline_path.write_text(json.dumps(data), encoding="utf-8")
+        errors = report_check.check_budget_and_matrix(self.root, self.text)
+        self.assertTrue(any("budget history must be empty" in error for error in errors), errors)
 
     def test_provisional_matrix_resolved_requires_report_refresh(self) -> None:
         path = self.root / "crates/airhand-module/reports/m0-17-provisional-matrix.json"

@@ -108,12 +108,15 @@ def load_history(path: Path) -> list[dict]:
             if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or seconds <= 0:
                 raise ValueError(f"history run {index} cell {cell} duration must be > 0")
             clean[cell] = float(seconds)
-        normalized.append({
+        entry = {
             "run_id": str(run.get("run_id", f"run-{index}")),
             "started_at": run.get("started_at"),
             "baseline": bool(run.get("baseline", False)),
             "durations_seconds": clean,
-        })
+        }
+        if isinstance(run.get("provenance"), dict):
+            entry["provenance"] = run["provenance"]
+        normalized.append(entry)
     return normalized
 
 
@@ -279,11 +282,20 @@ def cmd_record(args: argparse.Namespace) -> int:
     entry = cells.get(args.cell)
     if not isinstance(entry, dict):
         entry = {}
+    provenance = None
+    if args.provenance:
+        try:
+            provenance = parse_json_object(args.provenance)
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            print(f"ERROR: invalid --provenance: {exc}", file=sys.stderr)
+            return 2
     entry["baseline_seconds"] = round(args.seconds, 3)
     entry["status"] = "measured"
     entry["runner"] = args.runner or entry.get("runner") or "unassigned"
     entry["source"] = args.source or "recorded_measured"
     entry["measured_at"] = args.measured_at or utc_now()
+    if provenance is not None:
+        entry["provenance"] = provenance
     cells[args.cell] = entry
     if all(
         isinstance(item, dict) and item.get("status") == "measured" and item.get("baseline_seconds")
@@ -336,6 +348,13 @@ def parse_durations(value: str) -> dict[str, float]:
     return json.loads(value)
 
 
+def parse_json_object(value: str) -> dict:
+    data = json.loads(Path(value[1:]).read_text(encoding="utf-8") if value.startswith("@") else value)
+    if not isinstance(data, dict):
+        raise ValueError("value must be a JSON object")
+    return data
+
+
 def cmd_append_run(args: argparse.Namespace) -> int:
     path = args.history
     if path.exists():
@@ -350,15 +369,26 @@ def cmd_append_run(args: argparse.Namespace) -> int:
     except (OSError, json.JSONDecodeError) as exc:
         print(f"ERROR: invalid --durations: {exc}", file=sys.stderr)
         return 2
+    if isinstance(durations, dict) and isinstance(durations.get("durations_seconds"), dict):
+        durations = durations["durations_seconds"]
     if not isinstance(durations, dict) or not durations:
         print("ERROR: durations must be a non-empty object", file=sys.stderr)
         return 2
+    provenance = None
+    if args.provenance:
+        try:
+            provenance = parse_json_object(args.provenance)
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            print(f"ERROR: invalid --provenance: {exc}", file=sys.stderr)
+            return 2
     run = {
         "run_id": args.run_id or f"local-{int(time.time())}",
         "started_at": args.started_at or utc_now(),
         "baseline": bool(args.baseline_run),
         "durations_seconds": {str(key): float(value) for key, value in durations.items()},
     }
+    if provenance is not None:
+        run["provenance"] = provenance
     data["runs"].append(run)
     write_json(path, data)
     print(f"OK: appended run {run['run_id']} ({len(run['durations_seconds'])} cells) to {path}")
@@ -498,6 +528,7 @@ def main(argv: list[str] | None = None) -> int:
     record.add_argument("--runner", default=None)
     record.add_argument("--source", default=None)
     record.add_argument("--measured-at", default=None)
+    record.add_argument("--provenance", default=None, help="JSON object or @file with measurement provenance")
     record.set_defaults(func=cmd_record)
 
     calibrate = sub.add_parser("calibrate", help="record first-live measured baselines from a timings file")
@@ -513,6 +544,7 @@ def main(argv: list[str] | None = None) -> int:
     append.add_argument("--started-at", default=None)
     append.add_argument("--durations", required=True)
     append.add_argument("--baseline-run", action="store_true")
+    append.add_argument("--provenance", default=None, help="JSON object or @file with measurement provenance")
     append.set_defaults(func=cmd_append_run)
 
     collect = sub.add_parser("collect-timings", help="collect cell timing artifacts")

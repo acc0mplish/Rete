@@ -390,24 +390,86 @@ def check_budget_and_matrix(root: Path, text: str) -> list[str]:
     )
     history = json.loads((root / "docs/ci/budget-history.json").read_text(encoding="utf-8"))
     cells = baseline.get("cells", {})
-    pending = bool(cells) and all(
-        cell.get("status") == "pending_measurement"
-        and cell.get("baseline_seconds") is None
-        and cell.get("source") == "pending_first_live_ci_calibration"
-        for cell in cells.values()
-    )
-    if pending:
-        if len(cells) != 19:
-            errors.append(f"budget baseline cell count is {len(cells)}, expected 19")
+    if not isinstance(cells, dict) or not cells:
+        errors.append("budget baseline cells must be a non-empty object")
+        cells = {}
+    if len(cells) != 19:
+        errors.append(f"budget baseline cell count is {len(cells)}, expected 19")
+    pending_cells: list[str] = []
+    measured_cells: list[str] = []
+    for cell_id, cell in cells.items():
+        status = cell.get("status")
+        if status == "pending_measurement":
+            pending_cells.append(cell_id)
+            if cell.get("baseline_seconds") is not None:
+                errors.append(f"budget cell {cell_id} pending entry has baseline_seconds")
+            if cell.get("measured_at") is not None:
+                errors.append(f"budget cell {cell_id} pending entry has measured_at")
+            if cell.get("source") != "pending_first_live_ci_calibration":
+                errors.append(f"budget cell {cell_id} pending source must be pending_first_live_ci_calibration")
+        elif status == "measured":
+            measured_cells.append(cell_id)
+            seconds = cell.get("baseline_seconds")
+            if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or seconds <= 0:
+                errors.append(f"budget cell {cell_id} measured baseline_seconds must be > 0")
+            if not cell.get("measured_at"):
+                errors.append(f"budget cell {cell_id} measured entry needs measured_at")
+            source = cell.get("source")
+            if not source:
+                errors.append(f"budget cell {cell_id} measured entry needs source")
+            if source == "local_host_measurement":
+                provenance = cell.get("provenance")
+                if not isinstance(provenance, dict) or provenance.get("scope") != "local_host_not_ci":
+                    errors.append(
+                        f"budget cell {cell_id} local measurement needs provenance.scope=local_host_not_ci"
+                    )
+        else:
+            errors.append(f"budget cell {cell_id} has unknown status {status!r}")
+    if pending_cells:
         if baseline.get("measurement_status") != "pending_first_live_ci_calibration":
             errors.append("budget baseline measurement_status must stay pending_first_live_ci_calibration")
-        if history.get("runs"):
-            errors.append("budget history must be empty while baseline is pending")
         if "pending_first_live_ci_calibration" not in text:
             errors.append("report must record pending_first_live_ci_calibration")
+        if measured_cells:
+            for marker in ("local_host_measurement", "pending_measurement", "BUDGET PENDING"):
+                if marker not in text:
+                    errors.append(f"report must record partial baseline marker {marker}")
+            partial = baseline.get("partial_local_measurement")
+            if not isinstance(partial, dict):
+                errors.append("partially measured baseline must record partial_local_measurement")
+            else:
+                if set(partial.get("measured_cells", [])) != set(measured_cells):
+                    errors.append("partial_local_measurement.measured_cells does not match measured cells")
+                if set(partial.get("pending_cells", [])) != set(pending_cells):
+                    errors.append("partial_local_measurement.pending_cells does not match pending cells")
+        elif history.get("runs"):
+            errors.append("budget history must be empty while baseline is all pending")
     else:
+        if baseline.get("measurement_status") != "measured":
+            errors.append("fully measured budget baseline must set measurement_status=measured")
         if "pending_first_live_ci_calibration" in text:
             errors.append("budget baseline is measured; refresh M0-gate-report.md blocker B2")
+    runs = history.get("runs")
+    if not isinstance(runs, list):
+        errors.append("budget history runs must be an array")
+    else:
+        for index, run in enumerate(runs):
+            durations = run.get("durations_seconds")
+            if not isinstance(durations, dict) or not durations:
+                errors.append(f"budget history run {index} must record durations_seconds")
+                continue
+            for cell_id, seconds in durations.items():
+                if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or seconds <= 0:
+                    errors.append(f"budget history run {index} cell {cell_id} duration must be > 0")
+            provenance = run.get("provenance")
+            if isinstance(provenance, dict) and provenance.get("scope") == "local_host_not_ci":
+                unknown = sorted(set(durations) - set(measured_cells))
+                if unknown:
+                    errors.append(
+                        f"local budget history run {index} includes unmeasured cells: {unknown}"
+                    )
+                if not isinstance(provenance.get("host"), dict):
+                    errors.append(f"local budget history run {index} missing host provenance")
 
     provisional = json.loads(
         (root / "crates/airhand-module/reports/m0-17-provisional-matrix.json").read_text(

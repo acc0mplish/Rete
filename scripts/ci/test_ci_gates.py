@@ -7,6 +7,7 @@ Run:
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import ci_budget  # noqa: E402
 import generate_sbom  # noqa: E402
+import run_matrix_cell  # noqa: E402
 from gates import GATES  # noqa: E402
 
 HAN = chr(0x4E2D)
@@ -457,7 +459,7 @@ class BudgetTests(unittest.TestCase):
             self.assertEqual(fail.returncode, 1)
             self.assertIn("BUDGET FAIL", fail.stdout)
 
-    def test_checked_in_baseline_is_explicitly_pending_not_measured(self) -> None:
+    def test_checked_in_baseline_is_partially_measured_and_still_pending(self) -> None:
         baseline = json.loads((REPO_ROOT / "docs/ci/budget-baseline.json").read_text(encoding="utf-8"))
         split = json.loads((REPO_ROOT / "scripts/ci/runner_split.json").read_text(encoding="utf-8"))
         self.assertEqual(set(baseline["cells"]), set(split["cells"]))
@@ -465,11 +467,41 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(baseline["measurement_status"], "pending_first_live_ci_calibration")
         oracle = json.loads((REPO_ROOT / "crates/airhand-module/seeds/profile_matrix.json").read_text(encoding="utf-8"))
         self.assertEqual(set(baseline["cells"]), {cell["id"] for cell in oracle["cells"]})
+        local_cells = {
+            "full-macos", "controller-macos", "agent-macos",
+            "test-no-terminal-macos", "test-no-mic-macos",
+            "controller-android", "controller-ios", "relay-server", "web-console-web-server",
+        }
+        pending_cells = {
+            "full-windows", "controller-windows", "agent-windows",
+            "test-no-terminal-windows", "test-no-mic-windows",
+            "full-linux", "controller-linux", "agent-linux",
+            "test-no-terminal-linux", "test-no-mic-linux",
+        }
+        measured = {cell_id for cell_id, entry in baseline["cells"].items() if entry["status"] == "measured"}
+        pending = {cell_id for cell_id, entry in baseline["cells"].items() if entry["status"] == "pending_measurement"}
+        self.assertEqual(measured, local_cells)
+        self.assertEqual(pending, pending_cells)
         for cell_id, entry in baseline["cells"].items():
-            self.assertEqual(entry["status"], "pending_measurement")
-            self.assertIsNone(entry["baseline_seconds"])
-            self.assertIsNone(entry["measured_at"])
             self.assertEqual(entry["runner"], split["cells"][cell_id]["runner"])
+            if cell_id in pending:
+                self.assertEqual(entry["status"], "pending_measurement")
+                self.assertIsNone(entry["baseline_seconds"])
+                self.assertIsNone(entry["measured_at"])
+                self.assertEqual(entry["source"], "pending_first_live_ci_calibration")
+                continue
+            self.assertEqual(entry["status"], "measured")
+            self.assertGreater(entry["baseline_seconds"], 0)
+            self.assertIsNotNone(entry["measured_at"])
+            self.assertEqual(entry["source"], "local_host_measurement")
+            provenance = entry.get("provenance", {})
+            self.assertEqual(provenance.get("scope"), "local_host_not_ci")
+            self.assertEqual(len(provenance.get("git_commit", "")), 40)
+            self.assertTrue(provenance.get("host", {}).get("os"))
+            self.assertTrue(provenance.get("tool_versions", {}).get("rustc"))
+            self.assertTrue(provenance.get("command"))
+            self.assertEqual(provenance.get("cell_result_status"), "pass")
+            self.assertEqual(provenance.get("matrix_harness_evidence_status"), "provisional_not_gate_evidence")
 
     def test_pending_baseline_does_not_claim_pass(self) -> None:
         result = subprocess.run(
@@ -485,9 +517,33 @@ class BudgetTests(unittest.TestCase):
         self.assertNotIn("BUDGET OK", result.stdout)
         self.assertIn("PENDING full-windows", result.stdout)
         loaded = ci_budget.load_baseline(REPO_ROOT / "docs/ci/budget-baseline.json")
-        self.assertEqual(len(loaded["pending"]), 19)
-        report = ci_budget.evaluate(loaded, [])
+        self.assertEqual(len(loaded["pending"]), 10)
+        history = ci_budget.load_history(REPO_ROOT / "docs/ci/budget-history.json")
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["provenance"]["scope"], "local_host_not_ci")
+        report = ci_budget.evaluate(loaded, history)
         self.assertEqual(report["status"], "pending")
+        self.assertEqual(report["cells"]["full-macos"]["status"], "pass")
+        self.assertEqual(report["cells"]["full-windows"]["status"], "pending")
+
+    def test_append_run_records_provenance_and_accepts_timing_wrapper(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            history = root / "history.json"
+            timings = root / "durations.json"
+            timings.write_text(json.dumps({"durations_seconds": {"cell-a": 12.5}}), encoding="utf-8")
+            provenance = root / "provenance.json"
+            provenance.write_text(json.dumps({"scope": "local_host_not_ci", "host": "test"}), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT_DIR / "ci_budget.py"), "append-run",
+                 "--history", str(history), "--run-id", "local-test",
+                 "--durations", f"@{timings}", "--provenance", f"@{provenance}"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = json.loads(history.read_text(encoding="utf-8"))
+            self.assertEqual(data["runs"][0]["durations_seconds"], {"cell-a": 12.5})
+            self.assertEqual(data["runs"][0]["provenance"]["scope"], "local_host_not_ci")
 
     def test_record_and_calibrate_set_measured_baselines(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -503,10 +559,13 @@ class BudgetTests(unittest.TestCase):
                     "cell-b": {"status": "pending_measurement", "baseline_seconds": None},
                 },
             }), encoding="utf-8")
+            provenance = Path(directory) / "provenance.json"
+            provenance.write_text(json.dumps({"scope": "local_host_not_ci", "host": "test-host"}), encoding="utf-8")
             result = subprocess.run(
                 [sys.executable, str(SCRIPT_DIR / "ci_budget.py"), "record",
                  "--baseline", str(path), "--cell", "cell-a", "--seconds", "42.5",
-                 "--runner", "ubuntu-latest", "--source", "first_live_ci"],
+                 "--runner", "ubuntu-latest", "--source", "first_live_ci",
+                 "--provenance", f"@{provenance}"],
                 capture_output=True, text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -514,6 +573,7 @@ class BudgetTests(unittest.TestCase):
             self.assertEqual(data["cells"]["cell-a"]["status"], "measured")
             self.assertEqual(data["cells"]["cell-a"]["baseline_seconds"], 42.5)
             self.assertEqual(data["cells"]["cell-a"]["runner"], "ubuntu-latest")
+            self.assertEqual(data["cells"]["cell-a"]["provenance"]["scope"], "local_host_not_ci")
             self.assertEqual(data["measurement_status"], "pending_first_live_ci_calibration")
             timings = Path(directory) / "timings.json"
             timings.write_text(json.dumps({"durations_seconds": {"cell-a": 42.5, "cell-b": 55.0}}), encoding="utf-8")
@@ -811,6 +871,20 @@ class ProfileMatrixTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 2)
             self.assertIn("must run on windows-latest", result.stderr)
+
+    def test_cell_runner_drops_global_cargo_target_dir(self) -> None:
+        previous = os.environ.get("CARGO_TARGET_DIR")
+        os.environ["CARGO_TARGET_DIR"] = "/tmp/developer-global-target"
+        try:
+            env = run_matrix_cell.sanitized_env()
+            self.assertNotIn("CARGO_TARGET_DIR", env)
+            explicit = run_matrix_cell.sanitized_env({"CARGO_TARGET_DIR": "/tmp/workspace-target"})
+            self.assertEqual(explicit["CARGO_TARGET_DIR"], "/tmp/workspace-target")
+        finally:
+            if previous is None:
+                os.environ.pop("CARGO_TARGET_DIR", None)
+            else:
+                os.environ["CARGO_TARGET_DIR"] = previous
 
     def test_workflow_registers_all_gates_matrix_and_artifacts(self) -> None:
         workflow = (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
