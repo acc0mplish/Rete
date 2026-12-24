@@ -715,10 +715,11 @@ impl Initiator {
         let mut verdict = verdict.context("the host sent no verdict")?;
         opener.open(&mut verdict)?;
         let verdict: HostVerdict = framing::decode_known(&verdict)?;
-        // A refusal carries only the host scalar; selected/capabilities are ignored.
-        // A scalar outside the controller generation support is still incompatibility
-        // (the pre-negotiation exact-match check for deployed SESSION 1 controllers).
-        if verdict.refused.is_some() {
+        // An Incompatible refusal carries only the host scalar; selected and
+        // capabilities are ignored. Other refusal reasons are passed through
+        // unchanged even when the host scalar is outside the controller range
+        // (for example controller [3,4] with host [2,3] scalar 2).
+        if verdict.refused == Some(Refusal::Incompatible) {
             let scalar_ok = if policy.is_legacy_session1() {
                 verdict.version == policy.min
             } else {

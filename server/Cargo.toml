@@ -7,6 +7,8 @@ license.workspace = true
 
 [features]
 profile-relay = []
+# Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).
+session2 = ["airhand-link/session2", "airhand-proto/session2"]
 
 [dependencies]
 airhand-proto = { path = "../crates/airhand-proto" }

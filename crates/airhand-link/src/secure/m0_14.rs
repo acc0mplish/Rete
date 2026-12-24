@@ -384,6 +384,48 @@ async fn cell_10_controller_34_against_host_23_selects_three() {
     assert_eq!(h.unwrap().session_version, 3);
 }
 
+/// R1 regression: non-incompatibility refusal reasons are preserved when the
+/// host scalar (host minimum generation) is below the controller range.
+#[tokio::test]
+async fn refusal_reasons_are_preserved_when_host_scalar_is_below_controller_range() {
+    // Host [2,3] scalar 2 refuses an unknown controller with PairingRequired.
+    let gate = MatrixGate {
+        known_all: false,
+        ..MatrixGate::new(ranged(2, 3, 2))
+    };
+    let me = Identity::generate();
+    let (c, h) = run_with(
+        &gate,
+        &me,
+        ranged(3, 4, 3),
+        intro_for(ranged(3, 4, 3)),
+        Some(*gate.me.public()),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(problem(c), Problem::PairingRequired);
+    assert_eq!(host_error(h), "refused the controller: PairingRequired");
+
+    // Host [2,3] scalar 2 refuses a terminal session with TerminalUnavailable.
+    let gate = MatrixGate::new(ranged(2, 3, 2));
+    let me = Identity::generate();
+    let mut intro = intro_for(ranged(3, 4, 3));
+    intro.mode = SessionMode::Terminal;
+    let (c, h) = run_with(
+        &gate,
+        &me,
+        ranged(3, 4, 3),
+        intro,
+        Some(*gate.me.public()),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(problem(c), Problem::TerminalUnavailable);
+    assert_eq!(host_error(h), "refused the controller: TerminalUnavailable");
+}
+
 /// Cell 11: selected outside range or below the verdict scalar is rejected.
 #[tokio::test]
 async fn cell_11_inconsistent_selected_is_rejected_by_controller() {

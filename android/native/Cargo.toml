@@ -12,6 +12,8 @@ publish = false
 
 [features]
 profile-controller = []
+# Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).
+session2 = ["airhand-link/session2", "airhand-proto/session2", "airhand-mobile/session2"]
 
 [lib]
 name = "airhand_android"

@@ -210,6 +210,24 @@ fn cell_13_host_floor_above_intersection_is_incompatible() {
 }
 
 #[test]
+fn floor_above_max_is_invalid_policy_including_the_legacy_fast_path() {
+    let bad = SessionPolicy::new(1, 1, 2, false);
+    assert!(bad.is_legacy_session1());
+    assert_eq!(host_select(bad, 1, None), Err(Err::InvalidPolicy));
+    assert_eq!(controller_accept(bad, 1, None), Err(Err::InvalidPolicy));
+
+    // The non-legacy path rejects the same invalid policy too.
+    let bad = SessionPolicy::new(2, 2, 3, true);
+    assert_eq!(host_select(bad, 2, Some([2, 2])), Err(Err::InvalidPolicy));
+    assert_eq!(controller_accept(bad, 2, Some(2)), Err(Err::InvalidPolicy));
+
+    // floor == max is valid and still negotiates.
+    let ok = SessionPolicy::new(2, 2, 2, true);
+    assert_eq!(host_select(ok, 2, Some([2, 2])), Ok(2));
+    assert_eq!(controller_accept(ok, 2, Some(2)), Ok(2));
+}
+
+#[test]
 fn release_policy_follows_the_default_off_session2_build_flag() {
     assert_eq!(SESSION_1, 1);
     assert_eq!(SESSION_2, 2);

@@ -6,6 +6,11 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+[features]
+default = []
+# Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).
+session2 = ["airhand-link/session2", "airhand-proto/session2"]
+
 # 手机应用共用的核心（与界面、与 JNI / C ABI 无关）：
 # * android/native：JNI 包装（Kotlin 调用），cargo-ndk 编译成 libairhand_android.so；
 # * ios/native：C ABI 包装（Swift 调用），编译成静态库。

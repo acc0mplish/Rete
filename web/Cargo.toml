@@ -10,6 +10,8 @@ license = "MIT"
 
 [features]
 profile-web-console = []
+# Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).
+session2 = ["airhand-link/session2", "airhand-proto/session2"]
 
 [dependencies]
 airhand-link = { path = "../crates/airhand-link", features = ["console"] }

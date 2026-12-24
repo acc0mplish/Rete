@@ -375,6 +375,15 @@ fn problem(r: Result<()>) -> Problem {
     Problem::from_error(r.expect_err("expected a failure"), Problem::failed)
 }
 
+/// Deployed pre-M0-14 controller ordering: the verdict scalar was compared
+/// before any refusal reason was read.
+fn deployed_controller_version_problem(verdict_version: u16, ours: u16) -> Option<Problem> {
+    (verdict_version != ours).then_some(Problem::PeerIncompatible {
+        peer: verdict_version,
+        ours,
+    })
+}
+
 /// Pre-M0-14 controller display mapping pinned for already shipped binaries.
 fn old_controller_problem(e: HandshakeError, pattern: Pattern) -> Problem {
     match e {
@@ -591,9 +600,18 @@ async fn old_controller_reads_refusal_5_as_unknown() {
         format!("the host refused the connection ({refused:?})"),
         "the host refused the connection (Unknown(5))"
     );
-    // From a real SESSION 2 host the version check comes first.
+    // A deployed SESSION 1 controller checks the verdict scalar before reading
+    // the refusal reason.
+    assert_eq!(
+        deployed_controller_version_problem(NEW, 1),
+        Some(Problem::PeerIncompatible { peer: 2, ours: 1 })
+    );
+    // The new controller preserves a non-incompatibility refusal reason it knows.
     let r = to_old_controller(&verdict_wire(NEW, Some(5), false, false)).await;
-    assert_eq!(problem(r), Problem::PeerIncompatible { peer: 2, ours: 1 });
+    assert_eq!(
+        problem(r),
+        Problem::failed("the host refused the connection (ModuleStandaloneUnavailable)")
+    );
 }
 
 /// M0-05 production decoder behavior is tracked separately from the M0-22 fixture.

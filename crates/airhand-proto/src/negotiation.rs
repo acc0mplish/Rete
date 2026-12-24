@@ -145,7 +145,7 @@ impl SessionNegotiationError {
 }
 
 fn local_range(policy: SessionPolicy) -> Result<[u16; 2], SessionNegotiationError> {
-    if policy.min > policy.max {
+    if policy.min > policy.max || policy.floor > policy.max {
         Err(SessionNegotiationError::InvalidPolicy)
     } else {
         Ok([policy.min, policy.max])
