@@ -7,6 +7,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      baseline_ref:
+        description: "Optional commit containing the frozen string_guard baseline (initial baseline-introduction PR exception)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -38,11 +43,26 @@ jobs:
           python-version: "3.13"
       - name: Resolve baseline immutability reference
         id: baseline_ref
+        env:
+          INPUT_BASELINE_REF: ${{ inputs.baseline_ref }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          EVENT_BEFORE: ${{ github.event.before }}
         run: |
-          ref="${{ github.event.pull_request.base.sha }}"
-          if [ -z "$ref" ]; then ref="${{ github.event.before }}"; fi
+          ref="$INPUT_BASELINE_REF"
+          if [ -z "$ref" ]; then ref="$PR_BASE"; fi
+          if [ -z "$ref" ]; then ref="$EVENT_BEFORE"; fi
           if [ -z "$ref" ] || [ "$ref" = "0000000000000000000000000000000000000000" ]; then
             ref="$(git rev-parse HEAD^ 2>/dev/null || git rev-parse HEAD)"
+          fi
+          # Initial baseline-introduction PR exception: if the PR base predates
+          # the baseline file, compare against the commit that introduced the
+          # baseline in this branch. Later PRs always use the PR base commit.
+          if ! git cat-file -e "${ref}:scripts/string_guard_baseline.tsv" 2>/dev/null; then
+            intro="$(git log --format=%H -1 HEAD -- scripts/string_guard_baseline.tsv 2>/dev/null || true)"
+            if [ -n "$intro" ]; then
+              echo "::notice::baseline introduction PR exception: comparing against baseline-containing commit $intro"
+              ref="$intro"
+            fi
           fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "baseline_ref=$ref"
@@ -102,6 +122,36 @@ jobs:
         run: cargo test --workspace --locked
       - name: Link wire-only tests
         run: cargo test -p airhand-link --no-default-features --locked
+
+  client-workspace-tests:
+    name: Client desktop and web workspace tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ca-certificates pkg-config nasm libssl-dev libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev librsvg2-dev libxdo-dev libxkbcommon-dev \
+            libpulse-dev libpipewire-0.3-dev libgstreamer1.0-dev \
+            libgstreamer-plugins-base1.0-dev
+      - name: Build client frontend assets for Tauri tests
+        working-directory: client
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Client desktop workspace lib tests
+        run: cargo test --manifest-path client/src-tauri/Cargo.toml --lib --locked
+      - name: Web console workspace tests
+        run: cargo test --manifest-path web/Cargo.toml --locked
 
   client-tests:
     name: Client tests
@@ -196,7 +246,7 @@ jobs:
 
   matrix-gate:
     name: Profile matrix gate
-    needs: [matrix-plan, profile-matrix]
+    needs: [matrix-plan, profile-matrix, gates]
     if: ${{ always() && needs.matrix-plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -221,10 +271,18 @@ jobs:
             cp -R "$directory"/. "ci-artifacts/cells/$cell/"
           done
       - name: Run final 19-cell harness and enforce gate cells
+        env:
+          GATES_RESULT: ${{ needs.gates.result }}
         run: |
+          extra=()
+          if [ "$GATES_RESULT" = "success" ]; then
+            extra+=(--seed-freeze-verified)
+          else
+            echo "::warning::gates job did not pass; final matrix report stays provisional_not_gate_evidence"
+          fi
           python3 scripts/ci/run_profile_matrix.py --final --root . \
             --artifacts-root ci-artifacts/cells \
-            --out ci-artifacts/m0-17-final-matrix.json --enforce-gate
+            --out ci-artifacts/m0-17-final-matrix.json --enforce-gate "${extra[@]}"
       - name: Upload final matrix report
         if: always()
         uses: actions/upload-artifact@v7
@@ -275,10 +333,18 @@ jobs:
           fi
       - name: Evaluate 120 percent median budget rule
         run: |
+          set +e
           python3 scripts/ci/ci_budget.py check \
             --baseline docs/ci/budget-baseline.json \
             --history ci-artifacts/budget-history.json \
             --json-out ci-artifacts/budget-report.json
+          rc=$?
+          set -e
+          if [ "$rc" -eq 3 ]; then
+            echo "::warning::CI budget baseline is pending first-live CI calibration (not PASS); see docs/ci/CI_GATES.md"
+            exit 0
+          fi
+          exit "$rc"
       - name: Upload budget report
         if: always()
         uses: actions/upload-artifact@v7

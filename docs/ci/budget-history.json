@@ -1,32 +1,5 @@
 {
  "schema_version": 1,
  "owner": "M0-19",
- "runs": [
-  {
-   "run_id": "baseline-rollout",
-   "started_at": "2026-12-24T00:00:00Z",
-   "baseline": true,
-   "durations_seconds": {
-    "full-windows": 900,
-    "full-macos": 900,
-    "full-linux": 900,
-    "controller-windows": 900,
-    "controller-macos": 900,
-    "controller-linux": 900,
-    "agent-windows": 900,
-    "agent-macos": 900,
-    "agent-linux": 900,
-    "test-no-terminal-windows": 900,
-    "test-no-terminal-macos": 900,
-    "test-no-terminal-linux": 900,
-    "test-no-mic-windows": 900,
-    "test-no-mic-macos": 900,
-    "test-no-mic-linux": 900,
-    "controller-android": 600,
-    "controller-ios": 600,
-    "relay-server": 180,
-    "web-console-web-server": 240
-   }
-  }
- ]
+ "runs": []
 }

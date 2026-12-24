@@ -282,10 +282,23 @@ test("Ctrl / Command 按左右互换，开关不改变按住的组合或菜单�
   input.dispose();
 });
 
+async function loadNonMacInput(query: string) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { value: { platform: "Win32" }, configurable: true });
+  try {
+    const url = new URL(`../src/lib/input.ts?${query}`, import.meta.url);
+    return (await import(url.href) as typeof import("../src/lib/input.ts")).RemoteInput;
+  } finally {
+    if (original) Object.defineProperty(globalThis, "navigator", original);
+    else delete (globalThis as any).navigator;
+  }
+}
+
 test("Caps Lock：状态跟着物理键走，首键、重连、失焦回来都不依赖上一次发送", async () => {
+  const NonMacInput = await loadNonMacInput("caps-non-mac");
   const { canvas, fire } = fakeCanvas();
   const sent: any[] = [];
-  const input = new RemoteInput(canvas, () => true, events => sent.push(...events));
+  const input = new NonMacInput(canvas, () => true, events => sent.push(...events));
   input.interactive = true;
   input.shouldSyncCapsLock = () => true;
   const key = (code: string, caps: boolean) => ({
@@ -326,9 +339,10 @@ test("Caps Lock：状态跟着物理键走，首键、重连、失焦回来都�
 });
 
 test("Caps Lock：不参与同步或取不到状态时保留原按键，不猜测为关", async () => {
+  const NonMacInput = await loadNonMacInput("caps-no-sync");
   const { canvas, fire } = fakeCanvas();
   const sent: unknown[] = [];
-  const input = new RemoteInput(canvas, () => true, events => sent.push(...events));
+  const input = new NonMacInput(canvas, () => true, events => sent.push(...events));
   input.interactive = true;
   for (const sync of [false, true]) {
     input.shouldSyncCapsLock = () => sync;

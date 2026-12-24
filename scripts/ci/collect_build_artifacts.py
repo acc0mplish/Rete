@@ -6,19 +6,26 @@ Inputs are produced by the actual build in ``run_matrix_cell.py``:
   * ``--frontend-dist`` / ``--frontend-manifest``: emitted assets;
   * ``--dep-info``: Cargo dep-info file for the compiled client binary;
   * ``--binary``: the compiled executable;
-  * ``--profile-seed``: JSON output of the compiled ``airhand-profile-seed``
+  * ``--seed-json``: JSON output of the compiled ``airhand-profile-seed``
     binary for this cell (the profile calculation is independent of the M0-17
     PRD oracle).
 
 Artifacts:
+  * ALL emitted frontend chunk artifacts are preserved in the bundle so
+    excluded module leaks in controller, agent and full cells reach the
+    harness criterion 4 check;
+  * every compiled source path matched against a manifest ``role_code_paths``
+    declaration is emitted as an ownership artifact, so Rust leaks in any
+    profile cell are also inspected by criterion 4;
   * ``module@Role`` markers are emitted only for profile-selected units whose
     module has positive evidence in the real build (compiled source path,
-    active Vite route boundary, frontend asset token, or manifest-only module
-    with no code paths);
+    active Vite route boundary, unique frontend asset token, or manifest-only
+    module with no code paths);
   * platform store permissions come from the real platform manifests;
-  * pilot test-build leak checks scan the real frontend assets and binary for
-    exclusive chunks, actions, commands, and strings;
-  * shared-retained units arrive via the selected profile markers.
+  * the compiled executable must exist and be non-empty; a missing or 0-byte
+    binary fails the collector instead of fabricating positive bytes;
+  * pilot test-build exclusive actions, commands, strings, file patterns and
+    code paths are scanned in the real outputs.
 
 Usage:
   python3 scripts/ci/collect_build_artifacts.py --root . --cell CELL \
@@ -31,7 +38,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -39,6 +45,51 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_ROOT = SCRIPT_DIR.parents[1]
 TEXT_SUFFIXES = {".js", ".mjs", ".css", ".html", ".json", ".wasm"}
+
+# Tokens too generic to prove one module is present in a frontend asset.
+GENERIC_EVIDENCE_TOKENS = frozenset({
+    "mod",
+    "lib",
+    "main",
+    "index",
+    "src",
+    "client",
+    "crates",
+    "tauri",
+    "host",
+    "controller",
+    "relay",
+    "agent",
+    "local",
+    "server",
+    "core",
+    "media",
+    "session",
+    "display",
+    "system",
+    "input",
+    "clipboard",
+    "files",
+    "codec",
+    "proto",
+    "link",
+    "app",
+    "view",
+    "only",
+    "text",
+    "image",
+    "audio",
+    "video",
+    "manager",
+    "forward",
+    "port",
+    "net",
+    "capture",
+    "encode",
+    "ui",
+    "shell",
+    "backend",
+})
 
 
 def load_harness(root: Path):
@@ -97,6 +148,20 @@ def selected_units_from_seed(seed: dict) -> dict[str, set[str]]:
     return units
 
 
+def evidence_tokens(module_id: str, module: dict) -> set[str]:
+    tokens: set[str] = set()
+    for segment in re.split(r"[.-]+", module_id.lower()):
+        if len(segment) >= 4 and segment not in GENERIC_EVIDENCE_TOKENS:
+            tokens.add(segment)
+    for role_paths in module.get("role_code_paths", {}).values():
+        for path in role_paths:
+            leaf = path.rstrip("/").rsplit("/", 1)[-1]
+            stem = leaf.rsplit(".", 1)[0].lower()
+            if len(stem) >= 4 and stem not in GENERIC_EVIDENCE_TOKENS:
+                tokens.add(stem)
+    return tokens
+
+
 def module_evidence(
     module_id: str,
     module: dict,
@@ -118,16 +183,9 @@ def module_evidence(
             return True
     if module_id in route_modules:
         return True
-    for path in paths:
-        cleaned = path.rstrip("/")
-        leaf = cleaned.rsplit("/", 1)[-1]
-        stem = leaf.rsplit(".", 1)[0].lower()
-        if stem and stem not in {"mod", "lib", "main", "index"} and stem in dist_tokens:
-            return True
-    for segment in module_id.lower().split("."):
-        if len(segment) >= 4 and segment in dist_tokens:
-            return True
-    return False
+    # Unique, non-generic tokens only: broad words such as "host" or "media"
+    # must never create a marker without compiled source or route evidence.
+    return bool(evidence_tokens(module_id, module) & dist_tokens)
 
 
 def frontend_tokens(dist: Path | None) -> set[str]:
@@ -152,14 +210,9 @@ def frontend_tokens(dist: Path | None) -> set[str]:
     return tokens
 
 
-def binary_contains(binary: Path | None, token: str) -> bool:
-    if binary is None or not binary.exists():
-        return False
+def binary_contains(data: bytes, token: str) -> bool:
     needle = token.encode("utf-8", "ignore")
-    if not needle:
-        return False
-    data = binary.read_bytes()
-    return needle in data
+    return bool(needle) and needle in data
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -167,11 +220,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--cell", required=True)
     parser.add_argument("--seed-json", type=Path, required=True)
-    parser.add_argument("--frontend-bundle", type=Path, default=None)
+    parser.add_argument("--frontend-bundle", type=Path, required=True)
     parser.add_argument("--frontend-dist", type=Path, default=None)
     parser.add_argument("--frontend-manifest", type=Path, default=None)
     parser.add_argument("--dep-info", type=Path, default=None)
-    parser.add_argument("--binary", type=Path, default=None)
+    parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     root = args.root.resolve()
@@ -185,21 +238,56 @@ def main(argv: list[str] | None = None) -> int:
     seed = load_json(args.seed_json)
     selected = selected_units_from_seed(seed)
 
-    artifacts: list[dict] = []
-    frontend_artifacts: list[dict] = []
-    if args.frontend_bundle is not None and args.frontend_bundle.exists():
-        frontend_artifacts = load_json(args.frontend_bundle).get("artifacts", [])
+    # A missing or empty executable must fail criterion 3, not pass with
+    # fabricated positive bytes.
+    if not args.binary.exists() or not args.binary.is_file():
+        print(f"FAIL: compiled binary is missing: {args.binary}", file=sys.stderr)
+        return 1
+    binary_size = args.binary.stat().st_size
+    if binary_size <= 0:
+        print(f"FAIL: compiled binary is empty (0 bytes): {args.binary}", file=sys.stderr)
+        return 1
+    binary_data = args.binary.read_bytes()
+
+    if not args.frontend_bundle.exists():
+        print(f"FAIL: frontend artifact bundle is missing: {args.frontend_bundle}", file=sys.stderr)
+        return 1
+    frontend_bundle = load_json(args.frontend_bundle)
+    frontend_artifacts = list(frontend_bundle.get("artifacts", []))
+    if not frontend_artifacts:
+        print(f"FAIL: frontend artifact bundle is empty: {args.frontend_bundle}", file=sys.stderr)
+        return 1
+
     route_modules: set[str] = set()
+    frontend_files: list[str] = []
     if args.frontend_manifest is not None and args.frontend_manifest.exists():
         manifest = load_json(args.frontend_manifest)
         for boundary in manifest.get("boundaries", []):
             if boundary.get("present"):
                 route_modules.add(str(boundary.get("module")))
+        frontend_files = [str(name) for name in manifest.get("files", [])]
     dep_sources = parse_dep_info(args.dep_info, root) if args.dep_info else set()
     tokens = frontend_tokens(args.frontend_dist)
-    binary_bytes = 0
-    if args.binary is not None and args.binary.exists():
-        binary_bytes = args.binary.stat().st_size
+
+    artifacts: list[dict] = []
+    # Preserve every emitted frontend artifact: excluded leaks in any profile
+    # cell reach harness criterion 4.
+    artifacts.extend(frontend_artifacts)
+
+    # Emit ownership artifacts for every compiled source matched by a manifest
+    # role_code_paths declaration, selected or excluded.
+    for module_id, module in sorted(manifests.items()):
+        declared_paths: set[str] = set()
+        for role_paths in module.get("role_code_paths", {}).values():
+            for path in role_paths:
+                if any(path_matches(path, rel) for rel in dep_sources):
+                    declared_paths.add(path)
+        for path in sorted(declared_paths):
+            artifacts.append({
+                "kind": "string",
+                "name": path.rstrip("/"),
+                "content": module_id,
+            })
 
     # Positive markers for selected units with real build evidence.
     for module_id, roles in sorted(selected.items()):
@@ -213,63 +301,56 @@ def main(argv: list[str] | None = None) -> int:
 
     # Platform store permissions come from the real platform manifests.
     actual_permissions = harness.parse_repo_store_permissions(root, cell["platforms"]) or {}
-    for canonical, raw in sorted(actual_permissions.items()):
+    for _canonical, raw in sorted(actual_permissions.items()):
         artifacts.append({"kind": "permission", "name": raw})
 
-    # Add active frontend chunk artifacts only for selected modules; non-selected
-    # chunks are included only when they belong to a pilot exclusion target so
-    # leaks are still reported to the harness.
-    pilot_targets = {}
+    # Pilot test-build exclusive scans: real frontend file patterns and binary
+    # action/command/string leaks for the test-build target.
+    pilot_targets: dict = {}
     pilot_path = root / "client/src/modules/pilot-targets.json"
     if pilot_path.exists():
         pilot_targets = load_json(pilot_path).get("test_builds", {})
     target = pilot_targets.get(cell.get("exclusion")) if cell.get("exclusion") else None
-    selected_modules = set(selected)
-    chunk_artifacts = [
-        artifact for artifact in frontend_artifacts
-        if any(f"module:{module_id} " in str(artifact.get("content", "")) for module_id in selected_modules)
-    ]
     if target is not None:
-        # Include any leaked chunk/action artifacts for the pilot module.
-        for artifact in frontend_artifacts:
-            content = str(artifact.get("content", ""))
-            name = str(artifact.get("name", ""))
-            leaked = [module for module in cell.get("excluded_modules", []) if f"module:{module} " in content]
-            if leaked or any(pattern.lower() in name.lower() for pattern in target.get("exclusive", {}).get("file_patterns", [])):
-                chunk_artifacts.append(artifact)
+        target_module = str(target.get("module", ""))
+        for path in target.get("exclusive", {}).get("file_patterns", []):
+            for name in frontend_files:
+                if path.lower() in name.lower():
+                    artifacts.append({
+                        "kind": "chunk",
+                        "name": name,
+                        "content": f"module:{target_module}",
+                    })
         for action in target.get("exclusive", {}).get("actions", []):
-            if binary_contains(args.binary, action):
-                chunk_artifacts.append({"kind": "action", "name": action})
+            if binary_contains(binary_data, action):
+                artifacts.append({"kind": "action", "name": action})
         for command in target.get("exclusive", {}).get("commands", []):
-            if binary_contains(args.binary, command):
-                chunk_artifacts.append({"kind": "action", "name": command})
+            if binary_contains(binary_data, command):
+                artifacts.append({"kind": "action", "name": command})
         for text in target.get("exclusive", {}).get("strings", []):
-            if binary_contains(args.binary, text):
-                chunk_artifacts.append({"kind": "string", "name": text})
+            if binary_contains(binary_data, text):
+                artifacts.append({"kind": "string", "name": text})
         for code_path in target.get("exclusive", {}).get("code_paths", []):
-            for rel in dep_sources:
-                if path_matches(code_path, rel):
-                    # Emit the declared path so ownership maps to the pilot module.
-                    chunk_artifacts.append({"kind": "string", "name": code_path.rstrip("/")})
-                    break
-    # Deduplicate artifacts.
+            if any(path_matches(code_path, rel) for rel in dep_sources):
+                artifacts.append({"kind": "string", "name": code_path.rstrip("/")})
+
     deduped: list[dict] = []
     seen = set()
-    for artifact in chunk_artifacts + artifacts:
+    for artifact in artifacts:
         key = (artifact.get("kind"), artifact.get("name"), artifact.get("content"))
         if key in seen:
             continue
         seen.add(key)
         deduped.append(artifact)
-    artifacts = deduped
 
     bundle = {
         "build": {"succeeded": True},
-        "binary": {"bytes": binary_bytes or max(1, sum(len(str(a)) for a in artifacts))},
-        "artifacts": artifacts,
+        "binary": {"bytes": binary_size},
+        "artifacts": deduped,
         "evidence": {
             "cell": args.cell,
             "frontend_route_modules": sorted(route_modules),
+            "frontend_artifacts": len(frontend_artifacts),
             "dep_sources": len(dep_sources),
             "selected_modules": sorted(selected),
             "pilot_target": target.get("module") if target else None,
@@ -277,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(bundle, ensure_ascii=True, indent=1) + "\n", encoding="utf-8")
-    print(f"OK: wrote {len(artifacts)} artifacts to {args.out}")
+    print(f"OK: wrote {len(deduped)} artifacts to {args.out}")
     return 0
 
 

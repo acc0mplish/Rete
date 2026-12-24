@@ -185,13 +185,17 @@ def mutate_sbom(root: Path, fixture: Fixture) -> None:
 
 
 def mutate_ci_budget(root: Path, fixture: Fixture) -> None:
-    baseline = json.loads(fixture.read("docs/ci/budget-baseline.json"))
+    baseline_path = "docs/ci/budget-baseline.json"
+    baseline = json.loads(fixture.read(baseline_path))
+    for entry in baseline["cells"].values():
+        entry["status"] = "measured"
+        entry["baseline_seconds"] = 100.0
+        entry["source"] = "fixture_measured"
+    baseline["measurement_status"] = "measured"
+    fixture.write(baseline_path, json.dumps(baseline, ensure_ascii=True, indent=1) + "\n")
     history_path = "docs/ci/budget-history.json"
     history = json.loads(fixture.read(history_path))
-    durations = {
-        cell: entry["baseline_seconds"] * 1.5
-        for cell, entry in baseline["cells"].items()
-    }
+    durations = {cell: 150.0 for cell in baseline["cells"]}
     for index in range(2):
         history["runs"].append({
             "run_id": f"ci-overrun-{index + 1}",
@@ -242,7 +246,7 @@ class GateReproductionTests(unittest.TestCase):
         self.assertIn("not closure evidence", docs)
         self.assertIn("FAIL 0", docs)
 
-    def test_all_gates_pass_on_clean_base(self) -> None:
+    def test_clean_base_passes_twelve_gates_and_keeps_budget_pending(self) -> None:
         result = subprocess.run(
             [
                 sys.executable,
@@ -260,12 +264,14 @@ class GateReproductionTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("GATES 13/13 passed", result.stdout)
+        self.assertIn("GATES 12/13 passed", result.stdout)
+        self.assertIn("pending=['ci-budget']", result.stdout)
         report = json.loads(
             (self.fixture.root / "ci-artifacts/clean-gates/gate-report.json").read_text(encoding="utf-8")
         )
         self.assertEqual(report["denominator"], 13)
         self.assertEqual(report["failed"], [])
+        self.assertEqual(report["pending"], ["ci-budget"])
         self.assertTrue((self.fixture.root / "ci-artifacts/clean-gates/sbom.cyclonedx.json").exists())
 
     def test_every_gate_fails_on_intentional_violation_commit(self) -> None:
@@ -451,37 +457,76 @@ class BudgetTests(unittest.TestCase):
             self.assertEqual(fail.returncode, 1)
             self.assertIn("BUDGET FAIL", fail.stdout)
 
-    def test_checked_in_baseline_covers_all_nineteen_cells(self) -> None:
+    def test_checked_in_baseline_is_explicitly_pending_not_measured(self) -> None:
         baseline = json.loads((REPO_ROOT / "docs/ci/budget-baseline.json").read_text(encoding="utf-8"))
         split = json.loads((REPO_ROOT / "scripts/ci/runner_split.json").read_text(encoding="utf-8"))
         self.assertEqual(set(baseline["cells"]), set(split["cells"]))
         self.assertEqual(len(baseline["cells"]), 19)
+        self.assertEqual(baseline["measurement_status"], "pending_first_live_ci_calibration")
         oracle = json.loads((REPO_ROOT / "crates/airhand-module/seeds/profile_matrix.json").read_text(encoding="utf-8"))
         self.assertEqual(set(baseline["cells"]), {cell["id"] for cell in oracle["cells"]})
         for cell_id, entry in baseline["cells"].items():
-            self.assertGreater(entry["baseline_seconds"], 0)
+            self.assertEqual(entry["status"], "pending_measurement")
+            self.assertIsNone(entry["baseline_seconds"])
+            self.assertIsNone(entry["measured_at"])
             self.assertEqual(entry["runner"], split["cells"][cell_id]["runner"])
 
-    def test_record_updates_baseline(self) -> None:
+    def test_pending_baseline_does_not_claim_pass(self) -> None:
+        result = subprocess.run(
+            [
+                sys.executable, str(SCRIPT_DIR / "ci_budget.py"), "check",
+                "--baseline", str(REPO_ROOT / "docs/ci/budget-baseline.json"),
+                "--history", str(REPO_ROOT / "docs/ci/budget-history.json"),
+            ],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn("BUDGET PENDING", result.stdout)
+        self.assertNotIn("BUDGET OK", result.stdout)
+        self.assertIn("PENDING full-windows", result.stdout)
+        loaded = ci_budget.load_baseline(REPO_ROOT / "docs/ci/budget-baseline.json")
+        self.assertEqual(len(loaded["pending"]), 19)
+        report = ci_budget.evaluate(loaded, [])
+        self.assertEqual(report["status"], "pending")
+
+    def test_record_and_calibrate_set_measured_baselines(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "baseline.json"
             path.write_text(json.dumps({
                 "schema_version": 1,
+                "measurement_status": "pending_first_live_ci_calibration",
                 "window": 5,
                 "limit_ratio": 1.2,
                 "consecutive_failures": 2,
-                "cells": {"cell-a": {"baseline_seconds": 10.0}},
+                "cells": {
+                    "cell-a": {"status": "pending_measurement", "baseline_seconds": None},
+                    "cell-b": {"status": "pending_measurement", "baseline_seconds": None},
+                },
             }), encoding="utf-8")
             result = subprocess.run(
                 [sys.executable, str(SCRIPT_DIR / "ci_budget.py"), "record",
                  "--baseline", str(path), "--cell", "cell-a", "--seconds", "42.5",
-                 "--runner", "ubuntu-latest", "--source", "rolled-out"],
+                 "--runner", "ubuntu-latest", "--source", "first_live_ci"],
                 capture_output=True, text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             data = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(data["cells"]["cell-a"]["status"], "measured")
             self.assertEqual(data["cells"]["cell-a"]["baseline_seconds"], 42.5)
             self.assertEqual(data["cells"]["cell-a"]["runner"], "ubuntu-latest")
+            self.assertEqual(data["measurement_status"], "pending_first_live_ci_calibration")
+            timings = Path(directory) / "timings.json"
+            timings.write_text(json.dumps({"durations_seconds": {"cell-a": 42.5, "cell-b": 55.0}}), encoding="utf-8")
+            calibrated = subprocess.run(
+                [sys.executable, str(SCRIPT_DIR / "ci_budget.py"), "calibrate",
+                 "--baseline", str(path), "--timings", str(timings), "--source", "first_live_ci"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(calibrated.returncode, 0, calibrated.stderr)
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(data["measurement_status"], "measured")
+            self.assertEqual(data["cells"]["cell-b"]["status"], "measured")
+            self.assertEqual(data["cells"]["cell-b"]["baseline_seconds"], 55.0)
 
 
 class ProfileMatrixTests(unittest.TestCase):
@@ -528,7 +573,34 @@ class ProfileMatrixTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("FAIL", result.stderr)
 
-    def test_collector_emits_markers_permissions_and_pilot_leak(self) -> None:
+    def run_collector(
+        self,
+        root: Path,
+        cell: str,
+        seed: Path,
+        frontend_bundle: Path,
+        dist: Path,
+        manifest: Path | None,
+        dep_info: Path | None,
+        binary: Path,
+        out: Path,
+    ) -> subprocess.CompletedProcess[str]:
+        command = [
+            sys.executable, str(SCRIPT_DIR / "collect_build_artifacts.py"),
+            "--root", str(root), "--cell", cell,
+            "--seed-json", str(seed),
+            "--frontend-bundle", str(frontend_bundle),
+            "--frontend-dist", str(dist),
+            "--binary", str(binary),
+            "--out", str(out),
+        ]
+        if manifest is not None:
+            command.extend(["--frontend-manifest", str(manifest)])
+        if dep_info is not None:
+            command.extend(["--dep-info", str(dep_info)])
+        return subprocess.run(command, capture_output=True, text=True)
+
+    def test_collector_preserves_all_frontend_artifacts_and_fails_empty_binary(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             seed = root / "seed.json"
@@ -540,11 +612,25 @@ class ProfileMatrixTests(unittest.TestCase):
                 ]
             }), encoding="utf-8")
             frontend_bundle = root / "frontend.json"
-            frontend_bundle.write_text(json.dumps({"artifacts": []}), encoding="utf-8")
+            frontend_bundle.write_text(json.dumps({"artifacts": [
+                {
+                    "kind": "chunk",
+                    "name": "audio.js",
+                    "content": "module:media.audio entry:client/src/modules/entries/app-remote.tsx",
+                },
+                {
+                    "kind": "chunk",
+                    "name": "leaked-files-manager.js",
+                    "content": "module:files.manager entry:client/src/modules/entries/files-manager.tsx",
+                },
+            ]}), encoding="utf-8")
             dist = root / "dist"
             dist.mkdir()
             manifest = root / "module-chunks.json"
-            manifest.write_text(json.dumps({"boundaries": [], "files": []}), encoding="utf-8")
+            manifest.write_text(json.dumps({
+                "boundaries": [{"module": "media.audio", "present": True}],
+                "files": ["audio.js", "leaked-files-manager.js"],
+            }), encoding="utf-8")
             dep_info = root / "airhand.d"
             dep_info.write_text(
                 "airhand: client/src-tauri/src/host/audio/mod.rs client/src-tauri/src/main.rs\n",
@@ -553,19 +639,9 @@ class ProfileMatrixTests(unittest.TestCase):
             binary = root / "airhand"
             binary.write_bytes(b"binary mic-worklet marker")
             out = root / "bundle.json"
-            result = subprocess.run(
-                [
-                    sys.executable, str(SCRIPT_DIR / "collect_build_artifacts.py"),
-                    "--root", str(REPO_ROOT), "--cell", "test-no-mic-macos",
-                    "--seed-json", str(seed),
-                    "--frontend-bundle", str(frontend_bundle),
-                    "--frontend-dist", str(dist),
-                    "--frontend-manifest", str(manifest),
-                    "--dep-info", str(dep_info),
-                    "--binary", str(binary),
-                    "--out", str(out),
-                ],
-                capture_output=True, text=True,
+            result = self.run_collector(
+                REPO_ROOT, "test-no-mic-macos", seed, frontend_bundle, dist,
+                manifest, dep_info, binary, out,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             bundle = json.loads(out.read_text(encoding="utf-8"))
@@ -574,7 +650,54 @@ class ProfileMatrixTests(unittest.TestCase):
             self.assertIn(("symbol", "media.audio@Controller"), names)
             self.assertIn(("symbol", "session.view-only@Host"), names)
             self.assertIn(("string", "mic-worklet"), names)
+            self.assertIn(("chunk", "leaked-files-manager.js"), names)
+            self.assertIn(("string", "client/src-tauri/src/host/audio"), names)
             self.assertTrue(any(kind == "permission" for kind, _ in names))
+
+            empty = root / "empty-binary"
+            empty.write_bytes(b"")
+            failed_empty = self.run_collector(
+                REPO_ROOT, "test-no-mic-macos", seed, frontend_bundle, dist,
+                manifest, dep_info, empty, out,
+            )
+            self.assertNotEqual(failed_empty.returncode, 0)
+            self.assertIn("empty", failed_empty.stderr.lower())
+            missing = root / "missing-binary"
+            failed_missing = self.run_collector(
+                REPO_ROOT, "test-no-mic-macos", seed, frontend_bundle, dist,
+                manifest, dep_info, missing, out,
+            )
+            self.assertNotEqual(failed_missing.returncode, 0)
+            self.assertIn("missing", failed_missing.stderr.lower())
+
+    def test_collector_generic_word_does_not_create_false_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            seed = root / "seed.json"
+            seed.write_text(json.dumps({"units": [["core.host", "Host"]]}), encoding="utf-8")
+            frontend_bundle = root / "frontend.json"
+            frontend_bundle.write_text(json.dumps({"artifacts": [
+                {"kind": "chunk", "name": "app.js", "content": "module:core.host"}
+            ]}), encoding="utf-8")
+            dist = root / "dist"
+            dist.mkdir()
+            (dist / "app.js").write_text("const host = 'media'; const core = 'session';", encoding="utf-8")
+            manifest = root / "module-chunks.json"
+            manifest.write_text(json.dumps({"boundaries": [], "files": ["app.js"]}), encoding="utf-8")
+            dep_info = root / "airhand.d"
+            dep_info.write_text("airhand: client/src-tauri/src/main.rs\n", encoding="utf-8")
+            binary = root / "airhand"
+            binary.write_bytes(b"compiled")
+            out = root / "bundle.json"
+            result = self.run_collector(
+                REPO_ROOT, "full-macos", seed, frontend_bundle, dist,
+                manifest, dep_info, binary, out,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            bundle = json.loads(out.read_text(encoding="utf-8"))
+            names = {(item["kind"], item["name"]) for item in bundle["artifacts"]}
+            self.assertNotIn(("symbol", "core.host@Host"), names)
+            self.assertIn(("chunk", "app.js"), names)
 
     def test_final_matrix_gate_enforces_gate_cells(self) -> None:
         module_dir = REPO_ROOT / "crates/airhand-module/scripts"
@@ -605,7 +728,7 @@ class ProfileMatrixTests(unittest.TestCase):
                 sys.executable, str(SCRIPT_DIR / "run_profile_matrix.py"),
                 "--final", "--root", str(REPO_ROOT),
                 "--artifacts-root", str(artifacts),
-                "--out", str(out), "--enforce-gate",
+                "--out", str(out), "--enforce-gate", "--seed-freeze-verified",
             ]
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -614,6 +737,20 @@ class ProfileMatrixTests(unittest.TestCase):
             self.assertEqual(report["summary"]["gate_pass"], 6)
             self.assertEqual(report["evidence_status"], "gate_evidence")
             self.assertTrue(report["enforce_gate"]["ok"])
+
+            # Without seed-freeze verification the same final report is provisional only.
+            provisional_out = Path(directory) / "provisional.json"
+            provisional_command = [
+                sys.executable, str(SCRIPT_DIR / "run_profile_matrix.py"),
+                "--final", "--root", str(REPO_ROOT),
+                "--artifacts-root", str(artifacts),
+                "--out", str(provisional_out), "--enforce-gate",
+            ]
+            provisional = subprocess.run(provisional_command, capture_output=True, text=True)
+            self.assertEqual(provisional.returncode, 0, provisional.stdout + provisional.stderr)
+            provisional_report = json.loads(provisional_out.read_text(encoding="utf-8"))
+            self.assertEqual(provisional_report["evidence_status"], "provisional_not_gate_evidence")
+            self.assertFalse(any(cell["counts_as_gate_pass"] for cell in provisional_report["cells"]))
 
             # Tamper with one gate cell: an excluded action leaks into test-no-terminal-macos.
             cell = next(c for c in oracle["cells"] if c["id"] == "test-no-terminal-macos")
@@ -650,11 +787,16 @@ class ProfileMatrixTests(unittest.TestCase):
             "fromJSON(needs.matrix-plan.outputs.matrix)",
             "run_matrix_cell.py",
             "--enforce-gate",
+            "--seed-freeze-verified",
+            "needs: [matrix-plan, profile-matrix, gates]",
             "generate_sbom.py",
             "sbom-cyclonedx",
             "ci_budget.py",
             "actions/upload-artifact",
             "cargo test --workspace",
+            "client/src-tauri/Cargo.toml --lib --locked",
+            "web/Cargo.toml --locked",
+            "baseline_ref",
             "npm test",
         ):
             self.assertIn(token, workflow, token)

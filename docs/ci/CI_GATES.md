@@ -28,9 +28,9 @@ intentional-violation tests in `scripts/ci/test_ci_gates.py`.
 | `store-permissions` | `python3 scripts/ci/check_store_permissions.py --root .` | gate cells match; deferred mismatches warn | M0-17, M0-19 |
 | `string-guard` | `python3 scripts/string_guard.py` | no new or increased Han strings | M0-26, M0-19 |
 | `baseline-immutability` | `python3 scripts/string_guard.py --check-baseline-unchanged <REF>` | baseline bytes identical to `<REF>` | M0-26, M0-19 |
-| `manifest-seed-strings` | `python3 scripts/ci/check_manifest_strings.py --root .` | manifest seed strings en/ko only | M0-04, M0-26, M0-19 |
+| `manifest-seed-strings` | `python3 scripts/ci/check_manifest_strings.py --root .` (plus `python3 scripts/string_guard.py`) | manifest seed strings en/ko only | M0-04, M0-26, M0-19 |
 | `sbom` | `python3 scripts/ci/generate_sbom.py --root . --out <artifact>` | validated CycloneDX JSON artifact | PRD-3 16 M0, M0-19 |
-| `ci-budget` | `python3 scripts/ci/ci_budget.py check --baseline ... --history ...` | OK/WARN rc 0; consecutive overruns rc 1 | PRD-1 2, M0-19 |
+| `ci-budget` | `python3 scripts/ci/ci_budget.py check --baseline ... --history ...` | measured: OK/WARN rc 0, FAIL rc 1; unmeasured baseline: PENDING rc 3 (not PASS) | PRD-1 2, M0-19 |
 
 `scripts/ci/run_gates.py --list` prints the same denominator, and
 `scripts/ci/run_gates.py --out-dir ci-artifacts/gates` writes `gate-report.json` plus one
@@ -55,7 +55,7 @@ intentional violation:
 * baseline-immutability: modify the baseline in a new commit.
 * manifest-seed-strings: add a Han string to the manifest seed JSON.
 * sbom: corrupt `Cargo.lock`.
-* ci-budget: append two consecutive over-budget runs to budget history.
+* ci-budget: use a measured baseline and append two consecutive over-budget runs to budget history.
 
 ## String guard and baseline immutability
 
@@ -64,13 +64,19 @@ intentional violation:
   fixture path segments are excludable, never docs or comments.
 * Baseline immutability: `python3 scripts/string_guard.py --check-baseline-unchanged REF`
   compares `scripts/string_guard_baseline.tsv` byte-for-byte with `REF:scripts/string_guard_baseline.tsv`.
-  The initial PR uses a commit containing the baseline as PR evidence; after baseline
-  introduction, PRs and M0-19 CI use the PR base commit. Regenerating the baseline in a
-  PR is forbidden (`--write-baseline` is not run in CI).
+  After baseline introduction, PRs and M0-19 CI use the PR base commit. The initial
+  baseline-introduction PR exception applies only when the PR base predates the baseline
+  file: the workflow then compares against the commit that introduced the baseline in the
+  branch (detected via `git log -- scripts/string_guard_baseline.tsv`, or supplied through
+  the `workflow_dispatch` input `baseline_ref`). The exception does not apply to later PRs.
+  Regenerating the baseline in a PR is forbidden (`--write-baseline` is not run in CI).
 * Manifest seed strings: `scripts/ci/check_manifest_strings.py` decodes the manifest seed
   JSON, profile oracle, pilot targets, and generated Rust seed table. Only ASCII and Hangul
-  are allowed (en source + ko); Han and other non-en/ko scripts fail. This handoff from
-  M0-26/M0-04 is registered in the M0-19 CI gate list and executed on every PR.
+  are allowed (en source + ko); Han and other non-en/ko scripts fail. The M0-19 issue text
+  names `python3 scripts/string_guard.py` for the manifest seed en/ko handoff; CI runs both
+  the repo-wide `python3 scripts/string_guard.py` guard and the dedicated seed-field
+  `scripts/ci/check_manifest_strings.py` gate, and both are registered in the M0-19 CI
+  gate list and executed on every PR.
 
 ## 19-cell profile build matrix and OS runner split
 
@@ -90,13 +96,23 @@ cells runs on its assigned runner; local single-machine execution is not assumed
 
 Each cell job runs `scripts/ci/run_matrix_cell.py`, which builds the real profile artifacts
 (Vite profile build, Rust profile build with the frozen features, compiled profile seed
-binary, mobile binding compile where required), writes `bundle.json`, and records
-`timing.json`. `matrix-gate` downloads all cell artifacts and runs
-`python3 scripts/ci/run_profile_matrix.py --final --artifacts-root ... --enforce-gate`,
-which calls the M0-17 harness across all 19 cells. Gate-strength cells (the six
-`test-no-terminal` / `test-no-mic` desktop cells) block; deferred cells (13) are recorded
-and do not block, matching M0-17. Store permission comparison is part of the harness and
-also available as the standalone `store-permissions` gate.
+binary, mobile binding compile where required) and records `timing.json` and `result.json`.
+Build cells (15) also write `seed.json`, `frontend-bundle.json`, and `bundle.json`;
+seed-calculation cells (4: `controller-android`, `controller-ios`, `relay-server`,
+`web-console-web-server`) write `seed.json` and `result.json` without a `bundle.json`
+(`controller-android` / `controller-ios` include `binding_compile_status` in `result.json`).
+The Vite profile build filters lazy route boundaries to the frozen M0-17 profile seed and
+applies M0-20 test-build exclusions; the artifact collector preserves all emitted frontend
+artifacts, emits ownership artifacts for every compiled source path matched to manifest
+`role_code_paths`, and fails on a missing or 0-byte binary instead of fabricating positive
+bytes. `matrix-gate` depends on `gates` (including `role-code-paths` seed freeze), downloads
+all cell artifacts, and runs
+`python3 scripts/ci/run_profile_matrix.py --final --artifacts-root ... --enforce-gate`.
+It passes `--seed-freeze-verified` only when the `gates` job passed; otherwise the final
+report is emitted as `provisional_not_gate_evidence`, never gate evidence. Gate-strength
+cells (the six `test-no-terminal` / `test-no-mic` desktop cells) block; deferred cells (13)
+are recorded and do not block, matching M0-17. Store permission comparison is part of the
+harness and also available as the standalone `store-permissions` gate.
 
 Seed freeze rule: provisional matrix results recorded before seed freeze are never gate
 evidence. Only reruns after the seed freeze (M0-06 pass) count as final M0-21 evidence.
@@ -115,26 +131,42 @@ the `sbom` gate/job. CI uploads the SBOM as the `sbom-cyclonedx` artifact.
 
 ## CI duration budget
 
-* Baseline: `docs/ci/budget-baseline.json` records one measured baseline per cell and its
-  assigned runner (rollout calibration; adjust at introduction with
-  `python3 scripts/ci/ci_budget.py record ...`).
-* Rule: each run is compared with 120% of the recent-5 median of runs after the baseline.
-  Fewer than five prior runs (rollout window) use the recorded baseline as the reference.
+* Baseline status: `docs/ci/budget-baseline.json` contains **no measured baselines yet**.
+  All 19 cells are explicitly `status: pending_measurement` with `baseline_seconds: null`
+  and `source: pending_first_live_ci_calibration`. These are rollout placeholders, not
+  measured values. The earlier claim that the checked-in values were measured is withdrawn.
+* Pending behavior: `python3 scripts/ci/ci_budget.py check` reports `PENDING` for unmeasured
+  cells and `BUDGET PENDING`, exiting with code 3. The gate runner records `ci-budget` as
+  `PENDING` (not PASS) and CI does not claim the budget gate passed. The budget job surfaces
+  a warning while pending; it fails on rc 1 once measured baselines are recorded.
+* First-live-CI calibration: after the first CI run collects 19 `timing.json` artifacts,
+  run `python3 scripts/ci/ci_budget.py calibrate --baseline docs/ci/budget-baseline.json
+  --timings <collected-run.json>` (or `record` per cell with measured timestamp/runner) and
+  commit the measured baseline in a separate approved PR. Only explicitly `measured` cells
+  are evaluated.
+* Rule (for measured cells): each run is compared with 120% of the recent-5 median of runs
+  after the baseline. Fewer than five prior runs (rollout window) use the recorded measured
+  baseline as the reference.
 * Single exceedance: `WARN`, exit code 0. Two or more consecutive exceedances: `FAIL`, exit
   code 1. A passing run resets the streak. Shared-runner variance therefore does not fail
   CI on one slow run.
-* `docs/ci/budget-history.json` holds the baseline anchor run and initial history. CI
-  collects per-cell `timing.json` artifacts, fetches prior completed `ci.yml` runs through
-  the GitHub Actions API when available, and evaluates the budget in the `budget` job.
-  `scripts/ci/test_ci_gates.py` verifies OK, single-warning, consecutive-failure, and
-  recent-median adaptation behavior.
+* `docs/ci/budget-history.json` starts empty until calibration. CI collects per-cell
+  `timing.json` artifacts, fetches prior completed `ci.yml` runs through the GitHub Actions
+  API when available, and evaluates the budget in the `budget` job.
+  `scripts/ci/test_ci_gates.py` verifies pending behavior, OK, single-warning,
+  consecutive-failure, calibration, and recent-median adaptation behavior.
 
 ## General PR CI
 
 `.github/workflows/ci.yml` also runs workspace Rust tests (`cargo test --workspace`,
-`cargo test -p airhand-link --no-default-features`), client tests (`npm test`), the Python
-gate/test suites, the 19-cell profile matrix, SBOM, and budget evaluation on every pull
-request and push to main.
+`cargo test -p airhand-link --no-default-features`), independent workspace tests for
+`client/src-tauri` (`cargo test --manifest-path client/src-tauri/Cargo.toml --lib --locked`)
+and `web` (`cargo test --manifest-path web/Cargo.toml --locked`), client tests (`npm test`;
+the two Caps Lock tests force a non-Mac platform before importing the module so they are
+host-independent), the Python gate/test suites, the 19-cell profile matrix, SBOM, and
+budget evaluation on every pull request and push to main. The Android and iOS native
+workspaces contain no unit tests; they are compiled by the `controller-android` and
+`controller-ios` matrix binding-compile cells.
 
 ## Local reproduction
 

@@ -204,6 +204,7 @@ def final_run(
     out: Path,
     *,
     enforce_gate: bool,
+    seed_freeze_verified: bool = False,
 ) -> dict:
     harness = load_harness(root)
     binding_results: dict[str, object] = {}
@@ -214,14 +215,22 @@ def final_run(
             status = data.get("binding_compile_status")
             if cell_id and status:
                 binding_results[cell_id] = status
+    # Gate evidence is only emitted when the role_code_paths/seed-freeze gate
+    # has been verified for this run. Otherwise the report stays explicitly
+    # provisional_not_gate_evidence.
     report = harness.run_matrix(
         root,
         artifacts_root=artifacts_root if artifacts_root.exists() else None,
         enforce_gate=enforce_gate,
         store_repo=root,
         binding_compile_results=binding_results,
-        provisional=False,
+        provisional=not seed_freeze_verified,
     )
+    if not seed_freeze_verified:
+        report["gate_evidence"]["reason"] = (
+            "seed freeze gate (role_code_paths filesystem existence) not verified in this run; "
+            "report is provisional_not_gate_evidence"
+        )
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, ensure_ascii=True, indent=1) + "\n", encoding="utf-8")
     summary = report["summary"]
@@ -253,6 +262,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--artifacts-root", type=Path, default=None)
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--enforce-gate", action="store_true")
+    parser.add_argument(
+        "--seed-freeze-verified",
+        action="store_true",
+        help="the gates job (including role-code-paths/seed freeze) passed for this run",
+    )
     args = parser.parse_args(argv)
     root = args.root.resolve()
 
@@ -286,6 +300,7 @@ def main(argv: list[str] | None = None) -> int:
             args.artifacts_root.resolve(),
             out.resolve(),
             enforce_gate=args.enforce_gate,
+            seed_freeze_verified=args.seed_freeze_verified,
         )
         if args.enforce_gate and not report.get("enforce_gate", {}).get("ok", False):
             return 1

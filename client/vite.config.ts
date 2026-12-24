@@ -6,6 +6,7 @@ import {
   excludedRouteModuleIds,
   parseBuildSelection,
   pilotTestBuild,
+  profileRouteModuleIds,
 } from "./src/modules/build-profile.ts";
 import { MODULE_ROUTE_CATALOG } from "./src/modules/route-catalog.ts";
 
@@ -117,6 +118,7 @@ function airhandModuleRoutes() {
       const manifest = {
         schemaVersion: 1,
         profile: selection.profile ?? "full",
+        profileRouteModules: profileRouteModuleIds(selection),
         excludedModules,
         excludedRouteModules: excludedRoutes,
         pilotFeatures: excludedTargets.map(({ feature, target }) => ({ feature, module: target.module })),

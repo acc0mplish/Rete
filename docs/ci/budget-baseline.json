@@ -2,124 +2,144 @@
  "schema_version": 1,
  "owner": "M0-19",
  "unit": "seconds",
+ "measurement_status": "pending_first_live_ci_calibration",
  "window": 5,
  "limit_ratio": 1.2,
  "consecutive_failures": 2,
- "rollout_adjustment": "Baseline is recorded per cell at rollout and may be adjusted at introduction with ci_budget.py record; later changes require review.",
+ "baseline_policy": "No placeholder baseline is treated as measured. The budget gate reports PENDING until every cell has a first-live CI measured baseline recorded via ci_budget.py calibrate/record; adjust at rollout only with measured values.",
  "cells": {
   "full-windows": {
-   "baseline_seconds": 900,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "windows-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "full-macos": {
-   "baseline_seconds": 900,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "macos-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "full-linux": {
-   "baseline_seconds": 900,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "ubuntu-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "controller-windows": {
-   "baseline_seconds": 900,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "windows-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "controller-macos": {
-   "baseline_seconds": 900,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "macos-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "controller-linux": {
-   "baseline_seconds": 900,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "ubuntu-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "agent-windows": {
-   "baseline_seconds": 900,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "windows-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "agent-macos": {
-   "baseline_seconds": 900,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "macos-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "agent-linux": {
-   "baseline_seconds": 900,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "ubuntu-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "test-no-terminal-windows": {
-   "baseline_seconds": 900,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "windows-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "test-no-terminal-macos": {
-   "baseline_seconds": 900,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "macos-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "test-no-terminal-linux": {
-   "baseline_seconds": 900,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "ubuntu-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "test-no-mic-windows": {
-   "baseline_seconds": 900,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "windows-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "test-no-mic-macos": {
-   "baseline_seconds": 900,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "macos-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "test-no-mic-linux": {
-   "baseline_seconds": 900,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "ubuntu-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "controller-android": {
-   "baseline_seconds": 600,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "ubuntu-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "controller-ios": {
-   "baseline_seconds": 600,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "macos-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "relay-server": {
-   "baseline_seconds": 180,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "ubuntu-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   },
   "web-console-web-server": {
-   "baseline_seconds": 240,
+   "status": "pending_measurement",
+   "baseline_seconds": null,
    "runner": "ubuntu-latest",
-   "source": "rollout_calibration",
-   "measured_at": "2026-12-24T00:00:00Z"
+   "source": "pending_first_live_ci_calibration",
+   "measured_at": null
   }
  }
 }

@@ -174,7 +174,7 @@ def gate_plan(gate_id: str, root: Path, args: argparse.Namespace, out_dir: Path)
                 "--history",
                 root / "docs/ci/budget-history.json",
             ),
-            "patterns": [r"BUDGET (OK|WARN)"],
+            "patterns": [r"BUDGET (OK|WARN|PENDING)"],
         }]
     raise KeyError(f"unknown gate: {gate_id}")
 
@@ -189,6 +189,7 @@ def execute_gate(
     steps = gate_plan(gate_id, root, args, out_dir)
     results = []
     passed = True
+    pending_gate = False
     for step in steps:
         if "error" in step:
             passed = False
@@ -196,6 +197,7 @@ def execute_gate(
                 "command": step["command"],
                 "returncode": None,
                 "passed": False,
+                "pending": False,
                 "problems": [step["error"]],
                 "stdout": "",
                 "stderr": step["error"],
@@ -204,18 +206,27 @@ def execute_gate(
             continue
         step_started = time.monotonic()
         proc = run_command(root, step["command"])
+        text = proc.stdout + "\n" + proc.stderr
+        step_pending = proc.returncode == 3 and "BUDGET PENDING" in text
         problems = []
-        for pattern in step["patterns"]:
-            problems.extend(checked(pattern, proc.stdout, proc.stderr, proc.returncode))
-        # If rc is non-zero, don't double-report missing patterns as separate noise.
-        if proc.returncode != 0:
-            problems = [p for p in problems if not p.startswith("missing expected")]
-        step_passed = len(problems) == 0
+        if step_pending:
+            for pattern in step["patterns"]:
+                if not re.search(pattern, text, re.M):
+                    problems.append(f"missing expected output pattern: {pattern}")
+        else:
+            for pattern in step["patterns"]:
+                problems.extend(checked(pattern, proc.stdout, proc.stderr, proc.returncode))
+            # If rc is non-zero, don't double-report missing patterns as separate noise.
+            if proc.returncode != 0:
+                problems = [p for p in problems if not p.startswith("missing expected")]
+        step_passed = len(problems) == 0 and not step_pending
         passed = passed and step_passed
+        pending_gate = pending_gate or (step_pending and not problems)
         results.append({
             "command": step["command"],
             "returncode": proc.returncode,
             "passed": step_passed,
+            "pending": step_pending and not problems,
             "problems": problems,
             "stdout": proc.stdout,
             "stderr": proc.stderr,
@@ -228,6 +239,7 @@ def execute_gate(
         "acceptance": gate.acceptance,
         "blocking": gate.blocking,
         "passed": passed,
+        "pending": pending_gate,
         "steps": results,
         "duration_seconds": round(time.monotonic() - started, 4),
     }
@@ -259,6 +271,7 @@ def main(argv: list[str] | None = None) -> int:
 
     reports = []
     failures = []
+    pending = []
     for gate_id in selected:
         report = execute_gate(gate_id, root, args, out_dir)
         reports.append(report)
@@ -267,6 +280,7 @@ def main(argv: list[str] | None = None) -> int:
             f"gate: {gate_id}",
             f"title: {report['title']}",
             f"passed: {report['passed']}",
+            f"pending: {report.get('pending', False)}",
             f"duration_seconds: {report['duration_seconds']}",
         ]
         for index, step in enumerate(report["steps"], 1):
@@ -283,10 +297,17 @@ def main(argv: list[str] | None = None) -> int:
                 lines.append("stderr:")
                 lines.append(step["stderr"].rstrip("\n"))
         log_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        status = "PASS" if report["passed"] else "FAIL"
+        if report["passed"]:
+            status = "PASS"
+        elif report.get("pending"):
+            status = "PENDING"
+            pending.append(gate_id)
+        else:
+            status = "FAIL"
         print(f"{status} {gate_id} ({report['duration_seconds']:.2f}s)")
-        if not report["passed"]:
+        if not report["passed"] and not report.get("pending"):
             failures.append(gate_id)
+        if not report["passed"]:
             for step in report["steps"]:
                 if step["problems"]:
                     print(f"  problems: {'; '.join(step['problems'])}", file=sys.stderr)
@@ -301,6 +322,7 @@ def main(argv: list[str] | None = None) -> int:
         "denominator": len(GATES),
         "selected": len(selected),
         "passed": sum(1 for report in reports if report["passed"]),
+        "pending": pending,
         "failed": failures,
         "reports": reports,
     }
@@ -309,7 +331,7 @@ def main(argv: list[str] | None = None) -> int:
     json_path.write_text(json.dumps(summary, ensure_ascii=True, indent=1) + "\n", encoding="utf-8")
     print(
         f"GATES {summary['passed']}/{summary['selected']} passed "
-        f"(denominator {summary['denominator']}); failed={failures or 'none'}"
+        f"(denominator {summary['denominator']}); pending={pending or 'none'}; failed={failures or 'none'}"
     )
     return 1 if failures else 0
 

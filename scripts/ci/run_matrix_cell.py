@@ -211,6 +211,14 @@ def run_build_cell(
     if rust.returncode != 0:
         return False, seed
     binary = find_binary(workspace)
+    if binary is None or not binary.is_file() or binary.stat().st_size <= 0:
+        steps.append({
+            "name": "binary-check",
+            "command": [],
+            "returncode": 1,
+            "error": "compiled binary is missing or empty",
+        })
+        return False, seed
     dep_info = find_dep_info(workspace)
     collect_command = [
         PYTHON,
@@ -232,8 +240,7 @@ def run_build_cell(
     ]
     if dep_info is not None:
         collect_command.extend(["--dep-info", str(dep_info)])
-    if binary is not None:
-        collect_command.extend(["--binary", str(binary)])
+    collect_command.extend(["--binary", str(binary)])
     collected = run_step("collect-artifacts", collect_command, root, sanitized_env(), timeout, steps)
     return collected.returncode == 0, seed
 

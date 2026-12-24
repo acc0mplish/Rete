@@ -26,13 +26,16 @@ const clientDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const repoRoot = path.resolve(clientDir, "..");
 const viteBin = path.join(clientDir, "node_modules/vite/bin/vite.js");
 
-function build(outDir: string, feature?: string): void {
+function build(outDir: string, feature?: string, profile?: string): void {
   const env = { ...process.env };
   delete env.AIRHAND_FEATURES;
   delete env.AIRHAND_TEST_NO_TERMINAL;
   delete env.AIRHAND_TEST_NO_MIC;
   delete env.AIRHAND_EXCLUDE_MODULES;
+  delete env.AIRHAND_PROFILE;
+  delete env.AIRHAND_BUILD_PROFILE;
   if (feature) env.AIRHAND_FEATURES = feature;
+  if (profile) env.AIRHAND_PROFILE = profile;
   execFileSync(process.execPath, [viteBin, "build", "--outDir", outDir, "--emptyOutDir"], {
     cwd: clientDir,
     env,
@@ -133,23 +136,97 @@ test("route catalog covers the 10 denominator modules and matches the generated 
   }
 });
 
+const PROFILE_FULL_ROUTES = [
+  "terminal",
+  "media.mic",
+  "media.camera",
+  "clipboard.text-image",
+  "clipboard.files",
+  "app.remote",
+  "display.extension",
+];
+
 test("build profile exclusions follow the M0-17 test feature names", () => {
   const full = parseBuildSelection({});
   assert.deepEqual(excludedModuleIds(full), []);
-  assert.equal(activeRouteSpecs(full).length, 10);
+  assert.deepEqual(activeRouteSpecs(full).map((spec) => spec.module), PROFILE_FULL_ROUTES);
 
   const noTerminal = parseBuildSelection({ AIRHAND_TEST_NO_TERMINAL: "1" });
   assert.deepEqual(excludedRouteModuleIds(noTerminal), ["terminal"]);
-  assert.equal(activeRouteSpecs(noTerminal).length, 9);
+  assert.deepEqual(
+    activeRouteSpecs(noTerminal).map((spec) => spec.module),
+    PROFILE_FULL_ROUTES.filter((module) => module !== "terminal"),
+  );
   assert.ok(!activeRouteSpecs(noTerminal).some((spec) => spec.module === "terminal"));
 
   const noMic = parseBuildSelection({ AIRHAND_FEATURES: "profile-full,test-no-mic" });
   assert.deepEqual(excludedRouteModuleIds(noMic), ["media.mic"]);
+  assert.deepEqual(
+    activeRouteSpecs(noMic).map((spec) => spec.module),
+    PROFILE_FULL_ROUTES.filter((module) => module !== "media.mic"),
+  );
+
+  const controller = parseBuildSelection({ AIRHAND_PROFILE: "controller" });
+  assert.deepEqual(activeRouteSpecs(controller).map((spec) => spec.module), PROFILE_FULL_ROUTES);
+  const agent = parseBuildSelection({ AIRHAND_PROFILE: "agent" });
+  assert.deepEqual(activeRouteSpecs(agent).map((spec) => spec.module), ["terminal"]);
+  const relay = parseBuildSelection({ AIRHAND_PROFILE: "relay" });
+  assert.deepEqual(activeRouteSpecs(relay), []);
+  assert.throws(() => activeRouteSpecs(parseBuildSelection({ AIRHAND_PROFILE: "bogus" })));
 
   assert.throws(() => excludedModuleIds(parseBuildSelection({ AIRHAND_EXCLUDE_MODULES: "not.a.module" })));
 });
 
-test("full build emits one lazy chunk boundary for every denominator module", () => {
+test("profile route filtering matches the frozen M0-17 oracle for every build cell", () => {
+  const oracle = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, "crates/airhand-module/seeds/profile_matrix.json"), "utf8"),
+  );
+  const routeIds = new Set<string>(MODULE_ROUTE_DENOMINATOR);
+  for (const cell of oracle.cells) {
+    if (cell.group !== "build") continue;
+    const expected = Object.keys(
+      Object.fromEntries(
+        cell.expected_units
+          .map(([module]: [string, string]) => module)
+          .filter((module: string) => routeIds.has(module))
+          .map((module: string) => [module, true]),
+      ),
+    );
+    const selection = parseBuildSelection({
+      AIRHAND_PROFILE: cell.profile,
+      AIRHAND_FEATURES: cell.exclusion ?? "",
+    });
+    assert.deepEqual(
+      activeRouteSpecs(selection).map((spec) => spec.module).sort(),
+      [...expected].sort(),
+      cell.id,
+    );
+  }
+});
+
+test("profile builds emit only profile-selected lazy chunk boundaries", () => {
+  for (const [profile, expected] of [["controller", PROFILE_FULL_ROUTES], ["agent", ["terminal"]]] as const) {
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), `rete-${profile}-`));
+    try {
+      build(outDir, undefined, profile);
+      const manifest = readManifest(outDir);
+      assert.equal(manifest.profile, profile);
+      assert.deepEqual(manifest.profileRouteModules, expected);
+      const present = manifest.boundaries.filter((boundary: any) => boundary.present).map((boundary: any) => boundary.module);
+      assert.deepEqual([...present].sort(), [...expected].sort());
+      for (const boundary of manifest.boundaries) {
+        if (!expected.includes(boundary.module)) {
+          assert.equal(boundary.present, false, `${profile} leaked pre-entry route ${boundary.module}`);
+          assert.deepEqual(boundary.files, []);
+        }
+      }
+    } finally {
+      fs.rmSync(outDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("full build emits only profile-selected lazy chunk boundaries", () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "rete-full-"));
   try {
     build(outDir);
@@ -158,6 +235,11 @@ test("full build emits one lazy chunk boundary for every denominator module", ()
     assert.equal(manifest.boundaries.length, 10);
     const chunkFiles = new Set<string>();
     for (const boundary of manifest.boundaries) {
+      if (!PROFILE_FULL_ROUTES.includes(boundary.module)) {
+        assert.equal(boundary.present, false, `${boundary.module} is a pre-entry route`);
+        assert.deepEqual(boundary.files, []);
+        continue;
+      }
       assert.equal(boundary.present, true, boundary.module);
       const js = boundary.files.filter((file: string) => file.endsWith(".js"));
       assert.ok(js.length >= 1, `${boundary.module} has no JS chunk`);
@@ -203,7 +285,11 @@ test("test-no-terminal build has no xterm chunk or terminal module code and M0-1
     assert.equal(terminal.present, false);
     assert.deepEqual(terminal.files, []);
     const active = manifest.boundaries.filter((b: any) => b.present);
-    assert.equal(active.length, 9);
+    assert.equal(active.length, 6);
+    assert.deepEqual(
+      active.map((boundary: any) => boundary.module).sort(),
+      PROFILE_FULL_ROUTES.filter((module) => module !== "terminal").sort(),
+    );
     for (const boundary of active) {
       assert.ok(boundary.files.some((file: string) => file.endsWith(".js")), `${boundary.module} has no JS chunk`);
     }
@@ -290,7 +376,7 @@ test("test-no-mic build drops mic-only chunks and encoder code but retains share
     const mic = manifest.boundaries.find((b: any) => b.module === "media.mic");
     assert.equal(mic.present, false);
     assert.deepEqual(mic.files, []);
-    assert.equal(manifest.boundaries.filter((b: any) => b.present).length, 9);
+    assert.equal(manifest.boundaries.filter((b: any) => b.present).length, 6);
 
     const target = pilotTestBuild("test-no-mic");
     for (const pattern of target.exclusive.file_patterns ?? []) {
