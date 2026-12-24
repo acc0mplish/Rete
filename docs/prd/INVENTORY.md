@@ -25,7 +25,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | config 섹션 | 7 | — | — |
 | Action | 21 | — | — |
 | 주소록 필드 | 16 | — | — |
-| 소스 파일 (테스트 제외) | 308 | — | — |
+| 소스 파일 (테스트 제외) | 309 | — | — |
 
 세션 variant 합계는 60종, 데이터그램 합계는 7종이다. `SIGNAL_VERSION`=10, `SESSION_VERSION`=1.
 
@@ -423,12 +423,12 @@ protocol_variants 공동 선언(ModuleStandalone)은 항목 수에 포함되고 
 매니페스트 `role_code_paths` 합집합 103개와 INVENTORY 2절 정규화 경로 103개의 양방향 차집합은 0건이다.
 exact 경로 102개는 파일시스템에 실재한다. glob·`...` 패턴 1개는 각각 1건 이상 매칭한다.
 공유 허용 목록 항목은 8건이며 썩은 예외는 0건이다.
-접두 겹침은 컨테이너 선언 12개에서 156쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 246개 파일이다(전체 피복 파일 328개).
+접두 겹침은 컨테이너 선언 12개에서 156쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 247개 파일이다(전체 피복 파일 329개).
 
 | 잔여 소유 컨테이너 경로 | 소유 모듈 | 잔여 파일 수 | 예시 파일 |
 |---|---|---|---|
 | android/app/src/main/java/app/airhand/android/ui/tv/ | console.tv | 2 | android/app/src/main/java/app/airhand/android/ui/tv/TvActivity.kt |
-| client/src-tauri/src/ | core.ui-shell | 11 | client/src-tauri/src/e2e.rs |
+| client/src-tauri/src/ | core.ui-shell | 12 | client/src-tauri/src/e2e.rs |
 | client/src-tauri/src/awdl/ | system.awdl | 4 | client/src-tauri/src/awdl/helper.c |
 | client/src-tauri/src/clipboard/ | clipboard.text-image | 1 | client/src-tauri/src/clipboard/image.rs |
 | client/src-tauri/src/clipfiles/ | clipboard.files | 7 | client/src-tauri/src/clipfiles/linux.rs |
