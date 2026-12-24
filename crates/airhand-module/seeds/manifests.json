@@ -469,28 +469,7 @@
         "controller": []
       },
       "notice_kinds": [],
-      "shared_fields": [
-        {
-          "record": "device",
-          "field": "quality",
-          "version": 1
-        },
-        {
-          "record": "device",
-          "field": "mouse",
-          "version": 1
-        },
-        {
-          "record": "device",
-          "field": "swap_ctrl_command",
-          "version": 1
-        },
-        {
-          "record": "device",
-          "field": "view_style",
-          "version": 1
-        }
-      ],
+      "shared_fields": [],
       "provisional_declarations": [
         "quality",
         "mouse",
@@ -3903,6 +3882,26 @@
         {
           "record": "device",
           "field": "last_used",
+          "version": 1
+        },
+        {
+          "record": "device",
+          "field": "quality",
+          "version": 1
+        },
+        {
+          "record": "device",
+          "field": "mouse",
+          "version": 1
+        },
+        {
+          "record": "device",
+          "field": "swap_ctrl_command",
+          "version": 1
+        },
+        {
+          "record": "device",
+          "field": "view_style",
           "version": 1
         }
       ],

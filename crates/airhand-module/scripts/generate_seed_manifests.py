@@ -238,6 +238,9 @@ AGENT_PATH_EXCEPTIONS = {
 }
 SYNTHETIC_EXTENSIONS = (60_000, 60_001, 60_002)
 SYNTHETIC_COALESCE = {60_002: "synthetic-coalesce"}
+SEED_VERSION = "0.1.0"
+SHARED_FIELD_RECORD = "device"
+SHARED_FIELD_VERSION = 1
 EXPECTED_SYNTHETIC = {
     60_000: {
         "lanes": ["Control", "Bulk"],
@@ -366,6 +369,69 @@ def parse_provisional_table() -> dict[str, list[str]]:
     if count != 4:
         fail(f"provisional table parsed {count} rows")
     return mapping
+
+
+def parse_provisional_shared_rule() -> tuple[str, str, int]:
+    """Parse PRD-1 section 4's declaration rule for the four provisional fields.
+
+    Returns (declaring module, provisional owner module, PRD-1 line number).
+    The rule says devices.address-book declares the four fields in
+    shared_fields[], while core.controller records provisional ownership.
+    """
+    pattern = re.compile(
+        r"`([^`]+)`이 `shared_fields\[\]`로 선언하되 소유 모듈은 "
+        r"`([^`]+)`이며, `([^`]+)`가 매니페스트 "
+        r"`provisional_declarations\[\]`에"
+    )
+    for line_number, line in enumerate(PRD1.splitlines(), 1):
+        match = pattern.search(line)
+        if match:
+            declarer, owner, provisional_owner = match.groups()
+            if owner != provisional_owner:
+                fail(
+                    "PRD-1 section 4 provisional shared_fields rule has different "
+                    f"owner ({owner}) and provisional module ({provisional_owner})"
+                )
+            return declarer, owner, line_number
+    fail("PRD-1 section 4 provisional shared_fields declaration rule not found")
+
+
+def workspace_package_version() -> str:
+    text = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    section = text.split("[workspace.package]")[1]
+    match = re.search(r'^version\s*=\s*"([^"]+)"', section, re.M)
+    if not match:
+        fail("workspace package version missing from Cargo.toml")
+    return match.group(1)
+
+
+def build_shared_field_declarations(
+    declarations: dict[str, list[str]],
+    provisional: dict[str, list[str]],
+) -> tuple[dict[str, list[str]], str, str, int]:
+    declarations = {
+        module_id: list(fields)
+        for module_id, fields in declarations["shared_fields"].items()
+    }
+    declarer, owner, rule_line = parse_provisional_shared_rule()
+    if set(provisional) != {owner}:
+        fail(
+            f"provisional table modules {sorted(provisional)} differ from PRD rule owner {owner}"
+        )
+    if owner not in declarations:
+        fail(f"provisional owner {owner} has no INVENTORY shared_fields entries")
+    moving = provisional[owner]
+    for field in moving:
+        if field not in declarations[owner]:
+            fail(f"provisional field {field} is not listed under owner {owner}")
+        declarations[owner].remove(field)
+        declarations.setdefault(declarer, []).append(field)
+    declared_fields = [field for fields in declarations.values() for field in fields]
+    if len(declared_fields) != 16 or len(set(declared_fields)) != 16:
+        fail(
+            f"shared_fields declaration count must be 16 unique, got {len(declared_fields)}"
+        )
+    return declarations, declarer, owner, rule_line
 
 
 def parse_appendix_c() -> tuple[dict[str, int], dict[str, int], dict[int, str]]:
@@ -858,7 +924,11 @@ def build_seeds() -> tuple[list[dict], dict]:
     deps_by_module = parse_appendix_h(specs_by_id)
     paths_by_module = parse_inventory_paths()
     declarations = parse_inventory_declarations()
+    shared_field_declarations, provisional_declarer, provisional_owner, provisional_rule_line = (
+        build_shared_field_declarations(declarations, provisional)
+    )
     role_code_paths = build_role_code_paths(specs_by_id, paths_by_module)
+    workspace_version = workspace_package_version()
 
     tag_by_module: dict[str, list[str]] = {}
     for tag, modules in POLICY_TAG_MAP.items():
@@ -908,14 +978,20 @@ def build_seeds() -> tuple[list[dict], dict]:
 
         shared_fields = []
         if not is_new:
-            for field in declarations["shared_fields"].get(module_id, []):
-                shared_fields.append({"record": "device", "field": field, "version": 1})
+            for field in shared_field_declarations.get(module_id, []):
+                shared_fields.append(
+                    {
+                        "record": SHARED_FIELD_RECORD,
+                        "field": field,
+                        "version": SHARED_FIELD_VERSION,
+                    }
+                )
 
         seeds.append(
             {
                 "schema_version": 1,
                 "id": module_id,
-                "version": "0.1.0",
+                "version": SEED_VERSION,
                 "kind": spec["kind"],
                 "depends_on": deps_by_module[module_id],
                 "conflicts_with": [],
@@ -970,6 +1046,11 @@ def build_seeds() -> tuple[list[dict], dict]:
         "paths_by_module": paths_by_module,
         "permissions": permission_table,
         "specs": specs,
+        "shared_field_declarations": shared_field_declarations,
+        "shared_field_declarer": provisional_declarer,
+        "shared_field_owner": provisional_owner,
+        "shared_field_rule_line": provisional_rule_line,
+        "workspace_version": workspace_version,
     }
     return seeds, meta
 
@@ -1201,6 +1282,34 @@ def validate_and_measure(seeds: list[dict], meta: dict) -> dict:
                 declared[seed["id"]] = values
         if not declared:
             fail(f"declaration field {field} is empty in every seed")
+
+    # Exact shared_fields owner/field mapping and PRD-1 section 4 declaration rule.
+    expected_shared = {
+        seed["id"]: [
+            entry["field"]
+            for entry in seed["shared_fields"]
+        ]
+        for seed in seeds
+    }
+    expected_owner = meta["shared_field_owner"]
+    expected_declarer = meta["shared_field_declarer"]
+    for module_id, fields in meta["shared_field_declarations"].items():
+        if expected_shared.get(module_id, []) != fields:
+            fail(f"shared_fields mapping drift for {module_id}")
+    if expected_shared.get(expected_owner, []) != []:
+        fail(f"{expected_owner}.shared_fields must be empty")
+    provisional_fields = [
+        field
+        for seed in seeds
+        if seed["id"] == expected_owner
+        for field in seed["provisional_declarations"]
+    ]
+    declarer_fields = expected_shared.get(expected_declarer, [])
+    for field in provisional_fields:
+        if field not in declarer_fields:
+            fail(f"{expected_declarer}.shared_fields missing provisional field {field}")
+    if [seed["id"] for seed in seeds if seed["shared_fields"] and seed["id"] == expected_owner]:
+        fail(f"{expected_owner} must not declare shared_fields")
     return totals
 
 
@@ -1221,9 +1330,9 @@ FIELD_SOURCES = [
     ),
     (
         "version",
-        "value source + E-03 default",
-        "PRD-1 section 7 E-03 field table",
-        "Module package SemVer; no per-module package manifest exists yet, so the E-03 fallback 0.1.0 applies to all 61.",
+        "value source + assumption",
+        "PRD-1 section 7 E-03 field table; M0-04 gate decision M0-04-1",
+        "No per-module package manifest exists at M0-04; the existing monorepo workspace package version (0.5.7 in Cargo.toml) is not a per-module package version, so the E-03 fallback 0.1.0 is applied to all 61 as an explicit M0 assumption.",
     ),
     (
         "kind",
@@ -1323,15 +1432,15 @@ FIELD_SOURCES = [
     ),
     (
         "shared_fields",
-        "value source",
-        "INVENTORY section 6 address-book fields; PRD-1 section 4 provisional table",
-        "16 [[device]] fields declared by their INVENTORY owner module with record=device and version=1; new modules empty.",
+        "value source + assumption",
+        "PRD-1 section 4 provisional declaration rule; INVENTORY section 6 address-book fields; M0-04 gate decision M0-04-2",
+        "16 [[device]] fields: devices.address-book declares its 8 INVENTORY fields plus the 4 provisional boundary fields (12 total) per PRD-1 section 4; display.privacy, session.host-mute and display.virtual declare their fields; core.controller.shared_fields is empty. record=device and version=1 are frozen by M0 (M0-04-2).",
     ),
     (
         "provisional_declarations",
         "value source",
         "PRD-1 section 4 provisional table",
-        "core.controller declares quality, mouse, swap_ctrl_command and view_style; all other modules empty.",
+        "core.controller (provisional owner only) declares quality, mouse, swap_ctrl_command and view_style; the four fields are declared in devices.address-book.shared_fields per PRD-1 section 4; all other modules empty.",
     ),
     (
         "read_only_semantics",
@@ -1457,7 +1566,7 @@ DECL_SOURCES = {
     "actions": "INVENTORY section 5",
     "advertised_actions": "PRD-2 appendix I",
     "notice_kinds": "INVENTORY section 7",
-    "shared_fields": "INVENTORY section 6",
+    "shared_fields": "PRD-1 section 4 + INVENTORY section 6",
     "provisional_declarations": "PRD-1 section 4",
     "read_only_semantics": "PRD-1 section 6",
     "session_modes": "PRD-1 residual table",
@@ -1544,9 +1653,17 @@ def render_doc(seeds: list[dict], meta: dict, totals: dict) -> str:
         "- 재현: `python3 crates/airhand-module/scripts/generate_seed_manifests.py --check`.",
         "- 시드 검증: `cargo test -p airhand-module`의 seed_manifests 테스트가 61종 M0-02 검증과 extension_id·entitlement 대조를 수행한다.",
         "",
+        "## M0 gate decisions and assumptions",
+        "",
+        "| ID | Decision | Evidence / consumer consequence |",
+        "|---|---|---|",
+        f"| M0-04-1 | Existing monorepo workspace packages are not per-module packages; the E-03 fallback `version = \"{SEED_VERSION}\"` applies to all 61 seeds. | `Cargo.toml` `[workspace.package] version = \"{meta['workspace_version']}\"` is a monorepo package version; no per-module Cargo.toml or package.json exists at M0-04. Consumers must treat `version = \"{SEED_VERSION}\"` as an M0 gate assumption; per-module packaging in M2 revisits this under the E-03 rule. |",
+        f"| M0-04-2 | `shared_fields.record = \"{SHARED_FIELD_RECORD}\"` and `shared_fields.version = {SHARED_FIELD_VERSION}` are frozen by M0. | `[[device]]` is the address-book record in INVENTORY section 6 and PRD-1 section 4. No per-record manifest exists yet, so version {SHARED_FIELD_VERSION} is the initial M0 record version assumption; the first consumer (M1 pairing, M2 address book) keeps it or declares an explicit migration. |",
+        f"| M0-04-3 | Four provisional address-book fields (`quality`, `mouse`, `swap_ctrl_command`, `view_style`) are declared by `devices.address-book.shared_fields` (12 fields total) while ownership is marked by `core.controller.provisional_declarations`; `core.controller.shared_fields` is empty. | PRD-1 section 4 line {meta['shared_field_rule_line']} provisional declaration rule: `devices.address-book` declares them in `shared_fields[]`, owner module is `core.controller`, and `core.controller` lists them in `provisional_declarations[]`. |",
+        "",
         "## 필드별 값 원본 표 (39필드 전수)",
         "",
-        "`Basis`는 값 원본(`value source`)인지 E-03 기본값(`E-03 default`)인지 표시한다. 둘 다 쓰는 필드는 `value source + E-03 default`로 표시한다. `Seed coverage`는 생성된 61종 시드에서 집계한 값이다.",
+        "`Basis`는 값 원본(`value source`), E-03 기본값(`E-03 default`), 둘 다(`value source + E-03 default`), 또는 값 원본에 M0 게이트 가정이 결합된 경우(`value source + assumption`)를 표시한다. `Seed coverage`는 생성된 61종 시드에서 집계한 값이다.",
         "",
         "| 필드 | Basis | 값 원본 | 적용 규칙 | Seed coverage |",
         "|---|---|---|---|---|",
@@ -1619,7 +1736,7 @@ def render_doc(seeds: list[dict], meta: dict, totals: dict) -> str:
         elif field == "kind":
             coverage = "61/61 catalog kinds"
         elif field == "version":
-            coverage = "61/61 0.1.0"
+            coverage = f"61/61 {SEED_VERSION}"
         elif field == "schema_version":
             coverage = "61/61 1"
         elif field in ("settings_version", "data_version"):

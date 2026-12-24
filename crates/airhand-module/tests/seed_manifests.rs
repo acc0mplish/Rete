@@ -305,6 +305,107 @@ fn entitlement_is_ui_branding_only_and_product_catalog_matches_prd3() {
 }
 
 #[test]
+fn shared_fields_owner_mapping_follows_prd1_section4_rule() {
+    let manifests = seeds::seed_manifests();
+    let expected: [(&str, &[&str]); 5] = [
+        (
+            "devices.address-book",
+            &[
+                "server",
+                "code",
+                "alias",
+                "name",
+                "os",
+                "resume",
+                "host_key",
+                "last_used",
+                "quality",
+                "mouse",
+                "swap_ctrl_command",
+                "view_style",
+            ],
+        ),
+        ("core.controller", &[]),
+        ("display.privacy", &["auto_privacy"]),
+        ("session.host-mute", &["auto_host_mute"]),
+        ("display.virtual", &["virtual_display", "virtual_layout"]),
+    ];
+    for (id, fields) in expected {
+        let manifest = manifests
+            .iter()
+            .find(|m| m.id.as_str() == id)
+            .unwrap_or_else(|| panic!("missing module {id}"));
+        let actual: Vec<&str> = manifest
+            .shared_fields
+            .iter()
+            .map(|field| field.field.as_str())
+            .collect();
+        assert_eq!(actual, fields, "{id} shared_fields ownership");
+        for field in &manifest.shared_fields {
+            assert_eq!(field.record, "device", "{id} shared field record");
+            assert_eq!(field.version, 1, "{id} shared field version");
+        }
+    }
+    for manifest in &manifests {
+        if !expected.iter().any(|(id, _)| *id == manifest.id.as_str()) {
+            assert!(
+                manifest.shared_fields.is_empty(),
+                "{} must not declare shared_fields",
+                manifest.id
+            );
+        }
+    }
+    let mut declared: Vec<&str> = manifests
+        .iter()
+        .flat_map(|manifest| {
+            manifest
+                .shared_fields
+                .iter()
+                .map(|field| field.field.as_str())
+        })
+        .collect();
+    declared.sort_unstable();
+    let mut unique = declared.clone();
+    unique.dedup();
+    assert_eq!(declared.len(), 16);
+    assert_eq!(unique.len(), 16);
+
+    let core_controller = manifests
+        .iter()
+        .find(|m| m.id.as_str() == "core.controller")
+        .unwrap();
+    assert!(core_controller.shared_fields.is_empty());
+    assert_eq!(
+        core_controller.provisional_declarations,
+        vec![
+            "quality".to_owned(),
+            "mouse".to_owned(),
+            "swap_ctrl_command".to_owned(),
+            "view_style".to_owned()
+        ]
+    );
+
+    // PRD-1 section 4 line 118: devices.address-book declares the four
+    // provisional fields in shared_fields[], while core.controller only
+    // records them in provisional_declarations[].
+    let prd1_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/prd/PRD-1-module-foundation.md");
+    let prd1 = fs::read_to_string(&prd1_path)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", prd1_path.display()));
+    let found = prd1
+        .lines()
+        .enumerate()
+        .find(|(_, line)| {
+            line.contains("`devices.address-book`")
+                && line.contains("`shared_fields[]`로 선언하되")
+                && line.contains("소유 모듈은 `core.controller`")
+                && line.contains("`provisional_declarations[]`에")
+        })
+        .expect("PRD-1 section 4 provisional shared_fields rule");
+    assert_eq!(found.0 + 1, 118, "PRD-1 section 4 provisional rule line");
+}
+
+#[test]
 fn field_source_table_covers_all_39_fields_without_empty_rows() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/prd/M0-04-seed-sources.md");
     let document = fs::read_to_string(&path)
@@ -328,7 +429,10 @@ fn field_source_table_covers_all_39_fields_without_empty_rows() {
         assert!(
             matches!(
                 cells[1],
-                "value source" | "E-03 default" | "value source + E-03 default"
+                "value source"
+                    | "E-03 default"
+                    | "value source + E-03 default"
+                    | "value source + assumption"
             ),
             "unexpected basis {:?} for {field}",
             cells[1]
@@ -341,9 +445,24 @@ fn field_source_table_covers_all_39_fields_without_empty_rows() {
     assert_eq!(fields, SCHEMA_FIELDS);
     assert_eq!(fields.len(), 39);
 
+    // Gate decisions and assumptions must be explicit for consumers.
+    assert!(document.contains("## M0 gate decisions and assumptions"));
+    assert!(
+        document.contains(
+            "| M0-04-1 | Existing monorepo workspace packages are not per-module packages"
+        )
+    );
+    assert!(document.contains("is a monorepo package version"));
+    assert!(document.contains("M0 gate assumption"));
+    assert!(document.contains("| M0-04-2 | `shared_fields.record = \"device\"` and `shared_fields.version = 1` are frozen by M0. |"));
+    assert!(document.contains("| M0-04-3 | Four provisional address-book fields"));
+    assert!(document.contains("PRD-1 section 4 line 118 provisional declaration rule"));
+
     // Every non-empty declaration table row is present for core.controller's
     // provisional markers and the extension assignment totals are listed.
     assert!(document.contains("| `core.controller` | `provisional_declarations` | quality, mouse, swap_ctrl_command, view_style |"));
+    assert!(document.contains("| `devices.address-book` | `shared_fields` | device.server@1; device.code@1; device.alias@1; device.name@1; device.os@1; device.resume@1; device.host_key@1; device.last_used@1; device.quality@1; device.mouse@1; device.swap_ctrl_command@1; device.view_style@1 |"));
+    assert!(!document.contains("| `core.controller` | `shared_fields` |"));
     assert!(document.contains("| 광고 대상 (`protocol.extension_id`) | 18 |"));
     assert!(document.contains("| tombstone (`tombstone_extension_id`) | 14 |"));
     assert!(document.contains("| 배정 없음 (둘 다 null) | 29 |"));

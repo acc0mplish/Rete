@@ -8,15 +8,23 @@
 - 재현: `python3 crates/airhand-module/scripts/generate_seed_manifests.py --check`.
 - 시드 검증: `cargo test -p airhand-module`의 seed_manifests 테스트가 61종 M0-02 검증과 extension_id·entitlement 대조를 수행한다.
 
+## M0 gate decisions and assumptions
+
+| ID | Decision | Evidence / consumer consequence |
+|---|---|---|
+| M0-04-1 | Existing monorepo workspace packages are not per-module packages; the E-03 fallback `version = "0.1.0"` applies to all 61 seeds. | `Cargo.toml` `[workspace.package] version = "0.5.7"` is a monorepo package version; no per-module Cargo.toml or package.json exists at M0-04. Consumers must treat `version = "0.1.0"` as an M0 gate assumption; per-module packaging in M2 revisits this under the E-03 rule. |
+| M0-04-2 | `shared_fields.record = "device"` and `shared_fields.version = 1` are frozen by M0. | `[[device]]` is the address-book record in INVENTORY section 6 and PRD-1 section 4. No per-record manifest exists yet, so version 1 is the initial M0 record version assumption; the first consumer (M1 pairing, M2 address book) keeps it or declares an explicit migration. |
+| M0-04-3 | Four provisional address-book fields (`quality`, `mouse`, `swap_ctrl_command`, `view_style`) are declared by `devices.address-book.shared_fields` (12 fields total) while ownership is marked by `core.controller.provisional_declarations`; `core.controller.shared_fields` is empty. | PRD-1 section 4 line 118 provisional declaration rule: `devices.address-book` declares them in `shared_fields[]`, owner module is `core.controller`, and `core.controller` lists them in `provisional_declarations[]`. |
+
 ## 필드별 값 원본 표 (39필드 전수)
 
-`Basis`는 값 원본(`value source`)인지 E-03 기본값(`E-03 default`)인지 표시한다. 둘 다 쓰는 필드는 `value source + E-03 default`로 표시한다. `Seed coverage`는 생성된 61종 시드에서 집계한 값이다.
+`Basis`는 값 원본(`value source`), E-03 기본값(`E-03 default`), 둘 다(`value source + E-03 default`), 또는 값 원본에 M0 게이트 가정이 결합된 경우(`value source + assumption`)를 표시한다. `Seed coverage`는 생성된 61종 시드에서 집계한 값이다.
 
 | 필드 | Basis | 값 원본 | 적용 규칙 | Seed coverage |
 |---|---|---|---|---|
 | `schema_version` | value source | PRD-1 section 7 schema block | M0 freezes 1 for all 61 seeds. | 61/61 1 |
 | `id` | value source | PRD-1 section 7 61-module table | 61 catalog ids in PRD table order. | 61/61 values |
-| `version` | value source + E-03 default | PRD-1 section 7 E-03 field table | Module package SemVer; no per-module package manifest exists yet, so the E-03 fallback 0.1.0 applies to all 61. | 61/61 0.1.0 |
+| `version` | value source + assumption | PRD-1 section 7 E-03 field table; M0-04 gate decision M0-04-1 | No per-module package manifest exists at M0-04; the existing monorepo workspace package version (0.5.7 in Cargo.toml) is not a per-module package version, so the E-03 fallback 0.1.0 is applied to all 61 as an explicit M0 assumption. | 61/61 0.1.0 |
 | `kind` | value source | PRD-1 section 7 61-module table | Kind copied from the 61-module table. | 61/61 catalog kinds |
 | `depends_on` | value source | PRD-1 appendix H | Existing modules take appendix H rows with build_when/runtime_when expanded; the 13 new modules (including ui.branding) keep the pre-entry empty list rule. | 38 identifiers in 23/61 modules |
 | `conflicts_with` | E-03 default | PRD-1 section 7 E-03 field table | Empty list for all 61 seeds. | 0/61 non-empty (all []) |
@@ -33,8 +41,8 @@
 | `actions` | value source | INVENTORY section 5 Action variants | 21 Action variant names owned by existing modules; new modules keep the pre-entry empty list. | 21 identifiers in 14/61 modules |
 | `advertised_actions` | value source | PRD-2 appendix I | Host and controller arrays with global bit positions for the 18 advertised modules; empty lists for tombstones and non-advertised modules. | 18/61 non-empty |
 | `notice_kinds` | value source | INVENTORY section 7 Notice kinds | 9 Notice variant names owned by existing modules; new modules keep the pre-entry empty list. | 9 identifiers in 6/61 modules |
-| `shared_fields` | value source | INVENTORY section 6 address-book fields; PRD-1 section 4 provisional table | 16 [[device]] fields declared by their INVENTORY owner module with record=device and version=1; new modules empty. | 16 identifiers in 5/61 modules |
-| `provisional_declarations` | value source | PRD-1 section 4 provisional table | core.controller declares quality, mouse, swap_ctrl_command and view_style; all other modules empty. | 4 identifiers in 1/61 modules |
+| `shared_fields` | value source + assumption | PRD-1 section 4 provisional declaration rule; INVENTORY section 6 address-book fields; M0-04 gate decision M0-04-2 | 16 [[device]] fields: devices.address-book declares its 8 INVENTORY fields plus the 4 provisional boundary fields (12 total) per PRD-1 section 4; display.privacy, session.host-mute and display.virtual declare their fields; core.controller.shared_fields is empty. record=device and version=1 are frozen by M0 (M0-04-2). | 16 identifiers in 4/61 modules |
+| `provisional_declarations` | value source | PRD-1 section 4 provisional table | core.controller (provisional owner only) declares quality, mouse, swap_ctrl_command and view_style; the four fields are declared in devices.address-book.shared_fields per PRD-1 section 4; all other modules empty. | 4 identifiers in 1/61 modules |
 | `read_only_semantics` | value source | PRD-1 section 6 read_only semantics table | Table value for the 10 listed modules; None for the other 51 seeds. | 10/61 Some, 51/61 None |
 | `advertise_priority` | value source | PRD-1 section 7 E-03 field table | 1 for the 18 advertised modules; 0 for tombstones and non-advertised modules. | 18 value 1, 43 value 0 |
 | `session_modes` | value source | PRD-1 section 7 residual table | Listed modules use the frozen list; the remaining modules use the empty list. | 14/61 non-empty |
@@ -79,7 +87,6 @@
 | `core.controller` | `depends_on` | codec.riv:Controller; session.diagnostics:Controller; media.metal-decode:Controller build[Macos/Controller/Controller] | PRD-1 appendix H |
 | `core.controller` | `protocol_variants` | ControllerMsg::Settings, ControllerMsg::RequestKeyframe, ControllerMsg::SelectDisplay, ControllerMsg::View | INVENTORY sections 3, 4, 7 |
 | `core.controller` | `config_keys` | software_cursor | INVENTORY section 6 |
-| `core.controller` | `shared_fields` | device.quality@1; device.mouse@1; device.swap_ctrl_command@1; device.view_style@1 | INVENTORY section 6 |
 | `core.controller` | `provisional_declarations` | quality, mouse, swap_ctrl_command, view_style | PRD-1 section 4 |
 | `core.controller` | `role_code_paths` | controller=[client/src/lib/,crates/airhand-link/src/controller/] | PRD-1 section 7 + INVENTORY section 2 |
 | `core.controller` | `settings_schema` | software_cursor:Bool | PRD-1 settings schema + config.rs |
@@ -160,7 +167,7 @@
 | `display.virtual` | `config_keys` | virtual_display_gpu | INVENTORY section 6 |
 | `display.virtual` | `actions` | SetVirtualDisplayGpu | INVENTORY section 5 |
 | `display.virtual` | `advertised_actions` | host=[create,remove] controller=[,] | PRD-2 appendix I |
-| `display.virtual` | `shared_fields` | device.virtual_display@1; device.virtual_layout@1 | INVENTORY section 6 |
+| `display.virtual` | `shared_fields` | device.virtual_display@1; device.virtual_layout@1 | PRD-1 section 4 + INVENTORY section 6 |
 | `display.virtual` | `read_only_semantics` | ViewOnly | PRD-1 section 6 |
 | `display.virtual` | `role_code_paths` | host=[client/src-tauri/src/host/virtual_display/,client/src/components/VirtualDisplayPanel.tsx]; controller=[client/src/components/VirtualDisplayPanel.tsx] | PRD-1 section 7 + INVENTORY section 2 |
 | `display.virtual` | `settings_schema` | virtual_display_gpu:String(max_bytes=256) | PRD-1 settings schema + config.rs |
@@ -170,7 +177,7 @@
 | `display.privacy` | `config_keys` | privacy_mode, privacy_on_start, privacy_saver, privacy_saver_usb | INVENTORY section 6 |
 | `display.privacy` | `actions` | SetPrivacySettings | INVENTORY section 5 |
 | `display.privacy` | `advertised_actions` | host=[apply,release] controller=[,] | PRD-2 appendix I |
-| `display.privacy` | `shared_fields` | device.auto_privacy@1 | INVENTORY section 6 |
+| `display.privacy` | `shared_fields` | device.auto_privacy@1 | PRD-1 section 4 + INVENTORY section 6 |
 | `display.privacy` | `role_code_paths` | host=[client/src-tauri/src/host/virtual_display/] | PRD-1 section 7 + INVENTORY section 2 |
 | `display.privacy` | `settings_schema` | privacy_mode:Bool; privacy_on_start:Bool; privacy_saver:Bool; privacy_saver_usb:Bool | PRD-1 settings schema + config.rs |
 | `display.extension` | `depends_on` | display.topology:Host | PRD-1 appendix H |
@@ -234,7 +241,7 @@
 | `session.device-action` | `role_code_paths` | host=[client/src-tauri/src/host/device_action.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `session.host-mute` | `tombstone_extension_id` | 15 | PRD-2 appendix C |
 | `session.host-mute` | `protocol_variants` | HostMsg::HostMute, ControllerMsg::HostMute | INVENTORY sections 3, 4, 7 |
-| `session.host-mute` | `shared_fields` | device.auto_host_mute@1 | INVENTORY section 6 |
+| `session.host-mute` | `shared_fields` | device.auto_host_mute@1 | PRD-1 section 4 + INVENTORY section 6 |
 | `session.host-mute` | `session_modes` | Desktop, Extension | PRD-1 residual table |
 | `session.host-mute` | `role_code_paths` | host=[client/src-tauri/src/host/audio/mute.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `session.direct` | `depends_on` | core.link:Host; core.link:Controller | PRD-1 appendix H |
@@ -253,7 +260,7 @@
 | `devices.address-book` | `tombstone_extension_id` | 19 | PRD-2 appendix C |
 | `devices.address-book` | `commands` | devices_load, devices_save | INVENTORY section 5 |
 | `devices.address-book` | `config_keys` | device | INVENTORY section 6 |
-| `devices.address-book` | `shared_fields` | device.server@1; device.code@1; device.alias@1; device.name@1; device.os@1; device.resume@1; device.host_key@1; device.last_used@1 | INVENTORY section 6 |
+| `devices.address-book` | `shared_fields` | device.server@1; device.code@1; device.alias@1; device.name@1; device.os@1; device.resume@1; device.host_key@1; device.last_used@1; device.quality@1; device.mouse@1; device.swap_ctrl_command@1; device.view_style@1 | PRD-1 section 4 + INVENTORY section 6 |
 | `devices.address-book` | `role_code_paths` | local=[client/src-tauri/src/devices.rs,client/src/components/DeviceList.tsx,client/src/lib/devices.ts] | PRD-1 section 7 + INVENTORY section 2 |
 | `system.update` | `tombstone_extension_id` | 20 | PRD-2 appendix C |
 | `system.update` | `commands` | update_status, update_check, update_install, update_open_page, update_set_channel, update_set_proxy, update_set_auto_check | INVENTORY section 5 |

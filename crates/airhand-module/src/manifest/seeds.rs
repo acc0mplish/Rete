@@ -401,28 +401,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
                 controller: Vec::new(),
             },
             notice_kinds: Vec::new(),
-            shared_fields: vec![
-                SharedField {
-                    record: "device".to_owned(),
-                    field: "quality".to_owned(),
-                    version: 1,
-                },
-                SharedField {
-                    record: "device".to_owned(),
-                    field: "mouse".to_owned(),
-                    version: 1,
-                },
-                SharedField {
-                    record: "device".to_owned(),
-                    field: "swap_ctrl_command".to_owned(),
-                    version: 1,
-                },
-                SharedField {
-                    record: "device".to_owned(),
-                    field: "view_style".to_owned(),
-                    version: 1,
-                },
-            ],
+            shared_fields: Vec::new(),
             provisional_declarations: vec![
                 "quality".to_owned(),
                 "mouse".to_owned(),
@@ -3360,6 +3339,26 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
                 SharedField {
                     record: "device".to_owned(),
                     field: "last_used".to_owned(),
+                    version: 1,
+                },
+                SharedField {
+                    record: "device".to_owned(),
+                    field: "quality".to_owned(),
+                    version: 1,
+                },
+                SharedField {
+                    record: "device".to_owned(),
+                    field: "mouse".to_owned(),
+                    version: 1,
+                },
+                SharedField {
+                    record: "device".to_owned(),
+                    field: "swap_ctrl_command".to_owned(),
+                    version: 1,
+                },
+                SharedField {
+                    record: "device".to_owned(),
+                    field: "view_style".to_owned(),
                     version: 1,
                 },
             ],
