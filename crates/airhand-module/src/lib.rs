@@ -18,6 +18,7 @@
 //! * [`identity`]: identity schema, registration-proof verification, group
 //!   membership, pinning/revocation/clone decisions and server authentication.
 //! * [`adapter`]: input adapter ports (policy, entitlement, capability).
+//! * [`assembly`]: pure decision input assembly and session mode gate.
 //!
 //! The dependency allowlist is empty; `scripts/check-deps.py` verifies that
 //! `airhand-module` has zero IO or cryptography dependencies.
@@ -26,6 +27,7 @@
 #![warn(missing_docs)]
 
 pub mod adapter;
+pub mod assembly;
 pub mod audit;
 pub mod constraints;
 pub mod decision;
