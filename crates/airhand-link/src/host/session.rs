@@ -27,8 +27,8 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use airhand_module::assembly::SessionAdmission;
-use airhand_module::decision::Decision;
+use airhand_module::assembly::{ModuleModeDecision, SessionAdmission};
+use airhand_module::decision::{Decision, SnapshotExceptionKind};
 use airhand_module::reason::ReasonCode;
 use airhand_proto::handshake::{DeviceAction, SessionMode};
 use airhand_proto::session::{
@@ -42,7 +42,7 @@ use tracing::{info, warn};
 
 use crate::enforcement::{
     EnforcementHub, EnforcementSignal, ModuleKey, SessionModeEnforcer, SnapshotSupervisor,
-    SubsessionTermination, mode_support, unix_now,
+    SubsessionTermination, is_gamepad_event, mode_support, module_extension_id, unix_now,
 };
 use super::queue::Outbox;
 use super::streams::{Admitted, ControllerReceiver, HostStreams, Writer};
@@ -613,6 +613,7 @@ async fn drive<P: Platform>(
     let mut signals = enforcement.as_ref().map(|hub| hub.subscribe());
     let mut deadline_at = next_deadline_instant(&snapshots);
     let mut mic_active = false;
+    let mut pending_terminals: Vec<PendingTerminal> = Vec::new();
 
     loop {
         if kick.has_changed().unwrap_or(false) {
@@ -725,6 +726,7 @@ async fn drive<P: Platform>(
                             #[cfg(not(feature = "test-no-terminal"))]
                             terms,
                             &mut mic_active,
+                            &mut pending_terminals,
                         )
                         .await?;
                         deadline_at = next_deadline_instant(&snapshots);
@@ -769,7 +771,40 @@ async fn drive<P: Platform>(
                                     }
                                 }
                                 Some(Decision::Pending { .. }) => {
-                                    // Pending modules must not start before approval.
+                                    // Pending terminal requests wait for approval and are
+                                    // tracked until approval expiry/termination. The remote
+                                    // approval channel (M1 #35) owns grant delivery.
+                                    if let TermRequest::Open { id, .. } = &r {
+                                        let id = *id;
+                                        if !pending_terminals
+                                            .iter()
+                                            .any(|pending| pending.terminal_id == id)
+                                        {
+                                            let mut request_id: [u8; 16] = rand::random();
+                                            if request_id == [0; 16] {
+                                                request_id[0] = 1;
+                                            }
+                                            pending_terminals.push(PendingTerminal {
+                                                request_id,
+                                                terminal_id: id,
+                                            });
+                                            let extension_id =
+                                                airhand_module::manifest::catalog::extension_id(
+                                                    "terminal",
+                                                )
+                                                .unwrap_or(0);
+                                            let _ = out.send(&HostMsg::ApprovalNotice(
+                                                airhand_proto::session::ApprovalNotice {
+                                                    request_id,
+                                                    extension_id,
+                                                    subsession_id: 0,
+                                                    approval_generation: 1,
+                                                    terminal_id: id,
+                                                    state: 0,
+                                                },
+                                            ));
+                                        }
+                                    }
                                 }
                                 Some(Decision::Deny { reason }) => {
                                     super::terminal::refuse(out, &r, reason);
@@ -837,12 +872,50 @@ async fn drive<P: Platform>(
                             }
                         }
                     }
-                    Some(req) if (view_only || *policy.borrow()) && !req.allowed_for_viewer() => {}
-                    Some(req) => platform.request(req).await?,
+                    Some(req) => {
+                        if (view_only || *policy.borrow()) && !req.allowed_for_viewer() {
+                            continue;
+                        }
+                        let effective = if view_only { SessionMode::ViewOnly } else { admitted.mode };
+                        let mut req = req;
+                        if let Request::Input(events) = &mut req {
+                            if events.iter().any(is_gamepad_event)
+                                && !enforcer.module_allowed("input.gamepad", effective, None)
+                            {
+                                events.retain(|event| !is_gamepad_event(event));
+                                if events.is_empty() {
+                                    continue;
+                                }
+                            }
+                        }
+                        if let Some(module) = request_module(&req) {
+                            match enforcer.check_wire_module(module, effective, None) {
+                                ModuleModeDecision::Allow => {}
+                                ModuleModeDecision::Deny { reason } => {
+                                    if let Request::ClipboardFiles(offer) = &req {
+                                        offer.ready();
+                                    }
+                                    send_module_refusal(out, module, 0, 0, reason);
+                                    continue;
+                                }
+                            }
+                        }
+                        platform.request(req).await?;
+                    }
                 }
             }
-            signal = next_enforcement_signal(&mut signals), if signals.is_some() => {
-                let terminations = snapshots.on_signal(&signal);
+            read = next_enforcement_signal(&mut signals), if signals.is_some() => {
+                let terminations = match read {
+                    EnforcementRead::Signal(signal) => snapshots.on_signal(&signal),
+                    EnforcementRead::Lagged(skipped) => {
+                        warn!(
+                            session_id,
+                            skipped,
+                            "enforcement signal receiver lagged; failing closed for active snapshots"
+                        );
+                        snapshots.on_lagged(unix_now())
+                    }
+                };
                 apply_terminations(
                     terminations,
                     session_id,
@@ -852,6 +925,7 @@ async fn drive<P: Platform>(
                     #[cfg(not(feature = "test-no-terminal"))]
                     terms,
                     &mut mic_active,
+                    &mut pending_terminals,
                 )
                 .await?;
                 deadline_at = next_deadline_instant(&snapshots);
@@ -867,6 +941,7 @@ async fn drive<P: Platform>(
                     #[cfg(not(feature = "test-no-terminal"))]
                     terms,
                     &mut mic_active,
+                    &mut pending_terminals,
                 )
                 .await?;
                 deadline_at = next_deadline_instant(&snapshots);
@@ -901,14 +976,21 @@ async fn drive<P: Platform>(
     }
 }
 
+enum EnforcementRead {
+    Signal(EnforcementSignal),
+    Lagged(u64),
+}
+
 async fn next_enforcement_signal(
     receiver: &mut Option<tokio::sync::broadcast::Receiver<EnforcementSignal>>,
-) -> EnforcementSignal {
+) -> EnforcementRead {
     loop {
         match receiver {
             Some(rx) => match rx.recv().await {
-                Ok(signal) => return signal,
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Ok(signal) => return EnforcementRead::Signal(signal),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                    return EnforcementRead::Lagged(skipped);
+                }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                     *receiver = None;
                 }
@@ -916,6 +998,35 @@ async fn next_enforcement_signal(
             None => std::future::pending().await,
         }
     }
+}
+
+/// Maps a module-backed host request to its manifest module for the session
+/// mode gate. Non-module core requests return `None`.
+fn request_module(req: &Request) -> Option<&'static str> {
+    match req {
+        Request::Application(_) | Request::ResizeApplication { .. } => Some("app.remote"),
+        Request::Clipboard(_) => Some("clipboard.text-image"),
+        Request::ClipboardFiles(_) => Some("clipboard.files"),
+        Request::Audio(_) => Some("media.audio"),
+        Request::HostMute(_) => Some("session.host-mute"),
+        Request::Annotate { .. } => Some("session.annotation"),
+        Request::Mic(_) => Some("media.mic"),
+        Request::Camera(_) | Request::CameraFrame { .. } => Some("media.camera"),
+        Request::Privacy(_) => Some("display.privacy"),
+        Request::Extend(_) | Request::OrientExtension(_) | Request::PositionExtension(_) => {
+            Some("display.extension")
+        }
+        Request::VirtualDisplay(_) | Request::VirtualLayout(_) => Some("display.virtual"),
+        #[cfg(not(feature = "test-no-terminal"))]
+        Request::Terminal(_) => Some("terminal"),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PendingTerminal {
+    request_id: [u8; 16],
+    terminal_id: u32,
 }
 
 async fn sleep_until_deadline(deadline: Option<tokio::time::Instant>) {
@@ -939,7 +1050,7 @@ fn send_module_refusal(
     terminal_id: u32,
     reason: ReasonCode,
 ) {
-    if let Some(extension_id) = airhand_module::manifest::catalog::extension_id(module) {
+    if let Some(extension_id) = module_extension_id(module) {
         let _ = out.send(&HostMsg::ModuleRefusal(ModuleRefusal {
             extension_id,
             subsession_id,
@@ -957,10 +1068,19 @@ async fn apply_terminations<P: Platform>(
     out: &Outbox,
     #[cfg(not(feature = "test-no-terminal"))] terms: &mut Option<SessionTerms>,
     mic_active: &mut bool,
+    pending_terminals: &mut Vec<PendingTerminal>,
 ) -> Result<()> {
     for termination in terminations {
         let module = termination.key.module.as_str();
-        let reason = termination.exception.reason();
+        let reason = termination.refusal_reason;
+        if let Some(error) = &termination.audit_error {
+            warn!(
+                session_id,
+                module,
+                %error,
+                "snapshot audit persistence failed; applying fail-closed reason"
+            );
+        }
         if module == "terminal" {
             #[cfg(not(feature = "test-no-terminal"))]
             let terminal_refused = if let Some(terms) = terms.as_mut() {
@@ -981,6 +1101,34 @@ async fn apply_terminations<P: Platform>(
             };
             #[cfg(feature = "test-no-terminal")]
             let terminal_refused = false;
+            let mut terminal_refused = terminal_refused;
+            let notice_state = if termination.exception == SnapshotExceptionKind::ApprovalExpired {
+                3
+            } else {
+                2
+            };
+            let extension_id =
+                airhand_module::manifest::catalog::extension_id("terminal").unwrap_or(0);
+            for pending in pending_terminals.drain(..) {
+                let _ = out.send(&HostMsg::ApprovalNotice(
+                    airhand_proto::session::ApprovalNotice {
+                        request_id: pending.request_id,
+                        extension_id,
+                        subsession_id: termination.key.subsession_id,
+                        approval_generation: 2,
+                        terminal_id: pending.terminal_id,
+                        state: notice_state,
+                    },
+                ));
+                send_module_refusal(
+                    out,
+                    "terminal",
+                    termination.key.subsession_id,
+                    pending.terminal_id,
+                    reason,
+                );
+                terminal_refused = true;
+            }
             if !terminal_refused {
                 send_module_refusal(out, "terminal", termination.key.subsession_id, 0, reason);
             }
@@ -994,7 +1142,13 @@ async fn apply_terminations<P: Platform>(
                 warn!(session_id, "can't release microphone after snapshot exception: {e:#}");
             }
         }
-        platform.module_terminated(module, reason).await?;
+        if let Err(e) = platform.module_terminated(module, reason).await {
+            warn!(
+                session_id,
+                module,
+                "module termination hook failed; keeping core session alive: {e:#}"
+            );
+        }
         warn!(
             session_id,
             module,
@@ -1049,6 +1203,7 @@ mod tests {
         log: Log,
         events: mpsc::Receiver<u32>,
         trace_prewarm: bool,
+        fail_module_terminated: bool,
     }
 
     impl Acks for Log {
@@ -1101,6 +1256,9 @@ mod tests {
         async fn module_terminated(&mut self, module: &str, reason: ReasonCode) -> Result<()> {
             self.log
                 .push(Call::ModuleTerminated(module.to_owned(), reason));
+            if self.fail_module_terminated {
+                bail!("module termination hook failed");
+            }
             Ok(())
         }
         async fn stop(self) {}
@@ -1179,6 +1337,24 @@ mod tests {
         enforcement: Option<Arc<EnforcementHub>>,
         terminal_host: TestTermHost,
     ) -> Harness {
+        with_enforcement_impl(
+            intro,
+            trace_prewarm,
+            module_decision,
+            enforcement,
+            terminal_host,
+            false,
+        )
+    }
+
+    fn with_enforcement_impl(
+        intro: Admitted,
+        trace_prewarm: bool,
+        module_decision: Arc<dyn Fn(u64, &str) -> Decision + Send + Sync>,
+        enforcement: Option<Arc<EnforcementHub>>,
+        terminal_host: TestTermHost,
+        fail_module_terminated: bool,
+    ) -> Harness {
         let log = Log::default();
         let (to_host, control_in) = mpsc::channel(16);
         let (events_tx, events) = mpsc::channel(16);
@@ -1195,6 +1371,7 @@ mod tests {
             log: log.clone(),
             events,
             trace_prewarm,
+            fail_module_terminated,
         };
         let started_log = log.clone();
         let started = move || started_log.push(Call::Started);
@@ -1554,6 +1731,7 @@ mod tests {
         let sink: Arc<dyn crate::enforcement::SnapshotAuditSink> =
             Arc::new(move |record: crate::enforcement::SnapshotAuditRecord| {
                 captured.lock().unwrap().push(record);
+                Ok(())
             });
         (sink, records)
     }
@@ -1781,6 +1959,516 @@ mod tests {
         assert!(h.task.await.unwrap().is_ok());
     }
 
+    fn ext() -> SessionMode {
+        use airhand_proto::handshake::ExtensionResolution;
+        SessionMode::Extension(ExtensionResolution {
+            width: 1280,
+            height: 720,
+        })
+    }
+
+    #[tokio::test]
+    async fn module_backed_requests_follow_session_mode_gate_in_host_path() {
+        use airhand_proto::handshake::ExtensionPosition;
+        use airhand_proto::session::{Annotation, VirtualDisplaySettings};
+
+        let denied = vec![
+            (
+                SessionMode::Terminal,
+                "media.audio",
+                ControllerMsg::Audio { enabled: true },
+            ),
+            (
+                SessionMode::Terminal,
+                "display.extension",
+                ControllerMsg::Extend { on: true },
+            ),
+            (
+                SessionMode::Terminal,
+                "display.extension",
+                ControllerMsg::OrientExtension { landscape: true },
+            ),
+            (
+                SessionMode::Terminal,
+                "display.extension",
+                ControllerMsg::PositionExtension(ExtensionPosition::Left),
+            ),
+            (
+                SessionMode::Terminal,
+                "display.privacy",
+                ControllerMsg::Privacy { on: true },
+            ),
+            (
+                SessionMode::Terminal,
+                "session.annotation",
+                ControllerMsg::Annotate {
+                    generation: 1,
+                    action: Annotation::Clear,
+                },
+            ),
+            (
+                SessionMode::Terminal,
+                "display.virtual",
+                ControllerMsg::VirtualDisplay(VirtualDisplaySettings::default()),
+            ),
+            (
+                SessionMode::Terminal,
+                "display.virtual",
+                ControllerMsg::VirtualLayout(Vec::new()),
+            ),
+            (
+                SessionMode::Terminal,
+                "session.host-mute",
+                ControllerMsg::HostMute { on: true },
+            ),
+            (
+                SessionMode::Terminal,
+                "media.camera",
+                ControllerMsg::Camera { generation: 1 },
+            ),
+            (
+                SessionMode::Terminal,
+                "clipboard.text-image",
+                ControllerMsg::Clipboard { text: "x".into() },
+            ),
+            (
+                SessionMode::Terminal,
+                "app.remote",
+                ControllerMsg::Application {
+                    id: Some(1),
+                    size: None,
+                },
+            ),
+            (
+                ext(),
+                "display.privacy",
+                ControllerMsg::Privacy { on: true },
+            ),
+            (
+                ext(),
+                "session.annotation",
+                ControllerMsg::Annotate {
+                    generation: 1,
+                    action: Annotation::Clear,
+                },
+            ),
+            (
+                ext(),
+                "display.virtual",
+                ControllerMsg::VirtualDisplay(VirtualDisplaySettings::default()),
+            ),
+            (
+                ext(),
+                "display.virtual",
+                ControllerMsg::VirtualLayout(Vec::new()),
+            ),
+            (
+                ext(),
+                "media.camera",
+                ControllerMsg::Camera { generation: 1 },
+            ),
+            (
+                ext(),
+                "app.remote",
+                ControllerMsg::Application {
+                    id: Some(1),
+                    size: None,
+                },
+            ),
+            (
+                SessionMode::Application,
+                "media.audio",
+                ControllerMsg::Audio { enabled: true },
+            ),
+            (
+                SessionMode::Application,
+                "display.extension",
+                ControllerMsg::Extend { on: true },
+            ),
+            (
+                SessionMode::Application,
+                "display.privacy",
+                ControllerMsg::Privacy { on: true },
+            ),
+            (
+                SessionMode::Application,
+                "session.annotation",
+                ControllerMsg::Annotate {
+                    generation: 1,
+                    action: Annotation::Clear,
+                },
+            ),
+            (
+                SessionMode::Application,
+                "display.virtual",
+                ControllerMsg::VirtualDisplay(VirtualDisplaySettings::default()),
+            ),
+        ];
+        for (mode, module, msg) in denied {
+            let mut h = with_intro(Admitted {
+                mode,
+                ..admitted(Admission::Known)
+            });
+            h.confirm();
+            h.settle().await;
+            let _ = h.received().await;
+            h.log.take();
+            h.send(msg).await;
+            h.settle().await;
+            assert!(
+                h.log.take().is_empty(),
+                "{mode:?} {module} request must not reach the platform"
+            );
+            let messages = h.received().await;
+            assert!(
+                messages.iter().any(|message| matches!(
+                    message,
+                    HostMsg::ModuleRefusal(ModuleRefusal {
+                        extension_id,
+                        subsession_id: 0,
+                        terminal_id: 0,
+                        reason,
+                    }) if Some(*extension_id) == module_extension_id(module)
+                        && *reason == ReasonCode::SessionModeForbidden.as_u8()
+                )),
+                "{mode:?} {module} must be refused: {messages:?}"
+            );
+            drop(h.to_host);
+            assert!(h.task.await.unwrap().is_ok());
+        }
+
+        let allowed = vec![
+            (
+                SessionMode::Desktop,
+                ControllerMsg::Audio { enabled: true },
+                Request::Audio(true),
+            ),
+            (
+                SessionMode::ViewOnly,
+                ControllerMsg::Audio { enabled: true },
+                Request::Audio(true),
+            ),
+            (
+                ext(),
+                ControllerMsg::Audio { enabled: true },
+                Request::Audio(true),
+            ),
+            (
+                SessionMode::Desktop,
+                ControllerMsg::Privacy { on: true },
+                Request::Privacy(true),
+            ),
+            (
+                ext(),
+                ControllerMsg::Extend { on: true },
+                Request::Extend(true),
+            ),
+            (
+                SessionMode::Application,
+                ControllerMsg::Application {
+                    id: Some(1),
+                    size: None,
+                },
+                Request::Application(Some(1)),
+            ),
+            (
+                SessionMode::Application,
+                ControllerMsg::Clipboard { text: "x".into() },
+                Request::Clipboard("x".into()),
+            ),
+            (
+                ext(),
+                ControllerMsg::HostMute { on: true },
+                Request::HostMute(true),
+            ),
+            (
+                ext(),
+                ControllerMsg::Mic { enabled: true },
+                Request::Mic(true),
+            ),
+        ];
+        for (mode, msg, expected) in allowed {
+            let mut h = with_intro(Admitted {
+                mode,
+                ..admitted(Admission::Known)
+            });
+            h.confirm();
+            h.settle().await;
+            let _ = h.received().await;
+            h.log.take();
+            h.send(msg).await;
+            h.settle().await;
+            assert!(
+                h.log.take().contains(&Call::Request(expected)),
+                "{mode:?} allowed request must reach the platform"
+            );
+            let messages = h.received().await;
+            assert!(!messages.iter().any(|message| matches!(
+                message,
+                HostMsg::ModuleRefusal(_)
+            )));
+            drop(h.to_host);
+            assert!(h.task.await.unwrap().is_ok());
+        }
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
+    #[tokio::test]
+    async fn terminal_pending_request_tracks_notice_and_refuses_on_expiry() {
+        use airhand_module::decision::{ApprovalRequest, Approver, ParamsHash, PeerKeyHash};
+        use airhand_proto::session::ApprovalNotice;
+        use airhand_proto::terminal::{TermRequest, TermSize};
+
+        let deadline = unix_now() + 3600;
+        let approval = ApprovalRequest {
+            approver: Approver::HostUser,
+            module: airhand_module::manifest::ModuleId::new("terminal"),
+            peer: PeerKeyHash::zero(),
+            params_hash: ParamsHash::zero(),
+            expires_at: deadline,
+        };
+        let (sink, records) = audit_sink();
+        let hub = Arc::new(EnforcementHub::with_audit(sink));
+        let decisions = approval.clone();
+        let mut h = with_enforcement(
+            Admitted {
+                mode: SessionMode::Terminal,
+                ..admitted(Admission::Known)
+            },
+            false,
+            Arc::new(move |_, module| {
+                if module == "terminal" {
+                    Decision::pending(decisions.clone())
+                } else {
+                    Decision::allow(airhand_module::constraints::Constraints::unconstrained())
+                }
+            }),
+            Some(hub.clone()),
+            None,
+        );
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        let open = |id| {
+            ControllerMsg::Terminal(Some(TermRequest::Open {
+                id,
+                size: TermSize { cols: 80, rows: 24 },
+                resume: None,
+            }))
+        };
+        h.send(open(1)).await;
+        h.settle().await;
+        assert!(
+            h.log.take().is_empty(),
+            "pending terminal must not start before approval"
+        );
+        let messages = h.received().await;
+        let notice = messages
+            .iter()
+            .find_map(|message| match message {
+                HostMsg::ApprovalNotice(notice) => Some(*notice),
+                _ => None,
+            })
+            .expect("pending terminal open must send ApprovalNotice state 0");
+        assert_eq!(
+            notice,
+            ApprovalNotice {
+                request_id: notice.request_id,
+                extension_id: airhand_module::manifest::catalog::extension_id("terminal").unwrap(),
+                subsession_id: 0,
+                approval_generation: 1,
+                terminal_id: 1,
+                state: 0,
+            }
+        );
+        assert_ne!(notice.request_id, [0; 16]);
+
+        hub.send(EnforcementSignal::ApprovalExpired {
+            session_id: Some(7),
+            module: "terminal".to_owned(),
+            now: deadline,
+        });
+        h.settle().await;
+        let messages = h.received().await;
+        assert!(messages.iter().any(|message| matches!(
+            message,
+            HostMsg::ApprovalNotice(ApprovalNotice {
+                state: 3,
+                approval_generation: 2,
+                terminal_id: 1,
+                request_id,
+                extension_id,
+                subsession_id: 0,
+            }) if *request_id == notice.request_id
+                && Some(*extension_id)
+                    == airhand_module::manifest::catalog::extension_id("terminal")
+        )));
+        assert!(messages.iter().any(|message| matches!(
+            message,
+            HostMsg::ModuleRefusal(ModuleRefusal {
+                terminal_id: 1,
+                reason,
+                ..
+            }) if *reason == ReasonCode::ApprovalDenied.as_u8()
+        )));
+        let log = h.log.take();
+        assert!(log.contains(&Call::ModuleTerminated(
+            "terminal".to_owned(),
+            ReasonCode::ApprovalDenied
+        )));
+        let audit = records.lock().unwrap().clone();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(
+            audit[0].exception,
+            airhand_module::decision::SnapshotExceptionKind::ApprovalExpired
+        );
+        assert_eq!(audit[0].reason, ReasonCode::ApprovalDenied);
+        assert_eq!(audit[0].kind, airhand_module::audit::AuditEventKind::Approval);
+
+        // Expired module stays blocked until an explicit allow/enable signal.
+        h.send(open(2)).await;
+        h.settle().await;
+        let messages = h.received().await;
+        assert!(messages.iter().any(|message| matches!(
+            message,
+            HostMsg::ModuleRefusal(ModuleRefusal {
+                terminal_id: 2,
+                reason,
+                ..
+            }) if *reason == ReasonCode::ApprovalDenied.as_u8()
+        )));
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn module_termination_hook_error_does_not_end_core_session() {
+        let (sink, records) = audit_sink();
+        let hub = Arc::new(EnforcementHub::with_audit(sink));
+        let mut h = with_enforcement_impl(
+            admitted(Admission::Known),
+            false,
+            Arc::new(|_, _| {
+                Decision::allow(airhand_module::constraints::Constraints::unconstrained())
+            }),
+            Some(hub.clone()),
+            None,
+            true,
+        );
+        activate_mic(&mut h).await;
+        hub.send(EnforcementSignal::LocalRuntimeDisabled {
+            session_id: Some(7),
+            module: "media.mic".to_owned(),
+            now: unix_now(),
+        });
+        h.settle().await;
+        assert!(h.log.take().contains(&Call::ModuleTerminated(
+            "media.mic".to_owned(),
+            ReasonCode::DisabledLocal
+        )));
+        assert_eq!(records.lock().unwrap().len(), 1);
+        h.send(ControllerMsg::Settings(fast())).await;
+        h.settle().await;
+        assert!(
+            h.log
+                .take()
+                .contains(&Call::Request(Request::Settings(fast().sanitized())))
+        );
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn snapshot_audit_failure_fails_closed_without_ending_core_session() {
+        use crate::enforcement::{SnapshotAuditError, SnapshotAuditRecord, SnapshotAuditSink};
+        let failing: Arc<dyn SnapshotAuditSink> = Arc::new(
+            |_record: SnapshotAuditRecord| Err(SnapshotAuditError::new("audit disk full")),
+        );
+        let hub = Arc::new(EnforcementHub::with_audit(failing));
+        let mut h = with_enforcement(
+            admitted(Admission::Known),
+            false,
+            Arc::new(|_, _| {
+                Decision::allow(airhand_module::constraints::Constraints::unconstrained())
+            }),
+            Some(hub.clone()),
+            None,
+        );
+        activate_mic(&mut h).await;
+        hub.send(EnforcementSignal::LocalRuntimeDisabled {
+            session_id: Some(7),
+            module: "media.mic".to_owned(),
+            now: unix_now(),
+        });
+        h.settle().await;
+        let log = h.log.take();
+        assert!(log.contains(&Call::ModuleTerminated(
+            "media.mic".to_owned(),
+            ReasonCode::AuditUnavailable
+        )));
+        let messages = h.received().await;
+        assert!(messages.iter().any(|message| matches!(
+            message,
+            HostMsg::ModuleRefusal(ModuleRefusal { reason, .. })
+                if *reason == ReasonCode::AuditUnavailable.as_u8()
+        )));
+        h.send(ControllerMsg::Settings(fast())).await;
+        h.settle().await;
+        assert!(
+            h.log
+                .take()
+                .contains(&Call::Request(Request::Settings(fast().sanitized())))
+        );
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn lagged_enforcement_signal_fails_closed_and_keeps_core_session() {
+        let (sink, records) = audit_sink();
+        let hub = Arc::new(EnforcementHub::with_capacity(1, Some(sink)));
+        let mut h = with_enforcement(
+            admitted(Admission::Known),
+            false,
+            Arc::new(|_, _| {
+                Decision::allow(airhand_module::constraints::Constraints::unconstrained())
+            }),
+            Some(hub.clone()),
+            None,
+        );
+        activate_mic(&mut h).await;
+        for i in 0..4 {
+            hub.send(EnforcementSignal::PolicyStale {
+                session_id: Some(7),
+                state: airhand_module::decision::StalePolicyState::Fresh,
+                now: unix_now() + i,
+            });
+        }
+        h.settle().await;
+        let log = h.log.take();
+        assert!(log.contains(&Call::ModuleTerminated(
+            "media.mic".to_owned(),
+            ReasonCode::PolicyDenied
+        )));
+        let audit = records.lock().unwrap().clone();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(
+            audit[0].exception,
+            airhand_module::decision::SnapshotExceptionKind::PolicyImmediateDeny
+        );
+        assert_eq!(audit[0].reason, ReasonCode::PolicyDenied);
+        h.send(ControllerMsg::Settings(fast())).await;
+        h.settle().await;
+        assert!(
+            h.log
+                .take()
+                .contains(&Call::Request(Request::Settings(fast().sanitized())))
+        );
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
     #[cfg(not(feature = "test-no-terminal"))]
     #[tokio::test]
     async fn desktop_and_view_only_sessions_refuse_terminal_n7_path() {
@@ -1927,6 +2615,27 @@ mod tests {
             "{opened:?}"
         );
         assert_eq!(host.count(), 1);
+        h.send(ControllerMsg::Terminal(Some(TermRequest::DetachAll)))
+            .await;
+        h.settle().await;
+        let _ = h.received().await;
+        assert_eq!(host.count(), 1);
+        h.send(ControllerMsg::Terminal(Some(TermRequest::Open {
+            id: 2,
+            size: TermSize { cols: 80, rows: 24 },
+            resume: None,
+        })))
+        .await;
+        h.settle().await;
+        let opened = h.received().await;
+        assert!(
+            opened.iter().any(|message| matches!(
+                message,
+                HostMsg::Terminal(Some(TermEvent::Opened { id: 2, .. }))
+            )),
+            "{opened:?}"
+        );
+        assert_eq!(host.count(), 2);
 
         hub.send(EnforcementSignal::LocalRuntimeDisabled {
             session_id: Some(7),
@@ -1942,17 +2651,20 @@ mod tests {
             ReasonCode::DisabledLocal
         )));
         let refused = h.received().await;
-        assert!(refused.iter().any(|message| matches!(
-            message,
-            HostMsg::ModuleRefusal(ModuleRefusal {
-                extension_id,
-                subsession_id: 0,
-                terminal_id: 1,
-                reason,
-            }) if *extension_id
-                == airhand_module::manifest::catalog::extension_id("terminal").unwrap()
-                && *reason == ReasonCode::DisabledLocal.as_u8()
-        )));
+        for terminal_id in [1, 2] {
+            assert!(refused.iter().any(|message| matches!(
+                message,
+                HostMsg::ModuleRefusal(ModuleRefusal {
+                    extension_id,
+                    subsession_id: 0,
+                    terminal_id: id,
+                    reason,
+                }) if *extension_id
+                    == airhand_module::manifest::catalog::extension_id("terminal").unwrap()
+                    && *id == terminal_id
+                    && *reason == ReasonCode::DisabledLocal.as_u8()
+            )));
+        }
         let audit = records.lock().unwrap().clone();
         assert_eq!(audit.len(), 1);
         assert_eq!(

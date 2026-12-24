@@ -52,6 +52,7 @@ use airhand_module::manifest::{
 use airhand_module::reason::ReasonCode;
 use airhand_module::registry::{self, ModuleId as RegistryModuleId};
 use airhand_proto::handshake::SessionMode as WireSessionMode;
+use airhand_proto::session::InputEvent;
 use tokio::sync::broadcast;
 
 /// Mapping from a wire session mode to the pure manifest session mode.
@@ -263,18 +264,47 @@ pub struct SnapshotAuditRecord {
     pub core_session_continues: bool,
 }
 
+/// Failure reported by a [`SnapshotAuditSink`] when a record cannot be
+/// durably appended. M1 execution fails closed on this error for risky
+/// modules.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SnapshotAuditError {
+    /// Diagnostic detail for logs and tests.
+    pub detail: String,
+}
+
+impl SnapshotAuditError {
+    /// Creates an audit failure with diagnostic detail.
+    pub fn new(detail: impl Into<String>) -> Self {
+        Self {
+            detail: detail.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for SnapshotAuditError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
+impl std::error::Error for SnapshotAuditError {}
+
 /// Audit sink port implemented by M1 local audit storage.
+///
+/// The sink must report persistence failure so the session path can apply
+/// fail-closed handling instead of silently accepting an unaudited exception.
 pub trait SnapshotAuditSink: Send + Sync {
     /// Records one snapshot exception audit event.
-    fn record(&self, record: SnapshotAuditRecord);
+    fn record(&self, record: SnapshotAuditRecord) -> Result<(), SnapshotAuditError>;
 }
 
 impl<F> SnapshotAuditSink for F
 where
-    F: Fn(SnapshotAuditRecord) + Send + Sync,
+    F: Fn(SnapshotAuditRecord) -> Result<(), SnapshotAuditError> + Send + Sync,
 {
-    fn record(&self, record: SnapshotAuditRecord) {
-        self(record);
+    fn record(&self, record: SnapshotAuditRecord) -> Result<(), SnapshotAuditError> {
+        self(record)
     }
 }
 
@@ -289,6 +319,13 @@ pub struct SubsessionTermination {
     pub outcome: SnapshotExceptionOutcome,
     /// Audit record delivered to the configured sink.
     pub audit: SnapshotAuditRecord,
+    /// Error returned by the audit sink, if persistence failed.
+    pub audit_error: Option<SnapshotAuditError>,
+    /// Denial reason the session path uses for refusals and module hooks.
+    ///
+    /// This is the exception reason normally; when audit persistence fails for
+    /// a risky module it becomes `audit_unavailable` (fail closed).
+    pub refusal_reason: ReasonCode,
 }
 
 /// Live signals that can trigger snapshot exceptions after session start.
@@ -398,17 +435,19 @@ impl Default for EnforcementHub {
 impl EnforcementHub {
     /// Creates a hub without an audit sink.
     pub fn new() -> Self {
-        let (tx, _) = broadcast::channel(256);
-        Self { tx, audit: None }
+        Self::with_capacity(256, None)
     }
 
     /// Creates a hub with an audit sink.
     pub fn with_audit(audit: Arc<dyn SnapshotAuditSink>) -> Self {
-        let (tx, _) = broadcast::channel(256);
-        Self {
-            tx,
-            audit: Some(audit),
-        }
+        Self::with_capacity(256, Some(audit))
+    }
+
+    /// Creates a hub with an explicit broadcast capacity and optional audit
+    /// sink. Tests use a small capacity to exercise fail-closed lag handling.
+    pub fn with_capacity(capacity: usize, audit: Option<Arc<dyn SnapshotAuditSink>>) -> Self {
+        let (tx, _) = broadcast::channel(capacity.max(1));
+        Self { tx, audit }
     }
 
     /// Publishes a live enforcement signal to subscribed sessions.
@@ -625,6 +664,19 @@ impl SnapshotSupervisor {
         })
     }
 
+    /// Fail-closed response to lost broadcast signals.
+    ///
+    /// If a session falls behind the broadcast ring and cannot know which
+    /// policy, runtime or TTL updates were dropped, every active snapshot is
+    /// treated as a policy immediate deny. The module subsession terminates
+    /// (and is audited) rather than continuing on a possibly stale allow.
+    pub fn on_lagged(&mut self, now: Timestamp) -> Vec<SubsessionTermination> {
+        self.evaluate(|_snapshot| SnapshotSignals {
+            policy_immediate_deny: true,
+            ..SnapshotSignals::at(now)
+        })
+    }
+
     fn evaluate_matching(
         &mut self,
         module: &str,
@@ -665,17 +717,27 @@ impl SnapshotSupervisor {
             Some(Ok(outcome)) => {
                 let exception = outcome.kind;
                 let audit = self.audit_record(&entry.key.module, &outcome);
-                if let Some(sink) = &self.audit {
-                    sink.record(audit.clone());
-                }
+                let audit_error = self
+                    .audit
+                    .as_ref()
+                    .and_then(|sink| sink.record(audit.clone()).err());
+                let refusal_reason = if audit_error.is_some()
+                    && airhand_module::decision::is_risky(&entry.key.module)
+                {
+                    ReasonCode::AuditUnavailable
+                } else {
+                    outcome.audit_reason
+                };
                 self.blocked.retain(|(name, _)| name != &entry.key.module);
                 self.blocked
-                    .push((entry.key.module.clone(), outcome.audit_reason));
+                    .push((entry.key.module.clone(), refusal_reason));
                 out.push(SubsessionTermination {
                     key: entry.key,
                     exception,
                     outcome,
                     audit,
+                    audit_error,
+                    refusal_reason,
                 });
             }
             Some(Err(_)) => self.active.push(entry),
@@ -718,6 +780,26 @@ pub const fn snapshot_audit_event(kind: SnapshotExceptionKind) -> AuditEventValu
         | SnapshotExceptionKind::ApprovalExpired
         | SnapshotExceptionKind::PolicyTtlExpired => AuditEventValue::ModuleDenied,
     }
+}
+
+/// Returns the wire `extension_id` for a module, falling back to the
+/// preserved tombstone assignment for non-advertised modules such as
+/// `session.host-mute`.
+pub fn module_extension_id(module: &str) -> Option<u16> {
+    let registry_id = RegistryModuleId::parse(module)?;
+    let entry = registry::entry(registry_id)?;
+    entry
+        .protocol
+        .map(|protocol| protocol.extension_id)
+        .or(entry.tombstone_extension_id)
+}
+
+/// Returns `true` when an input event belongs to the `input.gamepad` module.
+pub fn is_gamepad_event(event: &InputEvent) -> bool {
+    matches!(
+        event,
+        InputEvent::Gamepad { .. } | InputEvent::GamepadRemoved { .. }
+    )
 }
 
 /// Returns the current Unix time in seconds for snapshot capture and timers.
@@ -859,6 +941,7 @@ mod tests {
         let sink_records = records.clone();
         let sink: Arc<dyn SnapshotAuditSink> = Arc::new(move |record: SnapshotAuditRecord| {
             sink_records.lock().unwrap().push(record);
+            Ok(())
         });
         (SnapshotSupervisor::new(7, Some(sink)), records)
     }
@@ -889,6 +972,8 @@ mod tests {
         assert_eq!(termination.audit.reason, reason);
         assert_eq!(termination.audit.event, event);
         assert_eq!(termination.audit.kind, kind);
+        assert_eq!(termination.audit_error, None);
+        assert_eq!(termination.refusal_reason, reason);
         assert_eq!(
             records.lock().unwrap().as_slice(),
             &[termination.audit.clone()]
@@ -992,6 +1077,88 @@ mod tests {
             &records,
         );
         assert!(!supervisor.is_active("terminal"));
+    }
+
+    #[test]
+    fn snapshot_audit_failure_is_reported_and_fails_closed_for_risky_module() {
+        let failing: Arc<dyn SnapshotAuditSink> = Arc::new(|_record: SnapshotAuditRecord| {
+            Err(SnapshotAuditError::new("audit disk full"))
+        });
+        let mut supervisor = SnapshotSupervisor::new(7, Some(failing));
+        supervisor.capture(ModuleKey::module("terminal"), allow(), 10);
+        let terminations = supervisor.local_runtime_disabled("terminal", 20);
+        assert_eq!(terminations.len(), 1);
+        let termination = &terminations[0];
+        assert_eq!(
+            termination.audit_error,
+            Some(SnapshotAuditError::new("audit disk full"))
+        );
+        assert_eq!(termination.refusal_reason, ReasonCode::AuditUnavailable);
+        assert_eq!(termination.outcome.audit_reason, ReasonCode::DisabledLocal);
+        assert!(termination.outcome.terminate_subsession);
+        assert!(termination.outcome.core_session_continues);
+        assert_eq!(
+            supervisor.blocked_reason("terminal"),
+            Some(ReasonCode::AuditUnavailable)
+        );
+
+        let failing: Arc<dyn SnapshotAuditSink> = Arc::new(|_record: SnapshotAuditRecord| {
+            Err(SnapshotAuditError::new("audit disk full"))
+        });
+        let mut supervisor = SnapshotSupervisor::new(7, Some(failing));
+        supervisor.capture(ModuleKey::module("session.diagnostics"), allow(), 10);
+        let terminations = supervisor.local_runtime_disabled("session.diagnostics", 20);
+        assert_eq!(terminations.len(), 1);
+        assert!(terminations[0].audit_error.is_some());
+        assert_eq!(terminations[0].refusal_reason, ReasonCode::DisabledLocal);
+        assert_eq!(
+            supervisor.blocked_reason("session.diagnostics"),
+            Some(ReasonCode::DisabledLocal)
+        );
+    }
+
+    #[test]
+    fn snapshot_lagged_broadcast_fails_closed_for_active_snapshots() {
+        let (mut supervisor, records) = harness();
+        supervisor.capture(ModuleKey::module("media.mic"), allow(), 10);
+        let terminations = supervisor.on_lagged(20);
+        assert_terminated(
+            &terminations,
+            "media.mic",
+            SnapshotExceptionKind::PolicyImmediateDeny,
+            ReasonCode::PolicyDenied,
+            AuditEventValue::ModuleDenied,
+            AuditEventKind::Module,
+            &records,
+        );
+        assert_eq!(
+            supervisor.blocked_reason("media.mic"),
+            Some(ReasonCode::PolicyDenied)
+        );
+        assert!(supervisor.tick(20).is_empty());
+    }
+
+    #[test]
+    fn module_extension_id_includes_preserved_tombstone_assignments() {
+        assert_eq!(module_extension_id("media.audio"), Some(1));
+        assert_eq!(module_extension_id("terminal"), Some(12));
+        assert_eq!(module_extension_id("session.host-mute"), Some(15));
+    }
+
+    #[test]
+    fn gamepad_events_are_identified_for_module_filtering() {
+        assert!(is_gamepad_event(&InputEvent::GamepadRemoved { pad: 0 }));
+        assert!(is_gamepad_event(&InputEvent::Gamepad {
+            pad: 0,
+            buttons: 0,
+            left_trigger: 0,
+            right_trigger: 0,
+            left_x: 0,
+            left_y: 0,
+            right_x: 0,
+            right_y: 0,
+        }));
+        assert!(!is_gamepad_event(&InputEvent::ReleaseAll));
     }
 
     #[test]

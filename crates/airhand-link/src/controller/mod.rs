@@ -86,7 +86,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::direct;
-use crate::enforcement::SessionModeEnforcer;
+use crate::enforcement::{SessionModeEnforcer, is_gamepad_event};
 use crate::files::{Files, Provider, RemoteOffer};
 use crate::lanes::Router;
 use crate::secure::{self, Identity, InitiatorParams};
@@ -410,6 +410,31 @@ impl Command {
             | Command::TerminalAck { sid, .. }
             | Command::TerminalClose { sid, .. } => *sid,
         }
+    }
+}
+
+/// Maps a module-backed controller command to its manifest module for the
+/// session mode gate. Core/session commands return `None`.
+fn command_module(cmd: &Command) -> Option<&'static str> {
+    match cmd {
+        Command::Application { .. } => Some("app.remote"),
+        Command::Audio { .. } => Some("media.audio"),
+        Command::HostMute { .. } => Some("session.host-mute"),
+        Command::Mic { .. } => Some("media.mic"),
+        Command::Camera { .. } => Some("media.camera"),
+        Command::Annotate { .. } => Some("session.annotation"),
+        Command::Privacy { .. } => Some("display.privacy"),
+        Command::Extend { .. }
+        | Command::OrientExtension { .. }
+        | Command::PositionExtension { .. } => Some("display.extension"),
+        Command::VirtualDisplay { .. } | Command::VirtualLayout { .. } => Some("display.virtual"),
+        Command::Clipboard { .. } => Some("clipboard.text-image"),
+        Command::TerminalOpen { .. }
+        | Command::TerminalInput { .. }
+        | Command::TerminalResize { .. }
+        | Command::TerminalAck { .. }
+        | Command::TerminalClose { .. } => Some("terminal"),
+        _ => None,
     }
 }
 
@@ -872,8 +897,29 @@ impl ControllerService {
 
     /// 执行界面的命令
     pub fn command(&self, cmd: Command) -> Result<(), Problem> {
+        if let Some(module) = command_module(&cmd)
+            && !self.module_allowed(cmd.sid(), module)?
+        {
+            if let Command::Mic { sid, .. } = &cmd {
+                let sessions = self.inner.sessions.lock().unwrap();
+                if let Some(s) = sessions.get(sid) {
+                    s.mic.on.store(false, Ordering::Relaxed);
+                }
+            }
+            return Ok(());
+        }
         let msg = match cmd {
-            Command::Input { sid, events } => return self.input(sid, queue::input(events)),
+            Command::Input { sid, mut events } => {
+                if events.iter().any(is_gamepad_event)
+                    && !self.module_allowed(sid, "input.gamepad")?
+                {
+                    events.retain(|event| !is_gamepad_event(event));
+                    if events.is_empty() {
+                        return Ok(());
+                    }
+                }
+                return self.input(sid, queue::input(events));
+            }
             Command::Settings { sid, settings } => {
                 (sid, ControllerMsg::Settings(settings.sanitized()))
             }
@@ -901,12 +947,7 @@ impl ControllerService {
                 (sid, ControllerMsg::View { streams })
             }
             Command::Audio { sid, enabled } => (sid, ControllerMsg::Audio { enabled }),
-            Command::HostMute { sid, on } => {
-                if !self.module_allowed(sid, "session.host-mute")? {
-                    return Ok(());
-                }
-                (sid, ControllerMsg::HostMute { on })
-            }
+            Command::HostMute { sid, on } => (sid, ControllerMsg::HostMute { on }),
             Command::Annotate {
                 sid,
                 generation,
@@ -949,28 +990,18 @@ impl ControllerService {
             Command::Mic { sid, enabled } => {
                 let sessions = self.inner.sessions.lock().unwrap();
                 let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
-                if !self.module_allowed_handle(s, "media.mic") {
-                    s.mic.on.store(false, Ordering::Relaxed);
-                    return Ok(());
-                }
                 s.mic.on.store(enabled, Ordering::Relaxed);
                 return s.tx.send(ControllerMsg::Mic { enabled });
             }
             Command::Camera { sid, generation } => {
                 let sessions = self.inner.sessions.lock().unwrap();
                 let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
-                if !self.module_allowed_handle(s, "media.camera") {
-                    return Ok(());
-                }
                 s.camera.request(generation);
                 return s.tx.send(ControllerMsg::Camera { generation });
             }
             Command::Clipboard { sid, text } => {
                 let sessions = self.inner.sessions.lock().unwrap();
                 let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
-                if !self.module_allowed_handle(s, "clipboard.text-image") {
-                    return Ok(());
-                }
                 // 文字取代之前公告的文件
                 s.files.withdraw();
                 send_clipboard(&s.bulk, text);
@@ -1006,9 +1037,6 @@ impl ControllerService {
                 size,
                 resume,
             } => {
-                if !self.module_allowed(sid, "terminal")? {
-                    return Ok(());
-                }
                 let resume = match resume {
                     None => None,
                     Some(r) => Some(Resume {
@@ -1028,9 +1056,6 @@ impl ControllerService {
                 if data.len() > MAX_TERMINAL_INPUT {
                     return Err(Problem::failed("the terminal input is too large"));
                 }
-                if !self.module_allowed(sid, "terminal")? {
-                    return Ok(());
-                }
                 let sessions = self.inner.sessions.lock().unwrap();
                 let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
                 for chunk in data.as_bytes().chunks(MAX_INPUT) {
@@ -1044,9 +1069,6 @@ impl ControllerService {
                 term: id,
                 size,
             } => {
-                if !self.module_allowed(sid, "terminal")? {
-                    return Ok(());
-                }
                 let size = size.sanitized();
                 (sid, terminal(TermRequest::Resize { id, size }))
             }
@@ -1054,18 +1076,8 @@ impl ControllerService {
                 sid,
                 term: id,
                 offset,
-            } => {
-                if !self.module_allowed(sid, "terminal")? {
-                    return Ok(());
-                }
-                (sid, terminal(TermRequest::Ack { id, offset }))
-            }
-            Command::TerminalClose { sid, term: id } => {
-                if !self.module_allowed(sid, "terminal")? {
-                    return Ok(());
-                }
-                (sid, terminal(TermRequest::Close { id }))
-            }
+            } => (sid, terminal(TermRequest::Ack { id, offset })),
+            Command::TerminalClose { sid, term: id } => (sid, terminal(TermRequest::Close { id })),
         };
         self.send(msg.0, msg.1)
     }
@@ -1073,12 +1085,8 @@ impl ControllerService {
     fn module_allowed(&self, sid: u32, module: &str) -> Result<bool, Problem> {
         let sessions = self.inner.sessions.lock().unwrap();
         let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
-        Ok(self.module_allowed_handle(s, module))
-    }
-
-    fn module_allowed_handle(&self, s: &SessionHandle, module: &str) -> bool {
         let effective = crate::enforcement::effective_wire_mode(s.mode, s.tx.view_only());
-        SessionModeEnforcer::new().module_allowed(module, effective, None)
+        Ok(SessionModeEnforcer::new().module_allowed(module, effective, None))
     }
 
     fn send(&self, sid: u32, msg: ControllerMsg) -> Result<(), Problem> {
@@ -1135,6 +1143,10 @@ impl ControllerService {
     pub fn offer_files(&self, sid: u32, provider: Arc<dyn Provider>) -> Result<(), Problem> {
         let sessions = self.inner.sessions.lock().unwrap();
         let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
+        let effective = crate::enforcement::effective_wire_mode(s.mode, s.tx.view_only());
+        if !SessionModeEnforcer::new().module_allowed("clipboard.files", effective, None) {
+            return Ok(());
+        }
         s.files.offer(provider);
         Ok(())
     }
@@ -1356,5 +1368,163 @@ async fn connect_once(inner: &Arc<Inner>, report: &Report) -> Result<()> {
         r = reader => r,
         r = writer => r,
         e = sig.conn.closed() => Err(anyhow!(e)),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airhand_proto::session::{Annotation, VirtualDisplaySettings};
+
+    fn size() -> TermSize {
+        TermSize { cols: 80, rows: 24 }
+    }
+
+    #[test]
+    fn every_module_backed_command_maps_to_its_manifest_module() {
+        let cases = [
+            (
+                Command::Application {
+                    sid: 1,
+                    window: None,
+                    size: None,
+                },
+                Some("app.remote"),
+            ),
+            (
+                Command::Audio {
+                    sid: 1,
+                    enabled: true,
+                },
+                Some("media.audio"),
+            ),
+            (
+                Command::HostMute { sid: 1, on: true },
+                Some("session.host-mute"),
+            ),
+            (
+                Command::Mic {
+                    sid: 1,
+                    enabled: true,
+                },
+                Some("media.mic"),
+            ),
+            (
+                Command::Camera {
+                    sid: 1,
+                    generation: 1,
+                },
+                Some("media.camera"),
+            ),
+            (
+                Command::Annotate {
+                    sid: 1,
+                    generation: 1,
+                    action: Annotation::Clear,
+                },
+                Some("session.annotation"),
+            ),
+            (
+                Command::Privacy { sid: 1, on: true },
+                Some("display.privacy"),
+            ),
+            (Command::Extend { sid: 1, on: true }, Some("display.extension")),
+            (
+                Command::OrientExtension {
+                    sid: 1,
+                    landscape: true,
+                },
+                Some("display.extension"),
+            ),
+            (
+                Command::PositionExtension {
+                    sid: 1,
+                    position: ExtensionPosition::Left,
+                },
+                Some("display.extension"),
+            ),
+            (
+                Command::VirtualDisplay {
+                    sid: 1,
+                    settings: VirtualDisplaySettings::default(),
+                },
+                Some("display.virtual"),
+            ),
+            (
+                Command::VirtualLayout {
+                    sid: 1,
+                    monitors: Vec::new(),
+                },
+                Some("display.virtual"),
+            ),
+            (
+                Command::Clipboard {
+                    sid: 1,
+                    text: "x".into(),
+                },
+                Some("clipboard.text-image"),
+            ),
+            (
+                Command::TerminalOpen {
+                    sid: 1,
+                    term: 1,
+                    size: size(),
+                    resume: None,
+                },
+                Some("terminal"),
+            ),
+            (
+                Command::TerminalInput {
+                    sid: 1,
+                    term: 1,
+                    data: "x".into(),
+                },
+                Some("terminal"),
+            ),
+            (
+                Command::TerminalResize {
+                    sid: 1,
+                    term: 1,
+                    size: size(),
+                },
+                Some("terminal"),
+            ),
+            (
+                Command::TerminalAck {
+                    sid: 1,
+                    term: 1,
+                    offset: 0,
+                },
+                Some("terminal"),
+            ),
+            (
+                Command::TerminalClose { sid: 1, term: 1 },
+                Some("terminal"),
+            ),
+            (Command::ViewOnly { sid: 1, on: true }, None),
+            (
+                Command::Settings {
+                    sid: 1,
+                    settings: QualitySettings::default(),
+                },
+                None,
+            ),
+            (Command::Keyframe { sid: 1, stream: 0 }, None),
+            (Command::View { sid: 1, streams: vec![] }, None),
+            (Command::Display { sid: 1, index: 0 }, None),
+            (Command::Ack { sid: 1, seq: 1, stream: 0 }, None),
+            (Command::Disconnect { sid: 1 }, None),
+            (
+                Command::Input {
+                    sid: 1,
+                    events: vec![InputEvent::ReleaseAll],
+                },
+                None,
+            ),
+        ];
+        for (command, expected) in cases {
+            assert_eq!(command_module(&command), expected, "{command:?}");
+        }
     }
 }

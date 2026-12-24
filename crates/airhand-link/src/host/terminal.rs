@@ -125,6 +125,9 @@ struct State {
     /// 结束了（关掉、踢人）：不再发输出
     killed: bool,
     attached: Option<Attach>,
+    /// Session owner of the most recent attachment; kept while detached so
+    /// snapshot termination stays scoped to that session.
+    owner: Option<Attach>,
 }
 
 impl State {
@@ -328,27 +331,46 @@ impl TermHost {
         self.terms.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Ends every terminal owned by `controller`, attached or detached.
-    fn kill_for_controller(&self, controller: &PublicKey) {
-        let killed: Vec<_> = {
+    /// Ends detached terminals owned by `session` and returns their last
+    /// controller-facing terminal ids. Attached terminals of other sessions
+    /// owned by the same controller are left untouched.
+    fn kill_owned_detached(&self, session: u64) -> Vec<u32> {
+        let mut ids = Vec::new();
+        let removed: Vec<_> = {
             let mut terms = self.terms();
             let tokens: Vec<_> = terms
                 .iter()
-                .filter(|(_, term)| term.controller == *controller)
+                .filter(|(_, term)| {
+                    let state = term.lock();
+                    state.attached.is_none()
+                        && state
+                            .owner
+                            .is_some_and(|owner| owner.session == session)
+                })
                 .map(|(token, _)| *token)
                 .collect();
             tokens
                 .into_iter()
-                .filter_map(|token| terms.remove(&token))
+                .filter_map(|token| {
+                    let term = terms.remove(&token)?;
+                    if let Some(owner) = term.lock().owner {
+                        ids.push(owner.id);
+                    }
+                    Some(term)
+                })
                 .collect()
         };
-        if !killed.is_empty() {
+        if !removed.is_empty() {
             self.changed.send_replace(());
-            info!(terminals = killed.len(), "ending all remote terminals for policy");
+            info!(
+                terminals = removed.len(),
+                session, "ending detached remote terminals for snapshot exception"
+            );
         }
-        for term in killed {
+        for term in removed {
             term.kill(None);
         }
+        ids
     }
 
     /// 结束所有终端（本机用户断开所有控制端、更换控制码：断线后留着的也不能再接回去）
@@ -469,6 +491,7 @@ impl TermHost {
             state: Mutex::new(State {
                 size,
                 attached: Some(a),
+                owner: Some(a),
                 ..Default::default()
             }),
             cond: Condvar::new(),
@@ -723,6 +746,7 @@ impl SessionTerms {
             s.acked = from;
             s.sent = from;
             s.attached = Some(a);
+            s.owner = Some(a);
             if want.is_some() && term.feed.try_send(Feed::Resize(size)).is_ok() {
                 s.size = size;
             }
@@ -772,7 +796,9 @@ impl SessionTerms {
                 ids.push(id);
             }
         }
-        self.host.kill_for_controller(&self.controller);
+        ids.extend(self.host.kill_owned_detached(session));
+        ids.sort_unstable();
+        ids.dedup();
         ids
     }
 
@@ -1083,7 +1109,7 @@ mod tests {
         terms.handle(TermRequest::DetachAll).await;
         assert_eq!(host.count(), 1);
         let (echo, _) = fakes.last();
-        assert!(terms.terminate_all().is_empty());
+        assert_eq!(terms.terminate_all(), vec![2]);
         assert!(echo.killed.load(Ordering::SeqCst));
         assert_eq!(host.count(), 0);
 
@@ -1106,6 +1132,39 @@ mod tests {
             }]
         ));
         assert_eq!(host.count(), 0);
+    }
+
+    #[tokio::test]
+    async fn terminate_all_is_scoped_to_the_owning_session_for_same_controller() {
+        let fakes = Arc::new(Fakes::default());
+        let host = TermHost::new(fakes.clone());
+        let (out1, mut rx1, _bulk1) = queue::channel();
+        let mut terms1 = host.session(KEY, 1, out1);
+        terms1.handle(open(1)).await;
+        until(&mut rx1, |e| matches!(e, TermEvent::Opened { .. })).await;
+        let (out2, mut rx2, _bulk2) = queue::channel();
+        let mut terms2 = host.session(KEY, 2, out2);
+        terms2.handle(open(2)).await;
+        until(&mut rx2, |e| matches!(e, TermEvent::Opened { .. })).await;
+        assert_eq!(host.count(), 2);
+        assert_eq!(terms1.terminate_all(), vec![1]);
+        assert_eq!(host.count(), 1);
+        let (echo2, _) = fakes.last();
+        assert!(!echo2.killed.load(Ordering::SeqCst));
+
+        terms2.handle(TermRequest::DetachAll).await;
+        assert_eq!(host.count(), 1);
+        let (out3, mut rx3, _bulk3) = queue::channel();
+        let mut terms3 = host.session(KEY, 3, out3);
+        terms3.handle(open(1)).await;
+        until(&mut rx3, |e| matches!(e, TermEvent::Opened { .. })).await;
+        assert_eq!(host.count(), 2);
+        assert_eq!(terms3.terminate_all(), vec![1]);
+        assert_eq!(host.count(), 1);
+
+        assert_eq!(terms2.terminate_all(), vec![2]);
+        assert_eq!(host.count(), 0);
+        assert!(echo2.killed.load(Ordering::SeqCst));
     }
 
     #[tokio::test]
