@@ -14,10 +14,10 @@
 //! 단일 실행: `AIRHAND_BENCH_LABEL=baseline cargo test -p airhand-link --lib session_start_latency_bench --locked -- --ignored --nocapture`
 //!
 //! 환경 변수(기본값): `AIRHAND_BENCH_SAMPLES=100`, `AIRHAND_BENCH_WARMUP=10`, `AIRHAND_BENCH_DELAY_MS=10`,
-//! `AIRHAND_BENCH_START_MS=5`, `AIRHAND_BENCH_PREWARM_MS=4`; `AIRHAND_BENCH_RAW=<csv path>`이면 표본별 CSV를 쓴다.
-//! `START_MS` is the total simulated pre-Hello platform work. `PREWARM_MS` is the pure pre-warm-eligible
-//! portion: revisions whose host calls `Platform::prewarm` before Confirm overlap it with the Confirm flight
-//! and only pay `START_MS - PREWARM_MS` in `start`; older revisions never call `prewarm` and pay `START_MS`.
+//! `AIRHAND_BENCH_START_MS=5`, `AIRHAND_BENCH_PREWARM_MS=0`; `AIRHAND_BENCH_RAW=<csv path>`이면 표본별 CSV를 쓴다.
+//! `START_MS` is the total simulated pre-Hello platform work. `PREWARM_MS` optionally models a pure
+//! pre-warm-eligible portion overlapped before Confirm by `Platform::prewarm`; the default is 0 because
+//! after the R1 P7 fix the real Desktop pre-warms only cached, resource-free host identity.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -152,7 +152,7 @@ async fn session_start_latency_bench() {
     let warmup = env_usize("AIRHAND_BENCH_WARMUP", 10);
     let delay = Duration::from_millis(env_usize("AIRHAND_BENCH_DELAY_MS", 10) as u64);
     let start_delay = Duration::from_millis(env_usize("AIRHAND_BENCH_START_MS", 5) as u64);
-    let prewarm_delay = Duration::from_millis(env_usize("AIRHAND_BENCH_PREWARM_MS", 4) as u64);
+    let prewarm_delay = Duration::from_millis(env_usize("AIRHAND_BENCH_PREWARM_MS", 0) as u64);
 
     let host_id = Identity::generate();
     let ctl_id = Identity::generate();

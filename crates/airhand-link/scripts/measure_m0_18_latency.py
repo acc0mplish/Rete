@@ -9,9 +9,10 @@ artifact containing every raw sample plus an explicit <= 1 RTT judgement.
 Frozen scenario:
   * fresh delayed QUIC connection per sample (connection/TLS before timing)
   * one-way UDP relay delay 10 ms (Ping/Pong RTT measured per sample)
-  * 5 ms total simulated pre-Hello platform work, of which 4 ms is pure pre-warm-eligible
-    (pre-change revision pays all 5 ms in start; post-change host calls Platform::prewarm
-    before Confirm and overlaps the 4 ms pure portion with the Confirm flight)
+  * 5 ms total simulated pre-Hello platform work. PURE_PREWARM_MS defaults to 0 after the
+    R1 P7 fix (real Desktop pre-warm is limited to cached resource-free host identity), so
+    both revisions pay the full 5 ms in start; the flag can model a pure pre-warm portion
+    only if a platform actually has one.
   * latency = controller `establish` start -> first `HostMsg::Hello`
   * criterion: after_latency_median - baseline_latency_median <= after_rtt_median
   * repeated 100-sample runs, alternating revision order to reduce drift bias
@@ -215,7 +216,7 @@ def main() -> int:
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--delay-ms", type=int, default=10)
     parser.add_argument("--start-ms", type=int, default=5)
-    parser.add_argument("--prewarm-ms", type=int, default=4)
+    parser.add_argument("--prewarm-ms", type=int, default=0)
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--profile", choices=("dev", "release"), default="dev")
     args = parser.parse_args()
@@ -302,7 +303,7 @@ def main() -> int:
             "one_way_delay_ms": args.delay_ms,
             "simulated_platform_start_ms": args.start_ms,
             "simulated_prewarm_ms": args.prewarm_ms,
-            "prewarm_model": "total pre-Hello platform work START_MS; pure pre-warm portion PREWARM_MS overlaps the Confirm flight via Platform::prewarm; pre-change revision never calls prewarm and pays full START_MS in start",
+            "prewarm_model": "total pre-Hello platform work START_MS; optional pure pre-warm portion PREWARM_MS overlaps the Confirm flight via Platform::prewarm (default 0: Desktop pre-warms only cached resource-free host identity; display/codec/encoder work stays after Confirm); pre-change revision never calls prewarm and pays full START_MS in start",
             "quic_connection": "fresh per sample; connection/TLS setup before timing",
             "latency": "controller establish start -> first HostMsg::Hello",
             "rtt": "same-session Ping/Pong median",
@@ -316,6 +317,13 @@ def main() -> int:
             "performed": False,
             "reason": "Synthetic in-process Platform harness only; no real capture device or relay session was run in this environment.",
             "issue_13_close_blocked": True,
+        },
+        "gate_decision_request": {
+            "issue": 13,
+            "acceptance_criterion": "AC #3",
+            "status": "BLOCKED",
+            "synthetic_repeated_pass": overall_pass,
+            "request": "Do not close issue #13 AC #3. Re-run the frozen 100-sample pre/post scenario on real capture hardware/relay with the same builds before judging the <=1 RTT budget; synthetic evidence alone does not satisfy the real-hardware gate.",
         },
         "runs": runs,
         "judgement": judgement,

@@ -741,14 +741,32 @@ pub(crate) fn wire_detail(e: &anyhow::Error) -> String {
     e.chain().map(part).collect::<Vec<_>>().join(": ")
 }
 
+#[cfg(test)]
+thread_local! {
+    static DISPLAY_QUERY_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CAPTURE_OPEN_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn resource_probe_counts() -> (usize, usize) {
+    (
+        DISPLAY_QUERY_COUNT.with(|c| c.get()),
+        CAPTURE_OPEN_COUNT.with(|c| c.get()),
+    )
+}
+
 /// `cursor`：让系统把光标画进采集到的画面里（macOS，见模块说明）；别的平台总是 false
 #[cfg(windows)]
 fn open(index: u8, _fps: u8, _max_short: u16, _cursor: bool) -> anyhow::Result<Box<dyn Capturer>> {
+    #[cfg(test)]
+    CAPTURE_OPEN_COUNT.with(|c| c.set(c.get() + 1));
     Ok(Box::new(dxgi::DxgiCapturer::open(index)?))
 }
 
 #[cfg(target_os = "linux")]
 fn open(index: u8, _fps: u8, _max_short: u16, _cursor: bool) -> anyhow::Result<Box<dyn Capturer>> {
+    #[cfg(test)]
+    CAPTURE_OPEN_COUNT.with(|c| c.set(c.get() + 1));
     anyhow::ensure!(
         !super::wayland::active(),
         "Wayland capture requires a sharing session"
@@ -758,6 +776,8 @@ fn open(index: u8, _fps: u8, _max_short: u16, _cursor: bool) -> anyhow::Result<B
 
 #[cfg(target_os = "macos")]
 fn open(index: u8, fps: u8, max_short: u16, cursor: bool) -> anyhow::Result<Box<dyn Capturer>> {
+    #[cfg(test)]
+    CAPTURE_OPEN_COUNT.with(|c| c.set(c.get() + 1));
     Ok(Box::new(sck::SckCapturer::open(
         index, fps, max_short, cursor,
     )?))
@@ -765,11 +785,15 @@ fn open(index: u8, fps: u8, max_short: u16, cursor: bool) -> anyhow::Result<Box<
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn open(_index: u8, _fps: u8, _max_short: u16, _cursor: bool) -> anyhow::Result<Box<dyn Capturer>> {
+    #[cfg(test)]
+    CAPTURE_OPEN_COUNT.with(|c| c.set(c.get() + 1));
     anyhow::bail!("screen capture isn't supported on this platform yet")
 }
 
 /// 列出所有显示器。
 pub fn displays() -> Vec<DisplayInfo> {
+    #[cfg(test)]
+    DISPLAY_QUERY_COUNT.with(|c| c.set(c.get() + 1));
     try_displays().unwrap_or_default()
 }
 

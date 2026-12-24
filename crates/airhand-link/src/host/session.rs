@@ -261,9 +261,10 @@ pub trait Platform: Send {
     /// Notify the local user, apply privacy mode, etc. Called after [`Platform::start`] (never before Confirm; see P7)
     fn confirmed(&mut self) {}
 
-    /// Pure pre-warm before handshake confirmation (PRD-1 P7). Implementations may overlap
-    /// codec-negotiation preparation or display/identity lookup here; they must not open capture
-    /// devices, start encoders, apply the privacy curtain, touch audio/mic/files/direct/camera,
+    /// Pure pre-warm before handshake confirmation (PRD-1 P7): pure calculation or cached,
+    /// resource-free values only (for example codec-negotiation arithmetic or verdict input
+    /// assembly). Must not enumerate displays, probe codecs/hardware, open capture devices,
+    /// create encoder contexts, apply the privacy curtain, touch audio/mic/files/direct/camera,
     /// or perform requests before Confirm. Runs after handshake admission and before waiting for Confirm.
     fn prewarm(&mut self, _admitted: &Admitted) -> impl Future<Output = ()> + Send {
         std::future::ready(())

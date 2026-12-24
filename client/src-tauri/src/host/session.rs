@@ -26,8 +26,8 @@ use airhand_link::host::{
 use airhand_proto::MAX_STREAMS;
 use airhand_proto::handshake::{ExtensionPosition, ExtensionResolution, SessionMode};
 use airhand_proto::session::{
-    ByeReason, CameraState, Codec, DisplayInfo, ExtensionState, HostHello, HostMsg, InputEvent,
-    MicState, Notice, PrivacyState, QualitySettings, StreamView, stricter_short,
+    ByeReason, CameraState, DisplayInfo, ExtensionState, HostHello, HostMsg, InputEvent, MicState,
+    Notice, PrivacyState, QualitySettings, StreamView, stricter_short,
 };
 use anyhow::Result;
 use bytes::Bytes;
@@ -320,8 +320,6 @@ struct Desktop {
     video: Vec<mpsc::Sender<Bytes>>,
     audio: mpsc::Sender<Bytes>,
     displays: Vec<DisplayInfo>,
-    /// Pure pre-warm results computed before Confirm (PRD-1 P7); consumed by `start`.
-    prewarmed: Option<Prewarmed>,
     /// 每一路画面看哪个显示器（`displays` 里的序号）、按显示的大小要的短边上限：[`resolve_view`] 过的，
     /// 有显示器时至少一路
     view: Vec<StreamView>,
@@ -394,15 +392,10 @@ struct Desktop {
     gamepad_tick: Interval,
 }
 
-/// Pure pre-warm results for [`Desktop::start`], computed before Confirm (PRD-1 P7).
-/// Only pure lookups/calculation live here; capture devices, encoders, curtain, audio, mic, files,
-/// direct paths, camera, and controller requests still start only after Confirm.
-struct Prewarmed {
-    displays: Vec<DisplayInfo>,
-    codecs: Vec<Codec>,
-    encoder_notice: Option<Notice>,
-    hostname: String,
-    os: String,
+/// Pure, cached, resource-free pre-warm values allowed before Confirm (PRD-1 P7).
+/// Must not enumerate displays, probe codecs/encoders, open capture devices, or touch devices.
+fn prewarm_cached_values() {
+    let _ = crate::sysinfo::host_identity();
 }
 
 /// 控制端的麦克风（见 [`super::mic`]）
@@ -487,7 +480,6 @@ impl Desktop {
             video: senders.video,
             audio: senders.audio,
             displays: Vec::new(),
-            prewarmed: None,
             view: Vec::new(),
             settings: QualitySettings::default(),
             flows: Arc::default(),
@@ -1006,28 +998,11 @@ impl Platform for Desktop {
         }
     }
 
-    /// Pure pre-warm before Confirm (PRD-1 P7): display, codec availability, environment notice,
-    /// and host identity lookups only. No capture device, encoder context, curtain, audio, mic,
-    /// files, direct, camera, or request work happens here.
+    /// Pre-warm only the process-cached, resource-free host identity before Confirm (PRD-1 P7).
+    /// Display enumeration, codec/environment probing, encoder contexts, capture devices, curtain,
+    /// audio/mic/files/direct/camera, and controller requests remain in `start` after Confirm.
     async fn prewarm(&mut self, _admitted: &Admitted) {
-        let prewarmed = tokio::task::spawn_blocking(|| {
-            (
-                capture::displays(),
-                super::encoder::available_codecs(),
-                super::encoder::environment_notice(),
-                crate::sysinfo::host_identity(),
-            )
-        })
-        .await;
-        if let Ok((displays, codecs, encoder_notice, (hostname, os))) = prewarmed {
-            self.prewarmed = Some(Prewarmed {
-                displays,
-                codecs,
-                encoder_notice,
-                hostname,
-                os,
-            });
-        }
+        prewarm_cached_values();
     }
 
     async fn start(&mut self, start: Start) -> Result<()> {
@@ -1042,22 +1017,15 @@ impl Platform for Desktop {
         if !self.wake_deferred {
             power::wake_display();
         }
-        let (mut displays, codecs, encoder_notice, hostname, os) = match self.prewarmed.take() {
-            Some(p) => (p.displays, p.codecs, p.encoder_notice, p.hostname, p.os),
-            None => {
-                let (displays, codecs, encoder_notice) = tokio::task::spawn_blocking(|| {
-                    (
-                        capture::displays(),
-                        super::encoder::available_codecs(),
-                        super::encoder::environment_notice(),
-                    )
-                })
-                .await
-                .unwrap_or_default();
-                let (hostname, os) = crate::sysinfo::host_identity();
-                (displays, codecs, encoder_notice, hostname, os)
-            }
-        };
+        let (mut displays, codecs, encoder_notice) = tokio::task::spawn_blocking(|| {
+            (
+                capture::displays(),
+                super::encoder::available_codecs(),
+                super::encoder::environment_notice(),
+            )
+        })
+        .await
+        .unwrap_or_default();
         if displays.is_empty() && self.extension.is_none() && self.screens.can_fill_in() {
             // 本机的显示器关了电源（或者没接）：虚拟显示器马上补上，等它出来再开始，不先告诉控制端"没有显示器"
             info!(
@@ -1085,6 +1053,7 @@ impl Platform for Desktop {
         } else {
             resolve_view(&start.view, self.displays.len(), MAX_STREAMS)
         };
+        let (hostname, os) = crate::sysinfo::host_identity();
         info!(
             session_id = self.session_id,
             displays = self.displays.len(),
@@ -1618,6 +1587,48 @@ mod tests {
 
     fn view(displays: &[u8]) -> Vec<StreamView> {
         displays.iter().copied().map(StreamView::display).collect()
+    }
+
+    #[tokio::test]
+    async fn prewarm_opens_no_display_capture_or_encoder_resources() {
+        let capture_before = capture::resource_probe_counts();
+        let encoder_before = super::super::encoder::resource_probe_counts();
+        let (out, _control, _bulk) = airhand_link::host::queue::channel();
+        let senders = Senders {
+            out,
+            video: vec![],
+            audio: mpsc::channel(1).0,
+            files: None,
+        };
+        let mut desktop = Desktop::new(
+            77,
+            senders,
+            ending::Slot::default(),
+            [0; 32],
+            SessionMode::Desktop,
+        );
+        let admitted = Admitted {
+            key: [0; 32],
+            name: "ctl".into(),
+            os: "test".into(),
+            safety: "000-000".into(),
+            admission: airhand_link::host::Admission::Known,
+            settings: QualitySettings::default(),
+            audio: false,
+            view: Vec::new(),
+            privacy: false,
+            mode: SessionMode::Desktop,
+            extension_position: None,
+        };
+        desktop.prewarm(&admitted).await;
+        assert_eq!(capture::resource_probe_counts(), capture_before);
+        assert_eq!(super::super::encoder::resource_probe_counts(), encoder_before);
+        assert!(desktop.displays.is_empty());
+        assert!(desktop.pipelines.iter().all(Option::is_none));
+        assert!(desktop.camera.is_none());
+        assert!(desktop.injector.is_none());
+        assert!(desktop.sound.is_none());
+        assert!(desktop.files.is_none());
     }
 
     #[test]

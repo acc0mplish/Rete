@@ -211,8 +211,24 @@ fn codec_size(codec: Codec, src: (u32, u32), max_short: u16) -> (u32, u32) {
     (aligned_w.clamp(MIN_SIDE, w), aligned_h)
 }
 
+#[cfg(test)]
+thread_local! {
+    static CODEC_QUERY_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static ENVIRONMENT_QUERY_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn resource_probe_counts() -> (usize, usize) {
+    (
+        CODEC_QUERY_COUNT.with(|c| c.get()),
+        ENVIRONMENT_QUERY_COUNT.with(|c| c.get()),
+    )
+}
+
 /// 普通 AV1 只在有硬件编码器时提供。真彩和 RIV 需要 BGRA 采集，macOS 的 NV12 采集不提供。
 pub fn available_codecs() -> Vec<Codec> {
+    #[cfg(test)]
+    CODEC_QUERY_COUNT.with(|c| c.set(c.get() + 1));
     static CACHE: OnceLock<Vec<Codec>> = OnceLock::new();
     CACHE
         .get_or_init(|| {
@@ -235,6 +251,8 @@ pub fn available_codecs() -> Vec<Codec> {
 /// 会话开始时要告诉控制端的、和编码有关的情况：Windows 被标记成了 Windows To Go，因此一个硬件编码器也列不出来
 /// （[`Notice::WindowsToGo`]，控制端提示怎么办）。和 [`available_codecs`] 一样只算一次：要重启才会变
 pub fn environment_notice() -> Option<Notice> {
+    #[cfg(test)]
+    ENVIRONMENT_QUERY_COUNT.with(|c| c.set(c.get() + 1));
     #[cfg(windows)]
     {
         static HIDDEN: OnceLock<bool> = OnceLock::new();
