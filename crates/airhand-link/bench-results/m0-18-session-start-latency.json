@@ -7,21 +7,28 @@
     "profile": "dev",
     "one_way_delay_ms": 10,
     "simulated_platform_start_ms": 5,
-    "simulated_prewarm_ms": 4,
-    "prewarm_model": "total pre-Hello platform work START_MS; pure pre-warm portion PREWARM_MS overlaps the Confirm flight via Platform::prewarm; pre-change revision never calls prewarm and pays full START_MS in start",
+    "simulated_prewarm_ms": 0,
+    "prewarm_model": "total pre-Hello platform work START_MS; optional pure pre-warm portion PREWARM_MS overlaps the Confirm flight via Platform::prewarm (default 0: Desktop pre-warms only cached resource-free host identity; display/codec/encoder work stays after Confirm); pre-change revision never calls prewarm and pays full START_MS in start",
     "quic_connection": "fresh per sample; connection/TLS setup before timing",
     "latency": "controller establish start -> first HostMsg::Hello",
     "rtt": "same-session Ping/Pong median"
   },
   "revisions": {
     "baseline_pre_change": "532e38ec771570455f09b22491effac44ed61d8e",
-    "after_change": "303c6b5ef1617edd05344327ba6564a40d69aba3",
+    "after_change": "0ec57be551609b792ec19f98c2ef2e4e42b8deef",
     "baseline_prewarm_compat_shim": true
   },
   "real_hardware_measurement": {
     "performed": false,
     "reason": "Synthetic in-process Platform harness only; no real capture device or relay session was run in this environment.",
     "issue_13_close_blocked": true
+  },
+  "gate_decision_request": {
+    "issue": 13,
+    "acceptance_criterion": "AC #3",
+    "status": "BLOCKED",
+    "synthetic_repeated_pass": false,
+    "request": "Do not close issue #13 AC #3. Re-run the frozen 100-sample pre/post scenario on real capture hardware/relay with the same builds before judging the <=1 RTT budget; synthetic evidence alone does not satisfy the real-hardware gate."
   },
   "runs": [
     {
@@ -32,1034 +39,1034 @@
       ],
       "baseline": {
         "samples": 100,
-        "latency_median_ms": 21.765,
-        "latency_p95_ms": 25.472,
-        "latency_min_ms": 18.208,
-        "latency_max_ms": 31.17,
-        "rtt_median_ms": 23.955,
-        "rtt_p95_ms": 25.149,
+        "latency_median_ms": 22.147,
+        "latency_p95_ms": 25.601,
+        "latency_min_ms": 18.258,
+        "latency_max_ms": 26.253,
+        "rtt_median_ms": 23.93,
+        "rtt_p95_ms": 25.102,
         "raw": [
           {
             "sample": 1,
-            "latency_ms": 20.521583,
-            "rtt_ms": 23.636541
+            "latency_ms": 25.849875,
+            "rtt_ms": 24.912667
           },
           {
             "sample": 2,
-            "latency_ms": 20.958792,
-            "rtt_ms": 23.471333
+            "latency_ms": 24.303584,
+            "rtt_ms": 23.815708
           },
           {
             "sample": 3,
-            "latency_ms": 18.974375,
-            "rtt_ms": 23.740042
+            "latency_ms": 23.245875,
+            "rtt_ms": 24.543834
           },
           {
             "sample": 4,
-            "latency_ms": 21.079,
-            "rtt_ms": 24.196334
+            "latency_ms": 24.793292,
+            "rtt_ms": 24.735
           },
           {
             "sample": 5,
-            "latency_ms": 22.411,
-            "rtt_ms": 24.290125
+            "latency_ms": 21.97825,
+            "rtt_ms": 23.933333
           },
           {
             "sample": 6,
-            "latency_ms": 24.404458,
-            "rtt_ms": 23.90075
+            "latency_ms": 24.677292,
+            "rtt_ms": 23.549041
           },
           {
             "sample": 7,
-            "latency_ms": 24.26225,
-            "rtt_ms": 24.78025
+            "latency_ms": 23.891416,
+            "rtt_ms": 22.885875
           },
           {
             "sample": 8,
-            "latency_ms": 31.170125,
-            "rtt_ms": 26.695625
+            "latency_ms": 20.29075,
+            "rtt_ms": 23.720875
           },
           {
             "sample": 9,
-            "latency_ms": 23.438875,
-            "rtt_ms": 23.754708
+            "latency_ms": 23.098042,
+            "rtt_ms": 24.33975
           },
           {
             "sample": 10,
-            "latency_ms": 22.651291,
-            "rtt_ms": 23.726041
+            "latency_ms": 20.709417,
+            "rtt_ms": 24.299084
           },
           {
             "sample": 11,
-            "latency_ms": 23.144,
-            "rtt_ms": 22.842375
+            "latency_ms": 19.652292,
+            "rtt_ms": 23.92275
           },
           {
             "sample": 12,
-            "latency_ms": 21.762916,
-            "rtt_ms": 22.966458
+            "latency_ms": 18.791458,
+            "rtt_ms": 23.039833
           },
           {
             "sample": 13,
-            "latency_ms": 23.997584,
-            "rtt_ms": 23.807042
+            "latency_ms": 21.245042,
+            "rtt_ms": 24.220708
           },
           {
             "sample": 14,
-            "latency_ms": 20.204417,
-            "rtt_ms": 22.265125
+            "latency_ms": 21.67825,
+            "rtt_ms": 22.441625
           },
           {
             "sample": 15,
-            "latency_ms": 21.257208,
-            "rtt_ms": 25.459875
+            "latency_ms": 24.315834,
+            "rtt_ms": 23.598542
           },
           {
             "sample": 16,
-            "latency_ms": 21.025584,
-            "rtt_ms": 24.172084
+            "latency_ms": 25.764583,
+            "rtt_ms": 24.735125
           },
           {
             "sample": 17,
-            "latency_ms": 21.6685,
-            "rtt_ms": 24.795625
+            "latency_ms": 24.459542,
+            "rtt_ms": 24.179833
           },
           {
             "sample": 18,
-            "latency_ms": 24.675416,
-            "rtt_ms": 24.403667
+            "latency_ms": 21.988208,
+            "rtt_ms": 22.82725
           },
           {
             "sample": 19,
-            "latency_ms": 23.186042,
-            "rtt_ms": 24.505958
+            "latency_ms": 21.898209,
+            "rtt_ms": 23.968083
           },
           {
             "sample": 20,
-            "latency_ms": 23.287917,
-            "rtt_ms": 24.152417
+            "latency_ms": 24.193583,
+            "rtt_ms": 23.173625
           },
           {
             "sample": 21,
-            "latency_ms": 22.352916,
-            "rtt_ms": 24.59125
+            "latency_ms": 24.029625,
+            "rtt_ms": 24.778834
           },
           {
             "sample": 22,
-            "latency_ms": 23.474416,
-            "rtt_ms": 23.91775
+            "latency_ms": 23.099792,
+            "rtt_ms": 23.376916
           },
           {
             "sample": 23,
-            "latency_ms": 22.874583,
-            "rtt_ms": 21.798917
+            "latency_ms": 23.035875,
+            "rtt_ms": 24.136583
           },
           {
             "sample": 24,
-            "latency_ms": 21.05225,
-            "rtt_ms": 24.320166
+            "latency_ms": 22.547958,
+            "rtt_ms": 23.981791
           },
           {
             "sample": 25,
-            "latency_ms": 23.790167,
-            "rtt_ms": 24.532375
+            "latency_ms": 23.921875,
+            "rtt_ms": 23.062791
           },
           {
             "sample": 26,
-            "latency_ms": 23.194125,
-            "rtt_ms": 23.623917
+            "latency_ms": 24.48,
+            "rtt_ms": 25.983167
           },
           {
             "sample": 27,
-            "latency_ms": 20.892709,
-            "rtt_ms": 22.781959
+            "latency_ms": 24.39875,
+            "rtt_ms": 23.389
           },
           {
             "sample": 28,
-            "latency_ms": 24.562,
-            "rtt_ms": 23.945834
+            "latency_ms": 23.911542,
+            "rtt_ms": 24.1705
           },
           {
             "sample": 29,
-            "latency_ms": 24.36625,
-            "rtt_ms": 23.772458
+            "latency_ms": 24.315,
+            "rtt_ms": 24.466
           },
           {
             "sample": 30,
-            "latency_ms": 24.182875,
-            "rtt_ms": 23.192667
+            "latency_ms": 21.306042,
+            "rtt_ms": 24.11025
           },
           {
             "sample": 31,
-            "latency_ms": 24.344,
-            "rtt_ms": 24.30775
+            "latency_ms": 22.316292,
+            "rtt_ms": 23.80625
           },
           {
             "sample": 32,
-            "latency_ms": 24.80875,
-            "rtt_ms": 25.058917
+            "latency_ms": 20.171459,
+            "rtt_ms": 25.019417
           },
           {
             "sample": 33,
-            "latency_ms": 21.4535,
-            "rtt_ms": 22.431083
+            "latency_ms": 21.8625,
+            "rtt_ms": 21.511667
           },
           {
             "sample": 34,
-            "latency_ms": 24.897542,
-            "rtt_ms": 24.210417
+            "latency_ms": 24.10775,
+            "rtt_ms": 23.047125
           },
           {
             "sample": 35,
-            "latency_ms": 24.191709,
-            "rtt_ms": 23.427708
+            "latency_ms": 21.204375,
+            "rtt_ms": 24.814583
           },
           {
             "sample": 36,
-            "latency_ms": 23.289,
-            "rtt_ms": 24.898875
+            "latency_ms": 20.72875,
+            "rtt_ms": 24.669417
           },
           {
             "sample": 37,
-            "latency_ms": 22.479833,
-            "rtt_ms": 24.653458
+            "latency_ms": 20.434666,
+            "rtt_ms": 24.119958
           },
           {
             "sample": 38,
-            "latency_ms": 21.857584,
-            "rtt_ms": 24.259459
+            "latency_ms": 18.25825,
+            "rtt_ms": 21.883875
           },
           {
             "sample": 39,
-            "latency_ms": 21.479791,
-            "rtt_ms": 24.014292
+            "latency_ms": 20.314583,
+            "rtt_ms": 23.684125
           },
           {
             "sample": 40,
-            "latency_ms": 25.546166,
-            "rtt_ms": 24.290125
+            "latency_ms": 19.443,
+            "rtt_ms": 24.144833
           },
           {
             "sample": 41,
-            "latency_ms": 23.717959,
-            "rtt_ms": 22.516584
+            "latency_ms": 22.185417,
+            "rtt_ms": 24.311958
           },
           {
             "sample": 42,
-            "latency_ms": 21.405792,
-            "rtt_ms": 24.330625
+            "latency_ms": 26.253333,
+            "rtt_ms": 25.448542
           },
           {
             "sample": 43,
-            "latency_ms": 21.683834,
-            "rtt_ms": 24.478875
+            "latency_ms": 21.295,
+            "rtt_ms": 22.990375
           },
           {
             "sample": 44,
-            "latency_ms": 24.001,
-            "rtt_ms": 23.464875
+            "latency_ms": 23.197875,
+            "rtt_ms": 23.804834
           },
           {
             "sample": 45,
-            "latency_ms": 22.562792,
-            "rtt_ms": 24.786292
+            "latency_ms": 20.72725,
+            "rtt_ms": 23.945417
           },
           {
             "sample": 46,
-            "latency_ms": 24.845083,
-            "rtt_ms": 25.148666
+            "latency_ms": 21.095,
+            "rtt_ms": 23.113666
           },
           {
             "sample": 47,
-            "latency_ms": 25.823375,
-            "rtt_ms": 24.166417
+            "latency_ms": 18.551083,
+            "rtt_ms": 22.647333
           },
           {
             "sample": 48,
-            "latency_ms": 21.914875,
-            "rtt_ms": 25.219958
+            "latency_ms": 20.953459,
+            "rtt_ms": 24.811291
           },
           {
             "sample": 49,
-            "latency_ms": 23.623375,
-            "rtt_ms": 24.016334
+            "latency_ms": 21.010167,
+            "rtt_ms": 23.607916
           },
           {
             "sample": 50,
-            "latency_ms": 25.471709,
-            "rtt_ms": 24.29775
+            "latency_ms": 20.511209,
+            "rtt_ms": 22.370792
           },
           {
             "sample": 51,
-            "latency_ms": 23.054458,
-            "rtt_ms": 24.562125
+            "latency_ms": 18.992084,
+            "rtt_ms": 23.256792
           },
           {
             "sample": 52,
-            "latency_ms": 23.555,
-            "rtt_ms": 23.822958
+            "latency_ms": 21.248166,
+            "rtt_ms": 23.478292
           },
           {
             "sample": 53,
-            "latency_ms": 20.037416,
-            "rtt_ms": 22.6465
+            "latency_ms": 18.846833,
+            "rtt_ms": 23.369625
           },
           {
             "sample": 54,
-            "latency_ms": 21.317916,
-            "rtt_ms": 24.270917
+            "latency_ms": 21.368167,
+            "rtt_ms": 23.774417
           },
           {
             "sample": 55,
-            "latency_ms": 18.637167,
-            "rtt_ms": 23.721959
+            "latency_ms": 20.537125,
+            "rtt_ms": 22.711959
           },
           {
             "sample": 56,
-            "latency_ms": 20.60625,
-            "rtt_ms": 23.939208
+            "latency_ms": 21.846375,
+            "rtt_ms": 24.020417
           },
           {
             "sample": 57,
-            "latency_ms": 21.975625,
-            "rtt_ms": 23.828958
+            "latency_ms": 21.588959,
+            "rtt_ms": 23.174833
           },
           {
             "sample": 58,
-            "latency_ms": 20.37575,
-            "rtt_ms": 24.52725
+            "latency_ms": 23.424791,
+            "rtt_ms": 25.0055
           },
           {
             "sample": 59,
-            "latency_ms": 25.848292,
-            "rtt_ms": 23.819959
+            "latency_ms": 26.04525,
+            "rtt_ms": 25.128708
           },
           {
             "sample": 60,
-            "latency_ms": 21.003542,
-            "rtt_ms": 24.4625
+            "latency_ms": 20.08925,
+            "rtt_ms": 22.0815
           },
           {
             "sample": 61,
-            "latency_ms": 24.881708,
-            "rtt_ms": 24.400791
+            "latency_ms": 18.703084,
+            "rtt_ms": 23.290291
           },
           {
             "sample": 62,
-            "latency_ms": 24.343,
-            "rtt_ms": 23.832875
+            "latency_ms": 24.552208,
+            "rtt_ms": 24.3115
           },
           {
             "sample": 63,
-            "latency_ms": 20.107167,
-            "rtt_ms": 24.006458
+            "latency_ms": 22.3015,
+            "rtt_ms": 24.674084
           },
           {
             "sample": 64,
-            "latency_ms": 20.917,
-            "rtt_ms": 24.155583
+            "latency_ms": 20.237667,
+            "rtt_ms": 23.079458
           },
           {
             "sample": 65,
-            "latency_ms": 18.20825,
-            "rtt_ms": 23.230709
+            "latency_ms": 19.846542,
+            "rtt_ms": 22.933791
           },
           {
             "sample": 66,
-            "latency_ms": 20.08675,
-            "rtt_ms": 23.658625
+            "latency_ms": 21.099292,
+            "rtt_ms": 22.75975
           },
           {
             "sample": 67,
-            "latency_ms": 20.802125,
-            "rtt_ms": 24.007208
+            "latency_ms": 20.514708,
+            "rtt_ms": 23.205916
           },
           {
             "sample": 68,
-            "latency_ms": 19.604625,
-            "rtt_ms": 23.53125
+            "latency_ms": 19.678417,
+            "rtt_ms": 23.247584
           },
           {
             "sample": 69,
-            "latency_ms": 21.964334,
-            "rtt_ms": 23.791459
+            "latency_ms": 20.305625,
+            "rtt_ms": 24.072958
           },
           {
             "sample": 70,
-            "latency_ms": 20.412584,
-            "rtt_ms": 24.282167
+            "latency_ms": 20.033167,
+            "rtt_ms": 23.658875
           },
           {
             "sample": 71,
-            "latency_ms": 20.4135,
-            "rtt_ms": 23.141792
+            "latency_ms": 21.528041,
+            "rtt_ms": 25.44825
           },
           {
             "sample": 72,
-            "latency_ms": 19.6475,
-            "rtt_ms": 23.939334
+            "latency_ms": 23.16025,
+            "rtt_ms": 23.9665
           },
           {
             "sample": 73,
-            "latency_ms": 19.520958,
-            "rtt_ms": 21.608792
+            "latency_ms": 21.094666,
+            "rtt_ms": 23.590625
           },
           {
             "sample": 74,
-            "latency_ms": 21.76675,
-            "rtt_ms": 23.654042
+            "latency_ms": 20.264875,
+            "rtt_ms": 24.55575
           },
           {
             "sample": 75,
-            "latency_ms": 22.497834,
-            "rtt_ms": 24.975834
+            "latency_ms": 22.270166,
+            "rtt_ms": 24.361542
           },
           {
             "sample": 76,
-            "latency_ms": 24.992167,
-            "rtt_ms": 25.038
+            "latency_ms": 23.453917,
+            "rtt_ms": 25.033375
           },
           {
             "sample": 77,
-            "latency_ms": 21.339625,
-            "rtt_ms": 24.067625
+            "latency_ms": 25.601166,
+            "rtt_ms": 23.750292
           },
           {
             "sample": 78,
-            "latency_ms": 22.356292,
-            "rtt_ms": 24.708459
+            "latency_ms": 23.764666,
+            "rtt_ms": 23.685584
           },
           {
             "sample": 79,
-            "latency_ms": 22.640958,
-            "rtt_ms": 24.15475
+            "latency_ms": 22.169417,
+            "rtt_ms": 23.731875
           },
           {
             "sample": 80,
-            "latency_ms": 21.460666,
-            "rtt_ms": 23.555667
+            "latency_ms": 20.052084,
+            "rtt_ms": 23.205583
           },
           {
             "sample": 81,
-            "latency_ms": 20.897917,
-            "rtt_ms": 23.986375
+            "latency_ms": 21.470958,
+            "rtt_ms": 23.927583
           },
           {
             "sample": 82,
-            "latency_ms": 19.855625,
-            "rtt_ms": 23.2695
+            "latency_ms": 22.952083,
+            "rtt_ms": 23.424791
           },
           {
             "sample": 83,
-            "latency_ms": 20.45325,
-            "rtt_ms": 23.829667
+            "latency_ms": 24.126875,
+            "rtt_ms": 23.961833
           },
           {
             "sample": 84,
-            "latency_ms": 20.277333,
-            "rtt_ms": 22.038958
+            "latency_ms": 22.123917,
+            "rtt_ms": 22.186458
           },
           {
             "sample": 85,
-            "latency_ms": 20.418459,
-            "rtt_ms": 23.949084
+            "latency_ms": 24.296375,
+            "rtt_ms": 24.108417
           },
           {
             "sample": 86,
-            "latency_ms": 19.340708,
-            "rtt_ms": 23.961583
+            "latency_ms": 23.489042,
+            "rtt_ms": 24.829625
           },
           {
             "sample": 87,
-            "latency_ms": 20.5285,
-            "rtt_ms": 24.011708
+            "latency_ms": 23.500208,
+            "rtt_ms": 24.605334
           },
           {
             "sample": 88,
-            "latency_ms": 19.968958,
-            "rtt_ms": 23.524375
+            "latency_ms": 20.76025,
+            "rtt_ms": 23.9065
           },
           {
             "sample": 89,
-            "latency_ms": 19.929834,
-            "rtt_ms": 25.137833
+            "latency_ms": 19.926416,
+            "rtt_ms": 24.814958
           },
           {
             "sample": 90,
-            "latency_ms": 20.704583,
-            "rtt_ms": 23.672584
+            "latency_ms": 24.525708,
+            "rtt_ms": 24.315542
           },
           {
             "sample": 91,
-            "latency_ms": 20.368459,
-            "rtt_ms": 23.59625
+            "latency_ms": 24.273959,
+            "rtt_ms": 23.628208
           },
           {
             "sample": 92,
-            "latency_ms": 19.301792,
-            "rtt_ms": 22.778334
+            "latency_ms": 23.912583,
+            "rtt_ms": 24.170833
           },
           {
             "sample": 93,
-            "latency_ms": 20.094875,
-            "rtt_ms": 22.608291
+            "latency_ms": 23.247,
+            "rtt_ms": 23.459917
           },
           {
             "sample": 94,
-            "latency_ms": 19.980458,
-            "rtt_ms": 22.552333
+            "latency_ms": 24.952084,
+            "rtt_ms": 24.591083
           },
           {
             "sample": 95,
-            "latency_ms": 19.570167,
-            "rtt_ms": 21.748416
+            "latency_ms": 21.413417,
+            "rtt_ms": 23.208541
           },
           {
             "sample": 96,
-            "latency_ms": 21.879375,
-            "rtt_ms": 22.767625
+            "latency_ms": 23.635833,
+            "rtt_ms": 24.588083
           },
           {
             "sample": 97,
-            "latency_ms": 21.10275,
-            "rtt_ms": 23.770958
+            "latency_ms": 23.261167,
+            "rtt_ms": 23.988875
           },
           {
             "sample": 98,
-            "latency_ms": 20.562208,
-            "rtt_ms": 24.346291
+            "latency_ms": 23.84875,
+            "rtt_ms": 24.408334
           },
           {
             "sample": 99,
-            "latency_ms": 23.2195,
-            "rtt_ms": 25.362625
+            "latency_ms": 22.41175,
+            "rtt_ms": 24.37575
           },
           {
             "sample": 100,
-            "latency_ms": 23.8365,
-            "rtt_ms": 24.651833
+            "latency_ms": 23.208458,
+            "rtt_ms": 25.102333
           }
         ]
       },
       "after": {
         "samples": 100,
-        "latency_median_ms": 44.41,
-        "latency_p95_ms": 48.154,
-        "latency_min_ms": 37.517,
-        "latency_max_ms": 48.861,
-        "rtt_median_ms": 24.213,
-        "rtt_p95_ms": 25.895,
+        "latency_median_ms": 46.301,
+        "latency_p95_ms": 50.506,
+        "latency_min_ms": 41.97,
+        "latency_max_ms": 53.323,
+        "rtt_median_ms": 24.189,
+        "rtt_p95_ms": 25.906,
         "raw": [
           {
             "sample": 1,
-            "latency_ms": 42.809583,
-            "rtt_ms": 22.947708
+            "latency_ms": 47.842583,
+            "rtt_ms": 25.221917
           },
           {
             "sample": 2,
-            "latency_ms": 38.154667,
-            "rtt_ms": 23.222333
+            "latency_ms": 50.29,
+            "rtt_ms": 24.655667
           },
           {
             "sample": 3,
-            "latency_ms": 39.592208,
-            "rtt_ms": 22.162208
+            "latency_ms": 48.945458,
+            "rtt_ms": 24.973292
           },
           {
             "sample": 4,
-            "latency_ms": 39.0055,
-            "rtt_ms": 23.345625
+            "latency_ms": 49.36475,
+            "rtt_ms": 22.583167
           },
           {
             "sample": 5,
-            "latency_ms": 45.807125,
-            "rtt_ms": 24.217875
+            "latency_ms": 48.543167,
+            "rtt_ms": 24.258584
           },
           {
             "sample": 6,
-            "latency_ms": 39.198292,
-            "rtt_ms": 24.222291
+            "latency_ms": 50.025292,
+            "rtt_ms": 22.541
           },
           {
             "sample": 7,
-            "latency_ms": 48.007666,
-            "rtt_ms": 25.895208
+            "latency_ms": 48.639209,
+            "rtt_ms": 25.719334
           },
           {
             "sample": 8,
-            "latency_ms": 44.586583,
-            "rtt_ms": 24.875375
+            "latency_ms": 49.934583,
+            "rtt_ms": 22.859791
           },
           {
             "sample": 9,
-            "latency_ms": 43.246875,
-            "rtt_ms": 22.002542
+            "latency_ms": 48.025083,
+            "rtt_ms": 24.720958
           },
           {
             "sample": 10,
-            "latency_ms": 46.503459,
-            "rtt_ms": 24.672833
+            "latency_ms": 48.237416,
+            "rtt_ms": 24.585667
           },
           {
             "sample": 11,
-            "latency_ms": 44.431792,
-            "rtt_ms": 24.471334
+            "latency_ms": 49.533875,
+            "rtt_ms": 26.051792
           },
           {
             "sample": 12,
-            "latency_ms": 44.829708,
-            "rtt_ms": 23.099
+            "latency_ms": 47.543875,
+            "rtt_ms": 25.693375
           },
           {
             "sample": 13,
-            "latency_ms": 45.755916,
-            "rtt_ms": 23.861792
+            "latency_ms": 45.213625,
+            "rtt_ms": 25.906292
           },
           {
             "sample": 14,
-            "latency_ms": 44.351583,
-            "rtt_ms": 23.381583
+            "latency_ms": 49.428291,
+            "rtt_ms": 24.310708
           },
           {
             "sample": 15,
-            "latency_ms": 44.792708,
-            "rtt_ms": 23.351083
+            "latency_ms": 48.132208,
+            "rtt_ms": 24.00575
           },
           {
             "sample": 16,
-            "latency_ms": 39.02925,
-            "rtt_ms": 23.161625
+            "latency_ms": 48.318375,
+            "rtt_ms": 24.460583
           },
           {
             "sample": 17,
-            "latency_ms": 39.316667,
-            "rtt_ms": 24.568667
+            "latency_ms": 49.815792,
+            "rtt_ms": 25.724334
           },
           {
             "sample": 18,
-            "latency_ms": 41.040709,
-            "rtt_ms": 24.12175
+            "latency_ms": 49.787916,
+            "rtt_ms": 25.606708
           },
           {
             "sample": 19,
-            "latency_ms": 42.827042,
-            "rtt_ms": 24.525167
+            "latency_ms": 48.985334,
+            "rtt_ms": 24.941292
           },
           {
             "sample": 20,
-            "latency_ms": 44.563833,
-            "rtt_ms": 25.895
+            "latency_ms": 46.510042,
+            "rtt_ms": 23.088667
           },
           {
             "sample": 21,
-            "latency_ms": 45.167041,
-            "rtt_ms": 24.868459
+            "latency_ms": 50.506375,
+            "rtt_ms": 24.54675
           },
           {
             "sample": 22,
-            "latency_ms": 42.708458,
-            "rtt_ms": 22.948292
+            "latency_ms": 49.946625,
+            "rtt_ms": 25.598833
           },
           {
             "sample": 23,
-            "latency_ms": 45.054166,
-            "rtt_ms": 24.210833
+            "latency_ms": 46.491541,
+            "rtt_ms": 26.871875
           },
           {
             "sample": 24,
-            "latency_ms": 39.984625,
-            "rtt_ms": 23.316625
+            "latency_ms": 49.637959,
+            "rtt_ms": 23.77975
           },
           {
             "sample": 25,
-            "latency_ms": 48.376125,
-            "rtt_ms": 23.817334
+            "latency_ms": 46.389042,
+            "rtt_ms": 24.03625
           },
           {
             "sample": 26,
-            "latency_ms": 45.366375,
-            "rtt_ms": 25.850208
+            "latency_ms": 47.407,
+            "rtt_ms": 24.066791
           },
           {
             "sample": 27,
-            "latency_ms": 45.736042,
-            "rtt_ms": 25.104792
+            "latency_ms": 48.835958,
+            "rtt_ms": 24.241208
           },
           {
             "sample": 28,
-            "latency_ms": 42.366333,
-            "rtt_ms": 24.531208
+            "latency_ms": 51.4045,
+            "rtt_ms": 22.640292
           },
           {
             "sample": 29,
-            "latency_ms": 45.567208,
-            "rtt_ms": 24.433667
+            "latency_ms": 48.317542,
+            "rtt_ms": 24.347
           },
           {
             "sample": 30,
-            "latency_ms": 44.042459,
-            "rtt_ms": 24.130125
+            "latency_ms": 45.713917,
+            "rtt_ms": 25.590792
           },
           {
             "sample": 31,
-            "latency_ms": 46.301667,
-            "rtt_ms": 24.421208
+            "latency_ms": 53.322542,
+            "rtt_ms": 24.624666
           },
           {
             "sample": 32,
-            "latency_ms": 45.055208,
-            "rtt_ms": 24.358875
+            "latency_ms": 50.403667,
+            "rtt_ms": 25.693292
           },
           {
             "sample": 33,
-            "latency_ms": 42.136666,
-            "rtt_ms": 22.226291
+            "latency_ms": 50.092084,
+            "rtt_ms": 22.971834
           },
           {
             "sample": 34,
-            "latency_ms": 43.579542,
-            "rtt_ms": 23.511084
+            "latency_ms": 48.222875,
+            "rtt_ms": 24.10775
           },
           {
             "sample": 35,
-            "latency_ms": 46.191083,
-            "rtt_ms": 24.334792
+            "latency_ms": 48.503208,
+            "rtt_ms": 25.568458
           },
           {
             "sample": 36,
-            "latency_ms": 47.25525,
-            "rtt_ms": 24.571834
+            "latency_ms": 48.845958,
+            "rtt_ms": 23.268542
           },
           {
             "sample": 37,
-            "latency_ms": 44.158083,
-            "rtt_ms": 24.859375
+            "latency_ms": 43.111417,
+            "rtt_ms": 24.752916
           },
           {
             "sample": 38,
-            "latency_ms": 44.35725,
-            "rtt_ms": 22.431041
+            "latency_ms": 45.314875,
+            "rtt_ms": 24.36575
           },
           {
             "sample": 39,
-            "latency_ms": 42.858542,
-            "rtt_ms": 23.044416
+            "latency_ms": 43.38125,
+            "rtt_ms": 22.922625
           },
           {
             "sample": 40,
-            "latency_ms": 47.370125,
-            "rtt_ms": 25.069875
+            "latency_ms": 44.566666,
+            "rtt_ms": 24.14075
           },
           {
             "sample": 41,
-            "latency_ms": 44.461666,
-            "rtt_ms": 24.758292
+            "latency_ms": 46.212417,
+            "rtt_ms": 23.330041
           },
           {
             "sample": 42,
-            "latency_ms": 42.152,
-            "rtt_ms": 25.29325
+            "latency_ms": 44.999292,
+            "rtt_ms": 22.486541
           },
           {
             "sample": 43,
-            "latency_ms": 48.221125,
-            "rtt_ms": 24.586209
+            "latency_ms": 45.247959,
+            "rtt_ms": 24.236958
           },
           {
             "sample": 44,
-            "latency_ms": 46.570125,
-            "rtt_ms": 25.623625
+            "latency_ms": 43.988583,
+            "rtt_ms": 24.106208
           },
           {
             "sample": 45,
-            "latency_ms": 46.542208,
-            "rtt_ms": 23.626
+            "latency_ms": 45.616875,
+            "rtt_ms": 24.586208
           },
           {
             "sample": 46,
-            "latency_ms": 47.912417,
-            "rtt_ms": 23.602875
+            "latency_ms": 44.020167,
+            "rtt_ms": 23.728625
           },
           {
             "sample": 47,
-            "latency_ms": 39.915042,
-            "rtt_ms": 22.281125
+            "latency_ms": 45.359208,
+            "rtt_ms": 23.893917
           },
           {
             "sample": 48,
-            "latency_ms": 39.599875,
-            "rtt_ms": 22.7405
+            "latency_ms": 45.480667,
+            "rtt_ms": 23.843417
           },
           {
             "sample": 49,
-            "latency_ms": 39.507458,
-            "rtt_ms": 23.899625
+            "latency_ms": 44.036834,
+            "rtt_ms": 23.2545
           },
           {
             "sample": 50,
-            "latency_ms": 39.137458,
-            "rtt_ms": 21.505833
+            "latency_ms": 46.046208,
+            "rtt_ms": 24.588833
           },
           {
             "sample": 51,
-            "latency_ms": 37.516709,
-            "rtt_ms": 24.508625
+            "latency_ms": 47.578959,
+            "rtt_ms": 24.431792
           },
           {
             "sample": 52,
-            "latency_ms": 40.277417,
-            "rtt_ms": 23.674834
+            "latency_ms": 43.479625,
+            "rtt_ms": 23.039459
           },
           {
             "sample": 53,
-            "latency_ms": 39.317334,
-            "rtt_ms": 23.915709
+            "latency_ms": 44.713916,
+            "rtt_ms": 23.501209
           },
           {
             "sample": 54,
-            "latency_ms": 40.062125,
-            "rtt_ms": 24.04275
+            "latency_ms": 42.693375,
+            "rtt_ms": 23.701958
           },
           {
             "sample": 55,
-            "latency_ms": 41.360208,
-            "rtt_ms": 23.71925
+            "latency_ms": 45.9575,
+            "rtt_ms": 23.720917
           },
           {
             "sample": 56,
-            "latency_ms": 46.750333,
-            "rtt_ms": 24.441209
+            "latency_ms": 48.133167,
+            "rtt_ms": 24.579542
           },
           {
             "sample": 57,
-            "latency_ms": 42.080416,
-            "rtt_ms": 22.496083
+            "latency_ms": 48.16375,
+            "rtt_ms": 24.573666
           },
           {
             "sample": 58,
-            "latency_ms": 44.755667,
-            "rtt_ms": 24.496709
+            "latency_ms": 49.378833,
+            "rtt_ms": 23.407708
           },
           {
             "sample": 59,
-            "latency_ms": 48.860666,
-            "rtt_ms": 22.656583
+            "latency_ms": 48.172042,
+            "rtt_ms": 25.346917
           },
           {
             "sample": 60,
-            "latency_ms": 39.57825,
-            "rtt_ms": 22.105833
+            "latency_ms": 45.496292,
+            "rtt_ms": 24.002708
           },
           {
             "sample": 61,
-            "latency_ms": 41.495292,
-            "rtt_ms": 22.4725
+            "latency_ms": 43.500375,
+            "rtt_ms": 22.49925
           },
           {
             "sample": 62,
-            "latency_ms": 48.1535,
-            "rtt_ms": 25.399583
+            "latency_ms": 44.03925,
+            "rtt_ms": 22.80025
           },
           {
             "sample": 63,
-            "latency_ms": 48.18175,
-            "rtt_ms": 24.818167
+            "latency_ms": 45.634292,
+            "rtt_ms": 24.619958
           },
           {
             "sample": 64,
-            "latency_ms": 45.234667,
-            "rtt_ms": 23.38075
+            "latency_ms": 45.881,
+            "rtt_ms": 23.667417
           },
           {
             "sample": 65,
-            "latency_ms": 45.359709,
-            "rtt_ms": 24.308833
+            "latency_ms": 43.722625,
+            "rtt_ms": 23.895583
           },
           {
             "sample": 66,
-            "latency_ms": 44.327292,
-            "rtt_ms": 24.535583
+            "latency_ms": 45.925708,
+            "rtt_ms": 24.948792
           },
           {
             "sample": 67,
-            "latency_ms": 45.545875,
-            "rtt_ms": 24.375042
+            "latency_ms": 42.851208,
+            "rtt_ms": 23.403334
           },
           {
             "sample": 68,
-            "latency_ms": 46.301959,
-            "rtt_ms": 26.385792
+            "latency_ms": 42.466291,
+            "rtt_ms": 23.257209
           },
           {
             "sample": 69,
-            "latency_ms": 46.135625,
-            "rtt_ms": 25.297167
+            "latency_ms": 43.322541,
+            "rtt_ms": 23.458625
           },
           {
             "sample": 70,
-            "latency_ms": 44.388292,
-            "rtt_ms": 24.240125
+            "latency_ms": 43.749541,
+            "rtt_ms": 23.716958
           },
           {
             "sample": 71,
-            "latency_ms": 42.124,
-            "rtt_ms": 23.405459
+            "latency_ms": 44.675917,
+            "rtt_ms": 23.460792
           },
           {
             "sample": 72,
-            "latency_ms": 42.709291,
-            "rtt_ms": 22.818834
+            "latency_ms": 44.424833,
+            "rtt_ms": 23.74125
           },
           {
             "sample": 73,
-            "latency_ms": 45.613292,
-            "rtt_ms": 25.79275
+            "latency_ms": 45.272709,
+            "rtt_ms": 25.597
           },
           {
             "sample": 74,
-            "latency_ms": 44.608416,
-            "rtt_ms": 24.149959
+            "latency_ms": 49.510291,
+            "rtt_ms": 25.837292
           },
           {
             "sample": 75,
-            "latency_ms": 45.5255,
-            "rtt_ms": 25.487666
+            "latency_ms": 51.803834,
+            "rtt_ms": 23.757125
           },
           {
             "sample": 76,
-            "latency_ms": 44.113,
-            "rtt_ms": 23.875709
+            "latency_ms": 44.132083,
+            "rtt_ms": 25.834041
           },
           {
             "sample": 77,
-            "latency_ms": 46.166583,
-            "rtt_ms": 25.0355
+            "latency_ms": 44.230375,
+            "rtt_ms": 22.636875
           },
           {
             "sample": 78,
-            "latency_ms": 41.253375,
-            "rtt_ms": 23.851667
+            "latency_ms": 46.764209,
+            "rtt_ms": 25.644583
           },
           {
             "sample": 79,
-            "latency_ms": 46.008834,
-            "rtt_ms": 24.329167
+            "latency_ms": 47.616583,
+            "rtt_ms": 24.870917
           },
           {
             "sample": 80,
-            "latency_ms": 45.52275,
-            "rtt_ms": 24.244542
+            "latency_ms": 49.17425,
+            "rtt_ms": 25.287833
           },
           {
             "sample": 81,
-            "latency_ms": 43.488584,
-            "rtt_ms": 24.617542
+            "latency_ms": 49.28275,
+            "rtt_ms": 26.869958
           },
           {
             "sample": 82,
-            "latency_ms": 43.793167,
-            "rtt_ms": 23.745584
+            "latency_ms": 51.178333,
+            "rtt_ms": 22.956583
           },
           {
             "sample": 83,
-            "latency_ms": 43.110708,
-            "rtt_ms": 24.972208
+            "latency_ms": 44.022709,
+            "rtt_ms": 23.49225
           },
           {
             "sample": 84,
-            "latency_ms": 46.090458,
-            "rtt_ms": 23.240166
+            "latency_ms": 43.354958,
+            "rtt_ms": 23.201375
           },
           {
             "sample": 85,
-            "latency_ms": 46.562042,
-            "rtt_ms": 24.21475
+            "latency_ms": 43.911584,
+            "rtt_ms": 23.756416
           },
           {
             "sample": 86,
-            "latency_ms": 40.293625,
-            "rtt_ms": 24.079958
+            "latency_ms": 44.286125,
+            "rtt_ms": 23.649792
           },
           {
             "sample": 87,
-            "latency_ms": 46.658084,
-            "rtt_ms": 24.43525
+            "latency_ms": 43.161,
+            "rtt_ms": 24.566667
           },
           {
             "sample": 88,
-            "latency_ms": 45.268958,
-            "rtt_ms": 24.793625
+            "latency_ms": 44.487208,
+            "rtt_ms": 22.900333
           },
           {
             "sample": 89,
-            "latency_ms": 45.24075,
-            "rtt_ms": 23.577209
+            "latency_ms": 46.796916,
+            "rtt_ms": 24.561292
           },
           {
             "sample": 90,
-            "latency_ms": 47.435458,
-            "rtt_ms": 26.1225
+            "latency_ms": 46.4805,
+            "rtt_ms": 25.999959
           },
           {
             "sample": 91,
-            "latency_ms": 45.901,
-            "rtt_ms": 24.397875
+            "latency_ms": 48.946375,
+            "rtt_ms": 23.492125
           },
           {
             "sample": 92,
-            "latency_ms": 38.3635,
-            "rtt_ms": 23.84675
+            "latency_ms": 48.275625,
+            "rtt_ms": 25.284666
           },
           {
             "sample": 93,
-            "latency_ms": 38.382542,
-            "rtt_ms": 23.704959
+            "latency_ms": 45.677958,
+            "rtt_ms": 24.622417
           },
           {
             "sample": 94,
-            "latency_ms": 38.979625,
-            "rtt_ms": 24.247958
+            "latency_ms": 44.685125,
+            "rtt_ms": 24.947459
           },
           {
             "sample": 95,
-            "latency_ms": 38.877333,
-            "rtt_ms": 23.174375
+            "latency_ms": 43.858,
+            "rtt_ms": 24.675167
           },
           {
             "sample": 96,
-            "latency_ms": 40.423667,
-            "rtt_ms": 24.90775
+            "latency_ms": 43.313166,
+            "rtt_ms": 24.917292
           },
           {
             "sample": 97,
-            "latency_ms": 39.565209,
-            "rtt_ms": 24.037709
+            "latency_ms": 43.833625,
+            "rtt_ms": 22.28075
           },
           {
             "sample": 98,
-            "latency_ms": 39.72075,
-            "rtt_ms": 23.020916
+            "latency_ms": 46.014709,
+            "rtt_ms": 23.657333
           },
           {
             "sample": 99,
-            "latency_ms": 44.438375,
-            "rtt_ms": 26.462458
+            "latency_ms": 43.364125,
+            "rtt_ms": 23.702791
           },
           {
             "sample": 100,
-            "latency_ms": 45.433916,
-            "rtt_ms": 24.102917
+            "latency_ms": 41.970291,
+            "rtt_ms": 23.116375
           }
         ]
       },
       "judgement": {
         "criterion": "after_latency_median_ms - baseline_latency_median_ms <= after_rtt_median_ms (unrounded medians; artifact fields rounded for display)",
-        "baseline_latency_median_ms": 21.765,
-        "after_latency_median_ms": 44.41,
-        "delta_median_ms": 22.645,
-        "after_rtt_median_ms": 24.213,
-        "baseline_rtt_median_ms": 23.955,
-        "delta_over_after_rtt": 0.9353,
+        "baseline_latency_median_ms": 22.147,
+        "after_latency_median_ms": 46.301,
+        "delta_median_ms": 24.154,
+        "after_rtt_median_ms": 24.189,
+        "baseline_rtt_median_ms": 23.93,
+        "delta_over_after_rtt": 0.9986,
         "pass": true
       }
     },
@@ -1071,1035 +1078,1035 @@
       ],
       "baseline": {
         "samples": 100,
-        "latency_median_ms": 23.517,
-        "latency_p95_ms": 25.395,
-        "latency_min_ms": 18.835,
-        "latency_max_ms": 26.287,
-        "rtt_median_ms": 24.088,
-        "rtt_p95_ms": 25.757,
+        "latency_median_ms": 20.281,
+        "latency_p95_ms": 24.195,
+        "latency_min_ms": 18.729,
+        "latency_max_ms": 26.293,
+        "rtt_median_ms": 23.678,
+        "rtt_p95_ms": 25.166,
         "raw": [
           {
             "sample": 1,
-            "latency_ms": 24.321333,
-            "rtt_ms": 24.057875
+            "latency_ms": 19.37925,
+            "rtt_ms": 23.544958
           },
           {
             "sample": 2,
-            "latency_ms": 24.438667,
-            "rtt_ms": 23.137167
+            "latency_ms": 21.313125,
+            "rtt_ms": 24.088709
           },
           {
             "sample": 3,
-            "latency_ms": 20.915042,
-            "rtt_ms": 24.407791
+            "latency_ms": 22.681542,
+            "rtt_ms": 23.519459
           },
           {
             "sample": 4,
-            "latency_ms": 23.171667,
-            "rtt_ms": 23.968334
+            "latency_ms": 21.699834,
+            "rtt_ms": 22.407958
           },
           {
             "sample": 5,
-            "latency_ms": 23.792458,
-            "rtt_ms": 25.201
+            "latency_ms": 23.0165,
+            "rtt_ms": 23.875708
           },
           {
             "sample": 6,
-            "latency_ms": 25.136584,
-            "rtt_ms": 24.30175
+            "latency_ms": 21.594959,
+            "rtt_ms": 24.298083
           },
           {
             "sample": 7,
-            "latency_ms": 24.94,
-            "rtt_ms": 25.244791
+            "latency_ms": 19.555375,
+            "rtt_ms": 23.780791
           },
           {
             "sample": 8,
-            "latency_ms": 23.5165,
-            "rtt_ms": 23.992292
+            "latency_ms": 18.728542,
+            "rtt_ms": 23.022416
           },
           {
             "sample": 9,
-            "latency_ms": 23.538666,
-            "rtt_ms": 21.534125
+            "latency_ms": 20.021167,
+            "rtt_ms": 23.255625
           },
           {
             "sample": 10,
-            "latency_ms": 21.656667,
-            "rtt_ms": 23.6435
+            "latency_ms": 22.297916,
+            "rtt_ms": 26.003708
           },
           {
             "sample": 11,
-            "latency_ms": 20.391,
-            "rtt_ms": 22.455959
+            "latency_ms": 21.82775,
+            "rtt_ms": 25.269375
           },
           {
             "sample": 12,
-            "latency_ms": 20.810958,
-            "rtt_ms": 23.761167
+            "latency_ms": 23.812042,
+            "rtt_ms": 24.653
           },
           {
             "sample": 13,
-            "latency_ms": 21.149167,
-            "rtt_ms": 24.009625
+            "latency_ms": 24.029542,
+            "rtt_ms": 24.3925
           },
           {
             "sample": 14,
-            "latency_ms": 21.027042,
-            "rtt_ms": 24.495625
+            "latency_ms": 24.790791,
+            "rtt_ms": 23.669958
           },
           {
             "sample": 15,
-            "latency_ms": 22.075459,
-            "rtt_ms": 24.204084
+            "latency_ms": 26.293083,
+            "rtt_ms": 24.743
           },
           {
             "sample": 16,
-            "latency_ms": 21.3115,
-            "rtt_ms": 24.048917
+            "latency_ms": 20.618125,
+            "rtt_ms": 23.303208
           },
           {
             "sample": 17,
-            "latency_ms": 24.980792,
-            "rtt_ms": 24.020542
+            "latency_ms": 22.861416,
+            "rtt_ms": 24.217208
           },
           {
             "sample": 18,
-            "latency_ms": 24.205417,
-            "rtt_ms": 24.342458
+            "latency_ms": 22.304375,
+            "rtt_ms": 23.525083
           },
           {
             "sample": 19,
-            "latency_ms": 23.9995,
-            "rtt_ms": 24.269292
+            "latency_ms": 24.215208,
+            "rtt_ms": 25.024791
           },
           {
             "sample": 20,
-            "latency_ms": 24.503416,
-            "rtt_ms": 24.136458
+            "latency_ms": 24.162833,
+            "rtt_ms": 23.819459
           },
           {
             "sample": 21,
-            "latency_ms": 23.524209,
-            "rtt_ms": 24.169209
+            "latency_ms": 23.659042,
+            "rtt_ms": 22.6345
           },
           {
             "sample": 22,
-            "latency_ms": 21.659208,
-            "rtt_ms": 24.4655
+            "latency_ms": 23.067333,
+            "rtt_ms": 22.712875
           },
           {
             "sample": 23,
-            "latency_ms": 24.169792,
-            "rtt_ms": 23.571083
+            "latency_ms": 22.156208,
+            "rtt_ms": 25.246375
           },
           {
             "sample": 24,
-            "latency_ms": 24.070917,
-            "rtt_ms": 23.864917
+            "latency_ms": 22.91475,
+            "rtt_ms": 22.824458
           },
           {
             "sample": 25,
-            "latency_ms": 20.492792,
-            "rtt_ms": 24.378291
+            "latency_ms": 23.805375,
+            "rtt_ms": 24.080875
           },
           {
             "sample": 26,
-            "latency_ms": 22.558083,
-            "rtt_ms": 24.038042
+            "latency_ms": 24.195333,
+            "rtt_ms": 25.099917
           },
           {
             "sample": 27,
-            "latency_ms": 24.082084,
-            "rtt_ms": 24.416042
+            "latency_ms": 22.020042,
+            "rtt_ms": 23.270417
           },
           {
             "sample": 28,
-            "latency_ms": 24.125917,
-            "rtt_ms": 25.007666
+            "latency_ms": 20.49525,
+            "rtt_ms": 23.635916
           },
           {
             "sample": 29,
-            "latency_ms": 22.138917,
-            "rtt_ms": 24.1885
+            "latency_ms": 20.448208,
+            "rtt_ms": 22.918875
           },
           {
             "sample": 30,
-            "latency_ms": 24.204917,
-            "rtt_ms": 24.549458
+            "latency_ms": 19.785083,
+            "rtt_ms": 23.532208
           },
           {
             "sample": 31,
-            "latency_ms": 25.3955,
-            "rtt_ms": 23.851333
+            "latency_ms": 19.236375,
+            "rtt_ms": 24.280875
           },
           {
             "sample": 32,
-            "latency_ms": 24.325708,
-            "rtt_ms": 24.79925
+            "latency_ms": 22.165333,
+            "rtt_ms": 25.165791
           },
           {
             "sample": 33,
-            "latency_ms": 22.269666,
-            "rtt_ms": 23.498959
+            "latency_ms": 24.102541,
+            "rtt_ms": 23.842916
           },
           {
             "sample": 34,
-            "latency_ms": 26.286708,
-            "rtt_ms": 24.74275
+            "latency_ms": 24.301208,
+            "rtt_ms": 25.404625
           },
           {
             "sample": 35,
-            "latency_ms": 21.896416,
-            "rtt_ms": 24.867292
+            "latency_ms": 21.922208,
+            "rtt_ms": 22.811042
           },
           {
             "sample": 36,
-            "latency_ms": 24.863583,
-            "rtt_ms": 23.713583
+            "latency_ms": 23.980709,
+            "rtt_ms": 23.573667
           },
           {
             "sample": 37,
-            "latency_ms": 23.679875,
-            "rtt_ms": 25.676667
+            "latency_ms": 23.400916,
+            "rtt_ms": 24.56
           },
           {
             "sample": 38,
-            "latency_ms": 24.335875,
-            "rtt_ms": 25.147583
+            "latency_ms": 21.817875,
+            "rtt_ms": 25.097125
           },
           {
             "sample": 39,
-            "latency_ms": 24.625625,
-            "rtt_ms": 24.8985
+            "latency_ms": 23.400042,
+            "rtt_ms": 22.96925
           },
           {
             "sample": 40,
-            "latency_ms": 22.809458,
-            "rtt_ms": 24.334625
+            "latency_ms": 23.668416,
+            "rtt_ms": 24.403333
           },
           {
             "sample": 41,
-            "latency_ms": 24.146042,
-            "rtt_ms": 24.923417
+            "latency_ms": 20.383584,
+            "rtt_ms": 21.858209
           },
           {
             "sample": 42,
-            "latency_ms": 23.019458,
-            "rtt_ms": 24.612458
+            "latency_ms": 19.81125,
+            "rtt_ms": 21.978959
           },
           {
             "sample": 43,
-            "latency_ms": 24.014,
-            "rtt_ms": 23.830375
+            "latency_ms": 19.903208,
+            "rtt_ms": 23.626166
           },
           {
             "sample": 44,
-            "latency_ms": 22.384292,
-            "rtt_ms": 23.577292
+            "latency_ms": 21.363125,
+            "rtt_ms": 23.909708
           },
           {
             "sample": 45,
-            "latency_ms": 22.558792,
-            "rtt_ms": 24.282167
+            "latency_ms": 20.170709,
+            "rtt_ms": 24.679459
           },
           {
             "sample": 46,
-            "latency_ms": 22.322958,
-            "rtt_ms": 24.057625
+            "latency_ms": 19.986416,
+            "rtt_ms": 24.650208
           },
           {
             "sample": 47,
-            "latency_ms": 19.569041,
-            "rtt_ms": 23.43875
+            "latency_ms": 20.318,
+            "rtt_ms": 24.434708
           },
           {
             "sample": 48,
-            "latency_ms": 24.628,
-            "rtt_ms": 23.834667
+            "latency_ms": 20.696125,
+            "rtt_ms": 23.847125
           },
           {
             "sample": 49,
-            "latency_ms": 24.826917,
-            "rtt_ms": 24.972084
+            "latency_ms": 21.717625,
+            "rtt_ms": 24.655042
           },
           {
             "sample": 50,
-            "latency_ms": 24.895667,
-            "rtt_ms": 24.0875
+            "latency_ms": 23.134625,
+            "rtt_ms": 22.707791
           },
           {
             "sample": 51,
-            "latency_ms": 24.455709,
-            "rtt_ms": 24.77
+            "latency_ms": 20.142042,
+            "rtt_ms": 23.591833
           },
           {
             "sample": 52,
-            "latency_ms": 21.178292,
-            "rtt_ms": 23.05825
+            "latency_ms": 20.268916,
+            "rtt_ms": 23.179542
           },
           {
             "sample": 53,
-            "latency_ms": 23.477084,
-            "rtt_ms": 24.333666
+            "latency_ms": 20.233625,
+            "rtt_ms": 22.709208
           },
           {
             "sample": 54,
-            "latency_ms": 24.966125,
-            "rtt_ms": 24.85325
+            "latency_ms": 18.944208,
+            "rtt_ms": 23.868292
           },
           {
             "sample": 55,
-            "latency_ms": 23.943125,
-            "rtt_ms": 24.420958
+            "latency_ms": 20.444666,
+            "rtt_ms": 24.117083
           },
           {
             "sample": 56,
-            "latency_ms": 21.494084,
-            "rtt_ms": 23.024917
+            "latency_ms": 20.062458,
+            "rtt_ms": 24.312667
           },
           {
             "sample": 57,
-            "latency_ms": 22.967375,
-            "rtt_ms": 23.279167
+            "latency_ms": 19.839792,
+            "rtt_ms": 23.456792
           },
           {
             "sample": 58,
-            "latency_ms": 22.8525,
-            "rtt_ms": 23.786334
+            "latency_ms": 19.76225,
+            "rtt_ms": 22.748208
           },
           {
             "sample": 59,
-            "latency_ms": 23.894459,
-            "rtt_ms": 24.325792
+            "latency_ms": 19.917,
+            "rtt_ms": 23.021875
           },
           {
             "sample": 60,
-            "latency_ms": 23.497875,
-            "rtt_ms": 22.879167
+            "latency_ms": 18.946,
+            "rtt_ms": 23.480375
           },
           {
             "sample": 61,
-            "latency_ms": 22.329459,
-            "rtt_ms": 23.186833
+            "latency_ms": 19.940959,
+            "rtt_ms": 23.876625
           },
           {
             "sample": 62,
-            "latency_ms": 24.6535,
-            "rtt_ms": 24.393
+            "latency_ms": 19.6145,
+            "rtt_ms": 23.678667
           },
           {
             "sample": 63,
-            "latency_ms": 24.173541,
-            "rtt_ms": 24.68875
+            "latency_ms": 20.368541,
+            "rtt_ms": 23.713334
           },
           {
             "sample": 64,
-            "latency_ms": 22.009292,
-            "rtt_ms": 23.809291
+            "latency_ms": 19.309458,
+            "rtt_ms": 23.564958
           },
           {
             "sample": 65,
-            "latency_ms": 19.338125,
-            "rtt_ms": 23.548833
+            "latency_ms": 21.349,
+            "rtt_ms": 23.836875
           },
           {
             "sample": 66,
-            "latency_ms": 18.834917,
-            "rtt_ms": 24.061667
+            "latency_ms": 19.712084,
+            "rtt_ms": 23.660375
           },
           {
             "sample": 67,
-            "latency_ms": 20.488416,
-            "rtt_ms": 23.863958
+            "latency_ms": 20.047792,
+            "rtt_ms": 24.923916
           },
           {
             "sample": 68,
-            "latency_ms": 19.433333,
-            "rtt_ms": 23.823875
+            "latency_ms": 21.138167,
+            "rtt_ms": 24.46575
           },
           {
             "sample": 69,
-            "latency_ms": 19.873708,
-            "rtt_ms": 23.656625
+            "latency_ms": 20.91225,
+            "rtt_ms": 23.715416
           },
           {
             "sample": 70,
-            "latency_ms": 22.300209,
-            "rtt_ms": 24.414209
+            "latency_ms": 19.94825,
+            "rtt_ms": 24.874875
           },
           {
             "sample": 71,
-            "latency_ms": 25.058709,
-            "rtt_ms": 24.846292
+            "latency_ms": 19.973708,
+            "rtt_ms": 24.600083
           },
           {
             "sample": 72,
-            "latency_ms": 23.981125,
-            "rtt_ms": 24.147292
+            "latency_ms": 19.978208,
+            "rtt_ms": 23.499542
           },
           {
             "sample": 73,
-            "latency_ms": 24.208083,
-            "rtt_ms": 26.001542
+            "latency_ms": 19.905125,
+            "rtt_ms": 23.562333
           },
           {
             "sample": 74,
-            "latency_ms": 22.300417,
-            "rtt_ms": 21.746125
+            "latency_ms": 19.671333,
+            "rtt_ms": 23.461541
           },
           {
             "sample": 75,
-            "latency_ms": 25.732709,
-            "rtt_ms": 23.872292
+            "latency_ms": 20.20875,
+            "rtt_ms": 24.646833
           },
           {
             "sample": 76,
-            "latency_ms": 23.424416,
-            "rtt_ms": 22.340916
+            "latency_ms": 20.9725,
+            "rtt_ms": 23.58625
           },
           {
             "sample": 77,
-            "latency_ms": 23.936459,
-            "rtt_ms": 23.249625
+            "latency_ms": 20.1445,
+            "rtt_ms": 22.619333
           },
           {
             "sample": 78,
-            "latency_ms": 24.151,
-            "rtt_ms": 24.289291
+            "latency_ms": 20.447041,
+            "rtt_ms": 24.378958
           },
           {
             "sample": 79,
-            "latency_ms": 23.517375,
-            "rtt_ms": 23.88
+            "latency_ms": 19.811958,
+            "rtt_ms": 23.672
           },
           {
             "sample": 80,
-            "latency_ms": 24.720625,
-            "rtt_ms": 25.757167
+            "latency_ms": 19.959541,
+            "rtt_ms": 23.381417
           },
           {
             "sample": 81,
-            "latency_ms": 24.153583,
-            "rtt_ms": 24.088792
+            "latency_ms": 20.930833,
+            "rtt_ms": 23.677792
           },
           {
             "sample": 82,
-            "latency_ms": 21.198958,
-            "rtt_ms": 22.431958
+            "latency_ms": 19.840917,
+            "rtt_ms": 23.2465
           },
           {
             "sample": 83,
-            "latency_ms": 21.793166,
-            "rtt_ms": 26.5475
+            "latency_ms": 19.08325,
+            "rtt_ms": 21.791375
           },
           {
             "sample": 84,
-            "latency_ms": 23.770375,
-            "rtt_ms": 24.888333
+            "latency_ms": 20.201625,
+            "rtt_ms": 23.222709
           },
           {
             "sample": 85,
-            "latency_ms": 25.897334,
-            "rtt_ms": 25.903209
+            "latency_ms": 19.7025,
+            "rtt_ms": 22.656542
           },
           {
             "sample": 86,
-            "latency_ms": 24.023917,
-            "rtt_ms": 25.4875
+            "latency_ms": 18.9055,
+            "rtt_ms": 23.490792
           },
           {
             "sample": 87,
-            "latency_ms": 24.004583,
-            "rtt_ms": 24.106958
+            "latency_ms": 20.266583,
+            "rtt_ms": 23.462125
           },
           {
             "sample": 88,
-            "latency_ms": 22.13475,
-            "rtt_ms": 22.494833
+            "latency_ms": 19.007166,
+            "rtt_ms": 23.991917
           },
           {
             "sample": 89,
-            "latency_ms": 22.109708,
-            "rtt_ms": 24.050209
+            "latency_ms": 20.190916,
+            "rtt_ms": 23.601542
           },
           {
             "sample": 90,
-            "latency_ms": 23.112042,
-            "rtt_ms": 23.970375
+            "latency_ms": 19.841667,
+            "rtt_ms": 24.250959
           },
           {
             "sample": 91,
-            "latency_ms": 21.388708,
-            "rtt_ms": 24.209333
+            "latency_ms": 20.266875,
+            "rtt_ms": 23.423375
           },
           {
             "sample": 92,
-            "latency_ms": 23.456542,
-            "rtt_ms": 21.630542
+            "latency_ms": 20.018792,
+            "rtt_ms": 23.957084
           },
           {
             "sample": 93,
-            "latency_ms": 20.474458,
-            "rtt_ms": 25.354167
+            "latency_ms": 19.883459,
+            "rtt_ms": 24.545333
           },
           {
             "sample": 94,
-            "latency_ms": 20.210583,
-            "rtt_ms": 23.770917
+            "latency_ms": 19.783209,
+            "rtt_ms": 24.751084
           },
           {
             "sample": 95,
-            "latency_ms": 20.316792,
-            "rtt_ms": 23.806916
+            "latency_ms": 20.292541,
+            "rtt_ms": 24.42675
           },
           {
             "sample": 96,
-            "latency_ms": 21.128167,
-            "rtt_ms": 23.088542
+            "latency_ms": 18.83225,
+            "rtt_ms": 23.515
           },
           {
             "sample": 97,
-            "latency_ms": 25.792084,
-            "rtt_ms": 26.022458
+            "latency_ms": 18.793333,
+            "rtt_ms": 23.463375
           },
           {
             "sample": 98,
-            "latency_ms": 24.271459,
-            "rtt_ms": 23.831166
+            "latency_ms": 19.796791,
+            "rtt_ms": 24.375667
           },
           {
             "sample": 99,
-            "latency_ms": 23.330583,
-            "rtt_ms": 22.741291
+            "latency_ms": 20.45,
+            "rtt_ms": 24.644459
           },
           {
             "sample": 100,
-            "latency_ms": 24.165292,
-            "rtt_ms": 24.408167
+            "latency_ms": 20.195208,
+            "rtt_ms": 22.5475
           }
         ]
       },
       "after": {
         "samples": 100,
-        "latency_median_ms": 44.236,
-        "latency_p95_ms": 47.919,
-        "latency_min_ms": 38.878,
-        "latency_max_ms": 48.656,
-        "rtt_median_ms": 24.185,
-        "rtt_p95_ms": 25.782,
+        "latency_median_ms": 48.938,
+        "latency_p95_ms": 51.356,
+        "latency_min_ms": 42.912,
+        "latency_max_ms": 51.755,
+        "rtt_median_ms": 24.256,
+        "rtt_p95_ms": 26.029,
         "raw": [
           {
             "sample": 1,
-            "latency_ms": 45.984458,
-            "rtt_ms": 25.684209
+            "latency_ms": 48.937583,
+            "rtt_ms": 24.803333
           },
           {
             "sample": 2,
-            "latency_ms": 46.658292,
-            "rtt_ms": 24.940875
+            "latency_ms": 48.353458,
+            "rtt_ms": 23.945667
           },
           {
             "sample": 3,
-            "latency_ms": 39.962917,
-            "rtt_ms": 23.678292
+            "latency_ms": 50.566708,
+            "rtt_ms": 22.12975
           },
           {
             "sample": 4,
-            "latency_ms": 46.022,
-            "rtt_ms": 25.411416
+            "latency_ms": 45.025709,
+            "rtt_ms": 23.658584
           },
           {
             "sample": 5,
-            "latency_ms": 45.300542,
-            "rtt_ms": 23.159542
+            "latency_ms": 43.870667,
+            "rtt_ms": 23.879333
           },
           {
             "sample": 6,
-            "latency_ms": 44.552834,
-            "rtt_ms": 24.201791
+            "latency_ms": 44.087291,
+            "rtt_ms": 23.575458
           },
           {
             "sample": 7,
-            "latency_ms": 47.411917,
-            "rtt_ms": 24.523917
+            "latency_ms": 45.107666,
+            "rtt_ms": 25.605292
           },
           {
             "sample": 8,
-            "latency_ms": 43.4835,
-            "rtt_ms": 23.686083
+            "latency_ms": 47.477917,
+            "rtt_ms": 25.678875
           },
           {
             "sample": 9,
-            "latency_ms": 39.215208,
-            "rtt_ms": 22.713708
+            "latency_ms": 50.502042,
+            "rtt_ms": 22.887083
           },
           {
             "sample": 10,
-            "latency_ms": 39.494792,
-            "rtt_ms": 23.848375
+            "latency_ms": 48.938834,
+            "rtt_ms": 24.595
           },
           {
             "sample": 11,
-            "latency_ms": 39.944542,
-            "rtt_ms": 24.128291
+            "latency_ms": 46.265458,
+            "rtt_ms": 24.242041
           },
           {
             "sample": 12,
-            "latency_ms": 45.168041,
-            "rtt_ms": 24.496208
+            "latency_ms": 44.08975,
+            "rtt_ms": 23.738666
           },
           {
             "sample": 13,
-            "latency_ms": 47.519708,
-            "rtt_ms": 24.97875
+            "latency_ms": 45.621709,
+            "rtt_ms": 23.595875
           },
           {
             "sample": 14,
-            "latency_ms": 45.473708,
-            "rtt_ms": 25.197667
+            "latency_ms": 42.965875,
+            "rtt_ms": 22.376417
           },
           {
             "sample": 15,
-            "latency_ms": 47.414625,
-            "rtt_ms": 23.29725
+            "latency_ms": 46.270542,
+            "rtt_ms": 24.5355
           },
           {
             "sample": 16,
-            "latency_ms": 43.933625,
-            "rtt_ms": 24.496667
+            "latency_ms": 49.565791,
+            "rtt_ms": 26.014083
           },
           {
             "sample": 17,
-            "latency_ms": 43.908667,
-            "rtt_ms": 24.353667
+            "latency_ms": 51.3575,
+            "rtt_ms": 25.714125
           },
           {
             "sample": 18,
-            "latency_ms": 48.111042,
-            "rtt_ms": 24.574667
+            "latency_ms": 50.271292,
+            "rtt_ms": 23.429458
           },
           {
             "sample": 19,
-            "latency_ms": 44.043292,
-            "rtt_ms": 23.767375
+            "latency_ms": 47.999625,
+            "rtt_ms": 25.15125
           },
           {
             "sample": 20,
-            "latency_ms": 45.608458,
-            "rtt_ms": 23.152125
+            "latency_ms": 44.467458,
+            "rtt_ms": 22.759292
           },
           {
             "sample": 21,
-            "latency_ms": 40.13075,
-            "rtt_ms": 24.748875
+            "latency_ms": 43.945375,
+            "rtt_ms": 23.984583
           },
           {
             "sample": 22,
-            "latency_ms": 46.493875,
-            "rtt_ms": 25.78175
+            "latency_ms": 44.422292,
+            "rtt_ms": 23.910042
           },
           {
             "sample": 23,
-            "latency_ms": 43.307166,
-            "rtt_ms": 23.883
+            "latency_ms": 45.14275,
+            "rtt_ms": 24.034583
           },
           {
             "sample": 24,
-            "latency_ms": 43.736584,
-            "rtt_ms": 24.726375
+            "latency_ms": 46.183542,
+            "rtt_ms": 23.688959
           },
           {
             "sample": 25,
-            "latency_ms": 42.770834,
-            "rtt_ms": 24.319167
+            "latency_ms": 48.598958,
+            "rtt_ms": 26.127542
           },
           {
             "sample": 26,
-            "latency_ms": 43.863041,
-            "rtt_ms": 24.023083
+            "latency_ms": 51.275708,
+            "rtt_ms": 24.690875
           },
           {
             "sample": 27,
-            "latency_ms": 38.947958,
-            "rtt_ms": 23.857708
+            "latency_ms": 48.741167,
+            "rtt_ms": 25.839209
           },
           {
             "sample": 28,
-            "latency_ms": 39.3295,
-            "rtt_ms": 22.464041
+            "latency_ms": 48.221416,
+            "rtt_ms": 24.112334
           },
           {
             "sample": 29,
-            "latency_ms": 38.877542,
-            "rtt_ms": 22.464667
+            "latency_ms": 45.046167,
+            "rtt_ms": 24.590917
           },
           {
             "sample": 30,
-            "latency_ms": 39.761791,
-            "rtt_ms": 23.514208
+            "latency_ms": 47.952417,
+            "rtt_ms": 26.028667
           },
           {
             "sample": 31,
-            "latency_ms": 39.123042,
-            "rtt_ms": 24.132292
+            "latency_ms": 47.861042,
+            "rtt_ms": 24.377542
           },
           {
             "sample": 32,
-            "latency_ms": 46.540917,
-            "rtt_ms": 24.254458
+            "latency_ms": 49.861417,
+            "rtt_ms": 24.220166
           },
           {
             "sample": 33,
-            "latency_ms": 46.033291,
-            "rtt_ms": 24.699333
+            "latency_ms": 48.3105,
+            "rtt_ms": 24.863084
           },
           {
             "sample": 34,
-            "latency_ms": 41.989583,
-            "rtt_ms": 22.559792
+            "latency_ms": 49.905542,
+            "rtt_ms": 26.051833
           },
           {
             "sample": 35,
-            "latency_ms": 45.171375,
-            "rtt_ms": 25.303417
+            "latency_ms": 51.755292,
+            "rtt_ms": 23.343625
           },
           {
             "sample": 36,
-            "latency_ms": 46.08175,
-            "rtt_ms": 25.79475
+            "latency_ms": 50.12475,
+            "rtt_ms": 22.884458
           },
           {
             "sample": 37,
-            "latency_ms": 43.784375,
-            "rtt_ms": 24.419083
+            "latency_ms": 50.782666,
+            "rtt_ms": 23.081667
           },
           {
             "sample": 38,
-            "latency_ms": 44.697834,
-            "rtt_ms": 22.837333
+            "latency_ms": 51.283458,
+            "rtt_ms": 23.759417
           },
           {
             "sample": 39,
-            "latency_ms": 40.94775,
-            "rtt_ms": 23.442833
+            "latency_ms": 45.983792,
+            "rtt_ms": 24.599625
           },
           {
             "sample": 40,
-            "latency_ms": 44.019042,
-            "rtt_ms": 24.59625
+            "latency_ms": 49.610875,
+            "rtt_ms": 25.360958
           },
           {
             "sample": 41,
-            "latency_ms": 43.577833,
-            "rtt_ms": 24.966833
+            "latency_ms": 51.509583,
+            "rtt_ms": 22.140166
           },
           {
             "sample": 42,
-            "latency_ms": 45.564667,
-            "rtt_ms": 24.102708
+            "latency_ms": 49.805875,
+            "rtt_ms": 24.2705
           },
           {
             "sample": 43,
-            "latency_ms": 43.372708,
-            "rtt_ms": 24.17075
+            "latency_ms": 49.526625,
+            "rtt_ms": 24.836917
           },
           {
             "sample": 44,
-            "latency_ms": 48.127334,
-            "rtt_ms": 24.594959
+            "latency_ms": 49.179167,
+            "rtt_ms": 25.607583
           },
           {
             "sample": 45,
-            "latency_ms": 47.432625,
-            "rtt_ms": 24.758125
+            "latency_ms": 48.354,
+            "rtt_ms": 25.35125
           },
           {
             "sample": 46,
-            "latency_ms": 44.507042,
-            "rtt_ms": 24.403167
+            "latency_ms": 45.900333,
+            "rtt_ms": 25.618
           },
           {
             "sample": 47,
-            "latency_ms": 48.655708,
-            "rtt_ms": 23.332833
+            "latency_ms": 44.92325,
+            "rtt_ms": 23.459167
           },
           {
             "sample": 48,
-            "latency_ms": 43.30725,
-            "rtt_ms": 24.139167
+            "latency_ms": 50.527542,
+            "rtt_ms": 23.680917
           },
           {
             "sample": 49,
-            "latency_ms": 41.65175,
-            "rtt_ms": 23.707041
+            "latency_ms": 49.160916,
+            "rtt_ms": 24.418
           },
           {
             "sample": 50,
-            "latency_ms": 40.906042,
-            "rtt_ms": 23.282917
+            "latency_ms": 51.053375,
+            "rtt_ms": 24.630834
           },
           {
             "sample": 51,
-            "latency_ms": 39.379583,
-            "rtt_ms": 23.829792
+            "latency_ms": 46.593042,
+            "rtt_ms": 26.447958
           },
           {
             "sample": 52,
-            "latency_ms": 41.768209,
-            "rtt_ms": 23.5235
+            "latency_ms": 49.809458,
+            "rtt_ms": 23.678791
           },
           {
             "sample": 53,
-            "latency_ms": 45.033417,
-            "rtt_ms": 24.343666
+            "latency_ms": 51.356084,
+            "rtt_ms": 24.038083
           },
           {
             "sample": 54,
-            "latency_ms": 45.695667,
-            "rtt_ms": 25.500125
+            "latency_ms": 50.586458,
+            "rtt_ms": 24.109084
           },
           {
             "sample": 55,
-            "latency_ms": 46.202917,
-            "rtt_ms": 23.940125
+            "latency_ms": 48.609542,
+            "rtt_ms": 23.164792
           },
           {
             "sample": 56,
-            "latency_ms": 46.2215,
-            "rtt_ms": 23.427459
+            "latency_ms": 48.93275,
+            "rtt_ms": 24.990875
           },
           {
             "sample": 57,
-            "latency_ms": 42.937167,
-            "rtt_ms": 22.691208
+            "latency_ms": 50.218292,
+            "rtt_ms": 24.9415
           },
           {
             "sample": 58,
-            "latency_ms": 43.298209,
-            "rtt_ms": 24.199375
+            "latency_ms": 50.084417,
+            "rtt_ms": 24.23625
           },
           {
             "sample": 59,
-            "latency_ms": 47.154625,
-            "rtt_ms": 25.46975
+            "latency_ms": 50.508167,
+            "rtt_ms": 23.609
           },
           {
             "sample": 60,
-            "latency_ms": 48.496583,
-            "rtt_ms": 24.499917
+            "latency_ms": 51.583125,
+            "rtt_ms": 22.18725
           },
           {
             "sample": 61,
-            "latency_ms": 44.061166,
-            "rtt_ms": 23.241625
+            "latency_ms": 49.372125,
+            "rtt_ms": 24.403875
           },
           {
             "sample": 62,
-            "latency_ms": 47.286958,
-            "rtt_ms": 24.749792
+            "latency_ms": 48.783334,
+            "rtt_ms": 24.682167
           },
           {
             "sample": 63,
-            "latency_ms": 45.360458,
-            "rtt_ms": 23.756333
+            "latency_ms": 45.708666,
+            "rtt_ms": 24.084917
           },
           {
             "sample": 64,
-            "latency_ms": 41.714291,
-            "rtt_ms": 24.036584
+            "latency_ms": 50.57925,
+            "rtt_ms": 23.665958
           },
           {
             "sample": 65,
-            "latency_ms": 47.885959,
-            "rtt_ms": 23.728375
+            "latency_ms": 43.8995,
+            "rtt_ms": 25.188583
           },
           {
             "sample": 66,
-            "latency_ms": 42.171166,
-            "rtt_ms": 24.045209
+            "latency_ms": 42.911833,
+            "rtt_ms": 23.559458
           },
           {
             "sample": 67,
-            "latency_ms": 44.4105,
-            "rtt_ms": 23.941916
+            "latency_ms": 43.066583,
+            "rtt_ms": 22.509166
           },
           {
             "sample": 68,
-            "latency_ms": 44.63925,
-            "rtt_ms": 24.125875
+            "latency_ms": 45.425917,
+            "rtt_ms": 25.665167
           },
           {
             "sample": 69,
-            "latency_ms": 43.361833,
-            "rtt_ms": 24.815125
+            "latency_ms": 50.539334,
+            "rtt_ms": 25.466583
           },
           {
             "sample": 70,
-            "latency_ms": 46.194958,
-            "rtt_ms": 24.743042
+            "latency_ms": 50.388209,
+            "rtt_ms": 23.61525
           },
           {
             "sample": 71,
-            "latency_ms": 47.919083,
-            "rtt_ms": 24.078041
+            "latency_ms": 44.691292,
+            "rtt_ms": 24.60975
           },
           {
             "sample": 72,
-            "latency_ms": 42.490209,
-            "rtt_ms": 22.236125
+            "latency_ms": 48.273833,
+            "rtt_ms": 26.111458
           },
           {
             "sample": 73,
-            "latency_ms": 39.788875,
-            "rtt_ms": 22.377583
+            "latency_ms": 50.286916,
+            "rtt_ms": 22.857125
           },
           {
             "sample": 74,
-            "latency_ms": 39.283666,
-            "rtt_ms": 22.953
+            "latency_ms": 46.564875,
+            "rtt_ms": 25.080333
           },
           {
             "sample": 75,
-            "latency_ms": 41.658417,
-            "rtt_ms": 23.369125
+            "latency_ms": 51.310291,
+            "rtt_ms": 24.955291
           },
           {
             "sample": 76,
-            "latency_ms": 41.287042,
-            "rtt_ms": 23.667291
+            "latency_ms": 49.423417,
+            "rtt_ms": 25.974917
           },
           {
             "sample": 77,
-            "latency_ms": 42.475042,
-            "rtt_ms": 23.842667
+            "latency_ms": 49.992208,
+            "rtt_ms": 23.933292
           },
           {
             "sample": 78,
-            "latency_ms": 46.270875,
-            "rtt_ms": 25.931791
+            "latency_ms": 49.746125,
+            "rtt_ms": 24.615833
           },
           {
             "sample": 79,
-            "latency_ms": 47.725792,
-            "rtt_ms": 25.027875
+            "latency_ms": 51.019,
+            "rtt_ms": 23.605583
           },
           {
             "sample": 80,
-            "latency_ms": 44.489875,
-            "rtt_ms": 24.367792
+            "latency_ms": 45.330042,
+            "rtt_ms": 25.444
           },
           {
             "sample": 81,
-            "latency_ms": 45.380208,
-            "rtt_ms": 24.124292
+            "latency_ms": 47.059958,
+            "rtt_ms": 23.394166
           },
           {
             "sample": 82,
-            "latency_ms": 44.626041,
-            "rtt_ms": 25.319958
+            "latency_ms": 48.837791,
+            "rtt_ms": 24.12875
           },
           {
             "sample": 83,
-            "latency_ms": 46.646458,
-            "rtt_ms": 24.434375
+            "latency_ms": 50.740083,
+            "rtt_ms": 25.043375
           },
           {
             "sample": 84,
-            "latency_ms": 44.636834,
-            "rtt_ms": 24.39425
+            "latency_ms": 48.039417,
+            "rtt_ms": 24.833292
           },
           {
             "sample": 85,
-            "latency_ms": 43.973667,
-            "rtt_ms": 24.464875
+            "latency_ms": 49.247459,
+            "rtt_ms": 24.097041
           },
           {
             "sample": 86,
-            "latency_ms": 43.807959,
-            "rtt_ms": 24.868333
+            "latency_ms": 47.927417,
+            "rtt_ms": 24.930917
           },
           {
             "sample": 87,
-            "latency_ms": 44.41475,
-            "rtt_ms": 23.283083
+            "latency_ms": 48.626209,
+            "rtt_ms": 25.10975
           },
           {
             "sample": 88,
-            "latency_ms": 47.808958,
-            "rtt_ms": 25.319584
+            "latency_ms": 49.7815,
+            "rtt_ms": 23.121167
           },
           {
             "sample": 89,
-            "latency_ms": 45.029,
-            "rtt_ms": 24.469667
+            "latency_ms": 49.097083,
+            "rtt_ms": 24.341542
           },
           {
             "sample": 90,
-            "latency_ms": 47.671792,
-            "rtt_ms": 25.963708
+            "latency_ms": 49.465125,
+            "rtt_ms": 23.992
           },
           {
             "sample": 91,
-            "latency_ms": 45.922958,
-            "rtt_ms": 24.517042
+            "latency_ms": 49.942542,
+            "rtt_ms": 23.083333
           },
           {
             "sample": 92,
-            "latency_ms": 43.747541,
-            "rtt_ms": 24.122791
+            "latency_ms": 47.742125,
+            "rtt_ms": 24.885375
           },
           {
             "sample": 93,
-            "latency_ms": 41.527292,
-            "rtt_ms": 22.276458
+            "latency_ms": 50.390375,
+            "rtt_ms": 23.156584
           },
           {
             "sample": 94,
-            "latency_ms": 40.170292,
-            "rtt_ms": 22.255375
+            "latency_ms": 49.111917,
+            "rtt_ms": 25.204
           },
           {
             "sample": 95,
-            "latency_ms": 46.305834,
-            "rtt_ms": 26.158584
+            "latency_ms": 49.609042,
+            "rtt_ms": 23.161833
           },
           {
             "sample": 96,
-            "latency_ms": 44.997375,
-            "rtt_ms": 23.524375
+            "latency_ms": 47.895208,
+            "rtt_ms": 25.527458
           },
           {
             "sample": 97,
-            "latency_ms": 43.417541,
-            "rtt_ms": 25.559375
+            "latency_ms": 45.68625,
+            "rtt_ms": 25.023333
           },
           {
             "sample": 98,
-            "latency_ms": 42.757708,
-            "rtt_ms": 24.526833
+            "latency_ms": 49.238292,
+            "rtt_ms": 25.419959
           },
           {
             "sample": 99,
-            "latency_ms": 41.583209,
-            "rtt_ms": 24.392125
+            "latency_ms": 49.746125,
+            "rtt_ms": 23.627709
           },
           {
             "sample": 100,
-            "latency_ms": 42.504917,
-            "rtt_ms": 24.364875
+            "latency_ms": 50.437583,
+            "rtt_ms": 23.380083
           }
         ]
       },
       "judgement": {
         "criterion": "after_latency_median_ms - baseline_latency_median_ms <= after_rtt_median_ms (unrounded medians; artifact fields rounded for display)",
-        "baseline_latency_median_ms": 23.517,
-        "after_latency_median_ms": 44.236,
-        "delta_median_ms": 20.719,
-        "after_rtt_median_ms": 24.185,
-        "baseline_rtt_median_ms": 24.088,
-        "delta_over_after_rtt": 0.8567,
-        "pass": true
+        "baseline_latency_median_ms": 20.281,
+        "after_latency_median_ms": 48.938,
+        "delta_median_ms": 28.657,
+        "after_rtt_median_ms": 24.256,
+        "baseline_rtt_median_ms": 23.678,
+        "delta_over_after_rtt": 1.1814,
+        "pass": false
       }
     },
     {
@@ -2110,1034 +2117,1034 @@
       ],
       "baseline": {
         "samples": 100,
-        "latency_median_ms": 23.156,
-        "latency_p95_ms": 25.575,
-        "latency_min_ms": 18.167,
-        "latency_max_ms": 26.211,
-        "rtt_median_ms": 23.951,
-        "rtt_p95_ms": 25.894,
+        "latency_median_ms": 20.097,
+        "latency_p95_ms": 21.157,
+        "latency_min_ms": 17.678,
+        "latency_max_ms": 21.278,
+        "rtt_median_ms": 23.747,
+        "rtt_p95_ms": 25.053,
         "raw": [
           {
             "sample": 1,
-            "latency_ms": 25.828958,
-            "rtt_ms": 23.333125
+            "latency_ms": 20.131042,
+            "rtt_ms": 23.272166
           },
           {
             "sample": 2,
-            "latency_ms": 21.087584,
-            "rtt_ms": 25.553459
+            "latency_ms": 21.138625,
+            "rtt_ms": 23.7605
           },
           {
             "sample": 3,
-            "latency_ms": 22.384167,
-            "rtt_ms": 23.600041
+            "latency_ms": 19.766292,
+            "rtt_ms": 23.510958
           },
           {
             "sample": 4,
-            "latency_ms": 24.661833,
-            "rtt_ms": 24.842958
+            "latency_ms": 20.998458,
+            "rtt_ms": 23.889
           },
           {
             "sample": 5,
-            "latency_ms": 20.892458,
-            "rtt_ms": 24.055541
+            "latency_ms": 20.013667,
+            "rtt_ms": 24.64825
           },
           {
             "sample": 6,
-            "latency_ms": 25.335167,
-            "rtt_ms": 24.059958
+            "latency_ms": 21.070791,
+            "rtt_ms": 23.722292
           },
           {
             "sample": 7,
-            "latency_ms": 23.736125,
-            "rtt_ms": 22.784625
+            "latency_ms": 19.906917,
+            "rtt_ms": 23.863583
           },
           {
             "sample": 8,
-            "latency_ms": 23.579875,
-            "rtt_ms": 24.050167
+            "latency_ms": 20.053916,
+            "rtt_ms": 24.795417
           },
           {
             "sample": 9,
-            "latency_ms": 21.488083,
-            "rtt_ms": 23.719417
+            "latency_ms": 21.170791,
+            "rtt_ms": 22.631542
           },
           {
             "sample": 10,
-            "latency_ms": 20.417959,
-            "rtt_ms": 23.248666
+            "latency_ms": 19.826,
+            "rtt_ms": 24.718167
           },
           {
             "sample": 11,
-            "latency_ms": 18.669125,
-            "rtt_ms": 24.668833
+            "latency_ms": 19.586917,
+            "rtt_ms": 22.774833
           },
           {
             "sample": 12,
-            "latency_ms": 19.703875,
-            "rtt_ms": 23.854333
+            "latency_ms": 21.071417,
+            "rtt_ms": 24.578542
           },
           {
             "sample": 13,
-            "latency_ms": 19.710375,
-            "rtt_ms": 24.116417
+            "latency_ms": 21.27775,
+            "rtt_ms": 23.567333
           },
           {
             "sample": 14,
-            "latency_ms": 23.072958,
-            "rtt_ms": 24.011333
+            "latency_ms": 18.67675,
+            "rtt_ms": 22.578834
           },
           {
             "sample": 15,
-            "latency_ms": 21.323125,
-            "rtt_ms": 24.67725
+            "latency_ms": 19.343,
+            "rtt_ms": 23.212791
           },
           {
             "sample": 16,
-            "latency_ms": 20.476917,
-            "rtt_ms": 23.29825
+            "latency_ms": 20.123916,
+            "rtt_ms": 24.498583
           },
           {
             "sample": 17,
-            "latency_ms": 21.073084,
-            "rtt_ms": 23.875125
+            "latency_ms": 19.706375,
+            "rtt_ms": 23.388625
           },
           {
             "sample": 18,
-            "latency_ms": 21.799459,
-            "rtt_ms": 23.430292
+            "latency_ms": 20.282833,
+            "rtt_ms": 23.920334
           },
           {
             "sample": 19,
-            "latency_ms": 23.982666,
-            "rtt_ms": 24.468875
+            "latency_ms": 20.191334,
+            "rtt_ms": 23.509042
           },
           {
             "sample": 20,
-            "latency_ms": 24.548834,
-            "rtt_ms": 25.898833
+            "latency_ms": 20.148958,
+            "rtt_ms": 23.618958
           },
           {
             "sample": 21,
-            "latency_ms": 23.36275,
-            "rtt_ms": 24.297792
+            "latency_ms": 19.927125,
+            "rtt_ms": 24.699458
           },
           {
             "sample": 22,
-            "latency_ms": 25.954292,
-            "rtt_ms": 23.4025
+            "latency_ms": 19.580958,
+            "rtt_ms": 24.44575
           },
           {
             "sample": 23,
-            "latency_ms": 23.239041,
-            "rtt_ms": 23.852916
+            "latency_ms": 20.365875,
+            "rtt_ms": 24.719459
           },
           {
             "sample": 24,
-            "latency_ms": 22.894416,
-            "rtt_ms": 24.331333
+            "latency_ms": 20.097583,
+            "rtt_ms": 24.7605
           },
           {
             "sample": 25,
-            "latency_ms": 22.784333,
-            "rtt_ms": 25.994375
+            "latency_ms": 20.225125,
+            "rtt_ms": 24.636583
           },
           {
             "sample": 26,
-            "latency_ms": 24.086583,
-            "rtt_ms": 23.75075
+            "latency_ms": 20.229917,
+            "rtt_ms": 23.390667
           },
           {
             "sample": 27,
-            "latency_ms": 25.006958,
-            "rtt_ms": 23.766041
+            "latency_ms": 21.065417,
+            "rtt_ms": 23.575334
           },
           {
             "sample": 28,
-            "latency_ms": 24.6575,
-            "rtt_ms": 24.11
+            "latency_ms": 20.278083,
+            "rtt_ms": 24.180625
           },
           {
             "sample": 29,
-            "latency_ms": 26.211125,
-            "rtt_ms": 26.128083
+            "latency_ms": 20.547083,
+            "rtt_ms": 23.011542
           },
           {
             "sample": 30,
-            "latency_ms": 23.746791,
-            "rtt_ms": 23.488834
+            "latency_ms": 21.157417,
+            "rtt_ms": 22.5245
           },
           {
             "sample": 31,
-            "latency_ms": 23.458709,
-            "rtt_ms": 24.571333
+            "latency_ms": 19.692667,
+            "rtt_ms": 23.198542
           },
           {
             "sample": 32,
-            "latency_ms": 22.496167,
-            "rtt_ms": 23.613417
+            "latency_ms": 19.093417,
+            "rtt_ms": 23.782083
           },
           {
             "sample": 33,
-            "latency_ms": 24.181375,
-            "rtt_ms": 25.038541
+            "latency_ms": 20.231416,
+            "rtt_ms": 24.460375
           },
           {
             "sample": 34,
-            "latency_ms": 22.358667,
-            "rtt_ms": 23.806334
+            "latency_ms": 19.699125,
+            "rtt_ms": 23.633
           },
           {
             "sample": 35,
-            "latency_ms": 24.251,
-            "rtt_ms": 23.707959
+            "latency_ms": 18.787416,
+            "rtt_ms": 24.549375
           },
           {
             "sample": 36,
-            "latency_ms": 25.355209,
-            "rtt_ms": 25.89375
+            "latency_ms": 19.889542,
+            "rtt_ms": 24.750292
           },
           {
             "sample": 37,
-            "latency_ms": 21.314208,
-            "rtt_ms": 23.963417
+            "latency_ms": 20.3335,
+            "rtt_ms": 23.2435
           },
           {
             "sample": 38,
-            "latency_ms": 19.770084,
-            "rtt_ms": 23.528125
+            "latency_ms": 19.025,
+            "rtt_ms": 23.513417
           },
           {
             "sample": 39,
-            "latency_ms": 21.279083,
-            "rtt_ms": 24.965167
+            "latency_ms": 18.678041,
+            "rtt_ms": 23.835667
           },
           {
             "sample": 40,
-            "latency_ms": 24.392167,
-            "rtt_ms": 22.414583
+            "latency_ms": 18.782291,
+            "rtt_ms": 24.795334
           },
           {
             "sample": 41,
-            "latency_ms": 24.177542,
-            "rtt_ms": 24.659167
+            "latency_ms": 20.328833,
+            "rtt_ms": 24.431167
           },
           {
             "sample": 42,
-            "latency_ms": 23.8155,
-            "rtt_ms": 24.376584
+            "latency_ms": 19.942709,
+            "rtt_ms": 23.485583
           },
           {
             "sample": 43,
-            "latency_ms": 23.409583,
-            "rtt_ms": 23.962416
+            "latency_ms": 19.964083,
+            "rtt_ms": 23.379667
           },
           {
             "sample": 44,
-            "latency_ms": 22.291792,
-            "rtt_ms": 24.462792
+            "latency_ms": 20.36,
+            "rtt_ms": 23.239042
           },
           {
             "sample": 45,
-            "latency_ms": 24.074291,
-            "rtt_ms": 24.393792
+            "latency_ms": 19.00125,
+            "rtt_ms": 24.669292
           },
           {
             "sample": 46,
-            "latency_ms": 22.404334,
-            "rtt_ms": 23.907291
+            "latency_ms": 18.774083,
+            "rtt_ms": 23.022959
           },
           {
             "sample": 47,
-            "latency_ms": 22.587875,
-            "rtt_ms": 23.867584
+            "latency_ms": 21.156083,
+            "rtt_ms": 24.939375
           },
           {
             "sample": 48,
-            "latency_ms": 23.892958,
-            "rtt_ms": 23.171417
+            "latency_ms": 20.209542,
+            "rtt_ms": 23.32425
           },
           {
             "sample": 49,
-            "latency_ms": 24.505,
-            "rtt_ms": 24.949042
+            "latency_ms": 20.125833,
+            "rtt_ms": 24.639958
           },
           {
             "sample": 50,
-            "latency_ms": 21.67125,
-            "rtt_ms": 24.161
+            "latency_ms": 21.176334,
+            "rtt_ms": 24.568
           },
           {
             "sample": 51,
-            "latency_ms": 22.7795,
-            "rtt_ms": 24.143042
+            "latency_ms": 20.127458,
+            "rtt_ms": 23.516542
           },
           {
             "sample": 52,
-            "latency_ms": 20.864625,
-            "rtt_ms": 23.36825
+            "latency_ms": 20.117542,
+            "rtt_ms": 24.17575
           },
           {
             "sample": 53,
-            "latency_ms": 21.9475,
-            "rtt_ms": 23.92875
+            "latency_ms": 20.095584,
+            "rtt_ms": 23.574625
           },
           {
             "sample": 54,
-            "latency_ms": 25.475375,
-            "rtt_ms": 24.92575
+            "latency_ms": 20.150208,
+            "rtt_ms": 23.621208
           },
           {
             "sample": 55,
-            "latency_ms": 25.575459,
-            "rtt_ms": 23.662375
+            "latency_ms": 20.360792,
+            "rtt_ms": 22.923375
           },
           {
             "sample": 56,
-            "latency_ms": 24.050167,
-            "rtt_ms": 23.912958
+            "latency_ms": 19.843167,
+            "rtt_ms": 24.458959
           },
           {
             "sample": 57,
-            "latency_ms": 25.351375,
-            "rtt_ms": 24.08875
+            "latency_ms": 19.91225,
+            "rtt_ms": 25.598209
           },
           {
             "sample": 58,
-            "latency_ms": 24.520833,
-            "rtt_ms": 23.183708
+            "latency_ms": 18.557875,
+            "rtt_ms": 23.293375
           },
           {
             "sample": 59,
-            "latency_ms": 25.487292,
-            "rtt_ms": 25.165958
+            "latency_ms": 20.417708,
+            "rtt_ms": 24.343333
           },
           {
             "sample": 60,
-            "latency_ms": 23.704666,
-            "rtt_ms": 23.962625
+            "latency_ms": 18.994291,
+            "rtt_ms": 23.3155
           },
           {
             "sample": 61,
-            "latency_ms": 24.607875,
-            "rtt_ms": 23.613292
+            "latency_ms": 20.108334,
+            "rtt_ms": 23.032166
           },
           {
             "sample": 62,
-            "latency_ms": 24.779291,
-            "rtt_ms": 24.546416
+            "latency_ms": 20.169458,
+            "rtt_ms": 23.435334
           },
           {
             "sample": 63,
-            "latency_ms": 21.884875,
-            "rtt_ms": 23.995833
+            "latency_ms": 18.912833,
+            "rtt_ms": 23.881208
           },
           {
             "sample": 64,
-            "latency_ms": 23.3965,
-            "rtt_ms": 23.312417
+            "latency_ms": 19.158041,
+            "rtt_ms": 23.547
           },
           {
             "sample": 65,
-            "latency_ms": 24.084792,
-            "rtt_ms": 23.727583
+            "latency_ms": 20.2995,
+            "rtt_ms": 23.500416
           },
           {
             "sample": 66,
-            "latency_ms": 20.591208,
-            "rtt_ms": 23.660666
+            "latency_ms": 20.260625,
+            "rtt_ms": 25.053167
           },
           {
             "sample": 67,
-            "latency_ms": 18.16675,
-            "rtt_ms": 22.757167
+            "latency_ms": 20.004958,
+            "rtt_ms": 22.548208
           },
           {
             "sample": 68,
-            "latency_ms": 20.299542,
-            "rtt_ms": 22.16975
+            "latency_ms": 19.910542,
+            "rtt_ms": 24.646333
           },
           {
             "sample": 69,
-            "latency_ms": 21.179042,
-            "rtt_ms": 25.138291
+            "latency_ms": 20.4,
+            "rtt_ms": 23.430042
           },
           {
             "sample": 70,
-            "latency_ms": 21.890583,
-            "rtt_ms": 24.800666
+            "latency_ms": 18.238834,
+            "rtt_ms": 24.00875
           },
           {
             "sample": 71,
-            "latency_ms": 21.848083,
-            "rtt_ms": 23.527292
+            "latency_ms": 20.193834,
+            "rtt_ms": 23.808
           },
           {
             "sample": 72,
-            "latency_ms": 24.3275,
-            "rtt_ms": 24.043083
+            "latency_ms": 19.363791,
+            "rtt_ms": 23.733625
           },
           {
             "sample": 73,
-            "latency_ms": 23.868917,
-            "rtt_ms": 22.926167
+            "latency_ms": 19.924459,
+            "rtt_ms": 23.532958
           },
           {
             "sample": 74,
-            "latency_ms": 24.97725,
-            "rtt_ms": 24.865667
+            "latency_ms": 18.755083,
+            "rtt_ms": 22.515416
           },
           {
             "sample": 75,
-            "latency_ms": 23.389166,
-            "rtt_ms": 23.939833
+            "latency_ms": 20.051792,
+            "rtt_ms": 25.617583
           },
           {
             "sample": 76,
-            "latency_ms": 22.366584,
-            "rtt_ms": 22.590917
+            "latency_ms": 20.294959,
+            "rtt_ms": 23.541167
           },
           {
             "sample": 77,
-            "latency_ms": 22.824708,
-            "rtt_ms": 25.779333
+            "latency_ms": 20.282209,
+            "rtt_ms": 24.534791
           },
           {
             "sample": 78,
-            "latency_ms": 21.536709,
-            "rtt_ms": 24.176834
+            "latency_ms": 20.166333,
+            "rtt_ms": 24.793042
           },
           {
             "sample": 79,
-            "latency_ms": 22.568208,
-            "rtt_ms": 23.547083
+            "latency_ms": 17.678125,
+            "rtt_ms": 23.780917
           },
           {
             "sample": 80,
-            "latency_ms": 25.666834,
-            "rtt_ms": 24.025625
+            "latency_ms": 20.057834,
+            "rtt_ms": 22.029541
           },
           {
             "sample": 81,
-            "latency_ms": 24.557417,
-            "rtt_ms": 23.858333
+            "latency_ms": 20.664542,
+            "rtt_ms": 23.465667
           },
           {
             "sample": 82,
-            "latency_ms": 23.004833,
-            "rtt_ms": 22.928209
+            "latency_ms": 20.311292,
+            "rtt_ms": 23.495417
           },
           {
             "sample": 83,
-            "latency_ms": 24.817,
-            "rtt_ms": 23.563584
+            "latency_ms": 18.953625,
+            "rtt_ms": 23.928541
           },
           {
             "sample": 84,
-            "latency_ms": 24.02975,
-            "rtt_ms": 24.311916
+            "latency_ms": 19.49825,
+            "rtt_ms": 22.380875
           },
           {
             "sample": 85,
-            "latency_ms": 21.101958,
-            "rtt_ms": 22.995458
+            "latency_ms": 20.407709,
+            "rtt_ms": 24.690584
           },
           {
             "sample": 86,
-            "latency_ms": 20.731166,
-            "rtt_ms": 24.273208
+            "latency_ms": 20.358834,
+            "rtt_ms": 23.424291
           },
           {
             "sample": 87,
-            "latency_ms": 25.146917,
-            "rtt_ms": 24.264042
+            "latency_ms": 20.136917,
+            "rtt_ms": 24.426917
           },
           {
             "sample": 88,
-            "latency_ms": 23.455541,
-            "rtt_ms": 23.869875
+            "latency_ms": 19.802375,
+            "rtt_ms": 23.761375
           },
           {
             "sample": 89,
-            "latency_ms": 20.309166,
-            "rtt_ms": 22.950458
+            "latency_ms": 20.145541,
+            "rtt_ms": 24.368833
           },
           {
             "sample": 90,
-            "latency_ms": 21.465083,
-            "rtt_ms": 25.004458
+            "latency_ms": 20.34675,
+            "rtt_ms": 25.796792
           },
           {
             "sample": 91,
-            "latency_ms": 21.830291,
-            "rtt_ms": 24.900834
+            "latency_ms": 21.189416,
+            "rtt_ms": 23.6215
           },
           {
             "sample": 92,
-            "latency_ms": 21.137166,
-            "rtt_ms": 23.758792
+            "latency_ms": 20.094667,
+            "rtt_ms": 23.502834
           },
           {
             "sample": 93,
-            "latency_ms": 23.710541,
-            "rtt_ms": 22.409416
+            "latency_ms": 19.604125,
+            "rtt_ms": 23.4415
           },
           {
             "sample": 94,
-            "latency_ms": 21.143542,
-            "rtt_ms": 22.654
+            "latency_ms": 19.904625,
+            "rtt_ms": 25.2265
           },
           {
             "sample": 95,
-            "latency_ms": 22.760959,
-            "rtt_ms": 24.352625
+            "latency_ms": 20.031875,
+            "rtt_ms": 24.151
           },
           {
             "sample": 96,
-            "latency_ms": 22.861542,
-            "rtt_ms": 22.544292
+            "latency_ms": 19.029917,
+            "rtt_ms": 23.599875
           },
           {
             "sample": 97,
-            "latency_ms": 25.048625,
-            "rtt_ms": 26.0975
+            "latency_ms": 20.141792,
+            "rtt_ms": 24.362416
           },
           {
             "sample": 98,
-            "latency_ms": 21.905958,
-            "rtt_ms": 22.63325
+            "latency_ms": 19.90725,
+            "rtt_ms": 23.313625
           },
           {
             "sample": 99,
-            "latency_ms": 22.854875,
-            "rtt_ms": 25.766875
+            "latency_ms": 20.032083,
+            "rtt_ms": 24.574292
           },
           {
             "sample": 100,
-            "latency_ms": 23.590292,
-            "rtt_ms": 23.755458
+            "latency_ms": 19.934166,
+            "rtt_ms": 24.286917
           }
         ]
       },
       "after": {
         "samples": 100,
-        "latency_median_ms": 40.79,
-        "latency_p95_ms": 46.988,
-        "latency_min_ms": 37.193,
-        "latency_max_ms": 47.67,
-        "rtt_median_ms": 23.671,
-        "rtt_p95_ms": 25.598,
+        "latency_median_ms": 43.812,
+        "latency_p95_ms": 45.54,
+        "latency_min_ms": 42.353,
+        "latency_max_ms": 51.457,
+        "rtt_median_ms": 23.838,
+        "rtt_p95_ms": 25.462,
         "raw": [
           {
             "sample": 1,
-            "latency_ms": 39.389125,
-            "rtt_ms": 23.685292
+            "latency_ms": 44.961666,
+            "rtt_ms": 23.948208
           },
           {
             "sample": 2,
-            "latency_ms": 39.920375,
-            "rtt_ms": 23.929833
+            "latency_ms": 45.05775,
+            "rtt_ms": 23.289667
           },
           {
             "sample": 3,
-            "latency_ms": 40.519833,
-            "rtt_ms": 23.806916
+            "latency_ms": 43.156833,
+            "rtt_ms": 25.08025
           },
           {
             "sample": 4,
-            "latency_ms": 40.061083,
-            "rtt_ms": 22.218667
+            "latency_ms": 43.61425,
+            "rtt_ms": 23.202417
           },
           {
             "sample": 5,
-            "latency_ms": 38.853291,
-            "rtt_ms": 21.98125
+            "latency_ms": 44.45975,
+            "rtt_ms": 24.20375
           },
           {
             "sample": 6,
-            "latency_ms": 40.538833,
-            "rtt_ms": 23.733792
+            "latency_ms": 43.351667,
+            "rtt_ms": 24.381959
           },
           {
             "sample": 7,
-            "latency_ms": 39.472166,
-            "rtt_ms": 24.158292
+            "latency_ms": 44.822,
+            "rtt_ms": 24.834584
           },
           {
             "sample": 8,
-            "latency_ms": 39.639875,
-            "rtt_ms": 22.612209
+            "latency_ms": 43.393875,
+            "rtt_ms": 24.389209
           },
           {
             "sample": 9,
-            "latency_ms": 38.089917,
-            "rtt_ms": 25.13325
+            "latency_ms": 43.728542,
+            "rtt_ms": 23.268084
           },
           {
             "sample": 10,
-            "latency_ms": 40.432792,
-            "rtt_ms": 22.693667
+            "latency_ms": 44.526417,
+            "rtt_ms": 23.333333
           },
           {
             "sample": 11,
-            "latency_ms": 37.830041,
-            "rtt_ms": 24.311208
+            "latency_ms": 43.805916,
+            "rtt_ms": 25.555625
           },
           {
             "sample": 12,
-            "latency_ms": 42.403708,
-            "rtt_ms": 25.134
+            "latency_ms": 43.120875,
+            "rtt_ms": 22.907916
           },
           {
             "sample": 13,
-            "latency_ms": 41.998458,
-            "rtt_ms": 23.5275
+            "latency_ms": 43.718084,
+            "rtt_ms": 23.868791
           },
           {
             "sample": 14,
-            "latency_ms": 38.398291,
-            "rtt_ms": 23.466167
+            "latency_ms": 43.58275,
+            "rtt_ms": 23.377542
           },
           {
             "sample": 15,
-            "latency_ms": 38.673792,
-            "rtt_ms": 22.058333
+            "latency_ms": 43.319417,
+            "rtt_ms": 22.690958
           },
           {
             "sample": 16,
-            "latency_ms": 39.426833,
-            "rtt_ms": 22.32175
+            "latency_ms": 44.081042,
+            "rtt_ms": 24.426084
           },
           {
             "sample": 17,
-            "latency_ms": 38.857625,
-            "rtt_ms": 23.630625
+            "latency_ms": 44.005375,
+            "rtt_ms": 23.384333
           },
           {
             "sample": 18,
-            "latency_ms": 43.105125,
-            "rtt_ms": 24.040334
+            "latency_ms": 42.704125,
+            "rtt_ms": 23.023417
           },
           {
             "sample": 19,
-            "latency_ms": 41.146583,
-            "rtt_ms": 22.582042
+            "latency_ms": 43.169416,
+            "rtt_ms": 24.173792
           },
           {
             "sample": 20,
-            "latency_ms": 44.276542,
-            "rtt_ms": 24.270125
+            "latency_ms": 44.00125,
+            "rtt_ms": 23.319584
           },
           {
             "sample": 21,
-            "latency_ms": 39.548542,
-            "rtt_ms": 23.2255
+            "latency_ms": 45.502625,
+            "rtt_ms": 23.407041
           },
           {
             "sample": 22,
-            "latency_ms": 39.190292,
-            "rtt_ms": 23.765791
+            "latency_ms": 43.897084,
+            "rtt_ms": 24.676541
           },
           {
             "sample": 23,
-            "latency_ms": 40.115125,
-            "rtt_ms": 23.320542
+            "latency_ms": 43.180375,
+            "rtt_ms": 24.027958
           },
           {
             "sample": 24,
-            "latency_ms": 38.995583,
-            "rtt_ms": 21.399291
+            "latency_ms": 43.77175,
+            "rtt_ms": 23.234
           },
           {
             "sample": 25,
-            "latency_ms": 41.301917,
-            "rtt_ms": 23.993041
+            "latency_ms": 44.452292,
+            "rtt_ms": 24.356
           },
           {
             "sample": 26,
-            "latency_ms": 38.082541,
-            "rtt_ms": 23.045458
+            "latency_ms": 43.795,
+            "rtt_ms": 23.271083
           },
           {
             "sample": 27,
-            "latency_ms": 39.536834,
-            "rtt_ms": 22.733708
+            "latency_ms": 43.832666,
+            "rtt_ms": 23.02925
           },
           {
             "sample": 28,
-            "latency_ms": 39.688459,
-            "rtt_ms": 21.381166
+            "latency_ms": 43.080333,
+            "rtt_ms": 24.762833
           },
           {
             "sample": 29,
-            "latency_ms": 40.169791,
-            "rtt_ms": 23.271833
+            "latency_ms": 43.931334,
+            "rtt_ms": 24.59175
           },
           {
             "sample": 30,
-            "latency_ms": 39.200667,
-            "rtt_ms": 23.966125
+            "latency_ms": 45.029875,
+            "rtt_ms": 25.462125
           },
           {
             "sample": 31,
-            "latency_ms": 39.23125,
-            "rtt_ms": 22.211583
+            "latency_ms": 43.93375,
+            "rtt_ms": 23.057875
           },
           {
             "sample": 32,
-            "latency_ms": 40.522708,
-            "rtt_ms": 22.657875
+            "latency_ms": 43.708916,
+            "rtt_ms": 25.094334
           },
           {
             "sample": 33,
-            "latency_ms": 38.691916,
-            "rtt_ms": 21.629333
+            "latency_ms": 43.851333,
+            "rtt_ms": 23.567292
           },
           {
             "sample": 34,
-            "latency_ms": 40.834125,
-            "rtt_ms": 23.730375
+            "latency_ms": 45.562583,
+            "rtt_ms": 24.239792
           },
           {
             "sample": 35,
-            "latency_ms": 37.868791,
-            "rtt_ms": 24.355458
+            "latency_ms": 42.352666,
+            "rtt_ms": 24.61975
           },
           {
             "sample": 36,
-            "latency_ms": 41.4255,
-            "rtt_ms": 24.43575
+            "latency_ms": 43.503833,
+            "rtt_ms": 23.545875
           },
           {
             "sample": 37,
-            "latency_ms": 39.414417,
-            "rtt_ms": 22.17775
+            "latency_ms": 44.9065,
+            "rtt_ms": 24.808708
           },
           {
             "sample": 38,
-            "latency_ms": 38.997541,
-            "rtt_ms": 24.229042
+            "latency_ms": 44.490125,
+            "rtt_ms": 22.26575
           },
           {
             "sample": 39,
-            "latency_ms": 38.080834,
-            "rtt_ms": 23.307666
+            "latency_ms": 43.504125,
+            "rtt_ms": 24.542959
           },
           {
             "sample": 40,
-            "latency_ms": 40.051375,
-            "rtt_ms": 21.994
+            "latency_ms": 43.810458,
+            "rtt_ms": 24.703667
           },
           {
             "sample": 41,
-            "latency_ms": 43.534208,
-            "rtt_ms": 23.056667
+            "latency_ms": 43.785,
+            "rtt_ms": 24.825209
           },
           {
             "sample": 42,
-            "latency_ms": 39.865542,
-            "rtt_ms": 22.271209
+            "latency_ms": 42.862792,
+            "rtt_ms": 24.01425
           },
           {
             "sample": 43,
-            "latency_ms": 39.015209,
-            "rtt_ms": 22.54025
+            "latency_ms": 43.330792,
+            "rtt_ms": 24.724917
           },
           {
             "sample": 44,
-            "latency_ms": 38.592375,
-            "rtt_ms": 22.542333
+            "latency_ms": 42.990417,
+            "rtt_ms": 23.313584
           },
           {
             "sample": 45,
-            "latency_ms": 41.206542,
-            "rtt_ms": 23.996417
+            "latency_ms": 45.120583,
+            "rtt_ms": 23.335542
           },
           {
             "sample": 46,
-            "latency_ms": 41.636417,
-            "rtt_ms": 23.656625
+            "latency_ms": 44.969083,
+            "rtt_ms": 24.475667
           },
           {
             "sample": 47,
-            "latency_ms": 41.257625,
-            "rtt_ms": 21.954834
+            "latency_ms": 43.124125,
+            "rtt_ms": 23.383958
           },
           {
             "sample": 48,
-            "latency_ms": 44.533541,
-            "rtt_ms": 23.563708
+            "latency_ms": 42.878291,
+            "rtt_ms": 24.672292
           },
           {
             "sample": 49,
-            "latency_ms": 47.67,
-            "rtt_ms": 24.001334
+            "latency_ms": 43.662042,
+            "rtt_ms": 24.489042
           },
           {
             "sample": 50,
-            "latency_ms": 39.028917,
-            "rtt_ms": 22.600916
+            "latency_ms": 44.912791,
+            "rtt_ms": 23.240667
           },
           {
             "sample": 51,
-            "latency_ms": 40.050125,
-            "rtt_ms": 22.750875
+            "latency_ms": 43.581042,
+            "rtt_ms": 23.551208
           },
           {
             "sample": 52,
-            "latency_ms": 43.570667,
-            "rtt_ms": 24.949667
+            "latency_ms": 45.177959,
+            "rtt_ms": 25.193709
           },
           {
             "sample": 53,
-            "latency_ms": 43.812375,
-            "rtt_ms": 24.259958
+            "latency_ms": 43.179417,
+            "rtt_ms": 24.80275
           },
           {
             "sample": 54,
-            "latency_ms": 42.532041,
-            "rtt_ms": 22.390459
+            "latency_ms": 43.231666,
+            "rtt_ms": 24.233792
           },
           {
             "sample": 55,
-            "latency_ms": 44.555709,
-            "rtt_ms": 24.615291
+            "latency_ms": 44.967833,
+            "rtt_ms": 24.319417
           },
           {
             "sample": 56,
-            "latency_ms": 38.989958,
-            "rtt_ms": 23.123
+            "latency_ms": 44.052083,
+            "rtt_ms": 25.367083
           },
           {
             "sample": 57,
-            "latency_ms": 37.193333,
-            "rtt_ms": 25.646
+            "latency_ms": 45.239375,
+            "rtt_ms": 23.127709
           },
           {
             "sample": 58,
-            "latency_ms": 39.05875,
-            "rtt_ms": 22.19525
+            "latency_ms": 43.774375,
+            "rtt_ms": 24.110166
           },
           {
             "sample": 59,
-            "latency_ms": 37.313875,
-            "rtt_ms": 24.506166
+            "latency_ms": 46.460666,
+            "rtt_ms": 26.385
           },
           {
             "sample": 60,
-            "latency_ms": 41.057791,
-            "rtt_ms": 24.08375
+            "latency_ms": 51.456875,
+            "rtt_ms": 24.796833
           },
           {
             "sample": 61,
-            "latency_ms": 41.027625,
-            "rtt_ms": 22.474916
+            "latency_ms": 45.914417,
+            "rtt_ms": 23.765
           },
           {
             "sample": 62,
-            "latency_ms": 40.012791,
-            "rtt_ms": 22.313542
+            "latency_ms": 43.957292,
+            "rtt_ms": 23.9715
           },
           {
             "sample": 63,
-            "latency_ms": 40.069459,
-            "rtt_ms": 22.464209
+            "latency_ms": 44.860208,
+            "rtt_ms": 24.006042
           },
           {
             "sample": 64,
-            "latency_ms": 40.0455,
-            "rtt_ms": 23.893375
+            "latency_ms": 43.753167,
+            "rtt_ms": 23.75975
           },
           {
             "sample": 65,
-            "latency_ms": 46.500125,
-            "rtt_ms": 24.607917
+            "latency_ms": 44.119416,
+            "rtt_ms": 23.44175
           },
           {
             "sample": 66,
-            "latency_ms": 44.146459,
-            "rtt_ms": 23.513875
+            "latency_ms": 44.081333,
+            "rtt_ms": 25.100209
           },
           {
             "sample": 67,
-            "latency_ms": 39.511041,
-            "rtt_ms": 22.554959
+            "latency_ms": 44.14575,
+            "rtt_ms": 23.603583
           },
           {
             "sample": 68,
-            "latency_ms": 40.143708,
-            "rtt_ms": 23.7555
+            "latency_ms": 43.146833,
+            "rtt_ms": 23.683958
           },
           {
             "sample": 69,
-            "latency_ms": 40.384542,
-            "rtt_ms": 23.495958
+            "latency_ms": 44.305417,
+            "rtt_ms": 24.26075
           },
           {
             "sample": 70,
-            "latency_ms": 47.069417,
-            "rtt_ms": 25.257459
+            "latency_ms": 45.540208,
+            "rtt_ms": 23.347375
           },
           {
             "sample": 71,
-            "latency_ms": 44.642292,
-            "rtt_ms": 24.159084
+            "latency_ms": 44.366083,
+            "rtt_ms": 23.4085
           },
           {
             "sample": 72,
-            "latency_ms": 44.960333,
-            "rtt_ms": 23.652708
+            "latency_ms": 44.252833,
+            "rtt_ms": 23.794042
           },
           {
             "sample": 73,
-            "latency_ms": 43.295042,
-            "rtt_ms": 24.850083
+            "latency_ms": 44.901,
+            "rtt_ms": 24.455709
           },
           {
             "sample": 74,
-            "latency_ms": 46.988375,
-            "rtt_ms": 26.538042
+            "latency_ms": 43.945417,
+            "rtt_ms": 23.097083
           },
           {
             "sample": 75,
-            "latency_ms": 44.551834,
-            "rtt_ms": 23.917959
+            "latency_ms": 42.922083,
+            "rtt_ms": 23.349166
           },
           {
             "sample": 76,
-            "latency_ms": 41.095083,
-            "rtt_ms": 23.78675
+            "latency_ms": 44.265584,
+            "rtt_ms": 24.430541
           },
           {
             "sample": 77,
-            "latency_ms": 42.022209,
-            "rtt_ms": 23.943708
+            "latency_ms": 43.812666,
+            "rtt_ms": 22.885667
           },
           {
             "sample": 78,
-            "latency_ms": 45.88375,
-            "rtt_ms": 23.307917
+            "latency_ms": 43.732417,
+            "rtt_ms": 23.808208
           },
           {
             "sample": 79,
-            "latency_ms": 44.825459,
-            "rtt_ms": 23.727375
+            "latency_ms": 43.968084,
+            "rtt_ms": 24.46925
           },
           {
             "sample": 80,
-            "latency_ms": 44.206667,
-            "rtt_ms": 25.742709
+            "latency_ms": 43.525959,
+            "rtt_ms": 23.560917
           },
           {
             "sample": 81,
-            "latency_ms": 45.362792,
-            "rtt_ms": 23.785125
+            "latency_ms": 43.309875,
+            "rtt_ms": 23.379958
           },
           {
             "sample": 82,
-            "latency_ms": 46.224,
-            "rtt_ms": 24.119667
+            "latency_ms": 42.420666,
+            "rtt_ms": 24.547667
           },
           {
             "sample": 83,
-            "latency_ms": 46.556958,
-            "rtt_ms": 25.052083
+            "latency_ms": 45.382417,
+            "rtt_ms": 25.102833
           },
           {
             "sample": 84,
-            "latency_ms": 47.306458,
-            "rtt_ms": 25.502833
+            "latency_ms": 42.780792,
+            "rtt_ms": 23.252666
           },
           {
             "sample": 85,
-            "latency_ms": 45.902,
-            "rtt_ms": 25.53775
+            "latency_ms": 43.637458,
+            "rtt_ms": 23.459417
           },
           {
             "sample": 86,
-            "latency_ms": 47.217125,
-            "rtt_ms": 23.825833
+            "latency_ms": 45.144667,
+            "rtt_ms": 23.923375
           },
           {
             "sample": 87,
-            "latency_ms": 44.407417,
-            "rtt_ms": 24.589166
+            "latency_ms": 44.80425,
+            "rtt_ms": 22.696583
           },
           {
             "sample": 88,
-            "latency_ms": 43.551417,
-            "rtt_ms": 22.291666
+            "latency_ms": 42.367458,
+            "rtt_ms": 23.349792
           },
           {
             "sample": 89,
-            "latency_ms": 41.944708,
-            "rtt_ms": 21.710791
+            "latency_ms": 44.9375,
+            "rtt_ms": 23.308583
           },
           {
             "sample": 90,
-            "latency_ms": 45.378916,
-            "rtt_ms": 25.602875
+            "latency_ms": 43.649459,
+            "rtt_ms": 23.245916
           },
           {
             "sample": 91,
-            "latency_ms": 45.375958,
-            "rtt_ms": 24.493542
+            "latency_ms": 43.529792,
+            "rtt_ms": 23.133875
           },
           {
             "sample": 92,
-            "latency_ms": 44.668584,
-            "rtt_ms": 24.308708
+            "latency_ms": 43.171333,
+            "rtt_ms": 23.776583
           },
           {
             "sample": 93,
-            "latency_ms": 45.736833,
-            "rtt_ms": 22.922625
+            "latency_ms": 43.785833,
+            "rtt_ms": 23.602666
           },
           {
             "sample": 94,
-            "latency_ms": 40.745084,
-            "rtt_ms": 23.030709
+            "latency_ms": 44.390584,
+            "rtt_ms": 25.518459
           },
           {
             "sample": 95,
-            "latency_ms": 45.374708,
-            "rtt_ms": 25.597666
+            "latency_ms": 44.86525,
+            "rtt_ms": 24.227291
           },
           {
             "sample": 96,
-            "latency_ms": 46.555208,
-            "rtt_ms": 23.372791
+            "latency_ms": 44.341542,
+            "rtt_ms": 23.561833
           },
           {
             "sample": 97,
-            "latency_ms": 39.556125,
-            "rtt_ms": 24.459125
+            "latency_ms": 42.578083,
+            "rtt_ms": 23.619041
           },
           {
             "sample": 98,
-            "latency_ms": 43.798916,
-            "rtt_ms": 22.785292
+            "latency_ms": 43.595708,
+            "rtt_ms": 25.859125
           },
           {
             "sample": 99,
-            "latency_ms": 43.816958,
-            "rtt_ms": 25.422208
+            "latency_ms": 42.944709,
+            "rtt_ms": 23.330958
           },
           {
             "sample": 100,
-            "latency_ms": 40.612584,
-            "rtt_ms": 23.313666
+            "latency_ms": 42.977458,
+            "rtt_ms": 24.628958
           }
         ]
       },
       "judgement": {
         "criterion": "after_latency_median_ms - baseline_latency_median_ms <= after_rtt_median_ms (unrounded medians; artifact fields rounded for display)",
-        "baseline_latency_median_ms": 23.156,
-        "after_latency_median_ms": 40.79,
-        "delta_median_ms": 17.634,
-        "after_rtt_median_ms": 23.671,
-        "baseline_rtt_median_ms": 23.951,
-        "delta_over_after_rtt": 0.7449,
+        "baseline_latency_median_ms": 20.097,
+        "after_latency_median_ms": 43.812,
+        "delta_median_ms": 23.715,
+        "after_rtt_median_ms": 23.838,
+        "baseline_rtt_median_ms": 23.747,
+        "delta_over_after_rtt": 0.9948,
         "pass": true
       }
     }
@@ -3145,16 +3152,16 @@
   "judgement": {
     "criterion": "after_latency_median_ms - baseline_latency_median_ms <= after_rtt_median_ms (unrounded medians; artifact fields rounded for display)",
     "runs_requested": 3,
-    "runs_passed": 3,
-    "all_runs_pass": true,
-    "pooled_baseline_latency_median_ms": 22.858,
-    "pooled_after_latency_median_ms": 43.579,
-    "pooled_delta_median_ms": 20.72,
-    "pooled_after_rtt_median_ms": 24.037,
-    "pooled_delta_over_after_rtt": 0.862,
-    "worst_run_delta_over_after_rtt": 0.9353,
-    "pooled_pass": true,
-    "pass": true,
+    "runs_passed": 2,
+    "all_runs_pass": false,
+    "pooled_baseline_latency_median_ms": 20.331,
+    "pooled_after_latency_median_ms": 45.453,
+    "pooled_delta_median_ms": 25.122,
+    "pooled_after_rtt_median_ms": 24.108,
+    "pooled_delta_over_after_rtt": 1.042,
+    "worst_run_delta_over_after_rtt": 1.1814,
+    "pooled_pass": false,
+    "pass": false,
     "note": "Synthetic in-process Platform; real capture hardware/relay measurement not performed. Do not treat as real-hardware AC #3 pass."
   }
 }
