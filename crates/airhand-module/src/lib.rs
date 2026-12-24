@@ -20,6 +20,8 @@
 //!   membership, pinning/revocation/clone decisions and server authentication.
 //! * [`adapter`]: input adapter ports (policy, entitlement, capability).
 //! * [`assembly`]: pure decision input assembly and session mode gate.
+//! * [`policy`]: M1 policy bundle verification, deny application, stale
+//!   retention and E-06 fixture corpus loader.
 //!
 //! The dependency allowlist is empty; `scripts/check-deps.py` verifies that
 //! `airhand-module` has zero IO or cryptography dependencies.
@@ -37,6 +39,7 @@ pub mod identity;
 pub mod manifest;
 pub mod pending;
 pub mod pilot;
+pub mod policy;
 pub mod profile;
 pub mod reason;
 pub mod registry;
