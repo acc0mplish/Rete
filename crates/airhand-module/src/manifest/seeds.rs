@@ -87,32 +87,32 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             coalesce_key: None,
             role_code_paths: RoleCodePaths {
                 host: vec![
-                    "crates/airhand-proto/src/".to_owned(),
+                    "crates/airhand-proto/src/*.rs".to_owned(),
                     "crates/airhand-proto/src/files.rs".to_owned(),
                     "crates/airhand-proto/src/terminal.rs".to_owned(),
                 ],
                 controller: vec![
-                    "crates/airhand-proto/src/".to_owned(),
+                    "crates/airhand-proto/src/*.rs".to_owned(),
                     "crates/airhand-proto/src/files.rs".to_owned(),
                     "crates/airhand-proto/src/terminal.rs".to_owned(),
                 ],
                 relay: vec![
-                    "crates/airhand-proto/src/".to_owned(),
+                    "crates/airhand-proto/src/*.rs".to_owned(),
                     "crates/airhand-proto/src/files.rs".to_owned(),
                     "crates/airhand-proto/src/terminal.rs".to_owned(),
                 ],
                 agent: vec![
-                    "crates/airhand-proto/src/".to_owned(),
+                    "crates/airhand-proto/src/*.rs".to_owned(),
                     "crates/airhand-proto/src/files.rs".to_owned(),
                     "crates/airhand-proto/src/terminal.rs".to_owned(),
                 ],
                 local: vec![
-                    "crates/airhand-proto/src/".to_owned(),
+                    "crates/airhand-proto/src/*.rs".to_owned(),
                     "crates/airhand-proto/src/files.rs".to_owned(),
                     "crates/airhand-proto/src/terminal.rs".to_owned(),
                 ],
                 server: vec![
-                    "crates/airhand-proto/src/".to_owned(),
+                    "crates/airhand-proto/src/*.rs".to_owned(),
                     "crates/airhand-proto/src/files.rs".to_owned(),
                     "crates/airhand-proto/src/terminal.rs".to_owned(),
                 ],

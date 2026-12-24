@@ -35,7 +35,7 @@
 | `permissions` | value source | PRD-1 section 7 Permission table and residual table | Declared permission set crossed with declaration roles and non-dash platform cells in canonical Permission then Role order. | 20 identifiers in 11/61 modules |
 | `protocol` | value source | PRD-2 appendix C and appendix G protocol number table | Some for the 18 advertised modules; None for the 14 tombstones and 29 unassigned modules. | 18/61 Some, 43/61 None |
 | `tombstone_extension_id` | value source | PRD-2 appendix C | Some assigned id for the 14 tombstones only; None for the other 47 seeds. | 14/61 Some, 47/61 None |
-| `protocol_variants` | value source | INVENTORY sections 3, 4 and 7 | Qualified identifiers (X::Y) owned by each existing module; new modules keep the pre-entry empty list except the M0-05 frozen joint SessionMode::ModuleStandalone declaration on files.manager and net.port-forward. | 93 identifiers in 26/61 modules |
+| `protocol_variants` | value source | INVENTORY sections 3, 4 and 7 | Qualified identifiers (X::Y) owned by each existing module. New modules keep the pre-entry empty list, with one M0-05 exception: files.manager and net.port-forward jointly declare SessionMode::ModuleStandalone. | 93 declared entries (92 unique) in 26/61 modules |
 | `commands` | value source | INVENTORY section 5 Tauri commands | 31 Tauri command names owned by existing modules; new modules keep the pre-entry empty list. | 31 identifiers in 9/61 modules |
 | `config_keys` | value source | INVENTORY section 6 config keys and sections | 25 scalar keys plus 7 sections owned by existing modules; new modules keep the pre-entry empty list. | 32 identifiers in 18/61 modules |
 | `actions` | value source | INVENTORY section 5 Action variants | 21 Action variant names owned by existing modules; new modules keep the pre-entry empty list. | 21 identifiers in 14/61 modules |
@@ -62,16 +62,16 @@
 | `audit_events` | E-03 default | PRD-1 section 7 E-03 field table | Empty list for all 61 seeds. | 0/61 non-empty (all []) |
 | `lifecycle_hooks` | E-03 default | PRD-1 section 7 E-03 field table | Empty list for all 61 seeds. | 0/61 non-empty (all []) |
 
-표의 39필드와 시드 39필드는 양방향 차집합 0건이다(생성기 `--check`가 필드 집합·선언 합집합·빈 선언을 대조한다). 선언 합계: protocol_variants 93, commands 31, config_keys 32, actions 21, notice_kinds 9, shared_fields 16, provisional_declarations 4, depends_on 38, permissions 20.
+표의 39필드와 시드 39필드는 양방향 차집합 0건이다(생성기 `--check`가 필드 집합·선언 합집합·빈 선언을 대조한다). 선언 합계: protocol_variants 93 declared entries (92 unique), commands 31, config_keys 32, actions 21, notice_kinds 9, shared_fields 16, provisional_declarations 4, depends_on 38, permissions 20.
 
 ## 선언 값별 원본 대조
 
-비어 있지 않은 선언과 Some 값을 모듈별로 나열한다. 생성기는 이 표의 행과 시드 필드를 양방향으로 대조하고, 신규 모듈의 진입 전 빈 목록 규칙을 검사한다.
+비어 있지 않은 선언과 Some 값을 모듈별로 나열한다. 생성기는 이 표의 행과 시드 필드를 양방향으로 대조하고, 신규 모듈의 진입 전 빈 목록 규칙을 검사한다. 예외는 M0-05 동결에 따른 `SessionMode::ModuleStandalone`의 `files.manager`·`net.port-forward` 공동 선언 하나다.
 
 | 모듈 | 필드 | 값 | 원본 |
 |---|---|---|---|
 | `core.proto` | `protocol_variants` | HostMsg::ModuleControl, HostMsg::ModuleBulk, HostMsg::CapabilityUpdate, HostMsg::ApprovalNotice, HostMsg::ModuleRefusal, HostMsg::ApprovalCancel, ControllerMsg::ModuleControl, ControllerMsg::ModuleBulk, ControllerMsg::CapabilityUpdate, ControllerMsg::ApprovalCancel, ControllerMsg::ApprovalNotice, ControllerMsg::ModuleRefusal, SessionMode::Desktop, Refusal::Incompatible, Refusal::ModuleStandaloneUnavailable | INVENTORY sections 3, 4, 7 |
-| `core.proto` | `role_code_paths` | host=[crates/airhand-proto/src/,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; controller=[crates/airhand-proto/src/,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; relay=[crates/airhand-proto/src/,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; agent=[crates/airhand-proto/src/,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; local=[crates/airhand-proto/src/,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; server=[crates/airhand-proto/src/,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs] | PRD-1 section 7 + INVENTORY section 2 |
+| `core.proto` | `role_code_paths` | host=[crates/airhand-proto/src/*.rs,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; controller=[crates/airhand-proto/src/*.rs,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; relay=[crates/airhand-proto/src/*.rs,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; agent=[crates/airhand-proto/src/*.rs,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; local=[crates/airhand-proto/src/*.rs,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; server=[crates/airhand-proto/src/*.rs,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `core.link` | `protocol_variants` | ControllerDatagram::Ping, ControllerDatagram::Ack, ControllerDatagram::Echo, ControllerDatagram::Lost, ControllerDatagram::Report, HostDatagram::Pong, HostDatagram::Probe | INVENTORY sections 3, 4, 7 |
 | `core.link` | `config_keys` | server, server_fp, relay, server_trust | INVENTORY section 6 |
 | `core.link` | `role_code_paths` | host=[crates/airhand-link/src/]; controller=[crates/airhand-link/src/]; relay=[crates/airhand-link/src/]; agent=[crates/airhand-link/src/]; local=[crates/airhand-link/src/]; server=[crates/airhand-link/src/] | PRD-1 section 7 + INVENTORY section 2 |

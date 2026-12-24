@@ -13,6 +13,7 @@ completeness 주장 범위: 데스크톱+프로토콜 범위 (Android/iOS 네이
 """
 import glob as globmod
 import json
+from fnmatch import fnmatchcase
 import os
 import re
 import subprocess
@@ -282,7 +283,7 @@ SPECS = {
 
 # 소스 경로 소유. 가장 긴 접두가 이긴다. 공유 경로는 모듈을 여러 개 적는다.
 PATHS = """
-crates/airhand-proto/src/ core.proto
+crates/airhand-proto/src/*.rs core.proto
 crates/airhand-proto/src/files.rs core.proto clipboard.files
 crates/airhand-proto/src/terminal.rs core.proto terminal
 crates/airhand-link/src/ core.link
@@ -798,6 +799,14 @@ def source_files():
     return [f for f in listed if f.startswith(roots) and code.search(f) and not test.search(f)]
 
 
+def path_rule_matches(rule, path):
+    if path == rule or (rule.endswith("/") and path.startswith(rule)):
+        return True
+    if is_pattern(rule):
+        return fnmatchcase(path, rule.replace("...", "**"))
+    return False
+
+
 def paths():
     rules = {}
     for line in PATHS.strip().splitlines():
@@ -808,7 +817,7 @@ def paths():
         rules[path] = mods
     used, by_module, files = set(), {m: set() for m in MODULES}, source_files()
     for f in files:
-        hits = [p for p in rules if f == p or (p.endswith("/") and f.startswith(p))]
+        hits = [p for p in rules if path_rule_matches(p, f)]
         if not hits:
             errors.append(f"경로: 미매핑 {f}")
             continue
@@ -964,6 +973,15 @@ def check_role_paths(modules, inventory_text):
     for p in exact:
         for f in walk_files_under(p):
             file_cover[f].append((p, exact_owner[p]))
+    pattern_owner = {
+        p: tuple(sorted(role_paths.get(p, ()))) for p, _count in glob_patterns
+    }
+    for p, _count in glob_patterns:
+        pat = p.replace("...", "**")
+        for match in globmod.glob(str(ROOT / pat), recursive=True):
+            if os.path.isfile(match):
+                rel = os.path.relpath(match, ROOT).replace(os.sep, "/")
+                file_cover[rel].append((p, pattern_owner[p]))
     residual = defaultdict(list)
     residual_files = 0
     prefix_pairs = 0
@@ -1118,7 +1136,7 @@ def render(ex, own, by_module, n_files, rules, manifest_stats, path_info):
         o += ["## 9. role_code_paths 실재 대조 (M0-06)", ""]
         o += [
             f"매니페스트 `role_code_paths` 합집합 {path_info['declared_paths']}개와 INVENTORY 2절 정규화 경로 {path_info['inventory_paths']}개의 양방향 차집합은 {path_info['diff']}건이다.",
-            f"exact 경로 {path_info['exact_paths']}개는 파일시스템에 실재한다. glob·`...` 패턴은 {len(path_info['glob_patterns'])}개이고 각각 1건 이상 매칭한다.",
+            f"exact 경로 {path_info['exact_paths']}개는 파일시스템에 실재한다. glob·`...` 패턴 {len(path_info['glob_patterns'])}개는 각각 1건 이상 매칭한다.",
             f"공유 허용 목록 항목은 {path_info['shared_paths']}건이며 썩은 예외는 {path_info['stale_allowlist']}건이다.",
             f"접두 겹침은 컨테이너 선언 {path_info['containers']}개에서 {path_info['prefix_pairs']}쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 {path_info['residual_files']}개 파일이다(전체 피복 파일 {path_info['covered_files']}개).",
             "",
@@ -1176,7 +1194,7 @@ def main():
         )
     )
     print(
-        "M0-06 role_code_paths: exact 실재 {exact_paths}, glob {n_glob}개 매칭 1건 이상, "
+        "M0-06 role_code_paths: exact 실재 {exact_paths}, glob·... {n_glob}개 매칭 1건 이상, "
         "공유 허용 {shared_paths}건 썩은 예외 {stale_allowlist}, 차집합 {diff}, 잔여 파일 {residual_files}".format(
             n_glob=len(path_info["glob_patterns"]), **path_info
         )

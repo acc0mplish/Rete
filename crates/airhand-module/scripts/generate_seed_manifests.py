@@ -1416,7 +1416,7 @@ FIELD_SOURCES = [
         "protocol_variants",
         "value source",
         "INVENTORY sections 3, 4 and 7",
-        "Qualified identifiers (X::Y) owned by each existing module; new modules keep the pre-entry empty list except the M0-05 frozen joint SessionMode::ModuleStandalone declaration on files.manager and net.port-forward.",
+        "Qualified identifiers (X::Y) owned by each existing module. New modules keep the pre-entry empty list, with one M0-05 exception: files.manager and net.port-forward jointly declare SessionMode::ModuleStandalone.",
     ),
     (
         "commands",
@@ -1712,7 +1712,14 @@ def render_doc(seeds: list[dict], meta: dict, totals: dict) -> str:
             else:
                 total = sum(len(value) for value in values)
                 nonempty = sum(1 for value in values if value)
-                coverage = f"{total} identifiers in {nonempty}/61 modules"
+                if field == "protocol_variants":
+                    unique_values = {ident for value in values for ident in value}
+                    coverage = (
+                        f"{total} declared entries ({len(unique_values)} unique) "
+                        f"in {nonempty}/61 modules"
+                    )
+                else:
+                    coverage = f"{total} identifiers in {nonempty}/61 modules"
         elif field in ("entitlement", "tombstone_extension_id", "protocol", "read_only_semantics", "settings_schema", "coalesce_key", "migration"):
             nonnull = sum(1 for value in values if value is not None)
             coverage = f"{nonnull}/61 Some, {61 - nonnull}/61 None"
@@ -1767,17 +1774,20 @@ def render_doc(seeds: list[dict], meta: dict, totals: dict) -> str:
         lines.append(
             f"| `{field}` | {basis} | {source} | {rule} | {coverage} |"
         )
+    protocol_variant_unique = len(
+        {ident for seed in seeds for ident in seed["protocol_variants"]}
+    )
     lines += [
         "",
         f"표의 39필드와 시드 39필드는 양방향 차집합 0건이다(생성기 `--check`가 필드 집합·선언 합집합·빈 선언을 대조한다). "
-        f"선언 합계: protocol_variants {totals['protocol_variants']}, commands {totals['commands']}, "
+        f"선언 합계: protocol_variants {totals['protocol_variants']} declared entries ({protocol_variant_unique} unique), commands {totals['commands']}, "
         f"config_keys {totals['config_keys']}, actions {totals['actions']}, notice_kinds {totals['notice_kinds']}, "
         f"shared_fields {totals['shared_fields']}, provisional_declarations {totals['provisional_declarations']}, "
         f"depends_on {totals['depends_on']}, permissions {totals['permissions']}.",
         "",
         "## 선언 값별 원본 대조",
         "",
-        "비어 있지 않은 선언과 Some 값을 모듈별로 나열한다. 생성기는 이 표의 행과 시드 필드를 양방향으로 대조하고, 신규 모듈의 진입 전 빈 목록 규칙을 검사한다.",
+        "비어 있지 않은 선언과 Some 값을 모듈별로 나열한다. 생성기는 이 표의 행과 시드 필드를 양방향으로 대조하고, 신규 모듈의 진입 전 빈 목록 규칙을 검사한다. 예외는 M0-05 동결에 따른 `SessionMode::ModuleStandalone`의 `files.manager`·`net.port-forward` 공동 선언 하나다.",
         "",
         "| 모듈 | 필드 | 값 | 원본 |",
         "|---|---|---|---|",

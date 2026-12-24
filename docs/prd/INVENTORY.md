@@ -35,7 +35,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 
 | 모듈 | kind | 현재 위치 |
 |---|---|---|
-| `core.proto` | Core | `crates/airhand-proto/src/`, `crates/airhand-proto/src/files.rs`, `crates/airhand-proto/src/terminal.rs` |
+| `core.proto` | Core | `crates/airhand-proto/src/*.rs`, `crates/airhand-proto/src/files.rs`, `crates/airhand-proto/src/terminal.rs` |
 | `core.link` | Core | `crates/airhand-link/src/` |
 | `core.host` | Core | `client/src-tauri/src/host/`, `client/src-tauri/src/host/gate.rs`, `crates/airhand-link/src/host/` |
 | `core.controller` | Core | `client/src/lib/`, `crates/airhand-link/src/controller/` |
@@ -419,9 +419,9 @@ protocol_variants 공동 선언(ModuleStandalone)은 항목 수에 포함되고 
 ## 9. role_code_paths 실재 대조 (M0-06)
 
 매니페스트 `role_code_paths` 합집합 103개와 INVENTORY 2절 정규화 경로 103개의 양방향 차집합은 0건이다.
-exact 경로 103개는 파일시스템에 실재한다. glob·`...` 패턴은 0개이고 각각 1건 이상 매칭한다.
+exact 경로 102개는 파일시스템에 실재한다. glob·`...` 패턴 1개는 각각 1건 이상 매칭한다.
 공유 허용 목록 항목은 8건이며 썩은 예외는 0건이다.
-접두 겹침은 컨테이너 선언 13개에서 158쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 254개 파일이다(전체 피복 파일 326개).
+접두 겹침은 컨테이너 선언 12개에서 156쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 245개 파일이다(전체 피복 파일 326개).
 
 | 잔여 소유 컨테이너 경로 | 소유 모듈 | 잔여 파일 수 | 예시 파일 |
 |---|---|---|---|
@@ -452,7 +452,6 @@ exact 경로 103개는 파일시스템에 실재한다. glob·`...` 패턴은 0�
 | crates/airhand-link/src/direct/ | session.direct | 7 | crates/airhand-link/src/direct/controller.rs |
 | crates/airhand-link/src/files/ | clipboard.files | 6 | crates/airhand-link/src/files/fetch.rs |
 | crates/airhand-link/src/host/ | core.host | 9 | crates/airhand-link/src/host/clock.rs |
-| crates/airhand-proto/src/ | core.proto | 9 | crates/airhand-proto/src/cbor.rs |
 | server/src/ | server.relay | 2 | server/src/main.rs |
 | server/src/broker/ | server.limits, server.relay | 8 | server/src/broker/lock.rs |
 | web/src/ | server.web-console | 7 | web/src/auth.rs |

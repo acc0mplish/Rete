@@ -154,8 +154,13 @@ class RoleCodePathTests(unittest.TestCase):
         self.assertEqual(info["shared_paths"], 8)
         self.assertEqual(info["stale_allowlist"], 0)
         self.assertGreater(info["exact_paths"], 0)
-        for _pattern, count in info["glob_patterns"]:
-            self.assertGreaterEqual(count, 1)
+        self.assertGreaterEqual(len(info["glob_patterns"]), 1)
+        for pattern, count in info["glob_patterns"]:
+            self.assertGreaterEqual(count, 1, pattern)
+        self.assertIn(
+            ("crates/airhand-proto/src/*.rs", 11),
+            info["glob_patterns"],
+        )
         self.assertGreater(info["residual_files"], 0)
 
     def test_exact_path_missing_fails(self):
