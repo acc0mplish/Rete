@@ -1,0 +1,177 @@
+{
+  "schema_version": 1,
+  "owner": "M0-20",
+  "source": "crates/airhand-module/src/pilot.rs",
+  "description": "Finalized M0 build and check target lists for the terminal and mic pilots. M0-17 harness cells and M0-25 chunk boundaries consume these entries.",
+  "test_builds": {
+    "test-no-terminal": {
+      "module": "terminal",
+      "roles": [
+        "Host",
+        "Controller"
+      ],
+      "excluded_units": [
+        [
+          "terminal",
+          "Host"
+        ],
+        [
+          "terminal",
+          "Controller"
+        ]
+      ],
+      "cargo": {
+        "workspace": "client/src-tauri",
+        "no_default_features": true,
+        "features": [
+          "profile-full",
+          "test-no-terminal"
+        ]
+      },
+      "frontend": {
+        "env": "AIRHAND_FEATURES",
+        "features": [
+          "test-no-terminal"
+        ],
+        "excluded_route_modules": [
+          "terminal"
+        ]
+      },
+      "exclusive": {
+        "chunks": [
+          "module-terminal",
+          "xterm"
+        ],
+        "module_entries": [
+          "client/src/modules/entries/terminal.tsx"
+        ],
+        "code_paths": [
+          "client/src/components/TerminalView.tsx",
+          "client/src/components/LocalTerminals.tsx",
+          "client/src/lib/terminal.ts",
+          "client/src/lib/term-text.ts",
+          "client/src-tauri/src/host/terminal/",
+          "crates/airhand-link/src/host/terminal.rs"
+        ],
+        "actions": [
+          "SetRemoteTerminal",
+          "EndTerminal"
+        ],
+        "commands": [
+          "read_terminal"
+        ],
+        "config_keys": [
+          "remote_terminal",
+          "terminal_shell"
+        ],
+        "strings": [
+          "xterm",
+          "@xterm",
+          "term-stage-host",
+          "data-terminal-host"
+        ],
+        "permissions": [],
+        "file_patterns": [
+          "xterm",
+          "terminal-"
+        ]
+      },
+      "shared_retained": {
+        "modules": [
+          "core.proto"
+        ],
+        "artifacts": [
+          "crates/airhand-proto/src/terminal.rs"
+        ],
+        "dependencies": []
+      }
+    },
+    "test-no-mic": {
+      "module": "media.mic",
+      "roles": [
+        "Host",
+        "Controller"
+      ],
+      "excluded_units": [
+        [
+          "media.mic",
+          "Host"
+        ],
+        [
+          "media.mic",
+          "Controller"
+        ]
+      ],
+      "cargo": {
+        "workspace": "client/src-tauri",
+        "no_default_features": true,
+        "features": [
+          "profile-full",
+          "test-no-mic"
+        ]
+      },
+      "frontend": {
+        "env": "AIRHAND_FEATURES",
+        "features": [
+          "test-no-mic"
+        ],
+        "excluded_route_modules": [
+          "media.mic"
+        ]
+      },
+      "exclusive": {
+        "chunks": [
+          "module-media-mic"
+        ],
+        "module_entries": [
+          "client/src/modules/entries/media-mic.tsx"
+        ],
+        "code_paths": [
+          "client/src-tauri/src/host/mic/",
+          "client/src/lib/mic.ts",
+          "client/src/lib/mic-encoder.ts",
+          "client/src/lib/mic-worklet.ts"
+        ],
+        "actions": [],
+        "commands": [],
+        "config_keys": [],
+        "strings": [
+          "mic-worklet",
+          "MicCapture",
+          "MicEncoder",
+          "data-mic-surface"
+        ],
+        "permissions": [],
+        "file_patterns": [
+          "media-mic",
+          "mic-encoder",
+          "mic-worklet"
+        ]
+      },
+      "shared_retained": {
+        "modules": [
+          "media.opus",
+          "usb.dock"
+        ],
+        "artifacts": [
+          "client/src/lib/opus.ts",
+          "client/src-tauri/src/host/dock.rs",
+          "crates/airhand-link/src/audio.rs"
+        ],
+        "dependencies": [
+          "opus",
+          "airhand-dock"
+        ],
+        "permissions": [
+          {
+            "permission": "Microphone",
+            "shared_with": [
+              "media.audio"
+            ],
+            "reason": "media.audio declares Microphone for Host and Controller in the frozen manifest seeds, so the canonical permission remains when media.mic is excluded; media.mic owns no exclusive permission."
+          }
+        ]
+      }
+    }
+  }
+}

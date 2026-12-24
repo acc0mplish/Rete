@@ -13,9 +13,9 @@ default-run = "airhand"
 name = "airhand_lib"
 crate-type = ["rlib"]
 
-# M0-17 profile feature gate skeleton. Module code removal lands with each
-# module pilot; the profile matrix harness consumes these feature names and
-# the test-build exclusion units in crates/airhand-module/src/profile.rs.
+# M0-17 profile features. The M0-20 pilots attach terminal/mic code removal to
+# test-no-terminal/test-no-mic; the profile matrix harness consumes these
+# feature names and the exclusion units in crates/airhand-module/src/profile.rs.
 [features]
 default = ["profile-full"]
 profile-full = []

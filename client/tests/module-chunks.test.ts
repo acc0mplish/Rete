@@ -13,10 +13,12 @@ import {
   moduleRouteSpec,
 } from "../src/modules/route-catalog.ts";
 import {
+  PILOT_TEST_BUILDS,
   activeRouteSpecs,
   excludedModuleIds,
   excludedRouteModuleIds,
   parseBuildSelection,
+  pilotTestBuild,
 } from "../src/modules/build-profile.ts";
 import { APP_REGISTRY, REGISTRY, registryEntry } from "../src/generated/moduleRegistry.ts";
 
@@ -57,7 +59,10 @@ function allTextFiles(outDir: string): { name: string; text: string }[] {
   return out;
 }
 
-function harnessViolations(bundle: unknown): { type: string; kind?: string; name?: string; owners?: string[] }[] {
+function harnessViolations(
+  bundle: unknown,
+  cellId = "test-no-terminal-macos",
+): { type: string; kind?: string; name?: string; owners?: string[] }[] {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rete-m0-25-bundle-"));
   const bundlePath = path.join(tmp, "bundle.json");
   fs.writeFileSync(bundlePath, JSON.stringify(bundle));
@@ -66,7 +71,7 @@ import json, sys
 sys.path.insert(0, sys.argv[1])
 import m0_17_harness as h
 oracle = h.load_oracle(h.default_oracle())
-cell = next(c for c in oracle["cells"] if c["id"] == "test-no-terminal-macos")
+cell = next(c for c in oracle["cells"] if c["id"] == sys.argv[3])
 manifests = h.load_manifests(h.default_manifests())
 tokens = h.build_token_index(manifests)
 bundle = json.load(open(sys.argv[2], encoding="utf-8"))
@@ -74,7 +79,7 @@ result = h.inspect_bundle(cell, bundle, manifests, tokens)
 print(json.dumps(result["violations"]))
 `;
   try {
-    const stdout = execFileSync("python3", ["-B", "-c", script, path.join(repoRoot, "crates/airhand-module/scripts"), bundlePath], {
+    const stdout = execFileSync("python3", ["-B", "-c", script, path.join(repoRoot, "crates/airhand-module/scripts"), bundlePath, cellId], {
       encoding: "utf8",
     });
     return JSON.parse(stdout);
@@ -209,6 +214,106 @@ test("test-no-terminal build has no xterm chunk or terminal module code and M0-1
       0,
       `M0-17 harness still sees terminal artifacts: ${JSON.stringify(violations)}`,
     );
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test("pilot target list finalizes both test builds and matches the M0-17 oracle", () => {
+  assert.deepEqual(Object.keys(PILOT_TEST_BUILDS).sort(), ["test-no-mic", "test-no-terminal"]);
+  const terminal = pilotTestBuild("test-no-terminal");
+  assert.equal(terminal.module, "terminal");
+  assert.deepEqual(terminal.excluded_units, [
+    ["terminal", "Host"],
+    ["terminal", "Controller"],
+  ]);
+  assert.deepEqual(terminal.frontend.excluded_route_modules, ["terminal"]);
+  assert.deepEqual(terminal.cargo.features, ["profile-full", "test-no-terminal"]);
+  assert.ok(terminal.exclusive.chunks.includes("xterm"));
+  assert.ok(terminal.exclusive.code_paths.includes("client/src-tauri/src/host/terminal/"));
+  assert.deepEqual(terminal.exclusive.permissions, []);
+
+  const mic = pilotTestBuild("test-no-mic");
+  assert.equal(mic.module, "media.mic");
+  assert.deepEqual(mic.excluded_units, [
+    ["media.mic", "Host"],
+    ["media.mic", "Controller"],
+  ]);
+  assert.deepEqual(mic.frontend.excluded_route_modules, ["media.mic"]);
+  assert.deepEqual(mic.cargo.features, ["profile-full", "test-no-mic"]);
+  assert.ok(mic.exclusive.code_paths.includes("client/src/lib/mic-encoder.ts"));
+  assert.deepEqual(mic.exclusive.permissions, []);
+  assert.ok(mic.shared_retained.modules.includes("media.opus"));
+  assert.ok(mic.shared_retained.modules.includes("usb.dock"));
+  assert.ok(mic.shared_retained.permissions?.some((item) => item.permission === "Microphone"));
+
+  const oracle = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, "crates/airhand-module/seeds/profile_matrix.json"), "utf8"),
+  );
+  for (const [feature, target] of Object.entries(PILOT_TEST_BUILDS)) {
+    for (const platform of ["windows", "macos", "linux"]) {
+      const cell = oracle.cells.find((item: any) => item.id === `${feature}-${platform}`);
+      assert.ok(cell, `missing oracle cell ${feature}-${platform}`);
+      assert.equal(cell.strength, "gate");
+      assert.deepEqual(cell.excluded_units, target.excluded_units);
+      assert.deepEqual(cell.build_definition.features, target.cargo.features);
+      assert.equal(cell.build_definition.no_default_features, true);
+      assert.equal(cell.build_definition.cargo_workspace, target.cargo.workspace);
+    }
+  }
+});
+
+test("test-no-mic build drops mic-only chunks and encoder code but retains shared opus", () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "rete-no-mic-"));
+  try {
+    build(outDir, "test-no-mic");
+    const manifest = readManifest(outDir);
+    assert.deepEqual(manifest.excludedModules, ["media.mic"]);
+    assert.deepEqual(manifest.excludedRouteModules, ["media.mic"]);
+    assert.deepEqual(manifest.pilotFeatures, [{ feature: "test-no-mic", module: "media.mic" }]);
+    const mic = manifest.boundaries.find((b: any) => b.module === "media.mic");
+    assert.equal(mic.present, false);
+    assert.deepEqual(mic.files, []);
+    assert.equal(manifest.boundaries.filter((b: any) => b.present).length, 9);
+
+    const target = pilotTestBuild("test-no-mic");
+    for (const pattern of target.exclusive.file_patterns ?? []) {
+      assert.equal(
+        manifest.files.filter((name: string) => name.toLowerCase().includes(pattern)).length,
+        0,
+        `test-no-mic emitted excluded file matching ${pattern}`,
+      );
+    }
+    const textFiles = allTextFiles(outDir);
+    for (const file of textFiles) {
+      assert.ok(!/data-mic-surface|airhand-mic/.test(file.text), `test-no-mic emitted mic-only code in ${file.name}`);
+    }
+    const assets = manifest.files.filter((name: string) => name.endsWith(".js"));
+    const emitted = assets.map((name: string) => fs.readFileSync(path.join(outDir, name), "utf8")).join("\n");
+    assert.match(emitted, /opus/i, "shared media.opus dependency must remain in test-no-mic");
+    const worker = assets.find((name: string) => /console-worker/.test(name));
+    assert.ok(worker, "worker chunk missing");
+    const workerCode = fs.readFileSync(path.join(outDir, worker), "utf8");
+    assert.ok(!/AudioEncoder/.test(workerCode), "test-no-mic worker still carries the mic encoder");
+    assert.ok(workerCode.length > 0);
+    assert.ok(manifest.boundaries.find((b: any) => b.module === "media.camera").present);
+    assert.ok(manifest.boundaries.find((b: any) => b.module === "media.mic").present === false);
+
+    const violations = harnessViolations(boundaryBundle(outDir, manifest), "test-no-mic-macos");
+    assert.equal(violations.filter((v) => v.owners?.includes("media.mic")).length, 0);
+
+    const fullDir = fs.mkdtempSync(path.join(os.tmpdir(), "rete-full-ref-"));
+    try {
+      build(fullDir);
+      const fullManifest = readManifest(fullDir);
+      const fullViolations = harnessViolations(boundaryBundle(fullDir, fullManifest), "test-no-mic-macos");
+      assert.ok(
+        fullViolations.some((v) => v.type === "excluded_artifact" && v.owners?.includes("media.mic")),
+        `M0-17 harness should flag the full-build mic chunk in test-no-mic: ${JSON.stringify(fullViolations)}`,
+      );
+    } finally {
+      fs.rmSync(fullDir, { recursive: true, force: true });
+    }
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
   }

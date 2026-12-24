@@ -15,7 +15,7 @@ import { AvSync, type AvSyncStats } from "./avsync";
 import type { Area, EnhanceLevel } from "./enhance";
 import type { VideoRect } from "./console";
 import * as media from "./media";
-import { MicEncoder } from "./mic-encoder";
+import { MicEncoder } from "virtual:airhand-mic-encoder";
 import { VideoPlayer } from "./video";
 import { installRiv } from "./riv";
 import { supportedWebDecoders } from "./codec";

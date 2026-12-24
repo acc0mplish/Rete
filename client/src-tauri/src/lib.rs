@@ -169,6 +169,7 @@ impl Hosting {
     }
 
     /// 托盘菜单里切换"允许远程终端"（见 `host::terminal`）。`hub`：本进程里的被控端用的状态（就是托盘的）
+    #[cfg(not(feature = "test-no-terminal"))]
     fn set_remote_terminal(&self, hub: &StatusHub, on: bool) {
         match self {
             Hosting::InProcess(_) => {
@@ -534,6 +535,7 @@ enum Action {
     SetViewOnly {
         on: bool,
     },
+    #[cfg(not(feature = "test-no-terminal"))]
     SetRemoteTerminal {
         on: bool,
     },
@@ -541,6 +543,7 @@ enum Action {
     SetWaylandMode {
         mode: config::wayland::Mode,
     },
+    #[cfg(not(feature = "test-no-terminal"))]
     EndTerminal {
         number: u32,
     },
@@ -635,6 +638,7 @@ fn do_action(app: &AppHandle, action: Action) {
                 }
             }
         }
+        #[cfg(not(feature = "test-no-terminal"))]
         Action::SetRemoteTerminal { on } => {
             if let Some(h) = &state.services.lock().unwrap().host {
                 h.set_remote_terminal(&state.hub, on);
@@ -653,6 +657,7 @@ fn do_action(app: &AppHandle, action: Action) {
                 });
             }
         }
+        #[cfg(not(feature = "test-no-terminal"))]
         Action::EndTerminal { number } => match &state.services.lock().unwrap().host {
             Some(Hosting::InProcess(_)) => host::terminal::host().terminate(number),
             #[cfg(windows)]
@@ -1043,6 +1048,7 @@ fn host_view(state: &AppState) -> status::HostView {
 }
 
 /// 仅主窗口可查看本机终端，不走控制端 WebSocket，也不向其他窗口广播。
+#[cfg(not(feature = "test-no-terminal"))]
 #[tauri::command]
 async fn read_terminal(
     window: tauri::WebviewWindow,
@@ -1334,6 +1340,7 @@ pub fn run() {
             wallpaper::wallpaper_save,
             set_play_remote_sound,
             host_state,
+            #[cfg(not(feature = "test-no-terminal"))]
             read_terminal,
             virtual_display_gpus,
             app_action,

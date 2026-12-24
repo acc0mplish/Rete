@@ -1,10 +1,13 @@
-// Pure build-profile selection for the Vite build (M0-25).
+// Pure build-profile selection for the Vite build (M0-25/M0-20).
 //
 // Cargo feature names owned by M0-17 map onto frontend module exclusions here.
+// The mapping is finalized by the M0-20 target list in `pilot-targets.json`,
+// so the M0-17 harness and the M0-25 chunk boundaries read one target list.
 // The default full build includes all ten lazy route boundaries; test builds
 // drop the excluded module before Vite emits its dynamic import.
 import { APP_REGISTRY, type ModuleId } from "../generated/moduleRegistry.ts";
 import { MODULE_ROUTE_CATALOG, MODULE_ROUTE_DENOMINATOR, type ModuleRouteId } from "./route-catalog.ts";
+import pilotTargets from "./pilot-targets.json" with { type: "json" };
 
 export interface BuildProfileSelection {
   readonly profile: string | null;
@@ -12,10 +15,52 @@ export interface BuildProfileSelection {
   readonly excludeModules: readonly string[];
 }
 
-const FEATURE_EXCLUSIONS: Readonly<Record<string, ModuleId>> = Object.freeze({
-  "test-no-terminal": "terminal",
-  "test-no-mic": "media.mic",
-});
+export interface PilotExclusiveTargets {
+  readonly chunks: readonly string[];
+  readonly module_entries: readonly string[];
+  readonly code_paths: readonly string[];
+  readonly actions: readonly string[];
+  readonly commands: readonly string[];
+  readonly config_keys: readonly string[];
+  readonly strings: readonly string[];
+  readonly file_patterns?: readonly string[];
+  readonly permissions: readonly string[];
+}
+
+export interface PilotSharedTargets {
+  readonly modules: readonly string[];
+  readonly artifacts: readonly string[];
+  readonly dependencies: readonly string[];
+  readonly permissions?: readonly { readonly permission: string; readonly shared_with: readonly string[] }[];
+}
+
+export interface PilotTestBuildTarget {
+  readonly module: ModuleId;
+  readonly roles: readonly string[];
+  readonly excluded_units: readonly (readonly [string, string])[];
+  readonly cargo: {
+    readonly workspace: string;
+    readonly no_default_features: boolean;
+    readonly features: readonly string[];
+  };
+  readonly frontend: {
+    readonly env: string;
+    readonly features: readonly string[];
+    readonly excluded_route_modules: readonly ModuleRouteId[];
+  };
+  readonly exclusive: PilotExclusiveTargets;
+  readonly shared_retained: PilotSharedTargets;
+}
+
+export const PILOT_TEST_BUILDS: Readonly<Record<string, PilotTestBuildTarget>> = Object.freeze(
+  pilotTargets.test_builds as unknown as Record<string, PilotTestBuildTarget>,
+);
+
+const FEATURE_EXCLUSIONS: Readonly<Record<string, ModuleId>> = Object.freeze(
+  Object.fromEntries(
+    Object.entries(PILOT_TEST_BUILDS).map(([feature, target]) => [feature, target.module]),
+  ) as Record<string, ModuleId>,
+);
 
 function splitList(value: string | undefined): string[] {
   return (value ?? "").split(/[,\s]+/).map((item) => item.trim()).filter(Boolean);
@@ -59,4 +104,11 @@ export function activeRouteSpecs(selection: BuildProfileSelection) {
   return Object.freeze(
     MODULE_ROUTE_CATALOG.filter((spec) => generated.has(spec.module) && !excluded.has(spec.module)),
   );
+}
+
+/** Pilot test-build target by Cargo feature name (`test-no-terminal`, `test-no-mic`). */
+export function pilotTestBuild(feature: string): PilotTestBuildTarget {
+  const target = PILOT_TEST_BUILDS[feature];
+  if (!target) throw new Error(`unknown pilot test build: ${feature}`);
+  return target;
 }

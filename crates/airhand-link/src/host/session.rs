@@ -39,7 +39,9 @@ use tracing::{info, warn};
 
 use super::queue::Outbox;
 use super::streams::{Admitted, ControllerReceiver, HostStreams, Writer};
+#[cfg(not(feature = "test-no-terminal"))]
 use super::terminal::{SessionTerms, TermHost};
+#[cfg(not(feature = "test-no-terminal"))]
 use airhand_proto::terminal::TermRequest;
 
 /// 画面确认交给谁（[`Platform::acks`]）：桌面版是每一路画面的 [`crate::flow::Flow`]（[`Flows`]），Android 是画面分发。
@@ -190,6 +192,7 @@ pub enum Request {
     VirtualDisplay(airhand_proto::session::VirtualDisplaySettings),
     VirtualLayout(Vec<airhand_proto::session::VirtualMonitor>),
     /// 远程终端的请求：会话自己处理（[`super::terminal`]），不会到平台
+    #[cfg(not(feature = "test-no-terminal"))]
     Terminal(TermRequest),
 }
 
@@ -291,6 +294,7 @@ pub trait Platform: Send {
 
     /// 终端会话开终端用的（见 [`super::terminal`]）。会话一开始取一次；默认没有：这个平台开不了终端
     /// （它的 [`super::Gate::terminal`] 也不该让终端会话进来）
+    #[cfg(not(feature = "test-no-terminal"))]
     fn terminals(&self) -> Option<Arc<TermHost>> {
         None
     }
@@ -368,6 +372,7 @@ impl<A: Platform, B: Platform> Platform for Either<A, B> {
         }
     }
 
+    #[cfg(not(feature = "test-no-terminal"))]
     fn terminals(&self) -> Option<Arc<TermHost>> {
         match self {
             Either::Left(a) => a.terminals(),
@@ -458,7 +463,19 @@ where
             files: io.files.clone(),
         },
     );
+    #[cfg(feature = "test-no-terminal")]
+    if admitted.mode == SessionMode::Terminal {
+        return io
+            .close(
+                session_id,
+                Err(anyhow::anyhow!(
+                    "remote terminal is not included in this build"
+                )),
+            )
+            .await;
+    }
     // 终端会话的终端：会话任务被中止时随之放开（算断掉的，留着等控制端接回来）
+    #[cfg(not(feature = "test-no-terminal"))]
     let mut terms = (admitted.mode == SessionMode::Terminal)
         .then(|| platform.terminals())
         .flatten()
@@ -473,11 +490,13 @@ where
         io.files.as_ref(),
         &mut kick,
         &mut io.writer,
+        #[cfg(not(feature = "test-no-terminal"))]
         &mut terms,
         &|| started.notify_one(),
     )
     .await;
     // 先停掉还拿着发送端的东西，写任务才能把排着的（例如 Bye）发完
+    #[cfg(not(feature = "test-no-terminal"))]
     drop(terms);
     platform.stop().await;
     drop(out);
@@ -497,6 +516,7 @@ async fn drive<P: Platform>(
     files: Option<&crate::files::Files>,
     kick: &mut watch::Receiver<ByeReason>,
     writer: &mut Writer,
+    #[cfg(not(feature = "test-no-terminal"))]
     terms: &mut Option<SessionTerms>,
     started: &(dyn Fn() + Sync),
 ) -> Result<()> {
@@ -598,6 +618,7 @@ async fn drive<P: Platform>(
                     platform.request(Request::ViewOnly(on)).await?;
                 }
                 platform.confirmed();
+                #[cfg(not(feature = "test-no-terminal"))]
                 if let Some(t) = terms {
                     t.confirmed(&admitted.name);
                 }
@@ -612,6 +633,7 @@ async fn drive<P: Platform>(
                     Some(Request::ViewOnly(on)) => requested = desktop.then_some(on),
                     Some(req) if (view_only || *policy.borrow()) && !req.allowed_for_viewer() => {}
                     // 终端不到平台（见 super::terminal）
+                    #[cfg(not(feature = "test-no-terminal"))]
                     Some(Request::Terminal(r)) => match terms {
                         Some(t) => t.handle(r).await,
                         None => super::terminal::unavailable(out, &r),

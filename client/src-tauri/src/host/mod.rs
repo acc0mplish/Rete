@@ -20,14 +20,26 @@ pub mod gate;
 mod input;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
+#[cfg(not(feature = "test-no-mic"))]
 pub(crate) mod mic;
+#[cfg(feature = "test-no-mic")]
+#[path = "module_gate/off_voice.rs"]
+pub(crate) mod voice_off;
+#[cfg(feature = "test-no-mic")]
+pub(crate) use voice_off as mic;
 mod pace;
 mod pipeline;
 mod power;
 #[cfg(target_os = "macos")]
 pub(crate) mod sck;
 mod session;
+#[cfg(not(feature = "test-no-terminal"))]
 pub(crate) mod terminal;
+#[cfg(feature = "test-no-terminal")]
+#[path = "module_gate/off_shell.rs"]
+pub(crate) mod shell_off;
+#[cfg(feature = "test-no-terminal")]
+pub(crate) use shell_off as terminal;
 #[cfg(windows)]
 mod user_process;
 pub mod virtual_display;

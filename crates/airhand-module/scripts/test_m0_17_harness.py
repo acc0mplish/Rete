@@ -663,6 +663,80 @@ class BidirectionalArtifactTests(unittest.TestCase):
         self.assertEqual(report["enforce_gate"]["failures"], ["test-no-terminal-linux"])
 
 
+class PilotTargetTests(unittest.TestCase):
+    def test_m0_20_targets_match_the_frozen_test_build_cells(self):
+        _, oracle, manifests, _ = load_inputs()
+        targets = H.load_pilot_targets()
+        self.assertEqual(sorted(targets), ["test-no-mic", "test-no-terminal"])
+        self.assertEqual(H.pilot_target_problems(oracle, targets, manifests), [])
+        terminal = targets["test-no-terminal"]
+        self.assertEqual(terminal["module"], "terminal")
+        self.assertIn("xterm", terminal["exclusive"]["chunks"])
+        self.assertIn("crates/airhand-link/src/host/terminal.rs", terminal["exclusive"]["code_paths"])
+        self.assertIn("SetRemoteTerminal", terminal["exclusive"]["actions"])
+        mic = targets["test-no-mic"]
+        self.assertEqual(mic["module"], "media.mic")
+        self.assertIn("media.opus", mic["shared_retained"]["modules"])
+        self.assertIn("usb.dock", mic["shared_retained"]["modules"])
+        self.assertEqual(mic["exclusive"]["permissions"], [])
+        self.assertEqual(mic["shared_retained"]["permissions"][0]["permission"], "Microphone")
+
+    def test_m0_20_target_tampering_is_detected(self):
+        _, oracle, manifests, _ = load_inputs()
+        targets = copy.deepcopy(H.load_pilot_targets())
+        targets["test-no-mic"]["cargo"]["features"] = ["profile-full", "test-no-terminal"]
+        problems = H.pilot_target_problems(oracle, targets, manifests)
+        self.assertTrue(any("build features" in problem for problem in problems), problems)
+
+        targets = copy.deepcopy(H.load_pilot_targets())
+        targets["test-no-terminal"]["exclusive"]["actions"] = ["NotOwnedAction"]
+        problems = H.pilot_target_problems(oracle, targets, manifests)
+        self.assertTrue(any("NotOwnedAction" in problem for problem in problems), problems)
+
+        oracle_copy = copy.deepcopy(oracle)
+        cell = cell_by_id(oracle_copy, "test-no-terminal-linux")
+        cell["excluded_units"] = [["terminal", "Host"]]
+        problems = H.pilot_target_problems(oracle_copy, H.load_pilot_targets(), manifests)
+        self.assertTrue(any("test-no-terminal-linux" in problem for problem in problems), problems)
+
+    def test_m0_20_target_mismatch_fails_gate_cells(self):
+        _, oracle, manifests, _ = load_inputs()
+        bundles = {
+            "full-windows": build_bundle(cell_by_id(oracle, "full-windows"), manifests),
+            "full-macos": build_bundle(cell_by_id(oracle, "full-macos"), manifests),
+            "full-linux": build_bundle(cell_by_id(oracle, "full-linux"), manifests),
+        }
+        for feature in ("test-no-terminal", "test-no-mic"):
+            for platform in ("windows", "macos", "linux"):
+                bundles[f"{feature}-{platform}"] = build_bundle(
+                    cell_by_id(oracle, f"{feature}-{platform}"), manifests
+                )
+        targets = copy.deepcopy(H.load_pilot_targets())
+        targets["test-no-mic"]["cargo"]["features"] = ["profile-full", "test-no-terminal"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for cell_id, bundle in bundles.items():
+                (root / f"{cell_id}.json").write_text(json.dumps(bundle), encoding="utf-8")
+            target_path = root / "pilot-targets.json"
+            target_path.write_text(json.dumps({"test_builds": targets}), encoding="utf-8")
+            repo, _, _, _ = load_inputs()
+            report = H.run_matrix(
+                repo,
+                artifacts_root=root,
+                seed_provider=provider_from(oracle),
+                pilot_targets_path=target_path,
+            )
+        self.assertFalse(report["pilot_targets"]["ok"])
+        for feature in ("test-no-terminal", "test-no-mic"):
+            for platform in ("windows", "macos", "linux"):
+                result = result_by_id(report, f"{feature}-{platform}")
+                self.assertEqual(result["criteria"]["4"]["status"], "fail")
+                self.assertEqual(result["verdict"], "fail")
+                self.assertEqual(
+                    result["criteria"]["4"]["detail"], "M0-20 pilot target list mismatch"
+                )
+
+
 class ProvisionalRecordTests(unittest.TestCase):
     def test_provisional_record_is_explicitly_not_gate_evidence(self):
         record = H.repo_root() / "crates" / "airhand-module" / "reports" / "m0-17-provisional-matrix.json"

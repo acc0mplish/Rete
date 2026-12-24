@@ -15,19 +15,22 @@ fn main() {
         );
     }
     let mic = "src/host/mic";
+    let no_mic = std::env::var_os("CARGO_FEATURE_TEST_NO_MIC").is_some();
     match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
         Ok("macos") => {
             let output = "src/host/audio/output.c";
             println!("cargo:rerun-if-changed={output}");
             cc::Build::new().file(output).compile("airhand_output");
-            println!("cargo:rerun-if-changed={mic}/pcm.h");
-            println!("cargo:rerun-if-changed={mic}/tap.m");
-            cc::Build::new()
-                .std("gnu11")
-                .flag("-fobjc-arc")
-                .flag("-fblocks")
-                .file(format!("{mic}/tap.m"))
-                .compile("airhand_mic");
+            if !no_mic {
+                println!("cargo:rerun-if-changed={mic}/pcm.h");
+                println!("cargo:rerun-if-changed={mic}/tap.m");
+                cc::Build::new()
+                    .std("gnu11")
+                    .flag("-fobjc-arc")
+                    .flag("-fblocks")
+                    .file(format!("{mic}/tap.m"))
+                    .compile("airhand_mic");
+            }
             // 补屏的虚拟显示器（见 src/host/virtual_display/mac.rs）
             let vd = "src/host/virtual_display/mac.m";
             println!("cargo:rerun-if-changed={vd}");
@@ -75,24 +78,26 @@ fn main() {
             }
         }
         Ok("linux") => {
-            println!("cargo:rerun-if-changed={mic}/pcm.h");
-            println!("cargo:rerun-if-changed={mic}/pipewire.c");
-            let pw = pkg_config::Config::new()
-                .cargo_metadata(false)
-                .atleast_version("0.3.49")
-                .probe("libpipewire-0.3")
-                .expect("install libpipewire-0.3-dev to build the virtual microphone");
-            cc::Build::new()
-                .std("gnu11")
-                .includes(pw.include_paths)
-                .file(format!("{mic}/pipewire.c"))
-                .compile("airhand_mic");
-            // The archive that references PipeWire must precede it in the ELF linker's input.
-            for path in pw.link_paths {
-                println!("cargo:rustc-link-search=native={}", path.display());
-            }
-            for lib in pw.libs {
-                println!("cargo:rustc-link-lib={lib}");
+            if !no_mic {
+                println!("cargo:rerun-if-changed={mic}/pcm.h");
+                println!("cargo:rerun-if-changed={mic}/pipewire.c");
+                let pw = pkg_config::Config::new()
+                    .cargo_metadata(false)
+                    .atleast_version("0.3.49")
+                    .probe("libpipewire-0.3")
+                    .expect("install libpipewire-0.3-dev to build the virtual microphone");
+                cc::Build::new()
+                    .std("gnu11")
+                    .includes(pw.include_paths)
+                    .file(format!("{mic}/pipewire.c"))
+                    .compile("airhand_mic");
+                // The archive that references PipeWire must precede it in the ELF linker's input.
+                for path in pw.link_paths {
+                    println!("cargo:rustc-link-search=native={}", path.display());
+                }
+                for lib in pw.libs {
+                    println!("cargo:rustc-link-lib={lib}");
+                }
             }
         }
         _ => {}

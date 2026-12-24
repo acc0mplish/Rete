@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use tauri::async_runtime::JoinHandle;
 use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::windows::named_pipe::{NamedPipeClient, NamedPipeServer, ServerOptions};
-use tokio::sync::{mpsc, oneshot, watch};
+#[cfg(not(feature = "test-no-terminal"))]
+use tokio::sync::oneshot;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tracing::{debug, info, warn};
 use windows::Win32::Foundation::{CloseHandle, ERROR_PIPE_BUSY, HANDLE};
@@ -41,6 +43,7 @@ use windows::core::HSTRING;
 
 use crate::host::HostCmd;
 use crate::host::gate::DesktopGate;
+#[cfg(not(feature = "test-no-terminal"))]
 use crate::host::terminal::{self, TerminalChunk};
 use crate::status::{HostStatus, ServiceStatus, StatusHub};
 
@@ -79,6 +82,7 @@ pub struct AgentStatus {
 #[serde(untagged)]
 enum FromAgent {
     Status(Box<AgentStatus>),
+    #[cfg(not(feature = "test-no-terminal"))]
     Terminal { output: Option<TerminalChunk> },
 }
 
@@ -121,16 +125,19 @@ pub enum ToAgent {
         on: bool,
     },
     /// 托盘菜单里的"允许远程终端"（见 `crate::host::terminal`）：写进 config.toml，马上生效
+    #[cfg(not(feature = "test-no-terminal"))]
     SetRemoteTerminal {
         on: bool,
     },
     SetViewOnly {
         on: bool,
     },
+    #[cfg(not(feature = "test-no-terminal"))]
     ReadTerminal {
         number: u32,
         offset: u64,
     },
+    #[cfg(not(feature = "test-no-terminal"))]
     EndTerminal {
         number: u32,
     },
@@ -430,17 +437,20 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) -> Option<FromAgen
             let gate = agent.gate.clone();
             let _ = tokio::task::spawn_blocking(move || gate.set_view_only(on)).await;
         }
+        #[cfg(not(feature = "test-no-terminal"))]
         ToAgent::SetRemoteTerminal { on } => {
             let hub = hub.clone();
             let _ =
                 tokio::task::spawn_blocking(move || crate::host::terminal::save_allowed(&hub, on))
                     .await;
         }
+        #[cfg(not(feature = "test-no-terminal"))]
         ToAgent::ReadTerminal { number, offset } => {
             return Some(FromAgent::Terminal {
                 output: terminal::read(number, offset),
             });
         }
+        #[cfg(not(feature = "test-no-terminal"))]
         ToAgent::EndTerminal { number } => terminal::host().terminate(number),
         ToAgent::SetUsbKeyboardMouse { on } => {
             let hub = hub.clone();
@@ -549,10 +559,12 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) -> Option<FromAgen
 /// 托盘到服务里被控端的连接：断了自动重连，状态写进 [`AppStatus`](crate::status::AppStatus)
 pub struct AgentLink {
     tx: mpsc::UnboundedSender<ToAgent>,
+    #[cfg(not(feature = "test-no-terminal"))]
     reads: mpsc::Sender<TerminalRead>,
     task: JoinHandle<()>,
 }
 
+#[cfg(not(feature = "test-no-terminal"))]
 struct TerminalRead {
     number: u32,
     offset: u64,
@@ -563,9 +575,18 @@ impl AgentLink {
     /// `on_stopped`：服务运行过、后来停止了（托盘"退出"、卸载、升级）时调用，托盘随之退出
     pub fn start(hub: StatusHub, on_stopped: impl FnOnce() + Send + 'static) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
+        #[cfg(not(feature = "test-no-terminal"))]
         let (reads, requests) = mpsc::channel(2);
+        #[cfg(not(feature = "test-no-terminal"))]
         let task = tauri::async_runtime::spawn(run(hub, rx, requests, on_stopped));
-        Self { tx, reads, task }
+        #[cfg(feature = "test-no-terminal")]
+        let task = tauri::async_runtime::spawn(run(hub, rx, on_stopped));
+        Self {
+            tx,
+            #[cfg(not(feature = "test-no-terminal"))]
+            reads,
+            task,
+        }
     }
 
     /// 发给被控端（没连上时丢弃）
@@ -573,6 +594,7 @@ impl AgentLink {
         let _ = self.tx.send(msg);
     }
 
+    #[cfg(not(feature = "test-no-terminal"))]
     pub fn read_terminal(
         &self,
         number: u32,
@@ -597,7 +619,7 @@ impl Drop for AgentLink {
 async fn run(
     hub: StatusHub,
     mut rx: mpsc::UnboundedReceiver<ToAgent>,
-    mut reads: mpsc::Receiver<TerminalRead>,
+    #[cfg(not(feature = "test-no-terminal"))] mut reads: mpsc::Receiver<TerminalRead>,
     on_stopped: impl FnOnce() + Send + 'static,
 ) {
     let name = pipe_name(my_session());
@@ -616,9 +638,11 @@ async fn run(
                     play_remote_sound.take(),
                     update.take(),
                 ];
-                if let Err(e) =
-                    talk(pipe, &hub, &mut rx, &mut reads, &mut seen_running, first).await
-                {
+                #[cfg(not(feature = "test-no-terminal"))]
+                let result = talk(pipe, &hub, &mut rx, &mut reads, &mut seen_running, first).await;
+                #[cfg(feature = "test-no-terminal")]
+                let result = talk(pipe, &hub, &mut rx, &mut seen_running, first).await;
+                if let Err(e) = result {
                     debug!("lost the connection to the host: {e:#}");
                 }
                 hub.send_modify(|s| {
@@ -732,7 +756,7 @@ async fn talk(
     pipe: NamedPipeClient,
     hub: &StatusHub,
     rx: &mut mpsc::UnboundedReceiver<ToAgent>,
-    reads: &mut mpsc::Receiver<TerminalRead>,
+    #[cfg(not(feature = "test-no-terminal"))] reads: &mut mpsc::Receiver<TerminalRead>,
     seen_running: &mut bool,
     first: [Option<ToAgent>; 4],
 ) -> Result<()> {
@@ -742,6 +766,7 @@ async fn talk(
         send_line(&mut w, &msg).await?;
     }
     // 同时只发一个读取请求，断管时丢掉等待中的回复，不把输出混进全局状态。
+    #[cfg(not(feature = "test-no-terminal"))]
     let mut pending: Option<oneshot::Sender<Option<TerminalChunk>>> = None;
     loop {
         tokio::select! {
@@ -749,6 +774,7 @@ async fn talk(
                 let Some(line) = line? else { return Ok(()) };
                 let st = match serde_json::from_str::<FromAgent>(&line)? {
                     FromAgent::Status(st) => *st,
+                    #[cfg(not(feature = "test-no-terminal"))]
                     FromAgent::Terminal { output } => {
                         if let Some(reply) = pending.take() {
                             let _ = reply.send(output);
@@ -776,6 +802,7 @@ async fn talk(
                 let Some(msg) = msg else { return Ok(()) };
                 send_line(&mut w, &msg).await?;
             }
+            #[cfg(not(feature = "test-no-terminal"))]
             Some(read) = reads.recv(), if pending.is_none() => {
                 if !read.reply.is_closed() {
                     send_line(&mut w, &ToAgent::ReadTerminal { number: read.number, offset: read.offset }).await?;
@@ -1103,37 +1130,40 @@ mod tests {
         assert!(!primary.has_changed().unwrap());
 
         // 另一个托盘只拿到状态；读取终端的回复只给请求者，不会当作新状态。
-        let pipe = open_pipe(&name, false).unwrap();
-        let tray = status::new_hub();
-        let (_tx, mut rx) = mpsc::unbounded_channel();
-        let (reads, mut requests) = mpsc::channel(1);
-        let mut seen = false;
-        let link = talk(
-            pipe,
-            &tray,
-            &mut rx,
-            &mut requests,
-            &mut seen,
-            Default::default(),
-        );
-        let check = async {
-            let (reply, answer) = oneshot::channel();
-            reads
-                .send(TerminalRead {
-                    number: 0,
-                    offset: 0,
-                    reply,
-                })
-                .await
-                .unwrap();
-            assert!(answer.await.unwrap().is_none());
-            assert_eq!(tray.borrow().host.code, Some(123_456));
-            hub.send_modify(|s| s.host.code = Some(654_321));
-            assert_eq!(next().await.host.code, Some(654_321));
-        };
-        tokio::select! {
-            result = link => panic!("tray exited early: {result:?}"),
-            result = tokio::time::timeout(Duration::from_secs(5), check) => result.unwrap(),
+        #[cfg(not(feature = "test-no-terminal"))]
+        {
+            let pipe = open_pipe(&name, false).unwrap();
+            let tray = status::new_hub();
+            let (_tx, mut rx) = mpsc::unbounded_channel();
+            let (reads, mut requests) = mpsc::channel(1);
+            let mut seen = false;
+            let link = talk(
+                pipe,
+                &tray,
+                &mut rx,
+                &mut requests,
+                &mut seen,
+                Default::default(),
+            );
+            let check = async {
+                let (reply, answer) = oneshot::channel();
+                reads
+                    .send(TerminalRead {
+                        number: 0,
+                        offset: 0,
+                        reply,
+                    })
+                    .await
+                    .unwrap();
+                assert!(answer.await.unwrap().is_none());
+                assert_eq!(tray.borrow().host.code, Some(123_456));
+                hub.send_modify(|s| s.host.code = Some(654_321));
+                assert_eq!(next().await.host.code, Some(654_321));
+            };
+            tokio::select! {
+                result = link => panic!("tray exited early: {result:?}"),
+                result = tokio::time::timeout(Duration::from_secs(5), check) => result.unwrap(),
+            }
         }
     }
 }

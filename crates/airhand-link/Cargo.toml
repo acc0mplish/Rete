@@ -38,9 +38,9 @@ client = [
 console = ["client", "dep:futures-util", "dep:serde_json"]
 # 测试用的钩子（服务器的测试打开，见 server/Cargo.toml）：让一端的 socket 只往中转发包，模拟直连突然断了
 test-hooks = ["client"]
-# M0-17 test-build feature gate skeleton. M0-20/M1 attach the terminal and mic
-# code removal to these names; the exclusion units are frozen in
-# crates/airhand-module/src/profile.rs.
+# M0-17 test-build features, attached to the terminal and mic pilots by M0-20.
+# The exclusion units and target lists are frozen in
+# crates/airhand-module/src/profile.rs and src/pilot.rs.
 test-no-terminal = []
 test-no-mic = []
 # Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).

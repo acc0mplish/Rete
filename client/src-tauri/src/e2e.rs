@@ -569,7 +569,10 @@ async fn e2e_roundtrip() {
     assert!(rep.pongs >= 3, "Ping/Pong 不工作");
     // 同一个版本的两端都懂麦克风：被控端会说它能不能接（Windows 看有没有 usbip-win2）
     let mic = rep.mic.expect("被控端没有说麦克风的状态");
+    #[cfg(not(feature = "test-no-mic"))]
     assert_eq!(mic, crate::host::mic::probe(0).await.0);
+    #[cfg(feature = "test-no-mic")]
+    let _ = mic;
     // 手柄也是：被控端会说它能不能接（Windows 看有没有 usbip-win2，Linux 看 vhci-hcd / uinput）
     let gamepad = rep.gamepad.expect("被控端没有说手柄的状态");
     assert_eq!(gamepad, crate::host::gamepad::probe().0);
@@ -905,6 +908,7 @@ async fn e2e_camera() {
 
 /// 控制端的麦克风，从协议级的控制端一直到系统录音设备。每 20 ms 发一包 1 kHz 的声音，
 /// 故意丢一部分数据报，再通过独立的录音客户端检查频率和连续性。先启动中转服务器。
+#[cfg(not(feature = "test-no-mic"))]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires a relay and the system audio server; on Windows plugs a USB microphone through usbip-win2"]
 async fn e2e_mic() {
@@ -1170,6 +1174,7 @@ async fn e2e_reconnect_keeps_code() {
 /// 远程终端：真实服务器 + 真实被控端 + 控制端服务（和控制台用的同一套）。被控端关掉"允许远程终端"时终端会话在握手里
 /// 就被拒绝；开着时：运行命令，主动断开，本机能看到它完成，新页面靠列表接回同一个终端，再输入 `exit`。
 /// `cargo test --lib e2e_terminal -- --ignored --nocapture`（先启动服务器，见模块说明）
+#[cfg(not(feature = "test-no-terminal"))]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn e2e_terminal() {

@@ -30,7 +30,10 @@ pub mod pairing;
 pub mod queue;
 pub mod session;
 mod streams;
+#[cfg(not(feature = "test-no-terminal"))]
 pub mod terminal;
+#[cfg(feature = "test-no-terminal")]
+pub mod shell_off;
 mod write;
 
 use std::future::Future;
@@ -65,6 +68,7 @@ pub use session::{
     serve,
 };
 pub use streams::{Admitted, ControllerReceiver, HostStreams, Writer};
+#[cfg(not(feature = "test-no-terminal"))]
 pub use terminal::{Pty, PtyControl, SessionTerms, Shells, SpawnError, TermHost};
 
 /// 本机用户的命令（托盘菜单、Android 的界面）

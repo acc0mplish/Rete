@@ -5,6 +5,7 @@ import {
   excludedModuleIds,
   excludedRouteModuleIds,
   parseBuildSelection,
+  pilotTestBuild,
 } from "./src/modules/build-profile.ts";
 import { MODULE_ROUTE_CATALOG } from "./src/modules/route-catalog.ts";
 
@@ -16,15 +17,49 @@ function airhandModuleRoutes() {
   const active = activeRouteSpecs(selection);
   const excludedRoutes = excludedRouteModuleIds(selection);
   const excludedModules = excludedModuleIds(selection);
+  const excludedTargets = selection.features
+    .filter((feature) => feature.startsWith("test-no-"))
+    .map((feature) => ({ feature, target: pilotTestBuild(feature) }));
   const virtualId = "virtual:airhand-module-routes";
   const resolvedId = "\0" + virtualId;
+  const encoderId = "virtual:airhand-mic-encoder";
+  const encoderResolvedId = "\0" + encoderId;
+  const micExcluded = excludedModules.includes("media.mic");
+  const encoderFile = decodeURIComponent(new URL("./src/lib/mic-encoder.ts", import.meta.url).pathname);
   const entrySuffix = (entry: string) => `/src/modules/entries/${entry}.tsx`;
+  const repoRelative = (id: string): string => {
+    const marker = "/client/";
+    const at = id.lastIndexOf(marker);
+    return at === -1 ? id : id.slice(at + 1);
+  };
+  const chunkMatchesCodePaths = (chunk: any, target: ReturnType<typeof pilotTestBuild>): string[] => {
+    const ids: string[] = Array.isArray(chunk.moduleIds) ? chunk.moduleIds : [];
+    const paths = target.exclusive.code_paths.filter((path) => path.startsWith("client/"));
+    return ids.filter((id) => {
+      const rel = repoRelative(id);
+      return paths.some((path) => rel === path || rel.startsWith(path));
+    });
+  };
   return {
     name: "airhand-module-routes",
     resolveId(id: string) {
-      return id === virtualId ? resolvedId : null;
+      if (id === virtualId) return resolvedId;
+      if (id === encoderId) return encoderResolvedId;
+      return null;
     },
     load(id: string) {
+      if (id === encoderResolvedId) {
+        if (micExcluded) {
+          return [
+            "export class MicEncoder {",
+            "  constructor(_out) {}",
+            "  setPort(_port) {}",
+            "}",
+            "",
+          ].join("\n");
+        }
+        return `export { MicEncoder } from ${JSON.stringify(encoderFile)};`;
+      }
       if (id !== resolvedId) return null;
       const rows = active.map((spec) =>
         `  { module: ${JSON.stringify(spec.module)}, chunk: ${JSON.stringify(spec.chunk)}, entry: ${JSON.stringify(spec.entry)}, load: () => import(${JSON.stringify(entrySuffix(spec.entry))}) },`
@@ -62,13 +97,20 @@ function airhandModuleRoutes() {
       });
       const xtermFiles = fileNames.filter((name) => /xterm/i.test(name));
       const xtermChunks = chunks.filter((chunk) => /xterm/i.test(chunk.code ?? "")).map((chunk) => chunk.fileName);
-      if (excludedRoutes.includes("terminal")) {
-        const terminalModules = chunks
-          .flatMap((chunk) => (Array.isArray(chunk.moduleIds) ? chunk.moduleIds : []))
-          .filter((id: string) => /\/(TerminalView\.tsx|LocalTerminals\.tsx|lib\/terminal\.ts|lib\/term-text\.ts)$/.test(id));
-        if (xtermFiles.length > 0 || xtermChunks.length > 0 || terminalModules.length > 0) {
+      for (const { feature, target } of excludedTargets) {
+        const leakedModules = chunks.flatMap((chunk) => chunkMatchesCodePaths(chunk, target));
+        const filePatterns = (target.exclusive as { file_patterns?: string[] }).file_patterns ?? [];
+        const leakedChunkNames = fileNames.filter((name) =>
+          filePatterns.some((pattern) => name.toLowerCase().includes(pattern.toLowerCase())),
+        );
+        if (feature === "test-no-terminal" && xtermChunks.length > 0) {
           throw new Error(
-            `test-no-terminal build still contains terminal code: files=${JSON.stringify(xtermFiles)} chunks=${JSON.stringify(xtermChunks)} modules=${JSON.stringify(terminalModules)}`
+            `test-no-terminal build still contains xterm code: files=${JSON.stringify(xtermFiles)} chunks=${JSON.stringify(xtermChunks)}`
+          );
+        }
+        if (leakedModules.length > 0 || leakedChunkNames.length > 0) {
+          throw new Error(
+            `${feature} build still contains excluded ${target.module} code: modules=${JSON.stringify(leakedModules)} files=${JSON.stringify(leakedChunkNames)}`
           );
         }
       }
@@ -77,6 +119,7 @@ function airhandModuleRoutes() {
         profile: selection.profile ?? "full",
         excludedModules,
         excludedRouteModules: excludedRoutes,
+        pilotFeatures: excludedTargets.map(({ feature, target }) => ({ feature, module: target.module })),
         boundaries,
         dependencyFiles: xtermFiles,
         dependencyChunks: xtermChunks,
@@ -94,6 +137,36 @@ function airhandModuleRoutes() {
 // Tauri 的构建钩子设置 TAURI_ENV_PLATFORM。桌面版用原生解码器，只有网页控制台需要 Wasm。
 const desktop = !!process.env.TAURI_ENV_PLATFORM;
 if (!desktop) await import("./scripts/build-riv-web.mjs");
+
+
+// M0-20: worker environments build separately, so they get the same
+// microphone-encoder virtual boundary. Excluded builds receive a no-op stub
+// and never import the mic-only encoder module.
+function micEncoderBoundary() {
+  const encoderId = "virtual:airhand-mic-encoder";
+  const resolvedId = "\0" + encoderId;
+  const micExcluded = excludedModuleIds(parseBuildSelection(process.env)).includes("media.mic");
+  const encoderFile = decodeURIComponent(new URL("./src/lib/mic-encoder.ts", import.meta.url).pathname);
+  return {
+    name: "airhand-mic-encoder-boundary",
+    resolveId(id: string) {
+      return id === encoderId ? resolvedId : null;
+    },
+    load(id: string) {
+      if (id !== resolvedId) return null;
+      if (micExcluded) {
+        return [
+          "export class MicEncoder {",
+          "  constructor(_out) {}",
+          "  setPort(_port) {}",
+          "}",
+          "",
+        ].join("\n");
+      }
+      return `export { MicEncoder } from ${JSON.stringify(encoderFile)};`;
+    },
+  };
+}
 
 export default defineConfig({
   plugins: [react(), airhandModuleRoutes()],
@@ -117,6 +190,7 @@ export default defineConfig({
   },
   worker: {
     format: "es",
+    plugins: () => [micEncoderBoundary()],
     // libopus-wasm 只在 Node 环境才动态导入它，浏览器的 Worker 不需要打包占位模块。
     rolldownOptions: { external: ["node:module"] },
   },

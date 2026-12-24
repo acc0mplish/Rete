@@ -265,6 +265,7 @@ pub async fn run(inc: Incoming, gate: Arc<DesktopGate>) -> Result<()> {
         },
         |admitted, senders| {
             let identity = (gate.clone(), ip, admitted.clone());
+            #[cfg(not(feature = "test-no-terminal"))]
             if admitted.mode == SessionMode::Terminal {
                 return Either::Right(super::terminal::TerminalSession::new(
                     session_id,
@@ -282,7 +283,11 @@ pub async fn run(inc: Incoming, gate: Arc<DesktopGate>) -> Result<()> {
             desktop.identity = Some(identity);
             #[cfg(windows)]
             let desktop = Either::Left(desktop);
-            Either::Left(desktop)
+            #[cfg(all(feature = "test-no-terminal", not(windows)))]
+            let desktop: Either<Desktop, Desktop> = Either::Left(desktop);
+            #[cfg(not(all(feature = "test-no-terminal", not(windows))))]
+            let desktop = Either::Left(desktop);
+            desktop
         },
     )
     .await;
@@ -1324,7 +1329,10 @@ impl Platform for Desktop {
                 }
             }
             // 终端会话的请求由会话自己处理（见 airhand_link::host::terminal），到不了这里
+            #[cfg(not(feature = "test-no-terminal"))]
             Request::Terminal(_) | Request::Application(_) | Request::ResizeApplication { .. } => {}
+            #[cfg(feature = "test-no-terminal")]
+            Request::Application(_) | Request::ResizeApplication { .. } => {}
             Request::Mic(enabled) => {
                 self.mic.wanted = enabled;
                 if enabled && self.mic.lease.is_none() {

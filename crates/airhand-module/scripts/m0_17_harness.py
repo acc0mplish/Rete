@@ -182,6 +182,108 @@ def default_manifests() -> Path:
     return Path(__file__).resolve().parents[1] / "seeds" / "manifests.json"
 
 
+def default_pilot_targets(repo: Path | None = None) -> Path:
+    """M0-20 finalized test-build target lists consumed by this harness."""
+    root = repo if repo is not None else repo_root()
+    return root / "client" / "src" / "modules" / "pilot-targets.json"
+
+
+def load_pilot_targets(path: Path | None = None) -> dict:
+    target_path = path if path is not None else default_pilot_targets()
+    data = json.loads(target_path.read_text(encoding="utf-8"))
+    return data.get("test_builds", {})
+
+
+def pilot_target_problems(
+    oracle: dict,
+    targets: dict,
+    manifests: dict[str, dict],
+) -> list[str]:
+    """Checks that M0-20 target lists match the frozen M0-17 test cells."""
+    problems: list[str] = []
+    gate_cells = [cell for cell in oracle["cells"] if cell.get("exclusion")]
+    oracle_features = {cell["exclusion"] for cell in gate_cells}
+    if set(targets) != oracle_features:
+        problems.append(
+            f"pilot target features {sorted(targets)} != oracle test builds {sorted(oracle_features)}"
+        )
+    for feature, target in targets.items():
+        module_id = target.get("module")
+        if module_id not in manifests:
+            problems.append(f"{feature}: unknown module {module_id}")
+            continue
+        manifest = manifests[module_id]
+        excluded_units = [list(unit) for unit in target.get("excluded_units", [])]
+        if not excluded_units:
+            problems.append(f"{feature}: empty excluded_units")
+        for action in target.get("exclusive", {}).get("actions", []):
+            if action not in manifest.get("actions", []):
+                problems.append(f"{feature}: action {action} not owned by {module_id}")
+        for command in target.get("exclusive", {}).get("commands", []):
+            if command not in manifest.get("commands", []):
+                problems.append(f"{feature}: command {command} not owned by {module_id}")
+        for key in target.get("exclusive", {}).get("config_keys", []):
+            if key not in manifest.get("config_keys", []):
+                problems.append(f"{feature}: config key {key} not owned by {module_id}")
+        declared_paths = {
+            path
+            for paths in manifest.get("role_code_paths", {}).values()
+            for path in paths
+        }
+        for path in target.get("exclusive", {}).get("code_paths", []):
+            if path not in declared_paths:
+                problems.append(f"{feature}: code path {path} not owned by {module_id}")
+        for shared_module in target.get("shared_retained", {}).get("modules", []):
+            if shared_module not in manifests:
+                problems.append(f"{feature}: unknown shared module {shared_module}")
+        for dependency in target.get("shared_retained", {}).get("dependencies", []):
+            if not dependency:
+                problems.append(f"{feature}: empty shared dependency")
+        cells = [cell for cell in gate_cells if cell["exclusion"] == feature]
+        if len(cells) != 3:
+            problems.append(f"{feature}: expected 3 desktop cells, got {len(cells)}")
+        for cell in cells:
+            build = cell.get("build_definition", {})
+            cargo = target.get("cargo", {})
+            if build.get("cargo_workspace") != cargo.get("workspace"):
+                problems.append(f"{cell['id']}: cargo workspace mismatch")
+            if build.get("no_default_features") != cargo.get("no_default_features"):
+                problems.append(f"{cell['id']}: no_default_features mismatch")
+            if build.get("features") != cargo.get("features"):
+                problems.append(
+                    f"{cell['id']}: build features {build.get('features')} != target {cargo.get('features')}"
+                )
+            if target.get("frontend", {}).get("features") != [feature]:
+                problems.append(f"{feature}: frontend feature list mismatch")
+            if target.get("frontend", {}).get("excluded_route_modules") != [module_id]:
+                problems.append(f"{feature}: frontend route exclusion mismatch")
+            if cell.get("excluded_units") != excluded_units:
+                problems.append(f"{cell['id']}: excluded_units mismatch")
+            if cell.get("expected_diff_from_full") != excluded_units:
+                problems.append(f"{cell['id']}: expected_diff_from_full mismatch")
+            if module_id not in cell.get("excluded_modules", []):
+                problems.append(f"{cell['id']}: module {module_id} not marked excluded")
+            if cell.get("strength") != "gate":
+                problems.append(f"{cell['id']}: test build cell must be gate strength")
+            expected_units = unit_set(cell["expected_units"])
+            full = next(
+                (item for item in oracle["cells"] if item["id"] == f"full-{cell['id'].rsplit('-', 1)[-1]}"),
+                None,
+            )
+            if full is not None:
+                full_units = unit_set(full["expected_units"])
+                for shared_module in target.get("shared_retained", {}).get("modules", []):
+                    full_shared = {unit for unit in full_units if unit[0] == shared_module}
+                    if not full_shared:
+                        continue
+                    missing = sorted(full_shared - expected_units)
+                    if missing:
+                        problems.append(
+                            f"{cell['id']}: shared module {shared_module} lost units {unit_list(set(missing))}"
+                        )
+    return problems
+
+
 def load_oracle(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -917,12 +1019,20 @@ def run_matrix(
     enforce_gate: bool = False,
     store_repo: Path | None = None,
     binding_compile_results: dict[str, object] | None = None,
+    pilot_targets_path: Path | None = None,
 ) -> dict:
     oracle_path = oracle_path or default_oracle()
     manifests_path = manifests_path or default_manifests()
     oracle = load_oracle(oracle_path)
     manifests = load_manifests(manifests_path)
     manifest_tokens = build_token_index(manifests)
+    pilot_targets_file = pilot_targets_path or default_pilot_targets(repo)
+    pilot_targets = load_pilot_targets(pilot_targets_file) if pilot_targets_file.exists() else {}
+    pilot_problems = (
+        pilot_target_problems(oracle, pilot_targets, manifests)
+        if pilot_targets
+        else ["missing M0-20 pilot target list"]
+    )
     if seed_provider is None:
         seed_provider = lambda cell: run_rust_seed(repo, cell)
     observed_by_cell: dict[str, set[tuple[str, str]]] = {}
@@ -983,6 +1093,15 @@ def run_matrix(
                 has_fail = any(result["criteria"][key]["status"] == "fail" for key in ("1", "2", "3", "4"))
                 if has_fail:
                     result["verdict"] = "fail" if cell["strength"] == "gate" else "deferred_fail"
+    if pilot_problems:
+        for result in results:
+            if result.get("blocking"):
+                result["criteria"]["4"] = {
+                    "status": "fail",
+                    "detail": "M0-20 pilot target list mismatch",
+                    "pilot_target_problems": pilot_problems,
+                }
+                result["verdict"] = "fail"
     # Restore oracle cell order in the report.
     order = {cell["id"]: index for index, cell in enumerate(oracle["cells"])}
     results.sort(key=lambda result: order[result["id"]])
@@ -1067,6 +1186,12 @@ def run_matrix(
             else "M0-17 harness report. Final 19-cell matrix execution is owned by M0-19; "
             "M0-21 owns gate evidence."
         ),
+        "pilot_targets": {
+            "path": str(pilot_targets_file),
+            "features": sorted(pilot_targets),
+            "problems": pilot_problems,
+            "ok": not pilot_problems,
+        },
         "final_matrix_owner": "M0-19 (CI) for final matrix execution; M0-21 for gate evidence",
     }
     if enforce_gate:
@@ -1093,6 +1218,7 @@ def main() -> int:
     parser.add_argument("--provisional", action="store_true")
     parser.add_argument("--enforce-gate", action="store_true")
     parser.add_argument("--check-store-manifests", action="store_true")
+    parser.add_argument("--pilot-targets", type=Path, default=None)
     parser.add_argument(
         "--binding-compile-result",
         action="append",
@@ -1120,6 +1246,7 @@ def main() -> int:
         enforce_gate=args.enforce_gate,
         store_repo=repo if args.check_store_manifests else None,
         binding_compile_results=binding_compile_results,
+        pilot_targets_path=args.pilot_targets.resolve() if args.pilot_targets else None,
     )
     text = json.dumps(report, ensure_ascii=True, indent=1) + "\n"
     if args.out:
