@@ -847,3 +847,44 @@ const en: Record<MsgKey, Msg> = {
 };
 
 export default en;
+
+/** Module boundary UI strings added by M0-25. en is the source; ko.ts mirrors these keys. */
+export const moduleStrings = {
+  "module.surface.title": "Module",
+  "module.surface.unavailable": "This module has no interactive UI surface in this build yet.",
+  "module.ui_branding.title": "Branding theme",
+  "module.ui_branding.description":
+    "Paid product (ui.branding): custom logo, product name, colors and theme bundle. Shown even while the module is disabled.",
+  "module.paid.badge": "Paid",
+
+  "reason.not_included.label": "Not included in this build",
+  "reason.not_included.action": "This feature is not included in this version.",
+  "reason.disabled_local.label": "Disabled on this device",
+  "reason.disabled_local.action": "Turn this module on in Settings.",
+  "reason.dependency_unavailable.label": "A required module is unavailable",
+  "reason.dependency_unavailable.action": "Turn on or install the dependency module first.",
+  "reason.policy_denied.label": "Blocked by policy",
+  "reason.policy_denied.action": "Check the administrator policy.",
+  "reason.approval_denied.label": "Host approval denied",
+  "reason.approval_denied.action": "The host user denied or timed out the approval. Try again after the cooldown.",
+  "reason.entitlement_required.label": "Paid product required",
+  "reason.entitlement_required.action": "No valid ui.branding product token was found, so the default theme is used.",
+  "reason.entitlement_expired.label": "Paid product expired",
+  "reason.entitlement_expired.action": "The ui.branding product token expired. Renew it.",
+  "reason.peer_unsupported.label": "Not supported by the peer",
+  "reason.peer_unsupported.action": "Update the app on the remote device.",
+  "reason.platform_unavailable.label": "Unavailable on this platform",
+  "reason.platform_unavailable.action": "Check the OS permissions or driver.",
+  "reason.module_busy.label": "Module busy",
+  "reason.module_busy.action": "Another user is using it. Wait or try again.",
+  "reason.session_mode_forbidden.label": "Forbidden in this session mode",
+  "reason.session_mode_forbidden.action": "This module cannot be used in the current session mode.",
+  "reason.quota_exceeded.label": "Quota exceeded",
+  "reason.quota_exceeded.action": "Reserved reason code; it has no producer and does not occur.",
+  "reason.audit_unavailable.label": "Audit recording unavailable",
+  "reason.audit_unavailable.action": "Restore audit storage space or permissions.",
+  "reason.temporarily_unavailable.label": "Temporarily unavailable",
+  "reason.temporarily_unavailable.action": "Try again.",
+} as const;
+
+export type ModuleMsgKey = keyof typeof moduleStrings;
