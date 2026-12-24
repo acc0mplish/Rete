@@ -35,6 +35,7 @@ pub mod host;
 mod login_item;
 #[cfg(any(target_os = "macos", test))]
 mod metal;
+pub mod module_gate;
 mod pointer;
 mod popout;
 mod single_instance;

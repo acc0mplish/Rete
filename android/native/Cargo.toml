@@ -10,6 +10,9 @@ publish = false
 # 由 Gradle 用 cargo-ndk 为各个 ABI 编译成 libairhand_android.so（见 ../app/build.gradle.kts）。
 [workspace]
 
+[features]
+profile-controller = []
+
 [lib]
 name = "airhand_android"
 # cdylib 给 Android 用；rlib 让 `cargo test` 和 examples 能链接

@@ -11,6 +11,9 @@ publish = false
 # App 和屏幕广播扩展都链接它。C 头文件在 include/airhand.h。
 [workspace]
 
+[features]
+profile-controller = []
+
 [lib]
 name = "airhand_ios"
 # staticlib 给 Xcode 链接；rlib 让 `cargo test` 和 examples 能链接

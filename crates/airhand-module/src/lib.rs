@@ -35,5 +35,6 @@ pub mod decision;
 pub mod identity;
 pub mod manifest;
 pub mod pending;
+pub mod profile;
 pub mod reason;
 pub mod registry;

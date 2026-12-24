@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+profile-relay = []
+
 [dependencies]
 airhand-proto = { path = "../crates/airhand-proto" }
 # 只用它的 wire 模块（从流里读写长度前缀帧：协议库只做编解码，不碰 IO）。关掉默认的 client：

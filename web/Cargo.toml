@@ -8,6 +8,9 @@ license = "MIT"
 # 独立工作区（和 client/src-tauri 一样）：中转服务器的工作区和 Docker 构建都不需要网页控制台的代码
 [workspace]
 
+[features]
+profile-web-console = []
+
 [dependencies]
 airhand-link = { path = "../crates/airhand-link", features = ["console"] }
 airhand-proto = { path = "../crates/airhand-proto" }
