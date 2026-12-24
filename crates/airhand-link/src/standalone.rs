@@ -685,6 +685,8 @@ pub enum HostDiscardCause {
     SessionModeForbidden,
     /// Session already refused or ended.
     SessionEnded,
+    /// `Pattern::First` safety code has not been confirmed yet.
+    SafetyCodeUnconfirmed,
 }
 
 /// Outcome of the host processing an Open request.
@@ -717,12 +719,36 @@ pub enum HostRequestDisposition {
 pub enum HostStandaloneError {
     /// Method called in a phase where it is not valid.
     InvalidPhase,
+    /// Host-wide intermediate-state limit (4) reached.
+    HostLimitReached,
+    /// Per-peer intermediate-state limit (2) reached.
+    PeerLimitReached,
+    /// `Pattern::First` safety code has not been confirmed yet.
+    SafetyCodeUnconfirmed,
+}
+
+impl From<IntermediateLimitError> for HostStandaloneError {
+    fn from(error: IntermediateLimitError) -> Self {
+        match error {
+            IntermediateLimitError::HostLimitReached => HostStandaloneError::HostLimitReached,
+            IntermediateLimitError::PeerLimitReached => HostStandaloneError::PeerLimitReached,
+        }
+    }
 }
 
 impl std::fmt::Display for HostStandaloneError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             HostStandaloneError::InvalidPhase => f.write_str("invalid standalone host phase"),
+            HostStandaloneError::HostLimitReached => {
+                f.write_str("host intermediate-state limit reached")
+            }
+            HostStandaloneError::PeerLimitReached => {
+                f.write_str("peer intermediate-state limit reached")
+            }
+            HostStandaloneError::SafetyCodeUnconfirmed => {
+                f.write_str("First safety code is not confirmed")
+            }
         }
     }
 }
@@ -742,6 +768,8 @@ struct HostPendingOpen {
 /// from that entry and is not extended when a later Open creates Pending.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostStandaloneSession {
+    peer: [u8; 32],
+    session_id: u64,
     declared: Vec<DeclaredStandaloneModule>,
     host_advertisement: Advertisement,
     capabilities_bytes: Vec<u8>,
@@ -749,28 +777,35 @@ pub struct HostStandaloneSession {
     phase: HostStandalonePhase,
     intermediate_entered_at_ms: Option<u64>,
     advertisement_sent_at_ms: Option<u64>,
+    holds_intermediate_slot: bool,
     pending: Option<HostPendingOpen>,
     allowed_extension: Option<u16>,
     refusal: Option<DetailedRefusal>,
 }
 
 impl HostStandaloneSession {
-    /// Creates a host standalone session with the declared modules and the
-    /// host capability advertisement (normally
-    /// [`advertised_standalone_modules`] for `Host`).
+    /// Creates a host standalone session for `peer`/`session_id` with the
+    /// handshake `pattern`, declared modules and host capability
+    /// advertisement (normally [`advertised_standalone_modules`] for `Host`).
     pub fn new(
+        peer: [u8; 32],
+        session_id: u64,
+        pattern: Pattern,
         declared: Vec<DeclaredStandaloneModule>,
         host_advertisement: Advertisement,
     ) -> Result<Self, AdvertisementError> {
         let capabilities_bytes = host_advertisement.encode()?;
         Ok(Self {
+            peer,
+            session_id,
             declared,
             host_advertisement,
             capabilities_bytes,
-            sender: CapabilitySender::new(AdvertiseRole::Host, Pattern::Known),
+            sender: CapabilitySender::new(AdvertiseRole::Host, pattern),
             phase: HostStandalonePhase::BeforeConfirm,
             intermediate_entered_at_ms: None,
             advertisement_sent_at_ms: None,
+            holds_intermediate_slot: false,
             pending: None,
             allowed_extension: None,
             refusal: None,
@@ -779,9 +814,51 @@ impl HostStandaloneSession {
 
     /// Convenience constructor building the host advertisement from the
     /// declared modules.
-    pub fn synthetic(declared: Vec<DeclaredStandaloneModule>) -> Result<Self, AdvertisementError> {
+    pub fn synthetic(
+        peer: [u8; 32],
+        session_id: u64,
+        pattern: Pattern,
+        declared: Vec<DeclaredStandaloneModule>,
+    ) -> Result<Self, AdvertisementError> {
         let host_advertisement = advertised_standalone_modules(AdvertiseRole::Host, &declared);
-        Self::new(declared, host_advertisement)
+        Self::new(peer, session_id, pattern, declared, host_advertisement)
+    }
+
+    /// Peer public key used for the per-peer intermediate-state cap.
+    pub const fn peer(&self) -> [u8; 32] {
+        self.peer
+    }
+
+    /// Session id used for host-wide intermediate-state admission.
+    pub const fn session_id(&self) -> u64 {
+        self.session_id
+    }
+
+    /// Whether this session currently holds an intermediate-state slot.
+    pub const fn holds_intermediate_slot(&self) -> bool {
+        self.holds_intermediate_slot
+    }
+
+    /// Marks the `Pattern::First` safety code as confirmed for this session.
+    pub fn confirm_safety_code(&mut self) {
+        self.sender.confirm_safety_code();
+    }
+
+    /// Whether the `Pattern::First` safety-code gate is still closed.
+    pub const fn safety_gate_closed(&self) -> bool {
+        self.sender.safety_gate_closed()
+    }
+
+    /// Whether this side may use a peer capability advertisement as a
+    /// decision basis (always true for Known/Pairing, gated in First).
+    pub const fn may_use_peer_advertisement(&self) -> bool {
+        self.sender.may_use_peer_advertisement()
+    }
+
+    /// Whether this side may send module data (always true for Known/Pairing,
+    /// gated in First).
+    pub const fn may_send_module_data(&self) -> bool {
+        self.sender.may_send_module_data()
     }
 
     /// Current host phase.
@@ -862,10 +939,19 @@ impl HostStandaloneSession {
     /// Controller's Confirm arrived. Enters intermediate state and returns the
     /// generation-0 `CapabilityUpdate` that must be sent before Pending
     /// creation.
-    pub fn confirm(&mut self, now_ms: u64) -> Result<CapabilityUpdate, HostStandaloneError> {
+    pub fn confirm(
+        &mut self,
+        limits: &mut IntermediateStateLimits,
+        now_ms: u64,
+    ) -> Result<CapabilityUpdate, HostStandaloneError> {
         if self.phase != HostStandalonePhase::BeforeConfirm {
             return Err(HostStandaloneError::InvalidPhase);
         }
+        if !self.sender.may_send_capability_update() {
+            return Err(HostStandaloneError::SafetyCodeUnconfirmed);
+        }
+        limits.try_enter(self.peer, self.session_id)?;
+        self.holds_intermediate_slot = true;
         self.phase = HostStandalonePhase::AwaitingAdvertisement;
         self.intermediate_entered_at_ms = Some(now_ms);
         Ok(CapabilityUpdate {
@@ -901,11 +987,12 @@ impl HostStandaloneSession {
     /// intermediate state.
     pub fn open_declared_module(
         &mut self,
+        limits: &mut IntermediateStateLimits,
         extension_id: u16,
         judgment: DetailedJudgment,
         now_ms: u64,
     ) -> HostOpenOutcome {
-        if let Some(outcome) = self.expire_if_due(now_ms) {
+        if let Some(outcome) = self.expire_if_due(limits, now_ms) {
             return outcome;
         }
         match self.phase {
@@ -916,19 +1003,30 @@ impl HostStandaloneSession {
                 HostOpenOutcome::Discarded(HostDiscardCause::BeforeAdvertisement)
             }
             HostStandalonePhase::Intermediate => {
+                if !self.sender.may_use_peer_advertisement() {
+                    return HostOpenOutcome::Discarded(HostDiscardCause::SafetyCodeUnconfirmed);
+                }
                 let Some(module) = self
                     .declared
                     .iter()
                     .find(|module| module.extension_id == extension_id)
                     .cloned()
                 else {
-                    return self.refuse(Some(extension_id), DetailedRefusal::PeerUnsupported);
+                    return self.refuse(
+                        limits,
+                        Some(extension_id),
+                        DetailedRefusal::PeerUnsupported,
+                    );
                 };
                 if !module.host_available() {
-                    return self.refuse(Some(extension_id), DetailedRefusal::PeerUnsupported);
+                    return self.refuse(
+                        limits,
+                        Some(extension_id),
+                        DetailedRefusal::PeerUnsupported,
+                    );
                 }
                 if let Some(reason) = judgment.evaluate() {
-                    return self.refuse(Some(extension_id), reason);
+                    return self.refuse(limits, Some(extension_id), reason);
                 }
                 if judgment.approval == ApprovalDecision::Required {
                     if self.advertisement_sent_at_ms.is_none() {
@@ -945,6 +1043,7 @@ impl HostStandaloneSession {
                 } else {
                     self.allowed_extension = Some(extension_id);
                     self.phase = HostStandalonePhase::Allowed;
+                    self.release_slot(limits);
                     HostOpenOutcome::Allowed { extension_id }
                 }
             }
@@ -961,8 +1060,12 @@ impl HostStandaloneSession {
     }
 
     /// Resolves a Pending Open with approval.
-    pub fn approve_pending(&mut self, now_ms: u64) -> Result<HostOpenOutcome, HostStandaloneError> {
-        if let Some(outcome) = self.expire_if_due(now_ms) {
+    pub fn approve_pending(
+        &mut self,
+        limits: &mut IntermediateStateLimits,
+        now_ms: u64,
+    ) -> Result<HostOpenOutcome, HostStandaloneError> {
+        if let Some(outcome) = self.expire_if_due(limits, now_ms) {
             return Ok(outcome);
         }
         if self.phase != HostStandalonePhase::Pending {
@@ -974,14 +1077,19 @@ impl HostStandaloneSession {
             .ok_or(HostStandaloneError::InvalidPhase)?;
         self.allowed_extension = Some(pending.extension_id);
         self.phase = HostStandalonePhase::Allowed;
+        self.release_slot(limits);
         Ok(HostOpenOutcome::Allowed {
             extension_id: pending.extension_id,
         })
     }
 
     /// Resolves a Pending Open with denial.
-    pub fn deny_pending(&mut self, now_ms: u64) -> Result<HostOpenOutcome, HostStandaloneError> {
-        if let Some(outcome) = self.expire_if_due(now_ms) {
+    pub fn deny_pending(
+        &mut self,
+        limits: &mut IntermediateStateLimits,
+        now_ms: u64,
+    ) -> Result<HostOpenOutcome, HostStandaloneError> {
+        if let Some(outcome) = self.expire_if_due(limits, now_ms) {
             return Ok(outcome);
         }
         if self.phase != HostStandalonePhase::Pending {
@@ -991,12 +1099,20 @@ impl HostStandaloneSession {
             .pending
             .take()
             .ok_or(HostStandaloneError::InvalidPhase)?;
-        Ok(self.refuse(Some(pending.extension_id), DetailedRefusal::ApprovalDenied))
+        Ok(self.refuse(
+            limits,
+            Some(pending.extension_id),
+            DetailedRefusal::ApprovalDenied,
+        ))
     }
 
     /// Advances timers at `now_ms`.
-    pub fn advance(&mut self, now_ms: u64) -> Option<HostOpenOutcome> {
-        self.expire_if_due(now_ms)
+    pub fn advance(
+        &mut self,
+        limits: &mut IntermediateStateLimits,
+        now_ms: u64,
+    ) -> Option<HostOpenOutcome> {
+        self.expire_if_due(limits, now_ms)
     }
 
     /// Disposition of non-Open module traffic at the host.
@@ -1010,6 +1126,9 @@ impl HostStandaloneSession {
             }
             HostStandalonePhase::Intermediate | HostStandalonePhase::Pending => {
                 HostRequestDisposition::Discarded(HostDiscardCause::BeforeAllow)
+            }
+            HostStandalonePhase::Allowed if !self.sender.may_send_module_data() => {
+                HostRequestDisposition::Discarded(HostDiscardCause::SafetyCodeUnconfirmed)
             }
             HostStandalonePhase::Allowed if self.allowed_extension == Some(extension_id) => {
                 HostRequestDisposition::Allowed
@@ -1031,7 +1150,11 @@ impl HostStandaloneSession {
         }
     }
 
-    fn expire_if_due(&mut self, now_ms: u64) -> Option<HostOpenOutcome> {
+    fn expire_if_due(
+        &mut self,
+        limits: &mut IntermediateStateLimits,
+        now_ms: u64,
+    ) -> Option<HostOpenOutcome> {
         if !self.is_intermediate() {
             return None;
         }
@@ -1046,19 +1169,33 @@ impl HostStandaloneSession {
         self.pending = None;
         self.phase = HostStandalonePhase::Refused;
         self.refusal = Some(DetailedRefusal::ApprovalDenied);
+        self.release_slot(limits);
         Some(HostOpenOutcome::Refused {
             extension_id,
             reason: DetailedRefusal::ApprovalDenied,
         })
     }
 
-    fn refuse(&mut self, extension_id: Option<u16>, reason: DetailedRefusal) -> HostOpenOutcome {
+    fn refuse(
+        &mut self,
+        limits: &mut IntermediateStateLimits,
+        extension_id: Option<u16>,
+        reason: DetailedRefusal,
+    ) -> HostOpenOutcome {
         self.pending = None;
         self.phase = HostStandalonePhase::Refused;
         self.refusal = Some(reason);
+        self.release_slot(limits);
         HostOpenOutcome::Refused {
             extension_id,
             reason,
+        }
+    }
+
+    fn release_slot(&mut self, limits: &mut IntermediateStateLimits) {
+        if self.holds_intermediate_slot {
+            limits.leave(self.peer, self.session_id);
+            self.holds_intermediate_slot = false;
         }
     }
 }
@@ -1114,6 +1251,8 @@ pub enum ControllerAdvertisementOutcome {
     InvalidAdvertisement(AdvertisementError),
     /// Ten seconds elapsed after Confirm without an advertisement.
     TimedOut,
+    /// `Pattern::First` safety code has not been confirmed yet.
+    SafetyCodeUnconfirmed,
     /// Update arrived in a phase where none is expected, or was a duplicate.
     Unexpected,
 }
@@ -1151,6 +1290,10 @@ pub enum ControllerOpenError {
     ModuleNotIncluded,
     /// Session already refused or terminated.
     Terminated,
+    /// The host Open outcome arrived outside the Opening phase.
+    NotOpening,
+    /// `Pattern::First` safety code has not been confirmed yet.
+    SafetyCodeUnconfirmed,
 }
 
 /// Result of the host response to the controller Open.
@@ -1167,6 +1310,7 @@ pub enum ControllerOpenOutcome {
 pub struct ControllerStandaloneSession {
     own_advertisement: Advertisement,
     declared: Vec<DeclaredStandaloneModule>,
+    sender: CapabilitySender,
     phase: ControllerStandalonePhase,
     confirmed_at_ms: Option<u64>,
     advertisement_deadline_ms: Option<u64>,
@@ -1177,9 +1321,10 @@ pub struct ControllerStandaloneSession {
 }
 
 impl ControllerStandaloneSession {
-    /// Creates a controller session with its own capability advertisement
-    /// and declared modules.
+    /// Creates a controller session for the handshake `pattern` with its own
+    /// capability advertisement and declared modules.
     pub fn new(
+        pattern: Pattern,
         own_advertisement: Advertisement,
         declared: Vec<DeclaredStandaloneModule>,
     ) -> Result<Self, AdvertisementError> {
@@ -1187,6 +1332,7 @@ impl ControllerStandaloneSession {
         Ok(Self {
             own_advertisement,
             declared,
+            sender: CapabilitySender::new(AdvertiseRole::Controller, pattern),
             phase: ControllerStandalonePhase::BeforeVerdict,
             confirmed_at_ms: None,
             advertisement_deadline_ms: None,
@@ -1199,9 +1345,34 @@ impl ControllerStandaloneSession {
 
     /// Convenience constructor building the controller advertisement from the
     /// declared modules.
-    pub fn synthetic(declared: Vec<DeclaredStandaloneModule>) -> Result<Self, AdvertisementError> {
+    pub fn synthetic(
+        pattern: Pattern,
+        declared: Vec<DeclaredStandaloneModule>,
+    ) -> Result<Self, AdvertisementError> {
         let own_advertisement = advertised_standalone_modules(AdvertiseRole::Controller, &declared);
-        Self::new(own_advertisement, declared)
+        Self::new(pattern, own_advertisement, declared)
+    }
+
+    /// Marks the `Pattern::First` safety code as confirmed for this session.
+    pub fn confirm_safety_code(&mut self) {
+        self.sender.confirm_safety_code();
+    }
+
+    /// Whether the `Pattern::First` safety-code gate is still closed.
+    pub const fn safety_gate_closed(&self) -> bool {
+        self.sender.safety_gate_closed()
+    }
+
+    /// Whether this side may use the host capability advertisement as a
+    /// decision basis (always true for Known/Pairing, gated in First).
+    pub const fn may_use_peer_advertisement(&self) -> bool {
+        self.sender.may_use_peer_advertisement()
+    }
+
+    /// Whether this side may send module data (always true for Known/Pairing,
+    /// gated in First).
+    pub const fn may_send_module_data(&self) -> bool {
+        self.sender.may_send_module_data()
     }
 
     /// Current controller phase.
@@ -1251,9 +1422,11 @@ impl ControllerStandaloneSession {
         self.terminal_reason
     }
 
-    /// Module traffic may start only after the host allowed the module.
+    /// Module traffic may start only after the host allowed the module and
+    /// the First safety-code gate is open.
     pub const fn may_send_module_traffic(&self) -> bool {
         matches!(self.phase, ControllerStandalonePhase::ModuleAllowed)
+            && self.sender.may_send_module_data()
     }
 
     /// Automatic fallback (for example to Desktop) is never selected.
@@ -1267,6 +1440,11 @@ impl ControllerStandaloneSession {
             return ControllerVerdictOutcome::InvalidVerdict;
         }
         if let Some(refusal) = verdict.refused {
+            // A coarse refusal verdict carries neither a selected session
+            // version nor capability advertisement.
+            if verdict.capabilities.is_some() || verdict.selected_session_version.is_some() {
+                return ControllerVerdictOutcome::InvalidVerdict;
+            }
             let cause = match refusal {
                 Refusal::Incompatible => CoarseRefusal::Incompatible,
                 Refusal::PairingRequired => CoarseRefusal::PairingRequired,
@@ -1299,6 +1477,9 @@ impl ControllerStandaloneSession {
                     self.terminate(DetailedRefusal::PeerUnsupported);
                     return ControllerAdvertisementOutcome::TimedOut;
                 }
+                if !self.sender.may_use_peer_advertisement() {
+                    return ControllerAdvertisementOutcome::SafetyCodeUnconfirmed;
+                }
                 if update.capability_generation != 0 {
                     self.terminate(DetailedRefusal::PeerUnsupported);
                     return ControllerAdvertisementOutcome::InvalidInitialGeneration {
@@ -1327,6 +1508,9 @@ impl ControllerStandaloneSession {
             ControllerStandalonePhase::AdvertisementReceived
             | ControllerStandalonePhase::Opening
             | ControllerStandalonePhase::ModuleAllowed => {
+                if !self.sender.may_use_peer_advertisement() {
+                    return ControllerAdvertisementOutcome::SafetyCodeUnconfirmed;
+                }
                 let Some(tracker) = self.tracker.as_mut() else {
                     return ControllerAdvertisementOutcome::Unexpected;
                 };
@@ -1358,6 +1542,9 @@ impl ControllerStandaloneSession {
         extension_id: u16,
         now_ms: u64,
     ) -> Result<OpenRequest, ControllerOpenError> {
+        if !self.sender.may_send_module_data() {
+            return Err(ControllerOpenError::SafetyCodeUnconfirmed);
+        }
         match self.phase {
             ControllerStandalonePhase::BeforeVerdict => {
                 Err(ControllerOpenError::BeforeHostAdvertisement)
@@ -1395,8 +1582,16 @@ impl ControllerStandaloneSession {
         }
     }
 
-    /// Applies the host's envelope Open outcome.
-    pub fn on_open_outcome(&mut self, outcome: ControllerOpenOutcome) {
+    /// Applies the host's envelope Open outcome. Only valid while Opening;
+    /// outcomes arriving in every other phase are ignored with an error and
+    /// leave the phase unchanged.
+    pub fn on_open_outcome(
+        &mut self,
+        outcome: ControllerOpenOutcome,
+    ) -> Result<(), ControllerOpenError> {
+        if self.phase != ControllerStandalonePhase::Opening {
+            return Err(ControllerOpenError::NotOpening);
+        }
         match outcome {
             ControllerOpenOutcome::Accepted => {
                 self.phase = ControllerStandalonePhase::ModuleAllowed;
@@ -1405,6 +1600,7 @@ impl ControllerStandaloneSession {
                 self.terminate(reason);
             }
         }
+        Ok(())
     }
 
     fn terminate(&mut self, reason: DetailedRefusal) {

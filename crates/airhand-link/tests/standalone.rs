@@ -20,10 +20,10 @@ use airhand_link::standalone::{
     ControllerStandaloneSession, ControllerTick, DECLARED_STANDALONE_MODULES, DetailedJudgment,
     DetailedRefusal, EntitlementDecision, FILES_MANAGER_EXTENSION, HOST_ADVERTISEMENT_TIMEOUT_MS,
     HOST_INTERMEDIATE_LIMIT, HostCoarseDecision, HostDiscardCause, HostOpenOutcome,
-    HostRequestDisposition, HostStandalonePhase, HostStandaloneSession, IntermediateLimitError,
-    IntermediateStateLimits, PEER_INTERMEDIATE_LIMIT, PORT_FORWARD_EXTENSION, PairingBehavior,
-    StandaloneBoundary, VerdictStage, advertised_standalone_modules, host_standalone_coarse,
-    pairing_after_confirm_timeout,
+    HostRequestDisposition, HostStandaloneError, HostStandalonePhase, HostStandaloneSession,
+    IntermediateLimitError, IntermediateStateLimits, PEER_INTERMEDIATE_LIMIT,
+    PORT_FORWARD_EXTENSION, PairingBehavior, StandaloneBoundary, VerdictStage,
+    advertised_standalone_modules, host_standalone_coarse, pairing_after_confirm_timeout,
 };
 use airhand_link::wire::read_frame;
 use airhand_module::manifest::catalog::protocol_spec;
@@ -32,11 +32,11 @@ use airhand_module::manifest::{
     Platform as ModulePlatform, Role as ModuleRole, SessionMode as ModuleSessionMode,
 };
 use airhand_module::profile::{Profile, compute_seed};
-use airhand_proto::advertisement::{Advertisement, UpdateOutcome};
+use airhand_proto::advertisement::{Advertisement, UpdateError, UpdateOutcome};
 use airhand_proto::envelope::EnvelopeKind;
 use airhand_proto::framing;
 use airhand_proto::handshake::{
-    Confirm, ControllerIntro, HostVerdict, MAX_MSG, Refusal, SessionMode,
+    Confirm, ControllerIntro, HostVerdict, MAX_MSG, Pattern, Refusal, SessionMode,
 };
 use airhand_proto::minicbor::Encode;
 use airhand_proto::negotiation::SessionPolicy;
@@ -75,16 +75,23 @@ fn both_available() -> Vec<airhand_link::standalone::DeclaredStandaloneModule> {
     declared((true, true, true, true), (true, true, true, true))
 }
 
+const TEST_PEER: [u8; 32] = [1u8; 32];
+const TEST_SESSION: u64 = 7;
+
 fn host_ready(
     declared: Vec<airhand_link::standalone::DeclaredStandaloneModule>,
     confirm_ms: u64,
     ad_ms: u64,
-) -> HostStandaloneSession {
-    let mut host = HostStandaloneSession::synthetic(declared).unwrap();
-    let update = host.confirm(confirm_ms).unwrap();
+) -> (HostStandaloneSession, IntermediateStateLimits) {
+    let mut limits = IntermediateStateLimits::new();
+    let mut host =
+        HostStandaloneSession::synthetic(TEST_PEER, TEST_SESSION, Pattern::Known, declared)
+            .unwrap();
+    let update = host.confirm(&mut limits, confirm_ms).unwrap();
     assert_eq!(update.capability_generation, 0);
+    assert_eq!(limits.total(), 1);
     host.mark_initial_advertisement_sent(ad_ms).unwrap();
-    host
+    (host, limits)
 }
 
 #[test]
@@ -305,8 +312,9 @@ fn detailed_stage_rejects_policy_entitlement_approval_and_toggle_only() {
         ),
     ];
     for (judgment, expected) in cases {
-        let mut host = host_ready(both_available(), 1_000, 1_001);
-        let outcome = host.open_declared_module(FILES_MANAGER_EXTENSION, judgment, 1_002);
+        let (mut host, mut limits) = host_ready(both_available(), 1_000, 1_001);
+        let outcome =
+            host.open_declared_module(&mut limits, FILES_MANAGER_EXTENSION, judgment, 1_002);
         assert_eq!(
             outcome,
             HostOpenOutcome::Refused {
@@ -318,11 +326,26 @@ fn detailed_stage_rejects_policy_entitlement_approval_and_toggle_only() {
         assert_eq!(host.refusal(), Some(expected));
         assert!(!host.is_intermediate());
         assert_eq!(host.fallback_mode(), None);
-        assert_eq!(
-            expected.reason_code().to_string(),
-            expected.reason_code().to_string()
-        );
-        assert_ne!(expected.reason_code(), 0);
+        assert_eq!(limits.total(), 0, "refusal releases the intermediate slot");
+        let expected_code = match expected {
+            DetailedRefusal::PolicyDenied => 4,
+            DetailedRefusal::EntitlementRequired => 6,
+            DetailedRefusal::EntitlementExpired => 7,
+            DetailedRefusal::ApprovalDenied => 5,
+            DetailedRefusal::DisabledLocal => 2,
+            other => panic!("unexpected detailed case {other:?}"),
+        };
+        assert_eq!(expected.reason_code(), expected_code);
+        let expected_name = match expected {
+            DetailedRefusal::PolicyDenied => "policy_denied",
+            DetailedRefusal::EntitlementRequired => "entitlement_required",
+            DetailedRefusal::EntitlementExpired => "entitlement_expired",
+            DetailedRefusal::ApprovalDenied => "approval_denied",
+            DetailedRefusal::DisabledLocal => "disabled_local",
+            other => panic!("unexpected detailed case {other:?}"),
+        };
+        assert_eq!(expected.name(), expected_name);
+        assert!(DetailedRefusal::ALL.contains(&expected));
         assert!(!expected.allows_fallback());
     }
 }
@@ -330,7 +353,8 @@ fn detailed_stage_rejects_policy_entitlement_approval_and_toggle_only() {
 #[test]
 fn blind_negotiation_follows_order_diagram_and_generations() {
     let declared = both_available();
-    let mut controller = ControllerStandaloneSession::synthetic(declared.clone()).unwrap();
+    let mut controller =
+        ControllerStandaloneSession::synthetic(Pattern::Known, declared.clone()).unwrap();
     let mut intro = controller_intro(
         "ctl",
         "test",
@@ -360,7 +384,15 @@ fn blind_negotiation_follows_order_diagram_and_generations() {
 
     let host_ad =
         advertised_standalone_modules(airhand_proto::advertisement::AdvertiseRole::Host, &declared);
-    let mut host = HostStandaloneSession::new(declared.clone(), host_ad.clone()).unwrap();
+    let mut limits = IntermediateStateLimits::new();
+    let mut host = HostStandaloneSession::new(
+        TEST_PEER,
+        TEST_SESSION,
+        Pattern::Known,
+        declared.clone(),
+        host_ad.clone(),
+    )
+    .unwrap();
     let verdict = host.coarse_decision(true, true).verdict(2, Some(2));
     assert_eq!(
         controller.on_verdict(&verdict, 5_000),
@@ -376,11 +408,17 @@ fn blind_negotiation_follows_order_diagram_and_generations() {
     );
 
     // Host: Confirm -> generation-0 advertisement -> only then Pending.
-    let initial_update = host.confirm(5_002).unwrap();
+    let initial_update = host.confirm(&mut limits, 5_002).unwrap();
     assert_eq!(initial_update.capability_generation, 0);
     assert_eq!(host.phase(), HostStandalonePhase::AwaitingAdvertisement);
+    assert_eq!(limits.total(), 1);
     assert_eq!(
-        host.open_declared_module(FILES_MANAGER_EXTENSION, DetailedJudgment::default(), 5_002),
+        host.open_declared_module(
+            &mut limits,
+            FILES_MANAGER_EXTENSION,
+            DetailedJudgment::default(),
+            5_002
+        ),
         HostOpenOutcome::Discarded(HostDiscardCause::BeforeAdvertisement)
     );
     assert_eq!(host.pending_created_at_ms(), None);
@@ -416,6 +454,7 @@ fn blind_negotiation_follows_order_diagram_and_generations() {
     );
 
     let outcome = host.open_declared_module(
+        &mut limits,
         FILES_MANAGER_EXTENSION,
         DetailedJudgment {
             approval: ApprovalDecision::Required,
@@ -443,17 +482,30 @@ fn blind_negotiation_follows_order_diagram_and_generations() {
         HostRequestDisposition::Discarded(HostDiscardCause::BeforeAllow)
     );
     assert_eq!(
-        host.open_declared_module(FILES_MANAGER_EXTENSION, DetailedJudgment::default(), 5_006),
+        host.open_declared_module(
+            &mut limits,
+            FILES_MANAGER_EXTENSION,
+            DetailedJudgment::default(),
+            5_006
+        ),
         HostOpenOutcome::Discarded(HostDiscardCause::BeforeAllow)
+    );
+    assert_eq!(
+        limits.total(),
+        1,
+        "Pending still occupies the intermediate slot"
     );
 
     assert_eq!(
-        host.approve_pending(5_007).unwrap(),
+        host.approve_pending(&mut limits, 5_007).unwrap(),
         HostOpenOutcome::Allowed {
             extension_id: FILES_MANAGER_EXTENSION
         }
     );
-    controller.on_open_outcome(ControllerOpenOutcome::Accepted);
+    assert_eq!(limits.total(), 0, "Allow releases the intermediate slot");
+    controller
+        .on_open_outcome(ControllerOpenOutcome::Accepted)
+        .unwrap();
     assert_eq!(controller.phase(), ControllerStandalonePhase::ModuleAllowed);
     assert!(controller.may_send_module_traffic());
     assert_eq!(
@@ -490,7 +542,8 @@ fn blind_negotiation_follows_order_diagram_and_generations() {
 
 #[test]
 fn controller_waits_ten_seconds_for_host_advertisement_then_peer_unsupported() {
-    let mut controller = ControllerStandaloneSession::synthetic(both_available()).unwrap();
+    let mut controller =
+        ControllerStandaloneSession::synthetic(Pattern::Known, both_available()).unwrap();
     let verdict = HostVerdict {
         version: 2,
         refused: None,
@@ -526,7 +579,8 @@ fn controller_waits_ten_seconds_for_host_advertisement_then_peer_unsupported() {
     );
 
     // A late advertisement at the deadline also terminates.
-    let mut late = ControllerStandaloneSession::synthetic(both_available()).unwrap();
+    let mut late =
+        ControllerStandaloneSession::synthetic(Pattern::Known, both_available()).unwrap();
     assert_eq!(
         late.on_verdict(&verdict, 100),
         airhand_link::standalone::ControllerVerdictOutcome::SendConfirm
@@ -555,7 +609,8 @@ fn controller_rejects_invalid_advertisements_and_coarse_verdict_shapes() {
         airhand_proto::advertisement::AdvertiseRole::Host,
         &both_available(),
     );
-    let mut controller = ControllerStandaloneSession::synthetic(both_available()).unwrap();
+    let mut controller =
+        ControllerStandaloneSession::synthetic(Pattern::Known, both_available()).unwrap();
     let verdict = HostVerdict {
         version: 2,
         refused: None,
@@ -579,7 +634,8 @@ fn controller_rejects_invalid_advertisements_and_coarse_verdict_shapes() {
         Some(DetailedRefusal::PeerUnsupported)
     );
 
-    let mut invalid = ControllerStandaloneSession::synthetic(both_available()).unwrap();
+    let mut invalid =
+        ControllerStandaloneSession::synthetic(Pattern::Known, both_available()).unwrap();
     assert_eq!(
         invalid.on_verdict(&verdict, 100),
         airhand_link::standalone::ControllerVerdictOutcome::SendConfirm
@@ -599,7 +655,8 @@ fn controller_rejects_invalid_advertisements_and_coarse_verdict_shapes() {
         Some(DetailedRefusal::PeerUnsupported)
     );
 
-    let mut verdict_with_ad = ControllerStandaloneSession::synthetic(both_available()).unwrap();
+    let mut verdict_with_ad =
+        ControllerStandaloneSession::synthetic(Pattern::Known, both_available()).unwrap();
     assert_eq!(
         verdict_with_ad.on_verdict(
             &HostVerdict {
@@ -620,7 +677,8 @@ fn controller_rejects_invalid_advertisements_and_coarse_verdict_shapes() {
             CoarseRefusal::ModuleStandaloneUnavailable,
         ),
     ] {
-        let mut controller = ControllerStandaloneSession::synthetic(both_available()).unwrap();
+        let mut controller =
+            ControllerStandaloneSession::synthetic(Pattern::Known, both_available()).unwrap();
         assert_eq!(
             controller.on_verdict(
                 &HostVerdict {
@@ -638,6 +696,34 @@ fn controller_rejects_invalid_advertisements_and_coarse_verdict_shapes() {
             ControllerStandalonePhase::Refused(expected)
         );
         assert_eq!(controller.fallback_mode(), None);
+    }
+
+    // A coarse refusal verdict must not carry a selected version or
+    // capabilities.
+    for (selected, caps) in [
+        (Some(2), None),
+        (None, Some(host_ad.encode().unwrap())),
+        (Some(2), Some(host_ad.encode().unwrap())),
+    ] {
+        let mut controller =
+            ControllerStandaloneSession::synthetic(Pattern::Known, both_available()).unwrap();
+        assert_eq!(
+            controller.on_verdict(
+                &HostVerdict {
+                    version: 2,
+                    refused: Some(Refusal::ModuleStandaloneUnavailable),
+                    selected_session_version: selected,
+                    capabilities: caps,
+                },
+                100,
+            ),
+            airhand_link::standalone::ControllerVerdictOutcome::InvalidVerdict
+        );
+        assert_eq!(
+            controller.phase(),
+            ControllerStandalonePhase::BeforeVerdict,
+            "invalid refusal shape must not transition"
+        );
     }
 }
 
@@ -679,10 +765,18 @@ fn intermediate_state_limits_are_four_host_wide_and_two_per_peer() {
 
 #[test]
 fn intermediate_state_allows_only_one_declared_open_and_discards_early_requests() {
-    let mut host = HostStandaloneSession::synthetic(both_available()).unwrap();
+    let mut limits = IntermediateStateLimits::new();
+    let mut host =
+        HostStandaloneSession::synthetic(TEST_PEER, TEST_SESSION, Pattern::Known, both_available())
+            .unwrap();
     assert_eq!(host.phase(), HostStandalonePhase::BeforeConfirm);
     assert_eq!(
-        host.open_declared_module(FILES_MANAGER_EXTENSION, DetailedJudgment::default(), 10),
+        host.open_declared_module(
+            &mut limits,
+            FILES_MANAGER_EXTENSION,
+            DetailedJudgment::default(),
+            10
+        ),
         HostOpenOutcome::Discarded(HostDiscardCause::BeforeConfirm)
     );
     assert_eq!(
@@ -690,11 +784,17 @@ fn intermediate_state_allows_only_one_declared_open_and_discards_early_requests(
         HostRequestDisposition::Discarded(HostDiscardCause::BeforeConfirm)
     );
 
-    let update = host.confirm(100).unwrap();
+    let update = host.confirm(&mut limits, 100).unwrap();
     assert_eq!(update.capability_generation, 0);
     assert!(host.is_intermediate());
+    assert_eq!(limits.total(), 1);
     assert_eq!(
-        host.open_declared_module(FILES_MANAGER_EXTENSION, DetailedJudgment::default(), 101),
+        host.open_declared_module(
+            &mut limits,
+            FILES_MANAGER_EXTENSION,
+            DetailedJudgment::default(),
+            101
+        ),
         HostOpenOutcome::Discarded(HostDiscardCause::BeforeAdvertisement)
     );
     assert_eq!(
@@ -705,6 +805,7 @@ fn intermediate_state_allows_only_one_declared_open_and_discards_early_requests(
     host.mark_initial_advertisement_sent(102).unwrap();
     assert_eq!(
         host.open_declared_module(
+            &mut limits,
             FILES_MANAGER_EXTENSION,
             DetailedJudgment {
                 approval: ApprovalDecision::Required,
@@ -717,7 +818,12 @@ fn intermediate_state_allows_only_one_declared_open_and_discards_early_requests(
         }
     );
     assert_eq!(
-        host.open_declared_module(PORT_FORWARD_EXTENSION, DetailedJudgment::default(), 104),
+        host.open_declared_module(
+            &mut limits,
+            PORT_FORWARD_EXTENSION,
+            DetailedJudgment::default(),
+            104
+        ),
         HostOpenOutcome::Discarded(HostDiscardCause::BeforeAllow)
     );
     assert_eq!(
@@ -725,7 +831,7 @@ fn intermediate_state_allows_only_one_declared_open_and_discards_early_requests(
         HostRequestDisposition::Discarded(HostDiscardCause::BeforeAllow)
     );
     assert_eq!(
-        host.deny_pending(105).unwrap(),
+        host.deny_pending(&mut limits, 105).unwrap(),
         HostOpenOutcome::Refused {
             extension_id: Some(FILES_MANAGER_EXTENSION),
             reason: DetailedRefusal::ApprovalDenied,
@@ -733,8 +839,14 @@ fn intermediate_state_allows_only_one_declared_open_and_discards_early_requests(
     );
     assert_eq!(host.phase(), HostStandalonePhase::Refused);
     assert!(!host.is_intermediate());
+    assert_eq!(limits.total(), 0);
     assert_eq!(
-        host.open_declared_module(PORT_FORWARD_EXTENSION, DetailedJudgment::default(), 106),
+        host.open_declared_module(
+            &mut limits,
+            PORT_FORWARD_EXTENSION,
+            DetailedJudgment::default(),
+            106
+        ),
         HostOpenOutcome::Discarded(HostDiscardCause::SessionEnded)
     );
     assert_eq!(
@@ -745,20 +857,26 @@ fn intermediate_state_allows_only_one_declared_open_and_discards_early_requests(
 
 #[test]
 fn intermediate_timeout_counts_from_confirm_not_pending_creation() {
-    let mut host = house_requiring_approval();
+    let (mut host, mut limits) = house_requiring_approval();
     assert_eq!(host.intermediate_entered_at_ms(), Some(1_000));
     assert_eq!(host.intermediate_deadline_ms(), Some(61_000));
     assert_eq!(
-        host.open_declared_module(FILES_MANAGER_EXTENSION, approval_required(), 40_000),
+        host.open_declared_module(
+            &mut limits,
+            FILES_MANAGER_EXTENSION,
+            approval_required(),
+            40_000
+        ),
         HostOpenOutcome::Pending {
             extension_id: FILES_MANAGER_EXTENSION
         }
     );
     assert_eq!(host.pending_created_at_ms(), Some(40_000));
     assert_eq!(host.pending_origin_ms(), Some(1_000));
-    assert_eq!(host.advance(60_999), None);
+    assert_eq!(limits.total(), 1);
+    assert_eq!(host.advance(&mut limits, 60_999), None);
     assert_eq!(
-        host.advance(61_000),
+        host.advance(&mut limits, 61_000),
         Some(HostOpenOutcome::Refused {
             extension_id: Some(FILES_MANAGER_EXTENSION),
             reason: DetailedRefusal::ApprovalDenied,
@@ -767,6 +885,7 @@ fn intermediate_timeout_counts_from_confirm_not_pending_creation() {
     assert_eq!(host.phase(), HostStandalonePhase::Refused);
     assert_eq!(host.refusal(), Some(DetailedRefusal::ApprovalDenied));
     assert!(!host.is_intermediate());
+    assert_eq!(limits.total(), 0, "timeout releases the intermediate slot");
 }
 
 fn approval_required() -> DetailedJudgment {
@@ -776,46 +895,68 @@ fn approval_required() -> DetailedJudgment {
     }
 }
 
-fn house_requiring_approval() -> HostStandaloneSession {
+fn house_requiring_approval() -> (HostStandaloneSession, IntermediateStateLimits) {
     host_ready(both_available(), 1_000, 1_100)
 }
 
 #[test]
 fn approval_deny_and_timeout_use_approval_denied_reason() {
-    let mut host = host_ready(both_available(), 1_000, 1_001);
+    let (mut host, mut limits) = host_ready(both_available(), 1_000, 1_001);
     assert_eq!(
-        host.open_declared_module(FILES_MANAGER_EXTENSION, approval_required(), 1_002),
+        host.open_declared_module(
+            &mut limits,
+            FILES_MANAGER_EXTENSION,
+            approval_required(),
+            1_002
+        ),
         HostOpenOutcome::Pending {
             extension_id: FILES_MANAGER_EXTENSION
         }
     );
     assert_eq!(
-        host.approve_pending(1_003).unwrap(),
+        host.approve_pending(&mut limits, 1_003).unwrap(),
         HostOpenOutcome::Allowed {
             extension_id: FILES_MANAGER_EXTENSION
         }
     );
     assert_eq!(host.allowed_extension(), Some(FILES_MANAGER_EXTENSION));
+    assert_eq!(limits.total(), 0, "approval releases the intermediate slot");
 
-    let mut denied = host_ready(both_available(), 1_000, 1_001);
-    denied.open_declared_module(FILES_MANAGER_EXTENSION, approval_required(), 1_002);
+    let (mut denied, mut denied_limits) = host_ready(both_available(), 1_000, 1_001);
+    denied.open_declared_module(
+        &mut denied_limits,
+        FILES_MANAGER_EXTENSION,
+        approval_required(),
+        1_002,
+    );
     assert_eq!(
-        denied.deny_pending(1_003).unwrap(),
+        denied.deny_pending(&mut denied_limits, 1_003).unwrap(),
         HostOpenOutcome::Refused {
             extension_id: Some(FILES_MANAGER_EXTENSION),
             reason: DetailedRefusal::ApprovalDenied,
         }
     );
-
-    let mut late = host_ready(both_available(), 1_000, 1_001);
-    late.open_declared_module(FILES_MANAGER_EXTENSION, approval_required(), 1_002);
     assert_eq!(
-        late.approve_pending(61_000).unwrap(),
+        denied_limits.total(),
+        0,
+        "deny releases the intermediate slot"
+    );
+
+    let (mut late, mut late_limits) = host_ready(both_available(), 1_000, 1_001);
+    late.open_declared_module(
+        &mut late_limits,
+        FILES_MANAGER_EXTENSION,
+        approval_required(),
+        1_002,
+    );
+    assert_eq!(
+        late.approve_pending(&mut late_limits, 61_000).unwrap(),
         HostOpenOutcome::Refused {
             extension_id: Some(FILES_MANAGER_EXTENSION),
             reason: DetailedRefusal::ApprovalDenied,
         }
     );
+    assert_eq!(late_limits.total(), 0);
 }
 
 #[test]
@@ -832,14 +973,23 @@ fn one_side_compiled_out_accepts_coarse_then_open_is_refused_peer_unsupported() 
     assert_eq!(host_ad.items.len(), 1);
     assert_eq!(host_ad.items[0].extension_id, PORT_FORWARD_EXTENSION);
 
-    let mut host = HostStandaloneSession::new(declared.clone(), host_ad).unwrap();
-    let mut controller = ControllerStandaloneSession::synthetic(declared.clone()).unwrap();
+    let mut limits = IntermediateStateLimits::new();
+    let mut host = HostStandaloneSession::new(
+        TEST_PEER,
+        TEST_SESSION,
+        Pattern::Known,
+        declared.clone(),
+        host_ad,
+    )
+    .unwrap();
+    let mut controller =
+        ControllerStandaloneSession::synthetic(Pattern::Known, declared.clone()).unwrap();
     let verdict = host.coarse_decision(true, true).verdict(2, Some(2));
     assert_eq!(
         controller.on_verdict(&verdict, 1_000),
         airhand_link::standalone::ControllerVerdictOutcome::SendConfirm
     );
-    let update = host.confirm(1_001).unwrap();
+    let update = host.confirm(&mut limits, 1_001).unwrap();
     host.mark_initial_advertisement_sent(1_002).unwrap();
     assert!(matches!(
         controller.on_host_capability_update(&update, 1_003),
@@ -851,8 +1001,12 @@ fn one_side_compiled_out_accepts_coarse_then_open_is_refused_peer_unsupported() 
     assert_eq!(open.extension_id, FILES_MANAGER_EXTENSION);
 
     // Host state machine refuses the compiled-out module with peer_unsupported.
-    let host_outcome =
-        host.open_declared_module(FILES_MANAGER_EXTENSION, DetailedJudgment::default(), 1_005);
+    let host_outcome = host.open_declared_module(
+        &mut limits,
+        FILES_MANAGER_EXTENSION,
+        DetailedJudgment::default(),
+        1_005,
+    );
     assert_eq!(
         host_outcome,
         HostOpenOutcome::Refused {
@@ -860,14 +1014,17 @@ fn one_side_compiled_out_accepts_coarse_then_open_is_refused_peer_unsupported() 
             reason: DetailedRefusal::PeerUnsupported,
         }
     );
+    assert_eq!(limits.total(), 0, "detailed refusal releases the slot");
     assert_eq!(DetailedRefusal::PeerUnsupported.reason_code(), 8);
     assert_eq!(
         StandaloneBoundary::PeerUnsupported.stage(),
         VerdictStage::Detailed
     );
-    controller.on_open_outcome(ControllerOpenOutcome::Refused(
-        DetailedRefusal::PeerUnsupported,
-    ));
+    controller
+        .on_open_outcome(ControllerOpenOutcome::Refused(
+            DetailedRefusal::PeerUnsupported,
+        ))
+        .unwrap();
     assert_eq!(
         controller.phase(),
         ControllerStandalonePhase::Terminated(DetailedRefusal::PeerUnsupported)
@@ -985,6 +1142,399 @@ fn agent_profile_m1_coarse_rejects_module_standalone() {
     );
 }
 
+fn confirm_session(
+    limits: &mut IntermediateStateLimits,
+    peer: [u8; 32],
+    session_id: u64,
+    now_ms: u64,
+) -> Result<HostStandaloneSession, HostStandaloneError> {
+    let mut host =
+        HostStandaloneSession::synthetic(peer, session_id, Pattern::Known, both_available())
+            .unwrap();
+    host.confirm(limits, now_ms)?;
+    Ok(host)
+}
+
+#[test]
+fn host_session_enforces_intermediate_host_cap_four_and_peer_cap_two() {
+    let peer_a = [10u8; 32];
+    let peer_b = [11u8; 32];
+    let peer_c = [12u8; 32];
+    let peer_d = [13u8; 32];
+    let mut limits = IntermediateStateLimits::new();
+
+    let mut a1 = confirm_session(&mut limits, peer_a, 1, 1_000).unwrap();
+    let mut a2 = confirm_session(&mut limits, peer_a, 2, 1_000).unwrap();
+    let mut a3 =
+        HostStandaloneSession::synthetic(peer_a, 3, Pattern::Known, both_available()).unwrap();
+    assert_eq!(
+        a3.confirm(&mut limits, 1_000),
+        Err(HostStandaloneError::PeerLimitReached)
+    );
+    assert_eq!(a3.phase(), HostStandalonePhase::BeforeConfirm);
+    assert!(!a3.holds_intermediate_slot());
+    assert_eq!(limits.peer_count(peer_a), 2);
+    assert_eq!(limits.total(), 2);
+
+    let mut b1 = confirm_session(&mut limits, peer_b, 3, 1_000).unwrap();
+    let _b2 = confirm_session(&mut limits, peer_b, 4, 1_000).unwrap();
+    assert_eq!(limits.total(), HOST_INTERMEDIATE_LIMIT);
+
+    let mut c1 =
+        HostStandaloneSession::synthetic(peer_c, 5, Pattern::Known, both_available()).unwrap();
+    assert_eq!(
+        c1.confirm(&mut limits, 1_000),
+        Err(HostStandaloneError::HostLimitReached)
+    );
+    assert_eq!(c1.phase(), HostStandalonePhase::BeforeConfirm);
+    assert!(!c1.holds_intermediate_slot());
+    assert_eq!(limits.total(), HOST_INTERMEDIATE_LIMIT);
+    assert_eq!(limits.peer_count(peer_c), 0);
+
+    // Allow releases a slot.
+    a1.mark_initial_advertisement_sent(1_001).unwrap();
+    assert_eq!(
+        a1.open_declared_module(
+            &mut limits,
+            FILES_MANAGER_EXTENSION,
+            DetailedJudgment::default(),
+            1_002
+        ),
+        HostOpenOutcome::Allowed {
+            extension_id: FILES_MANAGER_EXTENSION
+        }
+    );
+    assert!(!a1.holds_intermediate_slot());
+    assert_eq!(limits.total(), 3);
+    c1.confirm(&mut limits, 1_003).unwrap();
+    assert!(c1.holds_intermediate_slot());
+    assert_eq!(limits.total(), 4);
+
+    // Detailed refusal releases a slot.
+    a2.mark_initial_advertisement_sent(1_001).unwrap();
+    assert_eq!(
+        a2.open_declared_module(
+            &mut limits,
+            FILES_MANAGER_EXTENSION,
+            DetailedJudgment {
+                policy_allowed: false,
+                ..Default::default()
+            },
+            1_004
+        ),
+        HostOpenOutcome::Refused {
+            extension_id: Some(FILES_MANAGER_EXTENSION),
+            reason: DetailedRefusal::PolicyDenied,
+        }
+    );
+    assert_eq!(limits.total(), 3);
+    let c2 = confirm_session(&mut limits, peer_c, 6, 1_005).unwrap();
+    assert!(c2.holds_intermediate_slot());
+    assert_eq!(limits.peer_count(peer_c), 2);
+    assert_eq!(limits.total(), 4);
+
+    // Timeout releases a slot and does not extend from Pending creation.
+    b1.mark_initial_advertisement_sent(1_001).unwrap();
+    assert_eq!(
+        b1.open_declared_module(
+            &mut limits,
+            FILES_MANAGER_EXTENSION,
+            approval_required(),
+            40_000,
+        ),
+        HostOpenOutcome::Pending {
+            extension_id: FILES_MANAGER_EXTENSION
+        }
+    );
+    assert_eq!(
+        b1.advance(&mut limits, 61_000),
+        Some(HostOpenOutcome::Refused {
+            extension_id: Some(FILES_MANAGER_EXTENSION),
+            reason: DetailedRefusal::ApprovalDenied,
+        })
+    );
+    assert!(!b1.holds_intermediate_slot());
+    assert_eq!(limits.total(), 3);
+    let d1 = confirm_session(&mut limits, peer_d, 7, 61_001).unwrap();
+    assert!(d1.holds_intermediate_slot());
+    assert_eq!(limits.total(), 4);
+    assert_eq!(limits.peer_count(peer_d), 1);
+}
+
+fn controller_at_opening() -> ControllerStandaloneSession {
+    let declared = both_available();
+    let mut controller =
+        ControllerStandaloneSession::synthetic(Pattern::Known, declared.clone()).unwrap();
+    assert_eq!(
+        controller.on_verdict(
+            &HostVerdict {
+                version: 2,
+                refused: None,
+                selected_session_version: Some(2),
+                capabilities: None,
+            },
+            100,
+        ),
+        airhand_link::standalone::ControllerVerdictOutcome::SendConfirm
+    );
+    let host_ad =
+        advertised_standalone_modules(airhand_proto::advertisement::AdvertiseRole::Host, &declared);
+    assert!(matches!(
+        controller.on_host_capability_update(
+            &airhand_proto::advertisement::CapabilityUpdate {
+                capability_generation: 0,
+                capabilities: host_ad.encode().unwrap(),
+            },
+            101,
+        ),
+        ControllerAdvertisementOutcome::InitialApplied { .. }
+    ));
+    controller
+        .open_declared_module(FILES_MANAGER_EXTENSION, 102)
+        .unwrap();
+    controller
+}
+
+#[test]
+fn controller_open_outcome_only_applies_while_opening() {
+    let mut controller = controller_at_opening();
+    assert_eq!(controller.phase(), ControllerStandalonePhase::Opening);
+    assert_eq!(
+        controller.on_open_outcome(ControllerOpenOutcome::Accepted),
+        Ok(())
+    );
+    assert_eq!(controller.phase(), ControllerStandalonePhase::ModuleAllowed);
+    assert_eq!(
+        controller.on_open_outcome(ControllerOpenOutcome::Refused(
+            DetailedRefusal::PeerUnsupported
+        )),
+        Err(ControllerOpenError::NotOpening)
+    );
+    assert_eq!(controller.phase(), ControllerStandalonePhase::ModuleAllowed);
+    assert_eq!(controller.terminal_reason(), None);
+
+    // BeforeVerdict
+    let mut before =
+        ControllerStandaloneSession::synthetic(Pattern::Known, both_available()).unwrap();
+    assert_eq!(
+        before.on_open_outcome(ControllerOpenOutcome::Accepted),
+        Err(ControllerOpenError::NotOpening)
+    );
+    assert_eq!(before.phase(), ControllerStandalonePhase::BeforeVerdict);
+
+    // AwaitingHostAdvertisement
+    assert_eq!(
+        before.on_verdict(
+            &HostVerdict {
+                version: 2,
+                refused: None,
+                selected_session_version: Some(2),
+                capabilities: None,
+            },
+            100,
+        ),
+        airhand_link::standalone::ControllerVerdictOutcome::SendConfirm
+    );
+    assert_eq!(
+        before.on_open_outcome(ControllerOpenOutcome::Refused(
+            DetailedRefusal::PeerUnsupported
+        )),
+        Err(ControllerOpenError::NotOpening)
+    );
+    assert_eq!(
+        before.phase(),
+        ControllerStandalonePhase::AwaitingHostAdvertisement
+    );
+    assert_eq!(before.terminal_reason(), None);
+
+    // AdvertisementReceived (before Open)
+    let host_ad = advertised_standalone_modules(
+        airhand_proto::advertisement::AdvertiseRole::Host,
+        &both_available(),
+    );
+    assert!(matches!(
+        before.on_host_capability_update(
+            &airhand_proto::advertisement::CapabilityUpdate {
+                capability_generation: 0,
+                capabilities: host_ad.encode().unwrap(),
+            },
+            101,
+        ),
+        ControllerAdvertisementOutcome::InitialApplied { .. }
+    ));
+    assert_eq!(
+        before.on_open_outcome(ControllerOpenOutcome::Accepted),
+        Err(ControllerOpenError::NotOpening)
+    );
+    assert_eq!(
+        before.phase(),
+        ControllerStandalonePhase::AdvertisementReceived
+    );
+
+    // Refused coarse phase
+    let mut refused =
+        ControllerStandaloneSession::synthetic(Pattern::Known, both_available()).unwrap();
+    assert_eq!(
+        refused.on_verdict(
+            &HostVerdict {
+                version: 2,
+                refused: Some(Refusal::ModuleStandaloneUnavailable),
+                selected_session_version: None,
+                capabilities: None,
+            },
+            100,
+        ),
+        airhand_link::standalone::ControllerVerdictOutcome::Refused(
+            CoarseRefusal::ModuleStandaloneUnavailable
+        )
+    );
+    assert_eq!(
+        refused.on_open_outcome(ControllerOpenOutcome::Accepted),
+        Err(ControllerOpenError::NotOpening)
+    );
+    assert_eq!(
+        refused.phase(),
+        ControllerStandalonePhase::Refused(CoarseRefusal::ModuleStandaloneUnavailable)
+    );
+
+    // Opening -> Refused terminates; later outcomes are rejected.
+    let mut terminated = controller_at_opening();
+    assert_eq!(
+        terminated.on_open_outcome(ControllerOpenOutcome::Refused(
+            DetailedRefusal::PeerUnsupported
+        )),
+        Ok(())
+    );
+    assert_eq!(
+        terminated.phase(),
+        ControllerStandalonePhase::Terminated(DetailedRefusal::PeerUnsupported)
+    );
+    assert_eq!(
+        terminated.on_open_outcome(ControllerOpenOutcome::Accepted),
+        Err(ControllerOpenError::NotOpening)
+    );
+    assert_eq!(
+        terminated.phase(),
+        ControllerStandalonePhase::Terminated(DetailedRefusal::PeerUnsupported)
+    );
+}
+
+#[test]
+fn first_pattern_safety_gate_blocks_standalone_advertisement_and_module_data() {
+    let declared = both_available();
+    let mut limits = IntermediateStateLimits::new();
+    let mut host =
+        HostStandaloneSession::synthetic(TEST_PEER, TEST_SESSION, Pattern::First, declared.clone())
+            .unwrap();
+    assert!(host.safety_gate_closed());
+    assert!(!host.may_use_peer_advertisement());
+    assert!(!host.may_send_module_data());
+    assert_eq!(
+        host.confirm(&mut limits, 100),
+        Err(HostStandaloneError::SafetyCodeUnconfirmed)
+    );
+    assert_eq!(host.phase(), HostStandalonePhase::BeforeConfirm);
+    assert_eq!(limits.total(), 0);
+    assert_eq!(
+        host.next_capability_update(declared_ad(
+            airhand_proto::advertisement::AdvertiseRole::Host,
+            &declared
+        )),
+        Err(UpdateError::SafetyCodeUnconfirmed)
+    );
+    host.confirm_safety_code();
+    assert!(!host.safety_gate_closed());
+    assert!(host.may_use_peer_advertisement());
+    assert!(host.may_send_module_data());
+    let update = host.confirm(&mut limits, 100).unwrap();
+    assert_eq!(update.capability_generation, 0);
+    assert_eq!(limits.total(), 1);
+    host.mark_initial_advertisement_sent(101).unwrap();
+    assert_eq!(
+        host.open_declared_module(
+            &mut limits,
+            FILES_MANAGER_EXTENSION,
+            DetailedJudgment::default(),
+            102
+        ),
+        HostOpenOutcome::Allowed {
+            extension_id: FILES_MANAGER_EXTENSION
+        }
+    );
+    assert_eq!(
+        host.on_module_request(FILES_MANAGER_EXTENSION),
+        HostRequestDisposition::Allowed
+    );
+
+    let mut controller =
+        ControllerStandaloneSession::synthetic(Pattern::First, declared.clone()).unwrap();
+    assert!(controller.safety_gate_closed());
+    assert!(!controller.may_use_peer_advertisement());
+    assert!(!controller.may_send_module_data());
+    assert_eq!(
+        controller.on_verdict(
+            &HostVerdict {
+                version: 2,
+                refused: None,
+                selected_session_version: Some(2),
+                capabilities: None,
+            },
+            100,
+        ),
+        airhand_link::standalone::ControllerVerdictOutcome::SendConfirm
+    );
+    assert_eq!(
+        controller.on_host_capability_update(&update, 101),
+        ControllerAdvertisementOutcome::SafetyCodeUnconfirmed
+    );
+    assert_eq!(
+        controller.phase(),
+        ControllerStandalonePhase::AwaitingHostAdvertisement
+    );
+    assert_eq!(controller.host_advertisement(), None);
+    assert_eq!(
+        controller.open_declared_module(FILES_MANAGER_EXTENSION, 101),
+        Err(ControllerOpenError::SafetyCodeUnconfirmed)
+    );
+    controller.confirm_safety_code();
+    assert!(!controller.safety_gate_closed());
+    assert!(controller.may_use_peer_advertisement());
+    assert!(controller.may_send_module_data());
+    assert!(matches!(
+        controller.on_host_capability_update(&update, 102),
+        ControllerAdvertisementOutcome::InitialApplied { .. }
+    ));
+    controller
+        .open_declared_module(FILES_MANAGER_EXTENSION, 103)
+        .unwrap();
+    controller
+        .on_open_outcome(ControllerOpenOutcome::Accepted)
+        .unwrap();
+    assert_eq!(controller.phase(), ControllerStandalonePhase::ModuleAllowed);
+    assert!(controller.may_send_module_traffic());
+
+    // Known/Pairing sessions start with the safety gate open.
+    for pattern in [Pattern::Known, Pattern::Pairing] {
+        let c = ControllerStandaloneSession::synthetic(pattern, declared.clone()).unwrap();
+        assert!(!c.safety_gate_closed());
+        assert!(c.may_use_peer_advertisement());
+        assert!(c.may_send_module_data());
+        let h = HostStandaloneSession::synthetic(TEST_PEER, 99, pattern, declared.clone()).unwrap();
+        assert!(!h.safety_gate_closed());
+        assert!(h.may_use_peer_advertisement());
+        assert!(h.may_send_module_data());
+    }
+}
+
+fn declared_ad(
+    role: airhand_proto::advertisement::AdvertiseRole,
+    declared: &[airhand_link::standalone::DeclaredStandaloneModule],
+) -> Vec<u8> {
+    advertised_standalone_modules(role, declared)
+        .encode()
+        .unwrap()
+}
+
 // ── real handshake integration (secure.rs) ──
 
 struct Store;
@@ -998,6 +1548,7 @@ struct TestGate {
     known_all: bool,
     policy: SessionPolicy,
     standalone: Vec<airhand_link::standalone::DeclaredStandaloneModule>,
+    view_only: tokio::sync::watch::Sender<bool>,
 }
 
 impl TestGate {
@@ -1012,6 +1563,7 @@ impl TestGate {
             known_all: true,
             policy,
             standalone: Vec::new(),
+            view_only: tokio::sync::watch::channel(false).0,
         }
     }
 
@@ -1038,6 +1590,9 @@ impl Gate for TestGate {
     }
     fn standalone_modules(&self) -> Vec<airhand_link::standalone::DeclaredStandaloneModule> {
         self.standalone.clone()
+    }
+    fn view_only(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.view_only.subscribe()
     }
 }
 
@@ -1196,6 +1751,31 @@ async fn handshake_coarse_rejections_and_pairing_storage_rules() {
     );
     assert!(gate.pairing.is_known(me.public()));
     assert!(!gate.pairing.state().locked);
+
+    // View-only lock rejects ModuleStandalone at the coarse stage even when
+    // declared modules are available; the identity-confirmed pairing is stored.
+    let mut gate = TestGate::new(SessionPolicy::release());
+    gate.known_all = false;
+    gate.standalone = both_available();
+    gate.view_only.send_replace(true);
+    let me = Identity::generate();
+    let (c, h) = run_pairing(
+        &gate,
+        &me,
+        SessionPolicy::release(),
+        release_intro(SessionMode::ModuleStandalone, SessionPolicy::release()),
+    )
+    .await;
+    assert_eq!(
+        problem(c),
+        Problem::failed("the host refused the connection (ModuleStandaloneUnavailable)")
+    );
+    assert_eq!(
+        host_error(h),
+        "refused the controller: ModuleStandaloneUnavailable"
+    );
+    assert!(gate.pairing.is_known(me.public()));
+    assert!(!gate.pairing.state().locked);
 }
 
 #[tokio::test]
@@ -1207,7 +1787,8 @@ async fn handshake_accepts_standalone_and_host_sends_generation_zero_after_confi
     let mut gate = TestGate::new(SessionPolicy::release());
     gate.standalone = declared.clone();
     let me = Identity::generate();
-    let mut controller_state = ControllerStandaloneSession::synthetic(declared.clone()).unwrap();
+    let mut controller_state =
+        ControllerStandaloneSession::synthetic(Pattern::Known, declared.clone()).unwrap();
     let mut intro = release_intro(SessionMode::ModuleStandalone, SessionPolicy::release());
     controller_state.apply_intro(&mut intro).unwrap();
 
@@ -1239,29 +1820,34 @@ async fn handshake_accepts_standalone_and_host_sends_generation_zero_after_confi
         responded.opener.open(&mut buf).unwrap();
         let _: Confirm = framing::decode_known(&buf).unwrap();
 
-        let mut host_state = HostStandaloneSession::synthetic(declared.clone()).unwrap();
-        let update = host_state.confirm(1_000).unwrap();
+        let mut host_limits = IntermediateStateLimits::new();
+        let mut host_state =
+            HostStandaloneSession::synthetic([9u8; 32], 1, Pattern::Known, declared.clone())
+                .unwrap();
+        let update = host_state.confirm(&mut host_limits, 1_000).unwrap();
         assert_eq!(update.capability_generation, 0);
         assert_eq!(
             host_state.phase(),
             HostStandalonePhase::AwaitingAdvertisement
         );
+        assert_eq!(host_limits.total(), 1);
         let mut frame = framing::encode_with_spare(
             &HostMsg::CapabilityUpdate(update.clone()),
             airhand_proto::handshake::SEAL_OVERHEAD,
         );
         responded.sealer.seal_frame(&mut frame).unwrap();
         hw.write_all(&frame).await.unwrap();
-        (responded, update, host_state)
+        (responded, update, host_state, host_limits)
     };
     let controller_future = initiator.finish(&mut cr, &mut cw);
     let (controller_result, host_result) = tokio::join!(controller_future, host_future);
     let mut initiated = controller_result.unwrap();
-    let (_responded, update, host_state) = host_result;
+    let (_responded, update, host_state, host_limits) = host_result;
     assert_eq!(
         host_state.phase(),
         HostStandalonePhase::AwaitingAdvertisement
     );
+    assert_eq!(host_limits.total(), 1);
 
     // Controller reads the sealed HostMsg::CapabilityUpdate generation 0.
     let mut buf = Vec::new();

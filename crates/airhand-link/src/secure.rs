@@ -1127,6 +1127,7 @@ where
         SessionMode::Extension(size) if locked || !size.valid() || !p.gate.extension() => {
             Some(Refusal::ExtensionUnavailable)
         }
+        SessionMode::ModuleStandalone if locked => Some(Refusal::ModuleStandaloneUnavailable),
         SessionMode::ModuleStandalone => {
             let declared = p.gate.standalone_modules();
             match crate::standalone::host_standalone_coarse(true, true, &declared) {
