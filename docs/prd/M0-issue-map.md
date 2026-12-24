@@ -13,10 +13,10 @@
 | M0-01 | [#2](https://github.com/acc0mplish/Rete/issues/2) | `airhand-module` 순수 코어 크레이트 골격과 어댑터 경계 | 완료 |
 | M0-02 | [#12](https://github.com/acc0mplish/Rete/issues/12) | 매니페스트 스키마 타입과 검증 규칙 구현 | 완료 |
 | M0-03 | [#17](https://github.com/acc0mplish/Rete/issues/17) | 레지스트리 코드 생성과 드리프트 검사 | 열림 |
-| M0-04 | [#15](https://github.com/acc0mplish/Rete/issues/15) | 61종 매니페스트 시드 전 필드 생성 | 열림 |
+| M0-04 | [#15](https://github.com/acc0mplish/Rete/issues/15) | 61종 매니페스트 시드 전 필드 생성 | 완료 |
 | M0-05 | [#18](https://github.com/acc0mplish/Rete/issues/18) | 인벤토리 completeness 전수 검사기 | 열림 |
 | M0-06 | [#19](https://github.com/acc0mplish/Rete/issues/19) | role_code_paths 파일시스템 실재 대조와 시드 동결 (D1 잔여) | 열림 |
-| M0-07 | [#16](https://github.com/acc0mplish/Rete/issues/16) | 5계층 판정 엔진과 사유 코드 | 열림 |
+| M0-07 | [#16](https://github.com/acc0mplish/Rete/issues/16) | 5계층 판정 엔진과 사유 코드 | 완료 |
 | M0-08 | [#20](https://github.com/acc0mplish/Rete/issues/20) | Pending 승인 수명주기 상태기계 | 열림 |
 | M0-09 | [#11](https://github.com/acc0mplish/Rete/issues/11) | 신원 스키마와 등록 증명 검증 인터페이스 | 완료 |
 | M0-13 | [#24](https://github.com/acc0mplish/Rete/issues/24) | capability 광고 생성과 코덱 | 열림 |
