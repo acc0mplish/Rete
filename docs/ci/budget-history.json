@@ -3,23 +3,23 @@
  "owner": "M0-19",
  "runs": [
   {
-   "run_id": "local-macos-arm64-2026-12-24",
-   "started_at": "2026-12-24T12:33:00Z",
+   "run_id": "local-macos-arm64-2026-12-24-r1",
+   "started_at": "2026-12-24T14:01:00Z",
    "baseline": false,
    "durations_seconds": {
-    "full-macos": 76.719,
-    "controller-macos": 76.059,
-    "agent-macos": 76.936,
-    "test-no-terminal-macos": 79.723,
-    "test-no-mic-macos": 91.125,
-    "controller-android": 8.436,
-    "controller-ios": 8.378,
-    "relay-server": 1.484,
-    "web-console-web-server": 1.491
+    "full-macos": 75.078,
+    "controller-macos": 76.636,
+    "agent-macos": 77.663,
+    "test-no-terminal-macos": 78.619,
+    "test-no-mic-macos": 78.65,
+    "controller-android": 8.249,
+    "controller-ios": 8.149,
+    "relay-server": 1.489,
+    "web-console-web-server": 1.475
    },
    "provenance": {
     "scope": "local_host_not_ci",
-    "run_id": "local-macos-arm64-2026-12-24",
+    "run_id": "local-macos-arm64-2026-12-24-r1",
     "host": {
      "os": "macOS 27.0.1 (Darwin 27.0.0)",
      "arch": "arm64",
@@ -32,9 +32,11 @@
      "npm": "11.17.0",
      "python": "3.13.12"
     },
-    "git_commit": "2299243fdce6ed73d3849cc9192392fa59437d9f",
+    "git_commit": "f76e99750ae3637121c60f6f2db9c6311dd5505e",
+    "base_commit": "2299243fdce6ed73d3849cc9192392fa59437d9f",
+    "source_tree": "f76e99750ae3637121c60f6f2db9c6311dd5505e (M0-19 R1 console.web desktop boundary fix) on base 2299243fdce6ed73d3849cc9192392fa59437d9f",
     "command_template": "python3 scripts/ci/run_matrix_cell.py --root . --cell <cell> --out-dir ci-artifacts/cells/<cell> --timeout 540",
-    "cache_state": "workspace cargo target and root target/m0-17-seed removed before each cell; client/node_modules installed via npm ci; local cargo registry and npm caches warm; set TAURI_ENV_PLATFORM per runner split",
+    "cache_state": "workspace cargo target and root target/m0-17-seed removed before each cell; client/node_modules installed via npm ci; local cargo registry and npm caches warm; set TAURI_ENV_PLATFORM per runner split; client/src/lib/riv_web.wasm present from build-riv-web.mjs but desktop builds fold AIRHAND_DESKTOP and do not load it",
     "cells": [
      "agent-macos",
      "controller-android",
@@ -47,10 +49,9 @@
      "web-console-web-server"
     ],
     "matrix_harness_evidence_status": "provisional_not_gate_evidence",
-    "matrix_harness_note": "local harness run over collected artifacts: 4 seed cells pass, 5 macOS build cells fail criterion 4 on console.web source paths, 10 Windows/Linux build cells not_run; not gate evidence",
-    "started_at_local": "2026-12-24T21:33:00+09:00",
-    "finished_at_local": "2026-12-24T21:44:14+09:00",
-    "source_tree": "base commit 2299243fdce6ed73d3849cc9192392fa59437d9f plus local calibration fix in scripts/ci/run_matrix_cell.py (workspace CARGO_TARGET_DIR isolation and real profile-seed step timing)"
+    "matrix_harness_note": "local harness over collected artifacts: full-macos, test-no-terminal-macos, test-no-mic-macos and 4 seed cells pass; controller-macos/agent-macos remain deferred_fail from pre-existing non-console.web host Rust artifacts; 10 Windows/Linux build cells not_run; not gate evidence",
+    "started_at_local": "2026-12-24T23:01:00+09:00",
+    "finished_at_local": "2026-12-24T23:09:01+09:00"
    }
   }
  ]

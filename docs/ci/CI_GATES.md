@@ -105,7 +105,13 @@ The Vite profile build filters lazy route boundaries to the frozen M0-17 profile
 applies M0-20 test-build exclusions; the artifact collector preserves all emitted frontend
 artifacts, emits ownership artifacts for every compiled source path matched to manifest
 `role_code_paths`, and fails on a missing or 0-byte binary instead of fabricating positive
-bytes. `matrix-gate` depends on `gates` (including `role-code-paths` seed freeze), downloads
+bytes. `console.web` is a Web-only Local module (`platforms.local = ["Web"]`); desktop
+builds (`TAURI_ENV_PLATFORM` set, with `import.meta.env.AIRHAND_DESKTOP` folded to true)
+resolve `client/src/lib/backend/web.ts` and `client/src/components/WebUnsupported.tsx` to
+virtual stubs, so those `console.web`-owned files never enter the desktop chunk graph or
+collector ownership artifacts. Web console builds leave `TAURI_ENV_PLATFORM` unset and
+keep the real web backend and unsupported-browser UI. The guard is covered by the client
+`module-chunks` test. `matrix-gate` depends on `gates` (including `role-code-paths` seed freeze), downloads
 all cell artifacts, and runs
 `python3 scripts/ci/run_profile_matrix.py --final --artifacts-root ... --enforce-gate`.
 It passes `--seed-freeze-verified` only when the `gates` job passed; otherwise the final
@@ -137,10 +143,11 @@ the `sbom` gate/job. CI uploads the SBOM as the `sbom-cyclonedx` artifact.
   desktop build cells are still `status: pending_measurement` with `baseline_seconds: null`
   and `source: pending_first_live_ci_calibration`. The earlier claim that the checked-in
   values were measured is withdrawn.
-* Local measurement provenance (2026-12-24): local macOS 27.0.1 arm64 host (Apple M5 Pro),
-  rustc/cargo 1.97.1, node 26.5.1, npm 11.17.0, python 3.13.12, base commit
-  `2299243fdce6ed73d3849cc9192392fa59437d9f` plus the `run_matrix_cell.py`
-  workspace-target/seed-timing calibration fix in the same PR. Each cell ran
+* Local measurement provenance (2026-12-24, R1 rerun): local macOS 27.0.1 arm64 host
+  (Apple M5 Pro), rustc/cargo 1.97.1, node 26.5.1, npm 11.17.0, python 3.13.12, source tree
+  `f76e99750ae3637121c60f6f2db9c6311dd5505e` on base
+  `2299243fdce6ed73d3849cc9192392fa59437d9f` (console.web desktop boundary fix plus the
+  earlier `run_matrix_cell.py` workspace-target/seed-timing fix). Each cell ran
   `python3 scripts/ci/run_matrix_cell.py --root . --cell <cell> --out-dir ci-artifacts/cells/<cell> --timeout 540`
   without `--runner-label` (local host, not a GitHub Actions runner). The workspace cargo
   targets (`client/src-tauri/target`, `android/native/target`, `ios/native/target`) and
@@ -148,33 +155,42 @@ the `sbom` gate/job. CI uploads the SBOM as the `sbom-cyclonedx` artifact.
   `npm ci`; local cargo registry and npm caches were warm. Every measured entry carries a
   `provenance` object with host, tool versions, commit, command, cache state, step
   durations, and local harness verdict; `docs/ci/budget-history.json` holds one
-  `scope: local_host_not_ci` run with the same provenance.
+  `scope: local_host_not_ci` run (`local-macos-arm64-2026-12-24-r1`) with the same
+  provenance.
 
   | Cell | Measured seconds | Local harness verdict (provisional) |
   |---|---|---|
-  | `full-macos` | 76.719 | `deferred_fail` (criterion 4) |
-  | `controller-macos` | 76.059 | `deferred_fail` (criterion 4) |
-  | `agent-macos` | 76.936 | `deferred_fail` (criterion 4) |
-  | `test-no-terminal-macos` | 79.723 | `fail` (criterion 4) |
-  | `test-no-mic-macos` | 91.125 | `fail` (criterion 4) |
-  | `controller-android` | 8.436 | `pass` (seed calculation + host Rust binding check) |
-  | `controller-ios` | 8.378 | `pass` (seed calculation + host Rust binding check) |
-  | `relay-server` | 1.484 | `pass` |
-  | `web-console-web-server` | 1.491 | `pass` |
+  | `full-macos` | 75.078 | `pass` |
+  | `controller-macos` | 76.636 | `deferred_fail` (pre-existing host Rust artifacts; deferred) |
+  | `agent-macos` | 77.663 | `deferred_fail` (pre-existing host Rust artifacts; deferred) |
+  | `test-no-terminal-macos` | 78.619 | `pass` (gate-strength cell) |
+  | `test-no-mic-macos` | 78.650 | `pass` (gate-strength cell) |
+  | `controller-android` | 8.249 | `pass` (seed calculation + host Rust binding check) |
+  | `controller-ios` | 8.149 | `pass` (seed calculation + host Rust binding check) |
+  | `relay-server` | 1.489 | `pass` |
+  | `web-console-web-server` | 1.475 | `pass` |
 
+* R1 console.web boundary fix: the console.web-owned frontend modules
+  `client/src/components/WebUnsupported.tsx` and `client/src/lib/backend/web.ts` were
+  previously in the desktop shared chunk, so the collector emitted ownership artifacts and
+  criterion 4 failed. Desktop builds now resolve those imports to virtual stubs via
+  `AIRHAND_DESKTOP` (`TAURI_ENV_PLATFORM` set) while web builds keep the real modules; the
+  client `module-chunks` test covers all five desktop cell variants and the web build. The
+  five macOS bundles no longer emit any console.web frontend ownership artifacts, and the
+  two macOS gate-strength cells now pass the provisional local harness.
 * Local blockers (not gate evidence): ten cells were not run because they require Windows or
   Linux desktop toolchains and assigned GitHub Actions runners: `full-windows`,
   `controller-windows`, `agent-windows`, `test-no-terminal-windows`,
   `test-no-mic-windows`, `full-linux`, `controller-linux`, `agent-linux`,
   `test-no-terminal-linux`, `test-no-mic-linux`. Android/iOS full mobile builds were not
   claimed: `controller-android` and `controller-ios` executed their defined seed-calculation
-  plus Rust binding-check commands only. The local macOS build cells produced real binaries
-  and artifact bundles, but the M0-17 harness marked all five as failing criterion 4 because
-  the shared frontend chunk contains `console.web` paths
-  (`client/src/components/WebUnsupported.tsx`, `client/src/lib/backend/web.ts`). That is a
-  product/module-boundary blocker outside calibration; the local harness output remains
-  `provisional_not_gate_evidence`. No full 19-cell OS matrix run or GitHub Actions run
-  exists yet; `gh run list --workflow ci.yml` returns HTTP 404 on the default branch.
+  plus Rust binding-check commands only. `controller-macos` and `agent-macos` remain
+  `deferred_fail` in the local harness because their Rust profile builds still contain
+  excluded host artifacts unrelated to console.web (deferred cells, not gate-strength). The
+  local harness remains `provisional_not_gate_evidence` because four gate-strength cells
+  are `not_run` and no CI seed-freeze verification exists. No full 19-cell OS matrix run or
+  GitHub Actions run exists yet; `gh run list --workflow ci.yml` returns HTTP 404 on the
+  default branch.
 * Pending behavior: `python3 scripts/ci/ci_budget.py check` reports `PENDING` for unmeasured
   cells and `BUDGET PENDING`, exiting with code 3. Measured cells are reported `PASS`/`WARN`/
   `FAIL`, but the overall status stays `pending` while any cell is unmeasured. The gate
@@ -194,7 +210,7 @@ the `sbom` gate/job. CI uploads the SBOM as the `sbom-cyclonedx` artifact.
   code 1. A passing run resets the streak. Shared-runner variance therefore does not fail
   CI on one slow run.
 * `docs/ci/budget-history.json` currently holds only the local-host measured run
-  (`local-macos-arm64-2026-12-24`, provenance `scope: local_host_not_ci`), not a GitHub
+  (`local-macos-arm64-2026-12-24-r1`, provenance `scope: local_host_not_ci`), not a GitHub
   Actions run. CI collects per-cell `timing.json` artifacts, fetches prior completed
   `ci.yml` runs through the GitHub Actions API when available (which replaces the local run
   in the CI copy), and evaluates the budget in the `budget` job.
