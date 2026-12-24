@@ -1,0 +1,15 @@
+[package]
+name = "airhand-audit"
+description = "Airhand local audit storage: canonical CBOR records, hash chain, framing, recovery, locking, retention and grant consumption"
+version = "0.5.7"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+airhand-module = { path = "../airhand-module" }
+sha2 = "0.10"
+thiserror = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

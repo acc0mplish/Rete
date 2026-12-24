@@ -8,6 +8,7 @@ members = [
     "crates/airhand-link",
     "crates/airhand-mobile",
     "crates/airhand-module",
+    "crates/airhand-audit",
     "server",
 ]
 

@@ -47,6 +47,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "airhand-audit"
+version = "0.5.7"
+dependencies = [
+ "airhand-module",
+ "libc",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "airhand-link"
 version = "0.5.7"
 dependencies = [
