@@ -12,6 +12,7 @@
 //! * [`manifest`]: module manifest schema and validation contract.
 //! * [`registry`]: compile-time registry and generated bindings contract.
 //! * [`decision`]: five-layer decision engine contract.
+//! * [`pending`]: Pending approval lifecycle state machine.
 //! * [`reason`]: closed reason-code set contract.
 //! * [`constraints`]: constraint type and merge-algebra contract.
 //! * [`audit`]: audit event type contract.
@@ -33,5 +34,6 @@ pub mod constraints;
 pub mod decision;
 pub mod identity;
 pub mod manifest;
+pub mod pending;
 pub mod reason;
 pub mod registry;
