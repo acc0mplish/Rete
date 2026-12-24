@@ -961,6 +961,10 @@ def check_role_paths(modules, inventory_text):
                 errors.append(f"role_code_paths: exact 경로 없음 {p}")
             elif target.is_dir():
                 errors.append(f"role_code_paths: 디렉터리는 말미 / 필요 {p}")
+    if not glob_patterns:
+        errors.append(
+            "role_code_paths: glob·... 패턴 0 (M0-06는 패턴 매칭 1건 이상 요구)"
+        )
     # Shared allowlist: exactly the 8 frozen entries, no stale exceptions.
     allowlist = parse_shared_allowlist()
     actual_shared = {p: mods for p, mods in role_paths.items() if len(mods) > 1}
@@ -1072,8 +1076,12 @@ def render(ex, own, by_module, n_files, rules, manifest_stats, path_info):
         ("HostDatagram", hdg), ("DeviceAction", dev_actions), ("Refusal", refusal), ("Notice", notices),
         ("ControllerIntro 필드", intro), ("HostVerdict 필드", verdict),
     ):
-        top = max(n for _, n in found)
-        o.append(f"| {label} | {len(found)} | {top} | {top + 1} |")
+        nums = [n for _, n in found if n is not None]
+        if nums:
+            top = max(nums)
+            o.append(f"| {label} | {len(found)} | {top} | {top + 1} |")
+        else:
+            o.append(f"| {label} | {len(found)} | — | — |")
     keys = sorted(cfg - CONFIG_SECTIONS)
     for label, n in (
         ("SessionMode", len(modes)), ("Tauri 커맨드", len(cmds)), ("config 키", len(keys)),
@@ -1128,6 +1136,8 @@ def render(ex, own, by_module, n_files, rules, manifest_stats, path_info):
         "- `actions`: `client/src-tauri/src/lib.rs`의 `enum Action`",
         "- `notice_kinds`: `crates/airhand-proto/src/session.rs`의 `pub enum Notice`",
         "- `shared_fields`: `client/src-tauri/src/devices.rs`의 `pub struct Device` 필드",
+        "- `ApprovalNotice`/`ApprovalCancel`/`ModuleRefusal` payload 타입: `crates/airhand-proto/src/capability.rs` (M0-23 소유, `session.rs`가 재수출)",
+        "- deferred codec 소유: `ModuleControl`/`ModuleBulk` envelope header는 M0-15, `CapabilityUpdate`는 M0-13 소유다. M0-05는 opaque placeholder와 variant 번호·레인만 선언한다",
         "- completeness 주장 범위: 데스크톱+프로토콜 범위 (Android/iOS 네이티브와 `crates/airhand-mobile` 제외)",
         "",
     ]

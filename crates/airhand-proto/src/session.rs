@@ -1271,10 +1271,7 @@ impl ControllerMsg {
             | Self::PositionExtension(_)
             | Self::VirtualDisplay(_)
             | Self::VirtualLayout(_)
-            | Self::Terminal(_)
-            | Self::ApprovalCancel(_)
-            | Self::ApprovalNotice(_)
-            | Self::ModuleRefusal(_) => SessionLane::Control,
+            | Self::Terminal(_) => SessionLane::Control,
         }
     }
 }

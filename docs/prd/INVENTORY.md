@@ -17,15 +17,15 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | DeviceAction | 4 | 3 | 4 |
 | Refusal | 6 | 5 | 6 |
 | Notice | 9 | 8 | 9 |
-| ControllerIntro 필드 | 10 | 9 | 10 |
-| HostVerdict 필드 | 2 | 1 | 2 |
+| ControllerIntro 필드 | 12 | — | — |
+| HostVerdict 필드 | 4 | — | — |
 | SessionMode | 7 | — | — |
 | Tauri 커맨드 | 31 | — | — |
 | config 키 | 25 | — | — |
 | config 섹션 | 7 | — | — |
 | Action | 21 | — | — |
 | 주소록 필드 | 16 | — | — |
-| 소스 파일 (테스트 제외) | 306 | — | — |
+| 소스 파일 (테스트 제외) | 308 | — | — |
 
 세션 variant 합계는 60종, 데이터그램 합계는 7종이다. `SIGNAL_VERSION`=10, `SESSION_VERSION`=1.
 
@@ -414,6 +414,8 @@ protocol_variants 공동 선언(ModuleStandalone)은 항목 수에 포함되고 
 - `actions`: `client/src-tauri/src/lib.rs`의 `enum Action`
 - `notice_kinds`: `crates/airhand-proto/src/session.rs`의 `pub enum Notice`
 - `shared_fields`: `client/src-tauri/src/devices.rs`의 `pub struct Device` 필드
+- `ApprovalNotice`/`ApprovalCancel`/`ModuleRefusal` payload 타입: `crates/airhand-proto/src/capability.rs` (M0-23 소유, `session.rs`가 재수출)
+- deferred codec 소유: `ModuleControl`/`ModuleBulk` envelope header는 M0-15, `CapabilityUpdate`는 M0-13 소유다. M0-05는 opaque placeholder와 variant 번호·레인만 선언한다
 - completeness 주장 범위: 데스크톱+프로토콜 범위 (Android/iOS 네이티브와 `crates/airhand-mobile` 제외)
 
 ## 9. role_code_paths 실재 대조 (M0-06)
@@ -421,7 +423,7 @@ protocol_variants 공동 선언(ModuleStandalone)은 항목 수에 포함되고 
 매니페스트 `role_code_paths` 합집합 103개와 INVENTORY 2절 정규화 경로 103개의 양방향 차집합은 0건이다.
 exact 경로 102개는 파일시스템에 실재한다. glob·`...` 패턴 1개는 각각 1건 이상 매칭한다.
 공유 허용 목록 항목은 8건이며 썩은 예외는 0건이다.
-접두 겹침은 컨테이너 선언 12개에서 156쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 245개 파일이다(전체 피복 파일 326개).
+접두 겹침은 컨테이너 선언 12개에서 156쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 246개 파일이다(전체 피복 파일 328개).
 
 | 잔여 소유 컨테이너 경로 | 소유 모듈 | 잔여 파일 수 | 예시 파일 |
 |---|---|---|---|
@@ -445,7 +447,7 @@ exact 경로 102개는 파일시스템에 실재한다. glob·`...` 패턴 1개�
 | client/src-tauri/src/metal/ | media.metal-decode | 5 | client/src-tauri/src/metal/mod.rs |
 | client/src-tauri/src/update/ | system.update | 3 | client/src-tauri/src/update/install.rs |
 | client/src-tauri/src/winsvc/ | host.winsvc | 6 | client/src-tauri/src/winsvc/agent.rs |
-| client/src/ | core.ui-shell | 27 | client/src/App.tsx |
+| client/src/ | core.ui-shell | 28 | client/src/App.tsx |
 | client/src/lib/ | core.controller | 33 | client/src/lib/ack.ts |
 | crates/airhand-link/src/ | core.link | 16 | crates/airhand-link/src/clock.rs |
 | crates/airhand-link/src/controller/ | core.controller | 6 | crates/airhand-link/src/controller/cursor.rs |

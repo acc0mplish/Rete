@@ -157,8 +157,11 @@ class RoleCodePathTests(unittest.TestCase):
         self.assertGreaterEqual(len(info["glob_patterns"]), 1)
         for pattern, count in info["glob_patterns"]:
             self.assertGreaterEqual(count, 1, pattern)
-        self.assertIn(
-            ("crates/airhand-proto/src/*.rs", 11),
+        self.assertTrue(
+            any(
+                pattern == "crates/airhand-proto/src/*.rs" and count >= 1
+                for pattern, count in info["glob_patterns"]
+            ),
             info["glob_patterns"],
         )
         self.assertGreater(info["residual_files"], 0)
@@ -194,6 +197,26 @@ class RoleCodePathTests(unittest.TestCase):
         gen.check_role_paths(modules, inv_text)
         self.assertTrue(
             any("glob 매칭 0 no/such/*.rs" in e for e in gen.errors), gen.errors
+        )
+
+    def test_zero_glob_patterns_fails(self):
+        gen.errors.clear()
+        modules = [
+            {
+                "id": "core.proto",
+                "role_code_paths": {"host": ["crates/airhand-proto/src/files.rs"]},
+            }
+        ]
+        inv_text = (
+            "## 2. 모듈과 현재 위치\n\n"
+            "| 모듈 | kind | 현재 위치 |\n"
+            "|---|---|---|\n"
+            "| `core.proto` | Core | `crates/airhand-proto/src/files.rs` |\n\n"
+            "## 3. 세션 메시지\n"
+        )
+        gen.check_role_paths(modules, inv_text)
+        self.assertTrue(
+            any("glob·... 패턴 0" in e for e in gen.errors), gen.errors
         )
 
     def test_stale_shared_allowlist_fails(self):

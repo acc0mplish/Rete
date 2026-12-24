@@ -416,7 +416,23 @@ enum ModuleRegistryBindings {
             permissions: [],
             protocolSpec: nil,
             tombstoneExtensionId: nil,
-            protocolVariants: ["SessionMode::Desktop", "Refusal::Incompatible"],
+            protocolVariants: [
+                "HostMsg::ModuleControl",
+                "HostMsg::ModuleBulk",
+                "HostMsg::CapabilityUpdate",
+                "HostMsg::ApprovalNotice",
+                "HostMsg::ModuleRefusal",
+                "HostMsg::ApprovalCancel",
+                "ControllerMsg::ModuleControl",
+                "ControllerMsg::ModuleBulk",
+                "ControllerMsg::CapabilityUpdate",
+                "ControllerMsg::ApprovalCancel",
+                "ControllerMsg::ApprovalNotice",
+                "ControllerMsg::ModuleRefusal",
+                "SessionMode::Desktop",
+                "Refusal::Incompatible",
+                "Refusal::ModuleStandaloneUnavailable"
+            ],
             commands: [],
             configKeys: [],
             actions: [],
@@ -430,32 +446,32 @@ enum ModuleRegistryBindings {
             coalesceKey: nil,
             roleCodePaths: RoleCodePaths(
                 host: [
-                    "crates/airhand-proto/src/",
+                    "crates/airhand-proto/src/*.rs",
                     "crates/airhand-proto/src/files.rs",
                     "crates/airhand-proto/src/terminal.rs"
                 ],
                 controller: [
-                    "crates/airhand-proto/src/",
+                    "crates/airhand-proto/src/*.rs",
                     "crates/airhand-proto/src/files.rs",
                     "crates/airhand-proto/src/terminal.rs"
                 ],
                 relay: [
-                    "crates/airhand-proto/src/",
+                    "crates/airhand-proto/src/*.rs",
                     "crates/airhand-proto/src/files.rs",
                     "crates/airhand-proto/src/terminal.rs"
                 ],
                 agent: [
-                    "crates/airhand-proto/src/",
+                    "crates/airhand-proto/src/*.rs",
                     "crates/airhand-proto/src/files.rs",
                     "crates/airhand-proto/src/terminal.rs"
                 ],
                 local: [
-                    "crates/airhand-proto/src/",
+                    "crates/airhand-proto/src/*.rs",
                     "crates/airhand-proto/src/files.rs",
                     "crates/airhand-proto/src/terminal.rs"
                 ],
                 server: [
-                    "crates/airhand-proto/src/",
+                    "crates/airhand-proto/src/*.rs",
                     "crates/airhand-proto/src/files.rs",
                     "crates/airhand-proto/src/terminal.rs"
                 ]
@@ -4138,7 +4154,7 @@ enum ModuleRegistryBindings {
                 maxSubsessions: 4
             ),
             tombstoneExtensionId: nil,
-            protocolVariants: [],
+            protocolVariants: ["SessionMode::ModuleStandalone"],
             commands: [],
             configKeys: [],
             actions: [],
@@ -4301,7 +4317,7 @@ enum ModuleRegistryBindings {
                 maxSubsessions: 16
             ),
             tombstoneExtensionId: nil,
-            protocolVariants: [],
+            protocolVariants: ["SessionMode::ModuleStandalone"],
             commands: [],
             configKeys: [],
             actions: [],

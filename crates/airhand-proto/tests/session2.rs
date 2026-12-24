@@ -518,9 +518,10 @@ fn malformed_payload_shapes_discard_only_the_message() {
     ));
 
     // Unknown variants still skip, and malformed existing variants still fail the message.
+    // Variants 29-31 are declared placeholders from M0-05 (codecs owned by M0-15/M0-13).
     assert!(matches!(
-        HostMsg::decode_session(&wrap(31, &[0x80])).unwrap(),
-        SessionDecoded::Unknown(31)
+        HostMsg::decode_session(&wrap(35, &[0x80])).unwrap(),
+        SessionDecoded::Unknown(35)
     ));
     assert!(HostMsg::decode_session(&wrap(8, &[0x81, 0x05])).is_err());
 }

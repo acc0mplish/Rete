@@ -46,6 +46,20 @@ enum Msg {
     ModuleBulk(#[n(0)] Header),
 }
 
+/// Separate SESSION 1 fixture: minimal old enums that predate the M0-05
+/// envelope variants, used to keep the M0-22 unknown-variant expectation.
+#[derive(Encode, Decode, Debug, PartialEq)]
+enum OldHostMsg {
+    #[n(1)]
+    Hello,
+}
+
+#[derive(Encode, Decode, Debug, PartialEq)]
+enum OldControllerMsg {
+    #[n(1)]
+    Input,
+}
+
 fn headers() -> [Header; 3] {
     let base = |kind, negotiated, refuse_reason, payload| Header {
         extension_id: 60_000,
@@ -140,27 +154,60 @@ fn a_truncated_trailing_element_is_an_error() {
     assert!(framing::decode::<Msg>(&message(29, &header)).is_err());
 }
 
-/// M0-05 added the envelope variants to the session enums; they now decode as known
-/// variants instead of being skipped as Unknown. A later number is still skipped.
+/// Today's SESSION 1 decoder skips the new variants as unknown messages.
+/// Production enums gained the variants in M0-05, so the frozen expectation is
+/// pinned with the separate `OldHostMsg`/`OldControllerMsg` fixture.
 #[test]
-fn envelope_variants_decode_after_m0_05() {
-    use airhand_proto::session::{ControllerMsg, HostMsg};
+fn session_1_skips_the_envelope_variants() {
     let header = framing::to_vec(&headers()[0]);
     for v in [29, 30] {
         let wire = message(v, &header);
         assert!(matches!(
-            framing::decode::<HostMsg>(&wire).unwrap(),
-            Decoded::Msg(HostMsg::ModuleControl(_) | HostMsg::ModuleBulk(_))
+            framing::decode::<OldHostMsg>(&wire).unwrap(),
+            Decoded::Unknown(n) if n == i64::from(v)
         ));
     }
     for v in [25, 26] {
         let wire = message(v, &header);
         assert!(matches!(
-            framing::decode::<ControllerMsg>(&wire).unwrap(),
-            Decoded::Msg(ControllerMsg::ModuleControl(_) | ControllerMsg::ModuleBulk(_))
+            framing::decode::<OldControllerMsg>(&wire).unwrap(),
+            Decoded::Unknown(n) if n == i64::from(v)
         ));
     }
-    let wire = message(35, &header);
+}
+
+/// M0-05 declares the envelope/capability variants as opaque placeholders;
+/// M0-15 (envelope header) and M0-13 (capability update) own their codecs.
+#[test]
+fn envelope_and_capability_placeholders_decode_as_opaque() {
+    use airhand_proto::session::{ControllerMsg, HostMsg};
+    for msg in [
+        HostMsg::ModuleControl(vec![0xa0]),
+        HostMsg::ModuleBulk(vec![0xa0]),
+        HostMsg::CapabilityUpdate(vec![0xa0]),
+    ] {
+        let wire = framing::to_vec(&msg);
+        assert!(matches!(
+            framing::decode::<HostMsg>(&wire).unwrap(),
+            Decoded::Msg(HostMsg::ModuleControl(_))
+                | Decoded::Msg(HostMsg::ModuleBulk(_))
+                | Decoded::Msg(HostMsg::CapabilityUpdate(_))
+        ));
+    }
+    for msg in [
+        ControllerMsg::ModuleControl(vec![0xa0]),
+        ControllerMsg::ModuleBulk(vec![0xa0]),
+        ControllerMsg::CapabilityUpdate(vec![0xa0]),
+    ] {
+        let wire = framing::to_vec(&msg);
+        assert!(matches!(
+            framing::decode::<ControllerMsg>(&wire).unwrap(),
+            Decoded::Msg(ControllerMsg::ModuleControl(_))
+                | Decoded::Msg(ControllerMsg::ModuleBulk(_))
+                | Decoded::Msg(ControllerMsg::CapabilityUpdate(_))
+        ));
+    }
+    let wire = message(35, &framing::to_vec(&headers()[0]));
     assert!(matches!(
         framing::decode::<HostMsg>(&wire).unwrap(),
         Decoded::Unknown(35)

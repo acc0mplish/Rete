@@ -354,10 +354,6 @@ pub(crate) fn request(m: ControllerMsg) -> Option<Request> {
         | ControllerMsg::ModuleRefusal(_) => {
             return None;
         }
-        // SESSION 2 approval and refusal notices are delivered by the M1 approval channel.
-        ControllerMsg::ApprovalCancel(_)
-        | ControllerMsg::ApprovalNotice(_)
-        | ControllerMsg::ModuleRefusal(_) => return None,
     })
 }
 

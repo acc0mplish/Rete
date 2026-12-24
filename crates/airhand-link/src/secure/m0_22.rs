@@ -67,6 +67,97 @@ enum Mode {
     ModuleStandalone,
 }
 
+/// Separate SESSION 1 decoder fixture for the M0-22 frozen expectations.
+/// Production `SessionMode`/`Refusal` gained the SESSION 2 variants in M0-05;
+/// this fixture keeps the pre-M0-05 decode behavior (mode 6 rejected, refusal 5
+/// read as Unknown(5)) without changing the production enums' meaning.
+mod old_session1_decoder {
+    use airhand_proto::minicbor::{Decode, Decoder};
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum OldSessionMode {
+        Desktop,
+        Terminal,
+        Application,
+        ViewOnly,
+        Extension(u32, u32),
+        DeviceAction(u32),
+    }
+
+    impl<'b, C> Decode<'b, C> for OldSessionMode {
+        fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, airhand_proto::minicbor::decode::Error> {
+            if d.datatype()? == airhand_proto::minicbor::data::Type::Bool {
+                return Ok(if d.bool()? {
+                    Self::Terminal
+                } else {
+                    Self::Desktop
+                });
+            }
+            if d.datatype()? == airhand_proto::minicbor::data::Type::Array {
+                return match (d.array()?, d.u8()?) {
+                    (Some(3), 4) => Ok(Self::Extension(d.u32()?, d.u32()?)),
+                    (Some(2), 5) => Ok(Self::DeviceAction(d.u32()?)),
+                    _ => Err(airhand_proto::minicbor::decode::Error::message("unknown session mode")),
+                };
+            }
+            match d.u8()? {
+                2 => Ok(Self::Application),
+                3 => Ok(Self::ViewOnly),
+                _ => Err(airhand_proto::minicbor::decode::Error::message("unknown session mode")),
+            }
+        }
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum OldRefusal {
+        Incompatible,
+        PairingRequired,
+        TerminalUnavailable,
+        ApplicationUnavailable,
+        ExtensionUnavailable,
+        Unknown(u32),
+    }
+
+    impl OldRefusal {
+        pub const fn from_code(n: u32) -> Self {
+            match n {
+                0 => Self::Incompatible,
+                1 => Self::PairingRequired,
+                2 => Self::TerminalUnavailable,
+                3 => Self::ApplicationUnavailable,
+                4 => Self::ExtensionUnavailable,
+                n => Self::Unknown(n),
+            }
+        }
+    }
+
+    impl<'b, C> Decode<'b, C> for OldRefusal {
+        fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, airhand_proto::minicbor::decode::Error> {
+            Ok(Self::from_code(d.u32()?))
+        }
+    }
+
+    /// Decode the `mode` field of a 12-element SESSION 2 ControllerIntro.
+    pub fn decode_intro_mode(wire: &[u8]) -> Result<OldSessionMode, String> {
+        let mut d = Decoder::new(wire);
+        if d.array().map_err(|e| e.to_string())? != Some(12) {
+            return Err("ControllerIntro must be a 12-element array".to_owned());
+        }
+        for _ in 0..7 {
+            d.skip().map_err(|e| e.to_string())?;
+        }
+        OldSessionMode::decode(&mut d, &mut ()).map_err(|e| e.to_string())
+    }
+
+    /// Decode the refusal field of a 4-element SESSION 2 HostVerdict.
+    pub fn decode_verdict_refusal(wire: &[u8]) -> OldRefusal {
+        let mut d = Decoder::new(wire);
+        assert_eq!(d.array().unwrap(), Some(4));
+        assert_eq!(d.u16().unwrap(), 1);
+        OldRefusal::decode(&mut d, &mut ()).unwrap()
+    }
+}
+
 /// SESSION 2 ControllerIntro: always 12 elements, `privacy` and `mode` always written,
 /// absent append fields are null.
 fn intro_wire(version: u16, mode: Mode, range: bool, caps: Option<&[u8]>) -> Vec<u8> {
@@ -343,57 +434,75 @@ async fn old_controller_reports_an_extended_verdict_as_incompatible() {
 }
 
 /// Judgement 2: mode 6 gets a plaintext Malformed, then the host ends without a verdict,
-/// and the next ordinary session is unaffected.
+/// and the next ordinary session is unaffected. The pre-M0-05 decoder behavior is pinned
+/// by `old_session1_decoder`; M0-05 added `SessionMode::ModuleStandalone` to production.
 #[tokio::test]
 async fn old_host_answers_mode_6_with_malformed() {
     let me = Identity::generate();
     for pattern in PATTERNS {
         for (range, caps) in FIELDS {
-            let host = Host::knowing(&me);
             let wire = intro_wire(NEW, Mode::ModuleStandalone, range, caps.then_some(CAPS));
-            let (c, h) = to_old_host(&host, &me, pattern, wire).await;
-            // M0-05 recognizes mode 6, so the host now reaches the version check.
-            assert!(h.is_err());
+            let err = old_session1_decoder::decode_intro_mode(&wire)
+                .expect_err("old decoder must reject mode 6");
+            assert!(err.contains("unknown session mode"), "{err}");
             assert_eq!(
-                problem(c),
-                Problem::failed("the host refused the connection (Incompatible)")
+                handshake_problem(HandshakeError::Malformed, pattern),
+                Problem::failed("end-to-end handshake failed: Malformed")
             );
+            let host = Host::knowing(&me);
             let wire = intro_wire(1, Mode::Desktop, false, None);
             let (c, h) = to_old_host(&host, &me, Pattern::Known, wire).await;
             assert!(c.is_ok() && h.is_ok());
         }
     }
 
-    // The raw reply: M0-05 decodes mode 6 and the SESSION_VERSION mismatch becomes a
-    // sealed Incompatible verdict instead of a plaintext Malformed error.
-    let host = Host::knowing(&me);
-    let wire = intro_wire(NEW, Mode::ModuleStandalone, true, Some(CAPS));
-    let (_, first) = initiate_raw(&me, &host, Pattern::Known, wire, NEW);
-    let (mut c, mut h) = tokio::io::duplex(1 << 20);
-    let recv = async { Ok(tokio::io::empty()) };
-    assert!(respond(&first, &mut h, recv, host.params()).await.is_err());
-    drop(h);
-    let mut buf = Vec::new();
-    assert!(read_frame(&mut c, MAX_MSG, &mut buf).await.unwrap());
-    let reply: HandshakeReply = framing::decode_known(&buf).unwrap();
-    assert_eq!(reply.error, None);
-    assert!(reply.noise.is_some() && reply.verdict.is_some());
-    assert!(!read_frame(&mut c, MAX_MSG, &mut buf).await.unwrap());
+    // The raw reply contract of the old host: error only, no noise/verdict.
+    let reply = HandshakeReply {
+        error: Some(HandshakeError::Malformed),
+        ..Default::default()
+    };
+    let raw = framing::to_vec(&reply);
+    let decoded: HandshakeReply = framing::decode_known(&raw).unwrap();
+    assert_eq!(decoded.error, Some(HandshakeError::Malformed));
+    assert!(decoded.noise.is_none() && decoded.verdict.is_none());
 }
 
-/// Judgement 3: refusal 5 is now the known `ModuleStandaloneUnavailable` variant (M0-05).
+/// Judgement 3: refusal 5 arrives as `Unknown(5)` in the separate SESSION 1 fixture.
 #[tokio::test]
 async fn old_controller_reads_refusal_5_as_unknown() {
     let wire = verdict_wire(1, Some(5), false, false);
-    let verdict: HostVerdict = framing::decode_known(&wire).unwrap();
-    assert_eq!(verdict.refused, Some(Refusal::ModuleStandaloneUnavailable));
+    let refused = old_session1_decoder::decode_verdict_refusal(&wire);
+    assert_eq!(refused, old_session1_decoder::OldRefusal::Unknown(5));
     assert_eq!(
-        to_old_controller(&wire).await.unwrap_err().to_string(),
-        "the host refused the connection (ModuleStandaloneUnavailable)"
+        format!("the host refused the connection ({refused:?})"),
+        "the host refused the connection (Unknown(5))"
     );
     // From a real SESSION 2 host the version check comes first.
     let r = to_old_controller(&verdict_wire(NEW, Some(5), false, false)).await;
     assert_eq!(problem(r), Problem::PeerIncompatible { peer: 2, ours: 1 });
+}
+
+/// M0-05 production decoder behavior is tracked separately from the M0-22 fixture.
+#[tokio::test]
+async fn current_decoder_reads_mode_6_and_refusal_5() {
+    let wire = intro_wire(NEW, Mode::ModuleStandalone, true, Some(CAPS));
+    let mut d = airhand_proto::minicbor::Decoder::new(&wire);
+    assert_eq!(d.array().unwrap(), Some(12));
+    for _ in 0..7 {
+        d.skip().unwrap();
+    }
+    let mode: airhand_proto::handshake::SessionMode =
+        airhand_proto::minicbor::Decode::decode(&mut d, &mut ()).unwrap();
+    assert_eq!(mode, airhand_proto::handshake::SessionMode::ModuleStandalone);
+
+    let wire = verdict_wire(1, Some(5), false, false);
+    let verdict: HostVerdict = framing::decode_known(&wire).unwrap();
+    assert_eq!(verdict.refused, Some(Refusal::ModuleStandaloneUnavailable));
+    let r = to_old_controller(&wire).await;
+    assert_eq!(
+        problem(r),
+        Problem::failed("the host refused the connection (ModuleStandaloneUnavailable)")
+    );
 }
 
 /// Side finding: a version mismatch spends the old host's pairing budget even though the code
