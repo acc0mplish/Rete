@@ -49,8 +49,8 @@
 
 | ID | GitHub | 제목 | 상태 |
 |---|---|---|---|
-| E-05 | [#9](https://github.com/acc0mplish/Rete/issues/9) | PRD-3 audience 합성·폐기 stale·번들 생략 의미론의 M1 잔여 (M1 선행) | 열림 |
-| E-06 | [#10](https://github.com/acc0mplish/Rete/issues/10) | PRD-3 감사 앵커·삭제 단위, 픽스처 코퍼스 형식 (M1 선행) | 열림 |
+| E-05 | [#9](https://github.com/acc0mplish/Rete/issues/9) | PRD-3 audience 합성·폐기 stale·번들 생략 의미론의 M1 잔여 (M1 선행) | 완료 |
+| E-06 | [#10](https://github.com/acc0mplish/Rete/issues/10) | PRD-3 감사 앵커·삭제 단위, 픽스처 코퍼스 형식 (M1 선행) | 완료 |
 
 ## M1/M4 이관 이슈 (5)
 
