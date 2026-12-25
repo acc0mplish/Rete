@@ -28,20 +28,14 @@ Wayland 被控端走桌面门户时还需要 `sudo apt install pipewire gstreame
 
 ### 服务器地址和证书指纹
 
-构建时用环境变量 `AIRHAND_SERVER` 和 `AIRHAND_SERVER_FP` 设置，也可以修改 `client/build-identity.json` 里的默认服务器：
+构建时用环境变量 `AIRHAND_SERVER` 和 `AIRHAND_SERVER_FP` 设置，也可以直接修改 `client/src-tauri/src/config.rs` 里的默认值：
 
-- 不设置 `AIRHAND_SERVER` 时连接 `client/build-identity.json` 里的 `default_server`（默认 `127.0.0.1:4433`）
+- 不设置 `AIRHAND_SERVER` 时连接 `127.0.0.1:4433`
 - 指纹的格式不对（不是 64 位十六进制，允许用 `:` 或空格分隔）时构建会直接报错
 - 它们只是默认值，装好之后 `config.toml` 里的 `server`、`server_fp` 优先（也可以在控制台里点服务器状态修改，见[配置文件](usage.zh-CN.md#配置文件)）。那里的 `server_fp` 写错了会拒绝所有连接，而不是不校验
 
 > [!NOTE]
 > `AIRHAND_SERVER_FP` 留空时，客户端第一次连上服务器时记住它的证书（`config.toml` 里的 `[server_trust]`），之后证书变了就拒绝连接（首次连接时信任，控制台的服务器详情里显示“首次连接时信任”）。只有第一次连接防不了中间人，正式发布时请固定指纹。服务器有意换了证书时，在控制台的服务器详情里填上新证书的指纹，或者删掉 `config.toml` 里的 `[server_trust]`。
-
-### 桌面版构建身份
-
-基础桌面版的产品身份来自单一配置 `client/build-identity.json`：产品名、bundle ID、应用信息标识符（`application_id`、`data_path`、`service_identifier`、`virtual_device_identifier`）、默认服务器、更新通道前缀和更新安装包名模板。`client/src-tauri/build.rs` 与 `client/scripts/white-label-tauri.mjs` 在构建时严格校验它，并据此生成 Tauri 的产品名/标识符覆盖配置和 Rust 构建常量。白标构建配置（`AIRHAND_WHITE_LABEL_CONFIG`）叠加在其上，其品牌字段优先。
-
-请使用 `npm run tauri build` / `npm run tauri dev`（包装脚本），不要直接调用 Tauri CLI，这样生成的构建身份覆盖配置才会传给 CLI。
 
 ### 自动更新
 

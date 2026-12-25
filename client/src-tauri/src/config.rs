@@ -3051,7 +3051,7 @@ mod tests {
         assert!(text.contains("# 我的服务器\nserver = \"relay.example.net:4433\""));
     }
 
-    /// macOS 的配置目录以 bundle ID 命名，要和 build-identity 生成的 Tauri 覆盖配置一致
+    /// macOS config directory is named after the bundle ID and must match the generated Tauri identity override.
     #[test]
     fn bundle_id_matches_effective_tauri_identity() {
         let override_json =
