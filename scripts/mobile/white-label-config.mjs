@@ -21,10 +21,14 @@
 // then the checked-in client/build-identity.json.
 import { spawnSync } from "node:child_process";
 import {
+  closeSync,
   copyFileSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -95,6 +99,70 @@ function failBaseIdentity(message, source = null) {
   fail(
     `invalid base build identity${source ? ` ${source}` : ""}: ${message}`,
   );
+}
+
+const PNG_SIGNATURE = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+]);
+const XCODE_VARIABLE_EXPANSION_RE = /\$[({]/;
+const ANDROID_RESOURCE_REFERENCE_RE = /^\s*[@?]/;
+
+function canonicalPath(value) {
+  try {
+    return realpathSync(value);
+  } catch {
+    return path.resolve(value);
+  }
+}
+
+/**
+ * True when this module is the Node entrypoint, resolving symlinked script
+ * paths (Node loads the realpath while argv[1] keeps the symlink path).
+ */
+export function isMainModule(
+  argv1 = process.argv[1],
+  moduleUrl = import.meta.url,
+) {
+  if (typeof argv1 !== "string" || argv1 === "") return false;
+  return canonicalPath(argv1) === canonicalPath(fileURLToPath(moduleUrl));
+}
+
+/** Mobile staging copies icon bytes into `.png` slots; require PNG content. */
+function requirePngAsset(filePath, label) {
+  let header;
+  try {
+    const fd = openSync(filePath, "r");
+    try {
+      header = Buffer.alloc(PNG_SIGNATURE.length);
+      const bytesRead = readSync(fd, header, 0, header.length, 0);
+      header = header.subarray(0, bytesRead);
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    fail(
+      `cannot read white-label ${label} asset ${filePath}: ${error instanceof Error ? error.message : error}`,
+    );
+  }
+  if (!header.equals(PNG_SIGNATURE)) {
+    fail(
+      `white-label ${label} asset must be a PNG image for mobile builds: ${filePath}`,
+    );
+  }
+}
+
+function requireNoXcodeExpansion(value, label) {
+  if (XCODE_VARIABLE_EXPANSION_RE.test(value)) {
+    fail(
+      `${label} must not contain xcodebuild variable expansion syntax (such as $(VAR) or \${VAR})`,
+    );
+  }
+}
+
+function requireNoAndroidResourceReference(value, label) {
+  if (ANDROID_RESOURCE_REFERENCE_RE.test(value)) {
+    fail(`${label} must not start with @ or ? (Android resource reference)`);
+  }
 }
 
 function requireScalarString(plan, field, sourceField) {
@@ -490,7 +558,15 @@ export function validatePlan(plan) {
   const values = {};
   for (const [field, sourceField] of REQUIRED_STRING_FIELDS) {
     values[field] = requireScalarString(plan, field, sourceField);
+    requireNoXcodeExpansion(
+      values[field],
+      `white-label plan field ${field} (${sourceField})`,
+    );
   }
+  requireNoAndroidResourceReference(
+    values.displayName,
+    "white-label plan field displayName (display_name)",
+  );
   const assets = plan.assets;
   if (!assets || typeof assets !== "object" || Array.isArray(assets)) {
     fail("white-label plan field assets is missing or invalid");
@@ -588,6 +664,8 @@ export function resolveWhiteLabel({
   if (planValues.logoFile && !logoPath) {
     fail(`white-label logo asset not found: ${planValues.logoFile} (plan ${planPath}, assets ${resolvedAssetsDir})`);
   }
+  requirePngAsset(iconPath, "icon");
+  if (logoPath) requirePngAsset(logoPath, "logo");
   return {
     planned: true,
     ...planValues,
@@ -625,6 +703,10 @@ function escapeJavaProperty(value) {
 
 /** Java `.properties` document consumed by Android Gradle. */
 export function gradleProperties(resolved) {
+  requireNoAndroidResourceReference(
+    resolved.displayName,
+    "Android app_name displayName",
+  );
   const entries = {
     planned: resolved.planned ? "true" : "false",
     brandId: resolved.brandId,
@@ -656,6 +738,7 @@ function writeJson(file, value) {
 }
 
 function stageIosAppIcon(iconPath, stageRoot) {
+  requirePngAsset(iconPath, "icon");
   const targetDir = path.join(stageRoot, "Airhand", "Assets.xcassets", "WhiteLabelIcon.appiconset");
   rmSync(targetDir, { recursive: true, force: true });
   mkdirSync(targetDir, { recursive: true });
@@ -675,6 +758,7 @@ function stageIosAppIcon(iconPath, stageRoot) {
 }
 
 function stageIosLogo(logoPath, stageRoot) {
+  requirePngAsset(logoPath, "logo");
   const targetDir = path.join(stageRoot, "Airhand", "Assets.xcassets", "WhiteLabelLogo.imageset");
   rmSync(targetDir, { recursive: true, force: true });
   mkdirSync(targetDir, { recursive: true });
@@ -707,6 +791,15 @@ export function xcodeArgs(resolved, { stageRoot = null } = {}) {
         settings.AIRHAND_LOGO_NAME = ASSET_DEFAULTS.whiteLabelLogoName;
       }
     }
+  }
+  for (const [key, value] of Object.entries(settings)) {
+    if (typeof value !== "string") {
+      fail(`xcode build setting ${key} must be a string`);
+    }
+    if (/[\u0000-\u001f\u007f]/.test(value)) {
+      fail(`xcode build setting ${key} contains a control character`);
+    }
+    requireNoXcodeExpansion(value, `xcode build setting ${key}`);
   }
   return (
     Object.entries(settings)
@@ -765,7 +858,7 @@ export function main(argv = process.argv.slice(2)) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule()) {
   try {
     main();
   } catch (error) {

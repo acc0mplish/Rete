@@ -20,6 +20,18 @@ export PATH="$HOME/.cargo/bin:$PATH"
 # build plan): one source for bundle id, display name, default server, update
 # metadata and branding assets (see scripts/mobile/README.md).
 HELPER="$REPO_ROOT/scripts/mobile/white-label-config.mjs"
+run_identity_helper() {
+  local output
+  if ! output="$(node "$HELPER" "$@")"; then
+    echo "platform identity resolution failed: node $HELPER $*" >&2
+    exit 1
+  fi
+  if [[ ! "$output" =~ [^[:space:]] ]]; then
+    echo "platform identity resolution produced empty output: node $HELPER $*" >&2
+    exit 1
+  fi
+  printf '%s\n' "$output"
+}
 IDENTITY_ARGS=()
 if [ -n "${AIRHAND_WHITE_LABEL_PLAN:-}" ]; then
   IDENTITY_ARGS+=(--plan "$AIRHAND_WHITE_LABEL_PLAN")
@@ -27,11 +39,16 @@ fi
 if [ -n "${AIRHAND_BUILD_IDENTITY:-}" ]; then
   IDENTITY_ARGS+=(--base-identity "$AIRHAND_BUILD_IDENTITY")
 fi
-IDENTITY_SERVER="$(node "$HELPER" value ${IDENTITY_ARGS[@]+"${IDENTITY_ARGS[@]}"} --field defaultServer)"
+IDENTITY_SERVER="$(run_identity_helper value ${IDENTITY_ARGS[@]+"${IDENTITY_ARGS[@]}"} --field defaultServer)"
 WL_ARGS=()
-WL_CONFIG="$(node "$HELPER" xcode-args ${IDENTITY_ARGS[@]+"${IDENTITY_ARGS[@]}"} --stage-root "$IOS_DIR")"
+WL_CONFIG="$(run_identity_helper xcode-args ${IDENTITY_ARGS[@]+"${IDENTITY_ARGS[@]}"} --stage-root "$IOS_DIR")"
 while IFS= read -r line; do
-  [ -n "$line" ] && WL_ARGS+=("$line")
+  [ -n "$line" ] || continue
+  if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+    echo "platform identity resolver returned invalid xcodebuild setting: $line" >&2
+    exit 1
+  fi
+  WL_ARGS+=("$line")
 done <<< "$WL_CONFIG"
 
 XCODEGEN="$(command -v xcodegen || echo "$HOME/airhand-ios-setup/xcodegen/bin/xcodegen")"

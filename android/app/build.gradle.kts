@@ -53,11 +53,25 @@ fun runWhiteLabelHelper(vararg args: String): String {
     } catch (e: java.io.IOException) {
         throw IllegalStateException("platform identity resolution requires Node.js (node) to be available: ${e.message}", e)
     }
-    val stdout = process.inputStream.bufferedReader().readText()
-    val stderr = process.errorStream.bufferedReader().readText()
+    // Drain stdout and stderr concurrently; reading one to EOF first can deadlock
+    // the helper when the other pipe fills up.
+    val stdout = StringBuilder()
+    val stderr = StringBuilder()
+    val stdoutReader = Thread {
+        process.inputStream.bufferedReader().use { reader -> stdout.append(reader.readText()) }
+    }
+    val stderrReader = Thread {
+        process.errorStream.bufferedReader().use { reader -> stderr.append(reader.readText()) }
+    }
+    stdoutReader.start()
+    stderrReader.start()
     val exit = process.waitFor()
-    require(exit == 0) { "platform identity resolution failed (exit $exit): ${stderr.trim()}" }
-    return stdout
+    stdoutReader.join()
+    stderrReader.join()
+    require(exit == 0) { "platform identity resolution failed (exit $exit): ${stderr.toString().trim()}" }
+    val output = stdout.toString()
+    require(output.isNotBlank()) { "platform identity resolution produced empty output" }
+    return output
 }
 
 val whiteLabelPlanRaw = setting("airhand.whiteLabelPlan", "AIRHAND_WHITE_LABEL_PLAN")
@@ -66,8 +80,16 @@ val whiteLabelBaseIdentityRaw = setting("airhand.buildIdentity", "AIRHAND_BUILD_
 val whiteLabelHelperArgs = mutableListOf("gradle-properties")
 whiteLabelPlanFile?.let { whiteLabelHelperArgs += listOf("--plan", it.absolutePath) }
 whiteLabelBaseIdentityRaw?.let { whiteLabelHelperArgs += listOf("--base-identity", it) }
+val whiteLabelHelperOutput = runWhiteLabelHelper(*whiteLabelHelperArgs.toTypedArray())
 val whiteLabelProps = Properties().apply {
-    load(StringReader(runWhiteLabelHelper(*whiteLabelHelperArgs.toTypedArray())))
+    try {
+        load(StringReader(whiteLabelHelperOutput))
+    } catch (e: IllegalArgumentException) {
+        throw IllegalStateException("platform identity resolution returned invalid properties: ${e.message}", e)
+    }
+    require(getProperty("displayName")?.isNotBlank() == true) {
+        "platform identity resolution returned invalid output (missing displayName)"
+    }
 }
 fun whiteLabelValue(key: String): String? = whiteLabelProps.getProperty(key)?.takeIf { it.isNotBlank() }
 fun requiredWhiteLabelValue(key: String): String =

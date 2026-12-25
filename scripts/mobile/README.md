@@ -35,7 +35,11 @@ cargo run --quiet --manifest-path crates/airhand-entitlement/Cargo.toml \
 Keep the emitted `assets/` directory next to `plan.json` (or set
 `AIRHAND_WHITE_LABEL_ASSETS_DIR`). `scripts/mobile/white-label-config.mjs`
 resolves `assets/<assets.iconFile>` and the optional logo, or falls back to
-`iconAsset` / `logoAsset` under `AIRHAND_WHITE_LABEL_ROOT`.
+`iconAsset` / `logoAsset` under `AIRHAND_WHITE_LABEL_ROOT`. Mobile builds stage
+both assets into `.png` slots, so the resolver validates PNG magic bytes and
+fails explicitly for other formats. Plan values reject Xcode variable-expansion
+syntax (`$(VAR)` / `${VAR}`), and `displayName` must not start with Android's
+`@` / `?` resource-reference prefixes.
 
 ## Android
 

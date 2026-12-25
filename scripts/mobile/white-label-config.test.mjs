@@ -1,7 +1,15 @@
 // Platform build-plan resolution tests (M2/M4 identifier single source).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +26,8 @@ import {
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(HERE, "white-label-config.mjs");
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const JPEG_SIGNATURE = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
 
 const PLAN = {
   brandId: "acme",
@@ -45,8 +55,8 @@ function tempPlanDir() {
   const dir = mkdtempSync(path.join(tmpdir(), "white-label-platform-"));
   const assets = path.join(dir, "assets");
   mkdirSync(assets, { recursive: true });
-  writeFileSync(path.join(assets, "icon.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]));
-  writeFileSync(path.join(assets, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 4, 5]));
+  writeFileSync(path.join(assets, "icon.png"), PNG_SIGNATURE);
+  writeFileSync(path.join(assets, "logo.png"), PNG_SIGNATURE);
   writeFileSync(path.join(dir, "plan.json"), JSON.stringify(PLAN));
   return dir;
 }
@@ -417,5 +427,120 @@ test("CLI exposes resolved values and fails on invalid plans", () => {
     assert.equal(BASE.iosBundleId, "app.airhand.ios");
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI entrypoint guard works when invoked through a symlink", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "white-label-symlink-"));
+  try {
+    const link = path.join(dir, "white-label-config-link.mjs");
+    symlinkSync(CLI, link);
+    const result = spawnSync(
+      process.execPath,
+      [link, "value", "--field", "displayName"],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          AIRHAND_WHITE_LABEL_PLAN: "",
+          AIRHAND_BUILD_IDENTITY: "",
+        },
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), "Airhand");
+
+    const planDir = tempPlanDir();
+    try {
+      const gradle = spawnSync(
+        process.execPath,
+        [link, "gradle-properties", "--plan", path.join(planDir, "plan.json")],
+        { encoding: "utf8" },
+      );
+      assert.equal(gradle.status, 0, gradle.stderr);
+      assert.match(gradle.stdout, /^displayName=Acme Remote$/m);
+    } finally {
+      rmSync(planDir, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mobile icon and logo staging requires PNG content", () => {
+  const dir = tempPlanDir();
+  try {
+    writeFileSync(path.join(dir, "assets", "icon.png"), JPEG_SIGNATURE);
+    assert.throws(
+      () => resolveWhiteLabel({ planPathRaw: path.join(dir, "plan.json") }),
+      /white-label icon asset must be a PNG image for mobile builds/,
+    );
+    writeFileSync(path.join(dir, "assets", "icon.png"), PNG_SIGNATURE);
+    writeFileSync(path.join(dir, "assets", "logo.png"), JPEG_SIGNATURE);
+    assert.throws(
+      () => resolveWhiteLabel({ planPathRaw: path.join(dir, "plan.json") }),
+      /white-label logo asset must be a PNG image for mobile builds/,
+    );
+    writeFileSync(path.join(dir, "assets", "logo.png"), PNG_SIGNATURE);
+
+    // Direct staging calls validate too, before touching the asset catalog.
+    const resolved = {
+      ...resolveWhiteLabel({ planPathRaw: path.join(dir, "plan.json") }),
+      logoPath: null,
+    };
+    writeFileSync(path.join(dir, "assets", "icon.png"), JPEG_SIGNATURE);
+    resolved.iconPath = path.join(dir, "assets", "icon.png");
+    const stageRoot = path.join(dir, "ios");
+    assert.throws(
+      () => xcodeArgs(resolved, { stageRoot }),
+      /white-label icon asset must be a PNG image for mobile builds/,
+    );
+    assert.ok(!existsSync(path.join(stageRoot, "Airhand", "Assets.xcassets", "WhiteLabelIcon.appiconset")));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("plan values reject xcodebuild variable expansion and Android resource references", () => {
+  assert.throws(
+    () => validatePlan({ ...PLAN, displayName: "Acme $(PRODUCT_NAME)" }),
+    /displayName.*xcodebuild variable expansion/,
+  );
+  assert.throws(
+    () => validatePlan({ ...PLAN, displayName: "Acme ${VERSION}" }),
+    /displayName.*xcodebuild variable expansion/,
+  );
+  assert.throws(
+    () => validatePlan({ ...PLAN, dataPath: "acme$(BRAND)" }),
+    /dataPath.*xcodebuild variable expansion/,
+  );
+  assert.throws(
+    () => validatePlan({ ...PLAN, displayName: "@string/app_name" }),
+    /displayName.*must not start with @ or \?/,
+  );
+  assert.throws(
+    () => validatePlan({ ...PLAN, displayName: "?attr/title" }),
+    /displayName.*must not start with @ or \?/,
+  );
+  assert.throws(
+    () =>
+      gradleProperties({
+        ...BASE,
+        ...validatePlan(PLAN),
+        displayName: "@string/app_name",
+      }),
+    /displayName.*must not start with @ or \?/,
+  );
+  assert.throws(
+    () => xcodeArgs({ ...BASE, displayName: "Airhand $(PRODUCT_NAME)" }),
+    /AIRHAND_DISPLAY_NAME.*xcodebuild variable expansion/,
+  );
+
+  // Normal display names, including non-ASCII and punctuation, stay valid.
+  for (const displayName of ["Acme Remote", "Acme $Remote", "아크미 리모트", "Acme & Co."]) {
+    const values = validatePlan({ ...PLAN, displayName });
+    assert.equal(values.displayName, displayName);
+    assert.match(xcodeArgs({ ...BASE, ...values, planned: true }), /^AIRHAND_DISPLAY_NAME=/m);
+    assert.match(gradleProperties({ ...BASE, ...values, planned: true }), /^displayName=/m);
   }
 });
