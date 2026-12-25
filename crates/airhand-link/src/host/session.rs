@@ -1448,6 +1448,23 @@ mod tests {
                 .map(|b| framing::decode_known(&b[framing::PREFIX..]).unwrap())
                 .collect()
         }
+
+        /// `f`를 만족하는 메시지를 받을 때까지 기다리고, 그동안 받은 것을 모두 돌려준다.
+        ///
+        /// `settle`의 고정된 양보 횟수만으로는 부족하다: 터미널 열기는 블로킹
+        /// 스레드에서 셸을 여는 일을 기다리므로 CI 부하가 높으면 몇 번의
+        /// 양보보다 훨씬 오래 걸릴 수 있다.
+        async fn until(&mut self, f: impl Fn(&HostMsg) -> bool) -> Vec<HostMsg> {
+            let mut all = Vec::new();
+            for _ in 0..500 {
+                all.extend(self.received().await);
+                if all.iter().any(&f) {
+                    return all;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            panic!("didn't get the expected message: {all:?}");
+        }
     }
 
     /// 从记录里拿掉 `c`（和别的谁先谁后不一定的），没有就失败
@@ -2535,11 +2552,12 @@ mod tests {
     async fn snapshot_path_local_disable_kills_terminal_shell_and_forbids_resume() {
         use crate::host::terminal::{Pty, PtyControl, Shells, SpawnError};
         use airhand_proto::terminal::{TermEvent, TermRequest, TermSize};
-        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
         #[derive(Default)]
         struct FakeShells {
             killed: Arc<AtomicBool>,
+            spawned: AtomicUsize,
         }
         struct FakeControl {
             killed: Arc<AtomicBool>,
@@ -2566,6 +2584,11 @@ mod tests {
         }
         impl Shells for FakeShells {
             fn spawn(&self, _: TermSize) -> Result<Pty, SpawnError> {
+                // CI에서 느린 블로킹 셸 열기를 재현한다: 고정 양보 횟수로는
+                // 메시지 큐를 너무 일찍 비우게 된다.
+                if self.spawned.fetch_add(1, Ordering::SeqCst) == 1 {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
                 let exited = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
                 Ok(Pty {
                     reader: Box::new(std::io::empty()),
@@ -2605,15 +2628,13 @@ mod tests {
             resume: None,
         })))
         .await;
-        h.settle().await;
-        let opened = h.received().await;
-        assert!(
-            opened.iter().any(|message| matches!(
+        h.until(|message| {
+            matches!(
                 message,
                 HostMsg::Terminal(Some(TermEvent::Opened { id: 1, .. }))
-            )),
-            "{opened:?}"
-        );
+            )
+        })
+        .await;
         assert_eq!(host.count(), 1);
         h.send(ControllerMsg::Terminal(Some(TermRequest::DetachAll)))
             .await;
@@ -2626,15 +2647,13 @@ mod tests {
             resume: None,
         })))
         .await;
-        h.settle().await;
-        let opened = h.received().await;
-        assert!(
-            opened.iter().any(|message| matches!(
+        h.until(|message| {
+            matches!(
                 message,
                 HostMsg::Terminal(Some(TermEvent::Opened { id: 2, .. }))
-            )),
-            "{opened:?}"
-        );
+            )
+        })
+        .await;
         assert_eq!(host.count(), 2);
 
         hub.send(EnforcementSignal::LocalRuntimeDisabled {
