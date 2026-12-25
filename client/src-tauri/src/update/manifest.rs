@@ -3,7 +3,8 @@
 //!
 //! White-label builds add optional signed brand fields to the same
 //! `airhand-update-v1` P-256 JSON envelope (`brand_id`, `profile`, `channel`,
-//! `signing_key_id`). Base manifests keep the original shape and asset name
+//! `signing_key_id`). Base manifests keep the original shape and the update
+//! asset template from `client/build-identity.json`
 //! (`Airhand_<version>_<target>`); branded manifests must match the embedded
 //! white-label build setting and the brand's registered update key.
 
@@ -143,7 +144,7 @@ pub(super) fn verify_with(
             {
                 return None;
             }
-            let name = format!("Airhand_{version}_{suffix}");
+            let name = crate::build_info::update_asset_name(&version, suffix);
             let file = signed.assets.get(&name)?;
             (name, file)
         }

@@ -1,5 +1,6 @@
 fn main() {
-    white_label_build();
+    let base_tauri_config = base_identity_build();
+    white_label_build(base_tauri_config);
     // Media Foundation 延迟加载：Windows N/KN 版（未装媒体功能包）没有 mfplat.dll，
     // 延迟加载后程序仍能启动，并自动回退到软件编码。
     let target = std::env::var("TARGET").unwrap_or_default();
@@ -133,11 +134,57 @@ fn awdl_helper() {
     assert!(status.success(), "compiling {src} failed");
 }
 
+/// Loads the checked-in base desktop build identity (`client/build-identity.json`)
+/// through the shared strict loader and emits the base Rust constants and Tauri
+/// configuration override. Returns the merged `TAURI_CONFIG` value so a
+/// white-label setting can be layered on top without losing existing keys.
+fn base_identity_build() -> String {
+    use airhand_entitlement as entitlement;
+    use std::path::PathBuf;
+
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
+    let manifest_dir =
+        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let config_path = manifest_dir
+        .parent()
+        .expect("client/src-tauri has a client parent")
+        .join("build-identity.json");
+    println!("cargo:rerun-if-changed={}", config_path.display());
+
+    let config = entitlement::load_build_identity_config(&config_path).unwrap_or_else(|error| {
+        panic!(
+            "invalid base build identity {}: {error}",
+            config_path.display()
+        )
+    });
+    let source = entitlement::render_base_identity_constants(&config)
+        .unwrap_or_else(|error| panic!("failed to render base build identity constants: {error}"));
+    std::fs::write(out_dir.join("base_identity.rs"), source)
+        .expect("write base build identity constants");
+
+    let existing = std::env::var("TAURI_CONFIG").ok();
+    let merged = entitlement::merge_base_tauri_config_json(existing.as_deref(), &config)
+        .unwrap_or_else(|error| {
+            panic!("failed to merge base build identity Tauri config: {error}")
+        });
+    std::fs::write(out_dir.join("build_identity_tauri.conf.json"), &merged)
+        .expect("write effective Tauri identity override");
+    // tauri_build::build() below reads TAURI_CONFIG from this process, and
+    // rustc-env makes the same merged value visible to generate_context!.
+    // SAFETY: the build script is single-threaded at this point.
+    unsafe {
+        std::env::set_var("TAURI_CONFIG", &merged);
+    }
+    println!("cargo:rustc-env=TAURI_CONFIG={merged}");
+    merged
+}
+
 /// Loads the optional white-label build setting through the M4 core loader
-/// and emits the build constants and Tauri configuration override.
-fn white_label_build() {
-    use std::path::{Path, PathBuf};
+/// and emits the build constants and Tauri configuration override on top of
+/// the base build identity.
+fn white_label_build(base_tauri_config: String) {
     use airhand_entitlement::white_label_build as emitter;
+    use std::path::{Path, PathBuf};
 
     println!("cargo:rustc-check-cfg=cfg(airhand_white_label)");
     println!("cargo:rerun-if-env-changed=AIRHAND_WHITE_LABEL_CONFIG");
@@ -197,10 +244,13 @@ fn white_label_build() {
     println!("cargo:rustc-cfg=airhand_white_label");
 
     let existing = std::env::var("TAURI_CONFIG").ok();
-    let merged = emitter::merge_tauri_config_json(existing.as_deref(), &config)
+    let existing = existing.as_deref().unwrap_or(base_tauri_config.as_str());
+    let merged = emitter::merge_tauri_config_json(Some(existing), &config)
         .unwrap_or_else(|error| panic!("failed to merge white-label Tauri config: {error}"));
     std::fs::write(out_dir.join("white_label_tauri.conf.json"), &merged)
         .expect("write white-label Tauri override marker");
+    std::fs::write(out_dir.join("build_identity_tauri.conf.json"), &merged)
+        .expect("write effective Tauri identity override");
     println!("cargo:rerun-if-changed={}", config_path.display());
     println!(
         "cargo:rerun-if-changed={}",

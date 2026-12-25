@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "product_name": "Airhand",
+  "bundle_id": "app.airhand.client",
+  "application_id": "app.airhand.android",
+  "data_path": "airhand",
+  "service_identifier": "Airhand",
+  "virtual_device_identifier": "airhand-virtual-display",
+  "default_server": "127.0.0.1:4433",
+  "update_channel_prefix": "stable",
+  "update_asset_name": "Airhand_{version}_{target}"
+}

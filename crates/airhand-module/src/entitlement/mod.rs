@@ -22,11 +22,15 @@
 //!
 //! [`IdentityCrypto`]: crate::identity::IdentityCrypto
 
+pub mod build_identity;
 pub mod hooks;
 pub mod token;
 pub mod update;
 pub mod white_label;
 
+pub use build_identity::{
+    BUILD_IDENTITY_SCHEMA_VERSION, BuildIdentityConfig, BuildIdentityError, BuildIdentityRule,
+};
 pub use hooks::{EntitlementHookDispatch, HookInvocation, dispatch_entitlement_expire};
 pub use token::{
     AbsentReason, ENTITLEMENT_SIGNATURE_DOMAIN, EntitlementVerdict, EntitlementVerifyContext,

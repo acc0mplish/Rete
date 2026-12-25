@@ -11,8 +11,8 @@
 //! * the key ID must equal `update_signing_key_id` in the white-label build
 //!   setting and `signing_key_id` in the signed update manifest.
 //!
-//! Base builds have no embedded build setting and keep using the existing
-//! `Airhand_<version>_<target>` manifest path unchanged.
+//! Base builds have no embedded white-label setting and use the update asset
+//! template from `client/build-identity.json` (`Airhand_<version>_<target>`).
 
 use std::fmt;
 

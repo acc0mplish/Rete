@@ -50,12 +50,13 @@ pub mod wayland;
 
 /// 编译进程序的中转服务器地址 `host:port`（UDP），`config.toml` 里没有设置时使用。
 /// A white-label build setting supplies the brand default server; base builds
-/// keep the existing `AIRHAND_SERVER` build override.
+/// read `client/build-identity.json` and keep the existing `AIRHAND_SERVER`
+/// build override.
 pub const DEFAULT_SERVER: &str = match crate::build_info::WHITE_LABEL_DEFAULT_SERVER {
     Some(v) => v,
     None => match option_env!("AIRHAND_SERVER") {
         Some(v) => v,
-        None => "127.0.0.1:4433",
+        None => crate::build_info::BASE_DEFAULT_SERVER,
     },
 };
 
@@ -3050,19 +3051,20 @@ mod tests {
         assert!(text.contains("# 我的服务器\nserver = \"relay.example.net:4433\""));
     }
 
-    /// macOS 的配置目录以 bundle ID 命名，要和 tauri.conf.json 一致
+    /// macOS 的配置目录以 bundle ID 命名，要和 build-identity 生成的 Tauri 覆盖配置一致
     #[test]
-    fn bundle_id_matches_tauri_conf() {
-        if crate::build_info::WHITE_LABEL_BUILD {
-            let override_json = include_str!(concat!(env!("OUT_DIR"), "/white_label_tauri.conf.json"));
-            assert!(
-                override_json.contains(&format!("\"identifier\":\"{BUNDLE_ID}\"")),
-                "white-label override must carry the effective bundle ID: {override_json}"
-            );
-        } else {
-            let conf = include_str!("../tauri.conf.json");
-            assert!(conf.contains(&format!("\"identifier\": \"{BUNDLE_ID}\"")));
-        }
+    fn bundle_id_matches_effective_tauri_identity() {
+        let override_json =
+            include_str!(concat!(env!("OUT_DIR"), "/build_identity_tauri.conf.json"));
+        let value: serde_json::Value = serde_json::from_str(override_json).unwrap();
+        assert_eq!(value["identifier"], BUNDLE_ID);
+        assert_eq!(value["productName"], crate::build_info::PRODUCT_NAME);
+
+        // The static Tauri config must not duplicate the base identity values.
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert!(conf.get("identifier").is_none());
+        assert!(conf.get("productName").is_none());
     }
 
     #[cfg(target_os = "linux")]

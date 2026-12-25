@@ -7,6 +7,10 @@
 //! * [`crypto`]: real SHA-256/Ed25519 implementation of the core port;
 //! * [`signer`]: local `ui.branding` token signer helper;
 //! * [`token_file`]: offline token file verification (no phone-home);
+//! * [`build_identity`]: strict single-document JSON loader for the base
+//!   desktop build identity;
+//! * [`build_identity_build`]: Tauri override and Rust constant generation
+//!   for the base desktop build identity;
 //! * [`white_label`]: strict single-document JSON loader and local asset
 //!   reader;
 //! * [`white_label_build`]: build-time plan, Tauri override, asset copying
@@ -16,11 +20,14 @@
 //! The `airhand-entitlement-tool` binary exposes `key-id`, `sign` and
 //! `verify` subcommands for local fixture issuance and verification.
 //! `airhand-white-label-build` emits the build artifacts for one optional
-//! white-label build setting.
+//! white-label build setting. `airhand-build-identity` validates the base
+//! desktop build identity and emits its Tauri override.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod build_identity;
+pub mod build_identity_build;
 pub mod crypto;
 pub mod hex;
 pub mod signer;
@@ -28,6 +35,14 @@ pub mod token_file;
 pub mod white_label;
 pub mod white_label_build;
 
+pub use build_identity::{
+    MAX_BUILD_IDENTITY_BYTES, BuildIdentityLoadError, load_build_identity_config,
+    parse_build_identity_config_json,
+};
+pub use build_identity_build::{
+    BuildIdentityBuildError, BuildIdentityTauriOverride, base_tauri_config_override,
+    merge_base_tauri_config_json, render_base_asset_name, render_base_identity_constants,
+};
 pub use crypto::Ed25519Crypto;
 pub use signer::TokenSigner;
 pub use token_file::{

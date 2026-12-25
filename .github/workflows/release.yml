@@ -172,7 +172,7 @@ jobs:
         working-directory: client
         run: |
           npm ci --no-audit --no-fund
-          npx tauri build
+          node scripts/white-label-tauri.mjs build
 
       - name: Collect
         run: |
@@ -232,7 +232,7 @@ jobs:
         working-directory: client
         run: |
           npm ci --no-audit --no-fund
-          npx tauri build
+          node scripts/white-label-tauri.mjs build
 
       - name: Collect
         run: |
@@ -289,7 +289,7 @@ jobs:
         working-directory: client
         run: |
           npm ci --no-audit --no-fund
-          npx tauri build --target ${{ matrix.target }}
+          node scripts/white-label-tauri.mjs build --target ${{ matrix.target }}
 
       - name: Collect
         run: |

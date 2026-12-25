@@ -3,7 +3,20 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+// The base desktop build identity is the single source for base update asset names.
+export const baseBuildIdentity = JSON.parse(
+  readFileSync(fileURLToPath(new URL("../../client/build-identity.json", import.meta.url)), "utf8"),
+);
+if (
+  !baseBuildIdentity ||
+  baseBuildIdentity.schema_version !== 1 ||
+  typeof baseBuildIdentity.update_asset_name !== "string" ||
+  !baseBuildIdentity.update_asset_name
+) {
+  throw new Error("Invalid base build identity");
+}
 
 const platforms = [
   "windows-x64-setup.exe", "macos-arm64.dmg", "macos-x64.dmg",
@@ -35,15 +48,11 @@ export function keyIdFromPublicKey(base64Spki) {
   return createHash("sha256").update(point).digest().subarray(0, 16).toString("hex");
 }
 
-export function renderAssetName(template, fields) {
+function renderTemplate(template, placeholders) {
   if (typeof template !== "string" || !template || template.length > 128 ||
       !/^[A-Za-z0-9._{}-]+$/.test(template)) {
     throw new Error("Invalid update asset template");
   }
-  const placeholders = {
-    "{brand}": fields.brand, "{profile}": fields.profile,
-    "{version}": fields.version, "{target}": fields.target,
-  };
   let name = template;
   for (const [token, value] of Object.entries(placeholders)) {
     if (typeof value !== "string" || !/^[A-Za-z0-9._-]+$/.test(value) ||
@@ -59,6 +68,19 @@ export function renderAssetName(template, fields) {
     throw new Error("Invalid rendered update asset name");
   }
   return name;
+}
+
+export function renderAssetName(template, fields) {
+  return renderTemplate(template, {
+    "{brand}": fields.brand, "{profile}": fields.profile,
+    "{version}": fields.version, "{target}": fields.target,
+  });
+}
+
+export function renderBaseAssetName(version, target) {
+  return renderTemplate(baseBuildIdentity.update_asset_name, {
+    "{version}": version, "{target}": target,
+  });
 }
 
 // White-label build setting fields used to bind a signed manifest to one brand.
@@ -92,7 +114,7 @@ export function manifest(repo, version, privateKey, readAsset, brand = undefined
       ? renderAssetName(brand.asset_template, {
         brand: brand.brand_id, profile: brand.profile, version, target: platform,
       })
-      : `Airhand_${version}_${platform}`;
+      : renderBaseAssetName(version, platform);
     const file = readAsset(name);
     if (!file.length || file.length > 512 * 1024 * 1024) throw new Error(`Invalid size: ${name}`);
     assets[name] = { size: file.length, sha256: createHash("sha256").update(file).digest("hex") };

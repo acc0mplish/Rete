@@ -1,16 +1,13 @@
 //! Build-time product identity and white-label defaults.
 //!
-//! `client/src-tauri/build.rs` validates one optional white-label build
-//! setting through `airhand_entitlement::load_white_label_config` and writes
-//! the constants included below into `OUT_DIR`. When no build setting is
-//! supplied every white-label value is `None`, and the base product values in
-//! `airhand_module::entitlement` apply unchanged.
+//! `client/src-tauri/build.rs` validates the checked-in base desktop build
+//! identity (`client/build-identity.json`) and one optional white-label build
+//! setting through the M4 loaders, then writes the constants included below
+//! into `OUT_DIR`. White-label values take precedence; when no white-label
+//! build setting is supplied every white-label value is `None` and the
+//! generated base identity constants apply.
 
-use airhand_module::entitlement::{
-    AppInfo, BASE_APPLICATION_ID, BASE_BUNDLE_ID, BASE_DATA_PATH, BASE_DISPLAY_NAME,
-    BASE_SERVICE_IDENTIFIER, BASE_VIRTUAL_DEVICE_IDENTIFIER, MANUFACTURER, MIT_COPYRIGHT,
-    MIT_LICENSE_NOTICE,
-};
+use airhand_module::entitlement::{AppInfo, MANUFACTURER, MIT_COPYRIGHT, MIT_LICENSE_NOTICE};
 
 /// Validated white-label build data embedded by the build script.
 #[allow(dead_code)]
@@ -31,6 +28,7 @@ pub(crate) struct WhiteLabelData {
     pub default_server: &'static str,
 }
 
+include!(concat!(env!("OUT_DIR"), "/base_identity.rs"));
 include!(concat!(env!("OUT_DIR"), "/white_label.rs"));
 
 /// Desktop bundle identifier used by the build.
@@ -66,7 +64,7 @@ pub(crate) const VIRTUAL_DEVICE_IDENTIFIER: &str = match WHITE_LABEL_VIRTUAL_DEV
 /// Product display name used for window titles and fallbacks.
 pub(crate) const PRODUCT_NAME: &str = match WHITE_LABEL_PRODUCT_NAME {
     Some(value) => value,
-    None => BASE_DISPLAY_NAME,
+    None => BASE_PRODUCT_NAME,
 };
 
 /// Whether the compiled build embeds a validated white-label build setting.
@@ -80,7 +78,20 @@ pub(crate) fn app_info(version: &str) -> AppInfo {
 /// App-info data for an explicit optional white-label build data set.
 pub(crate) fn app_info_for(version: &str, white_label: Option<&WhiteLabelData>) -> AppInfo {
     let Some(data) = white_label else {
-        return AppInfo::base(version);
+        return AppInfo {
+            product_name: BASE_PRODUCT_NAME.to_owned(),
+            version: version.to_owned(),
+            manufacturer: MANUFACTURER,
+            mit_copyright: MIT_COPYRIGHT,
+            mit_license_notice: MIT_LICENSE_NOTICE,
+            bundle_id: BASE_BUNDLE_ID.to_owned(),
+            application_id: BASE_APPLICATION_ID.to_owned(),
+            data_path: BASE_DATA_PATH.to_owned(),
+            service_identifier: BASE_SERVICE_IDENTIFIER.to_owned(),
+            virtual_device_identifier: BASE_VIRTUAL_DEVICE_IDENTIFIER.to_owned(),
+            brand_id: None,
+            default_server: None,
+        };
     };
     AppInfo {
         product_name: data.product_name.to_owned(),
@@ -116,13 +127,35 @@ pub(crate) fn update_asset_name_for(
             .replace("{profile}", data.profile)
             .replace("{version}", version)
             .replace("{target}", suffix),
-        None => format!("Airhand_{version}_{suffix}"),
+        None => {
+            airhand_entitlement::render_base_asset_name(BASE_UPDATE_ASSET_TEMPLATE, version, suffix)
+        }
     }
 }
 
-/// Whether the compiled white-label channel defaults to prerelease updates.
+/// Whether the compiled build's default update channel is prerelease.
 pub(crate) const fn default_update_prerelease() -> bool {
-    WHITE_LABEL_UPDATE_PRERELEASE
+    if WHITE_LABEL_PRESENT {
+        WHITE_LABEL_UPDATE_PRERELEASE
+    } else {
+        BASE_UPDATE_PRERELEASE
+    }
+}
+
+/// Update channel prefix configured for the base desktop build, or derived
+/// from the embedded white-label channel.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn update_channel_prefix() -> &'static str {
+    match WHITE_LABEL_UPDATE_CHANNEL {
+        Some(channel) => {
+            if channel.starts_with("prerelease-") {
+                "prerelease"
+            } else {
+                "stable"
+            }
+        }
+        None => BASE_UPDATE_CHANNEL_PREFIX,
+    }
 }
 
 /// Brand/profile-qualified update channel carried by the build, if white-label.
@@ -169,6 +202,9 @@ mod tests {
         assert_eq!(SERVICE_IDENTIFIER, "Airhand");
         assert_eq!(VIRTUAL_DEVICE_IDENTIFIER, "airhand-virtual-display");
         assert_eq!(PRODUCT_NAME, "Airhand");
+        assert_eq!(BASE_UPDATE_CHANNEL_PREFIX, "stable");
+        assert_eq!(BASE_UPDATE_ASSET_TEMPLATE, "Airhand_{version}_{target}");
+        assert_eq!(update_channel_prefix(), "stable");
         assert!(!default_update_prerelease());
         assert_eq!(white_label_update_channel(), None);
 
@@ -182,6 +218,25 @@ mod tests {
             update_asset_name_for("1.2.3", "macos-arm64.dmg", None),
             "Airhand_1.2.3_macos-arm64.dmg"
         );
+    }
+
+    #[test]
+    fn base_identity_constants_match_checked_in_build_setting() {
+        let raw: serde_json::Value =
+            serde_json::from_str(include_str!("../../build-identity.json")).unwrap();
+        assert_eq!(raw["schema_version"], 1);
+        assert_eq!(raw["product_name"], BASE_PRODUCT_NAME);
+        assert_eq!(raw["bundle_id"], BASE_BUNDLE_ID);
+        assert_eq!(raw["application_id"], BASE_APPLICATION_ID);
+        assert_eq!(raw["data_path"], BASE_DATA_PATH);
+        assert_eq!(raw["service_identifier"], BASE_SERVICE_IDENTIFIER);
+        assert_eq!(
+            raw["virtual_device_identifier"],
+            BASE_VIRTUAL_DEVICE_IDENTIFIER
+        );
+        assert_eq!(raw["default_server"], BASE_DEFAULT_SERVER);
+        assert_eq!(raw["update_channel_prefix"], BASE_UPDATE_CHANNEL_PREFIX);
+        assert_eq!(raw["update_asset_name"], BASE_UPDATE_ASSET_TEMPLATE);
     }
 
     #[test]

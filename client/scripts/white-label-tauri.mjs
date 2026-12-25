@@ -1,30 +1,37 @@
 #!/usr/bin/env node
-// Tauri CLI wrapper that forwards --config for a white-label build setting.
+// Tauri CLI wrapper that forwards --config for the effective build identity.
 //
-// When AIRHAND_WHITE_LABEL_CONFIG is unset the arguments are forwarded
-// unchanged, so base builds behave exactly like `tauri ...`. When it is set,
-// the build setting is validated through the M4 loader and the generated
-// Tauri override is passed to `tauri build` / `tauri dev`.
+// When AIRHAND_WHITE_LABEL_CONFIG is set, the white-label build setting is
+// validated through the M4 loader and its generated Tauri override is passed
+// to `tauri build` / `tauri dev`. Otherwise the checked-in base desktop build
+// identity (`client/build-identity.json`) is validated and its override is
+// passed, so the base product name and bundle identifier come from one
+// setting too.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { generateBuildIdentity } from "./build-identity.mjs";
 import { generateWhiteLabel, tauriArgs } from "./white-label.mjs";
 
 const clientDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const rawConfig = process.env.AIRHAND_WHITE_LABEL_CONFIG?.trim();
 let args = process.argv.slice(2);
-if (rawConfig) {
-  try {
+try {
+  if (rawConfig) {
     const loaded = generateWhiteLabel({
       clientDir,
       configPathRaw: rawConfig,
       buildRootRaw: process.env.AIRHAND_WHITE_LABEL_ROOT,
     });
     args = tauriArgs(args, loaded.paths.tauriPath);
-  } catch (error) {
-    console.error(`white-label build failed: ${error instanceof Error ? error.message : error}`);
-    process.exit(1);
+  } else {
+    const loaded = generateBuildIdentity({ clientDir });
+    args = tauriArgs(args, loaded.paths.tauriPath);
   }
+} catch (error) {
+  const label = rawConfig ? "white-label build failed" : "build identity validation failed";
+  console.error(`${label}: ${error instanceof Error ? error.message : error}`);
+  process.exit(1);
 }
 
 const bin = process.platform === "win32" ? "tauri.cmd" : "tauri";

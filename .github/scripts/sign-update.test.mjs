@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { brandOptions, keyIdFromPublicKey, manifest, renderAssetName } from "./sign-update.mjs";
+import { brandOptions, keyIdFromPublicKey, manifest, renderAssetName, renderBaseAssetName } from "./sign-update.mjs";
 
 const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 const repo = "sqlpxc/airhand";
@@ -17,6 +17,11 @@ test("the shared desktop/Android fixture matches the publisher and verifies with
   const key = createPublicKey({ key: Buffer.from(fixture.key, "base64"), format: "der", type: "spki" });
   assert.equal(manifest(repo, "1.2.3", privateKey, asset).payload, fixture.payload);
   assert.ok(verify("sha256", Buffer.from(fixture.payload), key, Buffer.from(fixture.signature, "base64")));
+});
+
+test("base update asset names come from the checked-in build identity", () => {
+  assert.equal(renderBaseAssetName("1.2.3", "android.apk"), "Airhand_1.2.3_android.apk");
+  assert.equal(renderBaseAssetName("1.2.3-rc.4", "macos-arm64.dmg"), "Airhand_1.2.3-rc.4_macos-arm64.dmg");
 });
 
 test("release metadata and every installer are covered by the signature", () => {

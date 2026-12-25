@@ -28,14 +28,20 @@ Wayland hosts using the desktop portal also need `sudo apt install pipewire gstr
 
 ### Server address and certificate fingerprint
 
-Set them at build time with the `AIRHAND_SERVER` and `AIRHAND_SERVER_FP` environment variables, or change the defaults in `client/src-tauri/src/config.rs`:
+Set them at build time with the `AIRHAND_SERVER` and `AIRHAND_SERVER_FP` environment variables, or change the default server in `client/build-identity.json`:
 
-- Without `AIRHAND_SERVER` the client connects to `127.0.0.1:4433`
+- Without `AIRHAND_SERVER` the client connects to the `default_server` in `client/build-identity.json` (`127.0.0.1:4433` by default)
 - A malformed fingerprint (it must be 64 hex digits; `:` and spaces are allowed) fails the build
 - These are only defaults: once installed, `server` and `server_fp` in `config.toml` override them (also editable in the console by clicking the server status, see [Configuration file](usage.md#configuration-file)). An invalid `server_fp` there refuses every connection rather than turning verification off
 
 > [!NOTE]
 > When `AIRHAND_SERVER_FP` is empty the client remembers the server's certificate on its first connection (`[server_trust]` in `config.toml`) and refuses a different one later (trust on first use; the console's server panel shows "Trust on first use"). Only that first connection is unprotected against a man in the middle, so pin the fingerprint for releases. If the server's certificate changes on purpose, enter the new fingerprint in the console's server panel, or delete `[server_trust]` from `config.toml`.
+
+### Desktop build identity
+
+The base desktop product identity is a single checked-in setting at `client/build-identity.json`: product name, bundle identifier, app-info identifiers (`application_id`, `data_path`, `service_identifier`, `virtual_device_identifier`), default server, update channel prefix and the update asset name template. `client/src-tauri/build.rs` and `client/scripts/white-label-tauri.mjs` validate it strictly at build time and derive the Tauri product name/identifier override and Rust build constants from it. A white-label build setting (`AIRHAND_WHITE_LABEL_CONFIG`) is layered on top and takes precedence for its brand fields.
+
+Use `npm run tauri build` / `npm run tauri dev` (the wrapper script) rather than invoking the Tauri CLI directly, so the generated identity override is passed to the CLI.
 
 ### Updates
 
