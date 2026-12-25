@@ -2470,6 +2470,7 @@ mod tests {
 
     /// 更新的设置默认是正式版、自动检查（模板里没有）；切换时记下，带说明，之后只改值；
     /// 文件被删掉重新生成时接着用；认不出来的通道当作正式版
+    #[cfg(not(feature = "profile-agent"))]
     #[test]
     fn update_settings_are_saved() {
         use crate::update::Channel;
@@ -2517,6 +2518,7 @@ mod tests {
         assert!(odd.update_proxy.is_empty());
     }
 
+    #[cfg(not(feature = "profile-agent"))]
     fn device(code: &str) -> crate::devices::Device {
         crate::devices::Device {
             server: String::new(),
@@ -2696,6 +2698,7 @@ mod tests {
     }
 
     /// 我的设备写在 [code] 后面，带一段说明；再次保存时整个换掉，说明只有一份；删光了就没有 [[device]]
+    #[cfg(not(feature = "profile-agent"))]
     #[test]
     fn devices_in_the_file() {
         let mut doc: DocumentMut = template().parse().unwrap();
@@ -2727,6 +2730,7 @@ mod tests {
     }
 
     /// 文件被删掉后重新生成：服务器设置、控制码、开机自动启动、我的设备接着用
+    #[cfg(not(feature = "profile-agent"))]
     #[test]
     fn regenerate_keeps_state() {
         let mut doc: DocumentMut = template().parse().unwrap();
@@ -2836,6 +2840,7 @@ mod tests {
     /// 真正的文件：
     /// * 没有时按默认配置生成（macOS / Linux：目录 700、文件 600），保存的控制码和设备读得回来；
     /// * 运行中文件、或者整个目录被删掉，很快就按默认配置重新生成，控制码和设备还在，删之前手动改过的也在
+    #[cfg(not(feature = "profile-agent"))]
     #[test]
     fn file_lifecycle() {
         use std::time::Instant;
