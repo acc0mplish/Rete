@@ -25,9 +25,9 @@
 | M0-16 | [#29](https://github.com/acc0mplish/Rete/issues/29) | ModuleStandalone 단독 세션 협상 상태기계 | 완료 |
 | M0-17 | [#21](https://github.com/acc0mplish/Rete/issues/21) | 프로필 시드·feature 게이트와 산출물 검사 하네스, 매트릭스 기준 동결 | 완료 |
 | M0-18 | [#13](https://github.com/acc0mplish/Rete/issues/13) | Confirm 전 부수효과 화이트리스트 이동 (P7, M0 몫) | 완료 |
-| M0-19 | [#30](https://github.com/acc0mplish/Rete/issues/30) | 상시 CI 게이트 묶음 | 열림 |
+| M0-19 | [#30](https://github.com/acc0mplish/Rete/issues/30) | 상시 CI 게이트 묶음 | 완료 |
 | M0-20 | [#28](https://github.com/acc0mplish/Rete/issues/28) | terminal/mic 파일럿의 M0 몫 (등록·게이트·테스트 빌드) | 완료 |
-| M0-21 | [#31](https://github.com/acc0mplish/Rete/issues/31) | M0 게이트 검증 패키지 | 열림 |
+| M0-21 | [#31](https://github.com/acc0mplish/Rete/issues/31) | M0 게이트 검증 패키지 | 완료 |
 | M0-22 | [#1](https://github.com/acc0mplish/Rete/issues/1) | golden-bytes 스파이크 (D2 잔여, 첫 착수 배치) | 완료 |
 | M0-23 | [#22](https://github.com/acc0mplish/Rete/issues/22) | 승인·거부 variant 코덱과 append 인코딩 동결 집행 | 완료 |
 | M0-24 | [#23](https://github.com/acc0mplish/Rete/issues/23) | 판정 입력 조립 어댑터 | 완료 |
@@ -62,6 +62,15 @@
 | 신규 배정 | [#35](https://github.com/acc0mplish/Rete/issues/35) | [M1] 원격 승인 채널 | M1 |
 | 신규 배정 | [#36](https://github.com/acc0mplish/Rete/issues/36) | [M1] 세션 경로 집행 | M1 |
 
+- 상태(2026-12-25): #32·#34·#36 닫힘, #33·#35 열림.
+
 ## 추적 이슈
 
 - M0-R3 착수 후 errata 목록: [#37](https://github.com/acc0mplish/Rete/issues/37)
+
+## 지연·연기 항목 추적
+
+- 중국어 제거 병행 트랙·로케일 분리: [#39](https://github.com/acc0mplish/Rete/issues/39) (소유자 Main, 완료 게이트 명시) — 추적됨
+- 릴레이 출발지 제한(M1): `M0-issues.md` M0-18·M0-27에 M1 몫으로 명시, 전용 이관 이슈 미배정
+- 출하 0건 게이트(M1): `M0-issues.md` M0-17·4장에 M1 유예로 명시, 전용 이관 이슈 미배정
+- 업데이트 자산명 프로필 ID(M2): `PRD-rest-categories.md` 부록 E·`M0-issues.md` 0장에 M2 집행으로 명시, 전용 이슈 미배정
