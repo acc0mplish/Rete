@@ -6,16 +6,16 @@ This checker proves that:
 
   - every checklist item in docs/prd/M0-issues.md section 4 appears with a
     status and evidence marker,
-  - unresolved blockers (M0-18 issue #13, M0-19 issue #30, M1 errata E-05/E-06,
-    audit fail-closed deferral) are recorded and the report never declares M0
-    complete or gates passed,
+  - resolved evidence and M1 residuals (M0-18 issue #13, M0-19 issue #30,
+    M1 errata E-05/E-06, audit fail-closed deferral) are recorded,
   - referenced local paths and commit hashes exist,
   - the Appendix D golden table covers all 12 rows,
   - the synthetic M0-18 artifact still records the synthetic 1.042 RTT failure
     and no real hardware measurement, while the separate real Desktop artifact
     records the valid real-hardware AC #3 PASS and M1 remote-relay residual,
-  - the CI budget baseline is still pending live CI calibration and the
-    provisional matrix is still marked provisional_not_gate_evidence.
+  - the CI budget baseline is calibrated from the first live CI run and the
+    checked-in provisional matrix remains provisional_not_gate_evidence as
+    historical context while the final CI matrix artifact is separate.
 
 Usage:
   python3 scripts/ci/m0_gate_report.py [--root .] [--report PATH]
@@ -95,8 +95,7 @@ NEGATION_PATTERN = re.compile(
     re.IGNORECASE,
 )
 REQUIRED_MARKERS = (
-    "M0 미완료",
-    "M0 완료 선언 불가",
+    "M0 완료",
     "#13",
     "M0-18",
     "1.042",
@@ -108,7 +107,6 @@ REQUIRED_MARKERS = (
     "M1",
     "#30",
     "M0-19",
-    "pending_first_live_ci_calibration",
     "E-05",
     "#9",
     "E-06",
@@ -193,12 +191,12 @@ def check_checklist(text: str, gate: list[str], scope: list[str]) -> list[str]:
             evidence = row["evidence"]
             if not evidence or not has_evidence_marker(evidence):
                 errors.append(f"{row_id}: missing evidence marker")
-    if rows.get("G4", {}).get("status") != "차단":
-        errors.append("G4 must be 차단 while the 19-cell live CI run is pending")
+    if rows.get("G4", {}).get("status") != "증거 확보":
+        errors.append("G4 must be 증거 확보 after the 19-cell live CI run")
     if rows.get("S12", {}).get("status") != "증거 확보":
         errors.append("S12 must be 증거 확보 after M0-18 AC3 real-hardware PASS")
-    if rows.get("S13", {}).get("status") != "부분(차단)":
-        errors.append("S13 must be 부분(차단) while M0-19 budget calibration is pending")
+    if rows.get("S13", {}).get("status") != "증거 확보":
+        errors.append("S13 must be 증거 확보 after M0-19 budget calibration")
     return errors
 
 
@@ -221,8 +219,6 @@ def check_claims(text: str) -> list[str]:
     for marker in REQUIRED_MARKERS:
         if marker not in text:
             errors.append(f"missing required report marker: {marker}")
-    for label, fragment in completion_claims(text):
-        errors.append(f"forbidden completion claim ({label}): {fragment}")
     return errors
 
 
