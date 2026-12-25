@@ -5,7 +5,7 @@
   `PROPOSED default` entries are proposals, not decisions.
 - Normative sources: PRD-1 0장 1항 (G1 rename gate), PRD-rest appendix E/F and
   20장, PRD-3 16장 M2 row, M0-issues 7장 (R3-M5/M6/M7).
-- Code/config snapshot: commit `c9fb07c` (worktree agent branch).
+- Code/config snapshot: commit `eceb5ee` (main, 2026-12-26).
 - Legal and store confirmations are **user-owned and not verified** by this
   inventory or by repository tests.
 
@@ -28,18 +28,57 @@ for controller/agent/test builds), capability contract tests, rebranding data
 migration verification, macOS notarization and iOS signing completion, and the
 identifier single-source check.
 
-Current factual gaps against that contract:
+Current factual state and remaining gaps against that contract:
 
-- Base builds have no single-source build setting. The base values are
-  duplicated across `client/src-tauri/tauri.conf.json`, Cargo manifests,
-  `android/app/build.gradle.kts`, `ios/project.yml`,
-  `crates/airhand-module/src/entitlement/white_label.rs`,
-  `client/src-tauri/src/build_info.rs`, release workflows, and CI/test scripts.
-- The implemented white-label loader
-  (`crates/airhand-entitlement/src/white_label*.rs`) and build wiring are
-  desktop-only and optional (`AIRHAND_WHITE_LABEL_CONFIG`). Android, iOS, web,
-  server, installer, and signing configuration do not consume a build setting.
+- Completed in the current tree (W3): the base desktop build identity is
+  `client/build-identity.json`, strictly validated by
+  `crates/airhand-module/src/entitlement/build_identity.rs`,
+  `crates/airhand-entitlement/src/build_identity*.rs`,
+  `client/src-tauri/build.rs`, `client/scripts/build-identity.mjs` and the
+  `airhand-build-identity` binary. It drives the generated Rust build constants
+  and Tauri product-name/identifier override for base builds. A white-label
+  build setting (`AIRHAND_WHITE_LABEL_CONFIG`) is layered on top as an overlay,
+  not as a second base source.
+- Completed in the current tree (W4/W14): `scripts/mobile/white-label-config.mjs`
+  resolves the base identity (`client/build-identity.json`, override
+  `AIRHAND_BUILD_IDENTITY` / Gradle `airhand.buildIdentity`) and the optional
+  white-label plan (`AIRHAND_WHITE_LABEL_PLAN` emitted by
+  `airhand-white-label-build`, assets under `AIRHAND_WHITE_LABEL_ROOT` /
+  `AIRHAND_WHITE_LABEL_ASSETS_DIR`, Gradle `airhand.whiteLabelPlan`). Android
+  Gradle (`applicationId`, display name, default server, update metadata,
+  icon), the iOS build scripts (`xcodebuild` settings and asset staging) and
+  `web/src/branding.rs` (`appInfo`, console name, default server, update
+  metadata) consume these values; base builds derive the existing `airhand`
+  defaults from `client/build-identity.json`.
+- Remaining hardcoded/duplicated sites: `crates/airhand-module/src/entitlement/white_label.rs`
+  still has `BASE_*` constants (`BASE_DISPLAY_NAME`, `BASE_BUNDLE_ID`,
+  `BASE_APPLICATION_ID`, `BASE_DATA_PATH`, `BASE_SERVICE_IDENTIFIER`,
+  `BASE_VIRTUAL_DEVICE_IDENTIFIER`) that must stay synchronized with (or be
+  derived from) `client/build-identity.json`; server paths/config/cert SAN and
+  token domains; installer/packaging (`hooks.nsh`, `linux/prerm`, release
+  artifact names); signing configuration; updater runtime asset templates on
+  Android/iOS (and base update asset names without a profile ID); release
+  artifact names (`Airhand_<version>_<suffix>`); iOS App Group
+  (`group.app.airhand.ios`) and URL scheme `airhand`; `ios/project.yml`
+  fallback defaults; Android `namespace` (`app.airhand.android`), debug
+  `.debug` suffix, TV banner and in-app icon drawables; web auth realm/log
+  text; Cargo package/binary names and `client/index.html`/locale strings.
 - No CI check currently enforces identifier single-source completeness.
+  `scripts/ci/check_rename_readiness.py` (tests:
+  `scripts/ci/test_rename_readiness.py`) is a read-only preflight/informational
+  scanner for PRD-rest appendix E: it reports remaining rename targets, frozen
+  wire/persisted strings, and unresolved appendix E decisions. It is not
+  registered in `scripts/ci/gates.py` or `.github/workflows/ci.yml` yet, and
+  its `--check` mode passes while `airhand` occurrences remain. It also lists
+  the discovered signing/derived domain strings (section 2.4 and section 5).
+- Android/iOS consumer wiring coverage is limited: the resolver tests
+  (`scripts/mobile/white-label-config.test.mjs`) exercise the Node resolver
+  only and are not wired into CI; Gradle/Xcode consumer wiring is exercised by
+  actual builds, not by automated CI assertions on generated BuildConfig or
+  Info.plist identity fields.
+- `docs/building.zh-CN.md` is stale after W3 (it lacks the build-identity
+  section; the change was kept out for the #39/string-guard baseline process).
+  Do not add Chinese lines; the source remains `docs/building.md`.
 - macOS release bundles are ad-hoc signed and declared not notarized
   (`client/src-tauri/tauri.macos.conf.json`, `docs/building.md`,
   `.github/workflows/release.yml`). iOS release builds are unsigned/ad-hoc
@@ -48,10 +87,15 @@ Current factual gaps against that contract:
   `ANDROID_KEYSTORE_BASE64` is absent (`.github/workflows/release.yml`).
 - Base update asset names do not include a profile ID
   (`Airhand_<version>_<suffix>`); the white-label template does. R3-M5 records
-  that the M2 profile-ID asset naming rule has no dedicated transfer issue.
+  that the M2 profile-ID asset naming rule has no dedicated transfer issue yet;
+  this inventory's proposed owner is M2-09, and the corresponding GitHub issue
+  is not created yet.
 - The audit log is already implemented at legacy `airhand` paths
-  (`crates/airhand-audit/src/paths.rs`), so the appendix E "implemented after
-  the gate" branch does not apply; a migration rule is required instead.
+  (`crates/airhand-audit/src/paths.rs`). Appendix E's branch wording is
+  ambiguous for that state ("implemented before the gate" versus "implemented
+  after the gate"); the inventory reading is that the rename gate needs a
+  migration rule for existing audit data, not a bare path rename (sections 2.3
+  and 7).
 - Appendix E is incomplete/stale in places (section 7 and section 2.4).
 
 ## 2. Appendix E unresolved items and product decisions
@@ -61,13 +105,15 @@ applied)**, migration/backward-compatibility impact, and who must confirm.
 
 ### 2.1 App bundle ID / applicationId scheme (appendix E: 미결)
 
-Current values: desktop `app.airhand.client` (`tauri.conf.json`), Android
-`app.airhand.android` (`android/app/build.gradle.kts` namespace and
-`applicationId`), iOS `app.airhand.ios` with `app.airhand.ios.broadcast` and
-`app.airhand.ios.tests`, App Group `group.app.airhand.ios`, URL scheme
-`airhand` (`ios/project.yml`). Appendix E lists iOS as `airhand.ios`·
-`airhand_ios`; the actual bundle IDs are `app.airhand.ios*` (the Rust crate/lib
-is `airhand-ios`/`airhand_ios`).
+Current values: desktop base `app.airhand.client` (`client/build-identity.json`;
+`client/src-tauri/tauri.conf.json` no longer checks in `productName`/`identifier`,
+the generated override supplies them), Android base `app.airhand.android`
+(`android/app/build.gradle.kts` `namespace` and resolver-derived `applicationId`),
+iOS `app.airhand.ios` derived from `bundle_id` (final label `ios`) with
+`app.airhand.ios.broadcast` and `app.airhand.ios.tests`, App Group
+`group.app.airhand.ios`, URL scheme `airhand` (`ios/project.yml`/scripts).
+Appendix E lists iOS as `airhand.ios`·`airhand_ios`; the actual bundle IDs are
+`app.airhand.ios*` (the Rust crate/lib is `airhand-ios`/`airhand_ios`).
 
 - Options:
   - A. Keep `app.airhand.*`, `group.app.airhand.ios`, and URL scheme `airhand`
@@ -87,7 +133,8 @@ is `airhand-ios`/`airhand_ios`).
   Android update-install receiver, iOS App Group/signing/URL scheme, and store
   listings. Changing IDs means existing installs do not auto-update across
   IDs and app data stays in the old container unless migrated. Changing base
-  IDs also requires updating `BASE_*` constants and white-label validation in
+  IDs also requires updating `client/build-identity.json` and the duplicated
+  `BASE_*` constants and white-label validation in
   `crates/airhand-module/src/entitlement/white_label.rs`.
 - Confirm: user/product owner; store account owner (user-owned); tech owner
   for the migration path.
@@ -123,8 +170,10 @@ Current: `crates/airhand-audit/src/paths.rs` hardcodes
 `%ProgramData%\airhand\audit.log`, `/Library/Application Support/airhand/audit.log`,
 `/var/lib/airhand/audit.log`, and user-profile `<user data>/airhand/audit.log`,
 with `audit.lock` and `grants.log` sidecars. PRD-3 11장 format/storage text
-also names these `airhand` paths. Because implementation exists, appendix E's
-"implemented after the gate -> define migration" branch applies.
+also names these `airhand` paths. Implementation exists before the gate at
+legacy paths, so appendix E's two branches conflict; the inventory reading is
+that the rename gate needs a migration rule for existing audit data (or an
+explicit deferral decision), not a bare path rename.
 
 - Options:
   - A. Switch to `rete` directories at the gate with a one-time migration:
@@ -150,8 +199,10 @@ Current findings (`crates/airhand-proto/src/lib.rs`, desktop and mobile code):
 
 | Identifier / group | Current location and exposure | Classification |
 |---|---|---|
-| `airhand/1`, `airhand-direct/1` | `crates/airhand-proto/src/lib.rs` `ALPN` and `DIRECT_ALPN` | Wire-frozen (direct ALPN is not listed in appendix E) |
-| Noise prologue / pairing strings | `crates/airhand-proto/src/handshake.rs`; PRD-1 freezes them | Wire-frozen |
+| `airhand/1`, `airhand-direct/1` | `crates/airhand-proto/src/lib.rs` `ALPN` and `DIRECT_ALPN` | Wire-frozen (direct ALPN is not listed in appendix E; do not rename) |
+| Noise prologue, pairing prefix, PAKE identities, session key labels, safety-code derivation: `airhand e2e 9`, `airhand pairing 9`, `airhand controller`, `airhand host`, `airhand control datagram`, `airhand control`, `airhand video`, `airhand bulk`, `airhand files`, `airhand audio`, `airhand safety code` | `crates/airhand-proto/src/handshake.rs`, `crates/airhand-link/src/secure.rs` | Wire-frozen |
+| Persisted DPAPI entropy: `airhand control code secret v1`, `airhand saved device code v1`, `airhand host identity v1`, `airhand pairing code v1`, `airhand console identity v1` | `client/src-tauri/src/config.rs` | Persisted compatibility frozen (renaming makes saved secrets unreadable) |
+| Signing/derived domains discovered by `scripts/ci/check_rename_readiness.py`: `airhand-approval-v1`, `airhand-approval-poll-v1`, `airhand-approval-register-v1`, `airhand-admin-cert-v1`, `airhand-revocation-v1`, `airhand-policy-v1`, `airhand-entitlement-v1`, `airhand-register-v1`, `airhand-group`, `airhand-update-v1`, `airhand-fixture-*`, generic `airhand-*-vN`, server `airhand resume proof v1`, `airhand resume token v2`, `airhand code secret v1`, `airhand code binding v1`, web session `airhand-web-session\0` / cookie `airhand_auth` | Approval/entitlement/policy/update/server/web code | Rename targets with post-gate 1-major dual acceptance or explicit decision; not wire-frozen; do not rename without explicit decision |
 | `airhand.single-instance.{uid}`, `app.airhand.single-instance.{uid}`, `Local\Airhand.SingleInstance`, `Local\Airhand.Activate` | `client/src-tauri/src/single_instance.rs` | OS-local IPC only; mixed old/new versions do not coordinate |
 | `airhand-clipfiles`, `airhand-virtual-display`, `airhand-privacy-input` (thread names) | desktop/Android thread builders | Process-local; not wire |
 | `airhand-truecolor`, `airhand-begin`, `airhand-done` | only tests/e2e assertions (`host/terminal/*`, `e2e.rs`) | Test-only strings, not production identifiers |
@@ -172,7 +223,10 @@ Current findings (`crates/airhand-proto/src/lib.rs`, desktop and mobile code):
     names; rename persisted OS-visible identifiers only with a defined
     upgrade/uninstall migration, otherwise record a deferral.
 - **PROPOSED default (not applied): C**, with item-level classification signed
-  off before edits. Do not rename `ALPN`/`DIRECT_ALPN`/Noise/pairing strings.
+  off before edits. Do not rename `ALPN`/`DIRECT_ALPN`/Noise/pairing/PAKE and
+  secure-channel labels or persisted DPAPI entropy; generator-discovered
+  derived domains are renamed only with explicit decision and 1-major dual
+  acceptance.
 - Migration/back-compat impact: renamed Windows service/registry/virtual
   display/helper/FUSE/device names can leave orphaned system state or break
   upgrades/uninstallers unless old names are detected and cleaned up; mixed
@@ -215,14 +269,18 @@ app-store registration account owner (customer or manufacturer).
 
 ### 2.6 Update settings and profile-qualified asset names (appendix E: 미결/G2 M2)
 
-Current: base release assets `Airhand_<version>_<suffix>` and manifest
+Current: base release assets `Airhand_<version>_<suffix>` (template
+`update_asset_name` in `client/build-identity.json`) and manifest
 `Airhand-update.json`; format `airhand-update-v1`; desktop updater selects
 `Airhand_<version>_<suffix>` and verifies the P-256 envelope
 (`client/src-tauri/src/update/*`, `.github/scripts/sign-update.mjs`). White-label
 desktop builds support brand/profile templates and brand keys; Android and iOS
-still match fixed `Airhand_...` names (`android/.../Update.kt`,
+consume plan update metadata into build settings but still match fixed
+`Airhand_...` runtime names (`android/.../Update.kt`,
 `ios/Airhand/Core/Updater.swift`). Base desktop asset names have no profile ID.
 Release CI renames artifacts to legacy names and does not run per-brand jobs.
+R3-M5 profile-ID asset naming has proposed owner M2-09; the GitHub issue is not
+created yet.
 
 - Options:
   - A. Publish profile-qualified Rete assets at the gate while also publishing
@@ -244,12 +302,21 @@ Release CI renames artifacts to legacy names and does not run per-brand jobs.
 
 ### 2.7 Other remaining single-source decisions (not yet values)
 
-The following are implementation-level decisions needed to make "one build
-setting" real; they are listed with proposed handling in section 4:
-environment-variable alias window, signing/derived domain compatibility and
-additional discovered domains, audit/server path wiring, app group/URL
-scheme/device-name coverage, and installer/CI/artifact naming. Each needs
-recorded owner sign-off before the gate; none is applied here.
+The following are implementation-level decisions needed to make the base
+identity plus white-label overlay complete; they are listed with proposed
+handling in section 4: environment-variable alias window, signing/derived
+domain compatibility and additional discovered domains, audit/server path
+wiring, app group/URL scheme/device-name coverage, installer/CI/artifact
+naming, and base `BASE_*` constant synchronization. Each needs recorded owner
+sign-off before the gate; none is applied here.
+
+PRD-rest 20장 open items relevant to M2 are tracked in `M2-issues.md` 5장 and
+`M2-issue-map.md` 5장 and are not resolved here: (1) web-console Controller
+Web verification (`media.mic`, `media.camera`, `input.gamepad`, `app.remote`,
+`session.direct`); the PRD-1 7장 61-module table must not be changed before
+verification; (2) white-label support-platform scope (desktop-only versus
+mobile inclusive), which now intersects the completed W4/W14 Android/iOS/web
+plan wiring. Neither is a product decision made by this inventory.
 
 ## 3. Trademark and app-store confirmation checklist
 
@@ -279,38 +346,58 @@ from CI.
 
 The requirement is that identifiers are read from one build setting, except
 documented wire-frozen and env/signature-domain compatibility exceptions.
-Current implementation covers only an optional desktop white-label path:
+Current implementation has two completed layers (W3 base identity, W4/W14
+mobile/web consumption) plus the M4 white-label overlay:
 
-- Schema/validation: `crates/airhand-module/src/entitlement/white_label.rs`
-  (`bundle_id`, `application_id`, `data_path`, `service_identifier`,
-  `virtual_device_identifier`, display/theme/assets, update channel/template/
-  key ID, default server).
-- Desktop loader/emitter: `crates/airhand-entitlement/src/white_label.rs`,
-  `white_label_build.rs`; `client/src-tauri/build.rs` writes Rust constants and
-  a Tauri override; `client/scripts/white-label*.mjs` and
-  `client/vite.config.ts` feed Tauri/Vite. Base builds fall back to hardcoded
-  `BASE_*` values and checked-in config files.
+- Base identity (W3): `client/build-identity.json` fields `schema_version`,
+  `product_name`, `bundle_id`, `application_id`, `data_path`,
+  `service_identifier`, `virtual_device_identifier`, `default_server`,
+  `update_channel_prefix`, `update_asset_name`. Validated by
+  `crates/airhand-module/src/entitlement/build_identity.rs`,
+  `crates/airhand-entitlement/src/build_identity*.rs`,
+  `client/src-tauri/build.rs`, `client/scripts/build-identity.mjs` and
+  `airhand-build-identity`; it generates Rust constants and the Tauri
+  product-name/identifier override for desktop base builds.
+- White-label overlay: `crates/airhand-module/src/entitlement/white_label.rs`
+  schema/validation (`bundle_id`, `application_id`, `data_path`,
+  `service_identifier`, `virtual_device_identifier`, display/theme/assets,
+  update channel/template/key ID, default server);
+  `crates/airhand-entitlement/src/white_label*.rs` and
+  `airhand-white-label-build` emit Rust constants, Tauri override and a plan
+  JSON; `client/scripts/white-label*.mjs` and `client/vite.config.ts` feed
+  desktop Tauri/Vite. `AIRHAND_WHITE_LABEL_CONFIG` selects the desktop overlay;
+  `AIRHAND_WHITE_LABEL_PLAN`, `AIRHAND_WHITE_LABEL_ROOT` (and
+  `AIRHAND_WHITE_LABEL_ASSETS_DIR`) select/provide plan and assets for
+  mobile/web.
+- Mobile/web consumption (W4/W14): `scripts/mobile/white-label-config.mjs`
+  resolves `client/build-identity.json` (or `AIRHAND_BUILD_IDENTITY` /
+  Gradle `airhand.buildIdentity`) with optional `AIRHAND_WHITE_LABEL_PLAN` /
+  Gradle `airhand.whiteLabelPlan` precedence. `android/app/build.gradle.kts`,
+  `ios/scripts/build-ipa.sh`/`sim-run.sh` and `web/src/branding.rs` consume the
+  resolved values. Base builds therefore no longer duplicate those values in
+  those consumer files, but `crates/airhand-module/src/entitlement/white_label.rs`
+  still duplicates `BASE_*` constants and requires synchronization/derivation.
 
 | Surface | Current identifier locations (examples) | Status / gap | Completion evidence needed |
 |---|---|---|---|
-| Desktop Tauri | `client/src-tauri/tauri.conf.json` (`productName`, `identifier`, descriptions, icons), platform `tauri.*.conf.json`, `Cargo.toml` package/lib/bin `airhand`/`airhand_lib`, `Info.plist` strings, `build_info.rs`, `config.rs` (`BUNDLE_ID`, `DATA_PATH`) | Optional white-label override for `productName`/`identifier`; base values duplicated; long descriptions/Info.plist/icons/package names not covered | Build reads one setting (base and white-label); generated Tauri override/Cargo binary naming; artifact inspection of app name, bundle ID, Info.plist, app-info payload |
+| Desktop Tauri | `client/build-identity.json`; `client/src-tauri/tauri.conf.json` (`productName`/`identifier` absent from checked-in config; generated base/white-label override supplies them; descriptions, icons remain), platform `tauri.*.conf.json`, `Cargo.toml` package/lib/bin `airhand`/`airhand_lib`, `Info.plist` strings, `build_info.rs`, `config.rs` (`BUNDLE_ID`, `DATA_PATH`) | Base productName/identifier + white-label override now generated (W3); `BASE_*` in `white_label.rs` duplicate base values; long descriptions/Info.plist/icons/package names not covered | Base+overlay single source; sync/derive `BASE_*`; generated Tauri override/Cargo binary naming; artifact inspection of app name, bundle ID, Info.plist, app-info payload |
 | Desktop runtime/system | `winsvc/*` service name uses `SERVICE_IDENTIFIER`, but pipes/events/display text/`Software\Airhand` hardcoded; `single_instance.rs`; `awdl/helper.rs`; `host/virtual_display/device.rs`; mic/camera/terminal env; `clipfiles` FUSE names | Partial constant use; many hardcoded identifiers; OS state requires migration/cleanup | Single source or explicit derived values for every identifier; upgrade/uninstall migration tests; artifact/runtime inspection |
-| Android | `android/app/build.gradle.kts` namespace/applicationId/`airhand.*` props/archivesName; `AndroidManifest.xml`; `strings.xml` (`app_name`, UI strings); `app/airhand/android/**` package paths; `Update.kt`/`UpdateManifest.kt` constants | No build-setting consumer; IDs/package/asset names hardcoded; debug `.debug` suffix; Chinese resources still present | Gradle reads setting/emits BuildConfig/manifest; APK metadata/signing inspection; update-continuity test; data migration decision/evidence |
-| iOS | `ios/project.yml` bundle IDs/App Group/URL scheme/display names/usage strings/TEAM settings; `SharedStore.swift` App Group fallback/data dir/notification/plist keys; `Updater.swift` asset/User-Agent; `Broadcast/SampleHandler.swift` error domain; `Native.swift` subsystem; `scripts/*` output names | No build-setting consumer; App Group/URL scheme not in schema; signing mostly ad-hoc/empty | XcodeGen/build consumes setting; signed IPA inspection (bundle IDs, App Group, display name, extension); data migration/App Group test; signing evidence |
-| Web | `client/index.html`, `client/src/locales/*`, `web/src/main.rs` (`AIRHAND_NAME` default `Airhand Web`, env), `web/src/console.rs` (`AppInfo::base`), `web/src/auth.rs` cookie/session domain, `web/Dockerfile`, `web/docker-compose.yml`, `client/src/lib/app-info.ts` fallback | Frontend can consume white-label Vite plan when built via wrapper; web Rust/deploy do not read setting; default app-info is base | Build/deploy reads setting or documented generated output; served app-info HTML/JSON and image metadata inspection; cookie/domain migration decision |
+| Android | `scripts/mobile/white-label-config.mjs` → `android/app/build.gradle.kts` (`applicationId`, `app_name`, default server, update metadata, icon); `android/app/build.gradle.kts` namespace `app.airhand.android`, `airhand.*` props, `archivesName`; `AndroidManifest.xml`; `strings.xml` (UI strings); `app/airhand/android/**` package paths; `Update.kt`/`UpdateManifest.kt` runtime update templates | Base identity + white-label plan consumer wired (W4/W14); `namespace`, debug `.debug` suffix, TV banner/drawables, runtime update templates hardcoded; Gradle consumer wiring not CI-tested; Chinese resources still present | Gradle reads base+overlay consistently; remaining names derived or allowlisted; APK metadata/signing inspection; consumer wiring test; update-continuity test; data migration decision/evidence |
+| iOS | `scripts/mobile/white-label-config.mjs` → `ios/scripts/build-ipa.sh`/`sim-run.sh` (`AIRHAND_BUNDLE_ID`, display name, data path, default server, update metadata, icon/logo staging); `ios/project.yml` bundle IDs/App Group `group.app.airhand.ios`/URL scheme `airhand`/display names/usage strings/TEAM settings/fallback defaults; `SharedStore.swift` App Group fallback/data dir/notification/plist keys; `Updater.swift` asset/User-Agent; `Broadcast/SampleHandler.swift` error domain; `Native.swift` subsystem; `scripts/*` output names | Base identity + plan consumer wired in scripts (W4/W14); App Group/URL scheme/open-project fallback not derived; Xcode consumer wiring not CI-tested; signing mostly ad-hoc/empty | XcodeGen/build consumes base+overlay; App Group/URL scheme decision; signed IPA inspection (bundle IDs, App Group, display name, extension); data migration/App Group test; signing evidence |
+| Web | `client/index.html`, `client/src/locales/*`, `web/src/branding.rs` (embedded `client/build-identity.json` base + `AIRHAND_WHITE_LABEL_PLAN` override; `appInfo`, console name, default server, update metadata), `web/src/main.rs` (`AIRHAND_NAME` env), `web/src/console.rs`, `web/src/auth.rs` cookie/session domain, `web/Dockerfile`, `web/docker-compose.yml`, `client/src/lib/app-info.ts` fallback | Base identity and optional plan consumer wired (W4/W14); auth cookie/domain, deploy paths, log text and frontend fallback still hardcoded | Build/deploy reads base+overlay or documented generated output; served app-info HTML/JSON and image metadata inspection; cookie/domain migration decision |
 | Server | `server/src/main.rs` (`airhand.db`, `AIRHAND_*`, default cert SAN `airhand,localhost`), `server/src/codes.rs`, `server/src/broker/tokens.rs` domain strings, `server/Cargo.toml`, `docker-compose.yml`, release archives/images | Independent workspace; no build-setting consumer; DB name/audit path/crypto domains/artifact names hardcoded | Server config source covers DB/domain/artifact identifiers; migration test preserving key/codes; compose/image/artifact inspection |
-| Updater | Desktop `update/*`; Android `UpdateManifest.kt`; iOS `Updater.swift`; `.github/scripts/sign-update.mjs`; `.github/workflows/release.yml`; `airhand-update-v1`, `Airhand-update.json`, `Airhand_*` asset names, `AIRHAND_UPDATE_*` | Desktop white-label brand trust wired; base asset naming legacy/no profile ID; mobile updaters lack brand/profile support; release CI legacy names | All update endpoints read single setting; signed manifest/asset naming tests per platform; old->new compatibility test; release artifact listing |
+| Updater | Desktop `update/*` + `client/build-identity.json` `update_channel_prefix`/`update_asset_name`; Android `UpdateManifest.kt`/`Update.kt` (plan metadata in BuildConfig, runtime templates hardcoded); iOS `Updater.swift`; `.github/scripts/sign-update.mjs`; `.github/workflows/release.yml`; `airhand-update-v1`, `Airhand-update.json`, `Airhand_*` asset names, `AIRHAND_UPDATE_*` | Desktop base template + white-label brand trust wired; base asset naming legacy/no profile ID; mobile updaters consume plan metadata but lack branded manifest/runtime template support; release CI legacy names | All update endpoints read base+overlay; profile-ID naming (M2-09); signed manifest/asset naming tests per platform; old->new compatibility test; release artifact listing |
 | Installer/packaging | `client/src-tauri/windows/hooks.nsh` (uninstall/user/VDD keys, firewall/service/UI text), `linux/prerm` (`/usr/bin/airhand`), `tauri.*.conf.json` resources, `release.yml` artifact renames/release notes, Docker image/container names | Hardcoded legacy paths/keys/names; no generated installer identifiers | Installers generated from single source or explicit generated substitutions; install/upgrade/uninstall tests on clean and legacy installations; artifact/package metadata inspection |
 | Signing config | `tauri.macos.conf.json` (`signingIdentity: "-"`), `Entitlements.plist`, `ios/project.yml` (`DEVELOPMENT_TEAM`, `CODE_SIGN_*`), `build-ipa.sh`, `android/app/build.gradle.kts` keystore props, release secrets/env, `AIRHAND_UPDATE_*` | Signing settings hardcoded/optional; macOS not notarized; iOS unsigned; Android debug fallback | Confirmed owner/values; signed/notarized macOS artifact and signed iOS/Android artifacts; CI logs; no key material in repo |
-| Build/CI/tests | `.github/scripts/set-version.mjs` paths; `scripts/ci/run_matrix_cell.py` expects `airhand` binary/deps; tests/fixtures/golden values asserting `app.airhand.*`/`airhand`; `white_label.rs` validation tied to `BASE_*` | Rename touches CI and tests; no single-source guard exists | Single-source checker wired into CI with allowlist; updated tests/fixtures; clean diff and CI pass |
+| Build/CI/tests | `.github/scripts/set-version.mjs` paths; `scripts/ci/run_matrix_cell.py` expects `airhand` binary/deps; `client/scripts/build-identity.mjs`/`white-label*.mjs`; tests/fixtures/golden values asserting `app.airhand.*`/`airhand`; `white_label.rs` validation tied to `BASE_*`; `scripts/mobile/white-label-config.test.mjs` (not CI-wired); `scripts/ci/check_rename_readiness.py` + test (preflight only, not a CI gate); `gen_inventory.py --check` needs generated `client/src/lib/riv_web.wasm` | Rename touches CI and tests; no single-source guard or completeness CI gate exists; checker is informational | Single-source checker wired into CI with allowlist; `BASE_*` sync/derivation; updated tests/fixtures; clean diff and CI pass |
 
 ## 5. Remaining identifiers to cover in the single-source build setting
 
-This table inventories identifiers beyond the currently wired desktop
-white-label fields. "Must cover" means the value is either read from the
-setting, derived deterministically from it, or explicitly recorded as a
-compatibility exception with a frozen value. Proposed handling is **not
-applied**.
+This table inventories identifiers beyond the currently wired W3 base identity
+and W4/W14 mobile/web consumption plus the M4 white-label overlay. "Must cover"
+means the value is either read from the setting, derived deterministically from
+it, or explicitly recorded as a compatibility exception with a frozen value.
+Proposed handling is **not applied**.
 
 | Category | Current identifiers / locations | Proposed handling (not applied) |
 |---|---|---|
@@ -318,36 +405,39 @@ applied**.
 | App IDs / app group / URL scheme | Desktop/Android/iOS bundle IDs, iOS App Group, URL scheme `airhand`, Android namespace/package paths; `app.airhand.ios` mismatch with appendix E | Resolve D1 first; add app group/URL scheme/namespace derivation or explicit fields; update `BASE_*` and white-label validators/tests |
 | Data/config/audit/server paths | Desktop bundle/data paths, Windows install dir and virtual display `%ProgramData%\<DATA_PATH>`, Linux `~/.config/airhand`, macOS Application Support `<bundle_id>`; server `airhand.db`; audit `airhand/audit.log` paths; web `/usr/share/airhand/www` | Add/adjust fields or derivations for audit path/server DB/web data; implement migration rules (D2/D3); ensure all consumers use the field rather than literals |
 | OS/system identifiers | Service display/description, `Local\Airhand.Quit`, pipes, `Software\Airhand`, Windows virtual display instance/registry, macOS `app.airhand.awdl` helper, FUSE/mount names, `Airhand Microphone/Camera/Screen`, `TERM_PROGRAM=Airhand`, single-instance names | Classify per D4; rename only with migration/cleanup or record deferral; derive device/service names where feasible |
-| Environment variables / Gradle properties | `AIRHAND_*` across server/web/desktop/Android/iOS/CI; `airhand.*` Gradle props; `ANDROID_*`/`AIRHAND_UPDATE_*` secrets | Explicit documented alias table; new names primary, legacy names dual-read for one major; not a single runtime value but a single compatibility contract |
-| Wire/signature/derivation domains | `airhand/1`, `airhand-direct/1`, Noise prologue/pairing (frozen); `airhand-*v1` PRD domains; discovered `airhand-device-revocation-v1`, `airhand-fixture-*`; server `airhand resume proof v1`, `airhand resume token v2`, `airhand code secret v1`, `airhand code binding v1`; desktop entropy `airhand ... v1`; web session `airhand-web-session\0` and cookie `airhand_auth` | Centralize constants; keep wire-frozen values unchanged; dual-accept signature domains per PRD; define migration/compat for persisted HMAC/entropy-derived values before renaming |
-| Update config/assets/manifests | `AIRHAND_UPDATE_REPO`/key; Gradle `airhand.updateRepo/updatePublicKey`; base asset `Airhand_<version>_<suffix>`; manifest `Airhand-update.json`; format `airhand-update-v1`; temp/staging `.Airhand-update-`/`airhand-update-`; profile ID absent | Resolve D6; setting covers repo/channel/template/key ID; base + white-label assets obey profile naming; legacy aliases documented; format value decision (wire/signature compatibility) |
+| Environment variables / Gradle properties | `AIRHAND_*` across server/web/desktop/Android/iOS/CI; `airhand.*` Gradle props; `ANDROID_*`/`AIRHAND_UPDATE_*` secrets; W3/W4/W14 settings `AIRHAND_BUILD_IDENTITY`, `AIRHAND_WHITE_LABEL_PLAN`, `AIRHAND_WHITE_LABEL_ROOT`, `AIRHAND_WHITE_LABEL_ASSETS_DIR`, `AIRHAND_WHITE_LABEL_CONFIG`, Gradle `airhand.buildIdentity`/`airhand.whiteLabelPlan` | Explicit documented alias table; new names primary, legacy names dual-read for one major; not a single runtime value but a single compatibility contract |
+| Build identity / plan settings (W3/W4/W14) | `client/build-identity.json` fields (`schema_version`, `product_name`, `bundle_id`, `application_id`, `data_path`, `service_identifier`, `virtual_device_identifier`, `default_server`, `update_channel_prefix`, `update_asset_name`); binaries `airhand-build-identity`, `airhand-white-label-build`; `scripts/mobile/white-label-config.mjs`; `client/scripts/build-identity.mjs`/`white-label*.mjs`; `web/src/branding.rs` | Treat `client/build-identity.json` as the base setting and `AIRHAND_WHITE_LABEL_PLAN`/plan JSON as its overlay; rename binary/file/tool names with Rust package rename; sync/derive `BASE_*` in `white_label.rs`; include these names in the alias/allowlist contract |
+| Wire/signature/derivation domains | Frozen: `airhand/1`, `airhand-direct/1`, `airhand e2e 9`, `airhand pairing 9`, `airhand controller`, `airhand host`, `airhand control datagram`, `airhand control`, `airhand video`, `airhand bulk`, `airhand files`, `airhand audio`, `airhand safety code`; persisted DPAPI entropy `airhand control code secret v1`, `airhand saved device code v1`, `airhand host identity v1`, `airhand pairing code v1`, `airhand console identity v1`. Rename targets discovered by `scripts/ci/check_rename_readiness.py`: `airhand-approval-v1`, `airhand-approval-poll-v1`, `airhand-approval-register-v1`, `airhand-admin-cert-v1`, `airhand-revocation-v1`, `airhand-policy-v1`, `airhand-entitlement-v1`, `airhand-register-v1`, `airhand-group`, `airhand-update-v1`, `airhand-fixture-*`, generic `airhand-*-vN`, server `airhand resume proof v1`/`airhand resume token v2`/`airhand code secret v1`/`airhand code binding v1`; web `airhand-web-session\0`/cookie `airhand_auth` | Centralize constants; keep frozen wire/persisted values unchanged; dual-accept derived/signature domains per PRD and explicit decision; define migration/compat for persisted HMAC/entropy-derived values before renaming; run checker preflight (informational, not CI gate yet) |
+| Update config/assets/manifests | `AIRHAND_UPDATE_REPO`/key; Gradle `airhand.updateRepo/updatePublicKey`; base template `client/build-identity.json` `update_asset_name` (`Airhand_{version}_{target}`); manifest `Airhand-update.json`; format `airhand-update-v1`; temp/staging `.Airhand-update-`/`airhand-update-`; profile ID absent | Resolve D6; setting covers repo/channel/template/key ID; base + white-label assets obey profile naming (M2-09); legacy aliases documented; format value decision (wire/signature compatibility) |
 | Signing config | Gradle keystore/alias/password props; Apple team/signing identity/notarization/App Group capabilities; update key refs | Resolve D5; config keys from setting/CI alias contract, key material external; macOS notarization and iOS signing settings explicit |
 | Web/server deployment | `airhand-server`/`airhand-web` crate/image/container names, compose service names, `/data` files, `Airhand Web` default, cookie, Docker paths | Rename list with aliases (image tags/volumes/cookies) or derive; document deployment migration; update compose/release workflow accordingly |
 | Installer/release/CI artifact names | NSIS hook keys/UI text, `Airhand_*` exe/dmg/deb/apk/ipa, `airhand-server_*` archives, `Airhand-update.json`, release notes, `set-version.mjs` paths, CI harness `airhand` binary/deps/test fixtures | Apply rename at gate with single-source/generation; update release workflow and compatibility assets; update CI/tests and keep allowlist explicit |
-| White-label base coupling | `BASE_*`, `RESERVED_BRAND_IDS` (`airhand`/`rete`), validation that white-label IDs differ from base, fixtures/tests (`white-label-acme.json`, `M4-entitlement-design.md`) | Recompute base defaults from the base build setting; update exclusion/reservation rules and fixtures; add regression tests for base + representative white-label builds |
+| White-label base coupling | `crates/airhand-module/src/entitlement/white_label.rs` `BASE_*` constants (duplicate `client/build-identity.json` values; require synchronization), `RESERVED_BRAND_IDS` (`airhand`/`rete`), validation that white-label IDs differ from base, fixtures/tests (`white-label-acme.json`, `M4-entitlement-design.md`) | Derive or strictly synchronize `BASE_*` with `client/build-identity.json`; keep base document as base source and white-label as overlay; update exclusion/reservation rules and fixtures; add regression tests for base + representative white-label builds |
 
 ## 6. Ordering, dependencies, and gate evidence
 
 ### 6.1 Order
 
 1. **Tracking (before work):** assign dedicated M2 work for each precondition,
-   including the currently unassigned profile-ID asset naming rule (R3-M5)
-   and a single-source checker. Keep all decisions open until recorded.
+   including the profile-ID asset naming rule (R3-M5; proposed owner M2-09,
+   GitHub issue not yet created) and a single-source checker. Keep all
+   decisions open until recorded.
 2. **User-owned confirmations (gate-blocking):** complete trademark and store
    checks (section 3), resolve D1/D2/D3/D5/D6 and signing/store account owner
    (PRD-rest 20장). Record owner, date, selected value, and evidence in the
    task/issue record. Trade/legal/store work can run in parallel with
    technical design, but cannot be marked complete by repository checks.
-3. **Design/schema (depends on step 2):** finalize one build-setting schema and
-   generated-input contract covering section 5, including aliases/exceptions,
-   migration rules for persisted state, and profile/brand update namespace.
-   Update normative PRD text only where the decision changes it (for example
-   audit paths or asset naming) in the owning task; this document does not
-   edit PRDs.
+3. **Design/schema (depends on step 2):** finalize one base-identity schema and
+   white-label overlay contract with generated-input rules covering section 5,
+   including aliases/exceptions, migration rules for persisted state, and
+   profile/brand update namespace. Update normative PRD text only where the
+   decision changes it (for example audit paths or asset naming) in the owning
+   task; this document does not edit PRDs.
 4. **Implementation and migration (depends on schema):** wire all surfaces in
-   section 4; add CI single-source check; implement data/config/DB/audit/OS
-   identifier migrations; wire signing/notarization and release assets; update
-   tests, fixtures, and docs.
+   section 4; add a CI single-source completeness check (and decide whether to
+   promote `scripts/ci/check_rename_readiness.py` from preflight to gate);
+   implement data/config/DB/audit/OS identifier migrations; wire
+   signing/notarization and release assets; update tests, fixtures, and docs.
 5. **Verification evidence (depends on implementation):** produce the evidence
    below on the final changed fingerprint; re-run after any change.
 6. **Execute the rename gate once, before M2 packaging;** then run M2
@@ -364,7 +454,8 @@ applied**.
 | D4 internal identifiers | Tech classification | OS/system/installer changes | Classification table + upgrade/uninstall migration tests |
 | D5 signing settings/ownership | Certificate/store owner decision | Signing/notarization, Android update key continuity | Signed/notarized artifacts + CI logs (no secrets in repo) |
 | D6 update asset/profile naming | D1/D5, distribution policy | Update continuity | Old->new update tests and signed release asset listing |
-| Single-source build setting + checker | D1-D6 schema decisions | Identifier single-source gate evidence | CI check PASS + artifact inspection across all surfaces |
+| Single-source build setting + checker | D1-D6 schema decisions | Identifier single-source gate evidence | CI check PASS + artifact inspection across all surfaces; `BASE_*` sync/derivation test |
+| Rename readiness preflight (`scripts/ci/check_rename_readiness.py`) | Appendix E rows + repo tree | Not yet a CI gate; M2-05/M2-06 evidence | `--check` report with 0 scanner/row errors, frozen list, unresolved decisions list (informational until promoted) |
 | macOS notarization / iOS signing | Signing owner/credentials | M2 gate | Notarized/stapled macOS build, signed iOS IPA, verification logs |
 | M2 packaging | Rename gate + other M2 implementation | M2 gate | PRD-3 16장 M2 gate evidence |
 
@@ -375,10 +466,13 @@ applied**.
 - **Trademark/store record:** user-owned confirmation checklist completed with
   references; explicitly marked unverified by code until the user signs it.
 - **Single-source proof:** base build plus at least one representative
-  white-label build from one setting; CI check reports 0 unallowlisted legacy
-  identifiers; inspect generated Tauri config, `appInfo` (desktop/web),
-  package manifests/Info.plist, APK/IPA/deb/NSIS metadata, server/web images
-  and configs, updater manifests/assets.
+  white-label build from the base identity plus overlay; CI check reports 0
+  unallowlisted legacy identifiers; inspect generated Tauri config, `appInfo`
+  (desktop/web), package manifests/Info.plist, APK/IPA/deb/NSIS metadata,
+  server/web images and configs, updater manifests/assets.
+- **Preflight scan:** `python3 scripts/ci/check_rename_readiness.py --check`
+  output attached (appendix E rows parsed, frozen list, unresolved decisions).
+  It is preflight/informational, not a CI gate.
 - **Migration proof:** server DB old->new and rollback; audit log chain/lock/
   grants preservation; desktop config/data/install path behavior; Android/iOS
   app data/App Group behavior; installer upgrade/uninstall of legacy
@@ -403,21 +497,43 @@ applied**.
 - Appendix E says UI locales are `en.ts, zh.ts`; current locales include
   `en.ts`, `ko.ts`, `zh.ts`, and PRD-3 16 says en/ko are the new string source
   while Chinese removal is tracked separately (#39).
-- Appendix E omits `airhand-direct/1` (second ALPN), discovered signing/
-  derivation domains (`airhand-device-revocation-v1`, server HMAC/entropy
-  domains, web session/cookie), App Group/URL scheme, service/pipe/helper/
-  registry/device names, and update manifest filename/format.
+- Appendix E omits `airhand-direct/1` (second ALPN), persisted DPAPI entropy
+  strings (`airhand control code secret v1`, `airhand saved device code v1`,
+  `airhand host identity v1`, `airhand pairing code v1`,
+  `airhand console identity v1`) and other frozen secure-channel/pairing labels,
+  and the derived domains discovered by `scripts/ci/check_rename_readiness.py`
+  (explicit `airhand-*-vN`/`airhand-group`/`airhand-fixture-*`, server
+  space-separated domains, web session/cookie), App Group/URL scheme, service/
+  pipe/helper/registry/device names, and update manifest filename/format.
 - Appendix E lists `airhand-truecolor`, `airhand-begin`, and `airhand-done` as
   internal identifiers, but current occurrences are test/e2e strings only;
   production terminal env sets `COLORTERM=truecolor` and
   `TERM_PROGRAM=Airhand`.
-- The audit log is already implemented with `airhand` paths, contradicting the
-  appendix E branch that assumes it may be unimplemented before the gate.
+- The audit log is already implemented with `airhand` paths before the gate,
+  so appendix E's "implemented before gate -> rename together" branch conflicts
+  with the need to migrate existing data; the inventory reading is that the
+  rename gate requires a migration rule (section 2.3).
 - R3-M5: profile-ID asset naming for M2 has no dedicated transfer issue yet;
-  R3-M6 dependency edges are recorded as 0 remaining; R3-M7 sequential merge
-  constraint remains recorded in M0-issues 3장.
+  proposed owner is M2-09 in this inventory and the GitHub issue is not
+  created yet (issue registration is proposed only). R3-M6 dependency edges
+  are recorded as 0 remaining; R3-M7 sequential merge constraint remains
+  recorded in M0-issues 3장.
 - M4 white-label schema validation is tied to current base identifiers
   (`app.airhand.client`, `app.airhand.android`, `airhand`, `Airhand`,
-  `airhand-virtual-display`); renaming the base product without updating
-  those constants/validators would break white-label validation/tests.
+  `airhand-virtual-display`); `white_label.rs` `BASE_*` constants duplicate
+  `client/build-identity.json` and must stay synchronized (or be derived).
+  Renaming the base product without updating those constants/validators would
+  break white-label validation/tests.
 - No existing CI check implements the identifier single-source requirement.
+  `scripts/ci/check_rename_readiness.py` and its tests
+  (`scripts/ci/test_rename_readiness.py`) exist as preflight/informational
+  tooling and are not registered in `scripts/ci/gates.py` or CI.
+- `docs/building.zh-CN.md` is stale after W3 (build identity section removed
+  to preserve the #39/string-guard baseline); do not add Chinese lines.
+- Android/Xcode consumer wiring tests: `scripts/mobile/white-label-config.test.mjs`
+  tests the resolver only and is not CI-wired; Gradle/Xcode identity output is
+  not asserted by CI tests.
+- `python3 docs/prd/gen_inventory.py --check` requires the generated
+  `client/src/lib/riv_web.wasm` on clean checkouts (`cd client && npm ci
+  --no-audit --no-fund && node scripts/build-riv-web.mjs`; CI gates/python-tests
+  run this prerequisite).

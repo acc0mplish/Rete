@@ -1,11 +1,14 @@
-# Mobile / web platform single source (M2/M4)
+# Mobile / web platform identity (M2/M4)
 
-The checked-in `client/build-identity.json` is the single base source for
-platform identity on Android, iOS and the web console. The white-label build
-plan emitted by `airhand-white-label-build` is the single configurable overlay
-for branded builds. Base builds leave the plan unset and derive the current
-`airhand` defaults and identifiers from `client/build-identity.json`; changing
-that file changes the resolved base defaults for every platform.
+The checked-in `client/build-identity.json` is the base identity source
+consumed for Android, iOS and the web console through
+`scripts/mobile/white-label-config.mjs`. The white-label build plan emitted by
+`airhand-white-label-build` is the configurable overlay for branded builds.
+Base builds leave the plan unset and derive the current `airhand` defaults and
+identifiers from `client/build-identity.json`; changing that file changes the
+resolved base defaults for every platform. `crates/airhand-module/src/entitlement/white_label.rs`
+still duplicates these base values as `BASE_*` constants and must stay
+synchronized until M2-05 derives or checks them.
 
 The shared resolver `scripts/mobile/white-label-config.mjs` loads the base
 identity when no plan is supplied and validates the strict W3 schema (empty
@@ -118,3 +121,17 @@ URL scheme `airhand` and `ios/project.yml` fallback defaults for direct Xcode
 use, Android `namespace`, debug applicationId suffix, TV banner and in-app icon
 drawables, web auth realm and log text, and Wire-protocol strings (frozen by
 design).
+
+Coverage and known limitations:
+
+- `scripts/mobile/white-label-config.test.mjs` tests the Node resolver output
+  only and is not wired into CI; run it manually as above.
+- Android Gradle and iOS/Xcode consumer wiring is not build-tested in CI. Only
+  the release workflow exercises actual Gradle/Xcode builds, and no CI check
+  asserts the generated BuildConfig or Info.plist identity values.
+- `ios/project.yml` keeps matching base defaults only as a fallback for direct
+  Xcode use; App Group `group.app.airhand.ios` and URL scheme `airhand` are not
+  derived from the identity document.
+- `docs/building.zh-CN.md` is stale after the base identity change (it lacks
+  the build-identity section; kept out for the #39/string-guard baseline
+  process). Do not add Chinese lines without checking the guard baseline.
