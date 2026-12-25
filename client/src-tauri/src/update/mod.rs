@@ -1381,8 +1381,14 @@ mod tests {
         // Base builds keep the legacy manifest and reject branded artifacts.
         let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
         let key = fixture["key"].as_str().unwrap();
+        let mut base_release = release("v1.2.3", false, true);
+        for asset in &mut base_release.assets {
+            if asset.name.starts_with("Airhand_") {
+                asset.name = crate::build_info::update_asset_name("1.2.3", SUFFIX);
+            }
+        }
         let base_candidate = pick(
-            vec![release("v1.2.3", false, true)],
+            vec![base_release],
             Channel::Stable,
             &Version::parse("1.0.0").unwrap(),
             REPO,

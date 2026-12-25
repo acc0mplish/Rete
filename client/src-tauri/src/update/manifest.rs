@@ -143,7 +143,7 @@ pub(super) fn verify_with(
             {
                 return None;
             }
-            let name = crate::build_info::update_asset_name(&version, suffix);
+            let name = format!("Airhand_{version}_{suffix}");
             let file = signed.assets.get(&name)?;
             (name, file)
         }
