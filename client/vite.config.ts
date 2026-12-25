@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import {
@@ -15,6 +16,14 @@ import { MODULE_ROUTE_CATALOG } from "./src/modules/route-catalog.ts";
 // console build leaves this unset and keeps the real web backend/UI.
 const desktop = !!process.env.TAURI_ENV_PLATFORM;
 
+// Vite ids use forward slashes while Windows file URLs need fileURLToPath;
+// compare canonicalized paths so desktop stub resolution works on every OS.
+const slashPath = (value: string): string => value.split("?")[0].replaceAll("\\", "/");
+const canonicalPath = (value: string): string =>
+  process.platform === "win32" ? slashPath(value).toLowerCase() : slashPath(value);
+const sourceFile = (relative: string): string =>
+  canonicalPath(fileURLToPath(new URL(relative, import.meta.url)));
+
 // M0-25: generated module route table and chunk boundary verification.
 // The virtual module only references active entry files, so excluded test
 // builds never import the excluded module's dynamic chunk.
@@ -31,13 +40,13 @@ function airhandModuleRoutes() {
   const encoderId = "virtual:airhand-mic-encoder";
   const encoderResolvedId = "\0" + encoderId;
   const micExcluded = excludedModules.includes("media.mic");
-  const encoderFile = decodeURIComponent(new URL("./src/lib/mic-encoder.ts", import.meta.url).pathname);
+  const encoderFile = sourceFile("./src/lib/mic-encoder.ts");
   const webBackendStubId = "virtual:airhand-desktop-web-backend";
   const webBackendStubResolvedId = "\0" + webBackendStubId;
   const webUnsupportedStubId = "virtual:airhand-desktop-web-unsupported";
   const webUnsupportedStubResolvedId = "\0" + webUnsupportedStubId;
-  const webBackendFile = decodeURIComponent(new URL("./src/lib/backend/web.ts", import.meta.url).pathname);
-  const webUnsupportedFile = decodeURIComponent(new URL("./src/components/WebUnsupported.tsx", import.meta.url).pathname);
+  const webBackendFile = sourceFile("./src/lib/backend/web.ts");
+  const webUnsupportedFile = sourceFile("./src/components/WebUnsupported.tsx");
   const entrySuffix = (entry: string) => `/src/modules/entries/${entry}.tsx`;
   const repoRelative = (id: string): string => {
     const marker = "/client/";
@@ -61,15 +70,22 @@ function airhandModuleRoutes() {
       if (desktop) {
         if (id === webBackendStubId || id === webBackendStubResolvedId) return webBackendStubResolvedId;
         if (id === webUnsupportedStubId || id === webUnsupportedStubResolvedId) return webUnsupportedStubResolvedId;
-        const isWebBackendImport = id === "./backend/web" || id === "./backend/web.ts" || id === webBackendFile;
+        const canonicalId = canonicalPath(id);
+        const isWebBackendImport =
+          id === "./backend/web" || id === "./backend/web.ts" || canonicalId === webBackendFile;
         const isWebUnsupportedImport =
-          id === "./components/WebUnsupported" || id === "./components/WebUnsupported.tsx" || id === webUnsupportedFile;
-        if ((isWebBackendImport || isWebUnsupportedImport) && (importer || id === webBackendFile || id === webUnsupportedFile)) {
-          if (id === webBackendFile) return webBackendStubResolvedId;
-          if (id === webUnsupportedFile) return webUnsupportedStubResolvedId;
+          id === "./components/WebUnsupported" ||
+          id === "./components/WebUnsupported.tsx" ||
+          canonicalId === webUnsupportedFile;
+        if (
+          (isWebBackendImport || isWebUnsupportedImport) &&
+          (importer || canonicalId === webBackendFile || canonicalId === webUnsupportedFile)
+        ) {
+          if (canonicalId === webBackendFile) return webBackendStubResolvedId;
+          if (canonicalId === webUnsupportedFile) return webUnsupportedStubResolvedId;
           const resolved = await this.resolve(id, importer, { ...options, skipSelf: true });
-          if (resolved?.id === webBackendFile) return webBackendStubResolvedId;
-          if (resolved?.id === webUnsupportedFile) return webUnsupportedStubResolvedId;
+          if (resolved && canonicalPath(resolved.id) === webBackendFile) return webBackendStubResolvedId;
+          if (resolved && canonicalPath(resolved.id) === webUnsupportedFile) return webUnsupportedStubResolvedId;
         }
       }
       return null;
@@ -195,7 +211,7 @@ function micEncoderBoundary() {
   const encoderId = "virtual:airhand-mic-encoder";
   const resolvedId = "\0" + encoderId;
   const micExcluded = excludedModuleIds(parseBuildSelection(process.env)).includes("media.mic");
-  const encoderFile = decodeURIComponent(new URL("./src/lib/mic-encoder.ts", import.meta.url).pathname);
+  const encoderFile = sourceFile("./src/lib/mic-encoder.ts");
   return {
     name: "airhand-mic-encoder-boundary",
     resolveId(id: string) {
