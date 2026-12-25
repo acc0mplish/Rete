@@ -230,6 +230,53 @@ class RoleCodePathTests(unittest.TestCase):
         self.assertTrue(any("썩은 예외" in e and stale_key in e for e in errors), errors)
 
 
+class TrackedFileSourceTests(unittest.TestCase):
+    def test_tracked_files_exclude_generated_wasm(self):
+        files = gen.tracked_files()
+        self.assertIn("docs/prd/gen_inventory.py", files)
+        self.assertNotIn("client/src/lib/riv_web.wasm", files)
+
+    def test_glob_helpers_match_only_supplied_tracked_files(self):
+        files = [
+            "client/src/lib/a.ts",
+            "client/src/lib/b.ts",
+            "client/src/lib/backend/web.ts",
+            "client/src/lib/riv_web.wasm",
+        ]
+        self.assertEqual(gen.glob_paths("client/src/lib/*.ts", files), files[:2])
+        self.assertEqual(
+            gen.glob_paths("client/src/lib/...", files),
+            files,
+        )
+        self.assertTrue(gen.path_matches_glob("client/src/lib/backend/web.ts", "client/src/lib/..."))
+        self.assertFalse(gen.path_matches_glob("client/src/lib/backend/web.ts", "client/src/lib/*.ts"))
+        self.assertEqual(gen.walk_files_under("client/src/lib/", files), set(files))
+        self.assertTrue(gen.is_tracked_dir("client/src/lib/", files))
+        self.assertFalse(gen.is_tracked_dir("no/such/", files))
+
+    def test_untracked_generated_file_does_not_change_role_path_counts(self):
+        gen.errors.clear()
+        modules = gen.load_manifests()
+        inv_text = (ROOT / "docs/prd/INVENTORY.md").read_text(encoding="utf-8")
+        before = gen.check_role_paths(modules, inv_text)
+        generated = ROOT / "client/src/lib/riv_web.wasm"
+        existed = generated.exists()
+        if not existed:
+            generated.write_bytes(b"\0asm")
+        try:
+            gen.errors.clear()
+            after = gen.check_role_paths(modules, inv_text)
+        finally:
+            if not existed:
+                generated.unlink()
+        self.assertEqual(gen.errors, [])
+        self.assertEqual(before["covered_files"], after["covered_files"])
+        self.assertEqual(before["residual_files"], after["residual_files"])
+        before_rows = {r["path"]: r for r in before["residual_rows"]}
+        after_rows = {r["path"]: r for r in after["residual_rows"]}
+        self.assertEqual(before_rows["client/src/lib/"], after_rows["client/src/lib/"])
+
+
 class OutputContractTests(unittest.TestCase):
     def test_check_output_states_scope_and_seed_freeze(self):
         proc = subprocess.run(

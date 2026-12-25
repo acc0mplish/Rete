@@ -10,11 +10,13 @@
 파일을 쓰지 않는다.
 
 completeness 주장 범위: 데스크톱+프로토콜 범위 (Android/iOS 네이티브와 crates/airhand-mobile 제외).
+
+경로 피복·잔여 파일·경로 실재 대조는 git 추적 파일(`git ls-files`)만 대상으로 한다.
+따라서 `.gitignore` 생성 산출물(예: `client/src/lib/riv_web.wasm`)이 작업 트리에 있든 없든
+결과가 같고, 깨끗한 체크아웃과 CI에서 동일하게 동작한다.
 """
-import glob as globmod
 import json
 from fnmatch import fnmatchcase
-import os
 import re
 import subprocess
 import sys
@@ -814,8 +816,16 @@ def check_appendix_d(inventory_text, ex, appendix_rows):
     }
 
 
+def tracked_files():
+    """git이 추적하는 저장소 상대 경로 목록. 생성 산출물 같은 untracked 파일은 제외한다."""
+    out = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout
+    return [f for f in out.split("\0") if f]
+
+
 def source_files():
-    listed = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\n")
+    listed = tracked_files()
     roots = (PROTO, "crates/airhand-link/src/", TAURI, "client/src/", "server/src/", "web/src/")
     code = re.compile(r"\.(rs|ts|tsx|c|h|m)$")
     test = re.compile(r"(/tests?(/|\.rs$)|_tests?\.rs$|\.test\.tsx?$|\.d\.ts$|/e2e\.rs$)")
@@ -838,6 +848,7 @@ def paths():
             if m not in MODULES:
                 errors.append(f"경로: 모르는 모듈 {m}")
         rules[path] = mods
+    tracked = tracked_files()
     used, by_module, files = set(), {m: set() for m in MODULES}, source_files()
     for f in files:
         hits = [p for p in rules if path_rule_matches(p, f)]
@@ -851,7 +862,7 @@ def paths():
     for p in rules.keys() - used:
         errors.append(f"경로: 대상 파일이 없는 규칙 {p}")
     for m, p in OUTSIDE.items():
-        if not (ROOT / p).is_dir():
+        if not is_tracked_dir(p, tracked):
             errors.append(f"경로: 없는 디렉터리 {p}")
         by_module[m].add(p)
     return by_module, len(files), rules
@@ -872,15 +883,35 @@ def is_pattern(path):
     return any(ch in path for ch in "*?[") or "..." in path
 
 
-def pattern_match_count(pattern):
-    pat = pattern.replace("...", "**")
-    try:
-        matches = globmod.glob(str(ROOT / pat), recursive=True)
-    except (IndexError, ValueError, re.error) as exc:
-        errors.append(f"glob 오류: {pattern} ({exc})")
-        return 0
-    matches = [m for m in matches if "/.git/" not in m and not m.endswith("/.git")]
-    return len(matches)
+def _match_glob_parts(pat_parts, path_parts):
+    if not pat_parts:
+        return not path_parts
+    head = pat_parts[0]
+    if head == "**":
+        return _match_glob_parts(pat_parts[1:], path_parts) or (
+            bool(path_parts) and _match_glob_parts(pat_parts, path_parts[1:])
+        )
+    if not path_parts:
+        return False
+    seg = path_parts[0]
+    if seg.startswith(".") and not head.startswith("."):
+        return False
+    return fnmatchcase(seg, head) and _match_glob_parts(pat_parts[1:], path_parts[1:])
+
+
+def path_matches_glob(path, pattern):
+    """glob(`*`는 한 경로 세그먼트, `...`/`**`는 0개 이상 세그먼트)을 repo 상대 경로에 적용한다."""
+    pat_parts = pattern.replace("...", "**").split("/")
+    return _match_glob_parts(pat_parts, path.split("/"))
+
+
+def glob_paths(pattern, files=None):
+    tracked = tracked_files() if files is None else files
+    return [f for f in tracked if path_matches_glob(f, pattern)]
+
+
+def pattern_match_count(pattern, files=None):
+    return len(glob_paths(pattern, files))
 
 
 def parse_shared_allowlist():
@@ -904,17 +935,17 @@ def parse_shared_allowlist():
     return out
 
 
-def walk_files_under(path):
-    base = ROOT / path.rstrip("/")
-    if base.is_file():
-        return {path}
-    found = set()
-    for dirpath, dirnames, filenames in os.walk(base):
-        dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", "target")]
-        for name in filenames:
-            rel = os.path.relpath(os.path.join(dirpath, name), ROOT).replace(os.sep, "/")
-            found.add(rel)
-    return found
+def is_tracked_dir(path, files):
+    prefix = path.rstrip("/") + "/"
+    return any(f.startswith(prefix) for f in files)
+
+
+def walk_files_under(path, files=None):
+    """추적 파일 중 path 자체(파일) 또는 path 아래의 파일을 돌려준다."""
+    tracked = tracked_files() if files is None else files
+    base = path.rstrip("/")
+    prefix = base + "/"
+    return {f for f in tracked if f == base or f.startswith(prefix)}
 
 
 def shared_allowlist_errors(allowlist, actual_shared):
@@ -961,7 +992,9 @@ def check_role_paths(modules, inventory_text):
         errors.append(f"role_code_paths 차집합: INVENTORY에만 {p}")
     for p in sorted(declared - inventory_paths):
         errors.append(f"role_code_paths 차집합: 매니페스트에만 {p}")
-    # Existence: exact must exist, glob/... must match >= 1 filesystem entry.
+    # Existence: tracked source files only, so gitignored generated artifacts never count.
+    tracked = tracked_files()
+    tracked_set = set(tracked)
     exact = []
     glob_patterns = []
     for p in sorted(declared | inventory_paths):
@@ -969,21 +1002,21 @@ def check_role_paths(modules, inventory_text):
             errors.append(f"role_code_paths: 비정규 경로 {p}")
             continue
         if is_pattern(p):
-            n = pattern_match_count(p)
+            n = pattern_match_count(p, tracked)
             glob_patterns.append((p, n))
             if n < 1:
                 errors.append(f"role_code_paths: glob 매칭 0 {p}")
             continue
         exact.append(p)
-        target = ROOT / p
         if p.endswith("/"):
-            if not target.is_dir():
+            if not is_tracked_dir(p, tracked):
                 errors.append(f"role_code_paths: exact 디렉터리 없음 {p}")
+        elif p in tracked_set:
+            continue
+        elif is_tracked_dir(p, tracked):
+            errors.append(f"role_code_paths: 디렉터리는 말미 / 필요 {p}")
         else:
-            if not target.exists():
-                errors.append(f"role_code_paths: exact 경로 없음 {p}")
-            elif target.is_dir():
-                errors.append(f"role_code_paths: 디렉터리는 말미 / 필요 {p}")
+            errors.append(f"role_code_paths: exact 경로 없음 {p}")
     if not glob_patterns:
         errors.append(
             "role_code_paths: glob·... 패턴 0 (M0-06는 패턴 매칭 1건 이상 요구)"
@@ -994,21 +1027,18 @@ def check_role_paths(modules, inventory_text):
     shared_errors = shared_allowlist_errors(allowlist, actual_shared)
     errors.extend(shared_errors)
     stale = [e for e in shared_errors if e.startswith("공유 허용 목록 썩은 예외")]
-    # Prefix overlap residual file ownership measured from the filesystem.
+    # Prefix overlap residual file ownership measured over tracked source files.
     exact_owner = {p: tuple(sorted(role_paths.get(p, ()))) for p in exact}
     file_cover = defaultdict(list)
     for p in exact:
-        for f in walk_files_under(p):
+        for f in walk_files_under(p, tracked):
             file_cover[f].append((p, exact_owner[p]))
     pattern_owner = {
         p: tuple(sorted(role_paths.get(p, ()))) for p, _count in glob_patterns
     }
     for p, _count in glob_patterns:
-        pat = p.replace("...", "**")
-        for match in globmod.glob(str(ROOT / pat), recursive=True):
-            if os.path.isfile(match):
-                rel = os.path.relpath(match, ROOT).replace(os.sep, "/")
-                file_cover[rel].append((p, pattern_owner[p]))
+        for f in glob_paths(p, tracked):
+            file_cover[f].append((p, pattern_owner[p]))
     residual = defaultdict(list)
     residual_files = 0
     prefix_pairs = 0
@@ -1020,12 +1050,12 @@ def check_role_paths(modules, inventory_text):
         if len(winners) > 1:
             errors.append(f"role_code_paths: 접두 소유 충돌 {f} {sorted(winners)}")
         winner = sorted(winners)[0]
-        if winner.endswith("/") or (ROOT / winner).is_dir():
+        if winner.endswith("/") or is_tracked_dir(winner, tracked):
             residual[winner].append(f)
             residual_files += 1
     exact_set = set(exact)
     for a in exact:
-        if not (a.endswith("/") or (ROOT / a).is_dir()):
+        if not (a.endswith("/") or is_tracked_dir(a, tracked)):
             continue
         for b in exact:
             if a != b and b.startswith(a):
@@ -1169,9 +1199,9 @@ def render(ex, own, by_module, n_files, rules, manifest_stats, path_info):
         o += ["## 9. role_code_paths 실재 대조 (M0-06)", ""]
         o += [
             f"매니페스트 `role_code_paths` 합집합 {path_info['declared_paths']}개와 INVENTORY 2절 정규화 경로 {path_info['inventory_paths']}개의 양방향 차집합은 {path_info['diff']}건이다.",
-            f"exact 경로 {path_info['exact_paths']}개는 파일시스템에 실재한다. glob·`...` 패턴 {len(path_info['glob_patterns'])}개는 각각 1건 이상 매칭한다.",
+            f"exact 경로 {path_info['exact_paths']}개는 git 추적 파일 기준으로 실재한다. glob·`...` 패턴 {len(path_info['glob_patterns'])}개는 각각 1건 이상 매칭한다.",
             f"공유 허용 목록 항목은 {path_info['shared_paths']}건이며 썩은 예외는 {path_info['stale_allowlist']}건이다.",
-            f"접두 겹침은 컨테이너 선언 {path_info['containers']}개에서 {path_info['prefix_pairs']}쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 {path_info['residual_files']}개 파일이다(전체 피복 파일 {path_info['covered_files']}개).",
+            f"접두 겹침은 컨테이너 선언 {path_info['containers']}개에서 {path_info['prefix_pairs']}쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 {path_info['residual_files']}개 파일이다(전체 피복 파일 {path_info['covered_files']}개, 모두 git 추적 파일 기준).",
             "",
             "| 잔여 소유 컨테이너 경로 | 소유 모듈 | 잔여 파일 수 | 예시 파일 |",
             "|---|---|---|---|",
@@ -1179,7 +1209,7 @@ def render(ex, own, by_module, n_files, rules, manifest_stats, path_info):
         for row in path_info["residual_rows"]:
             mods = ", ".join(row["modules"])
             o.append(f"| {row['path']} | {mods} | {row['count']} | {row['sample']} |")
-        o += ["", "seed freeze: passing this check enables the seed freeze declaration (role_code_paths filesystem existence).", ""]
+        o += ["", "seed freeze: passing this check enables the seed freeze declaration (role_code_paths tracked source file existence).", ""]
     return "\n".join(o).rstrip() + "\n"
 
 
