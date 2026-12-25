@@ -27,8 +27,7 @@ pub(crate) mod wasapi;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -67,14 +66,110 @@ pub type Status = (MicState, Option<String>);
 /// 否则丢掉
 #[derive(Default)]
 pub struct MicInput {
-    tx: Mutex<Option<SyncSender<Vec<u8>>>>,
+    queue: Mutex<Option<Arc<PacketQueue>>>,
+}
+
+impl MicInput {
+    fn attach(&self, queue: Arc<PacketQueue>) {
+        *self.queue.lock().unwrap() = Some(queue);
+    }
+
+    /// Release the active lease's queue: discard every packet already queued
+    /// (not just future packets) and refuse later pushes from clones.
+    fn release(&self) {
+        let queue = self.queue.lock().unwrap().take();
+        if let Some(queue) = queue {
+            queue.release();
+        }
+    }
 }
 
 impl MicSink for MicInput {
     fn packet(&self, packet: Vec<u8>) {
-        if let Some(tx) = &*self.tx.lock().unwrap() {
-            let _ = tx.try_send(packet);
+        let queue = self.queue.lock().unwrap().clone();
+        if let Some(queue) = queue {
+            queue.push(packet);
         }
+    }
+}
+
+/// Bounded packet queue shared between the session's `MicSink` and the
+/// playback thread. Releasing it clears packets that arrived before the lease
+/// ended, so queued audio cannot leak past a lease transition.
+struct PacketQueue {
+    inner: Mutex<QueueInner>,
+    ready: Condvar,
+}
+
+struct QueueInner {
+    packets: VecDeque<Vec<u8>>,
+    capacity: usize,
+    closed: bool,
+}
+
+impl PacketQueue {
+    fn new(capacity: usize) -> Self {
+        Self {
+            inner: Mutex::new(QueueInner {
+                packets: VecDeque::with_capacity(capacity),
+                capacity,
+                closed: false,
+            }),
+            ready: Condvar::new(),
+        }
+    }
+
+    fn push(&self, packet: Vec<u8>) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.closed || inner.packets.len() >= inner.capacity {
+            return;
+        }
+        inner.packets.push_back(packet);
+        drop(inner);
+        self.ready.notify_one();
+    }
+
+    fn release(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.closed = true;
+        inner.packets.clear();
+        drop(inner);
+        self.ready.notify_all();
+    }
+
+    fn is_closed(&self) -> bool {
+        self.inner.lock().unwrap().closed
+    }
+
+    fn recv_timeout(&self, timeout: Duration) -> Option<Vec<u8>> {
+        let deadline = Instant::now() + timeout;
+        let mut inner = self.inner.lock().unwrap();
+        loop {
+            if let Some(packet) = inner.packets.pop_front() {
+                return Some(packet);
+            }
+            if inner.closed {
+                return None;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let (next, wait) = self.ready.wait_timeout(inner, deadline - now).unwrap();
+            inner = next;
+            if wait.timed_out() && inner.packets.is_empty() && !inner.closed {
+                return None;
+            }
+        }
+    }
+
+    fn try_recv(&self) -> Option<Vec<u8>> {
+        self.inner.lock().unwrap().packets.pop_front()
+    }
+
+    #[cfg(test)]
+    fn queued(&self) -> usize {
+        self.inner.lock().unwrap().packets.len()
     }
 }
 
@@ -172,17 +267,20 @@ pub async fn probe(session_id: u64) -> Status {
 /// 控制端打开了麦克风：占用麦克风，开始播放线程。别的会话占着时为 `Err(Busy)`，这个平台不支持时为
 /// `Err(Unsupported)`。打开设备在播放线程里做（先是 `Preparing`），结果从 [`MicLease::changed`] 来
 pub fn open(session_id: u64, input: &Arc<MicInput>) -> Result<MicLease, MicState> {
+    if !supported() {
+        return Err(MicState::Unsupported);
+    }
     let lease = open_with(
         session_id,
         input,
         (MicState::Preparing, None),
-        |rx, stop, status| {
+        |queue, stop, status| {
             #[cfg(windows)]
-            render(rx, stop, status, usb::open);
+            render(&queue, stop, status, usb::open);
             #[cfg(any(target_os = "macos", target_os = "linux"))]
-            render(rx, stop, status, || native::open().map(Ok));
+            render(&queue, stop, status, || native::open().map(Ok));
             #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-            let _ = (rx, stop, status);
+            let _ = (queue, stop, status);
         },
     )?;
     // Windows 的虚拟麦克风插上之后留到这个会话结束（见 [`ended`]）
@@ -222,14 +320,17 @@ pub fn ended(session_id: u64, normal: bool) {
     }
 }
 
-fn open_with(
+fn open_with<F>(
     session_id: u64,
     input: &Arc<MicInput>,
     initial: Status,
-    play: fn(Receiver<Vec<u8>>, &AtomicBool, &watch::Sender<Status>),
-) -> Result<MicLease, MicState> {
+    play: F,
+) -> Result<MicLease, MicState>
+where
+    F: FnOnce(Arc<PacketQueue>, &AtomicBool, &watch::Sender<Status>) + Send + 'static,
+{
     let mut workers = WORKERS.lock().unwrap();
-    if !supported() || workers.stopping {
+    if workers.stopping {
         return Err(MicState::Unsupported);
     }
     let mut mine = false;
@@ -244,8 +345,8 @@ fn open_with(
     if !mine {
         return Err(MicState::Busy);
     }
-    let (tx, rx) = sync_channel(QUEUE);
-    *input.tx.lock().unwrap() = Some(tx);
+    let queue = Arc::new(PacketQueue::new(QUEUE));
+    input.attach(queue.clone());
     let stop = Arc::new(AtomicBool::new(false));
     let (status_tx, status) = watch::channel(initial);
     let previous = workers.last.take();
@@ -255,7 +356,7 @@ fn open_with(
         .spawn(move || {
             drop(previous);
             if !thread_stop.load(Ordering::Acquire) {
-                play(rx, &thread_stop, &status_tx);
+                play(queue, &thread_stop, &status_tx);
             }
         });
     match spawned {
@@ -267,7 +368,7 @@ fn open_with(
         }
         Err(e) => {
             warn!("can't start the microphone thread: {e}");
-            *input.tx.lock().unwrap() = None;
+            input.release();
             OWNER.send_replace(None);
             return Err(MicState::Failed);
         }
@@ -308,7 +409,7 @@ impl MicLease {
 impl Drop for MicLease {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        *self.input.tx.lock().unwrap() = None;
+        self.input.release();
         let id = self.session_id;
         OWNER.send_if_modified(|o| {
             let mine = *o == Some(id);
@@ -502,8 +603,8 @@ pub(crate) trait Output {
 pub(crate) type Opener = fn() -> Result<Result<Box<dyn Output>, Status>>;
 
 /// 播放线程：收包、打开设备（打不开隔一会儿再试）、往设备里写，直到 `stop` 或者会话放开了麦克风
-pub(crate) fn render(
-    rx: Receiver<Vec<u8>>,
+fn render(
+    queue: &PacketQueue,
     stop: &AtomicBool,
     status: &watch::Sender<Status>,
     open: Opener,
@@ -528,19 +629,26 @@ pub(crate) fn render(
     let mut retry = Instant::now();
     let mut failures = 0u32;
     while !stop.load(Ordering::Acquire) {
-        match rx.recv_timeout(Duration::from_millis(5)) {
-            Ok(p) => {
+        match queue.recv_timeout(Duration::from_millis(5)) {
+            Some(p) => {
                 playout.push(&p);
-                while let Ok(p) = rx.try_recv() {
+                while let Some(p) = queue.try_recv() {
                     if stop.load(Ordering::Acquire) {
                         return;
                     }
                     playout.push(&p);
                 }
             }
-            Err(RecvTimeoutError::Timeout) => {}
-            // 会话放开了麦克风
-            Err(RecvTimeoutError::Disconnected) => break,
+            None => {
+                // 会话放开了麦克风
+                if queue.is_closed() {
+                    break;
+                }
+            }
+        }
+        // Do not feed audio that was queued before the lease released.
+        if stop.load(Ordering::Acquire) {
+            break;
         }
         if out.is_none() && Instant::now() >= retry {
             match open() {
@@ -795,17 +903,17 @@ pub(crate) mod tests {
     /// 播放线程：包从队列来，解码、换成设备的采样率和格式写进去；写进去的还是 1 kHz（采样率换对了）
     #[test]
     fn the_render_loop_writes_the_voice_in_the_device_format() {
-        let (tx, rx) = sync_channel(QUEUE);
+        let queue = PacketQueue::new(QUEUE);
         let stop = AtomicBool::new(false);
         let (status_tx, status) = watch::channel((MicState::Failed, None));
         std::thread::scope(|s| {
-            let t = s.spawn(|| render(rx, &stop, &status_tx, open_fake));
+            let t = s.spawn(|| render(&queue, &stop, &status_tx, open_fake));
             // 和网络上一样每 20 ms 来一包
             let start = Instant::now();
             for (i, p) in tone_packets(40, 1000.0).into_iter().enumerate() {
                 let at = start + Duration::from_millis(20 * i as u64);
                 std::thread::sleep(at.saturating_duration_since(Instant::now()));
-                tx.send(p).unwrap();
+                queue.push(p);
             }
             std::thread::sleep(Duration::from_millis(100));
             stop.store(true, Ordering::Release);
@@ -848,14 +956,14 @@ pub(crate) mod tests {
     /// 还打不开的时候告诉控制端为什么，过一会儿再试；在准备的很快再看，准备好了就开始写
     #[test]
     fn the_render_loop_waits_until_the_device_is_ready() {
-        let (_tx, rx) = sync_channel(QUEUE);
+        let queue = PacketQueue::new(QUEUE);
         let stop = AtomicBool::new(false);
         let (status_tx, mut status) = watch::channel((MicState::Preparing, None));
         status.mark_unchanged();
         let start = Instant::now();
         let mut seen = Vec::new();
         std::thread::scope(|s| {
-            let t = s.spawn(|| render(rx, &stop, &status_tx, open_when_prepared));
+            let t = s.spawn(|| render(&queue, &stop, &status_tx, open_when_prepared));
             while seen.last().is_none_or(|x: &Status| x.0 != MicState::Ready) {
                 assert!(start.elapsed() < Duration::from_secs(5), "{seen:?}");
                 if status.has_changed().unwrap() {
@@ -962,12 +1070,14 @@ pub(crate) mod tests {
         }
     }
 
-    /// 同一时刻只给一个会话；放开之后别的会话能用，等着的会话收到通知
+    /// Serializes tests that touch the process-global microphone owner/worker state.
+    static MIC_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    /// 同一时刻只给一个会话；放开之后别的会话能用，等着的会话收到通知。
+    /// Uses `open_with` so the test runs even where the platform microphone is unavailable.
     #[test]
     fn one_session_at_a_time() {
-        if !supported() {
-            return;
-        }
+        let _guard = MIC_TEST_LOCK.lock().unwrap();
         let mut changed = owner_changed();
         changed.mark_unchanged();
         let input = Arc::new(MicInput::default());
@@ -983,6 +1093,74 @@ pub(crate) mod tests {
         // 打开了才把包交给播放线程
         input.packet(vec![1, 2, 3]);
         drop(b);
-        assert!(input.tx.lock().unwrap().is_none());
+        assert!(input.queue.lock().unwrap().is_none());
+    }
+
+    /// Lease release clears packets that were already queued, not only later arrivals.
+    #[test]
+    fn queued_audio_is_discarded_when_lease_releases() {
+        let _guard = MIC_TEST_LOCK.lock().unwrap();
+        use std::sync::Barrier;
+        let input = Arc::new(MicInput::default());
+        let ready = Arc::new(Barrier::new(2));
+        let go = Arc::new(Barrier::new(2));
+        let done = Arc::new(AtomicBool::new(false));
+        let worker_queue = Arc::new(Mutex::new(None::<Arc<PacketQueue>>));
+        let captured = worker_queue.clone();
+        let worker_ready = ready.clone();
+        let worker_go = go.clone();
+        let worker_done = done.clone();
+        let lease = open_with(
+            201,
+            &input,
+            (MicState::Ready, None),
+            move |queue, stop, _status| {
+                *captured.lock().unwrap() = Some(queue.clone());
+                worker_ready.wait();
+                worker_go.wait();
+                // After the lease releases, the queue is closed and any queued
+                // audio was discarded rather than consumed by this worker.
+                while let Some(_packet) = queue.try_recv() {
+                    // Should not happen: release cleared the queue.
+                }
+                worker_done.store(true, Ordering::Release);
+                while !stop.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+            },
+        )
+        .unwrap();
+        ready.wait();
+        let queue = worker_queue
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("worker captured its queue");
+        input.packet(vec![1]);
+        input.packet(vec![2]);
+        input.packet(vec![3]);
+        assert_eq!(queue.queued(), 3);
+
+        drop(lease);
+        assert!(queue.is_closed());
+        assert_eq!(
+            queue.queued(),
+            0,
+            "packets queued before lease release must be discarded"
+        );
+        // Late packets after release are also dropped.
+        input.packet(vec![4]);
+        assert_eq!(queue.queued(), 0);
+        assert!(input.queue.lock().unwrap().is_none());
+
+        go.wait();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !done.load(Ordering::Acquire) {
+            assert!(Instant::now() < deadline, "worker did not finish");
+            std::thread::yield_now();
+        }
+        // Wait for the previous worker to be joined by the next open.
+        let next = open_with(202, &input, (MicState::Ready, None), |_, _, _| {}).unwrap();
+        drop(next);
     }
 }

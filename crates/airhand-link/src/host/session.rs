@@ -41,8 +41,9 @@ use tokio::time::Instant;
 use tracing::{info, warn};
 
 use crate::enforcement::{
-    EnforcementHub, EnforcementSignal, ModuleKey, SessionModeEnforcer, SnapshotSupervisor,
-    SubsessionTermination, is_gamepad_event, mode_support, module_extension_id, unix_now,
+    EnforcementHub, EnforcementSignal, ExclusiveLease, ExclusiveModuleArbiter, ModuleKey,
+    SessionModeEnforcer, SnapshotSupervisor, SubsessionTermination, is_gamepad_event, mode_support,
+    module_extension_id, unix_now,
 };
 use super::queue::Outbox;
 use super::streams::{Admitted, ControllerReceiver, HostStreams, Writer};
@@ -611,8 +612,13 @@ async fn drive<P: Platform>(
         .and_then(|hub| hub.audit_sink());
     let mut snapshots = SnapshotSupervisor::new(session_id, audit);
     let mut signals = enforcement.as_ref().map(|hub| hub.subscribe());
+    let exclusive = enforcement
+        .as_ref()
+        .map(|hub| hub.exclusive_arbiter())
+        .unwrap_or_else(|| Arc::new(ExclusiveModuleArbiter::new()));
     let mut deadline_at = next_deadline_instant(&snapshots);
     let mut mic_active = false;
+    let mut mic_lease: Option<ExclusiveLease> = None;
     let mut pending_terminals: Vec<PendingTerminal> = Vec::new();
 
     loop {
@@ -642,6 +648,9 @@ async fn drive<P: Platform>(
                 if on && mic_active {
                     snapshots.release("media.mic", 0);
                     mic_active = false;
+                }
+                if on {
+                    mic_lease = None;
                 }
                 platform.request(Request::ViewOnly(on)).await?;
             }
@@ -726,6 +735,7 @@ async fn drive<P: Platform>(
                             #[cfg(not(feature = "test-no-terminal"))]
                             terms,
                             &mut mic_active,
+                            &mut mic_lease,
                             &mut pending_terminals,
                         )
                         .await?;
@@ -817,6 +827,10 @@ async fn drive<P: Platform>(
                         }
                     }
                     Some(Request::Mic(on)) => {
+                        // The wire carries no arrival sequence for ControllerMsg::Mic. The host
+                        // receive queue delivery above is the serialization point: requests are
+                        // processed in FIFO order and `exclusive.acquire` assigns the monotonic
+                        // arrival sequence for the Exclusive occupancy tie-break.
                         let effective = if view_only { SessionMode::ViewOnly } else { admitted.mode };
                         if !enforcer.module_allowed("media.mic", effective, None) {
                             if on {
@@ -835,6 +849,10 @@ async fn drive<P: Platform>(
                         } else if !on {
                             snapshots.release("media.mic", 0);
                             deadline_at = next_deadline_instant(&snapshots);
+                            // Stop handover and discard already-queued audio before asking the
+                            // platform to drop its lease.
+                            incoming.set_mic(None);
+                            mic_lease = None;
                             if mic_active {
                                 mic_active = false;
                                 platform.request(Request::Mic(false)).await?;
@@ -843,17 +861,36 @@ async fn drive<P: Platform>(
                             let decision = module_decision(session_id, "media.mic");
                             match decision {
                                 Decision::Allow { constraints } => {
+                                    let mut granted = true;
                                     if !constraints.read_only {
-                                        platform.request(Request::Mic(true)).await?;
-                                        mic_active = true;
+                                        if mic_lease.is_none() {
+                                            match exclusive.acquire("media.mic", session_id) {
+                                                Ok(lease) => mic_lease = Some(lease),
+                                                Err(reason) => {
+                                                    // Exclusive conflict: refuse without preempting
+                                                    // the current holder or starting the platform.
+                                                    send_module_refusal(
+                                                        out, "media.mic", 0, 0, reason,
+                                                    );
+                                                    granted = false;
+                                                }
+                                            }
+                                        }
+                                        if granted && !mic_active {
+                                            incoming.set_mic(platform.mic());
+                                            platform.request(Request::Mic(true)).await?;
+                                            mic_active = true;
+                                        }
                                     }
-                                    let now = unix_now();
-                                    snapshots.capture(
-                                        ModuleKey::module("media.mic"),
-                                        Decision::Allow { constraints },
-                                        now,
-                                    );
-                                    deadline_at = next_deadline_instant(&snapshots);
+                                    if granted {
+                                        let now = unix_now();
+                                        snapshots.capture(
+                                            ModuleKey::module("media.mic"),
+                                            Decision::Allow { constraints },
+                                            now,
+                                        );
+                                        deadline_at = next_deadline_instant(&snapshots);
+                                    }
                                 }
                                 Decision::Deny { reason } => {
                                     send_module_refusal(out, "media.mic", 0, 0, reason);
@@ -925,6 +962,7 @@ async fn drive<P: Platform>(
                     #[cfg(not(feature = "test-no-terminal"))]
                     terms,
                     &mut mic_active,
+                    &mut mic_lease,
                     &mut pending_terminals,
                 )
                 .await?;
@@ -941,6 +979,7 @@ async fn drive<P: Platform>(
                     #[cfg(not(feature = "test-no-terminal"))]
                     terms,
                     &mut mic_active,
+                    &mut mic_lease,
                     &mut pending_terminals,
                 )
                 .await?;
@@ -1068,6 +1107,7 @@ async fn apply_terminations<P: Platform>(
     out: &Outbox,
     #[cfg(not(feature = "test-no-terminal"))] terms: &mut Option<SessionTerms>,
     mic_active: &mut bool,
+    mic_lease: &mut Option<ExclusiveLease>,
     pending_terminals: &mut Vec<PendingTerminal>,
 ) -> Result<()> {
     for termination in terminations {
@@ -1135,11 +1175,16 @@ async fn apply_terminations<P: Platform>(
         } else {
             send_module_refusal(out, module, termination.key.subsession_id, 0, reason);
         }
-        if module == "media.mic" && *mic_active {
+        if module == "media.mic" {
+            // Stop handover, release the Exclusive lease and discard queued audio
+            // before any later snapshot exception can hand the device to someone else.
             incoming.set_mic(None);
-            *mic_active = false;
-            if let Err(e) = platform.request(Request::Mic(false)).await {
-                warn!(session_id, "can't release microphone after snapshot exception: {e:#}");
+            *mic_lease = None;
+            if *mic_active {
+                *mic_active = false;
+                if let Err(e) = platform.request(Request::Mic(false)).await {
+                    warn!(session_id, "can't release microphone after snapshot exception: {e:#}");
+                }
             }
         }
         if let Err(e) = platform.module_terminated(module, reason).await {
@@ -1203,6 +1248,9 @@ mod tests {
         }
         fn take(&self) -> Vec<Call> {
             std::mem::take(&mut self.0.lock().unwrap())
+        }
+        fn snapshot(&self) -> Vec<Call> {
+            self.0.lock().unwrap().clone()
         }
     }
 
@@ -1362,6 +1410,27 @@ mod tests {
         terminal_host: TestTermHost,
         fail_module_terminated: bool,
     ) -> Harness {
+        with_enforcement_impl_session(
+            7,
+            intro,
+            trace_prewarm,
+            module_decision,
+            enforcement,
+            terminal_host,
+            fail_module_terminated,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn with_enforcement_impl_session(
+        session_id: u64,
+        intro: Admitted,
+        trace_prewarm: bool,
+        module_decision: Arc<dyn Fn(u64, &str) -> Decision + Send + Sync>,
+        enforcement: Option<Arc<EnforcementHub>>,
+        terminal_host: TestTermHost,
+        fail_module_terminated: bool,
+    ) -> Harness {
         let log = Log::default();
         let (to_host, control_in) = mpsc::channel(16);
         let (events_tx, events) = mpsc::channel(16);
@@ -1387,11 +1456,12 @@ mod tests {
             let mut writer = Writer(OwnedTask(tokio::spawn(std::future::pending())));
             let decision = move |sid: u64, module: &str| module_decision(sid, module);
             #[cfg(not(feature = "test-no-terminal"))]
-            let mut terms = terminal_host.map(|host| host.session(intro.key, 7, out.clone()));
+            let mut terms =
+                terminal_host.map(|host| host.session(intro.key, session_id, out.clone()));
             #[cfg(feature = "test-no-terminal")]
             let _ = terminal_host;
             drive(
-                7,
+                session_id,
                 &intro,
                 &mut platform,
                 &out,
@@ -1760,7 +1830,35 @@ mod tests {
         (sink, records)
     }
 
+    fn with_enforcement_session(
+        session_id: u64,
+        intro: Admitted,
+        module_decision: Arc<dyn Fn(u64, &str) -> Decision + Send + Sync>,
+        enforcement: Option<Arc<EnforcementHub>>,
+    ) -> Harness {
+        with_enforcement_impl_session(
+            session_id,
+            intro,
+            false,
+            module_decision,
+            enforcement,
+            None,
+            false,
+        )
+    }
+
     fn with_mic_decision(
+        decision: Decision,
+    ) -> (
+        Harness,
+        Arc<EnforcementHub>,
+        Arc<Mutex<Vec<crate::enforcement::SnapshotAuditRecord>>>,
+    ) {
+        with_mic_decision_for(admitted(Admission::Known), decision)
+    }
+
+    fn with_mic_decision_for(
+        intro: Admitted,
         decision: Decision,
     ) -> (
         Harness,
@@ -1771,7 +1869,7 @@ mod tests {
         let hub = Arc::new(EnforcementHub::with_audit(sink));
         let decisions = decision.clone();
         let h = with_enforcement(
-            admitted(Admission::Known),
+            intro,
             false,
             Arc::new(move |_, module| {
                 if module == "media.mic" {
@@ -1784,6 +1882,31 @@ mod tests {
             None,
         );
         (h, hub, records)
+    }
+
+    fn allow_unconstrained() -> Decision {
+        Decision::allow(airhand_module::constraints::Constraints::unconstrained())
+    }
+
+    fn allow_decisions(_: u64, _: &str) -> Decision {
+        allow_unconstrained()
+    }
+
+    fn mic_refusal(messages: &[HostMsg], reason: ReasonCode) -> bool {
+        let Some(extension_id) = module_extension_id("media.mic") else {
+            return false;
+        };
+        messages.iter().any(|message| {
+            matches!(
+                message,
+                HostMsg::ModuleRefusal(ModuleRefusal {
+                    extension_id: id,
+                    subsession_id: 0,
+                    terminal_id: 0,
+                    reason: wire,
+                }) if *id == extension_id && *wire == reason.as_u8()
+            )
+        })
     }
 
     async fn activate_mic(h: &mut Harness) {
@@ -1989,6 +2112,514 @@ mod tests {
             width: 1280,
             height: 720,
         })
+    }
+
+    #[tokio::test]
+    async fn extension_mic_policy_deny_matches_desktop() {
+        for mode in [SessionMode::Desktop, ext()] {
+            // Request-time policy deny: the platform is never started and the
+            // refusal carries policy_denied.
+            let (mut h, _hub, _records) = with_mic_decision_for(
+                Admitted {
+                    mode,
+                    ..admitted(Admission::Known)
+                },
+                Decision::deny(ReasonCode::PolicyDenied),
+            );
+            h.confirm();
+            h.settle().await;
+            let _ = h.received().await;
+            h.log.take();
+            h.send(ControllerMsg::Mic { enabled: true }).await;
+            h.settle().await;
+            assert!(
+                h.log.take().is_empty(),
+                "{mode:?} policy-denied mic must not reach the platform"
+            );
+            let messages = h.received().await;
+            assert!(
+                mic_refusal(&messages, ReasonCode::PolicyDenied),
+                "{mode:?} request deny must surface policy_denied: {messages:?}"
+            );
+            h.send(ControllerMsg::Settings(fast())).await;
+            h.settle().await;
+            assert!(
+                h.log
+                    .take()
+                    .contains(&Call::Request(Request::Settings(fast().sanitized()))),
+                "{mode:?} core session must continue after request deny"
+            );
+            drop(h.to_host);
+            assert!(h.task.await.unwrap().is_ok());
+
+            // Active policy immediate deny through the snapshot exception path.
+            let (mut h, hub, records) =
+                with_mic_decision_for(
+                    Admitted {
+                        mode,
+                        ..admitted(Admission::Known)
+                    },
+                    allow_unconstrained(),
+                );
+            activate_mic(&mut h).await;
+            hub.send(EnforcementSignal::PolicyDecision {
+                session_id: Some(7),
+                module: "media.mic".to_owned(),
+                decision: Decision::deny(ReasonCode::PolicyDenied),
+                now: unix_now(),
+            });
+            h.settle().await;
+            let log = h.log.take();
+            assert!(log.contains(&Call::ModuleTerminated(
+                "media.mic".to_owned(),
+                ReasonCode::PolicyDenied
+            )));
+            assert!(log.contains(&Call::Request(Request::Mic(false))));
+            let messages = h.received().await;
+            assert!(
+                mic_refusal(&messages, ReasonCode::PolicyDenied),
+                "{mode:?} snapshot deny must surface policy_denied: {messages:?}"
+            );
+            let audit = records.lock().unwrap().clone();
+            assert_eq!(audit.len(), 1);
+            assert_eq!(
+                audit[0].exception,
+                airhand_module::decision::SnapshotExceptionKind::PolicyImmediateDeny
+            );
+            assert_eq!(audit[0].reason, ReasonCode::PolicyDenied);
+            assert_eq!(hub.exclusive_arbiter().holder("media.mic"), None);
+            h.send(ControllerMsg::Settings(fast())).await;
+            h.settle().await;
+            assert!(
+                h.log
+                    .take()
+                    .contains(&Call::Request(Request::Settings(fast().sanitized()))),
+                "{mode:?} core session must continue after snapshot deny"
+            );
+            drop(h.to_host);
+            assert!(h.task.await.unwrap().is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn extension_mic_approval_pending_then_expiry_matches_desktop() {
+        let deadline = unix_now() + 3600;
+        let approval = airhand_module::decision::ApprovalRequest {
+            approver: airhand_module::decision::Approver::HostUser,
+            module: airhand_module::manifest::ModuleId::new("media.mic"),
+            peer: airhand_module::decision::PeerKeyHash::zero(),
+            params_hash: airhand_module::decision::ParamsHash::zero(),
+            expires_at: deadline,
+        };
+        let (mut h, hub, records) = with_mic_decision_for(
+            Admitted {
+                mode: ext(),
+                ..admitted(Admission::Known)
+            },
+            Decision::pending(approval),
+        );
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        h.send(ControllerMsg::Mic { enabled: true }).await;
+        h.settle().await;
+        let log = h.log.take();
+        assert!(
+            !log.contains(&Call::Request(Request::Mic(true))),
+            "pending Extension mic must not start before approval"
+        );
+        assert_eq!(hub.exclusive_arbiter().holder("media.mic"), None);
+        // Pending keeps the core session usable while approval is outstanding.
+        h.send(ControllerMsg::Settings(fast())).await;
+        h.settle().await;
+        assert!(
+            h.log
+                .take()
+                .contains(&Call::Request(Request::Settings(fast().sanitized())))
+        );
+
+        hub.send(EnforcementSignal::ApprovalExpired {
+            session_id: Some(7),
+            module: "media.mic".to_owned(),
+            now: deadline,
+        });
+        h.settle().await;
+        let log = h.log.take();
+        assert!(log.contains(&Call::ModuleTerminated(
+            "media.mic".to_owned(),
+            ReasonCode::ApprovalDenied
+        )));
+        let messages = h.received().await;
+        assert!(
+            mic_refusal(&messages, ReasonCode::ApprovalDenied),
+            "extension approval expiry must refuse with approval_denied: {messages:?}"
+        );
+        let audit = records.lock().unwrap().clone();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(
+            audit[0].exception,
+            airhand_module::decision::SnapshotExceptionKind::ApprovalExpired
+        );
+        assert_eq!(audit[0].reason, ReasonCode::ApprovalDenied);
+        assert_eq!(audit[0].kind, airhand_module::audit::AuditEventKind::Approval);
+        assert_eq!(hub.exclusive_arbiter().holder("media.mic"), None);
+        h.send(ControllerMsg::Settings(fast())).await;
+        h.settle().await;
+        assert!(
+            h.log
+                .take()
+                .contains(&Call::Request(Request::Settings(fast().sanitized())))
+        );
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn extension_mic_audit_failure_fails_closed_without_ending_core_session() {
+        use crate::enforcement::{SnapshotAuditError, SnapshotAuditRecord, SnapshotAuditSink};
+        let failing: Arc<dyn SnapshotAuditSink> = Arc::new(
+            |_record: SnapshotAuditRecord| Err(SnapshotAuditError::new("audit disk full")),
+        );
+        let hub = Arc::new(EnforcementHub::with_audit(failing));
+        let mut h = with_enforcement(
+            Admitted {
+                mode: ext(),
+                ..admitted(Admission::Known)
+            },
+            false,
+            Arc::new(|_, _| allow_unconstrained()),
+            Some(hub.clone()),
+            None,
+        );
+        activate_mic(&mut h).await;
+        hub.send(EnforcementSignal::LocalRuntimeDisabled {
+            session_id: Some(7),
+            module: "media.mic".to_owned(),
+            now: unix_now(),
+        });
+        h.settle().await;
+        let log = h.log.take();
+        assert!(log.contains(&Call::ModuleTerminated(
+            "media.mic".to_owned(),
+            ReasonCode::AuditUnavailable
+        )));
+        assert!(log.contains(&Call::Request(Request::Mic(false))));
+        let messages = h.received().await;
+        assert!(
+            mic_refusal(&messages, ReasonCode::AuditUnavailable),
+            "extension audit failure must fail closed with audit_unavailable: {messages:?}"
+        );
+        assert_eq!(hub.exclusive_arbiter().holder("media.mic"), None);
+        h.send(ControllerMsg::Settings(fast())).await;
+        h.settle().await;
+        assert!(
+            h.log
+                .take()
+                .contains(&Call::Request(Request::Settings(fast().sanitized())))
+        );
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn extension_mic_exclusive_conflict_refuses_module_busy_without_preemption() {
+        let hub = Arc::new(EnforcementHub::new());
+        let decisions = Arc::new(allow_decisions);
+        let intro = || Admitted {
+            mode: ext(),
+            ..admitted(Admission::Known)
+        };
+        let mut first =
+            with_enforcement_session(7, intro(), decisions.clone(), Some(hub.clone()));
+        let mut second = with_enforcement_session(8, intro(), decisions, Some(hub.clone()));
+        for h in [&mut first, &mut second] {
+            h.confirm();
+            h.settle().await;
+            let _ = h.received().await;
+            h.log.take();
+        }
+
+        first.send(ControllerMsg::Mic { enabled: true }).await;
+        first.settle().await;
+        assert!(
+            first
+                .log
+                .take()
+                .contains(&Call::Request(Request::Mic(true)))
+        );
+        let holder = hub.exclusive_arbiter().holder("media.mic").unwrap();
+        assert_eq!(holder.session_id, 7);
+        let first_seq = holder.arrival_seq;
+
+        second.send(ControllerMsg::Mic { enabled: true }).await;
+        second.settle().await;
+        assert!(
+            !second
+                .log
+                .take()
+                .iter()
+                .any(|call| matches!(call, Call::Request(Request::Mic(true)))),
+            "conflicting Extension controller must not reach the platform"
+        );
+        let messages = second.received().await;
+        assert!(
+            mic_refusal(&messages, ReasonCode::ModuleBusy),
+            "Exclusive conflict must surface module_busy: {messages:?}"
+        );
+        assert_eq!(
+            hub.exclusive_arbiter().holder("media.mic").unwrap().session_id,
+            7,
+            "the existing holder is not preempted"
+        );
+        assert!(
+            hub.exclusive_arbiter().last_arrival_seq() > first_seq,
+            "the refused request consumes a later monotonic arrival sequence"
+        );
+        assert!(
+            !first
+                .log
+                .take()
+                .contains(&Call::Request(Request::Mic(false)))
+        );
+        // The refused Extension session stays alive for core requests.
+        second.send(ControllerMsg::Settings(fast())).await;
+        second.settle().await;
+        assert!(
+            second
+                .log
+                .take()
+                .contains(&Call::Request(Request::Settings(fast().sanitized())))
+        );
+
+        first.send(ControllerMsg::Mic { enabled: false }).await;
+        first.settle().await;
+        assert!(
+            first
+                .log
+                .take()
+                .contains(&Call::Request(Request::Mic(false)))
+        );
+        assert_eq!(hub.exclusive_arbiter().holder("media.mic"), None);
+
+        second.send(ControllerMsg::Mic { enabled: true }).await;
+        second.settle().await;
+        assert!(
+            second
+                .log
+                .take()
+                .contains(&Call::Request(Request::Mic(true)))
+        );
+        let second_holder = hub.exclusive_arbiter().holder("media.mic").unwrap();
+        assert_eq!(second_holder.session_id, 8);
+        assert!(second_holder.arrival_seq > first_seq);
+
+        drop(first.to_host);
+        drop(second.to_host);
+        assert!(first.task.await.unwrap().is_ok());
+        assert!(second.task.await.unwrap().is_ok());
+        assert_eq!(hub.exclusive_arbiter().holder("media.mic"), None);
+    }
+
+    #[tokio::test]
+    async fn concurrent_mic_requests_grant_one_controller_and_refuse_the_other() {
+        let hub = Arc::new(EnforcementHub::new());
+        let decisions = Arc::new(allow_decisions);
+        let mut a = with_enforcement_session(
+            7,
+            admitted(Admission::Known),
+            decisions.clone(),
+            Some(hub.clone()),
+        );
+        let mut b =
+            with_enforcement_session(8, admitted(Admission::Known), decisions, Some(hub.clone()));
+        for h in [&mut a, &mut b] {
+            h.confirm();
+            h.settle().await;
+            let _ = h.received().await;
+            h.log.take();
+        }
+        tokio::join!(
+            a.send(ControllerMsg::Mic { enabled: true }),
+            b.send(ControllerMsg::Mic { enabled: true }),
+        );
+        let mut a_messages = Vec::new();
+        let mut b_messages = Vec::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        let winner_is_a = loop {
+            a_messages.extend(a.received().await);
+            b_messages.extend(b.received().await);
+            let a_won = a
+                .log
+                .snapshot()
+                .contains(&Call::Request(Request::Mic(true)));
+            let b_won = b
+                .log
+                .snapshot()
+                .contains(&Call::Request(Request::Mic(true)));
+            let a_refused = mic_refusal(&a_messages, ReasonCode::ModuleBusy);
+            let b_refused = mic_refusal(&b_messages, ReasonCode::ModuleBusy);
+            assert!(
+                !(a_won && b_won),
+                "two Exclusive mic leases were granted at once"
+            );
+            if a_won && b_refused {
+                break true;
+            }
+            if b_won && a_refused {
+                break false;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "concurrent mic requests did not settle: a={:?} b={:?} a_messages={a_messages:?} b_messages={b_messages:?}",
+                a.log.snapshot(),
+                b.log.snapshot()
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        let holder = hub.exclusive_arbiter().holder("media.mic").unwrap();
+        assert_eq!(holder.session_id, if winner_is_a { 7 } else { 8 });
+        assert_eq!(
+            holder.arrival_seq,
+            1,
+            "the first queued arrival receives the first monotonic sequence"
+        );
+        assert_eq!(
+            hub.exclusive_arbiter().last_arrival_seq(),
+            2,
+            "both arrivals are sequenced at the host receive queue"
+        );
+        let (winner, loser) = if winner_is_a {
+            (&mut a, &mut b)
+        } else {
+            (&mut b, &mut a)
+        };
+        assert!(
+            !winner
+                .log
+                .snapshot()
+                .contains(&Call::Request(Request::Mic(false))),
+            "the winning controller is not preempted"
+        );
+        winner.log.take();
+        loser.log.take();
+        winner.send(ControllerMsg::Mic { enabled: false }).await;
+        winner.settle().await;
+        assert!(
+            winner
+                .log
+                .take()
+                .contains(&Call::Request(Request::Mic(false)))
+        );
+        assert_eq!(hub.exclusive_arbiter().holder("media.mic"), None);
+        loser.send(ControllerMsg::Mic { enabled: true }).await;
+        loser.settle().await;
+        assert!(
+            loser
+                .log
+                .take()
+                .contains(&Call::Request(Request::Mic(true)))
+        );
+        let next = hub.exclusive_arbiter().holder("media.mic").unwrap();
+        assert_eq!(next.session_id, if winner_is_a { 8 } else { 7 });
+        assert_eq!(next.arrival_seq, 3);
+        drop(a.to_host);
+        drop(b.to_host);
+        assert!(a.task.await.unwrap().is_ok());
+        assert!(b.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn normal_mid_session_mic_toggle_keeps_core_session_and_rechecks_snapshot() {
+        for mode in [SessionMode::Desktop, ext()] {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            let deny = Arc::new(AtomicBool::new(false));
+            let decision_flag = deny.clone();
+            let hub = Arc::new(EnforcementHub::new());
+            let decisions: Arc<dyn Fn(u64, &str) -> Decision + Send + Sync> =
+                Arc::new(move |_, module| {
+                    if module == "media.mic" && decision_flag.load(Ordering::SeqCst) {
+                        Decision::deny(ReasonCode::PolicyDenied)
+                    } else {
+                        allow_unconstrained()
+                    }
+                });
+            let mut h = with_enforcement_session(
+                7,
+                Admitted {
+                    mode,
+                    ..admitted(Admission::Known)
+                },
+                decisions,
+                Some(hub.clone()),
+            );
+            h.confirm();
+            h.settle().await;
+            let _ = h.received().await;
+            h.log.take();
+
+            h.send(ControllerMsg::Mic { enabled: true }).await;
+            h.settle().await;
+            assert!(h.log.take().contains(&Call::Request(Request::Mic(true))));
+            assert_eq!(
+                hub.exclusive_arbiter().holder("media.mic").unwrap().session_id,
+                7
+            );
+            h.send(ControllerMsg::Settings(fast())).await;
+            h.settle().await;
+            assert!(h.log.take().contains(&Call::Request(Request::Settings(
+                fast().sanitized()
+            ))));
+
+            h.send(ControllerMsg::Mic { enabled: false }).await;
+            h.settle().await;
+            let log = h.log.take();
+            assert!(log.contains(&Call::Request(Request::Mic(false))));
+            assert_eq!(hub.exclusive_arbiter().holder("media.mic"), None);
+            // Audio handover stops on release and resumes only after re-acquisition.
+            h.express.mic(vec![9, 9]);
+            assert!(
+                !h.log.snapshot().contains(&Call::Mic(vec![9, 9])),
+                "{mode:?} released mic must not receive audio"
+            );
+            h.send(ControllerMsg::Settings(fast())).await;
+            h.settle().await;
+            assert!(h.log.take().contains(&Call::Request(Request::Settings(
+                fast().sanitized()
+            ))));
+
+            // Re-acquisition re-evaluates the module snapshot judgment.
+            deny.store(true, Ordering::SeqCst);
+            let _ = h.received().await;
+            h.send(ControllerMsg::Mic { enabled: true }).await;
+            h.settle().await;
+            assert!(
+                !h.log
+                    .take()
+                    .iter()
+                    .any(|call| matches!(call, Call::Request(Request::Mic(true)))),
+                "{mode:?} policy deny on re-acquisition must not reach the platform"
+            );
+            let messages = h.received().await;
+            assert!(mic_refusal(&messages, ReasonCode::PolicyDenied));
+            assert_eq!(hub.exclusive_arbiter().holder("media.mic"), None);
+
+            deny.store(false, Ordering::SeqCst);
+            h.send(ControllerMsg::Mic { enabled: true }).await;
+            h.settle().await;
+            assert!(h.log.take().contains(&Call::Request(Request::Mic(true))));
+            assert_eq!(
+                hub.exclusive_arbiter().holder("media.mic").unwrap().session_id,
+                7
+            );
+            h.express.mic(vec![8, 8]);
+            assert!(h.log.take().contains(&Call::Mic(vec![8, 8])));
+            assert!(!h.task.is_finished(), "{mode:?} core session stays alive");
+
+            drop(h.to_host);
+            assert!(h.task.await.unwrap().is_ok());
+            assert_eq!(hub.exclusive_arbiter().holder("media.mic"), None);
+        }
     }
 
     #[tokio::test]

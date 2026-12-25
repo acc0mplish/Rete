@@ -19,6 +19,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use airhand_link::enforcement::{mic_state_refusal_reason, module_extension_id};
 use airhand_link::host::{
     Acks, Admitted, Either, Flows, Incoming, MicSink, Outbox, Platform, Request, Senders, Start,
     resolve_view, serve,
@@ -27,7 +28,7 @@ use airhand_proto::MAX_STREAMS;
 use airhand_proto::handshake::{ExtensionPosition, ExtensionResolution, SessionMode};
 use airhand_proto::session::{
     ByeReason, CameraState, DisplayInfo, ExtensionState, HostHello, HostMsg, InputEvent, MicState,
-    Notice, PrivacyState, QualitySettings, StreamView, stricter_short,
+    ModuleRefusal, Notice, PrivacyState, QualitySettings, StreamView, stricter_short,
 };
 use anyhow::Result;
 use bytes::Bytes;
@@ -664,16 +665,41 @@ impl Desktop {
     }
 
     /// 控制端要开着麦克风：轮到这个会话了就打开，不然告诉它为什么开不了
-    fn open_mic(&mut self) -> Result<()> {
-        let status = match mic::open(self.session_id, &self.mic.input) {
+    fn open_mic(&mut self, requested: bool) -> Result<()> {
+        let (status, busy) = match mic::open(self.session_id, &self.mic.input) {
             Ok(lease) => {
                 let s = lease.status();
                 self.mic.lease = Some(lease);
-                s
+                (s, None)
             }
-            Err(state) => (state, None),
+            Err(state) => (
+                (state, None),
+                requested
+                    .then(|| mic_state_refusal_reason(state))
+                    .flatten(),
+            ),
         };
-        self.send_mic(status)
+        self.send_mic(status)?;
+        if let Some(reason) = busy {
+            self.send_mic_refusal(reason)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Surface an Exclusive microphone conflict as a module refusal without
+    /// suppressing the existing `HostMsg::Mic` state notifications.
+    fn send_mic_refusal(&mut self, reason: airhand_module::reason::ReasonCode) -> Result<()> {
+        if let Some(extension_id) = module_extension_id("media.mic") {
+            self.out
+                .send(&HostMsg::ModuleRefusal(ModuleRefusal {
+                    extension_id,
+                    subsession_id: 0,
+                    terminal_id: 0,
+                    reason: reason.as_u8(),
+                }))?;
+        }
+        Ok(())
     }
 
     /// 第 `stream` 路画面的画质：画质设置，短边上限和这一路按显示的大小要的取较严的
@@ -1357,7 +1383,7 @@ impl Platform for Desktop {
             Request::Mic(enabled) => {
                 self.mic.wanted = enabled;
                 if enabled && self.mic.lease.is_none() {
-                    self.open_mic()?;
+                    self.open_mic(true)?;
                 } else if !enabled {
                     // 放开设备，别的会话就能用了
                     self.mic.lease = None;
@@ -1535,7 +1561,7 @@ impl Platform for Desktop {
             // 能用了的话：控制端一直想开着就打开，不然告诉它现在能开了
             Tick::MicCheck => {
                 if self.mic.wanted {
-                    self.open_mic()?;
+                    self.open_mic(false)?;
                 } else {
                     let status = mic::probe(self.session_id).await;
                     self.send_mic(status)?;

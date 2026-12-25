@@ -34,7 +34,8 @@
 //! The pure core never gains IO, timers, channels or cryptography from this
 //! module.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use airhand_module::assembly::{
     ModeSupport, ModuleModeDecision, ModuleModeInput, PureSessionModeGate, SessionAdmission,
@@ -51,8 +52,184 @@ use airhand_module::manifest::{
 };
 use airhand_module::reason::ReasonCode;
 use airhand_proto::handshake::SessionMode as WireSessionMode;
-use airhand_proto::session::InputEvent;
+use airhand_proto::session::{InputEvent, MicState};
 use tokio::sync::broadcast;
+
+/// Maps a microphone state reported by the platform to the module refusal
+/// reason used by the host refusal path.
+///
+/// The existing `HostMsg::Mic` state notification (for example
+/// [`MicState::Busy`]) remains the platform status stream; an Exclusive
+/// occupancy conflict additionally surfaces as `module_busy`.
+pub const fn mic_state_refusal_reason(state: MicState) -> Option<ReasonCode> {
+    match state {
+        MicState::Busy => Some(ReasonCode::ModuleBusy),
+        _ => None,
+    }
+}
+
+/// Current host-side owner of an Exclusive module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExclusiveHolder {
+    /// Session that owns the module lease.
+    pub session_id: u64,
+    /// Monotonic host arrival sequence assigned at the receive-queue
+    /// serialization point.
+    pub arrival_seq: u64,
+}
+
+#[derive(Debug)]
+struct ExclusiveSlot {
+    holder: ExclusiveHolder,
+    count: usize,
+}
+
+#[derive(Default, Debug)]
+struct ExclusiveState {
+    next_arrival_seq: u64,
+    slots: HashMap<String, ExclusiveSlot>,
+}
+
+/// Host-wide arbiter for modules whose manifest `sharing` rule is
+/// `Exclusive` (for example `media.mic`).
+///
+/// The wire protocol carries no sequence number on `ControllerMsg::Mic`, so
+/// the host receive queue is the arrival serialization point: requests are
+/// delivered by each session's FIFO control queue to the host loop, and
+/// [`Self::acquire`] assigns the next monotonic arrival sequence while holding
+/// this arbiter's lock. The earlier arrival wins; a conflicting request is
+/// refused with [`ReasonCode::ModuleBusy`] without preempting the holder.
+/// Dropping the returned lease releases the occupancy.
+#[derive(Default, Debug)]
+pub struct ExclusiveModuleArbiter {
+    state: Mutex<ExclusiveState>,
+}
+
+/// Granted occupancy of an Exclusive module. Dropping it releases the lease
+/// (unless the module uses a non-Exclusive sharing rule).
+#[derive(Debug)]
+pub struct ExclusiveLease {
+    arbiter: Option<Arc<ExclusiveModuleArbiter>>,
+    module: Option<String>,
+    holder: ExclusiveHolder,
+}
+
+impl ExclusiveLease {
+    /// Monotonic host arrival sequence assigned to this grant.
+    pub fn arrival_seq(&self) -> u64 {
+        self.holder.arrival_seq
+    }
+
+    /// Session that owns this grant.
+    pub fn session_id(&self) -> u64 {
+        self.holder.session_id
+    }
+}
+
+impl Drop for ExclusiveLease {
+    fn drop(&mut self) {
+        if let (Some(arbiter), Some(module)) = (self.arbiter.take(), self.module.take()) {
+            arbiter.release(&module, self.holder.session_id);
+        }
+    }
+}
+
+impl ExclusiveModuleArbiter {
+    /// Creates an empty host-wide arbiter.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Attempts to acquire `module` for `session_id` at the host receive queue.
+    ///
+    /// Each attempt consumes the next monotonic arrival sequence. An Exclusive
+    /// module is granted to the first session and refuses later sessions with
+    /// [`ReasonCode::ModuleBusy`] until the lease is dropped. Re-acquiring for
+    /// the same session is counted as another reference to the same grant.
+    pub fn acquire(
+        self: &Arc<Self>,
+        module: &str,
+        session_id: u64,
+    ) -> Result<ExclusiveLease, ReasonCode> {
+        let mut state = self.state.lock().unwrap();
+        state.next_arrival_seq = state.next_arrival_seq.saturating_add(1);
+        let arrival_seq = state.next_arrival_seq;
+        let exclusive =
+            catalog::sharing(module) == Some(airhand_module::manifest::Sharing::Exclusive);
+        if !exclusive {
+            return Ok(ExclusiveLease {
+                arbiter: None,
+                module: None,
+                holder: ExclusiveHolder {
+                    session_id,
+                    arrival_seq,
+                },
+            });
+        }
+        if let Some(slot) = state.slots.get_mut(module) {
+            if slot.holder.session_id == session_id {
+                slot.count += 1;
+                return Ok(ExclusiveLease {
+                    arbiter: Some(self.clone()),
+                    module: Some(module.to_owned()),
+                    holder: ExclusiveHolder {
+                        session_id,
+                        arrival_seq,
+                    },
+                });
+            }
+            return Err(ReasonCode::ModuleBusy);
+        }
+        state.slots.insert(
+            module.to_owned(),
+            ExclusiveSlot {
+                holder: ExclusiveHolder {
+                    session_id,
+                    arrival_seq,
+                },
+                count: 1,
+            },
+        );
+        Ok(ExclusiveLease {
+            arbiter: Some(self.clone()),
+            module: Some(module.to_owned()),
+            holder: ExclusiveHolder {
+                session_id,
+                arrival_seq,
+            },
+        })
+    }
+
+    /// Releases one reference held by `session_id` for `module`.
+    pub fn release(&self, module: &str, session_id: u64) {
+        let mut state = self.state.lock().unwrap();
+        let remove = match state.slots.get_mut(module) {
+            Some(slot) if slot.holder.session_id == session_id => {
+                slot.count = slot.count.saturating_sub(1);
+                slot.count == 0
+            }
+            _ => false,
+        };
+        if remove {
+            state.slots.remove(module);
+        }
+    }
+
+    /// Returns the current holder of `module`, if it is occupied.
+    pub fn holder(&self, module: &str) -> Option<ExclusiveHolder> {
+        self.state
+            .lock()
+            .unwrap()
+            .slots
+            .get(module)
+            .map(|slot| slot.holder)
+    }
+
+    /// Last monotonic arrival sequence assigned by this arbiter.
+    pub fn last_arrival_seq(&self) -> u64 {
+        self.state.lock().unwrap().next_arrival_seq
+    }
+}
 
 /// Mapping from a wire session mode to the pure manifest session mode.
 pub fn module_session_mode(mode: WireSessionMode) -> ModuleSessionMode {
@@ -413,6 +590,7 @@ impl EnforcementSignal {
 pub struct EnforcementHub {
     tx: broadcast::Sender<EnforcementSignal>,
     audit: Option<Arc<dyn SnapshotAuditSink>>,
+    exclusive: Arc<ExclusiveModuleArbiter>,
 }
 
 impl std::fmt::Debug for EnforcementHub {
@@ -445,7 +623,11 @@ impl EnforcementHub {
     /// sink. Tests use a small capacity to exercise fail-closed lag handling.
     pub fn with_capacity(capacity: usize, audit: Option<Arc<dyn SnapshotAuditSink>>) -> Self {
         let (tx, _) = broadcast::channel(capacity.max(1));
-        Self { tx, audit }
+        Self {
+            tx,
+            audit,
+            exclusive: Arc::new(ExclusiveModuleArbiter::new()),
+        }
     }
 
     /// Publishes a live enforcement signal to subscribed sessions.
@@ -461,6 +643,12 @@ impl EnforcementHub {
     /// Returns the shared audit sink, if configured.
     pub fn audit_sink(&self) -> Option<Arc<dyn SnapshotAuditSink>> {
         self.audit.clone()
+    }
+
+    /// Host-wide Exclusive module occupancy arbiter shared by all sessions
+    /// attached to this hub (for example `media.mic`).
+    pub fn exclusive_arbiter(&self) -> Arc<ExclusiveModuleArbiter> {
+        self.exclusive.clone()
     }
 }
 
@@ -1296,5 +1484,65 @@ mod tests {
                 .is_empty()
         );
         assert!(records.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn exclusive_arbiter_sequences_arrivals_refuses_busy_without_preemption_and_maps_busy_reason() {
+        let arbiter = Arc::new(ExclusiveModuleArbiter::new());
+        let first = arbiter.acquire("media.mic", 7).unwrap();
+        assert_eq!(first.session_id(), 7);
+        assert_eq!(first.arrival_seq(), 1);
+        assert_eq!(arbiter.last_arrival_seq(), 1);
+        assert_eq!(
+            arbiter.holder("media.mic"),
+            Some(ExclusiveHolder {
+                session_id: 7,
+                arrival_seq: 1,
+            })
+        );
+
+        // A later arrival is refused with module_busy and never preempts the owner.
+        assert_eq!(
+            arbiter.acquire("media.mic", 8).unwrap_err(),
+            ReasonCode::ModuleBusy
+        );
+        assert_eq!(arbiter.last_arrival_seq(), 2);
+        assert_eq!(
+            arbiter.holder("media.mic"),
+            Some(ExclusiveHolder {
+                session_id: 7,
+                arrival_seq: 1,
+            })
+        );
+
+        // Same-session re-acquisition references the existing grant.
+        let again = arbiter.acquire("media.mic", 7).unwrap();
+        assert_eq!(again.arrival_seq(), 3);
+        assert_eq!(
+            arbiter.holder("media.mic").unwrap().session_id,
+            7
+        );
+        drop(again);
+        assert!(arbiter.holder("media.mic").is_some());
+
+        // Releasing the lease lets the next arrival acquire with a newer sequence.
+        drop(first);
+        assert_eq!(arbiter.holder("media.mic"), None);
+        let second = arbiter.acquire("media.mic", 8).unwrap();
+        assert_eq!(second.session_id(), 8);
+        assert_eq!(second.arrival_seq(), 4);
+
+        // Shared modules do not conflict with Exclusive ones.
+        let shared = arbiter.acquire("media.audio", 9).unwrap();
+        assert_eq!(shared.session_id(), 9);
+        assert_eq!(shared.arrival_seq(), 5);
+        assert_eq!(arbiter.holder("media.audio"), None);
+
+        assert_eq!(
+            mic_state_refusal_reason(MicState::Busy),
+            Some(ReasonCode::ModuleBusy)
+        );
+        assert_eq!(mic_state_refusal_reason(MicState::Ready), None);
+        assert_eq!(mic_state_refusal_reason(MicState::Unsupported), None);
     }
 }
