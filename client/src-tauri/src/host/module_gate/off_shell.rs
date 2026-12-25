@@ -49,6 +49,11 @@ pub(crate) fn allowed() -> bool {
     false
 }
 
+/// The terminal module is compiled out of `test-no-terminal` builds.
+pub(crate) fn supported() -> bool {
+    false
+}
+
 /// Enables or disables remote terminals (no-op in this build).
 pub(crate) fn set_allowed(_on: bool) {}
 

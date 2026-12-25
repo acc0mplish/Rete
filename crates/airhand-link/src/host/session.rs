@@ -1173,6 +1173,13 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use tokio::sync::oneshot;
 
+    #[cfg(not(feature = "test-no-terminal"))]
+    use crate::host::terminal::{Pty, PtyControl, Shells, SpawnError};
+    #[cfg(not(feature = "test-no-terminal"))]
+    use airhand_proto::terminal::{Resume, TermEvent, TermSize};
+    #[cfg(not(feature = "test-no-terminal"))]
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
     /// 平台那边发生了什么
     #[derive(Debug, Clone, PartialEq)]
     enum Call {
@@ -2487,121 +2494,262 @@ mod tests {
     }
 
     #[cfg(not(feature = "test-no-terminal"))]
+    struct FakeShells {
+        killed: Arc<AtomicBool>,
+        spawned: Arc<AtomicUsize>,
+        slow_spawn: Option<usize>,
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
+    struct FakeControl {
+        killed: Arc<AtomicBool>,
+        exited: Arc<(Mutex<bool>, std::sync::Condvar)>,
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
+    impl FakeShells {
+        fn new(slow_spawn: Option<usize>) -> Self {
+            Self {
+                killed: Default::default(),
+                spawned: Default::default(),
+                slow_spawn,
+            }
+        }
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
+    impl PtyControl for FakeControl {
+        fn resize(&self, _: TermSize) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn wait(&self) -> Option<i32> {
+            let (lock, cvar) = &*self.exited;
+            let mut done = lock.lock().unwrap();
+            while !*done {
+                done = cvar.wait(done).unwrap();
+            }
+            Some(0)
+        }
+        fn kill(&self) {
+            self.killed.store(true, Ordering::SeqCst);
+            let (lock, cvar) = &*self.exited;
+            *lock.lock().unwrap() = true;
+            cvar.notify_all();
+        }
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
+    impl Shells for FakeShells {
+        fn spawn(&self, _: TermSize) -> Result<Pty, SpawnError> {
+            if self.slow_spawn == Some(self.spawned.fetch_add(1, Ordering::SeqCst)) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let exited = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+            Ok(Pty {
+                reader: Box::new(std::io::empty()),
+                writer: Box::new(std::io::sink()),
+                control: Arc::new(FakeControl {
+                    killed: self.killed.clone(),
+                    exited,
+                }),
+            })
+        }
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
+    async fn next_term_events(
+        rx: &mut LaneReceiver,
+        f: impl Fn(&TermEvent) -> bool,
+    ) -> Vec<TermEvent> {
+        let mut all = Vec::new();
+        for _ in 0..500 {
+            while let Some(frame) = rx.try_recv() {
+                if let Ok(HostMsg::Terminal(Some(event))) =
+                    framing::decode_known(&frame[framing::PREFIX..])
+                {
+                    all.push(event);
+                }
+            }
+            if all.iter().any(&f) {
+                return all;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("didn't get the expected terminal event: {all:?}");
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
+    fn terminal_token(messages: &[HostMsg], id: u32) -> airhand_proto::terminal::TermToken {
+        messages
+            .iter()
+            .find_map(|message| match message {
+                HostMsg::Terminal(Some(TermEvent::Opened {
+                    id: opened, token, ..
+                })) if *opened == id => Some(*token),
+                _ => None,
+            })
+            .expect("opened event carries a resume token")
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
+    async fn assert_terminal_open_refused(mode: SessionMode) {
+        use airhand_proto::terminal::TermRequest;
+
+        let mut h = with_intro(Admitted {
+            mode,
+            ..admitted(Admission::Known)
+        });
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        h.send(ControllerMsg::Terminal(Some(TermRequest::Open {
+            id: 1,
+            size: TermSize { cols: 80, rows: 24 },
+            resume: None,
+        })))
+        .await;
+        h.settle().await;
+        assert!(
+            !h.log
+                .take()
+                .iter()
+                .any(|call| matches!(call, Call::Request(Request::Terminal(_)))),
+            "terminal must never reach the platform in {mode:?}"
+        );
+        let messages = h.received().await;
+        assert!(
+            messages.iter().any(|message| matches!(
+                message,
+                HostMsg::Terminal(Some(TermEvent::Failed {
+                    id: 1,
+                    error: airhand_proto::terminal::TermError::Unavailable,
+                    ..
+                }))
+            )),
+            "{mode:?} must refuse the terminal open: {messages:?}"
+        );
+        assert!(
+            messages.iter().any(|message| matches!(
+                message,
+                HostMsg::ModuleRefusal(ModuleRefusal {
+                    extension_id,
+                    subsession_id: 0,
+                    terminal_id: 1,
+                    reason,
+                }) if *extension_id
+                    == airhand_module::manifest::catalog::extension_id("terminal").unwrap()
+                    && *reason == ReasonCode::SessionModeForbidden.as_u8()
+            )),
+            "{mode:?} must send ModuleRefusal(session_mode_forbidden): {messages:?}"
+        );
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
     #[tokio::test]
     async fn desktop_and_view_only_sessions_refuse_terminal_n7_path() {
-        use airhand_proto::terminal::{TermRequest, TermSize};
-
-        let request = || {
-            ControllerMsg::Terminal(Some(TermRequest::Open {
-                id: 1,
-                size: TermSize { cols: 80, rows: 24 },
-                resume: None,
-            }))
-        };
         for mode in [SessionMode::Desktop, SessionMode::ViewOnly] {
-            let mut h = with_intro(Admitted {
-                mode,
-                ..admitted(Admission::Known)
-            });
-            h.confirm();
-            h.settle().await;
-            let _ = h.received().await;
-            h.log.take();
-            h.send(request()).await;
-            h.settle().await;
-            assert!(
-                !h.log.take().iter().any(|call| matches!(
-                    call,
-                    Call::Request(Request::Terminal(_))
-                )),
-                "terminal must never reach the platform in {mode:?}"
-            );
-            let messages = h.received().await;
-            assert!(
-                messages.iter().any(|message| matches!(
-                    message,
-                    HostMsg::Terminal(Some(airhand_proto::terminal::TermEvent::Failed {
-                        id: 1,
-                        error: airhand_proto::terminal::TermError::Unavailable,
-                        ..
-                    }))
-                )),
-                "{mode:?} must refuse the terminal open: {messages:?}"
-            );
-            assert!(
-                messages.iter().any(|message| matches!(
-                    message,
-                    HostMsg::ModuleRefusal(ModuleRefusal {
-                        extension_id,
-                        subsession_id: 0,
-                        terminal_id: 1,
-                        reason,
-                    }) if *extension_id
-                        == airhand_module::manifest::catalog::extension_id("terminal").unwrap()
-                        && *reason == ReasonCode::SessionModeForbidden.as_u8()
-                )),
-                "{mode:?} must send ModuleRefusal(session_mode_forbidden): {messages:?}"
-            );
-            drop(h.to_host);
-            assert!(h.task.await.unwrap().is_ok());
+            assert_terminal_open_refused(mode).await;
         }
     }
 
     #[cfg(not(feature = "test-no-terminal"))]
     #[tokio::test]
+    async fn application_and_extension_sessions_refuse_terminal_requests() {
+        for mode in [SessionMode::Application, ext()] {
+            assert_terminal_open_refused(mode).await;
+        }
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
+    #[tokio::test]
+    async fn view_only_downgrade_refuses_terminal_requests() {
+        use airhand_proto::terminal::TermRequest;
+
+        let mut h = with_intro(Admitted {
+            mode: SessionMode::Desktop,
+            ..admitted(Admission::Known)
+        });
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+
+        // Host switches a live Desktop session to view-only after confirmation.
+        h.policy.send_replace(true);
+        h.settle().await;
+        let announced = h.received().await;
+        assert!(
+            announced.iter().any(|message| matches!(
+                message,
+                HostMsg::ViewOnly {
+                    on: true,
+                    locked: true
+                }
+            )),
+            "downgrade must announce view-only: {announced:?}"
+        );
+        assert!(
+            h.log
+                .take()
+                .contains(&Call::Request(Request::ViewOnly(true))),
+            "downgrade must reach the platform"
+        );
+
+        h.send(ControllerMsg::Terminal(Some(TermRequest::Open {
+            id: 1,
+            size: TermSize { cols: 80, rows: 24 },
+            resume: None,
+        })))
+        .await;
+        h.settle().await;
+        assert!(
+            !h.log
+                .take()
+                .iter()
+                .any(|call| matches!(call, Call::Request(Request::Terminal(_)))),
+            "a downgraded view-only session must not reach the terminal host"
+        );
+        let messages = h.received().await;
+        assert!(
+            messages.iter().any(|message| matches!(
+                message,
+                HostMsg::Terminal(Some(TermEvent::Failed {
+                    id: 1,
+                    error: airhand_proto::terminal::TermError::Unavailable,
+                    ..
+                }))
+            )),
+            "downgraded session must refuse the terminal open: {messages:?}"
+        );
+        assert!(
+            messages.iter().any(|message| matches!(
+                message,
+                HostMsg::ModuleRefusal(ModuleRefusal {
+                    extension_id,
+                    subsession_id: 0,
+                    terminal_id: 1,
+                    reason,
+                }) if *extension_id
+                    == airhand_module::manifest::catalog::extension_id("terminal").unwrap()
+                    && *reason == ReasonCode::SessionModeForbidden.as_u8()
+            )),
+            "downgraded session must send ModuleRefusal(session_mode_forbidden): {messages:?}"
+        );
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
+    #[tokio::test]
     async fn snapshot_path_local_disable_kills_terminal_shell_and_forbids_resume() {
-        use crate::host::terminal::{Pty, PtyControl, Shells, SpawnError};
-        use airhand_proto::terminal::{TermEvent, TermRequest, TermSize};
-        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use airhand_proto::terminal::TermRequest;
 
-        #[derive(Default)]
-        struct FakeShells {
-            killed: Arc<AtomicBool>,
-            spawned: AtomicUsize,
-        }
-        struct FakeControl {
-            killed: Arc<AtomicBool>,
-            exited: Arc<(Mutex<bool>, std::sync::Condvar)>,
-        }
-        impl PtyControl for FakeControl {
-            fn resize(&self, _: TermSize) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn wait(&self) -> Option<i32> {
-                let (lock, cvar) = &*self.exited;
-                let mut done = lock.lock().unwrap();
-                while !*done {
-                    done = cvar.wait(done).unwrap();
-                }
-                Some(0)
-            }
-            fn kill(&self) {
-                self.killed.store(true, Ordering::SeqCst);
-                let (lock, cvar) = &*self.exited;
-                *lock.lock().unwrap() = true;
-                cvar.notify_all();
-            }
-        }
-        impl Shells for FakeShells {
-            fn spawn(&self, _: TermSize) -> Result<Pty, SpawnError> {
-                // CI에서 느린 블로킹 셸 열기를 재현한다: 고정 양보 횟수로는
-                // 메시지 큐를 너무 일찍 비우게 된다.
-                if self.spawned.fetch_add(1, Ordering::SeqCst) == 1 {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                let exited = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
-                Ok(Pty {
-                    reader: Box::new(std::io::empty()),
-                    writer: Box::new(std::io::sink()),
-                    control: Arc::new(FakeControl {
-                        killed: self.killed.clone(),
-                        exited,
-                    }),
-                })
-            }
-        }
-
-        let shells = Arc::new(FakeShells::default());
+        // Reproduce a slow blocking shell spawn on the second terminal so the
+        // fixed number of yields does not drain the queue too early.
+        let shells = Arc::new(FakeShells::new(Some(1)));
         let killed = shells.killed.clone();
         let host = TermHost::new(shells);
         let (sink, records) = audit_sink();
@@ -2628,13 +2776,15 @@ mod tests {
             resume: None,
         })))
         .await;
-        h.until(|message| {
-            matches!(
-                message,
-                HostMsg::Terminal(Some(TermEvent::Opened { id: 1, .. }))
-            )
-        })
-        .await;
+        let opened = h
+            .until(|message| {
+                matches!(
+                    message,
+                    HostMsg::Terminal(Some(TermEvent::Opened { id: 1, .. }))
+                )
+            })
+            .await;
+        let token = terminal_token(&opened, 1);
         assert_eq!(host.count(), 1);
         h.send(ControllerMsg::Terminal(Some(TermRequest::DetachAll)))
             .await;
@@ -2665,9 +2815,11 @@ mod tests {
         assert!(killed.load(Ordering::SeqCst));
         assert_eq!(host.count(), 0);
         let log = h.log.take();
+        // PRD-3 15.1: the migrated local `remote_terminal` deny reports
+        // `policy_denied` on refusals and module hooks.
         assert!(log.contains(&Call::ModuleTerminated(
             "terminal".to_owned(),
-            ReasonCode::DisabledLocal
+            ReasonCode::PolicyDenied
         )));
         let refused = h.received().await;
         for terminal_id in [1, 2] {
@@ -2681,7 +2833,7 @@ mod tests {
                 }) if *extension_id
                     == airhand_module::manifest::catalog::extension_id("terminal").unwrap()
                     && *id == terminal_id
-                    && *reason == ReasonCode::DisabledLocal.as_u8()
+                    && *reason == ReasonCode::PolicyDenied.as_u8()
             )));
         }
         let audit = records.lock().unwrap().clone();
@@ -2690,14 +2842,200 @@ mod tests {
             audit[0].exception,
             airhand_module::decision::SnapshotExceptionKind::LocalRuntimeDisabled
         );
+        // The M0-07 snapshot exception audit reason stays `disabled_local`.
         assert_eq!(audit[0].reason, ReasonCode::DisabledLocal);
+
+        // Resume is refused after the local policy deny, both at the module
+        // gate and at the terminal host (the old token is gone).
+        h.send(ControllerMsg::Terminal(Some(TermRequest::Open {
+            id: 3,
+            size: TermSize { cols: 80, rows: 24 },
+            resume: Some(Resume { token, offset: 0 }),
+        })))
+        .await;
+        h.settle().await;
+        let refused = h.received().await;
+        assert!(refused.iter().any(|message| matches!(
+            message,
+            HostMsg::ModuleRefusal(ModuleRefusal {
+                extension_id,
+                subsession_id: 0,
+                terminal_id: 3,
+                reason,
+            }) if *extension_id
+                == airhand_module::manifest::catalog::extension_id("terminal").unwrap()
+                && *reason == ReasonCode::PolicyDenied.as_u8()
+        )));
+        assert!(refused.iter().any(|message| matches!(
+            message,
+            HostMsg::Terminal(Some(TermEvent::Failed {
+                id: 3,
+                error: airhand_proto::terminal::TermError::Unavailable,
+                ..
+            }))
+        )));
+        let (out, mut rx, _bulk) = queue::channel();
+        let mut stale = host.session(admitted(Admission::Known).key, 8, out);
+        stale
+            .handle(TermRequest::Open {
+                id: 1,
+                size: TermSize { cols: 80, rows: 24 },
+                resume: Some(Resume { token, offset: 0 }),
+            })
+            .await;
+        let failed =
+            next_term_events(&mut rx, |event| matches!(event, TermEvent::Failed { .. })).await;
+        assert!(matches!(
+            failed[..],
+            [TermEvent::Failed {
+                id: 1,
+                error: airhand_proto::terminal::TermError::Expired,
+                ..
+            }]
+        ));
 
         // The core session stays up after the terminal subsession ends.
         h.send(ControllerMsg::Settings(fast())).await;
         h.settle().await;
-        assert!(h.log.take().contains(&Call::Request(Request::Settings(
-            fast().sanitized()
-        ))));
+        assert!(
+            h.log
+                .take()
+                .contains(&Call::Request(Request::Settings(fast().sanitized())))
+        );
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
+    #[tokio::test]
+    async fn policy_immediate_deny_kills_terminal_shell_and_forbids_resume() {
+        use airhand_proto::terminal::TermRequest;
+
+        let shells = Arc::new(FakeShells::new(None));
+        let killed = shells.killed.clone();
+        let host = TermHost::new(shells);
+        let (sink, records) = audit_sink();
+        let hub = Arc::new(EnforcementHub::with_audit(sink));
+        let mut h = with_enforcement(
+            Admitted {
+                mode: SessionMode::Terminal,
+                ..admitted(Admission::Known)
+            },
+            false,
+            Arc::new(|_, _| {
+                Decision::allow(airhand_module::constraints::Constraints::unconstrained())
+            }),
+            Some(hub.clone()),
+            Some(host.clone()),
+        );
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        h.send(ControllerMsg::Terminal(Some(TermRequest::Open {
+            id: 1,
+            size: TermSize { cols: 80, rows: 24 },
+            resume: None,
+        })))
+        .await;
+        let opened = h
+            .until(|message| {
+                matches!(
+                    message,
+                    HostMsg::Terminal(Some(TermEvent::Opened { id: 1, .. }))
+                )
+            })
+            .await;
+        let token = terminal_token(&opened, 1);
+        h.send(ControllerMsg::Terminal(Some(TermRequest::DetachAll)))
+            .await;
+        h.settle().await;
+        let _ = h.received().await;
+        assert_eq!(host.count(), 1);
+        assert!(!killed.load(Ordering::SeqCst));
+
+        hub.send(EnforcementSignal::PolicyDecision {
+            session_id: Some(7),
+            module: "terminal".to_owned(),
+            decision: Decision::deny(ReasonCode::PolicyDenied),
+            now: unix_now(),
+        });
+        h.settle().await;
+        assert!(killed.load(Ordering::SeqCst));
+        assert_eq!(host.count(), 0);
+        let log = h.log.take();
+        assert!(log.contains(&Call::ModuleTerminated(
+            "terminal".to_owned(),
+            ReasonCode::PolicyDenied
+        )));
+        let refused = h.received().await;
+        assert!(refused.iter().any(|message| matches!(
+            message,
+            HostMsg::ModuleRefusal(ModuleRefusal {
+                extension_id,
+                subsession_id: 0,
+                terminal_id: 1,
+                reason,
+            }) if *extension_id
+                == airhand_module::manifest::catalog::extension_id("terminal").unwrap()
+                && *reason == ReasonCode::PolicyDenied.as_u8()
+        )));
+        let audit = records.lock().unwrap().clone();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(
+            audit[0].exception,
+            airhand_module::decision::SnapshotExceptionKind::PolicyImmediateDeny
+        );
+        assert_eq!(audit[0].reason, ReasonCode::PolicyDenied);
+
+        // Resume cannot revive the killed terminal.
+        let (out, mut rx, _bulk) = queue::channel();
+        let mut stale = host.session(admitted(Admission::Known).key, 8, out);
+        stale
+            .handle(TermRequest::Open {
+                id: 1,
+                size: TermSize { cols: 80, rows: 24 },
+                resume: Some(Resume { token, offset: 0 }),
+            })
+            .await;
+        let failed =
+            next_term_events(&mut rx, |event| matches!(event, TermEvent::Failed { .. })).await;
+        assert!(matches!(
+            failed[..],
+            [TermEvent::Failed {
+                id: 1,
+                error: airhand_proto::terminal::TermError::Expired,
+                ..
+            }]
+        ));
+        h.send(ControllerMsg::Terminal(Some(TermRequest::Open {
+            id: 2,
+            size: TermSize { cols: 80, rows: 24 },
+            resume: Some(Resume { token, offset: 0 }),
+        })))
+        .await;
+        h.settle().await;
+        let refused = h.received().await;
+        assert!(refused.iter().any(|message| matches!(
+            message,
+            HostMsg::ModuleRefusal(ModuleRefusal {
+                extension_id,
+                subsession_id: 0,
+                terminal_id: 2,
+                reason,
+            }) if *extension_id
+                == airhand_module::manifest::catalog::extension_id("terminal").unwrap()
+                && *reason == ReasonCode::PolicyDenied.as_u8()
+        )));
+
+        // The core session stays up after the terminal subsession ends.
+        h.send(ControllerMsg::Settings(fast())).await;
+        h.settle().await;
+        assert!(
+            h.log
+                .take()
+                .contains(&Call::Request(Request::Settings(fast().sanitized())))
+        );
         drop(h.to_host);
         assert!(h.task.await.unwrap().is_ok());
     }
@@ -2730,6 +3068,23 @@ mod tests {
             "terminal".to_owned(),
             ReasonCode::PolicyDenied
         )));
+        let messages = h
+            .until(|message| matches!(message, HostMsg::ModuleRefusal(_)))
+            .await;
+        assert!(
+            messages.iter().any(|message| matches!(
+                message,
+                HostMsg::ModuleRefusal(ModuleRefusal {
+                    extension_id,
+                    subsession_id: 0,
+                    terminal_id: 0,
+                    reason,
+                }) if Some(*extension_id)
+                    == airhand_module::manifest::catalog::extension_id("terminal")
+                    && *reason == ReasonCode::PolicyDenied.as_u8()
+            )),
+            "policy deny must refuse the standalone terminal with policy_denied: {messages:?}"
+        );
         let audit = records.lock().unwrap().clone();
         assert_eq!(audit.len(), 1);
         assert_eq!(

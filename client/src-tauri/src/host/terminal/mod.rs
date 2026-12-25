@@ -52,6 +52,17 @@ pub fn allowed() -> bool {
     *ALLOWED.borrow()
 }
 
+/// Whether this build and platform include the remote terminal module.
+///
+/// This is the coarse handshake capability. The local `remote_terminal` toggle
+/// is applied as a host local policy decision (`DesktopGate::module_decision`)
+/// so a policy denial is reported at the detailed stage as `policy_denied`
+/// without changing the coarse handshake wire format (PRD-2 section 8, PRD-3
+/// 15.1).
+pub fn supported() -> bool {
+    true
+}
+
 /// 允许 / 不允许远程终端（保存进 config.toml 的是调用的一方，见 [`save_allowed`]）。
 /// 不允许了：开着的、断线后留着的终端马上结束，终端会话也结束（控制端重连时在握手里就被拒绝）
 pub fn set_allowed(on: bool) {
@@ -70,9 +81,41 @@ pub fn set_allowed(on: bool) {
 
 /// 被控端所有的终端（整个进程一份）
 pub fn host() -> Arc<TermHost> {
+    #[cfg(test)]
+    if let Some(host) = test_host() {
+        return host;
+    }
     static HOST: OnceLock<Arc<TermHost>> = OnceLock::new();
     HOST.get_or_init(|| TermHost::new(Arc::new(DesktopShells)))
         .clone()
+}
+
+#[cfg(test)]
+static TEST_HOST: std::sync::Mutex<Option<Arc<TermHost>>> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+fn test_host() -> Option<Arc<TermHost>> {
+    TEST_HOST.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Test-only seam that substitutes the process-wide terminal host so tests can
+/// assert that callers kill terminals without spawning real shells.
+#[cfg(test)]
+pub(crate) struct TestHostGuard;
+
+#[cfg(test)]
+impl TestHostGuard {
+    pub(crate) fn install(host: Arc<TermHost>) -> Self {
+        *TEST_HOST.lock().unwrap_or_else(|e| e.into_inner()) = Some(host);
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestHostGuard {
+    fn drop(&mut self) {
+        *TEST_HOST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
 
 /// 结束所有终端（本机用户断开所有控制端、更换控制码、关掉了远程终端）

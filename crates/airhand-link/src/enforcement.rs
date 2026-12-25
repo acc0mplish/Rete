@@ -318,7 +318,11 @@ pub struct SubsessionTermination {
     /// Denial reason the session path uses for refusals and module hooks.
     ///
     /// This is the exception reason normally; when audit persistence fails for
-    /// a risky module it becomes `audit_unavailable` (fail closed).
+    /// a risky module it becomes `audit_unavailable` (fail closed). For the
+    /// terminal module a local runtime disable is the migrated `remote_terminal`
+    /// host local policy deny, so its refusal reason is `policy_denied` (PRD-3
+    /// 15.1) while the frozen snapshot exception audit reason stays
+    /// `disabled_local`.
     pub refusal_reason: ReasonCode,
 }
 
@@ -715,13 +719,8 @@ impl SnapshotSupervisor {
                     .audit
                     .as_ref()
                     .and_then(|sink| sink.record(audit.clone()).err());
-                let refusal_reason = if audit_error.is_some()
-                    && airhand_module::decision::is_risky(&entry.key.module)
-                {
-                    ReasonCode::AuditUnavailable
-                } else {
-                    outcome.audit_reason
-                };
+                let refusal_reason =
+                    exception_refusal_reason(&entry.key.module, &outcome, audit_error.as_ref());
                 self.blocked.retain(|(name, _)| name != &entry.key.module);
                 self.blocked
                     .push((entry.key.module.clone(), refusal_reason));
@@ -763,6 +762,27 @@ impl SnapshotSupervisor {
             core_session_continues: outcome.core_session_continues,
         }
     }
+}
+
+/// Maps a snapshot exception to the refusal reason carried by the session path.
+///
+/// Audit persistence failure for a risky module always fails closed with
+/// `audit_unavailable`. For `terminal`, the local runtime toggle is the
+/// migrated `remote_terminal` host local policy deny, whose refusal reason is
+/// `policy_denied` (PRD-3 15.1); the M0-07 exception audit reason stays
+/// `disabled_local`.
+fn exception_refusal_reason(
+    module: &str,
+    outcome: &SnapshotExceptionOutcome,
+    audit_error: Option<&SnapshotAuditError>,
+) -> ReasonCode {
+    if audit_error.is_some() && airhand_module::decision::is_risky(module) {
+        return ReasonCode::AuditUnavailable;
+    }
+    if module == "terminal" && outcome.kind == SnapshotExceptionKind::LocalRuntimeDisabled {
+        return ReasonCode::PolicyDenied;
+    }
+    outcome.audit_reason
 }
 
 /// Maps a snapshot exception to the PRD-3 audit event value.
@@ -1050,21 +1070,54 @@ mod tests {
     #[test]
     fn snapshot_exception_local_runtime_disabled_terminates_and_audits() {
         let (mut supervisor, records) = harness();
-        supervisor.capture(ModuleKey::module("terminal"), allow(), 10);
+        supervisor.capture(ModuleKey::module("media.mic"), allow(), 10);
         let terminations = supervisor.on_signal(&EnforcementSignal::LocalRuntimeDisabled {
             session_id: None,
-            module: "terminal".to_owned(),
+            module: "media.mic".to_owned(),
             now: 20,
         });
         assert_terminated(
             &terminations,
-            "terminal",
+            "media.mic",
             SnapshotExceptionKind::LocalRuntimeDisabled,
             ReasonCode::DisabledLocal,
             AuditEventValue::ModuleDisabled,
             AuditEventKind::Module,
             &records,
         );
+        assert!(!supervisor.is_active("media.mic"));
+    }
+
+    /// PRD-3 15.1: the legacy `remote_terminal` runtime toggle is a host local
+    /// policy deny for terminal. Its refusal reason is `policy_denied`, while
+    /// the frozen M0-07 snapshot exception audit reason stays `disabled_local`.
+    #[test]
+    fn terminal_local_runtime_disabled_refusal_reason_is_policy_denied() {
+        let (mut supervisor, records) = harness();
+        supervisor.capture(ModuleKey::module("terminal"), allow(), 10);
+        let terminations = supervisor.on_signal(&EnforcementSignal::LocalRuntimeDisabled {
+            session_id: None,
+            module: "terminal".to_owned(),
+            now: 20,
+        });
+        assert_eq!(terminations.len(), 1);
+        let termination = &terminations[0];
+        assert_eq!(termination.key, ModuleKey::module("terminal"));
+        assert_eq!(
+            termination.exception,
+            SnapshotExceptionKind::LocalRuntimeDisabled
+        );
+        assert!(termination.outcome.terminate_subsession);
+        assert!(termination.outcome.core_session_continues);
+        assert_eq!(termination.outcome.audit_reason, ReasonCode::DisabledLocal);
+        assert_eq!(termination.audit.reason, ReasonCode::DisabledLocal);
+        assert_eq!(termination.audit_error, None);
+        assert_eq!(termination.refusal_reason, ReasonCode::PolicyDenied);
+        assert_eq!(
+            supervisor.blocked_reason("terminal"),
+            Some(ReasonCode::PolicyDenied)
+        );
+        assert_eq!(records.lock().unwrap().len(), 1);
         assert!(!supervisor.is_active("terminal"));
     }
 
@@ -1168,7 +1221,7 @@ mod tests {
         assert_eq!(terminations.len(), 1);
         assert_eq!(
             supervisor.blocked_reason("terminal"),
-            Some(ReasonCode::DisabledLocal)
+            Some(ReasonCode::PolicyDenied)
         );
         assert!(records.lock().unwrap().len() == 1);
         assert!(

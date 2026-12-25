@@ -11,6 +11,9 @@ use tokio::sync::watch;
 use airhand_link::enforcement::EnforcementHub;
 use airhand_link::host::{Admitted, Gate, HostLimits, Pairing, PairingState, PairingStore};
 use airhand_link::secure::{Identity, PairingAttempt, hex};
+use airhand_module::constraints::Constraints;
+use airhand_module::decision::Decision;
+use airhand_module::reason::ReasonCode;
 use airhand_proto::handshake::PublicKey;
 use tracing::{info, warn};
 
@@ -119,6 +122,10 @@ impl DesktopGate {
 
     /// 忘掉所有配对过的控制端（托盘菜单）：它们下次要重新输入配对码
     pub fn forget_paired(&self) {
+        // PRD-3 15.1: forgetting paired controllers kills every terminal they own
+        // so re-pairing the same key can never resume an old terminal. Kill first
+        // so no resume can slip in between forgetting the keys and killing them.
+        super::terminal::kill_all();
         self.pairing.forget();
     }
 
@@ -201,7 +208,21 @@ impl Gate for DesktopGate {
 
     /// 远程终端：本机用户没关掉就提供（见 `host::terminal`）
     fn terminal(&self) -> bool {
-        super::terminal::allowed()
+        // Coarse capability reports compile/platform support only. PRD-3 15.1
+        // treats the legacy `remote_terminal` setting as a host local policy
+        // decided at the detailed stage (`module_decision`), not a coarse
+        // handshake refusal.
+        super::terminal::supported()
+    }
+
+    /// Host local policy for the terminal module migrated from `remote_terminal`:
+    /// true = local allow, false = local deny with `policy_denied` (PRD-3 15.1).
+    fn module_decision(&self, _session_id: u64, module: &str) -> Decision {
+        if module == "terminal" && !super::terminal::allowed() {
+            Decision::deny(ReasonCode::PolicyDenied)
+        } else {
+            Decision::allow(Constraints::unconstrained())
+        }
     }
 
     fn extension(&self) -> bool {
@@ -375,5 +396,186 @@ mod tests {
         assert_eq!(terminations.len(), 1);
         assert!(terminations[0].audit_error.is_some());
         assert_eq!(terminations[0].refusal_reason, ReasonCode::AuditUnavailable);
+    }
+
+    /// Tests that mutate the process-wide terminal host or toggle share this lock.
+    #[cfg(not(feature = "test-no-terminal"))]
+    static TERMINAL_STATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// PRD-3 15.1: the legacy `remote_terminal` setting is a host local policy
+    /// decision with refusal reason `policy_denied`. The coarse terminal
+    /// capability stays available so the wire refusal format is unchanged.
+    #[cfg(not(feature = "test-no-terminal"))]
+    #[test]
+    fn local_remote_terminal_policy_denies_terminal_with_policy_denied_reason() {
+        let _lock = TERMINAL_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        struct Restore(bool);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                super::super::terminal::set_allowed(self.0);
+            }
+        }
+        let previous = super::super::terminal::allowed();
+        let _restore = Restore(previous);
+        let hub = crate::status::new_hub();
+        let gate = DesktopGate::load(hub);
+
+        super::super::terminal::set_allowed(true);
+        assert!(gate.terminal());
+        assert!(matches!(
+            gate.module_decision(1, "terminal"),
+            Decision::Allow { .. }
+        ));
+        assert!(matches!(
+            gate.module_decision(1, "media.mic"),
+            Decision::Allow { .. }
+        ));
+
+        super::super::terminal::set_allowed(false);
+        assert!(
+            gate.terminal(),
+            "local policy denial must not become a coarse handshake refusal"
+        );
+        assert_eq!(
+            gate.module_decision(1, "terminal"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+        assert!(matches!(
+            gate.module_decision(1, "media.mic"),
+            Decision::Allow { .. }
+        ));
+    }
+
+    /// PRD-3 15.1: forgetting paired controllers kills their terminals so
+    /// re-pairing the same controller key cannot resume an old terminal.
+    #[cfg(not(feature = "test-no-terminal"))]
+    #[tokio::test]
+    async fn forgetting_paired_controllers_kills_terminals_and_forbids_resume() {
+        use airhand_link::host::queue;
+        use airhand_link::host::{Pty, PtyControl, Shells, SpawnError, TermHost};
+        use airhand_proto::framing;
+        use airhand_proto::session::HostMsg;
+        use airhand_proto::terminal::{Resume, TermEvent, TermRequest, TermSize};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let _lock = TERMINAL_STATE.lock().unwrap_or_else(|e| e.into_inner());
+
+        struct FakeControl {
+            killed: Arc<AtomicBool>,
+            exited: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+        }
+        impl PtyControl for FakeControl {
+            fn resize(&self, _: TermSize) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn wait(&self) -> Option<i32> {
+                let (lock, cvar) = &*self.exited;
+                let mut done = lock.lock().unwrap();
+                while !*done {
+                    done = cvar.wait(done).unwrap();
+                }
+                Some(0)
+            }
+            fn kill(&self) {
+                self.killed.store(true, Ordering::SeqCst);
+                let (lock, cvar) = &*self.exited;
+                *lock.lock().unwrap() = true;
+                cvar.notify_all();
+            }
+        }
+        #[derive(Default)]
+        struct FakeShells {
+            killed: Arc<AtomicBool>,
+        }
+        impl Shells for FakeShells {
+            fn spawn(&self, _: TermSize) -> Result<Pty, SpawnError> {
+                Ok(Pty {
+                    reader: Box::new(std::io::empty()),
+                    writer: Box::new(std::io::sink()),
+                    control: Arc::new(FakeControl {
+                        killed: self.killed.clone(),
+                        exited: Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new())),
+                    }),
+                })
+            }
+        }
+
+        async fn until(
+            rx: &mut queue::LaneReceiver,
+            f: impl Fn(&TermEvent) -> bool,
+        ) -> Vec<TermEvent> {
+            let mut all = Vec::new();
+            for _ in 0..500 {
+                while let Some(frame) = rx.try_recv() {
+                    if let Ok(HostMsg::Terminal(Some(event))) =
+                        framing::decode_known(&frame[framing::PREFIX..])
+                    {
+                        all.push(event);
+                    }
+                }
+                if all.iter().any(&f) {
+                    return all;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            panic!("didn't get the expected terminal event: {all:?}");
+        }
+
+        let hub = crate::status::new_hub();
+        let gate = DesktopGate::load(hub);
+        let key = *Identity::generate().public();
+        assert!(gate.begin_pairing().unwrap().complete(key, "PC"));
+
+        let shells = Arc::new(FakeShells::default());
+        let killed = shells.killed.clone();
+        let host = TermHost::new(shells);
+        let _seam = super::super::terminal::TestHostGuard::install(host.clone());
+
+        let (out, mut rx, _bulk) = queue::channel();
+        let mut terms = host.session(key, 1, out);
+        terms
+            .handle(TermRequest::Open {
+                id: 1,
+                size: TermSize { cols: 80, rows: 24 },
+                resume: None,
+            })
+            .await;
+        let opened = until(&mut rx, |event| matches!(event, TermEvent::Opened { .. })).await;
+        let token = opened
+            .iter()
+            .find_map(|event| match event {
+                TermEvent::Opened { token, .. } => Some(*token),
+                _ => None,
+            })
+            .expect("opened event carries a resume token");
+        terms.handle(TermRequest::DetachAll).await;
+        assert_eq!(host.count(), 1);
+
+        gate.forget_paired();
+        assert!(!gate.is_known(&key));
+        assert_eq!(host.count(), 0);
+        assert!(killed.load(Ordering::SeqCst));
+
+        // Re-pairing the same key cannot resume the forgotten controller's terminal.
+        assert!(gate.begin_pairing().unwrap().complete(key, "PC"));
+        let (out, mut rx, _bulk) = queue::channel();
+        let mut again = host.session(key, 2, out);
+        again
+            .handle(TermRequest::Open {
+                id: 1,
+                size: TermSize { cols: 80, rows: 24 },
+                resume: Some(Resume { token, offset: 0 }),
+            })
+            .await;
+        let failed = until(&mut rx, |event| matches!(event, TermEvent::Failed { .. })).await;
+        assert!(matches!(
+            failed[..],
+            [TermEvent::Failed {
+                id: 1,
+                error: airhand_proto::terminal::TermError::Expired,
+                ..
+            }]
+        ));
+        assert_eq!(host.count(), 0);
     }
 }
