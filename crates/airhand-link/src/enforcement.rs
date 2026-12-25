@@ -47,10 +47,9 @@ use airhand_module::decision::{
     StalePolicyState,
 };
 use airhand_module::manifest::{
-    ModuleId as ManifestModuleId, ModuleKind, Role, SessionMode as ModuleSessionMode,
+    ModuleId as ManifestModuleId, ModuleKind, Role, SessionMode as ModuleSessionMode, catalog,
 };
 use airhand_module::reason::ReasonCode;
-use airhand_module::registry::{self, ModuleId as RegistryModuleId};
 use airhand_proto::handshake::SessionMode as WireSessionMode;
 use airhand_proto::session::InputEvent;
 use tokio::sync::broadcast;
@@ -159,29 +158,24 @@ impl SessionModeEnforcer {
     }
 
     /// Checks one module against the effective session mode using the M0-24
-    /// pure gate and the generated 61-module registry declaration.
+    /// pure gate and the frozen 61-module manifest catalog declaration.
     pub fn check_module(
         &self,
         module: &str,
         effective_mode: ModuleSessionMode,
         policy_narrowing: Option<&[ModuleSessionMode]>,
     ) -> ModuleModeDecision {
-        let Some(registry_id) = RegistryModuleId::parse(module) else {
+        let Some(spec) = catalog::module_spec(module) else {
             return ModuleModeDecision::Deny {
                 reason: ReasonCode::NotIncluded,
             };
         };
-        let Some(entry) = registry::entry(registry_id) else {
-            return ModuleModeDecision::Deny {
-                reason: ReasonCode::NotIncluded,
-            };
-        };
-        let gated = entry.kind == ModuleKind::Optional
-            && (entry.roles.contains(&Role::Host) || entry.roles.contains(&Role::Controller));
+        let gated = spec.kind == ModuleKind::Optional
+            && (spec.roles.contains(&Role::Host) || spec.roles.contains(&Role::Controller));
         let module_id = ManifestModuleId::new(module);
         PureSessionModeGate.check_module(&ModuleModeInput {
             module: &module_id,
-            declared_modes: entry.session_modes,
+            declared_modes: catalog::session_modes(module),
             gated,
             effective_mode,
             policy_narrowing,
@@ -786,12 +780,7 @@ pub const fn snapshot_audit_event(kind: SnapshotExceptionKind) -> AuditEventValu
 /// preserved tombstone assignment for non-advertised modules such as
 /// `session.host-mute`.
 pub fn module_extension_id(module: &str) -> Option<u16> {
-    let registry_id = RegistryModuleId::parse(module)?;
-    let entry = registry::entry(registry_id)?;
-    entry
-        .protocol
-        .map(|protocol| protocol.extension_id)
-        .or(entry.tombstone_extension_id)
+    catalog::extension_id(module).or_else(|| catalog::tombstone_extension_id(module))
 }
 
 /// Returns `true` when an input event belongs to the `input.gamepad` module.

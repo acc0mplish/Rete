@@ -29,6 +29,13 @@ pub(crate) mod voice_off;
 pub(crate) use voice_off as mic;
 mod pace;
 mod pipeline;
+// `system.power` is a Host module for Windows and macOS only. Keep
+// `power.rs` out of the compiled dep-info on platforms where the module is
+// absent and use the no-op stand-in there.
+#[cfg(any(windows, target_os = "macos"))]
+mod power;
+#[cfg(not(any(windows, target_os = "macos")))]
+#[path = "module_gate/off_power.rs"]
 mod power;
 #[cfg(target_os = "macos")]
 pub(crate) mod sck;
