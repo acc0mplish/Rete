@@ -1,0 +1,15 @@
+[package]
+name = "airhand-entitlement"
+description = "Airhand M4 adapter: product token signing and offline file verification, white-label build setting loader, and local fixture tooling"
+version = "0.5.7"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+airhand-module = { path = "../airhand-module" }
+ed25519-dalek = "2.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"

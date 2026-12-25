@@ -1,0 +1,229 @@
+# M4 product entitlement and white-label design (2026-12-25)
+
+- Scope: issue #33 (former M0-11), `ui.branding` only. PRD-3 section 10 and
+  PRD-rest appendix F are the normative requirements; this document records
+  the M4 implementation decisions, validation rules and remaining open
+  decisions.
+- Status: pure core (`crates/airhand-module/src/entitlement/`), adapter
+  (`crates/airhand-entitlement/`) and local fixture tool are implemented.
+  Hosted issuance, pricing and several client/product integration items
+  remain open, so issue #33 stays open.
+
+## 1. Product token byte format (M4 decision)
+
+The token is a canonical CBOR array of seven elements:
+
+```text
+[
+  grant:       tstr       "ui.branding" (the only product grant),
+  target_type: u8         0 = organization, 1 = device,
+  target_id:   bstr 16    organization ID or device ID,
+  issued:      u64        Unix seconds,
+  expires:     u64        Unix seconds,
+  issuer:      bstr 16    issuer key ID,
+  signature:   bstr 64    Ed25519 signature,
+]
+```
+
+- Canonical CBOR rules are the same as policy bundles: definite lengths,
+  shortest integer/length encoding, no trailing bytes, no indefinite items.
+- `issuer` key ID is the first 16 bytes of `SHA-256(issuer public key)`,
+  matching the existing policy issuer key-ID rule. Trusted issuer entries
+  carry a public key and key ID; verification rejects an entry whose key ID
+  does not match its public key.
+- Signing input: `airhand-entitlement-v1 || 0x00 || u32 BE body_length ||
+  canonical CBOR array(6)` of the six elements before the signature, with the
+  array header rewritten from 7 to 6. Signature algorithm: Ed25519 over that
+  byte string.
+- Validity window: `issued <= expires` is required. With a matching target
+  and valid signature:
+  - `now > expires` => `Expired` (`entitlement_expired`);
+  - `now < issued` => `Absent` (`entitlement_required`, not yet valid);
+  - otherwise `Valid`.
+  `now == issued` and `now == expires` are valid.
+- Verification order: decode canonical CBOR, find trusted issuer by key ID,
+  confirm key ID/public key binding, match target type and target ID, verify
+  the signature, then apply the time rules. Target and signature are checked
+  before expiry so a tampered or wrong-target expired token maps to `Absent`
+  (`entitlement_required`), not `Expired`.
+- Target matching is type-bound: an organization token matches only the local
+  organization ID (and never a device ID); a device token matches only the
+  local device ID. An unbound local organization (`None`) cannot match an
+  organization token.
+- No revocation list and no phone-home. A token ends only by expiry; the
+  product token verdict maps directly to the M0-07 three-state input
+  (`Valid`, `Absent`, `Expired`).
+
+### Offline token file
+
+- A token file is a single raw canonical CBOR token (no envelope, no trailing
+  bytes), size limit 4 KiB (`MAX_TOKEN_FILE_BYTES`).
+- A missing or empty file maps to `Absent(NoToken)`.
+- Malformed or oversized files map to `Absent(InvalidToken)`.
+- Verification reads only the local file and supplied trusted issuer keys;
+  there is no network call.
+
+## 2. Fourth-layer mapping and default-theme fallback
+
+- `EntitlementVerdict::state()` supplies `EntitlementState` for the M0-07
+  decision input. Reasons: `Valid` => no reason; `Absent` =>
+  `entitlement_required`; `Expired` => `entitlement_expired`.
+- `resolve_theme_fallback(state)` selects the branding theme only for
+  `Valid`; `Absent` and `Expired` select the default theme with the matching
+  reason.
+- `decision::entitlement_effect(state)` is unchanged and tested again on the
+  M4 path: `default_theme = true` for absent/expired, and
+  `cuts_session`, `cuts_connection`, `cuts_other_modules` are all `false`.
+  `ui.branding` is the only module inspected by the entitlement layer; other
+  modules ignore the verdict.
+
+## 3. White-label build setting
+
+The brand settings come from one strict JSON document loaded by
+`airhand-entitlement::white_label::load_white_label_config` (64 KiB limit).
+Unknown fields at any level are rejected (`deny_unknown_fields`), so the
+branding config cannot add P8-forbidden overrides such as manufacturer,
+license notice, approval screen, warning text, session indicator or
+emergency stop. Schema and validation live in
+`airhand-module::entitlement::white_label`.
+
+### Fields and validation rules
+
+| Field | Rule |
+|---|---|
+| `schema_version` | Must be `1`. |
+| `brand_id` | Lowercase `[a-z0-9-]`, starts alphanumeric, no trailing `-`, 1..=32 chars; not reserved (`airhand`, `rete`, `base`, `default`). |
+| `profile` | Existing build profile (`full`, `controller`, `agent`, `relay`, `web-console`). |
+| `display_name` | Non-empty, trimmed, 1..=64 characters, no control characters. |
+| `icon_asset` | Required local asset path. |
+| `logo_asset` | Optional local asset path. |
+| Theme `light`/`dark` palette | `accent`, `background`, `foreground`, `surface`, `on_accent`, `danger`, each `#RRGGBB`. |
+| `bundle_id` | Reverse-DNS style, >= 2 segments, ASCII alnum/hyphen segments, <= 155 bytes; differs from `app.airhand.client`; contains a segment equal to `brand_id`. |
+| `application_id` | Same rules as `bundle_id`; differs from `app.airhand.android`; contains a segment equal to `brand_id`. |
+| `data_path` | Single `[A-Za-z0-9._-]` name, starts alphanumeric, <= 64 chars; differs from `airhand` (case-insensitive); contains `brand_id`. |
+| `service_identifier` | Single `[A-Za-z0-9._-]` name, starts alphanumeric, <= 128 chars; differs from `Airhand`; contains `brand_id` (case-insensitive). |
+| `virtual_device_identifier` | Same single-name rules; differs from `airhand-virtual-display`; contains `brand_id` (case-insensitive). |
+| `update_channel` | Exact `{stable|prerelease}-{brand_id}-{profile}`. |
+| `update_asset_name` | Template <= 128 bytes, literal `[A-Za-z0-9._-]` only, containing each `{brand}`, `{profile}`, `{version}`, `{target}` exactly once; no path separators. |
+| `update_signing_key_id` | 32 hex chars in JSON; non-zero 16-byte key ID. |
+| `default_server` | Non-empty `host[:port]` or `[IPv6][:port]`, no scheme/path/query/userinfo, port 1..=65535, valid host labels. Same authority style as the base build setting. |
+
+Local asset paths must be relative, use `/` separators, have no `.`/`..`
+segments, no backslash, no `:`/URL scheme, and have a supported image
+extension (`png`, `ico`, `icns`, `webp`, `jpg`, `jpeg`). SVG is rejected in M4 so a branded asset cannot carry scripts, CSS or external references; raster-only keeps the P8 no-external-load rule enforceable without an SVG sanitizer.
+`load_local_asset` canonicalizes both the build root and the asset and
+rejects paths escaping the root (including symlink escapes).
+
+### App-info and P8 attribution
+
+- `AppInfo` always carries the fixed manufacturer `sqlpxc`, the MIT copyright
+  line and the full MIT permission notice, plus the actual bundle ID,
+  application ID, data path, service identifier and virtual display
+  identifier. `AppInfo::base` and `WhiteLabelConfig::app_info` both populate
+  these fields; brands cannot override them.
+- `BrandTheme` is the display-only surface passed to `ui.branding`: display
+  name, icon asset, optional logo asset and the light/dark theme bundle. It
+  has no attribution, license, identifier, approval-screen, session-indicator
+  or warning-text fields.
+- White-label builds have no runtime token check (appendix F) and use brand
+  settings as defaults. Whether a white-label build keeps its brand without a
+  token remains an open product decision (PRD-rest chapter 20).
+
+## 4. Brand update key separation and asset binding
+
+- `BrandUpdateTrust` registers one update key per brand and rejects duplicate
+  brands, shared key IDs and shared public keys. Key IDs follow the same
+  SHA-256(public key) first-16-bytes rule via `BrandUpdateKey::new`.
+- `BrandUpdateTrust::accept(config, artifact)` verifies the artifact brand,
+  profile, channel, signing key ID and rendered asset name against the local
+  white-label config, and returns the brand key that must verify the update
+  signature.
+- Asset names render from the config template with
+  `brand_id`, `profile`, `version` and `target`; cross-brand and
+  cross-profile asset names are rejected.
+- Tests use real Ed25519 keys to prove brand A signatures do not verify under
+  brand B's key. The production client update manifest wire format (existing
+  ECDSA P-256 `airhand-update-v1` JSON envelope) is not changed by this work;
+  wiring the trust registry into the client update path remains integration
+  work.
+
+## 5. Issuance helper (local fixture tool)
+
+`airhand-entitlement` provides `TokenSigner` and the binary
+`airhand-entitlement-tool`:
+
+```text
+airhand-entitlement-tool key-id --seed <64-hex>
+airhand-entitlement-tool sign --seed <64-hex> --target org|device \
+    --target-id <32-hex> --issued <unix-sec> --expires <unix-sec> --out <path>
+airhand-entitlement-tool verify --token <path> --now <unix-sec> \
+    [--org-id <32-hex>] [--device-id <32-hex>] \
+    --issuer <key-id-hex>:<pubkey-hex> [--issuer ...]
+```
+
+- The seed is a 32-byte Ed25519 seed supplied by the caller (for example
+  generated with OS tooling); the tool derives the public key and key ID.
+- `sign` always issues grant `ui.branding`; an optional `--grant` accepts
+  only `ui.branding`.
+- `verify` prints `entitlement: valid|expired|absent` and the reason for
+  absent; it exits zero when verification completes, including absent
+  verdicts, and non-zero on usage or IO errors.
+- This is a local fixture/issuance helper. Hosted issuance, accounts,
+  payment, activation and sales units are not implemented.
+
+## 6. Design decisions log
+
+- Canonical CBOR array (instead of a CBOR map or custom binary): reuses the
+  frozen policy-bundle encoding rules, strict shortest-form rejection and
+  existing pure-core CBOR decoder without adding dependencies.
+- Signed body array header rewritten to 6 and domain-separated prefix
+  (`airhand-entitlement-v1 || 0x00 || u32 BE length`): matches the existing
+  approval/policy signing convention, prevents cross-domain signature reuse.
+- Explicit target type byte: prevents ambiguity between organization and
+  device ID spaces; a type mismatch is target mismatch.
+- Issuer key ID bound to public key by SHA-256 truncation: lets offline
+  verifiers accept multiple trusted issuer keys (rotation) without a
+  certificate chain, while rejecting a mistyped trust anchor.
+- Target and signature checked before expiry: preserves the PRD distinction
+  between "was valid and expired" (`entitlement_expired`) and "no valid
+  token" (`entitlement_required`) for tampered or mismatched tokens.
+- `now == expires` valid and `now == issued` valid: date-boundary convention
+  consistent with policy bundle expiry (`now > expires` rejects).
+- Next-validity `now < issued` maps to absent rather than a new fourth state
+  because PRD-3 section 10 freezes exactly three decision inputs.
+- Raster-only icon/logo extensions: an inline SVG can carry scripts, CSS or
+  external image references, which conflicts with P8; raster formats keep
+  the no-external-load and no-arbitrary-CSS/script rule load-enforceable.
+- Strict JSON build setting with unknown-field rejection: enforces the
+  single-source rule and prevents P8 attribution/warning overrides at load
+  time instead of relying on UI discipline.
+- Brand ID bound into bundle/application IDs, data path, service/device
+  identifiers, update channel and asset template: implements the appendix F
+  coexistence and update-isolation rules as validation errors.
+- Default server is `host[:port]` (matching the base client `AIRHAND_SERVER`
+  authority format) rather than a URL with scheme; scheme/path/userinfo are
+  rejected to avoid ambiguity with the relay certificate fingerprint settings.
+- White-label update trust registry kept in pure core; real signature bytes
+  for the existing client updater remain P-256 JSON and are not redefined
+  here.
+
+## 7. Open decisions (remain in PRD-rest chapter 20)
+
+- Pricing and sales unit (organization, device or individual), including the
+  white-label build sales unit.
+- Whether a white-label build keeps its brand without a token (appendix F).
+- Product-token clone resistance / anti-sharing (T16) and whether issuance
+  needs device binding beyond the existing target field.
+- Code-signing certificate owner (customer or manufacturer).
+- App store registration account owner (customer or manufacturer).
+- Supported platform scope for `ui.branding` and white-label builds (desktop
+  only vs mobile; Windows/macOS/Linux and full/controller profiles).
+- Security update support period and post-contract handling, including
+  update channel and signing key retirement.
+- Brand update signing key custody and storage procedure (T28).
+- Hosted issuance/payment/activation service and account flow.
+- Client integration still pending for M4 acceptance in the app: reading
+  the white-label build setting at build time (single-source identifiers),
+  applying `ui.branding` theme / default fallback in the UI, displaying
+  manufacturer and MIT notice on the app-info screen, and enforcing brand
+  update key trust in the existing P-256 updater.

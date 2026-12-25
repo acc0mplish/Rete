@@ -25,7 +25,7 @@
 | Rust 패키지·라이브러리 | `airhand`·`airhand_lib` (client/src-tauri), `airhand-proto`, `airhand-link`, `airhand-server`, `airhand-web`, `airhand-mobile`, `airhand-android`·`airhand_android` (android/native), `airhand-ios`·`airhand_ios` (ios/native) | `rete-*`(게이트 전 신규 크레이트는 `airhand-module`, 게이트 후 `rete-module`) | Cargo.toml·use 경로 일괄 치환 |
 | 서버 DB 파일 | `airhand.db` (server/src/codes.rs:480, server/src/main.rs:140) | 미결(파일명을 바꾸면 기존 DB 이주 필요) | M2 데이터 마이그레이션 검증 항목 |
 | 환경 변수 | `AIRHAND_SERVER`, `AIRHAND_SERVER_FP`, `AIRHAND_UPDATE_REPO`, `AIRHAND_MAX_FILE_SIZE`, `AIRHAND_LISTEN`, `AIRHAND_KEY`, `AIRHAND_CERT`, `AIRHAND_WEB_CERT`, `AIRHAND_WEB_IDENTITY`, `AIRHAND_REQUIRE_HW_TEST` 등 `AIRHAND_*` | `RETE_*` | 병행 수용: 구 이름과 신 이름을 1개 메이저 동안 모두 읽고 신 이름을 우선한다(0장 env 병행 수용 예외) |
-| 서명·파생 도메인 문자열 | `airhand-approval-v1`, `airhand-approval-poll-v1`, `airhand-approval-register-v1`, `airhand-admin-cert-v1`, `airhand-revocation-v1`, `airhand-policy-v1`, `airhand-entitlement-v1`(상품 토큰, M4 설계에서 재정함), `airhand-register-v1`, `airhand-group`, `airhand-update-v1`, `airhand-fixture-*` | `rete-*-v1` (승인 서명 도메인은 PRD-1 6장에 명시) | wire 문자열 동결 예외. 게이트 후 1개 메이저 이중 수용(PRD-1 6장) |
+| 서명·파생 도메인 문자열 | `airhand-approval-v1`, `airhand-approval-poll-v1`, `airhand-approval-register-v1`, `airhand-admin-cert-v1`, `airhand-revocation-v1`, `airhand-policy-v1`, `airhand-entitlement-v1`(상품 토큰, M4에서 확정), `airhand-register-v1`, `airhand-group`, `airhand-update-v1`, `airhand-fixture-*` | `rete-*-v1` (승인 서명 도메인은 PRD-1 6장에 명시) | wire 문자열 동결 예외. 게이트 후 1개 메이저 이중 수용(PRD-1 6장) |
 | 프로토콜 ALPN | `airhand/1` (crates/airhand-proto/src/lib.rs:54) | 동결(교체 금지) | wire 문자열. 바꾸면 구버전과 핸드셰이크가 깨진다(0장 1항) |
 | Noise prologue·페어링 문자열 | PRD-1 0장 1항이 동결을 명시한다. 코드 위치는 M0-22 실측과 함께 확인 | 동결(교체 금지) | wire 문자열 |
 | 감사 로그 경로 (M1 설계) | `%ProgramData%\airhand\audit.log`, `/Library/Application Support/airhand/audit.log`, `/var/lib/airhand/audit.log` (PRD-3 형식 동결표) | 미결 | 개명 게이트 전에 구현되면 `rete`로 함께 바꾸고, 구현 뒤면 이주 규칙을 정한다 |
@@ -82,7 +82,7 @@
 | T13 | 옛 정책 번들 재생과 버전 롤백 | audience별 단조 버전을 수신 시점에 소비하고 낮은 버전은 거부한다 | PRD-3 9장 |
 | T14 | 상품 토큰(`ui.branding` 전용)이 오프라인에서 폐기를 반영하지 못하는 경우 | 오프라인 폐기는 불가능하다. 토큰은 만료로만 끝나며, 영향은 테마 적용에 한정된다. 폐기 목록은 상품 토큰에 쓰지 않는다 | PRD-3 10장 |
 | T15 | 시계 조작, 재설치, VM 스냅샷 복원으로 상품 토큰 만료를 우회하는 경우 | 우회 가능함을 인정한다. 영향은 테마에 한정되며 세션과 무관하다. 단조 시계와 마지막 서버 시각을 함께 기록한다 | PRD-3 10장 |
-| T16 | 상품 토큰 복제(`ui.branding` 전용) | 영향은 테마 사용 범위에 한정된다. 복제 방지는 M4 설계 항목이며 판매 단위는 20장에서 정한다 | PRD-3 10장 |
+| T16 | 상품 토큰 복제(`ui.branding` 전용) | 영향은 테마 사용 범위에 한정된다. 복제 방지는 M4에서 미결로 남겼으며 판매 단위는 20장에서 정한다 | PRD-3 10장 |
 | T17 | 직접연결을 이용한 릴레이 쿼터 우회 | 해당 없음. 기능 60종은 전부 무료이며 릴레이 쿼터 과금이 없다(2026-12-23 결정) | PRD-1 0장 10 |
 | T18 | 감사 로그 전체 재작성 | 키 없는 해시 체인은 우발 손상과 부분 수정만 탐지한다. 전체 재작성은 탐지하지 못하며, 외부 대조는 조직 수집이 있을 때만 가능하다 | PRD-3 11장 |
 | T19 | 감사 기록 불가 상태에서 위험 모듈이 동작하는 경로 | 감사 실패 시 위험 모듈은 `audit_unavailable`로 fail-closed 거부한다. 디스크 가득 등은 복구 UX를 함께 표시한다 | PRD-3 11장 |
@@ -102,7 +102,7 @@
 이 목록은 PRD-1·2·3 본문이 이미 미결로 적은 항목을 모은 것이다. 사용자 결정 전까지 값을 정하지 않는다.
 
 - 가격과 판매 단위(조직·기기·개인). 화이트라벨 빌드의 판매 단위를 포함한다. 미결.
-- 상품 토큰 바이트 형식(인코딩, 필드 순서, 도메인 문자열, 서명 방식). M4 설계 항목이며 미결.
+- 상품 토큰 바이트 형식: 2026-12-25 M4에서 canonical CBOR 7원소 배열, 도메인 `airhand-entitlement-v1`, Ed25519로 확정했다(PRD-3 10장, `docs/prd/M4-entitlement-design.md`). 호스팅 발급·결제·계정 흐름과 클라이언트 UI·빌드 연동은 미결이다.
 - 화이트라벨 빌드에서 `ui.branding`이 토큰 없이도 브랜드를 유지하는지(부록 F). 미결.
 - 코드 서명 인증서 소유자(고객사 또는 제작사). 미결.
 - 앱 스토어 등록 계정 주체(고객사 또는 제작사). 미결.

@@ -22,6 +22,9 @@
 //! * [`assembly`]: pure decision input assembly and session mode gate.
 //! * [`policy`]: M1 policy bundle verification, deny application, stale
 //!   retention and E-06 fixture corpus loader.
+//! * [`entitlement`]: M4 `ui.branding` product token format, offline
+//!   verification, 4th-layer verdict mapping, theme fallback and white-label
+//!   build settings (PRD-3 section 10, PRD-rest appendix F).
 //!
 //! The dependency allowlist is empty; `scripts/check-deps.py` verifies that
 //! `airhand-module` has zero IO or cryptography dependencies.
@@ -35,6 +38,7 @@ pub mod assembly;
 pub mod audit;
 pub mod constraints;
 pub mod decision;
+pub mod entitlement;
 pub mod identity;
 pub mod manifest;
 pub mod pending;

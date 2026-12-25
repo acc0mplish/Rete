@@ -68,6 +68,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "airhand-entitlement"
+version = "0.5.7"
+dependencies = [
+ "airhand-module",
+ "ed25519-dalek",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "airhand-link"
 version = "0.5.7"
 dependencies = [

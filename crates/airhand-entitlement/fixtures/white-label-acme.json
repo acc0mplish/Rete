@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "brand_id": "acme",
+  "profile": "full",
+  "display_name": "Acme Remote",
+  "icon_asset": "assets/brand/acme-icon.png",
+  "logo_asset": "assets/brand/acme-logo.png",
+  "theme": {
+    "light": {
+      "accent": "#3366ff",
+      "background": "#ffffff",
+      "foreground": "#111111",
+      "surface": "#f5f5f5",
+      "on_accent": "#ffffff",
+      "danger": "#cc0000"
+    },
+    "dark": {
+      "accent": "#88aaff",
+      "background": "#101418",
+      "foreground": "#f0f0f0",
+      "surface": "#1c2228",
+      "on_accent": "#101418",
+      "danger": "#ff5555"
+    }
+  },
+  "bundle_id": "com.acme.remote",
+  "application_id": "com.acme.remote.android",
+  "data_path": "acme-remote",
+  "service_identifier": "Acme-Remote-Service",
+  "virtual_device_identifier": "acme-remote-display",
+  "update_channel": "stable-acme-full",
+  "update_asset_name": "Acme_Remote_{version}_{profile}_{brand}_{target}",
+  "update_signing_key_id": "1234567890abcdef1234567890abcdef",
+  "default_server": "relay.acme.example:4433"
+}

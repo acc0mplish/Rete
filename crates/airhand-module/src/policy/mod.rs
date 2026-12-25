@@ -20,7 +20,7 @@
 //! composition surface are out of scope.
 
 mod bundle;
-mod cbor;
+pub(crate) mod cbor;
 mod evaluate;
 mod fixture;
 mod store;

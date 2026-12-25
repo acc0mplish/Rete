@@ -10,6 +10,7 @@ members = [
     "crates/airhand-module",
     "crates/airhand-audit",
     "crates/airhand-approval",
+    "crates/airhand-entitlement",
     "server",
 ]
 
