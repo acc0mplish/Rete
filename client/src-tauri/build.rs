@@ -17,12 +17,20 @@ fn main() {
         );
     }
     let mic = "src/host/mic";
-    let no_mic = std::env::var_os("CARGO_FEATURE_TEST_NO_MIC").is_some();
+    // Profile builds exclude the host-side modules outside the profile seed;
+    // do not compile or declare their C sources so they do not enter dep-info.
+    let controller = std::env::var_os("CARGO_FEATURE_PROFILE_CONTROLLER").is_some();
+    let agent = std::env::var_os("CARGO_FEATURE_PROFILE_AGENT").is_some();
+    let no_host_c = controller || agent;
+    let no_mic = std::env::var_os("CARGO_FEATURE_TEST_NO_MIC").is_some() || no_host_c;
+    let keep_metal = !agent;
     match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
         Ok("macos") => {
-            let output = "src/host/audio/output.c";
-            println!("cargo:rerun-if-changed={output}");
-            cc::Build::new().file(output).compile("airhand_output");
+            if !no_host_c {
+                let output = "src/host/audio/output.c";
+                println!("cargo:rerun-if-changed={output}");
+                cc::Build::new().file(output).compile("airhand_output");
+            }
             if !no_mic {
                 println!("cargo:rerun-if-changed={mic}/pcm.h");
                 println!("cargo:rerun-if-changed={mic}/tap.m");
@@ -33,36 +41,42 @@ fn main() {
                     .file(format!("{mic}/tap.m"))
                     .compile("airhand_mic");
             }
-            // 补屏的虚拟显示器（见 src/host/virtual_display/mac.rs）
-            let vd = "src/host/virtual_display/mac.m";
-            println!("cargo:rerun-if-changed={vd}");
-            cc::Build::new()
-                .std("gnu11")
-                .flag("-fobjc-arc")
-                .flag("-fblocks")
-                .file(vd)
-                .compile("airhand_vd");
-            // 防窥模式盖在本机显示器上的黑窗口（见 src/host/virtual_display/curtain.rs）
-            let curtain = "src/host/virtual_display/curtain.m";
-            let annotation = "src/host/annotation/macos.m";
-            println!("cargo:rerun-if-changed={curtain}");
-            println!("cargo:rerun-if-changed={annotation}");
-            cc::Build::new()
-                .std("gnu11")
-                .flag("-fobjc-arc")
-                .flag("-fblocks")
-                .file(curtain)
-                .file(annotation)
-                .compile("airhand_curtain");
-            let video = "src/metal/player.m";
-            println!("cargo:rerun-if-changed={video}");
-            cc::Build::new()
-                .std("gnu11")
-                .flag("-fobjc-arc")
-                .flag("-fblocks")
-                .file(video)
-                .compile("airhand_metal");
-            awdl_helper();
+            if !no_host_c {
+                // Fallback virtual display helper (see src/host/virtual_display/mac.rs).
+                let vd = "src/host/virtual_display/mac.m";
+                println!("cargo:rerun-if-changed={vd}");
+                cc::Build::new()
+                    .std("gnu11")
+                    .flag("-fobjc-arc")
+                    .flag("-fblocks")
+                    .file(vd)
+                    .compile("airhand_vd");
+                // Privacy curtain window over local displays (see src/host/virtual_display/curtain.rs).
+                let curtain = "src/host/virtual_display/curtain.m";
+                let annotation = "src/host/annotation/macos.m";
+                println!("cargo:rerun-if-changed={curtain}");
+                println!("cargo:rerun-if-changed={annotation}");
+                cc::Build::new()
+                    .std("gnu11")
+                    .flag("-fobjc-arc")
+                    .flag("-fblocks")
+                    .file(curtain)
+                    .file(annotation)
+                    .compile("airhand_curtain");
+            }
+            if keep_metal {
+                let video = "src/metal/player.m";
+                println!("cargo:rerun-if-changed={video}");
+                cc::Build::new()
+                    .std("gnu11")
+                    .flag("-fobjc-arc")
+                    .flag("-fblocks")
+                    .file(video)
+                    .compile("airhand_metal");
+            }
+            if !no_host_c {
+                awdl_helper();
+            }
             for framework in [
                 "AppKit",
                 "AVFAudio",

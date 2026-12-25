@@ -25,26 +25,44 @@
 //! 除了 [`wire`] 和 [`udp`]，都在默认打开的 `client` 里。中转服务器关掉它（`default-features = false`）、只用这两个：
 //! 读写几帧不用把 Noise、SPAKE2 这些它用不到的库也编译进去。
 
-#[cfg(feature = "client")]
+// Module source paths are owned by manifest `role_code_paths`. Profile builds
+// redirect or omit the modules outside the profile seed so their source paths
+// never enter the compiled dep-info (M0-17 criterion 4).
+#[cfg(all(feature = "client", not(feature = "profile-agent")))]
 mod audio;
-#[cfg(feature = "client")]
+#[cfg(all(feature = "client", feature = "profile-agent"))]
+#[path = "module_gate/agent_audio.rs"]
+mod audio;
+#[cfg(all(feature = "client", not(feature = "profile-agent")))]
+mod camera;
+#[cfg(all(feature = "client", feature = "profile-agent"))]
+#[path = "module_gate/agent_camera.rs"]
 mod camera;
 #[cfg(feature = "client")]
 mod clock;
-#[cfg(feature = "console")]
+#[cfg(all(feature = "console", not(feature = "profile-agent")))]
 pub mod console;
-#[cfg(feature = "client")]
+#[cfg(all(feature = "client", not(feature = "profile-agent")))]
 pub mod controller;
-#[cfg(feature = "client")]
+#[cfg(all(feature = "client", not(feature = "profile-agent")))]
+pub mod direct;
+#[cfg(all(feature = "client", feature = "profile-agent"))]
+#[path = "module_gate/agent_direct.rs"]
 pub mod direct;
 #[cfg(feature = "client")]
 pub mod enforcement;
 pub mod envelope;
-#[cfg(feature = "client")]
+#[cfg(all(feature = "client", not(feature = "profile-agent")))]
+pub mod files;
+#[cfg(all(feature = "client", feature = "profile-agent"))]
+#[path = "module_gate/agent_files.rs"]
 pub mod files;
 #[cfg(feature = "client")]
 pub mod flow;
-#[cfg(feature = "client")]
+#[cfg(all(feature = "client", not(feature = "profile-controller")))]
+pub mod host;
+#[cfg(all(feature = "client", feature = "profile-controller"))]
+#[path = "module_gate/controller_host.rs"]
 pub mod host;
 #[cfg(feature = "client")]
 pub mod lanes;

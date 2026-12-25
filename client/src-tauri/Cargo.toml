@@ -18,11 +18,14 @@ crate-type = ["rlib"]
 # feature names and the exclusion units in crates/airhand-module/src/profile.rs.
 [features]
 default = ["profile-full"]
-profile-full = []
-profile-controller = []
-profile-agent = []
-test-no-terminal = ["airhand-link/test-no-terminal"]
-test-no-mic = ["airhand-link/test-no-mic"]
+# profile-full keeps the shared desktop console protocol; controller builds the
+# controller UI only (no host engine); agent builds the headless host agent
+# without the controller/UI protocol stack.
+profile-full = ["airhand-link/console"]
+profile-controller = ["airhand-link/profile-controller", "airhand-link/console"]
+profile-agent = ["airhand-link/profile-agent"]
+test-no-terminal = ["airhand-link/test-no-terminal", "airhand-link/console"]
+test-no-mic = ["airhand-link/test-no-mic", "airhand-link/console"]
 # Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).
 session2 = ["airhand-link/session2", "airhand-proto/session2"]
 
@@ -44,7 +47,7 @@ airhand-proto = { path = "../../crates/airhand-proto" }
 # RIV 收发共用 Hybrid；Core 由 Hybrid 引入。
 riv-hybrid = { git = "https://github.com/sqlpxc/riv", tag = "v0.1.2" }
 # 与中转服务器的连接、控制端会话，控制台的 WebSocket 协议（与网页控制台共用）
-airhand-link = { path = "../../crates/airhand-link", features = ["console"] }
+airhand-link = { path = "../../crates/airhand-link" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

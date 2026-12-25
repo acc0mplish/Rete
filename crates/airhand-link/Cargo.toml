@@ -44,6 +44,10 @@ test-hooks = ["client"]
 # crates/airhand-module/src/profile.rs and src/pilot.rs.
 test-no-terminal = []
 test-no-mic = []
+# M0-17 profile features: compile-time exclusion of modules outside the
+# controller/agent profile seeds (PRD-1 section 7).
+profile-controller = []
+profile-agent = []
 # Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).
 session2 = ["airhand-proto/session2"]
 

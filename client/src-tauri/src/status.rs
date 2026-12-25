@@ -341,6 +341,9 @@ fn autostart(_: &AppStatus) -> Option<AutostartView> {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn awdl() -> Option<AwdlView> {
+    if cfg!(feature = "profile-controller") {
+        return None;
+    }
     use crate::awdl::Installed;
     let v = crate::awdl::view();
     let problem = match (v.installed, &v.error) {
@@ -395,7 +398,14 @@ fn user_install(_: &AppStatus) -> bool {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn can_uninstall() -> bool {
-    crate::login_item::bundle().is_some()
+    #[cfg(feature = "profile-controller")]
+    {
+        false
+    }
+    #[cfg(not(feature = "profile-controller"))]
+    {
+        crate::login_item::bundle().is_some()
+    }
 }
 
 #[cfg(not(target_os = "macos"))]

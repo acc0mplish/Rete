@@ -21,65 +21,145 @@
 mod i18n;
 mod audit;
 #[cfg(target_os = "macos")]
+#[cfg_attr(
+    any(feature = "profile-controller", feature = "profile-agent"),
+    path = "module_gate/controller_awdl.rs"
+)]
 mod awdl;
 mod build_info;
+#[cfg(not(feature = "profile-agent"))]
 mod clipboard;
+#[cfg(not(feature = "profile-agent"))]
 mod clipfiles;
 mod config;
+#[cfg(not(feature = "profile-agent"))]
 mod console;
+#[cfg(not(feature = "profile-agent"))]
 mod devices;
-#[cfg(test)]
+#[cfg(feature = "profile-agent")]
+#[path = "module_gate/agent_devices.rs"]
+mod devices;
+#[cfg(all(
+    test,
+    not(feature = "profile-controller"),
+    not(feature = "profile-agent")
+))]
 mod e2e;
+#[cfg(not(feature = "profile-agent"))]
 mod entitlement;
+#[cfg(not(feature = "profile-agent"))]
+#[cfg_attr(
+    feature = "profile-controller",
+    path = "module_gate/controller_ephemeral.rs"
+)]
 mod ephemeral;
+#[cfg(not(feature = "profile-agent"))]
 mod fullscreen;
+#[cfg(feature = "profile-agent")]
+#[path = "module_gate/agent_entry.rs"]
+mod agent_entry;
+// Controller builds replace the whole host directory with an inert stub so
+// `client/src-tauri/src/host/` never enters controller dep-info.
+#[cfg_attr(
+    feature = "profile-controller",
+    path = "module_gate/controller_host.rs"
+)]
 pub mod host;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "profile-agent")))]
 mod login_item;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(all(target_os = "macos", feature = "profile-agent"))]
+#[path = "module_gate/agent_login_item.rs"]
+mod login_item;
+#[cfg(all(any(target_os = "macos", test), not(feature = "profile-agent")))]
 mod metal;
-pub mod module_gate;
+#[cfg(not(feature = "profile-agent"))]
 mod pointer;
+#[cfg(not(feature = "profile-agent"))]
 mod popout;
+#[cfg(not(feature = "profile-agent"))]
 mod single_instance;
+pub mod module_gate;
 pub mod status;
+#[cfg_attr(
+    any(feature = "profile-controller", feature = "profile-agent"),
+    path = "module_gate/controller_sysinfo.rs"
+)]
 mod sysinfo;
 mod theme;
+#[cfg(not(feature = "profile-agent"))]
 mod tray;
-#[cfg(target_os = "macos")]
+#[cfg(all(
+    target_os = "macos",
+    not(feature = "profile-controller"),
+    not(feature = "profile-agent")
+))]
 mod uninstall;
+#[cfg(not(feature = "profile-agent"))]
 mod update;
+#[cfg(feature = "profile-agent")]
+#[path = "module_gate/agent_update.rs"]
+mod update;
+#[cfg(not(feature = "profile-agent"))]
 mod wallpaper;
+#[cfg(not(feature = "profile-agent"))]
 mod window_size;
-#[cfg(windows)]
+#[cfg(all(
+    windows,
+    not(feature = "profile-controller"),
+    not(feature = "profile-agent")
+))]
+mod winsvc;
+#[cfg(all(windows, feature = "profile-controller"))]
+#[path = "module_gate/controller_winsvc.rs"]
+mod winsvc;
+#[cfg(all(windows, feature = "profile-agent"))]
+#[path = "module_gate/agent_winsvc.rs"]
 mod winsvc;
 
+#[cfg(not(feature = "profile-agent"))]
 use std::path::PathBuf;
+#[cfg(not(feature = "profile-agent"))]
 use std::sync::Mutex;
+#[cfg(not(feature = "profile-agent"))]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(feature = "profile-agent"))]
 use std::time::Duration;
 
+#[cfg(not(feature = "profile-agent"))]
 use airhand_link::Problem;
+#[cfg(not(feature = "profile-agent"))]
 use airhand_link::secure::Identity;
+#[cfg(not(feature = "profile-agent"))]
 use serde::Serialize;
+#[cfg(not(feature = "profile-agent"))]
 #[cfg(windows)]
 use tauri::Listener;
+#[cfg(not(feature = "profile-agent"))]
 use tauri::webview::{PermissionKind, PermissionResponse};
+#[cfg(not(feature = "profile-agent"))]
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+#[cfg(not(feature = "profile-agent"))]
 use tracing::{info, warn};
 
+#[cfg(not(feature = "profile-agent"))]
 use host::{HostCmd, HostCode, HostService};
+#[cfg(not(feature = "profile-agent"))]
 use i18n::Lang;
+#[cfg(not(feature = "profile-agent"))]
 use status::StatusHub;
 
+#[cfg(not(feature = "profile-agent"))]
 const CONSOLE: &str = "main";
 
+#[cfg(not(feature = "profile-agent"))]
 /// 登录时自动启动用的命令行参数：只在托盘里运行，不打开主窗口（Windows 的 Run 项带着它，见 `winsvc`）
 pub(crate) const BACKGROUND_ARG: &str = "--background";
 
+#[cfg(not(feature = "profile-agent"))]
 /// 正在退出（或卸载）：不再弹提示（见 `clipfiles::macos`）
 static EXITING: AtomicBool = AtomicBool::new(false);
 
+#[cfg(not(feature = "profile-agent"))]
 pub struct AppState {
     hub: StatusHub,
     services: Mutex<Services>,
@@ -99,6 +179,7 @@ pub struct AppState {
     play_remote_sound: AtomicBool,
 }
 
+#[cfg(not(feature = "profile-agent"))]
 #[cfg(windows)]
 impl AppState {
     /// 为所有用户安装时，配置文件只能由服务写。只有管道重连时会补发的偏好允许离线排队。
@@ -121,6 +202,7 @@ impl AppState {
     }
 }
 
+#[cfg(not(feature = "profile-agent"))]
 #[derive(Default)]
 struct Services {
     host: Option<Hosting>,
@@ -128,6 +210,7 @@ struct Services {
     controller: Option<Identity>,
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 被控端在哪里运行
 enum Hosting {
     /// 本进程里
@@ -137,6 +220,7 @@ enum Hosting {
     Service(winsvc::ipc::AgentLink),
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 对配对的操作（主窗口）
 #[derive(Debug, Clone, Copy)]
 enum PairingCmd {
@@ -146,6 +230,7 @@ enum PairingCmd {
     Forget,
 }
 
+#[cfg(not(feature = "profile-agent"))]
 impl Hosting {
     fn send(&self, cmd: HostCmd) {
         match self {
@@ -172,7 +257,7 @@ impl Hosting {
     }
 
     /// 托盘菜单里切换"允许远程终端"（见 `host::terminal`）。`hub`：本进程里的被控端用的状态（就是托盘的）
-    #[cfg(not(feature = "test-no-terminal"))]
+    #[cfg(not(any(feature = "test-no-terminal", feature = "profile-controller")))]
     fn set_remote_terminal(&self, hub: &StatusHub, on: bool) {
         match self {
             Hosting::InProcess(_) => {
@@ -220,6 +305,7 @@ impl Hosting {
 
 // ───────────────────────────── 控制台 ─────────────────────────────
 
+#[cfg(not(feature = "profile-agent"))]
 /// 控制台按登录用户保存的文件。Windows 为所有用户安装时，config.toml 由服务维护，且所有账户共用。
 fn user_file(_app: &AppHandle, name: &str) -> Result<PathBuf, Problem> {
     #[cfg(windows)]
@@ -233,6 +319,7 @@ fn user_file(_app: &AppHandle, name: &str) -> Result<PathBuf, Problem> {
         .ok_or_else(|| Problem::failed("no configuration directory"))
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 启停控制端服务（不涉及窗口）。被控端不受影响：它一直运行（本进程里，或者 Windows 安装版的系统服务里），
 /// 控制台开着时本机照样能被控制——以前 macOS / Linux 上打开控制台时被控端停下，忘了关控制台本机就连不上了
 fn set_console_service(app: &AppHandle, on: bool) {
@@ -256,6 +343,7 @@ fn set_console_service(app: &AppHandle, on: bool) {
     state.hub.send_modify(|s| s.console = on);
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 记下控制台新生成的身份。Windows 安装版：配置文件由服务里的被控端维护，经命名管道交给它写
 #[cfg_attr(not(windows), allow(unused_variables))]
 fn save_controller_key(sv: &Services, key: String) {
@@ -271,12 +359,14 @@ fn save_controller_key(sv: &Services, key: String) {
     });
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 打开控制台（已经开着的话带到前台）。关掉控制台就是关掉它的窗口（见 [`on_console_destroyed`]）
 pub(crate) fn open_console(app: &AppHandle) {
     set_console_service(app, true);
     show_console_window(app);
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// macOS：是否在程序坞里显示图标（也决定能不能用 Command+Tab 切换到控制台）。
 /// 只有托盘图标时是"辅助程序"，打开控制台时变成普通程序。
 #[cfg(target_os = "macos")]
@@ -289,6 +379,7 @@ fn show_in_dock(app: &AppHandle, visible: bool) {
     let _ = app.set_activation_policy(policy);
 }
 
+#[cfg(not(feature = "profile-agent"))]
 fn show_console_window(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     show_in_dock(app, true);
@@ -416,10 +507,12 @@ fn show_console_window(app: &AppHandle) {
     });
 }
 
+#[cfg(not(feature = "profile-agent"))]
 fn console_title() -> String {
     build_info::PRODUCT_NAME.into()
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 主窗口里换了外观：托盘立即记住，窗口本身跟着换（macOS 的标题栏、窗口的底色）。
 fn apply_theme(app: &AppHandle, theme: theme::Theme) {
     let state = app.state::<AppState>();
@@ -437,6 +530,7 @@ fn apply_theme(app: &AppHandle, theme: theme::Theme) {
     }
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 切换界面语言（托盘菜单或控制台），记进配置文件：选过一次之后不再跟随系统语言。
 fn set_lang(app: &AppHandle, lang: Lang) {
     let state = app.state::<AppState>();
@@ -449,6 +543,7 @@ fn set_lang(app: &AppHandle, lang: Lang) {
     state.hub.send_modify(|_| {});
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 把选的界面语言记进 config.toml。Windows 安装版：配置文件由服务里的被控端维护，经命名管道交给它写
 /// （它也换成这个语言：它写进配置文件的说明按这个语言写）
 fn save_language(state: &AppState, lang: Lang) {
@@ -468,6 +563,7 @@ fn save_language(state: &AppState, lang: Lang) {
     });
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 把更新的设置记进 config.toml。Windows 安装版：配置文件由服务里的被控端维护，经命名管道交给它写
 fn save_update_prefs(state: &AppState) {
     let (channel, check, proxy) = {
@@ -496,6 +592,7 @@ fn save_update_prefs(state: &AppState) {
     });
 }
 
+#[cfg(not(feature = "profile-agent"))]
 fn on_console_destroyed(app: &AppHandle) {
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || window_size::save(&handle));
@@ -518,6 +615,7 @@ fn on_console_destroyed(app: &AppHandle) {
 
 // ───────────────────────────── 操作 ─────────────────────────────
 
+#[cfg(not(feature = "profile-agent"))]
 /// 主窗口里对本机（被控端）和 Airhand 本身的操作（`app_action` 命令）。托盘菜单里的几项也走这里。
 /// 和界面之间的 JSON 是 `{ "cmd": "setLockOnEnd", "on": true }` 这样（见 `client/src/lib/api.ts` 的 `HostAction`）；
 /// 只有某个系统才有的操作在别的系统上什么也不做
@@ -538,7 +636,7 @@ enum Action {
     SetViewOnly {
         on: bool,
     },
-    #[cfg(not(feature = "test-no-terminal"))]
+    #[cfg(not(any(feature = "test-no-terminal", feature = "profile-controller")))]
     SetRemoteTerminal {
         on: bool,
     },
@@ -546,7 +644,7 @@ enum Action {
     SetWaylandMode {
         mode: config::wayland::Mode,
     },
-    #[cfg(not(feature = "test-no-terminal"))]
+    #[cfg(not(any(feature = "test-no-terminal", feature = "profile-controller")))]
     EndTerminal {
         number: u32,
     },
@@ -586,11 +684,13 @@ enum Action {
         pane: PermissionPane,
     },
     /// macOS：卸载 Airhand（先确认）
+    #[cfg(not(feature = "profile-controller"))]
     Uninstall,
     /// 退出 Airhand：被控端也停下，本机不能再被控制
     Quit,
 }
 
+#[cfg(not(feature = "profile-agent"))]
 #[derive(Debug, Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum PermissionPane {
@@ -600,6 +700,7 @@ enum PermissionPane {
     Input,
 }
 
+#[cfg(not(feature = "profile-agent"))]
 #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 fn do_action(app: &AppHandle, action: Action) {
     info!(?action, "app action");
@@ -641,7 +742,7 @@ fn do_action(app: &AppHandle, action: Action) {
                 }
             }
         }
-        #[cfg(not(feature = "test-no-terminal"))]
+        #[cfg(not(any(feature = "test-no-terminal", feature = "profile-controller")))]
         Action::SetRemoteTerminal { on } => {
             if let Some(h) = &state.services.lock().unwrap().host {
                 h.set_remote_terminal(&state.hub, on);
@@ -660,7 +761,7 @@ fn do_action(app: &AppHandle, action: Action) {
                 });
             }
         }
-        #[cfg(not(feature = "test-no-terminal"))]
+        #[cfg(not(any(feature = "test-no-terminal", feature = "profile-controller")))]
         Action::EndTerminal { number } => match &state.services.lock().unwrap().host {
             Some(Hosting::InProcess(_)) => host::terminal::host().terminate(number),
             #[cfg(windows)]
@@ -740,6 +841,7 @@ fn do_action(app: &AppHandle, action: Action) {
                 PermissionPane::Input => host::macos::PrivacyPane::Accessibility,
             });
         }
+        #[cfg(not(feature = "profile-controller"))]
         Action::Uninstall => {
             // 对话框是模态的：等菜单事件或窗口命令处理完，再在主线程上弹出来
             #[cfg(target_os = "macos")]
@@ -752,6 +854,7 @@ fn do_action(app: &AppHandle, action: Action) {
     }
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 开机 / 登录时自动启动
 #[cfg_attr(target_os = "linux", allow(unused_variables))]
 fn set_autostart(app: &AppHandle, on: bool) {
@@ -792,6 +895,7 @@ fn set_autostart(app: &AppHandle, on: bool) {
     }
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 退出 Airhand。Windows 安装版：被控端也停止（和直接运行时一样，退出后本机不能再被控制）
 fn quit(app: &AppHandle) {
     let state = app.state::<AppState>();
@@ -808,6 +912,7 @@ fn quit(app: &AppHandle) {
     app.exit(0);
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 托盘菜单（见 [`tray`]）
 pub(crate) fn on_menu(app: &AppHandle, id: &str) {
     match id {
@@ -837,6 +942,7 @@ pub(crate) fn on_menu(app: &AppHandle, id: &str) {
         #[cfg(target_os = "macos")]
         "cancel_receive" => clipfiles::macos::cancel(),
         #[cfg(target_os = "macos")]
+        #[cfg(not(feature = "profile-controller"))]
         "uninstall" => do_action(app, Action::Uninstall),
         "quit" => quit(app),
         _ => {
@@ -854,6 +960,7 @@ pub(crate) fn on_menu(app: &AppHandle, id: &str) {
 
 // ───────────────────────────── 前端命令 ─────────────────────────────
 
+#[cfg(not(feature = "profile-agent"))]
 /// 控制台的 `appInfo`（经 WebSocket，见 [`console`]）
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -880,6 +987,7 @@ struct AppInfo {
     config_path: Option<String>,
 }
 
+#[cfg(not(feature = "profile-agent"))]
 fn base_app_info(
     version: &str,
     server: String,
@@ -900,6 +1008,7 @@ fn base_app_info(
     )
 }
 
+#[cfg(not(feature = "profile-agent"))]
 fn app_info_with(
     base: airhand_module::entitlement::AppInfo,
     server: String,
@@ -931,6 +1040,7 @@ fn app_info_with(
     }
 }
 
+#[cfg(not(feature = "profile-agent"))]
 fn app_info() -> AppInfo {
     base_app_info(
         config::VERSION,
@@ -943,6 +1053,7 @@ fn app_info() -> AppInfo {
     )
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 我的设备（配置文件里本账户的）
 #[tauri::command]
 async fn devices_load() -> Vec<devices::Device> {
@@ -951,6 +1062,7 @@ async fn devices_load() -> Vec<devices::Device> {
         .unwrap_or_default()
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 保存我的设备（控制台传来整个列表）
 #[tauri::command]
 #[cfg_attr(not(windows), allow(unused_variables))]
@@ -973,6 +1085,7 @@ async fn devices_save(
         .map_err(|e| Problem::failed(format!("{e:#}")))
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 中转服务器的设置（控制台的服务器详情里显示、修改）
 #[tauri::command]
 async fn server_config() -> Result<config::ServerConfig, Problem> {
@@ -982,6 +1095,7 @@ async fn server_config() -> Result<config::ServerConfig, Problem> {
         .map_err(Problem::failed)
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 控制台里改了中转服务器的设置：写进 config.toml，本机的被控端和控制台马上用新的设置重新连接（见 [`config::set_server`]）。
 /// 返回换好之后的设置。地址、指纹不对时返回错误（控制台先按同样的规则检查过，一般到不了这里）
 #[tauri::command]
@@ -1023,6 +1137,7 @@ async fn set_server_config(
     server_config().await
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 只改控制端的附加服务器，不触发主服务器的 watch_link 和被控端重连。
 #[tauri::command]
 #[cfg_attr(not(windows), allow(unused_variables))]
@@ -1057,12 +1172,14 @@ async fn set_relays(
     server_config().await
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 主窗口切换界面语言
 #[tauri::command]
 fn set_language(app: AppHandle, lang: Lang) {
     set_lang(&app, lang);
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 主窗口切换外观（跟随系统 / 浅色 / 深色）
 #[tauri::command]
 async fn set_theme(app: AppHandle, theme: theme::Theme) -> Result<(), Problem> {
@@ -1079,6 +1196,7 @@ async fn set_theme(app: AppHandle, theme: theme::Theme) -> Result<(), Problem> {
         .map_err(|e| Problem::failed(format!("{e:#}")))
 }
 
+#[cfg(not(feature = "profile-agent"))]
 #[tauri::command]
 async fn set_play_remote_sound(state: tauri::State<'_, AppState>, on: bool) -> Result<(), Problem> {
     state.play_remote_sound.store(on, Ordering::Relaxed);
@@ -1092,6 +1210,7 @@ async fn set_play_remote_sound(state: tauri::State<'_, AppState>, on: bool) -> R
         .map_err(|e| Problem::failed(format!("{e:#}")))
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 只在打开设置 → 本机时列举显卡，不在主线程或每次刷新被控端状态时做。
 #[tauri::command]
 async fn virtual_display_gpus() -> Result<Vec<String>, Problem> {
@@ -1104,19 +1223,22 @@ async fn virtual_display_gpus() -> Result<Vec<String>, Problem> {
     Ok(Vec::new())
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 主窗口里"本机"显示的（之后的变化是 `host-changed` 事件）
 #[tauri::command]
 fn host_state(state: tauri::State<'_, AppState>) -> status::HostView {
     host_view(&state)
 }
 
+#[cfg(not(feature = "profile-agent"))]
 fn host_view(state: &AppState) -> status::HostView {
     let hosting = state.services.lock().unwrap().host.is_some();
     status::HostView::of(&state.hub.borrow(), hosting)
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 仅主窗口可查看本机终端，不走控制端 WebSocket，也不向其他窗口广播。
-#[cfg(not(feature = "test-no-terminal"))]
+#[cfg(not(any(feature = "test-no-terminal", feature = "profile-controller")))]
 #[tauri::command]
 async fn read_terminal(
     window: tauri::WebviewWindow,
@@ -1143,6 +1265,7 @@ async fn read_terminal(
     Ok(host::terminal::read(number, offset))
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 主窗口里对本机和 Airhand 本身的操作（见 [`Action`]）
 #[tauri::command]
 fn app_action(app: AppHandle, window: tauri::WebviewWindow, action: Action) {
@@ -1156,6 +1279,7 @@ fn app_action(app: AppHandle, window: tauri::WebviewWindow, action: Action) {
     do_action(&app, action);
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 控制台和控制端服务之间的 WebSocket 地址：会话、画面、声音都走它，不走 Tauri 的 IPC（见 [`console`]）
 #[tauri::command]
 async fn console_url(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<String, Problem> {
@@ -1167,30 +1291,35 @@ async fn console_url(app: AppHandle, state: tauri::State<'_, AppState>) -> Resul
         .map_err(Problem::failed)
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 读取本机剪贴板文本（用于"粘贴到远端"）
 #[tauri::command]
 fn clipboard_text() -> Result<String, Problem> {
     clipboard::get_text().map_err(|_| Problem::NoClipboardText)
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 控制台窗口进入 / 退出全屏（各系统要额外处理的地方见 [`fullscreen`]）
 #[tauri::command]
 fn set_fullscreen(window: tauri::WebviewWindow, on: bool) -> Result<(), Problem> {
     fullscreen::set(&window, on).map_err(Problem::failed)
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 控制台窗口是不是全屏（包括 macOS 上自己铺满屏幕的全屏，见 [`fullscreen`]）
 #[tauri::command]
 fn window_fullscreen(window: tauri::Window) -> Result<bool, Problem> {
     fullscreen::is_on(&window).map_err(Problem::failed)
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 把系统指针移到控制台网页里的 (x, y)（物理像素）。移不了时返回错误，界面改为持续滚动（见 [`pointer`]）
 #[tauri::command]
 fn warp_pointer(window: tauri::WebviewWindow, x: f64, y: f64) -> Result<(), Problem> {
     pointer::warp(&window, x, y).map_err(|e| Problem::failed(format!("{e:#}")))
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 弹出窗口进入 / 退出全屏（控制台调用，按 label 找窗口，见 [`popout`]）
 #[tauri::command]
 fn popout_set_fullscreen(app: AppHandle, label: String, on: bool) -> Result<(), Problem> {
@@ -1200,6 +1329,7 @@ fn popout_set_fullscreen(app: AppHandle, label: String, on: bool) -> Result<(), 
     }
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 弹出窗口是不是全屏（已经关掉了的算不是）
 #[tauri::command]
 fn popout_fullscreen(app: AppHandle, label: String) -> Result<bool, Problem> {
@@ -1209,6 +1339,7 @@ fn popout_fullscreen(app: AppHandle, label: String) -> Result<bool, Problem> {
     }
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 把弹出窗口拿到前面（最小化了的先还原）
 #[tauri::command]
 fn popout_focus(app: AppHandle, label: String) -> Result<(), Problem> {
@@ -1219,6 +1350,7 @@ fn popout_focus(app: AppHandle, label: String) -> Result<(), Problem> {
     Ok(())
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 关掉弹出窗口
 #[tauri::command]
 fn popout_close(app: AppHandle, label: String) -> Result<(), Problem> {
@@ -1228,17 +1360,20 @@ fn popout_close(app: AppHandle, label: String) -> Result<(), Problem> {
     }
 }
 
+#[cfg(not(feature = "profile-agent"))]
 #[tauri::command]
 fn popout_app(app: AppHandle, label: String, action: popout::AppAction) -> Result<(), Problem> {
     popout::app_action(&app, &label, action).map_err(Problem::failed)
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 自动更新的状态（控制台的设置里显示；之后的变化是 `update-changed` 事件）
 #[tauri::command]
 fn update_status(state: tauri::State<'_, AppState>) -> update::UpdateStatus {
     state.hub.borrow().update.clone()
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 马上检查更新
 #[tauri::command]
 fn update_check(state: tauri::State<'_, AppState>) {
@@ -1247,6 +1382,7 @@ fn update_check(state: tauri::State<'_, AppState>) {
     }
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 下载、安装找到的新版本（这一份不能自己装时打开发布页面）
 #[tauri::command]
 fn update_install(state: tauri::State<'_, AppState>) {
@@ -1255,6 +1391,7 @@ fn update_install(state: tauri::State<'_, AppState>) {
     }
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 在浏览器里打开发布页面（新版本的更新说明）
 #[tauri::command]
 fn update_open_page(state: tauri::State<'_, AppState>) {
@@ -1263,6 +1400,7 @@ fn update_open_page(state: tauri::State<'_, AppState>) {
     }
 }
 
+#[cfg(not(feature = "profile-agent"))]
 #[tauri::command]
 fn update_set_channel(state: tauri::State<'_, AppState>, channel: update::Channel) {
     if let Some(u) = state.updater.get() {
@@ -1271,6 +1409,7 @@ fn update_set_channel(state: tauri::State<'_, AppState>, channel: update::Channe
     }
 }
 
+#[cfg(not(feature = "profile-agent"))]
 #[tauri::command]
 fn update_set_proxy(state: tauri::State<'_, AppState>, proxy: String) -> Result<(), ()> {
     let prefix = update::normalize_proxy(&proxy).ok_or(())?;
@@ -1283,6 +1422,7 @@ fn update_set_proxy(state: tauri::State<'_, AppState>, proxy: String) -> Result<
     Ok(())
 }
 
+#[cfg(not(feature = "profile-agent"))]
 #[tauri::command]
 fn update_set_auto_check(state: tauri::State<'_, AppState>, on: bool) {
     if let Some(u) = state.updater.get() {
@@ -1293,6 +1433,7 @@ fn update_set_auto_check(state: tauri::State<'_, AppState>, on: bool) {
 
 // ───────────────────────────── 入口 ─────────────────────────────
 
+#[cfg(not(feature = "profile-agent"))]
 pub fn run() {
     // Windows：安装程序给卸载程序的环境变量不往下传（见 winsvc::forget_installer_env）
     #[cfg(windows)]
@@ -1408,7 +1549,7 @@ pub fn run() {
             wallpaper::wallpaper_save,
             set_play_remote_sound,
             host_state,
-            #[cfg(not(feature = "test-no-terminal"))]
+            #[cfg(not(any(feature = "test-no-terminal", feature = "profile-controller")))]
             read_terminal,
             virtual_display_gpus,
             app_action,
@@ -1460,7 +1601,7 @@ pub fn run() {
             // 被控端一直运行，打开控制台也不停
             let hosting = if service_mode {
                 Some(start_service_link(&handle, &hub))
-            } else if dev_controller {
+            } else if dev_controller || cfg!(feature = "profile-controller") {
                 None
             } else {
                 Some(Hosting::InProcess(HostService::start(
@@ -1615,6 +1756,7 @@ pub fn run() {
     });
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// Windows 安装版：被控端在系统服务里运行。打开 Airhand 时服务没有运行就启动它；服务停止后托盘也退出。
 #[cfg(windows)]
 fn start_service_link(app: &AppHandle, hub: &StatusHub) -> Hosting {
@@ -1640,6 +1782,7 @@ fn start_service_link(app: &AppHandle, hub: &StatusHub) -> Hosting {
     }))
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// Windows 仅为当前用户安装：每隔一会儿看看这台电脑是不是（被别的用户）为所有用户安装了 Airhand。
 /// 装了的话这一份让开（不能两个被控端同时运行），先把占着的、看得到的东西都放掉，再问用户要不要卸载这一份，然后退出：
 /// * 停下本进程里的被控端和控制端，不再写配置文件；
@@ -1681,11 +1824,13 @@ fn watch_service_installed(app: AppHandle, instance: single_instance::Guard) {
     });
 }
 
+#[cfg(not(feature = "profile-agent"))]
 #[cfg(not(windows))]
 fn start_service_link(_app: &AppHandle, _hub: &StatusHub) -> Hosting {
     unreachable!("the host only runs as a service on Windows")
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// macOS：屏幕录制、辅助功能权限变化时刷新托盘和主页的未授权提示。
 #[cfg(target_os = "macos")]
 fn watch_permissions(hub: StatusHub) {
@@ -1708,6 +1853,7 @@ fn watch_permissions(hub: StatusHub) {
     });
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// 查询 SMAppService.status 可能让 backgroundtaskmanagementd 重读整个可执行文件（#194）。
 /// 不跟着权限轮询，只在用户查看“设置 → 本机”时同步系统里的改动，不重新登记。
 #[cfg(target_os = "macos")]
@@ -1729,6 +1875,7 @@ fn refresh_login_item(hub: StatusHub) {
     });
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// macOS：启动时查一下登录时自动启动的状态。第一次从"应用程序"文件夹运行时（config.toml 里还没有 `autostart`）
 /// 和 Windows 一样默认打开，只做这一次：之后用户在菜单或者系统设置里关掉了就一直关着（见 [`login_item`]）。
 #[cfg(target_os = "macos")]
@@ -1757,9 +1904,10 @@ fn login_item_startup(hub: StatusHub) {
     });
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// macOS：菜单里的"卸载 Airhand…"。确认之后停掉被控端和控制端、配置文件不再写入，再按顺序清理（见 [`uninstall`]），
 /// 最后告诉用户结果并退出
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "profile-controller")))]
 fn uninstall_app(app: &AppHandle) {
     let Some(mtm) = objc2::MainThreadMarker::new() else {
         return;
@@ -1797,6 +1945,7 @@ fn uninstall_app(app: &AppHandle) {
     app.exit(0);
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// macOS：把登录时自动启动的状态记进 config.toml（只是记录，以系统设置为准）
 #[cfg(target_os = "macos")]
 fn record_login_item(s: login_item::State) {
@@ -1810,6 +1959,7 @@ fn record_login_item(s: login_item::State) {
     }
 }
 
+#[cfg(not(feature = "profile-agent"))]
 fn init_logging() {
     let filter = tracing_subscriber::EnvFilter::try_from_env("AIRHAND_LOG")
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,quinn=warn,quinn_proto=warn"));
@@ -1820,6 +1970,7 @@ fn init_logging() {
         .try_init();
 }
 
+#[cfg(not(feature = "profile-agent"))]
 /// Linux：收到 SIGTERM（注销/关机）、SIGINT（终端里按 Ctrl+C）、SIGHUP 时正常退出，照样清理临时目录。
 ///
 /// 信号处理函数里只做一件事：往管道里写一个字节（异步信号安全），由单独的线程读到后通知事件循环退出。
@@ -1865,6 +2016,7 @@ fn exit_on_signals(app: AppHandle) {
     });
 }
 
+#[cfg(not(feature = "profile-agent"))]
 pub(crate) fn enable_dpi_awareness() {
     #[cfg(windows)]
     unsafe {
@@ -1876,6 +2028,7 @@ pub(crate) fn enable_dpi_awareness() {
     }
 }
 
+#[cfg(not(feature = "profile-agent"))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1974,4 +2127,9 @@ mod tests {
         assert_eq!(value["defaultServer"], "relay.acme.example:4433");
         assert_eq!(value["server"], "relay.acme.example:4433");
     }
+}
+
+#[cfg(feature = "profile-agent")]
+pub fn run() {
+    agent_entry::run();
 }

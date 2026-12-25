@@ -21,8 +21,20 @@ pub const TEST_NO_TERMINAL: bool = cfg!(feature = "test-no-terminal");
 /// True when the `test-no-mic` feature is enabled.
 pub const TEST_NO_MIC: bool = cfg!(feature = "test-no-mic");
 
+/// True when the build targets the controller-only desktop profile.
+pub const PROFILE_CONTROLLER: bool = cfg!(feature = "profile-controller");
+
+/// True when the build targets the headless agent desktop profile.
+pub const PROFILE_AGENT: bool = cfg!(feature = "profile-agent");
+
 /// True when the remote terminal module is compiled into this build.
-pub const TERMINAL_INCLUDED: bool = !TEST_NO_TERMINAL;
+///
+/// The controller profile keeps `terminal@Controller` but excludes the host
+/// terminal engine (`terminal@Host`); the agent profile keeps both sides.
+pub const TERMINAL_INCLUDED: bool = !TEST_NO_TERMINAL && !PROFILE_CONTROLLER;
 
 /// True when the microphone module is compiled into this build.
-pub const MIC_INCLUDED: bool = !TEST_NO_MIC;
+///
+/// Both controller and agent profiles exclude `media.mic` from their seeds;
+/// the full profile keeps it unless `test-no-mic` is set.
+pub const MIC_INCLUDED: bool = !TEST_NO_MIC && !PROFILE_CONTROLLER && !PROFILE_AGENT;

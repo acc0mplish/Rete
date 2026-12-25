@@ -1,45 +1,83 @@
 //! 被控端服务：保持与服务器的连接（自动重连、取回原控制码），并为每个控制端请求启动会话。
 
+// Host-side modules outside the agent seed are compiled only for the full
+// profile. Agent profile builds redirect the still-referenced host modules to
+// stand-ins under `module_gate/` so excluded `role_code_paths` never enter
+// dep-info. Controller builds replace `crate::host` entirely (see lib.rs).
+#[cfg(not(feature = "profile-agent"))]
 mod annotation;
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "profile-agent")))]
 mod application;
+#[cfg(not(feature = "profile-agent"))]
 pub(crate) mod audio;
+#[cfg(not(feature = "profile-agent"))]
 pub(crate) mod camera;
+#[cfg(not(feature = "profile-agent"))]
 pub mod capture;
 pub(crate) mod clock;
+#[cfg(not(feature = "profile-agent"))]
 mod cursor;
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "profile-agent")))]
 pub(crate) mod desktop;
+#[cfg(not(feature = "profile-agent"))]
 mod device_action;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(all(any(windows, target_os = "linux"), not(feature = "profile-agent")))]
 pub(crate) mod dock;
+#[cfg(not(feature = "profile-agent"))]
 pub mod encoder;
+#[cfg(not(feature = "profile-agent"))]
 pub(crate) mod ending;
+#[cfg(feature = "profile-agent")]
+#[path = "module_gate/agent_ending.rs"]
+pub(crate) mod ending;
+#[cfg(not(feature = "profile-agent"))]
 pub(crate) mod gamepad;
 pub mod gate;
 pub mod m1;
+#[cfg(not(feature = "profile-agent"))]
 mod input;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "profile-agent")))]
 pub(crate) mod macos;
-#[cfg(not(feature = "test-no-mic"))]
+#[cfg(all(not(feature = "profile-agent"), not(feature = "test-no-mic")))]
 pub(crate) mod mic;
-#[cfg(feature = "test-no-mic")]
+#[cfg(all(not(feature = "profile-agent"), feature = "test-no-mic"))]
 #[path = "module_gate/off_voice.rs"]
 pub(crate) mod voice_off;
-#[cfg(feature = "test-no-mic")]
+#[cfg(all(not(feature = "profile-agent"), feature = "test-no-mic"))]
 pub(crate) use voice_off as mic;
+#[cfg(feature = "profile-agent")]
+#[path = "module_gate/off_voice.rs"]
+pub(crate) mod mic;
+#[cfg(not(feature = "profile-agent"))]
 mod pace;
+#[cfg(not(feature = "profile-agent"))]
 mod pipeline;
 // `system.power` is a Host module for Windows and macOS only. Keep
 // `power.rs` out of the compiled dep-info on platforms where the module is
-// absent and use the no-op stand-in there.
-#[cfg(any(windows, target_os = "macos"))]
+// absent, in agent builds (outside the agent seed), and in test builds.
+#[cfg(all(
+    any(windows, target_os = "macos"),
+    not(feature = "profile-agent")
+))]
 mod power;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(all(
+    any(windows, target_os = "macos"),
+    feature = "profile-agent"
+))]
 #[path = "module_gate/off_power.rs"]
 mod power;
-#[cfg(target_os = "macos")]
+#[cfg(all(not(any(windows, target_os = "macos")), not(feature = "profile-agent")))]
+#[path = "module_gate/off_power.rs"]
+mod power;
+#[cfg(all(not(any(windows, target_os = "macos")), feature = "profile-agent"))]
+#[path = "module_gate/off_power.rs"]
+mod power;
+#[cfg(all(target_os = "macos", not(feature = "profile-agent")))]
 pub(crate) mod sck;
+#[cfg(not(feature = "profile-agent"))]
+mod session;
+#[cfg(feature = "profile-agent")]
+#[path = "module_gate/agent_session.rs"]
 mod session;
 #[cfg(not(feature = "test-no-terminal"))]
 pub(crate) mod terminal;
@@ -50,15 +88,44 @@ pub(crate) mod shell_off;
 pub(crate) use shell_off as terminal;
 #[cfg(windows)]
 mod user_process;
+#[cfg(not(feature = "profile-agent"))]
 pub mod virtual_display;
-#[cfg(target_os = "linux")]
+#[cfg(feature = "profile-agent")]
+#[path = "module_gate/agent_virtual_display.rs"]
+pub mod virtual_display;
+#[cfg(all(target_os = "linux", not(feature = "profile-agent")))]
 pub(crate) mod wayland;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(feature = "profile-agent")))]
 pub(crate) mod x11;
+// Agent builds expose the host capability surface referenced by `status.rs`.
+#[cfg(all(feature = "profile-agent", target_os = "linux"))]
+pub mod wayland {
+    pub fn active() -> bool {
+        false
+    }
+}
+#[cfg(all(feature = "profile-agent", target_os = "macos"))]
+pub mod macos {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct Permissions {
+        pub screen: bool,
+        pub input: bool,
+    }
+}
+#[cfg(all(feature = "profile-agent", windows))]
+pub mod encoder {
+    pub fn windows_to_go() -> bool {
+        false
+    }
+}
+#[cfg(feature = "profile-agent")]
+#[path = "module_gate/agent_capture.rs"]
+pub(crate) mod capture;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use airhand_link::ServerState;
+#[cfg(not(feature = "profile-agent"))]
 use airhand_link::files::LocalFs;
 use airhand_link::host::HostEvents;
 use airhand_proto::signal::Reclaim;
@@ -97,12 +164,12 @@ pub(crate) fn dpi_aware<T>(f: impl FnOnce() -> T) -> T {
 
 /// 整个被控端缺少的系统权限：`(屏幕与系统录音, 辅助功能)`，true = 缺少。Wayland 的授权是每会话独立的。
 pub(crate) fn missing_permissions() -> (bool, bool) {
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", not(feature = "profile-agent")))]
     {
         let p = macos::permissions();
         (!p.screen, !p.input)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(all(target_os = "macos", not(feature = "profile-agent"))))]
     {
         (false, false)
     }
@@ -110,11 +177,11 @@ pub(crate) fn missing_permissions() -> (bool, bool) {
 
 /// 走 Wi-Fi、AWDL 开着（只有 macOS 看，见 `crate::awdl::hint`）：告诉控制端画面可能周期性地卡顿
 pub(crate) fn awdl_hint() -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", not(feature = "profile-agent")))]
     {
         crate::awdl::hint()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(all(target_os = "macos", not(feature = "profile-agent"))))]
     {
         false
     }
@@ -123,6 +190,7 @@ pub(crate) fn awdl_hint() -> bool {
 /// 本机复制的文件交给谁读（公告给控制端，它粘贴时来取）：一般是本进程直接读（[`LocalFs`]）；
 /// Windows 服务里的被控端是 SYSTEM，交给托盘以登录的用户的身份读（见 `winsvc::clip`），没有托盘就不公告。
 /// 一个都不在了（剪贴板里的路径都没了）时也不公告
+#[cfg(not(feature = "profile-agent"))]
 pub(crate) async fn clip_provider(
     paths: Vec<std::path::PathBuf>,
 ) -> Option<Arc<dyn airhand_link::files::Provider>> {
@@ -134,6 +202,14 @@ pub(crate) async fn clip_provider(
         .await
         .ok()?;
     (!local.is_empty()).then(|| Arc::new(local) as Arc<dyn airhand_link::files::Provider>)
+}
+
+/// Clipboard files are outside the agent seed; agent sessions share no files.
+#[cfg(feature = "profile-agent")]
+pub(crate) async fn clip_provider(
+    _paths: Vec<std::path::PathBuf>,
+) -> Option<Arc<dyn airhand_link::files::Provider>> {
+    None
 }
 
 /// 托盘菜单里切换"结束远程后锁屏"（见 [`ending`]）：写进 config.toml，马上生效，托盘里跟着变。
@@ -192,11 +268,11 @@ pub(crate) fn set_prevent_sleep(hub: &StatusHub, on: bool) {
 
 /// 采集失败是不是因为缺少系统权限（这种情况由会话用 `Notice::MissingPermissions` 单独说明）。
 pub(crate) fn missing_permission(e: &anyhow::Error) -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", not(feature = "profile-agent")))]
     {
         e.chain().any(|c| c.is::<macos::PermissionDenied>())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(all(target_os = "macos", not(feature = "profile-agent"))))]
     {
         let _ = e;
         false
@@ -436,6 +512,22 @@ impl HostEvents for TrayStatus {
             self.gate.reset();
         }
     }
+}
+
+/// Run the headless agent host loop on its own tokio runtime.
+#[cfg(feature = "profile-agent")]
+pub(crate) fn run_agent() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("can't start the agent runtime");
+    runtime.block_on(async {
+        let hub = crate::status::new_hub();
+        let gate = DesktopGate::load(hub.clone());
+        let code = HostCode::default();
+        let (_cmds, rx) = mpsc::unbounded_channel();
+        run(hub, gate, code, rx).await;
+    });
 }
 
 #[cfg(test)]
