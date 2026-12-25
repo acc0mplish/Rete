@@ -17,6 +17,7 @@ use airhand_module::reason::ReasonCode;
 use airhand_proto::handshake::PublicKey;
 use tracing::{info, warn};
 
+use super::m1::HostM1;
 use crate::config;
 use crate::status::StatusHub;
 
@@ -49,6 +50,7 @@ pub struct DesktopGate {
     pairing: Pairing,
     hub: StatusHub,
     enforcement: Arc<EnforcementHub>,
+    m1: Arc<HostM1>,
 }
 
 /// 配对状态写进 config.toml，托盘里显示配对码、暂停了没有、配对过几个
@@ -111,8 +113,14 @@ impl DesktopGate {
             identity,
             pairing,
             hub,
+            m1: Arc::new(HostM1::new(enforcement.clone())),
             enforcement,
         })
+    }
+
+    /// Host-facing M1 policy/approval enforcement handle shared by sessions.
+    pub fn m1(&self) -> &Arc<HostM1> {
+        &self.m1
     }
 
     /// 本机用户换一个配对码（托盘菜单）：暂停的配对也随之恢复。配对过的控制端不受影响
@@ -215,13 +223,14 @@ impl Gate for DesktopGate {
         super::terminal::supported()
     }
 
-    /// Host local policy for the terminal module migrated from `remote_terminal`:
-    /// true = local allow, false = local deny with `policy_denied` (PRD-3 15.1).
-    fn module_decision(&self, _session_id: u64, module: &str) -> Decision {
+    /// Host decisions for session snapshots: the migrated `remote_terminal`
+    /// local policy takes precedence for terminal when disabled (org allow
+    /// cannot override local false); otherwise the verified M1 decision applies.
+    fn module_decision(&self, session_id: u64, module: &str) -> Decision {
         if module == "terminal" && !super::terminal::allowed() {
             Decision::deny(ReasonCode::PolicyDenied)
         } else {
-            Decision::allow(Constraints::unconstrained())
+            self.m1.module_decision(session_id, module)
         }
     }
 
@@ -577,5 +586,60 @@ mod tests {
             }]
         ));
         assert_eq!(host.count(), 0);
+    }
+
+    /// Session snapshots freeze the verified M1 decision through the gate;
+    /// session-scoped decisions take precedence over host-wide ones.
+    #[test]
+    fn module_decision_uses_host_m1_verified_decisions() {
+        use airhand_module::constraints::Constraints;
+        use airhand_module::reason::ReasonCode;
+
+        let hub = crate::status::new_hub();
+        let gate = DesktopGate::load(hub);
+        assert_eq!(
+            gate.module_decision(9, "media.mic"),
+            Decision::allow(Constraints::unconstrained())
+        );
+
+        gate.m1().apply_policy_decision(
+            Some(9),
+            "media.mic",
+            Decision::deny(ReasonCode::PolicyDenied),
+            100,
+        );
+        assert_eq!(
+            gate.module_decision(9, "media.mic"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+        assert_eq!(
+            gate.module_decision(10, "media.mic"),
+            Decision::allow(Constraints::unconstrained())
+        );
+
+        gate.m1().apply_policy_decision(
+            None,
+            "terminal",
+            Decision::deny(ReasonCode::PolicyDenied),
+            101,
+        );
+        assert_eq!(
+            gate.module_decision(123, "terminal"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+        gate.m1().apply_policy_decision(
+            Some(9),
+            "terminal",
+            Decision::allow(Constraints::unconstrained()),
+            102,
+        );
+        assert_eq!(
+            gate.module_decision(9, "terminal"),
+            Decision::allow(Constraints::unconstrained())
+        );
+        assert_eq!(
+            gate.module_decision(123, "terminal"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
     }
 }

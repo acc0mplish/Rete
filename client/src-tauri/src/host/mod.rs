@@ -17,6 +17,7 @@ pub mod encoder;
 pub(crate) mod ending;
 pub(crate) mod gamepad;
 pub mod gate;
+pub mod m1;
 mod input;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;

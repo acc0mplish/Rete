@@ -36,6 +36,8 @@ pkg-config = "0.3"
 airhand-module = { path = "../../crates/airhand-module" }
 # M1 durable local audit storage for host enforcement records (see src/audit.rs)
 airhand-audit = { path = "../../crates/airhand-audit" }
+# M1 host enforcement seam: approval grant ledger and verified approval outcomes (see src/host/m1.rs)
+airhand-approval = { path = "../../crates/airhand-approval" }
 # M4 white-label build setting loader for brand update trust (see src/update/brand.rs)
 airhand-entitlement = { path = "../../crates/airhand-entitlement" }
 airhand-proto = { path = "../../crates/airhand-proto" }
