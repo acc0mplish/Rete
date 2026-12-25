@@ -281,12 +281,20 @@ pub async fn run(inc: Incoming, gate: Arc<DesktopGate>) -> Result<()> {
             }
             let mut desktop = Desktop::new(session_id, senders, slot, admitted.key, admitted.mode);
             desktop.identity = Some(identity);
-            #[cfg(windows)]
-            let desktop = Either::Left(desktop);
-            #[cfg(all(feature = "test-no-terminal", not(windows)))]
+            #[cfg(all(windows, not(feature = "test-no-terminal")))]
+            let desktop: Either<
+                Either<Desktop, super::application::Application>,
+                super::terminal::TerminalSession,
+            > = Either::Left(Either::Left(desktop));
+            #[cfg(all(not(windows), not(feature = "test-no-terminal")))]
+            let desktop: Either<Desktop, super::terminal::TerminalSession> = Either::Left(desktop);
+            #[cfg(all(windows, feature = "test-no-terminal"))]
+            let desktop: Either<
+                Either<Desktop, super::application::Application>,
+                super::application::Application,
+            > = Either::Left(Either::Left(desktop));
+            #[cfg(all(not(windows), feature = "test-no-terminal"))]
             let desktop: Either<Desktop, Desktop> = Either::Left(desktop);
-            #[cfg(not(all(feature = "test-no-terminal", not(windows))))]
-            let desktop = Either::Left(desktop);
             desktop
         },
     )
@@ -1622,7 +1630,10 @@ mod tests {
         };
         desktop.prewarm(&admitted).await;
         assert_eq!(capture::resource_probe_counts(), capture_before);
-        assert_eq!(super::super::encoder::resource_probe_counts(), encoder_before);
+        assert_eq!(
+            super::super::encoder::resource_probe_counts(),
+            encoder_before
+        );
         assert!(desktop.displays.is_empty());
         assert!(desktop.pipelines.iter().all(Option::is_none));
         assert!(desktop.camera.is_none());
