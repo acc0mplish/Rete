@@ -1,0 +1,1118 @@
+#!/usr/bin/env python3
+"""M2 rename readiness preflight checker (PRD-1 0/1, PRD-rest appendix E).
+
+The M2 rename gate replaces the legacy airhand identifiers described in
+PRD-rest-categories.md appendix E with Rete names. This checker does not
+perform the rename. It:
+
+  * parses and validates every expected appendix E row,
+  * scans the repository for each appendix E identifier category and reports
+    occurrence counts plus sample file:line locations,
+  * classifies ALPN / Noise / pairing / maintained wire and persisted strings
+    as frozen (must NOT change) instead of rename targets,
+  * reports unresolved appendix E decision markers (bundle/application ID
+    scheme, server DB filename, audit path, internal identifier exposure, and
+    build signing settings).
+
+The rename is intentionally not started yet, so remaining airhand occurrences
+are reported as progress and do not fail --check. Missing/unparseable appendix
+E rows and scanner errors do fail.
+
+Usage:
+  python3 scripts/ci/check_rename_readiness.py [--root PATH] [--prd PATH]
+      [--check] [--json] [--max-samples N]
+      [--fail-on-remaining] [--fail-on-unresolved]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Pattern
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+DEFAULT_ROOT = SCRIPT_DIR.parents[1]
+DEFAULT_PRD = Path("docs/prd/PRD-rest-categories.md")
+
+APPENDIX_E_HEADING_RE = re.compile(r"^##\s*부록\s*E(?:\.|\s|$)")
+NEXT_HEADING_RE = re.compile(r"^##\s+")
+TABLE_SEPARATOR_RE = re.compile(r"^:?-{3,}:?$")
+PAREN_SUFFIX_RE = re.compile(r"\s*\([^)]*\)\s*$")
+
+EXCLUDED_DIR_NAMES = frozenset(
+    {
+        ".git",
+        ".claude",
+        ".hg",
+        ".svn",
+        ".venv",
+        "venv",
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".gradle",
+        ".idea",
+        "node_modules",
+        "target",
+        "generated",
+        "gen",
+        "build",
+        "dist",
+        "out",
+        "coverage",
+        "ci-artifacts",
+    }
+)
+
+BINARY_SUFFIXES = frozenset(
+    {
+        ".a",
+        ".bin",
+        ".class",
+        ".db",
+        ".dll",
+        ".dylib",
+        ".exe",
+        ".gif",
+        ".gz",
+        ".icns",
+        ".ico",
+        ".jar",
+        ".jpeg",
+        ".jpg",
+        ".pdf",
+        ".png",
+        ".so",
+        ".sqlite",
+        ".tar",
+        ".wasm",
+        ".woff",
+        ".woff2",
+        ".zip",
+    }
+)
+
+# ASCII identifier boundaries deliberately avoid Python's Unicode \b: Korean
+# prose often attaches particles directly to identifiers (e.g. airhand를).
+LB = r"(?<![A-Za-z0-9_])"
+RB = r"(?![A-Za-z0-9_])"
+TOKEN_LB = r"(?<![A-Za-z0-9_-])"
+TOKEN_RB = r"(?![A-Za-z0-9_-])"
+
+
+def _token_pattern(token: str) -> Pattern[str]:
+    return re.compile(LB + re.escape(token) + RB)
+
+
+@dataclass(frozen=True)
+class PatternSpec:
+    label: str
+    regex: Pattern[str]
+
+
+@dataclass(frozen=True)
+class CategorySpec:
+    id: str
+    title: str
+    appendix_rows: tuple[str, ...]
+    disposition: str  # "rename" or "frozen"
+    patterns: tuple[PatternSpec, ...]
+    note: str = ""
+
+
+FROZEN_WIRE_PATTERNS: tuple[PatternSpec, ...] = (
+    PatternSpec("ALPN (signaling)", _token_pattern("airhand/1")),
+    PatternSpec("ALPN (direct)", _token_pattern("airhand-direct/1")),
+    PatternSpec("Noise prologue", _token_pattern("airhand e2e 9")),
+    PatternSpec("pairing password prefix", _token_pattern("airhand pairing 9")),
+    PatternSpec("PAKE controller identity", _token_pattern("airhand controller")),
+    PatternSpec("PAKE host identity", _token_pattern("airhand host")),
+    PatternSpec("session key label (control datagram)", _token_pattern("airhand control datagram")),
+    PatternSpec("session key label (control)", _token_pattern("airhand control")),
+    PatternSpec("session key label (video)", _token_pattern("airhand video")),
+    PatternSpec("session key label (bulk)", _token_pattern("airhand bulk")),
+    PatternSpec("session key label (files)", _token_pattern("airhand files")),
+    PatternSpec("session key label (audio)", _token_pattern("airhand audio")),
+    PatternSpec("safety-code derivation", _token_pattern("airhand safety code")),
+    # Persisted Windows DPAPI entropy is also compatibility-frozen: changing it
+    # makes existing config.toml secrets unreadable after update.
+    PatternSpec(
+        "persisted DPAPI entropy (control code)",
+        _token_pattern("airhand control code secret v1"),
+    ),
+    PatternSpec(
+        "persisted DPAPI entropy (saved device code)",
+        _token_pattern("airhand saved device code v1"),
+    ),
+    PatternSpec(
+        "persisted DPAPI entropy (host identity)",
+        _token_pattern("airhand host identity v1"),
+    ),
+    PatternSpec(
+        "persisted DPAPI entropy (pairing code)",
+        _token_pattern("airhand pairing code v1"),
+    ),
+    PatternSpec(
+        "persisted DPAPI entropy (console identity)",
+        _token_pattern("airhand console identity v1"),
+    ),
+)
+
+
+def _rename_patterns() -> dict[str, tuple[PatternSpec, ...]]:
+    return {
+        "product_name_ui": (
+            PatternSpec("standalone product name / UI string", re.compile(LB + r"Airhand" + RB)),
+        ),
+        "app_ids": (
+            PatternSpec(
+                "app.airhand.* bundle/application identifier",
+                re.compile(r"(?<![A-Za-z0-9_-])app\.airhand(?:\.[A-Za-z0-9_{}-]+)*(?![A-Za-z0-9_-])"),
+            ),
+            PatternSpec(
+                "bare airhand.ios identifier",
+                re.compile(r"(?<![A-Za-z0-9_.-])airhand\.ios(?![A-Za-z0-9_-])"),
+            ),
+        ),
+        "rust_packages": (
+            PatternSpec(
+                "airhand-* Rust package",
+                re.compile(
+                    TOKEN_LB
+                    + r"airhand-(?:proto|link|server|web|mobile|android|ios|module|audit|"
+                    r"approval|entitlement(?:-tool)?)"
+                    + TOKEN_RB
+                ),
+            ),
+            PatternSpec(
+                "airhand_* / libairhand_* Rust library",
+                re.compile(
+                    LB
+                    + r"(?:airhand_(?:lib|proto|link|server|web|mobile|module|android|ios|"
+                    r"audit|approval|entitlement)|libairhand_(?:android|ios))"
+                    + RB
+                ),
+            ),
+            PatternSpec(
+                "Cargo package name airhand",
+                re.compile(r"\b(?:name|default-run)\s*=\s*\"airhand\""),
+            ),
+            PatternSpec(
+                "Rust crate path airhand::",
+                re.compile(LB + r"airhand::"),
+            ),
+            PatternSpec(
+                "Rust use airhand",
+                re.compile(LB + r"(?:use\s+airhand|(?:cargo|test)[^\n]*?\s-p\s+airhand)" + RB),
+            ),
+        ),
+        "server_db": (
+            PatternSpec("server database filename", _token_pattern("airhand.db")),
+        ),
+        "env_vars": (
+            PatternSpec(
+                "AIRHAND_* environment variable",
+                re.compile(LB + r"AIRHAND_[A-Z0-9_]+" + RB),
+            ),
+        ),
+        "signing_domains": (
+            PatternSpec(
+                "explicit signing/derived domain",
+                re.compile(
+                    TOKEN_LB
+                    + r"airhand-(?:"
+                    r"approval(?:-poll|-register)?-v[0-9]+|"
+                    r"admin-cert-v[0-9]+|revocation-v[0-9]+|policy-v[0-9]+|"
+                    r"entitlement-v[0-9]+|register-v[0-9]+|update-v[0-9]+|"
+                    r"group|fixture-[A-Za-z0-9_-]+)"
+                    + TOKEN_RB
+                ),
+            ),
+            PatternSpec(
+                "generic airhand-*-vN derived domain",
+                re.compile(TOKEN_LB + r"airhand-[a-z0-9]+(?:-[a-z0-9]+)*-v[0-9]+" + TOKEN_RB),
+            ),
+            PatternSpec(
+                "server space-separated derived domain",
+                re.compile(
+                    LB
+                    + r"airhand (?:resume proof|resume token|code secret|code binding) v[0-9]+"
+                    + RB
+                ),
+            ),
+        ),
+        "audit_paths": (
+            PatternSpec(
+                "audit path containing airhand",
+                re.compile(r"airhand[\\/]+audit\.log"),
+            ),
+            PatternSpec(
+                "audit path join(\"airhand\").join(\"audit.log\")",
+                re.compile(r'join\("airhand"\)\s*\.\s*join\("audit\.log"\)'),
+            ),
+        ),
+        "internal_identifiers": (
+            PatternSpec(
+                "internal airhand.* key/namespace",
+                re.compile(
+                    r"airhand\.(?:single-instance(?:\.[A-Za-z0-9_{}-]+)?|appearance|enhance|"
+                    r"localCursor|softwareCursor|playRemoteSound|scrollStyle|toolbarEdge|route|"
+                    r"termFontSize|theme|remoteAppearance)"
+                    + RB
+                ),
+            ),
+            PatternSpec(
+                "injected __AIRHAND_*__ global",
+                re.compile(r"__AIRHAND_[A-Z0-9_]+__"),
+            ),
+            PatternSpec(
+                "internal airhand-* identifier",
+                re.compile(LB + r"airhand-[A-Za-z0-9_-]+"),
+            ),
+            PatternSpec(
+                "internal airhand_* identifier",
+                re.compile(LB + r"airhand_[a-z][a-z0-9_]*"),
+            ),
+        ),
+        "update_settings": (
+            PatternSpec(
+                "AIRHAND_UPDATE_* settings",
+                re.compile(LB + r"AIRHAND_UPDATE_[A-Z0-9_]+" + RB),
+            ),
+            PatternSpec(
+                "Gradle update setting",
+                re.compile(r"airhand\.(?:updateRepo|updatePublicKey|repo)" + RB),
+            ),
+            PatternSpec(
+                "Airhand_* update asset name",
+                re.compile(LB + r"Airhand_[A-Za-z0-9._${}-]+"),
+            ),
+            PatternSpec(
+                "airhand-server/web_* update asset name",
+                re.compile(LB + r"airhand-(?:server|web)_[A-Za-z0-9._${}-]+"),
+            ),
+        ),
+        "build_signing": (
+            PatternSpec(
+                "Gradle build signing setting",
+                re.compile(
+                    r"airhand\.(?:keystore|keyAlias|keyPassword|keystorePassword|server|serverFp)"
+                    + RB
+                ),
+            ),
+        ),
+    }
+
+
+RENAME_PATTERNS = _rename_patterns()
+
+
+CATEGORY_SPECS: tuple[CategorySpec, ...] = (
+    CategorySpec(
+        id="product_name_ui",
+        title="Product name / UI strings",
+        appendix_rows=("제품명", "UI·로케일 문자열"),
+        disposition="rename",
+        patterns=RENAME_PATTERNS["product_name_ui"],
+    ),
+    CategorySpec(
+        id="app_ids",
+        title="App / bundle identifiers",
+        appendix_rows=("앱 식별자",),
+        disposition="rename",
+        patterns=RENAME_PATTERNS["app_ids"],
+    ),
+    CategorySpec(
+        id="rust_packages",
+        title="Rust packages / libraries",
+        appendix_rows=("Rust 패키지·라이브러리",),
+        disposition="rename",
+        patterns=RENAME_PATTERNS["rust_packages"],
+    ),
+    CategorySpec(
+        id="server_db",
+        title="Server DB filename",
+        appendix_rows=("서버 DB 파일",),
+        disposition="rename",
+        patterns=RENAME_PATTERNS["server_db"],
+    ),
+    CategorySpec(
+        id="env_vars",
+        title="AIRHAND_* environment variables (other than update settings)",
+        appendix_rows=("환경 변수",),
+        disposition="rename",
+        patterns=RENAME_PATTERNS["env_vars"],
+    ),
+    CategorySpec(
+        id="signing_domains",
+        title="Signing / derived domain strings",
+        appendix_rows=("서명·파생 도메인 문자열",),
+        disposition="rename",
+        patterns=RENAME_PATTERNS["signing_domains"],
+    ),
+    CategorySpec(
+        id="frozen_wire",
+        title="Frozen wire / persisted compatibility strings (must NOT change)",
+        appendix_rows=("프로토콜 ALPN", "Noise prologue·페어링 문자열"),
+        disposition="frozen",
+        patterns=FROZEN_WIRE_PATTERNS,
+        note=(
+            "Do not include these in the rename replacement. ALPN, Noise/prologue, "
+            "PAKE, key-derivation labels, and persisted DPAPI entropy are compatibility "
+            "strings; old and new peers/saved data must keep working."
+        ),
+    ),
+    CategorySpec(
+        id="audit_paths",
+        title="Audit log paths",
+        appendix_rows=("감사 로그 경로",),
+        disposition="rename",
+        patterns=RENAME_PATTERNS["audit_paths"],
+    ),
+    CategorySpec(
+        id="internal_identifiers",
+        title="Internal identifiers",
+        appendix_rows=("내부 식별자",),
+        disposition="rename",
+        patterns=RENAME_PATTERNS["internal_identifiers"],
+    ),
+    CategorySpec(
+        id="update_settings",
+        title="Update settings / asset names",
+        appendix_rows=("업데이트 설정·자산명",),
+        disposition="rename",
+        patterns=RENAME_PATTERNS["update_settings"],
+    ),
+    CategorySpec(
+        id="build_signing",
+        title="Build signing settings",
+        appendix_rows=("빌드 서명 설정",),
+        disposition="rename",
+        patterns=RENAME_PATTERNS["build_signing"],
+    ),
+)
+
+CATEGORY_BY_ID = {spec.id: spec for spec in CATEGORY_SPECS}
+
+# Resolution priority: specific / frozen claims first; generic internal last.
+CATEGORY_PRIORITY = {
+    "frozen_wire": 0,
+    "server_db": 1,
+    "app_ids": 2,
+    "update_settings": 3,
+    "build_signing": 4,
+    "signing_domains": 5,
+    "audit_paths": 6,
+    "rust_packages": 7,
+    "env_vars": 8,
+    "product_name_ui": 9,
+    "internal_identifiers": 10,
+}
+
+ROW_TO_CATEGORY = {
+    row: spec.id
+    for spec in CATEGORY_SPECS
+    for row in spec.appendix_rows
+}
+FROZEN_ROW_TARGETS = frozenset(
+    row
+    for spec in CATEGORY_SPECS
+    if spec.disposition == "frozen"
+    for row in spec.appendix_rows
+)
+
+
+@dataclass(frozen=True)
+class DecisionSpec:
+    id: str
+    row: str
+    description: str
+
+
+DECISION_SPECS: tuple[DecisionSpec, ...] = (
+    DecisionSpec("app-id-scheme", "앱 식별자", "bundle / application ID scheme"),
+    DecisionSpec("server-db-filename", "서버 DB 파일", "server DB filename"),
+    DecisionSpec("audit-path", "감사 로그 경로", "audit log path"),
+    DecisionSpec(
+        "internal-identifier-exposure",
+        "내부 식별자",
+        "internal identifier wire exposure",
+    ),
+    DecisionSpec("build-signing-settings", "빌드 서명 설정", "build signing settings"),
+)
+
+
+def normalize_row_target(raw: str) -> str:
+    text = raw.strip().replace("`", "")
+    text = PAREN_SUFFIX_RE.sub("", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+@dataclass(frozen=True)
+class AppendixRow:
+    target: str
+    normalized_target: str
+    current: str
+    after: str
+    method: str
+    line: int
+    category: str
+
+
+@dataclass
+class AppendixParseResult:
+    path: Path
+    rows: list[AppendixRow] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+
+def _split_table_row(line: str) -> list[str]:
+    stripped = line.strip()
+    if not (stripped.startswith("|") and stripped.endswith("|")):
+        return []
+    return [cell.strip() for cell in stripped[1:-1].split("|")]
+
+
+def parse_appendix_e(path: Path) -> AppendixParseResult:
+    result = AppendixParseResult(path=path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        result.errors.append(f"cannot read appendix E document {path}: {exc}")
+        return result
+
+    lines = text.splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if APPENDIX_E_HEADING_RE.match(line):
+            start = index + 1
+            break
+    if start is None:
+        result.errors.append(f"appendix E heading not found in {path}")
+        return result
+
+    end = len(lines)
+    for index in range(start, len(lines)):
+        if NEXT_HEADING_RE.match(lines[index]):
+            end = index
+            break
+
+    table_start = None
+    for index in range(start, end):
+        if lines[index].lstrip().startswith("|"):
+            table_start = index
+            break
+    if table_start is None:
+        result.errors.append(f"appendix E table not found in {path}:{start}")
+        return result
+
+    header = _split_table_row(lines[table_start])
+    if (
+        len(header) != 4
+        or normalize_row_target(header[0]) != "대상"
+        or not header[1].startswith("현재 식별자")
+        or normalize_row_target(header[2]) != "개명 후 값"
+        or normalize_row_target(header[3]) != "교체 방식"
+    ):
+        result.errors.append(
+            f"{path}:{table_start + 1}: malformed appendix E table header: "
+            f"expected 4 columns [대상, 현재 식별자 ..., 개명 후 값, 교체 방식], got {header}"
+        )
+        return result
+
+    separator_index = table_start + 1
+    separator = _split_table_row(lines[separator_index]) if separator_index < end else []
+    if len(separator) != 4 or not all(TABLE_SEPARATOR_RE.match(cell) for cell in separator):
+        result.errors.append(
+            f"{path}:{separator_index + 1}: malformed appendix E table separator"
+        )
+        return result
+
+    seen: set[str] = set()
+    for index in range(separator_index + 1, end):
+        raw_line = lines[index]
+        if not raw_line.lstrip().startswith("|"):
+            break
+        cells = _split_table_row(raw_line)
+        if len(cells) != 4 or any(cell == "" for cell in cells):
+            result.errors.append(
+                f"{path}:{index + 1}: malformed appendix E row: expected 4 non-empty cells, got {len(cells)}"
+            )
+            continue
+        target = normalize_row_target(cells[0])
+        category = ROW_TO_CATEGORY.get(target)
+        if category is None:
+            result.errors.append(
+                f"{path}:{index + 1}: unmapped appendix E row: {target!r}"
+            )
+            continue
+        if target in seen:
+            result.errors.append(
+                f"{path}:{index + 1}: duplicate appendix E row: {target!r}"
+            )
+            continue
+        seen.add(target)
+        if target in FROZEN_ROW_TARGETS:
+            freeze_marker = f"{cells[2]} {cells[3]}"
+            if "동결" not in freeze_marker:
+                result.errors.append(
+                    f"{path}:{index + 1}: frozen appendix E row {target!r} lacks 동결 marker"
+                )
+        result.rows.append(
+            AppendixRow(
+                target=target,
+                normalized_target=target,
+                current=cells[1],
+                after=cells[2],
+                method=cells[3],
+                line=index + 1,
+                category=category,
+            )
+        )
+
+    if not result.rows and not result.errors:
+        result.errors.append(f"appendix E table has no data rows in {path}")
+
+    for expected in ROW_TO_CATEGORY:
+        if expected not in seen:
+            result.errors.append(f"missing appendix E row: {expected}")
+    return result
+
+
+@dataclass
+class MatchSample:
+    path: str
+    line: int
+    column: int
+    text: str
+    label: str
+
+    def to_json(self) -> dict:
+        return {
+            "path": self.path,
+            "line": self.line,
+            "column": self.column,
+            "text": self.text,
+            "label": self.label,
+        }
+
+
+@dataclass
+class CategoryResult:
+    spec: CategorySpec
+    count: int = 0
+    files: set[str] = field(default_factory=set)
+    samples: list[MatchSample] = field(default_factory=list)
+
+    def to_json(self) -> dict:
+        return {
+            "title": self.spec.title,
+            "disposition": self.spec.disposition,
+            "frozen": self.spec.disposition == "frozen",
+            "must_not_change": self.spec.disposition == "frozen",
+            "appendix_rows": list(self.spec.appendix_rows),
+            "note": self.spec.note,
+            "count": self.count,
+            "file_count": len(self.files),
+            "samples": [sample.to_json() for sample in self.samples],
+        }
+
+
+@dataclass(frozen=True)
+class _Candidate:
+    category: str
+    start: int
+    end: int
+    text: str
+    label: str
+
+
+def _overlaps(a: _Candidate, b: _Candidate) -> bool:
+    return a.start < b.end and b.start < a.end
+
+
+def scan_line(line: str) -> list[_Candidate]:
+    candidates: list[_Candidate] = []
+    for spec in CATEGORY_SPECS:
+        for pattern in spec.patterns:
+            for match in pattern.regex.finditer(line):
+                if match.end() > match.start():
+                    candidates.append(
+                        _Candidate(
+                            category=spec.id,
+                            start=match.start(),
+                            end=match.end(),
+                            text=match.group(0),
+                            label=pattern.label,
+                        )
+                    )
+    candidates.sort(
+        key=lambda c: (
+            CATEGORY_PRIORITY[c.category],
+            -(c.end - c.start),
+            c.start,
+            c.end,
+        )
+    )
+    selected: list[_Candidate] = []
+    for candidate in candidates:
+        if any(_overlaps(candidate, kept) for kept in selected):
+            continue
+        selected.append(candidate)
+    selected.sort(key=lambda c: (c.start, c.end))
+    return selected
+
+
+def _is_binary(path: Path, data: bytes) -> bool:
+    if path.suffix.lower() in BINARY_SUFFIXES:
+        return True
+    return b"\x00" in data[:8192]
+
+
+def scan_repository(
+    root: Path,
+    *,
+    max_samples: int,
+) -> tuple[dict[str, CategoryResult], int, int, list[str]]:
+    results = {spec.id: CategoryResult(spec=spec) for spec in CATEGORY_SPECS}
+    errors: list[str] = []
+    scanned_files = 0
+    binary_skipped = 0
+
+    if not root.exists():
+        return results, 0, 0, [f"repository root does not exist: {root}"]
+    if not root.is_dir():
+        return results, 0, 0, [f"repository root is not a directory: {root}"]
+
+    def on_walk_error(exc: OSError) -> None:
+        errors.append(f"walk error under {root}: {exc}")
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=on_walk_error, followlinks=False):
+        dirnames[:] = sorted(
+            name for name in dirnames if name not in EXCLUDED_DIR_NAMES
+        )
+        for filename in sorted(filenames):
+            path = Path(dirpath) / filename
+            if path.is_symlink():
+                continue
+            try:
+                data = path.read_bytes()
+            except OSError as exc:
+                errors.append(f"cannot read {path}: {exc}")
+                continue
+            if _is_binary(path, data):
+                binary_skipped += 1
+                continue
+            scanned_files += 1
+            rel = path.relative_to(root).as_posix()
+            text = data.decode("utf-8", errors="replace")
+            for lineno, line in enumerate(text.splitlines(), 1):
+                for candidate in scan_line(line):
+                    bucket = results[candidate.category]
+                    bucket.count += 1
+                    bucket.files.add(rel)
+                    if len(bucket.samples) < max_samples:
+                        bucket.samples.append(
+                            MatchSample(
+                                path=rel,
+                                line=lineno,
+                                column=candidate.start + 1,
+                                text=candidate.text,
+                                label=candidate.label,
+                            )
+                        )
+    return results, scanned_files, binary_skipped, errors
+
+
+@dataclass(frozen=True)
+class DecisionStatus:
+    spec: DecisionSpec
+    line: int | None
+    status: str  # "unresolved" or "resolved"
+    marker: str | None
+    row_text: str | None
+
+    def to_json(self) -> dict:
+        return {
+            "id": self.spec.id,
+            "description": self.spec.description,
+            "row": self.spec.row,
+            "status": self.status,
+            "marker": self.marker,
+            "line": self.line,
+            "text": self.row_text,
+        }
+
+
+def _unresolved_marker(row: AppendixRow) -> str | None:
+    text = " ".join((row.current, row.after, row.method))
+    for marker in ("미결", "확인 필요", "확정 필요"):
+        if marker in text:
+            return marker
+    if row.normalized_target == "내부 식별자" and "노출 여부" in text:
+        return "노출 여부 확인"
+    return None
+
+
+def detect_decisions(rows: list[AppendixRow]) -> list[DecisionStatus]:
+    by_target = {row.normalized_target: row for row in rows}
+    statuses: list[DecisionStatus] = []
+    for spec in DECISION_SPECS:
+        row = by_target.get(spec.row)
+        if row is None:
+            statuses.append(
+                DecisionStatus(
+                    spec=spec,
+                    line=None,
+                    status="unresolved",
+                    marker="row missing",
+                    row_text=None,
+                )
+            )
+            continue
+        marker = _unresolved_marker(row)
+        statuses.append(
+            DecisionStatus(
+                spec=spec,
+                line=row.line,
+                status="unresolved" if marker else "resolved",
+                marker=marker,
+                row_text=" | ".join((row.target, row.current, row.after, row.method)),
+            )
+        )
+    return statuses
+
+
+@dataclass
+class PreflightResult:
+    root: Path
+    prd_path: Path
+    check_mode: bool
+    appendix_rows: list[AppendixRow] = field(default_factory=list)
+    categories: dict[str, CategoryResult] = field(default_factory=dict)
+    decisions: list[DecisionStatus] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    scanned_files: int = 0
+    binary_skipped: int = 0
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+    def summary(self) -> dict:
+        rename = [c for c in self.categories.values() if c.spec.disposition == "rename"]
+        frozen = [c for c in self.categories.values() if c.spec.disposition == "frozen"]
+        rename_files: set[str] = set()
+        frozen_files: set[str] = set()
+        for category in rename:
+            rename_files.update(category.files)
+        for category in frozen:
+            frozen_files.update(category.files)
+        unresolved = [d for d in self.decisions if d.status == "unresolved"]
+        return {
+            "rename_target_categories_total": len(rename),
+            "rename_target_categories_with_remaining": sum(
+                1 for category in rename if category.count > 0
+            ),
+            "rename_target_occurrences_remaining": sum(c.count for c in rename),
+            "rename_target_files": len(rename_files),
+            "frozen_wire_categories_total": len(frozen),
+            "frozen_wire_categories_with_hits": sum(1 for c in frozen if c.count > 0),
+            "frozen_wire_occurrences": sum(c.count for c in frozen),
+            "frozen_wire_files": len(frozen_files),
+            "unresolved_decision_count": len(unresolved),
+            "unresolved_decision_total": len(self.decisions),
+            "unresolved_decision_ids": [decision.spec.id for decision in unresolved],
+            "appendix_rows_parsed": len(self.appendix_rows),
+            "categories_parsed": len(self.categories),
+            "scanned_files": self.scanned_files,
+            "binary_files_skipped": self.binary_skipped,
+            "excluded_dir_names": sorted(EXCLUDED_DIR_NAMES),
+        }
+
+    def to_json(self) -> dict:
+        return {
+            "schema_version": 1,
+            "ok": self.ok,
+            "check_mode": self.check_mode,
+            "root": str(self.root),
+            "appendix": {
+                "path": str(self.prd_path),
+                "rows_parsed": len(self.appendix_rows),
+                "categories_parsed": len(self.categories),
+                "frozen_row_targets": sorted(FROZEN_ROW_TARGETS),
+                "rows": [
+                    {
+                        "target": row.target,
+                        "category": row.category,
+                        "line": row.line,
+                        "frozen_declared": row.normalized_target in FROZEN_ROW_TARGETS,
+                    }
+                    for row in self.appendix_rows
+                ],
+            },
+            "categories": {
+                category_id: category.to_json()
+                for category_id, category in self.categories.items()
+            },
+            "decisions": [decision.to_json() for decision in self.decisions],
+            "summary": self.summary(),
+            "errors": list(self.errors),
+        }
+
+
+def run_preflight(
+    root: Path,
+    prd_path: Path,
+    *,
+    max_samples: int = 5,
+    check_mode: bool = False,
+) -> PreflightResult:
+    root = root.resolve()
+    if not prd_path.is_absolute():
+        prd_path = root / prd_path
+    prd_path = prd_path.resolve()
+    result = PreflightResult(root=root, prd_path=prd_path, check_mode=check_mode)
+
+    parsed = parse_appendix_e(prd_path)
+    result.appendix_rows = parsed.rows
+    result.errors.extend(parsed.errors)
+    result.decisions = detect_decisions(parsed.rows)
+
+    if parsed.errors:
+        return result
+
+    categories, scanned_files, binary_skipped, scan_errors = scan_repository(
+        root, max_samples=max_samples
+    )
+    result.categories = categories
+    result.scanned_files = scanned_files
+    result.binary_skipped = binary_skipped
+    result.errors.extend(scan_errors)
+    return result
+
+
+def _display_path(path: Path, root: Path) -> str:
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def render_text(result: PreflightResult) -> str:
+    lines: list[str] = []
+    lines.append("M2 rename readiness preflight")
+    lines.append(f"Repository: {result.root}")
+    appendix_display = _display_path(result.prd_path, result.root)
+    lines.append(
+        f"Appendix E: {appendix_display} "
+        f"({len(result.appendix_rows)} rows parsed, {len(result.categories)} categories)"
+    )
+    lines.append("")
+
+    if result.errors:
+        lines.append(
+            f"Preflight errors: {len(result.errors)} (details on stderr / in --json)"
+        )
+        lines.append("")
+
+    lines.append(
+        "Rename-target categories (airhand occurrences still to replace; "
+        "each match is assigned to one category):"
+    )
+    rename_categories = [
+        category
+        for category in result.categories.values()
+        if category.spec.disposition == "rename"
+    ]
+    if not rename_categories:
+        lines.append("  (appendix E was not parsed; scan skipped)")
+    for category in rename_categories:
+        lines.append(
+            f"  [RENAME] {category.spec.id} — {category.spec.title}: "
+            f"{category.count} occurrence(s) in {len(category.files)} file(s)"
+        )
+        for sample in category.samples:
+            lines.append(
+                f"      {sample.path}:{sample.line}: {sample.text} [{sample.label}]"
+            )
+    lines.append("")
+
+    lines.append(
+        "Frozen strings (must NOT change; excluded from rename-target counts):"
+    )
+    frozen_categories = [
+        category
+        for category in result.categories.values()
+        if category.spec.disposition == "frozen"
+    ]
+    if not frozen_categories:
+        lines.append("  (appendix E was not parsed; scan skipped)")
+    for category in frozen_categories:
+        lines.append(
+            f"  [FROZEN] {category.spec.id} — {category.spec.title}: "
+            f"{category.count} occurrence(s) in {len(category.files)} file(s)"
+        )
+        lines.append(f"      note: {category.spec.note}")
+        for sample in category.samples:
+            lines.append(
+                f"      {sample.path}:{sample.line}: {sample.text} [{sample.label}]"
+            )
+    lines.append("")
+
+    lines.append(
+        f"Appendix E decision markers ({len(result.decisions)} tracked, "
+        f"{sum(1 for d in result.decisions if d.status == 'unresolved')} unresolved):"
+    )
+    for decision in result.decisions:
+        if decision.status == "unresolved":
+            marker = f"marker: {decision.marker}" if decision.marker else "marker: declared"
+            lines.append(
+                f"  - {decision.spec.id} — {decision.spec.description}: "
+                f"UNRESOLVED ({marker}) [{appendix_display}:{decision.line}]"
+            )
+        else:
+            lines.append(
+                f"  - {decision.spec.id} — {decision.spec.description}: "
+                f"resolved (no unresolved marker) [{appendix_display}:{decision.line}]"
+            )
+    lines.append("")
+
+    summary = result.summary()
+    lines.append("Summary:")
+    lines.append(
+        f"  scanned files: {summary['scanned_files']} "
+        f"(binary skipped: {summary['binary_files_skipped']})"
+    )
+    lines.append(
+        "  rename-target categories with remaining airhand identifiers: "
+        f"{summary['rename_target_categories_with_remaining']}/"
+        f"{summary['rename_target_categories_total']}"
+    )
+    lines.append(
+        "  rename-target occurrences remaining: "
+        f"{summary['rename_target_occurrences_remaining']} across "
+        f"{summary['rename_target_files']} file(s)"
+    )
+    lines.append(
+        "  frozen-wire occurrences (must NOT change): "
+        f"{summary['frozen_wire_occurrences']} across "
+        f"{summary['frozen_wire_files']} file(s)"
+    )
+    lines.append(
+        "  unresolved appendix E decisions: "
+        f"{summary['unresolved_decision_count']}/"
+        f"{summary['unresolved_decision_total']}"
+    )
+    lines.append("")
+
+    if result.errors:
+        lines.append(
+            f"FAIL: rename readiness preflight has {len(result.errors)} error(s)"
+        )
+    else:
+        mode = "--check " if result.check_mode else ""
+        if summary["rename_target_occurrences_remaining"]:
+            progress = (
+                f"rename not started: {summary['rename_target_occurrences_remaining']} "
+                "rename-target occurrence(s) remain"
+            )
+        else:
+            progress = "no rename-target occurrences remain"
+        lines.append(
+            f"OK: rename readiness preflight passed ({mode}appendix E parsed, "
+            f"scan completed, {progress}, "
+            f"{summary['unresolved_decision_count']} unresolved decision(s))"
+        )
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    parser.add_argument(
+        "--prd",
+        type=Path,
+        default=DEFAULT_PRD,
+        help=f"appendix E document (default: {DEFAULT_PRD})",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help=(
+            "CI preflight mode: remaining airhand occurrences do not fail while the "
+            "rename is intentionally not started; missing/malformed appendix E rows "
+            "and scanner errors exit 1"
+        ),
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="emit machine-readable JSON instead of the text report",
+    )
+    parser.add_argument(
+        "--max-samples",
+        type=int,
+        default=5,
+        help="maximum file:line samples retained per category (default: 5)",
+    )
+    parser.add_argument(
+        "--fail-on-remaining",
+        action="store_true",
+        help="exit 1 when any non-frozen rename-target occurrence remains",
+    )
+    parser.add_argument(
+        "--fail-on-unresolved",
+        action="store_true",
+        help="exit 1 when any appendix E decision marker is unresolved",
+    )
+    args = parser.parse_args(argv)
+
+    if args.max_samples < 0:
+        print("FAIL: --max-samples must be >= 0", file=sys.stderr)
+        return 2
+
+    result = run_preflight(
+        args.root,
+        args.prd,
+        max_samples=args.max_samples,
+        check_mode=args.check,
+    )
+    summary = result.summary()
+
+    if args.json:
+        print(json.dumps(result.to_json(), ensure_ascii=False, indent=2))
+    else:
+        print(render_text(result))
+        for error in result.errors:
+            print(f"FAIL: {error}", file=sys.stderr)
+
+    if result.errors:
+        if args.json:
+            for error in result.errors:
+                print(f"FAIL: {error}", file=sys.stderr)
+        return 1
+
+    if args.fail_on_remaining and summary["rename_target_occurrences_remaining"] > 0:
+        print(
+            "FAIL: --fail-on-remaining: "
+            f"{summary['rename_target_occurrences_remaining']} rename-target occurrence(s) remain",
+            file=sys.stderr,
+        )
+        return 1
+    if args.fail_on_unresolved and summary["unresolved_decision_count"] > 0:
+        print(
+            "FAIL: --fail-on-unresolved: "
+            f"{summary['unresolved_decision_count']} appendix E decision(s) unresolved",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
