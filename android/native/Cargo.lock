@@ -67,6 +67,7 @@ dependencies = [
 name = "airhand-link"
 version = "0.5.7"
 dependencies = [
+ "airhand-module",
  "airhand-proto",
  "anyhow",
  "bytes",
@@ -105,6 +106,10 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
 ]
+
+[[package]]
+name = "airhand-module"
+version = "0.5.7"
 
 [[package]]
 name = "airhand-proto"
