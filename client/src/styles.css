@@ -1954,6 +1954,22 @@ input:checked ~ .choice-check { visibility: visible; }
   font-size: 18px;
   font-weight: 700;
 }
+/* App info: full MIT permission notice stays readable and scrollable */
+.about-license {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--r);
+  background: var(--sunken);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  max-height: 240px;
+  overflow: auto;
+}
 
 /* ───────── 会话 ───────── */
 .session-view {

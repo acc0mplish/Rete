@@ -93,6 +93,7 @@ name = "airhand-web"
 version = "0.5.7"
 dependencies = [
  "airhand-link",
+ "airhand-module",
  "airhand-proto",
  "anyhow",
  "axum",

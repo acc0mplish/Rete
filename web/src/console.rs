@@ -64,13 +64,12 @@ async fn run(socket: WebSocket, app: Arc<App>, peer: SocketAddr) {
         link: app.link.clone(),
         identity: app.identity.clone(),
         // 界面语言由浏览器自己决定
-        info: json!({
-            "version": env!("CARGO_PKG_VERSION"),
-            "server": app.link.server,
-            "pinned": app.link.pinned(),
-            // 被控端看到的控制端名称
-            "hostname": app.link.name,
-        }),
+        info: app_info_json(
+            env!("CARGO_PKG_VERSION"),
+            &app.link.server,
+            app.link.pinned(),
+            &app.link.name,
+        ),
         report: None,
         clipboard: None,
         session: None,
@@ -81,6 +80,27 @@ async fn run(socket: WebSocket, app: Arc<App>, peer: SocketAddr) {
         Ok(()) => info!(%peer, "console closed"),
         Err(e) => info!(%peer, "console closed: {e:#}"),
     }
+}
+
+fn app_info_json(version: &str, server: &str, pinned: bool, hostname: &str) -> serde_json::Value {
+    let base = airhand_module::entitlement::AppInfo::base(version);
+    json!({
+        "version": base.version,
+        "productName": base.product_name,
+        "manufacturer": base.manufacturer,
+        "mitCopyright": base.mit_copyright,
+        "mitLicenseNotice": base.mit_license_notice,
+        "bundleId": base.bundle_id,
+        "applicationId": base.application_id,
+        "dataPath": base.data_path,
+        "serviceIdentifier": base.service_identifier,
+        "virtualDeviceIdentifier": base.virtual_device_identifier,
+        "brandId": base.brand_id,
+        "defaultServer": base.default_server,
+        "server": server,
+        "pinned": pinned,
+        "hostname": hostname,
+    })
 }
 
 fn from_axum(m: Message) -> WsMessage {
@@ -161,5 +181,31 @@ mod tests {
             from_axum(Message::Pong(Default::default())),
             WsMessage::Ping
         );
+    }
+
+    #[test]
+    fn app_info_json_includes_attribution_and_identifiers() {
+        let info = app_info_json("0.5.7", "relay.example:4433", true, "web");
+        assert_eq!(info["version"], "0.5.7");
+        assert_eq!(info["productName"], "Airhand");
+        assert_eq!(info["manufacturer"], "sqlpxc");
+        assert_eq!(info["mitCopyright"], "Copyright (c) 2026 sqlpxc");
+        assert!(
+            info["mitLicenseNotice"]
+                .as_str()
+                .unwrap()
+                .contains("Permission is hereby granted")
+        );
+        assert_eq!(info["bundleId"], "app.airhand.client");
+        assert_eq!(info["applicationId"], "app.airhand.android");
+        assert_eq!(info["dataPath"], "airhand");
+        assert_eq!(info["serviceIdentifier"], "Airhand");
+        assert_eq!(info["virtualDeviceIdentifier"], "airhand-virtual-display");
+        assert!(info["brandId"].is_null());
+        assert!(info["defaultServer"].is_null());
+        // Existing consumers keep their fields.
+        assert_eq!(info["server"], "relay.example:4433");
+        assert_eq!(info["pinned"], true);
+        assert_eq!(info["hostname"], "web");
     }
 }

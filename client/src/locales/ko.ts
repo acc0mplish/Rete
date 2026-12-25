@@ -38,4 +38,17 @@ export const koModuleStrings: Record<ModuleMsgKey, string> = {
   "reason.audit_unavailable.action": "감사 저장 공간과 권한을 복구하세요.",
   "reason.temporarily_unavailable.label": "일시적으로 사용할 수 없음",
   "reason.temporarily_unavailable.action": "다시 시도하세요.",
+
+  // P8 app-info attribution display (about page)
+  "about.attribution": "제작사 고지",
+  "about.manufacturer": "제조사",
+  "about.mitCopyright": "MIT 저작권",
+  "about.license": "라이선스",
+  "about.mitLicenseNotice": "MIT 라이선스 고지",
+  "about.identifiers": "앱 식별자",
+  "about.identifier.bundleId": "데스크톱 번들 ID",
+  "about.identifier.applicationId": "Android 애플리케이션 ID",
+  "about.identifier.dataPath": "데이터 디렉터리",
+  "about.identifier.serviceIdentifier": "서비스 식별자",
+  "about.identifier.virtualDeviceIdentifier": "가상 디스플레이 식별자",
 };

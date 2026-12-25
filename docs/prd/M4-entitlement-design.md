@@ -235,11 +235,15 @@ airhand-entitlement-tool verify --token <path> --now <unix-sec> \
   yet; the seed `ui.branding` manifest currently declares no lifecycle hooks.
   Hook dispatch on entitlement expiry remains part of client/runtime
   integration and issue #33 stays open for it.
-- Client integration still pending for M4 acceptance in the app: reading
-  the white-label build setting at build time (single-source identifiers),
-  applying `ui.branding` theme / default fallback in the UI, displaying
-  manufacturer and MIT notice on the app-info screen, and enforcing brand
-  update key trust in the existing P-256 updater.
+- Client integration for M4 acceptance: the desktop and web `appInfo`
+  payloads now source the product display name, fixed manufacturer, MIT
+  copyright/notice and actual identifiers from `AppInfo::base`, and the
+  about screen always renders attribution and identifiers. Still pending:
+  reading the white-label build setting at build time (single-source
+  identifiers), applying `ui.branding` theme / default fallback in the UI,
+  and enforcing brand update key trust in the existing P-256 updater.
+- The app-info screen shows `brandId`/`defaultServer` only through the
+  future white-label build wiring; base builds emit both as `null`.
 - The committed fixture corpus is limited to `white-label-acme.json` and the
   token tests generated from fixed seeds; a frozen product-token fixture
   corpus file format remains open (PRD-3 format table note).

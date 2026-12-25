@@ -45,6 +45,7 @@ import { RoutePreference } from "./Route";
 import { WallpaperPicker } from "./Wallpaper";
 import { GlassSelect, LiquidChoices, useGlassNav } from "./LiquidGlass";
 import { moduleText } from "../lib/module-i18n";
+import { appInfoView, MISSING_ATTRIBUTION } from "../lib/app-info";
 import { moduleUiRegistration, paidProductDisplay } from "../modules/ui-registry";
 
 const SECTIONS: { id: SettingsSection; label: MsgKey; icon: typeof IconSettings }[] = [
@@ -1291,17 +1292,40 @@ function AboutPage() {
   const app = useStore((s) => s.app);
   const host = useStore((s) => s.host);
   const web = api.kind === "web";
+  const info = appInfoView(app);
   return (
     <>
       <h1 className="page-title">{t("settings.about")}</h1>
       <div className="about-head">
         <Logo size={52} />
         <div>
-          <div className="about-name">Airhand</div>
+          <div className="about-name">{info.productName}</div>
           <div className="row-desc">{t("about.tagline")}</div>
           <div className="row-desc">{t(web ? "about.web" : "about.desktop", { version: app?.version ?? "—" })}</div>
         </div>
       </div>
+
+      <Group title={moduleText("about.attribution")}>
+        <Row title={moduleText("about.manufacturer")} desc={<span className="mono">{info.manufacturer}</span>} />
+        <Row title={moduleText("about.mitCopyright")} desc={<span className="mono">{info.mitCopyright}</span>} />
+      </Group>
+
+      <Group title={moduleText("about.license")}>
+        <div className="row stack">
+          <div className="row-text">
+            <div className="row-title">{moduleText("about.mitLicenseNotice")}</div>
+            <pre className="about-license">{info.mitLicenseNotice}</pre>
+          </div>
+        </div>
+      </Group>
+
+      <Group title={moduleText("about.identifiers")}>
+        {info.identifiers.map((entry) => (
+          <Row key={entry.id} title={moduleText(entry.labelKey)} desc={<span className="mono">{entry.value}</span>}>
+            {entry.value !== MISSING_ATTRIBUTION && <CopyButton text={entry.value} />}
+          </Row>
+        ))}
+      </Group>
 
       <Group>
         <Row

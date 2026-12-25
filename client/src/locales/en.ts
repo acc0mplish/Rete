@@ -885,6 +885,19 @@ export const moduleStrings = {
   "reason.audit_unavailable.action": "Restore audit storage space or permissions.",
   "reason.temporarily_unavailable.label": "Temporarily unavailable",
   "reason.temporarily_unavailable.action": "Try again.",
+
+  // P8 app-info attribution display (about page)
+  "about.attribution": "Attribution",
+  "about.manufacturer": "Manufacturer",
+  "about.mitCopyright": "MIT copyright",
+  "about.license": "License",
+  "about.mitLicenseNotice": "MIT permission notice",
+  "about.identifiers": "App identifiers",
+  "about.identifier.bundleId": "Desktop bundle ID",
+  "about.identifier.applicationId": "Android application ID",
+  "about.identifier.dataPath": "Data directory",
+  "about.identifier.serviceIdentifier": "Service identifier",
+  "about.identifier.virtualDeviceIdentifier": "Virtual display identifier",
 } as const;
 
 export type ModuleMsgKey = keyof typeof moduleStrings;

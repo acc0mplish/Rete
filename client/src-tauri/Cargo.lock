@@ -58,6 +58,7 @@ version = "0.5.7"
 dependencies = [
  "airhand-dock",
  "airhand-link",
+ "airhand-module",
  "airhand-proto",
  "anyhow",
  "arboard",

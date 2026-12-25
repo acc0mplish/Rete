@@ -161,6 +161,28 @@ export type RemoteNotice =
 
 export interface AppInfo {
   version: string;
+  /** Product display name from the Rust AppInfo single source (base product: Airhand) */
+  productName: string;
+  /** Fixed manufacturer attribution shown on the app-info screen (P8) */
+  manufacturer: string;
+  /** Fixed MIT copyright line shown on the app-info screen (P8) */
+  mitCopyright: string;
+  /** Full MIT permission notice shown on the app-info screen (P8) */
+  mitLicenseNotice: string;
+  /** Actual desktop bundle identifier */
+  bundleId: string;
+  /** Actual Android application identifier */
+  applicationId: string;
+  /** Actual config/data directory name */
+  dataPath: string;
+  /** Actual service identifier */
+  serviceIdentifier: string;
+  /** Actual virtual display device identifier */
+  virtualDeviceIdentifier: string;
+  /** White-label brand ID; null for the base product */
+  brandId: string | null;
+  /** White-label default server; null for the base product */
+  defaultServer: string | null;
   /** 中转服务器地址 */
   server: string;
   pinned: boolean;

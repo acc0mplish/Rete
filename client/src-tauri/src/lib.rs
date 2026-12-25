@@ -855,7 +855,18 @@ pub(crate) fn on_menu(app: &AppHandle, id: &str) {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AppInfo {
-    version: &'static str,
+    version: String,
+    product_name: String,
+    manufacturer: &'static str,
+    mit_copyright: &'static str,
+    mit_license_notice: &'static str,
+    bundle_id: String,
+    application_id: String,
+    data_path: String,
+    service_identifier: String,
+    virtual_device_identifier: String,
+    brand_id: Option<String>,
+    default_server: Option<String>,
     server: String,
     pinned: bool,
     hostname: String,
@@ -864,15 +875,45 @@ struct AppInfo {
     config_path: Option<String>,
 }
 
-fn app_info() -> AppInfo {
+fn base_app_info(
+    version: &str,
+    server: String,
+    pinned: bool,
+    hostname: String,
+    lang: Lang,
+    config_path: Option<String>,
+) -> AppInfo {
+    let base = airhand_module::entitlement::AppInfo::base(version);
     AppInfo {
-        version: config::VERSION,
-        server: config::link().server.clone(),
-        pinned: config::pinned(),
-        hostname: sysinfo::host_identity().0,
-        lang: i18n::current(),
-        config_path: config::path().map(|p| p.display().to_string()),
+        version: base.version,
+        product_name: base.product_name,
+        manufacturer: base.manufacturer,
+        mit_copyright: base.mit_copyright,
+        mit_license_notice: base.mit_license_notice,
+        bundle_id: base.bundle_id,
+        application_id: base.application_id,
+        data_path: base.data_path,
+        service_identifier: base.service_identifier,
+        virtual_device_identifier: base.virtual_device_identifier,
+        brand_id: base.brand_id,
+        default_server: base.default_server,
+        server,
+        pinned,
+        hostname,
+        lang,
+        config_path,
     }
+}
+
+fn app_info() -> AppInfo {
+    base_app_info(
+        config::VERSION,
+        config::link().server.clone(),
+        config::pinned(),
+        sysinfo::host_identity().0,
+        i18n::current(),
+        config::path().map(|p| p.display().to_string()),
+    )
 }
 
 /// 我的设备（配置文件里本账户的）
@@ -1805,5 +1846,46 @@ pub(crate) fn enable_dpi_awareness() {
         };
         // 清单中已声明；这里再设置一次以防万一（已设置时会返回错误，忽略即可）
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_info_json_includes_attribution_and_identifiers() {
+        let info = base_app_info(
+            "0.5.7",
+            "relay.example:4433".to_owned(),
+            true,
+            "desktop".to_owned(),
+            Lang::En,
+            Some("/tmp/config.toml".to_owned()),
+        );
+        let value = serde_json::to_value(info).unwrap();
+        assert_eq!(value["version"], "0.5.7");
+        assert_eq!(value["productName"], "Airhand");
+        assert_eq!(value["manufacturer"], "sqlpxc");
+        assert_eq!(value["mitCopyright"], "Copyright (c) 2026 sqlpxc");
+        assert!(
+            value["mitLicenseNotice"]
+                .as_str()
+                .unwrap()
+                .contains("Permission is hereby granted")
+        );
+        assert_eq!(value["bundleId"], "app.airhand.client");
+        assert_eq!(value["applicationId"], "app.airhand.android");
+        assert_eq!(value["dataPath"], "airhand");
+        assert_eq!(value["serviceIdentifier"], "Airhand");
+        assert_eq!(value["virtualDeviceIdentifier"], "airhand-virtual-display");
+        assert!(value["brandId"].is_null());
+        assert!(value["defaultServer"].is_null());
+        // Existing consumers keep their fields.
+        assert_eq!(value["server"], "relay.example:4433");
+        assert_eq!(value["pinned"], true);
+        assert_eq!(value["hostname"], "desktop");
+        assert_eq!(value["lang"], "en");
+        assert_eq!(value["configPath"], "/tmp/config.toml");
     }
 }

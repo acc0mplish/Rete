@@ -14,6 +14,7 @@ profile-web-console = []
 session2 = ["airhand-link/session2", "airhand-proto/session2"]
 
 [dependencies]
+airhand-module = { path = "../crates/airhand-module" }
 airhand-link = { path = "../crates/airhand-link", features = ["console"] }
 airhand-proto = { path = "../crates/airhand-proto" }
 anyhow = "1"
