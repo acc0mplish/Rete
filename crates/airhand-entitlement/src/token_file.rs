@@ -6,7 +6,8 @@
 //! empty file maps to `Absent(NoToken)`. Files larger than
 //! [`MAX_TOKEN_FILE_BYTES`] are treated as malformed absent tokens.
 
-use std::io;
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::Path;
 
 use airhand_module::adapter::EntitlementAdapter;
@@ -67,13 +68,26 @@ pub fn verify_token_file_with_crypto<C: IdentityCrypto>(
     if metadata.len() > MAX_TOKEN_FILE_BYTES {
         return Ok(EntitlementVerdict::Absent(AbsentReason::InvalidToken));
     }
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
+    let file = match File::open(path) {
+        Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(EntitlementVerdict::Absent(AbsentReason::NoToken));
         }
         Err(error) => return Err(TokenFileError::Io(error)),
     };
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(TokenFileError::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "product token path is not a regular file",
+        )));
+    }
+    if metadata.len() > MAX_TOKEN_FILE_BYTES {
+        return Ok(EntitlementVerdict::Absent(AbsentReason::InvalidToken));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_TOKEN_FILE_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_TOKEN_FILE_BYTES {
         return Ok(EntitlementVerdict::Absent(AbsentReason::InvalidToken));
     }

@@ -87,6 +87,13 @@ pub enum BrandUpdateError {
         /// Shared key ID.
         key_id: KeyId,
     },
+    /// The update key ID is not derived from its public key.
+    KeyIdMismatch {
+        /// Expected key ID derived from the public key.
+        expected: KeyId,
+        /// Key ID carried by the key entry.
+        actual: KeyId,
+    },
     /// The same update public key is registered for two different brands.
     SharedPublicKey,
     /// The local brand has no registered update key.
@@ -153,6 +160,9 @@ impl fmt::Display for BrandUpdateError {
             Self::InvalidBrandId { brand_id } => write!(f, "invalid brand id {brand_id}"),
             Self::DuplicateBrand { brand_id } => write!(f, "duplicate brand {brand_id}"),
             Self::SharedKeyId { key_id } => write!(f, "shared update key id {key_id:?}"),
+            Self::KeyIdMismatch { expected, actual } => {
+                write!(f, "update key id {actual:?}, expected {expected:?}")
+            }
             Self::SharedPublicKey => f.write_str("shared update public key"),
             Self::UnknownBrand { brand_id } => write!(f, "unknown brand {brand_id}"),
             Self::UntrustedKey { expected, actual } => {
@@ -202,25 +212,39 @@ impl BrandUpdateTrust {
         Self::default()
     }
 
-    /// Registers every key in `entries`; duplicate or shared keys fail.
-    pub fn from_entries(entries: Vec<BrandUpdateKey>) -> Result<Self, BrandUpdateError> {
+    /// Registers every key in `entries`; duplicate, shared or unbound keys fail.
+    pub fn from_entries(
+        crypto: &impl IdentityCrypto,
+        entries: Vec<BrandUpdateKey>,
+    ) -> Result<Self, BrandUpdateError> {
         let mut trust = Self::new();
         for entry in entries {
-            trust.insert(entry)?;
+            trust.insert(crypto, entry)?;
         }
         Ok(trust)
     }
 
     /// Registers one brand update key.
     ///
-    /// Rejects an invalid or reserved brand ID, a duplicate brand, a key ID
-    /// already registered for another brand, and a public key already
-    /// registered for another brand.
-    pub fn insert(&mut self, key: BrandUpdateKey) -> Result<(), BrandUpdateError> {
+    /// Rejects an invalid or reserved brand ID, a key ID that is not derived
+    /// from its public key, a duplicate brand, a key ID already registered for
+    /// another brand, and a public key already registered for another brand.
+    pub fn insert(
+        &mut self,
+        crypto: &impl IdentityCrypto,
+        key: BrandUpdateKey,
+    ) -> Result<(), BrandUpdateError> {
         if !brand_id_is_valid(&key.brand_id) || RESERVED_BRAND_IDS.contains(&key.brand_id.as_str())
         {
             return Err(BrandUpdateError::InvalidBrandId {
                 brand_id: key.brand_id,
+            });
+        }
+        let expected = derive_key_id(crypto, &key.public_key);
+        if expected != key.key_id {
+            return Err(BrandUpdateError::KeyIdMismatch {
+                expected,
+                actual: key.key_id,
             });
         }
         if self
@@ -232,15 +256,15 @@ impl BrandUpdateTrust {
                 brand_id: key.brand_id,
             });
         }
-        if self.entries.iter().any(|entry| entry.key_id == key.key_id) {
-            return Err(BrandUpdateError::SharedKeyId { key_id: key.key_id });
-        }
         if self
             .entries
             .iter()
             .any(|entry| entry.public_key == key.public_key)
         {
             return Err(BrandUpdateError::SharedPublicKey);
+        }
+        if self.entries.iter().any(|entry| entry.key_id == key.key_id) {
+            return Err(BrandUpdateError::SharedKeyId { key_id: key.key_id });
         }
         self.entries.push(key);
         Ok(())

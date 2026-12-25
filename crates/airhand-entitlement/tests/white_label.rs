@@ -49,9 +49,9 @@ fn fixture_build_setting_loads_and_drives_all_brand_data() {
     assert_eq!(config.display_name, "Acme Remote");
     assert_eq!(config.bundle_id, "com.acme.remote");
     assert_eq!(config.application_id, "com.acme.remote.android");
-    assert_eq!(config.data_path, "acme-remote");
-    assert_eq!(config.service_identifier, "Acme-Remote-Service");
-    assert_eq!(config.virtual_device_identifier, "acme-remote-display");
+    assert_eq!(config.data_path, "acme_remote");
+    assert_eq!(config.service_identifier, "Acme_Remote_Service");
+    assert_eq!(config.virtual_device_identifier, "acme_remote_display");
     assert_eq!(config.update_channel, "stable-acme-full");
     assert_eq!(config.default_server, "relay.acme.example:4433");
     assert_eq!(
@@ -61,7 +61,7 @@ fn fixture_build_setting_loads_and_drives_all_brand_data() {
         Some("Acme_Remote_1.2.3_full_acme_macos-arm64.dmg")
     );
 
-    let theme = config.brand_theme();
+    let theme = config.brand_theme().unwrap();
     assert_eq!(theme.display_name, "Acme Remote");
     assert_eq!(theme.theme.light.accent, "#3366ff");
     assert_eq!(theme.theme.dark.background, "#101418");
@@ -182,6 +182,10 @@ fn file_loader_enforces_size_and_io_errors() {
     ));
     assert!(matches!(
         load_white_label_config(&temp.0.join("missing.json")).unwrap_err(),
+        WhiteLabelLoadError::Io(_)
+    ));
+    assert!(matches!(
+        load_white_label_config(&temp.0).unwrap_err(),
         WhiteLabelLoadError::Io(_)
     ));
 }

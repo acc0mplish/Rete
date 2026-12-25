@@ -5,7 +5,8 @@
 //! manufacturer attribution, MIT notice, approval screen or warning text).
 //! IO lives here; schema and validation stay in `airhand-module`.
 
-use std::io;
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::Path;
 
 use airhand_module::entitlement::{ThemeBundle, ThemePalette, WhiteLabelConfig, WhiteLabelError};
@@ -130,14 +131,12 @@ pub fn parse_white_label_config_json(
 
 /// Loads one white-label build setting file from disk.
 pub fn load_white_label_config(path: &Path) -> Result<WhiteLabelConfig, WhiteLabelLoadError> {
-    let metadata = std::fs::metadata(path)?;
-    if metadata.len() > MAX_BUILD_SETTING_BYTES {
-        return Err(WhiteLabelLoadError::TooLarge);
-    }
-    let bytes = std::fs::read(path)?;
-    if bytes.len() as u64 > MAX_BUILD_SETTING_BYTES {
-        return Err(WhiteLabelLoadError::TooLarge);
-    }
+    let bytes = read_bounded_regular_file(
+        path,
+        MAX_BUILD_SETTING_BYTES,
+        || WhiteLabelLoadError::TooLarge,
+        "white-label build setting path is not a regular file",
+    )?;
     parse_white_label_config_json(&bytes)
 }
 
@@ -171,19 +170,46 @@ pub fn load_local_asset(
     if !file.starts_with(&base) {
         return Err(WhiteLabelLoadError::UnsafeAssetPath(relative.to_owned()));
     }
-    let metadata = std::fs::metadata(&file)?;
+    read_bounded_regular_file(
+        &file,
+        max_bytes,
+        || WhiteLabelLoadError::AssetTooLarge,
+        "asset path is not a regular file",
+    )
+}
+
+fn read_bounded_regular_file(
+    path: &Path,
+    max_bytes: u64,
+    too_large: fn() -> WhiteLabelLoadError,
+    not_regular_message: &'static str,
+) -> Result<Vec<u8>, WhiteLabelLoadError> {
+    let metadata = std::fs::metadata(path)?;
     if !metadata.is_file() {
         return Err(WhiteLabelLoadError::Io(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "asset path is not a regular file",
+            not_regular_message,
         )));
     }
     if metadata.len() > max_bytes {
-        return Err(WhiteLabelLoadError::AssetTooLarge);
+        return Err(too_large());
     }
-    let bytes = std::fs::read(&file)?;
+    let file = File::open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(WhiteLabelLoadError::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            not_regular_message,
+        )));
+    }
+    if metadata.len() > max_bytes {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > max_bytes {
-        return Err(WhiteLabelLoadError::AssetTooLarge);
+        return Err(too_large());
     }
     Ok(bytes)
 }

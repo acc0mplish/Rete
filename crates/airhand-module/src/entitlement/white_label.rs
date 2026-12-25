@@ -14,6 +14,7 @@
 //! runtime token check and uses its brand settings as defaults (appendix F).
 
 use std::fmt;
+use std::net::Ipv6Addr;
 
 use crate::identity::KeyId;
 use crate::profile::Profile;
@@ -89,6 +90,8 @@ pub enum WhiteLabelRule {
     MatchesBase,
     /// Identifier does not bind the configured brand ID.
     MissingBrand,
+    /// Identifier uses a platform-reserved device name.
+    ReservedName,
     /// Update channel or asset template does not bind the profile ID.
     MissingProfile,
     /// Update asset template does not include `{version}`.
@@ -99,6 +102,8 @@ pub enum WhiteLabelRule {
     DuplicatePlaceholder,
     /// Update asset template uses an unknown placeholder.
     UnknownPlaceholder,
+    /// Update asset template has adjacent or ambiguously bounded placeholders.
+    PlaceholderBoundary,
     /// Asset path looks like an external URL instead of a local asset.
     ExternalUrl,
     /// Asset path is absolute or contains parent traversal.
@@ -316,17 +321,15 @@ impl WhiteLabelConfig {
         Ok(())
     }
 
-    /// Returns the display-only `ui.branding` surface for this brand.
-    ///
-    /// Call [`Self::validate`] first; this accessor copies the display fields
-    /// and does not re-run validation.
-    pub fn brand_theme(&self) -> BrandTheme {
-        BrandTheme {
+    /// Validates the config and returns the display-only `ui.branding` surface.
+    pub fn brand_theme(&self) -> Result<BrandTheme, WhiteLabelError> {
+        self.validate()?;
+        Ok(BrandTheme {
             display_name: self.display_name.clone(),
             icon_asset: self.icon_asset.clone(),
             logo_asset: self.logo_asset.clone(),
             theme: self.theme.clone(),
-        }
+        })
     }
 
     /// Builds the app-info display data for this white-label build.
@@ -562,10 +565,7 @@ fn validate_app_identifier(
     {
         return Err(WhiteLabelError::new(field, WhiteLabelRule::InvalidFormat));
     }
-    if !segments
-        .iter()
-        .any(|segment| segment.eq_ignore_ascii_case(brand_id))
-    {
+    if !segments[1].eq_ignore_ascii_case(brand_id) {
         return Err(WhiteLabelError::new(field, WhiteLabelRule::MissingBrand));
     }
     Ok(())
@@ -591,13 +591,34 @@ fn validate_single_name(
         .bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
         || !value.as_bytes()[0].is_ascii_alphanumeric()
+        || value.ends_with('.')
     {
         return Err(WhiteLabelError::new(field, WhiteLabelRule::InvalidFormat));
     }
-    if !value.to_ascii_lowercase().contains(brand_id) {
+    if is_windows_reserved_name(value) {
+        return Err(WhiteLabelError::new(field, WhiteLabelRule::ReservedName));
+    }
+    let lower = value.to_ascii_lowercase();
+    let brand = brand_id.to_ascii_lowercase();
+    let bound = lower
+        .strip_prefix(&brand)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('_') || rest.starts_with('.'));
+    if !bound {
         return Err(WhiteLabelError::new(field, WhiteLabelRule::MissingBrand));
     }
     Ok(())
+}
+
+fn is_windows_reserved_name(value: &str) -> bool {
+    let base = value
+        .split('.')
+        .next()
+        .unwrap_or(value)
+        .to_ascii_uppercase();
+    matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (base.len() == 4
+            && (base.starts_with("COM") || base.starts_with("LPT"))
+            && matches!(base.as_bytes()[3], b'1'..=b'9'))
 }
 
 fn validate_update_channel(
@@ -674,6 +695,7 @@ fn validate_asset_template(value: &str) -> Result<(), WhiteLabelError> {
     let mut seen: Vec<&str> = Vec::new();
     let bytes = value.as_bytes();
     let mut index = 0;
+    let mut previous_end = None;
     while index < bytes.len() {
         let byte = bytes[index];
         if byte == b'{' {
@@ -696,8 +718,27 @@ fn validate_asset_template(value: &str) -> Result<(), WhiteLabelError> {
                     WhiteLabelRule::DuplicatePlaceholder,
                 ));
             }
+            let placeholder_end = index + end + 1;
+            if previous_end == Some(index) {
+                return Err(WhiteLabelError::new(
+                    "update_asset_name",
+                    WhiteLabelRule::PlaceholderBoundary,
+                ));
+            }
+            if matches!(placeholder, PLACEHOLDER_BRAND | PLACEHOLDER_PROFILE) {
+                let before_ok = index == 0 || matches!(bytes[index - 1], b'_' | b'.');
+                let after_ok =
+                    placeholder_end == bytes.len() || matches!(bytes[placeholder_end], b'_' | b'.');
+                if !before_ok || !after_ok {
+                    return Err(WhiteLabelError::new(
+                        "update_asset_name",
+                        WhiteLabelRule::PlaceholderBoundary,
+                    ));
+                }
+            }
             seen.push(placeholder);
-            index += end + 1;
+            index = placeholder_end;
+            previous_end = Some(placeholder_end);
         } else if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-') {
             index += 1;
         } else {
@@ -773,15 +814,16 @@ fn validate_default_server(value: &str) -> Result<(), WhiteLabelError> {
                 WhiteLabelRule::InvalidFormat,
             ));
         };
-        if host.is_empty()
-            || !host
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit() || matches!(byte, b':' | b'.'))
-            || !host.contains(':')
-        {
+        if host.is_empty() {
             return Err(WhiteLabelError::new(
                 "default_server",
                 WhiteLabelRule::MissingHost,
+            ));
+        }
+        if host.parse::<Ipv6Addr>().is_err() {
+            return Err(WhiteLabelError::new(
+                "default_server",
+                WhiteLabelRule::InvalidFormat,
             ));
         }
         if after.is_empty() {

@@ -98,21 +98,24 @@ emergency stop. Schema and validation live in
 | `icon_asset` | Required local asset path. |
 | `logo_asset` | Optional local asset path. |
 | Theme `light`/`dark` palette | `accent`, `background`, `foreground`, `surface`, `on_accent`, `danger`, each `#RRGGBB`. |
-| `bundle_id` | Reverse-DNS style, >= 2 segments, ASCII alnum/hyphen segments, <= 155 bytes; differs from `app.airhand.client`; contains a segment equal to `brand_id`. |
-| `application_id` | Same rules as `bundle_id`; differs from `app.airhand.android`; contains a segment equal to `brand_id`. |
-| `data_path` | Single `[A-Za-z0-9._-]` name, starts alphanumeric, <= 64 chars; differs from `airhand` (case-insensitive); contains `brand_id`. |
-| `service_identifier` | Single `[A-Za-z0-9._-]` name, starts alphanumeric, <= 128 chars; differs from `Airhand`; contains `brand_id` (case-insensitive). |
-| `virtual_device_identifier` | Same single-name rules; differs from `airhand-virtual-display`; contains `brand_id` (case-insensitive). |
+| `bundle_id` | Reverse-DNS style, >= 2 segments, ASCII alnum/hyphen segments, <= 155 bytes; differs from `app.airhand.client`; second segment equals `brand_id` (case-insensitive) so two brands cannot share the same identifier. |
+| `application_id` | Same rules as `bundle_id`, second segment equal to `brand_id`; differs from `app.airhand.android`. |
+| `data_path` | Single `[A-Za-z0-9._-]` name, starts alphanumeric, no trailing `.`, <= 64 chars; differs from `airhand` (case-insensitive); Windows reserved device names rejected; equals `brand_id` or starts with `brand_id` followed only by `_` or `.` (case-insensitive, unambiguous brand boundary). |
+| `service_identifier` | Same single-name rules, <= 128 chars; differs from `Airhand`. |
+| `virtual_device_identifier` | Same single-name rules; differs from `airhand-virtual-display`. |
 | `update_channel` | Exact `{stable|prerelease}-{brand_id}-{profile}`. |
-| `update_asset_name` | Template <= 128 bytes, literal `[A-Za-z0-9._-]` only, containing each `{brand}`, `{profile}`, `{version}`, `{target}` exactly once; no path separators. |
+| `update_asset_name` | Template <= 128 bytes, literal `[A-Za-z0-9._-]` only, containing each `{brand}`, `{profile}`, `{version}`, `{target}` exactly once; no path separators; no adjacent placeholders; `{brand}` and `{profile}` must be bounded by `_`, `.` or an end. |
 | `update_signing_key_id` | 32 hex chars in JSON; non-zero 16-byte key ID. |
-| `default_server` | Non-empty `host[:port]` or `[IPv6][:port]`, no scheme/path/query/userinfo, port 1..=65535, valid host labels. Same authority style as the base build setting. |
+| `default_server` | Non-empty `host[:port]` or `[IPv6][:port]`, no scheme/path/query/userinfo, port 1..=65535, valid host labels; bracketed host must parse as a real IPv6 address. Same authority style as the base build setting. |
 
 Local asset paths must be relative, use `/` separators, have no `.`/`..`
 segments, no backslash, no `:`/URL scheme, and have a supported image
 extension (`png`, `ico`, `icns`, `webp`, `jpg`, `jpeg`). SVG is rejected in M4 so a branded asset cannot carry scripts, CSS or external references; raster-only keeps the P8 no-external-load rule enforceable without an SVG sanitizer.
 `load_local_asset` canonicalizes both the build root and the asset and
-rejects paths escaping the root (including symlink escapes).
+rejects paths escaping the root (including symlink escapes). Both the config
+loader and asset reader require a regular file and read at most the limit
+plus one byte (`Read::take`), so a special file or a file growing after the
+size check cannot bypass the cap.
 
 ### App-info and P8 attribution
 
@@ -124,7 +127,8 @@ rejects paths escaping the root (including symlink escapes).
 - `BrandTheme` is the display-only surface passed to `ui.branding`: display
   name, icon asset, optional logo asset and the light/dark theme bundle. It
   has no attribution, license, identifier, approval-screen, session-indicator
-  or warning-text fields.
+  or warning-text fields. `WhiteLabelConfig::brand_theme` validates the config
+  before returning the theme.
 - White-label builds have no runtime token check (appendix F) and use brand
   settings as defaults. Whether a white-label build keeps its brand without a
   token remains an open product decision (PRD-rest chapter 20).
@@ -132,8 +136,10 @@ rejects paths escaping the root (including symlink escapes).
 ## 4. Brand update key separation and asset binding
 
 - `BrandUpdateTrust` registers one update key per brand and rejects duplicate
-  brands, shared key IDs and shared public keys. Key IDs follow the same
-  SHA-256(public key) first-16-bytes rule via `BrandUpdateKey::new`.
+  brands, shared key IDs, shared public keys and entries whose key ID does not
+  equal `derive_key_id(public_key)`. Key IDs follow the same SHA-256(public
+  key) first-16-bytes rule via `BrandUpdateKey::new`; `from_entries` and
+  `insert` take the existing `IdentityCrypto` port to verify the binding.
 - `BrandUpdateTrust::accept(config, artifact)` verifies the artifact brand,
   profile, channel, signing key ID and rendered asset name against the local
   white-label config, and returns the brand key that must verify the update
@@ -155,7 +161,8 @@ rejects paths escaping the root (including symlink escapes).
 ```text
 airhand-entitlement-tool key-id --seed <64-hex>
 airhand-entitlement-tool sign --seed <64-hex> --target org|device \
-    --target-id <32-hex> --issued <unix-sec> --expires <unix-sec> --out <path>
+    --target-id <32-hex> --issued <unix-sec> --expires <unix-sec> --out <path> \
+    [--grant ui.branding]
 airhand-entitlement-tool verify --token <path> --now <unix-sec> \
     [--org-id <32-hex>] [--device-id <32-hex>] \
     --issuer <key-id-hex>:<pubkey-hex> [--issuer ...]
@@ -167,7 +174,8 @@ airhand-entitlement-tool verify --token <path> --now <unix-sec> \
   only `ui.branding`.
 - `verify` prints `entitlement: valid|expired|absent` and the reason for
   absent; it exits zero when verification completes, including absent
-  verdicts, and non-zero on usage or IO errors.
+  verdicts, and non-zero on usage or IO errors. Each subcommand rejects
+  unknown flags.
 - This is a local fixture/issuance helper. Hosted issuance, accounts,
   payment, activation and sales units are not implemented.
 
@@ -222,8 +230,16 @@ airhand-entitlement-tool verify --token <path> --now <unix-sec> \
   update channel and signing key retirement.
 - Brand update signing key custody and storage procedure (T28).
 - Hosted issuance/payment/activation service and account flow.
+- `lifecycle_hooks` `OnEntitlementExpire` dispatch (PRD-1 consumer-free field
+  table assigns its first consumer to the M4 product checker) is not wired
+  yet; the seed `ui.branding` manifest currently declares no lifecycle hooks.
+  Hook dispatch on entitlement expiry remains part of client/runtime
+  integration and issue #33 stays open for it.
 - Client integration still pending for M4 acceptance in the app: reading
   the white-label build setting at build time (single-source identifiers),
   applying `ui.branding` theme / default fallback in the UI, displaying
   manufacturer and MIT notice on the app-info screen, and enforcing brand
   update key trust in the existing P-256 updater.
+- The committed fixture corpus is limited to `white-label-acme.json` and the
+  token tests generated from fixed seeds; a frozen product-token fixture
+  corpus file format remains open (PRD-3 format table note).

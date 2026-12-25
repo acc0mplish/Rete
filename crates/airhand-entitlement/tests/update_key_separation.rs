@@ -34,9 +34,9 @@ fn config_for(brand_id: &str, profile: Profile, key_id: KeyId) -> WhiteLabelConf
         },
         bundle_id: format!("com.{brand_id}.remote"),
         application_id: format!("com.{brand_id}.remote.android"),
-        data_path: format!("{brand_id}-remote"),
-        service_identifier: format!("{brand_id}-remote-service"),
-        virtual_device_identifier: format!("{brand_id}-remote-display"),
+        data_path: format!("{brand_id}_remote"),
+        service_identifier: format!("{brand_id}_remote_service"),
+        virtual_device_identifier: format!("{brand_id}_remote_display"),
         update_channel: format!("stable-{brand_id}-{}", profile.as_str()),
         update_asset_name: format!(
             "{brand_id}_Update_{{version}}_{{profile}}_{{brand}}_{{target}}"
@@ -86,7 +86,9 @@ fn brand_update_keys_are_separate_and_signatures_do_not_cross_verify() {
     assert_ne!(acme_key.key_id, beta_key.key_id);
     assert_ne!(acme_key.public_key, beta_key.public_key);
 
-    let trust = BrandUpdateTrust::from_entries(vec![acme_key.clone(), beta_key.clone()]).unwrap();
+    let trust =
+        BrandUpdateTrust::from_entries(&Ed25519Crypto, vec![acme_key.clone(), beta_key.clone()])
+            .unwrap();
     let acme_config = config_for("acme", Profile::Full, acme_key.key_id);
     let beta_config = config_for("beta", Profile::Controller, beta_key.key_id);
     acme_config.validate().unwrap();
@@ -143,29 +145,33 @@ fn brand_update_keys_are_separate_and_signatures_do_not_cross_verify() {
         Err(BrandUpdateError::ConfigKeyMismatch { .. })
     ));
 
-    // The trust registry refuses to bind one key ID or public key to two brands.
+    // The trust registry refuses key IDs not derived from the public key and
+    // key pairs shared between brands.
     assert_eq!(
-        BrandUpdateTrust::from_entries(vec![
-            acme_key.clone(),
-            BrandUpdateKey {
-                brand_id: "beta".to_owned(),
-                key_id: acme_key.key_id,
-                public_key: beta_key.public_key,
-            },
-        ]),
-        Err(BrandUpdateError::SharedKeyId {
-            key_id: acme_key.key_id
+        BrandUpdateTrust::from_entries(
+            &Ed25519Crypto,
+            vec![
+                acme_key.clone(),
+                BrandUpdateKey {
+                    brand_id: "beta".to_owned(),
+                    key_id: acme_key.key_id,
+                    public_key: beta_key.public_key,
+                },
+            ],
+        ),
+        Err(BrandUpdateError::KeyIdMismatch {
+            expected: beta_key.key_id,
+            actual: acme_key.key_id,
         })
     );
     assert_eq!(
-        BrandUpdateTrust::from_entries(vec![
-            acme_key.clone(),
-            BrandUpdateKey {
-                brand_id: "beta".to_owned(),
-                key_id: KeyId::from_bytes([0x99; 16]),
-                public_key: acme_key.public_key,
-            },
-        ]),
+        BrandUpdateTrust::from_entries(
+            &Ed25519Crypto,
+            vec![
+                acme_key.clone(),
+                BrandUpdateKey::new(&Ed25519Crypto, "beta", acme_key.public_key),
+            ],
+        ),
         Err(BrandUpdateError::SharedPublicKey)
     );
 }

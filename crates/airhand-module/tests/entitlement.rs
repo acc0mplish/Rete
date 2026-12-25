@@ -271,6 +271,46 @@ fn expiry_and_not_yet_valid_boundaries() {
         verify_at(&tampered, 201),
         EntitlementVerdict::Absent(AbsentReason::InvalidSignature)
     );
+
+    // An expired token with a mismatched target or unknown issuer maps to
+    // absent, not expired.
+    let wrong_target = EntitlementVerifyContext::new(201, Some(org_b()), Some(dev_a()));
+    assert_eq!(
+        verify_token(
+            &FixtureCrypto,
+            Some(&token.to_cbor()),
+            &wrong_target,
+            &[trusted_issuer()]
+        ),
+        EntitlementVerdict::Absent(AbsentReason::TargetMismatch)
+    );
+    assert_eq!(
+        verify_token(&FixtureCrypto, Some(&token.to_cbor()), &context(201), &[]),
+        EntitlementVerdict::Absent(AbsentReason::UnknownIssuer)
+    );
+}
+
+#[test]
+fn trusted_issuer_rotation_accepts_second_issuer() {
+    let other_key = pk_c();
+    let other_id = derive_key_id(&FixtureCrypto, &other_key);
+    let draft = ProductTokenDraft::ui_branding(TokenTarget::Org(org_a()), 100, 200, other_id)
+        .expect("valid token window");
+    let signature = common::fixture_sign(&other_key, &draft.signing_input());
+    let token = draft.finish(signature);
+    let issuers = [
+        trusted_issuer(),
+        TrustedIssuer::new(&FixtureCrypto, other_key),
+    ];
+    assert_eq!(
+        verify_token(
+            &FixtureCrypto,
+            Some(&token.to_cbor()),
+            &context(150),
+            &issuers
+        ),
+        EntitlementVerdict::Valid(token)
+    );
 }
 
 #[test]

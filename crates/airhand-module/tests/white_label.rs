@@ -49,9 +49,9 @@ fn valid_config() -> WhiteLabelConfig {
         },
         bundle_id: "com.acme.remote".to_owned(),
         application_id: "com.acme.remote.android".to_owned(),
-        data_path: "acme-remote".to_owned(),
-        service_identifier: "Acme-Remote-Service".to_owned(),
-        virtual_device_identifier: "acme-remote-display".to_owned(),
+        data_path: "acme_remote".to_owned(),
+        service_identifier: "Acme_Remote_Service".to_owned(),
+        virtual_device_identifier: "acme_remote_display".to_owned(),
         update_channel: "stable-acme-full".to_owned(),
         update_asset_name: "Acme_Remote_{version}_{profile}_{brand}_{target}".to_owned(),
         update_signing_key_id: key_id(),
@@ -70,7 +70,7 @@ fn valid_config_passes_and_derives_all_brand_fields() {
     let config = valid_config();
     config.validate().unwrap();
 
-    let theme: BrandTheme = config.brand_theme();
+    let theme: BrandTheme = config.brand_theme().unwrap();
     assert_eq!(theme.display_name, "Acme Remote");
     assert_eq!(theme.icon_asset, "assets/brand/acme-icon.png");
     assert_eq!(
@@ -212,6 +212,10 @@ fn identifier_rules_bind_brand_and_differ_from_base() {
     assert_invalid(&config, "data_path", WhiteLabelRule::MatchesBase);
     config.data_path = "other-remote".to_owned();
     assert_invalid(&config, "data_path", WhiteLabelRule::MissingBrand);
+    config.data_path = "acme-remote".to_owned();
+    assert_invalid(&config, "data_path", WhiteLabelRule::MissingBrand);
+    config.data_path = "acme_remote.".to_owned();
+    assert_invalid(&config, "data_path", WhiteLabelRule::InvalidFormat);
     config.data_path = "acme/remote".to_owned();
     assert_invalid(&config, "data_path", WhiteLabelRule::InvalidFormat);
     config.data_path.clear();
@@ -244,8 +248,53 @@ fn identifier_rules_bind_brand_and_differ_from_base() {
         "virtual_device_identifier",
         WhiteLabelRule::InvalidFormat,
     );
-    config.virtual_device_identifier = "acme-display".to_owned();
+    config.virtual_device_identifier = "acme_display".to_owned();
     config.validate().unwrap();
+
+    // The second identifier segment fixes the brand so two brands cannot share
+    // the same bundle ID.
+    config = valid_config();
+    config.brand_id = "com".to_owned();
+    config.bundle_id = "com.acme.remote".to_owned();
+    assert_invalid(&config, "bundle_id", WhiteLabelRule::MissingBrand);
+
+    // A brand with a hyphen owns the hyphenated name; the shorter brand "acme"
+    // cannot use the same single name (rejected above).
+    config = valid_config();
+    config.brand_id = "acme-remote".to_owned();
+    config.bundle_id = "com.acme-remote.remote".to_owned();
+    config.application_id = "com.acme-remote.remote.android".to_owned();
+    config.data_path = "acme-remote".to_owned();
+    config.service_identifier = "acme-remote_service".to_owned();
+    config.virtual_device_identifier = "acme-remote_display".to_owned();
+    config.update_channel = "stable-acme-remote-full".to_owned();
+    config.default_server = "relay.acme-remote.example:4433".to_owned();
+    config.validate().unwrap();
+}
+
+#[test]
+fn windows_reserved_names_are_rejected() {
+    let mut config = valid_config();
+    config.brand_id = "con".to_owned();
+    config.bundle_id = "com.con.remote".to_owned();
+    config.application_id = "com.con.remote.android".to_owned();
+    config.data_path = "con".to_owned();
+    config.service_identifier = "con_service".to_owned();
+    config.virtual_device_identifier = "con_display".to_owned();
+    config.update_channel = "stable-con-full".to_owned();
+    config.default_server = "relay.con.example:4433".to_owned();
+    assert_invalid(&config, "data_path", WhiteLabelRule::ReservedName);
+
+    config.data_path = "con_data".to_owned();
+    config.service_identifier = "nul".to_owned();
+    assert_invalid(&config, "service_identifier", WhiteLabelRule::ReservedName);
+    config.service_identifier = "con_service".to_owned();
+    config.virtual_device_identifier = "COM1.old".to_owned();
+    assert_invalid(
+        &config,
+        "virtual_device_identifier",
+        WhiteLabelRule::ReservedName,
+    );
 }
 
 #[test]
@@ -285,6 +334,18 @@ fn update_channel_asset_template_and_key_rules() {
     );
     config.update_asset_name = "Acme/{version}_{profile}_{brand}_{target}".to_owned();
     assert_invalid(&config, "update_asset_name", WhiteLabelRule::InvalidFormat);
+    config.update_asset_name = "Acme_{brand}{version}_{profile}_{target}".to_owned();
+    assert_invalid(
+        &config,
+        "update_asset_name",
+        WhiteLabelRule::PlaceholderBoundary,
+    );
+    config.update_asset_name = "Acme-{brand}_{version}_{profile}_{target}".to_owned();
+    assert_invalid(
+        &config,
+        "update_asset_name",
+        WhiteLabelRule::PlaceholderBoundary,
+    );
     config.update_asset_name.clear();
     assert_invalid(&config, "update_asset_name", WhiteLabelRule::Empty);
 
@@ -312,6 +373,12 @@ fn default_server_rules() {
     assert_invalid(&config, "default_server", WhiteLabelRule::InvalidFormat);
     config.default_server = "relay..example".to_owned();
     assert_invalid(&config, "default_server", WhiteLabelRule::InvalidFormat);
+    config.default_server = "[]".to_owned();
+    assert_invalid(&config, "default_server", WhiteLabelRule::MissingHost);
+    for invalid_ipv6 in ["[:]", "[:::]", "[1:2]", "[abc]", "[1:2:3:4:5:6:7:8:9]"] {
+        config.default_server = invalid_ipv6.to_owned();
+        assert_invalid(&config, "default_server", WhiteLabelRule::InvalidFormat);
+    }
     for server in [
         "relay.acme.example",
         "relay.acme.example:65535",
@@ -360,9 +427,9 @@ fn app_info_always_carries_attribution_mit_and_real_identifiers() {
     assert_eq!(info.mit_license_notice, MIT_LICENSE_NOTICE);
     assert_eq!(info.bundle_id, "com.acme.remote");
     assert_eq!(info.application_id, "com.acme.remote.android");
-    assert_eq!(info.data_path, "acme-remote");
-    assert_eq!(info.service_identifier, "Acme-Remote-Service");
-    assert_eq!(info.virtual_device_identifier, "acme-remote-display");
+    assert_eq!(info.data_path, "acme_remote");
+    assert_eq!(info.service_identifier, "Acme_Remote_Service");
+    assert_eq!(info.virtual_device_identifier, "acme_remote_display");
     assert_eq!(info.brand_id.as_deref(), Some("acme"));
     assert_eq!(
         info.default_server.as_deref(),
@@ -382,7 +449,7 @@ fn app_info_always_carries_attribution_mit_and_real_identifiers() {
 #[test]
 fn brand_theme_is_display_only_p8_surface() {
     let config = valid_config();
-    let theme = config.brand_theme();
+    let theme = config.brand_theme().unwrap();
     // Only the display fields are sourced from the brand config.
     assert_eq!(theme.display_name, config.display_name);
     assert_eq!(theme.icon_asset, config.icon_asset);
@@ -393,4 +460,12 @@ fn brand_theme_is_display_only_p8_surface() {
     assert_ne!(theme.display_name, info.bundle_id);
     assert_eq!(info.manufacturer, "sqlpxc");
     assert!(info.mit_license_notice.contains("MIT License"));
+
+    let mut invalid = valid_config();
+    invalid.icon_asset = "https://cdn.example.com/icon.png".to_owned();
+    assert_eq!(invalid.brand_theme().unwrap_err().field(), "icon_asset");
+    assert_eq!(
+        invalid.brand_theme().unwrap_err().rule(),
+        WhiteLabelRule::ExternalUrl
+    );
 }

@@ -36,9 +36,9 @@ fn config_for(brand_id: &str, profile: Profile, key_id: KeyId) -> WhiteLabelConf
         },
         bundle_id: format!("com.{brand_id}.remote"),
         application_id: format!("com.{brand_id}.remote.android"),
-        data_path: format!("{brand_id}-remote"),
-        service_identifier: format!("{brand_id}-remote-service"),
-        virtual_device_identifier: format!("{brand_id}-remote-display"),
+        data_path: format!("{brand_id}_remote"),
+        service_identifier: format!("{brand_id}_remote_service"),
+        virtual_device_identifier: format!("{brand_id}_remote_display"),
         update_channel: format!("stable-{brand_id}-{}", profile.as_str()),
         update_asset_name: "Brand_{version}_{profile}_{brand}_{target}".to_owned(),
         update_signing_key_id: key_id,
@@ -77,53 +77,59 @@ fn brand_update_keys_must_be_unique_per_brand() {
     assert_ne!(acme.key_id, beta.key_id);
     assert_ne!(acme.public_key, beta.public_key);
 
-    let trust = BrandUpdateTrust::from_entries(vec![acme.clone(), beta.clone()]).unwrap();
+    let trust =
+        BrandUpdateTrust::from_entries(&FixtureCrypto, vec![acme.clone(), beta.clone()]).unwrap();
     assert_eq!(trust.entries().len(), 2);
     assert_eq!(trust.key_for("acme"), Some(&acme));
     assert_eq!(trust.key_for("beta"), Some(&beta));
     assert!(trust.key_for("gamma").is_none());
 
     let mut duplicate_brand = BrandUpdateTrust::new();
-    duplicate_brand.insert(acme.clone()).unwrap();
+    duplicate_brand
+        .insert(&FixtureCrypto, acme.clone())
+        .unwrap();
     assert_eq!(
-        duplicate_brand.insert(BrandUpdateKey::new(&FixtureCrypto, "acme", pk_c())),
+        duplicate_brand.insert(
+            &FixtureCrypto,
+            BrandUpdateKey::new(&FixtureCrypto, "acme", pk_c())
+        ),
         Err(BrandUpdateError::DuplicateBrand {
             brand_id: "acme".to_owned()
         })
     );
 
-    // Same key ID registered under another brand.
-    let shared_key_id = BrandUpdateKey {
+    // Key ID must be derived from the registered public key.
+    let mismatched_key_id = BrandUpdateKey {
         brand_id: "beta".to_owned(),
         key_id: acme.key_id,
         public_key: pk_c(),
     };
-    let mut shared_id = BrandUpdateTrust::new();
-    shared_id.insert(acme.clone()).unwrap();
+    let mut mismatched = BrandUpdateTrust::new();
+    mismatched.insert(&FixtureCrypto, acme.clone()).unwrap();
     assert_eq!(
-        shared_id.insert(shared_key_id),
-        Err(BrandUpdateError::SharedKeyId {
-            key_id: acme.key_id
+        mismatched.insert(&FixtureCrypto, mismatched_key_id),
+        Err(BrandUpdateError::KeyIdMismatch {
+            expected: derive_key_id(&FixtureCrypto, &pk_c()),
+            actual: acme.key_id
         })
     );
 
-    // Same public key with a different key ID under another brand.
-    let shared_public_key = BrandUpdateKey {
-        brand_id: "beta".to_owned(),
-        key_id: derive_key_id(&FixtureCrypto, &pk_c()),
-        public_key: acme.public_key,
-    };
+    // Same public key (and therefore same key ID) under another brand.
+    let shared_public_key = BrandUpdateKey::new(&FixtureCrypto, "beta", acme.public_key);
     let mut shared_public = BrandUpdateTrust::new();
-    shared_public.insert(acme.clone()).unwrap();
+    shared_public.insert(&FixtureCrypto, acme.clone()).unwrap();
     assert_eq!(
-        shared_public.insert(shared_public_key),
+        shared_public.insert(&FixtureCrypto, shared_public_key),
         Err(BrandUpdateError::SharedPublicKey)
     );
 
     for brand in ["Acme", "acme-", ""] {
         let mut trust = BrandUpdateTrust::new();
         assert_eq!(
-            trust.insert(BrandUpdateKey::new(&FixtureCrypto, brand, pk_c())),
+            trust.insert(
+                &FixtureCrypto,
+                BrandUpdateKey::new(&FixtureCrypto, brand, pk_c())
+            ),
             Err(BrandUpdateError::InvalidBrandId {
                 brand_id: brand.to_owned()
             })
@@ -132,7 +138,10 @@ fn brand_update_keys_must_be_unique_per_brand() {
     for reserved in ["airhand", "rete", "base", "default"] {
         let mut trust = BrandUpdateTrust::new();
         assert_eq!(
-            trust.insert(BrandUpdateKey::new(&FixtureCrypto, reserved, pk_c())),
+            trust.insert(
+                &FixtureCrypto,
+                BrandUpdateKey::new(&FixtureCrypto, reserved, pk_c())
+            ),
             Err(BrandUpdateError::InvalidBrandId {
                 brand_id: reserved.to_owned()
             })
@@ -144,7 +153,8 @@ fn brand_update_keys_must_be_unique_per_brand() {
 fn brand_update_rejects_cross_brand_profile_key_and_asset() {
     let acme = acme_key();
     let beta = beta_key();
-    let trust = BrandUpdateTrust::from_entries(vec![acme.clone(), beta.clone()]).unwrap();
+    let trust =
+        BrandUpdateTrust::from_entries(&FixtureCrypto, vec![acme.clone(), beta.clone()]).unwrap();
     let acme_config = config_for("acme", Profile::Full, acme.key_id);
     let beta_config = config_for("beta", Profile::Controller, beta.key_id);
     acme_config.validate().unwrap();

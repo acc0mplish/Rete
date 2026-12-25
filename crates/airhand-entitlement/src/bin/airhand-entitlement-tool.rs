@@ -4,8 +4,8 @@
 //!
 //! * `key-id --seed <64-hex>`: prints the Ed25519 public key and issuer key ID.
 //! * `sign --seed <64-hex> --target org|device --target-id <32-hex>
-//!   --issued <unix-sec> --expires <unix-sec> --out <path>`: signs a
-//!   `ui.branding` token and writes the canonical CBOR token file.
+//!   --issued <unix-sec> --expires <unix-sec> --out <path> [--grant ui.branding]`:
+//!   signs a `ui.branding` token and writes the canonical CBOR token file.
 //! * `verify --token <path> --now <unix-sec> --issuer <key-id-hex>:<pubkey-hex>
 //!   [--org-id <32-hex>] [--device-id <32-hex>]`: verifies a token file
 //!   offline. `--issuer` may be repeated.
@@ -31,7 +31,8 @@ const USAGE: &str = "\
 usage:
   airhand-entitlement-tool key-id --seed <64-hex>
   airhand-entitlement-tool sign --seed <64-hex> --target org|device \\
-      --target-id <32-hex> --issued <unix-sec> --expires <unix-sec> --out <path>
+      --target-id <32-hex> --issued <unix-sec> --expires <unix-sec> --out <path> \\
+      [--grant ui.branding]
   airhand-entitlement-tool verify --token <path> --now <unix-sec> \\
       [--org-id <32-hex>] [--device-id <32-hex>] \\
       --issuer <key-id-hex>:<pubkey-hex> [--issuer ...]";
@@ -58,9 +59,26 @@ fn run() -> Result<(), String> {
     }
     let flags = parse_flags(&args[1..])?;
     match command {
-        "key-id" => command_key_id(&flags),
-        "sign" => command_sign(&flags),
-        "verify" => command_verify(&flags),
+        "key-id" => {
+            flags.reject_unknown(&["seed"])?;
+            command_key_id(&flags)
+        }
+        "sign" => {
+            flags.reject_unknown(&[
+                "seed",
+                "target",
+                "target-id",
+                "issued",
+                "expires",
+                "out",
+                "grant",
+            ])?;
+            command_sign(&flags)
+        }
+        "verify" => {
+            flags.reject_unknown(&["token", "now", "org-id", "device-id", "issuer"])?;
+            command_verify(&flags)
+        }
         other => Err(format!("unknown subcommand {other}")),
     }
 }
@@ -190,6 +208,17 @@ impl Flags {
 
     fn all(&self, name: &str) -> &[String] {
         self.values.get(name).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    fn reject_unknown(&self, allowed: &[&str]) -> Result<(), String> {
+        if let Some(unknown) = self
+            .values
+            .keys()
+            .find(|name| !allowed.contains(&name.as_str()))
+        {
+            return Err(format!("unknown flag --{unknown}"));
+        }
+        Ok(())
     }
 }
 

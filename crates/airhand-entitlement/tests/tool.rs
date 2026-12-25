@@ -240,4 +240,22 @@ fn cli_device_target_and_usage_errors() {
         .unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("ui.branding"));
+
+    // A typo in a flag is a usage error instead of silently changing behavior.
+    let output = tool()
+        .args([
+            "verify",
+            "--token",
+            token_path.to_str().unwrap(),
+            "--now",
+            "1000",
+            "--device-idd",
+            &device_id,
+            "--issuer",
+            &issuer,
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown flag --device-idd"));
 }
