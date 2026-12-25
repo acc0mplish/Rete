@@ -41,7 +41,9 @@ Set them at build time with the `AIRHAND_SERVER` and `AIRHAND_SERVER_FP` environ
 
 The base desktop product identity is a single checked-in setting at `client/build-identity.json`: product name, bundle identifier, app-info identifiers (`application_id`, `data_path`, `service_identifier`, `virtual_device_identifier`), default server, update channel prefix and the update asset name template. `client/src-tauri/build.rs` and `client/scripts/white-label-tauri.mjs` validate it strictly at build time and derive the Tauri product name/identifier override and Rust build constants from it. A white-label build setting (`AIRHAND_WHITE_LABEL_CONFIG`) is layered on top and takes precedence for its brand fields.
 
-Use `npm run tauri build` / `npm run tauri dev` (the wrapper script) rather than invoking the Tauri CLI directly, so the generated identity override is passed to the CLI.
+`client/src-tauri/tauri.conf.json` keeps matching `productName`/`identifier` fallback values for direct Tauri CLI invocations that don't pass the generated override (for example `tauri info` or a bare `tauri build`; Tauri's config requires `identifier`). These fallbacks are duplicated for CLI compatibility and kept in sync with `client/build-identity.json` by the Node tests; `client/build-identity.json` remains the single build-time source.
+
+Use `npm run tauri build` / `npm run tauri dev` (the wrapper script) rather than invoking the Tauri CLI directly, so the generated identity override is passed to the CLI. Other CLI subcommands read the static fallbacks.
 
 ### Updates
 

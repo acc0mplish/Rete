@@ -3060,11 +3060,24 @@ mod tests {
         assert_eq!(value["identifier"], BUNDLE_ID);
         assert_eq!(value["productName"], crate::build_info::PRODUCT_NAME);
 
-        // The static Tauri config must not duplicate the base identity values.
+        // The static Tauri config keeps matching base fallbacks for direct CLI
+        // invocations that do not pass the generated override (for example
+        // `tauri info` or a bare `tauri build`). `build-identity.json` remains
+        // the source; the Node tests keep these fallbacks in sync.
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        assert!(conf.get("identifier").is_none());
-        assert!(conf.get("productName").is_none());
+        assert_eq!(conf["identifier"], value["identifier"]);
+        assert_eq!(conf["productName"], value["productName"]);
+
+        // Tauri's config requires `identifier`, so the static file must parse
+        // without the wrapper or a `--config` override.
+        let parsed: tauri::utils::config::Config =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(parsed.identifier, BUNDLE_ID);
+        assert_eq!(
+            parsed.product_name.as_deref(),
+            Some(crate::build_info::PRODUCT_NAME)
+        );
     }
 
     #[cfg(target_os = "linux")]

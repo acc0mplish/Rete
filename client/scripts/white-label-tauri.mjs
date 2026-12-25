@@ -6,7 +6,10 @@
 // to `tauri build` / `tauri dev`. Otherwise the checked-in base desktop build
 // identity (`client/build-identity.json`) is validated and its override is
 // passed, so the base product name and bundle identifier come from one
-// setting too.
+// setting too. Other Tauri CLI subcommands (for example `tauri info`) or a
+// direct CLI invocation read the matching base fallbacks in
+// `client/src-tauri/tauri.conf.json`, which the tests keep in sync with
+// `client/build-identity.json`.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

@@ -33,6 +33,21 @@ test("checked-in build identity keeps the current airhand base values", () => {
   );
 });
 
+test("static Tauri config keeps matching base identity fallbacks for direct CLI use", () => {
+  const identity = JSON.parse(
+    readFileSync(path.join(clientRoot, BUILD_IDENTITY_CONFIG_NAME), "utf8"),
+  );
+  const staticConfig = JSON.parse(
+    readFileSync(path.join(clientRoot, "src-tauri", "tauri.conf.json"), "utf8"),
+  );
+  // `identifier` is required by tauri-utils Config, and direct CLI subcommands
+  // such as `tauri info` or `tauri build` read this checked-in file without the
+  // wrapper's generated `--config` override. Keep the fallbacks synced with
+  // build-identity.json, which remains the single build-time source.
+  assert.equal(staticConfig.productName, identity.product_name);
+  assert.equal(staticConfig.identifier, identity.bundle_id);
+});
+
 test("build identity paths default to the checked-in client setting", () => {
   const clientDir = mkdtempSync(path.join(tmpdir(), "rete-build-identity-"));
   try {

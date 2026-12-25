@@ -129,7 +129,15 @@ test("tauri override is forwarded only to build and dev", () => {
     override,
     "--debug",
   ]);
+  assert.deepEqual(tauriArgs(["dev", "--no-watch"], override), [
+    "dev",
+    "--config",
+    override,
+    "--no-watch",
+  ]);
   assert.deepEqual(tauriArgs(["dev"], override), ["dev", "--config", override]);
+  // Other subcommands read the matching base fallback in src-tauri/tauri.conf.json
+  // and must not receive a --config flag they may not accept.
   assert.deepEqual(tauriArgs(["info"], override), ["info"]);
   assert.deepEqual(tauriArgs(["build"], null), ["build"]);
 });
