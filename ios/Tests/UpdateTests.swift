@@ -88,6 +88,88 @@ final class UpdateTests: XCTestCase {
         for bad in ["", "airhand", "/airhand", "sqlpxc/", "a/b/c", "a b/c"] { XCTAssertFalse(UpdateCheck.validRepo(bad), bad) }
     }
 
+    private let brandTemplate = "Acme_Remote_{version}_{profile}_{brand}_{target}"
+    private let brandKeyId = "1234567890abcdef1234567890abcdef"
+
+    private func brandedIdentity() -> UpdateIdentity {
+        UpdateIdentity(template: brandTemplate, brand: "acme", profile: "full",
+                       channel: "stable-acme-full", signingKeyId: brandKeyId)
+    }
+
+    private func releaseWithAssets(_ tag: String, _ names: [String]) -> JSON {
+        ["tag_name": tag, "draft": false, "prerelease": false,
+         "html_url": "https://github.com/\(repo)/releases/tag/\(tag)",
+         "assets": names.map {
+             ["name": $0, "browser_download_url": "https://github.com/\(repo)/releases/download/\(tag)/\($0)"]
+         }]
+    }
+
+    func testInfoPlistIdentityDerivesProfileAndBaseDefaults() {
+        let base = UpdateIdentity.fromInfoPlist { _ in "" }
+        XCTAssertTrue(base.isValid)
+        XCTAssertEqual(base.template, "Airhand_{version}_{target}")
+        XCTAssertEqual(base.assetName(version: "1.2.3"), "Airhand_1.2.3_ios-unsigned.ipa")
+
+        let info = [
+            "AirhandBrandId": "acme",
+            "AirhandUpdateChannel": "stable-acme-full",
+            "AirhandUpdateAssetName": brandTemplate,
+            "AirhandUpdateSigningKeyId": brandKeyId,
+        ]
+        let identity = UpdateIdentity.fromInfoPlist { info[$0] ?? "" }
+        XCTAssertTrue(identity.isValid)
+        XCTAssertEqual(identity.profile, "full")
+        XCTAssertEqual(identity.assetName(version: "1.2.3"), "Acme_Remote_1.2.3_full_acme_ios-unsigned.ipa")
+        XCTAssertEqual(identity.assetName(version: "1.2.3-rc.4"), "Acme_Remote_1.2.3-rc.4_full_acme_ios-unsigned.ipa")
+
+        // Unsubstituted Xcode build settings fall back to the base defaults.
+        let unsubstituted = UpdateIdentity.fromInfoPlist { _ in "$(AIRHAND_UPDATE_ASSET_NAME)" }
+        XCTAssertTrue(unsubstituted.isValid)
+        XCTAssertEqual(unsubstituted.assetName(version: "1.2.3"), "Airhand_1.2.3_ios-unsigned.ipa")
+    }
+
+    func testAssetTemplateValidationAndChannelBinding() {
+        for bad in ["", "Airhand_{version}.ipa", "Airhand_{version}_{target}_{brand}",
+                    "Airhand_{brand}.{version}_{target}", "Airhand_{version}_{version}_{target}",
+                    "Airhand_{version}_{target}_{unknown}", "Airhand/{version}_{target}",
+                    "Airhand_{version}_{target!"] {
+            let identity = UpdateIdentity(template: bad)
+            XCTAssertFalse(identity.isValid, bad)
+            XCTAssertNil(identity.assetName(version: "1.2.3"), bad)
+        }
+        XCTAssertFalse(UpdateIdentity(template: "Airhand_{version}_{target}", brand: "acme", profile: "full",
+                                      channel: "stable-acme-full", signingKeyId: brandKeyId).isValid)
+        XCTAssertFalse(UpdateIdentity(template: brandTemplate, brand: "acme", profile: "controller",
+                                      channel: "stable-acme-full", signingKeyId: brandKeyId).isValid)
+        XCTAssertFalse(UpdateIdentity(template: brandTemplate, brand: "acme", profile: "full",
+                                      channel: "stable-beta-full", signingKeyId: brandKeyId).isValid)
+        XCTAssertFalse(UpdateIdentity(template: brandTemplate, brand: "acme", profile: "full",
+                                      channel: "stable-acme-full", signingKeyId: "").isValid)
+        XCTAssertFalse(UpdateIdentity(template: brandTemplate, brand: "acme", profile: "full",
+                                      channel: "stable-acme-full", signingKeyId: String(repeating: "0", count: 32)).isValid)
+        XCTAssertNil(UpdateIdentity.profileFromChannel("stable-acme-full", brand: ""))
+        XCTAssertNil(UpdateIdentity.profileFromChannel("stable-acme", brand: "acme"))
+    }
+
+    func testBrandedPickSelectsRenderedAssetOnly() {
+        let identity = brandedIdentity()
+        let expected = "Acme_Remote_1.2.3_full_acme_ios-unsigned.ipa"
+        let other = "Acme_Remote_1.2.3_controller_acme_ios-unsigned.ipa"
+        let base = "Airhand_1.2.3_ios-unsigned.ipa"
+        let picked = UpdateCheck.pick([releaseWithAssets("v1.2.3", [base, other, expected])],
+                                      channel: .stable, current: v("1.2.2"), repo: repo, identity: identity)!
+        XCTAssertEqual(picked.assetName, expected)
+        XCTAssertEqual(picked.page, "https://github.com/\(repo)/releases/tag/v1.2.3")
+        XCTAssertNil(UpdateCheck.pick([releaseWithAssets("v1.2.3", [base, other])],
+                                      channel: .stable, current: v("1.2.2"), repo: repo, identity: identity))
+        let basePicked = UpdateCheck.pick([releaseWithAssets("v1.2.3", [base, expected])],
+                                          channel: .stable, current: v("1.2.2"), repo: repo)!
+        XCTAssertEqual(basePicked.assetName, base)
+        let invalid = UpdateIdentity(template: "wrong_{version}_{target}")
+        XCTAssertNil(UpdateCheck.pick([releaseWithAssets("v1.2.3", [base, expected])],
+                                      channel: .stable, current: v("1.2.2"), repo: repo, identity: invalid))
+    }
+
     /// 更新的设置：默认正式版、自动检查；旧的设置文件里没有也读得出；认不出来的通道当作正式版
     func testSettings() throws {
         let def = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))

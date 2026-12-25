@@ -161,9 +161,144 @@ sealed interface UpdateState {
     val busy: Boolean get() = this is Checking || this is Downloading || this is Installing
 }
 
+/** Renders a release asset name from the compiled base identity or white-label plan template. */
+internal object UpdateAssetTemplate {
+    private val REQUIRED_BASE = listOf("{version}", "{target}")
+    private val REQUIRED_BRANDED = listOf("{brand}", "{profile}", "{version}", "{target}")
+
+    private fun validAssetChar(c: Char): Boolean =
+        c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' || c == '.' || c == '_' || c == '-'
+
+    fun validComponent(value: String): Boolean =
+        value.length in 1..64 && value != "." && value != ".." && value.all(::validAssetChar)
+
+    /**
+     * Mirrors the publisher-side template validation in `.github/scripts/sign-update.mjs` and
+     * `airhand_module::entitlement::white_label::validate_asset_template`. Returns null when the
+     * template or any substituted component is invalid, so a malformed build fails closed.
+     */
+    fun render(
+        template: String,
+        version: String,
+        target: String,
+        brand: String,
+        profile: String,
+        branded: Boolean,
+    ): String? {
+        if (template.isEmpty() || template.length > 128) return null
+        val required = if (branded) REQUIRED_BRANDED else REQUIRED_BASE
+        val seen = mutableSetOf<String>()
+        var i = 0
+        var previousEnd = -1
+        while (i < template.length) {
+            val c = template[i]
+            if (c == '{') {
+                val end = template.indexOf('}', i)
+                if (end < 0) return null
+                val placeholder = template.substring(i, end + 1)
+                if (placeholder !in required || !seen.add(placeholder)) return null
+                if (previousEnd == i) return null
+                if (placeholder == "{brand}" || placeholder == "{profile}") {
+                    val beforeOk = i == 0 || template[i - 1] == '_' || template[i - 1] == '.'
+                    val after = end + 1
+                    val afterOk = after == template.length || template[after] == '_' || template[after] == '.'
+                    if (!beforeOk || !afterOk) return null
+                }
+                i = end + 1
+                previousEnd = i
+            } else if (validAssetChar(c)) {
+                i++
+            } else {
+                return null
+            }
+        }
+        if (seen != required.toSet()) return null
+        if (!validComponent(version) || !validComponent(target)) return null
+        if (branded && (!validComponent(brand) || !validComponent(profile))) return null
+        var name = template
+        if (branded) {
+            name = name.replace("{brand}", brand).replace("{profile}", profile)
+        }
+        name = name.replace("{version}", version).replace("{target}", target)
+        return name.takeIf { it.isNotEmpty() && it.all(::validAssetChar) }
+    }
+}
+
+/**
+ * Build-time update identity: base defaults when unconfigured, or the white-label plan's
+ * brand/profile/channel/signing-key metadata. Base build behavior is unchanged.
+ */
+data class UpdateIdentity(
+    val template: String = BASE_TEMPLATE,
+    val brand: String = "",
+    val profile: String = "",
+    val channel: String = "",
+    val signingKeyId: String = "",
+) {
+    val branded: Boolean get() = brand.isNotEmpty() || profile.isNotEmpty() || signingKeyId.isNotEmpty()
+
+    /** Renders this build's asset name for [version], or null when the compiled metadata is invalid. */
+    fun assetName(version: String, target: String = UpdateCheck.ASSET_SUFFIX): String? {
+        if (!isValid()) return null
+        return UpdateAssetTemplate.render(template, version, target, brand, profile, branded)
+    }
+
+    fun isValid(): Boolean {
+        if (!branded) {
+            if (brand.isNotEmpty() || profile.isNotEmpty() || signingKeyId.isNotEmpty()) return false
+            if (channel.isNotEmpty() && channel != "stable" && channel != "prerelease") return false
+            return UpdateAssetTemplate.render(template, "0.0.0", UpdateCheck.ASSET_SUFFIX, "", "", false) != null
+        }
+        if (brand.isEmpty() || profile.isEmpty() || channel.isEmpty()) return false
+        if (!validSigningKeyId(signingKeyId)) return false
+        if (channel != "stable-$brand-$profile" && channel != "prerelease-$brand-$profile") return false
+        return UpdateAssetTemplate.render(template, "0.0.0", UpdateCheck.ASSET_SUFFIX, brand, profile, true) != null
+    }
+
+    companion object {
+        const val BASE_TEMPLATE = "Airhand_{version}_{target}"
+
+        private val KEY_ID = Regex("[0-9a-fA-F]{32}")
+
+        fun validSigningKeyId(value: String): Boolean =
+            KEY_ID.matches(value) && value.any { it != '0' }
+
+        /**
+         * White-label plans encode `update_channel` as `{stable|prerelease}-{brand}-{profile}`.
+         * The mobile build settings emit the channel and brand but no separate profile field, so
+         * the `{profile}` component is derived from that validated channel layout.
+         */
+        fun profileFromChannel(channel: String, brand: String): String? {
+            if (brand.isEmpty()) return null
+            for (prefix in listOf("stable-", "prerelease-")) {
+                if (!channel.startsWith(prefix)) continue
+                val rest = channel.substring(prefix.length)
+                val brandPrefix = "$brand-"
+                if (!rest.startsWith(brandPrefix)) continue
+                val profile = rest.substring(brandPrefix.length)
+                return profile.takeIf { UpdateAssetTemplate.validComponent(it) }
+            }
+            return null
+        }
+
+        fun fromConfig(template: String, brand: String, channel: String, signingKeyId: String): UpdateIdentity {
+            val cleanBrand = brand.trim()
+            val cleanChannel = channel.trim()
+            val cleanTemplate = template.trim().ifEmpty { BASE_TEMPLATE }
+            return UpdateIdentity(
+                template = cleanTemplate,
+                brand = cleanBrand,
+                profile = profileFromChannel(cleanChannel, cleanBrand).orEmpty(),
+                channel = cleanChannel,
+                signingKeyId = signingKeyId.trim(),
+            )
+        }
+    }
+}
+
 /** 选版本（纯函数，单元测试见 UpdateCheckTest） */
 object UpdateCheck {
-    /** 发布里的 APK 叫 `Airhand_<版本>_android.apk`（见 release.yml） */
+    /** Platform target suffix; base template is `Airhand_{version}_{target}` (see release.yml). */
     const val ASSET_SUFFIX = "android.apk"
 
     /** `sha256:<64 位十六进制>` → 小写十六进制 */
@@ -175,7 +310,15 @@ object UpdateCheck {
     private fun isSha256(s: String) = s.length == 64 && s.all { it in '0'..'9' || it in 'a'..'f' }
 
     /** 从 GitHub API 回答的发布列表里挑出这个通道上比 [current] 新、有 APK 的最新版本。文件必须在 [repo] 的下载地址下面 */
-    fun pick(releases: JSONArray, channel: UpdateChannel, current: AppVersion, repo: String, suffix: String = ASSET_SUFFIX): UpdateRelease? {
+    fun pick(
+        releases: JSONArray,
+        channel: UpdateChannel,
+        current: AppVersion,
+        repo: String,
+        suffix: String = ASSET_SUFFIX,
+        identity: UpdateIdentity = UpdateIdentity(),
+    ): UpdateRelease? {
+        if (!identity.isValid()) return null
         val download = "https://github.com/$repo/releases/download/"
         val pages = "https://github.com/$repo/releases/"
         var best: Pair<AppVersion, UpdateRelease>? = null
@@ -187,7 +330,7 @@ object UpdateCheck {
             val pre = r.optBoolean("prerelease") || v.prerelease
             if ((channel == UpdateChannel.STABLE && pre) || v <= current) continue
             if (best != null && v <= best.first) continue
-            val name = "Airhand_${v}_$suffix"
+            val name = identity.assetName(v.toString(), suffix) ?: continue
             val assets = r.optJSONArray("assets") ?: JSONArray()
             fun asset(n: String): JSONObject? = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
                 .firstOrNull { it.optString("name") == n && it.optString("browser_download_url").startsWith(download) }
@@ -223,18 +366,23 @@ object UpdateCheck {
         current: AppVersion,
         proxy: String,
         key: String,
+        identity: UpdateIdentity = UpdateIdentity(),
+        suffix: String = ASSET_SUFFIX,
         fetch: (url: String, api: Boolean) -> String,
     ): UpdateRelease? {
+        if (!identity.isValid()) throw InvalidManifest()
+        // A branded build must verify a signed manifest under its registered brand key.
+        if (identity.branded && key.isEmpty()) throw InvalidManifest()
         if (proxy.isNotEmpty() && (key.isEmpty() || UpdateProxy.normalize(proxy) != proxy)) throw InvalidManifest()
         val api = "${proxy}https://api.github.com/repos/$repo/releases"
         val releases = when (channel) {
             UpdateChannel.STABLE -> JSONArray().put(JSONObject(fetch("$api/latest", true)))
             UpdateChannel.PRERELEASE -> JSONArray(fetch("$api?per_page=30", true))
         }
-        val candidate = pick(releases, channel, current, repo) ?: return null
+        val candidate = pick(releases, channel, current, repo, suffix, identity) ?: return null
         if (key.isEmpty()) return candidate
         val manifest = "${proxy}https://github.com/$repo/releases/download/v${candidate.version}/Airhand-update.json"
-        return UpdateManifest.verify(fetch(manifest, false), key, repo, candidate, proxy)
+        return UpdateManifest.verify(fetch(manifest, false), key, repo, candidate, proxy, identity, suffix)
     }
 }
 
@@ -426,7 +574,7 @@ class Updater(context: Context, private val settings: SettingsStore) {
     }
 
     private fun findUpdate(repo: String, channel: UpdateChannel, proxy: String): UpdateRelease? {
-        return UpdateCheck.check(repo, channel, CURRENT, proxy, BuildConfig.UPDATE_PUBLIC_KEY) { url, api ->
+        return UpdateCheck.check(repo, channel, CURRENT, proxy, BuildConfig.UPDATE_PUBLIC_KEY, IDENTITY) { url, api ->
             val c = open(url, if (api) "application/vnd.github+json" else null)
             try {
                 c.text(if (api) 8 shl 20 else 64 shl 10)
@@ -581,6 +729,14 @@ class Updater(context: Context, private val settings: SettingsStore) {
 
         /** 现在的版本 */
         val CURRENT: AppVersion = AppVersion.parse(BuildConfig.VERSION_NAME) ?: AppVersion(0, 0, 0, emptyList())
+
+        /** Update identity compiled from BuildConfig (base defaults or white-label plan). */
+        val IDENTITY: UpdateIdentity = UpdateIdentity.fromConfig(
+            BuildConfig.UPDATE_ASSET_NAME,
+            BuildConfig.BRAND_ID,
+            BuildConfig.UPDATE_CHANNEL,
+            BuildConfig.UPDATE_SIGNING_KEY_ID,
+        )
     }
 }
 

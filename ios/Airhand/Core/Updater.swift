@@ -76,12 +76,152 @@ struct AppVersion: Comparable, CustomStringConvertible {
     }
 }
 
+/// Renders a release asset name from the compiled base identity or white-label plan template.
+enum UpdateAssetTemplate {
+    private static let basePlaceholders = ["{version}", "{target}"]
+    private static let brandedPlaceholders = ["{brand}", "{profile}", "{version}", "{target}"]
+
+    static func validAssetByte(_ byte: UInt8) -> Bool {
+        (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A) ||
+            (byte >= 0x30 && byte <= 0x39) || byte == 0x2E || byte == 0x5F || byte == 0x2D
+    }
+
+    static func validComponent(_ value: String) -> Bool {
+        let bytes = Array(value.utf8)
+        return !bytes.isEmpty && bytes.count <= 64 && value != "." && value != ".." && bytes.allSatisfy { validAssetByte($0) }
+    }
+
+    /// Mirrors the publisher-side template validation in `.github/scripts/sign-update.mjs` and the
+    /// Rust white-label validator. Never guesses a fallback name when the template is malformed.
+    static func render(_ template: String, version: String, target: String, brand: String, profile: String, branded: Bool) -> String? {
+        let bytes = Array(template.utf8)
+        guard !bytes.isEmpty, bytes.count <= 128 else { return nil }
+        let required = branded ? brandedPlaceholders : basePlaceholders
+        let requiredSet = Set(required)
+        var seen = Set<String>()
+        var index = 0
+        var previousEnd: Int?
+        while index < bytes.count {
+            let byte = bytes[index]
+            if byte == 0x7B {
+                guard let close = bytes[index...].firstIndex(of: 0x7D) else { return nil }
+                let placeholder = String(decoding: bytes[index...close], as: UTF8.self)
+                guard requiredSet.contains(placeholder), seen.insert(placeholder).inserted else { return nil }
+                if previousEnd == index { return nil }
+                if placeholder == "{brand}" || placeholder == "{profile}" {
+                    let beforeOk = index == 0 || bytes[index - 1] == 0x5F || bytes[index - 1] == 0x2E
+                    let afterIndex = close + 1
+                    let afterOk = afterIndex == bytes.count || bytes[afterIndex] == 0x5F || bytes[afterIndex] == 0x2E
+                    guard beforeOk && afterOk else { return nil }
+                }
+                index = close + 1
+                previousEnd = index
+            } else if validAssetByte(byte) {
+                index += 1
+            } else {
+                return nil
+            }
+        }
+        guard seen == requiredSet else { return nil }
+        guard validComponent(version), validComponent(target) else { return nil }
+        if branded {
+            guard validComponent(brand), validComponent(profile) else { return nil }
+        }
+        var name = template
+        if branded {
+            name = name.replacingOccurrences(of: "{brand}", with: brand)
+                .replacingOccurrences(of: "{profile}", with: profile)
+        }
+        name = name.replacingOccurrences(of: "{version}", with: version)
+            .replacingOccurrences(of: "{target}", with: target)
+        guard !name.isEmpty, name.utf8.allSatisfy({ validAssetByte($0) }) else { return nil }
+        return name
+    }
+}
+
+/// Build-time update identity: base defaults when unconfigured, or the white-label plan's
+/// brand/profile/channel/signing-key metadata. Base build behavior is unchanged.
+struct UpdateIdentity: Equatable {
+    static let baseTemplate = "Airhand_{version}_{target}"
+
+    var template: String = baseTemplate
+    var brand: String = ""
+    var profile: String = ""
+    var channel: String = ""
+    var signingKeyId: String = ""
+
+    var branded: Bool { !brand.isEmpty || !profile.isEmpty || !signingKeyId.isEmpty }
+
+    /// Renders this build's asset name, or nil when the compiled metadata is invalid.
+    func assetName(version: String, target: String = UpdateCheck.assetSuffix) -> String? {
+        guard isValid else { return nil }
+        return UpdateAssetTemplate.render(template, version: version, target: target, brand: brand, profile: profile, branded: branded)
+    }
+
+    var isValid: Bool {
+        if !branded {
+            if !brand.isEmpty || !profile.isEmpty || !signingKeyId.isEmpty { return false }
+            if !channel.isEmpty && channel != "stable" && channel != "prerelease" { return false }
+            return UpdateAssetTemplate.render(template, version: "0.0.0", target: UpdateCheck.assetSuffix, brand: "", profile: "", branded: false) != nil
+        }
+        guard !brand.isEmpty, !profile.isEmpty, !channel.isEmpty else { return false }
+        guard Self.validSigningKeyId(signingKeyId) else { return false }
+        guard channel == "stable-\(brand)-\(profile)" || channel == "prerelease-\(brand)-\(profile)" else { return false }
+        return UpdateAssetTemplate.render(template, version: "0.0.0", target: UpdateCheck.assetSuffix, brand: brand, profile: profile, branded: true) != nil
+    }
+
+    static func validSigningKeyId(_ value: String) -> Bool {
+        let bytes = Array(value.utf8)
+        guard bytes.count == 32 else { return false }
+        let hex = bytes.allSatisfy { byte in
+            (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x46) || (byte >= 0x61 && byte <= 0x66)
+        }
+        return hex && bytes.contains { $0 != 0x30 }
+    }
+
+    /// White-label plans encode `update_channel` as `{stable|prerelease}-{brand}-{profile}`.
+    /// Mobile Info.plist emits the channel and brand but no separate profile field, so `{profile}`
+    /// is derived from that validated channel layout.
+    static func profileFromChannel(_ channel: String, brand: String) -> String? {
+        guard !brand.isEmpty else { return nil }
+        for prefix in ["stable-", "prerelease-"] {
+            guard channel.hasPrefix(prefix) else { continue }
+            let rest = String(channel.dropFirst(prefix.count))
+            let brandPrefix = "\(brand)-"
+            guard rest.hasPrefix(brandPrefix) else { continue }
+            let profile = String(rest.dropFirst(brandPrefix.count))
+            return UpdateAssetTemplate.validComponent(profile) ? profile : nil
+        }
+        return nil
+    }
+
+    /// Builds the identity from Info.plist values. An explicit future AirhandProfile key is not
+    /// required: the profile is derived from the emitted channel, matching Android's BuildConfig path.
+    static func fromInfoPlist(_ value: (String) -> String) -> UpdateIdentity {
+        let clean: (String) -> String = { raw in
+            raw.hasPrefix("$(") ? "" : raw.trimmingCharacters(in: .whitespaces)
+        }
+        let brand = clean(value("AirhandBrandId"))
+        let channel = clean(value("AirhandUpdateChannel"))
+        let template = clean(value("AirhandUpdateAssetName"))
+        let signingKeyId = clean(value("AirhandUpdateSigningKeyId"))
+        return UpdateIdentity(
+            template: template.isEmpty ? baseTemplate : template,
+            brand: brand,
+            profile: profileFromChannel(channel, brand: brand) ?? "",
+            channel: channel,
+            signingKeyId: signingKeyId
+        )
+    }
+}
+
 /// 找到的新版本
 struct UpdateRelease: Equatable {
     var version: String
     var prerelease: Bool
     /// 发布页面（更新说明、下载）
     var page: String
+    var assetName: String
 }
 
 /// 选版本（纯函数，测试见 Tests/UpdateTests.swift）
@@ -90,7 +230,8 @@ enum UpdateCheck {
     static let assetSuffix = "ios-unsigned.ipa"
 
     /// 从 GitHub API 回答的发布列表里挑出这个通道上比 `current` 新、有 IPA 的最新版本。文件必须在 `repo` 的下载地址下面
-    static func pick(_ releases: [JSON], channel: UpdateChannel, current: AppVersion, repo: String, suffix: String = assetSuffix) -> UpdateRelease? {
+    static func pick(_ releases: [JSON], channel: UpdateChannel, current: AppVersion, repo: String, suffix: String = assetSuffix, identity: UpdateIdentity = UpdateIdentity()) -> UpdateRelease? {
+        guard identity.isValid else { return nil }
         let download = "https://github.com/\(repo)/releases/download/"
         let pages = "https://github.com/\(repo)/releases/"
         var best: (AppVersion, UpdateRelease)?
@@ -99,12 +240,13 @@ enum UpdateCheck {
             let pre = r.bool("prerelease") || v.prerelease
             if (channel == .stable && pre) || v <= current { continue }
             if let b = best, v <= b.0 { continue }
-            let name = "Airhand_\(v)_\(suffix)"
+            guard let name = identity.assetName(version: v.description, target: suffix) else { continue }
             let assets = (r["assets"] as? [JSON]) ?? []
             guard assets.contains(where: { $0.str("name") == name && ($0.str("browser_download_url") ?? "").hasPrefix(download) }) else { continue }
             let html = r.str("html_url") ?? ""
             best = (v, UpdateRelease(version: v.description, prerelease: pre,
-                                     page: html.hasPrefix(pages) ? html : "https://github.com/\(repo)/releases/tag/\(tag)"))
+                                     page: html.hasPrefix(pages) ? html : "https://github.com/\(repo)/releases/tag/\(tag)",
+                                     assetName: name))
         }
         return best?.1
     }
@@ -142,6 +284,14 @@ final class Updater {
         return UpdateCheck.validRepo(v) ? v : nil
     }()
 
+    /// Update identity compiled from Info.plist (base defaults or white-label plan). iOS still only
+    /// opens the release page and does not embed a public key to verify the signed manifest; local
+    /// metadata is validated fail-closed before selection, while key/brand manifest binding remains
+    /// enforced on Android/desktop until iOS gets a verified manifest path.
+    static let identity: UpdateIdentity = UpdateIdentity.fromInfoPlist { key in
+        (Bundle.main.object(forInfoDictionaryKey: key) as? String) ?? ""
+    }
+
     static var current: AppVersion { AppVersion(AppModel.version) ?? AppVersion(major: 0, minor: 0, patch: 0) }
 
     var enabled: Bool { Updater.repo != nil }
@@ -172,8 +322,10 @@ final class Updater {
         Task {
             let result: Result<UpdateRelease?, Error>
             do {
+                let identity = Updater.identity
+                guard identity.isValid else { throw UpdateError.manifest }
                 let list = try await Updater.releases(repo, channel)
-                result = .success(UpdateCheck.pick(list, channel: channel, current: Updater.current, repo: repo))
+                result = .success(UpdateCheck.pick(list, channel: channel, current: Updater.current, repo: repo, identity: identity))
             } catch {
                 result = .failure(error)
             }
@@ -214,6 +366,7 @@ final class Updater {
     private enum UpdateError: Error {
         case http(Int)
         case format
+        case manifest
     }
 
     private static func describe(_ e: Error) -> String {
@@ -221,6 +374,7 @@ final class Updater {
         case UpdateError.http(let c) where c == 403 || c == 429: return "GitHub refused the request (HTTP \(c), rate limited?), try again later"
         case UpdateError.http(let c): return "GitHub answered HTTP \(c)"
         case UpdateError.format: return "unexpected answer from GitHub"
+        case UpdateError.manifest: return "invalid update metadata or manifest"
         default: return e.localizedDescription
         }
     }

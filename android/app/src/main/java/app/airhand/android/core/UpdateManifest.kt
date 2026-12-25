@@ -4,6 +4,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.URI
 import java.security.KeyFactory
+import java.security.MessageDigest
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import kotlin.io.encoding.Base64
@@ -27,11 +28,51 @@ object UpdateProxy {
 
 internal class InvalidManifest : IOException("missing or invalid signed update manifest")
 
+/** Brand update key ID contract: first 16 bytes of SHA-256 over the raw uncompressed P-256 point. */
+internal object UpdateSigningKeyId {
+    private val P256_SPKI_PREFIX = byteArrayOf(
+        0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86.toByte(), 0x48, 0xce.toByte(), 0x3d, 0x02, 0x01,
+        0x06, 0x08, 0x2a, 0x86.toByte(), 0x48, 0xce.toByte(), 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
+    )
+
+    fun fromPublicKey(key: String): String? = try {
+        val der = Base64.decode(key)
+        if (der.size != P256_SPKI_PREFIX.size + 65 ||
+            !der.copyOfRange(0, P256_SPKI_PREFIX.size).contentEquals(P256_SPKI_PREFIX)
+        ) {
+            null
+        } else {
+            val point = der.copyOfRange(P256_SPKI_PREFIX.size, der.size)
+            if (point[0] != 0x04.toByte()) {
+                null
+            } else {
+                MessageDigest.getInstance("SHA-256").digest(point).take(16)
+                    .joinToString("") { "%02x".format(it) }
+            }
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
 /** 和桌面版 update/manifest.rs 共用 .github/scripts/sign-update.mjs 签出的清单。 */
 internal object UpdateManifest {
-    /** 先验证 payload 原始 UTF-8，再读仓库、版本和本平台的文件。绝不沿用镜像返回的 URL、摘要、大小。 */
-    fun verify(text: String, key: String, repo: String, candidate: UpdateRelease, proxy: String): UpdateRelease {
+    /**
+     * First verifies the payload UTF-8 signature, then binds repository, version, asset name and
+     * (for white-label builds) brand, profile, channel and signing key ID. Mirrors the desktop
+     * `airhand-update-v1` verifier; base manifests keep the original shape and reject brand fields.
+     */
+    fun verify(
+        text: String,
+        key: String,
+        repo: String,
+        candidate: UpdateRelease,
+        proxy: String,
+        identity: UpdateIdentity = UpdateIdentity(),
+        suffix: String = UpdateCheck.ASSET_SUFFIX,
+    ): UpdateRelease {
         try {
+            require(identity.isValid())
             val envelope = JSONObject(text)
             val payload = envelope.getString("payload")
             val publicKey = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.decode(key)))
@@ -44,7 +85,21 @@ internal object UpdateManifest {
             require(signed.getString("format") == "airhand-update-v1" && signed.getString("repo") == repo)
             val version = signed.getString("version")
             require(version == candidate.version && signed.getBoolean("prerelease") == candidate.prerelease)
-            val name = "Airhand_${version}_${UpdateCheck.ASSET_SUFFIX}"
+            val name = if (identity.branded) {
+                val keyId = requireNotNull(UpdateSigningKeyId.fromPublicKey(key))
+                require(identity.signingKeyId.equals(keyId, ignoreCase = true))
+                require(signed.getString("brand_id") == identity.brand)
+                require(signed.getString("profile") == identity.profile)
+                require(signed.getString("channel") == identity.channel)
+                require(signed.getString("signing_key_id").equals(keyId, ignoreCase = true))
+                requireNotNull(identity.assetName(version, suffix))
+            } else {
+                for (field in listOf("brand_id", "profile", "channel", "signing_key_id")) {
+                    require(!signed.has(field) || signed.isNull(field))
+                }
+                requireNotNull(identity.assetName(version, suffix))
+            }
+            require(name == candidate.assetName)
             val file = signed.getJSONObject("assets").getJSONObject(name)
             val size = file.getLong("size")
             require(size in 1..Updater.MAX_SIZE)
