@@ -67,7 +67,7 @@ async fn main() -> Result<()> {
     };
     let server = env_or(
         "AIRHAND_SERVER",
-        branding.default_server().unwrap_or(branding::BASE_SERVER),
+        branding.default_server().unwrap_or_default(),
     );
     let fingerprint = env("AIRHAND_SERVER_FP").unwrap_or_default();
     let name = env_or("AIRHAND_NAME", &branding.console_name());

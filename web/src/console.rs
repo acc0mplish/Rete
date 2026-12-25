@@ -234,9 +234,9 @@ mod tests {
         assert_eq!(info["serviceIdentifier"], "Airhand");
         assert_eq!(info["virtualDeviceIdentifier"], "airhand-virtual-display");
         assert!(info["brandId"].is_null());
-        assert!(info["defaultServer"].is_null());
-        assert!(info["updateChannel"].is_null());
-        assert!(info["updateAssetName"].is_null());
+        assert_eq!(info["defaultServer"], "127.0.0.1:4433");
+        assert_eq!(info["updateChannel"], "stable");
+        assert_eq!(info["updateAssetName"], "Airhand_{version}_{target}");
         assert!(info["updateSigningKeyId"].is_null());
         assert_eq!(info["entitlement"]["state"], "absent");
         assert_eq!(info["entitlement"]["theme"], "default");

@@ -32,10 +32,12 @@ fun setting(prop: String, env: String): String? =
     (findProperty(prop) as String?)?.takeIf { it.isNotBlank() }
         ?: System.getenv(env)?.takeIf { it.isNotBlank() }
 
-// ───────────── White-label build plan (M2/M4 identifier single source) ─────────────
-// Optional: set -Pairhand.whiteLabelPlan=/path/plan.json or AIRHAND_WHITE_LABEL_PLAN
+// ───────────── Platform identity (M2/M4 identifier single source) ─────────────
+// Base values come from client/build-identity.json. Optional:
+// set -Pairhand.whiteLabelPlan=/path/plan.json or AIRHAND_WHITE_LABEL_PLAN
 // to the validated plan JSON emitted by `airhand-white-label-build` (see
-// scripts/mobile/README.md). Without a plan every base value below stays unchanged.
+// scripts/mobile/README.md). Both base and white-label builds resolve their
+// values through scripts/mobile/white-label-config.mjs.
 val repoRootDir = rootProject.projectDir.parentFile
 
 fun resolveWhiteLabelPlan(raw: String): File {
@@ -49,39 +51,40 @@ fun runWhiteLabelHelper(vararg args: String): String {
     val process = try {
         ProcessBuilder(listOf(node, script) + args).directory(repoRootDir).start()
     } catch (e: java.io.IOException) {
-        throw IllegalStateException("white-label plan requires Node.js (node) to be available: ${e.message}", e)
+        throw IllegalStateException("platform identity resolution requires Node.js (node) to be available: ${e.message}", e)
     }
     val stdout = process.inputStream.bufferedReader().readText()
     val stderr = process.errorStream.bufferedReader().readText()
     val exit = process.waitFor()
-    require(exit == 0) { "white-label plan resolution failed (exit $exit): ${stderr.trim()}" }
+    require(exit == 0) { "platform identity resolution failed (exit $exit): ${stderr.trim()}" }
     return stdout
 }
 
 val whiteLabelPlanRaw = setting("airhand.whiteLabelPlan", "AIRHAND_WHITE_LABEL_PLAN")
 val whiteLabelPlanFile = whiteLabelPlanRaw?.let { resolveWhiteLabelPlan(it) }
-val whiteLabelProps = if (whiteLabelPlanFile == null) Properties() else {
-    val output = runWhiteLabelHelper("gradle-properties", "--plan", whiteLabelPlanFile.absolutePath)
-    Properties().apply { load(StringReader(output)) }
+val whiteLabelBaseIdentityRaw = setting("airhand.buildIdentity", "AIRHAND_BUILD_IDENTITY")
+val whiteLabelHelperArgs = mutableListOf("gradle-properties")
+whiteLabelPlanFile?.let { whiteLabelHelperArgs += listOf("--plan", it.absolutePath) }
+whiteLabelBaseIdentityRaw?.let { whiteLabelHelperArgs += listOf("--base-identity", it) }
+val whiteLabelProps = Properties().apply {
+    load(StringReader(runWhiteLabelHelper(*whiteLabelHelperArgs.toTypedArray())))
 }
 fun whiteLabelValue(key: String): String? = whiteLabelProps.getProperty(key)?.takeIf { it.isNotBlank() }
+fun requiredWhiteLabelValue(key: String): String =
+    whiteLabelValue(key) ?: throw IllegalStateException("identity resolver did not provide $key")
 
-val whiteLabelDisplayName = whiteLabelValue("displayName") ?: "Airhand"
-val whiteLabelApplicationId = whiteLabelValue("applicationId") ?: "app.airhand.android"
-val whiteLabelDataPath = whiteLabelValue("dataPath") ?: "airhand"
-val whiteLabelServiceIdentifier = whiteLabelValue("serviceIdentifier") ?: "Airhand"
-val whiteLabelVirtualDeviceIdentifier = whiteLabelValue("virtualDeviceIdentifier") ?: "airhand-virtual-display"
+val whiteLabelDisplayName = requiredWhiteLabelValue("displayName")
+val whiteLabelApplicationId = requiredWhiteLabelValue("applicationId")
+val whiteLabelDataPath = requiredWhiteLabelValue("dataPath")
+val whiteLabelServiceIdentifier = requiredWhiteLabelValue("serviceIdentifier")
+val whiteLabelVirtualDeviceIdentifier = requiredWhiteLabelValue("virtualDeviceIdentifier")
 val whiteLabelBrandId = whiteLabelValue("brandId").orEmpty()
-val whiteLabelUpdateChannel = whiteLabelValue("updateChannel").orEmpty()
-val whiteLabelUpdateAssetName = whiteLabelValue("updateAssetName").orEmpty()
+val whiteLabelUpdateChannel = requiredWhiteLabelValue("updateChannel")
+val whiteLabelUpdateAssetName = requiredWhiteLabelValue("updateAssetName")
 val whiteLabelUpdateSigningKeyId = whiteLabelValue("updateSigningKeyId").orEmpty()
 val whiteLabelIconPath = whiteLabelValue("iconPath")?.let { file(it) }?.takeIf { it.isFile }
-val whiteLabelIconBackground = whiteLabelValue("iconBackground") ?: "#FFFFFF"
-val whiteLabelManifestIcon = if (whiteLabelIconPath != null) {
-    whiteLabelValue("manifestIcon") ?: "@mipmap/ic_launcher_white_label"
-} else {
-    "@mipmap/ic_launcher"
-}
+val whiteLabelIconBackground = requiredWhiteLabelValue("iconBackground")
+val whiteLabelManifestIcon = requiredWhiteLabelValue("manifestIcon")
 val whiteLabelAppNameResource = whiteLabelDisplayName
     .replace("\\", "\\\\").replace("'", "\\'").replace("\"", "\\\"")
 fun quotedBuildConfig(value: String): String =
@@ -90,8 +93,7 @@ fun quotedBuildConfig(value: String): String =
 // 中转服务器地址和证书指纹的默认值编译进程序（和桌面版一样），装好之后可以在"设置"里改
 // An explicit -Pairhand.server / AIRHAND_SERVER still wins over the plan default.
 val defaultServer = setting("airhand.server", "AIRHAND_SERVER")
-    ?: whiteLabelValue("defaultServer")
-    ?: "127.0.0.1:4433"
+    ?: requiredWhiteLabelValue("defaultServer")
 val defaultFingerprint = setting("airhand.serverFp", "AIRHAND_SERVER_FP") ?: ""
 run {
     // 指纹写错了在构建时就报错（规则与 airhand_link::net::parse_fingerprint 相同）

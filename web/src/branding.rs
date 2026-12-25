@@ -2,19 +2,36 @@
 //!
 //! `AIRHAND_WHITE_LABEL_PLAN` may point at the plan JSON emitted by
 //! `airhand-white-label-build` from the single white-label build setting.
-//! When it is unset the console keeps the base `airhand` identity from
-//! [`AppInfo::base`]. The frontend assets and theme are built by the shared
-//! client Vite pipeline from the same plan; this module supplies the server
-//! side identity, default server and update metadata.
+//! When it is unset the console derives the base `airhand` identity, default
+//! server and update metadata from the checked-in
+//! `client/build-identity.json` (W3 base build identity). The frontend assets
+//! and theme are built by the shared client Vite pipeline from the same plan;
+//! this module supplies the server side identity, default server and update
+//! metadata.
 
 use std::fs;
 use std::path::Path;
 
-use airhand_module::entitlement::AppInfo;
+use airhand_module::entitlement::{AppInfo, BuildIdentityConfig};
+use serde::Deserialize;
 use serde_json::Value;
 
-/// Base relay server used when neither `AIRHAND_SERVER` nor a plan sets one.
-pub const BASE_SERVER: &str = "127.0.0.1:4433";
+const BASE_IDENTITY_JSON: &str = include_str!("../../client/build-identity.json");
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBaseIdentity {
+    schema_version: u32,
+    product_name: String,
+    bundle_id: String,
+    application_id: String,
+    data_path: String,
+    service_identifier: String,
+    virtual_device_identifier: String,
+    default_server: String,
+    update_channel_prefix: String,
+    update_asset_name: String,
+}
 
 /// Resolved server-side identity for one web console build.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,20 +50,33 @@ pub struct Branding {
 }
 
 impl Branding {
-    /// Base product identity (no white-label plan supplied).
+    /// Base product identity (no white-label plan supplied), loaded from the
+    /// embedded `client/build-identity.json`.
     pub fn base() -> Self {
-        let info = AppInfo::base("");
+        let config = parse_base_config(BASE_IDENTITY_JSON)
+            .unwrap_or_else(|error| panic!("invalid embedded client/build-identity.json: {error}"));
+        Self::from_base_config(&config)
+    }
+
+    /// Parses a base build identity document (same W3 schema as the checked-in
+    /// setting) into a base [`Branding`].
+    pub fn parse_base_json(text: &str) -> Result<Self, String> {
+        let config = parse_base_config(text)?;
+        Ok(Self::from_base_config(&config))
+    }
+
+    fn from_base_config(config: &BuildIdentityConfig) -> Self {
         Self {
-            display_name: info.product_name,
-            bundle_id: info.bundle_id,
-            application_id: info.application_id,
-            data_path: info.data_path,
-            service_identifier: info.service_identifier,
-            virtual_device_identifier: info.virtual_device_identifier,
+            display_name: config.product_name.clone(),
+            bundle_id: config.bundle_id.clone(),
+            application_id: config.application_id.clone(),
+            data_path: config.data_path.clone(),
+            service_identifier: config.service_identifier.clone(),
+            virtual_device_identifier: config.virtual_device_identifier.clone(),
             brand_id: None,
-            default_server: None,
-            update_channel: None,
-            update_asset_name: None,
+            default_server: Some(config.default_server.clone()),
+            update_channel: Some(config.update_channel_prefix.clone()),
+            update_asset_name: Some(config.update_asset_name.clone()),
             update_signing_key_id: None,
         }
     }
@@ -86,7 +116,7 @@ impl Branding {
         &self.display_name
     }
 
-    /// Default relay server from the plan, if one was supplied.
+    /// Default relay server from the plan or the base build identity.
     pub fn default_server(&self) -> Option<&str> {
         self.default_server.as_deref()
     }
@@ -96,12 +126,12 @@ impl Branding {
         format!("{} Web", self.display_name)
     }
 
-    /// Brand/profile-qualified update channel from the plan, if supplied.
+    /// Update channel prefix from the base identity or the plan channel.
     pub fn update_channel(&self) -> Option<&str> {
         self.update_channel.as_deref()
     }
 
-    /// Update asset name template from the plan, if supplied.
+    /// Update asset name template from the base identity or the plan.
     pub fn update_asset_name(&self) -> Option<&str> {
         self.update_asset_name.as_deref()
     }
@@ -124,6 +154,27 @@ impl Branding {
         info.default_server = self.default_server.clone();
         info
     }
+}
+
+fn parse_base_config(text: &str) -> Result<BuildIdentityConfig, String> {
+    let raw: RawBaseIdentity = serde_json::from_str(text)
+        .map_err(|error| format!("invalid build identity JSON: {error}"))?;
+    let config = BuildIdentityConfig {
+        schema_version: raw.schema_version,
+        product_name: raw.product_name,
+        bundle_id: raw.bundle_id,
+        application_id: raw.application_id,
+        data_path: raw.data_path,
+        service_identifier: raw.service_identifier,
+        virtual_device_identifier: raw.virtual_device_identifier,
+        default_server: raw.default_server,
+        update_channel_prefix: raw.update_channel_prefix,
+        update_asset_name: raw.update_asset_name,
+    };
+    config
+        .validate()
+        .map_err(|error| format!("invalid build identity: {error}"))?;
+    Ok(config)
 }
 
 fn required_field(object: &serde_json::Map<String, Value>, field: &str) -> Result<String, String> {
@@ -170,12 +221,78 @@ mod tests {
         assert_eq!(info.service_identifier, "Airhand");
         assert_eq!(info.virtual_device_identifier, "airhand-virtual-display");
         assert_eq!(info.brand_id, None);
-        assert_eq!(info.default_server, None);
+        assert_eq!(info.default_server.as_deref(), Some("127.0.0.1:4433"));
         assert_eq!(branding.product_name(), "Airhand");
         assert_eq!(branding.console_name(), "Airhand Web");
-        assert_eq!(branding.default_server(), None);
-        assert_eq!(branding.update_channel(), None);
+        assert_eq!(branding.default_server(), Some("127.0.0.1:4433"));
+        assert_eq!(branding.update_channel(), Some("stable"));
+        assert_eq!(
+            branding.update_asset_name(),
+            Some("Airhand_{version}_{target}")
+        );
+        assert_eq!(branding.update_signing_key_id(), None);
         assert_eq!(info.manufacturer, "sqlpxc");
+    }
+
+    #[test]
+    fn base_defaults_follow_changed_build_identity_json() {
+        let mut value: Value = serde_json::from_str(BASE_IDENTITY_JSON).unwrap();
+        value["product_name"] = serde_json::json!("Orbit");
+        value["bundle_id"] = serde_json::json!("com.orbit.client");
+        value["application_id"] = serde_json::json!("com.orbit.android");
+        value["data_path"] = serde_json::json!("orbit");
+        value["service_identifier"] = serde_json::json!("OrbitService");
+        value["virtual_device_identifier"] = serde_json::json!("orbit-display");
+        value["default_server"] = serde_json::json!("relay.orbit.example:4433");
+        value["update_channel_prefix"] = serde_json::json!("prerelease");
+        value["update_asset_name"] = serde_json::json!("Orbit_{version}_{target}");
+        let branding = Branding::parse_base_json(&value.to_string()).unwrap();
+        let info = branding.app_info("0.5.7");
+        assert_eq!(info.product_name, "Orbit");
+        assert_eq!(info.bundle_id, "com.orbit.client");
+        assert_eq!(info.application_id, "com.orbit.android");
+        assert_eq!(info.data_path, "orbit");
+        assert_eq!(info.service_identifier, "OrbitService");
+        assert_eq!(info.virtual_device_identifier, "orbit-display");
+        assert_eq!(info.brand_id, None);
+        assert_eq!(info.default_server.as_deref(), Some("relay.orbit.example:4433"));
+        assert_eq!(branding.console_name(), "Orbit Web");
+        assert_eq!(branding.update_channel(), Some("prerelease"));
+        assert_eq!(
+            branding.update_asset_name(),
+            Some("Orbit_{version}_{target}")
+        );
+    }
+
+    #[test]
+    fn base_validation_rejects_empty_or_invalid_build_identity() {
+        assert!(
+            Branding::parse_base_json("")
+                .unwrap_err()
+                .contains("invalid build identity JSON")
+        );
+        let missing = BASE_IDENTITY_JSON.replace("\"product_name\": \"Airhand\",", "");
+        assert!(Branding::parse_base_json(&missing).unwrap_err().contains("JSON"));
+        let unknown = BASE_IDENTITY_JSON.replace(
+            "\"schema_version\": 1,",
+            "\"schema_version\": 1, \"extra\": true,",
+        );
+        assert!(Branding::parse_base_json(&unknown).unwrap_err().contains("extra"));
+        let version = BASE_IDENTITY_JSON.replace("\"schema_version\": 1", "\"schema_version\": 2");
+        assert!(Branding::parse_base_json(&version)
+            .unwrap_err()
+            .contains("schema_version"));
+        let channel = BASE_IDENTITY_JSON.replace(
+            "\"update_channel_prefix\": \"stable\"",
+            "\"update_channel_prefix\": \"beta\"",
+        );
+        assert!(Branding::parse_base_json(&channel)
+            .unwrap_err()
+            .contains("update_channel_prefix"));
+        let server = BASE_IDENTITY_JSON.replace("127.0.0.1:4433", "127.0.0.1:0");
+        assert!(Branding::parse_base_json(&server)
+            .unwrap_err()
+            .contains("default_server"));
     }
 
     #[test]

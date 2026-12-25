@@ -1,19 +1,24 @@
 #!/usr/bin/env node
-// Resolve the optional white-label build plan into platform build settings.
+// Resolve the optional white-label build plan (or the checked-in base build
+// identity) into platform build settings.
 //
-// The M4 loader (`airhand-white-label-build`) emits one validated plan JSON
-// document from the single white-label build setting. Android Gradle and the
-// iOS build scripts read that plan through this helper so identifiers,
-// display name, default server, update metadata and branding assets do not
-// need to be duplicated in each platform build file. When no plan is supplied
-// the existing base `airhand` defaults are returned unchanged.
+// The base identity lives in `client/build-identity.json` (W3 schema). The M4
+// loader (`airhand-white-label-build`) emits one validated plan JSON document
+// from the single white-label build setting; when a plan is supplied its fields
+// take precedence. Android Gradle, the iOS build scripts and the web console
+// consume these values through this helper so identifiers, display name,
+// default server, update metadata and branding assets do not need to be
+// duplicated in each platform build file. When no plan is supplied the base
+// `airhand` values are derived from `client/build-identity.json`.
 //
 // Usage:
-//   node scripts/mobile/white-label-config.mjs gradle-properties [--plan PATH]
-//   node scripts/mobile/white-label-config.mjs xcode-args [--plan PATH] [--stage-root IOS_DIR]
-//   node scripts/mobile/white-label-config.mjs value --field NAME [--plan PATH]
+//   node scripts/mobile/white-label-config.mjs gradle-properties [--plan PATH] [--base-identity PATH]
+//   node scripts/mobile/white-label-config.mjs xcode-args [--plan PATH] [--base-identity PATH] [--stage-root IOS_DIR]
+//   node scripts/mobile/white-label-config.mjs value --field NAME [--plan PATH] [--base-identity PATH]
 //
 // If --plan is omitted, AIRHAND_WHITE_LABEL_PLAN is used when present.
+// If --base-identity is omitted, AIRHAND_BUILD_IDENTITY is used when present,
+// then the checked-in client/build-identity.json.
 import { spawnSync } from "node:child_process";
 import {
   copyFileSync,
@@ -23,27 +28,40 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { isIPv6 } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const PLAN_ENV = "AIRHAND_WHITE_LABEL_PLAN";
 export const ROOT_ENV = "AIRHAND_WHITE_LABEL_ROOT";
 export const ASSETS_ENV = "AIRHAND_WHITE_LABEL_ASSETS_DIR";
+export const BASE_IDENTITY_ENV = "AIRHAND_BUILD_IDENTITY";
 
-export const BASE = Object.freeze({
-  brandId: "",
-  profile: "",
-  displayName: "Airhand",
-  bundleId: "app.airhand.client",
-  iosBundleId: "app.airhand.ios",
-  applicationId: "app.airhand.android",
-  dataPath: "airhand",
-  serviceIdentifier: "Airhand",
-  virtualDeviceIdentifier: "airhand-virtual-display",
-  defaultServer: "127.0.0.1:4433",
-  updateChannel: "",
-  updateAssetName: "",
-  updateSigningKeyId: "",
+export const REPO_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+);
+
+export const DEFAULT_BASE_IDENTITY_RELATIVE = "client/build-identity.json";
+export const BASE_IDENTITY_SCHEMA_VERSION = 1;
+export const MAX_BASE_IDENTITY_BYTES = 64 * 1024;
+
+const BASE_IDENTITY_FIELDS = [
+  "schema_version",
+  "product_name",
+  "bundle_id",
+  "application_id",
+  "data_path",
+  "service_identifier",
+  "virtual_device_identifier",
+  "default_server",
+  "update_channel_prefix",
+  "update_asset_name",
+];
+const BASE_IDENTITY_FIELD_SET = new Set(BASE_IDENTITY_FIELDS);
+
+export const ASSET_DEFAULTS = Object.freeze({
   iconBackground: "#FFFFFF",
   logoName: "Logo",
   appIconName: "AppIcon",
@@ -51,12 +69,6 @@ export const BASE = Object.freeze({
   whiteLabelAppIconName: "WhiteLabelIcon",
   whiteLabelIconResource: "@mipmap/ic_launcher_white_label",
 });
-
-export const REPO_ROOT = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-);
 
 const REQUIRED_STRING_FIELDS = [
   ["brandId", "brand_id"],
@@ -73,8 +85,16 @@ const REQUIRED_STRING_FIELDS = [
   ["updateSigningKeyId", "update_signing_key_id"],
 ];
 
+const REQUIRED_ASSET_PLACEHOLDERS = ["{version}", "{target}"];
+
 function fail(message) {
   throw new Error(message);
+}
+
+function failBaseIdentity(message, source = null) {
+  fail(
+    `invalid base build identity${source ? ` ${source}` : ""}: ${message}`,
+  );
 }
 
 function requireScalarString(plan, field, sourceField) {
@@ -97,6 +117,370 @@ function requireAssetName(value, field) {
   }
   return value;
 }
+
+function isWindowsReservedName(value) {
+  const base = value.split(".")[0].toUpperCase();
+  return (
+    ["CON", "PRN", "AUX", "NUL"].includes(base) ||
+    /^(COM|LPT)[1-9]$/.test(base)
+  );
+}
+
+function requireBaseString(raw, field, source) {
+  const value = raw[field];
+  if (typeof value !== "string" || value.trim() === "") {
+    failBaseIdentity(`field ${field} is missing or empty`, source);
+  }
+  if (/[\u0000-\u001f\u007f]/.test(value)) {
+    failBaseIdentity(`field ${field} contains a control character`, source);
+  }
+  return value;
+}
+
+function validateBaseProductName(value, source) {
+  if ([...value].length > 64) {
+    failBaseIdentity("field product_name is too long", source);
+  }
+  if (value.trim() !== value) {
+    failBaseIdentity(
+      "field product_name must not have leading or trailing whitespace",
+      source,
+    );
+  }
+}
+
+function validateBaseReverseDns(field, value, source) {
+  if (value.length > 155) {
+    failBaseIdentity(`field ${field} is too long`, source);
+  }
+  const segments = value.split(".");
+  const valid =
+    segments.length >= 2 &&
+    segments.every((segment) => /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(segment));
+  if (!valid) {
+    failBaseIdentity(
+      `field ${field} must be a reverse-DNS identifier: ${value}`,
+      source,
+    );
+  }
+}
+
+function validateBaseSingleName(field, value, maxLength, source) {
+  if (value.length > maxLength) {
+    failBaseIdentity(`field ${field} is too long`, source);
+  }
+  if (
+    !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value) ||
+    value.endsWith(".")
+  ) {
+    failBaseIdentity(`field ${field} has an invalid format: ${value}`, source);
+  }
+  if (isWindowsReservedName(value)) {
+    failBaseIdentity(`field ${field} uses a reserved device name: ${value}`, source);
+  }
+}
+
+function validateBasePort(port, source) {
+  if (!/^[0-9]+$/.test(port)) {
+    failBaseIdentity("field default_server has an invalid port", source);
+  }
+  const value = Number(port);
+  if (!Number.isInteger(value) || value < 1 || value > 65535) {
+    failBaseIdentity("field default_server has an invalid port", source);
+  }
+}
+
+function validateBaseServerHost(host, source) {
+  if (host.length > 253) {
+    failBaseIdentity("field default_server host is too long", source);
+  }
+  const valid =
+    host.length > 0 &&
+    host.split(".").every(
+      (label) =>
+        label.length > 0 &&
+        label.length <= 63 &&
+        /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label),
+    );
+  if (!valid) {
+    failBaseIdentity(`field default_server has an invalid host: ${host}`, source);
+  }
+}
+
+function validateBaseDefaultServer(value, source) {
+  if (value.length > 255) {
+    failBaseIdentity("field default_server is too long", source);
+  }
+  if (/[\u0000-\u0020\u007f/?#@]/.test(value)) {
+    failBaseIdentity(
+      `field default_server has an invalid format: ${value}`,
+      source,
+    );
+  }
+  if (value.startsWith("[")) {
+    const close = value.indexOf("]");
+    if (close === -1) {
+      failBaseIdentity(
+        `field default_server has an invalid format: ${value}`,
+        source,
+      );
+    }
+    const host = value.slice(1, close);
+    const after = value.slice(close + 1);
+    if (!host) {
+      failBaseIdentity("field default_server is missing a host", source);
+    }
+    if (!isIPv6(host)) {
+      failBaseIdentity(
+        `field default_server has an invalid IPv6 host: ${host}`,
+        source,
+      );
+    }
+    if (!after) return;
+    if (!after.startsWith(":")) {
+      failBaseIdentity(
+        `field default_server has an invalid format: ${value}`,
+        source,
+      );
+    }
+    validateBasePort(after.slice(1), source);
+    return;
+  }
+  if ((value.match(/:/g) ?? []).length > 1) {
+    failBaseIdentity(
+      `field default_server has an invalid format: ${value}`,
+      source,
+    );
+  }
+  const colon = value.lastIndexOf(":");
+  const host = colon === -1 ? value : value.slice(0, colon);
+  const port = colon === -1 ? null : value.slice(colon + 1);
+  if (!host) {
+    failBaseIdentity("field default_server is missing a host", source);
+  }
+  if (port !== null) validateBasePort(port, source);
+  validateBaseServerHost(host, source);
+}
+
+function validateBaseChannelPrefix(value, source) {
+  if (value.length > 32) {
+    failBaseIdentity("field update_channel_prefix is too long", source);
+  }
+  if (value !== "stable" && value !== "prerelease") {
+    failBaseIdentity(
+      `field update_channel_prefix must be stable or prerelease: ${value}`,
+      source,
+    );
+  }
+}
+
+function validateBaseAssetTemplate(value, source) {
+  if (value.length > 128) {
+    failBaseIdentity("field update_asset_name is too long", source);
+  }
+  if (value.includes("/") || value.includes("\\")) {
+    failBaseIdentity(
+      `field update_asset_name has an invalid format: ${value}`,
+      source,
+    );
+  }
+  const seen = new Set();
+  let index = 0;
+  let previousEnd = null;
+  while (index < value.length) {
+    const ch = value[index];
+    if (ch === "{") {
+      const end = value.indexOf("}", index);
+      if (end === -1) {
+        failBaseIdentity(
+          `field update_asset_name has an invalid format: ${value}`,
+          source,
+        );
+      }
+      const placeholder = value.slice(index, end + 1);
+      if (!REQUIRED_ASSET_PLACEHOLDERS.includes(placeholder)) {
+        failBaseIdentity(
+          `field update_asset_name uses an unknown placeholder: ${placeholder}`,
+          source,
+        );
+      }
+      if (seen.has(placeholder)) {
+        failBaseIdentity(
+          `field update_asset_name repeats a placeholder: ${placeholder}`,
+          source,
+        );
+      }
+      if (previousEnd === index) {
+        failBaseIdentity(
+          "field update_asset_name has adjacent placeholders",
+          source,
+        );
+      }
+      seen.add(placeholder);
+      index = end + 1;
+      previousEnd = index;
+    } else if (/[A-Za-z0-9._-]/.test(ch)) {
+      index += 1;
+    } else {
+      failBaseIdentity(
+        `field update_asset_name has an invalid format: ${value}`,
+        source,
+      );
+    }
+  }
+  if (!seen.has("{version}")) {
+    failBaseIdentity("field update_asset_name must include {version}", source);
+  }
+  if (!seen.has("{target}")) {
+    failBaseIdentity("field update_asset_name must include {target}", source);
+  }
+}
+
+/**
+ * Derives the iOS bundle identifier from the base desktop bundle identifier by
+ * replacing its final label with `ios` (for example `app.airhand.client` ->
+ * `app.airhand.ios`), preserving the existing base `airhand` iOS identifier.
+ */
+export function deriveIosBundleId(bundleId) {
+  const segments = bundleId.split(".");
+  if (segments.length >= 2) {
+    segments[segments.length - 1] = "ios";
+    return segments.join(".");
+  }
+  return `${bundleId}.ios`;
+}
+
+/** Validates one base build identity document (strict W3 schema). */
+export function validateBaseIdentity(raw, source = null) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    failBaseIdentity("must be a JSON object", source);
+  }
+  const unknown = Object.keys(raw).filter((key) => !BASE_IDENTITY_FIELD_SET.has(key));
+  if (unknown.length > 0) {
+    failBaseIdentity(`unknown field(s): ${unknown.join(", ")}`, source);
+  }
+  if (!Number.isInteger(raw.schema_version)) {
+    failBaseIdentity("field schema_version must be an integer", source);
+  }
+  if (raw.schema_version !== BASE_IDENTITY_SCHEMA_VERSION) {
+    failBaseIdentity(
+      `field schema_version must be ${BASE_IDENTITY_SCHEMA_VERSION} (got ${raw.schema_version})`,
+      source,
+    );
+  }
+  const productName = requireBaseString(raw, "product_name", source);
+  const bundleId = requireBaseString(raw, "bundle_id", source);
+  const applicationId = requireBaseString(raw, "application_id", source);
+  const dataPath = requireBaseString(raw, "data_path", source);
+  const serviceIdentifier = requireBaseString(raw, "service_identifier", source);
+  const virtualDeviceIdentifier = requireBaseString(
+    raw,
+    "virtual_device_identifier",
+    source,
+  );
+  const defaultServer = requireBaseString(raw, "default_server", source);
+  const updateChannelPrefix = requireBaseString(
+    raw,
+    "update_channel_prefix",
+    source,
+  );
+  const updateAssetName = requireBaseString(raw, "update_asset_name", source);
+
+  validateBaseProductName(productName, source);
+  validateBaseReverseDns("bundle_id", bundleId, source);
+  validateBaseReverseDns("application_id", applicationId, source);
+  validateBaseSingleName("data_path", dataPath, 64, source);
+  validateBaseSingleName("service_identifier", serviceIdentifier, 128, source);
+  validateBaseSingleName(
+    "virtual_device_identifier",
+    virtualDeviceIdentifier,
+    128,
+    source,
+  );
+  validateBaseDefaultServer(defaultServer, source);
+  validateBaseChannelPrefix(updateChannelPrefix, source);
+  validateBaseAssetTemplate(updateAssetName, source);
+
+  return {
+    brandId: "",
+    profile: "",
+    displayName: productName,
+    bundleId,
+    iosBundleId: deriveIosBundleId(bundleId),
+    applicationId,
+    dataPath,
+    serviceIdentifier,
+    virtualDeviceIdentifier,
+    defaultServer,
+    updateChannel: updateChannelPrefix,
+    updateAssetName,
+    updateSigningKeyId: "",
+    ...ASSET_DEFAULTS,
+  };
+}
+
+/** Resolves a raw base identity path, defaulting to client/build-identity.json. */
+export function resolveBaseIdentityPath(raw, cwd = process.cwd(), repoRoot = REPO_ROOT) {
+  const value = String(raw ?? "").trim();
+  if (!value) {
+    const fallback = path.join(repoRoot, DEFAULT_BASE_IDENTITY_RELATIVE);
+    if (!existsSync(fallback)) {
+      fail(`base build identity not found: ${fallback}`);
+    }
+    return fallback;
+  }
+  if (path.isAbsolute(value)) {
+    if (!existsSync(value)) fail(`base build identity not found: ${value}`);
+    return value;
+  }
+  for (const base of [cwd, repoRoot]) {
+    const candidate = path.resolve(base, value);
+    if (existsSync(candidate)) return candidate;
+  }
+  fail(`base build identity not found: ${value} (checked ${cwd} and ${repoRoot})`);
+}
+
+/** Loads and validates the base build identity document. */
+export function loadBaseIdentity({
+  rawPath = null,
+  filePath = null,
+  cwd = process.cwd(),
+  repoRoot = REPO_ROOT,
+} = {}) {
+  const resolvedPath =
+    filePath !== null
+      ? path.resolve(cwd, filePath)
+      : resolveBaseIdentityPath(rawPath, cwd, repoRoot);
+  let bytes;
+  try {
+    bytes = readFileSync(resolvedPath);
+  } catch (error) {
+    fail(
+      `cannot read base build identity ${resolvedPath}: ${error instanceof Error ? error.message : error}`,
+    );
+  }
+  if (bytes.length > MAX_BASE_IDENTITY_BYTES) {
+    fail(`base build identity ${resolvedPath} is too large`);
+  }
+  const text = bytes.toString("utf8");
+  if (text.trim() === "") {
+    fail(`base build identity ${resolvedPath} is empty`);
+  }
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    fail(
+      `cannot parse base build identity ${resolvedPath}: ${error instanceof Error ? error.message : error}`,
+    );
+  }
+  return validateBaseIdentity(raw, resolvedPath);
+}
+
+/** Checked-in base identity snapshot for the default repository setting. */
+export const BASE = Object.freeze(
+  loadBaseIdentity({ rawPath: null, cwd: REPO_ROOT, repoRoot: REPO_ROOT }),
+);
 
 /** Validates the fields used by platform builds in one emitted plan object. */
 export function validatePlan(plan) {
@@ -124,7 +508,7 @@ export function validatePlan(plan) {
   values.iconBackground =
     typeof background === "string" && /^#[0-9A-Fa-f]{6}$/.test(background)
       ? background
-      : BASE.iconBackground;
+      : ASSET_DEFAULTS.iconBackground;
   if (typeof values.updateSigningKeyId === "string" && !/^[0-9a-fA-F]{32}$/.test(values.updateSigningKeyId)) {
     fail("white-label plan field updateSigningKeyId must be 32 hex characters");
   }
@@ -163,9 +547,28 @@ function resolveAsset(planPath, plan, file, assetPath, options) {
 }
 
 /** Resolves one optional plan into base-defaulted platform identity values. */
-export function resolveWhiteLabel({ planPathRaw = null, assetsDir = null, root = null, cwd = process.cwd(), repoRoot = REPO_ROOT } = {}) {
+export function resolveWhiteLabel({
+  planPathRaw = null,
+  baseIdentityPathRaw = null,
+  baseIdentityPath = null,
+  assetsDir = null,
+  root = null,
+  cwd = process.cwd(),
+  repoRoot = REPO_ROOT,
+} = {}) {
   const raw = planPathRaw ?? process.env[PLAN_ENV];
-  if (!raw || !String(raw).trim()) return { planned: false, ...BASE, iconPath: null, logoPath: null, assetsDir: null };
+  if (!raw || !String(raw).trim()) {
+    const rawBase =
+      baseIdentityPathRaw ?? baseIdentityPath ?? process.env[BASE_IDENTITY_ENV];
+    const base = loadBaseIdentity({ rawPath: rawBase, cwd, repoRoot });
+    return {
+      planned: false,
+      ...base,
+      iconPath: null,
+      logoPath: null,
+      assetsDir: null,
+    };
+  }
   const planPath = resolvePlanPath(raw, cwd, repoRoot);
   let plan;
   try {
@@ -188,6 +591,7 @@ export function resolveWhiteLabel({ planPathRaw = null, assetsDir = null, root =
   return {
     planned: true,
     ...planValues,
+    iosBundleId: planValues.bundleId,
     planPath,
     assetsDir: resolvedAssetsDir,
     iconPath,
@@ -238,7 +642,7 @@ export function gradleProperties(resolved) {
     iconBackground: resolved.iconBackground,
     iconPath: resolved.iconPath ?? "",
     logoPath: resolved.logoPath ?? "",
-    manifestIcon: resolved.iconPath ? BASE.whiteLabelIconResource : "@mipmap/ic_launcher",
+    manifestIcon: resolved.iconPath ? ASSET_DEFAULTS.whiteLabelIconResource : "@mipmap/ic_launcher",
   };
   return (
     Object.entries(entries)
@@ -284,12 +688,12 @@ function stageIosLogo(logoPath, stageRoot) {
 /** Prepares generated iOS assets and returns xcodebuild `KEY=VALUE` settings. */
 export function xcodeArgs(resolved, { stageRoot = null } = {}) {
   const settings = {
-    AIRHAND_BUNDLE_ID: resolved.planned ? resolved.bundleId : BASE.iosBundleId,
+    AIRHAND_BUNDLE_ID: resolved.iosBundleId,
     AIRHAND_DISPLAY_NAME: resolved.displayName,
     AIRHAND_DATA_PATH: resolved.dataPath,
     AIRHAND_BRAND_ID: resolved.brandId,
-    AIRHAND_LOGO_NAME: BASE.logoName,
-    ASSETCATALOG_COMPILER_APPICON_NAME: BASE.appIconName,
+    AIRHAND_LOGO_NAME: ASSET_DEFAULTS.logoName,
+    ASSETCATALOG_COMPILER_APPICON_NAME: ASSET_DEFAULTS.appIconName,
     AIRHAND_UPDATE_CHANNEL: resolved.updateChannel,
     AIRHAND_UPDATE_ASSET_NAME: resolved.updateAssetName,
     AIRHAND_UPDATE_SIGNING_KEY_ID: resolved.updateSigningKeyId,
@@ -297,10 +701,10 @@ export function xcodeArgs(resolved, { stageRoot = null } = {}) {
   if (resolved.planned) {
     if (stageRoot) {
       stageIosAppIcon(resolved.iconPath, stageRoot);
-      settings.ASSETCATALOG_COMPILER_APPICON_NAME = BASE.whiteLabelAppIconName;
+      settings.ASSETCATALOG_COMPILER_APPICON_NAME = ASSET_DEFAULTS.whiteLabelAppIconName;
       if (resolved.logoPath) {
         stageIosLogo(resolved.logoPath, stageRoot);
-        settings.AIRHAND_LOGO_NAME = BASE.whiteLabelLogoName;
+        settings.AIRHAND_LOGO_NAME = ASSET_DEFAULTS.whiteLabelLogoName;
       }
     }
   }
@@ -314,7 +718,6 @@ export function xcodeArgs(resolved, { stageRoot = null } = {}) {
 export function fieldValue(resolved, field) {
   if (field === "iconPath") return resolved.iconPath ?? "";
   if (field === "logoPath") return resolved.logoPath ?? "";
-  if (field === "iosBundleId") return resolved.planned ? resolved.bundleId : BASE.iosBundleId;
   if (!(field in resolved)) fail(`unknown plan field: ${field}`);
   return resolved[field] ?? "";
 }
@@ -326,6 +729,7 @@ function parseCli(argv) {
   while (args.length > 0) {
     const arg = args.shift();
     if (arg === "--plan") options.plan = args.shift();
+    else if (arg === "--base-identity") options.baseIdentity = args.shift();
     else if (arg === "--stage-root") options.stageRoot = args.shift();
     else if (arg === "--assets-dir") options.assetsDir = args.shift();
     else if (arg === "--root") options.root = args.shift();
@@ -338,11 +742,14 @@ function parseCli(argv) {
 export function main(argv = process.argv.slice(2)) {
   const { command, options } = parseCli(argv);
   if (!command) {
-    fail("usage: white-label-config.mjs <gradle-properties|xcode-args|value> [--plan PATH]");
+    fail("usage: white-label-config.mjs <gradle-properties|xcode-args|value> [--plan PATH] [--base-identity PATH]");
   }
   const planPathRaw = options.plan ?? process.env[PLAN_ENV] ?? null;
+  const baseIdentityPathRaw =
+    options.baseIdentity ?? process.env[BASE_IDENTITY_ENV] ?? null;
   const resolved = resolveWhiteLabel({
     planPathRaw,
+    baseIdentityPathRaw,
     assetsDir: options.assetsDir,
     root: options.root,
   });

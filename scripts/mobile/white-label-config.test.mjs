@@ -51,31 +51,227 @@ function tempPlanDir() {
   return dir;
 }
 
-test("base resolution keeps the existing airhand defaults", () => {
-  const base = resolveWhiteLabel({ planPathRaw: "" });
+const BASE_JSON_PATH = path.resolve(HERE, "..", "..", "client", "build-identity.json");
+
+function baseIdentityConfig() {
+  return JSON.parse(readFileSync(BASE_JSON_PATH, "utf8"));
+}
+
+function writeBaseIdentity(dir, overrides = {}) {
+  const file = path.join(dir, "base-identity.json");
+  writeFileSync(file, JSON.stringify({ ...baseIdentityConfig(), ...overrides }));
+  return file;
+}
+
+test("base resolution derives the existing airhand defaults from build-identity.json", () => {
+  const config = baseIdentityConfig();
+  const base = resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: BASE_JSON_PATH });
   assert.equal(base.planned, false);
+  assert.equal(base.displayName, config.product_name);
   assert.equal(base.displayName, "Airhand");
+  assert.equal(base.applicationId, config.application_id);
   assert.equal(base.applicationId, "app.airhand.android");
+  assert.equal(base.bundleId, config.bundle_id);
   assert.equal(base.bundleId, "app.airhand.client");
+  assert.equal(base.iosBundleId, "app.airhand.ios");
+  assert.equal(base.dataPath, config.data_path);
   assert.equal(base.dataPath, "airhand");
+  assert.equal(base.serviceIdentifier, config.service_identifier);
   assert.equal(base.serviceIdentifier, "Airhand");
+  assert.equal(base.virtualDeviceIdentifier, config.virtual_device_identifier);
   assert.equal(base.virtualDeviceIdentifier, "airhand-virtual-display");
+  assert.equal(base.defaultServer, config.default_server);
   assert.equal(base.defaultServer, "127.0.0.1:4433");
-  assert.equal(base.updateChannel, "");
+  assert.equal(base.updateChannel, config.update_channel_prefix);
+  assert.equal(base.updateChannel, "stable");
+  assert.equal(base.updateAssetName, config.update_asset_name);
+  assert.equal(base.updateAssetName, "Airhand_{version}_{target}");
   assert.equal(base.iconPath, null);
 
   const gradle = gradleProperties(base);
   assert.match(gradle, /^planned=false$/m);
   assert.match(gradle, /^displayName=Airhand$/m);
   assert.match(gradle, /^applicationId=app\.airhand\.android$/m);
+  assert.match(gradle, /^dataPath=airhand$/m);
+  assert.match(gradle, /^serviceIdentifier=Airhand$/m);
+  assert.match(gradle, /^virtualDeviceIdentifier=airhand-virtual-display$/m);
   assert.match(gradle, /^defaultServer=127\.0\.0\.1:4433$/m);
+  assert.match(gradle, /^updateChannel=stable$/m);
+  assert.match(gradle, /^updateAssetName=Airhand_\{version\}_\{target\}$/m);
   assert.match(gradle, /^manifestIcon=@mipmap\/ic_launcher$/m);
 
   const xcode = xcodeArgs(base);
   assert.match(xcode, /^AIRHAND_BUNDLE_ID=app\.airhand\.ios$/m);
   assert.match(xcode, /^AIRHAND_DISPLAY_NAME=Airhand$/m);
+  assert.match(xcode, /^AIRHAND_DATA_PATH=airhand$/m);
+  assert.match(xcode, /^AIRHAND_UPDATE_CHANNEL=stable$/m);
+  assert.match(xcode, /^AIRHAND_UPDATE_ASSET_NAME=Airhand_\{version\}_\{target\}$/m);
   assert.match(xcode, /^AIRHAND_LOGO_NAME=Logo$/m);
   assert.match(xcode, /^ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon$/m);
+});
+
+test("changing base identity JSON changes resolved base defaults and CLI values", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "white-label-base-"));
+  try {
+    const basePath = writeBaseIdentity(dir, {
+      product_name: "Orbit",
+      bundle_id: "com.orbit.client",
+      application_id: "com.orbit.android",
+      data_path: "orbit",
+      service_identifier: "OrbitService",
+      virtual_device_identifier: "orbit-display",
+      default_server: "relay.orbit.example:4433",
+      update_channel_prefix: "prerelease",
+      update_asset_name: "Orbit_{version}_{target}",
+    });
+    const base = resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: basePath });
+    assert.equal(base.planned, false);
+    assert.equal(base.displayName, "Orbit");
+    assert.equal(base.bundleId, "com.orbit.client");
+    assert.equal(base.iosBundleId, "com.orbit.ios");
+    assert.equal(base.applicationId, "com.orbit.android");
+    assert.equal(base.dataPath, "orbit");
+    assert.equal(base.serviceIdentifier, "OrbitService");
+    assert.equal(base.virtualDeviceIdentifier, "orbit-display");
+    assert.equal(base.defaultServer, "relay.orbit.example:4433");
+    assert.equal(base.updateChannel, "prerelease");
+    assert.equal(base.updateAssetName, "Orbit_{version}_{target}");
+
+    const gradle = gradleProperties(base);
+    assert.match(gradle, /^displayName=Orbit$/m);
+    assert.match(gradle, /^applicationId=com\.orbit\.android$/m);
+    assert.match(gradle, /^dataPath=orbit$/m);
+    assert.match(gradle, /^serviceIdentifier=OrbitService$/m);
+    assert.match(gradle, /^virtualDeviceIdentifier=orbit-display$/m);
+    assert.match(gradle, /^defaultServer=relay\.orbit\.example:4433$/m);
+    assert.match(gradle, /^updateChannel=prerelease$/m);
+    assert.match(gradle, /^updateAssetName=Orbit_\{version\}_\{target\}$/m);
+
+    const xcode = xcodeArgs(base);
+    assert.match(xcode, /^AIRHAND_BUNDLE_ID=com\.orbit\.ios$/m);
+    assert.match(xcode, /^AIRHAND_DISPLAY_NAME=Orbit$/m);
+    assert.match(xcode, /^AIRHAND_DATA_PATH=orbit$/m);
+    assert.match(xcode, /^AIRHAND_UPDATE_CHANNEL=prerelease$/m);
+    assert.match(xcode, /^AIRHAND_UPDATE_ASSET_NAME=Orbit_\{version\}_\{target\}$/m);
+
+    const cli = spawnSync(
+      process.execPath,
+      [CLI, "value", "--base-identity", basePath, "--field", "iosBundleId"],
+      { encoding: "utf8", env: { ...process.env, AIRHAND_WHITE_LABEL_PLAN: "" } },
+    );
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.equal(cli.stdout.trim(), "com.orbit.ios");
+
+    const envCli = spawnSync(
+      process.execPath,
+      [CLI, "value", "--field", "displayName"],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          AIRHAND_WHITE_LABEL_PLAN: "",
+          AIRHAND_BUILD_IDENTITY: basePath,
+        },
+      },
+    );
+    assert.equal(envCli.status, 0, envCli.stderr);
+    assert.equal(envCli.stdout.trim(), "Orbit");
+
+    const planDir = tempPlanDir();
+    try {
+      const planned = resolveWhiteLabel({
+        planPathRaw: path.join(planDir, "plan.json"),
+        baseIdentityPathRaw: basePath,
+      });
+      assert.equal(planned.planned, true);
+      assert.equal(planned.displayName, "Acme Remote");
+      assert.equal(planned.applicationId, "com.acme.remote.android");
+      assert.equal(planned.bundleId, "com.acme.remote");
+      assert.equal(planned.iosBundleId, "com.acme.remote");
+    } finally {
+      rmSync(planDir, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("empty, missing and invalid base identity JSON fail clearly", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "white-label-base-bad-"));
+  const script = path.join(dir, "base.json");
+  try {
+    assert.throws(
+      () => resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: path.join(dir, "missing.json") }),
+      /base build identity not found/,
+    );
+    writeFileSync(script, "");
+    assert.throws(
+      () => resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: script }),
+      /base build identity .* is empty/,
+    );
+    writeFileSync(script, "{ not json");
+    assert.throws(
+      () => resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: script }),
+      /cannot parse base build identity/,
+    );
+    writeFileSync(script, "[]");
+    assert.throws(
+      () => resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: script }),
+      /invalid base build identity .* must be a JSON object/,
+    );
+
+    const base = baseIdentityConfig();
+    const write = (value) => writeFileSync(script, JSON.stringify(value));
+    const withoutProduct = { ...base };
+    delete withoutProduct.product_name;
+    write(withoutProduct);
+    assert.throws(
+      () => resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: script }),
+      /field product_name is missing or empty/,
+    );
+    write({ ...base, extra_field: true });
+    assert.throws(
+      () => resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: script }),
+      /unknown field\(s\): extra_field/,
+    );
+    write({ ...base, schema_version: 2 });
+    assert.throws(
+      () => resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: script }),
+      /field schema_version must be 1/,
+    );
+    write({ ...base, bundle_id: "notdns" });
+    assert.throws(
+      () => resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: script }),
+      /field bundle_id must be a reverse-DNS identifier/,
+    );
+    write({ ...base, default_server: "127.0.0.1:0" });
+    assert.throws(
+      () => resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: script }),
+      /field default_server has an invalid port/,
+    );
+    write({ ...base, update_channel_prefix: "beta" });
+    assert.throws(
+      () => resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: script }),
+      /field update_channel_prefix must be stable or prerelease/,
+    );
+    write({ ...base, update_asset_name: "Orbit_{version}" });
+    assert.throws(
+      () => resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: script }),
+      /field update_asset_name must include \{target\}/,
+    );
+
+    write(withoutProduct);
+    const cli = spawnSync(
+      process.execPath,
+      [CLI, "gradle-properties", "--base-identity", script],
+      { encoding: "utf8", env: { ...process.env, AIRHAND_WHITE_LABEL_PLAN: "" } },
+    );
+    assert.notEqual(cli.status, 0);
+    assert.match(cli.stderr, /white-label config: invalid base build identity/);
+    assert.match(cli.stderr, /product_name/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("one plan resolves Android, iOS and web identity fields", () => {
@@ -205,10 +401,19 @@ test("CLI exposes resolved values and fails on invalid plans", () => {
     const baseResult = spawnSync(
       process.execPath,
       [CLI, "gradle-properties"],
-      { encoding: "utf8", env: { ...process.env, AIRHAND_WHITE_LABEL_PLAN: "" } },
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          AIRHAND_WHITE_LABEL_PLAN: "",
+          AIRHAND_BUILD_IDENTITY: "",
+        },
+      },
     );
     assert.equal(baseResult.status, 0, baseResult.stderr);
     assert.match(baseResult.stdout, /^displayName=Airhand$/m);
+    assert.match(baseResult.stdout, /^updateChannel=stable$/m);
+    assert.match(baseResult.stdout, /^updateAssetName=Airhand_\{version\}_\{target\}$/m);
     assert.equal(BASE.iosBundleId, "app.airhand.ios");
   } finally {
     rmSync(dir, { recursive: true, force: true });

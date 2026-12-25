@@ -1,9 +1,18 @@
 # Mobile / web platform single source (M2/M4)
 
-The white-label build plan emitted by `airhand-white-label-build` is the single
-configurable source for platform identity and branding on Android, iOS and the
-web console. Base builds leave the plan unset and keep the current `airhand`
-defaults and identifiers unchanged.
+The checked-in `client/build-identity.json` is the single base source for
+platform identity on Android, iOS and the web console. The white-label build
+plan emitted by `airhand-white-label-build` is the single configurable overlay
+for branded builds. Base builds leave the plan unset and derive the current
+`airhand` defaults and identifiers from `client/build-identity.json`; changing
+that file changes the resolved base defaults for every platform.
+
+The shared resolver `scripts/mobile/white-label-config.mjs` loads the base
+identity when no plan is supplied and validates the strict W3 schema (empty
+files, malformed JSON, missing/unknown fields, unsupported schema versions and
+invalid field formats fail with an explicit error). A supplied plan overrides
+the base fields. Use `--base-identity PATH` or `AIRHAND_BUILD_IDENTITY` to
+point at a different base identity document.
 
 ## Produce a plan
 
@@ -41,10 +50,13 @@ AIRHAND_WHITE_LABEL_PLAN=/abs/path/to/plan.json ./gradlew assembleRelease
 still wins), `brandId`, `dataPath`, `serviceIdentifier`,
 `virtualDeviceIdentifier`, the plan update metadata (`BuildConfig.UPDATE_CHANNEL`,
 `UPDATE_ASSET_NAME`, `UPDATE_SIGNING_KEY_ID`) and the plan icon (generated
-launcher/adaptive icon overlay). `AIRHAND_UPDATE_REPO`,
-`AIRHAND_UPDATE_PUBLIC_KEY` and the server fingerprint are not part of the plan
-and remain environment variables. White-label Android builds need Node.js on
-`PATH` (or set `AIRHAND_NODE`) to read the plan; base builds do not invoke it.
+launcher/adaptive icon overlay). For base builds the same values come from
+`client/build-identity.json` through the resolver. `AIRHAND_UPDATE_REPO`,
+`AIRHAND_UPDATE_PUBLIC_KEY` and the server fingerprint are not part of the
+identity document and remain environment variables. Android builds (base and
+white-label) need Node.js on `PATH` (or set `AIRHAND_NODE`) to resolve the
+identity; `-Pairhand.buildIdentity` / `AIRHAND_BUILD_IDENTITY` can override the
+base document path.
 
 ## iOS
 
@@ -54,14 +66,17 @@ AIRHAND_WHITE_LABEL_PLAN=/abs/path/to/plan.json ios/scripts/build-ipa.sh
 AIRHAND_WHITE_LABEL_PLAN=/abs/path/to/plan.json ios/scripts/sim-run.sh
 ```
 
-The scripts ask `scripts/mobile/white-label-config.mjs` for `xcodebuild`
-settings and stage the branded `WhiteLabelIcon` / `WhiteLabelLogo` asset
-catalog entries before `xcodegen generate`. `ios/project.yml` carries the base
-defaults; command-line overrides supply `AIRHAND_BUNDLE_ID`,
+The scripts always ask `scripts/mobile/white-label-config.mjs` for `xcodebuild`
+settings (base `client/build-identity.json` or a white-label plan) and stage the
+branded `WhiteLabelIcon` / `WhiteLabelLogo` asset catalog entries before
+`xcodegen generate`. Command-line overrides supply `AIRHAND_BUNDLE_ID`,
 `AIRHAND_DISPLAY_NAME`, `AIRHAND_DATA_PATH`, `AIRHAND_BRAND_ID`,
-`AIRHAND_LOGO_NAME`, the plan update metadata and the app icon name. An
-explicit `AIRHAND_SERVER` still wins over the plan default server. App Group
-identifiers and code signing are not derived from the plan yet.
+`AIRHAND_LOGO_NAME`, the update metadata and the app icon name.
+`ios/project.yml` keeps matching base values only as a fallback for opening the
+project directly with `xcodegen generate`; the build scripts override them from
+`client/build-identity.json` or the plan. An explicit `AIRHAND_SERVER` still
+wins over the identity default server. App Group identifiers and code signing
+are not derived from the identity document yet.
 
 ## Web console
 
@@ -77,11 +92,13 @@ AIRHAND_WHITE_LABEL_PLAN="$PWD/client/src-tauri/gen/white-label/plan.json" \
 `web/src/branding.rs` reads `AIRHAND_WHITE_LABEL_PLAN` at startup for the
 `appInfo` identity (`productName`, `bundleId`, `applicationId`, `dataPath`,
 `serviceIdentifier`, `virtualDeviceIdentifier`, `brandId`, `defaultServer`),
-the plan update metadata, the console hostname (`<displayName> Web`, unless
+the update metadata, the console hostname (`<displayName> Web`, unless
 `AIRHAND_NAME` is set) and the default server (unless `AIRHAND_SERVER` is set).
-For Docker, mount the plan file into the container and set
-`AIRHAND_WHITE_LABEL_PLAN`; build the UI with the same plan or bake the branded
-`client/dist` into the image.
+With no plan it derives the same base values from the embedded
+`client/build-identity.json`, so the web console does not duplicate base
+identifiers or the default server. For Docker, mount the plan file into the
+container and set `AIRHAND_WHITE_LABEL_PLAN`; build the UI with the same plan or
+bake the branded `client/dist` into the image.
 
 ## Verification
 
@@ -91,11 +108,13 @@ python3 scripts/string_guard.py
 bash -n ios/scripts/build-ipa.sh ios/scripts/sim-run.sh
 ```
 
-Remaining hardcoded sites outside the plan: release artifact names
-(`Airhand_<version>_<platform>...`) and the runtime update asset templates
-(Android `UpdateCheck`/`UpdateManifest`, iOS `Updater`; the plan update metadata
-is emitted into build settings but branded manifest verification is not wired
-on mobile yet), `AIRHAND_UPDATE_REPO` / `AIRHAND_UPDATE_PUBLIC_KEY` environment
-variables, iOS App Group identifiers, Android `namespace` and debug
-applicationId suffix, Android TV banner and in-app icon drawables, web auth
-realm and log text, and Wire-protocol strings (frozen by design).
+Remaining hardcoded sites outside the base identity and plan: release artifact
+names (`Airhand_<version>_<platform>...`, Android `archivesName`) and the
+runtime update asset templates (Android `UpdateCheck`/`UpdateManifest`, iOS
+`Updater`; the update metadata is emitted into build settings but branded
+manifest verification is not wired on mobile yet), `AIRHAND_UPDATE_REPO` /
+`AIRHAND_UPDATE_PUBLIC_KEY` environment variables, iOS App Group identifiers,
+URL scheme `airhand` and `ios/project.yml` fallback defaults for direct Xcode
+use, Android `namespace`, debug applicationId suffix, TV banner and in-app icon
+drawables, web auth realm and log text, and Wire-protocol strings (frozen by
+design).
