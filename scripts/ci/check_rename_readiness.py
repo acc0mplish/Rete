@@ -7,7 +7,14 @@ perform the rename. It:
 
   * parses and validates every expected appendix E row,
   * scans the repository for each appendix E identifier category and reports
-    occurrence counts plus sample file:line locations,
+    occurrence counts plus sample file:line locations (including standalone
+    lowercase ``airhand`` tokens used as data paths / URL schemes / cert SANs
+    and the ``airhand-client`` package name),
+  * reads a bounded binary-detection prefix and streams text files line by
+    line instead of loading whole files into memory,
+  * skips VCS/cache/dependency directories and only path-specific generated or
+    build output directories (a source directory named ``build`` or ``gen`` is
+    still scanned),
   * classifies ALPN / Noise / pairing / maintained wire and persisted strings
     as frozen (must NOT change) instead of rename targets,
   * reports unresolved appendix E decision markers (bundle/application ID
@@ -43,6 +50,8 @@ NEXT_HEADING_RE = re.compile(r"^##\s+")
 TABLE_SEPARATOR_RE = re.compile(r"^:?-{3,}:?$")
 PAREN_SUFFIX_RE = re.compile(r"\s*\([^)]*\)\s*$")
 
+# Always skipped regardless of location: VCS metadata, tool caches, dependency
+# trees, and Rust build output.
 EXCLUDED_DIR_NAMES = frozenset(
     {
         ".git",
@@ -58,15 +67,33 @@ EXCLUDED_DIR_NAMES = frozenset(
         ".idea",
         "node_modules",
         "target",
-        "generated",
-        "gen",
-        "build",
-        "dist",
-        "out",
         "coverage",
         "ci-artifacts",
     }
 )
+
+# Build/generated output directories excluded only at these repo-relative
+# paths. Bare names such as "build", "dist", "out", "gen", or "generated" are
+# deliberately NOT global exclusions so future real source directories with
+# those names are still scanned.
+EXCLUDED_RELATIVE_DIRS = frozenset(
+    {
+        "client/build",
+        "client/dist",
+        "client/gen",
+        "client/generated",
+        "client/src/generated",
+        "client/src-tauri/gen",
+        "android/build",
+        "android/app/build",
+        "ios/build",
+        "web/build",
+        "web/dist",
+    }
+)
+
+# Binary detection only needs a bounded prefix; text files are then streamed.
+BINARY_PROBE_BYTES = 8192
 
 BINARY_SUFFIXES = frozenset(
     {
@@ -198,6 +225,10 @@ def _rename_patterns() -> dict[str, tuple[PatternSpec, ...]]:
                 ),
             ),
             PatternSpec(
+                "airhand-client client npm package name",
+                re.compile(TOKEN_LB + r"airhand-client" + TOKEN_RB),
+            ),
+            PatternSpec(
                 "Cargo package name airhand",
                 re.compile(r"\b(?:name|default-run)\s*=\s*\"airhand\""),
             ),
@@ -276,6 +307,16 @@ def _rename_patterns() -> dict[str, tuple[PatternSpec, ...]]:
             PatternSpec(
                 "internal airhand_* identifier",
                 re.compile(LB + r"airhand_[a-z][a-z0-9_]*"),
+            ),
+            # Standalone lowercase token: iOS URL scheme, server cert SAN,
+            # client build-identity data_path, logger tag, OS data dir, etc.
+            # Dot/hyphen/underscore neighbors keep this from double-counting
+            # airhand-*, airhand_*, app.airhand*, airhand.db, and airhand.*;
+            # remaining overlaps (airhand/1, airhand::) are resolved by
+            # category priority in scan_line().
+            PatternSpec(
+                "standalone lowercase airhand token (data path / URL scheme / cert SAN)",
+                re.compile(r"(?<![A-Za-z0-9_.-])airhand(?![A-Za-z0-9_.-])"),
             ),
         ),
         "update_settings": (
@@ -379,6 +420,12 @@ CATEGORY_SPECS: tuple[CategorySpec, ...] = (
         appendix_rows=("내부 식별자",),
         disposition="rename",
         patterns=RENAME_PATTERNS["internal_identifiers"],
+        note=(
+            "Also covers standalone lowercase airhand tokens used as data paths "
+            "or OS identifiers (iOS URL scheme, certificate SAN, build-identity "
+            "data_path, logger tags). More specific airhand-*, airhand_*, "
+            "app.airhand*, and airhand.db matches keep their own categories."
+        ),
     ),
     CategorySpec(
         id="update_settings",
@@ -667,10 +714,15 @@ def scan_line(line: str) -> list[_Candidate]:
     return selected
 
 
-def _is_binary(path: Path, data: bytes) -> bool:
-    if path.suffix.lower() in BINARY_SUFFIXES:
+def _is_binary_suffix(path: Path) -> bool:
+    return path.suffix.lower() in BINARY_SUFFIXES
+
+
+def _is_excluded_dir(rel_dir: str, name: str) -> bool:
+    if name in EXCLUDED_DIR_NAMES:
         return True
-    return b"\x00" in data[:8192]
+    rel_child = f"{rel_dir}/{name}" if rel_dir else name
+    return rel_child in EXCLUDED_RELATIVE_DIRS
 
 
 def scan_repository(
@@ -692,39 +744,55 @@ def scan_repository(
         errors.append(f"walk error under {root}: {exc}")
 
     for dirpath, dirnames, filenames in os.walk(root, onerror=on_walk_error, followlinks=False):
+        rel_dir_path = Path(dirpath).relative_to(root).as_posix()
+        rel_dir = "" if rel_dir_path == "." else rel_dir_path
         dirnames[:] = sorted(
-            name for name in dirnames if name not in EXCLUDED_DIR_NAMES
+            name
+            for name in dirnames
+            if not _is_excluded_dir(rel_dir, name)
         )
         for filename in sorted(filenames):
             path = Path(dirpath) / filename
             if path.is_symlink():
                 continue
+            if _is_binary_suffix(path):
+                binary_skipped += 1
+                continue
             try:
-                data = path.read_bytes()
+                with path.open("rb") as probe:
+                    prefix = probe.read(BINARY_PROBE_BYTES)
             except OSError as exc:
                 errors.append(f"cannot read {path}: {exc}")
                 continue
-            if _is_binary(path, data):
+            if b"\x00" in prefix:
                 binary_skipped += 1
                 continue
-            scanned_files += 1
             rel = path.relative_to(root).as_posix()
-            text = data.decode("utf-8", errors="replace")
-            for lineno, line in enumerate(text.splitlines(), 1):
-                for candidate in scan_line(line):
-                    bucket = results[candidate.category]
-                    bucket.count += 1
-                    bucket.files.add(rel)
-                    if len(bucket.samples) < max_samples:
-                        bucket.samples.append(
-                            MatchSample(
-                                path=rel,
-                                line=lineno,
-                                column=candidate.start + 1,
-                                text=candidate.text,
-                                label=candidate.label,
-                            )
-                        )
+            try:
+                with path.open("r", encoding="utf-8", errors="replace") as text_stream:
+                    scanned_files += 1
+                    lineno = 0
+                    for physical_line in text_stream:
+                        # Match Path.read_text().splitlines() semantics while
+                        # streaming, so line numbers stay accurate.
+                        for line in physical_line.splitlines() or [""]:
+                            lineno += 1
+                            for candidate in scan_line(line):
+                                bucket = results[candidate.category]
+                                bucket.count += 1
+                                bucket.files.add(rel)
+                                if len(bucket.samples) < max_samples:
+                                    bucket.samples.append(
+                                        MatchSample(
+                                            path=rel,
+                                            line=lineno,
+                                            column=candidate.start + 1,
+                                            text=candidate.text,
+                                            label=candidate.label,
+                                        )
+                                    )
+            except OSError as exc:
+                errors.append(f"cannot read {path}: {exc}")
     return results, scanned_files, binary_skipped, errors
 
 
@@ -832,6 +900,7 @@ class PreflightResult:
             "scanned_files": self.scanned_files,
             "binary_files_skipped": self.binary_skipped,
             "excluded_dir_names": sorted(EXCLUDED_DIR_NAMES),
+            "excluded_dir_paths": sorted(EXCLUDED_RELATIVE_DIRS),
         }
 
     def to_json(self) -> dict:

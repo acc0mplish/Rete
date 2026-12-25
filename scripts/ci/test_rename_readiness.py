@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/ci/check_rename_readiness.py"
@@ -334,6 +335,169 @@ class FixtureScanTests(RenameReadinessTestBase):
         self.assertEqual(data["summary"]["rename_target_occurrences_remaining"], 1)
         self.assertEqual(data["summary"]["frozen_wire_occurrences"], 4)
 
+    def test_standalone_lowercase_tokens_url_scheme_cert_san_and_data_path(self) -> None:
+        files = {
+            "ios/project.yml": "    CFBundleURLSchemes: [airhand]\n",
+            "ios/Airhand/Core/AppModel.swift": (
+                'guard url.scheme == "airhand" else { return }\n'
+            ),
+            "server/src/main.rs": (
+                'let names = env_or("AIRHAND_CERT_NAMES", "airhand,localhost");\n'
+            ),
+            "client/build-identity.json": '{\n  "data_path": "airhand"\n}\n',
+            # Negative words that merely start with "airhand" must not match.
+            "docs/notes.txt": "airhandler airhanded myairhand preairhand\n",
+        }
+        root, prd = self.make_fixture(files=files)
+        proc, data = self.run_fixture_json(root, prd, "--check")
+
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(data["ok"], data["errors"])
+        categories = data["categories"]
+        self.assertEqual(categories["internal_identifiers"]["count"], 4)
+        self.assertEqual(categories["env_vars"]["count"], 1)
+        internal_samples = categories["internal_identifiers"]["samples"]
+        self.assertEqual(
+            {
+                "ios/project.yml",
+                "ios/Airhand/Core/AppModel.swift",
+                "server/src/main.rs",
+                "client/build-identity.json",
+            },
+            {sample["path"] for sample in internal_samples},
+        )
+        self.assertTrue(all(sample["text"] == "airhand" for sample in internal_samples))
+        self.assertTrue(
+            all("standalone lowercase airhand" in sample["label"] for sample in internal_samples)
+        )
+        for category_id, category in categories.items():
+            if category_id in {"internal_identifiers", "env_vars"}:
+                continue
+            self.assertEqual(category["count"], 0, category_id)
+        all_texts = {
+            sample["text"]
+            for category in categories.values()
+            for sample in category["samples"]
+        }
+        for negative in ("airhandler", "airhanded", "myairhand", "preairhand"):
+            self.assertNotIn(negative, all_texts)
+
+    def test_airhand_client_package_name_is_classified_as_package(self) -> None:
+        files = {
+            "client/package.json": '{\n  "name": "airhand-client"\n}\n',
+            "client/package-lock.json": (
+                '{\n  "name": "airhand-client",\n'
+                '  "packages": { "": { "name": "airhand-client" } }\n}\n'
+            ),
+        }
+        root, prd = self.make_fixture(files=files)
+        proc, data = self.run_fixture_json(root, prd, "--check")
+
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        categories = data["categories"]
+        self.assertEqual(categories["rust_packages"]["count"], 3)
+        self.assertEqual(categories["internal_identifiers"]["count"], 0)
+        self.assertTrue(
+            all(
+                sample["text"] == "airhand-client"
+                for sample in categories["rust_packages"]["samples"]
+            )
+        )
+        self.assertIn("client/package.json", {
+            sample["path"] for sample in categories["rust_packages"]["samples"]
+        })
+
+    def test_source_dirs_named_build_gen_and_generated_are_scanned(self) -> None:
+        files = {
+            "build/source.ts": 'const pkg = "airhand-proto";\n',
+            "gen/source.ts": 'const pkg = "airhand-proto";\n',
+            "out/source.ts": 'const pkg = "airhand-proto";\n',
+            "dist/source.ts": 'const pkg = "airhand-proto";\n',
+            "server/src/generated/source.rs": 'let product = "Airhand";\n',
+            "client/src/build/source.rs": 'let product = "Airhand";\n',
+        }
+        root, prd = self.make_fixture(files=files)
+        proc, data = self.run_fixture_json(root, prd, "--check")
+
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(data["ok"], data["errors"])
+        self.assertEqual(data["summary"]["scanned_files"], 6)
+        categories = data["categories"]
+        self.assertEqual(categories["rust_packages"]["count"], 4)
+        self.assertEqual(categories["product_name_ui"]["count"], 2)
+        sampled_paths = {
+            sample["path"]
+            for category in categories.values()
+            for sample in category["samples"]
+        }
+        self.assertEqual(set(files), sampled_paths)
+        self.assertNotIn("build", data["summary"]["excluded_dir_names"])
+        self.assertNotIn("gen", data["summary"]["excluded_dir_names"])
+        self.assertNotIn("generated", data["summary"]["excluded_dir_names"])
+
+    def test_path_specific_generated_dirs_are_still_skipped(self) -> None:
+        files = {
+            "src/main.ts": 'const product = "Airhand";\n',
+            "client/src/generated/moduleRegistry.ts": 'const pkg = "airhand-proto";\n',
+            "client/src-tauri/gen/apple/main.swift": 'let x = "Airhand"\n',
+            "client/dist/assets/app.js": 'const x = "Airhand";\n',
+            "client/build/index.html": "Airhand\n",
+            "android/app/build/generated/R.java": 'class R { String x = "Airhand"; }\n',
+            "web/dist/app.js": 'const x = "Airhand";\n',
+        }
+        root, prd = self.make_fixture(files=files)
+        proc, data = self.run_fixture_json(root, prd, "--check")
+
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(data["summary"]["scanned_files"], 1)
+        categories = data["categories"]
+        self.assertEqual(categories["product_name_ui"]["count"], 1)
+        self.assertEqual(categories["rust_packages"]["count"], 0)
+        self.assertEqual(
+            {"src/main.ts"},
+            {
+                sample["path"]
+                for category in categories.values()
+                for sample in category["samples"]
+            },
+        )
+        self.assertIn(
+            "client/src-tauri/gen", data["summary"]["excluded_dir_paths"]
+        )
+        self.assertIn("android/app/build", data["summary"]["excluded_dir_paths"])
+
+    def test_large_text_file_streams_beyond_binary_probe_prefix(self) -> None:
+        # The first line places a multibyte UTF-8 codepoint across the 8 KiB
+        # binary probe boundary; the match is on the following line.
+        content = ("가" * 3000 + "\n") + 'const product = "Airhand";\n'
+        root, prd = self.make_fixture(files={"src/large.ts": content})
+        proc, data = self.run_fixture_json(root, prd, "--check")
+
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        samples = data["categories"]["product_name_ui"]["samples"]
+        self.assertEqual(len(samples), 1)
+        self.assertEqual(samples[0]["path"], "src/large.ts")
+        self.assertEqual(samples[0]["line"], 2)
+        self.assertEqual(samples[0]["text"], "Airhand")
+
+    def test_scan_does_not_read_whole_files_as_bytes(self) -> None:
+        root, _ = self.make_fixture(
+            files={
+                "src/main.ts": 'const product = "Airhand";\n',
+                "assets/blob.dat": b"\x00" + b"x" * 200000,
+            }
+        )
+        with mock.patch.object(
+            Path, "read_bytes", side_effect=AssertionError("read_bytes called")
+        ):
+            categories, scanned_files, binary_skipped, errors = checker.scan_repository(
+                root, max_samples=5
+            )
+        self.assertEqual(errors, [])
+        self.assertEqual(scanned_files, 1)
+        self.assertEqual(binary_skipped, 1)
+        self.assertEqual(categories["product_name_ui"].count, 1)
+
     def test_check_mode_reports_remaining_progress_without_failing(self) -> None:
         root, prd = self.make_fixture(
             files={
@@ -562,6 +726,32 @@ class ClassificationUnitTests(unittest.TestCase):
         self.assertEqual(len(matches), 1)
         self.assertEqual(matches[0].category, "app_ids")
         self.assertEqual(matches[0].text, "app.airhand.single-instance.{}")
+
+    def test_standalone_token_does_not_double_count_neighboring_forms(self) -> None:
+        line = (
+            'x = "airhand"; p = "airhand-proto"; u = "airhand_foo"; '
+            'a = "app.airhand.client"; d = "airhand.db"; '
+            'alpn = "airhand/1"; pr = "airhand e2e 9"; '
+            'k = "airhand.single-instance.{}"; '
+            'c = "airhand-client"; w = "airhandler"; '
+            'e = "airhand-client-entitlement-1-a-b"'
+        )
+        matches = checker.scan_line(line)
+        self.assertEqual(
+            [
+                ("airhand", "internal_identifiers"),
+                ("airhand-proto", "rust_packages"),
+                ("airhand_foo", "internal_identifiers"),
+                ("app.airhand.client", "app_ids"),
+                ("airhand.db", "server_db"),
+                ("airhand/1", "frozen_wire"),
+                ("airhand e2e 9", "frozen_wire"),
+                ("airhand.single-instance.{}", "internal_identifiers"),
+                ("airhand-client", "rust_packages"),
+                ("airhand-client-entitlement-1-a-b", "internal_identifiers"),
+            ],
+            [(match.text, match.category) for match in matches],
+        )
 
 
 if __name__ == "__main__":
