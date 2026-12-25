@@ -769,6 +769,18 @@ async fn talk(
     #[cfg(not(feature = "test-no-terminal"))]
     let mut pending: Option<oneshot::Sender<Option<TerminalChunk>>> = None;
     loop {
+        // tokio::select! doesn't accept #[cfg] on a branch, so without the terminal the
+        // read branch stays in place and only its future is compiled as never-ready.
+        #[cfg(not(feature = "test-no-terminal"))]
+        let next_read = async {
+            if pending.is_none() {
+                reads.recv().await
+            } else {
+                std::future::pending().await
+            }
+        };
+        #[cfg(feature = "test-no-terminal")]
+        let next_read = std::future::pending::<Option<()>>();
         tokio::select! {
             line = lines.next_line() => {
                 let Some(line) = line? else { return Ok(()) };
@@ -802,12 +814,16 @@ async fn talk(
                 let Some(msg) = msg else { return Ok(()) };
                 send_line(&mut w, &msg).await?;
             }
-            #[cfg(not(feature = "test-no-terminal"))]
-            Some(read) = reads.recv(), if pending.is_none() => {
-                if !read.reply.is_closed() {
-                    send_line(&mut w, &ToAgent::ReadTerminal { number: read.number, offset: read.offset }).await?;
-                    pending = Some(read.reply);
+            Some(read) = next_read => {
+                #[cfg(not(feature = "test-no-terminal"))]
+                {
+                    if !read.reply.is_closed() {
+                        send_line(&mut w, &ToAgent::ReadTerminal { number: read.number, offset: read.offset }).await?;
+                        pending = Some(read.reply);
+                    }
                 }
+                #[cfg(feature = "test-no-terminal")]
+                let _ = read;
             }
         }
     }
