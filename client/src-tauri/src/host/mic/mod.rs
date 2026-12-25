@@ -640,7 +640,7 @@ fn render(
                 }
             }
             None => {
-                // 会话放开了麦克风
+                // The session released the microphone.
                 if queue.is_closed() {
                     break;
                 }
@@ -1073,7 +1073,7 @@ pub(crate) mod tests {
     /// Serializes tests that touch the process-global microphone owner/worker state.
     static MIC_TEST_LOCK: Mutex<()> = Mutex::new(());
 
-    /// 同一时刻只给一个会话；放开之后别的会话能用，等着的会话收到通知。
+    /// Only one session may hold the microphone; after release another session can acquire it and waiters are notified.
     /// Uses `open_with` so the test runs even where the platform microphone is unavailable.
     #[test]
     fn one_session_at_a_time() {
