@@ -7,7 +7,9 @@ import { test } from "node:test";
 import {
   applyWhiteLabelEnv,
   buildBrandingForVite,
+  buildProfileFromArgs,
   generateWhiteLabel,
+  profileInfoPlistConfigs,
   tauriArgs,
   WHITE_LABEL_ASSETS_ENV,
   WHITE_LABEL_CONFIG_ENV,
@@ -140,6 +142,38 @@ test("tauri override is forwarded only to build and dev", () => {
   // and must not receive a --config flag they may not accept.
   assert.deepEqual(tauriArgs(["info"], override), ["info"]);
   assert.deepEqual(tauriArgs(["build"], null), ["build"]);
+});
+
+test("profile builds forward the matching macOS Info.plist override", () => {
+  assert.equal(buildProfileFromArgs(["build", "--features", "profile-controller"], {}), "controller");
+  assert.equal(buildProfileFromArgs(["build", "--features=profile-full,profile-agent"], {}), "agent");
+  assert.equal(buildProfileFromArgs(["build"], { AIRHAND_PROFILE: "controller" }), "controller");
+  assert.equal(buildProfileFromArgs(["build"], {}), "full");
+
+  const dir = mkdtempSync(path.join(tmpdir(), "rete-profile-plist-"));
+  try {
+    mkdirSync(path.join(dir, "src-tauri"));
+    writeFileSync(path.join(dir, "src-tauri", "Info.controller.plist"), "<plist/>");
+    writeFileSync(path.join(dir, "src-tauri", "Info.agent.plist"), "<plist/>");
+    const controller = profileInfoPlistConfigs(dir, "controller");
+    assert.equal(controller.length, 1);
+    assert.deepEqual(JSON.parse(controller[0]), {
+      bundle: { macOS: { infoPlist: "Info.controller.plist" } },
+    });
+    assert.deepEqual(profileInfoPlistConfigs(dir, "agent").map((value) => JSON.parse(value)), [
+      { bundle: { macOS: { infoPlist: "Info.agent.plist" } } },
+    ]);
+    assert.deepEqual(profileInfoPlistConfigs(dir, "full"), []);
+    assert.deepEqual(tauriArgs(["build"], "/tmp/identity.json", controller), [
+      "build",
+      "--config",
+      "/tmp/identity.json",
+      "--config",
+      controller[0],
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("vite branding embeds local asset data URLs and identifiers", () => {

@@ -105,6 +105,20 @@ const PROFILE_ROUTE_MODULES: Readonly<Record<string, readonly ModuleRouteId[]>> 
   ] as const),
 });
 
+// Profile-specific lazy route entry overrides. The agent profile is headless:
+// it keeps the terminal route boundary required by the agent seed, but uses a
+// lightweight entry so controller/host UI modules outside the seed are not
+// pulled into the agent bundle. Full/controller/test builds keep the catalog
+// entries unchanged.
+const PROFILE_ROUTE_ENTRIES: Readonly<Record<string, Readonly<Record<string, string>>>> = Object.freeze({
+  agent: Object.freeze({ terminal: "terminal-agent" }),
+});
+
+function routeEntryFor(profile: string, module: ModuleRouteId, entry: string): string {
+  const overrides = PROFILE_ROUTE_ENTRIES[profile];
+  return overrides && overrides[module] ? overrides[module] : entry;
+}
+
 function splitList(value: string | undefined): string[] {
   return (value ?? "").split(/[,\s]+/).map((item) => item.trim()).filter(Boolean);
 }
@@ -151,9 +165,12 @@ export function activeRouteSpecs(selection: BuildProfileSelection) {
   const excluded = new Set<ModuleRouteId>(excludedRouteModuleIds(selection));
   const profileAllowed = new Set<ModuleRouteId>(profileRouteModuleIds(selection));
   const generated = new Set<ModuleId>(APP_REGISTRY);
+  const profile = selection.profile ?? "full";
   return Object.freeze(
     MODULE_ROUTE_CATALOG.filter((spec) =>
       generated.has(spec.module) && profileAllowed.has(spec.module) && !excluded.has(spec.module),
+    ).map((spec) =>
+      Object.freeze({ ...spec, entry: routeEntryFor(profile, spec.module, spec.entry) }),
     ),
   );
 }

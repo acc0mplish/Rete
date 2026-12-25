@@ -90,13 +90,47 @@ export function applyWhiteLabelEnv(env, plan, paths) {
   return next;
 }
 
-export function tauriArgs(args, overridePath) {
-  if (!overridePath) return [...args];
+export function tauriArgs(args, overridePath, extraConfigs = []) {
   const subcommand = args[0];
   if (subcommand === "build" || subcommand === "dev") {
-    return [subcommand, "--config", overridePath, ...args.slice(1)];
+    const forwarded = [];
+    if (overridePath) forwarded.push("--config", overridePath);
+    for (const config of extraConfigs) forwarded.push("--config", config);
+    return [subcommand, ...forwarded, ...args.slice(1)];
   }
   return [...args];
+}
+
+/** Resolves the desktop build profile from Tauri/Cargo CLI flags or env. */
+export function buildProfileFromArgs(args, env = process.env) {
+  const features = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--features" && i + 1 < args.length) {
+      features.push(...String(args[++i]).split(/[,\s]+/).filter(Boolean));
+    } else if (arg.startsWith("--features=")) {
+      features.push(...arg.slice("--features=".length).split(/[,\s]+/).filter(Boolean));
+    }
+  }
+  if (features.includes("profile-agent")) return "agent";
+  if (features.includes("profile-controller")) return "controller";
+  const configured = String(env.AIRHAND_PROFILE ?? env.AIRHAND_BUILD_PROFILE ?? "").trim();
+  if (configured === "agent" || configured === "controller") return configured;
+  return "full";
+}
+
+/**
+ * Returns Tauri CLI `--config` values selecting the profile's macOS Info.plist
+ * extension. The full profile is already configured by tauri.macos.conf.json;
+ * controller/agent override `bundle.macOS.infoPlist` per build profile.
+ */
+export function profileInfoPlistConfigs(clientDir, profile) {
+  if (profile !== "controller" && profile !== "agent") return [];
+  const name = `Info.${profile}.plist`;
+  if (!existsSync(path.join(clientDir, "src-tauri", name))) {
+    throw new Error(`missing macOS profile Info.plist: src-tauri/${name}`);
+  }
+  return [JSON.stringify({ bundle: { macOS: { infoPlist: name } } })];
 }
 
 const ASSET_MIME = {

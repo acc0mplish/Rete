@@ -14,11 +14,17 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateBuildIdentity } from "./build-identity.mjs";
-import { generateWhiteLabel, tauriArgs } from "./white-label.mjs";
+import {
+  buildProfileFromArgs,
+  generateWhiteLabel,
+  profileInfoPlistConfigs,
+  tauriArgs,
+} from "./white-label.mjs";
 
 const clientDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const rawConfig = process.env.AIRHAND_WHITE_LABEL_CONFIG?.trim();
 let args = process.argv.slice(2);
+const profile = buildProfileFromArgs(args, process.env);
 try {
   if (rawConfig) {
     const loaded = generateWhiteLabel({
@@ -26,10 +32,10 @@ try {
       configPathRaw: rawConfig,
       buildRootRaw: process.env.AIRHAND_WHITE_LABEL_ROOT,
     });
-    args = tauriArgs(args, loaded.paths.tauriPath);
+    args = tauriArgs(args, loaded.paths.tauriPath, profileInfoPlistConfigs(clientDir, profile));
   } else {
     const loaded = generateBuildIdentity({ clientDir });
-    args = tauriArgs(args, loaded.paths.tauriPath);
+    args = tauriArgs(args, loaded.paths.tauriPath, profileInfoPlistConfigs(clientDir, profile));
   }
 } catch (error) {
   const label = rawConfig ? "white-label build failed" : "build identity validation failed";
@@ -38,8 +44,14 @@ try {
 }
 
 const bin = process.platform === "win32" ? "tauri.cmd" : "tauri";
+const buildEnv = { ...process.env };
+if (!buildEnv.AIRHAND_PROFILE && !buildEnv.AIRHAND_BUILD_PROFILE && profile !== "full") {
+  // The Tauri beforeBuildCommand runs the frontend profile build; keep it in
+  // sync with the Cargo profile feature passed to the CLI.
+  buildEnv.AIRHAND_PROFILE = profile;
+}
 const env = {
-  ...process.env,
+  ...buildEnv,
   PATH: `${path.join(clientDir, "node_modules", ".bin")}${path.delimiter}${process.env.PATH ?? ""}`,
 };
 const result = spawnSync(bin, args, {

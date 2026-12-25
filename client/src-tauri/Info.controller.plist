@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- macOS usage descriptions for the controller-only profile. The
+     controller reads the local microphone and camera but never captures the
+     local screen, so NSScreenCaptureUsageDescription is not declared. -->
+<plist version="1.0">
+<dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Airhand sends your voice to the remote computer when you turn on the microphone in a connection.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Airhand sends your camera to the remote computer only when you enable camera forwarding.</string>
+</dict>
+</plist>

@@ -772,7 +772,29 @@ def expected_store_permissions(cell: dict, manifests: dict[str, dict]) -> dict[s
     }
 
 
-def parse_repo_store_permissions(repo: Path, platforms: list[str]) -> dict[str, str] | None:
+def macos_profile_plists(repo: Path, profile: str | None) -> list[Path]:
+    """Returns the Info.plist files Tauri merges for the profile build.
+
+    Tauri always merges the base ``Info.plist`` and then the configured
+    ``bundle.macOS.infoPlist`` extension. ``build.rs`` and the Tauri CLI
+    wrapper select ``Info.<profile>.plist`` for the effective profile, so the
+    repository permission check must read the same merge set instead of only
+    the base file.
+    """
+    plist_dir = repo / "client" / "src-tauri"
+    paths = [plist_dir / "Info.plist"]
+    effective = (profile or "full").strip() or "full"
+    profile_plist = plist_dir / f"Info.{effective}.plist"
+    if profile_plist not in paths:
+        paths.append(profile_plist)
+    return paths
+
+
+def parse_repo_store_permissions(
+    repo: Path,
+    platforms: list[str],
+    profile: str | None = None,
+) -> dict[str, str] | None:
     if not (set(platforms) & STORE_PLATFORMS):
         return None
     found: dict[str, str] = {}
@@ -796,15 +818,18 @@ def parse_repo_store_permissions(repo: Path, platforms: list[str]) -> dict[str, 
             if "NSScreenCaptureUsageDescription:" in text:
                 found["ScreenCapture"] = "NSScreenCaptureUsageDescription"
     if "Macos" in platform_set:
-        plist = repo / "client" / "src-tauri" / "Info.plist"
-        if plist.exists():
-            text = plist.read_text(encoding="utf-8")
-            if "NSMicrophoneUsageDescription" in text:
-                found["Microphone"] = "NSMicrophoneUsageDescription"
-            if "NSCameraUsageDescription" in text:
-                found["Camera"] = "NSCameraUsageDescription"
-            if "NSScreenCaptureUsageDescription" in text:
-                found["ScreenCapture"] = "NSScreenCaptureUsageDescription"
+        texts = [
+            path.read_text(encoding="utf-8")
+            for path in macos_profile_plists(repo, profile)
+            if path.exists()
+        ]
+        text = "\n".join(texts)
+        if "<key>NSMicrophoneUsageDescription</key>" in text:
+            found["Microphone"] = "NSMicrophoneUsageDescription"
+        if "<key>NSCameraUsageDescription</key>" in text:
+            found["Camera"] = "NSCameraUsageDescription"
+        if "<key>NSScreenCaptureUsageDescription</key>" in text:
+            found["ScreenCapture"] = "NSScreenCaptureUsageDescription"
     return found
 
 
@@ -1303,7 +1328,9 @@ def run_matrix(
                 continue
             if "criterion_4" not in result:
                 continue
-            actual = parse_repo_store_permissions(store_repo, cell["platforms"])
+            actual = parse_repo_store_permissions(
+                store_repo, cell["platforms"], cell.get("profile")
+            )
             if actual is None:
                 continue
             expected = expected_store_permissions(cell, manifests)

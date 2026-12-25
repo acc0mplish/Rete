@@ -161,7 +161,7 @@ def mutate_profile_matrix(root: Path, fixture: Fixture) -> None:
 
 
 def mutate_store_permissions(root: Path, fixture: Fixture) -> None:
-    path = "client/src-tauri/Info.plist"
+    path = "client/src-tauri/Info.full.plist"
     fixture.replace(path, "<key>NSMicrophoneUsageDescription</key>", "<key>RemovedMicrophoneUsageDescription</key>")
 
 

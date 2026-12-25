@@ -140,6 +140,31 @@ def path_matches(pattern: str, rel: str) -> bool:
     return rel == pattern
 
 
+def nested_container_owners(module_id: str, path: str, manifests: dict[str, dict]) -> list[str]:
+    """Returns co-owners of a directory container declaration.
+
+    A declaration ending in ``/`` is a prefix container. PRD-1 section 7
+    defines prefix overlap so that more specific declarations win and the
+    container owns the residual files. When the container tree contains
+    declarations from other modules, the compiled build tree is shared
+    between the container module and those nested owners; specific excluded
+    paths are still emitted as their own ownership artifacts.
+    """
+    if not path.endswith("/"):
+        return [module_id]
+    owners = [module_id]
+    for other_id, other in sorted(manifests.items()):
+        if other_id == module_id:
+            continue
+        if any(
+            nested != path and nested.startswith(path)
+            for role_paths in other.get("role_code_paths", {}).values()
+            for nested in role_paths
+        ):
+            owners.append(other_id)
+    return owners
+
+
 def selected_units_from_seed(seed: dict) -> dict[str, set[str]]:
     units: dict[str, set[str]] = {}
     for entry in seed.get("units", []):
@@ -292,10 +317,11 @@ def main(argv: list[str] | None = None) -> int:
                 if any(path_matches(path, rel) for rel in compiled_sources):
                     declared_paths.add(path)
         for path in sorted(declared_paths):
+            owners = nested_container_owners(module_id, path, manifests)
             artifacts.append({
                 "kind": "string",
                 "name": path.rstrip("/"),
-                "content": module_id,
+                "content": " ".join(owners),
             })
 
     # Positive markers for selected units with real build evidence.
@@ -309,7 +335,9 @@ def main(argv: list[str] | None = None) -> int:
             artifacts.append({"kind": "symbol", "name": f"{module_id}@{role}"})
 
     # Platform store permissions come from the real platform manifests.
-    actual_permissions = harness.parse_repo_store_permissions(root, cell["platforms"]) or {}
+    actual_permissions = harness.parse_repo_store_permissions(
+        root, cell["platforms"], cell.get("profile")
+    ) or {}
     for _canonical, raw in sorted(actual_permissions.items()):
         artifacts.append({"kind": "permission", "name": raw})
 

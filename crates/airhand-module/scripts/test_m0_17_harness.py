@@ -599,7 +599,7 @@ class BidirectionalArtifactTests(unittest.TestCase):
         self.assertEqual(controller["verdict"], "deferred_fail")
         self.assertFalse(controller["blocking"])
 
-    def test_repo_store_manifest_comparison_flags_deferred_controller_extra(self):
+    def test_repo_store_manifest_comparison_matches_profile_plists(self):
         repo, oracle, manifests, _ = load_inputs()
         bundles = self.macos_bundles(oracle, manifests)
         bundles["controller-macos"] = build_bundle(
@@ -619,9 +619,51 @@ class BidirectionalArtifactTests(unittest.TestCase):
         self.assertEqual(full["criterion_4"]["store_permissions"]["repo_manifests"]["extra"], [])
         controller = result_by_id(report, "controller-macos")
         repo_store = controller["criterion_4"]["store_permissions"]["repo_manifests"]
-        self.assertIn("ScreenCapture", repo_store["extra"])
-        self.assertEqual(controller["verdict"], "deferred_fail")
+        self.assertEqual(repo_store["extra"], [])
+        self.assertEqual(repo_store["missing"], [])
+        self.assertEqual(controller["verdict"], "pass")
         self.assertFalse(controller["blocking"])
+
+    def test_repo_store_permissions_read_profile_plist(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            plist_dir = repo / "client" / "src-tauri"
+            plist_dir.mkdir(parents=True)
+            (plist_dir / "Info.plist").write_text(
+                "<plist><dict><key>LSUIElement</key><true/></dict></plist>",
+                encoding="utf-8",
+            )
+            (plist_dir / "Info.full.plist").write_text(
+                "<plist><dict>"
+                "<key>NSMicrophoneUsageDescription</key><string>mic</string>"
+                "<key>NSCameraUsageDescription</key><string>camera</string>"
+                "<key>NSScreenCaptureUsageDescription</key><string>screen</string>"
+                "</dict></plist>",
+                encoding="utf-8",
+            )
+            (plist_dir / "Info.controller.plist").write_text(
+                "<plist><dict>"
+                "<key>NSMicrophoneUsageDescription</key><string>mic</string>"
+                "<key>NSCameraUsageDescription</key><string>camera</string>"
+                "</dict></plist>",
+                encoding="utf-8",
+            )
+            (plist_dir / "Info.agent.plist").write_text(
+                "<plist><dict/></plist>",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                sorted(H.parse_repo_store_permissions(repo, ["Macos"], "full") or {}),
+                ["Camera", "Microphone", "ScreenCapture"],
+            )
+            self.assertEqual(
+                sorted(H.parse_repo_store_permissions(repo, ["Macos"], "controller") or {}),
+                ["Camera", "Microphone"],
+            )
+            self.assertEqual(
+                H.parse_repo_store_permissions(repo, ["Macos"], "agent"),
+                {},
+            )
 
     def test_action_string_check_and_enforce_gate(self):
         _, oracle, manifests, _ = load_inputs()

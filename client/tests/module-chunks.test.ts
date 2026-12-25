@@ -228,6 +228,29 @@ test("profile builds emit only profile-selected lazy chunk boundaries", () => {
   }
 });
 
+test("agent profile bundles only the headless entry and its selected terminal boundary", () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "rete-agent-headless-"));
+  try {
+    build(outDir, undefined, "agent");
+    const manifest = readManifest(outDir);
+    const sources = new Set(manifest.chunkSources.flatMap((chunk: any) => chunk.sources));
+    assert.deepEqual([...sources].sort(), [
+      "client/src/modules/agent-entry.ts",
+      "client/src/modules/entries/terminal-agent.tsx",
+      "client/src/modules/runtime.ts",
+    ]);
+    const terminal = manifest.boundaries.find((boundary: any) => boundary.module === "terminal");
+    assert.equal(terminal.present, true);
+    assert.equal(terminal.entry, "terminal-agent");
+    assert.ok(terminal.files.some((file: string) => file.endsWith(".js")));
+    assert.equal(manifest.boundaries.filter((boundary: any) => boundary.present).length, 1);
+    assert.ok(!sources.has("client/src/App.tsx"));
+    assert.ok(!sources.has("client/src/lib/riv.ts"));
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
 test("full build emits only profile-selected lazy chunk boundaries", () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "rete-full-"));
   try {

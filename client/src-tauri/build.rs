@@ -118,7 +118,82 @@ fn main() {
         }
         _ => {}
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        profile_info_plist_build(controller, agent);
+    }
     tauri_build::build()
+}
+
+/// Points the effective Tauri configuration at the profile's macOS Info.plist
+/// extension. Tauri always merges `src-tauri/Info.plist`; that base file holds
+/// only common keys, while `Info.<profile>.plist` supplies the usage
+/// descriptions the profile actually ships. The Tauri CLI wrapper passes the
+/// same `bundle.macOS.infoPlist` value for profile bundle builds.
+fn profile_info_plist_build(controller: bool, agent: bool) {
+    use std::path::PathBuf;
+
+    let profile = if controller {
+        "controller"
+    } else if agent {
+        "agent"
+    } else {
+        "full"
+    };
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
+    let manifest_dir =
+        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let base = manifest_dir.join("Info.plist");
+    let profile_name = format!("Info.{profile}.plist");
+    let profile_plist = manifest_dir.join(&profile_name);
+    println!("cargo:rerun-if-changed={}", base.display());
+    println!("cargo:rerun-if-changed={}", profile_plist.display());
+    assert!(
+        profile_plist.is_file(),
+        "missing profile Info.plist: {}",
+        profile_plist.display()
+    );
+
+    let existing = std::env::var("TAURI_CONFIG").ok();
+    let mut value: serde_json::Value = match existing
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        Some(text) => serde_json::from_str(text).unwrap_or_else(|error| {
+            panic!("invalid TAURI_CONFIG before profile Info.plist merge: {error}")
+        }),
+        None => serde_json::Value::Object(serde_json::Map::new()),
+    };
+    let root = value
+        .as_object_mut()
+        .unwrap_or_else(|| panic!("TAURI_CONFIG must be a JSON object"));
+    let bundle = root
+        .entry("bundle")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    let bundle = bundle
+        .as_object_mut()
+        .unwrap_or_else(|| panic!("TAURI_CONFIG bundle must be a JSON object"));
+    let macos = bundle
+        .entry("macOS")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    let macos = macos
+        .as_object_mut()
+        .unwrap_or_else(|| panic!("TAURI_CONFIG bundle.macOS must be a JSON object"));
+    macos.insert(
+        "infoPlist".into(),
+        serde_json::Value::String(profile_name.clone()),
+    );
+
+    let merged = serde_json::to_string(&value).expect("serialize merged Tauri config");
+    std::fs::write(out_dir.join("build_identity_tauri.conf.json"), &merged)
+        .expect("write effective Tauri identity override");
+    std::fs::write(out_dir.join("white_label_tauri.conf.json"), &merged)
+        .expect("write effective Tauri configuration override");
+    // SAFETY: the build script is single-threaded at this point.
+    unsafe {
+        std::env::set_var("TAURI_CONFIG", &merged);
+    }
+    println!("cargo:rustc-env=TAURI_CONFIG={merged}");
 }
 
 /// macOS：远程控制时暂停 AWDL 的助手（src/awdl/helper.c）是一个单独的可执行文件，由 launchd 以 root 身份运行。

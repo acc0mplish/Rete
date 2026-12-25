@@ -103,6 +103,15 @@ function airhandModuleRoutes() {
       }
       return null;
     },
+    transformIndexHtml: {
+      order: "pre" as const,
+      handler(html: string) {
+        // The agent profile is headless: its bundle entry links the profile route
+        // runtime instead of mounting the controller UI shell.
+        if (selection.profile !== "agent") return html;
+        return html.replace("/src/main.tsx", "/src/modules/agent-entry.ts");
+      },
+    },
     load(id: string) {
       if (id === webBackendStubResolvedId) {
         return 'export function webBackend() { throw new Error("web backend is not included in desktop builds"); }\n';
@@ -142,8 +151,11 @@ function airhandModuleRoutes() {
     generateBundle(_options: unknown, bundle: Record<string, any>) {
       const fileNames = Object.keys(bundle).sort();
       const chunks = Object.values(bundle).filter((item: any) => item.type === "chunk") as any[];
+      const activeByModule = new Map(active.map((route) => [route.module, route]));
       const boundaries = MODULE_ROUTE_CATALOG.map((spec) => {
-        const suffix = entrySuffix(spec.entry);
+        const activeSpec = activeByModule.get(spec.module);
+        const entry = activeSpec?.entry ?? spec.entry;
+        const suffix = entrySuffix(entry);
         const entryChunks = chunks.filter((chunk) => {
           const facade = typeof chunk.facadeModuleId === "string" ? chunk.facadeModuleId : "";
           const moduleIds: string[] = Array.isArray(chunk.moduleIds) ? chunk.moduleIds : [];
@@ -156,10 +168,10 @@ function airhandModuleRoutes() {
           if (css) for (const name of css) files.add(name);
         }
         const present = entryChunks.length > 0;
-        if (present !== active.some((route) => route.module === spec.module)) {
+        if (present !== Boolean(activeSpec)) {
           throw new Error(`module route boundary ${spec.module} presence mismatch (present=${present})`);
         }
-        return { module: spec.module, chunk: spec.chunk, entry: spec.entry, present, files: [...files].sort() };
+        return { module: spec.module, chunk: spec.chunk, entry, present, files: [...files].sort() };
       });
       const xtermFiles = fileNames.filter((name) => /xterm/i.test(name));
       const xtermChunks = chunks.filter((chunk) => /xterm/i.test(chunk.code ?? "")).map((chunk) => chunk.fileName);
