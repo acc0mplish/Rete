@@ -135,7 +135,6 @@ dependencies = [
 ]
 
 [[package]]
-[[package]]
 name = "airhand-approval"
 version = "0.5.7"
 dependencies = [
