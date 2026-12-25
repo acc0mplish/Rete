@@ -67,7 +67,7 @@ def run_step(
     steps: list[dict],
 ) -> subprocess.CompletedProcess[str]:
     started = time.monotonic()
-    result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+    result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     steps.append({
         "name": name,
         "command": command,
@@ -102,7 +102,7 @@ def run_profile_seed(
         command.extend(["--exclude", cell["exclusion"]])
     env = sanitized_env({"CARGO_TARGET_DIR": str(root / "target" / "m0-17-seed")})
     started = time.monotonic()
-    result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=600)
+    result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     duration = round(time.monotonic() - started, 3)
     if result.returncode != 0:
         if steps is not None:
