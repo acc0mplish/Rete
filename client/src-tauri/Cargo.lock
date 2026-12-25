@@ -56,6 +56,7 @@ dependencies = [
 name = "airhand"
 version = "0.5.7"
 dependencies = [
+ "airhand-audit",
  "airhand-dock",
  "airhand-entitlement",
  "airhand-link",
@@ -130,6 +131,16 @@ dependencies = [
  "x11rb",
  "xkbcommon",
  "yuvutils-rs",
+]
+
+[[package]]
+name = "airhand-audit"
+version = "0.5.7"
+dependencies = [
+ "airhand-module",
+ "libc",
+ "sha2",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

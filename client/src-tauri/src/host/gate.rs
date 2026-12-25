@@ -20,18 +20,32 @@ use crate::status::StatusHub;
 static VIEW_ONLY: LazyLock<watch::Sender<bool>> =
     LazyLock::new(|| watch::Sender::new(config::settings().host_view_only));
 
-static ENFORCEMENT: LazyLock<Arc<EnforcementHub>> =
-    LazyLock::new(|| Arc::new(EnforcementHub::new()));
+static ENFORCEMENT: LazyLock<Arc<EnforcementHub>> = LazyLock::new(|| {
+    Arc::new(EnforcementHub::with_audit(Arc::new(
+        crate::audit::HostAuditSink::default_host(),
+    )))
+});
 
 /// Host-wide M1 enforcement hub shared by policy, runtime toggles and sessions.
 pub(crate) fn enforcement() -> Arc<EnforcementHub> {
     ENFORCEMENT.clone()
 }
 
+/// Builds an enforcement hub whose durable audit sink writes to `path`.
+#[cfg(test)]
+pub(crate) fn enforcement_with_audit_path(
+    path: impl Into<std::path::PathBuf>,
+) -> Arc<EnforcementHub> {
+    Arc::new(EnforcementHub::with_audit(Arc::new(
+        crate::audit::HostAuditSink::new(path),
+    )))
+}
+
 pub struct DesktopGate {
     identity: Identity,
     pairing: Pairing,
     hub: StatusHub,
+    enforcement: Arc<EnforcementHub>,
 }
 
 /// 配对状态写进 config.toml，托盘里显示配对码、暂停了没有、配对过几个
@@ -62,6 +76,15 @@ fn publish(hub: &StatusHub, state: &PairingState) {
 impl DesktopGate {
     /// 读出 config.toml 里的身份、配对码、配对过的控制端；没有的生成并保存（写不进去的只在这次运行里有效）
     pub fn load(hub: StatusHub) -> Arc<Self> {
+        Self::load_with_enforcement(hub, enforcement())
+    }
+
+    /// Builds the gate with an injected enforcement hub so tests can route durable
+    /// audit records to a temporary path instead of the default host location.
+    pub(crate) fn load_with_enforcement(
+        hub: StatusHub,
+        enforcement: Arc<EnforcementHub>,
+    ) -> Arc<Self> {
         hub.send_modify(|s| s.host.view_only = Some(*VIEW_ONLY.borrow()));
         let saved = config::host_security();
         let identity = match saved.key {
@@ -85,6 +108,7 @@ impl DesktopGate {
             identity,
             pairing,
             hub,
+            enforcement,
         })
     }
 
@@ -156,7 +180,7 @@ impl Gate for DesktopGate {
     }
 
     fn enforcement(&self) -> Option<Arc<EnforcementHub>> {
-        Some(ENFORCEMENT.clone())
+        Some(self.enforcement.clone())
     }
 
     fn identity(&self) -> Identity {
@@ -194,6 +218,7 @@ impl Gate for DesktopGate {
 mod tests {
     use super::*;
     use airhand_link::host::pairing::MAX_FAILURES;
+    use airhand_module::reason::ReasonCode;
 
     /// 名额被占满时，真的握手也被拒绝，控制端不会出现在托盘的列表里；名额放掉之后暂停配对，托盘里看得到
     #[tokio::test]
@@ -268,5 +293,87 @@ mod tests {
         gate.reset();
         assert!(!gate.is_known(&key));
         assert_eq!(hub.borrow().host.paired, 0);
+    }
+
+    struct TestDir(std::path::PathBuf);
+
+    impl TestDir {
+        fn new(label: &str) -> Self {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            use std::time::{SystemTime, UNIX_EPOCH};
+            static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "airhand-gate-audit-{label}-{}-{nanos}-{}",
+                std::process::id(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn denied_supervisor(
+        enforcement: &Arc<EnforcementHub>,
+        session_id: u64,
+    ) -> Vec<airhand_link::enforcement::SubsessionTermination> {
+        use airhand_link::enforcement::{ModuleKey, SnapshotSupervisor};
+        use airhand_module::constraints::Constraints;
+        use airhand_module::decision::Decision;
+        let sink = enforcement.audit_sink().expect("audit sink wired");
+        let mut supervisor = SnapshotSupervisor::new(session_id, Some(sink));
+        supervisor.capture(
+            ModuleKey::module("terminal"),
+            Decision::allow(Constraints::unconstrained()),
+            10,
+        );
+        supervisor.local_runtime_disabled("terminal", 20)
+    }
+
+    #[test]
+    fn enforcement_audit_sink_persists_records_at_injected_path() {
+        let dir = TestDir::new("persist");
+        let audit_path = dir.0.join("audit.log");
+        let hub = crate::status::new_hub();
+        let gate =
+            DesktopGate::load_with_enforcement(hub, enforcement_with_audit_path(&audit_path));
+        let enforcement = gate.enforcement().expect("gate exposes enforcement");
+
+        let terminations = denied_supervisor(&enforcement, 41);
+        assert_eq!(terminations.len(), 1);
+        assert_eq!(terminations[0].audit_error, None);
+
+        let bytes = std::fs::read(&audit_path).unwrap();
+        let verification = airhand_audit::verify_bytes(&bytes);
+        assert!(verification.valid, "{:?}", verification.failures);
+        assert_eq!(verification.complete_frames, 1);
+        assert_eq!(verification.last_reason, ReasonCode::DisabledLocal.as_u8());
+    }
+
+    #[test]
+    fn enforcement_audit_failure_propagates_as_fail_closed() {
+        let dir = TestDir::new("failure");
+        let blocker = dir.0.join("blocker");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        let hub = crate::status::new_hub();
+        let gate = DesktopGate::load_with_enforcement(
+            hub,
+            enforcement_with_audit_path(blocker.join("audit.log")),
+        );
+        let enforcement = gate.enforcement().expect("gate exposes enforcement");
+
+        let terminations = denied_supervisor(&enforcement, 42);
+        assert_eq!(terminations.len(), 1);
+        assert!(terminations[0].audit_error.is_some());
+        assert_eq!(terminations[0].refusal_reason, ReasonCode::AuditUnavailable);
     }
 }

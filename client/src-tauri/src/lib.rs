@@ -19,6 +19,7 @@
 // 最先声明：其它模块都要用到 `tr!`
 #[macro_use]
 mod i18n;
+mod audit;
 #[cfg(target_os = "macos")]
 mod awdl;
 mod build_info;
