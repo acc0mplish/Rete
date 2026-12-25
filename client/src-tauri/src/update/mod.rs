@@ -16,6 +16,7 @@
 //! * 通道、加速源、自动检查记在 config.toml 的 `update_channel`、`update_proxy`、`check_updates` 里（见 [`crate::config`]）。
 //!   下载的文件放在临时目录里，之后启动时删掉。没有授权安装时，本次运行里重试会重新校验、复用安装包。
 
+mod brand;
 mod install;
 mod manifest;
 
@@ -305,6 +306,20 @@ pub fn pick(
     repo: &str,
     suffix: &str,
 ) -> Option<Release> {
+    pick_named(releases, channel, current, repo, |v| {
+        Some(format!("Airhand_{v}_{suffix}"))
+    })
+}
+
+/// Like [`pick`] but takes the asset name renderer, so a white-label build can
+/// discover assets rendered from its brand/profile/version/target template.
+pub(super) fn pick_named(
+    releases: Vec<GhRelease>,
+    channel: Channel,
+    current: &Version,
+    repo: &str,
+    asset_name: impl Fn(&Version) -> Option<String>,
+) -> Option<Release> {
     let download = format!("https://github.com/{repo}/releases/download/");
     let page = format!("https://github.com/{repo}/releases/");
     releases
@@ -316,7 +331,7 @@ pub fn pick(
             if (channel == Channel::Stable && pre) || v <= *current {
                 return None;
             }
-            let name = format!("Airhand_{v}_{suffix}");
+            let name = asset_name(&v)?;
             let a = r.assets.iter().find(|a| a.name == name)?;
             if !a.browser_download_url.starts_with(&download) {
                 return None;
@@ -1210,6 +1225,408 @@ mod tests {
         for f in [file, again] {
             std::fs::remove_dir_all(f.path.parent().unwrap()).unwrap();
         }
+    }
+
+    // ───────────────────── white-label brand update trust ─────────────────────
+
+    struct TestKey {
+        pair: ring::signature::EcdsaKeyPair,
+        spki: String,
+        key_id: airhand_module::identity::KeyId,
+        key_id_hex: String,
+    }
+
+    fn test_key() -> TestKey {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use ring::rand::SystemRandom;
+        use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
+        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng)
+            .unwrap();
+        let point = pair.public_key().as_ref();
+        let der = [brand::P256_SPKI_PREFIX, point].concat();
+        let key_id = brand::key_id_from_point(point);
+        TestKey {
+            spki: STANDARD.encode(der),
+            key_id_hex: airhand_entitlement::hex::encode(key_id.as_bytes()),
+            key_id,
+            pair,
+        }
+    }
+
+    impl TestKey {
+        fn envelope(&self, payload: &serde_json::Value) -> String {
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            use ring::rand::SystemRandom;
+            let text = serde_json::to_string(payload).unwrap();
+            let rng = SystemRandom::new();
+            let signature = self.pair.sign(&rng, text.as_bytes()).unwrap();
+            serde_json::json!({
+                "payload": text,
+                "signature": STANDARD.encode(signature.as_ref()),
+            })
+            .to_string()
+        }
+    }
+
+    fn palette() -> serde_json::Value {
+        serde_json::json!({
+            "accent": "#3366ff",
+            "background": "#ffffff",
+            "foreground": "#111111",
+            "surface": "#f5f5f5",
+            "on_accent": "#ffffff",
+            "danger": "#cc0000",
+        })
+    }
+
+    fn brand_config_json(brand_id: &str, profile: &str, key_id: &str) -> String {
+        serde_json::json!({
+            "schema_version": 1,
+            "brand_id": brand_id,
+            "profile": profile,
+            "display_name": format!("{brand_id} Remote"),
+            "icon_asset": format!("assets/brand/{brand_id}-icon.png"),
+            "theme": { "light": palette(), "dark": palette() },
+            "bundle_id": format!("com.{brand_id}.remote"),
+            "application_id": format!("com.{brand_id}.remote.android"),
+            "data_path": format!("{brand_id}_remote"),
+            "service_identifier": format!("{brand_id}_remote_service"),
+            "virtual_device_identifier": format!("{brand_id}_remote_display"),
+            "update_channel": format!("stable-{brand_id}-{profile}"),
+            "update_asset_name": "Brand_{version}_{profile}_{brand}_{target}",
+            "update_signing_key_id": key_id,
+            "default_server": format!("relay.{brand_id}.example:4433"),
+        })
+        .to_string()
+    }
+
+    fn brand_payload(
+        version: &str,
+        key_id: &str,
+        brand_id: &str,
+        profile: &str,
+        channel: &str,
+        asset_name: &str,
+    ) -> serde_json::Value {
+        use sha2::{Digest, Sha256};
+        let sha = airhand_entitlement::hex::encode(&Sha256::digest(b"abc"));
+        let mut assets = serde_json::Map::new();
+        assets.insert(
+            asset_name.to_owned(),
+            serde_json::json!({ "size": 3, "sha256": sha }),
+        );
+        serde_json::json!({
+            "format": "airhand-update-v1",
+            "repo": REPO,
+            "version": version,
+            "prerelease": false,
+            "brand_id": brand_id,
+            "profile": profile,
+            "channel": channel,
+            "signing_key_id": key_id,
+            "assets": assets,
+        })
+    }
+
+    fn candidate_for(version: &str, asset_name: &str) -> Release {
+        Release {
+            version: version.to_owned(),
+            prerelease: false,
+            page: String::new(),
+            asset: Asset {
+                name: asset_name.to_owned(),
+                url: String::new(),
+                size: 3,
+                sha256: None,
+                sums: None,
+            },
+        }
+    }
+
+    #[test]
+    fn white_label_update_requires_brand_trust_and_base_manifests_stay_compatible() {
+        use sha2::{Digest, Sha256};
+
+        let acme = test_key();
+        let config = brand_config_json("acme", "full", &acme.key_id_hex);
+        let trust = brand::BrandTrust::from_config_json(&config, &acme.spki).unwrap();
+        let asset = trust.render_asset_name("1.2.3", SUFFIX).unwrap();
+        assert_eq!(asset, format!("Brand_1.2.3_full_acme_{SUFFIX}"));
+        let payload = brand_payload(
+            "1.2.3",
+            &acme.key_id_hex,
+            "acme",
+            "full",
+            "stable-acme-full",
+            &asset,
+        );
+        let signed = acme.envelope(&payload);
+        let candidate = candidate_for("1.2.3", &asset);
+        let verified = manifest::verify_with(
+            &signed,
+            &acme.spki,
+            REPO,
+            &candidate,
+            SUFFIX,
+            "",
+            Some(&trust),
+        )
+        .unwrap();
+        assert_eq!(verified.asset.name, asset);
+        let digest: [u8; 32] = Sha256::digest(b"abc").into();
+        assert_eq!(verified.asset.sha256, Some(digest));
+
+        // Base builds keep the legacy manifest and reject branded artifacts.
+        let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+        let key = fixture["key"].as_str().unwrap();
+        let base_candidate = pick(
+            vec![release("v1.2.3", false, true)],
+            Channel::Stable,
+            &Version::parse("1.0.0").unwrap(),
+            REPO,
+            SUFFIX,
+        )
+        .unwrap();
+        let base =
+            manifest::verify_with(FIXTURE, key, REPO, &base_candidate, SUFFIX, "", None).unwrap();
+        assert_eq!(base.asset.name, format!("Airhand_1.2.3_{SUFFIX}"));
+        assert!(
+            manifest::verify_with(&signed, &acme.spki, REPO, &candidate, SUFFIX, "", None)
+                .is_none()
+        );
+        // A base manifest is not a branded update.
+        assert!(
+            manifest::verify_with(
+                FIXTURE,
+                key,
+                REPO,
+                &base_candidate,
+                SUFFIX,
+                "",
+                Some(&trust)
+            )
+            .is_none()
+        );
+        // Invalid embedded config or mismatched key fails closed at construction.
+        let mismatch = brand_config_json("acme", "full", &"11".repeat(16));
+        assert!(matches!(
+            brand::BrandTrust::from_config_json(&mismatch, &acme.spki),
+            Err(brand::BrandTrustError::ConfigKeyMismatch { .. })
+        ));
+        assert!(matches!(
+            brand::BrandTrust::from_config_json(&config, "not a key"),
+            Err(brand::BrandTrustError::InvalidUpdateKey)
+        ));
+    }
+
+    #[test]
+    fn white_label_update_rejects_cross_brand_profile_channel_key_and_asset() {
+        use airhand_module::entitlement::{BrandUpdateError, UpdateArtifact};
+        use airhand_module::profile::Profile;
+
+        let acme = test_key();
+        let beta = test_key();
+        let config = brand_config_json("acme", "full", &acme.key_id_hex);
+        let trust = brand::BrandTrust::from_config_json(&config, &acme.spki).unwrap();
+        let asset = trust.render_asset_name("1.2.3", SUFFIX).unwrap();
+        let candidate = candidate_for("1.2.3", &asset);
+        let rejects = |payload: serde_json::Value| {
+            let signed = acme.envelope(&payload);
+            manifest::verify_with(
+                &signed,
+                &acme.spki,
+                REPO,
+                &candidate,
+                SUFFIX,
+                "",
+                Some(&trust),
+            )
+            .is_none()
+        };
+
+        // Cross-brand metadata, cross-branch asset, wrong profile, channel and key ID.
+        assert!(rejects(brand_payload(
+            "1.2.3",
+            &acme.key_id_hex,
+            "beta",
+            "full",
+            "stable-acme-full",
+            &asset
+        )));
+        let beta_asset = format!("Brand_1.2.3_full_beta_{SUFFIX}");
+        assert!(rejects(brand_payload(
+            "1.2.3",
+            &acme.key_id_hex,
+            "acme",
+            "full",
+            "stable-acme-full",
+            &beta_asset
+        )));
+        let controller_asset = format!("Brand_1.2.3_controller_acme_{SUFFIX}");
+        assert!(rejects(brand_payload(
+            "1.2.3",
+            &acme.key_id_hex,
+            "acme",
+            "controller",
+            "stable-acme-controller",
+            &controller_asset
+        )));
+        assert!(rejects(brand_payload(
+            "1.2.3",
+            &acme.key_id_hex,
+            "acme",
+            "full",
+            "stable-beta-full",
+            &asset
+        )));
+        assert!(rejects(brand_payload(
+            "1.2.3",
+            &beta.key_id_hex,
+            "acme",
+            "full",
+            "stable-acme-full",
+            &asset
+        )));
+
+        // A brand B signature does not verify under brand A's registered key.
+        let cross_signed = beta.envelope(&brand_payload(
+            "1.2.3",
+            &beta.key_id_hex,
+            "beta",
+            "full",
+            "stable-beta-full",
+            &beta_asset,
+        ));
+        assert!(
+            manifest::verify_with(
+                &cross_signed,
+                &acme.spki,
+                REPO,
+                &candidate,
+                SUFFIX,
+                "",
+                Some(&trust)
+            )
+            .is_none()
+        );
+
+        // Direct trust check reports the exact asset binding rejection.
+        let artifact = UpdateArtifact {
+            brand_id: "acme".to_owned(),
+            profile: Profile::Full,
+            channel: "stable-acme-full".to_owned(),
+            asset_name: beta_asset,
+            version: "1.2.3".to_owned(),
+            target: SUFFIX.to_owned(),
+            signing_key_id: acme.key_id,
+        };
+        assert!(matches!(
+            trust.accept(&artifact),
+            Err(BrandUpdateError::AssetNameMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn updater_discovers_and_verifies_brand_bound_release() {
+        use sha2::{Digest, Sha256};
+        use ureq::http::{Request, Response};
+        use ureq::middleware::MiddlewareNext;
+
+        let acme = test_key();
+        let config = brand_config_json("acme", "full", &acme.key_id_hex);
+        let trust = brand::BrandTrust::from_config_json(&config, &acme.spki).unwrap();
+        let asset = trust.render_asset_name("1.2.3", ASSET_SUFFIX).unwrap();
+        let payload = brand_payload(
+            "1.2.3",
+            &acme.key_id_hex,
+            "acme",
+            "full",
+            "stable-acme-full",
+            &asset,
+        );
+        let signed = acme.envelope(&payload);
+        let base = format!("https://github.com/{REPO}/releases");
+        let hint = serde_json::json!({
+            "tag_name": "v1.2.3",
+            "html_url": format!("{base}/tag/v1.2.3"),
+            "assets": [{
+                "name": asset,
+                "browser_download_url": format!("{base}/download/v1.2.3/{asset}"),
+                "size": 3,
+                "digest": format!("sha256:{}", "ba".repeat(32)),
+            }],
+        })
+        .to_string();
+        let make_agent = |hint: String, manifest_body: String| {
+            ureq::Agent::config_builder()
+                .middleware(move |req: Request<ureq::SendBody>, _: MiddlewareNext| {
+                    let body = match req.uri().path() {
+                        p if p.ends_with("/latest") => hint.clone(),
+                        p if p.ends_with("/Airhand-update.json") => manifest_body.clone(),
+                        p if p.ends_with(ASSET_SUFFIX) => "abc".to_owned(),
+                        p => panic!("unexpected request: {p}"),
+                    };
+                    Ok(Response::new(ureq::Body::builder().data(body)))
+                })
+                .build()
+                .new_agent()
+        };
+        let current = Version::parse("1.2.2").unwrap();
+        let agent = make_agent(hint.clone(), signed.clone());
+        let found = install::check_with(
+            &agent,
+            REPO,
+            Channel::Stable,
+            &current,
+            "",
+            Some(&acme.spki),
+            Some(&trust),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(found.asset.name, asset);
+        let digest: [u8; 32] = Sha256::digest(b"abc").into();
+        assert_eq!(found.asset.sha256, Some(digest));
+
+        // A manifest claiming another brand fails closed.
+        let cross = acme.envelope(&brand_payload(
+            "1.2.3",
+            &acme.key_id_hex,
+            "beta",
+            "full",
+            "stable-acme-full",
+            &asset,
+        ));
+        let agent = make_agent(hint.clone(), cross);
+        assert_eq!(
+            install::check_with(
+                &agent,
+                REPO,
+                Channel::Stable,
+                &current,
+                "",
+                Some(&acme.spki),
+                Some(&trust)
+            ),
+            Err(UpdateProblem::Manifest)
+        );
+
+        // White-label builds require their registered update key.
+        let agent = make_agent(hint, signed);
+        assert_eq!(
+            install::check_with(
+                &agent,
+                REPO,
+                Channel::Stable,
+                &current,
+                "",
+                None,
+                Some(&trust)
+            ),
+            Err(UpdateProblem::Manifest)
+        );
     }
 
     #[test]

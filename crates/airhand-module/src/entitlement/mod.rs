@@ -33,7 +33,9 @@ pub use token::{
     ProductToken, ProductTokenDraft, TOKEN_ARRAY_LEN, TOKEN_BODY_ARRAY_LEN, TokenError,
     TokenTarget, TrustedIssuer, verify_token,
 };
-pub use update::{BrandUpdateError, BrandUpdateKey, BrandUpdateTrust, UpdateArtifact};
+pub use update::{
+    BrandUpdateError, BrandUpdateKey, BrandUpdateTrust, UpdateArtifact, accept_brand_update,
+};
 pub use white_label::{
     AppInfo, BASE_APPLICATION_ID, BASE_BUNDLE_ID, BASE_DATA_PATH, BASE_DISPLAY_NAME,
     BASE_SERVICE_IDENTIFIER, BASE_VIRTUAL_DEVICE_IDENTIFIER, BrandTheme, MANUFACTURER,

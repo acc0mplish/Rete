@@ -1,4 +1,23 @@
 fn main() {
+    // White-label build setting (optional). When AIRHAND_WHITE_LABEL_CONFIG names
+    // the single white-label JSON document, embed a copy at compile time so the
+    // updater can enforce brand/profile/channel/key trust without runtime files.
+    println!("cargo:rustc-check-cfg=cfg(airhand_white_label)");
+    println!("cargo:rerun-if-env-changed=AIRHAND_WHITE_LABEL_CONFIG");
+    match std::env::var("AIRHAND_WHITE_LABEL_CONFIG") {
+        Ok(path) if !path.trim().is_empty() => {
+            println!("cargo:rerun-if-changed={path}");
+            let bytes = std::fs::read(&path).unwrap_or_else(|error| {
+                panic!("failed to read AIRHAND_WHITE_LABEL_CONFIG {path}: {error}")
+            });
+            let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"))
+                .join("white-label.json");
+            std::fs::write(&out, bytes).expect("failed to write embedded white-label config");
+            println!("cargo:rustc-cfg=airhand_white_label");
+        }
+        _ => {}
+    }
+
     // Media Foundation 延迟加载：Windows N/KN 版（未装媒体功能包）没有 mfplat.dll，
     // 延迟加载后程序仍能启动，并自动回退到软件编码。
     let target = std::env::var("TARGET").unwrap_or_default();

@@ -287,54 +287,88 @@ impl BrandUpdateTrust {
         config: &WhiteLabelConfig,
         artifact: &UpdateArtifact,
     ) -> Result<&'a BrandUpdateKey, BrandUpdateError> {
-        config.validate().map_err(BrandUpdateError::InvalidConfig)?;
-        if artifact.brand_id != config.brand_id {
-            return Err(BrandUpdateError::OtherBrand {
-                expected: config.brand_id.clone(),
-                actual: artifact.brand_id.clone(),
-            });
-        }
-        if artifact.profile != config.profile {
-            return Err(BrandUpdateError::ProfileMismatch {
-                expected: config.profile,
-                actual: artifact.profile,
-            });
-        }
-        if artifact.channel != config.update_channel {
-            return Err(BrandUpdateError::ChannelMismatch {
-                expected: config.update_channel.clone(),
-                actual: artifact.channel.clone(),
-            });
-        }
+        check_artifact_header(config, artifact)?;
         let entry =
             self.key_for(&config.brand_id)
                 .ok_or_else(|| BrandUpdateError::UnknownBrand {
                     brand_id: config.brand_id.clone(),
                 })?;
-        if config.update_signing_key_id != entry.key_id {
-            return Err(BrandUpdateError::ConfigKeyMismatch {
-                expected: entry.key_id,
-                actual: config.update_signing_key_id,
-            });
-        }
-        if artifact.signing_key_id != entry.key_id {
-            return Err(BrandUpdateError::UntrustedKey {
-                expected: entry.key_id,
-                actual: artifact.signing_key_id,
-            });
-        }
-        let expected = config
-            .render_update_asset_name(&artifact.version, &artifact.target)
-            .ok_or_else(|| BrandUpdateError::InvalidAssetComponent {
-                version: artifact.version.clone(),
-                target: artifact.target.clone(),
-            })?;
-        if artifact.asset_name != expected {
-            return Err(BrandUpdateError::AssetNameMismatch {
-                expected,
-                actual: artifact.asset_name.clone(),
-            });
-        }
+        check_registered_key(config, artifact, entry.key_id)?;
         Ok(entry)
     }
+}
+
+/// Checks that `artifact` is bound to `config` and to the brand update key
+/// `registered_key_id`.
+///
+/// This is the key-material-agnostic half of [`BrandUpdateTrust::accept`]:
+/// adapters whose update signature keys are not represented by
+/// [`BrandUpdateKey`] (for example the client's ECDSA P-256 update key) pass
+/// the key ID derived from their registered key. The validation order matches
+/// [`BrandUpdateTrust::accept`] after brand lookup.
+pub fn accept_brand_update(
+    config: &WhiteLabelConfig,
+    artifact: &UpdateArtifact,
+    registered_key_id: KeyId,
+) -> Result<(), BrandUpdateError> {
+    check_artifact_header(config, artifact)?;
+    check_registered_key(config, artifact, registered_key_id)
+}
+
+fn check_artifact_header(
+    config: &WhiteLabelConfig,
+    artifact: &UpdateArtifact,
+) -> Result<(), BrandUpdateError> {
+    config.validate().map_err(BrandUpdateError::InvalidConfig)?;
+    if artifact.brand_id != config.brand_id {
+        return Err(BrandUpdateError::OtherBrand {
+            expected: config.brand_id.clone(),
+            actual: artifact.brand_id.clone(),
+        });
+    }
+    if artifact.profile != config.profile {
+        return Err(BrandUpdateError::ProfileMismatch {
+            expected: config.profile,
+            actual: artifact.profile,
+        });
+    }
+    if artifact.channel != config.update_channel {
+        return Err(BrandUpdateError::ChannelMismatch {
+            expected: config.update_channel.clone(),
+            actual: artifact.channel.clone(),
+        });
+    }
+    Ok(())
+}
+
+fn check_registered_key(
+    config: &WhiteLabelConfig,
+    artifact: &UpdateArtifact,
+    registered_key_id: KeyId,
+) -> Result<(), BrandUpdateError> {
+    if config.update_signing_key_id != registered_key_id {
+        return Err(BrandUpdateError::ConfigKeyMismatch {
+            expected: registered_key_id,
+            actual: config.update_signing_key_id,
+        });
+    }
+    if artifact.signing_key_id != registered_key_id {
+        return Err(BrandUpdateError::UntrustedKey {
+            expected: registered_key_id,
+            actual: artifact.signing_key_id,
+        });
+    }
+    let expected = config
+        .render_update_asset_name(&artifact.version, &artifact.target)
+        .ok_or_else(|| BrandUpdateError::InvalidAssetComponent {
+            version: artifact.version.clone(),
+            target: artifact.target.clone(),
+        })?;
+    if artifact.asset_name != expected {
+        return Err(BrandUpdateError::AssetNameMismatch {
+            expected,
+            actual: artifact.asset_name.clone(),
+        });
+    }
+    Ok(())
 }

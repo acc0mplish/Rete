@@ -5,9 +5,11 @@
   the M4 implementation decisions, validation rules and remaining open
   decisions.
 - Status: pure core (`crates/airhand-module/src/entitlement/`), adapter
-  (`crates/airhand-entitlement/`) and local fixture tool are implemented.
-  Hosted issuance, pricing and several client/product integration items
-  remain open, so issue #33 stays open.
+  (`crates/airhand-entitlement/`), local fixture tool and the desktop client
+  P-256 updater's brand/profile/channel/key-id and asset binding checks are
+  implemented. Hosted issuance, pricing, release-workflow wiring for
+  white-label jobs and several client/product integration items remain open,
+  so issue #33 stays open.
 
 ## 1. Product token byte format (M4 decision)
 
@@ -164,10 +166,50 @@ size check cannot bypass the cap.
   `brand_id`, `profile`, `version` and `target`; cross-brand and
   cross-profile asset names are rejected.
 - Tests use real Ed25519 keys to prove brand A signatures do not verify under
-  brand B's key. The production client update manifest wire format (existing
-  ECDSA P-256 `airhand-update-v1` JSON envelope) is not changed by this work;
-  wiring the trust registry into the client update path remains integration
-  work.
+  brand B's key.
+
+### Client updater wiring (P-256 envelope)
+
+The desktop updater (`client/src-tauri/src/update/`) keeps the existing ECDSA
+P-256 `airhand-update-v1` JSON envelope and base-product behavior intact and
+adds the brand binding checks on top:
+
+- White-label builds embed the single white-label build setting through the
+  build-time env `AIRHAND_WHITE_LABEL_CONFIG` (`build.rs` copies the JSON to
+  `OUT_DIR`; the client loads and validates it with
+  `airhand-entitlement::parse_white_label_config_json`). The existing
+  `AIRHAND_UPDATE_PUBLIC_KEY` must be that brand's registered P-256 update
+  public key. Missing or invalid embedded config or a key/config key-ID
+  mismatch fails updates closed (`UpdateProblem::Manifest`).
+- P-256 brand update key ID contract: first 16 bytes of SHA-256 over the raw
+  uncompressed SEC1 public key point (`0x04 || x || y`, 65 bytes) carried by
+  the SPKI key. It must equal `update_signing_key_id` in the build setting
+  and `signing_key_id` in the signed manifest. The committed fixture key
+  derives `739634a4b02963ce80428bb5c9f186ef` (asserted by both Rust and Node
+  tests). Key IDs use the same truncated SHA-256 rule as
+  `BrandUpdateKey::new`, applied to the P-256 key bytes carried by the
+  updater.
+- Signed manifest schema extension: optional fields `brand_id`, `profile`,
+  `channel` and `signing_key_id` inside the same P-256-signed payload
+  (`format` remains `airhand-update-v1`). Branded artifacts must carry all
+  four; base builds reject any manifest carrying them, so a branded artifact
+  cannot install onto the base product. Base payload bytes are unchanged
+  (the existing fixture and tests still verify byte-for-byte).
+- White-label builds discover release assets from the config's
+  `update_asset_name` template rendered with version and platform target,
+  verify the envelope under the embedded brand key, then call
+  `accept_brand_update` (the key-material-agnostic half shared with
+  `BrandUpdateTrust::accept`). Cross-brand metadata, asset, profile, channel
+  or signing key ID is rejected and maps to `UpdateProblem::Manifest`.
+- The shared `.github/scripts/sign-update.mjs` emits the four brand fields and
+  rendered asset names only when `AIRHAND_WHITE_LABEL_CONFIG` is set; base
+  output remains unchanged. Its CLI computes the same key ID from
+  `AIRHAND_UPDATE_PUBLIC_KEY` and rejects a build setting whose
+  `update_signing_key_id` does not match before signing.
+- Remaining for white-label updates: release-workflow per-brand jobs (config
+  file, key secrets, repository/channel selection), brand signing key custody
+  and rotation, and runtime wiring of the build setting's other identifiers
+  and `ui.branding` theme. No hosted service is required.
 
 ## 5. Issuance helper (local fixture tool)
 
@@ -227,9 +269,19 @@ airhand-entitlement-tool verify --token <path> --now <unix-sec> \
 - Default server is `host[:port]` (matching the base client `AIRHAND_SERVER`
   authority format) rather than a URL with scheme; scheme/path/userinfo are
   rejected to avoid ambiguity with the relay certificate fingerprint settings.
-- White-label update trust registry kept in pure core; real signature bytes
-  for the existing client updater remain P-256 JSON and are not redefined
-  here.
+- White-label update trust registry kept in pure core; the client updater
+  keeps its real P-256 JSON signature envelope and supplies a key-material
+  agnostic registered key ID to the shared binding checks.
+- P-256 brand update key ID is SHA-256 over the raw uncompressed SEC1 point
+  (first 16 bytes): mirrors the identity key-ID rule over actual key bytes,
+  while Node and Rust derive it directly from the existing Base64 SPKI value
+  without introducing a new key/certificate format.
+- Manifest brand fields are optional and base builds reject any branded
+  manifest: keeps existing base payload bytes and the shared fixture
+  byte-identical, and prevents cross-installation from brand to base.
+- White-label build setting is embedded at build time and validated at
+  updater use; invalid config or key mismatch fails closed to
+  `UpdateProblem::Manifest` without runtime files or network calls.
 - Expiry hook dispatch takes the verdict and manifests directly instead of
   reading the registry: the M4 checker owns verification and passes the
   declarations it has loaded, keeping the no-cut effect adjacent to the
@@ -272,16 +324,18 @@ airhand-entitlement-tool verify --token <path> --now <unix-sec> \
   client/runtime integration and issue #33 stays open for it.
 - Client integration for M4 acceptance: the desktop and web `appInfo`
   payloads source the product display name, fixed manufacturer, MIT
-  copyright/notice and actual identifiers from `AppInfo::base`; the about
-  screen always renders attribution and identifiers; the desktop client now
+  copyright/notice and actual identifiers from `AppInfo::base`, and the
+  about screen always renders attribution and identifiers; the desktop client
   loads an optional offline token file and exposes entitlement state plus the
   default-theme fallback reason in `appInfo` and the `ui.branding` settings
-  row. Still pending: wiring token distribution, trusted issuer provisioning,
-  organization/device IDs and build-time white-label settings into a shipping
-  configuration source (current desktop inputs are the documented
-  `AIRHAND_ENTITLEMENT_*` environment variables), applying the branded theme
-  palette itself, and enforcing brand update key trust in the existing P-256
-  updater.
+  row; the desktop P-256 updater enforces brand/profile/channel/key-id and
+  asset trust for embedded white-label build settings (base builds unchanged).
+  Still pending: wiring token distribution, trusted issuer provisioning,
+  organization/device IDs and white-label build settings for single-source
+  identifiers into a shipping configuration source (current desktop inputs
+  are the documented `AIRHAND_ENTITLEMENT_*` environment variables and
+  `AIRHAND_WHITE_LABEL_CONFIG`), applying the branded theme palette itself,
+  and per-brand release-workflow jobs.
 - The app-info screen shows `brandId`/`defaultServer` only through the
   future white-label build wiring; base builds emit both as `null`. Base
   `appInfo` and web console emit `entitlement.state = "absent"` with the

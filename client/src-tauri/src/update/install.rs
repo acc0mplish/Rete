@@ -20,7 +20,8 @@ use sha2::{Digest, Sha256};
 use tracing::{debug, warn};
 
 use super::{
-    ASSET_SUFFIX, Asset, Channel, GhRelease, Release, UpdateProblem, manifest, pick, sum_of,
+    ASSET_SUFFIX, Asset, Channel, GhRelease, Release, UpdateProblem, brand::BrandTrust, manifest,
+    pick, pick_named, sum_of,
 };
 
 /// 下载目录的前缀（见 [`download_root`]）
@@ -182,6 +183,30 @@ pub(super) fn check(
     proxy: &str,
     key: Option<&str>,
 ) -> Result<Option<Release>, UpdateProblem> {
+    let brand = match manifest::brand_trust() {
+        Ok(brand) => brand,
+        Err(error) => {
+            debug!(%error, "invalid embedded white-label update trust");
+            return Err(UpdateProblem::Manifest);
+        }
+    };
+    check_with(agent, repo, channel, current, proxy, key, brand.as_ref())
+}
+
+/// [`check`] with an explicit brand trust binding (used by white-label tests).
+pub(super) fn check_with(
+    agent: &ureq::Agent,
+    repo: &str,
+    channel: Channel,
+    current: &semver::Version,
+    proxy: &str,
+    key: Option<&str>,
+    brand: Option<&BrandTrust>,
+) -> Result<Option<Release>, UpdateProblem> {
+    // A white-label build must verify under its registered brand update key.
+    if brand.is_some() && key.is_none() {
+        return Err(UpdateProblem::Manifest);
+    }
     if !proxy.is_empty()
         && (key.is_none() || super::normalize_proxy(proxy).as_deref() != Some(proxy))
     {
@@ -189,7 +214,13 @@ pub(super) fn check(
     }
     let list = releases(agent, repo, channel, proxy)
         .map_err(|detail| UpdateProblem::Network { detail })?;
-    let Some(candidate) = pick(list, channel, current, repo, ASSET_SUFFIX) else {
+    let candidate = match brand {
+        Some(trust) => pick_named(list, channel, current, repo, |v| {
+            trust.render_asset_name(&v.to_string(), ASSET_SUFFIX)
+        }),
+        None => pick(list, channel, current, repo, ASSET_SUFFIX),
+    };
+    let Some(candidate) = candidate else {
         return Ok(None);
     };
     let Some(key) = key else {
@@ -214,7 +245,7 @@ pub(super) fn check(
         .limit(64 << 10)
         .read_to_string()
         .map_err(net)?;
-    manifest::verify(&text, key, repo, &candidate, ASSET_SUFFIX, proxy)
+    manifest::verify_with(&text, key, repo, &candidate, ASSET_SUFFIX, proxy, brand)
         .map(Some)
         .ok_or(UpdateProblem::Manifest)
 }

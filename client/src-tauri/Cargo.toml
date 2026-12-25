@@ -33,6 +33,7 @@ pkg-config = "0.3"
 
 [dependencies]
 airhand-module = { path = "../../crates/airhand-module" }
+# M4 white-label build setting loader for brand update trust (see src/update/brand.rs)
 airhand-entitlement = { path = "../../crates/airhand-entitlement" }
 airhand-proto = { path = "../../crates/airhand-proto" }
 # RIV 收发共用 Hybrid；Core 由 Hybrid 引入。

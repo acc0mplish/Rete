@@ -1,12 +1,22 @@
 //! 发布者在 CI 签名（.github/scripts/sign-update.mjs）。GitHub API 只用于发现候选版本。
 //! 不信任镜像给出的链接、大小或摘要；验签后从仓库、版本和本机平台重建下载地址。
+//!
+//! White-label builds add optional signed brand fields to the same
+//! `airhand-update-v1` P-256 JSON envelope (`brand_id`, `profile`, `channel`,
+//! `signing_key_id`). Base manifests keep the original shape and asset name
+//! (`Airhand_<version>_<target>`); branded manifests must match the embedded
+//! white-label build setting and the brand's registered update key.
 
 use std::collections::HashMap;
 
+use airhand_module::entitlement::UpdateArtifact;
+use airhand_module::identity::KeyId;
+use airhand_module::profile::Profile;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ring::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
 use serde::Deserialize;
 
+use super::brand::{self, BrandTrust, BrandTrustError, p256_point_from_spki};
 use super::{Asset, Release};
 
 pub(super) const PUBLIC_KEY: Option<&str> = match option_env!("AIRHAND_UPDATE_PUBLIC_KEY") {
@@ -27,6 +37,18 @@ struct Manifest {
     version: String,
     prerelease: bool,
     assets: HashMap<String, File>,
+    /// White-label brand ID; absent on base manifests.
+    #[serde(default)]
+    brand_id: Option<String>,
+    /// White-label build profile; absent on base manifests.
+    #[serde(default)]
+    profile: Option<String>,
+    /// White-label update channel (`{stable|prerelease}-{brand}-{profile}`).
+    #[serde(default)]
+    channel: Option<String>,
+    /// Brand update signing key ID (32 hex chars); absent on base manifests.
+    #[serde(default)]
+    signing_key_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -35,7 +57,20 @@ struct File {
     sha256: String,
 }
 
-/// `candidate` 来自 pick，只用它的语义化版本和预发布标记。签名覆盖 payload 原始 UTF-8，不重新序列化。
+/// Resolves the embedded white-label build setting and update key, if this is
+/// a white-label build. Fails closed with `Manifest` when the embedded config
+/// or key is inconsistent.
+pub(super) fn brand_trust() -> Result<Option<BrandTrust>, BrandTrustError> {
+    let Some(config_json) = brand::embedded_config_json() else {
+        return Ok(None);
+    };
+    let key = PUBLIC_KEY.ok_or(BrandTrustError::InvalidUpdateKey)?;
+    BrandTrust::from_config_json(config_json, key).map(Some)
+}
+
+/// Base-compatible verifier used by tests: resolves the embedded brand trust
+/// (none for base builds) and delegates to [`verify_with`].
+#[cfg(test)]
 pub(super) fn verify(
     text: &str,
     key: &str,
@@ -44,13 +79,25 @@ pub(super) fn verify(
     suffix: &str,
     proxy: &str,
 ) -> Option<Release> {
+    let brand = brand_trust().ok()?;
+    verify_with(text, key, repo, candidate, suffix, proxy, brand.as_ref())
+}
+
+/// `candidate` 来自 pick，只用它的语义化版本和预发布标记。签名覆盖 payload 原始 UTF-8，不重新序列化。
+pub(super) fn verify_with(
+    text: &str,
+    key: &str,
+    repo: &str,
+    candidate: &Release,
+    suffix: &str,
+    proxy: &str,
+    brand: Option<&BrandTrust>,
+) -> Option<Release> {
     let envelope: Envelope = serde_json::from_str(text).ok()?;
     // Node / Android 用 X.509 SPKI，ring 接受其中的未压缩 SEC1 公钥。只认 id-ecPublicKey + prime256v1。
-    const P256_SPKI: &[u8] = b"\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00";
-    let der = STANDARD.decode(key).ok()?;
-    let point = der.strip_prefix(P256_SPKI)?;
+    let point = p256_point_from_spki(key)?;
     let signature = STANDARD.decode(envelope.signature).ok()?;
-    UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
+    UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, &point)
         .verify(envelope.payload.as_bytes(), &signature)
         .ok()?;
     let signed: Manifest = serde_json::from_str(&envelope.payload).ok()?;
@@ -61,9 +108,46 @@ pub(super) fn verify(
     {
         return None;
     }
-    let version = signed.version;
-    let name = format!("Airhand_{version}_{suffix}");
-    let file = signed.assets.get(&name)?;
+    let version = signed.version.clone();
+    let (name, file) = match brand {
+        Some(trust) => {
+            let brand_id = signed.brand_id.as_deref()?;
+            let profile = Profile::parse(signed.profile.as_deref()?).ok()?;
+            let channel = signed.channel.as_deref()?;
+            let signing_key_id =
+                airhand_entitlement::hex::decode_fixed::<16>(signed.signing_key_id.as_deref()?)
+                    .map(KeyId::from_bytes)?;
+            let name = trust.render_asset_name(&version, suffix)?;
+            let file = signed.assets.get(&name)?;
+            let artifact = UpdateArtifact {
+                brand_id: brand_id.to_owned(),
+                profile,
+                channel: channel.to_owned(),
+                asset_name: name.clone(),
+                version: version.clone(),
+                target: suffix.to_owned(),
+                signing_key_id,
+            };
+            if trust.accept(&artifact).is_err() {
+                return None;
+            }
+            (name, file)
+        }
+        None => {
+            // Base builds only accept unchanged base manifests; a branded
+            // artifact cannot install onto the base product.
+            if signed.brand_id.is_some()
+                || signed.profile.is_some()
+                || signed.channel.is_some()
+                || signed.signing_key_id.is_some()
+            {
+                return None;
+            }
+            let name = format!("Airhand_{version}_{suffix}");
+            let file = signed.assets.get(&name)?;
+            (name, file)
+        }
+    };
     if !(1..=super::install::MAX_SIZE).contains(&file.size) {
         return None;
     }

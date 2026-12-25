@@ -6,6 +6,7 @@ mod common;
 use airhand_module::entitlement::{
     BrandUpdateError, BrandUpdateKey, BrandUpdateTrust, ThemeBundle, ThemePalette, UpdateArtifact,
     WHITE_LABEL_SCHEMA_VERSION, WhiteLabelConfig, WhiteLabelError, WhiteLabelRule,
+    accept_brand_update,
 };
 use airhand_module::identity::{KeyId, derive_key_id};
 use airhand_module::profile::Profile;
@@ -273,4 +274,30 @@ fn brand_update_rejects_cross_brand_profile_key_and_asset() {
     assert_ne!(key_ids[0], key_ids[1]);
     assert_ne!(key_ids[1], key_ids[2]);
     assert_ne!(key_ids[0], key_ids[2]);
+}
+
+#[test]
+fn key_material_agnostic_accept_checks_registered_key_id() {
+    let acme = acme_key();
+    let beta = beta_key();
+    let config = config_for("acme", Profile::Full, acme.key_id);
+    let artifact = acme_artifact(Profile::Full);
+    assert_eq!(accept_brand_update(&config, &artifact, acme.key_id), Ok(()));
+    assert!(matches!(
+        accept_brand_update(&config, &artifact, beta.key_id),
+        Err(BrandUpdateError::ConfigKeyMismatch { .. })
+    ));
+    let config_beta = config_for("acme", Profile::Full, beta.key_id);
+    let beta_artifact = UpdateArtifact {
+        signing_key_id: beta.key_id,
+        ..artifact.clone()
+    };
+    assert_eq!(
+        accept_brand_update(&config_beta, &beta_artifact, beta.key_id),
+        Ok(())
+    );
+    assert!(matches!(
+        accept_brand_update(&config, &beta_artifact, acme.key_id),
+        Err(BrandUpdateError::UntrustedKey { .. })
+    ));
 }
