@@ -10,9 +10,15 @@
 //! uses u32 big-endian framing plus canonical CBOR, and fsyncs every append.
 //! Record layouts:
 //!
-//! * consumed: `[0, request_id bstr 16, module String, params_hash bstr 32,
-//!   peer_key_hash bstr 32, expires_at u64, consumed_at u64]`
+//! * consumed: `[0, request_id bstr 16, org_id bstr 16, session_nonce bstr 16,
+//!   module String, params_hash bstr 32, peer_key_hash bstr 32, expires_at u64,
+//!   consumed_at u64]`
 //! * cancelled: `[1, request_id bstr 16, cancelled_at u64]`
+//!
+//! The earlier 7-element consumed layout is decoded for compatibility with zero
+//! organization and session fields. Such a record is never treated as a fresh
+//! consumption and cannot be reused by a request with a real organization and
+//! session binding.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -51,6 +57,10 @@ impl Default for GrantLedgerConfig {
 pub struct GrantConsumption {
     /// Request identifier of the approved grant.
     pub request_id: [u8; 16],
+    /// Organization identifier bound to the grant.
+    pub org_id: [u8; 16],
+    /// Session nonce bound to the grant.
+    pub session_nonce: [u8; 16],
     /// Module the grant applies to.
     pub module: String,
     /// Parameter-map hash bound to the grant.
@@ -79,8 +89,8 @@ pub enum GrantVerdict {
         /// Cancellation timestamp.
         cancelled_at: u64,
     },
-    /// The request identifier exists but with a different module, parameters,
-    /// peer or expiry binding.
+    /// The request identifier exists but with a different organization,
+    /// session, module, parameters, peer or expiry binding.
     BindingMismatch,
     /// The approval expiry instant has been reached; no consumption occurred.
     Expired {
@@ -114,6 +124,10 @@ pub enum CancelVerdict {
 pub enum GrantStatus {
     /// The grant was consumed with this binding.
     Consumed {
+        /// Stored organization binding.
+        org_id: [u8; 16],
+        /// Stored session nonce binding.
+        session_nonce: [u8; 16],
         /// Stored module binding.
         module: String,
         /// Stored parameter hash.
@@ -234,6 +248,8 @@ impl GrantLedger {
         let entries = self.load_under_lock()?;
         Ok(entries.get(request_id).map(|entry| match entry {
             LedgerEntry::Consumed(consumed) => GrantStatus::Consumed {
+                org_id: consumed.binding.org_id,
+                session_nonce: consumed.binding.session_nonce,
                 module: consumed.binding.module.clone(),
                 params_hash: consumed.binding.params_hash,
                 peer_key_hash: consumed.binding.peer_key_hash,
@@ -334,6 +350,8 @@ impl GrantConsumption {
     /// Returns whether `self` and `other` bind the same request parameters.
     pub fn matches(&self, other: &GrantConsumption) -> bool {
         self.request_id == other.request_id
+            && self.org_id == other.org_id
+            && self.session_nonce == other.session_nonce
             && self.module == other.module
             && self.params_hash == other.params_hash
             && self.peer_key_hash == other.peer_key_hash
@@ -351,9 +369,11 @@ fn encode_consumed_frame(
     consumed_at: u64,
 ) -> Result<Vec<u8>, AuditError> {
     let mut encoder = Encoder::new();
-    encoder.array(7);
+    encoder.array(9);
     encoder.uint(RECORD_CONSUMED);
     encoder.bytes(&request.request_id);
+    encoder.bytes(&request.org_id);
+    encoder.bytes(&request.session_nonce);
     encoder.text(&request.module);
     encoder.bytes(&request.params_hash);
     encoder.bytes(&request.peer_key_hash);
@@ -390,27 +410,37 @@ fn decode_ledger_entry(body: &[u8]) -> Result<DecodedEntry, CborError> {
         .ok_or_else(|| CborError::Unsupported("grant ledger kind must be an integer".to_owned()))?;
     match kind {
         RECORD_CONSUMED => {
-            if items.len() != 7 {
-                return Err(CborError::Unsupported(
-                    "consumed grant record must have 7 elements".to_owned(),
-                ));
-            }
+            let (org_id, session_nonce, module_index) = match items.len() {
+                7 => ([0u8; 16], [0u8; 16], 2usize),
+                9 => (
+                    fixed::<16>(&items[2], "org id")?,
+                    fixed::<16>(&items[3], "session nonce")?,
+                    4usize,
+                ),
+                other => {
+                    return Err(CborError::Unsupported(format!(
+                        "consumed grant record must have 7 or 9 elements, found {other}"
+                    )));
+                }
+            };
             let request_id = fixed::<16>(&items[1], "request id")?;
-            let module = items[2]
+            let module = items[module_index]
                 .as_text()
                 .ok_or_else(|| CborError::Unsupported("grant module must be text".to_owned()))?
                 .to_owned();
-            let params_hash = fixed::<32>(&items[3], "params hash")?;
-            let peer_key_hash = fixed::<32>(&items[4], "peer key hash")?;
-            let expires_at = items[5]
+            let params_hash = fixed::<32>(&items[module_index + 1], "params hash")?;
+            let peer_key_hash = fixed::<32>(&items[module_index + 2], "peer key hash")?;
+            let expires_at = items[module_index + 3]
                 .as_u64()
                 .ok_or_else(|| CborError::Unsupported("grant expiry must be u64".to_owned()))?;
-            let consumed_at = items[6]
+            let consumed_at = items[module_index + 4]
                 .as_u64()
                 .ok_or_else(|| CborError::Unsupported("consumed_at must be u64".to_owned()))?;
             Ok(DecodedEntry::Consumed(
                 GrantConsumption {
                     request_id,
+                    org_id,
+                    session_nonce,
                     module,
                     params_hash,
                     peer_key_hash,

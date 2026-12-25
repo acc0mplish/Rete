@@ -502,12 +502,23 @@ fn registration_payload_server_verification_cases() {
     let context = sample_context(&keys, 1_000);
     let payload = RegistrationPayload::sign(&context, &keys.host, &Ed25519Crypto).unwrap();
     payload
-        .verify_for_server(&Ed25519Crypto, &keys.host.public_key(), 100)
+        .verify_for_server(&Ed25519Crypto, &keys.host.public_key(), keys.org_id, 100)
         .unwrap();
+
+    // Expected organization mismatch is rejected before signature checks.
+    assert_eq!(
+        payload.verify_for_server(
+            &Ed25519Crypto,
+            &keys.host.public_key(),
+            OrgId::from_bytes([0xCC; 16]),
+            100,
+        ),
+        Err(ApprovalError::RegistrationOrgMismatch)
+    );
 
     // Wrong host registration public key.
     assert!(matches!(
-        payload.verify_for_server(&Ed25519Crypto, &keys.other.public_key(), 100),
+        payload.verify_for_server(&Ed25519Crypto, &keys.other.public_key(), keys.org_id, 100,),
         Err(ApprovalError::Field {
             field: "registration host key hash",
             ..
@@ -516,7 +527,7 @@ fn registration_payload_server_verification_cases() {
 
     // Expired registration payload.
     assert_eq!(
-        payload.verify_for_server(&Ed25519Crypto, &keys.host.public_key(), 1_000),
+        payload.verify_for_server(&Ed25519Crypto, &keys.host.public_key(), keys.org_id, 1_000,),
         Err(ApprovalError::RequestExpired {
             expires_at: 1_000,
             now: 1_000
@@ -529,7 +540,7 @@ fn registration_payload_server_verification_cases() {
     bytes[last] ^= 0x01;
     let tampered = RegistrationPayload::from_cbor(&bytes).unwrap();
     assert_eq!(
-        tampered.verify_for_server(&Ed25519Crypto, &keys.host.public_key(), 100),
+        tampered.verify_for_server(&Ed25519Crypto, &keys.host.public_key(), keys.org_id, 100,),
         Err(ApprovalError::InvalidSignature {
             what: "registration payload"
         })
@@ -544,7 +555,7 @@ fn registration_payload_server_verification_cases() {
     let mutated = encode_canonical(&Value::Array(items)).unwrap();
     let mutated = RegistrationPayload::from_cbor(&mutated).unwrap();
     assert_eq!(
-        mutated.verify_for_server(&Ed25519Crypto, &keys.host.public_key(), 100),
+        mutated.verify_for_server(&Ed25519Crypto, &keys.host.public_key(), keys.org_id, 100,),
         Err(ApprovalError::Params(ParamsError::HashMismatch))
     );
 
@@ -604,7 +615,9 @@ fn approval_decision_binds_every_signed_field() {
     change_extension.extension_id = change_extension.extension_id.wrapping_add(1);
     variants.push(change_extension);
     let mut change_params_hash = context.clone();
-    change_params_hash.params_hash[0] ^= 0x01;
+    change_params_hash.params = terminal_params(81, 24, 1);
+    change_params_hash.params_hash =
+        compute_params_hash(&Ed25519Crypto, &change_params_hash.params).unwrap();
     variants.push(change_params_hash);
     let mut change_expiry = context.clone();
     change_expiry.expires_at += 1;
@@ -813,4 +826,259 @@ fn client_rejects_invalid_polling_response_bytes_and_counts_no_decision() {
     assert!(matches!(error, ApprovalError::Cbor(_)));
     assert_eq!(transport.registrations.len(), 1);
     assert_eq!(transport.polls.len(), 1);
+}
+
+#[test]
+fn terminal_schema_is_enforced_automatically_in_context_signing_and_server_verification() {
+    let keys = FixtureKeys::new();
+    let terminal_ext =
+        airhand_module::manifest::catalog::extension_id("terminal").expect("terminal extension id");
+    let other_ext = terminal_ext.wrapping_add(1);
+
+    let missing = {
+        let mut encoder = Encoder::new();
+        encoder.map(2);
+        encoder.text("cols");
+        encoder.uint(80);
+        encoder.text("rows");
+        encoder.uint(24);
+        encoder.into_bytes()
+    };
+    let extra = {
+        let mut encoder = Encoder::new();
+        encoder.map(4);
+        encoder.text("cols");
+        encoder.uint(80);
+        encoder.text("rows");
+        encoder.uint(24);
+        encoder.text("extra");
+        encoder.uint(1);
+        encoder.text("terminal_id");
+        encoder.uint(1);
+        encoder.into_bytes()
+    };
+    let invalid = [
+        terminal_params(80, 24, 0),
+        terminal_params(0, 24, 1),
+        terminal_params(1001, 24, 1),
+        terminal_params(80, 501, 1),
+        missing,
+        extra,
+    ];
+
+    for raw in &invalid {
+        // Terminal module name wins even with a non-terminal extension ID.
+        let by_module = ApprovalContext::new(
+            &Ed25519Crypto,
+            airhand_approval::RequestId::from_bytes([0x11; 16]),
+            keys.org_id,
+            &keys.host.public_key(),
+            [0x22; 16],
+            other_ext,
+            raw.clone(),
+            1_000,
+            "terminal",
+            [0x33; 32],
+        )
+        .unwrap_err();
+        assert!(matches!(
+            by_module,
+            ApprovalError::Params(ParamsError::Terminal(_))
+        ));
+
+        // Terminal extension ID wins even with another module name.
+        let by_extension = ApprovalContext::new(
+            &Ed25519Crypto,
+            airhand_approval::RequestId::from_bytes([0x12; 16]),
+            keys.org_id,
+            &keys.host.public_key(),
+            [0x23; 16],
+            terminal_ext,
+            raw.clone(),
+            1_000,
+            "media.mic",
+            [0x34; 32],
+        )
+        .unwrap_err();
+        assert!(matches!(
+            by_extension,
+            ApprovalError::Params(ParamsError::Terminal(_))
+        ));
+
+        let mut context = sample_context(&keys, 1_000);
+        context.params = raw.clone();
+        context.params_hash = Ed25519Crypto.sha256(raw);
+        assert!(matches!(
+            context.validate(&Ed25519Crypto),
+            Err(ApprovalError::Params(ParamsError::Terminal(_)))
+        ));
+        assert!(matches!(
+            RegistrationPayload::sign(&context, &keys.host, &Ed25519Crypto),
+            Err(ApprovalError::Params(ParamsError::Terminal(_)))
+        ));
+
+        let certificate = signed_certificate(&keys, 500);
+        let verified_cert = certificate
+            .verify(&Ed25519Crypto, &keys.pin(), 100, keys.org_id)
+            .unwrap();
+        let decision = signed_decision(
+            &keys,
+            &sample_context(&keys, 1_000),
+            DecisionValue::Approve,
+            &certificate,
+        );
+        assert!(matches!(
+            decision.verify(&context, &verified_cert, &Ed25519Crypto),
+            Err(ApprovalError::Params(ParamsError::Terminal(_)))
+        ));
+    }
+
+    // Non-terminal requests keep the generic canonical map check only.
+    let mut generic = Encoder::new();
+    generic.map(1);
+    generic.text("enable");
+    generic.bool(true);
+    let other = ApprovalContext::new(
+        &Ed25519Crypto,
+        airhand_approval::RequestId::from_bytes([0x13; 16]),
+        keys.org_id,
+        &keys.host.public_key(),
+        [0x24; 16],
+        other_ext,
+        generic.into_bytes(),
+        1_000,
+        "media.mic",
+        [0x35; 32],
+    )
+    .unwrap();
+    other.validate(&Ed25519Crypto).unwrap();
+
+    // Server-side registration verification checks the terminal schema before
+    // accepting a signed payload.
+    let context = sample_context(&keys, 1_000);
+    let raw = terminal_params(80, 24, 0);
+    let params_hash = Ed25519Crypto.sha256(&raw);
+    let body = vec![
+        Value::Bytes(context.request_id.as_bytes().to_vec()),
+        Value::Bytes(context.org_id.as_bytes().to_vec()),
+        Value::Bytes(
+            Ed25519Crypto
+                .sha256(keys.host.public_key().as_bytes())
+                .to_vec(),
+        ),
+        Value::Bytes(context.session_nonce.to_vec()),
+        Value::Unsigned(u64::from(terminal_ext)),
+        Value::Bytes(raw),
+        Value::Bytes(params_hash.to_vec()),
+        Value::Unsigned(context.expires_at),
+    ];
+    let body_bytes = encode_canonical(&Value::Array(body.clone())).unwrap();
+    let mut signing_input = Vec::new();
+    signing_input.extend_from_slice(APPROVAL_REGISTER_SIGNATURE_DOMAIN.as_bytes());
+    signing_input.push(0);
+    signing_input.extend_from_slice(&(body_bytes.len() as u32).to_be_bytes());
+    signing_input.extend_from_slice(&body_bytes);
+    let signature = keys.host.sign_message(&signing_input);
+    let mut full = body;
+    full.push(Value::Bytes(signature.as_bytes().to_vec()));
+    let payload =
+        RegistrationPayload::from_cbor(&encode_canonical(&Value::Array(full)).unwrap()).unwrap();
+    assert!(matches!(
+        payload.verify_for_server(&Ed25519Crypto, &keys.host.public_key(), keys.org_id, 100),
+        Err(ApprovalError::Params(ParamsError::Terminal(_)))
+    ));
+
+    // await_decision rejects an invalid terminal context before registration.
+    let mut bad = sample_context(&keys, 1_000);
+    bad.params = terminal_params(80, 24, 0);
+    bad.params_hash = Ed25519Crypto.sha256(&bad.params);
+    let shared = SharedTime::new(100);
+    let clock = shared.clock();
+    let mut sleeper = shared.sleeper();
+    let mut nonces = SequentialNonces::new(1);
+    let mut transport =
+        FixtureTransport::repeating(Err(airhand_approval::TransportError::unavailable("unused")));
+    let mut channel = RemoteApprovalChannel::new(RemoteApprovalConfig::new(
+        "https://org.example/approval".into(),
+    ));
+    let error = channel
+        .await_decision(
+            &bad,
+            &keys.pin(),
+            &Ed25519Crypto,
+            &keys.host,
+            &mut transport,
+            &clock,
+            &mut sleeper,
+            &mut nonces,
+            100,
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        ApprovalError::Params(ParamsError::Terminal(_))
+    ));
+    assert!(transport.registrations.is_empty());
+}
+
+#[test]
+fn revocation_state_export_restore_blocks_replay_after_restart() {
+    let keys = FixtureKeys::new();
+    let pin = keys.pin();
+    let now = 300_000;
+    let version_two = signed_revocation(&keys, now - 10, 2);
+    let mut tracker = RevocationTracker::new();
+    tracker
+        .accept(version_two.clone(), &Ed25519Crypto, &pin, now)
+        .unwrap();
+    let state = tracker.export_state().unwrap();
+    drop(tracker);
+
+    let mut restored = RevocationTracker::restore_state(&Ed25519Crypto, &pin, &state).unwrap();
+    assert_eq!(restored.last_version(), Some(2));
+
+    let version_one = signed_revocation(&keys, now - 5, 1);
+    assert_eq!(
+        restored.accept(version_one, &Ed25519Crypto, &pin, now),
+        Err(ApprovalError::RevocationVersionReplay {
+            version: 1,
+            last_version: 2
+        })
+    );
+    restored
+        .accept(version_two, &Ed25519Crypto, &pin, now)
+        .unwrap();
+    let version_three = signed_revocation(&keys, now - 1, 3);
+    restored
+        .accept(version_three, &Ed25519Crypto, &pin, now)
+        .unwrap();
+    assert_eq!(restored.last_version(), Some(3));
+
+    let empty_state = RevocationTracker::new().export_state().unwrap();
+    let restored_empty =
+        RevocationTracker::restore_state(&Ed25519Crypto, &pin, &empty_state).unwrap();
+    assert_eq!(restored_empty.last_version(), None);
+
+    let mut tampered = state.clone();
+    let last = tampered.len() - 1;
+    tampered[last] ^= 0x01;
+    let tampered_error = RevocationTracker::restore_state(&Ed25519Crypto, &pin, &tampered)
+        .err()
+        .unwrap();
+    assert_eq!(
+        tampered_error,
+        ApprovalError::InvalidSignature {
+            what: "revocation list"
+        }
+    );
+    let wrong_pin = pin_for(keys.org_id, keys.other.public_key());
+    let wrong_pin_error = RevocationTracker::restore_state(&Ed25519Crypto, &wrong_pin, &state)
+        .err()
+        .unwrap();
+    assert_eq!(
+        wrong_pin_error,
+        ApprovalError::InvalidSignature {
+            what: "revocation list"
+        }
+    );
 }

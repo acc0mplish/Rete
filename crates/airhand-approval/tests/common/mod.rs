@@ -357,7 +357,7 @@ impl airhand_approval::ApprovalTransport for FixtureTransport {
 pub fn assert_signed_by_host(payload: &[u8], keys: &FixtureKeys) {
     let registration = RegistrationPayload::from_cbor(payload).unwrap();
     registration
-        .verify_for_server(&Ed25519Crypto, &keys.host.public_key(), 0)
+        .verify_for_server(&Ed25519Crypto, &keys.host.public_key(), keys.org_id, 0)
         .unwrap();
 }
 

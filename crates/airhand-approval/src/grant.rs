@@ -15,6 +15,10 @@ use crate::context::ApprovalContext;
 pub struct ApprovalGrantBinding {
     /// Request identifier of the approved grant.
     pub request_id: [u8; 16],
+    /// Organization identifier bound into the grant.
+    pub org_id: [u8; 16],
+    /// Session nonce bound into the grant.
+    pub session_nonce: [u8; 16],
     /// Module name bound into the local audit record.
     pub module: String,
     /// Parameter hash bound into the grant.
@@ -29,6 +33,8 @@ impl From<&ApprovalContext> for ApprovalGrantBinding {
     fn from(context: &ApprovalContext) -> Self {
         Self {
             request_id: context.request_id.into_bytes(),
+            org_id: context.org_id.into_bytes(),
+            session_nonce: context.session_nonce,
             module: context.module.clone(),
             params_hash: context.params_hash,
             peer_key_hash: context.peer_key_hash,
@@ -42,6 +48,8 @@ impl ApprovalGrantBinding {
     pub fn to_consumption(&self) -> GrantConsumption {
         GrantConsumption {
             request_id: self.request_id,
+            org_id: self.org_id,
+            session_nonce: self.session_nonce,
             module: self.module.clone(),
             params_hash: self.params_hash,
             peer_key_hash: self.peer_key_hash,

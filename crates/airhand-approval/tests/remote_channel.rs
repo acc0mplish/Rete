@@ -114,7 +114,7 @@ fn registers_polls_and_accepts_signed_approval() {
 
     let registration = registration_payload(&transport);
     registration
-        .verify_for_server(&Ed25519Crypto, &keys.host.public_key(), 100)
+        .verify_for_server(&Ed25519Crypto, &keys.host.public_key(), keys.org_id, 100)
         .unwrap();
     assert_eq!(registration.request_id(), context.request_id);
     assert_eq!(registration.org_id(), &context.org_id);
@@ -808,4 +808,63 @@ fn nonzero_request_id_and_parameter_validation_are_enforced_before_signing() {
         .unwrap_err();
     assert!(matches!(error, ApprovalError::Params(_)));
     assert!(transport.registrations.is_empty());
+}
+
+#[test]
+fn revocation_version_survives_channel_restart() {
+    let keys = FixtureKeys::new();
+    let context = sample_context(&keys, 1_000);
+    let certificate = signed_certificate(&keys, 500);
+    let version_two = signed_revocation(&keys, 99, 2);
+    let decision = signed_decision(&keys, &context, DecisionValue::Approve, &certificate);
+    let approved = response_bytes(Some(decision), certificate.clone(), version_two);
+    let mut transport = FixtureTransport::queued(vec![Ok(approved)]);
+    let shared = SharedTime::new(100);
+    let mut sleeper = shared.sleeper();
+    let mut nonces = SequentialNonces::new(1);
+    let mut channel = RemoteApprovalChannel::new(config());
+    run(
+        &mut channel,
+        &context,
+        &keys,
+        &mut transport,
+        &shared,
+        &mut sleeper,
+        &mut nonces,
+        100,
+    )
+    .unwrap();
+    let state = channel.export_state().unwrap();
+    drop(channel);
+
+    // Restart: the restored channel remembers version 2 and rejects replay
+    // of an older signed list received within the stale window.
+    let mut restored =
+        RemoteApprovalChannel::restore_state(config(), &keys.pin(), &Ed25519Crypto, &state)
+            .unwrap();
+    assert_eq!(restored.last_revocation_version(), Some(2));
+    let version_one = signed_revocation(&keys, 98, 1);
+    let waiting = response_bytes(None, certificate, version_one);
+    let mut transport = FixtureTransport::queued(vec![Ok(waiting)]);
+    let shared = SharedTime::new(100);
+    let mut sleeper = shared.sleeper();
+    let mut nonces = SequentialNonces::new(1);
+    let error = run(
+        &mut restored,
+        &context,
+        &keys,
+        &mut transport,
+        &shared,
+        &mut sleeper,
+        &mut nonces,
+        100,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error,
+        ApprovalError::RevocationVersionReplay {
+            version: 1,
+            last_version: 2
+        }
+    );
 }

@@ -151,6 +151,7 @@ impl ApprovalDecisionSignature {
         certificate: &VerifiedAdminCertificate,
         crypto: &impl IdentityCrypto,
     ) -> Result<VerifiedApproval, ApprovalError> {
+        context.validate(crypto)?;
         let expected_key_id = *certificate.approver_key_id();
         if self.approver_key_id != expected_key_id {
             return Err(ApprovalError::ApproverKeyMismatch {

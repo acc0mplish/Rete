@@ -14,6 +14,8 @@ use common::TempDir;
 fn request(id: u8) -> GrantConsumption {
     GrantConsumption {
         request_id: [id; 16],
+        org_id: [0x0A; 16],
+        session_nonce: [0x0B; 16],
         module: "terminal".to_owned(),
         params_hash: [0xA1; 32],
         peer_key_hash: [0xB2; 32],
@@ -51,6 +53,8 @@ fn consume_once_and_persist_across_restart() {
     assert_eq!(
         ledger.status(&grant.request_id).unwrap(),
         Some(GrantStatus::Consumed {
+            org_id: [0x0A; 16],
+            session_nonce: [0x0B; 16],
             module: "terminal".to_owned(),
             params_hash: [0xA1; 32],
             peer_key_hash: [0xB2; 32],
@@ -95,6 +99,20 @@ fn binding_mismatch_is_rejected_without_consuming_again() {
     different_expiry.expires_at = 2_000;
     assert_eq!(
         ledger.consume(&different_expiry, 101).unwrap(),
+        GrantVerdict::BindingMismatch
+    );
+
+    let mut different_org = grant.clone();
+    different_org.org_id = [0xDD; 16];
+    assert_eq!(
+        ledger.consume(&different_org, 101).unwrap(),
+        GrantVerdict::BindingMismatch
+    );
+
+    let mut different_session = grant.clone();
+    different_session.session_nonce = [0xEE; 16];
+    assert_eq!(
+        ledger.consume(&different_session, 101).unwrap(),
         GrantVerdict::BindingMismatch
     );
 
@@ -286,4 +304,50 @@ fn live_audit_lock_blocks_grant_ledger_until_timeout() {
         Err(AuditError::LockBusy)
     ));
     assert!(lock_path.exists());
+}
+
+#[test]
+fn legacy_consumed_record_remains_readable_and_does_not_allow_reuse() {
+    use airhand_audit::cbor::Encoder;
+
+    let temp = TempDir::new("grant-legacy");
+    let audit_path = temp.audit_log();
+    let ledger = GrantLedger::open(&audit_path).unwrap();
+    let grants_path = ledger.path().to_path_buf();
+    drop(ledger);
+
+    // Earlier 7-element consumed layout without organization/session fields.
+    let mut encoder = Encoder::new();
+    encoder.array(7);
+    encoder.uint(0);
+    encoder.bytes(&[9; 16]);
+    encoder.text("terminal");
+    encoder.bytes(&[0xA1; 32]);
+    encoder.bytes(&[0xB2; 32]);
+    encoder.uint(1_000);
+    encoder.uint(100);
+    let body = encoder.into_bytes();
+    let mut framed = (body.len() as u32).to_be_bytes().to_vec();
+    framed.extend_from_slice(&body);
+    fs::write(&grants_path, framed).unwrap();
+
+    let ledger = GrantLedger::open(&audit_path).unwrap();
+    let grant = request(9);
+    assert_eq!(
+        ledger.consume(&grant, 101).unwrap(),
+        GrantVerdict::BindingMismatch
+    );
+    let mut zero_binding = grant.clone();
+    zero_binding.org_id = [0; 16];
+    zero_binding.session_nonce = [0; 16];
+    assert_eq!(
+        ledger.consume(&zero_binding, 102).unwrap(),
+        GrantVerdict::AlreadyConsumed { consumed_at: 100 }
+    );
+    // New 9-element records can still be appended after a legacy record.
+    let fresh = request(10);
+    assert_eq!(
+        ledger.consume(&fresh, 104).unwrap(),
+        GrantVerdict::Consumed { consumed_at: 104 }
+    );
 }

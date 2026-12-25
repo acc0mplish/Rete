@@ -135,6 +135,9 @@ pub enum ApprovalError {
         /// Evaluation instant.
         now: u64,
     },
+    /// The registration payload names a different organization than expected.
+    #[error("registration payload organization does not match the expected organization")]
+    RegistrationOrgMismatch,
     /// The pinned organization trust anchor does not match the request.
     #[error("organization pin does not match the approval request organization")]
     OrgPinMismatch,

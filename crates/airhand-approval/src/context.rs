@@ -4,12 +4,18 @@
 //! and approval decision signature, plus the two local fields used only by the
 //! audit grant ledger (`module` and `peer_key_hash`). Those two fields are not
 //! sent to the organization server.
+//!
+//! Context construction and validation enforce the frozen terminal parameter
+//! schema automatically when the module name is `terminal` or the extension
+//! ID is the terminal module's frozen ID.
 
 use airhand_module::identity::{IdentityCrypto, OrgId, PublicKey};
 use airhand_module::pending::RequestId;
 
 use crate::error::ApprovalError;
-use crate::params::{compute_params_hash, validate_params_hash};
+use crate::params::{
+    compute_params_hash, validate_params_hash, validate_terminal_schema_if_needed,
+};
 
 /// Approval request fields for registration, polling and grant consumption.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,7 +61,9 @@ impl ApprovalContext {
         if request_id.is_zero() {
             return Err(ApprovalError::ZeroRequestId);
         }
+        let module = module.into();
         let params_hash = compute_params_hash(crypto, &params)?;
+        validate_terminal_schema_if_needed(&module, extension_id, &params)?;
         let host_key_hash = crypto.sha256(host_registration_public_key.as_bytes());
         Ok(Self {
             request_id,
@@ -66,18 +74,20 @@ impl ApprovalContext {
             params,
             params_hash,
             expires_at,
-            module: module.into(),
+            module,
             peer_key_hash,
         })
     }
 
-    /// Validates the non-zero request ID and the canonical parameter bytes
-    /// against the stored `params_hash`.
+    /// Validates the non-zero request ID, the canonical parameter bytes
+    /// against the stored `params_hash`, and the frozen terminal parameter
+    /// schema whenever the module name or extension ID identifies `terminal`.
     pub fn validate(&self, crypto: &impl IdentityCrypto) -> Result<(), ApprovalError> {
         if self.request_id.is_zero() {
             return Err(ApprovalError::ZeroRequestId);
         }
         validate_params_hash(crypto, &self.params, &self.params_hash)?;
+        validate_terminal_schema_if_needed(&self.module, self.extension_id, &self.params)?;
         Ok(())
     }
 }

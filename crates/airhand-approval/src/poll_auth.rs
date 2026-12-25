@@ -224,6 +224,7 @@ impl PollReplayGuard {
         payload_cbor: &[u8],
         now: u64,
     ) -> Result<VerifiedPollAuth, ApprovalError> {
+        self.prune_expired(now);
         let payload = PollAuthPayload::from_cbor(payload_cbor)?;
         if payload.request_id() != expected.request_id {
             return Err(ApprovalError::PollRequestMismatch);
@@ -272,11 +273,57 @@ impl PollReplayGuard {
         })
     }
 
-    fn record_nonce(&mut self, key: NonceKey, nonce: [u8; 16], now: u64) {
-        let list = self.entries.entry(key).or_default();
-        list.retain(|(_, seen_at)| {
-            *seen_at > now || now.saturating_sub(*seen_at) < self.window_secs
+    fn prune_expired(&mut self, now: u64) {
+        let window_secs = self.window_secs;
+        self.entries.retain(|_, list| {
+            list.retain(|(_, seen_at)| {
+                *seen_at > now || now.saturating_sub(*seen_at) < window_secs
+            });
+            !list.is_empty()
         });
-        list.push((nonce, now));
+    }
+
+    fn record_nonce(&mut self, key: NonceKey, nonce: [u8; 16], now: u64) {
+        self.prune_expired(now);
+        self.entries.entry(key).or_default().push((nonce, now));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expired_nonce_keys_are_pruned() {
+        let mut guard = PollReplayGuard::with_window(60);
+        let key_a = (
+            OrgId::from_bytes([1; 16]),
+            RequestId::from_bytes([1; 16]),
+            [1u8; 32],
+        );
+        let key_b = (
+            OrgId::from_bytes([2; 16]),
+            RequestId::from_bytes([2; 16]),
+            [2u8; 32],
+        );
+        guard.record_nonce(key_a, [0x11; 16], 100);
+        guard.record_nonce(key_b, [0x22; 16], 150);
+        assert_eq!(guard.entries.len(), 2);
+
+        // At 200, key_a is 100 seconds old (expired) and key_b is 50 seconds
+        // old (still live).
+        guard.prune_expired(200);
+        assert_eq!(guard.entries.len(), 1);
+        assert!(guard.entries.contains_key(&key_b));
+
+        // At 210, key_b reaches the 60-second boundary and its key is removed.
+        guard.prune_expired(210);
+        assert!(guard.entries.is_empty());
+
+        // Recording a fresh nonce also prunes keys that expired in the meantime.
+        guard.record_nonce(key_a, [0x33; 16], 300);
+        guard.record_nonce(key_b, [0x44; 16], 400);
+        assert_eq!(guard.entries.len(), 1);
+        assert!(guard.entries.contains_key(&key_b));
     }
 }

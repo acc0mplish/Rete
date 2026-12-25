@@ -16,6 +16,8 @@ use common::{
 fn binding_for(request_id: [u8; 16], expires_at: u64) -> ApprovalGrantBinding {
     ApprovalGrantBinding {
         request_id,
+        org_id: [0x0A; 16],
+        session_nonce: [0x0B; 16],
         module: "terminal".to_owned(),
         params_hash: [0xA1; 32],
         peer_key_hash: [0xB2; 32],
@@ -56,6 +58,8 @@ fn approved_outcome_grant_is_consumed_once_and_survives_restart() {
         panic!("expected an approved outcome");
     };
     assert_eq!(grant.request_id, context.request_id.into_bytes());
+    assert_eq!(grant.org_id, context.org_id.into_bytes());
+    assert_eq!(grant.session_nonce, context.session_nonce);
     assert_eq!(grant.module, "terminal");
     assert_eq!(grant.params_hash, context.params_hash);
     assert_eq!(grant.peer_key_hash, context.peer_key_hash);
@@ -79,6 +83,8 @@ fn approved_outcome_grant_is_consumed_once_and_survives_restart() {
     assert_eq!(
         ledger.status(&grant.request_id).unwrap(),
         Some(GrantStatus::Consumed {
+            org_id: context.org_id.into_bytes(),
+            session_nonce: context.session_nonce,
             module: "terminal".to_owned(),
             params_hash: context.params_hash,
             peer_key_hash: context.peer_key_hash,
@@ -199,6 +205,20 @@ fn binding_mismatch_is_rejected_without_consuming_again() {
     different_expiry.expires_at = 2_000;
     assert_eq!(
         consume_approval_grant(&ledger, &different_expiry, 101).unwrap(),
+        ApprovalGrantOutcome::BindingMismatch
+    );
+
+    let mut different_org = original.clone();
+    different_org.org_id = [0xDD; 16];
+    assert_eq!(
+        consume_approval_grant(&ledger, &different_org, 101).unwrap(),
+        ApprovalGrantOutcome::BindingMismatch
+    );
+
+    let mut different_session = original.clone();
+    different_session.session_nonce = [0xEE; 16];
+    assert_eq!(
+        consume_approval_grant(&ledger, &different_session, 101).unwrap(),
         ApprovalGrantOutcome::BindingMismatch
     );
 

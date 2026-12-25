@@ -51,9 +51,14 @@
 //! * Domain strings use the pre-rename `airhand-*` forms frozen by PRD-1
 //!   section 6. Dual acceptance of `rete-*` domains belongs to the rename gate
 //!   (PRD-rest-categories.md appendix E) and is not enabled here.
-//! * The local grant ledger binds the peer key hash and module name from the
-//!   core `ApprovalRequest`; those two local fields are not part of the
-//!   PRD-1 registration payload.
+//! * The local grant ledger binds organization, session nonce, module,
+//!   parameters, peer key hash and expiry. The peer key hash and module name
+//!   come from the core `ApprovalRequest` and are not part of the PRD-1
+//!   registration payload; the other fields are the wire-frozen request fields.
+//! * The channel keeps the monotonic revocation-list version in memory. Hosts
+//!   that need replay protection across restarts must persist
+//!   [`RemoteApprovalChannel::export_state`] and restore it with
+//!   [`RemoteApprovalChannel::restore_state`].
 //! * Registration signing input covers the first eight elements (signature
 //!   excluded) under the common "exclude the signature and rewrite the array
 //!   header to the element count" rule. The PRD-1 sentence "the signing target
@@ -64,6 +69,12 @@
 //!   same-version list is accepted idempotently; a lower version is rejected
 //!   as replay and a same-version list with different contents is rejected as
 //!   a conflict.
+//! * Requests whose module name is `terminal` or whose `extension_id` is the
+//!   frozen terminal ID automatically enforce the terminal parameter schema
+//!   during context construction/validation, signing, server registration
+//!   verification and decision verification.
+//! * `RegistrationPayload::verify_for_server` requires the expected
+//!   organization ID and compares it before signature verification.
 //!
 //! The pure decision core `airhand-module` keeps its empty dependency
 //! allowlist; this crate is a separate workspace member for IO and

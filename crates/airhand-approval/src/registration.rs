@@ -16,7 +16,7 @@ use crate::codec::{
     signing_input_for_items, u16_value, unsigned,
 };
 use crate::error::ApprovalError;
-use crate::params::validate_params_hash;
+use crate::params::{is_terminal_extension_id, validate_params_hash, validate_terminal_params};
 use crate::{APPROVAL_REGISTER_SIGNATURE_DOMAIN, ApprovalContext, DeviceKeySigner, RequestId};
 
 /// Signed approval registration payload sent to the organization endpoint.
@@ -162,15 +162,21 @@ impl RegistrationPayload {
     }
 
     /// Verifies a registration payload the way the fixture/server side will:
-    /// host key hash matches `host_registration_public_key`, parameters are
-    /// canonical and match `params_hash`, the request is not expired, and the
-    /// device registration signature over the first eight elements verifies.
+    /// organization matches `expected_org_id`, host key hash matches
+    /// `host_registration_public_key`, parameters are canonical, match
+    /// `params_hash` and satisfy the terminal schema when `extension_id` is
+    /// the terminal module, the request is not expired, and the device
+    /// registration signature over the first eight elements verifies.
     pub fn verify_for_server(
         &self,
         crypto: &impl IdentityCrypto,
         host_registration_public_key: &PublicKey,
+        expected_org_id: OrgId,
         now: u64,
     ) -> Result<(), ApprovalError> {
+        if self.org_id != expected_org_id {
+            return Err(ApprovalError::RegistrationOrgMismatch);
+        }
         let derived_hash = crypto.sha256(host_registration_public_key.as_bytes());
         if derived_hash != self.host_key_hash {
             return Err(ApprovalError::Field {
@@ -179,6 +185,9 @@ impl RegistrationPayload {
             });
         }
         validate_params_hash(crypto, &self.params_raw, &self.params_hash)?;
+        if is_terminal_extension_id(self.extension_id) {
+            validate_terminal_params(&self.params_raw)?;
+        }
         if now >= self.expires_at {
             return Err(ApprovalError::RequestExpired {
                 expires_at: self.expires_at,

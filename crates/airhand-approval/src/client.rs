@@ -198,7 +198,11 @@ impl RemoteApprovalOutcome {
 ///
 /// The channel keeps the last accepted revocation-list version across polls
 /// (and across calls on the same channel), so version replay and stale lists
-/// are rejected consistently.
+/// are rejected consistently. The version state is in memory by default; hosts
+/// that need replay protection across restarts persist
+/// [`RemoteApprovalChannel::export_state`] and restore it through
+/// [`RemoteApprovalChannel::restore_state`] (no storage path is chosen by this
+/// crate pending the M1 audit/storage ownership decision).
 #[derive(Clone, Debug)]
 pub struct RemoteApprovalChannel {
     config: RemoteApprovalConfig,
@@ -212,6 +216,28 @@ impl RemoteApprovalChannel {
             config,
             revocations: RevocationTracker::new(),
         }
+    }
+
+    /// Restores a channel from state exported by
+    /// [`RemoteApprovalChannel::export_state`].
+    ///
+    /// The restored revocation state is signature-verified under `pin`;
+    /// tampered state or state for another organization key is rejected.
+    pub fn restore_state(
+        config: RemoteApprovalConfig,
+        pin: &OrgPin,
+        crypto: &impl IdentityCrypto,
+        state: &[u8],
+    ) -> Result<Self, ApprovalError> {
+        Ok(Self {
+            config,
+            revocations: RevocationTracker::restore_state(crypto, pin, state)?,
+        })
+    }
+
+    /// Exports the monotonic revocation-list state for durable persistence.
+    pub fn export_state(&self) -> Result<Vec<u8>, ApprovalError> {
+        self.revocations.export_state()
     }
 
     /// Returns the channel configuration including the configurable endpoint.

@@ -289,6 +289,24 @@ pub fn validate_params_hash(
     Ok(())
 }
 
+/// Returns whether `extension_id` is the frozen `terminal` module ID.
+pub(crate) fn is_terminal_extension_id(extension_id: u16) -> bool {
+    airhand_module::manifest::catalog::extension_id("terminal") == Some(extension_id)
+}
+
+/// Applies the terminal parameter schema when the module name or extension ID
+/// identifies the `terminal` module; other modules keep the generic map check.
+pub(crate) fn validate_terminal_schema_if_needed(
+    module: &str,
+    extension_id: u16,
+    raw: &[u8],
+) -> Result<(), ParamsError> {
+    if module == "terminal" || is_terminal_extension_id(extension_id) {
+        validate_terminal_params(raw)?;
+    }
+    Ok(())
+}
+
 /// Validates the frozen terminal parameter map:
 /// `{"terminal_id": u32, "cols": u16, "rows": u16}` with
 /// `terminal_id >= 1`, `cols` in `1..=1000` and `rows` in `1..=500`.

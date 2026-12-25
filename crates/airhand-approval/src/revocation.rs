@@ -10,6 +10,10 @@
 //! A higher version supersedes a lower one; a lower or conflicting same-version
 //! list is rejected, a future `issued` timestamp is rejected, and a list older
 //! than 72 hours causes remote approval to be refused.
+//!
+//! [`RevocationTracker::export_state`] and [`RevocationTracker::restore_state`]
+//! persist the accepted list so the monotonic version survives a restart. The
+//! restored state is signature-verified under the pinned organization key.
 
 use airhand_audit::cbor::{Value, decode_canonical};
 use airhand_module::identity::{
@@ -256,6 +260,49 @@ impl RevocationTracker {
             }
         }
         Ok(VerifiedAdminRevocationList { list, age_secs })
+    }
+
+    /// Exports the accepted revocation state for restart persistence.
+    ///
+    /// An empty tracker exports canonical CBOR `null`; a tracker with an
+    /// accepted list exports that list's canonical CBOR array
+    /// `[issued, version, [key IDs], signature]`.
+    pub fn export_state(&self) -> Result<Vec<u8>, ApprovalError> {
+        match &self.last_list {
+            Some(list) => list.to_cbor(),
+            None => encode_value(&Value::Null),
+        }
+    }
+
+    /// Restores a tracker exported by [`RevocationTracker::export_state`].
+    ///
+    /// `null` restores an empty tracker. A list state must be canonical CBOR,
+    /// pass the revocation-list shape/canonical-entry checks and verify its
+    /// organization signature under `pin`; a tampered or wrong-organization
+    /// state is rejected. Freshness is checked again on the next poll.
+    pub fn restore_state(
+        crypto: &impl IdentityCrypto,
+        pin: &OrgPin,
+        state: &[u8],
+    ) -> Result<Self, ApprovalError> {
+        let value = decode_canonical(state).map_err(ApprovalError::Cbor)?;
+        match value {
+            Value::Null => Ok(Self::new()),
+            value => {
+                let list = AdminRevocationList::from_value(&value)?;
+                let signing_input = list.signing_input()?;
+                if !crypto.verify_ed25519(pin.public_key(), &signing_input, list.signature()) {
+                    return Err(ApprovalError::InvalidSignature {
+                        what: "revocation list",
+                    });
+                }
+                let last_version = list.version();
+                Ok(Self {
+                    last_version: Some(last_version),
+                    last_list: Some(list),
+                })
+            }
+        }
     }
 
     /// Returns whether `approver_key_id` is listed in the last accepted list.
