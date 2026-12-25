@@ -324,22 +324,24 @@ airhand-entitlement-tool verify --token <path> --now <unix-sec> \
   client/runtime integration and issue #33 stays open for it.
 - Client integration for M4 acceptance: the desktop and web `appInfo`
   payloads source the product display name, fixed manufacturer, MIT
-  copyright/notice and actual identifiers from `AppInfo::base`, and the
-  about screen always renders attribution and identifiers; the desktop client
-  loads an optional offline token file and exposes entitlement state plus the
-  default-theme fallback reason in `appInfo` and the `ui.branding` settings
-  row; the desktop P-256 updater enforces brand/profile/channel/key-id and
-  asset trust for embedded white-label build settings (base builds unchanged).
-  Still pending: wiring token distribution, trusted issuer provisioning,
-  organization/device IDs and white-label build settings for single-source
-  identifiers into a shipping configuration source (current desktop inputs
-  are the documented `AIRHAND_ENTITLEMENT_*` environment variables and
-  `AIRHAND_WHITE_LABEL_CONFIG`), applying the branded theme palette itself,
-  and per-brand release-workflow jobs.
-- The app-info screen shows `brandId`/`defaultServer` only through the
-  future white-label build wiring; base builds emit both as `null`. Base
-  `appInfo` and web console emit `entitlement.state = "absent"` with the
+  copyright/notice and actual identifiers from `AppInfo::base` (or the
+  white-label build setting on desktop), and the about screen always renders
+  attribution and identifiers; the desktop client loads an optional offline
+  token file and exposes entitlement state plus the default-theme fallback
+  reason in `appInfo` and the `ui.branding` settings row; the desktop P-256
+  updater enforces brand/profile/channel/key-id and asset trust for embedded
+  white-label build settings (base builds unchanged). The build-time
+  white-label loading path is implemented in section 8. Still pending: wiring
+  token distribution, trusted issuer provisioning, organization/device IDs
+  and white-label identifiers into a shipping configuration source (current
+  desktop inputs are `AIRHAND_ENTITLEMENT_*` environment variables and
+  `AIRHAND_WHITE_LABEL_CONFIG`), applying the branded theme palette under an
+  expired/missing token policy, and per-brand release-workflow jobs.
+- The app-info screen shows `brandId`/`defaultServer` when the desktop
+  white-label build wiring supplies them; base builds emit both as `null`.
+  Base `appInfo` and web console emit `entitlement.state = "absent"` with the
   default theme and `entitlement_required` until a token check is configured.
-- The committed fixture corpus is limited to `white-label-acme.json` and the
-  token tests generated from fixed seeds; a frozen product-token fixture
-  corpus file format remains open (PRD-3 format table note).
+- The committed fixture corpus is limited to `white-label-acme.json` (with
+  local fixture assets under `fixtures/assets/brand/`) and the token tests
+  generated from fixed seeds; a frozen product-token fixture corpus file
+  format remains open (PRD-3 format table note).

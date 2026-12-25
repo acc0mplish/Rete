@@ -21,6 +21,7 @@
 mod i18n;
 #[cfg(target_os = "macos")]
 mod awdl;
+mod build_info;
 mod clipboard;
 mod clipfiles;
 mod config;
@@ -415,7 +416,7 @@ fn show_console_window(app: &AppHandle) {
 }
 
 fn console_title() -> String {
-    "Airhand".into()
+    build_info::PRODUCT_NAME.into()
 }
 
 /// 主窗口里换了外观：托盘立即记住，窗口本身跟着换（macOS 的标题栏、窗口的底色）。
@@ -887,7 +888,26 @@ fn base_app_info(
     config_path: Option<String>,
     entitlement: entitlement::EntitlementStatus,
 ) -> AppInfo {
-    let base = airhand_module::entitlement::AppInfo::base(version);
+    app_info_with(
+        build_info::app_info(version),
+        server,
+        pinned,
+        hostname,
+        lang,
+        config_path,
+        entitlement,
+    )
+}
+
+fn app_info_with(
+    base: airhand_module::entitlement::AppInfo,
+    server: String,
+    pinned: bool,
+    hostname: String,
+    lang: Lang,
+    config_path: Option<String>,
+    entitlement: entitlement::EntitlementStatus,
+) -> AppInfo {
     AppInfo {
         version: base.version,
         product_name: base.product_name,
@@ -1905,5 +1925,52 @@ mod tests {
         assert_eq!(value["hostname"], "desktop");
         assert_eq!(value["lang"], "en");
         assert_eq!(value["configPath"], "/tmp/config.toml");
+    }
+
+    #[test]
+    fn white_label_app_info_payload_uses_brand_values_and_keeps_attribution() {
+        let data = build_info::WhiteLabelData {
+            brand_id: "acme",
+            profile: "full",
+            product_name: "Acme Remote",
+            icon_asset: "assets/brand/acme-icon.png",
+            logo_asset: Some("assets/brand/acme-logo.png"),
+            bundle_id: "com.acme.remote",
+            application_id: "com.acme.remote.android",
+            data_path: "acme_remote",
+            service_identifier: "Acme_Remote_Service",
+            virtual_device_identifier: "acme_remote_display",
+            update_channel: "stable-acme-full",
+            update_asset_name: "Acme_Remote_{version}_{profile}_{brand}_{target}",
+            update_signing_key_id: "1234567890abcdef1234567890abcdef",
+            default_server: "relay.acme.example:4433",
+        };
+        let info = app_info_with(
+            build_info::app_info_for("0.5.7", Some(&data)),
+            "relay.acme.example:4433".to_owned(),
+            false,
+            "desktop".to_owned(),
+            Lang::En,
+            None,
+            entitlement::EntitlementStatus::absent_default(),
+        );
+        let value = serde_json::to_value(info).unwrap();
+        assert_eq!(value["productName"], "Acme Remote");
+        assert_eq!(value["manufacturer"], "sqlpxc");
+        assert_eq!(value["mitCopyright"], "Copyright (c) 2026 sqlpxc");
+        assert!(
+            value["mitLicenseNotice"]
+                .as_str()
+                .unwrap()
+                .contains("Permission is hereby granted")
+        );
+        assert_eq!(value["bundleId"], "com.acme.remote");
+        assert_eq!(value["applicationId"], "com.acme.remote.android");
+        assert_eq!(value["dataPath"], "acme_remote");
+        assert_eq!(value["serviceIdentifier"], "Acme_Remote_Service");
+        assert_eq!(value["virtualDeviceIdentifier"], "acme_remote_display");
+        assert_eq!(value["brandId"], "acme");
+        assert_eq!(value["defaultServer"], "relay.acme.example:4433");
+        assert_eq!(value["server"], "relay.acme.example:4433");
     }
 }

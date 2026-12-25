@@ -53,7 +53,7 @@ pub fn on_new_window(
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank()))
         // 和控制台共用 WebView 的环境（Windows）、配置（macOS）、关联的 webview（Linux），界面才能访问它
         .window_features(features)
-        .title("Airhand")
+        .title(crate::build_info::PRODUCT_NAME)
         .decorations(!application)
         .min_inner_size(min_w, min_h)
         .visible(false)

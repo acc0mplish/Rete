@@ -9,10 +9,14 @@
 //! * [`token_file`]: offline token file verification (no phone-home);
 //! * [`white_label`]: strict single-document JSON loader and local asset
 //!   reader;
+//! * [`white_label_build`]: build-time plan, Tauri override, asset copying
+//!   and Rust constant generation for white-label builds;
 //! * [`hex`]: hex helpers used by the local tool.
 //!
 //! The `airhand-entitlement-tool` binary exposes `key-id`, `sign` and
 //! `verify` subcommands for local fixture issuance and verification.
+//! `airhand-white-label-build` emits the build artifacts for one optional
+//! white-label build setting.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -22,6 +26,7 @@ pub mod hex;
 pub mod signer;
 pub mod token_file;
 pub mod white_label;
+pub mod white_label_build;
 
 pub use crypto::Ed25519Crypto;
 pub use signer::TokenSigner;
@@ -32,4 +37,9 @@ pub use token_file::{
 pub use white_label::{
     MAX_BUILD_SETTING_BYTES, WhiteLabelLoadError, load_local_asset, load_white_label_config,
     parse_white_label_config_json,
+};
+pub use white_label_build::{
+    MAX_BRAND_ASSET_BYTES, PlanAssets, PlanPalette, PlanTheme, TauriConfigOverride,
+    WhiteLabelBuildError, WhiteLabelBuildPlan, emit_build_setting, merge_tauri_config_json,
+    render_rust_constants, resolve_build_path, tauri_config_override, validate_build_assets,
 };

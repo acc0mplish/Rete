@@ -49,9 +49,14 @@ pub mod relays;
 pub mod wayland;
 
 /// 编译进程序的中转服务器地址 `host:port`（UDP），`config.toml` 里没有设置时使用。
-pub const DEFAULT_SERVER: &str = match option_env!("AIRHAND_SERVER") {
+/// A white-label build setting supplies the brand default server; base builds
+/// keep the existing `AIRHAND_SERVER` build override.
+pub const DEFAULT_SERVER: &str = match crate::build_info::WHITE_LABEL_DEFAULT_SERVER {
     Some(v) => v,
-    None => "127.0.0.1:4433",
+    None => match option_env!("AIRHAND_SERVER") {
+        Some(v) => v,
+        None => "127.0.0.1:4433",
+    },
 };
 
 /// 编译进程序的服务器证书 SHA-256 指纹（64 位十六进制，允许用 `:` 或空白分隔），`config.toml` 里没有设置时使用。
@@ -92,7 +97,11 @@ pub const FILE_NAME: &str = "config.toml";
 
 /// 与 tauri.conf.json 的 `identifier` 相同：macOS 上配置目录以它命名（Apple 的建议）
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) const BUNDLE_ID: &str = "app.airhand.client";
+pub(crate) const BUNDLE_ID: &str = crate::build_info::BUNDLE_ID;
+
+/// Config/data directory name (base `airhand` or white-label `data_path`).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) const DATA_PATH: &str = crate::build_info::DATA_PATH;
 
 /// 卸载中（见 [`freeze`]）：不再写配置文件，删掉了也不再重新生成
 static FROZEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -256,7 +265,11 @@ impl Default for Settings {
             terminal_shell: None,
             prevent_sleep: false,
             pause_awdl: false,
-            update_channel: crate::update::Channel::Stable,
+            update_channel: if crate::build_info::default_update_prerelease() {
+                crate::update::Channel::Prerelease
+            } else {
+                crate::update::Channel::Stable
+            },
             update_proxy: String::new(),
             check_updates: true,
             #[cfg(target_os = "linux")]
@@ -309,7 +322,7 @@ pub fn path() -> Option<PathBuf> {
         #[cfg(target_os = "macos")]
         let dir = base.join(BUNDLE_ID);
         #[cfg(not(target_os = "macos"))]
-        let dir = base.join("airhand");
+        let dir = base.join(DATA_PATH);
         Some(dir.join(FILE_NAME))
     }
     // 测试默认不读写配置文件（每次都是新的控制码）；测试配置文件本身时在那个测试的线程里指定一个临时路径
@@ -3040,8 +3053,16 @@ mod tests {
     /// macOS 的配置目录以 bundle ID 命名，要和 tauri.conf.json 一致
     #[test]
     fn bundle_id_matches_tauri_conf() {
-        let conf = include_str!("../tauri.conf.json");
-        assert!(conf.contains(&format!("\"identifier\": \"{BUNDLE_ID}\"")));
+        if crate::build_info::WHITE_LABEL_BUILD {
+            let override_json = include_str!(concat!(env!("OUT_DIR"), "/white_label_tauri.conf.json"));
+            assert!(
+                override_json.contains(&format!("\"identifier\":\"{BUNDLE_ID}\"")),
+                "white-label override must carry the effective bundle ID: {override_json}"
+            );
+        } else {
+            let conf = include_str!("../tauri.conf.json");
+            assert!(conf.contains(&format!("\"identifier\": \"{BUNDLE_ID}\"")));
+        }
     }
 
     #[cfg(target_os = "linux")]

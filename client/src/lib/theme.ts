@@ -7,6 +7,7 @@
 // 选的外观：桌面版记在 config.toml（Rust 端，打开窗口时注入 window.__AIRHAND_THEME__，见 api.setTheme），
 // 网页版记在浏览器的 localStorage。
 import { useSyncExternalStore } from "react";
+import { brandThemeCssVars, branding } from "./branding.ts";
 import {
   applyEntitlementThemeFallback,
   entitlementView,
@@ -51,7 +52,14 @@ export const getThemePref = () => pref;
 
 function apply() {
   if (typeof document === "undefined") return;
-  document.documentElement.dataset.theme = resolvedTheme();
+  const theme = resolvedTheme();
+  document.documentElement.dataset.theme = theme;
+  const brand = branding();
+  if (brand) {
+    for (const [name, value] of Object.entries(brandThemeCssVars(brand.theme, theme))) {
+      document.documentElement.style.setProperty(name, value);
+    }
+  }
   document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", pref === "system" ? "light dark" : pref);
   applyEntitlementThemeFallback(entitlementFallback ?? entitlementView(null));
 }

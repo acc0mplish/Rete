@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from "react";
 import en from "../locales/en.ts";
 import zh from "../locales/zh.ts";
+import { brandDisplayName } from "./branding.ts";
 
 export type Lang = "zh" | "en";
 
@@ -35,7 +36,7 @@ const listeners = new Set<() => void>();
 function applyDocument() {
   if (typeof document === "undefined") return;
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
-  document.title = t("app.title");
+  document.title = brandDisplayName(t("app.title"));
 }
 applyDocument();
 

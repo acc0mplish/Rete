@@ -27,6 +27,7 @@ test-no-mic = ["airhand-link/test-no-mic"]
 session2 = ["airhand-link/session2", "airhand-proto/session2"]
 
 [build-dependencies]
+airhand-entitlement = { path = "../../crates/airhand-entitlement" }
 tauri-build = { version = "2", features = [] }
 cc = "1"
 pkg-config = "0.3"

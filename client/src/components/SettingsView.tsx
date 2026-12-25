@@ -1341,6 +1341,16 @@ function AboutPage() {
       </Group>
 
       <Group title={moduleText("about.identifiers")}>
+        {info.brandId && (
+          <Row title={moduleText("about.brandId")} desc={<span className="mono">{info.brandId}</span>}>
+            <CopyButton text={info.brandId} />
+          </Row>
+        )}
+        {info.defaultServer && (
+          <Row title={moduleText("about.defaultServer")} desc={<span className="mono">{info.defaultServer}</span>}>
+            <CopyButton text={info.defaultServer} />
+          </Row>
+        )}
         {info.identifiers.map((entry) => (
           <Row key={entry.id} title={moduleText(entry.labelKey)} desc={<span className="mono">{entry.value}</span>}>
             {entry.value !== MISSING_ATTRIBUTION && <CopyButton text={entry.value} />}

@@ -68,7 +68,7 @@ pub(super) fn identifiers() -> (CString, CString) {
     let domain = if cfg!(test) {
         format!("app.airhand.test.{scope}")
     } else {
-        "app.airhand.client".to_owned()
+        crate::build_info::BUNDLE_ID.to_owned()
     };
     (
         CString::new(format!("{domain}.microphone.{user}")).unwrap(),

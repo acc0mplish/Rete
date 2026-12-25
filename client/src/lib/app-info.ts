@@ -1,6 +1,7 @@
 // P8 app-info attribution helper: display values come from the Rust AppInfo
 // single source, independent of current or future white-label branding.
 import type { AppInfo } from "./api.ts";
+import { brandDisplayName } from "./branding.ts";
 import { entitlementView, type EntitlementView } from "./entitlement.ts";
 import type { ModuleMsgKey } from "./module-i18n.ts";
 
@@ -46,7 +47,7 @@ function present(value: string | null | undefined, fallback: string): string {
 /** Presentation model for the app-info screen; branding never removes attribution rows. */
 export function appInfoView(app: Partial<AppInfo> | null | undefined): AppInfoView {
   return {
-    productName: present(app?.productName, FALLBACK_PRODUCT_NAME),
+    productName: present(app?.productName, brandDisplayName(FALLBACK_PRODUCT_NAME)),
     manufacturer: present(app?.manufacturer, MISSING_ATTRIBUTION),
     mitCopyright: present(app?.mitCopyright, MISSING_ATTRIBUTION),
     mitLicenseNotice: present(app?.mitLicenseNotice, MISSING_ATTRIBUTION),

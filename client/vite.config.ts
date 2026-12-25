@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
@@ -10,11 +12,22 @@ import {
   profileRouteModuleIds,
 } from "./src/modules/build-profile.ts";
 import { MODULE_ROUTE_CATALOG } from "./src/modules/route-catalog.ts";
+import { WHITE_LABEL_ASSETS_ENV, buildBrandingForVite } from "./scripts/white-label.mjs";
 
 // Tauri's build hook sets TAURI_ENV_PLATFORM. Desktop builds must not carry
 // console.web-owned frontend modules (platforms.local = ["Web"]); the web
 // console build leaves this unset and keeps the real web backend/UI.
 const desktop = !!process.env.TAURI_ENV_PLATFORM;
+
+// White-label builds emit one validated plan before Vite runs. Base builds
+// leave the plan unset and keep the base branding fallback.
+const whiteLabelPlanPath = process.env.AIRHAND_WHITE_LABEL_PLAN;
+const whiteLabelBranding = whiteLabelPlanPath
+  ? buildBrandingForVite(
+      JSON.parse(readFileSync(whiteLabelPlanPath, "utf8")),
+      process.env[WHITE_LABEL_ASSETS_ENV] ?? path.join(path.dirname(whiteLabelPlanPath), "assets"),
+    )
+  : null;
 
 // Vite ids use forward slashes while Windows file URLs need fileURLToPath;
 // compare canonicalized paths so desktop stub resolution works on every OS.
@@ -235,7 +248,10 @@ function micEncoderBoundary() {
 
 export default defineConfig({
   plugins: [react(), airhandModuleRoutes()],
-  define: { "import.meta.env.AIRHAND_DESKTOP": desktop },
+  define: {
+    "import.meta.env.AIRHAND_DESKTOP": desktop,
+    ...(whiteLabelBranding ? { __AIRHAND_BRANDING__: JSON.stringify(whiteLabelBranding) } : {}),
+  },
   // 相对路径：网页版放在反向代理的子路径下（例如 https://example.com/airhand/）也能用
   base: "./",
   clearScreen: false,

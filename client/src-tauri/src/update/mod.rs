@@ -307,7 +307,7 @@ pub fn pick(
     suffix: &str,
 ) -> Option<Release> {
     pick_named(releases, channel, current, repo, |v| {
-        Some(format!("Airhand_{v}_{suffix}"))
+        Some(crate::build_info::update_asset_name(&v.to_string(), suffix))
     })
 }
 

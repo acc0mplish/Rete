@@ -904,6 +904,8 @@ export const moduleStrings = {
   "about.identifier.dataPath": "Data directory",
   "about.identifier.serviceIdentifier": "Service identifier",
   "about.identifier.virtualDeviceIdentifier": "Virtual display identifier",
+  "about.brandId": "Brand ID",
+  "about.defaultServer": "Default server",
 } as const;
 
 export type ModuleMsgKey = keyof typeof moduleStrings;

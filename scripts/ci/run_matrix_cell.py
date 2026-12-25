@@ -44,6 +44,10 @@ def sanitized_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         "AIRHAND_TEST_NO_TERMINAL",
         "AIRHAND_TEST_NO_MIC",
         "AIRHAND_EXCLUDE_MODULES",
+        "AIRHAND_WHITE_LABEL_CONFIG",
+        "AIRHAND_WHITE_LABEL_ROOT",
+        "AIRHAND_WHITE_LABEL_PLAN",
+        "AIRHAND_WHITE_LABEL_ASSETS_DIR",
         # A developer-global CARGO_TARGET_DIR must not redirect builds away
         # from the workspace-local target/ directory that find_binary inspects.
         "CARGO_TARGET_DIR",

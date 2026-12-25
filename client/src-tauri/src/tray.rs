@@ -90,7 +90,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
     let builder = builder.temp_dir_path(crate::ephemeral::process_dir().join("tray"));
     builder
         .icon(icon_offline())
-        .tooltip("Airhand")
+        .tooltip(crate::build_info::PRODUCT_NAME)
         .menu(&build_menu(app, &st)?)
         // macOS 的菜单栏图标点一下就是菜单（菜单里有"打开 Airhand"）；Windows / Linux 左键单击打开主窗口，右键是菜单
         .show_menu_on_left_click(cfg!(target_os = "macos"))
@@ -413,7 +413,7 @@ pub fn refresh(app: &AppHandle, st: &AppStatus) {
         icon_offline()
     }));
     let controllers = st.host.controllers.len();
-    let mut tip = format!("Airhand · {}", headline(st));
+    let mut tip = format!("{} · {}", crate::build_info::PRODUCT_NAME, headline(st));
     if host_known(st) && controllers > 0 {
         tip = format!("{tip}\n{}", controlled_by(st));
     }

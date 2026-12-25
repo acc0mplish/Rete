@@ -57,4 +57,6 @@ export const koModuleStrings: Record<ModuleMsgKey, string> = {
   "about.identifier.dataPath": "데이터 디렉터리",
   "about.identifier.serviceIdentifier": "서비스 식별자",
   "about.identifier.virtualDeviceIdentifier": "가상 디스플레이 식별자",
+  "about.brandId": "브랜드 ID",
+  "about.defaultServer": "기본 서버",
 };

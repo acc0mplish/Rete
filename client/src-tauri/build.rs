@@ -1,23 +1,5 @@
 fn main() {
-    // White-label build setting (optional). When AIRHAND_WHITE_LABEL_CONFIG names
-    // the single white-label JSON document, embed a copy at compile time so the
-    // updater can enforce brand/profile/channel/key trust without runtime files.
-    println!("cargo:rustc-check-cfg=cfg(airhand_white_label)");
-    println!("cargo:rerun-if-env-changed=AIRHAND_WHITE_LABEL_CONFIG");
-    match std::env::var("AIRHAND_WHITE_LABEL_CONFIG") {
-        Ok(path) if !path.trim().is_empty() => {
-            println!("cargo:rerun-if-changed={path}");
-            let bytes = std::fs::read(&path).unwrap_or_else(|error| {
-                panic!("failed to read AIRHAND_WHITE_LABEL_CONFIG {path}: {error}")
-            });
-            let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"))
-                .join("white-label.json");
-            std::fs::write(&out, bytes).expect("failed to write embedded white-label config");
-            println!("cargo:rustc-cfg=airhand_white_label");
-        }
-        _ => {}
-    }
-
+    white_label_build();
     // Media Foundation 延迟加载：Windows N/KN 版（未装媒体功能包）没有 mfplat.dll，
     // 延迟加载后程序仍能启动，并自动回退到软件编码。
     let target = std::env::var("TARGET").unwrap_or_default();
@@ -149,4 +131,92 @@ fn awdl_helper() {
         .status()
         .expect("run the C compiler for the AWDL helper");
     assert!(status.success(), "compiling {src} failed");
+}
+
+/// Loads the optional white-label build setting through the M4 core loader
+/// and emits the build constants and Tauri configuration override.
+fn white_label_build() {
+    use std::path::{Path, PathBuf};
+    use airhand_entitlement::white_label_build as emitter;
+
+    println!("cargo:rustc-check-cfg=cfg(airhand_white_label)");
+    println!("cargo:rerun-if-env-changed=AIRHAND_WHITE_LABEL_CONFIG");
+    println!("cargo:rerun-if-env-changed=AIRHAND_WHITE_LABEL_ROOT");
+
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
+    let manifest_dir =
+        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let repo_root = manifest_dir
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or(manifest_dir.as_path())
+        .to_path_buf();
+
+    let raw_config = std::env::var("AIRHAND_WHITE_LABEL_CONFIG")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+
+    let Some(raw_config) = raw_config else {
+        let source = emitter::render_rust_constants(None)
+            .expect("base white-label constants are always valid");
+        std::fs::write(out_dir.join("white_label.rs"), source)
+            .expect("write base white-label constants");
+        std::fs::write(out_dir.join("white_label_tauri.conf.json"), "{}")
+            .expect("write empty Tauri override marker");
+        return;
+    };
+
+    let config_path = emitter::resolve_build_path(&raw_config, &repo_root);
+    let build_root = match std::env::var("AIRHAND_WHITE_LABEL_ROOT")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+    {
+        Some(root) => emitter::resolve_build_path(&root, &repo_root),
+        None => config_path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf(),
+    };
+    let config = airhand_entitlement::load_white_label_config(&config_path)
+        .unwrap_or_else(|error| panic!("invalid white-label build setting {}: {error}", config_path.display()));
+    emitter::validate_build_assets(&config, &build_root)
+        .unwrap_or_else(|error| panic!("invalid white-label branding assets under {}: {error}", build_root.display()));
+    let source = emitter::render_rust_constants(Some(&config))
+        .unwrap_or_else(|error| panic!("failed to render white-label constants: {error}"));
+    std::fs::write(out_dir.join("white_label.rs"), source)
+        .expect("write white-label constants");
+    // The P-256 updater parses the same embedded setting via include_str!.
+    let embedded = std::fs::read(&config_path).unwrap_or_else(|error| {
+        panic!("failed to read white-label build setting {}: {error}", config_path.display())
+    });
+    std::fs::write(out_dir.join("white-label.json"), embedded)
+        .expect("write embedded white-label config");
+    println!("cargo:rustc-cfg=airhand_white_label");
+
+    let existing = std::env::var("TAURI_CONFIG").ok();
+    let merged = emitter::merge_tauri_config_json(existing.as_deref(), &config)
+        .unwrap_or_else(|error| panic!("failed to merge white-label Tauri config: {error}"));
+    std::fs::write(out_dir.join("white_label_tauri.conf.json"), &merged)
+        .expect("write white-label Tauri override marker");
+    println!("cargo:rerun-if-changed={}", config_path.display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        build_root.join(&config.icon_asset).display()
+    );
+    if let Some(logo) = &config.logo_asset {
+        println!(
+            "cargo:rerun-if-changed={}",
+            build_root.join(logo).display()
+        );
+    }
+    // tauri_build::build() below reads TAURI_CONFIG from this process, and
+    // rustc-env makes the same merged value visible to generate_context!.
+    // SAFETY: the build script is single-threaded at this point.
+    unsafe {
+        std::env::set_var("TAURI_CONFIG", &merged);
+    }
+    println!("cargo:rustc-env=TAURI_CONFIG={merged}");
 }
