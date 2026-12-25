@@ -7,6 +7,11 @@
 // 选的外观：桌面版记在 config.toml（Rust 端，打开窗口时注入 window.__AIRHAND_THEME__，见 api.setTheme），
 // 网页版记在浏览器的 localStorage。
 import { useSyncExternalStore } from "react";
+import {
+  applyEntitlementThemeFallback,
+  entitlementView,
+  type EntitlementView,
+} from "./entitlement.ts";
 
 export type ThemePref = "system" | "light" | "dark";
 export type Theme = "light" | "dark";
@@ -32,6 +37,8 @@ function initial(): ThemePref {
 }
 
 let pref: ThemePref = initial();
+/** Latest ui.branding entitlement view; absent/default until appInfo loads. */
+let entitlementFallback: EntitlementView | null = null;
 const listeners = new Set<() => void>();
 
 /** 系统现在是不是深色 */
@@ -46,6 +53,15 @@ function apply() {
   if (typeof document === "undefined") return;
   document.documentElement.dataset.theme = resolvedTheme();
   document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", pref === "system" ? "light dark" : pref);
+  applyEntitlementThemeFallback(entitlementFallback ?? entitlementView(null));
+}
+
+/** Applies ui.branding theme selection (branding or default fallback) without touching light/dark. */
+export function setEntitlementFallback(next: EntitlementView | null) {
+  entitlementFallback = next;
+  if (typeof document !== "undefined") {
+    applyEntitlementThemeFallback(entitlementFallback ?? entitlementView(null));
+  }
 }
 
 function notify() {

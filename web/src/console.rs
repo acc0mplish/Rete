@@ -8,6 +8,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use airhand_link::console::{self, MAX_MESSAGE, Setup, WsMessage};
+use airhand_module::decision::EntitlementState;
+use airhand_module::entitlement::{AbsentReason, resolve_theme_fallback};
+use airhand_module::reason::ReasonCode;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, State};
 use axum::http::header::{HOST, ORIGIN};
@@ -97,9 +100,26 @@ fn app_info_json(version: &str, server: &str, pinned: bool, hostname: &str) -> s
         "virtualDeviceIdentifier": base.virtual_device_identifier,
         "brandId": base.brand_id,
         "defaultServer": base.default_server,
+        "entitlement": base_entitlement_json(),
         "server": server,
         "pinned": pinned,
         "hostname": hostname,
+    })
+}
+
+/// Base web-console entitlement status: no local token check is wired, so the
+/// default theme applies with `entitlement_required` and nothing is cut.
+fn base_entitlement_json() -> serde_json::Value {
+    let fallback = resolve_theme_fallback(EntitlementState::Absent);
+    json!({
+        "state": "absent",
+        "theme": "default",
+        "fallbackReason": fallback.reason.map(ReasonCode::name),
+        "absentReason": AbsentReason::NoToken.as_str(),
+        "defaultTheme": fallback.effect.default_theme,
+        "cutsSession": fallback.effect.cuts_session,
+        "cutsConnection": fallback.effect.cuts_connection,
+        "cutsOtherModules": fallback.effect.cuts_other_modules,
     })
 }
 
@@ -203,6 +223,17 @@ mod tests {
         assert_eq!(info["virtualDeviceIdentifier"], "airhand-virtual-display");
         assert!(info["brandId"].is_null());
         assert!(info["defaultServer"].is_null());
+        assert_eq!(info["entitlement"]["state"], "absent");
+        assert_eq!(info["entitlement"]["theme"], "default");
+        assert_eq!(
+            info["entitlement"]["fallbackReason"],
+            "entitlement_required"
+        );
+        assert_eq!(info["entitlement"]["absentReason"], "no_token");
+        assert_eq!(info["entitlement"]["defaultTheme"], true);
+        assert_eq!(info["entitlement"]["cutsSession"], false);
+        assert_eq!(info["entitlement"]["cutsConnection"], false);
+        assert_eq!(info["entitlement"]["cutsOtherModules"], false);
         // Existing consumers keep their fields.
         assert_eq!(info["server"], "relay.example:4433");
         assert_eq!(info["pinned"], true);

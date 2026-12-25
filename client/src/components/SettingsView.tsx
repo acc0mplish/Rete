@@ -46,6 +46,7 @@ import { WallpaperPicker } from "./Wallpaper";
 import { GlassSelect, LiquidChoices, useGlassNav } from "./LiquidGlass";
 import { moduleText } from "../lib/module-i18n";
 import { appInfoView, MISSING_ATTRIBUTION } from "../lib/app-info";
+import { entitlementView } from "../lib/entitlement";
 import { moduleUiRegistration, paidProductDisplay } from "../modules/ui-registry";
 
 const SECTIONS: { id: SettingsSection; label: MsgKey; icon: typeof IconSettings }[] = [
@@ -277,14 +278,34 @@ function GeneralPage() {
 /** M0-25 paid product boundary: derived from the generated ui.branding manifest and shown even while disabled. */
 function BrandingProductRow() {
   const info = paidProductDisplay();
+  const app = useStore((s) => s.app);
+  const entitlement = entitlementView(app);
   const registration = moduleUiRegistration("ui.branding");
   if (!registration) return null;
   return (
     <Row
       title={<span className="row-title-icon" data-module-id={registration.module}>{moduleText("module.ui_branding.title")}</span>}
-      desc={moduleText("module.ui_branding.description")}
+      desc={
+        <>
+          {moduleText("module.ui_branding.description")}
+          <span
+            className="block"
+            role="status"
+            data-entitlement-state={entitlement.state}
+            data-theme-selection={entitlement.theme}
+            data-theme-fallback-reason={entitlement.fallbackReason ?? undefined}
+          >
+            {moduleText(entitlement.statusKey)}
+          </span>
+        </>
+      }
     >
-      <span className="badge warn" data-paid-product={info.module} data-entitlement={info.entitlement}>
+      <span
+        className={`badge ${entitlement.defaultTheme ? "warn" : ""}`}
+        data-paid-product={info.module}
+        data-entitlement={info.entitlement}
+        data-entitlement-state={entitlement.state}
+      >
         {moduleText("module.paid.badge")}
       </span>
     </Row>

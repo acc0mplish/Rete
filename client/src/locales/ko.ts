@@ -8,6 +8,12 @@ export const koModuleStrings: Record<ModuleMsgKey, string> = {
   "module.ui_branding.title": "브랜딩 테마",
   "module.ui_branding.description":
     "유료 상품(ui.branding)입니다. 사용자 지정 로고, 제품 이름, 색상, 테마 묶음을 바꿉니다. 모듈이 꺼져 있어도 표시됩니다.",
+  "module.ui_branding.entitlement.valid":
+    "브랜딩 토큰이 유효합니다. 사용자 지정 브랜딩 테마를 사용합니다.",
+  "module.ui_branding.entitlement.absent":
+    "유효한 브랜딩 토큰이 없어 기본 테마를 사용합니다.",
+  "module.ui_branding.entitlement.expired":
+    "브랜딩 토큰이 만료되어 기본 테마를 사용합니다.",
   "module.paid.badge": "유료",
 
   "reason.not_included.label": "이 빌드에 포함되지 않음",

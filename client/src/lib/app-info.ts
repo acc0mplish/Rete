@@ -1,6 +1,7 @@
 // P8 app-info attribution helper: display values come from the Rust AppInfo
 // single source, independent of current or future white-label branding.
 import type { AppInfo } from "./api.ts";
+import { entitlementView, type EntitlementView } from "./entitlement.ts";
 import type { ModuleMsgKey } from "./module-i18n.ts";
 
 export const FALLBACK_PRODUCT_NAME = "Airhand";
@@ -26,6 +27,7 @@ export interface AppInfoView {
   mitLicenseNotice: string;
   brandId: string | null;
   defaultServer: string | null;
+  entitlement: EntitlementView;
   identifiers: readonly AppInfoIdentifierEntry[];
 }
 
@@ -50,6 +52,7 @@ export function appInfoView(app: Partial<AppInfo> | null | undefined): AppInfoVi
     mitLicenseNotice: present(app?.mitLicenseNotice, MISSING_ATTRIBUTION),
     brandId: app?.brandId ?? null,
     defaultServer: app?.defaultServer ?? null,
+    entitlement: entitlementView(app),
     identifiers: IDENTIFIERS.map(({ id, labelKey }) => ({
       id,
       labelKey,

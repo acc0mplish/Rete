@@ -159,6 +159,28 @@ export type RemoteNotice =
   /** 对方电脑（Windows）被标记成了 Windows To Go，系统不给用硬件编码器，画面只能软件编码 */
   | { kind: "windowsToGo" };
 
+export type EntitlementStateValue = "valid" | "absent" | "expired";
+export type EntitlementThemeSelection = "branding" | "default";
+export type EntitlementFallbackReason = "entitlement_required" | "entitlement_expired";
+
+/** Offline ui.branding entitlement result from the Rust app-info single source. */
+export interface AppEntitlement {
+  /** Three-state decision input (PRD-3 section 10). */
+  state: EntitlementStateValue;
+  /** Branding theme when valid; default theme otherwise. */
+  theme: EntitlementThemeSelection;
+  /** Reason code for default-theme fallback, or null while valid. */
+  fallbackReason: EntitlementFallbackReason | null;
+  /** Offline absent reason (`no_token`, `invalid_token`, ...), when absent. */
+  absentReason: string | null;
+  /** True when the app uses the base/default theme. */
+  defaultTheme: boolean;
+  /** Entitlement results never cut sessions, connections or other modules. */
+  cutsSession: boolean;
+  cutsConnection: boolean;
+  cutsOtherModules: boolean;
+}
+
 export interface AppInfo {
   version: string;
   /** Product display name from the Rust AppInfo single source (base product: Airhand) */
@@ -183,6 +205,8 @@ export interface AppInfo {
   brandId: string | null;
   /** White-label default server; null for the base product */
   defaultServer: string | null;
+  /** Optional offline ui.branding entitlement state; missing payloads use base default-theme fallback. */
+  entitlement?: AppEntitlement | null;
   /** 中转服务器地址 */
   server: string;
   pinned: boolean;

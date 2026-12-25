@@ -855,6 +855,12 @@ export const moduleStrings = {
   "module.ui_branding.title": "Branding theme",
   "module.ui_branding.description":
     "Paid product (ui.branding): custom logo, product name, colors and theme bundle. Shown even while the module is disabled.",
+  "module.ui_branding.entitlement.valid":
+    "Branding token is valid; the branded theme is active.",
+  "module.ui_branding.entitlement.absent":
+    "No valid branding token was found, so the default theme is used.",
+  "module.ui_branding.entitlement.expired":
+    "The branding token expired, so the default theme is used.",
   "module.paid.badge": "Paid",
 
   "reason.not_included.label": "Not included in this build",

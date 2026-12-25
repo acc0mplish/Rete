@@ -11,9 +11,11 @@ import { WebUnsupported, webUnsupported } from "./components/WebUnsupported";
 import { allowClose, applyFullscreen, closeTab, loadDevices, reopenLast } from "./lib/actions";
 import { api } from "./lib/api";
 import { supportedWebDecoders } from "./lib/codec";
+import { entitlementView } from "./lib/entitlement";
 import { setLang, useLang } from "./lib/i18n";
 import { markPlatform } from "./lib/platform";
 import { isDesktop, observeServer, store, useStore } from "./lib/store";
+import { setEntitlementFallback } from "./lib/theme";
 import { watchVisibility } from "./lib/visibility";
 import { loadModuleEntry, type TerminalEntry } from "./modules/runtime";
 
@@ -74,6 +76,7 @@ function Main() {
     }), loadDevices()]).then(([info, cfg]) => {
       if (!live) return;
       store.configureServers(info, cfg);
+      setEntitlementFallback(entitlementView(info));
       setLang(info.lang);
     });
     const unServer = observeServer(api);

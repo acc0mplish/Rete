@@ -77,6 +77,22 @@ The token is a canonical CBOR array of seven elements:
   `ui.branding` is the only module inspected by the entitlement layer; other
   modules ignore the verdict.
 
+### Expiry hook dispatch
+
+- `entitlement::hooks::dispatch_entitlement_expire(verdict, manifests)` maps
+  an offline verdict and manifest `lifecycle_hooks` to `OnEntitlementExpire`
+  invocations (PRD-1 consumer-free field table assigns this consumer to the M4
+  product checker). Only `Expired` emits invocations; `Valid` and `Absent`
+  emit none. Each manifest declaring the hook receives one invocation in
+  manifest order.
+- The dispatch result also carries `entitlement_effect(verdict.state())`, so
+  the frozen no-cut guarantee (`cuts_session`, `cuts_connection`,
+  `cuts_other_modules` all `false`) travels with the hook list.
+- Dispatch is pure and does not track transitions; the caller invokes it when
+  a verdict becomes expired. The frozen seed `ui.branding` manifest still
+  declares no lifecycle hooks, so dispatch over the current seed corpus emits
+  no invocations until a manifest declares the hook.
+
 ## 3. White-label build setting
 
 The brand settings come from one strict JSON document loaded by
@@ -214,6 +230,24 @@ airhand-entitlement-tool verify --token <path> --now <unix-sec> \
 - White-label update trust registry kept in pure core; real signature bytes
   for the existing client updater remain P-256 JSON and are not redefined
   here.
+- Expiry hook dispatch takes the verdict and manifests directly instead of
+  reading the registry: the M4 checker owns verification and passes the
+  declarations it has loaded, keeping the no-cut effect adjacent to the
+  invocations. Seed manifests are not modified in this slice so the frozen
+  seed field values stay unchanged.
+- Desktop client entitlement inputs are explicit runtime environment variables
+  (token file path, local organization/device IDs, trusted issuer
+  `key-id:public-key` entries) rather than baked-in keys or a fixed token
+  path. Unset configuration preserves base behavior (absent, default theme,
+  `entitlement_required`); malformed configuration logs and also falls back to
+  the default theme. No network call exists.
+- `appInfo` gains an `entitlement` object (`state`, `theme`, `fallbackReason`,
+  `absentReason`, `defaultTheme`, and the three `cuts*` flags). The web
+  console emits the base absent/default status because no local token check is
+  wired there yet. The client mirrors the three-state fallback in a pure view
+  and exposes `data-entitlement-state`, `data-theme-selection` and
+  `data-theme-fallback-reason` attributes without changing the existing
+  light/dark preference path.
 
 ## 7. Open decisions (remain in PRD-rest chapter 20)
 
@@ -231,19 +265,27 @@ airhand-entitlement-tool verify --token <path> --now <unix-sec> \
 - Brand update signing key custody and storage procedure (T28).
 - Hosted issuance/payment/activation service and account flow.
 - `lifecycle_hooks` `OnEntitlementExpire` dispatch (PRD-1 consumer-free field
-  table assigns its first consumer to the M4 product checker) is not wired
-  yet; the seed `ui.branding` manifest currently declares no lifecycle hooks.
-  Hook dispatch on entitlement expiry remains part of client/runtime
-  integration and issue #33 stays open for it.
+  table assigns its first consumer to the M4 product checker): the pure-core
+  dispatch interface and tests exist, but the seed `ui.branding` manifest
+  still declares no lifecycle hooks and no runtime module manager consumes the
+  invocations yet. Wiring hook execution and any seed declaration remains
+  client/runtime integration and issue #33 stays open for it.
 - Client integration for M4 acceptance: the desktop and web `appInfo`
-  payloads now source the product display name, fixed manufacturer, MIT
-  copyright/notice and actual identifiers from `AppInfo::base`, and the
-  about screen always renders attribution and identifiers. Still pending:
-  reading the white-label build setting at build time (single-source
-  identifiers), applying `ui.branding` theme / default fallback in the UI,
-  and enforcing brand update key trust in the existing P-256 updater.
+  payloads source the product display name, fixed manufacturer, MIT
+  copyright/notice and actual identifiers from `AppInfo::base`; the about
+  screen always renders attribution and identifiers; the desktop client now
+  loads an optional offline token file and exposes entitlement state plus the
+  default-theme fallback reason in `appInfo` and the `ui.branding` settings
+  row. Still pending: wiring token distribution, trusted issuer provisioning,
+  organization/device IDs and build-time white-label settings into a shipping
+  configuration source (current desktop inputs are the documented
+  `AIRHAND_ENTITLEMENT_*` environment variables), applying the branded theme
+  palette itself, and enforcing brand update key trust in the existing P-256
+  updater.
 - The app-info screen shows `brandId`/`defaultServer` only through the
-  future white-label build wiring; base builds emit both as `null`.
+  future white-label build wiring; base builds emit both as `null`. Base
+  `appInfo` and web console emit `entitlement.state = "absent"` with the
+  default theme and `entitlement_required` until a token check is configured.
 - The committed fixture corpus is limited to `white-label-acme.json` and the
   token tests generated from fixed seeds; a frozen product-token fixture
   corpus file format remains open (PRD-3 format table note).

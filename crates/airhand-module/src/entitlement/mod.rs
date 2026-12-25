@@ -11,7 +11,9 @@
 //!   binding;
 //! * [`resolve_theme_fallback`]: mapping the three-state entitlement verdict
 //!   to branding/default theme without cutting sessions, connections or other
-//!   modules.
+//!   modules;
+//! * [`hooks`]: mapping an expired verdict and manifest `lifecycle_hooks` to
+//!   `OnEntitlementExpire` hook invocations.
 //!
 //! File IO, Ed25519 signing and `airhand-entitlement-v1` key handling live in
 //! the `airhand-entitlement` adapter crate. This crate never links a hash or
@@ -20,10 +22,12 @@
 //!
 //! [`IdentityCrypto`]: crate::identity::IdentityCrypto
 
+pub mod hooks;
 pub mod token;
 pub mod update;
 pub mod white_label;
 
+pub use hooks::{EntitlementHookDispatch, HookInvocation, dispatch_entitlement_expire};
 pub use token::{
     AbsentReason, ENTITLEMENT_SIGNATURE_DOMAIN, EntitlementVerdict, EntitlementVerifyContext,
     ProductToken, ProductTokenDraft, TOKEN_ARRAY_LEN, TOKEN_BODY_ARRAY_LEN, TokenError,

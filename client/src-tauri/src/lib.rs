@@ -28,6 +28,7 @@ mod console;
 mod devices;
 #[cfg(test)]
 mod e2e;
+mod entitlement;
 mod ephemeral;
 mod fullscreen;
 pub mod host;
@@ -867,6 +868,8 @@ struct AppInfo {
     virtual_device_identifier: String,
     brand_id: Option<String>,
     default_server: Option<String>,
+    /// Offline ui.branding entitlement state and default-theme fallback reason.
+    entitlement: entitlement::EntitlementStatus,
     server: String,
     pinned: bool,
     hostname: String,
@@ -882,6 +885,7 @@ fn base_app_info(
     hostname: String,
     lang: Lang,
     config_path: Option<String>,
+    entitlement: entitlement::EntitlementStatus,
 ) -> AppInfo {
     let base = airhand_module::entitlement::AppInfo::base(version);
     AppInfo {
@@ -897,6 +901,7 @@ fn base_app_info(
         virtual_device_identifier: base.virtual_device_identifier,
         brand_id: base.brand_id,
         default_server: base.default_server,
+        entitlement,
         server,
         pinned,
         hostname,
@@ -913,6 +918,7 @@ fn app_info() -> AppInfo {
         sysinfo::host_identity().0,
         i18n::current(),
         config::path().map(|p| p.display().to_string()),
+        entitlement::current_status(),
     )
 }
 
@@ -1862,6 +1868,7 @@ mod tests {
             "desktop".to_owned(),
             Lang::En,
             Some("/tmp/config.toml".to_owned()),
+            entitlement::EntitlementStatus::absent_default(),
         );
         let value = serde_json::to_value(info).unwrap();
         assert_eq!(value["version"], "0.5.7");
@@ -1881,6 +1888,17 @@ mod tests {
         assert_eq!(value["virtualDeviceIdentifier"], "airhand-virtual-display");
         assert!(value["brandId"].is_null());
         assert!(value["defaultServer"].is_null());
+        assert_eq!(value["entitlement"]["state"], "absent");
+        assert_eq!(value["entitlement"]["theme"], "default");
+        assert_eq!(
+            value["entitlement"]["fallbackReason"],
+            "entitlement_required"
+        );
+        assert_eq!(value["entitlement"]["absentReason"], "no_token");
+        assert_eq!(value["entitlement"]["defaultTheme"], true);
+        assert_eq!(value["entitlement"]["cutsSession"], false);
+        assert_eq!(value["entitlement"]["cutsConnection"], false);
+        assert_eq!(value["entitlement"]["cutsOtherModules"], false);
         // Existing consumers keep their fields.
         assert_eq!(value["server"], "relay.example:4433");
         assert_eq!(value["pinned"], true);
