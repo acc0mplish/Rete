@@ -94,3 +94,9 @@ serde_json = "1"
 name = "protocol"
 path = "tests/protocol.rs"
 required-features = ["client"]
+
+# M0-16 standalone tests use the client-only secure handshake and host types.
+[[test]]
+name = "standalone"
+path = "tests/standalone.rs"
+required-features = ["client"]
