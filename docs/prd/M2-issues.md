@@ -1,6 +1,6 @@
 # M2 확산 작업 이슈 분해 (2026-12-25)
 
-기준: 정본 `PRD-1-module-foundation.md`·`PRD-2-protocol.md`·`PRD-3-policy-entitlement.md`, `PRD-rest-categories.md`(부록 E·F·18장·20장), `M0-issues.md`·`M0-issue-map.md`·`M0-gate-report.md`, `M1-gate-report.md`·`M1-approval-org-server-decision.md`(제안), `M4-entitlement-design.md`, `scripts/mobile/README.md`, 현재 코드 기준선 eceb5ee.
+기준: 정본 `PRD-1-module-foundation.md`·`PRD-2-protocol.md`·`PRD-3-policy-entitlement.md`, `PRD-rest-categories.md`(부록 E·F·18장·20장), `M0-issues.md`·`M0-issue-map.md`·`M0-gate-report.md`, `M1-gate-report.md`·`M1-approval-org-server-decision.md`(제안), `M4-entitlement-design.md`, `scripts/mobile/README.md`, 현재 코드 기준선 4d301a7.
 식별자는 개명 게이트 전이라 `airhand-*`를 유지한다. 개명 후 값은 부록 E가 원본이며, 이 문서는 미결 값을 대신 정하지 않는다.
 이 파일은 이슈 분해 문서이며 GitHub 이슈는 아직 생성하지 않았다. 제안 제목·라벨·생성 순서는 `M2-issue-map.md`에 정리한다.
 
@@ -17,7 +17,7 @@
 
 - 15장: 두 파일럿 terminal·mic가 통과해야 M2 확산을 시작한다. bulk형 1종 `clipboard.files`는 M2 확산 전에 같은 틀로 검증한다.
 - 15장: 두 파일럿으로 검증되지 않는 항목은 bulk형 모듈(clipboard), display topology, 카메라, 서버 모듈, 상품 토큰 경로(`ui.branding`)이며 상품 토큰 경로는 M4 게이트가 맡는다. M2 문서와 게이트 보고서는 이 미검증 목록을 유지해 표기한다.
-- 16장 M1: 15장 수용 기준 전부 + agent 빌드 검사 0건 + controller 빌드 검사 0건. M1 이관 이슈 #32·#34·#36은 닫혔고 M1 원격 승인 채널 #35는 열림(조직 서버 실체 미결로 scope blocker)이다. `docs/prd/M1-gate-report.md`(2026-12-25, 스냅샷 c9fb07c)가 존재하며 최종 판정은 **FAIL(M1 게이트 미통과)**다: controller/agent 데스크톱 6셀 `deferred_fail`(criterion 4 위반 0 아님), 실제 세션 정책·감사·승인 배선 공백, #35 OPEN. M1 게이트는 아직 통과가 아니다. #35는 `docs/prd/M1-approval-org-server-decision.md`의 결정 제안(설정된 외부 endpoint + `ApprovalTransport` + fixture, 프로덕션 서버·HTTP binding 보류)이 있으나 제안 수용 전이며 PRD-rest 20장의 조직 서버 실체 항목은 미결이다.
+- 16장 M1: 15장 수용 기준 전부 + agent 빌드 검사 0건 + controller 빌드 검사 0건. M1 이관 이슈 #32·#34·#36은 닫혔고 M1 원격 승인 채널 #35는 열림(조직 서버 실체 미결로 scope blocker)이다. `docs/prd/M1-gate-report.md`(2026-12-26, 스냅샷 4d301a7)의 최종 판정은 **미통과(부분 충족)**다. CI run 51863684762 `m0-17-final-matrix`에서 19/19 pass(controller/agent 6셀 criterion 4 위반 0)로 빌드 검사는 충족됐고 정책·감사·승인 seam과 terminal/mic 수정이 반영됐다. 남은 공백은 마이크 데이터그램 rate 상한 매니페스트 선언, standalone terminal 상세 deny 종료, lifecycle hook M1 생산 dispatch, 운영 intake loop, #35 결정 제안 수용이다. M1 게이트는 아직 통과 선언 전이며 #35는 `docs/prd/M1-approval-org-server-decision.md`의 결정 제안(설정된 외부 endpoint + `ApprovalTransport` + fixture, 프로덕션 서버·HTTP binding 보류)이 수용 전이고 PRD-rest 20장의 조직 서버 실체 항목은 미결이다.
 - M0-issue-map 지연·연기 추적의 `출하 0건 게이트(M1)` 전용 이슈는 미배정이며, `업데이트 자산명 프로필 ID(M2)` 전용 이슈도 미배정이다. 이 문서는 후자의 제안 소유자를 M2-09로(아직 GitHub 이슈 미생성), 전자의 M2 게이트 집행을 M2-01·M2-08로 배정한다.
 
 **범위 분리**
@@ -37,18 +37,18 @@
 ### M2-E01. M2 선행 errata: 미작성 PRD 장·결정 기록·게이트 정합
 
 - 상태: 미착수. **부분 차단: 사용자 결정 기록 항목 있음**
-- 근거: PRD-rest "큰 범주"(12장 제품·패키징, 13장 빌드·CI, 14장 초기 모듈 카탈로그, 17장 테스트 전략, 19장 수용 기준이 모두 "해당 단계에서 작성"), PRD-3 16장 M1·M2 행, PRD-1 0장 1항 개명 게이트, PRD-rest 부록 E·F·18장·20장, M0-issues 7장·#37, `docs/prd/M1-gate-report.md`(판정 FAIL), `docs/prd/M1-approval-org-server-decision.md`(결정 제안, 수용 대기).
+- 근거: PRD-rest "큰 범주"(12장 제품·패키징, 13장 빌드·CI, 14장 초기 모듈 카탈로그, 17장 테스트 전략, 19장 수용 기준이 모두 "해당 단계에서 작성"), PRD-3 16장 M1·M2 행, PRD-1 0장 1항 개명 게이트, PRD-rest 부록 E·F·18장·20장, M0-issues 7장·#37, `docs/prd/M1-gate-report.md`(판정: 미통과·부분 충족), `docs/prd/M1-approval-org-server-decision.md`(결정 제안, 수용 대기).
 - 작업:
   - PRD-rest 12장(제품·패키징), 13장(빌드·CI), 17장(테스트 전략), 19장(수용 기준)을 M2에 필요한 최소 내용으로 작성한다. 14장은 PRD-1 7장 61종 표를 원본으로 가리키는 절로 정리한다. 12장은 프로필별 패키징 대상 플랫폼·포맷·설치/제거·프로필 교체, 13장은 릴리스 파이프라인·프로필 빌드·서명/공증 단계, 17장은 계약·산출물·마이그레이션 테스트 전략, 19장은 M2 수용 기준을 담되 PRD-1/2/3 원문을 복제하지 않고 참조한다.
   - 부록 E·F·20장의 M2 관련 미결 항목을 결정 기록표로 모은다. PRD-rest 20장의 M2 관련 항목(웹 콘솔 Controller Web 표기 미확인 항목, 화이트라벨 지원 플랫폼 범위)과 #35 결정 제안(`M1-approval-org-server-decision.md`, 수용 대기 vs 20장 미결)을 구분해 포함한다. 각 행은 결정 항목, 원문 위치, 영향 M2 이슈, 결정 전 임시 값 사용 여부, 결정 주체, 결정 상태만 기록하고 **값 자체는 사용자 결정 전까지 비운다**.
-  - PRD-3 16장 M2 게이트와 이 문서 4장 체크리스트, M1 진입 전제(`M1-gate-report.md` FAIL 미해소 항목·#35·출하 0건 게이트), #37 R3-M5의 M2 항목, #39 병행 트랙의 소유·연결을 1:1로 맞춘다. `M1-gate-report.md`는 존재하며 판정 FAIL이므로 M1 게이트 통과로 대체 표기하지 않는다.
+  - PRD-3 16장 M2 게이트와 이 문서 4장 체크리스트, M1 진입 전제(`M1-gate-report.md` 미통과 미해소 항목·#35·출하 0건 게이트), #37 R3-M5의 M2 항목, #39 병행 트랙의 소유·연결을 1:1로 맞춘다. `M1-gate-report.md`는 존재하며 판정 미통과(부분 충족)이므로 M1 게이트 통과로 대체 표기하지 않는다.
   - 프로필 단계표 현재 단계(M1)를 M2 릴리스 게이트에서 M2로 갱신하는 시점·산출물(`profile_matrix.json` stage, `CURRENT_STAGE`) 동기화 규칙을 문서화한다.
   - 매니페스트 서명 배포 필드가 PRD-1 7장 소비자 없는 필드 표에 "스키마 필드 없음"으로 남아 있으므로 M2-03이 제안할 필드 형식과 검증 실패 처리를 PRD-1 errata로 동결할 범위를 적는다.
 - 사용자 결정 대기: PRD-rest 12/13/17/19의 제품·패키징·CI·수용 기준 내용, 부록 E·F·20장 미결값(웹 콘솔 Controller Web 표기 미확인 항목, 화이트라벨 지원 플랫폼 범위 포함), M1 #35 scope 결정(결정 제안서 수용 여부: 조직 서버 실체 확정 또는 명시적 범위 축소; 제안은 수용 전이며 20장은 미결), 프로필 단계 M2 선언 시점, 매니페스트 서명 필드 형식·키 운용.
 - 수용 기준:
   - [ ] PRD-rest 12·13·14·17·19장이 실재하고 M2 범위·게이트·전제가 PRD-3 16장과 모순되지 않음(v5 FAIL 0 / WARN 0, appendices PASS)
   - [ ] 결정 기록표가 부록 E·F·20장의 M2 관련 미결 항목 전부(웹 콘솔 Controller Web 확인, 화이트라벨 지원 플랫폼 범위 포함)를 빠짐없이 나열하고, 값 창작 0건이며, 각 M2 이슈의 `사용자 결정 대기`와 일치함
-  - [ ] M2 게이트 5항목과 M2 진입 전제(파일럿 통과, clipboard.files 검증, `M1-gate-report.md` FAIL 해소·M1 게이트 통과 확인, #35)가 각각 담당 이슈로 추적됨
+  - [ ] M2 게이트 5항목과 M2 진입 전제(파일럿 통과, clipboard.files 검증, `M1-gate-report.md` 미통과 항목 해소·M1 게이트 통과 확인, #35)가 각각 담당 이슈로 추적됨
   - [ ] 기존 이슈 #33·#35·#37·#39의 소유 경계가 기록되고, #37 M2 항목(M2-09) 및 #39 비차단 관계가 명시됨
   - [ ] 프로필 단계 M1→M2 갱신 규칙과 저장소 반영 산출물이 명시됨
 - 의존: 없음(문서 선행). 결정 기록 완료는 사용자 입력 의존. 크기: M. 게이트: 범위완료(errata). PR 1–2개: 가능(문서 PR, 필요 시 결정 기록 후속 PR).
@@ -57,16 +57,16 @@
 
 ### M2-01. M2 확산 전제 검증: M1 게이트 완료 확인과 clipboard.files bulk 검증
 
-- 상태: 미착수. **차단: `M1-gate-report.md` 판정 FAIL(M1 게이트 미통과) 및 #35 열림(결정 제안 수용 대기)**
-- 근거: PRD-3 15장 마지막 단락("두 파일럿이 통과해야 M2 확산을 시작한다", "bulk형 1종(clipboard.files)은 M2 확산 전에 같은 틀로 검증한다", 미검증 목록), PRD-3 16장 M1 행 게이트, `docs/prd/M1-gate-report.md`(판정 FAIL), `docs/prd/M1-approval-org-server-decision.md`(결정 제안, 수용 대기), PRD-rest 20장, PRD-1 7장 `lifecycle_hooks`, M1 이관 이슈 #32·#34·#36(닫힘)·#35(열림), M0-17·M0-20 하네스.
+- 상태: 미착수. **차단: `M1-gate-report.md` 판정 미통과(부분 충족)(M1 게이트 미통과) 및 #35 열림(결정 제안 수용 대기)**
+- 근거: PRD-3 15장 마지막 단락("두 파일럿이 통과해야 M2 확산을 시작한다", "bulk형 1종(clipboard.files)은 M2 확산 전에 같은 틀로 검증한다", 미검증 목록), PRD-3 16장 M1 행 게이트, `docs/prd/M1-gate-report.md`(판정: 미통과·부분 충족), `docs/prd/M1-approval-org-server-decision.md`(결정 제안, 수용 대기), PRD-rest 20장, PRD-1 7장 `lifecycle_hooks`, M1 이관 이슈 #32·#34·#36(닫힘)·#35(열림), M0-17·M0-20 하네스.
 - 작업:
-  - `docs/prd/M1-gate-report.md`의 최종 판정 FAIL(M1 게이트 미통과)을 선행 기준선으로 삼아 미해소 항목(controller/agent 데스크톱 6셀 deferred_fail·criterion 4 위반, 15.1·15.2 controller 호스트 코드 잔존, remote_terminal 사유 코드, terminal/mic 수명·lease 공백, 실제 세션 정책·감사·승인 배선 공백)을 M2-01 증거로 닫거나 M2 확산 차단 사유로 남긴다. 기존 보고서를 없거나 미선언으로 취급하지 않는다. #35가 열린 동안에는 M1 게이트 통과를 선언하지 않고, `docs/prd/M1-approval-org-server-decision.md`의 결정 제안(설정된 외부 endpoint + `ApprovalTransport` + fixture; 프로덕션 서버·HTTP binding 보류)이 수용되었는지와 PRD-rest 20장 미결 상태를 구분해 명시한다.
+  - `docs/prd/M1-gate-report.md`의 최종 판정 미통과(부분 충족)를 선행 기준선으로 삼아 잔여 공백(마이크 데이터그램 rate 상한 매니페스트 선언, standalone terminal 상세 deny 세션 종료, lifecycle hook M1 생산 dispatch, 운영 intake loop, #35 결정 제안 수용)을 M2-01 증거로 닫거나 M2 확산 차단 사유로 남긴다. 이미 해소된 빌드 검사 0건(19/19 pass)·controller/agent 프로필 제외·terminal/mic 수정·감사/정책/승인 seam은 M1-gate-report의 해소 증거를 인용한다. 기존 보고서를 없거나 미선언으로 취급하지 않는다. #35가 열린 동안에는 M1 게이트 통과를 선언하지 않고, `docs/prd/M1-approval-org-server-decision.md`의 결정 제안(설정된 외부 endpoint + `ApprovalTransport` + fixture; 프로덕션 서버·HTTP binding 보류)이 수용되었는지와 PRD-rest 20장 미결 상태를 구분해 명시한다.
   - **M1 lifecycle hook 프로덕션 dispatch 공백 기록**: PRD-1 7장은 `lifecycle_hooks` M1 소비자(`OnEnable`·`OnDisable`·`OnPolicyDeny`)를 M1에 배정하지만, 현재 코드에는 M4 `OnEntitlementExpire` dispatch(`crates/airhand-module/src/entitlement/hooks.rs`)만 있고 M1 3종의 프로덕션 dispatch는 없다(매니페스트 enum·검증·생성 바인딩만 존재). 이를 M1 게이트 공백 목록에 기록하고 M2-03 구현 입력으로 넘긴다.
   - `clipboard.files`를 terminal·mic와 같은 파일럿 프레임으로 검증한다: 매니페스트 등록, feature/세션 모드 게이트, capability 광고와 비활성 비트, blind 요청 거부 의미론, 정책·승인·감사 수직 절편, bulk 파일 전송 경로, 테스트 빌드/산출물 검사에서 제외 항목 부재와 공유 의존성 잔존 구분. 테스트 빌드 이름·제외 단위를 새로 만들지 여부는 M0-17 하네스 정의와 같은 형식으로 이슈 산출물에 결정한다.
   - 15장의 미검증 목록(bulk형 clipboard, display topology, 카메라, 서버 모듈, `ui.branding` 상품 토큰 경로)을 검증 보고서에 남기고, 각 항목이 M2-04·M2-08·M4 중 어디서 다뤄지는지 적는다.
   - 프런트엔드 chunk·module route 경계가 있는 `clipboard.files`는 M0-25 계약과 함께 검사한다.
 - 수용 기준:
-  - [ ] `M1-gate-report.md` FAIL 판정과 미해소 항목이 인용되고, 증거(15장 terminal·mic 수용 기준 전부, agent/controller 빌드 검사 0건, CI 실행 링크)로 해소 여부가 판정되거나 #35 열림·FAIL 항목이 차단 사유로 명시되어 통과 선언이 보류됨
+  - [ ] `M1-gate-report.md` 미통과 판정과 미해소 항목이 인용되고, 증거(15장 terminal·mic 수용 기준 전부, agent/controller 빌드 검사 0건, CI 실행 링크)로 해소 여부가 판정되거나 #35 열림·잔여 항목이 차단 사유로 명시되어 통과 선언이 보류됨
   - [ ] M1 lifecycle hook(`OnEnable`·`OnDisable`·`OnPolicyDeny`) 프로덕션 dispatch 공백이 M1 게이트 공백 목록과 M2-03 입력에 기록됨
   - [ ] `clipboard.files`가 같은 프레임의 항목 전부(등록·게이트·광고·거부·정책/승인/감사·bulk 경로·산출물)에서 통과하고, 제외/공유 구분이 테스트 빌드 검사에 반영됨
   - [ ] terminal·mic 파일럿의 기존 수용 기준과 6개 테스트 빌드 셀이 회귀 없음
@@ -98,7 +98,7 @@
 ### M2-03. M2 소비자 필드 구현: 서명 매니페스트·설정/데이터 마이그레이션·assets/services·data_retention(+ shared_data M2 소비자)
 
 - 상태: 미착수. **부분 차단: 매니페스트 서명 필드 형식 errata 및 서명 키 운용 결정 필요**
-- 근거: PRD-1 7장 소비자 없는 필드 단계 배정 표(`settings_version`, `data_version`, `migration`, `assets`, `services`, `data_retention`, 매니페스트 서명 배포·검증 실패의 첫 소비 단계가 M2; `shared_data`는 M1 `core.identity` 페어링과 M2 `devices.address-book`·`core.controller` 소비), PRD-1 7장 "매니페스트 서명 배포"·"설정 스키마 없는 모듈"·"제거 폐쇄"·"모듈 비활성화는 데이터를 지우지 않는다"·"설정/데이터 마이그레이션/롤백" 규칙, PRD-1 4장·7장 `lifecycle_hooks`, PRD-3 16장 M2 "프로필 패키징", `docs/prd/M1-gate-report.md`(FAIL), 현재 코드(`crates/airhand-module/src/entitlement/hooks.rs`에 M4 `OnEntitlementExpire` dispatch만 존재).
+- 근거: PRD-1 7장 소비자 없는 필드 단계 배정 표(`settings_version`, `data_version`, `migration`, `assets`, `services`, `data_retention`, 매니페스트 서명 배포·검증 실패의 첫 소비 단계가 M2; `shared_data`는 M1 `core.identity` 페어링과 M2 `devices.address-book`·`core.controller` 소비), PRD-1 7장 "매니페스트 서명 배포"·"설정 스키마 없는 모듈"·"제거 폐쇄"·"모듈 비활성화는 데이터를 지우지 않는다"·"설정/데이터 마이그레이션/롤백" 규칙, PRD-1 4장·7장 `lifecycle_hooks`, PRD-3 16장 M2 "프로필 패키징", `docs/prd/M1-gate-report.md`(미통과·부분 충족), 현재 코드(`crates/airhand-module/src/entitlement/hooks.rs`에 M4 `OnEntitlementExpire` dispatch만 존재).
 - 작업:
   - **매니페스트 서명 배포**: 릴리스 서명 키로 매니페스트를 서명하고, 검증 실패 시 해당 매니페스트를 적용하지 않으며 `temporarily_unavailable`로 표시하고 감사에 남긴다. 스키마 필드가 아직 없으므로 필드 형식·서명 대상·검증 실패 처리를 PRD-1 errata 제안으로 동결한 뒤 구현한다(M2-E01과 연결).
   - **설정·데이터 마이그레이션**: `settings_version`/`data_version`/`migration`(ManifestMigrationRef 경로 포함)을 모듈 로더에서 실행한다. `settings_version`/`data_version`이 오르면 마이그레이션 경로가 필수이고, 실패 시 이전 데이터로 롤백하고 모듈을 `temporarily_unavailable`로 두며 감사에 남긴다. 비활성 모듈의 데이터도 마이그레이션 대상이다. 다운그레이드 시 데이터 처리(읽기 전용 또는 백업 후 초기화)를 선언·집행한다.
@@ -217,7 +217,7 @@
   - 프로필 단계표 현재 단계를 M1→M2로 갱신하고 `profile_matrix.json` stage·`CURRENT_STAGE`·생성기/드리프트 검사를 동기화한다. M3+ 신규 모듈은 단계 필터로 아직 들어오지 않음을 확인한다.
   - 설치·제거·프로필 교체 수명주기를 패키징과 연결한다(M2-03 자산/서비스 구현 소비): 프로필 교체 시 잔존 자산·서비스 제거는 설치 프로그램 책임이며, 프로필별 패키징 산출물에 포함할 자산·서비스·권한·아이콘·제거 동작을 검증한다.
   - 패키지 신원은 M2-05·M2-06 단일 출처/개명 값을 사용하고, 프로필별 산출물 이름은 M2-09 프로필 ID 규칙과 충돌하지 않게 한다. 각 산출물의 프로필·플랫폼·포함 시드·이름·설정 출처·서명/공증 상태(M2-10 인계)를 패키징 매니페스트로 남긴다.
-- 사용자 결정 대기: M2-E01 12장의 프로필별 대상 플랫폼·패키지 포맷·설치 범위, 빌드 서명 설정 이름(부록 E), 패키지 아이콘·설치 문구의 브랜드/제품 결정(부록 F·P8 범위 내), M1 게이트 통과 확인(`M1-gate-report.md` FAIL 해소·#35), 화이트라벨 지원 플랫폼 범위(PRD-rest 20장; W4/W14 배선과 조정).
+- 사용자 결정 대기: M2-E01 12장의 프로필별 대상 플랫폼·패키지 포맷·설치 범위, 빌드 서명 설정 이름(부록 E), 패키지 아이콘·설치 문구의 브랜드/제품 결정(부록 F·P8 범위 내), M1 게이트 통과 확인(`M1-gate-report.md` 미통과 항목 해소·#35), 화이트라벨 지원 플랫폼 범위(PRD-rest 20장; W4/W14 배선과 조정).
 - 수용 기준:
   - [ ] controller 데스크톱 3셀·agent 데스크톱 3셀·테스트 빌드 6셀에서 산출물 검사 0건이 M2 게이트 차단 조건으로 통과하고, 음성 테스트로 누락 0건 검사가 실제 실패함
   - [ ] 프로필 시드·포함 목록이 독립 오라클과 일치하고 양성 포함 검사·diff 오라클·스토어 권한 대조가 통과함
@@ -272,15 +272,15 @@
 ### M2-11. M2 게이트 검증 패키지
 
 - 상태: 미착수. **선행 이슈 전부 및 M2-E01 결정 기록 의존**
-- 근거: PRD-3 16장 M2 게이트, M0-21 `M0-gate-report.md` 형식, `docs/prd/M1-gate-report.md`(판정 FAIL), `docs/prd/M1-approval-org-server-decision.md`(제안, 수용 대기), 이 문서 0장·4장, PRD-1 7장 프로필 단계표("단계 전진은 릴리스 게이트에서 ... 현재 단계를 갱신해 선언").
+- 근거: PRD-3 16장 M2 게이트, M0-21 `M0-gate-report.md` 형식, `docs/prd/M1-gate-report.md`(판정: 미통과·부분 충족), `docs/prd/M1-approval-org-server-decision.md`(제안, 수용 대기), 이 문서 0장·4장, PRD-1 7장 프로필 단계표("단계 전진은 릴리스 게이트에서 ... 현재 단계를 갱신해 선언").
 - 작업:
-  - M2 게이트 보고서(예: `docs/prd/M2-gate-report.md`)를 작성한다. PRD-3 16장 M2 내용·게이트 5항목, M2 진입 전제(파일럿·clipboard.files·`M1-gate-report.md` FAIL 해소·M1 게이트·#35), M2 범위 이슈 전부, M2-E01 결정 기록을 증거(커밋, 실제 CI 실행 링크, 명령 출력, 산출물 번들, 서명·공증 기록, 마이그레이션 보고서, 단일 출처 검사, capability 추적표, 0건 매트릭스, 패키징 매니페스트)에 1:1 매핑한다. 허위 CI 링크·미실행을 통과로 적지 않는다. 기존 `M1-gate-report.md`의 FAIL 판정과 미해소 항목을 인용하고, 해소 증거 없이 M1 게이트 통과로 적지 않는다. #35는 `M1-approval-org-server-decision.md` 제안 수용 여부와 PRD-rest 20장 미결 상태를 구분해 기록한다.
+  - M2 게이트 보고서(예: `docs/prd/M2-gate-report.md`)를 작성한다. PRD-3 16장 M2 내용·게이트 5항목, M2 진입 전제(파일럿·clipboard.files·`M1-gate-report.md` 미통과 항목 해소·M1 게이트·#35), M2 범위 이슈 전부, M2-E01 결정 기록을 증거(커밋, 실제 CI 실행 링크, 명령 출력, 산출물 번들, 서명·공증 기록, 마이그레이션 보고서, 단일 출처 검사, capability 추적표, 0건 매트릭스, 패키징 매니페스트)에 1:1 매핑한다. 허위 CI 링크·미실행을 통과로 적지 않는다. 기존 `M1-gate-report.md`의 미통과 판정과 미해소 항목을 인용하고, 해소 증거 없이 M1 게이트 통과로 적지 않는다. #35는 `M1-approval-org-server-decision.md` 제안 수용 여부와 PRD-rest 20장 미결 상태를 구분해 기록한다.
   - 최종 커밋에서 전체 게이트 명령을 재실행하고 결과를 기록한다. `m2`·`게이트` 이슈 전부 완료와 결정 기록 완료를 확인하고, 미해소 차단이 있으면 M2 완료 선언을 보류하고 차단 목록을 남긴다.
   - 프로필 단계표 M1→M2 갱신이 아직이면 PRD-1 7장 단계표와 `CURRENT_STAGE`/`profile_matrix.json` stage를 동기화하고 드리프트 검사를 통과시킨다(M2-08과 중복 배치하지 않음).
   - #37의 M2 항목(M2-09 제안 소유·GitHub 이슈 미생성), #35 차단 해소 상태(결정 제안 수용 여부), #33 M4 조정 결과(W3/W4/W14 완료분 포함), #39 비차단 상태를 보고서에 기록한다(기존 이슈를 대신 닫지 않는다).
 - 수용 기준:
   - [ ] PRD-3 16장 M2 게이트 5항목 전부가 실제 증거와 함께 통과하고, M2 내용(기존 Optional 등록·리브랜딩·프로필 패키징·공증) 전부가 완료 증거를 가짐
-  - [ ] `M1-gate-report.md` FAIL 항목의 해소 증거와 재검증 결과가 기록되고, M2 진입 전제(M1 게이트·#35·clipboard.files) 통과가 확인됨(#35 제안 수용 여부와 PRD-rest 20장 미결을 구분)
+  - [ ] `M1-gate-report.md` 미통과 항목의 해소 증거와 재검증 결과가 기록되고, M2 진입 전제(M1 게이트·#35·clipboard.files) 통과가 확인됨(#35 제안 수용 여부와 PRD-rest 20장 미결을 구분)
   - [ ] 모든 M2 이슈와 M2-E01 결정이 완료·결정됨으로 대조되고, 미해소 항목은 차단으로 표기됨
   - [ ] 프로필 단계 M2 선언이 PRD-1 7장·`profile_matrix.json`·코드에서 일치하고 매니페스트/매트릭스 드리프트 검사가 통과함
   - [ ] 게이트 보고서에 실행 명령·결과·CI 링크·증거 파일 경로가 있고, 증거 없음·미실행과 실패를 구분함
@@ -293,7 +293,7 @@
 게이트 항목과 범위 완료 항목을 분리한다. M2 완료 선언은 진입 전제·게이트 5항목·범위 완료가 모두 충족될 때만 한다. 결정 대기 항목이 남아 있으면 값을 창작하지 말고 게이트를 보류한다.
 
 **진입 전제 (M2 확산 착수 전)**
-- [ ] M1 게이트: `docs/prd/M1-gate-report.md` FAIL 항목 해소 — PRD-3 15장 terminal·mic 수용 기준 전부 + agent 빌드 검사 0건 + controller 빌드 검사 0건, 증거·CI 링크 기록 (M2-01)
+- [ ] M1 게이트: `docs/prd/M1-gate-report.md` 미통과 항목 해소 — PRD-3 15장 terminal·mic 수용 기준 전부 + agent 빌드 검사 0건 + controller 빌드 검사 0건, 증거·CI 링크 기록 (M2-01)
 - [ ] M1 #35 원격 승인 채널 차단 해소(조직 서버 실체 확정 또는 명시적 범위 축소; `M1-approval-org-server-decision.md` 제안 수용 여부 구분)와 M1 게이트 통과 확인 (M2-01)
 - [ ] M1 lifecycle hook(`OnEnable`·`OnDisable`·`OnPolicyDeny`) 프로덕션 dispatch 공백 기록·M2-03 입력 연결 (M2-01, M2-03)
 - [ ] `clipboard.files` bulk형 1종을 파일럿과 같은 틀로 검증, 15장 미검증 목록 보고서 기록 (M2-01)
@@ -342,7 +342,7 @@
 
 ```text
 M2-E01 ──> M2-02, M2-03, M2-05, M2-06, M2-07, M2-08, M2-09, M2-10, M2-11
-M1 게이트(#32,#34,#36,#35; M1-gate-report.md FAIL 해소) ──> M2-01
+M1 게이트(#32,#34,#36,#35; M1-gate-report.md 미통과 해소) ──> M2-01
 M2-01 ──> M2-02
 M2-01 + M2-02 ──> M2-04
 M2-02 ──> M2-03
@@ -356,7 +356,7 @@ M2-01..M2-10 + M2-E01 ──> M2-11(M2 게이트 패키지)
 ```
 M2-05는 M2-02에 의존하지 않는다(M2-E01·M4 #33 조정과 병행 가능; 결정값은 M2-06에서 치환).
 
-- 임계 경로: M1 게이트(`M1-gate-report.md` FAIL 해소·#35) → M2-01 → M2-02 → M2-08 → M2-09/M2-10 → M2-11. 병행 임계 분기: M2-E01/M2-05 → M2-06 → M2-07/M2-08. M2-E01 결정 대기와 M2-10 외부 자격 증명 대기는 병행 대기할 수 있다.
+- 임계 경로: M1 게이트(`M1-gate-report.md` 미통과 항목 해소·#35) → M2-01 → M2-02 → M2-08 → M2-09/M2-10 → M2-11. 병행 임계 분기: M2-E01/M2-05 → M2-06 → M2-07/M2-08. M2-E01 결정 대기와 M2-10 외부 자격 증명 대기는 병행 대기할 수 있다.
 - 병렬 가능: M2-03·M2-04는 M2-02 이후 독립 진행 가능하고, M2-05는 M2-02와 무관하게 M2-E01·M4 #33 조정과 병행 가능하다. M2-10의 Apple 계정·시크릿 준비는 M2-08과 병행 가능하나 완료는 패키징 이후다.
 - GitHub 생성 순서(제안): M2-E01 → M2-01 → M2-02 → M2-03 → M2-04 → M2-05 → M2-06 → M2-07 → M2-08 → M2-09 → M2-10 → M2-11.
 - 이슈 수: 총 12개(코드 11개 + 선행 errata 1개). 크기 분포: M 5개(M2-E01, M2-01, M2-07, M2-09, M2-11), L 7개(M2-02, M2-03, M2-04, M2-05, M2-06, M2-08, M2-10). L 이슈는 본문에 PR 분할을 적었다. 수치는 외부 대기·결정 시간을 제외한 낙관 추정이다.
@@ -377,7 +377,7 @@ M2-05는 M2-02에 의존하지 않는다(M2-E01·M4 #33 조정과 병행 가능;
 | 번들 ID·applicationId 체계, DB 파일명, 감사 로그 경로(구현 존재 → 이주 규칙), 내부 식별자 노출, 빌드 서명 설정 이름 | PRD-rest 부록 E 미결 행 | M2-06, M2-07, M2-08, M2-10 |
 | 업데이트 자산명 최종 템플릿·채널·구 자산명 호환·기본판 profile 필드 | PRD-1 0장 G2, 부록 E/F, M4 설계 4장 | M2-09 |
 | 코드 서명 인증서 소유자, 앱 스토어 계정 주체, Apple 자격 증명·팀 ID·export method | PRD-rest 20장, M4 설계 7장 | M2-10 |
-| M1 #35 scope 결정(조직 서버 실체 또는 범위 축소; `M1-approval-org-server-decision.md` 제안 수용 여부), M1 게이트 통과(`M1-gate-report.md` FAIL 해소) | PRD-rest 20장(미결), PRD-3 15·16장, #35 | M2-01, M2-02, M2-04, M2-08 |
+| M1 #35 scope 결정(조직 서버 실체 또는 범위 축소; `M1-approval-org-server-decision.md` 제안 수용 여부), M1 게이트 통과(`M1-gate-report.md` 미통과 항목 해소) | PRD-rest 20장(미결), PRD-3 15·16장, #35 | M2-01, M2-02, M2-04, M2-08 |
 | PRD-rest 12·13·17·19장 내용·패키징 대상 플랫폼·포맷, 프로필 단계 M2 선언 | PRD-rest "큰 범주", PRD-1 7장 | M2-E01, M2-08, M2-11 |
 | 웹 콘솔 Controller Web 표기 미확인 항목(`media.mic`·`media.camera`·`input.gamepad`·`app.remote`·`session.direct`)의 실제 동작 확인; 확인 전 PRD-1 7장 61종 표 불변 | PRD-rest 20장 | M2-E01, M2-02, M2-04 |
 | 화이트라벨 지원 플랫폼 범위(데스크톱만 vs 모바일 포함) — W4/W14 Android/iOS/web plan 배선과 조정 | PRD-rest 20장, 부록 F | M2-E01, M2-05, M2-08 (M4 #33 조정) |
@@ -389,7 +389,7 @@ M2-05는 M2-02에 의존하지 않는다(M2-E01·M4 #33 조정과 병행 가능;
 
 ## 6. 기존 이슈 관계 요약
 
-- **#35 (M1 원격 승인 채널, 열림)**: M1 게이트 blocker. 조직 서버 실체 미결(PRD-rest 20장)이며 `docs/prd/M1-approval-org-server-decision.md`의 결정 제안(설정된 외부 endpoint + `ApprovalTransport` + fixture, 프로덕션 서버·HTTP binding 보류)은 아직 수용 전이다. 수용 여부·범위 확정 전까지 M2 확산 착수(M2-01·M2-02·M2-04·M2-08)를 차단한다. `docs/prd/M1-gate-report.md`의 FAIL 판정도 M2-01 해소 대상이다.
+- **#35 (M1 원격 승인 채널, 열림)**: M1 게이트 blocker. 조직 서버 실체 미결(PRD-rest 20장)이며 `docs/prd/M1-approval-org-server-decision.md`의 결정 제안(설정된 외부 endpoint + `ApprovalTransport` + fixture, 프로덕션 서버·HTTP binding 보류)은 아직 수용 전이다. 수용 여부·범위 확정 전까지 M2 확산 착수(M2-01·M2-02·M2-04·M2-08)를 차단한다. `docs/prd/M1-gate-report.md`의 미통과 판정도 M2-01 해소 대상이다.
 - **#33 (M4 상품 토큰·화이트라벨, 열림)**: W3 기본판 `client/build-identity.json`, W4/W14 모바일·web base/plan 배선은 완료됐고, M2-05가 남은 `BASE_*` 동기화·서버/설치/서명 배선·식별자 단일 출처 검사 게이트를 완성한다. M2-06·M2-07·M2-09가 도메인·토큰·자산 스키마를 조정한다. M2는 #33을 닫지 않으며 호스팅 발급·테마 UI·브랜드별 릴리스 잡은 M4에 남긴다.
 - **#37 (M0-R3 errata, 열림)**: R3-M5의 "업데이트 자산명 프로필 ID(M2)" 미배정 항목의 제안 소유자를 M2-09로 두며(GitHub 이슈는 아직 미생성), "출하 0건 게이트(M1)" 미배정 항목은 M2-01·M2-08 증거와 연결한다. R3-M1·R3-M8·R3-M9 잔여는 #37 소유로 유지한다.
 - **#39 (중국어 제거 병행 트랙, 열림)**: 별도 트랙, 소유자 Main, M2 게이트 비차단. M2-06은 en·ko 리소스 개명을 우선하고 zh 처리·로케일 분리 시점만 조정한다. `docs/building.zh-CN.md`는 W3 이후 오래된 상태로 남아 있다(문자열 가드 기준선 유지용; 중국어 추가 금지).
