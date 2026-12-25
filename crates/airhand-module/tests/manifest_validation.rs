@@ -794,6 +794,308 @@ fn asset_and_service_rules() {
 }
 
 #[test]
+fn automation_mcp_two_item_declaration_rejects_mutations() {
+    // R3-M1: PRD-1 section 7 no longer has `resource_classes`, so the two
+    // automation.mcp items are its two surviving role/platform entries (Local
+    // and Agent), while M0-04-seed-sources.md lists exactly two non-default
+    // declarations for it: `tombstone_extension_id=1005` and
+    // `policy_tags=["shell"]`. All of them, plus the new-Optional default
+    // (`default_enabled=false`), are exercised below.
+    let manifest = valid_manifest("automation.mcp");
+    assert!(manifest.validate().is_ok());
+    assert_eq!(manifest.roles, vec![Role::Local, Role::Agent]);
+    assert_eq!(
+        manifest.platforms.local,
+        vec![Platform::Windows, Platform::Macos, Platform::Linux]
+    );
+    assert_eq!(
+        manifest.platforms.agent,
+        vec![Platform::Windows, Platform::Macos, Platform::Linux]
+    );
+    assert_eq!(manifest.tombstone_extension_id, Some(1005));
+    assert!(manifest.protocol.is_none());
+    assert_eq!(manifest.policy_tags, vec!["shell".to_owned()]);
+    assert!(!manifest.default_enabled);
+
+    // Item 1: the Local role/platform declaration.
+    let mut bad = manifest.clone();
+    bad.platforms.local.pop();
+    assert_rule(&bad, ManifestRule::RolesPlatformsTable);
+
+    let mut bad = manifest.clone();
+    bad.platforms.local.push(Platform::Web);
+    assert_rule(&bad, ManifestRule::RolesPlatformsTable);
+
+    let mut bad = manifest.clone();
+    bad.roles.retain(|role| *role != Role::Local);
+    assert_rule(&bad, ManifestRule::PlatformsRoles);
+
+    let mut bad = manifest.clone();
+    bad.roles.retain(|role| *role != Role::Local);
+    bad.platforms.local.clear();
+    assert_rule(&bad, ManifestRule::RolesPlatformsTable);
+
+    // Item 2: the Agent role/platform declaration.
+    let mut bad = manifest.clone();
+    bad.platforms.agent.pop();
+    assert_rule(&bad, ManifestRule::RolesPlatformsTable);
+
+    let mut bad = manifest.clone();
+    bad.platforms.agent.push(Platform::Server);
+    assert_rule(&bad, ManifestRule::RolesPlatformsTable);
+
+    let mut bad = manifest.clone();
+    bad.roles.retain(|role| *role != Role::Agent);
+    assert_rule(&bad, ManifestRule::PlatformsRoles);
+
+    let mut bad = manifest.clone();
+    bad.roles.retain(|role| *role != Role::Agent);
+    bad.platforms.agent.clear();
+    assert_rule(&bad, ManifestRule::RolesPlatformsTable);
+
+    // Tombstone/non-advertised declaration items.
+    let mut bad = manifest.clone();
+    bad.tombstone_extension_id = Some(1004);
+    assert_rule(&bad, ManifestRule::TombstoneExtensionId);
+
+    let mut bad = manifest.clone();
+    bad.tombstone_extension_id = None;
+    assert_rule(&bad, ManifestRule::TombstoneExtensionId);
+
+    let mut bad = manifest.clone();
+    bad.protocol = Some(catalog::protocol_spec("ops.wall").unwrap());
+    assert_rule(&bad, ManifestRule::ProtocolNumbers);
+
+    let mut bad = manifest.clone();
+    bad.advertised_actions.host = vec!["open".to_owned()];
+    assert_rule(&bad, ManifestRule::AdvertisedActionsException);
+
+    let mut bad = manifest.clone();
+    bad.advertise_priority = 1;
+    assert_rule(&bad, ManifestRule::AdvertisedActionsException);
+
+    // Frozen policy tag and new-Optional default.
+    let mut bad = manifest.clone();
+    bad.policy_tags.clear();
+    assert_rule(&bad, ManifestRule::PolicyTags);
+
+    let mut bad = manifest.clone();
+    bad.policy_tags = vec!["file-transfer".to_owned()];
+    assert_rule(&bad, ManifestRule::PolicyTags);
+
+    let mut bad = manifest.clone();
+    bad.default_enabled = true;
+    assert_rule(&bad, ManifestRule::DefaultEnabled);
+
+    // Local+Agent Optional modules are outside the Host/Controller
+    // session-mode gate, so declaring a mode is rejected.
+    let mut bad = manifest;
+    bad.session_modes = vec![SessionMode::Desktop];
+    assert_rule(&bad, ManifestRule::SessionModes);
+}
+
+#[test]
+fn module_standalone_rejection_denominator_covers_all_non_allowed_modules() {
+    // R3-M1 denominator: the 61-module catalog minus the two allowed
+    // declarers must each reject ModuleStandalone; the two allowed modules
+    // must require it.
+    let allowed = ["files.manager", "net.port-forward"];
+    let allowed_catalog: Vec<&str> = catalog::module_specs()
+        .iter()
+        .filter(|spec| catalog::session_modes(spec.id).contains(&SessionMode::ModuleStandalone))
+        .map(|spec| spec.id)
+        .collect();
+    assert_eq!(allowed_catalog, allowed);
+    for id in allowed {
+        assert!(catalog::module_standalone_allowed(id));
+    }
+    assert!(!catalog::module_standalone_allowed("synthetic.coalesce"));
+
+    let mut rejected = Vec::new();
+    for spec in catalog::module_specs() {
+        let manifest = valid_manifest(spec.id);
+        if allowed.contains(&spec.id) {
+            assert!(
+                manifest
+                    .session_modes
+                    .contains(&SessionMode::ModuleStandalone),
+                "{} must declare ModuleStandalone",
+                spec.id
+            );
+            let mut missing = manifest;
+            missing
+                .session_modes
+                .retain(|mode| *mode != SessionMode::ModuleStandalone);
+            assert_rule(&missing, ManifestRule::SessionModes);
+        } else {
+            assert!(
+                !manifest
+                    .session_modes
+                    .contains(&SessionMode::ModuleStandalone),
+                "{} must not declare ModuleStandalone",
+                spec.id
+            );
+            let mut bad = manifest;
+            bad.session_modes.push(SessionMode::ModuleStandalone);
+            assert_rule(&bad, ManifestRule::SessionModes);
+            rejected.push(spec.id);
+        }
+    }
+    assert_eq!(rejected.len(), 59, "61 catalog modules minus the 2 allowed");
+    assert!(rejected.contains(&"automation.mcp"));
+    assert!(rejected.contains(&"ops.power"));
+    assert!(rejected.contains(&"terminal"));
+}
+
+/// PRD-1 section 7 has no `tier` field: the 2026-12-23 pricing decision
+/// removed `resource_classes`/`Tier` and made all 60 feature modules free,
+/// leaving `entitlement: Option<GrantId>` as the only paid/free declaration.
+/// The R3-M1 "automation tier" misdeclaration fixture therefore covers the
+/// surviving automation declarations: free entitlement (`None`), frozen
+/// `kind`, new-module `default_enabled=false`, and the `shell` policy tag.
+#[test]
+fn automation_tier_misdeclaration_is_rejected() {
+    for id in ["automation.cli", "automation.mcp", "agent.headless"] {
+        let manifest = valid_manifest(id);
+        assert_eq!(catalog::entitlement(id), None, "{id} has no paid tier");
+        assert_eq!(manifest.entitlement, None);
+        assert!(!manifest.default_enabled, "{id} is a new Optional module");
+        assert!(manifest.validate().is_ok());
+
+        for grant in [
+            "ui.branding",
+            "automation",
+            "grant:automation-automation.mcp",
+            "pro",
+        ] {
+            let mut bad = manifest.clone();
+            bad.entitlement = Some(GrantId::new(grant));
+            assert_rule(&bad, ManifestRule::Entitlement);
+        }
+
+        let mut bad = manifest.clone();
+        bad.kind = ModuleKind::Core;
+        assert_rule(&bad, ManifestRule::Kind);
+
+        let mut bad = manifest;
+        bad.default_enabled = !bad.default_enabled;
+        assert_rule(&bad, ManifestRule::DefaultEnabled);
+    }
+
+    // Automation modules that carry policy tags must keep the frozen `shell`
+    // mapping; another tier-like grouping is a policy_tags failure.
+    for id in ["automation.cli", "automation.mcp"] {
+        let mut bad = valid_manifest(id);
+        bad.policy_tags = vec!["pro".to_owned()];
+        assert_rule(&bad, ManifestRule::PolicyTags);
+    }
+}
+
+#[test]
+fn ops_power_accepts_only_control_lane_and_never_drop_policy() {
+    let manifest = valid_manifest("ops.power");
+    let protocol = manifest.protocol.as_ref().expect("ops.power is advertised");
+    assert_eq!(protocol.extension_id, 1009);
+    assert_eq!(protocol.lanes, vec![Lane::Control]);
+    assert_eq!(protocol.drop_policy, DropPolicy::Never);
+    assert_eq!(protocol.max_frame_bytes, 65_536);
+    assert_eq!(protocol.queue_bytes, 65_536);
+    assert_eq!(protocol.max_subsessions, 1);
+    assert!(manifest.validate().is_ok());
+
+    for policy in [DropPolicy::DropOldest, DropPolicy::CoalesceLatest] {
+        let mut bad = manifest.clone();
+        bad.protocol.as_mut().unwrap().drop_policy = policy;
+        assert_rule(&bad, ManifestRule::ProtocolDesignDecision);
+    }
+
+    // Adding a Bulk lane is a table mismatch; when Bulk is present the
+    // generic Bulk-less rule no longer fires, so compare_protocol_numbers
+    // rejects the declaration.
+    let mut bad = manifest.clone();
+    bad.protocol.as_mut().unwrap().lanes = vec![Lane::Control, Lane::Bulk];
+    bad.protocol.as_mut().unwrap().drop_policy = DropPolicy::DropOldest;
+    assert_rule(&bad, ManifestRule::ProtocolNumbers);
+
+    let mut bad = manifest.clone();
+    bad.protocol.as_mut().unwrap().lanes = vec![Lane::Bulk];
+    bad.protocol.as_mut().unwrap().drop_policy = DropPolicy::CoalesceLatest;
+    bad.coalesce_key = Some("ops-power".to_owned());
+    assert_rule(&bad, ManifestRule::ProtocolNumbers);
+
+    let mut bad = manifest;
+    bad.protocol.as_mut().unwrap().max_frame_bytes += 1;
+    assert_rule(&bad, ManifestRule::ProtocolNumbers);
+}
+
+#[test]
+fn bulk_less_protocols_must_declare_never_and_bulk_present_modules_may_differ() {
+    // General Bulk-less Never rule: every advertised catalog module whose
+    // frozen lanes omit Bulk must reject both non-Never policies.
+    let mut bulk_less = Vec::new();
+    for spec in catalog::module_specs() {
+        let Some(protocol) = catalog::protocol_spec(spec.id) else {
+            continue;
+        };
+        if protocol.lanes.contains(&Lane::Bulk) {
+            continue;
+        }
+        bulk_less.push(spec.id);
+        for policy in [DropPolicy::DropOldest, DropPolicy::CoalesceLatest] {
+            let mut bad = valid_manifest(spec.id);
+            bad.protocol.as_mut().unwrap().drop_policy = policy;
+            assert_rule(&bad, ManifestRule::ProtocolDesignDecision);
+        }
+    }
+    assert!(bulk_less.contains(&"ops.wall"));
+    assert!(bulk_less.contains(&"ops.power"));
+    assert!(bulk_less.contains(&"terminal"));
+    assert_eq!(bulk_less.len(), 15, "13 legacy plus ops.wall and ops.power");
+
+    // A Bulk-capable module whose declaration omits Bulk still obeys the
+    // general rule rather than an allowlist of module names.
+    let mut mutated = valid_manifest("files.manager");
+    mutated.protocol.as_mut().unwrap().lanes = vec![Lane::Control];
+    mutated.protocol.as_mut().unwrap().drop_policy = DropPolicy::DropOldest;
+    assert_rule(&mutated, ManifestRule::ProtocolDesignDecision);
+
+    // The same generic rule applies to synthetic Test-mode modules.
+    let mut synthetic = valid_manifest("ops.wall");
+    synthetic.id = ModuleId::new("synthetic.bulkless");
+    let mut protocol = catalog::synthetic_protocol_spec(60_000).unwrap();
+    protocol.lanes = vec![Lane::Control];
+    protocol.drop_policy = DropPolicy::DropOldest;
+    synthetic.protocol = Some(protocol);
+    synthetic.advertised_actions = AdvertisedActions {
+        host: Vec::new(),
+        controller: Vec::new(),
+    };
+    synthetic.advertise_priority = 0;
+    synthetic.session_modes.clear();
+    assert_eq!(
+        synthetic
+            .validate_in(ValidationMode::Test)
+            .unwrap_err()
+            .rule,
+        ManifestRule::ProtocolDesignDecision
+    );
+
+    // Bulk-present modules may keep a non-Never policy (synthetic 60001).
+    let mut bulk_present = valid_manifest("ops.wall");
+    bulk_present.id = ModuleId::new("synthetic.bulk");
+    bulk_present.protocol = Some(catalog::synthetic_protocol_spec(60_001).unwrap());
+    bulk_present.advertised_actions = AdvertisedActions {
+        host: Vec::new(),
+        controller: Vec::new(),
+    };
+    bulk_present.advertise_priority = 0;
+    bulk_present.session_modes.clear();
+    bulk_present
+        .validate_in(ValidationMode::Test)
+        .expect("bulk-present synthetic module with DropOldest must pass");
+}
+
+#[test]
 fn synthetic_test_modules_are_validated_by_extension_only_in_test_mode() {
     let synthetic =
         |extension_id: u16, drop_policy: Option<DropPolicy>, coalesce_key: Option<&str>| {
