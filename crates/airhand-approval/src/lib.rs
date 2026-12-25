@@ -20,15 +20,19 @@
 //!   crate ([`airhand_audit::GrantLedger`]); this crate only computes the
 //!   consumption binding and consults the ledger.
 //!
-//! # Assumption and blocker: organization server
+//! # Organization server scope (M1)
 //!
-//! PRD-rest-categories.md chapter 20 leaves the organization server entity for
-//! remote approval registration and polling undecided before M1. This crate
-//! therefore does not implement or embed a production server. Instead it
-//! defines the pluggable [`ApprovalTransport`] boundary and a configurable
-//! [`Endpoint`] in [`RemoteApprovalConfig`]. The concrete HTTP/RPC binding,
-//! server hosting, registration response bytes and deployment configuration
-//! remain blocked on that product decision.
+//! PRD-rest-categories.md chapter 20 still leaves the organization server
+//! entity for remote approval registration and polling open in normative text.
+//! The M1 decision proposal is recorded in
+//! `docs/prd/M1-approval-org-server-decision.md`: the M1 organization server
+//! entity is the configured external approval endpoint accessed through the
+//! [`ApprovalTransport`] port, with a deterministic fixture transport for M1
+//! verification. This crate therefore does not implement or embed a production
+//! server. Instead it defines the pluggable [`ApprovalTransport`] boundary and
+//! a configurable [`Endpoint`] in [`RemoteApprovalConfig`]. The concrete
+//! HTTP/RPC binding, server hosting, registration response bytes and
+//! deployment configuration remain for later stages.
 //!
 //! Because PRD-1 section 6 freezes the registration payload, poll request
 //! authentication payload and polling response but not a registration response,

@@ -811,6 +811,157 @@ fn nonzero_request_id_and_parameter_validation_are_enforced_before_signing() {
 }
 
 #[test]
+fn invalid_config_and_expired_deadline_short_circuit_transport() {
+    let keys = FixtureKeys::new();
+    let context = sample_context(&keys, 1_000);
+    let shared = SharedTime::new(100);
+    let mut sleeper = shared.sleeper();
+    let mut nonces = SequentialNonces::new(1);
+    let mut transport = FixtureTransport::repeating(Err(TransportError::unavailable("unused")));
+
+    for bad_config in [
+        config().with_poll_interval_secs(0),
+        config().with_timeout_secs(0),
+    ] {
+        let mut channel = RemoteApprovalChannel::new(bad_config);
+        let error = run(
+            &mut channel,
+            &context,
+            &keys,
+            &mut transport,
+            &shared,
+            &mut sleeper,
+            &mut nonces,
+            100,
+        )
+        .unwrap_err();
+        assert!(matches!(error, ApprovalError::InvalidConfig(_)));
+    }
+    assert!(transport.registrations.is_empty());
+    assert!(transport.polls.is_empty());
+
+    // A clock at or past the effective deadline returns TimedOut without
+    // registering or polling.
+    shared.set(1_000);
+    let mut channel = RemoteApprovalChannel::new(config());
+    let outcome = run(
+        &mut channel,
+        &context,
+        &keys,
+        &mut transport,
+        &shared,
+        &mut sleeper,
+        &mut nonces,
+        1_000,
+    )
+    .unwrap();
+    assert_eq!(
+        outcome,
+        RemoteApprovalOutcome::TimedOut {
+            request_id: context.request_id,
+            deadline: 1_000,
+            cause: TimeoutCause::RequestExpired,
+        }
+    );
+    assert!(transport.registrations.is_empty());
+    assert!(transport.polls.is_empty());
+    assert!(sleeper.sleeps.borrow().is_empty());
+}
+
+#[test]
+fn equal_grant_expiry_and_timeout_deadlines_report_expiry_cause() {
+    let keys = FixtureKeys::new();
+    // Grant expiry 160 equals timeout_origin 100 + default 60-second timeout.
+    let context = sample_context(&keys, 160);
+    let certificate = signed_certificate(&keys, 500);
+    let revocation = signed_revocation(&keys, 99, 1);
+    let null_response = response_bytes(None, certificate, revocation);
+    let mut transport = FixtureTransport::repeating(Ok(null_response));
+    let shared = SharedTime::new(100);
+    let mut sleeper = shared.sleeper();
+    let mut nonces = SequentialNonces::new(1);
+    let mut channel = RemoteApprovalChannel::new(config());
+
+    let outcome = run(
+        &mut channel,
+        &context,
+        &keys,
+        &mut transport,
+        &shared,
+        &mut sleeper,
+        &mut nonces,
+        100,
+    )
+    .unwrap();
+
+    assert_eq!(
+        outcome,
+        RemoteApprovalOutcome::TimedOut {
+            request_id: context.request_id,
+            deadline: 160,
+            cause: TimeoutCause::RequestExpired,
+        }
+    );
+    assert_eq!(transport.polls.len(), 30);
+    assert_eq!(*sleeper.sleeps.borrow(), vec![2; 30]);
+    assert_eq!(shared.get(), 160);
+}
+
+#[test]
+fn protocol_errors_and_unavailable_registration_fail_closed() {
+    let keys = FixtureKeys::new();
+    let context = sample_context(&keys, 1_000);
+    let shared = SharedTime::new(100);
+    let mut sleeper = shared.sleeper();
+    let mut nonces = SequentialNonces::new(1);
+
+    // A poll transport protocol error fails closed immediately without sleeping.
+    let mut channel = RemoteApprovalChannel::new(config());
+    let mut protocol =
+        FixtureTransport::queued(vec![Err(TransportError::protocol("bad server response"))]);
+    let error = run(
+        &mut channel,
+        &context,
+        &keys,
+        &mut protocol,
+        &shared,
+        &mut sleeper,
+        &mut nonces,
+        100,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error,
+        ApprovalError::Transport(TransportError::Protocol("bad server response".to_owned()))
+    );
+    assert_eq!(protocol.polls.len(), 1);
+    assert!(sleeper.sleeps.borrow().is_empty());
+
+    // Registration transport failures, including Unavailable, fail closed
+    // immediately; only poll Unavailable is retried on the polling cadence.
+    let mut register_down = FixtureTransport::repeating(Err(TransportError::unavailable("unused")))
+        .with_register_error(TransportError::unavailable("connection refused"));
+    let error = run(
+        &mut channel,
+        &context,
+        &keys,
+        &mut register_down,
+        &shared,
+        &mut sleeper,
+        &mut nonces,
+        100,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error,
+        ApprovalError::Transport(TransportError::Unavailable("connection refused".to_owned()))
+    );
+    assert_eq!(register_down.registrations.len(), 1);
+    assert!(register_down.polls.is_empty());
+    assert!(sleeper.sleeps.borrow().is_empty());
+}
+
+#[test]
 fn revocation_version_survives_channel_restart() {
     let keys = FixtureKeys::new();
     let context = sample_context(&keys, 1_000);
