@@ -1,3 +1,7 @@
+import java.io.File
+import java.io.StringReader
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -28,8 +32,66 @@ fun setting(prop: String, env: String): String? =
     (findProperty(prop) as String?)?.takeIf { it.isNotBlank() }
         ?: System.getenv(env)?.takeIf { it.isNotBlank() }
 
+// ───────────── White-label build plan (M2/M4 identifier single source) ─────────────
+// Optional: set -Pairhand.whiteLabelPlan=/path/plan.json or AIRHAND_WHITE_LABEL_PLAN
+// to the validated plan JSON emitted by `airhand-white-label-build` (see
+// scripts/mobile/README.md). Without a plan every base value below stays unchanged.
+val repoRootDir = rootProject.projectDir.parentFile
+
+fun resolveWhiteLabelPlan(raw: String): File {
+    val candidates = listOf(file(raw), rootProject.file(raw), repoRootDir.resolve(raw), File(raw))
+    return candidates.firstOrNull { it.isFile } ?: candidates.first()
+}
+
+fun runWhiteLabelHelper(vararg args: String): String {
+    val node = System.getenv("AIRHAND_NODE")?.takeIf { it.isNotBlank() } ?: "node"
+    val script = repoRootDir.resolve("scripts/mobile/white-label-config.mjs").absolutePath
+    val process = try {
+        ProcessBuilder(listOf(node, script) + args).directory(repoRootDir).start()
+    } catch (e: java.io.IOException) {
+        throw IllegalStateException("white-label plan requires Node.js (node) to be available: ${e.message}", e)
+    }
+    val stdout = process.inputStream.bufferedReader().readText()
+    val stderr = process.errorStream.bufferedReader().readText()
+    val exit = process.waitFor()
+    require(exit == 0) { "white-label plan resolution failed (exit $exit): ${stderr.trim()}" }
+    return stdout
+}
+
+val whiteLabelPlanRaw = setting("airhand.whiteLabelPlan", "AIRHAND_WHITE_LABEL_PLAN")
+val whiteLabelPlanFile = whiteLabelPlanRaw?.let { resolveWhiteLabelPlan(it) }
+val whiteLabelProps = if (whiteLabelPlanFile == null) Properties() else {
+    val output = runWhiteLabelHelper("gradle-properties", "--plan", whiteLabelPlanFile.absolutePath)
+    Properties().apply { load(StringReader(output)) }
+}
+fun whiteLabelValue(key: String): String? = whiteLabelProps.getProperty(key)?.takeIf { it.isNotBlank() }
+
+val whiteLabelDisplayName = whiteLabelValue("displayName") ?: "Airhand"
+val whiteLabelApplicationId = whiteLabelValue("applicationId") ?: "app.airhand.android"
+val whiteLabelDataPath = whiteLabelValue("dataPath") ?: "airhand"
+val whiteLabelServiceIdentifier = whiteLabelValue("serviceIdentifier") ?: "Airhand"
+val whiteLabelVirtualDeviceIdentifier = whiteLabelValue("virtualDeviceIdentifier") ?: "airhand-virtual-display"
+val whiteLabelBrandId = whiteLabelValue("brandId").orEmpty()
+val whiteLabelUpdateChannel = whiteLabelValue("updateChannel").orEmpty()
+val whiteLabelUpdateAssetName = whiteLabelValue("updateAssetName").orEmpty()
+val whiteLabelUpdateSigningKeyId = whiteLabelValue("updateSigningKeyId").orEmpty()
+val whiteLabelIconPath = whiteLabelValue("iconPath")?.let { file(it) }?.takeIf { it.isFile }
+val whiteLabelIconBackground = whiteLabelValue("iconBackground") ?: "#FFFFFF"
+val whiteLabelManifestIcon = if (whiteLabelIconPath != null) {
+    whiteLabelValue("manifestIcon") ?: "@mipmap/ic_launcher_white_label"
+} else {
+    "@mipmap/ic_launcher"
+}
+val whiteLabelAppNameResource = whiteLabelDisplayName
+    .replace("\\", "\\\\").replace("'", "\\'").replace("\"", "\\\"")
+fun quotedBuildConfig(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
+
 // 中转服务器地址和证书指纹的默认值编译进程序（和桌面版一样），装好之后可以在"设置"里改
-val defaultServer = setting("airhand.server", "AIRHAND_SERVER") ?: "127.0.0.1:4433"
+// An explicit -Pairhand.server / AIRHAND_SERVER still wins over the plan default.
+val defaultServer = setting("airhand.server", "AIRHAND_SERVER")
+    ?: whiteLabelValue("defaultServer")
+    ?: "127.0.0.1:4433"
 val defaultFingerprint = setting("airhand.serverFp", "AIRHAND_SERVER_FP") ?: ""
 run {
     // 指纹写错了在构建时就报错（规则与 airhand_link::net::parse_fingerprint 相同）
@@ -65,15 +127,26 @@ android {
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "app.airhand.android"
+        applicationId = whiteLabelApplicationId
         minSdk = 24
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersion
-        buildConfigField("String", "DEFAULT_SERVER", "\"${defaultServer.replace("\"", "")}\"")
+        resValue("string", "app_name", whiteLabelAppNameResource)
+        manifestPlaceholders["appIcon"] = whiteLabelManifestIcon
+        buildConfigField("String", "DEFAULT_SERVER", quotedBuildConfig(defaultServer))
+        // Release application id without the debug suffix, used by the update installer.
+        buildConfigField("String", "RELEASE_APPLICATION_ID", quotedBuildConfig(whiteLabelApplicationId))
         buildConfigField("String", "DEFAULT_SERVER_FP", "\"${defaultFingerprint.trim()}\"")
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
         buildConfigField("String", "UPDATE_PUBLIC_KEY", "\"$updatePublicKey\"")
+        buildConfigField("String", "BRAND_ID", quotedBuildConfig(whiteLabelBrandId))
+        buildConfigField("String", "DATA_PATH", quotedBuildConfig(whiteLabelDataPath))
+        buildConfigField("String", "SERVICE_IDENTIFIER", quotedBuildConfig(whiteLabelServiceIdentifier))
+        buildConfigField("String", "VIRTUAL_DEVICE_IDENTIFIER", quotedBuildConfig(whiteLabelVirtualDeviceIdentifier))
+        buildConfigField("String", "UPDATE_CHANNEL", quotedBuildConfig(whiteLabelUpdateChannel))
+        buildConfigField("String", "UPDATE_ASSET_NAME", quotedBuildConfig(whiteLabelUpdateAssetName))
+        buildConfigField("String", "UPDATE_SIGNING_KEY_ID", quotedBuildConfig(whiteLabelUpdateSigningKeyId))
         ndk { abiFilters += rustAbis }
     }
 
@@ -108,6 +181,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
     // 应用内可以离线切换语言，即使从 App Bundle 安装也要带上完整的中英文资源。
     bundle {
@@ -179,9 +253,59 @@ val cargoBuild = tasks.register<CargoNdk>("cargoBuild") {
     commandLine(args)
 }
 
+// ───────────── White-label launcher icon overlay (only when a plan sets an icon) ─────────────
+abstract class WhiteLabelRes : DefaultTask() {
+    @get:InputFile abstract val icon: RegularFileProperty
+    @get:Input abstract val backgroundColor: Property<String>
+    @get:OutputDirectory abstract val resDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val out = resDir.get().asFile
+        val source = icon.get().asFile
+        val densities = listOf("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi")
+        for (density in densities) {
+            val dir = File(out, "mipmap-$density")
+            dir.mkdirs()
+            source.copyTo(File(dir, "ic_launcher_white_label.png"), overwrite = true)
+        }
+        val anydpi = File(out, "mipmap-anydpi-v26")
+        anydpi.mkdirs()
+        val foregroundDir = File(out, "mipmap-xxxhdpi")
+        foregroundDir.mkdirs()
+        source.copyTo(File(foregroundDir, "ic_launcher_white_label_foreground.png"), overwrite = true)
+        val color = backgroundColor.get().trim().let {
+            if (Regex("#[0-9A-Fa-f]{6}").matches(it)) it else "#FFFFFF"
+        }
+        val values = File(out, "values")
+        values.mkdirs()
+        File(values, "white_label.xml").writeText(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+                "<resources>\n" +
+                "    <color name=\"ic_launcher_white_label_background\">$color</color>\n" +
+                "</resources>\n"
+        )
+        File(anydpi, "ic_launcher_white_label.xml").writeText(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+                "<adaptive-icon xmlns:android=\"http://schemas.android.com/apk/res/android\">\n" +
+                "    <background android:drawable=\"@color/ic_launcher_white_label_background\" />\n" +
+                "    <foreground android:drawable=\"@mipmap/ic_launcher_white_label_foreground\" />\n" +
+                "</adaptive-icon>\n"
+        )
+    }
+}
+
+val whiteLabelResTask = whiteLabelIconPath?.let { iconFile ->
+    tasks.register<WhiteLabelRes>("whiteLabelResources") {
+        icon.set(iconFile)
+        backgroundColor.set(whiteLabelIconBackground)
+    }
+}
+
 // debug 和 release 共用同一份 Rust 库；AGP 从生成任务推导依赖，不用挂到 preBuild。
 androidComponents.onVariants { variant ->
     variant.sources.jniLibs?.addGeneratedSourceDirectory(cargoBuild, CargoNdk::jniLibs)
+    whiteLabelResTask?.let { variant.sources.res?.addGeneratedSourceDirectory(it, WhiteLabelRes::resDir) }
 }
 
 dependencies {

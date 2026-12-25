@@ -85,7 +85,7 @@ struct AppSettings: Codable, Equatable {
     var doubleTapKeyboard: Bool = false
     var tipsShown: Bool = false
     /// 更新通道：stable（默认）/ prerelease（见 Updater.swift 的 UpdateChannel）
-    var updateChannel: String = "stable"
+    var updateChannel: String = BuildDefaults.updateChannel
     /// 回到 Airhand 时自动检查更新（最多 6 小时一次）
     var checkUpdates: Bool = true
     /// 远程终端的字号（终端页面的 CSS 像素，8...28）：双指缩放、菜单里改，所有终端共用
@@ -142,10 +142,22 @@ struct AppSettings: Codable, Equatable {
     }
 }
 
-/// 编译时写进 Info.plist 的默认服务器（AIRHAND_SERVER / AIRHAND_SERVER_FP）
+/// Compiled-in Info.plist defaults (AIRHAND_SERVER / AIRHAND_SERVER_FP and
+/// base or white-label display/branding values).
 enum BuildDefaults {
     static var server: String { plist("AirhandServer") }
     static var fingerprint: String { plist("AirhandServerFingerprint") }
+    static var displayName: String {
+        let value = plist("CFBundleDisplayName")
+        return value.isEmpty ? "Airhand" : value
+    }
+    static var logoName: String {
+        let value = plist("AirhandLogoName")
+        return value.isEmpty ? "Logo" : value
+    }
+    static var updateChannel: String {
+        plist("AirhandUpdateChannel").hasPrefix("prerelease") ? "prerelease" : "stable"
+    }
 
     private static func plist(_ k: String) -> String {
         let v = (Bundle.main.object(forInfoDictionaryKey: k) as? String) ?? ""

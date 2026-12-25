@@ -8,17 +8,36 @@
 # 设了 TEAM_ID（Apple 开发者账号的团队 ID，Xcode 里登录过这个账号）：用 Xcode 自动签名，
 #   EXPORT_METHOD 选 development（默认）/ ad-hoc / app-store-connect / enterprise，生成签好名、能直接安装的 build/export/Airhand.ipa。
 set -euo pipefail
-cd "$(dirname "$0")/.."
-# xcodebuild 的输出只留错误和结果。标准错误输出也并进来（2>&1）：Xcode 在里面打很多无关的 [MT] 日志
-# （如没装运行时的模拟器的 DVTAssertions 警告），真正的错误都带“error:”
+IOS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_ROOT="$(cd "$IOS_DIR/.." && pwd)"
+cd "$IOS_DIR"
+# xcodebuild's output is filtered down to errors and results. stderr is merged
+# in because Xcode emits many unrelated [MT] lines there; real errors contain
+# "error:".
 export PATH="$HOME/.cargo/bin:$PATH"
+
+# Optional white-label build plan: one source for bundle id, display name,
+# default server, update metadata and branding assets. When unset, project.yml
+# keeps the base values unchanged (see scripts/mobile/README.md).
+WL_ARGS=()
+PLAN_SERVER=""
+PLAN="${AIRHAND_WHITE_LABEL_PLAN:-}"
+if [ -n "$PLAN" ]; then
+  HELPER="$REPO_ROOT/scripts/mobile/white-label-config.mjs"
+  PLAN_SERVER="$(node "$HELPER" value --plan "$PLAN" --field defaultServer)"
+  WL_CONFIG="$(node "$HELPER" xcode-args --plan "$PLAN" --stage-root "$IOS_DIR")"
+  while IFS= read -r line; do
+    [ -n "$line" ] && WL_ARGS+=("$line")
+  done <<< "$WL_CONFIG"
+fi
 
 XCODEGEN="$(command -v xcodegen || echo "$HOME/airhand-ios-setup/xcodegen/bin/xcodegen")"
 "$XCODEGEN" generate >/dev/null
 
-SERVER="${AIRHAND_SERVER:-}"
+SERVER="${AIRHAND_SERVER:-$PLAN_SERVER}"
 FP="${AIRHAND_SERVER_FP:-}"
-# 检查更新用的 GitHub 仓库（owner/repo）：发布流程设成仓库自己，不设置就不检查更新
+# GitHub repository (owner/repo) used for update checks: release workflow sets
+# it to the repository itself; unset disables update checks.
 UPDATE_REPO="${AIRHAND_UPDATE_REPO:-}"
 [ -z "$SERVER" ] && echo "提示：没有设置 AIRHAND_SERVER，安装后要在“设置”里填服务器地址" >&2
 
@@ -31,7 +50,8 @@ if [ -n "${TEAM_ID:-}" ]; then
   xcodebuild -project Airhand.xcodeproj -scheme Airhand -configuration Release -sdk iphoneos \
     -destination 'generic/platform=iOS' -archivePath build/Airhand.xcarchive \
     DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" \
-    AIRHAND_SERVER="$SERVER" AIRHAND_SERVER_FP="$FP" AIRHAND_UPDATE_REPO="$UPDATE_REPO" -allowProvisioningUpdates archive 2>&1 | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)"
+    AIRHAND_SERVER="$SERVER" AIRHAND_SERVER_FP="$FP" AIRHAND_UPDATE_REPO="$UPDATE_REPO" \
+    ${WL_ARGS[@]+"${WL_ARGS[@]}"} -allowProvisioningUpdates archive 2>&1 | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)"
   cat > build/ExportOptions.plist <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -51,7 +71,8 @@ rm -rf build/dd-release build/Payload build/Airhand.ipa
 xcodebuild -project Airhand.xcodeproj -scheme Airhand -configuration Release -sdk iphoneos \
   -destination 'generic/platform=iOS' -derivedDataPath build/dd-release \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-  AIRHAND_SERVER="$SERVER" AIRHAND_SERVER_FP="$FP" AIRHAND_UPDATE_REPO="$UPDATE_REPO" build 2>&1 | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
+  AIRHAND_SERVER="$SERVER" AIRHAND_SERVER_FP="$FP" AIRHAND_UPDATE_REPO="$UPDATE_REPO" \
+  ${WL_ARGS[@]+"${WL_ARGS[@]}"} build 2>&1 | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
 
 APP=build/dd-release/Build/Products/Release-iphoneos/Airhand.app
 mkdir -p build/Payload

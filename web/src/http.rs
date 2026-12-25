@@ -38,6 +38,8 @@ pub struct App {
     pub auth: Option<Auth>,
     /// 网页控制台的身份（端到端加密，见 [`crate::identity`]）：所有标签页共用，配对过的电脑靠它认出这个控制台
     pub identity: airhand_link::secure::Identity,
+    /// Base or white-label identity from the optional build plan.
+    pub branding: Arc<crate::branding::Branding>,
 }
 
 /// 连接信息（放在请求的 extensions 里）

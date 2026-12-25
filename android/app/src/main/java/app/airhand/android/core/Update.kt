@@ -57,6 +57,10 @@ enum class UpdateChannel(val id: String) {
     ;
 
     companion object {
+        /** Default channel from the build; a white-label plan's update_channel may start with prerelease. */
+        fun default(): UpdateChannel =
+            if (BuildConfig.UPDATE_CHANNEL.startsWith("prerelease")) PRERELEASE else STABLE
+
         fun of(id: String?) = entries.firstOrNull { it.id == id } ?: STABLE
     }
 }
@@ -564,9 +568,9 @@ class Updater(context: Context, private val settings: SettingsStore) {
         private const val TAG = "airhand"
 
         /** 发布版的包名（调试版多了 .debug） */
-        const val RELEASE_PACKAGE = "app.airhand.android"
+        val RELEASE_PACKAGE: String = BuildConfig.RELEASE_APPLICATION_ID
 
-        const val ACTION_INSTALL_RESULT = "app.airhand.android.UPDATE_INSTALLED"
+        val ACTION_INSTALL_RESULT: String = RELEASE_PACKAGE + ".UPDATE_INSTALLED"
         private const val AUTO_EVERY_MS = 6 * 3600 * 1000L
 
         /** APK 不会有这么大：超过了就不是它 */

@@ -6,3 +6,6 @@
 /Broadcast/Info.plist
 /Airhand/Airhand.entitlements
 /Broadcast/Broadcast.entitlements
+# Staged by scripts/mobile/white-label-config.mjs for an explicit white-label plan
+/Airhand/Assets.xcassets/WhiteLabelIcon.appiconset/
+/Airhand/Assets.xcassets/WhiteLabelLogo.imageset/

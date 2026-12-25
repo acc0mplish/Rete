@@ -1,0 +1,101 @@
+# Mobile / web platform single source (M2/M4)
+
+The white-label build plan emitted by `airhand-white-label-build` is the single
+configurable source for platform identity and branding on Android, iOS and the
+web console. Base builds leave the plan unset and keep the current `airhand`
+defaults and identifiers unchanged.
+
+## Produce a plan
+
+The plan is the JSON written by the M4 loader (for example through
+`node client/scripts/build-profile.mjs --white-label <config.json>`, or):
+
+```bash
+cargo run --quiet --manifest-path crates/airhand-entitlement/Cargo.toml \
+  --bin airhand-white-label-build -- \
+  --config path/to/white-label.json \
+  --root path/to/config-dir \
+  --plan-out path/to/plan.json \
+  --assets-out path/to/assets \
+  --tauri-out path/to/tauri.conf.json
+```
+
+Keep the emitted `assets/` directory next to `plan.json` (or set
+`AIRHAND_WHITE_LABEL_ASSETS_DIR`). `scripts/mobile/white-label-config.mjs`
+resolves `assets/<assets.iconFile>` and the optional logo, or falls back to
+`iconAsset` / `logoAsset` under `AIRHAND_WHITE_LABEL_ROOT`.
+
+## Android
+
+Point Gradle at the plan with either the property or the environment variable:
+
+```bash
+cd android
+./gradlew assembleRelease -Pairhand.whiteLabelPlan=/abs/path/to/plan.json
+# or
+AIRHAND_WHITE_LABEL_PLAN=/abs/path/to/plan.json ./gradlew assembleRelease
+```
+
+`android/app/build.gradle.kts` reads `applicationId`, `displayName` (emitted as
+`app_name`), `defaultServer` (an explicit `-Pairhand.server` / `AIRHAND_SERVER`
+still wins), `brandId`, `dataPath`, `serviceIdentifier`,
+`virtualDeviceIdentifier`, the plan update metadata (`BuildConfig.UPDATE_CHANNEL`,
+`UPDATE_ASSET_NAME`, `UPDATE_SIGNING_KEY_ID`) and the plan icon (generated
+launcher/adaptive icon overlay). `AIRHAND_UPDATE_REPO`,
+`AIRHAND_UPDATE_PUBLIC_KEY` and the server fingerprint are not part of the plan
+and remain environment variables. White-label Android builds need Node.js on
+`PATH` (or set `AIRHAND_NODE`) to read the plan; base builds do not invoke it.
+
+## iOS
+
+```bash
+AIRHAND_WHITE_LABEL_PLAN=/abs/path/to/plan.json ios/scripts/build-ipa.sh
+# simulator helper
+AIRHAND_WHITE_LABEL_PLAN=/abs/path/to/plan.json ios/scripts/sim-run.sh
+```
+
+The scripts ask `scripts/mobile/white-label-config.mjs` for `xcodebuild`
+settings and stage the branded `WhiteLabelIcon` / `WhiteLabelLogo` asset
+catalog entries before `xcodegen generate`. `ios/project.yml` carries the base
+defaults; command-line overrides supply `AIRHAND_BUNDLE_ID`,
+`AIRHAND_DISPLAY_NAME`, `AIRHAND_DATA_PATH`, `AIRHAND_BRAND_ID`,
+`AIRHAND_LOGO_NAME`, the plan update metadata and the app icon name. An
+explicit `AIRHAND_SERVER` still wins over the plan default server. App Group
+identifiers and code signing are not derived from the plan yet.
+
+## Web console
+
+Build the console UI from the same plan and point the server at it:
+
+```bash
+# Vite embeds branding from the plan emitted at client/src-tauri/gen/white-label/plan.json
+node client/scripts/build-profile.mjs --white-label path/to/white-label.json
+AIRHAND_WHITE_LABEL_PLAN="$PWD/client/src-tauri/gen/white-label/plan.json" \
+  AIRHAND_WEB_ROOT=client/dist web/target/release/airhand-web
+```
+
+`web/src/branding.rs` reads `AIRHAND_WHITE_LABEL_PLAN` at startup for the
+`appInfo` identity (`productName`, `bundleId`, `applicationId`, `dataPath`,
+`serviceIdentifier`, `virtualDeviceIdentifier`, `brandId`, `defaultServer`),
+the plan update metadata, the console hostname (`<displayName> Web`, unless
+`AIRHAND_NAME` is set) and the default server (unless `AIRHAND_SERVER` is set).
+For Docker, mount the plan file into the container and set
+`AIRHAND_WHITE_LABEL_PLAN`; build the UI with the same plan or bake the branded
+`client/dist` into the image.
+
+## Verification
+
+```bash
+node --test scripts/mobile/white-label-config.test.mjs
+python3 scripts/string_guard.py
+bash -n ios/scripts/build-ipa.sh ios/scripts/sim-run.sh
+```
+
+Remaining hardcoded sites outside the plan: release artifact names
+(`Airhand_<version>_<platform>...`) and the runtime update asset templates
+(Android `UpdateCheck`/`UpdateManifest`, iOS `Updater`; the plan update metadata
+is emitted into build settings but branded manifest verification is not wired
+on mobile yet), `AIRHAND_UPDATE_REPO` / `AIRHAND_UPDATE_PUBLIC_KEY` environment
+variables, iOS App Group identifiers, Android `namespace` and debug
+applicationId suffix, Android TV banner and in-app icon drawables, web auth
+realm and log text, and Wire-protocol strings (frozen by design).

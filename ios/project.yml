@@ -24,11 +24,24 @@ settings:
     LIBRARY_SEARCH_PATHS: "$(PROJECT_DIR)/build/rust/$(PLATFORM_NAME)"
     SWIFT_INCLUDE_PATHS: "$(PROJECT_DIR)/native/include"
     OTHER_LDFLAGS: "-lairhand_ios"
-    # 编译时写进去的默认服务器和证书指纹（和桌面版、Android 一样，可以在设置里改）
+    # Compiled-in default server and certificate fingerprint (same as desktop and
+    # Android; changeable in Settings).
     AIRHAND_SERVER: ""
     AIRHAND_SERVER_FP: ""
-    # 检查更新用的 GitHub 仓库（owner/repo，见 Airhand/Core/Updater.swift）。发布流程设成仓库自己；空的不检查更新
+    # GitHub repository (owner/repo) used for update checks (see Airhand/Core/Updater.swift).
+    # The release workflow sets this to the repository itself; empty disables checks.
     AIRHAND_UPDATE_REPO: ""
+    # Identity/branding defaults for base builds. An explicit white-label build
+    # plan overrides these through xcodebuild command-line settings; see
+    # scripts/mobile/README.md. Base values stay unchanged when no plan is set.
+    AIRHAND_BUNDLE_ID: app.airhand.ios
+    AIRHAND_DISPLAY_NAME: Airhand
+    AIRHAND_DATA_PATH: airhand
+    AIRHAND_BRAND_ID: ""
+    AIRHAND_LOGO_NAME: Logo
+    AIRHAND_UPDATE_CHANNEL: ""
+    AIRHAND_UPDATE_ASSET_NAME: ""
+    AIRHAND_UPDATE_SIGNING_KEY_ID: ""
     APP_GROUP: group.app.airhand.ios
 
 targets:
@@ -59,7 +72,7 @@ targets:
     info:
       path: Airhand/Info.plist
       properties:
-        CFBundleDisplayName: Airhand
+        CFBundleDisplayName: "$(AIRHAND_DISPLAY_NAME)"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSRequiresIPhoneOS: true
@@ -75,7 +88,7 @@ targets:
         NSLocalNetworkUsageDescription: "Airhand 会尝试在局域网里和对方设备直连，画面和声音不再绕道服务器，延迟更低。"
         NSMicrophoneUsageDescription: "只在你打开“麦克风”时把声音转发给正在控制的电脑，供那里的会议软件和语音输入使用。"
         CFBundleURLTypes:
-          - CFBundleURLName: app.airhand.ios
+          - CFBundleURLName: "$(AIRHAND_BUNDLE_ID)"
             CFBundleURLSchemes: [airhand]
         AirhandServer: "$(AIRHAND_SERVER)"
         AirhandServerFingerprint: "$(AIRHAND_SERVER_FP)"
@@ -83,9 +96,15 @@ targets:
         AirhandBroadcastExtension: "$(PRODUCT_BUNDLE_IDENTIFIER).broadcast"
         AirhandVersion: "$(AIRHAND_VERSION)"
         AirhandUpdateRepo: "$(AIRHAND_UPDATE_REPO)"
+        AirhandBrandId: "$(AIRHAND_BRAND_ID)"
+        AirhandDataPath: "$(AIRHAND_DATA_PATH)"
+        AirhandLogoName: "$(AIRHAND_LOGO_NAME)"
+        AirhandUpdateChannel: "$(AIRHAND_UPDATE_CHANNEL)"
+        AirhandUpdateAssetName: "$(AIRHAND_UPDATE_ASSET_NAME)"
+        AirhandUpdateSigningKeyId: "$(AIRHAND_UPDATE_SIGNING_KEY_ID)"
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.airhand.ios
+        PRODUCT_BUNDLE_IDENTIFIER: "$(AIRHAND_BUNDLE_ID)"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -111,7 +130,7 @@ targets:
     info:
       path: Broadcast/Info.plist
       properties:
-        CFBundleDisplayName: Airhand
+        CFBundleDisplayName: "$(AIRHAND_DISPLAY_NAME)"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         AirhandServer: "$(AIRHAND_SERVER)"
@@ -123,7 +142,7 @@ targets:
           RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.airhand.ios.broadcast
+        PRODUCT_BUNDLE_IDENTIFIER: "$(AIRHAND_BUNDLE_ID).broadcast"
         TARGETED_DEVICE_FAMILY: "1,2"
         APPLICATION_EXTENSION_API_ONLY: YES
 
@@ -136,7 +155,7 @@ targets:
       - target: Airhand
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.airhand.ios.tests
+        PRODUCT_BUNDLE_IDENTIFIER: "$(AIRHAND_BUNDLE_ID).tests"
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Airhand.app/Airhand"
         BUNDLE_LOADER: "$(TEST_HOST)"

@@ -172,8 +172,8 @@ struct ConnectView: View {
     private var header: some View {
         HStack(alignment: .center) {
             HStack(spacing: 10) {
-                Image("Logo").resizable().frame(width: 34, height: 34).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                Text("Airhand").font(.system(size: 28, weight: .bold, design: .rounded)).foregroundStyle(Theme.text)
+                Image(BuildDefaults.logoName).resizable().frame(width: 34, height: 34).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                Text(BuildDefaults.displayName).font(.system(size: 28, weight: .bold, design: .rounded)).foregroundStyle(Theme.text)
             }
             Spacer()
             ServerPill(app: app)

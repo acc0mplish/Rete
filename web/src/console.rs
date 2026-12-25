@@ -20,6 +20,7 @@ use futures_util::{SinkExt, StreamExt, future};
 use serde_json::json;
 use tracing::{info, warn};
 
+use crate::branding::Branding;
 use crate::http::App;
 
 pub async fn upgrade(
@@ -69,6 +70,7 @@ async fn run(socket: WebSocket, app: Arc<App>, peer: SocketAddr) {
         // 界面语言由浏览器自己决定
         info: app_info_json(
             env!("CARGO_PKG_VERSION"),
+            &app.branding,
             &app.link.server,
             app.link.pinned(),
             &app.link.name,
@@ -85,8 +87,14 @@ async fn run(socket: WebSocket, app: Arc<App>, peer: SocketAddr) {
     }
 }
 
-fn app_info_json(version: &str, server: &str, pinned: bool, hostname: &str) -> serde_json::Value {
-    let base = airhand_module::entitlement::AppInfo::base(version);
+fn app_info_json(
+    version: &str,
+    branding: &Branding,
+    server: &str,
+    pinned: bool,
+    hostname: &str,
+) -> serde_json::Value {
+    let base = branding.app_info(version);
     json!({
         "version": base.version,
         "productName": base.product_name,
@@ -100,6 +108,9 @@ fn app_info_json(version: &str, server: &str, pinned: bool, hostname: &str) -> s
         "virtualDeviceIdentifier": base.virtual_device_identifier,
         "brandId": base.brand_id,
         "defaultServer": base.default_server,
+        "updateChannel": branding.update_channel(),
+        "updateAssetName": branding.update_asset_name(),
+        "updateSigningKeyId": branding.update_signing_key_id(),
         "entitlement": base_entitlement_json(),
         "server": server,
         "pinned": pinned,
@@ -205,7 +216,8 @@ mod tests {
 
     #[test]
     fn app_info_json_includes_attribution_and_identifiers() {
-        let info = app_info_json("0.5.7", "relay.example:4433", true, "web");
+        let branding = Branding::base();
+        let info = app_info_json("0.5.7", &branding, "relay.example:4433", true, "web");
         assert_eq!(info["version"], "0.5.7");
         assert_eq!(info["productName"], "Airhand");
         assert_eq!(info["manufacturer"], "sqlpxc");
@@ -223,6 +235,9 @@ mod tests {
         assert_eq!(info["virtualDeviceIdentifier"], "airhand-virtual-display");
         assert!(info["brandId"].is_null());
         assert!(info["defaultServer"].is_null());
+        assert!(info["updateChannel"].is_null());
+        assert!(info["updateAssetName"].is_null());
+        assert!(info["updateSigningKeyId"].is_null());
         assert_eq!(info["entitlement"]["state"], "absent");
         assert_eq!(info["entitlement"]["theme"], "default");
         assert_eq!(
@@ -238,5 +253,47 @@ mod tests {
         assert_eq!(info["server"], "relay.example:4433");
         assert_eq!(info["pinned"], true);
         assert_eq!(info["hostname"], "web");
+    }
+
+    #[test]
+    fn app_info_json_uses_white_label_plan_identity() {
+        let plan = r##"{
+            "brandId": "acme",
+            "profile": "web-console",
+            "displayName": "Acme Remote",
+            "bundleId": "com.acme.remote",
+            "applicationId": "com.acme.remote.android",
+            "dataPath": "acme_remote",
+            "serviceIdentifier": "Acme_Remote_Service",
+            "virtualDeviceIdentifier": "acme_remote_display",
+            "updateChannel": "stable-acme-web-console",
+            "updateAssetName": "Acme_Remote_{version}_{profile}_{brand}_{target}",
+            "updateSigningKeyId": "1234567890abcdef1234567890abcdef",
+            "defaultServer": "relay.acme.example:4433"
+        }"##;
+        let branding = Branding::parse_json(plan).unwrap();
+        let info = app_info_json(
+            "0.5.7",
+            &branding,
+            "relay.acme.example:4433",
+            false,
+            "Acme Remote Web",
+        );
+        assert_eq!(info["productName"], "Acme Remote");
+        assert_eq!(info["bundleId"], "com.acme.remote");
+        assert_eq!(info["applicationId"], "com.acme.remote.android");
+        assert_eq!(info["brandId"], "acme");
+        assert_eq!(info["defaultServer"], "relay.acme.example:4433");
+        assert_eq!(info["updateChannel"], "stable-acme-web-console");
+        assert_eq!(
+            info["updateAssetName"],
+            "Acme_Remote_{version}_{profile}_{brand}_{target}"
+        );
+        assert_eq!(
+            info["updateSigningKeyId"],
+            "1234567890abcdef1234567890abcdef"
+        );
+        assert_eq!(info["manufacturer"], "sqlpxc");
+        assert_eq!(info["hostname"], "Acme Remote Web");
     }
 }

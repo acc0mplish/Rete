@@ -150,7 +150,7 @@ data class Settings(
      */
     val identity: String = "",
     /** 更新通道：正式版（默认）/ 预发布版（见 core/Update.kt） */
-    val updateChannel: UpdateChannel = UpdateChannel.STABLE,
+    val updateChannel: UpdateChannel = UpdateChannel.default(),
     /** 检查和下载更新用的 HTTPS 前缀；空串表示直连。 */
     val updateProxy: String = "",
     /** 打开 Airhand 时自动检查更新（最多 6 小时一次） */
