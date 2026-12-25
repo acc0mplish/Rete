@@ -248,7 +248,7 @@ class GateReproductionTests(unittest.TestCase):
         self.assertIn("not closure evidence", docs)
         self.assertIn("FAIL 0", docs)
 
-    def test_clean_base_passes_twelve_gates_and_keeps_budget_pending(self) -> None:
+    def test_clean_base_passes_all_thirteen_gates(self) -> None:
         result = subprocess.run(
             [
                 sys.executable,
@@ -266,14 +266,13 @@ class GateReproductionTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("GATES 12/13 passed", result.stdout)
-        self.assertIn("pending=['ci-budget']", result.stdout)
+        self.assertIn("GATES 13/13 passed", result.stdout)
         report = json.loads(
             (self.fixture.root / "ci-artifacts/clean-gates/gate-report.json").read_text(encoding="utf-8")
         )
         self.assertEqual(report["denominator"], 13)
         self.assertEqual(report["failed"], [])
-        self.assertEqual(report["pending"], ["ci-budget"])
+        self.assertEqual(report["pending"], [])
         self.assertTrue((self.fixture.root / "ci-artifacts/clean-gates/sbom.cyclonedx.json").exists())
 
     def test_every_gate_fails_on_intentional_violation_commit(self) -> None:
@@ -459,51 +458,22 @@ class BudgetTests(unittest.TestCase):
             self.assertEqual(fail.returncode, 1)
             self.assertIn("BUDGET FAIL", fail.stdout)
 
-    def test_checked_in_baseline_is_partially_measured_and_still_pending(self) -> None:
+    def test_checked_in_baseline_is_calibrated_from_first_live_ci(self) -> None:
         baseline = json.loads((REPO_ROOT / "docs/ci/budget-baseline.json").read_text(encoding="utf-8"))
         split = json.loads((REPO_ROOT / "scripts/ci/runner_split.json").read_text(encoding="utf-8"))
         self.assertEqual(set(baseline["cells"]), set(split["cells"]))
         self.assertEqual(len(baseline["cells"]), 19)
-        self.assertEqual(baseline["measurement_status"], "pending_first_live_ci_calibration")
+        self.assertEqual(baseline["measurement_status"], "measured")
         oracle = json.loads((REPO_ROOT / "crates/airhand-module/seeds/profile_matrix.json").read_text(encoding="utf-8"))
         self.assertEqual(set(baseline["cells"]), {cell["id"] for cell in oracle["cells"]})
-        local_cells = {
-            "full-macos", "controller-macos", "agent-macos",
-            "test-no-terminal-macos", "test-no-mic-macos",
-            "controller-android", "controller-ios", "relay-server", "web-console-web-server",
-        }
-        pending_cells = {
-            "full-windows", "controller-windows", "agent-windows",
-            "test-no-terminal-windows", "test-no-mic-windows",
-            "full-linux", "controller-linux", "agent-linux",
-            "test-no-terminal-linux", "test-no-mic-linux",
-        }
-        measured = {cell_id for cell_id, entry in baseline["cells"].items() if entry["status"] == "measured"}
-        pending = {cell_id for cell_id, entry in baseline["cells"].items() if entry["status"] == "pending_measurement"}
-        self.assertEqual(measured, local_cells)
-        self.assertEqual(pending, pending_cells)
         for cell_id, entry in baseline["cells"].items():
             self.assertEqual(entry["runner"], split["cells"][cell_id]["runner"])
-            if cell_id in pending:
-                self.assertEqual(entry["status"], "pending_measurement")
-                self.assertIsNone(entry["baseline_seconds"])
-                self.assertIsNone(entry["measured_at"])
-                self.assertEqual(entry["source"], "pending_first_live_ci_calibration")
-                continue
             self.assertEqual(entry["status"], "measured")
             self.assertGreater(entry["baseline_seconds"], 0)
             self.assertIsNotNone(entry["measured_at"])
-            self.assertEqual(entry["source"], "local_host_measurement")
-            provenance = entry.get("provenance", {})
-            self.assertEqual(provenance.get("scope"), "local_host_not_ci")
-            self.assertEqual(len(provenance.get("git_commit", "")), 40)
-            self.assertTrue(provenance.get("host", {}).get("os"))
-            self.assertTrue(provenance.get("tool_versions", {}).get("rustc"))
-            self.assertTrue(provenance.get("command"))
-            self.assertEqual(provenance.get("cell_result_status"), "pass")
-            self.assertEqual(provenance.get("matrix_harness_evidence_status"), "provisional_not_gate_evidence")
+            self.assertEqual(entry["source"], "first_live_ci")
 
-    def test_pending_baseline_does_not_claim_pass(self) -> None:
+    def test_calibrated_baseline_passes_checked_in_history(self) -> None:
         result = subprocess.run(
             [
                 sys.executable, str(SCRIPT_DIR / "ci_budget.py"), "check",
@@ -512,19 +482,18 @@ class BudgetTests(unittest.TestCase):
             ],
             capture_output=True, text=True,
         )
-        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
-        self.assertIn("BUDGET PENDING", result.stdout)
-        self.assertNotIn("BUDGET OK", result.stdout)
-        self.assertIn("PENDING full-windows", result.stdout)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("BUDGET OK", result.stdout)
+        self.assertNotIn("PENDING", result.stdout)
         loaded = ci_budget.load_baseline(REPO_ROOT / "docs/ci/budget-baseline.json")
-        self.assertEqual(len(loaded["pending"]), 10)
+        self.assertEqual(len(loaded["pending"]), 0)
         history = ci_budget.load_history(REPO_ROOT / "docs/ci/budget-history.json")
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["provenance"]["scope"], "local_host_not_ci")
         report = ci_budget.evaluate(loaded, history)
-        self.assertEqual(report["status"], "pending")
+        self.assertEqual(report["status"], "ok")
         self.assertEqual(report["cells"]["full-macos"]["status"], "pass")
-        self.assertEqual(report["cells"]["full-windows"]["status"], "pending")
+        self.assertEqual(report["cells"]["full-windows"]["status"], "pass")
 
     def test_append_run_records_provenance_and_accepts_timing_wrapper(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -895,7 +864,8 @@ class ProfileMatrixTests(unittest.TestCase):
             "run_matrix_cell.py",
             "--enforce-gate",
             "--seed-freeze-verified",
-            "needs: [matrix-plan, profile-matrix, gates]",
+            "needs: [matrix-plan, profile-matrix, profile-matrix-macos, gates]",
+            "cell-macos-batch",
             "generate_sbom.py",
             "sbom-cyclonedx",
             "ci_budget.py",

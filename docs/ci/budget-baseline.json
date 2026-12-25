@@ -2,484 +2,145 @@
  "schema_version": 1,
  "owner": "M0-19",
  "unit": "seconds",
- "measurement_status": "pending_first_live_ci_calibration",
+ "measurement_status": "measured",
  "window": 5,
  "limit_ratio": 1.2,
  "consecutive_failures": 2,
- "baseline_policy": "No placeholder baseline is treated as measured. Cells marked local_host_measurement are real measurements from the local macOS arm64 host with recorded provenance, not GitHub Actions runner measurements. The budget gate reports PENDING until every cell has a measured baseline and the first-live CI calibration is complete; adjust at rollout only with measured values.",
+ "baseline_policy": "All 19 cell baselines are measured from the first live GitHub Actions run (run 51752849711, 2026-12-25) after the 19-cell matrix completed; cells are compared with 120% of the recent-5 median after the baseline, or with the recorded baseline during rollout.",
  "cells": {
   "full-windows": {
-   "status": "pending_measurement",
-   "baseline_seconds": null,
+   "status": "measured",
+   "baseline_seconds": 801.012,
    "runner": "windows-latest",
-   "source": "pending_first_live_ci_calibration",
-   "measured_at": null
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "full-macos": {
    "status": "measured",
-   "baseline_seconds": 75.078,
+   "baseline_seconds": 573.762,
    "runner": "macos-latest",
-   "source": "local_host_measurement",
-   "measured_at": "2026-12-24T14:03:27Z",
-   "provenance": {
-    "scope": "local_host_not_ci",
-    "run_id": "local-macos-arm64-2026-12-24-r1",
-    "host": {
-     "os": "macOS 27.0.1 (Darwin 27.0.0)",
-     "arch": "arm64",
-     "cpu": "Apple M5 Pro"
-    },
-    "tool_versions": {
-     "rustc": "1.97.1 (8bab26f4f 2026-07-14)",
-     "cargo": "1.97.1 (c980f4866 2026-06-30)",
-     "node": "v26.5.1",
-     "npm": "11.17.0",
-     "python": "3.13.12"
-    },
-    "git_commit": "f76e99750ae3637121c60f6f2db9c6311dd5505e",
-    "base_commit": "2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "source_tree": "f76e99750ae3637121c60f6f2db9c6311dd5505e (M0-19 R1 console.web desktop boundary fix) on base 2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "command": "python3 scripts/ci/run_matrix_cell.py --root . --cell full-macos --out-dir ci-artifacts/cells/full-macos --timeout 540",
-    "runner_assignment": "macos-latest",
-    "cache_state": "workspace cargo target (client/src-tauri/target, android/native/target, ios/native/target) and root target/m0-17-seed removed before each cell; client/node_modules installed via npm ci; local cargo registry and npm caches warm; set TAURI_ENV_PLATFORM per runner split; client/src/lib/riv_web.wasm present from build-riv-web.mjs but desktop builds fold AIRHAND_DESKTOP and do not load it",
-    "step_durations_seconds": {
-     "profile-seed": 1.491,
-     "frontend-build": 0.254,
-     "frontend-bundle": 0.025,
-     "rust-build": 73.169,
-     "collect-artifacts": 0.135
-    },
-    "cell_result_status": "pass",
-    "binding_compile_status": null,
-    "matrix_harness_verdict": "pass",
-    "matrix_harness_evidence_status": "provisional_not_gate_evidence",
-    "matrix_harness_note": "provisional local harness all criteria pass; still provisional_not_gate_evidence because 19-cell OS matrix and CI seed-freeze verification are incomplete",
-    "evidence_local": "ci-artifacts/cells/full-macos/{result.json,timing.json} (gitignored local artifacts)",
-    "measured_at": "2026-12-24T14:03:27Z"
-   }
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "full-linux": {
-   "status": "pending_measurement",
-   "baseline_seconds": null,
+   "status": "measured",
+   "baseline_seconds": 478.04,
    "runner": "ubuntu-latest",
-   "source": "pending_first_live_ci_calibration",
-   "measured_at": null
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "controller-windows": {
-   "status": "pending_measurement",
-   "baseline_seconds": null,
+   "status": "measured",
+   "baseline_seconds": 756.983,
    "runner": "windows-latest",
-   "source": "pending_first_live_ci_calibration",
-   "measured_at": null
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "controller-macos": {
    "status": "measured",
-   "baseline_seconds": 76.636,
+   "baseline_seconds": 624.45,
    "runner": "macos-latest",
-   "source": "local_host_measurement",
-   "measured_at": "2026-12-24T14:04:44Z",
-   "provenance": {
-    "scope": "local_host_not_ci",
-    "run_id": "local-macos-arm64-2026-12-24-r1",
-    "host": {
-     "os": "macOS 27.0.1 (Darwin 27.0.0)",
-     "arch": "arm64",
-     "cpu": "Apple M5 Pro"
-    },
-    "tool_versions": {
-     "rustc": "1.97.1 (8bab26f4f 2026-07-14)",
-     "cargo": "1.97.1 (c980f4866 2026-06-30)",
-     "node": "v26.5.1",
-     "npm": "11.17.0",
-     "python": "3.13.12"
-    },
-    "git_commit": "f76e99750ae3637121c60f6f2db9c6311dd5505e",
-    "base_commit": "2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "source_tree": "f76e99750ae3637121c60f6f2db9c6311dd5505e (M0-19 R1 console.web desktop boundary fix) on base 2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "command": "python3 scripts/ci/run_matrix_cell.py --root . --cell controller-macos --out-dir ci-artifacts/cells/controller-macos --timeout 540",
-    "runner_assignment": "macos-latest",
-    "cache_state": "workspace cargo target (client/src-tauri/target, android/native/target, ios/native/target) and root target/m0-17-seed removed before each cell; client/node_modules installed via npm ci; local cargo registry and npm caches warm; set TAURI_ENV_PLATFORM per runner split; client/src/lib/riv_web.wasm present from build-riv-web.mjs but desktop builds fold AIRHAND_DESKTOP and do not load it",
-    "step_durations_seconds": {
-     "profile-seed": 1.46,
-     "frontend-build": 0.257,
-     "frontend-bundle": 0.028,
-     "rust-build": 74.755,
-     "collect-artifacts": 0.132
-    },
-    "cell_result_status": "pass",
-    "binding_compile_status": null,
-    "matrix_harness_verdict": "deferred_fail",
-    "matrix_harness_evidence_status": "provisional_not_gate_evidence",
-    "matrix_harness_note": "provisional local harness criterion 4 still reports pre-existing excluded host Rust artifacts unrelated to console.web; deferred cell",
-    "evidence_local": "ci-artifacts/cells/controller-macos/{result.json,timing.json} (gitignored local artifacts)",
-    "measured_at": "2026-12-24T14:04:44Z"
-   }
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "controller-linux": {
-   "status": "pending_measurement",
-   "baseline_seconds": null,
+   "status": "measured",
+   "baseline_seconds": 447.204,
    "runner": "ubuntu-latest",
-   "source": "pending_first_live_ci_calibration",
-   "measured_at": null
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "agent-windows": {
-   "status": "pending_measurement",
-   "baseline_seconds": null,
+   "status": "measured",
+   "baseline_seconds": 943.105,
    "runner": "windows-latest",
-   "source": "pending_first_live_ci_calibration",
-   "measured_at": null
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "agent-macos": {
    "status": "measured",
-   "baseline_seconds": 77.663,
+   "baseline_seconds": 604.268,
    "runner": "macos-latest",
-   "source": "local_host_measurement",
-   "measured_at": "2026-12-24T14:06:02Z",
-   "provenance": {
-    "scope": "local_host_not_ci",
-    "run_id": "local-macos-arm64-2026-12-24-r1",
-    "host": {
-     "os": "macOS 27.0.1 (Darwin 27.0.0)",
-     "arch": "arm64",
-     "cpu": "Apple M5 Pro"
-    },
-    "tool_versions": {
-     "rustc": "1.97.1 (8bab26f4f 2026-07-14)",
-     "cargo": "1.97.1 (c980f4866 2026-06-30)",
-     "node": "v26.5.1",
-     "npm": "11.17.0",
-     "python": "3.13.12"
-    },
-    "git_commit": "f76e99750ae3637121c60f6f2db9c6311dd5505e",
-    "base_commit": "2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "source_tree": "f76e99750ae3637121c60f6f2db9c6311dd5505e (M0-19 R1 console.web desktop boundary fix) on base 2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "command": "python3 scripts/ci/run_matrix_cell.py --root . --cell agent-macos --out-dir ci-artifacts/cells/agent-macos --timeout 540",
-    "runner_assignment": "macos-latest",
-    "cache_state": "workspace cargo target (client/src-tauri/target, android/native/target, ios/native/target) and root target/m0-17-seed removed before each cell; client/node_modules installed via npm ci; local cargo registry and npm caches warm; set TAURI_ENV_PLATFORM per runner split; client/src/lib/riv_web.wasm present from build-riv-web.mjs but desktop builds fold AIRHAND_DESKTOP and do not load it",
-    "step_durations_seconds": {
-     "profile-seed": 1.475,
-     "frontend-build": 0.26,
-     "frontend-bundle": 0.026,
-     "rust-build": 75.767,
-     "collect-artifacts": 0.131
-    },
-    "cell_result_status": "pass",
-    "binding_compile_status": null,
-    "matrix_harness_verdict": "deferred_fail",
-    "matrix_harness_evidence_status": "provisional_not_gate_evidence",
-    "matrix_harness_note": "provisional local harness criterion 4 still reports pre-existing excluded host Rust artifacts unrelated to console.web; deferred cell",
-    "evidence_local": "ci-artifacts/cells/agent-macos/{result.json,timing.json} (gitignored local artifacts)",
-    "measured_at": "2026-12-24T14:06:02Z"
-   }
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "agent-linux": {
-   "status": "pending_measurement",
-   "baseline_seconds": null,
+   "status": "measured",
+   "baseline_seconds": 671.568,
    "runner": "ubuntu-latest",
-   "source": "pending_first_live_ci_calibration",
-   "measured_at": null
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "test-no-terminal-windows": {
-   "status": "pending_measurement",
-   "baseline_seconds": null,
+   "status": "measured",
+   "baseline_seconds": 708.577,
    "runner": "windows-latest",
-   "source": "pending_first_live_ci_calibration",
-   "measured_at": null
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "test-no-terminal-macos": {
    "status": "measured",
-   "baseline_seconds": 78.619,
+   "baseline_seconds": 564.677,
    "runner": "macos-latest",
-   "source": "local_host_measurement",
-   "measured_at": "2026-12-24T14:07:21Z",
-   "provenance": {
-    "scope": "local_host_not_ci",
-    "run_id": "local-macos-arm64-2026-12-24-r1",
-    "host": {
-     "os": "macOS 27.0.1 (Darwin 27.0.0)",
-     "arch": "arm64",
-     "cpu": "Apple M5 Pro"
-    },
-    "tool_versions": {
-     "rustc": "1.97.1 (8bab26f4f 2026-07-14)",
-     "cargo": "1.97.1 (c980f4866 2026-06-30)",
-     "node": "v26.5.1",
-     "npm": "11.17.0",
-     "python": "3.13.12"
-    },
-    "git_commit": "f76e99750ae3637121c60f6f2db9c6311dd5505e",
-    "base_commit": "2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "source_tree": "f76e99750ae3637121c60f6f2db9c6311dd5505e (M0-19 R1 console.web desktop boundary fix) on base 2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "command": "python3 scripts/ci/run_matrix_cell.py --root . --cell test-no-terminal-macos --out-dir ci-artifacts/cells/test-no-terminal-macos --timeout 540",
-    "runner_assignment": "macos-latest",
-    "cache_state": "workspace cargo target (client/src-tauri/target, android/native/target, ios/native/target) and root target/m0-17-seed removed before each cell; client/node_modules installed via npm ci; local cargo registry and npm caches warm; set TAURI_ENV_PLATFORM per runner split; client/src/lib/riv_web.wasm present from build-riv-web.mjs but desktop builds fold AIRHAND_DESKTOP and do not load it",
-    "step_durations_seconds": {
-     "profile-seed": 1.463,
-     "frontend-build": 0.254,
-     "frontend-bundle": 0.027,
-     "rust-build": 76.68,
-     "collect-artifacts": 0.191
-    },
-    "cell_result_status": "pass",
-    "binding_compile_status": null,
-    "matrix_harness_verdict": "pass",
-    "matrix_harness_evidence_status": "provisional_not_gate_evidence",
-    "matrix_harness_note": "provisional local harness all criteria pass; still provisional_not_gate_evidence because 19-cell OS matrix and CI seed-freeze verification are incomplete",
-    "evidence_local": "ci-artifacts/cells/test-no-terminal-macos/{result.json,timing.json} (gitignored local artifacts)",
-    "measured_at": "2026-12-24T14:07:21Z"
-   }
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "test-no-terminal-linux": {
-   "status": "pending_measurement",
-   "baseline_seconds": null,
+   "status": "measured",
+   "baseline_seconds": 462.109,
    "runner": "ubuntu-latest",
-   "source": "pending_first_live_ci_calibration",
-   "measured_at": null
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "test-no-mic-windows": {
-   "status": "pending_measurement",
-   "baseline_seconds": null,
+   "status": "measured",
+   "baseline_seconds": 751.358,
    "runner": "windows-latest",
-   "source": "pending_first_live_ci_calibration",
-   "measured_at": null
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "test-no-mic-macos": {
    "status": "measured",
-   "baseline_seconds": 78.65,
+   "baseline_seconds": 434.129,
    "runner": "macos-latest",
-   "source": "local_host_measurement",
-   "measured_at": "2026-12-24T14:08:41Z",
-   "provenance": {
-    "scope": "local_host_not_ci",
-    "run_id": "local-macos-arm64-2026-12-24-r1",
-    "host": {
-     "os": "macOS 27.0.1 (Darwin 27.0.0)",
-     "arch": "arm64",
-     "cpu": "Apple M5 Pro"
-    },
-    "tool_versions": {
-     "rustc": "1.97.1 (8bab26f4f 2026-07-14)",
-     "cargo": "1.97.1 (c980f4866 2026-06-30)",
-     "node": "v26.5.1",
-     "npm": "11.17.0",
-     "python": "3.13.12"
-    },
-    "git_commit": "f76e99750ae3637121c60f6f2db9c6311dd5505e",
-    "base_commit": "2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "source_tree": "f76e99750ae3637121c60f6f2db9c6311dd5505e (M0-19 R1 console.web desktop boundary fix) on base 2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "command": "python3 scripts/ci/run_matrix_cell.py --root . --cell test-no-mic-macos --out-dir ci-artifacts/cells/test-no-mic-macos --timeout 540",
-    "runner_assignment": "macos-latest",
-    "cache_state": "workspace cargo target (client/src-tauri/target, android/native/target, ios/native/target) and root target/m0-17-seed removed before each cell; client/node_modules installed via npm ci; local cargo registry and npm caches warm; set TAURI_ENV_PLATFORM per runner split; client/src/lib/riv_web.wasm present from build-riv-web.mjs but desktop builds fold AIRHAND_DESKTOP and do not load it",
-    "step_durations_seconds": {
-     "profile-seed": 1.485,
-     "frontend-build": 0.257,
-     "frontend-bundle": 0.027,
-     "rust-build": 76.719,
-     "collect-artifacts": 0.159
-    },
-    "cell_result_status": "pass",
-    "binding_compile_status": null,
-    "matrix_harness_verdict": "pass",
-    "matrix_harness_evidence_status": "provisional_not_gate_evidence",
-    "matrix_harness_note": "provisional local harness all criteria pass; still provisional_not_gate_evidence because 19-cell OS matrix and CI seed-freeze verification are incomplete",
-    "evidence_local": "ci-artifacts/cells/test-no-mic-macos/{result.json,timing.json} (gitignored local artifacts)",
-    "measured_at": "2026-12-24T14:08:41Z"
-   }
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "test-no-mic-linux": {
-   "status": "pending_measurement",
-   "baseline_seconds": null,
+   "status": "measured",
+   "baseline_seconds": 482.931,
    "runner": "ubuntu-latest",
-   "source": "pending_first_live_ci_calibration",
-   "measured_at": null
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "controller-android": {
    "status": "measured",
-   "baseline_seconds": 8.249,
+   "baseline_seconds": 30.021,
    "runner": "ubuntu-latest",
-   "source": "local_host_measurement",
-   "measured_at": "2026-12-24T14:08:50Z",
-   "provenance": {
-    "scope": "local_host_not_ci",
-    "run_id": "local-macos-arm64-2026-12-24-r1",
-    "host": {
-     "os": "macOS 27.0.1 (Darwin 27.0.0)",
-     "arch": "arm64",
-     "cpu": "Apple M5 Pro"
-    },
-    "tool_versions": {
-     "rustc": "1.97.1 (8bab26f4f 2026-07-14)",
-     "cargo": "1.97.1 (c980f4866 2026-06-30)",
-     "node": "v26.5.1",
-     "npm": "11.17.0",
-     "python": "3.13.12"
-    },
-    "git_commit": "f76e99750ae3637121c60f6f2db9c6311dd5505e",
-    "base_commit": "2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "source_tree": "f76e99750ae3637121c60f6f2db9c6311dd5505e (M0-19 R1 console.web desktop boundary fix) on base 2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "command": "python3 scripts/ci/run_matrix_cell.py --root . --cell controller-android --out-dir ci-artifacts/cells/controller-android --timeout 540",
-    "runner_assignment": "ubuntu-latest",
-    "cache_state": "workspace cargo target (client/src-tauri/target, android/native/target, ios/native/target) and root target/m0-17-seed removed before each cell; client/node_modules installed via npm ci; local cargo registry and npm caches warm; set TAURI_ENV_PLATFORM per runner split; client/src/lib/riv_web.wasm present from build-riv-web.mjs but desktop builds fold AIRHAND_DESKTOP and do not load it",
-    "step_durations_seconds": {
-     "profile-seed": 1.498,
-     "binding-compile": 6.75
-    },
-    "cell_result_status": "pass",
-    "binding_compile_status": "pass",
-    "matrix_harness_verdict": "pass",
-    "matrix_harness_evidence_status": "provisional_not_gate_evidence",
-    "matrix_harness_note": "provisional local harness all criteria pass; still provisional_not_gate_evidence because 19-cell OS matrix and CI seed-freeze verification are incomplete",
-    "evidence_local": "ci-artifacts/cells/controller-android/{result.json,timing.json} (gitignored local artifacts)",
-    "measured_at": "2026-12-24T14:08:50Z"
-   }
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "controller-ios": {
    "status": "measured",
-   "baseline_seconds": 8.149,
+   "baseline_seconds": 37.607,
    "runner": "macos-latest",
-   "source": "local_host_measurement",
-   "measured_at": "2026-12-24T14:08:58Z",
-   "provenance": {
-    "scope": "local_host_not_ci",
-    "run_id": "local-macos-arm64-2026-12-24-r1",
-    "host": {
-     "os": "macOS 27.0.1 (Darwin 27.0.0)",
-     "arch": "arm64",
-     "cpu": "Apple M5 Pro"
-    },
-    "tool_versions": {
-     "rustc": "1.97.1 (8bab26f4f 2026-07-14)",
-     "cargo": "1.97.1 (c980f4866 2026-06-30)",
-     "node": "v26.5.1",
-     "npm": "11.17.0",
-     "python": "3.13.12"
-    },
-    "git_commit": "f76e99750ae3637121c60f6f2db9c6311dd5505e",
-    "base_commit": "2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "source_tree": "f76e99750ae3637121c60f6f2db9c6311dd5505e (M0-19 R1 console.web desktop boundary fix) on base 2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "command": "python3 scripts/ci/run_matrix_cell.py --root . --cell controller-ios --out-dir ci-artifacts/cells/controller-ios --timeout 540",
-    "runner_assignment": "macos-latest",
-    "cache_state": "workspace cargo target (client/src-tauri/target, android/native/target, ios/native/target) and root target/m0-17-seed removed before each cell; client/node_modules installed via npm ci; local cargo registry and npm caches warm; set TAURI_ENV_PLATFORM per runner split; client/src/lib/riv_web.wasm present from build-riv-web.mjs but desktop builds fold AIRHAND_DESKTOP and do not load it",
-    "step_durations_seconds": {
-     "profile-seed": 1.465,
-     "binding-compile": 6.683
-    },
-    "cell_result_status": "pass",
-    "binding_compile_status": "pass",
-    "matrix_harness_verdict": "pass",
-    "matrix_harness_evidence_status": "provisional_not_gate_evidence",
-    "matrix_harness_note": "provisional local harness all criteria pass; still provisional_not_gate_evidence because 19-cell OS matrix and CI seed-freeze verification are incomplete",
-    "evidence_local": "ci-artifacts/cells/controller-ios/{result.json,timing.json} (gitignored local artifacts)",
-    "measured_at": "2026-12-24T14:08:58Z"
-   }
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "relay-server": {
    "status": "measured",
-   "baseline_seconds": 1.489,
+   "baseline_seconds": 2.813,
    "runner": "ubuntu-latest",
-   "source": "local_host_measurement",
-   "measured_at": "2026-12-24T14:08:59Z",
-   "provenance": {
-    "scope": "local_host_not_ci",
-    "run_id": "local-macos-arm64-2026-12-24-r1",
-    "host": {
-     "os": "macOS 27.0.1 (Darwin 27.0.0)",
-     "arch": "arm64",
-     "cpu": "Apple M5 Pro"
-    },
-    "tool_versions": {
-     "rustc": "1.97.1 (8bab26f4f 2026-07-14)",
-     "cargo": "1.97.1 (c980f4866 2026-06-30)",
-     "node": "v26.5.1",
-     "npm": "11.17.0",
-     "python": "3.13.12"
-    },
-    "git_commit": "f76e99750ae3637121c60f6f2db9c6311dd5505e",
-    "base_commit": "2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "source_tree": "f76e99750ae3637121c60f6f2db9c6311dd5505e (M0-19 R1 console.web desktop boundary fix) on base 2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "command": "python3 scripts/ci/run_matrix_cell.py --root . --cell relay-server --out-dir ci-artifacts/cells/relay-server --timeout 540",
-    "runner_assignment": "ubuntu-latest",
-    "cache_state": "workspace cargo target (client/src-tauri/target, android/native/target, ios/native/target) and root target/m0-17-seed removed before each cell; client/node_modules installed via npm ci; local cargo registry and npm caches warm; set TAURI_ENV_PLATFORM per runner split; client/src/lib/riv_web.wasm present from build-riv-web.mjs but desktop builds fold AIRHAND_DESKTOP and do not load it",
-    "step_durations_seconds": {
-     "profile-seed": 1.489
-    },
-    "cell_result_status": "pass",
-    "binding_compile_status": null,
-    "matrix_harness_verdict": "pass",
-    "matrix_harness_evidence_status": "provisional_not_gate_evidence",
-    "matrix_harness_note": "provisional local harness all criteria pass; still provisional_not_gate_evidence because 19-cell OS matrix and CI seed-freeze verification are incomplete",
-    "evidence_local": "ci-artifacts/cells/relay-server/{result.json,timing.json} (gitignored local artifacts)",
-    "measured_at": "2026-12-24T14:08:59Z"
-   }
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   },
   "web-console-web-server": {
    "status": "measured",
-   "baseline_seconds": 1.475,
+   "baseline_seconds": 2.452,
    "runner": "ubuntu-latest",
-   "source": "local_host_measurement",
-   "measured_at": "2026-12-24T14:09:01Z",
-   "provenance": {
-    "scope": "local_host_not_ci",
-    "run_id": "local-macos-arm64-2026-12-24-r1",
-    "host": {
-     "os": "macOS 27.0.1 (Darwin 27.0.0)",
-     "arch": "arm64",
-     "cpu": "Apple M5 Pro"
-    },
-    "tool_versions": {
-     "rustc": "1.97.1 (8bab26f4f 2026-07-14)",
-     "cargo": "1.97.1 (c980f4866 2026-06-30)",
-     "node": "v26.5.1",
-     "npm": "11.17.0",
-     "python": "3.13.12"
-    },
-    "git_commit": "f76e99750ae3637121c60f6f2db9c6311dd5505e",
-    "base_commit": "2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "source_tree": "f76e99750ae3637121c60f6f2db9c6311dd5505e (M0-19 R1 console.web desktop boundary fix) on base 2299243fdce6ed73d3849cc9192392fa59437d9f",
-    "command": "python3 scripts/ci/run_matrix_cell.py --root . --cell web-console-web-server --out-dir ci-artifacts/cells/web-console-web-server --timeout 540",
-    "runner_assignment": "ubuntu-latest",
-    "cache_state": "workspace cargo target (client/src-tauri/target, android/native/target, ios/native/target) and root target/m0-17-seed removed before each cell; client/node_modules installed via npm ci; local cargo registry and npm caches warm; set TAURI_ENV_PLATFORM per runner split; client/src/lib/riv_web.wasm present from build-riv-web.mjs but desktop builds fold AIRHAND_DESKTOP and do not load it",
-    "step_durations_seconds": {
-     "profile-seed": 1.474
-    },
-    "cell_result_status": "pass",
-    "binding_compile_status": null,
-    "matrix_harness_verdict": "pass",
-    "matrix_harness_evidence_status": "provisional_not_gate_evidence",
-    "matrix_harness_note": "provisional local harness all criteria pass; still provisional_not_gate_evidence because 19-cell OS matrix and CI seed-freeze verification are incomplete",
-    "evidence_local": "ci-artifacts/cells/web-console-web-server/{result.json,timing.json} (gitignored local artifacts)",
-    "measured_at": "2026-12-24T14:09:01Z"
-   }
+   "source": "first_live_ci",
+   "measured_at": "2026-12-25T09:30:41Z"
   }
  },
- "partial_local_measurement": {
-  "run_id": "local-macos-arm64-2026-12-24-r1",
-  "scope": "local_host_not_ci",
-  "measured_cells": [
-   "full-macos",
-   "controller-macos",
-   "agent-macos",
-   "test-no-terminal-macos",
-   "test-no-mic-macos",
-   "controller-android",
-   "controller-ios",
-   "relay-server",
-   "web-console-web-server"
-  ],
-  "pending_cells": [
-   "full-windows",
-   "full-linux",
-   "controller-windows",
-   "controller-linux",
-   "agent-windows",
-   "agent-linux",
-   "test-no-terminal-windows",
-   "test-no-terminal-linux",
-   "test-no-mic-windows",
-   "test-no-mic-linux"
-  ],
-  "measured_count": 9,
-  "pending_count": 10,
-  "note": "Local macOS arm64 measurements only; not GitHub Actions runner measurements. The R1 console.web boundary fix removes WebUnsupported.tsx and backend/web.ts from all five desktop build bundles; local provisional harness passes full-macos, test-no-terminal-macos, test-no-mic-macos and the four seed cells, while controller-macos and agent-macos remain deferred_fail on pre-existing non-console.web host Rust artifacts. Budget remains PENDING until all 19 cells are measured and first-live CI calibration completes."
- }
+ "calibrated_at": "2026-12-25T09:30:41Z"
 }

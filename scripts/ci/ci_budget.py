@@ -332,11 +332,13 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
         entry["status"] = "measured"
         entry["source"] = args.source or "first_live_ci"
         entry["measured_at"] = args.measured_at or utc_now()
+        entry.pop("provenance", None)
     if missing:
         print(f"ERROR: timings missing usable measurements for: {', '.join(sorted(missing))}", file=sys.stderr)
         return 1
     data["measurement_status"] = "measured"
     data["calibrated_at"] = args.measured_at or utc_now()
+    data.pop("partial_local_measurement", None)
     write_json(args.baseline, data)
     print(f"OK: calibrated {len(cells)} measured cell baselines in {args.baseline}")
     return 0
@@ -476,6 +478,11 @@ def cmd_fetch_github_history(args: argparse.Namespace) -> int:
                 if not name.startswith(prefix):
                     continue
                 cell_id = name[len(prefix):].strip()
+                # Batch jobs (e.g. "macOS batch") aggregate several cells and
+                # do not carry a per-cell duration; per-cell timings come from
+                # the collected timing.json artifacts for the current run.
+                if not cell_id or " " in cell_id:
+                    continue
                 started = job.get("started_at")
                 completed = job.get("completed_at")
                 if not started or not completed:

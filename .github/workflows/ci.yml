@@ -203,6 +203,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      mac_cells: ${{ steps.plan.outputs.mac_cells }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -211,9 +212,12 @@ jobs:
       - name: Build frozen 19-cell runner matrix
         id: plan
         run: |
-          matrix="$(python3 scripts/ci/run_profile_matrix.py --github-matrix --root .)"
+          all="$(python3 scripts/ci/run_profile_matrix.py --github-matrix --root .)"
+          matrix="$(echo "$all" | python3 -c 'import json,sys; data=json.load(sys.stdin); data["include"]=[item for item in data["include"] if item["runner_os"] != "macos"]; print(json.dumps(data))')"
+          mac_cells="$(echo "$all" | python3 -c 'import json,sys; print(json.dumps([item["cell"] for item in json.load(sys.stdin)["include"] if item["runner_os"] == "macos"]))')"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          echo "$matrix" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(len(data["include"]), "cells planned")'
+          echo "mac_cells=$mac_cells" >> "$GITHUB_OUTPUT"
+          echo "$all" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(len(data["include"]), "cells planned")'
 
   profile-matrix:
     name: profile-matrix ${{ matrix.cell }}
@@ -270,9 +274,53 @@ jobs:
           path: ci-artifacts/cells/${{ matrix.cell }}/
           if-no-files-found: warn
 
+  profile-matrix-macos:
+    name: profile-matrix macOS batch
+    needs: matrix-plan
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install client dependencies
+        working-directory: client
+        run: npm ci --no-audit --no-fund
+      - name: Run macOS matrix cells
+        env:
+          MAC_CELLS: ${{ needs.matrix-plan.outputs.mac_cells }}
+        run: |
+          set -u
+          rc=0
+          while IFS= read -r cell; do
+            [ -n "$cell" ] || continue
+            if ! python3 scripts/ci/run_matrix_cell.py \
+              --root . --cell "$cell" --runner-label "macos-latest" \
+              --out-dir "ci-artifacts/cells/$cell" --timeout 2400; then
+              case "$cell" in
+                test-no-*) rc=1 ;;
+              esac
+            fi
+          done < <(python3 -c 'import json,os; print("\n".join(json.loads(os.environ["MAC_CELLS"])))')
+          exit "$rc"
+      - name: Upload batch cell artifacts and timing
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cell-macos-batch
+          path: ci-artifacts/cells/
+          if-no-files-found: warn
+
   matrix-gate:
     name: Profile matrix gate
-    needs: [matrix-plan, profile-matrix, gates]
+    needs: [matrix-plan, profile-matrix, profile-matrix-macos, gates]
     if: ${{ always() && needs.matrix-plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -292,9 +340,18 @@ jobs:
           shopt -s nullglob
           for directory in ci-artifacts/downloads/cell-*; do
             [ -d "$directory" ] || continue
-            cell="${directory##*/cell-}"
-            mkdir -p "ci-artifacts/cells/$cell"
-            cp -R "$directory"/. "ci-artifacts/cells/$cell/"
+            if [ -f "$directory/result.json" ]; then
+              cell="${directory##*/cell-}"
+              mkdir -p "ci-artifacts/cells/$cell"
+              cp -R "$directory"/. "ci-artifacts/cells/$cell/"
+            else
+              for child in "$directory"/*; do
+                [ -d "$child" ] || continue
+                cell="${child##*/}"
+                mkdir -p "ci-artifacts/cells/$cell"
+                cp -R "$child"/. "ci-artifacts/cells/$cell/"
+              done
+            fi
           done
       - name: Run final 19-cell harness and enforce gate cells
         env:

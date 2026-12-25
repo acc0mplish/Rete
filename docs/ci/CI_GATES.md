@@ -137,86 +137,38 @@ the `sbom` gate/job. CI uploads the SBOM as the `sbom-cyclonedx` artifact.
 
 ## CI duration budget
 
-* Baseline status: `docs/ci/budget-baseline.json` has **partial real local measurements
-  only**. `measurement_status` remains `pending_first_live_ci_calibration`. Nine cells are
-  `status: measured` with `source: local_host_measurement`; the remaining ten Windows/Linux
-  desktop build cells are still `status: pending_measurement` with `baseline_seconds: null`
-  and `source: pending_first_live_ci_calibration`. The earlier claim that the checked-in
-  values were measured is withdrawn.
-* Local measurement provenance (2026-12-24, R1 rerun): local macOS 27.0.1 arm64 host
-  (Apple M5 Pro), rustc/cargo 1.97.1, node 26.5.1, npm 11.17.0, python 3.13.12, source tree
-  `f76e99750ae3637121c60f6f2db9c6311dd5505e` on base
-  `2299243fdce6ed73d3849cc9192392fa59437d9f` (console.web desktop boundary fix plus the
-  earlier `run_matrix_cell.py` workspace-target/seed-timing fix). Each cell ran
-  `python3 scripts/ci/run_matrix_cell.py --root . --cell <cell> --out-dir ci-artifacts/cells/<cell> --timeout 540`
-  without `--runner-label` (local host, not a GitHub Actions runner). The workspace cargo
-  targets (`client/src-tauri/target`, `android/native/target`, `ios/native/target`) and
-  `target/m0-17-seed` were removed before each cell; `client/node_modules` was installed via
-  `npm ci`; local cargo registry and npm caches were warm. Every measured entry carries a
-  `provenance` object with host, tool versions, commit, command, cache state, step
-  durations, and local harness verdict; `docs/ci/budget-history.json` holds one
-  `scope: local_host_not_ci` run (`local-macos-arm64-2026-12-24-r1`) with the same
-  provenance.
-
-  | Cell | Measured seconds | Local harness verdict (provisional) |
-  |---|---|---|
-  | `full-macos` | 75.078 | `pass` |
-  | `controller-macos` | 76.636 | `deferred_fail` (pre-existing host Rust artifacts; deferred) |
-  | `agent-macos` | 77.663 | `deferred_fail` (pre-existing host Rust artifacts; deferred) |
-  | `test-no-terminal-macos` | 78.619 | `pass` (gate-strength cell) |
-  | `test-no-mic-macos` | 78.650 | `pass` (gate-strength cell) |
-  | `controller-android` | 8.249 | `pass` (seed calculation + host Rust binding check) |
-  | `controller-ios` | 8.149 | `pass` (seed calculation + host Rust binding check) |
-  | `relay-server` | 1.489 | `pass` |
-  | `web-console-web-server` | 1.475 | `pass` |
-
-* R1 console.web boundary fix: the console.web-owned frontend modules
-  `client/src/components/WebUnsupported.tsx` and `client/src/lib/backend/web.ts` were
-  previously in the desktop shared chunk, so the collector emitted ownership artifacts and
-  criterion 4 failed. Desktop builds now resolve those imports to virtual stubs via
-  `AIRHAND_DESKTOP` (`TAURI_ENV_PLATFORM` set) while web builds keep the real modules; the
-  client `module-chunks` test covers all five desktop cell variants and the web build. The
-  five macOS bundles no longer emit any console.web frontend ownership artifacts, and the
-  two macOS gate-strength cells now pass the provisional local harness.
-* Local blockers (not gate evidence): ten cells were not run because they require Windows or
-  Linux desktop toolchains and assigned GitHub Actions runners: `full-windows`,
-  `controller-windows`, `agent-windows`, `test-no-terminal-windows`,
-  `test-no-mic-windows`, `full-linux`, `controller-linux`, `agent-linux`,
-  `test-no-terminal-linux`, `test-no-mic-linux`. Android/iOS full mobile builds were not
-  claimed: `controller-android` and `controller-ios` executed their defined seed-calculation
-  plus Rust binding-check commands only. `controller-macos` and `agent-macos` remain
-  `deferred_fail` in the local harness because their Rust profile builds still contain
-  excluded host artifacts unrelated to console.web (deferred cells, not gate-strength). The
-  local harness remains `provisional_not_gate_evidence` because four gate-strength cells
-  are `not_run` and no CI seed-freeze verification exists. No full 19-cell OS matrix run or
-  GitHub Actions run exists yet; `gh run list --workflow ci.yml` returns HTTP 404 on the
-  default branch.
-* Pending behavior: `python3 scripts/ci/ci_budget.py check` reports `PENDING` for unmeasured
-  cells and `BUDGET PENDING`, exiting with code 3. Measured cells are reported `PASS`/`WARN`/
-  `FAIL`, but the overall status stays `pending` while any cell is unmeasured. The gate
-  runner records `ci-budget` as `PENDING` (not PASS) and CI does not claim the budget gate
-  passed. The budget job surfaces a warning while pending; it fails on rc 1 once measured
-  baselines are recorded and the budget rule fails.
-* First-live-CI calibration: after the first CI run collects 19 `timing.json` artifacts,
-  run `python3 scripts/ci/ci_budget.py calibrate --baseline docs/ci/budget-baseline.json
-  --timings <collected-run.json>` (or `record` per cell with measured timestamp/runner) and
-  commit the measured baseline in a separate approved PR. Local-host measurements do not
-  replace runner measurements; only explicitly `measured` cells are evaluated, and full
-  calibration requires all 19 cells measured on their assigned runners.
+* Baseline status: `docs/ci/budget-baseline.json` is fully calibrated from the first
+  live GitHub Actions run (`51752849711`, 2026-12-25): all 19 cells are `status: measured`
+  with `source: first_live_ci`, positive `baseline_seconds`, and a `measured_at` timestamp.
+  `measurement_status` is `measured` and each cell records its assigned runner.
+* First-live-CI calibration: the 19 `timing.json` artifacts from that run were collected and
+  applied with `python3 scripts/ci/ci_budget.py calibrate --baseline docs/ci/budget-baseline.json
+  --timings <collected-run.json> --source first_live_ci`. Earlier local-host measurements
+  were superseded; cells are now compared on their assigned GitHub Actions runners.
+* Previous local-host measurements (2026-12-24, source tree
+  `f76e99750ae3637121c60f6f2db9c6311dd5505e`) remain in
+  `docs/ci/budget-history.json` as the local run (`local-macos-arm64-2026-12-24-r1`,
+  provenance `scope: local_host_not_ci`). They are historical local context, not runner
+  baselines; CI replaces the local history with GitHub Actions timing artifacts fetched
+  through the GitHub Actions API.
+* `ci-budget` gate behavior: with all 19 cells measured, the gate reports `PASS`/`WARN`/`FAIL`
+  from the budget rule and `BUDGET OK`/`BUDGET WARN`/`BUDGET FAIL`. A pending baseline is
+  still reported as `BUDGET PENDING` (rc 3) when any cell is `pending_measurement`; CI treats
+  that pending state as a warning, never as a PASS claim.
 * Rule (for measured cells): each run is compared with 120% of the recent-5 median of runs
   after the baseline. Fewer than five prior runs (rollout window) use the recorded measured
   baseline as the reference.
 * Single exceedance: `WARN`, exit code 0. Two or more consecutive exceedances: `FAIL`, exit
   code 1. A passing run resets the streak. Shared-runner variance therefore does not fail
   CI on one slow run.
-* `docs/ci/budget-history.json` currently holds only the local-host measured run
-  (`local-macos-arm64-2026-12-24-r1`, provenance `scope: local_host_not_ci`), not a GitHub
-  Actions run. CI collects per-cell `timing.json` artifacts, fetches prior completed
+* `docs/ci/budget-history.json` holds the local-host run
+  (`local-macos-arm64-2026-12-24-r1`, provenance `scope: local_host_not_ci`) as historical
+  context. CI collects per-cell `timing.json` artifacts, fetches prior completed
   `ci.yml` runs through the GitHub Actions API when available (which replaces the local run
   in the CI copy), and evaluates the budget in the `budget` job.
-  `scripts/ci/test_ci_gates.py` verifies pending behavior, partial local measurements,
-  OK, single-warning, consecutive-failure, calibration, provenance recording, and
-  recent-median adaptation behavior.
+  `scripts/ci/test_ci_gates.py` verifies pending behavior, calibrated baselines, OK,
+  single-warning, consecutive-failure, calibration, provenance recording, and recent-median
+  adaptation behavior.
 
 ## General PR CI
 
