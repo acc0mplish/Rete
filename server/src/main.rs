@@ -16,7 +16,8 @@
 //! * `AIRHAND_MAX_FILE_SIZE` 剪贴板传文件时一次粘贴经中转最多传多少，默认 `50MiB`（可以写 `512KiB`、`2GiB`、字节数；
 //!   `0`：中转不传文件，只能走直连；`unlimited`：不限）。直连通着时不受它限制（见 `airhand_proto::files`）
 //! * `RUST_LOG`              日志级别，默认 `info`
-//! * `AIRHAND_DB_MIGRATE_FROM`  optional legacy SQLite path moved once into the configured database before opening it (see [`db_migrate`])
+//! * `AIRHAND_DB_MIGRATE_FROM`  optional legacy SQLite path moved once into the configured database before opening it (see [`db_migrate`]); fails closed if the legacy database is missing and the target does not exist
+//! * `AIRHAND_DB_MIGRATE_ALLOW_EMPTY`  set to `1` to allow `AIRHAND_DB_MIGRATE_FROM` to continue with a fresh empty database when both legacy and target are missing
 
 mod broker;
 mod codes;
@@ -150,13 +151,14 @@ async fn main() -> Result<()> {
             .unwrap_or_else(|| PathBuf::from("airhand.db")),
     };
     if let Some(legacy) = db_migrate::env_migrate_from() {
-        let outcome = db_migrate::migrate(&legacy, &db_path).with_context(|| {
-            format!(
-                "can't migrate control code database from {} to {}",
-                legacy.display(),
-                db_path.display()
-            )
-        })?;
+        let outcome = db_migrate::migrate_startup(&legacy, &db_path, db_migrate::env_allow_empty())
+            .with_context(|| {
+                format!(
+                    "can't migrate control code database from {} to {}",
+                    legacy.display(),
+                    db_path.display()
+                )
+            })?;
         info!("{}", db_migrate::describe(&outcome, &legacy, &db_path));
     }
     let names: Vec<String> = env_or("AIRHAND_CERT_NAMES", "airhand,localhost")

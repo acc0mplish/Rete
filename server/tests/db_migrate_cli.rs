@@ -133,3 +133,113 @@ fn startup_env_hook_runs_before_other_startup_work() {
     // The migration decision happens before TLS setup or listening.
     assert!(!temp.path().join("cert.pem").exists());
 }
+
+#[test]
+fn startup_env_hook_fails_closed_when_legacy_is_missing() {
+    let temp = TempDir::new("env-missing");
+    let legacy = temp.path().join("missing").join("airhand.db");
+    let target = temp.path().join("data").join("rete.db");
+
+    let output = Command::new(BIN)
+        .env("AIRHAND_DB_MIGRATE_FROM", &legacy)
+        .env_remove("AIRHAND_DB_MIGRATE_ALLOW_EMPTY")
+        .env("AIRHAND_DB", &target)
+        .env("AIRHAND_CERT", temp.path().join("cert.pem"))
+        .env("AIRHAND_KEY", temp.path().join("key.pem"))
+        .env("AIRHAND_LISTEN", "127.0.0.1:0")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("legacy database"), "{stderr}");
+    assert!(
+        stderr.contains("AIRHAND_DB_MIGRATE_ALLOW_EMPTY"),
+        "{stderr}"
+    );
+    assert!(!legacy.exists());
+    assert!(!target.exists());
+    assert!(!target.parent().unwrap().exists());
+    assert!(!temp.path().join("cert.pem").exists());
+}
+
+#[test]
+fn startup_env_hook_allows_empty_only_with_explicit_opt_in() {
+    let temp = TempDir::new("env-empty");
+    let legacy = temp.path().join("missing").join("airhand.db");
+    let target = temp.path().join("data").join("rete.db");
+
+    let output = Command::new(BIN)
+        .env("AIRHAND_DB_MIGRATE_FROM", &legacy)
+        .env("AIRHAND_DB_MIGRATE_ALLOW_EMPTY", "1")
+        .env("AIRHAND_DB", &target)
+        .env("AIRHAND_CERT", temp.path().join("cert.pem"))
+        .env("AIRHAND_KEY", temp.path().join("key.pem"))
+        .env("AIRHAND_LISTEN", "not-a-socket-address")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // Startup proceeded past the migration hook to the later listen error.
+    assert!(stderr.contains("invalid AIRHAND_LISTEN"), "{stderr}");
+    assert!(
+        !stderr.contains("refusing to start with a fresh empty database"),
+        "{stderr}"
+    );
+    assert!(!legacy.exists());
+    assert!(!target.exists());
+}
+
+#[test]
+fn startup_env_hook_accepts_existing_target_without_legacy() {
+    let temp = TempDir::new("env-existing");
+    let legacy = temp.path().join("missing").join("airhand.db");
+    let target = temp.path().join("rete.db");
+    seed(&target);
+    let target_bytes = fs::read(&target).unwrap();
+
+    let output = Command::new(BIN)
+        .env("AIRHAND_DB_MIGRATE_FROM", &legacy)
+        .env_remove("AIRHAND_DB_MIGRATE_ALLOW_EMPTY")
+        .env("AIRHAND_DB", &target)
+        .env("AIRHAND_CERT", temp.path().join("cert.pem"))
+        .env("AIRHAND_KEY", temp.path().join("key.pem"))
+        .env("AIRHAND_LISTEN", "not-a-socket-address")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("invalid AIRHAND_LISTEN"), "{stderr}");
+    assert!(
+        !stderr.contains("refusing to start with a fresh empty database"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read(&target).unwrap(), target_bytes);
+}
+
+#[test]
+fn migrate_db_cli_opens_file_prefixed_path_literally() {
+    let temp = TempDir::new("file-uri");
+    seed(&temp.path().join("file:airhand.db"));
+
+    let output = Command::new(BIN)
+        .current_dir(temp.path())
+        .arg("--migrate-db")
+        .arg("file:airhand.db")
+        .arg("rete.db")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(temp.path().join("rete.db").exists());
+    assert!(temp.path().join("file:airhand.db.migrated-backup").exists());
+    assert!(!temp.path().join("file:airhand.db").exists());
+
+    let db = Connection::open(temp.path().join("rete.db")).unwrap();
+    let code: u32 = db
+        .query_row("SELECT code FROM fixed_codes", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(code, 123456);
+}

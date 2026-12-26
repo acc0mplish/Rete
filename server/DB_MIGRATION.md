@@ -8,8 +8,8 @@ used.
 The helper lives in `server/src/db_migrate.rs`. It migrates a legacy SQLite
 database to a new path while preserving the server key (`meta.server_key`), the
 fixed-code and retired-code tables, every other table, and `PRAGMA user_version`.
-It does not rename or delete the legacy database; after success the legacy file
-is kept as a rollback backup.
+It never deletes the legacy database; after success the legacy file is renamed
+to `.migrated-backup` and kept as a rollback backup.
 
 ## Semantics
 
@@ -22,13 +22,19 @@ Given `<LEGACY>` and `<TARGET>`:
 | absent | present | `AlreadyMigrated`: no-op, making an ordinary rerun idempotent |
 | present | present | error (fail closed): neither file is touched |
 
+The CLI accepts `Nothing` as a successful no-op. The startup environment hook
+treats `Nothing` as an error by default (see below) so a misconfigured or
+missing legacy path cannot silently start with an empty database.
+
 During `Migrated` the helper:
 
 1. Refuses to proceed if `<LEGACY>.migrated-backup` (or its `-wal` / `-shm`
    sidecars) already exists, or if the target is absent but a stale
    `<TARGET>-wal` / `<TARGET>-shm` sidecar exists.
 2. Opens the legacy database without `SQLITE_OPEN_CREATE`, so a racing deletion
-   cannot silently produce an empty source.
+   cannot silently produce an empty source. The legacy path is resolved to an
+   absolute path before opening, so a filename beginning with `file:` is not
+   interpreted as a SQLite URI.
 3. Uses SQLite's online backup API (`rusqlite` feature `backup`) to copy a
    consistent snapshot into a hidden temporary file next to the target. The
    snapshot includes committed rows that are still only in the legacy `-wal`.
@@ -43,8 +49,12 @@ During `Migrated` the helper:
 6. Only after the target is durable, renames the legacy database and any
    remaining `-wal` / `-shm` sidecars to
    `<LEGACY>.migrated-backup`, `<LEGACY>.migrated-backup-wal`, and
-   `<LEGACY>.migrated-backup-shm`. If a sidecar rename fails, earlier legacy
-   renames are rolled back so the original files remain together.
+   `<LEGACY>.migrated-backup-shm`. If a rename fails, earlier legacy renames
+   are rolled back so the original files remain together. When that rollback
+   succeeds, the already-published target and its sidecars are removed too, so
+   a retry starts from the original state instead of seeing both files. If the
+   legacy rollback itself fails, the target is left in place and the error
+   reports both states.
 
 ## Usage
 
@@ -65,8 +75,9 @@ docker compose run --rm airhand --migrate-db /data/airhand.db /data/rete.db
 ```
 
 The command prints one line describing the outcome. It exits successfully for
-`Migrated`, `AlreadyMigrated`, and `Nothing`, and exits non-zero on conflicts or
-errors. It does not touch TLS files, bind a socket, or start the broker.
+`Migrated`, `AlreadyMigrated`, and `Nothing` (both files absent is accepted
+because the CLI mode is explicit), and exits non-zero on conflicts or errors.
+It does not touch TLS files, bind a socket, or start the broker.
 
 ### Startup environment hook
 
@@ -86,16 +97,40 @@ not start, so it never silently creates a fresh empty database in place of old
 bindings. Leaving the variable set is safe: after a successful migration the
 legacy path is gone and subsequent starts report `AlreadyMigrated`.
 
+If `AIRHAND_DB_MIGRATE_FROM` is set but **both** the legacy path and the target
+path are missing, startup fails closed instead of continuing with an empty
+database. This catches typoed paths and unmounted volumes. Two cases still
+succeed without extra configuration:
+
+- the legacy database exists (normal migration), or
+- the target database already exists and the legacy path is absent
+  (`AlreadyMigrated`, the normal rerun state).
+
+For a genuinely new installation that intentionally uses
+`AIRHAND_DB_MIGRATE_FROM` with no legacy file, opt in explicitly:
+
+```bash
+AIRHAND_DB_MIGRATE_ALLOW_EMPTY=1 \
+AIRHAND_DB_MIGRATE_FROM=/data/airhand.db \
+AIRHAND_DB=/data/rete.db \
+  airhand-server
+```
+
+`AIRHAND_DB_MIGRATE_ALLOW_EMPTY` only opts into `Nothing` when both paths are
+absent; it does not relax conflict errors or other failures.
+
 ## Future rename gate
 
 When the user decision changes the default filename (for example to `rete.db`):
 
 1. Configure the new default target path (and any future `RETE_*` environment
    variable aliases) at the point where `main` computes `db_path`.
-2. Call `db_migrate::migrate` from the legacy path to that target before
-   `broker::Broker::new` opens the database. Fresh installations get `Nothing`
-   and continue normally; upgrades migrate once; conflicting installations fail
-   closed before listening.
+2. Call `db_migrate::migrate` (or `db_migrate::migrate_startup` when applying
+   the fail-closed startup policy) from the legacy path to that target before
+   `broker::Broker::new` opens the database. Upgrades migrate once; conflicting
+   installations fail closed before listening. Fresh installations without a
+   legacy file get `Nothing` and continue normally; if the environment hook is
+   still set, use `AIRHAND_DB_MIGRATE_ALLOW_EMPTY=1` to opt into that case.
 3. Keep the `AIRHAND_DB` override working as before; `AIRHAND_DB_MIGRATE_FROM`
    can remain as an explicit operator override or be replaced by the new default
    wiring.
@@ -121,6 +156,9 @@ If the new server or operating system needs to return to the legacy database:
   between step 5 and step 6 can leave both `<LEGACY>` and `<TARGET>` present.
   The next run fails closed; verify the target, then move or remove the legacy
   files. No data is lost because the target snapshot is complete first.
+- A failed legacy move removes the new target only when all legacy renames were
+  rolled back. If the legacy rollback itself fails, both sets of files remain
+  for manual recovery.
 - The legacy backup is never deleted automatically. Operators can remove it
   after verifying the target in production.
 - The helper preserves the SQLite file as-is (same schema `user_version`); it

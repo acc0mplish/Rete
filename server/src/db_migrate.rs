@@ -11,7 +11,9 @@
 //!   and exits (see [`parse_cli`]).
 //! * `AIRHAND_DB_MIGRATE_FROM=<LEGACY>` runs the migration at startup into the
 //!   configured database path (`AIRHAND_DB` or its default) before the broker
-//!   opens it.
+//!   opens it. Startup fails closed when the legacy database is missing and the
+//!   target does not exist yet, unless `AIRHAND_DB_MIGRATE_ALLOW_EMPTY=1` opts
+//!   into starting with a fresh empty database.
 //!
 //! The migration uses SQLite's online backup API to build a consistent snapshot
 //! in a hidden temporary file next to the target (including committed WAL
@@ -19,7 +21,9 @@
 //! snapshot into place. Only after the target is durable is the legacy database
 //! renamed to `<legacy>.migrated-backup` (along with any remaining `-wal` /
 //! `-shm` sidecars), which keeps a rollback copy and makes an ordinary rerun an
-//! idempotent no-op. Operational details and rollback steps are documented in
+//! idempotent no-op. If moving legacy files fails and the legacy rollback
+//! succeeds, the published target and its sidecars are removed so a retry sees
+//! the original state. Operational details and rollback steps are documented in
 //! `server/DB_MIGRATION.md`.
 
 use anyhow::{Context, Result, bail};
@@ -34,6 +38,9 @@ use std::time::Duration;
 
 /// Environment variable that opts into a one-time startup migration.
 pub const MIGRATE_FROM_ENV: &str = "AIRHAND_DB_MIGRATE_FROM";
+/// Explicit opt-in (`=1`) allowing a startup migration whose legacy and target
+/// databases are both absent to continue with a fresh empty database.
+pub const ALLOW_EMPTY_ENV: &str = "AIRHAND_DB_MIGRATE_ALLOW_EMPTY";
 /// Explicit CLI mode: `airhand-server --migrate-db <LEGACY> <TARGET>`.
 pub const CLI_FLAG: &str = "--migrate-db";
 /// Suffix added to the legacy path after a successful migration.
@@ -101,6 +108,38 @@ pub fn env_migrate_from() -> Option<PathBuf> {
     parse_migrate_from(std::env::var(MIGRATE_FROM_ENV).ok().as_deref())
 }
 
+/// Parse the value of [`ALLOW_EMPTY_ENV`]: only `1` opts in.
+pub fn parse_allow_empty(value: Option<&str>) -> bool {
+    value.map(str::trim) == Some("1")
+}
+
+/// Read [`ALLOW_EMPTY_ENV`] from the process environment.
+pub fn env_allow_empty() -> bool {
+    parse_allow_empty(std::env::var(ALLOW_EMPTY_ENV).ok().as_deref())
+}
+
+/// Apply the startup environment hook's fail-closed policy around [`migrate`].
+///
+/// A configured legacy path that is missing while the target is also missing
+/// produces [`Outcome::Nothing`] from [`migrate`]; for the startup hook that is
+/// almost always a typo or an unmounted volume, and silently starting with a
+/// fresh empty database would lose access to existing bindings. Fail closed
+/// unless `allow_empty` is set, or the target already exists
+/// ([`Outcome::AlreadyMigrated`]).
+pub fn migrate_startup(legacy: &Path, target: &Path, allow_empty: bool) -> Result<Outcome> {
+    let outcome = migrate(legacy, target)?;
+    if outcome == Outcome::Nothing && !allow_empty {
+        bail!(
+            "legacy database {} is missing and target database {} does not exist; \
+             refusing to start with a fresh empty database \
+             (set {ALLOW_EMPTY_ENV}=1 to allow an empty database)",
+            legacy.display(),
+            target.display()
+        );
+    }
+    Ok(outcome)
+}
+
 /// Migrate the SQLite database at `legacy` to `target`.
 ///
 /// * Target absent and legacy present: snapshot, verify, and publish the target
@@ -109,9 +148,20 @@ pub fn env_migrate_from() -> Option<PathBuf> {
 /// * Both absent: [`Outcome::Nothing`] (never creates an empty database).
 /// * Both present: error, touching neither.
 ///
+/// If publishing the target succeeded but moving the legacy files to backup
+/// fails after legacy rollback restored them, the published target and its
+/// sidecars are removed so a retry sees the original state.
+///
 /// The caller must stop the server before running a migration; there is no
 /// cross-process lock protecting the legacy file against concurrent writers.
 pub fn migrate(legacy: &Path, target: &Path) -> Result<Outcome> {
+    migrate_with(legacy, target, move_legacy_to_backup)
+}
+
+fn migrate_with<F>(legacy: &Path, target: &Path, move_legacy: F) -> Result<Outcome>
+where
+    F: FnOnce(&Path, &Path) -> std::result::Result<(), MoveLegacyError>,
+{
     if legacy == target {
         bail!(
             "legacy and target database paths are identical: {}",
@@ -242,17 +292,52 @@ pub fn migrate(legacy: &Path, target: &Path) -> Result<Outcome> {
     temp_guard.disarm();
     sync_dir_best_effort(parent);
 
-    move_legacy_to_backup(legacy, &backup)?;
+    if let Err(error) = move_legacy(legacy, &backup) {
+        let rollback_note = if error.legacy_restored {
+            match remove_published_target(target) {
+                Ok(()) => {
+                    sync_dir_best_effort(parent);
+                    "published target rolled back after legacy move failed".to_string()
+                }
+                Err(rollback_error) => {
+                    format!("published target rollback also failed: {rollback_error:#}")
+                }
+            }
+        } else {
+            "legacy files were not fully restored; published target left in place".to_string()
+        };
+        return Err(anyhow::Error::new(error).context(rollback_note));
+    }
     sync_dir_best_effort(parent_dir(legacy));
     Ok(Outcome::Migrated { backup })
 }
 
+fn remove_published_target(target: &Path) -> Result<()> {
+    let mut errors = Vec::new();
+    for suffix in ["", "-wal", "-shm"] {
+        let path = with_suffix(target, suffix);
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => errors.push(format!("{}: {error}", path.display())),
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        bail!("can't remove published target files: {}", errors.join("; "))
+    }
+}
+
 fn open_source(path: &Path) -> Result<Connection> {
+    // Bundled SQLite is compiled with SQLITE_USE_URI, so even without the
+    // SQLITE_OPEN_URI flag a legacy filename that starts with `file:` would be
+    // parsed as a URI. Canonicalizing to an absolute path keeps it literal.
+    let absolute = fs::canonicalize(path)
+        .with_context(|| format!("can't resolve legacy database {}", path.display()))?;
     // Open without CREATE so a racing deletion cannot turn into an empty source.
-    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
-        | OpenFlags::SQLITE_OPEN_URI
-        | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let connection = Connection::open_with_flags(path, flags)
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let connection = Connection::open_with_flags(&absolute, flags)
         .with_context(|| format!("can't open legacy database {}", path.display()))?;
     connection.busy_timeout(Duration::from_secs(5))?;
     Ok(connection)
@@ -283,7 +368,26 @@ fn schema(connection: &Connection) -> rusqlite::Result<Vec<SchemaRow>> {
         .collect()
 }
 
-fn move_legacy_to_backup(legacy: &Path, backup: &Path) -> Result<()> {
+/// Failure while moving the legacy database and sidecars to backup names.
+///
+/// `legacy_restored` is true when every previously renamed legacy file was
+/// moved back, so the legacy database is intact and the caller can safely roll
+/// back a target that was already published.
+#[derive(Debug)]
+struct MoveLegacyError {
+    message: String,
+    legacy_restored: bool,
+}
+
+impl std::fmt::Display for MoveLegacyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for MoveLegacyError {}
+
+fn move_legacy_to_backup(legacy: &Path, backup: &Path) -> std::result::Result<(), MoveLegacyError> {
     let pairs = [
         (legacy.to_path_buf(), backup.to_path_buf()),
         (with_suffix(legacy, "-wal"), with_suffix(backup, "-wal")),
@@ -291,48 +395,58 @@ fn move_legacy_to_backup(legacy: &Path, backup: &Path) -> Result<()> {
     ];
     let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
     for (from, to) in pairs {
-        if !entry_exists(&from)? {
-            continue;
-        }
-        let rename = if entry_exists(&to)? {
-            Err(std::io::Error::new(
-                ErrorKind::AlreadyExists,
-                format!("{} already exists", to.display()),
-            ))
-        } else {
-            fs::rename(&from, &to)
-        };
-        if let Err(error) = rename {
-            let mut rollback_errors = Vec::new();
-            for (moved_from, moved_to) in moved.iter().rev() {
-                if let Err(undo) = fs::rename(moved_to, moved_from) {
-                    rollback_errors.push(format!(
-                        "{} -> {}: {undo}",
-                        moved_to.display(),
-                        moved_from.display()
-                    ));
-                }
-            }
-            let rollback = if rollback_errors.is_empty() {
-                if moved.is_empty() {
-                    "no legacy files were moved".to_string()
-                } else {
-                    "legacy files were restored".to_string()
-                }
-            } else {
-                format!("rollback also failed: {}", rollback_errors.join("; "))
-            };
-            return Err(error).with_context(|| {
-                format!(
-                    "can't move legacy database file {} to {} ({rollback})",
+        match move_legacy_entry(&from, &to) {
+            Ok(false) => continue,
+            Ok(true) => moved.push((from, to)),
+            Err(error) => {
+                let error = error.context(format!(
+                    "can't move legacy database file {} to {}",
                     from.display(),
                     to.display()
-                )
-            });
+                ));
+                return Err(rollback_legacy_move(error, &moved));
+            }
         }
-        moved.push((from, to));
     }
     Ok(())
+}
+
+fn move_legacy_entry(from: &Path, to: &Path) -> Result<bool> {
+    if !entry_exists(from)? {
+        return Ok(false);
+    }
+    if entry_exists(to)? {
+        bail!("destination {} already exists", to.display());
+    }
+    fs::rename(from, to)
+        .with_context(|| format!("can't rename {} to {}", from.display(), to.display()))?;
+    Ok(true)
+}
+
+fn rollback_legacy_move(error: anyhow::Error, moved: &[(PathBuf, PathBuf)]) -> MoveLegacyError {
+    let mut rollback_errors = Vec::new();
+    for (moved_from, moved_to) in moved.iter().rev() {
+        if let Err(undo) = fs::rename(moved_to, moved_from) {
+            rollback_errors.push(format!(
+                "{} -> {}: {undo}",
+                moved_to.display(),
+                moved_from.display()
+            ));
+        }
+    }
+    let rollback = if rollback_errors.is_empty() {
+        if moved.is_empty() {
+            "no legacy files were moved".to_string()
+        } else {
+            "legacy files were restored".to_string()
+        }
+    } else {
+        format!("rollback also failed: {}", rollback_errors.join("; "))
+    };
+    MoveLegacyError {
+        message: format!("{error:#} ({rollback})"),
+        legacy_restored: rollback_errors.is_empty(),
+    }
 }
 
 fn sync_file(path: &Path) -> Result<()> {
@@ -793,6 +907,108 @@ mod tests {
     }
 
     #[test]
+    fn legacy_move_failure_rolls_back_published_target() {
+        let temp = TempDir::new();
+        let legacy = temp.path().join("airhand.db");
+        let target = temp.path().join("target").join("rete.db");
+        let db = seed_db(&legacy);
+        seed_values(&db);
+        drop(db);
+        let legacy_bytes = fs::read(&legacy).unwrap();
+        let backup = with_suffix(&legacy, BACKUP_SUFFIX);
+
+        let hook_target = target.clone();
+        let error = migrate_with(&legacy, &target, move |_legacy, _backup| {
+            // Simulate target sidecars appearing while the legacy move fails.
+            fs::write(with_suffix(&hook_target, "-wal"), b"partial wal").unwrap();
+            fs::write(with_suffix(&hook_target, "-shm"), b"partial shm").unwrap();
+            Err(MoveLegacyError {
+                message: "injected legacy move failure".to_string(),
+                legacy_restored: true,
+            })
+        })
+        .unwrap_err();
+        let rendered = format!("{error:#}");
+        assert!(
+            rendered.contains("published target rolled back"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("injected legacy move failure"),
+            "{rendered}"
+        );
+        assert_eq!(fs::read(&legacy).unwrap(), legacy_bytes);
+        assert!(!backup.exists());
+        assert!(!target.exists());
+        assert!(!with_suffix(&target, "-wal").exists());
+        assert!(!with_suffix(&target, "-shm").exists());
+        assert!(temp_files_in(target.parent().unwrap()).is_empty());
+
+        // With the legacy files restored, a retry migrates cleanly.
+        assert!(matches!(
+            migrate(&legacy, &target).unwrap(),
+            Outcome::Migrated { .. }
+        ));
+        assert_seeded(&target);
+    }
+
+    #[test]
+    fn legacy_move_failure_keeps_target_when_legacy_not_restored() {
+        let temp = TempDir::new();
+        let legacy = temp.path().join("airhand.db");
+        let target = temp.path().join("rete.db");
+        let db = seed_db(&legacy);
+        seed_values(&db);
+        drop(db);
+        let legacy_bytes = fs::read(&legacy).unwrap();
+
+        let error = migrate_with(&legacy, &target, |_legacy, _backup| {
+            Err(MoveLegacyError {
+                message: "injected split legacy failure".to_string(),
+                legacy_restored: false,
+            })
+        })
+        .unwrap_err();
+        let rendered = format!("{error:#}");
+        assert!(
+            rendered.contains("published target left in place"),
+            "{rendered}"
+        );
+        assert!(target.exists());
+        assert_seeded(&target);
+        assert_eq!(fs::read(&legacy).unwrap(), legacy_bytes);
+    }
+
+    #[test]
+    fn migrate_startup_fails_closed_only_when_both_are_missing() {
+        let temp = TempDir::new();
+        let legacy = temp.path().join("missing").join("airhand.db");
+        let target = temp.path().join("missing-target").join("rete.db");
+
+        let error = migrate_startup(&legacy, &target, false).unwrap_err();
+        let rendered = format!("{error:#}");
+        assert!(rendered.contains(ALLOW_EMPTY_ENV), "{rendered}");
+        assert!(!legacy.exists());
+        assert!(!target.exists());
+        assert!(!target.parent().unwrap().exists());
+
+        assert_eq!(
+            migrate_startup(&legacy, &target, true).unwrap(),
+            Outcome::Nothing
+        );
+        assert!(!target.exists());
+        assert!(!target.parent().unwrap().exists());
+
+        let existing_target = temp.path().join("existing.db");
+        fs::write(&existing_target, b"existing target").unwrap();
+        assert_eq!(
+            migrate_startup(&legacy, &existing_target, false).unwrap(),
+            Outcome::AlreadyMigrated
+        );
+        assert_eq!(fs::read(&existing_target).unwrap(), b"existing target");
+    }
+
+    #[test]
     fn cli_and_env_parsing() {
         let flag = OsString::from(CLI_FLAG);
         assert_eq!(parse_cli(&[]).unwrap(), None);
@@ -820,6 +1036,13 @@ mod tests {
             parse_migrate_from(Some("  /data/airhand.db \n")),
             Some(PathBuf::from("/data/airhand.db"))
         );
+
+        assert!(!parse_allow_empty(None));
+        assert!(!parse_allow_empty(Some("")));
+        assert!(!parse_allow_empty(Some("0")));
+        assert!(!parse_allow_empty(Some("true")));
+        assert!(parse_allow_empty(Some("1")));
+        assert!(parse_allow_empty(Some(" 1 \n")));
     }
 
     #[test]
