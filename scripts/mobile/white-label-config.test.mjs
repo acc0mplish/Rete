@@ -375,6 +375,89 @@ test("plan validation rejects missing fields and assets", () => {
   }
 });
 
+test("plan validation rejects zero keys and inconsistent brand, profile, channel and template values", () => {
+  assert.throws(
+    () => validatePlan({ ...PLAN, updateSigningKeyId: "0".repeat(32) }),
+    /updateSigningKeyId.*all zeros/,
+  );
+  assert.equal(
+    validatePlan({
+      ...PLAN,
+      updateSigningKeyId: "00000000000000000000000000000001",
+    }).updateSigningKeyId,
+    "00000000000000000000000000000001",
+  );
+
+  for (const brandId of ["Acme", "acme-", "-acme", "acme_remote", "a".repeat(33)]) {
+    assert.throws(() => validatePlan({ ...PLAN, brandId }), /brandId/);
+  }
+  assert.throws(
+    () => validatePlan({ ...PLAN, brandId: "airhand" }),
+    /brandId.*reserved/,
+  );
+  assert.throws(
+    () => validatePlan({ ...PLAN, profile: "dev" }),
+    /field profile must be one of/,
+  );
+
+  for (const [updateChannel, pattern] of [
+    ["beta-acme-full", /must start with "stable-" or "prerelease-"/],
+    ["acme-full", /must start with "stable-" or "prerelease-"/],
+    ["stable-acme-agent", /must end with "-full"/],
+    ["stable-other-full", /must be "stable-acme-full"/],
+    [`stable-${"a".repeat(130)}-full`, /too long/],
+  ]) {
+    assert.throws(() => validatePlan({ ...PLAN, updateChannel }), pattern);
+  }
+
+  for (const [updateAssetName, pattern] of [
+    ["Acme_Remote_{version}_{profile}_{target}", /must include \{brand\}/],
+    ["Acme_Remote_{version}_{brand}_{target}", /must include \{profile\}/],
+    ["Acme_Remote_{profile}_{brand}_{target}", /must include \{version\}/],
+    ["Acme_Remote_{version}_{profile}_{brand}", /must include \{target\}/],
+    [
+      "Acme_Remote_{version}_{profile}_{brand}_{platform}",
+      /unknown placeholder: \{platform\}/,
+    ],
+    [
+      "Acme_Remote_{version}_{profile}_{brand}_{brand}",
+      /repeats a placeholder: \{brand\}/,
+    ],
+    [
+      "Acme_Remote_{version}{target}_{profile}_{brand}",
+      /adjacent placeholders/,
+    ],
+    [
+      "Acme_Remote_{version}_{profile}_{brand}X_{target}",
+      /placeholder \{brand\} must be separated/,
+    ],
+    [
+      "Acme_Remote_{version}X{profile}_{brand}_{target}",
+      /placeholder \{profile\} must be separated/,
+    ],
+    [
+      `Acme_${"a".repeat(130)}_{version}_{profile}_{brand}_{target}`,
+      /too long/,
+    ],
+    ["Acme/{version}_{profile}_{brand}_{target}", /invalid format/],
+  ]) {
+    assert.throws(() => validatePlan({ ...PLAN, updateAssetName }), pattern);
+  }
+
+  const validVariant = validatePlan({
+    ...PLAN,
+    profile: "web-console",
+    updateChannel: "prerelease-acme-web-console",
+    updateAssetName: "{brand}.{version}.{profile}.{target}",
+  });
+  assert.equal(validVariant.profile, "web-console");
+  assert.equal(validVariant.updateChannel, "prerelease-acme-web-console");
+  assert.equal(
+    validVariant.updateAssetName,
+    "{brand}.{version}.{profile}.{target}",
+  );
+});
+
 test("relative plan paths resolve against cwd or repository root", () => {
   const dir = tempPlanDir();
   try {
@@ -425,6 +508,95 @@ test("CLI exposes resolved values and fails on invalid plans", () => {
     assert.match(baseResult.stdout, /^updateChannel=stable$/m);
     assert.match(baseResult.stdout, /^updateAssetName=Airhand_\{version\}_\{target\}$/m);
     assert.equal(BASE.iosBundleId, "app.airhand.ios");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI rejects missing and blank option values instead of falling back", () => {
+  const dir = tempPlanDir();
+  try {
+    const planPath = path.join(dir, "plan.json");
+    const cleanEnv = {
+      ...process.env,
+      AIRHAND_WHITE_LABEL_PLAN: "",
+      AIRHAND_BUILD_IDENTITY: "",
+    };
+    const missingCases = [
+      ["gradle-properties", "--plan"],
+      ["gradle-properties", "--base-identity"],
+      ["xcode-args", "--stage-root"],
+      ["gradle-properties", "--assets-dir"],
+      ["gradle-properties", "--root"],
+      ["value", "--field"],
+    ];
+    for (const args of missingCases) {
+      const option = args[args.length - 1];
+      const result = spawnSync(process.execPath, [CLI, ...args], {
+        encoding: "utf8",
+        env: cleanEnv,
+      });
+      assert.notEqual(result.status, 0, `${args.join(" ")} should fail`);
+      assert.match(result.stderr, new RegExp(`missing value for ${option}`));
+      assert.match(result.stderr, /usage: white-label-config\.mjs/);
+      assert.equal(result.stdout, "");
+    }
+
+    for (const args of missingCases) {
+      const option = args[args.length - 1];
+      for (const value of ["", "   "]) {
+        const result = spawnSync(process.execPath, [CLI, ...args, value], {
+          encoding: "utf8",
+          env: cleanEnv,
+        });
+        assert.notEqual(
+          result.status,
+          0,
+          `${args.join(" ")} ${JSON.stringify(value)} should fail`,
+        );
+        assert.match(result.stderr, new RegExp(`blank value for ${option}`));
+        assert.match(result.stderr, /usage: white-label-config\.mjs/);
+        assert.equal(result.stdout, "");
+      }
+    }
+
+    const followedByOption = spawnSync(
+      process.execPath,
+      [CLI, "gradle-properties", "--plan", "--field", "displayName"],
+      { encoding: "utf8", env: cleanEnv },
+    );
+    assert.notEqual(followedByOption.status, 0);
+    assert.match(followedByOption.stderr, /missing value for --plan/);
+    assert.match(followedByOption.stderr, /usage: white-label-config\.mjs/);
+
+    // An explicit blank --plan must error rather than use base/env fallback.
+    const blankPlanEnv = spawnSync(
+      process.execPath,
+      [CLI, "gradle-properties", "--plan", ""],
+      {
+        encoding: "utf8",
+        env: { ...cleanEnv, AIRHAND_WHITE_LABEL_PLAN: planPath },
+      },
+    );
+    assert.notEqual(blankPlanEnv.status, 0);
+    assert.match(blankPlanEnv.stderr, /blank value for --plan/);
+
+    const valid = spawnSync(
+      process.execPath,
+      [
+        CLI,
+        "value",
+        "--plan",
+        planPath,
+        "--base-identity",
+        BASE_JSON_PATH,
+        "--field",
+        "applicationId",
+      ],
+      { encoding: "utf8", env: cleanEnv },
+    );
+    assert.equal(valid.status, 0, valid.stderr);
+    assert.equal(valid.stdout.trim(), "com.acme.remote.android");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

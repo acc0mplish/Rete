@@ -15,7 +15,11 @@ identity when no plan is supplied and validates the strict W3 schema (empty
 files, malformed JSON, missing/unknown fields, unsupported schema versions and
 invalid field formats fail with an explicit error). A supplied plan overrides
 the base fields. Use `--base-identity PATH` or `AIRHAND_BUILD_IDENTITY` to
-point at a different base identity document.
+point at a different base identity document. CLI value options (`--plan`,
+`--base-identity`, `--stage-root`, `--assets-dir`, `--root`, `--field`) are
+parsed strictly: a missing or blank value (for example `--plan ""`) fails with
+a usage error instead of silently falling back to base identity or staging
+defaults.
 
 ## Produce a plan
 
@@ -39,7 +43,12 @@ resolves `assets/<assets.iconFile>` and the optional logo, or falls back to
 both assets into `.png` slots, so the resolver validates PNG magic bytes and
 fails explicitly for other formats. Plan values reject Xcode variable-expansion
 syntax (`$(VAR)` / `${VAR}`), and `displayName` must not start with Android's
-`@` / `?` resource-reference prefixes.
+`@` / `?` resource-reference prefixes. Plan validation also mirrors the Rust
+loader and updater contract: `brandId` and `profile` must be valid,
+`updateChannel` must have the form `{stable|prerelease}-{brandId}-{profile}`,
+`updateAssetName` must include `{brand}`, `{profile}`, `{version}` and
+`{target}` once each with name-separated `{brand}` / `{profile}` placeholders,
+and `updateSigningKeyId` must be 32 hex characters and not all zeros.
 
 ## Android
 

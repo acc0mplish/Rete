@@ -90,6 +90,15 @@ const REQUIRED_STRING_FIELDS = [
 ];
 
 const REQUIRED_ASSET_PLACEHOLDERS = ["{version}", "{target}"];
+const PLAN_ASSET_PLACEHOLDERS = [
+  "{brand}",
+  "{profile}",
+  "{version}",
+  "{target}",
+];
+const PLAN_PROFILES = ["full", "controller", "agent", "relay", "web-console"];
+const UPDATE_CHANNEL_BASES = ["stable", "prerelease"];
+const RESERVED_BRAND_IDS = new Set(["airhand", "rete", "base", "default"]);
 
 function fail(message) {
   throw new Error(message);
@@ -550,6 +559,126 @@ export const BASE = Object.freeze(
   loadBaseIdentity({ rawPath: null, cwd: REPO_ROOT, repoRoot: REPO_ROOT }),
 );
 
+function validatePlanBrandId(value) {
+  if (value.length > 32) {
+    fail("white-label plan field brandId (brand_id) is too long");
+  }
+  if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(value)) {
+    fail(
+      `white-label plan field brandId (brand_id) must be lowercase letters, digits or hyphens and must not end with a hyphen: ${value}`,
+    );
+  }
+  if (RESERVED_BRAND_IDS.has(value)) {
+    fail(`white-label plan field brandId (brand_id) is reserved: ${value}`);
+  }
+}
+
+function validatePlanProfile(value) {
+  if (!PLAN_PROFILES.includes(value)) {
+    fail(
+      `white-label plan field profile must be one of ${PLAN_PROFILES.join(", ")}: ${value}`,
+    );
+  }
+}
+
+function validatePlanUpdateChannel(value, brandId, profile) {
+  if (value.length > 128) {
+    fail("white-label plan field updateChannel (update_channel) is too long");
+  }
+  const base = UPDATE_CHANNEL_BASES.find((prefix) =>
+    value.startsWith(`${prefix}-`),
+  );
+  if (!base) {
+    fail(
+      `white-label plan field updateChannel (update_channel) must start with "stable-" or "prerelease-": ${value}`,
+    );
+  }
+  const suffix = `-${profile}`;
+  const rest = value.slice(base.length + 1);
+  if (!rest.endsWith(suffix)) {
+    fail(
+      `white-label plan field updateChannel (update_channel) must end with "${suffix}": ${value}`,
+    );
+  }
+  const channelBrand = rest.slice(0, -suffix.length);
+  if (channelBrand !== brandId) {
+    fail(
+      `white-label plan field updateChannel (update_channel) must be "${base}-${brandId}-${profile}": ${value}`,
+    );
+  }
+}
+
+function validatePlanAssetTemplate(value) {
+  if (value.length > 128) {
+    fail("white-label plan field updateAssetName (update_asset_name) is too long");
+  }
+  if (value.includes("/") || value.includes("\\")) {
+    fail(
+      `white-label plan field updateAssetName (update_asset_name) has an invalid format: ${value}`,
+    );
+  }
+  const seen = new Set();
+  let index = 0;
+  let previousEnd = null;
+  while (index < value.length) {
+    const ch = value[index];
+    if (ch === "{") {
+      const end = value.indexOf("}", index);
+      if (end === -1) {
+        fail(
+          `white-label plan field updateAssetName (update_asset_name) has an invalid format: ${value}`,
+        );
+      }
+      const placeholder = value.slice(index, end + 1);
+      if (!PLAN_ASSET_PLACEHOLDERS.includes(placeholder)) {
+        fail(
+          `white-label plan field updateAssetName (update_asset_name) uses an unknown placeholder: ${placeholder}`,
+        );
+      }
+      if (seen.has(placeholder)) {
+        fail(
+          `white-label plan field updateAssetName (update_asset_name) repeats a placeholder: ${placeholder}`,
+        );
+      }
+      const placeholderEnd = end + 1;
+      if (previousEnd === index) {
+        fail(
+          "white-label plan field updateAssetName (update_asset_name) has adjacent placeholders",
+        );
+      }
+      if (placeholder === "{brand}" || placeholder === "{profile}") {
+        const beforeOk =
+          index === 0 || value[index - 1] === "_" || value[index - 1] === ".";
+        const afterOk =
+          placeholderEnd === value.length ||
+          value[placeholderEnd] === "_" ||
+          value[placeholderEnd] === ".";
+        if (!beforeOk || !afterOk) {
+          fail(
+            `white-label plan field updateAssetName (update_asset_name) placeholder ${placeholder} must be separated by ".", "_", or a name boundary: ${value}`,
+          );
+        }
+      }
+      seen.add(placeholder);
+      index = placeholderEnd;
+      previousEnd = placeholderEnd;
+    } else if (/[A-Za-z0-9._-]/.test(ch)) {
+      index += 1;
+    } else {
+      fail(
+        `white-label plan field updateAssetName (update_asset_name) has an invalid format: ${value}`,
+      );
+    }
+  }
+  for (const placeholder of PLAN_ASSET_PLACEHOLDERS) {
+    if (!seen.has(placeholder)) {
+      fail(
+        `white-label plan field updateAssetName (update_asset_name) must include ${placeholder}`,
+      );
+    }
+  }
+}
+
 /** Validates the fields used by platform builds in one emitted plan object. */
 export function validatePlan(plan) {
   if (!plan || typeof plan !== "object" || Array.isArray(plan)) {
@@ -563,6 +692,14 @@ export function validatePlan(plan) {
       `white-label plan field ${field} (${sourceField})`,
     );
   }
+  validatePlanBrandId(values.brandId);
+  validatePlanProfile(values.profile);
+  validatePlanUpdateChannel(
+    values.updateChannel,
+    values.brandId,
+    values.profile,
+  );
+  validatePlanAssetTemplate(values.updateAssetName);
   requireNoAndroidResourceReference(
     values.displayName,
     "white-label plan field displayName (display_name)",
@@ -585,8 +722,13 @@ export function validatePlan(plan) {
     typeof background === "string" && /^#[0-9A-Fa-f]{6}$/.test(background)
       ? background
       : ASSET_DEFAULTS.iconBackground;
-  if (typeof values.updateSigningKeyId === "string" && !/^[0-9a-fA-F]{32}$/.test(values.updateSigningKeyId)) {
+  if (!/^[0-9a-fA-F]{32}$/.test(values.updateSigningKeyId)) {
     fail("white-label plan field updateSigningKeyId must be 32 hex characters");
+  }
+  if (/^0{32}$/.test(values.updateSigningKeyId)) {
+    fail(
+      "white-label plan field updateSigningKeyId (update_signing_key_id) must not be all zeros",
+    );
   }
   return values;
 }
@@ -815,19 +957,38 @@ export function fieldValue(resolved, field) {
   return resolved[field] ?? "";
 }
 
+const USAGE =
+  "usage: white-label-config.mjs <gradle-properties|xcode-args|value> [--plan PATH] [--base-identity PATH] [--stage-root IOS_DIR] [--field NAME] [--assets-dir DIR] [--root DIR]";
+
+const CLI_VALUE_OPTIONS = new Map([
+  ["--plan", "plan"],
+  ["--base-identity", "baseIdentity"],
+  ["--stage-root", "stageRoot"],
+  ["--assets-dir", "assetsDir"],
+  ["--root", "root"],
+  ["--field", "field"],
+]);
+
+function failUsage(message) {
+  fail(`${message}\n${USAGE}`);
+}
+
 function parseCli(argv) {
   const args = [...argv];
   const command = args.shift() ?? "";
   const options = {};
   while (args.length > 0) {
     const arg = args.shift();
-    if (arg === "--plan") options.plan = args.shift();
-    else if (arg === "--base-identity") options.baseIdentity = args.shift();
-    else if (arg === "--stage-root") options.stageRoot = args.shift();
-    else if (arg === "--assets-dir") options.assetsDir = args.shift();
-    else if (arg === "--root") options.root = args.shift();
-    else if (arg === "--field") options.field = args.shift();
-    else fail(`unknown option: ${arg}`);
+    const option = CLI_VALUE_OPTIONS.get(arg);
+    if (!option) fail(`unknown option: ${arg}`);
+    if (args.length === 0 || args[0].startsWith("--")) {
+      failUsage(`missing value for ${arg}`);
+    }
+    const value = args.shift();
+    if (value.trim() === "") {
+      failUsage(`blank value for ${arg}`);
+    }
+    options[option] = value;
   }
   return { command, options };
 }
@@ -835,7 +996,7 @@ function parseCli(argv) {
 export function main(argv = process.argv.slice(2)) {
   const { command, options } = parseCli(argv);
   if (!command) {
-    fail("usage: white-label-config.mjs <gradle-properties|xcode-args|value> [--plan PATH] [--base-identity PATH]");
+    fail(USAGE);
   }
   const planPathRaw = options.plan ?? process.env[PLAN_ENV] ?? null;
   const baseIdentityPathRaw =
