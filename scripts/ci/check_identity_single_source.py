@@ -14,14 +14,19 @@ derived identity sites:
     namespace / debug suffix / archive name, runtime update templates,
     update manifest names, installer staging names and release artifact
     prefixes,
-  * scans the repository for unexpected hardcoded base product names, app
-    identifiers, default server and update-name literals.
+  * scans the repository for unexpected hardcoded base product names (including
+    fallback/ternary/default, Basic realm, User-Agent, directory and localized
+    UI resource forms), data path / URL scheme, service identifier, update
+    channel prefix, app identifiers, default server and update-name literals.
+    Rust ``#[cfg(test)]`` inline modules/functions are masked, while
+    out-of-line declarations such as ``#[cfg(test)] mod tests;`` mask only the
+    declaration so following production code stays visible.
 
 Wire-frozen strings (ALPN, Noise/pairing/PAKE/session labels and persisted
 DPAPI entropy) are explicitly allowlisted and reported as frozen rather than
 unexpected. Historical documentation, tests, generated/package-path
-occurrences and a small set of validated sites are also allowlisted with
-reasons below.
+occurrences, localization keys and validated legacy sites are also
+allowlisted with reasons below.
 
 Usage:
   python3 scripts/ci/check_identity_single_source.py [--root PATH]
@@ -486,6 +491,384 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "generated",
         "client/src-tauri/gen/*",
         reason="Generated Tauri build identity override",
+    ),
+    # Legacy product-name / data-path sites detected by the expanded scan.
+    # Each is a current duplicate of the base identity awaiting the M2 rename;
+    # new literals are not covered and fail --check until updated or added here.
+    AllowlistEntry(
+        "android-log-tags",
+        "documented-internal",
+        "android/app/src/main/java/app/airhand/android/*",
+        literal="data_path",
+        line_pattern=(
+            r'(?:TAG\s*=\s*"airhand"|Log\.[A-Za-z]\(\s*"airhand"|'
+            r'android\.util\.Log\.[A-Za-z]\(\s*"airhand"|'
+            r'"airhand", w, h, dpi)'
+        ),
+        reason="Android log tags and virtual-display name hardcode legacy lowercase identifier",
+    ),
+    AllowlistEntry(
+        "android-clipfiles-product-directory",
+        "documented-legacy",
+        "android/app/src/main/java/app/airhand/android/core/ClipFiles.kt",
+        literal="product_name",
+        line_pattern=r'"Airhand"',
+        reason="Android clipfile save directory hardcodes legacy product name",
+    ),
+    AllowlistEntry(
+        "android-clipboard-default-label",
+        "documented-legacy",
+        "android/app/src/main/java/app/airhand/android/AirhandApp.kt",
+        literal="product_name",
+        line_pattern=r'label:\s*String\s*=\s*"Airhand"',
+        reason="Android clipboard default label hardcodes legacy product name",
+    ),
+    AllowlistEntry(
+        "android-update-user-agent",
+        "documented-legacy",
+        "android/app/src/main/java/app/airhand/android/core/Update.kt",
+        literal="product_name",
+        line_pattern=r'"User-Agent",\s*"Airhand/',
+        reason="Android updater User-Agent template hardcodes legacy product name",
+    ),
+    AllowlistEntry(
+        "ios-sharedstore-product-sites",
+        "documented-legacy",
+        "ios/Shared/SharedStore.swift",
+        literal="product_name",
+        line_pattern=r'(?:appendingPathComponent\("Airhand"|isEmpty \? "Airhand")',
+        reason="iOS SharedStore data directory and display-name fallback hardcode legacy product name",
+    ),
+    AllowlistEntry(
+        "ios-clipfiles-product-directory",
+        "documented-legacy",
+        "ios/Airhand/Controller/ClipFiles.swift",
+        literal="product_name",
+        line_pattern=r'appendingPathComponent\("Airhand"',
+        reason="iOS clipfile document directory hardcodes legacy product name",
+    ),
+    AllowlistEntry(
+        "ios-clipfiles-error-domain",
+        "documented-internal",
+        "ios/Airhand/Controller/ClipFiles.swift",
+        literal="data_path",
+        line_pattern=r'NSError\(domain: "airhand"',
+        reason="iOS clipfile local error domain uses legacy lowercase identifier",
+    ),
+    AllowlistEntry(
+        "ios-updater-user-agent",
+        "documented-legacy",
+        "ios/Airhand/Core/Updater.swift",
+        literal="product_name",
+        line_pattern=r'setValue\("Airhand/',
+        reason="iOS update check User-Agent template hardcodes legacy product name",
+    ),
+    AllowlistEntry(
+        "ios-app-model-url-scheme",
+        "validated-site",
+        "ios/Airhand/Core/AppModel.swift",
+        literal="data_path",
+        line_pattern=r'url\.scheme\s*==\s*"airhand"',
+        reason="iOS URL scheme checked against base data_path",
+    ),
+    AllowlistEntry(
+        "ios-native-log-category",
+        "documented-internal",
+        "ios/Shared/Native.swift",
+        literal="data_path",
+        line_pattern=r'category:\s*"airhand"',
+        reason="os.Logger category uses legacy lowercase identifier",
+    ),
+    AllowlistEntry(
+        "web-auth-realm",
+        "documented-legacy",
+        "web/src/auth.rs",
+        literal="product_name",
+        line_pattern=r'(?:Basic realm="Airhand"|"Airhand: password required")',
+        reason="Web console Basic auth realm and error message hardcode legacy product name",
+    ),
+    AllowlistEntry(
+        "web-update-channel-type",
+        "validated-site",
+        "client/src/lib/api.ts",
+        literal="update_channel_prefix",
+        line_pattern=r"UpdateChannel\s*=",
+        reason="Update channel TypeScript union enumerates the valid channel prefixes",
+    ),
+    AllowlistEntry(
+        "desktop-update-user-agent",
+        "documented-legacy",
+        "client/src-tauri/src/update/install.rs",
+        literal="product_name",
+        line_pattern=r'"Airhand/\{\}',
+        reason="Desktop update check User-Agent template hardcodes legacy product name",
+    ),
+    AllowlistEntry(
+        "desktop-process-assertion-names",
+        "documented-internal",
+        "client/src-tauri/src/host/power.rs",
+        literal="product_name",
+        line_pattern=r'"Airhand: ',
+        reason="Power assertion names use legacy product prefix",
+    ),
+    AllowlistEntry(
+        "desktop-host-process-detection",
+        "documented-internal",
+        "client/src-tauri/src/host/power.rs",
+        literal="product_name",
+        line_pattern=r'contains\("Airhand"\)',
+        reason="Host process detection matches legacy product executable name",
+    ),
+    AllowlistEntry(
+        "winsvc-display-name",
+        "documented-legacy",
+        "client/src-tauri/src/winsvc/*",
+        literal="product_name",
+        line_pattern=(
+            r'(?:w!\("Airhand"\)|HSTRING::from\("Airhand"\)|'
+            r'format!\("Airhand: )'
+        ),
+        reason="Windows service and message-box display names hardcode legacy product name",
+    ),
+    AllowlistEntry(
+        "desktop-dpapi-description",
+        "documented-internal",
+        "client/src-tauri/src/config.rs",
+        literal="product_name",
+        line_pattern=r'w!\("Airhand"\)',
+        reason="Windows DPAPI description argument uses legacy product name",
+    ),
+    AllowlistEntry(
+        "desktop-ui-product-literals",
+        "documented-legacy",
+        "client/src-tauri/src/host/*",
+        literal="product_name",
+        line_pattern=(
+            r'(?:w!\("Airhand"\)|APPLICATION_NAME,\s*"Airhand"|'
+            r'EiHandshaker::new\("Airhand"|manufacturer\("Airhand"\)|'
+            r'"TERM_PROGRAM",\s*"Airhand")'
+        ),
+        reason="Desktop host helper names (annotation, PulseAudio, EIS, USB mic, terminal env) hardcode legacy product name",
+    ),
+    AllowlistEntry(
+        "desktop-virtual-display-product-name",
+        "documented-legacy",
+        "client/src-tauri/src/host/virtual_display/saver/cover.rs",
+        literal="product_name",
+        line_pattern=r'w!\("Airhand"\)',
+        reason="Virtual display privacy saver window title hardcodes legacy product name",
+    ),
+    AllowlistEntry(
+        "android-icon-generator-product",
+        "documented-legacy",
+        "android/scripts/gen_icons.py",
+        literal="product_name",
+        line_pattern=r'^\s*text\s*=\s*"Airhand"',
+        reason="Android icon generator fallback label hardcodes legacy product name",
+    ),
+    AllowlistEntry(
+        "frontend-title-fallback",
+        "documented-legacy",
+        "client/src/components/TitleBar.tsx",
+        literal="product_name",
+        line_pattern=r'web \? .* : "Airhand"',
+        reason="Web title bar fallback hardcodes legacy product name",
+    ),
+    AllowlistEntry(
+        "frontend-brand-watermark",
+        "documented-legacy",
+        "client/src/styles.css",
+        literal="product_name",
+        line_pattern=r'content:\s*"Airhand"',
+        reason="CSS brand watermark hardcodes legacy product name",
+    ),
+    AllowlistEntry(
+        "mobile-white-label-staging-dir",
+        "documented-legacy",
+        "scripts/mobile/white-label-config.mjs",
+        literal="product_name",
+        line_pattern=r'path\.join\(stageRoot, "Airhand"',
+        reason="White-label Xcode staging directory uses legacy product name",
+    ),
+    AllowlistEntry(
+        "desktop-uninstall-exe-fallback",
+        "documented-legacy",
+        "client/src-tauri/src/lib.rs",
+        literal="data_path",
+        line_pattern=r'unwrap_or_else\(\|\|\s*"airhand"',
+        reason="Uninstall plan executable-name fallback hardcodes legacy data path",
+    ),
+    AllowlistEntry(
+        "desktop-tray-id",
+        "documented-internal",
+        "client/src-tauri/src/tray.rs",
+        literal="data_path",
+        line_pattern=r'const TRAY_ID:\s*&str\s*=\s*"airhand"',
+        reason="Tray icon identifier uses legacy lowercase identifier",
+    ),
+    AllowlistEntry(
+        "desktop-clipfiles-fuse-name",
+        "documented-internal",
+        "client/src-tauri/src/clipfiles/linux.rs",
+        literal="data_path",
+        line_pattern=r'FSName\("airhand"',
+        reason="FUSE filesystem name uses legacy lowercase identifier",
+    ),
+    AllowlistEntry(
+        "desktop-latency-bench-server-name",
+        "test-fixture",
+        "client/src-tauri/src/host/session/latency_bench.rs",
+        literal="data_path",
+        line_pattern=r'const SERVER_NAME:\s*&str\s*=\s*"airhand"',
+        reason="Out-of-line test benchmark module uses base data path as server name",
+    ),
+    AllowlistEntry(
+        "audit-storage-path",
+        "documented-legacy",
+        "crates/airhand-audit/src/paths.rs",
+        literal="data_path",
+        line_pattern=r'join\("airhand"\)',
+        reason="Audit storage path hardcodes legacy data path; rename tracked separately",
+    ),
+    AllowlistEntry(
+        "link-sni-fallback",
+        "documented-internal",
+        "crates/airhand-link/src/net.rs",
+        literal="data_path",
+        line_pattern=r'"airhand"\.to_string\(\)',
+        reason="IP-address relay SNI fallback uses legacy lowercase identifier",
+    ),
+    AllowlistEntry(
+        "link-direct-server-name",
+        "documented-internal",
+        "crates/airhand-link/src/direct/tls.rs",
+        literal="data_path",
+        line_pattern=r'SERVER_NAME:\s*&str\s*=\s*"airhand"',
+        reason="Direct QUIC self-signed certificate name uses legacy lowercase identifier",
+    ),
+    AllowlistEntry(
+        "mobile-android-log-tag",
+        "documented-internal",
+        "crates/airhand-mobile/src/rt.rs",
+        literal="data_path",
+        line_pattern=r'__android_log_write.*c"airhand"',
+        reason="Android native log tag uses legacy lowercase identifier",
+    ),
+    AllowlistEntry(
+        "white-label-reserved-brand-ids",
+        "documented-internal",
+        "crates/airhand-module/src/entitlement/white_label.rs",
+        literal="data_path",
+        line_pattern=r'^\s*pub const RESERVED_BRAND_IDS',
+        reason="Reserved brand id list includes the legacy base data path",
+    ),
+    AllowlistEntry(
+        "rust-package-metadata",
+        "documented-internal",
+        "*/Cargo.toml",
+        literal="data_path",
+        line_pattern=r'^\s*(?:name|default-run)\s*=\s*"airhand"',
+        reason="Rust package/binary metadata uses legacy package name",
+    ),
+    AllowlistEntry(
+        "rust-package-lock",
+        "documented-internal",
+        "*/Cargo.lock",
+        literal="data_path",
+        line_pattern=r'^name = "airhand"$',
+        reason="Cargo lock package entry uses legacy package name",
+    ),
+    AllowlistEntry(
+        "rename-readiness-checker",
+        "checker",
+        "scripts/ci/check_rename_readiness.py",
+        literal="data_path",
+        line_pattern=r'"airhand"',
+        reason="Rename readiness checker defines a pattern for base data path",
+    ),
+    AllowlistEntry(
+        "ci-matrix-binary-name",
+        "test-dev",
+        "scripts/ci/run_matrix_cell.py",
+        literal="data_path",
+        line_pattern=r'"airhand", "airhand\.exe"',
+        reason="CI matrix binary lookup uses legacy package binary name",
+    ),
+    AllowlistEntry(
+        "server-broker-tests",
+        "test-fixture",
+        "server/src/broker/tests.rs",
+        reason="Broker tests use base data path as SNI and test host name",
+    ),
+) + (
+    AllowlistEntry(
+        "ios-l10n-product-strings",
+        "documented-legacy",
+        "ios/Shared/L10n.swift",
+        literal="product_name",
+        line_pattern=(
+            r'"(?:data_note|files_failed|files_save|files_saved|'
+            r'gamepad_no_driver_windows|gamepad_no_permission|gamepad_screen_unknown|'
+            r'notice_android_no_input|notice_mac_awdl|notice_mac_no_input|'
+            r'notice_mac_no_screen|notice_mac_no_screen_input|pairing_hint|'
+            r'pairing_title|privacy_unavailable_mac|problem_extension_unavailable|'
+            r'problem_host_key_changed|problem_incompatible_update_app|'
+            r'problem_pairing_required|problem_peer_incompatible_update_app|'
+            r'problem_peer_incompatible_update_peer|problem_terminal_unavailable|'
+            r'setup_server_body|setup_server_title|share_code_message|'
+            r'share_ext_failed|share_ext_no_server|share_intro_body|share_intro_title|'
+            r'update_auto|update_auto_desc|update_available|update_available_pre|'
+            r'update_found|update_up_to_date|update_view)"\s*:'
+        ),
+        reason="iOS localization entries embed legacy product name; current keys allowlisted for M2 rename",
+    ),
+    AllowlistEntry(
+        "android-strings-product-entries",
+        "documented-legacy",
+        "android/app/src/main/res/values*/strings.xml",
+        literal="product_name",
+        line_pattern=(
+            r'name="(?:a11y_guide_steps|accessibility_description|'
+            r'accessibility_label|clip_files_saved|crash_log_notice|crash_log_text|'
+            r'device_action_unknown|gamepad_no_driver_windows|gamepad_no_permission|'
+            r'gamepad_screen_unknown|mic_denied|mic_desc|mic_live|mic_no_driver|'
+            r'notice_android_no_input|notice_mac_awdl|notice_mac_no_input|'
+            r'notice_mac_no_screen|notice_mac_no_screen_input|pairing_hint|'
+            r'privacy_unavailable_mac|problem_extension_unavailable|'
+            r'problem_host_key_changed|problem_incompatible_update_app|'
+            r'problem_pairing_required|problem_peer_incompatible_update_app|'
+            r'problem_peer_incompatible_update_peer|problem_terminal_unavailable|'
+            r'share_code_message|share_codes_message|share_intro_body|'
+            r'update_auto_desc|update_found|update_installing|'
+            r'update_problem_conflict|update_proxy_hint|update_restart_note|'
+            r'update_up_to_date)"'
+        ),
+        reason="Android localization entries embed legacy product name; current keys allowlisted for M2 rename",
+    ),
+    AllowlistEntry(
+        "client-locales-product-entries",
+        "documented-legacy",
+        "client/src/locales/*.ts",
+        literal="product_name",
+        line_pattern=(
+            r'"(?:about\.quit|about\.uninstall|about\.uninstallHint|app\.title|'
+            r'autostart\.macHint|autostart\.notInstalled|autostart\.serviceHint|'
+            r'autostart\.userHint|camera\.live|camera\.ready|camera\.screenLive|'
+            r'camera\.screenReady|confirm\.close\.body|confirm\.quit\.title|'
+            r'connect\.invalid|connect\.pairingHint|gamepad\.noDriverWindows|'
+            r'gamepad\.noPermission|host\.elsewhere|host\.perm\.screen|mic\.noDevice|'
+            r'mic\.noDriver|mic\.preparing|mic\.steamMissing|notice\.androidNoInput|'
+            r'notice\.filesUnsupported|privacy\.unavailableMac|'
+            r'privacySettings\.noDriver|privacySettings\.saverUsbDisabled|'
+            r'privacySettings\.saverUsbHint|problem\.applicationUnavailable|'
+            r'problem\.consoleLost|problem\.extensionUnavailable|'
+            r'problem\.pairingRequired|problem\.terminalUnavailable|'
+            r'server\.pinnedHint|session\.safetyHint|update\.installing|'
+            r'update\.manualHint|update\.prefixHint|update\.problem\.noPermission|'
+            r'update\.proxyHint|update\.restartHint|update\.upToDate|window\.close)"\s*:'
+            r'|^\s*(?!(?:"[A-Za-z0-9_.-]+"\s*:))'
+        ),
+        reason="Web localization entries embed legacy product name; current keys allowlisted for M2 rename",
     ),
 )
 
@@ -1289,6 +1672,9 @@ class LiteralPattern:
     label: str
     regex: Pattern[str]
     expected: str
+    # Optional repo-relative path patterns; when set, the pattern only applies
+    # to matching files (used for localization resource scans).
+    paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1383,10 +1769,21 @@ def build_frozen_patterns(allowlist: tuple[AllowlistEntry, ...]) -> list[FrozenP
     ]
 
 
+LOCALIZATION_PRODUCT_PATHS = (
+    "ios/Shared/L10n.swift",
+    "ios/*/*.lproj/*.strings",
+    "android/app/src/main/res/values*/strings.xml",
+    "client/src/locales/*.ts",
+)
+
+
 def build_literal_patterns(identity: dict) -> tuple[LiteralPattern, ...]:
     product = identity["product_name"]
     bundle_id = identity["bundle_id"]
     application_id = identity["application_id"]
+    data_path = identity["data_path"]
+    service_identifier = identity["service_identifier"]
+    update_channel_prefix = identity["update_channel_prefix"]
     ios_bundle = derive_ios_bundle_id(bundle_id)
     app_group = derive_app_group(bundle_id)
     virtual_device = identity["virtual_device_identifier"]
@@ -1407,13 +1804,56 @@ def build_literal_patterns(identity: dict) -> tuple[LiteralPattern, ...]:
         + re.escape(product)
         + r'(?![A-Za-z0-9_.-])'
     )
+    # Fallback/ternary/default/realm-style bare literal: `?? "Airhand"`,
+    # `? "Airhand" :`, `: "Airhand"`, `= "Airhand"` (default parameters and
+    # config/realm fields), `{ "Airhand" }`, `return "Airhand"`, or a function
+    # argument such as `appendingPathComponent("Airhand")` / `listOf(..., "Airhand")`.
+    product_literal_re = re.compile(
+        r'(?:\?\?|\?:|[=?:|(,{]|->|\breturn\b|\belse\b)\s*["\']'
+        + re.escape(product)
+        + r'["\'](?![A-Za-z0-9_-])'
+    )
+    # Quoted strings that start with the product name (Basic auth realm error
+    # messages, `User-Agent: Airhand/<version> ...` header templates, etc.).
+    product_prefix_re = re.compile(
+        r'["\']' + re.escape(product) + r"(?:/|:)"
+    )
+    # Localized UI resources legitimately embed the product name in prose.
+    # Restrict the embedded-token pattern to those resource files and keep
+    # current entries allowlisted explicitly by key.
+    localization_product_re = re.compile(
+        r"(?<![A-Za-z0-9_.-])" + re.escape(product) + r"(?![A-Za-z0-9_-])"
+    )
+    data_path_key_re = re.compile(
+        r'(?i)(?<![A-Za-z0-9_])(?:[A-Za-z0-9]+_)*["\']?data[_-]?path["\']?'
+        r'\s*(?::|=)\s*(?:&\s*str\s*=\s*)?["\']?'
+        + re.escape(data_path)
+        + r'(?![A-Za-z0-9_.-])'
+    )
+    data_path_quoted_re = re.compile(
+        r'(?<=["\'])'
+        + re.escape(data_path)
+        + r'(?=["\'])'
+    )
+    service_key_re = re.compile(
+        r'(?i)(?<![A-Za-z0-9_])(?:[A-Za-z0-9]+_)*["\']?service[_-]?identifier["\']?'
+        r'\s*(?::|=)\s*(?:&\s*str\s*=\s*)?["\']?'
+        + re.escape(service_identifier)
+        + r'(?![A-Za-z0-9_.-])'
+    )
+    channel_key_re = re.compile(
+        r'(?i)(?<![A-Za-z0-9_])[A-Za-z0-9_]*["\']?update[_-]?channel'
+        r'(?:[_-]?prefix)?["\']?\s*(?::|=)\s*(?:&\s*str\s*=\s*)?["\']?'
+        + re.escape(update_channel_prefix)
+        + r'(?![A-Za-z0-9_.-])'
+    )
 
     def token_re(value: str) -> Pattern[str]:
         return re.compile(
             r"(?<![A-Za-z0-9_.-])" + re.escape(value) + r"(?![A-Za-z0-9_-])"
         )
 
-    return (
+    patterns: list[LiteralPattern] = [
         LiteralPattern(
             "bundle_id", "desktop bundle identifier", token_re(bundle_id), bundle_id
         ),
@@ -1464,9 +1904,72 @@ def build_literal_patterns(identity: dict) -> tuple[LiteralPattern, ...]:
             release_prefix,
         ),
         LiteralPattern(
-            "product_name", "hardcoded product name in identity setting", product_re, product
+            "data_path",
+            "hardcoded data path or URL scheme",
+            data_path_key_re,
+            data_path,
         ),
+        LiteralPattern(
+            "data_path",
+            "quoted data path or URL scheme literal",
+            data_path_quoted_re,
+            data_path,
+        ),
+    ]
+    if service_identifier != product:
+        patterns.append(
+            LiteralPattern(
+                "service_identifier",
+                "service identifier",
+                token_re(service_identifier),
+                service_identifier,
+            )
+        )
+    else:
+        patterns.append(
+            LiteralPattern(
+                "service_identifier",
+                "hardcoded service identifier",
+                service_key_re,
+                service_identifier,
+            )
+        )
+    patterns.extend(
+        (
+            LiteralPattern(
+                "update_channel_prefix",
+                "hardcoded update channel prefix",
+                channel_key_re,
+                update_channel_prefix,
+            ),
+            LiteralPattern(
+                "product_name",
+                "hardcoded product name in identity setting",
+                product_re,
+                product,
+            ),
+            LiteralPattern(
+                "product_name",
+                "hardcoded product name literal in fallback/default/argument",
+                product_literal_re,
+                product,
+            ),
+            LiteralPattern(
+                "product_name",
+                "hardcoded product name in message/User-Agent literal",
+                product_prefix_re,
+                product,
+            ),
+            LiteralPattern(
+                "product_name",
+                "hardcoded product name in localization resource",
+                localization_product_re,
+                product,
+                paths=LOCALIZATION_PRODUCT_PATHS,
+            ),
+        )
     )
+    return tuple(patterns)
 
 
 def _is_binary_suffix(path: Path) -> bool:
@@ -1500,30 +2003,59 @@ def _is_comment_only(line: str, suffix: str) -> bool:
 
 
 def _rust_production_mask(lines: list[str]) -> list[bool]:
-    """Mark lines that are outside Rust ``#[cfg(test)] mod ... { }`` blocks."""
+    """Mark lines that are outside Rust ``#[cfg(test)]`` items.
+
+    Inline test modules/functions (``#[cfg(test)] mod tests { ... }``) are
+    masked through their balanced closing brace. Out-of-line declarations
+    (``#[cfg(test)] mod tests;``) have no body, so only the declaration line is
+    masked; scanning resumes immediately afterwards instead of swallowing
+    production code up to the next unrelated balanced brace. Nested inline
+    ``#[cfg(test)]`` modules remain masked because scanning continues for
+    further attributes after each item.
+    """
     mask = [True] * len(lines)
     index = 0
     attr_re = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
+    attr_line_re = re.compile(r"^\s*#\s*\[.*\]\s*$")
+    item_re = re.compile(
+        r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const)\s+)?(?:mod|fn|impl)\b"
+    )
     while index < len(lines):
-        if not attr_re.search(lines[index]):
+        match = attr_re.search(lines[index])
+        if not match:
             index += 1
             continue
-        next_index = index + 1
-        while next_index < len(lines) and not lines[next_index].strip():
-            next_index += 1
-        if next_index >= len(lines) or not re.match(
-            r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:mod|fn|impl)\b", lines[next_index]
-        ):
+        # Support both `#[cfg(test)] mod tests;` (same line) and an attribute
+        # line followed by blank/attribute lines and the item declaration.
+        remainder = lines[index][match.end() :]
+        if remainder.strip():
+            item_index = index
+            start_column = match.end()
+        else:
+            item_index = index + 1
+            while item_index < len(lines) and (
+                not lines[item_index].strip()
+                or attr_line_re.match(lines[item_index])
+            ):
+                item_index += 1
+            if item_index >= len(lines):
+                index += 1
+                continue
+            start_column = 0
+        if not item_re.match(lines[item_index][start_column:]):
             index += 1
             continue
+        for attr_index in range(index, item_index):
+            mask[attr_index] = False
         depth = 0
         found_brace = False
-        cursor = next_index
+        terminated = False
+        cursor = item_index
         raw_hashes: int | None = None
         in_block_comment = False
         while cursor < len(lines):
             segment = lines[cursor]
-            i = 0
+            i = start_column if cursor == item_index else 0
             while i < len(segment):
                 if raw_hashes is not None:
                     if segment[i] == '"':
@@ -1602,9 +2134,13 @@ def _rust_production_mask(lines: list[str]) -> list[bool]:
                     found_brace = True
                 elif ch == "}":
                     depth -= 1
+                elif ch == ";" and not found_brace and depth == 0:
+                    terminated = True
+                    i += 1
+                    break
                 i += 1
             mask[cursor] = False
-            if found_brace and depth <= 0:
+            if terminated or (found_brace and depth <= 0):
                 break
             cursor += 1
         mask[index] = False
@@ -1749,20 +2285,44 @@ def scan_repository(
                     )
                     result.add_frozen(frozen.entry, sample, max_samples)
 
-                # Base identity literal matches.
+                # Base identity literal matches. Spans already reported as
+                # frozen wire strings or claimed by a more specific pattern
+                # are not double-counted.
+                claimed_spans = [
+                    (kept_start, kept_end)
+                    for kept_start, kept_end, _ in selected_frozen
+                ]
                 for pattern in literal_patterns:
+                    if pattern.paths and not any(
+                        fnmatch.fnmatchcase(rel, path_pattern)
+                        for path_pattern in pattern.paths
+                    ):
+                        continue
                     for match in pattern.regex.finditer(line):
-                        if match.end() == match.start():
+                        start, end = match.start(), match.end()
+                        if end == start:
                             continue
+                        if any(
+                            start < claimed_end and claimed_start < end
+                            for claimed_start, claimed_end in claimed_spans
+                        ):
+                            continue
+                        claimed_spans.append((start, end))
                         text = (
                             pattern.expected
-                            if pattern.id == "product_name"
+                            if pattern.id
+                            in {
+                                "product_name",
+                                "service_identifier",
+                                "data_path",
+                                "update_channel_prefix",
+                            }
                             else match.group(0)
                         )
                         sample = MatchSample(
                             path=rel,
                             line=lineno,
-                            column=match.start() + 1,
+                            column=start + 1,
                             literal=pattern.id,
                             text=text,
                             label=pattern.label,

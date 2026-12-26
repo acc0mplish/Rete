@@ -852,6 +852,180 @@ class ScannerTests(IdentityCheckerTestCase):
         self.assertEqual(data["scan"]["unexpected_occurrences"], 1)
         self.assertEqual(data["scan"]["unexpected_samples"][0]["line"], 1)
 
+    def test_rust_out_of_line_cfg_test_module_does_not_mask_production(self) -> None:
+        files = fixture_files(
+            **{
+                "src/out_of_line.rs": (
+                    "#[cfg(test)]\n"
+                    "mod tests;\n"
+                    'const PROD: &str = "app.airhand.client";\n'
+                    "#[cfg(test)]\n"
+                    "mod inline_tests {\n"
+                    '    const TEST: &str = "app.airhand.client";\n'
+                    "}\n"
+                    'const PROD2: &str = "127.0.0.1:4433";\n'
+                ),
+                "src/same_line.rs": (
+                    "#[cfg(test)] mod tests;\n"
+                    'const PROD: &str = "app.airhand.client";\n'
+                ),
+                "src/with_attrs.rs": (
+                    "#[cfg(test)]\n"
+                    "#[allow(dead_code)]\n"
+                    "mod tests;\n"
+                    'const PROD: &str = "app.airhand.client";\n'
+                ),
+            }
+        )
+        root = self.make_fixture(files)
+        proc, data = self.run_fixture(root)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(data["scan"]["unexpected_occurrences"], 4)
+        located = {
+            (sample["path"], sample["line"], sample["literal"])
+            for sample in data["scan"]["unexpected_samples"]
+        }
+        self.assertEqual(
+            located,
+            {
+                ("src/out_of_line.rs", 3, "bundle_id"),
+                ("src/out_of_line.rs", 8, "default_server"),
+                ("src/same_line.rs", 2, "bundle_id"),
+                ("src/with_attrs.rs", 4, "bundle_id"),
+            },
+        )
+
+    def test_real_out_of_line_cfg_test_files_keep_production_visible(self) -> None:
+        def load_mask(rel: str) -> tuple[list[str], list[bool]]:
+            lines = (ROOT / rel).read_text(encoding="utf-8").splitlines()
+            return lines, checker._rust_production_mask(lines)
+
+        def line_number(lines: list[str], needle: str) -> int:
+            return next(index + 1 for index, line in enumerate(lines) if needle in line)
+
+        cases = [
+            ("server/src/broker/mod.rs", "mod tokens;", "const HANDSHAKE_TIMEOUT"),
+            ("client/src-tauri/src/host/wayland.rs", "pub(crate) mod wlr;", "const BUS"),
+            ("crates/airhand-link/src/host/mod.rs", "pub mod limits;", "pub mod limits;"),
+        ]
+        for rel, visible_needle, second_needle in cases:
+            with self.subTest(rel=rel):
+                lines, mask = load_mask(rel)
+                self.assertTrue(mask[line_number(lines, visible_needle) - 1])
+                self.assertTrue(mask[line_number(lines, second_needle) - 1])
+        lines, mask = load_mask("server/src/broker/mod.rs")
+        self.assertFalse(mask[line_number(lines, "mod tests;") - 1])
+        lines, mask = load_mask("crates/airhand-link/src/secure.rs")
+        self.assertFalse(mask[line_number(lines, "mod m0_14;") - 1])
+        self.assertFalse(mask[line_number(lines, "mod m0_22;") - 1])
+        self.assertFalse(mask[line_number(lines, "mod tests {") - 1])
+        lines, mask = load_mask("client/src-tauri/src/host/wayland.rs")
+        self.assertFalse(mask[line_number(lines, "mod portal_test;") - 1])
+        lines, mask = load_mask("client/src-tauri/src/host/capture/wayland.rs")
+        self.assertFalse(mask[line_number(lines, "mod tests {") - 1])
+        lines, mask = load_mask("client/src-tauri/src/host/mod.rs")
+        test_body = line_number(lines, "async fn restarted_host_reclaims_the_current_code")
+        self.assertFalse(mask[test_body - 1])
+
+    def test_product_name_fallback_default_realm_ua_and_directory_forms_detected(self) -> None:
+        cases = [
+            ("ternary", "src/fallback.swift", 'let x = flag ? "Airhand" : value\n'),
+            ("coalesce", "src/fallback.swift", 'let x = value ?? "Airhand"\n'),
+            ("kotlin-default", "src/Default.kt", 'fun write(text: String, label: String = "Airhand") {}\n'),
+            (
+                "kotlin-ifempty",
+                "src/Default.kt",
+                'val name = raw.ifEmpty { "Airhand" }\n',
+            ),
+            (
+                "swift-directory",
+                "src/Dirs.swift",
+                'let d = base.appendingPathComponent("Airhand", isDirectory: true)\n',
+            ),
+            (
+                "kotlin-directory",
+                "src/Clip.kt",
+                'val rel = listOf(Environment.DIRECTORY_DOWNLOADS, "Airhand") + dirs\n',
+            ),
+            (
+                "realm",
+                "src/auth.rs",
+                'HeaderValue::from_static(r#"Basic realm="Airhand", charset="UTF-8""#)\n',
+            ),
+            ("realm-message", "src/auth.rs", '"Airhand: password required",\n'),
+            (
+                "user-agent",
+                "src/Update.kt",
+                'c.setRequestProperty("User-Agent", "Airhand/${version} (android)")\n',
+            ),
+        ]
+        for form, rel, content in cases:
+            with self.subTest(form=form):
+                root = self.make_fixture(fixture_files(**{rel.replace("/", "__"): content}))
+                scan = checker.scan_repository(root, BASE_VALUES, max_samples=10)
+                self.assertEqual(scan.unexpected_occurrences, 1, scan.unexpected_samples)
+                self.assertEqual(scan.unexpected_samples[0].literal, "product_name")
+                self.assertEqual(scan.unexpected_samples[0].path, rel)
+
+    def test_localization_product_entries_fail_unless_current_key_allowlisted(self) -> None:
+        cases = [
+            (
+                "swift-l10n",
+                "ios/Shared/L10n.swift",
+                '"new_setup_key": "Airhand connects devices",\n',
+            ),
+            (
+                "android-strings",
+                "android/app/src/main/res/values/strings.xml",
+                '<string name="new_setup_key">Airhand connects devices</string>\n',
+            ),
+            (
+                "client-locales",
+                "client/src/locales/en.ts",
+                '"new.setup.key": "Airhand connects devices",\n',
+            ),
+        ]
+        for form, rel, content in cases:
+            with self.subTest(form=form):
+                root = self.make_fixture(fixture_files(**{rel.replace("/", "__"): content}))
+                scan = checker.scan_repository(root, BASE_VALUES, max_samples=10)
+                self.assertEqual(scan.unexpected_occurrences, 1, scan.unexpected_samples)
+                self.assertEqual(scan.unexpected_samples[0].literal, "product_name")
+
+        allowed = fixture_files(
+            **{
+                "ios__Shared__L10n.swift": '"pairing_hint": "Use Airhand on both devices",\n',
+            }
+        )
+        root = self.make_fixture(allowed)
+        scan = checker.scan_repository(root, BASE_VALUES, max_samples=10)
+        self.assertEqual(scan.unexpected_occurrences, 0, scan.unexpected_samples)
+        self.assertGreater(scan.allowed_by_entry.get("ios-l10n-product-strings", 0), 0)
+
+    def test_data_path_service_identifier_and_update_channel_literals_detected(self) -> None:
+        cases = [
+            ("data-path-key", "src/path.ts", 'const dataPath = "airhand";\n', "data_path"),
+            ("url-scheme", "src/scheme.swift", 'let ok = url.scheme == "airhand"\n', "data_path"),
+            (
+                "service-identifier",
+                "src/service.ts",
+                'const serviceIdentifier = "Airhand";\n',
+                "service_identifier",
+            ),
+            (
+                "update-channel",
+                "src/channel.ts",
+                'const updateChannelPrefix = "stable";\n',
+                "update_channel_prefix",
+            ),
+        ]
+        for form, rel, content, expected_literal in cases:
+            with self.subTest(form=form):
+                root = self.make_fixture(fixture_files(**{rel.replace("/", "__"): content}))
+                scan = checker.scan_repository(root, BASE_VALUES, max_samples=10)
+                self.assertEqual(scan.unexpected_occurrences, 1, scan.unexpected_samples)
+                self.assertEqual(scan.unexpected_samples[0].literal, expected_literal)
+
 
 if __name__ == "__main__":
     unittest.main()
