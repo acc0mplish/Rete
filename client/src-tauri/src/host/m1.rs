@@ -43,15 +43,17 @@ use airhand_approval::{
 };
 use airhand_link::enforcement::{EnforcementHub, EnforcementSignal};
 use airhand_module::constraints::{Constraints, Timestamp};
-use airhand_module::decision::{AuditAvailability, Decision, EntitlementState, StalePolicyState};
+use airhand_module::decision::{
+    AuditAvailability, Decision, EntitlementState, StalePolicyState, is_risky,
+};
 use airhand_module::identity::{
     AdminApprovalChannel, DeviceId, GroupId, IdentityCrypto, OrgId, OrgPin, PublicKey,
     pin_org_key_from_admin_channel,
 };
 use airhand_module::policy::{
-    ImmediateDenyEnforcer, LocalPolicyAction, PolicyEnforcementRequest, PolicyError,
-    PolicyEvaluationRequest, PolicyKillDirective, PolicyStore, PolicyVerifyContext, ReceiveOutcome,
-    RevocationInput,
+    EvaluationPhase, ImmediateDenyEnforcer, LocalPolicyAction, PolicyEnforcementRequest,
+    PolicyError, PolicyEvaluationRequest, PolicyKillDirective, PolicyStore, PolicyVerifyContext,
+    ReceiveOutcome, RevocationInput,
 };
 use airhand_module::reason::ReasonCode;
 use serde::{Deserialize, Serialize};
@@ -75,8 +77,11 @@ pub struct HostM1 {
 #[derive(Default)]
 struct M1State {
     policy: PolicyStore,
-    decisions: BTreeMap<DecisionKey, Decision>,
+    decisions: BTreeMap<DecisionKey, DecisionEntry>,
+    stale: BTreeMap<Option<u64>, StaleEntry>,
     grants: BTreeMap<[u8; 16], TrackedGrant>,
+    evaluation: Option<PolicyEvaluationContext>,
+    next_seq: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -85,10 +90,239 @@ struct DecisionKey {
     module: String,
 }
 
+/// One cached decision with the instant and monotonic sequence that produced
+/// it. Timestamps order out-of-order evaluations; the sequence breaks ties
+/// and keeps later local transitions (for example Pending -> Allow) newer
+/// than derived stored-policy decisions.
+#[derive(Clone, Debug)]
+struct DecisionEntry {
+    decision: Decision,
+    at: Timestamp,
+    seq: u64,
+}
+
+/// Freshness state propagated for a host-wide (`None`) or session scope.
+#[derive(Clone, Debug)]
+struct StaleEntry {
+    state: StalePolicyState,
+    at: Timestamp,
+    seq: u64,
+}
+
+/// Evaluation inputs retained from the last accepted verified policy bundle
+/// so future snapshots are judged from stored policy instead of defaulting to
+/// an unconstrained allow.
+#[derive(Clone, Debug)]
+struct PolicyEvaluationContext {
+    at: Timestamp,
+    device_id: DeviceId,
+    local_policy: LocalPolicyAction,
+    peer_id: Option<DeviceId>,
+    revocation: RevocationInput,
+    audit: AuditAvailability,
+    entitlement: EntitlementState,
+    seq: u64,
+}
+
+#[derive(Clone)]
+struct DecisionCandidate {
+    decision: Decision,
+    at: Timestamp,
+    seq: u64,
+}
+
+fn stale_blocked_decision(stale: &StaleEntry, module: &str, decision: Decision) -> Decision {
+    if stale.state.blocks_risky_allow()
+        && is_risky(module)
+        && matches!(
+            &decision,
+            Decision::Allow { constraints } if !constraints.has_policy_limit()
+        )
+    {
+        Decision::deny(ReasonCode::PolicyDenied)
+    } else {
+        decision
+    }
+}
+
 #[derive(Clone, Debug)]
 struct TrackedGrant {
     session_id: Option<u64>,
     binding: ApprovalGrantBinding,
+    consumed: bool,
+}
+
+impl M1State {
+    fn next_sequence(&mut self) -> u64 {
+        self.next_seq = self.next_seq.saturating_add(1);
+        self.next_seq
+    }
+
+    fn consider_decision(best: &mut DecisionCandidate, candidate: DecisionCandidate) {
+        let wins = if candidate.at != best.at {
+            candidate.at > best.at
+        } else if candidate.decision.is_deny() != best.decision.is_deny() {
+            // Deny precedence wins timestamp ties across scopes.
+            candidate.decision.is_deny()
+        } else {
+            candidate.seq > best.seq
+        };
+        if wins {
+            *best = candidate;
+        }
+    }
+
+    fn record_decision(
+        &mut self,
+        session_id: Option<u64>,
+        module: &str,
+        decision: Decision,
+        at: Timestamp,
+    ) -> bool {
+        let key = DecisionKey {
+            session_id,
+            module: module.to_owned(),
+        };
+        if let Some(existing) = self.decisions.get(&key) {
+            // An out-of-order evaluation must not overwrite a newer decision.
+            if at < existing.at {
+                return false;
+            }
+            // At the same instant deny keeps precedence over non-deny writes.
+            if at == existing.at && existing.decision.is_deny() && !decision.is_deny() {
+                return false;
+            }
+        }
+        let seq = self.next_sequence();
+        self.decisions
+            .insert(key, DecisionEntry { decision, at, seq });
+        true
+    }
+
+    fn effective_stale(&self, session_id: Option<u64>) -> StaleEntry {
+        let mut best = StaleEntry {
+            state: StalePolicyState::Fresh,
+            at: 0,
+            seq: 0,
+        };
+        let mut consider = |candidate: &StaleEntry| {
+            let wins = if candidate.at != best.at {
+                candidate.at > best.at
+            } else if candidate.state.blocks_risky_allow() != best.state.blocks_risky_allow() {
+                candidate.state.blocks_risky_allow()
+            } else {
+                candidate.seq > best.seq
+            };
+            if wins {
+                best = candidate.clone();
+            }
+        };
+        if let Some(entry) = self.stale.get(&None) {
+            consider(entry);
+        }
+        if let Some(session_id) = session_id
+            && let Some(entry) = self.stale.get(&Some(session_id))
+        {
+            consider(entry);
+        }
+        best
+    }
+
+    fn derived_decision(&self, module: &str, stale_at: Timestamp) -> Option<DecisionCandidate> {
+        let context = self.evaluation.as_ref()?;
+        let now = context.at.max(stale_at);
+        let request = PolicyEvaluationRequest {
+            now,
+            device_id: context.device_id,
+            module,
+            phase: EvaluationPhase::NextSession,
+            local_policy: context.local_policy,
+            peer_id: context.peer_id,
+            revocation: &context.revocation,
+            audit: context.audit,
+            entitlement: context.entitlement,
+        };
+        let decision = match self.policy.evaluate(&request) {
+            Ok(evaluated) => evaluated.evaluation.decision,
+            Err(error) => {
+                warn!(
+                    module,
+                    %error,
+                    "stored policy evaluation failed; failing closed to policy_denied"
+                );
+                Decision::deny(ReasonCode::PolicyDenied)
+            }
+        };
+        Some(DecisionCandidate {
+            decision,
+            at: context.at,
+            seq: context.seq,
+        })
+    }
+
+    /// Resolves the effective decision for a session or host-wide target.
+    ///
+    /// The latest timestamp wins across the session-scoped, host-wide and
+    /// verified stored-policy sources, with deny precedence on timestamp ties.
+    /// A stale transition that blocks risky unconstrained allows contributes
+    /// a `policy_denied` candidate at its own timestamp so future snapshots
+    /// reflect stale policy even without a live module directive.
+    fn effective_decision(&self, session_id: Option<u64>, module: &str) -> Decision {
+        let stale = self.effective_stale(session_id);
+        let mut best = DecisionCandidate {
+            decision: Decision::allow(Constraints::unconstrained()),
+            at: 0,
+            seq: 0,
+        };
+        if let Some(entry) = self.decisions.get(&DecisionKey {
+            session_id: None,
+            module: module.to_owned(),
+        }) {
+            Self::consider_decision(
+                &mut best,
+                DecisionCandidate {
+                    decision: entry.decision.clone(),
+                    at: entry.at,
+                    seq: entry.seq,
+                },
+            );
+        }
+        if let Some(session_id) = session_id
+            && let Some(entry) = self.decisions.get(&DecisionKey {
+                session_id: Some(session_id),
+                module: module.to_owned(),
+            })
+        {
+            Self::consider_decision(
+                &mut best,
+                DecisionCandidate {
+                    decision: entry.decision.clone(),
+                    at: entry.at,
+                    seq: entry.seq,
+                },
+            );
+        }
+        if let Some(derived) = self.derived_decision(module, stale.at) {
+            Self::consider_decision(&mut best, derived);
+        }
+        if stale.state.blocks_risky_allow()
+            && is_risky(module)
+            && matches!(
+                &best.decision,
+                Decision::Allow { constraints } if !constraints.has_policy_limit()
+            )
+        {
+            Self::consider_decision(
+                &mut best,
+                DecisionCandidate {
+                    decision: Decision::deny(ReasonCode::PolicyDenied),
+                    at: stale.at,
+                    seq: stale.seq,
+                },
+            );
+        }
+        best.decision
+    }
 }
 
 /// Error returned by host M1 operations whose failure was mapped to a
@@ -626,35 +860,25 @@ impl HostM1 {
 
     /// Returns the effective verified decision for a session module snapshot.
     ///
-    /// A session-scoped decision takes precedence over a host-wide one. With
-    /// no applied decision the result is the unconstrained allow used by the
-    /// `Gate::module_decision` default, so attaching this adapter does not
-    /// change the pre-policy behavior.
+    /// Session-scoped and host-wide decisions are ordered by timestamp with
+    /// deny precedence on ties, so a newer host-wide deny is never masked by
+    /// an older session-scoped allow. When no explicit decision is newer, the
+    /// last accepted verified policy bundle and its stale state determine the
+    /// decision; with no verified policy the pre-policy unconstrained allow is
+    /// preserved.
     pub fn module_decision(&self, session_id: u64, module: &str) -> Decision {
-        let state = self.state();
-        if let Some(decision) = state.decisions.get(&DecisionKey {
-            session_id: Some(session_id),
-            module: module.to_owned(),
-        }) {
-            return decision.clone();
-        }
-        if let Some(decision) = state.decisions.get(&DecisionKey {
-            session_id: None,
-            module: module.to_owned(),
-        }) {
-            return decision.clone();
-        }
-        Decision::allow(Constraints::unconstrained())
+        self.state().effective_decision(Some(session_id), module)
     }
 
     /// Applies an already-verified policy (or policy-derived) decision.
     ///
     /// The decision becomes the initial snapshot decision for matching future
-    /// sessions and is published to active sessions on the shared hub. A
-    /// `Deny(policy_denied)` terminates an active snapshot immediately
-    /// through the existing snapshot exception contract and dispatches
-    /// `OnPolicyDeny` once when the effective decision transitions to policy
-    /// denial for the module.
+    /// sessions and is published to active sessions on the shared hub. An
+    /// out-of-order evaluation older than the cached decision is ignored so
+    /// it cannot overwrite newer state. A `Deny(policy_denied)` terminates an
+    /// active snapshot immediately through the existing snapshot exception
+    /// contract and dispatches `OnPolicyDeny` once when the effective decision
+    /// transitions to policy denial for the module.
     pub fn apply_policy_decision(
         &self,
         session_id: Option<u64>,
@@ -663,34 +887,22 @@ impl HostM1 {
         now: Timestamp,
     ) {
         let policy_denied = decision.deny_reason() == Some(ReasonCode::PolicyDenied);
-        let previous = {
+        let (previous, applied) = {
             let mut state = self.state();
-            let key = DecisionKey {
-                session_id,
-                module: module.to_owned(),
-            };
-            let previous = state.decisions.get(&key).cloned().or_else(|| {
-                session_id.and_then(|_| {
-                    state
-                        .decisions
-                        .get(&DecisionKey {
-                            session_id: None,
-                            module: module.to_owned(),
-                        })
-                        .cloned()
-                })
-            });
-            state.decisions.insert(key, decision.clone());
-            previous
+            let previous = state.effective_decision(session_id, module);
+            let applied = state.record_decision(session_id, module, decision.clone(), now);
+            (previous, applied)
         };
+        if !applied {
+            return;
+        }
         self.hub.send(EnforcementSignal::PolicyDecision {
             session_id,
             module: module.to_owned(),
             decision,
             now,
         });
-        let was_policy_denied =
-            previous.as_ref().and_then(Decision::deny_reason) == Some(ReasonCode::PolicyDenied);
+        let was_policy_denied = previous.deny_reason() == Some(ReasonCode::PolicyDenied);
         if policy_denied && !was_policy_denied {
             let _ = self.lifecycle.dispatch_policy_deny(module);
         }
@@ -698,14 +910,29 @@ impl HostM1 {
 
     /// Propagates a policy bundle TTL or revocation-list freshness change.
     ///
-    /// Risky modules with an unconstrained allow snapshot are terminated with
-    /// the policy TTL expiry exception when the state blocks risky allows.
+    /// The freshness state is retained per scope so future snapshot decisions
+    /// fail closed for risky unconstrained allows even when no running module
+    /// directive was emitted. Risky modules with an unconstrained allow
+    /// snapshot are also terminated with the policy TTL expiry exception when
+    /// the state blocks risky allows.
     pub fn propagate_policy_stale(
         &self,
         session_id: Option<u64>,
         state: StalePolicyState,
         now: Timestamp,
     ) {
+        {
+            let mut guard = self.state();
+            let seq = guard.next_sequence();
+            guard.stale.insert(
+                session_id,
+                StaleEntry {
+                    state,
+                    at: now,
+                    seq,
+                },
+            );
+        }
         self.hub.send(EnforcementSignal::PolicyStale {
             session_id,
             state,
@@ -724,13 +951,19 @@ impl HostM1 {
         session_id: Option<u64>,
         request: &PolicyEvaluationRequest<'_>,
     ) -> Result<Decision, HostM1Error> {
-        let result = self
-            .state()
-            .policy
-            .evaluate(request)
-            .map(|evaluated| evaluated.evaluation.decision);
+        let (result, stale) = {
+            let state = self.state();
+            (
+                state
+                    .policy
+                    .evaluate(request)
+                    .map(|evaluated| evaluated.evaluation.decision),
+                state.effective_stale(session_id),
+            )
+        };
         match result {
             Ok(decision) => {
+                let decision = stale_blocked_decision(&stale, request.module, decision);
                 self.apply_policy_decision(
                     session_id,
                     request.module,
@@ -773,13 +1006,12 @@ impl HostM1 {
         session_id: Option<u64>,
     ) -> ReceiveOutcome {
         let mut enforcer = SignalDenyEnforcer::default();
-        let outcome = self.state().policy.receive_and_enforce(
-            crypto,
-            context,
-            payload,
-            enforcement,
-            &mut enforcer,
-        );
+        let outcome = {
+            let mut state = self.state();
+            state
+                .policy
+                .receive_and_enforce(crypto, context, payload, enforcement, &mut enforcer)
+        };
         for directive in enforcer.directives {
             if !directive.terminate_subsession {
                 continue;
@@ -790,6 +1022,24 @@ impl HostM1 {
                 Decision::deny(directive.reason),
                 enforcement.now,
             );
+        }
+        if outcome.is_accepted() {
+            // Retain the verification/evaluation inputs for future snapshot
+            // decisions. Storing this after directives keeps the hook
+            // transition observable on the directive itself while still
+            // making stored policy authoritative for later sessions.
+            let mut state = self.state();
+            let seq = state.next_sequence();
+            state.evaluation = Some(PolicyEvaluationContext {
+                at: enforcement.now,
+                device_id: enforcement.device_id,
+                local_policy: enforcement.local_policy,
+                peer_id: enforcement.peer_id,
+                revocation: enforcement.revocation.clone(),
+                audit: enforcement.audit,
+                entitlement: enforcement.entitlement,
+                seq,
+            });
         }
         outcome
     }
@@ -941,7 +1191,33 @@ impl HostM1 {
             return None;
         }
         self.track_grant(session_id, grant.clone());
+        self.approve_pending_decision(session_id, module, now);
         Some(grant)
+    }
+
+    /// Transitions a cached or stored-policy `Pending` decision to a verified
+    /// `Allow` decision after a verified approval, retaining the pending
+    /// approval-time constraints and notifying active pending snapshots with
+    /// a `PolicyDecision` allow signal.
+    fn approve_pending_decision(&self, session_id: Option<u64>, module: &str, now: Timestamp) {
+        let constraints = {
+            let state = self.state();
+            match state
+                .effective_decision(session_id, module)
+                .pending_constraints()
+            {
+                Some(constraints) => Some(constraints),
+                None if session_id.is_none() => state
+                    .decisions
+                    .iter()
+                    .filter(|(key, _)| key.module == module)
+                    .find_map(|(_, entry)| entry.decision.pending_constraints()),
+                None => None,
+            }
+        };
+        if let Some(constraints) = constraints {
+            self.apply_policy_decision(session_id, module, Decision::allow(constraints), now);
+        }
     }
 
     /// Applies a verified remote approval denial for a pending module.
@@ -954,15 +1230,18 @@ impl HostM1 {
     }
 
     /// Applies an approval expiry (pending timeout or grant expiry) for a
-    /// pending module.
+    /// pending or approved module.
     ///
-    /// Uses the same snapshot exception and fail-closed cached decision as
-    /// [`Self::apply_approval_denied`].
+    /// Uses the same approval-expiry snapshot exception and fail-closed cached
+    /// decision as [`Self::apply_approval_denied`].
     pub fn apply_approval_expired(&self, session_id: Option<u64>, module: &str, now: Timestamp) {
         self.fail_closed_approval(session_id, module, now);
     }
 
     /// Tracks an approved grant until it is consumed, released or expired.
+    ///
+    /// Consumed grants stay tracked until `expires_at` so grant expiry still
+    /// terminates an active `Allow` snapshot bound to that approval.
     pub fn track_grant(&self, session_id: Option<u64>, binding: ApprovalGrantBinding) {
         let request_id = binding.request_id;
         self.state().grants.insert(
@@ -970,6 +1249,7 @@ impl HostM1 {
             TrackedGrant {
                 session_id,
                 binding,
+                consumed: false,
             },
         );
     }
@@ -981,13 +1261,15 @@ impl HostM1 {
     /// verdict (`AlreadyConsumed`, `Cancelled`, `BindingMismatch`,
     /// `Expired`), an unavailable ledger, or a ledger operation error fails
     /// the tracked module closed to `approval_denied` with an
-    /// [`EnforcementSignal::ApprovalExpired`] signal.
+    /// [`EnforcementSignal::ApprovalExpired`] signal. A freshly consumed
+    /// grant remains tracked so its later expiry still terminates the active
+    /// `Allow` snapshot.
     pub fn consume_grant(
         &self,
         binding: &ApprovalGrantBinding,
         now: Timestamp,
     ) -> Result<ApprovalGrantOutcome, HostM1Error> {
-        let tracked = self.state().grants.remove(&binding.request_id);
+        let tracked = self.state().grants.get(&binding.request_id).cloned();
         let session_id = tracked.as_ref().and_then(|tracked| tracked.session_id);
         let effective_binding = tracked
             .as_ref()
@@ -997,22 +1279,33 @@ impl HostM1 {
         let ledger = match self.ledger() {
             Ok(ledger) => ledger,
             Err(error) => {
+                self.remove_tracked_grant(binding.request_id);
                 self.fail_closed_approval(session_id, &module, now);
                 return Err(error);
             }
         };
         match consume_approval_grant(ledger, &effective_binding, now) {
             Ok(outcome) => {
-                if !outcome.permitted() {
+                if outcome.permitted() {
+                    if let Some(tracked) = self.state().grants.get_mut(&binding.request_id) {
+                        tracked.consumed = true;
+                    }
+                } else {
+                    self.remove_tracked_grant(binding.request_id);
                     self.fail_closed_approval(session_id, &module, now);
                 }
                 Ok(outcome)
             }
             Err(error) => {
+                self.remove_tracked_grant(binding.request_id);
                 self.fail_closed_approval(session_id, &module, now);
                 Err(HostM1Error::Grant(error))
             }
         }
+    }
+
+    fn remove_tracked_grant(&self, request_id: [u8; 16]) {
+        self.state().grants.remove(&request_id);
     }
 
     /// Releases an unconsumed grant through the host grant ledger.
@@ -1152,13 +1445,17 @@ impl HostM1 {
     fn fail_closed_approval(&self, session_id: Option<u64>, module: &str, now: Timestamp) {
         // Cache the fail-closed decision before publishing so a session that
         // starts concurrently with the signal never observes a stale allow.
-        self.state().decisions.insert(
-            DecisionKey {
+        let applied = {
+            self.state().record_decision(
                 session_id,
-                module: module.to_owned(),
-            },
-            Decision::deny(ReasonCode::ApprovalDenied),
-        );
+                module,
+                Decision::deny(ReasonCode::ApprovalDenied),
+                now,
+            )
+        };
+        if !applied {
+            return;
+        }
         self.hub.send(EnforcementSignal::ApprovalExpired {
             session_id,
             module: module.to_owned(),
@@ -2141,6 +2438,481 @@ mod tests {
         assert!(
             sink.take().is_empty(),
             "a module without OnPolicyDeny receives no invocation"
+        );
+    }
+
+    #[test]
+    fn grant_expiry_terminates_active_allow_after_consumption() {
+        let hub = Arc::new(EnforcementHub::new());
+        let temp = TempDir::new("expire-allow");
+        let host = HostM1::open_ledger(hub.clone(), temp.audit_log());
+        let mut signals = hub.subscribe();
+        let session_id = 21;
+        let now = 100;
+        let expires_at = 160;
+        let pending = pending_terminal(OrgId::from_bytes([0xAA; 16]), expires_at);
+        host.apply_policy_decision(Some(session_id), "terminal", pending, now);
+        assert!(signals.try_recv().is_ok(), "pending decision signal");
+
+        let request_id = [0x31; 16];
+        let binding = grant_binding(request_id, "terminal", expires_at);
+        let intake = ApprovalOutcomeIntake::Approved {
+            session_id: Some(session_id),
+            grant: (&binding).into(),
+            now,
+        };
+        assert!(host.apply_approval_intake(&intake).is_some());
+        assert_eq!(
+            signals.try_recv().expect("approved allow signal"),
+            EnforcementSignal::PolicyDecision {
+                session_id: Some(session_id),
+                module: "terminal".to_owned(),
+                decision: Decision::allow(Constraints::unconstrained()),
+                now,
+            }
+        );
+        assert_eq!(
+            host.module_decision(session_id, "terminal"),
+            Decision::allow(Constraints::unconstrained())
+        );
+
+        // Consumption keeps the grant tracked so later expiry still targets
+        // the active Allow snapshot.
+        assert_eq!(
+            host.consume_grant(&binding, now + 1).unwrap(),
+            ApprovalGrantOutcome::Allowed {
+                consumed_at: now + 1
+            }
+        );
+        assert!(signals.try_recv().is_err(), "consumption emits no signal");
+
+        let mut supervisor = SnapshotSupervisor::new(session_id, hub.audit_sink());
+        supervisor.capture(
+            ModuleKey::module("terminal"),
+            Decision::allow(Constraints::unconstrained()),
+            now + 1,
+        );
+        let report = host.expire_tracked_grants(expires_at);
+        assert_eq!(report.expired, vec![request_id]);
+        assert!(report.ledger_errors.is_empty());
+        let signal = signals.try_recv().expect("grant expiry signal");
+        assert_eq!(
+            signal,
+            EnforcementSignal::ApprovalExpired {
+                session_id: Some(session_id),
+                module: "terminal".to_owned(),
+                now: expires_at,
+            }
+        );
+        assert_eq!(
+            host.module_decision(session_id, "terminal"),
+            Decision::deny(ReasonCode::ApprovalDenied)
+        );
+    }
+
+    #[test]
+    fn grant_release_after_approval_terminates_active_allow() {
+        let hub = Arc::new(EnforcementHub::new());
+        let temp = TempDir::new("release-allow");
+        let host = HostM1::open_ledger(hub.clone(), temp.audit_log());
+        let mut signals = hub.subscribe();
+        let session_id = 22;
+        let now = 100;
+        let expires_at = 160;
+        host.apply_policy_decision(
+            Some(session_id),
+            "terminal",
+            pending_terminal(OrgId::from_bytes([0xAA; 16]), expires_at),
+            now,
+        );
+        assert!(signals.try_recv().is_ok(), "pending decision signal");
+        let request_id = [0x32; 16];
+        let binding = grant_binding(request_id, "terminal", expires_at);
+        let intake = ApprovalOutcomeIntake::Approved {
+            session_id: Some(session_id),
+            grant: (&binding).into(),
+            now,
+        };
+        assert!(host.apply_approval_intake(&intake).is_some());
+        assert_eq!(
+            signals.try_recv().expect("approved allow signal"),
+            EnforcementSignal::PolicyDecision {
+                session_id: Some(session_id),
+                module: "terminal".to_owned(),
+                decision: Decision::allow(Constraints::unconstrained()),
+                now,
+            }
+        );
+
+        let verdict = host.release_tracked_grant(request_id, now + 1).unwrap();
+        assert_eq!(
+            verdict,
+            CancelVerdict::Cancelled {
+                cancelled_at: now + 1
+            }
+        );
+        assert_eq!(
+            signals.try_recv().expect("release approval expiry signal"),
+            EnforcementSignal::ApprovalExpired {
+                session_id: Some(session_id),
+                module: "terminal".to_owned(),
+                now: now + 1,
+            }
+        );
+        assert_eq!(
+            host.module_decision(session_id, "terminal"),
+            Decision::deny(ReasonCode::ApprovalDenied)
+        );
+    }
+
+    #[test]
+    fn approved_pending_decision_becomes_allow_and_notifies_pending_snapshot() {
+        let hub = Arc::new(EnforcementHub::new());
+        let temp = TempDir::new("approved-allow");
+        let host = HostM1::open_ledger(hub.clone(), temp.audit_log());
+        let mut signals = hub.subscribe();
+        let session_id = 23;
+        let now = 200;
+        let expires_at = 260;
+        let pending = Decision::pending_with_constraints(
+            ApprovalRequest {
+                approver: Approver::OrgAdmin {
+                    org_id: OrgId::from_bytes([0xAA; 16]),
+                },
+                module: ModuleId::new("terminal"),
+                peer: PeerKeyHash::zero(),
+                params_hash: ParamsHash::zero(),
+                expires_at,
+            },
+            Constraints::read_only(),
+        );
+        host.apply_policy_decision(Some(session_id), "terminal", pending.clone(), now);
+        assert_eq!(
+            signals.try_recv().expect("pending decision signal"),
+            EnforcementSignal::PolicyDecision {
+                session_id: Some(session_id),
+                module: "terminal".to_owned(),
+                decision: pending.clone(),
+                now,
+            }
+        );
+        let mut supervisor = SnapshotSupervisor::new(session_id, hub.audit_sink());
+        supervisor.capture(ModuleKey::module("terminal"), pending, now);
+
+        let request_id = [0x33; 16];
+        let binding = grant_binding(request_id, "terminal", expires_at);
+        let intake = ApprovalOutcomeIntake::Approved {
+            session_id: Some(session_id),
+            grant: (&binding).into(),
+            now,
+        };
+        let grant = host
+            .apply_approval_intake(&intake)
+            .expect("approved outcome tracks grant");
+        assert_eq!(grant.request_id, request_id);
+        let signal = signals.try_recv().expect("approved allow notification");
+        assert_eq!(
+            signal,
+            EnforcementSignal::PolicyDecision {
+                session_id: Some(session_id),
+                module: "terminal".to_owned(),
+                decision: Decision::allow(Constraints::read_only()),
+                now,
+            }
+        );
+        assert!(
+            supervisor.on_signal(&signal).is_empty(),
+            "approval allow must not terminate the pending snapshot"
+        );
+        assert_eq!(
+            host.module_decision(session_id, "terminal"),
+            Decision::allow(Constraints::read_only())
+        );
+        assert_eq!(
+            host.consume_grant(&grant, now + 1).unwrap(),
+            ApprovalGrantOutcome::Allowed {
+                consumed_at: now + 1
+            }
+        );
+    }
+
+    #[test]
+    fn stale_session_allow_does_not_mask_newer_host_deny() {
+        let hub = Arc::new(EnforcementHub::new());
+        let host = HostM1::new(hub);
+        host.apply_policy_decision(
+            Some(9),
+            "terminal",
+            Decision::allow(Constraints::unconstrained()),
+            100,
+        );
+        host.apply_policy_decision(
+            None,
+            "terminal",
+            Decision::deny(ReasonCode::PolicyDenied),
+            200,
+        );
+        assert_eq!(
+            host.module_decision(9, "terminal"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+        assert_eq!(
+            host.module_decision(10, "terminal"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+
+        // A late session-scoped allow older than the host deny stays stale.
+        host.apply_policy_decision(
+            Some(11),
+            "clipboard.text-image",
+            Decision::allow(Constraints::unconstrained()),
+            150,
+        );
+        host.apply_policy_decision(
+            None,
+            "clipboard.text-image",
+            Decision::deny(ReasonCode::PolicyDenied),
+            250,
+        );
+        assert_eq!(
+            host.module_decision(11, "clipboard.text-image"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+
+        // An out-of-order host-wide evaluation cannot overwrite the newer
+        // host deny.
+        host.apply_policy_decision(
+            None,
+            "terminal",
+            Decision::allow(Constraints::unconstrained()),
+            150,
+        );
+        assert_eq!(
+            host.module_decision(9, "terminal"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+
+        // At the same timestamp deny keeps precedence across scopes.
+        host.apply_policy_decision(
+            Some(12),
+            "media.mic",
+            Decision::allow(Constraints::unconstrained()),
+            300,
+        );
+        host.apply_policy_decision(
+            None,
+            "media.mic",
+            Decision::deny(ReasonCode::PolicyDenied),
+            300,
+        );
+        assert_eq!(
+            host.module_decision(12, "media.mic"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+    }
+
+    #[test]
+    fn accepted_bundle_updates_future_decisions_without_running_directive() {
+        let org_id = OrgId::from_bytes([0xC1; 16]);
+        let org_signer = Ed25519Signer::from_seed([0x51; 32]);
+        let device_signer = Ed25519Signer::from_seed([0x52; 32]);
+        let device_id = derive_device_id(&Ed25519Crypto, &device_signer.public_key());
+        let now = 30_000;
+        let hub = Arc::new(EnforcementHub::new());
+        let host = HostM1::new(hub.clone());
+        let mut signals = hub.subscribe();
+        let payload = signed_bundle(
+            org_id,
+            *device_id.as_bytes(),
+            1,
+            now,
+            &org_signer,
+            "terminal",
+            BundleAction::Deny,
+        );
+        let intake = PolicyBundleIntake {
+            now,
+            session_id: None,
+            org_id: *org_id.as_bytes(),
+            device_id: *device_id.as_bytes(),
+            groups: Vec::new(),
+            pin_org_id: *org_id.as_bytes(),
+            pin_public_key: *org_signer.public_key().as_bytes(),
+            payload,
+            running_modules: Vec::new(),
+            local_policy: LocalPolicyIntake::Allow,
+            peer_id: None,
+            revocation: RevocationIntake::default(),
+            audit_available: true,
+            entitlement: EntitlementIntake::Valid,
+        };
+        let receipt = host
+            .receive_policy_bundle_intake(&intake)
+            .expect("intake context is valid");
+        assert!(
+            receipt.accepted,
+            "unexpected rejection: {:?}",
+            receipt.rejection
+        );
+        assert!(
+            signals.try_recv().is_err(),
+            "no running module directive is emitted"
+        );
+
+        // Both existing and future sessions observe the stored deny instead
+        // of defaulting to an unconstrained allow.
+        assert_eq!(
+            host.module_decision(1, "terminal"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+        assert_eq!(
+            host.module_decision(2, "terminal"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+        assert_eq!(
+            host.module_decision(3, "media.mic"),
+            Decision::allow(Constraints::unconstrained())
+        );
+    }
+
+    #[test]
+    fn host_wide_bundle_deny_propagates_to_every_active_session() {
+        let org_id = OrgId::from_bytes([0xC2; 16]);
+        let org_signer = Ed25519Signer::from_seed([0x61; 32]);
+        let device_signer = Ed25519Signer::from_seed([0x62; 32]);
+        let device_id = derive_device_id(&Ed25519Crypto, &device_signer.public_key());
+        let now = 40_000;
+        let hub = Arc::new(EnforcementHub::new());
+        let host = HostM1::new(hub.clone());
+        let mut signals = hub.subscribe();
+        let mut first = SnapshotSupervisor::new(1, hub.audit_sink());
+        let mut second = SnapshotSupervisor::new(2, hub.audit_sink());
+        first.capture(
+            ModuleKey::module("terminal"),
+            Decision::allow(Constraints::unconstrained()),
+            now,
+        );
+        second.capture(
+            ModuleKey::module("terminal"),
+            Decision::allow(Constraints::unconstrained()),
+            now,
+        );
+        let payload = signed_bundle(
+            org_id,
+            *device_id.as_bytes(),
+            1,
+            now,
+            &org_signer,
+            "terminal",
+            BundleAction::Deny,
+        );
+        let intake = PolicyBundleIntake {
+            now,
+            session_id: None,
+            org_id: *org_id.as_bytes(),
+            device_id: *device_id.as_bytes(),
+            groups: Vec::new(),
+            pin_org_id: *org_id.as_bytes(),
+            pin_public_key: *org_signer.public_key().as_bytes(),
+            payload,
+            running_modules: vec!["terminal".to_owned()],
+            local_policy: LocalPolicyIntake::Allow,
+            peer_id: None,
+            revocation: RevocationIntake::default(),
+            audit_available: true,
+            entitlement: EntitlementIntake::Valid,
+        };
+        let receipt = host
+            .receive_policy_bundle_intake(&intake)
+            .expect("intake context is valid");
+        assert!(
+            receipt.accepted,
+            "unexpected rejection: {:?}",
+            receipt.rejection
+        );
+        let signal = signals.try_recv().expect("immediate deny signal");
+        assert_eq!(
+            signal,
+            EnforcementSignal::PolicyDecision {
+                session_id: None,
+                module: "terminal".to_owned(),
+                decision: Decision::deny(ReasonCode::PolicyDenied),
+                now,
+            }
+        );
+        assert_eq!(first.on_signal(&signal).len(), 1);
+        assert_eq!(second.on_signal(&signal).len(), 1);
+        for session_id in [1, 2, 3] {
+            assert_eq!(
+                host.module_decision(session_id, "terminal"),
+                Decision::deny(ReasonCode::PolicyDenied)
+            );
+        }
+    }
+
+    #[test]
+    fn policy_stale_transition_updates_future_snapshot_decisions() {
+        let hub = Arc::new(EnforcementHub::new());
+        let host = HostM1::new(hub.clone());
+        let mut signals = hub.subscribe();
+        host.apply_policy_decision(
+            Some(5),
+            "terminal",
+            Decision::allow(Constraints::unconstrained()),
+            100,
+        );
+        assert!(signals.try_recv().is_ok());
+        host.apply_policy_decision(
+            None,
+            "media.mic",
+            Decision::allow(Constraints::unconstrained()),
+            100,
+        );
+        assert!(signals.try_recv().is_ok());
+
+        host.propagate_policy_stale(None, StalePolicyState::ExpiredBeyondRetention, 500);
+        assert_eq!(
+            signals.try_recv().expect("policy stale signal"),
+            EnforcementSignal::PolicyStale {
+                session_id: None,
+                state: StalePolicyState::ExpiredBeyondRetention,
+                now: 500,
+            }
+        );
+        assert_eq!(
+            host.module_decision(5, "terminal"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+        assert_eq!(
+            host.module_decision(6, "terminal"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+        assert_eq!(
+            host.module_decision(7, "media.mic"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+        assert_eq!(
+            host.module_decision(7, "session.diagnostics"),
+            Decision::allow(Constraints::unconstrained())
+        );
+
+        // A fresh transition clears the stale deny for future snapshots, and a
+        // session-scoped stale transition stays session scoped.
+        host.propagate_policy_stale(None, StalePolicyState::Fresh, 600);
+        assert!(signals.try_recv().is_ok());
+        assert_eq!(
+            host.module_decision(6, "terminal"),
+            Decision::allow(Constraints::unconstrained())
+        );
+        host.propagate_policy_stale(Some(8), StalePolicyState::ExpiredBeyondRetention, 700);
+        assert!(signals.try_recv().is_ok());
+        assert_eq!(
+            host.module_decision(8, "terminal"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+        assert_eq!(
+            host.module_decision(9, "terminal"),
+            Decision::allow(Constraints::unconstrained())
         );
     }
 
