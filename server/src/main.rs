@@ -16,9 +16,11 @@
 //! * `AIRHAND_MAX_FILE_SIZE` 剪贴板传文件时一次粘贴经中转最多传多少，默认 `50MiB`（可以写 `512KiB`、`2GiB`、字节数；
 //!   `0`：中转不传文件，只能走直连；`unlimited`：不限）。直连通着时不受它限制（见 `airhand_proto::files`）
 //! * `RUST_LOG`              日志级别，默认 `info`
+//! * `AIRHAND_DB_MIGRATE_FROM`  optional legacy SQLite path moved once into the configured database before opening it (see [`db_migrate`])
 
 mod broker;
 mod codes;
+mod db_migrate;
 mod tls;
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
@@ -124,6 +126,13 @@ fn bind_relay(configured: &str, default_port: u16) -> Result<UdpSocket> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let Some((legacy, target)) = db_migrate::parse_cli(&args)? {
+        let outcome = db_migrate::migrate(&legacy, &target)?;
+        println!("{}", db_migrate::describe(&outcome, &legacy, &target));
+        return Ok(());
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
@@ -140,6 +149,16 @@ async fn main() -> Result<()> {
             .map(|d| d.join("airhand.db"))
             .unwrap_or_else(|| PathBuf::from("airhand.db")),
     };
+    if let Some(legacy) = db_migrate::env_migrate_from() {
+        let outcome = db_migrate::migrate(&legacy, &db_path).with_context(|| {
+            format!(
+                "can't migrate control code database from {} to {}",
+                legacy.display(),
+                db_path.display()
+            )
+        })?;
+        info!("{}", db_migrate::describe(&outcome, &legacy, &db_path));
+    }
     let names: Vec<String> = env_or("AIRHAND_CERT_NAMES", "airhand,localhost")
         .split(',')
         .map(|s| s.trim().to_string())
