@@ -1,6 +1,7 @@
 # M1 host intake boundary and state cleanup
 
 - Date: 2026-12-26
+- Baseline: `5caab5e` (main, 2026-12-26)
 - Scope: `client/src-tauri/src/host/m1.rs`, `client/src-tauri/src/host/gate.rs`,
   `client/src-tauri/src/lib.rs` and the `client/src-tauri/Cargo.toml` feature
   gate. Normative M1 sources remain PRD-1/2/3; this note records the trusted
@@ -11,10 +12,18 @@
 `HostM1` and `DesktopGate` in-process methods are the production seam for
 trusted host/service callers:
 
-- `receive_policy_bundle` / `receive_policy_bundle_intake`
-- `apply_approval_outcome` / `apply_approval_intake`
-- `consume_grant`, `release_tracked_grant`, `expire_tracked_grants`
-- `apply_policy_decision`, `evaluate_policy_decision`, `propagate_policy_stale`
+- `HostM1`: `receive_policy_bundle` / `receive_policy_bundle_intake`,
+  `apply_approval_outcome` / `apply_approval_intake`, `consume_grant`,
+  `release_tracked_grant`, `expire_tracked_grants`, `prune`, `end_session`,
+  `end_all_sessions`, `apply_policy_decision`, `evaluate_policy_decision`,
+  `propagate_policy_stale`
+- `DesktopGate`: the same seam exposed as a facade;
+  `release_grant` delegates to `HostM1::release_tracked_grant` and
+  `expire_grants` delegates to `HostM1::expire_tracked_grants` (alongside
+  `receive_policy_bundle` / `receive_policy_bundle_intake`,
+  `apply_approval_outcome` / `apply_approval_intake`, `consume_grant`, `prune`,
+  `end_session`, `end_all_sessions`, `apply_policy_decision`,
+  `evaluate_policy_decision`, `propagate_policy_stale`)
 
 They perform no caller authentication themselves. A future policy/approval
 feed must verify its own transport and pass already-verified inputs.
@@ -46,11 +55,16 @@ checks keep compiling without the feature. To exercise the fixture commands in
 tests:
 
 ```sh
+# from client/src-tauri/ (matching the contributor test layout in docs/development.md)
+cargo test --lib --features m1-fixture-intake
+# or from the repository root / CI style:
 cargo test --manifest-path client/src-tauri/Cargo.toml --lib --features m1-fixture-intake
 ```
 
 Fixture-command tests are gated with the same `debug_assertions` + feature +
-profile predicate.
+profile predicate. Contributor test commands are documented in
+`docs/development.md`; CI runs the locked
+`cargo test --manifest-path client/src-tauri/Cargo.toml --lib --locked`.
 
 ## 3. Fresh grant consumption transitions Pending to Allow
 
@@ -79,7 +93,9 @@ bounded by explicit lifecycle cleanup rather than unbounded growth:
   loses all sessions (wired to `HostEvents::offline`).
 - `HostM1::prune(now)` / `DesktopGate::prune(now)` is the periodic bounded
   sweep for expired tracked grants (pending or consumed), using the same
-  fail-closed expiry and ledger cancellation path as `expire_tracked_grants`.
+  fail-closed expiry and ledger cancellation path as
+  `HostM1::expire_tracked_grants` (exposed on `DesktopGate` as
+  `expire_grants`).
 - Consumed grants remain tracked until their `expires_at` so grant expiry still
   terminates an active Allow snapshot; session cleanup and the expiry sweep are
   what bound them. Host-wide policy decisions, host-wide stale state and the

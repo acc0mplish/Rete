@@ -5,7 +5,9 @@
   `PROPOSED default` entries are proposals, not decisions.
 - Normative sources: PRD-1 0장 1항 (G1 rename gate), PRD-rest appendix E/F and
   20장, PRD-3 16장 M2 row, M0-issues 7장 (R3-M5/M6/M7).
-- Code/config snapshot: commit `eceb5ee` (main, 2026-12-26).
+- Code/config snapshot: commit `5caab5e` (main, 2026-12-26; includes `cafea74`
+  and later commits `0d11599`, `104ff91`, `c984fd8`, `a6a9532`, `3cb7d95`,
+  `b815a9f`, `acbe5f0`).
 - Legal and store confirmations are **user-owned and not verified** by this
   inventory or by repository tests.
 
@@ -54,23 +56,44 @@ Current factual state and remaining gaps against that contract:
   still has `BASE_*` constants (`BASE_DISPLAY_NAME`, `BASE_BUNDLE_ID`,
   `BASE_APPLICATION_ID`, `BASE_DATA_PATH`, `BASE_SERVICE_IDENTIFIER`,
   `BASE_VIRTUAL_DEVICE_IDENTIFIER`) that must stay synchronized with (or be
-  derived from) `client/build-identity.json`; server paths/config/cert SAN and
-  token domains; installer/packaging (`hooks.nsh`, `linux/prerm`, release
-  artifact names); signing configuration; updater runtime asset templates on
-  Android/iOS (and base update asset names without a profile ID); release
-  artifact names (`Airhand_<version>_<suffix>`); iOS App Group
+  derived from) `client/build-identity.json` (the preflight checker validates
+  synchronization; derivation cleanup remains M2-05); server paths/config/cert
+  SAN and token domains; installer/packaging (`hooks.nsh`, `linux/prerm`,
+  release artifact names); signing configuration; updater runtime asset
+  templates on Android/iOS (base update asset names now carry a profile ID via
+  `b815a9f`; mobile runtime templates and final legacy-compat policy remain);
+  release artifact names (`Airhand_<version>_<suffix>`); iOS App Group
   (`group.app.airhand.ios`) and URL scheme `airhand`; `ios/project.yml`
   fallback defaults; Android `namespace` (`app.airhand.android`), debug
   `.debug` suffix, TV banner and in-app icon drawables; web auth realm/log
   text; Cargo package/binary names and `client/index.html`/locale strings.
-- No CI check currently enforces identifier single-source completeness.
-  `scripts/ci/check_rename_readiness.py` (tests:
+- Identifier single-source checker: `scripts/ci/check_identity_single_source.py`
+  (tests: `scripts/ci/test_identity_single_source.py`) exists as a
+  preflight/informational checker (8 checks, `--check` reports 0 unexpected
+  occurrences, 24 tests pass). It validates the strict base identity schema,
+  Tauri static fallback, `white_label.rs` `BASE_*` synchronization, mobile
+  resolver and web branding derivation, derived iOS App Group/URL
+  scheme/fallbacks, Android namespace/debug suffix/archive/update template,
+  release manifest/staging/artifact names, and hardcoded base-identity literals
+  with a frozen wire/persisted allowlist. It is not yet registered in
+  `scripts/ci/gates.py`, `.github/workflows/ci.yml` or `docs/ci/CI_GATES.md`,
+  and its tests are not CI-wired yet; promoting it and closing the remaining
+  ownership gaps is M2-05 scope (no duplicate checker).
+- `scripts/ci/check_rename_readiness.py` (tests:
   `scripts/ci/test_rename_readiness.py`) is a read-only preflight/informational
   scanner for PRD-rest appendix E: it reports remaining rename targets, frozen
   wire/persisted strings, and unresolved appendix E decisions. It is not
   registered in `scripts/ci/gates.py` or `.github/workflows/ci.yml` yet, and
   its `--check` mode passes while `airhand` occurrences remain. It also lists
   the discovered signing/derived domain strings (section 2.4 and section 5).
+- Rename data-migration helpers exist but are opt-in and leave defaults
+  unchanged: server SQLite helper `server/src/db_migrate.rs`
+  (`--migrate-db` / `AIRHAND_DB_MIGRATE_FROM`, tests
+  `server/tests/db_migrate_cli.rs`, docs `server/DB_MIGRATION.md`, `c984fd8`)
+  and audit/grants helper `crates/airhand-audit/src/migrate.rs`
+  (`airhand-audit-migrate` CLI, tests `crates/airhand-audit/tests/migration.rs`,
+  `a6a9532`). `docs/prd/M2-migration-design.md` (`3cb7d95`) is a proposal-only
+  design for these migrations and is not applied.
 - Android/iOS consumer wiring coverage is limited: the resolver tests
   (`scripts/mobile/white-label-config.test.mjs`) exercise the Node resolver
   only and are not wired into CI; Gradle/Xcode consumer wiring is exercised by
@@ -85,9 +108,14 @@ Current factual state and remaining gaps against that contract:
   (`ios/scripts/build-ipa.sh`; release workflow does not set `TEAM_ID`).
 - Android release signing falls back to a throwaway debug key when
   `ANDROID_KEYSTORE_BASE64` is absent (`.github/workflows/release.yml`).
-- Base update asset names do not include a profile ID
-  (`Airhand_<version>_<suffix>`); the white-label template does. R3-M5 records
-  the M2 profile-ID asset naming rule; this inventory's owner is M2-09 (#50,
+- Base update asset names now include a profile ID (`b815a9f`):
+  `client/build-identity.json` template `Airhand_{version}_{profile}_{target}`,
+  desktop `full`/`controller`/`agent` profile wiring, mobile base `full`
+  default, `release.yml` `full` profile publication with byte-identical legacy
+  `Airhand_<version>_<target>` aliases, and `sign-update.mjs` dual manifest
+  keys (original `airhand-update-v1` shape; no base `profile` field). The final
+  template/channel/legacy-compat decision remains user-open. R3-M5 records the
+  M2 profile-ID asset naming rule; this inventory's owner is M2-09 (#50,
   registered 2026-12-26 under Epic #40).
 - The audit log is already implemented at legacy `airhand` paths
   (`crates/airhand-audit/src/paths.rs`). Appendix E's branch wording is
@@ -144,7 +172,13 @@ Current: default `airhand.db` next to the certificate (`server/src/main.rs`
 `default_data_dir`/`AIRHAND_DB` default), schema `user_version` 3
 (`server/src/codes.rs`), storing fixed codes, retired codes, and the server
 key in `meta`; `AIRHAND_DB` overrides the path; `docs/deploy.md` documents
-backing up `data/` and the SQLite `-wal`/`-shm` files.
+backing up `data/` and the SQLite `-wal`/`-shm` files. An opt-in one-time
+migration helper exists (`server/src/db_migrate.rs`, CLI
+`--migrate-db <LEGACY> <TARGET>`, startup hook `AIRHAND_DB_MIGRATE_FROM`, tests
+`server/tests/db_migrate_cli.rs`, docs `server/DB_MIGRATION.md`, `c984fd8`);
+it snapshots via SQLite online backup, verifies integrity/schema/`user_version`,
+publishes atomically, moves legacy files to `.migrated-backup`, and fails
+closed when both paths exist. Default filename and env vars are unchanged.
 
 - Options:
   - A. Rename the default to `rete.db` and run a one-time startup migration
@@ -172,7 +206,13 @@ with `audit.lock` and `grants.log` sidecars. PRD-3 11장 format/storage text
 also names these `airhand` paths. Implementation exists before the gate at
 legacy paths, so appendix E's two branches conflict; the inventory reading is
 that the rename gate needs a migration rule for existing audit data (or an
-explicit deferral decision), not a bare path rename.
+explicit deferral decision), not a bare path rename. An opt-in migration
+helper and operator CLI exist (`crates/airhand-audit/src/migrate.rs`,
+`airhand-audit-migrate`, tests `crates/airhand-audit/tests/migration.rs`,
+`a6a9532`): they preserve bytes, permissions, grant ledger and hash chain,
+stage/fsync/rename with rollback, serialize via active locks, and fail on
+conflicts by default. Default paths are unchanged and rename-gate wiring
+remains M2-07.
 
 - Options:
   - A. Switch to `rete` directories at the gate with a one-time migration:
@@ -268,18 +308,24 @@ app-store registration account owner (customer or manufacturer).
 
 ### 2.6 Update settings and profile-qualified asset names (appendix E: 미결/G2 M2)
 
-Current: base release assets `Airhand_<version>_<suffix>` (template
-`update_asset_name` in `client/build-identity.json`) and manifest
-`Airhand-update.json`; format `airhand-update-v1`; desktop updater selects
-`Airhand_<version>_<suffix>` and verifies the P-256 envelope
-(`client/src-tauri/src/update/*`, `.github/scripts/sign-update.mjs`). White-label
-desktop builds support brand/profile templates and brand keys; Android and iOS
-consume plan update metadata into build settings but still match fixed
-`Airhand_...` runtime names (`android/.../Update.kt`,
-`ios/Airhand/Core/Updater.swift`). Base desktop asset names have no profile ID.
-Release CI renames artifacts to legacy names and does not run per-brand jobs.
-R3-M5 profile-ID asset naming has owner M2-09 (#50, registered 2026-12-26
-under Epic #40).
+Current (baseline `b815a9f`): `client/build-identity.json` template
+`update_asset_name` is `Airhand_{version}_{profile}_{target}`; desktop
+`full`/`controller`/`agent` builds compile their profile feature and mobile
+base builds default to `full`; manifest is `Airhand-update.json`; format is
+`airhand-update-v1`; desktop and mobile updaters select/verify the compiled
+profile's asset
+(`client/src-tauri/src/update/*`, `android/.../Update.kt`,
+`ios/Airhand/Core/Updater.swift`, `.github/scripts/sign-update.mjs`).
+`release.yml` publishes the `full` profile and writes byte-identical legacy
+`Airhand_<version>_<target>` aliases; `sign-update.mjs` includes both keys in
+the base manifest while keeping the original `airhand-update-v1` shape (no base
+`profile` field); `full` updaters accept canonical names first and legacy
+aliases as fallback, while `controller`/`agent` accept only their own profile.
+White-label desktop builds support brand/profile templates and brand keys;
+white-label brand/profile/channel/key checks are unchanged. Release CI does
+not run per-brand jobs. The final template/channel/legacy-compat decision and
+base `profile`-field choice remain open. R3-M5 profile-ID asset naming has
+owner M2-09 (#50, registered 2026-12-26 under Epic #40).
 
 - Options:
   - A. Publish profile-qualified Rete assets at the gate while also publishing
@@ -293,17 +339,8 @@ under Epic #40).
   window; C breaks auto-update for installed base clients because their
   updater code searches old names.
 - Implementation baseline carried by M2-09 (pending the appendix E user
-  decision): `client/build-identity.json` uses
-  `Airhand_{version}_{profile}_{target}` (product name unchanged until the
-  rename gate); desktop builds compile `full`/`controller`/`agent` from
-  Cargo profile features and mobile base builds default to `full`;
-  `release.yml` publishes the `full` profile and writes byte-identical legacy
-  `Airhand_<version>_<suffix>` aliases; `sign-update.mjs` includes both keys
-  in the base manifest while keeping the original `airhand-update-v1` shape
-  (no base `profile` field); base `full` updaters accept canonical names first
-  and legacy aliases as fallback, while `controller`/`agent` accept only their
-  own profile. White-label templates and brand/profile/channel/key checks are
-  unchanged.
+  decision): the Current paragraph above (`b815a9f`); it does not decide the
+  final template/channel/compat policy or the base manifest `profile` field.
 - Migration/back-compat impact: old desktop/Android/iOS clients only discover
   old asset names and repository paths; ranking/signature verification is
   tied to asset name, repo, and key. Android needs the same signing key across upgrades; iOS
@@ -320,6 +357,10 @@ domain compatibility and additional discovered domains, audit/server path
 wiring, app group/URL scheme/device-name coverage, installer/CI/artifact
 naming, and base `BASE_*` constant synchronization. Each needs recorded owner
 sign-off before the gate; none is applied here.
+`docs/prd/M2-migration-design.md` (`3cb7d95`) is a proposal-only design
+covering server DB, audit/grant paths, updater profile assets, app/container
+identities and OS install/service identifiers; its `PROPOSED default` entries
+and decision table do not decide any value.
 
 PRD-rest 20장 open items relevant to M2 are tracked in `M2-issues.md` 5장 and
 `M2-issue-map.md` 5장 and are not resolved here: (1) web-console Controller
@@ -391,16 +432,16 @@ mobile/web consumption) plus the M4 white-label overlay:
 
 | Surface | Current identifier locations (examples) | Status / gap | Completion evidence needed |
 |---|---|---|---|
-| Desktop Tauri | `client/build-identity.json`; `client/src-tauri/tauri.conf.json` (`productName`/`identifier` absent from checked-in config; generated base/white-label override supplies them; descriptions, icons remain), platform `tauri.*.conf.json`, `Cargo.toml` package/lib/bin `airhand`/`airhand_lib`, `Info.plist` strings, `build_info.rs`, `config.rs` (`BUNDLE_ID`, `DATA_PATH`) | Base productName/identifier + white-label override now generated (W3); `BASE_*` in `white_label.rs` duplicate base values; long descriptions/Info.plist/icons/package names not covered | Base+overlay single source; sync/derive `BASE_*`; generated Tauri override/Cargo binary naming; artifact inspection of app name, bundle ID, Info.plist, app-info payload |
+| Desktop Tauri | `client/build-identity.json`; `client/src-tauri/tauri.conf.json` (`productName`/`identifier` absent from checked-in config; generated base/white-label override supplies them; descriptions, icons remain), platform `tauri.*.conf.json`, `Cargo.toml` package/lib/bin `airhand`/`airhand_lib`, `Info.plist` strings, `build_info.rs`, `config.rs` (`BUNDLE_ID`, `DATA_PATH`) | Base productName/identifier + white-label override now generated (W3); `BASE_*` in `white_label.rs` duplicate base values (sync checked by preflight checker; derivation remains); long descriptions/Info.plist/icons/package names not covered | Base+overlay single source; derive `BASE_*`; generated Tauri override/Cargo binary naming; artifact inspection of app name, bundle ID, Info.plist, app-info payload |
 | Desktop runtime/system | `winsvc/*` service name uses `SERVICE_IDENTIFIER`, but pipes/events/display text/`Software\Airhand` hardcoded; `single_instance.rs`; `awdl/helper.rs`; `host/virtual_display/device.rs`; mic/camera/terminal env; `clipfiles` FUSE names | Partial constant use; many hardcoded identifiers; OS state requires migration/cleanup | Single source or explicit derived values for every identifier; upgrade/uninstall migration tests; artifact/runtime inspection |
 | Android | `scripts/mobile/white-label-config.mjs` → `android/app/build.gradle.kts` (`applicationId`, `app_name`, default server, update metadata, icon); `android/app/build.gradle.kts` namespace `app.airhand.android`, `airhand.*` props, `archivesName`; `AndroidManifest.xml`; `strings.xml` (UI strings); `app/airhand/android/**` package paths; `Update.kt`/`UpdateManifest.kt` runtime update templates | Base identity + white-label plan consumer wired (W4/W14); `namespace`, debug `.debug` suffix, TV banner/drawables, runtime update templates hardcoded; Gradle consumer wiring not CI-tested; Chinese resources still present | Gradle reads base+overlay consistently; remaining names derived or allowlisted; APK metadata/signing inspection; consumer wiring test; update-continuity test; data migration decision/evidence |
 | iOS | `scripts/mobile/white-label-config.mjs` → `ios/scripts/build-ipa.sh`/`sim-run.sh` (`AIRHAND_BUNDLE_ID`, display name, data path, default server, update metadata, icon/logo staging); `ios/project.yml` bundle IDs/App Group `group.app.airhand.ios`/URL scheme `airhand`/display names/usage strings/TEAM settings/fallback defaults; `SharedStore.swift` App Group fallback/data dir/notification/plist keys; `Updater.swift` asset/User-Agent; `Broadcast/SampleHandler.swift` error domain; `Native.swift` subsystem; `scripts/*` output names | Base identity + plan consumer wired in scripts (W4/W14); App Group/URL scheme/open-project fallback not derived; Xcode consumer wiring not CI-tested; signing mostly ad-hoc/empty | XcodeGen/build consumes base+overlay; App Group/URL scheme decision; signed IPA inspection (bundle IDs, App Group, display name, extension); data migration/App Group test; signing evidence |
 | Web | `client/index.html`, `client/src/locales/*`, `web/src/branding.rs` (embedded `client/build-identity.json` base + `AIRHAND_WHITE_LABEL_PLAN` override; `appInfo`, console name, default server, update metadata), `web/src/main.rs` (`AIRHAND_NAME` env), `web/src/console.rs`, `web/src/auth.rs` cookie/session domain, `web/Dockerfile`, `web/docker-compose.yml`, `client/src/lib/app-info.ts` fallback | Base identity and optional plan consumer wired (W4/W14); auth cookie/domain, deploy paths, log text and frontend fallback still hardcoded | Build/deploy reads base+overlay or documented generated output; served app-info HTML/JSON and image metadata inspection; cookie/domain migration decision |
 | Server | `server/src/main.rs` (`airhand.db`, `AIRHAND_*`, default cert SAN `airhand,localhost`), `server/src/codes.rs`, `server/src/broker/tokens.rs` domain strings, `server/Cargo.toml`, `docker-compose.yml`, release archives/images | Independent workspace; no build-setting consumer; DB name/audit path/crypto domains/artifact names hardcoded | Server config source covers DB/domain/artifact identifiers; migration test preserving key/codes; compose/image/artifact inspection |
-| Updater | Desktop `update/*` + `client/build-identity.json` `update_channel_prefix`/`update_asset_name`; Android `UpdateManifest.kt`/`Update.kt` (plan metadata in BuildConfig, runtime templates hardcoded); iOS `Updater.swift`; `.github/scripts/sign-update.mjs`; `.github/workflows/release.yml`; `airhand-update-v1`, `Airhand-update.json`, `Airhand_*` asset names, `AIRHAND_UPDATE_*` | Desktop base template + white-label brand trust wired; base asset naming legacy/no profile ID; mobile updaters consume plan metadata but lack branded manifest/runtime template support; release CI legacy names | All update endpoints read base+overlay; profile-ID naming (M2-09); signed manifest/asset naming tests per platform; old->new compatibility test; release artifact listing |
+| Updater | Desktop `update/*` + `client/build-identity.json` `update_channel_prefix`/`update_asset_name`; Android `UpdateManifest.kt`/`Update.kt`; iOS `Updater.swift`; `.github/scripts/sign-update.mjs`; `.github/workflows/release.yml`; `airhand-update-v1`, `Airhand-update.json`, `Airhand_{version}_{profile}_{target}` assets + legacy `Airhand_<version>_<target>` aliases, `AIRHAND_UPDATE_*` | Desktop base template + white-label brand trust wired; `b815a9f` profile-qualified base naming, desktop/mobile profile selection and legacy aliases wired; final template/channel/compat and base manifest shape decisions remain; white-label branded manifest/runtime template support | All update endpoints read base+overlay; final profile-ID rule verification (M2-09); signed manifest/asset naming tests per platform; old->new compatibility test; release artifact listing |
 | Installer/packaging | `client/src-tauri/windows/hooks.nsh` (uninstall/user/VDD keys, firewall/service/UI text), `linux/prerm` (`/usr/bin/airhand`), `tauri.*.conf.json` resources, `release.yml` artifact renames/release notes, Docker image/container names | Hardcoded legacy paths/keys/names; no generated installer identifiers | Installers generated from single source or explicit generated substitutions; install/upgrade/uninstall tests on clean and legacy installations; artifact/package metadata inspection |
 | Signing config | `tauri.macos.conf.json` (`signingIdentity: "-"`), `Entitlements.plist`, `ios/project.yml` (`DEVELOPMENT_TEAM`, `CODE_SIGN_*`), `build-ipa.sh`, `android/app/build.gradle.kts` keystore props, release secrets/env, `AIRHAND_UPDATE_*` | Signing settings hardcoded/optional; macOS not notarized; iOS unsigned; Android debug fallback | Confirmed owner/values; signed/notarized macOS artifact and signed iOS/Android artifacts; CI logs; no key material in repo |
-| Build/CI/tests | `.github/scripts/set-version.mjs` paths; `scripts/ci/run_matrix_cell.py` expects `airhand` binary/deps; `client/scripts/build-identity.mjs`/`white-label*.mjs`; tests/fixtures/golden values asserting `app.airhand.*`/`airhand`; `white_label.rs` validation tied to `BASE_*`; `scripts/mobile/white-label-config.test.mjs` (not CI-wired); `scripts/ci/check_rename_readiness.py` + test (preflight only, not a CI gate); `gen_inventory.py --check` needs generated `client/src/lib/riv_web.wasm` | Rename touches CI and tests; no single-source guard or completeness CI gate exists; checker is informational | Single-source checker wired into CI with allowlist; `BASE_*` sync/derivation; updated tests/fixtures; clean diff and CI pass |
+| Build/CI/tests | `.github/scripts/set-version.mjs` paths; `scripts/ci/run_matrix_cell.py` expects `airhand` binary/deps; `client/scripts/build-identity.mjs`/`white-label*.mjs`; tests/fixtures/golden values asserting `app.airhand.*`/`airhand`; `white_label.rs` validation tied to `BASE_*`; `scripts/mobile/white-label-config.test.mjs` (not CI-wired); `scripts/ci/check_identity_single_source.py` + `test_identity_single_source.py` (preflight/informational, not in `gates.py`/CI); `scripts/ci/check_rename_readiness.py` + test (preflight only, not a CI gate); `gen_inventory.py --check` needs generated `client/src/lib/riv_web.wasm` | Rename touches CI and tests; single-source preflight checker exists (`--check` 0 unexpected, 24 tests) but is not registered as a CI gate; remaining ownership gaps listed in section 4/section 7 | Promote/extend existing single-source checker into CI with allowlist; `BASE_*` derivation; updated tests/fixtures; clean diff and CI pass |
 
 ## 5. Remaining identifiers to cover in the single-source build setting
 
@@ -430,9 +471,10 @@ Proposed handling is **not applied**.
 ### 6.1 Order
 
 1. **Tracking (before work):** assign dedicated M2 work for each precondition,
-   including the profile-ID asset naming rule (R3-M5; owner M2-09 #50) and a
-   single-source checker. Keep all
-   decisions open until recorded.
+   including the profile-ID asset naming rule (R3-M5; owner M2-09 #50) and
+   promotion of the existing single-source preflight checker
+   (`scripts/ci/check_identity_single_source.py` + tests) into a CI gate
+   (M2-05). Keep all decisions open until recorded.
 2. **User-owned confirmations (gate-blocking):** complete trademark and store
    checks (section 3), resolve D1/D2/D3/D5/D6 and signing/store account owner
    (PRD-rest 20장). Record owner, date, selected value, and evidence in the
@@ -445,8 +487,10 @@ Proposed handling is **not applied**.
    decision changes it (for example audit paths or asset naming) in the owning
    task; this document does not edit PRDs.
 4. **Implementation and migration (depends on schema):** wire all surfaces in
-   section 4; add a CI single-source completeness check (and decide whether to
-   promote `scripts/ci/check_rename_readiness.py` from preflight to gate);
+   section 4; promote/extend the existing `scripts/ci/check_identity_single_source.py`
+   (+ `scripts/ci/test_identity_single_source.py`) into a CI gate and close
+   its remaining ownership gaps (and decide whether to promote
+   `scripts/ci/check_rename_readiness.py` from preflight to gate);
    implement data/config/DB/audit/OS identifier migrations; wire
    signing/notarization and release assets; update tests, fixtures, and docs.
 5. **Verification evidence (depends on implementation):** produce the evidence
@@ -465,7 +509,7 @@ Proposed handling is **not applied**.
 | D4 internal identifiers | Tech classification | OS/system/installer changes | Classification table + upgrade/uninstall migration tests |
 | D5 signing settings/ownership | Certificate/store owner decision | Signing/notarization, Android update key continuity | Signed/notarized artifacts + CI logs (no secrets in repo) |
 | D6 update asset/profile naming | D1/D5, distribution policy | Update continuity | Old->new update tests and signed release asset listing |
-| Single-source build setting + checker | D1-D6 schema decisions | Identifier single-source gate evidence | CI check PASS + artifact inspection across all surfaces; `BASE_*` sync/derivation test |
+| Single-source build setting + checker | D1-D6 schema decisions; existing preflight checker promotion (M2-05) | Identifier single-source gate evidence | `scripts/ci/check_identity_single_source.py --check` PASS + `test_identity_single_source.py` PASS + CI gate registration + artifact inspection across all surfaces; `BASE_*` derivation test |
 | Rename readiness preflight (`scripts/ci/check_rename_readiness.py`) | Appendix E rows + repo tree | Not yet a CI gate; M2-05/M2-06 evidence | `--check` report with 0 scanner/row errors, frozen list, unresolved decisions list (informational until promoted) |
 | macOS notarization / iOS signing | Signing owner/credentials | M2 gate | Notarized/stapled macOS build, signed iOS IPA, verification logs |
 | M2 packaging | Rename gate + other M2 implementation | M2 gate | PRD-3 16장 M2 gate evidence |
@@ -484,6 +528,10 @@ Proposed handling is **not applied**.
 - **Preflight scan:** `python3 scripts/ci/check_rename_readiness.py --check`
   output attached (appendix E rows parsed, frozen list, unresolved decisions).
   It is preflight/informational, not a CI gate.
+- **Identity single-source preflight:** `python3 scripts/ci/check_identity_single_source.py --check --root .`
+  output (8 checks, 0 unexpected occurrences) and
+  `python3 scripts/ci/test_identity_single_source.py` (24 tests) attached;
+  promotion to the CI gate denominator is tracked by M2-05.
 - **Migration proof:** server DB old->new and rollback; audit log chain/lock/
   grants preservation; desktop config/data/install path behavior; Android/iOS
   app data/App Group behavior; installer upgrade/uninstall of legacy
@@ -534,10 +582,20 @@ Proposed handling is **not applied**.
   `client/build-identity.json` and must stay synchronized (or be derived).
   Renaming the base product without updating those constants/validators would
   break white-label validation/tests.
-- No existing CI check implements the identifier single-source requirement.
-  `scripts/ci/check_rename_readiness.py` and its tests
+- `scripts/ci/check_identity_single_source.py` (+
+  `scripts/ci/test_identity_single_source.py`) implements the identifier
+  single-source preflight check (8 checks, `--check` 0 unexpected, 24 tests)
+  but is not yet registered in `scripts/ci/gates.py`, `.github/workflows/ci.yml`
+  or `docs/ci/CI_GATES.md`, and its tests are not CI-wired; M2-05 owns
+  promotion and remaining ownership gaps.
+- `scripts/ci/check_rename_readiness.py` and its tests
   (`scripts/ci/test_rename_readiness.py`) exist as preflight/informational
-  tooling and are not registered in `scripts/ci/gates.py` or CI.
+  rename-readiness tooling and are not registered in `scripts/ci/gates.py` or CI.
+- Rename data-migration helpers exist as opt-in APIs/CLIs/tests (`c984fd8`
+  server SQLite, `a6a9532` audit/grants) without changing default paths;
+  `docs/prd/M2-migration-design.md` (`3cb7d95`) is proposal-only and its
+  decision values remain unresolved. Rename-gate wiring and verification are
+  M2-07.
 - `docs/building.zh-CN.md` is stale after W3 (build identity section removed
   to preserve the #39/string-guard baseline); do not add Chinese lines.
 - Android/Xcode consumer wiring tests: `scripts/mobile/white-label-config.test.mjs`

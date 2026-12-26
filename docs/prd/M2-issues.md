@@ -1,6 +1,6 @@
 # M2 확산 작업 이슈 분해 (2026-12-25)
 
-기준: 정본 `PRD-1-module-foundation.md`·`PRD-2-protocol.md`·`PRD-3-policy-entitlement.md`, `PRD-rest-categories.md`(부록 E·F·18장·20장), `M0-issues.md`·`M0-issue-map.md`·`M0-gate-report.md`, `M1-gate-report.md`·`M1-approval-org-server-decision.md`(제안), `M4-entitlement-design.md`, `scripts/mobile/README.md`, 현재 코드 기준선 4d301a7.
+기준: 정본 `PRD-1-module-foundation.md`·`PRD-2-protocol.md`·`PRD-3-policy-entitlement.md`, `PRD-rest-categories.md`(부록 E·F·18장·20장), `M0-issues.md`·`M0-issue-map.md`·`M0-gate-report.md`, `M1-gate-report.md`·`M1-approval-org-server-decision.md`(제안), `M4-entitlement-design.md`, `scripts/mobile/README.md`, 현재 코드 기준선 `5caab5e`(main, 2026-12-26; `M1-gate-report.md` 스냅샷 `cafea74` 이후 커밋 반영).
 식별자는 개명 게이트 전이라 `airhand-*`를 유지한다. 개명 후 값은 부록 E가 원본이며, 이 문서는 미결 값을 대신 정하지 않는다.
 이 파일은 이슈 분해 문서이며 2026-12-26 GitHub 이슈로 등록했다(Epic #40, 자식 #41–#52). 실제 제목·라벨·생성 순서·링크는 `M2-issue-map.md`에 정리한다.
 
@@ -17,7 +17,7 @@
 
 - 15장: 두 파일럿 terminal·mic가 통과해야 M2 확산을 시작한다. bulk형 1종 `clipboard.files`는 M2 확산 전에 같은 틀로 검증한다.
 - 15장: 두 파일럿으로 검증되지 않는 항목은 bulk형 모듈(clipboard), display topology, 카메라, 서버 모듈, 상품 토큰 경로(`ui.branding`)이며 상품 토큰 경로는 M4 게이트가 맡는다. M2 문서와 게이트 보고서는 이 미검증 목록을 유지해 표기한다.
-- 16장 M1: 15장 수용 기준 전부 + agent 빌드 검사 0건 + controller 빌드 검사 0건. M1 이관 이슈 #32·#34·#36은 닫혔고 M1 원격 승인 채널 #35는 열림(조직 서버 실체 미결로 scope blocker)이다. `docs/prd/M1-gate-report.md`(2026-12-26, 스냅샷 cafea74)의 최종 판정은 **미통과(부분 충족)**다. CI run 51901868017 `m0-17-final-matrix`에서 gate-strength 6셀·controller 3셀은 통과했으나 agent 3셀은 criterion 4 위반 2건(`client/src-tauri/src`·`client/src` core.ui-shell container)으로 deferred_fail이다. 정책·감사·승인 seam, terminal/mic 수정, rate cap runtime, lifecycle dispatch, HostM1 ledger/intake는 반영됐다. 남은 공백은 agent shell 소유권, lifecycle seed hook 선언 부재, 운영 피드 외부 경계, #35 결정 제안 수용이다. M1 게이트는 아직 통과 선언 전이며 #35는 `docs/prd/M1-approval-org-server-decision.md`의 결정 제안(설정된 외부 endpoint + `ApprovalTransport` + fixture, 프로덕션 서버·HTTP binding 보류)이 수용 전이고 PRD-rest 20장의 조직 서버 실체 항목은 미결이다.
+- 16장 M1: 15장 수용 기준 전부 + agent 빌드 검사 0건 + controller 빌드 검사 0건. M1 이관 이슈 #32·#34·#36은 닫혔고 M1 원격 승인 채널 #35는 열림(조직 서버 실체 미결로 scope blocker)이다. `docs/prd/M1-gate-report.md`(2026-12-26, 스냅샷 cafea74)의 최종 판정은 **미통과(부분 충족)**다. CI run 51901868017 `m0-17-final-matrix`에서 gate-strength 6셀·controller 3셀은 통과했으나 agent 3셀은 criterion 4 위반 2건(`client/src-tauri/src`·`client/src` core.ui-shell container)으로 deferred_fail이다. 정책·감사·승인 seam, terminal/mic 수정, rate cap runtime, lifecycle pure dispatch·host 연결, HostM1 ledger/intake는 반영됐다. M1-gate-report 스냅샷 기준 남은 공백은 agent shell 소유권, lifecycle seed hook 선언 부재, 운영 피드 외부 경계, #35 결정 제안 수용이다. 다만 cafea74 이후 `acbe5f0`이 agent 컴파일 shell 파일 소유권을 정리했고(M1-gate-report 스냅샷에는 미반영, 재검증 필요), 현재 기준선 `5caab5e`에는 `b815a9f` 프로필 ID 업데이트 자산명, `3cb7d95` M2-migration-design 제안, `a6a9532` 감사 경로 이주 헬퍼, `c984fd8` 서버 DB 이주 헬퍼도 반영됐다. M1 게이트는 아직 통과 선언 전이며 #35는 `docs/prd/M1-approval-org-server-decision.md`의 결정 제안(설정된 외부 endpoint + `ApprovalTransport` + fixture, 프로덕션 서버·HTTP binding 보류)이 수용 전이고 PRD-rest 20장의 조직 서버 실체 항목은 미결이다.
 - M0-issue-map 지연·연기 추적의 `출하 0건 게이트(M1)` 전용 이슈는 미배정이며, `업데이트 자산명 프로필 ID(M2)` 전용 이슈도 미배정이다. 이 문서는 후자의 소유자를 M2-09(#50)로, 전자의 M2 게이트 집행을 M2-01(#42)·M2-08(#49)로 배정한다.
 
 **범위 분리**
@@ -57,17 +57,17 @@
 
 ### M2-01. M2 확산 전제 검증: M1 게이트 완료 확인과 clipboard.files bulk 검증
 
-- 상태: 미착수. **차단: `M1-gate-report.md` 판정 미통과(부분 충족)(M1 게이트 미통과) 및 #35 열림(결정 제안 수용 대기)**
-- 근거: PRD-3 15장 마지막 단락("두 파일럿이 통과해야 M2 확산을 시작한다", "bulk형 1종(clipboard.files)은 M2 확산 전에 같은 틀로 검증한다", 미검증 목록), PRD-3 16장 M1 행 게이트, `docs/prd/M1-gate-report.md`(판정: 미통과·부분 충족), `docs/prd/M1-approval-org-server-decision.md`(결정 제안, 수용 대기), PRD-rest 20장, PRD-1 7장 `lifecycle_hooks`, M1 이관 이슈 #32·#34·#36(닫힘)·#35(열림), M0-17·M0-20 하네스.
+- 상태: 미착수(검증 보고서 미작성). **차단: `M1-gate-report.md` 판정 미통과(부분 충족)(M1 게이트 미통과) 및 #35 열림(결정 제안 수용 대기)**. cafea74 이후 `acbe5f0`이 agent shell 소유권을 수정했고, M1 lifecycle pure dispatch·host 연결은 존재하지만 61종 seed `lifecycle_hooks`가 모두 비어 프로덕션 invocation은 0건이다.
+- 근거: PRD-3 15장 마지막 단락("두 파일럿이 통과해야 M2 확산을 시작한다", "bulk형 1종(clipboard.files)은 M2 확산 전에 같은 틀로 검증한다", 미검증 목록), PRD-3 16장 M1 행 게이트, `docs/prd/M1-gate-report.md`(판정: 미통과·부분 충족, 스냅샷 cafea74), `docs/prd/M1-approval-org-server-decision.md`(결정 제안, 수용 대기), PRD-rest 20장, PRD-1 7장 `lifecycle_hooks`, `crates/airhand-module/src/lifecycle.rs`, `client/src-tauri/src/host/lifecycle.rs`, M1 이관 이슈 #32·#34·#36(닫힘)·#35(열림), M0-17·M0-20 하네스.
 - 작업:
-  - `docs/prd/M1-gate-report.md`의 최종 판정 미통과(부분 충족)를 선행 기준선으로 삼아 잔여 공백(agent 3셀 core.ui-shell container 소유권 위반 2건, lifecycle seed hook 선언 부재, 운영 피드 외부 경계, #35 결정 제안 수용)을 M2-01 증거로 닫거나 M2 확산 차단 사유로 남긴다. 이미 해소된 gate-strength 6셀·controller 3셀 0건, rate cap 선언/런타임 강제, standalone terminal 강제 종료, lifecycle dispatch, HostM1 ledger/intake, 정책·감사·승인 seam은 M1-gate-report의 해소 증거를 인용한다. 기존 보고서를 없거나 미선언으로 취급하지 않는다. #35가 열린 동안에는 M1 게이트 통과를 선언하지 않고, `docs/prd/M1-approval-org-server-decision.md`의 결정 제안(설정된 외부 endpoint + `ApprovalTransport` + fixture; 프로덕션 서버·HTTP binding 보류)이 수용되었는지와 PRD-rest 20장 미결 상태를 구분해 명시한다.
-  - **M1 lifecycle hook 프로덕션 dispatch 공백 기록**: PRD-1 7장은 `lifecycle_hooks` M1 소비자(`OnEnable`·`OnDisable`·`OnPolicyDeny`)를 M1에 배정하지만, 현재 코드에는 M4 `OnEntitlementExpire` dispatch(`crates/airhand-module/src/entitlement/hooks.rs`)만 있고 M1 3종의 프로덕션 dispatch는 없다(매니페스트 enum·검증·생성 바인딩만 존재). 이를 M1 게이트 공백 목록에 기록하고 M2-03 구현 입력으로 넘긴다.
+  - `docs/prd/M1-gate-report.md`의 최종 판정 미통과(부분 충족)를 선행 기준선으로 삼아 잔여 공백(agent 3셀 core.ui-shell container 소유권 위반 2건 — cafea74 이후 `acbe5f0`에서 수정, 재검증 필요; lifecycle seed hook 선언 부재; 운영 피드 외부 경계; #35 결정 제안 수용)을 M2-01 증거로 닫거나 M2 확산 차단 사유로 남긴다. 이미 해소된 gate-strength 6셀·controller 3셀 0건, rate cap 선언/런타임 강제, standalone terminal 강제 종료, lifecycle pure dispatch·host 연결, HostM1 ledger/intake, 정책·감사·승인 seam은 M1-gate-report의 해소 증거와 이후 커밋(`acbe5f0`)을 인용한다. 기존 보고서를 없거나 미선언으로 취급하지 않는다. #35가 열린 동안에는 M1 게이트 통과를 선언하지 않고, `docs/prd/M1-approval-org-server-decision.md`의 결정 제안(설정된 외부 endpoint + `ApprovalTransport` + fixture; 프로덕션 서버·HTTP binding 보류)이 수용되었는지와 PRD-rest 20장 미결 상태를 구분해 명시한다.
+  - **M1 lifecycle hook seed 선언 부재 기록**: PRD-1 7장은 `lifecycle_hooks` M1 소비자(`OnEnable`·`OnDisable`·`OnPolicyDeny`)를 M1에 배정하고, 현재 pure dispatch(`crates/airhand-module/src/lifecycle.rs`)와 host 연결(`client/src-tauri/src/host/lifecycle.rs`: 모듈 토글·정책 deny 경로, sink panic 격리)이 존재한다. 다만 61종 seed manifest의 `lifecycle_hooks`가 모두 빈 목록이어서 프로덕션 dispatch invocation은 0건이다. 이를 M1 게이트 공백 목록에 기록하고 M2-03의 seed 선언·프로덕션 invocation 통합 입력으로 넘긴다.
   - `clipboard.files`를 terminal·mic와 같은 파일럿 프레임으로 검증한다: 매니페스트 등록, feature/세션 모드 게이트, capability 광고와 비활성 비트, blind 요청 거부 의미론, 정책·승인·감사 수직 절편, bulk 파일 전송 경로, 테스트 빌드/산출물 검사에서 제외 항목 부재와 공유 의존성 잔존 구분. 테스트 빌드 이름·제외 단위를 새로 만들지 여부는 M0-17 하네스 정의와 같은 형식으로 이슈 산출물에 결정한다.
   - 15장의 미검증 목록(bulk형 clipboard, display topology, 카메라, 서버 모듈, `ui.branding` 상품 토큰 경로)을 검증 보고서에 남기고, 각 항목이 M2-04·M2-08·M4 중 어디서 다뤄지는지 적는다.
   - 프런트엔드 chunk·module route 경계가 있는 `clipboard.files`는 M0-25 계약과 함께 검사한다.
 - 수용 기준:
   - [ ] `M1-gate-report.md` 미통과 판정과 미해소 항목이 인용되고, 증거(15장 terminal·mic 수용 기준 전부, agent/controller 빌드 검사 0건, CI 실행 링크)로 해소 여부가 판정되거나 #35 열림·잔여 항목이 차단 사유로 명시되어 통과 선언이 보류됨
-  - [ ] M1 lifecycle hook(`OnEnable`·`OnDisable`·`OnPolicyDeny`) 프로덕션 dispatch 공백이 M1 게이트 공백 목록과 M2-03 입력에 기록됨
+  - [ ] M1 lifecycle hook seed 선언 부재(pure dispatch·host 연결은 존재하나 61종 seed `lifecycle_hooks` 빈 목록으로 프로덕션 invocation 0건)가 M1 게이트 공백 목록과 M2-03 입력에 기록됨
   - [ ] `clipboard.files`가 같은 프레임의 항목 전부(등록·게이트·광고·거부·정책/승인/감사·bulk 경로·산출물)에서 통과하고, 제외/공유 구분이 테스트 빌드 검사에 반영됨
   - [ ] terminal·mic 파일럿의 기존 수용 기준과 6개 테스트 빌드 셀이 회귀 없음
   - [ ] 15장 미검증 목록이 보고서에 남고 M2/M4 담당 이슈가 매핑됨
@@ -97,15 +97,15 @@
 
 ### M2-03. M2 소비자 필드 구현: 서명 매니페스트·설정/데이터 마이그레이션·assets/services·data_retention(+ shared_data M2 소비자)
 
-- 상태: 미착수. **부분 차단: 매니페스트 서명 필드 형식 errata 및 서명 키 운용 결정 필요**
-- 근거: PRD-1 7장 소비자 없는 필드 단계 배정 표(`settings_version`, `data_version`, `migration`, `assets`, `services`, `data_retention`, 매니페스트 서명 배포·검증 실패의 첫 소비 단계가 M2; `shared_data`는 M1 `core.identity` 페어링과 M2 `devices.address-book`·`core.controller` 소비), PRD-1 7장 "매니페스트 서명 배포"·"설정 스키마 없는 모듈"·"제거 폐쇄"·"모듈 비활성화는 데이터를 지우지 않는다"·"설정/데이터 마이그레이션/롤백" 규칙, PRD-1 4장·7장 `lifecycle_hooks`, PRD-3 16장 M2 "프로필 패키징", `docs/prd/M1-gate-report.md`(미통과·부분 충족), 현재 코드(`crates/airhand-module/src/entitlement/hooks.rs`에 M4 `OnEntitlementExpire` dispatch만 존재).
+- 상태: 미착수(부분 반영: M1 lifecycle pure dispatch·host 연결 존재, seed hook 선언·프로덕션 invocation 통합 잔여). **부분 차단: 매니페스트 서명 필드 형식 errata 및 서명 키 운용 결정 필요**
+- 근거: PRD-1 7장 소비자 없는 필드 단계 배정 표(`settings_version`, `data_version`, `migration`, `assets`, `services`, `data_retention`, 매니페스트 서명 배포·검증 실패의 첫 소비 단계가 M2; `shared_data`는 M1 `core.identity` 페어링과 M2 `devices.address-book`·`core.controller` 소비), PRD-1 7장 "매니페스트 서명 배포"·"설정 스키마 없는 모듈"·"제거 폐쇄"·"모듈 비활성화는 데이터를 지우지 않는다"·"설정/데이터 마이그레이션/롤백" 규칙, PRD-1 4장·7장 `lifecycle_hooks`, PRD-3 16장 M2 "프로필 패키징", `docs/prd/M1-gate-report.md`(미통과·부분 충족), 현재 코드(`crates/airhand-module/src/lifecycle.rs` M1 pure dispatch, `client/src-tauri/src/host/lifecycle.rs` host 연결, `crates/airhand-module/src/entitlement/hooks.rs` M4 `OnEntitlementExpire` dispatch; 61종 seed `lifecycle_hooks`는 빈 목록).
 - 작업:
   - **매니페스트 서명 배포**: 릴리스 서명 키로 매니페스트를 서명하고, 검증 실패 시 해당 매니페스트를 적용하지 않으며 `temporarily_unavailable`로 표시하고 감사에 남긴다. 스키마 필드가 아직 없으므로 필드 형식·서명 대상·검증 실패 처리를 PRD-1 errata 제안으로 동결한 뒤 구현한다(M2-E01과 연결).
   - **설정·데이터 마이그레이션**: `settings_version`/`data_version`/`migration`(ManifestMigrationRef 경로 포함)을 모듈 로더에서 실행한다. `settings_version`/`data_version`이 오르면 마이그레이션 경로가 필수이고, 실패 시 이전 데이터로 롤백하고 모듈을 `temporarily_unavailable`로 두며 감사에 남긴다. 비활성 모듈의 데이터도 마이그레이션 대상이다. 다운그레이드 시 데이터 처리(읽기 전용 또는 백업 후 초기화)를 선언·집행한다.
   - **자산·서비스 수명주기**: `assets`(Driver/Helper/Installer)와 `services`(Accessibility/Foreground/Broadcast/SystemService)의 설치·제거 수명주기를 설치 프로그램·모듈 로더에 연결한다. 프로필 교체 시 잔존 자산 제거는 설치 프로그램 책임(PRD-1 7장)이며 M2-08 패키징과 공동 검증한다.
   - **데이터 보존**: `data_retention`은 61종 시드 기본값 `KeepOnDisable`을 소비한다. 모듈 비활성화는 데이터를 지우지 않고, 삭제는 `data_retention` 정책과 사용자 명시 동작으로만 한다. 사용자 삭제 경로와 테스트를 만든다.
   - **공유 데이터**: PRD-1 7장 배정표에서 `shared_data`는 M1(`core.identity` 페어링)이 첫 소비이고 M2는 `devices.address-book`(주소록)·`core.controller`(레이아웃) 소비자다. M2-03은 M2 소비자 부분의 소유·버전·마이그레이션을 구현하고 M1 페어링 경계를 넘지 않는다.
-  - **M1 lifecycle hook 프로덕션 dispatch**: PRD-1 7장 `lifecycle_hooks`의 M1 소비자(`OnEnable`·`OnDisable`·`OnPolicyDeny`)는 현재 프로덕션 dispatch가 없고 코드에는 M4 `OnEntitlementExpire` dispatch(`crates/airhand-module/src/entitlement/hooks.rs`)만 있다(매니페스트 enum·검증·생성 바인딩만 존재). M2-03에서 M1 산출물을 재사용해 프로덕션 dispatch를 구현·배선하고(모듈 활성/비활성·정책 deny·프로필 교체 경로) 통합 테스트로 고정한다. M4 `OnEntitlementExpire` dispatch는 회귀 없이 유지한다.
+  - **M1 lifecycle hook seed 선언·프로덕션 invocation**: PRD-1 7장 `lifecycle_hooks`의 M1 소비자(`OnEnable`·`OnDisable`·`OnPolicyDeny`) pure dispatch(`airhand_module::lifecycle`)와 host 연결(`client/src-tauri/src/host/lifecycle.rs`의 `LifecycleDispatcher`: 모듈 활성/비활성·정책 deny 경로, sink panic 격리)은 이미 존재한다. 남은 작업은 61종 seed manifest의 `lifecycle_hooks` 선언을 실제 소비자에 맞게 채우고(현재 전부 빈 목록이라 프로덕션 invocation 0건), seed·생성 바인딩·manifest 드리프트 검사를 갱신하며, 프로덕션 dispatch invocation이 모듈 활성/비활성·정책 deny·프로필 교체 경로에서 발생하는지 통합 테스트로 고정하는 것이다. M4 `OnEntitlementExpire` dispatch는 회귀 없이 유지한다.
 - 사용자 결정 대기: 매니페스트 서명 필드 형식·서명 키 소유/보관(릴리스 서명 키), 사용자 데이터 삭제 UX 문구·정책의 제품 결정이 필요한 부분, 다운그레이드 시 읽기 전용/백업 초기화 중 선택이 필요한 모듈.
 - 수용 기준:
   - [ ] PRD-1 7장 소비자 없는 필드 표에서 첫 소비 단계가 M2인 4개 묶음(`settings_version`/`data_version`/`migration`, `assets`/`services`, `data_retention`, 매니페스트 서명 배포·검증 실패)과 M1/M2 공유 필드 `shared_data`의 M2 소비자(주소록·레이아웃)에 각각 구현·테스트가 있음
@@ -113,10 +113,10 @@
   - [ ] 마이그레이션 성공·실패 롤백·비활성 모듈 데이터 이주·다운그레이드 처리가 픽스처 테스트로 통과하고, 실패 시 이전 데이터 보존이 확인됨
   - [ ] 프로필 교체 시 이전 프로필의 잔존 자산·서비스 제거가 테스트로 확인됨(M2-08 패키징과 공동 증거)
   - [ ] `data_retention`과 `shared_data`의 M2 소비자(주소록·레이아웃)가 시드 값과 어긋나지 않고, 모듈 비활성화만으로 데이터가 삭제되지 않음
-  - [ ] `lifecycle_hooks` M1 소비자(`OnEnable`·`OnDisable`·`OnPolicyDeny`)의 프로덕션 dispatch가 구현되어 모듈 활성/비활성·정책 deny·프로필 교체 경로 통합 테스트로 고정되고, M4 `OnEntitlementExpire` dispatch가 회귀 없음
+  - [ ] `lifecycle_hooks` M1 소비자(`OnEnable`·`OnDisable`·`OnPolicyDeny`)의 seed 선언이 채워져 프로덕션 dispatch invocation이 발생하고(현재 61종 모두 빈 목록), 모듈 활성/비활성·정책 deny·프로필 교체 경로 통합 테스트로 고정되며, M4 `OnEntitlementExpire` dispatch가 회귀 없음
 - 의존: M2-E01(서명 필드·키 운용 errata), M2-02(런타임 등록), M0-02, M0-04, M0-07, M0-08, M0-17, M1 #34(감사 저장). 크기: L(3묶음 2–3 PR 분할: 서명+마이그레이션, 자산/서비스, 데이터 보존+공유 데이터). 게이트: 범위완료(M2-07·M2-08·M2-11 입력).
 - 기존 이슈 관계: #33(M4 화이트라벨 빌드의 `ui.branding`·브랜드 업데이트 키와 매니페스트 서명은 별개 계층, 키·스키마 혼동 금지), #35(M1 원격 승인·조직 서버 실체와 `temporarily_unavailable`/감사 기록 연동 시 조정), #37(R3-M8 정책 입력 provenance는 이 이슈 범위 밖), #39(무관).
-- 검증 명령·증거: `cargo test --workspace`, 모듈 로더·마이그레이션·서명 매니페스트·프로필 교체 통합 테스트 출력, `python3 scripts/ci/run_gates.py --out-dir ci-artifacts/gates`, `python3 docs/prd/check_appendices.py docs/prd`, 테스트 픽스처와 결과 보고서.
+- 검증 명령·증거: `cargo test --workspace`, 모듈 로더·마이그레이션·서명 매니페스트·프로필 교체·lifecycle hook 통합 테스트 출력, `python3 crates/airhand-module/scripts/generate_seed_manifests.py --check`, `python3 crates/airhand-module/scripts/generate_registry_bindings.py --check`, `python3 scripts/ci/run_gates.py --baseline-ref main --out-dir ci-artifacts/gates`, `python3 docs/prd/check_appendices.py docs/prd`, 테스트 픽스처와 결과 보고서.
 
 ### M2-04. capability 계약 테스트 확장 (M2 게이트)
 
@@ -141,29 +141,30 @@
 
 ### M2-05. 식별자 단일 출처 완성과 단일 출처 검사 게이트
 
-- 상태: 미착수. **부분 차단: 미결 식별자 값은 M2-06에서 치환하며, 구조는 현재 airhand 값으로 완성 가능(M2-02 비의존)**
-- 근거: PRD-3 16장 M2 내용·게이트("식별자는 빌드 설정 한 곳에서만 읽는다, 부록 F", "식별자 단일 출처 검사(리브랜딩 전제)"), PRD-1 0장 1항(개명 게이트·wire 문자열 동결·env 병행 수용 예외), PRD-rest 부록 E·F, `M4-entitlement-design.md` 3·4·7장, `client/build-identity.json`, `scripts/mobile/README.md`, `scripts/ci/check_rename_readiness.py`(preflight).
+- 상태: 부분 착수(preflight 검사기·테스트 존재, CI 게이트 승격 전). **부분 차단: 미결 식별자 값은 M2-06에서 치환하며, 구조는 현재 airhand 값으로 완성 가능(M2-02 비의존)**
+- 근거: PRD-3 16장 M2 내용·게이트("식별자는 빌드 설정 한 곳에서만 읽는다, 부록 F", "식별자 단일 출처 검사(리브랜딩 전제)"), PRD-1 0장 1항(개명 게이트·wire 문자열 동결·env 병행 수용 예외), PRD-rest 부록 E·F, `M4-entitlement-design.md` 3·4·7장, `client/build-identity.json`, `scripts/mobile/README.md`, `scripts/ci/check_identity_single_source.py`(+ 테스트 `scripts/ci/test_identity_single_source.py`), `scripts/ci/check_rename_readiness.py`(preflight).
 - 작업:
   - 부록 F의 빌드 설정 항목(표시 이름, 아이콘·로고, 색상, 번들 ID·applicationId, 설정·데이터 경로, 서비스·가상 장치 식별자, 업데이트 채널·자산명, 기본 서버 주소)을 **기본 신원 문서 `client/build-identity.json` + 화이트라벨 overlay** 구조로 읽도록 완성한다. 기본 환경은 W3의 `client/build-identity.json`을 기준 값으로 쓰고, 개명 값 치환은 M2-06 개명 게이트가 이 기준 문서와 overlay 스키마에서 수행하게 한다.
-  - 완료된 산출물을 재사용한다: W3 데스크톱 기본 신원(`client/build-identity.json`, `airhand-build-identity`, `client/src-tauri/build.rs`, `client/scripts/build-identity.mjs`, `client/scripts/white-label-tauri.mjs`)과 W4/W14 모바일·web 소비(`scripts/mobile/white-label-config.mjs`, Android Gradle, iOS build scripts, `web/src/branding.rs`, `AIRHAND_WHITE_LABEL_PLAN`·`AIRHAND_WHITE_LABEL_ROOT`·`AIRHAND_BUILD_IDENTITY`·`airhand.whiteLabelPlan`·`airhand.buildIdentity`), M4 #33의 화이트라벨 로더·스키마(`WhiteLabelConfig`, `airhand-entitlement::white_label`, `airhand-white-label-build`, `AIRHAND_WHITE_LABEL_CONFIG`). 기본 신원과 화이트라벨 overlay는 별도 계층이며(기본 문서를 대체하는 두 번째 기본 원본을 만들지 않음), 다만 `crates/airhand-module/src/entitlement/white_label.rs`의 `BASE_*` 상수는 아직 `client/build-identity.json` 값을 중복 보유하므로 M2-05에서 파생 또는 엄격한 동기화 검사로 정리한다. P8 고지(제작사 `sqlpxc`, MIT 저작권·허가 고지, 실제 앱 식별 정보)는 브랜드·기본판 모두 고정으로 유지한다.
-  - 소비 지점 전수(남은 항목 포함): 데스크톱(Tauri `productName`/`identifier`는 W3 생성 override, `build_info`, 앱 정보, 데이터·설정 경로, 서비스·가상 장치 식별자, 기본 서버, 업데이트 이름 — `BASE_*` 상수 정리), Android(`namespace`·debug `.debug` 접미사·TV banner·in-app 아이콘·런타임 업데이트 템플릿은 아직 하드코딩), iOS(App Group `group.app.airhand.ios`·URL scheme `airhand`·`ios/project.yml` fallback·서명·`Updater` 런타임 템플릿), 웹 인증 realm/cookie/domain·배포 경로·로그 문구, 서버(설정 경로·DB·인증서 SAN·감사 경로 중 설정 대상·배포 산출물), 설치 프로그램/패키징(`hooks.nsh`, `linux/prerm`, 릴리스 산출물 이름), `.github/scripts/set-version.mjs`·`sign-update.mjs`·`release.yml`, 감사 로그 경로(PRD-3 형식 동결표, 구현이 이미 존재하므로 M2-06은 이주 규칙 결정), 릴리스 산출물 이름·프로필 ID(M2-09).
-  - **식별자 단일 출처 검사**를 CI 게이트로 만든다: 보호 대상 식별자 리터럴이 기본 신원·overlay·생성 산출물·허용 목록 밖에 나타나면 실패한다. 허용 목록은 동결 wire/persisted 문자열(ALPN `airhand/1`·`airhand-direct/1`, Noise prologue, 페어링/PAKE/세션 키 레이블, persisted DPAPI entropy, PRD-1 0장 1항), 1개 메이저 env/도메인 병행 수용 코드, 역사 문서·테스트 픽스처, 마이그레이션 호환 코드로 명시한다. 리터럴 중복 주입과 생성물 불일치의 음성 테스트를 둔다. `scripts/ci/check_rename_readiness.py`(+ `scripts/ci/test_rename_readiness.py`)는 현재 preflight/informational이며 CI 게이트가 아니므로, 참고 산출물로 연결하고 별도 CI 게이트 등록 여부를 결정한다.
+  - 완료된 산출물을 재사용한다: W3 데스크톱 기본 신원(`client/build-identity.json`, `airhand-build-identity`, `client/src-tauri/build.rs`, `client/scripts/build-identity.mjs`, `client/scripts/white-label-tauri.mjs`)과 W4/W14 모바일·web 소비(`scripts/mobile/white-label-config.mjs`, Android Gradle, iOS build scripts, `web/src/branding.rs`, `AIRHAND_WHITE_LABEL_PLAN`·`AIRHAND_WHITE_LABEL_ROOT`·`AIRHAND_BUILD_IDENTITY`·`airhand.whiteLabelPlan`·`airhand.buildIdentity`), M4 #33의 화이트라벨 로더·스키마(`WhiteLabelConfig`, `airhand-entitlement::white_label`, `airhand-white-label-build`, `AIRHAND_WHITE_LABEL_CONFIG`). 기본 신원과 화이트라벨 overlay는 별도 계층이며(기본 문서를 대체하는 두 번째 기본 원본을 만들지 않음), 다만 `crates/airhand-module/src/entitlement/white_label.rs`의 `BASE_*` 상수는 아직 `client/build-identity.json` 값을 중복 보유하므로 M2-05에서 파생 정리를 완료한다(현재 preflight 검사기가 동기화 자체는 검사한다). P8 고지(제작사 `sqlpxc`, MIT 저작권·허가 고지, 실제 앱 식별 정보)는 브랜드·기본판 모두 고정으로 유지한다.
+  - 소비 지점 전수(남은 항목 포함): 데스크톱(Tauri `productName`/`identifier`는 W3 생성 override, `build_info`, 앱 정보, 데이터·설정 경로, 서비스·가상 장치 식별자, 기본 서버, 업데이트 이름 — `BASE_*` 상수 파생 정리), Android(`namespace`·debug `.debug` 접미사·TV banner·in-app 아이콘·런타임 업데이트 템플릿은 아직 하드코딩), iOS(App Group `group.app.airhand.ios`·URL scheme `airhand`·`ios/project.yml` fallback·서명·`Updater` 런타임 템플릿), 웹 인증 realm/cookie/domain·배포 경로·로그 문구, 서버(설정 경로·DB·인증서 SAN·감사 경로 중 설정 대상·배포 산출물), 설치 프로그램/패키징(`hooks.nsh`, `linux/prerm`, 릴리스 산출물 이름), `.github/scripts/set-version.mjs`·`sign-update.mjs`·`release.yml`, 감사 로그 경로(PRD-3 형식 동결표, 구현이 이미 존재하므로 M2-06은 이주 규칙 결정), 릴리스 산출물 이름·프로필 ID(M2-09).
+  - **기존 식별자 단일 출처 검사기 재사용·CI 게이트 승격**: `scripts/ci/check_identity_single_source.py`(+ 테스트 `scripts/ci/test_identity_single_source.py`)가 이미 기본 신원 스키마·값, Tauri 정적 fallback, `white_label.rs` `BASE_*` 동기화, 모바일 resolver·web branding 파생, iOS App Group/URL scheme/fallback, Android namespace·debug 접미사·archive·update 템플릿, 릴리스 매니페스트·staging·산출물 이름 파생을 검사하고, 하드코딩된 기본 신원 리터럴 스캔과 동결 wire/persisted 허용 목록을 갖는다. 현재 `--check`는 unexpected 0건으로 통과하고 테스트 24개가 통과하지만 preflight/informational이며 `scripts/ci/gates.py`·`.github/workflows/ci.yml`·`docs/ci/CI_GATES.md`에 등록되지 않았다. M2-05는 새 중복 검사기를 만들지 않고 이 검사기와 테스트를 확장해 `--check`를 실제 CI 게이트로 승격·등록하고, 남은 소유권 공백(서버 설정·DB·인증서 SAN·토큰 도메인, 감사 경로, 설치 프로그램·패키징·릴리스 산출물 이름, 빌드 서명 설정, OS/서비스/가상 장치 식별자, 웹 인증 cookie/domain·로그 문구, 모바일 업데이터 런타임 템플릿, Cargo 패키지·바이너리·문자열)을 검사 대상에 포함하거나 명시적 허용 목록·후속 소유자로 분류한다. 허용 목록은 동결 wire/persisted 문자열(ALPN `airhand/1`·`airhand-direct/1`, Noise prologue, 페어링/PAKE/세션 키 레이블, persisted DPAPI entropy, PRD-1 0장 1항), 1개 메이저 env/도메인 병행 수용 코드, 역사 문서·테스트 픽스처, 마이그레이션 호환 코드로 명시한다. 리터럴 중복 주입·생성물 불일치·검사기 누락의 음성 테스트를 둔다. `scripts/ci/check_rename_readiness.py`(+ `scripts/ci/test_rename_readiness.py`)는 개명 대상 스캔 preflight로 참고 연결하고 별도 CI 게이트 등록 여부를 결정한다.
   - 빌드 서명 설정(Gradle 속성 `airhand.keystore`·`airhand.keyAlias`·`airhand.keyPassword`·`airhand.keystorePassword`·`airhand.server`·`airhand.serverFp`)은 부록 E 미결 이름을 사용자 결정 후 설정 한 곳에서 읽도록 배선한다(키 자료 자체는 옮기지 않음, M2-06·M2-08과 조정).
 - 사용자 결정 대기: 빌드 서명 설정 속성 이름(부록 E 미결), 데이터·감사 경로의 최종 값(부록 E·PRD-rest 20장), 기본판과 화이트라벨이 완전히 같은 스키마를 쓰는지 여부는 #33 소유자와 설계 합의 대상(기본 신원 + overlay 원칙은 고정; `BASE_*` 동기화 방식 포함), 화이트라벨 지원 플랫폼 범위(PRD-rest 20장; W4/W14 배선과 조정, M2-E01 기록).
 - 수용 기준:
   - [ ] 부록 F의 모든 설정 항목이 기본 신원 `client/build-identity.json` + 화이트라벨 overlay에 존재하고, 데스크톱·Android·iOS·웹·서버·스크립트 소비 지점이 생성/파생 상수를 읽으며, `white_label.rs` `BASE_*`가 기본 신원과 파생·동기화됨
   - [ ] 기준선에서 기본 신원 값은 현재 `airhand` 값과 동일하고, 한 곳을 바꾸면 모든 파생 산출물이 함께 바뀌는 교차 대상 테스트가 있음
-  - [ ] 식별자 단일 출처 검사가 실제 CI 게이트로 등록되어 저장소에서 통과하고, 중복 리터럴 주입·생성물 불일치 음성 테스트에서 실패함
+  - [ ] 기존 `scripts/ci/check_identity_single_source.py`(+ 테스트)가 확장되어 `--check`가 실제 CI 게이트(`scripts/ci/gates.py`·CI 워크플로·`docs/ci/CI_GATES.md`)로 등록되어 저장소에서 통과하고, 중복 리터럴 주입·생성물 불일치·검사기 누락 음성 테스트에서 실패함
+  - [ ] 남은 소유권 공백(서버/감사/설치/서명/OS 식별자 등)이 검사 대상·허용 목록·후속 소유자로 빠짐없이 분류됨
   - [ ] wire/persisted 문자열 동결 목록(`airhand/1`, `airhand-direct/1`, Noise/페어링/PAKE/세션 키 레이블, persisted DPAPI entropy)과 env/도메인 병행 수용 허용 목록이 명시되어 검사가 오탐하지 않음
   - [ ] #33 화이트라벨 로더·빌드 경로·P8 고지·업데이트 브랜드 신뢰 테스트가 회귀 없이 통과하고, 기본 신원+overlay 설정 스키마 호환성과 Android/Xcode 소비 배선 검증 방법이 문서화됨
 - 의존: M2-E01(설정 항목·결정 기록), 기존 M4 #33 산출물(W3/W4/W14 완료분 포함 로더·빌드 경로 재사용·조정). M2-02와 독립(병행 가능). 크기: L(2–3 PR: 스키마·데스크톱·`BASE_*` 정리, Android/iOS/web/server/installer, 검사 게이트). 게이트: **게이트**(M2 게이트 "식별자 단일 출처 검사", 리브랜딩 전제).
 - 기존 이슈 관계: #33(M4와 직접 겹침: W3 기본 신원·W4/W14 모바일/web 배선 완료분 위에 남은 통합 항목을 조정하고 M2-05가 `BASE_*` 동기화·서버/설치/서명 배선·검사 게이트를 완료; #33은 호스팅 발급·테마 UI·브랜드별 릴리스 잡 등 M4 범위로 열린 상태 유지), #35(무관), #37(R3-M5 소유 M2-09(#50)), #39(UI 로케일 문자열 치환은 M2-06·#39에서 조정, 이 이슈는 제품명 소스 배선까지).
-- 검증 명령·증거: `cargo test --workspace`, `cargo test -p airhand-entitlement`, `cargo test -p airhand-module`, `cd client && npm test`, `node --test scripts/mobile/white-label-config.test.mjs`, `node --test .github/scripts/sign-update.test.mjs`, `python3 scripts/ci/check_rename_readiness.py --check`, 신규 단일 출처 검사 명령과 `python3 scripts/ci/run_gates.py --list` 등록 확인, 교차 대상 테스트 출력, `python3 docs/prd/check_appendices.py docs/prd`.
+- 검증 명령·증거: `cargo test --workspace`, `cargo test -p airhand-entitlement`, `cargo test -p airhand-module`, `cd client && npm test`, `node --test scripts/mobile/white-label-config.test.mjs`, `node --test .github/scripts/sign-update.test.mjs`, `python3 scripts/ci/check_identity_single_source.py --check --root .`, `python3 scripts/ci/test_identity_single_source.py`, `python3 scripts/ci/check_rename_readiness.py --check`, `python3 scripts/ci/run_gates.py --list` 등록 확인과 `python3 scripts/ci/run_gates.py --baseline-ref main --out-dir ci-artifacts/gates`, 교차 대상 테스트 출력, `python3 docs/prd/check_appendices.py docs/prd`.
 
 ### M2-06. 개명 게이트 집행 (부록 E + 상표·스토어 확인)
 
 - 상태: 미착수. **차단: 사용자 결정 및 상표·스토어 확인 대기**
-- 근거: PRD-1 0장 1항(개명 시점은 M2 패키징 전 개명 게이트 1회; 게이트 조건은 부록 E 교체 대상 완료(미결 항목은 사용자 결정 뒤 확정)와 상표·스토어 확인 완료; 식별자 단일 출처; wire 문자열 동결; env 예외), PRD-rest 부록 E 전체·부록 F, PRD-3 16장 M2 "리브랜딩(G1)", PRD-1 6장 승인 서명 도메인, `scripts/ci/check_rename_readiness.py`(preflight, tests `scripts/ci/test_rename_readiness.py`), `M2-preconditions.md` 2.4·5장 동결/파생 목록.
+- 근거: PRD-1 0장 1항(개명 시점은 M2 패키징 전 개명 게이트 1회; 게이트 조건은 부록 E 교체 대상 완료(미결 항목은 사용자 결정 뒤 확정)와 상표·스토어 확인 완료; 식별자 단일 출처; wire 문자열 동결; env 예외), PRD-rest 부록 E 전체·부록 F, PRD-3 16장 M2 "리브랜딩(G1)", PRD-1 6장 승인 서명 도메인, `scripts/ci/check_rename_readiness.py`(preflight, tests `scripts/ci/test_rename_readiness.py`), `M2-preconditions.md` 2.4·5장 동결/파생 목록, `docs/prd/M2-migration-design.md`(제안, 3cb7d95).
 - 작업:
   - M2-05 식별자 단일 출처 검사 통과와 M2-E01 결정 기록을 선행 조건으로 확인한 뒤, 부록 E 교체 표를 행 단위로 집행한다. 각 행의 현재 위치·개명 후 값·교체 방식·동결 예외를 게이트 보고서 표로 대조한다.
   - 제품명 `Airhand`→`Rete`(Tauri `productName`, UI 문구는 en·ko 리소스 기준), Rust 패키지·라이브러리(`airhand-*`→`rete-*`, 게이트 전 신규 `airhand-module`은 게이트 후 `rete-module`), 앱 식별자(결정된 번들 ID·applicationId·iOS 식별자), 서버 DB 파일명(결정된 값과 이주 규칙), 환경 변수 `AIRHAND_*`→`RETE_*`(1개 메이저 동안 구 이름·신 이름 병행 읽기, 신 이름 우선), 서명·파생 도메인 문자열 `airhand-*-v1`→`rete-*-v1`(게이트 후 1개 메이저 이중 수용, 승인 서명 도메인 포함), 감사 로그 경로(구현이 이미 존재하므로 이주 규칙, 결정값), 내부 식별자(`airhand.single-instance.{}`, `airhand-clipfiles`, `airhand-virtual-display`, `airhand-privacy-input`, `airhand-truecolor`, `airhand-begin`, `airhand-done` 등은 항목별 wire 노출 여부 확인 후 교체·동결 예외 분류), 업데이트 설정·자산명(`rete` 계열 + 프로필 ID, M2-09), 빌드 서명 설정(결정된 속성 이름, 서명 키 자료 이전 없음), UI·로케일 문자열.
@@ -182,16 +183,16 @@
   - [ ] M4 상품 토큰·업데이트 관련 도메인·자산 테스트(#33)가 이중 수용 규칙과 모순되지 않음
 - 의존: M2-05(단일 출처·검사), M2-E01(결정 기록), 사용자 결정·상표/스토어 확인, M4 #33 조정. 크기: L(단일 PR 불가: 기계적 패키지·크레이트 개명 PR, 도메인·env 병행 수용 PR, 서버 DB·내부 식별자 PR 등 순차 분할). 게이트: **게이트**(개명 게이트, M2 패키징 전).
 - 기존 이슈 관계: #33(M4 상품 토큰 도메인·업데이트 형식·화이트라벨 빌드 설정과 조정; 개명 후 M4 빌드가 Rete 설정을 소비), #39(중국어 제거·로케일 분리 별도 트랙; M2는 로케일 모듈 분리를 하지 않고 en·ko 리소스 개명을 우선하며 zh 처리만 조정, #39 미완은 M2 게이트 비차단), #37(R3-M5 로케일 분리·자산명 추적과 연결, M2 자산명은 M2-09), #35(무관).
-- 검증 명령·증거: 개명 게이트 보고서, `python3 scripts/ci/check_rename_readiness.py --check` preflight 출력과 `python3 scripts/ci/test_rename_readiness.py`(체커는 preflight/informational, CI 게이트 아님), 단일 출처 검사 명령, `rg`/검사 스크립트 구 식별자 잔존 대조, 핸드셰이크·env·도메인 이중 수용 테스트 출력, `cargo test --workspace`, `cd client && npm test`, `node --test .github/scripts/sign-update.test.mjs`, `cargo test -p airhand-entitlement`, `python3 docs/prd/check_prd_consistency_v5.py docs/prd`, `python3 docs/prd/check_appendices.py docs/prd`, `python3 docs/prd/gen_inventory.py --check`(clean checkout: `cd client && npm ci --no-audit --no-fund && node scripts/build-riv-web.mjs` 선행, 2장 참조), `python3 scripts/string_guard.py`, Android/iOS 해당 테스트.
+- 검증 명령·증거: 개명 게이트 보고서, `python3 scripts/ci/check_rename_readiness.py --check` preflight 출력과 `python3 scripts/ci/test_rename_readiness.py`(체커는 preflight/informational, CI 게이트 아님), `python3 scripts/ci/check_identity_single_source.py --check --root .`와 `python3 scripts/ci/test_identity_single_source.py`, `rg`/검사 스크립트 구 식별자 잔존 대조, 핸드셰이크·env·도메인 이중 수용 테스트 출력, `cargo test --workspace`, `cd client && npm test`, `node --test .github/scripts/sign-update.test.mjs`, `cargo test -p airhand-entitlement`, `python3 docs/prd/check_prd_consistency_v5.py docs/prd`, `python3 docs/prd/check_appendices.py docs/prd`, `python3 docs/prd/gen_inventory.py --check`(clean checkout: `cd client && npm ci --no-audit --no-fund && node scripts/build-riv-web.mjs` 선행, 2장 참조), `python3 scripts/string_guard.py`, Android/iOS 해당 테스트.
 
 ### M2-07. 리브랜딩 데이터 마이그레이션 검증 (M2 게이트)
 
-- 상태: 미착수. **차단: M2-06 결정값 및 M2-E01 이주 규칙 대기**
-- 근거: PRD-3 16장 M2 게이트 "리브랜딩 데이터 마이그레이션 검증", PRD-rest 부록 E(서버 DB·환경 변수·서명 도메인·감사 로그 경로·빌드 설정·내부 식별자 행), PRD-1 7장(마이그레이션 실패 시 이전 데이터 롤백·`temporarily_unavailable`, 비활성 모듈 데이터도 마이그레이션 대상, `settings_version`/`data_version` 상승 시 마이그레이션 경로 필수, 다운그레이드 데이터 처리 선언, 모듈 비활성화는 데이터를 지우지 않음), PRD-3 형식 동결표 감사 저장 경로, PRD-3 9장 서명 도메인.
+- 상태: 부분 착수(서버 DB·감사 경로 이주 헬퍼는 opt-in으로 존재, 기본 경로·개명 결정값은 미변경). **차단: M2-06 결정값 및 M2-E01 이주 규칙 대기**
+- 근거: PRD-3 16장 M2 게이트 "리브랜딩 데이터 마이그레이션 검증", PRD-rest 부록 E(서버 DB·환경 변수·서명 도메인·감사 로그 경로·빌드 설정·내부 식별자 행), PRD-1 7장(마이그레이션 실패 시 이전 데이터 롤백·`temporarily_unavailable`, 비활성 모듈 데이터도 마이그레이션 대상, `settings_version`/`data_version` 상승 시 마이그레이션 경로 필수, 다운그레이드 데이터 처리 선언, 모듈 비활성화는 데이터를 지우지 않음), PRD-3 형식 동결표 감사 저장 경로, PRD-3 9장 서명 도메인, `docs/prd/M2-migration-design.md`(제안, 3cb7d95), 기존 이주 헬퍼(`server/src/db_migrate.rs`·`server/DB_MIGRATION.md`, `crates/airhand-audit/src/migrate.rs`·`airhand-audit-migrate`).
 - 작업:
   - M2-06 결정값에 대해 이주·호환 검증을 구현·픽스처 테스트한다. 각 행은 이전 값→새 값/N/A, 결정 근거, 이주 메커니즘, 백업·롤백, 테스트, 픽스처, 런타임 확인을 표로 남긴다.
-  - **서버 DB**: `airhand.db`→결정 파일명. 기존 제어 코드 바인딩·폐기 데이터 보존, 최초 기동 시 이주(또는 명시 도구), 멱등성, 실패 시 이전 파일 롤백, 조용한 새 DB 생성 금지.
-  - **감사 로그**: 시스템 경로(`%ProgramData%\airhand\audit.log`, `/Library/Application Support/airhand/audit.log`, `/var/lib/airhand/audit.log`)와 사용자 데이터 디렉터리 경로를 결정값으로 이주·전환. 해시 체인 연속성·부분 쓰기 복구·권한(0600 등)·실패 롤백을 검증하고, 기존 M1 저장소 테스트·코퍼스와 호환됨을 증명한다.
+  - **서버 DB**: `airhand.db`→결정 파일명. 기존 제어 코드 바인딩·폐기 데이터 보존, 최초 기동 시 이주(또는 명시 도구), 멱등성, 실패 시 이전 파일 롤백, 조용한 새 DB 생성 금지. cafea74 이후 `c984fd8`의 opt-in 헬퍼(`server/src/db_migrate.rs`, CLI `--migrate-db <LEGACY> <TARGET>`, `AIRHAND_DB_MIGRATE_FROM`, 테스트 `server/tests/db_migrate_cli.rs`)를 재사용·검증하고 기본 `airhand.db`/env는 결정 전까지 유지한다.
+  - **감사 로그**: 시스템 경로(`%ProgramData%\airhand\audit.log`, `/Library/Application Support/airhand/audit.log`, `/var/lib/airhand/audit.log`)와 사용자 데이터 디렉터리 경로를 결정값으로 이주·전환. 해시 체인 연속성·부분 쓰기 복구·권한(0600 등)·실패 롤백을 검증하고, 기존 M1 저장소 테스트·코퍼스와 호환됨을 증명한다. cafea74 이후 `a6a9532`의 opt-in 이주 헬퍼(`crates/airhand-audit/src/migrate.rs`, `airhand-audit-migrate` CLI, 테스트 `crates/airhand-audit/tests/migration.rs`)를 재사용·검증하고 기본 경로는 결정 전까지 유지한다.
   - **데스크톱 설정·데이터 경로**: 번들 ID·`data_path`·서비스·가상 장치 식별자 변경 시 기존 `config.toml`, 페어링·기기 데이터, 레이아웃·주소록(`shared_data`), 창 상태 등의 이주·유지·롤백을 Windows/macOS/Linux 경로 규칙별로 검증한다. 비활성 모듈 데이터도 대상이며, 실패 시 이전 데이터 롤백 + `temporarily_unavailable` + 감사를 확인한다. 다운그레이드 시 읽기 전용/백업 후 초기화 선언을 테스트한다.
   - **환경 변수**: `AIRHAND_*`/`RETE_*` 병행 수용(신 이름 우선, 1개 메이저)을 대표 키 전수(서버, 핑거프린트, 업데이트 레포, 최대 파일 크기, LISTEN, KEY, CERT, WEB_CERT, WEB_IDENTITY, REQUIRE_HW_TEST 등)로 old-only/new-only/both/unset 케이스 테스트.
   - **서명·파생 도메인**: 구·신 도메인 이중 수용(1개 메이저), 신규 서명은 신 도메인, 잘못된 도메인 거부, M1 정책·감사 코퍼스와 M4 상품 토큰 도메인 테스트 갱신·병행 검증.
@@ -205,7 +206,7 @@
   - [ ] 프로필 교체 잔존 자산·서비스 제거가 M2-03·M2-08 증거와 연결됨
 - 의존: M2-06, M2-E01, M2-03, M2-02, M1 #34(감사 저장). 크기: L(데이터 묶음별 2–3 PR 분할: 서버/감사, 데스크톱 데이터, env·도메인·내부 식별자). 게이트: **게이트**(M2 게이트 항목).
 - 기존 이슈 관계: #33(M4 상품 토큰 파일·도메인·환경 변수·화이트라벨 `data_path`와 조정; 이중 수용 테스트 공유), #35(M1 감사·원격 승인 저장 경로와 조정), #37(R3-M8과 무관), #39(로케일 파일 이주는 #39 이후, M2 데이터 이주와 분리).
-- 검증 명령·증거: `cargo test -p airhand-audit`, 서버 DB 이주 테스트, `cargo test -p airhand-entitlement`, `cargo test --workspace`, `python3 scripts/ci/run_gates.py --out-dir ci-artifacts/gates`, `python3 scripts/ci/run_profile_matrix.py --validate-contract --root .`, 이주·롤백 픽스처와 마이그레이션 매트릭스 보고서.
+- 검증 명령·증거: `cargo test -p airhand-audit`, `cargo test -p airhand-server`, 서버 DB 이주 테스트(`server/tests/db_migrate_cli.rs`), 감사 이주 테스트(`crates/airhand-audit/tests/migration.rs`), `cargo test -p airhand-entitlement`, `cargo test --workspace`, `python3 scripts/ci/run_gates.py --baseline-ref main --out-dir ci-artifacts/gates`, `python3 scripts/ci/run_profile_matrix.py --validate-contract --root .`, 이주·롤백 픽스처와 마이그레이션 매트릭스 보고서.
 
 ### M2-08. 프로필 패키징과 산출물 검사 0건 (M2 게이트)
 
@@ -230,10 +231,10 @@
 
 ### M2-09. 업데이트 자산 프로필 ID 규칙 집행
 
-- 상태: 미착수. **차단: 정확한 자산명·채널 규칙 및 구 자산명 호환 정책 사용자 결정 대기; M2-06·M2-08·M2-05 선행**
-- 근거: PRD-1 0장 3항 G2("업데이트 자산명에 프로필 ID를 넣어 프로필 간 덮어쓰기를 막는다"), PRD-rest 부록 E "업데이트 설정·자산명" 행(`rete` 계열 + 프로필 ID, M2에서 집행), 부록 F(업데이트 채널·자산명에 브랜드 ID와 프로필 ID), 18장 T29, M0-issue-map 지연·연기 추적, `M4-entitlement-design.md` 4장.
+- 상태: 부분 착수(`b815a9f` 프로필 ID 자산명 템플릿·클라이언트 3종·릴리스 별칭 기준선 구현). **차단: 정확한 자산명·채널 규칙 및 구 자산명 호환 정책 사용자 결정 대기; M2-06·M2-08·M2-05 선행**
+- 근거: PRD-1 0장 3항 G2("업데이트 자산명에 프로필 ID를 넣어 프로필 간 덮어쓰기를 막는다"), PRD-rest 부록 E "업데이트 설정·자산명" 행(`rete` 계열 + 프로필 ID, M2에서 집행), 부록 F(업데이트 채널·자산명에 브랜드 ID와 프로필 ID), 18장 T29, M0-issue-map 지연·연기 추적, `M4-entitlement-design.md` 4장, `client/build-identity.json`·`.github/scripts/sign-update.mjs`·`.github/workflows/release.yml`·데스크톱/Android/iOS 업데이터 기준선.
 - 작업:
-  - 기본판 빌드의 업데이트 자산명에 프로필 ID를 포함하는 규칙을 확정·집행한다(G2, 부록 E). 화이트라벨의 기존 `{brand}`·`{profile}`·`{version}`·`{target}` 템플릿 규칙과 같은 원칙을 따르되, 기본판의 정확한 템플릿·접두·채널·구 자산명 호환 여부는 사용자 결정을 기록한 뒤 구현한다.
+  - 기본판 빌드의 업데이트 자산명에 프로필 ID를 포함하는 규칙을 확정·집행한다(G2, 부록 E). 화이트라벨의 기존 `{brand}`·`{profile}`·`{version}`·`{target}` 템플릿 규칙과 같은 원칙을 따르되, 기본판의 정확한 템플릿·접두·채널·구 자산명 호환 여부는 사용자 결정을 기록한 뒤 확정한다. cafea74 이후 `b815a9f`의 기준선은 `client/build-identity.json` 템플릿 `Airhand_{version}_{profile}_{target}`, 데스크톱 `full`/`controller`/`agent` 프로필 feature, 모바일 기본 `full`, `release.yml`의 `full` 프로필 게시와 byte-identical legacy alias `Airhand_<version>_<target>`, `sign-update.mjs`의 두 키 병기(원래 `airhand-update-v1` shape 유지, 기본판 `profile` 필드 없음), `full` 업데이터의 canonical 우선·legacy fallback 수용과 `controller`/`agent`의 자기 프로필 전용 선택이다. 최종 템플릿·채널·호환 정책은 이 기준선과 대조해 확정한다.
   - 릴리스 파이프라인(`.github/workflows/release.yml`)의 수집·업로드·릴리스 노트·`SHA256SUMS.txt`·체크섬과 `.github/scripts/sign-update.mjs`의 매니페스트 자산 키를 프로필별 산출물에 맞춰 갱신한다. 프로필별 자산이 같은 버전·타깃에서 서로 덮어쓰지 않고 모두 매니페스트에서 구별되어야 한다.
   - 업데이트 클라이언트 3종의 자산 선택을 프로필 인식으로 바꾼다: 데스크톱(`client/src-tauri/src/update/`, `build_info`), Android(`core/Update.kt`, `UpdateManifest.kt`), iOS(`Core/Updater.swift`). 자신의 빌드 프로필 자산만 선택하고 다른 프로필 자산은 거부한다. 기본판은 기존대로 브랜드 필드가 있는 매니페스트를 거부한다.
   - 기본판 매니페스트에 profile 필드를 추가하는 경우의 스키마·구버전 호환을 정의하고 M4 #33의 `brand_id`·`profile`·`channel`·`signing_key_id` 및 `BrandUpdateTrust::accept` 계약·테스트를 깨지 않는다. 화이트라벨 교차 브랜드·교차 프로필·교차 채널 거부는 유지한다.
@@ -247,7 +248,7 @@
   - [ ] 결정된 자산명·채널·호환 정책이 M2-E01 결정 기록표에 기록되고 문서가 갱신됨
 - 의존: M2-08, M2-06, M2-E01(이름·호환 결정), M2-05(설정 단일 출처), M4 #33 스키마 조정. 크기: M(2 PR: 서명·CI·매니페스트, 클라이언트 3종·테스트). 게이트: **게이트**(G2·부록 E M2 집행; M2 패키징·업데이트 경로 완료 조건).
 - 기존 이슈 관계: #33(M4 화이트라벨 업데이트 신뢰·자산 템플릿과 공존; 브랜드별 릴리스 잡·키 보관은 M4 유지, M2-09는 기본판 프로필 ID 규칙·기존 계약 보호), #37(R3-M5의 "업데이트 자산명 프로필 ID(M2) 전용 이슈 미배정"을 이 이슈(M2-09(#50) 소유자)로 추적), #39(무관), #35(무관).
-- 검증 명령·증거: `node --test .github/scripts/sign-update.test.mjs`, `cargo test --workspace`, 데스크톱 업데이트 테스트, Android `cd android && ./gradlew test`, iOS `xcodebuild test`(또는 해당 Swift 테스트), 릴리스 자산명 픽스처·교차 프로필 거부 테스트, CI 실행 링크·릴리스 노트/체크섬 샘플.
+- 검증 명령·증거: `node --test .github/scripts/sign-update.test.mjs`, `cargo test --workspace`, `cargo test -p airhand-entitlement`, 데스크톱 업데이트 테스트, Android `cd android && ./gradlew testDebugUnitTest -Pairhand.abis=x86_64`, iOS `cd ios && xcodegen generate && xcodebuild -project Airhand.xcodeproj -scheme Airhand -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' test`(기여자 명령은 `docs/development.md` 기준), 릴리스 자산명 픽스처·교차 프로필 거부 테스트, CI 실행 링크·릴리스 노트/체크섬 샘플.
 
 ### M2-10. macOS 공증·iOS 서명 완료 (M2 게이트)
 
@@ -286,7 +287,7 @@
   - [ ] 게이트 보고서에 실행 명령·결과·CI 링크·증거 파일 경로가 있고, 증거 없음·미실행과 실패를 구분함
 - 의존: M2-E01, M2-01–M2-10. 크기: M(CI 재실행·증거 수집 포함). 게이트: **게이트**(M2 게이트 보고서). PR 1개: 가능.
 - 기존 이슈 관계: #37(M2 상태 기록, 이슈 소유자 확인), #35(M1 차단 해소 확인), #33(M4 조정 기록), #39(비차단 기록), #38(M0 Epic과 별개; 새 M2 Epic은 #40, M2-issue-map).
-- 검증 명령·증거: 2장 검증 명령 묶음 전체 재실행 출력, `python3 scripts/ci/run_gates.py --out-dir ci-artifacts/gates`, `python3 scripts/ci/run_profile_matrix.py --final --root . --artifacts-root <artifacts> --enforce-gate`, `cargo test --workspace`, `cd client && npm test`, `python3 docs/prd/check_prd_consistency_v5.py docs/prd`, `python3 docs/prd/check_appendices.py docs/prd`, `python3 docs/prd/gen_inventory.py --check`(clean checkout: `cd client && npm ci --no-audit --no-fund && node scripts/build-riv-web.mjs` 선행, 2장 참조), `python3 scripts/ci/check_rename_readiness.py --check` preflight 출력(CI 게이트 아님), 서명·공증 CI 실행 링크, M2 게이트 보고서.
+- 검증 명령·증거: 2장 검증 명령 묶음 전체 재실행 출력, `python3 scripts/ci/run_gates.py --baseline-ref main --out-dir ci-artifacts/gates`, `python3 scripts/ci/run_profile_matrix.py --final --root . --artifacts-root <artifacts> --enforce-gate`, `cargo test --workspace`, `cd client && npm test`, `python3 docs/prd/check_prd_consistency_v5.py docs/prd`, `python3 docs/prd/check_appendices.py docs/prd`, `python3 docs/prd/gen_inventory.py --check`(clean checkout: `cd client && npm ci --no-audit --no-fund && node scripts/build-riv-web.mjs` 선행, 2장 참조), `python3 scripts/ci/check_identity_single_source.py --check --root .`, `python3 scripts/ci/check_rename_readiness.py --check` preflight 출력(CI 게이트 아님), 서명·공증 CI 실행 링크, M2 게이트 보고서.
 
 ## 2. M2 게이트 체크리스트
 
@@ -295,7 +296,7 @@
 **진입 전제 (M2 확산 착수 전)**
 - [ ] M1 게이트: `docs/prd/M1-gate-report.md` 미통과 항목 해소 — PRD-3 15장 terminal·mic 수용 기준 전부 + agent 빌드 검사 0건 + controller 빌드 검사 0건, 증거·CI 링크 기록 (M2-01)
 - [ ] M1 #35 원격 승인 채널 차단 해소(조직 서버 실체 확정 또는 명시적 범위 축소; `M1-approval-org-server-decision.md` 제안 수용 여부 구분)와 M1 게이트 통과 확인 (M2-01)
-- [ ] M1 lifecycle hook(`OnEnable`·`OnDisable`·`OnPolicyDeny`) 프로덕션 dispatch 공백 기록·M2-03 입력 연결 (M2-01, M2-03)
+- [ ] M1 lifecycle hook(`OnEnable`·`OnDisable`·`OnPolicyDeny`) seed 선언 부재(pure dispatch·host 연결 존재, 61종 seed 빈 목록 → 프로덕션 invocation 0건) 기록·M2-03 입력 연결 (M2-01, M2-03)
 - [ ] `clipboard.files` bulk형 1종을 파일럿과 같은 틀로 검증, 15장 미검증 목록 보고서 기록 (M2-01)
 - [ ] PRD-rest 12·13·14·17·19장과 M2 결정 기록·게이트 정합 (M2-E01)
 
@@ -304,7 +305,7 @@
 - [ ] ② capability 계약 테스트 — 호환 매트릭스 전 셀·기존 Optional 20종 광고/거부/세션 계약·추적표 (M2-04)
 - [ ] ③ 리브랜딩 데이터 마이그레이션 검증 — DB·감사 경로·설정/데이터·env/도메인 이중 수용·롤백 (M2-07)
 - [ ] ④ macOS 공증·iOS 서명 완료 — 서명·공증·stapling·프로비저닝·설치 증거 (M2-10)
-- [ ] ⑤ 식별자 단일 출처 검사(리브랜딩 전제) — 단일 빌드 설정·소비 지점 전수·CI 검사 음성 테스트 (M2-05, 개명 후 재검증 M2-06)
+- [ ] ⑤ 식별자 단일 출처 검사(리브랜딩 전제) — 기존 `check_identity_single_source.py`의 CI 게이트 승격·단일 빌드 설정·소비 지점 전수·CI 검사 음성 테스트 (M2-05, 개명 후 재검증 M2-06)
 
 **M2 내용·범위 완료 (증거 목록)**
 - [ ] 기존 Optional 20종 런타임·매니페스트 등록 완성, 누락/중복 0건 (M2-02)
@@ -314,7 +315,7 @@
 - [ ] 업데이트 자산 프로필 ID 규칙 집행: 데스크톱·Android·iOS·서명 스크립트·릴리스 노트/체크섬 (M2-09)
 - [ ] M2-E01 PRD-rest 장·결정 기록 완료, M2-11 게이트 보고서 통과 (M2-E01, M2-11)
 
-**공통 검증 명령 묶음 (최종 커밋 기준)**
+**공통 검증 명령 묶음 (최종 커밋 기준)** — 기여자 테스트 명령은 `docs/development.md`, CI 게이트 로컬 재현은 `docs/ci/CI_GATES.md`를 따른다.
 - [ ] `python3 docs/prd/check_prd_consistency_v5.py docs/prd` → FAIL 0 / WARN 0
 - [ ] `python3 docs/prd/check_appendices.py docs/prd` → PASS
 - [ ] `python3 docs/prd/gen_inventory.py --check` → OK 미매핑 0건 (clean checkout: `cd client && npm ci --no-audit --no-fund && node scripts/build-riv-web.mjs`로 `client/src/lib/riv_web.wasm` 선행; CI gates/python-tests도 같은 선행 단계 실행)
@@ -322,9 +323,10 @@
 - [ ] `python3 scripts/ci/run_profile_matrix.py --validate-contract --root .` 및 M2 게이트 셀 최종 실행 → 0건
 - [ ] `python3 scripts/ci/check_store_permissions.py --root .` → gate 셀 불일치 0
 - [ ] `python3 scripts/string_guard.py` 및 기준선 불변 검사, `python3 scripts/ci/check_manifest_strings.py --root .` → 통과
-- [ ] 신규·기존 CI 게이트 묶음 `python3 scripts/ci/run_gates.py --out-dir ci-artifacts/gates` → 전 게이트 통과(식별자 단일 출처 검사 포함; clean checkout은 `client/src/lib/riv_web.wasm` 선행)
+- [ ] `python3 scripts/ci/check_identity_single_source.py --check --root .` → unexpected 0건, `python3 scripts/ci/test_identity_single_source.py` → 통과, `python3 scripts/ci/run_gates.py --list`에 등록 확인
+- [ ] 신규·기존 CI 게이트 묶음 `python3 scripts/ci/run_gates.py --baseline-ref main --out-dir ci-artifacts/gates` → 전 게이트 통과(식별자 단일 출처 검사 포함; clean checkout은 `client/src/lib/riv_web.wasm` 선행)
 - [ ] `python3 scripts/ci/check_rename_readiness.py --check` → preflight 보고 오류 0(동결 목록·미결 결정 목록 포함; CI 게이트 아님) 및 `python3 scripts/ci/test_rename_readiness.py` 통과
-- [ ] `cargo test --workspace`, `cd client && npm test`, `node --test .github/scripts/sign-update.test.mjs`, Android/iOS 해당 테스트 → 통과
+- [ ] `cargo test --workspace`, `cd client && npm test`, `node --test .github/scripts/sign-update.test.mjs`, Android `cd android && ./gradlew testDebugUnitTest -Pairhand.abis=x86_64`, iOS `cd ios && xcodegen generate && xcodebuild -project Airhand.xcodeproj -scheme Airhand -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' test` → 통과
 - [ ] 릴리스 서명·공증 실제 CI run 링크와 산출물·패키징 매니페스트·M2 게이트 보고서 (M2-10, M2-11)
 
 **결정 대기·차단 목록 (미해소 시 게이트 보류)**
@@ -359,7 +361,7 @@ M2-05는 M2-02에 의존하지 않는다(M2-E01·M4 #33 조정과 병행 가능;
 - 임계 경로: M1 게이트(`M1-gate-report.md` 미통과 항목 해소·#35) → M2-01 → M2-02 → M2-08 → M2-09/M2-10 → M2-11. 병행 임계 분기: M2-E01/M2-05 → M2-06 → M2-07/M2-08. M2-E01 결정 대기와 M2-10 외부 자격 증명 대기는 병행 대기할 수 있다.
 - 병렬 가능: M2-03·M2-04는 M2-02 이후 독립 진행 가능하고, M2-05는 M2-02와 무관하게 M2-E01·M4 #33 조정과 병행 가능하다. M2-10의 Apple 계정·시크릿 준비는 M2-08과 병행 가능하나 완료는 패키징 이후다.
 - GitHub 생성 순서(2026-12-26 등록): M2-E01(#41) → M2-01(#42) → M2-02(#43) → M2-03(#44) → M2-04(#45) → M2-05(#46) → M2-06(#47) → M2-07(#48) → M2-08(#49) → M2-09(#50) → M2-10(#51) → M2-11(#52). Epic은 #40이다.
-- 이슈 수: 총 12개(코드 11개 + 선행 errata 1개). 크기 분포: M 5개(M2-E01, M2-01, M2-07, M2-09, M2-11), L 7개(M2-02, M2-03, M2-04, M2-05, M2-06, M2-08, M2-10). L 이슈는 본문에 PR 분할을 적었다. 수치는 외부 대기·결정 시간을 제외한 낙관 추정이다.
+- 이슈 수: 총 12개(코드 11개 + 선행 errata 1개). 크기 분포: M 4개(M2-E01, M2-01, M2-09, M2-11), L 8개(M2-02, M2-03, M2-04, M2-05, M2-06, M2-07, M2-08, M2-10). L 이슈는 본문에 PR 분할을 적었다. 수치는 외부 대기·결정 시간을 제외한 낙관 추정이다.
 
 ## 4. M2 완료 판정 체크리스트 요약
 
