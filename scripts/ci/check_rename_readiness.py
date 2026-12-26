@@ -758,6 +758,14 @@ LEGACY_ALLOWLIST: tuple[LegacyAllowlistEntry, ...] = (
         text_regex=re.compile(r"^(?:airhand_auth|airhand-web-session)$"),
         scanner_categories=("internal_identifiers",),
     ),
+    LegacyAllowlistEntry(
+        id="web-service-identifier-test-assertions",
+        category="d4-persisted-os",
+        reason="Web base identity tests assert D4 persisted service_identifier legacy value",
+        paths=("web/src/branding.rs", "web/src/console.rs"),
+        line_regex=re.compile(r"service_identifier|serviceIdentifier"),
+        scanner_categories=("product_name_ui",),
+    ),
 )
 LEGACY_ALLOWLIST_BY_ID = {entry.id: entry for entry in LEGACY_ALLOWLIST}
 

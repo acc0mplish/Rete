@@ -25,7 +25,7 @@
 #[macro_use]
 #[path = "config/i18n.rs"]
 mod i18n;
-mod env_compat;
+pub(crate) use config::env_compat;
 #[cfg(not(feature = "profile-controller"))]
 #[path = "host/audit.rs"]
 mod audit;

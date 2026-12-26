@@ -1,4 +1,4 @@
-#[path = "src/env_compat.rs"]
+#[path = "src/config/env_compat.rs"]
 mod env_compat;
 
 fn main() {

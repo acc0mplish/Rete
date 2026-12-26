@@ -27,6 +27,8 @@
 //!   （`[[paired]]`）、控制台的身份密钥（`[controller]`，Windows 上每个账户一把），也都在这个文件里，
 //!   密钥和配对码加密保存（见 [`secret`]）。
 
+pub(crate) mod env_compat;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
