@@ -3,7 +3,7 @@
 //! `client/src-tauri/build.rs` loads `client/build-identity.json` through
 //! [`load_build_identity_config`] and uses this module to emit:
 //!
-//! * Rust compile-time constants included by `client/src-tauri/src/build_info.rs`;
+//! * Rust compile-time constants included by `client/src-tauri/src/config/build_info.rs`;
 //! * the Tauri configuration override (`productName` and `identifier`) merged
 //!   into `TAURI_CONFIG` for `tauri-build` / `generate_context!` and passed to
 //!   the Tauri CLI by `client/scripts/white-label-tauri.mjs`.

@@ -42,7 +42,7 @@ serde_json = "1"
 
 [dependencies]
 airhand-module = { path = "../../crates/airhand-module" }
-# M1 durable local audit storage for host enforcement records (see src/audit.rs)
+# M1 durable local audit storage for host enforcement records (see src/host/audit.rs)
 airhand-audit = { path = "../../crates/airhand-audit" }
 # M1 host enforcement seam: approval grant ledger and verified approval outcomes (see src/host/m1.rs)
 airhand-approval = { path = "../../crates/airhand-approval" }

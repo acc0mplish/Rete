@@ -1,4 +1,4 @@
-// 界面文案：中英文词条一致、语言识别规则与 Rust 端相同（src-tauri/src/i18n.rs）
+// UI copy: zh/en keys stay in sync and language detection matches Rust (src-tauri/src/config/i18n.rs)
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getLang, langFromTag, setLang, t, type MsgKey } from "../src/lib/i18n.ts";
