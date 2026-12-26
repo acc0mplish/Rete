@@ -450,6 +450,28 @@ class BidirectionalArtifactTests(unittest.TestCase):
         }
         self.assertTrue(any("setremoteterminal" in str(name).lower() for name in violation_names))
 
+    def test_empty_agent_terminal_boundary_does_not_satisfy_positive_checks(self):
+        _, oracle, manifests, _ = load_inputs()
+        cell = cell_by_id(oracle, "agent-macos")
+        expected = H.unit_set(cell["expected_units"])
+        markers = expected - {("terminal", "Agent")}
+        bundle = build_bundle(cell, manifests, marker_override=markers)
+        # A lightweight route entry chunk mounts the boundary but carries no
+        # terminal implementation source; it must not count as positive
+        # evidence for the missing terminal unit.
+        bundle["artifacts"].append({
+            "kind": "chunk",
+            "name": "terminal-agent.js",
+            "content": "module:terminal entry:client/src/modules/entries/terminal-agent.tsx",
+        })
+        report = run_with_bundles({"agent-macos": bundle})
+        result = result_by_id(report, "agent-macos")
+        self.assertEqual(result["criteria"]["2"]["status"], "fail")
+        self.assertEqual(result["criteria"]["3"]["status"], "fail")
+        self.assertIn(["terminal", "Agent"], result["criteria"]["2"]["missing"])
+        self.assertIn(["terminal", "Agent"], result["criteria"]["3"]["missing_positive_units"])
+        self.assertNotIn(["terminal", "Agent"], result["observed_units"])
+
     def test_mic_only_artifact_is_caught(self):
         _, oracle, manifests, _ = load_inputs()
         bundles = self.macos_bundles(oracle, manifests)

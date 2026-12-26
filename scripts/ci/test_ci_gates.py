@@ -886,6 +886,207 @@ class ProfileMatrixTests(unittest.TestCase):
             self.assertNotEqual(failed_missing.returncode, 0)
             self.assertIn("missing", failed_missing.stderr.lower())
 
+    def test_collector_container_ownership_keeps_excluded_paths_visible(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            module_dir = REPO_ROOT / "crates/airhand-module/scripts"
+            if str(module_dir) not in sys.path:
+                sys.path.insert(0, str(module_dir))
+            import m0_17_harness as harness  # noqa: E402
+
+            oracle = harness.load_oracle(harness.default_oracle())
+            cell = next(c for c in oracle["cells"] if c["id"] == "agent-macos")
+            seed = root / "seed.json"
+            seed.write_text(json.dumps({"units": cell["expected_units"]}), encoding="utf-8")
+            frontend_bundle = root / "frontend.json"
+            frontend_bundle.write_text(json.dumps({"artifacts": [
+                {
+                    "kind": "chunk",
+                    "name": "terminal-agent.js",
+                    "content": "module:terminal entry:client/src/modules/entries/terminal-agent.tsx",
+                },
+            ]}), encoding="utf-8")
+            dist = root / "dist"
+            dist.mkdir()
+            (dist / "terminal-agent.js").write_text(
+                'const moduleId = "terminal";',
+                encoding="utf-8",
+            )
+            manifest = root / "module-chunks.json"
+            manifest.write_text(json.dumps({
+                "boundaries": [{
+                    "module": "terminal",
+                    "present": True,
+                    "entry": "terminal-agent",
+                    "files": ["terminal-agent.js"],
+                }],
+                "files": ["terminal-agent.js"],
+                "chunkSources": [{
+                    "file": "terminal-agent.js",
+                    "sources": [
+                        "client/src/components/TerminalView.tsx",
+                        "client/src/lib/ack.ts",
+                        "client/src/modules/entries/terminal-agent.tsx",
+                    ],
+                }],
+            }), encoding="utf-8")
+            dep_info = root / "airhand.d"
+            dep_info.write_text(
+                "airhand: client/src-tauri/src/lib.rs"
+                " client/src-tauri/src/host/mod.rs"
+                " client/src-tauri/src/host/terminal/mod.rs"
+                " client/src-tauri/src/host/mic/mod.rs"
+                " client/src-tauri/src/host/gate.rs"
+                " client/src-tauri/src/config.rs"
+                " crates/airhand-link/src/lib.rs"
+                " crates/airhand-link/src/host/terminal.rs"
+                " crates/airhand-proto/src/lib.rs"
+                " crates/airhand-proto/src/terminal.rs\n",
+                encoding="utf-8",
+            )
+            binary = root / "airhand"
+            binary.write_bytes(b"compiled agent binary")
+            out = root / "bundle.json"
+            result = self.run_collector(
+                REPO_ROOT, "agent-macos", seed, frontend_bundle, dist,
+                manifest, dep_info, binary, out,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            bundle = json.loads(out.read_text(encoding="utf-8"))
+            strings = {
+                item["name"]: item["content"]
+                for item in bundle["artifacts"]
+                if item["kind"] == "string"
+            }
+            # Containers own only residual compiled files, never nested owners.
+            self.assertEqual(strings["client/src-tauri/src"], "core.ui-shell")
+            self.assertEqual(strings["client/src-tauri/src/host"], "core.host")
+            self.assertEqual(strings["client/src-tauri/src/host/mic"], "media.mic")
+            self.assertEqual(strings["client/src/lib"], "core.controller")
+            self.assertEqual(strings["client/src"], "core.ui-shell")
+            self.assertEqual(strings["crates/airhand-proto/src/terminal.rs"], "core.proto terminal")
+            symbols = {
+                item["name"]
+                for item in bundle["artifacts"]
+                if item["kind"] == "symbol"
+            }
+            for module in ("core.host", "core.identity", "core.link", "core.proto", "terminal"):
+                self.assertIn(f"{module}@Agent", symbols)
+            manifests = harness.load_manifests(harness.default_manifests())
+            tokens = harness.build_token_index(manifests)
+            inspection = harness.inspect_bundle(cell, bundle, manifests, tokens)
+            self.assertEqual(inspection["observed_units"], set(map(tuple, cell["expected_units"])))
+            violations = {
+                (item.get("name"), tuple(item.get("owners", [])))
+                for item in inspection["violations"]
+                if item.get("type") == "excluded_artifact"
+            }
+            self.assertIn(("client/src-tauri/src", ("core.ui-shell",)), violations)
+            self.assertIn(("client/src-tauri/src/host/mic", ("media.mic",)), violations)
+            self.assertIn(("client/src/lib", ("core.controller",)), violations)
+            shared_names = {
+                item["name"] for item in inspection["shared_retained_classified"]
+            }
+            self.assertNotIn("client/src-tauri/src", shared_names)
+            self.assertNotIn("client/src/lib", shared_names)
+
+    def test_collector_stub_route_boundary_requires_implementation_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            seed = root / "seed.json"
+            seed.write_text(json.dumps({"units": [
+                ["core.host", "Agent"],
+                ["terminal", "Agent"],
+            ]}), encoding="utf-8")
+            frontend_bundle = root / "frontend.json"
+            frontend_bundle.write_text(json.dumps({"artifacts": [
+                {
+                    "kind": "chunk",
+                    "name": "terminal-agent.js",
+                    "content": "module:terminal entry:client/src/modules/entries/terminal-agent.tsx",
+                },
+            ]}), encoding="utf-8")
+            dist = root / "dist"
+            dist.mkdir()
+            (dist / "terminal-agent.js").write_text(
+                'data-module-id="terminal" data-terminal-host="true";',
+                encoding="utf-8",
+            )
+            manifest = root / "module-chunks.json"
+            base_manifest = {
+                "boundaries": [{
+                    "module": "terminal",
+                    "present": True,
+                    "entry": "terminal-agent",
+                    "files": ["terminal-agent.js"],
+                }],
+                "files": ["terminal-agent.js"],
+                "chunkSources": [{
+                    "file": "terminal-agent.js",
+                    "sources": ["client/src/modules/entries/terminal-agent.tsx"],
+                }],
+            }
+            manifest.write_text(json.dumps(base_manifest), encoding="utf-8")
+            dep_info = root / "airhand.d"
+            dep_info.write_text(
+                "airhand: client/src-tauri/src/host/mod.rs"
+                " crates/airhand-proto/src/terminal.rs\n",
+                encoding="utf-8",
+            )
+            binary = root / "airhand"
+            binary.write_bytes(b"compiled agent binary")
+            out = root / "bundle.json"
+            stub_result = self.run_collector(
+                REPO_ROOT, "agent-macos", seed, frontend_bundle, dist,
+                manifest, dep_info, binary, out,
+            )
+            self.assertEqual(stub_result.returncode, 0, stub_result.stderr)
+            stub_bundle = json.loads(out.read_text(encoding="utf-8"))
+            symbols = {
+                item["name"]
+                for item in stub_bundle["artifacts"]
+                if item["kind"] == "symbol"
+            }
+            self.assertIn("core.host@Agent", symbols)
+            self.assertNotIn("terminal@Agent", symbols)
+
+            module_dir = REPO_ROOT / "crates/airhand-module/scripts"
+            if str(module_dir) not in sys.path:
+                sys.path.insert(0, str(module_dir))
+            import m0_17_harness as harness  # noqa: E402
+            oracle = harness.load_oracle(harness.default_oracle())
+            cell = next(c for c in oracle["cells"] if c["id"] == "agent-macos")
+            manifests = harness.load_manifests(harness.default_manifests())
+            tokens = harness.build_token_index(manifests)
+            stub_inspection = harness.inspect_bundle(cell, stub_bundle, manifests, tokens)
+            self.assertNotIn(("terminal", "Agent"), stub_inspection["observed_units"])
+            self.assertNotIn(("terminal", "Agent"), stub_inspection["positive_by_unit"])
+
+            # Bundling a declared terminal implementation file restores evidence
+            # while the route boundary entry remains the lightweight stub.
+            manifest.write_text(json.dumps({
+                **base_manifest,
+                "chunkSources": [{
+                    "file": "terminal-agent.js",
+                    "sources": [
+                        "client/src/modules/entries/terminal-agent.tsx",
+                        "client/src/components/TerminalView.tsx",
+                    ],
+                }],
+            }), encoding="utf-8")
+            implemented_result = self.run_collector(
+                REPO_ROOT, "agent-macos", seed, frontend_bundle, dist,
+                manifest, dep_info, binary, out,
+            )
+            self.assertEqual(implemented_result.returncode, 0, implemented_result.stderr)
+            implemented = json.loads(out.read_text(encoding="utf-8"))
+            implemented_symbols = {
+                item["name"]
+                for item in implemented["artifacts"]
+                if item["kind"] == "symbol"
+            }
+            self.assertIn("terminal@Agent", implemented_symbols)
+
     def test_collector_generic_word_does_not_create_false_marker(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

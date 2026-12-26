@@ -18,9 +18,12 @@ Artifacts:
     declaration is emitted as an ownership artifact, so Rust leaks in any
     profile cell are also inspected by criterion 4;
   * ``module@Role`` markers are emitted only for profile-selected units whose
-    module has positive evidence in the real build (compiled source path,
-    active Vite route boundary, unique frontend asset token, or manifest-only
-    module with no code paths);
+    module has positive evidence in the real build (compiled source path or
+    bundled chunk source matching the manifest paths, unique frontend asset
+    token for modules without an active route boundary, or manifest-only
+    module with no code paths). An active Vite route boundary alone is not
+    implementation evidence, so an empty/stub route entry cannot satisfy a
+    positive marker;
   * platform store permissions come from the real platform manifests;
   * the compiled executable must exist and be non-empty; a missing or 0-byte
     binary fails the collector instead of fabricating positive bytes;
@@ -140,28 +143,38 @@ def path_matches(pattern: str, rel: str) -> bool:
     return rel == pattern
 
 
-def nested_container_owners(module_id: str, path: str, manifests: dict[str, dict]) -> list[str]:
-    """Returns co-owners of a directory container declaration.
+def declaration_owners(manifests: dict[str, dict]) -> dict[str, set[str]]:
+    """Maps each declared path to every module that declares it."""
+    declared: dict[str, set[str]] = {}
+    for module_id, module in manifests.items():
+        for role_paths in module.get("role_code_paths", {}).values():
+            for path in role_paths:
+                declared.setdefault(path, set()).add(module_id)
+    return declared
 
-    A declaration ending in ``/`` is a prefix container. PRD-1 section 7
-    defines prefix overlap so that more specific declarations win and the
-    container owns the residual files. When the container tree contains
-    declarations from other modules, the compiled build tree is shared
-    between the container module and those nested owners; specific excluded
-    paths are still emitted as their own ownership artifacts.
+
+def compiled_declaration_owners(
+    compiled_sources: set[str],
+    declared: dict[str, set[str]],
+) -> dict[str, set[str]]:
+    """Returns the modules actually owning each declaration's compiled files.
+
+    PRD-1 section 7 prefix overlap: the most specific (longest) matching
+    declaration owns a file; concrete declarations take precedence over
+    directory containers, so a container declaration owns only residual
+    compiled files not claimed by a longer declaration. Nested declared
+    modules are therefore never co-owners of a container path, and an
+    excluded module's own paths remain visible as ownership artifacts.
     """
-    if not path.endswith("/"):
-        return [module_id]
-    owners = [module_id]
-    for other_id, other in sorted(manifests.items()):
-        if other_id == module_id:
+    owners: dict[str, set[str]] = {}
+    for rel in sorted(compiled_sources):
+        matches = [path for path in declared if path_matches(path, rel)]
+        if not matches:
             continue
-        if any(
-            nested != path and nested.startswith(path)
-            for role_paths in other.get("role_code_paths", {}).values()
-            for nested in role_paths
-        ):
-            owners.append(other_id)
+        best = max(len(path) for path in matches)
+        for path in matches:
+            if len(path) == best:
+                owners.setdefault(path, set()).update(declared[path])
     return owners
 
 
@@ -193,6 +206,7 @@ def module_evidence(
     compiled_sources: set[str],
     route_modules: set[str],
     dist_tokens: set[str],
+    declared: dict[str, set[str]],
 ) -> bool:
     paths = [
         path
@@ -203,13 +217,24 @@ def module_evidence(
         # Manifest-only module: its artifact evidence is the compiled profile
         # seed unit (there is no source path to compile).
         return True
+    # Shared exact paths are present whenever any co-owning module is
+    # compiled (for example ``crates/airhand-proto/src/terminal.rs`` is
+    # always compiled via core.proto). If the module also declares exclusive
+    # paths, one of them must be present to prove this module's own
+    # implementation is in the build.
+    exclusive = [path for path in paths if len(declared.get(path, ())) <= 1]
+    evidence_paths = exclusive or paths
     for rel in compiled_sources:
-        if any(path_matches(path, rel) for path in paths):
+        if any(path_matches(path, rel) for path in evidence_paths):
             return True
     if module_id in route_modules:
-        return True
+        # An active route boundary is only a mount point: the stub entry file
+        # carries ``data-module-id``/attribute tokens even when no module
+        # implementation was bundled. Require the declared implementation
+        # source intersection above; do not fall through to loose tokens.
+        return False
     # Unique, non-generic tokens only: broad words such as "host" or "media"
-    # must never create a marker without compiled source or route evidence.
+    # must never create a marker without compiled source evidence.
     return bool(evidence_tokens(module_id, module) & dist_tokens)
 
 
@@ -307,29 +332,25 @@ def main(argv: list[str] | None = None) -> int:
     # chunks): excluded leaks in any profile cell reach harness criterion 4.
     artifacts.extend(frontend_artifacts)
 
-    # Emit ownership artifacts for every compiled Rust or bundled frontend
-    # source matched by a manifest role_code_paths declaration, selected or
-    # excluded. This catches excluded module code hiding in shared chunks.
-    for module_id, module in sorted(manifests.items()):
-        declared_paths: set[str] = set()
-        for role_paths in module.get("role_code_paths", {}).values():
-            for path in role_paths:
-                if any(path_matches(path, rel) for rel in compiled_sources):
-                    declared_paths.add(path)
-        for path in sorted(declared_paths):
-            owners = nested_container_owners(module_id, path, manifests)
-            artifacts.append({
-                "kind": "string",
-                "name": path.rstrip("/"),
-                "content": " ".join(owners),
-            })
+    # Emit ownership artifacts for declaration paths that actually own
+    # compiled Rust or bundled frontend files, selected or excluded. Longest
+    # prefix wins per compiled file (PRD-1 section 7), so containers own only
+    # residual files and excluded module paths stay detectable as violations.
+    declared = declaration_owners(manifests)
+    owned_paths = compiled_declaration_owners(compiled_sources, declared)
+    for path in sorted(owned_paths):
+        artifacts.append({
+            "kind": "string",
+            "name": path.rstrip("/"),
+            "content": " ".join(sorted(owned_paths[path])),
+        })
 
     # Positive markers for selected units with real build evidence.
     for module_id, roles in sorted(selected.items()):
         module = manifests.get(module_id)
         if module is None:
             continue
-        if not module_evidence(module_id, module, compiled_sources, route_modules, tokens):
+        if not module_evidence(module_id, module, compiled_sources, route_modules, tokens, declared):
             continue
         for role in sorted(roles):
             artifacts.append({"kind": "symbol", "name": f"{module_id}@{role}"})
