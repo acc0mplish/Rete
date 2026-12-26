@@ -635,11 +635,20 @@ enum ModuleRegistryBindings {
                 host: [
                     "client/src-tauri/src/host/",
                     "client/src-tauri/src/host/gate.rs",
+                    "client/src-tauri/src/lib.rs",
+                    "client/src-tauri/src/main.rs",
+                    "client/src-tauri/src/status.rs",
                     "crates/airhand-link/src/host/"
                 ],
                 controller: [],
                 relay: [],
-                agent: [],
+                agent: [
+                    "client/src-tauri/src/lib.rs",
+                    "client/src-tauri/src/main.rs",
+                    "client/src-tauri/src/status.rs",
+                    "client/src/modules/agent-entry.ts",
+                    "client/src/modules/entries/terminal-agent.tsx"
+                ],
                 local: [],
                 server: []
             ),
@@ -1037,7 +1046,14 @@ enum ModuleRegistryBindings {
                 controller: [],
                 relay: [],
                 agent: [],
-                local: ["client/src-tauri/src/", "client/src-tauri/src/console.rs", "client/src/"],
+                local: [
+                    "client/src-tauri/src/",
+                    "client/src-tauri/src/console.rs",
+                    "client/src-tauri/src/lib.rs",
+                    "client/src-tauri/src/main.rs",
+                    "client/src-tauri/src/status.rs",
+                    "client/src/"
+                ],
                 server: []
             ),
             policyTags: [],

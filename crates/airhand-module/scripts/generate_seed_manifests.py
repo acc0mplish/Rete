@@ -232,6 +232,9 @@ EXACT_SHARED_ALLOWLIST = {
     "client/src-tauri/src/host/gate.rs": {"core.host", "core.identity"},
     "client/src-tauri/src/console.rs": {"core.ui-shell", "console.web"},
     "crates/airhand-link/src/console.rs": {"codec.riv", "console.web"},
+    "client/src-tauri/src/lib.rs": {"core.ui-shell", "core.host"},
+    "client/src-tauri/src/main.rs": {"core.ui-shell", "core.host"},
+    "client/src-tauri/src/status.rs": {"core.ui-shell", "core.host"},
 }
 AGENT_PATH_EXCEPTIONS = {
     "terminal": [
@@ -242,6 +245,14 @@ AGENT_PATH_EXCEPTIONS = {
         "client/src-tauri/src/config.rs",
         "client/src-tauri/src/host/gate.rs",
     ],
+    "core.host": [
+        "client/src/modules/agent-entry.ts",
+        "client/src/modules/entries/terminal-agent.tsx",
+    ],
+}
+AGENT_ONLY_PATHS = {
+    "client/src/modules/agent-entry.ts",
+    "client/src/modules/entries/terminal-agent.tsx",
 }
 JOINT_PROTOCOL_MODULES = {"files.manager", "net.port-forward"}
 SYNTHETIC_EXTENSIONS = (60_000, 60_001, 60_002)
@@ -773,6 +784,8 @@ def parse_inventory_declarations() -> dict:
 
 
 def classify_path(path: str, module_roles: list[str]) -> str | None:
+    if path in AGENT_ONLY_PATHS:
+        return "Agent"
     if "/host/" in path or path.startswith("client/src-tauri/src/host/") or path.startswith(
         "crates/airhand-link/src/host/"
     ):

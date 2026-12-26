@@ -265,7 +265,7 @@ mod tests {
     #[test]
     fn base_identity_constants_match_checked_in_build_setting() {
         let raw: serde_json::Value =
-            serde_json::from_str(include_str!("../../build-identity.json")).unwrap();
+            serde_json::from_str(include_str!("../../../build-identity.json")).unwrap();
         assert_eq!(raw["schema_version"], 1);
         assert_eq!(raw["product_name"], BASE_PRODUCT_NAME);
         assert_eq!(raw["bundle_id"], BASE_BUNDLE_ID);

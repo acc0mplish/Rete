@@ -48,7 +48,7 @@ pub mod relays;
 #[cfg(all(target_os = "linux", not(any(feature = "profile-controller", feature = "profile-agent"))))]
 pub mod wayland;
 #[cfg(all(target_os = "linux", any(feature = "profile-controller", feature = "profile-agent")))]
-#[path = "module_gate/profile_config_wayland.rs"]
+#[path = "config/profile_config_wayland.rs"]
 pub mod wayland;
 
 /// 编译进程序的中转服务器地址 `host:port`（UDP），`config.toml` 里没有设置时使用。

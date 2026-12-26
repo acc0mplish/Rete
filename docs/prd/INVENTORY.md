@@ -25,7 +25,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | config 섹션 | 7 | — | — |
 | Action | 21 | — | — |
 | 주소록 필드 | 16 | — | — |
-| 소스 파일 (테스트 제외) | 373 | — | — |
+| 소스 파일 (테스트 제외) | 375 | — | — |
 
 세션 variant 합계는 60종, 데이터그램 합계는 7종이다. `SIGNAL_VERSION`=10, `SESSION_VERSION`=1.
 
@@ -37,12 +37,12 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 |---|---|---|
 | `core.proto` | Core | `crates/airhand-proto/src/*.rs`, `crates/airhand-proto/src/files.rs`, `crates/airhand-proto/src/terminal.rs` |
 | `core.link` | Core | `crates/airhand-link/src/` |
-| `core.host` | Core | `client/src-tauri/src/host/`, `client/src-tauri/src/host/gate.rs`, `crates/airhand-link/src/host/` |
+| `core.host` | Core | `client/src-tauri/src/host/`, `client/src-tauri/src/host/gate.rs`, `client/src-tauri/src/lib.rs`, `client/src-tauri/src/main.rs`, `client/src-tauri/src/status.rs`, `client/src/modules/agent-entry.ts`, `client/src/modules/entries/terminal-agent.tsx`, `crates/airhand-link/src/host/` |
 | `core.controller` | Core | `client/src/lib/`, `crates/airhand-link/src/controller/` |
 | `core.identity` | Core | `client/src-tauri/src/config.rs`, `client/src-tauri/src/config/`, `client/src-tauri/src/host/gate.rs`, `crates/airhand-link/src/host/pairing.rs` |
 | `core.input` | Core | `client/src-tauri/src/host/input/` |
 | `core.capture-encode` | Core | `client/src-tauri/src/host/capture/`, `client/src-tauri/src/host/encoder/`, `client/src-tauri/src/host/pace.rs`, `client/src-tauri/src/host/pipeline.rs` |
-| `core.ui-shell` | Core | `client/src-tauri/src/`, `client/src-tauri/src/console.rs`, `client/src/` |
+| `core.ui-shell` | Core | `client/src-tauri/src/`, `client/src-tauri/src/console.rs`, `client/src-tauri/src/lib.rs`, `client/src-tauri/src/main.rs`, `client/src-tauri/src/status.rs`, `client/src/` |
 | `usb.dock` | Shared | `client/src-tauri/src/host/dock.rs` |
 | `codec.riv` | Shared | `client/src-tauri/src/host/encoder/riv.rs`, `client/src-tauri/src/host/encoder/riv/`, `client/src/lib/riv-module.ts`, `client/src/lib/riv.ts`, `crates/airhand-link/src/console.rs` |
 | `media.opus` | Shared | `client/src/lib/opus.ts` |
@@ -84,7 +84,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | `server.limits` | Server | `server/src/broker/`, `server/src/broker/limits.rs` |
 | `server.web-console` | Server | `web/src/` |
 
-여러 모듈이 함께 쓰는 경로는 8건이다: `crates/airhand-proto/src/files.rs`, `crates/airhand-proto/src/terminal.rs`, `crates/airhand-link/src/console.rs`, `client/src-tauri/src/console.rs`, `client/src-tauri/src/host/capture/`, `client/src-tauri/src/host/gate.rs`, `client/src-tauri/src/host/virtual_display/`, `server/src/broker/`.
+여러 모듈이 함께 쓰는 경로는 11건이다: `crates/airhand-proto/src/files.rs`, `crates/airhand-proto/src/terminal.rs`, `crates/airhand-link/src/console.rs`, `client/src-tauri/src/lib.rs`, `client/src-tauri/src/main.rs`, `client/src-tauri/src/status.rs`, `client/src-tauri/src/console.rs`, `client/src-tauri/src/host/capture/`, `client/src-tauri/src/host/gate.rs`, `client/src-tauri/src/host/virtual_display/`, `server/src/broker/`.
 
 ## 3. 세션 메시지
 
@@ -425,20 +425,20 @@ protocol_variants 공동 선언(ModuleStandalone)은 항목 수에 포함되고 
 
 ## 9. role_code_paths 실재 대조 (M0-06)
 
-매니페스트 `role_code_paths` 합집합 103개와 INVENTORY 2절 정규화 경로 103개의 양방향 차집합은 0건이다.
-exact 경로 102개는 git 추적 파일 기준으로 실재한다. glob·`...` 패턴 1개는 각각 1건 이상 매칭한다.
-공유 허용 목록 항목은 8건이며 썩은 예외는 0건이다.
-접두 겹침은 컨테이너 선언 12개에서 156쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 311개 파일이다(전체 피복 파일 396개, 모두 git 추적 파일 기준).
+매니페스트 `role_code_paths` 합집합 108개와 INVENTORY 2절 정규화 경로 108개의 양방향 차집합은 0건이다.
+exact 경로 107개는 git 추적 파일 기준으로 실재한다. glob·`...` 패턴 1개는 각각 1건 이상 매칭한다.
+공유 허용 목록 항목은 11건이며 썩은 예외는 0건이다.
+접두 겹침은 컨테이너 선언 12개에서 161쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 308개 파일이다(전체 피복 파일 398개, 모두 git 추적 파일 기준).
 
 | 잔여 소유 컨테이너 경로 | 소유 모듈 | 잔여 파일 수 | 예시 파일 |
 |---|---|---|---|
 | android/app/src/main/java/app/airhand/android/ui/tv/ | console.tv | 2 | android/app/src/main/java/app/airhand/android/ui/tv/TvActivity.kt |
-| client/src-tauri/src/ | core.ui-shell | 26 | client/src-tauri/src/audit.rs |
+| client/src-tauri/src/ | core.ui-shell | 13 | client/src-tauri/src/e2e.rs |
 | client/src-tauri/src/awdl/ | system.awdl | 4 | client/src-tauri/src/awdl/helper.c |
 | client/src-tauri/src/clipboard/ | clipboard.text-image | 1 | client/src-tauri/src/clipboard/image.rs |
 | client/src-tauri/src/clipfiles/ | clipboard.files | 7 | client/src-tauri/src/clipfiles/linux.rs |
-| client/src-tauri/src/config/ | core.identity | 1 | client/src-tauri/src/config/relays.rs |
-| client/src-tauri/src/host/ | core.host | 17 | client/src-tauri/src/host/clock.rs |
+| client/src-tauri/src/config/ | core.identity | 5 | client/src-tauri/src/config/build_info.rs |
+| client/src-tauri/src/host/ | core.host | 25 | client/src-tauri/src/host/audit.rs |
 | client/src-tauri/src/host/annotation/ | session.annotation | 5 | client/src-tauri/src/host/annotation/macos.m |
 | client/src-tauri/src/host/audio/ | media.audio | 5 | client/src-tauri/src/host/audio/mod.rs |
 | client/src-tauri/src/host/capture/ | app.remote, core.capture-encode | 9 | client/src-tauri/src/host/capture/dxgi.rs |
@@ -452,7 +452,7 @@ exact 경로 102개는 git 추적 파일 기준으로 실재한다. glob·`...` 
 | client/src-tauri/src/metal/ | media.metal-decode | 5 | client/src-tauri/src/metal/mod.rs |
 | client/src-tauri/src/update/ | system.update | 4 | client/src-tauri/src/update/brand.rs |
 | client/src-tauri/src/winsvc/ | host.winsvc | 6 | client/src-tauri/src/winsvc/agent.rs |
-| client/src/ | core.ui-shell | 50 | client/src/App.tsx |
+| client/src/ | core.ui-shell | 48 | client/src/App.tsx |
 | client/src/lib/ | core.controller | 39 | client/src/lib/ack.ts |
 | crates/airhand-link/src/ | core.link | 25 | crates/airhand-link/src/clock.rs |
 | crates/airhand-link/src/controller/ | core.controller | 6 | crates/airhand-link/src/controller/cursor.rs |

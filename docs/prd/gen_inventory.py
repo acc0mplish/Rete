@@ -324,6 +324,9 @@ crates/airhand-link/src/host/ core.host
 crates/airhand-link/src/host/pairing.rs core.identity
 crates/airhand-link/src/host/terminal.rs terminal
 client/src-tauri/src/ core.ui-shell
+client/src-tauri/src/lib.rs core.ui-shell core.host
+client/src-tauri/src/main.rs core.ui-shell core.host
+client/src-tauri/src/status.rs core.ui-shell core.host
 client/src-tauri/src/awdl/ system.awdl
 client/src-tauri/src/clipboard.rs clipboard.backend
 client/src-tauri/src/clipboard/ clipboard.text-image
@@ -374,6 +377,8 @@ client/src-tauri/src/host/x11.rs platform.capture-backends
 client/src-tauri/src/host/terminal/ terminal
 client/src-tauri/src/host/virtual_display/ display.topology display.virtual display.privacy
 client/src/ core.ui-shell
+client/src/modules/agent-entry.ts core.host
+client/src/modules/entries/terminal-agent.tsx core.host
 client/src/components/Annotation.tsx session.annotation
 client/src/components/ApplicationPanel.tsx app.remote
 client/src/components/DeviceList.tsx devices.address-book
@@ -928,7 +933,7 @@ def pattern_match_count(pattern, files=None):
 
 def parse_shared_allowlist():
     text = read(PRD1_PATH)
-    marker = "공유 허용 목록 8건만 허용한다:"
+    marker = "공유 허용 목록 11건만 허용한다:"
     if marker not in text:
         errors.append("PRD-1: 공유 허용 목록 문장 없음")
         return {}
@@ -942,8 +947,8 @@ def parse_shared_allowlist():
         path = m.group(1)
         mods = {x.strip().strip("`") for x in re.split(r"[·,]", m.group(2)) if x.strip().strip("`")}
         out[path] = mods
-    if len(out) != 8:
-        errors.append(f"PRD-1 공유 허용 목록 {len(out)}건 (기대 8)")
+    if len(out) != 11:
+        errors.append(f"PRD-1 공유 허용 목록 {len(out)}건 (기대 11)")
     return out
 
 

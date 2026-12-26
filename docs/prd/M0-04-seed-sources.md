@@ -85,7 +85,7 @@
 | `core.host` | `config_keys` | lock_on_end | INVENTORY section 6 |
 | `core.host` | `actions` | KickAll, SetLockOnEnd | INVENTORY section 5 |
 | `core.host` | `notice_kinds` | MissingPermissions | INVENTORY section 7 |
-| `core.host` | `role_code_paths` | host=[client/src-tauri/src/host/,client/src-tauri/src/host/gate.rs,crates/airhand-link/src/host/] | PRD-1 section 7 + INVENTORY section 2 |
+| `core.host` | `role_code_paths` | host=[client/src-tauri/src/host/,client/src-tauri/src/host/gate.rs,client/src-tauri/src/lib.rs,client/src-tauri/src/main.rs,client/src-tauri/src/status.rs,crates/airhand-link/src/host/]; agent=[client/src-tauri/src/lib.rs,client/src-tauri/src/main.rs,client/src-tauri/src/status.rs,client/src/modules/agent-entry.ts,client/src/modules/entries/terminal-agent.tsx] | PRD-1 section 7 + INVENTORY section 2 |
 | `core.host` | `settings_schema` | lock_on_end:Bool | PRD-1 settings schema + config.rs |
 | `core.controller` | `depends_on` | codec.riv:Controller; session.diagnostics:Controller; media.metal-decode:Controller build[Macos/Controller/Controller] | PRD-1 appendix H |
 | `core.controller` | `protocol_variants` | ControllerMsg::Settings, ControllerMsg::RequestKeyframe, ControllerMsg::SelectDisplay, ControllerMsg::View | INVENTORY sections 3, 4, 7 |
@@ -112,7 +112,7 @@
 | `core.ui-shell` | `commands` | console_url, set_language, set_theme, host_state, app_action, set_fullscreen, window_fullscreen, warp_pointer, server_config, set_server_config, set_relays | INVENTORY section 5 |
 | `core.ui-shell` | `config_keys` | language, theme | INVENTORY section 6 |
 | `core.ui-shell` | `actions` | OpenPermission, Quit | INVENTORY section 5 |
-| `core.ui-shell` | `role_code_paths` | local=[client/src-tauri/src/,client/src-tauri/src/console.rs,client/src/] | PRD-1 section 7 + INVENTORY section 2 |
+| `core.ui-shell` | `role_code_paths` | local=[client/src-tauri/src/,client/src-tauri/src/console.rs,client/src-tauri/src/lib.rs,client/src-tauri/src/main.rs,client/src-tauri/src/status.rs,client/src/] | PRD-1 section 7 + INVENTORY section 2 |
 | `core.ui-shell` | `settings_schema` | language:Enum([zh,en]); theme:Enum([system,light,dark]) | PRD-1 settings schema + config.rs |
 | `usb.dock` | `config_keys` | usb_keyboard_mouse | INVENTORY section 6 |
 | `usb.dock` | `actions` | SetUsbKeyboardMouse | INVENTORY section 5 |

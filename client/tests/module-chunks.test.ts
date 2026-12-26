@@ -237,7 +237,6 @@ test("agent profile bundles only the headless entry and its selected terminal bo
     assert.deepEqual([...sources].sort(), [
       "client/src/modules/agent-entry.ts",
       "client/src/modules/entries/terminal-agent.tsx",
-      "client/src/modules/runtime.ts",
     ]);
     const terminal = manifest.boundaries.find((boundary: any) => boundary.module === "terminal");
     assert.equal(terminal.present, true);

@@ -17,15 +17,28 @@
 //! * 自动检查更新（GitHub Releases，正式版 / 预发布版两个通道），托盘菜单、控制台里一键更新（见 [`update`]）。
 
 // 最先声明：其它模块都要用到 `tr!`
+// The client-root shell support modules (i18n/theme/build_info) live under
+// `config/` (owned by `core.identity`) so every desktop profile, including
+// the headless agent, owns the files it compiles. `audit.rs` is a host
+// adapter and lives under `host/` (`core.host`); controller builds replace the
+// host with an inert stub and never compile it.
 #[macro_use]
+#[path = "config/i18n.rs"]
 mod i18n;
+#[cfg(not(feature = "profile-controller"))]
+#[path = "host/audit.rs"]
 mod audit;
 #[cfg(target_os = "macos")]
 #[cfg_attr(
-    any(feature = "profile-controller", feature = "profile-agent"),
+    all(feature = "profile-controller", not(feature = "profile-agent")),
     path = "module_gate/controller_awdl.rs"
 )]
+#[cfg_attr(
+    feature = "profile-agent",
+    path = "host/module_gate/agent_awdl.rs"
+)]
 mod awdl;
+#[path = "config/build_info.rs"]
 mod build_info;
 #[cfg(not(feature = "profile-agent"))]
 mod clipboard;
@@ -37,7 +50,7 @@ mod console;
 #[cfg(not(feature = "profile-agent"))]
 mod devices;
 #[cfg(feature = "profile-agent")]
-#[path = "module_gate/agent_devices.rs"]
+#[path = "host/module_gate/agent_devices.rs"]
 mod devices;
 #[cfg(all(
     test,
@@ -56,7 +69,7 @@ mod ephemeral;
 #[cfg(not(feature = "profile-agent"))]
 mod fullscreen;
 #[cfg(feature = "profile-agent")]
-#[path = "module_gate/agent_entry.rs"]
+#[path = "host/module_gate/agent_entry.rs"]
 mod agent_entry;
 // Controller builds replace the whole host directory with an inert stub so
 // `client/src-tauri/src/host/` never enters controller dep-info.
@@ -68,7 +81,7 @@ pub mod host;
 #[cfg(all(target_os = "macos", not(feature = "profile-agent")))]
 mod login_item;
 #[cfg(all(target_os = "macos", feature = "profile-agent"))]
-#[path = "module_gate/agent_login_item.rs"]
+#[path = "host/module_gate/agent_login_item.rs"]
 mod login_item;
 #[cfg(all(any(target_os = "macos", test), not(feature = "profile-agent")))]
 mod metal;
@@ -78,13 +91,19 @@ mod pointer;
 mod popout;
 #[cfg(not(feature = "profile-agent"))]
 mod single_instance;
+#[cfg(not(feature = "profile-agent"))]
 pub mod module_gate;
 pub mod status;
 #[cfg_attr(
-    any(feature = "profile-controller", feature = "profile-agent"),
+    all(feature = "profile-controller", not(feature = "profile-agent")),
     path = "module_gate/controller_sysinfo.rs"
 )]
+#[cfg_attr(
+    feature = "profile-agent",
+    path = "host/module_gate/agent_sysinfo.rs"
+)]
 mod sysinfo;
+#[path = "config/theme.rs"]
 mod theme;
 #[cfg(not(feature = "profile-agent"))]
 mod tray;
@@ -97,7 +116,7 @@ mod uninstall;
 #[cfg(not(feature = "profile-agent"))]
 mod update;
 #[cfg(feature = "profile-agent")]
-#[path = "module_gate/agent_update.rs"]
+#[path = "host/module_gate/agent_update.rs"]
 mod update;
 #[cfg(not(feature = "profile-agent"))]
 mod wallpaper;
@@ -113,7 +132,7 @@ mod winsvc;
 #[path = "module_gate/controller_winsvc.rs"]
 mod winsvc;
 #[cfg(all(windows, feature = "profile-agent"))]
-#[path = "module_gate/agent_winsvc.rs"]
+#[path = "host/module_gate/agent_winsvc.rs"]
 mod winsvc;
 
 #[cfg(not(feature = "profile-agent"))]

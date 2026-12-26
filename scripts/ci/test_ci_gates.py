@@ -1036,6 +1036,7 @@ class ProfileMatrixTests(unittest.TestCase):
                 "chunkSources": [{
                     "file": "terminal-agent.js",
                     "sources": [
+                        "client/src/App.tsx",
                         "client/src/components/TerminalView.tsx",
                         "client/src/lib/ack.ts",
                         "client/src/modules/entries/terminal-agent.tsx",
@@ -1045,6 +1046,7 @@ class ProfileMatrixTests(unittest.TestCase):
             dep_info = root / "airhand.d"
             dep_info.write_text(
                 "airhand: client/src-tauri/src/lib.rs"
+                " client/src-tauri/src/window_size.rs"
                 " client/src-tauri/src/host/mod.rs"
                 " client/src-tauri/src/host/terminal/mod.rs"
                 " client/src-tauri/src/host/mic/mod.rs"
@@ -1072,6 +1074,7 @@ class ProfileMatrixTests(unittest.TestCase):
             }
             # Containers own only residual compiled files, never nested owners.
             self.assertEqual(strings["client/src-tauri/src"], "core.ui-shell")
+            self.assertEqual(strings["client/src-tauri/src/lib.rs"], "core.host core.ui-shell")
             self.assertEqual(strings["client/src-tauri/src/host"], "core.host")
             self.assertEqual(strings["client/src-tauri/src/host/mic"], "media.mic")
             self.assertEqual(strings["client/src/lib"], "core.controller")
@@ -1096,9 +1099,11 @@ class ProfileMatrixTests(unittest.TestCase):
             self.assertIn(("client/src-tauri/src", ("core.ui-shell",)), violations)
             self.assertIn(("client/src-tauri/src/host/mic", ("media.mic",)), violations)
             self.assertIn(("client/src/lib", ("core.controller",)), violations)
+            self.assertIn(("client/src", ("core.ui-shell",)), violations)
             shared_names = {
                 item["name"] for item in inspection["shared_retained_classified"]
             }
+            self.assertIn("client/src-tauri/src/lib.rs", shared_names)
             self.assertNotIn("client/src-tauri/src", shared_names)
             self.assertNotIn("client/src/lib", shared_names)
 
