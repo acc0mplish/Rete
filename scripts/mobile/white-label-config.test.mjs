@@ -18,6 +18,7 @@ import {
   BASE,
   fieldValue,
   gradleProperties,
+  resolveBaseProfile,
   resolvePlanPath,
   resolveWhiteLabel,
   validatePlan,
@@ -121,6 +122,102 @@ test("base resolution derives the existing airhand defaults from build-identity.
   assert.match(xcode, /^AIRHAND_UPDATE_ASSET_NAME=Airhand_\{version\}_\{profile\}_\{target\}$/m);
   assert.match(xcode, /^AIRHAND_LOGO_NAME=Logo$/m);
   assert.match(xcode, /^ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon$/m);
+});
+
+test("base mobile profile reads AIRHAND_PROFILE/AIRHAND_BUILD_PROFILE and fails closed", () => {
+  const base = resolveWhiteLabel({
+    planPathRaw: "",
+    baseIdentityPathRaw: BASE_JSON_PATH,
+    env: {},
+  });
+  assert.equal(base.profile, "full");
+
+  for (const [env, expected] of [
+    [{ AIRHAND_PROFILE: "controller" }, "controller"],
+    [{ AIRHAND_BUILD_PROFILE: "agent" }, "agent"],
+    [{ AIRHAND_PROFILE: " agent ", AIRHAND_BUILD_PROFILE: "agent" }, "agent"],
+    [{ AIRHAND_PROFILE: "", AIRHAND_BUILD_PROFILE: "controller" }, "controller"],
+  ]) {
+    const resolved = resolveWhiteLabel({
+      planPathRaw: "",
+      baseIdentityPathRaw: BASE_JSON_PATH,
+      env,
+    });
+    assert.equal(resolved.profile, expected);
+    assert.match(gradleProperties(resolved), new RegExp(`^profile=${expected}$`, "m"));
+    assert.match(xcodeArgs(resolved), new RegExp(`^AIRHAND_UPDATE_PROFILE=${expected}$`, "m"));
+  }
+  assert.deepEqual(resolveBaseProfile({}), "full");
+
+  assert.throws(
+    () => resolveBaseProfile({ AIRHAND_PROFILE: "relay" }),
+    /invalid build profile in AIRHAND_PROFILE: relay \(expected one of full, controller, agent\)/,
+  );
+  assert.throws(
+    () => resolveBaseProfile({ AIRHAND_BUILD_PROFILE: "web-console" }),
+    /invalid build profile in AIRHAND_BUILD_PROFILE: web-console/,
+  );
+  assert.throws(
+    () => resolveBaseProfile({ AIRHAND_PROFILE: "controller", AIRHAND_BUILD_PROFILE: "agent" }),
+    /AIRHAND_PROFILE=controller conflicts with AIRHAND_BUILD_PROFILE=agent/,
+  );
+  assert.throws(
+    () => resolveBaseProfile({ AIRHAND_PROFILE: "controller", AIRHAND_BUILD_PROFILE: "relay" }),
+    /invalid build profile in AIRHAND_BUILD_PROFILE: relay/,
+  );
+  assert.throws(
+    () => resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: BASE_JSON_PATH, env: { AIRHAND_PROFILE: "bogus" } }),
+    /invalid build profile/,
+  );
+
+  const cleanEnv = {
+    ...process.env,
+    AIRHAND_WHITE_LABEL_PLAN: "",
+    AIRHAND_BUILD_IDENTITY: "",
+    AIRHAND_PROFILE: "controller",
+    AIRHAND_BUILD_PROFILE: "",
+  };
+  const gradleCli = spawnSync(process.execPath, [CLI, "gradle-properties"], {
+    encoding: "utf8",
+    env: cleanEnv,
+  });
+  assert.equal(gradleCli.status, 0, gradleCli.stderr);
+  assert.match(gradleCli.stdout, /^profile=controller$/m);
+  assert.match(gradleCli.stdout, /^updateAssetName=Airhand_\{version\}_\{profile\}_\{target\}$/m);
+
+  const xcodeCli = spawnSync(process.execPath, [CLI, "xcode-args"], {
+    encoding: "utf8",
+    env: cleanEnv,
+  });
+  assert.equal(xcodeCli.status, 0, xcodeCli.stderr);
+  assert.match(xcodeCli.stdout, /^AIRHAND_UPDATE_PROFILE=controller$/m);
+
+  const badCli = spawnSync(process.execPath, [CLI, "gradle-properties"], {
+    encoding: "utf8",
+    env: { ...cleanEnv, AIRHAND_PROFILE: "relay" },
+  });
+  assert.notEqual(badCli.status, 0);
+  assert.match(badCli.stderr, /white-label config: invalid build profile in AIRHAND_PROFILE: relay/);
+
+  const conflictCli = spawnSync(process.execPath, [CLI, "xcode-args"], {
+    encoding: "utf8",
+    env: { ...cleanEnv, AIRHAND_BUILD_PROFILE: "agent" },
+  });
+  assert.notEqual(conflictCli.status, 0);
+  assert.match(conflictCli.stderr, /AIRHAND_PROFILE=controller conflicts with AIRHAND_BUILD_PROFILE=agent/);
+
+  // White-label plans keep their own validated brand/profile/channel binding.
+  const dir = tempPlanDir();
+  try {
+    const planned = resolveWhiteLabel({
+      planPathRaw: path.join(dir, "plan.json"),
+      env: { AIRHAND_PROFILE: "controller" },
+    });
+    assert.equal(planned.planned, true);
+    assert.equal(planned.profile, "full");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("changing base identity JSON changes resolved base defaults and CLI values", () => {

@@ -49,6 +49,22 @@ fn validate_profile(profile: &str) -> Result<&str, BuildIdentityBuildError> {
         .ok_or_else(|| BuildIdentityBuildError::InvalidProfile(profile.to_owned()))
 }
 
+/// Resolves the base profile selected by the `profile-controller` and
+/// `profile-agent` Cargo features.
+///
+/// `profile-agent` takes precedence when both features are enabled, matching
+/// the `cfg` attributes in `client/src-tauri/src/lib.rs` so `BASE_PROFILE`
+/// and the compiled stubs cannot disagree.
+pub fn resolve_base_profile_from_features(controller: bool, agent: bool) -> &'static str {
+    if agent {
+        "agent"
+    } else if controller {
+        "controller"
+    } else {
+        "full"
+    }
+}
+
 /// Tauri configuration override generated for the base desktop build.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

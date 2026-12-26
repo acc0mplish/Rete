@@ -284,6 +284,7 @@ data class UpdateIdentity(
 
     fun isValid(): Boolean {
         if (!branded) {
+            if (baseProfile !in BASE_PROFILES) return false
             if (brand.isNotEmpty() || profile.isNotEmpty() || signingKeyId.isNotEmpty()) return false
             if (channel.isNotEmpty() && channel != "stable" && channel != "prerelease") return false
             return UpdateAssetTemplate.render(template, "0.0.0", UpdateCheck.ASSET_SUFFIX, "", baseProfile, false) != null
@@ -296,6 +297,9 @@ data class UpdateIdentity(
 
     companion object {
         const val BASE_TEMPLATE = "Airhand_{version}_{profile}_{target}"
+
+        /** Mobile base update profiles mirror `.github/scripts/sign-update.mjs`. */
+        val BASE_PROFILES = setOf("full", "controller", "agent")
 
         private val KEY_ID = Regex("[0-9a-fA-F]{32}")
 

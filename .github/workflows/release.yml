@@ -69,8 +69,8 @@ env:
   AIRHAND_UPDATE_REPO: ${{ github.repository }}
   AIRHAND_UPDATE_PUBLIC_KEY: ${{ vars.AIRHAND_UPDATE_PUBLIC_KEY }}
   # Base build profile embedded in update asset names (full/controller/agent).
-  # The release workflow publishes the full profile; profile-specific jobs can
-  # override this to avoid collisions between profile assets.
+  # The release workflow publishes the full profile. Profile-specific jobs must
+  # override both values together so mobile resolvers and sign-update agree.
   AIRHAND_PROFILE: full
   AIRHAND_BUILD_PROFILE: full
   CARGO_TERM_COLOR: always
@@ -385,6 +385,8 @@ jobs:
       - name: Build
         working-directory: android
         env:
+          AIRHAND_PROFILE: ${{ env.AIRHAND_PROFILE }}
+          AIRHAND_BUILD_PROFILE: ${{ env.AIRHAND_BUILD_PROFILE }}
           AIRHAND_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           AIRHAND_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           AIRHAND_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -439,6 +441,9 @@ jobs:
 
       # 不设 TEAM_ID：ad-hoc 签名、带 App Group 权限的 IPA，安装前要重新签名（见 docs/ios.md）
       - name: Build
+        env:
+          AIRHAND_PROFILE: ${{ env.AIRHAND_PROFILE }}
+          AIRHAND_BUILD_PROFILE: ${{ env.AIRHAND_BUILD_PROFILE }}
         run: ios/scripts/build-ipa.sh
 
       - name: Collect
@@ -659,6 +664,8 @@ jobs:
 
       - name: Sign desktop and Android update manifest
         env:
+          AIRHAND_PROFILE: ${{ env.AIRHAND_PROFILE }}
+          AIRHAND_BUILD_PROFILE: ${{ env.AIRHAND_BUILD_PROFILE }}
           AIRHAND_UPDATE_PRIVATE_KEY: ${{ secrets.AIRHAND_UPDATE_PRIVATE_KEY }}
         run: node .github/scripts/sign-update.mjs sign dist
 

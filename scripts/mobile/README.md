@@ -65,14 +65,19 @@ AIRHAND_WHITE_LABEL_PLAN=/abs/path/to/plan.json ./gradlew assembleRelease
 `app_name`), `defaultServer` (an explicit `-Pairhand.server` / `AIRHAND_SERVER`
 still wins), `brandId`, `dataPath`, `serviceIdentifier`,
 `virtualDeviceIdentifier`, the plan update metadata (`BuildConfig.UPDATE_CHANNEL`,
-`UPDATE_ASSET_NAME`, `UPDATE_SIGNING_KEY_ID`) and the plan icon (generated
-launcher/adaptive icon overlay). For base builds the same values come from
-`client/build-identity.json` through the resolver. `AIRHAND_UPDATE_REPO`,
-`AIRHAND_UPDATE_PUBLIC_KEY` and the server fingerprint are not part of the
-identity document and remain environment variables. Android builds (base and
-white-label) need Node.js on `PATH` (or set `AIRHAND_NODE`) to resolve the
-identity; `-Pairhand.buildIdentity` / `AIRHAND_BUILD_IDENTITY` can override the
-base document path.
+`UPDATE_PROFILE`, `UPDATE_ASSET_NAME`, `UPDATE_SIGNING_KEY_ID`) and the plan icon
+(generated launcher/adaptive icon overlay). For base builds the same values
+come from `client/build-identity.json` and the compiled update profile through
+the resolver; `BuildConfig.UPDATE_PROFILE` comes from `AIRHAND_PROFILE` /
+`AIRHAND_BUILD_PROFILE` (allowed: `full`, `controller`, `agent`; default
+`full`; invalid or conflicting values fail the build). `-Pairhand.updateProfile`
+or `AIRHAND_UPDATE_PROFILE` can also set the profile explicitly and must agree
+with the environment inputs. `AIRHAND_UPDATE_REPO`, `AIRHAND_UPDATE_PUBLIC_KEY`
+and the server fingerprint are not part of the identity document and remain
+environment variables. Android builds (base and white-label) need Node.js on
+`PATH` (or set `AIRHAND_NODE`) to resolve the identity;
+`-Pairhand.buildIdentity` / `AIRHAND_BUILD_IDENTITY` can override the base
+document path.
 
 ## iOS
 
@@ -87,7 +92,12 @@ settings (base `client/build-identity.json` or a white-label plan) and stage the
 branded `WhiteLabelIcon` / `WhiteLabelLogo` asset catalog entries before
 `xcodegen generate`. Command-line overrides supply `AIRHAND_BUNDLE_ID`,
 `AIRHAND_DISPLAY_NAME`, `AIRHAND_DATA_PATH`, `AIRHAND_BRAND_ID`,
-`AIRHAND_LOGO_NAME`, the update metadata and the app icon name.
+`AIRHAND_LOGO_NAME`, the update metadata (`AIRHAND_UPDATE_CHANNEL`,
+`AIRHAND_UPDATE_PROFILE`, `AIRHAND_UPDATE_ASSET_NAME`,
+`AIRHAND_UPDATE_SIGNING_KEY_ID`) and the app icon name. Base builds derive
+`AIRHAND_UPDATE_PROFILE` from `AIRHAND_PROFILE` / `AIRHAND_BUILD_PROFILE`
+(allowed: `full`, `controller`, `agent`; default `full`; invalid or conflicting
+values fail the build), which becomes `AirhandUpdateProfile` in Info.plist.
 `ios/project.yml` keeps matching base values only as a fallback for opening the
 project directly with `xcodegen generate`; the build scripts override them from
 `client/build-identity.json` or the plan. An explicit `AIRHAND_SERVER` still
@@ -131,11 +141,13 @@ plus legacy `full` aliases, and Android `archivesName`), `AIRHAND_UPDATE_REPO` /
 URL scheme `airhand` and `ios/project.yml` fallback defaults for direct Xcode
 use, Android `namespace`, debug applicationId suffix, TV banner and in-app icon
 drawables, web auth realm and log text, and Wire-protocol strings (frozen by
-design). Base mobile builds resolve the `full` update profile by default; the
-resolver emits `profile`/`AIRHAND_UPDATE_PROFILE`, and Android/iOS update
-identities render `{profile}` and accept the legacy profile-less name only for
-the `full` profile. White-label plans keep their brand/profile/channel binding
-and profile-qualified asset template.
+design). Base mobile builds resolve the update profile from `AIRHAND_PROFILE` /
+`AIRHAND_BUILD_PROFILE` (`full` by default; allowed values are `full`,
+`controller` and `agent`); the resolver emits `profile` and
+`AIRHAND_UPDATE_PROFILE`, and Android/iOS update identities validate the base
+profile allowlist fail-closed, render `{profile}` and accept the legacy
+profile-less name only for the `full` profile. White-label plans keep their
+brand/profile/channel binding and profile-qualified asset template.
 
 Coverage and known limitations:
 

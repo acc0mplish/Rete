@@ -32,6 +32,13 @@ fun setting(prop: String, env: String): String? =
     (findProperty(prop) as String?)?.takeIf { it.isNotBlank() }
         ?: System.getenv(env)?.takeIf { it.isNotBlank() }
 
+// Optional explicit update profile override (Gradle property or environment),
+// mirroring the iOS AIRHAND_UPDATE_PROFILE build setting. The resolver derives
+// the base profile from AIRHAND_PROFILE / AIRHAND_BUILD_PROFILE; when this
+// override is set it must agree with those inputs and is forwarded as both so
+// BuildConfig.UPDATE_PROFILE and the release asset names stay in sync.
+val whiteLabelUpdateProfileOverride = setting("airhand.updateProfile", "AIRHAND_UPDATE_PROFILE")?.trim()
+
 // ───────────── Platform identity (M2/M4 identifier single source) ─────────────
 // Base values come from client/build-identity.json. Optional:
 // set -Pairhand.whiteLabelPlan=/path/plan.json or AIRHAND_WHITE_LABEL_PLAN
@@ -48,8 +55,19 @@ fun resolveWhiteLabelPlan(raw: String): File {
 fun runWhiteLabelHelper(vararg args: String): String {
     val node = System.getenv("AIRHAND_NODE")?.takeIf { it.isNotBlank() } ?: "node"
     val script = repoRootDir.resolve("scripts/mobile/white-label-config.mjs").absolutePath
+    val builder = ProcessBuilder(listOf(node, script) + args).directory(repoRootDir)
+    whiteLabelUpdateProfileOverride?.let { profile ->
+        val env = builder.environment()
+        for (name in listOf("AIRHAND_PROFILE", "AIRHAND_BUILD_PROFILE")) {
+            val current = env[name]?.trim().orEmpty()
+            require(current.isEmpty() || current == profile) {
+                "$name=$current conflicts with AIRHAND_UPDATE_PROFILE=$profile"
+            }
+            env[name] = profile
+        }
+    }
     val process = try {
-        ProcessBuilder(listOf(node, script) + args).directory(repoRootDir).start()
+        builder.start()
     } catch (e: java.io.IOException) {
         throw IllegalStateException("platform identity resolution requires Node.js (node) to be available: ${e.message}", e)
     }
@@ -102,7 +120,12 @@ val whiteLabelServiceIdentifier = requiredWhiteLabelValue("serviceIdentifier")
 val whiteLabelVirtualDeviceIdentifier = requiredWhiteLabelValue("virtualDeviceIdentifier")
 val whiteLabelBrandId = whiteLabelValue("brandId").orEmpty()
 val whiteLabelUpdateChannel = requiredWhiteLabelValue("updateChannel")
-val whiteLabelUpdateProfile = whiteLabelValue("profile").orEmpty()
+val whiteLabelUpdateProfile = requiredWhiteLabelValue("profile")
+whiteLabelUpdateProfileOverride?.let { expected ->
+    require(whiteLabelUpdateProfile == expected) {
+        "resolved update profile $whiteLabelUpdateProfile conflicts with AIRHAND_UPDATE_PROFILE=$expected"
+    }
+}
 val whiteLabelUpdateAssetName = requiredWhiteLabelValue("updateAssetName")
 val whiteLabelUpdateSigningKeyId = whiteLabelValue("updateSigningKeyId").orEmpty()
 val whiteLabelIconPath = whiteLabelValue("iconPath")?.let { file(it) }?.takeIf { it.isFile }

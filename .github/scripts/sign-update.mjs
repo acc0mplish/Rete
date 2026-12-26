@@ -37,6 +37,23 @@ export function resolveBaseProfile(raw) {
   return value;
 }
 
+// Resolves AIRHAND_PROFILE / AIRHAND_BUILD_PROFILE with the same
+// invalid/conflict rules as the desktop and mobile build wrappers.
+export function resolveBaseProfileFromEnv(env = process.env) {
+  const primaryRaw = env?.AIRHAND_PROFILE;
+  const buildRaw = env?.AIRHAND_BUILD_PROFILE;
+  const primary = primaryRaw === undefined || primaryRaw === null || String(primaryRaw).trim() === ""
+    ? null
+    : resolveBaseProfile(primaryRaw);
+  const build = buildRaw === undefined || buildRaw === null || String(buildRaw).trim() === ""
+    ? null
+    : resolveBaseProfile(buildRaw);
+  if (primary !== null && build !== null && primary !== build) {
+    throw new Error(`AIRHAND_PROFILE=${primary} conflicts with AIRHAND_BUILD_PROFILE=${build}`);
+  }
+  return primary ?? build ?? "full";
+}
+
 // Legacy template derived by removing {profile} and one adjacent `_` or `.`.
 // Returns null when no compatible legacy name can be derived.
 export function legacyBaseAssetTemplate(template = baseBuildIdentity.update_asset_name) {
@@ -224,7 +241,7 @@ function main() {
     AIRHAND_UPDATE_PUBLIC_KEY: pub, AIRHAND_UPDATE_PRIVATE_KEY: pem,
     AIRHAND_UPDATE_REPO: repo, VERSION, AIRHAND_WHITE_LABEL_CONFIG: whiteLabelConfig,
   } = process.env;
-  const baseProfile = resolveBaseProfile(process.env.AIRHAND_PROFILE ?? process.env.AIRHAND_BUILD_PROFILE);
+  const baseProfile = resolveBaseProfileFromEnv(process.env);
   if (command === "check") {
     // Validate the checked-in base template renders with the selected profile
     // (profile placeholder, version and target) and that the legacy template,

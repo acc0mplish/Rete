@@ -137,6 +137,22 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(controller.baseProfile, "controller")
         XCTAssertEqual(controller.assetName(version: "1.2.3"), "Airhand_1.2.3_controller_ios-unsigned.ipa")
         XCTAssertEqual(controller.assetNames(version: "1.2.3"), ["Airhand_1.2.3_controller_ios-unsigned.ipa"])
+
+        // Mobile base profile allowlist fails closed for unknown values.
+        for bad in ["relay", "web-console", "bogus", "Controller"] {
+            let identity = UpdateIdentity.fromInfoPlist { key in
+                key == "AirhandUpdateProfile" ? bad : ""
+            }
+            XCTAssertFalse(identity.isValid, bad)
+            XCTAssertNil(identity.assetName(version: "1.2.3"), bad)
+            XCTAssertEqual(identity.assetNames(version: "1.2.3"), [], bad)
+        }
+        let blankProfile = UpdateIdentity.fromInfoPlist { key in
+            key == "AirhandUpdateProfile" ? "   " : ""
+        }
+        XCTAssertTrue(blankProfile.isValid)
+        XCTAssertEqual(blankProfile.baseProfile, "full")
+        XCTAssertEqual(blankProfile.assetName(version: "1.2.3"), "Airhand_1.2.3_full_ios-unsigned.ipa")
     }
 
     func testAssetTemplateValidationAndChannelBinding() {

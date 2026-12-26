@@ -40,6 +40,8 @@ settings:
     AIRHAND_BRAND_ID: ""
     AIRHAND_LOGO_NAME: Logo
     AIRHAND_UPDATE_CHANNEL: ""
+    # Base builds resolve this from AIRHAND_PROFILE / AIRHAND_BUILD_PROFILE via
+    # scripts/mobile/white-label-config.mjs; this is the direct-Xcode fallback.
     AIRHAND_UPDATE_PROFILE: full
     AIRHAND_UPDATE_ASSET_NAME: ""
     AIRHAND_UPDATE_SIGNING_KEY_ID: ""

@@ -450,6 +450,42 @@ class UpdateCheckTest {
     }
 
     @Test
+    fun baseProfileAllowlistFailsClosed() {
+        for (profile in listOf("full", "controller", "agent")) {
+            val identity = UpdateIdentity.fromConfig(
+                "Airhand_{version}_{profile}_{target}",
+                "",
+                "stable",
+                "",
+                baseProfile = profile,
+            )
+            assertTrue(profile, identity.isValid())
+        }
+        for (bad in listOf("relay", "web-console", "bogus", "Controller")) {
+            val identity = UpdateIdentity.fromConfig(
+                "Airhand_{version}_{profile}_{target}",
+                "",
+                "stable",
+                "",
+                baseProfile = bad,
+            )
+            assertFalse(bad, identity.isValid())
+            assertNull(bad, identity.assetName("1.2.3"))
+            assertTrue(bad, identity.assetNames("1.2.3").isEmpty())
+        }
+        // Blank BuildConfig values still default to the full profile.
+        val blank = UpdateIdentity.fromConfig(
+            "Airhand_{version}_{profile}_{target}",
+            "",
+            "stable",
+            "",
+            baseProfile = " ",
+        )
+        assertTrue(blank.isValid())
+        assertEquals("Airhand_1.2.3_full_android.apk", blank.assetName("1.2.3"))
+    }
+
+    @Test
     fun brandedPickSelectsRenderedAssetOnly() {
         val identity = brandIdentity(newKeyPair())
         val expected = "Acme_Remote_1.2.3_full_acme_android.apk"

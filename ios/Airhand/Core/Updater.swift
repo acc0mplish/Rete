@@ -173,6 +173,8 @@ enum UpdateAssetTemplate {
 /// the full profile also accepts the legacy profile-less name.
 struct UpdateIdentity: Equatable {
     static let baseTemplate = "Airhand_{version}_{profile}_{target}"
+    /// Mobile base update profiles mirror `.github/scripts/sign-update.mjs`.
+    static let baseProfiles: Set<String> = ["full", "controller", "agent"]
 
     var template: String = baseTemplate
     var brand: String = ""
@@ -204,6 +206,7 @@ struct UpdateIdentity: Equatable {
 
     var isValid: Bool {
         if !branded {
+            guard Self.baseProfiles.contains(baseProfile) else { return false }
             if !brand.isEmpty || !profile.isEmpty || !signingKeyId.isEmpty { return false }
             if !channel.isEmpty && channel != "stable" && channel != "prerelease" { return false }
             return UpdateAssetTemplate.render(template, version: "0.0.0", target: UpdateCheck.assetSuffix, brand: "", profile: baseProfile, branded: false) != nil

@@ -1,13 +1,9 @@
 fn main() {
     let controller = std::env::var_os("CARGO_FEATURE_PROFILE_CONTROLLER").is_some();
     let agent = std::env::var_os("CARGO_FEATURE_PROFILE_AGENT").is_some();
-    let profile = if controller {
-        "controller"
-    } else if agent {
-        "agent"
-    } else {
-        "full"
-    };
+    // Match client/src-tauri/src/lib.rs: profile-agent wins when both
+    // profile features are enabled, so BASE_PROFILE and the stubs agree.
+    let profile = airhand_entitlement::resolve_base_profile_from_features(controller, agent);
     let base_tauri_config = base_identity_build(profile);
     white_label_build(base_tauri_config);
     // Media Foundation 延迟加载：Windows N/KN 版（未装媒体功能包）没有 mfplat.dll，
@@ -126,7 +122,7 @@ fn main() {
         _ => {}
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        profile_info_plist_build(controller, agent);
+        profile_info_plist_build(profile);
     }
     tauri_build::build()
 }
@@ -140,16 +136,9 @@ fn main() {
 /// bundles still merge the checked-in base and profile extensions. The Tauri
 /// CLI wrapper passes the same `bundle.macOS.infoPlist` value for profile
 /// bundle builds and the generated file is gitignored.
-fn profile_info_plist_build(controller: bool, agent: bool) {
+fn profile_info_plist_build(profile: &str) {
     use std::path::PathBuf;
 
-    let profile = if controller {
-        "controller"
-    } else if agent {
-        "agent"
-    } else {
-        "full"
-    };
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     let manifest_dir =
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));

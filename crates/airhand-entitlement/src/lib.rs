@@ -42,7 +42,7 @@ pub use build_identity::{
 pub use build_identity_build::{
     BASE_PROFILES, BuildIdentityBuildError, BuildIdentityTauriOverride, base_tauri_config_override,
     legacy_base_asset_template, merge_base_tauri_config_json, render_base_asset_name,
-    render_base_asset_names, render_base_identity_constants,
+    render_base_asset_names, render_base_identity_constants, resolve_base_profile_from_features,
 };
 pub use crypto::Ed25519Crypto;
 pub use signer::TokenSigner;

@@ -8,7 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   baseBuildIdentity, brandOptions, keyIdFromPublicKey, legacyBaseAssetTemplate, manifest,
-  renderAssetName, renderBaseAssetName, renderBaseAssetNames, resolveBaseProfile,
+  renderAssetName, renderBaseAssetName, renderBaseAssetNames, resolveBaseProfile, resolveBaseProfileFromEnv,
 } from "./sign-update.mjs";
 
 const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
@@ -60,6 +60,21 @@ test("base update asset names include the compiled profile from the checked-in b
   assert.equal(resolveBaseProfile("agent"), "agent");
   assert.throws(() => resolveBaseProfile("relay"));
   assert.throws(() => renderBaseAssetName("1.2.3", "android.apk", "relay"));
+});
+
+test("release profile env resolution validates allowlist and conflicts", () => {
+  assert.equal(resolveBaseProfileFromEnv({}), "full");
+  assert.equal(resolveBaseProfileFromEnv({ AIRHAND_PROFILE: "controller" }), "controller");
+  assert.equal(resolveBaseProfileFromEnv({ AIRHAND_PROFILE: "", AIRHAND_BUILD_PROFILE: "agent" }), "agent");
+  assert.equal(
+    resolveBaseProfileFromEnv({ AIRHAND_PROFILE: " agent ", AIRHAND_BUILD_PROFILE: "agent" }),
+    "agent",
+  );
+  assert.throws(() => resolveBaseProfileFromEnv({ AIRHAND_PROFILE: "relay" }), /Invalid base build profile: relay/);
+  assert.throws(
+    () => resolveBaseProfileFromEnv({ AIRHAND_PROFILE: "controller", AIRHAND_BUILD_PROFILE: "agent" }),
+    /AIRHAND_PROFILE=controller conflicts with AIRHAND_BUILD_PROFILE=agent/,
+  );
 });
 
 test("profile-qualified asset names do not collide across profiles and legacy alias is full-only", () => {

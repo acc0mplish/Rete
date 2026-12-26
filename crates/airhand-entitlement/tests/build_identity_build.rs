@@ -10,6 +10,7 @@ use airhand_entitlement::{
     legacy_base_asset_template, load_build_identity_config, load_white_label_config,
     merge_base_tauri_config_json, merge_tauri_config_json, parse_build_identity_config_json,
     render_base_asset_name, render_base_asset_names, render_base_identity_constants,
+    resolve_base_profile_from_features,
 };
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -190,6 +191,31 @@ fn constants_and_tauri_override_come_from_the_base_setting() {
         render_base_identity_constants(&prerelease, "relay").unwrap_err(),
         BuildIdentityBuildError::InvalidProfile(_)
     ));
+}
+
+#[test]
+fn dual_profile_features_resolve_to_agent_matching_client_lib_stubs() {
+    assert_eq!(resolve_base_profile_from_features(false, false), "full");
+    assert_eq!(
+        resolve_base_profile_from_features(true, false),
+        "controller"
+    );
+    assert_eq!(resolve_base_profile_from_features(false, true), "agent");
+    assert_eq!(resolve_base_profile_from_features(true, true), "agent");
+
+    let config = load_build_identity_config(&checked_in_config()).unwrap();
+    let source =
+        render_base_identity_constants(&config, resolve_base_profile_from_features(true, true))
+            .unwrap();
+    assert!(source.contains("pub(crate) const BASE_PROFILE: &str = \"agent\";"));
+    let controller =
+        render_base_identity_constants(&config, resolve_base_profile_from_features(true, false))
+            .unwrap();
+    assert!(controller.contains("pub(crate) const BASE_PROFILE: &str = \"controller\";"));
+    let full =
+        render_base_identity_constants(&config, resolve_base_profile_from_features(false, false))
+            .unwrap();
+    assert!(full.contains("pub(crate) const BASE_PROFILE: &str = \"full\";"));
 }
 
 #[test]

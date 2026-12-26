@@ -7,10 +7,10 @@
 //! `client/src/modules/pilot-targets.json`.
 
 /// Active profile marker from the client Cargo features.
-pub const ACTIVE_PROFILE: &str = if cfg!(feature = "profile-controller") {
-    "controller"
-} else if cfg!(feature = "profile-agent") {
+pub const ACTIVE_PROFILE: &str = if cfg!(feature = "profile-agent") {
     "agent"
+} else if cfg!(feature = "profile-controller") {
+    "controller"
 } else {
     "full"
 };

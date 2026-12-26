@@ -40,6 +40,10 @@ export const PLAN_ENV = "AIRHAND_WHITE_LABEL_PLAN";
 export const ROOT_ENV = "AIRHAND_WHITE_LABEL_ROOT";
 export const ASSETS_ENV = "AIRHAND_WHITE_LABEL_ASSETS_DIR";
 export const BASE_IDENTITY_ENV = "AIRHAND_BUILD_IDENTITY";
+export const PROFILE_ENV = "AIRHAND_PROFILE";
+export const BUILD_PROFILE_ENV = "AIRHAND_BUILD_PROFILE";
+
+export const BASE_PROFILES = Object.freeze(["full", "controller", "agent"]);
 
 export const REPO_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -108,6 +112,36 @@ function failBaseIdentity(message, source = null) {
   fail(
     `invalid base build identity${source ? ` ${source}` : ""}: ${message}`,
   );
+}
+
+/**
+ * Resolves the base mobile update profile from AIRHAND_PROFILE and
+ * AIRHAND_BUILD_PROFILE. Blank values are unset; unknown values and
+ * conflicting inputs fail closed instead of silently mixing release assets.
+ */
+export function resolveBaseProfile(env = process.env) {
+  const read = (name) => {
+    const value = env?.[name];
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    return trimmed === "" ? null : trimmed;
+  };
+  const validate = (name, value) => {
+    if (!BASE_PROFILES.includes(value)) {
+      fail(
+        `invalid build profile in ${name}: ${value} (expected one of ${BASE_PROFILES.join(", ")})`,
+      );
+    }
+    return value;
+  };
+  const primaryRaw = read(PROFILE_ENV);
+  const buildRaw = read(BUILD_PROFILE_ENV);
+  const primary = primaryRaw === null ? null : validate(PROFILE_ENV, primaryRaw);
+  const build = buildRaw === null ? null : validate(BUILD_PROFILE_ENV, buildRaw);
+  if (primary !== null && build !== null && primary !== build) {
+    fail(`${PROFILE_ENV}=${primary} conflicts with ${BUILD_PROFILE_ENV}=${build}`);
+  }
+  return primary ?? build ?? "full";
 }
 
 const PNG_SIGNATURE = Buffer.from([
@@ -443,7 +477,13 @@ export function deriveIosBundleId(bundleId) {
 }
 
 /** Validates one base build identity document (strict W3 schema). */
-export function validateBaseIdentity(raw, source = null) {
+export function validateBaseIdentity(raw, source = null, profile = "full") {
+  if (!BASE_PROFILES.includes(profile)) {
+    failBaseIdentity(
+      `field profile must be one of ${BASE_PROFILES.join(", ")}: ${profile}`,
+      source,
+    );
+  }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     failBaseIdentity("must be a JSON object", source);
   }
@@ -495,7 +535,7 @@ export function validateBaseIdentity(raw, source = null) {
 
   return {
     brandId: "",
-    profile: "full",
+    profile,
     displayName: productName,
     bundleId,
     iosBundleId: deriveIosBundleId(bundleId),
@@ -538,7 +578,10 @@ export function loadBaseIdentity({
   filePath = null,
   cwd = process.cwd(),
   repoRoot = REPO_ROOT,
+  profile = null,
+  env = process.env,
 } = {}) {
+  const resolvedProfile = profile ?? resolveBaseProfile(env);
   const resolvedPath =
     filePath !== null
       ? path.resolve(cwd, filePath)
@@ -566,12 +609,12 @@ export function loadBaseIdentity({
       `cannot parse base build identity ${resolvedPath}: ${error instanceof Error ? error.message : error}`,
     );
   }
-  return validateBaseIdentity(raw, resolvedPath);
+  return validateBaseIdentity(raw, resolvedPath, resolvedProfile);
 }
 
 /** Checked-in base identity snapshot for the default repository setting. */
 export const BASE = Object.freeze(
-  loadBaseIdentity({ rawPath: null, cwd: REPO_ROOT, repoRoot: REPO_ROOT }),
+  loadBaseIdentity({ rawPath: null, cwd: REPO_ROOT, repoRoot: REPO_ROOT, env: {} }),
 );
 
 function validatePlanBrandId(value) {
@@ -788,12 +831,13 @@ export function resolveWhiteLabel({
   root = null,
   cwd = process.cwd(),
   repoRoot = REPO_ROOT,
+  env = process.env,
 } = {}) {
   const raw = planPathRaw ?? process.env[PLAN_ENV];
   if (!raw || !String(raw).trim()) {
     const rawBase =
       baseIdentityPathRaw ?? baseIdentityPath ?? process.env[BASE_IDENTITY_ENV];
-    const base = loadBaseIdentity({ rawPath: rawBase, cwd, repoRoot });
+    const base = loadBaseIdentity({ rawPath: rawBase, cwd, repoRoot, env });
     return {
       planned: false,
       ...base,
