@@ -11,13 +11,16 @@ use std::sync::{Arc, Mutex};
 
 use airhand_audit::paths::{AuditScope, default_audit_path, grant_ledger_path};
 use airhand_audit::storage::{AuditLog, now_unix};
-use airhand_audit::{AuditError, GrantLedger, LOCAL_EVENTS};
+use airhand_audit::{
+    AuditError, FailClosedHook, GrantLedger, LOCAL_EVENTS, RecordingSessions, is_risky,
+};
 use airhand_link::enforcement::{SnapshotAuditError, SnapshotAuditRecord, SnapshotAuditSink};
 
 /// Durable audit sink for host snapshot exception records.
 pub(crate) struct HostAuditSink {
     path: Result<PathBuf, String>,
     log: Mutex<Option<Arc<AuditLog>>>,
+    hook: Mutex<FailClosedHook>,
 }
 
 impl HostAuditSink {
@@ -26,6 +29,7 @@ impl HostAuditSink {
         Self {
             path: Ok(path.into()),
             log: Mutex::new(None),
+            hook: Mutex::new(FailClosedHook::new()),
         }
     }
 
@@ -37,6 +41,7 @@ impl HostAuditSink {
         Self {
             path: default_host_audit_path().map_err(|error| error.to_string()),
             log: Mutex::new(None),
+            hook: Mutex::new(FailClosedHook::new()),
         }
     }
 
@@ -53,6 +58,31 @@ impl HostAuditSink {
         })?);
         *slot = Some(Arc::clone(&log));
         Ok(log)
+    }
+
+    fn observe(&self, ok: bool) {
+        let mut hook = self.hook.lock().unwrap_or_else(|error| error.into_inner());
+        if ok {
+            hook.audit_succeeded();
+        } else {
+            let mut sessions = RecordingSessions::default();
+            hook.audit_failed(&mut sessions);
+        }
+    }
+
+    fn storage_available(&self) -> Result<(), SnapshotAuditError> {
+        let log = self.log()?;
+        let verification = log.verify().map_err(|error| {
+            SnapshotAuditError::new(format!("host audit verify failed: {error}"))
+        })?;
+        if verification.valid {
+            Ok(())
+        } else {
+            Err(SnapshotAuditError::new(format!(
+                "host audit verification failed: {:?}",
+                verification.failures
+            )))
+        }
     }
 }
 
@@ -115,39 +145,52 @@ pub(crate) fn open_grant_ledger_at(
     Ok(ledger)
 }
 
-/// Encodes the host session identifier into the frozen 16-byte audit field.
-///
-/// `SnapshotAuditRecord` carries the host's u64 session id; the frozen audit
-/// format stores a 16-byte session id. The identifier is mapped deterministically
-/// into the leading eight bytes so records for the same session link visibly.
-fn session_bytes(session_id: u64) -> [u8; 16] {
-    let mut bytes = [0u8; 16];
-    bytes[..8].copy_from_slice(&session_id.to_be_bytes());
-    bytes
-}
-
 impl SnapshotAuditSink for HostAuditSink {
     fn record(&self, record: SnapshotAuditRecord) -> Result<(), SnapshotAuditError> {
-        let log = self.log()?;
-        // Local events require zero peer/session identifiers and an empty
-        // summary by the frozen record contract.
-        let local = LOCAL_EVENTS.contains(&record.event.as_u8());
-        let (peer_device, session_id) = if local {
-            ([0u8; 16], [0u8; 16])
-        } else {
-            ([0u8; 16], session_bytes(record.session_id))
+        let result = (|| {
+            let log = self.log()?;
+            // Local events require zero peer/session identifiers and an empty
+            // summary by the frozen record contract. Non-local records keep
+            // the controller peer hash prefix and the random 16-byte session
+            // audit id supplied by the session supervisor.
+            let local = LOCAL_EVENTS.contains(&record.event.as_u8());
+            let (peer_device, session_id) = if local {
+                ([0u8; 16], [0u8; 16])
+            } else {
+                (record.peer_device, record.session_audit_id)
+            };
+            log.append_event(
+                now_unix(),
+                record.event,
+                &record.module,
+                Some(record.reason),
+                peer_device,
+                session_id,
+                Vec::new(),
+            )
+            .map(|_| ())
+            .map_err(|error| SnapshotAuditError::new(format!("host audit append failed: {error}")))
+        })();
+        self.observe(result.is_ok());
+        result
+    }
+
+    fn check_new_session(&self, module: &str) -> Result<(), SnapshotAuditError> {
+        if !is_risky(module) {
+            return Ok(());
+        }
+        let probe = self.storage_available();
+        self.observe(probe.is_ok());
+        let gate = {
+            let hook = self.hook.lock().unwrap_or_else(|error| error.into_inner());
+            hook.check_new_session(module)
         };
-        log.append_event(
-            now_unix(),
-            record.event,
-            &record.module,
-            Some(record.reason),
-            peer_device,
-            session_id,
-            Vec::new(),
-        )
-        .map(|_| ())
-        .map_err(|error| SnapshotAuditError::new(format!("host audit append failed: {error}")))
+        match probe {
+            Ok(()) => gate.map_err(|reason| {
+                SnapshotAuditError::new(format!("host audit unavailable: {reason:?}"))
+            }),
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -200,8 +243,12 @@ mod tests {
         exception: SnapshotExceptionKind,
         reason: ReasonCode,
     ) -> SnapshotAuditRecord {
+        let mut session_audit_id = [0u8; 16];
+        session_audit_id[..8].copy_from_slice(&session_id.to_be_bytes());
         SnapshotAuditRecord {
             session_id,
+            peer_device: [0u8; 16],
+            session_audit_id,
             module: "terminal".to_owned(),
             exception,
             reason,
@@ -322,5 +369,67 @@ mod tests {
             "unexpected detail: {}",
             error.detail
         );
+    }
+
+    #[test]
+    fn new_risky_session_check_fails_closed_when_storage_is_unavailable() {
+        let temp = TempDir::new("availability");
+        let blocker = temp.path().join("blocker");
+        fs::write(&blocker, b"not a directory").unwrap();
+        let sink = HostAuditSink::new(blocker.join("audit.log"));
+
+        for module in airhand_audit::FailClosedHook::risky_modules() {
+            assert!(
+                sink.check_new_session(module).is_err(),
+                "{module} must fail closed when audit storage is unavailable"
+            );
+        }
+        assert_eq!(
+            sink.check_new_session("ui.branding"),
+            Ok(()),
+            "non-risky modules ignore audit unavailability"
+        );
+
+        let good = HostAuditSink::new(temp.path().join("audit.log"));
+        for module in airhand_audit::FailClosedHook::risky_modules() {
+            assert_eq!(good.check_new_session(module), Ok(()), "{module}");
+        }
+    }
+
+    #[test]
+    fn records_preserve_peer_hash_prefix_and_random_session_audit_id() {
+        let temp = TempDir::new("identity");
+        let path = temp.path().join("audit.log");
+        let sink = HostAuditSink::new(&path);
+
+        let mut record = snapshot_record(
+            0x0102_0304_0506_0708,
+            airhand_audit::AuditEventValue::ModuleDenied,
+            SnapshotExceptionKind::PolicyImmediateDeny,
+            ReasonCode::PolicyDenied,
+        );
+        record.peer_device = [0xAB; 16];
+        record.session_audit_id = [0xCD; 16];
+        sink.record(record).unwrap();
+
+        let bytes = fs::read(&path).unwrap();
+        let scan = airhand_audit::engine::scan(&bytes);
+        let saved = scan.frames[0].record.as_ref().unwrap();
+        assert_eq!(saved.peer_device, [0xAB; 16]);
+        assert_eq!(saved.session_id, [0xCD; 16]);
+
+        // Local events stay zero per the frozen record contract.
+        sink.record(snapshot_record(
+            9,
+            airhand_audit::AuditEventValue::ModuleDisabled,
+            SnapshotExceptionKind::LocalRuntimeDisabled,
+            ReasonCode::DisabledLocal,
+        ))
+        .unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let scan = airhand_audit::engine::scan(&bytes);
+        let local = scan.frames[1].record.as_ref().unwrap();
+        assert_eq!(local.peer_device, [0u8; 16]);
+        assert_eq!(local.session_id, [0u8; 16]);
     }
 }

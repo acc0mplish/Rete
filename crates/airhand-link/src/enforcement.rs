@@ -37,6 +37,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use sha2::{Digest, Sha256};
+
 use airhand_module::assembly::{
     ModeSupport, ModuleModeDecision, ModuleModeInput, PureSessionModeGate, SessionAdmission,
     SessionAdmissionInput, SessionModeEnforcement, SessionRefusal,
@@ -53,7 +55,7 @@ use airhand_module::manifest::{
 use airhand_module::reason::ReasonCode;
 use airhand_proto::handshake::SessionMode as WireSessionMode;
 use airhand_proto::session::{InputEvent, MicState};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 /// Maps a microphone state reported by the platform to the module refusal
 /// reason used by the host refusal path.
@@ -84,25 +86,46 @@ struct ExclusiveSlot {
     count: usize,
 }
 
-#[derive(Default, Debug)]
+#[derive(Debug)]
+struct PendingArrival {
+    module: String,
+    session_id: u64,
+}
+
+#[derive(Debug, Default)]
 struct ExclusiveState {
     next_arrival_seq: u64,
     slots: HashMap<String, ExclusiveSlot>,
+    pending: HashMap<u64, PendingArrival>,
 }
 
 /// Host-wide arbiter for modules whose manifest `sharing` rule is
 /// `Exclusive` (for example `media.mic`).
 ///
-/// The wire protocol carries no sequence number on `ControllerMsg::Mic`, so
-/// the host receive queue is the arrival serialization point: requests are
-/// delivered by each session's FIFO control queue to the host loop, and
-/// [`Self::acquire`] assigns the next monotonic arrival sequence while holding
-/// this arbiter's lock. The earlier arrival wins; a conflicting request is
-/// refused with [`ReasonCode::ModuleBusy`] without preempting the holder.
-/// Dropping the returned lease releases the occupancy.
-#[derive(Default, Debug)]
+/// The wire protocol carries no sequence number on `ControllerMsg::Mic`. The
+/// host receive/dispatch point (`streams::read_all`) assigns each incoming
+/// exclusive request a monotonic host receive sequence via [`Self::note_arrival`]
+/// before the per-session control mailbox or session task is scheduled. The
+/// earlier arrival wins: a later-received request waits for any earlier
+/// pending arrival to resolve (`wait_turn`) before attempting acquisition, so
+/// per-session task scheduling cannot reorder competing requests. A conflicting
+/// request is refused with [`ReasonCode::ModuleBusy`] without preempting the
+/// holder; dropping the returned lease releases the occupancy.
+///
+/// Remaining limit: the relay protocol does not carry a cross-session sequence
+/// number, so "receive order" is the order in which the per-session reader
+/// tasks decode and register requests with this host-wide arbiter. That is the
+/// earliest observable point without a wire change.
+#[derive(Debug)]
 pub struct ExclusiveModuleArbiter {
     state: Mutex<ExclusiveState>,
+    changed: watch::Sender<u64>,
+}
+
+impl Default for ExclusiveModuleArbiter {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Granted occupancy of an Exclusive module. Dropping it releases the lease
@@ -137,7 +160,71 @@ impl Drop for ExclusiveLease {
 impl ExclusiveModuleArbiter {
     /// Creates an empty host-wide arbiter.
     pub fn new() -> Self {
-        Self::default()
+        let (changed, _) = watch::channel(0u64);
+        Self {
+            state: Mutex::new(ExclusiveState::default()),
+            changed,
+        }
+    }
+
+    /// Registers one incoming Exclusive-module request at the host receive
+    /// point and returns its monotonic arrival sequence.
+    ///
+    /// The caller must later call [`Self::resolve_arrival`] once the request
+    /// has either been granted, refused or ignored, or dropping the request
+    /// guard must do the same, so later arrivals can proceed.
+    pub fn note_arrival(&self, module: &str, session_id: u64) -> u64 {
+        let mut state = self.state.lock().unwrap();
+        state.next_arrival_seq = state.next_arrival_seq.saturating_add(1);
+        let arrival_seq = state.next_arrival_seq;
+        state.pending.insert(
+            arrival_seq,
+            PendingArrival {
+                module: module.to_owned(),
+                session_id,
+            },
+        );
+        arrival_seq
+    }
+
+    /// Resolves a previously noted arrival sequence and wakes waiting requests.
+    pub fn resolve_arrival(&self, arrival_seq: u64) {
+        let removed = {
+            let mut state = self.state.lock().unwrap();
+            state.pending.remove(&arrival_seq).is_some()
+        };
+        if removed {
+            self.changed
+                .send_modify(|generation| *generation = generation.wrapping_add(1));
+        }
+    }
+
+    fn has_earlier_pending(&self, module: &str, session_id: u64, arrival_seq: u64) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .pending
+            .iter()
+            .any(|(seq, pending)| {
+                *seq < arrival_seq && pending.module == module && pending.session_id != session_id
+            })
+    }
+
+    /// Waits until no earlier-received request for `module` from another
+    /// session is still unresolved.
+    ///
+    /// Cancellation-safe: the watch receiver is subscribed before the pending
+    /// check, so a resolution racing with the check cannot be lost.
+    pub async fn wait_turn(&self, module: &str, session_id: u64, arrival_seq: u64) {
+        loop {
+            let mut changed = self.changed.subscribe();
+            if !self.has_earlier_pending(module, session_id, arrival_seq) {
+                return;
+            }
+            if changed.changed().await.is_err() {
+                return;
+            }
+        }
     }
 
     /// Attempts to acquire `module` for `session_id` at the host receive queue.
@@ -154,6 +241,32 @@ impl ExclusiveModuleArbiter {
         let mut state = self.state.lock().unwrap();
         state.next_arrival_seq = state.next_arrival_seq.saturating_add(1);
         let arrival_seq = state.next_arrival_seq;
+        self.acquire_locked(&mut state, module, session_id, arrival_seq)
+    }
+
+    /// Attempts to acquire `module` using the host receive sequence assigned
+    /// by [`Self::note_arrival`].
+    ///
+    /// Callers should await [`Self::wait_turn`] first so an earlier-received
+    /// request is not passed over by session task scheduling.
+    pub fn acquire_at(
+        self: &Arc<Self>,
+        module: &str,
+        session_id: u64,
+        arrival_seq: u64,
+    ) -> Result<ExclusiveLease, ReasonCode> {
+        let mut state = self.state.lock().unwrap();
+        state.next_arrival_seq = state.next_arrival_seq.max(arrival_seq);
+        self.acquire_locked(&mut state, module, session_id, arrival_seq)
+    }
+
+    fn acquire_locked(
+        self: &Arc<Self>,
+        state: &mut ExclusiveState,
+        module: &str,
+        session_id: u64,
+        arrival_seq: u64,
+    ) -> Result<ExclusiveLease, ReasonCode> {
         let exclusive =
             catalog::sharing(module) == Some(airhand_module::manifest::Sharing::Exclusive);
         if !exclusive {
@@ -229,6 +342,21 @@ impl ExclusiveModuleArbiter {
     pub fn last_arrival_seq(&self) -> u64 {
         self.state.lock().unwrap().next_arrival_seq
     }
+}
+
+/// Maps a controller public key to the frozen 16-byte audit `peer_device`
+/// field: the first 16 bytes of SHA-256(public key).
+///
+/// Remaining limit: approval-binding `peer_key_hash` values are not yet
+/// threaded through [`EnforcementSignal`]; the host session supplies this
+/// controller identity key hash prefix for decision and approval-expiry
+/// records alike (the approval binding normally hashes the same controller
+/// key). Local events stay all-zero per the frozen audit contract.
+pub fn peer_device_from_public_key(key: &[u8; 32]) -> [u8; 16] {
+    let digest = Sha256::digest(key);
+    let mut prefix = [0u8; 16];
+    prefix.copy_from_slice(&digest[..16]);
+    prefix
 }
 
 /// Mapping from a wire session mode to the pure manifest session mode.
@@ -417,8 +545,16 @@ impl ModuleKey {
 /// session path calls the configured [`SnapshotAuditSink`] synchronously.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnapshotAuditRecord {
-    /// Host session identifier.
+    /// Host runtime session identifier (diagnostics and session correlation).
     pub session_id: u64,
+    /// Frozen 16-byte controller peer identifier (public-key hash prefix).
+    ///
+    /// Local events are persisted with an all-zero peer by the sink.
+    pub peer_device: [u8; 16],
+    /// Frozen 16-byte random session audit identifier.
+    ///
+    /// Local events are persisted with an all-zero session id by the sink.
+    pub session_audit_id: [u8; 16],
     /// Terminated module identifier.
     pub module: String,
     /// Snapshot exception that fired.
@@ -468,6 +604,16 @@ impl std::error::Error for SnapshotAuditError {}
 pub trait SnapshotAuditSink: Send + Sync {
     /// Records one snapshot exception audit event.
     fn record(&self, record: SnapshotAuditRecord) -> Result<(), SnapshotAuditError>;
+
+    /// Verifies durable audit storage can accept a new risky module session.
+    ///
+    /// Mirrors `airhand_audit::FailClosedHook::check_new_session`: risky
+    /// modules fail closed with `audit_unavailable`, while non-risky modules
+    /// proceed. Sinks without an availability probe (including test closures)
+    /// default to available.
+    fn check_new_session(&self, _module: &str) -> Result<(), SnapshotAuditError> {
+        Ok(())
+    }
 }
 
 impl<F> SnapshotAuditSink for F
@@ -661,6 +807,8 @@ struct ActiveSnapshot {
 /// Per-session owner of active module snapshots and snapshot exceptions.
 pub struct SnapshotSupervisor {
     session_id: u64,
+    peer_device: [u8; 16],
+    session_audit_id: [u8; 16],
     active: Vec<ActiveSnapshot>,
     blocked: Vec<(String, ReasonCode)>,
     audit: Option<Arc<dyn SnapshotAuditSink>>,
@@ -670,6 +818,8 @@ impl std::fmt::Debug for SnapshotSupervisor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SnapshotSupervisor")
             .field("session_id", &self.session_id)
+            .field("peer_device", &self.peer_device)
+            .field("session_audit_id", &self.session_audit_id)
             .field("active", &self.active)
             .field("blocked", &self.blocked)
             .field("has_audit", &self.audit.is_some())
@@ -677,14 +827,64 @@ impl std::fmt::Debug for SnapshotSupervisor {
     }
 }
 
+fn legacy_session_audit_id(session_id: u64) -> [u8; 16] {
+    let mut bytes = [0u8; 16];
+    bytes[..8].copy_from_slice(&session_id.to_be_bytes());
+    bytes
+}
+
 impl SnapshotSupervisor {
-    /// Creates a supervisor for `session_id`.
+    /// Creates a supervisor for `session_id` with the legacy deterministic
+    /// session mapping and a zero peer identifier.
+    ///
+    /// Host sessions should use [`Self::with_audit_identity`] to preserve the
+    /// frozen 16-byte random session id and controller peer hash prefix.
     pub fn new(session_id: u64, audit: Option<Arc<dyn SnapshotAuditSink>>) -> Self {
+        Self::with_audit_identity(
+            session_id,
+            audit,
+            [0u8; 16],
+            legacy_session_audit_id(session_id),
+        )
+    }
+
+    /// Creates a supervisor carrying the frozen audit identifiers.
+    ///
+    /// The host session passes a per-session random 16-byte `session_audit_id`
+    /// and the controller key-hash prefix as `peer_device`; the legacy
+    /// deterministic u64 mapping in [`Self::new`] remains only for adapters
+    /// and tests that do not have a 16-byte session identity.
+    pub fn with_audit_identity(
+        session_id: u64,
+        audit: Option<Arc<dyn SnapshotAuditSink>>,
+        peer_device: [u8; 16],
+        session_audit_id: [u8; 16],
+    ) -> Self {
         Self {
             session_id,
+            peer_device,
+            session_audit_id,
             active: Vec::new(),
             blocked: Vec::new(),
             audit,
+        }
+    }
+
+    /// Verifies audit storage availability before starting a risky module.
+    ///
+    /// Mirrors `FailClosedHook::check_new_session`: risky modules fail closed
+    /// with `audit_unavailable` when the sink reports unavailable storage;
+    /// non-risky modules ignore audit unavailability. A supervisor without a
+    /// configured audit sink preserves the no-audit adapter behavior.
+    pub fn check_new_session(&self, module: &str) -> Result<(), ReasonCode> {
+        if !airhand_module::decision::is_risky(module) {
+            return Ok(());
+        }
+        match self.audit.as_ref() {
+            Some(sink) => sink
+                .check_new_session(module)
+                .map_err(|_| ReasonCode::AuditUnavailable),
+            None => Ok(()),
         }
     }
 
@@ -792,15 +992,22 @@ impl SnapshotSupervisor {
     /// Evaluates a live verified policy decision for `module`.
     ///
     /// A policy `Deny(policy_denied)` triggers the policy immediate deny
-    /// exception. Other decisions do not terminate an active snapshot.
+    /// exception. A verified `Allow` clears the blocked state and promotes
+    /// active `Pending` snapshots of the module to `Allow` (HostM1 publishes
+    /// this when an approved outcome transitions Pending to Allow), merging the
+    /// pending decision's retained constraints with the allow constraints. A
+    /// promoted Allow snapshot is then subject to the same snapshot exceptions
+    /// as any other active Allow, including `ApprovalExpired`. Other modules
+    /// and other decisions do not terminate an active snapshot.
     pub fn policy_decision(
         &mut self,
         module: &str,
         decision: &Decision,
         now: Timestamp,
     ) -> Vec<SubsessionTermination> {
-        if matches!(decision, Decision::Allow { .. }) {
+        if let Decision::Allow { constraints } = decision {
             self.clear_blocked(module);
+            self.promote_pending(module, *constraints);
             return Vec::new();
         }
         let immediate_deny = matches!(
@@ -816,6 +1023,22 @@ impl SnapshotSupervisor {
             policy_immediate_deny: true,
             ..SnapshotSignals::at(now)
         })
+    }
+
+    fn promote_pending(&mut self, module: &str, allow_constraints: Constraints) {
+        for active in &mut self.active {
+            if active.key.module != module {
+                continue;
+            }
+            if let Decision::Pending {
+                constraints: pending_constraints,
+                ..
+            } = &active.snapshot.decision
+            {
+                let merged = pending_constraints.merge(allow_constraints);
+                active.snapshot.decision = Decision::allow(merged);
+            }
+        }
     }
 
     /// Evaluates a policy TTL/revocation freshness change.
@@ -842,12 +1065,37 @@ impl SnapshotSupervisor {
         })
     }
 
-    /// Evaluates an approval expiry report for `module`.
+    /// Evaluates an approval expiry/release report for `module`.
+    ///
+    /// Pending snapshots use the pure M0-07 `ApprovalExpired` exception. An
+    /// already-started `Allow` snapshot for the same module (for example a
+    /// module running on a consumed approval grant whose grant later expires or
+    /// is released) terminates with the same `ApprovalExpired` exception,
+    /// `approval_denied` audit/refusal reason and core-session continuation.
+    /// Snapshots of non-target modules are untouched.
     pub fn approval_expired(&mut self, module: &str, now: Timestamp) -> Vec<SubsessionTermination> {
-        self.evaluate_matching(module, |_snapshot| SnapshotSignals {
-            approval_expired: true,
-            ..SnapshotSignals::at(now)
-        })
+        let mut out = Vec::new();
+        let active = std::mem::take(&mut self.active);
+        for entry in active {
+            if entry.key.module != module {
+                self.active.push(entry);
+                continue;
+            }
+            let signals = SnapshotSignals {
+                approval_expired: true,
+                ..SnapshotSignals::at(now)
+            };
+            match entry.snapshot.evaluate_due(signals) {
+                Some(Ok(outcome)) => self.terminate_entry(entry, outcome, &mut out),
+                Some(Err(_)) => self.active.push(entry),
+                None if matches!(entry.snapshot.decision, Decision::Allow { .. }) => {
+                    let outcome = approval_expired_outcome(&entry.snapshot);
+                    self.terminate_entry(entry, outcome, &mut out);
+                }
+                None => self.active.push(entry),
+            }
+        }
+        out
     }
 
     /// Fail-closed response to lost broadcast signals.
@@ -900,30 +1148,36 @@ impl SnapshotSupervisor {
     ) {
         let snapshot_signals = signals(&entry.snapshot);
         match entry.snapshot.evaluate_due(snapshot_signals) {
-            Some(Ok(outcome)) => {
-                let exception = outcome.kind;
-                let audit = self.audit_record(&entry.key.module, &outcome);
-                let audit_error = self
-                    .audit
-                    .as_ref()
-                    .and_then(|sink| sink.record(audit.clone()).err());
-                let refusal_reason =
-                    exception_refusal_reason(&entry.key.module, &outcome, audit_error.as_ref());
-                self.blocked.retain(|(name, _)| name != &entry.key.module);
-                self.blocked
-                    .push((entry.key.module.clone(), refusal_reason));
-                out.push(SubsessionTermination {
-                    key: entry.key,
-                    exception,
-                    outcome,
-                    audit,
-                    audit_error,
-                    refusal_reason,
-                });
-            }
-            Some(Err(_)) => self.active.push(entry),
-            None => self.active.push(entry),
+            Some(Ok(outcome)) => self.terminate_entry(entry, outcome, out),
+            Some(Err(_)) | None => self.active.push(entry),
         }
+    }
+
+    fn terminate_entry(
+        &mut self,
+        entry: ActiveSnapshot,
+        outcome: SnapshotExceptionOutcome,
+        out: &mut Vec<SubsessionTermination>,
+    ) {
+        let exception = outcome.kind;
+        let audit = self.audit_record(&entry.key.module, &outcome);
+        let audit_error = self
+            .audit
+            .as_ref()
+            .and_then(|sink| sink.record(audit.clone()).err());
+        let refusal_reason =
+            exception_refusal_reason(&entry.key.module, &outcome, audit_error.as_ref());
+        self.blocked.retain(|(name, _)| name != &entry.key.module);
+        self.blocked
+            .push((entry.key.module.clone(), refusal_reason));
+        out.push(SubsessionTermination {
+            key: entry.key,
+            exception,
+            outcome,
+            audit,
+            audit_error,
+            refusal_reason,
+        });
     }
 
     fn audit_record(
@@ -941,6 +1195,8 @@ impl SnapshotSupervisor {
             .unwrap_or(AuditEventKind::Module);
         SnapshotAuditRecord {
             session_id: self.session_id,
+            peer_device: self.peer_device,
+            session_audit_id: self.session_audit_id,
             module: module.to_owned(),
             exception: outcome.kind,
             reason: outcome.audit_reason,
@@ -950,6 +1206,25 @@ impl SnapshotSupervisor {
             core_session_continues: outcome.core_session_continues,
         }
     }
+}
+
+/// Builds the `ApprovalExpired` outcome for an active `Allow` snapshot.
+///
+/// The pure M0-07 `Snapshot::exception_applies` limits `ApprovalExpired` to
+/// `Pending` snapshots; M1 grant expiry/release can also end a module that was
+/// already started on that approval. The outcome mirrors the frozen pending
+/// outcome for this exception.
+fn approval_expired_outcome(snapshot: &Snapshot) -> SnapshotExceptionOutcome {
+    snapshot
+        .evaluate_exception(SnapshotExceptionKind::ApprovalExpired)
+        .unwrap_or_else(|_| SnapshotExceptionOutcome {
+            kind: SnapshotExceptionKind::ApprovalExpired,
+            decision: Decision::deny(SnapshotExceptionKind::ApprovalExpired.reason()),
+            terminate_subsession: true,
+            audit_required: true,
+            audit_reason: SnapshotExceptionKind::ApprovalExpired.reason(),
+            core_session_continues: true,
+        })
 }
 
 /// Maps a snapshot exception to the refusal reason carried by the session path.
@@ -1256,6 +1531,112 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_exception_approval_expiry_terminates_active_allow_and_spares_other_modules() {
+        let (mut supervisor, records) = harness();
+        supervisor.capture(ModuleKey::module("terminal"), allow(), 10);
+        supervisor.capture(ModuleKey::module("media.mic"), allow(), 10);
+
+        let terminations = supervisor.on_signal(&EnforcementSignal::ApprovalExpired {
+            session_id: Some(7),
+            module: "terminal".to_owned(),
+            now: 20,
+        });
+        assert_terminated(
+            &terminations,
+            "terminal",
+            SnapshotExceptionKind::ApprovalExpired,
+            ReasonCode::ApprovalDenied,
+            AuditEventValue::ModuleDenied,
+            AuditEventKind::Approval,
+            &records,
+        );
+        assert!(!supervisor.is_active("terminal"));
+        assert!(supervisor.is_active("media.mic"));
+        assert_eq!(
+            supervisor.blocked_reason("terminal"),
+            Some(ReasonCode::ApprovalDenied)
+        );
+        assert_eq!(supervisor.blocked_reason("media.mic"), None);
+        assert_eq!(
+            supervisor.constraints("media.mic"),
+            Some(Constraints::unconstrained())
+        );
+        assert_eq!(records.lock().unwrap().len(), 1);
+        records.lock().unwrap().clear();
+
+        let terminations = supervisor.on_signal(&EnforcementSignal::ApprovalExpired {
+            session_id: Some(7),
+            module: "media.mic".to_owned(),
+            now: 30,
+        });
+        assert_terminated(
+            &terminations,
+            "media.mic",
+            SnapshotExceptionKind::ApprovalExpired,
+            ReasonCode::ApprovalDenied,
+            AuditEventValue::ModuleDenied,
+            AuditEventKind::Approval,
+            &records,
+        );
+        assert_eq!(records.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn policy_allow_promotes_pending_snapshot_and_keeps_approval_expiry_semantics() {
+        let (mut supervisor, records) = harness();
+        supervisor.capture(
+            ModuleKey::module("terminal"),
+            Decision::pending_with_constraints(approval(200), Constraints::read_only()),
+            10,
+        );
+        supervisor.capture(
+            ModuleKey::module("media.mic"),
+            Decision::pending(approval(200)),
+            10,
+        );
+
+        let terminations = supervisor.on_signal(&EnforcementSignal::PolicyDecision {
+            session_id: Some(7),
+            module: "terminal".to_owned(),
+            decision: Decision::allow(Constraints::time_limited(150)),
+            now: 20,
+        });
+        assert!(terminations.is_empty());
+        assert_eq!(
+            supervisor.decision("terminal"),
+            Some(&Decision::allow(
+                Constraints::read_only().merge(Constraints::time_limited(150))
+            ))
+        );
+        assert!(
+            supervisor
+                .constraints("terminal")
+                .is_some_and(|c| c.read_only)
+        );
+        assert!(supervisor.decision("media.mic").unwrap().is_pending());
+        assert_eq!(supervisor.next_deadline(), Some(150));
+
+        // Approval expiry still terminates the promoted active Allow snapshot.
+        let terminations = supervisor.on_signal(&EnforcementSignal::ApprovalExpired {
+            session_id: Some(7),
+            module: "terminal".to_owned(),
+            now: 140,
+        });
+        assert_terminated(
+            &terminations,
+            "terminal",
+            SnapshotExceptionKind::ApprovalExpired,
+            ReasonCode::ApprovalDenied,
+            AuditEventValue::ModuleDenied,
+            AuditEventKind::Approval,
+            &records,
+        );
+        assert!(!supervisor.is_active("terminal"));
+        assert!(supervisor.is_active("media.mic"));
+        assert!(supervisor.decision("media.mic").unwrap().is_pending());
+    }
+
+    #[test]
     fn snapshot_exception_local_runtime_disabled_terminates_and_audits() {
         let (mut supervisor, records) = harness();
         supervisor.capture(ModuleKey::module("media.mic"), allow(), 10);
@@ -1345,6 +1726,56 @@ mod tests {
             supervisor.blocked_reason("session.diagnostics"),
             Some(ReasonCode::DisabledLocal)
         );
+    }
+
+    #[test]
+    fn snapshot_new_session_audit_check_fails_closed_only_for_risky_modules() {
+        struct Unavailable;
+        impl SnapshotAuditSink for Unavailable {
+            fn record(&self, _record: SnapshotAuditRecord) -> Result<(), SnapshotAuditError> {
+                Ok(())
+            }
+
+            fn check_new_session(&self, module: &str) -> Result<(), SnapshotAuditError> {
+                if airhand_module::decision::is_risky(module) {
+                    Err(SnapshotAuditError::new("audit storage unavailable"))
+                } else {
+                    Ok(())
+                }
+            }
+        }
+        let supervisor = SnapshotSupervisor::new(7, Some(Arc::new(Unavailable)));
+        for module in airhand_module::decision::RISKY_MODULES {
+            assert_eq!(
+                supervisor.check_new_session(module),
+                Err(ReasonCode::AuditUnavailable),
+                "{module} must fail closed"
+            );
+        }
+        assert_eq!(supervisor.check_new_session("ui.branding"), Ok(()));
+
+        // A supervisor without an audit sink keeps the adapter default.
+        let no_audit = SnapshotSupervisor::new(7, None);
+        assert_eq!(no_audit.check_new_session("terminal"), Ok(()));
+    }
+
+    #[test]
+    fn snapshot_audit_record_carries_controller_peer_and_random_session_id() {
+        let supervisor = SnapshotSupervisor::with_audit_identity(7, None, [0x11; 16], [0x22; 16]);
+        let outcome = Snapshot::capture("terminal", allow(), 10)
+            .evaluate_exception(SnapshotExceptionKind::PolicyImmediateDeny)
+            .unwrap();
+        let record = supervisor.audit_record("terminal", &outcome);
+        assert_eq!(record.session_id, 7);
+        assert_eq!(record.peer_device, [0x11; 16]);
+        assert_eq!(record.session_audit_id, [0x22; 16]);
+
+        let key = [0x5Au8; 32];
+        let peer = peer_device_from_public_key(&key);
+        let mut expected = [0u8; 16];
+        use sha2::{Digest, Sha256};
+        expected.copy_from_slice(&Sha256::digest(key)[..16]);
+        assert_eq!(peer, expected);
     }
 
     #[test]
@@ -1518,10 +1949,7 @@ mod tests {
         // Same-session re-acquisition references the existing grant.
         let again = arbiter.acquire("media.mic", 7).unwrap();
         assert_eq!(again.arrival_seq(), 3);
-        assert_eq!(
-            arbiter.holder("media.mic").unwrap().session_id,
-            7
-        );
+        assert_eq!(arbiter.holder("media.mic").unwrap().session_id, 7);
         drop(again);
         assert!(arbiter.holder("media.mic").is_some());
 
@@ -1544,5 +1972,40 @@ mod tests {
         );
         assert_eq!(mic_state_refusal_reason(MicState::Ready), None);
         assert_eq!(mic_state_refusal_reason(MicState::Unsupported), None);
+    }
+
+    #[tokio::test]
+    async fn exclusive_arrival_registration_orders_later_task_scheduling() {
+        let arbiter = Arc::new(ExclusiveModuleArbiter::new());
+        // Reader receives session A first (seq 1), then session B (seq 2).
+        let a_seq = arbiter.note_arrival("media.mic", 7);
+        let b_seq = arbiter.note_arrival("media.mic", 8);
+        assert_eq!(a_seq, 1);
+        assert_eq!(b_seq, 2);
+
+        // Session B's dispatch task runs first, but waits for A's arrival.
+        let b_arbiter = arbiter.clone();
+        let b_wait = tokio::spawn(async move {
+            b_arbiter.wait_turn("media.mic", 8, b_seq).await;
+            b_arbiter.acquire_at("media.mic", 8, b_seq)
+        });
+        tokio::task::yield_now().await;
+        assert!(!b_wait.is_finished());
+
+        let a = arbiter.acquire_at("media.mic", 7, a_seq).unwrap();
+        arbiter.resolve_arrival(a_seq);
+        let b = b_wait.await.unwrap();
+        assert_eq!(b.unwrap_err(), ReasonCode::ModuleBusy);
+        assert_eq!(arbiter.holder("media.mic").unwrap().session_id, 7);
+        assert_eq!(arbiter.holder("media.mic").unwrap().arrival_seq, 1);
+
+        // After release, a later arrival acquires with a newer sequence.
+        drop(a);
+        let c_seq = arbiter.note_arrival("media.mic", 8);
+        arbiter.wait_turn("media.mic", 8, c_seq).await;
+        let c = arbiter.acquire_at("media.mic", 8, c_seq).unwrap();
+        assert_eq!(c.session_id(), 8);
+        assert_eq!(c.arrival_seq(), c_seq);
+        arbiter.resolve_arrival(c_seq);
     }
 }

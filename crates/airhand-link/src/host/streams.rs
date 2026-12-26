@@ -40,6 +40,7 @@ use super::session::{Acks, MicSink, Request};
 use super::write::{FrameStreams, Writers, write_all};
 use crate::audio::Unbundler;
 use crate::direct;
+use crate::enforcement::ExclusiveModuleArbiter;
 use crate::files::Files;
 use crate::lanes::{Via, first_stream, open_lane};
 use crate::merge::Merge;
@@ -109,17 +110,32 @@ impl ControllerReceiver {
     }
 
     pub async fn recv(&mut self) -> Option<Request> {
+        self.recv_sequenced().await.map(|(request, _)| request)
+    }
+
+    /// Returns the next request together with the host receive arrival
+    /// sequence for an Exclusive-module request (`media.mic` enable), when the
+    /// reader registered one at the host receive point.
+    pub(crate) async fn recv_sequenced(&mut self) -> Option<(Request, Option<u64>)> {
         loop {
             tokio::select! {
                 biased;
-                m = self.control.recv() => return m,
+                m = self.control.recv() => {
+                    let request = m?;
+                    let arrival = if matches!(request, Request::Mic(true)) {
+                        self.express.take_mic_arrival()
+                    } else {
+                        None
+                    };
+                    return Some((request, arrival));
+                }
                 m = self.bulk.recv(), if self.bulk_open => match m {
-                    Some(m) => return Some(m),
+                    Some(m) => return Some((m, None)),
                     None => self.bulk_open = false,
                 },
                 Ok(()) = self.camera.changed() => {
                     if let Some((generation, jpeg)) = self.camera.borrow_and_update().clone() {
-                        return Some(Request::CameraFrame { generation, jpeg });
+                        return Some((Request::CameraFrame { generation, jpeg }, None));
                     }
                 }
             }
@@ -155,6 +171,14 @@ impl ControllerReceiver {
     }
 }
 
+impl Drop for ControllerReceiver {
+    fn drop(&mut self) {
+        // A session that ends with queued mic requests must not leave earlier
+        // arrivals blocking other sessions in the host-wide arbiter.
+        self.express.resolve_pending_mic_arrivals();
+    }
+}
+
 /// 读任务自己处理的事（见模块说明）：
 ///
 /// * Ping：马上回 Pong（会话的主循环忙着的时候也回：控制端不会把它当成失联）；
@@ -176,6 +200,11 @@ pub(crate) struct Express {
     heard: Arc<Mutex<tokio::time::Instant>>,
     /// 每一路在途的帧流
     frames: Vec<Arc<FrameStreams>>,
+    /// Host-wide Exclusive arbiter used to register receive-order arrivals.
+    exclusive: Arc<Mutex<Option<Arc<ExclusiveModuleArbiter>>>>,
+    /// Host receive arrival sequences for queued `Request::Mic(true)` items,
+    /// in the same FIFO order as the control mailbox.
+    mic_arrivals: Arc<Mutex<VecDeque<u64>>>,
 }
 
 impl Express {
@@ -189,6 +218,36 @@ impl Express {
             confirmed: watch::Sender::new(false),
             heard: Arc::new(Mutex::new(tokio::time::Instant::now())),
             frames: Vec::new(),
+            exclusive: Arc::new(Mutex::new(None)),
+            mic_arrivals: Arc::new(Mutex::new(VecDeque::new())),
+        }
+    }
+
+    /// Connects the session's receive point to the host-wide Exclusive arbiter.
+    pub(crate) fn set_exclusive_arbiter(&self, arbiter: Arc<ExclusiveModuleArbiter>) {
+        *self.exclusive.lock().unwrap() = Some(arbiter);
+    }
+
+    /// Registers one incoming `media.mic` enable request at the host receive
+    /// point and returns its host-wide receive sequence.
+    pub(crate) fn note_mic_arrival(&self, session_id: u64) -> Option<u64> {
+        let arbiter = self.exclusive.lock().unwrap().clone()?;
+        let arrival_seq = arbiter.note_arrival("media.mic", session_id);
+        self.mic_arrivals.lock().unwrap().push_back(arrival_seq);
+        Some(arrival_seq)
+    }
+
+    fn take_mic_arrival(&self) -> Option<u64> {
+        self.mic_arrivals.lock().unwrap().pop_front()
+    }
+
+    fn resolve_pending_mic_arrivals(&self) {
+        let arbiter = self.exclusive.lock().unwrap().clone();
+        let pending: Vec<u64> = self.mic_arrivals.lock().unwrap().drain(..).collect();
+        if let Some(arbiter) = arbiter {
+            for arrival_seq in pending {
+                arbiter.resolve_arrival(arrival_seq);
+            }
         }
     }
 
@@ -522,6 +581,9 @@ impl HostStreams {
         let pong = datagrams.clone();
         let express =
             Express::new(move |t| pong.send(&HostDatagram::Pong { t })).with_frames(frames);
+        if let Some(enforcement) = gate.enforcement() {
+            express.set_exclusive_arbiter(enforcement.exclusive_arbiter());
+        }
         let incoming = ControllerReceiver::new(control_rx, bulk_rx, confirm_rx, express.clone());
         let (answers_tx, answers) = mpsc::channel(4);
         let (echoes_tx, echoes) = mpsc::channel(ECHO_QUEUE);
@@ -840,6 +902,9 @@ async fn read_all(r: Readers) -> Result<()> {
                 }
                 m => m,
             };
+            if matches!(&m, ControllerMsg::Mic { enabled: true }) {
+                express.note_mic_arrival(session_id);
+            }
             let r = match files_msg(&m) {
                 Some(r) => r,
                 None => request(m),
