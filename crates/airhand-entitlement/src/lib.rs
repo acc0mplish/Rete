@@ -40,8 +40,9 @@ pub use build_identity::{
     parse_build_identity_config_json,
 };
 pub use build_identity_build::{
-    BuildIdentityBuildError, BuildIdentityTauriOverride, base_tauri_config_override,
-    merge_base_tauri_config_json, render_base_asset_name, render_base_identity_constants,
+    BASE_PROFILES, BuildIdentityBuildError, BuildIdentityTauriOverride, base_tauri_config_override,
+    legacy_base_asset_template, merge_base_tauri_config_json, render_base_asset_name,
+    render_base_asset_names, render_base_identity_constants,
 };
 pub use crypto::Ed25519Crypto;
 pub use signer::TokenSigner;

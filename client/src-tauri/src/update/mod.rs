@@ -96,6 +96,8 @@ const fn repo_is_valid(s: &str) -> bool {
 }
 
 /// 本平台的安装包在发布里叫 `Airhand_<版本>_<这个>`（见 release.yml 的"发布的文件"）
+/// Profile-qualified assets add `{profile}` (`Airhand_<version>_<profile>_<target>`);
+/// full builds also accept this legacy profile-less name.
 pub const ASSET_SUFFIX: &str = if cfg!(windows) {
     "windows-x64-setup.exe"
 } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
@@ -299,6 +301,8 @@ fn parse_digest(d: &str) -> Option<[u8; 32]> {
 
 /// 从 `releases` 里挑出这个通道上比 `current` 新、有本平台安装包（`Airhand_<版本>_<suffix>`）的最新版本。
 /// 文件的地址必须在 `repo` 的发布下载地址下面
+/// Profile-qualified names (`Airhand_<version>_<profile>_<suffix>`) are preferred;
+/// full builds fall back to the legacy profile-less name.
 pub fn pick(
     releases: Vec<GhRelease>,
     channel: Channel,
@@ -306,8 +310,11 @@ pub fn pick(
     repo: &str,
     suffix: &str,
 ) -> Option<Release> {
-    pick_named(releases, channel, current, repo, |v| {
-        Some(crate::build_info::update_asset_name(&v.to_string(), suffix))
+    pick_names(releases, channel, current, repo, |v| {
+        Some(crate::build_info::update_asset_names(
+            &v.to_string(),
+            suffix,
+        ))
     })
 }
 
@@ -320,6 +327,20 @@ pub(super) fn pick_named(
     repo: &str,
     asset_name: impl Fn(&Version) -> Option<String>,
 ) -> Option<Release> {
+    pick_names(releases, channel, current, repo, |v| {
+        asset_name(v).map(|name| vec![name])
+    })
+}
+
+/// Picks the newest release carrying any of the candidate asset names, trying
+/// them in preference order (profile-qualified canonical name first).
+fn pick_names(
+    releases: Vec<GhRelease>,
+    channel: Channel,
+    current: &Version,
+    repo: &str,
+    asset_names: impl Fn(&Version) -> Option<Vec<String>>,
+) -> Option<Release> {
     let download = format!("https://github.com/{repo}/releases/download/");
     let page = format!("https://github.com/{repo}/releases/");
     releases
@@ -331,11 +352,13 @@ pub(super) fn pick_named(
             if (channel == Channel::Stable && pre) || v <= *current {
                 return None;
             }
-            let name = asset_name(&v)?;
-            let a = r.assets.iter().find(|a| a.name == name)?;
-            if !a.browser_download_url.starts_with(&download) {
-                return None;
-            }
+            let names = asset_names(&v)?;
+            let (name, a) = names.into_iter().find_map(|name| {
+                r.assets
+                    .iter()
+                    .find(|a| a.name == name && a.browser_download_url.starts_with(&download))
+                    .map(|a| (name, a))
+            })?;
             let sums = r
                 .assets
                 .iter()
@@ -843,6 +866,114 @@ mod tests {
         assert_eq!(r.asset.size, 4_000_000);
         assert_eq!(r.asset.sha256, Some([0xab; 32]));
         assert!(r.asset.sums.unwrap().ends_with("/v0.4.1/SHA256SUMS.txt"));
+    }
+
+    fn release_with_asset_names(tag: &str, names: &[String]) -> GhRelease {
+        let mut assets = vec![GhAsset {
+            name: "SHA256SUMS.txt".into(),
+            browser_download_url: format!(
+                "https://github.com/{REPO}/releases/download/{tag}/SHA256SUMS.txt"
+            ),
+            size: 100,
+            digest: None,
+        }];
+        for name in names {
+            assets.push(GhAsset {
+                name: name.clone(),
+                browser_download_url: format!(
+                    "https://github.com/{REPO}/releases/download/{tag}/{name}"
+                ),
+                size: 4_000_000,
+                digest: Some(format!("sha256:{}", "AB".repeat(32))),
+            });
+        }
+        GhRelease {
+            tag_name: tag.into(),
+            draft: false,
+            prerelease: false,
+            html_url: format!("https://github.com/{REPO}/releases/tag/{tag}"),
+            assets,
+        }
+    }
+
+    #[test]
+    fn base_profile_asset_selection_prefers_canonical_and_rejects_other_profiles() {
+        let full = format!("Airhand_1.2.3_full_{SUFFIX}");
+        let legacy = format!("Airhand_1.2.3_{SUFFIX}");
+        let controller = format!("Airhand_1.2.3_controller_{SUFFIX}");
+        let agent = format!("Airhand_1.2.3_agent_{SUFFIX}");
+        let current = Version::parse("1.2.2").unwrap();
+
+        let picked = pick(
+            vec![release_with_asset_names("v1.2.3", &[legacy.clone(), controller.clone(), full.clone()])],
+            Channel::Stable,
+            &current,
+            REPO,
+            SUFFIX,
+        )
+        .unwrap();
+        assert_eq!(picked.asset.name, full);
+
+        let picked_legacy = pick(
+            vec![release_with_asset_names("v1.2.3", &[legacy.clone()])],
+            Channel::Stable,
+            &current,
+            REPO,
+            SUFFIX,
+        )
+        .unwrap();
+        assert_eq!(picked_legacy.asset.name, legacy);
+
+        assert!(
+            pick(
+                vec![release_with_asset_names("v1.2.3", &[controller, agent])],
+                Channel::Stable,
+                &current,
+                REPO,
+                SUFFIX,
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn base_manifest_verifies_profile_qualified_asset_and_rejects_other_profiles() {
+        use sha2::{Digest, Sha256};
+
+        let key = test_key();
+        let full = format!("Airhand_1.2.3_full_{SUFFIX}");
+        let legacy = format!("Airhand_1.2.3_{SUFFIX}");
+        let controller = format!("Airhand_1.2.3_controller_{SUFFIX}");
+        let sha = airhand_entitlement::hex::encode(&Sha256::digest(b"abc"));
+        let payload = |assets: &[&str]| {
+            let mut map = serde_json::Map::new();
+            for asset in assets {
+                map.insert(
+                    (*asset).to_owned(),
+                    serde_json::json!({ "size": 3, "sha256": sha }),
+                );
+            }
+            serde_json::json!({
+                "format": "airhand-update-v1",
+                "repo": REPO,
+                "version": "1.2.3",
+                "prerelease": false,
+                "assets": map,
+            })
+        };
+        let verify = |assets: &[&str], candidate_name: &str| {
+            let signed = key.envelope(&payload(assets));
+            let candidate = candidate_for("1.2.3", candidate_name);
+            manifest::verify_with(&signed, &key.spki, REPO, &candidate, SUFFIX, "", None)
+        };
+
+        let verified = verify(&[&full, &legacy], &full).unwrap();
+        assert_eq!(verified.asset.name, full);
+        let verified_legacy = verify(&[&full, &legacy], &legacy).unwrap();
+        assert_eq!(verified_legacy.asset.name, legacy);
+        // A base full build rejects another profile's asset even if its name is well formed.
+        assert!(verify(&[&controller], &controller).is_none());
+        assert!(verify(&[&controller], &full).is_none());
     }
 
     #[test]

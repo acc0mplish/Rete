@@ -40,6 +40,7 @@ settings:
     AIRHAND_BRAND_ID: ""
     AIRHAND_LOGO_NAME: Logo
     AIRHAND_UPDATE_CHANNEL: ""
+    AIRHAND_UPDATE_PROFILE: full
     AIRHAND_UPDATE_ASSET_NAME: ""
     AIRHAND_UPDATE_SIGNING_KEY_ID: ""
     APP_GROUP: group.app.airhand.ios
@@ -100,6 +101,7 @@ targets:
         AirhandDataPath: "$(AIRHAND_DATA_PATH)"
         AirhandLogoName: "$(AIRHAND_LOGO_NAME)"
         AirhandUpdateChannel: "$(AIRHAND_UPDATE_CHANNEL)"
+        AirhandUpdateProfile: "$(AIRHAND_UPDATE_PROFILE)"
         AirhandUpdateAssetName: "$(AIRHAND_UPDATE_ASSET_NAME)"
         AirhandUpdateSigningKeyId: "$(AIRHAND_UPDATE_SIGNING_KEY_ID)"
     settings:

@@ -120,16 +120,38 @@ pub(crate) fn update_asset_name_for(
     suffix: &str,
     white_label: Option<&WhiteLabelData>,
 ) -> String {
+    update_asset_names_for(version, suffix, white_label, BASE_PROFILE)
+        .into_iter()
+        .next()
+        .expect("an update asset name is always rendered")
+}
+
+/// Candidate update asset names for this build, canonical profile-qualified
+/// name first. Base `full` builds also accept the legacy profile-less name;
+/// `controller`/`agent` builds and branded builds only accept their own name.
+pub(crate) fn update_asset_names(version: &str, suffix: &str) -> Vec<String> {
+    update_asset_names_for(version, suffix, WHITE_LABEL_DATA.as_ref(), BASE_PROFILE)
+}
+
+pub(crate) fn update_asset_names_for(
+    version: &str,
+    suffix: &str,
+    white_label: Option<&WhiteLabelData>,
+    base_profile: &str,
+) -> Vec<String> {
     match white_label {
-        Some(data) => data
+        Some(data) => vec![data
             .update_asset_name
             .replace("{brand}", data.brand_id)
             .replace("{profile}", data.profile)
             .replace("{version}", version)
-            .replace("{target}", suffix),
-        None => {
-            airhand_entitlement::render_base_asset_name(BASE_UPDATE_ASSET_TEMPLATE, version, suffix)
-        }
+            .replace("{target}", suffix)],
+        None => airhand_entitlement::render_base_asset_names(
+            BASE_UPDATE_ASSET_TEMPLATE,
+            version,
+            suffix,
+            base_profile,
+        ),
     }
 }
 
@@ -203,7 +225,11 @@ mod tests {
         assert_eq!(VIRTUAL_DEVICE_IDENTIFIER, "airhand-virtual-display");
         assert_eq!(PRODUCT_NAME, "Airhand");
         assert_eq!(BASE_UPDATE_CHANNEL_PREFIX, "stable");
-        assert_eq!(BASE_UPDATE_ASSET_TEMPLATE, "Airhand_{version}_{target}");
+        assert_eq!(
+            BASE_UPDATE_ASSET_TEMPLATE,
+            "Airhand_{version}_{profile}_{target}"
+        );
+        assert!(matches!(BASE_PROFILE, "full" | "controller" | "agent"));
         assert_eq!(update_channel_prefix(), "stable");
         assert!(!default_update_prerelease());
         assert_eq!(white_label_update_channel(), None);
@@ -216,7 +242,23 @@ mod tests {
         assert_eq!(info.default_server, None);
         assert_eq!(
             update_asset_name_for("1.2.3", "macos-arm64.dmg", None),
-            "Airhand_1.2.3_macos-arm64.dmg"
+            format!("Airhand_1.2.3_{BASE_PROFILE}_macos-arm64.dmg")
+        );
+        let names = update_asset_names_for("1.2.3", "macos-arm64.dmg", None, "full");
+        assert_eq!(
+            names,
+            [
+                "Airhand_1.2.3_full_macos-arm64.dmg",
+                "Airhand_1.2.3_macos-arm64.dmg"
+            ]
+        );
+        assert_eq!(
+            update_asset_names_for("1.2.3", "macos-arm64.dmg", None, "controller"),
+            ["Airhand_1.2.3_controller_macos-arm64.dmg"]
+        );
+        assert_eq!(
+            update_asset_names_for("1.2.3", "macos-arm64.dmg", None, "agent"),
+            ["Airhand_1.2.3_agent_macos-arm64.dmg"]
         );
     }
 

@@ -8,5 +8,5 @@
   "virtual_device_identifier": "airhand-virtual-display",
   "default_server": "127.0.0.1:4433",
   "update_channel_prefix": "stable",
-  "update_asset_name": "Airhand_{version}_{target}"
+  "update_asset_name": "Airhand_{version}_{profile}_{target}"
 }

@@ -97,7 +97,9 @@ internal object UpdateManifest {
                 for (field in listOf("brand_id", "profile", "channel", "signing_key_id")) {
                     require(!signed.has(field) || signed.isNull(field))
                 }
-                requireNotNull(identity.assetName(version, suffix))
+                val names = identity.assetNames(version, suffix)
+                require(candidate.assetName in names)
+                candidate.assetName
             }
             require(name == candidate.assetName)
             val file = signed.getJSONObject("assets").getJSONObject(name)

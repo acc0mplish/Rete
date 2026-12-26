@@ -891,6 +891,7 @@ SERVER_HOST_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$")
 ASSET_CHAR_RE = re.compile(r"^[A-Za-z0-9._-]$")
 PLACEHOLDER_VERSION = "{version}"
 PLACEHOLDER_TARGET = "{target}"
+PLACEHOLDER_PROFILE = "{profile}"
 
 
 def _control_char(value: str) -> bool:
@@ -1006,12 +1007,24 @@ def _validate_asset_template(value: str, errors: list[str]) -> None:
                 errors.append(f"{field_name}: unclosed placeholder in {value!r}")
                 return
             placeholder = value[index : end + 1]
-            if placeholder not in {PLACEHOLDER_VERSION, PLACEHOLDER_TARGET}:
+            allowed_placeholders = {
+                PLACEHOLDER_VERSION, PLACEHOLDER_TARGET, PLACEHOLDER_PROFILE
+            }
+            if placeholder not in allowed_placeholders:
                 errors.append(f"{field_name}: unknown placeholder {placeholder!r}")
             if placeholder in seen:
                 errors.append(f"{field_name}: duplicate placeholder {placeholder!r}")
+            placeholder_end = end + 1
             if previous_end == index:
                 errors.append(f"{field_name}: adjacent placeholders")
+            if placeholder == PLACEHOLDER_PROFILE:
+                before_ok = index == 0 or value[index - 1] in "_."
+                after_ok = placeholder_end == len(value) or value[placeholder_end] in "_."
+                if not before_ok or not after_ok:
+                    errors.append(
+                        f"{field_name}: placeholder {PLACEHOLDER_PROFILE} must be "
+                        "bounded by '_', '.', or an end"
+                    )
             seen.append(placeholder)
             index = end + 1
             previous_end = index

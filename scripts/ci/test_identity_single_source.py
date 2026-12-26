@@ -34,7 +34,7 @@ BASE_VALUES = {
     "virtual_device_identifier": "airhand-virtual-display",
     "default_server": "127.0.0.1:4433",
     "update_channel_prefix": "stable",
-    "update_asset_name": "Airhand_{version}_{target}",
+    "update_asset_name": "Airhand_{version}_{profile}_{target}",
 }
 
 
@@ -163,7 +163,7 @@ def share_view_swift(fallback: str = "app.airhand.ios.broadcast") -> str:
     )
 
 
-def updater_swift(template: str = "Airhand_{version}_{target}") -> str:
+def updater_swift(template: str = "Airhand_{version}_{profile}_{target}") -> str:
     return f'struct UpdateIdentity {{\n    static let baseTemplate = "{template}"\n}}\n'
 
 
@@ -188,7 +188,7 @@ def gradle_kts(
 
 
 def update_kt(
-    template: str = "Airhand_{version}_{target}",
+    template: str = "Airhand_{version}_{profile}_{target}",
     manifest: str = "Airhand-update.json",
 ) -> str:
     return (
@@ -216,8 +216,10 @@ def release_yml(prefix: str = "Airhand_", manifest: str = "Airhand-update.json")
     return (
         "# Release assets\n"
         f"#   {manifest}\n"
-        f'cp x "dist/{prefix}${{VERSION}}_windows-x64-setup.exe"\n'
-        f'echo "| Windows | $(link \\"{prefix}${{v}}_windows-x64-setup.exe\\") |"\n'
+        f'cp x "dist/{prefix}${{VERSION}}_${{AIRHAND_PROFILE}}_windows-x64-setup.exe"\n'
+        f'echo "| Windows | $(link \\"{prefix}${{v}}_${{AIRHAND_PROFILE}}_windows-x64-setup.exe\\") |"\n'
+        f'cp "dist/{prefix}${{VERSION}}_${{AIRHAND_PROFILE}}_windows-x64-setup.exe" '
+        f'"dist/{prefix}${{VERSION}}_windows-x64-setup.exe"\n'
         'name="airhand-server_${VERSION}_linux-x64"\n'
     )
 
@@ -407,6 +409,18 @@ class BaseIdentityValidationTests(IdentityCheckerTestCase):
             (
                 {**BASE_VALUES, "update_asset_name": "Airhand_{version}{target}"},
                 "adjacent placeholders",
+            ),
+            (
+                {**BASE_VALUES, "update_asset_name": "Airhand_{version}_{profile}_{profile}_{target}"},
+                "duplicate placeholder",
+            ),
+            (
+                {**BASE_VALUES, "update_asset_name": "Airhand_{version}-{profile}_{target}"},
+                "must be bounded",
+            ),
+            (
+                {**BASE_VALUES, "update_asset_name": "Airhand_{version}_{profile}x_{target}"},
+                "must be bounded",
             ),
         ]
         for raw, needle in cases:
@@ -702,7 +716,7 @@ class ScannerTests(IdentityCheckerTestCase):
                     'export const config = {\n'
                     '  productName: "Airhand",\n'
                     '  server: "127.0.0.1:4433",\n'
-                    '  template: "Airhand_{version}_{target}",\n'
+                    '  template: "Airhand_{version}_{profile}_{target}",\n'
                     "};\n"
                 )
             }

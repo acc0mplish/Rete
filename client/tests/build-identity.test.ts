@@ -26,10 +26,13 @@ test("checked-in build identity keeps the current airhand base values", () => {
   assert.equal(config.virtual_device_identifier, "airhand-virtual-display");
   assert.equal(config.default_server, "127.0.0.1:4433");
   assert.equal(config.update_channel_prefix, "stable");
-  assert.equal(config.update_asset_name, "Airhand_{version}_{target}");
+  assert.equal(config.update_asset_name, "Airhand_{version}_{profile}_{target}");
   assert.equal(
-    config.update_asset_name.replace("{version}", "1.2.3").replace("{target}", "macos-arm64.dmg"),
-    "Airhand_1.2.3_macos-arm64.dmg",
+    config.update_asset_name
+      .replace("{version}", "1.2.3")
+      .replace("{profile}", "full")
+      .replace("{target}", "macos-arm64.dmg"),
+    "Airhand_1.2.3_full_macos-arm64.dmg",
   );
 });
 

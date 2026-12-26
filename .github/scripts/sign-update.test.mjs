@@ -6,22 +6,84 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { brandOptions, keyIdFromPublicKey, manifest, renderAssetName, renderBaseAssetName } from "./sign-update.mjs";
+import {
+  baseBuildIdentity, brandOptions, keyIdFromPublicKey, legacyBaseAssetTemplate, manifest,
+  renderAssetName, renderBaseAssetName, renderBaseAssetNames, resolveBaseProfile,
+} from "./sign-update.mjs";
 
 const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 const repo = "sqlpxc/airhand";
 const asset = () => Buffer.from("abc");
 
-test("the shared desktop/Android fixture matches the publisher and verifies with its test public key", () => {
+test("the shared legacy desktop/Android fixture still verifies with its test public key", () => {
   const fixture = JSON.parse(readFileSync(new URL("test-update.json", import.meta.url)));
   const key = createPublicKey({ key: Buffer.from(fixture.key, "base64"), format: "der", type: "spki" });
-  assert.equal(manifest(repo, "1.2.3", privateKey, asset).payload, fixture.payload);
   assert.ok(verify("sha256", Buffer.from(fixture.payload), key, Buffer.from(fixture.signature, "base64")));
+  const signed = JSON.parse(fixture.payload);
+  assert.equal(signed.profile, undefined);
+  assert.deepEqual(
+    Object.keys(signed.assets).sort(),
+    [
+      "Airhand_1.2.3_android.apk", "Airhand_1.2.3_linux-arm64.deb",
+      "Airhand_1.2.3_linux-x64.deb", "Airhand_1.2.3_macos-arm64.dmg",
+      "Airhand_1.2.3_macos-x64.dmg", "Airhand_1.2.3_windows-x64-setup.exe",
+    ],
+  );
+  // The publisher still emits those legacy aliases for full-profile releases.
+  const published = JSON.parse(manifest(repo, "1.2.3", privateKey, asset).payload);
+  for (const name of Object.keys(signed.assets)) {
+    assert.deepEqual(published.assets[name], signed.assets[name], name);
+  }
 });
 
-test("base update asset names come from the checked-in build identity", () => {
-  assert.equal(renderBaseAssetName("1.2.3", "android.apk"), "Airhand_1.2.3_android.apk");
-  assert.equal(renderBaseAssetName("1.2.3-rc.4", "macos-arm64.dmg"), "Airhand_1.2.3-rc.4_macos-arm64.dmg");
+test("base update asset names include the compiled profile from the checked-in build identity", () => {
+  assert.equal(baseBuildIdentity.update_asset_name, "Airhand_{version}_{profile}_{target}");
+  assert.equal(renderBaseAssetName("1.2.3", "android.apk"), "Airhand_1.2.3_full_android.apk");
+  assert.equal(
+    renderBaseAssetName("1.2.3-rc.4", "macos-arm64.dmg", "controller"),
+    "Airhand_1.2.3-rc.4_controller_macos-arm64.dmg",
+  );
+  assert.equal(
+    renderBaseAssetName("1.2.3", "android.apk", "agent"),
+    "Airhand_1.2.3_agent_android.apk",
+  );
+  assert.deepEqual(renderBaseAssetNames("1.2.3", "macos-arm64.dmg", "full"), [
+    "Airhand_1.2.3_full_macos-arm64.dmg",
+    "Airhand_1.2.3_macos-arm64.dmg",
+  ]);
+  assert.deepEqual(renderBaseAssetNames("1.2.3", "macos-arm64.dmg", "controller"), [
+    "Airhand_1.2.3_controller_macos-arm64.dmg",
+  ]);
+  assert.equal(legacyBaseAssetTemplate(), "Airhand_{version}_{target}");
+  assert.equal(resolveBaseProfile(undefined), "full");
+  assert.equal(resolveBaseProfile(""), "full");
+  assert.equal(resolveBaseProfile("agent"), "agent");
+  assert.throws(() => resolveBaseProfile("relay"));
+  assert.throws(() => renderBaseAssetName("1.2.3", "android.apk", "relay"));
+});
+
+test("profile-qualified asset names do not collide across profiles and legacy alias is full-only", () => {
+  const full = JSON.parse(manifest(repo, "1.2.3", privateKey, asset, undefined, "full").payload);
+  const controller = JSON.parse(manifest(repo, "1.2.3", privateKey, asset, undefined, "controller").payload);
+  const agent = JSON.parse(manifest(repo, "1.2.3", privateKey, asset, undefined, "agent").payload);
+  const fullKeys = Object.keys(full.assets);
+  const controllerKeys = Object.keys(controller.assets);
+  const agentKeys = Object.keys(agent.assets);
+  assert.equal(fullKeys.length, 12);
+  assert.equal(controllerKeys.length, 6);
+  assert.equal(agentKeys.length, 6);
+  assert.equal(new Set([...fullKeys, ...controllerKeys, ...agentKeys]).size, 24);
+  for (const key of controllerKeys) assert.ok(key.includes("_controller_"), key);
+  for (const key of agentKeys) assert.ok(key.includes("_agent_"), key);
+  for (const key of fullKeys) {
+    assert.ok(key.includes("_full_") || !key.includes("_controller_") && !key.includes("_agent_"), key);
+  }
+  // Legacy aliases stay attached to the profile-qualified full asset bytes.
+  assert.equal(full.assets["Airhand_1.2.3_android.apk"].sha256, full.assets["Airhand_1.2.3_full_android.apk"].sha256);
+  assert.equal(controller.assets["Airhand_1.2.3_android.apk"], undefined);
+  assert.throws(() => manifest(repo, "1.2.3", privateKey, (name) => (
+    name.startsWith("Airhand_1.2.3_") && !name.includes("_full_") ? Buffer.from("abcd") : asset()
+  )));
 });
 
 test("release metadata and every installer are covered by the signature", () => {
@@ -29,6 +91,8 @@ test("release metadata and every installer are covered by the signature", () => 
   const signed = JSON.parse(payload);
   assert.equal(signed.prerelease, true);
   assert.equal(signed.assets["Airhand_1.2.3-rc.4_android.apk"].size, 3);
+  assert.equal(signed.assets["Airhand_1.2.3-rc.4_full_android.apk"].size, 3);
+  assert.equal(Object.keys(signed.assets).length, 12);
   const valid = (value) => verify("sha256", Buffer.from(value), publicKey, Buffer.from(signature, "base64"));
   assert.ok(valid(payload));
   assert.ok(!valid(payload.replace("true", "false")));
@@ -41,6 +105,7 @@ test("release CLI: unsigned builds, mismatched keys and signing with a new key",
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const script = fileURLToPath(new URL("sign-update.mjs", import.meta.url));
   const env = { ...process.env, AIRHAND_UPDATE_REPO: repo, VERSION: "1.2.3",
+    AIRHAND_PROFILE: "", AIRHAND_BUILD_PROFILE: "",
     AIRHAND_UPDATE_PUBLIC_KEY: "", AIRHAND_UPDATE_PRIVATE_KEY: "" };
   const run = (...args) => execFileSync(process.execPath, [script, ...args], { env, stdio: "pipe", encoding: "utf8" });
   const output = join(tmp, "Airhand-update.json");
@@ -63,6 +128,28 @@ test("release CLI: unsigned builds, mismatched keys and signing with a new key",
   assert.ok(verify("sha256", Buffer.from(payload), key, Buffer.from(signature, "base64")));
 });
 
+test("release workflow uses the same profile-qualified names and full legacy aliases", () => {
+  const workflow = readFileSync(new URL("../workflows/release.yml", import.meta.url), "utf8");
+  assert.match(workflow, /^\s*AIRHAND_PROFILE: full$/m);
+  assert.match(workflow, /^\s*AIRHAND_BUILD_PROFILE: full$/m);
+  const targets = [
+    "windows-x64-setup.exe", "macos-arm64.dmg", "macos-x64.dmg",
+    "linux-x64.deb", "linux-arm64.deb", "android.apk", "ios-unsigned.ipa",
+  ];
+  assert.equal((workflow.match(/\(link "Airhand_\$\{v\}_\$\{AIRHAND_PROFILE\}_[^"]+"\)/g) ?? []).length, targets.length);
+  for (const target of targets) {
+    assert.ok(workflow.includes(`$(link "Airhand_\${v}_\${AIRHAND_PROFILE}_${target}")`), target);
+  }
+  const aliasMatch = workflow.match(/for target in ([\s\S]*?); do/);
+  assert.ok(aliasMatch, "legacy alias loop not found");
+  const aliasTargets = aliasMatch[1].replace(/\\\s*\n/g, " ").trim().split(/\s+/);
+  assert.deepEqual(aliasTargets, targets);
+  assert.ok(workflow.includes('cp "Airhand_${VERSION}_${AIRHAND_PROFILE}_${target}" "Airhand_${VERSION}_${target}"'));
+  // The base manifest keys and the legacy alias filenames use identical rules.
+  const names = renderBaseAssetNames("1.2.3", "android.apk", "full");
+  assert.deepEqual(names, ["Airhand_1.2.3_full_android.apk", "Airhand_1.2.3_android.apk"]);
+});
+
 test("the brand update key id matches the client's P-256 raw-point rule", () => {
   const fixture = JSON.parse(readFileSync(new URL("test-update.json", import.meta.url)));
   assert.equal(keyIdFromPublicKey(fixture.key), "739634a4b02963ce80428bb5c9f186ef");
@@ -72,7 +159,8 @@ test("white-label manifest binds brand/profile/channel/key id and rendered asset
   const tmp = mkdtempSync(join(tmpdir(), "airhand-sign-brand-"));
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const script = fileURLToPath(new URL("sign-update.mjs", import.meta.url));
-  const baseEnv = { ...process.env, AIRHAND_UPDATE_REPO: repo, VERSION: "1.2.3" };
+  const baseEnv = { ...process.env, AIRHAND_UPDATE_REPO: repo, VERSION: "1.2.3",
+    AIRHAND_PROFILE: "", AIRHAND_BUILD_PROFILE: "" };
   delete baseEnv.AIRHAND_WHITE_LABEL_CONFIG;
   delete baseEnv.AIRHAND_UPDATE_PUBLIC_KEY;
   delete baseEnv.AIRHAND_UPDATE_PRIVATE_KEY;

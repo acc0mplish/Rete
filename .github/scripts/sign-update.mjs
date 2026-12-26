@@ -23,6 +23,38 @@ const platforms = [
   "linux-x64.deb", "linux-arm64.deb", "android.apk",
 ];
 
+// Base desktop/mobile release profiles. New releases publish the
+// profile-qualified asset name; the full profile also publishes legacy aliases.
+export const BASE_PROFILES = ["full", "controller", "agent"];
+
+export function resolveBaseProfile(raw) {
+  const value = raw === undefined || raw === null || String(raw).trim() === ""
+    ? "full"
+    : String(raw).trim();
+  if (!BASE_PROFILES.includes(value)) {
+    throw new Error(`Invalid base build profile: ${value}`);
+  }
+  return value;
+}
+
+// Legacy template derived by removing {profile} and one adjacent `_` or `.`.
+// Returns null when no compatible legacy name can be derived.
+export function legacyBaseAssetTemplate(template = baseBuildIdentity.update_asset_name) {
+  const marker = "{profile}";
+  const index = template.indexOf(marker);
+  if (index === -1) return null;
+  if (index > 0 && (template[index - 1] === "_" || template[index - 1] === ".")) {
+    const legacy = template.slice(0, index - 1) + template.slice(index + marker.length);
+    return legacy.includes(marker) ? null : legacy;
+  }
+  const after = index + marker.length;
+  if (after < template.length && (template[after] === "_" || template[after] === ".")) {
+    const legacy = template.slice(0, index) + template.slice(after + 1);
+    return legacy.includes(marker) ? null : legacy;
+  }
+  return null;
+}
+
 function publicKey(key) {
   if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails.namedCurve !== "prime256v1") {
     throw new Error("Expected a P-256 update signing key");
@@ -53,6 +85,16 @@ function renderTemplate(template, placeholders) {
       !/^[A-Za-z0-9._{}-]+$/.test(template)) {
     throw new Error("Invalid update asset template");
   }
+  for (const token of ["{brand}", "{profile}"]) {
+    const index = template.indexOf(token);
+    if (index === -1) continue;
+    const beforeOk = index === 0 || template[index - 1] === "_" || template[index - 1] === ".";
+    const after = index + token.length;
+    const afterOk = after === template.length || template[after] === "_" || template[after] === ".";
+    if (!beforeOk || !afterOk) {
+      throw new Error(`Update asset placeholder ${token} is ambiguously bounded`);
+    }
+  }
   let name = template;
   for (const [token, value] of Object.entries(placeholders)) {
     if (typeof value !== "string" || !/^[A-Za-z0-9._-]+$/.test(value) ||
@@ -77,10 +119,26 @@ export function renderAssetName(template, fields) {
   });
 }
 
-export function renderBaseAssetName(version, target) {
-  return renderTemplate(baseBuildIdentity.update_asset_name, {
-    "{version}": version, "{target}": target,
-  });
+export function renderBaseAssetName(version, target, profile = "full") {
+  const baseProfile = resolveBaseProfile(profile);
+  const placeholders = { "{version}": version, "{target}": target };
+  if (baseBuildIdentity.update_asset_name.includes("{profile}")) {
+    placeholders["{profile}"] = baseProfile;
+  }
+  return renderTemplate(baseBuildIdentity.update_asset_name, placeholders);
+}
+
+export function renderBaseAssetNames(version, target, profile = "full") {
+  const baseProfile = resolveBaseProfile(profile);
+  const primary = renderBaseAssetName(version, target, baseProfile);
+  const legacyTemplate = legacyBaseAssetTemplate();
+  if (baseProfile === "full" && legacyTemplate) {
+    const legacy = renderTemplate(legacyTemplate, {
+      "{version}": version, "{target}": target,
+    });
+    if (legacy !== primary) return [primary, legacy];
+  }
+  return [primary];
 }
 
 // White-label build setting fields used to bind a signed manifest to one brand.
@@ -104,20 +162,39 @@ export function brandOptions(config, base64Spki) {
   };
 }
 
-export function manifest(repo, version, privateKey, readAsset, brand = undefined) {
+export function manifest(repo, version, privateKey, readAsset, brand = undefined, baseProfile = "full") {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^\d+\.\d+\.\d+(-rc\.\d+)?$/.test(version)) {
     throw new Error("Invalid update repository or version");
   }
   const assets = {};
   for (const platform of platforms) {
-    const name = brand
-      ? renderAssetName(brand.asset_template, {
+    if (brand) {
+      const name = renderAssetName(brand.asset_template, {
         brand: brand.brand_id, profile: brand.profile, version, target: platform,
-      })
-      : renderBaseAssetName(version, platform);
-    const file = readAsset(name);
-    if (!file.length || file.length > 512 * 1024 * 1024) throw new Error(`Invalid size: ${name}`);
-    assets[name] = { size: file.length, sha256: createHash("sha256").update(file).digest("hex") };
+      });
+      const file = readAsset(name);
+      if (!file.length || file.length > 512 * 1024 * 1024) throw new Error(`Invalid size: ${name}`);
+      assets[name] = { size: file.length, sha256: createHash("sha256").update(file).digest("hex") };
+      continue;
+    }
+    const names = renderBaseAssetNames(version, platform, baseProfile);
+    const primary = names[0];
+    const file = readAsset(primary);
+    if (!file.length || file.length > 512 * 1024 * 1024) throw new Error(`Invalid size: ${primary}`);
+    assets[primary] = { size: file.length, sha256: createHash("sha256").update(file).digest("hex") };
+    // Legacy `Airhand_<version>_<target>` aliases are published alongside the
+    // full profile's profile-qualified asset so installed pre-M2-09 clients keep
+    // discovering and verifying the next release.
+    for (const alias of names.slice(1)) {
+      const aliasFile = readAsset(alias);
+      if (!aliasFile.length || aliasFile.length > 512 * 1024 * 1024) {
+        throw new Error(`Invalid size: ${alias}`);
+      }
+      if (!aliasFile.equals(file)) {
+        throw new Error(`Legacy update asset alias ${alias} differs from ${primary}`);
+      }
+      assets[alias] = { size: aliasFile.length, sha256: createHash("sha256").update(aliasFile).digest("hex") };
+    }
   }
   const payload = brand
     ? JSON.stringify({
@@ -143,8 +220,16 @@ function main() {
     console.log(publicKey(pair.publicKey));
     return;
   }
-  const { AIRHAND_UPDATE_PUBLIC_KEY: pub, AIRHAND_UPDATE_PRIVATE_KEY: pem, AIRHAND_UPDATE_REPO: repo, VERSION, AIRHAND_WHITE_LABEL_CONFIG: whiteLabelConfig } = process.env;
+  const {
+    AIRHAND_UPDATE_PUBLIC_KEY: pub, AIRHAND_UPDATE_PRIVATE_KEY: pem,
+    AIRHAND_UPDATE_REPO: repo, VERSION, AIRHAND_WHITE_LABEL_CONFIG: whiteLabelConfig,
+  } = process.env;
+  const baseProfile = resolveBaseProfile(process.env.AIRHAND_PROFILE ?? process.env.AIRHAND_BUILD_PROFILE);
   if (command === "check") {
+    // Validate the checked-in base template renders with the selected profile
+    // (profile placeholder, version and target) and that the legacy template,
+    // if any, is still derivable.
+    renderBaseAssetNames("0.0.0", "check", baseProfile);
     if (!pub) {
       console.warn("::warning::No update signing key configured: direct GitHub updates only");
     } else if (publicKey(createPublicKey({ key: Buffer.from(pub, "base64"), format: "der", type: "spki" })) !== pub) {
@@ -152,7 +237,10 @@ function main() {
     }
     if (whiteLabelConfig) {
       if (!pub) throw new Error("AIRHAND_WHITE_LABEL_CONFIG requires AIRHAND_UPDATE_PUBLIC_KEY");
-      brandOptions(JSON.parse(readFileSync(whiteLabelConfig, "utf8")), pub);
+      const brand = brandOptions(JSON.parse(readFileSync(whiteLabelConfig, "utf8")), pub);
+      renderAssetName(brand.asset_template, {
+        brand: brand.brand_id, profile: brand.profile, version: "0.0.0", target: "check",
+      });
     }
     return;
   }
@@ -168,7 +256,11 @@ function main() {
   const brand = whiteLabelConfig
     ? brandOptions(JSON.parse(readFileSync(whiteLabelConfig, "utf8")), pub)
     : undefined;
-  const signed = manifest(repo, VERSION, key, (name) => readFileSync(join(path, name)), brand);
+  const signed = manifest(
+    repo, VERSION, key,
+    (name) => readFileSync(join(path, name)),
+    brand, brand ? brand.profile : baseProfile,
+  );
   writeFileSync(join(path, "Airhand-update.json"), JSON.stringify(signed) + "\n", { flag: "wx" });
 }
 

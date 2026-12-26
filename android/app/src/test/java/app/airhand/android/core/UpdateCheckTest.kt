@@ -294,11 +294,27 @@ class UpdateCheckTest {
     fun assetTemplatesRenderBaseAndBrandedNames() {
         val base = UpdateIdentity()
         assertTrue(base.isValid())
-        assertEquals("Airhand_1.2.3_android.apk", base.assetName("1.2.3"))
+        assertEquals("Airhand_1.2.3_full_android.apk", base.assetName("1.2.3"))
+        assertEquals(
+            listOf("Airhand_1.2.3_full_android.apk", "Airhand_1.2.3_android.apk"),
+            base.assetNames("1.2.3"),
+        )
+
+        val controller = UpdateIdentity.fromConfig(
+            "Airhand_{version}_{profile}_{target}",
+            "",
+            "stable",
+            "",
+            baseProfile = "controller",
+        )
+        assertTrue(controller.isValid())
+        assertEquals("Airhand_1.2.3_controller_android.apk", controller.assetName("1.2.3"))
+        assertEquals(listOf("Airhand_1.2.3_controller_android.apk"), controller.assetNames("1.2.3"))
 
         val customBase = UpdateIdentity.fromConfig("Orbit_{version}_{target}", "", "stable", "")
         assertTrue(customBase.isValid())
         assertEquals("Orbit_1.2.3_android.apk", customBase.assetName("1.2.3"))
+        assertEquals(listOf("Orbit_1.2.3_android.apk"), customBase.assetNames("1.2.3"))
 
         val branded = UpdateIdentity.fromConfig(
             brandTemplate,
@@ -313,7 +329,7 @@ class UpdateCheckTest {
 
         // An unset build setting falls back to the base template instead of failing.
         assertEquals(
-            "Airhand_1.2.3_android.apk",
+            "Airhand_1.2.3_full_android.apk",
             UpdateIdentity.fromConfig("", "", "stable", "").assetName("1.2.3"),
         )
 
@@ -325,6 +341,9 @@ class UpdateCheckTest {
             "Airhand_{version}_{target}_{unknown}",
             "Airhand/{version}_{target}",
             "Airhand_{version}_{target!",
+            "Airhand_{version}-{profile}_{target}",
+            "Airhand_{version}_{profile}_{profile}_{target}",
+            "Airhand_{version}_{profile}",
         )) {
             val identity = UpdateIdentity.fromConfig(bad, "", "stable", "")
             assertFalse(bad, identity.isValid())
@@ -349,6 +368,85 @@ class UpdateCheckTest {
         )
         assertNull(UpdateIdentity.profileFromChannel("stable-acme-full", ""))
         assertNull(UpdateIdentity.profileFromChannel("stable-acme", "acme"))
+    }
+
+    @Test
+    fun baseProfileSelectionPrefersCanonicalNameAndRejectsOtherProfiles() {
+        val full = UpdateIdentity()
+        val controller = UpdateIdentity.fromConfig(
+            "Airhand_{version}_{profile}_{target}",
+            "",
+            "stable",
+            "",
+            baseProfile = "controller",
+        )
+        val agent = UpdateIdentity.fromConfig(
+            "Airhand_{version}_{profile}_{target}",
+            "",
+            "stable",
+            "",
+            baseProfile = "agent",
+        )
+        val fullName = "Airhand_1.2.3_full_android.apk"
+        val legacyName = "Airhand_1.2.3_android.apk"
+        val controllerName = "Airhand_1.2.3_controller_android.apk"
+        val agentName = "Airhand_1.2.3_agent_android.apk"
+
+        // Profile-qualified names are distinct and no profile overwrites another.
+        assertEquals(4, setOf(fullName, legacyName, controllerName, agentName).size)
+
+        val pickedFull = UpdateCheck.pick(
+            JSONArray().put(brandedRelease("v1.2.3", legacyName, controllerName, fullName)),
+            UpdateChannel.STABLE,
+            v("1.2.2"),
+            repo,
+            identity = full,
+        )!!
+        assertEquals(fullName, pickedFull.assetName)
+
+        val pickedLegacy = UpdateCheck.pick(
+            JSONArray().put(brandedRelease("v1.2.3", legacyName)),
+            UpdateChannel.STABLE,
+            v("1.2.2"),
+            repo,
+            identity = full,
+        )!!
+        assertEquals(legacyName, pickedLegacy.assetName)
+
+        assertNull(
+            UpdateCheck.pick(
+                JSONArray().put(brandedRelease("v1.2.3", controllerName, agentName)),
+                UpdateChannel.STABLE,
+                v("1.2.2"),
+                repo,
+                identity = full,
+            ),
+        )
+        val pickedController = UpdateCheck.pick(
+            JSONArray().put(brandedRelease("v1.2.3", legacyName, fullName, controllerName)),
+            UpdateChannel.STABLE,
+            v("1.2.2"),
+            repo,
+            identity = controller,
+        )!!
+        assertEquals(controllerName, pickedController.assetName)
+        assertNull(
+            UpdateCheck.pick(
+                JSONArray().put(brandedRelease("v1.2.3", legacyName, fullName)),
+                UpdateChannel.STABLE,
+                v("1.2.2"),
+                repo,
+                identity = controller,
+            ),
+        )
+        val pickedAgent = UpdateCheck.pick(
+            JSONArray().put(brandedRelease("v1.2.3", fullName, agentName)),
+            UpdateChannel.STABLE,
+            v("1.2.2"),
+            repo,
+            identity = agent,
+        )!!
+        assertEquals(agentName, pickedAgent.assetName)
     }
 
     @Test

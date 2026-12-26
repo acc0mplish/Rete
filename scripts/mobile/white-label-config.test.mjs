@@ -95,7 +95,8 @@ test("base resolution derives the existing airhand defaults from build-identity.
   assert.equal(base.updateChannel, config.update_channel_prefix);
   assert.equal(base.updateChannel, "stable");
   assert.equal(base.updateAssetName, config.update_asset_name);
-  assert.equal(base.updateAssetName, "Airhand_{version}_{target}");
+  assert.equal(base.updateAssetName, "Airhand_{version}_{profile}_{target}");
+  assert.equal(base.profile, "full");
   assert.equal(base.iconPath, null);
 
   const gradle = gradleProperties(base);
@@ -106,8 +107,9 @@ test("base resolution derives the existing airhand defaults from build-identity.
   assert.match(gradle, /^serviceIdentifier=Airhand$/m);
   assert.match(gradle, /^virtualDeviceIdentifier=airhand-virtual-display$/m);
   assert.match(gradle, /^defaultServer=127\.0\.0\.1:4433$/m);
+  assert.match(gradle, /^profile=full$/m);
   assert.match(gradle, /^updateChannel=stable$/m);
-  assert.match(gradle, /^updateAssetName=Airhand_\{version\}_\{target\}$/m);
+  assert.match(gradle, /^updateAssetName=Airhand_\{version\}_\{profile\}_\{target\}$/m);
   assert.match(gradle, /^manifestIcon=@mipmap\/ic_launcher$/m);
 
   const xcode = xcodeArgs(base);
@@ -115,7 +117,8 @@ test("base resolution derives the existing airhand defaults from build-identity.
   assert.match(xcode, /^AIRHAND_DISPLAY_NAME=Airhand$/m);
   assert.match(xcode, /^AIRHAND_DATA_PATH=airhand$/m);
   assert.match(xcode, /^AIRHAND_UPDATE_CHANNEL=stable$/m);
-  assert.match(xcode, /^AIRHAND_UPDATE_ASSET_NAME=Airhand_\{version\}_\{target\}$/m);
+  assert.match(xcode, /^AIRHAND_UPDATE_PROFILE=full$/m);
+  assert.match(xcode, /^AIRHAND_UPDATE_ASSET_NAME=Airhand_\{version\}_\{profile\}_\{target\}$/m);
   assert.match(xcode, /^AIRHAND_LOGO_NAME=Logo$/m);
   assert.match(xcode, /^ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon$/m);
 });
@@ -268,6 +271,33 @@ test("empty, missing and invalid base identity JSON fail clearly", () => {
     assert.throws(
       () => resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: script }),
       /field update_asset_name must include \{target\}/,
+    );
+    write({ ...base, update_asset_name: "Orbit_{version}-{profile}_{target}" });
+    assert.throws(
+      () => resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: script }),
+      /placeholder \{profile\} must be separated/,
+    );
+    write({ ...base, update_asset_name: "Orbit_{version}_{profile}_{profile}_{target}" });
+    assert.throws(
+      () => resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: script }),
+      /repeats a placeholder: \{profile\}/,
+    );
+    write({ ...base, update_asset_name: "Orbit_{version}_{brand}_{target}" });
+    assert.throws(
+      () => resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: script }),
+      /uses an unknown placeholder: \{brand\}/,
+    );
+    // Legacy template without {profile} remains valid, and profile-qualified
+    // templates render for controller/agent in mobile builds too.
+    write({ ...base, update_asset_name: "Orbit_{version}_{target}" });
+    assert.equal(
+      resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: script }).updateAssetName,
+      "Orbit_{version}_{target}",
+    );
+    write({ ...base, update_asset_name: "Orbit_{profile}_{version}_{target}" });
+    assert.equal(
+      resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: script }).updateAssetName,
+      "Orbit_{profile}_{version}_{target}",
     );
 
     write(withoutProduct);
@@ -506,7 +536,7 @@ test("CLI exposes resolved values and fails on invalid plans", () => {
     assert.equal(baseResult.status, 0, baseResult.stderr);
     assert.match(baseResult.stdout, /^displayName=Airhand$/m);
     assert.match(baseResult.stdout, /^updateChannel=stable$/m);
-    assert.match(baseResult.stdout, /^updateAssetName=Airhand_\{version\}_\{target\}$/m);
+    assert.match(baseResult.stdout, /^updateAssetName=Airhand_\{version\}_\{profile\}_\{target\}$/m);
     assert.equal(BASE.iosBundleId, "app.airhand.ios");
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -236,7 +236,7 @@ mod tests {
         assert!(info["brandId"].is_null());
         assert_eq!(info["defaultServer"], "127.0.0.1:4433");
         assert_eq!(info["updateChannel"], "stable");
-        assert_eq!(info["updateAssetName"], "Airhand_{version}_{target}");
+        assert_eq!(info["updateAssetName"], "Airhand_{version}_{profile}_{target}");
         assert!(info["updateSigningKeyId"].is_null());
         assert_eq!(info["entitlement"]["state"], "absent");
         assert_eq!(info["entitlement"]["theme"], "default");

@@ -1,5 +1,14 @@
 fn main() {
-    let base_tauri_config = base_identity_build();
+    let controller = std::env::var_os("CARGO_FEATURE_PROFILE_CONTROLLER").is_some();
+    let agent = std::env::var_os("CARGO_FEATURE_PROFILE_AGENT").is_some();
+    let profile = if controller {
+        "controller"
+    } else if agent {
+        "agent"
+    } else {
+        "full"
+    };
+    let base_tauri_config = base_identity_build(profile);
     white_label_build(base_tauri_config);
     // Media Foundation 延迟加载：Windows N/KN 版（未装媒体功能包）没有 mfplat.dll，
     // 延迟加载后程序仍能启动，并自动回退到软件编码。
@@ -19,8 +28,6 @@ fn main() {
     let mic = "src/host/mic";
     // Profile builds exclude the host-side modules outside the profile seed;
     // do not compile or declare their C sources so they do not enter dep-info.
-    let controller = std::env::var_os("CARGO_FEATURE_PROFILE_CONTROLLER").is_some();
-    let agent = std::env::var_os("CARGO_FEATURE_PROFILE_AGENT").is_some();
     let no_host_c = controller || agent;
     let no_mic = std::env::var_os("CARGO_FEATURE_TEST_NO_MIC").is_some() || no_host_c;
     let keep_metal = !agent;
@@ -293,7 +300,7 @@ fn awdl_helper() {
 /// through the shared strict loader and emits the base Rust constants and Tauri
 /// configuration override. Returns the merged `TAURI_CONFIG` value so a
 /// white-label setting can be layered on top without losing existing keys.
-fn base_identity_build() -> String {
+fn base_identity_build(profile: &str) -> String {
     use airhand_entitlement as entitlement;
     use std::path::PathBuf;
 
@@ -312,7 +319,7 @@ fn base_identity_build() -> String {
             config_path.display()
         )
     });
-    let source = entitlement::render_base_identity_constants(&config)
+    let source = entitlement::render_base_identity_constants(&config, profile)
         .unwrap_or_else(|error| panic!("failed to render base build identity constants: {error}"));
     std::fs::write(out_dir.join("base_identity.rs"), source)
         .expect("write base build identity constants");

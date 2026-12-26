@@ -164,6 +164,7 @@ sealed interface UpdateState {
 /** Renders a release asset name from the compiled base identity or white-label plan template. */
 internal object UpdateAssetTemplate {
     private val REQUIRED_BASE = listOf("{version}", "{target}")
+    private val ALLOWED_BASE = listOf("{version}", "{target}", "{profile}")
     private val REQUIRED_BRANDED = listOf("{brand}", "{profile}", "{version}", "{target}")
 
     private fun validAssetChar(c: Char): Boolean =
@@ -174,8 +175,9 @@ internal object UpdateAssetTemplate {
 
     /**
      * Mirrors the publisher-side template validation in `.github/scripts/sign-update.mjs` and
-     * `airhand_module::entitlement::white_label::validate_asset_template`. Returns null when the
-     * template or any substituted component is invalid, so a malformed build fails closed.
+     * `airhand_module::entitlement::white_label::validate_asset_template`. Base templates require
+     * {version} and {target} and may optionally include {profile}. Returns null when the template
+     * or any substituted component is invalid, so a malformed build fails closed.
      */
     fun render(
         template: String,
@@ -187,6 +189,7 @@ internal object UpdateAssetTemplate {
     ): String? {
         if (template.isEmpty() || template.length > 128) return null
         val required = if (branded) REQUIRED_BRANDED else REQUIRED_BASE
+        val allowed = if (branded) REQUIRED_BRANDED else ALLOWED_BASE
         val seen = mutableSetOf<String>()
         var i = 0
         var previousEnd = -1
@@ -196,7 +199,7 @@ internal object UpdateAssetTemplate {
                 val end = template.indexOf('}', i)
                 if (end < 0) return null
                 val placeholder = template.substring(i, end + 1)
-                if (placeholder !in required || !seen.add(placeholder)) return null
+                if (placeholder !in allowed || !seen.add(placeholder)) return null
                 if (previousEnd == i) return null
                 if (placeholder == "{brand}" || placeholder == "{profile}") {
                     val beforeOk = i == 0 || template[i - 1] == '_' || template[i - 1] == '.'
@@ -212,21 +215,44 @@ internal object UpdateAssetTemplate {
                 return null
             }
         }
-        if (seen != required.toSet()) return null
+        if (!seen.containsAll(required)) return null
         if (!validComponent(version) || !validComponent(target)) return null
-        if (branded && (!validComponent(brand) || !validComponent(profile))) return null
+        if (branded) {
+            if (!validComponent(brand) || !validComponent(profile)) return null
+        } else if (template.contains("{profile}") && !validComponent(profile)) {
+            return null
+        }
         var name = template
         if (branded) {
             name = name.replace("{brand}", brand).replace("{profile}", profile)
+        } else if (template.contains("{profile}")) {
+            name = name.replace("{profile}", profile)
         }
         name = name.replace("{version}", version).replace("{target}", target)
         return name.takeIf { it.isNotEmpty() && it.all(::validAssetChar) }
+    }
+
+    /** Legacy base template with {profile} and one adjacent `.` or `_` removed. */
+    fun legacyTemplate(template: String): String? {
+        val marker = "{profile}"
+        val index = template.indexOf(marker)
+        if (index < 0) return null
+        val legacy = when {
+            index > 0 && (template[index - 1] == '_' || template[index - 1] == '.') ->
+                template.removeRange(index - 1, index + marker.length)
+            index + marker.length < template.length &&
+                (template[index + marker.length] == '_' || template[index + marker.length] == '.') ->
+                template.removeRange(index, index + marker.length + 1)
+            else -> return null
+        }
+        return legacy.takeIf { !it.contains(marker) }
     }
 }
 
 /**
  * Build-time update identity: base defaults when unconfigured, or the white-label plan's
- * brand/profile/channel/signing-key metadata. Base build behavior is unchanged.
+ * brand/profile/channel/signing-key metadata. Base builds keep profile-qualified asset names;
+ * the full profile also accepts the legacy profile-less name.
  */
 data class UpdateIdentity(
     val template: String = BASE_TEMPLATE,
@@ -234,20 +260,33 @@ data class UpdateIdentity(
     val profile: String = "",
     val channel: String = "",
     val signingKeyId: String = "",
+    val baseProfile: String = "full",
 ) {
     val branded: Boolean get() = brand.isNotEmpty() || profile.isNotEmpty() || signingKeyId.isNotEmpty()
+
+    private fun assetProfile(): String = if (branded) profile else baseProfile
 
     /** Renders this build's asset name for [version], or null when the compiled metadata is invalid. */
     fun assetName(version: String, target: String = UpdateCheck.ASSET_SUFFIX): String? {
         if (!isValid()) return null
-        return UpdateAssetTemplate.render(template, version, target, brand, profile, branded)
+        return UpdateAssetTemplate.render(template, version, target, brand, assetProfile(), branded)
+    }
+
+    /** Canonical profile-qualified name first; base full builds also accept the legacy name. */
+    fun assetNames(version: String, target: String = UpdateCheck.ASSET_SUFFIX): List<String> {
+        val primary = assetName(version, target) ?: return emptyList()
+        if (branded || baseProfile != "full") return listOf(primary)
+        val legacyTemplate = UpdateAssetTemplate.legacyTemplate(template) ?: return listOf(primary)
+        val legacy = UpdateAssetTemplate.render(legacyTemplate, version, target, "", baseProfile, false)
+            ?: return listOf(primary)
+        return if (legacy == primary) listOf(primary) else listOf(primary, legacy)
     }
 
     fun isValid(): Boolean {
         if (!branded) {
             if (brand.isNotEmpty() || profile.isNotEmpty() || signingKeyId.isNotEmpty()) return false
             if (channel.isNotEmpty() && channel != "stable" && channel != "prerelease") return false
-            return UpdateAssetTemplate.render(template, "0.0.0", UpdateCheck.ASSET_SUFFIX, "", "", false) != null
+            return UpdateAssetTemplate.render(template, "0.0.0", UpdateCheck.ASSET_SUFFIX, "", baseProfile, false) != null
         }
         if (brand.isEmpty() || profile.isEmpty() || channel.isEmpty()) return false
         if (!validSigningKeyId(signingKeyId)) return false
@@ -256,7 +295,7 @@ data class UpdateIdentity(
     }
 
     companion object {
-        const val BASE_TEMPLATE = "Airhand_{version}_{target}"
+        const val BASE_TEMPLATE = "Airhand_{version}_{profile}_{target}"
 
         private val KEY_ID = Regex("[0-9a-fA-F]{32}")
 
@@ -281,16 +320,24 @@ data class UpdateIdentity(
             return null
         }
 
-        fun fromConfig(template: String, brand: String, channel: String, signingKeyId: String): UpdateIdentity {
+        fun fromConfig(
+            template: String,
+            brand: String,
+            channel: String,
+            signingKeyId: String,
+            baseProfile: String = "full",
+        ): UpdateIdentity {
             val cleanBrand = brand.trim()
             val cleanChannel = channel.trim()
             val cleanTemplate = template.trim().ifEmpty { BASE_TEMPLATE }
+            val cleanBaseProfile = baseProfile.trim().ifEmpty { "full" }
             return UpdateIdentity(
                 template = cleanTemplate,
                 brand = cleanBrand,
                 profile = profileFromChannel(cleanChannel, cleanBrand).orEmpty(),
                 channel = cleanChannel,
                 signingKeyId = signingKeyId.trim(),
+                baseProfile = cleanBaseProfile,
             )
         }
     }
@@ -298,7 +345,7 @@ data class UpdateIdentity(
 
 /** 选版本（纯函数，单元测试见 UpdateCheckTest） */
 object UpdateCheck {
-    /** Platform target suffix; base template is `Airhand_{version}_{target}` (see release.yml). */
+    /** Platform target suffix; base template embeds {profile} (see release.yml). */
     const val ASSET_SUFFIX = "android.apk"
 
     /** `sha256:<64 位十六进制>` → 小写十六进制 */
@@ -330,11 +377,15 @@ object UpdateCheck {
             val pre = r.optBoolean("prerelease") || v.prerelease
             if ((channel == UpdateChannel.STABLE && pre) || v <= current) continue
             if (best != null && v <= best.first) continue
-            val name = identity.assetName(v.toString(), suffix) ?: continue
+            val names = identity.assetNames(v.toString(), suffix)
+            if (names.isEmpty()) continue
             val assets = r.optJSONArray("assets") ?: JSONArray()
             fun asset(n: String): JSONObject? = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
                 .firstOrNull { it.optString("name") == n && it.optString("browser_download_url").startsWith(download) }
-            val apk = asset(name) ?: continue
+            val chosen = names.firstNotNullOfOrNull { candidateName ->
+                asset(candidateName)?.let { candidateName to it }
+            } ?: continue
+            val (name, apk) = chosen
             val html = r.optString("html_url")
             best = v to UpdateRelease(
                 version = v.toString(),
@@ -736,6 +787,7 @@ class Updater(context: Context, private val settings: SettingsStore) {
             BuildConfig.BRAND_ID,
             BuildConfig.UPDATE_CHANNEL,
             BuildConfig.UPDATE_SIGNING_KEY_ID,
+            BuildConfig.UPDATE_PROFILE,
         )
     }
 }

@@ -13,7 +13,7 @@
 use std::fmt;
 use std::net::Ipv6Addr;
 
-use super::white_label::{PLACEHOLDER_TARGET, PLACEHOLDER_VERSION};
+use super::white_label::{PLACEHOLDER_PROFILE, PLACEHOLDER_TARGET, PLACEHOLDER_VERSION};
 
 /// Schema version for the base desktop build identity document.
 pub const BUILD_IDENTITY_SCHEMA_VERSION: u32 = 1;
@@ -114,7 +114,9 @@ pub struct BuildIdentityConfig {
     pub default_server: String,
     /// Default update channel prefix (`stable` or `prerelease`).
     pub update_channel_prefix: String,
-    /// Update asset name template containing `{version}` and `{target}`.
+    /// Update asset name template containing `{version}` and `{target}` and
+    /// optionally `{profile}` (base builds use `{profile}` for the compiled
+    /// profile; templates without it remain valid for compatibility).
     pub update_asset_name: String,
 }
 
@@ -148,22 +150,35 @@ impl BuildIdentityConfig {
         self.update_channel_prefix == "prerelease"
     }
 
-    /// Renders the update asset name for a version and platform target.
+    /// Renders the update asset name for a version, platform target and build
+    /// profile.
     ///
-    /// Returns `None` when the template is invalid or the version/target
-    /// contains characters outside `[A-Za-z0-9._-]`.
-    pub fn render_update_asset_name(&self, version: &str, target: &str) -> Option<String> {
+    /// `profile` is substituted for `{profile}` when the template declares it
+    /// and is ignored by legacy templates without `{profile}`. Returns `None`
+    /// when the template is invalid or a substituted component contains
+    /// characters outside `[A-Za-z0-9._-]`.
+    pub fn render_update_asset_name(
+        &self,
+        version: &str,
+        target: &str,
+        profile: &str,
+    ) -> Option<String> {
+        let uses_profile = self.update_asset_name.contains(PLACEHOLDER_PROFILE);
         if validate_update_asset_name(&self.update_asset_name).is_err()
             || !valid_asset_component(version)
             || !valid_asset_component(target)
+            || (uses_profile && !valid_asset_component(profile))
         {
             return None;
         }
-        Some(
-            self.update_asset_name
-                .replace(PLACEHOLDER_VERSION, version)
-                .replace(PLACEHOLDER_TARGET, target),
-        )
+        let mut name = self
+            .update_asset_name
+            .replace(PLACEHOLDER_VERSION, version)
+            .replace(PLACEHOLDER_TARGET, target);
+        if uses_profile {
+            name = name.replace(PLACEHOLDER_PROFILE, profile);
+        }
+        Some(name)
     }
 }
 
@@ -307,7 +322,9 @@ fn validate_update_asset_name(value: &str) -> Result<(), BuildIdentityError> {
                 ));
             };
             let placeholder = &value[index..=index + end];
-            if !REQUIRED_ASSET_PLACEHOLDERS.contains(&placeholder) {
+            if !REQUIRED_ASSET_PLACEHOLDERS.contains(&placeholder)
+                && placeholder != PLACEHOLDER_PROFILE
+            {
                 return Err(BuildIdentityError::new(
                     "update_asset_name",
                     BuildIdentityRule::UnknownPlaceholder,
@@ -325,6 +342,17 @@ fn validate_update_asset_name(value: &str) -> Result<(), BuildIdentityError> {
                     "update_asset_name",
                     BuildIdentityRule::PlaceholderBoundary,
                 ));
+            }
+            if placeholder == PLACEHOLDER_PROFILE {
+                let before_ok = index == 0 || matches!(bytes[index - 1], b'_' | b'.');
+                let after_ok = placeholder_end == bytes.len()
+                    || matches!(bytes[placeholder_end], b'_' | b'.');
+                if !before_ok || !after_ok {
+                    return Err(BuildIdentityError::new(
+                        "update_asset_name",
+                        BuildIdentityRule::PlaceholderBoundary,
+                    ));
+                }
             }
             seen.push(placeholder);
             index = placeholder_end;

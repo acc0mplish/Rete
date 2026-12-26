@@ -6,9 +6,10 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use airhand_entitlement::{
-    BuildIdentityLoadError, base_tauri_config_override, load_build_identity_config,
-    load_white_label_config, merge_base_tauri_config_json, merge_tauri_config_json,
-    parse_build_identity_config_json, render_base_identity_constants,
+    BuildIdentityBuildError, BuildIdentityLoadError, base_tauri_config_override,
+    legacy_base_asset_template, load_build_identity_config, load_white_label_config,
+    merge_base_tauri_config_json, merge_tauri_config_json, parse_build_identity_config_json,
+    render_base_asset_name, render_base_asset_names, render_base_identity_constants,
 };
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -53,13 +54,53 @@ fn checked_in_base_build_identity_matches_current_airhand_values() {
     assert_eq!(config.virtual_device_identifier, "airhand-virtual-display");
     assert_eq!(config.default_server, "127.0.0.1:4433");
     assert_eq!(config.update_channel_prefix, "stable");
-    assert_eq!(config.update_asset_name, "Airhand_{version}_{target}");
+    assert_eq!(
+        config.update_asset_name,
+        "Airhand_{version}_{profile}_{target}"
+    );
     assert!(!config.default_update_prerelease());
     assert_eq!(
         config
-            .render_update_asset_name("1.2.3", "macos-arm64.dmg")
+            .render_update_asset_name("1.2.3", "macos-arm64.dmg", "full")
             .as_deref(),
-        Some("Airhand_1.2.3_macos-arm64.dmg")
+        Some("Airhand_1.2.3_full_macos-arm64.dmg")
+    );
+}
+
+#[test]
+fn profile_asset_names_and_legacy_alias_are_derived_from_the_base_template() {
+    let config = load_build_identity_config(&checked_in_config()).unwrap();
+    let template = config.update_asset_name.as_str();
+    for profile in ["full", "controller", "agent"] {
+        let name = render_base_asset_name(template, "1.2.3", "macos-arm64.dmg", profile);
+        assert!(name.contains(&format!("_{profile}_")), "{name}");
+    }
+    assert_eq!(
+        legacy_base_asset_template(template).as_deref(),
+        Some("Airhand_{version}_{target}")
+    );
+    assert_eq!(
+        render_base_asset_names(template, "1.2.3", "macos-arm64.dmg", "full"),
+        [
+            "Airhand_1.2.3_full_macos-arm64.dmg",
+            "Airhand_1.2.3_macos-arm64.dmg"
+        ]
+    );
+    assert_eq!(
+        render_base_asset_names(template, "1.2.3", "macos-arm64.dmg", "controller"),
+        ["Airhand_1.2.3_controller_macos-arm64.dmg"]
+    );
+    assert_eq!(
+        render_base_asset_names(template, "1.2.3", "macos-arm64.dmg", "agent"),
+        ["Airhand_1.2.3_agent_macos-arm64.dmg"]
+    );
+    assert_eq!(
+        render_base_asset_names("Airhand_{version}_{target}", "1.2.3", "android.apk", "full"),
+        ["Airhand_1.2.3_android.apk"]
+    );
+    assert_eq!(
+        legacy_base_asset_template("Airhand_{profile}_{version}_{target}").as_deref(),
+        Some("Airhand_{version}_{target}")
     );
 }
 
@@ -96,7 +137,7 @@ fn strict_loader_rejects_unknown_missing_and_invalid_fields() {
 #[test]
 fn constants_and_tauri_override_come_from_the_base_setting() {
     let config = load_build_identity_config(&checked_in_config()).unwrap();
-    let source = render_base_identity_constants(&config).unwrap();
+    let source = render_base_identity_constants(&config, "full").unwrap();
     for expected in [
         "pub(crate) const BASE_PRODUCT_NAME: &str = \"Airhand\";",
         "pub(crate) const BASE_BUNDLE_ID: &str = \"app.airhand.client\";",
@@ -106,7 +147,8 @@ fn constants_and_tauri_override_come_from_the_base_setting() {
         "pub(crate) const BASE_VIRTUAL_DEVICE_IDENTIFIER: &str = \"airhand-virtual-display\";",
         "pub(crate) const BASE_DEFAULT_SERVER: &str = \"127.0.0.1:4433\";",
         "pub(crate) const BASE_UPDATE_CHANNEL_PREFIX: &str = \"stable\";",
-        "pub(crate) const BASE_UPDATE_ASSET_TEMPLATE: &str = \"Airhand_{version}_{target}\";",
+        "pub(crate) const BASE_UPDATE_ASSET_TEMPLATE: &str = \"Airhand_{version}_{profile}_{target}\";",
+        "pub(crate) const BASE_PROFILE: &str = \"full\";",
         "pub(crate) const BASE_UPDATE_PRERELEASE: bool = false;",
     ] {
         assert!(source.contains(expected), "missing {expected:?}\n{source}");
@@ -141,8 +183,13 @@ fn constants_and_tauri_override_come_from_the_base_setting() {
 
     let mut prerelease = config.clone();
     prerelease.update_channel_prefix = "prerelease".to_owned();
-    let source = render_base_identity_constants(&prerelease).unwrap();
+    let source = render_base_identity_constants(&prerelease, "controller").unwrap();
     assert!(source.contains("BASE_UPDATE_PRERELEASE: bool = true;"));
+    assert!(source.contains("BASE_PROFILE: &str = \"controller\";"));
+    assert!(matches!(
+        render_base_identity_constants(&prerelease, "relay").unwrap_err(),
+        BuildIdentityBuildError::InvalidProfile(_)
+    ));
 }
 
 #[test]

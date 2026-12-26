@@ -89,7 +89,7 @@ const REQUIRED_STRING_FIELDS = [
   ["updateSigningKeyId", "update_signing_key_id"],
 ];
 
-const REQUIRED_ASSET_PLACEHOLDERS = ["{version}", "{target}"];
+const BASE_ASSET_PLACEHOLDERS = ["{version}", "{target}", "{profile}"];
 const PLAN_ASSET_PLACEHOLDERS = [
   "{brand}",
   "{profile}",
@@ -375,7 +375,7 @@ function validateBaseAssetTemplate(value, source) {
         );
       }
       const placeholder = value.slice(index, end + 1);
-      if (!REQUIRED_ASSET_PLACEHOLDERS.includes(placeholder)) {
+      if (!BASE_ASSET_PLACEHOLDERS.includes(placeholder)) {
         failBaseIdentity(
           `field update_asset_name uses an unknown placeholder: ${placeholder}`,
           source,
@@ -387,15 +387,30 @@ function validateBaseAssetTemplate(value, source) {
           source,
         );
       }
+      const placeholderEnd = end + 1;
       if (previousEnd === index) {
         failBaseIdentity(
           "field update_asset_name has adjacent placeholders",
           source,
         );
       }
+      if (placeholder === "{profile}") {
+        const beforeOk =
+          index === 0 || value[index - 1] === "_" || value[index - 1] === ".";
+        const afterOk =
+          placeholderEnd === value.length ||
+          value[placeholderEnd] === "_" ||
+          value[placeholderEnd] === ".";
+        if (!beforeOk || !afterOk) {
+          failBaseIdentity(
+            `field update_asset_name placeholder {profile} must be separated by ".", "_", or a name boundary: ${value}`,
+            source,
+          );
+        }
+      }
       seen.add(placeholder);
-      index = end + 1;
-      previousEnd = index;
+      index = placeholderEnd;
+      previousEnd = placeholderEnd;
     } else if (/[A-Za-z0-9._-]/.test(ch)) {
       index += 1;
     } else {
@@ -480,7 +495,7 @@ export function validateBaseIdentity(raw, source = null) {
 
   return {
     brandId: "",
-    profile: "",
+    profile: "full",
     displayName: productName,
     bundleId,
     iosBundleId: deriveIosBundleId(bundleId),
@@ -921,6 +936,7 @@ export function xcodeArgs(resolved, { stageRoot = null } = {}) {
     AIRHAND_LOGO_NAME: ASSET_DEFAULTS.logoName,
     ASSETCATALOG_COMPILER_APPICON_NAME: ASSET_DEFAULTS.appIconName,
     AIRHAND_UPDATE_CHANNEL: resolved.updateChannel,
+    AIRHAND_UPDATE_PROFILE: resolved.profile || "full",
     AIRHAND_UPDATE_ASSET_NAME: resolved.updateAssetName,
     AIRHAND_UPDATE_SIGNING_KEY_ID: resolved.updateSigningKeyId,
   };

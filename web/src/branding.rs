@@ -228,7 +228,7 @@ mod tests {
         assert_eq!(branding.update_channel(), Some("stable"));
         assert_eq!(
             branding.update_asset_name(),
-            Some("Airhand_{version}_{target}")
+            Some("Airhand_{version}_{profile}_{target}")
         );
         assert_eq!(branding.update_signing_key_id(), None);
         assert_eq!(info.manufacturer, "sqlpxc");

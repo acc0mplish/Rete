@@ -79,6 +79,7 @@ struct AppVersion: Comparable, CustomStringConvertible {
 /// Renders a release asset name from the compiled base identity or white-label plan template.
 enum UpdateAssetTemplate {
     private static let basePlaceholders = ["{version}", "{target}"]
+    private static let baseAllowedPlaceholders = ["{version}", "{target}", "{profile}"]
     private static let brandedPlaceholders = ["{brand}", "{profile}", "{version}", "{target}"]
 
     static func validAssetByte(_ byte: UInt8) -> Bool {
@@ -92,12 +93,15 @@ enum UpdateAssetTemplate {
     }
 
     /// Mirrors the publisher-side template validation in `.github/scripts/sign-update.mjs` and the
-    /// Rust white-label validator. Never guesses a fallback name when the template is malformed.
+    /// Rust white-label/base validators. Base templates require {version} and {target} and may
+    /// optionally include {profile}. Never guesses a fallback name when the template is malformed.
     static func render(_ template: String, version: String, target: String, brand: String, profile: String, branded: Bool) -> String? {
         let bytes = Array(template.utf8)
         guard !bytes.isEmpty, bytes.count <= 128 else { return nil }
         let required = branded ? brandedPlaceholders : basePlaceholders
+        let allowed = branded ? brandedPlaceholders : baseAllowedPlaceholders
         let requiredSet = Set(required)
+        let allowedSet = Set(allowed)
         var seen = Set<String>()
         var index = 0
         var previousEnd: Int?
@@ -106,7 +110,7 @@ enum UpdateAssetTemplate {
             if byte == 0x7B {
                 guard let close = bytes[index...].firstIndex(of: 0x7D) else { return nil }
                 let placeholder = String(decoding: bytes[index...close], as: UTF8.self)
-                guard requiredSet.contains(placeholder), seen.insert(placeholder).inserted else { return nil }
+                guard allowedSet.contains(placeholder), seen.insert(placeholder).inserted else { return nil }
                 if previousEnd == index { return nil }
                 if placeholder == "{brand}" || placeholder == "{profile}" {
                     let beforeOk = index == 0 || bytes[index - 1] == 0x5F || bytes[index - 1] == 0x2E
@@ -122,47 +126,87 @@ enum UpdateAssetTemplate {
                 return nil
             }
         }
-        guard seen == requiredSet else { return nil }
+        guard seen.isSuperset(of: requiredSet) else { return nil }
         guard validComponent(version), validComponent(target) else { return nil }
         if branded {
             guard validComponent(brand), validComponent(profile) else { return nil }
+        } else if template.contains("{profile}") {
+            guard validComponent(profile) else { return nil }
         }
         var name = template
         if branded {
             name = name.replacingOccurrences(of: "{brand}", with: brand)
                 .replacingOccurrences(of: "{profile}", with: profile)
+        } else if template.contains("{profile}") {
+            name = name.replacingOccurrences(of: "{profile}", with: profile)
         }
         name = name.replacingOccurrences(of: "{version}", with: version)
             .replacingOccurrences(of: "{target}", with: target)
         guard !name.isEmpty, name.utf8.allSatisfy({ validAssetByte($0) }) else { return nil }
         return name
     }
+
+    /// Legacy base template with {profile} and one adjacent `.` or `_` removed.
+    static func legacyTemplate(_ template: String) -> String? {
+        let marker = "{profile}"
+        guard let range = template.range(of: marker) else { return nil }
+        if range.lowerBound > template.startIndex {
+            let previous = template.index(before: range.lowerBound)
+            if template[previous] == "_" || template[previous] == "." {
+                let legacy = template.replacingCharacters(in: previous..<range.upperBound, with: "")
+                return legacy.contains(marker) ? nil : legacy
+            }
+        }
+        if range.upperBound < template.endIndex {
+            let next = range.upperBound
+            if template[next] == "_" || template[next] == "." {
+                let legacy = template.replacingCharacters(in: range.lowerBound...next, with: "")
+                return legacy.contains(marker) ? nil : legacy
+            }
+        }
+        return nil
+    }
 }
 
 /// Build-time update identity: base defaults when unconfigured, or the white-label plan's
-/// brand/profile/channel/signing-key metadata. Base build behavior is unchanged.
+/// brand/profile/channel/signing-key metadata. Base builds keep profile-qualified asset names;
+/// the full profile also accepts the legacy profile-less name.
 struct UpdateIdentity: Equatable {
-    static let baseTemplate = "Airhand_{version}_{target}"
+    static let baseTemplate = "Airhand_{version}_{profile}_{target}"
 
     var template: String = baseTemplate
     var brand: String = ""
     var profile: String = ""
     var channel: String = ""
     var signingKeyId: String = ""
+    var baseProfile: String = "full"
 
     var branded: Bool { !brand.isEmpty || !profile.isEmpty || !signingKeyId.isEmpty }
+
+    private var assetProfile: String { branded ? profile : baseProfile }
 
     /// Renders this build's asset name, or nil when the compiled metadata is invalid.
     func assetName(version: String, target: String = UpdateCheck.assetSuffix) -> String? {
         guard isValid else { return nil }
-        return UpdateAssetTemplate.render(template, version: version, target: target, brand: brand, profile: profile, branded: branded)
+        return UpdateAssetTemplate.render(template, version: version, target: target, brand: brand, profile: assetProfile, branded: branded)
+    }
+
+    /// Canonical profile-qualified name first; base full builds also accept the legacy name.
+    func assetNames(version: String, target: String = UpdateCheck.assetSuffix) -> [String] {
+        guard let primary = assetName(version: version, target: target) else { return [] }
+        if branded || baseProfile != "full" { return [primary] }
+        guard let legacyTemplate = UpdateAssetTemplate.legacyTemplate(template) else { return [primary] }
+        guard let legacy = UpdateAssetTemplate.render(legacyTemplate, version: version, target: target, brand: "", profile: baseProfile, branded: false) else {
+            return [primary]
+        }
+        return legacy == primary ? [primary] : [primary, legacy]
     }
 
     var isValid: Bool {
         if !branded {
             if !brand.isEmpty || !profile.isEmpty || !signingKeyId.isEmpty { return false }
             if !channel.isEmpty && channel != "stable" && channel != "prerelease" { return false }
-            return UpdateAssetTemplate.render(template, version: "0.0.0", target: UpdateCheck.assetSuffix, brand: "", profile: "", branded: false) != nil
+            return UpdateAssetTemplate.render(template, version: "0.0.0", target: UpdateCheck.assetSuffix, brand: "", profile: baseProfile, branded: false) != nil
         }
         guard !brand.isEmpty, !profile.isEmpty, !channel.isEmpty else { return false }
         guard Self.validSigningKeyId(signingKeyId) else { return false }
@@ -195,8 +239,8 @@ struct UpdateIdentity: Equatable {
         return nil
     }
 
-    /// Builds the identity from Info.plist values. An explicit future AirhandProfile key is not
-    /// required: the profile is derived from the emitted channel, matching Android's BuildConfig path.
+    /// Builds the identity from Info.plist values. Base builds use `AirhandUpdateProfile`
+    /// (default `full`); white-label builds derive the profile from the emitted channel.
     static func fromInfoPlist(_ value: (String) -> String) -> UpdateIdentity {
         let clean: (String) -> String = { raw in
             raw.hasPrefix("$(") ? "" : raw.trimmingCharacters(in: .whitespaces)
@@ -205,12 +249,15 @@ struct UpdateIdentity: Equatable {
         let channel = clean(value("AirhandUpdateChannel"))
         let template = clean(value("AirhandUpdateAssetName"))
         let signingKeyId = clean(value("AirhandUpdateSigningKeyId"))
+        let rawProfile = clean(value("AirhandUpdateProfile"))
+        let baseProfile = rawProfile.isEmpty ? "full" : rawProfile
         return UpdateIdentity(
             template: template.isEmpty ? baseTemplate : template,
             brand: brand,
             profile: profileFromChannel(channel, brand: brand) ?? "",
             channel: channel,
-            signingKeyId: signingKeyId
+            signingKeyId: signingKeyId,
+            baseProfile: baseProfile
         )
     }
 }
@@ -240,9 +287,13 @@ enum UpdateCheck {
             let pre = r.bool("prerelease") || v.prerelease
             if (channel == .stable && pre) || v <= current { continue }
             if let b = best, v <= b.0 { continue }
-            guard let name = identity.assetName(version: v.description, target: suffix) else { continue }
+            let names = identity.assetNames(version: v.description, target: suffix)
+            guard !names.isEmpty else { continue }
             let assets = (r["assets"] as? [JSON]) ?? []
-            guard assets.contains(where: { $0.str("name") == name && ($0.str("browser_download_url") ?? "").hasPrefix(download) }) else { continue }
+            func asset(_ name: String) -> JSON? {
+                assets.first { $0.str("name") == name && ($0.str("browser_download_url") ?? "").hasPrefix(download) }
+            }
+            guard let name = names.first(where: { asset($0) != nil }) else { continue }
             let html = r.str("html_url") ?? ""
             best = (v, UpdateRelease(version: v.description, prerelease: pre,
                                      page: html.hasPrefix(pages) ? html : "https://github.com/\(repo)/releases/tag/\(tag)",

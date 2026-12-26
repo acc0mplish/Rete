@@ -125,15 +125,17 @@ bash -n ios/scripts/build-ipa.sh ios/scripts/sim-run.sh
 ```
 
 Remaining hardcoded sites outside the base identity and plan: release artifact
-names (`Airhand_<version>_<platform>...`, Android `archivesName`) and the
-runtime update asset templates (Android `UpdateCheck`/`UpdateManifest`, iOS
-`Updater`; the update metadata is emitted into build settings but branded
-manifest verification is not wired on mobile yet), `AIRHAND_UPDATE_REPO` /
+names (base releases use profile-qualified `Airhand_<version>_<profile>_<platform>...`
+plus legacy `full` aliases, and Android `archivesName`), `AIRHAND_UPDATE_REPO` /
 `AIRHAND_UPDATE_PUBLIC_KEY` environment variables, iOS App Group identifiers,
 URL scheme `airhand` and `ios/project.yml` fallback defaults for direct Xcode
 use, Android `namespace`, debug applicationId suffix, TV banner and in-app icon
 drawables, web auth realm and log text, and Wire-protocol strings (frozen by
-design).
+design). Base mobile builds resolve the `full` update profile by default; the
+resolver emits `profile`/`AIRHAND_UPDATE_PROFILE`, and Android/iOS update
+identities render `{profile}` and accept the legacy profile-less name only for
+the `full` profile. White-label plans keep their brand/profile/channel binding
+and profile-qualified asset template.
 
 Coverage and known limitations:
 

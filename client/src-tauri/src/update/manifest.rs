@@ -5,8 +5,9 @@
 //! `airhand-update-v1` P-256 JSON envelope (`brand_id`, `profile`, `channel`,
 //! `signing_key_id`). Base manifests keep the original shape and the update
 //! asset template from `client/build-identity.json`
-//! (`Airhand_<version>_<target>`); branded manifests must match the embedded
-//! white-label build setting and the brand's registered update key.
+//! (`Airhand_<version>_<profile>_<target>`; legacy `Airhand_<version>_<target>`
+//! remains accepted by `full` builds); branded manifests must match the
+//! embedded white-label build setting and the brand's registered update key.
 
 use std::collections::HashMap;
 
@@ -144,7 +145,16 @@ pub(super) fn verify_with(
             {
                 return None;
             }
-            let name = crate::build_info::update_asset_name(&version, suffix);
+            let names = crate::build_info::update_asset_names(&version, suffix);
+            let name = names
+                .iter()
+                .find(|name| **name == candidate.asset.name && signed.assets.contains_key(*name))
+                .cloned()
+                .or_else(|| {
+                    names
+                        .into_iter()
+                        .find(|name| signed.assets.contains_key(name))
+                })?;
             let file = signed.assets.get(&name)?;
             (name, file)
         }

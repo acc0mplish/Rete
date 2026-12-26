@@ -102,6 +102,7 @@ val whiteLabelServiceIdentifier = requiredWhiteLabelValue("serviceIdentifier")
 val whiteLabelVirtualDeviceIdentifier = requiredWhiteLabelValue("virtualDeviceIdentifier")
 val whiteLabelBrandId = whiteLabelValue("brandId").orEmpty()
 val whiteLabelUpdateChannel = requiredWhiteLabelValue("updateChannel")
+val whiteLabelUpdateProfile = whiteLabelValue("profile").orEmpty()
 val whiteLabelUpdateAssetName = requiredWhiteLabelValue("updateAssetName")
 val whiteLabelUpdateSigningKeyId = whiteLabelValue("updateSigningKeyId").orEmpty()
 val whiteLabelIconPath = whiteLabelValue("iconPath")?.let { file(it) }?.takeIf { it.isFile }
@@ -169,6 +170,7 @@ android {
         buildConfigField("String", "SERVICE_IDENTIFIER", quotedBuildConfig(whiteLabelServiceIdentifier))
         buildConfigField("String", "VIRTUAL_DEVICE_IDENTIFIER", quotedBuildConfig(whiteLabelVirtualDeviceIdentifier))
         buildConfigField("String", "UPDATE_CHANNEL", quotedBuildConfig(whiteLabelUpdateChannel))
+        buildConfigField("String", "UPDATE_PROFILE", quotedBuildConfig(whiteLabelUpdateProfile))
         buildConfigField("String", "UPDATE_ASSET_NAME", quotedBuildConfig(whiteLabelUpdateAssetName))
         buildConfigField("String", "UPDATE_SIGNING_KEY_ID", quotedBuildConfig(whiteLabelUpdateSigningKeyId))
         ndk { abiFilters += rustAbis }

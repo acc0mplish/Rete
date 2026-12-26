@@ -107,8 +107,11 @@ final class UpdateTests: XCTestCase {
     func testInfoPlistIdentityDerivesProfileAndBaseDefaults() {
         let base = UpdateIdentity.fromInfoPlist { _ in "" }
         XCTAssertTrue(base.isValid)
-        XCTAssertEqual(base.template, "Airhand_{version}_{target}")
-        XCTAssertEqual(base.assetName(version: "1.2.3"), "Airhand_1.2.3_ios-unsigned.ipa")
+        XCTAssertEqual(base.template, "Airhand_{version}_{profile}_{target}")
+        XCTAssertEqual(base.baseProfile, "full")
+        XCTAssertEqual(base.assetName(version: "1.2.3"), "Airhand_1.2.3_full_ios-unsigned.ipa")
+        XCTAssertEqual(base.assetNames(version: "1.2.3"),
+                       ["Airhand_1.2.3_full_ios-unsigned.ipa", "Airhand_1.2.3_ios-unsigned.ipa"])
 
         let info = [
             "AirhandBrandId": "acme",
@@ -125,14 +128,24 @@ final class UpdateTests: XCTestCase {
         // Unsubstituted Xcode build settings fall back to the base defaults.
         let unsubstituted = UpdateIdentity.fromInfoPlist { _ in "$(AIRHAND_UPDATE_ASSET_NAME)" }
         XCTAssertTrue(unsubstituted.isValid)
-        XCTAssertEqual(unsubstituted.assetName(version: "1.2.3"), "Airhand_1.2.3_ios-unsigned.ipa")
+        XCTAssertEqual(unsubstituted.assetName(version: "1.2.3"), "Airhand_1.2.3_full_ios-unsigned.ipa")
+
+        let controller = UpdateIdentity.fromInfoPlist { key in
+            key == "AirhandUpdateProfile" ? "controller" : ""
+        }
+        XCTAssertTrue(controller.isValid)
+        XCTAssertEqual(controller.baseProfile, "controller")
+        XCTAssertEqual(controller.assetName(version: "1.2.3"), "Airhand_1.2.3_controller_ios-unsigned.ipa")
+        XCTAssertEqual(controller.assetNames(version: "1.2.3"), ["Airhand_1.2.3_controller_ios-unsigned.ipa"])
     }
 
     func testAssetTemplateValidationAndChannelBinding() {
         for bad in ["", "Airhand_{version}.ipa", "Airhand_{version}_{target}_{brand}",
                     "Airhand_{brand}.{version}_{target}", "Airhand_{version}_{version}_{target}",
                     "Airhand_{version}_{target}_{unknown}", "Airhand/{version}_{target}",
-                    "Airhand_{version}_{target!"] {
+                    "Airhand_{version}_{target!", "Airhand_{version}-{profile}_{target}",
+                    "Airhand_{version}_{profile}_{profile}_{target}",
+                    "Airhand_{version}_{profile}"] {
             let identity = UpdateIdentity(template: bad)
             XCTAssertFalse(identity.isValid, bad)
             XCTAssertNil(identity.assetName(version: "1.2.3"), bad)
@@ -149,6 +162,37 @@ final class UpdateTests: XCTestCase {
                                       channel: "stable-acme-full", signingKeyId: String(repeating: "0", count: 32)).isValid)
         XCTAssertNil(UpdateIdentity.profileFromChannel("stable-acme-full", brand: ""))
         XCTAssertNil(UpdateIdentity.profileFromChannel("stable-acme", brand: "acme"))
+    }
+
+    func testBaseProfileSelectionPrefersCanonicalNameAndRejectsOtherProfiles() {
+        let full = UpdateIdentity()
+        let controller = UpdateIdentity(template: "Airhand_{version}_{profile}_{target}", baseProfile: "controller")
+        let agent = UpdateIdentity(template: "Airhand_{version}_{profile}_{target}", baseProfile: "agent")
+        let fullName = "Airhand_1.2.3_full_ios-unsigned.ipa"
+        let legacyName = "Airhand_1.2.3_ios-unsigned.ipa"
+        let controllerName = "Airhand_1.2.3_controller_ios-unsigned.ipa"
+        let agentName = "Airhand_1.2.3_agent_ios-unsigned.ipa"
+
+        XCTAssertEqual(Set([fullName, legacyName, controllerName, agentName]).count, 4)
+
+        let pickedFull = UpdateCheck.pick([releaseWithAssets("v1.2.3", [legacyName, controllerName, fullName])],
+                                          channel: .stable, current: v("1.2.2"), repo: repo, identity: full)
+        XCTAssertEqual(pickedFull?.assetName, fullName)
+        let pickedLegacy = UpdateCheck.pick([releaseWithAssets("v1.2.3", [legacyName])],
+                                            channel: .stable, current: v("1.2.2"), repo: repo, identity: full)
+        XCTAssertEqual(pickedLegacy?.assetName, legacyName)
+        XCTAssertNil(UpdateCheck.pick([releaseWithAssets("v1.2.3", [controllerName, agentName])],
+                                      channel: .stable, current: v("1.2.2"), repo: repo, identity: full))
+
+        let pickedController = UpdateCheck.pick(
+            [releaseWithAssets("v1.2.3", [legacyName, fullName, controllerName])],
+            channel: .stable, current: v("1.2.2"), repo: repo, identity: controller)
+        XCTAssertEqual(pickedController?.assetName, controllerName)
+        XCTAssertNil(UpdateCheck.pick([releaseWithAssets("v1.2.3", [legacyName, fullName])],
+                                      channel: .stable, current: v("1.2.2"), repo: repo, identity: controller))
+        let pickedAgent = UpdateCheck.pick([releaseWithAssets("v1.2.3", [fullName, agentName])],
+                                           channel: .stable, current: v("1.2.2"), repo: repo, identity: agent)
+        XCTAssertEqual(pickedAgent?.assetName, agentName)
     }
 
     func testBrandedPickSelectsRenderedAssetOnly() {
