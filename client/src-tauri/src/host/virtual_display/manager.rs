@@ -35,7 +35,7 @@ const MAX_FAILURES: u32 = 4;
 
 pub(super) fn spawn() -> bool {
     if let Err(e) = std::thread::Builder::new()
-        .name("airhand-virtual-display".into())
+        .name("rete-virtual-display".into())
         .spawn(run)
     {
         warn!("can't start the virtual display manager: {e}");

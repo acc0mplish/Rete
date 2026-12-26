@@ -64,7 +64,7 @@ impl Blocker {
         let (tx, rx) = mpsc::channel();
         blocker.thread = Some(
             std::thread::Builder::new()
-                .name("airhand-privacy-input".into())
+                .name("rete-privacy-input".into())
                 .spawn(move || run(&s, &t, tx))
                 .context("starting the local input hooks")?,
         );

@@ -100,7 +100,7 @@ impl Sharing {
         self.events = Some(rx);
         let mode = wayland::current();
         if let Err(e) = std::thread::Builder::new()
-            .name("airhand-wayland".into())
+            .name("rete-wayland".into())
             .spawn(move || {
                 if let Err(e) = serve(&tx, view_only, controller, mode) {
                     tracing::warn!("can't share the Wayland desktop: {e:#}");

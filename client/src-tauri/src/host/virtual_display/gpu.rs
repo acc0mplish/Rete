@@ -61,7 +61,7 @@ pub(super) fn render_gpu() -> Result<String> {
     let configured = PREFERENCE.lock().unwrap().clone();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
-        .name("airhand-display-gpu".into())
+        .name("rete-display-gpu".into())
         .spawn(move || {
             let _ = tx.send(detect(configured.as_deref()));
         })?;

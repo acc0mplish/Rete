@@ -417,7 +417,7 @@ mod imp {
         if wanted(&st) && !st.watching {
             st.watching = true;
             let spawned = std::thread::Builder::new()
-                .name("airhand-power".into())
+                .name("rete-power".into())
                 .spawn(watch);
             if let Err(e) = spawned {
                 warn!("can't watch the power source: {e}");

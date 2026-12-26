@@ -315,7 +315,7 @@ class RemoteSession(
                 was = it
             }
         }
-        thread(name = "airhand-session") { run() }
+        thread(name = "rete-session") { run() }
     }
 
     // ───────────────────────────── 连接 ─────────────────────────────
@@ -1046,7 +1046,7 @@ class RemoteSession(
         val (h, s) = handle to sid
         sender.release()
         if (h != 0L && s >= 0) {
-            thread(name = "airhand-close") {
+            thread(name = "rete-close") {
                 Native.ctlCall(h, Commands.disconnect(s).toString())
             }
         }

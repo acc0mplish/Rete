@@ -99,7 +99,7 @@ class InputService : AccessibilityService() {
  *   桌面控制端按的是物理键，可打印的键按美式键盘换算成字符。
  */
 class Injector(private val svc: AccessibilityService) {
-    private val thread = HandlerThread("airhand-inject").apply { start() }
+    private val thread = HandlerThread("rete-inject").apply { start() }
     private val handler = Handler(thread.looper)
 
     // 鼠标指针（像素）

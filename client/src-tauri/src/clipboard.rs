@@ -768,7 +768,7 @@ mod x11_watch {
     pub fn sequence() -> u32 {
         START.call_once(|| {
             let _ = std::thread::Builder::new()
-                .name("airhand-clipboard".into())
+                .name("rete-clipboard".into())
                 .spawn(|| {
                     let mut failures = 0u32;
                     loop {

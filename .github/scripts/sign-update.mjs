@@ -37,21 +37,39 @@ export function resolveBaseProfile(raw) {
   return value;
 }
 
-// Resolves AIRHAND_PROFILE / AIRHAND_BUILD_PROFILE with the same
-// invalid/conflict rules as the desktop and mobile build wrappers.
-export function resolveBaseProfileFromEnv(env = process.env) {
-  const primaryRaw = env?.AIRHAND_PROFILE;
-  const buildRaw = env?.AIRHAND_BUILD_PROFILE;
-  const primary = primaryRaw === undefined || primaryRaw === null || String(primaryRaw).trim() === ""
-    ? null
-    : resolveBaseProfile(primaryRaw);
-  const build = buildRaw === undefined || buildRaw === null || String(buildRaw).trim() === ""
-    ? null
-    : resolveBaseProfile(buildRaw);
-  if (primary !== null && build !== null && primary !== build) {
-    throw new Error(`AIRHAND_PROFILE=${primary} conflicts with AIRHAND_BUILD_PROFILE=${build}`);
+function isBlankEnv(value) {
+  return value === undefined || value === null || String(value).trim() === "";
+}
+
+// Build/signing/update setting alias contract (M2 decision A): the new
+// RETE_* name wins, a blank new value is ignored, and the legacy AIRHAND_*
+// name remains a fallback for one major release.
+export function resolveEnvValue(env, primary, legacy) {
+  if (!isBlankEnv(env?.[primary])) return String(env[primary]);
+  if (!isBlankEnv(env?.[legacy])) return String(env[legacy]);
+  return undefined;
+}
+
+function resolveProfileEnv(env, primary, legacy) {
+  if (!isBlankEnv(env?.[primary])) {
+    return { name: primary, value: resolveBaseProfile(env[primary]) };
   }
-  return primary ?? build ?? "full";
+  if (!isBlankEnv(env?.[legacy])) {
+    return { name: legacy, value: resolveBaseProfile(env[legacy]) };
+  }
+  return null;
+}
+
+// Resolves RETE_PROFILE / RETE_BUILD_PROFILE first, then legacy
+// AIRHAND_PROFILE / AIRHAND_BUILD_PROFILE, with the same invalid/conflict
+// rules as the desktop and mobile build wrappers. Blank values are unset.
+export function resolveBaseProfileFromEnv(env = process.env) {
+  const primary = resolveProfileEnv(env, "RETE_PROFILE", "AIRHAND_PROFILE");
+  const build = resolveProfileEnv(env, "RETE_BUILD_PROFILE", "AIRHAND_BUILD_PROFILE");
+  if (primary !== null && build !== null && primary.value !== build.value) {
+    throw new Error(`${primary.name}=${primary.value} conflicts with ${build.name}=${build.value}`);
+  }
+  return primary?.value ?? build?.value ?? "full";
 }
 
 // Legacy template derived by removing {profile} and one adjacent `_` or `.`.
@@ -168,7 +186,7 @@ export function brandOptions(config, base64Spki) {
   }
   const signingKeyId = keyIdFromPublicKey(base64Spki);
   if (config.update_signing_key_id.toLowerCase() !== signingKeyId) {
-    throw new Error("White-label update_signing_key_id does not match AIRHAND_UPDATE_PUBLIC_KEY");
+    throw new Error("White-label update_signing_key_id does not match AIRHAND_UPDATE_PUBLIC_KEY / RETE_UPDATE_PUBLIC_KEY");
   }
   return {
     brand_id: config.brand_id,
@@ -237,11 +255,13 @@ function main() {
     console.log(publicKey(pair.publicKey));
     return;
   }
-  const {
-    AIRHAND_UPDATE_PUBLIC_KEY: pub, AIRHAND_UPDATE_PRIVATE_KEY: pem,
-    AIRHAND_UPDATE_REPO: repo, VERSION, AIRHAND_WHITE_LABEL_CONFIG: whiteLabelConfig,
-  } = process.env;
-  const baseProfile = resolveBaseProfileFromEnv(process.env);
+  const env = process.env;
+  const pub = resolveEnvValue(env, "RETE_UPDATE_PUBLIC_KEY", "AIRHAND_UPDATE_PUBLIC_KEY");
+  const pem = resolveEnvValue(env, "RETE_UPDATE_PRIVATE_KEY", "AIRHAND_UPDATE_PRIVATE_KEY");
+  const repo = resolveEnvValue(env, "RETE_UPDATE_REPO", "AIRHAND_UPDATE_REPO");
+  const whiteLabelConfig = resolveEnvValue(env, "RETE_WHITE_LABEL_CONFIG", "AIRHAND_WHITE_LABEL_CONFIG");
+  const VERSION = env.VERSION;
+  const baseProfile = resolveBaseProfileFromEnv(env);
   if (command === "check") {
     // Validate the checked-in base template renders with the selected profile
     // (profile placeholder, version and target) and that the legacy template,
@@ -250,10 +270,10 @@ function main() {
     if (!pub) {
       console.warn("::warning::No update signing key configured: direct GitHub updates only");
     } else if (publicKey(createPublicKey({ key: Buffer.from(pub, "base64"), format: "der", type: "spki" })) !== pub) {
-      throw new Error("Invalid AIRHAND_UPDATE_PUBLIC_KEY");
+      throw new Error("Invalid AIRHAND_UPDATE_PUBLIC_KEY (or RETE_UPDATE_PUBLIC_KEY)");
     }
     if (whiteLabelConfig) {
-      if (!pub) throw new Error("AIRHAND_WHITE_LABEL_CONFIG requires AIRHAND_UPDATE_PUBLIC_KEY");
+      if (!pub) throw new Error("AIRHAND_WHITE_LABEL_CONFIG requires AIRHAND_UPDATE_PUBLIC_KEY (or RETE_WHITE_LABEL_CONFIG requires RETE_UPDATE_PUBLIC_KEY)");
       const brand = brandOptions(JSON.parse(readFileSync(whiteLabelConfig, "utf8")), pub);
       renderAssetName(brand.asset_template, {
         brand: brand.brand_id, profile: brand.profile, version: "0.0.0", target: "check",
@@ -264,10 +284,10 @@ function main() {
   if (command !== "sign" || !path) throw new Error("Usage: sign-update.mjs keygen <private.pem> | check | sign <dist>");
   if (!pub && !pem) {
     // Unsigned forks retain direct GitHub updates only; white-label builds require brand keys.
-    if (whiteLabelConfig) throw new Error("White-label updates require AIRHAND_UPDATE_PUBLIC_KEY and AIRHAND_UPDATE_PRIVATE_KEY");
+    if (whiteLabelConfig) throw new Error("White-label updates require AIRHAND_UPDATE_PUBLIC_KEY and AIRHAND_UPDATE_PRIVATE_KEY (or RETE_UPDATE_PUBLIC_KEY and RETE_UPDATE_PRIVATE_KEY)");
     return;
   }
-  if (!pub || !pem) throw new Error("Set both AIRHAND_UPDATE_PUBLIC_KEY and AIRHAND_UPDATE_PRIVATE_KEY");
+  if (!pub || !pem) throw new Error("Set both AIRHAND_UPDATE_PUBLIC_KEY and AIRHAND_UPDATE_PRIVATE_KEY (or RETE_UPDATE_PUBLIC_KEY and RETE_UPDATE_PRIVATE_KEY)");
   const key = createPrivateKey(pem);
   if (publicKey(createPublicKey(key)) !== pub) throw new Error("Update signing keys do not match");
   const brand = whiteLabelConfig

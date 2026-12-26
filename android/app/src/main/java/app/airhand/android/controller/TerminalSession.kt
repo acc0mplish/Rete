@@ -135,7 +135,7 @@ class TerminalSession(
                 was = it
             }
         }
-        thread(name = "airhand-terminal") { run() }
+        thread(name = "rete-terminal") { run() }
     }
 
     // ───────────────────────────── 连接 ─────────────────────────────
@@ -575,7 +575,7 @@ class TerminalSession(
         closed = true
         signal()
         if (h != 0L && s >= 0) {
-            thread(name = "airhand-close") {
+            thread(name = "rete-close") {
                 Native.ctlCall(h, Commands.disconnect(s).toString())
             }
         }

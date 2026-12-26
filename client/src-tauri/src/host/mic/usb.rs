@@ -198,7 +198,7 @@ pub(super) fn ended(session_id: u64) {
 /// 在另一个线程上：等 `wait`，这期间没有会话再打开过麦克风的话拔掉它
 fn unplug_later(epoch: u64, wait: Duration) {
     let spawned = std::thread::Builder::new()
-        .name("airhand-mic-unplug".into())
+        .name("rete-mic-unplug".into())
         .spawn(move || {
             std::thread::sleep(wait);
             unplug_unused(epoch);

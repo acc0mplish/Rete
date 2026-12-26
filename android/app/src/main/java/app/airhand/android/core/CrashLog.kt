@@ -93,7 +93,7 @@ object CrashLog {
             }
         }
         val app = context.applicationContext
-        thread(name = "airhand-crashlog", isDaemon = true) { scan(app) }
+        thread(name = "rete-crashlog", isDaemon = true) { scan(app) }
     }
 
     /** 已经提示过用户了：这些记录不再提示 */

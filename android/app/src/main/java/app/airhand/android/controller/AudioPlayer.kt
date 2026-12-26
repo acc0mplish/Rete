@@ -27,7 +27,7 @@ class AudioPlayer(
 ) {
     private val queue = LinkedBlockingQueue<AudioPacket>(32)
     @Volatile private var running = true
-    private val thread = Thread({ loop() }, "airhand-audio").apply { start() }
+    private val thread = Thread({ loop() }, "rete-audio").apply { start() }
 
     fun submit(p: AudioPacket) {
         if (!running) return

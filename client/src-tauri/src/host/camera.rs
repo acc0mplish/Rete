@@ -81,7 +81,7 @@ mod usb {
         let (frames, rx) = sync_channel(1);
         let (tx, state) = watch::channel(CameraState::Available);
         std::thread::Builder::new()
-            .name("airhand-usb-video".into())
+            .name("rete-usb-video".into())
             .spawn(move || {
                 let _slot = slot;
                 if let Err(state) = run(size, rx, &tx) {

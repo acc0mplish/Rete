@@ -145,7 +145,7 @@ class VideoDecoder(
     private val onTooLarge: (Codec, Int, Int) -> Unit = { _, _, _ -> },
     private val onStats: (DecoderStats?) -> Unit = {},
 ) {
-    private val thread = HandlerThread("airhand-decode").apply { start() }
+    private val thread = HandlerThread("rete-decode").apply { start() }
     private val handler = Handler(thread.looper)
 
     private var surface: Surface? = null

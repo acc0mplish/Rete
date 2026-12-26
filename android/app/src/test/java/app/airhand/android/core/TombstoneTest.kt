@@ -62,7 +62,7 @@ class TombstoneTest {
         .message(15, Pb().string(1, "null pointer dereference"))
         // 主线程排在前面，崩的是 tid 1250
         .message(16, entry(1234, thread(1234, "main", frame(0x1000, "/system/lib64/libmain_only.so"))))
-        .message(16, entry(1250, thread(1250, "airhand-session",
+        .message(16, entry(1250, thread(1250, "rete-session",
             frame(0x4f2c8, so, buildId = "abc123"),
             frame(0x89c4c, "/apex/com.android.runtime/lib64/bionic/libc.so", function = "abort", offset = 164),
             frame(0x2000, "/data/app/x/base.apk", mapOffset = 0x1234000),
@@ -79,7 +79,7 @@ class TombstoneTest {
         assertNotNull(s)
         s!!
         assertTrue(s, s.contains("Timestamp: 2026-11-25 10:23:45.123456789+0800"))
-        assertTrue(s, s.contains("pid: 1234, tid: 1250, name: airhand-session  >>> app.airhand.android <<<"))
+        assertTrue(s, s.contains("pid: 1234, tid: 1250, name: rete-session  >>> app.airhand.android <<<"))
         assertTrue(s, s.contains("signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0000000000000010"))
         assertTrue(s, s.contains("Cause: null pointer dereference"))
         assertTrue(s, s.contains("      #00 pc 000000000004f2c8  $so (BuildId: abc123)"))
@@ -99,12 +99,12 @@ class TombstoneTest {
             .varint(6, 99)
             .message(10, Pb().varint(1, 6).string(2, "SIGABRT").varint(3, -1).string(4, "SI_TKILL").varint(5, 1).varint(6, 10234).varint(7, 99))
             .string(14, "Rust cannot catch foreign exceptions")
-            .message(16, entry(99, thread(99, "airhand-rt", frame(0x10, so))))
+            .message(16, entry(99, thread(99, "rete-rt", frame(0x10, so))))
         val s = Tombstone.summary(t.bytes())!!
         // int32 的 -1 是 10 个字节的 varint
         assertTrue(s, s.contains("signal 6 (SIGABRT), code -1 (SI_TKILL from pid 99, uid 10234), fault addr --------"))
         assertTrue(s, s.contains("Abort message: 'Rust cannot catch foreign exceptions'"))
-        assertTrue(s, s.contains("name: airhand-rt"))
+        assertTrue(s, s.contains("name: rete-rt"))
     }
 
     @Test

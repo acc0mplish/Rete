@@ -730,7 +730,7 @@ impl Filling {
 
 pub(super) fn spawn() {
     if let Err(e) = std::thread::Builder::new()
-        .name("airhand-virtual-display".into())
+        .name("rete-virtual-display".into())
         .spawn(run)
     {
         warn!("can't start the virtual display manager: {e}");

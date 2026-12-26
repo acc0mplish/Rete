@@ -28,7 +28,7 @@ class AudioCapture(
 ) {
     @Volatile
     private var running = true
-    private val thread = Thread({ run() }, "airhand-audio-capture").apply { start() }
+    private val thread = Thread({ run() }, "rete-audio-capture").apply { start() }
 
     fun release() {
         running = false

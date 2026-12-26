@@ -621,7 +621,7 @@ impl Owner {
         *self.current.lock().unwrap() = Some((key, paths.clone()));
         *self.tx.lock().unwrap() = Some(tx);
         std::thread::Builder::new()
-            .name("airhand-clipfiles".into())
+            .name("rete-clipfiles".into())
             .spawn(move || {
                 serve(&conn, &atoms, &paths, &rx);
                 let _ = conn.destroy_window(win);

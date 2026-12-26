@@ -128,7 +128,7 @@ final class ControllerClient {
             lock.unlock()
             setState(.connecting, error: nil, handle: h)
             let t = Thread { [weak self] in self?.pump(h) }
-            t.name = "airhand-ctl-events"
+            t.name = "rete-ctl-events"
             t.start()
         } catch {
             lock.unlock()

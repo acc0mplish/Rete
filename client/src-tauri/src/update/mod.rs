@@ -528,7 +528,7 @@ pub fn start(
         declined: None,
     };
     let spawned = std::thread::Builder::new()
-        .name("airhand-update".into())
+        .name("rete-update".into())
         .spawn(move || worker.run(rx));
     if let Err(e) = spawned {
         warn!("can't start the updater: {e}");

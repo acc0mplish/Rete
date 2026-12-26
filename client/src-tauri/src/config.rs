@@ -1179,7 +1179,7 @@ pub fn keep_file() {
         return;
     };
     let spawned = std::thread::Builder::new()
-        .name("airhand-config".into())
+        .name("rete-config".into())
         .spawn(move || {
             let mut seen = None;
             loop {

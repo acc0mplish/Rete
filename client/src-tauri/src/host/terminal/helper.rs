@@ -266,7 +266,7 @@ mod tests {
         let mut child = user_process::test_child("--terminal 80 25 -- cmd.exe /D /Q").unwrap();
         child
             .input
-            .write_all(&message(DATA, b"echo airhand-%COLORTERM%\r\nexit 7\r\n"))
+            .write_all(&message(DATA, b"echo rete-%COLORTERM%\r\nexit 7\r\n"))
             .unwrap();
         let mut code = 0;
         unsafe {
@@ -279,6 +279,6 @@ mod tests {
         assert_eq!(code, 7);
         let mut output = Vec::new();
         child.output.read_to_end(&mut output).unwrap();
-        assert!(String::from_utf8_lossy(&output).contains("airhand-truecolor"));
+        assert!(String::from_utf8_lossy(&output).contains("rete-truecolor"));
     }
 }

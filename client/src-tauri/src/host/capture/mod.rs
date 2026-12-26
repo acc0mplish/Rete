@@ -605,7 +605,7 @@ impl Source {
         let thread_shared = shared.clone();
         let source = self.clone();
         std::thread::Builder::new()
-            .name(format!("airhand-capture-{index}"))
+            .name(format!("rete-capture-{index}"))
             .spawn(move || capture_loop(thread_shared, source))
             .expect("spawn capture thread");
         Subscription { shared, id }

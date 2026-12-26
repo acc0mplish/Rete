@@ -201,7 +201,7 @@ impl<D: Decoder, R: Renderer<D::Image> + 'static> NativeVideo for Output<D, R> {
         let run = playback.clone();
         let open = self.open.clone();
         let result = std::thread::Builder::new()
-            .name("airhand-metal".into())
+            .name("rete-metal".into())
             .spawn(move || {
                 if !run.running() {
                     return;
@@ -215,7 +215,7 @@ impl<D: Decoder, R: Renderer<D::Image> + 'static> NativeVideo for Output<D, R> {
                 }
                 let decoding = run.clone();
                 if std::thread::Builder::new()
-                    .name("airhand-vt".into())
+                    .name("rete-vt".into())
                     .spawn(move || {
                         if let Err(why) = decode(decoder, rx, &decoding) {
                             decoding.fail(why);

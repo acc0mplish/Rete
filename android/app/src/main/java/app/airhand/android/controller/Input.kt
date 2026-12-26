@@ -101,7 +101,7 @@ object Input {
  * 发送在单独的线程上，触摸处理不会被 JNI 调用拖慢。
  */
 class InputSender(private val deliver: (JSONArray) -> Unit) {
-    private val thread = HandlerThread("airhand-input").apply { start() }
+    private val thread = HandlerThread("rete-input").apply { start() }
     private val handler = Handler(thread.looper)
     private val lock = Any()
     private var pending = ArrayList<Any>()

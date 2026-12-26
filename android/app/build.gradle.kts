@@ -27,17 +27,24 @@ val appVersionCode: Int = run {
     major.toInt() * 1_000_000 + minor.toInt() * 10_000 + patch.toInt() * 100 + suffix
 }
 
-/** 构建参数：先找 Gradle 属性（-Pairhand.server=...），再找环境变量（AIRHAND_SERVER） */
-fun setting(prop: String, env: String): String? =
-    (findProperty(prop) as String?)?.takeIf { it.isNotBlank() }
-        ?: System.getenv(env)?.takeIf { it.isNotBlank() }
+/**
+ * Build setting aliases (M2 decision A): accept the new `rete.<name>` Gradle
+ * property or `RETE_<ENV>` environment variable first, then the legacy
+ * `airhand.<name>` / `AIRHAND_<ENV>` pair for one major release. Blank values
+ * are ignored at every step.
+ */
+fun setting(name: String, envName: String): String? =
+    (findProperty("rete.$name") as String?)?.takeIf { it.isNotBlank() }
+        ?: System.getenv("RETE_$envName")?.takeIf { it.isNotBlank() }
+        ?: (findProperty("airhand.$name") as String?)?.takeIf { it.isNotBlank() }
+        ?: System.getenv("AIRHAND_$envName")?.takeIf { it.isNotBlank() }
 
 // Optional explicit update profile override (Gradle property or environment),
 // mirroring the iOS AIRHAND_UPDATE_PROFILE build setting. The resolver derives
 // the base profile from AIRHAND_PROFILE / AIRHAND_BUILD_PROFILE; when this
 // override is set it must agree with those inputs and is forwarded as both so
 // BuildConfig.UPDATE_PROFILE and the release asset names stay in sync.
-val whiteLabelUpdateProfileOverride = setting("airhand.updateProfile", "AIRHAND_UPDATE_PROFILE")?.trim()
+val whiteLabelUpdateProfileOverride = setting("updateProfile", "UPDATE_PROFILE")?.trim()
 
 // ───────────── Platform identity (M2/M4 identifier single source) ─────────────
 // Base values come from client/build-identity.json. Optional:
@@ -92,9 +99,9 @@ fun runWhiteLabelHelper(vararg args: String): String {
     return output
 }
 
-val whiteLabelPlanRaw = setting("airhand.whiteLabelPlan", "AIRHAND_WHITE_LABEL_PLAN")
+val whiteLabelPlanRaw = setting("whiteLabelPlan", "WHITE_LABEL_PLAN")
 val whiteLabelPlanFile = whiteLabelPlanRaw?.let { resolveWhiteLabelPlan(it) }
-val whiteLabelBaseIdentityRaw = setting("airhand.buildIdentity", "AIRHAND_BUILD_IDENTITY")
+val whiteLabelBaseIdentityRaw = setting("buildIdentity", "BUILD_IDENTITY")
 val whiteLabelHelperArgs = mutableListOf("gradle-properties")
 whiteLabelPlanFile?.let { whiteLabelHelperArgs += listOf("--plan", it.absolutePath) }
 whiteLabelBaseIdentityRaw?.let { whiteLabelHelperArgs += listOf("--base-identity", it) }
@@ -138,9 +145,9 @@ fun quotedBuildConfig(value: String): String =
 
 // 中转服务器地址和证书指纹的默认值编译进程序（和桌面版一样），装好之后可以在"设置"里改
 // An explicit -Pairhand.server / AIRHAND_SERVER still wins over the plan default.
-val defaultServer = setting("airhand.server", "AIRHAND_SERVER")
+val defaultServer = setting("server", "SERVER")
     ?: requiredWhiteLabelValue("defaultServer")
-val defaultFingerprint = setting("airhand.serverFp", "AIRHAND_SERVER_FP") ?: ""
+val defaultFingerprint = setting("serverFp", "SERVER_FP") ?: ""
 run {
     // 指纹写错了在构建时就报错（规则与 airhand_link::net::parse_fingerprint 相同）
     val hexDigits = "0123456789abcdef"
@@ -153,21 +160,21 @@ run {
 
 // 自动更新从哪个 GitHub 仓库的 Releases 取新版本（owner/repo，见 core/Update.kt）。发布流程设成仓库自己；
 // 没有设置时不检查更新：发布的 APK 里编译进去的是发布者的中转服务器，自己部署服务器的不该被它替换
-val updateRepo = setting("airhand.updateRepo", "AIRHAND_UPDATE_REPO")?.trim() ?: ""
+val updateRepo = setting("updateRepo", "UPDATE_REPO")?.trim() ?: ""
 require(updateRepo.isEmpty() || Regex("""[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+""").matches(updateRepo)) {
     "AIRHAND_UPDATE_REPO must be a GitHub repository like sqlpxc/airhand, got $updateRepo"
 }
-val updatePublicKey = setting("airhand.updatePublicKey", "AIRHAND_UPDATE_PUBLIC_KEY")?.trim().orEmpty()
+val updatePublicKey = setting("updatePublicKey", "UPDATE_PUBLIC_KEY")?.trim().orEmpty()
 require(updatePublicKey.isEmpty() || Regex("""[A-Za-z0-9+/]{122}==""").matches(updatePublicKey)) {
     "AIRHAND_UPDATE_PUBLIC_KEY must be a base64 P-256 SPKI public key"
 }
 
 // 编译哪些 ABI 的 Rust 库：默认手机 / 电视常见的三种；调试时可以只编一种（-Pairhand.abis=x86_64）
-val rustAbis = (setting("airhand.abis", "AIRHAND_ABIS") ?: "arm64-v8a,armeabi-v7a,x86_64")
+val rustAbis = (setting("abis", "ABIS") ?: "arm64-v8a,armeabi-v7a,x86_64")
     .split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
 // 发布版签名：设置了 AIRHAND_KEYSTORE 就用它，否则用调试签名（这样构建出来的 APK 也能直接安装）
-val keystore = setting("airhand.keystore", "AIRHAND_KEYSTORE")?.let { file(it) }
+val keystore = setting("keystore", "KEYSTORE")?.let { file(it) }
 
 android {
     namespace = "app.airhand.android"
@@ -203,10 +210,10 @@ android {
         if (keystore != null) {
             create("release") {
                 storeFile = keystore
-                storePassword = setting("airhand.keystorePassword", "AIRHAND_KEYSTORE_PASSWORD")
-                keyAlias = setting("airhand.keyAlias", "AIRHAND_KEY_ALIAS")
-                keyPassword = setting("airhand.keyPassword", "AIRHAND_KEY_PASSWORD")
-                    ?: setting("airhand.keystorePassword", "AIRHAND_KEYSTORE_PASSWORD")
+                storePassword = setting("keystorePassword", "KEYSTORE_PASSWORD")
+                keyAlias = setting("keyAlias", "KEY_ALIAS")
+                keyPassword = setting("keyPassword", "KEY_PASSWORD")
+                    ?: setting("keystorePassword", "KEYSTORE_PASSWORD")
             }
         }
     }

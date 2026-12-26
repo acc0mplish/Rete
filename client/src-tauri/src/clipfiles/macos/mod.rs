@@ -181,7 +181,7 @@ impl Job {
     fn start(app: AppHandle, offer: RemoteOffer, dest: PathBuf) -> io::Result<Self> {
         let (tx, rx) = oneshot::channel();
         let worker = std::thread::Builder::new()
-            .name("airhand-receive".into())
+            .name("rete-receive".into())
             .spawn(move || {
                 let result = offer.runtime().block_on(async {
                     staging::receive(&staging::config_dir()?, &dest, rx, async |stage| {

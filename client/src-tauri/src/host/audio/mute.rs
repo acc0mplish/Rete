@@ -88,7 +88,7 @@ impl Lease {
         if state.worker.is_none() {
             state.worker = Some(
                 thread::Builder::new()
-                    .name("airhand-mute".into())
+                    .name("rete-mute".into())
                     .spawn(run)?,
             );
         }

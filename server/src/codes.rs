@@ -300,7 +300,7 @@ impl Bindings {
         });
         let worker = store.clone();
         std::thread::Builder::new()
-            .name("airhand-codes".into())
+            .name("rete-codes".into())
             .spawn(move || writer(db, worker))
             .context("can't start the code persistence worker")?;
         Ok(Self {

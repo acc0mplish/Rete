@@ -52,7 +52,7 @@ final class HostRunner {
         audio = AppAudioEncoder(host: host)
         let h = host
         let t = Thread { [weak self] in self?.pump(h) }
-        t.name = "airhand-host-events"
+        t.name = "rete-host-events"
         t.start()
         lastCommand = (SharedStore.read(SharedStore.hostCommandFile, as: HostCommand.self))?.id
         IPC.observe(IPC.hostCommand) { [weak self] in self?.command() }

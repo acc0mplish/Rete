@@ -180,3 +180,73 @@ This produces `android/app/build/outputs/apk/release/Airhand-<version>-release.a
 - **Signing**: with `AIRHAND_KEYSTORE` (plus `AIRHAND_KEYSTORE_PASSWORD`, `AIRHAND_KEY_ALIAS`, `AIRHAND_KEY_PASSWORD`) set, the APK is signed with your key; otherwise with this machine's debug key, which still installs fine. For APKs you hand out and update over time, always use the same key of your own
 - `./gradlew assembleDebug` builds a debug version (package `app.airhand.android.debug`, installable next to the release)
 - A malformed fingerprint fails the build (same rule as the desktop)
+
+## Build and signing setting aliases (M2 decision A)
+
+For one major release, build/signing/update settings accept the new `rete.*`
+Gradle properties and `RETE_*` environment variables first, with the legacy
+`airhand.*` / `AIRHAND_*` names kept as fallback. Blank values are ignored
+(treated as unset) at every step. For each setting the resolution order is:
+`rete.<name>` Gradle property, `RETE_<ENV>` environment variable,
+`airhand.<name>` Gradle property, `AIRHAND_<ENV>` environment variable.
+
+| Setting | New Gradle property | New environment variable | Legacy fallback |
+|---|---|---|---|
+| Keystore path | `rete.keystore` | `RETE_KEYSTORE` | `airhand.keystore` / `AIRHAND_KEYSTORE` |
+| Keystore password | `rete.keystorePassword` | `RETE_KEYSTORE_PASSWORD` | `airhand.keystorePassword` / `AIRHAND_KEYSTORE_PASSWORD` |
+| Key alias | `rete.keyAlias` | `RETE_KEY_ALIAS` | `airhand.keyAlias` / `AIRHAND_KEY_ALIAS` |
+| Key password | `rete.keyPassword` | `RETE_KEY_PASSWORD` | `airhand.keyPassword` / `AIRHAND_KEY_PASSWORD` |
+| Default server | `rete.server` | `RETE_SERVER` | `airhand.server` / `AIRHAND_SERVER` |
+| Server fingerprint | `rete.serverFp` | `RETE_SERVER_FP` | `airhand.serverFp` / `AIRHAND_SERVER_FP` |
+| Update repository | `rete.updateRepo` | `RETE_UPDATE_REPO` | `airhand.updateRepo` / `AIRHAND_UPDATE_REPO` |
+| Update public key | `rete.updatePublicKey` | `RETE_UPDATE_PUBLIC_KEY` | `airhand.updatePublicKey` / `AIRHAND_UPDATE_PUBLIC_KEY` |
+| Rust ABI list | `rete.abis` | `RETE_ABIS` | `airhand.abis` / `AIRHAND_ABIS` |
+| Update profile override | `rete.updateProfile` | `RETE_UPDATE_PROFILE` | `airhand.updateProfile` / `AIRHAND_UPDATE_PROFILE` |
+| Base identity path | `rete.buildIdentity` | `RETE_BUILD_IDENTITY` | `airhand.buildIdentity` / `AIRHAND_BUILD_IDENTITY` |
+| White-label plan path | `rete.whiteLabelPlan` | `RETE_WHITE_LABEL_PLAN` | `airhand.whiteLabelPlan` / `AIRHAND_WHITE_LABEL_PLAN` |
+
+The update signing script (`.github/scripts/sign-update.mjs`) reads
+`RETE_UPDATE_PUBLIC_KEY`, `RETE_UPDATE_PRIVATE_KEY`, `RETE_UPDATE_REPO`,
+`RETE_WHITE_LABEL_CONFIG`, `RETE_PROFILE` and `RETE_BUILD_PROFILE` before the
+legacy `AIRHAND_*` names; conflicting profiles still fail the build, and blank
+new names fall back to the legacy names. `release.yml` resolves the same
+`RETE_*` repository variables and secrets first with the existing `AIRHAND_*`
+fallback, and accepts `RETE_ANDROID_KEYSTORE_BASE64`,
+`RETE_ANDROID_KEYSTORE_PASSWORD`, `RETE_ANDROID_KEY_ALIAS` and
+`RETE_ANDROID_KEY_PASSWORD` before the existing `ANDROID_KEYSTORE_*` /
+`ANDROID_KEY_*` secrets. Existing legacy secret-only setups continue to work.
+
+Key material, the Android keystore/certificate and Desktop/iOS signing
+identities are unchanged by the aliases; do not move signing key material into
+the repository or docs. The Gradle resolver contract is exercised against real
+Gradle properties/environment variables by
+`node --test scripts/mobile/white-label-config.test.mjs`; update signing and
+release workflow aliases are covered by
+`node .github/scripts/sign-update.test.mjs`.
+
+## Internal identifier classification (M2 decision C)
+
+The M2 internal-identifier decision keeps wire-frozen and persisted OS
+identifiers legacy while renaming process-local and test-only names:
+
+- **Wire-frozen (unchanged):** ALPN `airhand/1` and `airhand-direct/1`, Noise
+  prologue, pairing/PAKE identities, session key labels and safety-code
+  derivations, and persisted DPAPI entropy strings.
+- **Process-local thread names (renamed):** thread names created by the
+  desktop client, Android/Kotlin, iOS, the mobile Rust runtime and the server
+  code worker now use `rete-*` (`rete-config`, `rete-clipboard`, `rete-wayland`,
+  `rete-virtual-display`, `rete-privacy-input`, `rete-privacy-screens`,
+  `rete-mic`, `rete-audio`, `rete-inject`, `rete-clipfiles`, `rete-receive`,
+  `rete-session`, `rete-terminal`, `rete-rt`, `rete-codes`, and the rest of the
+  `airhand-*` thread names). They are process-local only; no wire or persisted
+  state changes. Crash-log/tombstone test fixtures assert the new names.
+- **Test/e2e-only markers (renamed):** `airhand-truecolor`, `airhand-begin`
+  and `airhand-done` became `rete-truecolor`, `rete-begin` and `rete-done` in
+  the terminal/e2e tests only; there are no production occurrences.
+- **Persisted OS-visible identifiers (kept legacy during M2):**
+  `virtual_device_identifier` / app-info value `airhand-virtual-display`,
+  single-instance IPC names, service/pipe/event/registry names, Windows virtual
+  display instance/record keys, installer/FUSE/helper paths, macOS AWDL helper
+  labels, device product names and install paths retain their legacy `airhand`
+  values until their upgrade/uninstall migration is approved. Their
+  uninstall/upgrade handling must continue to recognize the legacy names.

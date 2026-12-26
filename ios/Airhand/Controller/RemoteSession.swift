@@ -200,7 +200,7 @@ final class RemoteSession {
             was = s
         })
         let t = Thread { [weak self] in self?.run() }
-        t.name = "airhand-session"
+        t.name = "rete-session"
         t.qualityOfService = .userInteractive
         t.start()
     }

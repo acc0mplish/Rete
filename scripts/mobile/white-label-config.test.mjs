@@ -843,3 +843,135 @@ test("plan values reject xcodebuild variable expansion and Android resource refe
     assert.match(gradleProperties({ ...BASE, ...values, planned: true }), /^displayName=/m);
   }
 });
+
+test("Android Gradle build setting resolver accepts RETE aliases first and legacy fallback", () => {
+  const root = path.resolve(HERE, "..", "..");
+  const gradleFile = path.join(root, "android", "app", "build.gradle.kts");
+  const source = readFileSync(gradleFile, "utf8");
+  const settingPairs = [
+    ["keystore", "KEYSTORE"],
+    ["keyAlias", "KEY_ALIAS"],
+    ["keyPassword", "KEY_PASSWORD"],
+    ["keystorePassword", "KEYSTORE_PASSWORD"],
+    ["server", "SERVER"],
+    ["serverFp", "SERVER_FP"],
+    ["updateRepo", "UPDATE_REPO"],
+    ["updatePublicKey", "UPDATE_PUBLIC_KEY"],
+    ["abis", "ABIS"],
+    ["updateProfile", "UPDATE_PROFILE"],
+    ["buildIdentity", "BUILD_IDENTITY"],
+    ["whiteLabelPlan", "WHITE_LABEL_PLAN"],
+  ];
+
+  // Static contract: every build/signing/update setting goes through the
+  // dual-name resolver, and no legacy-only setting() call remains.
+  const resolver = source.match(
+    /fun setting\(name: String, envName: String\): String\? =\n(?:    .*\n)+/,
+  );
+  assert.ok(resolver, "build.gradle.kts setting(name, envName) resolver not found");
+  assert.match(resolver[0], /findProperty\("rete\.\$name"\)/);
+  assert.match(resolver[0], /System\.getenv\("RETE_\$envName"\)/);
+  assert.match(resolver[0], /findProperty\("airhand\.\$name"\)/);
+  assert.match(resolver[0], /System\.getenv\("AIRHAND_\$envName"\)/);
+  assert.ok(
+    resolver[0].indexOf('findProperty("rete.$name")') < resolver[0].indexOf('System.getenv("RETE_$envName")'),
+  );
+  assert.ok(
+    resolver[0].indexOf('System.getenv("RETE_$envName")') < resolver[0].indexOf('findProperty("airhand.$name")'),
+  );
+  assert.ok(
+    resolver[0].indexOf('findProperty("airhand.$name")') < resolver[0].indexOf('System.getenv("AIRHAND_$envName")'),
+  );
+  for (const [name, envName] of settingPairs) {
+    assert.ok(
+      source.includes(`setting("${name}", "${envName}")`),
+      `missing setting("${name}", "${envName}")`,
+    );
+    assert.ok(source.includes(`setting("${name}",`), `missing setting for ${name}`);
+  }
+  assert.doesNotMatch(source, /setting\("airhand\./);
+
+  // Execute the checked-in Kotlin resolver in a minimal Gradle fixture so the
+  // precedence and blank-value behavior are verified against real Gradle
+  // properties and process environment variables.
+  const tmp = mkdtempSync(path.join(tmpdir(), "gradle-setting-alias-"));
+  try {
+    writeFileSync(path.join(tmp, "settings.gradle.kts"), 'rootProject.name = "setting-alias-fixture"\n');
+    const pairsKotlin = settingPairs
+      .map(([name, envName]) => `        "${name}" to "${envName}",`)
+      .join("\n");
+    writeFileSync(path.join(tmp, "build.gradle.kts"), `${resolver[0].trimEnd()}
+
+tasks.register("resolveSettings") {
+    doLast {
+        val pairs = listOf(
+${pairsKotlin}
+        )
+        for ((name, envName) in pairs) {
+            println("$name=" + (setting(name, envName) ?: ""))
+        }
+    }
+}
+`);
+    const gradlew = path.join(root, "android", process.platform === "win32" ? "gradlew.bat" : "gradlew");
+    const cleanEnv = { ...process.env };
+    for (const [name, envName] of settingPairs) {
+      delete cleanEnv[`RETE_${envName}`];
+      delete cleanEnv[`AIRHAND_${envName}`];
+      delete cleanEnv[`ORG_GRADLE_PROJECT_rete_${name}`];
+      delete cleanEnv[`ORG_GRADLE_PROJECT_airhand_${name}`];
+    }
+    const resolve = (props, env) => {
+      const args = ["-p", tmp, "resolveSettings", "--quiet", "--console=plain"];
+      for (const [key, value] of Object.entries(props)) args.push(`-P${key}=${value}`);
+      const result = spawnSync(gradlew, args, {
+        env: { ...cleanEnv, ...env },
+        encoding: "utf8",
+        timeout: 180_000,
+      });
+      assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
+      return Object.fromEntries(
+        result.stdout.trim().split(/\r?\n/).filter(Boolean).map((line) => {
+          const index = line.indexOf("=");
+          return [line.slice(0, index), line.slice(index + 1)];
+        }),
+      );
+    };
+    const expectAll = (actual, expectedFor) => {
+      for (const [name, envName] of settingPairs) {
+        assert.equal(actual[name], expectedFor(name, envName), name);
+      }
+    };
+
+    const allNewProps = Object.fromEntries(settingPairs.map(([name]) => [`rete.${name}`, `prop-new-${name}`]));
+    const allLegacyProps = Object.fromEntries(settingPairs.map(([name]) => [`airhand.${name}`, `prop-legacy-${name}`]));
+    const allNewEnv = Object.fromEntries(settingPairs.map(([, env]) => [`RETE_${env}`, `env-new-${env}`]));
+    const allLegacyEnv = Object.fromEntries(settingPairs.map(([, env]) => [`AIRHAND_${env}`, `env-legacy-${env}`]));
+
+    // New property wins over legacy property and both environment generations.
+    expectAll(
+      resolve({ ...allNewProps, ...allLegacyProps }, { ...allNewEnv, ...allLegacyEnv }),
+      (name) => `prop-new-${name}`,
+    );
+    // New environment wins over legacy property and legacy environment.
+    expectAll(
+      resolve(allLegacyProps, { ...allNewEnv, ...allLegacyEnv }),
+      (name, env) => `env-new-${env}`,
+    );
+    // Legacy property remains the fallback when the new property is absent.
+    expectAll(resolve(allLegacyProps, {}), (name) => `prop-legacy-${name}`);
+    // Blank new property is ignored and falls back to the legacy property.
+    const blankNewProps = Object.fromEntries(settingPairs.map(([name]) => [`rete.${name}`, "   "]));
+    expectAll(resolve({ ...blankNewProps, ...allLegacyProps }, {}), (name) => `prop-legacy-${name}`);
+    // Legacy environment remains the fallback; blank new values are ignored.
+    const blankNewEnv = Object.fromEntries(
+      settingPairs.map(([, env], index) => [`RETE_${env}`, index % 2 === 0 ? "" : "   "]),
+    );
+    expectAll(resolve({}, { ...blankNewEnv, ...allLegacyEnv }), (name, env) => `env-legacy-${env}`);
+    // New environment alone resolves; unset settings stay empty.
+    expectAll(resolve({}, allNewEnv), (name, env) => `env-new-${env}`);
+    expectAll(resolve({}, {}), () => "");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

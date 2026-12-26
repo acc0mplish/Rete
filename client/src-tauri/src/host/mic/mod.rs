@@ -352,7 +352,7 @@ where
     let previous = workers.last.take();
     let thread_stop = stop.clone();
     let spawned = std::thread::Builder::new()
-        .name("airhand-mic".into())
+        .name("rete-mic".into())
         .spawn(move || {
             drop(previous);
             if !thread_stop.load(Ordering::Acquire) {

@@ -178,7 +178,7 @@ pub fn has_hardware(codec: Codec) -> bool {
 fn probe_av1_with_timeout() -> Result<bool> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
-        .name("airhand-av1-probe".into())
+        .name("rete-av1-probe".into())
         .spawn(move || {
             let _ = tx.send(probe_av1());
         })?;

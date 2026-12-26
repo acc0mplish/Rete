@@ -28,7 +28,7 @@ import java.io.FileNotFoundException
  * 之前的版本给一个管道，从头读到尾。名字、大小直接用公告里的，不用先取内容
  */
 class ClipFilesProvider : ContentProvider() {
-    private val thread by lazy { HandlerThread("airhand-clipfiles").apply { start() } }
+    private val thread by lazy { HandlerThread("rete-clipfiles").apply { start() } }
     private val handler by lazy { Handler(thread.looper) }
 
     override fun onCreate() = true

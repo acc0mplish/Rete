@@ -272,7 +272,7 @@ pub fn subscribe(tx: mpsc::Sender<Bytes>) -> AudioSubscription {
     *hub = Arc::downgrade(&shared);
     let thread_shared = shared.clone();
     std::thread::Builder::new()
-        .name("airhand-audio".into())
+        .name("rete-audio".into())
         .spawn(move || capture_loop(thread_shared))
         .expect("spawn audio thread");
     AudioSubscription::new(shared, id)

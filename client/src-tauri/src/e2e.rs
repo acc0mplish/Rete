@@ -1273,9 +1273,9 @@ async fn e2e_terminal() {
                 offset = o;
                 // 两个标记都不在输入的回显里。
                 let line = if cfg!(windows) {
-                    "powershell -NoProfile -Command \"echo ('airhand-'+'begin'); Start-Sleep 1; echo ('airhand-'+'done')\"\r"
+                    "powershell -NoProfile -Command \"echo ('rete-'+'begin'); Start-Sleep 1; echo ('rete-'+'done')\"\r"
                 } else {
-                    "printf 'airhand-%s\\n' begin; sleep 1; printf 'airhand-%s\\n' done\r"
+                    "printf 'rete-%s\\n' begin; sleep 1; printf 'rete-%s\\n' done\r"
                 };
                 svc.command(Command::TerminalInput {
                     sid,
@@ -1319,8 +1319,8 @@ async fn e2e_terminal() {
                     offset,
                 })
                 .unwrap();
-                if !detached && text.contains("airhand-begin") {
-                    assert!(!text.contains("airhand-done"));
+                if !detached && text.contains("rete-begin") {
+                    assert!(!text.contains("rete-done"));
                     svc.disconnect(sid);
                     let host = crate::host::terminal::host();
                     let n = number.unwrap();
@@ -1334,7 +1334,7 @@ async fn e2e_terminal() {
                                 .any(|t| t.number == n && !t.attached);
                             let output = host.read(n, 0).expect("断开不应结束终端");
                             if ready
-                                && String::from_utf8_lossy(&output.data).contains("airhand-done")
+                                && String::from_utf8_lossy(&output.data).contains("rete-done")
                             {
                                 break;
                             }
@@ -1348,8 +1348,8 @@ async fn e2e_terminal() {
                     let (tx, fresh) = tokio::sync::mpsc::unbounded_channel();
                     rx = fresh;
                     sid = connect(None, tx).await.expect("重新打开终端会话").sid;
-                } else if detached && !sent && text.contains("airhand-done") {
-                    assert!(text.contains("airhand-begin"), "已确认过的历史也应该重放");
+                } else if detached && !sent && text.contains("rete-done") {
+                    assert!(text.contains("rete-begin"), "confirmed history should be replayed");
                     sent = true;
                     svc.command(Command::TerminalInput {
                         sid,

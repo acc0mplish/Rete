@@ -8,7 +8,7 @@ pub fn rt() -> &'static Runtime {
     static RT: LazyLock<Runtime> = LazyLock::new(|| {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
-            .thread_name("airhand-rt")
+            .thread_name("rete-rt")
             .enable_all()
             .build()
             .expect("tokio runtime")

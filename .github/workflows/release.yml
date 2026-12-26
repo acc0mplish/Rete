@@ -63,14 +63,23 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  AIRHAND_SERVER: ${{ vars.AIRHAND_SERVER }}
-  AIRHAND_SERVER_FP: ${{ vars.AIRHAND_SERVER_FP }}
+  # Build/signing/update setting aliases (M2 decision A): RETE_* names are
+  # primary; legacy AIRHAND_* variables/secrets remain accepted for one major.
+  RETE_SERVER: ${{ vars.RETE_SERVER || vars.AIRHAND_SERVER }}
+  AIRHAND_SERVER: ${{ vars.RETE_SERVER || vars.AIRHAND_SERVER }}
+  RETE_SERVER_FP: ${{ vars.RETE_SERVER_FP || vars.AIRHAND_SERVER_FP }}
+  AIRHAND_SERVER_FP: ${{ vars.RETE_SERVER_FP || vars.AIRHAND_SERVER_FP }}
   # 自动更新从这个仓库的 Releases 取新版本（见文件开头）
-  AIRHAND_UPDATE_REPO: ${{ github.repository }}
-  AIRHAND_UPDATE_PUBLIC_KEY: ${{ vars.AIRHAND_UPDATE_PUBLIC_KEY }}
+  RETE_UPDATE_REPO: ${{ vars.RETE_UPDATE_REPO || vars.AIRHAND_UPDATE_REPO || github.repository }}
+  AIRHAND_UPDATE_REPO: ${{ vars.RETE_UPDATE_REPO || vars.AIRHAND_UPDATE_REPO || github.repository }}
+  RETE_UPDATE_PUBLIC_KEY: ${{ vars.RETE_UPDATE_PUBLIC_KEY || vars.AIRHAND_UPDATE_PUBLIC_KEY }}
+  AIRHAND_UPDATE_PUBLIC_KEY: ${{ vars.RETE_UPDATE_PUBLIC_KEY || vars.AIRHAND_UPDATE_PUBLIC_KEY }}
   # Base build profile embedded in update asset names (full/controller/agent).
   # The release workflow publishes the full profile. Profile-specific jobs must
-  # override both values together so mobile resolvers and sign-update agree.
+  # override the RETE_* and AIRHAND_* profile values together so mobile
+  # resolvers and sign-update agree.
+  RETE_PROFILE: full
+  RETE_BUILD_PROFILE: full
   AIRHAND_PROFILE: full
   AIRHAND_BUILD_PROFILE: full
   CARGO_TERM_COLOR: always
@@ -112,13 +121,13 @@ jobs:
           if [ -n "${BASH_REMATCH[2]}" ]; then prerelease=true; else prerelease=false; fi
 
           if [ -z "$AIRHAND_SERVER" ]; then
-            echo "::error::Repository variable AIRHAND_SERVER is not set (Settings → Secrets and variables → Actions → Variables)"
+            echo "::error::Repository variable RETE_SERVER / AIRHAND_SERVER is not set (Settings → Secrets and variables → Actions → Variables)"
             exit 1
           fi
           # 与客户端编译时的检查相同：64 位十六进制，允许 ':' 和空白
           fp_digits="$(printf '%s' "$AIRHAND_SERVER_FP" | tr -d ' :\t\r\n')"
           if [[ ! "$fp_digits" =~ ^[0-9A-Fa-f]{64}$ ]]; then
-            echo "::error::Repository variable AIRHAND_SERVER_FP must be the server certificate's SHA-256 fingerprint (64 hex digits)"
+            echo "::error::Repository variable RETE_SERVER_FP / AIRHAND_SERVER_FP must be the server certificate's SHA-256 fingerprint (64 hex digits)"
             exit 1
           fi
 
@@ -373,23 +382,29 @@ jobs:
 
       - name: Signing key
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_BASE64: ${{ secrets.RETE_ANDROID_KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "RETE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
             echo "AIRHAND_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
           else
-            echo "::warning::Secret ANDROID_KEYSTORE_BASE64 is not set: the APK is signed with a throwaway debug key and can't be installed over earlier releases"
+            echo "::warning::Secret RETE_ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_BASE64 is not set: the APK is signed with a throwaway debug key and can't be installed over earlier releases"
           fi
 
       - name: Build
         working-directory: android
         env:
+          RETE_PROFILE: ${{ env.RETE_PROFILE }}
+          RETE_BUILD_PROFILE: ${{ env.RETE_BUILD_PROFILE }}
           AIRHAND_PROFILE: ${{ env.AIRHAND_PROFILE }}
           AIRHAND_BUILD_PROFILE: ${{ env.AIRHAND_BUILD_PROFILE }}
-          AIRHAND_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          AIRHAND_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          AIRHAND_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RETE_KEYSTORE_PASSWORD: ${{ secrets.RETE_ANDROID_KEYSTORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+          RETE_KEY_ALIAS: ${{ secrets.RETE_ANDROID_KEY_ALIAS || secrets.ANDROID_KEY_ALIAS }}
+          RETE_KEY_PASSWORD: ${{ secrets.RETE_ANDROID_KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
+          AIRHAND_KEYSTORE_PASSWORD: ${{ secrets.RETE_ANDROID_KEYSTORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+          AIRHAND_KEY_ALIAS: ${{ secrets.RETE_ANDROID_KEY_ALIAS || secrets.ANDROID_KEY_ALIAS }}
+          AIRHAND_KEY_PASSWORD: ${{ secrets.RETE_ANDROID_KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
         # Kotlin 在 Gradle 进程里编译：不另开 Kotlin 守护进程（CI 只构建一次，用不上），也就没有它启动时的误报
         # “e: The daemon has terminated unexpectedly ... Kotlin compile daemon is ready”
         run: ./gradlew assembleRelease -Pkotlin.compiler.execution.strategy=in-process
@@ -664,9 +679,12 @@ jobs:
 
       - name: Sign desktop and Android update manifest
         env:
+          RETE_PROFILE: ${{ env.RETE_PROFILE }}
+          RETE_BUILD_PROFILE: ${{ env.RETE_BUILD_PROFILE }}
           AIRHAND_PROFILE: ${{ env.AIRHAND_PROFILE }}
           AIRHAND_BUILD_PROFILE: ${{ env.AIRHAND_BUILD_PROFILE }}
-          AIRHAND_UPDATE_PRIVATE_KEY: ${{ secrets.AIRHAND_UPDATE_PRIVATE_KEY }}
+          RETE_UPDATE_PRIVATE_KEY: ${{ secrets.RETE_UPDATE_PRIVATE_KEY || secrets.AIRHAND_UPDATE_PRIVATE_KEY }}
+          AIRHAND_UPDATE_PRIVATE_KEY: ${{ secrets.RETE_UPDATE_PRIVATE_KEY || secrets.AIRHAND_UPDATE_PRIVATE_KEY }}
         run: node .github/scripts/sign-update.mjs sign dist
 
       - name: Checksums

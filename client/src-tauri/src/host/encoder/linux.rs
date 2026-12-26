@@ -1166,7 +1166,7 @@ impl Drop for PipelineGuard {
         let (tx, rx) = mpsc::channel();
         // 将可能阻塞的 pool 停用、FlushStart 与 set_state(Null) 全部放进带超时的清理线程，避免卡住编码线程
         let spawn = std::thread::Builder::new()
-            .name("airhand-gst-teardown".into())
+            .name("rete-gst-teardown".into())
             .spawn(move || {
                 let _ = pool.set_active(false);
                 let _ = src.send_event(gst::event::FlushStart::new());

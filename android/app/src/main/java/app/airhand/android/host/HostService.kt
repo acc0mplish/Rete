@@ -138,7 +138,7 @@ class HostService : Service() {
         }
         handle = h
         saved?.let { c -> HostState.update { it.copy(code = c.code.toString()) } }
-        thread(name = "airhand-host-events", isDaemon = true) { pump(h) }
+        thread(name = "rete-host-events", isDaemon = true) { pump(h) }
     }
 
     private fun stopNative() {

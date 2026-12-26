@@ -94,7 +94,7 @@ fn sta() -> &'static Sta {
         let (tx, rx) = mpsc::channel();
         let (id_tx, id_rx) = mpsc::channel();
         let spawned = std::thread::Builder::new()
-            .name("airhand-clipfiles".into())
+            .name("rete-clipfiles".into())
             .spawn(move || run(rx, id_tx));
         let thread = match spawned {
             Ok(_) => id_rx.recv().unwrap_or(0),

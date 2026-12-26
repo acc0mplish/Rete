@@ -30,7 +30,7 @@ pub(super) fn active_console() -> bool {
 pub(super) fn start(device: KeyboardMouse, owner: Weak<Mutex<Shared>>) -> Sender<()> {
     let (tx, rx) = mpsc::channel();
     if let Err(e) = std::thread::Builder::new()
-        .name("airhand-usb-input".into())
+        .name("rete-usb-input".into())
         .spawn(move || run(device, rx, owner))
     {
         warn!("can't start the USB input thread, using SendInput: {e}");

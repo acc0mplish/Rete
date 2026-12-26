@@ -262,7 +262,7 @@ fn run(action: Action) {
 
 fn spawn(f: impl FnOnce() + Send + 'static) {
     if let Err(e) = std::thread::Builder::new()
-        .name("airhand-session-end".into())
+        .name("rete-session-end".into())
         .spawn(f)
     {
         tracing::warn!("can't handle the end of the remote control: {e}");

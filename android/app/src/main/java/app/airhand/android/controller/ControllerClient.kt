@@ -151,7 +151,7 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
                 synchronized(lock) { if (handle == h) refreshPresenceLocked() }
             }
         }
-        thread(name = "airhand-ctl-events", isDaemon = true) { pump(h) }
+        thread(name = "rete-ctl-events", isDaemon = true) { pump(h) }
     }
 
     private fun stopLocked() {

@@ -95,7 +95,7 @@ impl Pipeline {
         });
         let c = ctrl.clone();
         let thread = std::thread::Builder::new()
-            .name(format!("airhand-encoder-{stream}"))
+            .name(format!("rete-encoder-{stream}"))
             .spawn(move || run(c, stream, display, video, out))
             .expect("spawn encoder");
         Self {

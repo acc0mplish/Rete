@@ -270,11 +270,11 @@ mod tests {
             })
             .unwrap();
         writer
-            .write_all(b"echo airhand-%COLORTERM%\r\nexit 7\r\n")
+            .write_all(b"echo rete-%COLORTERM%\r\nexit 7\r\n")
             .unwrap();
         assert_eq!(control.wait(), Some(7));
         let text = out.join().unwrap();
-        assert!(text.contains("airhand-truecolor"), "{text}");
+        assert!(text.contains("rete-truecolor"), "{text}");
         // 已经退出了：结束它也没关系
         control.kill();
     }

@@ -116,7 +116,7 @@ impl InjectorThread {
         });
         let sh = shared.clone();
         let spawned = std::thread::Builder::new()
-            .name("airhand-inject".into())
+            .name("rete-inject".into())
             .spawn(move || run(make(), rx, &sh));
         if let Err(e) = &spawned {
             warn!("can't start the input thread, this controller's input will be ignored: {e}");

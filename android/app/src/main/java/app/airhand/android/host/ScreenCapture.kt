@@ -71,7 +71,7 @@ class ScreenCapture(
     private val lock = Object()
     private var frameAvailable = false
 
-    private val callbacks = HandlerThread("airhand-capture-cb").apply { start() }
+    private val callbacks = HandlerThread("rete-capture-cb").apply { start() }
     private val callbackHandler = Handler(callbacks.looper)
     private val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -85,7 +85,7 @@ class ScreenCapture(
         }
     }
 
-    private val thread = Thread({ loop() }, "airhand-capture")
+    private val thread = Thread({ loop() }, "rete-capture")
 
     init {
         displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
@@ -373,7 +373,7 @@ class ScreenCapture(
             inputSurface = mc.createInputSurface()
             mc.start()
             eglSurface = egl.windowSurface(inputSurface)
-            drain = Thread({ drainLoop() }, "airhand-encode-out")
+            drain = Thread({ drainLoop() }, "rete-encode-out")
             Log.i(TAG, "encoder ${info.name} started ($used): ${codec.label} ${width}x$height ${fps}fps ${kbps}kbps")
         }
 

@@ -166,7 +166,7 @@ final class TerminalSession {
             was = s
         })
         let t = Thread { [weak self] in self?.run() }
-        t.name = "airhand-terminal"
+        t.name = "rete-terminal"
         t.qualityOfService = .userInteractive
         t.start()
     }

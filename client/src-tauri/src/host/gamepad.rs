@@ -226,7 +226,7 @@ mod imp {
         };
         let (tx, rx) = mpsc::channel();
         match std::thread::Builder::new()
-            .name("airhand-gamepads".into())
+            .name("rete-gamepads".into())
             .spawn(move || worker(rx))
         {
             Ok(_) => {
@@ -487,7 +487,7 @@ mod imp {
             }
             let (controller, session_id) = (self.controller, self.session_id);
             let spawned = std::thread::Builder::new()
-                .name("airhand-gamepads-keep".into())
+                .name("rete-gamepads-keep".into())
                 .spawn(move || {
                     std::thread::sleep(KEEP);
                     expire(&controller, session_id);

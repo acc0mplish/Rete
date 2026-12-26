@@ -158,7 +158,7 @@ impl Curtain {
         let (tx, rx) = mpsc::channel();
         let s = stop.clone();
         let input = std::thread::Builder::new()
-            .name("airhand-privacy-input".into())
+            .name("rete-privacy-input".into())
             .spawn(move || block_input(&s, tx))?;
         match rx.recv_timeout(START_WAIT) {
             Ok(Ok(())) => {}
@@ -183,7 +183,7 @@ impl Curtain {
         // 起不来的话丢掉 curtain：放开键盘鼠标
         curtain.screens = Some(
             std::thread::Builder::new()
-                .name("airhand-privacy-screens".into())
+                .name("rete-privacy-screens".into())
                 .spawn(move || blank_screens(&stop, &ready))?,
         );
         Ok(curtain)

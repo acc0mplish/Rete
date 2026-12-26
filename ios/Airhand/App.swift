@@ -38,7 +38,7 @@ enum BackgroundTask {
 
     static func begin() {
         guard id == .invalid else { return }
-        id = UIApplication.shared.beginBackgroundTask(withName: "airhand-session") { end() }
+        id = UIApplication.shared.beginBackgroundTask(withName: "rete-session") { end() }
     }
 
     static func end() {
