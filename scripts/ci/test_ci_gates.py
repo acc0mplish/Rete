@@ -6,6 +6,7 @@ Run:
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import shutil
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parents[1]
@@ -556,6 +558,156 @@ class BudgetTests(unittest.TestCase):
             self.assertEqual(data["measurement_status"], "measured")
             self.assertEqual(data["cells"]["cell-b"]["status"], "measured")
             self.assertEqual(data["cells"]["cell-b"]["baseline_seconds"], 55.0)
+
+    def matrix_job(
+        self,
+        cell: str,
+        seconds: float,
+        *,
+        conclusion: str = "success",
+        status: str = "completed",
+        offset_minutes: int = 0,
+    ) -> dict:
+        started = dt.datetime(2026, 12, 25, 1, 0, tzinfo=dt.timezone.utc) + dt.timedelta(minutes=offset_minutes)
+        completed = started + dt.timedelta(seconds=seconds)
+        return {
+            "name": f"profile-matrix {cell}",
+            "status": status,
+            "conclusion": conclusion,
+            "started_at": started.isoformat().replace("+00:00", "Z"),
+            "completed_at": completed.isoformat().replace("+00:00", "Z"),
+        }
+
+    def fetch_history(
+        self,
+        workflow_runs: list[dict],
+        jobs_by_run: dict[str, list[dict]],
+        current: Path,
+        out: Path,
+    ) -> int:
+        def fake_get(url: str, token: str) -> dict:
+            del token
+            if "/jobs?" in url:
+                run_id = url.split("/actions/runs/", 1)[1].split("/jobs", 1)[0]
+                return {"jobs": jobs_by_run.get(run_id, [])}
+            return {"workflow_runs": workflow_runs}
+
+        with mock.patch.object(ci_budget, "github_get", side_effect=fake_get):
+            return ci_budget.main([
+                "fetch-github-history",
+                "--repo", "example/repo",
+                "--workflow", "ci.yml",
+                "--token", "test-token",
+                "--limit", "20",
+                "--current", str(current),
+                "--out", str(out),
+            ])
+
+    def test_fetch_history_keeps_only_successful_matrix_cell_jobs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            current = root / "current.json"
+            current.write_text(json.dumps({
+                "run_id": "103",
+                "started_at": "2026-12-25T05:00:00Z",
+                "durations_seconds": {"full-windows": 1000.0},
+            }), encoding="utf-8")
+            out = root / "history.json"
+            workflow_runs = [
+                {"id": 103, "run_started_at": "2026-12-25T05:00:00Z"},
+                {"id": 102, "run_started_at": "2026-12-25T04:00:00Z"},
+                {"id": 101, "run_started_at": "2026-12-25T03:00:00Z"},
+                {"id": 100, "run_started_at": "2026-12-25T02:00:00Z"},
+            ]
+            jobs_by_run = {
+                "103": [
+                    self.matrix_job("full-windows", 31.0, conclusion="cancelled"),
+                ],
+                "102": [
+                    self.matrix_job("full-windows", 65.0, conclusion="failure"),
+                    self.matrix_job("full-linux", 500.0),
+                    {"name": "gates", "status": "completed", "conclusion": "failure"},
+                ],
+                "101": [
+                    self.matrix_job("full-windows", 31.0, conclusion="cancelled"),
+                    self.matrix_job("controller-android", 17.0, conclusion="cancelled", offset_minutes=1),
+                ],
+                "100": [
+                    self.matrix_job("full-windows", 840.0),
+                    self.matrix_job("full-linux", 500.0, offset_minutes=1),
+                    self.matrix_job("macOS batch", 600.0, offset_minutes=2),
+                ],
+            }
+            rc = self.fetch_history(workflow_runs, jobs_by_run, current, out)
+            self.assertEqual(rc, 0)
+            data = json.loads(out.read_text(encoding="utf-8"))
+            runs = {run["run_id"]: run["durations_seconds"] for run in data["runs"]}
+            self.assertEqual(set(runs), {"100", "102", "103"})
+            self.assertEqual(runs["100"], {"full-windows": 840.0, "full-linux": 500.0})
+            self.assertEqual(runs["102"], {"full-linux": 500.0})
+            self.assertNotIn("101", runs)
+            # The current run's collected timing artifacts are appended even when
+            # its historical job entries were canceled or failed.
+            self.assertEqual(runs["103"], {"full-windows": 1000.0})
+
+    def test_canceled_and_early_failed_runs_do_not_skew_recent_median(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            current = root / "current.json"
+            current.write_text(json.dumps({
+                "run_id": "current",
+                "started_at": "2026-12-25T20:00:00Z",
+                "durations_seconds": {"cell-a": 1000.0},
+            }), encoding="utf-8")
+            out = root / "history.json"
+            workflow_runs = [
+                {"id": "current", "run_started_at": "2026-12-25T20:00:00Z"},
+                {"id": "failed", "run_started_at": "2026-12-25T19:00:00Z"},
+                {"id": "canceled", "run_started_at": "2026-12-25T18:00:00Z"},
+            ]
+            jobs_by_run = {
+                "current": [],
+                "failed": [self.matrix_job("cell-a", 65.0, conclusion="failure")],
+                "canceled": [self.matrix_job("cell-a", 31.0, conclusion="cancelled")],
+            }
+            valid = [1000.0, 1000.0, 800.0, 820.0, 840.0]
+            for index, seconds in enumerate(valid):
+                run_id = f"ok-{index}"
+                workflow_runs.append({"id": run_id, "run_started_at": f"2026-12-25T1{index}:00:00Z"})
+                jobs_by_run[run_id] = [self.matrix_job("cell-a", seconds, offset_minutes=index)]
+            rc = self.fetch_history(workflow_runs, jobs_by_run, current, out)
+            self.assertEqual(rc, 0)
+            baseline = {
+                "cells": {"cell-a": {"status": "measured", "baseline_seconds": 800.0}},
+                "window": 5,
+                "ratio": 1.2,
+                "consecutive": 2,
+            }
+            history = ci_budget.load_history(out)
+            report = ci_budget.evaluate(baseline, history)
+            cell = report["cells"]["cell-a"]
+            self.assertEqual(cell["status"], "pass")
+            event = cell["events"][-1]
+            self.assertEqual(event["run_id"], "current")
+            self.assertEqual(event["reference_source"], "recent-5-median")
+            self.assertAlmostEqual(event["reference_seconds"], 840.0)
+            self.assertAlmostEqual(event["limit_seconds"], 1008.0)
+            self.assertFalse(event["over"])
+            # Without the filter the invalid short durations occupy the window
+            # and reduce the reference to 800s (limit 960s), wrongly failing.
+            unfiltered = [
+                {"run_id": f"ok-{index}", "durations_seconds": {"cell-a": seconds}}
+                for index, seconds in enumerate(valid)
+            ] + [
+                {"run_id": "canceled", "durations_seconds": {"cell-a": 31.0}},
+                {"run_id": "failed", "durations_seconds": {"cell-a": 65.0}},
+                {"run_id": "current", "durations_seconds": {"cell-a": 1000.0}},
+            ]
+            skewed = ci_budget.evaluate(baseline, unfiltered)
+            skewed_event = skewed["cells"]["cell-a"]["events"][-1]
+            self.assertAlmostEqual(skewed_event["reference_seconds"], 800.0)
+            self.assertAlmostEqual(skewed_event["limit_seconds"], 960.0)
+            self.assertTrue(skewed_event["over"])
 
 
 class ProfileMatrixTests(unittest.TestCase):

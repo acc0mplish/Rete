@@ -32,6 +32,7 @@ from pathlib import Path
 DEFAULT_WINDOW = 5
 DEFAULT_RATIO = 1.2
 DEFAULT_CONSECUTIVE = 2
+PROFILE_MATRIX_JOB_PREFIX = "profile-matrix "
 
 
 def utc_now() -> str:
@@ -455,6 +456,37 @@ def parse_time(value: str) -> dt.datetime:
     return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+def successful_matrix_job_duration(job: dict) -> tuple[str, float] | None:
+    """Return (cell_id, seconds) for a valid, completed profile-matrix cell job.
+
+    Only jobs that completed successfully represent a full cell measurement.
+    Canceled jobs and jobs that fail early (for example during dependency
+    installation or lockfile validation, before the matrix cell builds) report
+    short wall-clock durations that are not valid cell build timings. Jobs
+    without a successful conclusion or usable start/finish timestamps are
+    skipped rather than guessed. Batch jobs (for example "macOS batch")
+    aggregate several cells and have no per-cell duration here.
+    """
+    if job.get("status") not in (None, "completed"):
+        return None
+    if job.get("conclusion") != "success":
+        return None
+    name = str(job.get("name", ""))
+    if not name.startswith(PROFILE_MATRIX_JOB_PREFIX):
+        return None
+    cell_id = name[len(PROFILE_MATRIX_JOB_PREFIX):].strip()
+    if not cell_id or " " in cell_id:
+        return None
+    started = job.get("started_at")
+    completed = job.get("completed_at")
+    if not started or not completed:
+        return None
+    seconds = (parse_time(completed) - parse_time(started)).total_seconds()
+    if seconds <= 0:
+        return None
+    return cell_id, round(seconds, 3)
+
+
 def cmd_fetch_github_history(args: argparse.Namespace) -> int:
     token = args.token or os.environ.get("GITHUB_TOKEN")
     if not token:
@@ -473,23 +505,11 @@ def cmd_fetch_github_history(args: argparse.Namespace) -> int:
             )
             durations: dict[str, float] = {}
             for job in jobs_payload.get("jobs", []):
-                name = str(job.get("name", ""))
-                prefix = "profile-matrix "
-                if not name.startswith(prefix):
+                measured = successful_matrix_job_duration(job)
+                if measured is None:
                     continue
-                cell_id = name[len(prefix):].strip()
-                # Batch jobs (e.g. "macOS batch") aggregate several cells and
-                # do not carry a per-cell duration; per-cell timings come from
-                # the collected timing.json artifacts for the current run.
-                if not cell_id or " " in cell_id:
-                    continue
-                started = job.get("started_at")
-                completed = job.get("completed_at")
-                if not started or not completed:
-                    continue
-                seconds = (parse_time(completed) - parse_time(started)).total_seconds()
-                if seconds > 0:
-                    durations[cell_id] = round(seconds, 3)
+                cell_id, seconds = measured
+                durations[cell_id] = seconds
             if durations:
                 history_runs.append({
                     "run_id": str(run.get("id")),
