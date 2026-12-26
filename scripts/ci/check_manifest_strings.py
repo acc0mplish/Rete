@@ -18,10 +18,10 @@ import sys
 from pathlib import Path
 
 DEFAULT_FILES = (
-    "crates/airhand-module/seeds/manifests.json",
-    "crates/airhand-module/seeds/profile_matrix.json",
+    "crates/rete-module/seeds/manifests.json",
+    "crates/rete-module/seeds/profile_matrix.json",
     "client/src/modules/pilot-targets.json",
-    "crates/airhand-module/src/manifest/seeds.rs",
+    "crates/rete-module/src/manifest/seeds.rs",
 )
 
 HAN_RE = re.compile("[\u3400-\u4dbf\u4e00-\u9fff]")

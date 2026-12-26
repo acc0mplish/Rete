@@ -102,15 +102,15 @@ def gate_plan(gate_id: str, root: Path, args: argparse.Namespace, out_dir: Path)
     if gate_id == "manifest-drift":
         return [
             {
-                "command": cmd(root / "crates/airhand-module/scripts/generate_seed_manifests.py", "--check"),
+                "command": cmd(root / "crates/rete-module/scripts/generate_seed_manifests.py", "--check"),
                 "patterns": [r"drift 0"],
             },
             {
-                "command": cmd(root / "crates/airhand-module/scripts/generate_registry_bindings.py", "--check"),
+                "command": cmd(root / "crates/rete-module/scripts/generate_registry_bindings.py", "--check"),
                 "patterns": [r"drift 0"],
             },
             {
-                "command": cmd(root / "crates/airhand-module/scripts/generate_profile_matrix.py", "--check"),
+                "command": cmd(root / "crates/rete-module/scripts/generate_profile_matrix.py", "--check"),
                 "patterns": [r"OK: profile matrix oracle matches PRD-1"],
             },
         ]

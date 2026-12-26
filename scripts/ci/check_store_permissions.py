@@ -24,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args(argv)
     repo = args.root.resolve()
-    script_dir = repo / "crates" / "airhand-module" / "scripts"
+    script_dir = repo / "crates" / "rete-module" / "scripts"
     if str(script_dir) not in sys.path:
         sys.path.insert(0, str(script_dir))
     try:
@@ -34,8 +34,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        oracle = harness.load_oracle(repo / "crates/airhand-module/seeds/profile_matrix.json")
-        manifests = harness.load_manifests(repo / "crates/airhand-module/seeds/manifests.json")
+        oracle = harness.load_oracle(repo / "crates/rete-module/seeds/profile_matrix.json")
+        manifests = harness.load_manifests(repo / "crates/rete-module/seeds/manifests.json")
     except Exception as exc:  # noqa: BLE001
         print(f"FAIL: cannot load profile oracle/manifests: {exc}", file=sys.stderr)
         return 1

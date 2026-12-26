@@ -6,7 +6,7 @@ Inputs are produced by the actual build in ``run_matrix_cell.py``:
   * ``--frontend-dist`` / ``--frontend-manifest``: emitted assets;
   * ``--dep-info``: Cargo dep-info file for the compiled client binary;
   * ``--binary``: the compiled executable;
-  * ``--seed-json``: JSON output of the compiled ``airhand-profile-seed``
+  * ``--seed-json``: JSON output of the compiled ``rete-profile-seed``
     binary for this cell (the profile calculation is independent of the M0-17
     PRD oracle).
 
@@ -35,7 +35,7 @@ Usage:
   python3 scripts/ci/collect_build_artifacts.py --root . --cell CELL \
       --seed-json seed.json --frontend-bundle frontend.json \
       --frontend-dist dist --frontend-manifest dist/module-chunks.json \
-      --dep-info target/debug/airhand.d --binary target/debug/airhand \
+      --dep-info target/debug/rete.d --binary target/debug/rete \
       --out bundle.json
 """
 from __future__ import annotations
@@ -99,7 +99,7 @@ GENERIC_EVIDENCE_TOKENS = frozenset({
 def load_harness(root: Path):
     import importlib.util
 
-    path = root / "crates/airhand-module/scripts/m0_17_harness.py"
+    path = root / "crates/rete-module/scripts/m0_17_harness.py"
     spec = importlib.util.spec_from_file_location(f"m0_17_harness_{abs(hash(str(root)))}", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -219,7 +219,7 @@ def module_evidence(
         # seed unit (there is no source path to compile).
         return True
     # Shared paths are present whenever any co-owning module is compiled (for
-    # example ``crates/airhand-proto/src/terminal.rs`` is always compiled via
+    # example ``crates/rete-proto/src/terminal.rs`` is always compiled via
     # core.proto), so they never prove a module's own implementation. Only an
     # exclusive declared path compiled in this build is implementation
     # evidence; a shared container alone must not satisfy a positive marker.
@@ -279,12 +279,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = args.root.resolve()
     harness = load_harness(root)
-    oracle = load_json(root / "crates/airhand-module/seeds/profile_matrix.json")
+    oracle = load_json(root / "crates/rete-module/seeds/profile_matrix.json")
     cell = next((item for item in oracle["cells"] if item["id"] == args.cell), None)
     if cell is None:
         print(f"FAIL: unknown cell {args.cell}", file=sys.stderr)
         return 1
-    manifests = harness.load_manifests(root / "crates/airhand-module/seeds/manifests.json")
+    manifests = harness.load_manifests(root / "crates/rete-module/seeds/manifests.json")
     seed = load_json(args.seed_json)
     selected = selected_units_from_seed(seed)
 

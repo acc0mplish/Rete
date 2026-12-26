@@ -446,7 +446,7 @@ def github_get(url: str, token: str) -> dict:
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
             "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "airhand-ci-budget",
+            "User-Agent": "rete-ci-budget",
         },
     )
     with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - fixed api.github.com URL

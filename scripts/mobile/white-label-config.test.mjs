@@ -19,6 +19,7 @@ import {
   fieldValue,
   gradleProperties,
   resolveBaseProfile,
+  resolveEnvValue,
   resolvePlanPath,
   resolveWhiteLabel,
   validatePlan,
@@ -74,12 +75,12 @@ function writeBaseIdentity(dir, overrides = {}) {
   return file;
 }
 
-test("base resolution derives the existing airhand defaults from build-identity.json", () => {
+test("base resolution derives Rete product/update values and legacy D1 identifiers from build-identity.json", () => {
   const config = baseIdentityConfig();
   const base = resolveWhiteLabel({ planPathRaw: "", baseIdentityPathRaw: BASE_JSON_PATH });
   assert.equal(base.planned, false);
   assert.equal(base.displayName, config.product_name);
-  assert.equal(base.displayName, "Airhand");
+  assert.equal(base.displayName, "Rete");
   assert.equal(base.applicationId, config.application_id);
   assert.equal(base.applicationId, "app.airhand.android");
   assert.equal(base.bundleId, config.bundle_id);
@@ -96,13 +97,13 @@ test("base resolution derives the existing airhand defaults from build-identity.
   assert.equal(base.updateChannel, config.update_channel_prefix);
   assert.equal(base.updateChannel, "stable");
   assert.equal(base.updateAssetName, config.update_asset_name);
-  assert.equal(base.updateAssetName, "Airhand_{version}_{profile}_{target}");
+  assert.equal(base.updateAssetName, "Rete_{version}_{profile}_{target}");
   assert.equal(base.profile, "full");
   assert.equal(base.iconPath, null);
 
   const gradle = gradleProperties(base);
   assert.match(gradle, /^planned=false$/m);
-  assert.match(gradle, /^displayName=Airhand$/m);
+  assert.match(gradle, /^displayName=Rete$/m);
   assert.match(gradle, /^applicationId=app\.airhand\.android$/m);
   assert.match(gradle, /^dataPath=airhand$/m);
   assert.match(gradle, /^serviceIdentifier=Airhand$/m);
@@ -110,21 +111,23 @@ test("base resolution derives the existing airhand defaults from build-identity.
   assert.match(gradle, /^defaultServer=127\.0\.0\.1:4433$/m);
   assert.match(gradle, /^profile=full$/m);
   assert.match(gradle, /^updateChannel=stable$/m);
-  assert.match(gradle, /^updateAssetName=Airhand_\{version\}_\{profile\}_\{target\}$/m);
+  assert.match(gradle, /^updateAssetName=Rete_\{version\}_\{profile\}_\{target\}$/m);
   assert.match(gradle, /^manifestIcon=@mipmap\/ic_launcher$/m);
 
   const xcode = xcodeArgs(base);
-  assert.match(xcode, /^AIRHAND_BUNDLE_ID=app\.airhand\.ios$/m);
-  assert.match(xcode, /^AIRHAND_DISPLAY_NAME=Airhand$/m);
-  assert.match(xcode, /^AIRHAND_DATA_PATH=airhand$/m);
-  assert.match(xcode, /^AIRHAND_UPDATE_CHANNEL=stable$/m);
-  assert.match(xcode, /^AIRHAND_UPDATE_PROFILE=full$/m);
-  assert.match(xcode, /^AIRHAND_UPDATE_ASSET_NAME=Airhand_\{version\}_\{profile\}_\{target\}$/m);
-  assert.match(xcode, /^AIRHAND_LOGO_NAME=Logo$/m);
+  for (const prefix of ["RETE", "AIRHAND"]) {
+    assert.match(xcode, new RegExp(`^${prefix}_BUNDLE_ID=app\\.airhand\\.ios$`, "m"));
+    assert.match(xcode, new RegExp(`^${prefix}_DISPLAY_NAME=Rete$`, "m"));
+    assert.match(xcode, new RegExp(`^${prefix}_DATA_PATH=airhand$`, "m"));
+    assert.match(xcode, new RegExp(`^${prefix}_UPDATE_CHANNEL=stable$`, "m"));
+    assert.match(xcode, new RegExp(`^${prefix}_UPDATE_PROFILE=full$`, "m"));
+    assert.match(xcode, new RegExp(`^${prefix}_UPDATE_ASSET_NAME=Rete_\\{version\\}_\\{profile\\}_\\{target\\}$`, "m"));
+    assert.match(xcode, new RegExp(`^${prefix}_LOGO_NAME=Logo$`, "m"));
+  }
   assert.match(xcode, /^ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon$/m);
 });
 
-test("base mobile profile reads AIRHAND_PROFILE/AIRHAND_BUILD_PROFILE and fails closed", () => {
+test("base mobile profile reads RETE_PROFILE/RETE_BUILD_PROFILE with AIRHAND fallback and fails closed", () => {
   const base = resolveWhiteLabel({
     planPathRaw: "",
     baseIdentityPathRaw: BASE_JSON_PATH,
@@ -133,6 +136,12 @@ test("base mobile profile reads AIRHAND_PROFILE/AIRHAND_BUILD_PROFILE and fails 
   assert.equal(base.profile, "full");
 
   for (const [env, expected] of [
+    [{ RETE_PROFILE: "controller" }, "controller"],
+    [{ RETE_BUILD_PROFILE: "agent" }, "agent"],
+    [{ RETE_PROFILE: " agent ", RETE_BUILD_PROFILE: "agent" }, "agent"],
+    [{ RETE_PROFILE: "", RETE_BUILD_PROFILE: "controller" }, "controller"],
+    [{ RETE_PROFILE: "controller", AIRHAND_PROFILE: "agent" }, "controller"],
+    [{ RETE_PROFILE: "", RETE_BUILD_PROFILE: "   ", AIRHAND_PROFILE: "agent" }, "agent"],
     [{ AIRHAND_PROFILE: "controller" }, "controller"],
     [{ AIRHAND_BUILD_PROFILE: "agent" }, "agent"],
     [{ AIRHAND_PROFILE: " agent ", AIRHAND_BUILD_PROFILE: "agent" }, "agent"],
@@ -145,10 +154,19 @@ test("base mobile profile reads AIRHAND_PROFILE/AIRHAND_BUILD_PROFILE and fails 
     });
     assert.equal(resolved.profile, expected);
     assert.match(gradleProperties(resolved), new RegExp(`^profile=${expected}$`, "m"));
+    assert.match(xcodeArgs(resolved), new RegExp(`^RETE_UPDATE_PROFILE=${expected}$`, "m"));
     assert.match(xcodeArgs(resolved), new RegExp(`^AIRHAND_UPDATE_PROFILE=${expected}$`, "m"));
   }
   assert.deepEqual(resolveBaseProfile({}), "full");
+  assert.equal(resolveEnvValue({}, "RETE_X", "AIRHAND_X"), undefined);
+  assert.equal(resolveEnvValue({ AIRHAND_X: "legacy" }, "RETE_X", "AIRHAND_X"), "legacy");
+  assert.equal(resolveEnvValue({ RETE_X: "new", AIRHAND_X: "legacy" }, "RETE_X", "AIRHAND_X"), "new");
+  assert.equal(resolveEnvValue({ RETE_X: "  ", AIRHAND_X: "legacy" }, "RETE_X", "AIRHAND_X"), "legacy");
 
+  assert.throws(
+    () => resolveBaseProfile({ RETE_PROFILE: "relay" }),
+    /invalid build profile in RETE_PROFILE: relay \(expected one of full, controller, agent\)/,
+  );
   assert.throws(
     () => resolveBaseProfile({ AIRHAND_PROFILE: "relay" }),
     /invalid build profile in AIRHAND_PROFILE: relay \(expected one of full, controller, agent\)/,
@@ -156,6 +174,14 @@ test("base mobile profile reads AIRHAND_PROFILE/AIRHAND_BUILD_PROFILE and fails 
   assert.throws(
     () => resolveBaseProfile({ AIRHAND_BUILD_PROFILE: "web-console" }),
     /invalid build profile in AIRHAND_BUILD_PROFILE: web-console/,
+  );
+  assert.throws(
+    () => resolveBaseProfile({ RETE_PROFILE: "controller", RETE_BUILD_PROFILE: "agent" }),
+    /RETE_PROFILE=controller conflicts with RETE_BUILD_PROFILE=agent/,
+  );
+  assert.throws(
+    () => resolveBaseProfile({ RETE_PROFILE: "controller", AIRHAND_BUILD_PROFILE: "agent" }),
+    /RETE_PROFILE=controller conflicts with AIRHAND_BUILD_PROFILE=agent/,
   );
   assert.throws(
     () => resolveBaseProfile({ AIRHAND_PROFILE: "controller", AIRHAND_BUILD_PROFILE: "agent" }),
@@ -172,6 +198,10 @@ test("base mobile profile reads AIRHAND_PROFILE/AIRHAND_BUILD_PROFILE and fails 
 
   const cleanEnv = {
     ...process.env,
+    RETE_WHITE_LABEL_PLAN: "",
+    RETE_BUILD_IDENTITY: "",
+    RETE_PROFILE: "",
+    RETE_BUILD_PROFILE: "",
     AIRHAND_WHITE_LABEL_PLAN: "",
     AIRHAND_BUILD_IDENTITY: "",
     AIRHAND_PROFILE: "controller",
@@ -183,35 +213,50 @@ test("base mobile profile reads AIRHAND_PROFILE/AIRHAND_BUILD_PROFILE and fails 
   });
   assert.equal(gradleCli.status, 0, gradleCli.stderr);
   assert.match(gradleCli.stdout, /^profile=controller$/m);
-  assert.match(gradleCli.stdout, /^updateAssetName=Airhand_\{version\}_\{profile\}_\{target\}$/m);
+  assert.match(gradleCli.stdout, /^updateAssetName=Rete_\{version\}_\{profile\}_\{target\}$/m);
 
   const xcodeCli = spawnSync(process.execPath, [CLI, "xcode-args"], {
     encoding: "utf8",
     env: cleanEnv,
   });
   assert.equal(xcodeCli.status, 0, xcodeCli.stderr);
+  assert.match(xcodeCli.stdout, /^RETE_UPDATE_PROFILE=controller$/m);
   assert.match(xcodeCli.stdout, /^AIRHAND_UPDATE_PROFILE=controller$/m);
 
   const badCli = spawnSync(process.execPath, [CLI, "gradle-properties"], {
     encoding: "utf8",
-    env: { ...cleanEnv, AIRHAND_PROFILE: "relay" },
+    env: { ...cleanEnv, RETE_PROFILE: "relay" },
   });
   assert.notEqual(badCli.status, 0);
-  assert.match(badCli.stderr, /white-label config: invalid build profile in AIRHAND_PROFILE: relay/);
+  assert.match(badCli.stderr, /white-label config: invalid build profile in RETE_PROFILE: relay/);
+
+  const badLegacyCli = spawnSync(process.execPath, [CLI, "gradle-properties"], {
+    encoding: "utf8",
+    env: { ...cleanEnv, RETE_PROFILE: "", AIRHAND_PROFILE: "relay" },
+  });
+  assert.notEqual(badLegacyCli.status, 0);
+  assert.match(badLegacyCli.stderr, /white-label config: invalid build profile in AIRHAND_PROFILE: relay/);
 
   const conflictCli = spawnSync(process.execPath, [CLI, "xcode-args"], {
     encoding: "utf8",
-    env: { ...cleanEnv, AIRHAND_BUILD_PROFILE: "agent" },
+    env: { ...cleanEnv, RETE_BUILD_PROFILE: "agent" },
   });
   assert.notEqual(conflictCli.status, 0);
-  assert.match(conflictCli.stderr, /AIRHAND_PROFILE=controller conflicts with AIRHAND_BUILD_PROFILE=agent/);
+  assert.match(conflictCli.stderr, /AIRHAND_PROFILE=controller conflicts with RETE_BUILD_PROFILE=agent/);
+
+  const legacyConflictCli = spawnSync(process.execPath, [CLI, "xcode-args"], {
+    encoding: "utf8",
+    env: { ...cleanEnv, RETE_PROFILE: "", AIRHAND_BUILD_PROFILE: "agent" },
+  });
+  assert.notEqual(legacyConflictCli.status, 0);
+  assert.match(legacyConflictCli.stderr, /AIRHAND_PROFILE=controller conflicts with AIRHAND_BUILD_PROFILE=agent/);
 
   // White-label plans keep their own validated brand/profile/channel binding.
   const dir = tempPlanDir();
   try {
     const planned = resolveWhiteLabel({
       planPathRaw: path.join(dir, "plan.json"),
-      env: { AIRHAND_PROFILE: "controller" },
+      env: { RETE_PROFILE: "controller" },
     });
     assert.equal(planned.planned, true);
     assert.equal(planned.profile, "full");
@@ -258,16 +303,21 @@ test("changing base identity JSON changes resolved base defaults and CLI values"
     assert.match(gradle, /^updateAssetName=Orbit_\{version\}_\{target\}$/m);
 
     const xcode = xcodeArgs(base);
+    assert.match(xcode, /^RETE_BUNDLE_ID=com\.orbit\.ios$/m);
     assert.match(xcode, /^AIRHAND_BUNDLE_ID=com\.orbit\.ios$/m);
+    assert.match(xcode, /^RETE_DISPLAY_NAME=Orbit$/m);
     assert.match(xcode, /^AIRHAND_DISPLAY_NAME=Orbit$/m);
+    assert.match(xcode, /^RETE_DATA_PATH=orbit$/m);
     assert.match(xcode, /^AIRHAND_DATA_PATH=orbit$/m);
+    assert.match(xcode, /^RETE_UPDATE_CHANNEL=prerelease$/m);
     assert.match(xcode, /^AIRHAND_UPDATE_CHANNEL=prerelease$/m);
+    assert.match(xcode, /^RETE_UPDATE_ASSET_NAME=Orbit_\{version\}_\{target\}$/m);
     assert.match(xcode, /^AIRHAND_UPDATE_ASSET_NAME=Orbit_\{version\}_\{target\}$/m);
 
     const cli = spawnSync(
       process.execPath,
       [CLI, "value", "--base-identity", basePath, "--field", "iosBundleId"],
-      { encoding: "utf8", env: { ...process.env, AIRHAND_WHITE_LABEL_PLAN: "" } },
+      { encoding: "utf8", env: { ...process.env, RETE_WHITE_LABEL_PLAN: "", AIRHAND_WHITE_LABEL_PLAN: "" } },
     );
     assert.equal(cli.status, 0, cli.stderr);
     assert.equal(cli.stdout.trim(), "com.orbit.ios");
@@ -279,8 +329,10 @@ test("changing base identity JSON changes resolved base defaults and CLI values"
         encoding: "utf8",
         env: {
           ...process.env,
+          RETE_WHITE_LABEL_PLAN: "",
           AIRHAND_WHITE_LABEL_PLAN: "",
-          AIRHAND_BUILD_IDENTITY: basePath,
+          RETE_BUILD_IDENTITY: basePath,
+          AIRHAND_BUILD_IDENTITY: "",
         },
       },
     );
@@ -401,7 +453,7 @@ test("empty, missing and invalid base identity JSON fail clearly", () => {
     const cli = spawnSync(
       process.execPath,
       [CLI, "gradle-properties", "--base-identity", script],
-      { encoding: "utf8", env: { ...process.env, AIRHAND_WHITE_LABEL_PLAN: "" } },
+      { encoding: "utf8", env: { ...process.env, RETE_WHITE_LABEL_PLAN: "", AIRHAND_WHITE_LABEL_PLAN: "" } },
     );
     assert.notEqual(cli.status, 0);
     assert.match(cli.stderr, /white-label config: invalid base build identity/);
@@ -439,13 +491,15 @@ test("one plan resolves Android, iOS and web identity fields", () => {
     assert.match(gradle, new RegExp(`^iconPath=${resolved.iconPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
 
     const xcode = xcodeArgs(resolved);
-    assert.match(xcode, /^AIRHAND_BUNDLE_ID=com\.acme\.remote$/m);
-    assert.match(xcode, /^AIRHAND_DISPLAY_NAME=Acme Remote$/m);
-    assert.match(xcode, /^AIRHAND_DATA_PATH=acme_remote$/m);
-    assert.match(xcode, /^AIRHAND_BRAND_ID=acme$/m);
-    assert.match(xcode, /^AIRHAND_UPDATE_CHANNEL=stable-acme-full$/m);
-    assert.match(xcode, /^AIRHAND_UPDATE_SIGNING_KEY_ID=1234567890abcdef1234567890abcdef$/m);
-    assert.match(xcode, /^AIRHAND_LOGO_NAME=Logo$/m);
+    for (const prefix of ["RETE", "AIRHAND"]) {
+      assert.match(xcode, new RegExp(`^${prefix}_BUNDLE_ID=com\\.acme\\.remote$`, "m"));
+      assert.match(xcode, new RegExp(`^${prefix}_DISPLAY_NAME=Acme Remote$`, "m"));
+      assert.match(xcode, new RegExp(`^${prefix}_DATA_PATH=acme_remote$`, "m"));
+      assert.match(xcode, new RegExp(`^${prefix}_BRAND_ID=acme$`, "m"));
+      assert.match(xcode, new RegExp(`^${prefix}_UPDATE_CHANNEL=stable-acme-full$`, "m"));
+      assert.match(xcode, new RegExp(`^${prefix}_UPDATE_SIGNING_KEY_ID=1234567890abcdef1234567890abcdef$`, "m"));
+      assert.match(xcode, new RegExp(`^${prefix}_LOGO_NAME=Logo$`, "m"));
+    }
 
     assert.equal(fieldValue(resolved, "defaultServer"), "relay.acme.example:4433");
     assert.equal(fieldValue(resolved, "bundleId"), "com.acme.remote");
@@ -461,16 +515,17 @@ test("xcode-args stages the plan icon and logo for the asset catalog", () => {
   try {
     const resolved = resolveWhiteLabel({ planPathRaw: path.join(dir, "plan.json") });
     const xcode = xcodeArgs(resolved, { stageRoot });
+    assert.match(xcode, /^RETE_LOGO_NAME=WhiteLabelLogo$/m);
     assert.match(xcode, /^AIRHAND_LOGO_NAME=WhiteLabelLogo$/m);
     assert.match(xcode, /^ASSETCATALOG_COMPILER_APPICON_NAME=WhiteLabelIcon$/m);
 
-    const iconDir = path.join(stageRoot, "Airhand/Assets.xcassets/WhiteLabelIcon.appiconset");
+    const iconDir = path.join(stageRoot, "Rete/Assets.xcassets/WhiteLabelIcon.appiconset");
     assert.ok(existsSync(path.join(iconDir, "icon-1024.png")));
     const iconContents = JSON.parse(readFileSync(path.join(iconDir, "Contents.json"), "utf8"));
     assert.equal(iconContents.images[0].filename, "icon-1024.png");
     assert.equal(iconContents.images[0].size, "1024x1024");
 
-    const logoDir = path.join(stageRoot, "Airhand/Assets.xcassets/WhiteLabelLogo.imageset");
+    const logoDir = path.join(stageRoot, "Rete/Assets.xcassets/WhiteLabelLogo.imageset");
     assert.ok(existsSync(path.join(logoDir, "Logo.png")));
     assert.deepEqual(readFileSync(path.join(logoDir, "Logo.png")), readFileSync(path.join(dir, "assets/logo.png")));
   } finally {
@@ -625,15 +680,17 @@ test("CLI exposes resolved values and fails on invalid plans", () => {
         encoding: "utf8",
         env: {
           ...process.env,
+          RETE_WHITE_LABEL_PLAN: "",
+          RETE_BUILD_IDENTITY: "",
           AIRHAND_WHITE_LABEL_PLAN: "",
           AIRHAND_BUILD_IDENTITY: "",
         },
       },
     );
     assert.equal(baseResult.status, 0, baseResult.stderr);
-    assert.match(baseResult.stdout, /^displayName=Airhand$/m);
+    assert.match(baseResult.stdout, /^displayName=Rete$/m);
     assert.match(baseResult.stdout, /^updateChannel=stable$/m);
-    assert.match(baseResult.stdout, /^updateAssetName=Airhand_\{version\}_\{profile\}_\{target\}$/m);
+    assert.match(baseResult.stdout, /^updateAssetName=Rete_\{version\}_\{profile\}_\{target\}$/m);
     assert.equal(BASE.iosBundleId, "app.airhand.ios");
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -646,6 +703,8 @@ test("CLI rejects missing and blank option values instead of falling back", () =
     const planPath = path.join(dir, "plan.json");
     const cleanEnv = {
       ...process.env,
+      RETE_WHITE_LABEL_PLAN: "",
+      RETE_BUILD_IDENTITY: "",
       AIRHAND_WHITE_LABEL_PLAN: "",
       AIRHAND_BUILD_IDENTITY: "",
     };
@@ -702,7 +761,7 @@ test("CLI rejects missing and blank option values instead of falling back", () =
       [CLI, "gradle-properties", "--plan", ""],
       {
         encoding: "utf8",
-        env: { ...cleanEnv, AIRHAND_WHITE_LABEL_PLAN: planPath },
+        env: { ...cleanEnv, RETE_WHITE_LABEL_PLAN: planPath },
       },
     );
     assert.notEqual(blankPlanEnv.status, 0);
@@ -741,13 +800,15 @@ test("CLI entrypoint guard works when invoked through a symlink", () => {
         encoding: "utf8",
         env: {
           ...process.env,
+          RETE_WHITE_LABEL_PLAN: "",
+          RETE_BUILD_IDENTITY: "",
           AIRHAND_WHITE_LABEL_PLAN: "",
           AIRHAND_BUILD_IDENTITY: "",
         },
       },
     );
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout.trim(), "Airhand");
+    assert.equal(result.stdout.trim(), "Rete");
 
     const planDir = tempPlanDir();
     try {
@@ -794,7 +855,7 @@ test("mobile icon and logo staging requires PNG content", () => {
       () => xcodeArgs(resolved, { stageRoot }),
       /white-label icon asset must be a PNG image for mobile builds/,
     );
-    assert.ok(!existsSync(path.join(stageRoot, "Airhand", "Assets.xcassets", "WhiteLabelIcon.appiconset")));
+    assert.ok(!existsSync(path.join(stageRoot, "Rete", "Assets.xcassets", "WhiteLabelIcon.appiconset")));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -832,13 +893,14 @@ test("plan values reject xcodebuild variable expansion and Android resource refe
   );
   assert.throws(
     () => xcodeArgs({ ...BASE, displayName: "Airhand $(PRODUCT_NAME)" }),
-    /AIRHAND_DISPLAY_NAME.*xcodebuild variable expansion/,
+    /RETE_DISPLAY_NAME.*xcodebuild variable expansion/,
   );
 
   // Normal display names, including non-ASCII and punctuation, stay valid.
   for (const displayName of ["Acme Remote", "Acme $Remote", "아크미 리모트", "Acme & Co."]) {
     const values = validatePlan({ ...PLAN, displayName });
     assert.equal(values.displayName, displayName);
+    assert.match(xcodeArgs({ ...BASE, ...values, planned: true }), /^RETE_DISPLAY_NAME=/m);
     assert.match(xcodeArgs({ ...BASE, ...values, planned: true }), /^AIRHAND_DISPLAY_NAME=/m);
     assert.match(gradleProperties({ ...BASE, ...values, planned: true }), /^displayName=/m);
   }

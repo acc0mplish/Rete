@@ -68,7 +68,7 @@ def npm_purl(name: str, version: str) -> str:
 
 def root_metadata(root: Path) -> tuple[str, str]:
     cargo_toml = root / "Cargo.toml"
-    name, version = "airhand-workspace", "0.0.0"
+    name, version = "rete-workspace", "0.0.0"
     if cargo_toml.exists():
         try:
             data = tomllib.loads(cargo_toml.read_text(encoding="utf-8"))
@@ -108,17 +108,17 @@ def add_component(
         }
         components[key] = component
     properties = {item["name"]: item["value"] for item in component["properties"]}
-    properties["airhand:ecosystem"] = ecosystem
-    lockfiles = [item for item in properties.get("airhand:lockfiles", "").split(",") if item]
+    properties["rete:ecosystem"] = ecosystem
+    lockfiles = [item for item in properties.get("rete:lockfiles", "").split(",") if item]
     if lockfile not in lockfiles:
         lockfiles.append(lockfile)
-    properties["airhand:lockfiles"] = ",".join(sorted(lockfiles))
+    properties["rete:lockfiles"] = ",".join(sorted(lockfiles))
     if source:
-        properties["airhand:source"] = source
+        properties["rete:source"] = source
     if dev is not None:
-        properties["airhand:dev"] = "true" if dev else "false"
+        properties["rete:dev"] = "true" if dev else "false"
     if workspace_member:
-        properties["airhand:workspace-member"] = "true"
+        properties["rete:workspace-member"] = "true"
     component["properties"] = [
         {"name": key, "value": value} for key, value in sorted(properties.items())
     ]
@@ -189,7 +189,7 @@ def collect_npm(root: Path, lockfile: Path, components: dict[str, dict]) -> list
                 lockfile=rel,
                 source=info.get("resolved") if isinstance(info.get("resolved"), str) else None,
                 dev=info.get("dev") if isinstance(info.get("dev"), bool) else None,
-                workspace_member=name == "airhand-client",
+                workspace_member=name == "rete-client",
             )
         return errors
     dependencies = data.get("dependencies")
@@ -249,7 +249,7 @@ def build_sbom(root: Path) -> tuple[dict, dict]:
             for path in cargo_locks + npm_locks
         ).encode("utf-8")
     ).hexdigest()
-    serial = uuid.uuid5(uuid.NAMESPACE_URL, f"airhand-sbom:{lock_digest}")
+    serial = uuid.uuid5(uuid.NAMESPACE_URL, f"rete-sbom:{lock_digest}")
     ordered_components = sorted(
         components.values(),
         key=lambda item: (item["purl"], item["name"], item["version"]),
@@ -265,7 +265,7 @@ def build_sbom(root: Path) -> tuple[dict, dict]:
                 "components": [
                     {
                         "type": "application",
-                        "name": "airhand-ci-sbom",
+                        "name": "rete-ci-sbom",
                         "version": "1.0.0",
                     }
                 ]
@@ -278,7 +278,7 @@ def build_sbom(root: Path) -> tuple[dict, dict]:
             },
             "properties": [
                 {
-                    "name": "airhand:lockfiles",
+                    "name": "rete:lockfiles",
                     "value": ",".join(
                         path.relative_to(root).as_posix() for path in cargo_locks + npm_locks
                     ),
@@ -292,12 +292,12 @@ def build_sbom(root: Path) -> tuple[dict, dict]:
         "cargo": sum(
             1
             for item in ordered_components
-            if any(prop["name"] == "airhand:ecosystem" and prop["value"] == "cargo" for prop in item["properties"])
+            if any(prop["name"] == "rete:ecosystem" and prop["value"] == "cargo" for prop in item["properties"])
         ),
         "npm": sum(
             1
             for item in ordered_components
-            if any(prop["name"] == "airhand:ecosystem" and prop["value"] == "npm" for prop in item["properties"])
+            if any(prop["name"] == "rete:ecosystem" and prop["value"] == "npm" for prop in item["properties"])
         ),
         "lockfiles": [path.relative_to(root).as_posix() for path in cargo_locks + npm_locks],
     }

@@ -40,6 +40,18 @@ def write_json(path: Path, data: dict) -> None:
 def sanitized_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     env = dict(os.environ)
     for key in (
+        "RETE_PROFILE",
+        "RETE_BUILD_PROFILE",
+        "RETE_FEATURES",
+        "RETE_TEST_NO_TERMINAL",
+        "RETE_TEST_NO_MIC",
+        "RETE_EXCLUDE_MODULES",
+        "RETE_WHITE_LABEL_CONFIG",
+        "RETE_WHITE_LABEL_ROOT",
+        "RETE_WHITE_LABEL_PLAN",
+        "RETE_WHITE_LABEL_ASSETS_DIR",
+        "AIRHAND_PROFILE",
+        "AIRHAND_BUILD_PROFILE",
         "AIRHAND_FEATURES",
         "AIRHAND_TEST_NO_TERMINAL",
         "AIRHAND_TEST_NO_MIC",
@@ -90,9 +102,9 @@ def run_profile_seed(
         "run",
         "-q",
         "-p",
-        "airhand-module",
+        "rete-module",
         "--bin",
-        "airhand-profile-seed",
+        "rete-profile-seed",
         "--",
         cell["profile"],
         ",".join(cell["platforms"]),
@@ -166,7 +178,11 @@ def matrix_runner_os(root: Path, cell_id: str) -> str | None:
 
 
 def find_binary(workspace: Path) -> Path | None:
-    for name in ("airhand", "airhand.exe"):
+    # Current crate produces `rete`; accept the alternative Cargo package
+    # binary names used by the client/mobile workspaces and the legacy
+    # D4-retained OS executable names as a fallback.
+    for name in ("rete", "rete.exe", "rete-client", "rete-client.exe",
+                 "airhand", "airhand.exe"):
         candidate = workspace / "target" / "debug" / name
         if candidate.exists():
             return candidate
@@ -175,11 +191,15 @@ def find_binary(workspace: Path) -> Path | None:
 
 def find_dep_info(workspace: Path) -> Path | None:
     debug = workspace / "target" / "debug"
-    direct = debug / "airhand.d"
-    if direct.exists():
-        return direct
-    candidates = sorted(debug.glob("deps/airhand-*.d"), key=lambda path: path.stat().st_mtime)
-    return candidates[-1] if candidates else None
+    for name in ("rete.d", "rete-client.d", "airhand.d"):
+        direct = debug / name
+        if direct.exists():
+            return direct
+    for pattern in ("deps/rete-*.d", "deps/rete_*.d", "deps/airhand-*.d"):
+        candidates = sorted(debug.glob(pattern), key=lambda path: path.stat().st_mtime)
+        if candidates:
+            return candidates[-1]
+    return None
 
 
 def run_build_cell(
@@ -209,7 +229,7 @@ def run_build_cell(
         "--no-typecheck",
         *frontend_features,
     ]
-    env = sanitized_env({"AIRHAND_PROFILE": cell["profile"]})
+    env = sanitized_env({"RETE_PROFILE": cell["profile"], "AIRHAND_PROFILE": cell["profile"]})
     runner_os = matrix_runner_os(root, cell["id"])
     if runner_os:
         env["TAURI_ENV_PLATFORM"] = runner_os
@@ -295,7 +315,7 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
 
-    oracle = load_json(root / "crates/airhand-module/seeds/profile_matrix.json")
+    oracle = load_json(root / "crates/rete-module/seeds/profile_matrix.json")
     split = load_json(root / "scripts/ci/runner_split.json")
     cell = next((item for item in oracle["cells"] if item["id"] == args.cell), None)
     if cell is None:

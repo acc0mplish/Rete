@@ -84,7 +84,7 @@ for ref in ("6장 `params_hash`", "매니페스트 우선순위"):
 
 # 51: PRD-3 signature byte assembly (domain joining / canonical CBOR) absent
 freeze = docs["PRD-3"].split("## 형식 동결표")[-1]
-if "airhand-policy-v1" in freeze and "0x00" not in freeze and "공통 서명 바이트" not in freeze:
+if ("rete-policy-v1" in freeze or "airhand-policy-v1" in freeze) and "0x00" not in freeze and "공통 서명 바이트" not in freeze:
     fail(51, "PRD-3: 정책·토큰 서명 도메인 결합 방식(구분자·길이 접두·헤더 재작성) 없음")
 if "canonical" not in freeze and "결정적 인코딩" not in freeze:
     fail(51, "PRD-3: 형식 동결표에 canonical CBOR 규칙 없음")

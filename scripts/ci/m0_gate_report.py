@@ -34,7 +34,7 @@ DEFAULT_ROOT = SCRIPT_DIR.parents[1]
 CHECKLIST_DOC = "docs/prd/M0-issues.md"
 DEFAULT_REPORT = "docs/prd/M0-gate-report.md"
 M0_18_SYNTHETIC_ARTIFACT = (
-    "crates/airhand-link/bench-results/m0-18-session-start-latency.json"
+    "crates/rete-link/bench-results/m0-18-session-start-latency.json"
 )
 M0_18_REAL_DESKTOP_ARTIFACT = (
     "client/src-tauri/bench-results/m0-18-desktop-session-start-latency.json"
@@ -264,7 +264,7 @@ def check_ci_gates(text: str) -> list[str]:
 
 def check_appendix_d(root: Path, text: str) -> list[str]:
     errors: list[str] = []
-    path = root / "crates/airhand-proto/tests/golden/appendix_d.json"
+    path = root / "crates/rete-proto/tests/golden/appendix_d.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     rows = data.get("rows", [])
     expected_keys = {(("HostMsg", number)) for number in range(29, 35)} | {
@@ -470,7 +470,7 @@ def check_budget_and_matrix(root: Path, text: str) -> list[str]:
                     errors.append(f"local budget history run {index} missing host provenance")
 
     provisional = json.loads(
-        (root / "crates/airhand-module/reports/m0-17-provisional-matrix.json").read_text(
+        (root / "crates/rete-module/reports/m0-17-provisional-matrix.json").read_text(
             encoding="utf-8"
         )
     )

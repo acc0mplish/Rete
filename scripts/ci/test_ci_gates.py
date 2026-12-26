@@ -155,8 +155,8 @@ def mutate_appendices(root: Path, fixture: Fixture) -> None:
 
 
 def mutate_role_paths(root: Path, fixture: Fixture) -> None:
-    path = "crates/airhand-module/seeds/manifests.json"
-    fixture.replace(path, "crates/airhand-proto/src/terminal.rs", "client/src/ci-missing-role-path.rs")
+    path = "crates/rete-module/seeds/manifests.json"
+    fixture.replace(path, "crates/rete-proto/src/terminal.rs", "client/src/ci-missing-role-path.rs")
 
 
 def mutate_profile_matrix(root: Path, fixture: Fixture) -> None:
@@ -181,7 +181,7 @@ def mutate_baseline_immutability(root: Path, fixture: Fixture) -> None:
 
 
 def mutate_manifest_seed_strings(root: Path, fixture: Fixture) -> None:
-    path = "crates/airhand-module/seeds/manifests.json"
+    path = "crates/rete-module/seeds/manifests.json"
     data = json.loads(fixture.read(path))
     data["ci_violation"] = HAN
     fixture.write(path, json.dumps(data, ensure_ascii=True, indent=1) + "\n")
@@ -324,7 +324,7 @@ class SbomTests(unittest.TestCase):
                 prop["value"]
                 for component in data["components"]
                 for prop in component["properties"]
-                if prop["name"] == "airhand:ecosystem"
+                if prop["name"] == "rete:ecosystem"
             }
             self.assertEqual(ecosystems, {"cargo", "npm"})
             self.assertTrue(any(component["name"] == "serde" for component in data["components"]))
@@ -478,7 +478,7 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(set(baseline["cells"]), set(split["cells"]))
         self.assertEqual(len(baseline["cells"]), 19)
         self.assertEqual(baseline["measurement_status"], "measured")
-        oracle = json.loads((REPO_ROOT / "crates/airhand-module/seeds/profile_matrix.json").read_text(encoding="utf-8"))
+        oracle = json.loads((REPO_ROOT / "crates/rete-module/seeds/profile_matrix.json").read_text(encoding="utf-8"))
         self.assertEqual(set(baseline["cells"]), {cell["id"] for cell in oracle["cells"]})
         for cell_id, entry in baseline["cells"].items():
             self.assertEqual(entry["runner"], split["cells"][cell_id]["runner"])
@@ -945,13 +945,13 @@ class ProfileMatrixTests(unittest.TestCase):
                     }
                 ],
             }), encoding="utf-8")
-            dep_info = root / "airhand.d"
+            dep_info = root / "rete.d"
             dep_info.write_text(
-                "airhand: client/src-tauri/src/host/audio/mod.rs client/src-tauri/src/main.rs\n",
+                "rete: client/src-tauri/src/host/audio/mod.rs client/src-tauri/src/main.rs\n",
                 encoding="utf-8",
             )
-            binary = root / "airhand"
-            binary.write_bytes(b"binary airhand-mic marker")
+            binary = root / "rete"
+            binary.write_bytes(b"binary rete-mic marker")
             out = root / "bundle.json"
             result = self.run_collector(
                 REPO_ROOT, "test-no-mic-macos", seed, frontend_bundle, dist,
@@ -963,7 +963,7 @@ class ProfileMatrixTests(unittest.TestCase):
             self.assertIn(("symbol", "media.audio@Host"), names)
             self.assertIn(("symbol", "media.audio@Controller"), names)
             self.assertIn(("symbol", "session.view-only@Host"), names)
-            self.assertIn(("string", "airhand-mic"), names)
+            self.assertIn(("string", "rete-mic"), names)
             self.assertIn(("chunk", "leaked-files-manager.js"), names)
             self.assertIn(("chunk", "shared-index.js"), names)
             self.assertIn(("string", "client/src-tauri/src/host/audio"), names)
@@ -975,7 +975,7 @@ class ProfileMatrixTests(unittest.TestCase):
                 and item.get("content") == "media.mic"
                 for item in bundle["artifacts"]
             ))
-            module_dir = REPO_ROOT / "crates/airhand-module/scripts"
+            module_dir = REPO_ROOT / "crates/rete-module/scripts"
             if str(module_dir) not in sys.path:
                 sys.path.insert(0, str(module_dir))
             import m0_17_harness as harness  # noqa: E402
@@ -1009,7 +1009,7 @@ class ProfileMatrixTests(unittest.TestCase):
     def test_collector_container_ownership_keeps_excluded_paths_visible(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            module_dir = REPO_ROOT / "crates/airhand-module/scripts"
+            module_dir = REPO_ROOT / "crates/rete-module/scripts"
             if str(module_dir) not in sys.path:
                 sys.path.insert(0, str(module_dir))
             import m0_17_harness as harness  # noqa: E402
@@ -1051,22 +1051,22 @@ class ProfileMatrixTests(unittest.TestCase):
                     ],
                 }],
             }), encoding="utf-8")
-            dep_info = root / "airhand.d"
+            dep_info = root / "rete.d"
             dep_info.write_text(
-                "airhand: client/src-tauri/src/lib.rs"
+                "rete: client/src-tauri/src/lib.rs"
                 " client/src-tauri/src/window_size.rs"
                 " client/src-tauri/src/host/mod.rs"
                 " client/src-tauri/src/host/terminal/mod.rs"
                 " client/src-tauri/src/host/mic/mod.rs"
                 " client/src-tauri/src/host/gate.rs"
                 " client/src-tauri/src/config.rs"
-                " crates/airhand-link/src/lib.rs"
-                " crates/airhand-link/src/host/terminal.rs"
-                " crates/airhand-proto/src/lib.rs"
-                " crates/airhand-proto/src/terminal.rs\n",
+                " crates/rete-link/src/lib.rs"
+                " crates/rete-link/src/host/terminal.rs"
+                " crates/rete-proto/src/lib.rs"
+                " crates/rete-proto/src/terminal.rs\n",
                 encoding="utf-8",
             )
-            binary = root / "airhand"
+            binary = root / "rete"
             binary.write_bytes(b"compiled agent binary")
             out = root / "bundle.json"
             result = self.run_collector(
@@ -1087,7 +1087,7 @@ class ProfileMatrixTests(unittest.TestCase):
             self.assertEqual(strings["client/src-tauri/src/host/mic"], "media.mic")
             self.assertEqual(strings["client/src/lib"], "core.controller")
             self.assertEqual(strings["client/src"], "core.ui-shell")
-            self.assertEqual(strings["crates/airhand-proto/src/terminal.rs"], "core.proto terminal")
+            self.assertEqual(strings["crates/rete-proto/src/terminal.rs"], "core.proto terminal")
             symbols = {
                 item["name"]
                 for item in bundle["artifacts"]
@@ -1137,14 +1137,14 @@ class ProfileMatrixTests(unittest.TestCase):
                 "files": ["app.js"],
                 "chunkSources": [],
             }), encoding="utf-8")
-            binary = root / "airhand"
+            binary = root / "rete"
             binary.write_bytes(b"compiled full binary")
             out = root / "bundle.json"
-            dep_info = root / "airhand.d"
+            dep_info = root / "rete.d"
 
             def collect(paths: list[str]) -> tuple[set[str], dict[str, str]]:
                 dep_info.write_text(
-                    "airhand: " + " ".join(paths) + "\n",
+                    "rete: " + " ".join(paths) + "\n",
                     encoding="utf-8",
                 )
                 result = self.run_collector(
@@ -1253,13 +1253,13 @@ class ProfileMatrixTests(unittest.TestCase):
                 }],
             }
             manifest.write_text(json.dumps(base_manifest), encoding="utf-8")
-            dep_info = root / "airhand.d"
+            dep_info = root / "rete.d"
             dep_info.write_text(
-                "airhand: client/src-tauri/src/host/mod.rs"
-                " crates/airhand-proto/src/terminal.rs\n",
+                "rete: client/src-tauri/src/host/mod.rs"
+                " crates/rete-proto/src/terminal.rs\n",
                 encoding="utf-8",
             )
-            binary = root / "airhand"
+            binary = root / "rete"
             binary.write_bytes(b"compiled agent binary")
             out = root / "bundle.json"
             stub_result = self.run_collector(
@@ -1276,7 +1276,7 @@ class ProfileMatrixTests(unittest.TestCase):
             self.assertIn("core.host@Agent", symbols)
             self.assertNotIn("terminal@Agent", symbols)
 
-            module_dir = REPO_ROOT / "crates/airhand-module/scripts"
+            module_dir = REPO_ROOT / "crates/rete-module/scripts"
             if str(module_dir) not in sys.path:
                 sys.path.insert(0, str(module_dir))
             import m0_17_harness as harness  # noqa: E402
@@ -1327,9 +1327,9 @@ class ProfileMatrixTests(unittest.TestCase):
             (dist / "app.js").write_text("const host = 'media'; const core = 'session';", encoding="utf-8")
             manifest = root / "module-chunks.json"
             manifest.write_text(json.dumps({"boundaries": [], "files": ["app.js"]}), encoding="utf-8")
-            dep_info = root / "airhand.d"
-            dep_info.write_text("airhand: client/src-tauri/src/main.rs\n", encoding="utf-8")
-            binary = root / "airhand"
+            dep_info = root / "rete.d"
+            dep_info.write_text("rete: client/src-tauri/src/main.rs\n", encoding="utf-8")
+            binary = root / "rete"
             binary.write_bytes(b"compiled")
             out = root / "bundle.json"
             result = self.run_collector(
@@ -1343,7 +1343,7 @@ class ProfileMatrixTests(unittest.TestCase):
             self.assertIn(("chunk", "app.js"), names)
 
     def test_final_matrix_gate_enforces_gate_cells(self) -> None:
-        module_dir = REPO_ROOT / "crates/airhand-module/scripts"
+        module_dir = REPO_ROOT / "crates/rete-module/scripts"
         if str(module_dir) not in sys.path:
             sys.path.insert(0, str(module_dir))
         import test_m0_17_harness as fixture_helpers  # noqa: E402
@@ -1423,18 +1423,34 @@ class ProfileMatrixTests(unittest.TestCase):
             self.assertIn("must run on windows-latest", result.stderr)
 
     def test_cell_runner_drops_global_cargo_target_dir(self) -> None:
-        previous = os.environ.get("CARGO_TARGET_DIR")
+        tracked = (
+            "CARGO_TARGET_DIR", "RETE_PROFILE", "AIRHAND_PROFILE",
+            "RETE_FEATURES", "AIRHAND_FEATURES",
+        )
+        previous = {name: os.environ.get(name) for name in tracked}
         os.environ["CARGO_TARGET_DIR"] = "/tmp/developer-global-target"
+        os.environ["RETE_PROFILE"] = "agent"
+        os.environ["AIRHAND_PROFILE"] = "agent"
+        os.environ["RETE_FEATURES"] = "test-no-mic"
+        os.environ["AIRHAND_FEATURES"] = "test-no-mic"
         try:
             env = run_matrix_cell.sanitized_env()
-            self.assertNotIn("CARGO_TARGET_DIR", env)
-            explicit = run_matrix_cell.sanitized_env({"CARGO_TARGET_DIR": "/tmp/workspace-target"})
+            for name in tracked:
+                self.assertNotIn(name, env, name)
+            explicit = run_matrix_cell.sanitized_env({
+                "CARGO_TARGET_DIR": "/tmp/workspace-target",
+                "RETE_PROFILE": "controller",
+                "AIRHAND_PROFILE": "controller",
+            })
             self.assertEqual(explicit["CARGO_TARGET_DIR"], "/tmp/workspace-target")
+            self.assertEqual(explicit["RETE_PROFILE"], "controller")
+            self.assertEqual(explicit["AIRHAND_PROFILE"], "controller")
         finally:
-            if previous is None:
-                os.environ.pop("CARGO_TARGET_DIR", None)
-            else:
-                os.environ["CARGO_TARGET_DIR"] = previous
+            for name, value in previous.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
 
     def test_workflow_registers_all_gates_matrix_and_artifacts(self) -> None:
         workflow = (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -1482,7 +1498,7 @@ class SubprocessEncodingTests(unittest.TestCase):
     def test_audited_subprocess_text_calls_specify_utf8(self) -> None:
         audited = (
             "scripts/ci/run_gates.py",
-            "crates/airhand-module/scripts/m0_17_harness.py",
+            "crates/rete-module/scripts/m0_17_harness.py",
             "scripts/ci/m0_gate_report.py",
             "scripts/test_string_guard.py",
             "scripts/ci/test_rename_readiness.py",

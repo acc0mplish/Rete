@@ -26,7 +26,7 @@ DEFAULT_ROOT = SCRIPT_DIR.parents[1]
 
 
 def load_harness(root: Path):
-    harness_path = root / "crates" / "airhand-module" / "scripts" / "m0_17_harness.py"
+    harness_path = root / "crates" / "rete-module" / "scripts" / "m0_17_harness.py"
     spec = importlib.util.spec_from_file_location(f"m0_17_harness_{abs(hash(str(root)))}", harness_path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load harness from {harness_path}")
@@ -50,8 +50,8 @@ def cargo_features(path: Path, package_section: bool = True) -> set[str]:
 
 def validate_contract(root: Path) -> tuple[list[str], dict]:
     problems: list[str] = []
-    oracle_path = root / "crates/airhand-module/seeds/profile_matrix.json"
-    manifest_path = root / "crates/airhand-module/seeds/manifests.json"
+    oracle_path = root / "crates/rete-module/seeds/profile_matrix.json"
+    manifest_path = root / "crates/rete-module/seeds/manifests.json"
     runner_path = root / "scripts/ci/runner_split.json"
     pilot_path = root / "client/src/modules/pilot-targets.json"
 
@@ -153,10 +153,10 @@ def validate_contract(root: Path) -> tuple[list[str], dict]:
         for cargo_feature in target.get("cargo", {}).get("features", []):
             if cargo_feature not in available:
                 problems.append(f"{feature}: pilot feature {cargo_feature} missing from {workspace}")
-    link_features = cargo_features(root / "crates/airhand-link/Cargo.toml")
+    link_features = cargo_features(root / "crates/rete-link/Cargo.toml")
     for feature in ("test-no-terminal", "test-no-mic"):
         if feature not in link_features:
-            problems.append(f"crates/airhand-link/Cargo.toml missing feature {feature}")
+            problems.append(f"crates/rete-link/Cargo.toml missing feature {feature}")
 
     return problems, {
         "cells": len(cells),
