@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Identifier single-source preflight checker (M2-05).
+"""Identifier single-source checker (M2-05).
 
-This is a preflight/informational checker, not yet part of the canonical CI
-gate denominator in ``scripts/ci/gates.py``. It detects drift between the
-base build setting ``client/build-identity.json`` and the known duplicate or
-derived identity sites:
+This checker is registered as the blocking ``identity-single-source`` gate in
+``scripts/ci/gates.py``. It detects drift between the base build setting
+``client/build-identity.json`` and the known duplicate or derived identity
+sites:
 
   * validates the strict base identity schema and values,
   * checks the static Tauri fallback (``productName`` / ``identifier``),
@@ -34,7 +34,7 @@ Usage:
 
 Preflight/informational mode (default) exits 1 only for structural drift or
 scanner errors. ``--check`` additionally fails on unexpected hardcoded base
-identity literals, making it suitable as a future CI gate.
+identity literals; CI runs ``--check`` as the ``identity-single-source`` gate.
 """
 from __future__ import annotations
 
@@ -2568,7 +2568,8 @@ def run_preflight(
 
 def render_text(result: PreflightResult) -> str:
     lines: list[str] = []
-    lines.append("Identifier single-source preflight (M2-05, informational)")
+    mode_label = "canonical CI gate" if result.check_mode else "informational"
+    lines.append(f"Identifier single-source preflight (M2-05, {mode_label})")
     lines.append(f"Repository: {result.root}")
     lines.append(f"Base identity: {_display_path(result.identity_path, result.root)}")
     if result.identity is not None:
@@ -2639,7 +2640,11 @@ def render_text(result: PreflightResult) -> str:
     )
     lines.append(
         f"  mode: {summary['mode']} "
-        "(preflight/informational; not in the CI gate denominator)"
+        + (
+            "(canonical CI gate identity-single-source)"
+            if result.check_mode
+            else "(preflight/informational)"
+        )
     )
     lines.append("")
 

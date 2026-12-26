@@ -11,7 +11,7 @@ v5 체커의 FAIL 0은 닫힘 근거가 아니다. Passing the v5 checker only p
 mechanically decidable consistency checks; it does not close PRD blockers or replace
 adversarial review. M0-19 ownership of this gate does not change that rule.
 
-## Gate denominator (13 gates)
+## Gate denominator (14 gates)
 
 Each gate in this table is registered in `scripts/ci/gates.py` and reproduced by the
 intentional-violation tests in `scripts/ci/test_ci_gates.py`.
@@ -31,6 +31,7 @@ intentional-violation tests in `scripts/ci/test_ci_gates.py`.
 | `manifest-seed-strings` | `python3 scripts/ci/check_manifest_strings.py --root .` (plus `python3 scripts/string_guard.py`) | manifest seed strings en/ko only | M0-04, M0-26, M0-19 |
 | `sbom` | `python3 scripts/ci/generate_sbom.py --root . --out <artifact>` | validated CycloneDX JSON artifact | PRD-3 16 M0, M0-19 |
 | `ci-budget` | `python3 scripts/ci/ci_budget.py check --baseline ... --history ...` | measured: OK/WARN rc 0, FAIL rc 1; unmeasured baseline: PENDING rc 3 (not PASS) | PRD-1 2, M0-19 |
+| `identity-single-source` | `python3 scripts/ci/check_identity_single_source.py --check --root .` | rc 0, `OK: identifier single-source preflight passed`, 0 unexpected hardcoded base identity literals | M2-05 |
 
 `scripts/ci/run_gates.py --list` prints the same denominator, and
 `scripts/ci/run_gates.py --out-dir ci-artifacts/gates` writes `gate-report.json` plus one
@@ -56,6 +57,23 @@ intentional violation:
 * manifest-seed-strings: add a Han string to the manifest seed JSON.
 * sbom: corrupt `Cargo.lock`.
 * ci-budget: use a measured baseline and append two consecutive over-budget runs to budget history.
+* identity-single-source: add a tracked file containing a hardcoded duplicate base identity literal.
+
+## Identifier single-source gate (M2-05)
+
+`identity-single-source` is a blocking gate that runs
+`python3 scripts/ci/check_identity_single_source.py --check --root .`. The checker
+treats `client/build-identity.json` as the single base identity source and fails on
+structural or schema drift in the static Tauri fallback, `white_label.rs` `BASE_*`
+constants, mobile resolver and web branding derivations, iOS App Group / URL scheme /
+fallback values, Android namespace / debug suffix / archive / update template,
+release update manifest / staging / artifact names, and on unexpected hardcoded base
+identity literals. Wire-frozen and persisted compatibility strings, historical
+documentation, test fixtures, generated/package paths, validated legacy sites, and
+explicitly documented legacy duplicates are allowlisted with reasons in the checker;
+new literals fail `--check` until they are derived or explicitly classified.
+`python3 scripts/ci/test_identity_single_source.py` covers the checker and runs in
+the CI Python tests job; the gate itself runs through `run_gates.py` in the gates job.
 
 ## String guard and baseline immutability
 
@@ -219,7 +237,7 @@ pull request and push to main:
 * `python3 scripts/ci/test_m0_gate_report.py` covers the validator contract and claim
   bypass variants.
 
-This validation is part of the Python test job, not an additional gate in the 13-gate
+This validation is part of the Python test job, not an additional gate in the 14-gate
 `scripts/ci/gates.py` denominator. Passing it validates the evidence package only; it
 does not close M0-21 or change the unresolved blocker status.
 
@@ -229,6 +247,8 @@ does not close M0-21 or change the unresolved blocker status.
 (cd client && npm ci --no-audit --no-fund && node scripts/build-riv-web.mjs)
 python3 scripts/ci/run_gates.py --baseline-ref main --out-dir ci-artifacts/gates
 python3 scripts/ci/test_ci_gates.py
+python3 scripts/ci/test_identity_single_source.py
+python3 scripts/ci/check_identity_single_source.py --check --root .
 python3 scripts/ci/m0_gate_report.py --check
 python3 scripts/ci/test_m0_gate_report.py
 python3 scripts/ci/generate_sbom.py --out ci-artifacts/sbom.cyclonedx.json

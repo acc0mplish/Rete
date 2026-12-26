@@ -192,6 +192,13 @@ def mutate_sbom(root: Path, fixture: Fixture) -> None:
     fixture.write(path, fixture.read(path) + "\n[[package]\nbroken = true\n")
 
 
+def mutate_identity_single_source(root: Path, fixture: Fixture) -> None:
+    fixture.write(
+        "client/src/lib/ci_identity_violation.ts",
+        'export const identity = "app.airhand.client";\n',
+    )
+
+
 def mutate_ci_budget(root: Path, fixture: Fixture) -> None:
     baseline_path = "docs/ci/budget-baseline.json"
     baseline = json.loads(fixture.read(baseline_path))
@@ -228,6 +235,7 @@ VIOLATIONS = {
     "manifest-seed-strings": mutate_manifest_seed_strings,
     "sbom": mutate_sbom,
     "ci-budget": mutate_ci_budget,
+    "identity-single-source": mutate_identity_single_source,
 }
 
 
@@ -247,14 +255,14 @@ class GateReproductionTests(unittest.TestCase):
         gate_ids = [gate.id for gate in GATES]
         self.assertEqual(len(gate_ids), len(set(gate_ids)))
         self.assertEqual(set(gate_ids), set(VIOLATIONS))
-        self.assertEqual(len(gate_ids), 13)
+        self.assertEqual(len(gate_ids), 14)
         docs = (REPO_ROOT / "docs/ci/CI_GATES.md").read_text(encoding="utf-8")
         for gate_id in gate_ids:
             self.assertIn(f"`{gate_id}`", docs, gate_id)
         self.assertIn("not closure evidence", docs)
         self.assertIn("FAIL 0", docs)
 
-    def test_clean_base_passes_all_thirteen_gates(self) -> None:
+    def test_clean_base_passes_all_fourteen_gates(self) -> None:
         result = subprocess.run(
             [
                 sys.executable,
@@ -272,11 +280,11 @@ class GateReproductionTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("GATES 13/13 passed", result.stdout)
+        self.assertIn("GATES 14/14 passed", result.stdout)
         report = json.loads(
             (self.fixture.root / "ci-artifacts/clean-gates/gate-report.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(report["denominator"], 13)
+        self.assertEqual(report["denominator"], 14)
         self.assertEqual(report["failed"], [])
         self.assertEqual(report["pending"], [])
         self.assertTrue((self.fixture.root / "ci-artifacts/clean-gates/sbom.cyclonedx.json").exists())
@@ -1433,6 +1441,7 @@ class ProfileMatrixTests(unittest.TestCase):
         for token in (
             "run_gates.py",
             "test_ci_gates.py",
+            "test_identity_single_source.py",
             "fromJSON(needs.matrix-plan.outputs.matrix)",
             "run_matrix_cell.py",
             "--enforce-gate",

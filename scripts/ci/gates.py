@@ -140,6 +140,16 @@ GATES: tuple[Gate, ...] = (
             "single exceedance warns and two consecutive exceedances fail."
         ),
     ),
+    Gate(
+        id="identity-single-source",
+        title="Identifier single-source checker (M2-05)",
+        acceptance="M2-05",
+        description=(
+            "python3 scripts/ci/check_identity_single_source.py --check --root . "
+            "exits 0: base identity schema and derived sites match, and no "
+            "unexpected hardcoded base identity literals remain."
+        ),
+    ),
 )
 
 GATE_BY_ID = {gate.id: gate for gate in GATES}

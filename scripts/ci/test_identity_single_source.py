@@ -375,7 +375,7 @@ class RepositoryIntegrationTests(IdentityCheckerTestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("Identifier single-source preflight", proc.stdout)
         self.assertIn("OK: identifier single-source preflight passed", proc.stdout)
-        self.assertIn("not in the CI gate denominator", proc.stdout)
+        self.assertIn("canonical CI gate identity-single-source", proc.stdout)
         self.assertIn("frozen wire/persisted occurrences", proc.stdout)
         self.assertIn("unexpected hardcoded occurrences: 0", proc.stdout)
 

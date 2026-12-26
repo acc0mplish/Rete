@@ -179,6 +179,19 @@ def gate_plan(gate_id: str, root: Path, args: argparse.Namespace, out_dir: Path)
             ),
             "patterns": [r"BUDGET (OK|WARN|PENDING)"],
         }]
+    if gate_id == "identity-single-source":
+        return [{
+            "command": cmd(
+                root / "scripts/ci/check_identity_single_source.py",
+                "--check",
+                "--root",
+                root,
+            ),
+            "patterns": [
+                r"OK: identifier single-source preflight passed",
+                r"unexpected hardcoded occurrences: 0",
+            ],
+        }]
     raise KeyError(f"unknown gate: {gate_id}")
 
 

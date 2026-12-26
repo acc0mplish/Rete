@@ -132,6 +132,8 @@ jobs:
         run: python3 scripts/test_string_guard.py
       - name: CI gate violation reproduction tests
         run: python3 scripts/ci/test_ci_gates.py
+      - name: Identity single-source checker tests (M2-05)
+        run: python3 scripts/ci/test_identity_single_source.py
       - name: M0-17 harness and pilot tests
         run: |
           python3 crates/airhand-module/scripts/test_m0_17_harness.py
