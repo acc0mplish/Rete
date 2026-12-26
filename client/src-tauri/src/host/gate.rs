@@ -17,6 +17,7 @@ use airhand_module::reason::ReasonCode;
 use airhand_proto::handshake::PublicKey;
 use tracing::{info, warn};
 
+use super::lifecycle::{self, LifecycleDispatcher};
 use super::m1::HostM1;
 use crate::config;
 use crate::status::StatusHub;
@@ -50,6 +51,7 @@ pub struct DesktopGate {
     pairing: Pairing,
     hub: StatusHub,
     enforcement: Arc<EnforcementHub>,
+    lifecycle: Arc<LifecycleDispatcher>,
     m1: Arc<HostM1>,
 }
 
@@ -90,6 +92,16 @@ impl DesktopGate {
         hub: StatusHub,
         enforcement: Arc<EnforcementHub>,
     ) -> Arc<Self> {
+        Self::load_with_lifecycle(hub, enforcement, lifecycle::host())
+    }
+
+    /// Builds the gate with an injected lifecycle dispatcher so tests can use
+    /// fixture manifests instead of the frozen seed corpus.
+    pub(crate) fn load_with_lifecycle(
+        hub: StatusHub,
+        enforcement: Arc<EnforcementHub>,
+        lifecycle: Arc<LifecycleDispatcher>,
+    ) -> Arc<Self> {
         hub.send_modify(|s| s.host.view_only = Some(*VIEW_ONLY.borrow()));
         let saved = config::host_security();
         let identity = match saved.key {
@@ -113,7 +125,11 @@ impl DesktopGate {
             identity,
             pairing,
             hub,
-            m1: Arc::new(HostM1::new(enforcement.clone())),
+            m1: Arc::new(HostM1::with_lifecycle(
+                enforcement.clone(),
+                lifecycle.clone(),
+            )),
+            lifecycle,
             enforcement,
         })
     }
@@ -145,11 +161,14 @@ impl DesktopGate {
     pub fn set_view_only(&self, on: bool) {
         match config::save_host_view_only(on) {
             Ok(()) => {
-                VIEW_ONLY.send_replace(on);
+                let previous = VIEW_ONLY.send_replace(on);
                 if on {
                     // 也结束断线后保留、没有活动会话的终端。
                     super::terminal::kill_all();
                 }
+                let _ = self
+                    .lifecycle
+                    .dispatch_toggle("session.view-only", on, previous);
             }
             Err(e) => warn!("can't change view-only access: {e:#}"),
         }
@@ -640,6 +659,105 @@ mod tests {
         assert_eq!(
             gate.module_decision(123, "terminal"),
             Decision::deny(ReasonCode::PolicyDenied)
+        );
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
+    #[test]
+    fn terminal_toggle_dispatches_enable_and_disable_hooks_once_per_transition() {
+        use airhand_module::manifest::{LifecycleHook, ModuleId};
+
+        let _lock = TERMINAL_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        struct Restore(bool);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                super::super::terminal::set_allowed(self.0);
+            }
+        }
+        let previous = super::super::terminal::allowed();
+        let _restore = Restore(previous);
+
+        let sink = Arc::new(super::super::lifecycle::RecordingSink::default());
+        let manifests = super::super::lifecycle::fixture_manifests(&[(
+            "terminal",
+            &[LifecycleHook::OnEnable, LifecycleHook::OnDisable],
+        )]);
+        let dispatcher = Arc::new(super::super::lifecycle::LifecycleDispatcher::new(
+            manifests,
+            sink.clone(),
+        ));
+
+        super::super::terminal::set_allowed_with_lifecycle(true, &dispatcher);
+        let _ = sink.take();
+
+        super::super::terminal::set_allowed_with_lifecycle(false, &dispatcher);
+        super::super::terminal::set_allowed_with_lifecycle(false, &dispatcher);
+        assert_eq!(
+            sink.take(),
+            vec![airhand_module::lifecycle::LifecycleHookInvocation {
+                module: ModuleId::new("terminal"),
+                hook: LifecycleHook::OnDisable,
+            }]
+        );
+
+        super::super::terminal::set_allowed_with_lifecycle(true, &dispatcher);
+        super::super::terminal::set_allowed_with_lifecycle(true, &dispatcher);
+        assert_eq!(
+            sink.take(),
+            vec![airhand_module::lifecycle::LifecycleHookInvocation {
+                module: ModuleId::new("terminal"),
+                hook: LifecycleHook::OnEnable,
+            }]
+        );
+    }
+
+    #[test]
+    fn view_only_toggle_dispatches_session_view_only_hooks_once_per_transition() {
+        use airhand_module::manifest::{LifecycleHook, ModuleId};
+
+        let previous = *super::VIEW_ONLY.borrow();
+        struct Restore(bool);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                super::VIEW_ONLY.send_replace(self.0);
+            }
+        }
+        let _restore = Restore(previous);
+
+        let sink = Arc::new(super::super::lifecycle::RecordingSink::default());
+        let manifests = super::super::lifecycle::fixture_manifests(&[(
+            "session.view-only",
+            &[LifecycleHook::OnEnable, LifecycleHook::OnDisable],
+        )]);
+        let dispatcher = Arc::new(super::super::lifecycle::LifecycleDispatcher::new(
+            manifests,
+            sink.clone(),
+        ));
+        let hub = crate::status::new_hub();
+        let gate =
+            DesktopGate::load_with_lifecycle(hub, Arc::new(EnforcementHub::new()), dispatcher);
+
+        gate.set_view_only(true);
+        let _ = sink.take();
+
+        gate.set_view_only(false);
+        gate.set_view_only(false);
+        assert_eq!(
+            sink.take(),
+            vec![airhand_module::lifecycle::LifecycleHookInvocation {
+                module: ModuleId::new("session.view-only"),
+                hook: LifecycleHook::OnDisable,
+            }]
+        );
+
+        gate.set_view_only(true);
+        gate.set_view_only(true);
+        assert_eq!(
+            sink.take(),
+            vec![airhand_module::lifecycle::LifecycleHookInvocation {
+                module: ModuleId::new("session.view-only"),
+                hook: LifecycleHook::OnEnable,
+            }]
         );
     }
 }

@@ -33,6 +33,7 @@ pub(crate) mod ending;
 #[cfg(not(feature = "profile-agent"))]
 pub(crate) mod gamepad;
 pub mod gate;
+pub(crate) mod lifecycle;
 pub mod m1;
 #[cfg(not(feature = "profile-agent"))]
 mod input;
@@ -244,21 +245,26 @@ fn usb_keyboard_mouse() -> bool {
 pub(crate) fn set_usb_keyboard_mouse(hub: &StatusHub, on: bool) {
     // 多个托盘可以同时修改：按保存顺序更新偏好和界面。
     let mut preference = USB_KEYBOARD_MOUSE.lock().unwrap();
+    let previous = *preference;
     if let Err(e) = config::save_usb_keyboard_mouse(on) {
         warn!("can't save the USB keyboard and mouse setting: {e:#}");
         return;
     }
     *preference = on;
     hub.send_modify(|s| s.host.usb_keyboard_mouse = Some(on));
+    drop(preference);
+    let _ = lifecycle::host().dispatch_toggle("usb.dock", on, previous);
 }
 
 /// 菜单栏图标的菜单里切换"不自动睡眠"（macOS，见 [`power`]）：写进 config.toml，马上生效，菜单里跟着变。
 /// 写不进去就不改（理由同 [`set_lock_on_end`]）。要写文件：不在主线程、异步任务里调用
 pub(crate) fn set_prevent_sleep(hub: &StatusHub, on: bool) {
+    let previous = power::prevent_sleep();
     match config::save_prevent_sleep(on) {
         Ok(()) => {
             power::set_prevent_sleep(on);
             info!(on, "preventing automatic sleep: changed");
+            let _ = lifecycle::host().dispatch_toggle("system.power", on, previous);
         }
         Err(e) => warn!("can't change preventing automatic sleep: {e:#}"),
     }

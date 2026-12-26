@@ -66,7 +66,18 @@ pub fn supported() -> bool {
 /// 允许 / 不允许远程终端（保存进 config.toml 的是调用的一方，见 [`save_allowed`]）。
 /// 不允许了：开着的、断线后留着的终端马上结束，终端会话也结束（控制端重连时在握手里就被拒绝）
 pub fn set_allowed(on: bool) {
-    ALLOWED.send_replace(on);
+    set_allowed_with_lifecycle(on, &super::lifecycle::host());
+}
+
+/// Runtime terminal toggle with an explicit lifecycle dispatcher.
+///
+/// Production [`set_allowed`] uses the shared host dispatcher; tests inject
+/// fixture manifests to observe the emitted `OnEnable` / `OnDisable` hook.
+pub(crate) fn set_allowed_with_lifecycle(
+    on: bool,
+    lifecycle: &super::lifecycle::LifecycleDispatcher,
+) {
+    let previous = ALLOWED.send_replace(on);
     if !on {
         super::gate::enforcement().send(
             airhand_link::enforcement::EnforcementSignal::LocalRuntimeDisabled {
@@ -77,6 +88,7 @@ pub fn set_allowed(on: bool) {
         );
         kill_all();
     }
+    let _ = lifecycle.dispatch_toggle("terminal", on, previous);
 }
 
 /// 被控端所有的终端（整个进程一份）

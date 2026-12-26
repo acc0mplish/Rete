@@ -52,12 +52,22 @@ impl std::fmt::Debug for Change {
 }
 
 pub(crate) fn set(hub: &StatusHub, change: Change) {
+    set_with_lifecycle(hub, change, &crate::host::lifecycle::host());
+}
+
+/// Applies a privacy settings change with an explicit lifecycle dispatcher.
+pub(crate) fn set_with_lifecycle(
+    hub: &StatusHub,
+    change: Change,
+    lifecycle: &crate::host::lifecycle::LifecycleDispatcher,
+) {
     // 多个托盘可能同时修改，保存和通知按同一顺序进行。不要拿着管理线程的锁解码或写文件。
     static SAVE: Mutex<()> = Mutex::new(());
     let _guard = SAVE.lock().unwrap();
     let Some(mut settings) = hub.borrow().host.privacy_settings else {
         return;
     };
+    let previous_policy = settings.policy;
     let result = match change {
         Change::Policy(policy) => config::save_privacy_policy(policy).map(|()| {
             settings.policy = Some(policy);
@@ -94,17 +104,76 @@ pub(crate) fn set(hub: &StatusHub, change: Change) {
             super::saver::set_image(data.as_deref()).map(|()| settings.image = data.is_some())
         }
     };
+    let policy_toggle = if result.is_ok() {
+        match (previous_policy, settings.policy) {
+            (Some(was), Some(now))
+                if (was == PrivacyPolicy::Disabled) != (now == PrivacyPolicy::Disabled) =>
+            {
+                Some((
+                    now != PrivacyPolicy::Disabled,
+                    was != PrivacyPolicy::Disabled,
+                ))
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
     settings.revision = settings.revision.wrapping_add(1);
     settings.failed = result.is_err();
     if let Err(e) = result {
         tracing::warn!("can't save the privacy settings: {e:#}");
     }
     hub.send_modify(|s| s.host.privacy_settings = Some(settings));
+    if let Some((enabled, previous)) = policy_toggle {
+        let _ = lifecycle.dispatch_toggle("display.privacy", enabled, previous);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn privacy_policy_toggle_dispatches_display_privacy_hooks_once_per_transition() {
+        use std::sync::Arc;
+
+        use airhand_module::manifest::{LifecycleHook, ModuleId};
+
+        let hub = crate::status::new_hub();
+        hub.send_modify(|s| {
+            s.host.privacy_settings = Some(PrivacySettings {
+                policy: Some(PrivacyPolicy::Manual),
+                ..Default::default()
+            })
+        });
+        let sink = Arc::new(crate::host::lifecycle::RecordingSink::default());
+        let manifests = crate::host::lifecycle::fixture_manifests(&[(
+            "display.privacy",
+            &[LifecycleHook::OnEnable, LifecycleHook::OnDisable],
+        )]);
+        let dispatcher = crate::host::lifecycle::LifecycleDispatcher::new(manifests, sink.clone());
+
+        set_with_lifecycle(&hub, Change::Policy(PrivacyPolicy::Disabled), &dispatcher);
+        set_with_lifecycle(&hub, Change::Policy(PrivacyPolicy::Disabled), &dispatcher);
+        assert_eq!(
+            sink.take(),
+            vec![airhand_module::lifecycle::LifecycleHookInvocation {
+                module: ModuleId::new("display.privacy"),
+                hook: LifecycleHook::OnDisable,
+            }]
+        );
+
+        set_with_lifecycle(&hub, Change::Policy(PrivacyPolicy::Manual), &dispatcher);
+        set_with_lifecycle(&hub, Change::Policy(PrivacyPolicy::Automatic), &dispatcher);
+        assert_eq!(
+            sink.take(),
+            vec![airhand_module::lifecycle::LifecycleHookInvocation {
+                module: ModuleId::new("display.privacy"),
+                hook: LifecycleHook::OnEnable,
+            }]
+        );
+    }
 
     #[test]
     fn policy_and_legacy_method_settings_use_the_console_format() {

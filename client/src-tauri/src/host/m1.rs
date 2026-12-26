@@ -39,6 +39,8 @@ use airhand_module::policy::{
 use airhand_module::reason::ReasonCode;
 use tracing::warn;
 
+use super::lifecycle::LifecycleDispatcher;
+
 /// Host-wide M1 enforcement handle shared by the desktop gate and sessions.
 ///
 /// The handle keeps verified module decisions for future snapshots and
@@ -47,6 +49,7 @@ use tracing::warn;
 /// host decides which clock to use.
 pub struct HostM1 {
     hub: Arc<EnforcementHub>,
+    lifecycle: Arc<LifecycleDispatcher>,
     state: Mutex<M1State>,
 }
 
@@ -139,8 +142,18 @@ impl ImmediateDenyEnforcer for SignalDenyEnforcer {
 impl HostM1 {
     /// Creates an M1 host adapter publishing signals on `hub`.
     pub fn new(hub: Arc<EnforcementHub>) -> Self {
+        Self::with_lifecycle(hub, super::lifecycle::host())
+    }
+
+    /// Creates an M1 host adapter with an explicit lifecycle dispatcher so
+    /// tests can observe `OnPolicyDeny` invocations from fixture manifests.
+    pub(crate) fn with_lifecycle(
+        hub: Arc<EnforcementHub>,
+        lifecycle: Arc<LifecycleDispatcher>,
+    ) -> Self {
         Self {
             hub,
+            lifecycle,
             state: Mutex::new(M1State::default()),
         }
     }
@@ -179,7 +192,9 @@ impl HostM1 {
     /// The decision becomes the initial snapshot decision for matching future
     /// sessions and is published to active sessions on the shared hub. A
     /// `Deny(policy_denied)` terminates an active snapshot immediately
-    /// through the existing snapshot exception contract.
+    /// through the existing snapshot exception contract and dispatches
+    /// `OnPolicyDeny` once when the effective decision transitions to policy
+    /// denial for the module.
     pub fn apply_policy_decision(
         &self,
         session_id: Option<u64>,
@@ -187,19 +202,38 @@ impl HostM1 {
         decision: Decision,
         now: Timestamp,
     ) {
-        self.state().decisions.insert(
-            DecisionKey {
+        let policy_denied = decision.deny_reason() == Some(ReasonCode::PolicyDenied);
+        let previous = {
+            let mut state = self.state();
+            let key = DecisionKey {
                 session_id,
                 module: module.to_owned(),
-            },
-            decision.clone(),
-        );
+            };
+            let previous = state.decisions.get(&key).cloned().or_else(|| {
+                session_id.and_then(|_| {
+                    state
+                        .decisions
+                        .get(&DecisionKey {
+                            session_id: None,
+                            module: module.to_owned(),
+                        })
+                        .cloned()
+                })
+            });
+            state.decisions.insert(key, decision.clone());
+            previous
+        };
         self.hub.send(EnforcementSignal::PolicyDecision {
             session_id,
             module: module.to_owned(),
             decision,
             now,
         });
+        let was_policy_denied =
+            previous.as_ref().and_then(Decision::deny_reason) == Some(ReasonCode::PolicyDenied);
+        if policy_denied && !was_policy_denied {
+            let _ = self.lifecycle.dispatch_policy_deny(module);
+        }
     }
 
     /// Propagates a policy bundle TTL or revocation-list freshness change.
@@ -1150,5 +1184,131 @@ mod tests {
             SnapshotExceptionKind::ApprovalExpired
         );
         assert_eq!(terminations[0].refusal_reason, ReasonCode::ApprovalDenied);
+    }
+
+    #[test]
+    fn policy_deny_dispatches_on_policy_deny_once_per_transition() {
+        use airhand_module::manifest::{LifecycleHook, ModuleId};
+
+        let sink = Arc::new(super::super::lifecycle::RecordingSink::default());
+        let manifests = super::super::lifecycle::fixture_manifests(&[
+            ("terminal", &[LifecycleHook::OnPolicyDeny]),
+            ("media.mic", &[LifecycleHook::OnDisable]),
+        ]);
+        let dispatcher = Arc::new(super::super::lifecycle::LifecycleDispatcher::new(
+            manifests,
+            sink.clone(),
+        ));
+        let host = HostM1::with_lifecycle(Arc::new(EnforcementHub::new()), dispatcher);
+
+        host.apply_policy_decision(
+            None,
+            "terminal",
+            Decision::deny(ReasonCode::PolicyDenied),
+            10,
+        );
+        host.apply_policy_decision(
+            None,
+            "terminal",
+            Decision::deny(ReasonCode::PolicyDenied),
+            11,
+        );
+        let expected = vec![airhand_module::lifecycle::LifecycleHookInvocation {
+            module: ModuleId::new("terminal"),
+            hook: LifecycleHook::OnPolicyDeny,
+        }];
+        assert_eq!(sink.take(), expected);
+
+        host.apply_policy_decision(
+            None,
+            "terminal",
+            Decision::deny(ReasonCode::ApprovalDenied),
+            12,
+        );
+        assert!(sink.take().is_empty());
+
+        host.apply_policy_decision(
+            None,
+            "terminal",
+            Decision::allow(Constraints::unconstrained()),
+            13,
+        );
+        host.apply_policy_decision(
+            None,
+            "terminal",
+            Decision::deny(ReasonCode::PolicyDenied),
+            14,
+        );
+        assert_eq!(sink.take(), expected);
+
+        host.apply_policy_decision(
+            None,
+            "media.mic",
+            Decision::deny(ReasonCode::PolicyDenied),
+            15,
+        );
+        assert!(
+            sink.take().is_empty(),
+            "a module without OnPolicyDeny receives no invocation"
+        );
+    }
+
+    #[test]
+    fn verified_policy_bundle_deny_dispatches_on_policy_deny_hook() {
+        use airhand_module::manifest::{LifecycleHook, ModuleId};
+
+        let org_id = OrgId::from_bytes([0x51; 16]);
+        let org_signer = Ed25519Signer::from_seed([0x33; 32]);
+        let device_signer = Ed25519Signer::from_seed([0x44; 32]);
+        let pin = fixture_pin(org_id, &org_signer);
+        let device_id = derive_device_id(&Ed25519Crypto, &device_signer.public_key());
+        let now = 20_000;
+
+        let sink = Arc::new(super::super::lifecycle::RecordingSink::default());
+        let manifests = super::super::lifecycle::fixture_manifests(&[(
+            "terminal",
+            &[LifecycleHook::OnPolicyDeny],
+        )]);
+        let dispatcher = Arc::new(super::super::lifecycle::LifecycleDispatcher::new(
+            manifests,
+            sink.clone(),
+        ));
+        let host = HostM1::with_lifecycle(Arc::new(EnforcementHub::new()), dispatcher);
+
+        let context = PolicyVerifyContext::new(now, org_id, device_id, &[], &pin);
+        let payload = signed_bundle(
+            org_id,
+            *device_id.as_bytes(),
+            1,
+            now,
+            &org_signer,
+            "terminal",
+            BundleAction::Deny,
+        );
+        let revocation = RevocationInput::default();
+        let enforcement = PolicyEnforcementRequest {
+            now,
+            device_id,
+            running_modules: &["terminal"],
+            local_policy: LocalPolicyAction::Allow,
+            peer_id: None,
+            revocation: &revocation,
+            audit: AuditAvailability::Available,
+            entitlement: EntitlementState::Valid,
+        };
+        let outcome =
+            host.receive_policy_bundle(&Ed25519Crypto, &context, &payload, &enforcement, Some(7));
+        assert!(
+            outcome.is_accepted(),
+            "fixture bundle must verify: {:?}",
+            outcome.rejection()
+        );
+        assert_eq!(
+            sink.take(),
+            vec![airhand_module::lifecycle::LifecycleHookInvocation {
+                module: ModuleId::new("terminal"),
+                hook: LifecycleHook::OnPolicyDeny,
+            }]
+        );
     }
 }

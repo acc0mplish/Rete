@@ -12,6 +12,8 @@
 //! * [`manifest`]: module manifest schema and validation contract.
 //! * [`registry`]: compile-time registry and generated bindings contract.
 //! * [`decision`]: five-layer decision engine contract.
+//! * [`lifecycle`]: M1 `OnEnable`, `OnDisable` and `OnPolicyDeny` lifecycle
+//!   hook dispatch against manifest declarations.
 //! * [`pending`]: Pending approval lifecycle state machine.
 //! * [`reason`]: closed reason-code set contract.
 //! * [`constraints`]: constraint type and merge-algebra contract.
@@ -40,6 +42,7 @@ pub mod constraints;
 pub mod decision;
 pub mod entitlement;
 pub mod identity;
+pub mod lifecycle;
 pub mod manifest;
 pub mod pending;
 pub mod pilot;
