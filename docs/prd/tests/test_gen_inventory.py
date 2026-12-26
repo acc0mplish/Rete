@@ -5,10 +5,13 @@ Run: python3 -m unittest discover -s docs/prd/tests -v
 """
 import copy
 import importlib.util
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 GEN_PATH = ROOT / "docs/prd/gen_inventory.py"
@@ -41,7 +44,7 @@ class ManifestCompletenessTests(unittest.TestCase):
         self.assertEqual(counts["session_mode"], 7)
         self.assertEqual(counts["device_action"], 4)
         self.assertEqual(counts["refusal"], 6)
-        self.assertEqual(counts["commands"], 31)
+        self.assertEqual(counts["commands"], 36)
         self.assertEqual(counts["config_scalar_keys"], 25)
         self.assertEqual(counts["config_sections"], 7)
         self.assertEqual(counts["actions"], 21)
@@ -103,7 +106,7 @@ class ManifestCompletenessTests(unittest.TestCase):
         self.assertEqual(gen.errors, [])
         self.assertEqual(stats["protocol_variants"]["unique"], 92)
         self.assertEqual(stats["protocol_variants"]["entries"], 93)
-        self.assertEqual(stats["commands"]["unique"], 31)
+        self.assertEqual(stats["commands"]["unique"], 36)
         self.assertEqual(stats["config_keys"]["unique"], 32)
         self.assertEqual(stats["actions"]["unique"], 21)
         self.assertEqual(stats["notice_kinds"]["unique"], 9)
@@ -254,6 +257,72 @@ class TrackedFileSourceTests(unittest.TestCase):
         self.assertTrue(gen.is_tracked_dir("client/src/lib/", files))
         self.assertFalse(gen.is_tracked_dir("no/such/", files))
 
+    def test_tracked_files_reflect_working_tree_existence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(
+                ["git", "init", "-q"],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            (root / ".gitignore").write_text("generated.wasm\n", encoding="utf-8")
+            (root / "tracked.txt").write_text("tracked\n", encoding="utf-8")
+            (root / "deleted.txt").write_text("deleted\n", encoding="utf-8")
+            source = root / "crates" / "airhand-proto" / "src"
+            source.mkdir(parents=True)
+            (source / "alive.rs").write_text("fn alive() {}\n", encoding="utf-8")
+            (source / "gone.rs").write_text("fn gone() {}\n", encoding="utf-8")
+            subprocess.run(
+                [
+                    "git",
+                    "add",
+                    ".gitignore",
+                    "tracked.txt",
+                    "deleted.txt",
+                    "crates/airhand-proto/src/alive.rs",
+                    "crates/airhand-proto/src/gone.rs",
+                ],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            (root / "deleted.txt").unlink()
+            (source / "gone.rs").unlink()
+            (root / "untracked.txt").write_text("untracked\n", encoding="utf-8")
+            (source / "new.rs").write_text("fn new() {}\n", encoding="utf-8")
+            (root / "generated.wasm").write_bytes(b"\0asm")
+            with mock.patch.object(gen, "ROOT", root):
+                files = gen.tracked_files()
+                listed_source = gen.source_files()
+                globbed = gen.glob_paths("crates/airhand-proto/src/*.rs")
+        self.assertIn(".gitignore", files)
+        self.assertIn("tracked.txt", files)
+        self.assertIn("untracked.txt", files)
+        self.assertIn("crates/airhand-proto/src/alive.rs", files)
+        self.assertIn("crates/airhand-proto/src/new.rs", files)
+        self.assertNotIn("deleted.txt", files)
+        self.assertNotIn("crates/airhand-proto/src/gone.rs", files)
+        self.assertNotIn("generated.wasm", files)
+        self.assertCountEqual(
+            listed_source,
+            [
+                "crates/airhand-proto/src/alive.rs",
+                "crates/airhand-proto/src/new.rs",
+            ],
+        )
+        self.assertCountEqual(
+            globbed,
+            [
+                "crates/airhand-proto/src/alive.rs",
+                "crates/airhand-proto/src/new.rs",
+            ],
+        )
+
     def test_untracked_generated_file_does_not_change_role_path_counts(self):
         gen.errors.clear()
         modules = gen.load_manifests()
@@ -284,6 +353,9 @@ class OutputContractTests(unittest.TestCase):
             cwd=ROOT,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "PYTHONUTF8": "1"},
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("데스크톱+프로토콜 범위", proc.stdout)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -101,6 +102,9 @@ class RenameReadinessTestBase(unittest.TestCase):
             [sys.executable, str(SCRIPT), *args],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "PYTHONUTF8": "1"},
         )
 
     def make_fixture(

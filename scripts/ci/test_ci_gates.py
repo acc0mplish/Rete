@@ -6,6 +6,7 @@ Run:
 """
 from __future__ import annotations
 
+import ast
 import datetime as dt
 import json
 import os
@@ -24,6 +25,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import ci_budget  # noqa: E402
 import generate_sbom  # noqa: E402
+import run_gates  # noqa: E402
 import run_matrix_cell  # noqa: E402
 from gates import GATES  # noqa: E402
 
@@ -1029,6 +1031,61 @@ class ProfileMatrixTests(unittest.TestCase):
             "npm test",
         ):
             self.assertIn(token, workflow, token)
+
+
+class SubprocessEncodingTests(unittest.TestCase):
+    def test_run_command_decodes_utf8_diagnostics_under_cp1252_locale(self) -> None:
+        payload = "diagnostic \u044f \ud55c\uae00"
+        script = (
+            "import sys; payload = 'diagnostic \\u044f \\ud55c\\uae00'; "
+            "sys.stdout.buffer.write((payload + '\\n').encode('utf-8')); "
+            "sys.stderr.buffer.write(('err ' + payload + '\\n').encode('utf-8'))"
+        )
+        with mock.patch.object(
+            subprocess, "_text_encoding", return_value="cp1252", create=True
+        ):
+            result = run_gates.run_command(
+                REPO_ROOT, [sys.executable, "-c", script], timeout=60
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(payload, result.stdout)
+        self.assertIn("err " + payload, result.stderr)
+
+    def test_audited_subprocess_text_calls_specify_utf8(self) -> None:
+        audited = (
+            "scripts/ci/run_gates.py",
+            "crates/airhand-module/scripts/m0_17_harness.py",
+            "scripts/ci/m0_gate_report.py",
+            "scripts/test_string_guard.py",
+            "scripts/ci/test_rename_readiness.py",
+            "docs/prd/gen_inventory.py",
+        )
+        for rel in audited:
+            tree = ast.parse((REPO_ROOT / rel).read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                func = node.func
+                if not (
+                    isinstance(func, ast.Attribute)
+                    and func.attr == "run"
+                    and isinstance(func.value, ast.Name)
+                    and func.value.id == "subprocess"
+                ):
+                    continue
+                keywords = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+                text_kw = keywords.get("text")
+                if not (isinstance(text_kw, ast.Constant) and text_kw.value is True):
+                    continue
+                where = f"{rel}:{node.lineno}"
+                self.assertIn("encoding", keywords, where)
+                self.assertEqual(
+                    getattr(keywords["encoding"], "value", None), "utf-8", where
+                )
+                self.assertIn("errors", keywords, where)
+                self.assertEqual(
+                    getattr(keywords["errors"], "value", None), "replace", where
+                )
 
 
 if __name__ == "__main__":

@@ -242,6 +242,8 @@ def check_paths_and_commits(root: Path, text: str) -> list[str]:
                 ["git", "-C", str(root), "cat-file", "-e", f"{tok}^{{commit}}"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
             )
             if proc.returncode != 0:
                 errors.append(f"unknown commit reference: {tok}")

@@ -614,7 +614,13 @@ enum ModuleRegistryBindings {
                 "HostMsg::Bye",
                 "HostMsg::CursorImage"
             ],
-            commands: [],
+            commands: [
+                "host_m1_receive_policy_bundle",
+                "host_m1_apply_approval_outcome",
+                "host_m1_consume_grant",
+                "host_m1_release_grant",
+                "host_m1_expire_grants"
+            ],
             configKeys: ["lock_on_end"],
             actions: ["KickAll", "SetLockOnEnd"],
             advertisedActions: AdvertisedActions(host: [], controller: []),

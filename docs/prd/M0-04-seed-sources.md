@@ -37,7 +37,7 @@
 | `protocol` | value source | PRD-2 appendix C and appendix G protocol number table | Some for the 18 advertised modules; None for the 14 tombstones and 29 unassigned modules. | 18/61 Some, 43/61 None |
 | `tombstone_extension_id` | value source | PRD-2 appendix C | Some assigned id for the 14 tombstones only; None for the other 47 seeds. | 14/61 Some, 47/61 None |
 | `protocol_variants` | value source | INVENTORY sections 3, 4 and 7 | Qualified identifiers (X::Y) owned by each existing module. New modules keep the pre-entry empty list, with one M0-05 exception: files.manager and net.port-forward jointly declare SessionMode::ModuleStandalone. | 93 declared entries (92 unique) in 26/61 modules |
-| `commands` | value source | INVENTORY section 5 Tauri commands | 31 Tauri command names owned by existing modules; new modules keep the pre-entry empty list. | 31 identifiers in 9/61 modules |
+| `commands` | value source | INVENTORY section 5 Tauri commands | 36 Tauri command names owned by existing modules; new modules keep the pre-entry empty list. | 36 identifiers in 10/61 modules |
 | `config_keys` | value source | INVENTORY section 6 config keys and sections | 25 scalar keys plus 7 sections owned by existing modules; new modules keep the pre-entry empty list. | 32 identifiers in 18/61 modules |
 | `actions` | value source | INVENTORY section 5 Action variants | 21 Action variant names owned by existing modules; new modules keep the pre-entry empty list. | 21 identifiers in 14/61 modules |
 | `advertised_actions` | value source | PRD-2 appendix I | Host and controller arrays with global bit positions for the 18 advertised modules; empty lists for tombstones and non-advertised modules. | 18/61 non-empty |
@@ -64,7 +64,7 @@
 | `lifecycle_hooks` | E-03 default | PRD-1 section 7 E-03 field table | Empty list for all 61 seeds. | 0/61 non-empty (all []) |
 | `max_datagram_rate_per_sec` | value source | PRD-1 section 7 residual table; PRD-3 section 15.2 errata | Only media.mic declares Some(100); the other 60 seeds are None. Unit is datagrams per second; 100 is 2x the nominal 50 datagrams/s from 20 ms audio frames (AUDIO_FRAME_MS=20) and bounds wire traffic at 100 kB/s using datagram::MAX=1000 bytes. | 1/61 Some, 60/61 None |
 
-표의 40필드와 시드 40필드는 양방향 차집합 0건이다(생성기 `--check`가 필드 집합·선언 합집합·빈 선언을 대조한다). 선언 합계: protocol_variants 93 declared entries (92 unique), commands 31, config_keys 32, actions 21, notice_kinds 9, shared_fields 16, provisional_declarations 4, depends_on 38, permissions 20.
+표의 40필드와 시드 40필드는 양방향 차집합 0건이다(생성기 `--check`가 필드 집합·선언 합집합·빈 선언을 대조한다). 선언 합계: protocol_variants 93 declared entries (92 unique), commands 36, config_keys 32, actions 21, notice_kinds 9, shared_fields 16, provisional_declarations 4, depends_on 38, permissions 20.
 
 ## 선언 값별 원본 대조
 
@@ -81,6 +81,7 @@
 | `core.host` | `depends_on` | display.topology:Host build[Windows,Macos,Linux/Host/Host] | PRD-1 appendix H |
 | `core.host` | `permissions` | NetworkListen@Host[Windows,Macos,Linux,Ios]; NetworkListen@Agent[Windows,Macos,Linux] | PRD-1 Permission table |
 | `core.host` | `protocol_variants` | HostMsg::Hello, HostMsg::Notice, HostMsg::Cursor, HostMsg::Bye, HostMsg::CursorImage | INVENTORY sections 3, 4, 7 |
+| `core.host` | `commands` | host_m1_receive_policy_bundle, host_m1_apply_approval_outcome, host_m1_consume_grant, host_m1_release_grant, host_m1_expire_grants | INVENTORY section 5 |
 | `core.host` | `config_keys` | lock_on_end | INVENTORY section 6 |
 | `core.host` | `actions` | KickAll, SetLockOnEnd | INVENTORY section 5 |
 | `core.host` | `notice_kinds` | MissingPermissions | INVENTORY section 7 |

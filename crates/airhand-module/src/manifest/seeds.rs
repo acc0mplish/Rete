@@ -295,7 +295,13 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
                 "HostMsg::Bye".to_owned(),
                 "HostMsg::CursorImage".to_owned(),
             ],
-            commands: Vec::new(),
+            commands: vec![
+                "host_m1_receive_policy_bundle".to_owned(),
+                "host_m1_apply_approval_outcome".to_owned(),
+                "host_m1_consume_grant".to_owned(),
+                "host_m1_release_grant".to_owned(),
+                "host_m1_expire_grants".to_owned(),
+            ],
             config_keys: vec!["lock_on_end".to_owned()],
             actions: vec!["KickAll".to_owned(), "SetLockOnEnd".to_owned()],
             advertised_actions: AdvertisedActions {

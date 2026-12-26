@@ -225,6 +225,8 @@ def load_rust_pilot_targets(repo: Path | None = None) -> dict:
         cwd=root,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=180,
         env=env,
     )
@@ -1009,7 +1011,14 @@ def run_rust_seed(repo: Path, cell: dict) -> set[tuple[str, str]]:
     # a CARGO_TARGET_DIR; airhand-module has no dependencies, so this is cheap.
     env["CARGO_TARGET_DIR"] = str(repo / "target" / "m0-17-seed")
     result = subprocess.run(
-        command, cwd=repo, capture_output=True, text=True, timeout=180, env=env
+        command,
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=180,
+        env=env,
     )
     if result.returncode != 0:
         raise RuntimeError(f"seed binary failed for {cell['id']}: {result.stderr.strip()}")

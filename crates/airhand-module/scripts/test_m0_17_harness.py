@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -190,6 +191,9 @@ class OracleTests(unittest.TestCase):
             [sys.executable, str(generator), "--check"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "PYTHONUTF8": "1"},
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)

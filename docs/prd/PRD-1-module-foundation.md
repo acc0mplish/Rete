@@ -570,7 +570,7 @@ Permission 매핑 (동결): 9종 전수 × 플랫폼 축 표가 원본이며, �
 | `protocol` | 위 표 `protocol` 행 |
 | `tombstone_extension_id` | 값 원본: PRD-2 부록 C. 광고 제외(tombstone) 14종만 부록 C 배정 번호를 값으로 갖고 나머지 47종(`ui.branding` 포함)은 None |
 | `protocol_variants` | 값 원본: INVENTORY 3·4·7절(세션 variant·FileMsg·데이터그램·SessionMode·DeviceAction·Refusal)에서 그 모듈이 소유한 식별자. 없으면 빈 목록. 신규 모듈 진입 전 빈 목록 허용(시드는 빈 목록). 단, M0-05 동결에 따라 `SessionMode::ModuleStandalone`은 `files.manager`·`net.port-forward` 공동 선언으로 시드에 포함한다 |
-| `commands` | 값 원본: INVENTORY 5절 Tauri 커맨드 31종의 소유 모듈. 없으면 빈 목록 |
+| `commands` | 값 원본: INVENTORY 5절 Tauri 커맨드 36종의 소유 모듈. 없으면 빈 목록 |
 | `config_keys` | 값 원본: INVENTORY 6절 config 키 25종+섹션 7종의 소유 모듈. 없으면 빈 목록 |
 | `actions` | 값 원본: INVENTORY 5절 Action 21종의 소유 모듈. 없으면 빈 목록 |
 | `advertised_actions` | 값 원본: PRD-2 부록 I. 광고 18종은 부록 I 행의 host·controller 이름 목록 그대로, 비광고·tombstone은 빈 목록 |

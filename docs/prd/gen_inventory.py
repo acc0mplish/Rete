@@ -11,9 +11,10 @@
 
 completeness 주장 범위: 데스크톱+프로토콜 범위 (Android/iOS 네이티브와 crates/airhand-mobile 제외).
 
-경로 피복·잔여 파일·경로 실재 대조는 git 추적 파일(`git ls-files`)만 대상으로 한다.
-따라서 `.gitignore` 생성 산출물(예: `client/src/lib/riv_web.wasm`)이 작업 트리에 있든 없든
-결과가 같고, 깨끗한 체크아웃과 CI에서 동일하게 동작한다.
+경로 피복·잔여 파일·경로 실재 대조는 작업 트리에 실재하는 파일(git 추적 파일과 무시되지 않은
+untracked 파일)만 대상으로 한다. 작업 트리에서 삭제된 추적 파일(uncommitted delete)은 인덱스에
+남아 있어도 제외하고, `.gitignore` 생성 산출물(예: `client/src/lib/riv_web.wasm`)은 untracked여도
+제외하므로 깨끗한 체크아웃과 CI에서 동일하게 동작한다.
 """
 import json
 from fnmatch import fnmatchcase
@@ -40,7 +41,7 @@ DENOMINATORS = {
     "session_mode": 7,
     "device_action": 4,
     "refusal": 6,
-    "commands": 31,
+    "commands": 36,
     "config_scalar_keys": 25,
     "config_sections": 7,
     "actions": 21,
@@ -210,6 +211,7 @@ core.proto: ModuleControl ModuleBulk CapabilityUpdate ApprovalNotice ApprovalCan
 """
 COMMANDS = """
 core.ui-shell: console_url set_language set_theme host_state app_action set_fullscreen window_fullscreen warp_pointer server_config set_server_config set_relays
+core.host: host_m1_receive_policy_bundle host_m1_apply_approval_outcome host_m1_consume_grant host_m1_release_grant host_m1_expire_grants
 system.wallpaper: wallpaper_load wallpaper_save
 media.audio: set_play_remote_sound
 terminal: read_terminal
@@ -817,11 +819,21 @@ def check_appendix_d(inventory_text, ex, appendix_rows):
 
 
 def tracked_files():
-    """git이 추적하는 저장소 상대 경로 목록. 생성 산출물 같은 untracked 파일은 제외한다."""
+    """작업 트리에 실재하는 저장소 상대 경로 목록.
+
+    git 추적 파일과 무시되지 않은 untracked 파일을 포함하되, 인덱스에 남아 있어도
+    작업 트리에서 삭제된 파일(uncommitted delete)과 `.gitignore` 생성 산출물은 제외한다.
+    """
     out = subprocess.run(
-        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
     ).stdout
-    return [f for f in out.split("\0") if f]
+    return [f for f in out.split("\0") if f and (ROOT / f).exists()]
 
 
 def source_files():

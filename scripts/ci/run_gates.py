@@ -41,6 +41,7 @@ def run_command(
 ) -> subprocess.CompletedProcess[str]:
     full_env = dict(os.environ)
     full_env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+    full_env.setdefault("PYTHONUTF8", "1")
     if env:
         full_env.update(env)
     return subprocess.run(
@@ -49,6 +50,8 @@ def run_command(
         env=full_env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
     )
 
@@ -85,7 +88,7 @@ def gate_plan(gate_id: str, root: Path, args: argparse.Namespace, out_dir: Path)
             patterns = [
                 r"OK 미매핑 0건",
                 r"분모: 세션 variant 60",
-                r"분모: Tauri 커맨드 31",
+                r"분모: Tauri 커맨드 36",
             ]
         else:
             patterns = [
