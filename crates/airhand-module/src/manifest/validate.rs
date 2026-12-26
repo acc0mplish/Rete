@@ -100,6 +100,8 @@ pub enum ManifestRule {
     AssetOrService,
     /// `audit_events` declarations.
     AuditEvents,
+    /// `max_datagram_rate_per_sec` must match the PRD-3 section 15.2 rule.
+    DatagramRateCap,
 }
 
 /// Manifest validation failure.
@@ -234,6 +236,7 @@ pub fn validate_manifest_in(
     validate_session_modes(manifest)?;
     validate_permissions(manifest, spec.is_some())?;
     validate_protocol(manifest, spec, synthetic_ext)?;
+    validate_datagram_rate_cap(manifest)?;
     validate_advertised_actions(manifest, spec.is_some())?;
     validate_depends_on(manifest)?;
     validate_role_code_paths(manifest)?;
@@ -775,6 +778,30 @@ fn validate_protocol(
                 );
             }
         }
+    }
+    Ok(())
+}
+
+fn validate_datagram_rate_cap(manifest: &ModuleManifest) -> Result<(), ManifestError> {
+    // PRD-3 section 15.2 requires the mic module to declare a datagram rate
+    // cap. PRD-1 section 7 freezes the M1 encoding and default value:
+    // `media.mic` declares Some(100) and every other module None.
+    if manifest.max_datagram_rate_per_sec == Some(0) {
+        fail!(
+            ManifestRule::DatagramRateCap,
+            manifest,
+            "max_datagram_rate_per_sec must be positive when declared; use None for no declaration"
+        );
+    }
+    let expected = catalog::max_datagram_rate_per_sec(manifest.id.as_str());
+    if manifest.max_datagram_rate_per_sec != expected {
+        fail!(
+            ManifestRule::DatagramRateCap,
+            manifest,
+            "max_datagram_rate_per_sec {:?} differs from the frozen rule {:?}",
+            manifest.max_datagram_rate_per_sec,
+            expected
+        );
     }
     Ok(())
 }

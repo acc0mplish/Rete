@@ -325,7 +325,7 @@ enum ModuleRegistryBindings {
         let platforms: [Platform]
     }
 
-    /** Generated compile-time manifest entry (39 fields). */
+    /** Generated compile-time manifest entry (40 fields). */
     struct ModuleManifest: Equatable {
         let schemaVersion: Int
         let id: ModuleId
@@ -366,6 +366,7 @@ enum ModuleRegistryBindings {
         let uiSurfaces: [UiSurface]
         let auditEvents: [AuditEventKind]
         let lifecycleHooks: [LifecycleHook]
+        let maxDatagramRatePerSec: Int?
     }
 
     /** Explicit compile-time registry declared by an app binding. */
@@ -488,7 +489,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -559,7 +561,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -646,7 +649,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -731,7 +735,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -798,7 +803,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -875,7 +881,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -960,7 +967,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -1043,7 +1051,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -1101,7 +1110,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -1167,7 +1177,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -1225,7 +1236,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -1283,7 +1295,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -1356,7 +1369,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -1422,7 +1436,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -1480,7 +1495,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -1591,7 +1607,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -1696,7 +1713,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: 100
         )
     }
 
@@ -1783,7 +1801,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -1859,7 +1878,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -1954,7 +1974,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -2037,7 +2058,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -2120,7 +2142,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -2208,7 +2231,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -2298,7 +2322,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -2381,7 +2406,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -2495,7 +2521,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -2616,7 +2643,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -2667,7 +2695,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -2732,7 +2761,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -2790,7 +2820,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -2873,7 +2904,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -2937,7 +2969,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -3003,7 +3036,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -3078,7 +3112,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -3150,7 +3185,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -3208,7 +3244,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -3272,7 +3309,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -3334,7 +3372,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -3402,7 +3441,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -3460,7 +3500,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -3518,7 +3559,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -3576,7 +3618,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -3638,7 +3681,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -3709,7 +3753,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -3767,7 +3812,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -3825,7 +3871,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -3883,7 +3930,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -3949,7 +3997,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -4000,7 +4049,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -4051,7 +4101,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -4102,7 +4153,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -4179,7 +4231,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -4230,7 +4283,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -4281,7 +4335,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -4342,7 +4397,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -4403,7 +4459,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -4464,7 +4521,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -4525,7 +4583,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -4576,7 +4635,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -4627,7 +4687,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 
@@ -4678,7 +4739,8 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: []
+            lifecycleHooks: [],
+            maxDatagramRatePerSec: nil
         )
     }
 

@@ -234,6 +234,7 @@ fn manifest_shape_covers_every_schema_field() {
         ui_surfaces: vec![UiSurface::Settings],
         audit_events: vec![AuditEventKind::Session, AuditEventKind::Module],
         lifecycle_hooks: vec![LifecycleHook::OnEnable, LifecycleHook::OnDisable],
+        max_datagram_rate_per_sec: None,
     };
 
     assert_eq!(manifest.id.as_str(), "terminal");

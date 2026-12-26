@@ -1250,6 +1250,25 @@ pub fn default_enabled(id: &str) -> Option<bool> {
     })
 }
 
+/// Frozen M1 safe default for the `media.mic` datagram rate cap.
+///
+/// The mic path sends one 20 ms Opus frame per datagram (`AUDIO_FRAME_MS`),
+/// which is 50 datagrams/second nominally. The cap allows 2x headroom for
+/// capture scheduling jitter and clock drift while bounding worst-case wire
+/// bytes at 100 x `datagram::MAX` (1000 B) = 100 kB/s.
+pub const MEDIA_MIC_MAX_DATAGRAM_RATE_PER_SEC: u32 = 100;
+
+/// Returns the frozen `max_datagram_rate_per_sec` value for a catalog module.
+///
+/// Only `media.mic` declares a cap (PRD-3 section 15.2); every other module
+/// returns `None`.
+pub fn max_datagram_rate_per_sec(id: &str) -> Option<u32> {
+    match id {
+        "media.mic" => Some(MEDIA_MIC_MAX_DATAGRAM_RATE_PER_SEC),
+        _ => None,
+    }
+}
+
 /// Returns the frozen `read_only_semantics` table entry, if any.
 pub fn read_only_semantics(id: &str) -> Option<ReadOnlyKind> {
     match id {

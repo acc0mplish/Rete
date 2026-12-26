@@ -209,7 +209,7 @@ pub struct RegistryServiceRef {
     pub platforms: &'static [Platform],
 }
 
-/// Generated compile-time manifest entry (39 frozen fields).
+/// Generated compile-time manifest entry (40 frozen fields).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RegistryEntry {
     /// Manifest schema version.
@@ -290,6 +290,8 @@ pub struct RegistryEntry {
     pub audit_events: &'static [AuditEventKind],
     /// Lifecycle hooks.
     pub lifecycle_hooks: &'static [LifecycleHook],
+    /// Datagram rate cap in datagrams per second; `Some` only on `media.mic`.
+    pub max_datagram_rate_per_sec: Option<u32>,
 }
 
 /// Explicit compile-time registry declared by an app.

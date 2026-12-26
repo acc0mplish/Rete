@@ -332,7 +332,7 @@ object ModuleRegistryBindings {
         class KeepDays(val days: Int) : DataRetention()
     }
 
-    /** Generated compile-time manifest entry (39 fields). */
+    /** Generated compile-time manifest entry (40 fields). */
     class ModuleManifest(
         val schemaVersion: Int,
         val id: ModuleId,
@@ -373,6 +373,7 @@ object ModuleRegistryBindings {
         val uiSurfaces: List<UiSurface>,
         val auditEvents: List<AuditEventKind>,
         val lifecycleHooks: List<LifecycleHook>,
+        val maxDatagramRatePerSec: Int?,
     )
 
     /** Resolves a generated manifest entry by compile-time identifier. */
@@ -488,6 +489,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module1(): ModuleManifest = ModuleManifest(
@@ -570,6 +572,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module2(): ModuleManifest = ModuleManifest(
@@ -665,6 +668,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module3(): ModuleManifest = ModuleManifest(
@@ -769,6 +773,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module4(): ModuleManifest = ModuleManifest(
@@ -846,6 +851,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module5(): ModuleManifest = ModuleManifest(
@@ -931,6 +937,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module6(): ModuleManifest = ModuleManifest(
@@ -1035,6 +1042,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module7(): ModuleManifest = ModuleManifest(
@@ -1128,6 +1136,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module8(): ModuleManifest = ModuleManifest(
@@ -1186,6 +1195,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module9(): ModuleManifest = ModuleManifest(
@@ -1263,6 +1273,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module10(): ModuleManifest = ModuleManifest(
@@ -1332,6 +1343,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module11(): ModuleManifest = ModuleManifest(
@@ -1388,6 +1400,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module12(): ModuleManifest = ModuleManifest(
@@ -1476,6 +1489,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module13(): ModuleManifest = ModuleManifest(
@@ -1564,6 +1578,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module14(): ModuleManifest = ModuleManifest(
@@ -1620,6 +1635,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module15(): ModuleManifest = ModuleManifest(
@@ -1760,6 +1776,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module16(): ModuleManifest = ModuleManifest(
@@ -1895,6 +1912,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = 100,
         )
 
     private fun module17(): ModuleManifest = ModuleManifest(
@@ -1988,6 +2006,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module18(): ModuleManifest = ModuleManifest(
@@ -2072,6 +2091,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module19(): ModuleManifest = ModuleManifest(
@@ -2177,6 +2197,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module20(): ModuleManifest = ModuleManifest(
@@ -2265,6 +2286,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module21(): ModuleManifest = ModuleManifest(
@@ -2353,6 +2375,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module22(): ModuleManifest = ModuleManifest(
@@ -2445,6 +2468,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module23(): ModuleManifest = ModuleManifest(
@@ -2557,6 +2581,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module24(): ModuleManifest = ModuleManifest(
@@ -2655,6 +2680,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module25(): ModuleManifest = ModuleManifest(
@@ -2784,6 +2810,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module26(): ModuleManifest = ModuleManifest(
@@ -2917,6 +2944,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module27(): ModuleManifest = ModuleManifest(
@@ -2981,6 +3009,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module28(): ModuleManifest = ModuleManifest(
@@ -3050,6 +3079,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module29(): ModuleManifest = ModuleManifest(
@@ -3112,6 +3142,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module30(): ModuleManifest = ModuleManifest(
@@ -3219,6 +3250,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module31(): ModuleManifest = ModuleManifest(
@@ -3288,6 +3320,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module32(): ModuleManifest = ModuleManifest(
@@ -3352,6 +3385,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module33(): ModuleManifest = ModuleManifest(
@@ -3431,6 +3465,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module34(): ModuleManifest = ModuleManifest(
@@ -3507,6 +3542,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module35(): ModuleManifest = ModuleManifest(
@@ -3563,6 +3599,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module36(): ModuleManifest = ModuleManifest(
@@ -3625,6 +3662,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module37(): ModuleManifest = ModuleManifest(
@@ -3685,6 +3723,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module38(): ModuleManifest = ModuleManifest(
@@ -3751,6 +3790,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module39(): ModuleManifest = ModuleManifest(
@@ -3807,6 +3847,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module40(): ModuleManifest = ModuleManifest(
@@ -3865,6 +3906,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module41(): ModuleManifest = ModuleManifest(
@@ -3921,6 +3963,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module42(): ModuleManifest = ModuleManifest(
@@ -3981,6 +4024,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module43(): ModuleManifest = ModuleManifest(
@@ -4055,6 +4099,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module44(): ModuleManifest = ModuleManifest(
@@ -4117,6 +4162,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module45(): ModuleManifest = ModuleManifest(
@@ -4173,6 +4219,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module46(): ModuleManifest = ModuleManifest(
@@ -4229,6 +4276,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module47(): ModuleManifest = ModuleManifest(
@@ -4293,6 +4341,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module48(): ModuleManifest = ModuleManifest(
@@ -4349,6 +4398,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module49(): ModuleManifest = ModuleManifest(
@@ -4405,6 +4455,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module50(): ModuleManifest = ModuleManifest(
@@ -4461,6 +4512,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module51(): ModuleManifest = ModuleManifest(
@@ -4559,6 +4611,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module52(): ModuleManifest = ModuleManifest(
@@ -4615,6 +4668,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module53(): ModuleManifest = ModuleManifest(
@@ -4671,6 +4725,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module54(): ModuleManifest = ModuleManifest(
@@ -4750,6 +4805,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module55(): ModuleManifest = ModuleManifest(
@@ -4829,6 +4885,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module56(): ModuleManifest = ModuleManifest(
@@ -4902,6 +4959,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module57(): ModuleManifest = ModuleManifest(
@@ -4978,6 +5036,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module58(): ModuleManifest = ModuleManifest(
@@ -5034,6 +5093,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module59(): ModuleManifest = ModuleManifest(
@@ -5090,6 +5150,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     private fun module60(): ModuleManifest = ModuleManifest(
@@ -5146,6 +5207,7 @@ object ModuleRegistryBindings {
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
             lifecycleHooks = emptyList(),
+            maxDatagramRatePerSec = null,
         )
 
     /** The 61 generated manifest entries in manifest declaration order. */

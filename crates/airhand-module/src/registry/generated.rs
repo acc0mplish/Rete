@@ -470,6 +470,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -551,6 +552,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -641,6 +643,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -736,6 +739,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -800,6 +804,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -878,6 +883,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -973,6 +979,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -1059,6 +1066,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -1116,6 +1124,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -1186,6 +1195,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -1248,6 +1258,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -1303,6 +1314,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -1380,6 +1392,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -1457,6 +1470,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -1512,6 +1526,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -1641,6 +1656,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -1759,6 +1775,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: Some(100),
     },
     RegistryEntry {
         schema_version: 1,
@@ -1851,6 +1868,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -1928,6 +1946,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -2032,6 +2051,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -2119,6 +2139,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -2206,6 +2227,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -2288,6 +2310,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -2386,6 +2409,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -2473,6 +2497,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -2591,6 +2616,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -2719,6 +2745,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -2776,6 +2803,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -2838,6 +2866,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -2893,6 +2922,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -2986,6 +3016,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -3054,6 +3085,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -3117,6 +3149,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -3189,6 +3222,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -3264,6 +3298,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -3319,6 +3354,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -3382,6 +3418,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -3441,6 +3478,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -3506,6 +3544,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -3563,6 +3602,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -3620,6 +3660,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -3675,6 +3716,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -3734,6 +3776,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -3807,6 +3850,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -3868,6 +3912,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -3923,6 +3968,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -3978,6 +4024,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -4041,6 +4088,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -4096,6 +4144,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -4151,6 +4200,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -4206,6 +4256,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -4297,6 +4348,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -4352,6 +4404,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -4407,6 +4460,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -4479,6 +4533,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -4551,6 +4606,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -4623,6 +4679,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -4698,6 +4755,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -4753,6 +4811,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -4808,6 +4867,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
         schema_version: 1,
@@ -4863,6 +4923,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         ui_surfaces: &[],
         audit_events: &[],
         lifecycle_hooks: &[],
+        max_datagram_rate_per_sec: None,
     },
 ];
 

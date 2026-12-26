@@ -24,6 +24,7 @@ fn seed(id: &str) -> ModuleManifest {
 fn minimal_advertised(id: &str, extension_id: u16, priority: u8) -> ModuleManifest {
     let mut manifest = seed("media.mic");
     manifest.id = id.into();
+    manifest.max_datagram_rate_per_sec = None;
     manifest.roles = vec![Role::Host];
     manifest.platforms.host = vec![Platform::Windows];
     manifest.platforms.controller.clear();

@@ -130,6 +130,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -232,6 +233,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -337,6 +339,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -454,6 +457,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -545,6 +549,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -640,6 +645,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -752,6 +758,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -857,6 +864,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -920,6 +928,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -999,6 +1008,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -1070,6 +1080,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -1128,6 +1139,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -1222,6 +1234,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -1316,6 +1329,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -1374,6 +1388,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -1534,6 +1549,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -1675,6 +1691,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: Some(100),
         },
         ModuleManifest {
             schema_version: 1,
@@ -1774,6 +1791,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -1858,6 +1876,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -1971,6 +1990,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -2087,6 +2107,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -2179,6 +2200,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -2275,6 +2297,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -2399,6 +2422,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -2510,6 +2534,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -2659,6 +2684,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -2806,6 +2832,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -2879,6 +2906,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -2950,6 +2978,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -3021,6 +3050,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -3135,6 +3165,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -3208,6 +3239,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -3276,6 +3308,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -3405,6 +3438,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -3490,6 +3524,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -3548,6 +3583,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -3615,6 +3651,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -3677,6 +3714,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -3745,6 +3783,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -3808,6 +3847,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -3871,6 +3911,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -3929,6 +3970,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -3991,6 +4033,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -4069,6 +4112,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -4131,6 +4175,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -4192,6 +4237,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -4253,6 +4299,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -4321,6 +4368,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -4379,6 +4427,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -4437,6 +4486,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -4495,6 +4545,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -4606,6 +4657,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -4664,6 +4716,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -4722,6 +4775,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -4803,6 +4857,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -4884,6 +4939,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -4959,6 +5015,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -5038,6 +5095,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -5096,6 +5154,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -5154,6 +5213,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
             schema_version: 1,
@@ -5212,6 +5272,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
             lifecycle_hooks: Vec::new(),
+            max_datagram_rate_per_sec: None,
         },
     ]
 }

@@ -182,6 +182,7 @@ fn to_manifest(entry: &RegistryEntry) -> ModuleManifest {
         ui_surfaces: entry.ui_surfaces.to_vec(),
         audit_events: entry.audit_events.to_vec(),
         lifecycle_hooks: entry.lifecycle_hooks.to_vec(),
+        max_datagram_rate_per_sec: entry.max_datagram_rate_per_sec,
     }
 }
 

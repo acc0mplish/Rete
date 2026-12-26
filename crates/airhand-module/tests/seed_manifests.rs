@@ -7,7 +7,7 @@ use std::path::Path;
 
 use airhand_module::manifest::{catalog, seeds, *};
 
-const SCHEMA_FIELDS: [&str; 39] = [
+const SCHEMA_FIELDS: [&str; 40] = [
     "schema_version",
     "id",
     "version",
@@ -47,6 +47,7 @@ const SCHEMA_FIELDS: [&str; 39] = [
     "ui_surfaces",
     "audit_events",
     "lifecycle_hooks",
+    "max_datagram_rate_per_sec",
 ];
 
 const EXPECTED_ADVERTISED: [(&str, u16); 18] = [
@@ -414,7 +415,7 @@ fn shared_fields_owner_mapping_follows_prd1_section4_rule() {
 }
 
 #[test]
-fn field_source_table_covers_all_39_fields_without_empty_rows() {
+fn field_source_table_covers_all_40_fields_without_empty_rows() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/prd/M0-04-seed-sources.md");
     let document = fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
@@ -451,7 +452,7 @@ fn field_source_table_covers_all_39_fields_without_empty_rows() {
         fields.push(field);
     }
     assert_eq!(fields, SCHEMA_FIELDS);
-    assert_eq!(fields.len(), 39);
+    assert_eq!(fields.len(), 40);
 
     // Gate decisions and assumptions must be explicit for consumers.
     assert!(document.contains("## M0 gate decisions and assumptions"));
@@ -520,4 +521,38 @@ fn synthetic_test_build_modules_match_appendix_c_and_g_in_test_mode() {
             "{id} must not validate in release mode"
         );
     }
+}
+
+#[test]
+fn media_mic_declares_datagram_rate_cap_and_other_seeds_do_not() {
+    let manifests = seeds::seed_manifests();
+    let capped: Vec<(&str, u32)> = manifests
+        .iter()
+        .filter_map(|manifest| {
+            manifest
+                .max_datagram_rate_per_sec
+                .map(|cap| (manifest.id.as_str(), cap))
+        })
+        .collect();
+    assert_eq!(
+        capped,
+        vec![("media.mic", catalog::MEDIA_MIC_MAX_DATAGRAM_RATE_PER_SEC)]
+    );
+    assert_eq!(capped[0].1, 100);
+
+    for manifest in &manifests {
+        if manifest.id.as_str() != "media.mic" {
+            assert_eq!(
+                manifest.max_datagram_rate_per_sec, None,
+                "{} must keep the datagram rate cap None",
+                manifest.id
+            );
+        }
+    }
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/prd/M0-04-seed-sources.md");
+    let document = fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+    assert!(document.contains("| M0-04-4 | `max_datagram_rate_per_sec` is an M1 schema errata"));
+    assert!(document.contains("| `media.mic` | `max_datagram_rate_per_sec` | 100 | PRD-1 residual + PRD-3 section 15.2 errata |"));
 }

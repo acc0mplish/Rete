@@ -845,6 +845,7 @@ fn independent_terminal_fixture_passes_without_catalog_oracle() {
             airhand_module::audit::AuditEventKind::Module,
         ],
         lifecycle_hooks: Vec::new(),
+        max_datagram_rate_per_sec: None,
     };
 
     manifest

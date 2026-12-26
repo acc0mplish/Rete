@@ -1168,3 +1168,44 @@ fn synthetic_test_modules_are_validated_by_extension_only_in_test_mode() {
         ManifestRule::SessionModes
     );
 }
+
+#[test]
+fn datagram_rate_cap_is_declared_only_by_media_mic() {
+    let mic = valid_manifest("media.mic");
+    assert_eq!(
+        mic.max_datagram_rate_per_sec,
+        Some(catalog::MEDIA_MIC_MAX_DATAGRAM_RATE_PER_SEC)
+    );
+    assert_eq!(mic.max_datagram_rate_per_sec, Some(100));
+    assert!(mic.validate().is_ok());
+
+    let mut missing = valid_manifest("media.mic");
+    missing.max_datagram_rate_per_sec = None;
+    assert_rule(&missing, ManifestRule::DatagramRateCap);
+
+    for cap in [Some(0), Some(50), Some(99), Some(101), Some(u32::MAX)] {
+        let mut wrong = valid_manifest("media.mic");
+        wrong.max_datagram_rate_per_sec = cap;
+        assert_rule(&wrong, ManifestRule::DatagramRateCap);
+    }
+
+    for spec in catalog::module_specs() {
+        if spec.id == "media.mic" {
+            continue;
+        }
+        let manifest = valid_manifest(spec.id);
+        assert_eq!(
+            manifest.max_datagram_rate_per_sec, None,
+            "{} must not declare a datagram rate cap",
+            spec.id
+        );
+        assert!(
+            manifest.validate().is_ok(),
+            "{} non-mic baseline must validate",
+            spec.id
+        );
+        let mut bad = manifest;
+        bad.max_datagram_rate_per_sec = Some(100);
+        assert_rule(&bad, ManifestRule::DatagramRateCap);
+    }
+}

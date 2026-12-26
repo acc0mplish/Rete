@@ -68,6 +68,7 @@ pub fn valid_manifest(id: &str) -> ModuleManifest {
         ui_surfaces: Vec::new(),
         audit_events: Vec::new(),
         lifecycle_hooks: Vec::new(),
+        max_datagram_rate_per_sec: catalog::max_datagram_rate_per_sec(id),
     }
 }
 

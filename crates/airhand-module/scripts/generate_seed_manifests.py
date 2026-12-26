@@ -4,7 +4,7 @@
 The frozen PRD documents are the value sources:
 
 * PRD-1 section 7: 61-module kind/roles/platforms table, residual field rules,
-  Permission table, 39-field schema and E-03 default table, settings schema,
+  Permission table, 40-field schema and E-03 default table, settings schema,
   provisional ownership table and appendix H dependency table.
 * PRD-2 appendices C/G/I: extension_id assignments, tombstones, protocol
   numbers and advertised action arrays.
@@ -132,6 +132,7 @@ SCHEMA_FIELDS = [
     "ui_surfaces",
     "audit_events",
     "lifecycle_hooks",
+    "max_datagram_rate_per_sec",
 ]
 
 # Scalar config key -> SettingKind mapping derived from the existing
@@ -162,6 +163,12 @@ SETTING_KINDS = {
     "vaapi_device": {"kind": "String", "max_bytes": 256},
     "virtual_display_gpu": {"kind": "String", "max_bytes": 256},
     "wayland_mode": {"kind": "Enum", "values": ["portal", "remember", "wlr"]},
+}
+
+# PRD-3 section 15.2 errata: mic declares a datagram rate cap. The M1 safe
+# default is 2x the nominal 50 datagrams/s from 20 ms Opus frames.
+MAX_DATAGRAM_RATE_PER_SEC = {
+    "media.mic": 100,
 }
 
 READ_ONLY = {
@@ -1045,6 +1052,9 @@ def build_seeds() -> tuple[list[dict], dict]:
                 "ui_surfaces": [],
                 "audit_events": [],
                 "lifecycle_hooks": [],
+                "max_datagram_rate_per_sec": MAX_DATAGRAM_RATE_PER_SEC.get(
+                    module_id
+                ),
             }
         )
 
@@ -1240,6 +1250,17 @@ def validate_and_measure(seeds: list[dict], meta: dict) -> dict:
         fail("PRD-3 section 10 free-module statement not found")
     if "`ui.branding` 하나만 검사" not in PRD3:
         fail("PRD-3 section 10 single grant statement not found")
+
+    # PRD-3 section 15.2 errata: media.mic declares max_datagram_rate_per_sec.
+    capped = [
+        (seed["id"], seed["max_datagram_rate_per_sec"])
+        for seed in seeds
+        if seed["max_datagram_rate_per_sec"] is not None
+    ]
+    if capped != [("media.mic", 100)]:
+        fail(f"max_datagram_rate_per_sec declaration must be media.mic=100, got {capped}")
+    if "max_datagram_rate_per_sec" not in PRD1 or "max_datagram_rate_per_sec" not in PRD3:
+        fail("PRD schema errata for max_datagram_rate_per_sec missing")
 
     # Settings schema scalar config key rule.
     scalar_total = 0
@@ -1568,6 +1589,12 @@ FIELD_SOURCES = [
         "PRD-1 section 7 E-03 field table",
         "Empty list for all 61 seeds.",
     ),
+    (
+        "max_datagram_rate_per_sec",
+        "value source",
+        "PRD-1 section 7 residual table; PRD-3 section 15.2 errata",
+        "Only media.mic declares Some(100); the other 60 seeds are None. Unit is datagrams per second; 100 is 2x the nominal 50 datagrams/s from 20 ms audio frames (AUDIO_FRAME_MS=20) and bounds wire traffic at 100 kB/s using datagram::MAX=1000 bytes.",
+    ),
 ]
 
 
@@ -1591,6 +1618,7 @@ DECL_SOURCES = {
     "role_code_paths": "PRD-1 section 7 + INVENTORY section 2",
     "policy_tags": "PRD-3 section 9 reverse map",
     "settings_schema": "PRD-1 settings schema + config.rs",
+    "max_datagram_rate_per_sec": "PRD-1 residual + PRD-3 section 15.2 errata",
 }
 
 
@@ -1665,7 +1693,7 @@ def render_doc(seeds: list[dict], meta: dict, totals: dict) -> str:
         "",
         "이 문서는 `crates/airhand-module/scripts/generate_seed_manifests.py`가 생성한다. 손으로 고치지 말고 생성기를 실행한다.",
         "",
-        "- 범위: PRD-1 7장 61종 매니페스트 전 39필드 시드.",
+        "- 범위: PRD-1 7장 61종 매니페스트 전 40필드 시드.",
         "- 시드 산출물: `crates/airhand-module/seeds/manifests.json`, `crates/airhand-module/src/manifest/seeds.rs`.",
         "- 원본: PRD-1 4·6·7장과 부록 H, PRD-2 부록 C·G·I, PRD-3 9·10장, `docs/prd/INVENTORY.md` 2~7절, E-03 기본값 표.",
         "- 재현: `python3 crates/airhand-module/scripts/generate_seed_manifests.py --check`.",
@@ -1678,8 +1706,9 @@ def render_doc(seeds: list[dict], meta: dict, totals: dict) -> str:
         f"| M0-04-1 | Existing monorepo workspace packages are not per-module packages; the E-03 fallback `version = \"{SEED_VERSION}\"` applies to all 61 seeds. | `Cargo.toml` `[workspace.package] version = \"{meta['workspace_version']}\"` is a monorepo package version; no per-module Cargo.toml or package.json exists at M0-04. Consumers must treat `version = \"{SEED_VERSION}\"` as an M0 gate assumption; per-module packaging in M2 revisits this under the E-03 rule. |",
         f"| M0-04-2 | `shared_fields.record = \"{SHARED_FIELD_RECORD}\"` and `shared_fields.version = {SHARED_FIELD_VERSION}` are frozen by M0. | `[[device]]` is the address-book record in INVENTORY section 6 and PRD-1 section 4. No per-record manifest exists yet, so version {SHARED_FIELD_VERSION} is the initial M0 record version assumption; the first consumer (M1 pairing, M2 address book) keeps it or declares an explicit migration. |",
         f"| M0-04-3 | Four provisional address-book fields (`quality`, `mouse`, `swap_ctrl_command`, `view_style`) are declared by `devices.address-book.shared_fields` (12 fields total) while ownership is marked by `core.controller.provisional_declarations`; `core.controller.shared_fields` is empty. | PRD-1 section 4 line {meta['shared_field_rule_line']} provisional declaration rule: `devices.address-book` declares them in `shared_fields[]`, owner module is `core.controller`, and `core.controller` lists them in `provisional_declarations[]`. |",
+        "| M0-04-4 | `max_datagram_rate_per_sec` is an M1 schema errata for PRD-3 section 15.2 and is frozen to `Some(100)` on `media.mic` only (None for the other 60 seeds). | PRD-3 section 15.2 requires the mic module to declare a datagram rate cap; the base 39-field schema had no such field. The manifest adds `max_datagram_rate_per_sec: Option<u32>` in datagrams/second. 100 is 2x the nominal 50 datagrams/s from 20 ms Opus frames (`AUDIO_FRAME_MS=20`), covering capture scheduling jitter and clock drift while bounding wire bytes at 100 x 1000 B (`datagram::MAX`) = 100 kB/s. Validation rejects Some(0) and any value differing from the catalog rule. |",
         "",
-        "## 필드별 값 원본 표 (39필드 전수)",
+        "## 필드별 값 원본 표 (40필드 전수)",
         "",
         "`Basis`는 값 원본(`value source`), E-03 기본값(`E-03 default`), 둘 다(`value source + E-03 default`), 또는 값 원본에 M0 게이트 가정이 결합된 경우(`value source + assumption`)를 표시한다. `Seed coverage`는 생성된 61종 시드에서 집계한 값이다.",
         "",
@@ -1720,7 +1749,7 @@ def render_doc(seeds: list[dict], meta: dict, totals: dict) -> str:
                     )
                 else:
                     coverage = f"{total} identifiers in {nonempty}/61 modules"
-        elif field in ("entitlement", "tombstone_extension_id", "protocol", "read_only_semantics", "settings_schema", "coalesce_key", "migration"):
+        elif field in ("entitlement", "tombstone_extension_id", "protocol", "read_only_semantics", "settings_schema", "coalesce_key", "migration", "max_datagram_rate_per_sec"):
             nonnull = sum(1 for value in values if value is not None)
             coverage = f"{nonnull}/61 Some, {61 - nonnull}/61 None"
         elif field in ("advertised_actions",):
@@ -1779,7 +1808,7 @@ def render_doc(seeds: list[dict], meta: dict, totals: dict) -> str:
     )
     lines += [
         "",
-        f"표의 39필드와 시드 39필드는 양방향 차집합 0건이다(생성기 `--check`가 필드 집합·선언 합집합·빈 선언을 대조한다). "
+        f"표의 40필드와 시드 40필드는 양방향 차집합 0건이다(생성기 `--check`가 필드 집합·선언 합집합·빈 선언을 대조한다). "
         f"선언 합계: protocol_variants {totals['protocol_variants']} declared entries ({protocol_variant_unique} unique), commands {totals['commands']}, "
         f"config_keys {totals['config_keys']}, actions {totals['actions']}, notice_kinds {totals['notice_kinds']}, "
         f"shared_fields {totals['shared_fields']}, provisional_declarations {totals['provisional_declarations']}, "
@@ -1811,6 +1840,7 @@ def render_doc(seeds: list[dict], meta: dict, totals: dict) -> str:
         "role_code_paths",
         "policy_tags",
         "settings_schema",
+        "max_datagram_rate_per_sec",
     ]
     for seed in seeds:
         for field in decl_fields:
@@ -2036,6 +2066,11 @@ def render_rust(seeds: list[dict]) -> str:
             else f"Some(ReadOnlyKind::{seed['read_only_semantics']})"
         )
         migration = "None"
+        datagram_cap = (
+            "None"
+            if seed["max_datagram_rate_per_sec"] is None
+            else f"Some({seed['max_datagram_rate_per_sec']})"
+        )
         lines += [
             "        ModuleManifest {",
             f"            schema_version: {seed['schema_version']},",
@@ -2091,6 +2126,7 @@ def render_rust(seeds: list[dict]) -> str:
             "            ui_surfaces: Vec::new(),",
             "            audit_events: Vec::new(),",
             "            lifecycle_hooks: Vec::new(),",
+            f"            max_datagram_rate_per_sec: {datagram_cap},",
             "        },",
         ]
     lines += [
@@ -2197,6 +2233,7 @@ def check_doc_bidirectional(doc: str, seeds: list[dict]) -> None:
         "role_code_paths",
         "policy_tags",
         "settings_schema",
+        "max_datagram_rate_per_sec",
     ]
     for seed in seeds:
         for field in decl_fields:
@@ -2226,8 +2263,8 @@ def main() -> int:
     ]
     if doc_fields != SCHEMA_FIELDS:
         fail("FIELD_SOURCES order/name mismatch with SCHEMA_FIELDS")
-    if len(set(doc_fields)) != 39:
-        fail("FIELD_SOURCES must have 39 unique fields")
+    if len(set(doc_fields)) != 40:
+        fail("FIELD_SOURCES must have 40 unique fields")
     check_doc_bidirectional(doc, seeds)
     rust = format_rust(render_rust(seeds))
     payload = json_text(seeds)
@@ -2256,7 +2293,7 @@ def main() -> int:
         if mismatches:
             fail("; ".join(mismatches))
         print(
-            f"OK: 61 seed manifests, 39 field sources, "
+            f"OK: 61 seed manifests, 40 field sources, "
             f"{totals['protocol_variants']} protocol_variants, "
             f"{totals['commands']} commands, {totals['config_keys']} config_keys, "
             f"{totals['actions']} actions, {totals['notice_kinds']} notice_kinds, "
@@ -2271,7 +2308,7 @@ def main() -> int:
         path.write_text(content, encoding="utf-8")
         print(f"wrote {path.relative_to(ROOT)}")
     print(
-        f"OK: 61 seed manifests, 39 field sources, "
+        f"OK: 61 seed manifests, 40 field sources, "
         f"{totals['protocol_variants']} protocol_variants, "
         f"{totals['commands']} commands, {totals['config_keys']} config_keys, "
         f"{totals['actions']} actions, {totals['notice_kinds']} notice_kinds, "

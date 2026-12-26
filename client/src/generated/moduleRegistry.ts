@@ -257,6 +257,7 @@ export interface ModuleManifest {
   readonly uiSurfaces: readonly UiSurface[];
   readonly auditEvents: readonly AuditEventKind[];
   readonly lifecycleHooks: readonly LifecycleHook[];
+  readonly maxDatagramRatePerSec: number | null;
 }
 
 export const REGISTRY: readonly ModuleManifest[] = [
@@ -354,6 +355,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -422,6 +424,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -496,6 +499,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -578,6 +582,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -642,6 +647,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -716,6 +722,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -798,6 +805,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -878,6 +886,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -926,6 +935,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -989,6 +999,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -1044,6 +1055,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -1099,6 +1111,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -1169,6 +1182,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -1232,6 +1246,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -1280,6 +1295,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -1384,6 +1400,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -1482,6 +1499,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: 100,
   },
   {
     schemaVersion: 1,
@@ -1562,6 +1580,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -1635,6 +1654,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -1719,6 +1739,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -1799,6 +1820,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -1879,6 +1901,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -1961,6 +1984,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -2048,6 +2072,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -2128,6 +2153,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -2235,6 +2261,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -2350,6 +2377,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -2398,6 +2426,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -2460,6 +2489,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -2515,6 +2545,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -2595,6 +2626,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -2656,6 +2688,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -2712,6 +2745,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -2784,6 +2818,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -2853,6 +2888,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -2908,6 +2944,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -2956,6 +2993,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3015,6 +3053,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3074,6 +3113,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3122,6 +3162,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3170,6 +3211,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3218,6 +3260,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3277,6 +3320,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3345,6 +3389,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3393,6 +3438,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3441,6 +3487,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3489,6 +3536,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3538,6 +3586,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3579,6 +3628,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3620,6 +3670,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3661,6 +3712,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3727,6 +3779,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3775,6 +3828,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3823,6 +3877,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3881,6 +3936,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3939,6 +3995,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -3997,6 +4054,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -4055,6 +4113,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -4096,6 +4155,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -4144,6 +4204,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
   {
     schemaVersion: 1,
@@ -4192,6 +4253,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     uiSurfaces: [],
     auditEvents: [],
     lifecycleHooks: [],
+    maxDatagramRatePerSec: null,
   },
 ];
 

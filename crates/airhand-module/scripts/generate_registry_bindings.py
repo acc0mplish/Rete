@@ -44,7 +44,7 @@ OUTPUT_RELS = (RUST_OUT_REL, TS_OUT_REL, KOTLIN_OUT_REL, SWIFT_OUT_REL)
 
 EXPECTED_MODULE_COUNT = 61
 EXPECTED_SCHEMA_VERSION = 1
-EXPECTED_FIELD_COUNT = 39
+EXPECTED_FIELD_COUNT = 40
 
 ROLE_KEYS = ("host", "controller", "relay", "agent", "local", "server")
 ROLE_NAMES = ("Host", "Controller", "Relay", "Agent", "Local", "Server")
@@ -132,6 +132,7 @@ SCHEMA_FIELDS = (
     "ui_surfaces",
     "audit_events",
     "lifecycle_hooks",
+    "max_datagram_rate_per_sec",
 )
 assert len(SCHEMA_FIELDS) == EXPECTED_FIELD_COUNT
 
@@ -628,6 +629,17 @@ def normalize_manifest(raw: object, known_ids: set[str], index: int) -> dict:
         if coalesce_raw is None
         else as_str(coalesce_raw, f"{where}.coalesce_key")
     )
+    datagram_rate_raw = obj["max_datagram_rate_per_sec"]
+    datagram_rate = (
+        None
+        if datagram_rate_raw is None
+        else as_int(
+            datagram_rate_raw,
+            f"{where}.max_datagram_rate_per_sec",
+            0,
+            2**32 - 1,
+        )
+    )
     return {
         "schema_version": as_int(
             obj["schema_version"], f"{where}.schema_version", 0, 2**32 - 1
@@ -710,6 +722,7 @@ def normalize_manifest(raw: object, known_ids: set[str], index: int) -> dict:
         "lifecycle_hooks": as_enum_list(
             obj["lifecycle_hooks"], LIFECYCLE_HOOK_NAMES, f"{where}.lifecycle_hooks"
         ),
+        "max_datagram_rate_per_sec": datagram_rate,
     }
 
 
@@ -1397,6 +1410,14 @@ def rust_manifest_entry(module: dict) -> Rec:
                 "&[]",
             ),
         ),
+        (
+            "max_datagram_rate_per_sec",
+            Raw(
+                "None"
+                if module["max_datagram_rate_per_sec"] is None
+                else f"Some({module['max_datagram_rate_per_sec']})"
+            ),
+        ),
     ]
     return Rec("RegistryEntry", fields, " {", "}", ": ", True, True)
 
@@ -1822,6 +1843,12 @@ def ts_manifest_entry(module: dict) -> Rec:
             "lifecycleHooks",
             ts_array([Raw(quote(v)) for v in module["lifecycle_hooks"]]),
         ),
+        (
+            "maxDatagramRatePerSec",
+            Raw("null")
+            if module["max_datagram_rate_per_sec"] is None
+            else Raw(str(module["max_datagram_rate_per_sec"])),
+        ),
     ]
     return ts_obj(fields)
 
@@ -2031,6 +2058,7 @@ def render_ts(modules: list[dict]) -> str:
         "  readonly uiSurfaces: readonly UiSurface[];",
         "  readonly auditEvents: readonly AuditEventKind[];",
         "  readonly lifecycleHooks: readonly LifecycleHook[];",
+        "  readonly maxDatagramRatePerSec: number | null;",
         "}",
         "",
         "export const REGISTRY: readonly ModuleManifest[] = [",
@@ -2480,6 +2508,12 @@ def kt_manifest_entry(module: dict) -> Rec:
                 ]
             ),
         ),
+        (
+            "maxDatagramRatePerSec",
+            Raw("null")
+            if module["max_datagram_rate_per_sec"] is None
+            else Raw(str(module["max_datagram_rate_per_sec"])),
+        ),
     ]
     return kt_call("ModuleManifest", fields)
 
@@ -2676,7 +2710,7 @@ def render_kotlin(modules: list[dict]) -> str:
         class KeepDays(val days: Int) : DataRetention()
     }
 
-    /** Generated compile-time manifest entry (39 fields). */
+    /** Generated compile-time manifest entry (40 fields). */
     class ModuleManifest(
         val schemaVersion: Int,
         val id: ModuleId,
@@ -2717,6 +2751,7 @@ def render_kotlin(modules: list[dict]) -> str:
         val uiSurfaces: List<UiSurface>,
         val auditEvents: List<AuditEventKind>,
         val lifecycleHooks: List<LifecycleHook>,
+        val maxDatagramRatePerSec: Int?,
     )
 
     /** Resolves a generated manifest entry by compile-time identifier. */
@@ -3150,6 +3185,12 @@ def swift_manifest_entry(module: dict) -> Rec:
                 [Raw(f".{swift_case(v)}") for v in module["lifecycle_hooks"]]
             ),
         ),
+        (
+            "maxDatagramRatePerSec",
+            Raw("nil")
+            if module["max_datagram_rate_per_sec"] is None
+            else Raw(str(module["max_datagram_rate_per_sec"])),
+        ),
     ]
     return swift_call("ModuleManifest", fields)
 
@@ -3330,7 +3371,7 @@ def render_swift(modules: list[dict]) -> str:
         let platforms: [Platform]
     }
 
-    /** Generated compile-time manifest entry (39 fields). */
+    /** Generated compile-time manifest entry (40 fields). */
     struct ModuleManifest: Equatable {
         let schemaVersion: Int
         let id: ModuleId
@@ -3371,6 +3412,7 @@ def render_swift(modules: list[dict]) -> str:
         let uiSurfaces: [UiSurface]
         let auditEvents: [AuditEventKind]
         let lifecycleHooks: [LifecycleHook]
+        let maxDatagramRatePerSec: Int?
     }
 
     /** Explicit compile-time registry declared by an app binding. */

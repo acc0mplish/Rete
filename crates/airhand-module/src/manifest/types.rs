@@ -765,7 +765,7 @@ pub struct SharedField {
     pub version: u32,
 }
 
-/// Complete module manifest (39 fields frozen in PRD-1 section 7).
+/// Complete module manifest (40 fields frozen in PRD-1 section 7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleManifest {
     /// Manifest schema version; M0 freezes the value to `1`.
@@ -847,4 +847,6 @@ pub struct ModuleManifest {
     pub audit_events: Vec<AuditEventKind>,
     /// Lifecycle hooks.
     pub lifecycle_hooks: Vec<LifecycleHook>,
+    /// Datagram rate cap in datagrams per second; `Some` only on `media.mic`.
+    pub max_datagram_rate_per_sec: Option<u32>,
 }
