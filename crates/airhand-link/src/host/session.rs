@@ -4090,6 +4090,107 @@ mod tests {
         drop(h.to_host);
     }
 
+    /// Mirrors `host::terminal::set_allowed(false)`: the enforcement signal is
+    /// broadcast and `TermHost::kill_all` runs immediately, before the session
+    /// task can process the signal. Both open terminals must still produce
+    /// per-terminal refusal ids (not a subsession-level id 0) and one audit
+    /// record.
+    #[cfg(not(feature = "test-no-terminal"))]
+    #[tokio::test]
+    async fn local_disable_kill_all_before_signal_reports_each_open_terminal_id() {
+        use airhand_proto::terminal::TermRequest;
+
+        let shells = Arc::new(FakeShells::new(None));
+        let killed = shells.killed.clone();
+        let host = TermHost::new(shells);
+        let (sink, records) = audit_sink();
+        let hub = Arc::new(EnforcementHub::with_audit(sink));
+        let mut h = with_enforcement(
+            Admitted {
+                mode: SessionMode::Terminal,
+                ..admitted(Admission::Known)
+            },
+            false,
+            Arc::new(|_, _| {
+                Decision::allow(airhand_module::constraints::Constraints::unconstrained())
+            }),
+            Some(hub.clone()),
+            Some(host.clone()),
+        );
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        for id in [1, 2] {
+            h.send(ControllerMsg::Terminal(Some(TermRequest::Open {
+                id,
+                size: TermSize { cols: 80, rows: 24 },
+                resume: None,
+            })))
+            .await;
+            h.until(|message| {
+                matches!(
+                    message,
+                    HostMsg::Terminal(Some(TermEvent::Opened { id: opened, .. })) if *opened == id
+                )
+            })
+            .await;
+        }
+        assert_eq!(host.count(), 2);
+
+        // Same order as the local runtime toggle: broadcast first, then kill
+        // synchronously before the session task is polled.
+        hub.send(EnforcementSignal::LocalRuntimeDisabled {
+            session_id: None,
+            module: "terminal".to_owned(),
+            now: unix_now(),
+        });
+        host.kill_all();
+        assert!(killed.load(Ordering::SeqCst));
+        assert_eq!(host.count(), 0);
+
+        let refused = h
+            .until(|message| matches!(message, HostMsg::ModuleRefusal(_)))
+            .await;
+        let extension_id =
+            airhand_module::manifest::catalog::extension_id("terminal").unwrap();
+        let terminal_refusals: Vec<u32> = refused
+            .iter()
+            .filter_map(|message| match message {
+                HostMsg::ModuleRefusal(ModuleRefusal {
+                    extension_id: id,
+                    terminal_id,
+                    reason,
+                    ..
+                }) if *id == extension_id
+                    && *reason == ReasonCode::PolicyDenied.as_u8() =>
+                {
+                    Some(*terminal_id)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            terminal_refusals,
+            vec![1, 2],
+            "every open terminal must be refused by its own id: {refused:?}"
+        );
+        let log = h.log.take();
+        assert!(log.contains(&Call::ModuleTerminated(
+            "terminal".to_owned(),
+            ReasonCode::PolicyDenied
+        )));
+        let audit = records.lock().unwrap().clone();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(
+            audit[0].exception,
+            airhand_module::decision::SnapshotExceptionKind::LocalRuntimeDisabled
+        );
+        assert_eq!(audit[0].reason, ReasonCode::DisabledLocal);
+        h.ended_ok().await;
+        drop(h.to_host);
+    }
+
     #[cfg(not(feature = "test-no-terminal"))]
     #[tokio::test]
     async fn policy_immediate_deny_kills_terminal_shell_and_forbids_resume() {

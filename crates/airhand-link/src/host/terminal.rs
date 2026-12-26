@@ -128,6 +128,10 @@ struct State {
     /// Session owner of the most recent attachment; kept while detached so
     /// snapshot termination stays scoped to that session.
     owner: Option<Attach>,
+    /// Lease of the `SessionTerms` that most recently owned this terminal.
+    /// Distinguishes a live owner from a detached terminal whose session has
+    /// already ended (even if the host later reuses the same session id).
+    owner_lease: Option<u64>,
 }
 
 impl State {
@@ -314,6 +318,15 @@ pub struct TermHost {
     /// 踢人时使旧会话（包括正在阻塞地开 shell 的）失效
     epoch: AtomicU64,
     changed: watch::Sender<()>,
+    next_lease: AtomicU64,
+    /// Live `SessionTerms` handles: session id -> lease token.
+    live_sessions: Mutex<HashMap<u64, u64>>,
+    /// Controller-facing terminal ids of terminals killed by a host-wide
+    /// [`TermHost::kill_all`] while owned by a live session. The owning
+    /// session drains these in [`SessionTerms::terminate_all`] so a local
+    /// runtime disable that kills terminals before its enforcement signal is
+    /// processed still reports each terminal id (never a bare id 0).
+    killed_owned_ids: Mutex<HashMap<u64, Vec<u32>>>,
 }
 
 impl TermHost {
@@ -324,11 +337,45 @@ impl TermHost {
             next: AtomicU32::new(1),
             epoch: AtomicU64::new(0),
             changed: watch::Sender::new(()),
+            next_lease: AtomicU64::new(1),
+            live_sessions: Mutex::default(),
+            killed_owned_ids: Mutex::default(),
         })
     }
 
     fn terms(&self) -> MutexGuard<'_, HashMap<TermToken, Arc<Term>>> {
         self.terms.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn register_session(&self, session: u64) -> u64 {
+        let lease = self.next_lease.fetch_add(1, Ordering::Relaxed);
+        self.live_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(session, lease);
+        lease
+    }
+
+    fn release_session(&self, session: u64, lease: u64) {
+        // Keep the same lock order as `kill_all` (live sessions, then killed
+        // ids) so either `kill_all` records ids before this clears them, or it
+        // observes the session as gone and does not record them at all.
+        let mut live = self.live_sessions.lock().unwrap_or_else(|e| e.into_inner());
+        if live.get(&session) == Some(&lease) {
+            live.remove(&session);
+            self.killed_owned_ids
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&session);
+        }
+    }
+
+    fn take_killed_owned(&self, session: u64) -> Vec<u32> {
+        self.killed_owned_ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&session)
+            .unwrap_or_default()
     }
 
     /// Ends detached terminals owned by `session` and returns their last
@@ -381,6 +428,26 @@ impl TermHost {
             terms.drain().map(|(_, t)| t).collect()
         };
         if !all.is_empty() {
+            // A host-wide kill (for example the local `remote_terminal`
+            // toggle) runs right after broadcasting its enforcement signal.
+            // Remember the terminal ids owned by still-live sessions so their
+            // session path can still refuse each terminal individually when
+            // it processes the signal after the host table was cleared.
+            let live = self.live_sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let mut killed = self
+                .killed_owned_ids
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for t in &all {
+                let state = t.lock();
+                if let (Some(owner), Some(lease)) = (state.owner, state.owner_lease)
+                    && live.get(&owner.session) == Some(&lease)
+                {
+                    killed.entry(owner.session).or_default().push(owner.id);
+                }
+            }
+            drop(killed);
+            drop(live);
             info!(terminals = all.len(), "ending all remote terminals");
             self.changed.send_replace(());
         }
@@ -447,12 +514,14 @@ impl TermHost {
         session: u64,
         out: Outbox,
     ) -> SessionTerms {
+        let lease = self.register_session(session);
         SessionTerms {
             host: self.clone(),
             controller,
             name: String::new(),
             epoch: self.epoch.load(Ordering::SeqCst),
             session,
+            lease,
             out,
             open: HashMap::new(),
         }
@@ -492,6 +561,7 @@ impl TermHost {
                 size,
                 attached: Some(a),
                 owner: Some(a),
+                owner_lease: Some(session.lease),
                 ..Default::default()
             }),
             cond: Condvar::new(),
@@ -606,6 +676,7 @@ pub struct SessionTerms {
     name: String,
     epoch: u64,
     session: u64,
+    lease: u64,
     out: Outbox,
     /// 控制端分配的编号 → 终端、往控制端发它的输出的任务
     open: HashMap<u32, (Arc<Term>, OwnedTask<()>)>,
@@ -747,6 +818,7 @@ impl SessionTerms {
             s.sent = from;
             s.attached = Some(a);
             s.owner = Some(a);
+            s.owner_lease = Some(self.lease);
             if want.is_some() && term.feed.try_send(Feed::Resize(size)).is_ok() {
                 s.size = size;
             }
@@ -797,6 +869,7 @@ impl SessionTerms {
             }
         }
         ids.extend(self.host.kill_owned_detached(session));
+        ids.extend(self.host.take_killed_owned(session));
         ids.sort_unstable();
         ids.dedup();
         ids
@@ -837,6 +910,7 @@ impl SessionTerms {
 impl Drop for SessionTerms {
     fn drop(&mut self) {
         self.detach_all();
+        self.host.release_session(self.session, self.lease);
     }
 }
 
