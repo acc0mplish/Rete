@@ -691,6 +691,14 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         reason="White-label Xcode staging directory uses legacy product name",
     ),
     AllowlistEntry(
+        "mobile-white-label-reserved-brand-ids",
+        "documented-legacy",
+        "scripts/mobile/white-label-config.mjs",
+        literal="data_path",
+        line_pattern=r'const RESERVED_BRAND_IDS = new Set\(\["airhand"',
+        reason="Reserved brand ID list intentionally includes the legacy airhand identifier",
+    ),
+    AllowlistEntry(
         "desktop-uninstall-exe-fallback",
         "documented-legacy",
         "client/src-tauri/src/lib.rs",
