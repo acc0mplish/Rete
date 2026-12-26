@@ -45,9 +45,10 @@ use super::streams::{Admitted, ControllerReceiver, HostStreams, Writer};
 #[cfg(not(feature = "test-no-terminal"))]
 use super::terminal::{SessionTerms, TermHost};
 use crate::enforcement::{
-    EnforcementHub, EnforcementSignal, ExclusiveLease, ExclusiveModuleArbiter, ModuleKey,
-    SessionModeEnforcer, SnapshotSupervisor, SubsessionTermination, is_gamepad_event, mode_support,
-    module_extension_id, peer_device_from_public_key, unix_now,
+    AuditFailClosedAction, EnforcementHub, EnforcementSignal, ExclusiveLease,
+    ExclusiveModuleArbiter, ModuleKey, SessionModeEnforcer, SnapshotSupervisor,
+    SubsessionTermination, is_gamepad_event, mode_support, module_extension_id,
+    peer_device_from_public_key, unix_now,
 };
 #[cfg(not(feature = "test-no-terminal"))]
 use airhand_proto::terminal::TermRequest;
@@ -607,6 +608,9 @@ async fn drive<P: Platform>(
     let mut requested = desktop.then_some(view_only);
     let enforcer = SessionModeEnforcer::new();
     let audit = enforcement.as_ref().and_then(|hub| hub.audit_sink());
+    let mut audit_failures = audit
+        .as_ref()
+        .and_then(|sink| sink.subscribe_fail_closed());
     let mut snapshots = SnapshotSupervisor::with_audit_identity(
         session_id,
         audit,
@@ -622,6 +626,7 @@ async fn drive<P: Platform>(
     let mut mic_active = false;
     let mut mic_lease: Option<ExclusiveLease> = None;
     let mut pending_terminals: Vec<PendingTerminal> = Vec::new();
+    let mut pending_mic: Option<PendingMic> = None;
 
     let result: Result<()> = async {
     loop {
@@ -760,6 +765,7 @@ async fn drive<P: Platform>(
                             &mut mic_active,
                             &mut mic_lease,
                             &mut pending_terminals,
+                            &mut pending_mic,
                         )
                         .await?;
                         if end_session {
@@ -809,9 +815,31 @@ async fn drive<P: Platform>(
                         } else if let Some(reason) = blocked {
                             super::terminal::refuse(out, &r, reason);
                         } else {
-                            match snapshot {
-                                Some(Decision::Allow { constraints }) => {
-                                    if snapshots.check_new_session("terminal").is_err() {
+                            let decision = match snapshot {
+                                Some(decision) => decision,
+                                None => {
+                                    let decision = module_decision(session_id, "terminal");
+                                    if matches!(&r, TermRequest::Open { .. })
+                                        && !matches!(decision, Decision::Deny { .. })
+                                    {
+                                        let now = unix_now();
+                                        snapshots.capture(
+                                            ModuleKey::module("terminal"),
+                                            decision.clone(),
+                                            now,
+                                        );
+                                        deadline_at = next_deadline_instant(&snapshots);
+                                    }
+                                    decision
+                                }
+                            };
+                            match decision {
+                                Decision::Allow { constraints } => {
+                                    let starts_module =
+                                        matches!(&r, TermRequest::Open { .. });
+                                    if starts_module
+                                        && snapshots.check_new_session("terminal").is_err()
+                                    {
                                         super::terminal::refuse(
                                             out,
                                             &r,
@@ -828,58 +856,47 @@ async fn drive<P: Platform>(
                                         }
                                     }
                                 }
-                                Some(Decision::Pending { .. }) => {
+                                Decision::Pending { .. } => {
                                     // Pending terminal requests wait for approval and are
-                                    // tracked until approval expiry/termination. The remote
-                                    // approval channel (M1 #35) owns grant delivery.
-                                    if let TermRequest::Open { id, .. } = &r {
-                                        let id = *id;
-                                        if !pending_terminals
-                                            .iter()
-                                            .any(|pending| pending.terminal_id == id)
-                                        {
-                                            let mut request_id: [u8; 16] = rand::random();
-                                            if request_id == [0; 16] {
-                                                request_id[0] = 1;
-                                            }
-                                            pending_terminals.push(PendingTerminal {
-                                                request_id,
-                                                terminal_id: id,
-                                            });
-                                            let extension_id =
-                                                airhand_module::manifest::catalog::extension_id(
-                                                    "terminal",
-                                                )
-                                                .unwrap_or(0);
-                                            let _ = out.send(&HostMsg::ApprovalNotice(
-                                                airhand_proto::session::ApprovalNotice {
+                                    // tracked until approval allow/expiry/termination or a
+                                    // controller Close. The remote approval channel (M1 #35)
+                                    // owns grant delivery.
+                                    match &r {
+                                        TermRequest::Open { id, .. } => {
+                                            let id = *id;
+                                            if !pending_terminals
+                                                .iter()
+                                                .any(|pending| pending.terminal_id == id)
+                                            {
+                                                let request_id = fresh_request_id();
+                                                pending_terminals.push(PendingTerminal {
                                                     request_id,
-                                                    extension_id,
-                                                    subsession_id: 0,
-                                                    approval_generation: 1,
                                                     terminal_id: id,
-                                                    state: 0,
-                                                },
-                                            ));
+                                                    open: r.clone(),
+                                                });
+                                                send_approval_notice(
+                                                    out, "terminal", 0, id, request_id, 1, 0,
+                                                );
+                                            }
                                         }
+                                        TermRequest::Close { id } => {
+                                            let id = *id;
+                                            let before = pending_terminals.len();
+                                            pending_terminals
+                                                .retain(|pending| pending.terminal_id != id);
+                                            if pending_terminals.len() != before
+                                                && pending_terminals.is_empty()
+                                            {
+                                                snapshots.release("terminal", 0);
+                                                deadline_at =
+                                                    next_deadline_instant(&snapshots);
+                                            }
+                                        }
+                                        _ => {}
                                     }
                                 }
-                                Some(Decision::Deny { reason }) => {
+                                Decision::Deny { reason } => {
                                     super::terminal::refuse(out, &r, reason);
-                                }
-                                None => {
-                                    if snapshots.check_new_session("terminal").is_err() {
-                                        super::terminal::refuse(
-                                            out,
-                                            &r,
-                                            ReasonCode::AuditUnavailable,
-                                        );
-                                    } else {
-                                        match terms {
-                                            Some(t) => t.handle(r).await,
-                                            None => super::terminal::unavailable(out, &r),
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -911,6 +928,7 @@ async fn drive<P: Platform>(
                             }
                         } else if !on {
                             snapshots.release("media.mic", 0);
+                            pending_mic = None;
                             deadline_at = next_deadline_instant(&snapshots);
                             // Stop handover and discard already-queued audio before asking the
                             // platform to drop its lease; release the Exclusive arbiter lease
@@ -940,6 +958,7 @@ async fn drive<P: Platform>(
                                 let decision = module_decision(session_id, "media.mic");
                                 match decision {
                                     Decision::Allow { constraints } => {
+                                        pending_mic = None;
                                         let mut granted = true;
                                         if !constraints.read_only {
                                             if mic_lease.is_none() {
@@ -1004,8 +1023,8 @@ async fn drive<P: Platform>(
                                         if let Some(arrival) = arrival.take() {
                                             arrival.resolve();
                                         }
-                                        // Approval pending: capture the pending snapshot so expiry is tracked;
-                                        // the remote approval channel owns notice delivery.
+                                        // Approval pending: capture the pending snapshot so
+                                        // expiry is tracked and notify the controller once.
                                         let now = unix_now();
                                         snapshots.capture(
                                             ModuleKey::module("media.mic"),
@@ -1013,6 +1032,13 @@ async fn drive<P: Platform>(
                                             now,
                                         );
                                         deadline_at = next_deadline_instant(&snapshots);
+                                        if pending_mic.is_none() {
+                                            let request_id = fresh_request_id();
+                                            pending_mic = Some(PendingMic { request_id });
+                                            send_approval_notice(
+                                                out, "media.mic", 0, 0, request_id, 1, 0,
+                                            );
+                                        }
                                     }
                                 }
                             }
@@ -1054,8 +1080,25 @@ async fn drive<P: Platform>(
                 }
             }
             read = next_enforcement_signal(&mut signals), if signals.is_some() => {
+                let mut start_terminal = false;
+                let mut start_mic = false;
                 let terminations = match read {
-                    EnforcementRead::Signal(signal) => snapshots.on_signal(&signal),
+                    EnforcementRead::Signal(signal) => {
+                        if signal.applies_to(session_id)
+                            && let EnforcementSignal::PolicyDecision {
+                                module,
+                                decision: Decision::Allow { .. },
+                                ..
+                            } = &signal
+                        {
+                            match module.as_str() {
+                                "terminal" => start_terminal = true,
+                                "media.mic" => start_mic = true,
+                                _ => {}
+                            }
+                        }
+                        snapshots.on_signal(&signal)
+                    }
                     EnforcementRead::Lagged(skipped) => {
                         warn!(
                             session_id,
@@ -1078,12 +1121,81 @@ async fn drive<P: Platform>(
                     &mut mic_active,
                     &mut mic_lease,
                     &mut pending_terminals,
+                    &mut pending_mic,
                 )
                 .await?;
                 if end_session {
                     return Ok(());
                 }
+                #[cfg(not(feature = "test-no-terminal"))]
+                if start_terminal {
+                    start_pending_terminal_requests(
+                        &snapshots,
+                        out,
+                        terms,
+                        &mut pending_terminals,
+                    )
+                    .await;
+                }
+                #[cfg(feature = "test-no-terminal")]
+                let _ = start_terminal;
+                if start_mic {
+                    start_pending_mic_after_approval(
+                        session_id,
+                        admitted,
+                        view_only,
+                        &enforcer,
+                        &exclusive,
+                        &mut snapshots,
+                        platform,
+                        incoming,
+                        out,
+                        &mut mic_active,
+                        &mut mic_lease,
+                        &mut pending_mic,
+                    )
+                    .await?;
+                }
                 deadline_at = next_deadline_instant(&snapshots);
+            }
+            action = next_audit_failure(&mut audit_failures), if audit_failures.is_some() => {
+                let now = unix_now();
+                match action {
+                    AuditFailClosedAction::KillTerminalSessions
+                    | AuditFailClosedAction::ReleaseMicLeases => {
+                        let module = if action == AuditFailClosedAction::KillTerminalSessions {
+                            "terminal"
+                        } else {
+                            "media.mic"
+                        };
+                        let terminations = snapshots.audit_unavailable(module, now);
+                        let end_session =
+                            standalone_terminal_session_ended(admitted.mode, &terminations);
+                        apply_terminations(
+                            terminations,
+                            session_id,
+                            platform,
+                            incoming,
+                            out,
+                            #[cfg(not(feature = "test-no-terminal"))]
+                            terms,
+                            &mut mic_active,
+                            &mut mic_lease,
+                            &mut pending_terminals,
+                            &mut pending_mic,
+                        )
+                        .await?;
+                        if end_session {
+                            return Ok(());
+                        }
+                        deadline_at = next_deadline_instant(&snapshots);
+                    }
+                    AuditFailClosedAction::EndFilesSessions => {
+                        if let Some(files) = files {
+                            files.close();
+                        }
+                    }
+                }
             }
             _ = sleep_until_deadline(deadline_at), if deadline_at.is_some() => {
                 let terminations = snapshots.tick(unix_now());
@@ -1100,6 +1212,7 @@ async fn drive<P: Platform>(
                     &mut mic_active,
                     &mut mic_lease,
                     &mut pending_terminals,
+                    &mut pending_mic,
                 )
                 .await?;
                 if end_session {
@@ -1173,6 +1286,103 @@ async fn next_enforcement_signal(
     }
 }
 
+async fn next_audit_failure(
+    receiver: &mut Option<tokio::sync::broadcast::Receiver<AuditFailClosedAction>>,
+) -> AuditFailClosedAction {
+    loop {
+        match receiver {
+            Some(rx) => match rx.recv().await {
+                Ok(action) => return action,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                    *receiver = None;
+                }
+            },
+            None => std::future::pending().await,
+        }
+    }
+}
+
+#[cfg(not(feature = "test-no-terminal"))]
+async fn start_pending_terminal_requests(
+    snapshots: &SnapshotSupervisor,
+    out: &Outbox,
+    terms: &mut Option<SessionTerms>,
+    pending_terminals: &mut Vec<PendingTerminal>,
+) {
+    if !matches!(snapshots.decision("terminal"), Some(Decision::Allow { .. })) {
+        return;
+    }
+    let pending = std::mem::take(pending_terminals);
+    for entry in pending {
+        send_approval_notice(
+            out,
+            "terminal",
+            0,
+            entry.terminal_id,
+            entry.request_id,
+            2,
+            1,
+        );
+        match terms.as_mut() {
+            Some(t) => t.handle(entry.open).await,
+            None => super::terminal::unavailable(out, &entry.open),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn start_pending_mic_after_approval<P: Platform>(
+    session_id: u64,
+    admitted: &Admitted,
+    view_only: bool,
+    enforcer: &SessionModeEnforcer,
+    exclusive: &Arc<ExclusiveModuleArbiter>,
+    snapshots: &mut SnapshotSupervisor,
+    platform: &mut P,
+    incoming: &ControllerReceiver,
+    out: &Outbox,
+    mic_active: &mut bool,
+    mic_lease: &mut Option<ExclusiveLease>,
+    pending_mic: &mut Option<PendingMic>,
+) -> Result<()> {
+    let Some(pending) = pending_mic.take() else {
+        return Ok(());
+    };
+    let Some(Decision::Allow { constraints }) = snapshots.decision("media.mic").cloned() else {
+        return Ok(());
+    };
+    send_approval_notice(out, "media.mic", 0, 0, pending.request_id, 2, 1);
+    let effective = if view_only { SessionMode::ViewOnly } else { admitted.mode };
+    if !enforcer.module_allowed("media.mic", effective, None) {
+        send_module_refusal(out, "media.mic", 0, 0, ReasonCode::SessionModeForbidden);
+        snapshots.release("media.mic", 0);
+        return Ok(());
+    }
+    if let Some(reason) = snapshots.blocked_reason("media.mic") {
+        send_module_refusal(out, "media.mic", 0, 0, reason);
+        return Ok(());
+    }
+    if !constraints.read_only {
+        if mic_lease.is_none() {
+            match exclusive.acquire("media.mic", session_id) {
+                Ok(lease) => *mic_lease = Some(lease),
+                Err(reason) => {
+                    send_module_refusal(out, "media.mic", 0, 0, reason);
+                    snapshots.release("media.mic", 0);
+                    return Ok(());
+                }
+            }
+        }
+        if !*mic_active {
+            incoming.set_mic(platform.mic());
+            platform.request(Request::Mic(true)).await?;
+            *mic_active = true;
+        }
+    }
+    Ok(())
+}
+
 /// Maps a module-backed host request to its manifest module for the session
 /// mode gate. Non-module core requests return `None`.
 fn request_module(req: &Request) -> Option<&'static str> {
@@ -1200,6 +1410,13 @@ fn request_module(req: &Request) -> Option<&'static str> {
 struct PendingTerminal {
     request_id: [u8; 16],
     terminal_id: u32,
+    #[cfg(not(feature = "test-no-terminal"))]
+    open: TermRequest,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PendingMic {
+    request_id: [u8; 16],
 }
 
 async fn sleep_until_deadline(deadline: Option<tokio::time::Instant>) {
@@ -1230,6 +1447,38 @@ fn send_module_refusal(
             terminal_id,
             reason: reason.as_u8(),
         }));
+    }
+}
+
+fn fresh_request_id() -> [u8; 16] {
+    loop {
+        let id: [u8; 16] = rand::random();
+        if id != [0; 16] {
+            return id;
+        }
+    }
+}
+
+fn send_approval_notice(
+    out: &Outbox,
+    module: &str,
+    subsession_id: u32,
+    terminal_id: u32,
+    request_id: [u8; 16],
+    approval_generation: u16,
+    state: u8,
+) {
+    if let Some(extension_id) = module_extension_id(module) {
+        let _ = out.send(&HostMsg::ApprovalNotice(
+            airhand_proto::session::ApprovalNotice {
+                request_id,
+                extension_id,
+                subsession_id,
+                approval_generation,
+                terminal_id,
+                state,
+            },
+        ));
     }
 }
 
@@ -1337,6 +1586,7 @@ async fn apply_terminations<P: Platform>(
     mic_active: &mut bool,
     mic_lease: &mut Option<ExclusiveLease>,
     pending_terminals: &mut Vec<PendingTerminal>,
+    pending_mic: &mut Option<PendingMic>,
 ) -> Result<()> {
     for termination in terminations {
         let module = termination.key.module.as_str();
@@ -1395,6 +1645,25 @@ async fn apply_terminations<P: Platform>(
                 send_module_refusal(out, "terminal", termination.key.subsession_id, 0, reason);
             }
         } else {
+            if module == "media.mic" {
+                if let Some(pending) = pending_mic.take() {
+                    let notice_state =
+                        if termination.exception == SnapshotExceptionKind::ApprovalExpired {
+                            3
+                        } else {
+                            2
+                        };
+                    send_approval_notice(
+                        out,
+                        "media.mic",
+                        termination.key.subsession_id,
+                        0,
+                        pending.request_id,
+                        2,
+                        notice_state,
+                    );
+                }
+            }
             send_module_refusal(out, module, termination.key.subsession_id, 0, reason);
         }
         if module == "media.mic" {
@@ -2188,6 +2457,356 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mic_pending_request_promotes_to_allow_and_starts_mic() {
+        use airhand_module::decision::{ApprovalRequest, Approver, ParamsHash, PeerKeyHash};
+        use airhand_proto::session::ApprovalNotice;
+
+        let deadline = unix_now() + 3600;
+        let approval = ApprovalRequest {
+            approver: Approver::HostUser,
+            module: airhand_module::manifest::ModuleId::new("media.mic"),
+            peer: PeerKeyHash::zero(),
+            params_hash: ParamsHash::zero(),
+            expires_at: deadline,
+        };
+        let (mut h, hub, records) = with_mic_decision(Decision::pending(approval));
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+
+        h.send(ControllerMsg::Mic { enabled: true }).await;
+        h.settle().await;
+        let messages = h.received().await;
+        let pending = messages
+            .iter()
+            .find_map(|message| match message {
+                HostMsg::ApprovalNotice(notice) => Some(*notice),
+                _ => None,
+            })
+            .expect("pending mic must send ApprovalNotice state 0");
+        let extension_id =
+            airhand_module::manifest::catalog::extension_id("media.mic").unwrap();
+        assert_eq!(
+            pending,
+            ApprovalNotice {
+                request_id: pending.request_id,
+                extension_id,
+                subsession_id: 0,
+                approval_generation: 1,
+                terminal_id: 0,
+                state: 0,
+            }
+        );
+        assert_ne!(pending.request_id, [0; 16]);
+        assert!(
+            !h.log
+                .take()
+                .iter()
+                .any(|call| matches!(call, Call::Request(Request::Mic(true)))),
+            "pending mic must not start before approval"
+        );
+        assert_eq!(hub.exclusive_arbiter().holder("media.mic"), None);
+
+        hub.send(EnforcementSignal::PolicyDecision {
+            session_id: Some(7),
+            module: "media.mic".to_owned(),
+            decision: allow_unconstrained(),
+            now: unix_now(),
+        });
+        h.settle().await;
+        let messages = h.received().await;
+        assert!(messages.iter().any(|message| matches!(
+            message,
+            HostMsg::ApprovalNotice(ApprovalNotice {
+                request_id,
+                extension_id: id,
+                subsession_id: 0,
+                approval_generation: 2,
+                terminal_id: 0,
+                state: 1,
+            }) if *request_id == pending.request_id && *id == extension_id
+        )));
+        assert!(
+            h.log
+                .take()
+                .contains(&Call::Request(Request::Mic(true))),
+            "approved pending mic must start on the platform"
+        );
+        let holder = hub.exclusive_arbiter().holder("media.mic").unwrap();
+        assert_eq!(holder.session_id, 7);
+        h.express.mic(vec![9]);
+        h.settle().await;
+        assert!(
+            h.log.take().contains(&Call::Mic(vec![9])),
+            "approved pending mic must deliver controller audio to the sink"
+        );
+        assert!(records.lock().unwrap().is_empty());
+
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+        assert_eq!(hub.exclusive_arbiter().holder("media.mic"), None);
+    }
+
+    #[tokio::test]
+    async fn mic_pending_toggle_off_clears_pending_entry() {
+        use airhand_module::decision::{ApprovalRequest, Approver, ParamsHash, PeerKeyHash};
+        use airhand_proto::session::ApprovalNotice;
+
+        let deadline = unix_now() + 3600;
+        let approval = ApprovalRequest {
+            approver: Approver::HostUser,
+            module: airhand_module::manifest::ModuleId::new("media.mic"),
+            peer: PeerKeyHash::zero(),
+            params_hash: ParamsHash::zero(),
+            expires_at: deadline,
+        };
+        let (mut h, hub, records) = with_mic_decision(Decision::pending(approval));
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+
+        h.send(ControllerMsg::Mic { enabled: true }).await;
+        h.settle().await;
+        let messages = h.received().await;
+        assert!(messages.iter().any(|message| matches!(
+            message,
+            HostMsg::ApprovalNotice(ApprovalNotice {
+                approval_generation: 1,
+                state: 0,
+                terminal_id: 0,
+                ..
+            })
+        )));
+
+        h.send(ControllerMsg::Mic { enabled: false }).await;
+        h.settle().await;
+        let _ = h.received().await;
+        hub.send(EnforcementSignal::PolicyDecision {
+            session_id: Some(7),
+            module: "media.mic".to_owned(),
+            decision: allow_unconstrained(),
+            now: unix_now(),
+        });
+        h.settle().await;
+        let messages = h.received().await;
+        assert!(
+            !messages
+                .iter()
+                .any(|message| matches!(message, HostMsg::ApprovalNotice(_))),
+            "cancelled pending mic must not receive a late approval notice: {messages:?}"
+        );
+        assert!(
+            !h.log
+                .take()
+                .iter()
+                .any(|call| matches!(call, Call::Request(Request::Mic(true)))),
+            "cancelled pending mic must not start on the platform"
+        );
+        assert_eq!(hub.exclusive_arbiter().holder("media.mic"), None);
+        assert!(records.lock().unwrap().is_empty());
+
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
+    #[tokio::test]
+    async fn terminal_pending_request_promotes_to_allow_and_starts_shell() {
+        use airhand_module::decision::{ApprovalRequest, Approver, ParamsHash, PeerKeyHash};
+        use airhand_proto::session::ApprovalNotice;
+        use airhand_proto::terminal::{TermRequest, TermSize};
+
+        let deadline = unix_now() + 3600;
+        let approval = ApprovalRequest {
+            approver: Approver::HostUser,
+            module: airhand_module::manifest::ModuleId::new("terminal"),
+            peer: PeerKeyHash::zero(),
+            params_hash: ParamsHash::zero(),
+            expires_at: deadline,
+        };
+        let shells = Arc::new(FakeShells::new(None));
+        let host = TermHost::new(shells);
+        let (sink, records) = audit_sink();
+        let hub = Arc::new(EnforcementHub::with_audit(sink));
+        let decisions = approval;
+        let mut h = with_enforcement(
+            Admitted {
+                mode: SessionMode::Terminal,
+                ..admitted(Admission::Known)
+            },
+            false,
+            Arc::new(move |_, module| {
+                if module == "terminal" {
+                    Decision::pending(decisions.clone())
+                } else {
+                    allow_unconstrained()
+                }
+            }),
+            Some(hub.clone()),
+            Some(host.clone()),
+        );
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+
+        h.send(ControllerMsg::Terminal(Some(TermRequest::Open {
+            id: 1,
+            size: TermSize { cols: 80, rows: 24 },
+            resume: None,
+        })))
+        .await;
+        h.settle().await;
+        let messages = h.received().await;
+        let pending = messages
+            .iter()
+            .find_map(|message| match message {
+                HostMsg::ApprovalNotice(notice) => Some(*notice),
+                _ => None,
+            })
+            .expect("pending terminal open must send ApprovalNotice state 0");
+        let extension_id =
+            airhand_module::manifest::catalog::extension_id("terminal").unwrap();
+        assert_eq!(
+            pending,
+            ApprovalNotice {
+                request_id: pending.request_id,
+                extension_id,
+                subsession_id: 0,
+                approval_generation: 1,
+                terminal_id: 1,
+                state: 0,
+            }
+        );
+        assert_eq!(host.count(), 0);
+
+        hub.send(EnforcementSignal::PolicyDecision {
+            session_id: Some(7),
+            module: "terminal".to_owned(),
+            decision: allow_unconstrained(),
+            now: unix_now(),
+        });
+        let messages = h
+            .until(|message| {
+                matches!(
+                    message,
+                    HostMsg::Terminal(Some(TermEvent::Opened { id: 1, .. }))
+                )
+            })
+            .await;
+        assert!(messages.iter().any(|message| matches!(
+            message,
+            HostMsg::ApprovalNotice(ApprovalNotice {
+                request_id,
+                extension_id: id,
+                subsession_id: 0,
+                approval_generation: 2,
+                terminal_id: 1,
+                state: 1,
+            }) if *request_id == pending.request_id && *id == extension_id
+        )));
+        assert_eq!(host.count(), 1);
+        assert!(records.lock().unwrap().is_empty());
+
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
+    #[tokio::test]
+    async fn terminal_pending_close_removes_entry_and_suppresses_late_notices() {
+        use airhand_module::decision::{ApprovalRequest, Approver, ParamsHash, PeerKeyHash};
+        use airhand_proto::terminal::{TermRequest, TermSize};
+
+        let deadline = unix_now() + 3600;
+        let approval = ApprovalRequest {
+            approver: Approver::HostUser,
+            module: airhand_module::manifest::ModuleId::new("terminal"),
+            peer: PeerKeyHash::zero(),
+            params_hash: ParamsHash::zero(),
+            expires_at: deadline,
+        };
+        let shells = Arc::new(FakeShells::new(None));
+        let host = TermHost::new(shells);
+        let (sink, records) = audit_sink();
+        let hub = Arc::new(EnforcementHub::with_audit(sink));
+        let decisions = approval;
+        let mut h = with_enforcement(
+            Admitted {
+                mode: SessionMode::Terminal,
+                ..admitted(Admission::Known)
+            },
+            false,
+            Arc::new(move |_, module| {
+                if module == "terminal" {
+                    Decision::pending(decisions.clone())
+                } else {
+                    allow_unconstrained()
+                }
+            }),
+            Some(hub.clone()),
+            Some(host.clone()),
+        );
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+
+        h.send(ControllerMsg::Terminal(Some(TermRequest::Open {
+            id: 1,
+            size: TermSize { cols: 80, rows: 24 },
+            resume: None,
+        })))
+        .await;
+        h.settle().await;
+        let _ = h.received().await;
+
+        h.send(ControllerMsg::Terminal(Some(TermRequest::Close { id: 1 })))
+            .await;
+        h.settle().await;
+        assert!(h.received().await.is_empty());
+        assert_eq!(host.count(), 0);
+
+        hub.send(EnforcementSignal::PolicyDecision {
+            session_id: Some(7),
+            module: "terminal".to_owned(),
+            decision: allow_unconstrained(),
+            now: unix_now(),
+        });
+        h.settle().await;
+        let after_allow = h.received().await;
+        assert!(
+            !after_allow
+                .iter()
+                .any(|message| matches!(message, HostMsg::ApprovalNotice(_))),
+            "closed pending request must not receive an approval notice: {after_allow:?}"
+        );
+        assert_eq!(host.count(), 0);
+
+        hub.send(EnforcementSignal::ApprovalExpired {
+            session_id: Some(7),
+            module: "terminal".to_owned(),
+            now: deadline,
+        });
+        h.settle().await;
+        let after_expiry = h.received().await;
+        assert!(
+            !after_expiry.iter().any(|message| matches!(
+                message,
+                HostMsg::ApprovalNotice(_) | HostMsg::ModuleRefusal(_)
+            )),
+            "closed pending request must not receive late notices or refusals: {after_expiry:?}"
+        );
+        assert!(!h.task.is_finished(), "core terminal session must stay alive");
+        assert!(records.lock().unwrap().is_empty());
+
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
     async fn snapshot_path_policy_immediate_deny_terminates_active_mic() {
         let (mut h, hub, records) = with_mic_decision(Decision::allow(
             airhand_module::constraints::Constraints::unconstrained(),
@@ -2620,6 +3239,145 @@ mod tests {
         }
     }
 
+    struct ActionAuditSink {
+        actions: tokio::sync::broadcast::Sender<AuditFailClosedAction>,
+        records: Arc<Mutex<Vec<crate::enforcement::SnapshotAuditRecord>>>,
+    }
+
+    impl crate::enforcement::SnapshotAuditSink for ActionAuditSink {
+        fn record(
+            &self,
+            record: crate::enforcement::SnapshotAuditRecord,
+        ) -> Result<(), crate::enforcement::SnapshotAuditError> {
+            self.records.lock().unwrap().push(record);
+            Ok(())
+        }
+
+        fn subscribe_fail_closed(
+            &self,
+        ) -> Option<tokio::sync::broadcast::Receiver<AuditFailClosedAction>> {
+            Some(self.actions.subscribe())
+        }
+    }
+
+    #[tokio::test]
+    async fn audit_fail_closed_action_releases_active_mic() {
+        let (actions, _) = tokio::sync::broadcast::channel(8);
+        let records: Arc<Mutex<Vec<crate::enforcement::SnapshotAuditRecord>>> = Arc::default();
+        let sink = Arc::new(ActionAuditSink {
+            actions: actions.clone(),
+            records: records.clone(),
+        });
+        let hub = Arc::new(EnforcementHub::with_audit(sink));
+        let mut h = with_enforcement(
+            admitted(Admission::Known),
+            false,
+            Arc::new(|_, _| allow_unconstrained()),
+            Some(hub.clone()),
+            None,
+        );
+        activate_mic(&mut h).await;
+        actions
+            .send(AuditFailClosedAction::ReleaseMicLeases)
+            .unwrap();
+        h.settle().await;
+        let log = h.log.take();
+        assert!(log.contains(&Call::ModuleTerminated(
+            "media.mic".to_owned(),
+            ReasonCode::AuditUnavailable
+        )));
+        assert!(log.contains(&Call::Request(Request::Mic(false))));
+        let messages = h.received().await;
+        assert!(
+            mic_refusal(&messages, ReasonCode::AuditUnavailable),
+            "audit fail-closed mic must refuse with audit_unavailable: {messages:?}"
+        );
+        assert_eq!(hub.exclusive_arbiter().holder("media.mic"), None);
+        assert_eq!(records.lock().unwrap().len(), 1);
+        h.send(ControllerMsg::Settings(fast())).await;
+        h.settle().await;
+        assert!(
+            h.log
+                .take()
+                .contains(&Call::Request(Request::Settings(fast().sanitized())))
+        );
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[cfg(not(feature = "test-no-terminal"))]
+    #[tokio::test]
+    async fn audit_fail_closed_action_kills_active_terminal() {
+        use airhand_proto::terminal::TermRequest;
+
+        let shells = Arc::new(FakeShells::new(None));
+        let killed = shells.killed.clone();
+        let host = TermHost::new(shells);
+        let (actions, _) = tokio::sync::broadcast::channel(8);
+        let records: Arc<Mutex<Vec<crate::enforcement::SnapshotAuditRecord>>> = Arc::default();
+        let sink = Arc::new(ActionAuditSink {
+            actions: actions.clone(),
+            records: records.clone(),
+        });
+        let hub = Arc::new(EnforcementHub::with_audit(sink));
+        let mut h = with_enforcement(
+            Admitted {
+                mode: SessionMode::Terminal,
+                ..admitted(Admission::Known)
+            },
+            false,
+            Arc::new(|_, _| allow_unconstrained()),
+            Some(hub),
+            Some(host.clone()),
+        );
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        h.send(ControllerMsg::Terminal(Some(TermRequest::Open {
+            id: 1,
+            size: TermSize { cols: 80, rows: 24 },
+            resume: None,
+        })))
+        .await;
+        h.until(|message| {
+            matches!(
+                message,
+                HostMsg::Terminal(Some(TermEvent::Opened { id: 1, .. }))
+            )
+        })
+        .await;
+        assert_eq!(host.count(), 1);
+
+        actions
+            .send(AuditFailClosedAction::KillTerminalSessions)
+            .unwrap();
+        let refused = h
+            .until(|message| matches!(message, HostMsg::ModuleRefusal(_)))
+            .await;
+        assert!(killed.load(Ordering::SeqCst));
+        assert_eq!(host.count(), 0);
+        assert!(refused.iter().any(|message| matches!(
+            message,
+            HostMsg::ModuleRefusal(ModuleRefusal {
+                extension_id,
+                subsession_id: 0,
+                terminal_id: 1,
+                reason,
+            }) if *extension_id
+                == airhand_module::manifest::catalog::extension_id("terminal").unwrap()
+                && *reason == ReasonCode::AuditUnavailable.as_u8()
+        )));
+        let log = h.log.take();
+        assert!(log.contains(&Call::ModuleTerminated(
+            "terminal".to_owned(),
+            ReasonCode::AuditUnavailable
+        )));
+        assert_eq!(records.lock().unwrap().len(), 1);
+        h.ended_ok().await;
+        drop(h.to_host);
+    }
+
     #[tokio::test]
     async fn new_risky_mic_session_fails_closed_when_audit_unavailable() {
         let hub = Arc::new(EnforcementHub::with_audit(Arc::new(UnavailableAudit)));
@@ -2772,12 +3530,38 @@ mod tests {
 
     #[tokio::test]
     async fn snapshot_path_approval_expiry_terminates_active_allow_mic() {
-        let (mut h, hub, records) = with_mic_decision(allow_unconstrained());
-        activate_mic(&mut h).await;
+        let deadline = unix_now() + 3600;
+        let approval = airhand_module::decision::ApprovalRequest {
+            approver: airhand_module::decision::Approver::HostUser,
+            module: airhand_module::manifest::ModuleId::new("media.mic"),
+            peer: airhand_module::decision::PeerKeyHash::zero(),
+            params_hash: airhand_module::decision::ParamsHash::zero(),
+            expires_at: deadline,
+        };
+        let (mut h, hub, records) = with_mic_decision(Decision::pending(approval));
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        h.send(ControllerMsg::Mic { enabled: true }).await;
+        h.settle().await;
+        let _ = h.received().await;
+        hub.send(EnforcementSignal::PolicyDecision {
+            session_id: Some(7),
+            module: "media.mic".to_owned(),
+            decision: allow_unconstrained(),
+            now: unix_now(),
+        });
+        h.settle().await;
+        assert!(
+            h.log
+                .take()
+                .contains(&Call::Request(Request::Mic(true)))
+        );
         hub.send(EnforcementSignal::ApprovalExpired {
             session_id: Some(7),
             module: "media.mic".to_owned(),
-            now: unix_now(),
+            now: deadline,
         });
         h.settle().await;
         let log = h.log.take();
@@ -4360,15 +5144,30 @@ mod tests {
     #[cfg(not(feature = "test-no-terminal"))]
     #[tokio::test]
     async fn approval_expiry_terminates_active_allow_terminal_session() {
+        let deadline = unix_now() + 3600;
+        let approval = airhand_module::decision::ApprovalRequest {
+            approver: airhand_module::decision::Approver::HostUser,
+            module: airhand_module::manifest::ModuleId::new("terminal"),
+            peer: airhand_module::decision::PeerKeyHash::zero(),
+            params_hash: airhand_module::decision::ParamsHash::zero(),
+            expires_at: deadline,
+        };
         let (sink, records) = audit_sink();
         let hub = Arc::new(EnforcementHub::with_audit(sink));
+        let pending = approval;
         let mut h = with_enforcement(
             Admitted {
                 mode: SessionMode::Terminal,
                 ..admitted(Admission::Known)
             },
             false,
-            Arc::new(|_, _| allow_unconstrained()),
+            Arc::new(move |_, module| {
+                if module == "terminal" {
+                    Decision::pending(pending.clone())
+                } else {
+                    allow_unconstrained()
+                }
+            }),
             Some(hub.clone()),
             None,
         );
@@ -4377,10 +5176,17 @@ mod tests {
         let _ = h.received().await;
         h.log.take();
 
+        hub.send(EnforcementSignal::PolicyDecision {
+            session_id: Some(7),
+            module: "terminal".to_owned(),
+            decision: allow_unconstrained(),
+            now: unix_now(),
+        });
+        h.settle().await;
         hub.send(EnforcementSignal::ApprovalExpired {
             session_id: Some(7),
             module: "terminal".to_owned(),
-            now: unix_now(),
+            now: deadline,
         });
         let messages = h
             .until(|message| matches!(message, HostMsg::ModuleRefusal(_)))

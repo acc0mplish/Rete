@@ -597,6 +597,23 @@ impl std::fmt::Display for SnapshotAuditError {
 
 impl std::error::Error for SnapshotAuditError {}
 
+/// Fail-closed action requested when durable audit storage becomes unavailable.
+///
+/// PRD-3 section 11 and the frozen `airhand_audit::RunningSessions` contract
+/// require killing running terminal sessions, releasing held mic leases and
+/// ending active files sessions. Host sessions subscribe through
+/// [`SnapshotAuditSink::subscribe_fail_closed`] and execute these actions on
+/// their live module state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuditFailClosedAction {
+    /// Kill every running terminal session.
+    KillTerminalSessions,
+    /// Release held microphone leases and discard queued audio.
+    ReleaseMicLeases,
+    /// End active files sessions.
+    EndFilesSessions,
+}
+
 /// Audit sink port implemented by M1 local audit storage.
 ///
 /// The sink must report persistence failure so the session path can apply
@@ -613,6 +630,17 @@ pub trait SnapshotAuditSink: Send + Sync {
     /// default to available.
     fn check_new_session(&self, _module: &str) -> Result<(), SnapshotAuditError> {
         Ok(())
+    }
+
+    /// Subscribes to real fail-closed actions raised by this sink.
+    ///
+    /// Sinks without live session side effects (including test closures) return
+    /// `None`; host sinks return a receiver so active session loops execute
+    /// terminal kill, mic lease release and files session end.
+    fn subscribe_fail_closed(
+        &self,
+    ) -> Option<broadcast::Receiver<AuditFailClosedAction>> {
+        None
     }
 }
 
@@ -802,6 +830,9 @@ impl EnforcementHub {
 struct ActiveSnapshot {
     key: ModuleKey,
     snapshot: Snapshot,
+    /// Approval grant expiry bound to a snapshot that was promoted from
+    /// `Pending` to `Allow`. Policy-only `Allow` snapshots carry `None`.
+    approval_expires_at: Option<Timestamp>,
 }
 
 /// Per-session owner of active module snapshots and snapshot exceptions.
@@ -890,11 +921,20 @@ impl SnapshotSupervisor {
 
     /// Captures the frozen decision at session start for one module subsession.
     pub fn capture(&mut self, key: ModuleKey, decision: Decision, captured_at: Timestamp) {
+        let approval_expires_at = match &decision {
+            Decision::Pending { approval, .. } => Some(approval.expires_at),
+            _ => None,
+        };
         let snapshot = Snapshot::capture(key.module.clone(), decision, captured_at);
         if let Some(active) = self.active.iter_mut().find(|active| active.key == key) {
             active.snapshot = snapshot;
+            active.approval_expires_at = approval_expires_at;
         } else {
-            self.active.push(ActiveSnapshot { key, snapshot });
+            self.active.push(ActiveSnapshot {
+                key,
+                snapshot,
+                approval_expires_at,
+            });
         }
     }
 
@@ -1030,13 +1070,19 @@ impl SnapshotSupervisor {
             if active.key.module != module {
                 continue;
             }
-            if let Decision::Pending {
-                constraints: pending_constraints,
-                ..
-            } = &active.snapshot.decision
-            {
-                let merged = pending_constraints.merge(allow_constraints);
+            let promoted = match &active.snapshot.decision {
+                Decision::Pending {
+                    approval,
+                    constraints: pending_constraints,
+                } => {
+                    let merged = pending_constraints.merge(allow_constraints);
+                    Some((approval.expires_at, merged))
+                }
+                _ => None,
+            };
+            if let Some((approval_expires_at, merged)) = promoted {
                 active.snapshot.decision = Decision::allow(merged);
+                active.approval_expires_at = Some(approval_expires_at);
             }
         }
     }
@@ -1068,11 +1114,16 @@ impl SnapshotSupervisor {
     /// Evaluates an approval expiry/release report for `module`.
     ///
     /// Pending snapshots use the pure M0-07 `ApprovalExpired` exception. An
-    /// already-started `Allow` snapshot for the same module (for example a
-    /// module running on a consumed approval grant whose grant later expires or
-    /// is released) terminates with the same `ApprovalExpired` exception,
-    /// `approval_denied` audit/refusal reason and core-session continuation.
-    /// Snapshots of non-target modules are untouched.
+    /// already-started `Allow` snapshot promoted from a pending approval
+    /// terminates with the same `ApprovalExpired` exception,
+    /// `approval_denied` audit/refusal reason and core-session continuation
+    /// when the reported instant reaches its bound approval expiry. Policy-only
+    /// `Allow` snapshots and promotions bound to a later grant expiry stay
+    /// active.
+    ///
+    /// Limit: `EnforcementSignal::ApprovalExpired` carries no request id, so
+    /// two grants for the same module with the same expiry instant cannot be
+    /// distinguished without changing that public signal.
     pub fn approval_expired(&mut self, module: &str, now: Timestamp) -> Vec<SubsessionTermination> {
         let mut out = Vec::new();
         let active = std::mem::take(&mut self.active);
@@ -1088,12 +1139,41 @@ impl SnapshotSupervisor {
             match entry.snapshot.evaluate_due(signals) {
                 Some(Ok(outcome)) => self.terminate_entry(entry, outcome, &mut out),
                 Some(Err(_)) => self.active.push(entry),
-                None if matches!(entry.snapshot.decision, Decision::Allow { .. }) => {
-                    let outcome = approval_expired_outcome(&entry.snapshot);
-                    self.terminate_entry(entry, outcome, &mut out);
-                }
-                None => self.active.push(entry),
+                None => match &entry.snapshot.decision {
+                    Decision::Allow { .. }
+                        if entry
+                            .approval_expires_at
+                            .is_some_and(|expires_at| now >= expires_at) =>
+                    {
+                        let outcome = approval_expired_outcome(&entry.snapshot);
+                        self.terminate_entry(entry, outcome, &mut out);
+                    }
+                    _ => self.active.push(entry),
+                },
             }
+        }
+        out
+    }
+
+    /// Fails `module` closed because durable audit storage is unavailable.
+    ///
+    /// Used by the session loop when a host audit sink reports a fail-closed
+    /// action. Active snapshots (pending or allowed) for the module terminate
+    /// with `audit_unavailable`; non-target modules are untouched.
+    pub fn audit_unavailable(
+        &mut self,
+        module: &str,
+        _now: Timestamp,
+    ) -> Vec<SubsessionTermination> {
+        let mut out = Vec::new();
+        let active = std::mem::take(&mut self.active);
+        for entry in active {
+            if entry.key.module != module {
+                self.active.push(entry);
+                continue;
+            }
+            let outcome = audit_unavailable_outcome();
+            self.terminate_entry(entry, outcome, &mut out);
         }
         out
     }
@@ -1225,6 +1305,24 @@ fn approval_expired_outcome(snapshot: &Snapshot) -> SnapshotExceptionOutcome {
             audit_reason: SnapshotExceptionKind::ApprovalExpired.reason(),
             core_session_continues: true,
         })
+}
+
+/// Builds the fail-closed outcome used when audit storage fails.
+///
+/// The frozen five exceptions do not include audit unavailability; the
+/// module-level refusal and audit reason become `audit_unavailable` while the
+/// termination/audit/core-session rules match every snapshot exception.
+/// The carrier exception is `PolicyImmediateDeny` so the audit event stays a
+/// module denial and pending terminal notices report a refusal state.
+fn audit_unavailable_outcome() -> SnapshotExceptionOutcome {
+    SnapshotExceptionOutcome {
+        kind: SnapshotExceptionKind::PolicyImmediateDeny,
+        decision: Decision::deny(ReasonCode::AuditUnavailable),
+        terminate_subsession: true,
+        audit_required: true,
+        audit_reason: ReasonCode::AuditUnavailable,
+        core_session_continues: true,
+    }
 }
 
 /// Maps a snapshot exception to the refusal reason carried by the session path.
@@ -1531,7 +1629,7 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_exception_approval_expiry_terminates_active_allow_and_spares_other_modules() {
+    fn approval_expiry_spares_policy_allow_snapshots() {
         let (mut supervisor, records) = harness();
         supervisor.capture(ModuleKey::module("terminal"), allow(), 10);
         supervisor.capture(ModuleKey::module("media.mic"), allow(), 10);
@@ -1541,44 +1639,66 @@ mod tests {
             module: "terminal".to_owned(),
             now: 20,
         });
-        assert_terminated(
-            &terminations,
-            "terminal",
-            SnapshotExceptionKind::ApprovalExpired,
-            ReasonCode::ApprovalDenied,
-            AuditEventValue::ModuleDenied,
-            AuditEventKind::Approval,
-            &records,
-        );
-        assert!(!supervisor.is_active("terminal"));
+        assert!(terminations.is_empty());
+        assert!(supervisor.is_active("terminal"));
         assert!(supervisor.is_active("media.mic"));
-        assert_eq!(
-            supervisor.blocked_reason("terminal"),
-            Some(ReasonCode::ApprovalDenied)
-        );
+        assert_eq!(supervisor.blocked_reason("terminal"), None);
         assert_eq!(supervisor.blocked_reason("media.mic"), None);
-        assert_eq!(
-            supervisor.constraints("media.mic"),
-            Some(Constraints::unconstrained())
+        assert_eq!(records.lock().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn approval_expiry_terminates_only_the_grant_bound_to_its_expiry() {
+        let (mut supervisor, records) = harness();
+        supervisor.capture(
+            ModuleKey::new("terminal", 1),
+            Decision::pending(approval(100)),
+            10,
         );
-        assert_eq!(records.lock().unwrap().len(), 1);
-        records.lock().unwrap().clear();
+        supervisor.capture(
+            ModuleKey::new("terminal", 2),
+            Decision::pending(approval(200)),
+            10,
+        );
+        let terminations = supervisor.on_signal(&EnforcementSignal::PolicyDecision {
+            session_id: Some(7),
+            module: "terminal".to_owned(),
+            decision: Decision::allow(Constraints::unconstrained()),
+            now: 20,
+        });
+        assert!(terminations.is_empty());
+        assert!(supervisor.is_active("terminal"));
 
         let terminations = supervisor.on_signal(&EnforcementSignal::ApprovalExpired {
             session_id: Some(7),
-            module: "media.mic".to_owned(),
-            now: 30,
+            module: "terminal".to_owned(),
+            now: 100,
         });
-        assert_terminated(
-            &terminations,
-            "media.mic",
-            SnapshotExceptionKind::ApprovalExpired,
-            ReasonCode::ApprovalDenied,
-            AuditEventValue::ModuleDenied,
-            AuditEventKind::Approval,
-            &records,
+        assert_eq!(terminations.len(), 1);
+        assert_eq!(terminations[0].key, ModuleKey::new("terminal", 1));
+        assert_eq!(
+            terminations[0].exception,
+            SnapshotExceptionKind::ApprovalExpired
         );
+        assert_eq!(terminations[0].refusal_reason, ReasonCode::ApprovalDenied);
+        assert!(supervisor.is_active("terminal"));
         assert_eq!(records.lock().unwrap().len(), 1);
+
+        let terminations = supervisor.on_signal(&EnforcementSignal::ApprovalExpired {
+            session_id: Some(7),
+            module: "terminal".to_owned(),
+            now: 199,
+        });
+        assert!(terminations.is_empty());
+        let terminations = supervisor.on_signal(&EnforcementSignal::ApprovalExpired {
+            session_id: Some(7),
+            module: "terminal".to_owned(),
+            now: 200,
+        });
+        assert_eq!(terminations.len(), 1);
+        assert_eq!(terminations[0].key, ModuleKey::new("terminal", 2));
+        assert_eq!(records.lock().unwrap().len(), 2);
+        assert!(!supervisor.is_active("terminal"));
     }
 
     #[test]
@@ -1586,7 +1706,7 @@ mod tests {
         let (mut supervisor, records) = harness();
         supervisor.capture(
             ModuleKey::module("terminal"),
-            Decision::pending_with_constraints(approval(200), Constraints::read_only()),
+            Decision::pending_with_constraints(approval(140), Constraints::read_only()),
             10,
         );
         supervisor.capture(
@@ -1616,7 +1736,8 @@ mod tests {
         assert!(supervisor.decision("media.mic").unwrap().is_pending());
         assert_eq!(supervisor.next_deadline(), Some(150));
 
-        // Approval expiry still terminates the promoted active Allow snapshot.
+        // Approval expiry at the bound grant expiry terminates the promoted
+        // active Allow snapshot.
         let terminations = supervisor.on_signal(&EnforcementSignal::ApprovalExpired {
             session_id: Some(7),
             module: "terminal".to_owned(),

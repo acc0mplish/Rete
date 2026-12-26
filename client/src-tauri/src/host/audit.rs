@@ -6,30 +6,63 @@
 //! failures are returned to the caller as `SnapshotAuditError`; the session
 //! path then applies its fail-closed behavior for risky modules.
 
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use airhand_audit::paths::{AuditScope, default_audit_path, grant_ledger_path};
 use airhand_audit::storage::{AuditLog, now_unix};
 use airhand_audit::{
-    AuditError, FailClosedHook, GrantLedger, LOCAL_EVENTS, RecordingSessions, is_risky,
+    AuditError, AuditLock, FailClosedHook, GrantLedger, LOCAL_EVENTS, RunningSessions, is_risky,
 };
-use airhand_link::enforcement::{SnapshotAuditError, SnapshotAuditRecord, SnapshotAuditSink};
+use airhand_link::enforcement::{
+    AuditFailClosedAction, SnapshotAuditError, SnapshotAuditRecord, SnapshotAuditSink,
+};
+use tokio::sync::broadcast;
 
 /// Durable audit sink for host snapshot exception records.
 pub(crate) struct HostAuditSink {
     path: Result<PathBuf, String>,
     log: Mutex<Option<Arc<AuditLog>>>,
     hook: Mutex<FailClosedHook>,
+    /// Cached write-probe result for risky module session starts. `Some(true)`
+    /// avoids re-running the full log verification on every request.
+    probe: Mutex<Option<bool>>,
+    /// Fail-closed actions delivered to every subscribed host session loop.
+    failures: broadcast::Sender<AuditFailClosedAction>,
+}
+
+/// Adapter turning the frozen `RunningSessions` callbacks into live host
+/// session actions.
+struct HostFailClosedSessions {
+    failures: broadcast::Sender<AuditFailClosedAction>,
+}
+
+impl RunningSessions for HostFailClosedSessions {
+    fn kill_terminal_sessions(&mut self) {
+        let _ = self.failures.send(AuditFailClosedAction::KillTerminalSessions);
+    }
+
+    fn release_mic_leases(&mut self) {
+        let _ = self.failures.send(AuditFailClosedAction::ReleaseMicLeases);
+    }
+
+    fn end_files_sessions(&mut self) {
+        let _ = self.failures.send(AuditFailClosedAction::EndFilesSessions);
+    }
 }
 
 impl HostAuditSink {
     /// Creates a sink that opens and writes the audit log at `path` lazily.
     pub(crate) fn new(path: impl Into<PathBuf>) -> Self {
+        let (failures, _) = broadcast::channel(32);
         Self {
             path: Ok(path.into()),
             log: Mutex::new(None),
             hook: Mutex::new(FailClosedHook::new()),
+            probe: Mutex::new(None),
+            failures,
         }
     }
 
@@ -38,10 +71,13 @@ impl HostAuditSink {
     /// Windows SYSTEM agent processes use the system scope; user-profile
     /// processes (including macOS and Linux hosts) use the user-profile scope.
     pub(crate) fn default_host() -> Self {
+        let (failures, _) = broadcast::channel(32);
         Self {
             path: default_host_audit_path().map_err(|error| error.to_string()),
             log: Mutex::new(None),
             hook: Mutex::new(FailClosedHook::new()),
+            probe: Mutex::new(None),
+            failures,
         }
     }
 
@@ -61,28 +97,57 @@ impl HostAuditSink {
     }
 
     fn observe(&self, ok: bool) {
+        *self.probe.lock().unwrap_or_else(|error| error.into_inner()) = Some(ok);
         let mut hook = self.hook.lock().unwrap_or_else(|error| error.into_inner());
         if ok {
             hook.audit_succeeded();
         } else {
-            let mut sessions = RecordingSessions::default();
+            let mut sessions = HostFailClosedSessions {
+                failures: self.failures.clone(),
+            };
             hook.audit_failed(&mut sessions);
         }
     }
 
-    fn storage_available(&self) -> Result<(), SnapshotAuditError> {
+    /// Probes whether durable audit storage can accept new writes.
+    ///
+    /// The probe verifies the existing chain once and then performs a real
+    /// append-mode open plus fsync without changing the log bytes. A read-only
+    /// verification alone must not clear a previous failure state.
+    fn probe_storage(&self) -> Result<(), SnapshotAuditError> {
         let log = self.log()?;
-        let verification = log.verify().map_err(|error| {
-            SnapshotAuditError::new(format!("host audit verify failed: {error}"))
-        })?;
-        if verification.valid {
-            Ok(())
-        } else {
-            Err(SnapshotAuditError::new(format!(
+        let _lock = AuditLock::acquire_with_timeout(log.path(), log.config().lock_timeout)
+            .map_err(|error| {
+                SnapshotAuditError::new(format!("host audit lock failed: {error}"))
+            })?;
+        let bytes = match std::fs::read(log.path()) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => {
+                return Err(SnapshotAuditError::new(format!(
+                    "host audit read failed: {error}"
+                )));
+            }
+        };
+        let verification = airhand_audit::verify_bytes(&bytes);
+        if !verification.valid {
+            return Err(SnapshotAuditError::new(format!(
                 "host audit verification failed: {:?}",
                 verification.failures
-            )))
+            )));
         }
+        let mut file = OpenOptions::new()
+            .append(true)
+            .open(log.path())
+            .map_err(|error| {
+                SnapshotAuditError::new(format!("host audit write probe failed: {error}"))
+            })?;
+        file.write_all(&[])
+            .and_then(|()| file.sync_all())
+            .map_err(|error| {
+                SnapshotAuditError::new(format!("host audit write probe failed: {error}"))
+            })?;
+        Ok(())
     }
 }
 
@@ -179,18 +244,25 @@ impl SnapshotAuditSink for HostAuditSink {
         if !is_risky(module) {
             return Ok(());
         }
-        let probe = self.storage_available();
-        self.observe(probe.is_ok());
+        let cached = *self.probe.lock().unwrap_or_else(|error| error.into_inner());
+        if cached != Some(true) {
+            let probe = self.probe_storage();
+            self.observe(probe.is_ok());
+            probe?;
+        }
         let gate = {
             let hook = self.hook.lock().unwrap_or_else(|error| error.into_inner());
             hook.check_new_session(module)
         };
-        match probe {
-            Ok(()) => gate.map_err(|reason| {
-                SnapshotAuditError::new(format!("host audit unavailable: {reason:?}"))
-            }),
-            Err(error) => Err(error),
-        }
+        gate.map_err(|reason| {
+            SnapshotAuditError::new(format!("host audit unavailable: {reason:?}"))
+        })
+    }
+
+    fn subscribe_fail_closed(
+        &self,
+    ) -> Option<broadcast::Receiver<AuditFailClosedAction>> {
+        Some(self.failures.subscribe())
     }
 }
 
@@ -394,6 +466,120 @@ mod tests {
         for module in airhand_audit::FailClosedHook::risky_modules() {
             assert_eq!(good.check_new_session(module), Ok(()), "{module}");
         }
+    }
+
+    #[test]
+    fn fail_closed_actions_are_broadcast_to_subscribers() {
+        let temp = TempDir::new("actions");
+        let blocker = temp.path().join("blocker");
+        fs::write(&blocker, b"not a directory").unwrap();
+        let sink = HostAuditSink::new(blocker.join("audit.log"));
+        let mut rx = sink
+            .subscribe_fail_closed()
+            .expect("host sink exposes fail-closed actions");
+
+        assert!(sink.check_new_session("terminal").is_err());
+        let mut actions = Vec::new();
+        while let Ok(action) = rx.try_recv() {
+            actions.push(action);
+        }
+        assert_eq!(
+            actions,
+            vec![
+                AuditFailClosedAction::KillTerminalSessions,
+                AuditFailClosedAction::ReleaseMicLeases,
+                AuditFailClosedAction::EndFilesSessions,
+            ]
+        );
+        assert_eq!(sink.check_new_session("ui.branding"), Ok(()));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn record_failure_broadcasts_fail_closed_actions() {
+        let temp = TempDir::new("record-actions");
+        let blocker = temp.path().join("blocker");
+        fs::write(&blocker, b"not a directory").unwrap();
+        let sink = HostAuditSink::new(blocker.join("audit.log"));
+        let mut rx = sink
+            .subscribe_fail_closed()
+            .expect("host sink exposes fail-closed actions");
+
+        sink.record(snapshot_record(
+            7,
+            airhand_audit::AuditEventValue::ModuleDenied,
+            SnapshotExceptionKind::PolicyImmediateDeny,
+            ReasonCode::PolicyDenied,
+        ))
+        .expect_err("blocked audit path must fail");
+        let mut actions = Vec::new();
+        while let Ok(action) = rx.try_recv() {
+            actions.push(action);
+        }
+        assert_eq!(
+            actions,
+            vec![
+                AuditFailClosedAction::KillTerminalSessions,
+                AuditFailClosedAction::ReleaseMicLeases,
+                AuditFailClosedAction::EndFilesSessions,
+            ]
+        );
+        assert!(sink.check_new_session("terminal").is_err());
+    }
+
+    #[test]
+    fn cached_availability_avoids_repeated_log_verify_on_lock_contention() {
+        let temp = TempDir::new("cache");
+        let path = temp.path().join("audit.log");
+        let sink = HostAuditSink::new(&path);
+        assert_eq!(sink.check_new_session("terminal"), Ok(()));
+        assert!(path.exists());
+
+        let lock_path = airhand_audit::audit_lock_path(&path);
+        fs::write(
+            &lock_path,
+            format!(
+                "pid={}\nstarted_at={}\ntoken=held\n",
+                std::process::id(),
+                airhand_audit::lock::now_unix_secs()
+            ),
+        )
+        .unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(sink.check_new_session("terminal"), Ok(()));
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(1500),
+            "cached probe must not wait on audit lock contention"
+        );
+        fs::remove_file(lock_path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_only_verify_does_not_clear_audit_failure_state() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new("write-probe");
+        let path = temp.path().join("audit.log");
+        let sink = HostAuditSink::new(&path);
+        let _rx = sink.subscribe_fail_closed().unwrap();
+        assert_eq!(sink.check_new_session("terminal"), Ok(()));
+        assert!(path.exists());
+
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+        sink.record(snapshot_record(
+            7,
+            airhand_audit::AuditEventValue::ModuleDenied,
+            SnapshotExceptionKind::PolicyImmediateDeny,
+            ReasonCode::PolicyDenied,
+        ))
+        .expect_err("read-only audit log must reject append writes");
+
+        // Read-only verification would succeed, but the write probe fails so
+        // the failure state must remain closed.
+        assert!(sink.check_new_session("terminal").is_err());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(sink.check_new_session("terminal"), Ok(()));
     }
 
     #[test]
