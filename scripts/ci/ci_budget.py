@@ -33,6 +33,7 @@ DEFAULT_WINDOW = 5
 DEFAULT_RATIO = 1.2
 DEFAULT_CONSECUTIVE = 2
 PROFILE_MATRIX_JOB_PREFIX = "profile-matrix "
+MATRIX_RUN_STEP = "Run matrix cell"
 
 
 def utc_now() -> str:
@@ -456,6 +457,36 @@ def parse_time(value: str) -> dt.datetime:
     return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+def matrix_cell_step_succeeded(job: dict) -> bool:
+    """Return whether the matrix cell step completed successfully.
+
+    Deferred cells run with job-level ``continue-on-error: true``. A payload
+    can therefore report the job conclusion as ``success`` even though the
+    step that ran the cell failed (for example during dependency installation
+    or an early cell failure). When the API job entry includes a ``steps``
+    list, require the ``Run matrix cell`` step to be present, completed, and
+    concluded ``success`` so failed or skipped early cells cannot contribute a
+    short duration to the recent-5 median. Job entries without a steps list
+    keep the conclusion-based behavior for backward compatibility.
+    """
+    steps = job.get("steps")
+    if steps is None:
+        return True
+    if not isinstance(steps, list):
+        return False
+    cell_steps = [
+        step
+        for step in steps
+        if isinstance(step, dict) and step.get("name") == MATRIX_RUN_STEP
+    ]
+    if not cell_steps:
+        return False
+    return all(
+        step.get("status") in (None, "completed") and step.get("conclusion") == "success"
+        for step in cell_steps
+    )
+
+
 def successful_matrix_job_duration(job: dict) -> tuple[str, float] | None:
     """Return (cell_id, seconds) for a valid, completed profile-matrix cell job.
 
@@ -463,13 +494,19 @@ def successful_matrix_job_duration(job: dict) -> tuple[str, float] | None:
     Canceled jobs and jobs that fail early (for example during dependency
     installation or lockfile validation, before the matrix cell builds) report
     short wall-clock durations that are not valid cell build timings. Jobs
-    without a successful conclusion or usable start/finish timestamps are
-    skipped rather than guessed. Batch jobs (for example "macOS batch")
-    aggregate several cells and have no per-cell duration here.
+    without a successful conclusion, a successful ``Run matrix cell`` step
+    (when step data is present), or usable start/finish timestamps are skipped
+    rather than guessed; an unparseable timestamp skips only that job with a
+    warning. Batch jobs (for example "macOS batch") aggregate several cells
+    and have no per-cell duration here.
     """
+    if not isinstance(job, dict):
+        return None
     if job.get("status") not in (None, "completed"):
         return None
     if job.get("conclusion") != "success":
+        return None
+    if not matrix_cell_step_succeeded(job):
         return None
     name = str(job.get("name", ""))
     if not name.startswith(PROFILE_MATRIX_JOB_PREFIX):
@@ -481,7 +518,14 @@ def successful_matrix_job_duration(job: dict) -> tuple[str, float] | None:
     completed = job.get("completed_at")
     if not started or not completed:
         return None
-    seconds = (parse_time(completed) - parse_time(started)).total_seconds()
+    try:
+        seconds = (parse_time(completed) - parse_time(started)).total_seconds()
+    except (AttributeError, TypeError, ValueError) as exc:
+        print(
+            f"WARNING: skipping profile-matrix job {name!r}: invalid start/complete timestamp ({exc})",
+            file=sys.stderr,
+        )
+        return None
     if seconds <= 0:
         return None
     return cell_id, round(seconds, 3)
@@ -505,6 +549,12 @@ def cmd_fetch_github_history(args: argparse.Namespace) -> int:
             )
             durations: dict[str, float] = {}
             for job in jobs_payload.get("jobs", []):
+                if not isinstance(job, dict):
+                    print(
+                        "WARNING: skipping malformed GitHub Actions job entry (not an object)",
+                        file=sys.stderr,
+                    )
+                    continue
                 measured = successful_matrix_job_duration(job)
                 if measured is None:
                     continue

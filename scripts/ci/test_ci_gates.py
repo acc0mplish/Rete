@@ -7,7 +7,9 @@ Run:
 from __future__ import annotations
 
 import ast
+import contextlib
 import datetime as dt
+import io
 import json
 import os
 import shutil
@@ -569,15 +571,24 @@ class BudgetTests(unittest.TestCase):
         conclusion: str = "success",
         status: str = "completed",
         offset_minutes: int = 0,
+        steps: list[dict] | None = None,
     ) -> dict:
         started = dt.datetime(2026, 12, 25, 1, 0, tzinfo=dt.timezone.utc) + dt.timedelta(minutes=offset_minutes)
         completed = started + dt.timedelta(seconds=seconds)
+        if steps is None:
+            step_conclusion = "success" if conclusion == "success" else "failure"
+            steps = [{
+                "name": "Run matrix cell",
+                "status": "completed",
+                "conclusion": step_conclusion,
+            }]
         return {
             "name": f"profile-matrix {cell}",
             "status": status,
             "conclusion": conclusion,
             "started_at": started.isoformat().replace("+00:00", "Z"),
             "completed_at": completed.isoformat().replace("+00:00", "Z"),
+            "steps": steps,
         }
 
     def fetch_history(
@@ -651,6 +662,107 @@ class BudgetTests(unittest.TestCase):
             # The current run's collected timing artifacts are appended even when
             # its historical job entries were canceled or failed.
             self.assertEqual(runs["103"], {"full-windows": 1000.0})
+
+    def test_fetch_history_skips_malformed_timestamp_with_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            current = root / "current.json"
+            current.write_text(json.dumps({
+                "run_id": "202",
+                "started_at": "2026-12-25T05:00:00Z",
+                "durations_seconds": {"cell-a": 1000.0},
+            }), encoding="utf-8")
+            out = root / "history.json"
+            workflow_runs = [
+                {"id": 202, "run_started_at": "2026-12-25T05:00:00Z"},
+                {"id": 201, "run_started_at": "2026-12-25T04:00:00Z"},
+                {"id": 200, "run_started_at": "2026-12-25T03:00:00Z"},
+            ]
+            good = self.matrix_job("full-windows", 840.0)
+            bad_iso = self.matrix_job("full-linux", 500.0, offset_minutes=1)
+            bad_iso["completed_at"] = "not-a-timestamp"
+            bad_type = self.matrix_job("relay-server", 90.0, offset_minutes=2)
+            bad_type["started_at"] = 1700000000
+            jobs_by_run = {
+                "202": [],
+                "201": [good, bad_iso],
+                "200": [bad_type],
+            }
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                rc = self.fetch_history(workflow_runs, jobs_by_run, current, out)
+            self.assertEqual(rc, 0)
+            data = json.loads(out.read_text(encoding="utf-8"))
+            runs = {run["run_id"]: run["durations_seconds"] for run in data["runs"]}
+            self.assertEqual(set(runs), {"201", "202"})
+            # A malformed timestamp skips only its own job; the other cell in
+            # the same run is retained and the fetch still succeeds.
+            self.assertEqual(runs["201"], {"full-windows": 840.0})
+            self.assertEqual(runs["202"], {"cell-a": 1000.0})
+            warning = stderr.getvalue()
+            self.assertIn("WARNING", warning)
+            self.assertIn("full-linux", warning)
+            self.assertIn("relay-server", warning)
+            self.assertIn("timestamp", warning)
+
+    def test_fetch_history_excludes_success_job_with_failed_cell_step(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            current = root / "current.json"
+            current.write_text(json.dumps({
+                "run_id": "current",
+                "started_at": "2026-12-25T05:00:00Z",
+                "durations_seconds": {"cell-a": 1000.0},
+            }), encoding="utf-8")
+            out = root / "history.json"
+            workflow_runs = [
+                {"id": "current", "run_started_at": "2026-12-25T05:00:00Z"},
+                {"id": "failed-step", "run_started_at": "2026-12-25T04:00:00Z"},
+                {"id": "early-fail", "run_started_at": "2026-12-25T03:00:00Z"},
+                {"id": "good", "run_started_at": "2026-12-25T02:00:00Z"},
+            ]
+            failed_step = self.matrix_job(
+                "controller-linux",
+                30.0,
+                conclusion="success",
+                steps=[
+                    {"name": "Install client dependencies", "status": "completed", "conclusion": "success"},
+                    {"name": "Run matrix cell", "status": "completed", "conclusion": "failure"},
+                    {"name": "Upload cell artifact and timing", "status": "completed", "conclusion": "success"},
+                ],
+            )
+            early_fail = self.matrix_job(
+                "agent-linux",
+                20.0,
+                conclusion="success",
+                steps=[
+                    {"name": "Install client dependencies", "status": "completed", "conclusion": "failure"},
+                    {"name": "Run matrix cell", "status": "completed", "conclusion": "skipped"},
+                ],
+            )
+            good = self.matrix_job("cell-a", 900.0)
+            jobs_by_run = {
+                "current": [],
+                "failed-step": [failed_step],
+                "early-fail": [early_fail],
+                "good": [good],
+            }
+            rc = self.fetch_history(workflow_runs, jobs_by_run, current, out)
+            self.assertEqual(rc, 0)
+            data = json.loads(out.read_text(encoding="utf-8"))
+            runs = {run["run_id"]: run["durations_seconds"] for run in data["runs"]}
+            # Jobs reported as successful at job level because of
+            # continue-on-error are still excluded when the cell step failed or
+            # was skipped; a genuine cell run remains sampled.
+            self.assertEqual(set(runs), {"current", "good"})
+            self.assertEqual(runs["good"], {"cell-a": 900.0})
+            self.assertEqual(runs["current"], {"cell-a": 1000.0})
+
+    def test_fetch_history_accepts_success_job_without_steps_compat(self) -> None:
+        job = self.matrix_job("cell-a", 850.0)
+        del job["steps"]
+        measured = ci_budget.successful_matrix_job_duration(job)
+        self.assertEqual(measured, ("cell-a", 850.0))
 
     def test_canceled_and_early_failed_runs_do_not_skew_recent_median(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

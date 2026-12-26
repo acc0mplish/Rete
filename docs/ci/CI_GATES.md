@@ -168,18 +168,30 @@ the `sbom` gate/job. CI uploads the SBOM as the `sbom-cyclonedx` artifact.
   in the CI copy), and evaluates the budget in the `budget` job.
 * History sampling rule: `fetch-github-history` samples a historical
   `profile-matrix <cell>` job only when the job is `completed` with
-  `conclusion: success` and both `started_at` and `completed_at` produce a positive
-  duration. Canceled jobs and jobs that fail early (for example dependency installation
-  or lockfile errors before the cell builds) are excluded because their short wall-clock
-  durations are not completed cell measurements; batch jobs (`profile-matrix macOS batch`)
-  have no per-cell job duration. A run with no successful cell job is omitted, and no
-  duration is fabricated or substituted. The current run's cell timings are still
+  `conclusion: success`, its matrix cell step succeeded (when step data is present),
+  and both `started_at` and `completed_at` produce a positive duration. Canceled jobs
+  and jobs that fail early (for example dependency installation or lockfile errors
+  before the cell builds) are excluded because their short wall-clock durations are
+  not completed cell measurements; batch jobs (`profile-matrix macOS batch`) have no
+  per-cell job duration. Deferred cells run with job-level `continue-on-error: true`;
+  the GitHub Actions jobs API has reported `conclusion: failure` for a deferred cell
+  whose `Run matrix cell` step failed, which the conclusion filter already excludes,
+  and as a conservative guard a payload that reports job `conclusion: success` is
+  still excluded when its `steps` list lacks a completed, successful `Run matrix cell`
+  step (failed or skipped early cells). A job entry with an unparseable or non-string
+  start/complete timestamp is skipped with a warning naming the job rather than
+  aborting the whole history fetch. A run with no successful cell job is omitted, and
+  no duration is fabricated or substituted. The current run's cell timings are still
   collected from `timing.json` artifacts and appended to history even when the overall
-  workflow run fails for an unrelated gate or budget result.
+  workflow run fails for an unrelated gate or budget result. The 120% recent-5 median,
+  consecutive-2 failure, and measured-baseline rollout policy are unchanged by these
+  sampling filters.
 * `scripts/ci/test_ci_gates.py` verifies pending behavior, calibrated baselines, OK,
   single-warning, consecutive-failure, calibration, provenance recording, recent-median
-  adaptation behavior, and history sampling that filters canceled or early-failed matrix
-  jobs so their short durations cannot skew the recent-5 median.
+  adaptation behavior, history sampling that filters canceled or early-failed matrix
+  jobs so their short durations cannot skew the recent-5 median, warning-and-skip
+  handling for malformed job timestamps, and exclusion of deferred jobs reported as
+  successful when their `Run matrix cell` step failed or was skipped.
 
 ## General PR CI
 
