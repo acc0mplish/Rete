@@ -57,7 +57,7 @@
 
 ### M2-01. M2 확산 전제 검증: M1 게이트 완료 확인과 clipboard.files bulk 검증
 
-- 상태: 미착수(검증 보고서 미작성). **M1 게이트(#35 A안 수락·M1 완료 판정 포함) 차단 해소(2026-12-26); 잔여 차단: `clipboard.files` bulk 검증 보고서 미작성.** M1 lifecycle pure dispatch·host 연결은 결정 A로 M1 충분이며 61종 seed `lifecycle_hooks`는 빈 목록(프로덕션 invocation 0건)으로 남아 실제 seed 선언은 M2-03 입력이다.
+- 상태: 완료(2026-12-26, main `648d2d3`, CI run `51949662577` success: 14/14 gates, profile matrix 19/19; GitHub #42 closed). 검증 보고서는 `docs/prd/M2-01-clipboard-files-report.md`, `clipboard.files` host 정책·승인·감사 경로와 bulk 파일럿 테스트가 반영됐다. M1 lifecycle pure dispatch·host 연결은 결정 A로 M1 충분이며 61종 seed `lifecycle_hooks`는 빈 목록(프로덕션 invocation 0건)으로 남아 실제 seed 선언은 M2-03 입력이다.
 - 근거: PRD-3 15장 마지막 단락("두 파일럿이 통과해야 M2 확산을 시작한다", "bulk형 1종(clipboard.files)은 M2 확산 전에 같은 틀로 검증한다", 미검증 목록), PRD-3 16장 M1 행 게이트, `docs/prd/M1-gate-report.md`(판정: M1 완료, 2026-12-26, 최신 CI 스냅샷 `165daa0`), `docs/prd/M1-approval-org-server-decision.md`(A안 수락), `docs/prd/M2-decision-record.md`(D7·P9 등), PRD-rest 20장, PRD-1 7장 `lifecycle_hooks`, `crates/airhand-module/src/lifecycle.rs`, `client/src-tauri/src/host/lifecycle.rs`, M1 이관 이슈 #32·#34·#36(닫힘)·#35(A안 scope 수락), M0-17·M0-20 하네스.
 - 작업:
   - `docs/prd/M1-gate-report.md`(2026-12-26)의 최종 판정을 선행 기준선으로 인용한다: M1 완료(PRD-3 15장 수용 기준 전부 + agent/controller 빌드 검사 0건 + #35 A안 수락 + lifecycle hook seed 결정 A 수락), 최신 CI run `51929584049` 스냅샷 `165daa0` green. 이미 해소된 gate-strength 6셀·controller 3셀·agent 3셀 0건, rate cap 선언/런타임 강제, standalone terminal 강제 종료, lifecycle pure dispatch·host 연결, HostM1 ledger/intake, 정책·감사·승인 seam은 M1-gate-report 해소 증거를 인용한다. #35 수락은 `docs/prd/M1-approval-org-server-decision.md` A안(설정된 외부 endpoint + `ApprovalTransport` + fixture; 프로덕션 서버·HTTP binding은 M1 범위 밖 별도 후속, 프로덕션 서버 구현 주장 아님)이며 PRD-rest 20장·appendix E 결정 행은 2026-12-26 갱신됐다. M2-01은 남은 M2 확산 전제인 `clipboard.files` 검증 보고서와 미검증 목록 매핑을 완료해야 한다.
@@ -66,11 +66,11 @@
   - 15장의 미검증 목록(bulk형 clipboard, display topology, 카메라, 서버 모듈, `ui.branding` 상품 토큰 경로)을 검증 보고서에 남기고, 각 항목이 M2-04·M2-08·M4 중 어디서 다뤄지는지 적는다.
   - 프런트엔드 chunk·module route 경계가 있는 `clipboard.files`는 M0-25 계약과 함께 검사한다.
 - 수용 기준:
-  - [ ] `M1-gate-report.md` 2026-12-26 M1 완료 판정과 근거(15장 terminal·mic 수용 기준 전부, agent/controller 빌드 검사 0건, CI run `51929584049`·`165daa0`, #35 A안 수락, lifecycle 결정 A)가 인용되고, M2 진입 전제 잔여(위 항목)가 차단 사유로 명시됨
-  - [ ] M1 lifecycle hook seed 선언 결정 A(pure dispatch·host 연결로 M1 충족, 61종 seed `lifecycle_hooks` 빈 목록으로 프로덕션 invocation 0건, 실제 seed 선언은 M2-03 입력)가 M1-gate-report와 M2-03 입력에 기록됨
-  - [ ] `clipboard.files`가 같은 프레임의 항목 전부(등록·게이트·광고·거부·정책/승인/감사·bulk 경로·산출물)에서 통과하고, 제외/공유 구분이 테스트 빌드 검사에 반영됨
-  - [ ] terminal·mic 파일럿의 기존 수용 기준과 6개 테스트 빌드 셀이 회귀 없음
-  - [ ] 15장 미검증 목록이 보고서에 남고 M2/M4 담당 이슈가 매핑됨
+  - [x] `M1-gate-report.md` 2026-12-26 M1 완료 판정과 근거(15장 terminal·mic 수용 기준 전부, agent/controller 빌드 검사 0건, CI run `51929584049`·`165daa0`, #35 A안 수락, lifecycle 결정 A)가 인용되고, M2 진입 전제 잔여(위 항목)가 차단 사유로 명시됨
+  - [x] M1 lifecycle hook seed 선언 결정 A(pure dispatch·host 연결로 M1 충족, 61종 seed `lifecycle_hooks` 빈 목록으로 프로덕션 invocation 0건, 실제 seed 선언은 M2-03 입력)가 M1-gate-report와 M2-03 입력에 기록됨
+  - [x] `clipboard.files`가 같은 프레임의 항목 전부(등록·게이트·광고·거부·정책/승인/감사·bulk 경로·산출물)에서 통과하고, 제외/공유 구분이 테스트 빌드 검사에 반영됨
+  - [x] terminal·mic 파일럿의 기존 수용 기준과 6개 테스트 빌드 셀이 회귀 없음
+  - [x] 15장 미검증 목록이 보고서에 남고 M2/M4 담당 이슈가 매핑됨
 - 의존: M1 #32·#34·#36(완료), #35(A안 scope 수락 2026-12-26), M0-17, M0-20. 크기: M. 게이트: **게이트**(M2 진입 전제). PR 1–2개: 가능(검증 보고서 + clipboard.files 프레임/테스트).
 - 기존 이슈 관계: #35(M1 scope 수락 2026-12-26; 프로덕션 승인 서버는 별도 후속), #32·#34·#36(M1 입력), #33(M4 `ui.branding` 상품 토큰 경로는 M4 게이트 담당, 이 이슈는 미검증 목록 기록만), #37(R3-M5의 M1 출하 0건 게이트 미배정을 이슈·게이트 보고서에 명시, M2 자산명 항목 소유자 M2-09(#50)), #39(별도 트랙, 소유자 Main, M2 비차단·무관).
 - 검증 명령·증거: M1 수용 기준 테스트 명령과 CI run 링크, `python3 scripts/ci/run_profile_matrix.py --validate-contract --root .`, `python3 scripts/ci/run_matrix_cell.py --cell test-no-terminal-windows --out-dir ci-artifacts/cells/test-no-terminal-windows` 등 파일럿 셀 실행, `cargo test --workspace`, `cd client && npm test`; 검증 보고서.
@@ -187,7 +187,7 @@
 
 ### M2-07. 리브랜딩 데이터 마이그레이션 검증 (M2 게이트)
 
-- 상태: 부분 착수(서버 DB·감사 경로 이주 헬퍼는 opt-in으로 존재, 기본 경로·개명 결정값은 미변경). **결정 수락(2026-12-26, `M2-decision-record.md` D1-D4·D6) 후 구현·검증 대기; M2-06 rename gate 집행 및 기본 경로 전환은 아직 미적용**
+- 상태: 부분 구현(2026-12-26, main `648d2d3`, CI run `51949662577` green). 서버 DB 기본 `rete.db`+일회성 자동 이주(`RETE_DB`/`AIRHAND_DB` 우선순위·충돌 fail-closed), 감사 기본 `rete` 경로+일회성 이주(체인·grants·권한 보존·충돌 fail-closed)는 적용·테스트됐다. 남은 M2-07: 데스크톱·모바일·OS 저장 식별자 이주 검증, M2-06 rename gate 집행 및 최종 게이트 증거.
 - 근거: PRD-3 16장 M2 게이트 "리브랜딩 데이터 마이그레이션 검증", PRD-rest 부록 E(서버 DB·환경 변수·서명 도메인·감사 로그 경로·빌드 설정·내부 식별자 행), `docs/prd/M2-decision-record.md`(D1-D4, D6), PRD-1 7장(마이그레이션 실패 시 이전 데이터 롤백·`temporarily_unavailable`, 비활성 모듈 데이터도 마이그레이션 대상, `settings_version`/`data_version` 상승 시 마이그레이션 경로 필수, 다운그레이드 데이터 처리 선언, 모듈 비활성화는 데이터를 지우지 않음), PRD-3 형식 동결표 감사 저장 경로, PRD-3 9장 서명 도메인, `docs/prd/M2-migration-design.md`(수락 결정, 3cb7d95), 기존 이주 헬퍼(`server/src/db_migrate.rs`·`server/DB_MIGRATION.md`, `crates/airhand-audit/src/migrate.rs`·`airhand-audit-migrate`).
 - 작업:
   - M2-06 결정값에 대해 이주·호환 검증을 구현·픽스처 테스트한다. 각 행은 이전 값→새 값/N/A, 결정 근거, 이주 메커니즘, 백업·롤백, 테스트, 픽스처, 런타임 확인을 표로 남긴다.
