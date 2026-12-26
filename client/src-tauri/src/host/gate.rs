@@ -10,15 +10,15 @@ use std::sync::{Arc, LazyLock};
 use tokio::sync::watch;
 
 use airhand_approval::{
-    ApprovalGrantBinding, ApprovalGrantOutcome, AuditError, CancelVerdict, GrantLedger,
-    RemoteApprovalOutcome,
+    ApprovalGrantBinding, ApprovalGrantOutcome, AuditError, CancelVerdict, Ed25519Crypto,
+    GrantLedger, RemoteApprovalOutcome,
 };
 use airhand_link::enforcement::EnforcementHub;
 use airhand_link::host::{Admitted, Gate, HostLimits, Pairing, PairingState, PairingStore};
 use airhand_link::secure::{Identity, PairingAttempt, hex};
 use airhand_module::constraints::Timestamp;
 use airhand_module::decision::{Decision, StalePolicyState};
-use airhand_module::identity::IdentityCrypto;
+use airhand_module::identity::{IdentityCrypto, derive_device_id};
 use airhand_module::policy::{
     PolicyEnforcementRequest, PolicyEvaluationRequest, PolicyVerifyContext, ReceiveOutcome,
 };
@@ -128,12 +128,7 @@ impl DesktopGate {
         enforcement: Arc<EnforcementHub>,
     ) -> Arc<Self> {
         let ledger = crate::audit::open_default_grant_ledger();
-        Arc::new(Self::build(
-            hub,
-            enforcement,
-            lifecycle::host(),
-            ledger,
-        ))
+        Arc::new(Self::build(hub, enforcement, lifecycle::host(), ledger))
     }
 
     /// Builds the gate with an injected enforcement hub and a lifecycle
@@ -413,6 +408,11 @@ impl DesktopGate {
 
     /// 会话已经通过认证并开始：只显示加密握手中确认过的名称。服务器的 Incoming 不发布到列表。
     pub fn admitted(&self, session_id: u64, ip: std::net::IpAddr, a: &Admitted) {
+        let peer = derive_device_id(
+            &Ed25519Crypto,
+            &airhand_module::identity::PublicKey::from_bytes(a.key),
+        );
+        self.m1.register_session_peer(session_id, peer);
         self.hub.send_modify(|s| {
             s.host.controllers.push(crate::status::Controller {
                 session_id,
@@ -654,6 +654,9 @@ mod tests {
 
     #[test]
     fn gate_startup_opens_persistent_ledger_and_corrupt_ledger_fails_closed() {
+        #[cfg(not(feature = "test-no-terminal"))]
+        let _terminal = TERMINAL_STATE.lock().unwrap_or_else(|e| e.into_inner());
+
         use super::super::m1::GrantBindingIntake;
 
         let dir = TestDir::new("ledger-startup");
@@ -936,6 +939,9 @@ mod tests {
     /// session-scoped decisions take precedence over host-wide ones.
     #[test]
     fn module_decision_uses_host_m1_verified_decisions() {
+        #[cfg(not(feature = "test-no-terminal"))]
+        let _terminal = TERMINAL_STATE.lock().unwrap_or_else(|e| e.into_inner());
+
         use airhand_module::constraints::Constraints;
         use airhand_module::reason::ReasonCode;
 
@@ -989,6 +995,9 @@ mod tests {
 
     #[test]
     fn gate_consume_grant_applies_pending_allow_transition() {
+        #[cfg(not(feature = "test-no-terminal"))]
+        let _terminal = TERMINAL_STATE.lock().unwrap_or_else(|e| e.into_inner());
+
         use airhand_link::enforcement::EnforcementSignal;
         use airhand_module::constraints::Constraints;
         use airhand_module::decision::{
