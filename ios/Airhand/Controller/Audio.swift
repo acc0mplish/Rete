@@ -17,7 +17,7 @@ final class AudioIO {
     private enum InputError: Error { case invalidFormat }
 
     // 配置、设备变更和启停都在同一条队列上。实时回调只读延迟和当前图绑定的播放器。
-    private let queue = DispatchQueue(label: "airhand.audio.io")
+    private let queue = DispatchQueue(label: "rete.audio.io")
     private var engine: AVAudioEngine?
     private var changes: NSObjectProtocol?
     private var player: AudioPlayer?
@@ -182,7 +182,7 @@ final class AudioIO {
 final class AudioPlayer {
     private let sync: AvSync
     private let token: Int64
-    private let queue = DispatchQueue(label: "airhand.audio.decode", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "rete.audio.decode", qos: .userInteractive)
     private let decoder: OpusDecoder
     private let onStatus: (AudioPlayer, String?) -> Void
     private var lock = os_unfair_lock()
@@ -267,7 +267,7 @@ final class MicCapture {
     private var pending: [Int16] = []
     private var seq: UInt32 = 0
     private var first = true
-    private let queue = DispatchQueue(label: "airhand.mic", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "rete.mic", qos: .userInteractive)
 
     init(onFailure: @escaping (MicCapture) -> Void, deliver: @escaping (Data) -> Void) {
         self.onFailure = onFailure

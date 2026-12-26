@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "airhand-android"
+rootProject.name = "rete-android"
 include(":app")

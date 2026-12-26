@@ -47,11 +47,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "airhand-link"
+name = "rete-link"
 version = "0.5.7"
 dependencies = [
- "airhand-module",
- "airhand-proto",
+ "rete-module",
+ "rete-proto",
  "anyhow",
  "bytes",
  "curve25519-dalek",
@@ -75,11 +75,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "airhand-module"
+name = "rete-module"
 version = "0.5.7"
 
 [[package]]
-name = "airhand-proto"
+name = "rete-proto"
 version = "0.5.7"
 dependencies = [
  "minicbor",
@@ -89,12 +89,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "airhand-web"
+name = "rete-web"
 version = "0.5.7"
 dependencies = [
- "airhand-link",
- "airhand-module",
- "airhand-proto",
+ "rete-link",
+ "rete-module",
+ "rete-proto",
  "anyhow",
  "axum",
  "base64 0.22.1",

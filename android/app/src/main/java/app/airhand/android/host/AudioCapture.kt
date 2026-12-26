@@ -74,6 +74,6 @@ class AudioCapture(
     }
 
     companion object {
-        private const val TAG = "airhand"
+        private const val TAG = "rete"
     }
 }

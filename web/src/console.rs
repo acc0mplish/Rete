@@ -1,16 +1,16 @@
 //! 浏览器控制台的 WebSocket（`/ws`）。每个连接就是一个控制台（一个浏览器标签页），
 //! 有自己的控制端服务和到中转服务器的连接，标签页关掉时它的会话全部断开。
 //!
-//! 协议和桌面版一样，见 `airhand_link::console`；这里只管接受连接（检查 Origin）、把 axum 的 WebSocket 接上去。
-//! 剪贴板由浏览器自己同步（`airhand_link::controller::Frontend::Browser`）。
+//! 协议和桌面版一样，见 `rete_link::console`；这里只管接受连接（检查 Origin）、把 axum 的 WebSocket 接上去。
+//! 剪贴板由浏览器自己同步（`rete_link::controller::Frontend::Browser`）。
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use airhand_link::console::{self, MAX_MESSAGE, Setup, WsMessage};
-use airhand_module::decision::EntitlementState;
-use airhand_module::entitlement::{AbsentReason, resolve_theme_fallback};
-use airhand_module::reason::ReasonCode;
+use rete_link::console::{self, MAX_MESSAGE, Setup, WsMessage};
+use rete_module::decision::EntitlementState;
+use rete_module::entitlement::{AbsentReason, resolve_theme_fallback};
+use rete_module::reason::ReasonCode;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, State};
 use axum::http::header::{HOST, ORIGIN};
@@ -219,7 +219,7 @@ mod tests {
         let branding = Branding::base();
         let info = app_info_json("0.5.7", &branding, "relay.example:4433", true, "web");
         assert_eq!(info["version"], "0.5.7");
-        assert_eq!(info["productName"], "Airhand");
+        assert_eq!(info["productName"], "Rete");
         assert_eq!(info["manufacturer"], "sqlpxc");
         assert_eq!(info["mitCopyright"], "Copyright (c) 2026 sqlpxc");
         assert!(
@@ -231,12 +231,12 @@ mod tests {
         assert_eq!(info["bundleId"], "app.airhand.client");
         assert_eq!(info["applicationId"], "app.airhand.android");
         assert_eq!(info["dataPath"], "airhand");
-        assert_eq!(info["serviceIdentifier"], "Airhand");
+        assert_eq!(info["serviceIdentifier"], "Rete");
         assert_eq!(info["virtualDeviceIdentifier"], "airhand-virtual-display");
         assert!(info["brandId"].is_null());
         assert_eq!(info["defaultServer"], "127.0.0.1:4433");
         assert_eq!(info["updateChannel"], "stable");
-        assert_eq!(info["updateAssetName"], "Airhand_{version}_{profile}_{target}");
+        assert_eq!(info["updateAssetName"], "Rete_{version}_{profile}_{target}");
         assert!(info["updateSigningKeyId"].is_null());
         assert_eq!(info["entitlement"]["state"], "absent");
         assert_eq!(info["entitlement"]["theme"], "default");

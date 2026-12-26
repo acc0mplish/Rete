@@ -164,7 +164,7 @@ class AudioPlayer(
     }
 
     companion object {
-        private const val TAG = "airhand"
+        private const val TAG = "rete"
         const val RATE = 48_000
         private const val FRAME_BYTES = 4
 

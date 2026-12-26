@@ -16,14 +16,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use airhand_android::rt::rt;
-use airhand_link::controller::{
+use rete_android::rt::rt;
+use rete_link::controller::{
     Command, ConnectOptions, ControllerService, Frontend, SessionEvent, SessionUi, UiClosed,
 };
-use airhand_link::secure::Identity;
-use airhand_link::{LinkConfig, ServerState};
-use airhand_proto::media::{Kind, VideoHeader};
-use airhand_proto::session::{
+use rete_link::secure::Identity;
+use rete_link::{LinkConfig, ServerState};
+use rete_proto::media::{Kind, VideoHeader};
+use rete_proto::session::{
     Codec, InputEvent, MouseButton, QualitySettings, SystemAction, TouchPhase,
 };
 
@@ -89,7 +89,7 @@ impl SessionUi for Ui {
 }
 
 fn main() {
-    airhand_android::rt::init_logging("info,quinn=warn");
+    rete_android::rt::init_logging("info,quinn=warn");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = args.first().expect("usage: probe <code> [seconds]").clone();
     let secs: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(8);

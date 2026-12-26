@@ -1,7 +1,7 @@
 import Foundation
 
 /// App 和屏幕广播扩展共用的存储：都在 App Group 的共享目录里（没有 App Group 时退回 App 自己的目录，
-/// 例如没签名的调试构建；那样扩展读不到，共享本机就用不了）。只有这台设备上 Airhand 自己的两个进程能读，
+/// 例如没签名的调试构建；那样扩展读不到，共享本机就用不了）。只有这台设备上 Rete 自己的两个进程能读，
 /// 不备份，卸载应用时系统一并删除。
 enum SharedStore {
     static let group: String = (Bundle.main.object(forInfoDictionaryKey: "AirhandAppGroup") as? String)
@@ -86,7 +86,7 @@ struct AppSettings: Codable, Equatable {
     var tipsShown: Bool = false
     /// 更新通道：stable（默认）/ prerelease（见 Updater.swift 的 UpdateChannel）
     var updateChannel: String = BuildDefaults.updateChannel
-    /// 回到 Airhand 时自动检查更新（最多 6 小时一次）
+    /// 回到 Rete 时自动检查更新（最多 6 小时一次）
     var checkUpdates: Bool = true
     /// 远程终端的字号（终端页面的 CSS 像素，8...28）：双指缩放、菜单里改，所有终端共用
     var terminalFont: Int = 13
@@ -142,14 +142,14 @@ struct AppSettings: Codable, Equatable {
     }
 }
 
-/// Compiled-in Info.plist defaults (AIRHAND_SERVER / AIRHAND_SERVER_FP and
-/// base or white-label display/branding values).
+/// Compiled-in Info.plist defaults (RETE_SERVER / RETE_SERVER_FP, legacy
+/// AIRHAND_SERVER / AIRHAND_SERVER_FP, and base or white-label display/branding values).
 enum BuildDefaults {
     static var server: String { plist("AirhandServer") }
     static var fingerprint: String { plist("AirhandServerFingerprint") }
     static var displayName: String {
         let value = plist("CFBundleDisplayName")
-        return value.isEmpty ? "Airhand" : value
+        return value.isEmpty ? "Rete" : value
     }
     static var logoName: String {
         let value = plist("AirhandLogoName")

@@ -76,7 +76,7 @@ def main() -> None:
         except OSError:
             continue
     font = font or ImageFont.load_default()
-    text = "Airhand"
+    text = "Rete"
     tw = d.textlength(text, font=font)
     x = 34 + mark.width + 18
     x = min(x, w - tw - 16)

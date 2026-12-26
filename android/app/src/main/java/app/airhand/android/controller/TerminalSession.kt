@@ -381,7 +381,7 @@ class TerminalSession(
         private var ackPending = false
         private val timeout = Runnable {
             if (sid >= 0 && termState.value == TermState.OPENING) {
-                termError.value = TermError("unavailable", "no answer (the remote Airhand may be too old for terminals)")
+                termError.value = TermError("unavailable", "no answer (the remote Rete may be too old for terminals)")
                 termState.value = TermState.FAILED
             }
         }
@@ -584,12 +584,12 @@ class TerminalSession(
     }
 
     companion object {
-        private const val TAG = "airhand"
+        private const val TAG = "rete"
         private const val FIRST_SERVER_WAIT_MS = 12_000L
         private const val RETRY_MS = 800L
         private const val OFFLINE_RECHECK_MS = 60_000L
 
-        /** 开终端之后这么久没有回答：对方的 Airhand 多半太旧，不认识终端的消息 */
+        /** 开终端之后这么久没有回答：对方的 Rete 多半太旧，不认识终端的消息 */
         private const val OPEN_TIMEOUT_MS = 15_000L
 
         /** 一次最多粘贴这么多（和桌面一样） */

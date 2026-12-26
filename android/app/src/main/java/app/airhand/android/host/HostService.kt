@@ -266,7 +266,7 @@ class HostService : Service() {
         )
         val name = v.name.ifBlank { getString(R.string.unknown_device) }
         val what = getString(if (!v.viewOnly && InputService.isEnabled(this)) R.string.connected_can_control else R.string.connected_can_view)
-        // 安全码：控制端显示的是同一个，本机用户可以和对方对一下（见 airhand_proto::handshake）
+        // 安全码：控制端显示的是同一个，本机用户可以和对方对一下（见 rete_proto::handshake）
         val text = getString(R.string.connected_text, what, v.ip, v.safety)
         val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CONNECTION_CHANNEL)
@@ -294,7 +294,7 @@ class HostService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(
             PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
-            "airhand:viewers",
+            "rete:viewers",
         ).apply { acquire(4 * 60 * 60 * 1000L) }
     }
 
@@ -389,7 +389,7 @@ class HostService : Service() {
     }
 
     companion object {
-        private const val TAG = "airhand"
+        private const val TAG = "rete"
         private const val ACTION_START = "app.airhand.android.START"
         private const val ACTION_STOP = "app.airhand.android.STOP"
         private const val ACTION_KICK_ALL = "app.airhand.android.KICK_ALL"
@@ -458,7 +458,7 @@ class HostService : Service() {
         fun canOfferFiles() = (instance?.handle ?: 0L) != 0L && HostState.value.viewers.any { !it.viewOnly }
 
         /**
-         * 手机上分享给 Airhand 的文件（[ClipFiles.offer]）：放进正在控制本机的设备的剪贴板。文件描述符不管成不成都归这里：
+         * 手机上分享给 Rete 的文件（[ClipFiles.offer]）：放进正在控制本机的设备的剪贴板。文件描述符不管成不成都归这里：
          * 交给 Rust 就由 Rust 关（没人连着时也是），没在共享时在这里关
          */
         fun offerFiles(files: JSONArray): Boolean {

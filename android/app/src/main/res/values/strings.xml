@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- app_name is emitted by Gradle from the build's display name (base: Airhand). -->
+    <!-- app_name is emitted by Gradle from the build's display name (base: Rete). -->
 
     <!-- Common -->
     <string name="cancel">Cancel</string>
@@ -94,19 +94,19 @@
     <string name="device_action_received">“%1$s” received the request: %2$s</string>
     <string name="device_action_unavailable">The remote device doesn’t support this action or remote input is off.</string>
     <string name="device_action_failed">The remote system couldn’t perform this action. Check its permissions and device state.</string>
-    <string name="device_action_unknown">No confirmation received. Check the remote device and its Airhand version. The request won’t be retried.</string>
+    <string name="device_action_unknown">No confirmation received. Check the remote device and its Rete version. The request won’t be retried.</string>
 
     <!-- Share tab -->
     <string name="share_title">Share this phone</string>
     <string name="share_intro_title">Get remote help</string>
-    <string name="share_intro_body">Others enter your control code in Airhand to see your screen. They also need a pairing code the first time. Only share these codes with people you trust.</string>
+    <string name="share_intro_body">Others enter your control code in Rete to see your screen. They also need a pairing code the first time. Only share these codes with people you trust.</string>
     <string name="share_control_active">Remote control is on. Others can operate this phone.</string>
     <string name="share_start">Start sharing screen</string>
     <string name="share_cancelled">Cancelled, sharing didn\'t start</string>
     <string name="share_your_code">Your control code</string>
     <string name="share_ready">Waiting for someone to connect</string>
-    <string name="share_code_message">Connect to my phone with Airhand, control code: %1$s</string>
-    <string name="share_codes_message">Connect to my phone with Airhand, control code: %1$s, pairing code (only needed the first time): %2$s</string>
+    <string name="share_code_message">Connect to my phone with Rete, control code: %1$s</string>
+    <string name="share_codes_message">Connect to my phone with Rete, control code: %1$s, pairing code (only needed the first time): %2$s</string>
     <string name="share_pairing">Pairing code</string>
     <string name="share_pairing_desc">A device connecting for the first time also needs this code. Once paired, the control code alone is enough</string>
     <string name="share_pairing_locked">Pairing is paused after too many wrong codes. Pick a new pairing code to allow pairing again</string>
@@ -156,13 +156,13 @@
     <string name="session_safety">Safety code %1$s</string>
     <string name="pairing_title">Enter the pairing code</string>
     <string name="pairing_label">Pairing code</string>
-    <string name="pairing_hint">The 6-digit pairing code shown on the other device (on Airhand\'s home page on a computer, under Share screen in Airhand on a phone). It remembers this phone once paired</string>
+    <string name="pairing_hint">The 6-digit pairing code shown on the other device (on Rete\'s home page on a computer, under Share screen in Rete on a phone). It remembers this phone once paired</string>
     <string name="perm_battery">Run in background</string>
     <string name="perm_battery_desc">Keeps the system from stopping sharing when the screen is locked or you switch apps</string>
     <string name="a11y_guide_title">Turn on remote control</string>
-    <string name="a11y_guide_steps">1. Tap “Open settings” and find “Airhand remote control” under Accessibility (maybe under “Downloaded apps” or “Installed services”)\n2. Turn it on and confirm\n3. Come back to Airhand</string>
+    <string name="a11y_guide_steps">1. Tap “Open settings” and find “Rete remote control” under Accessibility (maybe under “Downloaded apps” or “Installed services”)\n2. Turn it on and confirm\n3. Come back to Rete</string>
     <string name="a11y_guide_restricted">If the switch is greyed out with “Restricted setting”: tap “App info”, then ⋮ at the top right → “Allow restricted settings”, and try again.</string>
-    <string name="accessibility_label">Airhand remote control</string>
+    <string name="accessibility_label">Rete remote control</string>
 
     <!-- 剪贴板里的文件（core/ClipFiles.kt） -->
     <string name="share_label">Send to the other device</string>
@@ -170,13 +170,13 @@
     <string name="clip_files_title">The other device copied %1$d item(s)</string>
     <string name="clip_files_text">%1$s\nPaste them in an app, or save them to Downloads</string>
     <string name="clip_files_save">Save to Downloads</string>
-    <string name="clip_files_saved">Saved to Downloads/Airhand</string>
+    <string name="clip_files_saved">Saved to Downloads/Rete</string>
     <string name="clip_files_saved_app">Saved to %1$s</string>
     <string name="clip_files_failed">Couldn\'t save %1$s</string>
     <string name="clip_files_offered">Put on the other device\'s clipboard: paste over there</string>
     <string name="clip_files_no_target">Not connected to any device</string>
     <string name="accessibility_summary">Lets devices watching this phone operate it</string>
-    <string name="accessibility_description">When this is on, devices connected to this phone through Airhand can tap, swipe, go back and type text on it. Airhand doesn\'t read what\'s on the screen; it only performs actions while someone is controlling the phone remotely. It only works while you share the screen, and you can turn it off at any time.</string>
+    <string name="accessibility_description">When this is on, devices connected to this phone through Rete can tap, swipe, go back and type text on it. Rete doesn\'t read what\'s on the screen; it only performs actions while someone is controlling the phone remotely. It only works while you share the screen, and you can turn it off at any time.</string>
 
     <!-- Notification -->
     <string name="notification_channel">Screen sharing</string>
@@ -239,17 +239,17 @@
     <string name="host_mute_desc">Mute the host’s default output without stopping audio streaming. Restored on disconnect.</string>
     <string name="host_mute_failed">Couldn’t mute the host. Check its default output device.</string>
     <string name="mic_toggle">Send this device’s microphone</string>
-    <string name="mic_desc">Select Airhand Microphone in the remote app. Forwarding stops when you leave the app or lose the connection.</string>
+    <string name="mic_desc">Select Rete Microphone in the remote app. Forwarding stops when you leave the app or lose the connection.</string>
     <string name="mic_starting">Starting this device’s microphone…</string>
     <string name="mic_preparing">Preparing the remote microphone…</string>
-    <string name="mic_live">Sending microphone audio. Select Airhand Microphone on the remote computer.</string>
+    <string name="mic_live">Sending microphone audio. Select Rete Microphone on the remote computer.</string>
     <string name="mic_stop">Stop sending microphone audio</string>
     <string name="mic_stopped">Microphone forwarding stopped. Turn it on again to retry.</string>
     <string name="mic_busy">Another controller is using the remote microphone.</string>
-    <string name="mic_no_driver">Run the Airhand installer on the remote computer and install the usbip-win2 driver.</string>
+    <string name="mic_no_driver">Run the Rete installer on the remote computer and install the usbip-win2 driver.</string>
     <string name="mic_unavailable">The remote computer can’t receive microphone audio right now.</string>
     <string name="mic_failed">The remote computer couldn’t open the virtual microphone (%1$s).</string>
-    <string name="mic_denied">Allow microphone access for Airhand in system settings, then turn forwarding on again.</string>
+    <string name="mic_denied">Allow microphone access for Rete in system settings, then turn forwarding on again.</string>
     <string name="mic_no_encoder">This device has no compatible Opus audio encoder for microphone forwarding.</string>
     <string name="mic_record_failed">Couldn’t record audio. Check this device’s microphone and try again.</string>
     <string name="av_sync_desc">Align picture and sound for videos, with extra control latency. Active while sound is playing.</string>
@@ -297,9 +297,9 @@
         <item quantity="one">%1$d record · last one %2$s</item>
         <item quantity="other">%1$d records · last one %2$s</item>
     </plurals>
-    <string name="crash_log_text">Recorded when Airhand crashes, stops responding or is closed by the system while you\'re using it: the app version, phone model, system version and where it went wrong, without screen content or anything you typed. Paste it into a GitHub issue to help fix the problem. It stays in the app\'s private folder and is deleted when you uninstall.</string>
+    <string name="crash_log_text">Recorded when Rete crashes, stops responding or is closed by the system while you\'re using it: the app version, phone model, system version and where it went wrong, without screen content or anything you typed. Paste it into a GitHub issue to help fix the problem. It stays in the app\'s private folder and is deleted when you uninstall.</string>
     <string name="crash_log_cleared">Crash log cleared</string>
-    <string name="crash_log_notice">Airhand closed unexpectedly. To report it, copy the crash log in Settings → About</string>
+    <string name="crash_log_notice">Rete closed unexpectedly. To report it, copy the crash log in Settings → About</string>
     <string name="crash_log_view">View</string>
 
     <!-- Updates (see core/Update.kt) -->
@@ -307,20 +307,20 @@
     <string name="update_check">Check for updates</string>
     <string name="update_idle">Not checked yet</string>
     <string name="update_checking">Checking for updates…</string>
-    <string name="update_up_to_date">Airhand is up to date (%1$s)</string>
+    <string name="update_up_to_date">Rete is up to date (%1$s)</string>
     <string name="update_available">Version %1$s is available</string>
     <string name="update_available_pre">Pre-release %1$s is available</string>
     <string name="update_install">Update to %1$s</string>
     <string name="update_download">Download %1$s from the release page</string>
     <string name="update_downloading">Downloading %1$s… %2$d%%</string>
-    <string name="update_installing">Installing %1$s: confirm in the system dialog, then reopen Airhand</string>
+    <string name="update_installing">Installing %1$s: confirm in the system dialog, then reopen Rete</string>
     <string name="update_continue">Continue installing</string>
     <string name="update_failed_check">Couldn\'t check for updates: %1$s</string>
     <string name="update_failed_install">Couldn\'t update to %1$s: %2$s</string>
     <string name="update_retry">Tap to retry</string>
     <string name="update_notes">What\'s new</string>
     <string name="update_notes_desc">Open the release page in the browser</string>
-    <string name="update_restart_note">Installing closes Airhand: remote sessions and screen sharing end</string>
+    <string name="update_restart_note">Installing closes Rete: remote sessions and screen sharing end</string>
     <string name="update_debug_note">Debug builds don\'t update themselves: download the new version from the release page.</string>
     <string name="update_channel">Update channel</string>
     <string name="update_channel_stable">Stable</string>
@@ -331,17 +331,17 @@
     <string name="update_proxy_direct">GitHub (direct)</string>
     <string name="update_proxy_custom">Custom proxy</string>
     <string name="update_proxy_label">HTTPS URL prefix</string>
-    <string name="update_proxy_hint">A third party handles checks and downloads and can see your IP, version and platform. Airhand verifies the publisher signature and installer.</string>
+    <string name="update_proxy_hint">A third party handles checks and downloads and can see your IP, version and platform. Rete verifies the publisher signature and installer.</string>
     <string name="update_proxy_format">Use an HTTPS prefix supporting the GitHub API and release assets, without credentials, query or fragment.</string>
     <string name="update_auto">Check automatically</string>
-    <string name="update_auto_desc">When Airhand opens, at most every 6 hours. Nothing is installed until you tap Update</string>
-    <string name="update_found">Airhand %1$s is available</string>
+    <string name="update_auto_desc">When Rete opens, at most every 6 hours. Nothing is installed until you tap Update</string>
+    <string name="update_found">Rete %1$s is available</string>
     <string name="update_now">Update</string>
     <string name="update_problem_network">can\'t reach the update source (%1$s)</string>
     <string name="update_problem_manifest">missing or invalid signed update manifest. Update stopped. Change the source or try again later</string>
     <string name="update_problem_corrupted">the download failed verification</string>
     <string name="update_problem_declined">installation was cancelled</string>
-    <string name="update_problem_conflict">the new version is signed with a different key. Uninstall Airhand first, then install it from the release page</string>
+    <string name="update_problem_conflict">the new version is signed with a different key. Uninstall Rete first, then install it from the release page</string>
     <string name="update_problem_install">installation failed (%1$s)</string>
 
     <!-- Quality presets (same as the desktop console) -->
@@ -513,7 +513,7 @@
     <string name="extension_starting">Adding a display. The picture will switch automatically</string>
     <string name="extension_privacy">Turn off privacy mode and reconnect to extend the display.</string>
     <string name="extension_failed">Could not extend at this resolution. Check that the main display is on and other second display sessions use the same resolution, then reconnect.</string>
-    <string name="problem_extension_unavailable">Use a Mac or a Windows host with Airhand and the virtual display driver installed for all users. Update Airhand on both devices.</string>
+    <string name="problem_extension_unavailable">Use a Mac or a Windows host with Rete and the virtual display driver installed for all users. Update Rete on both devices.</string>
     <string name="menu_fit">Fit screen</string>
     <string name="menu_fit_desc">Reset zoomed view to fit the screen</string>
     <string name="menu_to_landscape">To landscape</string>
@@ -538,7 +538,7 @@
     <string name="privacy_screen_only">Privacy screen on. USB HID is preferred, so the keyboard and mouse at the remote computer still work</string>
     <string name="privacy_failed">Privacy mode is off. The remote screen may still be visible (%1$s)</string>
     <string name="privacy_unavailable">The selected privacy method is unavailable. Isolation requires the virtual display driver. On Windows 10 2004 or later, choose Privacy screen in Settings → This device on the host</string>
-    <string name="privacy_unavailable_mac">Privacy mode is unavailable on the remote Mac. Allow Airhand in System Settings → Privacy &amp; Security → Accessibility on that Mac</string>
+    <string name="privacy_unavailable_mac">Privacy mode is unavailable on the remote Mac. Allow Rete in System Settings → Privacy &amp; Security → Accessibility on that Mac</string>
     <string name="privacy_not_allowed">Privacy mode is disabled on the remote computer</string>
     <string name="privacy_not_started">Privacy mode is off. The remote screen may still be visible.</string>
     <string name="privacy_note">Someone at the remote computer can end privacy mode by disconnecting it from the network or restarting it</string>
@@ -547,9 +547,9 @@
     <string name="gamepads">Gamepads</string>
     <string name="gamepad_toggle">Plug gamepads into the remote computer</string>
     <string name="gamepad_ready">Each gamepad connected here shows up on the remote computer as an Xbox 360 controller. Games can make it vibrate</string>
-    <string name="gamepad_no_driver_windows">The remote computer needs the gamepad driver usbip-win2: run the Airhand installer there again and choose to install it (or get it from github.com/vadimgrn/usbip-win2/releases). No need to restart Airhand</string>
+    <string name="gamepad_no_driver_windows">The remote computer needs the gamepad driver usbip-win2: run the Rete installer there again and choose to install it (or get it from github.com/vadimgrn/usbip-win2/releases). No need to restart Rete</string>
     <string name="gamepad_no_driver_linux">The remote computer has neither uinput nor vhci-hcd: run sudo modprobe uinput there</string>
-    <string name="gamepad_no_permission">Airhand on the remote computer can\'t use /dev/uinput: install Steam\'s controller rules (steam-devices) or add the udev rule from the Airhand docs</string>
+    <string name="gamepad_no_permission">Rete on the remote computer can\'t use /dev/uinput: install Steam\'s controller rules (steam-devices) or add the udev rule from the Rete docs</string>
     <string name="gamepad_failed">The remote computer couldn\'t plug in a virtual gamepad (%1$s). It tries again when you use the gamepad</string>
     <string name="gamepad_unsupported">The remote computer can\'t take gamepads</string>
     <string name="gamepad_unsupported_mac">The remote is a Mac: macOS doesn\'t allow virtual gamepads</string>
@@ -560,7 +560,7 @@
     <string name="gamepad_tv_hint">Select + Start on the gamepad opens this menu</string>
     <string name="gamepad_screen">On-screen gamepad (game keys)</string>
     <string name="gamepad_screen_off">To send gamepad input, turn on Gamepads in Game → Gamepads.</string>
-    <string name="gamepad_screen_unknown">The on-screen gamepad isn\'t sent: Airhand on the remote computer is too old for gamepads, update it there</string>
+    <string name="gamepad_screen_unknown">The on-screen gamepad isn\'t sent: Rete on the remote computer is too old for gamepads, update it there</string>
 
     <!-- Game keys: buttons and a joystick over the picture when controlling a computer -->
     <string name="game_show">Show game keys</string>
@@ -740,16 +740,16 @@
     <string name="notice_capture_failed">Screen capture failed on the other device, retrying: %1$s</string>
     <string name="notice_audio_failed">The other device can\'t capture sound: %1$s</string>
     <string name="notice_android_no_input">Remote control (the accessibility service) is off on the other phone: you can watch but not operate it</string>
-    <string name="notice_mac_no_screen_input">The other Mac hasn\'t allowed Airhand “Screen &amp; System Audio Recording” and “Accessibility”: no picture, no sound and no control</string>
-    <string name="notice_mac_no_input">The other Mac hasn\'t allowed Airhand “Accessibility”, so the keyboard and mouse can\'t be controlled</string>
-    <string name="notice_mac_awdl">The other Mac is on Wi-Fi, and AirDrop, AirPlay and similar features keep borrowing its wireless card, so the picture may stutter now and then. Plug it into Ethernet, or turn on “Pause AirDrop during remote control” in Airhand\'s menu bar menu on that Mac</string>
+    <string name="notice_mac_no_screen_input">The other Mac hasn\'t allowed Rete “Screen &amp; System Audio Recording” and “Accessibility”: no picture, no sound and no control</string>
+    <string name="notice_mac_no_input">The other Mac hasn\'t allowed Rete “Accessibility”, so the keyboard and mouse can\'t be controlled</string>
+    <string name="notice_mac_awdl">The other Mac is on Wi-Fi, and AirDrop, AirPlay and similar features keep borrowing its wireless card, so the picture may stutter now and then. Plug it into Ethernet, or turn on “Pause AirDrop during remote control” in Rete\'s menu bar menu on that Mac</string>
     <string name="notice_windows_to_go">The other computer\'s Windows is marked as Windows To Go, so Windows won\'t let apps use the graphics card to encode: the picture is software-encoded, with a low frame rate. If it doesn\'t boot from a USB drive (setup tools and cloned systems often leave this mark), set PortableOperatingSystem under HKLM\\SYSTEM\\CurrentControlSet\\Control to 0 in its registry, then restart it</string>
-    <string name="notice_mac_no_screen">The other Mac hasn\'t allowed Airhand “Screen &amp; System Audio Recording”: no picture and no sound</string>
+    <string name="notice_mac_no_screen">The other Mac hasn\'t allowed Rete “Screen &amp; System Audio Recording”: no picture and no sound</string>
 
     <!-- Problems (types, see problem.rs in Rust) -->
     <string name="problem_server_unreachable">Can\'t connect to the server: %1$s</string>
     <string name="problem_cert_mismatch">The certificate differs from the saved or remembered fingerprint. The connection may be intercepted. If you have confirmed the server changed certificates, enter the new fingerprint in Settings.</string>
-    <string name="problem_incompatible_update_app">Incompatible with the server: the server is newer, please update Airhand</string>
+    <string name="problem_incompatible_update_app">Incompatible with the server: the server is newer, please update Rete</string>
     <string name="problem_incompatible_update_server">Incompatible with the server: the server is older, please update the server</string>
     <string name="problem_server_lost">Lost the connection to the server: %1$s</string>
     <string name="problem_not_connected">Not connected to the server yet, please try again in a moment</string>
@@ -759,14 +759,14 @@
     <string name="problem_host_busy">The other device has too many connections</string>
     <string name="problem_server_timeout">The server didn\'t answer in time</string>
     <string name="problem_host_offline">The device is offline</string>
-    <string name="problem_host_key_changed">The other device\'s identity differs from the last connection: it may have reinstalled Airhand, or someone may be impersonating it. Once you\'ve confirmed it was reinstalled, enter its current pairing code to pair again</string>
-    <string name="problem_pairing_required">First connection to this device: enter its pairing code, shown on Airhand\'s home page on a computer or under Share screen in Airhand on a phone</string>
+    <string name="problem_host_key_changed">The other device\'s identity differs from the last connection: it may have reinstalled Rete, or someone may be impersonating it. Once you\'ve confirmed it was reinstalled, enter its current pairing code to pair again</string>
+    <string name="problem_pairing_required">First connection to this device: enter its pairing code, shown on Rete\'s home page on a computer or under Share screen in Rete on a phone</string>
     <string name="problem_pairing_failed">Wrong pairing code, check the one shown on the other device</string>
     <string name="problem_pairing_unavailable">The other device paused pairing after too many wrong codes: ask its user to pick a new pairing code</string>
-    <string name="problem_peer_incompatible_update_app">Incompatible with the other device: it\'s newer, please update Airhand on this phone</string>
-    <string name="problem_peer_incompatible_update_peer">Incompatible with the other device: it\'s older, ask its user to update Airhand</string>
+    <string name="problem_peer_incompatible_update_app">Incompatible with the other device: it\'s newer, please update Rete on this phone</string>
+    <string name="problem_peer_incompatible_update_peer">Incompatible with the other device: it\'s older, ask its user to update Rete</string>
     <string name="problem_application_unavailable">The other device does not support remote applications.</string>
-    <string name="problem_terminal_unavailable">The other device doesn\'t offer a remote terminal (its user can turn on “Allow remote terminal” in Airhand\'s Settings → This device), or it can\'t (phones)</string>
+    <string name="problem_terminal_unavailable">The other device doesn\'t offer a remote terminal (its user can turn on “Allow remote terminal” in Rete\'s Settings → This device), or it can\'t (phones)</string>
     <string name="problem_host_ended">The other side ended the session</string>
     <string name="problem_host_unresponsive">The other device stopped responding</string>
     <string name="problem_kicked">The other side disconnected you</string>

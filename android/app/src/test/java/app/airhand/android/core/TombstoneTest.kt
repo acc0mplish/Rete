@@ -48,7 +48,7 @@ class TombstoneTest {
 
     private fun entry(tid: Long, t: Pb) = Pb().varint(1, tid).message(2, t)
 
-    private val so = "/data/app/~~abc/app.airhand.android-xyz/lib/arm64/libairhand_android.so"
+    private val so = "/data/app/~~abc/app.airhand.android-xyz/lib/arm64/librete_android.so"
 
     private fun segv(): Pb = Pb()
         .varint(1, 1) // ARM64

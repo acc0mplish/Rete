@@ -62,7 +62,7 @@ class InputService : AccessibilityService() {
     override fun onInterrupt() {}
 
     companion object {
-        private const val TAG = "airhand"
+        private const val TAG = "rete"
 
         @Volatile
         private var instance: InputService? = null
@@ -180,7 +180,7 @@ class Injector(private val svc: AccessibilityService) {
     private fun py(ny: Double) = (ny.toFloat() * h).coerceIn(0f, (h - 1).toFloat())
 
     /**
-     * 一个输入事件（Rust 的 `airhand_proto::session::InputEvent`，JSON 以 `type` 区分，名字都是 camelCase）。
+     * 一个输入事件（Rust 的 `rete_proto::session::InputEvent`，JSON 以 `type` 区分，名字都是 camelCase）。
      * 不认识的事件、按钮、系统操作不执行
      */
     private fun event(e: JSONObject) {
@@ -548,7 +548,7 @@ class Injector(private val svc: AccessibilityService) {
     }
 
     companion object {
-        private const val TAG = "airhand"
+        private const val TAG = "rete"
         private const val SEGMENT_MS = 16L
         private const val SEGMENT_MAX_MS = 40L
         private const val WHEEL_MS = 60L

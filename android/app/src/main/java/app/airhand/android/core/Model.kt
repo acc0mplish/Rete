@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
-/** 视频编码格式，与 Rust 的 `airhand_proto::session::Codec` 对应（JSON 里是 `wire`，媒体包头里是 `id`） */
+/** 视频编码格式，与 Rust 的 `rete_proto::session::Codec` 对应（JSON 里是 `wire`，媒体包头里是 `id`） */
 enum class Codec(val id: Int, val wire: String, val mime: String, val label: String) {
     H264(0, "h264", "video/avc", "H.264"),
     H265(1, "h265", "video/hevc", "H.265 / HEVC"),
@@ -78,7 +78,7 @@ enum class Preset(val id: String, val fps: Int, val kbps: Int, val maxShort: Int
 }
 
 /**
- * 显示给用户的问题，与 Rust 的 `airhand_link::Problem` 对应（JSON 以 kind 区分）。
+ * 显示给用户的问题，与 Rust 的 `rete_link::Problem` 对应（JSON 以 kind 区分）。
  * 文字由 [Messages] 按本机语言生成。
  */
 data class Problem(
@@ -95,7 +95,7 @@ data class Problem(
 
     /**
      * 端到端握手的问题：要用户输入配对码。对方的身份变了也是：用户确认是对方重装了之后重新配对，
-     * 不能不验证就换成新的身份（见 airhand_proto::handshake 的"身份"）
+     * 不能不验证就换成新的身份（见 rete_proto::handshake 的"身份"）
      */
     val needsPairing get() =
         kind == "pairingRequired" || kind == "pairingFailed" || kind == "pairingUnavailable" || kind == "hostKeyChanged"
@@ -162,7 +162,7 @@ data class HostHello(
     val actions: List<SystemAction>,
 )
 
-/** 系统操作，与 Rust 的 `airhand_proto::session::SystemAction` 对应（JSON 里的名字是 camelCase） */
+/** 系统操作，与 Rust 的 `rete_proto::session::SystemAction` 对应（JSON 里的名字是 camelCase） */
 enum class SystemAction(val wire: String) {
     BACK("back"),
     HOME("home"),
@@ -303,7 +303,7 @@ enum class ExtensionState(val wire: String) {
 }
 
 /**
- * 被控端的防窥模式（会话事件 `privacy` 的 `state`），与 Rust 的 `airhand_proto::session::PrivacyState` 对应。
+ * 被控端的防窥模式（会话事件 `privacy` 的 `state`），与 Rust 的 `rete_proto::session::PrivacyState` 对应。
  * 对方是 Windows 或 Mac 时才会说；不支持的被控端不说，界面也就没有这个开关
  */
 enum class PrivacyState(val wire: String) {
@@ -336,7 +336,7 @@ enum class PrivacyState(val wire: String) {
     }
 }
 
-/** 被控端的虚拟麦克风（`airhand_proto::session::MicState`）。不认识的状态不能开始录音。 */
+/** 被控端的虚拟麦克风（`rete_proto::session::MicState`）。不认识的状态不能开始录音。 */
 enum class MicState(val wire: String) {
     UNSUPPORTED("unsupported"), NO_DEVICE("noDevice"), READY("ready"), BUSY("busy"), FAILED("failed"),
     STEAM_MISSING("steamMissing"), PREPARING("preparing"), SETUP_FAILED("setupFailed"), NO_DRIVER("noDriver");
@@ -346,7 +346,7 @@ enum class MicState(val wire: String) {
     }
 }
 
-/** 被控端能不能接本机的手柄（`airhand_proto::session::GamepadSupport`，见 [app.airhand.android.controller.Gamepads]） */
+/** 被控端能不能接本机的手柄（`rete_proto::session::GamepadSupport`，见 [app.airhand.android.controller.Gamepads]） */
 enum class GamepadSupport(val wire: String) {
     /** 对方的平台不支持（macOS） */
     UNSUPPORTED("unsupported"),
@@ -354,7 +354,7 @@ enum class GamepadSupport(val wire: String) {
     /** 缺驱动：Windows 没装 usbip-win2，Linux 没有 vhci-hcd / uinput */
     NO_DRIVER("noDriver"),
 
-    /** Linux 上对方的 Airhand 不能用 /dev/uinput */
+    /** Linux 上对方的 Rete 不能用 /dev/uinput */
     NO_PERMISSION("noPermission"),
     READY("ready"),
 
@@ -371,7 +371,7 @@ enum class GamepadSupport(val wire: String) {
 }
 
 object Code {
-    /** 用户输入的控制码 → 6 位数字（允许空格 / 短横线），不合法返回 null。规则与 `airhand_proto::parse_code` 相同 */
+    /** 用户输入的控制码 → 6 位数字（允许空格 / 短横线），不合法返回 null。规则与 `rete_proto::parse_code` 相同 */
     fun parse(input: String): String? {
         val digits = input.filter { !it.isWhitespace() && it != '-' }
         if (digits.length != 6 || !digits.all { it in '0'..'9' } || digits[0] == '0') return null

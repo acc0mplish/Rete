@@ -391,7 +391,7 @@ final class TerminalSession {
         command { Commands.terminalOpen($0, id, cols: tab.cols, rows: tab.rows, resume: back, screen: tab.screen) }
         let w = DispatchWorkItem { [weak self, weak tab] in
             guard let self, let tab, tab.term == id, tab.state == .opening, self.sid >= 0 else { return }
-            tab.error = TermError(error: "unavailable", detail: "no answer (the remote Airhand may be too old for terminals)")
+            tab.error = TermError(error: "unavailable", detail: "no answer (the remote Rete may be too old for terminals)")
             tab.state = .failed
         }
         tab.timeout = w

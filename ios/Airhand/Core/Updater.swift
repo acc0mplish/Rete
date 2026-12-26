@@ -4,10 +4,10 @@ import UIKit
 
 // 检查更新（iOS）：从 GitHub Releases 查新版本，规则和桌面版（client/src-tauri/src/update/）、Android（core/Update.kt）一样：
 //
-// * 更新源：构建时的 AIRHAND_UPDATE_REPO（Info.plist 的 AirhandUpdateRepo）。发布流程设成仓库自己；
+// * 更新源：构建时的 RETE_UPDATE_REPO（旧名 AIRHAND_UPDATE_REPO；Info.plist 的 AirhandUpdateRepo）。发布流程设成仓库自己；
 //   自己构建、没有设置的不检查更新（发布的 IPA 里编译进去的是发布者的中转服务器）；
 // * 通道：正式版（默认）只看正式发布的版本；预发布版也看 Pre-release（-rc.N），哪个新用哪个。只往新版本升级；
-// * 打开了"自动检查更新"（默认打开）时，回到 Airhand 时检查（最多 6 小时一次），找到了提示一次；
+// * 打开了"自动检查更新"（默认打开）时，回到 Rete 时检查（最多 6 小时一次），找到了提示一次；
 // * iOS 不允许 App 自己安装别的 App：发布的 IPA 也没有正式签名，要用 Sideloadly、AltStore 或自己的证书重新签名才能装。
 //   所以找到了新版本只打开发布页面，不下载。
 //
@@ -172,7 +172,7 @@ enum UpdateAssetTemplate {
 /// brand/profile/channel/signing-key metadata. Base builds keep profile-qualified asset names;
 /// the full profile also accepts the legacy profile-less name.
 struct UpdateIdentity: Equatable {
-    static let baseTemplate = "Airhand_{version}_{profile}_{target}"
+    static let baseTemplate = "Rete_{version}_{profile}_{target}"
     /// Mobile base update profiles mirror `.github/scripts/sign-update.mjs`.
     static let baseProfiles: Set<String> = ["full", "controller", "agent"]
 
@@ -193,15 +193,31 @@ struct UpdateIdentity: Equatable {
         return UpdateAssetTemplate.render(template, version: version, target: target, brand: brand, profile: assetProfile, branded: branded)
     }
 
-    /// Canonical profile-qualified name first; base full builds also accept the legacy name.
+    /// Canonical profile-qualified name first; base full builds also accept legacy names.
     func assetNames(version: String, target: String = UpdateCheck.assetSuffix) -> [String] {
         guard let primary = assetName(version: version, target: target) else { return [] }
         if branded || baseProfile != "full" { return [primary] }
-        guard let legacyTemplate = UpdateAssetTemplate.legacyTemplate(template) else { return [primary] }
-        guard let legacy = UpdateAssetTemplate.render(legacyTemplate, version: version, target: target, brand: "", profile: baseProfile, branded: false) else {
-            return [primary]
+        var names = [primary]
+        func add(_ template: String?) {
+            guard let template,
+                  let rendered = UpdateAssetTemplate.render(template, version: version, target: target, brand: "", profile: baseProfile, branded: false),
+                  !names.contains(rendered) else { return }
+            names.append(rendered)
         }
-        return legacy == primary ? [primary] : [primary, legacy]
+        add(UpdateAssetTemplate.legacyTemplate(template))
+        // One-major compatibility: the full profile also accepts the legacy
+        // `Airhand_<version>_<profile>_<target>` and profile-less `Airhand_<version>_<target>` names.
+        let legacyAirhand = legacyAirhandTemplate()
+        add(legacyAirhand)
+        add(legacyAirhand.flatMap { UpdateAssetTemplate.legacyTemplate($0) })
+        return names
+    }
+
+    /// Replaces the canonical `Rete` prefix with the legacy one-major `Airhand` prefix.
+    private func legacyAirhandTemplate() -> String? {
+        let prefix = "Rete"
+        guard template.hasPrefix(prefix) else { return nil }
+        return "Airhand" + String(template.dropFirst(prefix.count))
     }
 
     var isValid: Bool {
@@ -265,6 +281,18 @@ struct UpdateIdentity: Equatable {
     }
 }
 
+/// Signed update manifest format names: `rete-update-v1` primary, legacy
+/// `airhand-update-v1` accepted for one major release.
+enum UpdateManifestFormat {
+    static let primary = "rete-update-v1"
+    static let legacy = "airhand-update-v1"
+    static let accepted: Set<String> = [primary, legacy]
+
+    static func accepts(_ format: String) -> Bool {
+        accepted.contains(format)
+    }
+}
+
 /// 找到的新版本
 struct UpdateRelease: Equatable {
     var version: String
@@ -276,7 +304,7 @@ struct UpdateRelease: Equatable {
 
 /// 选版本（纯函数，测试见 Tests/UpdateTests.swift）
 enum UpdateCheck {
-    /// 发布里的 IPA 叫 `Airhand_<版本>_ios-unsigned.ipa`（见 release.yml）
+    /// 发布里的 IPA 叫 `Rete_<版本>_<profile>_ios-unsigned.ipa`（旧别名 `Airhand_...` 兼容 1 个主版本；见 release.yml）
     static let assetSuffix = "ios-unsigned.ipa"
 
     /// 从 GitHub API 回答的发布列表里挑出这个通道上比 `current` 新、有 IPA 的最新版本。文件必须在 `repo` 的下载地址下面
@@ -332,7 +360,7 @@ final class Updater {
     @ObservationIgnored private var lastAuto: Date?
     @ObservationIgnored private var announced: String?
 
-    /// 更新源：构建时的 AIRHAND_UPDATE_REPO，没有设置（或者格式不对）时为 nil：不检查更新
+    /// 更新源：构建时的 RETE_UPDATE_REPO（旧名 AIRHAND_UPDATE_REPO），没有设置（或者格式不对）时为 nil：不检查更新
     static let repo: String? = {
         let v = ((Bundle.main.object(forInfoDictionaryKey: "AirhandUpdateRepo") as? String) ?? "").trimmingCharacters(in: .whitespaces)
         return UpdateCheck.validRepo(v) ? v : nil
@@ -352,7 +380,7 @@ final class Updater {
 
     private var channel: UpdateChannel { UpdateChannel(rawValue: AppModel.shared.settings.updateChannel) ?? .stable }
 
-    /// 回到 Airhand 时调用：打开了自动检查、离上次自动检查超过 6 小时才检查
+    /// 回到 Rete 时调用：打开了自动检查、离上次自动检查超过 6 小时才检查
     func autoCheck() {
         guard enabled, AppModel.shared.settings.checkUpdates else { return }
         if let last = lastAuto, Date().timeIntervalSince(last) < 6 * 3600 { return }
@@ -438,7 +466,7 @@ final class Updater {
         let api = "https://api.github.com/repos/\(repo)/releases"
         var req = URLRequest(url: URL(string: channel == .stable ? "\(api)/latest" : "\(api)?per_page=30")!)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("Airhand/\(AppModel.version) (ios)", forHTTPHeaderField: "User-Agent")
+        req.setValue("Rete/\(AppModel.version) (ios)", forHTTPHeaderField: "User-Agent")
         req.timeoutInterval = 30
         let (data, resp) = try await URLSession.shared.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0

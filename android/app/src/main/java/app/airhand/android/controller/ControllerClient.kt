@@ -193,7 +193,7 @@ class ControllerClient(private val settings: SettingsStore, val address: String,
     fun handle(): Long = handle
 
     companion object {
-        private const val TAG = "airhand"
+        private const val TAG = "rete"
         private const val IDLE_STOP_MS = 60_000L
 
         fun osName(): String = "Android ${Build.VERSION.RELEASE}"

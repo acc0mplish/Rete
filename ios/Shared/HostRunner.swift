@@ -6,7 +6,7 @@ import UserNotifications
 import VideoToolbox
 
 /// 这台 iPhone / iPad 做被控端（只能被看）：屏幕广播扩展（SampleHandler）把系统交来的屏幕画面和正在播放的声音交给这里，
-/// 这里用 VideoToolbox 编码、Opus 编码，交给 Rust 核心（和 Android 被控端同一份网络代码，`airhand_mobile::host`）。
+/// 这里用 VideoToolbox 编码、Opus 编码，交给 Rust 核心（和 Android 被控端同一份网络代码，`rete_mobile::host`）。
 /// 状态写进 App Group 的共享目录，App 的“共享本机”页显示；App 发来的命令（断开所有人、换控制码……）从那里读。
 ///
 /// 扩展的内存上限很小（约 50 MB）：只保留编码需要的几个缓冲区，Rust 的运行时是固定的两个线程。
@@ -17,7 +17,7 @@ final class HostRunner {
     private var video: ScreenEncoder?
     private var audio: AppAudioEncoder?
     private var live = HostLive()
-    private let stateQueue = DispatchQueue(label: "airhand.broadcast.state")
+    private let stateQueue = DispatchQueue(label: "rete.broadcast.state")
     private var heartbeat: DispatchSourceTimer?
     private var lastCommand: String?
     private var announced: Set<String> = []
@@ -219,7 +219,7 @@ final class HostRunner {
 /// ReplayKit 的画面 → 转正、缩放 → VideoToolbox 硬件编码（H.264 / HEVC，低延迟、无 B 帧）→ Annex-B → Rust
 final class ScreenEncoder {
     private let host: Int64
-    private let queue = DispatchQueue(label: "airhand.broadcast.video", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "rete.broadcast.video", qos: .userInteractive)
     private var session: VTCompressionSession?
     private var rotation: VTPixelRotationSession?
     private var transfer: VTPixelTransferSession?
@@ -571,7 +571,7 @@ private let pcmInputProc: AudioConverterComplexInputDataProc = { _, ioPackets, i
 /// 没有声音时不发包
 final class AppAudioEncoder {
     private let host: Int64
-    private let queue = DispatchQueue(label: "airhand.broadcast.audio", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "rete.broadcast.audio", qos: .userInitiated)
     private var converter: AudioConverterRef?
     private var sourceFormat: AudioStreamBasicDescription?
     private var encoder: OpusEncoder?

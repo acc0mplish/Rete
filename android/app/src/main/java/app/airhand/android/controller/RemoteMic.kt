@@ -117,7 +117,7 @@ internal fun RemoteMic.Capture.record(context: Context, handle: Long, sid: Int) 
         }
     } catch (e: Exception) {
         if (!running) return
-        Log.w("airhand", "microphone capture failed", e)
+        Log.w("rete", "microphone capture failed", e)
         val reason = when (e) {
             is SecurityException -> RemoteMic.Failure.DENIED
             is OpusCapture.NoEncoder -> RemoteMic.Failure.NO_ENCODER

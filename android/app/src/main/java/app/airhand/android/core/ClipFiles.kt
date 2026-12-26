@@ -28,11 +28,11 @@ import java.io.OutputStream
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 剪贴板里的文件（见 Rust 端的 `airhand_link::files`、`android/native/src/files.rs`）：复制时只发清单，粘贴时才传。
+ * 剪贴板里的文件（见 Rust 端的 `rete_link::files`、`android/native/src/files.rs`）：复制时只发清单，粘贴时才传。
  *
  * * 对方复制的文件（[apply]）：放进手机的剪贴板（content URI，[ClipFilesProvider] 提供：别的应用读的时候才经 Rust
  *   向对方取），再弹一条通知，可以"保存到下载"（文件夹也行；剪贴板里放不了文件夹，只能保存）；
- * * 手机上的文件：分享给 Airhand（[ShareFilesActivity]），公告给正在控制的电脑、正在控制本机的设备，
+ * * 手机上的文件：分享给 Rete（[ShareFilesActivity]），公告给正在控制的电脑、正在控制本机的设备，
  *   它们粘贴时才来取（[offer]）。只有文件，分享菜单给不了文件夹。
  */
 object ClipFiles {
@@ -116,7 +116,7 @@ object ClipFiles {
         runCatching { nm.notify(NOTIFICATION, n) }
     }
 
-    /** 把对方的公告 `key` 里的东西都保存到"下载/Airhand"（文件夹里的也是）。在后台做 */
+    /** 把对方的公告 `key` 里的东西都保存到"下载/Rete"（文件夹里的也是）。在后台做 */
     fun save(context: Context, key: Long) {
         val entries = offers[key] ?: return
         val app = context.applicationContext
@@ -157,7 +157,7 @@ object ClipFiles {
         }
     }
 
-    /** 一个文件存到"下载/Airhand/对方的路径"。阻塞 */
+    /** 一个文件存到"下载/Rete/对方的路径"。阻塞 */
     private fun saveFile(context: Context, key: Long, e: Entry, path: List<String>): Boolean {
         val dirs = path.dropLast(1)
         return runCatching {
@@ -174,7 +174,7 @@ object ClipFiles {
     /** 下载目录里的一个新文件：写的地方，写完时调用的（Android 10 起经 MediaStore，之前写进应用自己的下载目录） */
     private fun open(context: Context, dirs: List<String>, name: String): Pair<OutputStream, () -> Unit> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val rel = (listOf(Environment.DIRECTORY_DOWNLOADS, "Airhand") + dirs).joinToString("/")
+            val rel = (listOf(Environment.DIRECTORY_DOWNLOADS, "Rete") + dirs).joinToString("/")
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.RELATIVE_PATH, rel)
@@ -195,7 +195,7 @@ object ClipFiles {
 
     /** Android 9 及更早存在哪里（应用自己的下载目录，不要存储权限） */
     private fun legacyDir(context: Context) =
-        File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, "Airhand")
+        File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, "Rete")
 
     /** 把对方的文件一块一块取下来写进 out */
     private fun copy(key: Long, path: List<String>, e: Entry, out: OutputStream) {
@@ -218,7 +218,7 @@ object ClipFiles {
     }
 
     /**
-     * 手机上分享给 Airhand 的文件（content URI）：打开、交给 Rust 公告。`send` 把文件列表交给控制端 / 被控端，
+     * 手机上分享给 Rete 的文件（content URI）：打开、交给 Rust 公告。`send` 把文件列表交给控制端 / 被控端，
      * 返回交出去了没有。不管成不成，列表里的文件描述符都归 `send`（Rust 收下了就由 Rust 关，没交到 Rust 的用
      * [closeFds] 关）：这里不再碰它们，也就不能换一个对象再交一次。打开不了的跳过
      */

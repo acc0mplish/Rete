@@ -1,6 +1,6 @@
 [package]
-name = "airhand-ios"
-description = "Airhand iOS core: relay link, controller sessions and the host service, exposed to Swift through a C ABI"
+name = "rete-ios"
+description = "Rete iOS core: relay link, controller sessions and the host service, exposed to Swift through a C ABI"
 version = "0.5.7"
 edition = "2024"
 license = "MIT"
@@ -14,17 +14,17 @@ publish = false
 [features]
 profile-controller = []
 # Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).
-session2 = ["airhand-link/session2", "airhand-proto/session2", "airhand-mobile/session2"]
+session2 = ["rete-link/session2", "rete-proto/session2", "rete-mobile/session2"]
 
 [lib]
-name = "airhand_ios"
+name = "rete_ios"
 # staticlib 给 Xcode 链接；rlib 让 `cargo test` 和 examples 能链接
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-airhand-proto = { path = "../../crates/airhand-proto" }
-airhand-link = { path = "../../crates/airhand-link" }
-airhand-mobile = { path = "../../crates/airhand-mobile" }
+rete-proto = { path = "../../crates/rete-proto" }
+rete-link = { path = "../../crates/rete-link" }
+rete-mobile = { path = "../../crates/rete-mobile" }
 anyhow = "1"
 serde_json = "1"
 tracing = "0.1"

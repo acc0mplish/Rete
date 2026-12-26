@@ -56,11 +56,14 @@ internal object UpdateSigningKeyId {
 }
 
 /** 和桌面版 update/manifest.rs 共用 .github/scripts/sign-update.mjs 签出的清单。 */
+internal val MANIFEST_FORMATS = setOf("rete-update-v1", "airhand-update-v1")
+
 internal object UpdateManifest {
     /**
      * First verifies the payload UTF-8 signature, then binds repository, version, asset name and
      * (for white-label builds) brand, profile, channel and signing key ID. Mirrors the desktop
-     * `airhand-update-v1` verifier; base manifests keep the original shape and reject brand fields.
+     * `rete-update-v1` verifier and accepts the legacy `airhand-update-v1` format for one major;
+     * base manifests keep the original shape and reject brand fields.
      */
     fun verify(
         text: String,
@@ -82,7 +85,7 @@ internal object UpdateManifest {
             require(verifier.verify(Base64.decode(envelope.getString("signature"))))
 
             val signed = JSONObject(payload)
-            require(signed.getString("format") == "airhand-update-v1" && signed.getString("repo") == repo)
+            require(signed.getString("format") in MANIFEST_FORMATS && signed.getString("repo") == repo)
             val version = signed.getString("version")
             require(version == candidate.version && signed.getBoolean("prerelease") == candidate.prerelease)
             val name = if (identity.branded) {

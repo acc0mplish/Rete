@@ -1,30 +1,30 @@
 [package]
-name = "airhand-android"
-description = "Airhand Android core: relay link, controller sessions and the host service, exposed to Kotlin through JNI"
+name = "rete-android"
+description = "Rete Android core: relay link, controller sessions and the host service, exposed to Kotlin through JNI"
 version = "0.5.7"
 edition = "2024"
 license = "MIT"
 publish = false
 
 # 独立的 Cargo 工作区（和 client/src-tauri、web/ 一样），通过路径依赖使用 crates/ 里的库。
-# 由 Gradle 用 cargo-ndk 为各个 ABI 编译成 libairhand_android.so（见 ../app/build.gradle.kts）。
+# 由 Gradle 用 cargo-ndk 为各个 ABI 编译成 librete_android.so（见 ../app/build.gradle.kts）。
 [workspace]
 
 [features]
 profile-controller = []
 # Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).
-session2 = ["airhand-link/session2", "airhand-proto/session2", "airhand-mobile/session2"]
+session2 = ["rete-link/session2", "rete-proto/session2", "rete-mobile/session2"]
 
 [lib]
-name = "airhand_android"
+name = "rete_android"
 # cdylib 给 Android 用；rlib 让 `cargo test` 和 examples 能链接
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-airhand-proto = { path = "../../crates/airhand-proto" }
-airhand-link = { path = "../../crates/airhand-link" }
+rete-proto = { path = "../../crates/rete-proto" }
+rete-link = { path = "../../crates/rete-link" }
 # 和 iOS 共用的核心：控制端、被控端的网络部分（这里只是 JNI 的包装）
-airhand-mobile = { path = "../../crates/airhand-mobile" }
+rete-mobile = { path = "../../crates/rete-mobile" }
 anyhow = "1"
 bytes = "1"
 jni = "0.21"

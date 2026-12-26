@@ -36,13 +36,13 @@ import java.security.MessageDigest
  * 自动更新（Android）：从 GitHub Releases 查新版本，下载 APK，校验之后交给系统安装。和桌面版
  * （client/src-tauri/src/update/）是同一套规则：
  *
- * * 更新源：构建时的 AIRHAND_UPDATE_REPO（`owner/repo`，BuildConfig.UPDATE_REPO）。发布流程设成仓库自己；
+ * * 更新源：构建时的 RETE_UPDATE_REPO（旧名 AIRHAND_UPDATE_REPO；`owner/repo`，BuildConfig.UPDATE_REPO）。发布流程设成仓库自己；
  *   自己构建、没有设置的不检查更新（发布的 APK 里编译进去的是发布者的中转服务器）；
  * * 通道：正式版（默认）只看正式发布的版本；预发布版也看 Pre-release（-rc.N），哪个新用哪个。只往新版本升级；
- * * 打开了"自动检查更新"（默认打开）时，打开 Airhand 时检查（最多 6 小时一次）；设置里也可以马上检查；
+ * * 打开了"自动检查更新"（默认打开）时，打开 Rete 时检查（最多 6 小时一次）；设置里也可以马上检查；
  * * 编入公钥时用签名清单校验，检查和下载都可走加速源。否则只直连，用 GitHub 的 SHA-256 或 SHA256SUMS.txt。
  * * 找到了只提示，用户点了"更新"才下载、校验 APK，
- *   然后用 PackageInstaller 交给系统：系统会问用户（第一次还要允许 Airhand"安装未知应用"），装好之后 Airhand 被关掉，
+ *   然后用 PackageInstaller 交给系统：系统会问用户（第一次还要允许 Rete"安装未知应用"），装好之后 Rete 被关掉，
  *   再打开就是新版本。新的 APK 必须和装着的是同一个签名，否则系统装不上（只能先卸载）；
  * * 调试版（包名多了 .debug）不能用发布的 APK 更新：只打开发布页面。
  */
@@ -175,7 +175,7 @@ internal object UpdateAssetTemplate {
 
     /**
      * Mirrors the publisher-side template validation in `.github/scripts/sign-update.mjs` and
-     * `airhand_module::entitlement::white_label::validate_asset_template`. Base templates require
+     * `rete_module::entitlement::white_label::validate_asset_template`. Base templates require
      * {version} and {target} and may optionally include {profile}. Returns null when the template
      * or any substituted component is invalid, so a malformed build fails closed.
      */
@@ -272,14 +272,31 @@ data class UpdateIdentity(
         return UpdateAssetTemplate.render(template, version, target, brand, assetProfile(), branded)
     }
 
-    /** Canonical profile-qualified name first; base full builds also accept the legacy name. */
+    /** Canonical profile-qualified name first; base full builds also accept the legacy names. */
     fun assetNames(version: String, target: String = UpdateCheck.ASSET_SUFFIX): List<String> {
         val primary = assetName(version, target) ?: return emptyList()
         if (branded || baseProfile != "full") return listOf(primary)
-        val legacyTemplate = UpdateAssetTemplate.legacyTemplate(template) ?: return listOf(primary)
-        val legacy = UpdateAssetTemplate.render(legacyTemplate, version, target, "", baseProfile, false)
-            ?: return listOf(primary)
-        return if (legacy == primary) listOf(primary) else listOf(primary, legacy)
+        val names = mutableListOf(primary)
+        fun add(template: String?) {
+            val rendered = template?.let {
+                UpdateAssetTemplate.render(it, version, target, "", baseProfile, false)
+            } ?: return
+            if (rendered !in names) names += rendered
+        }
+        add(UpdateAssetTemplate.legacyTemplate(template))
+        // One-major compatibility: the full profile also accepts the legacy
+        // `Airhand_<version>_<profile>_<target>` and profile-less `Airhand_<version>_<target>` names.
+        val legacyAirhand = legacyAirhandTemplate()
+        add(legacyAirhand)
+        add(legacyAirhand?.let { UpdateAssetTemplate.legacyTemplate(it) })
+        return names
+    }
+
+    /** Replaces the canonical `Rete` prefix with the legacy one-major `Airhand` prefix. */
+    private fun legacyAirhandTemplate(): String? {
+        val prefix = "Rete"
+        if (!template.startsWith(prefix)) return null
+        return "Airhand" + template.removePrefix(prefix)
     }
 
     fun isValid(): Boolean {
@@ -296,7 +313,7 @@ data class UpdateIdentity(
     }
 
     companion object {
-        const val BASE_TEMPLATE = "Airhand_{version}_{profile}_{target}"
+        const val BASE_TEMPLATE = "Rete_{version}_{profile}_{target}"
 
         /** Mobile base update profiles mirror `.github/scripts/sign-update.mjs`. */
         val BASE_PROFILES = setOf("full", "controller", "agent")
@@ -436,7 +453,7 @@ object UpdateCheck {
         }
         val candidate = pick(releases, channel, current, repo, suffix, identity) ?: return null
         if (key.isEmpty()) return candidate
-        val manifest = "${proxy}https://github.com/$repo/releases/download/v${candidate.version}/Airhand-update.json"
+        val manifest = "${proxy}https://github.com/$repo/releases/download/v${candidate.version}/Rete-update.json"
         return UpdateManifest.verify(fetch(manifest, false), key, repo, candidate, proxy, identity, suffix)
     }
 }
@@ -477,7 +494,7 @@ class Updater(context: Context, private val settings: SettingsStore) {
     /** 能自己装新版本：发布版（调试版的包名多了 .debug，发布的 APK 是另一个应用） */
     val canInstall: Boolean get() = app.packageName == RELEASE_PACKAGE
 
-    /** 打开 Airhand 时调用：打开了自动检查、离上次自动检查超过 6 小时才检查 */
+    /** 打开 Rete 时调用：打开了自动检查、离上次自动检查超过 6 小时才检查 */
     fun autoCheck() {
         if (!enabled || !settings.value.checkUpdates) return
         val now = SystemClock.elapsedRealtime()
@@ -512,7 +529,7 @@ class Updater(context: Context, private val settings: SettingsStore) {
         job = scope.launch(Dispatchers.Main.immediate) {
             try {
                 val found = withContext(Dispatchers.IO) { findUpdate(repo, channel, proxy) }
-                Log.i(TAG, if (found != null) "version ${found.version} is available" else "Airhand is up to date (${channel.id})")
+                Log.i(TAG, if (found != null) "version ${found.version} is available" else "Rete is up to date (${channel.id})")
                 _state.value = if (found != null) UpdateState.Available(found) else UpdateState.UpToDate
             } catch (e: CancellationException) {
                 throw e
@@ -599,7 +616,7 @@ class Updater(context: Context, private val settings: SettingsStore) {
             c.connectTimeout = 20_000
             c.readTimeout = 60_000
             c.instanceFollowRedirects = false
-            c.setRequestProperty("User-Agent", "Airhand/${BuildConfig.VERSION_NAME} (android)")
+            c.setRequestProperty("User-Agent", "Rete/${BuildConfig.VERSION_NAME} (android)")
             accept?.let { c.setRequestProperty("Accept", it) }
             try {
                 when (c.responseCode) {
@@ -703,7 +720,7 @@ class Updater(context: Context, private val settings: SettingsStore) {
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(app.packageName)
             setSize(file.length())
-            // Android 12 起：上次就是 Airhand 自己装的（它是这个应用的安装来源）时不用再问用户；系统不同意的话照样问
+            // Android 12 起：上次就是 Rete 自己装的（它是这个应用的安装来源）时不用再问用户；系统不同意的话照样问
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             }
@@ -768,7 +785,7 @@ class Updater(context: Context, private val settings: SettingsStore) {
     }
 
     companion object {
-        private const val TAG = "airhand"
+        private const val TAG = "rete"
 
         /** 发布版的包名（调试版多了 .debug） */
         val RELEASE_PACKAGE: String = BuildConfig.RELEASE_APPLICATION_ID
@@ -779,7 +796,7 @@ class Updater(context: Context, private val settings: SettingsStore) {
         /** APK 不会有这么大：超过了就不是它 */
         internal const val MAX_SIZE = 512L shl 20
 
-        /** 更新源：构建时的 AIRHAND_UPDATE_REPO，没有设置（或者格式不对）时为 null：不检查更新 */
+        /** 更新源：构建时的 RETE_UPDATE_REPO（旧名 AIRHAND_UPDATE_REPO），没有设置（或者格式不对）时为 null：不检查更新 */
         val REPO: String? = BuildConfig.UPDATE_REPO.trim().takeIf { UpdateCheck.validRepo(it) }
 
         /** 现在的版本 */

@@ -1,4 +1,4 @@
-//! 可选的访问密码（`AIRHAND_WEB_PASSWORD`）。
+//! 可选的访问密码（`RETE_WEB_PASSWORD`，旧名 `AIRHAND_WEB_PASSWORD` 兼容）。
 //!
 //! 用浏览器自带的 HTTP Basic 登录框（用户名随意），不需要单独的登录页。登录成功后再发一个 Cookie：
 //! 并不是所有浏览器都会在 WebSocket 握手时带上 Basic 凭据，Cookie 则一定会带。
@@ -17,30 +17,49 @@ use sha2::{Digest, Sha256};
 
 use crate::http::{App, Conn};
 
-const COOKIE_NAME: &str = "airhand_auth";
+const COOKIE_NAME: &str = "rete_auth";
+const LEGACY_COOKIE_NAME: &str = "airhand_auth";
+const SESSION_DOMAIN: &[u8] = b"rete-web-session\0";
+const LEGACY_SESSION_DOMAIN: &[u8] = b"airhand-web-session\0";
 
 pub struct Auth {
     password: String,
     token: String,
+    /// Legacy cookie token from `airhand-web-session\0`, accepted for one major.
+    legacy_token: String,
 }
 
 impl Auth {
     pub fn new(password: String) -> Self {
-        let token = hex(&Sha256::digest(
-            [b"airhand-web-session\0".as_slice(), password.as_bytes()].concat(),
-        ));
-        Self { password, token }
+        let token = session_token(SESSION_DOMAIN, &password);
+        let legacy_token = session_token(LEGACY_SESSION_DOMAIN, &password);
+        Self {
+            password,
+            token,
+            legacy_token,
+        }
     }
 
     /// 请求带着有效的 Cookie
     fn cookie_ok(&self, headers: &HeaderMap) -> bool {
-        headers
+        let mut ok = false;
+        for pair in headers
             .get_all(COOKIE)
             .iter()
             .filter_map(|v| v.to_str().ok())
             .flat_map(|v| v.split(';'))
-            .filter_map(|kv| kv.trim().strip_prefix(COOKIE_NAME)?.strip_prefix('='))
-            .any(|v| same(v, &self.token))
+        {
+            let Some((name, value)) = pair.trim().split_once('=') else {
+                continue;
+            };
+            if name != COOKIE_NAME && name != LEGACY_COOKIE_NAME {
+                continue;
+            }
+            if same(value, &self.token) || same(value, &self.legacy_token) {
+                ok = true;
+            }
+        }
+        ok
     }
 
     /// `None`：没有提供密码；`Some(ok)`：提供了，是否正确
@@ -99,9 +118,9 @@ fn unauthorized() -> Response {
         StatusCode::UNAUTHORIZED,
         [(
             WWW_AUTHENTICATE,
-            HeaderValue::from_static(r#"Basic realm="Airhand", charset="UTF-8""#),
+            HeaderValue::from_static(r#"Basic realm="Rete", charset="UTF-8""#),
         )],
-        "Airhand: password required",
+        "Rete: password required",
     )
         .into_response()
 }
@@ -113,6 +132,12 @@ fn same(a: &str, b: &str) -> bool {
         .zip(b.iter())
         .fold(0u8, |acc, (x, y)| acc | (x ^ y))
         == 0
+}
+
+fn session_token(domain: &[u8], password: &str) -> String {
+    hex(&Sha256::digest(
+        [domain, password.as_bytes()].concat(),
+    ))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -150,9 +175,31 @@ mod tests {
         assert!(cookie.ends_with("; Secure"), "{cookie}");
         let pair = cookie.split(';').next().unwrap();
         assert!(auth.cookie_ok(&headers(&[(COOKIE, &format!("a=b; {pair}; c=d"))])));
+        assert!(cookie.starts_with("rete_auth="), "{cookie}");
+        assert!(!auth.cookie_ok(&headers(&[(COOKIE, "rete_auth=nope")])));
         assert!(!auth.cookie_ok(&headers(&[(COOKIE, "airhand_auth=nope")])));
         assert!(!auth.cookie_ok(&HeaderMap::new()));
         // 换了密码，旧 Cookie 失效
         assert!(!Auth::new("other".into()).cookie_ok(&headers(&[(COOKIE, pair)])));
+    }
+
+    #[test]
+    fn accepts_legacy_cookie_and_session_domain_for_one_major() {
+        let password = "s3cret:x";
+        let auth = Auth::new(password.into());
+        let new_token = session_token(SESSION_DOMAIN, password);
+        let legacy_token = session_token(LEGACY_SESSION_DOMAIN, password);
+        assert_ne!(new_token, legacy_token);
+        // New primary cookie name with the new session domain.
+        assert!(auth.cookie_ok(&headers(&[(COOKIE, &format!("rete_auth={new_token}"))])));
+        // Legacy cookie name and/or legacy session domain remain accepted for one major.
+        assert!(auth.cookie_ok(&headers(&[(
+            COOKIE,
+            &format!("x=y; airhand_auth={legacy_token}; z=w")
+        )])));
+        assert!(auth.cookie_ok(&headers(&[(COOKIE, &format!("airhand_auth={new_token}"))])));
+        assert!(auth.cookie_ok(&headers(&[(COOKIE, &format!("rete_auth={legacy_token}"))])));
+        // A different cookie name does not match.
+        assert!(!auth.cookie_ok(&headers(&[(COOKIE, "other_auth=nope")])));
     }
 }

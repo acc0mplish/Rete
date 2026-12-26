@@ -435,7 +435,7 @@ class ScreenCapture(
     }
 
     companion object {
-        private const val TAG = "airhand"
+        private const val TAG = "rete"
 
         fun displayInfo(r: Point) = DisplayInfo(0, "Screen", r.x, r.y, true)
 

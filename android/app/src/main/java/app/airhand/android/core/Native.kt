@@ -3,7 +3,7 @@ package app.airhand.android.core
 import java.nio.ByteBuffer
 
 /**
- * Rust 核心（android/native，libairhand_android.so）的 JNI 接口。
+ * Rust 核心（android/native，librete_android.so）的 JNI 接口。
  *
  * * 句柄：`ctlStart` / `hostStart` 返回，之后的调用都带着它，`ctlStop` / `hostStop` 之后作废；
  * * 命令和事件是 JSON 字符串（格式见 Rust 端的 `ctl::Cmd`、`host::Op` 和各个事件）；
@@ -11,7 +11,7 @@ import java.nio.ByteBuffer
  */
 object Native {
     init {
-        System.loadLibrary("airhand_android")
+        System.loadLibrary("rete_android")
     }
 
     @JvmStatic external fun init(logFilter: String)

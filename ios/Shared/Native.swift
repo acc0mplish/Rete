@@ -4,7 +4,7 @@ import os
 
 /// 日志：Rust 的 tracing 和 Swift 的都写进系统日志（子系统 app.airhand，Console.app 里能看到）
 enum Log {
-    static let logger = Logger(subsystem: "app.airhand", category: "airhand")
+    static let logger = Logger(subsystem: "app.airhand", category: "rete")
 
     static func info(_ s: String) { logger.info("\(s, privacy: .public)") }
     static func warn(_ s: String) { logger.warning("\(s, privacy: .public)") }
@@ -15,7 +15,7 @@ enum Log {
 /// Rust 核心（`ios/native`，C 接口见 `ios/native/include/airhand.h`）的 Swift 包装
 enum Native {
     private static let once: Void = {
-        ah_init("info,quinn=warn,airhand_link::direct=info", { level, msg in
+        ah_init("info,quinn=warn,rete_link::direct=info", { level, msg in
             guard let msg else { return }
             let s = String(cString: msg)
             switch level {

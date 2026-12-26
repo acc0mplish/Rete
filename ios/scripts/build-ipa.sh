@@ -1,7 +1,8 @@
 #!/bin/bash
 # 编译 Airhand.ipa（Release，真机 arm64），见 docs/ios.zh-CN.md 的“构建”。
 #
-#   AIRHAND_SERVER=relay.example.com:4433 AIRHAND_SERVER_FP=<指纹> ios/scripts/build-ipa.sh
+#   RETE_SERVER=relay.example.com:4433 RETE_SERVER_FP=<指纹> ios/scripts/build-ipa.sh
+#   （旧名 AIRHAND_SERVER / AIRHAND_SERVER_FP 仍兼容 1 个主版本）
 #
 # 不设 TEAM_ID：生成没有正式签名的 build/Airhand.ipa（只做了 ad-hoc 签名，带着 App Group 等权限），
 #   用 Sideloadly / AltStore 之类的工具，或者 `codesign`、企业证书重新签名之后才能装到手机上；
@@ -33,11 +34,13 @@ run_identity_helper() {
   printf '%s\n' "$output"
 }
 IDENTITY_ARGS=()
-if [ -n "${AIRHAND_WHITE_LABEL_PLAN:-}" ]; then
-  IDENTITY_ARGS+=(--plan "$AIRHAND_WHITE_LABEL_PLAN")
+WHITE_LABEL_PLAN="${RETE_WHITE_LABEL_PLAN:-${AIRHAND_WHITE_LABEL_PLAN:-}}"
+if [ -n "$WHITE_LABEL_PLAN" ]; then
+  IDENTITY_ARGS+=(--plan "$WHITE_LABEL_PLAN")
 fi
-if [ -n "${AIRHAND_BUILD_IDENTITY:-}" ]; then
-  IDENTITY_ARGS+=(--base-identity "$AIRHAND_BUILD_IDENTITY")
+BUILD_IDENTITY_VALUE="${RETE_BUILD_IDENTITY:-${AIRHAND_BUILD_IDENTITY:-}}"
+if [ -n "$BUILD_IDENTITY_VALUE" ]; then
+  IDENTITY_ARGS+=(--base-identity "$BUILD_IDENTITY_VALUE")
 fi
 IDENTITY_SERVER="$(run_identity_helper value ${IDENTITY_ARGS[@]+"${IDENTITY_ARGS[@]}"} --field defaultServer)"
 WL_ARGS=()
@@ -48,18 +51,27 @@ while IFS= read -r line; do
     echo "platform identity resolver returned invalid xcodebuild setting: $line" >&2
     exit 1
   fi
-  WL_ARGS+=("$line")
+  key="${line%%=*}"
+  value="${line#*=}"
+  # RETE_* are the primary build setting names; translate the legacy AIRHAND_*
+  # names emitted by older resolvers so the one-major fallback keeps working.
+  case "$key" in
+    AIRHAND_BUNDLE_ID|AIRHAND_DISPLAY_NAME|AIRHAND_DATA_PATH|AIRHAND_BRAND_ID|AIRHAND_LOGO_NAME|AIRHAND_UPDATE_CHANNEL|AIRHAND_UPDATE_PROFILE|AIRHAND_UPDATE_ASSET_NAME|AIRHAND_UPDATE_SIGNING_KEY_ID)
+      key="RETE_${key#AIRHAND_}"
+      ;;
+  esac
+  WL_ARGS+=("$key=$value")
 done <<< "$WL_CONFIG"
 
 XCODEGEN="$(command -v xcodegen || echo "$HOME/airhand-ios-setup/xcodegen/bin/xcodegen")"
 "$XCODEGEN" generate >/dev/null
 
-SERVER="${AIRHAND_SERVER:-$IDENTITY_SERVER}"
-FP="${AIRHAND_SERVER_FP:-}"
+SERVER="${RETE_SERVER:-${AIRHAND_SERVER:-$IDENTITY_SERVER}}"
+FP="${RETE_SERVER_FP:-${AIRHAND_SERVER_FP:-}}"
 # GitHub repository (owner/repo) used for update checks: release workflow sets
 # it to the repository itself; unset disables update checks.
-UPDATE_REPO="${AIRHAND_UPDATE_REPO:-}"
-[ -z "$SERVER" ] && echo "提示：没有设置 AIRHAND_SERVER，安装后要在“设置”里填服务器地址" >&2
+UPDATE_REPO="${RETE_UPDATE_REPO:-${AIRHAND_UPDATE_REPO:-}}"
+[ -z "$SERVER" ] && echo "提示：没有设置 RETE_SERVER，安装后要在“设置”里填服务器地址" >&2
 
 # Rust 核心（真机）
 scripts/build-rust.sh iphoneos release
@@ -70,7 +82,7 @@ if [ -n "${TEAM_ID:-}" ]; then
   xcodebuild -project Airhand.xcodeproj -scheme Airhand -configuration Release -sdk iphoneos \
     -destination 'generic/platform=iOS' -archivePath build/Airhand.xcarchive \
     DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" \
-    AIRHAND_SERVER="$SERVER" AIRHAND_SERVER_FP="$FP" AIRHAND_UPDATE_REPO="$UPDATE_REPO" \
+    RETE_SERVER="$SERVER" RETE_SERVER_FP="$FP" RETE_UPDATE_REPO="$UPDATE_REPO" \
     ${WL_ARGS[@]+"${WL_ARGS[@]}"} -allowProvisioningUpdates archive 2>&1 | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)"
   cat > build/ExportOptions.plist <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -91,7 +103,7 @@ rm -rf build/dd-release build/Payload build/Airhand.ipa
 xcodebuild -project Airhand.xcodeproj -scheme Airhand -configuration Release -sdk iphoneos \
   -destination 'generic/platform=iOS' -derivedDataPath build/dd-release \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-  AIRHAND_SERVER="$SERVER" AIRHAND_SERVER_FP="$FP" AIRHAND_UPDATE_REPO="$UPDATE_REPO" \
+  RETE_SERVER="$SERVER" RETE_SERVER_FP="$FP" RETE_UPDATE_REPO="$UPDATE_REPO" \
   ${WL_ARGS[@]+"${WL_ARGS[@]}"} build 2>&1 | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
 
 APP=build/dd-release/Build/Products/Release-iphoneos/Airhand.app

@@ -154,7 +154,7 @@ class AirhandApp : Application() {
      * 要重新配对：配对码认的就是对方，连上之后记下对方现在的公钥）
      */
     fun startSession(code: String, mode: RemoteSession.Mode, pairing: String? = null, extension: ExtensionResolution? = null): RemoteSession {
-        android.util.Log.i("airhand", "connecting to $code ($mode)")
+        android.util.Log.i("rete", "connecting to $code ($mode)")
         _session.value?.close()
         val s = RemoteSession(this, code, mode, pairing, extension)
         _session.value = s
@@ -169,7 +169,7 @@ class AirhandApp : Application() {
 
     /** 一台电脑一条连接，一条连接可以开多个标签。 */
     fun startTerminal(code: String, pairing: String? = null): TerminalSession {
-        android.util.Log.i("airhand", "opening a terminal on $code")
+        android.util.Log.i("rete", "opening a terminal on $code")
         _terminals.value.find { it.server == controller.address && it.code == code }?.let { endTerminal(it) }
         val s = TerminalSession(this, code, pairing)
         _terminals.value += s
@@ -256,7 +256,7 @@ class Clipboard(context: Context) {
         cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
     }.getOrNull()
 
-    fun write(text: String, label: String = "Airhand") {
+    fun write(text: String, label: String = "Rete") {
         runCatching { cm.setPrimaryClip(ClipData.newPlainText(label, text)) }
     }
 }

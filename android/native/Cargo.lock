@@ -47,12 +47,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "airhand-android"
+name = "rete-android"
 version = "0.5.7"
 dependencies = [
- "airhand-link",
- "airhand-mobile",
- "airhand-proto",
+ "rete-link",
+ "rete-mobile",
+ "rete-proto",
  "anyhow",
  "bytes",
  "jni",
@@ -64,11 +64,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "airhand-link"
+name = "rete-link"
 version = "0.5.7"
 dependencies = [
- "airhand-module",
- "airhand-proto",
+ "rete-module",
+ "rete-proto",
  "anyhow",
  "bytes",
  "curve25519-dalek",
@@ -90,11 +90,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "airhand-mobile"
+name = "rete-mobile"
 version = "0.5.7"
 dependencies = [
- "airhand-link",
- "airhand-proto",
+ "rete-link",
+ "rete-proto",
  "alacritty_terminal",
  "android_log-sys",
  "anyhow",
@@ -108,11 +108,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "airhand-module"
+name = "rete-module"
 version = "0.5.7"
 
 [[package]]
-name = "airhand-proto"
+name = "rete-proto"
 version = "0.5.7"
 dependencies = [
  "minicbor",

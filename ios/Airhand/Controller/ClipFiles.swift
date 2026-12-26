@@ -1,12 +1,12 @@
 import Foundation
 
-/// 剪贴板里的文件（见 `airhand_link::files`）：
-/// * 对方复制的文件：提示一下，点“保存到‘文件’”时才向对方取（复制时只发清单），放在 App 的“文稿/Airhand”里，
-///   “文件” App 的“我的 iPhone › Airhand”能看到；
+/// 剪贴板里的文件（见 `rete_link::files`）：
+/// * 对方复制的文件：提示一下，点“保存到‘文件’”时才向对方取（复制时只发清单），放在 App 的“文稿/Rete”里，
+///   “文件” App 的“我的 iPhone › Rete”能看到；
 /// * 本机的文件（菜单 → 发送文件）：打开文件交给 Rust，公告给对方，对方粘贴时才来取。
 enum ClipFiles {
     static var folder: URL {
-        let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Airhand", isDirectory: true)
+        let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Rete", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }
@@ -46,7 +46,7 @@ enum ClipFiles {
         case "dir":
             try FileManager.default.createDirectory(at: dst, withIntermediateDirectories: true)
             let r = Json.parse(Native.filesList(key, Json.string(path), recursive: true))
-            if let e = r?.str("error") { throw NSError(domain: "airhand", code: 1, userInfo: [NSLocalizedDescriptionKey: e]) }
+            if let e = r?.str("error") { throw NSError(domain: "rete", code: 1, userInfo: [NSLocalizedDescriptionKey: e]) }
             for entry in (r?.arr("entries") ?? []).compactMap({ $0 as? JSON }) {
                 let rel = entry.strings("path")
                 guard !rel.isEmpty, rel.allSatisfy({ !$0.isEmpty && $0 != ".." && $0 != "." && !$0.contains("/") }) else { continue }

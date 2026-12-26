@@ -1,8 +1,9 @@
 //! White-label identity for the web console (M2/M4 single source).
 //!
-//! `AIRHAND_WHITE_LABEL_PLAN` may point at the plan JSON emitted by
-//! `airhand-white-label-build` from the single white-label build setting.
-//! When it is unset the console derives the base `airhand` identity, default
+//! `RETE_WHITE_LABEL_PLAN` (legacy alias `AIRHAND_WHITE_LABEL_PLAN`) may
+//! point at the plan JSON emitted by `rete-white-label-build` from the single
+//! white-label build setting. When it is unset the console derives the base
+//! `rete` identity, default
 //! server and update metadata from the checked-in
 //! `client/build-identity.json` (W3 base build identity). The frontend assets
 //! and theme are built by the shared client Vite pipeline from the same plan;
@@ -12,7 +13,7 @@
 use std::fs;
 use std::path::Path;
 
-use airhand_module::entitlement::{AppInfo, BuildIdentityConfig};
+use rete_module::entitlement::{AppInfo, BuildIdentityConfig};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -121,7 +122,7 @@ impl Branding {
         self.default_server.as_deref()
     }
 
-    /// Name shown by a controlled host for this console (base: `Airhand Web`).
+    /// Name shown by a controlled host for this console (base: `Rete Web`).
     pub fn console_name(&self) -> String {
         format!("{} Web", self.display_name)
     }
@@ -214,21 +215,21 @@ mod tests {
     fn base_keeps_existing_identity_and_console_name() {
         let branding = Branding::base();
         let info = branding.app_info("0.5.7");
-        assert_eq!(info.product_name, "Airhand");
+        assert_eq!(info.product_name, "Rete");
         assert_eq!(info.bundle_id, "app.airhand.client");
         assert_eq!(info.application_id, "app.airhand.android");
         assert_eq!(info.data_path, "airhand");
-        assert_eq!(info.service_identifier, "Airhand");
+        assert_eq!(info.service_identifier, "Rete");
         assert_eq!(info.virtual_device_identifier, "airhand-virtual-display");
         assert_eq!(info.brand_id, None);
         assert_eq!(info.default_server.as_deref(), Some("127.0.0.1:4433"));
-        assert_eq!(branding.product_name(), "Airhand");
-        assert_eq!(branding.console_name(), "Airhand Web");
+        assert_eq!(branding.product_name(), "Rete");
+        assert_eq!(branding.console_name(), "Rete Web");
         assert_eq!(branding.default_server(), Some("127.0.0.1:4433"));
         assert_eq!(branding.update_channel(), Some("stable"));
         assert_eq!(
             branding.update_asset_name(),
-            Some("Airhand_{version}_{profile}_{target}")
+            Some("Rete_{version}_{profile}_{target}")
         );
         assert_eq!(branding.update_signing_key_id(), None);
         assert_eq!(info.manufacturer, "sqlpxc");
@@ -271,7 +272,7 @@ mod tests {
                 .unwrap_err()
                 .contains("invalid build identity JSON")
         );
-        let missing = BASE_IDENTITY_JSON.replace("\"product_name\": \"Airhand\",", "");
+        let missing = BASE_IDENTITY_JSON.replace("\"product_name\": \"Rete\",", "");
         assert!(Branding::parse_base_json(&missing).unwrap_err().contains("JSON"));
         let unknown = BASE_IDENTITY_JSON.replace(
             "\"schema_version\": 1,",

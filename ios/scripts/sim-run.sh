@@ -23,11 +23,13 @@ run_identity_helper() {
   printf '%s\n' "$output"
 }
 IDENTITY_ARGS=()
-if [ -n "${AIRHAND_WHITE_LABEL_PLAN:-}" ]; then
-  IDENTITY_ARGS+=(--plan "$AIRHAND_WHITE_LABEL_PLAN")
+WHITE_LABEL_PLAN="${RETE_WHITE_LABEL_PLAN:-${AIRHAND_WHITE_LABEL_PLAN:-}}"
+if [ -n "$WHITE_LABEL_PLAN" ]; then
+  IDENTITY_ARGS+=(--plan "$WHITE_LABEL_PLAN")
 fi
-if [ -n "${AIRHAND_BUILD_IDENTITY:-}" ]; then
-  IDENTITY_ARGS+=(--base-identity "$AIRHAND_BUILD_IDENTITY")
+BUILD_IDENTITY_VALUE="${RETE_BUILD_IDENTITY:-${AIRHAND_BUILD_IDENTITY:-}}"
+if [ -n "$BUILD_IDENTITY_VALUE" ]; then
+  IDENTITY_ARGS+=(--base-identity "$BUILD_IDENTITY_VALUE")
 fi
 IDENTITY_SERVER="$(run_identity_helper value ${IDENTITY_ARGS[@]+"${IDENTITY_ARGS[@]}"} --field defaultServer)"
 BUNDLE_ID="$(run_identity_helper value ${IDENTITY_ARGS[@]+"${IDENTITY_ARGS[@]}"} --field iosBundleId)"
@@ -39,14 +41,23 @@ while IFS= read -r line; do
     echo "platform identity resolver returned invalid xcodebuild setting: $line" >&2
     exit 1
   fi
-  WL_ARGS+=("$line")
+  key="${line%%=*}"
+  value="${line#*=}"
+  # RETE_* are the primary build setting names; translate the legacy AIRHAND_*
+  # names emitted by older resolvers so the one-major fallback keeps working.
+  case "$key" in
+    AIRHAND_BUNDLE_ID|AIRHAND_DISPLAY_NAME|AIRHAND_DATA_PATH|AIRHAND_BRAND_ID|AIRHAND_LOGO_NAME|AIRHAND_UPDATE_CHANNEL|AIRHAND_UPDATE_PROFILE|AIRHAND_UPDATE_ASSET_NAME|AIRHAND_UPDATE_SIGNING_KEY_ID)
+      key="RETE_${key#AIRHAND_}"
+      ;;
+  esac
+  WL_ARGS+=("$key=$value")
 done <<< "$WL_CONFIG"
 
 XCODEGEN="$(command -v xcodegen || echo "$HOME/airhand-ios-setup/xcodegen/bin/xcodegen")"
 "$XCODEGEN" generate >/dev/null
 xcodebuild -project Airhand.xcodeproj -scheme Airhand -configuration Debug -sdk iphonesimulator \
   -destination "platform=iOS Simulator,name=$SIM" -derivedDataPath build/dd \
-  AIRHAND_SERVER="${AIRHAND_SERVER:-${IDENTITY_SERVER}}" \
+  RETE_SERVER="${RETE_SERVER:-${AIRHAND_SERVER:-${IDENTITY_SERVER}}}" \
   ${WL_ARGS[@]+"${WL_ARGS[@]}"} build 2>&1 | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
 xcrun simctl boot "$SIM" 2>/dev/null || true
 xcrun simctl terminate "$SIM" "$BUNDLE_ID" 2>/dev/null || true

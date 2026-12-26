@@ -235,7 +235,7 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                         }
                     }
                     Surface(color = Color(0xFF0B0D14), shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
-                        Text("~ $ echo Airhand\nAirhand\n~ $ ▎", Modifier.padding(16.dp), fontFamily = Mono, fontSize = s.terminalFont.sp,
+                        Text("~ $ echo Rete\nRete\n~ $ ▎", Modifier.padding(16.dp), fontFamily = Mono, fontSize = s.terminalFont.sp,
                             lineHeight = (s.terminalFont * 1.25f).sp, color = Color(0xFFE3E6EF))
                     }
                     Toggle(Icons.Outlined.Keyboard, stringResource(R.string.terminal_auto_keyboard), stringResource(R.string.terminal_auto_keyboard_desc), s.terminalAutoKeyboard) { v ->
@@ -489,14 +489,14 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
             onDismiss = { dialog = null },
             onCopy = { text ->
                 dialog = null
-                app.clipboard.write(text, "Airhand crash log")
+                app.clipboard.write(text, "Rete crash log")
                 scope.launch { snackbar.showSnackbar(ctx.getString(R.string.copied)) }
             },
             onShare = { text ->
                 dialog = null
                 val send = Intent(Intent.ACTION_SEND)
                     .setType("text/plain")
-                    .putExtra(Intent.EXTRA_SUBJECT, "Airhand crash log")
+                    .putExtra(Intent.EXTRA_SUBJECT, "Rete crash log")
                     .putExtra(Intent.EXTRA_TEXT, text)
                 runCatching { ctx.startActivity(Intent.createChooser(send, null)) }
             },

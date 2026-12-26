@@ -24,7 +24,7 @@ import javax.xml.parsers.DocumentBuilderFactory
  */
 class MessagesTest {
     /** 仓库根目录（build.gradle.kts 传进来；直接在 android/app 下运行时退回相对路径） */
-    private val repo = File(System.getProperty("airhand.repo") ?: "../..")
+    private val repo = File(System.getProperty("rete.repo") ?: "../..")
 
     private data class Variant(val kind: String, val hasDetail: Boolean)
 
@@ -50,8 +50,8 @@ class MessagesTest {
         }
     }
 
-    private val problems by lazy { rustVariants("crates/airhand-link/src/problem.rs", "Problem") }
-    private val notices by lazy { rustVariants("crates/airhand-link/src/controller/session.rs", "NoticeView") }
+    private val problems by lazy { rustVariants("crates/rete-link/src/problem.rs", "Problem") }
+    private val notices by lazy { rustVariants("crates/rete-link/src/controller/session.rs", "NoticeView") }
 
     // ───────────── strings.xml ─────────────
 
@@ -185,7 +185,7 @@ class MessagesTest {
     /** Kotlin 这边的 SystemAction / OsKind / Codec 和 Rust 的枚举一一对应（JSON 里的名字是 camelCase），每个系统操作都有文案 */
     @Test
     fun systemActionsAndPlatformsMatchRust() {
-        val proto = "crates/airhand-proto/src/session.rs"
+        val proto = "crates/rete-proto/src/session.rs"
         assertEquals(rustOpenEnumNames(proto, "MicState"), MicState.entries.map { it.wire })
         assertEquals(
             "SystemAction 和 Rust 不一致（Rust 新增的操作要在 core/Model.kt 和 actionLabel 里补上）",

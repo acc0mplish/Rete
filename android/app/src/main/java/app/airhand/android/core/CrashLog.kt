@@ -41,7 +41,7 @@ object CrashLog {
     /** 记了几条、最近一条的时间（Unix 毫秒，没有时为 0） */
     data class Summary(val count: Int = 0, val latest: Long = 0)
 
-    private const val TAG = "airhand"
+    private const val TAG = "rete"
     private const val DIR = "crashes"
     private const val STATE = "state.json"
     const val MAX_RECORDS = 10
@@ -153,7 +153,7 @@ object CrashLog {
 
     private fun header(out: StringBuilder, kind: String, at: Long, version: String) {
         out.appendLine("==== $kind · ${time(at)} ====")
-        out.appendLine("Airhand $version · ${device()}")
+        out.appendLine("Rete $version · ${device()}")
     }
 
     private fun currentVersion() = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})" + if (BuildConfig.DEBUG) " debug" else ""

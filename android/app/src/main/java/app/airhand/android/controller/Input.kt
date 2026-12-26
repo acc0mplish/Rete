@@ -8,7 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 输入事件（与 Rust 的 `airhand_proto::session::InputEvent` 的 JSON 形状相同，样例见 ProtocolTest）：
+ * 输入事件（与 Rust 的 `rete_proto::session::InputEvent` 的 JSON 形状相同，样例见 ProtocolTest）：
  * `{"type":"mouseMove","x":0.5,"y":0.5}`、`{"type":"releaseAll"}`，名字都是 camelCase
  */
 object Input {

@@ -53,7 +53,7 @@ data class PadState(
     }
 }
 
-/** XInput 的按钮位（`airhand_proto::session::gamepad_buttons`） */
+/** XInput 的按钮位（`rete_proto::session::gamepad_buttons`） */
 object XInput {
     const val DPAD_UP = 0x0001
     const val DPAD_DOWN = 0x0002
@@ -131,7 +131,7 @@ data class LocalPad(val pad: Int, val name: String, val rumble: Boolean)
 
 /**
  * 这台设备接着的手柄（蓝牙、USB、掌机自带的）：变成发给被控端的手柄输入，被控端插成虚拟的 Xbox 360 手柄
- * （见 Rust 的 `airhand_proto::session` 的"手柄"），游戏让它震动时这里跟着震。和控制台的 `gamepad.ts` 是同一套规则：
+ * （见 Rust 的 `rete_proto::session` 的"手柄"），游戏让它震动时这里跟着震。和控制台的 `gamepad.ts` 是同一套规则：
  *
  * * 手柄的编号（pad，0..[MAX_PADS]-1）：先用到（按了键、动了摇杆）的用小的，拔掉之后空出来给下一个；拔掉时告诉对方
  *   （[Input.gamepadRemoved]）。只是接着、没用过的手柄不插到对方那里；
@@ -526,7 +526,7 @@ class Gamepads(context: Context, private val send: (events: List<Any>, now: Bool
     private fun oneShot(amplitude: Int): VibrationEffect = VibrationEffect.createOneShot(RUMBLE_MS, amplitude.coerceIn(1, 255))
 
     companion object {
-        /** 最多同时接几个手柄（`airhand_proto::session::MAX_GAMEPADS`） */
+        /** 最多同时接几个手柄（`rete_proto::session::MAX_GAMEPADS`） */
         const val MAX_PADS = 4
 
         /** 画面上的手柄在 [slots] 里的"设备"（真的设备的 ID 不会是负数） */

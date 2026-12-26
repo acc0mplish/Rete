@@ -1,6 +1,6 @@
 [package]
-name = "airhand-web"
-description = "Airhand web console: runs the controller on a server or in a container and serves the console to browsers"
+name = "rete-web"
+description = "Rete web console: runs the controller on a server or in a container and serves the console to browsers"
 version = "0.5.7"
 edition = "2024"
 license = "MIT"
@@ -11,12 +11,12 @@ license = "MIT"
 [features]
 profile-web-console = []
 # Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).
-session2 = ["airhand-link/session2", "airhand-proto/session2"]
+session2 = ["rete-link/session2", "rete-proto/session2"]
 
 [dependencies]
-airhand-module = { path = "../crates/airhand-module" }
-airhand-link = { path = "../crates/airhand-link", features = ["console"] }
-airhand-proto = { path = "../crates/airhand-proto" }
+rete-module = { path = "../crates/rete-module" }
+rete-link = { path = "../crates/rete-link", features = ["console"] }
+rete-proto = { path = "../crates/rete-proto" }
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 base64 = "0.22"

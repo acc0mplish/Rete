@@ -36,8 +36,8 @@ class UpdateCheckTest {
         if (withApk) {
             assets.put(
                 JSONObject()
-                    .put("name", "Airhand_${ver}_android.apk")
-                    .put("browser_download_url", "https://github.com/$repo/releases/download/$tag/Airhand_${ver}_android.apk")
+                    .put("name", "Rete_${ver}_full_android.apk")
+                    .put("browser_download_url", "https://github.com/$repo/releases/download/$tag/Rete_${ver}_full_android.apk")
                     .put("size", 17_000_000)
                     .put("digest", "sha256:" + "AB".repeat(32)),
             )
@@ -106,7 +106,7 @@ class UpdateCheckTest {
     @Test
     fun apkMustComeFromTheRepo() {
         val r = release("v0.4.1", false)
-        r.getJSONArray("assets").getJSONObject(1).put("browser_download_url", "https://example.com/Airhand.apk")
+        r.getJSONArray("assets").getJSONObject(1).put("browser_download_url", "https://example.com/Rete.apk")
         assertNull(picked(JSONArray().put(r), UpdateChannel.STABLE, "0.4.0"))
     }
 
@@ -115,7 +115,7 @@ class UpdateCheckTest {
         val r = UpdateCheck.pick(JSONArray().put(release("v0.4.1", false)), UpdateChannel.STABLE, v("0.4.0"), repo)!!
         assertFalse(r.prerelease)
         assertEquals("https://github.com/$repo/releases/tag/v0.4.1", r.page)
-        assertEquals("Airhand_0.4.1_android.apk", r.assetName)
+        assertEquals("Rete_0.4.1_full_android.apk", r.assetName)
         assertEquals(17_000_000L, r.size)
         assertEquals("ab".repeat(32), r.sha256)
         assertTrue(r.sums!!.endsWith("/v0.4.1/SHA256SUMS.txt"))
@@ -126,9 +126,9 @@ class UpdateCheckTest {
         assertEquals("ab".repeat(32), UpdateCheck.digest("sha256:" + "AB".repeat(32)))
         assertNull(UpdateCheck.digest("md5:abc"))
         assertNull(UpdateCheck.digest(null))
-        val sums = "${"11".repeat(32)}  Airhand_0.4.1_windows-x64-setup.exe\n${"CD".repeat(32)}  Airhand_0.4.1_android.apk\n"
-        assertEquals("cd".repeat(32), UpdateCheck.sumOf(sums, "Airhand_0.4.1_android.apk"))
-        assertNull(UpdateCheck.sumOf(sums, "Airhand_0.4.1_ios-unsigned.ipa"))
+        val sums = "${"11".repeat(32)}  Rete_0.4.1_windows-x64-setup.exe\n${"CD".repeat(32)}  Rete_0.4.1_full_android.apk\n"
+        assertEquals("cd".repeat(32), UpdateCheck.sumOf(sums, "Rete_0.4.1_full_android.apk"))
+        assertNull(UpdateCheck.sumOf(sums, "Rete_0.4.1_ios-unsigned.ipa"))
     }
 
     @Test
@@ -152,26 +152,43 @@ class UpdateCheckTest {
 
     // Node 发布脚本签出的样例，与桌面端共用。key 只供测试，生产构建不会从响应里取公钥。
     private val fixture by lazy {
-        JSONObject(File(System.getProperty("airhand.repo"), ".github/scripts/test-update.json").readText())
+        JSONObject(File(System.getProperty("rete.repo"), ".github/scripts/test-update.json").readText())
+    }
+
+    /** Picks an asset name present in the shared fixture that the Rete full identity accepts. */
+    private fun fixtureAssetName(): String {
+        val assets = JSONObject(fixture.getString("payload")).getJSONObject("assets")
+        return UpdateIdentity().assetNames("1.2.3").first { assets.has(it) }
+    }
+
+    private fun fixtureRelease(): JSONObject {
+        val name = fixtureAssetName()
+        return release("v1.2.3", false).also { r ->
+            val a = r.getJSONArray("assets").getJSONObject(1)
+            a.put("name", name)
+            a.put("browser_download_url", "https://github.com/$repo/releases/download/v1.2.3/$name")
+        }
     }
 
     @Test
     fun signedChecksUseProxyAndOnlyTrustSignedInstallerMetadata() {
         val proxy = UpdateProxy.GH_PROXY
         val key = fixture.getString("key")
+        val expectedName = fixtureAssetName()
         for (channel in UpdateChannel.entries) {
             val calls = mutableListOf<String>()
             val r = UpdateCheck.check(repo, channel, v("1.2.2"), proxy, key) { url, api ->
                 calls.add(url)
-                val hint = release("v1.2.3", false).put("html_url", "https://github.com/$repo/releases/tag/other")
+                val hint = fixtureRelease().put("html_url", "https://github.com/$repo/releases/tag/other")
                 if (!api) fixture.toString()
                 else if (channel == UpdateChannel.STABLE) hint.toString() else list().put(hint).toString()
             }!!
             val query = if (channel == UpdateChannel.STABLE) "/latest" else "?per_page=30"
             val base = "https://github.com/$repo/releases"
-            assertEquals(listOf("${proxy}https://api.github.com/repos/$repo/releases$query", "$proxy$base/download/v1.2.3/Airhand-update.json"), calls)
+            assertEquals(listOf("${proxy}https://api.github.com/repos/$repo/releases$query", "$proxy$base/download/v1.2.3/Rete-update.json"), calls)
             assertEquals("$base/tag/v1.2.3", r.page)
-            assertEquals("$proxy$base/download/v1.2.3/Airhand_1.2.3_android.apk", r.url)
+            assertEquals("$proxy$base/download/v1.2.3/$expectedName", r.url)
+            assertEquals(expectedName, r.assetName)
             assertEquals(3L, r.size)
             assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", r.sha256)
             assertNull(r.sums)
@@ -183,7 +200,7 @@ class UpdateCheckTest {
         val key = fixture.getString("key")
         val proxy = UpdateProxy.GH_PROXY
         val text = fixture.toString()
-        val candidate = UpdateCheck.pick(JSONArray().put(release("v1.2.3", false)), UpdateChannel.STABLE, v("1.2.2"), repo)!!
+        val candidate = UpdateCheck.pick(JSONArray().put(fixtureRelease()), UpdateChannel.STABLE, v("1.2.2"), repo)!!
         fun reject(body: String = text, source: String = repo, r: UpdateRelease = candidate) {
             assertThrows(InvalidManifest::class.java) { UpdateManifest.verify(body, key, source, r, proxy) }
         }
@@ -198,7 +215,7 @@ class UpdateCheckTest {
         for (prefix in listOf(proxy, "")) {
             assertThrows(InvalidManifest::class.java) {
                 UpdateCheck.check(repo, UpdateChannel.STABLE, v("1.2.2"), prefix, key) { _, api ->
-                    if (api) release("v1.2.3", false).toString() else "{}"
+                    if (api) fixtureRelease().toString() else "{}"
                 }
             }
         }
@@ -247,8 +264,9 @@ class UpdateCheckTest {
         brand: String = "acme",
         profile: String = "full",
         channel: String = "stable-acme-full",
+        format: String = "rete-update-v1",
     ) = JSONObject()
-        .put("format", "airhand-update-v1")
+        .put("format", format)
         .put("repo", repo)
         .put("version", version)
         .put("prerelease", false)
@@ -294,22 +312,27 @@ class UpdateCheckTest {
     fun assetTemplatesRenderBaseAndBrandedNames() {
         val base = UpdateIdentity()
         assertTrue(base.isValid())
-        assertEquals("Airhand_1.2.3_full_android.apk", base.assetName("1.2.3"))
+        assertEquals("Rete_1.2.3_full_android.apk", base.assetName("1.2.3"))
         assertEquals(
-            listOf("Airhand_1.2.3_full_android.apk", "Airhand_1.2.3_android.apk"),
+            listOf(
+                "Rete_1.2.3_full_android.apk",
+                "Rete_1.2.3_android.apk",
+                "Airhand_1.2.3_full_android.apk",
+                "Airhand_1.2.3_android.apk",
+            ),
             base.assetNames("1.2.3"),
         )
 
         val controller = UpdateIdentity.fromConfig(
-            "Airhand_{version}_{profile}_{target}",
+            "Rete_{version}_{profile}_{target}",
             "",
             "stable",
             "",
             baseProfile = "controller",
         )
         assertTrue(controller.isValid())
-        assertEquals("Airhand_1.2.3_controller_android.apk", controller.assetName("1.2.3"))
-        assertEquals(listOf("Airhand_1.2.3_controller_android.apk"), controller.assetNames("1.2.3"))
+        assertEquals("Rete_1.2.3_controller_android.apk", controller.assetName("1.2.3"))
+        assertEquals(listOf("Rete_1.2.3_controller_android.apk"), controller.assetNames("1.2.3"))
 
         val customBase = UpdateIdentity.fromConfig("Orbit_{version}_{target}", "", "stable", "")
         assertTrue(customBase.isValid())
@@ -329,21 +352,21 @@ class UpdateCheckTest {
 
         // An unset build setting falls back to the base template instead of failing.
         assertEquals(
-            "Airhand_1.2.3_full_android.apk",
+            "Rete_1.2.3_full_android.apk",
             UpdateIdentity.fromConfig("", "", "stable", "").assetName("1.2.3"),
         )
 
         for (bad in listOf(
-            "Airhand_{version}.apk",
-            "Airhand_{version}_{target}_{brand}",
-            "Airhand_{brand}.{version}_{target}",
-            "Airhand_{version}_{version}_{target}",
-            "Airhand_{version}_{target}_{unknown}",
-            "Airhand/{version}_{target}",
-            "Airhand_{version}_{target!",
-            "Airhand_{version}-{profile}_{target}",
-            "Airhand_{version}_{profile}_{profile}_{target}",
-            "Airhand_{version}_{profile}",
+            "Rete_{version}.apk",
+            "Rete_{version}_{target}_{brand}",
+            "Rete_{brand}.{version}_{target}",
+            "Rete_{version}_{version}_{target}",
+            "Rete_{version}_{target}_{unknown}",
+            "Rete/{version}_{target}",
+            "Rete_{version}_{target!",
+            "Rete_{version}-{profile}_{target}",
+            "Rete_{version}_{profile}_{profile}_{target}",
+            "Rete_{version}_{profile}",
         )) {
             val identity = UpdateIdentity.fromConfig(bad, "", "stable", "")
             assertFalse(bad, identity.isValid())
@@ -352,7 +375,7 @@ class UpdateCheckTest {
 
         // Branded metadata requires all placeholders, a matching channel and a non-zero key ID.
         assertFalse(
-            UpdateIdentity.fromConfig("Airhand_{version}_{target}", "acme", "stable-acme-full", "1234567890abcdef1234567890abcdef").isValid(),
+            UpdateIdentity.fromConfig("Rete_{version}_{target}", "acme", "stable-acme-full", "1234567890abcdef1234567890abcdef").isValid(),
         )
         assertFalse(
             UpdateIdentity(brandTemplate, "acme", "controller", "stable-acme-full", "1234567890abcdef1234567890abcdef").isValid(),
@@ -374,29 +397,31 @@ class UpdateCheckTest {
     fun baseProfileSelectionPrefersCanonicalNameAndRejectsOtherProfiles() {
         val full = UpdateIdentity()
         val controller = UpdateIdentity.fromConfig(
-            "Airhand_{version}_{profile}_{target}",
+            "Rete_{version}_{profile}_{target}",
             "",
             "stable",
             "",
             baseProfile = "controller",
         )
         val agent = UpdateIdentity.fromConfig(
-            "Airhand_{version}_{profile}_{target}",
+            "Rete_{version}_{profile}_{target}",
             "",
             "stable",
             "",
             baseProfile = "agent",
         )
-        val fullName = "Airhand_1.2.3_full_android.apk"
+        val fullName = "Rete_1.2.3_full_android.apk"
+        val legacyReteName = "Rete_1.2.3_android.apk"
         val legacyName = "Airhand_1.2.3_android.apk"
-        val controllerName = "Airhand_1.2.3_controller_android.apk"
-        val agentName = "Airhand_1.2.3_agent_android.apk"
+        val legacyFullName = "Airhand_1.2.3_full_android.apk"
+        val controllerName = "Rete_1.2.3_controller_android.apk"
+        val agentName = "Rete_1.2.3_agent_android.apk"
 
-        // Profile-qualified names are distinct and no profile overwrites another.
-        assertEquals(4, setOf(fullName, legacyName, controllerName, agentName).size)
+        // Profile-qualified canonical names and one-major legacy aliases are distinct.
+        assertEquals(6, setOf(fullName, legacyReteName, legacyName, legacyFullName, controllerName, agentName).size)
 
         val pickedFull = UpdateCheck.pick(
-            JSONArray().put(brandedRelease("v1.2.3", legacyName, controllerName, fullName)),
+            JSONArray().put(brandedRelease("v1.2.3", legacyName, legacyFullName, controllerName, fullName)),
             UpdateChannel.STABLE,
             v("1.2.2"),
             repo,
@@ -412,6 +437,24 @@ class UpdateCheckTest {
             identity = full,
         )!!
         assertEquals(legacyName, pickedLegacy.assetName)
+
+        val pickedLegacyFull = UpdateCheck.pick(
+            JSONArray().put(brandedRelease("v1.2.3", legacyFullName)),
+            UpdateChannel.STABLE,
+            v("1.2.2"),
+            repo,
+            identity = full,
+        )!!
+        assertEquals(legacyFullName, pickedLegacyFull.assetName)
+
+        val pickedLegacyRete = UpdateCheck.pick(
+            JSONArray().put(brandedRelease("v1.2.3", legacyReteName)),
+            UpdateChannel.STABLE,
+            v("1.2.2"),
+            repo,
+            identity = full,
+        )!!
+        assertEquals(legacyReteName, pickedLegacyRete.assetName)
 
         assertNull(
             UpdateCheck.pick(
@@ -453,7 +496,7 @@ class UpdateCheckTest {
     fun baseProfileAllowlistFailsClosed() {
         for (profile in listOf("full", "controller", "agent")) {
             val identity = UpdateIdentity.fromConfig(
-                "Airhand_{version}_{profile}_{target}",
+                "Rete_{version}_{profile}_{target}",
                 "",
                 "stable",
                 "",
@@ -463,7 +506,7 @@ class UpdateCheckTest {
         }
         for (bad in listOf("relay", "web-console", "bogus", "Controller")) {
             val identity = UpdateIdentity.fromConfig(
-                "Airhand_{version}_{profile}_{target}",
+                "Rete_{version}_{profile}_{target}",
                 "",
                 "stable",
                 "",
@@ -475,14 +518,14 @@ class UpdateCheckTest {
         }
         // Blank BuildConfig values still default to the full profile.
         val blank = UpdateIdentity.fromConfig(
-            "Airhand_{version}_{profile}_{target}",
+            "Rete_{version}_{profile}_{target}",
             "",
             "stable",
             "",
             baseProfile = " ",
         )
         assertTrue(blank.isValid())
-        assertEquals("Airhand_1.2.3_full_android.apk", blank.assetName("1.2.3"))
+        assertEquals("Rete_1.2.3_full_android.apk", blank.assetName("1.2.3"))
     }
 
     @Test
@@ -570,7 +613,7 @@ class UpdateCheckTest {
         rejects({
             it.put(
                 "assets",
-                JSONObject().put("Airhand_1.2.3_android.apk", JSONObject().put("size", 3).put("sha256", "ba".repeat(32))),
+                JSONObject().put("Rete_1.2.3_full_android.apk", JSONObject().put("size", 3).put("sha256", "ba".repeat(32))),
             )
         })
         rejects({ it.put("brand_id", "beta") }, id = identity.copy(signingKeyId = "11".repeat(16)))
@@ -594,6 +637,59 @@ class UpdateCheckTest {
     }
 
     @Test
+    fun baseManifestAcceptsReteFormatAndCanonicalAsset() {
+        val keyPair = newKeyPair()
+        val key = spki(keyPair)
+        val name = "Rete_1.2.3_full_android.apk"
+        val candidate = UpdateCheck.pick(
+            JSONArray().put(brandedRelease("v1.2.3", name)),
+            UpdateChannel.STABLE,
+            v("1.2.2"),
+            repo,
+        )!!
+        val payload = JSONObject()
+            .put("format", "rete-update-v1")
+            .put("repo", repo)
+            .put("version", "1.2.3")
+            .put("prerelease", false)
+            .put("assets", JSONObject().put(name, JSONObject().put("size", 3).put("sha256", "ba".repeat(32))))
+        val verified = UpdateManifest.verify(
+            envelope(keyPair.private, payload),
+            key, repo, candidate, "",
+        )
+        assertEquals(name, verified.assetName)
+    }
+
+    @Test
+    fun manifestAcceptsReteFormatPrimaryAndLegacyAirhandFormat() {
+        val keyPair = newKeyPair()
+        val identity = brandIdentity(keyPair)
+        val key = spki(keyPair)
+        val expected = "Acme_Remote_1.2.3_full_acme_android.apk"
+        val candidate = UpdateCheck.pick(
+            JSONArray().put(brandedRelease("v1.2.3", expected)),
+            UpdateChannel.STABLE,
+            v("1.2.2"),
+            repo,
+            identity = identity,
+        )!!
+        for (format in listOf("rete-update-v1", "airhand-update-v1")) {
+            val verified = UpdateManifest.verify(
+                envelope(keyPair.private, brandPayload(keyId(keyPair), expected, format = format)),
+                key, repo, candidate, "", identity,
+            )
+            assertEquals(expected, verified.assetName)
+        }
+        val unknown = envelope(
+            keyPair.private,
+            brandPayload(keyId(keyPair), expected, format = "other-update-v1"),
+        )
+        assertThrows(InvalidManifest::class.java) {
+            UpdateManifest.verify(unknown, key, repo, candidate, "", identity)
+        }
+    }
+
+    @Test
     fun brandedCheckVerifiesManifestAndRequiresKey() {
         val keyPair = newKeyPair()
         val identity = brandIdentity(keyPair)
@@ -608,7 +704,7 @@ class UpdateCheckTest {
         assertEquals(expected, found.assetName)
         assertEquals("ba".repeat(32), found.sha256)
         assertEquals(2, calls.size)
-        assertTrue(calls[1].endsWith("/Airhand-update.json"))
+        assertTrue(calls[1].endsWith("/Rete-update.json"))
 
         assertThrows(InvalidManifest::class.java) {
             UpdateCheck.check(repo, UpdateChannel.STABLE, v("1.2.2"), "", "", identity) { _, _ ->

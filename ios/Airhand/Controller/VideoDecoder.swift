@@ -44,7 +44,7 @@ final class VideoPacket {
 /// * 没有画面视图（不在屏幕上）时收到的帧直接确认、丢掉。
 /// 和 Android 的 VideoDecoder.kt 是同一套规则。
 final class VideoDecoder {
-    private let queue = DispatchQueue(label: "airhand.decode", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "rete.decode", qos: .userInteractive)
     private let sync: AvSync
     private let requestKeyframe: () -> Void
     private let onTooLarge: (Codec, Int, Int) -> Void

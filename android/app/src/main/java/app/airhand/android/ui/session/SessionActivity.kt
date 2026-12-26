@@ -315,7 +315,7 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
             s.onReleaseAll = null
         }
         if (s != null && isFinishing && !isChangingConfigurations && app.session.value === s) {
-            android.util.Log.i("airhand", "the session screen went away (task removed), disconnecting")
+            android.util.Log.i("rete", "the session screen went away (task removed), disconnecting")
             app.endSession(s)
         }
         super.onDestroy()

@@ -1,23 +1,23 @@
-//! Airhand 的 Android 核心：Kotlin 经 JNI（`app.airhand.android.core.Native`）调用。
+//! Rete 的 Android 核心：Kotlin 经 JNI（`app.airhand.android.core.Native`）调用。
 //!
-//! 控制端、被控端的网络部分和 iOS 共用（`crates/airhand-mobile`），这里只是 JNI 的包装：
-//! * [`ctl`]：控制端（看 / 操作别的设备），包装 `airhand_link` 的控制端服务；
+//! 控制端、被控端的网络部分和 iOS 共用（`crates/rete-mobile`），这里只是 JNI 的包装：
+//! * [`ctl`]：控制端（看 / 操作别的设备），包装 `rete_link` 的控制端服务；
 //! * [`host`]：被控端（手机被别人看 / 操作）：网络部分在这里，采集、编码、注入输入在 Kotlin 那边；
 //! * 句柄：`start` 返回一个 `long`，之后的调用都带着它；`stop` 之后作废。
 //!
 //! 数据交换尽量简单：命令和事件是 JSON 字符串，画面 / 声音是字节数组（Rust → Kotlin）或直接缓冲区（Kotlin → Rust）。
 //! Rust 不回调 Java：Kotlin 的线程用 `poll*` 阻塞地取（见 [`queue`]）。
 
-pub use airhand_mobile::{ctl, files, hex, host, queue, rt, unhex};
+pub use rete_mobile::{ctl, files, hex, host, queue, rt, unhex};
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-use airhand_mobile::terminal;
-use airhand_proto::media::{self, AudioHeader, Kind};
-use airhand_proto::session::Codec;
+use rete_mobile::terminal;
+use rete_proto::media::{self, AudioHeader, Kind};
+use rete_proto::session::Codec;
 use jni::JNIEnv;
 use jni::objects::{JByteArray, JByteBuffer, JClass, JIntArray, JString};
 use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jbyteArray, jint, jlong, jstring};
@@ -81,8 +81,8 @@ pub extern "system" fn Java_app_airhand_android_core_Native_init(
     rt::init_logging(&filter);
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
-        protocol = airhand_proto::SIGNAL_VERSION,
-        "airhand native library loaded"
+        protocol = rete_proto::SIGNAL_VERSION,
+        "rete native library loaded"
     );
 }
 
@@ -91,7 +91,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_protocolVersion(
     _: JNIEnv,
     _: JClass,
 ) -> jint {
-    airhand_proto::SIGNAL_VERSION as jint
+    rete_proto::SIGNAL_VERSION as jint
 }
 
 /// 校验服务器证书指纹：合法返回 null，否则返回原因（英文）
@@ -102,7 +102,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_checkFingerprint(
     fp: JString,
 ) -> jstring {
     let fp = get_string(&mut env, &fp).unwrap_or_default();
-    let r = airhand_link::net::parse_fingerprint(&fp)
+    let r = rete_link::net::parse_fingerprint(&fp)
         .err()
         .map(|e| e.to_string());
     new_string(&mut env, r)

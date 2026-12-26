@@ -38,7 +38,7 @@ internal class VideoBuffers {
     }
 }
 
-/** 一帧画面（`airhand_link` 的视频包去掉头），确认回调至多执行一次。 */
+/** 一帧画面（`rete_link` 的视频包去掉头），确认回调至多执行一次。 */
 class VideoPacket internal constructor(
     private val header: Media.Video,
     val data: ByteArray,
@@ -515,7 +515,7 @@ class VideoDecoder(
     }
 
     companion object {
-        private const val TAG = "airhand"
+        private const val TAG = "rete"
 
         /** [onStats] 最多多久报一次 */
         private const val STATS_EVERY_MS = 500L
