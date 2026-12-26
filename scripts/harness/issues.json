@@ -1,0 +1,411 @@
+{
+  "about": "이슈별 의존과 쓰기 범위. 이슈 원문과 완료 상태는 docs/prd의 이슈 문서와 매핑 표에서 읽으므로 여기에 옮겨 적지 않는다. \"문서\"에는 이슈의 의존 행이나 원문에 있는 것만, \"추정\"에는 코드 구조를 보고 짐작한 것을 적는다. 추정이 틀리면 그 이슈를 맡은 작업에서 자기 항목을 고친다. hard는 먼저 끝나야 하는 이슈, partial은 끝나기 전에도 시작할 수 있지만 완료로 표시할 수는 없는 이슈, soft는 순서와 상관없이 맞춰 볼 이슈다. blocked는 사용자가 정해야 시작할 수 있는 이유이며, 정해지면 지운다. parts는 큰 이슈를 동시에 맡길 수 있게 나눈 조각이고 after는 먼저 끝나야 하는 조각이다. 범위는 '/'로 끝나면 폴더, '#' 뒤는 문서의 절, '/' 하나면 저장소 전체다. 범위가 겹치는 이슈는 동시에 시작할 수 없다. 자기 이슈의 절, 이 파일의 자기 항목, docs/prd/<ID>-result.md는 적지 않아도 쓸 수 있다.",
+  "generated": [
+    {
+      "run": "crates/airhand-module/scripts/generate_seed_manifests.py",
+      "files": [
+        "crates/airhand-module/seeds/manifests.json",
+        "crates/airhand-module/src/manifest/seeds.rs",
+        "docs/prd/M0-04-seed-sources.md"
+      ]
+    },
+    {
+      "run": "crates/airhand-module/scripts/generate_registry_bindings.py",
+      "files": [
+        "crates/airhand-module/src/registry/generated.rs",
+        "client/src/generated/moduleRegistry.ts",
+        "android/app/src/main/java/app/airhand/android/module/RegistryBindings.kt",
+        "ios/Shared/ModuleRegistryBindings.swift"
+      ]
+    },
+    { "run": "docs/prd/gen_inventory.py", "files": ["docs/prd/INVENTORY.md"] }
+  ],
+  "shared": {
+    "docs/prd/gen_inventory.py": "새 식별자의 소유 선언을 더하는 곳. 텍스트로 합친다",
+    "crates/airhand-module/scripts/generate_seed_manifests.py": "매니페스트 값을 더하는 곳. 텍스트로 합친다",
+    "crates/airhand-module/Cargo.toml": "여러 이슈가 의존성을 더하는 곳. 텍스트로 합친다",
+    "Cargo.lock": "생성물. 충돌하면 cargo로 다시 만든다",
+    "web/Cargo.lock": "생성물. 충돌하면 cargo로 다시 만든다",
+    "client/src-tauri/Cargo.lock": "생성물. 충돌하면 cargo로 다시 만든다",
+    "android/native/Cargo.lock": "생성물. 충돌하면 cargo로 다시 만든다",
+    "ios/native/Cargo.lock": "생성물. 충돌하면 cargo로 다시 만든다"
+  },
+  "outside": {
+    "GH-35": "구현은 끝났고 결정 제안을 받아들일지 사용자가 정해야 함",
+    "GH-37": "errata를 추적하는 이슈",
+    "GH-38": "M0 Epic",
+    "GH-39": "저장소 전체의 중국어를 지우는 별도 트랙. 소유자가 따로 있음"
+  },
+  "issues": {
+    "M2-E01": {
+      "scope": {
+        "문서": [
+          "docs/prd/PRD-rest-categories.md",
+          "docs/prd/PRD-1-module-foundation.md#7",
+          "docs/prd/PRD-3-policy-entitlement.md#16"
+        ],
+        "추정": ["docs/prd/M2-issue-map.md#5"]
+      },
+      "note": "결정 값은 쓰지 않는다. 결정 항목, 영향, 후보만 정리하고 값은 사용자에게 묻는다."
+    },
+    "M2-01": {
+      "hard": { "문서": ["GH-35"] },
+      "scope": {
+        "문서": ["docs/prd/M1-gate-report.md"],
+        "추정": [
+          "crates/airhand-module/src/pilot.rs",
+          "crates/airhand-module/tests/pilot.rs",
+          "crates/airhand-module/scripts/m0_17_harness.py",
+          "crates/airhand-link/src/files/",
+          "client/src/lib/file-protocol.ts",
+          "client/src/modules/",
+          "client/tests/module-chunks.test.ts"
+        ]
+      },
+      "note": "M2-issues 3장은 M1 게이트를 하드 선행으로 적었다. clipboard.files 검증만 먼저 하려면 사용자가 정해야 한다."
+    },
+    "M2-02": {
+      "hard": { "문서": ["M2-01"] },
+      "partial": { "문서": ["M2-E01"] },
+      "scope": { "추정": ["crates/airhand-module/", "client/src/modules/"] },
+      "note": "M2-issues 3장 그림은 M2-E01을 하드 선행으로, 매핑 표 3장은 코드를 막지 않는 부분이 있고 완료만 막는 것으로 적었다. 뒤쪽을 따라 partial로 두었다. 20종 누락 검사와 음성 테스트는 조각이 모인 뒤 이 이슈에서 만든다.",
+      "parts": {
+        "a": {
+          "title": "기존 Optional 등록: 데스크톱 host계",
+          "size": "M",
+          "scope": {
+            "추정": ["client/src-tauri/src/host/", "client/src-tauri/src/module_gate.rs", "client/src-tauri/src/module_gate/"]
+          }
+        },
+        "b": {
+          "title": "기존 Optional 등록: controller·local계",
+          "size": "M",
+          "scope": {
+            "추정": [
+              "client/src/components/",
+              "client/src/lib/",
+              "client/tests/",
+              "client/src-tauri/src/clipboard.rs",
+              "client/src-tauri/src/clipboard/",
+              "client/src-tauri/src/clipfiles/",
+              "client/src-tauri/src/devices.rs",
+              "client/src-tauri/src/update/"
+            ]
+          }
+        },
+        "c": {
+          "title": "기존 Optional 등록: mobile·web-local계",
+          "size": "M",
+          "scope": { "추정": ["crates/airhand-mobile/", "android/", "ios/", "web/src/"] }
+        }
+      }
+    },
+    "M2-03": {
+      "hard": { "문서": ["M2-02"] },
+      "partial": { "문서": ["M2-E01"] },
+      "scope": { "추정": ["crates/airhand-module/", "docs/prd/PRD-1-module-foundation.md#7"] },
+      "note": "서명 필드 형식은 PRD-1 errata와 사용자 결정이 먼저다.",
+      "parts": {
+        "a": {
+          "title": "서명 매니페스트와 설정·데이터 마이그레이션",
+          "size": "M",
+          "scope": {
+            "추정": [
+              "crates/airhand-module/src/manifest/",
+              "crates/airhand-module/src/migration/",
+              "crates/airhand-module/tests/manifest_signature.rs",
+              "crates/airhand-module/tests/migration.rs",
+              "docs/prd/PRD-1-module-foundation.md#7"
+            ]
+          }
+        },
+        "b": {
+          "title": "자산·서비스 수명주기와 lifecycle hook 선언",
+          "size": "M",
+          "scope": {
+            "문서": ["crates/airhand-module/src/lifecycle.rs", "client/src-tauri/src/host/lifecycle.rs"],
+            "추정": [
+              "crates/airhand-module/tests/lifecycle_hooks.rs",
+              "client/src-tauri/src/uninstall.rs",
+              "client/src-tauri/src/winsvc/",
+              "client/src-tauri/windows/",
+              "client/src-tauri/linux/"
+            ]
+          }
+        },
+        "c": {
+          "title": "데이터 보존과 공유 데이터(주소록·레이아웃)",
+          "size": "M",
+          "scope": {
+            "추정": [
+              "client/src-tauri/src/devices.rs",
+              "client/src-tauri/src/config.rs",
+              "client/src-tauri/src/config/",
+              "client/src/lib/devices.ts",
+              "client/src/lib/store.ts"
+            ]
+          }
+        }
+      }
+    },
+    "M2-04": {
+      "hard": { "문서": ["M2-01", "M2-02"] },
+      "scope": { "추정": ["crates/airhand-link/tests/", "crates/airhand-module/tests/advertisement.rs"] },
+      "parts": {
+        "a": {
+          "title": "호환 매트릭스와 광고 계약 테스트",
+          "size": "M",
+          "scope": { "추정": ["crates/airhand-link/tests/capability_matrix.rs", "crates/airhand-module/tests/advertisement.rs"] }
+        },
+        "b": {
+          "title": "모듈 요청·거부와 세션 모드 계약 테스트",
+          "size": "M",
+          "scope": { "추정": ["crates/airhand-link/tests/module_requests.rs", "crates/airhand-link/tests/standalone.rs"] }
+        }
+      },
+      "note": "GH-35가 열린 동안은 로컬 Pending 계약까지만 고정한다. 제품 코드를 고쳐야 통과하면 범위를 넓히기 전에 어느 이슈의 몫인지 먼저 확인한다."
+    },
+    "M2-05": {
+      "partial": { "문서": ["M2-E01"] },
+      "soft": { "문서": ["GH-33"] },
+      "scope": { "문서": ["scripts/ci/check_identity_single_source.py", "docs/ci/CI_GATES.md"], "추정": ["scripts/ci/"] },
+      "note": "구조는 현재 airhand 값으로 완성하고 값은 M2-06에서 바꾼다. 매핑 표 3장은 M2-E01과 병행할 수 있다고 적었다. 검사기는 폴더를 직접 훑으므로 게이트로 올릴 때 .lanes를 제외 폴더에 더해야 작업 중인 원래 폴더에서도 통과한다.",
+      "parts": {
+        "a": {
+          "title": "신원 스키마, 데스크톱 소비 지점, BASE_* 정리",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "client/build-identity.json",
+              "client/scripts/build-identity.mjs",
+              "client/scripts/white-label-tauri.mjs",
+              "client/src-tauri/build.rs",
+              "crates/airhand-module/src/entitlement/white_label.rs"
+            ],
+            "추정": [
+              "crates/airhand-module/src/entitlement/build_identity.rs",
+              "crates/airhand-entitlement/",
+              "crates/airhand-module/tests/build_identity.rs",
+              "crates/airhand-module/tests/white_label.rs",
+              "client/src-tauri/src/config.rs",
+              "client/src-tauri/src/config/build_info.rs",
+              "client/src-tauri/tauri.conf.json",
+              "client/src-tauri/tauri.linux.conf.json",
+              "client/src-tauri/tauri.windows.conf.json"
+            ]
+          }
+        },
+        "b": {
+          "title": "Android·iOS·web·server·설치 프로그램 소비 지점",
+          "size": "M",
+          "after": ["a"],
+          "scope": {
+            "문서": [
+              "scripts/mobile/",
+              "ios/project.yml",
+              "web/src/branding.rs",
+              ".github/scripts/set-version.mjs",
+              ".github/scripts/sign-update.mjs",
+              ".github/workflows/release.yml"
+            ],
+            "추정": [
+              "android/app/build.gradle.kts",
+              "android/app/src/main/",
+              "ios/Airhand/",
+              "ios/scripts/",
+              "ios/Shared/",
+              "web/src/auth.rs",
+              "server/src/main.rs",
+              "client/src-tauri/windows/hooks.nsh",
+              "client/src-tauri/linux/prerm"
+            ]
+          }
+        },
+        "c": {
+          "title": "단일 출처 검사를 CI 게이트로 승격",
+          "size": "S",
+          "after": ["a", "b"],
+          "scope": {
+            "문서": [
+              "scripts/ci/check_identity_single_source.py",
+              "scripts/ci/test_identity_single_source.py",
+              "scripts/ci/gates.py",
+              ".github/workflows/ci.yml",
+              "docs/ci/CI_GATES.md"
+            ],
+            "추정": ["scripts/ci/run_gates.py", "scripts/ci/test_ci_gates.py"]
+          }
+        }
+      }
+    },
+    "M2-06": {
+      "hard": { "문서": ["M2-05", "M2-E01"] },
+      "soft": { "문서": ["GH-33"] },
+      "blocked": { "문서": ["번들 ID, DB 파일명, 감사 로그 경로, 내부 식별자의 wire 노출, 빌드 서명 속성 이름, 상표·스토어 확인"] },
+      "scope": { "추정": ["/"] },
+      "note": "저장소 전체를 고치므로 다른 이슈와 함께 돌릴 수 없다. 원문이 적은 순서대로 나눠 여러 번 합친다. scripts/harness/checks.mjs의 names 검사는 개명 전 규칙이라 마지막 조각에서 사용자 승인을 받아 지운다."
+    },
+    "M2-07": {
+      "hard": { "문서": ["M2-06", "M2-E01", "M2-03", "M2-02"] },
+      "scope": { "추정": ["docs/prd/M2-migration-design.md"] },
+      "parts": {
+        "a": {
+          "title": "서버 DB와 감사 로그 이주",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "server/src/db_migrate.rs",
+              "server/tests/db_migrate_cli.rs",
+              "server/DB_MIGRATION.md",
+              "crates/airhand-audit/src/migrate.rs",
+              "crates/airhand-audit/tests/migration.rs"
+            ],
+            "추정": ["server/", "crates/airhand-audit/"]
+          }
+        },
+        "b": {
+          "title": "데스크톱 설정·데이터 경로 이주",
+          "size": "M",
+          "scope": {
+            "추정": [
+              "client/src-tauri/src/config.rs",
+              "client/src-tauri/src/config/",
+              "client/src-tauri/src/devices.rs",
+              "client/src-tauri/src/lib.rs",
+              "client/src-tauri/src/single_instance.rs"
+            ]
+          }
+        },
+        "c": {
+          "title": "환경 변수, 서명 도메인, 내부 식별자 병행 수용",
+          "size": "M",
+          "scope": { "추정": ["crates/airhand-link/src/", "crates/airhand-approval/", "crates/airhand-entitlement/", "web/src/"] }
+        }
+      },
+      "note": "경로와 크레이트 이름은 M2-06에서 바뀔 수 있다. 시작하기 전에 범위를 새 이름으로 고친다."
+    },
+    "M2-08": {
+      "hard": { "문서": ["M2-06", "M2-02", "M2-03", "M2-05"] },
+      "partial": { "문서": ["M2-E01"] },
+      "scope": { "추정": ["docs/ci/CI_GATES.md", "docs/building.md"] },
+      "note": "M1 게이트 통과(GH-35)도 전제다. M2-01을 거쳐 이미 선행에 들어 있다.",
+      "parts": {
+        "a": {
+          "title": "프로필 패키징 스크립트와 워크플로",
+          "size": "M",
+          "scope": {
+            "추정": [
+              ".github/workflows/release.yml",
+              "client/scripts/build-profile.mjs",
+              "scripts/ci/collect_build_artifacts.py",
+              "scripts/package/"
+            ]
+          }
+        },
+        "b": {
+          "title": "산출물 0건 강제와 M2 단계 오라클",
+          "size": "M",
+          "scope": {
+            "문서": ["crates/airhand-module/seeds/profile_matrix.json"],
+            "추정": [
+              "crates/airhand-module/scripts/generate_profile_matrix.py",
+              "crates/airhand-module/scripts/m0_17_harness.py",
+              "crates/airhand-module/scripts/test_m0_17_harness.py",
+              "crates/airhand-module/tests/profile_matrix.rs",
+              "scripts/ci/run_profile_matrix.py",
+              "scripts/ci/run_matrix_cell.py",
+              ".github/workflows/ci.yml"
+            ]
+          }
+        },
+        "c": {
+          "title": "설치·제거·프로필 교체 수명주기",
+          "size": "M",
+          "scope": {
+            "추정": [
+              "client/src-tauri/windows/",
+              "client/src-tauri/linux/",
+              "client/src-tauri/src/uninstall.rs",
+              "client/src-tauri/src/winsvc/"
+            ]
+          }
+        }
+      }
+    },
+    "M2-09": {
+      "hard": { "문서": ["M2-08", "M2-06", "M2-E01", "M2-05"] },
+      "soft": { "문서": ["GH-33"] },
+      "blocked": { "문서": ["기본판 자산명 템플릿, 프로필별 채널, 옛 자산명 호환, 매니페스트 profile 필드"] },
+      "scope": { "문서": ["docs/development.md"], "추정": ["docs/building.md"] },
+      "parts": {
+        "a": {
+          "title": "서명·릴리스 워크플로·업데이트 매니페스트",
+          "size": "S",
+          "scope": {
+            "문서": [".github/scripts/sign-update.mjs", ".github/workflows/release.yml", "client/build-identity.json"],
+            "추정": [".github/scripts/sign-update.test.mjs", ".github/scripts/test-update.json"]
+          }
+        },
+        "b": {
+          "title": "업데이트 클라이언트 3종",
+          "size": "M",
+          "after": ["a"],
+          "scope": {
+            "문서": [
+              "client/src-tauri/src/update/",
+              "android/app/src/main/java/app/airhand/android/core/Update.kt",
+              "android/app/src/main/java/app/airhand/android/core/UpdateManifest.kt",
+              "ios/Airhand/Core/Updater.swift"
+            ],
+            "추정": ["android/app/src/test/", "ios/Tests/UpdateTests.swift", "crates/airhand-module/src/entitlement/update.rs"]
+          }
+        }
+      }
+    },
+    "M2-10": {
+      "hard": { "문서": ["M2-08", "M2-06", "M2-09", "M2-E01"] },
+      "blocked": { "문서": ["서명 인증서 소유자, 스토어 계정 주체, Apple 자격 증명, iOS export method"] },
+      "scope": { "문서": [".github/workflows/release.yml"] },
+      "note": "자격 증명 값은 저장소, 문서, 지시문에 쓰지 않는다. 두 조각 모두 release.yml을 고치므로 실제로는 하나씩 진행된다.",
+      "parts": {
+        "a": {
+          "title": "macOS 서명과 공증",
+          "size": "M",
+          "scope": { "문서": ["client/src-tauri/tauri.macos.conf.json", ".github/workflows/release.yml", "docs/building.md"] }
+        },
+        "b": {
+          "title": "iOS 서명",
+          "size": "M",
+          "scope": {
+            "문서": ["ios/scripts/build-ipa.sh", ".github/workflows/release.yml", "docs/ios.md"],
+            "추정": ["ios/project.yml"]
+          }
+        }
+      }
+    },
+    "M2-11": {
+      "hard": { "문서": ["M2-E01", "M2-01", "M2-02", "M2-03", "M2-04", "M2-05", "M2-06", "M2-07", "M2-08", "M2-09", "M2-10"] },
+      "scope": {
+        "문서": ["docs/prd/M2-gate-report.md"],
+        "추정": ["docs/prd/M2-issues.md#2", "docs/prd/M2-issues.md#4", "docs/prd/M2-issue-map.md"]
+      }
+    },
+    "GH-33": {
+      "size": "L",
+      "scope": {
+        "추정": [
+          "crates/airhand-module/src/entitlement/hooks.rs",
+          "crates/airhand-module/src/entitlement/token.rs",
+          "crates/airhand-module/tests/entitlement.rs",
+          "crates/airhand-module/tests/entitlement_hooks.rs",
+          "client/src-tauri/src/entitlement.rs",
+          "client/src/lib/entitlement.ts",
+          "client/src/lib/branding.ts",
+          "client/src/lib/theme.ts",
+          "docs/prd/M4-entitlement-design.md"
+        ]
+      },
+      "note": "M4 이슈다. 남은 일은 docs/prd/M4-entitlement-design.md 7장에 있다. 가격, 발급 서비스, 키 보관, 화이트라벨 지원 범위는 사용자 결정이라 건드리지 않는다. 신원 설정과 white_label.rs는 M2-05와 맞춘다."
+    }
+  }
+}
