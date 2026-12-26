@@ -1,28 +1,28 @@
 # M1 게이트 검증 보고서
 
 - 작성일: 2026-12-26
-- 기준 스냅샷: `5caab5e` (main; M1 profile/enforcement, audit, approval, mic/terminal, lifecycle, HostM1 및 M2 precondition 수정과 `acbe5f0` agent 소유권 수정, `b815a9f` 프로필 자산명 수정, `a6a9532`·`c984fd8` 마이그레이션 헬퍼, `3cb7d95` M2 개명 이전 설계 제안 반영)
+- 기준 스냅샷: `165daa0` (main; `5caab5e`의 M1 profile/enforcement, audit, approval, mic/terminal, lifecycle, HostM1·M2 precondition 수정 위에 `6280276` M2 문서 정합, `49bf3f1` 감사 마이그레이션 잠금·grant 검증·디렉터리 권한 수정, `c5e6893` 대기 승인 완료·감사 fail-closed 효과 수정, `f83c30c` 서버 DB 마이그레이션 시작·롤백 수정, `5c78fab` 마이그레이션 설계 문서 정합, `165daa0` 모바일 업데이트 프로필 선택 배선 반영)
 - 기준 문서: `docs/prd/PRD-3-policy-entitlement.md` 15장(15.1·15.2)·16장 M1 행, `docs/prd/PRD-1-module-foundation.md` 7장 `lifecycle_hooks` 소비자 표, `docs/prd/M0-issues.md` 5장 M1 이관 목록·M0-17 매트릭스 셀·통과 기준, `docs/prd/M0-gate-report.md` 보고 형식
 - 이 문서는 M1 게이트 조건(PRD-3 15장 수용 기준 전부 + agent 빌드 검사 0건 + controller 빌드 검사 0건)과 15장 밖 M1 잔여 항목을 분리해 증거와 공백을 기록한 감사 추적 문서다.
 
 ## 1. 최종 판정
 
 - 최종 판정: **게이트 조건 충족, M1 완료 선언 보류(부분 충족)**. PRD-3 16장 M1 행의 게이트 조건 세 가지(15장 수용 기준 전부 + agent 빌드 검사 0건 + controller 빌드 검사 0건)는 충족됐다. 다만 M1 이관 이슈 [#35](https://github.com/acc0mplish/Rete/issues/35)의 조직 승인 서버 실체 결정 제안이 아직 수용되지 않았고, PRD-1 7장이 M1에 배정한 `lifecycle_hooks` seed 선언이 61종 모두 비어 있어 프로덕션 dispatch invocation이 0건이다. 따라서 M1 단계 완료·통과 선언은 보류한다.
-- 최신 main CI 실행 [run 51917712364](https://github.com/acc0mplish/Rete/actions/runs/51917712364)은 `5caab5e` 기준 **success(green)**다.
+- 최신 main CI 실행 [run 51929584049](https://github.com/acc0mplish/Rete/actions/runs/51929584049)은 `165daa0` 기준 **success(green)**다. 1차 시도에서 `profile-matrix macOS batch`가 runner 할당 전 취소되어 `gh run rerun 51929584049 --failed`로 2차 시도(attempt 2)를 수행했고, 2차 시도에서 macOS batch를 포함한 모든 작업이 success로 완료됐다.
 - 같은 실행의 `m0-17-final-matrix` 산출물 요약: `cells=19, pass=19, fail=0, not_run=0, deferred_fail=0, gate_cells=6, gate_pass=6, gate_fail=0, gate_not_run=0, gate_status=pass, evidence_status=gate_evidence`.
   - `agent-windows/macos/linux` 3셀 모두 criterion 1–4 pass, `excluded artifacts 0`(이전 보고서의 `core.ui-shell` container 위반 2건 해소).
   - `controller-windows/macos/linux` 3셀 모두 criterion 4 pass, `excluded artifacts 0`.
   - `test-no-terminal-*`·`test-no-mic-*` 6개 게이트 강도 셀 모두 criterion 4 pass, `excluded artifacts 0`.
   - 나머지 `full-*` 3셀, 시드 계산 4셀도 pass.
-- CI 지속시간 예산은 이번 실행에서 실패가 아니라 **WARN 1건**이다(별도 5장 4절). 직전 실행 [run 51904197756](https://github.com/acc0mplish/Rete/actions/runs/51904197756)(`0d11599`)은 `CI duration budget` 작업의 `Evaluate 120 percent median budget rule` 단계 실패로 red였으며, 그 실행에서도 `Profile matrix gate`와 게이트 작업은 성공했다. 최신 green과 과거 budget red를 혼동하지 않는다.
+- CI 지속시간 예산은 이번 실행에서 실패가 아니라 **WARN 1건**이다(별도 4.2절). 과거 실행 [run 51904197756](https://github.com/acc0mplish/Rete/actions/runs/51904197756)(`0d11599`)은 `CI duration budget` 작업의 `Evaluate 120 percent median budget rule` 단계 실패로 red였으며, 그 실행에서도 `Profile matrix gate`와 게이트 작업은 성공했다. 최신 green과 과거 budget red를 혼동하지 않는다.
 
 ## 2. 게이트 조건 대조
 
 | ID | 조건 | 판정 | 증거·잔여 |
 |---|---|---|---|
 | M1-G1 | PRD-3 15장 수용 기준 전부(15.1 terminal·15.2 mic) | **충족** | 3장의 15.1·15.2 요구사항별 대조 참조. 정책·승인·감사 vertical slice, terminal/mic 수정, mic lease/occupancy, rate cap 선언·런타임 강제, 미드세션 토글·Extension parity를 구현·테스트했고 CI의 `test-no-terminal-*`·`test-no-mic-*` 6개 게이트 셀이 pass다. |
-| M1-G2 | agent 빌드 검사 0건 | **충족** | CI run `51917712364` `m0-17-final-matrix`: `agent-windows`·`agent-macos`·`agent-linux` 모두 criterion 1–4 pass, `excluded artifacts 0`. `acbe5f0`이 agent가 실제 컴파일하는 shell 파일을 agent seed/module 소유로 옮기고 `client/src-tauri/src/lib.rs` 등의 공유 root 파일을 shared 경로로 선언했다. 로컬 작업자 보고(macOS agent 셀 0 violations)와 CI macOS 셀 결과가 일치하며, 최종 근거는 3개 OS CI 산출물이다. |
-| M1-G3 | controller 빌드 검사 0건 | **충족** | CI run `51917712364`: `controller-windows`·`controller-macos`·`controller-linux` 모두 criterion 4 pass, `excluded artifacts 0`. host 엔진·terminal/mic 컴파일 제외와 프로필별 macOS Info.plist·headless frontend가 적용됐다. |
+| M1-G2 | agent 빌드 검사 0건 | **충족** | CI run `51929584049` `m0-17-final-matrix`: `agent-windows`·`agent-macos`·`agent-linux` 모두 criterion 1–4 pass, `excluded artifacts 0`. `acbe5f0`이 agent가 실제 컴파일하는 shell 파일을 agent seed/module 소유로 옮기고 `client/src-tauri/src/lib.rs` 등의 공유 root 파일을 shared 경로로 선언했다. 로컬 작업자 보고(macOS agent 셀 0 violations)와 CI macOS 셀 결과가 일치하며, 최종 근거는 3개 OS CI 산출물이다. |
+| M1-G3 | controller 빌드 검사 0건 | **충족** | CI run `51929584049`: `controller-windows`·`controller-macos`·`controller-linux` 모두 criterion 4 pass, `excluded artifacts 0`. host 엔진·terminal/mic 컴파일 제외와 프로필별 macOS Info.plist·headless frontend가 적용됐다. |
 | M1-G4 | 픽스처 기반 검증 명시 | **충족** | PRD-3 16장 M1 행의 "등록·감사 수집이 없으므로 픽스처 기반 검증임을 게이트에 명시한다"를 이 보고서와 `docs/prd/M1-approval-org-server-decision.md`·`docs/prd/M1-host-intake-boundary.md`에 기록했다. 정책·감사·승인은 E-06 코퍼스와 pluggable approval transport·fixture ledger로 검증한다. 실제 조직 서버 등록·감사 수집은 M1 범위 밖이다. |
 | M1-R1 | [#35](https://github.com/acc0mplish/Rete/issues/35) 원격 승인 조직 서버 실체 확정·결정 제안 수용(15장 밖 M1 이관 이슈) | **미해소** | `docs/prd/M1-approval-org-server-decision.md`의 결정 제안(설정된 외부 endpoint + `ApprovalTransport` + fixture, 프로덕션 서버/HTTP binding 보류)은 수용 전이다. 이슈 #35는 열림이고 PRD-rest 20장 조직 서버 실체 항목은 미결이다. |
 | M1-R2 | PRD-1 7장 `lifecycle_hooks` M1 소비자(`OnEnable`·`OnDisable`·`OnPolicyDeny`) seed 선언·프로덕션 dispatch(15장 밖) | **잔여** | pure dispatch(`crates/airhand-module/src/lifecycle.rs`, `crates/airhand-module/tests/lifecycle_hooks.rs`)와 host 토글·정책 deny 연결(`client/src-tauri/src/host/lifecycle.rs`, `host/gate.rs`, `host/terminal/mod.rs`)은 구현됐다. 그러나 61종 seed manifest의 `lifecycle_hooks`가 모두 빈 목록이라(`frozen_seed_manifests_currently_declare_no_m1_lifecycle_hooks`, `production_seed_dispatcher_emits_no_invocation_today`) 현재 프로덕션 dispatch invocation은 0건이다. |
@@ -64,7 +64,7 @@
 
 ### 4.1 최신 CI 실행과 19셀 매트릭스
 
-- 실행: [run 51917712364](https://github.com/acc0mplish/Rete/actions/runs/51917712364), `headSha=5caab5e795d2f1b24e5dc6750d6776dace377265`, `event=push`, `status=completed`, `conclusion=success`, 생성 `2026-12-26T07:49:09Z`, 완료 `2026-12-26T08:09:59Z`.
+- 실행: [run 51929584049](https://github.com/acc0mplish/Rete/actions/runs/51929584049), `headSha=165daa004c164c91df1259324d05cf4786975f0c`, `event=push`, `status=completed`, `conclusion=success`, `run_attempt=2`, 생성 `2026-12-26T09:40:46Z`, 완료 `2026-12-26T10:28:14Z`. 1차 시도에서 macOS batch가 취소되어 `--failed` 재실행했고, 2차 시도에서 `profile-matrix macOS batch`가 `2026-12-26T10:11:38Z`~`10:27:13Z` 실행돼 success로 완료됐다. 나머지 작업은 1차 시도에서 success였다.
 - CI 작업 결론: `CI gates`, `CI Python tests`, `Rust workspace tests`, `Client tests`, `Client desktop and web workspace tests`, `Plan profile matrix`, 개별 `profile-matrix` 셀·`profile-matrix macOS batch`, `Profile matrix gate`, `CI duration budget` 모두 success.
 - `CI gates` 13개 상시 게이트 `PASS`: `v5-consistency`, `inventory-generator`, `completeness`, `manifest-drift`, `appendix-references`, `role-code-paths`, `profile-matrix`, `store-permissions`, `string-guard`, `baseline-immutability`, `manifest-seed-strings`, `sbom`(CycloneDX 774 components: 688 cargo, 86 npm), `ci-budget`.
 - `m0-17-final-matrix` 산출물(다운로드 검증): `evidence_status=gate_evidence`, `evidence_reason="all gate-strength cells passed in this run"`, `enforce_gate={enforced:true, failures:[], ok:true}`; 요약 `cells=19, pass=19, fail=0, not_run=0, deferred_fail=0, gate_cells=6, gate_pass=6, gate_fail=0, gate_not_run=0, gate_status=pass`.
@@ -74,29 +74,29 @@
   - `test-no-terminal-windows/macos/linux`: gate, criterion `1-4:pass`, `excluded artifacts 0`, `shared_retained_classified_count=3/3/3`.
   - `test-no-mic-windows/macos/linux`: gate, criterion `1-4:pass`, `excluded artifacts 0`, `shared_retained_classified_count=2/3/2`.
   - `full-windows/macos/linux`: deferred, criterion `1-4:pass`; `controller-android`, `controller-ios`, `relay-server`, `web-console-web-server`(시드 계산 4셀): deferred, criterion `1-4:pass`.
-- `profile-matrix macOS batch` 로그: `PASS cell full-macos`, `controller-macos`, `agent-macos`, `test-no-terminal-macos`, `test-no-mic-macos`, `controller-ios` 전부 success. 로컬 작업자 보고의 macOS agent 셀 0 위반과 일치하며, 최종 근거는 CI 산출물이다.
+- `profile-matrix macOS batch` 로그(2차 시도): `PASS cell full-macos`, `controller-macos`, `agent-macos`, `test-no-terminal-macos`, `test-no-mic-macos`, `controller-ios` 전부 success. 로컬 작업자 보고의 macOS agent 셀 0 위반과 일치하며, 최종 근거는 CI 산출물이다.
 
 ### 4.2 CI 지속시간 예산(별도 기록)
 
-- 최신 run `51917712364`의 `CI duration budget` 작업은 success이며 `BUDGET WARN: cells=19 pass=18 warn=1 fail=0 pending=0 (window=5, ratio=1.2, consecutive_failures=2)`다. 경고 1건은 `full-macos: baseline=573.8s recent_limit=688.5s latest=703.711s streak=1`이며, 연속 2회 기준에는 미달해 실패로 승격되지 않았다.
-- 직전 run `51904197756`(`0d11599`)은 `CI duration budget` 작업의 `Evaluate 120 percent median budget rule` 단계가 실패해 run overall이 red였다. 해당 실행에서 `Profile matrix gate`를 포함한 다른 작업은 success였다. 이번 최신 run은 매트릭스·게이트·예산 작업 모두 success지만 full-macos WARN 1건은 잔여 관찰 항목이다.
+- 최신 run `51929584049`의 `CI duration budget` 작업은 success이며 `BUDGET WARN: cells=19 pass=18 warn=1 fail=0 pending=0 (window=5, ratio=1.2, consecutive_failures=2)`다. 경고 1건은 `agent-linux: baseline=671.6s recent_limit=657.6s latest=670.451s streak=1`이며, 연속 2회 기준에는 미달해 실패로 승격되지 않았다. 직전 run `51917712364`에서 WARN이던 `full-macos`는 이번 run에서 `baseline=573.8s recent_limit=688.5s latest=657.31s streak=0`로 pass다.
+- 과거 run `51904197756`(`0d11599`)은 `CI duration budget` 작업의 `Evaluate 120 percent median budget rule` 단계가 실패해 run overall이 red였다. 해당 실행에서 `Profile matrix gate`를 포함한 다른 작업은 success였다. 이번 최신 run은 매트릭스·게이트·예산 작업 모두 success지만 agent-linux WARN 1건은 잔여 관찰 항목이다.
 
 ### 4.3 테스트 수: CI Linux와 로컬 macOS 차이
 
-- CI Linux(`ubuntu-latest`) run `51917712364`:
-  - `cargo test --workspace --locked`: 75개 테스트 바이너리 973 passed, 0 failed, 4 ignored. 별도 `cargo test -p airhand-link --no-default-features --locked`: 4개 바이너리 65 passed, 0 failed.
-  - `cargo test --manifest-path client/src-tauri/Cargo.toml --lib --locked`: 282 passed, 0 failed, 24 ignored(306 total). `cargo test --manifest-path web/Cargo.toml --locked`: 13 passed, 0 failed.
+- CI Linux(`ubuntu-latest`) run `51929584049`:
+  - `cargo test --workspace --locked`: 75개 테스트 바이너리 992 passed, 0 failed, 4 ignored. 별도 `cargo test -p airhand-link --no-default-features --locked`: 4개 바이너리 65 passed, 0 failed.
+  - `cargo test --manifest-path client/src-tauri/Cargo.toml --lib --locked`: 293 passed, 0 failed, 24 ignored. `cargo test --manifest-path web/Cargo.toml --locked`: 13 passed, 0 failed(데스크톱·웹 합계 306 passed, 0 failed).
   - client `npm test`: 325 tests, 325 pass, 0 fail.
-  - Python 테스트: PRD 문서 25, M0 gate report validator 24, string guard 17, CI gate violation reproduction 31, M0-17 harness 26, registry bindings 6 모두 OK.
-- 로컬 macOS(이 워크트리 `5caab5e`, `macos` 호스트):
+  - Python 테스트: PRD 문서 25, M0 gate report validator 24, string guard 17, CI gate violation reproduction 33, M0-17 harness 26, registry bindings 6 모두 OK.
+- 로컬 macOS 보조 점검(과거 스냅샷 `5caab5e`, 참고 기록; 최신 스냅샷 판정은 CI run `51929584049` 기준):
   - `cargo test -p airhand-link --lib --locked`: 303 passed, 0 failed, 1 ignored.
-  - `cargo test --manifest-path client/src-tauri/Cargo.toml --lib --locked`: 첫 병렬 실행 306 passed, 1 failed, 21 ignored(328 total). 실패는 `host::gate::tests::module_decision_uses_host_m1_verified_decisions`이며, 다른 테스트가 프로세스 전역 `terminal::set_allowed(false)`를 바꾸는 동안 해당 테스트가 `TERMINAL_STATE` 락을 잡지 않아 발생한 테스트 간 전역 상태 경합이다. 같은 바이너리 단독 재실행과 `--test-threads=1` 전체 재실행은 각각 `1 passed`·`307 passed, 0 failed, 21 ignored`로 통과했다. CI Linux의 client lib 테스트 수(306 total)와 로컬 macOS(328 total)의 차이는 플랫폼별 `cfg` 테스트 차이(22개)이며, 로컬 병렬 실행의 1건 실패는 CI에서 재현되지 않은 테스트 격리 문제로 별도 기록한다.
-  - 로컬 정적·문서 검사: `python3 docs/prd/check_prd_consistency_v5.py docs/prd` → `FAIL 0 / WARN 0`, `python3 docs/prd/check_appendices.py docs/prd` → `PASS ... fails=0`, `python3 scripts/string_guard.py` → `OK`(19648 occurrences in 578 files; baseline 19706), `python3 docs/prd/gen_inventory.py --check` → `OK 미매핑 0건, 중복 0건, 매니페스트 차집합 0건`, `python3 scripts/ci/check_store_permissions.py --root .` → `OK`.
+  - `cargo test --manifest-path client/src-tauri/Cargo.toml --lib --locked`: 첫 병렬 실행 306 passed, 1 failed, 21 ignored(328 total). 실패는 `host::gate::tests::module_decision_uses_host_m1_verified_decisions`이며, 다른 테스트가 프로세스 전역 `terminal::set_allowed(false)`를 바꾸는 동안 해당 테스트가 `TERMINAL_STATE` 락을 잡지 않아 발생한 테스트 간 전역 상태 경합이다. 같은 바이너리 단독 재실행과 `--test-threads=1` 전체 재실행은 각각 `1 passed`·`307 passed, 0 failed, 21 ignored`로 통과했다. CI Linux의 client lib 테스트 수(306 total)와 로컬 macOS(328 total)의 차이는 플랫폼별 `cfg` 테스트 차이(22개)이며, 로컬 병렬 실행의 1건 실패는 CI에서 재현되지 않은 테스트 격리 문제로 별도 기록한다. 최신 스냅샷 `165daa0`에서는 로컬 전체 테스트 재실행 대신 CI 결과를 기준으로 한다.
+  - 현재 스냅샷 `165daa0` 로컬 정적·문서 검사: `python3 docs/prd/check_prd_consistency_v5.py docs/prd` → `FAIL 0 / WARN 0`, `python3 docs/prd/check_appendices.py docs/prd` → `PASS ... fails=0`, `python3 scripts/string_guard.py` → `OK`(19647 occurrences in 578 files; baseline 19706), `python3 docs/prd/gen_inventory.py --check` → `OK 미매핑 0건, 중복 0건, 매니페스트 차집합 0건`.
 
 ### 4.4 rename readiness preflight
 
-- `python3 scripts/ci/check_rename_readiness.py --check` 실제 출력: `scanned files: 964 (binary skipped: 34)`, `rename-target categories with remaining airhand identifiers: 10/10`, `rename-target occurrences remaining: 7829 across 684 file(s)`, `frozen-wire occurrences (must NOT change): 177 across 14 file(s)`, `unresolved appendix E decisions: 5/5`, `OK: rename readiness preflight passed (--check appendix E parsed, scan completed, rename not started: 7829 rename-target occurrence(s) remain, 5 unresolved decision(s))`.
-- 이전 보고서의 7434/6866 등 과거 수치 대신 현재 스냅샷 `5caab5e` 실제 출력 **7829건·미결 5개**를 기록한다. 이 검사기는 preflight/informational이며 개명 게이트 자체는 부록 E 미결 결정과 상표·스토어 확인 전까지 수행하지 않는다.
+- `python3 scripts/ci/check_rename_readiness.py --check` 실제 출력(스냅샷 `165daa0`): `scanned files: 974 (binary skipped: 35)`, `rename-target categories with remaining airhand identifiers: 10/10`, `rename-target occurrences remaining: 8113 across 688 file(s)`, `frozen-wire occurrences (must NOT change): 177 across 14 file(s)`, `unresolved appendix E decisions: 5/5`, `OK: rename readiness preflight passed (--check appendix E parsed, scan completed, rename not started: 8113 rename-target occurrence(s) remain, 5 unresolved decision(s))`.
+- 이전 보고서의 7434/6866·7829 등 과거 수치 대신 현재 스냅샷 `165daa0` 실제 출력 **8113건·미결 5개**를 기록한다. 이 검사기는 preflight/informational이며 개명 게이트 자체는 부록 E 미결 결정과 상표·스토어 확인 전까지 수행하지 않는다.
 
 ## 5. 반영된 M1 수정과 잔여 공백
 
@@ -107,7 +107,7 @@
 - **mic**: receive-order 기반 `ExclusiveModuleArbiter`, `module_busy` 거부, lease 해제 시 큐 오디오 폐기·platform mic 해제 후 lease 반납, Extension parity·두 컨트롤러·중간 토글 테스트, `max_datagram_rate_per_sec`(media.mic=100) 선언 및 controller GCRA 런타임 강제.
 - **감사·정책·승인**: `HostAuditSink` 해시체인 저장과 감사 불가 신규 위험 모듈 fail-closed, peer hash prefix·16-byte 광고 session audit ID, `HostM1` 정책/승인/ledger seam, grant 만료·Approved→Pending→Allow·consume_grant Allow 전환·최신/deny 우선순위·정책 stale 미래 판정 반영, persistent grant ledger 경로와 fixture/debug 전용 Tauri intake IPC.
 - **lifecycle**: `OnEnable`/`OnDisable`/`OnPolicyDeny` pure dispatch와 host 토글·정책 deny 연결, release `panic=unwind`로 sink panic 격리, privacy settings SAVE 락 해제 후 dispatch.
-- **M2 선행**: `client/build-identity.json` 단일 출처, mobile/web resolver·updater plan 메타데이터·심링크/CLI/이미지 검증, identity single-source preflight checker, rename readiness scanner, 서버 DB·감사 경로 마이그레이션 헬퍼, M2 이슈/선행 결정 문서.
+- **M2 선행**: `client/build-identity.json` 단일 출처, mobile/web resolver·updater plan 메타데이터·심링크/CLI/이미지 검증, identity single-source preflight checker, rename readiness scanner, 서버 DB·감사 경로 마이그레이션 헬퍼, M2 이슈/선행 결정 문서. 스냅샷 `165daa0`까지 `49bf3f1` 감사 마이그레이션 잠금·grant·디렉터리 권한 경화, `c5e6893` 대기 승인 완료·감사 fail-closed 효과 수정, `f83c30c` 서버 DB 마이그레이션 fail-closed 시작·롤백 경화, `165daa0` 모바일 업데이트 프로필 환경 선택 배선이 반영됐다.
 
 ### 잔여 공백(게이트 통과·M1 완료 선언 전 해소 필요)
 
@@ -119,5 +119,5 @@
 
 ## 6. M2 진행에 대한 영향
 
-- M2 확산 착수 전제는 두 파일럿 통과와 `clipboard.files` bulk 검증이다(PRD-3 15·16장). PRD-3 15장 수용 기준과 agent/controller 0건 게이트는 최신 CI run `51917712364`에서 충족됐다. 다만 M1 이관 이슈 #35 결정 제안 수용과 lifecycle seed hook 잔여가 남아 있어 M1 단계 완료 선언과 M2 확산 착수는 보류한다.
-- M2 이슈 분해·부록 E 사전 점검은 `docs/prd/M2-issues.md`, `docs/prd/M2-issue-map.md`, `docs/prd/M2-preconditions.md`, `scripts/ci/check_rename_readiness.py`에 기록했다(현재 readiness preflight 7829건·미결 5개). 개명 게이트 자체는 부록 E 미결 결정과 상표·스토어 확인 전까지 수행하지 않는다.
+- M2 확산 착수 전제는 두 파일럿 통과와 `clipboard.files` bulk 검증이다(PRD-3 15·16장). PRD-3 15장 수용 기준과 agent/controller 0건 게이트는 최신 CI run `51929584049`에서 충족됐다. 다만 M1 이관 이슈 #35 결정 제안 수용과 lifecycle seed hook 잔여가 남아 있어 M1 단계 완료 선언과 M2 확산 착수는 보류한다.
+- M2 이슈 분해·부록 E 사전 점검은 `docs/prd/M2-issues.md`, `docs/prd/M2-issue-map.md`, `docs/prd/M2-preconditions.md`, `scripts/ci/check_rename_readiness.py`에 기록했다(현재 readiness preflight 8113건·미결 5개). 개명 게이트 자체는 부록 E 미결 결정과 상표·스토어 확인 전까지 수행하지 않는다.
