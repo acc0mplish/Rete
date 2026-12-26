@@ -784,7 +784,14 @@ def macos_profile_plists(repo: Path, profile: str | None) -> list[Path]:
     the base file.
     """
     plist_dir = repo / "client" / "src-tauri"
-    paths = [plist_dir / "Info.plist"]
+    # Prefer the checked-in base file: build.rs generates the ignored
+    # ``Info.plist`` for the active build profile so tauri-codegen dev
+    # embeddings include usage descriptions. Fixtures that still write only
+    # ``Info.plist`` keep working through the fallback.
+    base = plist_dir / "Info.base.plist"
+    if not base.exists():
+        base = plist_dir / "Info.plist"
+    paths = [base]
     effective = (profile or "full").strip() or "full"
     profile_plist = plist_dir / f"Info.{effective}.plist"
     if profile_plist not in paths:

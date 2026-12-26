@@ -1,6 +1,6 @@
 // White-label build-time loading helpers and frontend branding.
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -8,8 +8,14 @@ import {
   applyWhiteLabelEnv,
   buildBrandingForVite,
   buildProfileFromArgs,
+  cargoFeatureOptions,
+  ensureProfileFeature,
   generateWhiteLabel,
+  profileInfoPlistConfig,
   profileInfoPlistConfigs,
+  quoteWindowsShellArg,
+  resolveBuildProfile,
+  shellArgsForPlatform,
   tauriArgs,
   WHITE_LABEL_ASSETS_ENV,
   WHITE_LABEL_CONFIG_ENV,
@@ -121,6 +127,14 @@ test("white-label env sets plan paths and binds the build profile", () => {
   assert.equal(env.AIRHAND_BUILD_PROFILE, "full");
   assert.equal(env.AIRHAND_FEATURES, "x");
   assert.throws(() => applyWhiteLabelEnv({ AIRHAND_PROFILE: "controller" }, plan, paths), /conflicts/);
+  const agentPlan = { ...plan, profile: "agent" };
+  const agentEnv = applyWhiteLabelEnv({}, agentPlan, paths);
+  assert.equal(agentEnv.AIRHAND_PROFILE, "agent");
+  assert.equal(agentEnv.AIRHAND_BUILD_PROFILE, "agent");
+  assert.throws(
+    () => applyWhiteLabelEnv({ AIRHAND_PROFILE: "agent", AIRHAND_BUILD_PROFILE: "controller" }, agentPlan, paths),
+    /conflicts/,
+  );
 });
 
 test("tauri override is forwarded only to build and dev", () => {
@@ -144,26 +158,138 @@ test("tauri override is forwarded only to build and dev", () => {
   assert.deepEqual(tauriArgs(["build"], null), ["build"]);
 });
 
-test("profile builds forward the matching macOS Info.plist override", () => {
-  assert.equal(buildProfileFromArgs(["build", "--features", "profile-controller"], {}), "controller");
-  assert.equal(buildProfileFromArgs(["build", "--features=profile-full,profile-agent"], {}), "agent");
-  assert.equal(buildProfileFromArgs(["build"], { AIRHAND_PROFILE: "controller" }), "controller");
+test("white-label plan profile wins and conflicts reject mixed builds", () => {
+  assert.deepEqual(resolveBuildProfile({ args: ["build"], env: {}, planProfile: "agent" }), {
+    profile: "agent",
+  });
+  assert.deepEqual(
+    resolveBuildProfile({ args: ["build", "--features", "profile-agent"], env: { AIRHAND_PROFILE: "agent" }, planProfile: "agent" }),
+    { profile: "agent" },
+  );
+  assert.throws(
+    () => resolveBuildProfile({ args: ["build"], env: { AIRHAND_PROFILE: "controller" }, planProfile: "agent" }),
+    /conflicts/,
+  );
+  assert.throws(
+    () => resolveBuildProfile({ args: ["build", "--features", "profile-full"], env: {}, planProfile: "agent" }),
+    /conflicts/,
+  );
+  assert.throws(
+    () => resolveBuildProfile({ args: ["build", "-f", "profile-controller"], env: {}, planProfile: "full" }),
+    /conflicts/,
+  );
   assert.equal(buildProfileFromArgs(["build"], {}), "full");
+});
 
+test("Cargo feature parsing accepts -f, --features, equals and attached forms", () => {
+  assert.equal(buildProfileFromArgs(["build", "-f", "profile-agent"], {}), "agent");
+  assert.equal(buildProfileFromArgs(["build", "-f=profile-controller"], {}), "controller");
+  assert.equal(buildProfileFromArgs(["build", "-fprofile-agent"], {}), "agent");
+  assert.equal(buildProfileFromArgs(["build", "--features", "profile-controller"], {}), "controller");
+  assert.equal(buildProfileFromArgs(["build", "--features=profile-full"], {}), "full");
+  assert.equal(
+    buildProfileFromArgs(["build", "-f", "test-no-terminal", "-f", "profile-agent"], {}),
+    "agent",
+  );
+  assert.deepEqual(
+    cargoFeatureOptions(["build", "-f", "a,b", "--features=c", "-fd"]).features,
+    ["a", "b", "c", "d"],
+  );
+  assert.equal(buildProfileFromArgs(["build"], { AIRHAND_PROFILE: "controller" }), "controller");
+  assert.throws(
+    () => buildProfileFromArgs(["build", "--features=profile-full,profile-agent"], {}),
+    /conflicting Cargo profile features/,
+  );
+  assert.throws(
+    () => buildProfileFromArgs(["build", "-f", "profile-controller"], { AIRHAND_PROFILE: "agent" }),
+    /conflicts/,
+  );
+  assert.throws(
+    () => buildProfileFromArgs(["build"], { AIRHAND_PROFILE: "full", AIRHAND_BUILD_PROFILE: "agent" }),
+    /conflicts/,
+  );
+  assert.throws(() => buildProfileFromArgs(["build"], { AIRHAND_PROFILE: "bogus" }), /unknown build profile/);
+});
+
+test("profile features are activated consistently for the resolved profile", () => {
+  assert.deepEqual(ensureProfileFeature(["build"], "agent"), [
+    "build",
+    "--features",
+    "profile-agent",
+  ]);
+  assert.deepEqual(ensureProfileFeature(["build", "-f", "test-no-terminal"], "controller"), [
+    "build",
+    "-f",
+    "test-no-terminal,profile-controller",
+  ]);
+  assert.deepEqual(ensureProfileFeature(["build", "--features=test-no-terminal"], "agent"), [
+    "build",
+    "--features=test-no-terminal,profile-agent",
+  ]);
+  assert.deepEqual(ensureProfileFeature(["build", "-f=test-no-terminal"], "agent"), [
+    "build",
+    "-f=test-no-terminal,profile-agent",
+  ]);
+  assert.deepEqual(ensureProfileFeature(["build", "-ftest-no-terminal"], "agent"), [
+    "build",
+    "-ftest-no-terminal,profile-agent",
+  ]);
+  assert.deepEqual(ensureProfileFeature(["build", "-f", "profile-controller"], "controller"), [
+    "build",
+    "-f",
+    "profile-controller",
+  ]);
+  assert.deepEqual(ensureProfileFeature(["build"], "full"), ["build"]);
+  assert.deepEqual(ensureProfileFeature(["build", "--no-default-features"], "full"), [
+    "build",
+    "--features",
+    "profile-full",
+    "--no-default-features",
+  ]);
+});
+
+test("profile plist configs are written files and gated to macOS build/dev", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "rete-profile-plist-"));
   try {
     mkdirSync(path.join(dir, "src-tauri"));
     writeFileSync(path.join(dir, "src-tauri", "Info.controller.plist"), "<plist/>");
     writeFileSync(path.join(dir, "src-tauri", "Info.agent.plist"), "<plist/>");
-    const controller = profileInfoPlistConfigs(dir, "controller");
+    const mac = { platform: "darwin", env: {}, args: ["build"] };
+    const controller = profileInfoPlistConfigs(dir, "controller", mac);
     assert.equal(controller.length, 1);
-    assert.deepEqual(JSON.parse(controller[0]), {
+    assert.equal(
+      controller[0],
+      path.join(dir, "src-tauri", "gen", "profile", "Info.controller.json"),
+    );
+    assert.deepEqual(JSON.parse(readFileSync(controller[0], "utf8")), {
       bundle: { macOS: { infoPlist: "Info.controller.plist" } },
     });
-    assert.deepEqual(profileInfoPlistConfigs(dir, "agent").map((value) => JSON.parse(value)), [
-      { bundle: { macOS: { infoPlist: "Info.agent.plist" } } },
-    ]);
-    assert.deepEqual(profileInfoPlistConfigs(dir, "full"), []);
+    assert.equal(controller[0].startsWith("{"), false);
+    const agent = profileInfoPlistConfigs(dir, "agent", { platform: "darwin", env: {}, args: ["dev"] });
+    assert.deepEqual(JSON.parse(readFileSync(agent[0], "utf8")), {
+      bundle: { macOS: { infoPlist: "Info.agent.plist" } },
+    });
+    assert.deepEqual(profileInfoPlistConfigs(dir, "full", mac), []);
+    assert.deepEqual(profileInfoPlistConfigs(dir, "info", { ...mac, args: ["info"] }), []);
+    assert.deepEqual(profileInfoPlistConfigs(dir, "controller", { platform: "win32", env: {}, args: ["build"] }), []);
+    assert.deepEqual(
+      profileInfoPlistConfigs(dir, "controller", { platform: "linux", env: {}, args: ["build"] }),
+      [],
+    );
+    const cross = profileInfoPlistConfigs(dir, "controller", {
+      platform: "linux",
+      env: {},
+      args: ["build", "--target", "aarch64-apple-darwin"],
+    });
+    assert.equal(cross.length, 1);
+    const envMac = profileInfoPlistConfigs(dir, "controller", {
+      platform: "win32",
+      env: { TAURI_ENV_PLATFORM: "macos" },
+      args: ["build"],
+    });
+    assert.equal(envMac.length, 1);
+    const unknown = profileInfoPlistConfigs(dir, "controller", { platform: "win32", env: {}, args: ["info"] });
+    assert.deepEqual(unknown, []);
     assert.deepEqual(tauriArgs(["build"], "/tmp/identity.json", controller), [
       "build",
       "--config",
@@ -171,6 +297,69 @@ test("profile builds forward the matching macOS Info.plist override", () => {
       "--config",
       controller[0],
     ]);
+    assert.equal(profileInfoPlistConfig(dir, "controller", { platform: "win32", env: {}, args: ["info"] }), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("missing profile plist fails only for relevant macOS builds", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "rete-profile-missing-"));
+  try {
+    mkdirSync(path.join(dir, "src-tauri"));
+    assert.deepEqual(profileInfoPlistConfigs(dir, "controller", { platform: "win32", env: {}, args: ["build"] }), []);
+    assert.throws(
+      () => profileInfoPlistConfigs(dir, "controller", { platform: "darwin", env: {}, args: ["build"] }),
+      /missing macOS profile Info.plist/,
+    );
+    assert.equal(existsSync(path.join(dir, "src-tauri", "Info.plist")), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Windows-safe args avoid inline JSON and quote shell paths", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "rete-profile-win-"));
+  try {
+    mkdirSync(path.join(dir, "src-tauri"));
+    writeFileSync(path.join(dir, "src-tauri", "Info.controller.plist"), "<plist/>");
+    const buildArgs = ensureProfileFeature(["build"], "controller");
+    const plistConfigs = profileInfoPlistConfigs(dir, "controller", {
+      platform: "win32",
+      env: {},
+      args: buildArgs,
+    });
+    assert.deepEqual(plistConfigs, []);
+    const windowsArgs = tauriArgs(buildArgs, "C:\\work dir\\gen\\tauri.conf.json", plistConfigs);
+    assert.deepEqual(windowsArgs, [
+      "build",
+      "--config",
+      "C:\\work dir\\gen\\tauri.conf.json",
+      "--features",
+      "profile-controller",
+    ]);
+    assert.equal(windowsArgs.some((arg) => arg.trim().startsWith("{")), false);
+    assert.deepEqual(shellArgsForPlatform(windowsArgs, "win32"), [
+      "build",
+      "--config",
+      '"C:\\work dir\\gen\\tauri.conf.json"',
+      "--features",
+      "profile-controller",
+    ]);
+    assert.deepEqual(shellArgsForPlatform(["--config", "C:\\work dir\\x.json"], "darwin"), [
+      "--config",
+      "C:\\work dir\\x.json",
+    ]);
+    assert.equal(quoteWindowsShellArg("plain"), "plain");
+    assert.equal(quoteWindowsShellArg(""), '""');
+    assert.equal(quoteWindowsShellArg('a"b'), '"a\\"b"');
+    const macArgs = tauriArgs(
+      ensureProfileFeature(["build"], "controller"),
+      "/tmp/identity.json",
+      profileInfoPlistConfigs(dir, "controller", { platform: "darwin", env: {}, args: ["build"] }),
+    );
+    assert.equal(macArgs.some((arg) => arg.trim().startsWith("{")), false);
+    assert.ok(macArgs.includes(path.join(dir, "src-tauri", "gen", "profile", "Info.controller.json")));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -16,6 +16,7 @@ import {
   WHITE_LABEL_ROOT_ENV,
   applyWhiteLabelEnv,
   generateWhiteLabel,
+  resolveBuildProfile,
 } from "./white-label.mjs";
 
 const clientDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -25,17 +26,30 @@ let typecheck = true;
 let whiteLabel = null;
 let whiteLabelRoot = null;
 const features = [];
+const splitFeatures = (value) =>
+  String(value ?? "").split(/[,\s]+/).map((item) => item.trim()).filter(Boolean);
 for (let i = 0; i < args.length; i++) {
   const arg = args[i];
   if (arg === "--out") outDir = args[++i];
   else if (arg === "--no-typecheck") typecheck = false;
   else if (arg === "--white-label") whiteLabel = args[++i];
   else if (arg === "--white-label-root") whiteLabelRoot = args[++i];
-  else if (!arg.startsWith("-")) features.push(arg);
-  else throw new Error(`unknown option: ${arg}`);
+  else if (arg === "--features" || arg === "-f") {
+    if (i + 1 >= args.length) throw new Error(`missing value for ${arg}`);
+    features.push(...splitFeatures(args[++i]));
+  } else if (arg.startsWith("--features=")) {
+    features.push(...splitFeatures(arg.slice("--features=".length)));
+  } else if (arg.startsWith("-f=")) {
+    features.push(...splitFeatures(arg.slice("-f=".length)));
+  } else if (arg.startsWith("-f") && arg.length > 2) {
+    features.push(...splitFeatures(arg.slice(2)));
+  } else if (!arg.startsWith("-")) {
+    features.push(...splitFeatures(arg));
+  } else throw new Error(`unknown option: ${arg}`);
 }
 
 let env = { ...process.env };
+let planProfile = null;
 const configPath = whiteLabel ?? env[WHITE_LABEL_CONFIG_ENV] ?? "";
 if (configPath.trim()) {
   try {
@@ -45,10 +59,19 @@ if (configPath.trim()) {
       buildRootRaw: whiteLabelRoot ?? env[WHITE_LABEL_ROOT_ENV],
     });
     env = applyWhiteLabelEnv(env, loaded.plan, loaded.paths);
+    planProfile = loaded.plan?.profile ?? null;
   } catch (error) {
     console.error(`white-label build failed: ${error instanceof Error ? error.message : error}`);
     process.exit(1);
   }
+}
+try {
+  const { profile } = resolveBuildProfile({ features, env, planProfile });
+  env.AIRHAND_PROFILE = profile;
+  env.AIRHAND_BUILD_PROFILE = profile;
+} catch (error) {
+  console.error(`build profile resolution failed: ${error instanceof Error ? error.message : error}`);
+  process.exit(1);
 }
 if (features.length > 0) {
   const existing = (env.AIRHAND_FEATURES ?? "").split(/[,\s]+/).filter(Boolean);

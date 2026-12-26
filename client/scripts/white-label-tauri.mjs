@@ -15,46 +15,69 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateBuildIdentity } from "./build-identity.mjs";
 import {
-  buildProfileFromArgs,
+  DESKTOP_PROFILES,
+  ensureProfileFeature,
   generateWhiteLabel,
   profileInfoPlistConfigs,
+  resolveBuildProfile,
+  shellArgsForPlatform,
   tauriArgs,
 } from "./white-label.mjs";
 
 const clientDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const rawConfig = process.env.AIRHAND_WHITE_LABEL_CONFIG?.trim();
-let args = process.argv.slice(2);
-const profile = buildProfileFromArgs(args, process.env);
+const originalArgs = process.argv.slice(2);
+let args = originalArgs;
+let profile = "full";
+let buildEnv = { ...process.env };
 try {
+  let loaded;
+  let planProfile = null;
   if (rawConfig) {
-    const loaded = generateWhiteLabel({
+    loaded = generateWhiteLabel({
       clientDir,
       configPathRaw: rawConfig,
       buildRootRaw: process.env.AIRHAND_WHITE_LABEL_ROOT,
     });
-    args = tauriArgs(args, loaded.paths.tauriPath, profileInfoPlistConfigs(clientDir, profile));
+    // The emitted plan profile is authoritative; resolveBuildProfile rejects
+    // feature/env conflicts instead of mixing Rust, frontend and plist profiles.
+    planProfile = loaded.plan?.profile ?? null;
   } else {
-    const loaded = generateBuildIdentity({ clientDir });
-    args = tauriArgs(args, loaded.paths.tauriPath, profileInfoPlistConfigs(clientDir, profile));
+    loaded = generateBuildIdentity({ clientDir });
   }
+  const resolved = resolveBuildProfile({
+    args: originalArgs,
+    env: process.env,
+    planProfile,
+  });
+  profile = resolved.profile;
+  if (!DESKTOP_PROFILES.includes(profile)) {
+    throw new Error(`unsupported desktop profile: ${profile}`);
+  }
+  const profileArgs = ensureProfileFeature(originalArgs, profile);
+  const plistConfigs = profileInfoPlistConfigs(clientDir, profile, {
+    args: profileArgs,
+    env: process.env,
+    platform: process.platform,
+  });
+  args = tauriArgs(profileArgs, loaded.paths.tauriPath, plistConfigs);
 } catch (error) {
   const label = rawConfig ? "white-label build failed" : "build identity validation failed";
   console.error(`${label}: ${error instanceof Error ? error.message : error}`);
   process.exit(1);
 }
 
+// The Tauri beforeBuildCommand runs the frontend profile build; keep the
+// frontend environment and Cargo profile feature on the same authoritative
+// profile resolved above.
+buildEnv.AIRHAND_PROFILE = profile;
+buildEnv.AIRHAND_BUILD_PROFILE = profile;
 const bin = process.platform === "win32" ? "tauri.cmd" : "tauri";
-const buildEnv = { ...process.env };
-if (!buildEnv.AIRHAND_PROFILE && !buildEnv.AIRHAND_BUILD_PROFILE && profile !== "full") {
-  // The Tauri beforeBuildCommand runs the frontend profile build; keep it in
-  // sync with the Cargo profile feature passed to the CLI.
-  buildEnv.AIRHAND_PROFILE = profile;
-}
 const env = {
   ...buildEnv,
   PATH: `${path.join(clientDir, "node_modules", ".bin")}${path.delimiter}${process.env.PATH ?? ""}`,
 };
-const result = spawnSync(bin, args, {
+const result = spawnSync(bin, shellArgsForPlatform(args, process.platform), {
   cwd: clientDir,
   env,
   stdio: "inherit",

@@ -4,9 +4,10 @@
 Compares the manifest-seed expected store permissions for every oracle cell
 whose platforms include Android/iOS/macOS against the declarations in the
 repository platform manifests (AndroidManifest.xml, ios/project.yml,
-client/src-tauri/Info.plist merged with the cell profile's
-Info.<profile>.plist). Gate-strength cells block; deferred cells are reported
-as warnings only, matching the M0-17 strength split.
+client/src-tauri/Info.base.plist merged with the cell profile's
+Info.<profile>.plist; generated Info.plist is ignored). Gate-strength cells
+block; deferred cells are reported as warnings only, matching the M0-17
+strength split.
 
 Usage:
   python3 scripts/ci/check_store_permissions.py [--root PATH]

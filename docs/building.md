@@ -45,6 +45,8 @@ The base desktop product identity comes from one checked-in document, `client/bu
 
 Use `npm run tauri build` / `npm run tauri dev` (the wrapper script) rather than invoking the Tauri CLI directly, so the generated identity override is passed to the CLI. Other CLI subcommands read the static fallbacks.
 
+Desktop profile builds (`full`, `controller`, `agent`) use one authoritative profile across Rust, the frontend bundle and the macOS plist. The Tauri wrapper loads the white-label plan first, so its profile wins; otherwise it reads Cargo profile features from `-f` / `--features` (including equals forms such as `--features=profile-agent`) and `AIRHAND_PROFILE` / `AIRHAND_BUILD_PROFILE`. Conflicts between these inputs fail the build instead of mixing a full Rust binary with an agent frontend or plist. The wrapper activates the matching Cargo feature when needed, sets the frontend profile environment, and writes any macOS `Info.<profile>.plist` override JSON under `client/src-tauri/gen/profile/` (used only for macOS `build`/`dev`; Windows and Linux builds receive no macOS plist override). `scripts/build-profile.mjs` uses the same profile resolution rules.
+
 ### Updates
 
 Which GitHub repository's Releases a client checks for [updates](usage.md#updates) is set at build time with the `AIRHAND_UPDATE_REPO` environment variable (`owner/repo`), the same for desktop, Android and iOS. The release workflow (`.github/workflows/release.yml`) sets it to the repository itself, so released clients update from [sqlpxc/airhand](https://github.com/sqlpxc/airhand/releases) (a fork's own releases when run in a fork).
@@ -134,6 +136,7 @@ Test native support with `cargo test --manifest-path src-tauri/Cargo.toml --lib 
 - The app is only ad-hoc signed, not notarized: a copy downloaded or AirDropped to another Mac won't open ("damaged" / "can't be verified"; right-click → Open doesn't help either), so run `xattr -dr com.apple.quarantine /Applications/Airhand.app` once first
 - macOS remembers granted permissions by code signature, and an ad-hoc signature changes with every build: after rebuilding, remove Airhand in System Settings → Privacy & Security and grant the permissions again. For long-term use, put your own Developer ID in `signingIdentity` in `client/src-tauri/tauri.macos.conf.json`
 - Bundles are signed with the Hardened Runtime, using the entitlements in `client/src-tauri/Entitlements.plist`. Without `com.apple.security.device.audio-input`, macOS denies the microphone silently, without asking
+- macOS usage descriptions are split between `client/src-tauri/Info.base.plist` (common keys) and `client/src-tauri/Info.<profile>.plist` (`full` includes screen/system-audio capture, `controller` has only microphone/camera, `agent` has no usage descriptions). Release bundles merge the base file with the profile extension selected by `bundle.macOS.infoPlist`. Tauri's development codegen embeds only `src-tauri/Info.plist` and ignores `bundle.macOS.infoPlist`, so `build.rs` merges the base and active profile into that fixed path before compilation and the generated file is gitignored. Direct `cargo run` invocations therefore need the matching profile feature (for example `cargo run --features profile-controller`) to embed the right usage descriptions; `npm run tauri dev` resolves and forwards the profile for you
 
 ## Android (APK)
 

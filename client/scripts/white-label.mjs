@@ -2,7 +2,7 @@
 // config and the Tauri wrapper. Validation lives in the Rust
 // `airhand-white-label-build` binary, which calls the existing M4 loader.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 export const WHITE_LABEL_CONFIG_ENV = "AIRHAND_WHITE_LABEL_CONFIG";
@@ -73,21 +73,16 @@ export function generateWhiteLabel({ clientDir, configPathRaw, buildRootRaw, run
 }
 
 export function applyWhiteLabelEnv(env, plan, paths) {
-  const next = {
+  const { profile } = resolveBuildProfile({ env, planProfile: plan?.profile ?? null });
+  return {
     ...env,
     [WHITE_LABEL_CONFIG_ENV]: paths.configPath,
     [WHITE_LABEL_ROOT_ENV]: paths.buildRoot,
     [WHITE_LABEL_PLAN_ENV]: paths.planPath,
     [WHITE_LABEL_ASSETS_ENV]: paths.assetsDir,
+    AIRHAND_PROFILE: profile,
+    AIRHAND_BUILD_PROFILE: profile,
   };
-  for (const key of ["AIRHAND_PROFILE", "AIRHAND_BUILD_PROFILE"]) {
-    const existing = next[key];
-    if (existing && existing !== plan.profile) {
-      throw new Error(`${key}=${existing} conflicts with white-label profile ${plan.profile}`);
-    }
-    next[key] = plan.profile;
-  }
-  return next;
 }
 
 export function tauriArgs(args, overridePath, extraConfigs = []) {
@@ -101,36 +96,252 @@ export function tauriArgs(args, overridePath, extraConfigs = []) {
   return [...args];
 }
 
-/** Resolves the desktop build profile from Tauri/Cargo CLI flags or env. */
-export function buildProfileFromArgs(args, env = process.env) {
-  const features = [];
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === "--features" && i + 1 < args.length) {
-      features.push(...String(args[++i]).split(/[,\s]+/).filter(Boolean));
-    } else if (arg.startsWith("--features=")) {
-      features.push(...arg.slice("--features=".length).split(/[,\s]+/).filter(Boolean));
-    }
-  }
-  if (features.includes("profile-agent")) return "agent";
-  if (features.includes("profile-controller")) return "controller";
-  const configured = String(env.AIRHAND_PROFILE ?? env.AIRHAND_BUILD_PROFILE ?? "").trim();
-  if (configured === "agent" || configured === "controller") return configured;
-  return "full";
+export const DESKTOP_PROFILES = Object.freeze(["full", "controller", "agent"]);
+
+const KNOWN_PROFILES = new Set(["full", "controller", "agent", "relay", "web-console"]);
+const PROFILE_FEATURES = Object.freeze({
+  "profile-full": "full",
+  "profile-controller": "controller",
+  "profile-agent": "agent",
+  "profile-relay": "relay",
+  "profile-web-console": "web-console",
+});
+const FEATURE_FOR_PROFILE = Object.freeze({
+  full: "profile-full",
+  controller: "profile-controller",
+  agent: "profile-agent",
+});
+
+function splitFeatures(value) {
+  return String(value ?? "")
+    .split(/[,\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
 }
 
 /**
- * Returns Tauri CLI `--config` values selecting the profile's macOS Info.plist
- * extension. The full profile is already configured by tauri.macos.conf.json;
- * controller/agent override `bundle.macOS.infoPlist` per build profile.
+ * Parses Cargo/Tauri feature flags from CLI arguments. Supports `-f`,
+ * `--features`, their equals forms (`--features=a,b`, `-f=a,b`) and the
+ * short attached form (`-fa,b`). Arguments after `--` are passthrough.
  */
-export function profileInfoPlistConfigs(clientDir, profile) {
-  if (profile !== "controller" && profile !== "agent") return [];
+export function cargoFeatureOptions(args = []) {
+  const options = [];
+  const features = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = String(args[i]);
+    if (arg === "--") break;
+    if (arg === "--features" || arg === "-f") {
+      const hasValue = i + 1 < args.length && !String(args[i + 1]).startsWith("-");
+      if (hasValue) {
+        const value = String(args[++i]);
+        options.push({ index: i - 1, end: i, form: "separate", value });
+        features.push(...splitFeatures(value));
+      } else {
+        options.push({ index: i, end: i, form: "missing", value: "" });
+      }
+    } else if (arg.startsWith("--features=")) {
+      const value = arg.slice("--features=".length);
+      options.push({ index: i, end: i, form: "equals", value });
+      features.push(...splitFeatures(value));
+    } else if (arg.startsWith("-f=")) {
+      const value = arg.slice("-f=".length);
+      options.push({ index: i, end: i, form: "equals", value });
+      features.push(...splitFeatures(value));
+    } else if (arg.startsWith("-f") && arg.length > 2) {
+      const value = arg.slice(2);
+      options.push({ index: i, end: i, form: "attached", value });
+      features.push(...splitFeatures(value));
+    }
+  }
+  return { options, features };
+}
+
+function normalizeProfile(value, label) {
+  const text = String(value ?? "").trim();
+  if (!text) return null;
+  if (!KNOWN_PROFILES.has(text)) {
+    throw new Error(`unknown build profile in ${label}: ${text}`);
+  }
+  return text;
+}
+
+function profileFromFeatureList(features) {
+  const found = [
+    ...new Set(
+      features
+        .map((feature) => PROFILE_FEATURES[feature])
+        .filter(Boolean),
+    ),
+  ];
+  if (found.length > 1) {
+    throw new Error(`conflicting Cargo profile features: ${found.join(", ")}`);
+  }
+  return found[0] ?? null;
+}
+
+function profileFromEnv(env) {
+  const primary = normalizeProfile(env?.AIRHAND_PROFILE, "AIRHAND_PROFILE");
+  const build = normalizeProfile(env?.AIRHAND_BUILD_PROFILE, "AIRHAND_BUILD_PROFILE");
+  if (primary && build && primary !== build) {
+    throw new Error(
+      `AIRHAND_PROFILE=${primary} conflicts with AIRHAND_BUILD_PROFILE=${build}`,
+    );
+  }
+  return primary ?? build;
+}
+
+/**
+ * Resolves one authoritative desktop build profile. A white-label plan profile
+ * wins, but any explicit Cargo feature or environment profile that disagrees
+ * is a conflict instead of a silently mixed build.
+ */
+export function resolveBuildProfile({
+  args = [],
+  features = [],
+  env = process.env,
+  planProfile = null,
+} = {}) {
+  const parsedFeatures = [
+    ...features.flatMap((value) => splitFeatures(value)),
+    ...cargoFeatureOptions(args).features,
+  ];
+  const fromPlan = normalizeProfile(planProfile, "white-label plan");
+  const fromFeatures = profileFromFeatureList(parsedFeatures);
+  const fromEnv = profileFromEnv(env);
+  const sources = [
+    ["white-label plan", fromPlan],
+    ["Cargo features", fromFeatures],
+    ["environment", fromEnv],
+  ].filter(([, value]) => value);
+  const chosen = fromPlan ?? fromFeatures ?? fromEnv ?? "full";
+  const conflict = sources.find(([, value]) => value !== chosen);
+  if (conflict) {
+    const [label, value] = conflict;
+    throw new Error(`${label} profile ${value} conflicts with resolved profile ${chosen}`);
+  }
+  return { profile: chosen };
+}
+
+/** Resolves the desktop build profile from Tauri/Cargo CLI flags or env. */
+export function buildProfileFromArgs(args, env = process.env) {
+  return resolveBuildProfile({ args, env }).profile;
+}
+
+/**
+ * Ensures the Tauri/Cargo arguments activate the resolved profile feature when
+ * default features would not already select it (for example a profile coming
+ * from the environment or white-label plan, or `--no-default-features`).
+ */
+export function ensureProfileFeature(args = [], profile) {
+  if (!DESKTOP_PROFILES.includes(profile)) return [...args];
+  const { options, features } = cargoFeatureOptions(args);
+  const featureName = FEATURE_FOR_PROFILE[profile];
+  if (features.includes(featureName)) return [...args];
+  const noDefaultFeatures = args.includes("--no-default-features");
+  if (profile === "full" && !noDefaultFeatures) return [...args];
+  const next = [...args];
+  if (options.length > 0) {
+    const option = options[0];
+    if (option.form === "separate") {
+      const existing = String(next[option.end]).trim();
+      next[option.end] = existing ? `${existing},${featureName}` : featureName;
+      return next;
+    }
+    if (option.form === "equals") {
+      const raw = String(next[option.index]);
+      const prefix = raw.startsWith("--features=") ? "--features=" : "-f=";
+      next[option.index] = `${prefix}${option.value ? `${option.value},` : ""}${featureName}`;
+      return next;
+    }
+    if (option.form === "attached") {
+      next[option.index] = `-f${option.value ? `${option.value},` : ""}${featureName}`;
+      return next;
+    }
+  }
+  const subcommand = next[0];
+  if (subcommand === "build" || subcommand === "dev") {
+    next.splice(1, 0, "--features", featureName);
+    return next;
+  }
+  return next;
+}
+
+/** Returns whether the Tauri invocation targets macOS */
+export function isMacBuildTarget({
+  args = [],
+  env = process.env,
+  platform = process.platform,
+} = {}) {
+  let target = String(env?.TAURI_ENV_TARGET_TRIPLE ?? "").trim();
+  for (let i = 0; i < args.length; i++) {
+    const arg = String(args[i]);
+    if (arg === "--") break;
+    if ((arg === "--target" || arg === "-t") && i + 1 < args.length) {
+      target = String(args[++i]);
+    } else if (arg.startsWith("--target=")) {
+      target = arg.slice("--target=".length);
+    }
+  }
+  if (target) return /(darwin|macos|apple)/i.test(target);
+  const envPlatform = String(env?.TAURI_ENV_PLATFORM ?? "").trim().toLowerCase();
+  if (envPlatform) return ["macos", "darwin", "apple"].includes(envPlatform);
+  return platform === "darwin";
+}
+
+function profileInfoPlistConfigPath(clientDir, profile) {
+  return path.join(clientDir, "src-tauri", "gen", "profile", `Info.${profile}.json`);
+}
+
+/**
+ * Writes the Tauri `--config` JSON selecting the profile's macOS Info.plist
+ * and returns its path. Only controller/agent build or dev invocations that
+ * target macOS receive an override; Windows/Linux builds leave args untouched.
+ * The file lives under the gitignored `src-tauri/gen/` tree so Windows
+ * `shell: true` spawning never has to quote inline JSON.
+ */
+export function profileInfoPlistConfig(
+  clientDir,
+  profile,
+  { args = [], env = process.env, platform = process.platform } = {},
+) {
+  const subcommand = args[0];
+  if (subcommand !== "build" && subcommand !== "dev") return null;
+  if (profile !== "controller" && profile !== "agent") return null;
+  if (!isMacBuildTarget({ args, env, platform })) return null;
   const name = `Info.${profile}.plist`;
   if (!existsSync(path.join(clientDir, "src-tauri", name))) {
     throw new Error(`missing macOS profile Info.plist: src-tauri/${name}`);
   }
-  return [JSON.stringify({ bundle: { macOS: { infoPlist: name } } })];
+  const file = profileInfoPlistConfigPath(clientDir, profile);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(
+    file,
+    JSON.stringify({ bundle: { macOS: { infoPlist: name } } }, null, 2) + "\n",
+  );
+  return file;
+}
+
+/**
+ * Returns Tauri CLI `--config` file paths selecting the profile's macOS
+ * Info.plist extension. The full profile is already configured by
+ * tauri.macos.conf.json; controller/agent override `bundle.macOS.infoPlist`.
+ */
+export function profileInfoPlistConfigs(clientDir, profile, options = {}) {
+  const file = profileInfoPlistConfig(clientDir, profile, options);
+  return file ? [file] : [];
+}
+
+/** Quotes one Windows cmd.exe argument when it contains shell metacharacters. */
+export function quoteWindowsShellArg(value) {
+  const text = String(value);
+  if (text.length === 0) return '""';
+  if (!/[\s"&|<>^()%!]/.test(text)) return text;
+  return `"${text.replace(/"/g, '\\"')}"`;
+}
+
+/** Prepares arguments for the platform shell used by spawnSync. */
+export function shellArgsForPlatform(args, platform = process.platform) {
+  return platform === "win32" ? args.map(quoteWindowsShellArg) : [...args];
 }
 
 const ASSET_MIME = {

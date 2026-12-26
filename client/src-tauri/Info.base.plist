@@ -3,7 +3,9 @@
 <!-- macOS base Info.plist merged into every Tauri build. Profile-specific
      usage descriptions live in Info.<profile>.plist and are merged by
      bundle.macOS.infoPlist so controller/agent builds do not ship host-only
-     permissions. -->
+     permissions. build.rs also merges this base with the active profile into
+     the generated (gitignored) src-tauri/Info.plist so tauri-codegen's dev
+     embedding includes the same usage descriptions as release bundles. -->
 <plist version="1.0">
 <dict>
 	<!-- Menu-bar-only at launch; the app switches to a normal app when the

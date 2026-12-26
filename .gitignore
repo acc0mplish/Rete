@@ -8,6 +8,7 @@ __pycache__/
 ci-artifacts/
 client/dist/
 client/src-tauri/gen/
+client/src-tauri/Info.plist
 # Windows 安装包带的 usbip-win2：打包前由 client/scripts/fetch-usbip-win2.mjs 下载（见 client/src-tauri/windows/usbip/README.md）
 client/src-tauri/windows/usbip/usbip-win2-setup.exe*
 client/src-tauri/windows/usbip/usbip-win2.nsh
