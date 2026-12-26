@@ -632,6 +632,71 @@ fn media_camera_extension_id() -> Option<u16> {
     airhand_module::manifest::catalog::extension_id("media.camera")
 }
 
+/// Manifest-declared datagram rate cap for `media.mic`, in datagrams per second.
+fn media_mic_datagram_rate_cap() -> Option<u32> {
+    airhand_module::manifest::catalog::max_datagram_rate_per_sec("media.mic")
+}
+
+/// Rate limiter for the controller mic datagram send path.
+///
+/// Uses the manifest value `max_datagram_rate_per_sec` as a generic cell rate
+/// algorithm budget: a burst of up to `cap` datagrams is allowed immediately,
+/// and afterwards one datagram is admitted per `1 / cap` seconds. The schedule
+/// uses the caller-supplied `Instant`, so tests are deterministic.
+#[derive(Debug)]
+struct DatagramRateLimiter {
+    /// Time budget consumed by one datagram.
+    interval: Duration,
+    /// Maximum credit (burst) available at once.
+    burst: Duration,
+    /// Next scheduled departure time under the current budget.
+    next: Instant,
+}
+
+impl DatagramRateLimiter {
+    /// Builds a limiter for `cap_per_sec` datagrams per second starting at
+    /// `now`, or `None` when the cap is zero (treated as unlimited here; the
+    /// manifest validator already rejects zero).
+    fn new(cap_per_sec: u32, now: Instant) -> Option<Self> {
+        if cap_per_sec == 0 {
+            return None;
+        }
+        let cap = u64::from(cap_per_sec);
+        // Round up so the limiter never exceeds the declared cap over time
+        // when one second is not divisible by the cap.
+        let interval_ns = 1_000_000_000u64.div_ceil(cap);
+        let interval = Duration::from_nanos(interval_ns);
+        let burst = interval.checked_mul(cap_per_sec).unwrap_or(Duration::MAX);
+        Some(Self {
+            interval,
+            burst,
+            next: now,
+        })
+    }
+
+    /// Returns `true` and consumes one datagram slot when `now` is within the cap.
+    fn allow(&mut self, now: Instant) -> bool {
+        if self.next < now {
+            self.next = now;
+        }
+        let Some(candidate) = self.next.checked_add(self.interval) else {
+            return false;
+        };
+        if candidate <= now.checked_add(self.burst).unwrap_or(now) {
+            self.next = candidate;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Admits a microphone datagram at `now`; an undeclared manifest cap (`None`)
+/// admits every datagram.
+fn admit_mic_datagram(limiter: &mut Option<DatagramRateLimiter>, now: Instant) -> bool {
+    limiter.as_mut().is_none_or(|limiter| limiter.allow(now))
+}
+
 pub(super) async fn run(
     sid: u32,
     io: SessionIo,
@@ -1246,10 +1311,19 @@ pub(super) async fn run(
     // 和画面走同一条路；丢了就丢了（下一个数据报里有副本）
     let mic = async move {
         let mut bundler = Bundler::default();
+        let mut limiter = media_mic_datagram_rate_cap()
+            .and_then(|cap| DatagramRateLimiter::new(cap, Instant::now()));
         while let Some(packet) = mic_rx.recv().await {
             let Some(plain) = bundler.bundle_packet(packet) else {
                 continue;
             };
+            // Enforce the manifest-declared media.mic datagram rate cap. Bundle
+            // before dropping so an over-cap packet stays eligible as redundancy
+            // in the next admitted datagram; skip sealing for dropped datagrams.
+            if !admit_mic_datagram(&mut limiter, Instant::now()) {
+                debug!(sid, "dropped a microphone packet: manifest datagram rate cap reached");
+                continue;
+            }
             let d = match mic_sealer.seal_datagram(session_id, datagram::AUDIO, &plain) {
                 Ok(d) => Bytes::from(d),
                 Err(e) => {
@@ -1697,5 +1771,63 @@ mod tests {
             serde_json::to_value(&c).unwrap(),
             json!({ "type": "closed", "reason": { "kind": "codeChanged" }, "retry": false })
         );
+    }
+
+    #[test]
+    fn mic_rate_cap_comes_from_the_manifest_catalog() {
+        let cap = media_mic_datagram_rate_cap().expect("media.mic declares a rate cap");
+        assert_eq!(
+            cap,
+            airhand_module::manifest::catalog::MEDIA_MIC_MAX_DATAGRAM_RATE_PER_SEC
+        );
+        assert_eq!(cap, 100);
+        let limiter = DatagramRateLimiter::new(cap, Instant::now()).expect("positive cap");
+        assert_eq!(limiter.interval, Duration::from_millis(10));
+        assert_eq!(limiter.burst, Duration::from_secs(1));
+        assert!(DatagramRateLimiter::new(0, Instant::now()).is_none());
+        let mut unlimited = None;
+        assert!(admit_mic_datagram(&mut unlimited, Instant::now()));
+    }
+
+    /// Nominal 50 datagrams/second (20 ms Opus frames) must never drop.
+    #[test]
+    fn mic_rate_limiter_keeps_nominal_fifty_frames_per_second() {
+        let cap = media_mic_datagram_rate_cap().unwrap();
+        let t0 = Instant::now();
+        let mut limiter = DatagramRateLimiter::new(cap, t0).unwrap();
+        for frame in 0..500u32 {
+            let now = t0 + Duration::from_millis(20) * frame;
+            assert!(limiter.allow(now), "nominal frame {frame} was dropped");
+        }
+        // A jittered 50/s stream (alternating 15 ms and 25 ms spacing) is also
+        // admitted and stays under the cap.
+        let mut now = t0 + Duration::from_secs(10);
+        for frame in 0..100u32 {
+            now += Duration::from_millis(if frame % 2 == 0 { 15 } else { 25 });
+            assert!(limiter.allow(now), "jittered frame {frame} was dropped");
+        }
+    }
+
+    /// Exceeding the manifest cap drops datagrams, then the limiter recovers
+    /// one slot per interval and a full burst after enough idle time.
+    #[test]
+    fn mic_rate_limiter_drops_above_cap_and_recovers() {
+        let cap = media_mic_datagram_rate_cap().unwrap();
+        let t0 = Instant::now();
+        let mut limiter = DatagramRateLimiter::new(cap, t0).unwrap();
+        let allowed = (0..250).filter(|_| limiter.allow(t0)).count();
+        assert_eq!(allowed, cap as usize);
+        assert!(!limiter.allow(t0), "burst must stop at the manifest cap");
+
+        // One interval later exactly one slot is available again.
+        let after_interval = t0 + Duration::from_millis(10);
+        assert!(limiter.allow(after_interval));
+        assert!(!limiter.allow(after_interval));
+
+        // After draining for more than the burst window, the full cap recovers.
+        let recovered_at = t0 + Duration::from_millis(1_010);
+        let recovered = (0..150).filter(|_| limiter.allow(recovered_at)).count();
+        assert_eq!(recovered, cap as usize);
+        assert!(!limiter.allow(recovered_at));
     }
 }

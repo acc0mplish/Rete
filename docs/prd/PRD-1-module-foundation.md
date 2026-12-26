@@ -636,9 +636,10 @@ Permission 매핑 (동결): 9종 전수 × 플랫폼 축 표가 원본이며, �
 | `data_retention` | `KeepOnDisable`(61종) | M0–M1 | M2 | 모듈 데이터 정리·사용자 삭제 |
 | `shared_data` | 빈 목록 | M0 | M1(페어링), M2(주소록·레이아웃) | `core.identity`(M1), `devices.address-book`·`core.controller`(M2) |
 | `audit_events` | 빈 목록 | M0 | M1 | 로컬 감사 저장소·이벤트 기록기(M1) |
+| `max_datagram_rate_per_sec` | `media.mic`만 `Some(100)` | M0 | M1 | 컨트롤러 마이크 데이터그램 송신 경로(`crates/airhand-link/src/controller/session.rs`) |
 | 매니페스트 서명 배포·검증 실패 | 스키마 필드 없음(서명 없는 매니페스트) | M0–M1 | M2 | 릴리스 파이프라인·설치 프로그램(검증 실패 시 `temporarily_unavailable` 표시·감사) |
 
-소비자 없는 상태로 시드가 동결되는 항목 목록: `settings_schema`, `settings_version`, `data_version`, `migration`, `assets`, `services`, `lifecycle_hooks`, `data_retention`, `shared_data`, `audit_events`, 그리고 매니페스트 서명 배포·검증 실패(스키마 필드 없음). 이 항목들은 M0 시드에 위 값으로 동결되고 첫 소비 단계 전까지 필드 삭제·의미 변경을 하지 않는다.
+소비자 없는 상태로 시드가 동결되는 항목 목록: `settings_schema`, `settings_version`, `data_version`, `migration`, `assets`, `services`, `lifecycle_hooks`, `data_retention`, `shared_data`, `audit_events`, `max_datagram_rate_per_sec`, 그리고 매니페스트 서명 배포·검증 실패(스키마 필드 없음). 이 항목들은 M0 시드에 위 값으로 동결되고 첫 소비 단계 전까지 필드 삭제·의미 변경을 하지 않는다.
 
 - 양쪽 역할 모듈은 `media.audio`, `media.mic`, `media.camera`, `input.gamepad`, `display.virtual`, `display.privacy`, `display.extension`, `app.remote`, `session.annotation`, `clipboard.text-image`, `clipboard.files`, `terminal`, `session.direct`이며 이 중 `terminal`·`media.audio`는 Agent 역할도 선언한다(61종 표). 호스트 전용은 `session.view-only`(강등 정책), `session.device-action`, `session.host-mute`다. 로컬 전용(Local 역할)은 `devices.address-book`, `system.update`, `console.web`, `console.tv`다.
 - 순환 금지. `core.capture-encode ↔ codec.riv` 상호 의존은 해소한다: 캡처·인코딩 코어는 코덱 플러그인 인터페이스에만 의존하고, `codec.riv`가 그 인터페이스를 구현하는 쪽으로 단방향화한다. riv가 빠지면 다른 코덱으로 동작한다.
