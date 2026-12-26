@@ -735,8 +735,8 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "documented-legacy",
         "crates/airhand-audit/src/paths.rs",
         literal="data_path",
-        line_pattern=r'join\("airhand"\)',
-        reason="Audit storage path hardcodes legacy data path; rename tracked separately",
+        line_pattern=r'(join\("airhand"\)|const LEGACY_AUDIT_DIRECTORY:\s*&str\s*=\s*"airhand")',
+        reason="Audit storage migration compatibility names legacy airhand directories; default paths use rete",
     ),
     AllowlistEntry(
         "link-sni-fallback",
