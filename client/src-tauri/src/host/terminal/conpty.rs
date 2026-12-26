@@ -12,8 +12,8 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use airhand_link::host::{Pty, PtyControl, SpawnError};
-use airhand_proto::terminal::TermSize;
+use rete_link::host::{Pty, PtyControl, SpawnError};
+use rete_proto::terminal::TermSize;
 use tracing::info;
 use windows::Win32::Foundation::INVALID_HANDLE_VALUE;
 use windows::Win32::System::Console::{COORD, HPCON};
@@ -163,7 +163,7 @@ fn spawn_command(size: TermSize, command: &str, dir: Option<&Path>) -> windows::
         },
         lpAttributeList: attrs.ptr(),
     };
-    let env = env_block(&[("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Airhand")]);
+    let env = env_block(&[("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Rete")]);
     let home = std::env::var_os("USERPROFILE").map(wide);
     let mut cmdline = wide(command);
     let mut pi = PROCESS_INFORMATION::default();

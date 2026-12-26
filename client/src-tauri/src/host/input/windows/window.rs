@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use airhand_proto::session::{ApplicationState as State, DisplayInfo, InputEvent};
+use rete_proto::session::{ApplicationState as State, DisplayInfo, InputEvent};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_WHEEL, SendInput,

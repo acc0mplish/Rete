@@ -42,11 +42,11 @@ pub fn confirm(mtm: MainThreadMarker) -> bool {
     alert.setAlertStyle(NSAlertStyle::Warning);
     alert.setMessageText(&NSString::from_str(&tr!(
         "卸载 Airhand？",
-        "Uninstall Airhand?"
+        "Uninstall Rete?"
     )));
     let mut text = tr!(
         "会移除 Airhand 虚拟麦克风，关掉登录时自动启动，清除 Airhand 的“屏幕与系统录音”“辅助功能”等权限，删除配置文件（本机的控制码、“我的设备”里保存的电脑）和系统为它生成的缓存、记下的菜单栏图标设置，然后把 Airhand 移到废纸篓并退出。\n\n正在控制本机的连接会断开。已接收的文件会保留。",
-        "This removes Airhand Microphone, turns off open at login, clears Airhand's permissions (Screen & System Audio Recording, Accessibility and so on), deletes the configuration file (this computer's control code and the computers saved in My devices) and the caches and menu bar icon settings macOS keeps for it, then moves Airhand to the Trash and quits.\n\nAnyone controlling this computer will be disconnected. Files you have received will be kept."
+        "This removes Airhand Microphone, turns off open at login, clears Rete's permissions (Screen & System Audio Recording, Accessibility and so on), deletes the configuration file (this computer's control code and the computers saved in My devices) and the caches and menu bar icon settings macOS keeps for it, then moves Rete to the Trash and quits.\n\nAnyone controlling this computer will be disconnected. Files you have received will be kept."
     );
     if crate::awdl::present() {
         text.push_str(&tr!(
@@ -68,17 +68,17 @@ pub fn done(mtm: MainThreadMarker, problems: &[String]) {
     let text = if problems.is_empty() {
         alert.setMessageText(&NSString::from_str(&tr!(
             "Airhand 已卸载",
-            "Airhand has been uninstalled"
+            "Rete has been uninstalled"
         )));
         tr!(
             "Airhand 已经移到废纸篓，清空废纸篓就彻底删掉了。",
-            "Airhand is in the Trash now; empty the Trash to delete it for good."
+            "Rete is in the Trash now; empty the Trash to delete it for good."
         )
     } else {
         alert.setAlertStyle(NSAlertStyle::Warning);
         alert.setMessageText(&NSString::from_str(&tr!(
             "Airhand 没有完全卸载",
-            "Airhand wasn't completely uninstalled"
+            "Rete wasn't completely uninstalled"
         )));
         let list = problems
             .iter()
@@ -183,7 +183,7 @@ pub fn run(plan: &Plan) -> Vec<String> {
         step(
             tr!(
                 "把 Airhand 移到废纸篓（{shown}）",
-                "Move Airhand to the Trash ({shown})"
+                "Move Rete to the Trash ({shown})"
             ),
             trash(bundle),
         );

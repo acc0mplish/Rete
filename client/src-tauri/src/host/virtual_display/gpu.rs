@@ -4,7 +4,7 @@
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-use airhand_proto::session::Codec;
+use rete_proto::session::Codec;
 use anyhow::{Context, Result, anyhow, ensure};
 use tracing::{debug, warn};
 

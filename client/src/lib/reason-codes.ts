@@ -1,6 +1,6 @@
 // UI lookup table for the closed set of 14 core reason codes (PRD-1 section 6,
 // PRD-2 appendix G). Names, wire values, display priority and visibility mirror
-// `crates/airhand-module/src/reason.rs`; `reason-codes.test.ts` compares this
+// `crates/rete-module/src/reason.rs`; `reason-codes.test.ts` compares this
 // table against the Rust enum on every test run.
 import { moduleText, type ModuleLang, type ModuleMsgKey } from "./module-i18n.ts";
 

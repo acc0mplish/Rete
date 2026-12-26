@@ -179,9 +179,9 @@ export function loadLocalCursor(): boolean {
 
 /** 桌面版的 WebView 是临时的，和外观一样从配置文件注入；网页版才读浏览器存储。 */
 const injected = globalThis as {
-  __AIRHAND_SOFTWARE_CURSOR__?: boolean | null;
-  __AIRHAND_PLAY_REMOTE_SOUND__?: boolean;
-  __AIRHAND_METAL_CODECS__?: unknown;
+  __RETE_SOFTWARE_CURSOR__?: boolean | null;
+  __RETE_PLAY_REMOTE_SOUND__?: boolean;
+  __RETE_METAL_CODECS__?: unknown;
 };
 function loadToggle(key: string, saved: boolean | undefined, fallback: boolean): boolean {
   if (typeof saved === "boolean") return saved;
@@ -244,16 +244,16 @@ let state: State = {
   app: null,
   host: null,
   update: null,
-  ...decoderSupport([], api.kind === "desktop" ? injected.__AIRHAND_METAL_CODECS__ : undefined),
+  ...decoderSupport([], api.kind === "desktop" ? injected.__RETE_METAL_CODECS__ : undefined),
   immersive: false,
   toolbarEdge: loadToolbarEdge(),
   route: loadRoute(),
-  playRemoteSound: loadToggle(PLAY_REMOTE_SOUND_KEY, injected.__AIRHAND_PLAY_REMOTE_SOUND__, true),
+  playRemoteSound: loadToggle(PLAY_REMOTE_SOUND_KEY, injected.__RETE_PLAY_REMOTE_SOUND__, true),
   soundSaveFailed: false,
   enhance: loadEnhance(),
   localCursor: loadLocalCursor(),
   softwareCursor: api.kind === "desktop"
-    ? injected.__AIRHAND_SOFTWARE_CURSOR__ ?? (OS === "win" ? "fullscreen" : false)
+    ? injected.__RETE_SOFTWARE_CURSOR__ ?? (OS === "win" ? "fullscreen" : false)
     : loadToggle(SOFTWARE_CURSOR_KEY, undefined, false),
   scrollStyle: loadScrollStyle(),
 };

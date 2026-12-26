@@ -6,6 +6,6 @@
 // generated route table directly instead of the controller runtime so the
 // agent bundle does not compile `runtime.ts` from the UI-shell container; the
 // map keeps the lazy `load` thunks referenced for the bundler.
-import { ACTIVE_MODULE_ROUTES } from "virtual:airhand-module-routes";
+import { ACTIVE_MODULE_ROUTES } from "virtual:rete-module-routes";
 
 export const routes = ACTIVE_MODULE_ROUTES.map((route) => ({ ...route }));

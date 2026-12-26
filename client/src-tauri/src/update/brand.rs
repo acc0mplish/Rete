@@ -1,8 +1,8 @@
 //! White-label brand update trust for the desktop updater.
 //!
 //! A white-label build embeds one white-label build setting
-//! (`AIRHAND_WHITE_LABEL_CONFIG` at build time) and the brand's registered
-//! ECDSA P-256 update public key (`AIRHAND_UPDATE_PUBLIC_KEY`). The trust
+//! (`RETE_WHITE_LABEL_CONFIG` at build time) and the brand's registered
+//! ECDSA P-256 update public key (`RETE_UPDATE_PUBLIC_KEY`). The trust
 //! binding is the key ID contract for the existing P-256 updater:
 //!
 //! * the key ID is the first 16 bytes of `SHA-256` over the raw uncompressed
@@ -13,26 +13,26 @@
 //!
 //! Base builds have no embedded white-label setting and use the update asset
 //! template from `client/build-identity.json`
-//! (`Airhand_<version>_<profile>_<target>`).
+//! (`Rete_<version>_<profile>_<target>`).
 
 use std::fmt;
 
-use airhand_entitlement::parse_white_label_config_json;
-use airhand_entitlement::white_label::WhiteLabelLoadError;
-use airhand_module::entitlement::{
+use rete_entitlement::parse_white_label_config_json;
+use rete_entitlement::white_label::WhiteLabelLoadError;
+use rete_module::entitlement::{
     BrandUpdateError, UpdateArtifact, WhiteLabelConfig, accept_brand_update,
 };
-use airhand_module::identity::KeyId;
+use rete_module::identity::KeyId;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 
 /// DER prefix of an X.509 SubjectPublicKeyInfo for an uncompressed P-256 point.
 pub(super) const P256_SPKI_PREFIX: &[u8] = b"\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00";
 
-#[cfg(airhand_white_label)]
+#[cfg(rete_white_label)]
 const EMBEDDED_CONFIG_JSON: Option<&str> =
     Some(include_str!(concat!(env!("OUT_DIR"), "/white-label.json")));
-#[cfg(not(airhand_white_label))]
+#[cfg(not(rete_white_label))]
 const EMBEDDED_CONFIG_JSON: Option<&str> = None;
 
 /// Returns the embedded white-label build setting for white-label builds and
@@ -81,7 +81,7 @@ pub(super) struct BrandTrust {
 
 impl BrandTrust {
     /// Parses the white-label build setting and binds it to `update_public_key`
-    /// (Base64 SPKI, the same value embedded from `AIRHAND_UPDATE_PUBLIC_KEY`).
+    /// (Base64 SPKI, the same value embedded from `RETE_UPDATE_PUBLIC_KEY`).
     pub(super) fn from_config_json(
         config_json: &str,
         update_public_key: &str,
@@ -143,7 +143,7 @@ mod tests {
         assert_eq!(point.len(), 65);
         assert_eq!(point[0], 0x04);
         assert_eq!(
-            airhand_entitlement::hex::encode(key_id_from_point(&point).as_bytes()),
+            rete_entitlement::hex::encode(key_id_from_point(&point).as_bytes()),
             "739634a4b02963ce80428bb5c9f186ef"
         );
     }

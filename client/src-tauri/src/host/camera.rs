@@ -1,7 +1,7 @@
 //! 两个方向的 UVC 端点。被控端收到控制端送来的 MJPEG；桌面控制台把解码后的画面交给
 //! 本机的 NV12 摄像头。设备只在用户打开开关后存在，两端可以独立开关、同时使用。
 
-use airhand_proto::session::CameraState;
+use rete_proto::session::CameraState;
 use bytes::Bytes;
 use tokio::sync::watch;
 

@@ -143,7 +143,7 @@ function TabStrip() {
 
   return (
     <nav className="tabstrip" ref={strip} aria-label={t("tabs.label")}>
-      <span className="brand" title={web ? `Airhand · ${t("tabs.web")}` : "Airhand"}>
+      <span className="brand" title={web ? `Rete · ${t("tabs.web")}` : "Rete"}>
         <Logo size={24} />
       </span>
       <button

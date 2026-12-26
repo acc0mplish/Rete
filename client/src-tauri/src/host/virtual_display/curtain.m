@@ -1,5 +1,5 @@
 // Privacy mode on macOS (see curtain.rs): black windows over the local displays, on top of everything (only the
-// pointer can be above them). They ignore the mouse, never become key and stay on every Space. Airhand's own screen
+// pointer can be above them). They ignore the mouse, never become key and stay on every Space. Rete's own screen
 // capture leaves them out (SCContentFilter excludingWindows, see host/sck.rs), so the controller sees what is
 // under them. They back up the black gamma tables: on some Macs (M5 Pro / Max, MacBook Neo on macOS 26) the
 // system accepts a gamma table and then doesn't show it, and AirPlay / Sidecar / DisplayLink displays have none.
@@ -51,7 +51,7 @@ static NSWindow *makeCover(NSRect frame) {
     w.level = CGWindowLevelForKey(kCGMaximumWindowLevelKey);
     // Clicks (the controller's too) go to whatever is under it
     w.ignoresMouseEvents = YES;
-    // Hiding Airhand (Command-H, "Hide Others") doesn't take it away
+    // Hiding Rete (Command-H, "Hide Others") doesn't take it away
     w.canHide = NO;
     w.excludedFromWindowsMenu = YES;
     w.animationBehavior = NSWindowAnimationBehaviorNone;

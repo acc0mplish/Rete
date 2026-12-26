@@ -8,7 +8,7 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use airhand_proto::session::{DisplayInfo, InputEvent};
+use rete_proto::session::{DisplayInfo, InputEvent};
 use anyhow::{Result, bail};
 use glib::IOCondition;
 use reis::PendingRequestResult;
@@ -142,7 +142,7 @@ impl Driver {
 
     async fn open(fd: OwnedFd, granted: u32, mappings: Vec<String>) -> Result<(Channel, Self)> {
         let socket = ei::Context::new(fd.into())?;
-        let mut handshake = EiHandshaker::new("Airhand", ei::handshake::ContextType::Sender);
+        let mut handshake = EiHandshaker::new("Rete", ei::handshake::ContextType::Sender);
         let response = loop {
             if let Some(event) = socket.pending_event() {
                 if let Some(response) = handshake.handle_event(decode(event)?)? {

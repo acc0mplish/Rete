@@ -10,7 +10,7 @@ use std::os::fd::{FromRawFd, OwnedFd};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use airhand_proto::session::{DisplayInfo, StreamView};
+use rete_proto::session::{DisplayInfo, StreamView};
 use anyhow::{Context, Result, bail, ensure};
 use gio::prelude::*;
 use gio::{DBusCallFlags, DBusConnection, DBusConnectionFlags, DBusSignalFlags};

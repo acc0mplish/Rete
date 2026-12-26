@@ -28,16 +28,22 @@ const viteBin = path.join(clientDir, "node_modules/vite/bin/vite.js");
 
 function build(outDir: string, feature?: string, profile?: string, desktop = false): void {
   const env = { ...process.env };
-  delete env.AIRHAND_FEATURES;
-  delete env.AIRHAND_TEST_NO_TERMINAL;
-  delete env.AIRHAND_TEST_NO_MIC;
-  delete env.AIRHAND_EXCLUDE_MODULES;
-  delete env.AIRHAND_PROFILE;
-  delete env.AIRHAND_BUILD_PROFILE;
+  for (const prefix of ["RETE_", "AIRHAND_"]) {
+    for (const name of [
+      "FEATURES",
+      "TEST_NO_TERMINAL",
+      "TEST_NO_MIC",
+      "EXCLUDE_MODULES",
+      "PROFILE",
+      "BUILD_PROFILE",
+    ]) {
+      delete env[`${prefix}${name}`];
+    }
+  }
   if (desktop) env.TAURI_ENV_PLATFORM = "macos";
   else delete env.TAURI_ENV_PLATFORM;
-  if (feature) env.AIRHAND_FEATURES = feature;
-  if (profile) env.AIRHAND_PROFILE = profile;
+  if (feature) env.RETE_FEATURES = feature;
+  if (profile) env.RETE_PROFILE = profile;
   execFileSync(process.execPath, [viteBin, "build", "--outDir", outDir, "--emptyOutDir"], {
     cwd: clientDir,
     env,
@@ -84,7 +90,7 @@ result = h.inspect_bundle(cell, bundle, manifests, tokens)
 print(json.dumps(result["violations"]))
 `;
   try {
-    const stdout = execFileSync("python3", ["-B", "-c", script, path.join(repoRoot, "crates/airhand-module/scripts"), bundlePath, cellId], {
+    const stdout = execFileSync("python3", ["-B", "-c", script, path.join(repoRoot, "crates/rete-module/scripts"), bundlePath, cellId], {
       encoding: "utf8",
     });
     return JSON.parse(stdout);
@@ -153,7 +159,7 @@ test("build profile exclusions follow the M0-17 test feature names", () => {
   assert.deepEqual(excludedModuleIds(full), []);
   assert.deepEqual(activeRouteSpecs(full).map((spec) => spec.module), PROFILE_FULL_ROUTES);
 
-  const noTerminal = parseBuildSelection({ AIRHAND_TEST_NO_TERMINAL: "1" });
+  const noTerminal = parseBuildSelection({ RETE_TEST_NO_TERMINAL: "1" });
   assert.deepEqual(excludedRouteModuleIds(noTerminal), ["terminal"]);
   assert.deepEqual(
     activeRouteSpecs(noTerminal).map((spec) => spec.module),
@@ -161,27 +167,49 @@ test("build profile exclusions follow the M0-17 test feature names", () => {
   );
   assert.ok(!activeRouteSpecs(noTerminal).some((spec) => spec.module === "terminal"));
 
-  const noMic = parseBuildSelection({ AIRHAND_FEATURES: "profile-full,test-no-mic" });
+  const noMic = parseBuildSelection({ RETE_FEATURES: "profile-full,test-no-mic" });
   assert.deepEqual(excludedRouteModuleIds(noMic), ["media.mic"]);
   assert.deepEqual(
     activeRouteSpecs(noMic).map((spec) => spec.module),
     PROFILE_FULL_ROUTES.filter((module) => module !== "media.mic"),
   );
 
-  const controller = parseBuildSelection({ AIRHAND_PROFILE: "controller" });
+  const controller = parseBuildSelection({ RETE_PROFILE: "controller" });
   assert.deepEqual(activeRouteSpecs(controller).map((spec) => spec.module), PROFILE_FULL_ROUTES);
-  const agent = parseBuildSelection({ AIRHAND_PROFILE: "agent" });
+  const agent = parseBuildSelection({ RETE_PROFILE: "agent" });
   assert.deepEqual(activeRouteSpecs(agent).map((spec) => spec.module), ["terminal"]);
-  const relay = parseBuildSelection({ AIRHAND_PROFILE: "relay" });
+  const relay = parseBuildSelection({ RETE_PROFILE: "relay" });
   assert.deepEqual(activeRouteSpecs(relay), []);
-  assert.throws(() => activeRouteSpecs(parseBuildSelection({ AIRHAND_PROFILE: "bogus" })));
+  assert.throws(() => activeRouteSpecs(parseBuildSelection({ RETE_PROFILE: "bogus" })));
 
-  assert.throws(() => excludedModuleIds(parseBuildSelection({ AIRHAND_EXCLUDE_MODULES: "not.a.module" })));
+  assert.throws(() => excludedModuleIds(parseBuildSelection({ RETE_EXCLUDE_MODULES: "not.a.module" })));
+});
+
+test("build selection env dual-read prefers RETE_* and accepts legacy AIRHAND_*", () => {
+  // old-only
+  assert.equal(parseBuildSelection({ AIRHAND_PROFILE: "controller" }).profile, "controller");
+  assert.deepEqual(excludedModuleIds(parseBuildSelection({ AIRHAND_TEST_NO_TERMINAL: "1" })), ["terminal"]);
+  // new-only
+  assert.equal(parseBuildSelection({ RETE_PROFILE: "controller" }).profile, "controller");
+  assert.deepEqual(excludedModuleIds(parseBuildSelection({ RETE_TEST_NO_MIC: "1" })), ["media.mic"]);
+  // both: new wins
+  assert.equal(
+    parseBuildSelection({ RETE_PROFILE: "agent", AIRHAND_PROFILE: "controller" }).profile,
+    "agent",
+  );
+  assert.deepEqual(
+    excludedModuleIds(parseBuildSelection({ RETE_FEATURES: "test-no-mic", AIRHAND_FEATURES: "test-no-terminal" })),
+    ["media.mic"],
+  );
+  // unset
+  assert.equal(parseBuildSelection({}).profile, "full");
+  assert.deepEqual(parseBuildSelection({}).features, []);
+  assert.deepEqual(parseBuildSelection({}).excludeModules, []);
 });
 
 test("profile route filtering matches the frozen M0-17 oracle for every build cell", () => {
   const oracle = JSON.parse(
-    fs.readFileSync(path.join(repoRoot, "crates/airhand-module/seeds/profile_matrix.json"), "utf8"),
+    fs.readFileSync(path.join(repoRoot, "crates/rete-module/seeds/profile_matrix.json"), "utf8"),
   );
   const routeIds = new Set<string>(MODULE_ROUTE_DENOMINATOR);
   for (const cell of oracle.cells) {
@@ -195,8 +223,8 @@ test("profile route filtering matches the frozen M0-17 oracle for every build ce
       ),
     );
     const selection = parseBuildSelection({
-      AIRHAND_PROFILE: cell.profile,
-      AIRHAND_FEATURES: cell.exclusion ?? "",
+      RETE_PROFILE: cell.profile,
+      RETE_FEATURES: cell.exclusion ?? "",
     });
     assert.deepEqual(
       activeRouteSpecs(selection).map((spec) => spec.module).sort(),
@@ -443,14 +471,14 @@ test("pilot target list finalizes both test builds and matches the M0-17 oracle"
   assert.deepEqual(mic.cargo.features, ["profile-full", "test-no-mic"]);
   assert.ok(mic.exclusive.code_paths.includes("client/src/lib/mic-encoder.ts"));
   assert.deepEqual(mic.exclusive.permissions, []);
-  assert.deepEqual(mic.exclusive.strings, ["data-mic-surface", "airhand-mic"]);
+  assert.deepEqual(mic.exclusive.strings, ["data-mic-surface", "rete-mic"]);
   assert.deepEqual(mic.m1_deferred.commands, []);
   assert.ok(mic.shared_retained.modules.includes("media.opus"));
   assert.ok(mic.shared_retained.modules.includes("usb.dock"));
   assert.ok(mic.shared_retained.permissions?.some((item) => item.permission === "Microphone"));
 
   const oracle = JSON.parse(
-    fs.readFileSync(path.join(repoRoot, "crates/airhand-module/seeds/profile_matrix.json"), "utf8"),
+    fs.readFileSync(path.join(repoRoot, "crates/rete-module/seeds/profile_matrix.json"), "utf8"),
   );
   for (const [feature, target] of Object.entries(PILOT_TEST_BUILDS)) {
     for (const platform of ["windows", "macos", "linux"]) {
@@ -536,18 +564,18 @@ test("clipboard.files keeps its lazy chunk boundary without a dedicated M0-17 te
   });
   for (const selection of [
     parseBuildSelection({}),
-    parseBuildSelection({ AIRHAND_PROFILE: "controller" }),
-    parseBuildSelection({ AIRHAND_FEATURES: "profile-full,test-no-terminal" }),
-    parseBuildSelection({ AIRHAND_FEATURES: "profile-full,test-no-mic" }),
+    parseBuildSelection({ RETE_PROFILE: "controller" }),
+    parseBuildSelection({ RETE_FEATURES: "profile-full,test-no-terminal" }),
+    parseBuildSelection({ RETE_FEATURES: "profile-full,test-no-mic" }),
   ]) {
     assert.ok(activeRouteSpecs(selection).some((item) => item.module === "clipboard.files"));
   }
-  const agent = parseBuildSelection({ AIRHAND_PROFILE: "agent" });
+  const agent = parseBuildSelection({ RETE_PROFILE: "agent" });
   assert.deepEqual(activeRouteSpecs(agent).map((item) => item.module), ["terminal"]);
   assert.ok(!activeRouteSpecs(agent).some((item) => item.module === "clipboard.files"));
   assert.deepEqual(Object.keys(PILOT_TEST_BUILDS).sort(), ["test-no-mic", "test-no-terminal"]);
   const oracle = JSON.parse(
-    fs.readFileSync(path.join(repoRoot, "crates/airhand-module/seeds/profile_matrix.json"), "utf8"),
+    fs.readFileSync(path.join(repoRoot, "crates/rete-module/seeds/profile_matrix.json"), "utf8"),
   );
   assert.ok(!oracle.cells.some((cell: any) => String(cell.id).includes("clipboard")));
 });

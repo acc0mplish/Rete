@@ -17,11 +17,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use airhand_link::flow::Flow;
-use airhand_link::host::{Outbox, SendError};
-use airhand_link::refs::Plan;
-use airhand_proto::media::{self, VideoHeader};
-use airhand_proto::session::{Codec, HostMsg, Notice, QualitySettings};
+use rete_link::flow::Flow;
+use rete_link::host::{Outbox, SendError};
+use rete_link::refs::Plan;
+use rete_proto::media::{self, VideoHeader};
+use rete_proto::session::{Codec, HostMsg, Notice, QualitySettings};
 use bytes::Bytes;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
@@ -600,8 +600,8 @@ mod tests {
     /// 控制通道排满了：编码线程等着，直到有空位或者管线被停下；写任务不在了就不等了
     #[test]
     fn control_messages_wait_for_room_or_stop() {
-        use airhand_link::host::queue;
-        use airhand_proto::session::Notice;
+        use rete_link::host::queue;
+        use rete_proto::session::Notice;
         let (out, mut control, _bulk) = queue::channel();
         let n = HostMsg::Notice(Some(Notice::NoDisplays));
         while out.send(&n).is_ok() {}

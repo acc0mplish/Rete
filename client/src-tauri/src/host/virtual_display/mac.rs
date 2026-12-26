@@ -285,7 +285,7 @@ impl Default for Shape {
 
 impl Shape {
     /// 扩展屏传来的是像素而不是 Retina 点数，竖屏和奇数尺寸也不取整。
-    fn extension(size: airhand_proto::handshake::ExtensionResolution) -> Self {
+    fn extension(size: rete_proto::handshake::ExtensionResolution) -> Self {
         let per_mm = 110.0 / 25.4;
         Self {
             width: size.width,
@@ -1047,13 +1047,13 @@ mod tests {
     static HARDWARE: Mutex<()> = Mutex::new(());
 
     /// 测试时子进程（[`helper_command`]）的参数
-    pub(super) const HELPER_ARGS: &str = "AIRHAND_TEST_VIRTUAL_DISPLAY_MODE";
+    pub(super) const HELPER_ARGS: &str = "RETE_TEST_VIRTUAL_DISPLAY_MODE";
 
     /// 测试时的子进程（见 [`helper_command`]）：没有参数的话什么也不做
     #[test]
     #[ignore = "the helper process of the tests that check modes"]
     fn mode_helper() {
-        if let Ok(args) = std::env::var(HELPER_ARGS) {
+        if let Ok(args) = crate::env_compat::var("TEST_VIRTUAL_DISPLAY_MODE") {
             let args: Vec<String> = args.split_whitespace().map(String::from).collect();
             helper(&args);
         }
@@ -1228,7 +1228,7 @@ mod tests {
 
     #[test]
     fn extension_uses_the_controllers_pixels_not_retina_points() {
-        let shape = Shape::extension(airhand_proto::handshake::ExtensionResolution {
+        let shape = Shape::extension(rete_proto::handshake::ExtensionResolution {
             width: 1179,
             height: 2556,
         });

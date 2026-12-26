@@ -1,7 +1,7 @@
 //! Host audit adapter: persists snapshot enforcement audit records through the
 //! M1 local audit log hash chain.
 //!
-//! The adapter implements `airhand_link::enforcement::SnapshotAuditSink` so
+//! The adapter implements `rete_link::enforcement::SnapshotAuditSink` so
 //! `DesktopGate`'s enforcement hub records snapshot exceptions durably. Storage
 //! failures are returned to the caller as `SnapshotAuditError`; the session
 //! path then applies its fail-closed behavior for risky modules.
@@ -11,14 +11,14 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use airhand_audit::paths::{
+use rete_audit::paths::{
     AuditScope, default_audit_path, ensure_default_audit_path, grant_ledger_path,
 };
-use airhand_audit::storage::{AuditLog, now_unix};
-use airhand_audit::{
+use rete_audit::storage::{AuditLog, now_unix};
+use rete_audit::{
     AuditError, AuditLock, FailClosedHook, GrantLedger, LOCAL_EVENTS, RunningSessions, is_risky,
 };
-use airhand_link::enforcement::{
+use rete_link::enforcement::{
     AuditFailClosedAction, SnapshotAuditError, SnapshotAuditRecord, SnapshotAuditSink,
 };
 use tokio::sync::broadcast;
@@ -135,7 +135,7 @@ impl HostAuditSink {
                 )));
             }
         };
-        let verification = airhand_audit::verify_bytes(&bytes);
+        let verification = rete_audit::verify_bytes(&bytes);
         if !verification.valid {
             return Err(SnapshotAuditError::new(format!(
                 "host audit verification failed: {:?}",
@@ -197,7 +197,7 @@ fn ensure_default_host_audit_storage() -> Result<PathBuf, AuditError> {
 /// Resolves the persistent grant ledger path beside the default audit log.
 ///
 /// The ledger always lives as `grants.log` next to `audit.log` in the same
-/// user-profile or system audit directory (see `airhand_audit::paths`).
+/// user-profile or system audit directory (see `rete_audit::paths`).
 /// This resolver is pure; startup opens the ledger via
 /// [`open_default_grant_ledger`], which migrates and prepares default storage
 /// first.
@@ -293,10 +293,10 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use airhand_audit::{ZERO_HASH, verify_bytes};
-    use airhand_module::audit::AuditEventKind;
-    use airhand_module::decision::SnapshotExceptionKind;
-    use airhand_module::reason::ReasonCode;
+    use rete_audit::{ZERO_HASH, verify_bytes};
+    use rete_module::audit::AuditEventKind;
+    use rete_module::decision::SnapshotExceptionKind;
+    use rete_module::reason::ReasonCode;
 
     static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -330,7 +330,7 @@ mod tests {
 
     fn snapshot_record(
         session_id: u64,
-        event: airhand_module::audit::AuditEventValue,
+        event: rete_module::audit::AuditEventValue,
         exception: SnapshotExceptionKind,
         reason: ReasonCode,
     ) -> SnapshotAuditRecord {
@@ -360,7 +360,7 @@ mod tests {
     fn default_grant_ledger_path_is_beside_default_audit_log() {
         let audit_path = super::default_host_audit_path().unwrap();
         let ledger_path = super::default_grant_ledger_path().unwrap();
-        assert_eq!(ledger_path, airhand_audit::grant_ledger_path(&audit_path));
+        assert_eq!(ledger_path, rete_audit::grant_ledger_path(&audit_path));
         assert_eq!(
             ledger_path.file_name().and_then(|name| name.to_str()),
             Some("grants.log")
@@ -400,7 +400,7 @@ mod tests {
             ]
         );
 
-        for module in airhand_audit::FailClosedHook::risky_modules() {
+        for module in rete_audit::FailClosedHook::risky_modules() {
             assert!(
                 sink.check_new_session(module).is_err(),
                 "{module} must fail closed when legacy migration fails"
@@ -415,7 +415,7 @@ mod tests {
         let error = sink
             .record(snapshot_record(
                 7,
-                airhand_audit::AuditEventValue::ModuleDenied,
+                rete_audit::AuditEventValue::ModuleDenied,
                 SnapshotExceptionKind::PolicyImmediateDeny,
                 ReasonCode::PolicyDenied,
             ))
@@ -448,7 +448,7 @@ mod tests {
 
         let denied = snapshot_record(
             0x0102_0304_0506_0708,
-            airhand_audit::AuditEventValue::ModuleDenied,
+            rete_audit::AuditEventValue::ModuleDenied,
             SnapshotExceptionKind::PolicyImmediateDeny,
             ReasonCode::PolicyDenied,
         );
@@ -456,7 +456,7 @@ mod tests {
 
         let disabled = snapshot_record(
             0x0102_0304_0506_0708,
-            airhand_audit::AuditEventValue::ModuleDisabled,
+            rete_audit::AuditEventValue::ModuleDisabled,
             SnapshotExceptionKind::LocalRuntimeDisabled,
             ReasonCode::DisabledLocal,
         );
@@ -467,7 +467,7 @@ mod tests {
         assert!(verification.valid, "{:?}", verification.failures);
         assert_eq!(verification.complete_frames, 2);
 
-        let scan = airhand_audit::engine::scan(&bytes);
+        let scan = rete_audit::engine::scan(&bytes);
         assert_eq!(scan.frames.len(), 2);
         let first = scan.frames[0].record.as_ref().unwrap();
         let second = scan.frames[1].record.as_ref().unwrap();
@@ -500,7 +500,7 @@ mod tests {
         let error = sink
             .record(snapshot_record(
                 7,
-                airhand_audit::AuditEventValue::ModuleDenied,
+                rete_audit::AuditEventValue::ModuleDenied,
                 SnapshotExceptionKind::PolicyImmediateDeny,
                 ReasonCode::PolicyDenied,
             ))
@@ -519,7 +519,7 @@ mod tests {
         fs::write(&blocker, b"not a directory").unwrap();
         let sink = HostAuditSink::new(blocker.join("audit.log"));
 
-        for module in airhand_audit::FailClosedHook::risky_modules() {
+        for module in rete_audit::FailClosedHook::risky_modules() {
             assert!(
                 sink.check_new_session(module).is_err(),
                 "{module} must fail closed when audit storage is unavailable"
@@ -532,7 +532,7 @@ mod tests {
         );
 
         let good = HostAuditSink::new(temp.path().join("audit.log"));
-        for module in airhand_audit::FailClosedHook::risky_modules() {
+        for module in rete_audit::FailClosedHook::risky_modules() {
             assert_eq!(good.check_new_session(module), Ok(()), "{module}");
         }
     }
@@ -576,7 +576,7 @@ mod tests {
 
         sink.record(snapshot_record(
             7,
-            airhand_audit::AuditEventValue::ModuleDenied,
+            rete_audit::AuditEventValue::ModuleDenied,
             SnapshotExceptionKind::PolicyImmediateDeny,
             ReasonCode::PolicyDenied,
         ))
@@ -604,13 +604,13 @@ mod tests {
         assert_eq!(sink.check_new_session("terminal"), Ok(()));
         assert!(path.exists());
 
-        let lock_path = airhand_audit::audit_lock_path(&path);
+        let lock_path = rete_audit::audit_lock_path(&path);
         fs::write(
             &lock_path,
             format!(
                 "pid={}\nstarted_at={}\ntoken=held\n",
                 std::process::id(),
-                airhand_audit::lock::now_unix_secs()
+                rete_audit::lock::now_unix_secs()
             ),
         )
         .unwrap();
@@ -638,7 +638,7 @@ mod tests {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
         sink.record(snapshot_record(
             7,
-            airhand_audit::AuditEventValue::ModuleDenied,
+            rete_audit::AuditEventValue::ModuleDenied,
             SnapshotExceptionKind::PolicyImmediateDeny,
             ReasonCode::PolicyDenied,
         ))
@@ -659,7 +659,7 @@ mod tests {
 
         let mut record = snapshot_record(
             0x0102_0304_0506_0708,
-            airhand_audit::AuditEventValue::ModuleDenied,
+            rete_audit::AuditEventValue::ModuleDenied,
             SnapshotExceptionKind::PolicyImmediateDeny,
             ReasonCode::PolicyDenied,
         );
@@ -668,7 +668,7 @@ mod tests {
         sink.record(record).unwrap();
 
         let bytes = fs::read(&path).unwrap();
-        let scan = airhand_audit::engine::scan(&bytes);
+        let scan = rete_audit::engine::scan(&bytes);
         let saved = scan.frames[0].record.as_ref().unwrap();
         assert_eq!(saved.peer_device, [0xAB; 16]);
         assert_eq!(saved.session_id, [0xCD; 16]);
@@ -676,13 +676,13 @@ mod tests {
         // Local events stay zero per the frozen record contract.
         sink.record(snapshot_record(
             9,
-            airhand_audit::AuditEventValue::ModuleDisabled,
+            rete_audit::AuditEventValue::ModuleDisabled,
             SnapshotExceptionKind::LocalRuntimeDisabled,
             ReasonCode::DisabledLocal,
         ))
         .unwrap();
         let bytes = fs::read(&path).unwrap();
-        let scan = airhand_audit::engine::scan(&bytes);
+        let scan = rete_audit::engine::scan(&bytes);
         let local = scan.frames[1].record.as_ref().unwrap();
         assert_eq!(local.peer_device, [0u8; 16]);
         assert_eq!(local.session_id, [0u8; 16]);

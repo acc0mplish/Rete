@@ -24,7 +24,7 @@ export function langFromTag(tag: string | undefined | null): Lang {
 }
 
 function initialLang(): Lang {
-  const injected = (globalThis as { __AIRHAND_LANG__?: unknown }).__AIRHAND_LANG__;
+  const injected = (globalThis as { __RETE_LANG__?: unknown }).__RETE_LANG__;
   if (injected === "zh" || injected === "en") return injected;
   // 没有注入（例如直接用浏览器打开开发服务器）：按 WebView 的系统语言
   return langFromTag(globalThis.navigator?.language);

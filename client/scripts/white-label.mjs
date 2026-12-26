@@ -1,14 +1,33 @@
 // Build-time white-label loading helpers shared by build-profile, the Vite
 // config and the Tauri wrapper. Validation lives in the Rust
-// `airhand-white-label-build` binary, which calls the existing M4 loader.
+// `rete-white-label-build` binary, which calls the existing M4 loader.
+//
+// New build settings use `RETE_*`; the legacy `AIRHAND_*` names are accepted
+// as a fallback for one major release, with the new name taking precedence.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-export const WHITE_LABEL_CONFIG_ENV = "AIRHAND_WHITE_LABEL_CONFIG";
-export const WHITE_LABEL_ROOT_ENV = "AIRHAND_WHITE_LABEL_ROOT";
-export const WHITE_LABEL_PLAN_ENV = "AIRHAND_WHITE_LABEL_PLAN";
-export const WHITE_LABEL_ASSETS_ENV = "AIRHAND_WHITE_LABEL_ASSETS_DIR";
+export const WHITE_LABEL_CONFIG_ENV = "RETE_WHITE_LABEL_CONFIG";
+export const WHITE_LABEL_ROOT_ENV = "RETE_WHITE_LABEL_ROOT";
+export const WHITE_LABEL_PLAN_ENV = "RETE_WHITE_LABEL_PLAN";
+export const WHITE_LABEL_ASSETS_ENV = "RETE_WHITE_LABEL_ASSETS_DIR";
+export const LEGACY_WHITE_LABEL_CONFIG_ENV = "AIRHAND_WHITE_LABEL_CONFIG";
+export const LEGACY_WHITE_LABEL_ROOT_ENV = "AIRHAND_WHITE_LABEL_ROOT";
+export const LEGACY_WHITE_LABEL_PLAN_ENV = "AIRHAND_WHITE_LABEL_PLAN";
+export const LEGACY_WHITE_LABEL_ASSETS_ENV = "AIRHAND_WHITE_LABEL_ASSETS_DIR";
+
+/** Reads one build environment value by suffix (for example `PROFILE`),
+ * preferring `RETE_<suffix>` over the legacy `AIRHAND_<suffix>` name. */
+export function readCompatEnv(env, suffix) {
+  for (const prefix of ["RETE_", "AIRHAND_"]) {
+    const raw = env?.[`${prefix}${suffix}`];
+    if (raw === undefined || raw === null) continue;
+    const value = String(raw);
+    if (value.trim() !== "") return value;
+  }
+  return undefined;
+}
 
 export function repoRootFor(clientDir) {
   return path.resolve(clientDir, "..");
@@ -40,7 +59,7 @@ export function generateWhiteLabel({ clientDir, configPathRaw, buildRootRaw, run
   const configPath = resolveConfigPath(clientDir, configPathRaw);
   const buildRoot = buildRootRaw ? path.resolve(repoRootFor(clientDir), String(buildRootRaw).trim()) : path.dirname(configPath);
   const paths = { ...whiteLabelPaths(clientDir), configPath, buildRoot };
-  const manifestPath = path.join(repoRootFor(clientDir), "crates", "airhand-entitlement", "Cargo.toml");
+  const manifestPath = path.join(repoRootFor(clientDir), "crates", "rete-entitlement", "Cargo.toml");
   const result = run(
     "cargo",
     [
@@ -49,7 +68,7 @@ export function generateWhiteLabel({ clientDir, configPathRaw, buildRootRaw, run
       "--manifest-path",
       manifestPath,
       "--bin",
-      "airhand-white-label-build",
+      "rete-white-label-build",
       "--",
       "--config",
       configPath,
@@ -80,8 +99,8 @@ export function applyWhiteLabelEnv(env, plan, paths) {
     [WHITE_LABEL_ROOT_ENV]: paths.buildRoot,
     [WHITE_LABEL_PLAN_ENV]: paths.planPath,
     [WHITE_LABEL_ASSETS_ENV]: paths.assetsDir,
-    AIRHAND_PROFILE: profile,
-    AIRHAND_BUILD_PROFILE: profile,
+    RETE_PROFILE: profile,
+    RETE_BUILD_PROFILE: profile,
   };
 }
 
@@ -180,11 +199,11 @@ function profileFromFeatureList(features) {
 }
 
 function profileFromEnv(env) {
-  const primary = normalizeProfile(env?.AIRHAND_PROFILE, "AIRHAND_PROFILE");
-  const build = normalizeProfile(env?.AIRHAND_BUILD_PROFILE, "AIRHAND_BUILD_PROFILE");
+  const primary = normalizeProfile(readCompatEnv(env, "PROFILE"), "RETE_PROFILE");
+  const build = normalizeProfile(readCompatEnv(env, "BUILD_PROFILE"), "RETE_BUILD_PROFILE");
   if (primary && build && primary !== build) {
     throw new Error(
-      `AIRHAND_PROFILE=${primary} conflicts with AIRHAND_BUILD_PROFILE=${build}`,
+      `RETE_PROFILE=${primary} conflicts with RETE_BUILD_PROFILE=${build}`,
     );
   }
   return primary ?? build;

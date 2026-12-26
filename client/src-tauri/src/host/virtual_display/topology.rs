@@ -14,7 +14,7 @@ mod dpi;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use airhand_proto::session::{
+use rete_proto::session::{
     VirtualDisplayState, VirtualDisplayStatus, VirtualLayoutStatus, VirtualMonitor,
 };
 use anyhow::{Context, Result, ensure};
@@ -104,7 +104,7 @@ fn source_name(adapter: LUID, id: u32) -> Option<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Monitor {
     /// Airhand 的虚拟显示器：设备节点挂在 Airhand 建的设备下面
-    Airhand,
+    Rete,
     /// 别的显示器，设备节点在
     Other,
     /// 拔掉了：设备节点没了
@@ -117,7 +117,7 @@ enum Monitor {
 /// （同一个输出在好几条路径上：每个源配每个输出），记下的只对这次查到的有效
 struct Displays {
     /// Airhand 建的设备的设备节点（不在时为 `None`）
-    airhand_node: Option<u32>,
+    rete_node: Option<u32>,
     /// 按 LUID：这块显卡就是 Airhand 建的设备
     adapters: HashMap<i64, bool>,
     /// 按输出：接着的显示器
@@ -127,7 +127,7 @@ struct Displays {
 impl Displays {
     fn new() -> Self {
         Self {
-            airhand_node: super::device::devnode(),
+            rete_node: super::device::devnode(),
             adapters: HashMap::new(),
             monitors: HashMap::new(),
         }
@@ -138,7 +138,7 @@ impl Displays {
         *self
             .monitors
             .entry(target(p))
-            .or_insert_with(|| monitor(p.targetInfo.adapterId, p.targetInfo.id, self.airhand_node))
+            .or_insert_with(|| monitor(p.targetInfo.adapterId, p.targetInfo.id, self.rete_node))
     }
 
     /// 这条路径的输出接着虚拟显示器：显卡就是 Airhand 建的设备，或者显示器挂在它下面（见模块说明）
@@ -148,7 +148,7 @@ impl Displays {
             let ours = INSTANCE.replace('\\', "#");
             adapter_path(adapter).is_some_and(|p| p.to_uppercase().contains(&ours))
         });
-        dedicated || self.monitor(p) == Monitor::Airhand
+        dedicated || self.monitor(p) == Monitor::Rete
     }
 }
 
@@ -194,7 +194,7 @@ fn monitor_path(adapter: LUID, id: u32) -> Option<String> {
 /// 在桌面上，`targetAvailable` 照样是真的，名字也照样查得到，DXGI 也还列着它，只是再也没有新画面。这时显示器的
 /// 设备节点没了（Kernel-PnP 1010：surprise removed），查到的 `monitorDevicePath` 是空的（实测如此）；
 /// 不是空的也再看一眼设备节点在不在
-fn monitor(adapter: LUID, id: u32, airhand_node: Option<u32>) -> Monitor {
+fn monitor(adapter: LUID, id: u32, rete_node: Option<u32>) -> Monitor {
     let Some(path) = monitor_path(adapter, id) else {
         return Monitor::Unknown;
     };
@@ -215,11 +215,11 @@ fn monitor(adapter: LUID, id: u32, airhand_node: Option<u32>) -> Monitor {
     match r {
         CR_SUCCESS => {
             let mut parent = 0;
-            if airhand_node.is_some()
+            if rete_node.is_some()
                 && unsafe { CM_Get_Parent(&mut parent, node, 0) } == CR_SUCCESS
-                && Some(parent) == airhand_node
+                && Some(parent) == rete_node
             {
-                Monitor::Airhand
+                Monitor::Rete
             } else {
                 Monitor::Other
             }
@@ -856,7 +856,7 @@ pub(super) fn describe() -> String {
         Err(e) => return format!("{e:#}"),
     };
     let mut displays = Displays::new();
-    let mut out = format!("airhand device node: {:?}", displays.airhand_node);
+    let mut out = format!("rete device node: {:?}", displays.rete_node);
     let mut seen: HashSet<Target> = HashSet::new();
     for p in &cfg.paths {
         let t = target(p);
@@ -901,7 +901,7 @@ fn independent_source_in(
 ) -> Result<(DISPLAYCONFIG_PATH_SOURCE_INFO, DISPLAYCONFIG_SOURCE_MODE)> {
     let paths = independent_paths(cfg, displays)?;
     let [vd] = paths.as_slice() else {
-        anyhow::bail!("expected one active Airhand virtual display");
+        anyhow::bail!("expected one active Rete virtual display");
     };
     let mode = source_mode(cfg, vd).context("missing virtual display mode")?;
     Ok((vd.sourceInfo, mode))
@@ -963,7 +963,7 @@ mod tests {
 
     #[test]
     fn layout_uses_distinct_sources_for_mixed_resolutions_and_preserves_local_clones() {
-        use airhand_proto::handshake::{ExtensionPosition::*, ExtensionResolution};
+        use rete_proto::handshake::{ExtensionPosition::*, ExtensionResolution};
         let path = |src, dst, on| {
             let mut p = DISPLAYCONFIG_PATH_INFO::default();
             p.sourceInfo.id = src;
@@ -981,13 +981,13 @@ mod tests {
             p
         };
         let mut displays = Displays {
-            airhand_node: None,
+            rete_node: None,
             adapters: HashMap::from([(0, false)]),
             monitors: HashMap::from([
                 ((0, 1), Monitor::Other),
                 ((0, 2), Monitor::Other),
-                ((0, 3), Monitor::Airhand),
-                ((0, 4), Monitor::Airhand),
+                ((0, 3), Monitor::Rete),
+                ((0, 4), Monitor::Rete),
             ]),
         };
         let mut cfg = Config {
@@ -1074,7 +1074,7 @@ mod tests {
 
     #[test]
     fn extension_splits_a_clone_without_replacing_local_sources() {
-        use airhand_proto::handshake::{ExtensionPosition, ExtensionResolution};
+        use rete_proto::handshake::{ExtensionPosition, ExtensionResolution};
         // 0 和 1 是本机屏，虚拟屏在同一块显卡上，正和 1 镜像，2 是空闲的源
         let path = |src, dst, active: bool| {
             let mut p = DISPLAYCONFIG_PATH_INFO::default();
@@ -1115,12 +1115,12 @@ mod tests {
             modes: vec![mode(0, 0, 0), mode(1, 1600, -100)],
         };
         let mut displays = Displays {
-            airhand_node: None,
+            rete_node: None,
             adapters: HashMap::from([(0, false)]),
             monitors: HashMap::from([
                 ((0, 1), Monitor::Other),
                 ((0, 2), Monitor::Other),
-                ((0, 3), Monitor::Airhand),
+                ((0, 3), Monitor::Rete),
             ]),
         };
         assert!(extension_path(&cfg, &mut displays).is_none());
@@ -1187,11 +1187,11 @@ mod tests {
         let mut vdd = panel;
         vdd.targetInfo.id = 2;
         let mut displays = Displays {
-            airhand_node: None,
+            rete_node: None,
             adapters: HashMap::from([(luid_key(panel.targetInfo.adapterId), false)]),
             monitors: HashMap::from([
                 (target(&panel), Monitor::Other),
-                (target(&vdd), Monitor::Airhand),
+                (target(&vdd), Monitor::Rete),
             ]),
         };
         assert!(!displays.is_virtual(&panel));

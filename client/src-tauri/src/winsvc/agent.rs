@@ -39,7 +39,7 @@ pub fn run(args: &[String]) -> i32 {
         match CreateMutexW(None, true, w!("Global\\Airhand.Host")) {
             Ok(h) if GetLastError() != ERROR_ALREADY_EXISTS => h,
             _ => {
-                warn!("another Airhand host is already running");
+                warn!("another Rete host is already running");
                 return 1;
             }
         }

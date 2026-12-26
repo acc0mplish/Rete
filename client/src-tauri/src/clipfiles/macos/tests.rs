@@ -2,7 +2,7 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::fs::symlink;
 
-use airhand_proto::files::{FileEntry, FileKind};
+use rete_proto::files::{FileEntry, FileKind};
 use tempfile::tempdir;
 use tokio::sync::oneshot;
 

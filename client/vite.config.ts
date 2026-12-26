@@ -12,7 +12,7 @@ import {
   profileRouteModuleIds,
 } from "./src/modules/build-profile.ts";
 import { MODULE_ROUTE_CATALOG } from "./src/modules/route-catalog.ts";
-import { WHITE_LABEL_ASSETS_ENV, buildBrandingForVite } from "./scripts/white-label.mjs";
+import { buildBrandingForVite, readCompatEnv } from "./scripts/white-label.mjs";
 
 // Tauri's build hook sets TAURI_ENV_PLATFORM. Desktop builds must not carry
 // console.web-owned frontend modules (platforms.local = ["Web"]); the web
@@ -21,11 +21,11 @@ const desktop = !!process.env.TAURI_ENV_PLATFORM;
 
 // White-label builds emit one validated plan before Vite runs. Base builds
 // leave the plan unset and keep the base branding fallback.
-const whiteLabelPlanPath = process.env.AIRHAND_WHITE_LABEL_PLAN;
+const whiteLabelPlanPath = readCompatEnv(process.env, "WHITE_LABEL_PLAN");
 const whiteLabelBranding = whiteLabelPlanPath
   ? buildBrandingForVite(
       JSON.parse(readFileSync(whiteLabelPlanPath, "utf8")),
-      process.env[WHITE_LABEL_ASSETS_ENV] ?? path.join(path.dirname(whiteLabelPlanPath), "assets"),
+      readCompatEnv(process.env, "WHITE_LABEL_ASSETS_DIR") ?? path.join(path.dirname(whiteLabelPlanPath), "assets"),
     )
   : null;
 
@@ -40,7 +40,7 @@ const sourceFile = (relative: string): string =>
 // M0-25: generated module route table and chunk boundary verification.
 // The virtual module only references active entry files, so excluded test
 // builds never import the excluded module's dynamic chunk.
-function airhandModuleRoutes() {
+function reteModuleRoutes() {
   const selection = parseBuildSelection(process.env);
   const active = activeRouteSpecs(selection);
   const excludedRoutes = excludedRouteModuleIds(selection);
@@ -48,15 +48,15 @@ function airhandModuleRoutes() {
   const excludedTargets = selection.features
     .filter((feature) => feature.startsWith("test-no-"))
     .map((feature) => ({ feature, target: pilotTestBuild(feature) }));
-  const virtualId = "virtual:airhand-module-routes";
+  const virtualId = "virtual:rete-module-routes";
   const resolvedId = "\0" + virtualId;
-  const encoderId = "virtual:airhand-mic-encoder";
+  const encoderId = "virtual:rete-mic-encoder";
   const encoderResolvedId = "\0" + encoderId;
   const micExcluded = excludedModules.includes("media.mic");
   const encoderFile = sourceFile("./src/lib/mic-encoder.ts");
-  const webBackendStubId = "virtual:airhand-desktop-web-backend";
+  const webBackendStubId = "virtual:rete-desktop-web-backend";
   const webBackendStubResolvedId = "\0" + webBackendStubId;
-  const webUnsupportedStubId = "virtual:airhand-desktop-web-unsupported";
+  const webUnsupportedStubId = "virtual:rete-desktop-web-unsupported";
   const webUnsupportedStubResolvedId = "\0" + webUnsupportedStubId;
   const webBackendFile = sourceFile("./src/lib/backend/web.ts");
   const webUnsupportedFile = sourceFile("./src/components/WebUnsupported.tsx");
@@ -75,7 +75,7 @@ function airhandModuleRoutes() {
     });
   };
   return {
-    name: "airhand-module-routes",
+    name: "rete-module-routes",
     enforce: "pre",
     async resolveId(id: string, importer: string | undefined, options: { skipSelf?: boolean }) {
       if (id === virtualId) return resolvedId;
@@ -233,12 +233,12 @@ if (!desktop) await import("./scripts/build-riv-web.mjs");
 // microphone-encoder virtual boundary. Excluded builds receive a no-op stub
 // and never import the mic-only encoder module.
 function micEncoderBoundary() {
-  const encoderId = "virtual:airhand-mic-encoder";
+  const encoderId = "virtual:rete-mic-encoder";
   const resolvedId = "\0" + encoderId;
   const micExcluded = excludedModuleIds(parseBuildSelection(process.env)).includes("media.mic");
   const encoderFile = sourceFile("./src/lib/mic-encoder.ts");
   return {
-    name: "airhand-mic-encoder-boundary",
+    name: "rete-mic-encoder-boundary",
     resolveId(id: string) {
       return id === encoderId ? resolvedId : null;
     },
@@ -259,10 +259,10 @@ function micEncoderBoundary() {
 }
 
 export default defineConfig({
-  plugins: [react(), airhandModuleRoutes()],
+  plugins: [react(), reteModuleRoutes()],
   define: {
-    "import.meta.env.AIRHAND_DESKTOP": desktop,
-    ...(whiteLabelBranding ? { __AIRHAND_BRANDING__: JSON.stringify(whiteLabelBranding) } : {}),
+    "import.meta.env.RETE_DESKTOP": desktop,
+    ...(whiteLabelBranding ? { __RETE_BRANDING__: JSON.stringify(whiteLabelBranding) } : {}),
   },
   // 相对路径：网页版放在反向代理的子路径下（例如 https://example.com/airhand/）也能用
   base: "./",

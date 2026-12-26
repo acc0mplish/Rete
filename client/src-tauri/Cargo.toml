@@ -1,58 +1,58 @@
 [package]
-name = "airhand"
-description = "Airhand remote desktop client (controller and host in one program)"
+name = "rete"
+description = "Rete remote desktop client (controller and host in one program)"
 version = "0.5.7"
 edition = "2024"
 license = "MIT"
-default-run = "airhand"
+default-run = "rete"
 
 # 客户端是独立工作区，与服务端工作区互不影响
 [workspace]
 
 [lib]
-name = "airhand_lib"
+name = "rete_lib"
 crate-type = ["rlib"]
 
 # M0-17 profile features. The M0-20 pilots attach terminal/mic code removal to
 # test-no-terminal/test-no-mic; the profile matrix harness consumes these
-# feature names and the exclusion units in crates/airhand-module/src/profile.rs.
+# feature names and the exclusion units in crates/rete-module/src/profile.rs.
 [features]
 default = ["profile-full"]
 # profile-full keeps the shared desktop console protocol; controller builds the
 # controller UI only (no host engine); agent builds the headless host agent
 # without the controller/UI protocol stack.
-profile-full = ["airhand-link/console"]
-profile-controller = ["airhand-link/profile-controller", "airhand-link/console"]
-profile-agent = ["airhand-link/profile-agent"]
-test-no-terminal = ["airhand-link/test-no-terminal", "airhand-link/console"]
-test-no-mic = ["airhand-link/test-no-mic", "airhand-link/console"]
+profile-full = ["rete-link/console"]
+profile-controller = ["rete-link/profile-controller", "rete-link/console"]
+profile-agent = ["rete-link/profile-agent"]
+test-no-terminal = ["rete-link/test-no-terminal", "rete-link/console"]
+test-no-mic = ["rete-link/test-no-mic", "rete-link/console"]
 # Default-off fixture-only HostM1 Tauri IPC commands. They trust caller-provided
 # organization pins, session ids and timestamps, and are compiled only in debug
 # builds; release production IPC does not expose them.
 m1-fixture-intake = []
 # Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).
-session2 = ["airhand-link/session2", "airhand-proto/session2"]
+session2 = ["rete-link/session2", "rete-proto/session2"]
 
 [build-dependencies]
-airhand-entitlement = { path = "../../crates/airhand-entitlement" }
+rete-entitlement = { path = "../../crates/rete-entitlement" }
 tauri-build = { version = "2", features = [] }
 cc = "1"
 pkg-config = "0.3"
 serde_json = "1"
 
 [dependencies]
-airhand-module = { path = "../../crates/airhand-module" }
+rete-module = { path = "../../crates/rete-module" }
 # M1 durable local audit storage for host enforcement records (see src/host/audit.rs)
-airhand-audit = { path = "../../crates/airhand-audit" }
+rete-audit = { path = "../../crates/rete-audit" }
 # M1 host enforcement seam: approval grant ledger and verified approval outcomes (see src/host/m1.rs)
-airhand-approval = { path = "../../crates/airhand-approval" }
+rete-approval = { path = "../../crates/rete-approval" }
 # M4 white-label build setting loader for brand update trust (see src/update/brand.rs)
-airhand-entitlement = { path = "../../crates/airhand-entitlement" }
-airhand-proto = { path = "../../crates/airhand-proto" }
+rete-entitlement = { path = "../../crates/rete-entitlement" }
+rete-proto = { path = "../../crates/rete-proto" }
 # RIV 收发共用 Hybrid；Core 由 Hybrid 引入。
 riv-hybrid = { git = "https://github.com/sqlpxc/riv", tag = "v0.1.2" }
 # 与中转服务器的连接、控制端会话，控制台的 WebSocket 协议（与网页控制台共用）
-airhand-link = { path = "../../crates/airhand-link" }
+rete-link = { path = "../../crates/rete-link" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

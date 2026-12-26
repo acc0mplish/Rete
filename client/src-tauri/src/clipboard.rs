@@ -18,14 +18,14 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use airhand_link::controller::Clip;
-use airhand_link::files::RemoteOffer;
-use airhand_proto::session::MAX_CLIPBOARD_TEXT;
+use rete_link::controller::Clip;
+use rete_link::files::RemoteOffer;
+use rete_proto::session::MAX_CLIPBOARD_TEXT;
 use tokio::sync::watch;
 use tracing::{debug, info, warn};
 
 /// 轮询间隔（被控端与控制端相同）
-pub const POLL: Duration = airhand_link::controller::CLIPBOARD_POLL;
+pub const POLL: Duration = rete_link::controller::CLIPBOARD_POLL;
 
 pub fn sequence() -> u32 {
     #[cfg(windows)]
@@ -525,7 +525,7 @@ impl ClipSync {
 }
 
 /// 控制端会话用它同步本机剪贴板（见 `airhand_link::controller::Frontend::Desktop`）
-impl airhand_link::controller::ClipboardSync for ClipSync {
+impl rete_link::controller::ClipboardSync for ClipSync {
     fn reset(&mut self) {
         *self = Self::new();
     }

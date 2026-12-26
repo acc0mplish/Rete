@@ -38,7 +38,7 @@ fi
 step "协议 + 链路库 + 服务器"
 cd "$ROOT"
 cargo test --quiet
-cargo build --quiet -p airhand-server
+cargo build --quiet -p rete-server
 
 step "网页控制台"
 cd "$ROOT/web"
@@ -60,8 +60,8 @@ fi
 
 step "端到端：真实服务器 + 被控端 + 协议级控制端"
 mkdir -p "$ROOT/target/e2e"
-AIRHAND_LISTEN=127.0.0.1:4433 AIRHAND_CERT="$ROOT/target/e2e/cert.pem" AIRHAND_KEY="$ROOT/target/e2e/key.pem" \
-  RUST_LOG=warn "$ROOT/target/debug/airhand-server" &
+RETE_LISTEN=127.0.0.1:4433 RETE_CERT="$ROOT/target/e2e/cert.pem" RETE_KEY="$ROOT/target/e2e/key.pem" \
+  RUST_LOG=warn "$ROOT/target/debug/rete-server" &
 SERVER=$!
 PIDS+=($SERVER)
 sleep 1

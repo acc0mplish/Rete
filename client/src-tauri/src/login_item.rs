@@ -23,7 +23,7 @@ use objc2_service_management::{SMAppService, SMAppServiceStatus};
 /// 启动、刷新和切换都在同一条后台串行队列里做，避免较慢的查询覆盖刚切换的结果。
 pub fn run_async(work: impl FnOnce() + Send + 'static) {
     static QUEUE: LazyLock<DispatchRetained<DispatchQueue>> =
-        LazyLock::new(|| DispatchQueue::new("app.airhand.login-item", None));
+        LazyLock::new(|| DispatchQueue::new("app.rete.login-item", None));
     QUEUE.exec_async(work);
 }
 
@@ -58,7 +58,7 @@ pub fn state() -> Option<State> {
 ///
 /// `interactive`：用户点了开关。要在系统设置里允许时直接打开那个页面（第一次运行时默认打开的那次不打开，免得吓人）
 pub fn set(on: bool, interactive: bool) -> Result<State, String> {
-    let before = state().ok_or("Airhand isn't running from an app bundle")?;
+    let before = state().ok_or("Rete isn't running from an app bundle")?;
     // 查一次就能决定做什么；只有实际登记 / 注销之后才需要再问系统。
     let after = match step(on, before) {
         Step::Nothing | Step::OpenSettings => before,
@@ -110,7 +110,7 @@ fn status() -> SMAppServiceStatus {
     unsafe { SMAppService::mainAppService().status() }
 }
 
-/// `…/Airhand.app/Contents/MacOS/airhand` → `…/Airhand.app`
+/// `…/Rete.app/Contents/MacOS/airhand` → `…/Rete.app`
 fn bundle_of(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent()?;
     let contents = macos.parent()?;
@@ -165,41 +165,41 @@ mod tests {
     fn finds_the_bundle() {
         let p = |s: &str| bundle_of(Path::new(s));
         assert_eq!(
-            p("/Applications/Airhand.app/Contents/MacOS/airhand"),
-            Some(PathBuf::from("/Applications/Airhand.app"))
+            p("/Applications/Rete.app/Contents/MacOS/airhand"),
+            Some(PathBuf::from("/Applications/Rete.app"))
         );
         // 开发时直接运行的可执行文件
         assert_eq!(p("/Users/me/airhand/target/release/airhand"), None);
-        assert_eq!(p("/Applications/Airhand/Contents/MacOS/airhand"), None);
-        assert_eq!(p("/x/Airhand.app/Contents/Resources/airhand"), None);
+        assert_eq!(p("/Applications/Rete/Contents/MacOS/airhand"), None);
+        assert_eq!(p("/x/Rete.app/Contents/Resources/airhand"), None);
         assert_eq!(p("airhand"), None);
     }
 
     #[test]
     fn only_from_the_applications_folder() {
         let home = Some(Path::new("/Users/me"));
-        assert!(installed(Path::new("/Applications/Airhand.app"), home));
+        assert!(installed(Path::new("/Applications/Rete.app"), home));
         assert!(installed(
-            Path::new("/Applications/Tools/Airhand.app"),
+            Path::new("/Applications/Tools/Rete.app"),
             home
         ));
         assert!(installed(
-            Path::new("/Users/me/Applications/Airhand.app"),
+            Path::new("/Users/me/Applications/Rete.app"),
             home
         ));
         // 下载目录、磁盘映像、系统挪到临时位置运行的
         assert!(!installed(
-            Path::new("/Users/me/Downloads/Airhand.app"),
+            Path::new("/Users/me/Downloads/Rete.app"),
             home
         ));
-        assert!(!installed(Path::new("/Volumes/Airhand/Airhand.app"), home));
+        assert!(!installed(Path::new("/Volumes/Rete/Rete.app"), home));
         assert!(!installed(
-            Path::new("/private/var/folders/ab/T/AppTranslocation/X/d/Airhand.app"),
+            Path::new("/private/var/folders/ab/T/AppTranslocation/X/d/Rete.app"),
             home
         ));
-        assert!(!installed(Path::new("/ApplicationsX/Airhand.app"), home));
+        assert!(!installed(Path::new("/ApplicationsX/Rete.app"), home));
         assert!(!installed(
-            Path::new("/Users/me/Applications/Airhand.app"),
+            Path::new("/Users/me/Applications/Rete.app"),
             None
         ));
     }

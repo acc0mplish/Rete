@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Tauri CLI wrapper that forwards --config for the effective build identity.
 //
-// When AIRHAND_WHITE_LABEL_CONFIG is set, the white-label build setting is
+// When RETE_WHITE_LABEL_CONFIG (or legacy AIRHAND_WHITE_LABEL_CONFIG) is set, the white-label build setting is
 // validated through the M4 loader and its generated Tauri override is passed
 // to `tauri build` / `tauri dev`. Otherwise the checked-in base desktop build
 // identity (`client/build-identity.json`) is validated and its override is
@@ -19,13 +19,14 @@ import {
   ensureProfileFeature,
   generateWhiteLabel,
   profileInfoPlistConfigs,
+  readCompatEnv,
   resolveBuildProfile,
   shellArgsForPlatform,
   tauriArgs,
 } from "./white-label.mjs";
 
 const clientDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const rawConfig = process.env.AIRHAND_WHITE_LABEL_CONFIG?.trim();
+const rawConfig = readCompatEnv(process.env, "WHITE_LABEL_CONFIG")?.trim();
 const originalArgs = process.argv.slice(2);
 let args = originalArgs;
 let profile = "full";
@@ -37,7 +38,7 @@ try {
     loaded = generateWhiteLabel({
       clientDir,
       configPathRaw: rawConfig,
-      buildRootRaw: process.env.AIRHAND_WHITE_LABEL_ROOT,
+      buildRootRaw: readCompatEnv(process.env, "WHITE_LABEL_ROOT"),
     });
     // The emitted plan profile is authoritative; resolveBuildProfile rejects
     // feature/env conflicts instead of mixing Rust, frontend and plist profiles.
@@ -70,8 +71,8 @@ try {
 // The Tauri beforeBuildCommand runs the frontend profile build; keep the
 // frontend environment and Cargo profile feature on the same authoritative
 // profile resolved above.
-buildEnv.AIRHAND_PROFILE = profile;
-buildEnv.AIRHAND_BUILD_PROFILE = profile;
+buildEnv.RETE_PROFILE = profile;
+buildEnv.RETE_BUILD_PROFILE = profile;
 const bin = process.platform === "win32" ? "tauri.cmd" : "tauri";
 const env = {
   ...buildEnv,

@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::time::Instant;
 
-use airhand_proto::session::{
+use rete_proto::session::{
     VirtualDisplaySettings as Settings, VirtualDisplayState as State,
     VirtualDisplayStatus as Status, VirtualLayoutStatus, VirtualMonitor, valid_virtual_layout,
 };

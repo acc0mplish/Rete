@@ -11,7 +11,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use airhand_proto::session::CursorShape;
+use rete_proto::session::CursorShape;
 use anyhow::{Context, Result, anyhow, bail};
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;

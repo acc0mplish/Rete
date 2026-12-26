@@ -5,7 +5,7 @@ import { brandDisplayName } from "./branding.ts";
 import { entitlementView, type EntitlementView } from "./entitlement.ts";
 import type { ModuleMsgKey } from "./module-i18n.ts";
 
-export const FALLBACK_PRODUCT_NAME = "Airhand";
+export const FALLBACK_PRODUCT_NAME = "Rete";
 export const MISSING_ATTRIBUTION = "—";
 
 export type AppInfoIdentifier =

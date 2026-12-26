@@ -9,21 +9,21 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use tokio::sync::watch;
 
-use airhand_approval::{
+use rete_approval::{
     ApprovalGrantBinding, ApprovalGrantOutcome, AuditError, CancelVerdict, Ed25519Crypto,
     GrantLedger, RemoteApprovalOutcome,
 };
-use airhand_link::enforcement::EnforcementHub;
-use airhand_link::host::{Admitted, Gate, HostLimits, Pairing, PairingState, PairingStore};
-use airhand_link::secure::{Identity, PairingAttempt, hex};
-use airhand_module::constraints::Timestamp;
-use airhand_module::decision::{Decision, StalePolicyState};
-use airhand_module::identity::{IdentityCrypto, derive_device_id};
-use airhand_module::policy::{
+use rete_link::enforcement::EnforcementHub;
+use rete_link::host::{Admitted, Gate, HostLimits, Pairing, PairingState, PairingStore};
+use rete_link::secure::{Identity, PairingAttempt, hex};
+use rete_module::constraints::Timestamp;
+use rete_module::decision::{Decision, StalePolicyState};
+use rete_module::identity::{IdentityCrypto, derive_device_id};
+use rete_module::policy::{
     PolicyEnforcementRequest, PolicyEvaluationRequest, PolicyVerifyContext, ReceiveOutcome,
 };
-use airhand_module::reason::ReasonCode;
-use airhand_proto::handshake::PublicKey;
+use rete_module::reason::ReasonCode;
+use rete_proto::handshake::PublicKey;
 use tracing::{info, warn};
 
 use super::lifecycle::{self, LifecycleDispatcher};
@@ -410,21 +410,21 @@ impl DesktopGate {
     pub fn admitted(&self, session_id: u64, ip: std::net::IpAddr, a: &Admitted) {
         let peer = derive_device_id(
             &Ed25519Crypto,
-            &airhand_module::identity::PublicKey::from_bytes(a.key),
+            &rete_module::identity::PublicKey::from_bytes(a.key),
         );
         self.m1.register_session_peer(session_id, peer);
         self.hub.send_modify(|s| {
             s.host.controllers.push(crate::status::Controller {
                 session_id,
-                peer: airhand_proto::signal::Peer {
+                peer: rete_proto::signal::Peer {
                     name: a.name.clone(),
                     ip,
                 },
                 safety: Some(a.safety.clone()),
-                terminal: a.mode == airhand_proto::handshake::SessionMode::Terminal,
-                application: a.mode == airhand_proto::handshake::SessionMode::Application,
-                extension: matches!(a.mode, airhand_proto::handshake::SessionMode::Extension(_)),
-                view_only: a.mode == airhand_proto::handshake::SessionMode::ViewOnly,
+                terminal: a.mode == rete_proto::handshake::SessionMode::Terminal,
+                application: a.mode == rete_proto::handshake::SessionMode::Application,
+                extension: matches!(a.mode, rete_proto::handshake::SessionMode::Extension(_)),
+                view_only: a.mode == rete_proto::handshake::SessionMode::ViewOnly,
             });
         });
     }
@@ -488,13 +488,13 @@ impl Gate for DesktopGate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airhand_link::host::pairing::MAX_FAILURES;
-    use airhand_module::reason::ReasonCode;
+    use rete_link::host::pairing::MAX_FAILURES;
+    use rete_module::reason::ReasonCode;
 
     /// 名额被占满时，真的握手也被拒绝，控制端不会出现在托盘的列表里；名额放掉之后暂停配对，托盘里看得到
     #[tokio::test]
     async fn reserved_pairing_budget_rejects_a_real_handshake_without_publishing_a_controller() {
-        use airhand_link::secure::{
+        use rete_link::secure::{
             InitiatorParams, ResponderParams, controller_intro, initiate, respond,
         };
         let hub = crate::status::new_hub();
@@ -540,8 +540,8 @@ mod tests {
             .err()
             .expect("a sixth concurrent attempt must be refused");
         assert_eq!(
-            error.downcast_ref::<airhand_link::Problem>(),
-            Some(&airhand_link::Problem::PairingUnavailable)
+            error.downcast_ref::<rete_link::Problem>(),
+            Some(&rete_link::Problem::PairingUnavailable)
         );
         assert!(host.is_err());
         assert!(hub.borrow().host.controllers.is_empty());
@@ -596,10 +596,10 @@ mod tests {
     fn denied_supervisor(
         enforcement: &Arc<EnforcementHub>,
         session_id: u64,
-    ) -> Vec<airhand_link::enforcement::SubsessionTermination> {
-        use airhand_link::enforcement::{ModuleKey, SnapshotSupervisor};
-        use airhand_module::constraints::Constraints;
-        use airhand_module::decision::Decision;
+    ) -> Vec<rete_link::enforcement::SubsessionTermination> {
+        use rete_link::enforcement::{ModuleKey, SnapshotSupervisor};
+        use rete_module::constraints::Constraints;
+        use rete_module::decision::Decision;
         let sink = enforcement.audit_sink().expect("audit sink wired");
         let mut supervisor = SnapshotSupervisor::new(session_id, Some(sink));
         supervisor.capture(
@@ -627,7 +627,7 @@ mod tests {
         assert_eq!(terminations[0].audit_error, None);
 
         let bytes = std::fs::read(&audit_path).unwrap();
-        let verification = airhand_audit::verify_bytes(&bytes);
+        let verification = rete_audit::verify_bytes(&bytes);
         assert!(verification.valid, "{:?}", verification.failures);
         assert_eq!(verification.complete_frames, 1);
         assert_eq!(verification.last_reason, ReasonCode::DisabledLocal.as_u8());
@@ -667,7 +667,7 @@ mod tests {
             enforcement_with_audit_path(&audit_path),
             &audit_path,
         );
-        let grants_path = airhand_audit::grant_ledger_path(&audit_path);
+        let grants_path = rete_audit::grant_ledger_path(&audit_path);
         assert!(
             grants_path.exists(),
             "startup must open grants.log beside audit.log"
@@ -720,7 +720,7 @@ mod tests {
         // A corrupt persisted ledger fails closed at gate startup.
         let corrupt_dir = TestDir::new("ledger-corrupt");
         let corrupt_audit = corrupt_dir.0.join("audit.log");
-        let corrupt_grants = airhand_audit::grant_ledger_path(&corrupt_audit);
+        let corrupt_grants = rete_audit::grant_ledger_path(&corrupt_audit);
         std::fs::write(&corrupt_grants, b"\x00\x00\x00\x05garbage").unwrap();
         let hub = crate::status::new_hub();
         let gate = DesktopGate::load_with_enforcement_and_audit_path(
@@ -807,11 +807,11 @@ mod tests {
     #[cfg(not(feature = "test-no-terminal"))]
     #[tokio::test]
     async fn forgetting_paired_controllers_kills_terminals_and_forbids_resume() {
-        use airhand_link::host::queue;
-        use airhand_link::host::{Pty, PtyControl, Shells, SpawnError, TermHost};
-        use airhand_proto::framing;
-        use airhand_proto::session::HostMsg;
-        use airhand_proto::terminal::{Resume, TermEvent, TermRequest, TermSize};
+        use rete_link::host::queue;
+        use rete_link::host::{Pty, PtyControl, Shells, SpawnError, TermHost};
+        use rete_proto::framing;
+        use rete_proto::session::HostMsg;
+        use rete_proto::terminal::{Resume, TermEvent, TermRequest, TermSize};
         use std::sync::atomic::{AtomicBool, Ordering};
 
         let _lock = TERMINAL_STATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -928,7 +928,7 @@ mod tests {
             failed[..],
             [TermEvent::Failed {
                 id: 1,
-                error: airhand_proto::terminal::TermError::Expired,
+                error: rete_proto::terminal::TermError::Expired,
                 ..
             }]
         ));
@@ -942,8 +942,8 @@ mod tests {
         #[cfg(not(feature = "test-no-terminal"))]
         let _terminal = TERMINAL_STATE.lock().unwrap_or_else(|e| e.into_inner());
 
-        use airhand_module::constraints::Constraints;
-        use airhand_module::reason::ReasonCode;
+        use rete_module::constraints::Constraints;
+        use rete_module::reason::ReasonCode;
 
         let hub = crate::status::new_hub();
         let gate = DesktopGate::load_for_test(hub);
@@ -998,13 +998,13 @@ mod tests {
         #[cfg(not(feature = "test-no-terminal"))]
         let _terminal = TERMINAL_STATE.lock().unwrap_or_else(|e| e.into_inner());
 
-        use airhand_link::enforcement::EnforcementSignal;
-        use airhand_module::constraints::Constraints;
-        use airhand_module::decision::{
+        use rete_link::enforcement::EnforcementSignal;
+        use rete_module::constraints::Constraints;
+        use rete_module::decision::{
             ApprovalRequest, Approver, Decision, ParamsHash, PeerKeyHash,
         };
-        use airhand_module::identity::OrgId;
-        use airhand_module::manifest::ModuleId;
+        use rete_module::identity::OrgId;
+        use rete_module::manifest::ModuleId;
 
         let dir = TestDir::new("gate-consume-pending");
         let audit_path = dir.0.join("audit.log");
@@ -1063,7 +1063,7 @@ mod tests {
 
     #[test]
     fn gate_end_session_prunes_session_scoped_m1_state() {
-        use airhand_module::constraints::Constraints;
+        use rete_module::constraints::Constraints;
 
         let dir = TestDir::new("gate-end-session");
         let audit_path = dir.0.join("audit.log");
@@ -1124,7 +1124,7 @@ mod tests {
     #[cfg(not(feature = "test-no-terminal"))]
     #[test]
     fn terminal_toggle_dispatches_enable_and_disable_hooks_once_per_transition() {
-        use airhand_module::manifest::{LifecycleHook, ModuleId};
+        use rete_module::manifest::{LifecycleHook, ModuleId};
 
         let _lock = TERMINAL_STATE.lock().unwrap_or_else(|e| e.into_inner());
         struct Restore(bool);
@@ -1153,7 +1153,7 @@ mod tests {
         super::super::terminal::set_allowed_with_lifecycle(false, &dispatcher);
         assert_eq!(
             sink.take(),
-            vec![airhand_module::lifecycle::LifecycleHookInvocation {
+            vec![rete_module::lifecycle::LifecycleHookInvocation {
                 module: ModuleId::new("terminal"),
                 hook: LifecycleHook::OnDisable,
             }]
@@ -1163,7 +1163,7 @@ mod tests {
         super::super::terminal::set_allowed_with_lifecycle(true, &dispatcher);
         assert_eq!(
             sink.take(),
-            vec![airhand_module::lifecycle::LifecycleHookInvocation {
+            vec![rete_module::lifecycle::LifecycleHookInvocation {
                 module: ModuleId::new("terminal"),
                 hook: LifecycleHook::OnEnable,
             }]
@@ -1172,7 +1172,7 @@ mod tests {
 
     #[test]
     fn view_only_toggle_dispatches_session_view_only_hooks_once_per_transition() {
-        use airhand_module::manifest::{LifecycleHook, ModuleId};
+        use rete_module::manifest::{LifecycleHook, ModuleId};
 
         let previous = *super::VIEW_ONLY.borrow();
         struct Restore(bool);
@@ -1203,7 +1203,7 @@ mod tests {
         gate.set_view_only(false);
         assert_eq!(
             sink.take(),
-            vec![airhand_module::lifecycle::LifecycleHookInvocation {
+            vec![rete_module::lifecycle::LifecycleHookInvocation {
                 module: ModuleId::new("session.view-only"),
                 hook: LifecycleHook::OnDisable,
             }]
@@ -1213,7 +1213,7 @@ mod tests {
         gate.set_view_only(true);
         assert_eq!(
             sink.take(),
-            vec![airhand_module::lifecycle::LifecycleHookInvocation {
+            vec![rete_module::lifecycle::LifecycleHookInvocation {
                 module: ModuleId::new("session.view-only"),
                 hook: LifecycleHook::OnEnable,
             }]

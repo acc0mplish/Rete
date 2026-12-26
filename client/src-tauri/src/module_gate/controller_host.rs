@@ -103,7 +103,7 @@ pub mod terminal {
     /// Chunk shape returned by the local terminal reader (command disabled in controller builds).
     #[derive(serde::Serialize, serde::Deserialize)]
     pub(crate) struct TerminalChunk {
-        pub size: airhand_proto::terminal::TermSize,
+        pub size: rete_proto::terminal::TermSize,
         pub offset: u64,
         pub data: String,
         pub more: bool,
@@ -351,7 +351,7 @@ pub mod x11 {
 /// Camera host surface used by the controller console's screen-camera toggle.
 #[cfg(any(windows, target_os = "linux"))]
 pub mod camera {
-    use airhand_proto::session::CameraState;
+    use rete_proto::session::CameraState;
     use bytes::Bytes;
 
     pub(crate) const SUPPORTED: bool = false;

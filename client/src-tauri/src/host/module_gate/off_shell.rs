@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use airhand_link::host::shell_off::LocalTerm;
+use rete_link::host::shell_off::LocalTerm;
 use tokio::sync::watch;
 
 /// Empty terminal status list holder.

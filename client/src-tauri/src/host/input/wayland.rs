@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use airhand_proto::session::{DisplayInfo, InputEvent};
+use rete_proto::session::{DisplayInfo, InputEvent};
 use anyhow::Result;
 use glib::{ToVariant, Variant};
 

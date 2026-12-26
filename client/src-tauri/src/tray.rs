@@ -21,7 +21,7 @@ use tauri::{AppHandle, Wry};
 use crate::Action;
 use crate::status::{AppStatus, AwdlView};
 use crate::update::{UpdateProblem, UpdateState, UpdateStatus};
-use airhand_link::ServerState;
+use rete_link::ServerState;
 
 const TRAY_ID: &str = "airhand";
 static ICON_PNG: &[u8] = include_bytes!("../icons/tray.png");
@@ -155,7 +155,7 @@ fn headline(st: &AppStatus) -> String {
     }
     match (&st.host.server, st.host.code) {
         (ServerState::Connected, Some(code)) => {
-            let code = airhand_proto::format_code(code);
+            let code = rete_proto::format_code(code);
             tr!("控制码  {code}", "Control code  {code}")
         }
         (ServerState::Connected, None) | (ServerState::Connecting, _) => {
@@ -194,7 +194,7 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
             "attention",
             tr!(
                 "⚠ 有需要处理的问题，打开 Airhand 查看",
-                "⚠ Something needs your attention, open Airhand"
+                "⚠ Something needs your attention, open Rete"
             ),
         )?)?;
     }

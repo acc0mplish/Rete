@@ -1,19 +1,21 @@
 //! 发布者在 CI 签名（.github/scripts/sign-update.mjs）。GitHub API 只用于发现候选版本。
 //! 不信任镜像给出的链接、大小或摘要；验签后从仓库、版本和本机平台重建下载地址。
 //!
-//! White-label builds add optional signed brand fields to the same
-//! `airhand-update-v1` P-256 JSON envelope (`brand_id`, `profile`, `channel`,
-//! `signing_key_id`). Base manifests keep the original shape and the update
-//! asset template from `client/build-identity.json`
-//! (`Airhand_<version>_<profile>_<target>`; legacy `Airhand_<version>_<target>`
-//! remains accepted by `full` builds); branded manifests must match the
-//! embedded white-label build setting and the brand's registered update key.
+//! White-label builds add optional signed brand fields to the same P-256 JSON
+//! envelope (`brand_id`, `profile`, `channel`, `signing_key_id`). The new
+//! manifest format is `rete-update-v1`; legacy `airhand-update-v1` envelopes
+//! are still accepted for one major. Base manifests keep the original shape
+//! and the update asset template from `client/build-identity.json`
+//! (`Rete_<version>_<profile>_<target>`; legacy `Rete_<version>_<target>`
+//! and `Airhand_<version>_<profile|profile-less>_<target>` aliases remain
+//! accepted for the compiled profile and `full`); branded manifests must match
+//! the embedded white-label build setting and the brand's registered update key.
 
 use std::collections::HashMap;
 
-use airhand_module::entitlement::UpdateArtifact;
-use airhand_module::identity::KeyId;
-use airhand_module::profile::Profile;
+use rete_module::entitlement::UpdateArtifact;
+use rete_module::identity::KeyId;
+use rete_module::profile::Profile;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ring::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
 use serde::Deserialize;
@@ -21,10 +23,10 @@ use serde::Deserialize;
 use super::brand::{self, BrandTrust, BrandTrustError, p256_point_from_spki};
 use super::{Asset, Release};
 
-pub(super) const PUBLIC_KEY: Option<&str> = match option_env!("AIRHAND_UPDATE_PUBLIC_KEY") {
-    Some(k) if !k.is_empty() => Some(k),
-    _ => None,
-};
+pub(super) const PUBLIC_KEY: Option<&str> = crate::env_compat::pick_build(
+    option_env!("RETE_UPDATE_PUBLIC_KEY"),
+    option_env!("AIRHAND_UPDATE_PUBLIC_KEY"),
+);
 
 #[derive(Deserialize)]
 struct Envelope {
@@ -103,7 +105,7 @@ pub(super) fn verify_with(
         .verify(envelope.payload.as_bytes(), &signature)
         .ok()?;
     let signed: Manifest = serde_json::from_str(&envelope.payload).ok()?;
-    if signed.format != "airhand-update-v1"
+    if !matches!(signed.format.as_str(), "rete-update-v1" | "airhand-update-v1")
         || signed.repo != repo
         || signed.version != candidate.version
         || signed.prerelease != candidate.prerelease
@@ -117,7 +119,7 @@ pub(super) fn verify_with(
             let profile = Profile::parse(signed.profile.as_deref()?).ok()?;
             let channel = signed.channel.as_deref()?;
             let signing_key_id =
-                airhand_entitlement::hex::decode_fixed::<16>(signed.signing_key_id.as_deref()?)
+                rete_entitlement::hex::decode_fixed::<16>(signed.signing_key_id.as_deref()?)
                     .map(KeyId::from_bytes)?;
             let name = trust.render_asset_name(&version, suffix)?;
             let file = signed.assets.get(&name)?;
@@ -169,7 +171,7 @@ pub(super) fn verify_with(
             url: format!("{proxy}{releases}/download/v{version}/{name}"),
             name,
             size: file.size,
-            sha256: Some(airhand_link::secure::unhex32(&file.sha256)?),
+            sha256: Some(rete_link::secure::unhex32(&file.sha256)?),
             sums: None,
         },
         version,

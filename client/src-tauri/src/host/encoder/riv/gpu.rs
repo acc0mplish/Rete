@@ -1,7 +1,7 @@
 //! Windows x64：沿用采集设备，不把桌面跨显卡搬到另一块 GPU。
 //! RIV 在纹理上分析变化，按需读回无损区域，视频部分由 NVENC 编码。
 
-use airhand_proto::session::{Codec, EncoderInfo};
+use rete_proto::session::{Codec, EncoderInfo};
 use anyhow::{Result, bail, ensure};
 use riv_gpu::d3d11::{Device, Stream, StreamConfig};
 use riv_hybrid::{Size, VideoSet};
@@ -141,7 +141,7 @@ mod tests {
     use super::*;
     use crate::host::capture::{D3dSource, FramePool, create_device, hardware_adapters};
     use crate::host::encoder::Encoder;
-    use airhand_proto::session::QualitySettings;
+    use rete_proto::session::QualitySettings;
     use openh264::formats::YUVSource;
     use riv_hybrid::{HEADER, Mode, Partition, Region, Session, SurfaceReceiver, Video};
     use std::sync::Arc;
@@ -279,7 +279,7 @@ mod tests {
                 }
                 let mut out = Vec::new();
                 decode(
-                    &airhand_proto::media::VideoHeader {
+                    &rete_proto::media::VideoHeader {
                         codec: Codec::Riv,
                         width: 640,
                         height: 360,

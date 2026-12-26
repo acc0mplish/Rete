@@ -22,11 +22,11 @@ mod unix;
 use std::net::IpAddr;
 use std::sync::{Arc, LazyLock, OnceLock};
 
-use airhand_link::host::{
+use rete_link::host::{
     Acks, Admitted, Outbox, Platform, Pty, Request, Shells, SpawnError, Start, TermHost,
 };
-use airhand_proto::session::{ByeReason, HostHello, HostMsg};
-use airhand_proto::terminal::{TermError, TermSize};
+use rete_proto::session::{ByeReason, HostHello, HostMsg};
+use rete_proto::terminal::{TermError, TermSize};
 use anyhow::Result;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -80,10 +80,10 @@ pub(crate) fn set_allowed_with_lifecycle(
     let previous = ALLOWED.send_replace(on);
     if !on {
         super::gate::enforcement().send(
-            airhand_link::enforcement::EnforcementSignal::LocalRuntimeDisabled {
+            rete_link::enforcement::EnforcementSignal::LocalRuntimeDisabled {
                 session_id: None,
                 module: "terminal".to_owned(),
-                now: airhand_link::enforcement::unix_now(),
+                now: rete_link::enforcement::unix_now(),
             },
         );
         kill_all();

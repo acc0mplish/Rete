@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-use airhand_proto::session::{CursorVisibility, InputEvent, MouseButton};
+use rete_proto::session::{CursorVisibility, InputEvent, MouseButton};
 use tokio::sync::mpsc;
 use wayland_client::Connection;
 

@@ -15,7 +15,7 @@ import { AvSync, type AvSyncStats } from "./avsync";
 import type { Area, EnhanceLevel } from "./enhance";
 import type { VideoRect } from "./console";
 import * as media from "./media";
-import { MicEncoder } from "virtual:airhand-mic-encoder";
+import { MicEncoder } from "virtual:rete-mic-encoder";
 import { VideoPlayer } from "./video";
 import { installRiv } from "./riv";
 import { supportedWebDecoders } from "./codec";
@@ -208,7 +208,7 @@ const views = new Map<number, View>();
 const chans = new Map<number, Chan>();
 
 // 仅开发模式：方便用 DevTools / 自动化脚本查看画面的状态（例如 scripts/measure-avsync.mjs），和页面的 __airhand 一样
-if (import.meta.env.DEV) Object.assign(self, { __airhand: { views } });
+if (import.meta.env.DEV) Object.assign(self, { __rete: { views } });
 
 function post(m: FromWorker, transfer: Transferable[] = []) {
   self.postMessage(m, { transfer });

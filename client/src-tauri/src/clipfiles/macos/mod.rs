@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::thread::JoinHandle;
 
-use airhand_link::files::RemoteOffer;
+use rete_link::files::RemoteOffer;
 use anyhow::Result;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSAlert, NSModalResponseOK, NSOpenPanel};

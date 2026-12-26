@@ -17,7 +17,7 @@ const HAN = /[\u3400-\u4dbf\u4e00-\u9fff]/;
 
 const baseApp = {
   version: "0.5.7",
-  productName: "Airhand",
+  productName: "Rete",
   manufacturer: "sqlpxc",
   mitCopyright: "Copyright (c) 2026 sqlpxc",
   mitLicenseNotice: "MIT",

@@ -259,7 +259,7 @@ impl Listener {
             listener.first = Some(
                 tokio::time::timeout(Duration::from_secs(5), listener.accept())
                     .await
-                    .context("no Airhand tray in this session")?,
+                    .context("no Rete tray in this session")?,
             );
         }
         Ok(listener)
@@ -286,7 +286,7 @@ impl Listener {
             if is_tray(&client) {
                 return client;
             }
-            warn!("rejected a pipe client that isn't this session's Airhand tray");
+            warn!("rejected a pipe client that isn't this session's Rete tray");
         }
     }
 
@@ -677,7 +677,7 @@ async fn run(
             && matches!(state, super::State::Missing | super::State::Stopped)
             && !super::QUITTING.load(std::sync::atomic::Ordering::Acquire)
         {
-            info!(?state, "the Airhand service stopped");
+            info!(?state, "the Rete service stopped");
             on_stopped();
             return;
         }
@@ -746,7 +746,7 @@ pub(super) fn open_pipe(name: &str, check_owner: bool) -> std::io::Result<NamedP
         unsafe {
             let _ = CloseHandle(handle);
         }
-        warn!("{name} isn't served by Airhand, ignoring it");
+        warn!("{name} isn't served by Rete, ignoring it");
         return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
     }
     unsafe { NamedPipeClient::from_raw_handle(handle.0) }

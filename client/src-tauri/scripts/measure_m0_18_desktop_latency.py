@@ -7,7 +7,7 @@ trees, builds and runs 100 measured samples + 10 warmup per revision on the same
 machine, and writes a JSON artifact with every raw sample, per-sample first real
 video frame verification, and an explicit <= 1 RTT judgement.
 
-Frozen scenario (matches the synthetic airhand-link measurement):
+Frozen scenario (matches the synthetic rete-link measurement):
   * fresh delayed QUIC connection per sample (connection/TLS before timing)
   * one-way UDP relay delay 10 ms (Ping/Pong RTT measured per sample)
   * latency = controller establish start -> first HostMsg::Hello
@@ -15,7 +15,7 @@ Frozen scenario (matches the synthetic airhand-link measurement):
   * repeated 100-sample runs, alternating revision order to reduce drift bias
 
 Real Desktop path:
-  * drives the real Desktop Platform through airhand_link::host::serve
+  * drives the real Desktop Platform through rete_link::host::serve
   * SessionMode::ViewOnly keeps pre-Hello Desktop work identical while avoiding
     input injection, privacy curtain, and control-only side effects
   * every sample must receive a first video packet produced by real screen
@@ -112,12 +112,12 @@ def run_one(
     env["CARGO_TARGET_DIR"] = str(tree / "target")
     env.update(
         {
-            "AIRHAND_BENCH_LABEL": label,
-            "AIRHAND_BENCH_SAMPLES": str(samples),
-            "AIRHAND_BENCH_WARMUP": str(warmup),
-            "AIRHAND_BENCH_DELAY_MS": str(delay_ms),
-            "AIRHAND_BENCH_VIDEO_TIMEOUT_MS": str(video_timeout_ms),
-            "AIRHAND_BENCH_RAW": str(raw_path),
+            "RETE_BENCH_LABEL": label,
+            "RETE_BENCH_SAMPLES": str(samples),
+            "RETE_BENCH_WARMUP": str(warmup),
+            "RETE_BENCH_DELAY_MS": str(delay_ms),
+            "RETE_BENCH_VIDEO_TIMEOUT_MS": str(video_timeout_ms),
+            "RETE_BENCH_RAW": str(raw_path),
         }
     )
     cmd = [

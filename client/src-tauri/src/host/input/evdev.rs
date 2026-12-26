@@ -18,8 +18,8 @@ pub fn keysym(c: char) -> Option<u32> {
 /// 一格 120；换方向时丢弃反方向的余量。
 pub const WHEEL_STEP: i32 = 120;
 
-pub fn button(button: airhand_proto::session::MouseButton) -> Option<u32> {
-    use airhand_proto::session::MouseButton::*;
+pub fn button(button: rete_proto::session::MouseButton) -> Option<u32> {
+    use rete_proto::session::MouseButton::*;
     Some(match button {
         Left => 0x110,
         Right => 0x111,

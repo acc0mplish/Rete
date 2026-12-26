@@ -4,9 +4,9 @@ use std::io::Cursor;
 use std::sync::Weak;
 use std::sync::atomic::AtomicU64;
 
-use airhand_link::controller::Clip;
-use airhand_link::files::{RemoteFile, RemoteOffer};
-use airhand_proto::files::MAX_CLIPBOARD_PNG;
+use rete_link::controller::Clip;
+use rete_link::files::{RemoteFile, RemoteOffer};
+use rete_proto::files::MAX_CLIPBOARD_PNG;
 use arboard::ImageData;
 use tokio::sync::watch;
 

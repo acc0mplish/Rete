@@ -20,7 +20,7 @@ pub use hybrid::ignore_gpu_preference;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use airhand_proto::session::{CursorShape, DisplayInfo};
+use rete_proto::session::{CursorShape, DisplayInfo};
 use anyhow::{Context, Result, anyhow, bail};
 use windows::Win32::Foundation::{HMODULE, RECT};
 use windows::Win32::Graphics::Direct3D::{

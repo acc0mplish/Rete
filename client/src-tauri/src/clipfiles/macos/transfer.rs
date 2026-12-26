@@ -11,8 +11,8 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use airhand_link::files::RemoteOffer;
-use airhand_proto::files::{CHUNK, FileEntry, FileError, FileKind, MAX_TREE, valid_path};
+use rete_link::files::RemoteOffer;
+use rete_proto::files::{CHUNK, FileEntry, FileError, FileKind, MAX_TREE, valid_path};
 use anyhow::{Context, Result, ensure};
 
 use super::staging::{Stage, available_name, private_dir};

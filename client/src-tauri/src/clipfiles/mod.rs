@@ -16,8 +16,8 @@ pub mod macos;
 #[cfg(windows)]
 pub mod windows;
 
-use airhand_link::files::RemoteOffer;
-use airhand_proto::files::{FileEntry, FileKind};
+use rete_link::files::RemoteOffer;
+use rete_proto::files::{FileEntry, FileKind};
 
 #[cfg(any(windows, target_os = "linux"))]
 pub use blocking::{Source, SourceFile, apply_source};
@@ -26,8 +26,8 @@ pub use blocking::{Source, SourceFile, apply_source};
 #[cfg(any(windows, target_os = "linux"))]
 mod blocking {
     use super::*;
-    use airhand_link::files::RemoteFile;
-    use airhand_proto::files::FileError;
+    use rete_link::files::RemoteFile;
+    use rete_proto::files::FileError;
     use std::sync::Arc;
 
     /// 对方复制的文件从哪里取：一般就是会话里的 [`RemoteOffer`]；Windows 服务里的被控端（SYSTEM）把它交给托盘

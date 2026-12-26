@@ -15,7 +15,7 @@ use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use airhand_link::console::{self, MAX_MESSAGE, Setup, WsMessage};
+use rete_link::console::{self, MAX_MESSAGE, Setup, WsMessage};
 use futures_util::{SinkExt, StreamExt, future};
 use tauri::{AppHandle, Manager};
 use tokio::net::{TcpListener, TcpStream};
@@ -222,7 +222,7 @@ async fn connection(tcp: TcpStream, gate: Arc<Gate>, app: AppHandle) {
         #[cfg(not(target_os = "macos"))]
         video: None,
         local_decode: Some(console::LocalDecode {
-            codec: airhand_proto::session::Codec::Riv,
+            codec: rete_proto::session::Codec::Riv,
             open: riv_decoder,
         }),
     };
@@ -297,7 +297,7 @@ async fn screen_camera(
     h: u16,
 ) -> Result<(), tungstenite::Error> {
     use crate::host::camera::Camera;
-    use airhand_proto::session::CameraState;
+    use rete_proto::session::CameraState;
 
     let max = 1 + usize::from(w) * usize::from(h) * 4;
     let status = |s: CameraState| Message::Text(serde_json::to_string(&s).unwrap().into());
@@ -363,7 +363,7 @@ mod tests {
 
     #[test]
     fn riv_native_decoder_emits_a_patch_and_keeps_bad_records_out_of_the_webview() {
-        use airhand_proto::{media::VideoHeader, session::Codec};
+        use rete_proto::{media::VideoHeader, session::Codec};
         use base64::{Engine, engine::general_purpose::STANDARD};
         // 与 client/tests/riv.test.ts 共用的两条记录：独立黑屏、需要视频窗口的增量。
         let key = STANDARD

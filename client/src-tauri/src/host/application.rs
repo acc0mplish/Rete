@@ -5,8 +5,8 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use airhand_link::host::{Acks, Admitted, Flows, Platform, Request, Senders, Start};
-use airhand_proto::session::{
+use rete_link::host::{Acks, Admitted, Flows, Platform, Request, Senders, Start};
+use rete_proto::session::{
     AppWindow, ApplicationState as State, ByeReason, HostHello, HostMsg, QualitySettings,
     stricter_short,
 };

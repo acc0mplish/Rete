@@ -51,7 +51,7 @@ impl Window {
                     | WS_EX_TOPMOST
                     | WS_EX_TRANSPARENT,
                 w!("STATIC"),
-                w!("Airhand"),
+                w!("Rete"),
                 WS_POPUP,
                 d.x,
                 d.y,

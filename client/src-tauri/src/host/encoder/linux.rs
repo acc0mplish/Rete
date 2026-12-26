@@ -20,7 +20,7 @@ use std::str::FromStr as _;
 use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
-use airhand_proto::session::{Codec, EncoderInfo};
+use rete_proto::session::{Codec, EncoderInfo};
 use anyhow::{Context, Result, anyhow, bail};
 use gst::glib;
 use gst::prelude::*;
@@ -309,7 +309,7 @@ pub(crate) fn backend_order(pref: HwEncoderPref, owner: DisplayOwner) -> Vec<Bac
 }
 
 fn effective_pref() -> HwEncoderPref {
-    if let Ok(raw) = std::env::var("AIRHAND_HW_ENCODER") {
+    if let Ok(raw) = crate::env_compat::var("HW_ENCODER") {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
             if let Some(p) = HwEncoderPref::parse(trimmed) {
@@ -317,7 +317,7 @@ fn effective_pref() -> HwEncoderPref {
             }
             warn!(
                 value = trimmed,
-                "ignoring unknown AIRHAND_HW_ENCODER value (expected auto/vaapi/nvenc/software)"
+                "ignoring unknown RETE_HW_ENCODER value (expected auto/vaapi/nvenc/software)"
             );
         }
     }
@@ -325,7 +325,7 @@ fn effective_pref() -> HwEncoderPref {
 }
 
 fn effective_vaapi_device() -> Option<String> {
-    if let Ok(raw) = std::env::var("AIRHAND_VAAPI_DEVICE") {
+    if let Ok(raw) = crate::env_compat::var("VAAPI_DEVICE") {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
             return Some(trimmed.to_string());
@@ -2286,11 +2286,11 @@ mod tests {
     // ───────────────────────────── 实机硬件测试辅助与用例 ─────────────────────────────
     //
     // 实机测试默认不跑（`#[ignore]`，和仓库里其他依赖环境的测试一样），在有显卡的机器上这样跑：
-    //   AIRHAND_REQUIRE_HW_TEST=1 cargo test --lib host::encoder::linux -- --ignored --nocapture
+    //   RETE_REQUIRE_HW_TEST=1 cargo test --lib host::encoder::linux -- --ignored --nocapture
     // 设了 AIRHAND_REQUIRE_HW_TEST=1 时找不到硬件算失败，不跳过；解码校验要装 ffmpeg。
 
     fn require_hw() -> bool {
-        std::env::var("AIRHAND_REQUIRE_HW_TEST")
+        crate::env_compat::var("REQUIRE_HW_TEST")
             .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
     }
 
@@ -2474,14 +2474,14 @@ mod tests {
 
     /// 实机 VA-API 测试（H.264 / HEVC / AV1、≥30 帧防 iHD `ref-frames` 回归、非 4/16 对齐步长与色彩校验）。
     #[test]
-    #[ignore = "needs a VA-API GPU (AIRHAND_REQUIRE_HW_TEST=1 cargo test -- --ignored)"]
+    #[ignore = "needs a VA-API GPU (RETE_REQUIRE_HW_TEST=1 cargo test -- --ignored)"]
     fn vaapi_codecs_and_strides() {
         ensure_gst().unwrap();
         let nodes = discover_vaapi_nodes(None);
         if nodes.is_empty() {
             assert!(
                 !require_hw(),
-                "AIRHAND_REQUIRE_HW_TEST=1 but no VA-API render nodes found"
+                "RETE_REQUIRE_HW_TEST=1 but no VA-API render nodes found"
             );
             println!("No VA-API render nodes, skipping");
             return;
@@ -2500,7 +2500,7 @@ mod tests {
         if require_hw() {
             assert!(
                 ok_codecs.contains(&Codec::H264),
-                "AIRHAND_REQUIRE_HW_TEST=1 but VA-API H.264 failed"
+                "RETE_REQUIRE_HW_TEST=1 but VA-API H.264 failed"
             );
         }
         // 已可用的格式在非 4/16 对齐分辨率与 1440p 下必须全部通过（不再静默吞掉错误）
@@ -2520,7 +2520,7 @@ mod tests {
 
     /// 实机 NVENC 测试（H.264 / HEVC / 可选 AV1、非 4/16 对齐步长、无 IDR 软调码率、VBV 重设与色彩校验）。
     #[test]
-    #[ignore = "needs an NVIDIA GPU (AIRHAND_REQUIRE_HW_TEST=1 cargo test -- --ignored)"]
+    #[ignore = "needs an NVIDIA GPU (RETE_REQUIRE_HW_TEST=1 cargo test -- --ignored)"]
     fn nvenc_codecs_strides_and_zero_idr_bitrate_drop() {
         ensure_gst().unwrap();
         let mut ok_codecs = Vec::new();
@@ -2537,7 +2537,7 @@ mod tests {
         if ok_codecs.is_empty() {
             assert!(
                 !require_hw(),
-                "AIRHAND_REQUIRE_HW_TEST=1 but no NVENC codec succeeded"
+                "RETE_REQUIRE_HW_TEST=1 but no NVENC codec succeeded"
             );
             println!("No NVENC hardware encoder available, skipping");
             return;
@@ -2627,13 +2627,13 @@ mod tests {
 
     /// 实机 VA-API 滞回、HRD 缓冲与 AV1 READY→PLAYING 码率切换验证。
     #[test]
-    #[ignore = "needs a VA-API GPU (AIRHAND_REQUIRE_HW_TEST=1 cargo test -- --ignored)"]
+    #[ignore = "needs a VA-API GPU (RETE_REQUIRE_HW_TEST=1 cargo test -- --ignored)"]
     fn vaapi_bitrate_hysteresis_and_av1_ready_cycle() {
         ensure_gst().unwrap();
         let Ok(mut enc) = LinuxHwEncoder::new_vaapi(Codec::H264, 640, 360, 30, 8_000, None) else {
             assert!(
                 !require_hw(),
-                "AIRHAND_REQUIRE_HW_TEST=1 but VA-API H.264 unavailable"
+                "RETE_REQUIRE_HW_TEST=1 but VA-API H.264 unavailable"
             );
             return;
         };

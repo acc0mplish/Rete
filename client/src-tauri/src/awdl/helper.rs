@@ -35,7 +35,7 @@ pub const VERSION: u32 = 1;
 const GREETING: &str = "airhand-awdl ";
 
 /// 编译好的助手（见 build.rs 的 `awdl_helper`）
-pub static BINARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/airhand-awdl"));
+pub static BINARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/rete-awdl"));
 
 /// 等助手回话最多这么久（launchd 要先启动它）
 const ANSWER: Duration = Duration::from_secs(3);
@@ -234,14 +234,14 @@ if [ ! -d {TOOLS} ]; then
 fi
 new="{TOOLS}/.{LABEL}.$$"
 trap '/bin/rm -f "$new"' EXIT
-/usr/bin/base64 -D -o "$new" <<'AIRHAND_EOF'
+/usr/bin/base64 -D -o "$new" <<'RETE_EOF'
 {lines}
-AIRHAND_EOF
+RETE_EOF
 /usr/sbin/chown root:wheel "$new"
 /bin/chmod 755 "$new"
 /bin/mv -f "$new" {PROGRAM}
-/bin/cat > {PLIST} <<'AIRHAND_EOF'
-{plist}AIRHAND_EOF
+/bin/cat > {PLIST} <<'RETE_EOF'
+{plist}RETE_EOF
 /usr/sbin/chown root:wheel {PLIST}
 /bin/chmod 644 {PLIST}
 /bin/launchctl bootout system/{LABEL} 2>/dev/null || true
@@ -315,10 +315,10 @@ mod tests {
     fn install_script_carries_the_helper() {
         let script = install_script(b"\x00binary\xffcontent");
         let b64 = script
-            .split("<<'AIRHAND_EOF'\n")
+            .split("<<'RETE_EOF'\n")
             .nth(1)
             .unwrap()
-            .split("\nAIRHAND_EOF")
+            .split("\nRETE_EOF")
             .next()
             .unwrap()
             .replace('\n', "");
@@ -358,10 +358,10 @@ mod tests {
             assert!(ok, "{s:.200}");
         }
         let lines = install
-            .split("<<'AIRHAND_EOF'\n")
+            .split("<<'RETE_EOF'\n")
             .nth(1)
             .unwrap()
-            .split("\nAIRHAND_EOF")
+            .split("\nRETE_EOF")
             .next()
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
@@ -369,7 +369,7 @@ mod tests {
         let ok = Command::new("/bin/sh")
             .arg("-c")
             .arg(format!(
-                "/usr/bin/base64 -D -o \"$0\" <<'AIRHAND_EOF'\n{lines}\nAIRHAND_EOF\n"
+                "/usr/bin/base64 -D -o \"$0\" <<'RETE_EOF'\n{lines}\nRETE_EOF\n"
             ))
             .arg(&out)
             .status()

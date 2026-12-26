@@ -40,7 +40,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use airhand_proto::session::{CursorShape, CursorVisibility, DisplayInfo};
+use rete_proto::session::{CursorShape, CursorVisibility, DisplayInfo};
 use anyhow::{Result, anyhow};
 use tracing::{info, warn};
 
@@ -847,8 +847,8 @@ mod tests {
     async fn suspending_video_releases_capture_and_resumes_with_a_keyframe() {
         use super::super::pipeline::{Config, Pipeline};
         use super::*;
-        use airhand_link::{flow::Flow, host::queue};
-        use airhand_proto::{media::VideoHeader, session::QualitySettings};
+        use rete_link::{flow::Flow, host::queue};
+        use rete_proto::{media::VideoHeader, session::QualitySettings};
         use tokio::sync::mpsc;
 
         let settings = QualitySettings::default();

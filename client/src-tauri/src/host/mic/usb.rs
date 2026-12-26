@@ -18,8 +18,8 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use airhand_dock::{BackendKind, Dock, ErrorKind, Microphone, MicrophoneConfig, Plugged};
-use airhand_proto::media::AUDIO_SAMPLE_RATE;
-use airhand_proto::session::MicState;
+use rete_proto::media::AUDIO_SAMPLE_RATE;
+use rete_proto::session::MicState;
 use anyhow::{Result, bail};
 use tracing::{info, warn};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
@@ -45,7 +45,7 @@ const PRODUCT_ID: u16 = 0x0101;
 /// USB 序列号（见模块说明）。测试可以用 `AIRHAND_TEST_MIC_SERIAL` 换一个，当作这台电脑第一次插上它
 fn serial() -> String {
     #[cfg(test)]
-    if let Ok(s) = std::env::var("AIRHAND_TEST_MIC_SERIAL") {
+    if let Ok(s) = crate::env_compat::var("TEST_MIC_SERIAL") {
         return s;
     }
     if cfg!(test) {
@@ -395,8 +395,8 @@ mod tests {
     fn mic_reaches_airhand_microphone() {
         use crate::host::mic::wasapi::tests::Recorder;
         use crate::host::mic::{MicInput, MicSession, open as open_mic, tests::goertzel};
-        use airhand_link::host::MicSink;
-        use airhand_proto::media::{self, AudioHeader};
+        use rete_link::host::MicSink;
+        use rete_proto::media::{self, AudioHeader};
         use std::sync::Arc;
 
         let _ = tracing_subscriber::fmt()

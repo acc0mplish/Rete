@@ -12,8 +12,8 @@
 //!
 //! 形状按 [`CursorCache`] 的槽位发：一路刚开始归它管时把它的形状重发一遍（多半已经在控制端的槽位里了，只发引用）。
 
-use airhand_link::host::{CursorCache, Outbox, SendError};
-use airhand_proto::session::{CursorShape, CursorVisibility};
+use rete_link::host::{CursorCache, Outbox, SendError};
+use rete_proto::session::{CursorShape, CursorVisibility};
 
 /// 一个会话的光标：形状缓存，以及现在听哪一路（见模块说明）
 #[derive(Default)]
@@ -70,9 +70,9 @@ impl SharedCursor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airhand_link::host::queue;
-    use airhand_proto::framing;
-    use airhand_proto::session::HostMsg;
+    use rete_link::host::queue;
+    use rete_proto::framing;
+    use rete_proto::session::HostMsg;
 
     fn visibility(m: HostMsg) -> CursorVisibility {
         match m {

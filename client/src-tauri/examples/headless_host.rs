@@ -1,6 +1,6 @@
 //! 无界面被控端（开发调试用）：`cargo run --example headless_host`
-use airhand_lib::host::{HostCode, HostService};
-use airhand_lib::status;
+use rete_lib::host::{HostCode, HostService};
+use rete_lib::status;
 
 #[tokio::main]
 async fn main() {
@@ -9,7 +9,7 @@ async fn main() {
         .init();
     // 和正式的被控端一样：双显卡电脑上桌面复制要找对显卡，在用到 DXGI 之前
     #[cfg(windows)]
-    airhand_lib::host::capture::ignore_gpu_preference();
+    rete_lib::host::capture::ignore_gpu_preference();
     let hub = status::new_hub();
     let _host = HostService::start(hub.clone(), HostCode::default());
     let mut rx = hub.subscribe();

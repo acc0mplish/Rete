@@ -69,7 +69,7 @@ pub mod user {
 pub mod clip {
     use std::path::PathBuf;
 
-    use airhand_link::files::RemoteOffer;
+    use rete_link::files::RemoteOffer;
     use tauri::async_runtime::JoinHandle;
 
     pub fn copied_files() -> Option<Result<Option<Vec<PathBuf>>, arboard::Error>> {

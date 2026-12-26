@@ -64,7 +64,7 @@ export class AudioOutput {
     const { ctx, ready } = audioContext();
     await ready;
     if (gen !== this.gen) return;
-    const node = new AudioWorkletNode(ctx, "airhand-audio", {
+    const node = new AudioWorkletNode(ctx, "rete-audio", {
       numberOfInputs: 0,
       numberOfOutputs: 1,
       outputChannelCount: [AUDIO_CHANNELS],

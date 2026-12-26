@@ -3,7 +3,7 @@
 
 use std::io;
 
-use airhand_proto::session::{Codec, EncoderInfo};
+use rete_proto::session::{Codec, EncoderInfo};
 use anyhow::Result;
 use riv_hybrid::{AccessUnit, Budget, FramePacket, Region, Sender, Session, Size, Video, VideoSet};
 

@@ -1,5 +1,5 @@
 // Type declarations for the Vite-generated module route table (M0-25).
-declare module "virtual:airhand-module-routes" {
+declare module "virtual:rete-module-routes" {
   import type { ModuleId } from "../generated/moduleRegistry.ts";
   import type { ModuleEntryModule } from "./entry-types.ts";
   import type { ModuleRouteId } from "./route-catalog.ts";
@@ -19,7 +19,7 @@ declare module "virtual:airhand-module-routes" {
 // M0-20: the worker imports the controller microphone encoder through this
 // virtual boundary. Test builds excluding `media.mic` resolve a no-op stub so
 // no mic-only encoder code reaches the bundle.
-declare module "virtual:airhand-mic-encoder" {
+declare module "virtual:rete-mic-encoder" {
   export class MicEncoder {
     constructor(out: (packet: Uint8Array) => void);
     setPort(port: MessagePort | null): void;

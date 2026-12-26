@@ -9,12 +9,12 @@ set(OPUS_STATIC_RUNTIME ON CACHE BOOL "" FORCE)
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/aom/aom_encoder.h")
     # libaom 生成分派表需要 Perl，Git for Windows 自带，但一般不在 PATH 里。
-    find_program(AIRHAND_GIT git)
-    get_filename_component(GIT_BIN "${AIRHAND_GIT}" DIRECTORY)
+    find_program(RETE_GIT git)
+    get_filename_component(GIT_BIN "${RETE_GIT}" DIRECTORY)
     find_program(PERL_EXECUTABLE perl HINTS "${GIT_BIN}/../usr/bin")
     # 和 OpenH264 一样，开发机没有装汇编器时也能构建；发布构建有 NASM。
-    find_program(AIRHAND_ASSEMBLER NAMES nasm yasm HINTS ENV NASM_PATH ENV YASM_PATH)
-    if(NOT AIRHAND_ASSEMBLER)
+    find_program(RETE_ASSEMBLER NAMES nasm yasm HINTS ENV NASM_PATH ENV YASM_PATH)
+    if(NOT RETE_ASSEMBLER)
         set(AOM_TARGET_CPU generic CACHE STRING "")
     endif()
     set(CONFIG_REALTIME_ONLY 1 CACHE STRING "")

@@ -1,7 +1,7 @@
 //! 真彩模式：桌面的 BGRA 直接转成 I444，交给 libaom 的 AV1 High 实时编码器。
 //! 三个平面都是原尺寸，白底上一个像素宽的彩色笔画也不需要和背景共用色度（#133）。
 
-use airhand_proto::session::{Codec, EncoderInfo};
+use rete_proto::session::{Codec, EncoderInfo};
 use anyhow::{Context, Result, ensure};
 use libaom_sys as aom;
 use yuvutils_rs::{

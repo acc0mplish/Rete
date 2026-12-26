@@ -28,8 +28,8 @@ export function App() {
   // 语言切换时整个界面重新渲染
   useLang();
   // Web only: insecure pages or older browsers without WebCodecs cannot decode video.
-  // Desktop builds fold AIRHAND_DESKTOP so console.web-owned files stay out of the bundle.
-  const unsupported = import.meta.env.AIRHAND_DESKTOP ? null : webUnsupported();
+  // Desktop builds fold RETE_DESKTOP so console.web-owned files stay out of the bundle.
+  const unsupported = import.meta.env.RETE_DESKTOP ? null : webUnsupported();
   return unsupported ? <WebUnsupported reason={unsupported} /> : <Main />;
 }
 

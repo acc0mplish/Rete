@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, UNIX_EPOCH};
 
-use airhand_proto::files::{FileEntry, FileError, FileKind, link_stays_inside};
+use rete_proto::files::{FileEntry, FileError, FileKind, link_stays_inside};
 use fuser::{
     BackgroundSession, FileAttr, FileType, Filesystem, MountOption, ReplyAttr, ReplyData,
     ReplyDirectory, ReplyEmpty, ReplyEntry, ReplyOpen, Request,
@@ -611,7 +611,7 @@ impl Owner {
             gnome: atom("x-special/gnome-copied-files")?,
             utf8: atom("UTF8_STRING")?,
             text_plain: atom("text/plain;charset=utf-8")?,
-            marker: atom("AIRHAND_REMOTE_FILES")?,
+            marker: atom("RETE_REMOTE_FILES")?,
         };
         conn.set_selection_owner(win, atoms.clipboard, x11rb::CURRENT_TIME)?;
         let got = conn.get_selection_owner(atoms.clipboard)?.reply()?.owner;

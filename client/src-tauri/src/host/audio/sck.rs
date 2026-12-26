@@ -8,7 +8,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use airhand_proto::media::AUDIO_SAMPLE_RATE;
+use rete_proto::media::AUDIO_SAMPLE_RATE;
 use anyhow::{Result, anyhow, bail};
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList};
 use objc2_core_foundation::CFRetained;
@@ -109,7 +109,7 @@ impl Loopback {
             &target,
             &config,
             &[SCStreamOutputType::Screen, SCStreamOutputType::Audio],
-            "app.airhand.audio",
+            "app.rete.audio",
             move |sb, kind| {
                 if kind == SCStreamOutputType::Audio {
                     receive(sb, &rx);
@@ -410,7 +410,7 @@ mod tests {
     use std::process::{Child, Command, Stdio};
     use std::time::Duration;
 
-    const TONE_ARGS: &str = "AIRHAND_TEST_TONE";
+    const TONE_ARGS: &str = "RETE_TEST_TONE";
 
     /// ScreenCaptureKit 排除了采集进程自己的声音。环回和端到端测试都让另一个进程播放，
     /// 这样两者都能用和实际被控端一样的采集配置。
@@ -463,7 +463,7 @@ mod tests {
     #[test]
     #[ignore]
     fn tone_helper() -> Result<()> {
-        let Ok(args) = std::env::var(TONE_ARGS) else {
+        let Ok(args) = crate::env_compat::var("TEST_TONE") else {
             return Ok(()); // 直接运行所有忽略的测试
         };
         let (freq, amp) = args.split_once(' ').unwrap();

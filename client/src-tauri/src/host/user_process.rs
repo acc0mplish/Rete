@@ -214,8 +214,8 @@ pub(super) fn test_child(args: &str) -> Result<Child> {
     use windows::Win32::Security::{TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY};
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-    let exe = std::env::var_os("AIRHAND_TEST_EXE")
-        .context("build airhand and set AIRHAND_TEST_EXE to the resulting airhand.exe")?;
+    let exe = crate::env_compat::var_os("TEST_EXE")
+        .context("build rete and set RETE_TEST_EXE to the resulting rete.exe")?;
     let mut token = HANDLE::default();
     unsafe {
         OpenProcessToken(

@@ -6,8 +6,8 @@
 <plist version="1.0">
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Airhand sends your voice to the remote computer when you turn on the microphone in a connection.</string>
+	<string>Rete sends your voice to the remote computer when you turn on the microphone in a connection.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Airhand sends your camera to the remote computer only when you enable camera forwarding.</string>
+	<string>Rete sends your camera to the remote computer only when you enable camera forwarding.</string>
 </dict>
 </plist>

@@ -12,8 +12,10 @@ import {
   ensureProfileFeature,
   generateWhiteLabel,
   profileInfoPlistConfig,
+  LEGACY_WHITE_LABEL_CONFIG_ENV,
   profileInfoPlistConfigs,
   quoteWindowsShellArg,
+  readCompatEnv,
   resolveBuildProfile,
   shellArgsForPlatform,
   tauriArgs,
@@ -63,10 +65,10 @@ const plan = {
 
 test("base build has no injected branding and keeps existing defaults", () => {
   assert.equal(branding(), null);
-  assert.equal(brandDisplayName(FALLBACK_PRODUCT_NAME), "Airhand");
+  assert.equal(brandDisplayName(FALLBACK_PRODUCT_NAME), "Rete");
   assert.equal(brandIconSrc("/icon.svg"), "/icon.svg");
   assert.deepEqual(tauriArgs(["build"], null), ["build"]);
-  assert.equal(WHITE_LABEL_CONFIG_ENV, "AIRHAND_WHITE_LABEL_CONFIG");
+  assert.equal(WHITE_LABEL_CONFIG_ENV, "RETE_WHITE_LABEL_CONFIG");
 });
 
 test("injected branding drives fallback display name, icon and theme variables", () => {
@@ -89,10 +91,10 @@ test("injected branding drives fallback display name, icon and theme variables",
     updateAssetName: plan.updateAssetName,
     updateSigningKeyId: plan.updateSigningKeyId,
   };
-  globalThis.__AIRHAND_BRANDING__ = injected;
+  globalThis.__RETE_BRANDING__ = injected;
   try {
     assert.equal(branding()?.displayName, "Acme Remote");
-    assert.equal(brandDisplayName("Airhand"), "Acme Remote");
+    assert.equal(brandDisplayName("Rete"), "Acme Remote");
     assert.equal(brandIconSrc("/icon.svg"), "data:image/png;base64,AA==");
     const light = brandThemeCssVars(plan.theme, "light");
     assert.equal(light["--primary"], "#3366ff");
@@ -106,9 +108,9 @@ test("injected branding drives fallback display name, icon and theme variables",
     // Before runtime AppInfo arrives, the fallback already uses the brand name.
     assert.equal(appInfoView(null).productName, "Acme Remote");
   } finally {
-    delete globalThis.__AIRHAND_BRANDING__;
+    delete globalThis.__RETE_BRANDING__;
   }
-  assert.equal(brandDisplayName("Airhand"), "Airhand");
+  assert.equal(brandDisplayName("Rete"), "Rete");
 });
 
 test("white-label env sets plan paths and binds the build profile", () => {
@@ -119,21 +121,56 @@ test("white-label env sets plan paths and binds the build profile", () => {
     configPath: "/repo/white-label.json",
     buildRoot: "/repo",
   };
-  const env = applyWhiteLabelEnv({ AIRHAND_FEATURES: "x" }, plan, paths);
+  const env = applyWhiteLabelEnv({ RETE_FEATURES: "x" }, plan, paths);
   assert.equal(env[WHITE_LABEL_CONFIG_ENV], "/repo/white-label.json");
   assert.equal(env[WHITE_LABEL_PLAN_ENV], "/tmp/plan.json");
   assert.equal(env[WHITE_LABEL_ASSETS_ENV], "/tmp/assets");
-  assert.equal(env.AIRHAND_PROFILE, "full");
-  assert.equal(env.AIRHAND_BUILD_PROFILE, "full");
-  assert.equal(env.AIRHAND_FEATURES, "x");
-  assert.throws(() => applyWhiteLabelEnv({ AIRHAND_PROFILE: "controller" }, plan, paths), /conflicts/);
+  assert.equal(env.RETE_PROFILE, "full");
+  assert.equal(env.RETE_BUILD_PROFILE, "full");
+  assert.equal(env.RETE_FEATURES, "x");
+  assert.throws(() => applyWhiteLabelEnv({ RETE_PROFILE: "controller" }, plan, paths), /conflicts/);
   const agentPlan = { ...plan, profile: "agent" };
   const agentEnv = applyWhiteLabelEnv({}, agentPlan, paths);
-  assert.equal(agentEnv.AIRHAND_PROFILE, "agent");
-  assert.equal(agentEnv.AIRHAND_BUILD_PROFILE, "agent");
+  assert.equal(agentEnv.RETE_PROFILE, "agent");
+  assert.equal(agentEnv.RETE_BUILD_PROFILE, "agent");
   assert.throws(
-    () => applyWhiteLabelEnv({ AIRHAND_PROFILE: "agent", AIRHAND_BUILD_PROFILE: "controller" }, agentPlan, paths),
+    () => applyWhiteLabelEnv({ RETE_PROFILE: "agent", RETE_BUILD_PROFILE: "controller" }, agentPlan, paths),
     /conflicts/,
+  );
+});
+
+test("build env dual-read prefers RETE_* and falls back to legacy AIRHAND_*", () => {
+  // unset
+  assert.equal(readCompatEnv({}, "PROFILE"), undefined);
+  assert.equal(WHITE_LABEL_CONFIG_ENV, "RETE_WHITE_LABEL_CONFIG");
+  assert.equal(LEGACY_WHITE_LABEL_CONFIG_ENV, "AIRHAND_WHITE_LABEL_CONFIG");
+  // old-only
+  assert.equal(readCompatEnv({ AIRHAND_PROFILE: "controller" }, "PROFILE"), "controller");
+  assert.equal(readCompatEnv({ AIRHAND_WHITE_LABEL_CONFIG: "/old.json" }, "WHITE_LABEL_CONFIG"), "/old.json");
+  // new-only
+  assert.equal(readCompatEnv({ RETE_PROFILE: "agent" }, "PROFILE"), "agent");
+  assert.equal(readCompatEnv({ RETE_WHITE_LABEL_CONFIG: "/new.json" }, "WHITE_LABEL_CONFIG"), "/new.json");
+  // both: new wins
+  assert.equal(
+    readCompatEnv({ RETE_PROFILE: "agent", AIRHAND_PROFILE: "controller" }, "PROFILE"),
+    "agent",
+  );
+  assert.equal(
+    readCompatEnv({ RETE_WHITE_LABEL_CONFIG: "/new.json", AIRHAND_WHITE_LABEL_CONFIG: "/old.json" }, "WHITE_LABEL_CONFIG"),
+    "/new.json",
+  );
+  // whitespace/empty new falls back to legacy
+  assert.equal(
+    readCompatEnv({ RETE_PROFILE: "   ", AIRHAND_PROFILE: "controller" }, "PROFILE"),
+    "controller",
+  );
+  // legacy-only profile env still resolves through resolveBuildProfile
+  assert.deepEqual(resolveBuildProfile({ args: ["build"], env: { AIRHAND_PROFILE: "agent" } }), {
+    profile: "agent",
+  });
+  assert.deepEqual(
+    resolveBuildProfile({ args: ["build"], env: { RETE_PROFILE: "agent", AIRHAND_PROFILE: "controller" } }),
+    { profile: "agent" },
   );
 });
 
@@ -163,11 +200,11 @@ test("white-label plan profile wins and conflicts reject mixed builds", () => {
     profile: "agent",
   });
   assert.deepEqual(
-    resolveBuildProfile({ args: ["build", "--features", "profile-agent"], env: { AIRHAND_PROFILE: "agent" }, planProfile: "agent" }),
+    resolveBuildProfile({ args: ["build", "--features", "profile-agent"], env: { RETE_PROFILE: "agent" }, planProfile: "agent" }),
     { profile: "agent" },
   );
   assert.throws(
-    () => resolveBuildProfile({ args: ["build"], env: { AIRHAND_PROFILE: "controller" }, planProfile: "agent" }),
+    () => resolveBuildProfile({ args: ["build"], env: { RETE_PROFILE: "controller" }, planProfile: "agent" }),
     /conflicts/,
   );
   assert.throws(
@@ -195,20 +232,20 @@ test("Cargo feature parsing accepts -f, --features, equals and attached forms", 
     cargoFeatureOptions(["build", "-f", "a,b", "--features=c", "-fd"]).features,
     ["a", "b", "c", "d"],
   );
-  assert.equal(buildProfileFromArgs(["build"], { AIRHAND_PROFILE: "controller" }), "controller");
+  assert.equal(buildProfileFromArgs(["build"], { RETE_PROFILE: "controller" }), "controller");
   assert.throws(
     () => buildProfileFromArgs(["build", "--features=profile-full,profile-agent"], {}),
     /conflicting Cargo profile features/,
   );
   assert.throws(
-    () => buildProfileFromArgs(["build", "-f", "profile-controller"], { AIRHAND_PROFILE: "agent" }),
+    () => buildProfileFromArgs(["build", "-f", "profile-controller"], { RETE_PROFILE: "agent" }),
     /conflicts/,
   );
   assert.throws(
-    () => buildProfileFromArgs(["build"], { AIRHAND_PROFILE: "full", AIRHAND_BUILD_PROFILE: "agent" }),
+    () => buildProfileFromArgs(["build"], { RETE_PROFILE: "full", RETE_BUILD_PROFILE: "agent" }),
     /conflicts/,
   );
-  assert.throws(() => buildProfileFromArgs(["build"], { AIRHAND_PROFILE: "bogus" }), /unknown build profile/);
+  assert.throws(() => buildProfileFromArgs(["build"], { RETE_PROFILE: "bogus" }), /unknown build profile/);
 });
 
 test("profile features are activated consistently for the resolved profile", () => {
@@ -413,7 +450,7 @@ test("generateWhiteLabel invokes the Rust loader and reads the emitted plan", ()
       run: fakeRun,
     });
     assert.equal(command, "cargo");
-    assert.ok(args.includes("airhand-white-label-build"));
+    assert.ok(args.includes("rete-white-label-build"));
     assert.equal(args[args.indexOf("--config") + 1], configPath);
     assert.equal(loaded.plan.brandId, "acme");
     assert.equal(loaded.paths.tauriPath, path.join(clientDir, "src-tauri/gen/white-label/tauri.conf.json"));

@@ -35,7 +35,7 @@ mod vt;
 
 use std::sync::OnceLock;
 
-use airhand_proto::session::{Codec, EncoderInfo, Notice, QualitySettings};
+use rete_proto::session::{Codec, EncoderInfo, Notice, QualitySettings};
 use anyhow::{Context, Result, anyhow, bail};
 use fast_image_resize as fir;
 use tracing::info;
@@ -136,7 +136,7 @@ pub struct LtrControl {
 }
 
 /// 编码器报告的这一帧的长期参考帧（编码器在关键帧之后可能自己标几帧）
-pub use airhand_link::refs::LtrReport;
+pub use rete_link::refs::LtrReport;
 
 pub trait VideoEncoder {
     fn info(&self) -> &EncoderInfo;
@@ -680,7 +680,7 @@ mod tests {
         assert!(!encoder.compatible(&frame, &lossless));
         let mut encoder = Encoder::new(&frame, &lossless, 4000, false, false).unwrap();
         let key = encoder.encode(&frame, true).unwrap().unwrap();
-        let header = airhand_proto::media::VideoHeader {
+        let header = rete_proto::media::VideoHeader {
             codec: Codec::Riv,
             width: 640,
             height: 360,

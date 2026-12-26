@@ -31,9 +31,9 @@ use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use airhand_link::host::MicSink;
-use airhand_proto::media::{self, AUDIO_FRAME_MS, AUDIO_SAMPLE_RATE, AudioHeader};
-use airhand_proto::session::MicState;
+use rete_link::host::MicSink;
+use rete_proto::media::{self, AUDIO_FRAME_MS, AUDIO_SAMPLE_RATE, AudioHeader};
+use rete_proto::session::MicState;
 use anyhow::Result;
 use tokio::sync::watch;
 use tracing::{debug, info, warn};
@@ -1003,7 +1003,7 @@ pub(crate) mod tests {
     #[tokio::test]
     #[ignore = "publishes a real microphone; needs Core Audio or PipeWire with pactl"]
     async fn native_mic_cleanup() {
-        const MODE: &str = "AIRHAND_MIC_CLEANUP_TEST";
+        const MODE: &str = "RETE_MIC_CLEANUP_TEST";
         let child = |mode: &str| {
             let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
             cmd.args([
@@ -1014,7 +1014,7 @@ pub(crate) mod tests {
             ])
             .env(MODE, mode);
             if mode == "crash" {
-                cmd.env("AIRHAND_TEST_MIC_GROUP", std::process::id().to_string());
+                cmd.env("RETE_TEST_MIC_GROUP", std::process::id().to_string());
             }
             assert!(cmd.status().unwrap().success());
         };
@@ -1044,7 +1044,7 @@ pub(crate) mod tests {
             objects(if cfg!(target_os = "macos") { 2 } else { 1 });
             lease
         };
-        match std::env::var(MODE).as_deref() {
+        match crate::env_compat::var("MIC_CLEANUP_TEST").as_deref() {
             Ok("crash") => {
                 let _live = ready().await;
                 std::process::exit(0);

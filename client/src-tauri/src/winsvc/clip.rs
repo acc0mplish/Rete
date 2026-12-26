@@ -19,8 +19,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use airhand_link::files::{LocalFs, Provider, RemoteFile, RemoteOffer};
-use airhand_proto::files::{FileEntry, FileError};
+use rete_link::files::{LocalFs, Provider, RemoteFile, RemoteOffer};
+use rete_proto::files::{FileEntry, FileError};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};

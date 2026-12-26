@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
-use airhand_link::Problem;
+use rete_link::Problem;
 use anyhow::{Result, ensure};
 use tauri::Manager;
 use tauri::ipc::{InvokeBody, Request, Response};

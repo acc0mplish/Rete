@@ -7,7 +7,7 @@
 //! build setting is supplied every white-label value is `None` and the
 //! generated base identity constants apply.
 
-use airhand_module::entitlement::{AppInfo, MANUFACTURER, MIT_COPYRIGHT, MIT_LICENSE_NOTICE};
+use rete_module::entitlement::{AppInfo, MANUFACTURER, MIT_COPYRIGHT, MIT_LICENSE_NOTICE};
 
 /// Validated white-label build data embedded by the build script.
 #[allow(dead_code)]
@@ -127,11 +127,17 @@ pub(crate) fn update_asset_name_for(
 }
 
 /// Candidate update asset names for this build, canonical profile-qualified
-/// name first. Base `full` builds also accept the legacy profile-less name;
+/// name first. Base `full` builds also accept the legacy profile-less name and
+/// one-major legacy `Airhand_*` aliases for the compiled profile;
 /// `controller`/`agent` builds and branded builds only accept their own name.
 pub(crate) fn update_asset_names(version: &str, suffix: &str) -> Vec<String> {
     update_asset_names_for(version, suffix, WHITE_LABEL_DATA.as_ref(), BASE_PROFILE)
 }
+
+/// Legacy Airhand asset template kept for one major after the rename gate.
+/// Only the compiled profile's names are accepted (`full` also accepts the
+/// legacy profile-less name); other profiles are never substituted.
+const LEGACY_UPDATE_ASSET_TEMPLATE: &str = "Airhand_{version}_{profile}_{target}";
 
 pub(crate) fn update_asset_names_for(
     version: &str,
@@ -146,12 +152,25 @@ pub(crate) fn update_asset_names_for(
             .replace("{profile}", data.profile)
             .replace("{version}", version)
             .replace("{target}", suffix)],
-        None => airhand_entitlement::render_base_asset_names(
-            BASE_UPDATE_ASSET_TEMPLATE,
-            version,
-            suffix,
-            base_profile,
-        ),
+        None => {
+            let mut names = rete_entitlement::render_base_asset_names(
+                BASE_UPDATE_ASSET_TEMPLATE,
+                version,
+                suffix,
+                base_profile,
+            );
+            for legacy in rete_entitlement::render_base_asset_names(
+                LEGACY_UPDATE_ASSET_TEMPLATE,
+                version,
+                suffix,
+                base_profile,
+            ) {
+                if !names.contains(&legacy) {
+                    names.push(legacy);
+                }
+            }
+            names
+        }
     }
 }
 
@@ -223,11 +242,11 @@ mod tests {
         assert_eq!(DATA_PATH, "airhand");
         assert_eq!(SERVICE_IDENTIFIER, "Airhand");
         assert_eq!(VIRTUAL_DEVICE_IDENTIFIER, "airhand-virtual-display");
-        assert_eq!(PRODUCT_NAME, "Airhand");
+        assert_eq!(PRODUCT_NAME, "Rete");
         assert_eq!(BASE_UPDATE_CHANNEL_PREFIX, "stable");
         assert_eq!(
             BASE_UPDATE_ASSET_TEMPLATE,
-            "Airhand_{version}_{profile}_{target}"
+            "Rete_{version}_{profile}_{target}"
         );
         assert!(matches!(BASE_PROFILE, "full" | "controller" | "agent"));
         assert_eq!(update_channel_prefix(), "stable");
@@ -237,29 +256,50 @@ mod tests {
         let info = app_info_for("0.5.7", None);
         let base = AppInfo::base("0.5.7");
         assert_eq!(info, base);
-        assert_eq!(info.product_name, "Airhand");
+        assert_eq!(info.product_name, "Rete");
         assert_eq!(info.brand_id, None);
         assert_eq!(info.default_server, None);
         assert_eq!(
             update_asset_name_for("1.2.3", "macos-arm64.dmg", None),
-            format!("Airhand_1.2.3_{BASE_PROFILE}_macos-arm64.dmg")
+            format!("Rete_1.2.3_{BASE_PROFILE}_macos-arm64.dmg")
         );
         let names = update_asset_names_for("1.2.3", "macos-arm64.dmg", None, "full");
         assert_eq!(
             names,
             [
+                "Rete_1.2.3_full_macos-arm64.dmg",
+                "Rete_1.2.3_macos-arm64.dmg",
                 "Airhand_1.2.3_full_macos-arm64.dmg",
                 "Airhand_1.2.3_macos-arm64.dmg"
             ]
         );
         assert_eq!(
             update_asset_names_for("1.2.3", "macos-arm64.dmg", None, "controller"),
-            ["Airhand_1.2.3_controller_macos-arm64.dmg"]
+            [
+                "Rete_1.2.3_controller_macos-arm64.dmg",
+                "Airhand_1.2.3_controller_macos-arm64.dmg"
+            ]
         );
         assert_eq!(
             update_asset_names_for("1.2.3", "macos-arm64.dmg", None, "agent"),
-            ["Airhand_1.2.3_agent_macos-arm64.dmg"]
+            [
+                "Rete_1.2.3_agent_macos-arm64.dmg",
+                "Airhand_1.2.3_agent_macos-arm64.dmg"
+            ]
         );
+        // No other profile is ever selected as a fallback.
+        for profile in ["full", "controller", "agent"] {
+            let rendered = update_asset_names_for("1.2.3", "macos-arm64.dmg", None, profile);
+            let rete_profile = format!("Rete_1.2.3_{profile}_macos-arm64.dmg");
+            let airhand_profile = format!("Airhand_1.2.3_{profile}_macos-arm64.dmg");
+            assert!(rendered.iter().all(|name| {
+                let name = name.as_str();
+                name == rete_profile.as_str()
+                    || name == airhand_profile.as_str()
+                    || (profile == "full" && name == "Rete_1.2.3_macos-arm64.dmg")
+                    || (profile == "full" && name == "Airhand_1.2.3_macos-arm64.dmg")
+            }));
+        }
     }
 
     #[test]

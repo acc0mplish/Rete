@@ -974,7 +974,7 @@ function loadStore(prefs: Map<string, string>, extra: object = {}) {
 }
 
 test("解码能力：仅桌面版读取注入的 VideoToolbox 列表，WebCodecs 探测结果不覆盖它", () => {
-  const injected = { __AIRHAND_METAL_CODECS__: ["h264", "av1"] };
+  const injected = { __RETE_METAL_CODECS__: ["h264", "av1"] };
   const desktop = loadStore(new Map(), { ...injected, api: { kind: "desktop" } });
   assert.deepEqual(desktop.get().decoders, ["av1", "h264"]);
   desktop.setWebDecoders(["h265", "h264"]);
@@ -1005,7 +1005,7 @@ test("连接时播放远程声音默认开启，桌面配置和浏览器存储�
   assert.equal(loadStore(prefs).get().playRemoteSound, false);
   const saved: boolean[] = [];
   const desktop = loadStore(prefs, {
-    __AIRHAND_PLAY_REMOTE_SOUND__: true,
+    __RETE_PLAY_REMOTE_SOUND__: true,
     api: { async savePlayRemoteSound(on: boolean) { saved.push(on); } },
   });
   assert.equal(desktop.get().playRemoteSound, true);
@@ -1015,7 +1015,7 @@ test("连接时播放远程声音默认开启，桌面配置和浏览器存储�
   assert.deepEqual(saved, [false, true]);
   assert.equal(loadStore(prefs).get().playRemoteSound, false);
   web.setPlayRemoteSound(true);
-  assert.equal(loadStore(prefs, { __AIRHAND_PLAY_REMOTE_SOUND__: false }).get().playRemoteSound, false);
+  assert.equal(loadStore(prefs, { __RETE_PLAY_REMOTE_SOUND__: false }).get().playRemoteSound, false);
 });
 
 test("声音偏好保存失败时提示用户，本次仍能静音，下次保存成功清除提示", async () => {
@@ -1064,7 +1064,7 @@ test("关闭默认播放：握手和切到前台均不订阅，临时打开只�
 test("只有 Windows 桌面版默认全屏时自行绘制光标，尊重配置和网页版旧偏好", () => {
   const prefs = new Map<string, string>();
   const desktop = (OS: string, override: boolean | null = null) =>
-    loadStore(prefs, { OS, api: { kind: "desktop" }, __AIRHAND_SOFTWARE_CURSOR__: override });
+    loadStore(prefs, { OS, api: { kind: "desktop" }, __RETE_SOFTWARE_CURSOR__: override });
   const web = () => loadStore(prefs, { OS: "win", api: { kind: "web" } });
   assert.equal(web().get().softwareCursor, false);
   assert.equal(desktop("win").get().softwareCursor, "fullscreen");

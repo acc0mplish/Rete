@@ -26,7 +26,7 @@ const media = globalThis.matchMedia?.("(prefers-color-scheme: dark)");
 const isPref = (v: unknown): v is ThemePref => v === "system" || v === "light" || v === "dark";
 
 function initial(): ThemePref {
-  const injected = (globalThis as { __AIRHAND_THEME__?: unknown }).__AIRHAND_THEME__;
+  const injected = (globalThis as { __RETE_THEME__?: unknown }).__RETE_THEME__;
   if (isPref(injected)) return injected;
   try {
     const saved = globalThis.localStorage?.getItem(THEME_KEY);

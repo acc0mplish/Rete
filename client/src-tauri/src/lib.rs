@@ -25,6 +25,7 @@
 #[macro_use]
 #[path = "config/i18n.rs"]
 mod i18n;
+mod env_compat;
 #[cfg(not(feature = "profile-controller"))]
 #[path = "host/audit.rs"]
 mod audit;
@@ -145,9 +146,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 #[cfg(not(feature = "profile-agent"))]
-use airhand_link::Problem;
+use rete_link::Problem;
 #[cfg(not(feature = "profile-agent"))]
-use airhand_link::secure::Identity;
+use rete_link::secure::Identity;
 #[cfg(not(feature = "profile-agent"))]
 use serde::Serialize;
 #[cfg(not(feature = "profile-agent"))]
@@ -215,7 +216,7 @@ impl AppState {
                 Ok(())
             }
             _ => Err(Problem::failed(
-                "the Airhand service isn't reachable from this session",
+                "the Rete service isn't reachable from this session",
             )),
         }
     }
@@ -455,9 +456,9 @@ fn show_console_window(app: &AppHandle) {
             .title(console_title())
             // WebView 数据目录是临时的，建窗时注入当前设置，在第一次连接前就能读到。
             .initialization_script(format!(
-                "window.__AIRHAND_LANG__ = {:?}; window.__AIRHAND_THEME__ = {:?}; \
-                 window.__AIRHAND_SOFTWARE_CURSOR__ = {software_cursor}; \
-                 window.__AIRHAND_PLAY_REMOTE_SOUND__ = {play_remote_sound};",
+                "window.__RETE_LANG__ = {:?}; window.__RETE_THEME__ = {:?}; \
+                 window.__RETE_SOFTWARE_CURSOR__ = {software_cursor}; \
+                 window.__RETE_PLAY_REMOTE_SOUND__ = {play_remote_sound};",
                 i18n::current().code(),
                 theme.code()
             ))
@@ -839,7 +840,7 @@ fn do_action(app: &AppHandle, action: Action) {
             #[cfg(windows)]
             std::thread::spawn(|| {
                 if let Err(e) = winsvc::start() {
-                    warn!("can't start the Airhand service: {e:#}");
+                    warn!("can't start the Rete service: {e:#}");
                 }
             });
         }
@@ -1029,7 +1030,7 @@ fn base_app_info(
 
 #[cfg(not(feature = "profile-agent"))]
 fn app_info_with(
-    base: airhand_module::entitlement::AppInfo,
+    base: rete_module::entitlement::AppInfo,
     server: String,
     pinned: bool,
     hostname: String,
@@ -1144,7 +1145,7 @@ async fn set_server_config(
             Ok(Ok(_))
         ) {
             return Err(Problem::failed(
-                "the Airhand service didn't apply the new server settings (see its log)",
+                "the Rete service didn't apply the new server settings (see its log)",
             ));
         }
         return server_config().await;
@@ -1179,7 +1180,7 @@ async fn set_relays(
             Ok(Ok(_))
         ) {
             return Err(Problem::failed(
-                "the Airhand service didn't save the relay servers",
+                "the Rete service didn't save the relay servers",
             ));
         }
         return server_config().await;
@@ -1279,7 +1280,7 @@ fn in_process_m1_gate(
             _ => None,
         }
     };
-    gate.ok_or_else(|| Problem::failed("the in-process Airhand host is not running"))
+    gate.ok_or_else(|| Problem::failed("the in-process Rete host is not running"))
 }
 
 // The five HostM1 Tauri commands below are fixture/debug-only. They trust
@@ -1344,8 +1345,8 @@ async fn host_m1_consume_grant(
     now: Option<u64>,
 ) -> Result<host::m1::GrantConsumeView, Problem> {
     let gate = in_process_m1_gate(&state)?;
-    let now = now.unwrap_or_else(airhand_link::enforcement::unix_now);
-    let binding: airhand_approval::ApprovalGrantBinding = binding.into();
+    let now = now.unwrap_or_else(rete_link::enforcement::unix_now);
+    let binding: rete_approval::ApprovalGrantBinding = binding.into();
     tauri::async_runtime::spawn_blocking(move || gate.consume_grant(&binding, now))
         .await
         .map_err(Problem::failed)?
@@ -1366,7 +1367,7 @@ async fn host_m1_release_grant(
     now: Option<u64>,
 ) -> Result<host::m1::GrantReleaseView, Problem> {
     let gate = in_process_m1_gate(&state)?;
-    let now = now.unwrap_or_else(airhand_link::enforcement::unix_now);
+    let now = now.unwrap_or_else(rete_link::enforcement::unix_now);
     tauri::async_runtime::spawn_blocking(move || gate.release_grant(request_id, now))
         .await
         .map_err(Problem::failed)?
@@ -1387,7 +1388,7 @@ async fn host_m1_expire_grants(
     now: Option<u64>,
 ) -> Result<host::m1::GrantExpiryView, Problem> {
     let gate = in_process_m1_gate(&state)?;
-    let now = now.unwrap_or_else(airhand_link::enforcement::unix_now);
+    let now = now.unwrap_or_else(rete_link::enforcement::unix_now);
     tauri::async_runtime::spawn_blocking(move || gate.expire_grants(now))
         .await
         .map_err(Problem::failed)
@@ -1785,7 +1786,7 @@ pub fn run() {
             // 同一台机器上调试用的 headless_host 和它读的是同一个配置文件、取回的是同一个控制码，
             // 两个被控端一起登记会在服务器上互相顶替
             let dev_controller =
-                cfg!(debug_assertions) && std::env::var_os("AIRHAND_DEV_CONTROLLER").is_some();
+                cfg!(debug_assertions) && crate::env_compat::var_os("DEV_CONTROLLER").is_some();
             // 被控端一直运行，打开控制台也不停
             let hosting = if service_mode {
                 Some(start_service_link(&handle, &hub))
@@ -1958,7 +1959,7 @@ fn start_service_link(app: &AppHandle, hub: &StatusHub) -> Hosting {
     });
     std::thread::spawn(|| {
         if let Err(e) = winsvc::start() {
-            warn!("can't start the Airhand service: {e:#}");
+            warn!("can't start the Rete service: {e:#}");
         }
     });
     // 剪贴板里的文件：替服务里的被控端（SYSTEM）放进剪贴板、以登录的用户的身份读文件（见 winsvc::clip）
@@ -1985,7 +1986,7 @@ fn watch_service_installed(app: AppHandle, instance: single_instance::Guard) {
                 break;
             }
         }
-        info!("Airhand got installed for all users, this copy steps aside");
+        info!("Rete got installed for all users, this copy steps aside");
         EXITING.store(true, Ordering::Release);
         {
             let state = app.state::<AppState>();
@@ -2149,8 +2150,10 @@ fn record_login_item(s: login_item::State) {
 
 #[cfg(not(feature = "profile-agent"))]
 fn init_logging() {
-    let filter = tracing_subscriber::EnvFilter::try_from_env("AIRHAND_LOG")
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,quinn=warn,quinn_proto=warn"));
+    let filter = crate::env_compat::var("LOG")
+        .ok()
+        .and_then(|value| tracing_subscriber::EnvFilter::try_new(value).ok())
+        .unwrap_or_else(|| tracing_subscriber::EnvFilter::new("info,quinn=warn,quinn_proto=warn"));
     // 只输出到 stderr，绝不写日志文件
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
@@ -2259,7 +2262,7 @@ mod tests {
         );
         let value = serde_json::to_value(info).unwrap();
         assert_eq!(value["version"], "0.5.7");
-        assert_eq!(value["productName"], "Airhand");
+        assert_eq!(value["productName"], "Rete");
         assert_eq!(value["manufacturer"], "sqlpxc");
         assert_eq!(value["mitCopyright"], "Copyright (c) 2026 sqlpxc");
         assert!(

@@ -25,7 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, PCWSTR, w};
 
-const CLASS: PCWSTR = w!("AirhandPrivacyScreen");
+const CLASS: PCWSTR = w!("RetePrivacyScreen");
 
 thread_local! {
     // 只有管理线程创建窗口，所有屏共用一份像素。窗口过程不用解引用来自窗口消息的指针。
@@ -154,7 +154,7 @@ impl Window {
                     | WS_EX_LAYERED
                     | WS_EX_TRANSPARENT,
                 CLASS,
-                w!("Airhand"),
+                w!("Rete"),
                 WS_POPUP,
                 rect.left,
                 rect.top,
@@ -367,7 +367,7 @@ mod tests {
                 CreateWindowExW(
                     WS_EX_NOACTIVATE | WS_EX_TOPMOST,
                     w!("STATIC"),
-                    w!("Airhand test"),
+                    w!("Rete test"),
                     WS_POPUP | WS_VISIBLE | WINDOW_STYLE(6 | 0x100), // SS_WHITERECT | SS_NOTIFY
                     50,
                     50,

@@ -3,7 +3,7 @@
 //! The profile matrix harness and artifact inspection definitions consume the
 //! Cargo feature names declared in `client/src-tauri/Cargo.toml`. M0-20 attaches
 //! the terminal and mic pilots to these features; the frozen build/check target
-//! lists live in `airhand_module::pilot` and are mirrored for the frontend in
+//! lists live in `rete_module::pilot` and are mirrored for the frontend in
 //! `client/src/modules/pilot-targets.json`.
 
 /// Active profile marker from the client Cargo features.

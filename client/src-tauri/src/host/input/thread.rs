@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 
-use airhand_proto::session::{DisplayInfo, InputEvent};
+use rete_proto::session::{DisplayInfo, InputEvent};
 use tracing::warn;
 
 use super::Injector;

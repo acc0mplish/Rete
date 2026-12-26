@@ -103,7 +103,7 @@ unsafe fn string_prop(store: &IPropertyStore, key: &PROPERTYKEY) -> Option<Strin
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use airhand_proto::media::AUDIO_SAMPLE_RATE;
+    use rete_proto::media::AUDIO_SAMPLE_RATE;
 
     #[test]
     fn names_with_a_number_from_windows_match() {

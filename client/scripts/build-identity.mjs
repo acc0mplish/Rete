@@ -1,6 +1,6 @@
 // Build-time base desktop build identity loader shared by the Tauri wrapper.
 // The checked-in setting is `client/build-identity.json`; validation lives in
-// the Rust `airhand-build-identity` binary, which uses the same strict loader
+// the Rust `rete-build-identity` binary, which uses the same strict loader
 // as `client/src-tauri/build.rs`.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -32,7 +32,7 @@ export function buildIdentityPaths(clientDir) {
 export function generateBuildIdentity({ clientDir, configPathRaw = "", run = spawnSync }) {
   const configPath = resolveBuildIdentityPath(clientDir, configPathRaw);
   const paths = { ...buildIdentityPaths(clientDir), configPath };
-  const manifestPath = path.join(repoRootFor(clientDir), "crates", "airhand-entitlement", "Cargo.toml");
+  const manifestPath = path.join(repoRootFor(clientDir), "crates", "rete-entitlement", "Cargo.toml");
   const result = run(
     "cargo",
     [
@@ -41,7 +41,7 @@ export function generateBuildIdentity({ clientDir, configPathRaw = "", run = spa
       "--manifest-path",
       manifestPath,
       "--bin",
-      "airhand-build-identity",
+      "rete-build-identity",
       "--",
       "--config",
       configPath,

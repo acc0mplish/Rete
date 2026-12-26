@@ -23,7 +23,7 @@ mod wlr;
 #[cfg(target_os = "linux")]
 mod x11;
 
-use airhand_proto::session::{DisplayInfo, InputEvent};
+use rete_proto::session::{DisplayInfo, InputEvent};
 
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{INJECTED, modifier_mask};
@@ -121,7 +121,7 @@ mod tests {
 mod x11_tests {
     use std::time::{Duration, Instant};
 
-    use airhand_proto::session::MouseButton;
+    use rete_proto::session::MouseButton;
     use x11rb::connection::Connection;
     use x11rb::protocol::Event;
     use x11rb::protocol::xproto::{

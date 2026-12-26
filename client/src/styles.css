@@ -140,7 +140,7 @@ body {
 }
 /* WebView2 冷启动时先画出不依赖图片和玻璃滤镜的首帧。React 挂载后自动让位。 */
 .os-win #root:empty::before {
-  content: "Airhand";
+  content: "Rete";
   display: grid;
   place-content: center;
   height: 100%;

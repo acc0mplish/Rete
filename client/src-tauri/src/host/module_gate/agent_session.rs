@@ -2,7 +2,7 @@
 //!
 //! The agent seed has no desktop session module (capture/audio/input/mic are
 //! all excluded), so the full `host/session.rs` platform implementation is not
-//! compiled. One agent session runs the shared `airhand_link::host::serve`
+//! compiled. One agent session runs the shared `rete_link::host::serve`
 //! handshake loop: terminal sessions use the compiled `terminal::TerminalSession`
 //! platform, and other admitted modes get the inert [`AgentSession`] platform
 //! (no capture, empty display list).
@@ -10,11 +10,11 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 
-use airhand_link::host::{
+use rete_link::host::{
     Acks, Admitted, Either, Incoming, Outbox, Platform, Request, Start, serve,
 };
-use airhand_proto::handshake::SessionMode;
-use airhand_proto::session::{ByeReason, DeviceActionStatus, HostHello, HostMsg};
+use rete_proto::handshake::SessionMode;
+use rete_proto::session::{ByeReason, DeviceActionStatus, HostHello, HostMsg};
 use anyhow::Result;
 use tracing::info;
 
@@ -23,15 +23,15 @@ use crate::config;
 
 /// Platform reported in a host Hello message.
 #[cfg(windows)]
-pub(crate) const PLATFORM: airhand_proto::session::Platform =
-    airhand_proto::session::Platform::Windows;
+pub(crate) const PLATFORM: rete_proto::session::Platform =
+    rete_proto::session::Platform::Windows;
 /// Platform reported in a host Hello message.
 #[cfg(target_os = "macos")]
-pub(crate) const PLATFORM: airhand_proto::session::Platform = airhand_proto::session::Platform::Mac;
+pub(crate) const PLATFORM: rete_proto::session::Platform = rete_proto::session::Platform::Mac;
 /// Platform reported in a host Hello message.
 #[cfg(not(any(windows, target_os = "macos")))]
-pub(crate) const PLATFORM: airhand_proto::session::Platform =
-    airhand_proto::session::Platform::Linux;
+pub(crate) const PLATFORM: rete_proto::session::Platform =
+    rete_proto::session::Platform::Linux;
 
 /// Video queue depth (no capture pipeline exists in the agent seed).
 const VIDEO_QUEUE: usize = 2;
@@ -149,18 +149,18 @@ impl Platform for AgentSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airhand_link::host::Admission;
-    use airhand_link::host::queue;
-    use airhand_proto::framing;
+    use rete_link::host::Admission;
+    use rete_link::host::queue;
+    use rete_proto::framing;
 
     #[test]
     fn agent_platform_matches_build_target() {
         #[cfg(windows)]
-        assert_eq!(PLATFORM, airhand_proto::session::Platform::Windows);
+        assert_eq!(PLATFORM, rete_proto::session::Platform::Windows);
         #[cfg(target_os = "macos")]
-        assert_eq!(PLATFORM, airhand_proto::session::Platform::Mac);
+        assert_eq!(PLATFORM, rete_proto::session::Platform::Mac);
         #[cfg(not(any(windows, target_os = "macos")))]
-        assert_eq!(PLATFORM, airhand_proto::session::Platform::Linux);
+        assert_eq!(PLATFORM, rete_proto::session::Platform::Linux);
     }
 
     #[tokio::test]

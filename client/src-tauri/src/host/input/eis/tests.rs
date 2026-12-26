@@ -4,7 +4,7 @@ use std::io::Write;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 
-use airhand_proto::session::MouseButton;
+use rete_proto::session::MouseButton;
 use reis::eis::{self, Request, device::Request as DeviceRequest};
 use reis::handshake::EisHandshaker;
 use xkbcommon::xkb;

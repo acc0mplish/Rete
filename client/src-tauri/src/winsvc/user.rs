@@ -75,7 +75,7 @@ pub(super) fn install() -> Result<()> {
         warn!("can't apply the autostart setting: {e:#}");
     }
     info!(
-        "Airhand is installed for this user ({}, autostart {})",
+        "Rete is installed for this user ({}, autostart {})",
         exe.display(),
         if autostart { "on" } else { "off" }
     );
@@ -157,9 +157,9 @@ pub fn step_aside() {
     }
     let text = HSTRING::from(tr!(
         "这台电脑已经为所有用户安装了 Airhand（作为系统服务运行）。仅为你安装的这一份不再运行，以免两个被控端同时运行，登录时也不再自动启动。\n\n要现在卸载仅为你安装的这一份吗？",
-        "Airhand is also installed for all users on this computer (as a system service). The copy installed just for you no longer runs, so that two hosts don't run at the same time, and no longer starts when you sign in.\n\nUninstall the copy installed just for you now?"
+        "Rete is also installed for all users on this computer (as a system service). The copy installed just for you no longer runs, so that two hosts don't run at the same time, and no longer starts when you sign in.\n\nUninstall the copy installed just for you now?"
     ));
-    let answer = unsafe { MessageBoxW(None, &text, w!("Airhand"), MB_YESNO | MB_ICONINFORMATION) };
+    let answer = unsafe { MessageBoxW(None, &text, w!("Rete"), MB_YESNO | MB_ICONINFORMATION) };
     if answer != IDYES {
         return;
     }

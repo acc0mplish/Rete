@@ -19,14 +19,14 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use airhand_link::enforcement::{mic_state_refusal_reason, module_extension_id};
-use airhand_link::host::{
+use rete_link::enforcement::{mic_state_refusal_reason, module_extension_id};
+use rete_link::host::{
     Acks, Admitted, Either, Flows, Incoming, MicSink, Outbox, Platform, Request, Senders, Start,
     resolve_view, serve,
 };
-use airhand_proto::MAX_STREAMS;
-use airhand_proto::handshake::{ExtensionPosition, ExtensionResolution, SessionMode};
-use airhand_proto::session::{
+use rete_proto::MAX_STREAMS;
+use rete_proto::handshake::{ExtensionPosition, ExtensionResolution, SessionMode};
+use rete_proto::session::{
     ByeReason, CameraState, DisplayInfo, ExtensionState, HostHello, HostMsg, InputEvent, MicState,
     ModuleRefusal, Notice, PrivacyState, QualitySettings, StreamView, stricter_short,
 };
@@ -53,20 +53,20 @@ use super::virtual_display::{self, Lease, Privacy, VirtualScreen};
 use super::wayland;
 use crate::clipboard::{self, ClipSync};
 use crate::config;
-use airhand_link::controller::Clip;
+use rete_link::controller::Clip;
 
 /// 画面的发送队列：在途帧控制之下最多一两帧，多了宁可让编码器等着
 const VIDEO_QUEUE: usize = 2;
 
 /// 告诉控制端的平台（控制端据此选快捷键、提示的说法）
 #[cfg(windows)]
-pub(super) const PLATFORM: airhand_proto::session::Platform =
-    airhand_proto::session::Platform::Windows;
+pub(super) const PLATFORM: rete_proto::session::Platform =
+    rete_proto::session::Platform::Windows;
 #[cfg(target_os = "macos")]
-pub(super) const PLATFORM: airhand_proto::session::Platform = airhand_proto::session::Platform::Mac;
+pub(super) const PLATFORM: rete_proto::session::Platform = rete_proto::session::Platform::Mac;
 #[cfg(not(any(windows, target_os = "macos")))]
-pub(super) const PLATFORM: airhand_proto::session::Platform =
-    airhand_proto::session::Platform::Linux;
+pub(super) const PLATFORM: rete_proto::session::Platform =
+    rete_proto::session::Platform::Linux;
 /// 检查系统权限是否有变化的间隔
 const PERMISSION_CHECK: Duration = Duration::from_secs(2);
 /// 检查显示器有没有变化（插拔、旋转、改分辨率 / 缩放 / 排列）的间隔
@@ -322,7 +322,7 @@ struct Desktop {
     identity: Option<(
         Arc<DesktopGate>,
         std::net::IpAddr,
-        airhand_link::host::Admitted,
+        rete_link::host::Admitted,
     )>,
     out: Outbox,
     /// 每一路画面的发送队列（第 `i` 项是第 `i` 路）
@@ -351,7 +351,7 @@ struct Desktop {
     clip: Option<ClipSync>,
     clip_tick: Interval,
     /// 剪贴板里的文件（见 `airhand_link::files`）。
-    files: Option<airhand_link::files::Files>,
+    files: Option<rete_link::files::Files>,
     permission_tick: Interval,
     display_tick: Interval,
     /// 缺少的系统权限（macOS），见 [`super::missing_permissions`]
@@ -372,9 +372,9 @@ struct Desktop {
         Option<ExtensionPosition>,
     )>,
     #[cfg(windows)]
-    virtual_sent: Option<airhand_proto::session::VirtualDisplayStatus>,
+    virtual_sent: Option<rete_proto::session::VirtualDisplayStatus>,
     #[cfg(windows)]
-    layout_sent: Option<airhand_proto::session::VirtualLayoutStatus>,
+    layout_sent: Option<rete_proto::session::VirtualLayoutStatus>,
     extended_view: ExtendedView,
     /// 控制端在握手里带的重连状态。它和本机的自动防窥策略都要等到确认握手才执行。
     privacy_at_start: bool,
@@ -689,7 +689,7 @@ impl Desktop {
 
     /// Surface an Exclusive microphone conflict as a module refusal without
     /// suppressing the existing `HostMsg::Mic` state notifications.
-    fn send_mic_refusal(&mut self, reason: airhand_module::reason::ReasonCode) -> Result<()> {
+    fn send_mic_refusal(&mut self, reason: rete_module::reason::ReasonCode) -> Result<()> {
         if let Some(extension_id) = module_extension_id("media.mic") {
             self.out
                 .send(&HostMsg::ModuleRefusal(ModuleRefusal {
@@ -1627,7 +1627,7 @@ mod tests {
     async fn prewarm_opens_no_display_capture_or_encoder_resources() {
         let capture_before = capture::resource_probe_counts();
         let encoder_before = super::super::encoder::resource_probe_counts();
-        let (out, _control, _bulk) = airhand_link::host::queue::channel();
+        let (out, _control, _bulk) = rete_link::host::queue::channel();
         let senders = Senders {
             out,
             video: vec![],
@@ -1646,7 +1646,7 @@ mod tests {
             name: "ctl".into(),
             os: "test".into(),
             safety: "000-000".into(),
-            admission: airhand_link::host::Admission::Known,
+            admission: rete_link::host::Admission::Known,
             settings: QualitySettings::default(),
             audio: false,
             view: Vec::new(),
@@ -1675,18 +1675,18 @@ mod tests {
         let mut original = view(&[1, 0]);
         original[0].max_short = 720;
         let vd = VirtualScreen {
-            extension: Some("Airhand".into()),
+            extension: Some("Rete".into()),
             ..Default::default()
         };
         assert_eq!(extension_index(&screens, &vd, None), None);
-        let mirrored = [screens[0].clone(), d(1, "Airhand", 0, 1920, 1080)];
+        let mirrored = [screens[0].clone(), d(1, "Rete", 0, 1920, 1080)];
         assert_eq!(extension_index(&mirrored, &vd, None), None);
         assert_eq!(
-            extension_index(&[d(0, "Airhand", 0, 1920, 1080)], &vd, None),
+            extension_index(&[d(0, "Rete", 0, 1920, 1080)], &vd, None),
             None
         );
         let old = screens.clone();
-        screens.push(d(2, "Airhand", 3520, 1920, 1080));
+        screens.push(d(2, "Rete", 3520, 1920, 1080));
         let selected = mode.select(
             &old,
             &original,
@@ -1698,7 +1698,7 @@ mod tests {
         // 新屏换到了左边，原有的副屏成了 2。不能用刚看到的临时视图覆盖之前保存的视图
         let moved = vec![
             old[0].clone(),
-            d(1, "Airhand", -1920, 1920, 1080),
+            d(1, "Rete", -1920, 1920, 1080),
             d(2, "Other", 1920, 1600, 900),
         ];
         let selected = mode.select(
@@ -1735,7 +1735,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn waiting_for_wayland_only_keeps_viewing_preferences() {
-        let (out, mut control, _bulk) = airhand_link::host::queue::channel();
+        let (out, mut control, _bulk) = rete_link::host::queue::channel();
         let senders = Senders {
             out,
             video: vec![],

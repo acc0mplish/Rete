@@ -1,4 +1,4 @@
-use airhand_proto::handshake::{ExtensionPosition, ExtensionResolution};
+use rete_proto::handshake::{ExtensionPosition, ExtensionResolution};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ExtensionLayout {

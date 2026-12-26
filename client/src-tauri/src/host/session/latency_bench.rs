@@ -6,7 +6,7 @@
 //! * latency = controller `establish` start -> first `HostMsg::Hello`;
 //! * criterion: after_latency_median - baseline_latency_median <= after_rtt_median.
 //!
-//! Unlike the synthetic `Platform` harness in airhand-link, this drives the real
+//! Unlike the synthetic `Platform` harness in rete-link, this drives the real
 //! `Desktop` platform implementation through `serve`. It uses `SessionMode::ViewOnly`
 //! so the desktop display enumeration, codec probe, pipeline start, ScreenCaptureKit
 //! capture and VideoToolbox encoder path run for real while input injection, privacy
@@ -14,30 +14,30 @@
 //! pre-Hello Desktop code path is identical to a normal Desktop session.
 //!
 //! Run explicitly:
-//! `AIRHAND_BENCH_SAMPLES=100 AIRHAND_BENCH_WARMUP=10 cargo test -p airhand --lib \
+//! `RETE_BENCH_SAMPLES=100 RETE_BENCH_WARMUP=10 cargo test -p rete --lib \
 //!  host::session::latency_bench::desktop_session_start_latency_bench -- --ignored --nocapture`
 //!
-//! Environment: `AIRHAND_BENCH_SAMPLES=100`, `AIRHAND_BENCH_WARMUP=10`,
-//! `AIRHAND_BENCH_DELAY_MS=10`, `AIRHAND_BENCH_VIDEO_TIMEOUT_MS=5000`,
-//! `AIRHAND_BENCH_LABEL=run`, `AIRHAND_BENCH_RAW=<csv path>`. Setting
-//! `AIRHAND_BENCH_VIDEO_TIMEOUT_MS=0` skips waiting for a first video frame; the
+//! Environment: `RETE_BENCH_SAMPLES=100`, `RETE_BENCH_WARMUP=10`,
+//! `RETE_BENCH_DELAY_MS=10`, `RETE_BENCH_VIDEO_TIMEOUT_MS=5000`,
+//! `RETE_BENCH_LABEL=run`, `RETE_BENCH_RAW=<csv path>`. Setting
+//! `RETE_BENCH_VIDEO_TIMEOUT_MS=0` skips waiting for a first video frame; the
 //! measurement script keeps the default so real capture/encode is verified per sample.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use airhand_link::controller::{FromHost, establish};
-use airhand_link::host::{Admitted, Gate, Incoming, Senders, serve};
-use airhand_link::lanes::Router;
-use airhand_link::secure::{Identity, InitiatorParams, controller_intro, initiate};
-use airhand_link::tasks::OwnedTask;
-use airhand_proto::DIRECT_ALPN;
-use airhand_proto::handshake::{PublicKey, SessionMode};
-use airhand_proto::session::{
+use rete_link::controller::{FromHost, establish};
+use rete_link::host::{Admitted, Gate, Incoming, Senders, serve};
+use rete_link::lanes::Router;
+use rete_link::secure::{Identity, InitiatorParams, controller_intro, initiate};
+use rete_link::tasks::OwnedTask;
+use rete_proto::DIRECT_ALPN;
+use rete_proto::handshake::{PublicKey, SessionMode};
+use rete_proto::session::{
     ByeReason, ControllerDatagram, DeviceActionStatus, HostMsg, Notice, QualitySettings,
 };
-use airhand_proto::signal::Peer;
+use rete_proto::signal::Peer;
 use anyhow::{Context, Result, anyhow, bail};
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use quinn::{ClientConfig, Endpoint, ServerConfig};
@@ -69,8 +69,8 @@ impl Gate for KnownGate {
     }
 }
 
-fn env_usize(name: &str, default: usize) -> usize {
-    std::env::var(name)
+fn env_usize(suffix: &str, default: usize) -> usize {
+    crate::env_compat::var(suffix)
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(default)
@@ -235,7 +235,7 @@ fn server_config(cert: &Cert) -> Result<ServerConfig> {
     tls.alpn_protocols = vec![DIRECT_ALPN.to_vec()];
     tls.max_early_data_size = 0;
     let mut cfg = ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls)?));
-    cfg.transport_config(Arc::new(airhand_link::net::transport_config()));
+    cfg.transport_config(Arc::new(rete_link::net::transport_config()));
     Ok(cfg)
 }
 
@@ -252,7 +252,7 @@ fn client_config(cert: &Cert, host: [u8; 32]) -> Result<ClientConfig> {
         .context("invalid loopback client certificate")?;
     tls.alpn_protocols = vec![DIRECT_ALPN.to_vec()];
     let mut cfg = ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
-    cfg.transport_config(Arc::new(airhand_link::net::transport_config()));
+    cfg.transport_config(Arc::new(rete_link::net::transport_config()));
     Ok(cfg)
 }
 
@@ -267,7 +267,7 @@ async fn delayed_quic_pair(
     let (server_cert, client_cert) = (Cert::generate()?, Cert::generate()?);
     let localhost = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let endpoint = |server: Option<ServerConfig>| -> Result<Endpoint> {
-        let socket = airhand_link::udp::bind(localhost, false)?;
+        let socket = rete_link::udp::bind(localhost, false)?;
         Ok(Endpoint::new(
             quinn::EndpointConfig::default(),
             server,
@@ -278,7 +278,7 @@ async fn delayed_quic_pair(
     let server = endpoint(Some(server_config(&server_cert)?))?;
     let server_addr = server.local_addr()?;
     let proxy = Arc::new(UdpSocket::from_std({
-        let s = airhand_link::udp::bind(localhost, false)?;
+        let s = rete_link::udp::bind(localhost, false)?;
         s.set_nonblocking(true)?;
         s
     })?);
@@ -509,12 +509,12 @@ async fn measure_sample(
 #[tokio::test]
 #[ignore = "measuring harness; run explicitly with --ignored --nocapture"]
 async fn desktop_session_start_latency_bench() -> Result<()> {
-    let label = std::env::var("AIRHAND_BENCH_LABEL").unwrap_or_else(|_| "run".into());
-    let samples = env_usize("AIRHAND_BENCH_SAMPLES", 100);
-    let warmup = env_usize("AIRHAND_BENCH_WARMUP", 10);
-    let delay = Duration::from_millis(env_usize("AIRHAND_BENCH_DELAY_MS", 10) as u64);
+    let label = crate::env_compat::var("BENCH_LABEL").unwrap_or_else(|_| "run".into());
+    let samples = env_usize("BENCH_SAMPLES", 100);
+    let warmup = env_usize("BENCH_WARMUP", 10);
+    let delay = Duration::from_millis(env_usize("BENCH_DELAY_MS", 10) as u64);
     let video_timeout =
-        Duration::from_millis(env_usize("AIRHAND_BENCH_VIDEO_TIMEOUT_MS", 5000) as u64);
+        Duration::from_millis(env_usize("BENCH_VIDEO_TIMEOUT_MS", 5000) as u64);
 
     let host_id = Identity::generate();
     let ctl_id = Identity::generate();
@@ -614,7 +614,7 @@ async fn desktop_session_start_latency_bench() -> Result<()> {
     }
     println!("notices_total={}", all_notices.len());
 
-    if let Ok(path) = std::env::var("AIRHAND_BENCH_RAW") {
+    if let Ok(path) = crate::env_compat::var("BENCH_RAW") {
         use std::fmt::Write as _;
         let mut out = String::from("sample,latency_ms,rtt_ms,first_video_ms,displays,codecs\n");
         for (i, (latency, rtt)) in latencies.iter().zip(&rtts).enumerate() {

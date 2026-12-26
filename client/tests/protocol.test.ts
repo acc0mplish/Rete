@@ -8,7 +8,7 @@ import { padEvent } from "../src/lib/gamepad.ts";
 import { contract } from "./protocol-contract.ts";
 
 const fixture = JSON.parse(
-  fs.readFileSync(new URL("../../crates/airhand-link/tests/protocol.json", import.meta.url), "utf8"),
+  fs.readFileSync(new URL("../../crates/rete-link/tests/protocol.json", import.meta.url), "utf8"),
 );
 
 const bytes = (hex: string) => Uint8Array.from(hex.match(/../g) ?? [], (b) => parseInt(b, 16));

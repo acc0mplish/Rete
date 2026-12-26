@@ -16,7 +16,7 @@ use std::mem::ManuallyDrop;
 use std::sync::mpsc;
 use std::sync::{Mutex, OnceLock};
 
-use airhand_proto::files::{FileError, FileKind};
+use rete_proto::files::{FileError, FileKind};
 use std::sync::Arc;
 use windows::Win32::Foundation::{
     DV_E_FORMATETC, DV_E_LINDEX, E_FAIL, E_INVALIDARG, E_NOTIMPL, FILETIME, HGLOBAL, LPARAM,
@@ -71,7 +71,7 @@ fn formats() -> &'static Formats {
             descriptor: RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW) as u16,
             contents: RegisterClipboardFormatW(CFSTR_FILECONTENTS) as u16,
             effect: RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT) as u16,
-            marker: RegisterClipboardFormatW(w!("Airhand Remote Files")) as u16,
+            marker: RegisterClipboardFormatW(w!("Rete Remote Files")) as u16,
         }
     })
 }
@@ -559,7 +559,7 @@ impl IStream_Impl for RemoteStream_Impl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airhand_proto::files::FileEntry;
+    use rete_proto::files::FileEntry;
     use std::collections::HashMap;
     use windows::Win32::System::Ole::OleGetClipboard;
 

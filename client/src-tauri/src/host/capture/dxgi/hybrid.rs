@@ -143,7 +143,7 @@ mod tests {
     #[test]
     #[ignore]
     fn duplicates_every_output() {
-        if std::env::var_os("AIRHAND_KEEP_GPU_PREFERENCE").is_none() {
+        if crate::env_compat::var_os("KEEP_GPU_PREFERENCE").is_none() {
             super::ignore_gpu_preference();
         }
         let name = |chars: &[u16]| {

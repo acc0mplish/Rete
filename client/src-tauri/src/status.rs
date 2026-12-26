@@ -4,12 +4,12 @@
 
 use std::sync::Arc;
 
-use airhand_link::ServerState;
+use rete_link::ServerState;
 #[cfg(not(feature = "test-no-terminal"))]
-use airhand_link::host::terminal::LocalTerm;
+use rete_link::host::terminal::LocalTerm;
 #[cfg(feature = "test-no-terminal")]
-use airhand_link::host::shell_off::LocalTerm;
-use airhand_proto::signal::Peer;
+use rete_link::host::shell_off::LocalTerm;
+use rete_proto::signal::Peer;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 

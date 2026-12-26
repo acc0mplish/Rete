@@ -1,7 +1,7 @@
 //! M1 lifecycle hook host consumer (PRD-1 section 7 consumer table).
 //!
 //! The pure mapping from M1 lifecycle events to manifest hook invocations
-//! lives in `airhand_module::lifecycle`. This module owns the host consumer:
+//! lives in `rete_module::lifecycle`. This module owns the host consumer:
 //! it holds the manifests whose `lifecycle_hooks` are read and delivers the
 //! resulting invocations to a sink.
 //!
@@ -35,12 +35,12 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, LazyLock};
 
-use airhand_module::lifecycle::{
+use rete_module::lifecycle::{
     LifecycleEvent, LifecycleEventKind, LifecycleHookDispatch, LifecycleHookInvocation,
     dispatch_lifecycle_event,
 };
-use airhand_module::manifest::ModuleManifest;
-use airhand_module::manifest::seeds::seed_manifests;
+use rete_module::manifest::ModuleManifest;
+use rete_module::manifest::seeds::seed_manifests;
 use tracing::{info, warn};
 
 /// Receives lifecycle hook invocations emitted for host transitions.
@@ -155,7 +155,7 @@ pub(crate) use test_support::{RecordingSink, fixture_manifests};
 mod test_support {
     use std::sync::Mutex;
 
-    use airhand_module::manifest::LifecycleHook;
+    use rete_module::manifest::LifecycleHook;
 
     use super::*;
 
@@ -195,7 +195,7 @@ mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use airhand_module::manifest::{LifecycleHook, ModuleId};
+    use rete_module::manifest::{LifecycleHook, ModuleId};
 
     use super::*;
 

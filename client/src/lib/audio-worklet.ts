@@ -34,7 +34,7 @@ interface Options {
 /** 时钟报告间隔（秒） */
 const CLOCK_INTERVAL = 0.1;
 
-class AirhandAudio extends AudioWorkletProcessor {
+class ReteAudio extends AudioWorkletProcessor {
   private readonly jb: JitterBuffer;
   private player: MessagePort | null = null;
   private alive = true;
@@ -90,4 +90,4 @@ class AirhandAudio extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor("airhand-audio", AirhandAudio);
+registerProcessor("rete-audio", ReteAudio);

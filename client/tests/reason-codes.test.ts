@@ -33,7 +33,7 @@ function parseCoreReason(): {
   displayPriority: Map<string, number>;
   displayed: Map<string, boolean>;
 } {
-  const src = fs.readFileSync(path.join(repoRoot, "crates/airhand-module/src/reason.rs"), "utf8");
+  const src = fs.readFileSync(path.join(repoRoot, "crates/rete-module/src/reason.rs"), "utf8");
   const variants = new Map<string, { wire: number; snake: string }>();
   const enumBody = src.split("pub enum ReasonCode {")[1]?.split("\n}")[0];
   assert.ok(enumBody, "ReasonCode enum not found");

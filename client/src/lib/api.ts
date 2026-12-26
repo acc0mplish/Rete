@@ -183,7 +183,7 @@ export interface AppEntitlement {
 
 export interface AppInfo {
   version: string;
-  /** Product display name from the Rust AppInfo single source (base product: Airhand) */
+  /** Product display name from the Rust AppInfo single source (base product: Rete) */
   productName: string;
   /** Fixed manufacturer attribution shown on the app-info screen (P8) */
   manufacturer: string;
@@ -938,7 +938,7 @@ export interface WindowFrame {
 
 // Build-profile constant: desktop builds set TAURI_ENV_PLATFORM, so the Vite
 // define removes the web backend (console.web-owned code) from the bundle.
-export const api: Backend = import.meta.env.AIRHAND_DESKTOP ? tauriBackend() : webBackend();
+export const api: Backend = import.meta.env.RETE_DESKTOP ? tauriBackend() : webBackend();
 
 /** Rust 命令失败时返回的是 Problem；其它异常（例如前端自己抛出的）包装成 failed */
 export function toProblem(e: unknown): Problem {

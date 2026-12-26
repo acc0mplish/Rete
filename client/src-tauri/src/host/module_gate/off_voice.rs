@@ -4,8 +4,8 @@
 
 use std::sync::{Arc, OnceLock};
 
-use airhand_link::host::MicSink;
-use airhand_proto::session::MicState;
+use rete_link::host::MicSink;
+use rete_proto::session::MicState;
 use anyhow::Result;
 use tokio::sync::watch;
 

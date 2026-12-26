@@ -37,7 +37,7 @@ use windows::core::{BOOL, HSTRING, Owned, PCWSTR};
 use winreg::RegKey;
 use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE};
 
-use airhand_proto::session::VirtualMonitor;
+use rete_proto::session::VirtualMonitor;
 
 use super::{Mode, gpu};
 
@@ -262,7 +262,7 @@ fn settings_xml(profile: &Profile, gpu: &str) -> String {
         .replace('>', "&gt;");
     let mut out = format!(
         "<?xml version='1.0' encoding='utf-8'?>\n\
-         <!-- Written by Airhand before it enables its virtual display: edits are overwritten. -->\n\
+         <!-- Written by Rete before it enables its virtual display: edits are overwritten. -->\n\
          <vdd_settings>\n    <monitors>\n        <count>{count}</count>\n    </monitors>\n\
          \x20   <gpu>\n        <friendlyname>{gpu}</friendlyname>\n    </gpu>\n    <resolutions>\n",
     );
@@ -557,7 +557,7 @@ pub fn install(inf: &Path) -> Result<Installed> {
 pub fn uninstall() -> Result<()> {
     ensure!(elevated(), "administrator rights are needed");
     if !recorded() {
-        info!("Airhand didn't install a virtual display driver, nothing to remove");
+        info!("Rete didn't install a virtual display driver, nothing to remove");
         return Ok(());
     }
     super::recover();
@@ -692,7 +692,7 @@ mod tests {
     #[test]
     fn all_outputs_share_one_deduplicated_mode_table() {
         let monitor = |width, height| VirtualMonitor {
-            settings: airhand_proto::session::VirtualDisplaySettings {
+            settings: rete_proto::session::VirtualDisplaySettings {
                 width,
                 height,
                 ..Default::default()

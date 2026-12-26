@@ -2,29 +2,29 @@
 //!
 //! 先在另一个终端启动服务器（不固定证书）：
 //! ```text
-//! AIRHAND_CERT=target/e2e/cert.pem AIRHAND_KEY=target/e2e/key.pem cargo run -p airhand-server
+//! RETE_CERT=target/e2e/cert.pem RETE_KEY=target/e2e/key.pem cargo run -p rete-server
 //! ```
 //! 然后运行：`cargo test --lib e2e -- --ignored --nocapture`
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use airhand_link::controller::{Established, FromHost, establish};
-use airhand_link::host::Router;
-use airhand_link::merge::Video;
-use airhand_link::net::Signal;
-use airhand_link::secure::{self, Identity, InitiatorParams, Sealer};
-use airhand_link::wire::{read_msg, write_msg};
-use airhand_proto::handshake::SEAL_OVERHEAD;
-use airhand_proto::media::{self, AudioHeader, VideoHeader};
-use airhand_proto::session::{
+use rete_link::controller::{Established, FromHost, establish};
+use rete_link::host::Router;
+use rete_link::merge::Video;
+use rete_link::net::Signal;
+use rete_link::secure::{self, Identity, InitiatorParams, Sealer};
+use rete_link::wire::{read_msg, write_msg};
+use rete_proto::handshake::SEAL_OVERHEAD;
+use rete_proto::media::{self, AudioHeader, VideoHeader};
+use rete_proto::session::{
     ByeReason, Codec, ControllerDatagram, ControllerMsg, GamepadSupport, HostMsg, InputEvent,
     MicState, Notice, QualitySettings,
 };
-use airhand_proto::signal::{ClientMsg, ConnectError, ServerMsg, connect_outcome};
-use airhand_proto::{MAX_SIGNAL_MSG, Role};
+use rete_proto::signal::{ClientMsg, ConnectError, ServerMsg, connect_outcome};
+use rete_proto::{MAX_SIGNAL_MSG, Role};
 
-use airhand_link::ServerState;
+use rete_link::ServerState;
 
 use crate::host::{HostCode, HostService};
 use crate::status;
@@ -37,7 +37,7 @@ struct Ctl {
 
 impl Ctl {
     async fn send(&mut self, msg: &ControllerMsg) {
-        let mut f = airhand_proto::framing::encode_with_spare(msg, SEAL_OVERHEAD);
+        let mut f = rete_proto::framing::encode_with_spare(msg, SEAL_OVERHEAD);
         self.sealer.seal_frame(&mut f).unwrap();
         self.send.write_all(&f).await.unwrap();
     }
@@ -162,7 +162,7 @@ async fn e2e_roundtrip() {
     println!("被控端控制码: {code}，配对码: {pairing:?}");
 
     // 控制端：连接服务器
-    let mut sig = airhand_link::net::connect_signal(&crate::config::link(), Role::Controller, None)
+    let mut sig = rete_link::net::connect_signal(&crate::config::link(), Role::Controller, None)
         .await
         .expect("控制端连接服务器");
     // 被控端开过来的通道、发来的数据报按会话交给会话
@@ -413,7 +413,7 @@ async fn e2e_roundtrip() {
                 }
                 // 桌面被控端：报告自己的平台，不接收触摸、没有手机那样的系统操作
                 assert!(!h.touch && h.actions.is_empty(), "{h:?}");
-                assert_ne!(h.platform, airhand_proto::session::Platform::Android);
+                assert_ne!(h.platform, rete_proto::session::Platform::Android);
                 println!(
                     "Hello: {} / {} / 显示器 {} / 编码 {:?}",
                     h.hostname,
@@ -604,14 +604,14 @@ async fn e2e_roundtrip() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn e2e_multi_display() {
-    use airhand_proto::session::StreamView;
+    use rete_proto::session::StreamView;
     let _ = tracing_subscriber::fmt()
         .with_env_filter("info,quinn=warn")
         .try_init();
     let hub = status::new_hub();
     let _host = HostService::start(hub.clone(), HostCode::default());
     let (code, pairing) = wait_host(&hub).await;
-    let mut sig = airhand_link::net::connect_signal(&crate::config::link(), Role::Controller, None)
+    let mut sig = rete_link::net::connect_signal(&crate::config::link(), Role::Controller, None)
         .await
         .expect("控制端连接服务器");
     let (router, _router) = Router::start(&sig.conn);
@@ -645,9 +645,9 @@ async fn e2e_multi_display() {
         frames: u32,
         size: (u16, u16),
     }
-    let mut got = [Got::default(); airhand_proto::MAX_STREAMS as usize];
+    let mut got = [Got::default(); rete_proto::MAX_STREAMS as usize];
     // 同时看两个显示器时收到的、被控端说的每一路是哪个显示器
-    let mut multi: Option<([Got; airhand_proto::MAX_STREAMS as usize], Vec<u8>)> = None;
+    let mut multi: Option<([Got; rete_proto::MAX_STREAMS as usize], Vec<u8>)> = None;
     let mut displays = Vec::new();
     let mut shown = Vec::new();
     let mut asked = 0u8;
@@ -716,7 +716,7 @@ async fn e2e_multi_display() {
                         .collect::<Vec<_>>(),
                     h.max_streams()
                 );
-                assert_eq!(h.max_streams(), airhand_proto::MAX_STREAMS);
+                assert_eq!(h.max_streams(), rete_proto::MAX_STREAMS);
                 assert_eq!(h.shown, [h.current_display]);
                 displays = h.displays;
                 if displays.len() < 2 {
@@ -780,10 +780,10 @@ async fn e2e_multi_display() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires a local relay, usbip-win2 and FFmpeg"]
 async fn e2e_camera() {
-    use airhand_link::controller::{
+    use rete_link::controller::{
         Command, ConnectOptions, ControllerService, Frontend, SessionEvent, SessionUi, UiClosed,
     };
-    use airhand_proto::{handshake::RoutePolicy, session::CameraState};
+    use rete_proto::{handshake::RoutePolicy, session::CameraState};
     use tokio::process::Command as Process;
 
     struct Ui(tokio::sync::mpsc::UnboundedSender<(u32, CameraState)>);
@@ -847,7 +847,7 @@ async fn e2e_camera() {
                 )
                 .await
             {
-                Err(airhand_link::Problem::NotConnected) => {
+                Err(rete_link::Problem::NotConnected) => {
                     tokio::time::sleep(Duration::from_millis(50)).await
                 }
                 r => break r.unwrap().sid,
@@ -917,15 +917,15 @@ async fn e2e_mic() {
     use crate::host::mic::unix_recorder::Recorder;
     #[cfg(windows)]
     use crate::host::mic::wasapi::tests::Recorder;
-    use airhand_proto::datagram;
+    use rete_proto::datagram;
 
     let _ = tracing_subscriber::fmt()
-        .with_env_filter("info,quinn=warn,airhand_lib::host::mic=debug")
+        .with_env_filter("info,quinn=warn,rete_lib::host::mic=debug")
         .try_init();
     let hub = status::new_hub();
     let _host = HostService::start(hub.clone(), HostCode::default());
     let (code, pairing) = wait_host(&hub).await;
-    let mut sig = airhand_link::net::connect_signal(&crate::config::link(), Role::Controller, None)
+    let mut sig = rete_link::net::connect_signal(&crate::config::link(), Role::Controller, None)
         .await
         .expect("控制端连接服务器");
     let (router, _router) = Router::start(&sig.conn);
@@ -1098,14 +1098,14 @@ async fn e2e_reconnect_keeps_code() {
         .try_init();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let exe = root.join(format!(
-        "target/debug/airhand-server{}",
+        "target/debug/rete-server{}",
         std::env::consts::EXE_SUFFIX
     ));
     let spawn = || {
         std::process::Command::new(&exe)
-            .env("AIRHAND_LISTEN", "127.0.0.1:4433")
-            .env("AIRHAND_CERT", root.join("target/e2e/cert.pem"))
-            .env("AIRHAND_KEY", root.join("target/e2e/key.pem"))
+            .env("RETE_LISTEN", "127.0.0.1:4433")
+            .env("RETE_CERT", root.join("target/e2e/cert.pem"))
+            .env("RETE_KEY", root.join("target/e2e/key.pem"))
             .env("RUST_LOG", "warn")
             .spawn()
             .expect("启动服务器（先 cargo build -p airhand-server）")
@@ -1178,11 +1178,11 @@ async fn e2e_reconnect_keeps_code() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn e2e_terminal() {
-    use airhand_link::Problem;
-    use airhand_link::controller::{
+    use rete_link::Problem;
+    use rete_link::controller::{
         Command, ConnectOptions, ControllerService, Frontend, SessionEvent, SessionUi, UiClosed,
     };
-    use airhand_proto::terminal::TermSize;
+    use rete_proto::terminal::TermSize;
 
     let _ = tracing_subscriber::fmt()
         .with_env_filter("info,quinn=warn")
@@ -1290,7 +1290,7 @@ async fn e2e_terminal() {
                 assert_eq!(Some(t.number), number);
                 open(
                     sid,
-                    Some(airhand_link::controller::TerminalResume {
+                    Some(rete_link::controller::TerminalResume {
                         token: t.token.clone(),
                         offset: 0,
                     }),

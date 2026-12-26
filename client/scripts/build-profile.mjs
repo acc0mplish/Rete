@@ -4,10 +4,11 @@
 // Usage:
 //   node scripts/build-profile.mjs [--out DIR] [--no-typecheck]
 //       [--white-label PATH] [feature ...]
-// A feature name such as `test-no-terminal` sets AIRHAND_FEATURES so the Vite
+// A feature name such as `test-no-terminal` sets RETE_FEATURES so the Vite
 // plugin omits that module route and its chunk from the build.
-// A white-label build setting (also accepted through AIRHAND_WHITE_LABEL_CONFIG)
-// is validated by the Rust M4 loader before Vite reads the emitted plan.
+// A white-label build setting (also accepted through RETE_WHITE_LABEL_CONFIG,
+// with the legacy AIRHAND_* names accepted as a fallback) is validated by the
+// Rust M4 loader before Vite reads the emitted plan.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +17,7 @@ import {
   WHITE_LABEL_ROOT_ENV,
   applyWhiteLabelEnv,
   generateWhiteLabel,
+  readCompatEnv,
   resolveBuildProfile,
 } from "./white-label.mjs";
 
@@ -50,13 +52,13 @@ for (let i = 0; i < args.length; i++) {
 
 let env = { ...process.env };
 let planProfile = null;
-const configPath = whiteLabel ?? env[WHITE_LABEL_CONFIG_ENV] ?? "";
+const configPath = whiteLabel ?? readCompatEnv(env, "WHITE_LABEL_CONFIG") ?? "";
 if (configPath.trim()) {
   try {
     const loaded = generateWhiteLabel({
       clientDir,
       configPathRaw: configPath,
-      buildRootRaw: whiteLabelRoot ?? env[WHITE_LABEL_ROOT_ENV],
+      buildRootRaw: whiteLabelRoot ?? readCompatEnv(env, "WHITE_LABEL_ROOT"),
     });
     env = applyWhiteLabelEnv(env, loaded.plan, loaded.paths);
     planProfile = loaded.plan?.profile ?? null;
@@ -67,15 +69,15 @@ if (configPath.trim()) {
 }
 try {
   const { profile } = resolveBuildProfile({ features, env, planProfile });
-  env.AIRHAND_PROFILE = profile;
-  env.AIRHAND_BUILD_PROFILE = profile;
+  env.RETE_PROFILE = profile;
+  env.RETE_BUILD_PROFILE = profile;
 } catch (error) {
   console.error(`build profile resolution failed: ${error instanceof Error ? error.message : error}`);
   process.exit(1);
 }
 if (features.length > 0) {
-  const existing = (env.AIRHAND_FEATURES ?? "").split(/[,\s]+/).filter(Boolean);
-  env.AIRHAND_FEATURES = [...new Set([...existing, ...features])].join(",");
+  const existing = (readCompatEnv(env, "FEATURES") ?? "").split(/[,\s]+/).filter(Boolean);
+  env.RETE_FEATURES = [...new Set([...existing, ...features])].join(",");
 }
 const run = (cmd, cmdArgs) => {
   const result = spawnSync(cmd, cmdArgs, { cwd: clientDir, env, stdio: "inherit" });

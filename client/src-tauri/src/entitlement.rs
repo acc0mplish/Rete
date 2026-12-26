@@ -13,13 +13,13 @@
 //! product decisions (PRD-rest chapter 20). For this slice they are explicit
 //! configuration inputs read from the environment at runtime:
 //!
-//! * `AIRHAND_ENTITLEMENT_TOKEN_FILE`: optional path to the raw canonical
+//! * `RETE_ENTITLEMENT_TOKEN_FILE`: optional path to the raw canonical
 //!   CBOR token file (maximum 4 KiB);
-//! * `AIRHAND_ENTITLEMENT_ORG_ID`: optional 32-hex-character local
+//! * `RETE_ENTITLEMENT_ORG_ID`: optional 32-hex-character local
 //!   organization ID used to match organization-targeted tokens;
-//! * `AIRHAND_ENTITLEMENT_DEVICE_ID`: optional 32-hex-character local device
+//! * `RETE_ENTITLEMENT_DEVICE_ID`: optional 32-hex-character local device
 //!   ID used to match device-targeted tokens;
-//! * `AIRHAND_ENTITLEMENT_ISSUERS`: optional comma-separated trusted issuer
+//! * `RETE_ENTITLEMENT_ISSUERS`: optional comma-separated trusted issuer
 //!   entries, each `<key-id-hex>:<public-key-hex>` (32 and 64 hex characters).
 //!
 //! An organization- or device-targeted token can only verify when the
@@ -32,26 +32,26 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use airhand_entitlement::hex;
-use airhand_entitlement::token_file::verify_token_file;
-use airhand_module::decision::EntitlementState;
-use airhand_module::entitlement::{
+use rete_entitlement::hex;
+use rete_entitlement::token_file::verify_token_file;
+use rete_module::decision::EntitlementState;
+use rete_module::entitlement::{
     AbsentReason, EntitlementVerdict, EntitlementVerifyContext, ThemeFallback, ThemeSelection,
     TrustedIssuer, resolve_theme_fallback,
 };
-use airhand_module::identity::{DeviceId, KeyId, OrgId, PublicKey};
-use airhand_module::reason::ReasonCode;
+use rete_module::identity::{DeviceId, KeyId, OrgId, PublicKey};
+use rete_module::reason::ReasonCode;
 use serde::Serialize;
 use tracing::warn;
 
 /// Environment input: optional path to a raw canonical CBOR token file.
-pub const ENV_TOKEN_FILE: &str = "AIRHAND_ENTITLEMENT_TOKEN_FILE";
+pub const ENV_TOKEN_FILE: &str = "RETE_ENTITLEMENT_TOKEN_FILE";
 /// Environment input: optional 32-hex-character local organization ID.
-pub const ENV_ORG_ID: &str = "AIRHAND_ENTITLEMENT_ORG_ID";
+pub const ENV_ORG_ID: &str = "RETE_ENTITLEMENT_ORG_ID";
 /// Environment input: optional 32-hex-character local device ID.
-pub const ENV_DEVICE_ID: &str = "AIRHAND_ENTITLEMENT_DEVICE_ID";
+pub const ENV_DEVICE_ID: &str = "RETE_ENTITLEMENT_DEVICE_ID";
 /// Environment input: comma-separated `<key-id>:<public-key>` trust anchors.
-pub const ENV_ISSUERS: &str = "AIRHAND_ENTITLEMENT_ISSUERS";
+pub const ENV_ISSUERS: &str = "RETE_ENTITLEMENT_ISSUERS";
 
 /// Configuration error for the environment-provided entitlement inputs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,7 +130,10 @@ impl EntitlementConfig {
 
     /// Reads the documented configuration inputs from the process environment.
     pub fn from_env() -> Result<Self, ConfigError> {
-        Self::from_lookup(|key| std::env::var(key).ok())
+        Self::from_lookup(|key| {
+            let suffix = key.strip_prefix("RETE_").unwrap_or(key);
+            crate::env_compat::var(suffix).ok()
+        })
     }
 }
 
@@ -272,8 +275,8 @@ mod tests {
     use std::path::Path;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use airhand_entitlement::TokenSigner;
-    use airhand_module::entitlement::TokenTarget;
+    use rete_entitlement::TokenSigner;
+    use rete_module::entitlement::TokenTarget;
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -283,7 +286,7 @@ mod tests {
         fn new(name: &str) -> Self {
             let id = COUNTER.fetch_add(1, Ordering::SeqCst);
             let dir = std::env::temp_dir().join(format!(
-                "airhand-client-entitlement-{}-{name}-{id}",
+                "rete-client-entitlement-{}-{name}-{id}",
                 std::process::id()
             ));
             fs::create_dir_all(&dir).unwrap();
@@ -486,6 +489,61 @@ mod tests {
         let status = EntitlementStatus::from_verdict(&evaluate_entitlement(&dir_config, 1_000));
         assert_eq!(status.state, "absent");
         assert_eq!(status.absent_reason, Some("no_token"));
+    }
+
+    #[test]
+    fn env_inputs_dual_read_prefers_rete_and_accepts_legacy_airhand() {
+        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = ENV_LOCK.lock().unwrap();
+        let legacy = |key: &str| key.replacen("RETE_", "AIRHAND_", 1);
+        let keys = [
+            ENV_TOKEN_FILE,
+            ENV_ORG_ID,
+            ENV_DEVICE_ID,
+            ENV_ISSUERS,
+        ];
+        let clear = || {
+            for key in keys {
+                // SAFETY: guarded by ENV_LOCK and each test only touches these keys.
+                unsafe {
+                    std::env::remove_var(key);
+                    std::env::remove_var(legacy(key));
+                }
+            }
+        };
+        clear();
+
+        // unset
+        assert_eq!(EntitlementConfig::from_env().unwrap().token_file, None);
+
+        // old-only
+        // SAFETY: guarded by ENV_LOCK.
+        unsafe { std::env::set_var(legacy(ENV_TOKEN_FILE), "/tmp/old-token.cbor") };
+        assert_eq!(
+            EntitlementConfig::from_env().unwrap().token_file,
+            Some(PathBuf::from("/tmp/old-token.cbor"))
+        );
+
+        // new-only
+        // SAFETY: guarded by ENV_LOCK.
+        unsafe {
+            std::env::remove_var(legacy(ENV_TOKEN_FILE));
+            std::env::set_var(ENV_TOKEN_FILE, "/tmp/new-token.cbor");
+        }
+        assert_eq!(
+            EntitlementConfig::from_env().unwrap().token_file,
+            Some(PathBuf::from("/tmp/new-token.cbor"))
+        );
+
+        // both: new wins
+        // SAFETY: guarded by ENV_LOCK.
+        unsafe { std::env::set_var(legacy(ENV_TOKEN_FILE), "/tmp/old-token.cbor") };
+        assert_eq!(
+            EntitlementConfig::from_env().unwrap().token_file,
+            Some(PathBuf::from("/tmp/new-token.cbor"))
+        );
+
+        clear();
     }
 
     #[test]

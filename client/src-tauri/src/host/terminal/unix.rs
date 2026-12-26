@@ -17,8 +17,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use airhand_link::host::{Pty, PtyControl, SpawnError};
-use airhand_proto::terminal::TermSize;
+use rete_link::host::{Pty, PtyControl, SpawnError};
+use rete_proto::terminal::TermSize;
 use tracing::info;
 
 /// 结束终端时先挂断，这么久还没退出就强制结束
@@ -216,7 +216,7 @@ fn spawn_shell(size: TermSize, configured: Option<&str>) -> std::io::Result<Pty>
     cmd.arg0(format!("-{name}"))
         .env("TERM", super::TERM)
         .env("COLORTERM", "truecolor")
-        .env("TERM_PROGRAM", "Airhand")
+        .env("TERM_PROGRAM", "Rete")
         .stdin(Stdio::from(slave.try_clone()?))
         .stdout(Stdio::from(slave.try_clone()?))
         .stderr(Stdio::from(slave));

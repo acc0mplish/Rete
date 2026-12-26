@@ -3,8 +3,8 @@
 
 use std::sync::{Arc, LazyLock, Mutex};
 
-use airhand_link::LinkConfig;
-use airhand_link::net::{MemoryTrust, TrustStore, format_fingerprint, parse_fingerprint};
+use rete_link::LinkConfig;
+use rete_link::net::{MemoryTrust, TrustStore, format_fingerprint, parse_fingerprint};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -283,7 +283,7 @@ server = "extra:4433"
         assert!(link(&list, "unknown:4433", |_, _| {}).is_none());
         assert!(link(&list, "a:4433", |_, _| {}).unwrap().pinned());
         let b = link(&list, "b:4433", |_, _| {}).unwrap();
-        let airhand_link::net::Trust::FirstUse(store) = &b.trust else {
+        let rete_link::net::Trust::FirstUse(store) = &b.trust else {
             panic!()
         };
         assert_eq!(store.load("b:4433"), Some([0xcc; 32]));

@@ -18,8 +18,8 @@ use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use airhand_link::host::{Pty, PtyControl, SpawnError};
-use airhand_proto::terminal::{TermError, TermSize};
+use rete_link::host::{Pty, PtyControl, SpawnError};
+use rete_proto::terminal::{TermError, TermSize};
 use tracing::warn;
 use windows::Win32::Foundation::{ERROR_NO_TOKEN, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{
@@ -169,7 +169,7 @@ pub fn helper_main(args: &[String]) -> i32 {
         Err(e) => {
             // 告诉控制端为什么（输出里显示）
             let mut out = std::io::stdout();
-            let _ = writeln!(out, "\r\nAirhand: {}\r", e.detail.unwrap_or_default());
+            let _ = writeln!(out, "\r\nRete: {}\r", e.detail.unwrap_or_default());
             let _ = out.flush();
             return 1;
         }

@@ -51,25 +51,25 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use airhand_approval::{
+use rete_approval::{
     ApprovalGrantBinding, ApprovalGrantOutcome, AuditError, CancelVerdict, Ed25519Crypto,
     GrantLedger, RemoteApprovalOutcome, cancel_approval_grant, consume_approval_grant,
 };
-use airhand_link::enforcement::{EnforcementHub, EnforcementSignal};
-use airhand_module::constraints::{Constraints, Timestamp};
-use airhand_module::decision::{
+use rete_link::enforcement::{EnforcementHub, EnforcementSignal};
+use rete_module::constraints::{Constraints, Timestamp};
+use rete_module::decision::{
     AuditAvailability, Decision, EntitlementState, StalePolicyState, is_risky,
 };
-use airhand_module::identity::{
+use rete_module::identity::{
     AdminApprovalChannel, DeviceId, GroupId, IdentityCrypto, OrgId, OrgPin, PublicKey,
     pin_org_key_from_admin_channel,
 };
-use airhand_module::policy::{
+use rete_module::policy::{
     EvaluationPhase, ImmediateDenyEnforcer, LocalPolicyAction, PolicyEnforcementRequest,
     PolicyError, PolicyEvaluationRequest, PolicyKillDirective, PolicyStore, PolicyVerifyContext,
     ReceiveOutcome, RevocationInput,
 };
-use airhand_module::reason::ReasonCode;
+use rete_module::reason::ReasonCode;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
@@ -663,7 +663,7 @@ impl From<&ApprovalGrantBinding> for GrantBindingIntake {
 }
 
 /// Host intake for an approval outcome already verified by the
-/// `airhand_approval` feed.
+/// `rete_approval` feed.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum ApprovalOutcomeIntake {
@@ -1155,7 +1155,7 @@ impl HostM1 {
     /// verification inputs.
     ///
     /// This calls [`Self::receive_policy_bundle`] with the real Ed25519/SHA-256
-    /// adapter and existing `airhand_module` verification types; no wire
+    /// adapter and existing `rete_module` verification types; no wire
     /// format beyond the frozen policy bundle bytes is introduced.
     pub fn receive_policy_bundle_intake(
         &self,
@@ -1178,7 +1178,7 @@ impl HostM1 {
                 .revoked_issuers
                 .iter()
                 .copied()
-                .map(airhand_module::identity::KeyId::from_bytes)
+                .map(rete_module::identity::KeyId::from_bytes)
                 .collect(),
             revoked_device_keys: intake
                 .revocation
@@ -1245,7 +1245,7 @@ impl HostM1 {
     }
 
     /// Host intake entry point for an approval outcome already verified by
-    /// the `airhand_approval` feed.
+    /// the `rete_approval` feed.
     ///
     /// The intake maps onto the same grant tracking and fail-closed paths as
     /// [`Self::apply_approval_outcome`].
@@ -1652,23 +1652,23 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use airhand_approval::{
+    use rete_approval::{
         ApprovalContext, Clock, Ed25519Crypto, Ed25519Signer, Endpoint, GrantStatus,
         PollNonceSource, RequestId, Sleeper, TimeoutCause,
     };
-    use airhand_link::enforcement::{
+    use rete_link::enforcement::{
         ModuleKey, SnapshotAuditError, SnapshotAuditRecord, SnapshotAuditSink, SnapshotSupervisor,
     };
-    use airhand_module::decision::{
+    use rete_module::decision::{
         ApprovalRequest, Approver, AuditAvailability, EntitlementState, ParamsHash, PeerKeyHash,
         SnapshotExceptionKind,
     };
-    use airhand_module::identity::{
+    use rete_module::identity::{
         AdminApprovalChannel, OrgId, OrgPin, PublicKey, Signature, derive_device_id, derive_key_id,
         pin_org_key_from_admin_channel,
     };
-    use airhand_module::manifest::{ModuleId, catalog};
-    use airhand_module::policy::{
+    use rete_module::manifest::{ModuleId, catalog};
+    use rete_module::policy::{
         ApplyPhase, BundleAction, EvaluationPhase, LocalPolicyAction, PolicyBundle, RevocationInput,
     };
 
@@ -2642,7 +2642,7 @@ mod tests {
     #[test]
     fn corrupt_ledger_on_open_fails_closed_for_grant_operations() {
         let temp = TempDir::new("corrupt-open");
-        let grants_path = airhand_audit::grant_ledger_path(&temp.audit_log());
+        let grants_path = rete_audit::grant_ledger_path(&temp.audit_log());
         fs::write(&grants_path, b"\x00\x00\x00\x05garbage").unwrap();
         let hub = Arc::new(EnforcementHub::new());
         let host = HostM1::open_ledger(hub.clone(), temp.audit_log());
@@ -2699,7 +2699,7 @@ mod tests {
 
     #[test]
     fn approved_outcome_from_fixture_transport_tracks_grant_for_expiry() {
-        use airhand_approval::{
+        use rete_approval::{
             AdminCertificate, AdminRevocationList, ApprovalDecisionSignature, ApprovalTransport,
             DecisionValue, PollingResponse, RemoteApprovalChannel, RemoteApprovalConfig,
             TransportError,
@@ -2867,7 +2867,7 @@ mod tests {
 
     #[test]
     fn policy_deny_dispatches_on_policy_deny_once_per_transition() {
-        use airhand_module::manifest::{LifecycleHook, ModuleId};
+        use rete_module::manifest::{LifecycleHook, ModuleId};
 
         let sink = Arc::new(super::super::lifecycle::RecordingSink::default());
         let manifests = super::super::lifecycle::fixture_manifests(&[
@@ -2892,7 +2892,7 @@ mod tests {
             Decision::deny(ReasonCode::PolicyDenied),
             11,
         );
-        let expected = vec![airhand_module::lifecycle::LifecycleHookInvocation {
+        let expected = vec![rete_module::lifecycle::LifecycleHookInvocation {
             module: ModuleId::new("terminal"),
             hook: LifecycleHook::OnPolicyDeny,
         }];
@@ -3409,7 +3409,7 @@ mod tests {
 
     #[test]
     fn verified_policy_bundle_deny_dispatches_on_policy_deny_hook() {
-        use airhand_module::manifest::{LifecycleHook, ModuleId};
+        use rete_module::manifest::{LifecycleHook, ModuleId};
 
         let org_id = OrgId::from_bytes([0x51; 16]);
         let org_signer = Ed25519Signer::from_seed([0x33; 32]);
@@ -3459,7 +3459,7 @@ mod tests {
         );
         assert_eq!(
             sink.take(),
-            vec![airhand_module::lifecycle::LifecycleHookInvocation {
+            vec![rete_module::lifecycle::LifecycleHookInvocation {
                 module: ModuleId::new("terminal"),
                 hook: LifecycleHook::OnPolicyDeny,
             }]
@@ -3544,9 +3544,9 @@ mod tests {
 
     #[test]
     fn gate_admission_records_authenticated_peer_for_policy_allowlist() {
-        use airhand_link::host::{Admission, Admitted, Gate};
-        use airhand_proto::handshake::SessionMode;
-        use airhand_proto::session::QualitySettings;
+        use rete_link::host::{Admission, Admitted, Gate};
+        use rete_proto::handshake::SessionMode;
+        use rete_proto::session::QualitySettings;
 
         let org_id = OrgId::from_bytes([0xD2; 16]);
         let org_signer = Ed25519Signer::from_seed([0x31; 32]);
@@ -3746,7 +3746,7 @@ mod tests {
     }
 
     impl super::super::lifecycle::LifecycleHookSink for DecisionSnapshotSink {
-        fn invoked(&self, _invocation: &airhand_module::lifecycle::LifecycleHookInvocation) {
+        fn invoked(&self, _invocation: &rete_module::lifecycle::LifecycleHookInvocation) {
             let host = self.host.lock().unwrap().clone();
             if let Some(host) = host {
                 let terminal = host.module_decision(self.session_id, "terminal");
@@ -3758,7 +3758,7 @@ mod tests {
 
     #[test]
     fn policy_bundle_commit_is_atomic_before_lifecycle_and_signals() {
-        use airhand_module::manifest::LifecycleHook;
+        use rete_module::manifest::LifecycleHook;
 
         let org_id = OrgId::from_bytes([0xD3; 16]);
         let org_signer = Ed25519Signer::from_seed([0x41; 32]);

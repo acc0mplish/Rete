@@ -29,7 +29,7 @@
         ]
       },
       "frontend": {
-        "env": "AIRHAND_FEATURES",
+        "env": "RETE_FEATURES",
         "features": [
           "test-no-terminal"
         ],
@@ -116,7 +116,7 @@
         ]
       },
       "frontend": {
-        "env": "AIRHAND_FEATURES",
+        "env": "RETE_FEATURES",
         "features": [
           "test-no-mic"
         ],

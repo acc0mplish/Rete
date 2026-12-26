@@ -3,7 +3,7 @@
 //! * 中转服务器地址和证书指纹的**默认值编译进程序**：构建时用环境变量覆盖，或者修改下面的默认值：
 //!
 //!   ```powershell
-//!   $env:AIRHAND_SERVER="relay.example.com:4433"
+//!   $env:RETE_SERVER="relay.example.com:4433"
 //!   $env:AIRHAND_SERVER_FP="<服务器日志中打印的证书 SHA-256 指纹>"
 //!   npm run tauri build
 //!   ```
@@ -31,10 +31,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
-use airhand_link::LinkConfig;
-use airhand_link::net::{MemoryTrust, Trust, TrustStore, format_fingerprint, parse_fingerprint};
-use airhand_link::secure::Identity;
-use airhand_proto::signal::Reclaim;
+use rete_link::LinkConfig;
+use rete_link::net::{MemoryTrust, Trust, TrustStore, format_fingerprint, parse_fingerprint};
+use rete_link::secure::Identity;
+use rete_proto::signal::Reclaim;
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -53,11 +53,14 @@ pub mod wayland;
 
 /// 编译进程序的中转服务器地址 `host:port`（UDP），`config.toml` 里没有设置时使用。
 /// A white-label build setting supplies the brand default server; base builds
-/// read `client/build-identity.json` and keep the existing `AIRHAND_SERVER`
+/// read `client/build-identity.json` and keep the existing `RETE_SERVER`
 /// build override.
 pub const DEFAULT_SERVER: &str = match crate::build_info::WHITE_LABEL_DEFAULT_SERVER {
     Some(v) => v,
-    None => match option_env!("AIRHAND_SERVER") {
+    None => match crate::env_compat::pick_build(
+        option_env!("RETE_SERVER"),
+        option_env!("AIRHAND_SERVER"),
+    ) {
         Some(v) => v,
         None => crate::build_info::BASE_DEFAULT_SERVER,
     },
@@ -67,7 +70,10 @@ pub const DEFAULT_SERVER: &str = match crate::build_info::WHITE_LABEL_DEFAULT_SE
 ///
 /// * 非空：严格校验，指纹不符直接拒绝连接（防中间人）。
 /// * 为空：第一次连上服务器时记下它的指纹（`[server_trust]`），之后只认它。
-pub const DEFAULT_SERVER_FP: &str = match option_env!("AIRHAND_SERVER_FP") {
+pub const DEFAULT_SERVER_FP: &str = match crate::env_compat::pick_build(
+    option_env!("RETE_SERVER_FP"),
+    option_env!("AIRHAND_SERVER_FP"),
+) {
     Some(v) => v,
     None => "",
 };
@@ -75,7 +81,7 @@ pub const DEFAULT_SERVER_FP: &str = match option_env!("AIRHAND_SERVER_FP") {
 // 指纹写错了在编译时就报错，而不是等到运行时连不上服务器（规则与 airhand_link::net::parse_fingerprint 相同）
 const _: () = assert!(
     fingerprint_is_valid(DEFAULT_SERVER_FP),
-    "AIRHAND_SERVER_FP must be the 64 hex digit fingerprint printed in the server log (`:` and spaces are allowed)"
+    "RETE_SERVER_FP must be the 64 hex digit fingerprint printed in the server log (`:` and spaces are allowed)"
 );
 
 const fn fingerprint_is_valid(s: &str) -> bool {
@@ -769,7 +775,7 @@ fn put_trust(doc: &mut DocumentMut, server: &str, fp: &[u8; 32]) {
 fn trust_comment() -> String {
     tr!(
         "# 第一次连上中转服务器时记下的证书指纹（没有设置 server_fp 时使用）：之后服务器的证书变了就拒绝连接，防止有人冒充服务器。\n# 服务器确实换了证书时，删掉这一段（或者写上新的 server_fp），然后重新启动 Airhand\n",
-        "# Certificate fingerprint remembered on the first connection to the relay server (used when server_fp isn't set): if the server's certificate changes later, Airhand refuses to connect, so nobody can impersonate the server.\n# If the server really got a new certificate, delete this section (or set the new server_fp) and restart Airhand\n"
+        "# Certificate fingerprint remembered on the first connection to the relay server (used when server_fp isn't set): if the server's certificate changes later, Rete refuses to connect, so nobody can impersonate the server.\n# If the server really got a new certificate, delete this section (or set the new server_fp) and restart Rete\n"
     )
 }
 
@@ -821,9 +827,9 @@ autostart = true
 # secret 是取回这个控制码的凭据，用 Windows DPAPI 加密过，只有这台电脑上的 Airhand 能解开
 [code]
 "#,
-        r#"# Airhand configuration. Restart Airhand after editing it (tray menu "Quit Airhand", then open Airhand again).
-# Airhand maintains this file (it saves the control code, the autostart setting, the UI language and the main window's "My devices"); your edits and comments are kept.
-# If it gets deleted by accident, Airhand recreates it with the default settings, keeping the control code and your devices.
+        r#"# Rete configuration. Restart Rete after editing it (tray menu "Quit Rete", then open Rete again).
+# Rete maintains this file (it saves the control code, the autostart setting, the UI language and the main window's "My devices"); your edits and comments are kept.
+# If it gets deleted by accident, Rete recreates it with the default settings, keeping the control code and your devices.
 
 # Relay server address host:port (UDP). Without it the address built into the program is used: {server}
 # The address and the certificate fingerprint below can also be changed in the main window's Settings → Server, taking effect right away
@@ -834,12 +840,12 @@ autostart = true
 # server_fp = ""
 
 # Start with Windows. Installed for all users: the host service runs after boot (the computer can be controlled before anyone signs in),
-# and the tray icon shows up after signing in. Installed just for one user: Airhand starts in the tray when that user signs in. Can also be changed in the main window's Settings → This device
+# and the tray icon shows up after signing in. Installed just for one user: Rete starts in the tray when that user signs in. Can also be changed in the main window's Settings → This device
 autostart = true
 
 # Control code: assigned by the server the first time, then always the same (across restarts, disconnects and upgrades).
 # "Change control code" on the main window's home page gets a new one; delete code and secret to get a new one at the next start.
-# secret proves to the server that this computer owns the code. It's encrypted with Windows DPAPI, only Airhand on this computer can read it
+# secret proves to the server that this computer owns the code. It's encrypted with Windows DPAPI, only Rete on this computer can read it
 [code]
 "#
     )
@@ -851,7 +857,7 @@ fn template_user(server: &str, fp: &str) -> String {
     let quit = if cfg!(target_os = "macos") {
         tr!(
             "菜单栏图标的菜单里选\"退出 Airhand\"",
-            "\"Quit Airhand\" in the menu bar icon's menu"
+            "\"Quit Rete\" in the menu bar icon's menu"
         )
     } else {
         tr!("托盘菜单\"退出 Airhand\"", "tray menu \"Quit Airhand\"")
@@ -875,9 +881,9 @@ fn template_user(server: &str, fp: &str) -> String {
 # secret 是取回这个控制码的凭据
 [code]
 "#,
-        r#"# Airhand configuration. Restart Airhand after editing it ({quit}, then open Airhand again).
-# Airhand maintains this file (it saves the control code, the UI language and the main window's "My devices"); your edits and comments are kept.
-# If it gets deleted by accident, Airhand recreates it with the default settings, keeping the control code and your devices.
+        r#"# Rete configuration. Restart Rete after editing it ({quit}, then open Rete again).
+# Rete maintains this file (it saves the control code, the UI language and the main window's "My devices"); your edits and comments are kept.
+# If it gets deleted by accident, Rete recreates it with the default settings, keeping the control code and your devices.
 # The control codes in it can be used to control computers, so only your account can read and write it (mode 600). Don't share it.
 
 # Relay server address host:port (UDP). Without it the address built into the program is used: {server}
@@ -1530,7 +1536,7 @@ fn put_prevent_sleep(doc: &mut DocumentMut, on: bool) {
 fn prevent_sleep_note() -> String {
     tr!(
         "# 不自动睡眠（macOS）：Airhand 作为被控端运行、接着外接电源时，电脑不因为空闲而睡眠，一直能被连接（显示器照常熄灭）。在菜单栏或设置 → 本机里切换时记下\n",
-        "# Prevent automatic sleeping (macOS): while Airhand runs as a host on a power adapter, the computer doesn't sleep when idle, so it can always be reached (the display still turns off). Saved when you switch it in the menu bar or Settings → This device\n"
+        "# Prevent automatic sleeping (macOS): while Rete runs as a host on a power adapter, the computer doesn't sleep when idle, so it can always be reached (the display still turns off). Saved when you switch it in the menu bar or Settings → This device\n"
     )
 }
 
@@ -1631,7 +1637,7 @@ fn language_note() -> String {
 fn hw_encoder_note() -> String {
     tr!(
         "# Linux 硬件编码后端：\"auto\"（默认）、\"vaapi\"、\"nvenc\" 或 \"software\"，修改后需重启 Airhand\n",
-        "# Linux hardware encoder backend: \"auto\" (default), \"vaapi\", \"nvenc\" or \"software\" (restart Airhand after changing)\n"
+        "# Linux hardware encoder backend: \"auto\" (default), \"vaapi\", \"nvenc\" or \"software\" (restart Rete after changing)\n"
     )
 }
 
@@ -1639,7 +1645,7 @@ fn hw_encoder_note() -> String {
 fn vaapi_device_note() -> String {
     tr!(
         "# Linux VA-API 指定渲染节点（如 \"/dev/dri/renderD128\"），修改后需重启 Airhand\n",
-        "# Linux VA-API render node override (e.g. \"/dev/dri/renderD128\"; restart Airhand after changing)\n"
+        "# Linux VA-API render node override (e.g. \"/dev/dri/renderD128\"; restart Rete after changing)\n"
     )
 }
 
@@ -1738,7 +1744,7 @@ fn remove_setting(doc: &mut DocumentMut, key: &str) {
 fn autostart_note() -> String {
     tr!(
         "# 登录时自动启动（\"系统设置 → 通用 → 登录项\"里的\"登录时打开\"）。第一次从\"应用程序\"文件夹运行时默认打开。\n# 以系统设置为准：在菜单栏图标的菜单里切换、或者在系统设置里改，这里都会跟着更新；只改这一项不起作用\n",
-        "# Open at login (\"Open at Login\" in System Settings → General → Login Items). Turned on the first time Airhand runs from the Applications folder.\n# System Settings is what counts: switch it in the menu bar icon's menu or in System Settings and this line follows; editing only this line has no effect\n"
+        "# Open at login (\"Open at Login\" in System Settings → General → Login Items). Turned on the first time Rete runs from the Applications folder.\n# System Settings is what counts: switch it in the menu bar icon's menu or in System Settings and this line follows; editing only this line has no effect\n"
     )
 }
 
@@ -1772,7 +1778,7 @@ fn put_devices(doc: &mut DocumentMut, list: &[crate::devices::Device]) {
 
 // ───────────────────────────── 端到端加密的身份和配对 ─────────────────────────────
 
-pub use airhand_link::host::{Paired, PairingState};
+pub use rete_link::host::{Paired, PairingState};
 
 /// 本机作为被控端的端到端状态（`[host]` 和 `[[paired]]`）
 #[derive(Debug, Default)]
@@ -1786,7 +1792,7 @@ pub struct HostSecurity {
 fn host_comment() -> String {
     tr!(
         "# 本机作为被控端的端到端加密身份（key）和配对码（pairing），由 Airhand 维护，都是加密保存的。\n# 删掉 key 会生成新的身份：连过本机的控制端会提示本机的身份变了\n",
-        "# This computer's end-to-end encryption identity as a host (key) and its pairing code (pairing). Maintained by Airhand, stored encrypted.\n# Deleting key creates a new identity: controllers that connected before will warn that this computer's identity changed\n"
+        "# This computer's end-to-end encryption identity as a host (key) and its pairing code (pairing). Maintained by Rete, stored encrypted.\n# Deleting key creates a new identity: controllers that connected before will warn that this computer's identity changed\n"
     )
 }
 
@@ -1822,7 +1828,7 @@ fn host_security_in(doc: &DocumentMut) -> HostSecurity {
         s.key = open("key", secret::Kind::HostKey).and_then(|b| <[u8; 32]>::try_from(b).ok());
         s.pairing.code = open("pairing", secret::Kind::Pairing)
             .and_then(|b| String::from_utf8(b).ok())
-            .and_then(|p| airhand_proto::parse_pairing(&p))
+            .and_then(|p| rete_proto::parse_pairing(&p))
             .unwrap_or_default();
         s.pairing.locked = t
             .get("pairing_locked")
@@ -1834,7 +1840,7 @@ fn host_security_in(doc: &DocumentMut) -> HostSecurity {
             .iter()
             .filter_map(|t| {
                 let key = t.get("key")?.as_str()?.trim().to_ascii_lowercase();
-                airhand_link::secure::unhex32(&key)?;
+                rete_link::secure::unhex32(&key)?;
                 Some(Paired {
                     key,
                     name: t
@@ -1880,7 +1886,7 @@ pub fn save_pairing_state(s: &PairingState) -> Result<()> {
 
 fn put_paired(doc: &mut DocumentMut, list: &[Paired]) {
     let mut arr = toml_edit::ArrayOfTables::new();
-    for p in list.iter().take(airhand_link::host::pairing::MAX_PAIRED) {
+    for p in list.iter().take(rete_link::host::pairing::MAX_PAIRED) {
         let mut t = toml_edit::Table::new();
         t["key"] = toml_edit::value(&p.key);
         t["name"] = toml_edit::value(&p.name);
@@ -2110,7 +2116,7 @@ pub(crate) mod secret {
             if protect {
                 CryptProtectData(
                     &input,
-                    windows::core::w!("Airhand"),
+                    windows::core::w!("Rete"),
                     Some(&entropy),
                     None,
                     None,
@@ -2177,7 +2183,7 @@ mod tests {
         ] {
             assert_eq!(
                 super::fingerprint_is_valid(&s),
-                airhand_link::net::parse_fingerprint(&s).is_ok(),
+                rete_link::net::parse_fingerprint(&s).is_ok(),
                 "{s:?}"
             );
         }
@@ -2535,7 +2541,7 @@ mod tests {
             auto_host_mute: true,
             view_style: Some(crate::devices::ViewStyle::Native { percent: 75 }),
             virtual_layout: vec![],
-            virtual_display: Some(airhand_proto::session::VirtualDisplaySettings {
+            virtual_display: Some(rete_proto::session::VirtualDisplaySettings {
                 scale: 125,
                 ..Default::default()
             }),
@@ -2760,7 +2766,8 @@ mod tests {
         // 模板的注释都还在，而且在原来的位置
         let tpl = template();
         let secret_note = tpl.lines().find(|l| l.starts_with("# secret")).unwrap();
-        assert!(after.lines().next().unwrap().starts_with("# Airhand"));
+        let header = after.lines().next().unwrap();
+        assert!(header.starts_with("# Rete") || header.starts_with("# Airhand"));
         assert!(after.find(secret_note).unwrap() < after.find("[code]").unwrap());
 
         // 之前的文件是手写的、没有注释：生成的文件照样有说明
@@ -2894,7 +2901,7 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         wait_for("the file to be recreated", &|| file.exists());
         let text = read_text().unwrap();
-        assert!(text.starts_with("# Airhand"));
+        assert!(text.starts_with("# Rete") || text.starts_with("# Airhand"));
         assert_eq!(parse(&text).unwrap().code(), Some(code));
         assert_eq!(crate::devices::load(), vec![d.clone()]);
 
@@ -3110,7 +3117,7 @@ mod tests {
         .unwrap()
         .to_string();
         assert!(
-            regen.starts_with("# Airhand"),
+            regen.starts_with("# Rete") || regen.starts_with("# Airhand"),
             "regenerated config must keep the file header banner first:\n{regen}"
         );
         let parsed = parse(&regen).unwrap();

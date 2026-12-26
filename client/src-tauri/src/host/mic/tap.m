@@ -50,7 +50,7 @@ static int cleanup(const char *uid, const char *uuid, char *error, size_t size) 
         if (!status && id != kAudioObjectUnknown) {
             status = i == 0 ? AudioHardwareDestroyAggregateDevice(id) : AudioHardwareDestroyProcessTap(id);
         }
-        if (status) result = failure(error, size, i == 0 ? "remove Airhand Microphone" : "remove Airhand audio tap", status);
+        if (status) result = failure(error, size, i == 0 ? "remove Airhand Microphone" : "remove Rete audio tap", status);
     }
     return result;
 }

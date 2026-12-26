@@ -1,9 +1,12 @@
+#[path = "src/env_compat.rs"]
+mod env_compat;
+
 fn main() {
     let controller = std::env::var_os("CARGO_FEATURE_PROFILE_CONTROLLER").is_some();
     let agent = std::env::var_os("CARGO_FEATURE_PROFILE_AGENT").is_some();
     // Match client/src-tauri/src/lib.rs: profile-agent wins when both
     // profile features are enabled, so BASE_PROFILE and the stubs agree.
-    let profile = airhand_entitlement::resolve_base_profile_from_features(controller, agent);
+    let profile = rete_entitlement::resolve_base_profile_from_features(controller, agent);
     let base_tauri_config = base_identity_build(profile);
     white_label_build(base_tauri_config);
     // Media Foundation 延迟加载：Windows N/KN 版（未装媒体功能包）没有 mfplat.dll，
@@ -32,7 +35,7 @@ fn main() {
             if !no_host_c {
                 let output = "src/host/audio/output.c";
                 println!("cargo:rerun-if-changed={output}");
-                cc::Build::new().file(output).compile("airhand_output");
+                cc::Build::new().file(output).compile("rete_output");
             }
             if !no_mic {
                 println!("cargo:rerun-if-changed={mic}/pcm.h");
@@ -42,7 +45,7 @@ fn main() {
                     .flag("-fobjc-arc")
                     .flag("-fblocks")
                     .file(format!("{mic}/tap.m"))
-                    .compile("airhand_mic");
+                    .compile("rete_mic");
             }
             if !no_host_c {
                 // Fallback virtual display helper (see src/host/virtual_display/mac.rs).
@@ -53,7 +56,7 @@ fn main() {
                     .flag("-fobjc-arc")
                     .flag("-fblocks")
                     .file(vd)
-                    .compile("airhand_vd");
+                    .compile("rete_vd");
                 // Privacy curtain window over local displays (see src/host/virtual_display/curtain.rs).
                 let curtain = "src/host/virtual_display/curtain.m";
                 let annotation = "src/host/annotation/macos.m";
@@ -65,7 +68,7 @@ fn main() {
                     .flag("-fblocks")
                     .file(curtain)
                     .file(annotation)
-                    .compile("airhand_curtain");
+                    .compile("rete_curtain");
             }
             if keep_metal {
                 let video = "src/metal/player.m";
@@ -75,7 +78,7 @@ fn main() {
                     .flag("-fobjc-arc")
                     .flag("-fblocks")
                     .file(video)
-                    .compile("airhand_metal");
+                    .compile("rete_metal");
             }
             if !no_host_c {
                 awdl_helper();
@@ -109,7 +112,7 @@ fn main() {
                     .std("gnu11")
                     .includes(pw.include_paths)
                     .file(format!("{mic}/pipewire.c"))
-                    .compile("airhand_mic");
+                    .compile("rete_mic");
                 // The archive that references PipeWire must precede it in the ELF linker's input.
                 for path in pw.link_paths {
                     println!("cargo:rustc-link-search=native={}", path.display());
@@ -266,7 +269,7 @@ fn awdl_helper() {
     let src = "src/awdl/helper.c";
     println!("cargo:rerun-if-changed={src}");
     let out =
-        std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("airhand-awdl");
+        std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("rete-awdl");
     let compiler = cc::Build::new()
         .std("gnu11")
         .opt_level(2)
@@ -290,7 +293,7 @@ fn awdl_helper() {
 /// configuration override. Returns the merged `TAURI_CONFIG` value so a
 /// white-label setting can be layered on top without losing existing keys.
 fn base_identity_build(profile: &str) -> String {
-    use airhand_entitlement as entitlement;
+    use rete_entitlement as entitlement;
     use std::path::PathBuf;
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
@@ -334,11 +337,13 @@ fn base_identity_build(profile: &str) -> String {
 /// and emits the build constants and Tauri configuration override on top of
 /// the base build identity.
 fn white_label_build(base_tauri_config: String) {
-    use airhand_entitlement::white_label_build as emitter;
+    use rete_entitlement::white_label_build as emitter;
     use std::path::{Path, PathBuf};
 
-    println!("cargo:rustc-check-cfg=cfg(airhand_white_label)");
+    println!("cargo:rustc-check-cfg=cfg(rete_white_label)");
+    println!("cargo:rerun-if-env-changed=RETE_WHITE_LABEL_CONFIG");
     println!("cargo:rerun-if-env-changed=AIRHAND_WHITE_LABEL_CONFIG");
+    println!("cargo:rerun-if-env-changed=RETE_WHITE_LABEL_ROOT");
     println!("cargo:rerun-if-env-changed=AIRHAND_WHITE_LABEL_ROOT");
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
@@ -350,7 +355,7 @@ fn white_label_build(base_tauri_config: String) {
         .unwrap_or(manifest_dir.as_path())
         .to_path_buf();
 
-    let raw_config = std::env::var("AIRHAND_WHITE_LABEL_CONFIG")
+    let raw_config = env_compat::var("WHITE_LABEL_CONFIG")
         .ok()
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
@@ -366,7 +371,7 @@ fn white_label_build(base_tauri_config: String) {
     };
 
     let config_path = emitter::resolve_build_path(&raw_config, &repo_root);
-    let build_root = match std::env::var("AIRHAND_WHITE_LABEL_ROOT")
+    let build_root = match env_compat::var("WHITE_LABEL_ROOT")
         .ok()
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
@@ -378,7 +383,7 @@ fn white_label_build(base_tauri_config: String) {
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf(),
     };
-    let config = airhand_entitlement::load_white_label_config(&config_path)
+    let config = rete_entitlement::load_white_label_config(&config_path)
         .unwrap_or_else(|error| panic!("invalid white-label build setting {}: {error}", config_path.display()));
     emitter::validate_build_assets(&config, &build_root)
         .unwrap_or_else(|error| panic!("invalid white-label branding assets under {}: {error}", build_root.display()));
@@ -392,7 +397,7 @@ fn white_label_build(base_tauri_config: String) {
     });
     std::fs::write(out_dir.join("white-label.json"), embedded)
         .expect("write embedded white-label config");
-    println!("cargo:rustc-cfg=airhand_white_label");
+    println!("cargo:rustc-cfg=rete_white_label");
 
     let existing = std::env::var("TAURI_CONFIG").ok();
     let existing = existing.as_deref().unwrap_or(base_tauri_config.as_str());

@@ -3,7 +3,7 @@
 //! 用 x11rb 的纯 Rust 连接（不依赖 libX11/libxcb）。采集线程、每个会话的输入注入、
 //! 剪贴板监听各用一条独立连接，互不阻塞。
 
-use airhand_proto::session::DisplayInfo;
+use rete_proto::session::DisplayInfo;
 use anyhow::{Context, Result, anyhow, bail};
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::randr::{self, ConnectionExt as _};

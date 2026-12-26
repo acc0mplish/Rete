@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{Seek, Write};
 use std::os::fd::AsFd;
 
-use airhand_proto::session::{DisplayInfo, InputEvent};
+use rete_proto::session::{DisplayInfo, InputEvent};
 use anyhow::{Context, Result};
 use rustix::fs::{MemfdFlags, memfd_create};
 use rustix::time::{ClockId, clock_gettime};

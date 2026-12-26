@@ -14,7 +14,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
-use airhand_proto::session::ApplicationState;
+use rete_proto::session::ApplicationState;
 use anyhow::{Context, Result, bail, ensure};
 use windows::Graphics::SizeInt32;
 use windows::Win32::Foundation::{

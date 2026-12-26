@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use airhand_proto::session::{AppFrame, AppWindow, ApplicationState};
+use rete_proto::session::{AppFrame, AppWindow, ApplicationState};
 use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,

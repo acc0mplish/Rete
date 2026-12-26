@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use airhand_dock::usb::LinkEvent;
 use airhand_dock::{KeyboardMouse, UsbDevice};
-use airhand_proto::session::{DisplayInfo, InputEvent, MouseButton};
+use rete_proto::session::{DisplayInfo, InputEvent, MouseButton};
 use tracing::warn;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,

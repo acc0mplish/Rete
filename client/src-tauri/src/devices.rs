@@ -30,11 +30,11 @@
 //!
 //! 手动添加时 `code` 写 6 位数字在所有平台上都可以。
 
-use airhand_proto::handshake::ExtensionPosition;
-use airhand_proto::session::{
+use rete_proto::handshake::ExtensionPosition;
+use rete_proto::session::{
     Codec, QualitySettings, VirtualDisplaySettings, VirtualMonitor, valid_virtual_layout,
 };
-use airhand_proto::signal::ResumeToken;
+use rete_proto::signal::ResumeToken;
 use anyhow::Result;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -165,7 +165,7 @@ pub fn normalize(mut list: Vec<Device>) -> Vec<Device> {
 /// 64 位十六进制的公钥（小写）；不像样的不要
 fn host_key(s: &str) -> Option<String> {
     let k = s.trim().to_ascii_lowercase();
-    airhand_link::secure::unhex32(&k).map(|_| k)
+    rete_link::secure::unhex32(&k).map(|_| k)
 }
 
 // ───────────────────────────── 读 ─────────────────────────────
@@ -264,7 +264,7 @@ fn view_style_from(item: &Item) -> Option<ViewStyle> {
 
 fn layout_from(item: &Item) -> Option<Vec<VirtualMonitor>> {
     let list = item.as_array()?;
-    if list.len() > airhand_proto::MAX_STREAMS as usize {
+    if list.len() > rete_proto::MAX_STREAMS as usize {
         return None;
     }
     let monitors = list

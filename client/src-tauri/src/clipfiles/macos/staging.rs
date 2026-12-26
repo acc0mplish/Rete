@@ -15,7 +15,7 @@ const RECORD_PREFIX: &str = "pending-receive-";
 pub(super) fn config_dir() -> io::Result<PathBuf> {
     crate::config::path()
         .and_then(|p| p.parent().map(Path::to_owned))
-        .ok_or_else(|| io::Error::other("cannot locate the Airhand configuration directory"))
+        .ok_or_else(|| io::Error::other("cannot locate the Rete configuration directory"))
 }
 
 pub(super) struct Stage {
@@ -55,7 +55,7 @@ impl Stage {
         {
             return Err(io::Error::other(tr!(
                 "请选择 Airhand 程序和配置目录以外的文件夹。",
-                "Choose a folder outside Airhand’s application and configuration directories."
+                "Choose a folder outside Rete’s application and configuration directories."
             )));
         }
         let token = format!("{:032x}", rand::random::<u128>());
@@ -160,7 +160,7 @@ pub(super) fn available_name<T>(
     name: &str,
     mut create: impl FnMut(&Path) -> io::Result<T>,
 ) -> io::Result<T> {
-    if !airhand_proto::files::valid_name(name) {
+    if !rete_proto::files::valid_name(name) {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             "invalid remote filename",

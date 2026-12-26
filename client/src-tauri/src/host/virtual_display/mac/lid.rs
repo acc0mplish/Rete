@@ -75,7 +75,7 @@ fn subscribe_lid() -> Option<(Port, u32)> {
         return None;
     }
     // 不排在可能正等着 WindowServer 的主队列上。dispatch source 会持有队列。
-    let queue = DispatchQueue::new("app.airhand.lid", None);
+    let queue = DispatchQueue::new("app.rete.lid", None);
     unsafe { IONotificationPortSetDispatchQueue(port, &queue) };
     Some((port, notification))
 }

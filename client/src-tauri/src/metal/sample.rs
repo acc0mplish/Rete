@@ -1,6 +1,6 @@
 //! 把 Airhand 的一帧改成 CoreMedia 的样本。只处理压缩数据，不接触解码后的像素。
 //! 与 ios/Airhand/Controller/VideoDecoder.swift 使用同一套格式。
-use airhand_proto::session::Codec;
+use rete_proto::session::Codec;
 
 /// H.264: SPS/PPS；HEVC: VPS/SPS/PPS；AV1: av1C。后续关键帧参数没变时复用解码器。
 pub type Parameters = [Vec<u8>; 3];

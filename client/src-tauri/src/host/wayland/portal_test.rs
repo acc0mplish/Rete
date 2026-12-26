@@ -149,7 +149,7 @@ fn restore(bus: &DBusConnection, calls: Receiver<(String, Dict)>) {
         config::path().unwrap(),
         format!(
             "wayland_mode = 'remember'\n[[paired]]\nkey = '{}'\n",
-            airhand_link::secure::hex(&key)
+            rete_link::secure::hex(&key)
         ),
     )
     .unwrap();
@@ -201,7 +201,7 @@ fn restore(bus: &DBusConnection, calls: Receiver<(String, Dict)>) {
 #[ignore = "requires dbus-daemon"]
 fn portal_eis() {
     use crate::host::input::InjectorThread;
-    use airhand_proto::session::InputEvent;
+    use rete_proto::session::InputEvent;
     use reis::eis::{Context, Request, pointer_absolute};
 
     with_portal(POINTER, |bus, calls, respond| {

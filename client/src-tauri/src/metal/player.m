@@ -198,7 +198,7 @@ bool ah_metal_prepare(void *player, const uint8_t *source, size_t size) {
             if (d.vertexFunction && d.fragmentFunction)
                 p->pipeline = [device newRenderPipelineStateWithDescriptor:d error:&error];
         }
-        if (!p->pipeline) NSLog(@"Airhand Metal pipeline: %@", error);
+        if (!p->pipeline) NSLog(@"Rete Metal pipeline: %@", error);
         return p->pipeline != nil;
     }
 }

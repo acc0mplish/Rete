@@ -8,7 +8,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
-use airhand_proto::session::{Annotation, DisplayInfo, HostMsg, StreamView};
+use rete_proto::session::{Annotation, DisplayInfo, HostMsg, StreamView};
 use anyhow::Result;
 use tracing::warn;
 

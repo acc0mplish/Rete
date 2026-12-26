@@ -82,8 +82,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use airhand_proto::handshake::{ExtensionPosition, ExtensionResolution};
-use airhand_proto::session::{ExtensionState, PrivacyState};
+use rete_proto::handshake::{ExtensionPosition, ExtensionResolution};
+use rete_proto::session::{ExtensionState, PrivacyState};
 use tokio::sync::watch;
 
 use crate::config::PrivacyPolicy;
@@ -818,7 +818,7 @@ impl Lease {
     /// 只报告实际枚举结果；驱动设置、启用和停用始终由管理线程串行处理。
     pub(super) fn report_displays(
         &self,
-        _displays: Option<&[airhand_proto::session::DisplayInfo]>,
+        _displays: Option<&[rete_proto::session::DisplayInfo]>,
         _fill_in: Option<&str>,
     ) {
         #[cfg(windows)]

@@ -125,18 +125,18 @@ pub(crate) mod capture;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use airhand_link::ServerState;
+use rete_link::ServerState;
 #[cfg(not(feature = "profile-agent"))]
-use airhand_link::files::LocalFs;
-use airhand_link::host::HostEvents;
-use airhand_proto::signal::Reclaim;
+use rete_link::files::LocalFs;
+use rete_link::host::HostEvents;
+use rete_proto::signal::Reclaim;
 
 use gate::DesktopGate;
 use tauri::async_runtime::JoinHandle;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
-pub use airhand_link::host::HostCmd;
+pub use rete_link::host::HostCmd;
 
 use crate::config;
 use crate::status::StatusHub;
@@ -194,7 +194,7 @@ pub(crate) fn awdl_hint() -> bool {
 #[cfg(not(feature = "profile-agent"))]
 pub(crate) async fn clip_provider(
     paths: Vec<std::path::PathBuf>,
-) -> Option<Arc<dyn airhand_link::files::Provider>> {
+) -> Option<Arc<dyn rete_link::files::Provider>> {
     #[cfg(windows)]
     if crate::winsvc::is_agent() {
         return crate::winsvc::clip::provider(paths).await;
@@ -202,14 +202,14 @@ pub(crate) async fn clip_provider(
     let local = tokio::task::spawn_blocking(move || LocalFs::new(&paths))
         .await
         .ok()?;
-    (!local.is_empty()).then(|| Arc::new(local) as Arc<dyn airhand_link::files::Provider>)
+    (!local.is_empty()).then(|| Arc::new(local) as Arc<dyn rete_link::files::Provider>)
 }
 
 /// Clipboard files are outside the agent seed; agent sessions share no files.
 #[cfg(feature = "profile-agent")]
 pub(crate) async fn clip_provider(
     _paths: Vec<std::path::PathBuf>,
-) -> Option<Arc<dyn airhand_link::files::Provider>> {
+) -> Option<Arc<dyn rete_link::files::Provider>> {
     None
 }
 
@@ -415,7 +415,7 @@ async fn run(
             // 换服务器时要把这一轮整个丢掉：命令经一个每轮新建的通道转过去
             let (tx, rx) = mpsc::unbounded_channel();
             let gate = gate.clone();
-            let host = airhand_link::host::run(
+            let host = rete_link::host::run(
                 link,
                 config::persistent(),
                 reclaim,

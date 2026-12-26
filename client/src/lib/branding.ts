@@ -1,6 +1,6 @@
 // Build-time white-label branding surface.
 //
-// The Vite config injects `__AIRHAND_BRANDING__` only when a validated
+// The Vite config injects `__RETE_BRANDING__` only when a validated
 // white-label build setting was supplied. Base builds leave it undefined and
 // keep the existing defaults. White-label builds have no runtime token check
 // and use the brand settings as defaults (PRD-rest appendix F).
@@ -39,12 +39,12 @@ export interface Branding {
   updateSigningKeyId: string;
 }
 
-declare const __AIRHAND_BRANDING__: Branding | null | undefined;
+declare const __RETE_BRANDING__: Branding | null | undefined;
 
 /** Returns the injected white-label branding, or null for a base build. */
 export function branding(): Branding | null {
-  return typeof __AIRHAND_BRANDING__ !== "undefined" && __AIRHAND_BRANDING__
-    ? __AIRHAND_BRANDING__
+  return typeof __RETE_BRANDING__ !== "undefined" && __RETE_BRANDING__
+    ? __RETE_BRANDING__
     : null;
 }
 

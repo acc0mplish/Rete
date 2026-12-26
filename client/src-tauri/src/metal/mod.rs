@@ -8,14 +8,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use airhand_link::console::{NativeVideo, VideoNotify, VideoRect, VideoStatus};
-use airhand_proto::media::{self, VideoHeader};
-use airhand_proto::session::Codec;
+use rete_link::console::{NativeVideo, VideoNotify, VideoRect, VideoStatus};
+use rete_proto::media::{self, VideoHeader};
+use rete_proto::session::Codec;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 #[cfg(target_os = "macos")]
 pub fn enabled() -> bool {
-    std::env::var_os("AIRHAND_DISABLE_METAL").is_none()
+    crate::env_compat::var_os("DISABLE_METAL").is_none()
 }
 
 #[cfg(target_os = "macos")]
@@ -25,7 +25,7 @@ pub fn decoder_script() -> String {
     } else {
         Vec::new()
     };
-    format!("window.__AIRHAND_METAL_CODECS__ = {codecs:?};")
+    format!("window.__RETE_METAL_CODECS__ = {codecs:?};")
 }
 
 /// `WebviewWindow::set_background_color` 同时设置窗口和 WebView；只清除 WebView 的底色。

@@ -10,7 +10,7 @@ import type { RemoteSession } from "../lib/session.ts";
 import type { TerminalSession as TerminalSessionClass } from "../lib/terminal.ts";
 import type { ModuleEntryModule } from "./entry-types.ts";
 import type { ModuleRouteId } from "./route-catalog.ts";
-import { ACTIVE_MODULE_ROUTES, BUILD_PROFILE, EXCLUDED_MODULE_IDS } from "virtual:airhand-module-routes";
+import { ACTIVE_MODULE_ROUTES, BUILD_PROFILE, EXCLUDED_MODULE_IDS } from "virtual:rete-module-routes";
 
 export { BUILD_PROFILE, EXCLUDED_MODULE_IDS };
 export type ActiveModuleRoute = (typeof ACTIVE_MODULE_ROUTES)[number];

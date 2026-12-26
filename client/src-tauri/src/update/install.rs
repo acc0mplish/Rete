@@ -25,7 +25,9 @@ use super::{
 };
 
 /// 下载目录的前缀（见 [`download_root`]）
-pub(super) const DIR_PREFIX: &str = "airhand-update-";
+pub(super) const DIR_PREFIX: &str = "rete-update-";
+/// New and legacy temporary directory prefixes; both are swept on startup.
+const LEGACY_DIR_PREFIX: &str = "airhand-update-";
 /// 安装包不会有这么大：超过了就不是它
 pub(super) const MAX_SIZE: u64 = 512 << 20;
 
@@ -108,7 +110,7 @@ pub(super) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .https_only(true)
         .user_agent(format!(
-            "Airhand/{} ({})",
+            "Rete/{} ({})",
             crate::config::VERSION,
             std::env::consts::OS
         ))
@@ -227,24 +229,39 @@ pub(super) fn check_with(
         return Ok(Some(candidate));
     };
     let url = format!(
-        "{proxy}https://github.com/{repo}/releases/download/v{}/Airhand-update.json",
+        "{proxy}https://github.com/{repo}/releases/download/v{}/Rete-update.json",
         candidate.version
     );
-    let net = |e| match e {
-        ureq::Error::StatusCode(404) => UpdateProblem::Manifest,
-        _ => UpdateProblem::Network {
-            detail: describe(e),
-        },
+    fn net(e: ureq::Error) -> UpdateProblem {
+        match e {
+            ureq::Error::StatusCode(404) => UpdateProblem::Manifest,
+            _ => UpdateProblem::Network {
+                detail: describe(e),
+            },
+        }
+    }
+    let read = |mut resp: ureq::http::Response<ureq::Body>| {
+        resp.body_mut()
+            .with_config()
+            .limit(64 << 10)
+            .read_to_string()
+            .map_err(net)
     };
-    let text = agent
-        .get(url)
-        .call()
-        .map_err(net)?
-        .body_mut()
-        .with_config()
-        .limit(64 << 10)
-        .read_to_string()
-        .map_err(net)?;
+    // New releases publish the Rete manifest; fall back to the legacy
+    // Airhand manifest filename for releases from before the rename gate.
+    let text = match agent.get(url).call() {
+        Ok(resp) => read(resp)?,
+        Err(ureq::Error::StatusCode(404)) => {
+            let legacy_name = format!("{}-update{}", "Airhand", ".json");
+            let legacy_url = format!(
+                "{proxy}https://github.com/{repo}/releases/download/v{}/{legacy_name}",
+                candidate.version
+            );
+            let resp = agent.get(legacy_url).call().map_err(net)?;
+            read(resp)?
+        }
+        Err(e) => return Err(net(e)),
+    };
     manifest::verify_with(&text, key, repo, &candidate, ASSET_SUFFIX, proxy, brand)
         .map(Some)
         .ok_or(UpdateProblem::Manifest)
@@ -415,12 +432,20 @@ pub(super) fn sweep(target: &Target) {
             }
         }
     };
-    remove(&download_root(), &[DIR_PREFIX]);
+    remove(&download_root(), &[DIR_PREFIX, LEGACY_DIR_PREFIX]);
     #[cfg(target_os = "macos")]
     if let Target::App(app) = target
         && let Some(parent) = app.parent()
     {
-        remove(parent, &[macos::STAGED, macos::OLD]);
+        remove(
+            parent,
+            &[
+                macos::STAGED,
+                macos::OLD,
+                ".Airhand-update-",
+                ".Airhand-old-",
+            ],
+        );
     }
     #[cfg(not(target_os = "macos"))]
     let _ = target;
@@ -441,7 +466,7 @@ pub(super) enum Done {
 pub(super) fn install(target: &Target, file: &Path) -> Result<Done, UpdateProblem> {
     match target {
         Target::Manual => Err(UpdateProblem::Install {
-            detail: "this copy of Airhand can't update itself".into(),
+            detail: "this copy of Rete can't update itself".into(),
         }),
         #[cfg(test)]
         Target::Decline => Err(UpdateProblem::Declined),
@@ -605,8 +630,8 @@ mod macos {
     use super::{Done, UpdateProblem, after_exit};
 
     /// 复制过来的新 App、换下来的旧 App（藏起来的名字，在现在的 App 旁边）。没删掉的之后启动时删（见 [`super::sweep`]）
-    pub(super) const STAGED: &str = ".Airhand-update-";
-    pub(super) const OLD: &str = ".Airhand-old-";
+    pub(super) const STAGED: &str = ".Rete-update-";
+    pub(super) const OLD: &str = ".Rete-old-";
 
     fn failed(what: &str, e: impl std::fmt::Display) -> UpdateProblem {
         UpdateProblem::Install {

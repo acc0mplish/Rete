@@ -123,16 +123,30 @@ function splitList(value: string | undefined): string[] {
   return (value ?? "").split(/[,\s]+/).map((item) => item.trim()).filter(Boolean);
 }
 
+/** Reads a build environment value by suffix, preferring RETE_ over legacy AIRHAND_. */
+export function readBuildEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  suffix: string,
+): string | undefined {
+  for (const prefix of ["RETE_", "AIRHAND_"]) {
+    const raw = env[`${prefix}${suffix}`];
+    if (raw === undefined || raw === null) continue;
+    const value = String(raw);
+    if (value.trim() !== "") return value;
+  }
+  return undefined;
+}
+
 export function parseBuildSelection(env: Readonly<Record<string, string | undefined>>): BuildProfileSelection {
   const features = [
-    ...splitList(env.AIRHAND_FEATURES),
-    ...(["1", "true", "yes"].includes((env.AIRHAND_TEST_NO_TERMINAL ?? "").toLowerCase()) ? ["test-no-terminal"] : []),
-    ...(["1", "true", "yes"].includes((env.AIRHAND_TEST_NO_MIC ?? "").toLowerCase()) ? ["test-no-mic"] : []),
+    ...splitList(readBuildEnv(env, "FEATURES")),
+    ...(["1", "true", "yes"].includes((readBuildEnv(env, "TEST_NO_TERMINAL") ?? "").toLowerCase()) ? ["test-no-terminal"] : []),
+    ...(["1", "true", "yes"].includes((readBuildEnv(env, "TEST_NO_MIC") ?? "").toLowerCase()) ? ["test-no-mic"] : []),
   ];
   return Object.freeze({
-    profile: env.AIRHAND_PROFILE ?? env.AIRHAND_BUILD_PROFILE ?? "full",
+    profile: readBuildEnv(env, "PROFILE") ?? readBuildEnv(env, "BUILD_PROFILE") ?? "full",
     features: Object.freeze([...new Set(features)]),
-    excludeModules: Object.freeze(splitList(env.AIRHAND_EXCLUDE_MODULES)),
+    excludeModules: Object.freeze(splitList(readBuildEnv(env, "EXCLUDE_MODULES"))),
   });
 }
 
@@ -150,7 +164,7 @@ export function excludedModuleIds(selection: BuildProfileSelection): readonly Mo
     if (module) excluded.add(module);
   }
   for (const id of selection.excludeModules) {
-    if (!known.has(id)) throw new Error(`unknown AIRHAND_EXCLUDE_MODULES entry: ${id}`);
+    if (!known.has(id)) throw new Error(`unknown RETE_EXCLUDE_MODULES entry: ${id}`);
     excluded.add(id as ModuleRouteId);
   }
   return Object.freeze([...excluded].sort());

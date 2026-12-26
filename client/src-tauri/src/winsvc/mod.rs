@@ -113,7 +113,12 @@ const SERVICE_SDDL: &str = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCR
 const DELETE: u32 = 0x0001_0000;
 
 /// 安装程序传给旧版本卸载程序的环境变量（见 `windows/hooks.nsh` 开头的说明）
-const INSTALLER_ENV: [&str; 2] = ["AIRHAND_UPGRADE", "AIRHAND_INSTALLER_VERSION"];
+const INSTALLER_ENV: [&str; 4] = [
+    "RETE_UPGRADE",
+    "AIRHAND_UPGRADE",
+    "RETE_INSTALLER_VERSION",
+    "AIRHAND_INSTALLER_VERSION",
+];
 
 /// 去掉从安装程序继承来的 [`INSTALLER_ENV`]，不再传给本进程启动的程序。没有提升权限的安装程序（仅为当前用户安装）
 /// 直接 ShellExecute 打开托盘，托盘继承了它的环境变量；托盘再启动卸载程序的话（[`user::step_aside`]），
@@ -210,14 +215,16 @@ fn init_debug_logging() {
             if self.0.is_empty() {
                 return;
             }
-            let text = format!("Airhand: {}", String::from_utf8_lossy(&self.0));
+            let text = format!("Rete: {}", String::from_utf8_lossy(&self.0));
             unsafe {
                 windows::Win32::System::Diagnostics::Debug::OutputDebugStringW(&HSTRING::from(text))
             };
         }
     }
-    let filter = tracing_subscriber::EnvFilter::try_from_env("AIRHAND_LOG")
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,quinn=warn,quinn_proto=warn"));
+    let filter = crate::env_compat::var("LOG")
+        .ok()
+        .and_then(|value| tracing_subscriber::EnvFilter::try_new(value).ok())
+        .unwrap_or_else(|| tracing_subscriber::EnvFilter::new("info,quinn=warn,quinn_proto=warn"));
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(|| DebugOut(Vec::new()))
@@ -339,7 +346,7 @@ pub fn installed_here() -> bool {
         Ok(same_file(&service_exe(&svc)?, &std::env::current_exe()?))
     };
     check().unwrap_or_else(|e| {
-        warn!("can't check the Airhand service: {e:#}");
+        warn!("can't check the Rete service: {e:#}");
         false
     })
 }
@@ -354,7 +361,7 @@ pub fn service_present() -> bool {
         Ok(service_exe(&svc)?.exists())
     };
     check().unwrap_or_else(|e| {
-        warn!("can't check the Airhand service: {e:#}");
+        warn!("can't check the Rete service: {e:#}");
         false
     })
 }
@@ -380,7 +387,7 @@ pub fn start() -> Result<()> {
     if QUITTING.load(Ordering::Acquire) {
         return Ok(());
     }
-    let svc = open_service(SERVICE_START)?.context("the Airhand service isn't installed")?;
+    let svc = open_service(SERVICE_START)?.context("the Rete service isn't installed")?;
     match unsafe { StartServiceW(svc.0, None) } {
         Err(e) if e.code() == ERROR_SERVICE_ALREADY_RUNNING.to_hresult() => Ok(()),
         r => r.context("StartService"),
@@ -404,16 +411,16 @@ pub fn quit(on_stopped: impl FnOnce() + Send + 'static) {
             use windows::Win32::UI::WindowsAndMessaging::{
                 MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
             };
-            warn!("can't stop the Airhand service: {e:#}");
+            warn!("can't stop the Rete service: {e:#}");
             let text = HSTRING::from(tr!(
                 "无法确认 Airhand 服务已停止，本机仍可能被远程控制。请重试退出，或在 Windows 的“服务”中停止 Airhand。\n\n{e:#}",
-                "Couldn't confirm that the Airhand service stopped. This computer may still be controlled remotely. Try quitting again or stop Airhand in Windows Services.\n\n{e:#}"
+                "Couldn't confirm that the Rete service stopped. This computer may still be controlled remotely. Try quitting again or stop Rete in Windows Services.\n\n{e:#}"
             ));
             unsafe {
                 MessageBoxW(
                     None,
                     &text,
-                    w!("Airhand"),
+                    w!("Rete"),
                     MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
                 );
             }
@@ -454,7 +461,7 @@ fn stop_and_wait(svc: &Sc, timeout: Duration) -> Result<()> {
 /// 开机自动启动：服务的启动类型（自动 / 手动）+ 登录时启动托盘。需要管理员或 SYSTEM 权限
 pub fn apply_autostart(on: bool) -> Result<()> {
     let svc =
-        open_service(SERVICE_CHANGE_CONFIG)?.context("the Airhand service isn't installed")?;
+        open_service(SERVICE_CHANGE_CONFIG)?.context("the Rete service isn't installed")?;
     let start_type = if on {
         SERVICE_AUTO_START
     } else {
@@ -647,7 +654,7 @@ fn install() -> Result<()> {
         }
     }
     info!(
-        "the Airhand service is installed ({}, autostart {})",
+        "the Rete service is installed ({}, autostart {})",
         exe.display(),
         if autostart { "on" } else { "off" }
     );
@@ -689,7 +696,7 @@ fn uninstall() -> Result<()> {
                 Err(e) if e.code() == ERROR_SERVICE_MARKED_FOR_DELETE.to_hresult() => {}
                 r => r.context("DeleteService")?,
             }
-            info!("the Airhand service is removed");
+            info!("the Rete service is removed");
         }
         set_run_key(false)?;
         // 被控端停下来了：它没来得及恢复的（虚拟显示器启用着、防窥撤下了本机的显示器）这里恢复，之后没人再管了
@@ -733,7 +740,7 @@ pub fn watch_quit(on_quit: impl FnOnce() + Send + 'static) {
     let raw = event.0 as usize;
     std::thread::spawn(move || {
         if unsafe { WaitForSingleObject(HANDLE(raw as _), INFINITE) } == WAIT_OBJECT_0 {
-            info!("the installer asked Airhand to quit");
+            info!("the installer asked Rete to quit");
             on_quit();
         }
     });
@@ -773,7 +780,7 @@ fn wait_for_other_instances(timeout: Duration, unknown_too: bool) {
             return;
         }
         if Instant::now() >= deadline {
-            warn!("{n} other Airhand process(es) are still running");
+            warn!("{n} other Rete process(es) are still running");
             return;
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -838,10 +845,10 @@ pub fn show_not_installed() {
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
     let text = HSTRING::from(tr!(
         "Airhand 需要安装后才能使用：请运行 Airhand 安装程序。\n\n为所有用户安装时，Airhand 作为系统服务运行，锁屏、登录界面和 UAC 确认框也能被远程控制（需要管理员权限）。没有管理员权限也可以仅为自己安装，只是这些不能控制。",
-        "Airhand needs to be installed: please run the Airhand installer.\n\nInstalled for all users, Airhand runs as a system service, so the lock screen, the sign-in screen and UAC prompts can be controlled remotely too (needs administrator rights). Without administrator rights you can install it just for yourself, only those can't be controlled."
+        "Rete needs to be installed: please run the Rete installer.\n\nInstalled for all users, Rete runs as a system service, so the lock screen, the sign-in screen and UAC prompts can be controlled remotely too (needs administrator rights). Without administrator rights you can install it just for yourself, only those can't be controlled."
     ));
     unsafe {
-        MessageBoxW(None, &text, w!("Airhand"), MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(None, &text, w!("Rete"), MB_OK | MB_ICONINFORMATION);
     }
 }
 

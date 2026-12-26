@@ -43,7 +43,7 @@ export class CameraCapture {
         return;
       }
       const track = stream.getVideoTracks()[0];
-      if (!track || /^Airhand (Screen|Camera)$/i.test(track.label)) {
+      if (!track || /^Rete (Screen|Camera)$/i.test(track.label)) {
         for (const t of tracks) t.stop();
         fail("noDevice");
         return;

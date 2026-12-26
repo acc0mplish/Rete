@@ -142,7 +142,7 @@ mod tests {
     fn privacy_policy_toggle_dispatches_display_privacy_hooks_once_per_transition() {
         use std::sync::Arc;
 
-        use airhand_module::manifest::{LifecycleHook, ModuleId};
+        use rete_module::manifest::{LifecycleHook, ModuleId};
 
         let hub = crate::status::new_hub();
         hub.send_modify(|s| {
@@ -162,7 +162,7 @@ mod tests {
         set_with_lifecycle(&hub, Change::Policy(PrivacyPolicy::Disabled), &dispatcher);
         assert_eq!(
             sink.take(),
-            vec![airhand_module::lifecycle::LifecycleHookInvocation {
+            vec![rete_module::lifecycle::LifecycleHookInvocation {
                 module: ModuleId::new("display.privacy"),
                 hook: LifecycleHook::OnDisable,
             }]
@@ -172,7 +172,7 @@ mod tests {
         set_with_lifecycle(&hub, Change::Policy(PrivacyPolicy::Automatic), &dispatcher);
         assert_eq!(
             sink.take(),
-            vec![airhand_module::lifecycle::LifecycleHookInvocation {
+            vec![rete_module::lifecycle::LifecycleHookInvocation {
                 module: ModuleId::new("display.privacy"),
                 hook: LifecycleHook::OnEnable,
             }]
@@ -185,7 +185,7 @@ mod tests {
         use std::sync::{Arc, mpsc};
         use std::time::Duration;
 
-        use airhand_module::manifest::LifecycleHook;
+        use rete_module::manifest::LifecycleHook;
 
         struct ReentrantSink {
             hub: StatusHub,
@@ -193,7 +193,7 @@ mod tests {
         }
 
         impl crate::host::lifecycle::LifecycleHookSink for ReentrantSink {
-            fn invoked(&self, _invocation: &airhand_module::lifecycle::LifecycleHookInvocation) {
+            fn invoked(&self, _invocation: &rete_module::lifecycle::LifecycleHookInvocation) {
                 if !self.reentered.swap(true, Ordering::SeqCst) {
                     // Re-enter the settings path while hook dispatch is on the stack.
                     set(&self.hub, Change::Policy(PrivacyPolicy::Disabled));

@@ -62,7 +62,7 @@ export class MicCapture {
       ctx = new AudioContext({ latencyHint: "interactive" });
       await ctx.audioWorklet.addModule(workletUrl);
       if (gen !== this.gen) throw new Error("stopped");
-      const node = new AudioWorkletNode(ctx, "airhand-mic", {
+      const node = new AudioWorkletNode(ctx, "rete-mic", {
         numberOfInputs: 1,
         numberOfOutputs: 1,
         outputChannelCount: [1],

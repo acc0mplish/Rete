@@ -17,7 +17,7 @@
 //! * 能不能接是整台电脑的事（[`status`]）：会话开始时看一次（不插手柄），插不上时变成插不上的原因，插上了又变回
 //!   能接；每个会话把变化告诉自己的控制端。缺驱动、没有权限时会话定时再看（[`probe`]），例如对方刚装好 usbip-win2。
 
-use airhand_proto::session::{GamepadSupport, InputEvent};
+use rete_proto::session::{GamepadSupport, InputEvent};
 use tokio::sync::watch;
 
 /// 这台电脑能不能接手柄，以及出错时的技术信息（英文）
@@ -78,7 +78,7 @@ pub struct Gamepads {
 impl Gamepads {
     /// 控制端 `controller` 的会话 `session_id`：震动从 `out` 发给它
     #[allow(unused_variables)]
-    pub fn new(controller: Controller, session_id: u64, out: airhand_link::host::Outbox) -> Self {
+    pub fn new(controller: Controller, session_id: u64, out: rete_link::host::Outbox) -> Self {
         Self {
             #[cfg(any(windows, target_os = "linux"))]
             inner: imp::Session::new(controller, session_id, out),
@@ -123,7 +123,7 @@ pub fn involves_gamepads(events: &[InputEvent]) -> bool {
 #[cfg(not(any(windows, target_os = "linux")))]
 mod imp {
     use super::Status;
-    use airhand_proto::session::GamepadSupport;
+    use rete_proto::session::GamepadSupport;
 
     /// macOS：没有虚拟 USB 设备（或者 uinput）这样的办法插手柄
     pub fn probe() -> Status {
@@ -139,8 +139,8 @@ mod imp {
     use std::time::Instant;
 
     use airhand_dock::{BackendKind, Buttons, Dock, ErrorKind, GamepadState, Plugged, Xbox360};
-    use airhand_link::host::Outbox;
-    use airhand_proto::session::{GamepadSupport, HostMsg, InputEvent, MAX_GAMEPADS};
+    use rete_link::host::Outbox;
+    use rete_proto::session::{GamepadSupport, HostMsg, InputEvent, MAX_GAMEPADS};
     use tracing::{info, warn};
 
     use super::{Controller, KEEP, RETRY, Status, set_status};
@@ -567,7 +567,7 @@ mod imp {
         #[test]
         fn pads_belong_to_the_controller() {
             let controller = [7u8; 32];
-            let (out, _control, _bulk) = airhand_link::host::queue::channel();
+            let (out, _control, _bulk) = rete_link::host::queue::channel();
             let mut first = Session::new(controller, 101, out.clone());
             first.join();
             // 一个还没插上的手柄（插拔线程在后台插，这里不等它）
@@ -599,8 +599,8 @@ mod imp {
         #[test]
         fn rumble_goes_to_the_latest_session() {
             let controller = [8u8; 32];
-            let (old, mut old_rx, _b1) = airhand_link::host::queue::channel();
-            let (new, mut new_rx, _b2) = airhand_link::host::queue::channel();
+            let (old, mut old_rx, _b1) = rete_link::host::queue::channel();
+            let (new, mut new_rx, _b2) = rete_link::host::queue::channel();
             let mut a = Session::new(controller, 301, old);
             a.join();
             let mut b = Session::new(controller, 302, new);
@@ -616,7 +616,7 @@ mod imp {
             rumble(&controller, 1, 76, 1, 1);
             let got: Vec<HostMsg> = std::iter::from_fn(|| new_rx.try_recv())
                 .map(|f| {
-                    airhand_proto::framing::decode_known(&f[airhand_proto::framing::PREFIX..])
+                    rete_proto::framing::decode_known(&f[rete_proto::framing::PREFIX..])
                         .unwrap()
                 })
                 .collect();
@@ -647,7 +647,7 @@ mod imp {
             let status = super::super::probe();
             assert_eq!(status.0, GamepadSupport::Ready, "{status:?}");
             let controller = [9u8; 32];
-            let (out, _control, _bulk) = airhand_link::host::queue::channel();
+            let (out, _control, _bulk) = rete_link::host::queue::channel();
             let mut s = Session::new(controller, 201, out);
             s.join();
             let pad = |buttons, left_x| InputEvent::Gamepad {

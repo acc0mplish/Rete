@@ -6,7 +6,7 @@ export type RivBackend = "native" | WebAssembly.Module;
 async function backend(): Promise<RivBackend | null> {
   if (isTauri()) return "native";
   if (typeof document === "undefined" || typeof WebAssembly === "undefined") return null;
-  if (import.meta.env.AIRHAND_DESKTOP) return null;
+  if (import.meta.env.RETE_DESKTOP) return null;
   // 桌面开发时文件可以不存在；即使本机有网页构建缓存，桌面打包也能移除这条动态导入。
   const assets = import.meta.glob<string>("./riv_web.wasm", { import: "default", query: "?url" });
   try {

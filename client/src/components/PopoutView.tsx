@@ -48,7 +48,7 @@ function PopoutView({ s, p, display, gamePaused }: { s: RemoteSession; p: Popout
   useT();
   const host = useSessionTitle(s);
   const seamless = s.application && api.kind === "desktop";
-  const title = s.appWindow ? `${s.appWindow.title} · ${host}${seamless ? "" : " — Airhand"}`
+  const title = s.appWindow ? `${s.appWindow.title} · ${host}${seamless ? "" : " — Rete"}`
     : `${host} · ${t("session.display", { n: display + 1 })}${s.viewOnly ? ` · ${t("connect.viewOnly")}` : ""}`;
   // 窗口标题（桌面版由 Rust 同步到系统标题栏）
   useEffect(() => p.setTitle(title), [p, title]);

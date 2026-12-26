@@ -4,7 +4,7 @@
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr::NonNull;
 
-use airhand_proto::session::MicState;
+use rete_proto::session::MicState;
 use anyhow::{Result, anyhow, bail};
 
 use super::{AHEAD_MS, Format, Output, Sample, Status};
@@ -59,14 +59,14 @@ pub(super) fn probe() -> Status {
 pub(super) fn identifiers() -> (CString, CString) {
     let user = unsafe { libc::getuid() };
     #[cfg(test)]
-    let scope = std::env::var("AIRHAND_TEST_MIC_GROUP")
+    let scope = crate::env_compat::var("TEST_MIC_GROUP")
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
         .unwrap_or_else(std::process::id);
     #[cfg(not(test))]
     let scope = 0u32;
     let domain = if cfg!(test) {
-        format!("app.airhand.test.{scope}")
+        format!("app.rete.test.{scope}")
     } else {
         crate::build_info::BUNDLE_ID.to_owned()
     };

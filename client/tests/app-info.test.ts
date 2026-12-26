@@ -23,7 +23,7 @@ const MIT_NOTICE = [
 
 const baseApp = {
   version: "0.5.7",
-  productName: "Airhand",
+  productName: "Rete",
   manufacturer: "sqlpxc",
   mitCopyright: "Copyright (c) 2026 sqlpxc",
   mitLicenseNotice: MIT_NOTICE,
@@ -41,8 +41,8 @@ const baseApp = {
   configPath: null,
 } satisfies AppInfo;
 
-test("app info view uses product name from AppInfo and falls back to Airhand", () => {
-  assert.equal(appInfoView(baseApp).productName, "Airhand");
+test("app info view uses product name from AppInfo and falls back to Rete", () => {
+  assert.equal(appInfoView(baseApp).productName, "Rete");
   assert.equal(appInfoView({ ...baseApp, productName: "Acme Remote" }).productName, "Acme Remote");
   assert.equal(appInfoView({ ...baseApp, productName: "   " }).productName, FALLBACK_PRODUCT_NAME);
   assert.equal(appInfoView(null).productName, FALLBACK_PRODUCT_NAME);

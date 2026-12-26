@@ -97,7 +97,7 @@ mod imp {
             Reason: REASON_CONTEXT_0 {
                 // `powercfg /requests` 里显示的原因。系统会复制一份
                 SimpleReasonString: PWSTR(
-                    w!("Airhand: a remote session is active").as_ptr() as *mut u16
+                    w!("Rete: a remote session is active").as_ptr() as *mut u16
                 ),
             },
         };
@@ -145,7 +145,7 @@ mod imp {
             Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
             Reason: REASON_CONTEXT_0 {
                 SimpleReasonString: PWSTR(
-                    w!("Airhand: a remote terminal is open").as_ptr() as *mut u16
+                    w!("Rete: a remote terminal is open").as_ptr() as *mut u16
                 ),
             },
         };
@@ -255,7 +255,7 @@ mod imp {
         // 等虚拟显示器补上之后再要来不及
         st.1 = [NO_IDLE_DISPLAY_SLEEP, NO_IDLE_SLEEP, NO_SLEEP]
             .into_iter()
-            .filter_map(|k| create(k, "Airhand: a remote session is active"))
+            .filter_map(|k| create(k, "Rete: a remote session is active"))
             .collect();
         info!("keeping the display on while controllers are connected");
     }
@@ -304,10 +304,10 @@ mod imp {
                     return;
                 }
                 st.0 = Some(Instant::now());
-                "Airhand: a controller is connected"
+                "Rete: a controller is connected"
             }
             // 每次合盖最多一次，不能被上一个会话的限频挡住，也不耽误随后的会话叫醒屏幕。
-            Wake::LidClose => "Airhand: switching to the standby display on lid close",
+            Wake::LidClose => "Rete: switching to the standby display on lid close",
         });
         let r = unsafe { IOPMAssertionDeclareUserActivity(&name, USER_ACTIVE_LOCAL, &mut st.1) };
         if r != SUCCESS {
@@ -332,7 +332,7 @@ mod imp {
     pub struct SystemRequest(Option<AssertionId>);
 
     pub fn system_request() -> SystemRequest {
-        SystemRequest(create(NO_IDLE_SLEEP, "Airhand: a remote terminal is open"))
+        SystemRequest(create(NO_IDLE_SLEEP, "Rete: a remote terminal is open"))
     }
 
     impl Drop for SystemRequest {
@@ -347,7 +347,7 @@ mod imp {
     pub struct Running(Option<AssertionId>);
 
     pub fn keep_running() -> Running {
-        let id = create(NO_SLEEP, "Airhand: a virtual display is in use");
+        let id = create(NO_SLEEP, "Rete: a virtual display is in use");
         if id.is_some() {
             info!("preventing sleep while the virtual display is in use");
         }
@@ -446,7 +446,7 @@ mod imp {
             // PreventSystemSleep：合上盖子也不睡（见模块说明）
             st.assertions = [NO_IDLE_SLEEP, NO_SLEEP]
                 .into_iter()
-                .filter_map(|k| create(k, "Airhand: Prevent automatic sleeping"))
+                .filter_map(|k| create(k, "Rete: Prevent automatic sleeping"))
                 .collect();
             if !st.assertions.is_empty() {
                 info!(
@@ -610,7 +610,7 @@ mod tests {
                 .expect("pmset");
             let text = String::from_utf8_lossy(&out.stdout).into_owned();
             text.lines()
-                .filter(|l| l.contains("Airhand"))
+                .filter(|l| l.contains("Rete"))
                 .map(str::trim)
                 .map(String::from)
                 .collect::<Vec<_>>()
