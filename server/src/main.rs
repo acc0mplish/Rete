@@ -4,7 +4,8 @@
 //! * `AIRHAND_LISTEN`        监听地址，默认 `[::]:4433`（UDP 双栈，不可用时回退 IPv4）
 //! * `AIRHAND_CERT`          证书路径，默认 `data/cert.pem`，`data` 是服务端程序旁边的文件夹（不存在则自动创建，证书不存在则自动生成）
 //! * `AIRHAND_KEY`           私钥路径，默认 `data/key.pem`（同上）
-//! * `AIRHAND_DB`            SQLite 数据库（固定控制码的绑定表、作废了的控制码，见 [`codes`]），默认和证书放在同一个目录（默认 `data/airhand.db`）
+//! * `RETE_DB`               SQLite 数据库路径（固定控制码的绑定表、作废了的控制码，见 [`codes`]）；留空时回退到旧的 `AIRHAND_DB`，都没设置就用证书旁边的 `rete.db`（默认 `data/rete.db`）
+//! * `AIRHAND_DB`            旧版数据库路径覆盖，仅在 `RETE_DB` 未设置或为空白时使用；显式指定时不会自动迁移同目录的 `airhand.db`
 //! * `AIRHAND_CERT_NAMES`    自动生成证书时的 SAN，逗号分隔，默认 `airhand,localhost`
 //! * `AIRHAND_MAX_SESSIONS`  每台被控端最多同时被几个控制端连接，默认 4
 //! * `AIRHAND_MAX_CONNS_PER_IP` 同一个来源（IPv4 地址 / IPv6 的 /64）最多同时有几条连接，默认 128
@@ -16,8 +17,9 @@
 //! * `AIRHAND_MAX_FILE_SIZE` 剪贴板传文件时一次粘贴经中转最多传多少，默认 `50MiB`（可以写 `512KiB`、`2GiB`、字节数；
 //!   `0`：中转不传文件，只能走直连；`unlimited`：不限）。直连通着时不受它限制（见 `airhand_proto::files`）
 //! * `RUST_LOG`              日志级别，默认 `info`
-//! * `AIRHAND_DB_MIGRATE_FROM`  optional legacy SQLite path moved once into the configured database before opening it (see [`db_migrate`]); fails closed if the legacy database is missing and the target does not exist
-//! * `AIRHAND_DB_MIGRATE_ALLOW_EMPTY`  set to `1` to allow `AIRHAND_DB_MIGRATE_FROM` to continue with a fresh empty database when both legacy and target are missing
+//! * `RETE_DB_MIGRATE_FROM`  optional legacy SQLite path moved once into the configured database before opening it (see [`db_migrate`]); fails closed if the legacy database is missing and the target does not exist; legacy alias `AIRHAND_DB_MIGRATE_FROM` still works
+//! * `RETE_DB_MIGRATE_ALLOW_EMPTY`  set to `1` to allow `RETE_DB_MIGRATE_FROM` to continue with a fresh empty database when both legacy and target are missing; legacy alias `AIRHAND_DB_MIGRATE_ALLOW_EMPTY` still works
+//! * 未设置 `RETE_DB`、`AIRHAND_DB` 和上述迁移变量时，启动会自动把证书旁边的旧 `airhand.db` 一次性迁移为 `rete.db`（旧文件保留为 `.migrated-backup`）；两者同时存在时启动失败并要求人工处理
 
 mod broker;
 mod codes;
@@ -143,23 +145,19 @@ async fn main() -> Result<()> {
     let data_dir = default_data_dir();
     let cert_path = env_path("AIRHAND_CERT", data_dir.join("cert.pem"));
     let key_path = env_path("AIRHAND_KEY", data_dir.join("key.pem"));
-    let db_path = match std::env::var("AIRHAND_DB") {
-        Ok(v) if !v.trim().is_empty() => PathBuf::from(v),
-        _ => cert_path
-            .parent()
-            .map(|d| d.join("airhand.db"))
-            .unwrap_or_else(|| PathBuf::from("airhand.db")),
-    };
-    if let Some(legacy) = db_migrate::env_migrate_from() {
-        let outcome = db_migrate::migrate_startup(&legacy, &db_path, db_migrate::env_allow_empty())
-            .with_context(|| {
-                format!(
-                    "can't migrate control code database from {} to {}",
-                    legacy.display(),
-                    db_path.display()
-                )
-            })?;
-        info!("{}", db_migrate::describe(&outcome, &legacy, &db_path));
+    let db_plan = db_migrate::resolve_startup_db(&cert_path, |key| std::env::var(key).ok());
+    let explicit_migration = matches!(
+        &db_plan.migration,
+        db_migrate::StartupMigration::Explicit { .. }
+    );
+    let db_path = db_plan.path.clone();
+    if let Some(run) = db_plan.prepare()? {
+        if explicit_migration || matches!(run.outcome, db_migrate::Outcome::Migrated { .. }) {
+            info!(
+                "{}",
+                db_migrate::describe(&run.outcome, &run.legacy, &db_path)
+            );
+        }
     }
     let names: Vec<String> = env_or("AIRHAND_CERT_NAMES", "airhand,localhost")
         .split(',')

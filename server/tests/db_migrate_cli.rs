@@ -1,11 +1,66 @@
-//! End-to-end checks for the opt-in database migration hooks in `main`.
+//! End-to-end checks for database path resolution and migration in `main`.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 const BIN: &str = env!("CARGO_BIN_EXE_airhand-server");
+const SERVER_KEY: [u8; 32] = [0x5A; 32];
+const FIXED_CODE: u32 = 123456;
+const RETIRED_CODE: u32 = 654321;
+
+fn base_server_command() -> Command {
+    let mut command = Command::new(BIN);
+    for key in [
+        "RETE_DB",
+        "AIRHAND_DB",
+        "RETE_DB_MIGRATE_FROM",
+        "AIRHAND_DB_MIGRATE_FROM",
+        "RETE_DB_MIGRATE_ALLOW_EMPTY",
+        "AIRHAND_DB_MIGRATE_ALLOW_EMPTY",
+    ] {
+        command.env_remove(key);
+    }
+    command.env("RUST_LOG", "info");
+    command
+}
+
+fn spawn_logged(mut command: Command, log_path: &Path) -> Child {
+    let log = fs::File::create(log_path).unwrap();
+    let log_err = log.try_clone().unwrap();
+    command
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(log_err));
+    command.spawn().unwrap()
+}
+
+fn wait_for_log(child: &mut Child, log_path: &Path, needle: &str) -> String {
+    let start = Instant::now();
+    loop {
+        let text = fs::read_to_string(log_path).unwrap_or_default();
+        if text.contains(needle) {
+            return text;
+        }
+        if let Some(status) = child.try_wait().unwrap() {
+            panic!("server exited with {status} before log {needle:?}:\n{text}");
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "timed out waiting for log {needle:?}:\n{text}"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn stop_server(mut child: Child) {
+    // Give the just-logged open a moment to finish before terminating.
+    thread::sleep(Duration::from_millis(100));
+    let _ = child.kill();
+    let _ = child.wait();
+}
 
 struct TempDir(PathBuf);
 
@@ -42,6 +97,94 @@ fn seed(path: &Path) {
          PRAGMA user_version = 3;",
     )
     .unwrap();
+}
+
+const FIXED_HASH: &[u8] = b"fixed-hash";
+const PREV_HASH: &[u8] = b"previous-hash";
+
+fn seed_server_db(path: &Path) -> Connection {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let db = Connection::open(path).unwrap();
+    db.execute_batch(
+        "BEGIN;
+         CREATE TABLE fixed_codes (
+             code INTEGER PRIMARY KEY,
+             secret_hash BLOB NOT NULL,
+             last_seen INTEGER NOT NULL,
+             prev_hash BLOB
+         );
+         CREATE INDEX fixed_codes_last_seen ON fixed_codes (last_seen);
+         CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL);
+         CREATE TABLE retired_codes (
+             code INTEGER PRIMARY KEY,
+             retired_at INTEGER NOT NULL
+         );
+         CREATE INDEX retired_codes_retired_at ON retired_codes (retired_at);
+         CREATE TABLE extra_table (id INTEGER PRIMARY KEY, note TEXT NOT NULL);
+         PRAGMA user_version = 3;
+         COMMIT;",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO meta (key, value) VALUES ('server_key', ?1)",
+        params![SERVER_KEY.as_slice()],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO fixed_codes (code, secret_hash, last_seen, prev_hash)
+         VALUES (?1, ?2, 4102444800, ?3)",
+        params![FIXED_CODE, FIXED_HASH, PREV_HASH],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO retired_codes (code, retired_at) VALUES (?1, 4102444900)",
+        params![RETIRED_CODE],
+    )
+    .unwrap();
+    db
+}
+
+fn assert_server_db(path: &Path) {
+    let db = Connection::open(path).unwrap();
+    assert_eq!(
+        db.query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))
+            .unwrap(),
+        "ok"
+    );
+    let version: i64 = db
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 3);
+    let key: Vec<u8> = db
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'server_key'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(key, SERVER_KEY);
+    let fixed: (u32, Vec<u8>, i64, Option<Vec<u8>>) = db
+        .query_row(
+            "SELECT code, secret_hash, last_seen, prev_hash FROM fixed_codes",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        fixed,
+        (
+            FIXED_CODE,
+            FIXED_HASH.to_vec(),
+            4102444800,
+            Some(PREV_HASH.to_vec())
+        )
+    );
+    let retired: (u32, i64) = db
+        .query_row("SELECT code, retired_at FROM retired_codes", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(retired, (RETIRED_CODE, 4102444900));
 }
 
 fn run_cli(legacy: &Path, target: &Path) -> Output {
@@ -119,7 +262,7 @@ fn startup_env_hook_runs_before_other_startup_work() {
     seed(&legacy);
     seed(&target);
 
-    let output = Command::new(BIN)
+    let output = base_server_command()
         .env("AIRHAND_DB_MIGRATE_FROM", &legacy)
         .env("AIRHAND_DB", &target)
         .env("AIRHAND_CERT", temp.path().join("cert.pem"))
@@ -140,7 +283,7 @@ fn startup_env_hook_fails_closed_when_legacy_is_missing() {
     let legacy = temp.path().join("missing").join("airhand.db");
     let target = temp.path().join("data").join("rete.db");
 
-    let output = Command::new(BIN)
+    let output = base_server_command()
         .env("AIRHAND_DB_MIGRATE_FROM", &legacy)
         .env_remove("AIRHAND_DB_MIGRATE_ALLOW_EMPTY")
         .env("AIRHAND_DB", &target)
@@ -168,7 +311,7 @@ fn startup_env_hook_allows_empty_only_with_explicit_opt_in() {
     let legacy = temp.path().join("missing").join("airhand.db");
     let target = temp.path().join("data").join("rete.db");
 
-    let output = Command::new(BIN)
+    let output = base_server_command()
         .env("AIRHAND_DB_MIGRATE_FROM", &legacy)
         .env("AIRHAND_DB_MIGRATE_ALLOW_EMPTY", "1")
         .env("AIRHAND_DB", &target)
@@ -197,7 +340,7 @@ fn startup_env_hook_accepts_existing_target_without_legacy() {
     seed(&target);
     let target_bytes = fs::read(&target).unwrap();
 
-    let output = Command::new(BIN)
+    let output = base_server_command()
         .env("AIRHAND_DB_MIGRATE_FROM", &legacy)
         .env_remove("AIRHAND_DB_MIGRATE_ALLOW_EMPTY")
         .env("AIRHAND_DB", &target)
@@ -242,4 +385,191 @@ fn migrate_db_cli_opens_file_prefixed_path_literally() {
         .query_row("SELECT code FROM fixed_codes", [], |row| row.get(0))
         .unwrap();
     assert_eq!(code, 123456);
+}
+
+#[test]
+fn fresh_startup_creates_rete_db_next_to_certificate() {
+    let temp = TempDir::new("fresh-rete");
+    let data = temp.path().join("data");
+    let cert = data.join("cert.pem");
+    let key = data.join("key.pem");
+    let log_path = temp.path().join("server.log");
+
+    let mut command = base_server_command();
+    command
+        .env("AIRHAND_CERT", &cert)
+        .env("AIRHAND_KEY", &key)
+        .env("AIRHAND_LISTEN", "127.0.0.1:0");
+    let mut child = spawn_logged(command, &log_path);
+    let log = wait_for_log(&mut child, &log_path, "control code database");
+    stop_server(child);
+
+    assert!(log.contains("rete.db"), "{log}");
+    assert!(data.join("rete.db").exists());
+    assert!(!data.join("airhand.db").exists());
+    assert!(cert.exists() && key.exists());
+    let db = Connection::open(data.join("rete.db")).unwrap();
+    let version: i64 = db
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 3);
+}
+
+#[test]
+fn legacy_sibling_auto_migrates_with_wal_and_key_preserved() {
+    let temp = TempDir::new("auto-sibling");
+    let data = temp.path().join("data");
+    let cert = data.join("cert.pem");
+    let key_path = data.join("key.pem");
+    let log_path = temp.path().join("server.log");
+
+    // Simulate a crashed WAL-mode legacy set with a committed row only in -wal.
+    let live_dir = temp.path().join("live");
+    let live = live_dir.join("airhand.db");
+    let db = seed_server_db(&live);
+    db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;")
+        .unwrap();
+    db.execute(
+        "INSERT INTO extra_table (id, note) VALUES (7, 'wal-only')",
+        [],
+    )
+    .unwrap();
+    let live_wal = live_dir.join("airhand.db-wal");
+    let live_shm = live_dir.join("airhand.db-shm");
+    assert!(fs::metadata(&live_wal).unwrap().len() > 0);
+    assert!(live_shm.exists());
+
+    fs::create_dir_all(&data).unwrap();
+    let legacy = data.join("airhand.db");
+    fs::copy(&live, &legacy).unwrap();
+    fs::copy(&live_wal, data.join("airhand.db-wal")).unwrap();
+    fs::copy(&live_shm, data.join("airhand.db-shm")).unwrap();
+    drop(db);
+
+    let target = data.join("rete.db");
+    let backup = data.join("airhand.db.migrated-backup");
+    let mut command = base_server_command();
+    command
+        .env("AIRHAND_CERT", &cert)
+        .env("AIRHAND_KEY", &key_path)
+        .env("AIRHAND_LISTEN", "127.0.0.1:0");
+    let mut child = spawn_logged(command, &log_path);
+    let log = wait_for_log(&mut child, &log_path, "control code database");
+    stop_server(child);
+
+    assert!(log.contains("migrated SQLite database"), "{log}");
+    assert!(target.exists());
+    assert!(!legacy.exists());
+    assert!(!data.join("airhand.db-wal").exists());
+    assert!(!data.join("airhand.db-shm").exists());
+    assert!(backup.exists());
+
+    assert_server_db(&target);
+    assert_server_db(&backup);
+    let note: String = Connection::open(&target)
+        .unwrap()
+        .query_row("SELECT note FROM extra_table WHERE id = 7", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(note, "wal-only");
+    let backup_note: String = Connection::open(&backup)
+        .unwrap()
+        .query_row("SELECT note FROM extra_table WHERE id = 7", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(backup_note, "wal-only");
+}
+
+#[test]
+fn automatic_migration_conflict_fails_closed_before_tls_or_writes() {
+    let temp = TempDir::new("conflict");
+    let data = temp.path().join("data");
+    fs::create_dir_all(&data).unwrap();
+    let legacy = data.join("airhand.db");
+    let target = data.join("rete.db");
+    fs::write(&legacy, b"legacy bytes").unwrap();
+    fs::write(&target, b"target bytes").unwrap();
+    let cert = data.join("cert.pem");
+
+    let output = base_server_command()
+        .env("AIRHAND_CERT", &cert)
+        .env("AIRHAND_KEY", data.join("key.pem"))
+        .env("AIRHAND_LISTEN", "127.0.0.1:0")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("both legacy database"), "{stderr}");
+    assert!(
+        stderr.contains(legacy.to_string_lossy().as_ref()),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(target.to_string_lossy().as_ref()),
+        "{stderr}"
+    );
+    assert!(stderr.contains("verify which one is current"), "{stderr}");
+    assert_eq!(fs::read(&legacy).unwrap(), b"legacy bytes");
+    assert_eq!(fs::read(&target).unwrap(), b"target bytes");
+    assert!(!data.join("airhand.db.migrated-backup").exists());
+    assert!(!cert.exists());
+}
+
+#[test]
+fn rete_db_takes_precedence_over_airhand_db_at_startup() {
+    let temp = TempDir::new("precedence");
+    let legacy = temp.path().join("legacy.db");
+    let rete_target = temp.path().join("chosen-rete.db");
+    let airhand_target = temp.path().join("ignored-airhand.db");
+    drop(seed_server_db(&legacy));
+
+    let output = base_server_command()
+        .env("AIRHAND_DB_MIGRATE_FROM", &legacy)
+        .env("RETE_DB", &rete_target)
+        .env("AIRHAND_DB", &airhand_target)
+        .env("AIRHAND_CERT", temp.path().join("cert.pem"))
+        .env("AIRHAND_KEY", temp.path().join("key.pem"))
+        .env("AIRHAND_LISTEN", "not-a-socket-address")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("invalid AIRHAND_LISTEN"), "{stderr}");
+    assert!(rete_target.exists());
+    assert_server_db(&rete_target);
+    assert!(!airhand_target.exists());
+    assert!(!legacy.exists());
+    assert!(temp.path().join("legacy.db.migrated-backup").exists());
+}
+
+#[test]
+fn explicit_override_skips_automatic_sibling_migration() {
+    let temp = TempDir::new("override-skip");
+    let data = temp.path().join("data");
+    let legacy = data.join("airhand.db");
+    drop(seed_server_db(&legacy));
+    let legacy_bytes = fs::read(&legacy).unwrap();
+    let backup = data.join("airhand.db.migrated-backup");
+    let sibling_target = data.join("rete.db");
+    let cert = data.join("cert.pem");
+
+    for key in ["RETE_DB", "AIRHAND_DB"] {
+        let custom = temp.path().join(format!("explicit-{key}.db"));
+        let output = base_server_command()
+            .env(key, &custom)
+            .env("AIRHAND_CERT", &cert)
+            .env("AIRHAND_KEY", data.join("key.pem"))
+            .env("AIRHAND_LISTEN", "not-a-socket-address")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("invalid AIRHAND_LISTEN"), "{stderr}");
+        assert!(!custom.exists());
+        assert!(!sibling_target.exists());
+        assert!(!backup.exists());
+        assert_eq!(fs::read(&legacy).unwrap(), legacy_bytes);
+    }
 }

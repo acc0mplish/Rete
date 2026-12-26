@@ -21,7 +21,7 @@ services:
     ports:
       - "4433:4433/udp" # QUIC 只需要 UDP
     volumes:
-      - ./data:/data # 自动生成的 TLS 证书（保持不变，客户端靠指纹校验）和 SQLite 数据库 airhand.db（固定的控制码、给控制码密钥签名的服务器密钥）
+      - ./data:/data # 自动生成的 TLS 证书（保持不变，客户端靠指纹校验）和 SQLite 数据库 rete.db（固定的控制码、给控制码密钥签名的服务器密钥）；升级时同目录的旧 airhand.db 会自动迁移一次并保留为 airhand.db.migrated-backup
     environment:
       RUST_LOG: info
       # 默认 UDP 双栈，系统不支持时回退 IPv4。只监听 IPv4 时取消下一行注释。
@@ -41,8 +41,10 @@ services:
       # 如需使用自己的证书，挂载到 /data 并修改以下路径
       # AIRHAND_CERT: /data/cert.pem
       # AIRHAND_KEY: /data/key.pem
-      # SQLite 数据库：固定控制码的绑定表（保存了控制码的被控端离线多久都能取回原来的控制码），默认在证书旁边
-      # AIRHAND_DB: /data/airhand.db
+      # SQLite 数据库：固定控制码的绑定表（保存了控制码的被控端离线多久都能取回原来的控制码），默认在证书旁边的 rete.db；
+      # 未设置 RETE_DB / AIRHAND_DB 时会自动把旧 airhand.db 一次性迁移为 rete.db，两者同时存在则启动失败并要求先处理
+      # 显式指定的路径不会自动迁移；RETE_DB 优先于旧变量 AIRHAND_DB
+      # RETE_DB: /data/rete.db
     logging:
       driver: json-file
       options:

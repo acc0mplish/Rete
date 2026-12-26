@@ -1,15 +1,66 @@
-# Server SQLite database migration helper
+# Server SQLite database migration
 
-Status: pre-rename helper for the M2 database filename decision. The default
-database filename and existing environment variables are unchanged: the server
-still uses `airhand.db` and `AIRHAND_DB` unless one of the opt-in hooks below is
-used.
+Status: the default database filename is `rete.db` next to the resolved
+certificate path. Existing installations using the legacy sibling
+`airhand.db` are migrated once automatically at startup when no database
+override is set. `RETE_DB` is the primary path override; `AIRHAND_DB` remains
+a legacy fallback when `RETE_DB` is unset or blank.
 
 The helper lives in `server/src/db_migrate.rs`. It migrates a legacy SQLite
 database to a new path while preserving the server key (`meta.server_key`), the
 fixed-code and retired-code tables, every other table, and `PRAGMA user_version`.
 It never deletes the legacy database; after success the legacy file is renamed
 to `.migrated-backup` and kept as a rollback backup.
+
+## Path resolution and automatic startup migration
+
+Startup resolves the database path in this order:
+
+1. non-empty `RETE_DB` (exact path);
+2. non-empty `AIRHAND_DB` (legacy override, exact path);
+3. `<certificate directory>/rete.db`.
+
+Whitespace-only values are ignored. An explicit `RETE_DB` or `AIRHAND_DB`
+override is used verbatim and disables automatic sibling migration: the
+operator owns that exact path.
+
+When neither override is set and no explicit migrate-from environment hook is
+set, startup inspects `<certificate directory>/airhand.db` (legacy) and
+`<certificate directory>/rete.db` (target):
+
+| Legacy `airhand.db` | Target `rete.db` | Startup behavior |
+|---|---|---|
+| absent | absent | fresh install: startup continues normally and the server creates `rete.db` |
+| present | absent | automatic one-time migration; legacy and sidecars are archived to `.migrated-backup`, then startup continues on `rete.db` |
+| absent | present | target already present (normal rerun or migrated install): open it normally |
+| present | present | fail closed before modifying either file; startup exits non-zero naming both paths and the remediation |
+
+Automatic migration reuses the verified snapshot/backup implementation described
+below, so committed WAL content is preserved and a failure (corrupt source, WAL
+read failure, backup collision, disk error, etc.) aborts startup instead of
+silently continuing with a fresh empty database. A fresh install with neither
+file does not fail: the migration step reports `Nothing` and the server creates
+`rete.db` normally.
+
+### Conflict remediation
+
+If both `airhand.db` and `rete.db` exist, the server refuses to guess and exits
+with an error naming both paths. To resolve:
+
+1. Stop the server and back up the whole `data/` directory.
+2. Decide which database is current (compare `meta.server_key`, fixed/retired
+   code contents, timestamps, and the `.migrated-backup` archive). Do not merge
+   or overwrite blindly.
+3. If `rete.db` is current, move or remove the legacy `airhand.db` set
+   (`airhand.db`, `airhand.db-wal`, `airhand.db-shm`) and restart.
+4. If the legacy database is current and `rete.db` is stale or empty, move or
+   remove `rete.db` and its `-wal` / `-shm` sidecars, then restart so the
+   automatic migration runs.
+5. Never run two server processes against the same data directory.
+
+A crash between target publication and legacy archive can also leave both files
+present; verify the target and archive the legacy files manually as above. No
+data is lost because the target snapshot is complete before publication.
 
 ## Semantics
 
@@ -24,7 +75,8 @@ Given `<LEGACY>` and `<TARGET>`:
 
 The CLI accepts `Nothing` as a successful no-op. The startup environment hook
 treats `Nothing` as an error by default (see below) so a misconfigured or
-missing legacy path cannot silently start with an empty database.
+missing legacy path cannot silently start with an empty database. Automatic
+sibling migration treats `Nothing` as a fresh install.
 
 During `Migrated` the helper:
 
@@ -62,6 +114,24 @@ Stop the server before migrating. There is no cross-process lock; running a
 migration while a server is writing to the legacy database can race with the
 legacy rename.
 
+### Automatic sibling migration (default)
+
+With no `RETE_DB`/`AIRHAND_DB` override and no explicit migrate-from hook,
+just start the new server on the existing data directory:
+
+```bash
+airhand-server
+```
+
+If `data/airhand.db` exists and `data/rete.db` does not, the server verifies
+and migrates it once, keeps `data/airhand.db.migrated-backup`, and starts on
+`data/rete.db`. Later starts see only `rete.db` and open it normally. Fresh
+installations with neither file simply create `rete.db`.
+
+For Docker, back up `data/` and run the normal upgrade (`docker compose pull &&
+docker compose up -d`). To keep an explicit legacy path instead, set
+`AIRHAND_DB=/data/airhand.db` (or `RETE_DB`) to bypass automatic migration.
+
 ### Explicit CLI mode
 
 ```bash
@@ -81,9 +151,19 @@ It does not touch TLS files, bind a socket, or start the broker.
 
 ### Startup environment hook
 
-Set `AIRHAND_DB_MIGRATE_FROM` to the legacy path. Before opening the database
-(and before certificate generation or listening), the server migrates it into
-the configured database path (`AIRHAND_DB`, or the default path when unset):
+Set `RETE_DB_MIGRATE_FROM` (primary; legacy alias `AIRHAND_DB_MIGRATE_FROM`)
+to the legacy path. Before opening the database (and before certificate
+generation or listening), the server migrates it into the configured database
+path (`RETE_DB`, then `AIRHAND_DB`, or the default `<cert dir>/rete.db`):
+
+```bash
+RETE_DB_MIGRATE_FROM=/data/airhand.db \
+RETE_DB=/data/rete.db \
+  airhand-server
+```
+
+The legacy `AIRHAND_DB_MIGRATE_FROM` variable continues to work as a fallback
+when `RETE_DB_MIGRATE_FROM` is unset or blank:
 
 ```bash
 AIRHAND_DB_MIGRATE_FROM=/data/airhand.db \
@@ -91,50 +171,41 @@ AIRHAND_DB=/data/rete.db \
   airhand-server
 ```
 
-If `AIRHAND_DB_MIGRATE_FROM` is unset or blank, startup behaves exactly as
-before. If the migration fails (for example both files exist), the server does
-not start, so it never silently creates a fresh empty database in place of old
+An explicit migrate-from hook takes precedence over automatic sibling
+migration, even when no DB override is set: only the hook's selected legacy
+path is migrated into the resolved target path. If the hook is unset or blank
+and no DB override is set, the automatic sibling migration handles the default
+paths.
+
+If the migration fails (for example both files exist), the server does not
+start, so it never silently creates a fresh empty database in place of old
 bindings. Leaving the variable set is safe: after a successful migration the
 legacy path is gone and subsequent starts report `AlreadyMigrated`.
 
-If `AIRHAND_DB_MIGRATE_FROM` is set but **both** the legacy path and the target
-path are missing, startup fails closed instead of continuing with an empty
-database. This catches typoed paths and unmounted volumes. Two cases still
-succeed without extra configuration:
+If `RETE_DB_MIGRATE_FROM` (or its legacy alias) is set but **both** the legacy
+path and the target path are missing, startup fails closed instead of
+continuing with an empty database. This catches typoed paths and unmounted
+volumes. Two cases still succeed without extra configuration:
 
 - the legacy database exists (normal migration), or
 - the target database already exists and the legacy path is absent
   (`AlreadyMigrated`, the normal rerun state).
 
-For a genuinely new installation that intentionally uses
-`AIRHAND_DB_MIGRATE_FROM` with no legacy file, opt in explicitly:
+For a genuinely new installation that intentionally uses a migrate-from hook
+with no legacy file, opt in explicitly with `RETE_DB_MIGRATE_ALLOW_EMPTY=1`
+(legacy alias `AIRHAND_DB_MIGRATE_ALLOW_EMPTY=1`):
 
 ```bash
-AIRHAND_DB_MIGRATE_ALLOW_EMPTY=1 \
-AIRHAND_DB_MIGRATE_FROM=/data/airhand.db \
-AIRHAND_DB=/data/rete.db \
+RETE_DB_MIGRATE_ALLOW_EMPTY=1 \
+RETE_DB_MIGRATE_FROM=/data/airhand.db \
+RETE_DB=/data/rete.db \
   airhand-server
 ```
 
-`AIRHAND_DB_MIGRATE_ALLOW_EMPTY` only opts into `Nothing` when both paths are
-absent; it does not relax conflict errors or other failures.
-
-## Future rename gate
-
-When the user decision changes the default filename (for example to `rete.db`):
-
-1. Configure the new default target path (and any future `RETE_*` environment
-   variable aliases) at the point where `main` computes `db_path`.
-2. Call `db_migrate::migrate` (or `db_migrate::migrate_startup` when applying
-   the fail-closed startup policy) from the legacy path to that target before
-   `broker::Broker::new` opens the database. Upgrades migrate once; conflicting
-   installations fail closed before listening. Fresh installations without a
-   legacy file get `Nothing` and continue normally; if the environment hook is
-   still set, use `AIRHAND_DB_MIGRATE_ALLOW_EMPTY=1` to opt into that case.
-3. Keep the `AIRHAND_DB` override working as before; `AIRHAND_DB_MIGRATE_FROM`
-   can remain as an explicit operator override or be replaced by the new default
-   wiring.
-4. Update `docs/deploy.md` and `docker-compose.yml` only in the rename gate PR.
+The allow-empty variable only opts into `Nothing` when both paths are absent;
+it does not relax conflict errors or other failures. When both the new and
+legacy variables are set, the new `RETE_DB_MIGRATE_*` variable takes precedence
+unless it is blank.
 
 ## Rollback
 
@@ -147,7 +218,9 @@ If the new server or operating system needs to return to the legacy database:
    they exist.
 4. Start the old server. The backup is an ordinary SQLite database with the
    original schema version and data; no downgrade step is required unless the
-   migration gate itself changed the schema.
+   migration gate itself changed the schema. Old servers look for `airhand.db`
+   by default, so leaving only `rete.db` in place would make them create a
+   fresh empty `airhand.db`.
 
 ## Limitations
 
