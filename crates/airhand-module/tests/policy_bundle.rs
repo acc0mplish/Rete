@@ -1718,3 +1718,66 @@ fn apply_phase_one_deny_kills_running_session_immediately_and_defers_non_deny() 
     assert_eq!(enforcer.directives[0].reason, ReasonCode::PolicyDenied);
     assert!(enforcer.directives[0].terminate_subsession);
 }
+
+#[test]
+fn file_transfer_tag_expands_to_clipboard_files_and_files_manager() {
+    use airhand_module::policy::tag_modules;
+
+    assert_eq!(
+        tag_modules("file-transfer"),
+        Some(&["files.manager", "clipboard.files"][..])
+    );
+
+    let rev = RevocationInput::default();
+    let now = NOW;
+
+    // Tag deny applies to both modules in the frozen file-transfer group and
+    // does not touch unrelated modules.
+    let mut denied = base_bundle(1, now);
+    denied.set_policy_tag("file-transfer", BundleAction::Deny);
+    let mut store = PolicyStore::new();
+    receive_at(&mut store, &signed_bytes(denied), now, &rev);
+    for module in ["clipboard.files", "files.manager"] {
+        let result = store.evaluate(&request(now, module, &rev)).unwrap();
+        assert_eq!(
+            deny_reason(&result.evaluation),
+            ReasonCode::PolicyDenied,
+            "{module} must receive the file-transfer tag deny"
+        );
+    }
+    let terminal = store.evaluate(&request(now, "terminal", &rev)).unwrap();
+    assert_eq!(
+        allow_constraints(&terminal.evaluation),
+        Constraints::unconstrained()
+    );
+
+    // Tag read_only requires both expanded modules to declare their frozen
+    // DownloadOnly semantics and yields a read_only constraint for
+    // clipboard.files (controller download only, upload blocked).
+    let mut read_only = base_bundle(1, now);
+    read_only.set_policy_tag("file-transfer", BundleAction::ReadOnly);
+    read_only.set_read_only_kind("clipboard.files", ReadOnlyKind::DownloadOnly);
+    read_only.set_read_only_kind("files.manager", ReadOnlyKind::DownloadOnly);
+    let mut store = PolicyStore::new();
+    let outcome = receive_at(&mut store, &signed_bytes(read_only), now, &rev);
+    assert!(
+        outcome.is_accepted(),
+        "file-transfer read_only bundle must verify: {:?}",
+        outcome.rejection()
+    );
+    for module in ["clipboard.files", "files.manager"] {
+        let result = store.evaluate(&request(now, module, &rev)).unwrap();
+        assert!(
+            allow_constraints(&result.evaluation).read_only,
+            "{module} must carry the DownloadOnly read_only constraint"
+        );
+    }
+
+    // Missing one expanded module's read_only kind rejects the bundle.
+    let mut incomplete = base_bundle(1, now);
+    incomplete.set_policy_tag("file-transfer", BundleAction::ReadOnly);
+    incomplete.set_read_only_kind("clipboard.files", ReadOnlyKind::DownloadOnly);
+    let mut store = PolicyStore::new();
+    let outcome = receive_at(&mut store, &signed_bytes(incomplete), now, &rev);
+    assert!(!outcome.is_accepted(), "missing files.manager read_only kind");
+}

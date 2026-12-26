@@ -627,6 +627,7 @@ async fn drive<P: Platform>(
     let mut mic_lease: Option<ExclusiveLease> = None;
     let mut pending_terminals: Vec<PendingTerminal> = Vec::new();
     let mut pending_mic: Option<PendingMic> = None;
+    let mut pending_files: Option<PendingFiles> = None;
 
     let result: Result<()> = async {
     loop {
@@ -766,6 +767,8 @@ async fn drive<P: Platform>(
                             &mut mic_lease,
                             &mut pending_terminals,
                             &mut pending_mic,
+                            files,
+                            &mut pending_files,
                         )
                         .await?;
                         if end_session {
@@ -1047,6 +1050,92 @@ async fn drive<P: Platform>(
                             arrival.resolve();
                         }
                     }
+                    Request::ClipboardFiles(offer) => {
+                        let effective = if view_only {
+                            SessionMode::ViewOnly
+                        } else {
+                            admitted.mode
+                        };
+                        if !enforcer.module_allowed("clipboard.files", effective, None) {
+                            offer.ready();
+                            send_module_refusal(
+                                out,
+                                "clipboard.files",
+                                0,
+                                0,
+                                ReasonCode::SessionModeForbidden,
+                            );
+                            continue;
+                        }
+                        if let Some(reason) = snapshots.blocked_reason("clipboard.files") {
+                            offer.ready();
+                            send_module_refusal(out, "clipboard.files", 0, 0, reason);
+                            continue;
+                        }
+                        let decision = match snapshots.decision("clipboard.files").cloned() {
+                            Some(decision) => decision,
+                            None => {
+                                let decision = module_decision(session_id, "clipboard.files");
+                                if matches!(
+                                    decision,
+                                    Decision::Allow { .. } | Decision::Pending { .. }
+                                ) {
+                                    let now = unix_now();
+                                    snapshots.capture(
+                                        ModuleKey::module("clipboard.files"),
+                                        decision.clone(),
+                                        now,
+                                    );
+                                    deadline_at = next_deadline_instant(&snapshots);
+                                }
+                                decision
+                            }
+                        };
+                        match decision {
+                            Decision::Allow { constraints } => {
+                                if constraints.read_only {
+                                    // DownloadOnly: host->controller download stays
+                                    // available; controller->host upload is blocked.
+                                    offer.ready();
+                                } else {
+                                    if let Some(files) = files
+                                        && !view_only
+                                    {
+                                        files.set_paused(false);
+                                    }
+                                    platform.request(Request::ClipboardFiles(offer)).await?;
+                                }
+                            }
+                            Decision::Pending { .. } => {
+                                let request_id = fresh_request_id();
+                                if let Some(previous) =
+                                    pending_files.replace(PendingFiles { request_id, offer })
+                                {
+                                    previous.offer.ready();
+                                    send_module_refusal(
+                                        out,
+                                        "clipboard.files",
+                                        0,
+                                        0,
+                                        ReasonCode::ApprovalDenied,
+                                    );
+                                }
+                                send_approval_notice(
+                                    out,
+                                    "clipboard.files",
+                                    0,
+                                    0,
+                                    request_id,
+                                    1,
+                                    0,
+                                );
+                            }
+                            Decision::Deny { reason } => {
+                                offer.ready();
+                                send_module_refusal(out, "clipboard.files", 0, 0, reason);
+                            }
+                        }
+                    }
                     req => {
                         if (view_only || *policy.borrow()) && !req.allowed_for_viewer() {
                             continue;
@@ -1082,6 +1171,7 @@ async fn drive<P: Platform>(
             read = next_enforcement_signal(&mut signals), if signals.is_some() => {
                 let mut start_terminal = false;
                 let mut start_mic = false;
+                let mut start_files = false;
                 let terminations = match read {
                     EnforcementRead::Signal(signal) => {
                         if signal.applies_to(session_id)
@@ -1094,6 +1184,7 @@ async fn drive<P: Platform>(
                             match module.as_str() {
                                 "terminal" => start_terminal = true,
                                 "media.mic" => start_mic = true,
+                                "clipboard.files" => start_files = true,
                                 _ => {}
                             }
                         }
@@ -1122,6 +1213,8 @@ async fn drive<P: Platform>(
                     &mut mic_lease,
                     &mut pending_terminals,
                     &mut pending_mic,
+                    files,
+                    &mut pending_files,
                 )
                 .await?;
                 if end_session {
@@ -1156,6 +1249,19 @@ async fn drive<P: Platform>(
                     )
                     .await?;
                 }
+                if start_files {
+                    start_pending_files_after_approval(
+                        admitted,
+                        view_only,
+                        &enforcer,
+                        &mut snapshots,
+                        platform,
+                        out,
+                        files,
+                        &mut pending_files,
+                    )
+                    .await?;
+                }
                 deadline_at = next_deadline_instant(&snapshots);
             }
             action = next_audit_failure(&mut audit_failures), if audit_failures.is_some() => {
@@ -1183,6 +1289,8 @@ async fn drive<P: Platform>(
                             &mut mic_lease,
                             &mut pending_terminals,
                             &mut pending_mic,
+                            files,
+                            &mut pending_files,
                         )
                         .await?;
                         if end_session {
@@ -1213,6 +1321,8 @@ async fn drive<P: Platform>(
                     &mut mic_lease,
                     &mut pending_terminals,
                     &mut pending_mic,
+                    files,
+                    &mut pending_files,
                 )
                 .await?;
                 if end_session {
@@ -1383,6 +1493,54 @@ async fn start_pending_mic_after_approval<P: Platform>(
     Ok(())
 }
 
+async fn start_pending_files_after_approval<P: Platform>(
+    admitted: &Admitted,
+    view_only: bool,
+    enforcer: &SessionModeEnforcer,
+    snapshots: &mut SnapshotSupervisor,
+    platform: &mut P,
+    out: &Outbox,
+    files: Option<&crate::files::Files>,
+    pending_files: &mut Option<PendingFiles>,
+) -> Result<()> {
+    let Some(pending) = pending_files.take() else {
+        return Ok(());
+    };
+    let Some(Decision::Allow { constraints }) = snapshots.decision("clipboard.files").cloned()
+    else {
+        return Ok(());
+    };
+    send_approval_notice(out, "clipboard.files", 0, 0, pending.request_id, 2, 1);
+    let effective = if view_only {
+        SessionMode::ViewOnly
+    } else {
+        admitted.mode
+    };
+    if !enforcer.module_allowed("clipboard.files", effective, None) {
+        pending.offer.ready();
+        send_module_refusal(out, "clipboard.files", 0, 0, ReasonCode::SessionModeForbidden);
+        snapshots.release("clipboard.files", 0);
+        return Ok(());
+    }
+    if let Some(reason) = snapshots.blocked_reason("clipboard.files") {
+        pending.offer.ready();
+        send_module_refusal(out, "clipboard.files", 0, 0, reason);
+        return Ok(());
+    }
+    if constraints.read_only {
+        // DownloadOnly: approved offer cannot upload controller files to host.
+        pending.offer.ready();
+        return Ok(());
+    }
+    if let Some(files) = files
+        && !view_only
+    {
+        files.set_paused(false);
+    }
+    platform.request(Request::ClipboardFiles(pending.offer)).await?;
+    Ok(())
+}
+
 /// Maps a module-backed host request to its manifest module for the session
 /// mode gate. Non-module core requests return `None`.
 fn request_module(req: &Request) -> Option<&'static str> {
@@ -1417,6 +1575,13 @@ struct PendingTerminal {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PendingMic {
     request_id: [u8; 16],
+}
+
+/// A controller file offer waiting for M1 approval before it is placed on the
+/// host clipboard.
+struct PendingFiles {
+    request_id: [u8; 16],
+    offer: crate::files::RemoteOffer,
 }
 
 async fn sleep_until_deadline(deadline: Option<tokio::time::Instant>) {
@@ -1587,6 +1752,8 @@ async fn apply_terminations<P: Platform>(
     mic_lease: &mut Option<ExclusiveLease>,
     pending_terminals: &mut Vec<PendingTerminal>,
     pending_mic: &mut Option<PendingMic>,
+    files: Option<&crate::files::Files>,
+    pending_files: &mut Option<PendingFiles>,
 ) -> Result<()> {
     for termination in terminations {
         let module = termination.key.module.as_str();
@@ -1662,6 +1829,30 @@ async fn apply_terminations<P: Platform>(
                         2,
                         notice_state,
                     );
+                }
+            }
+            if module == "clipboard.files" {
+                if let Some(pending) = pending_files.take() {
+                    let notice_state =
+                        if termination.exception == SnapshotExceptionKind::ApprovalExpired {
+                            3
+                        } else {
+                            2
+                        };
+                    send_approval_notice(
+                        out,
+                        "clipboard.files",
+                        termination.key.subsession_id,
+                        0,
+                        pending.request_id,
+                        2,
+                        notice_state,
+                    );
+                    pending.offer.ready();
+                }
+                // Withdraw offers and stop in-flight transfers for the denied module.
+                if let Some(files) = files {
+                    files.set_paused(true);
                 }
             }
             send_module_refusal(out, module, termination.key.subsession_id, 0, reason);
@@ -5759,5 +5950,445 @@ mod tests {
         flows.ack(airhand_proto::MAX_STREAMS, seq, 5);
         assert!(flows.get(airhand_proto::MAX_STREAMS).is_none());
         assert!(!flows.lost(airhand_proto::MAX_STREAMS, 0));
+    }
+
+    struct RecordingFilePeer(mpsc::UnboundedSender<airhand_proto::files::FileMsg>);
+
+    impl crate::files::Peer for RecordingFilePeer {
+        fn send(&self, msg: airhand_proto::files::FileMsg) -> bool {
+            self.0.send(msg).is_ok()
+        }
+    }
+
+    async fn test_remote_offer(
+        clip: u32,
+    ) -> (
+        crate::files::RemoteOffer,
+        mpsc::UnboundedReceiver<airhand_proto::files::FileMsg>,
+    ) {
+        let (client, _server) = crate::tests::quic_pair().await;
+        let (tx, rx) = mpsc::unbounded_channel();
+        let (files, _accept) = crate::files::Files::deferred(
+            7,
+            crate::paths::Paths::new(client),
+            crate::secure::FileKeys::test_pair().0,
+            None,
+            RecordingFilePeer(tx),
+            mpsc::unbounded_channel().1,
+        );
+        let offer = files
+            .handle(airhand_proto::files::FileMsg::Offer {
+                clip,
+                items: vec![airhand_proto::files::FileEntry {
+                    path: vec!["a.txt".into()],
+                    kind: airhand_proto::files::FileKind::File,
+                    size: 1,
+                    mtime: None,
+                    target: None,
+                }],
+                png: false,
+            })
+            .expect("valid remote file offer");
+        (offer, rx)
+    }
+
+    fn has_file_ready(
+        rx: &mut mpsc::UnboundedReceiver<airhand_proto::files::FileMsg>,
+        clip: u32,
+    ) -> bool {
+        loop {
+            match rx.try_recv() {
+                Ok(airhand_proto::files::FileMsg::Ready { clip: got }) if got == clip => {
+                    return true;
+                }
+                Ok(_) => continue,
+                Err(_) => return false,
+            }
+        }
+    }
+
+    fn clipboard_files_refusal(messages: &[HostMsg], reason: ReasonCode) -> bool {
+        messages.iter().any(|message| {
+            matches!(
+                message,
+                HostMsg::ModuleRefusal(ModuleRefusal {
+                    extension_id: 11,
+                    subsession_id: 0,
+                    terminal_id: 0,
+                    reason: wire,
+                }) if *wire == reason.as_u8()
+            )
+        })
+    }
+
+    fn clipboard_files_decision(
+        decision: Decision,
+    ) -> (
+        Harness,
+        Arc<EnforcementHub>,
+        Arc<Mutex<Vec<crate::enforcement::SnapshotAuditRecord>>>,
+    ) {
+        let (sink, records) = audit_sink();
+        let hub = Arc::new(EnforcementHub::with_audit(sink));
+        let decisions = decision;
+        let h = with_enforcement(
+            admitted(Admission::Known),
+            false,
+            Arc::new(move |_, module| {
+                if module == "clipboard.files" {
+                    decisions.clone()
+                } else {
+                    allow_unconstrained()
+                }
+            }),
+            Some(hub.clone()),
+            None,
+        );
+        (h, hub, records)
+    }
+
+    #[tokio::test]
+    async fn clipboard_files_session_mode_refusal_sends_refusal_and_releases_offer() {
+        use airhand_proto::handshake::DeviceAction;
+
+        for mode in [
+            SessionMode::Terminal,
+            SessionMode::ViewOnly,
+            SessionMode::DeviceAction(DeviceAction::Shutdown),
+            SessionMode::ModuleStandalone,
+        ] {
+            let mut h = with_intro(Admitted {
+                mode,
+                ..admitted(Admission::Known)
+            });
+            h.confirm();
+            h.settle().await;
+            let _ = h.received().await;
+            h.log.take();
+            let (offer, mut peer) = test_remote_offer(7).await;
+            h.to_host
+                .send(Request::ClipboardFiles(offer))
+                .await
+                .unwrap();
+            let messages = h
+                .until(|message| matches!(message, HostMsg::ModuleRefusal(_)))
+                .await;
+            assert!(
+                clipboard_files_refusal(&messages, ReasonCode::SessionModeForbidden),
+                "{mode:?} must refuse clipboard.files with session_mode_forbidden: {messages:?}"
+            );
+            assert!(
+                has_file_ready(&mut peer, 7),
+                "{mode:?} refusal must release the controller offer with Ready"
+            );
+            assert!(
+                !h.log
+                    .take()
+                    .iter()
+                    .any(|call| matches!(call, Call::Request(Request::ClipboardFiles(_)))),
+                "{mode:?} refused clipboard.files must not reach the platform"
+            );
+            assert!(!h.task.is_finished(), "{mode:?} core session stays alive");
+            drop(h.to_host);
+            assert!(h.task.await.unwrap().is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn clipboard_files_reaches_platform_in_declared_modes() {
+        for mode in [
+            SessionMode::Desktop,
+            SessionMode::Application,
+            ext(),
+        ] {
+            let mut h = with_intro(Admitted {
+                mode,
+                ..admitted(Admission::Known)
+            });
+            h.confirm();
+            h.settle().await;
+            let _ = h.received().await;
+            h.log.take();
+            let (offer, mut peer) = test_remote_offer(3).await;
+            h.to_host
+                .send(Request::ClipboardFiles(offer))
+                .await
+                .unwrap();
+            h.settle().await;
+            assert!(
+                h.log
+                    .take()
+                    .iter()
+                    .any(|call| matches!(call, Call::Request(Request::ClipboardFiles(_)))),
+                "{mode:?} must forward clipboard.files to the platform"
+            );
+            let messages = h.received().await;
+            assert!(
+                !messages
+                    .iter()
+                    .any(|message| matches!(message, HostMsg::ModuleRefusal(_))),
+                "{mode:?} allowed clipboard.files must not be refused: {messages:?}"
+            );
+            assert!(
+                !has_file_ready(&mut peer, 3),
+                "{mode:?} allowed offer is released by the platform, not the session gate"
+            );
+            drop(h.to_host);
+            assert!(h.task.await.unwrap().is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn clipboard_files_policy_deny_and_active_snapshot_audit_host_path() {
+        let (mut h, _hub, records) = clipboard_files_decision(Decision::deny(ReasonCode::PolicyDenied));
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        let (offer, mut peer) = test_remote_offer(1).await;
+        h.to_host
+            .send(Request::ClipboardFiles(offer))
+            .await
+            .unwrap();
+        let messages = h
+            .until(|message| matches!(message, HostMsg::ModuleRefusal(_)))
+            .await;
+        assert!(clipboard_files_refusal(&messages, ReasonCode::PolicyDenied));
+        assert!(has_file_ready(&mut peer, 1));
+        assert!(
+            !h.log
+                .take()
+                .iter()
+                .any(|call| matches!(call, Call::Request(Request::ClipboardFiles(_))))
+        );
+        assert!(records.lock().unwrap().is_empty());
+        assert!(!h.task.is_finished());
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+
+        // An allowed snapshot is captured, audited and terminated on an
+        // immediate policy deny; later offers carry policy_denied.
+        let (mut h, hub, records) = clipboard_files_decision(allow_unconstrained());
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        let (offer, _peer) = test_remote_offer(2).await;
+        h.to_host
+            .send(Request::ClipboardFiles(offer))
+            .await
+            .unwrap();
+        h.settle().await;
+        assert!(
+            h.log
+                .take()
+                .iter()
+                .any(|call| matches!(call, Call::Request(Request::ClipboardFiles(_))))
+        );
+        hub.send(EnforcementSignal::PolicyDecision {
+            session_id: Some(7),
+            module: "clipboard.files".to_owned(),
+            decision: Decision::deny(ReasonCode::PolicyDenied),
+            now: unix_now(),
+        });
+        let messages = h
+            .until(|message| matches!(message, HostMsg::ModuleRefusal(_)))
+            .await;
+        assert!(clipboard_files_refusal(&messages, ReasonCode::PolicyDenied));
+        let log = h.log.take();
+        assert!(log.contains(&Call::ModuleTerminated(
+            "clipboard.files".to_owned(),
+            ReasonCode::PolicyDenied
+        )));
+        let audit = records.lock().unwrap().clone();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(audit[0].module, "clipboard.files");
+        assert_eq!(audit[0].reason, ReasonCode::PolicyDenied);
+        assert_eq!(
+            audit[0].exception,
+            airhand_module::decision::SnapshotExceptionKind::PolicyImmediateDeny
+        );
+        assert_eq!(
+            audit[0].event,
+            airhand_module::audit::AuditEventValue::ModuleDenied
+        );
+
+        let (refused, mut peer) = test_remote_offer(3).await;
+        h.to_host
+            .send(Request::ClipboardFiles(refused))
+            .await
+            .unwrap();
+        let messages = h
+            .until(|message| matches!(message, HostMsg::ModuleRefusal(_)))
+            .await;
+        assert!(clipboard_files_refusal(&messages, ReasonCode::PolicyDenied));
+        assert!(has_file_ready(&mut peer, 3));
+        assert!(!h.task.is_finished());
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn clipboard_files_read_only_blocks_controller_upload_and_keeps_download() {
+        let (mut h, _hub, records) =
+            clipboard_files_decision(Decision::allow(airhand_module::constraints::Constraints::read_only()));
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        let (offer, mut peer) = test_remote_offer(4).await;
+        h.to_host
+            .send(Request::ClipboardFiles(offer))
+            .await
+            .unwrap();
+        h.settle().await;
+        assert!(has_file_ready(&mut peer, 4));
+        assert!(
+            !h.log
+                .take()
+                .iter()
+                .any(|call| matches!(call, Call::Request(Request::ClipboardFiles(_)))),
+            "DownloadOnly blocks controller->host upload"
+        );
+        assert!(records.lock().unwrap().is_empty());
+        assert!(!h.task.is_finished());
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn clipboard_files_pending_approval_promotes_and_expiry_refuses() {
+        use airhand_proto::session::ApprovalNotice;
+
+        let deadline = unix_now() + 3600;
+        let approval = |expires_at| {
+            airhand_module::decision::ApprovalRequest {
+                approver: airhand_module::decision::Approver::HostUser,
+                module: airhand_module::manifest::ModuleId::new("clipboard.files"),
+                peer: airhand_module::decision::PeerKeyHash::zero(),
+                params_hash: airhand_module::decision::ParamsHash::zero(),
+                expires_at,
+            }
+        };
+
+        let (mut h, hub, records) = clipboard_files_decision(Decision::pending(approval(deadline)));
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        let (offer, mut peer) = test_remote_offer(5).await;
+        h.to_host
+            .send(Request::ClipboardFiles(offer))
+            .await
+            .unwrap();
+        let messages = h
+            .until(|message| matches!(message, HostMsg::ApprovalNotice(_)))
+            .await;
+        let pending = messages
+            .iter()
+            .find_map(|message| match message {
+                HostMsg::ApprovalNotice(notice) => Some(*notice),
+                _ => None,
+            })
+            .expect("pending clipboard.files must send ApprovalNotice state 0");
+        assert_eq!(pending.extension_id, 11);
+        assert_eq!(pending.subsession_id, 0);
+        assert_eq!(pending.approval_generation, 1);
+        assert_eq!(pending.terminal_id, 0);
+        assert_eq!(pending.state, 0);
+        assert_ne!(pending.request_id, [0; 16]);
+        assert!(!has_file_ready(&mut peer, 5));
+        assert!(
+            !h.log
+                .take()
+                .iter()
+                .any(|call| matches!(call, Call::Request(Request::ClipboardFiles(_)))),
+            "pending clipboard.files must not reach the platform"
+        );
+
+        hub.send(EnforcementSignal::PolicyDecision {
+            session_id: Some(7),
+            module: "clipboard.files".to_owned(),
+            decision: allow_unconstrained(),
+            now: unix_now(),
+        });
+        let messages = h
+            .until(|message| matches!(message, HostMsg::ApprovalNotice(_)))
+            .await;
+        assert!(messages.iter().any(|message| matches!(
+            message,
+            HostMsg::ApprovalNotice(ApprovalNotice {
+                request_id,
+                extension_id: 11,
+                subsession_id: 0,
+                approval_generation: 2,
+                terminal_id: 0,
+                state: 1,
+            }) if *request_id == pending.request_id
+        )));
+        assert!(
+            h.log
+                .take()
+                .iter()
+                .any(|call| matches!(call, Call::Request(Request::ClipboardFiles(_)))),
+            "approved clipboard.files offer must reach the platform"
+        );
+        assert!(records.lock().unwrap().is_empty());
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
+
+        // Approval expiry sends state 3, refuses with approval_denied, releases
+        // the offer and records the snapshot exception audit.
+        let (mut h, hub, records) = clipboard_files_decision(Decision::pending(approval(deadline)));
+        h.confirm();
+        h.settle().await;
+        let _ = h.received().await;
+        h.log.take();
+        let (offer, mut peer) = test_remote_offer(6).await;
+        h.to_host
+            .send(Request::ClipboardFiles(offer))
+            .await
+            .unwrap();
+        let messages = h
+            .until(|message| matches!(message, HostMsg::ApprovalNotice(_)))
+            .await;
+        let pending = messages
+            .iter()
+            .find_map(|message| match message {
+                HostMsg::ApprovalNotice(notice) => Some(*notice),
+                _ => None,
+            })
+            .expect("pending clipboard.files notice");
+        hub.send(EnforcementSignal::ApprovalExpired {
+            session_id: Some(7),
+            module: "clipboard.files".to_owned(),
+            now: deadline,
+        });
+        let messages = h
+            .until(|message| matches!(message, HostMsg::ModuleRefusal(_)))
+            .await;
+        assert!(clipboard_files_refusal(&messages, ReasonCode::ApprovalDenied));
+        assert!(messages.iter().any(|message| matches!(
+            message,
+            HostMsg::ApprovalNotice(ApprovalNotice {
+                request_id,
+                extension_id: 11,
+                approval_generation: 2,
+                state: 3,
+                ..
+            }) if *request_id == pending.request_id
+        )));
+        assert!(has_file_ready(&mut peer, 6));
+        let audit = records.lock().unwrap().clone();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(audit[0].module, "clipboard.files");
+        assert_eq!(audit[0].reason, ReasonCode::ApprovalDenied);
+        assert_eq!(
+            audit[0].exception,
+            airhand_module::decision::SnapshotExceptionKind::ApprovalExpired
+        );
+        assert!(!h.task.is_finished());
+        drop(h.to_host);
+        assert!(h.task.await.unwrap().is_ok());
     }
 }

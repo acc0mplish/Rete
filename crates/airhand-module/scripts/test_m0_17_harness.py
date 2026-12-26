@@ -490,6 +490,58 @@ class BidirectionalArtifactTests(unittest.TestCase):
             for violation in result["criterion_4"]["violations"]
         ))
 
+    def test_clipboard_files_artifacts_follow_existing_test_builds_and_shared_classification(self):
+        _, oracle, manifests, tokens = load_inputs()
+        test_builds = [cell["id"] for cell in oracle["cells"] if cell.get("exclusion")]
+        self.assertEqual(len(test_builds), 6)
+        self.assertFalse(any("clipboard" in cell_id for cell_id in test_builds))
+        test_cell = cell_by_id(oracle, "test-no-terminal-macos")
+        test_units = H.unit_set(test_cell["expected_units"])
+        self.assertIn(("clipboard.files", "Host"), test_units)
+        self.assertIn(("clipboard.files", "Controller"), test_units)
+
+        clipboard_chunk = {
+            "kind": "chunk",
+            "name": "module-clipboard-files",
+            "content": "module:clipboard.files entry:client/src/modules/entries/clipboard-files.tsx",
+        }
+        shared_proto = {
+            "kind": "symbol",
+            "name": "crates/airhand-proto/src/files.rs",
+            "content": "crates/airhand-proto/src/files.rs",
+        }
+
+        # Existing test builds keep clipboard.files: its chunk and the shared
+        # proto path are included, not excluded artifacts.
+        test_bundle = build_bundle(test_cell, manifests, extra_artifacts=[clipboard_chunk, shared_proto])
+        test_inspection = H.inspect_bundle(test_cell, test_bundle, manifests, tokens)
+        self.assertEqual(test_inspection["violations"], [])
+
+        # Agent cells exclude clipboard.files. Its exclusive chunk is flagged,
+        # while crates/airhand-proto/src/files.rs stays classified as shared
+        # with the included core.proto unit.
+        agent_cell = cell_by_id(oracle, "agent-macos")
+        self.assertIn("clipboard.files", agent_cell["excluded_modules"])
+        agent_bundle = build_bundle(agent_cell, manifests, extra_artifacts=[clipboard_chunk, shared_proto])
+        agent_inspection = H.inspect_bundle(agent_cell, agent_bundle, manifests, tokens)
+        self.assertTrue(any(
+            violation.get("type") == "excluded_artifact"
+            and violation.get("name") == "module-clipboard-files"
+            and "clipboard.files" in violation.get("owners", [])
+            for violation in agent_inspection["violations"]
+        ))
+        self.assertFalse(any(
+            "crates/airhand-proto/src/files.rs" == violation.get("name")
+            for violation in agent_inspection["violations"]
+        ))
+        classified = {
+            item["name"]: item
+            for item in agent_inspection["shared_retained_classified"]
+        }
+        shared = classified["crates/airhand-proto/src/files.rs"]
+        self.assertIn("clipboard.files", shared["excluded_owners"])
+        self.assertIn("core.proto", shared["included_owners"])
+
     def test_shared_dependency_removed_fails_but_present_dependency_is_not_flagged(self):
         _, oracle, manifests, _ = load_inputs()
         bundles = self.macos_bundles(oracle, manifests)

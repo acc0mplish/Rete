@@ -4038,4 +4038,129 @@ mod tests {
             Decision::allow(Constraints::unconstrained())
         );
     }
+
+    #[test]
+    fn clipboard_files_policy_approval_and_non_risky_stale_semantics() {
+        let hub = Arc::new(EnforcementHub::new());
+        let temp = TempDir::new("clipboard-files-policy");
+        let host = HostM1::open_ledger(hub.clone(), temp.audit_log());
+        let mut signals = hub.subscribe();
+        let session_id = 55;
+        let now = 900;
+
+        let pending = Decision::pending_with_constraints(
+            ApprovalRequest {
+                approver: Approver::HostUser,
+                module: ModuleId::new("clipboard.files"),
+                peer: PeerKeyHash::zero(),
+                params_hash: ParamsHash::zero(),
+                expires_at: 960,
+            },
+            Constraints::read_only(),
+        );
+        host.apply_policy_decision(Some(session_id), "clipboard.files", pending, now);
+        assert_eq!(
+            signals.try_recv().expect("pending decision signal"),
+            EnforcementSignal::PolicyDecision {
+                session_id: Some(session_id),
+                module: "clipboard.files".to_owned(),
+                decision: Decision::pending_with_constraints(
+                    ApprovalRequest {
+                        approver: Approver::HostUser,
+                        module: ModuleId::new("clipboard.files"),
+                        peer: PeerKeyHash::zero(),
+                        params_hash: ParamsHash::zero(),
+                        expires_at: 960,
+                    },
+                    Constraints::read_only(),
+                ),
+                now,
+            }
+        );
+
+        let binding = grant_binding([0x91; 16], "clipboard.files", 960);
+        host.track_grant(Some(session_id), binding.clone());
+        assert_eq!(
+            host.consume_grant(&binding, now + 1).unwrap(),
+            ApprovalGrantOutcome::Allowed {
+                consumed_at: now + 1
+            }
+        );
+        assert_eq!(
+            signals.try_recv().expect("approved clipboard files signal"),
+            EnforcementSignal::PolicyDecision {
+                session_id: Some(session_id),
+                module: "clipboard.files".to_owned(),
+                decision: Decision::allow(Constraints::read_only()),
+                now: now + 1,
+            }
+        );
+        assert_eq!(
+            host.module_decision(session_id, "clipboard.files"),
+            Decision::allow(Constraints::read_only())
+        );
+
+        // Stale policy blocks risky allow snapshots only; clipboard.files keeps
+        // its unconstrained allow.
+        host.propagate_policy_stale(
+            Some(session_id),
+            StalePolicyState::ExpiredBeyondRetention,
+            now + 2,
+        );
+        let _ = signals.try_recv();
+        host.apply_policy_decision(
+            Some(session_id),
+            "clipboard.files",
+            Decision::allow(Constraints::unconstrained()),
+            now + 3,
+        );
+        assert!(signals.try_recv().is_ok());
+        assert_eq!(
+            host.module_decision(session_id, "clipboard.files"),
+            Decision::allow(Constraints::unconstrained())
+        );
+        host.apply_policy_decision(
+            Some(session_id),
+            "terminal",
+            Decision::allow(Constraints::unconstrained()),
+            now + 3,
+        );
+        assert!(signals.try_recv().is_ok());
+        assert_eq!(
+            host.module_decision(session_id, "terminal"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+
+        // Approval timeout transitions clipboard.files to approval_denied.
+        let pending = Decision::pending(ApprovalRequest {
+            approver: Approver::HostUser,
+            module: ModuleId::new("clipboard.files"),
+            peer: PeerKeyHash::zero(),
+            params_hash: ParamsHash::zero(),
+            expires_at: 1000,
+        });
+        host.apply_policy_decision(Some(session_id), "clipboard.files", pending, now + 4);
+        let _ = signals.try_recv();
+        let outcome = RemoteApprovalOutcome::TimedOut {
+            request_id: RequestId::from_bytes([0x22; 16]),
+            deadline: 1000,
+            cause: TimeoutCause::PollingTimeout,
+        };
+        assert!(
+            host.apply_approval_outcome(Some(session_id), "clipboard.files", &outcome, 1000)
+                .is_none()
+        );
+        assert_eq!(
+            signals.try_recv().expect("approval expiry signal"),
+            EnforcementSignal::ApprovalExpired {
+                session_id: Some(session_id),
+                module: "clipboard.files".to_owned(),
+                now: 1000,
+            }
+        );
+        assert_eq!(
+            host.module_decision(session_id, "clipboard.files"),
+            Decision::deny(ReasonCode::ApprovalDenied)
+        );
+    }
 }

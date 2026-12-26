@@ -526,3 +526,28 @@ test("test-no-mic build drops mic-only chunks and encoder code but retains share
     fs.rmSync(outDir, { recursive: true, force: true });
   }
 });
+
+test("clipboard.files keeps its lazy chunk boundary without a dedicated M0-17 test build", () => {
+  const spec = moduleRouteSpec("clipboard.files");
+  assert.deepEqual(spec, {
+    module: "clipboard.files",
+    chunk: "module-clipboard-files",
+    entry: "clipboard-files",
+  });
+  for (const selection of [
+    parseBuildSelection({}),
+    parseBuildSelection({ AIRHAND_PROFILE: "controller" }),
+    parseBuildSelection({ AIRHAND_FEATURES: "profile-full,test-no-terminal" }),
+    parseBuildSelection({ AIRHAND_FEATURES: "profile-full,test-no-mic" }),
+  ]) {
+    assert.ok(activeRouteSpecs(selection).some((item) => item.module === "clipboard.files"));
+  }
+  const agent = parseBuildSelection({ AIRHAND_PROFILE: "agent" });
+  assert.deepEqual(activeRouteSpecs(agent).map((item) => item.module), ["terminal"]);
+  assert.ok(!activeRouteSpecs(agent).some((item) => item.module === "clipboard.files"));
+  assert.deepEqual(Object.keys(PILOT_TEST_BUILDS).sort(), ["test-no-mic", "test-no-terminal"]);
+  const oracle = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, "crates/airhand-module/seeds/profile_matrix.json"), "utf8"),
+  );
+  assert.ok(!oracle.cells.some((cell: any) => String(cell.id).includes("clipboard")));
+});

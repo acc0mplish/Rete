@@ -2129,4 +2129,132 @@ mod tests {
         assert_eq!(c.arrival_seq(), c_seq);
         arbiter.resolve_arrival(c_seq);
     }
+
+    #[test]
+    fn clipboard_files_session_mode_matrix_and_refusal_extension_id() {
+        let e = enforcer();
+        assert_eq!(module_extension_id("clipboard.files"), Some(11));
+        for mode in [
+            WireSessionMode::Desktop,
+            WireSessionMode::Application,
+            WireSessionMode::Extension(airhand_proto::handshake::ExtensionResolution {
+                width: 1280,
+                height: 720,
+            }),
+        ] {
+            assert!(
+                e.module_allowed("clipboard.files", mode, None),
+                "clipboard.files must be allowed in {mode:?}"
+            );
+        }
+        for mode in [
+            WireSessionMode::Terminal,
+            WireSessionMode::ViewOnly,
+            WireSessionMode::DeviceAction(airhand_proto::handshake::DeviceAction::Shutdown),
+            WireSessionMode::ModuleStandalone,
+        ] {
+            assert_eq!(
+                e.check_wire_module("clipboard.files", mode, None),
+                ModuleModeDecision::Deny {
+                    reason: ReasonCode::SessionModeForbidden
+                },
+                "clipboard.files must be refused in {mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn clipboard_files_snapshot_exceptions_audit_without_risky_fail_closed() {
+        let (mut supervisor, records) = harness();
+        supervisor.capture(ModuleKey::module("clipboard.files"), allow(), 10);
+        let terminations = supervisor.on_signal(&EnforcementSignal::PolicyDecision {
+            session_id: Some(7),
+            module: "clipboard.files".to_owned(),
+            decision: Decision::deny(ReasonCode::PolicyDenied),
+            now: 20,
+        });
+        assert_terminated(
+            &terminations,
+            "clipboard.files",
+            SnapshotExceptionKind::PolicyImmediateDeny,
+            ReasonCode::PolicyDenied,
+            AuditEventValue::ModuleDenied,
+            AuditEventKind::Module,
+            &records,
+        );
+        assert!(!supervisor.is_active("clipboard.files"));
+
+        let (mut supervisor, records) = harness();
+        supervisor.capture(
+            ModuleKey::module("clipboard.files"),
+            Decision::allow(Constraints::time_limited(100)),
+            10,
+        );
+        let terminations = supervisor.tick(100);
+        assert_terminated(
+            &terminations,
+            "clipboard.files",
+            SnapshotExceptionKind::TimeLimitedExpired,
+            ReasonCode::PolicyDenied,
+            AuditEventValue::ModuleDenied,
+            AuditEventKind::Module,
+            &records,
+        );
+
+        let (mut supervisor, records) = harness();
+        let pending = ApprovalRequest {
+            approver: Approver::HostUser,
+            module: ManifestModuleId::new("clipboard.files"),
+            peer: PeerKeyHash::zero(),
+            params_hash: ParamsHash::zero(),
+            expires_at: 200,
+        };
+        supervisor.capture(ModuleKey::module("clipboard.files"), Decision::pending(pending), 10);
+        let terminations = supervisor.on_signal(&EnforcementSignal::ApprovalExpired {
+            session_id: Some(7),
+            module: "clipboard.files".to_owned(),
+            now: 150,
+        });
+        assert_terminated(
+            &terminations,
+            "clipboard.files",
+            SnapshotExceptionKind::ApprovalExpired,
+            ReasonCode::ApprovalDenied,
+            AuditEventValue::ModuleDenied,
+            AuditEventKind::Approval,
+            &records,
+        );
+
+        // clipboard.files is non-risky: an audit write failure is reported but
+        // does not rewrite the refusal to audit_unavailable.
+        let failing: Arc<dyn SnapshotAuditSink> = Arc::new(|_record: SnapshotAuditRecord| {
+            Err(SnapshotAuditError::new("audit disk full"))
+        });
+        let mut supervisor = SnapshotSupervisor::new(7, Some(failing));
+        supervisor.capture(ModuleKey::module("clipboard.files"), allow(), 10);
+        let terminations = supervisor.local_runtime_disabled("clipboard.files", 20);
+        assert_eq!(terminations.len(), 1);
+        assert!(terminations[0].audit_error.is_some());
+        assert_eq!(terminations[0].refusal_reason, ReasonCode::DisabledLocal);
+        assert_eq!(
+            supervisor.blocked_reason("clipboard.files"),
+            Some(ReasonCode::DisabledLocal)
+        );
+
+        struct Unavailable;
+        impl SnapshotAuditSink for Unavailable {
+            fn record(&self, _record: SnapshotAuditRecord) -> Result<(), SnapshotAuditError> {
+                Ok(())
+            }
+            fn check_new_session(&self, _module: &str) -> Result<(), SnapshotAuditError> {
+                Err(SnapshotAuditError::new("audit storage unavailable"))
+            }
+        }
+        let supervisor = SnapshotSupervisor::new(7, Some(Arc::new(Unavailable)));
+        assert_eq!(supervisor.check_new_session("clipboard.files"), Ok(()));
+        assert_eq!(
+            supervisor.check_new_session("terminal"),
+            Err(ReasonCode::AuditUnavailable)
+        );
+    }
 }
