@@ -1,14 +1,14 @@
 # M1 게이트 검증 보고서
 
 - 작성일: 2026-12-26
-- 기준 스냅샷: `e8d6405` (main; M1 profile/enforcement, audit, approval, mic/terminal, lifecycle, HostM1 및 M2 precondition 수정 반영)
+- 기준 스냅샷: `cafea74` (main; 기능 스냅샷 `e8d6405`, M1 profile/enforcement, audit, approval, mic/terminal, lifecycle, HostM1 및 M2 precondition 수정 반영)
 - 기준 문서: `docs/prd/PRD-3-policy-entitlement.md` 15장(15.1·15.2)·16장 M1 행, `docs/prd/M0-issues.md` 5장 M1 이관 목록, `docs/prd/M0-issues.md` M0-17 매트릭스 셀·통과 기준, `docs/prd/M0-gate-report.md` 보고 형식
 - 이 문서는 M1 게이트 조건(15장 수용 기준 전부 + agent 빌드 검사 0건 + controller 빌드 검사 0건)을 증거와 잔여 공백으로 나눠 기록한 감사 추적 문서다.
 
 ## 1. 최종 판정
 
 - 최종 판정: **미통과 (부분 충족)**. gate-strength 6셀과 controller 데스크톱 3셀은 criterion 4 위반 0건으로 통과했고, M1 수직 절편·정책/승인·감사·terminal/mic 수정이 반영됐다. 다만 agent 데스크톱 3셀의 잔여 소유권 위반과 #35 결정 제안 미수락 때문에 "15장 수용 기준 전부 + agent 빌드 검사 0건"을 통과로 선언하지 않는다.
-- 최신 main CI 실행 [run 51898024484](https://github.com/acc0mplish/Rete/actions/runs/51898024484)는 green이다.
+- 최신 main CI 실행 [run 51901868017](https://github.com/acc0mplish/Rete/actions/runs/51901868017)는 green이다.
 - 같은 실행의 `m0-17-final-matrix` 산출물 요약: `cells=19, pass=16, fail=0, deferred_fail=3, gate_cells=6, gate_pass=6, gate_fail=0`.
   - `full`, `controller`, `test-no-terminal`, `test-no-mic` 및 시드 계산 셀 통과.
   - `controller-windows/macos/linux` criterion 4 위반 0건.
@@ -20,8 +20,8 @@
 | ID | 조건 | 판정 | 증거·잔여 |
 |---|---|---|---|
 | M1-G1 | PRD-3 15장 수용 기준 전부 | 부분 충족 | terminal/mic 빌드 제외·정책 deny·감사 fail-closed·mic lease/occupancy·standalone 강제 종료·lifecycle dispatch·rate cap 선언/런타임 강제를 구현·테스트했다. 잔여는 3장의 agent 프로필 소유권, #35 결정 수락, seed hook 선언 부재다. |
-| M1-G2 | agent 빌드 검사 0건 | **미충족(부분)** | CI run `51898024484`: agent 3셀 모두 criterion 4 위반 2건. `client/src-tauri/src`·`client/src` 컨테이너가 `core.ui-shell` 소유로 남아 agent seed 밖 모듈로 판정된다. |
-| M1-G3 | controller 빌드 검사 0건 | **충족** | CI run `51898024484`: controller-windows/macos/linux 모두 criterion 4 위반 0, verdict pass. host 엔진·terminal/mic 컴파일 제외와 프로필별 macOS Info.plist·headless frontend가 적용됐다. |
+| M1-G2 | agent 빌드 검사 0건 | **미충족(부분)** | CI run `51901868017`: agent 3셀 모두 criterion 4 위반 2건. `client/src-tauri/src`·`client/src` 컨테이너가 `core.ui-shell` 소유로 남아 agent seed 밖 모듈로 판정된다. |
+| M1-G3 | controller 빌드 검사 0건 | **충족** | CI run `51901868017`: controller-windows/macos/linux 모두 criterion 4 위반 0, verdict pass. host 엔진·terminal/mic 컴파일 제외와 프로필별 macOS Info.plist·headless frontend가 적용됐다. |
 | M1-G4 | 픽스처 기반 검증 명시 | 충족 | 정책·감사·승인은 E-06 코퍼스와 pluggable approval transport·fixture ledger로 검증한다. 실제 조직 서버·등록·감사 수집은 M1 범위 밖이며 #35 결정 제안(`docs/prd/M1-approval-org-server-decision.md`)과 `docs/prd/M1-host-intake-boundary.md`에 경계를 기록했다. |
 | M1-G5 | M1 내용 중 `airhand-core` 추출·controller 크레이트 분리(게이트 열 외 참고) | 미완·미검증 | `airhand-core` 별도 크레이트와 controller 크레이트 분리는 아직 없다. PRD-3 16장 M1 행의 내용이지만 게이트 통과 조건 열에는 없으므로 참고 공백으로 기록한다. |
 
