@@ -27,7 +27,7 @@ use airhand_link::host::{
 };
 use airhand_proto::session::{ByeReason, HostHello, HostMsg};
 use airhand_proto::terminal::{TermError, TermSize};
-use anyhow::{Result, bail};
+use anyhow::Result;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -188,8 +188,6 @@ pub struct TerminalSession {
     out: Outbox,
     /// 控制端确认了握手才在托盘里显示它（同 `Desktop::identity`）
     identity: Option<(Arc<DesktopGate>, IpAddr, Admitted)>,
-    /// 本机用户关掉了"允许远程终端"：会话结束
-    allowed: watch::Receiver<bool>,
     _up: Option<power::StayUp>,
 }
 
@@ -203,7 +201,6 @@ impl TerminalSession {
             session_id,
             out,
             identity: Some(identity),
-            allowed: ALLOWED.subscribe(),
             _up: None,
         }
     }
@@ -247,20 +244,17 @@ impl Platform for TerminalSession {
         Ok(())
     }
 
-    /// 等本机用户关掉"允许远程终端"
+    /// The standalone terminal session is closed by the host session loop
+    /// when its terminal snapshot terminates (policy deny, local runtime
+    /// disable, approval expiry). Ending the session here as well would race
+    /// the enforcement signal and could skip the detailed `ModuleRefusal` and
+    /// snapshot audit record.
     async fn next_event(&mut self) {
-        loop {
-            if self.allowed.changed().await.is_err() {
-                std::future::pending::<()>().await;
-            }
-            if !*self.allowed.borrow_and_update() {
-                return;
-            }
-        }
+        std::future::pending::<()>().await
     }
 
     async fn event(&mut self, _event: ()) -> Result<Option<ByeReason>> {
-        bail!("remote terminals were turned off on this computer")
+        Ok(None)
     }
 
     fn terminals(&self) -> Option<Arc<TermHost>> {

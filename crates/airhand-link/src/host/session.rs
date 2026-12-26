@@ -718,7 +718,7 @@ async fn drive<P: Platform>(
                             reason: ReasonCode::PolicyDenied
                         }
                     );
-                    snapshots.capture(ModuleKey::module("terminal"), decision, now);
+                    snapshots.capture(ModuleKey::module("terminal"), decision.clone(), now);
                     deadline_at = next_deadline_instant(&snapshots);
                     if immediate {
                         let terminations = snapshots.policy_decision(
@@ -726,6 +726,8 @@ async fn drive<P: Platform>(
                             &Decision::deny(ReasonCode::PolicyDenied),
                             now,
                         );
+                        let end_session =
+                            standalone_terminal_session_ended(admitted.mode, &terminations);
                         apply_terminations(
                             terminations,
                             session_id,
@@ -739,7 +741,26 @@ async fn drive<P: Platform>(
                             &mut pending_terminals,
                         )
                         .await?;
+                        if end_session {
+                            // PRD-2 standalone session diagram: a detailed Deny
+                            // ends the standalone terminal session after the
+                            // refusal has been sent and the shell terminated.
+                            return Ok(());
+                        }
                         deadline_at = next_deadline_instant(&snapshots);
+                    } else if let Decision::Deny { reason } = decision {
+                        // Any other detailed deny at session start also ends the
+                        // standalone terminal session with its own reason.
+                        refuse_standalone_terminal(
+                            session_id,
+                            platform,
+                            out,
+                            #[cfg(not(feature = "test-no-terminal"))]
+                            terms,
+                            reason,
+                        )
+                        .await?;
+                        return Ok(());
                     }
                 }
                 platform.confirmed();
@@ -953,6 +974,8 @@ async fn drive<P: Platform>(
                         snapshots.on_lagged(unix_now())
                     }
                 };
+                let end_session =
+                    standalone_terminal_session_ended(admitted.mode, &terminations);
                 apply_terminations(
                     terminations,
                     session_id,
@@ -966,10 +989,15 @@ async fn drive<P: Platform>(
                     &mut pending_terminals,
                 )
                 .await?;
+                if end_session {
+                    return Ok(());
+                }
                 deadline_at = next_deadline_instant(&snapshots);
             }
             _ = sleep_until_deadline(deadline_at), if deadline_at.is_some() => {
                 let terminations = snapshots.tick(unix_now());
+                let end_session =
+                    standalone_terminal_session_ended(admitted.mode, &terminations);
                 apply_terminations(
                     terminations,
                     session_id,
@@ -983,6 +1011,9 @@ async fn drive<P: Platform>(
                     &mut pending_terminals,
                 )
                 .await?;
+                if end_session {
+                    return Ok(());
+                }
                 deadline_at = next_deadline_instant(&snapshots);
             }
             changed = kick.changed(), if kickable => {
@@ -1097,6 +1128,58 @@ fn send_module_refusal(
             reason: reason.as_u8(),
         }));
     }
+}
+
+/// Delivers a detailed deny that did not come from a snapshot exception
+/// (a non-policy `Decision::Deny` frozen at standalone terminal session start)
+/// and terminates the session's terminals.
+async fn refuse_standalone_terminal<P: Platform>(
+    session_id: u64,
+    platform: &mut P,
+    out: &Outbox,
+    #[cfg(not(feature = "test-no-terminal"))] terms: &mut Option<SessionTerms>,
+    reason: ReasonCode,
+) -> Result<()> {
+    #[cfg(not(feature = "test-no-terminal"))]
+    let terminal_refused = if let Some(terms) = terms.as_mut() {
+        let mut refused = false;
+        for id in terms.terminate_all() {
+            send_module_refusal(out, "terminal", 0, id, reason);
+            refused = true;
+        }
+        refused
+    } else {
+        false
+    };
+    #[cfg(feature = "test-no-terminal")]
+    let terminal_refused = false;
+    if !terminal_refused {
+        send_module_refusal(out, "terminal", 0, 0, reason);
+    }
+    if let Err(e) = platform.module_terminated("terminal", reason).await {
+        warn!(
+            session_id,
+            "module termination hook failed; keeping core session alive: {e:#}"
+        );
+    }
+    Ok(())
+}
+
+/// Returns whether a snapshot termination ends the whole session.
+///
+/// A `SessionMode::Terminal` standalone session exists only for the `terminal`
+/// module (PRD-2 section 8 standalone-mode diagram): once a snapshot exception
+/// terminates that module there is no other module left, so the host closes
+/// the session after delivering the detailed `ModuleRefusal`. Other session
+/// modes keep the core session running (PRD-1 section 6).
+fn standalone_terminal_session_ended(
+    mode: SessionMode,
+    terminations: &[SubsessionTermination],
+) -> bool {
+    mode == SessionMode::Terminal
+        && terminations.iter().any(|termination| {
+            termination.key.module == "terminal" && termination.outcome.terminate_subsession
+        })
 }
 
 async fn apply_terminations<P: Platform>(
@@ -1516,6 +1599,19 @@ mod tests {
             for _ in 0..20 {
                 tokio::task::yield_now().await;
             }
+        }
+
+        /// Waits for the standalone session loop to terminate and asserts it
+        /// ended without an error.
+        async fn ended_ok(&mut self) {
+            let result = tokio::time::timeout(Duration::from_secs(2), &mut self.task)
+                .await
+                .expect("standalone session did not terminate")
+                .expect("session task panicked");
+            assert!(
+                result.is_ok(),
+                "standalone session ended with error: {result:?}"
+            );
         }
 
         /// 控制端收到的
@@ -2869,7 +2965,7 @@ mod tests {
 
     #[cfg(not(feature = "test-no-terminal"))]
     #[tokio::test]
-    async fn terminal_pending_request_tracks_notice_and_refuses_on_expiry() {
+    async fn terminal_pending_request_terminates_on_approval_expiry() {
         use airhand_module::decision::{ApprovalRequest, Approver, ParamsHash, PeerKeyHash};
         use airhand_proto::session::ApprovalNotice;
         use airhand_proto::terminal::{TermRequest, TermSize};
@@ -2944,8 +3040,11 @@ mod tests {
             module: "terminal".to_owned(),
             now: deadline,
         });
-        h.settle().await;
-        let messages = h.received().await;
+        // PRD-2 standalone diagram: a detailed Deny ends the standalone
+        // terminal session after sending the detailed refusal.
+        let messages = h
+            .until(|message| matches!(message, HostMsg::ModuleRefusal(_)))
+            .await;
         assert!(messages.iter().any(|message| matches!(
             message,
             HostMsg::ApprovalNotice(ApprovalNotice {
@@ -2980,21 +3079,8 @@ mod tests {
         );
         assert_eq!(audit[0].reason, ReasonCode::ApprovalDenied);
         assert_eq!(audit[0].kind, airhand_module::audit::AuditEventKind::Approval);
-
-        // Expired module stays blocked until an explicit allow/enable signal.
-        h.send(open(2)).await;
-        h.settle().await;
-        let messages = h.received().await;
-        assert!(messages.iter().any(|message| matches!(
-            message,
-            HostMsg::ModuleRefusal(ModuleRefusal {
-                terminal_id: 2,
-                reason,
-                ..
-            }) if *reason == ReasonCode::ApprovalDenied.as_u8()
-        )));
+        h.ended_ok().await;
         drop(h.to_host);
-        assert!(h.task.await.unwrap().is_ok());
     }
 
     #[tokio::test]
@@ -3442,7 +3528,11 @@ mod tests {
             module: "terminal".to_owned(),
             now: unix_now(),
         });
-        h.settle().await;
+        // PRD-2 standalone diagram: the detailed policy deny terminates the
+        // standalone terminal session after the refusal is delivered.
+        let refused = h
+            .until(|message| matches!(message, HostMsg::ModuleRefusal(_)))
+            .await;
         assert!(killed.load(Ordering::SeqCst));
         assert_eq!(host.count(), 0);
         let log = h.log.take();
@@ -3452,7 +3542,6 @@ mod tests {
             "terminal".to_owned(),
             ReasonCode::PolicyDenied
         )));
-        let refused = h.received().await;
         for terminal_id in [1, 2] {
             assert!(refused.iter().any(|message| matches!(
                 message,
@@ -3476,35 +3565,8 @@ mod tests {
         // The M0-07 snapshot exception audit reason stays `disabled_local`.
         assert_eq!(audit[0].reason, ReasonCode::DisabledLocal);
 
-        // Resume is refused after the local policy deny, both at the module
-        // gate and at the terminal host (the old token is gone).
-        h.send(ControllerMsg::Terminal(Some(TermRequest::Open {
-            id: 3,
-            size: TermSize { cols: 80, rows: 24 },
-            resume: Some(Resume { token, offset: 0 }),
-        })))
-        .await;
-        h.settle().await;
-        let refused = h.received().await;
-        assert!(refused.iter().any(|message| matches!(
-            message,
-            HostMsg::ModuleRefusal(ModuleRefusal {
-                extension_id,
-                subsession_id: 0,
-                terminal_id: 3,
-                reason,
-            }) if *extension_id
-                == airhand_module::manifest::catalog::extension_id("terminal").unwrap()
-                && *reason == ReasonCode::PolicyDenied.as_u8()
-        )));
-        assert!(refused.iter().any(|message| matches!(
-            message,
-            HostMsg::Terminal(Some(TermEvent::Failed {
-                id: 3,
-                error: airhand_proto::terminal::TermError::Unavailable,
-                ..
-            }))
-        )));
+        // Resume cannot revive the killed terminal: the host table no longer
+        // holds the old token, and the standalone session itself has ended.
         let (out, mut rx, _bulk) = queue::channel();
         let mut stale = host.session(admitted(Admission::Known).key, 8, out);
         stale
@@ -3524,17 +3586,8 @@ mod tests {
                 ..
             }]
         ));
-
-        // The core session stays up after the terminal subsession ends.
-        h.send(ControllerMsg::Settings(fast())).await;
-        h.settle().await;
-        assert!(
-            h.log
-                .take()
-                .contains(&Call::Request(Request::Settings(fast().sanitized())))
-        );
+        h.ended_ok().await;
         drop(h.to_host);
-        assert!(h.task.await.unwrap().is_ok());
     }
 
     #[cfg(not(feature = "test-no-terminal"))]
@@ -3591,7 +3644,11 @@ mod tests {
             decision: Decision::deny(ReasonCode::PolicyDenied),
             now: unix_now(),
         });
-        h.settle().await;
+        // PRD-2 standalone diagram: the detailed policy deny terminates the
+        // standalone terminal session after the refusal is delivered.
+        let refused = h
+            .until(|message| matches!(message, HostMsg::ModuleRefusal(_)))
+            .await;
         assert!(killed.load(Ordering::SeqCst));
         assert_eq!(host.count(), 0);
         let log = h.log.take();
@@ -3599,7 +3656,6 @@ mod tests {
             "terminal".to_owned(),
             ReasonCode::PolicyDenied
         )));
-        let refused = h.received().await;
         assert!(refused.iter().any(|message| matches!(
             message,
             HostMsg::ModuleRefusal(ModuleRefusal {
@@ -3619,7 +3675,8 @@ mod tests {
         );
         assert_eq!(audit[0].reason, ReasonCode::PolicyDenied);
 
-        // Resume cannot revive the killed terminal.
+        // Resume cannot revive the killed terminal: the host table no longer
+        // holds the old token, and the standalone session itself has ended.
         let (out, mut rx, _bulk) = queue::channel();
         let mut stale = host.session(admitted(Admission::Known).key, 8, out);
         stale
@@ -3639,36 +3696,8 @@ mod tests {
                 ..
             }]
         ));
-        h.send(ControllerMsg::Terminal(Some(TermRequest::Open {
-            id: 2,
-            size: TermSize { cols: 80, rows: 24 },
-            resume: Some(Resume { token, offset: 0 }),
-        })))
-        .await;
-        h.settle().await;
-        let refused = h.received().await;
-        assert!(refused.iter().any(|message| matches!(
-            message,
-            HostMsg::ModuleRefusal(ModuleRefusal {
-                extension_id,
-                subsession_id: 0,
-                terminal_id: 2,
-                reason,
-            }) if *extension_id
-                == airhand_module::manifest::catalog::extension_id("terminal").unwrap()
-                && *reason == ReasonCode::PolicyDenied.as_u8()
-        )));
-
-        // The core session stays up after the terminal subsession ends.
-        h.send(ControllerMsg::Settings(fast())).await;
-        h.settle().await;
-        assert!(
-            h.log
-                .take()
-                .contains(&Call::Request(Request::Settings(fast().sanitized())))
-        );
+        h.ended_ok().await;
         drop(h.to_host);
-        assert!(h.task.await.unwrap().is_ok());
     }
 
     #[tokio::test]
@@ -3722,8 +3751,54 @@ mod tests {
             audit[0].exception,
             airhand_module::decision::SnapshotExceptionKind::PolicyImmediateDeny
         );
+        // The initial detailed deny closes the standalone terminal session.
+        h.ended_ok().await;
         drop(h.to_host);
-        assert!(h.task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn terminal_session_non_policy_detailed_deny_ends_it() {
+        let (sink, records) = audit_sink();
+        let hub = Arc::new(EnforcementHub::with_audit(sink));
+        let decisions = Arc::new(|_: u64, module: &str| {
+            if module == "terminal" {
+                Decision::deny(ReasonCode::ApprovalDenied)
+            } else {
+                Decision::allow(airhand_module::constraints::Constraints::unconstrained())
+            }
+        });
+        let mut h = with_enforcement(
+            Admitted {
+                mode: SessionMode::Terminal,
+                ..admitted(Admission::Known)
+            },
+            false,
+            decisions,
+            Some(hub),
+            None,
+        );
+        h.confirm();
+        let messages = h
+            .until(|message| matches!(message, HostMsg::ModuleRefusal(_)))
+            .await;
+        assert!(messages.iter().any(|message| matches!(
+            message,
+            HostMsg::ModuleRefusal(ModuleRefusal {
+                extension_id,
+                subsession_id: 0,
+                terminal_id: 0,
+                reason,
+            }) if Some(*extension_id)
+                == airhand_module::manifest::catalog::extension_id("terminal")
+                && *reason == ReasonCode::ApprovalDenied.as_u8()
+        )));
+        assert!(h.log.take().contains(&Call::ModuleTerminated(
+            "terminal".to_owned(),
+            ReasonCode::ApprovalDenied
+        )));
+        assert!(records.lock().unwrap().is_empty());
+        h.ended_ok().await;
+        drop(h.to_host);
     }
 
     #[tokio::test]
