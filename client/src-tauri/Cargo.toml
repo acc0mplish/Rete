@@ -257,7 +257,9 @@ rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-panic = "abort"
+# Unwind is required so catch_unwind isolates a panicking lifecycle hook sink
+# (src/host/lifecycle.rs); panic = "abort" would terminate the client process.
+panic = "unwind"
 strip = true
 
 # 开发模式下也优化编解码相关依赖，否则软件编码会很慢

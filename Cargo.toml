@@ -23,5 +23,7 @@ license = "MIT"
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-panic = "abort"
+# Unwind is required so catch_unwind can isolate a panicking lifecycle hook sink
+# instead of aborting the process (see client/src-tauri/src/host/lifecycle.rs).
+panic = "unwind"
 strip = true

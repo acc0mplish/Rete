@@ -24,6 +24,13 @@
 //! logged so hook dispatch can never abort module enable/disable or policy
 //! denial. Dispatch never cuts the core session, the connection or other
 //! modules.
+//!
+//! Sink isolation relies on unwinding: `catch_unwind` can only catch a panic
+//! when the binary is built with `panic = "unwind"`. Both release profiles
+//! (the repository root and `client/src-tauri` manifests) therefore keep
+//! `panic = "unwind"`; a release build with `panic = "abort"` would terminate
+//! the whole process on the first sink panic. The unwinding guarantee is
+//! locked by `release_profiles_keep_unwind_for_sink_panic_isolation` below.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, LazyLock};
@@ -344,6 +351,53 @@ mod tests {
                 module: ModuleId::new("terminal"),
                 hook: LifecycleHook::OnDisable,
             }
+        );
+    }
+
+    /// Returns the `panic` setting declared in a manifest's
+    /// `[profile.release]` table, if any.
+    fn release_panic_setting(manifest: &str) -> Option<String> {
+        let mut in_release = false;
+        for raw in manifest.lines() {
+            let line = raw.split('#').next().unwrap_or_default().trim();
+            if line.starts_with('[') && line.ends_with(']') {
+                in_release = line == "[profile.release]";
+                continue;
+            }
+            if !in_release {
+                continue;
+            }
+            if let Some((key, value)) = line.split_once('=')
+                && key.trim() == "panic"
+            {
+                return Some(value.trim().trim_matches('"').to_owned());
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn release_profiles_keep_unwind_for_sink_panic_isolation() {
+        // `catch_unwind` only catches a sink panic when the compiled binary
+        // unwinds; `panic = "abort"` in release would abort the process.
+        // The client manifest builds this crate; the root manifest is the
+        // server-workspace default for the shared path dependencies.
+        let client_manifest = include_str!("../../Cargo.toml");
+        let root_manifest = include_str!("../../../../Cargo.toml");
+        assert_eq!(
+            release_panic_setting(client_manifest).as_deref(),
+            Some("unwind"),
+            "client release profile must unwind so lifecycle sink panics stay isolated"
+        );
+        assert_eq!(
+            release_panic_setting(root_manifest).as_deref(),
+            Some("unwind"),
+            "root release profile must unwind so lifecycle sink panics stay isolated"
+        );
+        // Under `cargo test --release` this asserts the effective profile too.
+        assert!(
+            cfg!(panic = "unwind"),
+            "the test binary must be built with panic = \"unwind\""
         );
     }
 }

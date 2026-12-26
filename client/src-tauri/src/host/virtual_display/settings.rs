@@ -63,68 +63,72 @@ pub(crate) fn set_with_lifecycle(
 ) {
     // 多个托盘可能同时修改，保存和通知按同一顺序进行。不要拿着管理线程的锁解码或写文件。
     static SAVE: Mutex<()> = Mutex::new(());
-    let _guard = SAVE.lock().unwrap();
-    let Some(mut settings) = hub.borrow().host.privacy_settings else {
-        return;
-    };
-    let previous_policy = settings.policy;
-    let result = match change {
-        Change::Policy(policy) => config::save_privacy_policy(policy).map(|()| {
-            settings.policy = Some(policy);
-            let mut w = HUB.wants.lock().unwrap();
-            w.set_policy(policy);
-            publish(&w);
-            w.poke();
-        }),
-        #[cfg(windows)]
-        _ if settings.saver.is_none() || settings.policy == Some(PrivacyPolicy::Disabled) => {
-            Err(anyhow::anyhow!("the privacy screen is not available"))
-        }
-        #[cfg(windows)]
-        Change::Saver(on) => config::save_privacy_saver(on).map(|()| {
-            settings.saver = Some(on);
-            let mut w = HUB.wants.lock().unwrap();
-            w.saver = on;
-            if !w.privacy(std::time::Instant::now()) {
-                w.failed = None;
+    let policy_toggle = {
+        let _guard = SAVE.lock().unwrap();
+        let Some(mut settings) = hub.borrow().host.privacy_settings else {
+            return;
+        };
+        let previous_policy = settings.policy;
+        let result = match change {
+            Change::Policy(policy) => config::save_privacy_policy(policy).map(|()| {
+                settings.policy = Some(policy);
+                let mut w = HUB.wants.lock().unwrap();
+                w.set_policy(policy);
+                publish(&w);
+                w.poke();
+            }),
+            #[cfg(windows)]
+            _ if settings.saver.is_none() || settings.policy == Some(PrivacyPolicy::Disabled) => {
+                Err(anyhow::anyhow!("the privacy screen is not available"))
             }
-            publish(&w);
-        }),
-        #[cfg(windows)]
-        Change::SaverUsb(_) if settings.saver != Some(true) || settings.saver_usb.is_none() => {
-            Err(anyhow::anyhow!("select the privacy screen first"))
-        }
-        #[cfg(windows)]
-        Change::SaverUsb(on) => config::save_privacy_saver_usb(on).map(|()| {
-            settings.saver_usb = Some(on);
-            HUB.wants.lock().unwrap().saver_usb = on;
-        }),
-        #[cfg(windows)]
-        Change::Image(data) => {
-            super::saver::set_image(data.as_deref()).map(|()| settings.image = data.is_some())
-        }
-    };
-    let policy_toggle = if result.is_ok() {
-        match (previous_policy, settings.policy) {
-            (Some(was), Some(now))
-                if (was == PrivacyPolicy::Disabled) != (now == PrivacyPolicy::Disabled) =>
-            {
-                Some((
-                    now != PrivacyPolicy::Disabled,
-                    was != PrivacyPolicy::Disabled,
-                ))
+            #[cfg(windows)]
+            Change::Saver(on) => config::save_privacy_saver(on).map(|()| {
+                settings.saver = Some(on);
+                let mut w = HUB.wants.lock().unwrap();
+                w.saver = on;
+                if !w.privacy(std::time::Instant::now()) {
+                    w.failed = None;
+                }
+                publish(&w);
+            }),
+            #[cfg(windows)]
+            Change::SaverUsb(_) if settings.saver != Some(true) || settings.saver_usb.is_none() => {
+                Err(anyhow::anyhow!("select the privacy screen first"))
             }
-            _ => None,
+            #[cfg(windows)]
+            Change::SaverUsb(on) => config::save_privacy_saver_usb(on).map(|()| {
+                settings.saver_usb = Some(on);
+                HUB.wants.lock().unwrap().saver_usb = on;
+            }),
+            #[cfg(windows)]
+            Change::Image(data) => {
+                super::saver::set_image(data.as_deref()).map(|()| settings.image = data.is_some())
+            }
+        };
+        let policy_toggle = if result.is_ok() {
+            match (previous_policy, settings.policy) {
+                (Some(was), Some(now))
+                    if (was == PrivacyPolicy::Disabled) != (now == PrivacyPolicy::Disabled) =>
+                {
+                    Some((
+                        now != PrivacyPolicy::Disabled,
+                        was != PrivacyPolicy::Disabled,
+                    ))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        settings.revision = settings.revision.wrapping_add(1);
+        settings.failed = result.is_err();
+        if let Err(e) = result {
+            tracing::warn!("can't save the privacy settings: {e:#}");
         }
-    } else {
-        None
+        hub.send_modify(|s| s.host.privacy_settings = Some(settings));
+        policy_toggle
     };
-    settings.revision = settings.revision.wrapping_add(1);
-    settings.failed = result.is_err();
-    if let Err(e) = result {
-        tracing::warn!("can't save the privacy settings: {e:#}");
-    }
-    hub.send_modify(|s| s.host.privacy_settings = Some(settings));
+    // Dispatch outside SAVE so a hook sink may call settings::set reentrantly.
     if let Some((enabled, previous)) = policy_toggle {
         let _ = lifecycle.dispatch_toggle("display.privacy", enabled, previous);
     }
@@ -172,6 +176,69 @@ mod tests {
                 module: ModuleId::new("display.privacy"),
                 hook: LifecycleHook::OnEnable,
             }]
+        );
+    }
+
+    #[test]
+    fn hook_sink_reentering_settings_does_not_deadlock() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, mpsc};
+        use std::time::Duration;
+
+        use airhand_module::manifest::LifecycleHook;
+
+        struct ReentrantSink {
+            hub: StatusHub,
+            reentered: AtomicBool,
+        }
+
+        impl crate::host::lifecycle::LifecycleHookSink for ReentrantSink {
+            fn invoked(&self, _invocation: &airhand_module::lifecycle::LifecycleHookInvocation) {
+                if !self.reentered.swap(true, Ordering::SeqCst) {
+                    // Re-enter the settings path while hook dispatch is on the stack.
+                    set(&self.hub, Change::Policy(PrivacyPolicy::Disabled));
+                }
+            }
+        }
+
+        let hub = crate::status::new_hub();
+        hub.send_modify(|s| {
+            s.host.privacy_settings = Some(PrivacySettings {
+                policy: Some(PrivacyPolicy::Manual),
+                ..Default::default()
+            })
+        });
+        let sink = Arc::new(ReentrantSink {
+            hub: hub.clone(),
+            reentered: AtomicBool::new(false),
+        });
+        let manifests = crate::host::lifecycle::fixture_manifests(&[(
+            "display.privacy",
+            &[LifecycleHook::OnDisable],
+        )]);
+        let dispatcher = Arc::new(crate::host::lifecycle::LifecycleDispatcher::new(
+            manifests,
+            sink.clone(),
+        ));
+
+        let worker_hub = hub.clone();
+        let (done, rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            set_with_lifecycle(
+                &worker_hub,
+                Change::Policy(PrivacyPolicy::Disabled),
+                &dispatcher,
+            );
+            let _ = done.send(());
+        });
+
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("lifecycle sink re-entering settings deadlocked on SAVE");
+        worker.join().unwrap();
+        assert!(sink.reentered.load(Ordering::SeqCst));
+        assert_eq!(
+            hub.borrow().host.privacy_settings.as_ref().unwrap().policy,
+            Some(PrivacyPolicy::Disabled)
         );
     }
 
