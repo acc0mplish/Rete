@@ -9,12 +9,24 @@ use tracing::warn;
 
 /// Start the headless agent process.
 pub(crate) fn run() {
+    // Windows: SYSTEM host sessions spawn the terminal helper as `--terminal`
+    // with the signed-in user's token. Dispatch it before starting a host loop.
+    #[cfg(all(windows, not(feature = "test-no-terminal")))]
+    if let Some(args) = terminal_helper_args() {
+        std::process::exit(crate::host::terminal::helper::helper_main(&args));
+    }
     init_logging();
     if let Err(e) = crate::config::ensure_file() {
         warn!("can't create the configuration file: {e:#}");
     }
     crate::config::keep_file();
     crate::host::run_agent();
+}
+
+#[cfg(all(windows, not(feature = "test-no-terminal")))]
+fn terminal_helper_args() -> Option<Vec<String>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    (args.first().map(String::as_str) == Some("--terminal")).then(|| args[1..].to_vec())
 }
 
 fn init_logging() {
