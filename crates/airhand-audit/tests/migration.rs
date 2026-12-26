@@ -4,13 +4,17 @@
 mod common;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use airhand_audit::lock::{AuditLock, now_unix_secs};
 use airhand_audit::migrate::{
     ConflictPolicy, FileMigration, MigrationMode, MigrationOptions, MigrationStatus,
     migrate_audit_storage,
+};
+use airhand_audit::paths::{
+    AuditPlatform, AuditScope, PathRoots, ensure_default_audit_storage, resolve_audit_log_path,
+    resolve_legacy_audit_log_path,
 };
 use airhand_audit::{
     AuditError, AuditEventValue, AuditLog, GrantConsumption, GrantLedger, GrantVerdict, ReasonCode,
@@ -701,4 +705,364 @@ fn cli_migrates_and_requires_overwrite_on_conflict() {
     );
     assert_eq!(fs::read(&new_log).unwrap(), legacy_bytes2);
     assert!(!legacy_log2.exists());
+}
+
+/// Platform/scope combinations whose paths are supplied through `PathRoots`,
+/// so automatic default-path migration can be exercised in temporary trees.
+const ROOTED_CASES: [(AuditPlatform, AuditScope); 4] = [
+    (AuditPlatform::Windows, AuditScope::System),
+    (AuditPlatform::Windows, AuditScope::UserProfile),
+    (AuditPlatform::MacOs, AuditScope::UserProfile),
+    (AuditPlatform::Linux, AuditScope::UserProfile),
+];
+
+fn default_paths_for(
+    temp: &TempDir,
+    platform: AuditPlatform,
+    scope: AuditScope,
+) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+    let program_data = temp.join("ProgramData");
+    let user_data = temp.join("UserData");
+    let roots = PathRoots {
+        program_data: Some(program_data.as_path()),
+        user_data: Some(user_data.as_path()),
+    };
+    let new_log = resolve_audit_log_path(platform, scope, &roots).unwrap();
+    let legacy_log = resolve_legacy_audit_log_path(platform, scope, &roots).unwrap();
+    (program_data, user_data, new_log, legacy_log)
+}
+
+fn ensure_default_at(
+    temp: &TempDir,
+    platform: AuditPlatform,
+    scope: AuditScope,
+) -> (Result<PathBuf, AuditError>, PathBuf, PathBuf) {
+    let program_data = temp.join("ProgramData");
+    let user_data = temp.join("UserData");
+    let roots = PathRoots {
+        program_data: Some(program_data.as_path()),
+        user_data: Some(user_data.as_path()),
+    };
+    let new_log = resolve_audit_log_path(platform, scope, &roots).unwrap();
+    let legacy_log = resolve_legacy_audit_log_path(platform, scope, &roots).unwrap();
+    let result = ensure_default_audit_storage(platform, scope, &roots);
+    (result, new_log, legacy_log)
+}
+
+#[test]
+fn automatic_migration_moves_legacy_set_and_preserves_chain_grants_permissions() {
+    for (index, (platform, scope)) in ROOTED_CASES.into_iter().enumerate() {
+        let temp = TempDir::new(&format!("auto-migrate-{index}"));
+        let legacy_log = {
+            let (_, _, _, legacy_log) = default_paths_for(&temp, platform, scope);
+            legacy_log
+        };
+        let tip = seed_audit_log(&legacy_log);
+        let grant = grant_request(3);
+        let ledger = GrantLedger::open(&legacy_log).unwrap();
+        assert_eq!(
+            ledger.consume(&grant, 100).unwrap(),
+            GrantVerdict::Consumed { consumed_at: 100 }
+        );
+        drop(ledger);
+        let legacy_grants = grant_ledger_path(&legacy_log);
+        let legacy_bytes = fs::read(&legacy_log).unwrap();
+        let legacy_grants_bytes = fs::read(&legacy_grants).unwrap();
+
+        let (result, new_log, resolved_legacy) = ensure_default_at(&temp, platform, scope);
+        assert_eq!(resolved_legacy, legacy_log);
+        assert_eq!(
+            result.unwrap(),
+            new_log,
+            "{platform:?}/{scope:?} must resolve the rete path"
+        );
+        let new_grants = grant_ledger_path(&new_log);
+        assert_eq!(fs::read(&new_log).unwrap(), legacy_bytes);
+        assert_eq!(fs::read(&new_grants).unwrap(), legacy_grants_bytes);
+        let verify = verify_bytes(&fs::read(&new_log).unwrap());
+        assert!(verify.valid, "{:?}", verify.failures);
+        assert_eq!(verify.complete_frames, 2);
+
+        // Automatic migration uses move semantics: legacy data files are
+        // removed after the verified destination is durable; the legacy
+        // directory itself may remain.
+        assert!(!legacy_log.exists());
+        assert!(!legacy_grants.exists());
+        assert!(!audit_lock_path(&legacy_log).exists());
+        assert!(!audit_lock_path(&new_log).exists());
+        #[cfg(unix)]
+        {
+            assert_eq!(mode_of(new_log.parent().unwrap()), 0o700);
+            assert_eq!(mode_of(&new_log), 0o600);
+            assert_eq!(mode_of(&new_grants), 0o600);
+        }
+
+        let log = AuditLog::open(&new_log).unwrap();
+        let next = log
+            .append_event(
+                102,
+                AuditEventValue::SessionEnd,
+                "",
+                None,
+                PEER,
+                SESSION,
+                Vec::new(),
+            )
+            .unwrap()
+            .written
+            .unwrap();
+        assert_eq!(next.prev_hash, tip);
+        let verification = log.verify().unwrap();
+        assert!(verification.valid, "{:?}", verification.failures);
+        assert_eq!(verification.complete_frames, 3);
+
+        let ledger = GrantLedger::open(&new_log).unwrap();
+        assert_eq!(
+            ledger.consume(&grant, 105).unwrap(),
+            GrantVerdict::AlreadyConsumed { consumed_at: 100 }
+        );
+
+        // A second startup is idempotent and does not conflict with anything.
+        let bytes_after = fs::read(&new_log).unwrap();
+        let grants_after = fs::read(&new_grants).unwrap();
+        let (result, _, _) = ensure_default_at(&temp, platform, scope);
+        assert_eq!(result.unwrap(), new_log);
+        assert_eq!(fs::read(&new_log).unwrap(), bytes_after);
+        assert_eq!(fs::read(&new_grants).unwrap(), grants_after);
+    }
+}
+
+#[test]
+fn automatic_migration_conflict_when_both_exist_fails_closed_without_changes() {
+    let temp = TempDir::new("auto-conflict");
+    let (_, _, new_log, legacy_log) =
+        default_paths_for(&temp, AuditPlatform::Linux, AuditScope::UserProfile);
+    seed_audit_log(&legacy_log);
+    let legacy_grants = grant_ledger_path(&legacy_log);
+    fs::write(&legacy_grants, b"legacy-grants").unwrap();
+    let legacy_bytes = fs::read(&legacy_log).unwrap();
+    fs::create_dir_all(new_log.parent().unwrap()).unwrap();
+    fs::write(&new_log, b"existing-new-audit").unwrap();
+    fs::write(grant_ledger_path(&new_log), b"existing-new-grants").unwrap();
+
+    let (result, _, _) = ensure_default_at(&temp, AuditPlatform::Linux, AuditScope::UserProfile);
+    let error = result.unwrap_err();
+    assert!(
+        matches!(error, AuditError::MigrationConflict(_)),
+        "{error:?}"
+    );
+    assert_eq!(fs::read(&legacy_log).unwrap(), legacy_bytes);
+    assert_eq!(fs::read(&legacy_grants).unwrap(), b"legacy-grants");
+    assert_eq!(fs::read(&new_log).unwrap(), b"existing-new-audit");
+    assert_eq!(
+        fs::read(grant_ledger_path(&new_log)).unwrap(),
+        b"existing-new-grants"
+    );
+    assert!(!audit_lock_path(&legacy_log).exists());
+    assert!(!audit_lock_path(&new_log).exists());
+
+    // A destination holding only grants.log still conflicts with legacy data.
+    let temp = TempDir::new("auto-conflict-grants");
+    let (_, _, new_log, legacy_log) =
+        default_paths_for(&temp, AuditPlatform::Windows, AuditScope::UserProfile);
+    seed_audit_log(&legacy_log);
+    let legacy_bytes = fs::read(&legacy_log).unwrap();
+    fs::create_dir_all(new_log.parent().unwrap()).unwrap();
+    fs::write(grant_ledger_path(&new_log), b"existing-new-grants").unwrap();
+
+    let (result, _, _) = ensure_default_at(&temp, AuditPlatform::Windows, AuditScope::UserProfile);
+    let error = result.unwrap_err();
+    assert!(
+        matches!(error, AuditError::MigrationConflict(_)),
+        "{error:?}"
+    );
+    assert_eq!(fs::read(&legacy_log).unwrap(), legacy_bytes);
+    assert_eq!(
+        fs::read(grant_ledger_path(&new_log)).unwrap(),
+        b"existing-new-grants"
+    );
+    assert!(!new_log.exists());
+}
+
+#[test]
+fn automatic_migration_corrupt_legacy_fails_closed_without_creating_new_storage() {
+    // Corrupt audit chain.
+    let temp = TempDir::new("auto-corrupt-audit");
+    let (_, _, new_log, legacy_log) =
+        default_paths_for(&temp, AuditPlatform::Linux, AuditScope::UserProfile);
+    seed_audit_log(&legacy_log);
+    let mut corrupt = fs::read(&legacy_log).unwrap();
+    let last = corrupt.len() - 1;
+    corrupt[last] ^= 0xFF;
+    fs::write(&legacy_log, &corrupt).unwrap();
+
+    let (result, _, _) = ensure_default_at(&temp, AuditPlatform::Linux, AuditScope::UserProfile);
+    let error = result.unwrap_err();
+    assert!(matches!(error, AuditError::Corrupt(_)), "{error:?}");
+    assert_eq!(fs::read(&legacy_log).unwrap(), corrupt);
+    assert!(!new_log.exists());
+    assert!(!new_log.parent().unwrap().exists());
+    assert!(!audit_lock_path(&legacy_log).exists());
+    assert!(!audit_lock_path(&new_log).exists());
+
+    // Corrupt grant ledger.
+    let temp = TempDir::new("auto-corrupt-grants");
+    let (_, _, new_log, legacy_log) =
+        default_paths_for(&temp, AuditPlatform::MacOs, AuditScope::UserProfile);
+    seed_audit_log(&legacy_log);
+    let legacy_grants = grant_ledger_path(&legacy_log);
+    let corrupt = corrupt_grant_ledger();
+    fs::write(&legacy_grants, &corrupt).unwrap();
+    let audit_bytes = fs::read(&legacy_log).unwrap();
+
+    let (result, _, _) = ensure_default_at(&temp, AuditPlatform::MacOs, AuditScope::UserProfile);
+    let error = result.unwrap_err();
+    assert!(matches!(error, AuditError::GrantCorrupt(_)), "{error:?}");
+    assert_eq!(fs::read(&legacy_log).unwrap(), audit_bytes);
+    assert_eq!(fs::read(&legacy_grants).unwrap(), corrupt);
+    assert!(!new_log.exists());
+    assert!(!new_log.parent().unwrap().exists());
+    assert!(!audit_lock_path(&legacy_log).exists());
+    assert!(!audit_lock_path(&new_log).exists());
+}
+
+#[test]
+fn automatic_fresh_install_creates_private_storage_at_the_rete_path() {
+    for (index, (platform, scope)) in ROOTED_CASES.into_iter().enumerate() {
+        let temp = TempDir::new(&format!("auto-fresh-{index}"));
+        let (result, new_log, legacy_log) = ensure_default_at(&temp, platform, scope);
+        assert_eq!(result.unwrap(), new_log);
+        assert!(new_log.is_file());
+        assert_eq!(fs::read(&new_log).unwrap(), b"");
+        assert!(!legacy_log.exists());
+        assert!(!legacy_log.parent().unwrap().exists());
+        assert!(!grant_ledger_path(&new_log).exists());
+        #[cfg(unix)]
+        {
+            assert_eq!(mode_of(new_log.parent().unwrap()), 0o700);
+            assert_eq!(mode_of(&new_log), 0o600);
+        }
+
+        let log = AuditLog::open(&new_log).unwrap();
+        let first = log
+            .append_event(
+                100,
+                AuditEventValue::SessionStart,
+                "",
+                None,
+                PEER,
+                SESSION,
+                Vec::new(),
+            )
+            .unwrap()
+            .written
+            .unwrap();
+        assert_eq!(first.prev_hash, [0u8; 32]);
+        assert!(log.verify().unwrap().valid);
+    }
+}
+
+#[test]
+fn automatic_existing_new_storage_is_used_unchanged_without_legacy() {
+    let temp = TempDir::new("auto-new-exists");
+    let (_, _, new_log, legacy_log) =
+        default_paths_for(&temp, AuditPlatform::Linux, AuditScope::UserProfile);
+    let log = AuditLog::open(&new_log).unwrap();
+    let tip = log
+        .append_event(
+            100,
+            AuditEventValue::SessionStart,
+            "",
+            None,
+            PEER,
+            SESSION,
+            Vec::new(),
+        )
+        .unwrap()
+        .written
+        .unwrap()
+        .hash;
+    drop(log);
+    let bytes = fs::read(&new_log).unwrap();
+    // An empty legacy directory is not legacy storage.
+    fs::create_dir_all(legacy_log.parent().unwrap()).unwrap();
+
+    let (result, _, _) = ensure_default_at(&temp, AuditPlatform::Linux, AuditScope::UserProfile);
+    assert_eq!(result.unwrap(), new_log);
+    assert_eq!(fs::read(&new_log).unwrap(), bytes);
+
+    let log = AuditLog::open(&new_log).unwrap();
+    let next = log
+        .append_event(
+            101,
+            AuditEventValue::SessionEnd,
+            "",
+            None,
+            PEER,
+            SESSION,
+            Vec::new(),
+        )
+        .unwrap()
+        .written
+        .unwrap();
+    assert_eq!(next.prev_hash, tip);
+    let verify = log.verify().unwrap();
+    assert!(verify.valid, "{:?}", verify.failures);
+    assert_eq!(verify.complete_frames, 2);
+}
+
+#[test]
+fn automatic_migration_handles_a_grants_only_legacy_set() {
+    let temp = TempDir::new("auto-grants-only");
+    let (_, _, new_log, legacy_log) =
+        default_paths_for(&temp, AuditPlatform::Windows, AuditScope::System);
+    assert!(!legacy_log.exists());
+    let grant = grant_request(9);
+    let ledger = GrantLedger::open(&legacy_log).unwrap();
+    assert_eq!(
+        ledger.consume(&grant, 100).unwrap(),
+        GrantVerdict::Consumed { consumed_at: 100 }
+    );
+    drop(ledger);
+    assert!(!legacy_log.exists());
+    let legacy_grants = grant_ledger_path(&legacy_log);
+    let grants_bytes = fs::read(&legacy_grants).unwrap();
+
+    let (result, _, _) = ensure_default_at(&temp, AuditPlatform::Windows, AuditScope::System);
+    assert_eq!(result.unwrap(), new_log);
+    assert_eq!(fs::read(grant_ledger_path(&new_log)).unwrap(), grants_bytes);
+    assert!(!legacy_grants.exists());
+    assert!(new_log.is_file());
+    assert_eq!(fs::read(&new_log).unwrap(), b"");
+    let ledger = GrantLedger::open(&new_log).unwrap();
+    assert_eq!(
+        ledger.consume(&grant, 101).unwrap(),
+        GrantVerdict::AlreadyConsumed { consumed_at: 100 }
+    );
+}
+
+#[test]
+fn automatic_migration_active_legacy_lock_fails_closed_then_succeeds() {
+    let temp = TempDir::new("auto-lock");
+    let (_, _, new_log, legacy_log) =
+        default_paths_for(&temp, AuditPlatform::Linux, AuditScope::UserProfile);
+    seed_audit_log(&legacy_log);
+    let legacy_bytes = fs::read(&legacy_log).unwrap();
+    let holder = AuditLock::acquire(&legacy_log).unwrap();
+
+    let (result, _, _) = ensure_default_at(&temp, AuditPlatform::Linux, AuditScope::UserProfile);
+    let error = result.unwrap_err();
+    assert!(matches!(error, AuditError::LockBusy), "{error:?}");
+    assert_eq!(fs::read(&legacy_log).unwrap(), legacy_bytes);
+    assert!(!new_log.exists());
+    assert!(!new_log.parent().unwrap().exists());
+    assert!(audit_lock_path(&legacy_log).exists());
+    drop(holder);
+    assert!(!audit_lock_path(&legacy_log).exists());
+
+    let (result, _, _) = ensure_default_at(&temp, AuditPlatform::Linux, AuditScope::UserProfile);
+    assert_eq!(result.unwrap(), new_log);
+    assert_eq!(fs::read(&new_log).unwrap(), legacy_bytes);
+    assert!(!legacy_log.exists());
+    assert!(!audit_lock_path(&new_log).exists());
 }

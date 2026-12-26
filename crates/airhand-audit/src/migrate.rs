@@ -2,8 +2,12 @@
 //!
 //! Migration operates on an `audit.log` path in each storage directory and
 //! treats `grants.log` and `audit.lock` as sidecars beside that log, matching
-//! [`crate::paths`]. Default path resolution is not changed here; callers pass
-//! the legacy and new paths explicitly once the rename decision is made.
+//! [`crate::paths`]. Default path resolution lives in [`crate::paths`]: the
+//! automatic default-path migration from legacy `airhand` to `rete`
+//! directories calls [`migrate_audit_storage`] with [`MigrationMode::Move`]
+//! and [`ConflictPolicy::Fail`] via
+//! [`crate::paths::ensure_default_audit_storage`]. Explicit callers (including
+//! the `airhand-audit-migrate` CLI) still pass legacy and new paths explicitly.
 //!
 //! Safety semantics:
 //!

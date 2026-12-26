@@ -11,7 +11,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use airhand_audit::paths::{AuditScope, default_audit_path, grant_ledger_path};
+use airhand_audit::paths::{
+    AuditScope, default_audit_path, ensure_default_audit_path, grant_ledger_path,
+};
 use airhand_audit::storage::{AuditLog, now_unix};
 use airhand_audit::{
     AuditError, AuditLock, FailClosedHook, GrantLedger, LOCAL_EVENTS, RunningSessions, is_risky,
@@ -41,7 +43,9 @@ struct HostFailClosedSessions {
 
 impl RunningSessions for HostFailClosedSessions {
     fn kill_terminal_sessions(&mut self) {
-        let _ = self.failures.send(AuditFailClosedAction::KillTerminalSessions);
+        let _ = self
+            .failures
+            .send(AuditFailClosedAction::KillTerminalSessions);
     }
 
     fn release_mic_leases(&mut self) {
@@ -55,25 +59,29 @@ impl RunningSessions for HostFailClosedSessions {
 
 impl HostAuditSink {
     /// Creates a sink that opens and writes the audit log at `path` lazily.
+    ///
+    /// Explicit paths are prepared through the normal `AuditLog::open` path and
+    /// never trigger legacy default-path migration.
     pub(crate) fn new(path: impl Into<PathBuf>) -> Self {
-        let (failures, _) = broadcast::channel(32);
-        Self {
-            path: Ok(path.into()),
-            log: Mutex::new(None),
-            hook: Mutex::new(FailClosedHook::new()),
-            probe: Mutex::new(None),
-            failures,
-        }
+        Self::from_path_result(Ok(path.into()))
     }
 
-    /// Creates a sink at the frozen default audit path for this process.
+    /// Creates a sink at the frozen default (`rete`) audit path for this
+    /// process.
     ///
     /// Windows SYSTEM agent processes use the system scope; user-profile
     /// processes (including macOS and Linux hosts) use the user-profile scope.
+    /// Startup runs one-time legacy `airhand` -> `rete` migration and prepares
+    /// storage before any log is opened. A migration or preparation failure is
+    /// retained so risky module sessions fail closed.
     pub(crate) fn default_host() -> Self {
+        Self::from_path_result(ensure_default_host_audit_storage())
+    }
+
+    fn from_path_result(path: Result<PathBuf, AuditError>) -> Self {
         let (failures, _) = broadcast::channel(32);
         Self {
-            path: default_host_audit_path().map_err(|error| error.to_string()),
+            path: path.map_err(|error| error.to_string()),
             log: Mutex::new(None),
             hook: Mutex::new(FailClosedHook::new()),
             probe: Mutex::new(None),
@@ -117,9 +125,7 @@ impl HostAuditSink {
     fn probe_storage(&self) -> Result<(), SnapshotAuditError> {
         let log = self.log()?;
         let _lock = AuditLock::acquire_with_timeout(log.path(), log.config().lock_timeout)
-            .map_err(|error| {
-                SnapshotAuditError::new(format!("host audit lock failed: {error}"))
-            })?;
+            .map_err(|error| SnapshotAuditError::new(format!("host audit lock failed: {error}")))?;
         let bytes = match std::fs::read(log.path()) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -174,23 +180,38 @@ fn default_scope() -> AuditScope {
     }
 }
 
-/// Resolves the frozen default audit log path for this host process.
+/// Resolves the frozen default (`rete`) audit log path for this host process.
+///
+/// Pure path resolution with no filesystem side effects.
 pub(crate) fn default_host_audit_path() -> Result<PathBuf, AuditError> {
     default_audit_path(default_scope())
+}
+
+/// Ensures default host audit storage exists: runs one-time legacy `airhand`
+/// -> `rete` migration when needed and prepares the new storage directory and
+/// log before any host component opens it.
+fn ensure_default_host_audit_storage() -> Result<PathBuf, AuditError> {
+    ensure_default_audit_path(default_scope())
 }
 
 /// Resolves the persistent grant ledger path beside the default audit log.
 ///
 /// The ledger always lives as `grants.log` next to `audit.log` in the same
 /// user-profile or system audit directory (see `airhand_audit::paths`).
+/// This resolver is pure; startup opens the ledger via
+/// [`open_default_grant_ledger`], which migrates and prepares default storage
+/// first.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn default_grant_ledger_path() -> Result<PathBuf, AuditError> {
     default_host_audit_path().map(|path| grant_ledger_path(&path))
 }
 
 /// Opens the persistent grant ledger beside the default host audit log.
+///
+/// Ensures default audit storage first so legacy migration completes before
+/// opening/creating `grants.log` at the new `rete` path.
 pub(crate) fn open_default_grant_ledger() -> Result<GrantLedger, AuditError> {
-    open_grant_ledger_at(default_host_audit_path()?)
+    open_grant_ledger_at(ensure_default_host_audit_storage()?)
 }
 
 /// Opens the persistent grant ledger beside an explicit audit log path.
@@ -259,9 +280,7 @@ impl SnapshotAuditSink for HostAuditSink {
         })
     }
 
-    fn subscribe_fail_closed(
-        &self,
-    ) -> Option<broadcast::Receiver<AuditFailClosedAction>> {
+    fn subscribe_fail_closed(&self) -> Option<broadcast::Receiver<AuditFailClosedAction>> {
         Some(self.failures.subscribe())
     }
 }
@@ -347,11 +366,61 @@ mod tests {
             Some("grants.log")
         );
         assert_eq!(ledger_path.parent(), audit_path.parent());
+        assert_eq!(
+            audit_path.parent().and_then(|parent| parent.file_name()),
+            Some(std::ffi::OsStr::new("rete"))
+        );
         #[cfg(windows)]
         let agent = crate::winsvc::is_agent();
         #[cfg(not(windows))]
         let agent = false;
         assert_eq!(super::default_scope(), super::scope_for(agent));
+    }
+
+    #[test]
+    fn default_host_migration_failure_fails_closed_for_risky_modules() {
+        let sink = HostAuditSink::from_path_result(Err(AuditError::MigrationConflict(
+            "legacy and new audit storage both exist".to_owned(),
+        )));
+        let mut rx = sink
+            .subscribe_fail_closed()
+            .expect("host sink exposes fail-closed actions");
+
+        assert!(sink.check_new_session("terminal").is_err());
+        let mut actions = Vec::new();
+        while let Ok(action) = rx.try_recv() {
+            actions.push(action);
+        }
+        assert_eq!(
+            actions,
+            vec![
+                AuditFailClosedAction::KillTerminalSessions,
+                AuditFailClosedAction::ReleaseMicLeases,
+                AuditFailClosedAction::EndFilesSessions,
+            ]
+        );
+
+        for module in airhand_audit::FailClosedHook::risky_modules() {
+            assert!(
+                sink.check_new_session(module).is_err(),
+                "{module} must fail closed when legacy migration fails"
+            );
+        }
+        assert_eq!(
+            sink.check_new_session("ui.branding"),
+            Ok(()),
+            "non-risky modules ignore audit unavailability after migration failure"
+        );
+
+        let error = sink
+            .record(snapshot_record(
+                7,
+                airhand_audit::AuditEventValue::ModuleDenied,
+                SnapshotExceptionKind::PolicyImmediateDeny,
+                ReasonCode::PolicyDenied,
+            ))
+            .expect_err("failed migration must prevent audit record writes");
+        assert!(error.detail.contains("host audit"), "{error}");
     }
 
     #[test]

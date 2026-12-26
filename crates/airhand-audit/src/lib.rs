@@ -14,10 +14,12 @@
 //!   recovery, trigger timing and event rate limiting.
 //! * [`rate_limit`]: per-session 60-events-per-minute limit and aggregation.
 //! * [`grant`]: persistent single-use grant consumption ledger.
-//! * [`paths`]: frozen Windows/macOS/Linux system and user-profile storage
-//!   paths and permission specification.
+//! * [`paths`]: frozen `rete` Windows/macOS/Linux system and user-profile
+//!   storage paths, legacy `airhand` sibling resolution, permission
+//!   specification and default-path migration/preparation.
 //! * [`migrate`]: one-time copy/move migration of `audit.log`, `grants.log`
-//!   and lock state between legacy and new storage paths.
+//!   and lock state between legacy and new storage paths, including the
+//!   automatic legacy-to-default migration used at host startup.
 //! * [`lock`]: exclusive lock file and 60-second dead-holder stale reclaim.
 //! * [`fail_closed`]: fail-closed hook calling terminal kill, mic lease
 //!   release and files session end on audit failure.
@@ -68,7 +70,8 @@ pub use migrate::{
 };
 pub use paths::{
     AuditPlatform, AuditScope, PathRoots, PermissionSpec, WindowsAccess, audit_lock_path,
-    default_audit_path, grant_ledger_path, permission_spec, resolve_audit_log_path,
+    default_audit_path, ensure_default_audit_path, ensure_default_audit_storage, grant_ledger_path,
+    permission_spec, resolve_audit_log_path, resolve_legacy_audit_log_path,
 };
 pub use rate_limit::{
     EVENT_RATE_LIMIT, EVENT_RATE_WINDOW_SECS, EventTemplate, PendingAggregate, RateDecision,

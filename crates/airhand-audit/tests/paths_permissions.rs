@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use airhand_audit::paths::{
     AuditPlatform, AuditScope, PathRoots, WindowsAccess, mode_is_private, path_is_private,
-    permission_spec, prepare_audit_storage, resolve_audit_log_path,
+    permission_spec, prepare_audit_storage, resolve_audit_log_path, resolve_legacy_audit_log_path,
 };
 use airhand_audit::{audit_lock_path, grant_ledger_path};
 use common::TempDir;
@@ -16,7 +16,7 @@ use common::TempDir;
 #[test]
 fn prepare_storage_creates_private_directory_and_file_in_temp_tree() {
     let temp = TempDir::new("prepare");
-    let log_path = temp.join("nested").join("airhand").join("audit.log");
+    let log_path = temp.join("nested").join("rete").join("audit.log");
     prepare_audit_storage(&log_path).unwrap();
     let directory = log_path.parent().unwrap();
     assert!(directory.is_dir());
@@ -81,37 +81,48 @@ fn resolved_paths_for_every_platform_scope_and_sibling_files() {
         (
             AuditPlatform::Windows,
             AuditScope::System,
+            program_data.join("rete").join("audit.log"),
             program_data.join("airhand").join("audit.log"),
         ),
         (
             AuditPlatform::Windows,
             AuditScope::UserProfile,
+            user_data.join("rete").join("audit.log"),
             user_data.join("airhand").join("audit.log"),
         ),
         (
             AuditPlatform::MacOs,
             AuditScope::System,
+            PathBuf::from("/Library/Application Support/rete/audit.log"),
             PathBuf::from("/Library/Application Support/airhand/audit.log"),
         ),
         (
             AuditPlatform::MacOs,
             AuditScope::UserProfile,
+            user_data.join("rete").join("audit.log"),
             user_data.join("airhand").join("audit.log"),
         ),
         (
             AuditPlatform::Linux,
             AuditScope::System,
+            PathBuf::from("/var/lib/rete/audit.log"),
             PathBuf::from("/var/lib/airhand/audit.log"),
         ),
         (
             AuditPlatform::Linux,
             AuditScope::UserProfile,
+            user_data.join("rete").join("audit.log"),
             user_data.join("airhand").join("audit.log"),
         ),
     ];
-    for (platform, scope, expected) in cases {
+    for (platform, scope, expected, expected_legacy) in cases {
         let actual = resolve_audit_log_path(platform, scope, &roots).unwrap();
         assert_eq!(actual, expected, "{platform:?}/{scope:?}");
+        assert_eq!(
+            resolve_legacy_audit_log_path(platform, scope, &roots).unwrap(),
+            expected_legacy,
+            "legacy {platform:?}/{scope:?}"
+        );
         assert_eq!(
             audit_lock_path(&actual),
             actual.with_file_name("audit.lock")
@@ -134,18 +145,18 @@ fn resolved_paths_for_every_platform_scope_and_sibling_files() {
 }
 
 #[test]
-fn default_path_uses_frozen_system_and_user_locations_on_this_platform() {
+fn default_path_uses_frozen_rete_system_and_user_locations_on_this_platform() {
     let system = airhand_audit::default_audit_path(AuditScope::System).unwrap();
     #[cfg(target_os = "macos")]
     assert_eq!(
         system,
-        Path::new("/Library/Application Support/airhand/audit.log")
+        Path::new("/Library/Application Support/rete/audit.log")
     );
     #[cfg(target_os = "linux")]
-    assert_eq!(system, Path::new("/var/lib/airhand/audit.log"));
+    assert_eq!(system, Path::new("/var/lib/rete/audit.log"));
     #[cfg(target_os = "windows")]
     {
-        assert!(system.ends_with("airhand\\audit.log") || system.ends_with("airhand/audit.log"));
+        assert!(system.ends_with("rete\\audit.log") || system.ends_with("rete/audit.log"));
         assert!(
             system
                 .to_string_lossy()
@@ -156,16 +167,39 @@ fn default_path_uses_frozen_system_and_user_locations_on_this_platform() {
 
     let user = airhand_audit::default_audit_path(AuditScope::UserProfile).unwrap();
     assert_eq!(user.file_name().unwrap(), "audit.log");
-    assert_eq!(user.parent().unwrap().file_name().unwrap(), "airhand");
+    assert_eq!(user.parent().unwrap().file_name().unwrap(), "rete");
     #[cfg(target_os = "macos")]
     assert!(
         user.to_string_lossy()
-            .contains("Library/Application Support/airhand/audit.log")
+            .contains("Library/Application Support/rete/audit.log")
     );
     #[cfg(target_os = "linux")]
     assert!(
         user.to_string_lossy()
-            .contains(".local/share/airhand/audit.log")
-            || user.to_string_lossy().contains("airhand/audit.log")
+            .contains(".local/share/rete/audit.log")
+            || user.to_string_lossy().contains("rete/audit.log")
     );
+}
+
+#[test]
+fn explicit_prepare_path_does_not_migrate_legacy_sibling_storage() {
+    let temp = TempDir::new("explicit");
+    let legacy_airhand = temp.join("airhand");
+    let legacy_log = legacy_airhand.join("audit.log");
+    fs::create_dir_all(&legacy_airhand).unwrap();
+    fs::write(&legacy_log, b"legacy-bytes").unwrap();
+    fs::write(legacy_airhand.join("grants.log"), b"legacy-grants").unwrap();
+
+    let explicit_dir = temp.join("custom");
+    let explicit_log = explicit_dir.join("audit.log");
+    prepare_audit_storage(&explicit_log).unwrap();
+
+    assert!(explicit_log.is_file());
+    assert_eq!(fs::read(&explicit_log).unwrap(), b"");
+    assert_eq!(fs::read(&legacy_log).unwrap(), b"legacy-bytes");
+    assert_eq!(
+        fs::read(legacy_airhand.join("grants.log")).unwrap(),
+        b"legacy-grants"
+    );
+    assert!(!temp.join("rete").exists());
 }
