@@ -29,7 +29,7 @@ use tracing::{info, warn};
 use super::lifecycle::{self, LifecycleDispatcher};
 use super::m1::{
     ApprovalOutcomeIntake, GrantExpiryReport, HostM1, HostM1Error, PolicyBundleIntake,
-    PolicyBundleReceipt,
+    PolicyBundleReceipt, SessionCleanupReport,
 };
 use crate::config;
 use crate::status::StatusHub;
@@ -128,7 +128,12 @@ impl DesktopGate {
         enforcement: Arc<EnforcementHub>,
     ) -> Arc<Self> {
         let ledger = crate::audit::open_default_grant_ledger();
-        Arc::new(Self::build(hub, enforcement, lifecycle::host(), ledger))
+        Arc::new(Self::build(
+            hub,
+            enforcement,
+            lifecycle::host(),
+            ledger,
+        ))
     }
 
     /// Builds the gate with an injected enforcement hub and a lifecycle
@@ -157,12 +162,7 @@ impl DesktopGate {
         audit_log_path: impl AsRef<Path>,
     ) -> Arc<Self> {
         let ledger = crate::audit::open_grant_ledger_at(audit_log_path);
-        Arc::new(Self::build(
-            hub,
-            enforcement,
-            lifecycle::host(),
-            ledger,
-        ))
+        Arc::new(Self::build(hub, enforcement, lifecycle::host(), ledger))
     }
 
     /// Test helper that starts the gate with temporary audit/ledger paths.
@@ -342,6 +342,23 @@ impl DesktopGate {
     /// persistent host grant ledger.
     pub fn expire_grants(&self, now: Timestamp) -> GrantExpiryReport {
         self.m1.expire_tracked_grants(now)
+    }
+
+    /// Host hook: bounded cleanup sweep for expired tracked grants.
+    pub fn prune(&self, now: Timestamp) -> GrantExpiryReport {
+        self.m1.prune(now)
+    }
+
+    /// Host hook: drops session-scoped cached decisions, stale state and
+    /// grant tracking when `session_id` ends.
+    pub fn end_session(&self, session_id: u64) -> SessionCleanupReport {
+        self.m1.end_session(session_id)
+    }
+
+    /// Host hook: drops all session-scoped cached state when every session
+    /// ends (for example on server-link loss).
+    pub fn end_all_sessions(&self) -> SessionCleanupReport {
+        self.m1.end_all_sessions()
     }
 
     /// 本机用户换一个配对码（托盘菜单）：暂停的配对也随之恢复。配对过的控制端不受影响
@@ -968,6 +985,131 @@ mod tests {
             gate.module_decision(123, "terminal"),
             Decision::deny(ReasonCode::PolicyDenied)
         );
+    }
+
+    #[test]
+    fn gate_consume_grant_applies_pending_allow_transition() {
+        use airhand_link::enforcement::EnforcementSignal;
+        use airhand_module::constraints::Constraints;
+        use airhand_module::decision::{
+            ApprovalRequest, Approver, Decision, ParamsHash, PeerKeyHash,
+        };
+        use airhand_module::identity::OrgId;
+        use airhand_module::manifest::ModuleId;
+
+        let dir = TestDir::new("gate-consume-pending");
+        let audit_path = dir.0.join("audit.log");
+        let enforcement = enforcement_with_audit_path(&audit_path);
+        let mut signals = enforcement.subscribe();
+        let hub = crate::status::new_hub();
+        let gate = DesktopGate::load_with_enforcement_and_audit_path(hub, enforcement, &audit_path);
+        let session_id = 7;
+        let now = 100;
+        let pending = Decision::pending_with_constraints(
+            ApprovalRequest {
+                approver: Approver::OrgAdmin {
+                    org_id: OrgId::from_bytes([0xAA; 16]),
+                },
+                module: ModuleId::new("terminal"),
+                peer: PeerKeyHash::zero(),
+                params_hash: ParamsHash::zero(),
+                expires_at: 160,
+            },
+            Constraints::read_only(),
+        );
+        gate.m1()
+            .apply_policy_decision(Some(session_id), "terminal", pending, now);
+        assert!(signals.try_recv().is_ok(), "pending decision signal");
+
+        let binding = ApprovalGrantBinding {
+            request_id: [0x71; 16],
+            org_id: [0x01; 16],
+            session_nonce: [0x02; 16],
+            module: "terminal".to_owned(),
+            params_hash: [0x03; 32],
+            peer_key_hash: [0x04; 32],
+            expires_at: 160,
+        };
+        gate.m1().track_grant(Some(session_id), binding.clone());
+        assert_eq!(
+            gate.consume_grant(&binding, now + 1).unwrap(),
+            ApprovalGrantOutcome::Allowed {
+                consumed_at: now + 1
+            }
+        );
+        assert_eq!(
+            signals.try_recv().expect("consume allow signal"),
+            EnforcementSignal::PolicyDecision {
+                session_id: Some(session_id),
+                module: "terminal".to_owned(),
+                decision: Decision::allow(Constraints::read_only()),
+                now: now + 1,
+            }
+        );
+        assert_eq!(
+            gate.module_decision(session_id, "terminal"),
+            Decision::allow(Constraints::read_only())
+        );
+    }
+
+    #[test]
+    fn gate_end_session_prunes_session_scoped_m1_state() {
+        use airhand_module::constraints::Constraints;
+
+        let dir = TestDir::new("gate-end-session");
+        let audit_path = dir.0.join("audit.log");
+        let hub = crate::status::new_hub();
+        let gate = DesktopGate::load_with_enforcement_and_audit_path(
+            hub,
+            enforcement_with_audit_path(&audit_path),
+            &audit_path,
+        );
+        gate.m1().apply_policy_decision(
+            Some(7),
+            "clipboard.text-image",
+            Decision::deny(ReasonCode::PolicyDenied),
+            100,
+        );
+        gate.m1().apply_policy_decision(
+            None,
+            "media.mic",
+            Decision::allow(Constraints::unconstrained()),
+            100,
+        );
+        gate.m1().track_grant(
+            Some(7),
+            ApprovalGrantBinding {
+                request_id: [0x72; 16],
+                org_id: [0x01; 16],
+                session_nonce: [0x02; 16],
+                module: "clipboard.text-image".to_owned(),
+                params_hash: [0x03; 32],
+                peer_key_hash: [0x04; 32],
+                expires_at: 300,
+            },
+        );
+
+        let report = gate.end_session(7);
+        assert_eq!(report.decisions, 1);
+        assert_eq!(report.grants, 1);
+        assert_eq!(
+            gate.module_decision(7, "clipboard.text-image"),
+            Decision::allow(Constraints::unconstrained())
+        );
+        assert_eq!(
+            gate.module_decision(7, "media.mic"),
+            Decision::allow(Constraints::unconstrained())
+        );
+        assert_eq!(gate.end_session(7).total(), 0);
+
+        gate.m1().apply_policy_decision(
+            Some(8),
+            "clipboard.text-image",
+            Decision::deny(ReasonCode::ApprovalDenied),
+            101,
+        );
+        let all = gate.end_all_sessions();
+        assert_eq!(all.decisions, 1);
     }
 
     #[cfg(not(feature = "test-no-terminal"))]

@@ -1236,13 +1236,17 @@ fn host_view(state: &AppState) -> status::HostView {
     status::HostView::of(&state.hub.borrow(), hosting)
 }
 
-#[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
+#[cfg(all(
+    debug_assertions,
+    feature = "m1-fixture-intake",
+    not(any(feature = "profile-agent", feature = "profile-controller"))
+))]
 /// Returns the in-process host gate that owns the M1 policy/approval seam.
 ///
 /// M1 has no production approval server or background polling loop; system
 /// service hosts receive the same intake through their in-process
-/// `HostService`. Tray commands report an error while the host runs in the
-/// Windows service process.
+/// `HostService`. The fixture intake commands report an error while the host
+/// runs in the Windows service process.
 fn in_process_m1_gate(
     state: &AppState,
 ) -> Result<std::sync::Arc<host::gate::DesktopGate>, Problem> {
@@ -1259,8 +1263,21 @@ fn in_process_m1_gate(
     gate.ok_or_else(|| Problem::failed("the in-process Airhand host is not running"))
 }
 
-#[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
-/// Host M1 intake command: receives and verifies one frozen policy bundle.
+// The five HostM1 Tauri commands below are fixture/debug-only. They trust
+// caller-provided organization pins, public keys, session ids, request ids and
+// `now`, so main-webview JS could otherwise forge verified policy or approval
+// state. They compile only with the default-off `m1-fixture-intake` feature in
+// debug builds, and are absent from controller/agent profiles and release
+// production IPC. Trusted host/service callers use `HostM1`/`DesktopGate`
+// in-process APIs directly. See docs/prd/M1-host-intake-boundary.md.
+
+#[cfg(all(
+    debug_assertions,
+    feature = "m1-fixture-intake",
+    not(any(feature = "profile-agent", feature = "profile-controller"))
+))]
+/// Fixture/debug-only Host M1 intake command: receives and verifies one frozen
+/// policy bundle from caller-supplied verification inputs.
 #[tauri::command]
 async fn host_m1_receive_policy_bundle(
     state: tauri::State<'_, AppState>,
@@ -1273,8 +1290,13 @@ async fn host_m1_receive_policy_bundle(
         .map_err(Problem::failed)
 }
 
-#[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
-/// Host M1 intake command: applies one verified approval outcome.
+#[cfg(all(
+    debug_assertions,
+    feature = "m1-fixture-intake",
+    not(any(feature = "profile-agent", feature = "profile-controller"))
+))]
+/// Fixture/debug-only Host M1 intake command: applies one verified approval
+/// outcome supplied by the caller.
 #[tauri::command]
 async fn host_m1_apply_approval_outcome(
     state: tauri::State<'_, AppState>,
@@ -1289,8 +1311,13 @@ async fn host_m1_apply_approval_outcome(
     .map_err(Problem::failed)
 }
 
-#[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
-/// Host M1 command: consumes a tracked approved grant exactly once.
+#[cfg(all(
+    debug_assertions,
+    feature = "m1-fixture-intake",
+    not(any(feature = "profile-agent", feature = "profile-controller"))
+))]
+/// Fixture/debug-only Host M1 command: consumes a tracked approved grant
+/// exactly once with caller-supplied or default time.
 #[tauri::command]
 async fn host_m1_consume_grant(
     state: tauri::State<'_, AppState>,
@@ -1307,8 +1334,12 @@ async fn host_m1_consume_grant(
         .map_err(Problem::failed)
 }
 
-#[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
-/// Host M1 command: releases an unconsumed tracked grant.
+#[cfg(all(
+    debug_assertions,
+    feature = "m1-fixture-intake",
+    not(any(feature = "profile-agent", feature = "profile-controller"))
+))]
+/// Fixture/debug-only Host M1 command: releases an unconsumed tracked grant.
 #[tauri::command]
 async fn host_m1_release_grant(
     state: tauri::State<'_, AppState>,
@@ -1324,8 +1355,13 @@ async fn host_m1_release_grant(
         .map_err(Problem::failed)
 }
 
-#[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
-/// Host M1 command: expires tracked grants at or before the current time.
+#[cfg(all(
+    debug_assertions,
+    feature = "m1-fixture-intake",
+    not(any(feature = "profile-agent", feature = "profile-controller"))
+))]
+/// Fixture/debug-only Host M1 command: expires tracked grants at or before the
+/// caller-supplied or current time.
 #[tauri::command]
 async fn host_m1_expire_grants(
     state: tauri::State<'_, AppState>,
@@ -1652,15 +1688,35 @@ pub fn run() {
             wallpaper::wallpaper_save,
             set_play_remote_sound,
             host_state,
-            #[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
+            #[cfg(all(
+                debug_assertions,
+                feature = "m1-fixture-intake",
+                not(any(feature = "profile-agent", feature = "profile-controller"))
+            ))]
             host_m1_receive_policy_bundle,
-            #[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
+            #[cfg(all(
+                debug_assertions,
+                feature = "m1-fixture-intake",
+                not(any(feature = "profile-agent", feature = "profile-controller"))
+            ))]
             host_m1_apply_approval_outcome,
-            #[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
+            #[cfg(all(
+                debug_assertions,
+                feature = "m1-fixture-intake",
+                not(any(feature = "profile-agent", feature = "profile-controller"))
+            ))]
             host_m1_consume_grant,
-            #[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
+            #[cfg(all(
+                debug_assertions,
+                feature = "m1-fixture-intake",
+                not(any(feature = "profile-agent", feature = "profile-controller"))
+            ))]
             host_m1_release_grant,
-            #[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
+            #[cfg(all(
+                debug_assertions,
+                feature = "m1-fixture-intake",
+                not(any(feature = "profile-agent", feature = "profile-controller"))
+            ))]
             host_m1_expire_grants,
             #[cfg(not(any(feature = "test-no-terminal", feature = "profile-controller")))]
             read_terminal,
@@ -2145,6 +2201,31 @@ pub(crate) fn enable_dpi_awareness() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(
+        debug_assertions,
+        feature = "m1-fixture-intake",
+        not(any(feature = "profile-agent", feature = "profile-controller"))
+    ))]
+    #[test]
+    fn fixture_m1_intake_commands_require_an_in_process_host() {
+        let state = AppState {
+            hub: status::new_hub(),
+            services: Mutex::new(Services::default()),
+            console_opening: AtomicBool::new(false),
+            console_size: Default::default(),
+            webview_dirs: Mutex::new(Vec::new()),
+            service_mode: false,
+            console: Default::default(),
+            updater: Default::default(),
+            theme: Mutex::new(theme::Theme::default()),
+            play_remote_sound: AtomicBool::new(false),
+        };
+        assert!(
+            in_process_m1_gate(&state).is_err(),
+            "fixture intake commands must fail closed without an in-process host"
+        );
+    }
 
     #[test]
     fn app_info_json_includes_attribution_and_identifiers() {

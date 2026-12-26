@@ -28,9 +28,23 @@
 //! [`HostM1::apply_approval_outcome`] / [`HostM1::apply_approval_intake`] for
 //! verified approval outcomes, [`HostM1::consume_grant`] for single-use grant
 //! consumption, and [`HostM1::expire_tracked_grants`] /
-//! [`HostM1::release_tracked_grant`] for expiry and release. The serializable
-//! intake DTOs back the host Tauri commands that expose the same entry points
-//! while the production feeds stay out of M1 scope.
+//! [`HostM1::release_tracked_grant`] for expiry and release.
+//!
+//! The serializable intake DTOs (`*Intake`) originally backed the host Tauri
+//! commands that exposed the same entry points. Those commands trust
+//! caller-supplied organization pins, public keys, session ids, request ids
+//! and timestamps, so they are fixture/debug-only: they compile only with the
+//! default-off `m1-fixture-intake` Cargo feature in debug builds and outside
+//! the controller/agent profiles. Production release IPC does not expose
+//! them; trusted host/service callers use the in-process [`HostM1`] and
+//! [`super::gate::DesktopGate`] methods directly.
+//!
+//! Fresh `Allowed` grant consumption applies the verified approval as an
+//! `Allow` decision to the tracked module scope (retaining any pending
+//! approval-time constraints) and publishes `PolicyDecision`. Session-scoped
+//! cached state is bounded by [`HostM1::end_session`] (wired to host session
+//! end), [`HostM1::end_all_sessions`] and the periodic expiry sweep
+//! [`HostM1::prune`] / [`HostM1::expire_tracked_grants`].
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -374,6 +388,24 @@ impl From<PolicyError> for HostM1Error {
 impl From<AuditError> for HostM1Error {
     fn from(error: AuditError) -> Self {
         Self::Grant(error)
+    }
+}
+
+/// Counts removed by a session-scoped host M1 cleanup sweep.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionCleanupReport {
+    /// Session-scoped cached decisions removed.
+    pub decisions: usize,
+    /// Session-scoped stale-policy entries removed.
+    pub stale: usize,
+    /// Tracked grants bound to the session removed.
+    pub grants: usize,
+}
+
+impl SessionCleanupReport {
+    /// Total number of cached entries removed.
+    pub fn total(&self) -> usize {
+        self.decisions + self.stale + self.grants
     }
 }
 
@@ -1257,7 +1289,11 @@ impl HostM1 {
     /// Consumes a tracked approved grant exactly once through the host grant
     /// ledger.
     ///
-    /// Only a fresh consumption permits the module to start. Any other
+    /// Only a fresh consumption permits the module to start. A fresh
+    /// consumption also applies the verified `Allow` decision to the tracked
+    /// session/module scope when it is still `Pending`, retaining the pending
+    /// approval-time constraints and publishing
+    /// [`EnforcementSignal::PolicyDecision`] with that `Allow`. Any other
     /// verdict (`AlreadyConsumed`, `Cancelled`, `BindingMismatch`,
     /// `Expired`), an unavailable ledger, or a ledger operation error fails
     /// the tracked module closed to `approval_denied` with an
@@ -1290,6 +1326,7 @@ impl HostM1 {
                     if let Some(tracked) = self.state().grants.get_mut(&binding.request_id) {
                         tracked.consumed = true;
                     }
+                    self.approve_pending_decision(session_id, &module, now);
                 } else {
                     self.remove_tracked_grant(binding.request_id);
                     self.fail_closed_approval(session_id, &module, now);
@@ -1306,6 +1343,53 @@ impl HostM1 {
 
     fn remove_tracked_grant(&self, request_id: [u8; 16]) {
         self.state().grants.remove(&request_id);
+    }
+
+    /// Removes session-scoped cached state for an ended session.
+    ///
+    /// Session-keyed decisions and stale-policy entries are dropped, and
+    /// tracked grants bound to the session stop receiving expiry signals.
+    /// Host-wide decisions, host-wide stale state and the persistent grant
+    /// ledger are retained. Calling this again for the same session is
+    /// idempotent and returns an empty report.
+    pub fn end_session(&self, session_id: u64) -> SessionCleanupReport {
+        let mut state = self.state();
+        let mut report = SessionCleanupReport::default();
+        let before = state.decisions.len();
+        state
+            .decisions
+            .retain(|key, _| key.session_id != Some(session_id));
+        report.decisions = before - state.decisions.len();
+        if state.stale.remove(&Some(session_id)).is_some() {
+            report.stale = 1;
+        }
+        let before = state.grants.len();
+        state
+            .grants
+            .retain(|_, tracked| tracked.session_id != Some(session_id));
+        report.grants = before - state.grants.len();
+        report
+    }
+
+    /// Removes every session-scoped cached decision, stale-policy entry and
+    /// tracked grant when all host sessions have ended.
+    ///
+    /// Host-wide state and the persistent grant ledger are retained.
+    pub fn end_all_sessions(&self) -> SessionCleanupReport {
+        let mut state = self.state();
+        let mut report = SessionCleanupReport::default();
+        let before = state.decisions.len();
+        state.decisions.retain(|key, _| key.session_id.is_none());
+        report.decisions = before - state.decisions.len();
+        let before = state.stale.len();
+        state.stale.retain(|session_id, _| session_id.is_none());
+        report.stale = before - state.stale.len();
+        let before = state.grants.len();
+        state
+            .grants
+            .retain(|_, tracked| tracked.session_id.is_none());
+        report.grants = before - state.grants.len();
+        report
     }
 
     /// Releases an unconsumed grant through the host grant ledger.
@@ -1373,6 +1457,19 @@ impl HostM1 {
                 Err(HostM1Error::Grant(error))
             }
         }
+    }
+
+    /// Bounded cleanup sweep for tracked grants due at or before `now`.
+    ///
+    /// Expires and removes every tracked grant (pending or consumed) whose
+    /// `expires_at <= now` through the persistent grant ledger, emitting the
+    /// same fail-closed [`EnforcementSignal::ApprovalExpired`] signals as
+    /// [`Self::expire_tracked_grants`]. Consumed grants remain tracked until
+    /// expiry so this sweep still terminates active `Allow` snapshots; callers
+    /// can invoke [`Self::end_session`] on session end and this method
+    /// periodically to keep session-keyed state bounded.
+    pub fn prune(&self, now: Timestamp) -> GrantExpiryReport {
+        self.expire_tracked_grants(now)
     }
 
     /// Expires every tracked grant whose `expires_at` is at or before `now`
@@ -2104,6 +2201,270 @@ mod tests {
             host.module_decision(12, "terminal"),
             Decision::deny(ReasonCode::ApprovalDenied)
         );
+    }
+
+    #[test]
+    fn consume_grant_transitions_pending_decision_to_allow_and_notifies() {
+        let hub = Arc::new(EnforcementHub::new());
+        let temp = TempDir::new("consume-pending");
+        let host = HostM1::open_ledger(hub.clone(), temp.audit_log());
+        let mut signals = hub.subscribe();
+        let session_id = 31;
+        let now = 300;
+        let expires_at = 360;
+        let pending = Decision::pending_with_constraints(
+            ApprovalRequest {
+                approver: Approver::OrgAdmin {
+                    org_id: OrgId::from_bytes([0xAA; 16]),
+                },
+                module: ModuleId::new("terminal"),
+                peer: PeerKeyHash::zero(),
+                params_hash: ParamsHash::zero(),
+                expires_at,
+            },
+            Constraints::read_only(),
+        );
+        host.apply_policy_decision(Some(session_id), "terminal", pending.clone(), now);
+        assert_eq!(
+            signals.try_recv().expect("pending decision signal"),
+            EnforcementSignal::PolicyDecision {
+                session_id: Some(session_id),
+                module: "terminal".to_owned(),
+                decision: pending.clone(),
+                now,
+            }
+        );
+        let mut supervisor = SnapshotSupervisor::new(session_id, hub.audit_sink());
+        supervisor.capture(ModuleKey::module("terminal"), pending, now);
+
+        let request_id = [0x35; 16];
+        let binding = grant_binding(request_id, "terminal", expires_at);
+        host.track_grant(Some(session_id), binding.clone());
+        assert_eq!(
+            host.consume_grant(&binding, now + 1).unwrap(),
+            ApprovalGrantOutcome::Allowed {
+                consumed_at: now + 1
+            }
+        );
+        let signal = signals.try_recv().expect("consume allow signal");
+        assert_eq!(
+            signal,
+            EnforcementSignal::PolicyDecision {
+                session_id: Some(session_id),
+                module: "terminal".to_owned(),
+                decision: Decision::allow(Constraints::read_only()),
+                now: now + 1,
+            }
+        );
+        assert!(
+            supervisor.on_signal(&signal).is_empty(),
+            "approval allow must not terminate the pending snapshot"
+        );
+        assert_eq!(
+            host.module_decision(session_id, "terminal"),
+            Decision::allow(Constraints::read_only())
+        );
+        // A fresh pending->allowed snapshot for the tracked scope can start
+        // with the retained approval-time constraints.
+        let mut restarted = SnapshotSupervisor::new(session_id, hub.audit_sink());
+        restarted.capture(
+            ModuleKey::module("terminal"),
+            host.module_decision(session_id, "terminal"),
+            now + 1,
+        );
+        assert_eq!(
+            restarted.constraints("terminal"),
+            Some(Constraints::read_only())
+        );
+
+        // The grant remains single-use; a replay fails closed as before.
+        host.track_grant(Some(session_id), binding.clone());
+        let replay = host.consume_grant(&binding, now + 2).unwrap();
+        assert_eq!(
+            replay,
+            ApprovalGrantOutcome::AlreadyConsumed {
+                consumed_at: now + 1
+            }
+        );
+        assert_eq!(
+            signals.try_recv().expect("replay fail-closed signal"),
+            EnforcementSignal::ApprovalExpired {
+                session_id: Some(session_id),
+                module: "terminal".to_owned(),
+                now: now + 2,
+            }
+        );
+        assert_eq!(
+            host.module_decision(session_id, "terminal"),
+            Decision::deny(ReasonCode::ApprovalDenied)
+        );
+    }
+
+    #[test]
+    fn end_session_removes_session_scoped_decisions_stale_state_and_grants() {
+        let hub = Arc::new(EnforcementHub::new());
+        let temp = TempDir::new("end-session");
+        let host = HostM1::open_ledger(hub.clone(), temp.audit_log());
+        let mut signals = hub.subscribe();
+        let now = 50;
+        host.apply_policy_decision(
+            None,
+            "media.mic",
+            Decision::deny(ReasonCode::PolicyDenied),
+            now,
+        );
+        assert!(signals.try_recv().is_ok());
+        host.apply_policy_decision(
+            Some(41),
+            "terminal",
+            pending_terminal(OrgId::from_bytes([0xAA; 16]), 200),
+            now,
+        );
+        assert!(signals.try_recv().is_ok());
+        host.apply_policy_decision(
+            Some(42),
+            "terminal",
+            Decision::deny(ReasonCode::PolicyDenied),
+            now,
+        );
+        assert!(signals.try_recv().is_ok());
+        host.propagate_policy_stale(Some(41), StalePolicyState::ExpiredBeyondRetention, now);
+        assert!(signals.try_recv().is_ok());
+        host.track_grant(Some(41), grant_binding([0x51; 16], "terminal", 200));
+        host.track_grant(Some(42), grant_binding([0x52; 16], "terminal", 200));
+        host.track_grant(None, grant_binding([0x53; 16], "terminal", 200));
+
+        let report = host.end_session(41);
+        assert_eq!(
+            report,
+            SessionCleanupReport {
+                decisions: 1,
+                stale: 1,
+                grants: 1,
+            }
+        );
+        assert_eq!(report.total(), 3);
+        assert_eq!(
+            host.module_decision(41, "terminal"),
+            Decision::allow(Constraints::unconstrained())
+        );
+        assert_eq!(
+            host.module_decision(41, "media.mic"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+        assert_eq!(
+            host.module_decision(42, "terminal"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+
+        // The ended session's grant is no longer swept; remaining session and
+        // host-wide grants still expire through the bounded prune sweep.
+        let expiry = host.prune(200);
+        let mut expired = expiry.expired.clone();
+        expired.sort();
+        assert_eq!(expired, vec![[0x52; 16], [0x53; 16]]);
+        assert!(expiry.ledger_errors.is_empty());
+        assert_eq!(
+            signals.try_recv().expect("session 42 expiry signal"),
+            EnforcementSignal::ApprovalExpired {
+                session_id: Some(42),
+                module: "terminal".to_owned(),
+                now: 200,
+            }
+        );
+        assert_eq!(
+            signals.try_recv().expect("host-wide expiry signal"),
+            EnforcementSignal::ApprovalExpired {
+                session_id: None,
+                module: "terminal".to_owned(),
+                now: 200,
+            }
+        );
+
+        // Repeated cleanup is idempotent.
+        assert_eq!(host.end_session(41), SessionCleanupReport::default());
+    }
+
+    #[test]
+    fn end_all_sessions_removes_only_session_scoped_state() {
+        let hub = Arc::new(EnforcementHub::new());
+        let temp = TempDir::new("end-all-sessions");
+        let host = HostM1::open_ledger(hub.clone(), temp.audit_log());
+        let now = 60;
+        host.apply_policy_decision(
+            None,
+            "media.mic",
+            Decision::deny(ReasonCode::PolicyDenied),
+            now,
+        );
+        host.apply_policy_decision(
+            Some(1),
+            "terminal",
+            Decision::allow(Constraints::unconstrained()),
+            now,
+        );
+        host.apply_policy_decision(
+            Some(2),
+            "terminal",
+            Decision::allow(Constraints::unconstrained()),
+            now,
+        );
+        host.propagate_policy_stale(Some(1), StalePolicyState::ExpiredWithinRetention, now);
+        host.track_grant(Some(1), grant_binding([0x61; 16], "terminal", 300));
+        host.track_grant(None, grant_binding([0x62; 16], "terminal", 300));
+
+        let report = host.end_all_sessions();
+        assert_eq!(
+            report,
+            SessionCleanupReport {
+                decisions: 2,
+                stale: 1,
+                grants: 1,
+            }
+        );
+        assert_eq!(
+            host.module_decision(1, "media.mic"),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+        assert_eq!(
+            host.module_decision(1, "terminal"),
+            Decision::allow(Constraints::unconstrained())
+        );
+        let expiry = host.prune(300);
+        assert_eq!(expiry.expired, vec![[0x62; 16]]);
+    }
+
+    #[test]
+    fn prune_removes_consumed_expired_grant_and_fails_closed() {
+        let hub = Arc::new(EnforcementHub::new());
+        let temp = TempDir::new("prune-consumed");
+        let host = HostM1::open_ledger(hub.clone(), temp.audit_log());
+        let mut signals = hub.subscribe();
+        let request_id = [0x54; 16];
+        let binding = grant_binding(request_id, "terminal", 200);
+        host.track_grant(Some(51), binding.clone());
+        assert_eq!(
+            host.consume_grant(&binding, 100).unwrap(),
+            ApprovalGrantOutcome::Allowed { consumed_at: 100 }
+        );
+        assert!(signals.try_recv().is_err());
+
+        let report = host.prune(200);
+        assert_eq!(report.expired, vec![request_id]);
+        assert!(report.ledger_errors.is_empty());
+        assert_eq!(
+            signals.try_recv().expect("consumed grant expiry signal"),
+            EnforcementSignal::ApprovalExpired {
+                session_id: Some(51),
+                module: "terminal".to_owned(),
+                now: 200,
+            }
+        );
+        assert_eq!(
+            host.module_decision(51, "terminal"),
+            Decision::deny(ReasonCode::ApprovalDenied)
+        );
+        assert!(host.prune(201).expired.is_empty());
     }
 
     #[test]

@@ -26,6 +26,10 @@ profile-controller = ["airhand-link/profile-controller", "airhand-link/console"]
 profile-agent = ["airhand-link/profile-agent"]
 test-no-terminal = ["airhand-link/test-no-terminal", "airhand-link/console"]
 test-no-mic = ["airhand-link/test-no-mic", "airhand-link/console"]
+# Default-off fixture-only HostM1 Tauri IPC commands. They trust caller-provided
+# organization pins, session ids and timestamps, and are compiled only in debug
+# builds; release production IPC does not expose them.
+m1-fixture-intake = []
 # Default-off SESSION 2 wire release flag (PRD-2 section 8 release rule).
 session2 = ["airhand-link/session2", "airhand-proto/session2"]
 
