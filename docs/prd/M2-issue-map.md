@@ -1,47 +1,48 @@
-# M2 GitHub 이슈 등록 매핑 (제안, 2026-12-25)
+# M2 GitHub 이슈 등록 매핑 (등록 완료, 2026-12-26)
 
-원본 분해 문서는 `docs/prd/M2-issues.md`다. 이 문서는 **제안 매핑**이며 GitHub 이슈·Epic은 아직 생성하지 않았다. 생성 시 3장 위상 순서대로 만들고, 각 이슈 본문의 의존 ID 참조를 GitHub 이슈 링크로 바꾸며, 마일스톤·라벨·분해 문서 링크를 단다.
+원본 분해 문서는 `docs/prd/M2-issues.md`다. 이 문서는 **2026-12-26 등록 결과**를 반영한다. 3장 위상 순서대로 Epic과 12개 이슈를 생성하고, 각 이슈 본문의 의존 ID 참조를 GitHub 이슈 링크로 바꾸며, 마일스톤·라벨·분해 문서 링크를 달았다.
 
 - 분해 문서: `docs/prd/M2-issues.md`
-- 제안 Epic(미생성): `[Epic] M2 확산 — PRD 이슈 분해` (자식 이슈 인덱스만 담당; 기존 M0 Epic #38은 M0 전용이므로 재사용하지 않음)
-- 제안 마일스톤(미생성): `M2 확산` — 설명: "M2 확산 단계: 기존 Optional 등록, 리브랜딩·데이터 이주 검증, 프로필 패키징·공증·서명"
+- Epic: [#40 `[Epic] M2 확산 — PRD 이슈 분해`](https://github.com/acc0mplish/Rete/issues/40) (자식 이슈 인덱스만 담당; 기존 M0 Epic #38은 M0 전용이므로 재사용하지 않음)
+- 마일스톤: `M2 확산` (#4) — 설명: "M2 확산 단계: 기존 Optional 등록, 리브랜딩·데이터 이주 검증, 프로필 패키징·공증·서명"
 - 기준 이슈: M1/M4 이관·추적 이슈 #33, #35, #37, #39 (아래 4장)
 
-## 1. 제안 라벨과 마일스톤
+## 1. 라벨과 마일스톤
 
-기존 라벨 중 `task-split`, `errata`, `게이트`는 재사용 가능하나 `게이트` 설명이 M0 전용이므로 M2 범위로 설명을 갱신하거나 별도 `m2-게이트`를 만든다. 신규 라벨을 제안한다.
+기존 라벨 중 `task-split`, `errata`, `게이트`는 재사용 가능하나 `게이트` 설명이 M0 전용이므로 M2 범위로 설명을 갱신하는 대신 별도 `m2-게이트`를 만들었다. 신규 라벨·마일스톤은 2026-12-26 등록 시 생성했다.
 
 | 라벨/마일스톤 | 종류 | 설명 | 적용 |
 |---|---|---|---|
-| `phase2` | 신규 라벨 | "M2 단계 작업" | 모든 M2 이슈 |
-| `m2` | 신규 라벨 | "M2 범위 작업" | 모든 M2 이슈 |
-| `m2-게이트` | 신규 라벨 제안(또는 기존 `게이트` 갱신) | "M2 게이트 직결 항목" | M2-01, M2-04, M2-05, M2-06, M2-07, M2-08, M2-09, M2-10, M2-11 |
-| `user-decision` | 신규 라벨 | "사용자 결정 대기" | M2-E01, M2-03, M2-05, M2-06, M2-07, M2-08, M2-09, M2-10 및 M2-01(#35 차단) |
-| `task-split` | 기존 | "PRD 이슈 분해 작업" | 모든 M2 이슈 |
-| `errata` | 기존 | "PRD 정본 errata" | M2-E01 |
-| `M2 확산` | 신규 마일스톤 | "M2 확산 단계" | 모든 M2 이슈 |
+| `phase2` | 생성 라벨 | "M2 단계 작업" | 모든 M2 이슈 + Epic #40 |
+| `m2` | 생성 라벨 | "M2 범위 작업" | 모든 M2 이슈 + Epic #40 |
+| `m2-게이트` | 생성 라벨(기존 `게이트`는 M0 설명 유지) | "M2 게이트 직결 항목" | M2-01, M2-04, M2-05, M2-06, M2-07, M2-08, M2-09, M2-10, M2-11 |
+| `user-decision` | 생성 라벨 | "사용자 결정 대기" | M2-E01, M2-03, M2-05, M2-06, M2-07, M2-08, M2-09, M2-10 및 M2-01(#35 차단) |
+| `task-split` | 기존 재사용 | "PRD 이슈 분해 작업" | 모든 M2 이슈 |
+| `errata` | 기존 재사용 | "PRD 정본 errata" | M2-E01 |
+| `epic` | 기존 재사용 | "에픽 이슈" | Epic #40 |
+| `M2 확산` | 생성 마일스톤 (#4) | "M2 확산 단계: 기존 Optional 등록, 리브랜딩·데이터 이주 검증, 프로필 패키징·공증·서명" | 모든 M2 이슈 + Epic #40 |
 
 ## 2. M2 이슈 등록 순서와 매핑
 
-GitHub 생성 순서는 아래 표의 순서(3장 위상 순서)를 따른다. `GitHub` 열은 생성 전까지 `미등록`이다.
+GitHub 생성 순서는 아래 표의 순서(3장 위상 순서)를 따랐다. `GitHub` 열의 번호가 실제 등록 이슈이며, 모든 이슈 본문의 의존 ID는 GitHub 링크로 바뀌었다.
 
-| 순서 | ID | 제안 제목 | 라벨 | 크기 | 게이트 | 상태(제안) | GitHub | 선행·차단 |
+| 순서 | ID | 제목 | 라벨 | 크기 | 게이트 | 상태 | GitHub | 선행·차단 |
 |---|---|---|---|---|---|---|---|---|
-| 1 | M2-E01 | [M2] 선행 errata: 미작성 PRD 장·결정 기록·게이트 정합 | `phase2`, `m2`, `task-split`, `errata`, `user-decision` | M | 범위완료 | 미착수·결정 기록 대기 | 미등록 | 없음(사용자 결정·PRD 작성 대기) |
-| 2 | M2-01 | [M2] 확산 전제 검증: M1 게이트 완료 확인과 clipboard.files bulk 검증 | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | M | **게이트** | 미착수·**M1-gate-report 미통과·#35 차단** | 미등록 | M1 #32·#34·#36 완료, **#35 열림**(결정 제안 수용 대기), `M1-gate-report.md` 미통과 항목 해소, M0-17·M0-20 |
-| 3 | M2-02 | [M2] 기존 Optional 전부 런타임·매니페스트 등록 완성 | `phase2`, `m2`, `task-split` | L | 범위완료 | 미착수·M2-01 대기 | 미등록 | M2-01, M2-E01, M0-03·04·17·20·25 |
-| 4 | M2-03 | [M2] 소비자 필드 구현: 서명 매니페스트·마이그레이션·assets/services·data_retention(+ shared_data M2 소비자) | `phase2`, `m2`, `task-split`, `user-decision` | L | 범위완료 | 미착수·erratum 대기 | 미등록 | M2-E01, M2-02, M0-02·04·07·08·17, M1 #34 |
-| 5 | M2-04 | [M2] capability 계약 테스트 확장 (M2 게이트) | `phase2`, `m2`, `task-split`, `m2-게이트` | L | **게이트** | 미착수 | 미등록 | M2-01, M2-02, M0-13–16, M1 #32·#34·#36 |
-| 6 | M2-05 | [M2] 식별자 단일 출처 완성과 단일 출처 검사 게이트 | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | L | **게이트** | 미착수·#33 조정 | 미등록 | M2-E01, M4 #33(W3/W4/W14 완료분 포함 조정); M2-02 비의존 |
-| 7 | M2-06 | [M2] 개명 게이트 집행 (부록 E + 상표·스토어 확인) | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | L | **게이트** | 미착수·**사용자 결정·상표/스토어 대기** | 미등록 | M2-05, M2-E01, 사용자 결정, #33 조정 |
-| 8 | M2-07 | [M2] 리브랜딩 데이터 마이그레이션 검증 (M2 게이트) | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | L | **게이트** | 미착수·M2-06 결정 대기 | 미등록 | M2-06, M2-E01, M2-03, M2-02, M1 #34 |
-| 9 | M2-08 | [M2] 프로필 패키징과 산출물 검사 0건 (M2 게이트) | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | L | **게이트** | 미착수·M2-06/M2-E01 대기 | 미등록 | M2-06, M2-02, M2-03, M2-05, M2-E01, M0-17·M0-19 |
-| 10 | M2-09 | [M2] 업데이트 자산 프로필 ID 규칙 집행 | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | M | **게이트** | 미착수·**자산명·호환 결정 대기(M2-06·M2-08·M2-05 선행)** | 미등록 | M2-08, M2-06, M2-E01, M2-05, #33 스키마 조정 |
-| 11 | M2-10 | [M2] macOS 공증·iOS 서명 완료 (M2 게이트) | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | L | **게이트** | 미착수·**인증서/계정·시크릿 대기** | 미등록 | M2-08, M2-06, M2-09, M2-E01, 사용자 결정·Apple 자격 증명 |
-| 12 | M2-11 | [M2] M2 게이트 검증 패키지 | `phase2`, `m2`, `task-split`, `m2-게이트` | M | **게이트** | 미착수·전체 선행 대기 | 미등록 | M2-E01, M2-01–M2-10 |
+| 1 | M2-E01 | [M2] 선행 errata: 미작성 PRD 장·결정 기록·게이트 정합 | `phase2`, `m2`, `task-split`, `errata`, `user-decision` | M | 범위완료 | 미착수·결정 기록 대기 | [#41](https://github.com/acc0mplish/Rete/issues/41) | 없음(사용자 결정·PRD 작성 대기) |
+| 2 | M2-01 | [M2] 확산 전제 검증: M1 게이트 완료 확인과 clipboard.files bulk 검증 | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | M | **게이트** | 미착수·**M1-gate-report 미통과·#35 차단** | [#42](https://github.com/acc0mplish/Rete/issues/42) | M1 #32·#34·#36 완료, **#35 열림**(결정 제안 수용 대기), `M1-gate-report.md` 미통과 항목 해소, M0-17·M0-20 |
+| 3 | M2-02 | [M2] 기존 Optional 전부 런타임·매니페스트 등록 완성 | `phase2`, `m2`, `task-split` | L | 범위완료 | 미착수·M2-01 대기 | [#43](https://github.com/acc0mplish/Rete/issues/43) | M2-01, M2-E01, M0-03·04·17·20·25 |
+| 4 | M2-03 | [M2] 소비자 필드 구현: 서명 매니페스트·마이그레이션·assets/services·data_retention(+ shared_data M2 소비자) | `phase2`, `m2`, `task-split`, `user-decision` | L | 범위완료 | 미착수·erratum 대기 | [#44](https://github.com/acc0mplish/Rete/issues/44) | M2-E01, M2-02, M0-02·04·07·08·17, M1 #34 |
+| 5 | M2-04 | [M2] capability 계약 테스트 확장 (M2 게이트) | `phase2`, `m2`, `task-split`, `m2-게이트` | L | **게이트** | 미착수 | [#45](https://github.com/acc0mplish/Rete/issues/45) | M2-01, M2-02, M0-13–16, M1 #32·#34·#36 |
+| 6 | M2-05 | [M2] 식별자 단일 출처 완성과 단일 출처 검사 게이트 | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | L | **게이트** | 미착수·#33 조정 | [#46](https://github.com/acc0mplish/Rete/issues/46) | M2-E01, M4 #33(W3/W4/W14 완료분 포함 조정); M2-02 비의존 |
+| 7 | M2-06 | [M2] 개명 게이트 집행 (부록 E + 상표·스토어 확인) | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | L | **게이트** | 미착수·**사용자 결정·상표/스토어 대기** | [#47](https://github.com/acc0mplish/Rete/issues/47) | M2-05, M2-E01, 사용자 결정, #33 조정 |
+| 8 | M2-07 | [M2] 리브랜딩 데이터 마이그레이션 검증 (M2 게이트) | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | L | **게이트** | 미착수·M2-06 결정 대기 | [#48](https://github.com/acc0mplish/Rete/issues/48) | M2-06, M2-E01, M2-03, M2-02, M1 #34 |
+| 9 | M2-08 | [M2] 프로필 패키징과 산출물 검사 0건 (M2 게이트) | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | L | **게이트** | 미착수·M2-06/M2-E01 대기 | [#49](https://github.com/acc0mplish/Rete/issues/49) | M2-06, M2-02, M2-03, M2-05, M2-E01, M0-17·M0-19 |
+| 10 | M2-09 | [M2] 업데이트 자산 프로필 ID 규칙 집행 | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | M | **게이트** | 미착수·**자산명·호환 결정 대기(M2-06·M2-08·M2-05 선행)** | [#50](https://github.com/acc0mplish/Rete/issues/50) | M2-08, M2-06, M2-E01, M2-05, #33 스키마 조정 |
+| 11 | M2-10 | [M2] macOS 공증·iOS 서명 완료 (M2 게이트) | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | L | **게이트** | 미착수·**인증서/계정·시크릿 대기** | [#51](https://github.com/acc0mplish/Rete/issues/51) | M2-08, M2-06, M2-09, M2-E01, 사용자 결정·Apple 자격 증명 |
+| 12 | M2-11 | [M2] M2 게이트 검증 패키지 | `phase2`, `m2`, `task-split`, `m2-게이트` | M | **게이트** | 미착수·전체 선행 대기 | [#52](https://github.com/acc0mplish/Rete/issues/52) | M2-E01, M2-01–M2-10 |
 
 - 이슈 수: 12개(코드 11 + 선행 errata 1). 크기 분포: M 5개(M2-E01, M2-01, M2-07, M2-09, M2-11), L 7개(M2-02, M2-03, M2-04, M2-05, M2-06, M2-08, M2-10).
-- 생성 시 각 이슈 본문에 `docs/prd/M2-issues.md`의 해당 절, 마일스톤, 제안 Epic, 선행 GitHub 이슈 링크를 붙인다. 의존 ID 참조는 GitHub 링크로 바꾼다.
+- 등록 시 각 이슈 본문에 `docs/prd/M2-issues.md`의 해당 절, 마일스톤, Epic #40, 선행 GitHub 이슈 링크를 붙였다. 의존 ID 참조는 GitHub 링크로 바꿨다.
 
 ## 3. 의존성 그래프와 병렬·임계 경로
 
@@ -71,13 +72,13 @@ M2-05는 M2-02에 의존하지 않는다.
 |---|---|---|---|---|
 | [#35](https://github.com/acc0mplish/Rete/issues/35) M1 원격 승인 채널 | 열림(M1 scope blocker: 조직 서버 실체 미결; `docs/prd/M1-approval-org-server-decision.md` 결정 제안 수용 대기, PRD-rest 20장 미결) | **M1 게이트 차단 → M2 확산 착수 차단** | M2-01, M2-02, M2-04, M2-08 | #35 해소(서버 실체 확정 또는 명시적 범위 축소)와 M1 게이트 통과(`M1-gate-report.md` 미통과 항목 해소) 전에는 M2 확산 착수·게이트 통과 금지. 제안은 수용 전이며 수용을 주장하지 않음. M2가 #35를 닫지 않음 |
 | [#33](https://github.com/acc0mplish/Rete/issues/33) M4 상품 토큰·화이트라벨 | 열림(M4 코어·어댑터·W3/W4/W14 기본 신원/모바일·web 배선 완료, 호스팅·테마 UI·브랜드 릴리스 잡·제품 결정 잔여) | **직접 겹침**: 기본 신원+overlay·식별자 배선·업데이트 자산/브랜드 스키마·토큰 도메인 | M2-05, M2-06, M2-07, M2-09, M2-10 | 기본 환경은 `client/build-identity.json`(W3), 화이트라벨은 그 위 overlay다. M2-05가 #33의 `WhiteLabelConfig` 로더·스키마·`AIRHAND_WHITE_LABEL_CONFIG` 경로와 W4/W14 `AIRHAND_WHITE_LABEL_PLAN` 배선을 재사용·확장하고 `BASE_*` 중복 상수를 정리한다(별도 세 번째 원본을 만들지 않음). M2-06·M2-07·M2-09는 #33 테스트·스키마와 조정. #33은 호스팅 발급·테마 UI·브랜드별 릴리스 잡·키 보관으로 열린 상태 유지 |
-| [#37](https://github.com/acc0mplish/Rete/issues/37) M0-R3 errata 목록 | 열림 | M2 이관 추적: R3-M5의 "업데이트 자산명 프로필 ID(M2)" 전용 이슈 미배정 | M2-09(제안 소유; GitHub 이슈 미생성), M2-01·M2-08(M1 출하 0건 게이트 연결), M2-E01(기록) | M2-09로 R3-M5의 M2 항목을 닫을 수 있음. R3-M1·R3-M8·R3-M9 잔여는 #37 소유 유지. #37은 M2가 대신 닫지 않음 |
-| [#39](https://github.com/acc0mplish/Rete/issues/39) 중국어 제거 병행 트랙 | 열림(소유자 Main, 별도 트랙) | **별도 트랙·M2 게이트 비차단**: UI·로케일 문자열 개명과 로케일 분리 순서만 조정 | M2-06(조정), M2-E01(기록) | M2는 en·ko 리소스 개명을 우선하고 로케일 모듈 분리는 #39 완료 후로 유지. zh 처리 여부는 사용자 결정. #39 미완은 M2 게이트를 막지 않음 |
+| [#37](https://github.com/acc0mplish/Rete/issues/37) M0-R3 errata 목록 | 열림 | M2 이관 추적: R3-M5의 "업데이트 자산명 프로필 ID(M2)" 전용 이슈는 M2-09(#50)로 배정 | M2-09([#50](https://github.com/acc0mplish/Rete/issues/50); 소유), M2-01([#42](https://github.com/acc0mplish/Rete/issues/42))·M2-08([#49](https://github.com/acc0mplish/Rete/issues/49))(M1 출하 0건 게이트 연결), M2-E01([#41](https://github.com/acc0mplish/Rete/issues/41))(기록) | M2-09로 R3-M5의 M2 항목을 닫을 수 있음. R3-M1·R3-M8·R3-M9 잔여는 #37 소유 유지. #37은 M2가 대신 닫지 않음 |
+| [#39](https://github.com/acc0mplish/Rete/issues/39) 중국어 제거 병행 트랙 | 열림(소유자 Main, 별도 트랙) | **별도 트랙·M2 게이트 비차단**: UI·로케일 문자열 개명과 로케일 분리 순서만 조정 | M2-06([#47](https://github.com/acc0mplish/Rete/issues/47); 조정), M2-E01([#41](https://github.com/acc0mplish/Rete/issues/41); 기록) | M2는 en·ko 리소스 개명을 우선하고 로케일 모듈 분리는 #39 완료 후로 유지. zh 처리 여부는 사용자 결정. #39 미완은 M2 게이트를 막지 않음 |
 | [#32](https://github.com/acc0mplish/Rete/issues/32) M1 정책 번들 | 닫힘 | M1 게이트·capability 계약 입력 | M2-01, M2-04 | 재사용, 변경 없음 |
 | [#34](https://github.com/acc0mplish/Rete/issues/34) M1 로컬 감사 저장 | 닫힘 | M2 감사 경로 이주·감사 기록·M2-03·M2-04 입력 | M2-01, M2-03, M2-04, M2-07 | 감사 코퍼스·저장 경로 이주 호환 검증 |
 | [#36](https://github.com/acc0mplish/Rete/issues/36) M1 세션 경로 집행 | 닫힘 | M2 snapshot·capability 계약·산출물 검사 입력 | M2-01, M2-04, M2-08 | 재사용, 변경 없음 |
 | [#9](https://github.com/acc0mplish/Rete/issues/9) [#10](https://github.com/acc0mplish/Rete/issues/10) E-05·E-06 | 닫힘 | M1 형식 동결 입력 | M2-01, M2-04, M2-07 | 변경 없음 |
-| [#38](https://github.com/acc0mplish/Rete/issues/38) M0 Epic | 열림 | M0-issue-map 지연·연기 추적의 M2 몫을 이 문서가 이어받음 | 전체 | M0 Epic은 M0 인덱스 전용. M2 Epic은 별도 생성 제안(미생성) |
+| [#38](https://github.com/acc0mplish/Rete/issues/38) M0 Epic | 열림 | M0-issue-map 지연·연기 추적의 M2 몫을 이 문서가 이어받음 | 전체 | M0 Epic은 M0 인덱스 전용. M2 Epic은 별도 생성([#40](https://github.com/acc0mplish/Rete/issues/40)) |
 | M0-13·14·15·16·17·19·20·25 | 완료 | 프로필 매트릭스·파일럿 프레임·광고/협상·CI 게이트 입력 | M2-01, M2-02, M2-04, M2-08 | 기존 산출물 재사용, M2 강도·범위만 확장 |
 
 ## 5. 사용자 결정·차단 항목 (값 미창작)
@@ -126,7 +127,7 @@ M2-05는 M2-02에 의존하지 않는다.
 
 ## 7. M2 게이트 체크리스트 (등록·관리용 요약)
 
-상세 원문은 `M2-issues.md` 2장이다. 이슈 등록 후 Epic/마일스톤에 다음 체크리스트를 복제하거나 링크한다.
+상세 원문은 `M2-issues.md` 2장이다. Epic [#40](https://github.com/acc0mplish/Rete/issues/40)과 마일스톤 `M2 확산`에 다음 체크리스트를 요약해 링크했다.
 
 - [ ] 진입 전제: `M1-gate-report.md` 미통과 항목 해소(15장 파일럿 + agent/controller 0건), #35 해소(결정 제안 수용 여부 구분), `clipboard.files` 같은 틀 검증, M2-E01 결정 기록
 - [ ] M2 게이트 ① 산출물 검사 0건(controller/agent/테스트 빌드) — M2-08
@@ -139,8 +140,9 @@ M2-05는 M2-02에 의존하지 않는다.
 - [ ] 공통 검증 명령 묶음 통과(최종 커밋 기준): v5 FAIL 0/WARN 0, appendices PASS, inventory --check(clean checkout: `cd client && npm ci --no-audit --no-fund && node scripts/build-riv-web.mjs` 선행; CI gates/python-tests가 실행), manifest/profile matrix drift 0, 19셀+0건, store permissions, string guard/critical baseline, `run_gates.py` 전 게이트, `cargo test --workspace`, `client npm test`, sign-update tests, Android/iOS tests, 릴리스 서명 CI run
 - [ ] `python3 scripts/ci/check_rename_readiness.py --check` preflight 보고 오류 0(동결 목록·미결 결정 목록 포함; CI 게이트 아님), `python3 scripts/ci/test_rename_readiness.py` 통과
 
-## 8. 향후 GitHub 등록 절차(참고, 이번 작업에서는 미실행)
+## 8. GitHub 등록 결과 (2026-12-26 실행)
 
-1. 새 Epic 후보 이슈(`[Epic] M2 확산 — PRD 이슈 분해`)와 마일스톤 `M2 확산`, 라벨 `phase2`·`m2`·`m2-게이트`·`user-decision`을 만든다(기존 `task-split`·`errata` 재사용).
-2. 2장 순서대로 이슈를 생성하고, 본문의 ID 참조를 GitHub 링크로 바꾼다. 각 이슈에 분해 문서 링크와 마일스톤·Epic 링크를 단다.
-3. 이 매핑 문서의 `GitHub` 열과 상태를 실제 번호로 갱신한다. 기존 PRD·코드·워크플로는 이 분해 문서 작업에서 변경하지 않는다.
+1. 라벨 `phase2`·`m2`·`m2-게이트`·`user-decision`과 마일스톤 `M2 확산`(#4)을 생성했다(기존 `task-split`·`errata`·`epic` 재사용).
+2. Epic [#40](https://github.com/acc0mplish/Rete/issues/40)을 먼저 생성하고 2장 순서대로 12개 이슈를 생성한 뒤, 모든 이슈 본문의 M2 ID 참조를 GitHub 링크로 바꾸고 Epic·분해 문서·매핑 문서 링크를 달았다.
+3. 기존 이슈 #33·#35·#37·#39는 상태·본문·라벨을 바꾸지 않고 M2 이슈 연결 댓글만 남겼다.
+4. 이 매핑 문서의 `GitHub` 열과 상태를 실제 번호로 갱신하고 `M2-issues.md`의 미등록 표기를 정리했다. PRD 정본(PRD-1/2/3/rest)·코드·워크플로는 변경하지 않았다.

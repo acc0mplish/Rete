@@ -87,9 +87,8 @@ Current factual state and remaining gaps against that contract:
   `ANDROID_KEYSTORE_BASE64` is absent (`.github/workflows/release.yml`).
 - Base update asset names do not include a profile ID
   (`Airhand_<version>_<suffix>`); the white-label template does. R3-M5 records
-  that the M2 profile-ID asset naming rule has no dedicated transfer issue yet;
-  this inventory's proposed owner is M2-09, and the corresponding GitHub issue
-  is not created yet.
+  the M2 profile-ID asset naming rule; this inventory's owner is M2-09 (#50,
+  registered 2026-12-26 under Epic #40).
 - The audit log is already implemented at legacy `airhand` paths
   (`crates/airhand-audit/src/paths.rs`). Appendix E's branch wording is
   ambiguous for that state ("implemented before the gate" versus "implemented
@@ -279,8 +278,8 @@ consume plan update metadata into build settings but still match fixed
 `Airhand_...` runtime names (`android/.../Update.kt`,
 `ios/Airhand/Core/Updater.swift`). Base desktop asset names have no profile ID.
 Release CI renames artifacts to legacy names and does not run per-brand jobs.
-R3-M5 profile-ID asset naming has proposed owner M2-09; the GitHub issue is not
-created yet.
+R3-M5 profile-ID asset naming has owner M2-09 (#50, registered 2026-12-26
+under Epic #40).
 
 - Options:
   - A. Publish profile-qualified Rete assets at the gate while also publishing
@@ -419,8 +418,8 @@ Proposed handling is **not applied**.
 ### 6.1 Order
 
 1. **Tracking (before work):** assign dedicated M2 work for each precondition,
-   including the profile-ID asset naming rule (R3-M5; proposed owner M2-09,
-   GitHub issue not yet created) and a single-source checker. Keep all
+   including the profile-ID asset naming rule (R3-M5; owner M2-09 #50) and a
+   single-source checker. Keep all
    decisions open until recorded.
 2. **User-owned confirmations (gate-blocking):** complete trademark and store
    checks (section 3), resolve D1/D2/D3/D5/D6 and signing/store account owner
@@ -513,9 +512,8 @@ Proposed handling is **not applied**.
   so appendix E's "implemented before gate -> rename together" branch conflicts
   with the need to migrate existing data; the inventory reading is that the
   rename gate requires a migration rule (section 2.3).
-- R3-M5: profile-ID asset naming for M2 has no dedicated transfer issue yet;
-  proposed owner is M2-09 in this inventory and the GitHub issue is not
-  created yet (issue registration is proposed only). R3-M6 dependency edges
+- R3-M5: profile-ID asset naming for M2 is owned by M2-09 (#50) in this
+  inventory and was registered 2026-12-26 under Epic #40. R3-M6 dependency edges
   are recorded as 0 remaining; R3-M7 sequential merge constraint remains
   recorded in M0-issues 3장.
 - M4 white-label schema validation is tied to current base identifiers

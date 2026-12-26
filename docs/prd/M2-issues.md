@@ -2,7 +2,7 @@
 
 기준: 정본 `PRD-1-module-foundation.md`·`PRD-2-protocol.md`·`PRD-3-policy-entitlement.md`, `PRD-rest-categories.md`(부록 E·F·18장·20장), `M0-issues.md`·`M0-issue-map.md`·`M0-gate-report.md`, `M1-gate-report.md`·`M1-approval-org-server-decision.md`(제안), `M4-entitlement-design.md`, `scripts/mobile/README.md`, 현재 코드 기준선 4d301a7.
 식별자는 개명 게이트 전이라 `airhand-*`를 유지한다. 개명 후 값은 부록 E가 원본이며, 이 문서는 미결 값을 대신 정하지 않는다.
-이 파일은 이슈 분해 문서이며 GitHub 이슈는 아직 생성하지 않았다. 제안 제목·라벨·생성 순서는 `M2-issue-map.md`에 정리한다.
+이 파일은 이슈 분해 문서이며 2026-12-26 GitHub 이슈로 등록했다(Epic #40, 자식 #41–#52). 실제 제목·라벨·생성 순서·링크는 `M2-issue-map.md`에 정리한다.
 
 ## 0. M2 범위와 게이트 동결
 
@@ -18,7 +18,7 @@
 - 15장: 두 파일럿 terminal·mic가 통과해야 M2 확산을 시작한다. bulk형 1종 `clipboard.files`는 M2 확산 전에 같은 틀로 검증한다.
 - 15장: 두 파일럿으로 검증되지 않는 항목은 bulk형 모듈(clipboard), display topology, 카메라, 서버 모듈, 상품 토큰 경로(`ui.branding`)이며 상품 토큰 경로는 M4 게이트가 맡는다. M2 문서와 게이트 보고서는 이 미검증 목록을 유지해 표기한다.
 - 16장 M1: 15장 수용 기준 전부 + agent 빌드 검사 0건 + controller 빌드 검사 0건. M1 이관 이슈 #32·#34·#36은 닫혔고 M1 원격 승인 채널 #35는 열림(조직 서버 실체 미결로 scope blocker)이다. `docs/prd/M1-gate-report.md`(2026-12-26, 스냅샷 cafea74)의 최종 판정은 **미통과(부분 충족)**다. CI run 51901868017 `m0-17-final-matrix`에서 gate-strength 6셀·controller 3셀은 통과했으나 agent 3셀은 criterion 4 위반 2건(`client/src-tauri/src`·`client/src` core.ui-shell container)으로 deferred_fail이다. 정책·감사·승인 seam, terminal/mic 수정, rate cap runtime, lifecycle dispatch, HostM1 ledger/intake는 반영됐다. 남은 공백은 agent shell 소유권, lifecycle seed hook 선언 부재, 운영 피드 외부 경계, #35 결정 제안 수용이다. M1 게이트는 아직 통과 선언 전이며 #35는 `docs/prd/M1-approval-org-server-decision.md`의 결정 제안(설정된 외부 endpoint + `ApprovalTransport` + fixture, 프로덕션 서버·HTTP binding 보류)이 수용 전이고 PRD-rest 20장의 조직 서버 실체 항목은 미결이다.
-- M0-issue-map 지연·연기 추적의 `출하 0건 게이트(M1)` 전용 이슈는 미배정이며, `업데이트 자산명 프로필 ID(M2)` 전용 이슈도 미배정이다. 이 문서는 후자의 제안 소유자를 M2-09로(아직 GitHub 이슈 미생성), 전자의 M2 게이트 집행을 M2-01·M2-08로 배정한다.
+- M0-issue-map 지연·연기 추적의 `출하 0건 게이트(M1)` 전용 이슈는 미배정이며, `업데이트 자산명 프로필 ID(M2)` 전용 이슈도 미배정이다. 이 문서는 후자의 소유자를 M2-09(#50)로, 전자의 M2 게이트 집행을 M2-01(#42)·M2-08(#49)로 배정한다.
 
 **범위 분리**
 
@@ -52,7 +52,7 @@
   - [ ] 기존 이슈 #33·#35·#37·#39의 소유 경계가 기록되고, #37 M2 항목(M2-09) 및 #39 비차단 관계가 명시됨
   - [ ] 프로필 단계 M1→M2 갱신 규칙과 저장소 반영 산출물이 명시됨
 - 의존: 없음(문서 선행). 결정 기록 완료는 사용자 입력 의존. 크기: M. 게이트: 범위완료(errata). PR 1–2개: 가능(문서 PR, 필요 시 결정 기록 후속 PR).
-- 기존 이슈 관계: #37(M0-R3 errata 추적; M2 관련 항목을 이 문서로 연결, 이슈 자체는 닫지 않음; R3-M5 제안 소유자 M2-09, GitHub 이슈 미생성), #35(M1 blocker, 결정 기록 대상; `M1-approval-org-server-decision.md` 제안은 수용 대기), #33(M4 미결 결정과 겹치는 항목은 M2-05·M2-06·M2-09에서 조정), #39(별도 트랙, M2 비차단), #38(M0 Epic은 M0 인덱스 전용).
+- 기존 이슈 관계: #37(M0-R3 errata 추적; M2 관련 항목을 이 문서로 연결, 이슈 자체는 닫지 않음; R3-M5 소유자 M2-09(#50)), #35(M1 blocker, 결정 기록 대상; `M1-approval-org-server-decision.md` 제안은 수용 대기), #33(M4 미결 결정과 겹치는 항목은 M2-05·M2-06·M2-09에서 조정), #39(별도 트랙, M2 비차단), #38(M0 Epic은 M0 인덱스 전용).
 - 검증 명령·증거: `python3 docs/prd/check_prd_consistency_v5.py docs/prd`(FAIL 0 / WARN 0), `python3 docs/prd/check_appendices.py docs/prd`(PASS), `python3 docs/prd/gen_inventory.py --check`(clean checkout: `cd client && npm ci --no-audit --no-fund && node scripts/build-riv-web.mjs` 선행, 2장 참조), `python3 scripts/string_guard.py`; PR diff에서 결정표·게이트 대응표 리뷰.
 
 ### M2-01. M2 확산 전제 검증: M1 게이트 완료 확인과 clipboard.files bulk 검증
@@ -72,7 +72,7 @@
   - [ ] terminal·mic 파일럿의 기존 수용 기준과 6개 테스트 빌드 셀이 회귀 없음
   - [ ] 15장 미검증 목록이 보고서에 남고 M2/M4 담당 이슈가 매핑됨
 - 의존: M1 #32·#34·#36(완료), #35(열림·결정 제안 수용 대기), M0-17, M0-20. 크기: M. 게이트: **게이트**(M2 진입 전제). PR 1–2개: 가능(검증 보고서 + clipboard.files 프레임/테스트).
-- 기존 이슈 관계: #35(M1 blocker, M2 확산 착수 차단; `M1-approval-org-server-decision.md` 제안은 수용 전), #32·#34·#36(M1 입력), #33(M4 `ui.branding` 상품 토큰 경로는 M4 게이트 담당, 이 이슈는 미검증 목록 기록만), #37(R3-M5의 M1 출하 0건 게이트 미배정을 이슈·게이트 보고서에 명시, M2 자산명 항목 제안 소유자 M2-09·GitHub 이슈 미생성), #39(별도 트랙, 무관).
+- 기존 이슈 관계: #35(M1 blocker, M2 확산 착수 차단; `M1-approval-org-server-decision.md` 제안은 수용 전), #32·#34·#36(M1 입력), #33(M4 `ui.branding` 상품 토큰 경로는 M4 게이트 담당, 이 이슈는 미검증 목록 기록만), #37(R3-M5의 M1 출하 0건 게이트 미배정을 이슈·게이트 보고서에 명시, M2 자산명 항목 소유자 M2-09(#50)), #39(별도 트랙, 무관).
 - 검증 명령·증거: M1 수용 기준 테스트 명령과 CI run 링크, `python3 scripts/ci/run_profile_matrix.py --validate-contract --root .`, `python3 scripts/ci/run_matrix_cell.py --cell test-no-terminal-windows --out-dir ci-artifacts/cells/test-no-terminal-windows` 등 파일럿 셀 실행, `cargo test --workspace`, `cd client && npm test`; 검증 보고서.
 
 ### M2-02. 기존 Optional 전부 런타임·매니페스트 등록 완성
@@ -157,7 +157,7 @@
   - [ ] wire/persisted 문자열 동결 목록(`airhand/1`, `airhand-direct/1`, Noise/페어링/PAKE/세션 키 레이블, persisted DPAPI entropy)과 env/도메인 병행 수용 허용 목록이 명시되어 검사가 오탐하지 않음
   - [ ] #33 화이트라벨 로더·빌드 경로·P8 고지·업데이트 브랜드 신뢰 테스트가 회귀 없이 통과하고, 기본 신원+overlay 설정 스키마 호환성과 Android/Xcode 소비 배선 검증 방법이 문서화됨
 - 의존: M2-E01(설정 항목·결정 기록), 기존 M4 #33 산출물(W3/W4/W14 완료분 포함 로더·빌드 경로 재사용·조정). M2-02와 독립(병행 가능). 크기: L(2–3 PR: 스키마·데스크톱·`BASE_*` 정리, Android/iOS/web/server/installer, 검사 게이트). 게이트: **게이트**(M2 게이트 "식별자 단일 출처 검사", 리브랜딩 전제).
-- 기존 이슈 관계: #33(M4와 직접 겹침: W3 기본 신원·W4/W14 모바일/web 배선 완료분 위에 남은 통합 항목을 조정하고 M2-05가 `BASE_*` 동기화·서버/설치/서명 배선·검사 게이트를 완료; #33은 호스팅 발급·테마 UI·브랜드별 릴리스 잡 등 M4 범위로 열린 상태 유지), #35(무관), #37(R3-M5 제안 소유 M2-09·GitHub 이슈 미생성), #39(UI 로케일 문자열 치환은 M2-06·#39에서 조정, 이 이슈는 제품명 소스 배선까지).
+- 기존 이슈 관계: #33(M4와 직접 겹침: W3 기본 신원·W4/W14 모바일/web 배선 완료분 위에 남은 통합 항목을 조정하고 M2-05가 `BASE_*` 동기화·서버/설치/서명 배선·검사 게이트를 완료; #33은 호스팅 발급·테마 UI·브랜드별 릴리스 잡 등 M4 범위로 열린 상태 유지), #35(무관), #37(R3-M5 소유 M2-09(#50)), #39(UI 로케일 문자열 치환은 M2-06·#39에서 조정, 이 이슈는 제품명 소스 배선까지).
 - 검증 명령·증거: `cargo test --workspace`, `cargo test -p airhand-entitlement`, `cargo test -p airhand-module`, `cd client && npm test`, `node --test scripts/mobile/white-label-config.test.mjs`, `node --test .github/scripts/sign-update.test.mjs`, `python3 scripts/ci/check_rename_readiness.py --check`, 신규 단일 출처 검사 명령과 `python3 scripts/ci/run_gates.py --list` 등록 확인, 교차 대상 테스트 출력, `python3 docs/prd/check_appendices.py docs/prd`.
 
 ### M2-06. 개명 게이트 집행 (부록 E + 상표·스토어 확인)
@@ -225,7 +225,7 @@
   - [ ] 프로필별 패키징 산출물이 만들어지고, 자산·서비스 설치/제거·프로필 교체 잔존 제거가 테스트로 확인되며, 프로필 간 산출물 덮어쓰기가 없음
   - [ ] 패키징 매니페스트에 프로필·플랫폼·시드·식별자 출처·서명/공증 상태가 기록됨
 - 의존: M2-E01(12·13장), M2-06(개명 게이트 후 패키징), M2-02, M2-03, M2-05; M0-17, M0-19. 크기: L(패키징 스크립트·워크플로, 산출물 강제·오라클, 설치 수명주기 2–3 PR 분할). 게이트: **게이트**(M2 게이트 항목).
-- 기존 이슈 관계: #35(M1 게이트 통과 전 확산 불가; `M1-approval-org-server-decision.md` 제안 수용 대기), #33(M4 화이트라벨 빌드는 기존 프로필 위에 브랜드 설정만 얹음; W4/W14 배선과 조정, M2 패키징은 브랜드별 포크 없이 재사용 가능한 프로필 패키징을 제공하고 브랜드별 릴리스 잡·키는 M4 유지), #37(R3-M5의 M1 출하 0건 게이트 전용 이슈 미배정을 M2-01·M2-08 증거로 연결하되 M1 소유자와 확인; R3-M5 M2 자산명 항목은 M2-09 제안 소유·GitHub 이슈 미생성), #39(무관).
+- 기존 이슈 관계: #35(M1 게이트 통과 전 확산 불가; `M1-approval-org-server-decision.md` 제안 수용 대기), #33(M4 화이트라벨 빌드는 기존 프로필 위에 브랜드 설정만 얹음; W4/W14 배선과 조정, M2 패키징은 브랜드별 포크 없이 재사용 가능한 프로필 패키징을 제공하고 브랜드별 릴리스 잡·키는 M4 유지), #37(R3-M5의 M1 출하 0건 게이트 전용 이슈 미배정을 M2-01·M2-08 증거로 연결하되 M1 소유자와 확인; R3-M5 M2 자산명 항목은 M2-09(#50) 소유), #39(무관).
 - 검증 명령·증거: `python3 scripts/ci/run_profile_matrix.py --validate-contract --root .`, `python3 scripts/ci/run_matrix_cell.py --cell controller-windows --out-dir ci-artifacts/cells/controller-windows` 등 셀 실행, `python3 scripts/ci/run_profile_matrix.py --final --root . --artifacts-root <artifacts> --enforce-gate`, `python3 scripts/ci/check_store_permissions.py --root .`, `python3 crates/airhand-module/scripts/generate_profile_matrix.py --check`, `cargo test --workspace`, `cd client && npm test`, CI run 링크·산출물 번들·패키징 매니페스트.
 
 ### M2-09. 업데이트 자산 프로필 ID 규칙 집행
@@ -246,7 +246,7 @@
   - [ ] 화이트라벨 브랜드/프로필/채널/키 바인딩 거부 테스트와 기본판의 브랜드 매니페스트 거부가 회귀 없음
   - [ ] 결정된 자산명·채널·호환 정책이 M2-E01 결정 기록표에 기록되고 문서가 갱신됨
 - 의존: M2-08, M2-06, M2-E01(이름·호환 결정), M2-05(설정 단일 출처), M4 #33 스키마 조정. 크기: M(2 PR: 서명·CI·매니페스트, 클라이언트 3종·테스트). 게이트: **게이트**(G2·부록 E M2 집행; M2 패키징·업데이트 경로 완료 조건).
-- 기존 이슈 관계: #33(M4 화이트라벨 업데이트 신뢰·자산 템플릿과 공존; 브랜드별 릴리스 잡·키 보관은 M4 유지, M2-09는 기본판 프로필 ID 규칙·기존 계약 보호), #37(R3-M5의 "업데이트 자산명 프로필 ID(M2) 전용 이슈 미배정"을 이 이슈(M2-09 제안 소유자; GitHub 이슈 미생성)로 추적), #39(무관), #35(무관).
+- 기존 이슈 관계: #33(M4 화이트라벨 업데이트 신뢰·자산 템플릿과 공존; 브랜드별 릴리스 잡·키 보관은 M4 유지, M2-09는 기본판 프로필 ID 규칙·기존 계약 보호), #37(R3-M5의 "업데이트 자산명 프로필 ID(M2) 전용 이슈 미배정"을 이 이슈(M2-09(#50) 소유자)로 추적), #39(무관), #35(무관).
 - 검증 명령·증거: `node --test .github/scripts/sign-update.test.mjs`, `cargo test --workspace`, 데스크톱 업데이트 테스트, Android `cd android && ./gradlew test`, iOS `xcodebuild test`(또는 해당 Swift 테스트), 릴리스 자산명 픽스처·교차 프로필 거부 테스트, CI 실행 링크·릴리스 노트/체크섬 샘플.
 
 ### M2-10. macOS 공증·iOS 서명 완료 (M2 게이트)
@@ -277,7 +277,7 @@
   - M2 게이트 보고서(예: `docs/prd/M2-gate-report.md`)를 작성한다. PRD-3 16장 M2 내용·게이트 5항목, M2 진입 전제(파일럿·clipboard.files·`M1-gate-report.md` 미통과 항목 해소·M1 게이트·#35), M2 범위 이슈 전부, M2-E01 결정 기록을 증거(커밋, 실제 CI 실행 링크, 명령 출력, 산출물 번들, 서명·공증 기록, 마이그레이션 보고서, 단일 출처 검사, capability 추적표, 0건 매트릭스, 패키징 매니페스트)에 1:1 매핑한다. 허위 CI 링크·미실행을 통과로 적지 않는다. 기존 `M1-gate-report.md`의 미통과 판정과 미해소 항목을 인용하고, 해소 증거 없이 M1 게이트 통과로 적지 않는다. #35는 `M1-approval-org-server-decision.md` 제안 수용 여부와 PRD-rest 20장 미결 상태를 구분해 기록한다.
   - 최종 커밋에서 전체 게이트 명령을 재실행하고 결과를 기록한다. `m2`·`게이트` 이슈 전부 완료와 결정 기록 완료를 확인하고, 미해소 차단이 있으면 M2 완료 선언을 보류하고 차단 목록을 남긴다.
   - 프로필 단계표 M1→M2 갱신이 아직이면 PRD-1 7장 단계표와 `CURRENT_STAGE`/`profile_matrix.json` stage를 동기화하고 드리프트 검사를 통과시킨다(M2-08과 중복 배치하지 않음).
-  - #37의 M2 항목(M2-09 제안 소유·GitHub 이슈 미생성), #35 차단 해소 상태(결정 제안 수용 여부), #33 M4 조정 결과(W3/W4/W14 완료분 포함), #39 비차단 상태를 보고서에 기록한다(기존 이슈를 대신 닫지 않는다).
+  - #37의 M2 항목(M2-09(#50) 소유), #35 차단 해소 상태(결정 제안 수용 여부), #33 M4 조정 결과(W3/W4/W14 완료분 포함), #39 비차단 상태를 보고서에 기록한다(기존 이슈를 대신 닫지 않는다).
 - 수용 기준:
   - [ ] PRD-3 16장 M2 게이트 5항목 전부가 실제 증거와 함께 통과하고, M2 내용(기존 Optional 등록·리브랜딩·프로필 패키징·공증) 전부가 완료 증거를 가짐
   - [ ] `M1-gate-report.md` 미통과 항목의 해소 증거와 재검증 결과가 기록되고, M2 진입 전제(M1 게이트·#35·clipboard.files) 통과가 확인됨(#35 제안 수용 여부와 PRD-rest 20장 미결을 구분)
@@ -285,7 +285,7 @@
   - [ ] 프로필 단계 M2 선언이 PRD-1 7장·`profile_matrix.json`·코드에서 일치하고 매니페스트/매트릭스 드리프트 검사가 통과함
   - [ ] 게이트 보고서에 실행 명령·결과·CI 링크·증거 파일 경로가 있고, 증거 없음·미실행과 실패를 구분함
 - 의존: M2-E01, M2-01–M2-10. 크기: M(CI 재실행·증거 수집 포함). 게이트: **게이트**(M2 게이트 보고서). PR 1개: 가능.
-- 기존 이슈 관계: #37(M2 상태 기록, 이슈 소유자 확인), #35(M1 차단 해소 확인), #33(M4 조정 기록), #39(비차단 기록), #38(M0 Epic과 별개; 새 M2 Epic 제안은 M2-issue-map).
+- 기존 이슈 관계: #37(M2 상태 기록, 이슈 소유자 확인), #35(M1 차단 해소 확인), #33(M4 조정 기록), #39(비차단 기록), #38(M0 Epic과 별개; 새 M2 Epic은 #40, M2-issue-map).
 - 검증 명령·증거: 2장 검증 명령 묶음 전체 재실행 출력, `python3 scripts/ci/run_gates.py --out-dir ci-artifacts/gates`, `python3 scripts/ci/run_profile_matrix.py --final --root . --artifacts-root <artifacts> --enforce-gate`, `cargo test --workspace`, `cd client && npm test`, `python3 docs/prd/check_prd_consistency_v5.py docs/prd`, `python3 docs/prd/check_appendices.py docs/prd`, `python3 docs/prd/gen_inventory.py --check`(clean checkout: `cd client && npm ci --no-audit --no-fund && node scripts/build-riv-web.mjs` 선행, 2장 참조), `python3 scripts/ci/check_rename_readiness.py --check` preflight 출력(CI 게이트 아님), 서명·공증 CI 실행 링크, M2 게이트 보고서.
 
 ## 2. M2 게이트 체크리스트
@@ -358,7 +358,7 @@ M2-05는 M2-02에 의존하지 않는다(M2-E01·M4 #33 조정과 병행 가능;
 
 - 임계 경로: M1 게이트(`M1-gate-report.md` 미통과 항목 해소·#35) → M2-01 → M2-02 → M2-08 → M2-09/M2-10 → M2-11. 병행 임계 분기: M2-E01/M2-05 → M2-06 → M2-07/M2-08. M2-E01 결정 대기와 M2-10 외부 자격 증명 대기는 병행 대기할 수 있다.
 - 병렬 가능: M2-03·M2-04는 M2-02 이후 독립 진행 가능하고, M2-05는 M2-02와 무관하게 M2-E01·M4 #33 조정과 병행 가능하다. M2-10의 Apple 계정·시크릿 준비는 M2-08과 병행 가능하나 완료는 패키징 이후다.
-- GitHub 생성 순서(제안): M2-E01 → M2-01 → M2-02 → M2-03 → M2-04 → M2-05 → M2-06 → M2-07 → M2-08 → M2-09 → M2-10 → M2-11.
+- GitHub 생성 순서(2026-12-26 등록): M2-E01(#41) → M2-01(#42) → M2-02(#43) → M2-03(#44) → M2-04(#45) → M2-05(#46) → M2-06(#47) → M2-07(#48) → M2-08(#49) → M2-09(#50) → M2-10(#51) → M2-11(#52). Epic은 #40이다.
 - 이슈 수: 총 12개(코드 11개 + 선행 errata 1개). 크기 분포: M 5개(M2-E01, M2-01, M2-07, M2-09, M2-11), L 7개(M2-02, M2-03, M2-04, M2-05, M2-06, M2-08, M2-10). L 이슈는 본문에 PR 분할을 적었다. 수치는 외부 대기·결정 시간을 제외한 낙관 추정이다.
 
 ## 4. M2 완료 판정 체크리스트 요약
@@ -391,7 +391,7 @@ M2-05는 M2-02에 의존하지 않는다(M2-E01·M4 #33 조정과 병행 가능;
 
 - **#35 (M1 원격 승인 채널, 열림)**: M1 게이트 blocker. 조직 서버 실체 미결(PRD-rest 20장)이며 `docs/prd/M1-approval-org-server-decision.md`의 결정 제안(설정된 외부 endpoint + `ApprovalTransport` + fixture, 프로덕션 서버·HTTP binding 보류)은 아직 수용 전이다. 수용 여부·범위 확정 전까지 M2 확산 착수(M2-01·M2-02·M2-04·M2-08)를 차단한다. `docs/prd/M1-gate-report.md`의 미통과 판정도 M2-01 해소 대상이다.
 - **#33 (M4 상품 토큰·화이트라벨, 열림)**: W3 기본판 `client/build-identity.json`, W4/W14 모바일·web base/plan 배선은 완료됐고, M2-05가 남은 `BASE_*` 동기화·서버/설치/서명 배선·식별자 단일 출처 검사 게이트를 완성한다. M2-06·M2-07·M2-09가 도메인·토큰·자산 스키마를 조정한다. M2는 #33을 닫지 않으며 호스팅 발급·테마 UI·브랜드별 릴리스 잡은 M4에 남긴다.
-- **#37 (M0-R3 errata, 열림)**: R3-M5의 "업데이트 자산명 프로필 ID(M2)" 미배정 항목의 제안 소유자를 M2-09로 두며(GitHub 이슈는 아직 미생성), "출하 0건 게이트(M1)" 미배정 항목은 M2-01·M2-08 증거와 연결한다. R3-M1·R3-M8·R3-M9 잔여는 #37 소유로 유지한다.
+- **#37 (M0-R3 errata, 열림)**: R3-M5의 "업데이트 자산명 프로필 ID(M2)" 미배정 항목의 소유자를 M2-09(#50)로 두며, "출하 0건 게이트(M1)" 미배정 항목은 M2-01(#42)·M2-08(#49) 증거와 연결한다. R3-M1·R3-M8·R3-M9 잔여는 #37 소유로 유지한다.
 - **#39 (중국어 제거 병행 트랙, 열림)**: 별도 트랙, 소유자 Main, M2 게이트 비차단. M2-06은 en·ko 리소스 개명을 우선하고 zh 처리·로케일 분리 시점만 조정한다. `docs/building.zh-CN.md`는 W3 이후 오래된 상태로 남아 있다(문자열 가드 기준선 유지용; 중국어 추가 금지).
 - **#32·#34·#36 (M1 완료)**: M2-01의 M1 게이트 입력, M2-03 감사 저장·M2-04 정책/감사/session 계약 입력. **#9·#10 (E-05·E-06 완료)**: M1 형식 입력.
-- **#38 (M0 Epic)**: M0-issue-map의 지연·연기 추적에서 M2 몫을 이 문서가 이어받는다. M0 Epic은 M0 인덱스 전용으로 두고 M2 Epic은 별도 생성을 제안한다(`M2-issue-map.md`).
+- **#38 (M0 Epic)**: M0-issue-map의 지연·연기 추적에서 M2 몫을 이 문서가 이어받는다. M0 Epic은 M0 인덱스 전용으로 두고 M2 Epic은 별도 생성했다(#40, `M2-issue-map.md`).
