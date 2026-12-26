@@ -451,7 +451,7 @@ impl Gate for DesktopGate {
     /// local policy takes precedence for terminal when disabled (org allow
     /// cannot override local false); otherwise the verified M1 decision applies.
     fn module_decision(&self, session_id: u64, module: &str) -> Decision {
-        if module == "terminal" && !super::terminal::allowed() {
+        if module == "terminal" && super::terminal::supported() && !super::terminal::allowed() {
             Decision::deny(ReasonCode::PolicyDenied)
         } else {
             self.m1.module_decision(session_id, module)
