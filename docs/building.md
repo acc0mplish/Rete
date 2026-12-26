@@ -28,45 +28,45 @@ Wayland hosts using the desktop portal also need `sudo apt install pipewire gstr
 
 ### Server address and certificate fingerprint
 
-Set them at build time with the `AIRHAND_SERVER` and `AIRHAND_SERVER_FP` environment variables, or change the default server in `client/build-identity.json`:
+Set them at build time with the `RETE_SERVER` and `RETE_SERVER_FP` environment variables, or change the default server in `client/build-identity.json`. For one major release, legacy `AIRHAND_*` names remain accepted as fallbacks where a `RETE_*` name exists; the new name takes precedence:
 
-- Without `AIRHAND_SERVER` the client connects to the `default_server` in `client/build-identity.json` (`127.0.0.1:4433` by default)
+- Without `RETE_SERVER` the client connects to the `default_server` in `client/build-identity.json` (`127.0.0.1:4433` by default)
 - A malformed fingerprint (it must be 64 hex digits; `:` and spaces are allowed) fails the build
 - These are only defaults: once installed, `server` and `server_fp` in `config.toml` override them (also editable in the console by clicking the server status, see [Configuration file](usage.md#configuration-file)). An invalid `server_fp` there refuses every connection rather than turning verification off
 
 > [!NOTE]
-> When `AIRHAND_SERVER_FP` is empty the client remembers the server's certificate on its first connection (`[server_trust]` in `config.toml`) and refuses a different one later (trust on first use; the console's server panel shows "Trust on first use"). Only that first connection is unprotected against a man in the middle, so pin the fingerprint for releases. If the server's certificate changes on purpose, enter the new fingerprint in the console's server panel, or delete `[server_trust]` from `config.toml`.
+> When `RETE_SERVER_FP` is empty the client remembers the server's certificate on its first connection (`[server_trust]` in `config.toml`) and refuses a different one later (trust on first use; the console's server panel shows "Trust on first use"). Only that first connection is unprotected against a man in the middle, so pin the fingerprint for releases. If the server's certificate changes on purpose, enter the new fingerprint in the console's server panel, or delete `[server_trust]` from `config.toml`.
 
 ### Desktop build identity
 
-The base desktop product identity comes from one checked-in document, `client/build-identity.json`: product name, bundle identifier, app-info identifiers (`application_id`, `data_path`, `service_identifier`, `virtual_device_identifier`), default server, update channel prefix and the update asset name template. `client/src-tauri/build.rs` and `client/scripts/white-label-tauri.mjs` validate it strictly at build time and derive the Tauri product name/identifier override and Rust build constants from it. A white-label build setting (`AIRHAND_WHITE_LABEL_CONFIG`) is layered on top and takes precedence for its brand fields. The Rust `BASE_*` constants in `crates/airhand-module/src/entitlement/white_label.rs` still duplicate these base values and must stay synchronized until M2-05 derives or checks them. (`docs/building.zh-CN.md` is stale for this section; it was kept out for the #39/string-guard baseline process.)
+The base desktop product identity comes from one checked-in document, `client/build-identity.json`: product name, bundle identifier, app-info identifiers (`application_id`, `data_path`, `service_identifier`, `virtual_device_identifier`), default server, update channel prefix and the update asset name template. `client/src-tauri/build.rs` and `client/scripts/white-label-tauri.mjs` validate it strictly at build time and derive the Tauri product name/identifier override and Rust build constants from it. A white-label build setting (`RETE_WHITE_LABEL_CONFIG`) is layered on top and takes precedence for its brand fields. The Rust `BASE_*` constants in `crates/rete-module/src/entitlement/white_label.rs` still duplicate these base values and must stay synchronized until M2-05 derives or checks them. (`docs/building.zh-CN.md` is stale for this section; it was kept out for the #39/string-guard baseline process.)
 
 `client/src-tauri/tauri.conf.json` keeps matching `productName`/`identifier` fallback values for direct Tauri CLI invocations that don't pass the generated override (for example `tauri info` or a bare `tauri build`; Tauri's config requires `identifier`). These fallbacks are duplicated for CLI compatibility and kept in sync with `client/build-identity.json` by the Node tests; `client/build-identity.json` remains the single build-time source.
 
 Use `npm run tauri build` / `npm run tauri dev` (the wrapper script) rather than invoking the Tauri CLI directly, so the generated identity override is passed to the CLI. Other CLI subcommands read the static fallbacks.
 
-Desktop profile builds (`full`, `controller`, `agent`) use one authoritative profile across Rust, the frontend bundle and the macOS plist. The Tauri wrapper loads the white-label plan first, so its profile wins; otherwise it reads Cargo profile features from `-f` / `--features` (including equals forms such as `--features=profile-agent`) and `AIRHAND_PROFILE` / `AIRHAND_BUILD_PROFILE`. Conflicts between these inputs fail the build instead of mixing a full Rust binary with an agent frontend or plist. The wrapper activates the matching Cargo feature when needed, sets the frontend profile environment, and writes any macOS `Info.<profile>.plist` override JSON under `client/src-tauri/gen/profile/` (used only for macOS `build`/`dev`; Windows and Linux builds receive no macOS plist override). `scripts/build-profile.mjs` uses the same profile resolution rules. If a direct Cargo invocation enables both `profile-controller` and `profile-agent`, the build script resolves `agent` (matching the `client/src-tauri/src/lib.rs` stubs) for `BASE_PROFILE` and the generated macOS plist selection.
+Desktop profile builds (`full`, `controller`, `agent`) use one authoritative profile across Rust, the frontend bundle and the macOS plist. The Tauri wrapper loads the white-label plan first, so its profile wins; otherwise it reads Cargo profile features from `-f` / `--features` (including equals forms such as `--features=profile-agent`) and `RETE_PROFILE` / `RETE_BUILD_PROFILE`. Conflicts between these inputs fail the build instead of mixing a full Rust binary with an agent frontend or plist. The wrapper activates the matching Cargo feature when needed, sets the frontend profile environment, and writes any macOS `Info.<profile>.plist` override JSON under `client/src-tauri/gen/profile/` (used only for macOS `build`/`dev`; Windows and Linux builds receive no macOS plist override). `scripts/build-profile.mjs` uses the same profile resolution rules. If a direct Cargo invocation enables both `profile-controller` and `profile-agent`, the build script resolves `agent` (matching the `client/src-tauri/src/lib.rs` stubs) for `BASE_PROFILE` and the generated macOS plist selection.
 
 ### Updates
 
-Which GitHub repository's Releases a client checks for [updates](usage.md#updates) is set at build time with the `AIRHAND_UPDATE_REPO` environment variable (`owner/repo`), the same for desktop, Android and iOS. The release workflow (`.github/workflows/release.yml`) sets it to the repository itself, so released clients update from [sqlpxc/airhand](https://github.com/sqlpxc/airhand/releases) (a fork's own releases when run in a fork).
+Which GitHub repository's Releases a client checks for [updates](usage.md#updates) is set at build time with the `RETE_UPDATE_REPO` environment variable (`owner/repo`), the same for desktop, Android and iOS. The release workflow (`.github/workflows/release.yml`) sets it to the repository itself, so released clients update from [sqlpxc/airhand](https://github.com/sqlpxc/airhand/releases) (a fork's own releases when run in a fork).
 
-Without it the client doesn't check for updates and has no update options: released packages have the publisher's relay server compiled in, so a client you built for your own server would end up connected to someone else's server after updating from the official releases. To publish updates for your own builds, run the release workflow in your fork (push a tag); clients look for profile-qualified `Airhand_<version>_<profile>_<platform>` files (see the top of release.yml). A malformed value fails desktop and Android builds (iOS treats it as unset). Android updates must always be signed with the same key, or the system refuses to install them.
+Without it the client doesn't check for updates and has no update options: released packages have the publisher's relay server compiled in, so a client you built for your own server would end up connected to someone else's server after updating from the official releases. To publish updates for your own builds, run the release workflow in your fork (push a tag); clients look for profile-qualified `Rete_<version>_<profile>_<platform>` files (see the top of release.yml). A malformed value fails desktop and Android builds (iOS treats it as unset). Android updates must always be signed with the same key, or the system refuses to install them.
 
-Base update assets include the compiled build profile from `update_asset_name` (`Airhand_{version}_{profile}_{target}`; profiles are `full`, `controller` and `agent`), so a controller or agent release cannot overwrite a full release. Desktop and mobile updaters select only assets for their compiled profile. Mobile builds resolve that profile from `AIRHAND_PROFILE` / `AIRHAND_BUILD_PROFILE` (default `full`; invalid or conflicting values fail the build), emit it as Android `BuildConfig.UPDATE_PROFILE` and iOS `AirhandUpdateProfile`, and fail closed on values outside `full` / `controller` / `agent`. The `full` profile also accepts the legacy profile-less `Airhand_<version>_<target>` name for releases published before profile-qualified names. During the compatibility window the release workflow publishes byte-identical legacy aliases of the `full` profile assets, and the signed base manifest (`Airhand-update.json`) lists both the profile-qualified key and the legacy alias. The base manifest keeps the original `airhand-update-v1` shape without `profile`/`brand_id` fields; white-label manifests and their brand/profile/channel/signing-key bindings are unchanged. The workflow sets `AIRHAND_PROFILE` and `AIRHAND_BUILD_PROFILE` (`full` by default); profile-specific release jobs override both together so each publishes without colliding. A template without `{profile}` remains valid for custom builds.
+Base update assets include the compiled build profile from `update_asset_name` (`Rete_{version}_{profile}_{target}`; profiles are `full`, `controller` and `agent`), so a controller or agent release cannot overwrite a full release. Desktop and mobile updaters select only assets for their compiled profile. Mobile builds resolve that profile from `RETE_PROFILE` / `RETE_BUILD_PROFILE` (default `full`; invalid or conflicting values fail the build), emit it as Android `BuildConfig.UPDATE_PROFILE` and iOS `ReteUpdateProfile`, and fail closed on values outside `full` / `controller` / `agent`. The `full` profile also accepts the legacy profile-less `Airhand_<version>_<target>` name for releases published before profile-qualified names. During the compatibility window the release workflow publishes byte-identical legacy aliases (`Airhand_<version>_<profile>_<target>` and, for `full`, `Airhand_<version>_<target>`) of the Rete profile assets, and the signed compatibility manifest (`Airhand-update.json`, legacy filename retained for one major) lists the profile-qualified key and the legacy alias keys. The manifest uses `rete-update-v1` as the primary format string with `airhand-update-v1` dual-accepted for one major, and keeps the legacy base shape without `profile`/`brand_id` fields; white-label manifests and their brand/profile/channel/signing-key bindings are unchanged. The workflow sets `RETE_PROFILE` and `RETE_BUILD_PROFILE` (`full` by default); profile-specific release jobs override both together so each publishes without colliding. A template without `{profile}` remains valid for custom builds.
 
 #### Enabling update proxies on desktop and Android
 
 Generate a **dedicated update signing key** once per publisher from the repository root. This writes the private key outside the repository without overwriting an existing file and prints only the public key:
 
 ```sh
-node .github/scripts/sign-update.mjs keygen ../airhand-update-private.pem
+node .github/scripts/sign-update.mjs keygen ../rete-update-private.pem
 ```
 
 In the GitHub repository under **Settings → Secrets and variables → Actions**, set:
 
-1. **Variable** `AIRHAND_UPDATE_PUBLIC_KEY` to the single line of Base64 SPKI printed by the command. Desktop and Android embed it at build time. Local builds can use the environment variable of the same name.
-2. **Secret** `AIRHAND_UPDATE_PRIVATE_KEY` to the complete PEM file contents, including the delimiters and line breaks. Only the publishing step needs it. Keep a secure offline backup; never commit it or pass it to client builds. This key is separate from the APK signing key and relay certificate.
+1. **Variable** `RETE_UPDATE_PUBLIC_KEY` to the single line of Base64 SPKI printed by the command. Desktop and Android embed it at build time. Local builds can use the environment variable of the same name.
+2. **Secret** `RETE_UPDATE_PRIVATE_KEY` to the complete PEM file contents, including the delimiters and line breaks. Only the publishing step needs it. Keep a secure offline backup; never commit it or pass it to client builds. This key is separate from the APK signing key and relay certificate.
 
 Before uploading, the workflow generates `Airhand-update.json` and signs the UTF-8 bytes of `payload` (repository, version, pre-release flag, installer names, sizes and SHA-256 hashes) using ECDSA P-256 / SHA-256. Clients use the API for discovery only and verify the manifest before offering an update. Even a direct connection never falls back to GitHub digests if the manifest is missing or invalid.
 
@@ -79,8 +79,8 @@ Windows (PowerShell):
 ```powershell
 cd client
 npm install
-$env:AIRHAND_SERVER    = "relay.example.com:4433"
-$env:AIRHAND_SERVER_FP = "<server certificate fingerprint>"
+$env:RETE_SERVER    = "relay.example.com:4433"
+$env:RETE_SERVER_FP = "<server certificate fingerprint>"
 npm run tauri build
 ```
 
@@ -89,8 +89,8 @@ macOS / Linux:
 ```bash
 cd client
 npm install
-export AIRHAND_SERVER=relay.example.com:4433
-export AIRHAND_SERVER_FP=<server certificate fingerprint>
+export RETE_SERVER=relay.example.com:4433
+export RETE_SERVER_FP=<server certificate fingerprint>
 npm run tauri build
 ```
 
@@ -98,9 +98,9 @@ The output is under `client/src-tauri/target/release/`:
 
 | System | Files |
 |---|---|
-| Windows | `bundle/nsis/Airhand_<version>_x64-setup.exe`: the installer |
-| macOS | `bundle/macos/Airhand.app` (~8 MB), `bundle/dmg/Airhand_<version>_<arch>.dmg` |
-| Linux | `airhand` (single file, ~10 MB), `bundle/deb/Airhand_<version>_amd64.deb` (pulls in the tray, audio and GStreamer dependencies) |
+| Windows | `bundle/nsis/Rete_<version>_x64-setup.exe`: the installer |
+| macOS | `bundle/macos/Rete.app` (~8 MB), `bundle/dmg/Rete_<version>_<arch>.dmg` |
+| Linux | `rete` (single file, ~10 MB; installed path keeps the legacy `/usr/bin/airhand` during M2), `bundle/deb/Rete_<version>_amd64.deb` (pulls in the tray, audio and GStreamer dependencies) |
 
 ### RIV
 
@@ -135,8 +135,8 @@ Test native support with `cargo test --manifest-path src-tauri/Cargo.toml --lib 
 ### macOS notes
 
 - For just the .app use `npm run tauri build -- --bundles app`; it is built for the machine's own architecture (arm64 on Apple silicon)
-- The app is only ad-hoc signed, not notarized: a copy downloaded or AirDropped to another Mac won't open ("damaged" / "can't be verified"; right-click → Open doesn't help either), so run `xattr -dr com.apple.quarantine /Applications/Airhand.app` once first
-- macOS remembers granted permissions by code signature, and an ad-hoc signature changes with every build: after rebuilding, remove Airhand in System Settings → Privacy & Security and grant the permissions again. For long-term use, put your own Developer ID in `signingIdentity` in `client/src-tauri/tauri.macos.conf.json`
+- The app is only ad-hoc signed, not notarized: a copy downloaded or AirDropped to another Mac won't open ("damaged" / "can't be verified"; right-click → Open doesn't help either), so run `xattr -dr com.apple.quarantine /Applications/Rete.app` once first
+- macOS remembers granted permissions by code signature, and an ad-hoc signature changes with every build: after rebuilding, remove Rete in System Settings → Privacy & Security and grant the permissions again. For long-term use, put your own Developer ID in `signingIdentity` in `client/src-tauri/tauri.macos.conf.json`
 - Bundles are signed with the Hardened Runtime, using the entitlements in `client/src-tauri/Entitlements.plist`. Without `com.apple.security.device.audio-input`, macOS denies the microphone silently, without asking
 - macOS usage descriptions are split between `client/src-tauri/Info.base.plist` (common keys) and `client/src-tauri/Info.<profile>.plist` (`full` includes screen/system-audio capture, `controller` has only microphone/camera, `agent` has no usage descriptions). Release bundles merge the base file with the profile extension selected by `bundle.macOS.infoPlist`. Tauri's development codegen embeds only `src-tauri/Info.plist` and ignores `bundle.macOS.infoPlist`, so `build.rs` merges the base and active profile into that fixed path before compilation and the generated file is gitignored. Direct `cargo run` invocations therefore need the matching profile feature (for example `cargo run --features profile-controller`) to embed the right usage descriptions; `npm run tauri dev` resolves and forwards the profile for you
 
@@ -159,8 +159,8 @@ Windows (PowerShell):
 cd android
 # tell Gradle where the Android SDK is (or set ANDROID_HOME)
 "sdk.dir=C\:/Users/<you>/AppData/Local/Android/Sdk" | Out-File -Encoding ascii local.properties
-$env:AIRHAND_SERVER    = "relay.example.com:4433"
-$env:AIRHAND_SERVER_FP = "<server certificate fingerprint>"
+$env:RETE_SERVER    = "relay.example.com:4433"
+$env:RETE_SERVER_FP = "<server certificate fingerprint>"
 ./gradlew assembleRelease
 ```
 
@@ -169,15 +169,15 @@ macOS / Linux:
 ```bash
 cd android
 export ANDROID_HOME=~/Library/Android/sdk   # usually ~/Android/Sdk on Linux
-export AIRHAND_SERVER=relay.example.com:4433
-export AIRHAND_SERVER_FP=<server certificate fingerprint>
+export RETE_SERVER=relay.example.com:4433
+export RETE_SERVER_FP=<server certificate fingerprint>
 ./gradlew assembleRelease
 ```
 
-This produces `android/app/build/outputs/apk/release/Airhand-<version>-release.apk` (~12 MB, arm64-v8a / armeabi-v7a / x86_64).
+This produces `android/app/build/outputs/apk/release/Rete-<version>-release.apk` (~12 MB, arm64-v8a / armeabi-v7a / x86_64).
 
-- One APK for phones and TVs (Android 7.0 or later); `-Pairhand.abis=arm64-v8a` builds just one CPU type, faster and smaller
-- **Signing**: with `AIRHAND_KEYSTORE` (plus `AIRHAND_KEYSTORE_PASSWORD`, `AIRHAND_KEY_ALIAS`, `AIRHAND_KEY_PASSWORD`) set, the APK is signed with your key; otherwise with this machine's debug key, which still installs fine. For APKs you hand out and update over time, always use the same key of your own
+- One APK for phones and TVs (Android 7.0 or later); `-Prete.abis=arm64-v8a` builds just one CPU type, faster and smaller
+- **Signing**: with `RETE_KEYSTORE` (plus `RETE_KEYSTORE_PASSWORD`, `RETE_KEY_ALIAS`, `RETE_KEY_PASSWORD`) set, the APK is signed with your key; otherwise with this machine's debug key, which still installs fine. For APKs you hand out and update over time, always use the same key of your own
 - `./gradlew assembleDebug` builds a debug version (package `app.airhand.android.debug`, installable next to the release)
 - A malformed fingerprint fails the build (same rule as the desktop)
 
@@ -238,7 +238,7 @@ identifiers legacy while renaming process-local and test-only names:
   `rete-virtual-display`, `rete-privacy-input`, `rete-privacy-screens`,
   `rete-mic`, `rete-audio`, `rete-inject`, `rete-clipfiles`, `rete-receive`,
   `rete-session`, `rete-terminal`, `rete-rt`, `rete-codes`, and the rest of the
-  `airhand-*` thread names). They are process-local only; no wire or persisted
+  `rete-*` thread names). They are process-local only; no wire or persisted
   state changes. Crash-log/tombstone test fixtures assert the new names.
 - **Test/e2e-only markers (renamed):** `airhand-truecolor`, `airhand-begin`
   and `airhand-done` became `rete-truecolor`, `rete-begin` and `rete-done` in

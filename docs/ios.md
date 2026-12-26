@@ -14,7 +14,7 @@ The UI follows the system language (Chinese / English), dark theme.
 
 ## Remote
 
-**Multiple servers**: configure the primary server under **Settings → Server**, then tap **Add server** and enter `host:port` and optionally a label and certificate fingerprint. Switch servers above the connection modes on **Remote**. Airhand remembers your selection and keeps devices and certificates separate, even when two servers use the same control code. Open sessions and reconnects keep their original server. **Share** always uses the primary server.
+**Multiple servers**: configure the primary server under **Settings → Server**, then tap **Add server** and enter `host:port` and optionally a label and certificate fingerprint. Switch servers above the connection modes on **Remote**. Rete remembers your selection and keeps devices and certificates separate, even when two servers use the same control code. Open sessions and reconnects keep their original server. **Share** always uses the primary server.
 
 Tap a server in Settings to edit it or remove an additional server. Close its sessions before changing the address or fingerprint or removing it. Stop sharing before editing the primary server. Removing a server clears its certificate record; saved devices reappear when you add the same address again.
 
@@ -30,7 +30,7 @@ Tap a server in Settings to edit it or remove an additional server. Close its se
 
 ### Remote screen
 
-Tap the edge line or **swipe inward** from it to open a translucent panel on that side. Drag the line up or down to move it, or hold it to switch sides. Airhand remembers the position. Swipe outward, tap **×** or tap outside to close. In landscape, tapping between the line and the screen edge also opens the menu rather than clicking the remote desktop.
+Tap the edge line or **swipe inward** from it to open a translucent panel on that side. Drag the line up or down to move it, or hold it to switch sides. Rete remembers the position. Swipe outward, tap **×** or tap outside to close. In landscape, tapping between the line and the screen edge also opens the menu rather than clicking the remote desktop.
 
 Pick a category at the side and a page at the top. View-only sessions show only Quick and Media.
 
@@ -61,7 +61,7 @@ Two **input modes** (switch any time in the menu; the default is set in Settings
 
 To drag multiple files in trackpad mode, move the pointer over any selected file **without tapping first**. Hold for about 0.35 seconds, then slide. Lift your finger to drop the files. Devices with haptic feedback give a light tap when you can start dragging.
 
-After zooming in, Airhand asks the remote for a sharper picture once your fingers stop (720p / 1080p / 1440p / 4K steps, up to the remote's native resolution), and goes back to the quality setting when you zoom out.
+After zooming in, Rete asks the remote for a sharper picture once your fingers stop (720p / 1080p / 1440p / 4K steps, up to the remote's native resolution), and goes back to the quality setting when you zoom out.
 
 - **Keyboard**: the picture shrinks above it; an extra row has Esc, Tab, Ctrl, Alt, Shift, Win (⌘ for Macs), arrows, Home / End, PgUp / PgDn, Del, F1–F12. Modifiers are sticky: tap once for the next key, twice to lock. IME composition (pinyin…) shows above the row and is sent when committed
 - **Hardware keyboard**: physical keys are sent as key down / up (hold W in a game). Shortcuts the system keeps (⌘Tab, ⌘Space, Globe) can't be passed — use the shortcuts page
@@ -70,7 +70,7 @@ After zooming in, Airhand asks the remote for a sharper picture once your finger
 - For a remote computer, the shortcuts page lets you add your own key combinations, change them with the pencil, reorder them after tapping Edit, and delete the ones you added. The list is saved on this iPhone or iPad separately for each remote OS (Mac uses ⌘C for Copy, Windows and Linux use Ctrl+C); built-in shortcuts added in later versions show up at the end
 - With the keyboard open for a remote computer, **Shortcuts** at the right end of the extra keys row swaps the system keyboard for the same list as buttons (with Add and Edit), at the keyboard's height; it turns into **Keyboard**, which switches back. The extra keys stay above both
 - **Clipboard**: text copied on the remote lands in this device's clipboard; the menu can send this device's text to the remote clipboard or type it (iOS asks once to allow pasting)
-- **Files**: files copied on the remote show a prompt; “Save to Files” transfers them into Files › On My iPhone › Airhand. “Send files” puts files from this device on the remote clipboard to paste there (only a list is sent until pasted)
+- **Files**: files copied on the remote show a prompt; “Save to Files” transfers them into Files › On My iPhone › Airhand (legacy data_path kept in M2). “Send files” puts files from this device on the remote clipboard to paste there (only a list is sent until pasted)
 - **Sound** with adaptive jitter buffer; **A/V sync** for videos; **microphone** forwarding to Windows, macOS 14.2+ and Linux hosts, with system echo cancellation
 - **Privacy mode** (Windows and Mac hosts): for automatic activation, choose **Settings → This device → Privacy mode → Turn on when remote desktop starts** on the **host computer**. You can still switch it on or off from your phone. Wait until the page reports that privacy mode is on. A failure also pops up a message. See [Usage → Privacy mode](usage.md#privacy-mode)
 - A quick trip to another app keeps the session; after a longer time in the background iOS suspends the app and the session reconnects when you return (with its resume token — no pairing code needed). On the home page the picture drops to 5 fps; the card at the top returns to it
@@ -106,13 +106,13 @@ Tap **Start sharing the screen** on the Share page and choose “Start Broadcast
 
 ## Updates
 
-Like computers and Android, Airhand checks GitHub Releases ([sqlpxc/airhand](https://github.com/sqlpxc/airhand/releases)) for new versions. The options are under About in Settings: **Update channel** (**Stable** by default; **Pre-release** also announces the `-rc.N` versions being tested, and switching back to stable doesn't downgrade), **Check automatically** (on by default: when you return to Airhand, at most every 6 hours, announcing a new version once) and Check for updates.
+Like computers and Android, Rete checks GitHub Releases ([sqlpxc/airhand](https://github.com/sqlpxc/airhand/releases)) for new versions. The options are under About in Settings: **Update channel** (**Stable** by default; **Pre-release** also announces the `-rc.N` versions being tested, and switching back to stable doesn't downgrade), **Check automatically** (on by default: when you return to Rete, at most every 6 hours, announcing a new version once) and Check for updates.
 
 iOS doesn't let apps install updates themselves, and the released IPA has no real signature: when there's a new version, Download opens the release page; re-sign the IPA and install it over the old one like the first time (settings and saved devices are kept). Only released IPAs check for updates; your own builds have no update options by default, see [Building → Updates](building.md#updates).
 
 ## Data
 
-Settings, saved devices, the end-to-end identity, control code, pairing state and game layouts live in the App Group (`group.app.airhand.ios`) container, readable only by Airhand and its broadcast extension, not backed up, deleted with the app. Received files are in the app's Documents/Airhand (visible in Files). Logs go to the system log (subsystem `app.airhand`).
+Settings, saved devices, the end-to-end identity, control code, pairing state and game layouts live in the App Group (`group.app.airhand.ios`) container, readable only by Rete and its broadcast extension, not backed up, deleted with the app. Received files are in the app's Documents/Airhand (legacy data_path kept in M2; visible in Files). Logs go to the system log (subsystem `app.airhand`).
 
 ## Building
 
@@ -120,19 +120,19 @@ On a Mac with Xcode 27+ (which needs Apple silicon and macOS 26.6 or later; the 
 
 ```bash
 cd ios
-# IPA without a real signature (ad-hoc signed, entitlements included): build/Airhand.ipa
-AIRHAND_SERVER=relay.example.com:4433 AIRHAND_SERVER_FP=<fingerprint> scripts/build-ipa.sh
-# Signed with your Apple developer account (signed in to Xcode): build/export/Airhand.ipa
-TEAM_ID=<team id> EXPORT_METHOD=development AIRHAND_SERVER=... AIRHAND_SERVER_FP=... scripts/build-ipa.sh
+# IPA without a real signature (ad-hoc signed, entitlements included): build/Rete.ipa
+RETE_SERVER=relay.example.com:4433 RETE_SERVER_FP=<fingerprint> scripts/build-ipa.sh
+# Signed with your Apple developer account (signed in to Xcode): build/export/Rete.ipa
+TEAM_ID=<team id> EXPORT_METHOD=development RETE_SERVER=... RETE_SERVER_FP=... scripts/build-ipa.sh
 ```
 
-`EXPORT_METHOD` can also be `ad-hoc`, `app-store-connect` (TestFlight / App Store) or `enterprise`. For development, run `xcodegen generate` and open `ios/Airhand.xcodeproj`; a build phase compiles the Rust core (`ios/native`), including the native terminal emulator, for the current SDK with `scripts/build-rust.sh`.
+`EXPORT_METHOD` can also be `ad-hoc`, `app-store-connect` (TestFlight / App Store) or `enterprise`. For development, run `xcodegen generate` and open `ios/Rete.xcodeproj`; a build phase compiles the Rust core (`ios/native`), including the native terminal emulator, for the current SDK with `scripts/build-rust.sh`.
 
 iOS only runs signed apps: use your developer account, Xcode with a free Apple ID (re-install every 7 days; if the App Group capability isn't available, remote control still works but sharing doesn't), or re-sign the unsigned IPA with tools like Sideloadly / AltStore (the app and its extension must share one App Group).
 
 ## How it works
 
-- **One network stack**: `crates/airhand-mobile` is the phone core shared by Android and iOS (controller service wrapper, the host's server connection and sessions, flow and bitrate control, clipboard files). Android wraps it with JNI in `android/native`; iOS with a C ABI in `ios/native` (`include/airhand.h`, `import AirhandCore` in Swift). Commands and events are JSON as on Android; media packets are handed over without copying; Rust never calls back into Swift — Swift threads `poll`
+- **One network stack**: `crates/rete-mobile` is the phone core shared by Android and iOS (controller service wrapper, the host's server connection and sessions, flow and bitrate control, clipboard files). Android wraps it with JNI in `android/native`; iOS with a C ABI in `ios/native` (`include/rete.h`, `import ReteCore` in Swift). Commands and events are JSON as on Android; media packets are handed over without copying; Rust never calls back into Swift — Swift threads `poll`
 - **Controller** logic mirrors Android (`RemoteSession.swift` ↔ `RemoteSession.kt`): reconnects, waiting for offline hosts, revoked tokens, background frame rate, sharper picture when zoomed
 - **Video**: Annex-B → length-prefixed, parameter sets → format description (av1C built from the AV1 sequence header), `VTDecompressionSession` in real-time mode, decoded frames marked display-immediately on an `AVSampleBufferDisplayLayer`. Acknowledged when submitted to the decoder (in the bounded wait queue with A/V sync). Codecs follow what this device decodes in hardware (AV1 > HEVC > H.264)
 - **Audio**: Opus via AudioToolbox, the same jitter buffer / drift / A/V sync algorithm as Android and the web console; one `AVAudioEngine` for playback and microphone (needed for echo cancellation)
@@ -145,13 +145,13 @@ iOS only runs signed apps: use your developer account, Xcode with a free Apple I
 
 ```bash
 cargo test                       # repository root: protocol, link, mobile core, server
-cd ios && xcodegen generate && xcodebuild -project Airhand.xcodeproj -scheme Airhand -sdk iphonesimulator \
+cd ios && xcodegen generate && xcodebuild -project Rete.xcodeproj -scheme Rete -sdk iphonesimulator \
   -destination 'platform=iOS Simulator,name=iPhone 17' test   # Swift unit tests incl. the shared protocol fixture
 ```
 
-End to end without devices: run a server and the simulated host (`ios/native`: `cargo run --release --example fake_host`, a color test pattern encoded with OpenH264 through the same network code as an iPhone host), then `ios/scripts/sim-run.sh -AirhandConnect <code> -AirhandPairing <pairing>`. Debug builds also accept `-AirhandSelfTest 1` (scripted gestures and typing, check the inputs `fake_host` prints), `-AirhandNoTips 1`, `-AirhandOpenMenu 1`, `-AirhandKeyboard 1`, `-AirhandGame 1`, `-AirhandEditGame 1`, `-AirhandTab share|settings`.
+End to end without devices: run a server and the simulated host (`ios/native`: `cargo run --release --example fake_host`, a color test pattern encoded with OpenH264 through the same network code as an iPhone host), then `ios/scripts/sim-run.sh -ReteConnect <code> -RetePairing <pairing>`. Debug builds also accept `-ReteSelfTest 1` (scripted gestures and typing, check the inputs `fake_host` prints), `-ReteNoTips 1`, `-ReteOpenMenu 1`, `-ReteKeyboard 1`, `-ReteGame 1`, `-ReteEditGame 1`, `-ReteTab share|settings`.
 
-The simulator has no screen broadcast: `-AirhandHostSelfTest 1` runs the same `HostRunner` with a synthetic picture and a 440 Hz tone; connect with the protocol-level controller in `android/native` (`cargo run --release --example probe -- <code> 8 --audio --pairing <pairing> --server 127.0.0.1:4433`) or with a second simulator.
+The simulator has no screen broadcast: `-ReteHostSelfTest 1` runs the same `HostRunner` with a synthetic picture and a 440 Hz tone; connect with the protocol-level controller in `android/native` (`cargo run --release --example probe -- <code> 8 --audio --pairing <pairing> --server 127.0.0.1:4433`) or with a second simulator.
 
 ## Known limitations
 

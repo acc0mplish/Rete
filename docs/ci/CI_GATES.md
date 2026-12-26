@@ -124,7 +124,7 @@ applies M0-20 test-build exclusions; the artifact collector preserves all emitte
 artifacts, emits ownership artifacts for every compiled source path matched to manifest
 `role_code_paths`, and fails on a missing or 0-byte binary instead of fabricating positive
 bytes. `console.web` is a Web-only Local module (`platforms.local = ["Web"]`); desktop
-builds (`TAURI_ENV_PLATFORM` set, with `import.meta.env.AIRHAND_DESKTOP` folded to true)
+builds (`TAURI_ENV_PLATFORM` set, with `import.meta.env.RETE_DESKTOP` folded to true)
 resolve `client/src/lib/backend/web.ts` and `client/src/components/WebUnsupported.tsx` to
 virtual stubs, so those `console.web`-owned files never enter the desktop chunk graph or
 collector ownership artifacts. Web console builds leave `TAURI_ENV_PLATFORM` unset and
@@ -140,7 +140,7 @@ harness and also available as the standalone `store-permissions` gate.
 
 Seed freeze rule: provisional matrix results recorded before seed freeze are never gate
 evidence. Only reruns after the seed freeze (M0-06 pass) count as final M0-21 evidence.
-The checked-in `crates/airhand-module/reports/m0-17-provisional-matrix.json` remains marked
+The checked-in `crates/rete-module/reports/m0-17-provisional-matrix.json` remains marked
 `provisional_not_gate_evidence`.
 
 ## SBOM
@@ -214,7 +214,7 @@ the `sbom` gate/job. CI uploads the SBOM as the `sbom-cyclonedx` artifact.
 ## General PR CI
 
 `.github/workflows/ci.yml` also runs workspace Rust tests (`cargo test --workspace`,
-`cargo test -p airhand-link --no-default-features`), independent workspace tests for
+`cargo test -p rete-link --no-default-features`), independent workspace tests for
 `client/src-tauri` (`cargo test --manifest-path client/src-tauri/Cargo.toml --lib --locked`)
 and `web` (`cargo test --manifest-path web/Cargo.toml --locked`), client tests (`npm test`;
 the two Caps Lock tests force a non-Mac platform before importing the module so they are

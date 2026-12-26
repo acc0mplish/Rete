@@ -162,7 +162,7 @@ class RoleCodePathTests(unittest.TestCase):
             self.assertGreaterEqual(count, 1, pattern)
         self.assertTrue(
             any(
-                pattern == "crates/airhand-proto/src/*.rs" and count >= 1
+                pattern == "crates/rete-proto/src/*.rs" and count >= 1
                 for pattern, count in info["glob_patterns"]
             ),
             info["glob_patterns"],
@@ -183,10 +183,10 @@ class RoleCodePathTests(unittest.TestCase):
 
     def test_glob_and_ellipsis_matching(self):
         gen.errors.clear()
-        self.assertTrue(gen.is_pattern("crates/airhand-proto/src/*.rs"))
-        self.assertTrue(gen.is_pattern("crates/airhand-proto/src/..."))
-        self.assertGreaterEqual(gen.pattern_match_count("crates/airhand-proto/src/*.rs"), 1)
-        self.assertGreaterEqual(gen.pattern_match_count("crates/airhand-proto/src/..."), 1)
+        self.assertTrue(gen.is_pattern("crates/rete-proto/src/*.rs"))
+        self.assertTrue(gen.is_pattern("crates/rete-proto/src/..."))
+        self.assertGreaterEqual(gen.pattern_match_count("crates/rete-proto/src/*.rs"), 1)
+        self.assertGreaterEqual(gen.pattern_match_count("crates/rete-proto/src/..."), 1)
         self.assertEqual(gen.pattern_match_count("no/such/*.rs"), 0)
         self.assertEqual(gen.pattern_match_count("no/such/..."), 0)
 
@@ -207,14 +207,14 @@ class RoleCodePathTests(unittest.TestCase):
         modules = [
             {
                 "id": "core.proto",
-                "role_code_paths": {"host": ["crates/airhand-proto/src/files.rs"]},
+                "role_code_paths": {"host": ["crates/rete-proto/src/files.rs"]},
             }
         ]
         inv_text = (
             "## 2. 모듈과 현재 위치\n\n"
             "| 모듈 | kind | 현재 위치 |\n"
             "|---|---|---|\n"
-            "| `core.proto` | Core | `crates/airhand-proto/src/files.rs` |\n\n"
+            "| `core.proto` | Core | `crates/rete-proto/src/files.rs` |\n\n"
             "## 3. 세션 메시지\n"
         )
         gen.check_role_paths(modules, inv_text)
@@ -271,7 +271,7 @@ class TrackedFileSourceTests(unittest.TestCase):
             (root / ".gitignore").write_text("generated.wasm\n", encoding="utf-8")
             (root / "tracked.txt").write_text("tracked\n", encoding="utf-8")
             (root / "deleted.txt").write_text("deleted\n", encoding="utf-8")
-            source = root / "crates" / "airhand-proto" / "src"
+            source = root / "crates" / "rete-proto" / "src"
             source.mkdir(parents=True)
             (source / "alive.rs").write_text("fn alive() {}\n", encoding="utf-8")
             (source / "gone.rs").write_text("fn gone() {}\n", encoding="utf-8")
@@ -282,8 +282,8 @@ class TrackedFileSourceTests(unittest.TestCase):
                     ".gitignore",
                     "tracked.txt",
                     "deleted.txt",
-                    "crates/airhand-proto/src/alive.rs",
-                    "crates/airhand-proto/src/gone.rs",
+                    "crates/rete-proto/src/alive.rs",
+                    "crates/rete-proto/src/gone.rs",
                 ],
                 cwd=root,
                 check=True,
@@ -299,27 +299,27 @@ class TrackedFileSourceTests(unittest.TestCase):
             with mock.patch.object(gen, "ROOT", root):
                 files = gen.tracked_files()
                 listed_source = gen.source_files()
-                globbed = gen.glob_paths("crates/airhand-proto/src/*.rs")
+                globbed = gen.glob_paths("crates/rete-proto/src/*.rs")
         self.assertIn(".gitignore", files)
         self.assertIn("tracked.txt", files)
         self.assertIn("untracked.txt", files)
-        self.assertIn("crates/airhand-proto/src/alive.rs", files)
-        self.assertIn("crates/airhand-proto/src/new.rs", files)
+        self.assertIn("crates/rete-proto/src/alive.rs", files)
+        self.assertIn("crates/rete-proto/src/new.rs", files)
         self.assertNotIn("deleted.txt", files)
-        self.assertNotIn("crates/airhand-proto/src/gone.rs", files)
+        self.assertNotIn("crates/rete-proto/src/gone.rs", files)
         self.assertNotIn("generated.wasm", files)
         self.assertCountEqual(
             listed_source,
             [
-                "crates/airhand-proto/src/alive.rs",
-                "crates/airhand-proto/src/new.rs",
+                "crates/rete-proto/src/alive.rs",
+                "crates/rete-proto/src/new.rs",
             ],
         )
         self.assertCountEqual(
             globbed,
             [
-                "crates/airhand-proto/src/alive.rs",
-                "crates/airhand-proto/src/new.rs",
+                "crates/rete-proto/src/alive.rs",
+                "crates/rete-proto/src/new.rs",
             ],
         )
 

@@ -7,10 +7,10 @@
 ```bash
 # repository root: protocol + link library + server (debug builds check the order of every server lock, see server/src/broker/lock.rs)
 cargo test
-# the server only uses airhand-link's wire module (default client feature off); the cargo test above always builds it with client, so check this separately
-cargo test -p airhand-link --no-default-features
+# the server only uses rete-link's wire module (default client feature off); the cargo test above always builds it with client, so check this separately
+cargo test -p rete-link --no-default-features
 
-# crates/airhand-proto/fuzz/ covers the signaling handshake, signaling messages and session headers (nightly and cargo-fuzz)
+# crates/rete-proto/fuzz/ covers the signaling handshake, signaling messages and session headers (nightly and cargo-fuzz)
 cargo +nightly fuzz run signal    # also hello, session_header
 
 # web/: web console (WebSocket protocol, password, HTTPS certificate)
@@ -33,7 +33,7 @@ cargo test --lib muted_output_still_captures_tone -- --ignored --nocapture
 # Windows: two sessions share one USB keyboard and mouse through usbip-win2 until the last one ends (sends no input)
 cargo test --lib plugs_one_keyboard_and_mouse -- --ignored --nocapture
 # Windows: the controller's microphone into a USB microphone plugged through airhand-dock (needs usbip-win2), recorded back
-# as a 1 kHz tone; still plugged after it's turned off, unplugged when the session ends. AIRHAND_TEST_MIC_SERIAL=<new serial>
+# as a 1 kHz tone; still plugged after it's turned off, unplugged when the session ends. RETE_TEST_MIC_SERIAL=<new serial>
 # makes it a microphone this computer has never seen (Windows sets it up the first time)
 cargo test --lib mic_reaches_airhand_microphone -- --ignored --nocapture
 # Windows, usbip-win2 and FFmpeg: verify synthetic 1080p NV12 over local WebSocket → Airhand Screen → DirectShow
@@ -53,11 +53,11 @@ cargo test --lib privacy_screen_is_not_captured -- --ignored --nocapture
 cargo test --lib blanks_and_restores -- --ignored --nocapture
 cargo test --lib gamma_is_not_captured -- --ignored --nocapture
 
-# The phone core shared by Android and iOS (crates/airhand-mobile: in-flight control, keyframes, audio fan-out, command format) runs in the root cargo test
+# The phone core shared by Android and iOS (crates/rete-mobile: in-flight control, keyframes, audio fan-out, command format) runs in the root cargo test
 # ios/: Swift unit tests (protocol fixture, Annex-B, AV1, Opus, jitter buffer, gestures); end-to-end tests in the simulator are in docs/ios.md#testing
-xcodebuild -project Airhand.xcodeproj -scheme Airhand -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' test
+xcodebuild -project Rete.xcodeproj -scheme Rete -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' test
 # android/: gestures (trackpad / touch / multi-touch / pass-through), keyboard, control codes, strings (every Rust problem / notice / system action has English and Chinese text)
-./gradlew testDebugUnitTest -Pairhand.abis=x86_64
+./gradlew testDebugUnitTest -Prete.abis=x86_64
 ```
 
 Testing the Android host doesn't need a second phone: `android/native` has a protocol-level controller that connects to the phone's code from a computer, counts frames / audio, and can tap and type. Each run is a new controller identity, so pass the pairing code from the phone's Share screen tab:
@@ -75,8 +75,8 @@ End to end (a real server, a real host with screen capture and encoding, and a p
 
 ```bash
 # repository root: start a server without certificate pinning
-cargo build -p airhand-server
-AIRHAND_CERT=target/e2e/cert.pem AIRHAND_KEY=target/e2e/key.pem ./target/debug/airhand-server &
+cargo build -p rete-server
+RETE_CERT=target/e2e/cert.pem RETE_KEY=target/e2e/key.pem ./target/debug/rete-server &
 
 # client/src-tauri/
 cargo test --lib e2e_roundtrip -- --ignored --nocapture   # video frame streams / codec switching / clipboard / audio / ping / disconnect
@@ -100,8 +100,8 @@ cargo test --lib clipfiles -- --ignored --test-threads=1
 
 ```bash
 # client/: controller-only debug build: opens the console right away and doesn't start this computer's host
-# (so it doesn't fight the headless_host below over the same control code); AIRHAND_LOG sets the log level
-AIRHAND_DEV_CONTROLLER=1 AIRHAND_LOG=debug npm run tauri dev
+# (so it doesn't fight the headless_host below over the same control code); RETE_LOG sets the log level
+RETE_DEV_CONTROLLER=1 RETE_LOG=debug npm run tauri dev
 # client/: A/V sync measurement (the host plays a white flash + short beep; usage at the top of the script)
 node scripts/measure-avsync.mjs <control-code> [pairing-code]
 
@@ -114,16 +114,16 @@ cargo run --release --example encode_bench
 # (cargo test --lib awdl runs the embedded helper as an ordinary user and only checks the protocol: without root it can't take awdl0 down)
 log stream --predicate 'subsystem == "app.airhand.awdl"' --level debug
 
-# macOS login item (#194): run the packaged Airhand.app from Applications, then leave only the menu bar icon.
+# macOS login item (#194): run the packaged Rete.app from Applications, then leave only the menu bar icon.
 # Look for bursts of reads every ~2 seconds: there should be none. Repeat with Settings → This device open and idle.
 sudo fs_usage -w -f filesys -t 30 backgroundtaskmanagementd | grep -F 'Contents/MacOS/airhand'
 ```
 
-Turn off Airhand under Open at Login in macOS System Settings. Switch back to Settings → This device in Airhand and check that the switch turns off and stays off after restarting Airhand. `npm run tauri dev` doesn't run from an app bundle, so it can't exercise login items.
+Turn off Rete under Open at Login in macOS System Settings. Switch back to Settings → This device in Rete and check that the switch turns off and stays off after restarting Rete. `npm run tauri dev` doesn't run from an app bundle, so it can't exercise login items.
 
 Use release builds when judging smoothness or A/V sync: if the host falls back to CPU scaling, a debug build can take about 0.5 s per frame to shrink 4K to 1080p.
 
-**Checking Metal on the macOS controller (#188):** use a 120 Hz screen, one display in the main window, enhancement and A/V sync off, and a continuously moving 4K / 120 fps HEVC source. The toolbar shows **received** fps. Hover over it for `Metal: … fps`, the rate of **presented drawables**, not decoded or submitted frames (it can reach zero on a static desktop). Check cursor and annotation alignment after resizing, entering fullscreen, moving between screens, switching tabs and reconnecting. Toggle enhancement or A/V sync to switch to Canvas and back, including on a static desktop. For a comparison, quit the app completely and launch the same build with `AIRHAND_DISABLE_METAL=1 /Applications/Airhand.app/Contents/MacOS/airhand` and identical settings.
+**Checking Metal on the macOS controller (#188):** use a 120 Hz screen, one display in the main window, enhancement and A/V sync off, and a continuously moving 4K / 120 fps HEVC source. The toolbar shows **received** fps. Hover over it for `Metal: … fps`, the rate of **presented drawables**, not decoded or submitted frames (it can reach zero on a static desktop). Check cursor and annotation alignment after resizing, entering fullscreen, moving between screens, switching tabs and reconnecting. Toggle enhancement or A/V sync to switch to Canvas and back, including on a static desktop. For a comparison, quit the app completely and launch the same build with `RETE_DISABLE_METAL=1 /Applications/Rete.app/Contents/MacOS/airhand` and identical settings.
 
 ## Debugging the Windows service
 
@@ -133,7 +133,7 @@ Test both window capture paths and the terminal helper from an unlocked desktop 
 node ../scripts/fetch-conpty.mjs
 cargo test --lib bundled_conpty_forwards_tui_requests -- --ignored
 cargo build --bin airhand
-$env:AIRHAND_TEST_EXE = (Resolve-Path .\target\debug\airhand.exe).Path
+$env:RETE_TEST_EXE = (Resolve-Path .\target\debug\airhand.exe).Path
 cargo test --lib -- window_capture_ terminal_helper_runs_a_shell --ignored --test-threads=1
 ```
 
@@ -148,9 +148,9 @@ target\release\airhand.exe --stop          # stop the service and the tray befor
 target\release\airhand.exe --uninstall     # remove the service and the startup entry
 ```
 
-The service and the host log with `OutputDebugString`: run Sysinternals DebugView as administrator and enable Capture → Capture Global Win32. For a different log level, add `AIRHAND_LOG=debug` to the multi-string value `Environment` under `HKLM\SYSTEM\CurrentControlSet\Services\Airhand` and restart the service. While the service is installed, a debug build started from elsewhere still runs its own in-process host (with its own `config.toml` and control code).
+The service and the host log with `OutputDebugString`: run Sysinternals DebugView as administrator and enable Capture → Capture Global Win32. For a different log level, add `RETE_LOG=debug` to the multi-string value `Environment` under `HKLM\SYSTEM\CurrentControlSet\Services\Rete` and restart the service. While the service is installed, a debug build started from elsewhere still runs its own in-process host (with its own `config.toml` and control code).
 
-To test Windows Fast Startup (#105), enable it on an all-users installation and turn off **Start with Windows** in Airhand. Shut down from the Start menu (not Restart) and power back on, once with Airhand still in the tray and once after choosing **Quit Airhand**. A paired device should be unable to connect both before and after sign-in, and `Get-Service Airhand` should show `Stopped` after sign-in. Open Airhand manually and check that the device can connect even when the screen is locked. Turn **Start with Windows** back on and repeat the shutdown and power-on; connecting before sign-in should work again.
+To test Windows Fast Startup (#105), enable it on an all-users installation and turn off **Start with Windows** in Rete. Shut down from the Start menu (not Restart) and power back on, once with Rete still in the tray and once after choosing **Quit Rete**. A paired device should be unable to connect both before and after sign-in, and `Get-Service Airhand` should show `Stopped` after sign-in. Open Rete manually and check that the device can connect even when the screen is locked. Turn **Start with Windows** back on and repeat the shutdown and power-on; connecting before sign-in should work again.
 
 ## Web console
 
@@ -158,10 +158,10 @@ To test Windows Fast Startup (#105), enable it on an all-users installation and 
 # build the UI, then start the service in web/ (connects to a server on 127.0.0.1:4433, serves ../client/dist); open http://localhost:8080
 (cd client && npm run build)
 cd web && cargo run
-# while working on the UI: npm run dev in client/ and open http://localhost:1420 (/ws is proxied to airhand-web on port 8080)
+# while working on the UI: npm run dev in client/ and open http://localhost:1420 (/ws is proxied to rete-web on port 8080)
 ```
 
-The WebSocket protocol between the console and the controller service (the same for the desktop console and the browser) is described at the top of `crates/airhand-link/src/console.rs`.
+The WebSocket protocol between the console and the controller service (the same for the desktop console and the browser) is described at the top of `crates/rete-link/src/console.rs`.
 
 ## Linux / WSL
 
@@ -179,9 +179,9 @@ rsync -a --exclude target --exclude node_modules /mnt/<drive>/<path-to>/airhand/
 cd ~/airhand && bash client/scripts/linux-test.sh
 ```
 
-- The console works in WSLg: `AIRHAND_DEV_CONTROLLER=1 npm run tauri dev` opens it on the Windows desktop
+- The console works in WSLg: `RETE_DEV_CONTROLLER=1 npm run tauri dev` opens it on the Windows desktop
 - To run a host: `Xvfb :99 &`, then `XDG_SESSION_TYPE=x11 WAYLAND_DISPLAY= DISPLAY=:99 cargo run --example headless_host` (WSLg's own desktop is Wayland)
-- WSL2 uses NAT networking by default: Windows programs reach a server inside WSL through WSL's IP (`ip addr show eth0`), e.g. `AIRHAND_SERVER=172.30.x.x:4433`
+- WSL2 uses NAT networking by default: Windows programs reach a server inside WSL through WSL's IP (`ip addr show eth0`), e.g. `RETE_SERVER=172.30.x.x:4433`
 
 ## Conventions
 
@@ -209,7 +209,7 @@ ci: build all platforms when a tag is pushed
   | `client` | The desktop client in general (`client/`): UI, console, cross-platform host and controller code |
   | `web` | Web console service (`web/`) |
   | `server` | Relay server (`server/`) |
-  | `proto`, `link`, `mobile` | `crates/airhand-proto`, `crates/airhand-link`, `crates/airhand-mobile` |
+  | `proto`, `link`, `mobile` | `crates/rete-proto`, `crates/rete-link`, `crates/rete-mobile` |
   | `clipboard`, `privacy`, `audio`, `video`, `input`, `update` | Features across platforms: clipboard and file copying, privacy mode, sound and microphone, capture / encoding / display, keyboard / mouse / touch, auto-update |
   | `deps` | Dependency updates |
 
@@ -219,7 +219,7 @@ ci: build all platforms when a tag is pushed
 
 ### Protocol versions
 
-There are two version numbers (`crates/airhand-proto/src/lib.rs`). Each must match exactly; there are no version ranges or protocol capability bits:
+There are two version numbers (`crates/rete-proto/src/lib.rs`). Each must match exactly; there are no version ranges or protocol capability bits:
 
 - `SIGNAL_VERSION` (10): the client and relay each report one version in `ClientHello` / `ServerHello`. The relay does not process further requests if it differs.
 - `SESSION_VERSION` (1): the host and controller check it in the authenticated end-to-end handshake. The relay does not see it; a mismatch prevents admission.
@@ -229,14 +229,14 @@ During v10 development the wire format can change without keeping paths for olde
 Relay latency benchmark (local loopback over real QUIC, excluding media encode and decode):
 
 ```bash
-cargo test --release -p airhand-server relay_video_bench -- --ignored --nocapture
+cargo test --release -p rete-server relay_video_bench -- --ignored --nocapture
 ```
 
 ### One protocol, four implementations
 
-`crates/airhand-proto/tests/v10.rs` pins the current v10 wire bytes for handshakes, stream headers, control messages and media headers.
+`crates/rete-proto/tests/v10.rs` pins the current v10 wire bytes for handshakes, stream headers, control messages and media headers.
 
-The Rust side, the console (TypeScript), Android (Kotlin) and iOS (Swift) all speak the same formats: media packets (`crates/airhand-proto/src/media.rs`), input events, UI commands and connect options (`airhand_link::controller::Command`, `ConnectOptions`). All the JSON between the UIs and Rust is camelCase: field names, enum values (`"h264"`, `"android"`, `"quickSettings"`), and a field naming the variant of tagged unions (`cmd` for commands, `type` for events and input, `kind` for problems and notices). `crates/airhand-link/tests/protocol.json` holds samples of each, generated by a Rust test; `npm test` (`tests/protocol.test.ts`), `./gradlew testDebugUnitTest` (`ProtocolTest`) and iOS's `xcodebuild test` (`ios/Tests/ProtocolTests.swift`) check their parsers and builders against the same file. After changing a format, regenerate it with `AIRHAND_UPDATE_FIXTURES=1 cargo test -p airhand-link --test protocol`, then make the other three pass.
+The Rust side, the console (TypeScript), Android (Kotlin) and iOS (Swift) all speak the same formats: media packets (`crates/rete-proto/src/media.rs`), input events, UI commands and connect options (`rete_link::controller::Command`, `ConnectOptions`). All the JSON between the UIs and Rust is camelCase: field names, enum values (`"h264"`, `"android"`, `"quickSettings"`), and a field naming the variant of tagged unions (`cmd` for commands, `type` for events and input, `kind` for problems and notices). `crates/rete-link/tests/protocol.json` holds samples of each, generated by a Rust test; `npm test` (`tests/protocol.test.ts`), `./gradlew testDebugUnitTest` (`ProtocolTest`) and iOS's `xcodebuild test` (`ios/Tests/ProtocolTests.swift`) check their parsers and builders against the same file. After changing a format, regenerate it with `RETE_UPDATE_FIXTURES=1 cargo test -p rete-link --test protocol`, then make the other three pass.
 
 `client/tests/protocol-contract.ts` contains literals generated by the same Rust test. `satisfies` checks every field against the actual TypeScript types, and `npm test` runs `tsc` first. A type annotation on `JSON.parse()` cannot replace this check because its `any` result bypasses validation.
 

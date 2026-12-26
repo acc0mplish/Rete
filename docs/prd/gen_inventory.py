@@ -9,7 +9,7 @@
 매니페스트 중복 선언, 대상 없는 경로 규칙, 실재하지 않는 경로가 하나라도 있으면 종료 코드 1이며
 파일을 쓰지 않는다.
 
-completeness 주장 범위: 데스크톱+프로토콜 범위 (Android/iOS 네이티브와 crates/airhand-mobile 제외).
+completeness 주장 범위: 데스크톱+프로토콜 범위 (Android/iOS 네이티브와 crates/rete-mobile 제외).
 
 경로 피복·잔여 파일·경로 실재 대조는 작업 트리에 실재하는 파일(git 추적 파일과 무시되지 않은
 untracked 파일)만 대상으로 한다. 작업 트리에서 삭제된 추적 파일(uncommitted delete)은 인덱스에
@@ -28,8 +28,8 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(__file__).resolve().parent / "INVENTORY.md"
 PRD1_PATH = "docs/prd/PRD-1-module-foundation.md"
 PRD2_PATH = "docs/prd/PRD-2-protocol.md"
-MANIFESTS_PATH = ROOT / "crates/airhand-module/seeds/manifests.json"
-PROTO = "crates/airhand-proto/src/"
+MANIFESTS_PATH = ROOT / "crates/rete-module/seeds/manifests.json"
+PROTO = "crates/rete-proto/src/"
 TAURI = "client/src-tauri/src/"
 errors = []
 
@@ -310,19 +310,19 @@ SPECS = {
 
 # 소스 경로 소유. 가장 긴 접두가 이긴다. 공유 경로는 모듈을 여러 개 적는다.
 PATHS = """
-crates/airhand-proto/src/*.rs core.proto
-crates/airhand-proto/src/files.rs core.proto clipboard.files
-crates/airhand-proto/src/terminal.rs core.proto terminal
-crates/airhand-link/src/ core.link
-crates/airhand-link/src/audio.rs media.audio
-crates/airhand-link/src/camera.rs media.camera
-crates/airhand-link/src/console.rs codec.riv console.web
-crates/airhand-link/src/controller/ core.controller
-crates/airhand-link/src/direct/ session.direct
-crates/airhand-link/src/files/ clipboard.files
-crates/airhand-link/src/host/ core.host
-crates/airhand-link/src/host/pairing.rs core.identity
-crates/airhand-link/src/host/terminal.rs terminal
+crates/rete-proto/src/*.rs core.proto
+crates/rete-proto/src/files.rs core.proto clipboard.files
+crates/rete-proto/src/terminal.rs core.proto terminal
+crates/rete-link/src/ core.link
+crates/rete-link/src/audio.rs media.audio
+crates/rete-link/src/camera.rs media.camera
+crates/rete-link/src/console.rs codec.riv console.web
+crates/rete-link/src/controller/ core.controller
+crates/rete-link/src/direct/ session.direct
+crates/rete-link/src/files/ clipboard.files
+crates/rete-link/src/host/ core.host
+crates/rete-link/src/host/pairing.rs core.identity
+crates/rete-link/src/host/terminal.rs terminal
 client/src-tauri/src/ core.ui-shell
 client/src-tauri/src/lib.rs core.ui-shell core.host
 client/src-tauri/src/main.rs core.ui-shell core.host
@@ -860,7 +860,7 @@ def tracked_files():
 
 def source_files():
     listed = tracked_files()
-    roots = (PROTO, "crates/airhand-link/src/", TAURI, "client/src/", "server/src/", "web/src/")
+    roots = (PROTO, "crates/rete-link/src/", TAURI, "client/src/", "server/src/", "web/src/")
     code = re.compile(r"\.(rs|ts|tsx|c|h|m)$")
     test = re.compile(r"(/tests?(/|\.rs$)|_tests?\.rs$|\.test\.tsx?$|\.d\.ts$|/e2e\.rs$)")
     return [f for f in listed if f.startswith(roots) and code.search(f) and not test.search(f)]
@@ -1151,7 +1151,7 @@ def render(ex, own, by_module, n_files, rules, manifest_stats, path_info):
         "`gen_inventory.py`가 만든 파일이다. 직접 고치지 말고 생성기의 소유 선언을 고친 뒤 다시 생성한다.",
         "원본 `INVENTORY.md`(기준 코드 airhand@b853424)는 유실됐다. 이 문서는 2026-12-23에 현 저장소 코드에서 새로 만든 것이며 원본의 복원본이 아니다.",
         "식별자 집합은 코드에서 추출했고, 소유 모듈 배정은 PRD-1을 기준으로 새로 판단한 값이라 검토가 필요하다.",
-        "completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android·iOS 네이티브 코드와 `crates/airhand-mobile`은 대조하지 않는다.",
+        "completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android·iOS 네이티브 코드와 `crates/rete-mobile`은 대조하지 않는다.",
         "",
         "## 1. 분모 요약",
         "",
@@ -1205,7 +1205,7 @@ def render(ex, own, by_module, n_files, rules, manifest_stats, path_info):
     o += ["## 8. 매니페스트 대조와 추출 원본 (M0-05)", ""]
     if manifest_stats:
         o += [
-            "코드에서 추출한 식별자 집합과 `crates/airhand-module/seeds/manifests.json` 선언을 양방향 대조한다.",
+            "코드에서 추출한 식별자 집합과 `crates/rete-module/seeds/manifests.json` 선언을 양방향 대조한다.",
             "",
             "| 선언 필드 | 고유 식별자 | 선언 항목 | 중복 선언 |",
             "|---|---|---|---|",
@@ -1221,11 +1221,11 @@ def render(ex, own, by_module, n_files, rules, manifest_stats, path_info):
         "- `commands`: `client/src-tauri/src/lib.rs`의 `tauri::generate_handler![...]`",
         "- `config_keys`: `client/src-tauri/src/config.rs`, `client/src-tauri/src/config/wayland.rs`, `client/src-tauri/src/config/relays.rs`",
         "- `actions`: `client/src-tauri/src/lib.rs`의 `enum Action`",
-        "- `notice_kinds`: `crates/airhand-proto/src/session.rs`의 `pub enum Notice`",
+        "- `notice_kinds`: `crates/rete-proto/src/session.rs`의 `pub enum Notice`",
         "- `shared_fields`: `client/src-tauri/src/devices.rs`의 `pub struct Device` 필드",
-        "- `ApprovalNotice`/`ApprovalCancel`/`ModuleRefusal` payload 타입: `crates/airhand-proto/src/capability.rs` (M0-23 소유, `session.rs`가 재수출)",
+        "- `ApprovalNotice`/`ApprovalCancel`/`ModuleRefusal` payload 타입: `crates/rete-proto/src/capability.rs` (M0-23 소유, `session.rs`가 재수출)",
         "- deferred codec 소유: `ModuleControl`/`ModuleBulk` envelope header는 M0-15, `CapabilityUpdate`는 M0-13 소유다. M0-05는 opaque placeholder와 variant 번호·레인만 선언한다",
-        "- completeness 주장 범위: 데스크톱+프로토콜 범위 (Android/iOS 네이티브와 `crates/airhand-mobile` 제외)",
+        "- completeness 주장 범위: 데스크톱+프로토콜 범위 (Android/iOS 네이티브와 `crates/rete-mobile` 제외)",
         "",
     ]
 
@@ -1276,7 +1276,7 @@ def main():
     if "--check" not in sys.argv[1:]:
         OUT.write_text(text, encoding="utf-8", newline="\n")
     print("OK 미매핑 0건, 중복 0건, 매니페스트 차집합 0건")
-    print("completeness 범위: 데스크톱+프로토콜 범위 (Android/iOS 네이티브와 crates/airhand-mobile 제외)")
+    print("completeness 범위: 데스크톱+프로토콜 범위 (Android/iOS 네이티브와 crates/rete-mobile 제외)")
     print(
         "분모: 세션 variant {session_variants}, FileMsg {file_msg}, 데이터그램 {datagram}, "
         "SessionMode {session_mode}, DeviceAction {device_action}, Refusal {refusal}".format(**DENOMINATORS)

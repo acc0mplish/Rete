@@ -1,7 +1,7 @@
 # PRD-2: Rete Capability 프로토콜
 
 - 정본: 이 저장소의 PRD-1·2·3과 PRD-rest-categories.md. PRD-modularization.md(Draft 2.0, 2026-12-22 분리)는 유실로 처리한다(2026-12-23).
-- 게이트 결정 G1~G8 유지. 개명은 리브랜딩 게이트에서 Rete로 일괄 수행하며, 게이트 전 식별자는 airhand-* 유지.
+- 게이트 결정 G1~G8 유지. 개명은 2026-12-27 리브랜딩 게이트에서 Rete로 일괄 수행했다(사용자 지시 `개명 rrgo`; 상표·스토어 확인 유예). 게이트 전 식별자는 airhand-*였고, 동결 wire·persisted 식별자와 D1 legacy 앱 식별자는 예외로 유지한다.
 
 ## 8. Capability 프로토콜
 
@@ -52,7 +52,7 @@ capability 도입 버전에서 `SESSION_VERSION`을 1→2로 올린다. 혼합 �
 
 컨트롤러는 호스트 capability를 모른 채 `SessionMode`를 골라야 한다. 단독 모듈 세션(terminal 등)은 blind 요청으로 정의하고, 거부 의미론을 고정한다. `ModuleStandalone`은 데스크톱 세션 없이 envelope 모듈 하나를 여는 단독 모드다(선언 모듈은 `files.manager`·`net.port-forward`이며 매니페스트 `session_modes` 원본은 PRD-1 7장 잔여 필드 표). 모듈 특정은 Confirm 뒤 envelope Open으로 하며, coarse/상세 경계와 페어링 저장 표는 terminal 단독 세션과 같다. 신규 wire 모드 도입은 2026-12-23 승인됐다.
 
-SessionMode·Refusal wire 값 (동결, 원본). 기존 값은 현 코드(`crates/airhand-proto/src/handshake.rs`, airhand@f7d4a90) 인코딩 그대로이며 신규 값은 append만 한다.
+SessionMode·Refusal wire 값 (동결, 원본). 기존 값은 현 코드(`crates/rete-proto/src/handshake.rs`, airhand@f7d4a90) 인코딩 그대로이며 신규 값은 append만 한다.
 
 | SessionMode | wire 값 | Refusal (coarse) | 값 |
 |---|---|---|---|
@@ -171,7 +171,7 @@ ControllerIntro(mode=Terminal | ModuleStandalone)
 | DeviceAction | 금지 | 금지 | 금지 | 금지 | 금지 | 금지 | 금지 | 금지 |
 | ModuleStandalone (단독) | 금지 | 금지 | 금지 | 금지 | 금지 | 금지 | 금지 | `session_modes`에 ModuleStandalone을 선언한 모듈만 허용 |
 
-media.audio·session.direct 열은 2026-12-23 코드 대조 결과다. 보기 전용 오디오 허용은 `allowed_for_viewer`(crates/airhand-link/src/host/session.rs:197)가 정하고, 직접연결은 DeviceAction 세션에서만 시작하지 않는다(crates/airhand-link/src/host/streams.rs:502). Application 처리부는 Audio 요청을 무시한다(client/src-tauri/src/host/application.rs). Extension의 mic·gamepad는 허용이다(2026-12-23 결정). gamepad 입력은 view가 비어 있을 때만 막히고(client/src-tauri/src/host/session.rs:1178), mic는 입력 주입기가 있으면 허용되며 위험 모듈 규칙을 Desktop과 똑같이 적용한다. camera는 Extension에서 막는다(client/src-tauri/src/host/session.rs:1181). 값은 PRD-1 7장 `session_modes`와 같아야 한다.
+media.audio·session.direct 열은 2026-12-23 코드 대조 결과다. 보기 전용 오디오 허용은 `allowed_for_viewer`(crates/rete-link/src/host/session.rs:197)가 정하고, 직접연결은 DeviceAction 세션에서만 시작하지 않는다(crates/rete-link/src/host/streams.rs:502). Application 처리부는 Audio 요청을 무시한다(client/src-tauri/src/host/application.rs). Extension의 mic·gamepad는 허용이다(2026-12-23 결정). gamepad 입력은 view가 비어 있을 때만 막히고(client/src-tauri/src/host/session.rs:1178), mic는 입력 주입기가 있으면 허용되며 위험 모듈 규칙을 Desktop과 똑같이 적용한다. camera는 Extension에서 막는다(client/src-tauri/src/host/session.rs:1181). 값은 PRD-1 7장 `session_modes`와 같아야 한다.
 
 모듈 요청은 반드시 세션 모드 게이트(`allowed_for_viewer()` 등 기존 게이트 포함)를 통과해야 한다. view-only 강등 직후의 모듈 요청 거부를 계약 테스트로 고정한다. 매트릭스에 없는 모듈(privacy, virtual display, annotation, host-mute 등)은 매니페스트의 `session_modes` 선언으로 허용 모드를 명시하고, 선언 없으면 Desktop에서만 허용한다. DeviceAction 모드 진입 자체도 `host_view_only` 잠금과 정책 판정을 통과해야 한다. 잠금이 걸린 호스트에서 DeviceAction으로 종료·재시작을 우회할 수 없어야 한다.
 
@@ -222,7 +222,7 @@ media.audio·session.direct 열은 2026-12-23 코드 대조 결과다. 보기 �
 
 ## 부록 D. variant 번호표 (동결)
 
-기존 최대 번호는 HostMsg 28(`VirtualLayout`), ControllerMsg 24(`VirtualLayout`)이다(INVENTORY 3절, 현 코드 crates/airhand-proto/src/session.rs:367·1191). 신규 번호는 HostMsg 29부터, ControllerMsg 25부터 배정한다. 폐기 번호는 재사용하지 않는다. 번호는 이 부록에만 두고 다른 절은 variant 이름으로 참조한다.
+기존 최대 번호는 HostMsg 28(`VirtualLayout`), ControllerMsg 24(`VirtualLayout`)이다(INVENTORY 3절, 현 코드 crates/rete-proto/src/session.rs:367·1191). 신규 번호는 HostMsg 29부터, ControllerMsg 25부터 배정한다. 폐기 번호는 재사용하지 않는다. 번호는 이 부록에만 두고 다른 절은 variant 이름으로 참조한다.
 
 | 방향 | 번호 | variant | 레인 |
 |---|---|---|---|

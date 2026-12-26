@@ -1,23 +1,26 @@
 # M2 rename data migration design (accepted decisions, 2026-12-26)
 
 - Status: **ACCEPTED decisions (2026-12-26) in
-  `docs/prd/M2-decision-record.md` (D1-D6); implementation not applied.**
+  `docs/prd/M2-decision-record.md` (D1-D6); rename gate executed (2026-12-27).**
   D-MIG-1..D-MIG-6 below map to the accepted options A/A/A/C/A/A. The
   normative PRDs and appendix E were updated where the decision changes them
-  (PRD-3 audit paths, PRD-1 signing erratum, PRD-rest appendix E/20장). Code
-  baseline is still pre-gate `airhand`, and baseline helpers remain opt-in;
-  implementation and evidence are tracked by M2-05/M2-06/M2-07/M2-09 and are
-  not claimed complete here. Baseline code that already exists is called out
-  explicitly below and does not by itself close any implementation issue.
-- Baseline: code baseline `5caab5e` (2026-12-26; includes `c984fd8`,
+  (PRD-3 audit paths, PRD-1 signing erratum, PRD-rest appendix E/20장).
+  On 2026-12-27 the user ordered `개명 rrgo`; active identifiers use `rete-*`/
+  `Rete` and the accepted migrations are implemented where recorded below
+  (D2/D3 implemented; D4 process-local/test-only renamed, persisted OS
+  identifiers retained legacy; D5 aliases; D6 Rete assets + legacy aliases;
+  D1 legacy retained). Trademark/store confirmation was deferred/waived by user
+  direction, not confirmed. Rename-gate CI evidence is pending; see
+  `docs/prd/M2-06-rename-gate-report.md`. Baseline code notes below preserve
+  the historical 2026-12-26 baseline and do not by themselves close M2 issues.
+- Baseline: historical code baseline `5caab5e` (2026-12-26; includes `c984fd8`,
   `a6a9532`, `3cb7d95`, `b815a9f`, `acbe5f0`), plus later main helper
-  hardening (`49bf3f1`, `c5e6893`, `f83c30c`) that leaves defaults and
-  decisions unchanged. All repository identifiers are still pre-gate `airhand`
-  values. Baseline status by surface: opt-in server DB and audit/grants
-  migration helpers exist without changing defaults; base update asset names
-  are profile-qualified with byte-identical legacy aliases for `full`; the
-  accepted D1-D6 decisions fix the target policy while implementation of the
-  migrations below remains unapplied.
+  hardening (`49bf3f1`, `c5e6893`, `f83c30c`). At that historical baseline all
+  repository identifiers were pre-gate `airhand` values and server DB/audit
+  migration helpers were opt-in. After the 2026-12-27 rename gate the active
+  identifiers are `rete-*`/`Rete` with the D1/D4 legacy exceptions and alias
+  rules below; the pre-gate descriptions in this file are retained as
+  historical baseline context except where marked post-gate.
 - Normative and planning inputs:
   - `docs/prd/PRD-rest-categories.md` appendix E (rename replacement table),
     appendix F (white-label build setting), chapter 18 (T29), chapter 20 (open
@@ -41,15 +44,17 @@
   or the CI gate denominator. The checked-in `client/src-tauri/tauri.conf.json`
   still contains static `productName`/`identifier` fallbacks, while
   `client/src-tauri/build.rs` overrides them from `client/build-identity.json`
-  at build time. This document describes the current tree, not the stale
-  snapshot where they differ.
+  at build time. That paragraph describes the historical pre-gate tree; since
+  the 2026-12-27 rename gate the active names/status are recorded in the status
+  bullets above and in `M2-06-rename-gate-report.md`.
 - Preflight at baseline (informational, not a gate):
   `python3 scripts/ci/check_rename_readiness.py --check` reported 10/10
   rename-target categories still present, 7,434 rename-target occurrences,
   175 frozen-wire occurrences, and 5/5 appendix E decisions unresolved at the
   earlier baseline snapshot. After the 2026-12-26 decision record, appendix E
-  markers resolve to 0 unresolved decisions; occurrence counts remain
-  informational progress.
+  markers resolve to 0 unresolved decisions; after the 2026-12-27 gate,
+  remaining `airhand` occurrences are legacy/frozen/historical allowlist items
+  recorded in `M2-06-rename-gate-report.md`.
 
 ## 0. Scope and non-negotiable invariants
 
@@ -62,11 +67,12 @@ In scope (requested migration surfaces):
    and URL scheme.
 5. Installer, service, registry and other OS-visible identifiers.
 
-Adjacent surfaces that must be coordinated but are not designed here: general
-`AIRHAND_*` environment variable aliasing and signing/derived-domain dual
-acceptance (appendix E; M2-06), build-signing Gradle property names (M2-05/
-M2-06/M2-10), server/web image and container names, white-label release jobs
-(M4), and code-signing/notarization credentials (M2-10). Wire-frozen strings
+Adjacent surfaces that were coordinated outside this migration design and
+executed by the 2026-12-27 rename gate (where noted in M2-06): general
+`RETE_*`/legacy `AIRHAND_*` environment variable aliasing and signing/derived-
+domain dual acceptance (appendix E; M2-06), build-signing Gradle property names
+(M2-05/M2-06/M2-10), server/web image and container names, white-label release
+jobs (M4), and code-signing/notarization credentials (M2-10). Wire-frozen strings
 (ALPN `airhand/1`, `airhand-direct/1`, Noise/pairing/PAKE/session labels,
 persisted DPAPI entropy) must not be changed by any migration below.
 
@@ -105,17 +111,17 @@ Cross-cutting invariants:
 
 ## 1. Quick baseline index
 
-| Surface | Current baseline | Primary code locations | Governing PRD/issue | Accepted decision (2026-12-26; implementation not applied) |
+| Surface | Pre-gate baseline (2026-12-26) | Primary code locations (post-gate) | Governing PRD/issue | Accepted decision and 2026-12-27 execution status |
 |---|---|---|---|---|
-| Server DB | `airhand.db` next to certificate; `AIRHAND_DB` override; schema `user_version` 3; opt-in `--migrate-db` / `AIRHAND_DB_MIGRATE_FROM` helper leaves defaults unchanged | `server/src/main.rs`, `server/src/codes.rs`, `server/src/db_migrate.rs`, `docker-compose.yml`, `docs/deploy.md` | PRD-rest appendix E; M2-preconditions 2.2; M2-07 | ACCEPTED 2026-12-26 (D-MIG-1 / D2, option A): default `rete.db`, one-time startup migration from `airhand.db`, `RETE_DB` primary + `AIRHAND_DB` one-major fallback, conflict fails closed; implementation pending M2-07 |
-| Audit/grants | `airhand` directory under platform system/user data roots; `audit.log`, `grants.log`, `audit.lock`; opt-in `airhand-audit-migrate` helper leaves defaults unchanged | `crates/airhand-audit/src/paths.rs`, `storage.rs`, `grant.rs`, `lock.rs`, `fail_closed.rs`, `migrate.rs`, `client/src-tauri/src/host/audit.rs` | PRD-3 11 and format table; M2-preconditions 2.3; M2-07 | ACCEPTED 2026-12-26 (D-MIG-2 / D3, option A): default `rete` directories, one-time migration preserving hash chain/grants/permissions, conflict fails closed; implementation pending M2-07 |
-| Updater | `Airhand_{version}_{profile}_{target}` assets (`b815a9f`); legacy `Airhand_{version}_{target}` aliases for `full`; `Airhand-update.json`; `airhand-update-v1`; base profile wired (`full`/`controller`/`agent`); white-label has brand/profile | `client/build-identity.json`, `client/src-tauri/src/config/build_info.rs`, `client/src-tauri/src/update/*`, `.github/scripts/sign-update.mjs`, `.github/workflows/release.yml`, Android `core/Update*.kt`, iOS `Core/Updater.swift` | PRD-1 G2; appendix E/F; M2-09; M4 design | ACCEPTED 2026-12-26 (D-MIG-3 / D6, option A): profile-qualified canonical template + `full` legacy alias for one major; after rename gate publish Rete profile-qualified assets plus legacy-compatible assets for one major; baseline compatibility kept; implementation pending M2-09 |
-| App IDs/data | `app.airhand.client`, `app.airhand.android`, `app.airhand.ios*`, `group.app.airhand.ios`, URL scheme `airhand`, `data_path` `airhand` | `client/build-identity.json`, `config.rs`, `android/app/build.gradle.kts`, `AndroidManifest.xml`, `Stores.kt`, `ios/project.yml`, `ios/Shared/SharedStore.swift`, `AppModel.swift` | Appendix E app IDs row; M2-preconditions 2.1; M2-06/M2-07 | ACCEPTED 2026-12-26 (D-MIG-4 / D1, option A): keep `app.airhand.*`, App Group `group.app.airhand.ios`, URL scheme `airhand` and existing containers/data_path through M2; no package-identity migration; implementation pending M2-06/M2-07 |
-| OS/install identifiers | `Airhand` service/install/registry names; `airhand.exe`/`/usr/bin/airhand`; `app.airhand.awdl`; `ROOT\AIRHANDVIRTUALDISPLAY\0000`; FUSE `airhand` | `client/src-tauri/src/winsvc/*`, `windows/hooks.nsh`, `linux/prerm`, `awdl/*`, `host/virtual_display/*`, `clipfiles/linux.rs`, `update/install.rs`, `single_instance.rs` | Appendix E internal identifier row; M2-preconditions 2.4; M2-06/M2-07 | ACCEPTED 2026-12-26 (D-MIG-5 / D4, option C conservative): freeze wire/persisted compatibility strings, rename process-local/test-only names, keep persisted OS identifiers (Windows service/registry/VDD, macOS helper/device names, FUSE/install paths, single-instance/DPAPI) legacy during M2; implementation pending M2-06/M2-07 |
+| Server DB | `airhand.db` next to certificate; `AIRHAND_DB` override; schema `user_version` 3; opt-in `--migrate-db` / `AIRHAND_DB_MIGRATE_FROM` helper leaves defaults unchanged | `server/src/main.rs`, `server/src/codes.rs`, `server/src/db_migrate.rs`, `docker-compose.yml`, `docs/deploy.md` | PRD-rest appendix E; M2-preconditions 2.2; M2-07 | ACCEPTED 2026-12-26 (D-MIG-1 / D2, option A): default `rete.db`, one-time startup migration from `airhand.db`, `RETE_DB` primary + `AIRHAND_DB` one-major fallback, conflict fails closed; implemented 2026-12-27, final CI/platform evidence M2-07/M2-11 pending |
+| Audit/grants | `airhand` directory under platform system/user data roots; `audit.log`, `grants.log`, `audit.lock`; opt-in `rete-audit-migrate` helper leaves defaults unchanged | `crates/rete-audit/src/paths.rs`, `storage.rs`, `grant.rs`, `lock.rs`, `fail_closed.rs`, `migrate.rs`, `client/src-tauri/src/host/audit.rs` | PRD-3 11 and format table; M2-preconditions 2.3; M2-07 | ACCEPTED 2026-12-26 (D-MIG-2 / D3, option A): default `rete` directories, one-time migration preserving hash chain/grants/permissions, conflict fails closed; implemented 2026-12-27, final CI/platform evidence M2-07/M2-11 pending |
+| Updater | `Airhand_{version}_{profile}_{target}` assets (`b815a9f`); legacy `Airhand_{version}_{target}` aliases for `full`; `Airhand-update.json`; `airhand-update-v1`; base profile wired (`full`/`controller`/`agent`); white-label has brand/profile | `client/build-identity.json`, `client/src-tauri/src/config/build_info.rs`, `client/src-tauri/src/update/*`, `.github/scripts/sign-update.mjs`, `.github/workflows/release.yml`, Android `core/Update*.kt`, iOS `Core/Updater.swift` | PRD-1 G2; appendix E/F; M2-09; M4 design | ACCEPTED 2026-12-26 (D-MIG-3 / D6, option A): profile-qualified canonical template + `full` legacy alias for one major; after rename gate publish Rete profile-qualified assets plus legacy-compatible assets for one major; baseline compatibility kept; Rete canonical assets + legacy aliases executed 2026-12-27, release/removal-gate evidence M2-09 pending |
+| App IDs/data | `app.airhand.client`, `app.airhand.android`, `app.airhand.ios*`, `group.app.airhand.ios`, URL scheme `airhand`, `data_path` `airhand` | `client/build-identity.json`, `config.rs`, `android/app/build.gradle.kts`, `AndroidManifest.xml`, `Stores.kt`, `ios/project.yml`, `ios/Shared/SharedStore.swift`, `AppModel.swift` | Appendix E app IDs row; M2-preconditions 2.1; M2-06/M2-07 | ACCEPTED 2026-12-26 (D-MIG-4 / D1, option A): keep `app.airhand.*`, App Group `group.app.airhand.ios`, URL scheme `airhand` and existing containers/data_path through M2; no package-identity migration; legacy IDs/containers retained after 2026-12-27 gate, container-read verification M2-07 pending |
+| OS/install identifiers | `Airhand` service/install/registry names; `airhand.exe`/`/usr/bin/airhand`; `app.airhand.awdl`; `ROOT\AIRHANDVIRTUALDISPLAY\0000`; FUSE `airhand` | `client/src-tauri/src/winsvc/*`, `windows/hooks.nsh`, `linux/prerm`, `awdl/*`, `host/virtual_display/*`, `clipfiles/linux.rs`, `update/install.rs`, `single_instance.rs` | Appendix E internal identifier row; M2-preconditions 2.4; M2-06/M2-07 | ACCEPTED 2026-12-26 (D-MIG-5 / D4, option C conservative): freeze wire/persisted compatibility strings, rename process-local/test-only names, keep persisted OS identifiers (Windows service/registry/VDD, macOS helper/device names, FUSE/install paths, single-instance/DPAPI) legacy during M2; process-local/test-only renames executed 2026-12-27, persisted legacy retained, allowlist/evidence M2-06/M2-07 |
 
 ## 2. Server SQLite database filename
 
-### 2.1 Current state
+### 2.1 Baseline state (pre-gate)
 
 - `server/src/main.rs` chooses `AIRHAND_DB` when non-empty; otherwise
   `airhand.db` in the directory of the resolved certificate path
@@ -138,7 +144,7 @@ Cross-cutting invariants:
   startup failure. `server/src/broker/tests.rs` also opens a database named
   `airhand.db`.
 - Opt-in migration helper baseline (`c984fd8`): `server/src/db_migrate.rs`
-  exposes CLI mode `airhand-server --migrate-db <LEGACY> <TARGET>` and startup
+  exposes CLI mode `rete-server --migrate-db <LEGACY> <TARGET>` and startup
   hook `AIRHAND_DB_MIGRATE_FROM`. It snapshots through SQLite's online backup
   API (including committed WAL content), verifies integrity/schema/
   `user_version`, publishes atomically, and moves the legacy database and
@@ -166,7 +172,7 @@ Cross-cutting invariants:
   into split-brain fixed-code ownership, especially across rollback or
   container upgrades.
 
-### 2.3 Accepted decision (2026-12-26; implementation not applied)
+### 2.3 Accepted decision (2026-12-26; D2 implemented 2026-12-27, final evidence pending)
 
 **ACCEPTED (D-MIG-1 / D2, option A)**, with these explicit limits:
 
@@ -188,13 +194,13 @@ Cross-cutting invariants:
   but before archiving legacy state is not later misdiagnosed as an operator
   conflict. The marker records source identity/checksum, target identity, phase
   and the archive location; it is not a second database.
-- Baseline helper note: the opt-in `db_migrate.rs` helper already implements
-  explicit-path snapshot, verification, atomic publication, `.migrated-backup`
-  archive, fail-closed conflict/startup policy (`AIRHAND_DB_MIGRATE_ALLOW_EMPTY`
-  for intentional fresh installs) and idempotent reruns. Automatic
-  default-path migration, `RETE_DB`, marker/archive layout and deployment
-  policy are accepted in principle by D-MIG-1 / D2 (2026-12-26) and remain
-  implementation work for M2-07.
+- Baseline helper note: the opt-in `db_migrate.rs` helper implements explicit
+  path snapshot, verification, atomic publication, `.migrated-backup` archive,
+  fail-closed conflict/startup policy (`RETE_DB_MIGRATE_ALLOW_EMPTY` with
+  legacy `AIRHAND_DB_MIGRATE_ALLOW_EMPTY` fallback for intentional fresh
+  installs) and idempotent reruns. As of 2026-12-27 automatic default-path
+  migration, `RETE_DB`, marker/archive layout and deployment policy are
+  implemented; final Docker/rollback evidence remains M2-07/M2-11.
 
 ### 2.4 Migration steps
 
@@ -306,7 +312,7 @@ future):
   `airhand.db`, `-wal` and `-shm`; verify startup and rollback.
 
 Evidence commands to run on the implementation fingerprint (not run for this
-accepted design): `cargo test -p airhand-server`, the repository workspace
+accepted design): `cargo test -p rete-server`, the repository workspace
 tests, and the recorded Docker smoke/rollback transcript. Attach fixture
 definitions, command output and final commit SHA.
 
@@ -330,9 +336,9 @@ implement them.
 
 ## 3. Audit log and grant ledger paths
 
-### 3.1 Current state
+### 3.1 Baseline state (pre-gate)
 
-- `crates/airhand-audit/src/paths.rs` hardcodes legacy directories and filenames:
+- `crates/rete-audit/src/paths.rs` hardcodes legacy directories and filenames:
   - Windows system scope: `%ProgramData%\airhand\audit.log`
     (SYSTEM and Administrators only; Windows ACL setup is specified but not
     enforced by this Rust module).
@@ -360,8 +366,8 @@ implement them.
   request IDs are corruption; truncated tails are rewritten; it shares
   `audit.lock`.
 - Opt-in migration helper baseline (`a6a9532`):
-  `crates/airhand-audit/src/migrate.rs` and the
-  `crates/airhand-audit/src/bin/airhand-audit-migrate.rs` CLI migrate
+  `crates/rete-audit/src/migrate.rs` and the
+  `crates/rete-audit/src/bin/rete-audit-migrate.rs` CLI migrate
   `audit.log` and `grants.log` between explicit legacy and target directories
   without changing default paths. Copy/move preserves bytes, permissions,
   grant ledger state and the hash chain; files are staged in the destination,
@@ -374,8 +380,8 @@ implement them.
   Conflicts fail by default (`OverwriteNew` is explicit), partial tails are
   preserved verbatim for startup recovery, other corruption fails unless
   `allow_corrupt_legacy` is set, and newly created target directories use
-  private `0700` mode. Tests: `crates/airhand-audit/tests/migration.rs`.
-- Existing tests: `crates/airhand-audit/tests/paths_permissions.rs`,
+  private `0700` mode. Tests: `crates/rete-audit/tests/migration.rs`.
+- Existing tests: `crates/rete-audit/tests/paths_permissions.rs`,
   `storage_io.rs`, `grant_ledger.rs`, `fail_closed.rs`, `audit_corpus.rs`,
   `rate_limit*.rs`, `migration.rs`; host adapter tests in
   `client/src-tauri/src/host/audit.rs`.
@@ -392,7 +398,7 @@ implement them.
   ledger, allowing previously consumed grants to be replayed and breaking the
   frozen 30-day retention expectation.
 
-### 3.3 Accepted decision (2026-12-26; implementation not applied)
+### 3.3 Accepted decision (2026-12-26; D3 implemented 2026-12-27, final evidence pending)
 
 **ACCEPTED (D-MIG-2 / D3, option A)**, with the following path mapping and semantics:
 
@@ -422,9 +428,9 @@ implement them.
   legacy state exists.
 - Baseline helper note: `migrate.rs` implements file-level copy/move between
   explicit paths with staged destination files and legacy/target lock
-  acquisition; automatic default-path selection, startup invocation, directory
-  rename strategy and final retention policy are accepted by D-MIG-2 / D3
-  (2026-12-26) and remain M2-07 implementation work.
+  acquisition. As of 2026-12-27 automatic default-path selection, startup
+  invocation, directory rename strategy and retention policy are implemented;
+  Windows ACL/rollback/final CI evidence remains M2-07/M2-11.
 
 ### 3.4 Migration steps
 
@@ -516,10 +522,10 @@ implement them.
 
 ### 3.7 Validation tests and evidence
 
-Required tests (extend `crates/airhand-audit/tests/` and
+Required tests (extend `crates/rete-audit/tests/` and
 `client/src-tauri/src/host/audit.rs`; the opt-in helper baseline already covers
 copy/move, byte/permission preservation, conflicts, stale/live locks and
-rollback in `crates/airhand-audit/tests/migration.rs`, while default-path
+rollback in `crates/rete-audit/tests/migration.rs`, while default-path
 wiring, directory-level rollback and platform ACL evidence remain future):
 
 - Platform/scope path tests for all six rows above; current `paths_permissions.rs`
@@ -538,7 +544,7 @@ wiring, directory-level rollback and platform ACL evidence remain future):
 - Scope isolation: Windows system and user migrations do not interfere.
 
 Evidence commands/artifacts to run on the implementation fingerprint (not run
-for this accepted design): `cargo test -p airhand-audit`, host audit tests
+for this accepted design): `cargo test -p rete-audit`, host audit tests
 (`cargo test --manifest-path client/src-tauri/Cargo.toml audit`), audit corpus
 tests, Windows ACL verification output, migration fixture transcripts and final
 CI run. The normative PRD-3 path wording was updated on 2026-12-26
@@ -565,7 +571,7 @@ implement them.
 
 ## 4. Updater asset names, manifest names and profile qualification
 
-### 4.1 Current state
+### 4.1 Baseline state (pre-gate)
 
 - Base build identity `client/build-identity.json` has
   `update_channel_prefix: "stable"` and
@@ -579,11 +585,13 @@ implement them.
   profile-qualified `Airhand_<version>_<profile>_<target>` assets for Windows,
   macOS, Linux, Android and iOS using `AIRHAND_PROFILE`. When the profile is
   `full`, it also copies byte-identical legacy
-  `Airhand_<version>_<target>` aliases before checksums. `SHA256SUMS.txt` is
-  generated over all files in `dist/`, so it includes both asset families; the
-  release notes Downloads table currently links only the profile-qualified
-  names, not the legacy aliases. `Airhand-update.json` is emitted when update
-  signing keys are configured.
+  `Airhand_<version>_<target>` aliases before checksums (at the pre-gate
+  baseline; post-gate the canonical family is `Rete_*` with legacy `Airhand_*`
+  aliases). `SHA256SUMS.txt` is generated over all files in `dist/`, so it
+  includes both asset families; the release notes Downloads table currently
+  links only the profile-qualified names, not the legacy aliases. The
+  compatibility manifest `Airhand-update.json` is emitted when update signing
+  keys are configured.
 - `.github/scripts/sign-update.mjs` renders base names from
   `client/build-identity.json` and the selected profile, signs UTF-8 payload
   bytes with P-256, writes `Airhand-update.json` with `wx`, and uses payload
@@ -626,11 +634,11 @@ implement them.
   `b815a9f` baseline and accepted decisions. White-label builds already have
   brand/profile/asset/key binding and cross-brand/cross-profile rejection tests.
 - Base update-template validation now accepts optional `{profile}`:
-  `crates/airhand-module/src/entitlement/build_identity.rs` and
+  `crates/rete-module/src/entitlement/build_identity.rs` and
   `scripts/mobile/white-label-config.mjs` allow `{version}`, `{target}` and
   (separated by `_`/`.`) optional `{profile}` for base identities; white-label
   templates keep their required `{brand}`/`{profile}` contract. Desktop
-  `config/build_info.rs`, `airhand-entitlement` build emission, Android
+  `config/build_info.rs`, `rete-entitlement` build emission, Android
   `Update.kt`, iOS `Updater.swift` and release/mobile scripts substitute the
   compiled profile and derive the legacy template when `{profile}` is present.
 
@@ -649,15 +657,18 @@ implement them.
   base clients: old desktop/Android/iOS code searches old asset names,
   `Airhand-update.json`, and rejects base manifests with branding fields.
 
-### 4.3 Accepted decision (2026-12-26; implementation not applied)
+### 4.3 Accepted decision (2026-12-26; D6 Rete assets + legacy aliases executed 2026-12-27)
 
 **ACCEPTED (D-MIG-3 / D6, option A)**, with a conservative manifest
-compatibility rule. The `b815a9f` baseline already implements the
+compatibility rule. The `b815a9f` baseline implements the pre-gate
 Airhand-prefixed profile-qualified template, profile selection, legacy `full`
-aliases and dual manifest keys; the accepted rule keeps this baseline
-compatibility, and implementation of the Rete prefix, release-notes dual
-listing and any follow-up manifest/format details remains M2-09
-(section 4.8).
+aliases and dual manifest keys. **Post-gate status (2026-12-27):** the rename
+gate executed the Rete prefix (`Rete_{version}_{profile}_{target}`) and keeps
+publishing legacy `Airhand_*` compatibility aliases for one major; manifest
+filename `Airhand-update.json` and legacy base shape stay compatible, with
+`rete-update-v1` primary and `airhand-update-v1` dual-accepted for one major.
+Release-notes dual listing, removal gate and final release evidence remain
+M2-09/M2-11 (section 4.8).
 
 - Base asset template (accepted rule): profile-qualified canonical template
   plus a `full` legacy alias for one major. Baseline template
@@ -691,8 +702,10 @@ listing and any follow-up manifest/format details remains M2-09
   profile field to the only manifest while old clients are supported.
 - **Format string (accepted compatibility):** keep `airhand-update-v1` for the
   legacy-compatible manifest during the window and preserve baseline payload
-  compatibility. Any new `rete-update-v1` format/domain is a post-gate
-  follow-up following appendix E 1-major dual acceptance, not required by D6.
+  compatibility. **Post-gate (2026-12-27):** use `rete-update-v1` as the new
+  primary format/domain with legacy `airhand-update-v1` dual-accepted for one
+  major per appendix E; manifest filename `Airhand-update.json` remains for
+  compatibility.
 - **Channel (accepted):** keep the current single base channel
   (`stable`/`prerelease` prefix) with profile encoded in asset names; keep
   legacy assets discoverable on the legacy channel. Separate per-profile
@@ -832,12 +845,12 @@ template baseline does not complete implementation.
 
 ## 5. Tauri, Android and iOS app IDs, stored data, App Group and URL scheme
 
-### 5.1 Current state
+### 5.1 Baseline state (pre-gate)
 
 | Surface | Current values and paths | Code locations and coupling |
 |---|---|---|
-| Base identity | `product_name: Airhand`, `bundle_id: app.airhand.client`, `application_id: app.airhand.android`, `data_path: airhand` | `client/build-identity.json`; validated by `airhand-module/src/entitlement/build_identity.rs` and mobile resolver; `BASE_*` duplicates remain in `crates/airhand-module/src/entitlement/white_label.rs` |
-| Desktop packaging | Tauri identifier `app.airhand.client`; productName `Airhand`; build.rs overrides from base identity | `client/src-tauri/tauri.conf.json`, `client/src-tauri/build.rs`, `crates/airhand-entitlement/src/build_identity_build.rs`; macOS adapter verifies candidate `CFBundleIdentifier` equals compiled `BUNDLE_ID` |
+| Base identity | `product_name: Airhand`, `bundle_id: app.airhand.client`, `application_id: app.airhand.android`, `data_path: airhand` | `client/build-identity.json`; validated by `rete-module/src/entitlement/build_identity.rs` and mobile resolver; `BASE_*` duplicates remain in `crates/rete-module/src/entitlement/white_label.rs` |
+| Desktop packaging | Tauri identifier `app.airhand.client`; productName `Airhand`; build.rs overrides from base identity | `client/src-tauri/tauri.conf.json`, `client/src-tauri/build.rs`, `crates/rete-entitlement/src/build_identity_build.rs`; macOS adapter verifies candidate `CFBundleIdentifier` equals compiled `BUNDLE_ID` |
 | Desktop stored data | Windows: `config.toml` beside executable in install dir; console per-user files (`window-size.json`, `wallpaper`) under Tauri local app data; macOS: `~/Library/Application Support/app.airhand.client/config.toml`; Linux: `$XDG_CONFIG_HOME/airhand/config.toml` (or `~/.config/airhand`) | `client/src-tauri/src/config.rs` (`path`, `BUNDLE_ID`, `DATA_PATH`), `lib.rs` (`user_file`, `user_file` path), `windows/hooks.nsh` (`$APPDATA\${BUNDLEID}`, `$LOCALAPPDATA\${BUNDLEID}`); `config.toml` holds code, devices, host/controller keys, pairing, server trust, UI settings; Windows DPAPI entropy strings are frozen compatibility values in `config.rs` |
 | macOS permissions/identity | TCC reset by bundle ID during update/uninstall; caches/preferences/crash reports keyed by bundle ID; Core Audio microphone device UID derived from `BUNDLE_ID` | `client/src-tauri/src/update/install.rs` (`find_app`, `tccutil`, bundle check), `uninstall.rs`, `host/mic/native.rs`; login item is app-bundle based |
 | Android | namespace `app.airhand.android`; base applicationId from build identity (`app.airhand.android`), debug suffix `.debug`; release package used by installer receiver | `android/app/build.gradle.kts` (`namespace`, `applicationId`, `RELEASE_APPLICATION_ID`), `AndroidManifest.xml` (`${applicationId}.clipfiles` provider), `core/Update.kt` (`canInstall` package check) |
@@ -848,7 +861,8 @@ template baseline does not complete implementation.
 
 Note: PRD-rest appendix E lists iOS identifiers as `airhand.ios`/`airhand_ios`,
 while the actual bundle IDs are `app.airhand.ios` with `.broadcast` and `.tests`
-extensions (the Rust crate/library names are `airhand-ios`/`airhand_ios`). This
+extensions (the Rust crate/library names were pre-gate `airhand-ios`/`airhand_ios`,
+now `rete-ios`/`rete_ios`). This
 document treats the actual bundle IDs, `group.app.airhand.ios` and URL scheme
 `airhand` as the migration baseline; the appendix wording is a known factual
 gap recorded in `M2-preconditions.md` section 7.
@@ -870,7 +884,7 @@ gap recorded in `M2-preconditions.md` section 7.
   renaming the iOS shared subdirectory `Airhand` -> `Rete`, and adding a
   `rete://` URL scheme alias while retaining `airhand://`.
 
-### 5.3 Accepted decision (2026-12-26; implementation not applied)
+### 5.3 Accepted decision (2026-12-26; D1 legacy retained after 2026-12-27 gate)
 
 **ACCEPTED (D-MIG-4 / D1, option A)**, limited to M2 unless a later decision explicitly chooses B:
 
@@ -1050,8 +1064,10 @@ gap recorded in `M2-preconditions.md` section 7.
 
 ### 5.8 Accepted decisions (2026-12-26)
 
-Accepted by `M2-decision-record.md` D1 (and related P4/P5); implementation is
-M2-06/M2-07 and not claimed here.
+Accepted by `M2-decision-record.md` D1 (and related P4/P5); the 2026-12-27
+rename gate executed display/internal renames and retained the D1 legacy IDs
+and containers below. Container-read verification and final evidence remain
+M2-07.
 
 - Bundle/application ID scheme: option A — keep `app.airhand.*` through M2
   (including Android applicationId and iOS bundle/extension IDs); no per-ID
@@ -1072,7 +1088,7 @@ M2-06/M2-07 and not claimed here.
 
 ## 6. Installer, service, registry and OS-visible identifiers
 
-### 6.1 Current state
+### 6.1 Baseline state (pre-gate)
 
 - **Windows service and runtime names**
   (`client/src-tauri/src/winsvc/mod.rs`, `service.rs`, `agent.rs`, `ipc.rs`,
@@ -1150,7 +1166,7 @@ M2-06/M2-07 and not claimed here.
   kernel/launchd state until a separately approved migration. This matches
   M2-preconditions 2.4 option C.
 
-### 6.3 Accepted decision (2026-12-26; implementation not applied)
+### 6.3 Accepted decision (2026-12-26; D4 process-local/test-only renamed, persisted legacy retained)
 
 **ACCEPTED (D-MIG-5 / D4, option C conservative).** Freeze ALPN `airhand/1`,
 `airhand-direct/1`, Noise/pairing/PAKE/secure-channel labels and persisted
@@ -1345,8 +1361,9 @@ Required evidence on the implementation fingerprint (not run for this accepted d
 
 ### 6.10 Accepted decisions (2026-12-26)
 
-Accepted by `M2-decision-record.md` D4; implementation is M2-06/M2-07 and not
-claimed complete.
+Accepted by `M2-decision-record.md` D4; the 2026-12-27 rename gate executed
+process-local thread/test-only renames and retained persisted OS identifiers
+legacy. Allowlist/upgrade evidence and final CI remain M2-06/M2-07.
 
 - Accepted D4 keeps persisted OS identifiers legacy during M2: Windows
   service/registry/VDD, macOS helper/device names, FUSE/install paths,
@@ -1370,19 +1387,19 @@ claimed complete.
 ## 7. Consolidated decisions (ACCEPTED 2026-12-26)
 
 All six decisions below were **accepted on 2026-12-26** and recorded in
-`docs/prd/M2-decision-record.md` (D1-D6); they are not implemented by this
-document or by the baseline helpers (`c984fd8`, `a6a9532`) or `b815a9f`
-template. Implementation and evidence remain tracked by the affected M2
-issues; this table's status reflects decision acceptance, not code completion.
+`docs/prd/M2-decision-record.md` (D1-D6). The 2026-12-27 rename gate executed
+the active changes with the D1/D4 legacy exceptions shown; final CI, platform
+migration and release evidence remain tracked by the affected M2 issues and
+are not claimed complete here.
 
 | ID | Decision (accepted option) | Affected section / M2 issue | Blocks | Status |
 |---|---|---|---|---|
-| D-MIG-1 | Server DB filename, migration, conflict/archive policy and deployment/volume policy | Section 2; M2-06, M2-07 | DB migration tests/rollout | **ACCEPTED (option A / D2):** default `rete.db`, one-time migration from `airhand.db`, `RETE_DB` primary + `AIRHAND_DB` one-major fallback, conflict fail-closed; implementation pending |
-| D-MIG-2 | Audit/grant target paths (system/user), migration timing, conflict policy, legacy retention and Windows ACL ownership | Section 3; M2-06, M2-07 | Audit/grants migration and fail-closed evidence | **ACCEPTED (option A / D3):** default `rete` paths, one-time migration preserving hash chain/grants/permissions, conflict fail-closed; implementation pending |
-| D-MIG-3 | Base update asset template/profile IDs, manifest naming and whether a profile field/per-profile manifest is added, channel policy, format/domain change and legacy window | Section 4; M2-06, M2-09 | Release pipeline and update validation | **ACCEPTED (option A / D6):** profile-qualified canonical template + `full` legacy alias for one major; after gate Rete profile-qualified assets + legacy-compatible assets for one major; baseline compatibility kept; implementation pending |
-| D-MIG-4 | Bundle/application ID scheme (keep legacy, Rete IDs or dual-track), store/account/signing plan, `data_path`, App Group, URL scheme/alias and migration method | Section 5; M2-06, M2-07, M2-08, M2-10 | Platform packaging, data migration and store continuity | **ACCEPTED (option A / D1):** keep `app.airhand.*`, App Group `group.app.airhand.ios`, URL scheme `airhand` and existing containers through M2; P4/P5 ownership policies; implementation pending; trademark/store evidence pending |
-| D-MIG-5 | Windows service/install/registry/binary names and installer transition; Linux package/binary transition; macOS app path/helper choices; VDD/helper deferral; device names and uninstall policy | Section 6; M2-06, M2-07, M2-08 | Installer/uninstaller migrations and artifact checks | **ACCEPTED (option C conservative / D4):** freeze wire/persisted compatibility strings, rename process-local/test-only names, keep persisted OS identifiers legacy during M2; implementation pending |
-| D-MIG-6 | Explicit frozen versus rename classification for all internal identifiers and allowlist for retained legacy OS identifiers | Sections 3.8, 6.10; appendix E; M2-preconditions 2.4 | Single-source checker allowlist and rename gate | **ACCEPTED (option C / D4):** frozen ALPN/Noise/pairing/PAKE/secure labels/DPAPI; process-local/test-only rename; persisted OS identifiers legacy during M2; allowlist implementation pending |
+| D-MIG-1 | Server DB filename, migration, conflict/archive policy and deployment/volume policy | Section 2; M2-06, M2-07 | DB migration tests/rollout | **ACCEPTED (option A / D2):** default `rete.db`, one-time migration from `airhand.db`, `RETE_DB` primary + `AIRHAND_DB` one-major fallback, conflict fail-closed; implemented 2026-12-27, final evidence pending M2-07/M2-11 |
+| D-MIG-2 | Audit/grant target paths (system/user), migration timing, conflict policy, legacy retention and Windows ACL ownership | Section 3; M2-06, M2-07 | Audit/grants migration and fail-closed evidence | **ACCEPTED (option A / D3):** default `rete` paths, one-time migration preserving hash chain/grants/permissions, conflict fail-closed; implemented 2026-12-27, final evidence pending M2-07/M2-11 |
+| D-MIG-3 | Base update asset template/profile IDs, manifest naming and whether a profile field/per-profile manifest is added, channel policy, format/domain change and legacy window | Section 4; M2-06, M2-09 | Release pipeline and update validation | **ACCEPTED (option A / D6):** profile-qualified canonical template + `full` legacy alias for one major; after gate Rete profile-qualified assets + legacy-compatible assets for one major; baseline compatibility kept; Rete assets + legacy aliases executed 2026-12-27, release evidence pending M2-09/M2-11 |
+| D-MIG-4 | Bundle/application ID scheme (keep legacy, Rete IDs or dual-track), store/account/signing plan, `data_path`, App Group, URL scheme/alias and migration method | Section 5; M2-06, M2-07, M2-08, M2-10 | Platform packaging, data migration and store continuity | **ACCEPTED (option A / D1):** keep `app.airhand.*`, App Group `group.app.airhand.ios`, URL scheme `airhand` and existing containers through M2; P4/P5 ownership policies; legacy IDs/containers retained after 2026-12-27 gate; trademark/store user-directed deferral (not clearance), verification pending M2-07 |
+| D-MIG-5 | Windows service/install/registry/binary names and installer transition; Linux package/binary transition; macOS app path/helper choices; VDD/helper deferral; device names and uninstall policy | Section 6; M2-06, M2-07, M2-08 | Installer/uninstaller migrations and artifact checks | **ACCEPTED (option C conservative / D4):** freeze wire/persisted compatibility strings, rename process-local/test-only names, process-local/test-only renamed 2026-12-27; persisted OS identifiers retained legacy, allowlist/evidence pending M2-06/M2-07 |
+| D-MIG-6 | Explicit frozen versus rename classification for all internal identifiers and allowlist for retained legacy OS identifiers | Sections 3.8, 6.10; appendix E; M2-preconditions 2.4 | Single-source checker allowlist and rename gate | **ACCEPTED (option C / D4):** frozen ALPN/Noise/pairing/PAKE/secure labels/DPAPI; process-local/test-only rename; persisted OS identifiers legacy during M2; process-local/test-only renamed 2026-12-27; allowlist/evidence pending M2-06/M2-07 |
 
 ## 8. References
 
@@ -1395,7 +1412,9 @@ issues; this table's status reflects decision acceptance, not code completion.
 - `docs/prd/M2-preconditions.md`: sections 2.1-2.6 (accepted decisions),
   4-6 (single-source map, ordering, evidence), 7 (factual gaps).
 - `docs/prd/M2-decision-record.md`: accepted decision record (2026-12-26,
-  D1-D7, P1-P13).
+  D1-D7, P1-P13; implementation status updated 2026-12-27).
+- `docs/prd/M2-06-rename-gate-report.md`: 2026-12-27 rename-gate row-by-row
+  execution report, legacy allowlist and CI placeholder.
 - `docs/prd/M2-issues.md`: M2-03, M2-05, M2-06, M2-07, M2-08, M2-09, M2-11;
   sections 2 and 5.
 - `docs/prd/M2-issue-map.md`: section 5 user-decision table.

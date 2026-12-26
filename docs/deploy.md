@@ -10,26 +10,26 @@ Upgrading an existing installation migrates the legacy sibling `airhand.db` to `
 
 Upgrade the clients, web console service and relay together. All use signaling v10 and send video on one QUIC stream per frame. [Frame streams and reference invalidation](architecture.md#frame-streams-and-reference-invalidation)
 
-**Dual-stack candidates**: the relay now listens on both IPv4 and IPv6 by default. Check firewall rules for both, or set `AIRHAND_LISTEN=0.0.0.0:4433` for IPv4 only. To discover both public mappings, configure clients with a relay hostname that has A and AAAA records. UDP on both families must reach the same relay with the same certificate. Check that Docker networking or UDP proxies preserve source IPs and ports; publishing a port alone may not preserve IPv6 sources. With an IP literal, a single-stack network or an unreachable second family, clients keep the original mapping and local interface candidates. No third-party STUN service is contacted.
+**Dual-stack candidates**: the relay now listens on both IPv4 and IPv6 by default. Check firewall rules for both, or set `RETE_LISTEN=0.0.0.0:4433` for IPv4 only. To discover both public mappings, configure clients with a relay hostname that has A and AAAA records. UDP on both families must reach the same relay with the same certificate. Check that Docker networking or UDP proxies preserve source IPs and ports; publishing a port alone may not preserve IPv6 sources. With an IP literal, a single-stack network or an unreachable second family, clients keep the original mapping and local interface candidates. No third-party STUN service is contacted.
 
-On its first start a newer server upgrades the database to a new format when needed (a table of retired control codes was added in schema v3), and migrates the legacy default `airhand.db` to `rete.db`; older servers then refuse to open the upgraded schema and look for `airhand.db` by default. Back up the `data/` directory before upgrading, and restore the backup if you need to go back (and pin the old version with `AIRHAND_VERSION`, see [Images and upgrades](#images-and-upgrades)). When rolling back after the filename migration, restore `airhand.db.migrated-backup` to `airhand.db` and remove `rete.db` (see [Migration helper](../server/DB_MIGRATION.md#rollback)).
+On its first start a newer server upgrades the database to a new format when needed (a table of retired control codes was added in schema v3), and migrates the legacy default `airhand.db` to `rete.db`; older servers then refuse to open the upgraded schema and look for `airhand.db` by default. Back up the `data/` directory before upgrading, and restore the backup if you need to go back (and pin the old version with `RETE_VERSION`, see [Images and upgrades](#images-and-upgrades)). When rolling back after the filename migration, restore `airhand.db.migrated-backup` to `airhand.db` and remove `rete.db` (see [Migration helper](../server/DB_MIGRATION.md#rollback)).
 
-Environment variables (see `docker-compose.yml`):
+Environment variables (see `docker-compose.yml`): for one major release the legacy `AIRHAND_*` names remain accepted as fallbacks where a new `RETE_*` name exists; `RETE_*` takes precedence and blank new values fall back to the legacy name.
 
 | Variable | Default | Description |
 |---|---|---|
-| `AIRHAND_LISTEN` | `[::]:4433` | Dual-stack UDP. If unset and dual stack is unavailable, falls back to `0.0.0.0:4433` |
-| `AIRHAND_CERT` / `AIRHAND_KEY` | `data/cert.pem` / `data/key.pem` next to the server binary (`/data/cert.pem` / `/data/key.pem` in the Docker image) | Certificate paths; generated automatically if missing; the `data/` folder is created if it doesn't exist |
-| `AIRHAND_CERT_NAMES` | `airhand,localhost` | SANs written into an auto-generated certificate |
+| `RETE_LISTEN` | `[::]:4433` | Dual-stack UDP. If unset and dual stack is unavailable, falls back to `0.0.0.0:4433` |
+| `RETE_CERT` / `RETE_KEY` | `data/cert.pem` / `data/key.pem` next to the server binary (`/data/cert.pem` / `/data/key.pem` in the Docker image) | Certificate paths; generated automatically if missing; the `data/` folder is created if it doesn't exist |
+| `RETE_CERT_NAMES` | `rete,localhost` | SANs written into an auto-generated certificate |
 | `RETE_DB` | `rete.db` next to the certificate (by default `data/rete.db` next to the server binary) | SQLite database with the fixed control codes (code, hash of the host's secret, last seen), the server signing key, and the retired ones (codes their hosts changed: code, when it was retired). Explicit paths are used verbatim and skip automatic sibling migration. Without it, codes of hosts that are offline could go to other hosts (a host still gets its code back if nobody took it), and changed codes could be taken back. If it can't be opened, or was written by a newer server, the server doesn't start and logs an error (rather than handing codes out again from an empty table) |
 | `AIRHAND_DB` | unset | Legacy path override used only when `RETE_DB` is unset or blank; an explicit value also skips automatic migration. Prefer `RETE_DB` for new deployments |
 | `RETE_DB_MIGRATE_FROM` | unset | Optional explicit one-time migration source path (before opening the database); fails closed if missing unless the target already exists or empty startup is allowed. Legacy alias `AIRHAND_DB_MIGRATE_FROM` is still supported; see [Migration helper](../server/DB_MIGRATION.md#startup-environment-hook) |
 | `RETE_DB_MIGRATE_ALLOW_EMPTY` | unset | Set to `1` to let `RETE_DB_MIGRATE_FROM` start with a fresh database when both legacy and target are missing. Legacy alias `AIRHAND_DB_MIGRATE_ALLOW_EMPTY` is still supported |
-| `AIRHAND_MAX_SESSIONS` | `4` | Max simultaneous controllers per host |
-| `AIRHAND_MAX_CONNS_PER_IP` | `128` | Max simultaneous connections per IPv4 address / IPv6 /64 (a web console uses one per browser tab; raise it if many hosts share one public IP) |
-| `AIRHAND_NEW_CODES_PER_IP` | `30` | Max fresh control codes per IPv4 address / IPv6 /48 per 10 minutes (getting an existing code back doesn't count) |
-| `AIRHAND_CONNECTS_PER_MINUTE` | `6` | Max connections per minute from one IPv4 address / IPv6 /64 to the same host (never lower than `AIRHAND_MAX_SESSIONS`; raise it if many controllers behind one public IP connect to the same host) |
-| `AIRHAND_MAX_FILE_SIZE` | `50MiB` | Clipboard file transfer: the most one paste may send through the relay (`512KiB`, `2GiB` or a byte count; `0`: the relay carries no files; `unlimited`: no limit). Doesn't apply while the two ends have a direct path. The server only sees ciphertext and enforces it per stream: it's a resource limit, not a security boundary |
+| `RETE_MAX_SESSIONS` | `4` | Max simultaneous controllers per host |
+| `RETE_MAX_CONNS_PER_IP` | `128` | Max simultaneous connections per IPv4 address / IPv6 /64 (a web console uses one per browser tab; raise it if many hosts share one public IP) |
+| `RETE_NEW_CODES_PER_IP` | `30` | Max fresh control codes per IPv4 address / IPv6 /48 per 10 minutes (getting an existing code back doesn't count) |
+| `RETE_CONNECTS_PER_MINUTE` | `6` | Max connections per minute from one IPv4 address / IPv6 /64 to the same host (never lower than `RETE_MAX_SESSIONS`; raise it if many controllers behind one public IP connect to the same host) |
+| `RETE_MAX_FILE_SIZE` | `50MiB` | Clipboard file transfer: the most one paste may send through the relay (`512KiB`, `2GiB` or a byte count; `0`: the relay carries no files; `unlimited`: no limit). Doesn't apply while the two ends have a direct path. The server only sees ciphertext and enforces it per stream: it's a resource limit, not a security boundary |
 | `RUST_LOG` | `info` | Log level |
 
 The image (`ghcr.io/sqlpxc/airhand-server`, see [Images and upgrades](#images-and-upgrades)) is based on distroless and is about 28 MB. It runs as root inside the container, so the bind-mounted `data/` is writable whoever owns it (Docker creates it as root if it doesn't exist). On a Linux host with rootful Docker, the files the server creates there belong to root: use `sudo` to read, back up or delete them.
@@ -44,11 +44,11 @@ echo -e 'net.core.rmem_max=8388608\nnet.core.wmem_max=8388608' | sudo tee /etc/s
 
 ## Web console (Docker)
 
-The controller can also run in a container: start it with Docker Compose and open one port in a browser to get the console, with nothing to install or build on the computer you control from. It's the same console as the desktop one (several sessions, multi-screen overview, quality, sound, clipboard…); the computers being controlled still run the Airhand client.
+The controller can also run in a container: start it with Docker Compose and open one port in a browser to get the console, with nothing to install or build on the computer you control from. It's the same console as the desktop one (several sessions, multi-screen overview, quality, sound, clipboard…); the computers being controlled still run the Rete client.
 
 ```bash
 cd web
-AIRHAND_SERVER=relay.example.com:4433 AIRHAND_SERVER_FP=<relay certificate fingerprint> docker compose up -d
+RETE_SERVER=relay.example.com:4433 RETE_SERVER_FP=<relay certificate fingerprint> docker compose up -d
 # or: cp .env.example .env, edit it, then just docker compose up -d
 ```
 
@@ -59,19 +59,19 @@ Then open it in a browser:
 
 The same port speaks both HTTP and HTTPS. Browsers only offer WebCodecs video decoding on secure pages (HTTPS or localhost), so use https:// from other computers (opened over http://, the page links you to the https address). The certificate is a self-signed one generated on first start and kept in `web/data/` (a bind mount; keep that directory so the browser doesn't warn again); the first time, the browser warns about it, and you continue to the site. Needs Chrome / Edge, Safari 16.4+ or Firefox 130+.
 
-Environment variables (see `web/docker-compose.yml` and `web/.env.example`):
+Environment variables (see `web/docker-compose.yml` and `web/.env.example`): for one major release legacy `AIRHAND_*` names remain accepted as fallbacks; `RETE_*` takes precedence.
 
 | Variable | Default | Description |
 |---|---|---|
-| `AIRHAND_SERVER` | (required) | Relay server address `host:port` |
-| `AIRHAND_SERVER_FP` | empty | Relay certificate fingerprint. Empty means the relay's certificate is remembered on the first connection (`data/server-trust.txt`) and a different one is refused later; delete that file if the relay really gets a new certificate |
-| `AIRHAND_NAME` | `Airhand Web` | The name shown in the host's tray under who is controlling it |
-| `AIRHAND_WEB_IDENTITY` | `controller-key.txt` next to `AIRHAND_WEB_CERT` (`/data/controller-key.txt` in the image) | The web console's end-to-end identity (one private key shared by all tabs, file mode 600). Computers paired with the web console recognize it by this key; without a place to keep it the key lives in memory and every restart needs pairing again. End-to-end encryption ends at the web console, so the machine running it can see the picture (see [Security](security.md#end-to-end-encryption)) |
-| `AIRHAND_WEB_PASSWORD` | empty | Access password: the browser shows a login prompt, any user name works. Empty means anyone who can reach the port can use the console (connecting to a computer still needs its control code) |
-| `AIRHAND_WEB_PORT` | `8080` | Port published on the Docker host |
-| `AIRHAND_VERSION` | `latest` | Image version to run (see [Images and upgrades](#images-and-upgrades)) |
-| `AIRHAND_WEB_CERT_NAMES` | `localhost` | Names / IPs written into the generated HTTPS certificate (comma-separated). List the address you actually use if you want the OS to trust the certificate |
-| `AIRHAND_WEB_CERT` / `AIRHAND_WEB_KEY` | `/data/cert.pem` / `/data/key.pem` | HTTPS certificate paths; to use your own certificate, put it in `web/data/` (or change these paths) |
+| `RETE_SERVER` | (required) | Relay server address `host:port` |
+| `RETE_SERVER_FP` | empty | Relay certificate fingerprint. Empty means the relay's certificate is remembered on the first connection (`data/server-trust.txt`) and a different one is refused later; delete that file if the relay really gets a new certificate |
+| `RETE_NAME` | `Rete Web` | The name shown in the host's tray under who is controlling it |
+| `RETE_WEB_IDENTITY` | `controller-key.txt` next to `RETE_WEB_CERT` (`/data/controller-key.txt` in the image) | The web console's end-to-end identity (one private key shared by all tabs, file mode 600). Computers paired with the web console recognize it by this key; without a place to keep it the key lives in memory and every restart needs pairing again. End-to-end encryption ends at the web console, so the machine running it can see the picture (see [Security](security.md#end-to-end-encryption)) |
+| `RETE_WEB_PASSWORD` | empty | Access password: the browser shows a login prompt, any user name works. Empty means anyone who can reach the port can use the console (connecting to a computer still needs its control code) |
+| `RETE_WEB_PORT` | `8080` | Port published on the Docker host |
+| `RETE_VERSION` | `latest` | Image version to run (see [Images and upgrades](#images-and-upgrades)) |
+| `RETE_WEB_CERT_NAMES` | `localhost` | Names / IPs written into the generated HTTPS certificate (comma-separated). List the address you actually use if you want the OS to trust the certificate |
+| `RETE_WEB_CERT` / `RETE_WEB_KEY` | `/data/cert.pem` / `/data/key.pem` | HTTPS certificate paths; to use your own certificate, put it in `web/data/` (or change these paths) |
 | `RUST_LOG` | `info` | Log level |
 
 - Each browser tab is a separate console with its own connection to the relay; closing or reloading the tab disconnects its sessions (the browser asks first while there are sessions). If the connection to the web service drops, the page reconnects and the sessions resume on their own
@@ -102,11 +102,11 @@ Both Compose files use `latest`, the newest stable release, by default. `docker 
   ```
 
   Back up the relay's `data/` first (a newer server may migrate `airhand.db` to `rete.db` or upgrade the database format, see [Relay server](#relay-server)). Upgrade the clients, web console and relay together
-- **Pin a version**: put `AIRHAND_VERSION=0.4.2` in a `.env` file next to the Compose file (the repository root for the relay, `web/.env` for the web console). All `docker compose` commands then use that version, and `docker compose pull` doesn't move past it. To upgrade, change the version and run the two commands above; to go back, change it back to the old version (and, for the relay, restore the `data/` backup from before the upgrade)
+- **Pin a version**: put `RETE_VERSION=0.4.2` in a `.env` file next to the Compose file (the repository root for the relay, `web/.env` for the web console). All `docker compose` commands then use that version, and `docker compose pull` doesn't move past it. To upgrade, change the version and run the two commands above; to go back, change it back to the old version (and, for the relay, restore the `data/` backup from before the upgrade)
 - **Build from source** (you changed the code, or want changes that aren't released yet): `docker compose up -d --build`. The built image gets the same name as above, so a later `docker compose pull` replaces it with the published one
 - Without Compose, run the image directly, e.g. the relay (pass environment variables with `-e`):
 
   ```bash
-  docker run -d --name airhand-server --restart unless-stopped \
+  docker run -d --name rete-server --restart unless-stopped \
     -p 4433:4433/udp -v "$PWD/data:/data" ghcr.io/sqlpxc/airhand-server:latest
   ```

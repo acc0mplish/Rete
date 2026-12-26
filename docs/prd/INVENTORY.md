@@ -3,7 +3,7 @@
 `gen_inventory.py`가 만든 파일이다. 직접 고치지 말고 생성기의 소유 선언을 고친 뒤 다시 생성한다.
 원본 `INVENTORY.md`(기준 코드 airhand@b853424)는 유실됐다. 이 문서는 2026-12-23에 현 저장소 코드에서 새로 만든 것이며 원본의 복원본이 아니다.
 식별자 집합은 코드에서 추출했고, 소유 모듈 배정은 PRD-1을 기준으로 새로 판단한 값이라 검토가 필요하다.
-completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android·iOS 네이티브 코드와 `crates/airhand-mobile`은 대조하지 않는다.
+completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android·iOS 네이티브 코드와 `crates/rete-mobile`은 대조하지 않는다.
 
 ## 1. 분모 요약
 
@@ -35,24 +35,24 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 
 | 모듈 | kind | 현재 위치 |
 |---|---|---|
-| `core.proto` | Core | `crates/airhand-proto/src/*.rs`, `crates/airhand-proto/src/files.rs`, `crates/airhand-proto/src/terminal.rs` |
-| `core.link` | Core | `crates/airhand-link/src/` |
-| `core.host` | Core | `client/src-tauri/src/host/`, `client/src-tauri/src/host/gate.rs`, `client/src-tauri/src/lib.rs`, `client/src-tauri/src/main.rs`, `client/src-tauri/src/status.rs`, `client/src/modules/agent-entry.ts`, `client/src/modules/entries/terminal-agent.tsx`, `crates/airhand-link/src/host/` |
-| `core.controller` | Core | `client/src/lib/`, `crates/airhand-link/src/controller/` |
-| `core.identity` | Core | `client/src-tauri/src/config.rs`, `client/src-tauri/src/config/`, `client/src-tauri/src/host/gate.rs`, `crates/airhand-link/src/host/pairing.rs` |
+| `core.proto` | Core | `crates/rete-proto/src/*.rs`, `crates/rete-proto/src/files.rs`, `crates/rete-proto/src/terminal.rs` |
+| `core.link` | Core | `crates/rete-link/src/` |
+| `core.host` | Core | `client/src-tauri/src/host/`, `client/src-tauri/src/host/gate.rs`, `client/src-tauri/src/lib.rs`, `client/src-tauri/src/main.rs`, `client/src-tauri/src/status.rs`, `client/src/modules/agent-entry.ts`, `client/src/modules/entries/terminal-agent.tsx`, `crates/rete-link/src/host/` |
+| `core.controller` | Core | `client/src/lib/`, `crates/rete-link/src/controller/` |
+| `core.identity` | Core | `client/src-tauri/src/config.rs`, `client/src-tauri/src/config/`, `client/src-tauri/src/host/gate.rs`, `crates/rete-link/src/host/pairing.rs` |
 | `core.input` | Core | `client/src-tauri/src/host/input/` |
 | `core.capture-encode` | Core | `client/src-tauri/src/host/capture/`, `client/src-tauri/src/host/encoder/`, `client/src-tauri/src/host/pace.rs`, `client/src-tauri/src/host/pipeline.rs` |
 | `core.ui-shell` | Core | `client/src-tauri/src/`, `client/src-tauri/src/console.rs`, `client/src-tauri/src/lib.rs`, `client/src-tauri/src/main.rs`, `client/src-tauri/src/status.rs`, `client/src/` |
 | `usb.dock` | Shared | `client/src-tauri/src/host/dock.rs` |
-| `codec.riv` | Shared | `client/src-tauri/src/host/encoder/riv.rs`, `client/src-tauri/src/host/encoder/riv/`, `client/src/lib/riv-module.ts`, `client/src/lib/riv.ts`, `crates/airhand-link/src/console.rs` |
+| `codec.riv` | Shared | `client/src-tauri/src/host/encoder/riv.rs`, `client/src-tauri/src/host/encoder/riv/`, `client/src/lib/riv-module.ts`, `client/src/lib/riv.ts`, `crates/rete-link/src/console.rs` |
 | `media.opus` | Shared | `client/src/lib/opus.ts` |
 | `display.topology` | Shared | `client/src-tauri/src/host/virtual_display/topology.rs`, `client/src-tauri/src/host/virtual_display/topology/dpi.rs` |
 | `clipboard.backend` | Shared | `client/src-tauri/src/clipboard.rs` |
 | `session.diagnostics` | Shared | 전용 파일 없음 (식별자만 소유) |
 | `media.metal-decode` | Shared | `client/src-tauri/src/metal/` |
-| `media.audio` | Optional | `client/src-tauri/src/host/audio/`, `client/src/lib/audio-decoder.ts`, `client/src/lib/audio-worklet.ts`, `client/src/lib/audio.ts`, `crates/airhand-link/src/audio.rs` |
+| `media.audio` | Optional | `client/src-tauri/src/host/audio/`, `client/src/lib/audio-decoder.ts`, `client/src/lib/audio-worklet.ts`, `client/src/lib/audio.ts`, `crates/rete-link/src/audio.rs` |
 | `media.mic` | Optional | `client/src-tauri/src/host/mic/`, `client/src/lib/mic-encoder.ts`, `client/src/lib/mic-worklet.ts`, `client/src/lib/mic.ts` |
-| `media.camera` | Optional | `client/src-tauri/src/host/camera.rs`, `client/src/lib/camera.ts`, `client/src/lib/usb-video.ts`, `crates/airhand-link/src/camera.rs` |
+| `media.camera` | Optional | `client/src-tauri/src/host/camera.rs`, `client/src/lib/camera.ts`, `client/src/lib/usb-video.ts`, `crates/rete-link/src/camera.rs` |
 | `input.gamepad` | Optional | `client/src-tauri/src/host/gamepad.rs`, `client/src/lib/gamepad.ts` |
 | `display.virtual` | Optional | `client/src-tauri/src/host/virtual_display/controls.rs`, `client/src-tauri/src/host/virtual_display/device.rs`, `client/src-tauri/src/host/virtual_display/gpu.rs`, `client/src-tauri/src/host/virtual_display/layout.rs`, `client/src-tauri/src/host/virtual_display/mac.m`, `client/src-tauri/src/host/virtual_display/mac.rs`, `client/src-tauri/src/host/virtual_display/mac/lid.rs`, `client/src-tauri/src/host/virtual_display/manager.rs`, `client/src-tauri/src/host/virtual_display/mod.rs`, `client/src-tauri/src/host/virtual_display/plan.rs`, `client/src/components/VirtualDisplayPanel.tsx` |
 | `display.privacy` | Optional | `client/src-tauri/src/host/virtual_display/block.rs`, `client/src-tauri/src/host/virtual_display/curtain.m`, `client/src-tauri/src/host/virtual_display/curtain.rs`, `client/src-tauri/src/host/virtual_display/saver.rs`, `client/src-tauri/src/host/virtual_display/saver/cover.rs`, `client/src-tauri/src/host/virtual_display/settings.rs` |
@@ -60,13 +60,13 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | `app.remote` | Optional | `client/src-tauri/src/host/application.rs`, `client/src-tauri/src/host/capture/`, `client/src/components/ApplicationPanel.tsx`, `client/src/lib/application-window.ts` |
 | `session.annotation` | Optional | `client/src-tauri/src/host/annotation/`, `client/src/components/Annotation.tsx`, `client/src/lib/annotation.ts` |
 | `clipboard.text-image` | Optional | `client/src-tauri/src/clipboard/` |
-| `clipboard.files` | Optional | `client/src-tauri/src/clipfiles/`, `client/src/lib/files.ts`, `crates/airhand-link/src/files/`, `crates/airhand-proto/src/files.rs` |
-| `terminal` | Optional | `client/src-tauri/src/host/terminal/`, `client/src/components/LocalTerminals.tsx`, `client/src/components/TerminalView.tsx`, `client/src/lib/term-text.ts`, `client/src/lib/terminal.ts`, `crates/airhand-link/src/host/terminal.rs`, `crates/airhand-proto/src/terminal.rs` |
+| `clipboard.files` | Optional | `client/src-tauri/src/clipfiles/`, `client/src/lib/files.ts`, `crates/rete-link/src/files/`, `crates/rete-proto/src/files.rs` |
+| `terminal` | Optional | `client/src-tauri/src/host/terminal/`, `client/src/components/LocalTerminals.tsx`, `client/src/components/TerminalView.tsx`, `client/src/lib/term-text.ts`, `client/src/lib/terminal.ts`, `crates/rete-link/src/host/terminal.rs`, `crates/rete-proto/src/terminal.rs` |
 | `session.view-only` | Optional | 전용 파일 없음 (식별자만 소유) |
 | `session.device-action` | Optional | `client/src-tauri/src/host/device_action.rs` |
 | `session.host-mute` | Optional | `client/src-tauri/src/host/audio/mute.rs` |
-| `session.direct` | Optional | `crates/airhand-link/src/direct/` |
-| `console.web` | Optional | `client/src-tauri/src/console.rs`, `client/src/components/WebUnsupported.tsx`, `client/src/lib/backend/web.ts`, `crates/airhand-link/src/console.rs` |
+| `session.direct` | Optional | `crates/rete-link/src/direct/` |
+| `console.web` | Optional | `client/src-tauri/src/console.rs`, `client/src/components/WebUnsupported.tsx`, `client/src/lib/backend/web.ts`, `crates/rete-link/src/console.rs` |
 | `console.tv` | Optional | `android/app/src/main/java/app/airhand/android/ui/tv/` |
 | `devices.address-book` | Optional | `client/src-tauri/src/devices.rs`, `client/src/components/DeviceList.tsx`, `client/src/lib/devices.ts` |
 | `system.update` | Optional | `client/src-tauri/src/update/` |
@@ -84,13 +84,13 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | `server.limits` | Server | `server/src/broker/`, `server/src/broker/limits.rs` |
 | `server.web-console` | Server | `web/src/` |
 
-여러 모듈이 함께 쓰는 경로는 10건이다: `crates/airhand-proto/src/files.rs`, `crates/airhand-proto/src/terminal.rs`, `crates/airhand-link/src/console.rs`, `client/src-tauri/src/lib.rs`, `client/src-tauri/src/main.rs`, `client/src-tauri/src/status.rs`, `client/src-tauri/src/console.rs`, `client/src-tauri/src/host/capture/`, `client/src-tauri/src/host/gate.rs`, `server/src/broker/`.
+여러 모듈이 함께 쓰는 경로는 10건이다: `crates/rete-proto/src/files.rs`, `crates/rete-proto/src/terminal.rs`, `crates/rete-link/src/console.rs`, `client/src-tauri/src/lib.rs`, `client/src-tauri/src/main.rs`, `client/src-tauri/src/status.rs`, `client/src-tauri/src/console.rs`, `client/src-tauri/src/host/capture/`, `client/src-tauri/src/host/gate.rs`, `server/src/broker/`.
 
 ## 3. 세션 메시지
 
 ### HostMsg — 32종
 
-추출 원본: `crates/airhand-proto/src/session.rs`
+추출 원본: `crates/rete-proto/src/session.rs`
 
 | 번호 | 식별자 | 소유 모듈 |
 |---|---|---|
@@ -129,7 +129,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 
 ### ControllerMsg — 28종
 
-추출 원본: `crates/airhand-proto/src/session.rs`
+추출 원본: `crates/rete-proto/src/session.rs`
 
 | 번호 | 식별자 | 소유 모듈 |
 |---|---|---|
@@ -166,7 +166,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 
 ### FileMsg — 8종
 
-추출 원본: `crates/airhand-proto/src/files.rs`
+추출 원본: `crates/rete-proto/src/files.rs`
 
 | 번호 | 식별자 | 소유 모듈 |
 |---|---|---|
@@ -181,7 +181,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 
 ### ControllerDatagram — 5종
 
-추출 원본: `crates/airhand-proto/src/session.rs`
+추출 원본: `crates/rete-proto/src/session.rs`
 
 | 번호 | 식별자 | 소유 모듈 |
 |---|---|---|
@@ -193,7 +193,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 
 ### HostDatagram — 2종
 
-추출 원본: `crates/airhand-proto/src/session.rs`
+추출 원본: `crates/rete-proto/src/session.rs`
 
 | 번호 | 식별자 | 소유 모듈 |
 |---|---|---|
@@ -343,7 +343,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 
 ### SessionMode — 7종
 
-추출 원본: `crates/airhand-proto/src/handshake.rs`
+추출 원본: `crates/rete-proto/src/handshake.rs`
 
 | 번호 | 식별자 | 소유 모듈 |
 |---|---|---|
@@ -357,7 +357,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 
 ### DeviceAction — 4종
 
-추출 원본: `crates/airhand-proto/src/handshake.rs`
+추출 원본: `crates/rete-proto/src/handshake.rs`
 
 | 번호 | 식별자 | 소유 모듈 |
 |---|---|---|
@@ -368,7 +368,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 
 ### Refusal — 6종
 
-추출 원본: `crates/airhand-proto/src/handshake.rs`
+추출 원본: `crates/rete-proto/src/handshake.rs`
 
 | 번호 | 식별자 | 소유 모듈 |
 |---|---|---|
@@ -381,7 +381,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 
 ### Notice — 9종
 
-추출 원본: `crates/airhand-proto/src/session.rs`
+추출 원본: `crates/rete-proto/src/session.rs`
 
 | 번호 | 식별자 | 소유 모듈 |
 |---|---|---|
@@ -397,7 +397,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 
 ## 8. 매니페스트 대조와 추출 원본 (M0-05)
 
-코드에서 추출한 식별자 집합과 `crates/airhand-module/seeds/manifests.json` 선언을 양방향 대조한다.
+코드에서 추출한 식별자 집합과 `crates/rete-module/seeds/manifests.json` 선언을 양방향 대조한다.
 
 | 선언 필드 | 고유 식별자 | 선언 항목 | 중복 선언 |
 |---|---|---|---|
@@ -413,15 +413,15 @@ protocol_variants 공동 선언(ModuleStandalone)은 항목 수에 포함되고 
 
 추출 원본 (동결):
 
-- `protocol_variants`: `crates/airhand-proto/src/session.rs`의 `enum HostMsg`, `crates/airhand-proto/src/session.rs`의 `enum ControllerMsg`, `crates/airhand-proto/src/files.rs`의 `enum FileMsg`, `crates/airhand-proto/src/session.rs`의 `enum ControllerDatagram`, `crates/airhand-proto/src/session.rs`의 `enum HostDatagram`, `crates/airhand-proto/src/handshake.rs`의 `enum SessionMode`, `crates/airhand-proto/src/handshake.rs`의 `enum DeviceAction`, `crates/airhand-proto/src/handshake.rs`의 `enum Refusal`
+- `protocol_variants`: `crates/rete-proto/src/session.rs`의 `enum HostMsg`, `crates/rete-proto/src/session.rs`의 `enum ControllerMsg`, `crates/rete-proto/src/files.rs`의 `enum FileMsg`, `crates/rete-proto/src/session.rs`의 `enum ControllerDatagram`, `crates/rete-proto/src/session.rs`의 `enum HostDatagram`, `crates/rete-proto/src/handshake.rs`의 `enum SessionMode`, `crates/rete-proto/src/handshake.rs`의 `enum DeviceAction`, `crates/rete-proto/src/handshake.rs`의 `enum Refusal`
 - `commands`: `client/src-tauri/src/lib.rs`의 `tauri::generate_handler![...]`
 - `config_keys`: `client/src-tauri/src/config.rs`, `client/src-tauri/src/config/wayland.rs`, `client/src-tauri/src/config/relays.rs`
 - `actions`: `client/src-tauri/src/lib.rs`의 `enum Action`
-- `notice_kinds`: `crates/airhand-proto/src/session.rs`의 `pub enum Notice`
+- `notice_kinds`: `crates/rete-proto/src/session.rs`의 `pub enum Notice`
 - `shared_fields`: `client/src-tauri/src/devices.rs`의 `pub struct Device` 필드
-- `ApprovalNotice`/`ApprovalCancel`/`ModuleRefusal` payload 타입: `crates/airhand-proto/src/capability.rs` (M0-23 소유, `session.rs`가 재수출)
+- `ApprovalNotice`/`ApprovalCancel`/`ModuleRefusal` payload 타입: `crates/rete-proto/src/capability.rs` (M0-23 소유, `session.rs`가 재수출)
 - deferred codec 소유: `ModuleControl`/`ModuleBulk` envelope header는 M0-15, `CapabilityUpdate`는 M0-13 소유다. M0-05는 opaque placeholder와 variant 번호·레인만 선언한다
-- completeness 주장 범위: 데스크톱+프로토콜 범위 (Android/iOS 네이티브와 `crates/airhand-mobile` 제외)
+- completeness 주장 범위: 데스크톱+프로토콜 범위 (Android/iOS 네이티브와 `crates/rete-mobile` 제외)
 
 ## 9. role_code_paths 실재 대조 (M0-06)
 
@@ -453,11 +453,11 @@ exact 경로 124개는 git 추적 파일 기준으로 실재한다. glob·`...` 
 | client/src-tauri/src/winsvc/ | host.winsvc | 6 | client/src-tauri/src/winsvc/agent.rs |
 | client/src/ | core.ui-shell | 48 | client/src/App.tsx |
 | client/src/lib/ | core.controller | 39 | client/src/lib/ack.ts |
-| crates/airhand-link/src/ | core.link | 25 | crates/airhand-link/src/clock.rs |
-| crates/airhand-link/src/controller/ | core.controller | 6 | crates/airhand-link/src/controller/cursor.rs |
-| crates/airhand-link/src/direct/ | session.direct | 7 | crates/airhand-link/src/direct/controller.rs |
-| crates/airhand-link/src/files/ | clipboard.files | 6 | crates/airhand-link/src/files/fetch.rs |
-| crates/airhand-link/src/host/ | core.host | 10 | crates/airhand-link/src/host/clock.rs |
+| crates/rete-link/src/ | core.link | 25 | crates/rete-link/src/clock.rs |
+| crates/rete-link/src/controller/ | core.controller | 6 | crates/rete-link/src/controller/cursor.rs |
+| crates/rete-link/src/direct/ | session.direct | 7 | crates/rete-link/src/direct/controller.rs |
+| crates/rete-link/src/files/ | clipboard.files | 6 | crates/rete-link/src/files/fetch.rs |
+| crates/rete-link/src/host/ | core.host | 10 | crates/rete-link/src/host/clock.rs |
 | server/src/ | server.relay | 3 | server/src/db_migrate.rs |
 | server/src/broker/ | server.limits, server.relay | 8 | server/src/broker/lock.rs |
 | web/src/ | server.web-console | 8 | web/src/auth.rs |

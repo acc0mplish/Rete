@@ -4,14 +4,21 @@
   PRD-rest appendix F are the normative requirements; this document records
   the M4 implementation decisions, validation rules and remaining open
   decisions.
-- Status: pure core (`crates/airhand-module/src/entitlement/`), adapter
-  (`crates/airhand-entitlement/`), local fixture tool and the desktop client
+- Status: pure core (`crates/rete-module/src/entitlement/`), adapter
+  (`crates/rete-entitlement/`), local fixture tool and the desktop client
   P-256 updater's brand/profile/channel/key-id and asset binding checks are
   implemented. Product decisions accepted on 2026-12-26 are recorded in
   `docs/prd/M2-decision-record.md` (P1-P3, P7, P8, P10; see section 7).
   Hosted issuance is deferred, and release-workflow wiring for white-label
   jobs and several client integration items remain open (not implemented), so
   issue #33 stays open.
+- Rename gate status (2026-12-27): the user-ordered rename gate (`개명 rrgo`)
+  is executed. Active code/documentation paths use `rete-*`; D1 legacy app IDs
+  (`app.airhand.*`, `group.app.airhand.ios`, URL scheme `airhand`, `data_path`
+  `airhand`) and D4 persisted OS identifiers remain legacy. For one major
+  release, legacy `AIRHAND_*` environment variable names and legacy
+  `airhand-*` signing/derived domains are dual-accepted; new `RETE_*`/`rete-*`
+  names take precedence. Final CI evidence is pending.
 
 ## 1. Product token byte format (M4 decision)
 
@@ -35,8 +42,8 @@ The token is a canonical CBOR array of seven elements:
   matching the existing policy issuer key-ID rule. Trusted issuer entries
   carry a public key and key ID; verification rejects an entry whose key ID
   does not match its public key.
-- Signing input: `airhand-entitlement-v1 || 0x00 || u32 BE body_length ||
-  canonical CBOR array(6)` of the six elements before the signature, with the
+- Signing input: `rete-entitlement-v1 || 0x00 || u32 BE body_length ||
+  canonical CBOR array(6)` (legacy `airhand-entitlement-v1` dual-accepted for one major) of the six elements before the signature, with the
   array header rewritten from 7 to 6. Signature algorithm: Ed25519 over that
   byte string.
 - Validity window: `issued <= expires` is required. With a matching target
@@ -100,12 +107,12 @@ The token is a canonical CBOR array of seven elements:
 ## 3. White-label build setting
 
 The brand settings come from one strict JSON document loaded by
-`airhand-entitlement::white_label::load_white_label_config` (64 KiB limit).
+`rete-entitlement::white_label::load_white_label_config` (64 KiB limit).
 Unknown fields at any level are rejected (`deny_unknown_fields`), so the
 branding config cannot add P8-forbidden overrides such as manufacturer,
 license notice, approval screen, warning text, session indicator or
 emergency stop. Schema and validation live in
-`airhand-module::entitlement::white_label`.
+`rete-module::entitlement::white_label`.
 
 ### Fields and validation rules
 
@@ -118,11 +125,11 @@ emergency stop. Schema and validation live in
 | `icon_asset` | Required local asset path. |
 | `logo_asset` | Optional local asset path. |
 | Theme `light`/`dark` palette | `accent`, `background`, `foreground`, `surface`, `on_accent`, `danger`, each `#RRGGBB`. |
-| `bundle_id` | Reverse-DNS style, >= 2 segments, ASCII alnum/hyphen segments, <= 155 bytes; differs from `app.airhand.client`; second segment equals `brand_id` (case-insensitive) so two brands cannot share the same identifier. |
-| `application_id` | Same rules as `bundle_id`, second segment equal to `brand_id`; differs from `app.airhand.android`. |
-| `data_path` | Single `[A-Za-z0-9._-]` name, starts alphanumeric, no trailing `.`, <= 64 chars; differs from `airhand` (case-insensitive); Windows reserved device names rejected; equals `brand_id` or starts with `brand_id` followed only by `_` or `.` (case-insensitive, unambiguous brand boundary). |
-| `service_identifier` | Same single-name rules, <= 128 chars; differs from `Airhand`. |
-| `virtual_device_identifier` | Same single-name rules; differs from `airhand-virtual-display`. |
+| `bundle_id` | Reverse-DNS style, >= 2 segments, ASCII alnum/hyphen segments, <= 155 bytes; differs from legacy D1 `app.airhand.client`; second segment equals `brand_id` (case-insensitive) so two brands cannot share the same identifier. |
+| `application_id` | Same rules as `bundle_id`, second segment equal to `brand_id`; differs from legacy D1 `app.airhand.android`. |
+| `data_path` | Single `[A-Za-z0-9._-]` name, starts alphanumeric, no trailing `.`, <= 64 chars; differs from legacy D1 `airhand` (case-insensitive); Windows reserved device names rejected; equals `brand_id` or starts with `brand_id` followed only by `_` or `.` (case-insensitive, unambiguous brand boundary). |
+| `service_identifier` | Same single-name rules, <= 128 chars; differs from legacy D4 `Airhand` service identifier. |
+| `virtual_device_identifier` | Same single-name rules; differs from legacy D4 `airhand-virtual-display`. |
 | `update_channel` | Exact `{stable|prerelease}-{brand_id}-{profile}`. |
 | `update_asset_name` | Template <= 128 bytes, literal `[A-Za-z0-9._-]` only, containing each `{brand}`, `{profile}`, `{version}`, `{target}` exactly once; no path separators; no adjacent placeholders; `{brand}` and `{profile}` must be bounded by `_`, `.` or an end. |
 | `update_signing_key_id` | 32 hex chars in JSON; non-zero 16-byte key ID. |
@@ -175,14 +182,14 @@ size check cannot bypass the cap.
 ### Client updater wiring (P-256 envelope)
 
 The desktop updater (`client/src-tauri/src/update/`) keeps the existing ECDSA
-P-256 `airhand-update-v1` JSON envelope and base-product behavior intact and
+P-256 JSON envelope and base-product behavior intact (new primary format `rete-update-v1`, legacy `airhand-update-v1` dual-accepted for one major) and
 adds the brand binding checks on top:
 
 - White-label builds embed the single white-label build setting through the
-  build-time env `AIRHAND_WHITE_LABEL_CONFIG` (`build.rs` copies the JSON to
+  build-time env `RETE_WHITE_LABEL_CONFIG` (`build.rs` copies the JSON to
   `OUT_DIR`; the client loads and validates it with
-  `airhand-entitlement::parse_white_label_config_json`). The existing
-  `AIRHAND_UPDATE_PUBLIC_KEY` must be that brand's registered P-256 update
+  `rete-entitlement::parse_white_label_config_json`). The existing
+  `RETE_UPDATE_PUBLIC_KEY` must be that brand's registered P-256 update
   public key. Missing or invalid embedded config or a key/config key-ID
   mismatch fails updates closed (`UpdateProblem::Manifest`).
 - P-256 brand update key ID contract: first 16 bytes of SHA-256 over the raw
@@ -195,7 +202,7 @@ adds the brand binding checks on top:
   updater.
 - Signed manifest schema extension: optional fields `brand_id`, `profile`,
   `channel` and `signing_key_id` inside the same P-256-signed payload
-  (`format` remains `airhand-update-v1`). Branded artifacts must carry all
+  (`format` is `rete-update-v1`; legacy `airhand-update-v1` is dual-accepted for one major). Branded artifacts must carry all
   four; base builds reject any manifest carrying them, so a branded artifact
   cannot install onto the base product. Base payload bytes are unchanged
   (the existing fixture and tests still verify byte-for-byte).
@@ -206,9 +213,9 @@ adds the brand binding checks on top:
   `BrandUpdateTrust::accept`). Cross-brand metadata, asset, profile, channel
   or signing key ID is rejected and maps to `UpdateProblem::Manifest`.
 - The shared `.github/scripts/sign-update.mjs` emits the four brand fields and
-  rendered asset names only when `AIRHAND_WHITE_LABEL_CONFIG` is set; base
+  rendered asset names only when `RETE_WHITE_LABEL_CONFIG` is set; base
   output remains unchanged. Its CLI computes the same key ID from
-  `AIRHAND_UPDATE_PUBLIC_KEY` and rejects a build setting whose
+  `RETE_UPDATE_PUBLIC_KEY` and rejects a build setting whose
   `update_signing_key_id` does not match before signing.
 - Remaining for white-label updates: release-workflow per-brand jobs (config
   file, key secrets, repository/channel selection), brand signing key rotation
@@ -222,15 +229,15 @@ adds the brand binding checks on top:
 
 ## 5. Issuance helper (local fixture tool)
 
-`airhand-entitlement` provides `TokenSigner` and the binary
-`airhand-entitlement-tool`:
+`rete-entitlement` provides `TokenSigner` and the binary
+`rete-entitlement-tool`:
 
 ```text
-airhand-entitlement-tool key-id --seed <64-hex>
-airhand-entitlement-tool sign --seed <64-hex> --target org|device \
+rete-entitlement-tool key-id --seed <64-hex>
+rete-entitlement-tool sign --seed <64-hex> --target org|device \
     --target-id <32-hex> --issued <unix-sec> --expires <unix-sec> --out <path> \
     [--grant ui.branding]
-airhand-entitlement-tool verify --token <path> --now <unix-sec> \
+rete-entitlement-tool verify --token <path> --now <unix-sec> \
     [--org-id <32-hex>] [--device-id <32-hex>] \
     --issuer <key-id-hex>:<pubkey-hex> [--issuer ...]
 ```
@@ -256,7 +263,7 @@ airhand-entitlement-tool verify --token <path> --now <unix-sec> \
   frozen policy-bundle encoding rules, strict shortest-form rejection and
   existing pure-core CBOR decoder without adding dependencies.
 - Signed body array header rewritten to 6 and domain-separated prefix
-  (`airhand-entitlement-v1 || 0x00 || u32 BE length`): matches the existing
+  (`rete-entitlement-v1 || 0x00 || u32 BE length`; legacy `airhand-entitlement-v1` dual-accepted for one major): matches the existing
   approval/policy signing convention, prevents cross-domain signature reuse.
 - Explicit target type byte: prevents ambiguity between organization and
   device ID spaces; a type mismatch is target mismatch.
@@ -279,7 +286,7 @@ airhand-entitlement-tool verify --token <path> --now <unix-sec> \
 - Brand ID bound into bundle/application IDs, data path, service/device
   identifiers, update channel and asset template: implements the appendix F
   coexistence and update-isolation rules as validation errors.
-- Default server is `host[:port]` (matching the base client `AIRHAND_SERVER`
+- Default server is `host[:port]` (matching the base client `RETE_SERVER`
   authority format) rather than a URL with scheme; scheme/path/userinfo are
   rejected to avoid ambiguity with the relay certificate fingerprint settings.
 - White-label update trust registry kept in pure core; the client updater
@@ -343,7 +350,7 @@ accepted remain open in PRD-rest chapter 20.
   as custodian; key material is not committed.
 - Hosted issuance/payment/activation service and account flow: **accepted P8**
   — hosted issuance deferred; M4 uses the local issuance tool
-  (`airhand-entitlement-tool`) plus manual/offline token file distribution.
+  (`rete-entitlement-tool`) plus manual/offline token file distribution.
   Hosted service is not implemented or claimed built.
 - `lifecycle_hooks` `OnEntitlementExpire` dispatch (PRD-1 consumer-free field
   table assigns its first consumer to the M4 product checker): **still open /
@@ -366,8 +373,8 @@ accepted remain open in PRD-rest chapter 20.
   distribution method (local tool, manual/offline token files); **still
   pending implementation**: trusted issuer provisioning, organization/device
   IDs and white-label identifiers in a shipping configuration source (current
-  desktop inputs are `AIRHAND_ENTITLEMENT_*` environment variables and
-  `AIRHAND_WHITE_LABEL_CONFIG`), applying the branded theme palette under an
+  desktop inputs are `RETE_ENTITLEMENT_*` environment variables and
+  `RETE_WHITE_LABEL_CONFIG`), applying the branded theme palette under an
   expired/missing token policy, and per-brand release-workflow jobs (P3
   desktop-first scope).
 - The app-info screen shows `brandId`/`defaultServer` when the desktop
