@@ -68,8 +68,17 @@ impl LifecycleDispatcher {
     }
 
     /// Production dispatcher: frozen seed manifests and a logging sink.
+    ///
+    /// `test-no-terminal` builds omit the full seed table because its
+    /// terminal manifest action strings must stay out of the excluded build.
+    /// All current seeds declare no lifecycle hooks, so the production
+    /// dispatcher has no invocations either way in that test build.
     pub(crate) fn default_host() -> Self {
-        Self::new(seed_manifests(), Arc::new(LogSink))
+        #[cfg(feature = "test-no-terminal")]
+        let manifests = Vec::new();
+        #[cfg(not(feature = "test-no-terminal"))]
+        let manifests = seed_manifests();
+        Self::new(manifests, Arc::new(LogSink))
     }
 
     /// Dispatches one M1 event for `module` and returns the pure result.
