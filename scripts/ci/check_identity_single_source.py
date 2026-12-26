@@ -1,19 +1,29 @@
 #!/usr/bin/env python3
-"""Identifier single-source checker (M2-05).
+"""Identifier single-source checker (M2-05, post-rename gate state).
 
 This checker is registered as the blocking ``identity-single-source`` gate in
 ``scripts/ci/gates.py``. It detects drift between the base build setting
 ``client/build-identity.json`` and the known duplicate or derived identity
-sites:
+sites after the executed M2 rename gate (``docs/prd/M2-decision-record.md``
+D1-D6):
 
-  * validates the strict base identity schema and values,
+  * validates the strict base identity schema and the executed gate values:
+    ``product_name = Rete`` (D1), ``bundle_id = app.airhand.client`` and
+    ``application_id = app.airhand.android`` and ``data_path = airhand``
+    (legacy kept by D1), ``service_identifier = Airhand`` and
+    ``virtual_device_identifier = airhand-virtual-display`` (persisted legacy
+    by D4), and ``update_asset_name = Rete_{version}_{profile}_{target}``
+    (canonical D6 template; legacy ``Airhand_...`` fallbacks remain allowed in
+    updater compatibility code),
   * checks the static Tauri fallback (``productName`` / ``identifier``),
-  * checks the ``BASE_*`` constants in ``white_label.rs``,
+  * checks the ``BASE_*`` constants in ``crates/rete-module``
+    ``white_label.rs``,
   * checks the mobile resolver and web branding base derivation,
   * checks derived iOS App Group / URL scheme / fallback values, Android
     namespace / debug suffix / archive name, runtime update templates,
     update manifest names, installer staging names and release artifact
-    prefixes,
+    prefixes. Updater-derived checks accept the canonical Rete name and the
+    explicit D6 legacy ``Airhand_...`` compatibility aliases/manifests,
   * scans the repository for unexpected hardcoded base product names (including
     fallback/ternary/default, Basic realm, User-Agent, directory and localized
     UI resource forms), data path / URL scheme, service identifier, update
@@ -24,9 +34,10 @@ sites:
 
 Wire-frozen strings (ALPN, Noise/pairing/PAKE/session labels and persisted
 DPAPI entropy) are explicitly allowlisted and reported as frozen rather than
-unexpected. Historical documentation, tests, generated/package-path
-occurrences, localization keys and validated legacy sites are also
-allowlisted with reasons below.
+unexpected. The legacy values that D1/D4 keep, legacy fallback compatibility
+code, historical documentation, tests, generated/package-path occurrences,
+localization keys and validated legacy sites are explicitly allowlisted with
+reasons below; new unexpected Rete/airhand literals still fail ``--check``.
 
 Usage:
   python3 scripts/ci/check_identity_single_source.py [--root PATH]
@@ -67,6 +78,25 @@ BASE_IDENTITY_FIELDS = (
     "update_asset_name",
 )
 BASE_IDENTITY_FIELD_SET = frozenset(BASE_IDENTITY_FIELDS)
+
+# Executed M2 rename gate contract (docs/prd/M2-decision-record.md D1/D4/D6).
+# Fields not listed here (default_server, update_channel_prefix) remain the
+# existing baseline values. D1 keeps the legacy app/bundle/data identifiers,
+# D4 keeps the persisted service/virtual-device legacy values, and D6 makes
+# the Rete profile-qualified template canonical.
+EXPECTED_BASE_IDENTITY_VALUES = {
+    "product_name": "Rete",
+    "bundle_id": "app.airhand.client",
+    "application_id": "app.airhand.android",
+    "data_path": "airhand",
+    "service_identifier": "Airhand",
+    "virtual_device_identifier": "airhand-virtual-display",
+    "default_server": "127.0.0.1:4433",
+    "update_channel_prefix": "stable",
+    "update_asset_name": "Rete_{version}_{profile}_{target}",
+}
+LEGACY_PRODUCT_NAME = "Airhand"
+WHITE_LABEL_REL = "crates/rete-module/src/entitlement/white_label.rs"
 
 # ---------------------------------------------------------------------------
 # Literal scan patterns and explicit allowlist
@@ -258,7 +288,7 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
     AllowlistEntry(
         "white-label-base-constants",
         "validated-site",
-        "crates/airhand-module/src/entitlement/white_label.rs",
+        WHITE_LABEL_REL,
         line_pattern=r"^\s*pub const BASE_",
         reason="BASE_* constants checked against base identity fields",
     ),
@@ -267,10 +297,46 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "validated-site",
         "ios/project.yml",
         line_pattern=(
-            r"^\s*(?:AIRHAND_BUNDLE_ID|AIRHAND_DISPLAY_NAME|AIRHAND_DATA_PATH|"
-            r"APP_GROUP|com\.apple\.security\.application-groups|CFBundleURLSchemes):"
+            r"^\s*(?:(?:AIRHAND|RETE)_BUNDLE_ID|(?:AIRHAND|RETE)_DISPLAY_NAME|"
+            r"(?:AIRHAND|RETE)_DATA_PATH|APP_GROUP|"
+            r"com\.apple\.security\.application-groups|CFBundleURLSchemes):"
         ),
-        reason="iOS fallback values checked against derived base identity",
+        reason="iOS fallback values checked against derived base identity (legacy AIRHAND_* aliases allowed)",
+    ),
+    AllowlistEntry(
+        "tauri-other-display-literals",
+        "d4-persisted-os",
+        "client/src-tauri/tauri.conf.json",
+        line_pattern=r"(?:Airhand|airhand|Rete|rete)",
+        reason="Tauri description/display strings; productName/identifier are validated structurally",
+    ),
+    AllowlistEntry(
+        "desktop-info-plists",
+        "d4-persisted-os",
+        "client/src-tauri/Info.*.plist",
+        line_pattern=r"(?:Airhand|airhand|Rete|rete)",
+        reason="macOS bundle persisted names and usage strings stay compatible through M2",
+    ),
+    AllowlistEntry(
+        "ios-helper-scripts",
+        "d1-legacy",
+        "ios/scripts/*",
+        line_pattern=r"(?:Airhand|airhand|Rete|rete)",
+        reason="iOS build helper scripts consume D1 legacy bundle/data-path values",
+    ),
+    AllowlistEntry(
+        "ios-gitignore-artifacts",
+        "documented-internal",
+        "ios/.gitignore",
+        line_pattern=r"(?:Airhand|airhand)",
+        reason="Ignored legacy Xcode build artifact names",
+    ),
+    AllowlistEntry(
+        "ios-project-legacy-targets",
+        "d4-persisted-os",
+        "ios/project.yml",
+        line_pattern=r"(?:Airhand|airhand|Rete|rete)",
+        reason="iOS Xcode target/source directory names and persisted D1/D4 values; identity key values are structurally validated",
     ),
     AllowlistEntry(
         "ios-sharedstore-group",
@@ -290,7 +356,7 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "ios-shareview-broadcast",
         "validated-site",
         "ios/Airhand/UI/ShareView.swift",
-        line_pattern=r"AirhandBroadcastExtension",
+        line_pattern=r"(?:Airhand|Rete)BroadcastExtension",
         reason="Broadcast extension fallback checked against iOS bundle id",
     ),
     AllowlistEntry(
@@ -311,8 +377,8 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "android-update-template",
         "validated-site",
         "android/app/src/main/java/app/airhand/android/core/Update.kt",
-        line_pattern=r"(?:BASE_TEMPLATE|Airhand-update\.json)",
-        reason="Runtime update template and manifest checked against base identity",
+        line_pattern=r"(?:BASE_TEMPLATE|(?:Airhand|Rete)-update\.json)",
+        reason="Runtime update template and manifest checked against base identity (D6 legacy names allowed)",
     ),
     AllowlistEntry(
         "android-package-path",
@@ -341,42 +407,42 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
     AllowlistEntry(
         "registry-bindings-generated-package",
         "generated",
-        "crates/airhand-module/scripts/generate_registry_bindings.py",
+        "crates/rete-module/scripts/generate_registry_bindings.py",
         literal="application_id",
         line_pattern=r"package app\.airhand\.android\.module",
-        reason="Generated Kotlin binding package path",
+        reason="Generated Kotlin binding package path (rete-module crate)",
     ),
     AllowlistEntry(
         "sign-update-manifest",
         "validated-site",
         ".github/scripts/sign-update.mjs",
         literal="update_manifest",
-        line_pattern=r"Airhand-update\.json",
-        reason="Signed update manifest name checked against base product name",
+        line_pattern=r"(?:Airhand|Rete)-update\.json",
+        reason="Signed update manifest name checked against base product name (D6 legacy manifest allowed)",
     ),
     AllowlistEntry(
         "release-workflow-artifacts",
         "validated-site",
         ".github/workflows/release.yml",
         literal="release_artifact_prefix",
-        line_pattern=r"Airhand_\$\{(?:VERSION|v|version)\}_",
-        reason="Release artifact prefix checked against update_asset_name",
+        line_pattern=r"(?:Airhand|Rete)_\$\{(?:VERSION|v|version)\}_",
+        reason="Release artifact prefix checked against update_asset_name (D6 legacy alias allowed)",
     ),
     AllowlistEntry(
         "desktop-update-manifest",
         "validated-site",
         "client/src-tauri/src/update/install.rs",
         literal="update_manifest",
-        line_pattern=r"Airhand-update\.json",
-        reason="Desktop update manifest name checked against base product name",
+        line_pattern=r"(?:Airhand|Rete)-update\.json",
+        reason="Desktop update manifest name checked against base product name (D6 legacy manifest allowed)",
     ),
     AllowlistEntry(
         "virtual-display-thread-names",
         "documented-internal",
         "client/src-tauri/src/host/virtual_display/*.rs",
         literal="virtual_device_identifier",
-        line_pattern=r"airhand-virtual-display",
-        reason="Process-local thread names and helper report marker; not identity payload",
+        line_pattern=r"(?:airhand|rete)-virtual-display",
+        reason="Persisted D4 virtual-device identifier and legacy helper marker; process-local thread names may be rete-*",
     ),
     AllowlistEntry(
         "frontend-product-fallback",
@@ -384,7 +450,7 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "client/src/lib/app-info.ts",
         literal="product_name",
         line_pattern=r"FALLBACK_PRODUCT_NAME",
-        reason="Frontend fallback literal tracked as legacy duplicate for M2-06",
+        reason="Frontend product-name fallback literal for the executed Rete base",
     ),
     AllowlistEntry(
         "e2e-default-server",
@@ -492,9 +558,18 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "client/src-tauri/gen/*",
         reason="Generated Tauri build identity override",
     ),
-    # Legacy product-name / data-path sites detected by the expanded scan.
-    # Each is a current duplicate of the base identity awaiting the M2 rename;
-    # new literals are not covered and fail --check until updated or added here.
+    # ------------------------------------------------------------------
+    # Explicit legacy allowlist for the executed M2 rename gate.
+    #
+    # D1 keeps app.airhand.* / data_path airhand / URL scheme airhand.
+    # D4 keeps persisted OS identifiers (Windows service/registry/VDD, macOS
+    # helper/device names, FUSE/install paths, single-instance names, DPAPI
+    # entropy). D6 keeps legacy Airhand asset/manifest compatibility in the
+    # updater/release path. Each rule below is path/line scoped with a reason;
+    # new unexpected literals are not covered and still fail --check.
+    # Product-name sites accept either the executed Rete value or the legacy
+    # Airhand value so compatibility/legacy code stays explicit.
+    # ------------------------------------------------------------------
     AllowlistEntry(
         "android-log-tags",
         "documented-internal",
@@ -505,47 +580,45 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
             r'android\.util\.Log\.[A-Za-z]\(\s*"airhand"|'
             r'"airhand", w, h, dpi)'
         ),
-        reason="Android log tags and virtual-display name hardcode legacy lowercase identifier",
+        reason="Android log tags and virtual-display name use legacy lowercase data path identifier",
     ),
     AllowlistEntry(
         "android-clipfiles-product-directory",
         "documented-legacy",
         "android/app/src/main/java/app/airhand/android/core/ClipFiles.kt",
-        literal="product_name",
-        line_pattern=r'"Airhand"',
-        reason="Android clipfile save directory hardcodes legacy product name",
+        line_pattern=r'"(?:Airhand|Rete)"',
+        reason="Android clipfile save directory hardcodes product directory name (Rete or legacy Airhand)",
     ),
     AllowlistEntry(
         "android-clipboard-default-label",
         "documented-legacy",
         "android/app/src/main/java/app/airhand/android/AirhandApp.kt",
-        literal="product_name",
-        line_pattern=r'label:\s*String\s*=\s*"Airhand"',
-        reason="Android clipboard default label hardcodes legacy product name",
+        line_pattern=r'label:\s*String\s*=\s*"(?:Airhand|Rete)"',
+        reason="Android clipboard default label hardcodes product name (Rete or legacy Airhand)",
     ),
     AllowlistEntry(
         "android-update-user-agent",
         "documented-legacy",
         "android/app/src/main/java/app/airhand/android/core/Update.kt",
-        literal="product_name",
-        line_pattern=r'"User-Agent",\s*"Airhand/',
-        reason="Android updater User-Agent template hardcodes legacy product name",
+        line_pattern=r'"User-Agent",\s*"(?:Airhand|Rete)/',
+        reason="Android updater User-Agent template hardcodes product name (Rete or legacy Airhand)",
     ),
     AllowlistEntry(
         "ios-sharedstore-product-sites",
-        "documented-legacy",
+        "d1-legacy",
         "ios/Shared/SharedStore.swift",
-        literal="product_name",
-        line_pattern=r'(?:appendingPathComponent\("Airhand"|isEmpty \? "Airhand")',
-        reason="iOS SharedStore data directory and display-name fallback hardcode legacy product name",
+        line_pattern=(
+            r'(?:appendingPathComponent\("(?:Airhand|Rete)"|'
+            r'isEmpty \? "(?:Airhand|Rete)")'
+        ),
+        reason="D1 keeps iOS shared data subdirectory; display-name fallback uses product name",
     ),
     AllowlistEntry(
         "ios-clipfiles-product-directory",
-        "documented-legacy",
+        "d1-legacy",
         "ios/Airhand/Controller/ClipFiles.swift",
-        literal="product_name",
-        line_pattern=r'appendingPathComponent\("Airhand"',
-        reason="iOS clipfile document directory hardcodes legacy product name",
+        line_pattern=r'appendingPathComponent\("(?:Airhand|Rete)"',
+        reason="D1 keeps iOS shared document subdirectory/name",
     ),
     AllowlistEntry(
         "ios-clipfiles-error-domain",
@@ -559,17 +632,16 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "ios-updater-user-agent",
         "documented-legacy",
         "ios/Airhand/Core/Updater.swift",
-        literal="product_name",
-        line_pattern=r'setValue\("Airhand/',
-        reason="iOS update check User-Agent template hardcodes legacy product name",
+        line_pattern=r'setValue\("(?:Airhand|Rete)/',
+        reason="iOS update check User-Agent template hardcodes product name (Rete or legacy Airhand)",
     ),
     AllowlistEntry(
         "ios-app-model-url-scheme",
-        "validated-site",
+        "d1-legacy",
         "ios/Airhand/Core/AppModel.swift",
         literal="data_path",
         line_pattern=r'url\.scheme\s*==\s*"airhand"',
-        reason="iOS URL scheme checked against base data_path",
+        reason="D1 keeps URL scheme airhand; checked against base data_path",
     ),
     AllowlistEntry(
         "ios-native-log-category",
@@ -583,9 +655,8 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "web-auth-realm",
         "documented-legacy",
         "web/src/auth.rs",
-        literal="product_name",
-        line_pattern=r'(?:Basic realm="Airhand"|"Airhand: password required")',
-        reason="Web console Basic auth realm and error message hardcode legacy product name",
+        line_pattern=r'(?:Basic realm="(?:Airhand|Rete)"|"(?:Airhand|Rete): password required")',
+        reason="Web console Basic auth realm and error message use product name (Rete or legacy Airhand)",
     ),
     AllowlistEntry(
         "web-update-channel-type",
@@ -599,96 +670,179 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "desktop-update-user-agent",
         "documented-legacy",
         "client/src-tauri/src/update/install.rs",
-        literal="product_name",
-        line_pattern=r'"Airhand/\{\}',
-        reason="Desktop update check User-Agent template hardcodes legacy product name",
+        line_pattern=r'"(?:Airhand|Rete)/\{\}',
+        reason="Desktop update check User-Agent template uses product name (Rete or legacy Airhand)",
     ),
     AllowlistEntry(
         "desktop-process-assertion-names",
         "documented-internal",
         "client/src-tauri/src/host/power.rs",
-        literal="product_name",
-        line_pattern=r'"Airhand: ',
-        reason="Power assertion names use legacy product prefix",
+        line_pattern=r'"(?:Airhand|Rete): ',
+        reason="Power assertion names use product prefix (Rete or legacy Airhand)",
     ),
     AllowlistEntry(
         "desktop-host-process-detection",
         "documented-internal",
         "client/src-tauri/src/host/power.rs",
-        literal="product_name",
-        line_pattern=r'contains\("Airhand"\)',
-        reason="Host process detection matches legacy product executable name",
+        line_pattern=r'contains\("(?:Airhand|Rete)"\)',
+        reason="Host process detection matches legacy or Rete product executable name",
     ),
     AllowlistEntry(
         "winsvc-display-name",
         "documented-legacy",
         "client/src-tauri/src/winsvc/*",
-        literal="product_name",
         line_pattern=(
-            r'(?:w!\("Airhand"\)|HSTRING::from\("Airhand"\)|'
-            r'format!\("Airhand: )'
+            r'(?:w!\("(?:Airhand|Rete)"\)|HSTRING::from\("(?:Airhand|Rete)"\)|'
+            r'format!\("(?:Airhand|Rete): |"(?:Airhand|Rete) service)'
         ),
-        reason="Windows service and message-box display names hardcode legacy product name",
+        reason="Windows service and message-box display names use product name (Rete or legacy Airhand)",
+    ),
+    AllowlistEntry(
+        "d4-winsvc-persisted-os",
+        "d4-persisted-os",
+        "client/src-tauri/src/winsvc/*",
+        line_pattern=r"(?:Airhand|airhand)",
+        reason="D4 persisted Windows service/pipe/event/registry/install identifiers stay legacy airhand during M2",
     ),
     AllowlistEntry(
         "desktop-dpapi-description",
         "documented-internal",
         "client/src-tauri/src/config.rs",
-        literal="product_name",
-        line_pattern=r'w!\("Airhand"\)',
-        reason="Windows DPAPI description argument uses legacy product name",
+        line_pattern=r'w!\("(?:Airhand|Rete)"\)',
+        reason="Windows DPAPI description argument uses product name (Rete or legacy Airhand)",
     ),
     AllowlistEntry(
         "desktop-ui-product-literals",
         "documented-legacy",
         "client/src-tauri/src/host/*",
-        literal="product_name",
         line_pattern=(
-            r'(?:w!\("Airhand"\)|APPLICATION_NAME,\s*"Airhand"|'
-            r'EiHandshaker::new\("Airhand"|manufacturer\("Airhand"\)|'
-            r'"TERM_PROGRAM",\s*"Airhand")'
+            r'(?:w!\("(?:Airhand|Rete)"\)|APPLICATION_NAME,\s*"(?:Airhand|Rete)"|'
+            r'EiHandshaker::new\("(?:Airhand|Rete)"|manufacturer\("(?:Airhand|Rete)"\)|'
+            r'"TERM_PROGRAM",\s*"(?:Airhand|Rete)"|'
+            r'Client::connect\("(?:Airhand|Rete)|'
+            r'Stream::new\(&mut self\.context, "(?:Airhand|Rete)|'
+            r'"(?:Airhand|Rete): )'
         ),
-        reason="Desktop host helper names (annotation, PulseAudio, EIS, USB mic, terminal env) hardcode legacy product name",
+        reason="Desktop host helper names (annotation, PulseAudio, EIS, USB mic, terminal env) use product name (Rete or legacy Airhand)",
     ),
     AllowlistEntry(
         "desktop-virtual-display-product-name",
         "documented-legacy",
         "client/src-tauri/src/host/virtual_display/saver/cover.rs",
-        literal="product_name",
-        line_pattern=r'w!\("Airhand"\)',
-        reason="Virtual display privacy saver window title hardcodes legacy product name",
+        line_pattern=r'w!\("(?:Airhand|Rete)"\)',
+        reason="Virtual display privacy saver window title uses product name (Rete or legacy Airhand)",
+    ),
+    AllowlistEntry(
+        "d4-single-instance-names",
+        "d4-persisted-os",
+        "client/src-tauri/src/single_instance.rs",
+        line_pattern=r"(?:Airhand|airhand)",
+        reason="D4 single-instance IPC names stay legacy through M2",
+    ),
+    AllowlistEntry(
+        "d4-clipfiles-os-names",
+        "d4-persisted-os",
+        "client/src-tauri/src/clipfiles/*",
+        line_pattern=r"(?:Airhand|airhand)",
+        reason="D4 FUSE/mount/clipboard/install names stay legacy through M2",
+    ),
+    AllowlistEntry(
+        "d4-awdl-helper-names",
+        "d4-persisted-os",
+        "client/src-tauri/src/awdl/*",
+        line_pattern=r"(?:Airhand|airhand)",
+        reason="D4 macOS AWDL helper label/paths/greeting stay legacy through M2",
+    ),
+    AllowlistEntry(
+        "d4-device-names-mic",
+        "d4-persisted-os",
+        "client/src-tauri/src/host/mic/*",
+        line_pattern=r"(?:Airhand|airhand)",
+        reason="D4 persisted virtual device names (Airhand Microphone) stay legacy through M2",
+    ),
+    AllowlistEntry(
+        "d4-device-names-camera",
+        "d4-persisted-os",
+        "client/src-tauri/src/host/camera.rs",
+        line_pattern=r"(?:Airhand|airhand)",
+        reason="D4 persisted virtual device names (Airhand Camera/Screen) stay legacy through M2",
+    ),
+    AllowlistEntry(
+        "d4-virtual-display-os-names",
+        "d4-persisted-os",
+        "client/src-tauri/src/host/virtual_display/*",
+        line_pattern=r"(?:Airhand|airhand)",
+        reason="D4 persisted Windows VDD registry/device and virtual device identifiers stay legacy through M2",
+    ),
+    AllowlistEntry(
+        "d4-audio-device-names",
+        "d4-persisted-os",
+        "client/src-tauri/src/host/audio/*",
+        line_pattern=r"(?:Airhand|airhand)",
+        reason="D4 persisted audio device/stream names stay legacy through M2",
+    ),
+    AllowlistEntry(
+        "d4-login-item-install-paths",
+        "d4-persisted-os",
+        "client/src-tauri/src/login_item.rs",
+        line_pattern=r"(?:Airhand|airhand)",
+        reason="D4 persisted macOS install/application bundle paths stay legacy through M2",
+    ),
+    AllowlistEntry(
+        "d4-uninstall-legacy-cleanup",
+        "d4-persisted-os",
+        "client/src-tauri/src/uninstall.rs",
+        line_pattern=r"(?:Airhand|airhand)",
+        reason="D4 uninstall cleanup must recognize legacy helper/device/install names",
+    ),
+    AllowlistEntry(
+        "d4-update-install-paths",
+        "d4-persisted-os",
+        "client/src-tauri/src/update/install.rs",
+        line_pattern=r"(?:Airhand|airhand)",
+        reason="D4 Linux install path /usr/bin/airhand and legacy staging names stay compatible",
+    ),
+    AllowlistEntry(
+        "d4-windows-installer-names",
+        "d4-persisted-os",
+        "client/src-tauri/windows/*",
+        line_pattern=r"(?:Airhand|airhand)",
+        reason="D4 Windows installer/service/registry/VDD/uninstall keys stay legacy through M2",
+    ),
+    AllowlistEntry(
+        "d4-linux-installer-paths",
+        "d4-persisted-os",
+        "client/src-tauri/linux/*",
+        line_pattern=r"(?:Airhand|airhand)",
+        reason="D4 Linux package/prerm install path stays legacy through M2",
     ),
     AllowlistEntry(
         "android-icon-generator-product",
         "documented-legacy",
         "android/scripts/gen_icons.py",
-        literal="product_name",
-        line_pattern=r'^\s*text\s*=\s*"Airhand"',
-        reason="Android icon generator fallback label hardcodes legacy product name",
+        line_pattern=r'^\s*text\s*=\s*"(?:Airhand|Rete)"',
+        reason="Android icon generator fallback label uses product name (Rete or legacy Airhand)",
     ),
     AllowlistEntry(
         "frontend-title-fallback",
         "documented-legacy",
         "client/src/components/TitleBar.tsx",
-        literal="product_name",
-        line_pattern=r'web \? .* : "Airhand"',
-        reason="Web title bar fallback hardcodes legacy product name",
+        line_pattern=r'web \? .* : "(?:Airhand|Rete)"',
+        reason="Web title bar fallback uses product name (Rete or legacy Airhand)",
     ),
     AllowlistEntry(
         "frontend-brand-watermark",
         "documented-legacy",
         "client/src/styles.css",
-        literal="product_name",
-        line_pattern=r'content:\s*"Airhand"',
-        reason="CSS brand watermark hardcodes legacy product name",
+        line_pattern=r'content:\s*"(?:Airhand|Rete)"',
+        reason="CSS brand watermark uses product name (Rete or legacy Airhand)",
     ),
     AllowlistEntry(
         "mobile-white-label-staging-dir",
         "documented-legacy",
         "scripts/mobile/white-label-config.mjs",
-        literal="product_name",
-        line_pattern=r'path\.join\(stageRoot, "Airhand"',
-        reason="White-label Xcode staging directory uses legacy product name",
+        line_pattern=r'path\.join\(stageRoot,\s*"(?:Airhand|Rete)"',
+        reason="White-label Xcode staging directory uses product name (Rete or legacy Airhand)",
     ),
     AllowlistEntry(
         "mobile-white-label-reserved-brand-ids",
@@ -704,7 +858,7 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "client/src-tauri/src/lib.rs",
         literal="data_path",
         line_pattern=r'unwrap_or_else\(\|\|\s*"airhand"',
-        reason="Uninstall plan executable-name fallback hardcodes legacy data path",
+        reason="Uninstall plan executable-name fallback uses retained D1 data path",
     ),
     AllowlistEntry(
         "desktop-tray-id",
@@ -712,15 +866,15 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "client/src-tauri/src/tray.rs",
         literal="data_path",
         line_pattern=r'const TRAY_ID:\s*&str\s*=\s*"airhand"',
-        reason="Tray icon identifier uses legacy lowercase identifier",
+        reason="Tray icon identifier uses retained lowercase data path",
     ),
     AllowlistEntry(
         "desktop-clipfiles-fuse-name",
-        "documented-internal",
+        "d4-persisted-os",
         "client/src-tauri/src/clipfiles/linux.rs",
         literal="data_path",
         line_pattern=r'FSName\("airhand"',
-        reason="FUSE filesystem name uses legacy lowercase identifier",
+        reason="D4 FUSE filesystem name stays legacy airhand through M2",
     ),
     AllowlistEntry(
         "desktop-latency-bench-server-name",
@@ -728,36 +882,36 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "client/src-tauri/src/host/session/latency_bench.rs",
         literal="data_path",
         line_pattern=r'const SERVER_NAME:\s*&str\s*=\s*"airhand"',
-        reason="Out-of-line test benchmark module uses base data path as server name",
+        reason="Out-of-line test benchmark module uses retained base data path as server name",
     ),
     AllowlistEntry(
         "audit-storage-path",
-        "documented-legacy",
-        "crates/airhand-audit/src/paths.rs",
+        "compat-migration",
+        "crates/rete-audit/src/paths.rs",
         literal="data_path",
         line_pattern=r'(join\("airhand"\)|const LEGACY_AUDIT_DIRECTORY:\s*&str\s*=\s*"airhand")',
-        reason="Audit storage migration compatibility names legacy airhand directories; default paths use rete",
+        reason="D3 audit migration compatibility names legacy airhand directories; default paths use rete",
     ),
     AllowlistEntry(
         "link-sni-fallback",
         "documented-internal",
-        "crates/airhand-link/src/net.rs",
+        "crates/rete-link/src/net.rs",
         literal="data_path",
         line_pattern=r'"airhand"\.to_string\(\)',
-        reason="IP-address relay SNI fallback uses legacy lowercase identifier",
+        reason="IP-address relay SNI fallback uses retained D1 data path/certificate name",
     ),
     AllowlistEntry(
         "link-direct-server-name",
         "documented-internal",
-        "crates/airhand-link/src/direct/tls.rs",
+        "crates/rete-link/src/direct/tls.rs",
         literal="data_path",
         line_pattern=r'SERVER_NAME:\s*&str\s*=\s*"airhand"',
-        reason="Direct QUIC self-signed certificate name uses legacy lowercase identifier",
+        reason="Direct QUIC self-signed certificate name uses legacy certificate name",
     ),
     AllowlistEntry(
         "mobile-android-log-tag",
         "documented-internal",
-        "crates/airhand-mobile/src/rt.rs",
+        "crates/rete-mobile/src/rt.rs",
         literal="data_path",
         line_pattern=r'__android_log_write.*c"airhand"',
         reason="Android native log tag uses legacy lowercase identifier",
@@ -765,42 +919,48 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
     AllowlistEntry(
         "white-label-reserved-brand-ids",
         "documented-internal",
-        "crates/airhand-module/src/entitlement/white_label.rs",
+        WHITE_LABEL_REL,
         literal="data_path",
         line_pattern=r'^\s*pub const RESERVED_BRAND_IDS',
         reason="Reserved brand id list includes the legacy base data path",
     ),
     AllowlistEntry(
         "rust-package-metadata",
-        "documented-internal",
+        "compat-legacy",
         "*/Cargo.toml",
         literal="data_path",
-        line_pattern=r'^\s*(?:name|default-run)\s*=\s*"airhand"',
-        reason="Rust package/binary metadata uses legacy package name",
+        line_pattern=r'^\s*(?:name|default-run)\s*=\s*"(?:airhand|rete)"',
+        reason="Legacy Rust package/binary metadata may retain the airhand name during compatibility",
+    ),
+    AllowlistEntry(
+        "rust-package-description",
+        "documented-internal",
+        "*/Cargo.toml",
+        literal="service_identifier",
+        line_pattern=r'^\s*description\s*=',
+        reason="Crate description metadata may retain the legacy product word during compatibility",
     ),
     AllowlistEntry(
         "rust-package-lock",
-        "documented-internal",
+        "compat-legacy",
         "*/Cargo.lock",
         literal="data_path",
-        line_pattern=r'^name = "airhand"$',
-        reason="Cargo lock package entry uses legacy package name",
+        line_pattern=r'^name = "(?:airhand|rete)"$',
+        reason="Cargo lock legacy package entry may retain the airhand name during compatibility",
     ),
     AllowlistEntry(
         "rename-readiness-checker",
         "checker",
         "scripts/ci/check_rename_readiness.py",
-        literal="data_path",
-        line_pattern=r'"airhand"',
-        reason="Rename readiness checker defines a pattern for base data path",
+        line_pattern=r"(?:airhand|Airhand|rete|Rete)",
+        reason="Rename readiness checker defines legacy/allowlist patterns",
     ),
     AllowlistEntry(
         "ci-matrix-binary-name",
         "test-dev",
         "scripts/ci/run_matrix_cell.py",
-        literal="data_path",
-        line_pattern=r'"airhand", "airhand\.exe"',
-        reason="CI matrix binary lookup uses legacy package binary name",
+        line_pattern=r'"(?:airhand|rete)"(?:\s*,\s*"(?:airhand|rete)\.exe"|\.exe)',
+        reason="CI matrix binary lookup may retain legacy or new package binary name",
     ),
     AllowlistEntry(
         "server-broker-tests",
@@ -808,12 +968,21 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "server/src/broker/tests.rs",
         reason="Broker tests use base data path as SNI and test host name",
     ),
+    AllowlistEntry(
+        "d6-legacy-asset-manifests",
+        "d6-legacy-compat",
+        "*",
+        line_pattern=(
+            r'(?:Airhand_(?:\$\{|\{version\}|[0-9])|Airhand-update\.json|'
+            r'\.Airhand-(?:update|old)-|Airhand-old-|Airhand-server_)'
+        ),
+        reason="D6 publishes legacy Airhand asset/manifest compatibility names for one major",
+    ),
 ) + (
     AllowlistEntry(
         "ios-l10n-product-strings",
         "documented-legacy",
         "ios/Shared/L10n.swift",
-        literal="product_name",
         line_pattern=(
             r'"(?:data_note|files_failed|files_save|files_saved|'
             r'gamepad_no_driver_windows|gamepad_no_permission|gamepad_screen_unknown|'
@@ -828,13 +997,12 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
             r'update_auto|update_auto_desc|update_available|update_available_pre|'
             r'update_found|update_up_to_date|update_view)"\s*:'
         ),
-        reason="iOS localization entries embed legacy product name; current keys allowlisted for M2 rename",
+        reason="iOS localization entries embed product name (Rete, or legacy Airhand); current keys allowlisted",
     ),
     AllowlistEntry(
         "android-strings-product-entries",
         "documented-legacy",
         "android/app/src/main/res/values*/strings.xml",
-        literal="product_name",
         line_pattern=(
             r'name="(?:a11y_guide_steps|accessibility_description|'
             r'accessibility_label|clip_files_saved|crash_log_notice|crash_log_text|'
@@ -851,13 +1019,12 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
             r'update_problem_conflict|update_proxy_hint|update_restart_note|'
             r'update_up_to_date)"'
         ),
-        reason="Android localization entries embed legacy product name; current keys allowlisted for M2 rename",
+        reason="Android localization entries embed product name (Rete, or legacy Airhand); current keys allowlisted",
     ),
     AllowlistEntry(
         "client-locales-product-entries",
         "documented-legacy",
         "client/src/locales/*.ts",
-        literal="product_name",
         line_pattern=(
             r'"(?:about\.quit|about\.uninstall|about\.uninstallHint|app\.title|'
             r'autostart\.macHint|autostart\.notInstalled|autostart\.serviceHint|'
@@ -876,7 +1043,7 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
             r'update\.proxyHint|update\.restartHint|update\.upToDate|window\.close)"\s*:'
             r'|^\s*(?!(?:"[A-Za-z0-9_.-]+"\s*:))'
         ),
-        reason="Web localization entries embed legacy product name; current keys allowlisted for M2 rename",
+        reason="Web localization entries embed product name (Rete, or legacy Airhand); current keys allowlisted",
     ),
 )
 
@@ -1118,6 +1285,19 @@ def load_base_identity(path: Path) -> tuple[dict | None, list[str]]:
     return validate_base_identity(raw)
 
 
+def expected_base_identity_errors(identity: dict) -> list[str]:
+    """Check the executed rename-gate base identity contract (D1/D4/D6)."""
+    errors: list[str] = []
+    for field_name, expected in EXPECTED_BASE_IDENTITY_VALUES.items():
+        actual = identity.get(field_name)
+        if actual != expected:
+            errors.append(
+                f"base identity: {field_name} {actual!r} does not match "
+                f"executed rename gate value {expected!r}"
+            )
+    return errors
+
+
 def derive_ios_bundle_id(bundle_id: str) -> str:
     segments = bundle_id.split(".")
     if len(segments) >= 2:
@@ -1128,6 +1308,67 @@ def derive_ios_bundle_id(bundle_id: str) -> str:
 
 def derive_app_group(bundle_id: str) -> str:
     return f"group.{derive_ios_bundle_id(bundle_id)}"
+
+
+def _profileless_template(template: str) -> str | None:
+    """Remove the {profile} placeholder and one adjacent separator."""
+    marker = PLACEHOLDER_PROFILE
+    index = template.find(marker)
+    if index == -1:
+        return None
+    if index > 0 and template[index - 1] in "_.":
+        candidate = template[: index - 1] + template[index + len(marker) :]
+    else:
+        after = index + len(marker)
+        if after < len(template) and template[after] in "_.":
+            candidate = template[:index] + template[after + 1 :]
+        else:
+            return None
+    return None if marker in candidate else candidate
+
+
+def accepted_update_asset_templates(identity: dict) -> set[str]:
+    """D6 canonical template plus explicit legacy Airhand/profile-less aliases."""
+    canonical = identity["update_asset_name"]
+    accepted = {canonical}
+    product = identity["product_name"]
+    legacy_variants: list[str] = []
+    if product != LEGACY_PRODUCT_NAME and canonical.startswith(product):
+        legacy_variants.append(
+            LEGACY_PRODUCT_NAME + canonical[len(product) :]
+        )
+    else:
+        legacy_variants.append(canonical)
+    for template in list(legacy_variants):
+        if PLACEHOLDER_PROFILE in template:
+            profileless = _profileless_template(template)
+            if profileless:
+                accepted.add(profileless)
+    accepted.update(legacy_variants)
+    return accepted
+
+
+def accepted_manifest_names(identity: dict) -> set[str]:
+    """D6 canonical Rete manifest plus legacy Airhand compatibility manifest."""
+    product = identity["product_name"]
+    names = {f"{product}-update.json"}
+    if product != LEGACY_PRODUCT_NAME:
+        names.add(f"{LEGACY_PRODUCT_NAME}-update.json")
+    return names
+
+
+def accepted_staged_prefixes(identity: dict, kind: str) -> set[str]:
+    """Update staging prefixes: canonical Rete and D6 legacy Airhand forms."""
+    product = identity["product_name"]
+    if kind == "update":
+        prefixes = {f".{product}-update-"}
+        if product != LEGACY_PRODUCT_NAME:
+            prefixes.add(f".{LEGACY_PRODUCT_NAME}-update-")
+        return prefixes
+    prefixes = {f".{product}-old-"}
+    if product != LEGACY_PRODUCT_NAME:
+        prefixes.add(f".{LEGACY_PRODUCT_NAME}-old-")
+    return prefixes
 
 
 # ---------------------------------------------------------------------------
@@ -1211,7 +1452,7 @@ WHITE_LABEL_BASE_CONST_RE = re.compile(
 
 
 def check_white_label_constants(root: Path, identity: dict) -> tuple[list[str], dict]:
-    rel = "crates/airhand-module/src/entitlement/white_label.rs"
+    rel = WHITE_LABEL_REL
     errors: list[str] = []
     details: dict = {"path": rel}
     text = _read_text(root, rel, errors)
@@ -1384,6 +1625,13 @@ def _yaml_values(text: str, key: str) -> list[str]:
     return [_yaml_scalar(match.group(1)) for match in pattern.finditer(text)]
 
 
+def _yaml_values_any(text: str, keys: tuple[str, ...]) -> list[str]:
+    values: list[str] = []
+    for key in keys:
+        values.extend(_yaml_values(text, key))
+    return values
+
+
 def _yaml_lists(text: str, key: str) -> list[list[str]]:
     pattern = re.compile(rf"^\s*{re.escape(key)}:.*\[([^\]]*)\]", re.M)
     values: list[list[str]] = []
@@ -1410,6 +1658,23 @@ def _check_all_values(
             errors.append(f"{label}: {actual!r} does not match {expected!r}")
 
 
+def _check_all_values_in(
+    errors: list[str],
+    label: str,
+    actual_values: list[str],
+    accepted: set[str],
+    expected: str,
+    *,
+    required: bool = True,
+) -> None:
+    if required and not actual_values:
+        errors.append(f"{label}: not found (expected {expected!r})")
+        return
+    for actual in actual_values:
+        if actual not in accepted:
+            errors.append(f"{label}: {actual!r} does not match {expected!r}")
+
+
 def check_ios_derived(root: Path, identity: dict) -> tuple[list[str], dict]:
     ios_bundle = derive_ios_bundle_id(identity["bundle_id"])
     app_group = derive_app_group(identity["bundle_id"])
@@ -1429,25 +1694,25 @@ def check_ios_derived(root: Path, identity: dict) -> tuple[list[str], dict]:
         _check_all_values(
             errors,
             f"{rel}: AIRHAND_BUNDLE_ID",
-            _yaml_values(text, "AIRHAND_BUNDLE_ID"),
+            _yaml_values_any(text, ("AIRHAND_BUNDLE_ID", "RETE_BUNDLE_ID")),
             ios_bundle,
         )
         _check_all_values(
             errors,
             f"{rel}: AIRHAND_DISPLAY_NAME",
-            _yaml_values(text, "AIRHAND_DISPLAY_NAME"),
+            _yaml_values_any(text, ("AIRHAND_DISPLAY_NAME", "RETE_DISPLAY_NAME")),
             identity["product_name"],
         )
         _check_all_values(
             errors,
             f"{rel}: AIRHAND_DATA_PATH",
-            _yaml_values(text, "AIRHAND_DATA_PATH"),
+            _yaml_values_any(text, ("AIRHAND_DATA_PATH", "RETE_DATA_PATH")),
             identity["data_path"],
         )
         _check_all_values(
             errors,
             f"{rel}: APP_GROUP",
-            _yaml_values(text, "APP_GROUP"),
+            _yaml_values_any(text, ("APP_GROUP", "RETE_APP_GROUP")),
             app_group,
         )
         groups = _yaml_lists(text, "com.apple.security.application-groups")
@@ -1479,7 +1744,7 @@ def check_ios_derived(root: Path, identity: dict) -> tuple[list[str], dict]:
     text = _read_text(root, rel, errors)
     if text is not None:
         match = re.search(
-            r'AirhandAppGroup[\s\S]{0,240}?\?\?\s*"([^"]+)"', text
+            r'(?:Airhand|Rete)AppGroup[\s\S]{0,240}?\?\?\s*"([^"]+)"', text
         )
         if not match:
             errors.append(f"{rel}: App Group fallback not found")
@@ -1507,7 +1772,8 @@ def check_ios_derived(root: Path, identity: dict) -> tuple[list[str], dict]:
     text = _read_text(root, rel, errors)
     if text is not None:
         match = re.search(
-            r'AirhandBroadcastExtension[\s\S]{0,240}?\?\?\s*"([^"]+)"', text
+            r'(?:Airhand|Rete)BroadcastExtension[\s\S]{0,240}?\?\?\s*"([^"]+)"',
+            text,
         )
         expected_broadcast = f"{ios_bundle}.broadcast"
         if not match:
@@ -1525,10 +1791,11 @@ def check_ios_derived(root: Path, identity: dict) -> tuple[list[str], dict]:
     text = _read_text(root, rel, errors)
     if text is not None:
         templates = re.findall(r'static\s+let\s+baseTemplate\s*=\s*"([^"]+)"', text)
-        _check_all_values(
+        _check_all_values_in(
             errors,
             f"{rel}: baseTemplate",
             templates,
+            accepted_update_asset_templates(identity),
             identity["update_asset_name"],
         )
     return errors, details
@@ -1542,6 +1809,7 @@ def _find_manifest_literals(text: str) -> list[str]:
 
 
 def check_android_derived(root: Path, identity: dict) -> tuple[list[str], dict]:
+    manifest_names = accepted_manifest_names(identity)
     manifest_name = f"{identity['product_name']}-update.json"
     errors: list[str] = []
     details: dict = {
@@ -1551,6 +1819,7 @@ def check_android_derived(root: Path, identity: dict) -> tuple[list[str], dict]:
             "archive_name": f"{identity['product_name']}-$appVersion",
             "base_template": identity["update_asset_name"],
             "manifest": manifest_name,
+            "accepted_manifests": sorted(manifest_names),
         }
     }
 
@@ -1590,32 +1859,43 @@ def check_android_derived(root: Path, identity: dict) -> tuple[list[str], dict]:
         templates = re.findall(
             r'const\s+val\s+BASE_TEMPLATE\s*=\s*"([^"]+)"', text
         )
-        _check_all_values(
+        _check_all_values_in(
             errors,
             f"{rel}: BASE_TEMPLATE",
             templates,
+            accepted_update_asset_templates(identity),
             identity["update_asset_name"],
         )
         manifests = _find_manifest_literals(text)
-        _check_all_values(
+        _check_all_values_in(
             errors,
             f"{rel}: update manifest",
             manifests,
+            manifest_names,
             manifest_name,
         )
     return errors, details
 
 
 def check_release_derived(root: Path, identity: dict) -> tuple[list[str], dict]:
+    manifest_names = accepted_manifest_names(identity)
     manifest_name = f"{identity['product_name']}-update.json"
+    product = identity["product_name"]
     expected_prefix = identity["update_asset_name"].split(PLACEHOLDER_VERSION, 1)[0]
-    expected_staged = f".{identity['product_name']}-update-"
-    expected_old = f".{identity['product_name']}-old-"
+    accepted_prefixes = {expected_prefix}
+    if product != LEGACY_PRODUCT_NAME:
+        accepted_prefixes.add(f"{LEGACY_PRODUCT_NAME}_")
+    accepted_staged = accepted_staged_prefixes(identity, "update")
+    accepted_old = accepted_staged_prefixes(identity, "old")
+    expected_staged = f".{product}-update-"
+    expected_old = f".{product}-old-"
     errors: list[str] = []
     details: dict = {
         "expected": {
             "manifest": manifest_name,
+            "accepted_manifests": sorted(manifest_names),
             "artifact_prefix": expected_prefix,
+            "accepted_artifact_prefixes": sorted(accepted_prefixes),
             "staged_prefix": expected_staged,
             "old_prefix": expected_old,
         }
@@ -1625,8 +1905,8 @@ def check_release_derived(root: Path, identity: dict) -> tuple[list[str], dict]:
     text = _read_text(root, rel, errors)
     if text is not None:
         manifests = _find_manifest_literals(text)
-        _check_all_values(
-            errors, f"{rel}: update manifest", manifests, manifest_name
+        _check_all_values_in(
+            errors, f"{rel}: update manifest", manifests, manifest_names, manifest_name
         )
         identity_seen = re.search(
             r'new URL\(\s*"([^"]*build-identity\.json)"\s*,\s*import\.meta\.url\s*\)',
@@ -1645,22 +1925,26 @@ def check_release_derived(root: Path, identity: dict) -> tuple[list[str], dict]:
         client_prefixes = [
             prefix
             for prefix in prefixes
-            if prefix.startswith(identity["product_name"])
+            if prefix.startswith(product)
+            or (
+                product != LEGACY_PRODUCT_NAME
+                and prefix.startswith(LEGACY_PRODUCT_NAME)
+            )
         ]
         details["release_prefixes_seen"] = sorted(set(prefixes))
-        if not client_prefixes:
+        if expected_prefix not in client_prefixes:
             errors.append(
                 f"{rel}: no client artifact prefix matching {expected_prefix!r} found"
             )
         for prefix in client_prefixes:
-            if prefix != expected_prefix:
+            if prefix not in accepted_prefixes:
                 errors.append(
                     f"{rel}: artifact prefix {prefix!r} does not match "
                     f"update_asset_name prefix {expected_prefix!r}"
                 )
         manifests = _find_manifest_literals(text)
         for manifest in manifests:
-            if manifest != manifest_name:
+            if manifest not in manifest_names:
                 errors.append(
                     f"{rel}: update manifest {manifest!r} does not match "
                     f"{manifest_name!r}"
@@ -1670,15 +1954,17 @@ def check_release_derived(root: Path, identity: dict) -> tuple[list[str], dict]:
     text = _read_text(root, rel, errors)
     if text is not None:
         manifests = _find_manifest_literals(text)
-        _check_all_values(
-            errors, f"{rel}: update manifest", manifests, manifest_name
+        _check_all_values_in(
+            errors, f"{rel}: update manifest", manifests, manifest_names, manifest_name
         )
         staged = re.findall(r'const\s+STAGED\s*:\s*&str\s*=\s*"([^"]+)"', text)
-        _check_all_values(
-            errors, f"{rel}: STAGED prefix", staged, expected_staged
+        _check_all_values_in(
+            errors, f"{rel}: STAGED prefix", staged, accepted_staged, expected_staged
         )
         old = re.findall(r'const\s+OLD\s*:\s*&str\s*=\s*"([^"]+)"', text)
-        _check_all_values(errors, f"{rel}: OLD prefix", old, expected_old)
+        _check_all_values_in(
+            errors, f"{rel}: OLD prefix", old, accepted_old, expected_old
+        )
     return errors, details
 
 
@@ -1815,7 +2101,7 @@ def build_literal_patterns(identity: dict) -> tuple[LiteralPattern, ...]:
 
     product_keys = (
         r"(?:fallback[_-]?product[_-]?name|product[_-]?name|"
-        r"(?:base|airhand)[_-]?display[_-]?name|display[_-]?name|"
+        r"(?:base|rete|airhand)[_-]?display[_-]?name|display[_-]?name|"
         r"cfbundledisplayname|app[_-]?name)"
     )
     product_re = re.compile(
@@ -1825,17 +2111,17 @@ def build_literal_patterns(identity: dict) -> tuple[LiteralPattern, ...]:
         + re.escape(product)
         + r'(?![A-Za-z0-9_.-])'
     )
-    # Fallback/ternary/default/realm-style bare literal: `?? "Airhand"`,
-    # `? "Airhand" :`, `: "Airhand"`, `= "Airhand"` (default parameters and
-    # config/realm fields), `{ "Airhand" }`, `return "Airhand"`, or a function
-    # argument such as `appendingPathComponent("Airhand")` / `listOf(..., "Airhand")`.
+    # Fallback/ternary/default/realm-style bare literal: `?? "Rete"`,
+    # `? "Rete" :`, `: "Rete"`, `= "Rete"` (default parameters and
+    # config/realm fields), `{ "Rete" }`, `return "Rete"`, or a function
+    # argument such as `appendingPathComponent("Rete")` / `listOf(..., "Rete")`.
     product_literal_re = re.compile(
         r'(?:\?\?|\?:|[=?:|(,{]|->|\breturn\b|\belse\b)\s*["\']'
         + re.escape(product)
         + r'["\'](?![A-Za-z0-9_-])'
     )
     # Quoted strings that start with the product name (Basic auth realm error
-    # messages, `User-Agent: Airhand/<version> ...` header templates, etc.).
+    # messages, `User-Agent: Rete/<version> ...` header templates, etc.).
     product_prefix_re = re.compile(
         r'["\']' + re.escape(product) + r"(?:/|:)"
     )
@@ -2514,6 +2800,14 @@ def run_preflight(
         result.skipped_due_to_identity_error = True
         return result
     assert values is not None
+    expected_errors = expected_base_identity_errors(values)
+    if expected_errors:
+        base_check.errors.extend(
+            error.replace("base identity:", f"{identity_display}:", 1)
+            for error in expected_errors
+        )
+        result.skipped_due_to_identity_error = True
+        return result
     result.identity = values
     base_check.details = {"path": identity_display, "values": values}
 

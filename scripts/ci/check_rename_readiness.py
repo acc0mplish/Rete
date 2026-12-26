@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """M2 rename readiness preflight checker (PRD-1 0/1, PRD-rest appendix E).
 
-The M2 rename gate replaces the legacy airhand identifiers described in
+The M2 rename gate (executed after 2026-12-27; docs/prd/M2-decision-record.md
+D1-D6) replaces the legacy airhand identifiers described in
 PRD-rest-categories.md appendix E with Rete names. This checker does not
 perform the rename. It:
 
@@ -9,7 +10,22 @@ perform the rename. It:
   * scans the repository for each appendix E identifier category and reports
     occurrence counts plus sample file:line locations (including standalone
     lowercase ``airhand`` tokens used as data paths / URL schemes / cert SANs
-    and the ``airhand-client`` package name),
+    and the ``airhand-client`` package name). Script paths refer to the
+    post-gate ``crates/rete-*`` workspace layout,
+  * separates unallowlisted rename-target occurrences from explicitly
+    allowlisted legacy occurrences accepted by the gate decisions:
+      - D1 legacy app/bundle IDs (``app.airhand.*``,
+        ``group.app.airhand.ios``), URL scheme ``airhand`` and data path
+        ``airhand``,
+      - D4 persisted OS identifiers (Windows service/registry/VDD, macOS
+        helper/device names, FUSE/install paths, single-instance names) and
+        frozen wire/persisted strings,
+      - D6 legacy update asset/manifest compatibility names,
+      - compatibility fallback code (legacy ``AIRHAND_*`` env aliases,
+        ``airhand.*`` build/update settings, dual-accepted ``airhand-*``
+        domains, legacy ``airhand.db`` and audit-path migrations),
+      - historical docs/decision reports, localization zh-track files, test
+        fixtures and checker scripts,
   * reads a bounded binary-detection prefix and streams text files line by
     line instead of loading whole files into memory,
   * skips VCS/cache/dependency directories and only path-specific generated or
@@ -23,9 +39,11 @@ perform the rename. It:
     settings). An unresolved marker takes precedence; a row without unresolved
     markers is resolved and reports its explicit resolution marker when present.
 
-The rename is intentionally not started yet, so remaining airhand occurrences
-are reported as progress and do not fail --check. Missing/unparseable appendix
-E rows and scanner errors do fail.
+Remaining unallowlisted occurrences are reported as progress and do not fail
+``--check``; ``--fail-on-remaining`` fails when any unallowlisted rename-target
+occurrence remains (legacy-allowed occurrences excluded). Missing/unparseable
+appendix E rows and scanner errors always fail. ``--fail-on-unresolved`` fails
+when an appendix E decision marker is unresolved.
 
 Usage:
   python3 scripts/ci/check_rename_readiness.py [--root PATH] [--prd PATH]
@@ -35,6 +53,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -475,6 +494,198 @@ FROZEN_ROW_TARGETS = frozenset(
 )
 
 
+# ---------------------------------------------------------------------------
+# Explicit legacy allowlist for accepted rename-gate exceptions
+# ---------------------------------------------------------------------------
+# The executed rename gate keeps the D1/D4 legacy values below, and one-major
+# compatibility fallbacks remain in code. Each entry is path/category/line
+# scoped so an unallowlisted legacy identifier still counts as a remaining
+# rename target and fails --fail-on-remaining.
+
+
+@dataclass(frozen=True)
+class LegacyAllowlistEntry:
+    """One explicit accepted-legacy rule with a reporting category and reason."""
+
+    id: str
+    category: str
+    reason: str
+    paths: tuple[str, ...] = ()
+    scanner_categories: tuple[str, ...] = ()
+    text_regex: Pattern[str] | None = None
+    line_regex: Pattern[str] | None = None
+
+    def matches(
+        self, rel_path: str, line: str, scanner_category: str, text: str
+    ) -> bool:
+        if self.paths and not any(
+            fnmatch.fnmatchcase(rel_path, pattern) for pattern in self.paths
+        ):
+            return False
+        if self.scanner_categories and scanner_category not in self.scanner_categories:
+            return False
+        if self.text_regex is not None and not self.text_regex.search(text):
+            return False
+        if self.line_regex is not None and not self.line_regex.search(line):
+            return False
+        return True
+
+
+_D4_PERSISTED_OS_PATHS = (
+    "client/src-tauri/src/winsvc/*",
+    "client/src-tauri/src/single_instance.rs",
+    "client/src-tauri/src/clipfiles/*",
+    "client/src-tauri/src/awdl/*",
+    "client/src-tauri/src/host/mic/*",
+    "client/src-tauri/src/host/camera.rs",
+    "client/src-tauri/src/host/virtual_display/*",
+    "client/src-tauri/src/host/audio/*",
+    "client/src-tauri/src/login_item.rs",
+    "client/src-tauri/src/uninstall.rs",
+    "client/src-tauri/src/update/install.rs",
+    "client/src-tauri/windows/*",
+    "client/src-tauri/linux/*",
+)
+
+_LEGACY_DOC_PATHS = ("docs/*", "*.md")
+_LEGACY_FIXTURE_PATHS = (
+    "*/tests/*",
+    "*/test/*",
+    "*/fixtures/*",
+    "*/tests.rs",
+    "scripts/ci/test_*.py",
+    "scripts/ci/check_rename_readiness.py",
+    "scripts/ci/check_identity_single_source.py",
+    "*.test.*",
+    "*Test.kt",
+    "*Tests.swift",
+)
+
+LEGACY_ALLOWLIST: tuple[LegacyAllowlistEntry, ...] = (
+    LegacyAllowlistEntry(
+        id="d1-legacy-app-ids",
+        category="d1-legacy-app-id",
+        reason="D1 keeps app.airhand.* / group.app.airhand.ios through M2",
+        scanner_categories=("app_ids",),
+        text_regex=re.compile(r"(?:^|\.)app\.airhand(?:\.|$)|^airhand\.ios$"),
+    ),
+    LegacyAllowlistEntry(
+        id="d1-standalone-data-path",
+        category="d1-data-path-url-scheme",
+        reason="D1 keeps data_path airhand and URL scheme airhand through M2",
+        scanner_categories=("internal_identifiers",),
+        text_regex=re.compile(r"^airhand$"),
+    ),
+    LegacyAllowlistEntry(
+        id="compat-env-aliases",
+        category="compat-fallback-code",
+        reason="One-major legacy AIRHAND_* env var aliases remain readable",
+        scanner_categories=("env_vars",),
+    ),
+    LegacyAllowlistEntry(
+        id="compat-update-settings",
+        category="compat-fallback-code",
+        reason="D5/D6 legacy airhand.* update settings and Airhand_* asset aliases remain",
+        scanner_categories=("update_settings",),
+    ),
+    LegacyAllowlistEntry(
+        id="compat-build-signing",
+        category="compat-fallback-code",
+        reason="D5 rete.* primary with airhand.*/AIRHAND_* one-major fallback",
+        scanner_categories=("build_signing",),
+    ),
+    LegacyAllowlistEntry(
+        id="compat-domain-dual-accept",
+        category="compat-fallback-code",
+        reason="D4 derived/signing domains keep one-major airhand-* dual acceptance",
+        scanner_categories=("signing_domains",),
+    ),
+    LegacyAllowlistEntry(
+        id="legacy-db-migration",
+        category="legacy-migration",
+        reason="D2 migrates legacy airhand.db once and keeps legacy filename references",
+        scanner_categories=("server_db",),
+    ),
+    LegacyAllowlistEntry(
+        id="legacy-audit-migration",
+        category="legacy-migration",
+        reason="D3 migrates legacy airhand audit paths once",
+        scanner_categories=("audit_paths",),
+    ),
+    LegacyAllowlistEntry(
+        id="compat-db-migrate-code",
+        category="legacy-migration",
+        reason="D2 migration compatibility code names legacy airhand.db/aliases",
+        paths=("server/src/db_migrate.rs", "server/src/main.rs", "server/src/codes.rs"),
+    ),
+    LegacyAllowlistEntry(
+        id="compat-audit-migrate-code",
+        category="legacy-migration",
+        reason="D3 migration compatibility code names legacy airhand audit directories",
+        paths=("crates/rete-audit/src/*",),
+    ),
+    LegacyAllowlistEntry(
+        id="d6-legacy-asset-names",
+        category="d6-legacy-compat",
+        reason="D6 publishes legacy Airhand asset/manifest compatibility names for one major",
+        line_regex=re.compile(
+            r"(?:Airhand_(?:\$\{|\{version\}|[0-9]|update|old)|"
+            r"Airhand-update\.json|\.Airhand-(?:update|old)-|Airhand-old-|"
+            r"Airhand-server_|Airhand-web_)"
+        ),
+    ),
+    LegacyAllowlistEntry(
+        id="d4-persisted-os-identifiers",
+        category="d4-persisted-os",
+        reason="D4 keeps persisted Windows/macOS/Linux service, registry, VDD, helper, device, FUSE and install identifiers legacy",
+        paths=_D4_PERSISTED_OS_PATHS,
+    ),
+    LegacyAllowlistEntry(
+        id="d1-mobile-shared-data-paths",
+        category="d1-legacy-data-path",
+        reason="D1 keeps data_path/URL scheme, iOS shared directories and base-identity consumer compatibility names legacy",
+        paths=(
+            "ios/Shared/SharedStore.swift",
+            "ios/Airhand/Controller/ClipFiles.swift",
+            "ios/project.yml",
+            "ios/scripts/*",
+            "android/app/src/main/java/app/airhand/android/core/ClipFiles.kt",
+            "scripts/mobile/*",
+            "crates/rete-module/src/entitlement/white_label.rs",
+            "crates/rete-link/src/*",
+            "crates/rete-mobile/src/*",
+            "client/build-identity.json",
+            "client/scripts/*",
+            "client/src-tauri/src/lib.rs",
+            "client/src-tauri/src/tray.rs",
+            "client/src-tauri/src/config.rs",
+        ),
+    ),
+    LegacyAllowlistEntry(
+        id="historical-docs",
+        category="historical-doc",
+        reason="Historical PRDs, decision records and migration docs keep legacy identifiers",
+        paths=_LEGACY_DOC_PATHS,
+    ),
+    LegacyAllowlistEntry(
+        id="fixtures-and-checkers",
+        category="test-fixture",
+        reason="Tests, fixtures and checker scripts intentionally assert legacy values",
+        paths=_LEGACY_FIXTURE_PATHS,
+    ),
+    LegacyAllowlistEntry(
+        id="zh-locale-track",
+        category="historical-doc",
+        reason="P13 defers zh locale resource rename to parallel #39 track",
+        paths=(
+            "android/app/src/main/res/values-zh/*",
+            "client/src/locales/zh.ts",
+        ),
+    ),
+)
+LEGACY_ALLOWLIST_BY_ID = {entry.id: entry for entry in LEGACY_ALLOWLIST}
+
+
 @dataclass(frozen=True)
 class DecisionSpec:
     id: str
@@ -654,8 +865,15 @@ class MatchSample:
 class CategoryResult:
     spec: CategorySpec
     count: int = 0
+    remaining_count: int = 0
+    legacy_allowed_count: int = 0
     files: set[str] = field(default_factory=set)
+    remaining_files: set[str] = field(default_factory=set)
+    legacy_files: set[str] = field(default_factory=set)
+    legacy_by_entry: dict[str, int] = field(default_factory=dict)
     samples: list[MatchSample] = field(default_factory=list)
+    remaining_samples: list[MatchSample] = field(default_factory=list)
+    legacy_samples: list[MatchSample] = field(default_factory=list)
 
     def to_json(self) -> dict:
         return {
@@ -666,8 +884,19 @@ class CategoryResult:
             "appendix_rows": list(self.spec.appendix_rows),
             "note": self.spec.note,
             "count": self.count,
+            "remaining_count": self.remaining_count,
+            "legacy_allowed_count": self.legacy_allowed_count,
             "file_count": len(self.files),
+            "remaining_file_count": len(self.remaining_files),
+            "legacy_allowed_file_count": len(self.legacy_files),
+            "legacy_allowlist_hits": dict(sorted(self.legacy_by_entry.items())),
             "samples": [sample.to_json() for sample in self.samples],
+            "remaining_samples": [
+                sample.to_json() for sample in self.remaining_samples
+            ],
+            "legacy_allowed_samples": [
+                sample.to_json() for sample in self.legacy_samples
+            ],
         }
 
 
@@ -727,10 +956,23 @@ def _is_excluded_dir(rel_dir: str, name: str) -> bool:
     return rel_child in EXCLUDED_RELATIVE_DIRS
 
 
+def _legacy_allowlist_entry(
+    rel: str,
+    line: str,
+    candidate: _Candidate,
+    allowlist: tuple[LegacyAllowlistEntry, ...],
+) -> LegacyAllowlistEntry | None:
+    for entry in allowlist:
+        if entry.matches(rel, line, candidate.category, candidate.text):
+            return entry
+    return None
+
+
 def scan_repository(
     root: Path,
     *,
     max_samples: int,
+    allowlist: tuple[LegacyAllowlistEntry, ...] = LEGACY_ALLOWLIST,
 ) -> tuple[dict[str, CategoryResult], int, int, list[str]]:
     results = {spec.id: CategoryResult(spec=spec) for spec in CATEGORY_SPECS}
     errors: list[str] = []
@@ -783,16 +1025,35 @@ def scan_repository(
                                 bucket = results[candidate.category]
                                 bucket.count += 1
                                 bucket.files.add(rel)
+                                sample = MatchSample(
+                                    path=rel,
+                                    line=lineno,
+                                    column=candidate.start + 1,
+                                    text=candidate.text,
+                                    label=candidate.label,
+                                )
                                 if len(bucket.samples) < max_samples:
-                                    bucket.samples.append(
-                                        MatchSample(
-                                            path=rel,
-                                            line=lineno,
-                                            column=candidate.start + 1,
-                                            text=candidate.text,
-                                            label=candidate.label,
-                                        )
+                                    bucket.samples.append(sample)
+                                if bucket.spec.disposition == "frozen":
+                                    # Frozen strings are their own bucket and are
+                                    # not legacy-allowed rename targets.
+                                    continue
+                                allow_entry = _legacy_allowlist_entry(
+                                    rel, line, candidate, allowlist
+                                )
+                                if allow_entry is not None:
+                                    bucket.legacy_allowed_count += 1
+                                    bucket.legacy_files.add(rel)
+                                    bucket.legacy_by_entry[allow_entry.id] = (
+                                        bucket.legacy_by_entry.get(allow_entry.id, 0) + 1
                                     )
+                                    if len(bucket.legacy_samples) < max_samples:
+                                        bucket.legacy_samples.append(sample)
+                                else:
+                                    bucket.remaining_count += 1
+                                    bucket.remaining_files.add(rel)
+                                    if len(bucket.remaining_samples) < max_samples:
+                                        bucket.remaining_samples.append(sample)
             except OSError as exc:
                 errors.append(f"cannot read {path}: {exc}")
     return results, scanned_files, binary_skipped, errors
@@ -900,20 +1161,40 @@ class PreflightResult:
     def summary(self) -> dict:
         rename = [c for c in self.categories.values() if c.spec.disposition == "rename"]
         frozen = [c for c in self.categories.values() if c.spec.disposition == "frozen"]
-        rename_files: set[str] = set()
+        remaining_files: set[str] = set()
+        legacy_files: set[str] = set()
         frozen_files: set[str] = set()
+        legacy_by_entry: dict[str, int] = {}
         for category in rename:
-            rename_files.update(category.files)
+            remaining_files.update(category.remaining_files)
+            legacy_files.update(category.legacy_files)
+            for entry_id, count in category.legacy_by_entry.items():
+                legacy_by_entry[entry_id] = legacy_by_entry.get(entry_id, 0) + count
+        legacy_by_category: dict[str, int] = {}
+        for entry_id, count in legacy_by_entry.items():
+            entry = LEGACY_ALLOWLIST_BY_ID.get(entry_id)
+            category_name = entry.category if entry is not None else "unknown"
+            legacy_by_category[category_name] = (
+                legacy_by_category.get(category_name, 0) + count
+            )
         for category in frozen:
             frozen_files.update(category.files)
         unresolved = [d for d in self.decisions if d.status == "unresolved"]
         return {
             "rename_target_categories_total": len(rename),
             "rename_target_categories_with_remaining": sum(
-                1 for category in rename if category.count > 0
+                1 for category in rename if category.remaining_count > 0
             ),
-            "rename_target_occurrences_remaining": sum(c.count for c in rename),
-            "rename_target_files": len(rename_files),
+            "rename_target_occurrences_remaining": sum(
+                c.remaining_count for c in rename
+            ),
+            "rename_target_files": len(remaining_files),
+            "legacy_allowed_occurrences": sum(
+                c.legacy_allowed_count for c in rename
+            ),
+            "legacy_allowed_files": len(legacy_files),
+            "legacy_allowed_by_entry": dict(sorted(legacy_by_entry.items())),
+            "legacy_allowed_by_category": dict(sorted(legacy_by_category.items())),
             "frozen_wire_categories_total": len(frozen),
             "frozen_wire_categories_with_hits": sum(1 for c in frozen if c.count > 0),
             "frozen_wire_occurrences": sum(c.count for c in frozen),
@@ -955,6 +1236,19 @@ class PreflightResult:
                 for category_id, category in self.categories.items()
             },
             "decisions": [decision.to_json() for decision in self.decisions],
+            "legacy_allowlist": {
+                "entry_count": len(LEGACY_ALLOWLIST),
+                "entries": [
+                    {
+                        "id": entry.id,
+                        "category": entry.category,
+                        "reason": entry.reason,
+                        "paths": list(entry.paths),
+                        "scanner_categories": list(entry.scanner_categories),
+                    }
+                    for entry in LEGACY_ALLOWLIST
+                ],
+            },
             "summary": self.summary(),
             "errors": list(self.errors),
         }
@@ -1016,8 +1310,8 @@ def render_text(result: PreflightResult) -> str:
         lines.append("")
 
     lines.append(
-        "Rename-target categories (airhand occurrences still to replace; "
-        "each match is assigned to one category):"
+        "Rename-target categories (unallowlisted legacy occurrences still to "
+        "replace; legacy-allowed occurrences are reported separately):"
     )
     rename_categories = [
         category
@@ -1029,12 +1323,35 @@ def render_text(result: PreflightResult) -> str:
     for category in rename_categories:
         lines.append(
             f"  [RENAME] {category.spec.id} — {category.spec.title}: "
-            f"{category.count} occurrence(s) in {len(category.files)} file(s)"
+            f"remaining={category.remaining_count} "
+            f"legacy-allowed={category.legacy_allowed_count} "
+            f"total={category.count} across {len(category.files)} file(s)"
         )
-        for sample in category.samples:
+        for sample in category.remaining_samples:
             lines.append(
                 f"      {sample.path}:{sample.line}: {sample.text} [{sample.label}]"
             )
+    lines.append("")
+
+    summary_for_legacy = result.summary()
+    lines.append(
+        "Legacy-allowed accepted gate exceptions (excluded from remaining; "
+        "--fail-on-remaining ignores these):"
+    )
+    legacy_by_category = summary_for_legacy["legacy_allowed_by_category"]
+    if not legacy_by_category:
+        lines.append("  (none)")
+    for category_name, count in legacy_by_category.items():
+        lines.append(
+            f"  [LEGACY-ALLOWED] {category_name}: {count} occurrence(s)"
+        )
+    for entry_id, count in summary_for_legacy["legacy_allowed_by_entry"].items():
+        entry = LEGACY_ALLOWLIST_BY_ID.get(entry_id)
+        reason = entry.reason if entry is not None else "configured allowlist entry"
+        category_name = entry.category if entry is not None else "unknown"
+        lines.append(
+            f"      {entry_id} ({category_name}): {count} — {reason}"
+        )
     lines.append("")
 
     lines.append(
@@ -1094,9 +1411,14 @@ def render_text(result: PreflightResult) -> str:
         f"{summary['rename_target_categories_total']}"
     )
     lines.append(
-        "  rename-target occurrences remaining: "
+        "  rename-target occurrences remaining (unallowlisted): "
         f"{summary['rename_target_occurrences_remaining']} across "
         f"{summary['rename_target_files']} file(s)"
+    )
+    lines.append(
+        "  legacy-allowed accepted occurrences (excluded from remaining): "
+        f"{summary['legacy_allowed_occurrences']} across "
+        f"{summary['legacy_allowed_files']} file(s)"
     )
     lines.append(
         "  frozen-wire occurrences (must NOT change): "
@@ -1118,11 +1440,11 @@ def render_text(result: PreflightResult) -> str:
         mode = "--check " if result.check_mode else ""
         if summary["rename_target_occurrences_remaining"]:
             progress = (
-                f"rename not started: {summary['rename_target_occurrences_remaining']} "
-                "rename-target occurrence(s) remain"
+                "unallowlisted rename-target occurrence(s) remain: "
+                f"{summary['rename_target_occurrences_remaining']}"
             )
         else:
-            progress = "no rename-target occurrences remain"
+            progress = "no unallowlisted rename-target occurrences remain"
         lines.append(
             f"OK: rename readiness preflight passed ({mode}appendix E parsed, "
             f"scan completed, {progress}, "
@@ -1144,9 +1466,9 @@ def main(argv: list[str] | None = None) -> int:
         "--check",
         action="store_true",
         help=(
-            "CI preflight mode: remaining airhand occurrences do not fail while the "
-            "rename is intentionally not started; missing/malformed appendix E rows "
-            "and scanner errors exit 1"
+            "CI preflight mode: remaining unallowlisted airhand occurrences do not "
+            "fail --check; missing/malformed appendix E rows and scanner errors "
+            "exit 1 (use --fail-on-remaining to enforce zero unallowlisted targets)"
         ),
     )
     parser.add_argument(
@@ -1163,7 +1485,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--fail-on-remaining",
         action="store_true",
-        help="exit 1 when any non-frozen rename-target occurrence remains",
+        help=(
+            "exit 1 when any unallowlisted (not legacy-allowed or frozen) "
+            "rename-target occurrence remains"
+        ),
     )
     parser.add_argument(
         "--fail-on-unresolved",
@@ -1200,7 +1525,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.fail_on_remaining and summary["rename_target_occurrences_remaining"] > 0:
         print(
             "FAIL: --fail-on-remaining: "
-            f"{summary['rename_target_occurrences_remaining']} rename-target occurrence(s) remain",
+            f"{summary['rename_target_occurrences_remaining']} unallowlisted "
+            "rename-target occurrence(s) remain (legacy-allowed excluded)",
             file=sys.stderr,
         )
         return 1

@@ -182,12 +182,36 @@ class RepositoryIntegrationTests(RenameReadinessTestBase):
             decisions,
         )
         summary = data["summary"]
-        rename_total = sum(
-            category["count"]
+        rename_remaining = sum(
+            category["remaining_count"]
             for category in data["categories"].values()
             if category["disposition"] == "rename"
         )
-        self.assertEqual(rename_total, summary["rename_target_occurrences_remaining"])
+        legacy_allowed = sum(
+            category["legacy_allowed_count"]
+            for category in data["categories"].values()
+            if category["disposition"] == "rename"
+        )
+        self.assertEqual(rename_remaining, summary["rename_target_occurrences_remaining"])
+        self.assertEqual(legacy_allowed, summary["legacy_allowed_occurrences"])
+        self.assertEqual(
+            legacy_allowed,
+            sum(summary["legacy_allowed_by_entry"].values()),
+        )
+        self.assertGreater(summary["legacy_allowed_occurrences"], 0)
+        legacy_entries = {
+            entry["id"] for entry in data["legacy_allowlist"]["entries"]
+        }
+        for expected_entry in (
+            "d1-legacy-app-ids",
+            "d1-standalone-data-path",
+            "d4-persisted-os-identifiers",
+            "compat-env-aliases",
+            "compat-domain-dual-accept",
+            "legacy-db-migration",
+            "legacy-audit-migration",
+        ):
+            self.assertIn(expected_entry, legacy_entries)
         self.assertEqual(summary["appendix_rows_parsed"], 13)
         self.assertEqual(summary["unresolved_decision_count"], 0)
         self.assertEqual(summary["unresolved_decision_total"], 5)
@@ -200,24 +224,24 @@ class FixtureScanTests(RenameReadinessTestBase):
                 '{"productName":"Airhand","identifier":"app.airhand.client"}\n'
             ),
             "client/src/locales/en.ts": '"app.title": "Airhand",\n',
-            "crates/airhand-proto/Cargo.toml": 'name = "airhand-proto"\n',
+            "crates/rete-proto/Cargo.toml": 'name = "airhand-proto"\n',
             "client/src-tauri/Cargo.toml": 'name = "airhand"\n',
             "server/src/main.rs": (
                 'let db = "airhand.db";\n'
                 'let env = "AIRHAND_SERVER";\n'
             ),
-            "crates/airhand-approval/src/lib.rs": (
+            "crates/rete-approval/src/lib.rs": (
                 'pub const DOMAIN: &str = "airhand-approval-v1";\n'
             ),
-            "crates/airhand-proto/src/lib.rs": (
+            "crates/rete-proto/src/lib.rs": (
                 'pub const ALPN: &[u8] = b"airhand/1";\n'
                 'pub const DIRECT: &[u8] = b"airhand-direct/1";\n'
             ),
-            "crates/airhand-proto/src/handshake.rs": (
+            "crates/rete-proto/src/handshake.rs": (
                 'let p = b"airhand e2e 9";\n'
                 'let q = b"airhand pairing 9";\n'
             ),
-            "crates/airhand-audit/src/paths.rs": (
+            "crates/rete-audit/src/paths.rs": (
                 'const LOG: &str = "/var/lib/airhand/audit.log";\n'
             ),
             "client/src-tauri/src/single_instance.rs": (
@@ -307,17 +331,44 @@ class FixtureScanTests(RenameReadinessTestBase):
         self.assertIn("airhand.updateRepo", update_texts)
         self.assertIn("Airhand_1.2.3_macos-arm64.dmg", update_texts)
 
+        self.assertEqual(categories["app_ids"]["remaining_count"], 0)
+        self.assertEqual(categories["app_ids"]["legacy_allowed_count"], 1)
+        self.assertEqual(categories["product_name_ui"]["remaining_count"], 2)
+        self.assertEqual(categories["rust_packages"]["remaining_count"], 2)
+        self.assertEqual(categories["env_vars"]["remaining_count"], 0)
+        self.assertEqual(categories["env_vars"]["legacy_allowed_count"], 2)
+        self.assertEqual(categories["server_db"]["legacy_allowed_count"], 1)
+        self.assertEqual(categories["signing_domains"]["legacy_allowed_count"], 1)
+        self.assertEqual(categories["audit_paths"]["legacy_allowed_count"], 1)
+        self.assertEqual(categories["internal_identifiers"]["legacy_allowed_count"], 2)
+        self.assertEqual(categories["update_settings"]["legacy_allowed_count"], 3)
+        self.assertEqual(categories["build_signing"]["legacy_allowed_count"], 1)
+
         summary = data["summary"]
         self.assertEqual(
             summary["rename_target_occurrences_remaining"],
             sum(
-                category["count"]
+                category["remaining_count"]
                 for category in categories.values()
                 if category["disposition"] == "rename"
             ),
         )
+        self.assertEqual(summary["rename_target_occurrences_remaining"], 4)
+        self.assertEqual(
+            summary["legacy_allowed_occurrences"],
+            sum(
+                category["legacy_allowed_count"]
+                for category in categories.values()
+                if category["disposition"] == "rename"
+            ),
+        )
+        self.assertEqual(summary["legacy_allowed_occurrences"], 12)
+        self.assertIn("d1-legacy-app-id", summary["legacy_allowed_by_category"])
+        self.assertIn("compat-fallback-code", summary["legacy_allowed_by_category"])
+        self.assertIn("legacy-migration", summary["legacy_allowed_by_category"])
+        self.assertIn("d4-persisted-os", summary["legacy_allowed_by_category"])
         self.assertEqual(summary["frozen_wire_occurrences"], 4)
-        self.assertEqual(summary["rename_target_categories_with_remaining"], 10)
+        self.assertEqual(summary["rename_target_categories_with_remaining"], 2)
         self.assertEqual(summary["rename_target_categories_total"], 10)
 
     def test_frozen_strings_are_not_rename_targets(self) -> None:
@@ -513,7 +564,7 @@ class FixtureScanTests(RenameReadinessTestBase):
         root, prd = self.make_fixture(
             files={
                 "client/src-tauri/tauri.conf.json": '{"productName":"Airhand"}\n',
-                "crates/airhand-proto/Cargo.toml": 'name = "airhand-proto"\n',
+                "crates/rete-proto/Cargo.toml": 'name = "airhand-proto"\n',
             },
             unresolved=True,
         )
@@ -523,10 +574,13 @@ class FixtureScanTests(RenameReadinessTestBase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("OK: rename readiness preflight passed", proc.stdout)
         self.assertIn("--check", proc.stdout)
-        self.assertIn("rename not started", proc.stdout)
+        self.assertIn("unallowlisted rename-target occurrence(s) remain: 2", proc.stdout)
         self.assertIn("UNRESOLVED", proc.stdout)
         self.assertIn("Frozen strings (must NOT change", proc.stdout)
-        self.assertIn("rename-target occurrences remaining: 2", proc.stdout)
+        self.assertIn("Legacy-allowed accepted gate exceptions", proc.stdout)
+        self.assertIn(
+            "rename-target occurrences remaining (unallowlisted): 2", proc.stdout
+        )
 
         fail_remaining = self.run_script(
             "--root", str(root), "--prd", str(prd), "--check", "--fail-on-remaining"
@@ -551,7 +605,126 @@ class FixtureScanTests(RenameReadinessTestBase):
             "--fail-on-unresolved",
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("no rename-target occurrences remain", proc.stdout)
+        self.assertIn("no unallowlisted rename-target occurrences remain", proc.stdout)
+
+
+class LegacyAllowlistTests(RenameReadinessTestBase):
+    def test_allowlisted_legacy_is_excluded_but_unallowlisted_still_reports(self) -> None:
+        files = {
+            "client/src-tauri/tauri.conf.json": (
+                '{"productName":"Rete","identifier":"app.airhand.client"}\n'
+            ),
+            "client/src-tauri/src/winsvc/mod.rs": (
+                'const SERVICE: &str = "Airhand";\n'
+                'const QUIT: &str = r"Local\\Airhand.Quit";\n'
+            ),
+            "server/src/main.rs": (
+                'let db = "airhand.db";\n'
+                'let env = "AIRHAND_SERVER";\n'
+                'let domain = "airhand-approval-v1";\n'
+                'let data = "airhand";\n'
+            ),
+            "src/unallowlisted.rs": (
+                'const PRODUCT: &str = "Airhand";\n'
+                'const PACKAGE: &str = "airhand-proto";\n'
+            ),
+        }
+        root, prd = self.make_fixture(files=files, unresolved=False)
+        proc, data = self.run_fixture_json(root, prd, "--check")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(data["ok"], data["errors"])
+        categories = data["categories"]
+        self.assertEqual(categories["product_name_ui"]["remaining_count"], 1)
+        self.assertEqual(categories["product_name_ui"]["legacy_allowed_count"], 2)
+        self.assertEqual(categories["rust_packages"]["remaining_count"], 1)
+        self.assertEqual(categories["app_ids"]["remaining_count"], 0)
+        self.assertEqual(categories["app_ids"]["legacy_allowed_count"], 1)
+        self.assertEqual(categories["env_vars"]["remaining_count"], 0)
+        self.assertEqual(categories["env_vars"]["legacy_allowed_count"], 1)
+        self.assertEqual(categories["server_db"]["remaining_count"], 0)
+        self.assertEqual(categories["signing_domains"]["remaining_count"], 0)
+        self.assertEqual(categories["internal_identifiers"]["remaining_count"], 0)
+        self.assertEqual(categories["internal_identifiers"]["legacy_allowed_count"], 1)
+        summary = data["summary"]
+        self.assertEqual(summary["rename_target_occurrences_remaining"], 2)
+        self.assertEqual(summary["rename_target_files"], 1)
+        self.assertEqual(summary["legacy_allowed_occurrences"], 7)
+        self.assertEqual(summary["rename_target_categories_with_remaining"], 2)
+        self.assertIn("d4-persisted-os", summary["legacy_allowed_by_category"])
+        self.assertIn("d1-legacy-app-id", summary["legacy_allowed_by_category"])
+        self.assertIn("compat-fallback-code", summary["legacy_allowed_by_category"])
+        self.assertIn("legacy-migration", summary["legacy_allowed_by_category"])
+
+        text = self.run_script(
+            "--root", str(root), "--prd", str(prd), "--check", "--max-samples", "5"
+        )
+        self.assertEqual(text.returncode, 0, text.stdout + text.stderr)
+        self.assertIn("unallowlisted rename-target occurrence(s) remain: 2", text.stdout)
+        self.assertIn("LEGACY-ALLOWED", text.stdout)
+        self.assertIn("src/unallowlisted.rs", text.stdout)
+
+        fail_remaining = self.run_script(
+            "--root", str(root), "--prd", str(prd), "--check", "--fail-on-remaining"
+        )
+        self.assertNotEqual(fail_remaining.returncode, 0)
+        self.assertIn("FAIL: --fail-on-remaining", fail_remaining.stderr)
+        self.assertIn("legacy-allowed excluded", fail_remaining.stderr)
+
+    def test_fail_on_remaining_passes_when_only_allowlisted_legacy_remains(self) -> None:
+        files = {
+            "client/src-tauri/tauri.conf.json": (
+                '{"productName":"Rete","identifier":"app.airhand.client"}\n'
+            ),
+            "client/src-tauri/src/winsvc/mod.rs": 'const SERVICE: &str = "Airhand";\n',
+            "server/src/main.rs": (
+                'let db = "airhand.db";\n'
+                'let env = "AIRHAND_SERVER";\n'
+                'let data = "airhand";\n'
+            ),
+            "crates/rete-proto/src/lib.rs": (
+                'pub const ALPN: &[u8] = b"airhand/1";\n'
+            ),
+        }
+        root, prd = self.make_fixture(files=files, unresolved=False)
+        proc, data = self.run_fixture_json(
+            root, prd, "--check", "--fail-on-remaining"
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(data["ok"], data["errors"])
+        summary = data["summary"]
+        self.assertEqual(summary["rename_target_occurrences_remaining"], 0)
+        self.assertGreater(summary["legacy_allowed_occurrences"], 0)
+        self.assertEqual(summary["frozen_wire_occurrences"], 1)
+        self.assertIn(
+            "no unallowlisted rename-target occurrences remain",
+            self.run_script(
+                "--root", str(root), "--prd", str(prd), "--check"
+            ).stdout,
+        )
+
+    def test_same_legacy_literal_is_path_scoped_by_allowlist(self) -> None:
+        files = {
+            "client/src-tauri/src/winsvc/mod.rs": 'const X: &str = "Airhand";\n',
+            "src/other.rs": 'const X: &str = "Airhand";\n',
+        }
+        root, _ = self.make_fixture(files=files, unresolved=False)
+        categories, scanned_files, _binary, errors = checker.scan_repository(
+            root, max_samples=5
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(scanned_files, 2)
+        self.assertEqual(categories["product_name_ui"].remaining_count, 1)
+        self.assertEqual(categories["product_name_ui"].legacy_allowed_count, 1)
+        remaining_paths = {
+            sample.path
+            for sample in categories["product_name_ui"].remaining_samples
+        }
+        legacy_paths = {
+            sample.path
+            for sample in categories["product_name_ui"].legacy_samples
+        }
+        self.assertEqual(remaining_paths, {"src/other.rs"})
+        self.assertEqual(legacy_paths, {"client/src-tauri/src/winsvc/mod.rs"})
 
 
 class AppendixValidationTests(RenameReadinessTestBase):
