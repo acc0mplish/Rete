@@ -16,6 +16,8 @@
 //! * [`grant`]: persistent single-use grant consumption ledger.
 //! * [`paths`]: frozen Windows/macOS/Linux system and user-profile storage
 //!   paths and permission specification.
+//! * [`migrate`]: one-time copy/move migration of `audit.log`, `grants.log`
+//!   and lock state between legacy and new storage paths.
 //! * [`lock`]: exclusive lock file and 60-second dead-holder stale reclaim.
 //! * [`fail_closed`]: fail-closed hook calling terminal kill, mic lease
 //!   release and files session end on audit failure.
@@ -33,6 +35,7 @@ pub mod error;
 pub mod fail_closed;
 pub mod grant;
 pub mod lock;
+pub mod migrate;
 pub mod paths;
 pub mod rate_limit;
 pub mod record;
@@ -59,6 +62,10 @@ pub use grant::{
     CancelVerdict, GrantConsumption, GrantLedger, GrantLedgerConfig, GrantStatus, GrantVerdict,
 };
 pub use lock::{AuditLock, STALE_LOCK_AFTER_SECS};
+pub use migrate::{
+    ConflictPolicy, FileMigration, MigrationMode, MigrationOptions, MigrationReport,
+    MigrationStatus, migrate_audit_directories, migrate_audit_storage,
+};
 pub use paths::{
     AuditPlatform, AuditScope, PathRoots, PermissionSpec, WindowsAccess, audit_lock_path,
     default_audit_path, grant_ledger_path, permission_spec, resolve_audit_log_path,

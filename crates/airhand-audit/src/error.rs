@@ -65,6 +65,13 @@ pub enum AuditError {
     /// The grant ledger rejected a malformed record.
     #[error("grant ledger is corrupt: {0}")]
     GrantCorrupt(String),
+    /// Both legacy and destination audit storage exist while the migration
+    /// conflict policy is fail.
+    #[error("audit storage migration conflict: {0}")]
+    MigrationConflict(String),
+    /// Audit storage migration could not be completed safely.
+    #[error("audit storage migration failed: {0}")]
+    Migration(String),
     /// The record was appended and fsynced, but the post-append retention or
     /// capacity step failed.
     ///
@@ -159,7 +166,10 @@ impl AuditError {
                     recovery: None,
                 }
             }
-            AuditError::InvalidRecord(_) | AuditError::Path(_) => FailureGuidance {
+            AuditError::InvalidRecord(_)
+            | AuditError::Path(_)
+            | AuditError::MigrationConflict(_)
+            | AuditError::Migration(_) => FailureGuidance {
                 kind: AuditFailureKind::Other,
                 recovery: None,
             },
