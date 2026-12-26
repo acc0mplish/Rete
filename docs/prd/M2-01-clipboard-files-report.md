@@ -3,30 +3,30 @@
 - 작성일: 2026-12-26
 - 기준 스냅샷: `47bddbe` (main; worktree 격리 브랜치)
 - 범위: `docs/prd/M2-issues.md` M2-01, `docs/prd/PRD-3-policy-entitlement.md` 15장 마지막 단락·16장 M1/M2 행, `docs/prd/M1-gate-report.md`, `PRD-1` 7장, `PRD-2` 8장·부록 C/G/I
-- 성격: M2 확산 전제 검증 보고서. 다른 `docs/prd/` 문서와 M2 이슈 본문은 수정하지 않았고, main에서 W1/M2-E01이 정합한다.
+- 성격: M2 확산 전제 검증 보고서. main 통합에서 `M1-gate-report.md`·`M2-decision-record.md`와 문구를 정합했다.
 
 ## 1. 최종 판정 요약
 
 - **clipboard.files 프레임 검증: 통과(코드·테스트 증거 기준)**. 매니페스트/시드 등록, 세션 모드 게이트(Desktop/Application/Extension 허용, Terminal/ViewOnly/DeviceAction/ModuleStandalone 금지), capability 광고와 비활성 비트, blind 요청 거부 의미론(`ModuleRefusal` + `offer.ready()`), 정책·승인·감사 수직 절편, bulk 파일 전송 경로, 테스트 빌드/산출물 공유 의존성 분류, M0-25 chunk/module route 경계를 확인했고 누락된 집중 테스트와 호스트 경로 정책/승인/감사 연결을 추가했다.
-- **M1 게이트 선행 조건: accepted decision 기준 충족으로 처리**. 작업 지시에 따라 수용된 결정(#35 옵션 A 수용, lifecycle hooks 옵션 A 수용, M1 gate report는 W1이 갱신)을 전제로 한다. 다만 현재 브랜치의 `docs/prd/M1-gate-report.md` 사본은 W1 갱신 전 스냅샷(`165daa0`)이며, 본 보고서는 그 문서의 판정·증거를 인용하고 accepted decision으로 선행 조건을 닫는다. main 병합 시 W1 갱신본과 문구를 재대조한다.
+- **M1 게이트 선행 조건: 충족**. main 통합 후 `docs/prd/M1-gate-report.md`는 2026-12-26 수락 결정(#35 A, lifecycle seed hooks A)과 CI run `51929584049`(`165daa0` green, 19/19 셀)을 근거로 **M1 완료(2026-12-26)**로 확정됐다. 결정 상세는 `docs/prd/M2-decision-record.md`에 있고, 본 보고서는 그 최종 판정과 증거를 인용한다. 프로덕션 승인 서버·HTTP binding은 M1 범위 밖 후속이다.
 - **CI/전체 매트릭스: 일부 미실행**. worktree에서 `cargo test -p airhand-module`, `cargo test -p airhand-proto`, `cargo test -p airhand-link --lib`, client `cargo test --manifest-path client/src-tauri/Cargo.toml --lib`, M0-17 harness 테스트, profile matrix 계약 검증은 실제 실행해 통과했다. 전체 `cargo test --workspace`, 19셀 실제 빌드/아티팩트 번들, `scripts/ci/run_gates.py`, `cd client && npm test`(worktree에 `node_modules`/`riv_web.wasm` 없음)는 미실행이며 CI 증거가 필요하다(6장).
 
 ## 2. M1 게이트 선행 조건 대조
 
-기준 문서 `docs/prd/M1-gate-report.md`(스냅샷 `165daa0`)와 accepted decision을 구분해 기록한다.
+기준 문서 `docs/prd/M1-gate-report.md`(최종 판정 M1 완료, 스냅샷 `165daa0`)와 `docs/prd/M2-decision-record.md`를 대조한다.
 
 | 항목 | 기준선 기록 | M2-01 처리 |
 |---|---|---|
-| PRD-3 15장 수용 기준(terminal·mic) | `M1-gate-report.md` 3.1·3.2: 충족. 정책·승인·감사 vertical slice, terminal/mic 수정, rate cap 선언·런타임 강제, 미드세션 토글·Extension parity 구현·테스트 | accepted decision 전제로 충족 인용. 본 PR은 terminal/mic 경로를 변경하지 않고 기존 테스트를 유지했다. |
+| PRD-3 15장 수용 기준(terminal·mic) | `M1-gate-report.md` 3.1·3.2: 충족. 정책·승인·감사 vertical slice, terminal/mic 수정, rate cap 선언·런타임 강제, 미드세션 토글·Extension parity 구현·테스트 | M1-gate-report 최종 판정에서 충족으로 확정. 본 PR은 terminal/mic 경로를 변경하지 않고 기존 테스트를 유지했다. |
 | agent 빌드 검사 0건 | CI run [51929584049](https://github.com/acc0mplish/Rete/actions/runs/51929584049) `m0-17-final-matrix`: `agent-windows/macos/linux` criterion 1–4 pass, `excluded artifacts 0` | M1 보고서 4.1 인용. 19셀 재실행은 CI 증거 필요(6장). |
 | controller 빌드 검사 0건 | 같은 run: `controller-windows/macos/linux` criterion 1–4 pass, `excluded artifacts 0` | 동일. |
 | 테스트 빌드 6셀 | 같은 run: `test-no-terminal-*`·`test-no-mic-*` 6셀 criterion 1–4 pass, `excluded artifacts 0`; 요약 `cells=19, pass=19, fail=0, deferred_fail=0, gate_cells=6, gate_pass=6` | 동일. 본 PR의 M0-17 harness 테스트도 통과(4장). |
-| #35 원격 승인 채널 | 기준 스냅샷의 `M1-gate-report.md`는 결정 제안 수용 전·미통과(부분 충족)로 기록 | **accepted decision: #35 옵션 A 수용**(설정된 외부 endpoint + `ApprovalTransport` + fixture, 프로덕션 서버·HTTP binding 보류; `docs/prd/M1-approval-org-server-decision.md` 제안). PRD-rest 20장 원문 정합은 W1/M2-E01 소유이며 본 보고서는 결정 기록만 인용한다. |
-| lifecycle hooks seed 선언 부재 | 기준 61종 seed `lifecycle_hooks` 모두 빈 목록, pure dispatch(`crates/airhand-module/src/lifecycle.rs`)·host 연결(`client/src-tauri/src/host/lifecycle.rs`)은 존재, 프로덕션 invocation 0건 | **accepted decision: lifecycle hooks 옵션 A 수용**을 선행 조건으로 인용. seed 선언·프로덕션 invocation 통합은 M2-03 입력으로 유지한다(본 PR은 seed를 수정하지 않음). |
+| #35 원격 승인 채널 | `M1-gate-report.md` 최종 판정에서 #35 A 수락으로 해소 | **결정(2026-12-26, D35 #35 A)**: 설정된 외부 endpoint + `ApprovalTransport` + fixture가 M1 조직 서버 실체이며 프로덕션 서버·HTTP binding은 M1 범위 밖 후속(`docs/prd/M1-approval-org-server-decision.md` ACCEPTED, PRD-rest 20장 정합). 프로덕션 서버 구현 완료를 주장하지 않는다. |
+| lifecycle hooks seed 선언 부재 | 61종 seed `lifecycle_hooks`는 모두 빈 목록, pure dispatch(`crates/airhand-module/src/lifecycle.rs`)·host 연결(`client/src-tauri/src/host/lifecycle.rs`) 존재, 프로덕션 invocation 0건 | **결정(2026-12-26, D7 lifecycle A)**: M1은 dispatch·host 배선으로 충족 처리하고 61종 seed 선언·프로덕션 invocation 통합은 M2-03 입력으로 유지한다(본 PR은 seed를 수정하지 않음). M1-gate-report도 같은 결정으로 M1 완료 처리. |
 | 운영 피드 경계·`airhand-core` | M1-R3·M1-R4 참고 공백 기록 | M2-01 clipboard.files 프레임 차단 사유 아님. M1 보고서와 동일하게 잔여로 유지. |
 
 - CI run `51929584049`는 `165daa0` 기준 success(green, attempt 2)이며 `CI gates` 13개 상시 게이트, Rust workspace tests(992 passed), client tests(325 passed)가 통과했다고 M1 보고서 4.1·4.3에 기록되어 있다.
-- accepted decision과 기준 문서의 차이: 본 브랜치 base에서 `docs/prd/M1-gate-report.md`는 아직 "게이트 조건 충족, M1 완료 선언 보류(부분 충족)" 문구다. W1 갱신이 main에 반영되면 이 보고서 1·2장의 "accepted decision 기준" 문구와 M1 보고서 판정을 하나로 맞춘다.
+- main 통합 정합: `docs/prd/M1-gate-report.md` 최종 판정·`docs/prd/M2-decision-record.md`와 이 보고서 1·2장 문구를 일치시켰다. CI run `51929584049` 당시 상시 게이트는 13개였고, 이후 W4가 `identity-single-source`를 승격해 현재 denominator는 14개다(본 PR의 CI 게이트 실행은 후속 CI 증거).
 
 ## 3. clipboard.files 프레임 증거 대조
 
@@ -99,7 +99,7 @@ PRD-3 15장 마지막 단락: 두 파일럿(terminal·mic)으로 검증되지 �
 
 ## 7. 잔여 공백·차단·CI 증거 필요 항목
 
-1. **M1 게이트 보고서 정합(W1 소유)**: 본 브랜치의 `docs/prd/M1-gate-report.md`는 W1 갱신 전 문구(미통과·부분 충족)를 담고 있다. accepted decision(#35 옵션 A, lifecycle hooks 옵션 A, M1 gate report W1 갱신)을 main에서 반영·대조해야 한다. PRD-rest 20장 조직 서버 실체 원문 정합은 W1/M2-E01 소유다.
+1. **M1 게이트 보고서 정합(해소)**: main 통합 후 `docs/prd/M1-gate-report.md` 최종 판정(M1 완료)과 `docs/prd/M2-decision-record.md`, PRD-rest 20장 조직 서버 실체 결정을 대조해 본 보고서 1·2장과 일치시켰다.
 2. **lifecycle hooks seed 선언 부재(M2-03 입력)**: accepted decision 옵션 A로 선행 조건은 닫았지만, 본 PR은 61종 seed `lifecycle_hooks`를 채우지 않았다. 프로덕션 invocation 0건 상태는 M2-03이 seed 선언·통합 테스트로 해소한다.
 3. **clipboard.files 승인 UI/컨트롤러 소비**: 호스트는 이제 `ApprovalNotice`(ext 11)와 `ModuleRefusal`을 보내지만, 컨트롤러 세션은 `ApprovalNotice`를 generic으로 무시하고 `ModuleRefusal`을 mic/camera 외 모듈에 대해 별도 UI 상태로 매핑하지 않는다. 클립보드 파일 승인 대기/거부의 사용자-facing UI·컨트롤러 동작은 M2-02/M2-04 범위로 남긴다.
 4. **호스트→컨트롤러 다운로드 방향 정책 게이트**: 세션 감독 경로의 정책·승인·감사 게이트는 컨트롤러→호스트 offer(`Request::ClipboardFiles`)와 snapshot 종료를 다룬다. 데스크톱 플랫폼의 로컬 클립보드 폴링(`Files::offer`)은 기존대로 `Senders.files`를 통해 직접 offer하며, 정책/런타임 토글에 따른 host-side offer 차단을 포함한 전 모듈 런타임 등록은 M2-02 범위다.
