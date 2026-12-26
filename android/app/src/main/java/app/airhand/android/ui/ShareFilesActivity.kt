@@ -13,7 +13,7 @@ import app.airhand.android.host.HostService
 import org.json.JSONArray
 
 /**
- * 系统分享菜单里的"发给对方（Rete）"：分享的文件放进对方的剪贴板（正在控制的电脑；没有的话是正在控制本机的设备），
+ * 系统分享菜单里的"发给对方（Airhand）"：分享的文件放进对方的剪贴板（正在控制的电脑；没有的话是正在控制本机的设备），
  * 到对方那里粘贴时才传（见 [ClipFiles]）。没有界面，看一眼就关
  */
 class ShareFilesActivity : Activity() {

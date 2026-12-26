@@ -96,7 +96,7 @@ mod tests {
 
     #[test]
     fn remembers_the_last_normal_size_across_reopens_and_restarts() {
-        let dir = std::env::temp_dir().join(format!("airhand-size-{}", rand::random::<u64>()));
+        let dir = std::env::temp_dir().join(format!("rete-size-{}", rand::random::<u64>()));
         let path = dir.join("window-size.json");
         let mut size = WindowSize::load(Some(path.clone()));
         assert_eq!(size.current, DEFAULT);

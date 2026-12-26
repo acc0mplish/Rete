@@ -12,8 +12,8 @@ settings:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.5.7"
     # 完整的版本号（带 -rc.N，MARKETING_VERSION 只能是 X.Y.Z）：检查更新时和发布比较。发布时 set-version.mjs 按 tag 改写
-    # RETE_* 是新主名；AIRHAND_* 保留为 1 个主版本的兼容别名。ios/scripts 读取
-    # 旧环境变量，并把旧 resolver 输出的 AIRHAND_* 设置翻译成 RETE_* 再传给 xcodebuild。
+    # RETE_* is the new primary; AIRHAND_* remains a one-major legacy alias read by ios/scripts.
+    # Legacy resolver AIRHAND_* settings are translated to RETE_* before xcodebuild.
     AIRHAND_VERSION: "0.5.7"
     RETE_VERSION: "0.5.7"
     CURRENT_PROJECT_VERSION: "1"
@@ -105,7 +105,7 @@ targets:
         LSSupportsOpeningDocumentsInPlace: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        NSLocalNetworkUsageDescription: "Rete 会尝试在局域网里和对方设备直连，画面和声音不再绕道服务器，延迟更低。"
+        NSLocalNetworkUsageDescription: "Airhand 会尝试在局域网里和对方设备直连，画面和声音不再绕道服务器，延迟更低。"
         NSMicrophoneUsageDescription: "只在你打开“麦克风”时把声音转发给正在控制的电脑，供那里的会议软件和语音输入使用。"
         CFBundleURLTypes:
           - CFBundleURLName: "$(RETE_BUNDLE_ID)"

@@ -1267,7 +1267,7 @@ mod tests {
             ureq::Agent::config_builder()
                 .middleware(move |req: Request<ureq::SendBody>, _: MiddlewareNext| {
                     let path = req.uri().path().to_owned();
-                    let body = if path.ends_with("/latest") {
+                    let body: Result<String, ureq::Error> = if path.ends_with("/latest") {
                         Ok(hint.clone())
                     } else if path.ends_with("/Rete-update.json") {
                         match &primary {

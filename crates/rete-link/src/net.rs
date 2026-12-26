@@ -200,7 +200,7 @@ pub struct Signal {
     pub conn: Connection,
     pub send: SendStream,
     pub recv: RecvStream,
-    /// 一次粘贴经中转最多传多少（剪贴板里的文件，见 `rete_proto::files`）：`None` 不限
+    /// 一次粘贴经中转最多传多少（剪贴板里的文件，见 `airhand_proto::files`）：`None` 不限
     pub file_limit: Option<u64>,
     /// 连服务器的 endpoint：直连也用它（同一个 socket，见模块说明的"直连"）
     pub endpoint: Endpoint,
@@ -214,7 +214,7 @@ pub(crate) const DATAGRAM_SEND_BUFFER: usize = 16 * 1024;
 pub fn transport_config() -> TransportConfig {
     let mut t = TransportConfig::default();
     // 服务器不开双向流（信令流是客户端开的）；会话的通道是服务器转过来的单向流，每个会话每端几条，
-    // 画面每帧一条（见 rete_proto::session 的"帧流"），控制台同时开着好几个会话
+    // 画面每帧一条（见 airhand_proto::session 的"帧流"），控制台同时开着好几个会话
     t.max_concurrent_bidi_streams(VarInt::from_u32(0));
     t.max_concurrent_uni_streams(VarInt::from_u32(1024));
     // 短保活间隔：既能防止 NAT 映射过期，也能让掉线在 10 秒内被发现并重连
@@ -439,7 +439,7 @@ async fn handshake(
     }
     let resp: ServerHello =
         framing::decode_known(&buf).context("unexpected answer from the server")?;
-    // 对方说的是 Rete 的协议（版本对不上也算）：第一次连接的话，记下它的指纹
+    // 对方说的是 Airhand 的协议（版本对不上也算）：第一次连接的话，记下它的指纹
     if let (Trust::FirstUse(store), None) = (&cfg.trust, expected) {
         info!(server = %cfg.server, fingerprint = %format_fingerprint(&fp), "first connection to this server, remembering its certificate");
         store.save(&cfg.server, fp);

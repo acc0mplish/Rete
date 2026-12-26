@@ -27,7 +27,7 @@ use tracing::debug;
 use crate::secure::{Opener, Sealer};
 
 /// 加密一帧（`u32 长度 | 明文`）。编码时多留了加密开销的位置，通常不用重新分配（[`framing::encode_with_spare`]、
-/// `rete_proto::media::frame`）；同一份数据发给几个会话时（例如 Android 的广播）这里拷贝一次，每个会话的密钥不一样
+/// `airhand_proto::media::frame`）；同一份数据发给几个会话时（例如 Android 的广播）这里拷贝一次，每个会话的密钥不一样
 pub fn seal(frame: Bytes, sealer: &mut Sealer) -> Result<Bytes> {
     let mut v = Vec::from(frame);
     v.reserve(SEAL_OVERHEAD);

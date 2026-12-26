@@ -172,7 +172,7 @@ impl DesktopGate {
             .unwrap_or_default()
             .as_nanos();
         let dir = std::env::temp_dir().join(format!(
-            "airhand-gate-ledger-{}-{nanos}-{}",
+            "rete-gate-ledger-{}-{nanos}-{}",
             std::process::id(),
             SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ));
@@ -578,7 +578,7 @@ mod tests {
                 .unwrap_or_default()
                 .as_nanos();
             let path = std::env::temp_dir().join(format!(
-                "airhand-gate-audit-{label}-{}-{nanos}-{}",
+                "rete-gate-audit-{label}-{}-{nanos}-{}",
                 std::process::id(),
                 SEQUENCE.fetch_add(1, Ordering::Relaxed)
             ));

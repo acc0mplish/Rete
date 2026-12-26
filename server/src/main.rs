@@ -1,21 +1,21 @@
-//! Rete 中转服务器。
+//! Airhand 中转服务器。
 //!
-//! 环境变量（`RETE_*` 为新的优先名称；`AIRHAND_*` 在一个主版本内作为 legacy fallback 继续读取）：
-//! * `RETE_LISTEN`          监听地址，默认 `[::]:4433`（UDP 双栈，不可用时回退 IPv4）；legacy `AIRHAND_LISTEN`
-//! * `RETE_CERT`            证书路径，默认 `data/cert.pem`，`data` 是服务端程序旁边的文件夹（不存在则自动创建，证书不存在则自动生成）；legacy `AIRHAND_CERT`
-//! * `RETE_KEY`             私钥路径，默认 `data/key.pem`（同上）；legacy `AIRHAND_KEY`
+//! 环境变量：
+//! * `AIRHAND_LISTEN`        监听地址，默认 `[::]:4433`（UDP 双栈，不可用时回退 IPv4）
+//! * `AIRHAND_CERT`          证书路径，默认 `data/cert.pem`，`data` 是服务端程序旁边的文件夹（不存在则自动创建，证书不存在则自动生成）
+//! * `AIRHAND_KEY`           私钥路径，默认 `data/key.pem`（同上）
 //! * `RETE_DB`               SQLite database path (fixed control code bindings and retired codes, see [`codes`]); blank falls back to legacy `AIRHAND_DB`, and if neither is set the server uses `rete.db` next to the certificate (default `data/rete.db`)
 //! * `AIRHAND_DB`            legacy database path override used only when `RETE_DB` is unset or blank; an explicit override disables automatic migration of sibling `airhand.db`
-//! * `RETE_CERT_NAMES`       自动生成证书时的 SAN，逗号分隔，默认 `rete,localhost`；legacy `AIRHAND_CERT_NAMES`
-//! * `RETE_MAX_SESSIONS`     每台被控端最多同时被几个控制端连接，默认 4；legacy `AIRHAND_MAX_SESSIONS`
-//! * `RETE_MAX_CONNS_PER_IP` 同一个来源（IPv4 地址 / IPv6 的 /64）最多同时有几条连接，默认 128；legacy `AIRHAND_MAX_CONNS_PER_IP`
+//! * `AIRHAND_CERT_NAMES`    自动生成证书时的 SAN，逗号分隔，默认 `airhand,localhost`
+//! * `AIRHAND_MAX_SESSIONS`  每台被控端最多同时被几个控制端连接，默认 4
+//! * `AIRHAND_MAX_CONNS_PER_IP` 同一个来源（IPv4 地址 / IPv6 的 /64）最多同时有几条连接，默认 128
 //!   （网页控制台每个标签页一条；公司出口 IP 后面可能有很多台被控端）
-//! * `RETE_NEW_CODES_PER_IP` 同一个来源（IPv4 地址 / IPv6 的 /48）10 分钟内最多分配几个新控制码，默认 30；legacy `AIRHAND_NEW_CODES_PER_IP`
+//! * `AIRHAND_NEW_CODES_PER_IP` 同一个来源（IPv4 地址 / IPv6 的 /48）10 分钟内最多分配几个新控制码，默认 30
 //!   （取回原来的控制码不算）
-//! * `RETE_CONNECTS_PER_MINUTE` 同一个来源（IPv4 地址 / IPv6 的 /64）一分钟内最多向同一台被控端发起几个会话，默认 6；legacy `AIRHAND_CONNECTS_PER_MINUTE`
-//!   （不低于 `RETE_MAX_SESSIONS`；带重连凭证的也算）
-//! * `RETE_MAX_FILE_SIZE` 剪贴板传文件时一次粘贴经中转最多传多少，默认 `50MiB`（可以写 `512KiB`、`2GiB`、字节数；legacy `AIRHAND_MAX_FILE_SIZE`
-//!   `0`：中转不传文件，只能走直连；`unlimited`：不限）。直连通着时不受它限制（见 `rete_proto::files`）
+//! * `AIRHAND_CONNECTS_PER_MINUTE` 同一个来源（IPv4 地址 / IPv6 的 /64）一分钟内最多向同一台被控端发起几个会话，默认 6
+//!   （不低于 `AIRHAND_MAX_SESSIONS`；带重连凭证的也算）
+//! * `AIRHAND_MAX_FILE_SIZE` 剪贴板传文件时一次粘贴经中转最多传多少，默认 `50MiB`（可以写 `512KiB`、`2GiB`、字节数；
+//!   `0`：中转不传文件，只能走直连；`unlimited`：不限）。直连通着时不受它限制（见 `airhand_proto::files`）
 //! * `RUST_LOG`              日志级别，默认 `info`
 //! * `RETE_DB_MIGRATE_FROM`  optional legacy SQLite path moved once into the configured database before opening it (see [`db_migrate`]); fails closed if the legacy database is missing and the target does not exist; legacy alias `AIRHAND_DB_MIGRATE_FROM` still works
 //! * `RETE_DB_MIGRATE_ALLOW_EMPTY`  set to `1` to allow `RETE_DB_MIGRATE_FROM` to continue with a fresh empty database when both legacy and target are missing; legacy alias `AIRHAND_DB_MIGRATE_ALLOW_EMPTY` still works
@@ -62,7 +62,7 @@ fn env_path(primary: &str, default: PathBuf) -> PathBuf {
         .unwrap_or(default)
 }
 
-/// 针对实时画面优化的传输参数（客户端见 `crates/rete-link/src/net.rs`）。
+/// 针对实时画面优化的传输参数（客户端见 `crates/airhand-link/src/net.rs`）。
 ///
 /// QUIC 的空闲超时取两端中较短的一个：客户端设置的更短（10 秒，2 秒保活），掉线检测以客户端为准；
 /// 这里的值兜底那些不发保活的连接。
@@ -77,7 +77,7 @@ pub fn transport_config() -> TransportConfig {
     // 服务器只转发：收到就转出去，窗口只要盖住一段链路的带宽时延积（100 Mbps × 300 ms ≈ 3.75 MB）。
     // 窗口就是服务器肯替一条连接缓存多少：不读数据的一方（或者故意这样做的攻击者）最多让服务器缓存
     // 接收 16 MiB + 发送 16 MiB，而不是几百 MiB。在途的画面由应用层 ACK 控制，不靠这里的窗口：
-    // 每个会话最多 码率 × (RTT + 50 ms)、不超过 4 MiB（rete_link::flow），画面占不满发送窗口，
+    // 每个会话最多 码率 × (RTT + 50 ms)、不超过 4 MiB（airhand_link::flow），画面占不满发送窗口，
     // 同一连接上的 Bye 还写得进去
     t.stream_receive_window(VarInt::from_u32(4 * 1024 * 1024));
     t.receive_window(VarInt::from_u32(16 * 1024 * 1024));
@@ -201,7 +201,7 @@ async fn main() -> Result<()> {
         "(to enable certificate pinning, set RETE_SERVER_FP (legacy AIRHAND_SERVER_FP) to this fingerprint when building the clients and when starting the web console; installed desktop clients can also set it in the console's server panel or as server_fp in config.toml, and Android in Settings)"
     );
 
-    // 收发缓冲区调大了的 socket（见 rete_link::udp；Linux 上还要在宿主机上调大 net.core.rmem_max / wmem_max）
+    // 收发缓冲区调大了的 socket（见 airhand_link::udp；Linux 上还要在宿主机上调大 net.core.rmem_max / wmem_max）
     let socket = bind_relay(&env_or("RETE_LISTEN", ""), 4433)?;
     let listen = socket.local_addr()?;
     let runtime = quinn::default_runtime().context("no async runtime")?;

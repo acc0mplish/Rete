@@ -1,8 +1,8 @@
 #!/bin/bash
 # 编译 Airhand.ipa（Release，真机 arm64），见 docs/ios.zh-CN.md 的“构建”。
 #
-#   RETE_SERVER=relay.example.com:4433 RETE_SERVER_FP=<指纹> ios/scripts/build-ipa.sh
-#   （旧名 AIRHAND_SERVER / AIRHAND_SERVER_FP 仍兼容 1 个主版本）
+#   AIRHAND_SERVER=relay.example.com:4433 AIRHAND_SERVER_FP=<指纹> ios/scripts/build-ipa.sh
+#   (legacy AIRHAND_SERVER / AIRHAND_SERVER_FP remain accepted for one major)
 #
 # 不设 TEAM_ID：生成没有正式签名的 build/Airhand.ipa（只做了 ad-hoc 签名，带着 App Group 等权限），
 #   用 Sideloadly / AltStore 之类的工具，或者 `codesign`、企业证书重新签名之后才能装到手机上；
@@ -71,7 +71,7 @@ FP="${RETE_SERVER_FP:-${AIRHAND_SERVER_FP:-}}"
 # GitHub repository (owner/repo) used for update checks: release workflow sets
 # it to the repository itself; unset disables update checks.
 UPDATE_REPO="${RETE_UPDATE_REPO:-${AIRHAND_UPDATE_REPO:-}}"
-[ -z "$SERVER" ] && echo "提示：没有设置 RETE_SERVER，安装后要在“设置”里填服务器地址" >&2
+[ -z "$SERVER" ] && echo "提示：没有设置 AIRHAND_SERVER，安装后要在“设置”里填服务器地址" >&2
 
 # Rust 核心（真机）
 scripts/build-rust.sh iphoneos release

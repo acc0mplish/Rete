@@ -460,7 +460,7 @@ impl FlowState {
         (self.srtt_ms, self.min_rtt.get().unwrap_or(0.0))
     }
 
-    /// 这一路画面停了（不再看这个显示器，见 `rete_proto::session` 的"多屏"）：在途的帧不用再等确认了，
+    /// 这一路画面停了（不再看这个显示器，见 `airhand_proto::session` 的"多屏"）：在途的帧不用再等确认了，
     /// 晚到的确认也不算。码率估计留着：再看这个显示器时接着用（新的编码管线从关键帧开始）
     pub fn stopped(&mut self) {
         self.pending.clear();

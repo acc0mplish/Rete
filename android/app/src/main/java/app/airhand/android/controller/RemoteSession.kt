@@ -743,7 +743,7 @@ class RemoteSession(
     fun canOfferFiles() = !viewOnly && handle != 0L && sid >= 0 && !closed && _phase.value == Phase.Live
 
     /**
-     * 手机上分享给 Rete 的文件（[ClipFiles.offer]）：放进对方的剪贴板。文件描述符不管成不成都归这里：
+     * 手机上分享给 Airhand 的文件（[ClipFiles.offer]）：放进对方的剪贴板。文件描述符不管成不成都归这里：
      * 交给 Rust 就由 Rust 关（出错时也是），没连着时在这里关。没放成返回 false
      */
     fun offerFiles(files: JSONArray): Boolean {

@@ -286,8 +286,8 @@ async fn e2e_roundtrip() {
     let original_clip = (!wayland)
         .then(crate::clipboard::get_text)
         .and_then(Result::ok);
-    let to_host = format!("airhand-e2e-to-host-{}", rand::random::<u32>());
-    let from_host = format!("airhand-e2e-from-host-{}", rand::random::<u32>());
+    let to_host = format!("rete-e2e-to-host-{}", rand::random::<u32>());
+    let from_host = format!("rete-e2e-from-host-{}", rand::random::<u32>());
     if !wayland {
         bulk.send(&ControllerMsg::Clipboard {
             text: to_host.clone(),
@@ -1108,7 +1108,7 @@ async fn e2e_reconnect_keeps_code() {
             .env("RETE_KEY", root.join("target/e2e/key.pem"))
             .env("RUST_LOG", "warn")
             .spawn()
-            .expect("启动服务器（先 cargo build -p airhand-server）")
+            .expect("start server (run cargo build -p rete-server first)")
     };
     let mut server = spawn();
     let host_code = HostCode::default();

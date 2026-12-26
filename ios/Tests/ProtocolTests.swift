@@ -1,7 +1,7 @@
 import XCTest
 @testable import Airhand
 
-/// 和 Rust、TypeScript、Kotlin 共用的协议样例（crates/rete-link/tests/protocol.json）：iOS 的解析和拼法对不上就失败
+/// 和 Rust、TypeScript、Kotlin 共用的协议样例（crates/airhand-link/tests/protocol.json）：iOS 的解析和拼法对不上就失败
 final class ProtocolTests: XCTestCase {
     private static let fixture: JSON = {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../crates/rete-link/tests/protocol.json")

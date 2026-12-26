@@ -163,7 +163,7 @@ val defaultServer = setting("server", "SERVER")
     ?: requiredWhiteLabelValue("defaultServer")
 val defaultFingerprint = setting("serverFp", "SERVER_FP") ?: ""
 run {
-    // 指纹写错了在构建时就报错（规则与 rete_link::net::parse_fingerprint 相同）
+    // 指纹写错了在构建时就报错（规则与 airhand_link::net::parse_fingerprint 相同）
     val hexDigits = "0123456789abcdef"
     val ok = defaultFingerprint.all { it.isWhitespace() || it == ':' || it.lowercaseChar() in hexDigits }
     val digits = defaultFingerprint.count { it.lowercaseChar() in hexDigits }
@@ -183,11 +183,11 @@ require(updatePublicKey.isEmpty() || Regex("""[A-Za-z0-9+/]{122}==""").matches(u
     "RETE_UPDATE_PUBLIC_KEY (legacy AIRHAND_UPDATE_PUBLIC_KEY) must be a base64 P-256 SPKI public key"
 }
 
-// 编译哪些 ABI 的 Rust 库：默认手机 / 电视常见的三种；调试时可以只编一种（-Prete.abis=x86_64，旧名 -Pairhand.abis）
+// 编译哪些 ABI 的 Rust 库：默认手机 / 电视常见的三种；调试时可以只编一种（-Pairhand.abis=x86_64）
 val rustAbis = (setting("abis", "ABIS") ?: "arm64-v8a,armeabi-v7a,x86_64")
     .split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
-// 发布版签名：设置了 RETE_KEYSTORE（旧名 AIRHAND_KEYSTORE）就用它，否则用调试签名（这样构建出来的 APK 也能直接安装）
+// 发布版签名：设置了 AIRHAND_KEYSTORE 就用它，否则用调试签名（这样构建出来的 APK 也能直接安装）
 val keystore = setting("keystore", "KEYSTORE")?.let { file(it) }
 
 android {

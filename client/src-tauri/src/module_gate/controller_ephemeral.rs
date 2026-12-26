@@ -10,9 +10,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-const PREFIX: &str = "airhand-webview-";
+const PREFIX: &str = "rete-webview-";
 #[cfg(target_os = "linux")]
-const PROCESS_PREFIX: &str = "airhand-run-";
+const PROCESS_PREFIX: &str = "rete-run-";
 
 /// Console WebView data directory (Windows / Linux; macOS does not need one).
 pub fn new_dir() -> PathBuf {

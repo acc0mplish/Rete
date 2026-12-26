@@ -1,4 +1,4 @@
-//! Environment variable compatibility for the Airhand -> Rete rename.
+//! Environment variable compatibility for the Rete rename (legacy aliases remain readable).
 //!
 //! New variable names use the `RETE_` prefix. The legacy `AIRHAND_` prefix is
 //! accepted as a fallback for one major release; when both are set, the new

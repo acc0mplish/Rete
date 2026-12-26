@@ -1,4 +1,4 @@
-//! 可选的访问密码（`RETE_WEB_PASSWORD`，旧名 `AIRHAND_WEB_PASSWORD` 兼容）。
+//! 可选的访问密码（`AIRHAND_WEB_PASSWORD`）。
 //!
 //! 用浏览器自带的 HTTP Basic 登录框（用户名随意），不需要单独的登录页。登录成功后再发一个 Cookie：
 //! 并不是所有浏览器都会在 WebSocket 握手时带上 Basic 凭据，Cookie 则一定会带。

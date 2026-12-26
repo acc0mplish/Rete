@@ -1,12 +1,12 @@
 //! 三种界面（桌面 / 网页控制台的 TypeScript、Android 的 Kotlin）和这里共用的协议样例：`tests/protocol.json`。
 //!
-//! * 媒体包：界面按 `rete_proto::media` 的格式解析（`client/src/lib/media.ts`、`android/.../controller/Protocol.kt`）。
+//! * 媒体包：界面按 `airhand_proto::media` 的格式解析（`client/src/lib/media.ts`、`android/.../controller/Protocol.kt`）。
 //!   其中有一个头更长的包（以后的版本在头里加了字段）：界面要按头里的长度找负载；
-//! * 输入事件、界面命令、连接选项：界面拼出来的 JSON 要和这里的一样（`rete_link::controller::Command`、
+//! * 输入事件、界面命令、连接选项：界面拼出来的 JSON 要和这里的一样（`airhand_link::controller::Command`、
 //!   `ConnectOptions`），全都是 camelCase。
 //!
 //! 这个测试检查文件和 Rust 的实现一致；另外两边的测试（`npm test`、`./gradlew testDebugUnitTest`）读同一个文件。
-//! 改了格式之后用 `RETE_UPDATE_FIXTURES=1 cargo test -p rete-link --test protocol` 重新生成（legacy `AIRHAND_UPDATE_FIXTURES` 仍被接受），再让另外两边跟上。
+//! 改了格式之后用 `AIRHAND_UPDATE_FIXTURES=1 cargo test -p airhand-link --test protocol` 重新生成，再让另外两边跟上。
 
 use rete_link::controller::{Command, ConnectOptions, TerminalResume};
 use rete_proto::media::{self, AudioHeader, CursorSlot, CursorState, VideoHeader};

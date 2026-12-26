@@ -3,13 +3,9 @@
 - 작성일: 2026-12-27
 - 사용자 지시: 2026-12-27 "개명 rrgo". 같은 날 사용자는 상표·스토어에 대해
   "상표/스토어는 아직 생각하고 있지도 않음"이라고 밝혔다.
-- 상태: **rename gate 집행 완료(2026-12-27, 사용자 지시) — 검증 대기(pending)**.
-  이 보고서는 집행 결과와 legacy 예외를 기록한다. rename gate 이후 CI/플랫폼
-  검증은 아직 완료되지 않았으므로 CI green이나 전체 게이트 통과를 주장하지
-  않는다.
-- 문서 기준: main `6c475df` 위 rename-gate 문서 작업. 크레이트 디렉터리 개명은
-  병렬 W1 작업과 합류한 뒤 최종 코드 기준으로 INVENTORY 재생성·전체 CI 검증이
-  필요하다. GitHub 이슈 #47의 상태 변경은 이 문서가 직접 수행하지 않는다.
+- 상태: **rename gate 집행·로컬 검증 완료(2026-12-27, 사용자 지시) — 최종 CI 검증 대기(pending)**.
+  이 보고서는 집행 결과와 legacy 예외를 기록한다. 로컬 통합 검사(14게이트·workspace/client/web 테스트·문서/스캐너 검사)는 통과했고, 최종 CI 실행·플랫폼 산출물 검증은 CI run 결과로 확인한다.
+- 문서 기준: main `6c475df` 위 rename-gate 병렬 워커 6개 통합 + main 통합 수정. INVENTORY 재생성·로컬 14게이트·Rust/Client/Web 테스트 완료, 최종 CI 검증 대기. GitHub 이슈 #47의 상태 변경은 main이 별도 코멘트로 기록한다.
 - 결정·전제 원본: `docs/prd/M2-decision-record.md` (D1-D7, P1-P13),
   `docs/prd/PRD-rest-categories.md` 부록 E/F·18장·20장,
   `docs/prd/M2-preconditions.md`, `docs/prd/M2-migration-design.md`,
@@ -126,19 +122,33 @@
   상표·스토어 잔여 위험은 남아 있으며 `M2-preconditions.md` 3장 체크리스트를
   후속으로 완료해야 한다.
 
-## 6. 증거 명령·테스트·CI placeholder
+## 6. 증거 명령·테스트·최종 CI
 
-| 검사/증거 | 이 작업 시점 결과 | 비고 |
+| 검사/증거 | 결과 | 비고 |
 |---|---|---|
-| `python3 docs/prd/check_prd_consistency_v5.py docs/prd` | PASS — `FAIL 0 / WARN 0` | `scripts/ci/check_prd_consistency_v5.py`는 이 worktree에 없음; `docs/prd` 체커 기준. `airhand-policy-v1` 리터럴 가정 없이 통과 |
+| `python3 docs/prd/check_prd_consistency_v5.py docs/prd` | PASS — `FAIL 0 / WARN 0` | PRD 정합 |
 | `python3 docs/prd/check_appendices.py docs/prd` | PASS — appendix H rows=87, appendix E refs=5, provisional rows=4, fails=0 | 부록 E 4열 헤더·행 파싱 유지 |
-| `python3 scripts/string_guard.py` | PASS — 신규/증가 Han 문자열 없음 | zh-CN 문서와 기존 Han 라인 미변경 |
-| `python3 scripts/ci/m0_gate_report.py --check` | PASS(현 worktree) | M0 보고서 체크섬 일치. W1 코드 경로 개명 병합 후 `scripts/ci/m0_gate_report.py`의 `crates/airhand-*` 경로가 갱신됐는지 재확인 필요(스크립트는 docs 범위 밖) |
-| `python3 scripts/ci/check_rename_readiness.py --check` | preflight PASS — appendix E 5개 결정 0 unresolved, rename-target 10/10 카테고리 잔존(잔존 수는 정보용) | 스캐너는 아직 CI 게이트 아님. 병합 후 잔존 수·허용 목록 재수집 필요 |
-| `python3 docs/prd/gen_inventory.py --check` | **이 docs-only worktree에서 실패** — `crates/rete-proto/src/session.rs` 없음(W1 크레이트 디렉터리 개명 병합 전) | `gen_inventory.py`·`INVENTORY.md`·`tests/test_gen_inventory.py` 경로 가정을 `crates/rete-*`로 갱신함. W1 병합 후 main에서 INVENTORY 재생성 및 `--check` 재실행 필요 |
-| `python3 -m unittest discover -s docs/prd/tests -v` | **이 worktree에서 실패(경로 불일치)** — manifests `crates/rete-module/seeds/manifests.json` 및 `crates/rete-*` 미존재 | 테스트 기대 경로는 `crates/rete-*`로 갱신됨. W1 병합 후 재실행 필요 |
-| `cargo test --workspace`, `cargo test -p rete-*`, `node --test ...`, Android/iOS 테스트 | **pending** | rename gate 코드 변경·W1 병합 후 CI에서 실행 필요. 이 보고서는 통과를 주장하지 않음 |
-| rename gate 이후 CI run | **pending** | CI 실행 링크·결과는 병합 후 main이 기록. 현재 green 아님 |
+| `python3 scripts/string_guard.py` | PASS — 19641 occurrences, baseline 19706, 신규/증가 Han 0 | zh-CN 문서·기존 Han 라인 보존(변경된 Han 라인은 baseline으로 복원, 새 주석은 English) |
+| `python3 scripts/ci/m0_gate_report.py --check` / `test_m0_gate_report.py` | PASS — 24 tests OK | M0 보고서 crate 경로 `crates/rete-*` 갱신 |
+| `python3 docs/prd/gen_inventory.py --check` | PASS — 미매핑 0, 중복 0, role_code_paths 실재 PASS | INVENTORY 재생성 |
+| `python3 -m unittest discover -s docs/prd/tests -v` | PASS — 25 tests OK | PRD 테스트 |
+| `python3 scripts/ci/check_identity_single_source.py --check --root .` | PASS — checks 8/8, unexpected 0, frozen 37, allowed 1008 | D1/D4/D6 legacy·zh-string-guard 허용 목록 명시 |
+| `python3 scripts/ci/test_identity_single_source.py` | PASS — 28 tests OK | identity checker 계약 |
+| `python3 scripts/ci/check_rename_readiness.py --check --fail-on-remaining` | PASS — unallowlisted remaining **0**, legacy-allowed 4772, frozen-wire 253, unresolved appendix E 0/5 | 허용 목록 밖 잔존 0 |
+| `python3 scripts/ci/test_rename_readiness.py` | PASS — 31 tests OK | scanner negative/allowlist 테스트 |
+| `python3 scripts/ci/run_gates.py --baseline-ref 6c475df --out-dir /tmp/rename-gates` | PASS — **GATES 14/14 passed**, failed none, pending none | 14게이트 전체 |
+| `python3 scripts/ci/test_ci_gates.py` | PASS — 33 tests OK | 게이트 violation 재현 포함 |
+| `cargo test --workspace --locked` | PASS | 현재 crate workspace(rete-*, rete-server) 전체 |
+| `cargo test -p rete-link --no-default-features --locked` | PASS | 4 binaries, 0 failed |
+| `cargo test --manifest-path client/src-tauri/Cargo.toml --lib --locked` | PASS — 324 passed, 0 failed, 21 ignored | client Rust lib |
+| `cargo test --manifest-path web/Cargo.toml --locked` | PASS — 15 passed, 0 failed | web Rust |
+| `cargo check --manifest-path android/native/Cargo.toml --locked --lib` / `ios/native` | PASS | Android/iOS native Rust compile check |
+| `cd client && npm test` | PASS — 326 tests, 0 failed | Vite/typecheck/client tests |
+| `node --test .github/scripts/sign-update.test.mjs` / `scripts/mobile/white-label-config.test.mjs` | PASS — 13/13, 15/15 | D6·D5 alias/fallback |
+| `python3 crates/rete-module/scripts/test_m0_17_harness.py` / `test_registry_bindings.py` | PASS — 27 tests OK / 6 tests OK | harness·registry bindings |
+| `python3 scripts/string_guard.py --check-baseline-unchanged 6c475df` | PASS | baseline immutability gate에 포함 |
+| Android Gradle JVM unit tests / Xcode build | NOT RUN locally | Android SDK/Xcode unavailable in this environment; CI matrix builds/builds bindings; final platform signing은 M2-10 |
+| 최종 CI run | pending at document edit; main records run link after push | 이 문서 작성 시점에는 green을 주장하지 않음 |
 
 ## 7. legacy 허용 목록 요약
 

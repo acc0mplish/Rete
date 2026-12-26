@@ -17,7 +17,7 @@
 //!   过时的输入已经换成了"释放所有按键"，对方版本新增的输入事件已经去掉了；
 //! * 控制端麦克风的声音包和画面确认一样在读任务里就交给平台（[`Platform::mic`]），放不放进虚拟麦克风由平台决定
 //!   （控制端打开了麦克风、[`Request::Mic`]，才放；会话开始之前的请求不会到平台）；
-//! * 终端会话（`rete_proto::terminal`）的终端也在这里管（[`super::terminal`]），平台只给开伪终端的办法
+//! * 终端会话（`airhand_proto::terminal`）的终端也在这里管（[`super::terminal`]），平台只给开伪终端的办法
 //!   （[`Platform::terminals`]）。终端会话和桌面会话的平台部分很不一样，可以是两个类型（[`Either`]）。
 //!
 //! 协议加了新的控制端消息，读任务里的 `match` 编译不过：在那里决定它是什么 [`Request`]（或者协议层自己处理），
@@ -54,8 +54,8 @@ use crate::enforcement::{
 use rete_proto::terminal::TermRequest;
 
 /// 画面确认交给谁（[`Platform::acks`]）：桌面版是每一路画面的 [`crate::flow::Flow`]（[`Flows`]），Android 是画面分发。
-/// 在读任务里调用：要快，不能等什么。`stream` 是第几路画面（见 `rete_proto::session` 的"多屏"），
-/// 控制端给的，没检查过（不小于 `rete_proto::MAX_STREAMS` 的已经去掉了）
+/// 在读任务里调用：要快，不能等什么。`stream` 是第几路画面（见 `airhand_proto::session` 的"多屏"），
+/// 控制端给的，没检查过（不小于 `airhand_proto::MAX_STREAMS` 的已经去掉了）
 pub trait Acks: Send + Sync + 'static {
     /// 控制端收到了第 `stream` 路的第 `seq` 帧（累积确认）；`arrived` 见 `ControllerDatagram::Ack`
     fn ack(&self, stream: u8, seq: u32, arrived: u64);
@@ -66,7 +66,7 @@ pub trait Acks: Send + Sync + 'static {
         let _ = lost;
     }
 
-    /// 控制端等不到第 `stream` 路的帧了（`ControllerDatagram::Lost`，见 `rete_proto::session` 的"帧流"）：
+    /// 控制端等不到第 `stream` 路的帧了（`ControllerDatagram::Lost`，见 `airhand_proto::session` 的"帧流"）：
     /// 它交给解码器的最后一帧是 `decoded`。返回 `true`：这一路这之后在途的帧作废了（下一帧从控制端有的帧恢复），
     /// 它们的帧流放弃掉；`false`：什么也不做（恢复帧已经在路上了；恢复只能编关键帧、等不到的帧还会重传、
     /// 这是同一处的第一次报告，见 `crate::refs` 的"只能编关键帧时"；默认：这个平台不恢复，控制端等久了会要关键帧）。
@@ -81,7 +81,7 @@ pub trait Acks: Send + Sync + 'static {
     }
 }
 
-/// 每一路画面一个在途控制和码率（[`crate::flow::Flow`]，桌面版的 [`Acks`]）：一共 `rete_proto::MAX_STREAMS` 个，
+/// 每一路画面一个在途控制和码率（[`crate::flow::Flow`]，桌面版的 [`Acks`]）：一共 `airhand_proto::MAX_STREAMS` 个，
 /// 会话一开始就建好（确认在读任务里就交给它们）。一路换了显示器（重建编码管线）时接着用它的码率估计
 pub struct Flows(Vec<Arc<crate::flow::Flow>>);
 
@@ -131,9 +131,9 @@ impl Acks for Flows {
     }
 }
 
-/// 控制端麦克风的声音交给谁（[`Platform::mic`]，见 `rete_proto::session` 的"麦克风"）。在读任务里调用：要快，不能等什么
+/// 控制端麦克风的声音交给谁（[`Platform::mic`]，见 `airhand_proto::session` 的"麦克风"）。在读任务里调用：要快，不能等什么
 pub trait MicSink: Send + Sync + 'static {
-    /// 一个声音包（`rete_proto::media` 格式：头 + Opus 包）。数据报里的副本已经去掉了、丢了的补上了，
+    /// 一个声音包（`airhand_proto::media` 格式：头 + Opus 包）。数据报里的副本已经去掉了、丢了的补上了，
     /// 按采集先后一个一个来（见 `crate::audio`）
     fn packet(&self, packet: Vec<u8>);
 }
@@ -142,7 +142,7 @@ use super::{Admission, Gate, Incoming};
 
 /// 控制端每秒都会发 Ping，这么久没有任何消息说明对方已失联
 pub const PEER_TIMEOUT: Duration = Duration::from_secs(30);
-/// 这么久等不到控制端的确认（见 `rete_proto::handshake` 的"确认"）就结束会话
+/// 这么久等不到控制端的确认（见 `airhand_proto::handshake` 的"确认"）就结束会话
 pub const CONFIRM_TIMEOUT: Duration = crate::secure::STEP_TIMEOUT;
 /// 多久检查一次是不是失联了
 const WATCHDOG: Duration = Duration::from_secs(5);
@@ -155,10 +155,10 @@ pub enum Request {
     /// 画质设置变了（做过范围校验）
     Settings(QualitySettings),
     /// 要关键帧。控制端要的（例如解码器重置了）是 `Some((第几路, 它收到的这一路的最后一帧的序号))`：在那之后
-    /// 发过关键帧就不用再编了（见 `rete_proto::session` 的"关键帧"；第几路没检查过）；`None`：被控端自己要的
+    /// 发过关键帧就不用再编了（见 `airhand_proto::session` 的"关键帧"；第几路没检查过）；`None`：被控端自己要的
     /// （直连断了，断在上面的帧接收端等不到了），每一路都要编
     Keyframe(Option<(u8, u32)>),
-    /// 看哪几个显示器：第 `i` 项是第 `i` 路画面（见 `rete_proto::session` 的"多屏"）。显示器的序号、有几项都没检查过
+    /// 看哪几个显示器：第 `i` 项是第 `i` 路画面（见 `airhand_proto::session` 的"多屏"）。显示器的序号、有几项都没检查过
     /// （[`resolve_view`]）。只看一个显示器（`ControllerMsg::SelectDisplay`）也是它
     View(Vec<StreamView>),
     /// 应用会话：选择窗口，或返回窗口列表。
@@ -168,7 +168,7 @@ pub enum Request {
         id: u32,
         size: [u32; 2],
     },
-    /// 控制端复制了文本（不会超过 [`rete_proto::session::MAX_CLIPBOARD_TEXT`]）
+    /// 控制端复制了文本（不会超过 [`airhand_proto::session::MAX_CLIPBOARD_TEXT`]）
     Clipboard(String),
     /// 控制端复制了文件（见 [`crate::files`]）：放进本机剪贴板，本机有程序粘贴时才去取内容。
     /// 放好了（放不了也要）调用 [`crate::files::RemoteOffer::ready`]
@@ -191,7 +191,7 @@ pub enum Request {
         generation: u32,
         jpeg: bytes::Bytes,
     },
-    /// 打开 / 关闭防窥模式（见 `rete_proto::session` 的"防窥模式"）。不支持的平台什么也不做
+    /// 打开 / 关闭防窥模式（见 `airhand_proto::session` 的"防窥模式"）。不支持的平台什么也不做
     Privacy(bool),
     /// 打开 / 关闭本会话的无线扩展屏
     Extend(bool),
@@ -242,7 +242,7 @@ pub struct Start {
     pub audio: bool,
     /// 看哪几个显示器（和 [`Request::View`] 一样没检查过；空的是只看主显示器）
     pub view: Vec<StreamView>,
-    /// 一开始就要防窥模式（重连时控制端带上的，见 `rete_proto::session` 的"防窥模式"）
+    /// 一开始就要防窥模式（重连时控制端带上的，见 `airhand_proto::session` 的"防窥模式"）
     pub privacy: bool,
 }
 
@@ -250,7 +250,7 @@ pub struct Start {
 pub struct Senders {
     /// 控制消息：Hello、提示、显示器列表、光标、剪贴板……（按消息挑通道，见 [`super::queue`]）
     pub out: Outbox,
-    /// 画面包：第 `i` 项是第 `i` 路（一共 `rete_proto::MAX_STREAMS` 路，见 `rete_proto::session` 的"多屏"）
+    /// 画面包：第 `i` 项是第 `i` 路（一共 `airhand_proto::MAX_STREAMS` 路，见 `airhand_proto::session` 的"多屏"）
     pub video: Vec<mpsc::Sender<Bytes>>,
     /// 声音包
     pub audio: mpsc::Sender<Bytes>,
@@ -266,7 +266,7 @@ pub trait Platform: Send {
     /// 平台自己的事（定时检查、别处来的广播……），见 [`Platform::next_event`]
     type Event: Send;
 
-    /// 控制端确认了握手（见 `rete_proto::handshake` 的"确认"）：是真的在连，这时才在托盘、列表里显示它、
+    /// 控制端确认了握手（见 `airhand_proto::handshake` 的"确认"）：是真的在连，这时才在托盘、列表里显示它、
     /// Notify the local user, apply privacy mode, etc. Called after [`Platform::start`] (never before Confirm; see P7)
     fn confirmed(&mut self) {}
 

@@ -34,7 +34,7 @@ struct PadState: Equatable {
     static func trigger(_ v: Float) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
 }
 
-/// XInput 的按钮位（`rete_proto::session::gamepad_buttons`）
+/// XInput 的按钮位（`airhand_proto::session::gamepad_buttons`）
 enum XInput {
     static let dpadUp = 0x0001
     static let dpadDown = 0x0002
@@ -68,7 +68,7 @@ struct LocalPad: Identifiable, Equatable {
 }
 
 /// 这台设备接着的手柄（Xbox、PlayStation、Switch Pro、MFi……，GameController 框架认得的）：变成发给被控端的手柄输入，
-/// 被控端插成虚拟的 Xbox 360 手柄（见 Rust 的 `rete_proto::session` 的"手柄"），游戏让它震动时这里跟着震。
+/// 被控端插成虚拟的 Xbox 360 手柄（见 Rust 的 `airhand_proto::session` 的"手柄"），游戏让它震动时这里跟着震。
 /// 和控制台的 gamepad.ts、Android 的 Gamepads.kt 是同一套规则：
 ///
 /// * 手柄的编号（pad，0..<[maxPads]）：先用到（按了键、动了摇杆）的用小的，拔掉之后空出来给下一个；拔掉时告诉对方；

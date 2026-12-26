@@ -1795,7 +1795,7 @@ mod tests {
         fn new(prefix: &str) -> Self {
             let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "airhand-host-m1-{prefix}-{}-{id}",
+                "rete-host-m1-{prefix}-{}-{id}",
                 std::process::id()
             ));
             fs::create_dir_all(&path).unwrap();

@@ -6,7 +6,7 @@
 //! * **码率**：每个会话各自按网络上的排队和带宽估计（与桌面版相同），共享的编码器用还在接收的会话里最高的那个：
 //!   慢的观看者跳帧，不拉低别人的画质；
 //! * 新加入的会话从关键帧开始收（[`Out::need_key`]）；
-//! * 增量帧的头里写着它参考的帧（编码器编出的前一帧，见 `rete_proto::media` 的"参考帧"）；控制端等不到帧时
+//! * 增量帧的头里写着它参考的帧（编码器编出的前一帧，见 `airhand_proto::media` 的"参考帧"）；控制端等不到帧时
 //!   （[`VideoHub::lost`]）MediaCodec 不能从长期参考帧恢复，那个会话从关键帧重新加入（同一处报告第二次才这样做：
 //!   第一次多半是重传还在路上）。
 //!
@@ -172,7 +172,7 @@ impl VideoHub {
         self.cv.notify_all();
     }
 
-    /// 这个会话的画面换了一条路（中转 ⇄ 直连，见 `rete_link::direct`）。`lost`：直连断了，在途的帧不会确认了，
+    /// 这个会话的画面换了一条路（中转 ⇄ 直连，见 `airhand_link::direct`）。`lost`：直连断了，在途的帧不会确认了，
     /// 也解不出来了：不再等它们，从下一个关键帧重新加入
     pub fn path_changed(&self, id: u64, lost: bool) {
         let mut st = self.st.lock().unwrap();
@@ -197,7 +197,7 @@ impl VideoHub {
     }
 
     /// 会话 `id` 要一个关键帧。`after`：控制端收到的最后一帧：在那之后已经发给它关键帧了（还在路上）就不再编，
-    /// 一个往返里的几次请求只编一个；`None`：一定要编（见 `rete_link::host::Request::Keyframe`）
+    /// 一个往返里的几次请求只编一个；`None`：一定要编（见 `airhand_link::host::Request::Keyframe`）
     pub fn request_keyframe(&self, id: u64, after: Option<u32>) {
         let mut st = self.st.lock().unwrap();
         let Some(o) = st.sessions.get(&id) else {
@@ -213,10 +213,10 @@ impl VideoHub {
         st.force_key = true;
     }
 
-    /// 会话 `id` 的控制端等不到帧了（帧流，见 `rete_proto::session` 的"帧流"）：它解到了第 `decoded` 帧。
+    /// 会话 `id` 的控制端等不到帧了（帧流，见 `airhand_proto::session` 的"帧流"）：它解到了第 `decoded` 帧。
     /// 之后在途的帧作废，它从关键帧重新加入（MediaCodec 不能从长期参考帧恢复），返回 `true`（放弃它们的帧流）。
     /// 刚发给它的关键帧还在路上（比 `decoded` 新、发出去不久）：重复的请求，什么也不做。
-    /// 关键帧比等重传贵得多：同一处的报告第二次来了才编（第一次多半是重传还在路上，见 `rete_link::refs`
+    /// 关键帧比等重传贵得多：同一处的报告第二次来了才编（第一次多半是重传还在路上，见 `airhand_link::refs`
     /// 的“只能编关键帧时”）。
     pub fn lost(&self, id: u64, decoded: u32) -> bool {
         self.lost_at(id, decoded, Instant::now())
@@ -294,7 +294,7 @@ impl VideoHub {
             .unwrap();
         let open = st.window_open();
         if !open {
-            // 编码器要等：每个会话的码率控制都把它算作拥塞的迹象（见 rete_link::flow）
+            // 编码器要等：每个会话的码率控制都把它算作拥塞的迹象（见 airhand_link::flow）
             for o in st.sessions.values_mut() {
                 o.flow.note_blocked();
             }

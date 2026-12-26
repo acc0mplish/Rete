@@ -1,4 +1,4 @@
-//! Rete 的 iOS 核心：Swift 经 C ABI（`include/airhand.h`）调用。和 Android（JNI）共用 `rete-mobile`：
+//! Airhand 的 iOS 核心：Swift 经 C ABI（`include/airhand.h`）调用。和 Android（JNI）共用 `airhand-mobile`：
 //!
 //! * 控制端（`ah_ctl_*`）：看 / 操作别的设备；
 //! * 被控端（`ah_host_*`）：屏幕广播扩展里的网络部分，采集和编码在 Swift 那边（ReplayKit、VideoToolbox）；
@@ -216,7 +216,7 @@ pub unsafe extern "C" fn ah_check_fingerprint(fp: *const c_char) -> *mut c_char 
 
 // ───────────────────────────── 控制端 ─────────────────────────────
 
-/// 开始连接服务器（自动重连）。配置见 `rete_mobile::ctl::LinkSettings`。失败返回 0，原因写进 `err`
+/// 开始连接服务器（自动重连）。配置见 `airhand_mobile::ctl::LinkSettings`。失败返回 0，原因写进 `err`
 ///
 /// # Safety
 /// `cfg` 是以 0 结尾的字符串；`err` 为空或者可写
@@ -347,7 +347,7 @@ pub extern "C" fn ah_ctl_ack(h: i64, sid: u32, seq: u32) {
     }
 }
 
-/// 麦克风的一个声音包（`rete_proto::media` 的声音包：24 字节的头 + Opus）
+/// 麦克风的一个声音包（`airhand_proto::media` 的声音包：24 字节的头 + Opus）
 ///
 /// # Safety
 /// `data` 指向 `len` 个可读的字节
@@ -408,7 +408,7 @@ pub extern "C" fn ah_files_ready(key: i64) {
 
 // ───────────────────────────── 被控端 ─────────────────────────────
 
-/// 开始做被控端（配置见 `rete_mobile::host::HostConfig`）。失败返回 0，原因写进 `err`
+/// 开始做被控端（配置见 `airhand_mobile::host::HostConfig`）。失败返回 0，原因写进 `err`
 ///
 /// # Safety
 /// `cfg` 是以 0 结尾的字符串；`err` 为空或者可写
@@ -452,7 +452,7 @@ pub extern "C" fn ah_host_poll_event(h: i64, timeout_ms: i32) -> *mut c_char {
     out_str(guard(None, || host.poll_event(timeout(timeout_ms))))
 }
 
-/// 执行 `rete_mobile::host::Op`：成功返回空，否则返回原因
+/// 执行 `airhand_mobile::host::Op`：成功返回空，否则返回原因
 ///
 /// # Safety
 /// `json` 是以 0 结尾的字符串
@@ -469,7 +469,7 @@ pub unsafe extern "C" fn ah_host_call(h: i64, json: *const c_char) -> *mut c_cha
     )
 }
 
-/// 编码线程每一轮调用：设置变了、要关键帧时返回 JSON（`rete_mobile::host::video::Tick`），否则空
+/// 编码线程每一轮调用：设置变了、要关键帧时返回 JSON（`airhand_mobile::host::video::Tick`），否则空
 #[unsafe(no_mangle)]
 pub extern "C" fn ah_host_tick(h: i64) -> *mut c_char {
     let Some(host) = host(h) else {

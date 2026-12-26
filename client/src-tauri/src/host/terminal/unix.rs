@@ -307,11 +307,11 @@ mod tests {
             })
             .unwrap();
         writer
-            .write_all(b"echo airhand-$TERM-$(stty size | tr ' ' x)\nexit 7\n")
+            .write_all(b"echo rete-$TERM-$(stty size | tr ' ' x)\nexit 7\n")
             .unwrap();
         assert_eq!(control.wait(), Some(7));
         let text = out.join().unwrap();
-        assert!(text.contains("airhand-xterm-256color-30x100"), "{text}");
+        assert!(text.contains("rete-xterm-256color-30x100"), "{text}");
         control.kill();
     }
 

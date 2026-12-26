@@ -145,7 +145,7 @@ data class Settings(
     /** 已经看过的手势说明（trackpad / touch / tv） */
     val tipsSeen: Set<String> = emptySet(),
     /**
-     * 本机的端到端加密身份：64 位十六进制的私钥（X25519，见 Rust 的 `rete_link::secure::Identity`）。
+     * 本机的端到端加密身份：64 位十六进制的私钥（X25519，见 Rust 的 `airhand_link::secure::Identity`）。
      * 做被控端和做控制端用同一个；配对过的电脑靠它认出本机。空字符串表示还没有（见 [SettingsStore.identity]）
      */
     val identity: String = "",
@@ -153,7 +153,7 @@ data class Settings(
     val updateChannel: UpdateChannel = UpdateChannel.default(),
     /** 检查和下载更新用的 HTTPS 前缀；空串表示直连。 */
     val updateProxy: String = "",
-    /** 打开 Rete 时自动检查更新（最多 6 小时一次） */
+    /** 打开 Airhand 时自动检查更新（最多 6 小时一次） */
     val checkUpdates: Boolean = true,
     /** 远程终端的字号（终端页面的 CSS 像素，[TERMINAL_FONT_MIN]..[TERMINAL_FONT_MAX]）：双指缩放、菜单里改，所有终端共用 */
     val terminalFont: Int = TERMINAL_FONT_DEFAULT,
@@ -519,7 +519,7 @@ data class PairedDevice(val key: String, val name: String, val since: Long)
 
 /**
  * 本机作为被控端的配对状态：配对码、有人多次输错之后暂停了没有、配对过的控制端。
- * JSON 的格式和 Rust 的 `rete_link::host::PairingState` 一样：规则都在 Rust 那边，这里只保存和显示
+ * JSON 的格式和 Rust 的 `airhand_link::host::PairingState` 一样：规则都在 Rust 那边，这里只保存和显示
  */
 data class Pairing(val code: String, val locked: Boolean, val paired: List<PairedDevice>) {
     fun toJson(): JSONObject = JSONObject()

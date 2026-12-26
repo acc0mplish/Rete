@@ -1,4 +1,4 @@
-//! 合并跨通道的光标状态（控制通道）与图像（大块通道），换成交给界面的光标包（`rete_proto::media::cursor_packet`）：
+//! 合并跨通道的光标状态（控制通道）与图像（大块通道），换成交给界面的光标包（`airhand_proto::media::cursor_packet`）：
 //! 三种界面不需要各写一份乱序处理。
 use rete_proto::media::{CursorSlot, CursorState};
 use rete_proto::session::{CURSOR_SLOTS, CursorRef, CursorShape, CursorVisibility};

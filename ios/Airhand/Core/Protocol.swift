@@ -1,6 +1,6 @@
 import Foundation
 
-/// 媒体包：画面、光标、声音（格式见 `crates/rete-proto/src/media.rs`；被控端打包，Rust 核心原样交过来）。
+/// 媒体包：画面、光标、声音（格式见 `crates/airhand-proto/src/media.rs`；被控端打包，Rust 核心原样交过来）。
 ///
 /// 头（小端）+ 数据：`0 类型 u8（1 画面 / 2 光标 / 3 声音）| 1 标志 u8 | 2 编码格式 u8（光标：槽位）| 3 头的长度 u8 |
 ///  4 序号 u32 | 8 宽 u16 | 10 高 u16 | 12 热点 x u16 | 14 热点 y u16 | 16 采集时间 u64（微秒，被控端时钟）`
@@ -117,7 +117,7 @@ enum Commands {
     static func clipboard(_ sid: UInt32, _ text: String) -> JSON { var c = cmd("clipboard", sid); c["text"] = text; return c }
     static func disconnect(_ sid: UInt32) -> JSON { cmd("disconnect", sid) }
 
-    // ── 远程终端（见 TerminalSession.swift 和 Rust 的 rete_proto::terminal）──
+    // ── 远程终端（见 TerminalSession.swift 和 Rust 的 airhand_proto::terminal）──
 
     /// 开第 `term` 个终端。`resume`：接回断线前的那个（对方给的凭证，收到了哪里）
     static func terminalOpen(_ sid: UInt32, _ term: Int, cols: Int, rows: Int, resume: (token: String, offset: Int64)?, screen: Int64? = nil) -> JSON {
@@ -166,7 +166,7 @@ enum Resume {
     }
 }
 
-/// 输入事件（与 Rust 的 `rete_proto::session::InputEvent` 的 JSON 形状相同）
+/// 输入事件（与 Rust 的 `airhand_proto::session::InputEvent` 的 JSON 形状相同）
 enum Input {
     static func move(_ x: Double, _ y: Double) -> JSON { ["type": "mouseMove", "x": min(max(x, 0), 1), "y": min(max(y, 0), 1)] }
     /// 相对移动：约等于被控端的像素

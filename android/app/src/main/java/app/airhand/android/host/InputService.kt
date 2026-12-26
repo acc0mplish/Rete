@@ -180,7 +180,7 @@ class Injector(private val svc: AccessibilityService) {
     private fun py(ny: Double) = (ny.toFloat() * h).coerceIn(0f, (h - 1).toFloat())
 
     /**
-     * 一个输入事件（Rust 的 `rete_proto::session::InputEvent`，JSON 以 `type` 区分，名字都是 camelCase）。
+     * 一个输入事件（Rust 的 `airhand_proto::session::InputEvent`，JSON 以 `type` 区分，名字都是 camelCase）。
      * 不认识的事件、按钮、系统操作不执行
      */
     private fun event(e: JSONObject) {

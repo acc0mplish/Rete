@@ -1,7 +1,7 @@
-//! Rete 的 Android 核心：Kotlin 经 JNI（`app.airhand.android.core.Native`）调用。
+//! Airhand 的 Android 核心：Kotlin 经 JNI（`app.airhand.android.core.Native`）调用。
 //!
-//! 控制端、被控端的网络部分和 iOS 共用（`crates/rete-mobile`），这里只是 JNI 的包装：
-//! * [`ctl`]：控制端（看 / 操作别的设备），包装 `rete_link` 的控制端服务；
+//! 控制端、被控端的网络部分和 iOS 共用（`crates/airhand-mobile`），这里只是 JNI 的包装：
+//! * [`ctl`]：控制端（看 / 操作别的设备），包装 `airhand_link` 的控制端服务；
 //! * [`host`]：被控端（手机被别人看 / 操作）：网络部分在这里，采集、编码、注入输入在 Kotlin 那边；
 //! * 句柄：`start` 返回一个 `long`，之后的调用都带着它；`stop` 之后作废。
 //!

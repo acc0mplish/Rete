@@ -1,11 +1,11 @@
 //! 被控端一个会话的链路：回答端到端握手、开本端的通道、读写任务、直连任务、结束。会话里收发什么、什么时候发，
 //! 见 [`super::session`]。
 //!
-//! 发出握手的决定就开通道、交给会话，不等控制端的确认（见 `rete_proto::handshake` 的"确认"）：确认是控制端
+//! 发出握手的决定就开通道、交给会话，不等控制端的确认（见 `airhand_proto::handshake` 的"确认"）：确认是控制端
 //! 在控制通道上发的第一帧，读任务解开它时告诉会话（[`ControllerReceiver::confirmation`]），解不开就结束。
 //! Before confirmation only connection setup happens: files task, camera receive, and direct path start after confirmation (P7); bulk lane also waits for confirmation.
 //!
-//! Ping 和画面确认是控制数据报（`rete_proto::session::ControllerDatagram`），在读任务里就处理掉（[`Express`]），
+//! Ping 和画面确认是控制数据报（`airhand_proto::session::ControllerDatagram`），在读任务里就处理掉（[`Express`]），
 //! 控制端麦克风的声音数据报也在这里解开、交给平台的 [`MicSink`]。它们都不排进会话的主循环：主循环可能正等着平台做一件慢事（换显示器时要等编码线程退出、建硬件编码器），这期间 Pong
 //! 和确认都晚了，控制端测到的往返时延、被控端的码率控制都会把它当成网络变慢。控制端的其它消息在读任务里就换成了
 //! [`Request`]。
@@ -61,7 +61,7 @@ use rete_proto::session::HostMsg;
 pub struct HostStreams {
     /// 控制消息（控制通道、大块通道）
     pub out: Outbox,
-    /// 画面包（[`rete_proto::media::frame`] 编好的）：第 `i` 项是第 `i` 路（见 `rete_proto::session` 的"多屏"）
+    /// 画面包（[`airhand_proto::media::frame`] 编好的）：第 `i` 项是第 `i` 路（见 `airhand_proto::session` 的"多屏"）
     pub video: Vec<mpsc::Sender<Bytes>>,
     /// 声音包（同上）
     pub audio: mpsc::Sender<Bytes>,
@@ -140,7 +140,7 @@ impl ControllerReceiver {
         }
     }
 
-    /// 控制端的确认（控制通道上的第一帧，见 `rete_proto::handshake` 的"确认"）：解开了就到，这时才算它真的在连；
+    /// 控制端的确认（控制通道上的第一帧，见 `airhand_proto::handshake` 的"确认"）：解开了就到，这时才算它真的在连；
     /// 读任务没等到确认就结束了（解不开：多半是重放的握手消息）就是 `Err`。只能取一次（再取的马上是 `Err`）
     pub fn confirmation(&mut self) -> oneshot::Receiver<()> {
         std::mem::replace(&mut self.confirm, oneshot::channel().1)
@@ -183,7 +183,7 @@ impl Drop for ControllerReceiver {
 /// * 画面确认：马上交给平台的 [`Acks`]（帧流：确认了的帧流不用管了）；
 /// * 等不到帧了（帧流）：马上交给平台的 [`Acks`]，平台要恢复的话放弃之后的帧流；
 /// * 帧流的接收报告直接交给平台的码率控制。
-/// * 和画面有关的都带着是第几路（见 `rete_proto::session` 的"多屏"），各交各的；没有的路不管；
+/// * 和画面有关的都带着是第几路（见 `airhand_proto::session` 的"多屏"），各交各的；没有的路不管；
 /// * 控制端麦克风的声音包：马上交给平台的 [`MicSink`]；
 /// * 任何消息都记下收到的时刻，会话据此发现失联（[`super::PEER_TIMEOUT`]）。
 #[derive(Clone)]
@@ -323,7 +323,7 @@ impl Express {
     }
 }
 
-/// 晚到太久的一批输入（见 `rete_proto::session` 的"过时的输入"）还做什么：不在网络恢复后重放过时的操作。
+/// 晚到太久的一批输入（见 `airhand_proto::session` 的"过时的输入"）还做什么：不在网络恢复后重放过时的操作。
 /// 这一串里的第一批（`released` 为假）换成"释放所有按键"（丢掉的里面可能有松开按键），之后的都不要。
 ///
 /// 拔掉手柄（`GamepadRemoved`）照样做：晚一点拔掉不会做错什么，丢掉的话那个虚拟手柄会一直插着——控制端只说一次。
@@ -454,7 +454,7 @@ pub struct Admitted {
     /// 控制端自己报的名称（空字符串表示不知道）和系统：在加密的握手里，服务器改不了
     pub name: String,
     pub os: String,
-    /// 安全码：控制端显示的是同一个，两边的人可以对一下（见 `rete_proto::handshake`）
+    /// 安全码：控制端显示的是同一个，两边的人可以对一下（见 `airhand_proto::handshake`）
     pub safety: String,
     /// 为什么让它进来（刚配对的还是配对过的）
     pub admission: Admission,
@@ -464,7 +464,7 @@ pub struct Admitted {
     pub audio: bool,
     /// 开始时看哪几个显示器（没检查过，见 [`super::resolve_view`]；空的是只看主显示器）
     pub view: Vec<StreamView>,
-    /// 开始时要不要防窥模式（见 `rete_proto::session` 的"防窥模式"）
+    /// 开始时要不要防窥模式（见 `airhand_proto::session` 的"防窥模式"）
     pub privacy: bool,
     pub mode: SessionMode,
     pub extension_position: Option<ExtensionPosition>,
@@ -862,7 +862,7 @@ async fn read_all(r: Readers) -> Result<()> {
         std::future::pending::<Result<()>>().await
     };
     let control = async {
-        // 第一帧是控制端的确认（见 rete_proto::handshake 的"确认"）：解得开它，这个控制端才是真的在连
+        // 第一帧是控制端的确认（见 airhand_proto::handshake 的"确认"）：解得开它，这个控制端才是真的在连
         let Some(first) = control.next().await? else {
             return Ok(());
         };

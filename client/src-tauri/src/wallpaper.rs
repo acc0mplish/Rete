@@ -83,7 +83,7 @@ mod tests {
 
     #[test]
     fn wallpaper_survives_reopening_and_replaces_old_photos() {
-        let dir = std::env::temp_dir().join(format!("airhand-wallpaper-{}", rand::random::<u64>()));
+        let dir = std::env::temp_dir().join(format!("rete-wallpaper-{}", rand::random::<u64>()));
         let path = dir.join("wallpaper");
         assert_eq!(load(&path).unwrap(), DEFAULT);
         let webp = include_bytes!("../../src/components/smoke.webp");

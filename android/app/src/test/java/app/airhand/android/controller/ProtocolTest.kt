@@ -22,7 +22,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * 和 Rust、桌面 / 网页控制台共用的协议样例（`crates/rete-link/tests/protocol.json`，由 Rust 的测试生成）：
+ * 和 Rust、桌面 / 网页控制台共用的协议样例（`crates/airhand-link/tests/protocol.json`，由 Rust 的测试生成）：
  * 媒体包按 [Media] 解析出来要和 Rust 打包时一样；[Input]、[Commands] 拼出来的 JSON 要和 Rust 认的一样。
  */
 class ProtocolTest {

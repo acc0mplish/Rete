@@ -1,6 +1,6 @@
 import Foundation
 
-/// 视频编码格式，与 Rust 的 `rete_proto::session::Codec` 对应（JSON 里是 `wire`，媒体包头里是 `id`）
+/// 视频编码格式，与 Rust 的 `airhand_proto::session::Codec` 对应（JSON 里是 `wire`，媒体包头里是 `id`）
 enum Codec: Int, CaseIterable, Codable, Identifiable {
     case h264 = 0, h265 = 1, av1 = 2
 
@@ -48,7 +48,7 @@ enum Preset: String, CaseIterable, Identifiable {
     static func match(_ q: Quality) -> Preset? { allCases.first { $0.fps == q.fps && $0.kbps == q.kbps && $0.maxShort == q.maxShort } }
 }
 
-/// 显示给用户的问题，与 Rust 的 `rete_link::Problem` 对应（JSON 以 kind 区分）
+/// 显示给用户的问题，与 Rust 的 `airhand_link::Problem` 对应（JSON 以 kind 区分）
 struct Problem: Equatable, Error {
     var kind: String
     var detail: String? = nil
@@ -110,7 +110,7 @@ struct DisplayInfo: Equatable, Identifiable {
     static func parseList(_ a: [Any]?) -> [DisplayInfo] { (a ?? []).compactMap { $0 as? JSON }.map(parse) }
 }
 
-/// 系统操作，与 Rust 的 `rete_proto::session::SystemAction` 对应
+/// 系统操作，与 Rust 的 `airhand_proto::session::SystemAction` 对应
 enum SystemAction: String, CaseIterable {
     case back, home, recents, notifications, quickSettings, screenshot, lockScreen, powerMenu, volumeUp, volumeDown
 }
@@ -198,7 +198,7 @@ enum ExtensionState: String, CaseIterable {
     var usable: Bool { self != .unavailable && self != .privacy }
 }
 
-/// 被控端的防窥模式（会话事件 `privacy` 的 `state`），与 Rust 的 `rete_proto::session::PrivacyState` 对应。
+/// 被控端的防窥模式（会话事件 `privacy` 的 `state`），与 Rust 的 `airhand_proto::session::PrivacyState` 对应。
 /// 对方是 Windows 或 Mac 时才会说；不支持的被控端不说，界面也就没有这个开关
 enum PrivacyState: String, CaseIterable {
     /// 开不了：Windows 没装虚拟显示器驱动 / 不是为所有用户安装的；Mac 没允许“辅助功能”
@@ -229,7 +229,7 @@ enum GamepadSupport: String, CaseIterable {
     case unsupported
     /// 缺驱动：Windows 没装 usbip-win2，Linux 没有 vhci-hcd / uinput
     case noDriver
-    /// Linux 上对方的 Rete 不能用 /dev/uinput
+    /// Linux 上对方的 Airhand 不能用 /dev/uinput
     case noPermission
     case ready
     /// 插不上虚拟手柄（detail 是原因），对方在用到时重试
@@ -289,7 +289,7 @@ struct Stats: Equatable {
 }
 
 enum Code {
-    /// 用户输入的控制码 → 6 位数字（允许空格 / 短横线），不合法返回 nil。规则与 `rete_proto::parse_code` 相同
+    /// 用户输入的控制码 → 6 位数字（允许空格 / 短横线），不合法返回 nil。规则与 `airhand_proto::parse_code` 相同
     static func parse(_ input: String) -> String? {
         let digits = input.filter { !$0.isWhitespace && $0 != "-" }
         guard digits.count == 6, digits.allSatisfy({ $0.isASCII && $0.isNumber }), digits.first != "0" else { return nil }

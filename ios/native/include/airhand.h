@@ -1,4 +1,4 @@
-// Rete 的 iOS 核心（Rust 静态库 librete_ios.a）的 C 接口，实现见 ../src/lib.rs。
+// Airhand 的 iOS 核心（Rust 静态库 libairhand_ios.a）的 C 接口，实现见 ../src/lib.rs。
 //
 // * 句柄：start 返回非 0 的 int64_t，之后的调用都带着它；stop 之后作废。
 // * 命令和事件是 UTF-8 的 JSON 字符串；返回的字符串用 ah_string_free 释放，字节用 ah_bytes_free 释放。

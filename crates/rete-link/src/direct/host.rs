@@ -294,7 +294,7 @@ pub(crate) struct Session {
     pub feed: Feed,
     /// 发 [`HostMsg::Direct`]
     pub out: Outbox,
-    /// 控制端的回答（[`rete_proto::session::ControllerMsg::Direct`]，读任务转过来的）
+    /// 控制端的回答（[`airhand_proto::session::ControllerMsg::Direct`]，读任务转过来的）
     pub answers: mpsc::Receiver<DirectOffer>,
     /// Who receives video acks (the platform's, available only after handshake confirmation): notify it on path changes
     pub acks: Arc<OnceLock<Arc<dyn Acks>>>,

@@ -58,7 +58,7 @@
 //! 网络恢复后把它们补发出去，就是在对方电脑上重放一串几秒、几分钟之前的操作。所以每批输入都带着控制端
 //! 收到它的时刻（[`ControllerMsg::Input::t`]，和 [`ControllerDatagram::Ping`] 是同一个时钟），比平时晚到超过
 //! [`INPUT_MAX_AGE`] 的输入被控端不执行，改成释放所有按键（丢掉的里面可能有松开按键）。
-//! 两边的时钟不需要同步，见 `rete_link::host` 的 `InputClock`。
+//! 两边的时钟不需要同步，见 `airhand_link::host` 的 `InputClock`。
 //!
 //! # 直连
 //!
@@ -85,7 +85,7 @@
 //!   解码器的最后一帧（`decoded`）。被控端放弃在途的、`decoded` 之后的帧（整条流 reset，不再重传过时的数据），
 //!   下一帧只参考 `decoded` 和它之前控制端已经有的帧：编码器支持长期参考帧时就参考其中一个长期参考帧（参考帧失效，
 //!   比关键帧小得多），不支持就编关键帧。控制端在恢复之前定时重发 `Lost`；被控端收到恢复点已经在路上时的重复请求不再编；
-//! * 一直恢复不了（等了一秒多，见 `rete_link::merge`）就照旧要关键帧（[`ControllerMsg::RequestKeyframe`]，
+//! * 一直恢复不了（等了一秒多，见 `airhand_link::merge`）就照旧要关键帧（[`ControllerMsg::RequestKeyframe`]，
 //!   走控制通道，不会丢）。
 //!
 //! 控制端每 [`REPORT_EVERY`] 按显示器报告收完的帧数和等重传停顿的帧数，供被控端调整码率。
@@ -113,7 +113,7 @@
 //! * 手柄的状态是输入（[`InputEvent::Gamepad`]）：和键盘鼠标一样走控制通道、成批发，过时了换成"释放所有按键"
 //!   （被控端把每个虚拟手柄放回原位，不拔掉）。每次发的是这个手柄所有按钮、扳机、摇杆现在的样子（同 XInput 的
 //!   `XINPUT_GAMEPAD`），不是变化：中间的合并掉了，被控端照样知道现在怎么样；
-//! * 状态只在变了的时候发，被控端放回原位之后按着不动的就没人再说了。所以控制端（`rete_link` 的命令队列）把不在原位的
+//! * 状态只在变了的时候发，被控端放回原位之后按着不动的就没人再说了。所以控制端（`airhand_link` 的命令队列）把不在原位的
 //!   手柄每隔一会儿（500 ms）再发一次，自己丢掉了排着的输入时紧接着补上每个手柄现在的样子：网络卡过之后，按着的扳机、
 //!   按钮不会一直是松开的。过时的 [`InputEvent::GamepadRemoved`] 被控端照样执行（晚点拔掉不会做错什么，丢掉的话那个虚拟
 //!   手柄会一直插着）。界面不再把手柄交给一个会话之前，先让它把手柄放回原位；
@@ -407,7 +407,7 @@ open_enum! {
 /// 和正向屏幕不同方向的密钥、独立计数；只保留最新的完整帧。最大 512 KiB，不含代号。
 pub const MAX_CAMERA_JPEG: usize = 512 * 1024;
 
-/// 只改 Rete 的虚拟屏。0 × 0 跟随主屏（独立扩展屏保留握手尺寸）。
+/// 只改 Airhand 的虚拟屏。0 × 0 跟随主屏（独立扩展屏保留握手尺寸）。
 /// scale: 0 跟随主屏，1 Windows 推荐，其余为百分比；与串流画质无关。
 #[derive(Encode, Decode, Serialize, Deserialize, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct VirtualDisplaySettings {
@@ -567,7 +567,7 @@ open_enum! {
         Unsupported = 0 => "unsupported",
         /// 缺驱动：Windows 没有装 usbip-win2；Linux 既没有 vhci-hcd 也没有 uinput
         NoDriver = 1 => "noDriver",
-        /// 没有权限：Linux 上 Rete 不能用 `/dev/uinput`（也不是 root，用不了 vhci-hcd）
+        /// 没有权限：Linux 上 Airhand 不能用 `/dev/uinput`（也不是 root，用不了 vhci-hcd）
         NoPermission = 2 => "noPermission",
         /// 能接
         Ready = 3 => "ready",
@@ -603,7 +603,7 @@ open_enum! {
     /// 被控端的防窥模式（见模块说明的"防窥模式"）。不认识的值（对方版本新增的）控制端当作不支持
     pub enum PrivacyState {
         /// 这台被控端还不能开：Windows 所选方式需要的驱动、系统版本或权限不满足；
-        /// macOS 没有允许 Rete 使用"辅助功能"（挡住本机的键盘鼠标要用到）
+        /// macOS 没有允许 Airhand 使用"辅助功能"（挡住本机的键盘鼠标要用到）
         Unavailable = 0 => "unavailable",
         /// 被控端的设置不允许
         NotAllowed = 1 => "notAllowed",
@@ -642,7 +642,7 @@ open_enum! {
         /// 见 [`MicState::NoDevice`]）。detail 给出原因
         SetupFailed = 7 => "setupFailed",
         /// 缺驱动：Windows 被控端没有装 usbip-win2（虚拟麦克风是经它插上的 USB 麦克风，和手柄共用）。
-        /// 装好之后不用重启 Rete，被控端定时再看。detail 给出原因
+        /// 装好之后不用重启 Airhand，被控端定时再看。detail 给出原因
         NoDriver = 8 => "noDriver",
     }
 }
@@ -782,7 +782,7 @@ pub enum Notice {
     #[n(5)]
     AudioRecovered,
     /// 被控端缺少只能由那台设备的用户授予的权限：`screen` 缺了就没有画面和声音，`input` 缺了就不能操作。
-    /// macOS 是"系统设置 → 隐私与安全性"里的"屏幕与系统录音"和"辅助功能"；Android 是 Rete 的
+    /// macOS 是"系统设置 → 隐私与安全性"里的"屏幕与系统录音"和"辅助功能"；Android 是 Airhand 的
     /// "远程操作"（无障碍服务），屏幕录制在开始共享时已经同意过，不会缺。Linux Wayland 是
     /// 桌面门户正在等待屏幕共享授权，或只授予了部分键鼠权限。
     ///
@@ -1287,7 +1287,7 @@ pub enum ControllerDatagram {
     ///
     /// `arrived`：这一帧的到达时刻（控制端的时钟，微秒，和 [`ControllerDatagram::Ping::t`] 同一个时钟）：
     /// 它开始从网络上到达（第一个字节、第一块到了）和前一帧交出去这两个时刻里晚的那个，也就是画面是一条有序流时
-    /// 读到它的长度前缀的时刻（前面的帧在等重传时它也算晚到，见 `rete_link::merge` 的"到达时刻"）。
+    /// 读到它的长度前缀的时刻（前面的帧在等重传时它也算晚到，见 `airhand_link::merge` 的"到达时刻"）。
     /// 确认要等界面收到才发，往返时延里混着界面那一段；到达时刻只算网络：被控端拿它减去自己的发送时刻，
     /// 两边时钟之差是常数，变化的部分就是路上的排队（这一帧自己要传多久不算在里面），两次到达之间收到的字节数
     /// 就是交付速率。
@@ -2009,7 +2009,7 @@ mod tests {
         assert!(InputEvent::ReleaseAll.understood());
     }
 
-    /// 界面的 JSON 都是 camelCase（和 `rete_link::controller` 的命令、事件一样）
+    /// 界面的 JSON 都是 camelCase（和 `airhand_link::controller` 的命令、事件一样）
     #[test]
     fn json_is_camel_case() {
         use serde_json::json;

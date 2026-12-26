@@ -14,8 +14,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * 媒体包：画面、光标、声音（格式见 `crates/rete-proto/src/media.rs`；被控端打包，Rust 核心原样交过来）。
- * 样例在 `crates/rete-link/tests/protocol.json`，ProtocolTest 检查这里的解析和它一致。
+ * 媒体包：画面、光标、声音（格式见 `crates/airhand-proto/src/media.rs`；被控端打包，Rust 核心原样交过来）。
+ * 样例在 `crates/airhand-link/tests/protocol.json`，ProtocolTest 检查这里的解析和它一致。
  *
  * 头（小端）+ 数据：
  * `0 类型 u8（1 画面 / 2 光标 / 3 声音）| 1 标志 u8 | 2 编码格式 u8（光标：槽位）| 3 头的长度 u8（现在是 24）|
@@ -135,7 +135,7 @@ enum class DeviceAction(val wire: String) {
 
 /**
  * 发给 Rust 核心的命令（`Native.ctlCall`）：`connect`、`deviceAction` 加上和桌面版、网页版一样的会话命令
- * （Rust 的 `rete_link::controller::Command`，JSON 以 `cmd` 区分）。画面的确认走 `Native.ctlAck`，不经过 JSON。
+ * （Rust 的 `airhand_link::controller::Command`，JSON 以 `cmd` 区分）。画面的确认走 `Native.ctlAck`，不经过 JSON。
  */
 object Commands {
     private fun cmd(name: String, sid: Int): JSONObject = JSONObject().put("cmd", name).put("sid", sid)
@@ -148,7 +148,7 @@ object Commands {
         .put("action", action.wire)
 
     /**
-     * 控制码加上连接选项（Rust 的 `rete_link::controller::ConnectOptions`，和桌面版、网页版一样）：
+     * 控制码加上连接选项（Rust 的 `airhand_link::controller::ConnectOptions`，和桌面版、网页版一样）：
      * `resume`：之前连上时得到的重连凭证（十六进制，见 [Resume]）；`hostKey`：之前记下的对方公钥（只认它）；
      * `pairing`：配对码（对方要求配对时用户输入的）；`settings` / `audio`：开始时的画质和要不要声音（在端到端握手里
      * 交给对方，它一开始就按这个建编码器）；`privacy`：要不要防窥模式（重连时带上现在的开关，对方一开始就保持着，
@@ -208,7 +208,7 @@ object Commands {
     fun clipboard(sid: Int, text: String): JSONObject = cmd("clipboard", sid).put("text", text)
     fun disconnect(sid: Int): JSONObject = cmd("disconnect", sid)
 
-    // ── 远程终端（见 [TerminalSession] 和 Rust 的 rete_proto::terminal）──
+    // ── 远程终端（见 [TerminalSession] 和 Rust 的 airhand_proto::terminal）──
 
     private fun size(cols: Int, rows: Int): JSONObject = JSONObject().put("cols", cols).put("rows", rows)
 

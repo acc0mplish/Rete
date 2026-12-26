@@ -12,7 +12,7 @@
 //!
 //! 这里只管得了还在队列里的输入：断网时往 QUIC 里写不会阻塞，写出去的输入进了 QUIC 的发送缓冲，
 //! 网络恢复后照样发出去。所以输入还带着排进队列的时刻（[`ControllerMsg::Input`] 的 `t`），
-//! 被控端丢掉晚到太久的（见 `rete_proto::session` 的"过时的输入"）。
+//! 被控端丢掉晚到太久的（见 `airhand_proto::session` 的"过时的输入"）。
 use crate::Problem;
 use crate::clock::now_us;
 use crate::queue::{Item, Limit, Mail, Mailbox};

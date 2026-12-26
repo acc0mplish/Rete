@@ -1,7 +1,7 @@
 #!/bin/bash
 # 编译 iOS 的 Rust 核心（ios/native）成静态库：
-#   build/rust/iphoneos/librete_ios.a         真机（aarch64-apple-ios）
-#   build/rust/iphonesimulator/librete_ios.a  模拟器（aarch64-apple-ios-sim）
+#   build/rust/iphoneos/libairhand_ios.a         真机（aarch64-apple-ios）
+#   build/rust/iphonesimulator/libairhand_ios.a  模拟器（aarch64-apple-ios-sim）
 #
 # 用法：build-rust.sh [iphoneos|iphonesimulator|all] [release|debug]
 # Xcode 的构建阶段会按当前的 SDK 调用它（PLATFORM_NAME），也可以手动运行。

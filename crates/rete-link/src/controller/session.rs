@@ -1,7 +1,7 @@
 //! 控制端的单个会话：把画面、声音原样转交给界面（界面自己解码），转发输入与设置，
 //! 把界面打好的麦克风声音包发成声音数据报，定时告诉被控端画面收得怎么样（[`Feedback::report`]）。
 //!
-//! 画面可能有好几路（多屏同时显示，见 `rete_proto::session` 的"多屏"）：确认、等不到帧、报告、要关键帧都按路分开，
+//! 画面可能有好几路（多屏同时显示，见 `airhand_proto::session` 的"多屏"）：确认、等不到帧、报告、要关键帧都按路分开，
 //! 画面包头里写着是第几路，界面据此交给那一路的解码器。
 
 use std::collections::VecDeque;
@@ -227,7 +227,7 @@ pub trait SessionUi: Send + Sync + 'static {
         Err(packet)
     }
 
-    /// 画面 / 光标 / 声音包（[`rete_proto::media`] 的格式：头 + 数据）。
+    /// 画面 / 光标 / 声音包（[`airhand_proto::media`] 的格式：头 + 数据）。
     /// 界面收到画面包后确认（[`super::Command::Ack`]），被控端的在途帧控制因此把界面这一段也算进去
     fn packet(&self, packet: Vec<u8>) -> Result<(), UiClosed>;
     /// 会话事件（控制台那边是 JSON）
@@ -278,7 +278,7 @@ pub enum SessionEvent {
         height: u32,
     },
     /// 显示器列表、看着哪几个显示器变了。`current`：第 0 路画面是哪个显示器（只看一个显示器的界面只管它）；
-    /// `shown`：第 `i` 项是第 `i` 路画面的显示器（见 `rete_proto::session` 的"多屏"）
+    /// `shown`：第 `i` 项是第 `i` 路画面的显示器（见 `airhand_proto::session` 的"多屏"）
     Displays {
         displays: Vec<DisplayInfo>,
         current: u8,
@@ -368,7 +368,7 @@ pub enum SessionEvent {
         windows: Vec<AppWindow>,
         first_seq: u32,
     },
-    /// 被控端能不能接手柄（见 `rete_proto::session` 的"手柄"）：会话开始时一次，之后有变化再来。
+    /// 被控端能不能接手柄（见 `airhand_proto::session` 的"手柄"）：会话开始时一次，之后有变化再来。
     /// 被控端不能接（手机）时不会有，界面也就不发手柄的输入。`detail`：出错时给排查问题用的技术信息（英文）
     Gamepad {
         state: GamepadSupport,
@@ -384,7 +384,7 @@ pub enum SessionEvent {
     TerminalAvailable {
         terminals: Vec<AvailableTerminal>,
     },
-    /// 终端开好了 / 接回来了（`resumed`，见 `rete_proto::terminal`）。`token`：断线重连之后接回它用的
+    /// 终端开好了 / 接回来了（`resumed`，见 `airhand_proto::terminal`）。`token`：断线重连之后接回它用的
     /// （32 位十六进制）；`offset`：接下来的输出从第几个字节开始（接回来的比要的晚：中间丢了一段）
     TerminalOpened {
         term: u32,

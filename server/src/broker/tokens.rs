@@ -134,7 +134,7 @@ impl Broker {
             )
     }
 
-    /// `token` 是否匹配控制码 `code` 的当前密钥 `secret`，新域或 legacy 域均接受
+    /// Whether `token` matches current secret `secret` for control code `code` (accepts new and legacy domain one major).
     pub(super) fn token_matches(&self, code: u32, secret: &[u8; 16], token: &ResumeToken) -> bool {
         let proof_ok = ct_eq(&token[..8], &token_proof(&self.key, code))
             || ct_eq(
@@ -158,8 +158,8 @@ impl Broker {
         s
     }
 
-    /// `secret` 是不是本服务器为 `code` 签发的（服务器重启之后也认得）；
-    /// legacy `airhand code secret v1` 签名在一个主版本内继续接受
+    /// `secret` 是不是本服务器为 `code` 签发的（服务器重启之后也认得）
+    /// Legacy `airhand code secret v1` signatures remain accepted for one major.
     pub(super) fn issued_here(&self, code: u32, secret: &[u8; 16]) -> bool {
         ct_eq(&secret[8..], &secret_mac(&self.key, code, &secret[..8]))
             || ct_eq(

@@ -123,13 +123,13 @@ pub struct Incoming {
     pub kick: watch::Receiver<ByeReason>,
     /// 直连（见 [`crate::direct`]）：这条服务器连接上的 [`DirectHub`] 和服务器看到的本机地址；`None`：不建直连
     pub direct: Option<HostLink>,
-    /// 一次粘贴经中转最多传多少（剪贴板里的文件，服务器在版本握手里说的，见 `rete_proto::files`）：`None` 不限
+    /// 一次粘贴经中转最多传多少（剪贴板里的文件，服务器在版本握手里说的，见 `airhand_proto::files`）：`None` 不限
     pub file_limit: Option<u64>,
 }
 
 /// 被控端服务：一直连着服务器，直到 future 被丢掉（丢掉时依次释放会话、QUIC 连接）。
 ///
-/// * `keep`：让服务器一直为本机保留控制码（被控端会保存控制码，见 `rete_proto::signal` 的"固定控制码"）；
+/// * `keep`：让服务器一直为本机保留控制码（被控端会保存控制码，见 `airhand_proto::signal` 的"固定控制码"）；
 /// * `reclaim`：上次保存的控制码，第一次连接就取回它；
 /// * `session`：开始一个会话（[`serve`]）。
 pub async fn run<E, S, F>(

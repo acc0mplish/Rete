@@ -17,7 +17,7 @@ use crate::secure::{FileKeys, Initiator, STEP_TIMEOUT, Sealer};
 /// 握手做完了、本端的通道开好了的会话（见模块说明）
 pub struct Established {
     pub session_id: u64,
-    /// 被控端的公钥、安全码（见 `rete_proto::handshake`）
+    /// 被控端的公钥、安全码（见 `airhand_proto::handshake`）
     pub peer: PublicKey,
     pub safety: String,
     /// 本端的控制通道（写的一半）和它的加密端（已经发出了确认，计数接着往下数）
@@ -28,7 +28,7 @@ pub struct Established {
     pub paths: Paths,
     /// 发控制数据报（Ping、画面确认）
     pub datagrams: DatagramSender,
-    /// 麦克风声音数据报的加密端，见 `rete_proto::session` 的“麦克风”。
+    /// 麦克风声音数据报的加密端，见 `airhand_proto::session` 的“麦克风”。
     pub mic: Sealer,
     /// Video(0) 反方向，独立于屏幕的密钥和计数。
     pub camera: Sealer,
@@ -60,7 +60,7 @@ pub async fn establish(
     let datagrams = DatagramSender::new(session_id, paths.clone(), secured.datagrams.sealer);
     let mut control_merge = Merge::new(SessionLane::Control, done.opener, inbox.control);
     control_merge.add(control_in, Via::Relay)?;
-    // 画面的每一路（见 rete_proto::session 的"多屏"）：各自的帧流和密钥
+    // 画面的每一路（见 airhand_proto::session 的"多屏"）：各自的帧流和密钥
     let (openers, mut sealers): (Vec<_>, Vec<_>) = std::mem::take(&mut secured.video)
         .into_iter()
         .map(|k| (k.opener, k.sealer))

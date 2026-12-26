@@ -1,4 +1,4 @@
-//! 控制端缓存了哪些光标形状（见 [`rete_proto::session::CURSOR_SLOTS`]）。
+//! 控制端缓存了哪些光标形状（见 [`airhand_proto::session::CURSOR_SLOTS`]）。
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};

@@ -682,6 +682,82 @@ LEGACY_ALLOWLIST: tuple[LegacyAllowlistEntry, ...] = (
             "client/src/locales/zh.ts",
         ),
     ),
+    LegacyAllowlistEntry(
+        id="zh-string-guard-lines",
+        category="historical-doc",
+        reason="P13/#39 string-guard baseline freezes existing Han lines (comments/translations); they keep legacy identifiers until the zh track",
+        line_regex=re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]"),
+    ),
+    LegacyAllowlistEntry(
+        id="d6-legacy-update-clients-and-docs",
+        category="d6-legacy-compat",
+        reason="D6 keeps legacy Airhand asset/manifest fallback names and update-client compatibility helpers for one major",
+        paths=(
+            ".github/scripts/sign-update.mjs",
+            ".github/workflows/release.yml",
+            "android/app/src/main/java/app/airhand/android/core/Update.kt",
+            "ios/Airhand/Core/Updater.swift",
+            "ios/.gitignore",
+            "client/src-tauri/src/update/mod.rs",
+            "client/src-tauri/src/config/build_info.rs",
+        ),
+    ),
+    LegacyAllowlistEntry(
+        id="d4-persisted-device-names",
+        category="d4-persisted-os",
+        reason="D4 keeps persisted virtual device names and base virtual-display identifier legacy",
+        line_regex=re.compile(
+            r"Airhand (?:Microphone|Camera|Screen)|airhand-virtual-display"
+        ),
+    ),
+    LegacyAllowlistEntry(
+        id="external-airhand-dock-dependency",
+        category="compat-fallback-code",
+        reason="Upstream git dependency crate is named airhand-dock; not a Rete package rename target",
+        text_regex=re.compile(r"airhand[-_]dock"),
+        scanner_categories=("internal_identifiers",),
+    ),
+    LegacyAllowlistEntry(
+        id="deployment-legacy-service-names",
+        category="compat-fallback-code",
+        reason="Existing Docker image/service/container names airhand-server/airhand-web stay for deployment compatibility",
+        paths=(
+            "docker-compose.yml",
+            "web/docker-compose.yml",
+            ".github/workflows/release.yml",
+        ),
+        text_regex=re.compile(r"airhand-(?:server|web)"),
+        scanner_categories=("rust_packages",),
+    ),
+    LegacyAllowlistEntry(
+        id="seed-manifest-legacy-path-map",
+        category="legacy-migration",
+        reason="Seed manifest generator maps legacy PRD/INVENTORY crate path tokens to renamed directories",
+        paths=("crates/rete-module/scripts/generate_seed_manifests.py",),
+        line_regex=re.compile(r'"crates/airhand-'),
+        scanner_categories=("rust_packages",),
+    ),
+    LegacyAllowlistEntry(
+        id="browser-persisted-storage-keys",
+        category="compat-fallback-code",
+        reason="Browser localStorage/IndexedDB keys persist user settings across the rename; legacy names remain readable",
+        paths=(
+            "client/src/lib/store.ts",
+            "client/src/lib/terminal.ts",
+            "client/src/lib/theme.ts",
+            "client/src/lib/wallpaper.ts",
+        ),
+        text_regex=re.compile(r"^airhand\.[a-zA-Z]"),
+        scanner_categories=("internal_identifiers",),
+    ),
+    LegacyAllowlistEntry(
+        id="web-auth-legacy-cookie",
+        category="compat-fallback-code",
+        reason="Web console accepts legacy airhand_auth/airhand-web-session tokens for one major",
+        paths=("web/src/auth.rs",),
+        text_regex=re.compile(r"^(?:airhand_auth|airhand-web-session)$"),
+        scanner_categories=("internal_identifiers",),
+    ),
 )
 LEGACY_ALLOWLIST_BY_ID = {entry.id: entry for entry in LEGACY_ALLOWLIST}
 

@@ -219,7 +219,7 @@ mod tests {
         assert_eq!(info.bundle_id, "app.airhand.client");
         assert_eq!(info.application_id, "app.airhand.android");
         assert_eq!(info.data_path, "airhand");
-        assert_eq!(info.service_identifier, "Rete");
+        assert_eq!(info.service_identifier, "Airhand");
         assert_eq!(info.virtual_device_identifier, "airhand-virtual-display");
         assert_eq!(info.brand_id, None);
         assert_eq!(info.default_server.as_deref(), Some("127.0.0.1:4433"));

@@ -309,7 +309,7 @@ mod tests {
                 .unwrap_or_default()
                 .as_nanos();
             let path = std::env::temp_dir().join(format!(
-                "airhand-host-audit-{label}-{}-{nanos}-{}",
+                "rete-host-audit-{label}-{}-{nanos}-{}",
                 std::process::id(),
                 TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
             ));

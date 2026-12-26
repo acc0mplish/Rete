@@ -57,7 +57,7 @@ fn absolute(
 }
 
 fn keymap(keyboard: &ZwpVirtualKeyboardV1, map: &str) -> Result<()> {
-    let mut file = File::from(memfd_create("airhand-keymap", MemfdFlags::CLOEXEC)?);
+    let mut file = File::from(memfd_create("rete-keymap", MemfdFlags::CLOEXEC)?);
     file.write_all(map.as_bytes())?;
     file.write_all(&[0])?;
     file.rewind()?;

@@ -291,11 +291,11 @@ mod tests {
         for profile in ["full", "controller", "agent"] {
             let rendered = update_asset_names_for("1.2.3", "macos-arm64.dmg", None, profile);
             let rete_profile = format!("Rete_1.2.3_{profile}_macos-arm64.dmg");
-            let airhand_profile = format!("Airhand_1.2.3_{profile}_macos-arm64.dmg");
+            let legacy_airhand_profile = format!("Airhand_1.2.3_{profile}_macos-arm64.dmg");
             assert!(rendered.iter().all(|name| {
                 let name = name.as_str();
                 name == rete_profile.as_str()
-                    || name == airhand_profile.as_str()
+                    || name == legacy_airhand_profile.as_str()
                     || (profile == "full" && name == "Rete_1.2.3_macos-arm64.dmg")
                     || (profile == "full" && name == "Airhand_1.2.3_macos-arm64.dmg")
             }));

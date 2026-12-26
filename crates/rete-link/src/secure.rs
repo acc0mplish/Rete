@@ -1,4 +1,4 @@
-//! 端到端加密（协议见 `rete_proto::handshake`）：设备的身份密钥、握手、之后每一帧的加解密。
+//! 端到端加密（协议见 `airhand_proto::handshake`）：设备的身份密钥、握手、之后每一帧的加解密。
 //!
 //! * [`Identity`]：一台设备的长期 X25519 密钥（Noise 的静态密钥），由各端自己保存；
 //! * [`initiate`] / [`Initiator::finish`]：控制端开始握手（第一条消息放进发起会话的请求里），之后在控制通道上做完
@@ -7,8 +7,8 @@
 //! * [`Secured`]：握手一次性派生的通道密钥：每条通道每个方向一个 [`Sealer`] / [`Opener`]，声音数据报、
 //!   控制数据报各一对。
 //!
-//! 加解密都是原地做的：发送的帧预留了标签和计数的位置（`rete_proto::framing::encode_with_spare`、
-//! `rete_proto::media::frame`），收到的帧解密之后截掉尾巴，画面包照样原样交给界面，不多拷贝。
+//! 加解密都是原地做的：发送的帧预留了标签和计数的位置（`airhand_proto::framing::encode_with_spare`、
+//! `airhand_proto::media::frame`），收到的帧解密之后截掉尾巴，画面包照样原样交给界面，不多拷贝。
 
 use std::future::Future;
 use std::sync::Arc;
@@ -119,7 +119,7 @@ fn aead_key(raw: &[u8; 32]) -> LessSafeKey {
 }
 
 /// 一条通道一个方向的发送端。每个密封单元是 `密文 | 标签 | 计数`，计数就是 nonce，从 0 开始递增
-/// （见 `rete_proto::handshake` 的"之后的每一帧"）
+/// （见 `airhand_proto::handshake` 的"之后的每一帧"）
 pub struct Sealer {
     key: LessSafeKey,
     counter: u64,
@@ -144,7 +144,7 @@ impl Sealer {
         Ok(out)
     }
 
-    /// 数据报：`会话 ID | 种类 | 密文 | 标签 | 计数`（见 `rete_proto::datagram`）
+    /// 数据报：`会话 ID | 种类 | 密文 | 标签 | 计数`（见 `airhand_proto::datagram`）
     pub fn seal_datagram(&mut self, session_id: u64, kind: u8, packet: &[u8]) -> Result<Vec<u8>> {
         let len = datagram::HEADER + packet.len() + SEAL_OVERHEAD;
         anyhow::ensure!(len <= datagram::MAX, "datagram payload too large");
@@ -199,7 +199,7 @@ pub struct Opener {
     order: Order,
 }
 
-/// 接收端认哪些计数（见 `rete_proto::handshake` 的"之后的每一帧"）
+/// 接收端认哪些计数（见 `airhand_proto::handshake` 的"之后的每一帧"）
 enum Order {
     /// 控制、大块通道：必须是下一个，丢掉、重排、重放的消息都不认
     Next(u64),
@@ -305,21 +305,21 @@ pub struct LaneKeys {
 pub struct Secured {
     /// 对方的公钥
     pub peer: PublicKey,
-    /// 安全码（两端一样，见 `rete_proto::handshake::safety_code`）
+    /// 安全码（两端一样，见 `airhand_proto::handshake::safety_code`）
     pub safety: String,
-    /// 画面的每一路（第 `i` 项是第 `i` 路，一共 [`rete_proto::MAX_STREAMS`] 路，见 `rete_proto::session` 的"多屏"）
+    /// 画面的每一路（第 `i` 项是第 `i` 路，一共 [`airhand_proto::MAX_STREAMS`] 路，见 `airhand_proto::session` 的"多屏"）
     pub video: Vec<LaneKeys>,
     pub bulk: LaneKeys,
     /// 声音数据报。乱序可以、重放不行
     pub audio: LaneKeys,
-    /// 控制数据报（Ping、Pong、画面确认、探测和回声，`rete_proto::datagram::CONTROL`）。乱序可以、重放不行：
+    /// 控制数据报（Ping、Pong、画面确认、探测和回声，`airhand_proto::datagram::CONTROL`）。乱序可以、重放不行：
     /// 直连通着时同一个数据报两条路各发一份，后到的那份就是重放
     pub datagrams: LaneKeys,
     /// 剪贴板里的文件：每次取用一把密钥（见 [`FileKeys`]）
     pub files: FileKeys,
 }
 
-/// 剪贴板里的文件的密钥（见 `rete_proto::files`）：每次取用一把，从每个方向一个的根按取用编号派生，计数从 0 开始、
+/// 剪贴板里的文件的密钥（见 `airhand_proto::files`）：每次取用一把，从每个方向一个的根按取用编号派生，计数从 0 开始、
 /// 必须一个接一个。取用编号由取的一方分配，一个会话里严格递增（给的一方检查）：同一把密钥不会加密两份内容
 pub struct FileKeys {
     /// 本端发出去的（本端给的取用）
@@ -562,7 +562,7 @@ pub struct InitiatorParams<'a> {
     /// 之前记下的被控端公钥（"我的设备"）：只认它
     pub host_key: Option<PublicKey>,
     /// 配对码（被控端要求配对、或者对方的身份变了时用户输入的）。带着它就用配对码认对方，
-    /// 对方的公钥可以和 `host_key` 不一样（重新配对之后记下新的，见 `rete_proto::handshake` 的"身份"）
+    /// 对方的公钥可以和 `host_key` 不一样（重新配对之后记下新的，见 `airhand_proto::handshake` 的"身份"）
     pub pairing: Option<&'a str>,
     pub intro: &'a ControllerIntro,
 }
@@ -644,7 +644,7 @@ pub fn initiate_with_policy(
 }
 
 impl Initiator {
-    /// 读被控端的回答、做完握手（见 `rete_proto::handshake`）。`recv` / `send`：控制通道收、发的两半。
+    /// 读被控端的回答、做完握手（见 `airhand_proto::handshake`）。`recv` / `send`：控制通道收、发的两半。
     /// 失败时的错误是 [`Problem`]（对方身份变了、要配对码、配对码不对、版本不兼容……）或者普通的网络错误
     pub async fn finish<R, W>(self, recv: &mut R, send: &mut W) -> Result<Initiated>
     where
@@ -773,7 +773,7 @@ impl Initiator {
             Some(Refusal::ExtensionUnavailable) => return Err(Problem::ExtensionUnavailable.into()),
             Some(r) => bail!("the host refused the connection ({r:?})"),
         };
-        // 确认（见 rete_proto::handshake 的"确认"）：被控端解开它才算本机进来了，重放的握手消息走不到这一步
+        // 确认（见 airhand_proto::handshake 的"确认"）：被控端解开它才算本机进来了，重放的握手消息走不到这一步
         let mut confirm = framing::encode_with_spare(&Confirm::default(), SEAL_OVERHEAD);
         sealer.seal_frame(&mut confirm)?;
         tokio::time::timeout(STEP_TIMEOUT, send.write_all(&confirm))
@@ -877,7 +877,7 @@ pub trait Gate: Send + Sync + 'static {
     fn view_only(&self) -> tokio::sync::watch::Receiver<bool> {
         tokio::sync::watch::channel(false).1
     }
-    /// 本机提供远程终端（平台支持、本机用户允许）：不提供时拒绝终端会话（见 `rete_proto::terminal`）。
+    /// 本机提供远程终端（平台支持、本机用户允许）：不提供时拒绝终端会话（见 `airhand_proto::terminal`）。
     /// 默认不提供
     fn terminal(&self) -> bool {
         false
@@ -931,7 +931,7 @@ pub enum Admission {
     Known,
 }
 
-/// 被控端握手的结果。控制端还没确认（见 `rete_proto::handshake` 的"确认"）：`opener` 解开的第一帧必须是
+/// 被控端握手的结果。控制端还没确认（见 `airhand_proto::handshake` 的"确认"）：`opener` 解开的第一帧必须是
 /// [`Confirm`]，在那之前不能显示"谁在连"
 pub struct Responded {
     pub secured: Secured,
@@ -951,7 +951,7 @@ pub struct ResponderParams<'a> {
     pub gate: &'a dyn Gate,
 }
 
-/// 被控端：回答控制端的握手（`init` 是 `ServerMsg::Incoming::init`，见 `rete_proto::handshake`）。
+/// 被控端：回答控制端的握手（`init` 是 `ServerMsg::Incoming::init`，见 `airhand_proto::handshake`）。
 /// 回答写进 `send`（本端的控制通道）；控制端之后的消息从 `recv` 来（控制端的控制通道，要等它开过来：
 /// 用到时才等）。让不让进来由 [`Gate`] 决定；拒绝时已经把原因告诉了控制端，返回错误。
 ///
@@ -1125,7 +1125,7 @@ where
         attempt.cancel();
     }
     // 配对：解开了第 3 条，配对码就是对的、这次握手也是新鲜的（第 3 条离不开本端这次的临时密钥）：现在就记住它。
-    // 配对码可能在这期间换掉了：本机在自己的锁里检查，换掉了就不认（见 rete_proto::handshake 的"配对"）
+    // 配对码可能在这期间换掉了：本机在自己的锁里检查，换掉了就不认（见 airhand_proto::handshake 的"配对"）
     if let (None, Some(attempt)) = (refused, pairing) {
         if !attempt.complete(secured.peer, &intro.name) {
             fail(send, HandshakeError::PairingUnavailable).await;

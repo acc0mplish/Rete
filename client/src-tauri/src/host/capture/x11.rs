@@ -36,7 +36,7 @@ impl Shm {
     fn new(x: &X11, len: usize) -> Result<Self> {
         let seg = x.conn.generate_id()?;
         unsafe {
-            let fd = libc::memfd_create(c"airhand-capture".as_ptr(), libc::MFD_CLOEXEC);
+            let fd = libc::memfd_create(c"rete-capture".as_ptr(), libc::MFD_CLOEXEC);
             if fd < 0 {
                 bail!("memfd_create: {}", std::io::Error::last_os_error());
             }

@@ -1,4 +1,4 @@
-//! broker 的测试：大多是真正的 QUIC 连接（进程内的服务器 + rete-link 的客户端链路）。
+//! broker 的测试：大多是真正的 QUIC 连接（进程内的服务器 + airhand-link 的客户端链路）。
 //! 调试构建里每次加锁都检查先后（见 [`super::lock`]），所以这些测试也守着锁的顺序。
 
 use quinn::VarInt;
@@ -588,7 +588,7 @@ async fn resume_and_wait_for_the_host() {
     wait_until("the waiters are forgotten", || waiter_count(&broker) == 0).await;
 }
 
-/// 控制端服务（rete-link）：重连时自动带上凭证；被控端不在线时回答 HostOffline，
+/// 控制端服务（airhand-link）：重连时自动带上凭证；被控端不在线时回答 HostOffline，
 /// 被控端回来时调用 host_online
 #[tokio::test]
 async fn controller_service_waits_for_the_host() {
@@ -1201,7 +1201,7 @@ async fn repeated_rekey_preserves_the_last_confirmed_secret() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// 被控端服务（rete-link）：本机用户断开所有控制端时请服务器换密钥，并保存新密钥；被断开的控制端拿着旧凭证连不回来
+/// 被控端服务（airhand-link）：本机用户断开所有控制端时请服务器换密钥，并保存新密钥；被断开的控制端拿着旧凭证连不回来
 #[tokio::test]
 async fn host_service_rekeys_on_kick_all() {
     use rete_link::host::{HostCmd, HostEvents};
@@ -1252,7 +1252,7 @@ async fn host_service_rekeys_on_kick_all() {
 }
 
 /// 被控端发了 Rekey 却没等到回答就断线了（服务器可能没收到、或者收到了还没记下就重启了）：
-/// 重新注册时带上 rekey，直到换成了为止（rete-link 的被控端服务）
+/// 重新注册时带上 rekey，直到换成了为止（airhand-link 的被控端服务）
 #[tokio::test]
 async fn host_service_retries_an_unanswered_rekey() {
     use rete_link::host::{HostCmd, HostEvents};
@@ -1794,7 +1794,7 @@ async fn datagrams_are_relayed_between_the_two_ends_of_a_session() {
     }
 }
 
-/// 被控端（rete-link 的 HostStreams）的声音包走数据报，经服务器转发，控制端服务交给界面
+/// 被控端（airhand-link 的 HostStreams）的声音包走数据报，经服务器转发，控制端服务交给界面
 #[tokio::test]
 async fn controller_service_gets_audio_over_datagrams() {
     use rete_proto::media::{self, AudioHeader, Kind};

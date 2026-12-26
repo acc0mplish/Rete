@@ -106,7 +106,7 @@ struct Buffer {
 impl Buffer {
     fn new(desktop: &Desktop, spec: Spec) -> Result<Self> {
         let len = spec.len()?;
-        let file = File::from(memfd_create("airhand-frame", MemfdFlags::CLOEXEC)?);
+        let file = File::from(memfd_create("rete-frame", MemfdFlags::CLOEXEC)?);
         file.set_len(len as u64)?;
         // 只读匿名共享内存。仅在 ready 之后、下一次 copy 之前借出切片。
         let pixels = unsafe { Mmap::map(&file)? };

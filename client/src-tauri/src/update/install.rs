@@ -249,17 +249,19 @@ pub(super) fn check_with(
     };
     // New releases publish the Rete manifest; fall back to the legacy
     // Airhand manifest filename for releases from before the rename gate.
+    let fetch_legacy = || -> Result<String, UpdateProblem> {
+        let legacy_name = format!("{}-update{}", "Airhand", ".json");
+        let legacy_url = format!(
+            "{proxy}https://github.com/{repo}/releases/download/v{}/{legacy_name}",
+            candidate.version
+        );
+        let resp = agent.get(legacy_url).call().map_err(net)?;
+        read(resp)
+    };
     let text = match agent.get(url).call() {
+        Ok(resp) if resp.status() == 404 => fetch_legacy()?,
         Ok(resp) => read(resp)?,
-        Err(ureq::Error::StatusCode(404)) => {
-            let legacy_name = format!("{}-update{}", "Airhand", ".json");
-            let legacy_url = format!(
-                "{proxy}https://github.com/{repo}/releases/download/v{}/{legacy_name}",
-                candidate.version
-            );
-            let resp = agent.get(legacy_url).call().map_err(net)?;
-            read(resp)?
-        }
+        Err(ureq::Error::StatusCode(404)) => fetch_legacy()?,
         Err(e) => return Err(net(e)),
     };
     manifest::verify_with(&text, key, repo, &candidate, ASSET_SUFFIX, proxy, brand)

@@ -39,7 +39,7 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 pub(super) struct Local {
     next_clip: u32,
     offers: VecDeque<Arc<Offer>>,
-    /// 最近一次取用的编号（必须递增，见 `rete_proto::files`）
+    /// 最近一次取用的编号（必须递增，见 `airhand_proto::files`）
     last_fetch: Option<u32>,
     serving: HashMap<u32, Serving>,
 }
@@ -501,7 +501,7 @@ async fn send_file(
     let mut sealer = inner.keys.sealer(req.fetch);
     let mut pos = req.offset;
     while pos < req.size {
-        // 取的一方给了额度才发（见 rete_proto::files 的"额度"）
+        // 取的一方给了额度才发（见 airhand_proto::files 的"额度"）
         let until = *credit
             .wait_for(|u| *u > pos)
             .await

@@ -409,7 +409,7 @@ private fun SharePage(modifier: Modifier, running: Boolean, onStop: () -> Unit, 
 
 /**
  * 配对码：第一次连接本机的设备除了控制码还要输入它（配对之后记住那台设备，以后只要控制码）。
- * 有人多次输错时配对暂停，换一个配对码才恢复（规则在 Rust 的 rete_link::host::pairing）
+ * 有人多次输错时配对暂停，换一个配对码才恢复（规则在 Rust 的 airhand_link::host::pairing）
  */
 @Composable
 private fun PairingCard(

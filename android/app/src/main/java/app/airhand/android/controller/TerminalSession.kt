@@ -589,7 +589,7 @@ class TerminalSession(
         private const val RETRY_MS = 800L
         private const val OFFLINE_RECHECK_MS = 60_000L
 
-        /** 开终端之后这么久没有回答：对方的 Rete 多半太旧，不认识终端的消息 */
+        /** 开终端之后这么久没有回答：对方的 Airhand 多半太旧，不认识终端的消息 */
         private const val OPEN_TIMEOUT_MS = 15_000L
 
         /** 一次最多粘贴这么多（和桌面一样） */

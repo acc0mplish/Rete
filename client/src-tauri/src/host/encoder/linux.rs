@@ -2365,7 +2365,7 @@ mod tests {
 
     fn ffmpeg_strict_decode_count(codec: Codec, stream: &[u8], tag: &str) -> Option<usize> {
         let path = std::env::temp_dir().join(format!(
-            "airhand-linux-hw-{}-{tag}-{}.bin",
+            "rete-linux-hw-{}-{tag}-{}.bin",
             std::process::id(),
             rand::random::<u32>()
         ));
@@ -2403,7 +2403,7 @@ mod tests {
         assert!(ef.key, "{tag}: expected keyframe with headers");
 
         let path = std::env::temp_dir().join(format!(
-            "airhand-linux-color-{}-{tag}-{}.bin",
+            "rete-linux-color-{}-{tag}-{}.bin",
             std::process::id(),
             rand::random::<u32>()
         ));
