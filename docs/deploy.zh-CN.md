@@ -4,15 +4,13 @@
 
 ## 中转服务器
 
-服务器监听 **UDP 4433**。首次启动时会在 `docker-compose.yml` 同目录的 `data/` 下生成自签名证书，**请保留这个目录**：客户端靠证书指纹认出服务器，被控端固定的控制码也记在这里的 SQLite 数据库里（`rete.db`，服务器运行时旁边还有 `-wal`、`-shm` 两个文件）。保存控制码的被控端（有 `config.toml` 的桌面客户端、Android）不管离线多久，都能从这里取回原来的控制码。
-
-已有安装升级时，如果未设置 `RETE_DB` 和 `AIRHAND_DB`，服务器首次启动会自动把证书旁边的旧 `airhand.db` 迁移一次为 `rete.db`，并把旧文件和 `-wal` / `-shm` 保留为 `airhand.db.migrated-backup*` 供回滚。如果数据目录里同时存在 `airhand.db` 和 `rete.db`，服务器会拒绝启动并在日志里列出两个路径；请先停服务器、备份 `data/`、确认哪份数据库是当前的，移动或删除另一份后再启动（冲突处理与回滚见[迁移辅助工具](../server/DB_MIGRATION.md)）。
+服务器监听 **UDP 4433**。首次启动时会在 `docker-compose.yml` 同目录的 `data/` 下生成自签名证书，**请保留这个目录**：客户端靠证书指纹认出服务器，被控端固定的控制码也记在这里的 SQLite 数据库里（`airhand.db`，服务器运行时旁边还有 `-wal`、`-shm` 两个文件）。保存控制码的被控端（有 `config.toml` 的桌面客户端、Android）不管离线多久，都能从这里取回原来的控制码。
 
 客户端、网页控制台服务和中转服务器均使用信令 v10，请一起升级。视频每帧独占一条 QUIC 流。[帧流与参考帧失效](architecture.zh-CN.md#帧流与参考帧失效)
 
 **双栈直连候选**：默认监听 IPv4 和 IPv6，请检查两边的防火墙规则。只想开放 IPv4 时明确设置 `AIRHAND_LISTEN=0.0.0.0:4433`。要让两端同时获取两种公网映射，客户端应填写同时有 A 和 AAAA 记录的中转域名，两个地址族的 UDP 端口都要能到达同一中转、使用同一张证书。检查 Docker 网络或 UDP 代理是否保留了客户端真实的源 IP 和端口（只发布端口不一定能保留 IPv6 来源）。只有单栈、填写 IP 字面量或另一路不可达时，仍使用已有映射和本机网卡候选；不会查询第三方 STUN。
 
-新版本的服务器第一次启动时会在需要时把数据库升级到新的格式（schema v3 加了记作废控制码的表），并把旧默认文件名 `airhand.db` 迁移为 `rete.db`；之后旧版本的服务器打不开新格式，默认也只会找 `airhand.db`。升级前请先备份 `data/` 目录，要退回旧版本时换回备份（文件名迁移后回滚请把 `airhand.db.migrated-backup` 恢复为 `airhand.db` 并移除 `rete.db`，见[迁移辅助工具](../server/DB_MIGRATION.md#rollback)；再用 `AIRHAND_VERSION` 固定旧的版本，见[镜像与升级](#镜像与升级)）。
+新版本的服务器第一次启动时会把 `airhand.db` 升级到新的格式（加了一张记作废控制码的表），之后旧版本的服务器打不开它，不会启动。升级前请先备份 `data/` 目录，要退回旧版本时换回备份（再用 `AIRHAND_VERSION` 固定旧的版本，见[镜像与升级](#镜像与升级)）。
 
 环境变量（见 `docker-compose.yml`）：
 
@@ -21,10 +19,7 @@
 | `AIRHAND_LISTEN` | `[::]:4433` | UDP 双栈；未指定且双栈不可用时回退 `0.0.0.0:4433` |
 | `AIRHAND_CERT` / `AIRHAND_KEY` | 服务端程序旁边的 `data/cert.pem` / `data/key.pem`（Docker 镜像里是 `/data/cert.pem` / `/data/key.pem`） | 证书路径，不存在时自动生成；`data/` 文件夹不存在时自动创建 |
 | `AIRHAND_CERT_NAMES` | `airhand,localhost` | 自动生成证书时写入的 SAN |
-| `RETE_DB` | 证书旁边的 `rete.db`（默认就是服务端程序旁边的 `data/rete.db`） | SQLite 数据库，存固定的控制码（控制码、被控端密钥的哈希、最后在线时间）、服务器签名密钥和作废了的控制码（被控端更换了控制码：控制码、作废的时间）。显式指定的路径原样使用，不会自动迁移同目录的旧库。丢了它，离线的被控端的控制码就可能分给别人（没人占用的话仍然能取回），更换掉的旧控制码也可能被取回去。打不开、或者是更新版本的服务器写的时候，服务器不启动，在日志里报错（不会拿一张空表重新分配控制码） |
-| `AIRHAND_DB` | 未设置 | 旧版路径覆盖，仅在 `RETE_DB` 未设置或为空白时生效；显式指定时也不会自动迁移。新部署请优先用 `RETE_DB` |
-| `RETE_DB_MIGRATE_FROM` | 未设置 | 可选的显式一次性迁移源路径（打开数据库前执行）；旧库缺失且目标不存在时默认启动失败，除非目标已存在或显式允许空库启动。旧变量 `AIRHAND_DB_MIGRATE_FROM` 仍兼容，见[迁移辅助工具](../server/DB_MIGRATION.md#startup-environment-hook) |
-| `RETE_DB_MIGRATE_ALLOW_EMPTY` | 未设置 | 设为 `1` 时，允许 `RETE_DB_MIGRATE_FROM` 在旧库和目标都不存在时以空库启动。旧变量 `AIRHAND_DB_MIGRATE_ALLOW_EMPTY` 仍兼容 |
+| `AIRHAND_DB` | 证书旁边的 `airhand.db`（默认就是服务端程序旁边的 `data/airhand.db`） | SQLite 数据库，存固定的控制码（控制码、被控端密钥的哈希、最后在线时间）和作废了的控制码（被控端更换了控制码：控制码、作废的时间）。丢了它，离线的被控端的控制码就可能分给别人（没人占用的话仍然能取回），更换掉的旧控制码也可能被取回去。打不开、或者是更新版本的服务器写的时候，服务器不启动，在日志里报错（不会拿一张空表重新分配控制码） |
 | `AIRHAND_MAX_SESSIONS` | `4` | 每台被控端同时允许的控制端数量 |
 | `AIRHAND_MAX_CONNS_PER_IP` | `128` | 同一个 IPv4 地址 / IPv6 的 /64 同时最多几条连接（网页控制台每个标签页一条；很多被控端共用一个出口 IP 时调大） |
 | `AIRHAND_NEW_CODES_PER_IP` | `30` | 同一个 IPv4 地址 / IPv6 的 /48 每 10 分钟最多分配几个新控制码（取回原来的控制码不算） |
@@ -101,7 +96,7 @@ AIRHAND_SERVER=relay.example.com:4433 AIRHAND_SERVER_FP=<服务器证书指纹> 
   docker compose up -d    # 用新镜像重新创建容器，data/ 里的证书和数据库都保留
   ```
 
-  中转服务器升级前先备份 `data/`（新版本可能会把 `airhand.db` 迁移为 `rete.db` 或升级数据库的格式，见[中转服务器](#中转服务器)）。客户端、网页控制台和中转服务器要一起升级
+  中转服务器升级前先备份 `data/`（新版本可能会升级数据库的格式，见[中转服务器](#中转服务器)）。客户端、网页控制台和中转服务器要一起升级
 - **固定版本**：在 Compose 文件所在目录的 `.env` 文件里写 `AIRHAND_VERSION=0.4.2`（中转服务器是仓库根目录的 `.env`，网页控制台是 `web/.env`），之后的 `docker compose` 命令都用这个版本，`docker compose pull` 也不会换成更新的版本。升级时改这个版本号，再执行上面两条命令；退回旧版本时同样改回旧的版本号（中转服务器还要换回升级前备份的 `data/`）
 - **从源码构建**（改了代码，或者要用还没发布的改动）：`docker compose up -d --build`。构建出来的镜像也用上面的名字，之后执行 `docker compose pull` 会把它换回发布的镜像
 - 不用 Compose 也可以直接运行，例如中转服务器（环境变量用 `-e` 传入）：

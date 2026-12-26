@@ -4,8 +4,8 @@
 //! * `AIRHAND_LISTEN`        监听地址，默认 `[::]:4433`（UDP 双栈，不可用时回退 IPv4）
 //! * `AIRHAND_CERT`          证书路径，默认 `data/cert.pem`，`data` 是服务端程序旁边的文件夹（不存在则自动创建，证书不存在则自动生成）
 //! * `AIRHAND_KEY`           私钥路径，默认 `data/key.pem`（同上）
-//! * `RETE_DB`               SQLite 数据库路径（固定控制码的绑定表、作废了的控制码，见 [`codes`]）；留空时回退到旧的 `AIRHAND_DB`，都没设置就用证书旁边的 `rete.db`（默认 `data/rete.db`）
-//! * `AIRHAND_DB`            旧版数据库路径覆盖，仅在 `RETE_DB` 未设置或为空白时使用；显式指定时不会自动迁移同目录的 `airhand.db`
+//! * `RETE_DB`               SQLite database path (fixed control code bindings and retired codes, see [`codes`]); blank falls back to legacy `AIRHAND_DB`, and if neither is set the server uses `rete.db` next to the certificate (default `data/rete.db`)
+//! * `AIRHAND_DB`            legacy database path override used only when `RETE_DB` is unset or blank; an explicit override disables automatic migration of sibling `airhand.db`
 //! * `AIRHAND_CERT_NAMES`    自动生成证书时的 SAN，逗号分隔，默认 `airhand,localhost`
 //! * `AIRHAND_MAX_SESSIONS`  每台被控端最多同时被几个控制端连接，默认 4
 //! * `AIRHAND_MAX_CONNS_PER_IP` 同一个来源（IPv4 地址 / IPv6 的 /64）最多同时有几条连接，默认 128
@@ -19,7 +19,7 @@
 //! * `RUST_LOG`              日志级别，默认 `info`
 //! * `RETE_DB_MIGRATE_FROM`  optional legacy SQLite path moved once into the configured database before opening it (see [`db_migrate`]); fails closed if the legacy database is missing and the target does not exist; legacy alias `AIRHAND_DB_MIGRATE_FROM` still works
 //! * `RETE_DB_MIGRATE_ALLOW_EMPTY`  set to `1` to allow `RETE_DB_MIGRATE_FROM` to continue with a fresh empty database when both legacy and target are missing; legacy alias `AIRHAND_DB_MIGRATE_ALLOW_EMPTY` still works
-//! * 未设置 `RETE_DB`、`AIRHAND_DB` 和上述迁移变量时，启动会自动把证书旁边的旧 `airhand.db` 一次性迁移为 `rete.db`（旧文件保留为 `.migrated-backup`）；两者同时存在时启动失败并要求人工处理
+//! * When `RETE_DB`, `AIRHAND_DB`, and the migration variables above are unset, startup automatically migrates sibling legacy `airhand.db` once to `rete.db` (legacy kept as `.migrated-backup`); if both exist, startup fails closed and requires manual resolution
 
 mod broker;
 mod codes;
