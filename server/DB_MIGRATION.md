@@ -6,6 +6,13 @@ certificate path. Existing installations using the legacy sibling
 override is set. `RETE_DB` is the primary path override; `AIRHAND_DB` remains
 a legacy fallback when `RETE_DB` is unset or blank.
 
+Server configuration environment variables use the new `RETE_*` names as the
+primary spelling (`RETE_CERT`, `RETE_KEY`, `RETE_LISTEN`, `RETE_CERT_NAMES`,
+`RETE_MAX_SESSIONS`, `RETE_MAX_CONNS_PER_IP`, `RETE_NEW_CODES_PER_IP`,
+`RETE_CONNECTS_PER_MINUTE`, `RETE_MAX_FILE_SIZE`); the legacy `AIRHAND_*`
+names remain readable as fallback for one major version. The Dockerfile sets
+the new `RETE_CERT` and `RETE_KEY` paths.
+
 The helper lives in `server/src/db_migrate.rs`. It migrates a legacy SQLite
 database to a new path while preserving the server key (`meta.server_key`), the
 fixed-code and retired-code tables, every other table, and `PRAGMA user_version`.
@@ -120,7 +127,7 @@ With no `RETE_DB`/`AIRHAND_DB` override and no explicit migrate-from hook,
 just start the new server on the existing data directory:
 
 ```bash
-airhand-server
+rete-server
 ```
 
 If `data/airhand.db` exists and `data/rete.db` does not, the server verifies
@@ -130,19 +137,23 @@ installations with neither file simply create `rete.db`.
 
 For Docker, back up `data/` and run the normal upgrade (`docker compose pull &&
 docker compose up -d`). To keep an explicit legacy path instead, set
-`AIRHAND_DB=/data/airhand.db` (or `RETE_DB`) to bypass automatic migration.
+`RETE_DB=/data/airhand.db` (or the legacy fallback `AIRHAND_DB`) to bypass
+automatic migration.
 
 ### Explicit CLI mode
 
 ```bash
-airhand-server --migrate-db /data/airhand.db /data/rete.db
+rete-server --migrate-db /data/airhand.db /data/rete.db
 ```
 
-With Docker (the distroless image has no shell, but accepts arguments directly):
+With Docker (the distroless image has no shell, but accepts arguments directly;
+the root `docker-compose.yml` service is still named `airhand`):
 
 ```bash
 docker compose run --rm airhand --migrate-db /data/airhand.db /data/rete.db
 ```
+
+The image entrypoint is `rete-server` (package `rete-server`).
 
 The command prints one line describing the outcome. It exits successfully for
 `Migrated`, `AlreadyMigrated`, and `Nothing` (both files absent is accepted
@@ -159,7 +170,7 @@ path (`RETE_DB`, then `AIRHAND_DB`, or the default `<cert dir>/rete.db`):
 ```bash
 RETE_DB_MIGRATE_FROM=/data/airhand.db \
 RETE_DB=/data/rete.db \
-  airhand-server
+  rete-server
 ```
 
 The legacy `AIRHAND_DB_MIGRATE_FROM` variable continues to work as a fallback
@@ -168,7 +179,7 @@ when `RETE_DB_MIGRATE_FROM` is unset or blank:
 ```bash
 AIRHAND_DB_MIGRATE_FROM=/data/airhand.db \
 AIRHAND_DB=/data/rete.db \
-  airhand-server
+  rete-server
 ```
 
 An explicit migrate-from hook takes precedence over automatic sibling
@@ -199,7 +210,7 @@ with no legacy file, opt in explicitly with `RETE_DB_MIGRATE_ALLOW_EMPTY=1`
 RETE_DB_MIGRATE_ALLOW_EMPTY=1 \
 RETE_DB_MIGRATE_FROM=/data/airhand.db \
 RETE_DB=/data/rete.db \
-  airhand-server
+  rete-server
 ```
 
 The allow-empty variable only opts into `Nothing` when both paths are absent;

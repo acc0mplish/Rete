@@ -4,13 +4,13 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/airhand-proto",
-    "crates/airhand-link",
-    "crates/airhand-mobile",
-    "crates/airhand-module",
-    "crates/airhand-audit",
-    "crates/airhand-approval",
-    "crates/airhand-entitlement",
+    "crates/rete-proto",
+    "crates/rete-link",
+    "crates/rete-mobile",
+    "crates/rete-module",
+    "crates/rete-audit",
+    "crates/rete-approval",
+    "crates/rete-entitlement",
     "server",
 ]
 

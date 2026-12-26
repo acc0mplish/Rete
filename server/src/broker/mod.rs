@@ -4,16 +4,16 @@
 //! 1. 为被控端分配 6 位控制码（断线重连可取回原控制码；保存了控制码的被控端一直为它保留，见 [`crate::codes`]）；
 //! 2. 控制端按控制码发起会话时通知被控端；向持有凭证的控制端推送已保存设备的在线状态；
 //! 3. 把一端开过来的通道（单向流）转给另一端，以 `Bytes` 块为单位零拷贝透传；会话的数据报（声音、探测，见
-//!    `airhand_proto::datagram`）按开头的会话 ID 在两端之间原样转发（见 [`relay`]）。
+//!    `rete_proto::datagram`）按开头的会话 ID 在两端之间原样转发（见 [`relay`]）。
 //!
 //! 中转只读会话 ID 和通道编号，据此设置优先级、限制并发；不解析端到端密文或握手。任一端的控制通道结束时关闭会话。
 //! 文件流另外受 [`Config::file_limit`] 约束，服务器在 Hello 中告知客户端。
 //!
-//! 信令版本必须一致，见 `airhand_proto::signal`。
+//! 信令版本必须一致，见 `rete_proto::signal`。
 //!
 //! 防暴力猜码：控制码不存在算一次猜错（[`FAIL_LIMIT`]），并且晚 400 ms 回答。控制码存在、但被控端还没准备好
 //! （正在注册、正在断开）时回答得一模一样（也算猜错、也晚回答），不能靠回答的快慢看出控制码存在。
-//! 之前连上过的控制端带着重连凭证重连（见 `airhand_proto::signal` 模块说明的"重连凭证"）：凭证证明它本来就知道这个
+//! 之前连上过的控制端带着重连凭证重连（见 `rete_proto::signal` 模块说明的"重连凭证"）：凭证证明它本来就知道这个
 //! 控制码，这些请求不算猜错、不受猜码限速的影响，被控端不在线时服务器记下它们（[`Waiter`]），被控端重新上线时通知它们重连。
 //!
 //! 控制码对了的请求也限速：每批准一个，被控端就要开一个会话（做一次端到端握手，带着配对码的还要占一次配对名额），
@@ -59,12 +59,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use airhand_link::wire::{read_frame, write_msg};
-use airhand_proto::framing;
-use airhand_proto::signal::{ClientHello, DevicePresence, ServerHello, ServerMsg};
-use airhand_proto::{MAX_SIGNAL_MSG, Role, SIGNAL_VERSION};
 use anyhow::{Context, Result, bail};
 use quinn::{SendStream, VarInt};
+use rete_link::wire::{read_frame, write_msg};
+use rete_proto::framing;
+use rete_proto::signal::{ClientHello, DevicePresence, ServerHello, ServerMsg};
+use rete_proto::{MAX_SIGNAL_MSG, Role, SIGNAL_VERSION};
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 use tracing::{debug, info, warn};
@@ -124,7 +124,7 @@ impl Config {
     /// 发起之后不开流的会话占着槽位到配对超时（20 多秒）：一分钟 6 个，平均占着 2 个多，
     /// 一个来源靠它占不满默认的 4 个槽位。正常使用（输错配对码再试、断线重连）到不了这个数
     pub const DEFAULT_CONNECTS_PER_MINUTE: usize = 6;
-    /// 剪贴板里的文件经中转的上限：50 MiB（大的走直连，见 `airhand_proto::files` 的"走哪条路"）
+    /// 剪贴板里的文件经中转的上限：50 MiB（大的走直连，见 `rete_proto::files` 的"走哪条路"）
     pub const DEFAULT_FILE_LIMIT: u64 = 50 << 20;
 }
 

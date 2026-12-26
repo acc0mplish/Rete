@@ -17,7 +17,7 @@
 //! * [`migrate`] migrates `legacy` to `target` only when `target` is absent and
 //!   `legacy` exists, and fails closed when both exist or either path is in an
 //!   ambiguous state.
-//! * `airhand-server --migrate-db <LEGACY> <TARGET>` runs only the migration
+//! * `rete-server --migrate-db <LEGACY> <TARGET>` runs only the migration
 //!   and exits (see [`parse_cli`]).
 //! * `RETE_DB_MIGRATE_FROM=<LEGACY>` (legacy alias `AIRHAND_DB_MIGRATE_FROM`)
 //!   runs an explicit migration at startup into the configured database path
@@ -66,7 +66,7 @@ pub const MIGRATE_FROM_ENV: &str = "AIRHAND_DB_MIGRATE_FROM";
 pub const RETE_ALLOW_EMPTY_ENV: &str = "RETE_DB_MIGRATE_ALLOW_EMPTY";
 /// Legacy alias of [`RETE_ALLOW_EMPTY_ENV`].
 pub const ALLOW_EMPTY_ENV: &str = "AIRHAND_DB_MIGRATE_ALLOW_EMPTY";
-/// Explicit CLI mode: `airhand-server --migrate-db <LEGACY> <TARGET>`.
+/// Explicit CLI mode: `rete-server --migrate-db <LEGACY> <TARGET>`.
 pub const CLI_FLAG: &str = "--migrate-db";
 /// Suffix added to the legacy path after a successful migration.
 const BACKUP_SUFFIX: &str = ".migrated-backup";
@@ -262,7 +262,7 @@ pub fn parse_cli(args: &[OsString]) -> Result<Option<(PathBuf, PathBuf)>> {
     }
     match args {
         [_, legacy, target] => Ok(Some((PathBuf::from(legacy), PathBuf::from(target)))),
-        _ => bail!("usage: airhand-server {CLI_FLAG} <LEGACY> <TARGET>"),
+        _ => bail!("usage: rete-server {CLI_FLAG} <LEGACY> <TARGET>"),
     }
 }
 
@@ -704,7 +704,7 @@ mod tests {
     impl TempDir {
         fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
-                "airhand-db-migrate-test-{:016x}",
+                "rete-db-migrate-test-{:016x}",
                 rand::random::<u64>()
             ));
             fs::create_dir_all(&path).unwrap();

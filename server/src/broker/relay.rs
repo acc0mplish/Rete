@@ -15,14 +15,12 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use airhand_proto::files::{self, reset};
-use airhand_proto::{
-    MAX_FILE_STREAMS, MAX_FRAME_STREAMS, Role, SessionHeader, SessionLane, datagram,
-};
 use anyhow::{Context, Result, anyhow, bail};
 use bytes::Bytes;
 use quinn::{ReadError, RecvStream, SendStream, VarInt, WriteError};
 use rand::Rng;
+use rete_proto::files::{self, reset};
+use rete_proto::{MAX_FILE_STREAMS, MAX_FRAME_STREAMS, Role, SessionHeader, SessionLane, datagram};
 use std::sync::Arc;
 use tokio::sync::watch;
 use tokio::time::timeout;

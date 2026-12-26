@@ -4,11 +4,10 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use airhand_proto::signal::{DevicePresence, MAX_WATCHED_DEVICES, ResumeToken, WatchedDevice};
 use anyhow::{Result, ensure};
+use rete_proto::signal::{DevicePresence, MAX_WATCHED_DEVICES, ResumeToken, WatchedDevice};
 use tokio::sync::watch;
 
-use super::tokens::ct_eq;
 use super::{Broker, SignalTx};
 
 pub(super) struct Watcher {
@@ -78,7 +77,7 @@ impl<'a> Subscription<'a> {
                 None => reserved.get(&code).map(|r| (&r.secrets.cur, false)),
             };
             if let Some((secret, online)) = known {
-                if !ct_eq(&resume, &broker.resume_token(code, secret)) {
+                if !broker.token_matches(code, secret, &resume) {
                     continue;
                 }
                 if online {
@@ -117,11 +116,10 @@ impl Broker {
         let Entry::Occupied(mut entry) = watchers.entry(code) else {
             return;
         };
-        let current = state.map(|(secret, online)| (self.resume_token(code, secret), online));
         entry.get_mut().retain(|_, watcher| {
-            let online = current
-                .filter(|(token, _)| ct_eq(token, &watcher.resume))
-                .map(|(_, on)| on);
+            let online = state
+                .filter(|(secret, _)| self.token_matches(code, secret, &watcher.resume))
+                .map(|(_, online)| online);
             watcher.snapshot.send_if_modified(|s| {
                 let previous = if s.online.contains(&code) {
                     Some(true)

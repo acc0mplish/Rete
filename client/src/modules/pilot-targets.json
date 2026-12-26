@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "owner": "M0-20",
-  "source": "crates/airhand-module/src/pilot.rs",
+  "source": "crates/rete-module/src/pilot.rs",
   "description": "Finalized M0 build and check target lists for the terminal and mic pilots. M0-17 harness cells and M0-25 chunk boundaries consume these entries.",
   "test_builds": {
     "test-no-terminal": {
@@ -51,7 +51,7 @@
           "client/src/lib/terminal.ts",
           "client/src/lib/term-text.ts",
           "client/src-tauri/src/host/terminal/",
-          "crates/airhand-link/src/host/terminal.rs"
+          "crates/rete-link/src/host/terminal.rs"
         ],
         "actions": [
           "SetRemoteTerminal",
@@ -75,7 +75,7 @@
           "core.proto"
         ],
         "artifacts": [
-          "crates/airhand-proto/src/terminal.rs"
+          "crates/rete-proto/src/terminal.rs"
         ],
         "dependencies": [],
         "permissions": []
@@ -142,7 +142,7 @@
         "config_keys": [],
         "strings": [
           "data-mic-surface",
-          "airhand-mic"
+          "rete-mic"
         ],
         "permissions": [],
         "file_patterns": [
@@ -159,7 +159,7 @@
         "artifacts": [
           "client/src/lib/opus.ts",
           "client/src-tauri/src/host/dock.rs",
-          "crates/airhand-link/src/audio.rs"
+          "crates/rete-link/src/audio.rs"
         ],
         "dependencies": [
           "opus",

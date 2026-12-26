@@ -47,119 +47,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "airhand-approval"
-version = "0.5.7"
-dependencies = [
- "airhand-audit",
- "airhand-module",
- "ed25519-dalek",
- "sha2",
- "thiserror",
-]
-
-[[package]]
-name = "airhand-audit"
-version = "0.5.7"
-dependencies = [
- "airhand-module",
- "libc",
- "sha2",
- "thiserror",
-]
-
-[[package]]
-name = "airhand-entitlement"
-version = "0.5.7"
-dependencies = [
- "airhand-module",
- "ed25519-dalek",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
-]
-
-[[package]]
-name = "airhand-link"
-version = "0.5.7"
-dependencies = [
- "airhand-module",
- "airhand-proto",
- "anyhow",
- "bytes",
- "curve25519-dalek",
- "futures-util",
- "if-addrs",
- "libc",
- "quinn",
- "rand 0.9.5",
- "rcgen",
- "ring",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "snow",
- "socket2",
- "spake2",
- "thiserror",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "airhand-mobile"
-version = "0.5.7"
-dependencies = [
- "airhand-link",
- "airhand-proto",
- "alacritty_terminal",
- "android_log-sys",
- "anyhow",
- "bytes",
- "quinn",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "airhand-module"
-version = "0.5.7"
-
-[[package]]
-name = "airhand-proto"
-version = "0.5.7"
-dependencies = [
- "minicbor",
- "serde",
- "serde_json",
- "thiserror",
- "tracing",
-]
-
-[[package]]
-name = "airhand-server"
-version = "0.5.7"
-dependencies = [
- "airhand-link",
- "airhand-proto",
- "anyhow",
- "bytes",
- "quinn",
- "rand 0.9.5",
- "rcgen",
- "rusqlite",
- "rustls",
- "sha2",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "alacritty_terminal"
 version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1287,6 +1174,119 @@ name = "regex-syntax"
 version = "0.8.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
+
+[[package]]
+name = "rete-approval"
+version = "0.5.7"
+dependencies = [
+ "ed25519-dalek",
+ "rete-audit",
+ "rete-module",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "rete-audit"
+version = "0.5.7"
+dependencies = [
+ "libc",
+ "rete-module",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "rete-entitlement"
+version = "0.5.7"
+dependencies = [
+ "ed25519-dalek",
+ "rete-module",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "rete-link"
+version = "0.5.7"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "curve25519-dalek",
+ "futures-util",
+ "if-addrs",
+ "libc",
+ "quinn",
+ "rand 0.9.5",
+ "rcgen",
+ "rete-module",
+ "rete-proto",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "snow",
+ "socket2",
+ "spake2",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "rete-mobile"
+version = "0.5.7"
+dependencies = [
+ "alacritty_terminal",
+ "android_log-sys",
+ "anyhow",
+ "bytes",
+ "quinn",
+ "rete-link",
+ "rete-proto",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "rete-module"
+version = "0.5.7"
+
+[[package]]
+name = "rete-proto"
+version = "0.5.7"
+dependencies = [
+ "minicbor",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
+name = "rete-server"
+version = "0.5.7"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "quinn",
+ "rand 0.9.5",
+ "rcgen",
+ "rete-link",
+ "rete-proto",
+ "rusqlite",
+ "rustls",
+ "sha2",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
 
 [[package]]
 name = "ring"

@@ -9,21 +9,21 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
 
-use airhand_link::wire::read_msg;
-use airhand_proto::handshake::MAX_MSG;
-use airhand_proto::signal::{
-    ClientMsg, ConnectError, Peer, Reclaim, ResumeToken, ServerMsg, SessionGrant,
-};
-use airhand_proto::{CODE_MAX, CODE_MIN, MAX_SIGNAL_MSG};
 use anyhow::{Result, bail};
 use quinn::{RecvStream, VarInt};
 use rand::Rng;
+use rete_link::wire::read_msg;
+use rete_proto::handshake::MAX_MSG;
+use rete_proto::signal::{
+    ClientMsg, ConnectError, Peer, Reclaim, ResumeToken, ServerMsg, SessionGrant,
+};
+use rete_proto::{CODE_MAX, CODE_MIN, MAX_SIGNAL_MSG};
 use tracing::{debug, info, warn};
 
 use super::limits::{FAIL_LIMIT, SlotGuard, limiter_key, registration_key};
 use super::presence::Subscription;
 use super::relay::Session;
-use super::tokens::{Secrets, ct_eq};
+use super::tokens::Secrets;
 use super::{Broker, SignalTx, close};
 use crate::codes::{Barrier, Owner, RETIRED_HOLD};
 
@@ -215,7 +215,7 @@ impl Broker {
                 }
                 (ClientMsg::Release, Some(c)) => {
                     if let Some(barrier) = self.release(conn_id, c) {
-                        // 落盘之后再接着读：被控端等到连接断开才算放弃完了（见 airhand_link::host），
+                        // 落盘之后再接着读：被控端等到连接断开才算放弃完了（见 rete_link::host），
                         // 之后服务器崩溃了，旧密钥也取不回这个控制码
                         self.persisted(barrier).await;
                         info!(
@@ -569,7 +569,7 @@ impl Broker {
                 // 是本服务器为这个控制码发的：控制端本来就知道这个控制码，回答实情，不算猜错，也不必限速
                 match hosts.get(&code) {
                     Some(h) if h.ready => {
-                        if !ct_eq(&self.resume_token(code, &h.secrets.cur), &token) {
+                        if !self.token_matches(code, &h.secrets.cur, &token) {
                             // 被控端换过密钥（断开过所有控制端）、控制码换了主人
                             return Err(Denied::Revoked);
                         }

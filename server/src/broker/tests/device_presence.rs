@@ -1,5 +1,5 @@
 use super::*;
-use airhand_proto::signal::{MAX_WATCHED_DEVICES, WatchedDevice};
+use rete_proto::signal::{MAX_WATCHED_DEVICES, WatchedDevice};
 
 fn device(broker: &Broker, id: Reclaim) -> WatchedDevice {
     WatchedDevice {

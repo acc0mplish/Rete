@@ -111,11 +111,28 @@ fn now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-fn secret_hash(secret: &[u8; 16]) -> Vec<u8> {
+/// Primary binding domain for newly stored secret hashes.
+const CODE_BINDING_DOMAIN: &[u8] = b"rete code binding v1\0";
+/// Legacy pre-rename binding domain still accepted for existing database rows.
+const LEGACY_CODE_BINDING_DOMAIN: &[u8] = b"airhand code binding v1\0";
+
+fn secret_hash_with_domain(secret: &[u8; 16], domain: &[u8]) -> Vec<u8> {
     let mut h = Sha256::new();
-    h.update(b"airhand code binding v1\0");
+    h.update(domain);
     h.update(secret);
     h.finalize().to_vec()
+}
+
+fn secret_hash(secret: &[u8; 16]) -> Vec<u8> {
+    secret_hash_with_domain(secret, CODE_BINDING_DOMAIN)
+}
+
+fn legacy_secret_hash(secret: &[u8; 16]) -> Vec<u8> {
+    secret_hash_with_domain(secret, LEGACY_CODE_BINDING_DOMAIN)
+}
+
+fn hash_matches(stored: &[u8], primary: &[u8], legacy: &[u8]) -> bool {
+    stored == primary || stored == legacy
 }
 
 fn open(path: &Path) -> Result<Connection> {
@@ -357,10 +374,15 @@ impl Bindings {
                 Owner::Free
             };
         };
-        let h = secret_hash(secret);
-        if b.hash == h {
+        let primary = secret_hash(secret);
+        let legacy = legacy_secret_hash(secret);
+        if hash_matches(&b.hash, &primary, &legacy) {
             Owner::Current
-        } else if b.prev.as_ref() == Some(&h) {
+        } else if b
+            .prev
+            .as_ref()
+            .is_some_and(|prev| hash_matches(prev, &primary, &legacy))
+        {
             Owner::Previous
         } else {
             Owner::Other
@@ -387,7 +409,11 @@ impl Bindings {
     pub fn bind(&mut self, code: u32, secret: &[u8; 16], prev: Option<&[u8; 16]>) -> bool {
         self.retired.remove(&code);
         let hash = secret_hash(secret);
-        let changed = self.entries.get(&code).is_none_or(|b| b.hash != hash);
+        let legacy_hash = legacy_secret_hash(secret);
+        let changed = self
+            .entries
+            .get(&code)
+            .is_none_or(|b| !hash_matches(&b.hash, &hash, &legacy_hash));
         self.entries.insert(
             code,
             Binding {
@@ -476,8 +502,8 @@ mod tests {
 
     fn temp() -> std::path::PathBuf {
         std::env::temp_dir()
-            .join(format!("airhand-codes-test-{:016x}", rand::random::<u64>()))
-            .join("airhand.db")
+            .join(format!("rete-codes-test-{:016x}", rand::random::<u64>()))
+            .join("rete.db")
     }
 
     /// 数据库里 `code` 在 `(fixed_codes, retired_codes)` 里各有几行
@@ -521,6 +547,45 @@ mod tests {
         let again = Bindings::open(Some(&path)).unwrap();
         assert_eq!(again.check(123456, &[3; 16]), Owner::Current);
         assert_eq!(again.len(), 1);
+    }
+
+    #[test]
+    fn legacy_airhand_binding_hashes_are_accepted_for_one_major() {
+        let path = temp();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let secret = [7u8; 16];
+        let legacy_hash = legacy_secret_hash(&secret);
+        assert_ne!(legacy_hash, secret_hash(&secret));
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE fixed_codes (code INTEGER PRIMARY KEY, secret_hash BLOB NOT NULL, last_seen INTEGER NOT NULL, prev_hash BLOB);
+             CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL);
+             CREATE TABLE retired_codes (code INTEGER PRIMARY KEY, retired_at INTEGER NOT NULL);
+             PRAGMA user_version = 3;",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO fixed_codes (code, secret_hash, last_seen, prev_hash) VALUES (?1, ?2, 1700000000, NULL)",
+            params![123456u32, legacy_hash],
+        )
+        .unwrap();
+        drop(db);
+
+        let mut bindings = Bindings::open(Some(&path)).unwrap();
+        assert_eq!(bindings.check(123456, &secret), Owner::Current);
+        assert_eq!(bindings.check(123456, &[8u8; 16]), Owner::Other);
+
+        // New bindings persist the primary domain hash.
+        bindings.bind(654321, &[9u8; 16], None);
+        let db = Connection::open(&path).unwrap();
+        let stored: Vec<u8> = db
+            .query_row(
+                "SELECT secret_hash FROM fixed_codes WHERE code = 654321",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, secret_hash(&[9u8; 16]));
     }
 
     #[tokio::test]

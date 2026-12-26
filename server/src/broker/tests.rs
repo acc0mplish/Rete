@@ -1,22 +1,22 @@
-//! broker 的测试：大多是真正的 QUIC 连接（进程内的服务器 + airhand-link 的客户端链路）。
+//! broker 的测试：大多是真正的 QUIC 连接（进程内的服务器 + rete-link 的客户端链路）。
 //! 调试构建里每次加锁都检查先后（见 [`super::lock`]），所以这些测试也守着锁的顺序。
 
-use airhand_link::Problem;
-use airhand_link::controller::{
+use quinn::VarInt;
+use rete_link::Problem;
+use rete_link::controller::{
     ConnectOptions, ControllerService, Frontend, SessionEvent, SessionUi, UiClosed, establish,
 };
-use airhand_link::host::{Gate, HostStreams, Incoming, Request, Router};
-use airhand_link::lanes::open_lane;
-use airhand_link::net::{LinkConfig, Signal, connect_signal};
-use airhand_link::secure::{self, Identity, Initiator, InitiatorParams};
-use airhand_link::wire::{read_msg, write_msg};
-use airhand_proto::handshake::PublicKey;
-use airhand_proto::session::{ByeReason, QualitySettings};
-use airhand_proto::signal::{
+use rete_link::host::{Gate, HostStreams, Incoming, Request, Router};
+use rete_link::lanes::open_lane;
+use rete_link::net::{LinkConfig, Signal, connect_signal};
+use rete_link::secure::{self, Identity, Initiator, InitiatorParams};
+use rete_link::wire::{read_msg, write_msg};
+use rete_proto::handshake::PublicKey;
+use rete_proto::session::{ByeReason, QualitySettings};
+use rete_proto::signal::{
     ClientMsg, ConnectError, Reclaim, ResumeToken, SessionGrant, connect_outcome,
 };
-use airhand_proto::{CODE_MAX, CODE_MIN, SessionLane, datagram};
-use quinn::VarInt;
+use rete_proto::{CODE_MAX, CODE_MIN, SessionLane, datagram};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -197,7 +197,7 @@ async fn start_with(db: Option<std::path::PathBuf>) -> (Arc<Broker>, LinkConfig)
 }
 
 fn test_endpoint() -> (quinn::Endpoint, CertificateDer<'static>) {
-    let ck = rcgen::generate_simple_self_signed(vec!["airhand".into()]).unwrap();
+    let ck = rcgen::generate_simple_self_signed(vec!["rete".into()]).unwrap();
     let cert = ck.cert.der().clone();
     let key = PrivatePkcs8KeyDer::from(ck.signing_key.serialize_der()).into();
     let endpoint = quinn::Endpoint::server(
@@ -243,13 +243,13 @@ async fn a_signal_version_mismatch_cannot_register() {
     .unwrap()
     .with_root_certificates(roots)
     .with_no_client_auth();
-    tls.alpn_protocols = vec![airhand_proto::ALPN.to_vec()];
+    tls.alpn_protocols = vec![rete_proto::ALPN.to_vec()];
     let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls).unwrap();
     let mut client = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
     client.set_default_client_config(quinn::ClientConfig::new(Arc::new(crypto)));
 
     for version in [SIGNAL_VERSION - 1, SIGNAL_VERSION + 1] {
-        let conn = client.connect(addr, "airhand").unwrap().await.unwrap();
+        let conn = client.connect(addr, "rete").unwrap().await.unwrap();
         let (mut send, mut recv) = conn.open_bi().await.unwrap();
         let hello = ClientHello {
             version,
@@ -432,9 +432,9 @@ fn waiter_count(broker: &Broker) -> usize {
 /// 画面通道正常结束也盖不住被控端有意发的最后一条控制消息
 #[tokio::test]
 async fn blocked_video_lane_does_not_block_control_or_audio() {
-    use airhand_link::controller::FromHost;
-    use airhand_link::lanes::first_stream;
-    use airhand_proto::session::{HostMsg, Notice};
+    use rete_link::controller::FromHost;
+    use rete_link::lanes::first_stream;
+    use rete_proto::session::{HostMsg, Notice};
     let (_broker, cfg) = start().await;
     let (mut host, id) = register(&cfg, None).await;
     let mut ctrl = connect_signal(&cfg, Role::Controller, None).await.unwrap();
@@ -472,7 +472,7 @@ async fn blocked_video_lane_does_not_block_control_or_audio() {
     let mut buf = Vec::new();
     let msg: HostMsg = timeout(
         Duration::from_secs(2),
-        read_msg(&mut ctrl_control, airhand_proto::MAX_CONTROL_MSG, &mut buf),
+        read_msg(&mut ctrl_control, rete_proto::MAX_CONTROL_MSG, &mut buf),
     )
     .await
     .unwrap()
@@ -588,7 +588,7 @@ async fn resume_and_wait_for_the_host() {
     wait_until("the waiters are forgotten", || waiter_count(&broker) == 0).await;
 }
 
-/// 控制端服务（airhand-link）：重连时自动带上凭证；被控端不在线时回答 HostOffline，
+/// 控制端服务（rete-link）：重连时自动带上凭证；被控端不在线时回答 HostOffline，
 /// 被控端回来时调用 host_online
 #[tokio::test]
 async fn controller_service_waits_for_the_host() {
@@ -636,7 +636,7 @@ async fn controller_service_waits_for_the_host() {
             r => break r,
         }
     };
-    let device = airhand_proto::signal::WatchedDevice {
+    let device = rete_proto::signal::WatchedDevice {
         code: id.code,
         resume: first.unwrap().resume,
     };
@@ -696,8 +696,8 @@ async fn controller_service_waits_for_the_host() {
 /// 设备操作走正常的加密中转，控制端等待明确的回执而不是把握手成功当作操作成功。
 #[tokio::test]
 async fn device_action_waits_for_the_host_result() {
-    use airhand_proto::handshake::{DeviceAction, SessionMode};
-    use airhand_proto::session::{DeviceActionStatus, HostMsg};
+    use rete_proto::handshake::{DeviceAction, SessionMode};
+    use rete_proto::session::{DeviceActionStatus, HostMsg};
 
     let (broker, cfg) = start().await;
     let (mut host, id) = register(&cfg, None).await;
@@ -710,7 +710,7 @@ async fn device_action_waits_for_the_host_result() {
         Arc::new(cfg),
         tokio::runtime::Handle::current(),
         Arc::new(move |s| {
-            if matches!(s, airhand_link::ServerState::Connected) {
+            if matches!(s, rete_link::ServerState::Connected) {
                 connected.notify_one();
             }
         }),
@@ -745,9 +745,9 @@ async fn device_action_waits_for_the_host_result() {
 /// 未知视频编码仍经过真实控制端会话转发给界面并确认；后面的已知帧继续接收。
 #[tokio::test]
 async fn unknown_video_codec_does_not_end_the_controller_session() {
-    use airhand_link::host::Acks;
-    use airhand_proto::media::{self, VideoHeader};
-    use airhand_proto::session::Codec;
+    use rete_link::host::Acks;
+    use rete_proto::media::{self, VideoHeader};
+    use rete_proto::session::Codec;
     struct Ui(mpsc::UnboundedSender<Vec<u8>>);
     /// 确认在读任务里就交给平台（Ping 也在那里回了）
     struct AckTx(mpsc::UnboundedSender<(u32, u64)>);
@@ -859,9 +859,9 @@ async fn unknown_video_codec_does_not_end_the_controller_session() {
 /// 原样交给界面；界面按路确认，被控端收到的确认带着是第几路
 #[tokio::test]
 async fn two_video_streams_travel_through_the_relay() {
-    use airhand_link::host::Acks;
-    use airhand_proto::media::{self, VideoHeader};
-    use airhand_proto::session::Codec;
+    use rete_link::host::Acks;
+    use rete_proto::media::{self, VideoHeader};
+    use rete_proto::session::Codec;
     struct Ui(mpsc::UnboundedSender<Vec<u8>>);
     struct AckTx(mpsc::UnboundedSender<(u8, u32)>);
     impl Acks for AckTx {
@@ -967,7 +967,7 @@ fn temp_db() -> (std::path::PathBuf, std::path::PathBuf) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../target/test-tmp")
         .join(format!("broker-{:016x}", rand::random::<u64>()));
-    let file = dir.join("airhand.db");
+    let file = dir.join("rete.db");
     (dir, file)
 }
 
@@ -1033,8 +1033,8 @@ async fn registration_does_not_reveal_whether_a_code_is_taken() {
 /// 用真实 QUIC 和端到端握手检查通道预算：大剪贴板在大块通道上可以，控制通道上的大消息、发错通道的消息都结束会话
 #[tokio::test]
 async fn session_lane_limits_reject_oversized_control_and_wrong_lanes() {
-    use airhand_proto::framing;
-    use airhand_proto::session::{ControllerMsg, InputEvent};
+    use rete_proto::framing;
+    use rete_proto::session::{ControllerMsg, InputEvent};
     for wrong_lane in [false, true] {
         let (_broker, cfg) = start().await;
         let (mut host, id) = register(&cfg, None).await;
@@ -1201,13 +1201,13 @@ async fn repeated_rekey_preserves_the_last_confirmed_secret() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// 被控端服务（airhand-link）：本机用户断开所有控制端时请服务器换密钥，并保存新密钥；被断开的控制端拿着旧凭证连不回来
+/// 被控端服务（rete-link）：本机用户断开所有控制端时请服务器换密钥，并保存新密钥；被断开的控制端拿着旧凭证连不回来
 #[tokio::test]
 async fn host_service_rekeys_on_kick_all() {
-    use airhand_link::host::{HostCmd, HostEvents};
+    use rete_link::host::{HostCmd, HostEvents};
     struct Events(mpsc::UnboundedSender<(Reclaim, bool)>);
     impl HostEvents for Events {
-        fn server(&self, _: airhand_link::ServerState) {}
+        fn server(&self, _: rete_link::ServerState) {}
         async fn registered(&self, code: Reclaim, changed: bool) {
             let _ = self.0.send((code, changed));
         }
@@ -1218,7 +1218,7 @@ async fn host_service_rekeys_on_kick_all() {
     let (_broker, cfg) = start().await;
     let (tx, mut saved) = mpsc::unbounded_channel();
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-    let task = tokio::spawn(airhand_link::host::run(
+    let task = tokio::spawn(rete_link::host::run(
         Arc::new(cfg.clone()),
         true,
         None,
@@ -1252,13 +1252,13 @@ async fn host_service_rekeys_on_kick_all() {
 }
 
 /// 被控端发了 Rekey 却没等到回答就断线了（服务器可能没收到、或者收到了还没记下就重启了）：
-/// 重新注册时带上 rekey，直到换成了为止（airhand-link 的被控端服务）
+/// 重新注册时带上 rekey，直到换成了为止（rete-link 的被控端服务）
 #[tokio::test]
 async fn host_service_retries_an_unanswered_rekey() {
-    use airhand_link::host::{HostCmd, HostEvents};
+    use rete_link::host::{HostCmd, HostEvents};
     struct Events;
     impl HostEvents for Events {
-        fn server(&self, _: airhand_link::ServerState) {}
+        fn server(&self, _: rete_link::ServerState) {}
         async fn registered(&self, _: Reclaim, _: bool) {}
         async fn released(&self) {}
         fn ended(&self, _: u64) {}
@@ -1269,7 +1269,7 @@ async fn host_service_retries_an_unanswered_rekey() {
     let cfg = LinkConfig::new(endpoint.local_addr().unwrap().to_string(), "", "t", "t").unwrap();
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     // 不保存控制码的被控端
-    let task = tokio::spawn(airhand_link::host::run(
+    let task = tokio::spawn(rete_link::host::run(
         Arc::new(cfg),
         false,
         None,
@@ -1291,7 +1291,7 @@ async fn host_service_retries_an_unanswered_rekey() {
                 .await
                 .unwrap()
         );
-        let hello: ClientHello = airhand_proto::framing::decode_known(&buf).unwrap();
+        let hello: ClientHello = rete_proto::framing::decode_known(&buf).unwrap();
         assert_eq!(hello.role, Role::Host);
         assert_eq!(hello.version, SIGNAL_VERSION);
         write_msg(&mut send, &ServerHello::new(None)).await.unwrap();
@@ -1471,7 +1471,7 @@ async fn a_host_that_isnt_ready_is_answered_like_an_unknown_code() {
 /// 未知通道和重复常驻流都被拒绝。控制通道结束时，其他通道随会话一起关闭。
 #[tokio::test]
 async fn unknown_lanes_and_duplicate_persistent_streams_are_rejected() {
-    use airhand_proto::SessionHeader;
+    use rete_proto::SessionHeader;
     let (broker, cfg) = start().await;
     let (mut host, id) = register(&cfg, None).await;
     let mut ctrl = connect_signal(&cfg, Role::Controller, None).await.unwrap();
@@ -1555,7 +1555,7 @@ async fn unknown_lanes_and_duplicate_persistent_streams_are_rejected() {
 /// 同一个视频通道可以打开多条帧流，每条独立转发和 reset。
 #[tokio::test]
 async fn frame_streams_are_relayed_one_frame_each() {
-    use airhand_proto::{MAX_FRAME_STREAMS, SessionHeader};
+    use rete_proto::{MAX_FRAME_STREAMS, SessionHeader};
     let (broker, cfg) = start().await;
     let (mut host, id) = register(&cfg, None).await;
     let mut ctrl = connect_signal(&cfg, Role::Controller, None).await.unwrap();
@@ -1636,8 +1636,8 @@ async fn frame_streams_are_relayed_one_frame_each() {
 /// 文件流不能超过换算成线上的限额；取消错误码应透传，即使文件发送方正在等待。
 #[tokio::test]
 async fn file_streams_are_limited_by_the_relay() {
-    use airhand_proto::SessionHeader;
-    use airhand_proto::files::{reset, wire_size};
+    use rete_proto::SessionHeader;
+    use rete_proto::files::{reset, wire_size};
     const LIMIT: u64 = 1000;
     let (broker, cfg) = start_cfg(Config {
         file_limit: Some(LIMIT),
@@ -1726,10 +1726,10 @@ async fn accept_after<F, Fut>(
     s: &mut quinn::SendStream,
     body: &[u8],
     accept: &F,
-) -> (airhand_proto::SessionHeader, quinn::RecvStream)
+) -> (rete_proto::SessionHeader, quinn::RecvStream)
 where
     F: Fn() -> Fut,
-    Fut: std::future::Future<Output = (airhand_proto::SessionHeader, quinn::RecvStream)>,
+    Fut: std::future::Future<Output = (rete_proto::SessionHeader, quinn::RecvStream)>,
 {
     s.write_all(body).await.unwrap();
     let (h, mut r) = accept().await;
@@ -1794,10 +1794,10 @@ async fn datagrams_are_relayed_between_the_two_ends_of_a_session() {
     }
 }
 
-/// 被控端（airhand-link 的 HostStreams）的声音包走数据报，经服务器转发，控制端服务交给界面
+/// 被控端（rete-link 的 HostStreams）的声音包走数据报，经服务器转发，控制端服务交给界面
 #[tokio::test]
 async fn controller_service_gets_audio_over_datagrams() {
-    use airhand_proto::media::{self, AudioHeader, Kind};
+    use rete_proto::media::{self, AudioHeader, Kind};
     struct Ui(mpsc::UnboundedSender<Vec<u8>>);
     impl SessionUi for Ui {
         fn packet(&self, p: Vec<u8>) -> Result<(), UiClosed> {
@@ -1858,7 +1858,7 @@ async fn controller_service_gets_audio_over_datagrams() {
     // 两端的安全码一样；控制端记下的是被控端真正的公钥；开始时的画质和声音在握手里就到了
     assert_eq!(info.safety, admitted.safety);
     assert_eq!((admitted.settings.fps, admitted.audio), (50, true));
-    assert_eq!(info.host_key, airhand_link::secure::hex(gate.0.public()));
+    assert_eq!(info.host_key, rete_link::secure::hex(gate.0.public()));
     assert!(broker.sessions.lock().contains_key(&sid));
     for seq in 1..=5u32 {
         let h = AudioHeader {
@@ -1887,10 +1887,10 @@ async fn controller_service_gets_audio_over_datagrams() {
 /// 控制端刚公告了文件时，之后的输入等被控端放好了才发；一次粘贴超过中转的上限时读不了，控制端的界面知道为什么
 #[tokio::test]
 async fn clipboard_files_cross_the_relay_both_ways() {
-    use airhand_link::controller::Command;
-    use airhand_link::files::{LocalFs, RemoteFile};
-    use airhand_proto::files::{FileError, FileKind};
-    use airhand_proto::session::InputEvent;
+    use rete_link::controller::Command;
+    use rete_link::files::{LocalFs, RemoteFile};
+    use rete_proto::files::{FileError, FileKind};
+    use rete_proto::session::InputEvent;
     struct Ui(mpsc::UnboundedSender<SessionEvent>);
     impl SessionUi for Ui {
         fn packet(&self, _: Vec<u8>) -> Result<(), UiClosed> {
@@ -1915,7 +1915,7 @@ async fn clipboard_files_cross_the_relay_both_ways() {
         }
     }
     let dir = std::env::temp_dir().join(format!(
-        "airhand-relay-files-{}-{}",
+        "rete-relay-files-{}-{}",
         std::process::id(),
         rand::random::<u32>()
     ));
@@ -2418,9 +2418,9 @@ async fn local_relay() -> (LinkConfig, bool) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn route_policy_controls_candidate_exchange_and_dual_stack_observations() {
-    use airhand_link::direct::{DirectHub, HostLink, controller::RouteStats};
-    use airhand_proto::handshake::RoutePolicy;
-    use airhand_proto::session::{DirectOffer, HostMsg, PathState};
+    use rete_link::direct::{DirectHub, HostLink, controller::RouteStats};
+    use rete_proto::handshake::RoutePolicy;
+    use rete_proto::session::{DirectOffer, HostMsg, PathState};
 
     struct Ui(watch::Sender<Option<RouteStats>>);
     impl SessionUi for Ui {
@@ -2537,9 +2537,9 @@ async fn route_policy_controls_candidate_exchange_and_dual_stack_observations() 
 /// 画面接着来；直连恢复之后再换回去。整个过程中画面的序号只增不减，跳过了帧的地方界面拿到的是关键帧
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn video_takes_the_direct_path_and_falls_back_to_the_relay() {
-    use airhand_link::host::{Acks, DirectHub, HostLink};
-    use airhand_proto::media::{self, VideoHeader};
-    use airhand_proto::session::{Codec, HostMsg, Notice};
+    use rete_link::host::{Acks, DirectHub, HostLink};
+    use rete_proto::media::{self, VideoHeader};
+    use rete_proto::session::{Codec, HostMsg, Notice};
     use std::sync::atomic::{AtomicBool, AtomicU32};
 
     struct Ui {

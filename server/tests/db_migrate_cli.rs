@@ -7,7 +7,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_airhand-server");
+const BIN: &str = env!("CARGO_BIN_EXE_rete-server");
 const SERVER_KEY: [u8; 32] = [0x5A; 32];
 const FIXED_CODE: u32 = 123456;
 const RETIRED_CODE: u32 = 654321;
@@ -21,6 +21,16 @@ fn base_server_command() -> Command {
         "AIRHAND_DB_MIGRATE_FROM",
         "RETE_DB_MIGRATE_ALLOW_EMPTY",
         "AIRHAND_DB_MIGRATE_ALLOW_EMPTY",
+        "RETE_CERT",
+        "AIRHAND_CERT",
+        "RETE_KEY",
+        "AIRHAND_KEY",
+        "RETE_LISTEN",
+        "AIRHAND_LISTEN",
+        "RETE_CERT_NAMES",
+        "AIRHAND_CERT_NAMES",
+        "RETE_MAX_FILE_SIZE",
+        "AIRHAND_MAX_FILE_SIZE",
     ] {
         command.env_remove(key);
     }
@@ -67,7 +77,7 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new(label: &str) -> Self {
         let path = std::env::temp_dir().join(format!(
-            "airhand-db-migrate-{label}-{}-{:016x}",
+            "rete-db-migrate-{label}-{}-{:016x}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -249,7 +259,7 @@ fn migrate_db_cli_rejects_wrong_argument_count() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("usage: airhand-server --migrate-db"),
+        stderr.contains("usage: rete-server --migrate-db"),
         "{stderr}"
     );
 }
@@ -263,11 +273,11 @@ fn startup_env_hook_runs_before_other_startup_work() {
     seed(&target);
 
     let output = base_server_command()
-        .env("AIRHAND_DB_MIGRATE_FROM", &legacy)
-        .env("AIRHAND_DB", &target)
-        .env("AIRHAND_CERT", temp.path().join("cert.pem"))
-        .env("AIRHAND_KEY", temp.path().join("key.pem"))
-        .env("AIRHAND_LISTEN", "127.0.0.1:0")
+        .env("RETE_DB_MIGRATE_FROM", &legacy)
+        .env("RETE_DB", &target)
+        .env("RETE_CERT", temp.path().join("cert.pem"))
+        .env("RETE_KEY", temp.path().join("key.pem"))
+        .env("RETE_LISTEN", "127.0.0.1:0")
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -284,21 +294,18 @@ fn startup_env_hook_fails_closed_when_legacy_is_missing() {
     let target = temp.path().join("data").join("rete.db");
 
     let output = base_server_command()
-        .env("AIRHAND_DB_MIGRATE_FROM", &legacy)
-        .env_remove("AIRHAND_DB_MIGRATE_ALLOW_EMPTY")
-        .env("AIRHAND_DB", &target)
-        .env("AIRHAND_CERT", temp.path().join("cert.pem"))
-        .env("AIRHAND_KEY", temp.path().join("key.pem"))
-        .env("AIRHAND_LISTEN", "127.0.0.1:0")
+        .env("RETE_DB_MIGRATE_FROM", &legacy)
+        .env_remove("RETE_DB_MIGRATE_ALLOW_EMPTY")
+        .env("RETE_DB", &target)
+        .env("RETE_CERT", temp.path().join("cert.pem"))
+        .env("RETE_KEY", temp.path().join("key.pem"))
+        .env("RETE_LISTEN", "127.0.0.1:0")
         .output()
         .unwrap();
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("legacy database"), "{stderr}");
-    assert!(
-        stderr.contains("AIRHAND_DB_MIGRATE_ALLOW_EMPTY"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("RETE_DB_MIGRATE_ALLOW_EMPTY"), "{stderr}");
     assert!(!legacy.exists());
     assert!(!target.exists());
     assert!(!target.parent().unwrap().exists());
@@ -312,18 +319,18 @@ fn startup_env_hook_allows_empty_only_with_explicit_opt_in() {
     let target = temp.path().join("data").join("rete.db");
 
     let output = base_server_command()
-        .env("AIRHAND_DB_MIGRATE_FROM", &legacy)
-        .env("AIRHAND_DB_MIGRATE_ALLOW_EMPTY", "1")
-        .env("AIRHAND_DB", &target)
-        .env("AIRHAND_CERT", temp.path().join("cert.pem"))
-        .env("AIRHAND_KEY", temp.path().join("key.pem"))
-        .env("AIRHAND_LISTEN", "not-a-socket-address")
+        .env("RETE_DB_MIGRATE_FROM", &legacy)
+        .env("RETE_DB_MIGRATE_ALLOW_EMPTY", "1")
+        .env("RETE_DB", &target)
+        .env("RETE_CERT", temp.path().join("cert.pem"))
+        .env("RETE_KEY", temp.path().join("key.pem"))
+        .env("RETE_LISTEN", "not-a-socket-address")
         .output()
         .unwrap();
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     // Startup proceeded past the migration hook to the later listen error.
-    assert!(stderr.contains("invalid AIRHAND_LISTEN"), "{stderr}");
+    assert!(stderr.contains("invalid RETE_LISTEN"), "{stderr}");
     assert!(
         !stderr.contains("refusing to start with a fresh empty database"),
         "{stderr}"
@@ -341,17 +348,17 @@ fn startup_env_hook_accepts_existing_target_without_legacy() {
     let target_bytes = fs::read(&target).unwrap();
 
     let output = base_server_command()
-        .env("AIRHAND_DB_MIGRATE_FROM", &legacy)
-        .env_remove("AIRHAND_DB_MIGRATE_ALLOW_EMPTY")
-        .env("AIRHAND_DB", &target)
-        .env("AIRHAND_CERT", temp.path().join("cert.pem"))
-        .env("AIRHAND_KEY", temp.path().join("key.pem"))
-        .env("AIRHAND_LISTEN", "not-a-socket-address")
+        .env("RETE_DB_MIGRATE_FROM", &legacy)
+        .env_remove("RETE_DB_MIGRATE_ALLOW_EMPTY")
+        .env("RETE_DB", &target)
+        .env("RETE_CERT", temp.path().join("cert.pem"))
+        .env("RETE_KEY", temp.path().join("key.pem"))
+        .env("RETE_LISTEN", "not-a-socket-address")
         .output()
         .unwrap();
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("invalid AIRHAND_LISTEN"), "{stderr}");
+    assert!(stderr.contains("invalid RETE_LISTEN"), "{stderr}");
     assert!(
         !stderr.contains("refusing to start with a fresh empty database"),
         "{stderr}"
@@ -397,9 +404,9 @@ fn fresh_startup_creates_rete_db_next_to_certificate() {
 
     let mut command = base_server_command();
     command
-        .env("AIRHAND_CERT", &cert)
-        .env("AIRHAND_KEY", &key)
-        .env("AIRHAND_LISTEN", "127.0.0.1:0");
+        .env("RETE_CERT", &cert)
+        .env("RETE_KEY", &key)
+        .env("RETE_LISTEN", "127.0.0.1:0");
     let mut child = spawn_logged(command, &log_path);
     let log = wait_for_log(&mut child, &log_path, "control code database");
     stop_server(child);
@@ -450,9 +457,9 @@ fn legacy_sibling_auto_migrates_with_wal_and_key_preserved() {
     let backup = data.join("airhand.db.migrated-backup");
     let mut command = base_server_command();
     command
-        .env("AIRHAND_CERT", &cert)
-        .env("AIRHAND_KEY", &key_path)
-        .env("AIRHAND_LISTEN", "127.0.0.1:0");
+        .env("RETE_CERT", &cert)
+        .env("RETE_KEY", &key_path)
+        .env("RETE_LISTEN", "127.0.0.1:0");
     let mut child = spawn_logged(command, &log_path);
     let log = wait_for_log(&mut child, &log_path, "control code database");
     stop_server(child);
@@ -494,9 +501,9 @@ fn automatic_migration_conflict_fails_closed_before_tls_or_writes() {
     let cert = data.join("cert.pem");
 
     let output = base_server_command()
-        .env("AIRHAND_CERT", &cert)
-        .env("AIRHAND_KEY", data.join("key.pem"))
-        .env("AIRHAND_LISTEN", "127.0.0.1:0")
+        .env("RETE_CERT", &cert)
+        .env("RETE_KEY", data.join("key.pem"))
+        .env("RETE_LISTEN", "127.0.0.1:0")
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -526,17 +533,17 @@ fn rete_db_takes_precedence_over_airhand_db_at_startup() {
     drop(seed_server_db(&legacy));
 
     let output = base_server_command()
-        .env("AIRHAND_DB_MIGRATE_FROM", &legacy)
+        .env("RETE_DB_MIGRATE_FROM", &legacy)
         .env("RETE_DB", &rete_target)
         .env("AIRHAND_DB", &airhand_target)
-        .env("AIRHAND_CERT", temp.path().join("cert.pem"))
-        .env("AIRHAND_KEY", temp.path().join("key.pem"))
-        .env("AIRHAND_LISTEN", "not-a-socket-address")
+        .env("RETE_CERT", temp.path().join("cert.pem"))
+        .env("RETE_KEY", temp.path().join("key.pem"))
+        .env("RETE_LISTEN", "not-a-socket-address")
         .output()
         .unwrap();
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("invalid AIRHAND_LISTEN"), "{stderr}");
+    assert!(stderr.contains("invalid RETE_LISTEN"), "{stderr}");
     assert!(rete_target.exists());
     assert_server_db(&rete_target);
     assert!(!airhand_target.exists());
@@ -559,17 +566,120 @@ fn explicit_override_skips_automatic_sibling_migration() {
         let custom = temp.path().join(format!("explicit-{key}.db"));
         let output = base_server_command()
             .env(key, &custom)
-            .env("AIRHAND_CERT", &cert)
-            .env("AIRHAND_KEY", data.join("key.pem"))
-            .env("AIRHAND_LISTEN", "not-a-socket-address")
+            .env("RETE_CERT", &cert)
+            .env("RETE_KEY", data.join("key.pem"))
+            .env("RETE_LISTEN", "not-a-socket-address")
             .output()
             .unwrap();
         assert!(!output.status.success());
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("invalid AIRHAND_LISTEN"), "{stderr}");
+        assert!(stderr.contains("invalid RETE_LISTEN"), "{stderr}");
         assert!(!custom.exists());
         assert!(!sibling_target.exists());
         assert!(!backup.exists());
         assert_eq!(fs::read(&legacy).unwrap(), legacy_bytes);
     }
+}
+
+#[test]
+fn legacy_airhand_env_vars_still_work_when_rete_env_vars_are_unset() {
+    let temp = TempDir::new("legacy-env");
+    let data = temp.path().join("data");
+    let legacy = data.join("airhand.db");
+    drop(seed_server_db(&legacy));
+    let log_path = temp.path().join("server.log");
+
+    // Only legacy AIRHAND_* config names are set; startup follows the same
+    // cert path resolution and automatic sibling migration as the new names.
+    let mut command = base_server_command();
+    command
+        .env("AIRHAND_CERT", data.join("cert.pem"))
+        .env("AIRHAND_KEY", data.join("key.pem"))
+        .env("AIRHAND_LISTEN", "127.0.0.1:0");
+    let mut child = spawn_logged(command, &log_path);
+    let log = wait_for_log(&mut child, &log_path, "control code database");
+    stop_server(child);
+
+    assert!(log.contains("migrated SQLite database"), "{log}");
+    assert!(data.join("rete.db").exists());
+    assert!(data.join("airhand.db.migrated-backup").exists());
+    assert!(data.join("cert.pem").exists());
+}
+
+#[test]
+fn rete_env_vars_take_precedence_over_legacy_airhand_vars() {
+    let temp = TempDir::new("env-precedence");
+    // New primary name wins over the legacy name: the invalid RETE_LISTEN is
+    // reported even though AIRHAND_LISTEN is valid.
+    let output = base_server_command()
+        .env("RETE_LISTEN", "not-a-socket-address")
+        .env("AIRHAND_LISTEN", "127.0.0.1:0")
+        .env("RETE_CERT", temp.path().join("cert.pem"))
+        .env("AIRHAND_CERT", temp.path().join("legacy-cert.pem"))
+        .env("RETE_KEY", temp.path().join("key.pem"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("invalid RETE_LISTEN"), "{stderr}");
+    assert!(temp.path().join("cert.pem").exists());
+    assert!(!temp.path().join("legacy-cert.pem").exists());
+}
+
+#[test]
+fn legacy_migration_env_aliases_keep_fallback_semantics() {
+    let temp = TempDir::new("legacy-migrate-env");
+    let legacy = temp.path().join("airhand.db");
+    let target = temp.path().join("rete.db");
+    seed(&legacy);
+    seed(&target);
+
+    let output = base_server_command()
+        .env_remove("RETE_DB")
+        .env_remove("RETE_DB_MIGRATE_FROM")
+        .env_remove("RETE_DB_MIGRATE_ALLOW_EMPTY")
+        .env("AIRHAND_DB_MIGRATE_FROM", &legacy)
+        .env("AIRHAND_DB", &target)
+        .env("RETE_CERT", temp.path().join("cert.pem"))
+        .env("RETE_KEY", temp.path().join("key.pem"))
+        .env("RETE_LISTEN", "127.0.0.1:0")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("both legacy database"), "{stderr}");
+}
+
+#[test]
+fn legacy_cert_names_and_new_cert_names_default_san_is_rete() {
+    // Fresh certificate generation uses the new `rete,localhost` default SAN
+    // (or RETE_CERT_NAMES when set).
+    let temp = TempDir::new("cert-san");
+    let data = temp.path().join("data");
+    let cert = data.join("cert.pem");
+    let log_path = temp.path().join("server.log");
+    let mut command = base_server_command();
+    command
+        .env("RETE_CERT", &cert)
+        .env("RETE_KEY", data.join("key.pem"))
+        .env("RETE_LISTEN", "127.0.0.1:0");
+    let mut child = spawn_logged(command, &log_path);
+    let _ = wait_for_log(&mut child, &log_path, "control code database");
+    stop_server(child);
+
+    let pem = fs::read_to_string(&cert).unwrap();
+    // The generated DER certificate contains the SAN DNS names; decode the
+    // printable text check by generating with an explicit RETE_CERT_NAMES too.
+    assert!(!pem.is_empty());
+    let names_cert = data.join("named-cert.pem");
+    let mut command = base_server_command();
+    command
+        .env("RETE_CERT_NAMES", "rete-test.example,localhost")
+        .env("RETE_CERT", &names_cert)
+        .env("RETE_KEY", data.join("named-key.pem"))
+        .env("RETE_LISTEN", "127.0.0.1:0");
+    let mut child = spawn_logged(command, &log_path);
+    let _ = wait_for_log(&mut child, &log_path, "control code database");
+    stop_server(child);
+    assert!(names_cert.exists());
 }

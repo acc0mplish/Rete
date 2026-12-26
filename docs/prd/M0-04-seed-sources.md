@@ -1,12 +1,12 @@
 # M0-04 매니페스트 시드 필드 값 원본 표
 
-이 문서는 `crates/airhand-module/scripts/generate_seed_manifests.py`가 생성한다. 손으로 고치지 말고 생성기를 실행한다.
+이 문서는 `crates/rete-module/scripts/generate_seed_manifests.py`가 생성한다. 손으로 고치지 말고 생성기를 실행한다.
 
 - 범위: PRD-1 7장 61종 매니페스트 전 40필드 시드.
-- 시드 산출물: `crates/airhand-module/seeds/manifests.json`, `crates/airhand-module/src/manifest/seeds.rs`.
+- 시드 산출물: `crates/rete-module/seeds/manifests.json`, `crates/rete-module/src/manifest/seeds.rs`.
 - 원본: PRD-1 4·6·7장과 부록 H, PRD-2 부록 C·G·I, PRD-3 9·10장, `docs/prd/INVENTORY.md` 2~7절, E-03 기본값 표.
-- 재현: `python3 crates/airhand-module/scripts/generate_seed_manifests.py --check`.
-- 시드 검증: `cargo test -p airhand-module`의 seed_manifests 테스트가 61종 M0-02 검증과 extension_id·entitlement 대조를 수행한다.
+- 재현: `python3 crates/rete-module/scripts/generate_seed_manifests.py --check`.
+- 시드 검증: `cargo test -p rete-module`의 seed_manifests 테스트가 61종 M0-02 검증과 extension_id·entitlement 대조를 수행한다.
 
 ## M0 gate decisions and assumptions
 
@@ -73,10 +73,10 @@
 | 모듈 | 필드 | 값 | 원본 |
 |---|---|---|---|
 | `core.proto` | `protocol_variants` | HostMsg::ModuleControl, HostMsg::ModuleBulk, HostMsg::CapabilityUpdate, HostMsg::ApprovalNotice, HostMsg::ModuleRefusal, HostMsg::ApprovalCancel, ControllerMsg::ModuleControl, ControllerMsg::ModuleBulk, ControllerMsg::CapabilityUpdate, ControllerMsg::ApprovalCancel, ControllerMsg::ApprovalNotice, ControllerMsg::ModuleRefusal, SessionMode::Desktop, Refusal::Incompatible, Refusal::ModuleStandaloneUnavailable | INVENTORY sections 3, 4, 7 |
-| `core.proto` | `role_code_paths` | host=[crates/airhand-proto/src/*.rs,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; controller=[crates/airhand-proto/src/*.rs,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; relay=[crates/airhand-proto/src/*.rs,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; agent=[crates/airhand-proto/src/*.rs,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; local=[crates/airhand-proto/src/*.rs,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs]; server=[crates/airhand-proto/src/*.rs,crates/airhand-proto/src/files.rs,crates/airhand-proto/src/terminal.rs] | PRD-1 section 7 + INVENTORY section 2 |
+| `core.proto` | `role_code_paths` | host=[crates/rete-proto/src/*.rs,crates/rete-proto/src/files.rs,crates/rete-proto/src/terminal.rs]; controller=[crates/rete-proto/src/*.rs,crates/rete-proto/src/files.rs,crates/rete-proto/src/terminal.rs]; relay=[crates/rete-proto/src/*.rs,crates/rete-proto/src/files.rs,crates/rete-proto/src/terminal.rs]; agent=[crates/rete-proto/src/*.rs,crates/rete-proto/src/files.rs,crates/rete-proto/src/terminal.rs]; local=[crates/rete-proto/src/*.rs,crates/rete-proto/src/files.rs,crates/rete-proto/src/terminal.rs]; server=[crates/rete-proto/src/*.rs,crates/rete-proto/src/files.rs,crates/rete-proto/src/terminal.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `core.link` | `protocol_variants` | ControllerDatagram::Ping, ControllerDatagram::Ack, ControllerDatagram::Echo, ControllerDatagram::Lost, ControllerDatagram::Report, HostDatagram::Pong, HostDatagram::Probe | INVENTORY sections 3, 4, 7 |
 | `core.link` | `config_keys` | server, server_fp, relay, server_trust | INVENTORY section 6 |
-| `core.link` | `role_code_paths` | host=[crates/airhand-link/src/]; controller=[crates/airhand-link/src/]; relay=[crates/airhand-link/src/]; agent=[crates/airhand-link/src/]; local=[crates/airhand-link/src/]; server=[crates/airhand-link/src/] | PRD-1 section 7 + INVENTORY section 2 |
+| `core.link` | `role_code_paths` | host=[crates/rete-link/src/]; controller=[crates/rete-link/src/]; relay=[crates/rete-link/src/]; agent=[crates/rete-link/src/]; local=[crates/rete-link/src/]; server=[crates/rete-link/src/] | PRD-1 section 7 + INVENTORY section 2 |
 | `core.link` | `settings_schema` | server:String(max_bytes=256); server_fp:String(max_bytes=256) | PRD-1 settings schema + config.rs |
 | `core.host` | `depends_on` | display.topology:Host build[Windows,Macos,Linux/Host/Host] | PRD-1 appendix H |
 | `core.host` | `permissions` | NetworkListen@Host[Windows,Macos,Linux,Ios]; NetworkListen@Agent[Windows,Macos,Linux] | PRD-1 Permission table |
@@ -85,18 +85,18 @@
 | `core.host` | `config_keys` | lock_on_end | INVENTORY section 6 |
 | `core.host` | `actions` | KickAll, SetLockOnEnd | INVENTORY section 5 |
 | `core.host` | `notice_kinds` | MissingPermissions | INVENTORY section 7 |
-| `core.host` | `role_code_paths` | host=[client/src-tauri/src/host/,client/src-tauri/src/host/gate.rs,client/src-tauri/src/lib.rs,client/src-tauri/src/main.rs,client/src-tauri/src/status.rs,crates/airhand-link/src/host/]; agent=[client/src-tauri/src/lib.rs,client/src-tauri/src/main.rs,client/src-tauri/src/status.rs,client/src/modules/agent-entry.ts,client/src/modules/entries/terminal-agent.tsx] | PRD-1 section 7 + INVENTORY section 2 |
+| `core.host` | `role_code_paths` | host=[client/src-tauri/src/host/,client/src-tauri/src/host/gate.rs,client/src-tauri/src/lib.rs,client/src-tauri/src/main.rs,client/src-tauri/src/status.rs,crates/rete-link/src/host/]; agent=[client/src-tauri/src/lib.rs,client/src-tauri/src/main.rs,client/src-tauri/src/status.rs,client/src/modules/agent-entry.ts,client/src/modules/entries/terminal-agent.tsx] | PRD-1 section 7 + INVENTORY section 2 |
 | `core.host` | `settings_schema` | lock_on_end:Bool | PRD-1 settings schema + config.rs |
 | `core.controller` | `depends_on` | codec.riv:Controller; session.diagnostics:Controller; media.metal-decode:Controller build[Macos/Controller/Controller] | PRD-1 appendix H |
 | `core.controller` | `protocol_variants` | ControllerMsg::Settings, ControllerMsg::RequestKeyframe, ControllerMsg::SelectDisplay, ControllerMsg::View | INVENTORY sections 3, 4, 7 |
 | `core.controller` | `config_keys` | software_cursor | INVENTORY section 6 |
 | `core.controller` | `provisional_declarations` | quality, mouse, swap_ctrl_command, view_style | PRD-1 section 4 |
-| `core.controller` | `role_code_paths` | controller=[client/src/lib/,crates/airhand-link/src/controller/] | PRD-1 section 7 + INVENTORY section 2 |
+| `core.controller` | `role_code_paths` | controller=[client/src/lib/,crates/rete-link/src/controller/] | PRD-1 section 7 + INVENTORY section 2 |
 | `core.controller` | `settings_schema` | software_cursor:Bool | PRD-1 settings schema + config.rs |
 | `core.identity` | `protocol_variants` | Refusal::PairingRequired | INVENTORY sections 3, 4, 7 |
 | `core.identity` | `config_keys` | code, controller, host, paired | INVENTORY section 6 |
 | `core.identity` | `actions` | NewCode, NewPairing, ForgetPaired | INVENTORY section 5 |
-| `core.identity` | `role_code_paths` | host=[client/src-tauri/src/config.rs,client/src-tauri/src/config/,client/src-tauri/src/host/gate.rs,crates/airhand-link/src/host/pairing.rs]; controller=[client/src-tauri/src/config.rs,client/src-tauri/src/config/]; agent=[client/src-tauri/src/config.rs,client/src-tauri/src/config/,client/src-tauri/src/host/gate.rs] | PRD-1 section 7 + INVENTORY section 2 |
+| `core.identity` | `role_code_paths` | host=[client/src-tauri/src/config.rs,client/src-tauri/src/config/,client/src-tauri/src/host/gate.rs,crates/rete-link/src/host/pairing.rs]; controller=[client/src-tauri/src/config.rs,client/src-tauri/src/config/]; agent=[client/src-tauri/src/config.rs,client/src-tauri/src/config/,client/src-tauri/src/host/gate.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `core.input` | `depends_on` | usb.dock:Host build[Windows/Host/Host] | PRD-1 appendix H |
 | `core.input` | `permissions` | Accessibility@Host[Windows,Macos,Linux,Android]; InputInjection@Host[Windows,Macos,Linux,Android] | PRD-1 Permission table |
 | `core.input` | `protocol_variants` | ControllerMsg::Input | INVENTORY sections 3, 4, 7 |
@@ -119,7 +119,7 @@
 | `usb.dock` | `role_code_paths` | host=[client/src-tauri/src/host/dock.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `usb.dock` | `policy_tags` | input | PRD-3 section 9 reverse map |
 | `usb.dock` | `settings_schema` | usb_keyboard_mouse:Bool | PRD-1 settings schema + config.rs |
-| `codec.riv` | `role_code_paths` | host=[client/src-tauri/src/host/encoder/riv.rs,client/src-tauri/src/host/encoder/riv/,crates/airhand-link/src/console.rs]; controller=[client/src/lib/riv-module.ts,client/src/lib/riv.ts,crates/airhand-link/src/console.rs] | PRD-1 section 7 + INVENTORY section 2 |
+| `codec.riv` | `role_code_paths` | host=[client/src-tauri/src/host/encoder/riv.rs,client/src-tauri/src/host/encoder/riv/,crates/rete-link/src/console.rs]; controller=[client/src/lib/riv-module.ts,client/src/lib/riv.ts,crates/rete-link/src/console.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `media.opus` | `role_code_paths` | controller=[client/src/lib/opus.ts] | PRD-1 section 7 + INVENTORY section 2 |
 | `display.topology` | `role_code_paths` | host=[client/src-tauri/src/host/virtual_display/topology.rs,client/src-tauri/src/host/virtual_display/topology/dpi.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `clipboard.backend` | `depends_on` | core.proto:Host; core.proto:Controller | PRD-1 appendix H |
@@ -136,7 +136,7 @@
 | `media.audio` | `advertised_actions` | host=[,send] controller=[play,] | PRD-2 appendix I |
 | `media.audio` | `notice_kinds` | AudioFailed, AudioRecovered | INVENTORY section 7 |
 | `media.audio` | `session_modes` | Desktop, ViewOnly, Extension | PRD-1 residual table |
-| `media.audio` | `role_code_paths` | host=[client/src-tauri/src/host/audio/,crates/airhand-link/src/audio.rs]; controller=[client/src/lib/audio-decoder.ts,client/src/lib/audio-worklet.ts,client/src/lib/audio.ts,crates/airhand-link/src/audio.rs]; agent=[crates/airhand-link/src/audio.rs] | PRD-1 section 7 + INVENTORY section 2 |
+| `media.audio` | `role_code_paths` | host=[client/src-tauri/src/host/audio/,crates/rete-link/src/audio.rs]; controller=[client/src/lib/audio-decoder.ts,client/src/lib/audio-worklet.ts,client/src/lib/audio.ts,crates/rete-link/src/audio.rs]; agent=[crates/rete-link/src/audio.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `media.audio` | `settings_schema` | play_remote_sound:Bool | PRD-1 settings schema + config.rs |
 | `media.mic` | `depends_on` | media.opus:Host; usb.dock:Host build[Windows/Host/Host] runtime[UsbDevicePath]; media.opus:Controller | PRD-1 appendix H |
 | `media.mic` | `permissions` | Microphone@Host[Windows,Macos,Linux,Android,Ios]; Microphone@Controller[Windows,Macos,Linux,Android,Ios] | PRD-1 Permission table |
@@ -154,7 +154,7 @@
 | `media.camera` | `protocol_variants` | HostMsg::Camera, ControllerMsg::Camera | INVENTORY sections 3, 4, 7 |
 | `media.camera` | `advertised_actions` | host=[send,] controller=[,receive] | PRD-2 appendix I |
 | `media.camera` | `read_only_semantics` | ViewOnly | PRD-1 section 6 |
-| `media.camera` | `role_code_paths` | host=[client/src-tauri/src/host/camera.rs,crates/airhand-link/src/camera.rs]; controller=[client/src/lib/camera.ts,client/src/lib/usb-video.ts,crates/airhand-link/src/camera.rs] | PRD-1 section 7 + INVENTORY section 2 |
+| `media.camera` | `role_code_paths` | host=[client/src-tauri/src/host/camera.rs,crates/rete-link/src/camera.rs]; controller=[client/src/lib/camera.ts,client/src/lib/usb-video.ts,crates/rete-link/src/camera.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `media.camera` | `policy_tags` | capture | PRD-3 section 9 reverse map |
 | `input.gamepad` | `depends_on` | usb.dock:Host build[Windows,Linux/Host/Host] | PRD-1 appendix H |
 | `input.gamepad` | `protocol` | ext=4 wire=1..1 floor=1 lanes=[] max_frame=0 queue=0 drop=Never subs=0 | PRD-2 appendix C/G |
@@ -218,7 +218,7 @@
 | `clipboard.files` | `advertised_actions` | host=[read,write] controller=[read,write] | PRD-2 appendix I |
 | `clipboard.files` | `read_only_semantics` | DownloadOnly | PRD-1 section 6 |
 | `clipboard.files` | `session_modes` | Desktop, Application, Extension | PRD-1 residual table |
-| `clipboard.files` | `role_code_paths` | host=[client/src-tauri/src/clipfiles/,crates/airhand-link/src/files/,crates/airhand-proto/src/files.rs]; controller=[client/src-tauri/src/clipfiles/,client/src/lib/files.ts,crates/airhand-link/src/files/,crates/airhand-proto/src/files.rs] | PRD-1 section 7 + INVENTORY section 2 |
+| `clipboard.files` | `role_code_paths` | host=[client/src-tauri/src/clipfiles/,crates/rete-link/src/files/,crates/rete-proto/src/files.rs]; controller=[client/src-tauri/src/clipfiles/,client/src/lib/files.ts,crates/rete-link/src/files/,crates/rete-proto/src/files.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `clipboard.files` | `policy_tags` | file-transfer | PRD-3 section 9 reverse map |
 | `terminal` | `depends_on` | core.identity:Host; core.identity:Controller; core.identity:Agent | PRD-1 appendix H |
 | `terminal` | `protocol` | ext=12 wire=1..1 floor=1 lanes=[] max_frame=0 queue=0 drop=Never subs=0 | PRD-2 appendix C/G |
@@ -229,7 +229,7 @@
 | `terminal` | `advertised_actions` | host=[open-shell,send-input,resize] controller=[,,] | PRD-2 appendix I |
 | `terminal` | `read_only_semantics` | OutputOnly | PRD-1 section 6 |
 | `terminal` | `session_modes` | Terminal | PRD-1 residual table |
-| `terminal` | `role_code_paths` | host=[client/src-tauri/src/host/terminal/,client/src/components/LocalTerminals.tsx,client/src/components/TerminalView.tsx,crates/airhand-link/src/host/terminal.rs,crates/airhand-proto/src/terminal.rs]; controller=[client/src/components/LocalTerminals.tsx,client/src/components/TerminalView.tsx,client/src/lib/term-text.ts,client/src/lib/terminal.ts,crates/airhand-proto/src/terminal.rs]; agent=[client/src/components/LocalTerminals.tsx,client/src/components/TerminalView.tsx,crates/airhand-proto/src/terminal.rs,crates/airhand-link/src/host/terminal.rs,client/src-tauri/src/host/terminal/] | PRD-1 section 7 + INVENTORY section 2 |
+| `terminal` | `role_code_paths` | host=[client/src-tauri/src/host/terminal/,client/src/components/LocalTerminals.tsx,client/src/components/TerminalView.tsx,crates/rete-link/src/host/terminal.rs,crates/rete-proto/src/terminal.rs]; controller=[client/src/components/LocalTerminals.tsx,client/src/components/TerminalView.tsx,client/src/lib/term-text.ts,client/src/lib/terminal.ts,crates/rete-proto/src/terminal.rs]; agent=[client/src/components/LocalTerminals.tsx,client/src/components/TerminalView.tsx,crates/rete-proto/src/terminal.rs,crates/rete-link/src/host/terminal.rs,client/src-tauri/src/host/terminal/] | PRD-1 section 7 + INVENTORY section 2 |
 | `terminal` | `policy_tags` | shell | PRD-3 section 9 reverse map |
 | `terminal` | `settings_schema` | remote_terminal:Bool; terminal_shell:String(max_bytes=256) | PRD-1 settings schema + config.rs |
 | `session.view-only` | `tombstone_extension_id` | 13 | PRD-2 appendix C |
@@ -253,11 +253,11 @@
 | `session.direct` | `protocol_variants` | HostMsg::Direct, HostMsg::MediaPath, ControllerMsg::Direct | INVENTORY sections 3, 4, 7 |
 | `session.direct` | `advertised_actions` | host=[direct,relay] controller=[direct,relay] | PRD-2 appendix I |
 | `session.direct` | `session_modes` | Desktop, Terminal, Application, ViewOnly, Extension | PRD-1 residual table |
-| `session.direct` | `role_code_paths` | host=[crates/airhand-link/src/direct/]; controller=[crates/airhand-link/src/direct/] | PRD-1 section 7 + INVENTORY section 2 |
+| `session.direct` | `role_code_paths` | host=[crates/rete-link/src/direct/]; controller=[crates/rete-link/src/direct/] | PRD-1 section 7 + INVENTORY section 2 |
 | `session.direct` | `policy_tags` | network | PRD-3 section 9 reverse map |
 | `console.web` | `depends_on` | core.controller:Controller | PRD-1 appendix H |
 | `console.web` | `tombstone_extension_id` | 17 | PRD-2 appendix C |
-| `console.web` | `role_code_paths` | local=[client/src-tauri/src/console.rs,client/src/components/WebUnsupported.tsx,client/src/lib/backend/web.ts,crates/airhand-link/src/console.rs] | PRD-1 section 7 + INVENTORY section 2 |
+| `console.web` | `role_code_paths` | local=[client/src-tauri/src/console.rs,client/src/components/WebUnsupported.tsx,client/src/lib/backend/web.ts,crates/rete-link/src/console.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `console.tv` | `depends_on` | core.controller:Controller | PRD-1 appendix H |
 | `console.tv` | `tombstone_extension_id` | 18 | PRD-2 appendix C |
 | `console.tv` | `role_code_paths` | local=[android/app/src/main/java/app/airhand/android/ui/tv/] | PRD-1 section 7 + INVENTORY section 2 |

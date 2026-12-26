@@ -1,5 +1,5 @@
 use super::*;
-use airhand_proto::SessionHeader;
+use rete_proto::SessionHeader;
 
 /// Runs one frame at a time to measure forwarding latency without a sender backlog.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
