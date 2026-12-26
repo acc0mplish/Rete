@@ -6,12 +6,12 @@
 //! failures are returned to the caller as `SnapshotAuditError`; the session
 //! path then applies its fail-closed behavior for risky modules.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use airhand_audit::LOCAL_EVENTS;
-use airhand_audit::paths::{AuditScope, default_audit_path};
+use airhand_audit::paths::{AuditScope, default_audit_path, grant_ledger_path};
 use airhand_audit::storage::{AuditLog, now_unix};
+use airhand_audit::{AuditError, GrantLedger, LOCAL_EVENTS};
 use airhand_link::enforcement::{SnapshotAuditError, SnapshotAuditRecord, SnapshotAuditSink};
 
 /// Durable audit sink for host snapshot exception records.
@@ -35,7 +35,7 @@ impl HostAuditSink {
     /// processes (including macOS and Linux hosts) use the user-profile scope.
     pub(crate) fn default_host() -> Self {
         Self {
-            path: default_audit_path(default_scope()).map_err(|error| error.to_string()),
+            path: default_host_audit_path().map_err(|error| error.to_string()),
             log: Mutex::new(None),
         }
     }
@@ -56,12 +56,63 @@ impl HostAuditSink {
     }
 }
 
+/// Maps the process role to the frozen audit storage scope.
+///
+/// Only the Windows SYSTEM service agent uses the system scope; every
+/// user-profile process (including macOS and Linux hosts) uses user-profile.
+const fn scope_for(windows_agent: bool) -> AuditScope {
+    if windows_agent {
+        AuditScope::System
+    } else {
+        AuditScope::UserProfile
+    }
+}
+
 fn default_scope() -> AuditScope {
     #[cfg(windows)]
-    if crate::winsvc::is_agent() {
-        return AuditScope::System;
+    {
+        scope_for(crate::winsvc::is_agent())
     }
-    AuditScope::UserProfile
+    #[cfg(not(windows))]
+    {
+        scope_for(false)
+    }
+}
+
+/// Resolves the frozen default audit log path for this host process.
+pub(crate) fn default_host_audit_path() -> Result<PathBuf, AuditError> {
+    default_audit_path(default_scope())
+}
+
+/// Resolves the persistent grant ledger path beside the default audit log.
+///
+/// The ledger always lives as `grants.log` next to `audit.log` in the same
+/// user-profile or system audit directory (see `airhand_audit::paths`).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn default_grant_ledger_path() -> Result<PathBuf, AuditError> {
+    default_host_audit_path().map(|path| grant_ledger_path(&path))
+}
+
+/// Opens the persistent grant ledger beside the default host audit log.
+pub(crate) fn open_default_grant_ledger() -> Result<GrantLedger, AuditError> {
+    open_grant_ledger_at(default_host_audit_path()?)
+}
+
+/// Opens the persistent grant ledger beside an explicit audit log path.
+///
+/// `GrantLedger::open` derives `grants.log` in the audit log's directory and
+/// enforces the frozen private permissions, so fixture tests can inject a
+/// temporary audit-log path without touching the user's real audit storage.
+pub(crate) fn open_grant_ledger_at(
+    audit_log_path: impl AsRef<Path>,
+) -> Result<GrantLedger, AuditError> {
+    let ledger = GrantLedger::open(audit_log_path.as_ref())?;
+    // Restore the persisted consumption/cancellation ledger at startup. A
+    // corrupt ledger must fail closed before any approval outcome is accepted.
+    // The all-zero request id is the broadcast-cancel sentinel and never a
+    // stored approval request.
+    ledger.status(&[0u8; 16])?;
+    Ok(ledger)
 }
 
 /// Encodes the host session identifier into the frozen 16-byte audit field.
@@ -158,6 +209,46 @@ mod tests {
             kind: AuditEventKind::Module,
             terminate_subsession: true,
             core_session_continues: true,
+        }
+    }
+
+    #[test]
+    fn storage_scope_selects_system_only_for_windows_agent() {
+        assert_eq!(super::scope_for(false), AuditScope::UserProfile);
+        assert_eq!(super::scope_for(true), AuditScope::System);
+    }
+
+    #[test]
+    fn default_grant_ledger_path_is_beside_default_audit_log() {
+        let audit_path = super::default_host_audit_path().unwrap();
+        let ledger_path = super::default_grant_ledger_path().unwrap();
+        assert_eq!(ledger_path, airhand_audit::grant_ledger_path(&audit_path));
+        assert_eq!(
+            ledger_path.file_name().and_then(|name| name.to_str()),
+            Some("grants.log")
+        );
+        assert_eq!(ledger_path.parent(), audit_path.parent());
+        #[cfg(windows)]
+        let agent = crate::winsvc::is_agent();
+        #[cfg(not(windows))]
+        let agent = false;
+        assert_eq!(super::default_scope(), super::scope_for(agent));
+    }
+
+    #[test]
+    fn grant_ledger_opens_beside_an_explicit_audit_path() {
+        let temp = TempDir::new("ledger-path");
+        let audit_path = temp.path().join("audit.log");
+        let ledger = super::open_grant_ledger_at(&audit_path).unwrap();
+        assert_eq!(ledger.path(), temp.path().join("grants.log"));
+        assert!(ledger.path().exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = fs::metadata(temp.path()).unwrap().permissions().mode() & 0o777;
+            let file_mode = fs::metadata(ledger.path()).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(file_mode, 0o600);
         }
     }
 

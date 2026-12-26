@@ -1236,6 +1236,109 @@ fn host_view(state: &AppState) -> status::HostView {
     status::HostView::of(&state.hub.borrow(), hosting)
 }
 
+#[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
+/// Returns the in-process host gate that owns the M1 policy/approval seam.
+///
+/// M1 has no production approval server or background polling loop; system
+/// service hosts receive the same intake through their in-process
+/// `HostService`. Tray commands report an error while the host runs in the
+/// Windows service process.
+fn in_process_m1_gate(
+    state: &AppState,
+) -> Result<std::sync::Arc<host::gate::DesktopGate>, Problem> {
+    let gate = {
+        let services = state
+            .services
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match services.host.as_ref() {
+            Some(Hosting::InProcess(service)) => Some(service.gate().clone()),
+            _ => None,
+        }
+    };
+    gate.ok_or_else(|| Problem::failed("the in-process Airhand host is not running"))
+}
+
+#[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
+/// Host M1 intake command: receives and verifies one frozen policy bundle.
+#[tauri::command]
+async fn host_m1_receive_policy_bundle(
+    state: tauri::State<'_, AppState>,
+    intake: host::m1::PolicyBundleIntake,
+) -> Result<host::m1::PolicyBundleReceipt, Problem> {
+    let gate = in_process_m1_gate(&state)?;
+    tauri::async_runtime::spawn_blocking(move || gate.receive_policy_bundle_intake(&intake))
+        .await
+        .map_err(Problem::failed)?
+        .map_err(Problem::failed)
+}
+
+#[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
+/// Host M1 intake command: applies one verified approval outcome.
+#[tauri::command]
+async fn host_m1_apply_approval_outcome(
+    state: tauri::State<'_, AppState>,
+    intake: host::m1::ApprovalOutcomeIntake,
+) -> Result<Option<host::m1::GrantBindingIntake>, Problem> {
+    let gate = in_process_m1_gate(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        gate.apply_approval_intake(&intake)
+            .map(host::m1::GrantBindingIntake::from)
+    })
+    .await
+    .map_err(Problem::failed)
+}
+
+#[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
+/// Host M1 command: consumes a tracked approved grant exactly once.
+#[tauri::command]
+async fn host_m1_consume_grant(
+    state: tauri::State<'_, AppState>,
+    binding: host::m1::GrantBindingIntake,
+    now: Option<u64>,
+) -> Result<host::m1::GrantConsumeView, Problem> {
+    let gate = in_process_m1_gate(&state)?;
+    let now = now.unwrap_or_else(airhand_link::enforcement::unix_now);
+    let binding: airhand_approval::ApprovalGrantBinding = binding.into();
+    tauri::async_runtime::spawn_blocking(move || gate.consume_grant(&binding, now))
+        .await
+        .map_err(Problem::failed)?
+        .map(Into::into)
+        .map_err(Problem::failed)
+}
+
+#[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
+/// Host M1 command: releases an unconsumed tracked grant.
+#[tauri::command]
+async fn host_m1_release_grant(
+    state: tauri::State<'_, AppState>,
+    request_id: [u8; 16],
+    now: Option<u64>,
+) -> Result<host::m1::GrantReleaseView, Problem> {
+    let gate = in_process_m1_gate(&state)?;
+    let now = now.unwrap_or_else(airhand_link::enforcement::unix_now);
+    tauri::async_runtime::spawn_blocking(move || gate.release_grant(request_id, now))
+        .await
+        .map_err(Problem::failed)?
+        .map(Into::into)
+        .map_err(Problem::failed)
+}
+
+#[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
+/// Host M1 command: expires tracked grants at or before the current time.
+#[tauri::command]
+async fn host_m1_expire_grants(
+    state: tauri::State<'_, AppState>,
+    now: Option<u64>,
+) -> Result<host::m1::GrantExpiryView, Problem> {
+    let gate = in_process_m1_gate(&state)?;
+    let now = now.unwrap_or_else(airhand_link::enforcement::unix_now);
+    tauri::async_runtime::spawn_blocking(move || gate.expire_grants(now))
+        .await
+        .map_err(Problem::failed)
+        .map(Into::into)
+}
+
 #[cfg(not(feature = "profile-agent"))]
 /// 仅主窗口可查看本机终端，不走控制端 WebSocket，也不向其他窗口广播。
 #[cfg(not(any(feature = "test-no-terminal", feature = "profile-controller")))]
@@ -1549,6 +1652,16 @@ pub fn run() {
             wallpaper::wallpaper_save,
             set_play_remote_sound,
             host_state,
+            #[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
+            host_m1_receive_policy_bundle,
+            #[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
+            host_m1_apply_approval_outcome,
+            #[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
+            host_m1_consume_grant,
+            #[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
+            host_m1_release_grant,
+            #[cfg(not(any(feature = "profile-agent", feature = "profile-controller")))]
+            host_m1_expire_grants,
             #[cfg(not(any(feature = "test-no-terminal", feature = "profile-controller")))]
             read_terminal,
             virtual_display_gpus,

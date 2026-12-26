@@ -13,44 +13,63 @@
 //!   the session path.
 //! * Policy evaluation errors and grant-ledger failures fail closed to
 //!   `policy_denied` and `approval_denied` respectively.
+//! * [`HostM1`] owns the persistent single-use grant ledger opened on
+//!   [`super::gate::DesktopGate`] startup beside the host audit log (using
+//!   the frozen user-profile/system path rules). Opening or restoring a
+//!   corrupt ledger fails closed; every grant decision fails closed to
+//!   `approval_denied`.
 //!
-//! Scope boundary (M1): no production approval server, HTTP transport or wire
-//! encoding is introduced here. Remote approval outcomes are consumed through
-//! the existing `airhand_approval` public types and the grant ledger is
-//! supplied by the host because the host storage path is still owned by the
-//! M1 audit integration.
+//! Operational intake boundary (M1): no production approval server, HTTP/RPC
+//! transport, background polling loop or new wire encoding is introduced
+//! here. The future policy-bundle feed and verified-approval feed call the
+//! host methods exposed on [`super::gate::DesktopGate`] (or [`HostM1`]
+//! directly): [`HostM1::receive_policy_bundle`] /
+//! [`HostM1::receive_policy_bundle_intake`] for bundle receipts,
+//! [`HostM1::apply_approval_outcome`] / [`HostM1::apply_approval_intake`] for
+//! verified approval outcomes, [`HostM1::consume_grant`] for single-use grant
+//! consumption, and [`HostM1::expire_tracked_grants`] /
+//! [`HostM1::release_tracked_grant`] for expiry and release. The serializable
+//! intake DTOs back the host Tauri commands that expose the same entry points
+//! while the production feeds stay out of M1 scope.
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use airhand_approval::{
-    ApprovalGrantBinding, AuditError, CancelVerdict, GrantLedger, RemoteApprovalOutcome,
-    cancel_approval_grant,
+    ApprovalGrantBinding, ApprovalGrantOutcome, AuditError, CancelVerdict, Ed25519Crypto,
+    GrantLedger, RemoteApprovalOutcome, cancel_approval_grant, consume_approval_grant,
 };
 use airhand_link::enforcement::{EnforcementHub, EnforcementSignal};
 use airhand_module::constraints::{Constraints, Timestamp};
-use airhand_module::decision::{Decision, StalePolicyState};
-use airhand_module::identity::IdentityCrypto;
+use airhand_module::decision::{AuditAvailability, Decision, EntitlementState, StalePolicyState};
+use airhand_module::identity::{
+    AdminApprovalChannel, DeviceId, GroupId, IdentityCrypto, OrgId, OrgPin, PublicKey,
+    pin_org_key_from_admin_channel,
+};
 use airhand_module::policy::{
-    ImmediateDenyEnforcer, PolicyEnforcementRequest, PolicyError, PolicyEvaluationRequest,
-    PolicyKillDirective, PolicyStore, PolicyVerifyContext, ReceiveOutcome,
+    ImmediateDenyEnforcer, LocalPolicyAction, PolicyEnforcementRequest, PolicyError,
+    PolicyEvaluationRequest, PolicyKillDirective, PolicyStore, PolicyVerifyContext, ReceiveOutcome,
+    RevocationInput,
 };
 use airhand_module::reason::ReasonCode;
+use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use super::lifecycle::LifecycleDispatcher;
 
 /// Host-wide M1 enforcement handle shared by the desktop gate and sessions.
 ///
-/// The handle keeps verified module decisions for future snapshots and
-/// publishes live [`EnforcementSignal`] updates on the host hub. All methods
-/// take explicit timestamps so fixture-based tests stay deterministic and the
-/// host decides which clock to use.
+/// The handle keeps verified module decisions for future snapshots, owns the
+/// persistent grant ledger, and publishes live [`EnforcementSignal`] updates
+/// on the host hub. All methods take explicit timestamps so fixture-based
+/// tests stay deterministic and the host decides which clock to use.
 pub struct HostM1 {
     hub: Arc<EnforcementHub>,
     lifecycle: Arc<LifecycleDispatcher>,
     state: Mutex<M1State>,
+    ledger: Result<GrantLedger, String>,
 }
 
 #[derive(Default)]
@@ -82,6 +101,11 @@ pub enum HostM1Error {
     /// Grant ledger operation failed; affected modules were failed closed to
     /// `approval_denied`.
     Grant(AuditError),
+    /// The persistent host grant ledger could not be opened, restored or
+    /// accessed; grant decisions fail closed to `approval_denied`.
+    LedgerUnavailable(String),
+    /// Host intake fields could not be assembled into a verification context.
+    Intake(String),
 }
 
 impl fmt::Display for HostM1Error {
@@ -89,6 +113,10 @@ impl fmt::Display for HostM1Error {
         match self {
             Self::Policy(error) => write!(f, "policy evaluation failed: {error}"),
             Self::Grant(error) => write!(f, "grant ledger operation failed: {error}"),
+            Self::LedgerUnavailable(error) => {
+                write!(f, "host grant ledger unavailable: {error}")
+            }
+            Self::Intake(error) => write!(f, "invalid host M1 intake: {error}"),
         }
     }
 }
@@ -98,6 +126,7 @@ impl std::error::Error for HostM1Error {
         match self {
             Self::Policy(error) => Some(error),
             Self::Grant(error) => Some(error),
+            Self::LedgerUnavailable(_) | Self::Intake(_) => None,
         }
     }
 }
@@ -125,6 +154,330 @@ pub struct GrantExpiryReport {
     pub ledger_errors: Vec<HostM1Error>,
 }
 
+/// Revocation state carried by a host policy-bundle intake.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct RevocationIntake {
+    /// Last successful revocation-list synchronization time.
+    #[serde(default)]
+    pub synced_at: Option<u64>,
+    /// Revoked bundle issuer key IDs.
+    #[serde(default)]
+    pub revoked_issuers: Vec<[u8; 16]>,
+    /// Revoked local device key IDs.
+    #[serde(default)]
+    pub revoked_device_keys: Vec<[u8; 16]>,
+}
+
+/// Product entitlement state carried by a host policy-bundle intake.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntitlementIntake {
+    /// Token is valid (`ui.branding` only).
+    #[default]
+    Valid,
+    /// Token is absent or does not match.
+    Absent,
+    /// Token was valid but expired.
+    Expired,
+}
+
+impl From<EntitlementIntake> for EntitlementState {
+    fn from(value: EntitlementIntake) -> Self {
+        match value {
+            EntitlementIntake::Valid => Self::Valid,
+            EntitlementIntake::Absent => Self::Absent,
+            EntitlementIntake::Expired => Self::Expired,
+        }
+    }
+}
+
+/// Host local policy input carried by a policy-bundle intake.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalPolicyIntake {
+    /// Host local policy allows the module.
+    #[default]
+    Allow,
+    /// Host local policy denies the module.
+    Deny,
+}
+
+impl From<LocalPolicyIntake> for LocalPolicyAction {
+    fn from(value: LocalPolicyIntake) -> Self {
+        match value {
+            LocalPolicyIntake::Allow => Self::Allow,
+            LocalPolicyIntake::Deny => Self::Deny,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Host intake for one frozen-format policy bundle receipt.
+///
+/// The organization identity and pinned organization key represent the host's
+/// configured verification context. Until organization onboarding exists in
+/// M1, the fixture-boundary feed supplies them explicitly rather than
+/// inventing a configuration or server protocol.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PolicyBundleIntake {
+    /// Receipt instant in Unix seconds.
+    pub now: Timestamp,
+    /// Target session identifier; `None` applies to host-wide decisions.
+    #[serde(default)]
+    pub session_id: Option<u64>,
+    /// Local registered organization identifier.
+    pub org_id: [u8; 16],
+    /// Local device identifier.
+    pub device_id: [u8; 16],
+    /// Organization-signed group memberships of the device.
+    #[serde(default)]
+    pub groups: Vec<[u8; 16]>,
+    /// Organization identifier bound to the pinned key.
+    pub pin_org_id: [u8; 16],
+    /// Explicitly approved pinned organization public key.
+    pub pin_public_key: [u8; 32],
+    /// Frozen canonical CBOR policy bundle bytes.
+    pub payload: Vec<u8>,
+    /// Running module names checked for immediate deny directives.
+    #[serde(default)]
+    pub running_modules: Vec<String>,
+    /// Host local policy action.
+    #[serde(default)]
+    pub local_policy: LocalPolicyIntake,
+    /// Registered controller device ID, if any.
+    #[serde(default)]
+    pub peer_id: Option<[u8; 16]>,
+    /// Revocation input used for bundle verification and evaluation.
+    #[serde(default)]
+    pub revocation: RevocationIntake,
+    /// Local audit log availability input.
+    #[serde(default = "default_true")]
+    pub audit_available: bool,
+    /// Product entitlement input.
+    #[serde(default)]
+    pub entitlement: EntitlementIntake,
+}
+
+/// Serializable receipt result of a policy bundle intake.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PolicyBundleReceipt {
+    /// Whether the bundle verified and consumed its audience version.
+    pub accepted: bool,
+    /// Rejection detail when the bundle was rejected.
+    #[serde(default)]
+    pub rejection: Option<String>,
+}
+
+impl From<ReceiveOutcome> for PolicyBundleReceipt {
+    fn from(outcome: ReceiveOutcome) -> Self {
+        match outcome {
+            ReceiveOutcome::Accepted(_) => Self {
+                accepted: true,
+                rejection: None,
+            },
+            ReceiveOutcome::Rejected(rejection) => Self {
+                accepted: false,
+                rejection: Some(rejection.to_string()),
+            },
+        }
+    }
+}
+
+/// Serializable grant binding carried by host approval intake.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrantBindingIntake {
+    /// Approval request identifier.
+    pub request_id: [u8; 16],
+    /// Organization identifier.
+    pub org_id: [u8; 16],
+    /// Host-generated session nonce.
+    pub session_nonce: [u8; 16],
+    /// Module bound into the ledger record.
+    pub module: String,
+    /// Parameter-map hash.
+    pub params_hash: [u8; 32],
+    /// Peer key hash.
+    pub peer_key_hash: [u8; 32],
+    /// Approval expiry instant in Unix seconds.
+    pub expires_at: u64,
+}
+
+impl From<GrantBindingIntake> for ApprovalGrantBinding {
+    fn from(value: GrantBindingIntake) -> Self {
+        Self {
+            request_id: value.request_id,
+            org_id: value.org_id,
+            session_nonce: value.session_nonce,
+            module: value.module,
+            params_hash: value.params_hash,
+            peer_key_hash: value.peer_key_hash,
+            expires_at: value.expires_at,
+        }
+    }
+}
+
+impl From<ApprovalGrantBinding> for GrantBindingIntake {
+    fn from(value: ApprovalGrantBinding) -> Self {
+        Self {
+            request_id: value.request_id,
+            org_id: value.org_id,
+            session_nonce: value.session_nonce,
+            module: value.module,
+            params_hash: value.params_hash,
+            peer_key_hash: value.peer_key_hash,
+            expires_at: value.expires_at,
+        }
+    }
+}
+
+impl From<&ApprovalGrantBinding> for GrantBindingIntake {
+    fn from(value: &ApprovalGrantBinding) -> Self {
+        Self {
+            request_id: value.request_id,
+            org_id: value.org_id,
+            session_nonce: value.session_nonce,
+            module: value.module.clone(),
+            params_hash: value.params_hash,
+            peer_key_hash: value.peer_key_hash,
+            expires_at: value.expires_at,
+        }
+    }
+}
+
+/// Host intake for an approval outcome already verified by the
+/// `airhand_approval` feed.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum ApprovalOutcomeIntake {
+    /// Verified approval with the grant binding to track for consumption.
+    Approved {
+        /// Target session identifier.
+        session_id: Option<u64>,
+        /// Grant binding produced by the verified approval.
+        grant: GrantBindingIntake,
+        /// Outcome observation instant in Unix seconds.
+        now: Timestamp,
+    },
+    /// Verified approval denial.
+    Denied {
+        /// Target session identifier.
+        session_id: Option<u64>,
+        /// Module whose pending approval was denied.
+        module: String,
+        /// Outcome observation instant in Unix seconds.
+        now: Timestamp,
+    },
+    /// Approval timeout or grant expiry.
+    TimedOut {
+        /// Target session identifier.
+        session_id: Option<u64>,
+        /// Module whose pending approval expired.
+        module: String,
+        /// Outcome observation instant in Unix seconds.
+        now: Timestamp,
+    },
+}
+
+/// Serializable summary of a host grant expiry sweep.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrantExpiryView {
+    /// Request identifiers whose tracked approval expired.
+    pub expired: Vec<[u8; 16]>,
+    /// Grant ledger failure details for expired entries.
+    pub ledger_errors: Vec<String>,
+}
+
+impl From<GrantExpiryReport> for GrantExpiryView {
+    fn from(report: GrantExpiryReport) -> Self {
+        Self {
+            expired: report.expired,
+            ledger_errors: report
+                .ledger_errors
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+        }
+    }
+}
+
+/// Serializable verdict of releasing a tracked grant.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "verdict", rename_all = "snake_case")]
+pub enum GrantReleaseView {
+    /// Cancellation was recorded before consumption.
+    Cancelled {
+        /// Cancellation timestamp.
+        cancelled_at: u64,
+    },
+    /// Cancellation had already been recorded.
+    AlreadyCancelled {
+        /// Original cancellation timestamp.
+        cancelled_at: u64,
+    },
+    /// The grant was already consumed, so cancellation does not override it.
+    AlreadyConsumed {
+        /// Consumption timestamp.
+        consumed_at: u64,
+    },
+}
+
+impl From<CancelVerdict> for GrantReleaseView {
+    fn from(verdict: CancelVerdict) -> Self {
+        match verdict {
+            CancelVerdict::Cancelled { cancelled_at } => Self::Cancelled { cancelled_at },
+            CancelVerdict::AlreadyCancelled { cancelled_at } => {
+                Self::AlreadyCancelled { cancelled_at }
+            }
+            CancelVerdict::AlreadyConsumed { consumed_at } => Self::AlreadyConsumed { consumed_at },
+        }
+    }
+}
+
+/// Serializable verdict of consuming an approved grant.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum GrantConsumeView {
+    /// This call consumed the grant; the module may start.
+    Allowed {
+        /// Consumption timestamp.
+        consumed_at: u64,
+    },
+    /// The grant had already been consumed with the same binding.
+    AlreadyConsumed {
+        /// Original consumption timestamp.
+        consumed_at: u64,
+    },
+    /// Cancellation arrived before consumption and won.
+    Cancelled {
+        /// Cancellation timestamp.
+        cancelled_at: u64,
+    },
+    /// Another request with the same ID carried a different binding.
+    BindingMismatch,
+    /// The grant expiry instant was reached.
+    Expired {
+        /// Approval expiry instant.
+        expires_at: u64,
+    },
+}
+
+impl From<ApprovalGrantOutcome> for GrantConsumeView {
+    fn from(outcome: ApprovalGrantOutcome) -> Self {
+        match outcome {
+            ApprovalGrantOutcome::Allowed { consumed_at } => Self::Allowed { consumed_at },
+            ApprovalGrantOutcome::AlreadyConsumed { consumed_at } => {
+                Self::AlreadyConsumed { consumed_at }
+            }
+            ApprovalGrantOutcome::Cancelled { cancelled_at } => Self::Cancelled { cancelled_at },
+            ApprovalGrantOutcome::BindingMismatch => Self::BindingMismatch,
+            ApprovalGrantOutcome::Expired { expires_at } => Self::Expired { expires_at },
+        }
+    }
+}
+
 /// Enforcer adapter that collects immediate deny directives from
 /// [`PolicyStore::receive_and_enforce`] for publication after the store
 /// update completes.
@@ -139,10 +492,43 @@ impl ImmediateDenyEnforcer for SignalDenyEnforcer {
     }
 }
 
+struct PinnedOrgChannel {
+    org_id: OrgId,
+    public_key: PublicKey,
+}
+
+impl AdminApprovalChannel for PinnedOrgChannel {
+    fn approved_org_key(&self) -> Option<(OrgId, PublicKey)> {
+        Some((self.org_id, self.public_key))
+    }
+}
+
+fn pin_host_org_key(org_id: [u8; 16], public_key: [u8; 32]) -> Result<OrgPin, HostM1Error> {
+    pin_org_key_from_admin_channel(
+        &Ed25519Crypto,
+        &PinnedOrgChannel {
+            org_id: OrgId::from_bytes(org_id),
+            public_key: PublicKey::from_bytes(public_key),
+        },
+    )
+    .map_err(|error| HostM1Error::Intake(format!("organization pin rejected: {error:?}")))
+}
+
 impl HostM1 {
-    /// Creates an M1 host adapter publishing signals on `hub`.
+    /// Creates an M1 host adapter publishing signals on `hub` without a
+    /// grant ledger.
+    ///
+    /// Policy-only fixtures can use this constructor; approval and grant
+    /// operations fail closed until a ledger is attached with
+    /// [`Self::with_ledger`] or [`Self::open_ledger`].
     pub fn new(hub: Arc<EnforcementHub>) -> Self {
-        Self::with_lifecycle(hub, super::lifecycle::host())
+        Self::with_ledger_result_and_lifecycle(
+            hub,
+            Err(AuditError::Path(
+                "no host grant ledger was opened".to_owned(),
+            )),
+            super::lifecycle::host(),
+        )
     }
 
     /// Creates an M1 host adapter with an explicit lifecycle dispatcher so
@@ -151,10 +537,84 @@ impl HostM1 {
         hub: Arc<EnforcementHub>,
         lifecycle: Arc<LifecycleDispatcher>,
     ) -> Self {
+        Self::with_ledger_result_and_lifecycle(
+            hub,
+            Err(AuditError::Path(
+                "no host grant ledger was opened".to_owned(),
+            )),
+            lifecycle,
+        )
+    }
+
+    /// Creates an M1 host adapter around an already opened grant ledger.
+    pub fn with_ledger(hub: Arc<EnforcementHub>, ledger: GrantLedger) -> Self {
+        Self::with_ledger_result(hub, Ok(ledger))
+    }
+
+    /// Creates an M1 host adapter from a grant ledger open result.
+    ///
+    /// When opening or restoring the ledger failed, the error is retained so
+    /// every subsequent grant decision fails closed to `approval_denied`.
+    pub fn with_ledger_result(
+        hub: Arc<EnforcementHub>,
+        ledger: Result<GrantLedger, AuditError>,
+    ) -> Self {
+        Self::with_ledger_result_and_lifecycle(hub, ledger, super::lifecycle::host())
+    }
+
+    /// Combined constructor used by the desktop gate: persistent grant ledger
+    /// plus the host lifecycle dispatcher.
+    pub(crate) fn with_ledger_result_and_lifecycle(
+        hub: Arc<EnforcementHub>,
+        ledger: Result<GrantLedger, AuditError>,
+        lifecycle: Arc<LifecycleDispatcher>,
+    ) -> Self {
+        let ledger = ledger.map_err(|error| {
+            warn!(%error, "host grant ledger unavailable; approval grants fail closed");
+            error.to_string()
+        });
         Self {
             hub,
             lifecycle,
             state: Mutex::new(M1State::default()),
+            ledger,
+        }
+    }
+
+    /// Opens and restores the persistent grant ledger beside `audit_log_path`.
+    ///
+    /// The ledger is parsed once at startup so corrupt or truncated ledger
+    /// records fail closed before any approval outcome is accepted.
+    pub fn open_ledger(hub: Arc<EnforcementHub>, audit_log_path: impl Into<PathBuf>) -> Self {
+        let audit_log_path = audit_log_path.into();
+        let ledger = Self::open_and_validate_ledger(&audit_log_path);
+        Self::with_ledger_result(hub, ledger)
+    }
+
+    fn open_and_validate_ledger(audit_log_path: &Path) -> Result<GrantLedger, AuditError> {
+        let ledger = GrantLedger::open(audit_log_path)?;
+        // Force a full parse of the restored ledger file. The all-zero request
+        // id is the broadcast-cancel sentinel and is never a stored approval.
+        ledger.status(&[0u8; 16])?;
+        Ok(ledger)
+    }
+
+    /// Returns the host grant ledger, if opening it succeeded.
+    pub fn ledger(&self) -> Result<&GrantLedger, HostM1Error> {
+        self.ledger
+            .as_ref()
+            .map_err(|message| HostM1Error::LedgerUnavailable(message.clone()))
+    }
+
+    /// Returns whether the host grant ledger is available.
+    pub fn ledger_available(&self) -> bool {
+        self.ledger.is_ok()
+    }
+
+    fn ledger_unavailable_error(&self) -> HostM1Error {
+        match self.ledger() {
+            Ok(_) => HostM1Error::LedgerUnavailable("grant ledger is available".to_owned()),
+            Err(error) => error,
         }
     }
 
@@ -334,12 +794,77 @@ impl HostM1 {
         outcome
     }
 
+    /// Host intake entry point for one policy bundle using explicit fixture
+    /// verification inputs.
+    ///
+    /// This calls [`Self::receive_policy_bundle`] with the real Ed25519/SHA-256
+    /// adapter and existing `airhand_module` verification types; no wire
+    /// format beyond the frozen policy bundle bytes is introduced.
+    pub fn receive_policy_bundle_intake(
+        &self,
+        intake: &PolicyBundleIntake,
+    ) -> Result<PolicyBundleReceipt, HostM1Error> {
+        let crypto = Ed25519Crypto;
+        let pin = pin_host_org_key(intake.pin_org_id, intake.pin_public_key)?;
+        let groups: Vec<GroupId> = intake
+            .groups
+            .iter()
+            .map(|group| GroupId::from_bytes(*group))
+            .collect();
+        let org_id = OrgId::from_bytes(intake.org_id);
+        let device_id = DeviceId::from_bytes(intake.device_id);
+        let context = PolicyVerifyContext::new(intake.now, org_id, device_id, &groups, &pin);
+        let revocation = RevocationInput {
+            synced_at: intake.revocation.synced_at,
+            revoked_issuers: intake
+                .revocation
+                .revoked_issuers
+                .iter()
+                .copied()
+                .map(airhand_module::identity::KeyId::from_bytes)
+                .collect(),
+            revoked_device_keys: intake
+                .revocation
+                .revoked_device_keys
+                .iter()
+                .copied()
+                .map(DeviceId::from_bytes)
+                .collect(),
+        };
+        let running_modules: Vec<&str> =
+            intake.running_modules.iter().map(String::as_str).collect();
+        let enforcement = PolicyEnforcementRequest {
+            now: intake.now,
+            device_id,
+            running_modules: &running_modules,
+            local_policy: intake.local_policy.into(),
+            peer_id: intake.peer_id.map(DeviceId::from_bytes),
+            revocation: &revocation,
+            audit: if intake.audit_available {
+                AuditAvailability::Available
+            } else {
+                AuditAvailability::Unavailable
+            },
+            entitlement: intake.entitlement.into(),
+        };
+        let outcome = self.receive_policy_bundle(
+            &crypto,
+            &context,
+            &intake.payload,
+            &enforcement,
+            intake.session_id,
+        );
+        Ok(outcome.into())
+    }
+
     /// Applies one verified remote approval outcome to the host session path.
     ///
     /// An approved outcome registers the grant binding for later consumption,
-    /// release or expiry and returns it. Denied and timed-out outcomes fail
-    /// closed through [`Self::apply_approval_denied`] or
-    /// [`Self::apply_approval_expired`] and return `None`.
+    /// release or expiry and returns it. If the host grant ledger is
+    /// unavailable, an approval fails closed to `approval_denied` and returns
+    /// `None`. Denied and timed-out outcomes fail closed through
+    /// [`Self::apply_approval_denied`] or [`Self::apply_approval_expired`] and
+    /// return `None`.
     pub fn apply_approval_outcome(
         &self,
         session_id: Option<u64>,
@@ -349,8 +874,7 @@ impl HostM1 {
     ) -> Option<ApprovalGrantBinding> {
         match outcome {
             RemoteApprovalOutcome::Approved { grant, .. } => {
-                self.track_grant(session_id, grant.clone());
-                Some(grant.clone())
+                self.track_approved_grant(session_id, module, grant.clone(), now)
             }
             RemoteApprovalOutcome::Denied { .. } => {
                 self.apply_approval_denied(session_id, module, now);
@@ -361,6 +885,63 @@ impl HostM1 {
                 None
             }
         }
+    }
+
+    /// Host intake entry point for an approval outcome already verified by
+    /// the `airhand_approval` feed.
+    ///
+    /// The intake maps onto the same grant tracking and fail-closed paths as
+    /// [`Self::apply_approval_outcome`].
+    pub fn apply_approval_intake(
+        &self,
+        intake: &ApprovalOutcomeIntake,
+    ) -> Option<ApprovalGrantBinding> {
+        match intake {
+            ApprovalOutcomeIntake::Approved {
+                session_id,
+                grant,
+                now,
+            } => {
+                let binding: ApprovalGrantBinding = grant.clone().into();
+                let module = binding.module.clone();
+                self.track_approved_grant(*session_id, &module, binding, *now)
+            }
+            ApprovalOutcomeIntake::Denied {
+                session_id,
+                module,
+                now,
+            } => {
+                self.apply_approval_denied(*session_id, module, *now);
+                None
+            }
+            ApprovalOutcomeIntake::TimedOut {
+                session_id,
+                module,
+                now,
+            } => {
+                self.apply_approval_expired(*session_id, module, *now);
+                None
+            }
+        }
+    }
+
+    fn track_approved_grant(
+        &self,
+        session_id: Option<u64>,
+        module: &str,
+        grant: ApprovalGrantBinding,
+        now: Timestamp,
+    ) -> Option<ApprovalGrantBinding> {
+        if !self.ledger_available() {
+            warn!(
+                session_id,
+                module, "host grant ledger unavailable; failing approved outcome closed"
+            );
+            self.fail_closed_approval(session_id, module, now);
+            return None;
+        }
+        self.track_grant(session_id, grant.clone());
+        Some(grant)
     }
 
     /// Applies a verified remote approval denial for a pending module.
@@ -393,6 +974,70 @@ impl HostM1 {
         );
     }
 
+    /// Consumes a tracked approved grant exactly once through the host grant
+    /// ledger.
+    ///
+    /// Only a fresh consumption permits the module to start. Any other
+    /// verdict (`AlreadyConsumed`, `Cancelled`, `BindingMismatch`,
+    /// `Expired`), an unavailable ledger, or a ledger operation error fails
+    /// the tracked module closed to `approval_denied` with an
+    /// [`EnforcementSignal::ApprovalExpired`] signal.
+    pub fn consume_grant(
+        &self,
+        binding: &ApprovalGrantBinding,
+        now: Timestamp,
+    ) -> Result<ApprovalGrantOutcome, HostM1Error> {
+        let tracked = self.state().grants.remove(&binding.request_id);
+        let session_id = tracked.as_ref().and_then(|tracked| tracked.session_id);
+        let effective_binding = tracked
+            .as_ref()
+            .map(|tracked| tracked.binding.clone())
+            .unwrap_or_else(|| binding.clone());
+        let module = effective_binding.module.clone();
+        let ledger = match self.ledger() {
+            Ok(ledger) => ledger,
+            Err(error) => {
+                self.fail_closed_approval(session_id, &module, now);
+                return Err(error);
+            }
+        };
+        match consume_approval_grant(ledger, &effective_binding, now) {
+            Ok(outcome) => {
+                if !outcome.permitted() {
+                    self.fail_closed_approval(session_id, &module, now);
+                }
+                Ok(outcome)
+            }
+            Err(error) => {
+                self.fail_closed_approval(session_id, &module, now);
+                Err(HostM1Error::Grant(error))
+            }
+        }
+    }
+
+    /// Releases an unconsumed grant through the host grant ledger.
+    ///
+    /// A tracked module is failed closed when cancellation wins, and also
+    /// when the ledger is unavailable or the ledger operation fails. An
+    /// already consumed grant returns `AlreadyConsumed` without terminating
+    /// an active module.
+    pub fn release_tracked_grant(
+        &self,
+        request_id: [u8; 16],
+        now: Timestamp,
+    ) -> Result<CancelVerdict, HostM1Error> {
+        let tracked = self.state().grants.remove(&request_id);
+        match self.ledger() {
+            Ok(ledger) => self.release_grant_with_tracked(ledger, tracked, request_id, now),
+            Err(error) => {
+                if let Some(tracked) = tracked {
+                    self.fail_closed_approval(tracked.session_id, &tracked.binding.module, now);
+                }
+                Err(error)
+            }
+        }
+    }
+
     /// Releases an unconsumed grant by recording its cancellation in
     /// `ledger`.
     ///
@@ -406,6 +1051,16 @@ impl HostM1 {
         now: Timestamp,
     ) -> Result<CancelVerdict, HostM1Error> {
         let tracked = self.state().grants.remove(&request_id);
+        self.release_grant_with_tracked(ledger, tracked, request_id, now)
+    }
+
+    fn release_grant_with_tracked(
+        &self,
+        ledger: &GrantLedger,
+        tracked: Option<TrackedGrant>,
+        request_id: [u8; 16],
+        now: Timestamp,
+    ) -> Result<CancelVerdict, HostM1Error> {
         match cancel_approval_grant(ledger, request_id, now) {
             Ok(verdict) => {
                 if let Some(tracked) = tracked
@@ -427,6 +1082,30 @@ impl HostM1 {
         }
     }
 
+    /// Expires every tracked grant whose `expires_at` is at or before `now`
+    /// through the host grant ledger.
+    ///
+    /// Each expired grant fails its tracked module closed and emits an
+    /// [`EnforcementSignal::ApprovalExpired`] signal. If the host ledger is
+    /// unavailable or the cancellation write fails, the error is reported in
+    /// the result while the module still fails closed.
+    pub fn expire_tracked_grants(&self, now: Timestamp) -> GrantExpiryReport {
+        let expired = self.take_expired_grants(now);
+        match self.ledger() {
+            Ok(ledger) => self.expire_taken_grants(ledger, expired, now),
+            Err(_) => {
+                let mut report = GrantExpiryReport::default();
+                for tracked in expired {
+                    let request_id = tracked.binding.request_id;
+                    report.expired.push(request_id);
+                    self.fail_closed_approval(tracked.session_id, &tracked.binding.module, now);
+                    report.ledger_errors.push(self.ledger_unavailable_error());
+                }
+                report
+            }
+        }
+    }
+
     /// Expires every tracked grant whose `expires_at` is at or before `now`.
     ///
     /// Each expired grant fails its tracked module closed and emits an
@@ -435,18 +1114,29 @@ impl HostM1 {
     /// ledger failures are reported in the result while the module remains
     /// failed closed.
     pub fn expire_grants(&self, ledger: &GrantLedger, now: Timestamp) -> GrantExpiryReport {
-        let expired: Vec<TrackedGrant> = {
-            let mut state = self.state();
-            let ids: Vec<[u8; 16]> = state
-                .grants
-                .iter()
-                .filter(|(_, tracked)| tracked.binding.expires_at <= now)
-                .map(|(request_id, _)| *request_id)
-                .collect();
-            ids.into_iter()
-                .filter_map(|request_id| state.grants.remove(&request_id))
-                .collect()
-        };
+        let expired = self.take_expired_grants(now);
+        self.expire_taken_grants(ledger, expired, now)
+    }
+
+    fn take_expired_grants(&self, now: Timestamp) -> Vec<TrackedGrant> {
+        let mut state = self.state();
+        let ids: Vec<[u8; 16]> = state
+            .grants
+            .iter()
+            .filter(|(_, tracked)| tracked.binding.expires_at <= now)
+            .map(|(request_id, _)| *request_id)
+            .collect();
+        ids.into_iter()
+            .filter_map(|request_id| state.grants.remove(&request_id))
+            .collect()
+    }
+
+    fn expire_taken_grants(
+        &self,
+        ledger: &GrantLedger,
+        expired: Vec<TrackedGrant>,
+        now: Timestamp,
+    ) -> GrantExpiryReport {
         let mut report = GrantExpiryReport::default();
         for tracked in expired {
             let request_id = tracked.binding.request_id;
@@ -821,7 +1511,8 @@ mod tests {
     #[test]
     fn expire_grants_fails_closed_and_cancels_tracked_grant() {
         let hub = Arc::new(EnforcementHub::new());
-        let host = HostM1::new(hub.clone());
+        let temp = TempDir::new("expire");
+        let host = HostM1::open_ledger(hub.clone(), temp.audit_log());
         let mut signals = hub.subscribe();
         let session_id = 3;
         let now = 100;
@@ -844,14 +1535,11 @@ mod tests {
             Some(session_id),
             grant_binding(request_id, "media.mic", expires_at),
         );
-        let temp = TempDir::new("expire");
-        let ledger = GrantLedger::open(temp.audit_log()).unwrap();
-
-        let report = host.expire_grants(&ledger, expires_at);
+        let report = host.expire_tracked_grants(expires_at);
         assert_eq!(report.expired, vec![request_id]);
         assert!(report.ledger_errors.is_empty());
         assert_eq!(
-            ledger.status(&request_id).unwrap(),
+            host.ledger().unwrap().status(&request_id).unwrap(),
             Some(GrantStatus::Cancelled {
                 cancelled_at: expires_at
             })
@@ -877,7 +1565,7 @@ mod tests {
             Decision::deny(ReasonCode::ApprovalDenied)
         );
 
-        let second = host.expire_grants(&ledger, expires_at + 50);
+        let second = host.expire_tracked_grants(expires_at + 50);
         assert!(second.expired.is_empty());
         assert!(second.ledger_errors.is_empty());
     }
@@ -885,17 +1573,16 @@ mod tests {
     #[test]
     fn expire_grants_ledger_error_still_fails_closed() {
         let hub = Arc::new(EnforcementHub::new());
-        let host = HostM1::new(hub.clone());
-        let mut signals = hub.subscribe();
         let temp = TempDir::new("expire-error");
-        let ledger = GrantLedger::open(temp.audit_log()).unwrap();
+        let host = HostM1::open_ledger(hub.clone(), temp.audit_log());
+        let mut signals = hub.subscribe();
         let request_id = [0x77; 16];
         host.track_grant(Some(6), grant_binding(request_id, "media.mic", 200));
-        let grants_path = ledger.path().to_path_buf();
+        let grants_path = host.ledger().unwrap().path().to_path_buf();
         fs::remove_file(&grants_path).unwrap();
         fs::create_dir(&grants_path).unwrap();
 
-        let report = host.expire_grants(&ledger, 200);
+        let report = host.expire_tracked_grants(200);
         assert_eq!(report.expired, vec![request_id]);
         assert_eq!(report.ledger_errors.len(), 1);
         assert!(matches!(report.ledger_errors[0], HostM1Error::Grant(_)));
@@ -916,14 +1603,13 @@ mod tests {
     #[test]
     fn release_grant_records_cancellation_and_fails_tracked_module_closed() {
         let hub = Arc::new(EnforcementHub::new());
-        let host = HostM1::new(hub.clone());
-        let mut signals = hub.subscribe();
         let temp = TempDir::new("release");
-        let ledger = GrantLedger::open(temp.audit_log()).unwrap();
+        let host = HostM1::open_ledger(hub.clone(), temp.audit_log());
+        let mut signals = hub.subscribe();
         let request_id = [0x55; 16];
         host.track_grant(Some(4), grant_binding(request_id, "terminal", 500));
 
-        let verdict = host.release_grant(&ledger, request_id, 120).unwrap();
+        let verdict = host.release_tracked_grant(request_id, 120).unwrap();
         assert_eq!(verdict, CancelVerdict::Cancelled { cancelled_at: 120 });
         assert_eq!(
             signals.try_recv().expect("release signal"),
@@ -938,14 +1624,14 @@ mod tests {
             Decision::deny(ReasonCode::ApprovalDenied)
         );
         assert_eq!(
-            ledger.status(&request_id).unwrap(),
+            host.ledger().unwrap().status(&request_id).unwrap(),
             Some(GrantStatus::Cancelled { cancelled_at: 120 })
         );
 
         // The tracked grant was released; a repeated release is idempotent
         // and does not publish a second signal.
         assert_eq!(
-            host.release_grant(&ledger, request_id, 130).unwrap(),
+            host.release_tracked_grant(request_id, 130).unwrap(),
             CancelVerdict::AlreadyCancelled { cancelled_at: 120 }
         );
         assert!(signals.try_recv().is_err());
@@ -954,17 +1640,16 @@ mod tests {
     #[test]
     fn release_grant_ledger_error_fails_closed() {
         let hub = Arc::new(EnforcementHub::new());
-        let host = HostM1::new(hub.clone());
-        let mut signals = hub.subscribe();
         let temp = TempDir::new("release-error");
-        let ledger = GrantLedger::open(temp.audit_log()).unwrap();
+        let host = HostM1::open_ledger(hub.clone(), temp.audit_log());
+        let mut signals = hub.subscribe();
         let request_id = [0x66; 16];
         host.track_grant(Some(5), grant_binding(request_id, "terminal", 500));
-        let grants_path = ledger.path().to_path_buf();
+        let grants_path = host.ledger().unwrap().path().to_path_buf();
         fs::remove_file(&grants_path).unwrap();
         fs::create_dir(&grants_path).unwrap();
 
-        let error = host.release_grant(&ledger, request_id, 150).unwrap_err();
+        let error = host.release_tracked_grant(request_id, 150).unwrap_err();
         assert!(matches!(error, HostM1Error::Grant(_)));
         assert_eq!(
             signals.try_recv().expect("fail-closed signal"),
@@ -1015,6 +1700,213 @@ mod tests {
         assert_eq!(termination.refusal_reason, ReasonCode::AuditUnavailable);
         assert_eq!(termination.audit.reason, ReasonCode::PolicyDenied);
         assert!(termination.audit.core_session_continues);
+    }
+
+    #[test]
+    fn policy_bundle_intake_verifies_and_rejects_through_host_seam() {
+        let org_id = OrgId::from_bytes([0xB1; 16]);
+        let org_signer = Ed25519Signer::from_seed([0x41; 32]);
+        let device_signer = Ed25519Signer::from_seed([0x42; 32]);
+        let device_id = derive_device_id(&Ed25519Crypto, &device_signer.public_key());
+        let now = 20_000;
+        let hub = Arc::new(EnforcementHub::new());
+        let host = HostM1::new(hub);
+        let payload = signed_bundle(
+            org_id,
+            *device_id.as_bytes(),
+            7,
+            now,
+            &org_signer,
+            "terminal",
+            BundleAction::Deny,
+        );
+        let intake = PolicyBundleIntake {
+            now,
+            session_id: None,
+            org_id: *org_id.as_bytes(),
+            device_id: *device_id.as_bytes(),
+            groups: Vec::new(),
+            pin_org_id: *org_id.as_bytes(),
+            pin_public_key: *org_signer.public_key().as_bytes(),
+            payload,
+            running_modules: Vec::new(),
+            local_policy: LocalPolicyIntake::Allow,
+            peer_id: None,
+            revocation: RevocationIntake::default(),
+            audit_available: true,
+            entitlement: EntitlementIntake::Valid,
+        };
+        let receipt = host
+            .receive_policy_bundle_intake(&intake)
+            .expect("intake context is valid");
+        assert!(
+            receipt.accepted,
+            "unexpected rejection: {:?}",
+            receipt.rejection
+        );
+
+        let revocation = RevocationInput::default();
+        let request = PolicyEvaluationRequest {
+            now,
+            device_id,
+            module: "terminal",
+            phase: EvaluationPhase::NextSession,
+            local_policy: LocalPolicyAction::Allow,
+            peer_id: None,
+            revocation: &revocation,
+            audit: AuditAvailability::Available,
+            entitlement: EntitlementState::Valid,
+        };
+        assert_eq!(
+            host.evaluate_policy_decision(None, &request).unwrap(),
+            Decision::deny(ReasonCode::PolicyDenied)
+        );
+
+        let mut invalid = intake;
+        invalid.payload = vec![0xFF];
+        let rejected = host
+            .receive_policy_bundle_intake(&invalid)
+            .expect("intake context is valid");
+        assert!(!rejected.accepted);
+        assert!(rejected.rejection.is_some());
+    }
+
+    #[test]
+    fn consume_grant_is_single_use_and_replay_fails_closed() {
+        let hub = Arc::new(EnforcementHub::new());
+        let temp = TempDir::new("consume");
+        let host = HostM1::open_ledger(hub.clone(), temp.audit_log());
+        let mut signals = hub.subscribe();
+        let request_id = [0x88; 16];
+        let binding = grant_binding(request_id, "terminal", 500);
+        host.track_grant(Some(12), binding.clone());
+
+        let first = host.consume_grant(&binding, 100).unwrap();
+        assert_eq!(first, ApprovalGrantOutcome::Allowed { consumed_at: 100 });
+        assert!(signals.try_recv().is_err());
+        assert_eq!(
+            host.module_decision(12, "terminal"),
+            Decision::allow(Constraints::unconstrained())
+        );
+
+        host.track_grant(Some(12), binding.clone());
+        let replay = host.consume_grant(&binding, 101).unwrap();
+        assert_eq!(
+            replay,
+            ApprovalGrantOutcome::AlreadyConsumed { consumed_at: 100 }
+        );
+        assert_eq!(
+            signals.try_recv().expect("replay fail-closed signal"),
+            EnforcementSignal::ApprovalExpired {
+                session_id: Some(12),
+                module: "terminal".to_owned(),
+                now: 101,
+            }
+        );
+        assert_eq!(
+            host.module_decision(12, "terminal"),
+            Decision::deny(ReasonCode::ApprovalDenied)
+        );
+    }
+
+    #[test]
+    fn opened_ledger_restores_single_use_across_host_restart() {
+        let temp = TempDir::new("restart");
+        let binding = grant_binding([0x99; 16], "terminal", 500);
+        let intake = ApprovalOutcomeIntake::Approved {
+            session_id: Some(1),
+            grant: (&binding).into(),
+            now: 100,
+        };
+
+        let hub = Arc::new(EnforcementHub::new());
+        let first = HostM1::open_ledger(hub, temp.audit_log());
+        assert!(first.ledger_available());
+        assert!(first.apply_approval_intake(&intake).is_some());
+        let consumed = first.consume_grant(&binding, 101).unwrap();
+        assert_eq!(consumed, ApprovalGrantOutcome::Allowed { consumed_at: 101 });
+        drop(first);
+
+        let hub = Arc::new(EnforcementHub::new());
+        let mut signals = hub.subscribe();
+        let restored = HostM1::open_ledger(hub, temp.audit_log());
+        assert!(restored.ledger_available());
+        assert!(restored.apply_approval_intake(&intake).is_some());
+        let replay = restored.consume_grant(&binding, 102).unwrap();
+        assert_eq!(
+            replay,
+            ApprovalGrantOutcome::AlreadyConsumed { consumed_at: 101 }
+        );
+        assert_eq!(
+            signals.try_recv().expect("restored replay signal"),
+            EnforcementSignal::ApprovalExpired {
+                session_id: Some(1),
+                module: "terminal".to_owned(),
+                now: 102,
+            }
+        );
+        assert_eq!(
+            restored.module_decision(1, "terminal"),
+            Decision::deny(ReasonCode::ApprovalDenied)
+        );
+    }
+
+    #[test]
+    fn corrupt_ledger_on_open_fails_closed_for_grant_operations() {
+        let temp = TempDir::new("corrupt-open");
+        let grants_path = airhand_audit::grant_ledger_path(&temp.audit_log());
+        fs::write(&grants_path, b"\x00\x00\x00\x05garbage").unwrap();
+        let hub = Arc::new(EnforcementHub::new());
+        let host = HostM1::open_ledger(hub.clone(), temp.audit_log());
+        assert!(!host.ledger_available());
+        assert!(matches!(
+            host.ledger(),
+            Err(HostM1Error::LedgerUnavailable(_))
+        ));
+
+        let mut signals = hub.subscribe();
+        let request_id = [0xAA; 16];
+        let binding = grant_binding(request_id, "media.mic", 200);
+        let intake = ApprovalOutcomeIntake::Approved {
+            session_id: Some(3),
+            grant: (&binding).into(),
+            now: 50,
+        };
+        assert!(host.apply_approval_intake(&intake).is_none());
+        assert_eq!(
+            signals.try_recv().expect("approved fail-closed signal"),
+            EnforcementSignal::ApprovalExpired {
+                session_id: Some(3),
+                module: "media.mic".to_owned(),
+                now: 50,
+            }
+        );
+        assert_eq!(
+            host.module_decision(3, "media.mic"),
+            Decision::deny(ReasonCode::ApprovalDenied)
+        );
+
+        host.track_grant(Some(4), binding.clone());
+        let report = host.expire_tracked_grants(200);
+        assert_eq!(report.expired, vec![request_id]);
+        assert_eq!(report.ledger_errors.len(), 1);
+        assert!(matches!(
+            report.ledger_errors[0],
+            HostM1Error::LedgerUnavailable(_)
+        ));
+        assert_eq!(
+            host.module_decision(4, "media.mic"),
+            Decision::deny(ReasonCode::ApprovalDenied)
+        );
+
+        let release_id = [0xBB; 16];
+        host.track_grant(Some(5), grant_binding(release_id, "terminal", 300));
+        let error = host.release_tracked_grant(release_id, 250).unwrap_err();
+        assert!(matches!(error, HostM1Error::LedgerUnavailable(_)));
+        assert_eq!(
+            host.module_decision(5, "terminal"),
+            Decision::deny(ReasonCode::ApprovalDenied)
+        );
     }
 
     #[test]
@@ -1146,7 +2038,8 @@ mod tests {
         assert!(outcome.is_approved());
 
         let hub = Arc::new(EnforcementHub::new());
-        let host = HostM1::new(hub.clone());
+        let temp = TempDir::new("approved-expiry");
+        let host = HostM1::open_ledger(hub.clone(), temp.audit_log());
         let mut signals = hub.subscribe();
         let session_id = 11;
         let pending = Decision::pending(ApprovalRequest {
@@ -1163,9 +2056,7 @@ mod tests {
             .expect("approved outcome tracks grant");
         assert_eq!(grant.expires_at, expires_at);
 
-        let temp = TempDir::new("approved-expiry");
-        let ledger = GrantLedger::open(temp.audit_log()).unwrap();
-        let report = host.expire_grants(&ledger, expires_at);
+        let report = host.expire_tracked_grants(expires_at);
         assert_eq!(report.expired, vec![grant.request_id]);
         assert!(report.ledger_errors.is_empty());
         let signal = signals.try_recv().expect("approval expiry signal");

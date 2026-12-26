@@ -549,7 +549,7 @@ mod tests {
         let hub = crate::status::new_hub();
         let events = TrayStatus {
             hub: hub.clone(),
-            gate: DesktopGate::load(hub.clone()),
+            gate: DesktopGate::load_for_test(hub.clone()),
             code: code.clone(),
         };
         // 托盘里只有一份，被控端每次启动拿的是它的克隆

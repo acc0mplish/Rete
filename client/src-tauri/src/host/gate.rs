@@ -5,20 +5,32 @@
 //!   [`airhand_link::host::pairing`]；这里只管保存到哪里、托盘里显示什么；
 //! * 更换控制码时配对码也换一个、配对过的控制端全部忘掉（见 [`DesktopGate::reset`]）。
 
+use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use tokio::sync::watch;
 
+use airhand_approval::{
+    ApprovalGrantBinding, ApprovalGrantOutcome, AuditError, CancelVerdict, GrantLedger,
+    RemoteApprovalOutcome,
+};
 use airhand_link::enforcement::EnforcementHub;
 use airhand_link::host::{Admitted, Gate, HostLimits, Pairing, PairingState, PairingStore};
 use airhand_link::secure::{Identity, PairingAttempt, hex};
-use airhand_module::constraints::Constraints;
-use airhand_module::decision::Decision;
+use airhand_module::constraints::Timestamp;
+use airhand_module::decision::{Decision, StalePolicyState};
+use airhand_module::identity::IdentityCrypto;
+use airhand_module::policy::{
+    PolicyEnforcementRequest, PolicyEvaluationRequest, PolicyVerifyContext, ReceiveOutcome,
+};
 use airhand_module::reason::ReasonCode;
 use airhand_proto::handshake::PublicKey;
 use tracing::{info, warn};
 
 use super::lifecycle::{self, LifecycleDispatcher};
-use super::m1::HostM1;
+use super::m1::{
+    ApprovalOutcomeIntake, GrantExpiryReport, HostM1, HostM1Error, PolicyBundleIntake,
+    PolicyBundleReceipt,
+};
 use crate::config;
 use crate::status::StatusHub;
 
@@ -53,6 +65,18 @@ pub struct DesktopGate {
     enforcement: Arc<EnforcementHub>,
     lifecycle: Arc<LifecycleDispatcher>,
     m1: Arc<HostM1>,
+    #[cfg(test)]
+    _test_ledger_dir: Option<TestLedgerDir>,
+}
+
+#[cfg(test)]
+struct TestLedgerDir(std::path::PathBuf);
+
+#[cfg(test)]
+impl Drop for TestLedgerDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// 配对状态写进 config.toml，托盘里显示配对码、暂停了没有、配对过几个
@@ -83,25 +107,93 @@ fn publish(hub: &StatusHub, state: &PairingState) {
 impl DesktopGate {
     /// 读出 config.toml 里的身份、配对码、配对过的控制端；没有的生成并保存（写不进去的只在这次运行里有效）
     pub fn load(hub: StatusHub) -> Arc<Self> {
-        Self::load_with_enforcement(hub, enforcement())
+        #[cfg(test)]
+        {
+            Self::load_for_test(hub)
+        }
+        #[cfg(not(test))]
+        {
+            Self::load_with_enforcement(hub, enforcement())
+        }
     }
 
-    /// Builds the gate with an injected enforcement hub so tests can route durable
-    /// audit records to a temporary path instead of the default host location.
+    /// Builds the gate with an injected enforcement hub and opens the
+    /// default persistent host grant ledger beside the host audit log.
+    ///
+    /// Ledger open/restore failures are retained by [`HostM1`] so approval
+    /// and grant operations fail closed instead of silently allowing.
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn load_with_enforcement(
         hub: StatusHub,
         enforcement: Arc<EnforcementHub>,
     ) -> Arc<Self> {
-        Self::load_with_lifecycle(hub, enforcement, lifecycle::host())
+        let ledger = crate::audit::open_default_grant_ledger();
+        Arc::new(Self::build(hub, enforcement, lifecycle::host(), ledger))
     }
 
-    /// Builds the gate with an injected lifecycle dispatcher so tests can use
-    /// fixture manifests instead of the frozen seed corpus.
+    /// Builds the gate with an injected enforcement hub and a lifecycle
+    /// dispatcher (tests) using an unavailable ledger unless explicitly
+    /// injected.
     pub(crate) fn load_with_lifecycle(
         hub: StatusHub,
         enforcement: Arc<EnforcementHub>,
         lifecycle: Arc<LifecycleDispatcher>,
     ) -> Arc<Self> {
+        #[cfg(test)]
+        let ledger = Err(AuditError::Path(
+            "test lifecycle gate has no grant ledger".to_owned(),
+        ));
+        #[cfg(not(test))]
+        let ledger = crate::audit::open_default_grant_ledger();
+        Arc::new(Self::build(hub, enforcement, lifecycle, ledger))
+    }
+
+    /// Builds the gate with an injected enforcement hub and an explicit audit
+    /// log path; the persistent grant ledger is opened beside that path.
+    #[cfg(test)]
+    pub(crate) fn load_with_enforcement_and_audit_path(
+        hub: StatusHub,
+        enforcement: Arc<EnforcementHub>,
+        audit_log_path: impl AsRef<Path>,
+    ) -> Arc<Self> {
+        let ledger = crate::audit::open_grant_ledger_at(audit_log_path);
+        Arc::new(Self::build(
+            hub,
+            enforcement,
+            lifecycle::host(),
+            ledger,
+        ))
+    }
+
+    /// Test helper that starts the gate with temporary audit/ledger paths.
+    #[cfg(test)]
+    pub(crate) fn load_for_test(hub: StatusHub) -> Arc<Self> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "airhand-gate-ledger-{}-{nanos}-{}",
+            std::process::id(),
+            SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("create test ledger directory");
+        let ledger = crate::audit::open_grant_ledger_at(dir.join("audit.log"));
+        let mut gate = Self::build(hub, enforcement(), lifecycle::host(), ledger);
+        gate._test_ledger_dir = Some(TestLedgerDir(dir));
+        Arc::new(gate)
+    }
+
+    fn build(
+        hub: StatusHub,
+        enforcement: Arc<EnforcementHub>,
+        lifecycle: Arc<LifecycleDispatcher>,
+        ledger: Result<GrantLedger, AuditError>,
+    ) -> Self {
         hub.send_modify(|s| s.host.view_only = Some(*VIEW_ONLY.borrow()));
         let saved = config::host_security();
         let identity = match saved.key {
@@ -121,22 +213,135 @@ impl DesktopGate {
         let state = pairing.state();
         info!(key = %hex(identity.public()), paired = state.paired.len(), "host identity loaded");
         publish(&hub, &state);
-        Arc::new(Self {
+        Self {
             identity,
             pairing,
             hub,
-            m1: Arc::new(HostM1::with_lifecycle(
+            m1: Arc::new(HostM1::with_ledger_result_and_lifecycle(
                 enforcement.clone(),
+                ledger,
                 lifecycle.clone(),
             )),
             lifecycle,
             enforcement,
-        })
+            #[cfg(test)]
+            _test_ledger_dir: None,
+        }
     }
 
     /// Host-facing M1 policy/approval enforcement handle shared by sessions.
     pub fn m1(&self) -> &Arc<HostM1> {
         &self.m1
+    }
+
+    /// Host intake hook: receives and verifies one frozen policy bundle.
+    pub fn receive_policy_bundle(
+        &self,
+        crypto: &impl IdentityCrypto,
+        context: &PolicyVerifyContext<'_>,
+        payload: &[u8],
+        enforcement: &PolicyEnforcementRequest<'_>,
+        session_id: Option<u64>,
+    ) -> ReceiveOutcome {
+        self.m1
+            .receive_policy_bundle(crypto, context, payload, enforcement, session_id)
+    }
+
+    /// Host intake hook: receives one policy bundle from serializable intake
+    /// fields (fixture-boundary verification context until onboarding exists).
+    pub fn receive_policy_bundle_intake(
+        &self,
+        intake: &PolicyBundleIntake,
+    ) -> Result<PolicyBundleReceipt, HostM1Error> {
+        self.m1.receive_policy_bundle_intake(intake)
+    }
+
+    /// Host hook: evaluates one module against stored verified bundles.
+    pub fn evaluate_policy_decision(
+        &self,
+        session_id: Option<u64>,
+        request: &PolicyEvaluationRequest<'_>,
+    ) -> Result<Decision, HostM1Error> {
+        self.m1.evaluate_policy_decision(session_id, request)
+    }
+
+    /// Host hook: applies an already-verified policy decision.
+    pub fn apply_policy_decision(
+        &self,
+        session_id: Option<u64>,
+        module: &str,
+        decision: Decision,
+        now: Timestamp,
+    ) {
+        self.m1
+            .apply_policy_decision(session_id, module, decision, now);
+    }
+
+    /// Host hook: propagates policy TTL or revocation freshness changes.
+    pub fn propagate_policy_stale(
+        &self,
+        session_id: Option<u64>,
+        state: StalePolicyState,
+        now: Timestamp,
+    ) {
+        self.m1.propagate_policy_stale(session_id, state, now);
+    }
+
+    /// Host intake hook: applies one verified remote approval outcome.
+    pub fn apply_approval_outcome(
+        &self,
+        session_id: Option<u64>,
+        module: &str,
+        outcome: &RemoteApprovalOutcome,
+        now: Timestamp,
+    ) -> Option<ApprovalGrantBinding> {
+        self.m1
+            .apply_approval_outcome(session_id, module, outcome, now)
+    }
+
+    /// Host intake hook: applies one verified approval outcome from
+    /// serializable intake fields.
+    pub fn apply_approval_intake(
+        &self,
+        intake: &ApprovalOutcomeIntake,
+    ) -> Option<ApprovalGrantBinding> {
+        self.m1.apply_approval_intake(intake)
+    }
+
+    /// Host hook: marks a pending approval denied.
+    pub fn apply_approval_denied(&self, session_id: Option<u64>, module: &str, now: Timestamp) {
+        self.m1.apply_approval_denied(session_id, module, now);
+    }
+
+    /// Host hook: marks a pending approval expired.
+    pub fn apply_approval_expired(&self, session_id: Option<u64>, module: &str, now: Timestamp) {
+        self.m1.apply_approval_expired(session_id, module, now);
+    }
+
+    /// Host hook: consumes an approved grant once through the persistent
+    /// host grant ledger.
+    pub fn consume_grant(
+        &self,
+        binding: &ApprovalGrantBinding,
+        now: Timestamp,
+    ) -> Result<ApprovalGrantOutcome, HostM1Error> {
+        self.m1.consume_grant(binding, now)
+    }
+
+    /// Host hook: releases an unconsumed tracked grant through the
+    /// persistent host grant ledger.
+    pub fn release_grant(
+        &self,
+        request_id: [u8; 16],
+        now: Timestamp,
+    ) -> Result<CancelVerdict, HostM1Error> {
+        self.m1.release_tracked_grant(request_id, now)
+    }
+
+    /// Host hook: expires tracked grants at or before `now` through the
+    /// persistent host grant ledger.
+    pub fn expire_grants(&self, now: Timestamp) -> GrantExpiryReport {
+        self.m1.expire_tracked_grants(now)
     }
 
     /// 本机用户换一个配对码（托盘菜单）：暂停的配对也随之恢复。配对过的控制端不受影响
@@ -276,7 +481,7 @@ mod tests {
             InitiatorParams, ResponderParams, controller_intro, initiate, respond,
         };
         let hub = crate::status::new_hub();
-        let gate = DesktopGate::load(hub.clone());
+        let gate = DesktopGate::load_for_test(hub.clone());
         let reserved: Vec<_> = (0..MAX_FAILURES)
             .map(|_| gate.begin_pairing().unwrap())
             .collect();
@@ -334,7 +539,7 @@ mod tests {
     #[test]
     fn the_tray_follows_the_pairing_state() {
         let hub = crate::status::new_hub();
-        let gate = DesktopGate::load(hub.clone());
+        let gate = DesktopGate::load_for_test(hub.clone());
         let key = *Identity::generate().public();
         assert!(gate.begin_pairing().unwrap().complete(key, "PC"));
         assert!(gate.is_known(&key));
@@ -393,8 +598,11 @@ mod tests {
         let dir = TestDir::new("persist");
         let audit_path = dir.0.join("audit.log");
         let hub = crate::status::new_hub();
-        let gate =
-            DesktopGate::load_with_enforcement(hub, enforcement_with_audit_path(&audit_path));
+        let gate = DesktopGate::load_with_enforcement_and_audit_path(
+            hub,
+            enforcement_with_audit_path(&audit_path),
+            &audit_path,
+        );
         let enforcement = gate.enforcement().expect("gate exposes enforcement");
 
         let terminations = denied_supervisor(&enforcement, 41);
@@ -414,9 +622,10 @@ mod tests {
         let blocker = dir.0.join("blocker");
         std::fs::write(&blocker, b"not a directory").unwrap();
         let hub = crate::status::new_hub();
-        let gate = DesktopGate::load_with_enforcement(
+        let gate = DesktopGate::load_with_enforcement_and_audit_path(
             hub,
             enforcement_with_audit_path(blocker.join("audit.log")),
+            blocker.join("audit.log"),
         );
         let enforcement = gate.enforcement().expect("gate exposes enforcement");
 
@@ -424,6 +633,105 @@ mod tests {
         assert_eq!(terminations.len(), 1);
         assert!(terminations[0].audit_error.is_some());
         assert_eq!(terminations[0].refusal_reason, ReasonCode::AuditUnavailable);
+    }
+
+    #[test]
+    fn gate_startup_opens_persistent_ledger_and_corrupt_ledger_fails_closed() {
+        use super::super::m1::GrantBindingIntake;
+
+        let dir = TestDir::new("ledger-startup");
+        let audit_path = dir.0.join("audit.log");
+        let hub = crate::status::new_hub();
+        let gate = DesktopGate::load_with_enforcement_and_audit_path(
+            hub,
+            enforcement_with_audit_path(&audit_path),
+            &audit_path,
+        );
+        let grants_path = airhand_audit::grant_ledger_path(&audit_path);
+        assert!(
+            grants_path.exists(),
+            "startup must open grants.log beside audit.log"
+        );
+        assert!(gate.m1().ledger_available());
+
+        let binding = GrantBindingIntake {
+            request_id: [0x21; 16],
+            org_id: [0x01; 16],
+            session_nonce: [0x02; 16],
+            module: "terminal".to_owned(),
+            params_hash: [0x03; 32],
+            peer_key_hash: [0x04; 32],
+            expires_at: 500,
+        };
+        let intake = ApprovalOutcomeIntake::Approved {
+            session_id: Some(7),
+            grant: binding.clone(),
+            now: 100,
+        };
+        assert!(gate.apply_approval_intake(&intake).is_some());
+        let consumed = gate
+            .consume_grant(&binding.clone().into(), 101)
+            .expect("available ledger consumes fresh grant");
+        assert!(consumed.permitted());
+        drop(gate);
+
+        // Reloading the gate restores the persisted single-use ledger.
+        let hub = crate::status::new_hub();
+        let gate = DesktopGate::load_with_enforcement_and_audit_path(
+            hub,
+            enforcement_with_audit_path(&audit_path),
+            &audit_path,
+        );
+        assert!(gate.m1().ledger_available());
+        assert!(gate.apply_approval_intake(&intake).is_some());
+        let replay = gate
+            .consume_grant(&binding.clone().into(), 102)
+            .expect("ledger reports replay verdict");
+        assert_eq!(
+            replay,
+            ApprovalGrantOutcome::AlreadyConsumed { consumed_at: 101 }
+        );
+        assert_eq!(
+            gate.module_decision(7, "terminal"),
+            Decision::deny(ReasonCode::ApprovalDenied)
+        );
+        drop(gate);
+
+        // A corrupt persisted ledger fails closed at gate startup.
+        let corrupt_dir = TestDir::new("ledger-corrupt");
+        let corrupt_audit = corrupt_dir.0.join("audit.log");
+        let corrupt_grants = airhand_audit::grant_ledger_path(&corrupt_audit);
+        std::fs::write(&corrupt_grants, b"\x00\x00\x00\x05garbage").unwrap();
+        let hub = crate::status::new_hub();
+        let gate = DesktopGate::load_with_enforcement_and_audit_path(
+            hub,
+            enforcement_with_audit_path(&corrupt_audit),
+            &corrupt_audit,
+        );
+        assert!(!gate.m1().ledger_available());
+        let next_binding = GrantBindingIntake {
+            request_id: [0x22; 16],
+            ..binding
+        };
+        let next_intake = ApprovalOutcomeIntake::Approved {
+            session_id: Some(8),
+            grant: next_binding.clone(),
+            now: 100,
+        };
+        assert!(gate.apply_approval_intake(&next_intake).is_none());
+        assert_eq!(
+            gate.module_decision(8, "terminal"),
+            Decision::deny(ReasonCode::ApprovalDenied)
+        );
+        let error = gate
+            .consume_grant(&next_binding.into(), 101)
+            .expect_err("unavailable ledger must fail closed");
+        assert!(matches!(
+            error,
+            super::super::m1::HostM1Error::LedgerUnavailable(_)
+        ));
+        let report = gate.expire_grants(1_000);
+        assert!(report.expired.is_empty());
     }
 
     /// Tests that mutate the process-wide terminal host or toggle share this lock.
@@ -446,7 +754,7 @@ mod tests {
         let previous = super::super::terminal::allowed();
         let _restore = Restore(previous);
         let hub = crate::status::new_hub();
-        let gate = DesktopGate::load(hub);
+        let gate = DesktopGate::load_for_test(hub);
 
         super::super::terminal::set_allowed(true);
         assert!(gate.terminal());
@@ -550,7 +858,7 @@ mod tests {
         }
 
         let hub = crate::status::new_hub();
-        let gate = DesktopGate::load(hub);
+        let gate = DesktopGate::load_for_test(hub);
         let key = *Identity::generate().public();
         assert!(gate.begin_pairing().unwrap().complete(key, "PC"));
 
@@ -615,7 +923,7 @@ mod tests {
         use airhand_module::reason::ReasonCode;
 
         let hub = crate::status::new_hub();
-        let gate = DesktopGate::load(hub);
+        let gate = DesktopGate::load_for_test(hub);
         assert_eq!(
             gate.module_decision(9, "media.mic"),
             Decision::allow(Constraints::unconstrained())

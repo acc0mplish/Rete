@@ -842,7 +842,7 @@ mod tests {
         Agent {
             cmds: mpsc::unbounded_channel().0,
             autostart: Arc::new(watch::Sender::new(autostart)),
-            gate: DesktopGate::load(hub.clone()),
+            gate: DesktopGate::load_for_test(hub.clone()),
         }
     }
 
@@ -952,7 +952,7 @@ mod tests {
         let agent = Agent {
             cmds: cmd_tx,
             autostart,
-            gate: DesktopGate::load(hub.clone()),
+            gate: DesktopGate::load_for_test(hub.clone()),
         };
         let listener = Listener::listen_on(name.clone(), true).await.unwrap();
         tokio::spawn(listener.serve(hub.clone(), agent));
