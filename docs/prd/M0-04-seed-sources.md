@@ -121,7 +121,7 @@
 | `usb.dock` | `settings_schema` | usb_keyboard_mouse:Bool | PRD-1 settings schema + config.rs |
 | `codec.riv` | `role_code_paths` | host=[client/src-tauri/src/host/encoder/riv.rs,client/src-tauri/src/host/encoder/riv/,crates/airhand-link/src/console.rs]; controller=[client/src/lib/riv-module.ts,client/src/lib/riv.ts,crates/airhand-link/src/console.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `media.opus` | `role_code_paths` | controller=[client/src/lib/opus.ts] | PRD-1 section 7 + INVENTORY section 2 |
-| `display.topology` | `role_code_paths` | host=[client/src-tauri/src/host/virtual_display/] | PRD-1 section 7 + INVENTORY section 2 |
+| `display.topology` | `role_code_paths` | host=[client/src-tauri/src/host/virtual_display/topology.rs,client/src-tauri/src/host/virtual_display/topology/dpi.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `clipboard.backend` | `depends_on` | core.proto:Host; core.proto:Controller | PRD-1 appendix H |
 | `clipboard.backend` | `role_code_paths` | host=[client/src-tauri/src/clipboard.rs]; controller=[client/src-tauri/src/clipboard.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `session.diagnostics` | `depends_on` | core.link:Host; core.link:Controller | PRD-1 appendix H |
@@ -173,7 +173,7 @@
 | `display.virtual` | `advertised_actions` | host=[create,remove] controller=[,] | PRD-2 appendix I |
 | `display.virtual` | `shared_fields` | device.virtual_display@1; device.virtual_layout@1 | PRD-1 section 4 + INVENTORY section 6 |
 | `display.virtual` | `read_only_semantics` | ViewOnly | PRD-1 section 6 |
-| `display.virtual` | `role_code_paths` | host=[client/src-tauri/src/host/virtual_display/,client/src/components/VirtualDisplayPanel.tsx]; controller=[client/src/components/VirtualDisplayPanel.tsx] | PRD-1 section 7 + INVENTORY section 2 |
+| `display.virtual` | `role_code_paths` | host=[client/src-tauri/src/host/virtual_display/controls.rs,client/src-tauri/src/host/virtual_display/device.rs,client/src-tauri/src/host/virtual_display/gpu.rs,client/src-tauri/src/host/virtual_display/layout.rs,client/src-tauri/src/host/virtual_display/mac.m,client/src-tauri/src/host/virtual_display/mac.rs,client/src-tauri/src/host/virtual_display/mac/lid.rs,client/src-tauri/src/host/virtual_display/manager.rs,client/src-tauri/src/host/virtual_display/mod.rs,client/src-tauri/src/host/virtual_display/plan.rs,client/src/components/VirtualDisplayPanel.tsx]; controller=[client/src/components/VirtualDisplayPanel.tsx] | PRD-1 section 7 + INVENTORY section 2 |
 | `display.virtual` | `settings_schema` | virtual_display_gpu:String(max_bytes=256) | PRD-1 settings schema + config.rs |
 | `display.privacy` | `depends_on` | display.topology:Host | PRD-1 appendix H |
 | `display.privacy` | `protocol` | ext=6 wire=1..1 floor=1 lanes=[] max_frame=0 queue=0 drop=Never subs=0 | PRD-2 appendix C/G |
@@ -182,7 +182,7 @@
 | `display.privacy` | `actions` | SetPrivacySettings | INVENTORY section 5 |
 | `display.privacy` | `advertised_actions` | host=[apply,release] controller=[,] | PRD-2 appendix I |
 | `display.privacy` | `shared_fields` | device.auto_privacy@1 | PRD-1 section 4 + INVENTORY section 6 |
-| `display.privacy` | `role_code_paths` | host=[client/src-tauri/src/host/virtual_display/] | PRD-1 section 7 + INVENTORY section 2 |
+| `display.privacy` | `role_code_paths` | host=[client/src-tauri/src/host/virtual_display/block.rs,client/src-tauri/src/host/virtual_display/curtain.m,client/src-tauri/src/host/virtual_display/curtain.rs,client/src-tauri/src/host/virtual_display/saver.rs,client/src-tauri/src/host/virtual_display/saver/cover.rs,client/src-tauri/src/host/virtual_display/settings.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `display.privacy` | `settings_schema` | privacy_mode:Bool; privacy_on_start:Bool; privacy_saver:Bool; privacy_saver_usb:Bool | PRD-1 settings schema + config.rs |
 | `display.extension` | `depends_on` | display.topology:Host | PRD-1 appendix H |
 | `display.extension` | `protocol` | ext=7 wire=1..1 floor=1 lanes=[] max_frame=0 queue=0 drop=Never subs=0 | PRD-2 appendix C/G |

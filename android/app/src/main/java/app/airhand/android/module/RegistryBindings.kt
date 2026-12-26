@@ -1402,7 +1402,10 @@ object ModuleRegistryBindings {
             sessionModes = emptyList(),
             coalesceKey = null,
             roleCodePaths = RoleCodePaths(
-                host = listOf("client/src-tauri/src/host/virtual_display/"),
+                host = listOf(
+                    "client/src-tauri/src/host/virtual_display/topology.rs",
+                    "client/src-tauri/src/host/virtual_display/topology/dpi.rs",
+                ),
                 controller = emptyList(),
                 relay = emptyList(),
                 agent = emptyList(),
@@ -2190,7 +2193,16 @@ object ModuleRegistryBindings {
             coalesceKey = null,
             roleCodePaths = RoleCodePaths(
                 host = listOf(
-                    "client/src-tauri/src/host/virtual_display/",
+                    "client/src-tauri/src/host/virtual_display/controls.rs",
+                    "client/src-tauri/src/host/virtual_display/device.rs",
+                    "client/src-tauri/src/host/virtual_display/gpu.rs",
+                    "client/src-tauri/src/host/virtual_display/layout.rs",
+                    "client/src-tauri/src/host/virtual_display/mac.m",
+                    "client/src-tauri/src/host/virtual_display/mac.rs",
+                    "client/src-tauri/src/host/virtual_display/mac/lid.rs",
+                    "client/src-tauri/src/host/virtual_display/manager.rs",
+                    "client/src-tauri/src/host/virtual_display/mod.rs",
+                    "client/src-tauri/src/host/virtual_display/plan.rs",
                     "client/src/components/VirtualDisplayPanel.tsx",
                 ),
                 controller = listOf("client/src/components/VirtualDisplayPanel.tsx"),
@@ -2281,7 +2293,14 @@ object ModuleRegistryBindings {
             sessionModes = emptyList(),
             coalesceKey = null,
             roleCodePaths = RoleCodePaths(
-                host = listOf("client/src-tauri/src/host/virtual_display/"),
+                host = listOf(
+                    "client/src-tauri/src/host/virtual_display/block.rs",
+                    "client/src-tauri/src/host/virtual_display/curtain.m",
+                    "client/src-tauri/src/host/virtual_display/curtain.rs",
+                    "client/src-tauri/src/host/virtual_display/saver.rs",
+                    "client/src-tauri/src/host/virtual_display/saver/cover.rs",
+                    "client/src-tauri/src/host/virtual_display/settings.rs",
+                ),
                 controller = emptyList(),
                 relay = emptyList(),
                 agent = emptyList(),

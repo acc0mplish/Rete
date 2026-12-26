@@ -46,7 +46,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | `usb.dock` | Shared | `client/src-tauri/src/host/dock.rs` |
 | `codec.riv` | Shared | `client/src-tauri/src/host/encoder/riv.rs`, `client/src-tauri/src/host/encoder/riv/`, `client/src/lib/riv-module.ts`, `client/src/lib/riv.ts`, `crates/airhand-link/src/console.rs` |
 | `media.opus` | Shared | `client/src/lib/opus.ts` |
-| `display.topology` | Shared | `client/src-tauri/src/host/virtual_display/` |
+| `display.topology` | Shared | `client/src-tauri/src/host/virtual_display/topology.rs`, `client/src-tauri/src/host/virtual_display/topology/dpi.rs` |
 | `clipboard.backend` | Shared | `client/src-tauri/src/clipboard.rs` |
 | `session.diagnostics` | Shared | 전용 파일 없음 (식별자만 소유) |
 | `media.metal-decode` | Shared | `client/src-tauri/src/metal/` |
@@ -54,8 +54,8 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | `media.mic` | Optional | `client/src-tauri/src/host/mic/`, `client/src/lib/mic-encoder.ts`, `client/src/lib/mic-worklet.ts`, `client/src/lib/mic.ts` |
 | `media.camera` | Optional | `client/src-tauri/src/host/camera.rs`, `client/src/lib/camera.ts`, `client/src/lib/usb-video.ts`, `crates/airhand-link/src/camera.rs` |
 | `input.gamepad` | Optional | `client/src-tauri/src/host/gamepad.rs`, `client/src/lib/gamepad.ts` |
-| `display.virtual` | Optional | `client/src-tauri/src/host/virtual_display/`, `client/src/components/VirtualDisplayPanel.tsx` |
-| `display.privacy` | Optional | `client/src-tauri/src/host/virtual_display/` |
+| `display.virtual` | Optional | `client/src-tauri/src/host/virtual_display/controls.rs`, `client/src-tauri/src/host/virtual_display/device.rs`, `client/src-tauri/src/host/virtual_display/gpu.rs`, `client/src-tauri/src/host/virtual_display/layout.rs`, `client/src-tauri/src/host/virtual_display/mac.m`, `client/src-tauri/src/host/virtual_display/mac.rs`, `client/src-tauri/src/host/virtual_display/mac/lid.rs`, `client/src-tauri/src/host/virtual_display/manager.rs`, `client/src-tauri/src/host/virtual_display/mod.rs`, `client/src-tauri/src/host/virtual_display/plan.rs`, `client/src/components/VirtualDisplayPanel.tsx` |
+| `display.privacy` | Optional | `client/src-tauri/src/host/virtual_display/block.rs`, `client/src-tauri/src/host/virtual_display/curtain.m`, `client/src-tauri/src/host/virtual_display/curtain.rs`, `client/src-tauri/src/host/virtual_display/saver.rs`, `client/src-tauri/src/host/virtual_display/saver/cover.rs`, `client/src-tauri/src/host/virtual_display/settings.rs` |
 | `display.extension` | Optional | `client/src/components/ExtensionPositionPicker.tsx` |
 | `app.remote` | Optional | `client/src-tauri/src/host/application.rs`, `client/src-tauri/src/host/capture/`, `client/src/components/ApplicationPanel.tsx`, `client/src/lib/application-window.ts` |
 | `session.annotation` | Optional | `client/src-tauri/src/host/annotation/`, `client/src/components/Annotation.tsx`, `client/src/lib/annotation.ts` |
@@ -84,7 +84,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | `server.limits` | Server | `server/src/broker/`, `server/src/broker/limits.rs` |
 | `server.web-console` | Server | `web/src/` |
 
-여러 모듈이 함께 쓰는 경로는 11건이다: `crates/airhand-proto/src/files.rs`, `crates/airhand-proto/src/terminal.rs`, `crates/airhand-link/src/console.rs`, `client/src-tauri/src/lib.rs`, `client/src-tauri/src/main.rs`, `client/src-tauri/src/status.rs`, `client/src-tauri/src/console.rs`, `client/src-tauri/src/host/capture/`, `client/src-tauri/src/host/gate.rs`, `client/src-tauri/src/host/virtual_display/`, `server/src/broker/`.
+여러 모듈이 함께 쓰는 경로는 10건이다: `crates/airhand-proto/src/files.rs`, `crates/airhand-proto/src/terminal.rs`, `crates/airhand-link/src/console.rs`, `client/src-tauri/src/lib.rs`, `client/src-tauri/src/main.rs`, `client/src-tauri/src/status.rs`, `client/src-tauri/src/console.rs`, `client/src-tauri/src/host/capture/`, `client/src-tauri/src/host/gate.rs`, `server/src/broker/`.
 
 ## 3. 세션 메시지
 
@@ -425,10 +425,10 @@ protocol_variants 공동 선언(ModuleStandalone)은 항목 수에 포함되고 
 
 ## 9. role_code_paths 실재 대조 (M0-06)
 
-매니페스트 `role_code_paths` 합집합 108개와 INVENTORY 2절 정규화 경로 108개의 양방향 차집합은 0건이다.
-exact 경로 107개는 git 추적 파일 기준으로 실재한다. glob·`...` 패턴 1개는 각각 1건 이상 매칭한다.
-공유 허용 목록 항목은 11건이며 썩은 예외는 0건이다.
-접두 겹침은 컨테이너 선언 12개에서 161쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 309개 파일이다(전체 피복 파일 399개, 모두 git 추적 파일 기준).
+매니페스트 `role_code_paths` 합집합 125개와 INVENTORY 2절 정규화 경로 125개의 양방향 차집합은 0건이다.
+exact 경로 124개는 git 추적 파일 기준으로 실재한다. glob·`...` 패턴 1개는 각각 1건 이상 매칭한다.
+공유 허용 목록 항목은 10건이며 썩은 예외는 0건이다.
+접두 겹침은 컨테이너 선언 12개에서 195쌍이고, 구체 선언을 뺀 잔여 파일 소유 실측은 291개 파일이다(전체 피복 파일 399개, 모두 git 추적 파일 기준).
 
 | 잔여 소유 컨테이너 경로 | 소유 모듈 | 잔여 파일 수 | 예시 파일 |
 |---|---|---|---|
@@ -447,7 +447,6 @@ exact 경로 107개는 git 추적 파일 기준으로 실재한다. glob·`...` 
 | client/src-tauri/src/host/input/ | core.input | 16 | client/src-tauri/src/host/input/eis.rs |
 | client/src-tauri/src/host/mic/ | media.mic | 8 | client/src-tauri/src/host/mic/mod.rs |
 | client/src-tauri/src/host/terminal/ | terminal | 5 | client/src-tauri/src/host/terminal/conpty.rs |
-| client/src-tauri/src/host/virtual_display/ | display.privacy, display.topology, display.virtual | 18 | client/src-tauri/src/host/virtual_display/block.rs |
 | client/src-tauri/src/host/wayland/ | platform.capture-backends | 3 | client/src-tauri/src/host/wayland/portal_test.rs |
 | client/src-tauri/src/metal/ | media.metal-decode | 5 | client/src-tauri/src/metal/mod.rs |
 | client/src-tauri/src/update/ | system.update | 4 | client/src-tauri/src/update/brand.rs |

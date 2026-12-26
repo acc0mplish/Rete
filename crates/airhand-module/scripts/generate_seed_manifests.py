@@ -220,11 +220,6 @@ DECLARED_PERMISSIONS = {
     "server.relay": ["NetworkListen"],
 }
 EXACT_SHARED_ALLOWLIST = {
-    "client/src-tauri/src/host/virtual_display/": {
-        "display.topology",
-        "display.virtual",
-        "display.privacy",
-    },
     "client/src-tauri/src/host/capture/": {"core.capture-encode", "app.remote"},
     "server/src/broker/": {"server.relay", "server.limits"},
     "crates/airhand-proto/src/files.rs": {"core.proto", "clipboard.files"},

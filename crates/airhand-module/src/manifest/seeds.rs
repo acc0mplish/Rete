@@ -1137,7 +1137,10 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             session_modes: Vec::new(),
             coalesce_key: None,
             role_code_paths: RoleCodePaths {
-                host: vec!["client/src-tauri/src/host/virtual_display/".to_owned()],
+                host: vec![
+                    "client/src-tauri/src/host/virtual_display/topology.rs".to_owned(),
+                    "client/src-tauri/src/host/virtual_display/topology/dpi.rs".to_owned(),
+                ],
                 controller: Vec::new(),
                 relay: Vec::new(),
                 agent: Vec::new(),
@@ -1981,7 +1984,16 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             coalesce_key: None,
             role_code_paths: RoleCodePaths {
                 host: vec![
-                    "client/src-tauri/src/host/virtual_display/".to_owned(),
+                    "client/src-tauri/src/host/virtual_display/controls.rs".to_owned(),
+                    "client/src-tauri/src/host/virtual_display/device.rs".to_owned(),
+                    "client/src-tauri/src/host/virtual_display/gpu.rs".to_owned(),
+                    "client/src-tauri/src/host/virtual_display/layout.rs".to_owned(),
+                    "client/src-tauri/src/host/virtual_display/mac.m".to_owned(),
+                    "client/src-tauri/src/host/virtual_display/mac.rs".to_owned(),
+                    "client/src-tauri/src/host/virtual_display/mac/lid.rs".to_owned(),
+                    "client/src-tauri/src/host/virtual_display/manager.rs".to_owned(),
+                    "client/src-tauri/src/host/virtual_display/mod.rs".to_owned(),
+                    "client/src-tauri/src/host/virtual_display/plan.rs".to_owned(),
                     "client/src/components/VirtualDisplayPanel.tsx".to_owned(),
                 ],
                 controller: vec!["client/src/components/VirtualDisplayPanel.tsx".to_owned()],
@@ -2086,7 +2098,14 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             session_modes: Vec::new(),
             coalesce_key: None,
             role_code_paths: RoleCodePaths {
-                host: vec!["client/src-tauri/src/host/virtual_display/".to_owned()],
+                host: vec![
+                    "client/src-tauri/src/host/virtual_display/block.rs".to_owned(),
+                    "client/src-tauri/src/host/virtual_display/curtain.m".to_owned(),
+                    "client/src-tauri/src/host/virtual_display/curtain.rs".to_owned(),
+                    "client/src-tauri/src/host/virtual_display/saver.rs".to_owned(),
+                    "client/src-tauri/src/host/virtual_display/saver/cover.rs".to_owned(),
+                    "client/src-tauri/src/host/virtual_display/settings.rs".to_owned(),
+                ],
                 controller: Vec::new(),
                 relay: Vec::new(),
                 agent: Vec::new(),

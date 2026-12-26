@@ -1113,7 +1113,10 @@ export const REGISTRY: readonly ModuleManifest[] = [
     sessionModes: [],
     coalesceKey: null,
     roleCodePaths: {
-      host: ["client/src-tauri/src/host/virtual_display/"],
+      host: [
+        "client/src-tauri/src/host/virtual_display/topology.rs",
+        "client/src-tauri/src/host/virtual_display/topology/dpi.rs",
+      ],
       controller: [],
       relay: [],
       agent: [],
@@ -1739,7 +1742,16 @@ export const REGISTRY: readonly ModuleManifest[] = [
     coalesceKey: null,
     roleCodePaths: {
       host: [
-        "client/src-tauri/src/host/virtual_display/",
+        "client/src-tauri/src/host/virtual_display/controls.rs",
+        "client/src-tauri/src/host/virtual_display/device.rs",
+        "client/src-tauri/src/host/virtual_display/gpu.rs",
+        "client/src-tauri/src/host/virtual_display/layout.rs",
+        "client/src-tauri/src/host/virtual_display/mac.m",
+        "client/src-tauri/src/host/virtual_display/mac.rs",
+        "client/src-tauri/src/host/virtual_display/mac/lid.rs",
+        "client/src-tauri/src/host/virtual_display/manager.rs",
+        "client/src-tauri/src/host/virtual_display/mod.rs",
+        "client/src-tauri/src/host/virtual_display/plan.rs",
         "client/src/components/VirtualDisplayPanel.tsx",
       ],
       controller: ["client/src/components/VirtualDisplayPanel.tsx"],
@@ -1815,7 +1827,14 @@ export const REGISTRY: readonly ModuleManifest[] = [
     sessionModes: [],
     coalesceKey: null,
     roleCodePaths: {
-      host: ["client/src-tauri/src/host/virtual_display/"],
+      host: [
+        "client/src-tauri/src/host/virtual_display/block.rs",
+        "client/src-tauri/src/host/virtual_display/curtain.m",
+        "client/src-tauri/src/host/virtual_display/curtain.rs",
+        "client/src-tauri/src/host/virtual_display/saver.rs",
+        "client/src-tauri/src/host/virtual_display/saver/cover.rs",
+        "client/src-tauri/src/host/virtual_display/settings.rs",
+      ],
       controller: [],
       relay: [],
       agent: [],

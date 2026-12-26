@@ -375,7 +375,24 @@ client/src-tauri/src/host/wayland.rs platform.capture-backends
 client/src-tauri/src/host/wayland/ platform.capture-backends
 client/src-tauri/src/host/x11.rs platform.capture-backends
 client/src-tauri/src/host/terminal/ terminal
-client/src-tauri/src/host/virtual_display/ display.topology display.virtual display.privacy
+client/src-tauri/src/host/virtual_display/topology.rs display.topology
+client/src-tauri/src/host/virtual_display/topology/dpi.rs display.topology
+client/src-tauri/src/host/virtual_display/block.rs display.privacy
+client/src-tauri/src/host/virtual_display/curtain.m display.privacy
+client/src-tauri/src/host/virtual_display/curtain.rs display.privacy
+client/src-tauri/src/host/virtual_display/saver.rs display.privacy
+client/src-tauri/src/host/virtual_display/saver/cover.rs display.privacy
+client/src-tauri/src/host/virtual_display/settings.rs display.privacy
+client/src-tauri/src/host/virtual_display/controls.rs display.virtual
+client/src-tauri/src/host/virtual_display/device.rs display.virtual
+client/src-tauri/src/host/virtual_display/gpu.rs display.virtual
+client/src-tauri/src/host/virtual_display/layout.rs display.virtual
+client/src-tauri/src/host/virtual_display/mac.m display.virtual
+client/src-tauri/src/host/virtual_display/mac.rs display.virtual
+client/src-tauri/src/host/virtual_display/mac/lid.rs display.virtual
+client/src-tauri/src/host/virtual_display/manager.rs display.virtual
+client/src-tauri/src/host/virtual_display/mod.rs display.virtual
+client/src-tauri/src/host/virtual_display/plan.rs display.virtual
 client/src/ core.ui-shell
 client/src/modules/agent-entry.ts core.host
 client/src/modules/entries/terminal-agent.tsx core.host
@@ -933,7 +950,7 @@ def pattern_match_count(pattern, files=None):
 
 def parse_shared_allowlist():
     text = read(PRD1_PATH)
-    marker = "공유 허용 목록 11건만 허용한다:"
+    marker = "공유 허용 목록 10건만 허용한다:"
     if marker not in text:
         errors.append("PRD-1: 공유 허용 목록 문장 없음")
         return {}
@@ -947,8 +964,8 @@ def parse_shared_allowlist():
         path = m.group(1)
         mods = {x.strip().strip("`") for x in re.split(r"[·,]", m.group(2)) if x.strip().strip("`")}
         out[path] = mods
-    if len(out) != 11:
-        errors.append(f"PRD-1 공유 허용 목록 {len(out)}건 (기대 11)")
+    if len(out) != 10:
+        errors.append(f"PRD-1 공유 허용 목록 {len(out)}건 (기대 10)")
     return out
 
 

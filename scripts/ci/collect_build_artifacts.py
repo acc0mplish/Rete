@@ -18,12 +18,13 @@ Artifacts:
     declaration is emitted as an ownership artifact, so Rust leaks in any
     profile cell are also inspected by criterion 4;
   * ``module@Role`` markers are emitted only for profile-selected units whose
-    module has positive evidence in the real build (compiled source path or
-    bundled chunk source matching the manifest paths, unique frontend asset
-    token for modules without an active route boundary, or manifest-only
-    module with no code paths). An active Vite route boundary alone is not
-    implementation evidence, so an empty/stub route entry cannot satisfy a
-    positive marker;
+    module has positive evidence in the real build (module-exclusive compiled
+    source path or bundled chunk source matching the manifest paths, unique
+    frontend asset token for modules without an active route boundary, or
+    manifest-only module with no code paths). Shared paths do not by
+    themselves prove a module's implementation is in the build. An active
+    Vite route boundary alone is not implementation evidence, so an
+    empty/stub route entry cannot satisfy a positive marker;
   * platform store permissions come from the real platform manifests;
   * the compiled executable must exist and be non-empty; a missing or 0-byte
     binary fails the collector instead of fabricating positive bytes;
@@ -217,15 +218,14 @@ def module_evidence(
         # Manifest-only module: its artifact evidence is the compiled profile
         # seed unit (there is no source path to compile).
         return True
-    # Shared exact paths are present whenever any co-owning module is
-    # compiled (for example ``crates/airhand-proto/src/terminal.rs`` is
-    # always compiled via core.proto). If the module also declares exclusive
-    # paths, one of them must be present to prove this module's own
-    # implementation is in the build.
+    # Shared paths are present whenever any co-owning module is compiled (for
+    # example ``crates/airhand-proto/src/terminal.rs`` is always compiled via
+    # core.proto), so they never prove a module's own implementation. Only an
+    # exclusive declared path compiled in this build is implementation
+    # evidence; a shared container alone must not satisfy a positive marker.
     exclusive = [path for path in paths if len(declared.get(path, ())) <= 1]
-    evidence_paths = exclusive or paths
     for rel in compiled_sources:
-        if any(path_matches(path, rel) for path in evidence_paths):
+        if any(path_matches(path, rel) for path in exclusive):
             return True
     if module_id in route_modules:
         # An active route boundary is only a mount point: the stub entry file

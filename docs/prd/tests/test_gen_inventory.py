@@ -154,7 +154,7 @@ class RoleCodePathTests(unittest.TestCase):
         info = gen.check_role_paths(modules, inv_text)
         self.assertEqual(gen.errors, [])
         self.assertEqual(info["diff"], 0)
-        self.assertEqual(info["shared_paths"], 11)
+        self.assertEqual(info["shared_paths"], 10)
         self.assertEqual(info["stale_allowlist"], 0)
         self.assertGreater(info["exact_paths"], 0)
         self.assertGreaterEqual(len(info["glob_patterns"]), 1)
@@ -225,7 +225,7 @@ class RoleCodePathTests(unittest.TestCase):
     def test_stale_shared_allowlist_fails(self):
         gen.errors.clear()
         allowlist = gen.parse_shared_allowlist()
-        self.assertEqual(len(allowlist), 11)
+        self.assertEqual(len(allowlist), 10)
         actual = dict(allowlist)
         stale_key = next(iter(actual))
         actual.pop(stale_key)

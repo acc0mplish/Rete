@@ -1107,6 +1107,107 @@ class ProfileMatrixTests(unittest.TestCase):
             self.assertNotIn("client/src-tauri/src", shared_names)
             self.assertNotIn("client/src/lib", shared_names)
 
+    def test_collector_shared_container_file_does_not_evidence_sibling_modules(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            seed = root / "seed.json"
+            seed.write_text(json.dumps({"units": [
+                ["display.virtual", "Host"],
+                ["display.privacy", "Host"],
+                ["display.topology", "Host"],
+            ]}), encoding="utf-8")
+            frontend_bundle = root / "frontend.json"
+            frontend_bundle.write_text(json.dumps({"artifacts": [
+                {"kind": "chunk", "name": "app.js", "content": "file:app.js"},
+            ]}), encoding="utf-8")
+            dist = root / "dist"
+            dist.mkdir()
+            (dist / "app.js").write_text("const unrelated = 'value';", encoding="utf-8")
+            manifest = root / "module-chunks.json"
+            manifest.write_text(json.dumps({
+                "boundaries": [],
+                "files": ["app.js"],
+                "chunkSources": [],
+            }), encoding="utf-8")
+            binary = root / "airhand"
+            binary.write_bytes(b"compiled full binary")
+            out = root / "bundle.json"
+            dep_info = root / "airhand.d"
+
+            def collect(paths: list[str]) -> tuple[set[str], dict[str, str]]:
+                dep_info.write_text(
+                    "airhand: " + " ".join(paths) + "\n",
+                    encoding="utf-8",
+                )
+                result = self.run_collector(
+                    REPO_ROOT, "full-macos", seed, frontend_bundle, dist,
+                    manifest, dep_info, binary, out,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                bundle = json.loads(out.read_text(encoding="utf-8"))
+                symbols = {
+                    item["name"]
+                    for item in bundle["artifacts"]
+                    if item["kind"] == "symbol"
+                }
+                strings = {
+                    item["name"]: item["content"]
+                    for item in bundle["artifacts"]
+                    if item["kind"] == "string"
+                }
+                return symbols, strings
+
+            container_root = "client/src-tauri/src/host/virtual_display/mod.rs"
+            symbols, strings = collect([container_root])
+            # Display.virtual's own implementation is compiled, so only that
+            # module is evidenced; privacy/topology must not inherit evidence
+            # from the shared historical container directory.
+            self.assertIn("display.virtual@Host", symbols)
+            self.assertNotIn("display.privacy@Host", symbols)
+            self.assertNotIn("display.topology@Host", symbols)
+            self.assertEqual(strings[container_root], "display.virtual")
+            self.assertNotIn("client/src-tauri/src/host/virtual_display", strings)
+
+            privacy_file = "client/src-tauri/src/host/virtual_display/curtain.rs"
+            symbols, strings = collect([container_root, privacy_file])
+            self.assertIn("display.privacy@Host", symbols)
+            self.assertNotIn("display.topology@Host", symbols)
+            self.assertEqual(strings[privacy_file], "display.privacy")
+
+            topology_file = "client/src-tauri/src/host/virtual_display/topology.rs"
+            symbols, strings = collect([container_root, privacy_file, topology_file])
+            self.assertIn("display.topology@Host", symbols)
+            self.assertEqual(strings[topology_file], "display.topology")
+
+    def test_collector_module_evidence_requires_exclusive_path(self) -> None:
+        import collect_build_artifacts as collector  # noqa: E402
+
+        module = {"role_code_paths": {"host": ["shared/container/"]}}
+        declared = {"shared/container/": {"alpha", "beta"}}
+        self.assertFalse(collector.module_evidence(
+            "alpha", module,
+            {"shared/container/impl.rs"}, set(), set(), declared,
+        ))
+        exclusive_module = {
+            "role_code_paths": {
+                "host": ["shared/container/", "alpha/src/impl.rs"],
+            },
+        }
+        declared_with_exclusive = {
+            **declared,
+            "alpha/src/impl.rs": {"alpha"},
+        }
+        self.assertTrue(collector.module_evidence(
+            "alpha", exclusive_module,
+            {"shared/container/impl.rs", "alpha/src/impl.rs"},
+            set(), set(), declared_with_exclusive,
+        ))
+        self.assertFalse(collector.module_evidence(
+            "alpha", exclusive_module,
+            {"shared/container/impl.rs"},
+            set(), set(), declared_with_exclusive,
+        ))
+
     def test_collector_stub_route_boundary_requires_implementation_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
