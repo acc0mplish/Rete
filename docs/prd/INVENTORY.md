@@ -433,11 +433,11 @@ exact 경로 124개는 git 추적 파일 기준으로 실재한다. glob·`...` 
 | 잔여 소유 컨테이너 경로 | 소유 모듈 | 잔여 파일 수 | 예시 파일 |
 |---|---|---|---|
 | android/app/src/main/java/app/airhand/android/ui/tv/ | console.tv | 2 | android/app/src/main/java/app/airhand/android/ui/tv/TvActivity.kt |
-| client/src-tauri/src/ | core.ui-shell | 14 | client/src-tauri/src/e2e.rs |
+| client/src-tauri/src/ | core.ui-shell | 13 | client/src-tauri/src/e2e.rs |
 | client/src-tauri/src/awdl/ | system.awdl | 4 | client/src-tauri/src/awdl/helper.c |
 | client/src-tauri/src/clipboard/ | clipboard.text-image | 1 | client/src-tauri/src/clipboard/image.rs |
 | client/src-tauri/src/clipfiles/ | clipboard.files | 7 | client/src-tauri/src/clipfiles/linux.rs |
-| client/src-tauri/src/config/ | core.identity | 5 | client/src-tauri/src/config/build_info.rs |
+| client/src-tauri/src/config/ | core.identity | 6 | client/src-tauri/src/config/build_info.rs |
 | client/src-tauri/src/host/ | core.host | 25 | client/src-tauri/src/host/audit.rs |
 | client/src-tauri/src/host/annotation/ | session.annotation | 5 | client/src-tauri/src/host/annotation/macos.m |
 | client/src-tauri/src/host/audio/ | media.audio | 5 | client/src-tauri/src/host/audio/mod.rs |
