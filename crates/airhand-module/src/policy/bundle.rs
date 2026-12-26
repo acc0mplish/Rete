@@ -18,8 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::identity::{KeyId, OrgId, Signature};
-use crate::manifest::ReadOnlyKind;
-use crate::registry::{REGISTRY, RegistryEntry, RegistrySettingKey, RegistrySettingKind};
+use crate::manifest::catalog;
+use crate::manifest::{ReadOnlyKind, SettingKind};
 
 use super::cbor::{
     CborError, Decoder, Encoder, decode_text_map, encode_map, encode_text, encode_uint,
@@ -74,24 +74,25 @@ pub fn known_policy_tags() -> &'static [&'static str] {
     &["shell", "file-transfer", "network", "capture", "input"]
 }
 
-/// Returns the compile-time registry entry for a module identifier.
-pub fn registry_entry(module: &str) -> Option<&'static RegistryEntry> {
-    REGISTRY.iter().find(|entry| entry.id.as_str() == module)
-}
-
 /// Fixed-setting owners: modules whose `settings_schema` declares `key`.
-pub(crate) fn fixed_setting_owners(key: &str) -> Vec<(&'static str, &'static RegistrySettingKey)> {
+pub(crate) fn fixed_setting_owners(key: &str) -> Vec<(&'static str, String)> {
     let mut owners = Vec::new();
-    for entry in REGISTRY {
-        if let Some(schema) = entry.settings_schema {
+    for spec in catalog::module_specs() {
+        if let Some(schema) = catalog::settings_schema(spec.id) {
             for setting in schema.keys {
                 if setting.key == key {
-                    owners.push((entry.id.as_str(), setting));
+                    owners.push((spec.id, setting.key));
                 }
             }
         }
     }
     owners
+}
+
+fn known_module(module: &str) -> Result<(), BundleError> {
+    catalog::module_spec(module)
+        .map(|_| ())
+        .ok_or_else(|| BundleError::UnknownModule(module.to_owned()))
 }
 
 /// Bundle policy action (`0=allow, 1=deny, 2=approval_required, 3=read_only,
@@ -579,7 +580,7 @@ impl PolicyBundle {
         let mut declared_time_limited = BTreeSet::new();
 
         for (module, action) in &self.module_actions {
-            registry_entry(module).ok_or_else(|| BundleError::UnknownModule(module.clone()))?;
+            known_module(module)?;
             match action {
                 BundleAction::ReadOnly => {
                     declared_read_only.insert(module.clone());
@@ -608,8 +609,7 @@ impl PolicyBundle {
         }
 
         for (module, raw) in &self.read_only_kinds {
-            let entry =
-                registry_entry(module).ok_or_else(|| BundleError::UnknownModule(module.clone()))?;
+            known_module(module)?;
             if !declared_read_only.contains(module) {
                 return Err(BundleError::ExtraConstraint {
                     kind: "read_only",
@@ -618,7 +618,7 @@ impl PolicyBundle {
             }
             let actual =
                 ReadOnlyKind::from_u8(*raw).ok_or(BundleError::InvalidReadOnlyKind(*raw))?;
-            let expected = entry.read_only_semantics;
+            let expected = catalog::read_only_semantics(module);
             if expected != Some(actual) {
                 return Err(BundleError::ReadOnlyKindMismatch {
                     module: module.clone(),
@@ -637,7 +637,7 @@ impl PolicyBundle {
         }
 
         for (module, secs) in &self.time_limited_secs {
-            registry_entry(module).ok_or_else(|| BundleError::UnknownModule(module.clone()))?;
+            known_module(module)?;
             if !declared_time_limited.contains(module) {
                 return Err(BundleError::ExtraConstraint {
                     kind: "time_limited",
@@ -658,7 +658,7 @@ impl PolicyBundle {
         }
 
         for module in self.peer_allowlists.keys() {
-            registry_entry(module).ok_or_else(|| BundleError::UnknownModule(module.clone()))?;
+            known_module(module)?;
         }
 
         for (key, setting) in &self.fixed_settings {
@@ -666,7 +666,14 @@ impl PolicyBundle {
             if owners.is_empty() {
                 return Err(BundleError::UnknownFixedSettingKey(key.clone()));
             }
-            for (_, schema_key) in owners {
+            for (owner, key_name) in owners {
+                let schema = catalog::settings_schema(owner)
+                    .ok_or_else(|| BundleError::UnknownFixedSettingKey(key.clone()))?;
+                let schema_key = schema
+                    .keys
+                    .iter()
+                    .find(|item| item.key == key_name)
+                    .ok_or_else(|| BundleError::UnknownFixedSettingKey(key.clone()))?;
                 if !setting_value_valid(&schema_key.kind, &setting.value) {
                     return Err(BundleError::InvalidFixedSettingValue(key.clone()));
                 }
@@ -783,14 +790,14 @@ fn encode_peer_allowlists(map: &BTreeMap<String, Vec<[u8; 16]>>) -> Vec<u8> {
 }
 
 /// Parses a fixed-setting value according to PRD-1 `SettingKind` (E-03).
-pub(crate) fn setting_value_valid(kind: &RegistrySettingKind, value: &str) -> bool {
+pub(crate) fn setting_value_valid(kind: &SettingKind, value: &str) -> bool {
     match kind {
-        RegistrySettingKind::Bool => value == "true" || value == "false",
-        RegistrySettingKind::Int { min, max } => parse_shortest_i64(value)
+        SettingKind::Bool => value == "true" || value == "false",
+        SettingKind::Int { min, max } => parse_shortest_i64(value)
             .map(|parsed| parsed >= *min && parsed <= *max)
             .unwrap_or(false),
-        RegistrySettingKind::String { max_bytes } => value.len() <= *max_bytes as usize,
-        RegistrySettingKind::Enum(values) => values.contains(&value),
+        SettingKind::String { max_bytes } => value.len() <= *max_bytes as usize,
+        SettingKind::Enum(values) => values.iter().any(|item| item == value),
     }
 }
 

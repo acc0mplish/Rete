@@ -30,7 +30,7 @@ pub use bundle::{
     ApplyPhase, BundleAction, BundleError, FUTURE_ISSUED_TOLERANCE_SECS, FixedSetting,
     MAX_BUNDLE_MODULES, MAX_BUNDLE_STRING_BYTES, MAX_BUNDLE_TAGS, MAX_FIXED_SETTINGS,
     POLICY_SIGNATURE_DOMAIN, POLICY_TAG_MODULES, POLICY_TTL_RETENTION_SECS, PolicyBundle,
-    REVOCATION_MAX_STALE_SECS, known_policy_tags, registry_entry, tag_modules,
+    REVOCATION_MAX_STALE_SECS, known_policy_tags, tag_modules,
 };
 pub use evaluate::{
     EvaluationPhase, ImmediateDenyEnforcer, LocalPolicyAction, PolicyError,

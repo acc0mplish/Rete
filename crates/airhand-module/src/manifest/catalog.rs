@@ -14,7 +14,7 @@
 
 use super::types::{
     AdvertisedActions, DropPolicy, GrantId, Lane, ModuleKind, Permission, PermissionGrant,
-    Platform, ProtocolSpec, ReadOnlyKind, Role, SessionMode, Sharing,
+    Platform, ProtocolSpec, ReadOnlyKind, Role, SessionMode, SettingsSchema, Sharing,
 };
 
 /// Kind, roles and role-keyed platforms of one module from the 61-module table.
@@ -1728,4 +1728,32 @@ pub fn advertised_actions(id: &str) -> Option<AdvertisedActions> {
 /// advertised modules, `0` for non-advertised modules and tombstones.
 pub fn advertise_priority(id: &str) -> u8 {
     if is_advertised(id) { 1 } else { 0 }
+}
+
+/// Returns the frozen settings schema for `id`, if the module declares one.
+///
+/// This lightweight lookup is used by the M1 policy validator so it does not
+/// need to link the full generated module registry (which includes action
+/// strings needed only by build-name exclusion checks).
+pub fn settings_schema(id: &str) -> Option<SettingsSchema> {
+    use super::types::{SettingKey, SettingKind, SettingsSchema};
+    match id {
+        "core.link" => Some(SettingsSchema { keys: vec![SettingKey { key: "server".to_owned(), kind: SettingKind::String { max_bytes: 256 } }, SettingKey { key: "server_fp".to_owned(), kind: SettingKind::String { max_bytes: 256 } }] }),
+        "core.host" => Some(SettingsSchema { keys: vec![SettingKey { key: "lock_on_end".to_owned(), kind: SettingKind::Bool }] }),
+        "core.controller" => Some(SettingsSchema { keys: vec![SettingKey { key: "software_cursor".to_owned(), kind: SettingKind::Bool }] }),
+        "core.capture-encode" => Some(SettingsSchema { keys: vec![SettingKey { key: "hw_encoder".to_owned(), kind: SettingKind::Enum(vec!["auto".to_owned(), "vaapi".to_owned(), "nvenc".to_owned(), "software".to_owned()]) }, SettingKey { key: "vaapi_device".to_owned(), kind: SettingKind::String { max_bytes: 256 } }] }),
+        "core.ui-shell" => Some(SettingsSchema { keys: vec![SettingKey { key: "language".to_owned(), kind: SettingKind::Enum(vec!["zh".to_owned(), "en".to_owned()]) }, SettingKey { key: "theme".to_owned(), kind: SettingKind::Enum(vec!["system".to_owned(), "light".to_owned(), "dark".to_owned()]) }] }),
+        "usb.dock" => Some(SettingsSchema { keys: vec![SettingKey { key: "usb_keyboard_mouse".to_owned(), kind: SettingKind::Bool }] }),
+        "media.audio" => Some(SettingsSchema { keys: vec![SettingKey { key: "play_remote_sound".to_owned(), kind: SettingKind::Bool }] }),
+        "display.virtual" => Some(SettingsSchema { keys: vec![SettingKey { key: "virtual_display_gpu".to_owned(), kind: SettingKind::String { max_bytes: 256 } }] }),
+        "display.privacy" => Some(SettingsSchema { keys: vec![SettingKey { key: "privacy_mode".to_owned(), kind: SettingKind::Bool }, SettingKey { key: "privacy_on_start".to_owned(), kind: SettingKind::Bool }, SettingKey { key: "privacy_saver".to_owned(), kind: SettingKind::Bool }, SettingKey { key: "privacy_saver_usb".to_owned(), kind: SettingKind::Bool }] }),
+        "terminal" => Some(SettingsSchema { keys: vec![SettingKey { key: "remote_terminal".to_owned(), kind: SettingKind::Bool }, SettingKey { key: "terminal_shell".to_owned(), kind: SettingKind::String { max_bytes: 256 } }] }),
+        "session.view-only" => Some(SettingsSchema { keys: vec![SettingKey { key: "host_view_only".to_owned(), kind: SettingKind::Bool }] }),
+        "system.update" => Some(SettingsSchema { keys: vec![SettingKey { key: "check_updates".to_owned(), kind: SettingKind::Bool }, SettingKey { key: "update_channel".to_owned(), kind: SettingKind::Enum(vec!["stable".to_owned(), "prerelease".to_owned()]) }, SettingKey { key: "update_proxy".to_owned(), kind: SettingKind::String { max_bytes: 256 } }] }),
+        "system.autostart" => Some(SettingsSchema { keys: vec![SettingKey { key: "autostart".to_owned(), kind: SettingKind::Bool }] }),
+        "system.awdl" => Some(SettingsSchema { keys: vec![SettingKey { key: "pause_awdl".to_owned(), kind: SettingKind::Bool }] }),
+        "system.power" => Some(SettingsSchema { keys: vec![SettingKey { key: "prevent_sleep".to_owned(), kind: SettingKind::Bool }] }),
+        "platform.capture-backends" => Some(SettingsSchema { keys: vec![SettingKey { key: "wayland_mode".to_owned(), kind: SettingKind::Enum(vec!["portal".to_owned(), "remember".to_owned(), "wlr".to_owned()]) }] }),
+        _ => None,
+    }
 }

@@ -38,7 +38,7 @@ use crate::manifest::{ModuleId, ReadOnlyKind};
 use crate::reason::ReasonCode;
 
 use super::bundle::{
-    BundleAction, FixedSetting, PolicyBundle, fixed_setting_owners, registry_entry, tag_modules,
+    BundleAction, FixedSetting, PolicyBundle, fixed_setting_owners, tag_modules,
 };
 use super::verify::{BundleFreshness, RevocationInput};
 
@@ -397,8 +397,8 @@ pub(crate) fn evaluate_policy_module(
     if request.local_policy == LocalPolicyAction::Deny {
         any_deny = true;
     }
-    let server_module = registry_entry(request.module)
-        .is_some_and(|entry| entry.kind == crate::manifest::ModuleKind::Server);
+    let server_module = crate::manifest::catalog::module_spec(request.module)
+        .is_some_and(|spec| spec.kind == crate::manifest::ModuleKind::Server);
     if device_revoked && server_module {
         any_deny = true;
     }
