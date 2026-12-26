@@ -15,6 +15,13 @@
 //! * The destination bytes are read back and compared exactly with the legacy
 //!   bytes. Incomplete trailing frames are preserved verbatim for startup
 //!   recovery; other hash-chain corruption fails unless explicitly allowed.
+//! * The legacy `grants.log` is parsed and validated under the locks using the
+//!   same rules as [`crate::grant::GrantLedger`]. Malformed complete records
+//!   and duplicate or conflicting request identifiers fail closed unless
+//!   [`MigrationOptions::allow_corrupt_legacy`] is set. A truncated trailing
+//!   frame remains recoverable and is preserved verbatim like the audit log.
+//! * Directories created by the migration are given the private 0700 mode.
+//!   An existing destination directory keeps its mode, including on failure.
 //! * With [`MigrationMode::Move`], legacy files are removed only after the
 //!   destination is durable and verified. A failure restores both destination
 //!   and legacy state before returning an error.
@@ -42,6 +49,10 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(test)]
 static TEST_FAIL_AFTER_FIRST_LEGACY_REMOVAL: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+static TEST_CREATE_LEGACY_LOG_UNDER_LOCK: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// How legacy files are handled after a verified copy reaches the new path.
@@ -78,7 +89,8 @@ pub struct MigrationOptions {
     /// Wait budget for acquiring the legacy and destination audit locks.
     pub lock_timeout: Duration,
     /// Allow migrating legacy audit bytes whose hash chain fails verification
-    /// for reasons other than an incomplete trailing frame.
+    /// for reasons other than an incomplete trailing frame, and legacy grant
+    /// ledger bytes with malformed records or conflicting request identifiers.
     pub allow_corrupt_legacy: bool,
 }
 
@@ -187,11 +199,24 @@ pub fn migrate_audit_storage(
         // Only a lock sidecar exists: acquire it to wait out a live writer or
         // reclaim a stale one, then release it so legacy lock state is cleared.
         let guard = AuditLock::acquire_with_timeout(legacy_log, options.lock_timeout)?;
+        #[cfg(test)]
+        if TEST_CREATE_LEGACY_LOG_UNDER_LOCK.swap(false, Ordering::SeqCst) {
+            fs::write(legacy_log, [])?;
+        }
+        // A legacy writer may have created data before releasing the lock or
+        // between the preflight check and lock acquisition. Re-check under the
+        // lock and fall through to the full migration below instead of
+        // clearing the lock alone.
+        if !path_exists(legacy_log)? && !path_exists(&legacy_grants)? {
+            drop(guard);
+            let _ = sync_directory(parent_dir(legacy_log));
+            let mut report = empty_report(legacy_log, new_log, MigrationStatus::LockCleared);
+            report.legacy_lock_present = legacy_lock_present;
+            return Ok(report);
+        }
+        // The full path re-acquires both locks in canonical order and re-checks
+        // the legacy data under them.
         drop(guard);
-        let _ = sync_directory(parent_dir(legacy_log));
-        let mut report = empty_report(legacy_log, new_log, MigrationStatus::LockCleared);
-        report.legacy_lock_present = legacy_lock_present;
-        return Ok(report);
     }
 
     let new_grants = grant_ledger_path(new_log);
@@ -218,9 +243,7 @@ pub fn migrate_audit_storage(
     let new_dir = parent_dir(new_log);
     let mut created_dirs = CreatedDirs::capture(new_dir)?;
     fs::create_dir_all(new_dir)?;
-    if new_dir != Path::new(".") {
-        enforce_directory_permissions(new_dir)?;
-    }
+    created_dirs.enforce_private()?;
 
     let locks = acquire_migration_locks(legacy_log, new_log, options.lock_timeout)?;
     let mut temps = TemporaryPaths::default();
@@ -266,6 +289,13 @@ pub fn migrate_audit_storage(
         }
         None => None,
     };
+
+    if let Some(data) = &source_grants
+        && let Err(error) = crate::grant::validate_ledger_bytes(&data.bytes)
+        && !options.allow_corrupt_legacy
+    {
+        return Err(error);
+    }
 
     let target_audit_backup = read_artifact(new_log)?;
     let target_grants_backup = read_artifact(&new_grants)?;
@@ -790,6 +820,15 @@ impl CreatedDirs {
     fn disarm(&mut self) {
         self.dirs.clear();
     }
+
+    fn enforce_private(&self) -> Result<(), AuditError> {
+        for dir in &self.dirs {
+            if dir != Path::new(".") {
+                enforce_directory_permissions(dir)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Drop for CreatedDirs {
@@ -822,6 +861,31 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn lock_only_preflight_falls_through_when_legacy_data_appears_under_lock() {
+        let temp = TempDir::new("lock-race");
+        let legacy_dir = temp.0.join("legacy");
+        let new_dir = temp.0.join("rete");
+        fs::create_dir_all(&legacy_dir).unwrap();
+        let legacy_log = legacy_dir.join("audit.log");
+        let legacy_lock = audit_lock_path(&legacy_log);
+        fs::write(&legacy_lock, "pid=0\nstarted_at=0\ntoken=stale\n").unwrap();
+        assert!(!legacy_log.exists());
+
+        TEST_CREATE_LEGACY_LOG_UNDER_LOCK.store(true, Ordering::SeqCst);
+        let new_log = new_dir.join("audit.log");
+        let report =
+            migrate_audit_storage(&legacy_log, &new_log, &MigrationOptions::default()).unwrap();
+        assert!(!TEST_CREATE_LEGACY_LOG_UNDER_LOCK.load(Ordering::SeqCst));
+        assert_eq!(report.status, MigrationStatus::Migrated);
+        assert_eq!(report.audit_log, FileMigration::Copied);
+        assert_eq!(report.grant_ledger, FileMigration::Absent);
+        assert!(report.legacy_lock_present);
+        assert_eq!(fs::read(&new_log).unwrap(), b"");
+        assert!(!legacy_lock.exists());
+        assert!(!audit_lock_path(&new_log).exists());
     }
 
     #[test]

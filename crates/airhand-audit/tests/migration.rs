@@ -14,7 +14,7 @@ use airhand_audit::migrate::{
 };
 use airhand_audit::{
     AuditError, AuditEventValue, AuditLog, GrantConsumption, GrantLedger, GrantVerdict, ReasonCode,
-    VerifyFailure, audit_lock_path, verify_bytes,
+    VerifyFailure, audit_lock_path, grant_ledger_path, verify_bytes,
 };
 use common::TempDir;
 
@@ -76,6 +76,119 @@ fn grant_request(id: u8) -> GrantConsumption {
 fn mode_of(path: &Path) -> u32 {
     use std::os::unix::fs::PermissionsExt;
     fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+fn corrupt_grant_ledger() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&2u32.to_be_bytes());
+    bytes.extend_from_slice(&[0xff, 0xff]);
+    bytes
+}
+
+fn duplicate_request_grant_ledger(legacy_log: &Path) -> Vec<u8> {
+    let ledger = GrantLedger::open(legacy_log).unwrap();
+    assert_eq!(
+        ledger.consume(&grant_request(7), 100).unwrap(),
+        GrantVerdict::Consumed { consumed_at: 100 }
+    );
+    drop(ledger);
+    let valid = fs::read(grant_ledger_path(legacy_log)).unwrap();
+    let mut duplicate = valid.clone();
+    duplicate.extend_from_slice(&valid);
+    duplicate
+}
+
+fn assert_corrupt_grant_ledger_fails_then_allows(
+    label: &str,
+    build_grants: impl FnOnce(&Path) -> Vec<u8>,
+) {
+    let temp = TempDir::new(label);
+    let legacy_dir = temp.join("airhand");
+    let new_dir = temp.join("rete");
+    let legacy_log = legacy_dir.join("audit.log");
+    seed_audit_log(&legacy_log);
+    let corrupt = build_grants(&legacy_log);
+    let legacy_grants = legacy_dir.join("grants.log");
+    fs::write(&legacy_grants, &corrupt).unwrap();
+    let audit_bytes = fs::read(&legacy_log).unwrap();
+
+    let new_log = new_dir.join("audit.log");
+    let error =
+        migrate_audit_storage(&legacy_log, &new_log, &MigrationOptions::default()).unwrap_err();
+    assert!(matches!(error, AuditError::GrantCorrupt(_)), "{error:?}");
+    assert_eq!(fs::read(&legacy_log).unwrap(), audit_bytes);
+    assert_eq!(fs::read(&legacy_grants).unwrap(), corrupt);
+    assert!(!new_dir.exists());
+    assert!(!audit_lock_path(&legacy_log).exists());
+
+    let options = MigrationOptions {
+        allow_corrupt_legacy: true,
+        ..MigrationOptions::default()
+    };
+    let report = migrate_audit_storage(&legacy_log, &new_log, &options).unwrap();
+    assert_eq!(report.status, MigrationStatus::Migrated);
+    assert_eq!(report.audit_log, FileMigration::Copied);
+    assert_eq!(report.grant_ledger, FileMigration::Copied);
+    assert_eq!(report.grant_bytes, corrupt.len() as u64);
+    assert_eq!(fs::read(&new_log).unwrap(), audit_bytes);
+    assert_eq!(fs::read(new_dir.join("grants.log")).unwrap(), corrupt);
+    assert!(!audit_lock_path(&legacy_log).exists());
+    assert!(!audit_lock_path(&new_log).exists());
+}
+
+#[test]
+fn corrupt_legacy_grant_ledger_fails_by_default_and_can_be_allowed() {
+    assert_corrupt_grant_ledger_fails_then_allows("migrate-grants-corrupt", |_| {
+        corrupt_grant_ledger()
+    });
+}
+
+#[test]
+fn conflicting_duplicate_grant_request_fails_by_default_and_can_be_allowed() {
+    assert_corrupt_grant_ledger_fails_then_allows("migrate-grants-duplicate", |legacy_log| {
+        duplicate_request_grant_ledger(legacy_log)
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn preexisting_destination_directory_mode_is_preserved() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TempDir::new("migrate-shared-dir");
+    let legacy_dir = temp.join("airhand");
+    let shared_dir = temp.join("shared");
+    let legacy_log = legacy_dir.join("audit.log");
+    seed_audit_log(&legacy_log);
+    fs::create_dir_all(&shared_dir).unwrap();
+    fs::set_permissions(&shared_dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(mode_of(&shared_dir), 0o755);
+
+    let new_log = shared_dir.join("audit.log");
+    let report =
+        migrate_audit_storage(&legacy_log, &new_log, &MigrationOptions::default()).unwrap();
+    assert_eq!(report.status, MigrationStatus::Migrated);
+    assert_eq!(mode_of(&shared_dir), 0o755);
+    assert_eq!(mode_of(&new_log), 0o600);
+
+    // A migration failure must also leave an existing shared directory mode
+    // untouched.
+    let legacy_fail_dir = temp.join("airhand-fail");
+    let shared_fail_dir = temp.join("shared-fail");
+    let legacy_fail_log = legacy_fail_dir.join("audit.log");
+    seed_audit_log(&legacy_fail_log);
+    fs::write(legacy_fail_dir.join("grants.log"), corrupt_grant_ledger()).unwrap();
+    fs::create_dir_all(&shared_fail_dir).unwrap();
+    fs::set_permissions(&shared_fail_dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let error = migrate_audit_storage(
+        &legacy_fail_log,
+        &shared_fail_dir.join("audit.log"),
+        &MigrationOptions::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(error, AuditError::GrantCorrupt(_)), "{error:?}");
+    assert_eq!(mode_of(&shared_fail_dir), 0o755);
 }
 
 #[test]

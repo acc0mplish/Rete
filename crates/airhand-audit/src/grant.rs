@@ -270,68 +270,91 @@ impl GrantLedger {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(AuditError::Io(error)),
         };
-        let mut entries = std::collections::BTreeMap::new();
-        let mut offset = 0usize;
-        let mut truncated_tail = None;
-        while offset < bytes.len() {
-            if bytes.len() - offset < 4 {
-                truncated_tail = Some(offset);
-                break;
-            }
-            let len = u32::from_be_bytes([
-                bytes[offset],
-                bytes[offset + 1],
-                bytes[offset + 2],
-                bytes[offset + 3],
-            ]) as usize;
-            let body_start = offset + 4;
-            let Some(body_end) = body_start.checked_add(len) else {
-                truncated_tail = Some(offset);
-                break;
-            };
-            if body_end > bytes.len() {
-                truncated_tail = Some(offset);
-                break;
-            }
-            let body = &bytes[body_start..body_end];
-            let entry = decode_ledger_entry(body).map_err(|error| {
-                AuditError::GrantCorrupt(format!("record at {offset}: {error}"))
-            })?;
-            match entry {
-                DecodedEntry::Consumed(binding, consumed_at) => {
-                    if entries
-                        .insert(
-                            binding.request_id,
-                            LedgerEntry::Consumed(ConsumedEntry {
-                                binding,
-                                consumed_at,
-                            }),
-                        )
-                        .is_some()
-                    {
-                        return Err(AuditError::GrantCorrupt(format!(
-                            "conflicting record for request at offset {offset}"
-                        )));
-                    }
-                }
-                DecodedEntry::Cancelled(request_id, cancelled_at) => {
-                    if entries
-                        .insert(request_id, LedgerEntry::Cancelled { cancelled_at })
-                        .is_some()
-                    {
-                        return Err(AuditError::GrantCorrupt(format!(
-                            "conflicting record for request at offset {offset}"
-                        )));
-                    }
-                }
-            }
-            offset = body_end;
-        }
-        if let Some(offset) = truncated_tail {
+        let parsed = parse_ledger_bytes(&bytes)?;
+        if let Some(offset) = parsed.truncated_tail_start {
             rewrite_durable(&self.path, &bytes[..offset])?;
         }
-        Ok(entries)
+        Ok(parsed.entries)
     }
+}
+
+struct ParsedLedger {
+    entries: std::collections::BTreeMap<[u8; 16], LedgerEntry>,
+    truncated_tail_start: Option<usize>,
+}
+
+fn parse_ledger_bytes(bytes: &[u8]) -> Result<ParsedLedger, AuditError> {
+    let mut entries = std::collections::BTreeMap::new();
+    let mut offset = 0usize;
+    let mut truncated_tail_start = None;
+    while offset < bytes.len() {
+        if bytes.len() - offset < 4 {
+            truncated_tail_start = Some(offset);
+            break;
+        }
+        let len = u32::from_be_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ]) as usize;
+        let body_start = offset + 4;
+        let Some(body_end) = body_start.checked_add(len) else {
+            truncated_tail_start = Some(offset);
+            break;
+        };
+        if body_end > bytes.len() {
+            truncated_tail_start = Some(offset);
+            break;
+        }
+        let body = &bytes[body_start..body_end];
+        let entry = decode_ledger_entry(body)
+            .map_err(|error| AuditError::GrantCorrupt(format!("record at {offset}: {error}")))?;
+        match entry {
+            DecodedEntry::Consumed(binding, consumed_at) => {
+                if entries
+                    .insert(
+                        binding.request_id,
+                        LedgerEntry::Consumed(ConsumedEntry {
+                            binding,
+                            consumed_at,
+                        }),
+                    )
+                    .is_some()
+                {
+                    return Err(AuditError::GrantCorrupt(format!(
+                        "conflicting record for request at offset {offset}"
+                    )));
+                }
+            }
+            DecodedEntry::Cancelled(request_id, cancelled_at) => {
+                if entries
+                    .insert(request_id, LedgerEntry::Cancelled { cancelled_at })
+                    .is_some()
+                {
+                    return Err(AuditError::GrantCorrupt(format!(
+                        "conflicting record for request at offset {offset}"
+                    )));
+                }
+            }
+        }
+        offset = body_end;
+    }
+    Ok(ParsedLedger {
+        entries,
+        truncated_tail_start,
+    })
+}
+
+/// Parses and validates grant ledger bytes with the same rules as
+/// [`GrantLedger`], without modifying storage.
+///
+/// An incomplete trailing frame is accepted as recoverable, matching the
+/// truncation [`GrantLedger`] performs on its next load. Malformed complete
+/// records and duplicate or conflicting request identifiers are rejected with
+/// [`AuditError::GrantCorrupt`].
+pub(crate) fn validate_ledger_bytes(bytes: &[u8]) -> Result<(), AuditError> {
+    parse_ledger_bytes(bytes).map(|_| ())
 }
 
 #[derive(Clone, Debug)]
