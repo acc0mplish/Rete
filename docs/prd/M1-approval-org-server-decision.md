@@ -1,15 +1,20 @@
-# M1 remote approval organization-server decision (2026-12-25)
+# M1 remote approval organization-server decision (2026-12-25, accepted 2026-12-26)
 
 - Scope: issue [#35](https://github.com/acc0mplish/Rete/issues/35) (`airhand-approval`), the open prerequisite in PRD-rest-categories.md chapter 20: "조직 서버 실체(원격 승인의 등록·폴링 상대): M1 착수 전 확정(M0-issues 5장). 미결."
-- Status: **decision proposal** for M1. This document records the proposed M1
-  scope and the exact boundary implemented by `crates/airhand-approval`; it
-  does not edit or silently replace the normative PRD text. PRD-rest
-  chapter 20 remains open until the proposal is accepted (see section 6).
+- Status: **ACCEPTED (2026-12-26)**. The user accepted option A: the M1
+  organization server entity is the configured external endpoint accessed
+  through `ApprovalTransport`, verified with a deterministic fixture double;
+  no hosted production server or HTTP binding is built in M1. This document
+  records the accepted M1 scope and the exact boundary implemented by
+  `crates/airhand-approval`; PRD-rest chapter 20 and appendix E marker status
+  were updated to match the accepted decision, and the full decision record is
+  `docs/prd/M2-decision-record.md` (D35). The production server/HTTP binding is
+  tracked as a separate follow-up and is **not built or claimed done** here.
 - Normative inputs: PRD-1 section 6 (`원격 승인`, `파라미터와 params_hash`,
   `grant와 채널`, `상한`), PRD-3 sections 9 and 11, PRD-3 section 16 (M1 row),
   PRD-rest-categories.md chapter 20 and appendix E, M0-issues.md chapter 5.
 
-## 1. Proposed M1 decision
+## 1. Accepted M1 decision (option A)
 
 The M1 organization server entity is **the configured external approval
 endpoint accessed through the `ApprovalTransport` port**. For M1 the endpoint
@@ -46,10 +51,11 @@ M1 explicitly does **not** ship:
   device registration, administrator certificates or revocation-list
   publication.
 
-Acceptance of this proposal reduces the M1 deliverable to the host client
-protocol, the transport port and the deterministic fixture double. A
-production server/binding should be tracked as a separate follow-up issue
-rather than blocking issue #35.
+Acceptance of option A (2026-12-26, `docs/prd/M2-decision-record.md` D35)
+reduces the M1 deliverable to the host client protocol, the transport port and
+the deterministic fixture double. The production server/binding is tracked as a
+separate follow-up issue rather than blocking issue #35, and it is not claimed
+built by this acceptance.
 
 ## 2. Boundary and API contract
 
@@ -214,7 +220,7 @@ pub trait ApprovalTransport {
   expired. The one-second confirmation window after the approval notice is
   owned by the M0-08 Pending state machine, not by this crate.
 
-## 3. Left for later stages (not blocking M1 under this proposal)
+## 3. Left for later stages (not blocking M1 under this accepted decision)
 
 1. **Production HTTP/RPC binding**: interpreting `Endpoint`, wire framing
    around CBOR payloads, HTTP/RPC status mapping, timeouts, connection reuse,
@@ -256,9 +262,10 @@ Issue text (M0-issues.md chapter 5, GitHub issue #35):
   verdict delegation to `airhand_audit::GrantLedger`; tested including
   restart persistence.
 - "전제: 조직 서버 실체(등록·폴링 상대)가 M1에서 무엇인지 착수 전에 확정한다."
-  — resolved by this proposal (configured external endpoint through
-  `ApprovalTransport`; production server deferred; registration response not
-  frozen in M1).
+  — resolved by the accepted decision A (2026-12-26, `M2-decision-record.md`
+  D35; configured external endpoint through `ApprovalTransport`; production
+  server deferred; registration response not frozen in M1). #35 scope is
+  accepted; the production server is not built by this acceptance.
 
 | #35 clause | Implementation (`crates/airhand-approval/src/`) | Tests (`crates/airhand-approval/tests/`) | Verdict |
 |---|---|---|---|
@@ -271,7 +278,7 @@ Issue text (M0-issues.md chapter 5, GitHub issue #35):
 | Poll request authentication and replay window | `poll_auth.rs`, `crypto.rs` | `poll_auth.rs` (6 tests), `remote_channel.rs::poll_auth_replay_guard_accepts_client_polls_and_rejects_replay`, `remote_channel.rs::registers_polls_and_accepts_signed_approval` (server-side verification of every poll) | Met |
 | Polling response codec | `response.rs`, `certificate.rs`, `revocation.rs`, `decision.rs` | `wire_formats.rs::signed_objects_roundtrip_and_use_their_domains`, `wire_formats.rs::non_canonical_and_malformed_wire_bytes_are_rejected`, `wire_formats.rs::client_rejects_invalid_polling_response_bytes_and_counts_no_decision`, `wire_formats.rs::admin_certificate_rules_and_signature_tampering` | Met |
 | Grant single-use consumption decision | `grant.rs` | `grant_consumption.rs` (5 tests covering single use across restart, expiry boundary, cancellation precedence, binding mismatch, denied/timeout outcomes) | Met |
-| Organization server entity prerequisite | `transport.rs`, `client.rs`, `lib.rs`; this document; fixture double in `tests/common/mod.rs` | `remote_channel.rs::registers_polls_and_accepts_signed_approval` (endpoint passed to every call), endpoint/config/transport failure tests above | Resolved by proposal, pending product acceptance |
+| Organization server entity prerequisite | `transport.rs`, `client.rs`, `lib.rs`; this document; fixture double in `tests/common/mod.rs` | `remote_channel.rs::registers_polls_and_accepts_signed_approval` (endpoint passed to every call), endpoint/config/transport failure tests above | Resolved by accepted decision A (2026-12-26, `M2-decision-record.md` D35); #35 scope accepted |
 
 Test result after this audit (2026-12-25): `cargo test -p airhand-approval`
 passes 41 tests: 1 unit test in `src/poll_auth.rs`, 5 in
@@ -288,8 +295,8 @@ fail-closed behavior.
   issue text and PRD-1 section 6 / PRD-3 sections 9 and 11.
 - Three documented assumptions had no test coverage; they are now covered by
   the added tests listed above.
-- Deliberately unimplemented under the M1 scope proposal (tracked in section
-  3, not defects against #35 if the proposal is accepted):
+- Deliberately unimplemented under the accepted M1 scope decision A (tracked
+  in section 3, not defects against #35):
   - production transport and server process;
   - server-side request-ID reuse / expired-registration rejection logic
     (only `TransportError::Rejected` and `verify_for_server` exist);
@@ -332,37 +339,40 @@ repeated here as part of the M1 boundary:
 - `RegistrationPayload::verify_for_server` compares the expected organization
   before verifying the signature.
 
-## 6. Remaining questions requiring product/main input
+## 6. Resolved questions (accepted 2026-12-26)
 
-1. **Confirm the M1 scope reduction**: accept the configured external endpoint
-   + transport port + deterministic fixture double as the M1 organization
-   server entity, and move the production server/HTTP binding to a separate
-   follow-up issue. Until confirmed, PRD-rest chapter 20's entry remains
-   "미결" and issue #35 stays open.
-2. **M1 pilot endpoint configuration source**: where does the host obtain the
-   `Endpoint` value for the M1 pilot (build setting, local config file,
-   environment variable, UI)? The crate only accepts a caller-provided value.
-3. **Registration failure retry policy**: the current implementation fails
-   closed immediately on any registration transport error, including
-   `Unavailable`. Is that acceptable for the M1 pilot, or should the host
-   retry registration until the deadline?
-4. **Registration response format**: confirm M1 does not require any server
-   registration response bytes beyond transport acceptance
-   (`Result<(), TransportError>`). If a response is expected in M1, its bytes
-   and verification rules must be frozen first.
-5. **Pilot identity provisioning**: confirm that M1 uses fixture/pre-provisioned
-   organization ID, host registration key, seed/org pin and organization key
-   (no live device registration or onboarding flow in M1), consistent with
-   PRD-3 section 16.
-6. **PRD-1 section 6 signing-target wording**: confirm the intended signing
-   target for the nine-element registration payload is the first eight
-   elements (all elements before the signature), and decide whether a PRD
-   erratum is needed for "앞 3원소".
-7. **Multi-organization hosts**: confirm a single `RemoteApprovalChannel`
-   instance is scoped to one organization ID/pin/endpoint and a host with
-   multiple organizations will hold one channel per organization (the
-   revocation tracker is single-channel state).
-8. **Administrator certificate/revocation operations for the pilot**:
-   confirm whether M1 pilots use fixture-provided certificates and revocation
-   lists only, and who owns administrator certificate issuance and
-   revocation-list publication later.
+These questions were resolved by the user's acceptance of option A on
+2026-12-26 (`docs/prd/M2-decision-record.md` D35), using conservative M1
+defaults:
+
+1. **M1 scope reduction: accepted.** The configured external endpoint +
+   transport port + deterministic fixture double is the M1 organization
+   server entity; the production server/HTTP binding moves to a separate
+   follow-up issue. PRD-rest chapter 20 and appendix E were updated, and the
+   #35 scope blocker is accepted in the document record (this decision record
+   does not edit GitHub issue state). No hosted production server is claimed.
+2. **M1 pilot endpoint configuration source: caller/pre-provisioned pilot
+   config.** The host obtains `Endpoint` from the caller or a pre-provisioned
+   pilot configuration; M1 adds no new UI or transport.
+3. **Registration failure retry policy: current fail-closed behavior
+   accepted.** Immediate fail-closed on any registration transport error
+   (including `Unavailable`) is accepted for the M1 pilot.
+4. **Registration response format: transport acceptance only.** M1 does not
+   require registration response bytes beyond `Result<(), TransportError>`.
+5. **Pilot identity provisioning: fixture/pre-provisioned identity.** M1 uses
+   fixture/pre-provisioned organization ID, host registration key, seed/org
+   pin and organization key; there is no live device registration or
+   onboarding flow, consistent with PRD-3 section 16.
+6. **PRD-1 section 6 signing-target wording: first 8 elements for registration.**
+   The 9-element registration payload signs the first eight elements (all
+   elements before the signature); the 4-element polling authentication
+   payload signs its first three elements. The PRD-1 section 6 erratum was
+   applied.
+7. **Multi-organization hosts: one channel per organization.** A
+   `RemoteApprovalChannel` instance is scoped to one organization
+   ID/pin/endpoint; a host with multiple organizations holds one channel per
+   organization.
+8. **Administrator certificate/revocation operations for the pilot: fixture
+   lists.** M1 pilots use fixture-provided administrator certificates and
+   revocation lists only. The owner of later certificate issuance and
+   revocation-list publication remains outside M1 scope and is a follow-up.

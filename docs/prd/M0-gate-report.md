@@ -84,9 +84,9 @@
 - M1 선행 errata [E-05 (#9)](https://github.com/acc0mplish/Rete/issues/9)와 [E-06 (#10)](https://github.com/acc0mplish/Rete/issues/10)는 2026-12-25 완료됐다(PRD-3 M1 번들 의미론·픽스처 코퍼스 형식 동결, 커밋 `473d1d8`, `60d61a4`, `dbe272e`). M0 완료 판정 시점(2026-12-24)에는 열림·미해소였고, `docs/prd/M0-issues.md` 0장에 따라 그 미해소는 M0 완료를 막지 않고 게이트 보고서에 명시만 했다. E-05는 정책 번들 검증·deny 적용([#32](https://github.com/acc0mplish/Rete/issues/32)) 전, E-06은 로컬 감사 저장([#34](https://github.com/acc0mplish/Rete/issues/34)) 전 확정 조건이었고 두 이슈 모두 닫혔다.
 - 로컬 감사 저장과 감사 fail-closed 집행은 M0 완료 시점(2026-12-24)에는 M1 전까지 미성립이었다(G8 공백 명시). M0는 감사 이벤트 타입·대응표와 판정 입력 타입·위험 모듈 `audit_unavailable` fail-closed 판정 인터페이스까지만 고정한다. 실제 감사 저장·fail-closed 연동은 M1 이관이며, M1 이슈 #34(로컬 감사 저장, `crates/airhand-audit`, 커밋 `5e44e3d`, `3d41ef2`) 완료로 해소됐다. M0-07 기준에 따라 M1 감사 저장 전까지 SESSION 2 실물 릴리스는 금지된다. 이 명시는 M1 이관 결정을 뒤집지 않는다.
 
-## 7. CI 게이트 13개 매핑
+## 7. CI 게이트 14개 매핑
 
-`scripts/ci/gates.py`의 M0-19 게이트 분모 13개는 다음과 같이 이 보고서의 증거에 연결된다.
+`scripts/ci/gates.py`의 CI 게이트 분모 14개(M0-19 13개 + 2026-12-26 W4가 canonical CI gate denominator로 승격한 `identity-single-source` 1개)는 다음과 같이 이 보고서의 증거에 연결된다.
 
 | CI 게이트 | 이 보고서 연결 |
 |---|---|
@@ -103,6 +103,7 @@
 | `manifest-seed-strings` | S13, 매니페스트 시드 en/ko 검사 |
 | `sbom` | S13, CycloneDX JSON SBOM 생성·검증 |
 | `ci-budget` | S13·B2, 19셀 first-live CI 보정 기준선·120% 규칙(`BUDGET OK`/`WARN`/`FAIL`) |
+| `identity-single-source` | W4(2026-12-26) 승격, M2-05 식별자 단일 출처 검사(`scripts/ci/check_identity_single_source.py --check --root .`, `scripts/ci/test_identity_single_source.py`) |
 
 ## 8. 로컬 재현 명령과 결과
 
@@ -132,7 +133,7 @@
 | `python3 scripts/ci/m0_gate_report.py --check` | `OK: M0 gate report matches 4장 checklist (6 gates + 14 scope items), blockers recorded, artifacts consistent`, rc 0 | 이 보고서 검증, CI 작업 `python-tests` |
 | `python3 scripts/ci/test_m0_gate_report.py` | 22 tests OK, rc 0 | 보고서 검증기 테스트, CI 작업 `python-tests` |
 | `python3 scripts/ci/ci_budget.py check --baseline docs/ci/budget-baseline.json --history docs/ci/budget-history.json` | `BUDGET OK: cells=19 pass=19 warn=0 fail=0 pending=0`, rc 0 | B2 해소; 보정 기준선 19셀 |
-| `python3 scripts/ci/run_gates.py --list` | 13 gates, rc 0 | M0-19 게이트 분모 |
+| `python3 scripts/ci/run_gates.py --list` | 14 gates, rc 0 (2026-12-26 W4 `identity-single-source` 승격 반영; 최초 M0-19 보고 시점 13 gates) | CI 게이트 분모 |
 
 ## 9. 결론
 

@@ -17,9 +17,11 @@ perform the rename. It:
     still scanned),
   * classifies ALPN / Noise / pairing / maintained wire and persisted strings
     as frozen (must NOT change) instead of rename targets,
-  * reports unresolved appendix E decision markers (bundle/application ID
-    scheme, server DB filename, audit path, internal identifier exposure, and
-    build signing settings).
+  * reports unresolved appendix E decision markers and recognizes explicit
+    resolved decision markers (bundle/application ID scheme, server DB
+    filename, audit path, internal identifier exposure, and build signing
+    settings). An unresolved marker takes precedence; a row without unresolved
+    markers is resolved and reports its explicit resolution marker when present.
 
 The rename is intentionally not started yet, so remaining airhand occurrences
 are reported as progress and do not fail --check. Missing/unparseable appendix
@@ -802,6 +804,7 @@ class DecisionStatus:
     line: int | None
     status: str  # "unresolved" or "resolved"
     marker: str | None
+    resolution_marker: str | None
     row_text: str | None
 
     def to_json(self) -> dict:
@@ -811,18 +814,38 @@ class DecisionStatus:
             "row": self.spec.row,
             "status": self.status,
             "marker": self.marker,
+            "resolution_marker": self.resolution_marker,
             "line": self.line,
             "text": self.row_text,
         }
 
 
+UNRESOLVED_MARKERS = ("미결", "확인 필요", "확정 필요")
+RESOLVED_MARKERS = (
+    "M2-decision-record.md",
+    "결정 완료",
+    "결정:",
+    "결정 A",
+    "결정 C",
+    "수락됨",
+)
+
+
 def _unresolved_marker(row: AppendixRow) -> str | None:
     text = " ".join((row.current, row.after, row.method))
-    for marker in ("미결", "확인 필요", "확정 필요"):
+    for marker in UNRESOLVED_MARKERS:
         if marker in text:
             return marker
     if row.normalized_target == "내부 식별자" and "노출 여부" in text:
         return "노출 여부 확인"
+    return None
+
+
+def _resolved_marker(row: AppendixRow) -> str | None:
+    text = " ".join((row.current, row.after, row.method))
+    for marker in RESOLVED_MARKERS:
+        if marker in text:
+            return marker
     return None
 
 
@@ -838,17 +861,20 @@ def detect_decisions(rows: list[AppendixRow]) -> list[DecisionStatus]:
                     line=None,
                     status="unresolved",
                     marker="row missing",
+                    resolution_marker=None,
                     row_text=None,
                 )
             )
             continue
         marker = _unresolved_marker(row)
+        resolution_marker = None if marker else _resolved_marker(row)
         statuses.append(
             DecisionStatus(
                 spec=spec,
                 line=row.line,
                 status="unresolved" if marker else "resolved",
                 marker=marker,
+                resolution_marker=resolution_marker,
                 row_text=" | ".join((row.target, row.current, row.after, row.method)),
             )
         )
@@ -1043,6 +1069,11 @@ def render_text(result: PreflightResult) -> str:
             lines.append(
                 f"  - {decision.spec.id} — {decision.spec.description}: "
                 f"UNRESOLVED ({marker}) [{appendix_display}:{decision.line}]"
+            )
+        elif decision.resolution_marker:
+            lines.append(
+                f"  - {decision.spec.id} — {decision.spec.description}: "
+                f"resolved (marker: {decision.resolution_marker}) [{appendix_display}:{decision.line}]"
             )
         else:
             lines.append(

@@ -255,7 +255,7 @@ Constraints {
 - 채널: 호스트가 조직 서버에 승인 요청을 등록하고(기기 등록 키 서명), 관리자는 관리자 앱에서 조직 계정 인증(2FA 포함) 후 승인/거부한다. 호스트는 서버를 2초 간격으로 폴링하며, 60초 안에 응답이 없으면 `approval_denied`로 확정한다. 서버는 요청 내용을 볼 수 있으나 승인 위조는 관리자 서명으로 막는다. 호스트의 등록·폴링은 기기 등록 키 서명으로 인증한다.
 - 서명 대상: 결정값(승인/거부), 승인자 키 ID, 조직 ID, `request_id`, 호스트 기기 등록 키 해시, 세션 ID(호스트 생성 128비트 nonce), 모듈 extension_id, `params_hash`, 만료 시각 전수다. 서명 대상 배열 순서는 나열 순서를 따른다. 호스트는 결정 서명을 검증할 때 이 필드 전수를 자기가 보낸 요청의 값과 대조하고, 하나라도 다르면 승인을 거부한다.
 - 서명 방식: 서명은 Ed25519다. 서명 바이트는 전 서명(승인·인증서·폐기·등록·폴링) 공통으로 도메인 문자열 + 0x00 + CBOR 배열 바이트 길이 접두사(u32 BE) + 서명 원소를 제외하고 배열 헤더를 원소 수에 맞게 다시 쓴 CBOR 배열 바이트다. 검증도 같은 방식으로 수행하며 비정규 인코딩은 거부한다.
-- 서명 위치: 서명은 등록 payload 마지막 원소와 폴링 요청 본문 마지막 원소에 싣는다. 서명 대상 배열은 서명 원소를 제외한 앞 3원소다. 결정 서명은 `[결정값, 승인자 키 ID, 서명 bstr 64]` 구조이며 인증서 공개키로 검증한다. 폴링 인증 payload는 `[request_id, 폴링 nonce bstr 16, 시각 u64(Unix 초), 서명 bstr 64]`이며 기기 등록 키로 서명한다.
+- 서명 위치: 서명은 등록 payload 마지막 원소와 폴링 요청 본문 마지막 원소에 싣는다. 서명 대상 배열은 각 payload에서 서명 원소를 제외한 모든 앞 원소다(2026-12-26 erratum, `M2-decision-record.md` D35). 즉 9원소 등록 payload는 앞 8원소 전부, 4원소 폴링 인증 payload는 앞 3원소를 서명한다. 결정 서명은 `[결정값, 승인자 키 ID, 서명 bstr 64]` 구조이며 인증서 공개키로 검증한다. 폴링 인증 payload는 `[request_id, 폴링 nonce bstr 16, 시각 u64(Unix 초), 서명 bstr 64]`이며 기기 등록 키로 서명한다.
 - 서명 도메인: 승인은 `airhand-approval-v1`(개명 게이트에서 `rete-approval-v1`로 교체, wire 문자열 동결 예외), 폴링은 `airhand-approval-poll-v1`, 등록은 `airhand-approval-register-v1`, 인증서는 `airhand-admin-cert-v1`, 폐기 목록은 `airhand-revocation-v1`이다. 도메인 문자열 교체는 `PRD-rest-categories.md` 부록 E의 서명·파생 도메인 문자열 행으로 관리하며 게이트 후 1개 메이저 동안 이중 수용한다.
 - 필드 타입: 결정값 u8(1=승인, 2=거부), 승인자 키 ID bstr 16, 조직 ID bstr 16, `request_id` bstr 16, 호스트 키 해시 bstr 32(SHA-256), 세션 nonce bstr 16, extension_id u16, `params_hash` bstr 32(SHA-256), 만료 시각 u64(Unix 초)다.
 - 등록 payload: `[request_id, 조직 ID, 호스트 키 해시, 세션 nonce, extension_id, 파라미터 원본 CBOR 맵 바이트, params_hash, 만료, 서명]`이다. 필드 타입은 request_id bstr 16, 조직 ID bstr 16, 호스트 키 해시 bstr 32, 세션 nonce bstr 16, extension_id u16, 파라미터 원본 bstr, params_hash bstr 32, 만료 u64, 서명 bstr 64다. 서버 등록 payload는 서명 조립에 필요한 전 필드를 포함한다.
@@ -640,6 +640,8 @@ Permission 매핑 (동결): 9종 전수 × 플랫폼 축 표가 원본이며, �
 | 매니페스트 서명 배포·검증 실패 | 스키마 필드 없음(서명 없는 매니페스트) | M0–M1 | M2 | 릴리스 파이프라인·설치 프로그램(검증 실패 시 `temporarily_unavailable` 표시·감사) |
 
 소비자 없는 상태로 시드가 동결되는 항목 목록: `settings_schema`, `settings_version`, `data_version`, `migration`, `assets`, `services`, `lifecycle_hooks`, `data_retention`, `shared_data`, `audit_events`, `max_datagram_rate_per_sec`, 그리고 매니페스트 서명 배포·검증 실패(스키마 필드 없음). 이 항목들은 M0 시드에 위 값으로 동결되고 첫 소비 단계 전까지 필드 삭제·의미 변경을 하지 않는다.
+
+- lifecycle_hooks 결정(2026-12-26, `M2-decision-record.md` D7): M1 소비자(`OnEnable`·`OnDisable`·`OnPolicyDeny`)는 pure dispatch와 host 연결로 M1 요구를 충족한 것으로 수락한다. 따라서 61종 seed manifest의 `lifecycle_hooks` 빈 목록은 M1 결정에 따른 상태이며, 현재 프로덕션 dispatch invocation은 0건이다. 실제 seed 선언은 소비 handler가 존재하는 M2-03에서 수행한다(seed·생성 바인딩·드리프트 검사와 프로덕션 invocation 통합 테스트 포함). M4 `OnEntitlementExpire` 소비는 별도로 유지한다.
 
 - 양쪽 역할 모듈은 `media.audio`, `media.mic`, `media.camera`, `input.gamepad`, `display.virtual`, `display.privacy`, `display.extension`, `app.remote`, `session.annotation`, `clipboard.text-image`, `clipboard.files`, `terminal`, `session.direct`이며 이 중 `terminal`·`media.audio`는 Agent 역할도 선언한다(61종 표). 호스트 전용은 `session.view-only`(강등 정책), `session.device-action`, `session.host-mute`다. 로컬 전용(Local 역할)은 `devices.address-book`, `system.update`, `console.web`, `console.tv`다.
 - 순환 금지. `core.capture-encode ↔ codec.riv` 상호 의존은 해소한다: 캡처·인코딩 코어는 코덱 플러그인 인터페이스에만 의존하고, `codec.riv`가 그 인터페이스를 구현하는 쪽으로 단방향화한다. riv가 빠지면 다른 코덱으로 동작한다.

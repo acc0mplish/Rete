@@ -1,13 +1,14 @@
 # M1 게이트 검증 보고서
 
 - 작성일: 2026-12-26
+- 결정 기록 문맥: 2026-12-26 사용자 수락("#35 A안 수락, 나머지 권장안대로 진행해")으로 이 보고서의 M1 최종 판정을 **M1 완료**로 갱신했다. 결정 상세는 `docs/prd/M2-decision-record.md`(D35 #35 A, D7 lifecycle seed A 등), #35 scope는 `docs/prd/M1-approval-org-server-decision.md`(ACCEPTED 2026-12-26)에 기록했으며, 이 문서 갱신 커밋은 코드 동작·CI 증거 스냅샷을 바꾸지 않는다. 프로덕션 승인 서버/HTTP binding은 M1 범위 밖 별도 후속이며 구현 완료로 주장하지 않는다.
 - 기준 스냅샷: `165daa0` (main; `5caab5e`의 M1 profile/enforcement, audit, approval, mic/terminal, lifecycle, HostM1·M2 precondition 수정 위에 `6280276` M2 문서 정합, `49bf3f1` 감사 마이그레이션 잠금·grant 검증·디렉터리 권한 수정, `c5e6893` 대기 승인 완료·감사 fail-closed 효과 수정, `f83c30c` 서버 DB 마이그레이션 시작·롤백 수정, `5c78fab` 마이그레이션 설계 문서 정합, `165daa0` 모바일 업데이트 프로필 선택 배선 반영)
 - 기준 문서: `docs/prd/PRD-3-policy-entitlement.md` 15장(15.1·15.2)·16장 M1 행, `docs/prd/PRD-1-module-foundation.md` 7장 `lifecycle_hooks` 소비자 표, `docs/prd/M0-issues.md` 5장 M1 이관 목록·M0-17 매트릭스 셀·통과 기준, `docs/prd/M0-gate-report.md` 보고 형식
 - 이 문서는 M1 게이트 조건(PRD-3 15장 수용 기준 전부 + agent 빌드 검사 0건 + controller 빌드 검사 0건)과 15장 밖 M1 잔여 항목을 분리해 증거와 공백을 기록한 감사 추적 문서다.
 
 ## 1. 최종 판정
 
-- 최종 판정: **게이트 조건 충족, M1 완료 선언 보류(부분 충족)**. PRD-3 16장 M1 행의 게이트 조건 세 가지(15장 수용 기준 전부 + agent 빌드 검사 0건 + controller 빌드 검사 0건)는 충족됐다. 다만 M1 이관 이슈 [#35](https://github.com/acc0mplish/Rete/issues/35)의 조직 승인 서버 실체 결정 제안이 아직 수용되지 않았고, PRD-1 7장이 M1에 배정한 `lifecycle_hooks` seed 선언이 61종 모두 비어 있어 프로덕션 dispatch invocation이 0건이다. 따라서 M1 단계 완료·통과 선언은 보류한다.
+- 최종 판정: **M1 완료(2026-12-26)**. PRD-3 16장 M1 행의 게이트 조건 세 가지(15장 수용 기준 전부 + agent 빌드 검사 0건 + controller 빌드 검사 0건)를 충족했고(최신 CI run `51929584049`·스냅샷 `165daa0` green), M1 이관 이슈 [#35](https://github.com/acc0mplish/Rete/issues/35)는 A안(설정된 외부 endpoint + `ApprovalTransport` + fixture; 프로덕션 서버·HTTP binding은 M1 범위 밖 별도 후속)으로 수락됐으며, PRD-1 7장 `lifecycle_hooks` seed 선언은 결정 A(M1 dispatch·host 배선으로 M1 충족, 61종 seed 빈 목록 유지, 실제 seed 선언은 M2-03)로 수락됐다. 결정 기록은 `docs/prd/M2-decision-record.md`(D35, D7)이며, 이 판정은 프로덕션 승인 서버가 구현됐다고 주장하지 않는다.
 - 최신 main CI 실행 [run 51929584049](https://github.com/acc0mplish/Rete/actions/runs/51929584049)은 `165daa0` 기준 **success(green)**다. 1차 시도에서 `profile-matrix macOS batch`가 runner 할당 전 취소되어 `gh run rerun 51929584049 --failed`로 2차 시도(attempt 2)를 수행했고, 2차 시도에서 macOS batch를 포함한 모든 작업이 success로 완료됐다.
 - 같은 실행의 `m0-17-final-matrix` 산출물 요약: `cells=19, pass=19, fail=0, not_run=0, deferred_fail=0, gate_cells=6, gate_pass=6, gate_fail=0, gate_not_run=0, gate_status=pass, evidence_status=gate_evidence`.
   - `agent-windows/macos/linux` 3셀 모두 criterion 1–4 pass, `excluded artifacts 0`(이전 보고서의 `core.ui-shell` container 위반 2건 해소).
@@ -24,8 +25,8 @@
 | M1-G2 | agent 빌드 검사 0건 | **충족** | CI run `51929584049` `m0-17-final-matrix`: `agent-windows`·`agent-macos`·`agent-linux` 모두 criterion 1–4 pass, `excluded artifacts 0`. `acbe5f0`이 agent가 실제 컴파일하는 shell 파일을 agent seed/module 소유로 옮기고 `client/src-tauri/src/lib.rs` 등의 공유 root 파일을 shared 경로로 선언했다. 로컬 작업자 보고(macOS agent 셀 0 violations)와 CI macOS 셀 결과가 일치하며, 최종 근거는 3개 OS CI 산출물이다. |
 | M1-G3 | controller 빌드 검사 0건 | **충족** | CI run `51929584049`: `controller-windows`·`controller-macos`·`controller-linux` 모두 criterion 4 pass, `excluded artifacts 0`. host 엔진·terminal/mic 컴파일 제외와 프로필별 macOS Info.plist·headless frontend가 적용됐다. |
 | M1-G4 | 픽스처 기반 검증 명시 | **충족** | PRD-3 16장 M1 행의 "등록·감사 수집이 없으므로 픽스처 기반 검증임을 게이트에 명시한다"를 이 보고서와 `docs/prd/M1-approval-org-server-decision.md`·`docs/prd/M1-host-intake-boundary.md`에 기록했다. 정책·감사·승인은 E-06 코퍼스와 pluggable approval transport·fixture ledger로 검증한다. 실제 조직 서버 등록·감사 수집은 M1 범위 밖이다. |
-| M1-R1 | [#35](https://github.com/acc0mplish/Rete/issues/35) 원격 승인 조직 서버 실체 확정·결정 제안 수용(15장 밖 M1 이관 이슈) | **미해소** | `docs/prd/M1-approval-org-server-decision.md`의 결정 제안(설정된 외부 endpoint + `ApprovalTransport` + fixture, 프로덕션 서버/HTTP binding 보류)은 수용 전이다. 이슈 #35는 열림이고 PRD-rest 20장 조직 서버 실체 항목은 미결이다. |
-| M1-R2 | PRD-1 7장 `lifecycle_hooks` M1 소비자(`OnEnable`·`OnDisable`·`OnPolicyDeny`) seed 선언·프로덕션 dispatch(15장 밖) | **잔여** | pure dispatch(`crates/airhand-module/src/lifecycle.rs`, `crates/airhand-module/tests/lifecycle_hooks.rs`)와 host 토글·정책 deny 연결(`client/src-tauri/src/host/lifecycle.rs`, `host/gate.rs`, `host/terminal/mod.rs`)은 구현됐다. 그러나 61종 seed manifest의 `lifecycle_hooks`가 모두 빈 목록이라(`frozen_seed_manifests_currently_declare_no_m1_lifecycle_hooks`, `production_seed_dispatcher_emits_no_invocation_today`) 현재 프로덕션 dispatch invocation은 0건이다. |
+| M1-R1 | [#35](https://github.com/acc0mplish/Rete/issues/35) 원격 승인 조직 서버 실체 확정·결정 제안 수용(15장 밖 M1 이관 이슈) | **해소(2026-12-26)** | `docs/prd/M1-approval-org-server-decision.md` A안(설정된 외부 endpoint + `ApprovalTransport` + fixture, 프로덕션 서버/HTTP binding은 M1 범위 밖 별도 후속)을 사용자가 수락했다(`M2-decision-record.md` D35). M1 질문 6장의 보수적 기본값도 수락됐다. PRD-rest 20장·appendix E는 갱신됐고, GitHub 이슈 상태는 이 문서가 수정하지 않는다. 프로덕션 서버는 미구현 후속이다. |
+| M1-R2 | PRD-1 7장 `lifecycle_hooks` M1 소비자(`OnEnable`·`OnDisable`·`OnPolicyDeny`) seed 선언·프로덕션 dispatch(15장 밖) | **해소(결정 A, 2026-12-26)** | pure dispatch(`crates/airhand-module/src/lifecycle.rs`, `crates/airhand-module/tests/lifecycle_hooks.rs`)와 host 토글·정책 deny 연결(`client/src-tauri/src/host/lifecycle.rs`, `host/gate.rs`, `host/terminal/mod.rs`)은 구현됐고, 결정 A(`M2-decision-record.md` D7)는 이 dispatch·host 배선으로 M1 요구를 충족한다고 수락했다. 61종 seed manifest의 `lifecycle_hooks` 빈 목록은 결정에 따른 상태이며(`frozen_seed_manifests_currently_declare_no_m1_lifecycle_hooks`, `production_seed_dispatcher_emits_no_invocation_today`) 현재 프로덕션 dispatch invocation은 0건이다. 실제 seed 선언은 handler가 존재하는 M2-03 입력이다. |
 | M1-R3 | M1 내용 중 `airhand-core` 추출·controller 크레이트 분리(PRD-3 16장 M1 행 내용, 게이트 조건 열 외 참고) | **미완·미검증** | `airhand-core` 별도 크레이트와 controller 크레이트 분리는 아직 없다. 게이트 통과 조건 열에는 없으므로 참고 공백으로 기록한다. |
 | M1-R4 | 운영 피드 경계(참고) | **경계 기록** | `HostM1`은 persistent ledger와 정책/승인/consume/expire API를 제공하고 Tauri intake는 fixture/debug 전용으로 게이트했다. 실제 조직 정책·승인 피드/폴링/배포는 M1 fixture 경계 밖이며 in-process host/service 호출자가 seam을 호출해야 한다. |
 
@@ -95,8 +96,8 @@
 
 ### 4.4 rename readiness preflight
 
-- `python3 scripts/ci/check_rename_readiness.py --check` 실제 출력(스냅샷 `165daa0`): `scanned files: 974 (binary skipped: 35)`, `rename-target categories with remaining airhand identifiers: 10/10`, `rename-target occurrences remaining: 8113 across 688 file(s)`, `frozen-wire occurrences (must NOT change): 177 across 14 file(s)`, `unresolved appendix E decisions: 5/5`, `OK: rename readiness preflight passed (--check appendix E parsed, scan completed, rename not started: 8113 rename-target occurrence(s) remain, 5 unresolved decision(s))`.
-- 이전 보고서의 7434/6866·7829 등 과거 수치 대신 현재 스냅샷 `165daa0` 실제 출력 **8113건·미결 5개**를 기록한다. 이 검사기는 preflight/informational이며 개명 게이트 자체는 부록 E 미결 결정과 상표·스토어 확인 전까지 수행하지 않는다.
+- `python3 scripts/ci/check_rename_readiness.py --check` 스냅샷 `165daa0` 보고 시점 실제 출력: `scanned files: 974 (binary skipped: 35)`, `rename-target categories with remaining airhand identifiers: 10/10`, `rename-target occurrences remaining: 8113 across 688 file(s)`, `frozen-wire occurrences (must NOT change): 177 across 14 file(s)`, `unresolved appendix E decisions: 5/5`, `OK: rename readiness preflight passed (--check appendix E parsed, scan completed, rename not started: 8113 rename-target occurrence(s) remain, 5 unresolved decision(s))`.
+- 2026-12-26 결정 기록(`M2-decision-record.md`)·부록 E 마커 갱신 후 실제 출력: `scanned files: 965 (binary skipped: 34)`, `rename-target categories with remaining airhand identifiers: 10/10`, `rename-target occurrences remaining: 8166 across 685 file(s)`, `frozen-wire occurrences (must NOT change): 200 across 15 file(s)`, `unresolved appendix E decisions: 0/5`(5개 모두 `resolved (marker: M2-decision-record.md)`), `OK: rename readiness preflight passed (--check appendix E parsed, scan completed, rename not started: 8166 rename-target occurrence(s) remain, 0 unresolved decision(s))`. occurrence 수는 문서 변경에 따라 변하는 정보성 진행 수치이며, 미결 결정 0개는 결정 기록 반영 결과다. 이 검사기는 preflight/informational이며 개명 게이트 자체는 상표·스토어 확인과 M2-05/M2-E01 선행 조건 전까지 수행하지 않는다.
 
 ## 5. 반영된 M1 수정과 잔여 공백
 
@@ -109,15 +110,16 @@
 - **lifecycle**: `OnEnable`/`OnDisable`/`OnPolicyDeny` pure dispatch와 host 토글·정책 deny 연결, release `panic=unwind`로 sink panic 격리, privacy settings SAVE 락 해제 후 dispatch.
 - **M2 선행**: `client/build-identity.json` 단일 출처, mobile/web resolver·updater plan 메타데이터·심링크/CLI/이미지 검증, identity single-source preflight checker, rename readiness scanner, 서버 DB·감사 경로 마이그레이션 헬퍼, M2 이슈/선행 결정 문서. 스냅샷 `165daa0`까지 `49bf3f1` 감사 마이그레이션 잠금·grant·디렉터리 권한 경화, `c5e6893` 대기 승인 완료·감사 fail-closed 효과 수정, `f83c30c` 서버 DB 마이그레이션 fail-closed 시작·롤백 경화, `165daa0` 모바일 업데이트 프로필 환경 선택 배선이 반영됐다.
 
-### 잔여 공백(게이트 통과·M1 완료 선언 전 해소 필요)
+### 잔여 공백과 해소 상태
 
-1. **#35 결정 수락**: `docs/prd/M1-approval-org-server-decision.md`의 M1 조직 서버 실체 결정 제안(설정된 외부 endpoint + `ApprovalTransport` + fixture, 프로덕션 서버/HTTP binding 보류)에 대한 사용자·제품 수락이 없다. 이슈 #35는 열림이고 PRD-rest 20장은 미결이다. 15장 수용 기준 자체와는 별도 항목이다.
-2. **lifecycle hook seed 선언 부재**: pure dispatch와 host 연결은 구현됐지만 61종 seed manifest의 `lifecycle_hooks`가 모두 비어 있어 현재 프로덕션 dispatch invocation은 0건이다. 실제 hook 소비가 필요하면 manifest seed 선언과 M1 소비자 계약을 함께 갱신해야 한다. 15장 수용 기준 자체와는 별도 항목이다.
+1. **#35 결정 수락 — 해소(2026-12-26)**: `docs/prd/M1-approval-org-server-decision.md` A안(설정된 외부 endpoint + `ApprovalTransport` + fixture, 프로덕션 서버/HTTP binding은 M1 범위 밖 별도 후속)을 사용자가 수락했다. PRD-rest 20장·appendix E를 갱신했으며 GitHub 이슈 상태는 이 문서가 수정하지 않는다. 프로덕션 승인 서버는 미구현 후속이다.
+2. **lifecycle hook seed 선언 — 결정 A로 해소(2026-12-26)**: pure dispatch와 host 연결로 M1 요구를 충족하고, 61종 seed manifest의 `lifecycle_hooks` 빈 목록은 결정에 따른 상태로 수락했다. 실제 hook seed 선언은 handler가 존재하는 M2-03에서 수행한다. 현재 프로덕션 dispatch invocation은 0건이며 이를 완료로 주장하지 않는다.
 3. **운영 피드 경계**: `HostM1`은 persistent ledger와 정책/승인/consume/expire API를 제공하고 Tauri intake는 fixture/debug 전용으로 게이트했다. 실제 조직 정책·승인 피드/폴링/배포는 M1 fixture 경계 밖이며, in-process host/service 호출자가 seam을 호출해야 한다.
 4. **참고 항목**: `airhand-core` 추출·controller 크레이트 분리(게이트 열 외)는 후속 정리 대상이다.
 5. **로컬 테스트 격리 관찰**: 로컬 macOS 병렬 실행에서 `host::gate::tests::module_decision_uses_host_m1_verified_decisions`가 전역 `terminal::set_allowed` 상태 경합으로 1회 실패했다(단독/직렬 재실행 통과, CI Linux 통과). M1 기능 결함은 아니지만 후속 테스트 안정화 항목으로 남긴다.
 
 ## 6. M2 진행에 대한 영향
 
-- M2 확산 착수 전제는 두 파일럿 통과와 `clipboard.files` bulk 검증이다(PRD-3 15·16장). PRD-3 15장 수용 기준과 agent/controller 0건 게이트는 최신 CI run `51929584049`에서 충족됐다. 다만 M1 이관 이슈 #35 결정 제안 수용과 lifecycle seed hook 잔여가 남아 있어 M1 단계 완료 선언과 M2 확산 착수는 보류한다.
-- M2 이슈 분해·부록 E 사전 점검은 `docs/prd/M2-issues.md`, `docs/prd/M2-issue-map.md`, `docs/prd/M2-preconditions.md`, `scripts/ci/check_rename_readiness.py`에 기록했다(현재 readiness preflight 8113건·미결 5개). 개명 게이트 자체는 부록 E 미결 결정과 상표·스토어 확인 전까지 수행하지 않는다.
+- M1은 2026-12-26 완료 판정이다: PRD-3 15장 수용 기준과 agent/controller 0건 게이트는 최신 CI run `51929584049`(스냅샷 `165daa0`)에서 충족됐고, #35 A안과 lifecycle hook 결정 A가 수락됐다. 프로덕션 승인 서버/HTTP binding은 미구현 후속이다.
+- M2 확산 착수 전제는 PRD-3 15장 마지막 단락의 두 파일럿 통과와 `clipboard.files` bulk 검증이다. M2 진입에는 여전히 M2-01의 `clipboard.files` 검증 보고서(예: `docs/prd/M2-01-clipboard-files-report.md`, 미작성)와 M2-E01의 PRD-rest 12·13·17·19장 등 잔여 errata가 필요하다. 상표·스토어 확인은 사용자 소유로 아직 증거가 없으며, M2 rename gate 자체는 상표·스토어 확인과 M2-05/M2-E01 선행 조건 전까지 집행하지 않는다.
+- M2 이슈 분해·결정 기록·부록 E 사전 점검은 `docs/prd/M2-issues.md`, `docs/prd/M2-issue-map.md`, `docs/prd/M2-preconditions.md`, `docs/prd/M2-decision-record.md`, `scripts/ci/check_rename_readiness.py`에 기록했다. 2026-12-26 결정 기록 반영 후 appendix E 미결 결정은 0개이며, rename 대상 occurrence 수는 문서 변경에 따라 변하는 정보성 진행 수치다. readiness preflight는 informational이며 rename gate 자체는 수행하지 않았다.

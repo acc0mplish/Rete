@@ -2,8 +2,9 @@
 """Tests for the M2 rename readiness preflight checker.
 
 Covers positive fixture scans, frozen-string separation, appendix E
-missing/malformed row failures, unresolved decision reporting, exclusions, and
-``--check`` exit-code behavior while the rename is intentionally not started.
+missing/malformed row failures, unresolved decision reporting, explicit
+resolved decision markers, exclusions, and ``--check`` exit-code behavior while
+the rename is intentionally not started.
 """
 from __future__ import annotations
 
@@ -175,7 +176,11 @@ class RepositoryIntegrationTests(RenameReadinessTestBase):
         )
         decisions = {item["id"]: item for item in data["decisions"]}
         self.assertEqual(set(decisions), {spec.id for spec in checker.DECISION_SPECS})
-        self.assertTrue(all(item["status"] in {"unresolved", "resolved"} for item in decisions.values()))
+        self.assertTrue(all(item["status"] == "resolved" for item in decisions.values()))
+        self.assertTrue(
+            all(item["resolution_marker"] for item in decisions.values()),
+            decisions,
+        )
         summary = data["summary"]
         rename_total = sum(
             category["count"]
@@ -184,6 +189,8 @@ class RepositoryIntegrationTests(RenameReadinessTestBase):
         )
         self.assertEqual(rename_total, summary["rename_target_occurrences_remaining"])
         self.assertEqual(summary["appendix_rows_parsed"], 13)
+        self.assertEqual(summary["unresolved_decision_count"], 0)
+        self.assertEqual(summary["unresolved_decision_total"], 5)
 
 
 class FixtureScanTests(RenameReadinessTestBase):
@@ -583,6 +590,51 @@ class AppendixValidationTests(RenameReadinessTestBase):
         self.assertTrue(all(item["marker"] is None for item in data["decisions"]))
         self.assertEqual(data["summary"]["unresolved_decision_count"], 0)
 
+    def test_explicit_resolved_markers_are_recognized(self) -> None:
+        rows = default_rows(unresolved=False)
+        for target in rows:
+            current, after, method = rows[target]
+            rows[target] = (
+                current,
+                after,
+                f"{method} 결정 완료(2026-12-26, docs/prd/M2-decision-record.md)",
+            )
+        root, prd = self.make_fixture(rows=rows)
+        proc, data = self.run_fixture_json(root, prd, "--check", "--fail-on-unresolved")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        decisions = {item["id"]: item for item in data["decisions"]}
+        self.assertTrue(
+            all(item["status"] == "resolved" for item in decisions.values()),
+            decisions,
+        )
+        self.assertEqual(data["summary"]["unresolved_decision_count"], 0)
+        for item in decisions.values():
+            self.assertIn(
+                item["resolution_marker"],
+                {"M2-decision-record.md", "결정 완료"},
+            )
+        text = self.run_script("--root", str(root), "--prd", str(prd), "--check")
+        self.assertEqual(text.returncode, 0, text.stdout + text.stderr)
+        self.assertIn("resolved (marker:", text.stdout)
+        self.assertIn("0/5", text.stdout)
+
+    def test_unresolved_marker_takes_precedence_over_resolution_marker(self) -> None:
+        rows = default_rows(unresolved=True)
+        current, after, method = rows["서버 DB 파일"]
+        rows["서버 DB 파일"] = (
+            current,
+            f"{after} (M2-decision-record.md)",
+            f"{method} 결정 완료",
+        )
+        root, prd = self.make_fixture(rows=rows)
+        proc, data = self.run_fixture_json(root, prd, "--check")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        decisions = {item["id"]: item for item in data["decisions"]}
+        self.assertEqual(decisions["server-db-filename"]["status"], "unresolved")
+        self.assertEqual(decisions["server-db-filename"]["marker"], "미결")
+        self.assertIsNone(decisions["server-db-filename"]["resolution_marker"])
+        self.assertEqual(data["summary"]["unresolved_decision_count"], 5)
+
     def test_partial_decisions_report_only_remaining_markers(self) -> None:
         rows = default_rows(unresolved=True)
         rows["서버 DB 파일"] = ("`airhand.db`", "`rete.db`", "이주 완료")
@@ -704,7 +756,15 @@ class AppendixValidationTests(RenameReadinessTestBase):
         self.assertEqual(by_target["UI·로케일 문자열"].category, "product_name_ui")
         decisions = checker.detect_decisions(parsed.rows)
         self.assertEqual(len(decisions), 5)
-        self.assertTrue(all(decision.status == "unresolved" for decision in decisions))
+        self.assertTrue(all(decision.status == "resolved" for decision in decisions))
+        self.assertTrue(
+            all(decision.resolution_marker for decision in decisions),
+            decisions,
+        )
+        self.assertTrue(
+            all(decision.marker is None for decision in decisions),
+            decisions,
+        )
 
 
 class ClassificationUnitTests(unittest.TestCase):

@@ -7,9 +7,11 @@
 - Status: pure core (`crates/airhand-module/src/entitlement/`), adapter
   (`crates/airhand-entitlement/`), local fixture tool and the desktop client
   P-256 updater's brand/profile/channel/key-id and asset binding checks are
-  implemented. Hosted issuance, pricing, release-workflow wiring for
-  white-label jobs and several client/product integration items remain open,
-  so issue #33 stays open.
+  implemented. Product decisions accepted on 2026-12-26 are recorded in
+  `docs/prd/M2-decision-record.md` (P1-P3, P7, P8, P10; see section 7).
+  Hosted issuance is deferred, and release-workflow wiring for white-label
+  jobs and several client integration items remain open (not implemented), so
+  issue #33 stays open.
 
 ## 1. Product token byte format (M4 decision)
 
@@ -148,8 +150,10 @@ size check cannot bypass the cap.
   or warning-text fields. `WhiteLabelConfig::brand_theme` validates the config
   before returning the theme.
 - White-label builds have no runtime token check (appendix F) and use brand
-  settings as defaults. Whether a white-label build keeps its brand without a
-  token remains an open product decision (PRD-rest chapter 20).
+  settings as defaults. 2026-12-26 accepted decision P2 (`M2-decision-record.md`):
+  a white-label build keeps its brand without a runtime token as a build
+  licence using the embedded brand settings (resolves the PRD-rest chapter 20
+  open question; implementation status unchanged).
 
 ## 4. Brand update key separation and asset binding
 
@@ -207,9 +211,14 @@ adds the brand binding checks on top:
   `AIRHAND_UPDATE_PUBLIC_KEY` and rejects a build setting whose
   `update_signing_key_id` does not match before signing.
 - Remaining for white-label updates: release-workflow per-brand jobs (config
-  file, key secrets, repository/channel selection), brand signing key custody
-  and rotation, and runtime wiring of the build setting's other identifiers
-  and `ui.branding` theme. No hosted service is required.
+  file, key secrets, repository/channel selection), brand signing key rotation
+  implementation, and runtime wiring of the build setting's other identifiers
+  and `ui.branding` theme. Accepted 2026-12-26 P3 sets the M4 target scope to
+  desktop Windows/macOS/Linux `full`/`controller` first with mobile later;
+  P7 records per-brand signing keys separated in release secrets with the
+  manufacturer as custodian. No hosted service is required (P8 defers hosted
+  issuance; M4 uses the local issuance tool plus manual/offline token
+  distribution).
 
 ## 5. Issuance helper (local fixture tool)
 
@@ -235,7 +244,11 @@ airhand-entitlement-tool verify --token <path> --now <unix-sec> \
   verdicts, and non-zero on usage or IO errors. Each subcommand rejects
   unknown flags.
 - This is a local fixture/issuance helper. Hosted issuance, accounts,
-  payment, activation and sales units are not implemented.
+  payment and activation are not implemented. 2026-12-26 accepted decisions:
+  hosted issuance is deferred (P8) with M4 using this local issuance tool plus
+  manual/offline token distribution; the sales unit prioritizes organization
+  (P1); T16 clone resistance uses organization tokens with optional device
+  binding later and defers a strict M4 requirement (P10).
 
 ## 6. Design decisions log
 
@@ -301,26 +314,44 @@ airhand-entitlement-tool verify --token <path> --now <unix-sec> \
   `data-theme-fallback-reason` attributes without changing the existing
   light/dark preference path.
 
-## 7. Open decisions (remain in PRD-rest chapter 20)
+## 7. Decision statuses (2026-12-26 accepted where recorded; implementation separate)
 
-- Pricing and sales unit (organization, device or individual), including the
-  white-label build sales unit.
-- Whether a white-label build keeps its brand without a token (appendix F).
-- Product-token clone resistance / anti-sharing (T16) and whether issuance
-  needs device binding beyond the existing target field.
-- Code-signing certificate owner (customer or manufacturer).
-- App store registration account owner (customer or manufacturer).
-- Supported platform scope for `ui.branding` and white-label builds (desktop
-  only vs mobile; Windows/macOS/Linux and full/controller profiles).
-- Security update support period and post-contract handling, including
-  update channel and signing key retirement.
-- Brand update signing key custody and storage procedure (T28).
-- Hosted issuance/payment/activation service and account flow.
+Accepted decisions are recorded in `docs/prd/M2-decision-record.md`; acceptance
+does not mean the corresponding implementation is done. Items not listed as
+accepted remain open in PRD-rest chapter 20.
+
+- Pricing and sales unit: **accepted P1** — organization-unit first, including
+  white-label builds; detailed pricing remains a product document item.
+- Whether a white-label build keeps its brand without a token: **accepted P2**
+  — yes, embedded brand settings as a build licence with no runtime token.
+- Product-token clone resistance / anti-sharing (T16): **accepted P10** —
+  organization token with optional device binding later; a strict clone
+  resistance requirement is deferred from M4.
+- Code-signing certificate owner: **accepted P4** — manufacturer owner, with
+  customer-branded signing allowed; key material stays out of repo/docs.
+- App store registration account owner: **accepted P5** — manufacturer default
+  with a white-label customer account option.
+- Supported platform scope for `ui.branding` and white-label builds: **accepted
+  P3** — desktop Windows/macOS/Linux `full`/`controller` first, mobile later;
+  existing W4/W14 mobile/web plan wiring remains.
+- Security update support period and post-contract handling: **accepted P6** —
+  minimum support period plus one-major update-channel and signing-key
+  revocation procedure; exact period/contract wording remains in contract and
+  release operations docs.
+- Brand update signing key custody and storage procedure (T28): **accepted P7**
+  — per-brand signing keys separated in release secrets with the manufacturer
+  as custodian; key material is not committed.
+- Hosted issuance/payment/activation service and account flow: **accepted P8**
+  — hosted issuance deferred; M4 uses the local issuance tool
+  (`airhand-entitlement-tool`) plus manual/offline token file distribution.
+  Hosted service is not implemented or claimed built.
 - `lifecycle_hooks` `OnEntitlementExpire` dispatch (PRD-1 consumer-free field
-  table assigns its first consumer to the M4 product checker): the pure-core
-  dispatch interface and tests exist, but the seed `ui.branding` manifest
-  still declares no lifecycle hooks and no runtime module manager consumes the
-  invocations yet. Wiring hook execution and any seed declaration remains
+  table assigns its first consumer to the M4 product checker): **still open /
+  not implemented** — the pure-core dispatch interface and tests exist, but the
+  seed `ui.branding` manifest still declares no lifecycle hooks and no runtime
+  module manager consumes the invocations yet. (The 2026-12-26 M1 lifecycle
+  decision D7 covers M1 `OnEnable`/`OnDisable`/`OnPolicyDeny` seed timing only,
+  not M4.) Wiring hook execution and any seed declaration remains
   client/runtime integration and issue #33 stays open for it.
 - Client integration for M4 acceptance: the desktop and web `appInfo`
   payloads source the product display name, fixed manufacturer, MIT
@@ -331,12 +362,14 @@ airhand-entitlement-tool verify --token <path> --now <unix-sec> \
   reason in `appInfo` and the `ui.branding` settings row; the desktop P-256
   updater enforces brand/profile/channel/key-id and asset trust for embedded
   white-label build settings (base builds unchanged). The build-time
-  white-label loading path is implemented in section 8. Still pending: wiring
-  token distribution, trusted issuer provisioning, organization/device IDs
-  and white-label identifiers into a shipping configuration source (current
+  white-label loading path is implemented in section 8. Accepted P8 fixes the
+  distribution method (local tool, manual/offline token files); **still
+  pending implementation**: trusted issuer provisioning, organization/device
+  IDs and white-label identifiers in a shipping configuration source (current
   desktop inputs are `AIRHAND_ENTITLEMENT_*` environment variables and
   `AIRHAND_WHITE_LABEL_CONFIG`), applying the branded theme palette under an
-  expired/missing token policy, and per-brand release-workflow jobs.
+  expired/missing token policy, and per-brand release-workflow jobs (P3
+  desktop-first scope).
 - The app-info screen shows `brandId`/`defaultServer` when the desktop
   white-label build wiring supplies them; base builds emit both as `null`.
   Base `appInfo` and web console emit `entitlement.state = "absent"` with the
