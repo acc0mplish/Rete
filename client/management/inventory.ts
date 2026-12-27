@@ -28,6 +28,7 @@ import { retiredPath, validRetiredPage } from "./retired.ts";
 import { onboardingPath, validOnboardingPage } from "./onboarding.ts";
 import { receiptHistoryPath, validReceiptPage } from "./receiptHistory.ts";
 import { validServiceAuditSummary } from "./serviceAuditSummary.ts";
+import { groupHealthPath, validGroupHealth } from "./groupHealth.ts";
 
 const API = "/api/management";
 const UNAVAILABLE = { status: 503, code: "unavailable" } as const;
@@ -550,6 +551,16 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     return { ok: false, error: UNAVAILABLE };
   },
   getSession: ({ signal }) => get<ManagementSession>("/me", signal),
+  async getGroupHealth(query, { scopeRevision, signal }) {
+    signal.throwIfAborted();
+    const filters = { ...query };
+    const path = groupHealthPath(filters);
+    if (path === null) return { ok: false, error: { status: 400, code: "invalid-query" } };
+    const result = await get<unknown>(path, signal, scopeRevision, true);
+    if (!result.ok) return result;
+    if (!validGroupHealth(result.data, filters)) return { ok: false, error: UNAVAILABLE };
+    return checkRevision({ ok: true, data: result.data }, scopeRevision);
+  },
   async getServiceAuditSummary({ scopeRevision, signal }) {
     signal?.throwIfAborted();
     const result = await get<unknown>("/service-audit-summary", signal, scopeRevision, true);

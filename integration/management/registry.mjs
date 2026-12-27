@@ -12,6 +12,7 @@ import {
   createEnrollmentReview, reconcileEnrollmentReviews, validEnrollmentCandidates,
 } from './registry/enrollment-review.mjs'
 import { createFeatureStore, reconcileFeatures } from './registry/feature-store.mjs'
+import { readGroupHealth } from './registry/group-health.mjs'
 import { createOnboardingReader } from './registry/onboarding.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
@@ -356,6 +357,9 @@ export function createRegistry(config) {
       },
       onboarding(member, params) {
         return transaction(db, () => readOnboarding(scope(member), params), 'BEGIN')
+      },
+      groupHealth(member, params) {
+        return transaction(db, () => readGroupHealth(scope(member), params, rows, outages), 'BEGIN')
       },
       detail(member, id, includePolicy = false) {
         const { allowed, revision, admin } = scope(member)

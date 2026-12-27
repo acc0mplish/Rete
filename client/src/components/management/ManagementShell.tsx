@@ -22,6 +22,7 @@ import { BatchWatch } from "./BatchWatch.tsx";
 import { ReportWatchAudit } from "./ReportWatchAudit.tsx";
 import { EnrollmentAudit } from "./EnrollmentAudit.tsx";
 import { ServiceAuditSummary } from "./ServiceAuditSummary.tsx";
+import { GroupHealth } from "./GroupHealth.tsx";
 import { OnboardingQueue } from "./OnboardingQueue.tsx";
 import { RetiredInventory } from "./RetiredInventory.tsx";
 import { SelectedVersions } from "./SelectedVersions.tsx";
@@ -118,6 +119,11 @@ interface ShellActions {
 }
 
 type LiveInventory = Inventory<LiveInventoryRequest>;
+type AccessSession = { session: object; report: (error: InventoryError) => void };
+
+export function reportSessionAccessError(current: AccessSession | null, origin: object, failure: InventoryError) {
+  if (current?.session === origin) current.report(failure);
+}
 
 type ManagementShellProps = ShellActions & (
   | { inventory: Inventory; scenario: InventoryScenario; scenarioControls?: ReactNode; blocked?: never }
@@ -241,14 +247,13 @@ function ConsoleSession({
   }, [browse, go, refresh]);
   // Collection errors can arrive after leaving the list, while this session is still active.
   const accessSession = useMemo(() => ({}), [sessionKey, blocked, inventory]);
-  const currentAccess = useRef<{ session: typeof accessSession; report: typeof onClientAccessError } | null>(null);
+  const currentAccess = useRef<AccessSession | null>(null);
   useLayoutEffect(() => {
     currentAccess.current = blocked || sessionKey === null ? null : { session: accessSession, report: onClientAccessError };
     return () => { currentAccess.current = null; };
   }, [accessSession, blocked, onClientAccessError, sessionKey]);
   const onSelectionAccessError = useCallback((failure: InventoryError) => {
-    const current = currentAccess.current;
-    if (current?.session === accessSession) current.report(failure);
+    reportSessionAccessError(currentAccess.current, accessSession, failure);
   }, [accessSession]);
   const logout = () => {
     currentAccess.current = null;
@@ -319,6 +324,11 @@ function ConsoleSession({
               ? <OrganizationView organization={{ kind: "ready", data: account,
                 refreshing: session.kind === "ready" && session.refreshing }} onRetry={refresh}
                 onBrowseClients={onBrowseClients}
+                groupHealth={!previewControls && session.kind === "ready" && !session.refreshing && (
+                  <GroupHealth key={JSON.stringify([sessionKey, refreshVersion])}
+                    inventory={inventory} session={account} onAccessError={onSelectionAccessError}
+                    onBrowseClients={onBrowseClients} />
+                )}
                 receiptHistory={canReadHistory && <ReceiptHistory
                   key={JSON.stringify([sessionKey, refreshVersion])} inventory={inventory}
                   scopeRevision={account.scopeRevision} onAccessError={onSelectionAccessError} />}

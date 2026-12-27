@@ -1,0 +1,78 @@
+.group-health,
+.group-health-controls label {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.group-health-controls,
+.group-health-result,
+.group-health-metrics,
+.group-health-counts,
+.group-health-controls label {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.group-health-controls,
+.group-health-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+
+.group-health-controls,
+.group-health-result {
+  margin-block-start: var(--klic-component-card-spacing-default);
+}
+
+.group-health-controls {
+  align-items: end;
+}
+
+.group-health-controls select {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--klic-component-button-size-sm-height);
+  padding: calc(var(--klic-component-field-spacing-internal) / 2);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-surface);
+  color: var(--klic-component-block-color-text);
+  font: inherit;
+}
+
+.group-health-controls select:focus-visible {
+  outline: 2px solid var(--klic-component-block-color-accent);
+  outline-offset: 2px;
+}
+
+.group-health-controls button,
+.group-health-result button {
+  justify-self: start;
+}
+
+.group-health-result :is(p, dl, dd) {
+  margin: 0;
+}
+
+.group-health-metrics > div {
+  min-inline-size: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+}
+
+.group-health-metrics h3 {
+  margin: 0 0 var(--klic-component-field-spacing-internal);
+  font-size: inherit;
+}
+
+.group-health-counts > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: var(--klic-component-field-spacing-internal);
+}
+
+.group-health-counts dd,
+.group-health-result time {
+  font-variant-numeric: tabular-nums;
+}

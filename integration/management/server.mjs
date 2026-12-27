@@ -26,6 +26,7 @@ const WATCH_BATCHES = `${API}/report-watch-batches`;
 const WATCH_BATCH_DETAIL = `${WATCH_BATCHES}/`;
 const WATCH_BATCH_HISTORY = `${API}/report-watch-history`;
 const SERVICE_AUDIT_SUMMARY = `${API}/service-audit-summary`;
+const GROUP_HEALTH = `${API}/group-health`;
 const ADMIN_DEVICE_ROUTES = [
   [`${API}/report-watches/`, 'reportWatch', 'invalid-watch', reportWatchBody],
   [`${API}/enrollment-reviews/`, 'enrollmentReview', 'invalid-enrollment-review', enrollmentReviewBody],
@@ -174,6 +175,11 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       const member = authorizedMember(auth, registry, req, true);
       if (hasBody(req) || params.size) return rejectRequest(res, 400, 'invalid-query');
       return json(res, 200, registry.serviceAuditSummary(member, params));
+    }
+    if (path === GROUP_HEALTH && req.method === 'GET') {
+      const member = authorizedMember(auth, registry, req, true);
+      if (hasBody(req)) return rejectRequest(res, 400, 'invalid-query');
+      return json(res, 200, registry.groupHealth(member, params));
     }
     if (path.startsWith(REPORT_WATCH_AUDIT)) {
       const id = path.slice(REPORT_WATCH_AUDIT.length);

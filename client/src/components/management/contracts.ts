@@ -773,7 +773,27 @@ export interface ServiceAuditSummary {
   readonly items: readonly ServiceAuditSummaryItem[];
 }
 
+export interface GroupHealthQuery {
+  readonly siteId: string;
+  readonly groupId: string | null;
+}
+
+export interface GroupHealth extends GroupHealthQuery {
+  readonly scopeRevision: ScopeRevision;
+  readonly asOf: string;
+  readonly total: number;
+  readonly unassigned: number;
+  readonly reports: Readonly<Record<
+    "suspended" | "outage" | "pending" | "never" | "delayed" | "longUnreported" | "normal", number
+  >>;
+  readonly versions: Readonly<Record<"below" | "met" | "unknown" | "unconfigured", number>>;
+}
+
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
+  getGroupHealth?(query: GroupHealthQuery, request: {
+    readonly scopeRevision: ScopeRevision;
+    readonly signal: AbortSignal;
+  }): Promise<InventoryResult<GroupHealth>>;
   readonly assign?: Assign;
   getServiceAuditSummary?(request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
@@ -906,6 +926,7 @@ export interface DeviceDetailProps {
 }
 
 export interface OrganizationViewProps {
+  readonly groupHealth?: import("react").ReactNode;
   readonly serviceAuditSummary?: import("react").ReactNode;
   readonly enrollmentAudit?: import("react").ReactNode;
   readonly onboardingQueue?: import("react").ReactNode;
