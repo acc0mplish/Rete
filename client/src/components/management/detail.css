@@ -251,6 +251,11 @@
   background: var(--klic-component-block-color-soft);
 }
 
+.mgmt-detail .mgmt-detail__feature-history h4 {
+  margin: 0 0 var(--klic-component-field-spacing-internal);
+  font-size: inherit;
+}
+
 .mgmt-detail .mgmt-detail__body .mgmt-detail__normal-interval {
   margin-top: var(--klic-component-field-spacing-internal);
   color: var(--klic-component-block-color-success);

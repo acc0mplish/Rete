@@ -1,12 +1,27 @@
+import { validFeatureQuery } from './features.mjs'
 import { requireReportWrite } from './report-write.mjs'
 import { validateReport } from './validation.mjs'
 
 const historyLimit = 20
 
+function readFeatureModules(stored) {
+  if (stored === null) return undefined
+  let modules
+  try {
+    modules = JSON.parse(stored)
+  } catch {
+    return undefined
+  }
+  if (modules === null || typeof modules !== 'object' || Array.isArray(modules)) return undefined
+  const entries = Object.entries(modules).filter(([id, status]) =>
+    typeof status === 'string' && status !== 'unknown' && validFeatureQuery(id, status))
+  return entries.length ? Object.fromEntries(entries) : undefined
+}
+
 function createHistoryWriter(db) {
   const insert = db.prepare(`
-    INSERT INTO report_history (binding, sequence, received_at, os, version)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO report_history (binding, sequence, received_at, os, version, feature_modules)
+    VALUES (?, ?, ?, ?, ?, ?)
   `)
   const prune = db.prepare(`
     DELETE FROM report_history
@@ -16,8 +31,9 @@ function createHistoryWriter(db) {
     )
   `)
   const overflow = db.prepare('SELECT 1 FROM report_history WHERE binding = ? LIMIT 1 OFFSET ?')
-  return (binding, sequence, receivedAt, os, version) => {
-    requireReportWrite(insert.run(binding, sequence, receivedAt, os, version))
+  return (binding, sequence, receivedAt, os, version, modules) => {
+    const featureModules = modules === undefined ? null : JSON.stringify(modules)
+    requireReportWrite(insert.run(binding, sequence, receivedAt, os, version, featureModules))
     prune.run(binding, binding, historyLimit - 1)
     if (overflow.get(binding, historyLimit)) throw new Error('Report history limit exceeded')
   }
@@ -31,6 +47,7 @@ export function reconcileReports(db) {
       received_at TEXT NOT NULL,
       os TEXT NOT NULL,
       version TEXT NOT NULL,
+      feature_modules TEXT,
       PRIMARY KEY (binding, sequence)
     ) STRICT;
     CREATE TRIGGER IF NOT EXISTS report_history_rebind
@@ -45,6 +62,9 @@ export function reconcileReports(db) {
       DELETE FROM report_history WHERE binding = OLD.binding;
     END;
   `)
+  if (!db.prepare('PRAGMA table_info(report_history)').all().some(column => column.name === 'feature_modules')) {
+    db.exec('ALTER TABLE report_history ADD COLUMN feature_modules TEXT')
+  }
 
   // Installation reconciliation clears observations whose previous assignment cannot be verified.
   const latest = db.prepare(`
@@ -73,14 +93,24 @@ export function reconcileReports(db) {
 export function createReports(db) {
   const binding = db.prepare('SELECT binding FROM assignment WHERE id = ? AND site = ? AND generation = ?')
   const recent = db.prepare(`
-    SELECT h.sequence, h.received_at AS receivedAt, h.os, h.version
+    SELECT h.sequence, h.received_at AS receivedAt, h.os, h.version, h.feature_modules
     FROM assignment AS a JOIN report_history AS h ON h.binding = a.binding
     WHERE a.id = ? AND a.site = ? AND a.generation = ?
     ORDER BY h.sequence DESC LIMIT ?
   `)
   return {
     binding: (id, site, generation) => binding.get(id, site, generation)?.binding,
-    recent: (id, site, generation) => recent.all(id, site, generation, historyLimit).map(row => ({ ...row })),
+    recent(id, site, generation, includeFeatures) {
+      const featureHistory = []
+      const recentReports = recent.all(id, site, generation, historyLimit).map(({ feature_modules, ...row }) => {
+        if (includeFeatures) {
+          const modules = readFeatureModules(feature_modules)
+          if (modules) featureHistory.push({ sequence: row.sequence, modules })
+        }
+        return row
+      })
+      return { recentReports, ...(featureHistory.length > 0 && { featureHistory }) }
+    },
     write: createHistoryWriter(db),
   }
 }

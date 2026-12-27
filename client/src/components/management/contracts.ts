@@ -427,6 +427,11 @@ export type PolicyEvidence = {
   readonly "clipboard.text-image": PolicyEvidenceEntry | null;
 };
 
+export interface FeatureHistoryEntry {
+  readonly sequence: number;
+  readonly modules: Readonly<Partial<Record<FeatureId, ReportedFeatureStatus>>>;
+}
+
 export interface DeviceRecord extends DeviceRow {
   readonly policyEvidence?: PolicyEvidence;
   readonly reportControl?: ReportControl;
@@ -449,6 +454,7 @@ export interface DeviceRecord extends DeviceRow {
   readonly history: Observation<readonly { readonly receivedAt: string; readonly summary: string }[]>;
   /** Accepted reports for the current binding, newest sequence first. */
   readonly recentReports?: readonly RecentReport[];
+  readonly featureHistory?: readonly FeatureHistoryEntry[];
   readonly frontendBuild?: FrontendBuild;
   readonly preflight?: PlatformPreflight;
   readonly enrollment?: EnrollmentHistory;

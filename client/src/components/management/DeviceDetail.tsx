@@ -9,20 +9,13 @@ import { PolicyEvidencePanel } from "./PolicyEvidencePanel.tsx";
 import { ReportRecoveryEvidence } from "./ReportRecoveryEvidence.tsx";
 import { formatDeviceTags } from "./tags.ts";
 import { DetailNextStep } from "./DeviceGuidance.tsx";
+import { FeatureHistory, reportedFeatureLabels } from "./FeatureHistory.tsx";
 import "./detail.css";
 
 const missingLabels: Record<Extract<Observation<unknown>, { kind: "missing" }>["reason"], string> = {
   "not-collected": "미수집",
   unsupported: "지원 안 함",
   forbidden: "권한 부족",
-};
-
-const reportedFeatureLabels: Record<ReportedFeatureStatus, string> = {
-  available: "사용 가능으로 보고됨",
-  "not-included": "빌드 미포함",
-  "policy-blocked": "정책 차단",
-  "permission-required": "현장 권한 필요",
-  "not-applicable": "해당 없음",
 };
 
 const reportedFeatureGuidance: Partial<Record<ReportedFeatureStatus, string>> = {
@@ -84,6 +77,11 @@ function reportInterval(report: RecentReport, previous: RecentReport): number | 
   return Number.isFinite(elapsed) && elapsed >= 0 && report.sequence > previous.sequence ? elapsed : null;
 }
 
+function canCompareReports(after: RecentReport, before: RecentReport): boolean {
+  return Number.isSafeInteger(after.sequence) && Number.isSafeInteger(before.sequence)
+    && before.sequence > 0 && reportInterval(after, before) !== null;
+}
+
 function ReportTransitions({ reports }: { reports: readonly RecentReport[] }) {
   const headingId = useId();
   const recent = reports.slice(0, 20);
@@ -95,8 +93,7 @@ function ReportTransitions({ reports }: { reports: readonly RecentReport[] }) {
   for (let index = 1; index < recent.length; index += 1) {
     const after = recent[index - 1];
     const before = recent[index];
-    if (!Number.isSafeInteger(after.sequence) || !Number.isSafeInteger(before.sequence)
-      || before.sequence <= 0 || reportInterval(after, before) === null) continue;
+    if (!canCompareReports(after, before)) continue;
 
     comparable += 1;
     if (before.os !== after.os || before.version !== after.version) {
@@ -421,6 +418,10 @@ export function DeviceDetail({
             />
 
             {recentReports !== undefined && <RecentReports key={id} reports={recentReports} device={device} />}
+            {device.featureHistory !== undefined && (
+              <FeatureHistory history={device.featureHistory} reports={recentReports ?? []}
+                canCompare={canCompareReports} Timestamp={Timestamp} />
+            )}
 
             {showHistory && (
               <section className="mgmt-detail__section">

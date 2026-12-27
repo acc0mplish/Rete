@@ -413,7 +413,7 @@ export function createRegistry(config) {
               capabilities: reportedFeatures?.capabilities ?? [],
               lastError: missing(),
               history: assignments.history(id, asOf, admin),
-              recentReports: reports.recent(id, approved.site, saved.generation),
+              ...reports.recent(id, approved.site, saved.generation, admin),
               ...(reportedFeatures?.frontendBuild && { frontendBuild: reportedFeatures.frontendBuild }),
               ...(reportedPreflight && { preflight: reportedPreflight }),
               ...(recovery && { reportRecovery: recovery }),
@@ -536,8 +536,9 @@ export function createRegistry(config) {
           const { binding } = saved
           const receivedAt = new Date().toISOString()
           requireReportWrite(updateReport.run(body.sequence, body.os, body.version, receivedAt, body.id))
-          reports.write(binding, body.sequence, receivedAt, body.os, body.version)
-          features.write(binding, body.sequence, Object.hasOwn(body, 'features') ? body.features : undefined,
+          const reportedFeatures = Object.hasOwn(body, 'features') ? body.features : undefined
+          reports.write(binding, body.sequence, receivedAt, body.os, body.version, reportedFeatures?.modules)
+          features.write(binding, body.sequence, reportedFeatures,
             Object.hasOwn(body, 'frontendBuild') ? body.frontendBuild : undefined)
           preflight.write(binding, body.sequence, Object.hasOwn(body, 'preflight') ? body.preflight : undefined)
           policyObservations.write(binding, body.sequence,

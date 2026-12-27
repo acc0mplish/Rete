@@ -14,6 +14,7 @@ const viewers = ['a', 'b'].map(site => ({
   id: site, role: 'viewer', label: site, issuer: 'issuer', subject: site, sites: [site],
 }))
 const device = { id, site: 'a', generation: 1, fingerprint, name: 'Office PC' }
+const features = { profile: 'full', modules: { terminal: 'available' } }
 const receivedAt = '2026-01-01T00:00:00.000Z'
 const stale = { status: 409, code: 'invalid-sequence' }
 const forbidden = { status: 403, code: 'forbidden' }
@@ -206,21 +207,29 @@ for (const { name, assignment, observed } of [
 
 test('site moves purge prior bindings even after returning to the original site', t => {
   const { open, sql } = fixture(t)
-  open(registry => accept(registry, report(1)))
+  open(registry => {
+    accept(registry, { ...report(1), features })
+    assert.deepEqual(detail(registry).featureHistory, [{ sequence: 1, modules: features.modules }])
+  })
   for (const [site, sequence] of [['b', 2], ['a', 3]]) {
     open(registry => {
       assert.deepEqual(detail(registry).recentReports, [])
       assert.deepEqual(snapshot(sql).reports, [])
       assert.throws(() => registry.report(fingerprint, report(sequence - 1)), stale)
-      const current = accept(registry, report(sequence))
+      assert.equal(Object.hasOwn(detail(registry), 'featureHistory'), false)
+      const current = accept(registry, { ...report(sequence), features })
       assert.deepEqual(detail(registry).recentReports, [current])
+      assert.deepEqual(detail(registry).featureHistory, [{ sequence, modules: features.modules }])
     }, [{ ...device, site }])
   }
 })
 
 test('retirement purges history and re-enrollment starts with a new history and sequence', t => {
   const { open, sql } = fixture(t)
-  open(registry => accept(registry, report(5)))
+  open(registry => {
+    accept(registry, { ...report(5), features })
+    assert.deepEqual(detail(registry).featureHistory, [{ sequence: 5, modules: features.modules }])
+  })
   open(registry => {
     assert.throws(() => detail(registry), { status: 404, code: 'not-found' })
     assert.deepEqual(snapshot(sql).reports, [])
@@ -228,8 +237,10 @@ test('retirement purges history and re-enrollment starts with a new history and 
   open(registry => {
     assert.deepEqual(detail(registry).recentReports, [])
     assert.throws(() => registry.report(fingerprint, report(6)), forbidden)
-    const current = accept(registry, report(1, 2), replacement)
+    assert.equal(Object.hasOwn(detail(registry), 'featureHistory'), false)
+    const current = accept(registry, { ...report(1, 2), features }, replacement)
     assert.deepEqual(detail(registry).recentReports, [current])
     assert.deepEqual(snapshot(sql).reports.map(row => row.sequence), [1])
+    assert.deepEqual(detail(registry).featureHistory, [{ sequence: 1, modules: features.modules }])
   }, [{ ...device, generation: 2, fingerprint: replacement }])
 })

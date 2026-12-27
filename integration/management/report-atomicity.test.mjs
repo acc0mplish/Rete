@@ -17,6 +17,7 @@ const evidence = {
     session: 'wayland', capture: 'approval-required', input: 'unknown' },
   policyObservation: { terminal: { version: 7, local: 'allow', effective: 'approval_required' } },
 }
+const changedEvidence = { ...evidence, features: { ...features, modules: { terminal: 'policy-blocked' } } }
 const buildEvidence = { preflight: evidence.preflight, policyObservation: evidence.policyObservation, frontendBuild }
 const evidenceTables = ['report_features', 'report_frontend_build', 'report_preflight', 'report_policy_observation']
 const observedTables = [
@@ -67,7 +68,7 @@ function snapshot(f) {
   }
 }
 
-function exerciseRollback(t, inject, optional = evidence, error = Error) {
+function exerciseRollback(t, inject, optional = changedEvidence, error = Error) {
   const f = fixture(t)
   for (let sequence = 1; sequence <= 20; sequence++) {
     assert.deepEqual(f.submit(sequence, evidence), { accepted: true })
@@ -77,6 +78,9 @@ function exerciseRollback(t, inject, optional = evidence, error = Error) {
   const before = snapshot(f)
   assert.equal(before.watch.state, 'waiting')
   assert.equal(before.rows.report_history.length, 20)
+  assert.deepEqual(before.detail.featureHistory, before.detail.recentReports.map(({ sequence }) => ({
+    sequence, modules: features.modules,
+  })))
   assert.equal(before.rows.report_recovery[0].sequence, 20)
   assert.deepEqual(before.rows.report_watch_audit.map(row => row.state), ['waiting'])
   inject(f.inspect)
@@ -92,6 +96,13 @@ function exerciseRollback(t, inject, optional = evidence, error = Error) {
   assert.deepEqual(after.detail.recentReports.map(row => row.sequence),
     Array.from({ length: 20 }, (_, index) => 21 - index))
   assert.equal(after.rows.report_history.length, 20)
+  const latestModules = optional.features?.modules
+  assert.equal(after.rows.report_history.at(-1).feature_modules,
+    latestModules ? JSON.stringify(latestModules) : null)
+  assert.deepEqual(after.detail.featureHistory, [
+    ...(latestModules ? [{ sequence: 21, modules: latestModules }] : []),
+    ...before.detail.featureHistory.slice(0, 19),
+  ])
   assert.equal(after.rows.report_recovery[0].sequence, 21)
   assert.equal(after.detail.reportRecovery.phase, 'observing')
   assert.equal(after.watch.state, 'received')
@@ -100,7 +111,7 @@ function exerciseRollback(t, inject, optional = evidence, error = Error) {
     [['waiting', null], ['received', 21]])
   assert.deepEqual(evidenceTables.map(table => after.rows[table].map(row => row.sequence)),
     optional === buildEvidence ? [[], [21], [21], [21]] : [[21], [], [21], [21]])
-  assert.throws(() => f.submit(21, optional), stale)
+  assert.throws(() => f.submit(21, evidence), stale)
   assert.deepEqual(snapshot(f), after)
 }
 
@@ -120,7 +131,7 @@ for (const [operation, table] of [
     exerciseRollback(t, db => db.exec(`
       CREATE TRIGGER reject_report_write BEFORE ${operation} ON ${table}
       BEGIN SELECT RAISE(IGNORE); END;
-    `), table === 'report_frontend_build' ? buildEvidence : evidence)
+    `), table === 'report_frontend_build' ? buildEvidence : changedEvidence)
   })
 }
 
@@ -133,7 +144,7 @@ test('deferred foreign key violation at commit rolls back report acceptance', t 
     );
     CREATE TRIGGER reject_report_write AFTER INSERT ON report_watch_audit
     BEGIN INSERT INTO report_test_child VALUES (1); END;
-  `), evidence, { code: 'ERR_SQLITE_ERROR', errcode: 787 })
+  `), changedEvidence, { code: 'ERR_SQLITE_ERROR', errcode: 787 })
 })
 
 test('omitted evidence clears prior rows and permits deletion when already absent', t => {
