@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import type { SiteDiagnostic } from "./contracts.ts";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import type { SiteDiagnostic, SiteReviewAccess } from "./contracts.ts";
+import { SiteReviewPanel } from "./SiteReviewPanel.tsx";
 
 const batchSize = 5;
 const numbers = new Intl.NumberFormat("ko-KR");
@@ -7,10 +8,17 @@ const timestamps = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul", dateStyle: "medium", timeStyle: "short",
 });
 
-export function SiteDiagnostics({ entries }: { readonly entries: readonly SiteDiagnostic[] }) {
+export function SiteDiagnostics({ entries, review }: {
+  readonly entries: readonly SiteDiagnostic[];
+  readonly review?: SiteReviewAccess;
+}) {
   const [visible, setVisible] = useState(batchSize);
+  const [openSite, setOpenSite] = useState<string | null>(null);
+  const reviewId = useId();
   const nextFocus = useRef<number | null>(null);
   const list = useRef<HTMLUListElement>(null);
+  const reviewInventory = review?.inventory;
+  useLayoutEffect(() => { setOpenSite(null); }, [reviewInventory]);
   useLayoutEffect(() => {
     if (nextFocus.current === null) return;
     (list.current?.children.item(nextFocus.current) as HTMLLIElement | null)?.focus();
@@ -25,7 +33,9 @@ export function SiteDiagnostics({ entries }: { readonly entries: readonly SiteDi
   }
 
   return (
-    <details className="rm-site-diagnostics" data-testid="site-diagnostics">
+    <details className="rm-site-diagnostics" data-testid="site-diagnostics" onToggle={event => {
+      if (!event.currentTarget.open) setOpenSite(null);
+    }}>
       <summary data-testid="toggle-diagnostics">
         <strong>사업장 진단</strong>
         <span>영향 사업장 {numbers.format(entries.length)}곳 · 영향 기기 {numbers.format(affected)}대</span>
@@ -52,6 +62,15 @@ export function SiteDiagnostics({ entries }: { readonly entries: readonly SiteDi
                   <p>개별 클라이언트의 마지막 보고 시각과 최근 보고 기록을 확인하세요.</p>
                 </>
               )}
+              {review && <>
+                <button type="button" data-testid="open-site-review" aria-expanded={openSite === entry.site.id}
+                  aria-controls={openSite === entry.site.id ? reviewId : undefined}
+                  aria-label={`${entry.site.label} (${entry.site.id}) 사업장 전체 확인`}
+                  onClick={() => setOpenSite(site => site === entry.site.id ? null : entry.site.id)}>
+                  사업장 전체 확인
+                </button>
+                {openSite === entry.site.id && <SiteReviewPanel site={entry.site} id={reviewId} access={review} />}
+              </>}
             </li>
           ))}
         </ul>

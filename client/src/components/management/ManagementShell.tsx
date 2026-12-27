@@ -597,10 +597,14 @@ function ClientWorkspace({
   const detailEditor = id !== null && detail.kind === "ready" && detail.data.editVersion
     ? editor([detail.data], false) : null;
   const nextCursor = page.kind === "ready" ? page.data.nextCursor : null;
+  const canReview = canAssign && !checking && id === null && !!inventory.getSiteReview && !!inventory.reviewSite;
   return <>
     <div inert={id !== null}>
       <ManagementHome
         filters={filters} scope={account.scope} page={page}
+        siteReview={canReview ? {
+          inventory, scopeRevision: account.scopeRevision, onAccessError: onSelectionAccessError,
+        } : undefined}
         assignmentReceipt={id === null ? receipt : null}
         assignmentEditor={id === null && <>{feedback}{editor(selected, true)}
           {selectionAvailable && selected.length > 100 && <p>최대 100대까지 일괄 편집할 수 있습니다.</p>}

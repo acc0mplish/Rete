@@ -205,6 +205,20 @@ export type InventoryResult<Value> =
   | { readonly ok: true; readonly data: Value }
   | { readonly ok: false; readonly error: InventoryError };
 
+export interface SiteReview {
+  readonly siteId: string;
+  readonly cause: SiteDiagnostic["cause"];
+  readonly affected: number;
+  readonly revision: string;
+  readonly acknowledgedBy: string | null;
+  readonly acknowledgedAt: string | null;
+  readonly owner: string | null;
+  readonly claimedAt: string | null;
+}
+
+export type SiteReviewResult = InventoryResult<SiteReview>
+  | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-review" } };
+
 export type SessionScenario = "anonymous" | "unaffiliated" | "viewer" | "admin";
 
 /** Preview policy only. Real views use permissions returned by getSession. */
@@ -281,6 +295,11 @@ export interface AssignmentReceipt {
 
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
   readonly assign?: Assign;
+  getSiteReview?(siteId: string, request: LiveInventoryRequest & {
+    readonly scopeRevision: ScopeRevision;
+  }): Promise<SiteReviewResult>;
+  reviewSite?(siteId: string, body: { action: "acknowledge" | "claim"; revision: string },
+    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<SiteReviewResult>;
   getReceipt?(operationId: string, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<InventoryResult<AssignmentReceipt>>;
@@ -290,6 +309,12 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     readonly scopeRevision: ScopeRevision;
     readonly device: DeviceRecord;
   }>>;
+}
+
+export interface SiteReviewAccess {
+  readonly inventory: Pick<Inventory, "getSiteReview" | "reviewSite">;
+  readonly scopeRevision: ScopeRevision;
+  readonly onAccessError: (error: InventoryError) => void;
 }
 
 /**
@@ -331,6 +356,7 @@ export interface PageSelection {
  * W3 emits search changes after IME composition. W2 resets the page and fetches.
  */
 export interface ManagementHomeProps {
+  readonly siteReview?: SiteReviewAccess;
   readonly assignmentEditor?: import("react").ReactNode;
   readonly assignmentReceipt?: import("react").ReactNode;
   readonly filters: ClientFilters;

@@ -283,6 +283,25 @@ test("권한 범위에서 사라진 사업장은 진단 목록과 합계에서 �
   assert.doesNotMatch(html, /data-site-id="same-name"|data-testid="more-diagnostics"/);
 });
 
+test("사업장 전체 확인은 리뷰 기능이 제공된 목록에서만 연다", () => {
+  const overrides = { scope: diagnosticScope, page: diagnosticPage };
+  const review = /data-testid="(?:open-site-review|site-review|acknowledge-site|claim-site|reload-site-review)"/g;
+  assert.equal(render(overrides).match(review), null);
+  const html = render({
+    ...overrides,
+    siteReview: {
+      inventory: {
+        async getSiteReview() { throw new Error("render must not query"); },
+        async reviewSite() { throw new Error("render must not write"); },
+      },
+      scopeRevision: page.scopeRevision,
+      onAccessError: noop,
+    },
+  });
+  assert.deepEqual(html.match(review), Array(5).fill('data-testid="open-site-review"'));
+  assert.match(html, /aria-expanded="false"[^>]*>사업장 전체 확인/);
+});
+
 test("조회 실패는 재시도를 제공한다", () => {
   const unavailable = render({ page: { kind: "error", error: { status: 503, code: "unavailable" } } });
   assert.match(unavailable, /목록을 불러오지 못했습니다/);

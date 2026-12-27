@@ -384,7 +384,8 @@ function ClientList(props: ManagementHomeProps) {
             </div>
           )}
           {diagnostics && diagnostics.length > 0 && (
-            <SiteDiagnostics key={JSON.stringify([filters, data.scopeRevision])} entries={diagnostics} />
+            <SiteDiagnostics key={JSON.stringify([filters, data.scopeRevision, props.pagination.number])}
+              entries={diagnostics} review={props.siteReview} />
           )}
           <div className="rm-list-result" role="status">
             <span>조회 결과 <strong>{numbers.format(data.total)}</strong>대</span>

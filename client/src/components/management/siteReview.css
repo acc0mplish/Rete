@@ -1,0 +1,19 @@
+.rm-site-review {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  margin-block-start: var(--klic-component-field-spacing-internal);
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-surface);
+}
+
+.rm-site-review :is(h3, dl, dd) { margin: 0; }
+.rm-site-review h3 { font-size: var(--klic-component-text-body-font-size); }
+.rm-site-review dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: calc(var(--klic-component-field-spacing-internal) / 2) var(--klic-component-field-spacing-internal);
+}
+.rm-site-review dt { color: var(--klic-component-block-color-muted); }
+.rm-site-review button { justify-self: start; }
