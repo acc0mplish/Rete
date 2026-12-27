@@ -233,7 +233,111 @@ test("renders the newest three accepted reports separately from classification h
   assert.ok(html.includes(recentReports[0].version));
   assert.match(html, /report-second.*report-third/);
   assert.doesNotMatch(html, /report-fourth/);
+  assert.match(html, /report-third<\/dd><dt>이전 보고 수신 시각<\/dt><dd><time datetime="2026-12-27T00:04:00Z"[^>]*>[^<]+<\/time><\/dd><dt>수신 간격<\/dt><dd>60초<\/dd>/i);
   assert.match(html, /<h3>분류 변경 이력<\/h3>.*담당자 변경/);
+});
+
+function renderReportHistory(overrides: Partial<DeviceRecord>) {
+  return render({ detail: {
+    kind: "ready",
+    refreshing: false,
+    data: {
+      ...device,
+      reportState: "normal",
+      collectionOutage: null,
+      lastReportAt: observedAt,
+      ...overrides,
+    },
+  } }).match(/data-testid="recent-reports".*?<\/section>/)?.[0] ?? "";
+}
+
+const latestReport = { ...recentReports[0], receivedAt: observedAt };
+const normalIntervalMessage = /최근 2회 수신 간격 정상/;
+
+test("classifies exact interval boundaries and suppresses delay labels during collection outages", () => {
+  for (const [seconds, delay] of [
+    [0, null],
+    [180, null],
+    [180.001, "180초 초과"],
+    [900, "180초 초과"],
+    [900.001, "900초 초과"],
+  ] as const) {
+    const previousReport = {
+      ...recentReports[1],
+      receivedAt: new Date(Date.parse(observedAt) - seconds * 1000).toISOString(),
+    };
+    const reports = [latestReport, previousReport];
+    const html = renderReportHistory({ recentReports: reports });
+    assert.ok(html.includes(`<dt>수신 간격</dt><dd>${seconds}초`), String(seconds));
+    assert.equal(html.match(/(?:180|900)초 초과/)?.[0] ?? null, delay);
+    assert.equal(normalIntervalMessage.test(html), seconds <= 180);
+    assert.match(html, /<dt>수신 간격<\/dt><dd>비교 자료 없음/);
+
+    const outage = renderReportHistory({ recentReports: reports, collectionOutage: device.collectionOutage });
+    assert.ok(outage.includes(`<dt>수신 간격</dt><dd>${seconds}초`), String(seconds));
+    assert.doesNotMatch(outage, /(?:180|900)초 초과|최근 2회 수신 간격 정상/);
+  }
+});
+
+test("rejects invalid timestamps, time reversals and non-increasing report sequences", () => {
+  const previousReport = { ...recentReports[1], receivedAt: observedAt };
+  for (const reports of [
+    [{ ...latestReport, receivedAt: "invalid" }, previousReport],
+    [latestReport, { ...previousReport, receivedAt: "invalid" }],
+    [latestReport, { ...previousReport, receivedAt: "2026-12-27T00:00:01Z" }],
+    [latestReport, { ...previousReport, sequence: 9 }],
+    [latestReport, { ...previousReport, sequence: latestReport.sequence }],
+  ]) {
+    const html = renderReportHistory({ recentReports: reports });
+    assert.match(html, /<dt>수신 간격<\/dt><dd>비교 불가/);
+    assert.doesNotMatch(html, normalIntervalMessage);
+  }
+});
+
+test("rejects calendar rollovers in either receipt and in the latest reception confirmation", () => {
+  const latest = { ...latestReport, receivedAt: "2026-03-01T00:01:00Z" };
+  const previous = { ...recentReports[1], receivedAt: "2026-03-01T00:00:00Z" };
+  const rollover = "2026-02-29T00:01:00.000Z";
+  for (const reports of [
+    [{ ...latest, receivedAt: rollover }, previous],
+    [latest, { ...previous, receivedAt: "2026-02-29T00:00:00Z" }],
+  ]) {
+    const html = renderReportHistory({ recentReports: reports, lastReportAt: latest.receivedAt });
+    assert.ok(html.includes("<dt>수신 간격</dt><dd>비교 불가"));
+    assert.doesNotMatch(html, normalIntervalMessage);
+    assert.doesNotMatch(html, /2026-02-29/);
+  }
+  const html = renderReportHistory({ recentReports: [latest, previous], lastReportAt: rollover });
+  assert.ok(html.includes("<dt>수신 간격</dt><dd>60초"));
+  assert.doesNotMatch(html, normalIntervalMessage);
+});
+
+test("accepts leap day UTC receipts with and without milliseconds", () => {
+  const html = renderReportHistory({
+    recentReports: [
+      { ...latestReport, receivedAt: "2024-02-29T00:01:00.125Z" },
+      { ...recentReports[1], receivedAt: "2024-02-29T00:00:00Z" },
+    ],
+    lastReportAt: "2024-02-29T00:01:00.125Z",
+  });
+  assert.ok(html.includes("<dt>수신 간격</dt><dd>60.125초"));
+  assert.match(html, normalIntervalMessage);
+});
+
+test("requires a normal current report state and matching latest reception for interval confirmation", () => {
+  const reports = [latestReport, { ...recentReports[1], receivedAt: "2026-12-26T23:59:00Z" }];
+  for (const overrides of [
+    { recentReports: [latestReport] },
+    { reportState: "delayed" },
+    { lastReportAt: null },
+    { lastReportAt: "2026-12-27T00:00:01Z" },
+  ] satisfies Partial<DeviceRecord>[]) {
+    const html = renderReportHistory({ recentReports: reports, ...overrides });
+    assert.ok(html);
+    assert.doesNotMatch(html, normalIntervalMessage);
+  }
+  assert.match(renderReportHistory({ recentReports: reports, lastReportAt: "2026-12-27T00:00:00.000Z" }),
+    normalIntervalMessage);
 });
 
 test("distinguishes absent and empty report history and allows viewers to see accepted reports", () => {

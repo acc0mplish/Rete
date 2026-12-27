@@ -205,6 +205,17 @@
   background: var(--klic-component-block-color-soft);
 }
 
+.mgmt-detail .mgmt-detail__body .mgmt-detail__normal-interval {
+  margin-top: var(--klic-component-field-spacing-internal);
+  color: var(--klic-component-block-color-success);
+  font-weight: var(--klic-component-heading-font-weight);
+}
+
+.mgmt-detail .mgmt-detail__interval-delay {
+  color: var(--klic-component-block-color-warning);
+  font-weight: var(--klic-component-heading-font-weight);
+}
+
 @media (max-width: 480px) {
   .mgmt-detail .mgmt-detail__header,
   .mgmt-detail .mgmt-detail__body {

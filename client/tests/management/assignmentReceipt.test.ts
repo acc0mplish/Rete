@@ -35,6 +35,7 @@ const operation = {
 const receipt: AssignmentReceipt = {
   operationId: operation.operationId,
   completedAt: "2026-12-27T00:00:00Z",
+  snapshotHash: "8ce40673d6112e0a5f0a9a31a7b6354879f05be86bc94e6d749a1aa7402c576a",
   updated: 1,
   targets: [
     { id: "installation-b", generation: 2, outcome: "unchanged" },
@@ -101,6 +102,16 @@ test("renders the submitted order and per-target outcomes without exposing the o
   assert.match(html, /data-testid="receipt-target"><th scope="row">installation-a<\/th><td>1<\/td><td>변경<\/td>/);
   assert.ok(html.indexOf("installation-b") < html.indexOf("installation-a"));
   assert.ok(!html.includes(operation.operationId));
+});
+
+test("shows the full snapshot hash, target count, and outcome counts with all selected by default", () => {
+  const html = render({ kind: "ready", receipt });
+  assert.match(html, /대상 2대/);
+  assert.ok(html.includes(`<code data-testid="receipt-hash">${receipt.snapshotHash}</code>`));
+  assert.match(html, /<label[^>]*>결과 필터<select data-testid="receipt-filter">/);
+  assert.match(html, /<option value="all" selected="">전체 \(2\)<\/option>/);
+  assert.match(html, /<option value="updated">변경 \(1\)<\/option>/);
+  assert.match(html, /<option value="unchanged">동일 \(1\)<\/option>/);
 });
 
 test("offers an explicit check and only enables retry after an unconfirmed response", () => {

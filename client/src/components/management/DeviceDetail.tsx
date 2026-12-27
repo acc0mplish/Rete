@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import { OS_LABELS, REPORT_STATE_LABELS, VERSION_STATE_LABELS } from "./contracts.ts";
-import type { DeviceDetailProps, InventoryError, Observation, RecentReport } from "./contracts.ts";
+import type { DeviceDetailProps, DeviceRecord, InventoryError, Observation, RecentReport } from "./contracts.ts";
 import { formatDeviceTags } from "./tags.ts";
 import "./detail.css";
 
@@ -27,8 +27,15 @@ const timestampFormat = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "UTC",
 });
 
+function parseUtcTimestamp(value: string): number {
+  const instant = Date.parse(value);
+  if (!Number.isFinite(instant)) return NaN;
+  const canonical = new Date(instant).toISOString();
+  return value === canonical || value === canonical.replace(".000Z", "Z") ? instant : NaN;
+}
+
 function Timestamp({ value }: { value: string | null }) {
-  const instant = value === null ? NaN : Date.parse(value);
+  const instant = value === null ? NaN : parseUtcTimestamp(value);
   if (!Number.isFinite(instant) || value === null) return <>기록 없음</>;
   return <time dateTime={value}>{timestampFormat.format(instant)} UTC</time>;
 }
@@ -47,12 +54,25 @@ function ObservationValue<Value>({ observation, render }: {
   );
 }
 
-function RecentReports({ reports }: { reports: readonly RecentReport[] }) {
+const delayedIntervalMs = 180_000;
+const longIntervalMs = 900_000;
+
+function reportInterval(report: RecentReport, previous: RecentReport): number | null {
+  const elapsed = parseUtcTimestamp(report.receivedAt) - parseUtcTimestamp(previous.receivedAt);
+  return Number.isFinite(elapsed) && elapsed >= 0 && report.sequence > previous.sequence ? elapsed : null;
+}
+
+function RecentReports({ reports, device }: { reports: readonly RecentReport[]; device: DeviceRecord }) {
   const [expanded, setExpanded] = useState(false);
   const headingId = useId();
   const listId = useId();
   const canExpand = reports.length > 3;
   const visibleReports = expanded ? reports : reports.slice(0, 3);
+  const [latest, previous] = reports;
+  const latestInterval = latest && previous ? reportInterval(latest, previous) : null;
+  const showNormalInterval = latest && device.reportState === "normal" && !device.collectionOutage
+    && device.lastReportAt !== null && latestInterval !== null && latestInterval <= delayedIntervalMs
+    && parseUtcTimestamp(latest.receivedAt) === parseUtcTimestamp(device.lastReportAt);
 
   return (
     <section className="mgmt-detail__section" data-testid="recent-reports" aria-labelledby={headingId}>
@@ -64,17 +84,33 @@ function RecentReports({ reports }: { reports: readonly RecentReport[] }) {
           <p className="mgmt-detail__muted">
             서버가 수락한 최신 20건까지 표시합니다. 순번 차이만으로 전송 장애를 판단할 수 없습니다.
           </p>
+          {showNormalInterval && <p className="mgmt-detail__normal-interval">최근 2회 수신 간격 정상</p>}
           <ol id={listId} className="mgmt-detail__reports" role="list">
-            {visibleReports.map(({ sequence, receivedAt, os, version }) => (
-              <li key={sequence} data-testid="report-entry">
-                <dl className="mgmt-detail__fields">
-                  <dt>서버 수신 시각</dt><dd><Timestamp value={receivedAt} /></dd>
-                  <dt>순번</dt><dd>{sequence}</dd>
-                  <dt>운영체제</dt><dd>{OS_LABELS[os]}</dd>
-                  <dt>보고 버전</dt><dd>{version}</dd>
-                </dl>
-              </li>
-            ))}
+            {visibleReports.map((report, index) => {
+              const { sequence, receivedAt, os, version } = report;
+              const previousReport = reports[index + 1];
+              const interval = previousReport ? reportInterval(report, previousReport) : null;
+              const delayLabel = interval === null || device.collectionOutage ? null
+                : interval > longIntervalMs ? "900초 초과"
+                : interval > delayedIntervalMs ? "180초 초과" : null;
+              return (
+                <li key={sequence} data-testid="report-entry">
+                  <dl className="mgmt-detail__fields">
+                    <dt>서버 수신 시각</dt><dd><Timestamp value={receivedAt} /></dd>
+                    <dt>순번</dt><dd>{sequence}</dd>
+                    <dt>운영체제</dt><dd>{OS_LABELS[os]}</dd>
+                    <dt>보고 버전</dt><dd>{version}</dd>
+                    <dt>이전 보고 수신 시각</dt>
+                    <dd>{previousReport ? <Timestamp value={previousReport.receivedAt} /> : "기록 없음"}</dd>
+                    <dt>수신 간격</dt>
+                    <dd>
+                      {interval === null ? (previousReport ? "비교 불가" : "비교 자료 없음") : `${interval / 1000}초`}
+                      {delayLabel && <span className="mgmt-detail__interval-delay"> · {delayLabel}</span>}
+                    </dd>
+                  </dl>
+                </li>
+              );
+            })}
           </ol>
           {canExpand && (
             <button type="button" className="mgmt-detail__toggle-reports" data-testid="toggle-reports"
@@ -102,7 +138,7 @@ export function DeviceDetail({
   const reportUncertain = Boolean(outage) || pending;
   const historicalReport = delayed || longUnreported || (reportUncertain && device?.lastReportAt != null);
   const reportAfterConfirmation = outage?.lastConfirmedAt != null && device?.lastReportAt != null
-    && Date.parse(device.lastReportAt) > Date.parse(outage.lastConfirmedAt);
+    && parseUtcTimestamp(device.lastReportAt) > parseUtcTimestamp(outage.lastConfirmedAt);
   const recentReports = device?.recentReports;
   const classificationHistory = recentReports !== undefined || Boolean(device?.editVersion);
   const history = device?.history;
@@ -249,7 +285,7 @@ export function DeviceDetail({
               ) : <p className="mgmt-detail__muted">보고된 기능 없음</p>}
             </section>
 
-            {recentReports !== undefined && <RecentReports key={id} reports={recentReports} />}
+            {recentReports !== undefined && <RecentReports key={id} reports={recentReports} device={device} />}
 
             {showHistory && (
               <section className="mgmt-detail__section">

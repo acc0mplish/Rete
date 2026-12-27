@@ -285,6 +285,7 @@ export type Assign = (body: Assignment, scopeRevision: ScopeRevision, operationI
 export interface AssignmentReceipt {
   readonly operationId: string;
   readonly completedAt: string;
+  readonly snapshotHash: string;
   readonly updated: number;
   readonly targets: readonly {
     readonly id: DeviceId;
