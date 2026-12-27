@@ -33,6 +33,7 @@ import { groupHealthPath, validGroupHealth } from "./groupHealth.ts";
 import { groupChangesPath, validGroupChangesPage } from "./groupChanges.ts";
 import { groupRecoveriesPath, validGroupRecoveriesPage } from "./groupRecoveries.ts";
 import { memberScopesPath, validMemberScopePage } from "./memberScopes.ts";
+import { validAssetLookup } from "./assetLookup.ts";
 
 const API = "/api/management";
 const UNAVAILABLE = { status: 503, code: "unavailable" } as const;
@@ -225,6 +226,16 @@ async function requestSiteReview(
 }
 
 export const inventory: Inventory<LiveInventoryRequest> = {
+  async getAssetLookup(id, { signal, scopeRevision }) {
+    if (typeof id !== "string" || !DEVICE_ID.test(id)) {
+      return { ok: false, error: { status: 400, code: "invalid-query" } };
+    }
+    const params = new URLSearchParams({ device: id });
+    const result = await get<unknown>("/asset-lookup?" + params, signal, scopeRevision, true);
+    if (!result.ok) return result;
+    if (!validAssetLookup(result.data, id)) return { ok: false, error: UNAVAILABLE };
+    return checkRevision({ ok: true, data: result.data }, scopeRevision);
+  },
   ...batchWatchMethods(API, REQUEST_OPTIONS),
   async listWatchBatches(query, { signal, scopeRevision }): Promise<BatchHistoryResult> {
     signal?.throwIfAborted();

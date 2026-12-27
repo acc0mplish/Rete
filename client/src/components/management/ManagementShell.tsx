@@ -7,6 +7,7 @@ import type {
   InventoryScenario, LiveInventoryRequest, LoadState, LoginState, ManagementSession, ScopeRevision,
 } from "./contracts.ts";
 import { AssignmentEditor } from "./AssignmentEditor.tsx";
+import { AssetLookup } from "./AssetLookup.tsx";
 import { AssignmentReceiptView, matchesReceipt } from "./AssignmentReceiptView.tsx";
 import type { ReceiptCheck, ReceiptOperation } from "./AssignmentReceiptView.tsx";
 import { DeviceDetail } from "./DeviceDetail.tsx";
@@ -163,6 +164,7 @@ function ConsoleSession({
   const [contact, setContact] = useState(false);
   const [accessError, setAccessError] = useState<InventoryError | null>(null);
   const [showScenarios, setShowScenarios] = useState(false);
+  const currentAssetAccess = useRef<AccessSession | null>(null);
   const intendedRoute = useRef<string | null>(null);
   const currentBrowse = useRef<{
     account: ManagementSession;
@@ -170,6 +172,7 @@ function ConsoleSession({
   } | null>(null);
   const refresh = useCallback(() => {
     currentBrowse.current = null;
+    currentAssetAccess.current = null;
     setAccessError(null);
     setRefreshVersion(version => version + 1);
   }, []);
@@ -273,9 +276,19 @@ function ConsoleSession({
   const onSelectionAccessError = useCallback((failure: InventoryError) => {
     reportSessionAccessError(currentAccess.current, accessSession, failure);
   }, [accessSession]);
+  const assetAccessSession = useMemo(() => ({}), [account, accessSession, refreshVersion]);
+  useLayoutEffect(() => {
+    currentAssetAccess.current = blocked || !account || session.kind !== "ready" || session.refreshing
+      ? null : { session: assetAccessSession, report: onSelectionAccessError };
+    return () => { currentAssetAccess.current = null; };
+  }, [account, assetAccessSession, blocked, onSelectionAccessError, session]);
+  const onAssetAccessError = useCallback((failure: InventoryError) => {
+    reportSessionAccessError(currentAssetAccess.current, assetAccessSession, failure);
+  }, [assetAccessSession]);
   const logout = () => {
     currentBrowse.current = null;
     currentAccess.current = null;
+    currentAssetAccess.current = null;
     intendedRoute.current = null;
     setAccessError({ status: 401, code: "unauthenticated" });
     go(LOGIN, true);
@@ -343,6 +356,11 @@ function ConsoleSession({
               ? <OrganizationView organization={{ kind: "ready", data: account,
                 refreshing: session.kind === "ready" && session.refreshing }} onRetry={refresh}
                 onBrowseClients={onBrowseClients}
+                assetLookup={!blocked && !previewControls && account.principal.role === "admin" &&
+                  session.kind === "ready" && !session.refreshing && inventory.getAssetLookup && (
+                    <AssetLookup key={JSON.stringify(["AssetLookup", sessionKey, refreshVersion])}
+                      inventory={inventory} session={account} onAccessError={onAssetAccessError} />
+                  )}
                 memberScopes={!blocked && !previewControls && account.principal.role === "admin" &&
                   session.kind === "ready" && !session.refreshing && inventory.listMemberScopes && (
                     <MemberScopes key={JSON.stringify(["MemberScopes", sessionKey, refreshVersion])}

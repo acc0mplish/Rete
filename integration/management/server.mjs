@@ -18,6 +18,7 @@ import {
 
 const API = '/api/management';
 const REPORT_READINESS = `${API}/report-readiness`;
+const ASSET_LOOKUP = `${API}/asset-lookup`;
 const RECEIPTS = `${API}/assignment-receipts`;
 const RECEIPT_DETAIL = `${RECEIPTS}/`;
 const REPORT_CONTROLS = `${API}/report-controls/`;
@@ -331,6 +332,10 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     }
     if (req.method !== 'GET') return fail(res, 404, 'not-found');
     if (path === '/' || path.startsWith('/assets/')) return serveStatic(path, ui, res);
+    if (path === ASSET_LOOKUP) {
+      const member = authorizedMember(auth, registry, req, true);
+      return json(res, 200, registry.assetLookup(member, params));
+    }
     if (path === `${API}/retired`) {
       const member = authorizedMember(auth, registry, req, true);
       if (!validEnrollmentQuery(params, false)) return fail(res, 400, 'invalid-query');

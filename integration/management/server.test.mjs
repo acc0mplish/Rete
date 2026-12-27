@@ -2409,3 +2409,126 @@ test('member scope HTTPS GET authenticates before parsing and isolates revisions
     db.close();
   }
 });
+
+test('asset lookup HTTPS GET requires a current human administrator and commits every successful read audit', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, id: 'admin', subject: 'fixture-admin', role: 'admin', sites: [] };
+  config.members.push(admin);
+  const site = ' 서울 + 연구 & 개발 ';
+  config.sites.push({ id: site, label: 'Site' });
+  config.plannedAssets = [{ id: 'Asset_1', name: 'Planned asset', site }];
+  const previous = createRegistry(config);
+  let staleRevision;
+  try {
+    staleRevision = previous.me(admin).scopeRevision;
+  } finally {
+    previous.close();
+  }
+
+  const members = new Map([
+    ['test=admin', admin], ['test=viewer', viewer],
+    ['test=wrong-issuer', { ...admin, issuer: 'fixture-other-issuer' }],
+    ['test=wrong-subject', { ...admin, subject: 'fixture-other-subject' }],
+  ]);
+  const server = await startServer(config, {
+    createAuth: () => ({ member: req => members.get(req.headers.cookie) ?? null }),
+    createRegistry,
+  });
+  t.after(() => server.close());
+  const ca = await readFile(config.tls.deviceCa);
+  const route = API + '/asset-lookup';
+  const request = ({ path, method = 'GET', cookie = 'test=admin', headers, body }) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path, method,
+    headers: { Host: `console.localhost:${browserPort}`, Cookie: cookie, ...headers },
+  }, body);
+  const sessionRevision = async cookie => {
+    const response = await request({ path: API + '/me', cookie });
+    assert.equal(response.status, 200);
+    return JSON.parse(response.body).scopeRevision;
+  };
+  const revision = await sessionRevision('test=admin');
+  const viewerRevision = await sessionRevision('test=viewer');
+  assert.notEqual(revision, staleRevision);
+  const send = ({
+    query = 'device=Asset_1', scopeRevision = revision, cookie, method, headers, body,
+  } = {}) => request({
+    path: `${route}?${query}`, method, cookie, body,
+    headers: { ...(scopeRevision === null ? {} : { 'X-Rete-Scope-Revision': scopeRevision }), ...headers },
+  });
+
+  const db = new DatabaseSync(config.db);
+  try {
+    const table = 'asset_lookup_audit';
+    const audit = () => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row }));
+    assert.deepEqual(db.prepare(`PRAGMA table_info(${table})`).all().map(row => [row.name, row.type, row.notnull]), [
+      ['organization_id', 'TEXT', 1], ['actor_hash', 'TEXT', 1],
+      ['recorded_at', 'TEXT', 1], ['returned_count', 'INTEGER', 1],
+    ]);
+    assert.equal(db.prepare('SELECT strict FROM pragma_table_list WHERE name = ?').get(table).strict, 1);
+    assert.throws(() => db.prepare(`INSERT INTO ${table} VALUES (?, ?, ?, 2)`)
+      .run('org', 'fixture-actor', '2026-01-01T00:00:00.000Z'), /CHECK constraint failed/);
+
+    const bearer = { Authorization: `Bearer ${'a'.repeat(64)}` };
+    for (const cookie of ['test=missing', 'test=admin']) {
+      expectError(await send({ cookie, headers: bearer }), 401, 'unauthenticated');
+    }
+    expectError(await send({ cookie: 'test=missing' }), 401, 'unauthenticated');
+    expectError(await send({ cookie: 'test=viewer', scopeRevision: viewerRevision }), 403, 'forbidden');
+    for (const cookie of ['test=wrong-issuer', 'test=wrong-subject']) {
+      expectError(await send({ cookie }), 403, 'forbidden');
+    }
+    for (const scopeRevision of [null, staleRevision, [revision, revision]]) {
+      expectError(await send({ scopeRevision }), 403, 'forbidden');
+    }
+    expectError(await send({ method: 'POST' }), 404, 'not-found');
+    for (const query of ['', 'device=', 'device=pc1&device=pc1', 'device=pc1&generation=1',
+      'device=pc1&extra=x', 'device=pc%2F1', 'device=pc1%0A']) {
+      expectError(await send({ query }), 400, 'invalid-query');
+    }
+    for (const headers of [{ 'Content-Length': 2 }, { 'Transfer-Encoding': 'chunked' }]) {
+      expectError(await send({ headers, body: '{}' }), 400, 'invalid-request');
+    }
+    assert.deepEqual(audit(), []);
+
+    const expectFailedReads = async () => {
+      for (const query of ['device=Asset_1', 'device=asset_1']) {
+        expectError(await send({ query }), 503, 'unavailable');
+      }
+      assert.deepEqual(audit(), []);
+    };
+    for (const action of ["RAISE(ABORT, 'fixture failure')", 'RAISE(IGNORE)']) {
+      db.exec(`CREATE TRIGGER asset_lookup_fault BEFORE INSERT ON ${table} BEGIN SELECT ${action}; END`);
+      await expectFailedReads();
+      db.exec('DROP TRIGGER asset_lookup_fault');
+    }
+    db.exec(`
+      CREATE TABLE asset_lookup_parent (id INTEGER PRIMARY KEY);
+      CREATE TABLE asset_lookup_child (parent INTEGER
+        REFERENCES asset_lookup_parent(id) DEFERRABLE INITIALLY DEFERRED);
+      CREATE TRIGGER asset_lookup_fault AFTER INSERT ON ${table}
+      BEGIN INSERT INTO asset_lookup_child VALUES (1); END;
+    `);
+    await expectFailedReads();
+    assert.deepEqual(db.prepare('SELECT * FROM asset_lookup_child').all(), []);
+    db.exec('DROP TRIGGER asset_lookup_fault');
+
+    for (const [id, record] of [
+      ['Asset_1', { kind: 'planned', siteId: site, name: 'Planned asset' }],
+      ['asset_1', null],
+    ]) {
+      const response = await send({ query: `device=${id}` });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers['cache-control'], 'no-store');
+      const result = JSON.parse(response.body);
+      assert.equal(new Date(result.asOf).toISOString(), result.asOf);
+      assert.deepEqual(result, { scopeRevision: revision, asOf: result.asOf, id, record });
+      const last = audit().at(-1);
+      assert.equal(last.recorded_at, result.asOf);
+      assert.equal(last.organization_id, config.organization.id);
+    }
+    assert.deepEqual(audit().map(row => row.returned_count), [1, 0]);
+  } finally {
+    db.close();
+  }
+});

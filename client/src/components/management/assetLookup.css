@@ -1,0 +1,17 @@
+.asset-lookup-result dl {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.asset-lookup-result dt {
+  font-weight: var(--klic-component-heading-font-weight);
+}
+
+.asset-lookup-result dd,
+.asset-lookup :is(p, dl) {
+  margin: 0;
+}
+
+.asset-lookup-result bdi {
+  white-space: pre-wrap;
+}

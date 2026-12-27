@@ -876,7 +876,38 @@ export interface MemberScopePage extends Omit<MemberScopeQuery, "cursor"> {
   readonly nextCursor: string | null;
 }
 
+export type AssetRecord =
+  | { readonly kind: "planned"; readonly siteId: string; readonly name: string }
+  | {
+    readonly kind: "active";
+    readonly siteId: string;
+    readonly name: string;
+    readonly generation: number;
+    readonly lastReportAt: string | null;
+    readonly suspended: boolean;
+    readonly collectionOutage: boolean;
+    readonly event: "registered" | "baseline" | "moved" | "replaced" | "reactivated";
+    readonly recordedAt: string;
+  }
+  | {
+    readonly kind: "retired";
+    readonly siteId: string;
+    readonly generation: number;
+    readonly retiredAt: string;
+  };
+
+export interface AssetLookup {
+  readonly scopeRevision: ScopeRevision;
+  readonly asOf: string;
+  readonly id: string;
+  readonly record: AssetRecord | null;
+}
+
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
+  getAssetLookup?(id: string, request: {
+    readonly scopeRevision: ScopeRevision;
+    readonly signal: AbortSignal;
+  }): Promise<InventoryResult<AssetLookup>>;
   listMemberScopes?(query: MemberScopeQuery, request: {
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;
@@ -1030,6 +1061,7 @@ export interface DeviceDetailProps {
 }
 
 export interface OrganizationViewProps {
+  readonly assetLookup?: import("react").ReactNode;
   readonly memberScopes?: import("react").ReactNode;
   readonly siteReviewQueue?: import("react").ReactNode;
   readonly groupHealth?: import("react").ReactNode;

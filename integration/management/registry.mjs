@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { createAssetLookup, reconcileAssetLookup } from './registry/asset-lookup.mjs'
 import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
 import { createBatchHistory, reconcileBatchHistory } from './registry/batch-history.mjs'
 import { createBatchWatch, reconcileBatchWatch } from './registry/batch-watch.mjs'
@@ -169,6 +170,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcileServiceAuditSummary(db)
     const bindings = reconcileEnrollmentReviews(db, config.organization.id, plannedAssets, enrollmentCandidates)
     reconcileEnrollmentAudit(db)
+    reconcileAssetLookup(db)
     return bindings
   })
 }
@@ -317,6 +319,9 @@ export function createRegistry(config) {
     }
 
     return {
+      assetLookup: createAssetLookup({
+        db, organizationId: organization.id, scope, transact, devices, plannedAssets, outages, findBound, inScope,
+      }),
       memberScopes: createMemberScopes({ db, organizationId: organization.id, members, scope, transact }),
       serviceAuditSummary: createServiceAuditSummary({ db, organizationId: organization.id, scope, transact }),
       ...createServiceInventory({ ...serviceScope, targets }),
