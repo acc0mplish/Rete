@@ -82,11 +82,15 @@ function authorizedMember(auth, registry, req, admin = false) {
   return member;
 }
 
-function validRetiredQuery(params) {
+const ONBOARDING_STAGES = new Set(['planned', 'awaiting', 'suspended']);
+
+function validEnrollmentQuery(params, onboarding) {
   const seen = new Set();
   for (const [key, value] of params) {
-    if (!['q', 'site', 'cursor'].includes(key) || seen.has(key) || !value ||
-        (key === 'q' && !validId(value))) return false;
+    if (!value || seen.has(key)) return false;
+    if (key === 'q' ? !validId(value)
+      : key === 'stage' ? !onboarding || !ONBOARDING_STAGES.has(value)
+      : key !== 'site' && key !== 'cursor') return false;
     seen.add(key);
   }
   return true;
@@ -177,10 +181,11 @@ function browserRoutes(auth, registry, ui, origin, serviceInventory) {
     }
     if (req.method !== 'GET') return fail(res, 404, 'not-found');
     if (path === '/' || path.startsWith('/assets/')) return serveStatic(path, ui, res);
-    if (path === `${API}/retired`) {
+    if (path === `${API}/retired` || path === `${API}/onboarding`) {
       const member = authorizedMember(auth, registry, req, true);
-      if (!validRetiredQuery(params)) return fail(res, 400, 'invalid-query');
-      return json(res, 200, registry.retired(member, params));
+      const onboarding = path === `${API}/onboarding`;
+      if (!validEnrollmentQuery(params, onboarding)) return fail(res, 400, 'invalid-query');
+      return json(res, 200, onboarding ? registry.onboarding(member, params) : registry.retired(member, params));
     }
     if (path === RECEIPTS) {
       const member = authorizedMember(auth, registry, req, true);

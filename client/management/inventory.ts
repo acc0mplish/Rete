@@ -1,12 +1,13 @@
 import type {
   AssignmentReceipt, ClientPage, ClientQuery, DeviceRecord, Inventory, InventoryError, InventoryResult,
-  LiveInventoryRequest, ManagementSession, PolicyPreviewResult, ReceiptPage, ReportControlResult, RetiredPage, ScopeRevision,
-  SiteReview, SiteReviewResult,
+  LiveInventoryRequest, ManagementSession, OnboardingPage, PolicyPreviewResult, ReceiptPage, ReportControlResult,
+  RetiredPage, ScopeRevision, SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
 import { validDetailReportControl, validReportControl } from "./reportControl.ts";
 import { validPolicyPreview } from "./policyPreview.ts";
 import { validReportModePage } from "./reportMode.ts";
 import { retiredPath, validRetiredPage } from "./retired.ts";
+import { onboardingPath, validOnboardingPage } from "./onboarding.ts";
 import { receiptHistoryPath, validReceiptPage } from "./receiptHistory.ts";
 
 const API = "/api/management";
@@ -306,6 +307,15 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     return { ok: false, error: UNAVAILABLE };
   },
   getSession: ({ signal }) => get<ManagementSession>("/me", signal),
+  async listOnboarding(query, { signal, scopeRevision }) {
+    const result = await get<OnboardingPage>(onboardingPath(query), signal, scopeRevision);
+    if (!result.ok) return result;
+    const revision = result.data?.scopeRevision;
+    if (typeof revision === "string" && revision.trim() !== "" && revision !== scopeRevision) {
+      return { ok: false, error: FORBIDDEN };
+    }
+    return validOnboardingPage(result.data, query) ? result : { ok: false, error: UNAVAILABLE };
+  },
   async listRetired(query, { signal, scopeRevision }) {
     const result = await get<RetiredPage>(retiredPath(query), signal, scopeRevision);
     if (!result.ok) return result;

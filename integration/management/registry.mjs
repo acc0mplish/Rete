@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
 import { createEnrollmentReader, readEnrollmentBindings, reconcileEnrollment } from './registry/enrollment.mjs'
 import { createFeatureStore, reconcileFeatures } from './registry/feature-store.mjs'
+import { createOnboardingReader } from './registry/onboarding.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
 import { createPolicyObservations, reconcilePolicyObservations } from './registry/policy-observation.mjs'
@@ -184,6 +185,7 @@ export function createRegistry(config) {
       WHERE i.active = 1
     `
     const active = db.prepare(bound)
+    const unreported = db.prepare(`${bound} AND i.received_at IS NULL`)
     const findPreviewTargets = db.prepare(`${bound} AND i.id IN (SELECT value FROM json_each(?))`)
     const findBound = db.prepare(`${bound} AND i.id = ?`)
     const updateReport = db.prepare(`
@@ -224,6 +226,8 @@ export function createRegistry(config) {
       })
     }
     const readPage = createPageReader(rows, plannedAssets, outages, versionTargets !== null, features.readStatuses)
+    const readOnboarding = createOnboardingReader(plannedAssets, outages, devices, allowed =>
+      unreported.all().filter(saved => inScope(saved, allowed)))
     const serviceRows = db.prepare(`${bound}
       AND a.site = ? AND a."group" IS NOT NULL AND (? IS NULL OR i.id = ?)
       ORDER BY i.id COLLATE BINARY
@@ -263,6 +267,9 @@ export function createRegistry(config) {
       },
       retired(member, params) {
         return transaction(db, () => readRetired(scope(member), params), 'BEGIN')
+      },
+      onboarding(member, params) {
+        return transaction(db, () => readOnboarding(scope(member), params), 'BEGIN')
       },
       detail(member, id) {
         const { allowed, revision, admin } = scope(member)

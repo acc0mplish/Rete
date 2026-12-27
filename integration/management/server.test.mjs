@@ -431,6 +431,64 @@ test('retired HTTPS route forwards only valid queries from scoped administrators
   assert.deepEqual(Object.fromEntries(params), query);
 });
 
+test('onboarding HTTPS route authorizes before forwarding validated filters', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const ca = await readFile(config.tls.deviceCa);
+  const page = { scopeRevision: 'revision', total: 0, items: [], nextCursor: null };
+  const onboarding = t.mock.fn((_member, params) => {
+    if (params.get('cursor') === 'expired') throw Object.assign(new Error(), { status: 400, code: 'cursor-expired' });
+    return page;
+  });
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member: req => ['admin', 'viewer'].includes(req.headers.cookie) ? { role: req.headers.cookie } : null,
+    }),
+    createRegistry: () => ({
+      me: member => ({ scopeRevision: 'revision', permissions: { organization: member.role === 'admin' } }),
+      onboarding,
+      close() {},
+    }),
+  });
+  t.after(() => server.close());
+  const read = (query, cookie = 'admin', revision = 'revision', extraHeaders = {}) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', method: 'GET',
+    path: `${API}/onboarding${query}`,
+    headers: {
+      Host: `console.localhost:${browserPort}`, Cookie: cookie,
+      ...(revision !== null && { 'X-Rete-Scope-Revision': revision }),
+      ...extraHeaders,
+    },
+  });
+  expectError(await read('?stage=', 'anonymous'), 401, 'unauthenticated');
+  expectError(await read('?stage=', 'viewer'), 403, 'forbidden');
+  expectError(await read('?stage=', 'admin', 'revision', { Authorization: `Bearer ${'a'.repeat(64)}` }),
+    401, 'unauthenticated');
+  for (const revision of [null, 'stale', ['revision', 'revision']]) {
+    expectError(await read('?stage=', 'admin', revision), 403, 'forbidden');
+  }
+  for (const query of [
+    '?stage=', '?stage=unknown', '?stage=Planned', '?stage=planned&%73tage=awaiting',
+    '?q=', '?q=%C3%A9', `?q=${'x'.repeat(65)}`, '?q=pc1&q=pc2',
+    '?site=', '?site=a&site=b', '?cursor=', '?cursor=a&cursor=b', '?limit=20',
+  ]) {
+    expectError(await read(query), 400, 'invalid-query');
+  }
+  assert.equal(onboarding.mock.callCount(), 0);
+
+  for (const stage of [null, 'planned', 'awaiting', 'suspended']) {
+    const query = { q: 'Pc_1', site: '서울 + &', cursor: 'opaque+/=', ...(stage && { stage }) };
+    const response = await read('?' + new URLSearchParams(query));
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(response.body), page);
+    const [member, params] = onboarding.mock.calls.at(-1).arguments;
+    assert.deepEqual(member, { role: 'admin' });
+    assert.ok(params instanceof URLSearchParams);
+    assert.deepEqual(Object.fromEntries(params), query);
+  }
+  assert.equal(onboarding.mock.callCount(), 4);
+  expectError(await read('?cursor=expired'), 400, 'cursor-expired');
+});
+
 test('assignment history HTTPS route authorizes before validating its query', async t => {
   const { config, browserPort } = await serverFixture(t);
   const ca = await readFile(config.tls.deviceCa);
