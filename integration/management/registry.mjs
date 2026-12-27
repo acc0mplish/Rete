@@ -5,6 +5,7 @@ import { createEnrollmentReader, readEnrollmentBindings, reconcileEnrollment } f
 import { createFeatureStore, reconcileFeatures } from './registry/feature-store.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
+import { createPreflightStore, reconcilePreflight } from './registry/preflight-store.mjs'
 import { reconcileReceipts } from './registry/receipts.mjs'
 import { createReports, reconcileReports } from './registry/reports.mjs'
 import { createRetiredReader } from './registry/retired.mjs'
@@ -102,6 +103,7 @@ function reconcile(db, config, sites, outages) {
     reconcileAssignments(db, config.devices)
     reconcileEnrollment(db, enrollmentBefore)
     reconcileFeatures(db)
+    reconcilePreflight(db)
     reconcileReceipts(db)
     reconcileReports(db)
     reconcileReviews(db, sites, outages)
@@ -157,6 +159,7 @@ export function createRegistry(config) {
     const assignments = createAssignments(db, startup, devices, findActive)
     const reports = createReports(db)
     const features = createFeatureStore(db, devices)
+    const preflight = createPreflightStore(db)
     const readEnrollment = createEnrollmentReader(db)
     const readRetired = createRetiredReader(db)
     const bound = `
@@ -238,6 +241,7 @@ export function createRegistry(config) {
           const outage = outages.get(approved.site)
           const missing = () => ({ kind: 'missing', reason: 'not-collected', observedAt: null })
           const reportedFeatures = features.read(id, approved.site, approved.generation, saved.sequence)
+          const reportedPreflight = preflight.read(id, approved.site, saved.generation, saved.sequence)
           return {
             scopeRevision: revision,
             device: {
@@ -250,6 +254,7 @@ export function createRegistry(config) {
               history: assignments.history(id, asOf, admin),
               recentReports: reports.recent(id, approved.site, saved.generation),
               ...(reportedFeatures?.frontendBuild && { frontendBuild: reportedFeatures.frontendBuild }),
+              ...(reportedPreflight && { preflight: reportedPreflight }),
               ...(admin && { enrollment: readEnrollment(id, saved.generation, allowed) }),
             },
           }
@@ -283,6 +288,7 @@ export function createRegistry(config) {
           reports.write(binding, body.sequence, receivedAt, body.os, body.version)
           features.write(binding, body.sequence, Object.hasOwn(body, 'features') ? body.features : undefined,
             Object.hasOwn(body, 'frontendBuild') ? body.frontendBuild : undefined)
+          preflight.write(binding, body.sequence, Object.hasOwn(body, 'preflight') ? body.preflight : undefined)
           return { accepted: true }
         })
       },

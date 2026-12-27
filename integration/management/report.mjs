@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { readFrontendBuild } from './build-manifest.mjs';
+import { probePlatform, validatePreflightProbe } from './probe-platform.mjs';
 import { validFeatures } from './registry/features.mjs';
 
 const reportPath = '/api/management/reports';
@@ -148,6 +149,8 @@ export async function runReporter(config, {
   if (once) signal.throwIfAborted();
   const url = validateConfig(config);
   const { id, generation, state } = config;
+  const preflightProbe = Object.hasOwn(config, 'preflightProbe')
+    ? await validatePreflightProbe(config.preflightProbe) : undefined;
   const hasFrontendManifest = Object.hasOwn(config, 'frontendManifest');
   let features;
   if (Object.hasOwn(config, 'features')) {
@@ -179,6 +182,8 @@ export async function runReporter(config, {
         const body = { id, generation, sequence, os, version };
         if (features) body.features = features;
         if (frontendBuild) body.frontendBuild = frontendBuild;
+        if (preflightProbe) body.preflight = await probePlatform(os, preflightProbe);
+        if (signal.aborted) break;
         await send(url, { ca, cert, key }, body, signal);
       } catch (error) {
         if (signal.aborted) break;

@@ -116,7 +116,15 @@
 - 모듈별 제한 정보 전송에 별도로 동의한 경우에만 시험용 `report.json`에 `features`를 추가한다. 합성 설정 예시는 `{"profile":"controller","modules":{"terminal":"policy-blocked","core.host":"not-applicable"}}`이다. 값은 설정 작성자가 입력하며 설치된 앱의 실제 빌드, 정책, 현장 권한을 자동 확인하지 않는다. 보고 값은 원격 제어를 승인하거나 실행하지 않는다.
 - `features`에는 `profile`과 `modules`만 허용한다. 프로필은 `full`, `controller`, `agent` 중 하나다. `modules`에는 `terminal`, `clipboard.text-image`, `core.host` 중 하나 이상을 지정한다. 상태는 `available`, `not-included`, `policy-blocked`, `permission-required` 중 하나다. `controller`의 `core.host`는 생략하거나 `not-applicable`만 지정할 수 있다. 잘못된 값은 순번 저장 전에 거부한다. 한 번 시작한 보고 도구는 시작 시 검증한 복사본을 사용하므로 설정을 바꾸려면 재시작한다.
 - Vite 웹 빌드의 모듈 엔트리 포함 여부를 보내려면 `report.json`에 `"frontendManifest": "/절대경로/module-chunks.json"`을 추가한다. `features`와 동시에 설정할 수 없다. 보고 도구는 순번을 저장하기 전에 최대 1 MiB의 일반 파일을 UTF-8 JSON으로 한 번 읽고 스키마 버전 1과 모듈 선언을 검증한다. 파일을 바꾼 경우 재시작한다.
-- 보고는 `frontendBuild`에 `profile`과 불리언 `terminal`, `clipboard`만 담는다. 두 값은 터미널과 텍스트·이미지 클립보드 엔트리의 포함 여부다. `agent`의 터미널은 헤드리스 진입점이다. 이 값으로 네이티브 앱 설치 상태, 서명, 화면 제공 여부나 원격 실행 권한을 확인할 수 없다. 두 선택 설정을 모두 생략하면 기본 본문으로 전송한다.
+- 보고는 `frontendBuild`에 `profile`과 불리언 `terminal`, `clipboard`만 담는다. 두 값은 터미널과 텍스트·이미지 클립보드 엔트리의 포함 여부다. `agent`의 터미널은 헤드리스 진입점이다. 이 값으로 네이티브 앱 설치 상태, 서명, 화면 제공 여부나 원격 실행 권한을 확인할 수 없다.
+- 설치 전 점검을 보내려면 `report.json`에 `"preflightProbe": {"directory": "/private", "requiredMiB": 2048}`를 추가한다. `directory`는 공간을 확인할 볼륨에 있는 기존 디렉터리의 절대 경로다. Windows에서는 예를 들어 JSON 문자열 `"C:\\ProgramData"`를 쓴다. `requiredMiB`는 1~1048576 사이의 정수다. 순번을 저장하기 전에 설정을 검증한다. `preflightProbe`는 `features` 또는 `frontendManifest`와 함께 쓸 수 있다. 선택 설정을 모두 생략하면 기본 5필드만 전송한다.
+- 보고 도구는 전송마다 지정 디렉터리의 가용 공간을 측정해 `preflight.space`를 `enough`, `insufficient`, `unknown` 중 하나로 보낸다. 요구 공간과 보고 도구의 아키텍처도 보낸다. Linux 세션은 `XDG_SESSION_TYPE`이 정확히 `x11` 또는 `wayland`일 때만 보고한다. 앱 권한, 서비스, 설치 범위 등 현장 확인이 필요한 항목은 `unknown`이다. 디렉터리 경로, 가용 바이트, 원본 환경변수는 전송하지 않는다.
+
+기존 순번 상태를 쓰는 설치 전 점검 단발 실행 예시
+
+```sh
+node integration/management/report.mjs "$TEST_DIR/report.json" --once
+```
 
 ### 3.3 IdP 설정 (시험용 W6)
 

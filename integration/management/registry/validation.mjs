@@ -1,4 +1,5 @@
 import { validFeatures } from './features.mjs'
+import { validPreflight } from './preflight.mjs'
 
 const idPattern = /^[A-Za-z0-9_-]{1,64}$/
 const reportFields = ['id', 'generation', 'sequence', 'os', 'version']
@@ -60,10 +61,12 @@ function validFrontendBuild(value) {
 export function validReportEvidence(body) {
   const hasFeatures = Object.hasOwn(body, 'features')
   const hasFrontendBuild = Object.hasOwn(body, 'frontendBuild')
+  const hasPreflight = Object.hasOwn(body, 'preflight')
   return !(hasFeatures && hasFrontendBuild) &&
-    Reflect.ownKeys(body).length === reportFields.length + Number(hasFeatures) + Number(hasFrontendBuild) &&
+    Reflect.ownKeys(body).length === reportFields.length + Number(hasFeatures) + Number(hasFrontendBuild) + Number(hasPreflight) &&
     (!hasFeatures || validFeatures(body.features)) &&
-    (!hasFrontendBuild || validFrontendBuild(body.frontendBuild))
+    (!hasFrontendBuild || validFrontendBuild(body.frontendBuild)) &&
+    (!hasPreflight || validPreflight(body.os, body.preflight))
 }
 
 export function validateReport(body) {

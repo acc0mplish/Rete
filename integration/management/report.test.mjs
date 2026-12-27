@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import { chmod, link, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { rootCertificates } from 'node:tls';
 import { test } from 'node:test';
+import { probePlatform } from './probe-platform.mjs';
 import { parseArgs, runReporter, sendReport } from './report.mjs';
 
 async function fixture(t) {
@@ -251,6 +252,85 @@ test('invalid frontend manifests leave reporter state and lock untouched', async
   }
   await assert.rejects(stat(config.state), { code: 'ENOENT' });
   await assert.rejects(stat(config.state + '.lock'), { code: 'ENOENT' });
+});
+
+test('invalid preflight probe settings leave state and lock untouched', async (t) => {
+  const config = await fixture(t);
+  const directory = dirname(config.state);
+  const valid = { directory, requiredMiB: 1 };
+  const invalid = [
+    undefined, null, [], {}, { ...valid, extra: true },
+    ...['relative', config.cert, join(directory, 'missing'), null].map((path) => ({ ...valid, directory: path })),
+    ...[0, 1.5, 1048577, '1', NaN].map((requiredMiB) => ({ ...valid, requiredMiB })),
+  ];
+  for (const preflightProbe of invalid) {
+    await assert.rejects(runReporter({ ...config, preflightProbe }, {
+      once: true, init: true, send: assert.fail,
+    }), /Invalid reporter preflightProbe configuration/);
+  }
+  await assert.rejects(stat(config.state), { code: 'ENOENT' });
+  await assert.rejects(stat(config.state + '.lock'), { code: 'ENOENT' });
+});
+
+test('preflight probes use available blocks and emit only the platform fields', async () => {
+  const config = { directory: '/local-volume', requiredMiB: 1 };
+  const readSpace = async (path, options) => {
+    assert.equal(path, config.directory);
+    assert.deepEqual(options, { bigint: true });
+    return { bavail: 256n, bsize: 4096n };
+  };
+  assert.deepEqual(await probePlatform('windows', config, { arch: 'x64', session: 'x11', readSpace }), {
+    arch: 'x64', requiredMiB: 1, space: 'enough',
+    install: 'unknown', service: 'unknown', tray: 'unknown', session: 'unknown',
+  });
+  assert.deepEqual(await probePlatform('macos', config, {
+    arch: 'arm64', readSpace: async () => ({ bavail: 255n, bsize: 4096n, bfree: 256n }),
+  }), { arch: 'arm64', requiredMiB: 1, space: 'insufficient', screen: 'unknown', input: 'unknown' });
+  for (const [session, expected] of [['x11', 'x11'], ['wayland', 'wayland'], ['tty', 'unknown']]) {
+    assert.deepEqual(await probePlatform('linux', config, {
+      arch: 'riscv64', session, readSpace: async () => { throw new Error('unavailable'); },
+    }), {
+      arch: 'other', requiredMiB: 1, space: 'unknown',
+      session: expected, capture: 'unknown', input: 'unknown',
+    });
+  }
+});
+
+test('preflight is refreshed per send and coexists with either optional evidence field', async (t) => {
+  const config = await fixture(t);
+  const directory = join(dirname(config.state), 'probe');
+  await mkdir(directory);
+  const preflightProbe = { directory, requiredMiB: 1048576 };
+  const features = { profile: 'full', modules: { terminal: 'available' } };
+  await runReporter({ ...config, preflightProbe, features }, {
+    once: true, init: true,
+    send: async (_url, _tls, body) => {
+      assert.deepEqual(body.features, features);
+      assert.equal(body.preflight.requiredMiB, 1048576);
+      assert.ok(['enough', 'insufficient'].includes(body.preflight.space));
+    },
+  });
+
+  const frontendManifest = join(dirname(config.state), 'module-chunks.json');
+  await writeFile(frontendManifest, JSON.stringify(buildManifest('full')));
+  const controller = new AbortController();
+  const reports = [];
+  await runReporter({ ...config, preflightProbe, frontendManifest }, {
+    signal: controller.signal,
+    wait: async () => rm(directory, { recursive: true }),
+    send: async (_url, _tls, body) => {
+      reports.push(body);
+      if (reports.length === 2) controller.abort();
+    },
+    onError: (error) => { throw error; },
+  });
+  assert.equal(reports.length, 2);
+  assert.ok(['enough', 'insufficient'].includes(reports[0].preflight.space));
+  assert.deepEqual(reports[1].preflight, { ...reports[0].preflight, space: 'unknown' });
+  for (const body of reports) {
+    assert.deepEqual(body.frontendBuild, { profile: 'full', terminal: true, clipboard: true });
+    assert.ok(!JSON.stringify(body).includes(directory));
+  }
 });
 
 test('pre-canceled once fails without reserving a sequence', async (t) => {
