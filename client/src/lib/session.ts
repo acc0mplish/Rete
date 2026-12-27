@@ -21,6 +21,7 @@
 // * 防窥模式（Windows、macOS 被控端）：新建桌面时可按设备请求开启。实际状态由对方整台电脑共享，
 //   断线重连时带上本次的开关，不用它覆盖设备偏好；
 // * 音画同步（可选）：按采集时间把画面推迟到与声音对齐后再解码显示，见 avsync.ts（也在 Worker 里）。
+import { BUILD_PROFILE, EXCLUDED_MODULE_IDS } from "virtual:rete-module-routes";
 import {
   api,
   toProblem,
@@ -31,6 +32,7 @@ import {
   type Command,
   type DisplayInfo,
   type InputEvent,
+  type ModifierMode,
   type MouseMode,
   type Problem,
   type QualitySettings,
@@ -65,6 +67,10 @@ import { ConnectionAttempt } from "./connection-attempt";
 import { extensionResolution, oriented, validVirtualLayout, type ExtensionChoice, type Orientation } from "./connection-form";
 import { watchLocalScreen } from "./local-screen";
 import { RemoteInput } from "./input";
+import {
+  effectiveModifierSwap, isModifierHost, isModifierMode, modifierControllerPlatform, modifierModulesAvailable,
+  MODIFIER_BUILD_ENABLED,
+} from "./modifier-mode";
 import { t } from "./i18n";
 import type { Cursor, CursorShape } from "./cursor";
 import type { ShortcutMode } from "./keyboard-lock";
@@ -154,6 +160,13 @@ const GIVE_UP = new Set<Problem["kind"]>([
 const NO_SERVER = new Set<Problem["kind"]>(["notConnected", "serverLost", "serverUnreachable", "consoleLost"]);
 /** 不盖住其他提示，手动关闭后在这个标签里不再弹出。 */
 type TipKind = "awdl" | "windowsToGo" | "audioFailed";
+
+// The source-only session fixtures omit browser imports.
+const modifierEnabled = typeof MODIFIER_BUILD_ENABLED !== "undefined" && MODIFIER_BUILD_ENABLED;
+const modifierController = modifierEnabled
+  && modifierModulesAvailable(BUILD_PROFILE, api.kind, EXCLUDED_MODULE_IDS)
+  ? modifierControllerPlatform(globalThis.navigator)
+  : null;
 
 let nextId = 1;
 
@@ -299,6 +312,7 @@ export class RemoteSession implements GamepadTarget {
   onSettingsChange: ((s: RemoteSession) => void) | null = null;
   /** 按设备记住的偏好，只在对方报告 mac 平台时用于输入 */
   swapCtrlCommand = false;
+  modifierMode?: ModifierMode;
   onInputSettingsChange: ((s: RemoteSession) => void) | null = null;
   onDisplaySettingsChange: ((patch: Pick<SavedDevice, "viewStyle" | "virtualDisplay" | "virtualLayout">) => void) | null = null;
   /** 系统快捷键只对本次连接生效（包括它的独立窗口），不影响其它电脑。 */
@@ -505,6 +519,9 @@ export class RemoteSession implements GamepadTarget {
     });
     this.input = this.newInput(this.screen, (x, y) => this.locate(x, y));
     this.swapCtrlCommand = saved?.swapCtrlCommand ?? false;
+    if (modifierEnabled && isModifierMode(saved?.modifierMode)) {
+      this.modifierMode = saved.modifierMode;
+    }
     // 这台电脑上次用的鼠标模式（不算换：不用告诉谁）。之后用户换了（菜单、快捷键）：告诉对方画不画光标、记下来
     this.input.setMode(mode === "desktop" ? saved?.mouse ?? "auto" : "desktop", false);
     this.audio.onClock = (hostUs, localMs, appliedMs) => this.view.audioClock(hostUs, localMs, appliedMs);
@@ -597,7 +614,7 @@ export class RemoteSession implements GamepadTarget {
       this.applyCursor();
       this.emit();
     };
-    input.shouldSwapCtrlCommand = () => this.hostPlatform === "mac" && this.swapCtrlCommand;
+    input.shouldSwapCtrlCommand = () => this.effectiveModifierSwap;
     input.shouldSyncCapsLock = () => this.hostPlatform === "windows" && !this.application;
     // 让对方"释放所有按键"时它也把手柄放回了原位：之后重新发一遍手柄现在的样子（按着不动的也得告诉它）
     input.onReleaseAll = () => {
@@ -732,6 +749,9 @@ export class RemoteSession implements GamepadTarget {
     }
     this.resume = info.resume;
     // 第一次连上（或者用户信任了新的身份）：记下对方的公钥，之后只认它；配对码用过了
+    if (this.hostKey !== null && this.hostKey !== info.hostKey) {
+      this.modifierMode = undefined;
+    }
     this.hostKey = info.hostKey;
     this.safety = info.safety;
     this.pairing = null;
@@ -2742,6 +2762,35 @@ export class RemoteSession implements GamepadTarget {
 
   sendText(text: string) {
     this.input.sendText(text);
+  }
+
+  get modifierModeAvailable(): boolean {
+    return modifierEnabled
+      && modifierController !== null && this.mode === "desktop" && isModifierHost(this.hostPlatform);
+  }
+
+  get effectiveModifierSwap(): boolean {
+    if (modifierEnabled && this.modifierModeAvailable) {
+      return effectiveModifierSwap(this.modifierMode, modifierController, this.hostPlatform, this.swapCtrlCommand);
+    }
+    return this.hostPlatform === "mac" && this.swapCtrlCommand;
+  }
+
+  get canSetModifierMode(): boolean {
+    if (modifierEnabled && this.modifierModeAvailable && this.canCaptureKeyboard) {
+      const state = store.get();
+      return !state.consoleHidden && state.view === this.id && state.sessions.includes(this);
+    }
+    return false;
+  }
+
+  setModifierMode(mode: ModifierMode) {
+    if (modifierEnabled && this.canSetModifierMode
+      && isModifierMode(mode) && this.modifierMode !== mode) {
+      this.modifierMode = mode;
+      this.onInputSettingsChange?.(this);
+      this.emit();
+    }
   }
 
   setSwapCtrlCommand(enabled: boolean) {

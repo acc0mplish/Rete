@@ -89,9 +89,12 @@ export async function openSession(code: string, settings: QualitySettings, opts:
   store.add(s);
   // 等对方上线的会话在连上时再记。
   if (s.sid !== null) rememberSession(s);
-  s.onConnected = rememberSession;
+  s.onConnected = (session) => {
+    session.onInputSettingsChange = rememberInputSettings(session);
+    rememberSession(session);
+  };
   s.onSettingsChange = rememberQuality;
-  s.onInputSettingsChange = rememberInputSettings;
+  s.onInputSettingsChange = rememberInputSettings(s);
   s.onDisplaySettingsChange = (patch) => setDevices(devices.patchDevice(store.get().devices, s, patch));
 }
 
@@ -176,7 +179,7 @@ export async function loadDevices() {
   });
   // 读的时候控制台里可能已经记下了新连上的（很少见）：合在一起
   const now = store.get().devices;
-  const merged = list ? devices.sortDevices([...now, ...list.filter((d) => !now.some((x) => devices.sameDevice(x, d)))]) : now;
+  const merged = list ? devices.mergeLoadedDevices(now, list) : now;
   store.setDevices(merged.slice(0, devices.MAX_DEVICES), list !== null);
   if (list && now.length > 0) saveDevices();
 }
@@ -195,7 +198,7 @@ function saveDevices() {
     try {
       if (!dirty) return;
       dirty = false;
-      await api.saveDevices(store.get().devices);
+      await api.saveDevices(devices.storageDevices(store.get().devices));
       store.setDevicesSaveFailed(false);
     } catch (e) {
       console.warn("can't save the devices", e);
@@ -249,7 +252,13 @@ function rememberQuality(s: RemoteSession) {
 
 /** 输入偏好按设备记住（只更新已经记下的） */
 function rememberInputSettings(s: RemoteSession) {
-  setDevices(devices.patchDevice(store.get().devices, s, { mouse: s.mouseMode, swapCtrlCommand: s.swapCtrlCommand }));
+  return devices.inputSettingsHandler(
+    s,
+    import.meta.env.VITE_RETE_MODIFIER === "1",
+    () => store.get().devices,
+    (list) => store.setDevices(list),
+    setDevices,
+  );
 }
 
 export const renameDevice = (id: devices.DeviceId, name: string) =>

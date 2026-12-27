@@ -427,6 +427,8 @@ export interface Updates {
   setAutoCheck(on: boolean): Promise<void>;
 }
 
+export type ModifierMode = "strict" | "swap" | "hybrid";
+
 /** "我的设备"里的一台：连接过的电脑（与 Rust 端 devices::Device 对应，保存在 config.toml 的 [[device]] 里） */
 export interface SavedDevice {
   server: string;
@@ -447,6 +449,8 @@ export interface SavedDevice {
   mouse?: MouseMode | null;
   /** 操作这台 Mac 时互换物理 Ctrl 和 Command 键，默认关闭 */
   swapCtrlCommand?: boolean;
+  /** Used only in this process. Never read from or written to the device file. */
+  modifierMode?: ModifierMode;
   /** 新建远程桌面时请求防窥。实际状态、是否允许和防窥方式仍由对方决定。 */
   autoPrivacy?: boolean;
   /** 新建远程桌面时请求静音对方的默认输出，不影响本机播放。 */

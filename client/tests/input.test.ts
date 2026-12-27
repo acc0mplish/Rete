@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RemoteInput, isLockShortcut, physicalCode } from "../src/lib/input.ts";
+import type { ModifierMode } from "../src/lib/api.ts";
+import { effectiveModifierSwap } from "../src/lib/modifier-mode.ts";
 import { ApplicationWindow } from "../src/lib/application-window.ts";
 
 /** 记下注册的事件处理函数，测试里直接调用 */
@@ -148,8 +150,11 @@ function appKeyboard() {
 
 test("本机输入法：拼音和选词按键留在本机，只上屏一次，下一次回车仍发给远端", async () => {
   const { input, field, emit, key, sent } = appKeyboard();
+  let mode: ModifierMode = "strict";
+  input.shouldSwapCtrlCommand = () => effectiveModifierSwap(mode, "windows", "mac", false);
   assert.equal(key("keydown", "KeyN", "Process", { keyCode: 229 }), false);
   emit("compositionstart");
+  mode = "hybrid";
   field.value = "nihao";
   emit("input", { inputType: "insertCompositionText", isComposing: true });
   key("keyup", "KeyN", "n");
@@ -259,12 +264,13 @@ test("Ctrl / Command 按左右互换，开关不改变按住的组合或菜单�
     for (const e of events) if (e.type === "key") sent.push(`${e.code}${e.down ? "+" : "-"}`);
   });
   input.interactive = true;
-  let swap = false;
-  input.shouldSwapCtrlCommand = () => swap;
+  let mode: ModifierMode | undefined;
+  let legacy = false;
+  input.shouldSwapCtrlCommand = () => effectiveModifierSwap(mode, "windows", "mac", legacy);
   const down = (code: string, repeat = false) => fire("keydown", { code, repeat });
   const up = (code: string) => fire("keyup", { code });
   down("ControlLeft");
-  swap = true;
+  mode = "hybrid";
   down("ControlLeft", true); down("MetaLeft"); up("MetaLeft"); up("ControlLeft");
   await Promise.resolve();
   assert.deepEqual(sent.splice(0), ["ControlLeft+", "ControlLeft+", "MetaLeft+", "MetaLeft-", "ControlLeft-"]);
@@ -275,6 +281,11 @@ test("Ctrl / Command 按左右互换，开关不改变按住的组合或菜单�
       assert.deepEqual(sent.splice(0), [remote + side + "+", "KeyC+", "KeyC-", remote + side + "-"]);
     }
   }
+  mode = undefined;
+  legacy = true;
+  down("ControlRight"); up("ControlRight");
+  await Promise.resolve();
+  assert.deepEqual(sent.splice(0), ["MetaRight+", "MetaRight-"]);
   // sendCombo 的键码已经是远端语义，直接入队不能再互换。
   input.enqueue([{ type: "key", code: "MetaLeft", down: true }, { type: "key", code: "MetaLeft", down: false }], true);
   await Promise.resolve();

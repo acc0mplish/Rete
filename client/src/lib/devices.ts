@@ -1,12 +1,30 @@
 // "我的设备"的列表操作（纯函数）。保存在 config.toml 的 [[device]] 里（见 Rust 端 devices.rs），
-// 每次变化都把整个列表交给 api.saveDevices（见 actions.ts）。
-import type { MouseMode, Platform, QualitySettings, ResumeToken, SavedDevice } from "./api";
+// Modifier key mode stays in memory only.
+import type { ModifierMode, MouseMode, Platform, QualitySettings, ResumeToken, SavedDevice } from "./api";
 
 /** 最多保存多少台（与 Rust 端 devices::MAX 相同） */
 export const MAX_DEVICES = 50;
 
 export type DeviceId = Pick<SavedDevice, "server" | "code">;
 export const sameDevice = (a: DeviceId, b: DeviceId) => a.server === b.server && a.code === b.code;
+
+const compatibleHost = (a?: string | null, b?: string | null) => !a || !b || a === b;
+
+function modifierPreference(mode: unknown): Pick<SavedDevice, "modifierMode"> {
+  return mode === "strict" || mode === "swap" || mode === "hybrid" ? { modifierMode: mode } : {};
+}
+
+export function storageDevices(list: SavedDevice[]) {
+  return list.map((device: SavedDevice & { modifier_mode?: unknown }) => {
+    const { modifierMode: _mode, modifier_mode: _nativeMode, ...stored } = device;
+    return stored;
+  });
+}
+
+export function mergeLoadedDevices(current: SavedDevice[], loaded: SavedDevice[]): SavedDevice[] {
+  const incoming = storageDevices(loaded).filter((device) => !current.some((entry) => sameDevice(device, entry)));
+  return sortDevices([...current, ...incoming]);
+}
 
 /** 控制码显示成 "123 456" */
 export const fmtCode = (code: string) => (code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code);
@@ -53,6 +71,7 @@ export function remember(
     quality: seen.quality ?? old?.quality ?? null,
     mouse: seen.mouse ?? old?.mouse ?? null,
     swapCtrlCommand: seen.swapCtrlCommand ?? old?.swapCtrlCommand ?? false,
+    ...modifierPreference(compatibleHost(old?.hostKey, seen.hostKey) ? old?.modifierMode : undefined),
     // 只在用户更改时更新，连接和重连（包括终端、扩展屏）不覆盖。
     autoPrivacy: old?.autoPrivacy ?? false,
     autoHostMute: old?.autoHostMute ?? false,
@@ -70,11 +89,45 @@ export function patchDevice(
   list: SavedDevice[],
   id: DeviceId,
   patch: Partial<Pick<SavedDevice,
-    "alias" | "quality" | "mouse" | "swapCtrlCommand" | "autoPrivacy" | "autoHostMute" | "viewStyle" | "virtualDisplay" | "virtualLayout"
+    "alias" | "quality" | "mouse" | "swapCtrlCommand" | "modifierMode" | "autoPrivacy" | "autoHostMute" | "viewStyle" | "virtualDisplay" | "virtualLayout"
   >>,
 ) {
   if (!list.some((d) => sameDevice(d, id))) return list;
   return list.map((d) => (sameDevice(d, id) ? { ...d, ...patch } : d));
+}
+
+type InputSettings = DeviceId & {
+  hostKey?: string | null;
+  mouseMode: MouseMode;
+  swapCtrlCommand: boolean;
+  modifierMode?: ModifierMode;
+};
+
+// Track selections per session. The mouse and legacy toggle in the device list may come from another session.
+export function inputSettingsHandler(
+  initial: InputSettings,
+  modifierEnabled: boolean,
+  current: () => SavedDevice[],
+  updateMemory: (list: SavedDevice[]) => void,
+  persist: (list: SavedDevice[]) => void,
+) {
+  let previousMode = initial.modifierMode;
+  return (session: InputSettings) => {
+    const list = current();
+    if (modifierEnabled && session.modifierMode !== previousMode) {
+      previousMode = session.modifierMode;
+      const saved = list.find((device) => sameDevice(device, session));
+      const patch = modifierPreference(previousMode);
+      if (saved && patch.modifierMode && compatibleHost(saved.hostKey, session.hostKey)) {
+        updateMemory(patchDevice(list, session, patch));
+      }
+      return;
+    }
+    persist(patchDevice(list, session, {
+      mouse: session.mouseMode,
+      swapCtrlCommand: session.swapCtrlCommand,
+    }));
+  };
 }
 
 /** 重命名：和对方的设备名一样、或者清空，就是不另起名字 */

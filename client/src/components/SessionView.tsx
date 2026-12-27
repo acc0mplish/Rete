@@ -59,6 +59,7 @@ import { QualityPanel, fmtKbps } from "./QualityPanel";
 import { VirtualDisplayPanel } from "./VirtualDisplayPanel";
 import { ApplicationPicker, ApplicationStatus, DetachedApplication, ExtensionPositionPicker } from "../modules/lazy";
 import { AnnotationPanel, AnnotationToggle } from "./Annotation";
+import { ModifierPicker } from "./ModifierPicker";
 
 /** 把会话的 canvas 挂到当前位置（同一时刻只会挂在一个地方） */
 export function CanvasHost({ s, interactive }: { s: RemoteSession; interactive: boolean }) {
@@ -579,7 +580,12 @@ export function SessionView({ s }: { s: RemoteSession }) {
                       </button>
                     ))}
                 <ShortcutPicker s={s} />
-                {s.hostPlatform === "mac" && (
+                {import.meta.env.VITE_RETE_MODIFIER === "1" && s.modifierModeAvailable ? (
+                  <>
+                    <div className="dd-sep" />
+                    <ModifierPicker s={s} />
+                  </>
+                ) : s.hostPlatform === "mac" && (
                   <>
                     <div className="dd-sep" />
                     <label className="dd-item toggle">
