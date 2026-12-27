@@ -5,6 +5,7 @@ import { HomeView } from "./components/HomeView";
 import { Popouts } from "./components/PopoutView";
 import { SessionView } from "./components/SessionView";
 import { SettingsView } from "./components/SettingsView";
+import { TabCloseDialog } from "./components/TabCloseDialog";
 import { TitleBar } from "./components/TitleBar";
 import { WallpaperProvider } from "./components/Wallpaper";
 import { WebUnsupported, webUnsupported } from "./components/WebUnsupported";
@@ -15,6 +16,7 @@ import { entitlementView } from "./lib/entitlement";
 import { setLang, useLang } from "./lib/i18n";
 import { markPlatform } from "./lib/platform";
 import { isDesktop, observeServer, store, useStore } from "./lib/store";
+import { requestTabClose, tabsEnabled } from "./lib/tab-close";
 import { setEntitlementFallback } from "./lib/theme";
 import { watchVisibility } from "./lib/visibility";
 import { loadModuleEntry, type TerminalEntry } from "./modules/runtime";
@@ -49,7 +51,11 @@ function shortcut(e: KeyboardEvent): boolean {
     if (e.shiftKey) reopenLast();
     else store.goHome();
   } else if (key === "w" && !e.shiftKey) {
-    closeTab(st.view);
+    if (import.meta.env.VITE_RETE_TABS === "1" && active && tabsEnabled()) {
+      if (!e.repeat) requestTabClose(active);
+    } else {
+      closeTab(st.view);
+    }
   } else if (e.key === "," && !e.shiftKey) {
     store.openSettings();
   } else if (/^Digit[1-9]$/.test(e.code) && !e.shiftKey) {
@@ -184,6 +190,7 @@ function Main() {
         </main>
       </WallpaperProvider>
       <ConfirmDialog />
+      {import.meta.env.VITE_RETE_TABS === "1" && <TabCloseDialog />}
       {/* 放在单独窗口里的显示器：界面渲染到那些窗口里（portal） */}
       <Popouts />
     </div>

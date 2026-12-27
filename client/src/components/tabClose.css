@@ -1,0 +1,47 @@
+.tab-close-dialog {
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+}
+
+.tab-close-details {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 4px 12px;
+  margin: 12px 0 16px;
+  overflow-wrap: anywhere;
+}
+
+.tab-close-details dt,
+.tab-close-device {
+  color: var(--text-2);
+}
+
+.tab-close-details dd {
+  margin: 0;
+}
+
+.tab-close-choices {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+}
+
+.tab-close-choices p {
+  margin: 0 0 8px;
+}
+
+.tab[data-session].active:has(.tab-close-device) {
+  flex-basis: auto;
+  flex-shrink: 0;
+  max-width: none;
+}
+
+.tab:has(.tab-close-device) .tab-title {
+  max-width: 8rem;
+}
+
+.tab-close-device {
+  flex: none;
+  font-size: var(--type-caption);
+  white-space: nowrap;
+}

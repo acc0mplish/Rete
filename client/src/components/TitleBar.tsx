@@ -24,6 +24,7 @@ import {
   visibleRelay,
   type Session,
 } from "../lib/store";
+import { requestTabClose, tabsEnabled } from "../lib/tab-close";
 import {
   IconClose,
   IconEye,
@@ -42,6 +43,7 @@ import {
 } from "./Icons";
 import { useGlassNav } from "./LiquidGlass";
 import { Logo } from "./Logo";
+import { tabCloseText, tabConnectionState } from "./TabCloseDialog";
 
 export function TitleBar() {
   return (
@@ -184,6 +186,9 @@ function TabStrip() {
 }
 
 const BUSY = new Set(["connecting", "reconnecting"]);
+const useTabCloseEnabled = import.meta.env.VITE_RETE_TABS === "1"
+  ? () => useStore(tabsEnabled)
+  : () => false;
 
 function SessionTab({
   s,
@@ -202,25 +207,37 @@ function SessionTab({
   const tabName = app ? s.appWindow?.title ?? t("connect.application") : name;
   const mode = t(terminal ? "terminal.label" : `connect.${s.mode}`);
   const multi = useStore((st) => st.servers.length > 1);
+  const closeEnabled = useTabCloseEnabled();
   const label = `${app && s.appWindow ? `${tabName} · ` : ""}${name} · ${mode} · ${fmtCode(s.code)}${multi ? ` · ${s.server}` : ""}`;
-  const closeTitle = t(terminal ? "terminal.disconnect" : api.kind === "web" ? "session.disconnect" : "tabs.closeSession");
+  const closeTitle = import.meta.env.VITE_RETE_TABS === "1" && closeEnabled
+    ? tabCloseText().title
+    : t(terminal ? "terminal.disconnect" : api.kind === "web" ? "session.disconnect" : "tabs.closeSession");
+  const status = sessionStateText(s);
+  function requestClose() {
+    if (import.meta.env.VITE_RETE_TABS === "1" && tabsEnabled()) requestTabClose(s);
+    else closeTab(s.id);
+  }
   return (
     <div
       data-session={s.id}
       className={`tab ${active ? "active" : ""} ${s.state} ${terminal ? "terminal" : ""}`}
-      title={`${label}\n${sessionStateText(s)}`}
+      title={`${label}\n${status}`}
       data-tauri-drag-region="false"
       onPointerDown={(e) => onPress(e, s.id)}
       onMouseDown={keepFocus}
       onAuxClick={(e) => {
         // 中键点标签 = 关闭（并且不出现中键自动滚动）
-        if (e.button === 1) closeTab(s.id);
+        if (e.button !== 1) return;
+        if (import.meta.env.VITE_RETE_TABS === "1" && closeEnabled) e.preventDefault();
+        requestClose();
       }}
     >
       <button
         type="button"
         className="tab-select"
-        aria-label={label}
+        aria-label={import.meta.env.VITE_RETE_TABS === "1" && closeEnabled && active
+          ? `${label} · ${tabConnectionState(s)}`
+          : label}
         aria-current={active ? "page" : undefined}
         onClick={(e) => { if (e.detail === 0) store.setView(s.id); }}
       >
@@ -243,6 +260,11 @@ function SessionTab({
           )}
         </span>
         <span className="tab-title">{tabName}</span>
+        {import.meta.env.VITE_RETE_TABS === "1" && closeEnabled && active && (
+          <span className="tab-close-device" aria-hidden="true">
+            {fmtCode(s.code)} · {tabConnectionState(s)}
+          </span>
+        )}
       </button>
       <button
         type="button"
@@ -252,7 +274,7 @@ function SessionTab({
         // 不要触发标签的切换和拖动
         onPointerDown={(e) => e.stopPropagation()}
         onMouseDown={keepFocus}
-        onClick={() => closeTab(s.id)}
+        onClick={requestClose}
       >
         <IconClose size={14} />
       </button>
