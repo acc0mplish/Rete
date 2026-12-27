@@ -47,3 +47,15 @@
   background: var(--klic-component-button-background-default);
   color: var(--klic-component-block-color-on-accent);
 }
+.rm-assignment-receipt-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.rm-assignment-receipt-table th:first-child { width: 55%; }
+.rm-assignment-receipt-table :is(th, td) {
+  padding: var(--klic-component-field-spacing-internal);
+  border-block-end: 1px solid var(--klic-component-input-border-default);
+  text-align: start;
+  vertical-align: top;
+}

@@ -266,10 +266,24 @@ export interface Assignment {
 export type AssignmentResult =
   | { readonly updated: number }
   | { readonly status: number };
-export type Assign = (body: Assignment, scopeRevision: ScopeRevision) => Promise<AssignmentResult>;
+export type Assign = (body: Assignment, scopeRevision: ScopeRevision, operationId?: string) => Promise<AssignmentResult>;
+
+export interface AssignmentReceipt {
+  readonly operationId: string;
+  readonly completedAt: string;
+  readonly updated: number;
+  readonly targets: readonly {
+    readonly id: DeviceId;
+    readonly generation: number;
+    readonly outcome: "updated" | "unchanged";
+  }[];
+}
 
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
   readonly assign?: Assign;
+  getReceipt?(operationId: string, request: LiveInventoryRequest & {
+    readonly scopeRevision: ScopeRevision;
+  }): Promise<InventoryResult<AssignmentReceipt>>;
   getSession(request: Request): Promise<InventoryResult<ManagementSession>>;
   listClients(query: ClientQuery, request: Request & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<ClientPage>>;
   getDevice(id: DeviceId, request: Request & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<{
@@ -318,6 +332,7 @@ export interface PageSelection {
  */
 export interface ManagementHomeProps {
   readonly assignmentEditor?: import("react").ReactNode;
+  readonly assignmentReceipt?: import("react").ReactNode;
   readonly filters: ClientFilters;
   readonly scope: ScopeOptions;
   readonly page: LoadState<ClientPage>;
@@ -334,6 +349,7 @@ export interface ManagementHomeProps {
 
 export interface DeviceDetailProps {
   readonly assignmentEditor?: import("react").ReactNode;
+  readonly assignmentReceipt?: import("react").ReactNode;
   readonly id: DeviceId;
   readonly detail: LoadState<DeviceRecord>;
   readonly layout: "panel" | "page";

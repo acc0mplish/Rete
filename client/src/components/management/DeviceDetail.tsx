@@ -88,7 +88,9 @@ function RecentReports({ reports }: { reports: readonly RecentReport[] }) {
   );
 }
 
-export function DeviceDetail({ id, detail, layout, onClose, onRetry, onRegisterHeading, assignmentEditor }: DeviceDetailProps) {
+export function DeviceDetail({
+  id, detail, layout, onClose, onRetry, onRegisterHeading, assignmentEditor, assignmentReceipt,
+}: DeviceDetailProps) {
   const device = detail.kind === "ready" && detail.data.id === id ? detail.data : null;
   const error = detail.kind === "error" ? detail.error : null;
   const refreshing = device !== null && detail.kind === "ready" && detail.refreshing;
@@ -132,6 +134,7 @@ export function DeviceDetail({ id, detail, layout, onClose, onRetry, onRegisterH
       </header>
 
       <div className="mgmt-detail__body">
+        {assignmentReceipt}
         {error && (
           <div className="mgmt-detail__notice">
             <p role="alert">{errorMessages[error.code]}</p>

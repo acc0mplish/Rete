@@ -2,11 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { ReactNode } from "react";
 import { DEFAULT_PAGE_SIZE, clientQuery } from "./contracts.ts";
 import type {
-  Assignment, AssignmentResult, ClientFilters, ClientPage, DeviceId, DeviceRecord, DeviceRow,
+  Assignment, AssignmentReceipt, AssignmentResult, ClientFilters, ClientPage, DeviceId, DeviceRecord, DeviceRow,
   Inventory, InventoryError, InventoryResult,
   InventoryScenario, LiveInventoryRequest, LoadState, LoginState, ManagementSession, ScopeRevision,
 } from "./contracts.ts";
 import { AssignmentEditor } from "./AssignmentEditor.tsx";
+import { AssignmentReceiptView, matchesReceipt } from "./AssignmentReceiptView.tsx";
+import type { ReceiptCheck, ReceiptOperation } from "./AssignmentReceiptView.tsx";
 import { DeviceDetail } from "./DeviceDetail.tsx";
 import { LoginView } from "./LoginView.tsx";
 import { ManagementHome } from "./ManagementHome.tsx";
@@ -316,6 +318,17 @@ function ConsoleSession({
   );
 }
 
+type PendingReceipt = ReceiptOperation & { responseLost: boolean };
+
+export function resolveReceiptCheck(
+  operation: PendingReceipt, result: InventoryResult<AssignmentReceipt> | null,
+): { check: ReceiptCheck; reload: boolean } {
+  if (!result?.ok || !matchesReceipt(operation, result.data)) {
+    return { check: { kind: "unconfirmed" }, reload: false };
+  }
+  return { check: { kind: "ready", receipt: result.data }, reload: operation.responseLost };
+}
+
 function ClientWorkspace({
   account, inventory, route, go, browse, checking, onAccessError, onSelectionAccessError, onRefreshSession, canAssign,
 }: Pick<ReturnType<typeof useRoute>, "route" | "go"> & {
@@ -336,7 +349,18 @@ function ClientWorkspace({
   const [pageVersion, setPageVersion] = useState(0);
   const [detailVersion, setDetailVersion] = useState(0);
   const [saveState, setSaveState] = useState<AssignmentResult | "saving" | null>(null);
-  const saving = useRef(false);
+  const saving = useRef<object | null>(null);
+  const [receiptCheck, setReceiptCheck] = useState<(PendingReceipt & { check: ReceiptCheck }) | null>(null);
+  const receiptRequest = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    setReceiptCheck(null);
+    setSaveState(null);
+    return () => {
+      saving.current = null;
+      receiptRequest.current?.abort();
+      receiptRequest.current = null;
+    };
+  }, [route, inventory, canAssign]);
   const heading = useRef<HTMLElement | null>(null);
   const rows = useRef(new Map<DeviceId, HTMLElement>());
   const origin = useRef<{ id: DeviceId; x: number; y: number } | null>(null);
@@ -455,6 +479,11 @@ function ClientWorkspace({
     }
   }, [account.scope.groups, clear, filters]);
 
+  const discardReceipt = () => {
+    receiptRequest.current?.abort();
+    receiptRequest.current = null;
+    setReceiptCheck(null);
+  };
   const reloadAssignments = () => {
     setCursors(FIRST_PAGE);
     clear();
@@ -467,17 +496,63 @@ function ClientWorkspace({
     : detail.kind !== "ready" || detail.refreshing);
   const save = async (assignment: Assignment, bulk: boolean) => {
     if (!canAssign || !inventory.assign || checkingTargets || saving.current || (bulk && pending.current)) return;
-    saving.current = true;
+    const operation: ReceiptOperation | null = inventory.getReceipt ? {
+      operationId: crypto.randomUUID(),
+      targetIds: assignment.targets.map(target => target.id),
+    } : null;
+    const saveRequest = {};
+    saving.current = saveRequest;
+    discardReceipt();
     setSaveState("saving");
-    const result = await inventory.assign(assignment, account.scopeRevision);
-    saving.current = false;
+    let result: AssignmentResult;
+    try {
+      result = operation
+        ? await inventory.assign(assignment, account.scopeRevision, operation.operationId)
+        : await inventory.assign(assignment, account.scopeRevision);
+    } catch {
+      result = { status: 503 };
+    }
+    if (saving.current !== saveRequest) return;
+    saving.current = null;
     if ("status" in result && (result.status === 401 || result.status === 403)) {
       onAccessError(result.status === 401 ? { status: 401, code: "unauthenticated" } : FORBIDDEN);
       return;
     }
     setSaveState(result);
+    if (operation && ("updated" in result || result.status === 503)) {
+      setReceiptCheck({ ...operation, responseLost: "status" in result, check: { kind: "available" } });
+    }
     if ("updated" in result) reloadAssignments();
   };
+  const checkReceipt = async () => {
+    if (!canAssign || checking || !inventory.getReceipt || !receiptCheck ||
+      receiptCheck.check.kind === "ready" || saving.current || receiptRequest.current) return;
+    const controller = new AbortController();
+    receiptRequest.current = controller;
+    setReceiptCheck({ ...receiptCheck, check: { kind: "checking" } });
+    let result: InventoryResult<AssignmentReceipt> | null;
+    try {
+      result = await inventory.getReceipt(receiptCheck.operationId, scoped(controller.signal));
+    } catch {
+      result = null;
+    }
+    if (controller.signal.aborted) return;
+    receiptRequest.current = null;
+    if (result && !result.ok && (result.error.status === 401 || result.error.status === 403)) {
+      setReceiptCheck(null);
+      onAccessError(result.error);
+      return;
+    }
+    const { check, reload } = resolveReceiptCheck(receiptCheck, result);
+    setReceiptCheck({ ...receiptCheck, check });
+    if (reload) {
+      setSaveState(null);
+      reloadAssignments();
+    }
+  };
+  const receipt = canAssign && !checking && receiptCheck
+    ? <AssignmentReceiptView check={receiptCheck.check} onCheck={checkReceipt} />
+    : null;
   const saveError = saveState && saveState !== "saving" && "status" in saveState ? saveState.status : null;
   const feedback = saveState === "saving" ? <p role="status">분류를 저장하는 중입니다.</p>
     : saveError !== null ? <div role="alert">
@@ -486,7 +561,11 @@ function ClientWorkspace({
         : saveError === 404 ? "편집 대상을 찾을 수 없습니다."
         : "저장 결과를 확인하지 못했습니다."} 다시 조회한 뒤 현재 값을 확인하세요.</p>
       <button className="rm-assignment-button" type="button"
-        onClick={() => { setSaveState(null); reloadAssignments(); }}>다시 조회</button>
+        onClick={() => {
+          if (saveError === 503) discardReceipt();
+          setSaveState(null);
+          reloadAssignments();
+        }}>다시 조회</button>
     </div> : saveState && "updated" in saveState
       ? <p role="status">{saveState.updated ? `${saveState.updated}대의 분류를 저장했습니다.` : "변경된 분류가 없습니다."}</p>
       : null;
@@ -522,6 +601,7 @@ function ClientWorkspace({
     <div inert={id !== null}>
       <ManagementHome
         filters={filters} scope={account.scope} page={page}
+        assignmentReceipt={id === null ? receipt : null}
         assignmentEditor={id === null && <>{feedback}{editor(selected, true)}
           {selectionAvailable && selected.length > 100 && <p>최대 100대까지 일괄 편집할 수 있습니다.</p>}
           {selectionAvailable && mixedSites && <p>같은 사업장의 기기만 일괄 편집할 수 있습니다.</p>}</>}
@@ -552,6 +632,7 @@ function ClientWorkspace({
       />
     </div>
     {id !== null && <DetailOverlay key={id} id={id} detail={detail} assignmentEditor={<>{feedback}{detailEditor}</>}
+      assignmentReceipt={receipt}
       onRetry={() => setDetailVersion(version => version + 1)}
       onClose={() => {
         if (history.state?.openedFromList) history.back();
@@ -561,10 +642,11 @@ function ClientWorkspace({
   </>;
 }
 
-function DetailOverlay({ id, detail, assignmentEditor, onRetry, onClose }: {
+function DetailOverlay({ id, detail, assignmentEditor, assignmentReceipt, onRetry, onClose }: {
   id: DeviceId;
   detail: LoadState<DeviceRecord>;
   assignmentEditor?: ReactNode;
+  assignmentReceipt?: ReactNode;
   onRetry: () => void;
   onClose: () => void;
 }) {
@@ -621,7 +703,8 @@ function DetailOverlay({ id, detail, assignmentEditor, onRetry, onClose }: {
   return (
     <dialog ref={modal} className="rete-ms-detail" aria-label="클라이언트 상세">
       <div className="rete-ms-detail-content">
-        <DeviceDetail id={id} detail={detail} assignmentEditor={assignmentEditor} layout={compact ? "page" : "panel"}
+        <DeviceDetail id={id} detail={detail} assignmentEditor={assignmentEditor} assignmentReceipt={assignmentReceipt}
+          layout={compact ? "page" : "panel"}
           onRetry={onRetry} onClose={onClose} onRegisterHeading={registerHeading} />
       </div>
     </dialog>

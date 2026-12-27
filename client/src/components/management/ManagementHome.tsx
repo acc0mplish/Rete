@@ -322,6 +322,7 @@ function ClientList(props: ManagementHomeProps) {
         </div>}
       </header>
 
+      {props.assignmentReceipt}
       <div className="rm-list-panel">
         {data && <Summary data={data} filters={filters} onFiltersChange={onFiltersChange} />}
         <div className="rm-list-filters" role="group" aria-label="클라이언트 검색 조건">
