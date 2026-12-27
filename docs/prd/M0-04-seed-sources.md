@@ -56,12 +56,12 @@
 | `data_version` | E-03 default | PRD-1 section 7 E-03 field table | 0 for all 61 seeds. | 61/61 0 |
 | `migration` | E-03 default | PRD-1 section 7 E-03 field table | None for all 61 seeds. | 0/61 Some, 61/61 None |
 | `data_retention` | E-03 default | PRD-1 section 7 E-03 field table | KeepOnDisable for all 61 seeds. | 61/61 KeepOnDisable |
-| `shared_data` | E-03 default | PRD-1 section 7 E-03 field table | Empty list for all 61 seeds. | 0/61 non-empty (all []) |
+| `shared_data` | value source + E-03 default | PRD-1 section 7 consumer table; M2-03 | M2 consumers declare address-book (devices.address-book) and layout (core.controller); all other seeds keep the empty E-03 default. | 2/61 non-empty (core.controller=layout, devices.address-book=address-book) |
 | `assets` | E-03 default | PRD-1 section 7 E-03 field table | Empty list for all 61 seeds. | 0/61 non-empty (all []) |
 | `services` | E-03 default | PRD-1 section 7 E-03 field table | Empty list for all 61 seeds. | 0/61 non-empty (all []) |
 | `ui_surfaces` | E-03 default | PRD-1 section 7 E-03 field table | Empty list for all 61 seeds. | 0/61 non-empty (all []) |
 | `audit_events` | E-03 default | PRD-1 section 7 E-03 field table | Empty list for all 61 seeds. | 0/61 non-empty (all []) |
-| `lifecycle_hooks` | E-03 default | PRD-1 section 7 E-03 field table | Empty list for all 61 seeds. | 0/61 non-empty (all []) |
+| `lifecycle_hooks` | value source + E-03 default | PRD-1 section 7 consumer table; M2-03 decision D7 | Real M1 consumers declare OnEnable/OnDisable/OnPolicyDeny (terminal, session.view-only, display.privacy) or OnEnable/OnDisable (usb.dock, system.power); all other seeds keep the empty E-03 default. OnEntitlementExpire remains M4. | 5/61 non-empty (usb.dock=OnEnable,OnDisable, display.privacy=OnEnable,OnDisable,OnPolicyDeny, terminal=OnEnable,OnDisable,OnPolicyDeny, session.view-only=OnEnable,OnDisable,OnPolicyDeny, system.power=OnEnable,OnDisable) |
 | `max_datagram_rate_per_sec` | value source | PRD-1 section 7 residual table; PRD-3 section 15.2 errata | Only media.mic declares Some(100); the other 60 seeds are None. Unit is datagrams per second; 100 is 2x the nominal 50 datagrams/s from 20 ms audio frames (AUDIO_FRAME_MS=20) and bounds wire traffic at 100 kB/s using datagram::MAX=1000 bytes. | 1/61 Some, 60/61 None |
 
 표의 40필드와 시드 40필드는 양방향 차집합 0건이다(생성기 `--check`가 필드 집합·선언 합집합·빈 선언을 대조한다). 선언 합계: protocol_variants 93 declared entries (92 unique), commands 36, config_keys 32, actions 21, notice_kinds 9, shared_fields 16, provisional_declarations 4, depends_on 38, permissions 20.
@@ -93,6 +93,7 @@
 | `core.controller` | `provisional_declarations` | quality, mouse, swap_ctrl_command, view_style | PRD-1 section 4 |
 | `core.controller` | `role_code_paths` | controller=[client/src/lib/,crates/rete-link/src/controller/] | PRD-1 section 7 + INVENTORY section 2 |
 | `core.controller` | `settings_schema` | software_cursor:Bool | PRD-1 settings schema + config.rs |
+| `core.controller` | `shared_data` | layout | PRD-1 section 7 consumer table + M2-03 |
 | `core.identity` | `protocol_variants` | Refusal::PairingRequired | INVENTORY sections 3, 4, 7 |
 | `core.identity` | `config_keys` | code, controller, host, paired | INVENTORY section 6 |
 | `core.identity` | `actions` | NewCode, NewPairing, ForgetPaired | INVENTORY section 5 |
@@ -119,6 +120,7 @@
 | `usb.dock` | `role_code_paths` | host=[client/src-tauri/src/host/dock.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `usb.dock` | `policy_tags` | input | PRD-3 section 9 reverse map |
 | `usb.dock` | `settings_schema` | usb_keyboard_mouse:Bool | PRD-1 settings schema + config.rs |
+| `usb.dock` | `lifecycle_hooks` | OnEnable, OnDisable | PRD-1 section 7 consumer table + M2-03/D7 |
 | `codec.riv` | `role_code_paths` | host=[client/src-tauri/src/host/encoder/riv.rs,client/src-tauri/src/host/encoder/riv/,crates/rete-link/src/console.rs]; controller=[client/src/lib/riv-module.ts,client/src/lib/riv.ts,crates/rete-link/src/console.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `media.opus` | `role_code_paths` | controller=[client/src/lib/opus.ts] | PRD-1 section 7 + INVENTORY section 2 |
 | `display.topology` | `role_code_paths` | host=[client/src-tauri/src/host/virtual_display/topology.rs,client/src-tauri/src/host/virtual_display/topology/dpi.rs] | PRD-1 section 7 + INVENTORY section 2 |
@@ -184,6 +186,7 @@
 | `display.privacy` | `shared_fields` | device.auto_privacy@1 | PRD-1 section 4 + INVENTORY section 6 |
 | `display.privacy` | `role_code_paths` | host=[client/src-tauri/src/host/virtual_display/block.rs,client/src-tauri/src/host/virtual_display/curtain.m,client/src-tauri/src/host/virtual_display/curtain.rs,client/src-tauri/src/host/virtual_display/saver.rs,client/src-tauri/src/host/virtual_display/saver/cover.rs,client/src-tauri/src/host/virtual_display/settings.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `display.privacy` | `settings_schema` | privacy_mode:Bool; privacy_on_start:Bool; privacy_saver:Bool; privacy_saver_usb:Bool | PRD-1 settings schema + config.rs |
+| `display.privacy` | `lifecycle_hooks` | OnEnable, OnDisable, OnPolicyDeny | PRD-1 section 7 consumer table + M2-03/D7 |
 | `display.extension` | `depends_on` | display.topology:Host | PRD-1 appendix H |
 | `display.extension` | `protocol` | ext=7 wire=1..1 floor=1 lanes=[] max_frame=0 queue=0 drop=Never subs=0 | PRD-2 appendix C/G |
 | `display.extension` | `protocol_variants` | HostMsg::Extension, ControllerMsg::Extend, ControllerMsg::OrientExtension, ControllerMsg::PositionExtension, SessionMode::Extension, Refusal::ExtensionUnavailable | INVENTORY sections 3, 4, 7 |
@@ -232,6 +235,7 @@
 | `terminal` | `role_code_paths` | host=[client/src-tauri/src/host/terminal/,client/src/components/LocalTerminals.tsx,client/src/components/TerminalView.tsx,crates/rete-link/src/host/terminal.rs,crates/rete-proto/src/terminal.rs]; controller=[client/src/components/LocalTerminals.tsx,client/src/components/TerminalView.tsx,client/src/lib/term-text.ts,client/src/lib/terminal.ts,crates/rete-proto/src/terminal.rs]; agent=[client/src/components/LocalTerminals.tsx,client/src/components/TerminalView.tsx,crates/rete-proto/src/terminal.rs,crates/rete-link/src/host/terminal.rs,client/src-tauri/src/host/terminal/] | PRD-1 section 7 + INVENTORY section 2 |
 | `terminal` | `policy_tags` | shell | PRD-3 section 9 reverse map |
 | `terminal` | `settings_schema` | remote_terminal:Bool; terminal_shell:String(max_bytes=256) | PRD-1 settings schema + config.rs |
+| `terminal` | `lifecycle_hooks` | OnEnable, OnDisable, OnPolicyDeny | PRD-1 section 7 consumer table + M2-03/D7 |
 | `session.view-only` | `tombstone_extension_id` | 13 | PRD-2 appendix C |
 | `session.view-only` | `protocol_variants` | HostMsg::ViewOnly, ControllerMsg::ViewOnly, SessionMode::ViewOnly | INVENTORY sections 3, 4, 7 |
 | `session.view-only` | `config_keys` | host_view_only | INVENTORY section 6 |
@@ -239,6 +243,7 @@
 | `session.view-only` | `read_only_semantics` | ViewOnly | PRD-1 section 6 |
 | `session.view-only` | `session_modes` | ViewOnly | PRD-1 residual table |
 | `session.view-only` | `settings_schema` | host_view_only:Bool | PRD-1 settings schema + config.rs |
+| `session.view-only` | `lifecycle_hooks` | OnEnable, OnDisable, OnPolicyDeny | PRD-1 section 7 consumer table + M2-03/D7 |
 | `session.device-action` | `tombstone_extension_id` | 14 | PRD-2 appendix C |
 | `session.device-action` | `protocol_variants` | HostMsg::DeviceAction, SessionMode::DeviceAction, DeviceAction::LockScreen, DeviceAction::Restart, DeviceAction::Shutdown, DeviceAction::PowerMenu | INVENTORY sections 3, 4, 7 |
 | `session.device-action` | `session_modes` | DeviceAction | PRD-1 residual table |
@@ -266,6 +271,7 @@
 | `devices.address-book` | `config_keys` | device | INVENTORY section 6 |
 | `devices.address-book` | `shared_fields` | device.server@1; device.code@1; device.alias@1; device.name@1; device.os@1; device.resume@1; device.host_key@1; device.last_used@1; device.quality@1; device.mouse@1; device.swap_ctrl_command@1; device.view_style@1 | PRD-1 section 4 + INVENTORY section 6 |
 | `devices.address-book` | `role_code_paths` | local=[client/src-tauri/src/devices.rs,client/src/components/DeviceList.tsx,client/src/lib/devices.ts] | PRD-1 section 7 + INVENTORY section 2 |
+| `devices.address-book` | `shared_data` | address-book | PRD-1 section 7 consumer table + M2-03 |
 | `system.update` | `tombstone_extension_id` | 20 | PRD-2 appendix C |
 | `system.update` | `commands` | update_status, update_check, update_install, update_open_page, update_set_channel, update_set_proxy, update_set_auto_check | INVENTORY section 5 |
 | `system.update` | `config_keys` | check_updates, update_channel, update_proxy | INVENTORY section 6 |
@@ -290,6 +296,7 @@
 | `system.power` | `actions` | SetPreventSleep | INVENTORY section 5 |
 | `system.power` | `role_code_paths` | host=[client/src-tauri/src/host/power.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `system.power` | `settings_schema` | prevent_sleep:Bool | PRD-1 settings schema + config.rs |
+| `system.power` | `lifecycle_hooks` | OnEnable, OnDisable | PRD-1 section 7 consumer table + M2-03/D7 |
 | `host.winsvc` | `actions` | StartService | INVENTORY section 5 |
 | `host.winsvc` | `notice_kinds` | WindowsToGo | INVENTORY section 7 |
 | `host.winsvc` | `role_code_paths` | host=[client/src-tauri/src/winsvc/] | PRD-1 section 7 + INVENTORY section 2 |

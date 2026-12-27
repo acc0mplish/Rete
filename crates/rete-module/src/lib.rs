@@ -14,6 +14,11 @@
 //! * [`decision`]: five-layer decision engine contract.
 //! * [`lifecycle`]: M1 `OnEnable`, `OnDisable` and `OnPolicyDeny` lifecycle
 //!   hook dispatch against manifest declarations.
+//! * [`migration`]: M2 settings/data revision migration and downgrade planning.
+//! * [`retention`]: M2 `data_retention` disable and explicit-delete decisions.
+//! * [`shared_data`]: M2 shared-data consumer contracts (`devices.address-book`,
+//!   `core.controller`).
+//! * [`assets`]: M2 asset/service lifecycle planning for profile switches.
 //! * [`pending`]: Pending approval lifecycle state machine.
 //! * [`reason`]: closed reason-code set contract.
 //! * [`constraints`]: constraint type and merge-algebra contract.
@@ -39,6 +44,7 @@
 pub mod adapter;
 pub mod advertisement;
 pub mod assembly;
+pub mod assets;
 pub mod audit;
 pub mod constraints;
 pub mod decision;
@@ -46,6 +52,7 @@ pub mod entitlement;
 pub mod identity;
 pub mod lifecycle;
 pub mod manifest;
+pub mod migration;
 pub mod optional;
 pub mod pending;
 pub mod pilot;
@@ -53,3 +60,5 @@ pub mod policy;
 pub mod profile;
 pub mod reason;
 pub mod registry;
+pub mod retention;
+pub mod shared_data;

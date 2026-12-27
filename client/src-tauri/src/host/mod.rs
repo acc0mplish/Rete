@@ -42,6 +42,7 @@ mod input;
 pub(crate) mod macos;
 #[cfg(all(not(feature = "profile-agent"), not(feature = "test-no-mic")))]
 pub(crate) mod mic;
+pub(crate) mod module_loader;
 #[cfg(all(not(feature = "profile-agent"), feature = "test-no-mic"))]
 #[path = "module_gate/off_voice.rs"]
 pub(crate) mod voice_off;
@@ -398,6 +399,10 @@ async fn run(
     code: HostCode,
     mut cmds: mpsc::UnboundedReceiver<HostCmd>,
 ) {
+    // M2 module loader: migrate settings/data revisions and surface
+    // `temporarily_unavailable` modules before serving sessions. Seed
+    // manifests are revision 0, so this does not create data directories.
+    module_loader::load_startup_manifests();
     // 上次意外退出时虚拟显示器还启用着、防窥撤下的本机显示器还没放回来：先恢复，再接会话
     let _ = tokio::task::spawn_blocking(virtual_display::recover).await;
     let events = Arc::new(TrayStatus {

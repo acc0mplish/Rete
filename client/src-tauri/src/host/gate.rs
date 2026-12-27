@@ -1173,11 +1173,9 @@ mod tests {
         let previous = super::super::terminal::allowed();
         let _restore = Restore(previous);
 
+        // Production seed manifests declare terminal OnEnable/OnDisable.
         let sink = Arc::new(super::super::lifecycle::RecordingSink::default());
-        let manifests = super::super::lifecycle::fixture_manifests(&[(
-            "terminal",
-            &[LifecycleHook::OnEnable, LifecycleHook::OnDisable],
-        )]);
+        let manifests = rete_module::manifest::seeds::seed_manifests();
         let dispatcher = Arc::new(super::super::lifecycle::LifecycleDispatcher::new(
             manifests,
             sink.clone(),
@@ -1220,11 +1218,9 @@ mod tests {
         }
         let _restore = Restore(previous);
 
+        // Production seed manifests declare session.view-only OnEnable/OnDisable.
         let sink = Arc::new(super::super::lifecycle::RecordingSink::default());
-        let manifests = super::super::lifecycle::fixture_manifests(&[(
-            "session.view-only",
-            &[LifecycleHook::OnEnable, LifecycleHook::OnDisable],
-        )]);
+        let manifests = rete_module::manifest::seeds::seed_manifests();
         let dispatcher = Arc::new(super::super::lifecycle::LifecycleDispatcher::new(
             manifests,
             sink.clone(),

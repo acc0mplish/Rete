@@ -591,7 +591,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     dataVersion: 0,
     migration: null,
     dataRetention: "KeepOnDisable",
-    sharedData: [],
+    sharedData: ["layout"],
     assets: [],
     services: [],
     uiSurfaces: [],
@@ -956,7 +956,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     services: [],
     uiSurfaces: [],
     auditEvents: [],
-    lifecycleHooks: [],
+    lifecycleHooks: ["OnEnable", "OnDisable"],
     maxDatagramRatePerSec: null,
   },
   {
@@ -1852,7 +1852,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     services: [],
     uiSurfaces: [],
     auditEvents: [],
-    lifecycleHooks: [],
+    lifecycleHooks: ["OnEnable", "OnDisable", "OnPolicyDeny"],
     maxDatagramRatePerSec: null,
   },
   {
@@ -2409,7 +2409,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     services: [],
     uiSurfaces: [],
     auditEvents: [],
-    lifecycleHooks: [],
+    lifecycleHooks: ["OnEnable", "OnDisable", "OnPolicyDeny"],
     maxDatagramRatePerSec: null,
   },
   {
@@ -2458,7 +2458,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     services: [],
     uiSurfaces: [],
     auditEvents: [],
-    lifecycleHooks: [],
+    lifecycleHooks: ["OnEnable", "OnDisable", "OnPolicyDeny"],
     maxDatagramRatePerSec: null,
   },
   {
@@ -2845,7 +2845,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     dataVersion: 0,
     migration: null,
     dataRetention: "KeepOnDisable",
-    sharedData: [],
+    sharedData: ["address-book"],
     assets: [],
     services: [],
     uiSurfaces: [],
@@ -3243,7 +3243,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     services: [],
     uiSurfaces: [],
     auditEvents: [],
-    lifecycleHooks: [],
+    lifecycleHooks: ["OnEnable", "OnDisable"],
     maxDatagramRatePerSec: null,
   },
   {

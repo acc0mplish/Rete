@@ -17,9 +17,10 @@
 //!
 //! The current seed `ui.branding` manifest declares no lifecycle hooks, so
 //! dispatching over the frozen seed manifests emits no invocations until a
-//! manifest declares the hook. Callers own transition detection and must
-//! invoke this mapping when the verdict becomes expired; a plain verdict does
-//! not carry the previous state.
+//! manifest declares `OnEntitlementExpire` (M4 runtime wiring, decision D7).
+//! Callers own transition detection and must invoke this mapping when the
+//! verdict becomes expired; a plain verdict does not carry the previous
+//! state.
 
 use crate::decision::{EntitlementEffect, entitlement_effect};
 use crate::manifest::{LifecycleHook, ModuleId, ModuleManifest};

@@ -151,11 +151,9 @@ mod tests {
                 ..Default::default()
             })
         });
+        // Production seed manifests declare display.privacy OnEnable/OnDisable.
         let sink = Arc::new(crate::host::lifecycle::RecordingSink::default());
-        let manifests = crate::host::lifecycle::fixture_manifests(&[(
-            "display.privacy",
-            &[LifecycleHook::OnEnable, LifecycleHook::OnDisable],
-        )]);
+        let manifests = rete_module::manifest::seeds::seed_manifests();
         let dispatcher = crate::host::lifecycle::LifecycleDispatcher::new(manifests, sink.clone());
 
         set_with_lifecycle(&hub, Change::Policy(PrivacyPolicy::Disabled), &dispatcher);

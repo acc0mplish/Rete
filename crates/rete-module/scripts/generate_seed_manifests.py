@@ -171,6 +171,27 @@ MAX_DATAGRAM_RATE_PER_SEC = {
     "media.mic": 100,
 }
 
+# M2-03 lifecycle hook declarations (PRD-1 section 7 consumer table, D7).
+# Only modules with real M1 host consumers are declared:
+# * terminal, session.view-only, display.privacy have runtime enable/disable
+#   toggles and policy deny handling;
+# * usb.dock and system.power have runtime enable/disable toggles.
+# `OnEntitlementExpire` remains an M4 declaration and is not seeded here.
+LIFECYCLE_HOOKS = {
+    "terminal": ["OnEnable", "OnDisable", "OnPolicyDeny"],
+    "session.view-only": ["OnEnable", "OnDisable", "OnPolicyDeny"],
+    "display.privacy": ["OnEnable", "OnDisable", "OnPolicyDeny"],
+    "usb.dock": ["OnEnable", "OnDisable"],
+    "system.power": ["OnEnable", "OnDisable"],
+}
+
+# M2-03 shared_data consumers (PRD-1 section 7 consumer table). M1 pairing
+# (`core.identity`) is left as the M1 boundary; only M2 consumers are seeded.
+SHARED_DATA = {
+    "devices.address-book": ["address-book"],
+    "core.controller": ["layout"],
+}
+
 READ_ONLY = {
     "terminal": "OutputOnly",
     "media.mic": "InjectBlocked",
@@ -1067,12 +1088,12 @@ def build_seeds() -> tuple[list[dict], dict]:
                 "data_version": 0,
                 "migration": None,
                 "data_retention": "KeepOnDisable",
-                "shared_data": [],
+                "shared_data": SHARED_DATA.get(module_id, []),
                 "assets": [],
                 "services": [],
                 "ui_surfaces": [],
                 "audit_events": [],
-                "lifecycle_hooks": [],
+                "lifecycle_hooks": LIFECYCLE_HOOKS.get(module_id, []),
                 "max_datagram_rate_per_sec": MAX_DATAGRAM_RATE_PER_SEC.get(
                     module_id
                 ),
@@ -1194,6 +1215,19 @@ def validate_and_measure(seeds: list[dict], meta: dict) -> dict:
         if seed["id"] == "ui.branding":
             if seed["protocol"] is not None or seed["tombstone_extension_id"] is not None:
                 fail("ui.branding must remain unassigned for extension ids")
+
+    # M2-03 consumer declarations must match the frozen maps exactly.
+    for seed in seeds:
+        expected_shared = SHARED_DATA.get(seed["id"], [])
+        if seed["shared_data"] != expected_shared:
+            fail(
+                f"{seed['id']} shared_data {seed['shared_data']!r} != expected {expected_shared!r}"
+            )
+        expected_hooks = LIFECYCLE_HOOKS.get(seed["id"], [])
+        if seed["lifecycle_hooks"] != expected_hooks:
+            fail(
+                f"{seed['id']} lifecycle_hooks {seed['lifecycle_hooks']!r} != expected {expected_hooks!r}"
+            )
 
     # Extension id acceptance: 18 advertised + 14 tombstones = 32 assigned,
     # 29 unassigned, and 3 synthetic extension ids match appendix C/G.
@@ -1576,9 +1610,9 @@ FIELD_SOURCES = [
     ),
     (
         "shared_data",
-        "E-03 default",
-        "PRD-1 section 7 E-03 field table",
-        "Empty list for all 61 seeds.",
+        "value source + E-03 default",
+        "PRD-1 section 7 consumer table; M2-03",
+        "M2 consumers declare address-book (devices.address-book) and layout (core.controller); all other seeds keep the empty E-03 default.",
     ),
     (
         "assets",
@@ -1606,9 +1640,9 @@ FIELD_SOURCES = [
     ),
     (
         "lifecycle_hooks",
-        "E-03 default",
-        "PRD-1 section 7 E-03 field table",
-        "Empty list for all 61 seeds.",
+        "value source + E-03 default",
+        "PRD-1 section 7 consumer table; M2-03 decision D7",
+        "Real M1 consumers declare OnEnable/OnDisable/OnPolicyDeny (terminal, session.view-only, display.privacy) or OnEnable/OnDisable (usb.dock, system.power); all other seeds keep the empty E-03 default. OnEntitlementExpire remains M4.",
     ),
     (
         "max_datagram_rate_per_sec",
@@ -1639,6 +1673,8 @@ DECL_SOURCES = {
     "role_code_paths": "PRD-1 section 7 + INVENTORY section 2",
     "policy_tags": "PRD-3 section 9 reverse map",
     "settings_schema": "PRD-1 settings schema + config.rs",
+    "shared_data": "PRD-1 section 7 consumer table + M2-03",
+    "lifecycle_hooks": "PRD-1 section 7 consumer table + M2-03/D7",
     "max_datagram_rate_per_sec": "PRD-1 residual + PRD-3 section 15.2 errata",
 }
 
@@ -1780,14 +1816,23 @@ def render_doc(seeds: list[dict], meta: dict, totals: dict) -> str:
                 if value["host"] or value["controller"]
             )
             coverage = f"{nonempty}/61 non-empty"
+        elif field in ("shared_data", "lifecycle_hooks"):
+            nonempty = sum(1 for value in values if value)
+            if nonempty == 0:
+                coverage = f"0/61 non-empty (all {values[0]})"
+            else:
+                details = ", ".join(
+                    f"{seed['id']}={','.join(value)}"
+                    for seed, value in zip(seeds, values)
+                    if value
+                )
+                coverage = f"{nonempty}/61 non-empty ({details})"
         elif field in (
             "conflicts_with",
-            "shared_data",
             "assets",
             "services",
             "ui_surfaces",
             "audit_events",
-            "lifecycle_hooks",
         ):
             coverage = f"0/61 non-empty (all {values[0]})"
         elif field == "platforms":
@@ -1861,6 +1906,8 @@ def render_doc(seeds: list[dict], meta: dict, totals: dict) -> str:
         "role_code_paths",
         "policy_tags",
         "settings_schema",
+        "shared_data",
+        "lifecycle_hooks",
         "max_datagram_rate_per_sec",
     ]
     for seed in seeds:
@@ -2141,12 +2188,12 @@ def render_rust(seeds: list[dict]) -> str:
             f"            data_version: {seed['data_version']},",
             f"            migration: {migration},",
             f"            data_retention: DataRetention::{seed['data_retention']},",
-            "            shared_data: Vec::new(),",
-            "            assets: Vec::new(),",
-            "            services: Vec::new(),",
+            f"            shared_data: {rs_shared_data(seed['shared_data'])},",
+            f"            assets: {rs_assets(seed['assets'])},",
+            f"            services: {rs_services(seed['services'])},",
             "            ui_surfaces: Vec::new(),",
             "            audit_events: Vec::new(),",
-            "            lifecycle_hooks: Vec::new(),",
+            f"            lifecycle_hooks: {rs_lifecycle_hooks(seed['lifecycle_hooks'])},",
             f"            max_datagram_rate_per_sec: {datagram_cap},",
             "        },",
         ]
@@ -2164,6 +2211,46 @@ def render_rust(seeds: list[dict]) -> str:
         "",
     ]
     return "\n".join(lines)
+
+
+def rs_shared_data(values: list[str]) -> str:
+    if not values:
+        return "Vec::new()"
+    return "vec![" + ", ".join(
+        f"SharedDataId::new({rs_str(value)})" for value in values
+    ) + "]"
+
+
+def rs_lifecycle_hooks(values: list[str]) -> str:
+    if not values:
+        return "Vec::new()"
+    return "vec![" + ", ".join(f"LifecycleHook::{value}" for value in values) + "]"
+
+
+def rs_assets(values: list[dict]) -> str:
+    if not values:
+        return "Vec::new()"
+    items = [
+        "AssetRef { "
+        f"name: {rs_str(asset['name'])}.to_owned(), "
+        f"kind: AssetKind::{asset['kind']}, "
+        f"platforms: {rs_platforms(asset['platforms'])} }}"
+        for asset in values
+    ]
+    return "vec![" + ", ".join(items) + "]"
+
+
+def rs_services(values: list[dict]) -> str:
+    if not values:
+        return "Vec::new()"
+    items = [
+        "ServiceRef { "
+        f"name: {rs_str(service['name'])}.to_owned(), "
+        f"kind: ServiceKind::{service['kind']}, "
+        f"platforms: {rs_platforms(service['platforms'])} }}"
+        for service in values
+    ]
+    return "vec![" + ", ".join(items) + "]"
 
 
 def rs_session_modes(values: list[str]) -> str:
@@ -2254,6 +2341,8 @@ def check_doc_bidirectional(doc: str, seeds: list[dict]) -> None:
         "role_code_paths",
         "policy_tags",
         "settings_schema",
+        "shared_data",
+        "lifecycle_hooks",
         "max_datagram_rate_per_sec",
     ]
     for seed in seeds:

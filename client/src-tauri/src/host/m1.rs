@@ -2869,11 +2869,10 @@ mod tests {
     fn policy_deny_dispatches_on_policy_deny_once_per_transition() {
         use rete_module::manifest::{LifecycleHook, ModuleId};
 
+        // Production seed manifests: terminal declares OnPolicyDeny and
+        // media.mic declares no M1 hooks.
         let sink = Arc::new(super::super::lifecycle::RecordingSink::default());
-        let manifests = super::super::lifecycle::fixture_manifests(&[
-            ("terminal", &[LifecycleHook::OnPolicyDeny]),
-            ("media.mic", &[LifecycleHook::OnDisable]),
-        ]);
+        let manifests = rete_module::manifest::seeds::seed_manifests();
         let dispatcher = Arc::new(super::super::lifecycle::LifecycleDispatcher::new(
             manifests,
             sink.clone(),

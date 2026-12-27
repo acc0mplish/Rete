@@ -24,6 +24,7 @@ use super::RegistrySharedField;
 use crate::manifest::DataRetention;
 use crate::manifest::DropPolicy;
 use crate::manifest::Lane;
+use crate::manifest::LifecycleHook;
 use crate::manifest::ModuleKind;
 use crate::manifest::Permission;
 use crate::manifest::Platform;
@@ -748,7 +749,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         data_version: 0,
         migration: None,
         data_retention: DataRetention::KeepOnDisable,
-        shared_data: &[],
+        shared_data: &["layout"],
         assets: &[],
         services: &[],
         ui_surfaces: &[],
@@ -1145,7 +1146,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         services: &[],
         ui_surfaces: &[],
         audit_events: &[],
-        lifecycle_hooks: &[],
+        lifecycle_hooks: &[LifecycleHook::OnEnable, LifecycleHook::OnDisable],
         max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
@@ -2179,7 +2180,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         services: &[],
         ui_surfaces: &[],
         audit_events: &[],
-        lifecycle_hooks: &[],
+        lifecycle_hooks: &[LifecycleHook::OnEnable, LifecycleHook::OnDisable, LifecycleHook::OnPolicyDeny],
         max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
@@ -2785,7 +2786,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         services: &[],
         ui_surfaces: &[],
         audit_events: &[],
-        lifecycle_hooks: &[],
+        lifecycle_hooks: &[LifecycleHook::OnEnable, LifecycleHook::OnDisable, LifecycleHook::OnPolicyDeny],
         max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
@@ -2843,7 +2844,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         services: &[],
         ui_surfaces: &[],
         audit_events: &[],
-        lifecycle_hooks: &[],
+        lifecycle_hooks: &[LifecycleHook::OnEnable, LifecycleHook::OnDisable, LifecycleHook::OnPolicyDeny],
         max_datagram_rate_per_sec: None,
     },
     RegistryEntry {
@@ -3257,7 +3258,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         data_version: 0,
         migration: None,
         data_retention: DataRetention::KeepOnDisable,
-        shared_data: &[],
+        shared_data: &["address-book"],
         assets: &[],
         services: &[],
         ui_surfaces: &[],
@@ -3700,7 +3701,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         services: &[],
         ui_surfaces: &[],
         audit_events: &[],
-        lifecycle_hooks: &[],
+        lifecycle_hooks: &[LifecycleHook::OnEnable, LifecycleHook::OnDisable],
         max_datagram_rate_per_sec: None,
     },
     RegistryEntry {

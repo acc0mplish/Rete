@@ -160,14 +160,61 @@ fn lifecycle_dispatch_keeps_core_session_connection_and_other_modules() {
 }
 
 #[test]
-fn frozen_seed_manifests_currently_declare_no_m1_lifecycle_hooks() {
+fn seed_manifests_declare_m1_hooks_only_for_real_consumers() {
     let seeds = seed_manifests();
     assert_eq!(seeds.len(), 61);
+    let expected: [(&str, &[LifecycleHook]); 5] = [
+        (
+            "terminal",
+            &[
+                LifecycleHook::OnEnable,
+                LifecycleHook::OnDisable,
+                LifecycleHook::OnPolicyDeny,
+            ],
+        ),
+        (
+            "session.view-only",
+            &[
+                LifecycleHook::OnEnable,
+                LifecycleHook::OnDisable,
+                LifecycleHook::OnPolicyDeny,
+            ],
+        ),
+        (
+            "display.privacy",
+            &[
+                LifecycleHook::OnEnable,
+                LifecycleHook::OnDisable,
+                LifecycleHook::OnPolicyDeny,
+            ],
+        ),
+        (
+            "usb.dock",
+            &[LifecycleHook::OnEnable, LifecycleHook::OnDisable],
+        ),
+        (
+            "system.power",
+            &[LifecycleHook::OnEnable, LifecycleHook::OnDisable],
+        ),
+    ];
+
     for manifest in &seeds {
-        assert!(
-            manifest.lifecycle_hooks.is_empty(),
-            "M0-frozen seed {} declares no lifecycle hooks yet",
+        let hooks = expected
+            .iter()
+            .find(|(id, _)| *id == manifest.id.as_str())
+            .map(|(_, hooks)| *hooks)
+            .unwrap_or(&[]);
+        assert_eq!(
+            manifest.lifecycle_hooks,
+            hooks.to_vec(),
+            "{} lifecycle_hooks differ from the M2-03 consumer declarations",
             manifest.id
+        );
+        assert!(
+            !manifest
+                .lifecycle_hooks
+                .contains(&LifecycleHook::OnEntitlementExpire),
+            "M4 OnEntitlementExpire remains a separate M4 declaration"
         );
     }
 
@@ -178,8 +225,43 @@ fn frozen_seed_manifests_currently_declare_no_m1_lifecycle_hooks() {
             LifecycleEventKind::PolicyDeny,
         ] {
             let dispatch = dispatch_lifecycle_event(&LifecycleEvent::new(module, kind), &seeds);
-            assert!(dispatch.is_empty());
+            assert_eq!(
+                dispatch.invocations,
+                vec![LifecycleHookInvocation {
+                    module: ModuleId::new(module),
+                    hook: kind.hook(),
+                }],
+                "{module} must dispatch {kind:?} from the seed corpus"
+            );
             assert_eq!(dispatch.effect, lifecycle_effect(kind));
+        }
+    }
+
+    for module in ["usb.dock", "system.power"] {
+        for kind in [LifecycleEventKind::Enable, LifecycleEventKind::Disable] {
+            let dispatch = dispatch_lifecycle_event(&LifecycleEvent::new(module, kind), &seeds);
+            assert_eq!(
+                dispatch.invocations.len(),
+                1,
+                "{module} must dispatch {kind:?} from the seed corpus"
+            );
+        }
+        assert!(
+            dispatch_lifecycle_event(&LifecycleEvent::policy_deny(module), &seeds).is_empty(),
+            "{module} has no policy deny consumer"
+        );
+    }
+
+    for module in ["media.mic", "core.proto", "ui.branding"] {
+        for kind in [
+            LifecycleEventKind::Enable,
+            LifecycleEventKind::Disable,
+            LifecycleEventKind::PolicyDeny,
+        ] {
+            assert!(
+                dispatch_lifecycle_event(&LifecycleEvent::new(module, kind), &seeds).is_empty(),
+                "{module} has no M1 consumer for {kind:?}"
+            );
         }
     }
 }

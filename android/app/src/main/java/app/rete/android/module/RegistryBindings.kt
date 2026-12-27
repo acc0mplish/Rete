@@ -782,7 +782,7 @@ object ModuleRegistryBindings {
             dataVersion = 0,
             migration = null,
             dataRetention = DataRetention.KeepOnDisable,
-            sharedData = emptyList(),
+            sharedData = listOf("layout"),
             assets = emptyList(),
             services = emptyList(),
             uiSurfaces = emptyList(),
@@ -1216,7 +1216,7 @@ object ModuleRegistryBindings {
             services = emptyList(),
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
-            lifecycleHooks = emptyList(),
+            lifecycleHooks = listOf(LifecycleHook.ON_ENABLE, LifecycleHook.ON_DISABLE),
             maxDatagramRatePerSec = null,
         )
 
@@ -2326,7 +2326,7 @@ object ModuleRegistryBindings {
             services = emptyList(),
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
-            lifecycleHooks = emptyList(),
+            lifecycleHooks = listOf(LifecycleHook.ON_ENABLE, LifecycleHook.ON_DISABLE, LifecycleHook.ON_POLICY_DENY),
             maxDatagramRatePerSec = null,
         )
 
@@ -2984,7 +2984,7 @@ object ModuleRegistryBindings {
             services = emptyList(),
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
-            lifecycleHooks = emptyList(),
+            lifecycleHooks = listOf(LifecycleHook.ON_ENABLE, LifecycleHook.ON_DISABLE, LifecycleHook.ON_POLICY_DENY),
             maxDatagramRatePerSec = null,
         )
 
@@ -3049,7 +3049,7 @@ object ModuleRegistryBindings {
             services = emptyList(),
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
-            lifecycleHooks = emptyList(),
+            lifecycleHooks = listOf(LifecycleHook.ON_ENABLE, LifecycleHook.ON_DISABLE, LifecycleHook.ON_POLICY_DENY),
             maxDatagramRatePerSec = null,
         )
 
@@ -3500,7 +3500,7 @@ object ModuleRegistryBindings {
             dataVersion = 0,
             migration = null,
             dataRetention = DataRetention.KeepOnDisable,
-            sharedData = emptyList(),
+            sharedData = listOf("address-book"),
             assets = emptyList(),
             services = emptyList(),
             uiSurfaces = emptyList(),
@@ -3946,7 +3946,7 @@ object ModuleRegistryBindings {
             services = emptyList(),
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
-            lifecycleHooks = emptyList(),
+            lifecycleHooks = listOf(LifecycleHook.ON_ENABLE, LifecycleHook.ON_DISABLE),
             maxDatagramRatePerSec = null,
         )
 

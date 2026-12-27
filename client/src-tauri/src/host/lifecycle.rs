@@ -5,10 +5,14 @@
 //! it holds the manifests whose `lifecycle_hooks` are read and delivers the
 //! resulting invocations to a sink.
 //!
-//! Production uses the frozen seed manifests and a logging sink. All 61 seeds
-//! currently declare empty hook lists, so real dispatches emit no invocations
-//! until a manifest declares a hook. Tests inject fixture manifests derived
-//! from the seed corpus and a recording sink.
+//! Production uses the frozen seed manifests and a logging sink. The M2-03
+//! seed declarations cover the modules with real host consumers: `terminal`,
+//! `session.view-only` and `display.privacy` declare `OnEnable`, `OnDisable`
+//! and `OnPolicyDeny`; `usb.dock` and `system.power` declare `OnEnable` and
+//! `OnDisable`. Real HOST dispatches therefore emit invocations for those
+//! modules. Tests inject fixture manifests derived from the seed corpus and a
+//! recording sink; the production corpus tests observe the seeded declarations
+//! directly.
 //!
 //! M1 host runtime toggle mapping (INVENTORY section 6 config-key owners):
 //!
@@ -39,8 +43,8 @@ use rete_module::lifecycle::{
     LifecycleEvent, LifecycleEventKind, LifecycleHookDispatch, LifecycleHookInvocation,
     dispatch_lifecycle_event,
 };
-use rete_module::manifest::ModuleManifest;
 use rete_module::manifest::seeds::seed_manifests;
+use rete_module::manifest::{ModuleId, ModuleManifest};
 use tracing::{info, warn};
 
 /// Receives lifecycle hook invocations emitted for host transitions.
@@ -77,9 +81,8 @@ impl LifecycleDispatcher {
     /// Production dispatcher: frozen seed manifests and a logging sink.
     ///
     /// `test-no-terminal` builds omit the full seed table because its
-    /// terminal manifest action strings must stay out of the excluded build.
-    /// All current seeds declare no lifecycle hooks, so the production
-    /// dispatcher has no invocations either way in that test build.
+    /// terminal manifest action strings must stay out of the excluded build,
+    /// so the production dispatcher has no invocations in that test build.
     pub(crate) fn default_host() -> Self {
         #[cfg(feature = "test-no-terminal")]
         let manifests = Vec::new();
@@ -138,6 +141,36 @@ impl LifecycleDispatcher {
         } else {
             self.dispatch_disable(module)
         })
+    }
+
+    /// Dispatches hooks for a profile switch from `previous` to `next`.
+    ///
+    /// Modules dropped from the profile receive `OnDisable`; modules newly
+    /// included receive `OnEnable`; modules present in both profiles receive
+    /// no invocation. Sink panics are isolated by the same dispatch path as
+    /// runtime toggles and policy denial. Returns the emitted invocations in
+    /// deterministic module order (removed modules first, then added modules).
+    pub(crate) fn dispatch_profile_switch(
+        &self,
+        previous: &[ModuleId],
+        next: &[ModuleId],
+    ) -> Vec<LifecycleHookInvocation> {
+        use std::collections::BTreeSet;
+
+        let previous_set: BTreeSet<&ModuleId> = previous.iter().collect();
+        let next_set: BTreeSet<&ModuleId> = next.iter().collect();
+        let mut emitted = Vec::new();
+        for module in &previous_set {
+            if !next_set.contains(*module) {
+                emitted.extend(self.dispatch_disable(module.as_str()).invocations);
+            }
+        }
+        for module in &next_set {
+            if !previous_set.contains(*module) {
+                emitted.extend(self.dispatch_enable(module.as_str()).invocations);
+            }
+        }
+        emitted
     }
 }
 
@@ -241,7 +274,7 @@ mod tests {
         );
         assert!(
             dispatcher
-                .dispatch_policy_deny("session.view-only")
+                .dispatch_policy_deny("media.mic")
                 .invocations
                 .is_empty()
         );
@@ -309,25 +342,183 @@ mod tests {
     }
 
     #[test]
-    fn production_seed_dispatcher_emits_no_invocation_today() {
+    fn production_seed_dispatcher_emits_declared_hooks() {
         let dispatcher = LifecycleDispatcher::default_host();
-        assert!(
-            dispatcher
-                .dispatch_enable("terminal")
-                .invocations
-                .is_empty()
+        if cfg!(feature = "test-no-terminal") {
+            // test-no-terminal omits the full seed table by design.
+            assert!(
+                dispatcher
+                    .dispatch_enable("terminal")
+                    .invocations
+                    .is_empty()
+            );
+            return;
+        }
+        assert_eq!(
+            dispatcher.dispatch_enable("terminal").invocations,
+            vec![LifecycleHookInvocation {
+                module: ModuleId::new("terminal"),
+                hook: LifecycleHook::OnEnable,
+            }]
+        );
+        assert_eq!(
+            dispatcher.dispatch_disable("terminal").invocations,
+            vec![LifecycleHookInvocation {
+                module: ModuleId::new("terminal"),
+                hook: LifecycleHook::OnDisable,
+            }]
+        );
+        assert_eq!(
+            dispatcher.dispatch_policy_deny("terminal").invocations,
+            vec![LifecycleHookInvocation {
+                module: ModuleId::new("terminal"),
+                hook: LifecycleHook::OnPolicyDeny,
+            }]
         );
         assert!(
             dispatcher
-                .dispatch_disable("terminal")
+                .dispatch_enable("core.proto")
                 .invocations
-                .is_empty()
+                .is_empty(),
+            "undeclared modules emit no production invocation"
+        );
+    }
+
+    #[test]
+    fn production_seed_host_paths_emit_invocations_for_declared_modules() {
+        if cfg!(feature = "test-no-terminal") {
+            return;
+        }
+        for module in ["terminal", "session.view-only", "display.privacy"] {
+            let sink = Arc::new(RecordingSink::default());
+            let production = LifecycleDispatcher::new(seed_manifests(), sink.clone());
+            assert_eq!(
+                production
+                    .dispatch_toggle(module, true, false)
+                    .expect("toggle transition")
+                    .invocations,
+                vec![LifecycleHookInvocation {
+                    module: ModuleId::new(module),
+                    hook: LifecycleHook::OnEnable,
+                }],
+                "{module} enable"
+            );
+            assert_eq!(
+                production
+                    .dispatch_toggle(module, false, true)
+                    .expect("toggle transition")
+                    .invocations,
+                vec![LifecycleHookInvocation {
+                    module: ModuleId::new(module),
+                    hook: LifecycleHook::OnDisable,
+                }],
+                "{module} disable"
+            );
+            assert_eq!(
+                production.dispatch_policy_deny(module).invocations,
+                vec![LifecycleHookInvocation {
+                    module: ModuleId::new(module),
+                    hook: LifecycleHook::OnPolicyDeny,
+                }],
+                "{module} policy deny"
+            );
+            assert_eq!(sink.take().len(), 3);
+        }
+
+        for module in ["usb.dock", "system.power"] {
+            let production =
+                LifecycleDispatcher::new(seed_manifests(), Arc::new(RecordingSink::default()));
+            assert_eq!(
+                production
+                    .dispatch_toggle(module, true, false)
+                    .expect("toggle transition")
+                    .invocations
+                    .len(),
+                1,
+                "{module} enable"
+            );
+            assert_eq!(
+                production
+                    .dispatch_toggle(module, false, true)
+                    .expect("toggle transition")
+                    .invocations
+                    .len(),
+                1,
+                "{module} disable"
+            );
+            assert!(
+                production
+                    .dispatch_policy_deny(module)
+                    .invocations
+                    .is_empty(),
+                "{module} has no policy deny declaration"
+            );
+        }
+    }
+
+    #[test]
+    fn production_seed_profile_switch_dispatches_removed_and_added_modules() {
+        if cfg!(feature = "test-no-terminal") {
+            return;
+        }
+        use rete_module::manifest::Platform;
+        use rete_module::profile::{Profile, Stage, compute_seed};
+
+        let manifests = seed_manifests();
+        let modules = |profile: Profile| -> Vec<ModuleId> {
+            let units = compute_seed(&manifests, profile, &[Platform::Windows], Stage(1), None)
+                .expect("profile seed");
+            let mut ids: Vec<ModuleId> = units.into_iter().map(|unit| unit.module).collect();
+            ids.sort();
+            ids.dedup();
+            ids
+        };
+        let full = modules(Profile::Full);
+        let controller = modules(Profile::Controller);
+
+        let sink = Arc::new(RecordingSink::default());
+        let dispatcher = LifecycleDispatcher::new(seed_manifests(), sink.clone());
+
+        let removed = dispatcher.dispatch_profile_switch(&full, &controller);
+        assert_eq!(sink.take(), removed);
+        for module in ["session.view-only", "usb.dock", "system.power"] {
+            assert!(
+                removed.contains(&LifecycleHookInvocation {
+                    module: ModuleId::new(module),
+                    hook: LifecycleHook::OnDisable,
+                }),
+                "{module} OnDisable on full -> controller"
+            );
+        }
+        assert!(
+            removed
+                .iter()
+                .all(|invocation| invocation.hook == LifecycleHook::OnDisable),
+            "leaving modules only dispatch OnDisable"
         );
         assert!(
-            dispatcher
-                .dispatch_policy_deny("terminal")
-                .invocations
-                .is_empty()
+            !removed
+                .iter()
+                .any(|invocation| invocation.module.as_str() == "terminal"),
+            "terminal stays in both profiles and is not dispatched"
+        );
+
+        let added = dispatcher.dispatch_profile_switch(&controller, &full);
+        assert_eq!(sink.take(), added);
+        for module in ["session.view-only", "usb.dock", "system.power"] {
+            assert!(
+                added.contains(&LifecycleHookInvocation {
+                    module: ModuleId::new(module),
+                    hook: LifecycleHook::OnEnable,
+                }),
+                "{module} OnEnable on controller -> full"
+            );
+        }
+        assert!(
+            added
+                .iter()
+                .all(|invocation| invocation.hook == LifecycleHook::OnEnable),
+            "entering modules only dispatch OnEnable"
         );
     }
 

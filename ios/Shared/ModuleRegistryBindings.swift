@@ -745,7 +745,7 @@ enum ModuleRegistryBindings {
             dataVersion: 0,
             migration: nil,
             dataRetention: .keepOnDisable,
-            sharedData: [],
+            sharedData: ["layout"],
             assets: [],
             services: [],
             uiSurfaces: [],
@@ -1132,7 +1132,7 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: [],
+            lifecycleHooks: [.onEnable, .onDisable],
             maxDatagramRatePerSec: nil
         )
     }
@@ -2099,7 +2099,7 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: [],
+            lifecycleHooks: [.onEnable, .onDisable, .onPolicyDeny],
             maxDatagramRatePerSec: nil
         )
     }
@@ -2684,7 +2684,7 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: [],
+            lifecycleHooks: [.onEnable, .onDisable, .onPolicyDeny],
             maxDatagramRatePerSec: nil
         )
     }
@@ -2736,7 +2736,7 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: [],
+            lifecycleHooks: [.onEnable, .onDisable, .onPolicyDeny],
             maxDatagramRatePerSec: nil
         )
     }
@@ -3148,7 +3148,7 @@ enum ModuleRegistryBindings {
             dataVersion: 0,
             migration: nil,
             dataRetention: .keepOnDisable,
-            sharedData: [],
+            sharedData: ["address-book"],
             assets: [],
             services: [],
             uiSurfaces: [],
@@ -3600,7 +3600,7 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: [],
+            lifecycleHooks: [.onEnable, .onDisable],
             maxDatagramRatePerSec: nil
         )
     }

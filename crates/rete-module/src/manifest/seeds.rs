@@ -466,7 +466,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             data_version: 0,
             migration: None,
             data_retention: DataRetention::KeepOnDisable,
-            shared_data: Vec::new(),
+            shared_data: vec![SharedDataId::new("layout")],
             assets: Vec::new(),
             services: Vec::new(),
             ui_surfaces: Vec::new(),
@@ -945,7 +945,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             services: Vec::new(),
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
-            lifecycle_hooks: Vec::new(),
+            lifecycle_hooks: vec![LifecycleHook::OnEnable, LifecycleHook::OnDisable],
             max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
@@ -2143,7 +2143,11 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             services: Vec::new(),
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
-            lifecycle_hooks: Vec::new(),
+            lifecycle_hooks: vec![
+                LifecycleHook::OnEnable,
+                LifecycleHook::OnDisable,
+                LifecycleHook::OnPolicyDeny,
+            ],
             max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
@@ -2868,7 +2872,11 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             services: Vec::new(),
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
-            lifecycle_hooks: Vec::new(),
+            lifecycle_hooks: vec![
+                LifecycleHook::OnEnable,
+                LifecycleHook::OnDisable,
+                LifecycleHook::OnPolicyDeny,
+            ],
             max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
@@ -2942,7 +2950,11 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             services: Vec::new(),
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
-            lifecycle_hooks: Vec::new(),
+            lifecycle_hooks: vec![
+                LifecycleHook::OnEnable,
+                LifecycleHook::OnDisable,
+                LifecycleHook::OnPolicyDeny,
+            ],
             max_datagram_rate_per_sec: None,
         },
         ModuleManifest {
@@ -3469,7 +3481,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             data_version: 0,
             migration: None,
             data_retention: DataRetention::KeepOnDisable,
-            shared_data: Vec::new(),
+            shared_data: vec![SharedDataId::new("address-book")],
             assets: Vec::new(),
             services: Vec::new(),
             ui_surfaces: Vec::new(),
@@ -3947,7 +3959,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
             services: Vec::new(),
             ui_surfaces: Vec::new(),
             audit_events: Vec::new(),
-            lifecycle_hooks: Vec::new(),
+            lifecycle_hooks: vec![LifecycleHook::OnEnable, LifecycleHook::OnDisable],
             max_datagram_rate_per_sec: None,
         },
         ModuleManifest {

@@ -536,7 +536,9 @@
       "data_version": 0,
       "migration": null,
       "data_retention": "KeepOnDisable",
-      "shared_data": [],
+      "shared_data": [
+        "layout"
+      ],
       "assets": [],
       "services": [],
       "ui_surfaces": [],
@@ -1090,7 +1092,10 @@
       "services": [],
       "ui_surfaces": [],
       "audit_events": [],
-      "lifecycle_hooks": [],
+      "lifecycle_hooks": [
+        "OnEnable",
+        "OnDisable"
+      ],
       "max_datagram_rate_per_sec": null
     },
     {
@@ -2511,7 +2516,11 @@
       "services": [],
       "ui_surfaces": [],
       "audit_events": [],
-      "lifecycle_hooks": [],
+      "lifecycle_hooks": [
+        "OnEnable",
+        "OnDisable",
+        "OnPolicyDeny"
+      ],
       "max_datagram_rate_per_sec": null
     },
     {
@@ -3346,7 +3355,11 @@
       "services": [],
       "ui_surfaces": [],
       "audit_events": [],
-      "lifecycle_hooks": [],
+      "lifecycle_hooks": [
+        "OnEnable",
+        "OnDisable",
+        "OnPolicyDeny"
+      ],
       "max_datagram_rate_per_sec": null
     },
     {
@@ -3430,7 +3443,11 @@
       "services": [],
       "ui_surfaces": [],
       "audit_events": [],
-      "lifecycle_hooks": [],
+      "lifecycle_hooks": [
+        "OnEnable",
+        "OnDisable",
+        "OnPolicyDeny"
+      ],
       "max_datagram_rate_per_sec": null
     },
     {
@@ -4008,7 +4025,9 @@
       "data_version": 0,
       "migration": null,
       "data_retention": "KeepOnDisable",
-      "shared_data": [],
+      "shared_data": [
+        "address-book"
+      ],
       "assets": [],
       "services": [],
       "ui_surfaces": [],
@@ -4571,7 +4590,10 @@
       "services": [],
       "ui_surfaces": [],
       "audit_events": [],
-      "lifecycle_hooks": [],
+      "lifecycle_hooks": [
+        "OnEnable",
+        "OnDisable"
+      ],
       "max_datagram_rate_per_sec": null
     },
     {
