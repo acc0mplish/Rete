@@ -41,7 +41,8 @@
     "GH-38": "M0 Epic",
     "GH-39": "저장소 전체의 중국어를 지우는 별도 트랙. 소유자가 따로 있음",
     "GH-40": "M2 자식 이슈 인덱스 Epic",
-    "GH-54": "비교표 기반 기능 추가 계획 Epic"
+    "GH-54": "비교표 기반 기능 추가 계획 Epic",
+    "GH-105": "GH-119~GH-125 상위 이슈. 구현은 하위 이슈에서만 진행한다."
   },
   "issues": {
     "M2-E01": {
@@ -1936,6 +1937,572 @@
           "done": true
         }
       }
+    },
+    "GH-102": {
+      "github": 102,
+      "title": "[RND1-01] HDR10·10bit + 4:4:4 색정확 모드",
+      "size": "L",
+      "scope": {
+        "추정": [
+          "client/src/components/QualityPanel.tsx",
+          "client/src/lib/video.ts",
+          "crates/rete-proto/src/media.rs",
+          "client/src-tauri/src/host/"
+        ]
+      }
+    },
+    "GH-104": {
+      "github": 104,
+      "title": "[RND1-02] 스타일러스 압력·틸트 펜 입력",
+      "size": "L",
+      "scope": {
+        "추정": [
+          "client/src/lib/input.ts",
+          "client/src-tauri/src/pointer.rs",
+          "crates/rete-link/src/host/",
+          "crates/rete-proto/src/session.rs"
+        ]
+      }
+    },
+    "GH-105": {
+      "github": 105,
+      "title": "[RND1-03] 다중 참여자 공동제어 룸과 제어권 큐",
+      "size": "L",
+      "scope": {
+        "추정": [
+          "crates/rete-link/src/collaboration/",
+          "crates/rete-proto/src/collaboration.rs",
+          "client/src/components/CollaborationRoom.tsx"
+        ]
+      },
+      "note": "GH-119~GH-125를 묶는 상위 이슈. 구현은 하위 이슈에서만 진행한다."
+    },
+    "GH-108": {
+      "github": 108,
+      "title": "[RND1-06] 가상 프린터 리다이렉션",
+      "size": "L",
+      "hard": {
+        "추정": [
+          "CMP-05",
+          "CMP-25"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/modules/entries/printer-redirection.tsx",
+          "crates/rete-link/src/printer/",
+          "crates/rete-proto/src/printer.rs"
+        ]
+      }
+    },
+    "GH-109": {
+      "github": 109,
+      "title": "[RND1-07] USB 장치 패스스루(보안키·시리얼·동글)",
+      "size": "L",
+      "scope": {
+        "추정": [
+          "client/src/modules/entries/usb-passthrough.tsx",
+          "crates/rete-link/src/usb/",
+          "crates/rete-proto/src/usb.rs"
+        ]
+      }
+    },
+    "GH-110": {
+      "github": 110,
+      "title": "[RND1-08] 화면 OCR 텍스트 복사·검색",
+      "size": "M",
+      "hard": {
+        "추정": [
+          "CMP-05",
+          "CMP-25"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/modules/entries/screen-ocr.tsx",
+          "client/src/lib/local-screen.ts",
+          "client/src/components/SessionView.tsx"
+        ]
+      }
+    },
+    "GH-112": {
+      "github": 112,
+      "title": "[RND1-10] 세션 내 텍스트·음성 채팅(현장 사용자와)",
+      "size": "L",
+      "soft": {
+        "추정": [
+          "GH-124"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/components/SessionChat.tsx",
+          "client/src/lib/session-chat.ts",
+          "crates/rete-proto/src/session_chat.rs",
+          "crates/rete-link/src/session_chat.rs"
+        ]
+      },
+      "note": "GH-124와 세션 채팅 구현 경로를 공유한다. 채팅 기능을 중복 구현하지 않는다."
+    },
+    "GH-113": {
+      "github": 113,
+      "title": "[RND2-01] SSH·터미널 안에서 원격 데스크톱 보기 (Kitty/Sixel)",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "crates/rete-link/src/controller/",
+          "client/src/lib/video.ts",
+          "crates/rete-dock/"
+        ]
+      }
+    },
+    "GH-114": {
+      "github": 114,
+      "title": "[RND2-02] [스파이크] libghostty-vt 임베드로 원격 터미널 렌더러 교체 검증",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/components/TerminalView.tsx",
+          "client/src/lib/terminal.ts",
+          "client/src-tauri/src/console.rs"
+        ]
+      }
+    },
+    "GH-115": {
+      "github": 115,
+      "title": "[RND2-03] 외부 자격증명 금고 연동 (1Password·OpenBao)",
+      "size": "L",
+      "scope": {
+        "추정": [
+          "client/src/components/SettingsView.tsx",
+          "client/src-tauri/src/config/",
+          "client/src-tauri/src/credential_vault.rs"
+        ]
+      }
+    },
+    "GH-116": {
+      "github": 116,
+      "title": "[RND2-04] 소프트웨어·하드웨어 인벤토리와 취약 버전 조회",
+      "size": "L",
+      "partial": {
+        "추정": [
+          "CMP-05",
+          "CMP-07",
+          "CMP-24",
+          "CMP-25"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "integration/management/",
+          "client/src/components/management/"
+        ]
+      },
+      "note": "수집 없는 고지·데이터 계약 설계는 선행 가능하다. CMP-05·CMP-07·CMP-24·CMP-25 충족 전 실제 수집·출시·완료 금지. 기본 꺼짐, 별도 동의·조직 정책·모듈 5계층 승인 및 관리자 조회 범위·감사 게이트를 지킨다."
+    },
+    "GH-117": {
+      "github": 117,
+      "title": "[RND2-05] OS·타사 소프트웨어 패치 컴플라이언스",
+      "size": "L",
+      "hard": {
+        "추정": [
+          "GH-116"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "integration/management/",
+          "client/src/components/management/"
+        ]
+      },
+      "note": "GH-116 이후 승인된 제품 기준표 대조부터 진행한다. 조직 관리자 조회 권한과 개인정보·감사 게이트를 지킨다. 자동 설치·재부팅·원격 명령은 범위 밖이다."
+    },
+    "GH-118": {
+      "github": 118,
+      "title": "[RND2-06] 세션 워터마크·캡처 보호 (호스트 합성)",
+      "size": "L",
+      "scope": {
+        "추정": [
+          "client/src-tauri/src/host/",
+          "crates/rete-proto/src/media.rs",
+          "client/src/components/QualityPanel.tsx"
+        ]
+      }
+    },
+    "GH-119": {
+      "github": 119,
+      "title": "[COLLAB-01] 룸 수명·참여자 모델과 프레임 팬아웃",
+      "size": "L",
+      "scope": {
+        "추정": [
+          "crates/rete-link/src/collaboration/",
+          "crates/rete-proto/src/collaboration.rs",
+          "client/src/components/CollaborationRoom.tsx",
+          "crates/rete-link/src/host/session.rs"
+        ]
+      }
+    },
+    "GH-120": {
+      "github": 120,
+      "title": "[COLLAB-02] Loro 조정 문서 스키마와 동기화 경로 (문서 오염 방지)",
+      "size": "L",
+      "scope": {
+        "추정": [
+          "crates/rete-link/src/collaboration/",
+          "crates/rete-proto/src/collaboration.rs",
+          "client/src/components/CollaborationRoom.tsx"
+        ]
+      }
+    },
+    "GH-121": {
+      "github": 121,
+      "title": "[COLLAB-03] 토큰 발급·양도 판정 — 권위는 호스트 서명, CRDT는 제안",
+      "size": "L",
+      "scope": {
+        "추정": [
+          "crates/rete-link/src/collaboration/",
+          "crates/rete-proto/src/collaboration.rs",
+          "client/src/components/CollaborationRoom.tsx"
+        ]
+      }
+    },
+    "GH-122": {
+      "github": 122,
+      "title": "[COLLAB-04] 프레즌스·이름표 커서·주석 공유",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "crates/rete-link/src/collaboration/",
+          "crates/rete-proto/src/collaboration.rs",
+          "client/src/components/CollaborationRoom.tsx",
+          "client/src/components/Annotation.tsx",
+          "client/src/lib/cursor.ts"
+        ]
+      }
+    },
+    "GH-123": {
+      "github": 123,
+      "title": "[COLLAB-05] 웹 게스트 초대와 표면 등급 (CMP-02·16·22 연동)",
+      "size": "L",
+      "hard": {
+        "추정": [
+          "CMP-16",
+          "CMP-02",
+          "CMP-22"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "crates/rete-link/src/collaboration/",
+          "crates/rete-proto/src/collaboration.rs",
+          "client/src/components/CollaborationRoom.tsx",
+          "web/"
+        ]
+      }
+    },
+    "GH-124": {
+      "github": 124,
+      "title": "[COLLAB-06] 세션 채팅·공유 메모와 보존 정책",
+      "size": "L",
+      "soft": {
+        "추정": [
+          "GH-112"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/components/SessionChat.tsx",
+          "client/src/lib/session-chat.ts",
+          "crates/rete-proto/src/session_chat.rs",
+          "crates/rete-link/src/session_chat.rs"
+        ]
+      },
+      "note": "GH-112와 세션 채팅 구현 경로를 공유한다. 채팅 기능을 중복 구현하지 않는다."
+    },
+    "GH-125": {
+      "github": 125,
+      "title": "[COLLAB-07] 녹화 동의·감사 타임라인·entitlement",
+      "size": "L",
+      "scope": {
+        "추정": [
+          "crates/rete-link/src/collaboration/",
+          "crates/rete-proto/src/collaboration.rs",
+          "client/src/components/CollaborationRoom.tsx",
+          "client/src/modules/entries/session-recording.tsx",
+          "crates/rete-audit/",
+          "crates/rete-entitlement/"
+        ]
+      }
+    },
+    "GH-126": {
+      "github": 126,
+      "title": "[RND3-01] 명령 팔레트 (기기·설정·세션 액션 키보드 검색)",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/components/CommandPalette.tsx",
+          "client/src/lib/actions.ts",
+          "client/src/components/HomeView.tsx"
+        ]
+      }
+    },
+    "GH-127": {
+      "github": 127,
+      "title": "[RND3-02] 기기별 연결 프로필 기억",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/lib/presets.ts",
+          "client/src/lib/devices.ts",
+          "client/src/components/ConnectCard.tsx"
+        ]
+      }
+    },
+    "GH-128": {
+      "github": 128,
+      "title": "[RND3-03] 자동 재연결 + 뷰 상태 복원",
+      "size": "L",
+      "scope": {
+        "추정": [
+          "client/src/lib/session.ts",
+          "client/src/lib/connection-attempt.ts",
+          "client/src/components/SessionView.tsx"
+        ]
+      }
+    },
+    "GH-129": {
+      "github": 129,
+      "title": "[RND3-04] 드래그앤드롭 파일 전송 + 드롭존",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/components/SessionView.tsx",
+          "client/src/lib/file-protocol.ts",
+          "client/src/lib/files.ts"
+        ]
+      }
+    },
+    "GH-130": {
+      "github": 130,
+      "title": "[RND3-05] 스크린샷·영역 캡처 후 주석/복사 (클립보드까지만)",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/lib/local-screen.ts",
+          "client/src/components/Annotation.tsx",
+          "client/src/components/SessionToolbar.tsx"
+        ]
+      }
+    },
+    "GH-131": {
+      "github": 131,
+      "title": "[RND3-06] [스파이크] 로컬 커서 예측 에코",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/lib/cursor.ts",
+          "client/src/lib/input.ts",
+          "client/src/components/SessionView.tsx"
+        ]
+      }
+    },
+    "GH-132": {
+      "github": 132,
+      "title": "[RND3-07] 텍스트 전송 박스 (무기록 전제)",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/components/SessionToolbar.tsx",
+          "client/src/lib/input.ts",
+          "crates/rete-proto/src/session.rs"
+        ]
+      }
+    },
+    "GH-133": {
+      "github": 133,
+      "title": "[RND3-08] 단축키 입력 프로필 프리셋 + 치트시트 오버레이",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/components/SystemShortcuts.tsx",
+          "client/src/lib/keyboard-lock.ts",
+          "client/src/lib/input.ts"
+        ]
+      }
+    },
+    "GH-134": {
+      "github": 134,
+      "title": "[RND3-09] 미니맵/뷰포트 내비게이션 (확대 상태에서만)",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/components/SessionView.tsx",
+          "client/src/components/ViewportMinimap.tsx",
+          "client/src/lib/fit.ts"
+        ]
+      }
+    },
+    "GH-135": {
+      "github": 135,
+      "title": "[RND4-01] 세션 탭 (여러 기기 세션 전환, 오입력 방지)",
+      "size": "L",
+      "scope": {
+        "추정": [
+          "client/src/components/SessionView.tsx",
+          "client/src/components/SessionTabs.tsx",
+          "client/src/lib/session.ts",
+          "client/src/lib/input.ts"
+        ]
+      }
+    },
+    "GH-136": {
+      "github": 136,
+      "title": "[RND4-02] 확대경 + 고대비/색각 필터",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/components/QualityPanel.tsx",
+          "client/src/lib/enhance.ts",
+          "client/src/lib/video.ts"
+        ]
+      }
+    },
+    "GH-137": {
+      "github": 137,
+      "title": "[RND4-03] 절전 방지 토글 + 전원/배터리 상태 표시",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/components/SessionToolbar.tsx",
+          "client/src/lib/platform.ts",
+          "client/src-tauri/src/power.rs"
+        ]
+      }
+    },
+    "GH-138": {
+      "github": 138,
+      "title": "[RND4-04] 키스트로크 표시 (기본 꺼짐, 로컬 표시부터)",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/components/SessionOverlay.tsx",
+          "client/src/lib/input.ts",
+          "client/src/lib/store.ts"
+        ]
+      }
+    },
+    "GH-139": {
+      "github": 139,
+      "title": "[RND4-05] 내 세션 히스토리 검색 (개인 로컬)",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/components/HomeView.tsx",
+          "client/src/lib/session-history.ts",
+          "client/src/lib/store.ts"
+        ]
+      }
+    },
+    "GH-140": {
+      "github": 140,
+      "title": "[RND4-06] 툴바 커스터마이즈 (위치·자동 숨김·항목 토글)",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/components/SessionToolbar.tsx",
+          "client/src/lib/toolbar.ts",
+          "client/src/lib/store.ts"
+        ]
+      }
+    },
+    "GH-141": {
+      "github": 141,
+      "title": "[RND5-01] 앱 잠금 + 보스 키",
+      "size": "L",
+      "scope": {
+        "추정": [
+          "client/src/components/SettingsView.tsx",
+          "client/src-tauri/src/config/",
+          "client/src-tauri/src/app_lock.rs"
+        ]
+      }
+    },
+    "GH-142": {
+      "github": 142,
+      "title": "[RND5-02] 설정 가져오기/내보내기 + 암호화 백업 (메타데이터까지만)",
+      "size": "L",
+      "scope": {
+        "추정": [
+          "client/src/components/SettingsView.tsx",
+          "client/src-tauri/src/config/",
+          "client/src-tauri/src/settings_backup.rs"
+        ]
+      }
+    },
+    "GH-143": {
+      "github": 143,
+      "title": "[RND5-03] 홈 퀵툴 그리드 (기존 홈 화면 위에)",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/components/HomeView.tsx",
+          "client/src/components/GridView.tsx",
+          "client/src/lib/actions.ts"
+        ]
+      }
+    },
+    "GH-144": {
+      "github": 144,
+      "title": "[RND5-04] 수정자 키 매핑 모드 (하이브리드/엄격/교환)",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/components/SettingsView.tsx",
+          "client/src/lib/input.ts",
+          "client/src/lib/keyboard-lock.ts"
+        ]
+      }
+    },
+    "GH-145": {
+      "github": 145,
+      "title": "[RND5-05] 워크스페이스 레이아웃 저장/복원",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/components/GridView.tsx",
+          "client/src/lib/popout.ts",
+          "client/src/lib/store.ts"
+        ]
+      }
+    },
+    "GH-146": {
+      "github": 146,
+      "title": "[RND5-06] 스니펫 라이브러리 (로컬 기본, 비밀번호 금지)",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/components/SettingsView.tsx",
+          "client/src/lib/snippets.ts",
+          "client/src/lib/store.ts"
+        ]
+      }
+    },
+    "GH-147": {
+      "github": 147,
+      "title": "[RND6-01] OTP(TOTP) 등록·생성 — 앱 잠금 필수 결합",
+      "size": "L",
+      "hard": {
+        "추정": [
+          "GH-141"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/components/SettingsView.tsx",
+          "client/src-tauri/src/app_lock.rs",
+          "client/src-tauri/src/totp.rs"
+        ]
+      }
     }
   },
   "githubStates": {
@@ -2038,6 +2605,48 @@
     "98": "OPEN",
     "99": "OPEN",
     "100": "OPEN",
-    "101": "OPEN"
+    "101": "OPEN",
+    "102": "OPEN",
+    "104": "OPEN",
+    "105": "OPEN",
+    "108": "OPEN",
+    "109": "OPEN",
+    "110": "OPEN",
+    "112": "OPEN",
+    "113": "OPEN",
+    "114": "OPEN",
+    "115": "OPEN",
+    "116": "OPEN",
+    "117": "OPEN",
+    "118": "OPEN",
+    "119": "OPEN",
+    "120": "OPEN",
+    "121": "OPEN",
+    "122": "OPEN",
+    "123": "OPEN",
+    "124": "OPEN",
+    "125": "OPEN",
+    "126": "OPEN",
+    "127": "OPEN",
+    "128": "OPEN",
+    "129": "OPEN",
+    "130": "OPEN",
+    "131": "OPEN",
+    "132": "OPEN",
+    "133": "OPEN",
+    "134": "OPEN",
+    "135": "OPEN",
+    "136": "OPEN",
+    "137": "OPEN",
+    "138": "OPEN",
+    "139": "OPEN",
+    "140": "OPEN",
+    "141": "OPEN",
+    "142": "OPEN",
+    "143": "OPEN",
+    "144": "OPEN",
+    "145": "OPEN",
+    "146": "OPEN",
+    "147": "OPEN"
   }
 }

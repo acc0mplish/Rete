@@ -12,10 +12,29 @@ node scripts/harness/issues.mjs show CMP-01
 node scripts/harness/issues.mjs show GH-99
 ```
 
-- 동기화 명령만 GitHub CLI로 `acc0mplish/Rete`를 조회한다. 원격 이슈를 변경하지 않는다. 네트워크 없이도 마지막으로 저장한 `githubStates`로 계획을 세울 수 있다.
+- 동기화 명령은 GitHub CLI로 `acc0mplish/Rete`를 조회한다. 원격 이슈를 변경하지 않는다. 네트워크 없이도 마지막으로 저장한 `githubStates`로 계획을 세울 수 있다.
 - GitHub 번호가 연결된 이슈는 저장된 OPEN/CLOSED 상태를 우선한다. 닫힌 부모의 작업 조각도 제외한다. 이슈 종료와 별도로 제품 수용 기준은 실제 결과로 확인한다.
 - 새 비교 항목은 `issues.json`의 `issues`에 CMP 번호와 실제 `github` 번호, 제목, 크기, 선행 조건, 쓰기 범위를 등록한다. 문서 절이 없는 일반 이슈는 `GH-번호`를 쓴다. Epic은 `outside`에 넣어 중복 배정을 막는다. GitHub 제목과 작업 범위는 자동으로 추정하지 않는다.
 - `issues.mjs`는 현재 파일을 읽는다. `parallel.mjs`는 `lanes/integration`이 있으면 그 커밋, 없으면 HEAD를 읽는다. 동기화한 목록을 검토하고 계획 기준 커밋에 반영한 뒤 배정한다. 기존 작업 도중에는 상태를 새로 받았다는 이유로 작업 폴더를 삭제하지 않는다.
+
+### 열린 이슈 누락 확인
+
+`acc0mplish/Rete`의 열린 이슈 스냅샷이 필요하면 운영자가 따로 저장한다.
+
+```sh
+gh issue list --repo acc0mplish/Rete --state open --limit 1000 --json number,title,url,updatedAt,labels > snapshot.json
+node scripts/harness/catalog-audit.mjs snapshot.json
+```
+
+감사 명령은 현재 작업 디렉터리의 카탈로그와 저장된 JSON을 읽는다. 네트워크 연결 없이 실행할 수 있으며 파일을 변경하지 않는다. 결과는 이슈 번호를 오름차순으로 담은 JSON이다.
+
+- `missing`은 스냅샷에서 열려 있고 로컬 매핑이 없는 번호다.
+- `stale`은 로컬 `githubStates`에서 OPEN이지만 스냅샷에 없는 번호다.
+- `untracked`는 스냅샷에서 열려 있고 로컬 매핑이 있지만 로컬 상태가 OPEN이 아닌 번호다.
+
+먼저 감사 결과를 검토해 빠진 매핑을 등록한다. 이어서 `sync-github.mjs`로 상태를 갱신하고, 변경 내역을 검토한 뒤 최신 스냅샷으로 다시 감사한다. 차이가 있어도 이슈를 자동 삭제하거나 종료하지 않는다.
+
+종료 코드 `0`은 일치, `1`은 차이, `2`는 인자·스냅샷·카탈로그 오류다. 빈 배열과 1000건 이상인 배열은 거부한다. 번호는 중복 없는 양의 안전 정수여야 하며 제목은 비어 있지 않은 문자열이어야 한다.
 
 ## 2. 구현 작업 배정
 

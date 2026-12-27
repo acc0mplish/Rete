@@ -24,6 +24,8 @@ const sh = (...args) => {
   const r = run("git", ["clone", "-q", "--no-tags", repoRoot(here), root], tmp);
   assert.equal(r.code, 0, r.err);
 }
+sh("checkout", "-q", "--detach", "HEAD");
+assert.equal(sh("branch", "--show-current"), "");
 mkdirSync(join(root, "scripts/harness"), { recursive: true });
 writeIssues(root);
 sh("add", "-A");
