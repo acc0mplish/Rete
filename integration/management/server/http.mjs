@@ -4,6 +4,7 @@ import { extname, join, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { validFeatureQuery } from '../registry/features.mjs';
 import { validReportMode } from '../registry/page.mjs';
+import { validPolicyReport } from '../registry/policy-filter.mjs';
 import { validReportEvidence } from '../registry/validation.mjs';
 import { versionStates } from '../registry/versions.mjs';
 import { positiveInteger, validId } from './config.mjs';
@@ -31,7 +32,7 @@ const CSP = [
 ].join('; ');
 const CLIENT_QUERY_KEYS = new Set([
   'q', 'site', 'group', 'os', 'status', 'sort', 'direction', 'cursor', 'limit', 'versionState',
-  'feature', 'featureStatus', 'reportMode',
+  'feature', 'featureStatus', 'reportMode', 'policyReport',
 ]);
 const SORT_FIELDS = ['name', 'lastReportAt', 'version'];
 
@@ -87,6 +88,7 @@ export function validClientQuery(params) {
   return (sort === null || SORT_FIELDS.includes(sort)) &&
     (versionState === null || versionStates.includes(versionState)) &&
     validReportMode(params.get('reportMode')) &&
+    validPolicyReport(params.get('policyReport')) &&
     validFeatureQuery(params.get('feature'), params.get('featureStatus'));
 }
 

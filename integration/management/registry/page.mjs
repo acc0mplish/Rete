@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { featureStatuses, validFeatureQuery } from './features.mjs'
+import { validPolicyReport } from './policy-filter.mjs'
 import { collectSiteDiagnostics } from './site-diagnostics.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 import { versionStates } from './versions.mjs'
@@ -7,7 +8,7 @@ import { versionStates } from './versions.mjs'
 const states = ['normal', 'delayed', 'long-unreported', 'never-reported', 'pending']
 const queryKeys = new Set([
   'q', 'site', 'group', 'os', 'status', 'reportMode', 'versionState', 'feature', 'featureStatus',
-  'sort', 'direction', 'cursor', 'limit',
+  'sort', 'direction', 'cursor', 'limit', 'policyReport',
 ])
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 const cursorLifetime = 5 * 60_000
@@ -33,6 +34,7 @@ function parseQuery(params, hasVersionTargets) {
   const os = params.get('os')
   const status = params.get('status')
   const reportMode = params.get('reportMode')
+  const policyReport = params.get('policyReport')
   const versionState = params.get('versionState')
   const feature = params.get('feature')
   const featureStatus = params.get('featureStatus')
@@ -45,6 +47,7 @@ function parseQuery(params, hasVersionTargets) {
       (os !== null && !['windows', 'macos', 'linux', 'unknown'].includes(os)) ||
       (status !== null && !states.includes(status)) ||
       !validReportMode(reportMode) ||
+      !validPolicyReport(policyReport) ||
       (versionState !== null && (!hasVersionTargets || !versionStates.includes(versionState))) ||
       !validFeatureQuery(feature, featureStatus) ||
       !['name', 'lastReportAt', 'version'].includes(sort) ||
@@ -55,6 +58,7 @@ function parseQuery(params, hasVersionTargets) {
   return {
     q: q.trim().normalize('NFC').toLowerCase(), site, group, os, status, sort, direction, limit: Number(limit), cursor,
     ...(versionState === null ? {} : { versionState }),
+    ...(policyReport === null ? {} : { policyReport }),
     reportMode, feature, featureStatus,
   }
 }
@@ -81,7 +85,8 @@ function matchesSearch(q, values) {
   return q === '' || values.some(value => value?.normalize('NFC').toLowerCase().includes(q))
 }
 
-export function createPageReader(rows, plannedAssets, outages, hasVersionTargets, readFeatureStatuses) {
+export function createPageReader(rows, plannedAssets, outages, hasVersionTargets, readFeatureStatuses,
+  readPolicyReports) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
 
@@ -105,6 +110,7 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
 
   return ({ revision, allowed, admin }, params) => {
     const { cursor, ...query } = parseQuery(params, hasVersionTargets)
+    if (query.policyReport !== undefined && !admin) fail(403, 'forbidden')
     const now = Date.now()
     const binding = createHash('sha256').update(JSON.stringify([revision, query])).digest('hex')
     const previous = cursor === null ? null : readCursor(cursor, binding, now)
@@ -122,12 +128,19 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
         collection.push({ ...outage, site: { ...outage.site } })
       }
     }
-    const reportModeScope = siteAndGroupRows.filter(row =>
+    let reportModeScope = siteAndGroupRows.filter(row =>
       (query.os === null || row.os === query.os) &&
       matchesSearch(query.q, [
         row.name, row.id, row.version, row.alias, row.group?.label, row.owner, ...(row.tags ?? []),
       ]),
     )
+    if (query.policyReport !== undefined) {
+      const [module, action] = query.policyReport.split(':')
+      const reported = readPolicyReports(
+        reportModeScope.map(row => row.id), allowed, module, new Date(now).toISOString(),
+      )
+      reportModeScope = reportModeScope.filter(row => (reported.get(row.id)?.effective ?? 'unknown') === action)
+    }
     const reportModeCounts = { accepting: 0, suspended: 0 }
     const reportModes = reportModeScope.map(row => {
       const mode = reportModeOf(row)
@@ -165,7 +178,8 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
     const siteDiagnostics = collectSiteDiagnostics(versionMatching, collection)
     const counts = Object.fromEntries(states.map(state => [state, 0]))
     for (const row of versionMatching) counts[row.reportState]++
-    const planned = query.reportMode === null && query.feature === null && query.versionState === undefined &&
+    const planned = query.policyReport === undefined && query.reportMode === null &&
+      query.feature === null && query.versionState === undefined &&
       query.group === null && query.os === null
       ? plannedAssets.filter(asset =>
         allowed.has(asset.site) && (query.site === null || asset.site === query.site) &&
@@ -181,11 +195,15 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
       const payload = Buffer.from(JSON.stringify([binding, asOf, end, snapshot])).toString('base64url')
       nextCursor = `${payload}.${sign(payload).toString('base64url')}`
     }
+    const items = matching.slice(offset, end)
     return {
       asOf, scopeRevision: revision, collection, siteDiagnostics, counts, planned, reportModeCounts, featureFilters: true,
       ...(featureCounts ? { featureCounts } : {}),
       ...(versionCounts ? { versionCounts } : {}),
-      total: matching.length, items: matching.slice(offset, end), nextCursor,
+      ...(query.policyReport === undefined ? {} : { policyReport: query.policyReport }),
+      total: matching.length,
+      items: query.policyReport === undefined ? items : items.map(row => ({ ...row, policyReport: query.policyReport })),
+      nextCursor,
     }
   }
 }

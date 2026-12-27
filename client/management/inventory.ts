@@ -6,6 +6,7 @@ import type {
   LiveInventoryRequest, ManagementSession, OnboardingPage, PolicyPreviewResult, ReceiptPage, ReportControlResult,
   ReportWatchAuditPage, ReportWatchCommand, ReportWatchResult, RetiredPage, ScopeRevision, SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
+import { matchesPolicyPage, POLICY_UNAVAILABLE } from "../src/components/management/contracts.ts";
 import { enrollmentReviewError, validEnrollmentReview, validEnrollmentReviewCommand } from "./enrollmentReview.ts";
 import { enrollmentProofCommand, enrollmentProofError, validEnrollmentProof } from "./enrollmentProof.ts";
 import { enrollmentAuditPath, validEnrollmentAuditPage } from "./enrollmentAudit.ts";
@@ -576,12 +577,13 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       limit: String(query.limit),
     });
     for (const key of [
-      "site", "group", "os", "status", "cursor", "versionState", "feature", "featureStatus", "reportMode",
+      "site", "group", "os", "status", "cursor", "versionState", "feature", "featureStatus", "reportMode", "policyReport",
     ] as const) {
       const value = query[key];
       if (value !== null && value !== undefined) params.set(key, value);
     }
     const result = checkRevision(await get<FeaturePage>("/clients?" + params, signal, scopeRevision), scopeRevision);
+    if (result.ok && !matchesPolicyPage(query, result.data)) return POLICY_UNAVAILABLE;
     return result.ok && (!validReportModePage(result.data, query) ||
       (query.feature != null && !validFeaturePage(result.data, query)))
       ? { ok: false, error: UNAVAILABLE }

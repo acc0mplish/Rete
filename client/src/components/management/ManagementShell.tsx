@@ -24,7 +24,10 @@ import { EnrollmentAudit } from "./EnrollmentAudit.tsx";
 import { OnboardingQueue } from "./OnboardingQueue.tsx";
 import { RetiredInventory } from "./RetiredInventory.tsx";
 import { SelectedVersions } from "./SelectedVersions.tsx";
-import { FEATURE_UNAVAILABLE, REPORT_MODE_UNAVAILABLE, matchesFeaturePage, matchesReportModePage } from "./querySelection.ts";
+import {
+  FEATURE_UNAVAILABLE, REPORT_MODE_UNAVAILABLE, matchesFeaturePage, matchesReportModePage,
+  policyFilterBlocked, shouldClearPolicySelection, validatePolicyPage,
+} from "./querySelection.ts";
 import { MAX_SELECTION, VERSION_CURSOR_EXPIRED_MESSAGE, VERSION_UNAVAILABLE_MESSAGE, useFleetSelection } from "./useFleetSelection.ts";
 import { useLoad } from "./useLoad.ts";
 import "./klic.css";
@@ -376,6 +379,8 @@ function ClientWorkspace({
   const [filters, setFilters] = useState<ClientFilters>(() => browse
     ? { ...DEFAULT_FILTERS, site: browse.site, group: browse.group }
     : DEFAULT_FILTERS);
+  const policyAvailable = canAssign && !!inventory.previewPolicy;
+  const policyBlocked = policyFilterBlocked(filters, policyAvailable);
   const [cursors, setCursors] = useState(FIRST_PAGE);
   const [pageVersion, setPageVersion] = useState(0);
   const [detailVersion, setDetailVersion] = useState(0);
@@ -409,6 +414,8 @@ function ClientWorkspace({
     const request = scoped(signal);
     const result = await inventory.listClients(clientQuery(filters, cursor, DEFAULT_PAGE_SIZE), request);
     if (!result.ok || result.data.scopeRevision !== request.scopeRevision) return result;
+    const policyResult = validatePolicyPage(filters, result);
+    if (!policyResult.ok) return policyResult;
     if (!matchesReportModePage(filters, result.data)) return REPORT_MODE_UNAVAILABLE;
     return matchesFeaturePage(filters, result.data) ? result : FEATURE_UNAVAILABLE;
   }, [inventory, filters, cursor, scoped, pageVersion]);
@@ -421,7 +428,7 @@ function ClientWorkspace({
       ? { ok: true, data: result.data.device }
       : { ok: false, error: FORBIDDEN };
   }, [id, inventory, scoped, account.scopeRevision, detailVersion]);
-  const pageResult = useLoad<ClientPage>(pageKey, listClients, checking);
+  const pageResult = useLoad<ClientPage>(pageKey, policyBlocked ? null : listClients, checking);
   const detail = useLoad<DeviceRecord>(id ?? "", id === null ? null : getDetail, checking);
   const mismatch = pageResult.kind === "ready" && pageResult.data.scopeRevision !== account.scopeRevision;
   const page = mismatch ? LOADING : pageResult;
@@ -439,12 +446,20 @@ function ClientWorkspace({
   }, [cancel, id, inventory, pageKey]);
 
   useLayoutEffect(() => {
+    if (!policyBlocked) return;
+    setFilters(previous => ({ ...previous, policyReport: null }));
+    setCursors(FIRST_PAGE);
+    clear();
+  }, [policyBlocked, clear]);
+
+  useLayoutEffect(() => {
     if (mismatch) {
       onAccessError(FORBIDDEN);
       return;
     }
     for (const state of [pageResult, detail]) {
       if (state.kind === "error" && (state.error.status === 401 || state.error.status === 403)) {
+        if (shouldClearPolicySelection(filters, state.error)) clear();
         onAccessError(state.error);
         return;
       }
@@ -458,14 +473,17 @@ function ClientWorkspace({
       clear(VERSION_UNAVAILABLE_MESSAGE);
       return;
     }
+    const clearOnError = pageResult.kind === "error" && (
+      shouldClearPolicySelection(filters, pageResult.error) || filters.feature != null || filters.reportMode != null
+    );
     if (pageResult.kind === "error" && pageResult.error.code === "cursor-expired") {
       if (versionFiltered) clear(VERSION_CURSOR_EXPIRED_MESSAGE);
-      else if (filters.feature != null || filters.reportMode != null) clear();
+      else if (clearOnError) clear();
       if (cursor !== null) {
         cancel();
         setCursors(FIRST_PAGE);
       }
-    } else if (pageResult.kind === "error" && (filters.feature != null || filters.reportMode != null)) {
+    } else if (clearOnError) {
       clear();
     }
   }, [mismatch, pageResult, detail, cursor, filters, onAccessError, cancel, clear, resetVersionFilter]);
@@ -511,7 +529,7 @@ function ClientWorkspace({
   };
   useLayoutEffect(() => {
     if (filters.group !== null && !account.scope.groups.some(group => group.id === filters.group)) {
-      setFilters({ ...filters, group: null });
+      setFilters(previous => ({ ...previous, group: null }));
       setCursors(FIRST_PAGE);
       clear();
     }
@@ -609,7 +627,6 @@ function ClientWorkspace({
       : null;
   const editing = canAssign && inventory.assign && saveError === null && saveState !== "saving";
   const mixedSites = selected.some(row => row.site.id !== selected[0]?.site.id);
-  const policyAvailable = canAssign && !!inventory.previewPolicy;
   const preflightAvailable = canAssign && account.bulkPreflightSupported === true && !!inventory.previewPreflight;
   const batchWatchAvailable = canAssign && account.batchWatchSupported === true &&
     !!inventory.startWatchBatch && !!inventory.getWatchBatch;
@@ -670,7 +687,7 @@ function ClientWorkspace({
         checking={checking || id !== null} checkingTargets={checkingTargets || collecting || saveState === "saving"}
         onAccessError={onSelectionAccessError} /></div>}
       <ManagementHome
-        filters={filters} scope={account.scope} page={page}
+        filters={filters} scope={account.scope} page={page} policyAvailable={policyAvailable}
         siteReview={canReview ? {
           inventory, scopeRevision: account.scopeRevision, onAccessError: onSelectionAccessError,
         } : undefined}

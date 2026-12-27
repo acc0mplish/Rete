@@ -12,6 +12,13 @@ export const CONTRACT_VERSION = 1;
 export const DEFAULT_PAGE_SIZE = 50;
 export const MAX_PAGE_SIZE = 100;
 
+export const POLICY_REPORTS = [
+  "terminal:allow", "terminal:approval_required", "terminal:deny", "terminal:unknown",
+  "clipboard.text-image:allow", "clipboard.text-image:approval_required",
+  "clipboard.text-image:deny", "clipboard.text-image:unknown",
+] as const;
+export type PolicyReport = (typeof POLICY_REPORTS)[number];
+
 export const REPORT_STATES = [
   "normal", "delayed", "long-unreported", "never-reported", "pending",
 ] as const;
@@ -109,6 +116,7 @@ export interface DeviceRow {
   readonly reportSuspended?: true;
   readonly versionTarget?: { readonly target: string | null; readonly state: VersionState };
   readonly featureReport?: { readonly id: FeatureId; readonly status: FeatureStatus };
+  readonly policyReport?: PolicyReport;
 }
 
 export type Observation<Value> =
@@ -446,6 +454,7 @@ export interface ClientFilters {
   readonly versionState?: VersionState | null;
   readonly feature?: FeatureId | null;
   readonly featureStatus?: FeatureStatus | null;
+  readonly policyReport?: PolicyReport | null;
   readonly sort: {
     readonly by: "name" | "lastReportAt" | "version";
     readonly direction: "asc" | "desc";
@@ -453,13 +462,14 @@ export interface ClientFilters {
 }
 
 export function clientQuery(filters: ClientFilters, cursor: string | null, limit: number): ClientQuery {
-  const { reportMode, versionState, feature, featureStatus, ...rest } = filters;
+  const { reportMode, versionState, feature, featureStatus, policyReport, ...rest } = filters;
   return {
     ...rest,
     ...(reportMode == null ? {} : { reportMode }),
     ...(versionState == null ? {} : { versionState }),
     ...(feature == null ? {} : { feature }),
     ...(featureStatus == null ? {} : { featureStatus }),
+    ...(policyReport == null ? {} : { policyReport }),
     cursor,
     limit,
   };
@@ -473,6 +483,7 @@ export interface ClientQuery extends ClientFilters {
 export interface ClientPage {
   readonly asOf: string;
   readonly scopeRevision: ScopeRevision;
+  readonly policyReport?: PolicyReport;
   readonly collection: readonly CollectionOutage[];
   /** Scoped tally before report mode, feature, version and report state filters. */
   readonly reportModeCounts?: Readonly<Record<ReportMode, number>>;
@@ -493,12 +504,24 @@ export interface ClientPage {
   readonly nextCursor: string | null;
 }
 
+export function matchesPolicyPage({ policyReport }: Pick<ClientFilters, "policyReport">, page: ClientPage): boolean {
+  const items = page?.items;
+  if (policyReport == null) {
+    return page?.policyReport === undefined &&
+      !(Array.isArray(items) && items.some(row => row?.policyReport !== undefined));
+  }
+  return POLICY_REPORTS.includes(policyReport) && page?.policyReport === policyReport &&
+    page.planned === 0 && Array.isArray(items) && items.every(row => row?.policyReport === policyReport);
+}
+
+export const POLICY_UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable", policyMismatch: true } } as const;
+
 export type InventoryError =
   | { readonly status: 400; readonly code: "invalid-query" | "cursor-expired" }
   | { readonly status: 401; readonly code: "unauthenticated" }
   | { readonly status: 403; readonly code: "forbidden" | "no-membership" }
   | { readonly status: 404; readonly code: "not-found" }
-  | { readonly status: 503; readonly code: "unavailable" };
+  | { readonly status: 503; readonly code: "unavailable"; readonly policyMismatch?: true };
 
 export type InventoryResult<Value> =
   | { readonly ok: true; readonly data: Value }

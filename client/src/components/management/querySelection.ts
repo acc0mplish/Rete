@@ -1,4 +1,4 @@
-import { MAX_PAGE_SIZE, clientQuery } from "./contracts.ts";
+import { MAX_PAGE_SIZE, POLICY_UNAVAILABLE, clientQuery, matchesPolicyPage } from "./contracts.ts";
 import type {
   ClientFilters, ClientPage, DeviceRow, FeatureStatus, Inventory, InventoryError, InventoryResult, LiveInventoryRequest,
   ScopeRevision,
@@ -48,6 +48,18 @@ export function matchesReportModePage(filters: ClientFilters, page: ClientPage):
       && row.reportSuspended === (reportMode === "suspended" ? true : undefined));
 }
 
+export function policyFilterBlocked(filters: ClientFilters, policyAvailable: boolean): boolean {
+  return filters.policyReport != null && !policyAvailable;
+}
+
+export function validatePolicyPage(filters: ClientFilters, result: InventoryResult<ClientPage>): InventoryResult<ClientPage> {
+  return result.ok && !matchesPolicyPage(filters, result.data) ? POLICY_UNAVAILABLE : result;
+}
+
+export function shouldClearPolicySelection(filters: ClientFilters, error: InventoryError): boolean {
+  return filters.policyReport != null || (error.status === 503 && error.policyMismatch === true);
+}
+
 export function selectionFailureAction(filters: ClientFilters, error: InventoryError) {
   if (filters.versionState != null) {
     if (error.code === "invalid-query") return "reset-version";
@@ -81,6 +93,8 @@ export async function collectSelection(
 
     const data = result.data;
     if (data.scopeRevision !== scopeRevision) return FORBIDDEN;
+    const policyResult = validatePolicyPage(snapshot, result);
+    if (!policyResult.ok) return policyResult;
     if (!matchesReportModePage(snapshot, data)) return REPORT_MODE_UNAVAILABLE;
     if (snapshot.versionState != null && data.versionCounts === undefined) return INVALID_QUERY;
     if (!matchesFeaturePage(snapshot, data)) return FEATURE_UNAVAILABLE;

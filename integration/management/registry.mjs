@@ -14,6 +14,7 @@ import { createFeatureStore, reconcileFeatures } from './registry/feature-store.
 import { createOnboardingReader } from './registry/onboarding.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
+import { policyObservationEligible } from './registry/policy-filter.mjs'
 import { createPolicyObservations, reconcilePolicyObservations } from './registry/policy-observation.mjs'
 import { previewPolicy } from './registry/policy-preview.mjs'
 import { createPreflightStore, reconcilePreflight } from './registry/preflight-store.mjs'
@@ -279,7 +280,14 @@ export function createRegistry(config) {
         return { ...row, ...metadata.get(saved.id) }
       })
     }
-    const readPage = createPageReader(rows, plannedAssets, outages, versionTargets !== null, features.readStatuses)
+    function readPolicyReports(ids, allowed, module, asOf) {
+      const eligible = findPreviewTargets.all(JSON.stringify(ids))
+        .filter(saved => inScope(saved, allowed) && policyObservationEligible(saved, asOf, outages))
+        .map(saved => saved.id)
+      return policyObservations.readMany(eligible, module)
+    }
+    const readPage = createPageReader(rows, plannedAssets, outages, versionTargets !== null, features.readStatuses,
+      readPolicyReports)
     const readOnboarding = createOnboardingReader(plannedAssets, outages, devices, allowed =>
       unreported.all().filter(saved => inScope(saved, allowed)))
     const serviceRows = db.prepare(`${bound}
@@ -388,8 +396,7 @@ export function createRegistry(config) {
               generation: saved.generation,
               groupId: metadata.get(saved.id).group?.id ?? null,
               editVersion: metadata.get(saved.id).editVersion,
-              observationEligible: asOf !== null && !saved.report_suspended &&
-                !outages.has(saved.site) && reportState(saved, asOf) === 'normal',
+              observationEligible: asOf !== null && policyObservationEligible(saved, asOf, outages),
             }]))
           }, includeObservation ? policyObservations.readMany : undefined)
         }, 'BEGIN')

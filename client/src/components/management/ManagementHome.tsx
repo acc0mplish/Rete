@@ -7,6 +7,7 @@ import { formatDeviceTags } from "./tags.ts";
 import { SiteDiagnostics } from "./SiteDiagnostics.tsx";
 import { FeatureFilter, FeatureReport } from "./FeatureFilter.tsx";
 import { ReportModeFilter } from "./ReportModeFilter.tsx";
+import { PolicyReportFilter } from "./PolicyReportFilter.tsx";
 import "./list.css";
 
 const numbers = new Intl.NumberFormat("ko-KR");
@@ -241,7 +242,9 @@ function SelectionActions({ selection, resultTotal, totalSelected }: {
   );
 }
 
-export function ManagementHome(props: ManagementHomeProps) {
+type HomeProps = ManagementHomeProps & { readonly policyAvailable?: boolean };
+
+export function ManagementHome(props: HomeProps) {
   const { page } = props;
   if (page.kind === "error" && (page.error.status === 401 || page.error.status === 403)) {
     return (
@@ -278,7 +281,7 @@ export function VersionStateFilter({ filters, page, onFiltersChange, previouslyA
   );
 }
 
-function ClientList(props: ManagementHomeProps) {
+function ClientList(props: HomeProps) {
   const { filters, scope, page, pagination, selection, onFiltersChange, onResetFilters } = props;
   const [draft, setDraft] = useState(filters.q);
   const composing = useRef(false);
@@ -317,7 +320,8 @@ function ClientList(props: ManagementHomeProps) {
   const showReportModeFilter = page.kind === "loading" ? hadReportModeFilter : data?.reportModeCounts !== undefined;
   const groups = scope.groups.filter(group => filters.site === null || group.siteId === filters.site);
   const filtering = Boolean(filters.q || filters.site || filters.group || filters.os || filters.status ||
-    filters.reportMode || filters.versionState || filters.feature || filters.featureStatus);
+    filters.reportMode || filters.versionState || filters.feature || filters.featureStatus ||
+    (props.policyAvailable && filters.policyReport));
   const resetInMessage = data?.items.length === 0 || (page.kind === "error" && page.error.code === "invalid-query");
   const selectedCount = data ? pageSelection(data.items, selection.ids).count : 0;
   const totalSelected = selection.totalSelected ?? selectedCount;
@@ -371,6 +375,8 @@ function ClientList(props: ManagementHomeProps) {
           {showReportModeFilter && <ReportModeFilter value={filters.reportMode} counts={data?.reportModeCounts}
             onChange={reportMode => onFiltersChange({ ...filters, reportMode })} />}
           <FeatureFilter filters={filters} page={page} onFiltersChange={onFiltersChange} />
+          {props.policyAvailable && <PolicyReportFilter value={filters.policyReport}
+            onChange={policyReport => onFiltersChange({ ...filters, policyReport })} />}
           {filtering && !resetInMessage && <button type="button" onClick={resetFilters}>조건 초기화</button>}
         </div>
 
