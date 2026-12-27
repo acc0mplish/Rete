@@ -1,0 +1,17 @@
+.enrollment-code {
+  display: grid;
+  justify-items: start;
+  gap: var(--klic-component-field-spacing-internal);
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.enrollment-code p {
+  margin: 0;
+}
+
+.enrollment-code code,
+.enrollment-code time {
+  overflow-wrap: anywhere;
+  max-inline-size: 100%;
+}

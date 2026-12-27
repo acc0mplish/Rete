@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { EnrollmentCodePanel } from "./EnrollmentCodePanel.tsx";
 import type {
   EnrollmentProof, EnrollmentProofCommand, EnrollmentReview, InventoryError, ManagementSession, OnboardingItem,
 } from "./contracts.ts";
@@ -79,6 +80,9 @@ function OpenProof({ inventory, session, row, review, onAccessError }: Props) {
       </> : proof.state === "pending" ? "서명 확인 대기" : "서명 확인 기록 없음" : state.kind !== "ready" && messages[state.kind]}
     </p>
     {proof?.state === "pending" && <ProofSignature key={proof.nonce} proof={proof} submit={query} />}
+    {proof?.state === "verified" && <EnrollmentCodePanel
+      key={proof.verifiedAt} inventory={inventory} session={session} row={row}
+      review={review} proof={proof} onAccessError={onAccessError} />}
     {proof && <>
       <p>새 질문을 만들면 이 계정의 기존 질문과 서명 확인 기록이 대체됩니다.</p>
       <button type="button" className="org-button" data-testid="proof-challenge"

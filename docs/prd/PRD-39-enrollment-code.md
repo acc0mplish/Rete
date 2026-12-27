@@ -1,0 +1,22 @@
+# PRD-39 · 개발 환경 전용 일회용 등록 코드 검증
+
+#57·#56·#64. PRD-34 사전 승인과 PRD-36 서명 확인에 결속된 일회용 코드를 개발 환경에서만 발급하고, 합성 설치본의 별도 서명으로 코드 사용을 확인한다. 조직 신뢰 증명·등록증 발급·기기 등록·보고/접속 권한 부여는 수행하지 않는다. 서버 설정 developmentEnrollmentCodes:true로만 활성화한다. 기본 비활성. 실제 자격·운영 파일·사용자 장치 변경 금지. 합성 키와 임시 DB만 사용한다.
+
+## 계약
+
+- 관리자 /me에 기능이 켜지고 후보가 있을 때만 enrollmentCodeSupported:true 추가. 브라우저 HTTPS POST /api/management/enrollment-codes/<id> 한 경로. PRD-36 관리자 세션·Origin·scope revision·JSON 크기·쿼리 금지와 재검증 유지. 정확히 {revision,verifiedAt}을 제출한다. 현재 관리자 본인의 동일 승인과 지문 결속에서 완료한 10분 미만의 verifiedAt과 일치해야 한다. 한 검증 기록당 한 번만 발급한다. 재발급은 새 서명 확인을 요구한다. 성공 응답은 정확히 {id,organizationId,siteId,revision,verifiedAt,code,issuedAt,expiresAt}. code는 randomBytes(16) 소문자 32 hex. expiresAt은 발급 후 정확히 600000ms, UTC ISO 밀리초. GET, 자동 재시도 및 재표시 API 없음. 오류 400 invalid-enrollment-code, 409 stale-enrollment-code, 권한 실패는 기존 계약.
+- 개발 설치본 검증은 같은 로컬 브라우저 HTTPS 포트의 별도 POST /api/development/v1/enrollment-code-check. Cookie·Origin·Authorization·쿼리 금지, 4096바이트 JSON. 정확히 {id,organizationId,siteId,revision,code,publicKey,signature}. PRD-36과 같은 정규 Ed25519 DER SPKI 및 서명 base64url. 서명 메시지는 UTF-8 JSON.stringify(['rete-development-enrollment-code-v1',organizationId,siteId,id,revision,code]), 끝 개행 없음. 검증 성공은 정확히 {consumed:true}뿐. 실패는 대상/코드/승인/서명/사용 여부 구분 없이 403 forbidden. 문법 오류 400. 요청 제한은 외부 전달 헤더 무시, 실제 접속 IP당 60초 이동 창 5회, 6회부터 429 rate-limited. 서버는 loopback 전용이므로 단일 로컬 버킷으로 1분 5회 제한 가능. 재시작으로 초기화하지 않는다. 비활성 시 두 경로 404.
+- PRD-3의 실제 등록증과 별개인 시험 코드다. 서버 DB에는 코드 원문 대신 조직·사업장·자산·승인 revision·지문과 무작위 코드에 결속된 SHA-256 다이제스트만 저장한다. 상수 시간 대조, 코드 원문·도전값·키·서명·IP·토큰 로그 금지. 하나의 자산에 유효 코드 최대 하나. 승인 철회·후보 변경·발급자 권한 상실·해당 주체 새 질문·기능 비활성화로 기존 코드 무효화, 복귀 후 재사용 금지. 만료/시계 역전 거부, 동일 코드 동시 제출도 1회만 성공. 코드 사용 시 현재 승인·설정·주체·서명 확인과 공개키 지문 재검증. 발급·사용·실패의 고정 결과와 서버 시각을 enrollment_code_audit에 같은 트랜잭션으로 저장한다. 감사 실패 시 변경과 응답 차단. SQLite write transaction으로 경합 방지. 상태/감사·기존 등록부와 권한 분리.
+- W1 GH-101 integration/management/{registry.mjs,registry/enrollment-code.mjs,enrollment-code.test.mjs}. registry.issueEnrollmentCode(member,id,body)와 registry.checkEnrollmentCode(body), 지원 플래그. 현재 reviewEnrollment, enrollment_proof 및 actorHash 재사용. 요청 제한은 W2 담당. 재시작·시계·교체·삭제·다른 관리자·사용·재사용·rollback·설정 전환·부작용 없음 테스트. registry.mjs 변경 최소화.
+- W2 GH-101 integration/management/{server.mjs,server/config.mjs,server/http.mjs,server/enrollment-code.mjs,server-enrollment-code.test.mjs}. 두 진입점, 설정 boolean 검증, 설치본 검증 POST의 파싱 이전 요청 제한(비활성은 DB 불변). 제한은 별도 SQLite 테이블 또는 별도 파일로 서버 DB에 연동하고 원시 IP 저장 금지. 429 및 실패 비노출, no-store, 인증 경계 테스트. 기존 서버와 동일한 제한 유지.
+- W3 GH-101 client/management/{inventory.ts,enrollmentCode.ts,enrollmentCode.test.ts}. W4 타입과 연동하는 엄격한 요청·응답/조건·시간·기한·권한 검증. 자동 재전송 금지. 고정 에러만 표시. 테스트.
+- W4 GH-100 client/src/components/management/{contracts.ts,useOnboardingQueue.ts,EnrollmentProofPanel.tsx,EnrollmentCodePanel.tsx,enrollmentCode.css}, client/tests/management/enrollmentCode.test.ts. ManagementSession.enrollmentCodeSupported?:true, EnrollmentCodeRequest {revision:string,verifiedAt:string}, EnrollmentCode 및 EnrollmentCodeResult=InventoryResult<EnrollmentCode>|{ok:false,error:{status:400,code:'invalid-enrollment-code'}|{status:409,code:'stale-enrollment-code'}}. Inventory.issueEnrollmentCode?(id:DeviceId,body:EnrollmentCodeRequest,request:LiveInventoryRequest & {readonly scopeRevision:ScopeRevision}):Promise<EnrollmentCodeResult>. 실제 관리자이며 기능·메서드·검증 완료가 확인될 때만 명시적 발급. 시험용·일회 표시·10분·실제 등록/권한 부여 없음 안내. 응답의 조직·사업장·기기·승인·서명 시점 일치 확인. 발급 후 한 번만 화면에 표시하고 닫기·숨김·맥락 변경·기한 경과 시 제거, 복사 자동화·저장·URL·로그 금지. 실패 시 새 질문부터 진행 안내, 중복 클릭·자동 재전송 금지. KLIC 390px. testid enrollment-code-issue, enrollment-code-value, enrollment-code-hide.
+
+메인은 별도 합성 OIDC와 임시 프로세스 내 Ed25519 시험 키로만 전체 발급·소비를 검증한다. 실제 고객 등록 절차와 별개다.
+
+## 독립 검토 반영
+
+- W1. 소비·만료·교체 후에도 (id,actor_hash,revision,verified_at) UNIQUE 발급 이력을 유지한다. 모든 동일 검증 재발급은 409. 서버 시작 시 발급자 actorHash·관리자 권한·현재 후보·기능 활성 여부를 대조해 기존 코드 무효화, 권한 복귀 후에도 재사용 금지. 비활성 요청 자체는 DB 변경 금지. 발급·검증 시 마지막 관측 서버 시각을 DB에 보존하고 시계 역전 감지 시 이전 코드 무효화를 커밋한다. 재시작·만료·역전·감사 실패 테스트.
+- W2. 설치본 검증 요청은 본문 파싱 전에 독립 트랜잭션으로 제한 횟수 확정. 400·403·감사 실패도 차감 유지. 429는 제한 기록만 남기며 자산 감사 대상이 아니다. 60초 경계·동시 6건·재시작·시계 역전에도 제한 유지. 이 기능을 켠 경우만 제한 저장소를 사용한다. DB 이름·소유권을 W1과 분리한다.
+- W4. 발급 버튼은 0 ≤ now - verifiedAt < 600000에서만 활성. GET 재진입 후에도 동일 검증 발급 거절 409는 새 질문 필요 안내. W3는 400/409와 unavailable을 별도 반환해 엄격 타입을 유지한다.
+- 합성 환경에서 일시적인 Ed25519 키의 DER SPKI 지문으로 승인하고 같은 키로 PRD-36·39 각각 서명한다. 제한 단위 테스트는 정상 소비 시험과 독립 DB를 사용한다.

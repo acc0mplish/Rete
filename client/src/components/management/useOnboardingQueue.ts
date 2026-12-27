@@ -1,12 +1,14 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type {
+  EnrollmentCode, EnrollmentCodeRequest, EnrollmentCodeResult,
   EnrollmentProof, EnrollmentProofCommand, EnrollmentProofResult,
   EnrollmentReview, EnrollmentReviewCommand, EnrollmentReviewResult, Inventory, InventoryError,
   InventoryResult, ManagementSession, OnboardingItem, OnboardingPage, OnboardingQuery,
 } from "./contracts.ts";
 import { useLoad } from "./useLoad.ts";
 
-export type OnboardingReader = Pick<Inventory, "listOnboarding" | "enrollmentReview" | "enrollmentProof">;
+export type OnboardingReader = Pick<Inventory,
+  "listOnboarding" | "enrollmentReview" | "enrollmentProof" | "issueEnrollmentCode">;
 
 const ONBOARDING_PAGE_SIZE = 20;
 const EMPTY_FILTERS: Omit<OnboardingQuery, "cursor"> = { q: "", site: null, stage: null };
@@ -282,6 +284,88 @@ export function createEnrollmentProofRequest(
         case "stale-enrollment-proof": update({ kind: "stale" }); break;
         case "invalid-enrollment-proof": update({ kind: "invalid" }); break;
         default: update({ kind: body ? "unconfirmed" : "unavailable" });
+      }
+    },
+  };
+}
+
+export const ENROLLMENT_CODE_LIFETIME = 600_000;
+
+export function enrollmentCodeRequest(
+  inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem,
+  review: EnrollmentReview, proof: EnrollmentProof,
+): EnrollmentCodeRequest | null {
+  if (session.enrollmentCodeSupported !== true || !inventory.issueEnrollmentCode ||
+      !canProveEnrollment(inventory, session, row, review) || proof.state !== "verified" ||
+      !matchesEnrollmentProof(proof, review, null) || proof.verifiedAt === null) return null;
+  return { revision: proof.revision, verifiedAt: proof.verifiedAt };
+}
+
+export function enrollmentCodeWindow(start: string, now: number): boolean {
+  const age = now - Date.parse(start);
+  return age >= 0 && age < ENROLLMENT_CODE_LIFETIME;
+}
+
+export type EnrollmentCodeState =
+  | { kind: "idle" | "issuing" | "failed" | "cleared" }
+  | { kind: "visible"; data: EnrollmentCode };
+
+export function createEnrollmentCodeIssue(
+  inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem,
+  review: EnrollmentReview, proof: EnrollmentProof, publish: (state: EnrollmentCodeState) => void,
+  onAccessError: (error: InventoryError) => void, now = Date.now,
+) {
+  let attempted = false;
+  let closed = false;
+  let active: AbortController | null = null;
+
+  function abort() {
+    const controller = active;
+    active = null;
+    controller?.abort();
+  }
+
+  return {
+    close() {
+      closed = true;
+      abort();
+    },
+    hide() {
+      if (!attempted || closed) return;
+      abort();
+      publish({ kind: "cleared" });
+    },
+    async issue() {
+      const body = enrollmentCodeRequest(inventory, session, row, review, proof);
+      if (closed || attempted || !inventory.issueEnrollmentCode ||
+          !body || !enrollmentCodeWindow(body.verifiedAt, now())) return;
+
+      attempted = true;
+      const controller = new AbortController();
+      active = controller;
+      publish({ kind: "issuing" });
+      let result: EnrollmentCodeResult = UNAVAILABLE;
+      try {
+        result = await inventory.issueEnrollmentCode(row.id, body, {
+          scopeRevision: session.scopeRevision, signal: controller.signal,
+        });
+      } catch {
+        // A lost response may follow a committed issue. Require a fresh proof.
+      }
+      if (!result.ok && (result.error.status === 401 || result.error.status === 403)) onAccessError(result.error);
+      if (active !== controller) return;
+      active = null;
+      const data = result.ok ? result.data : null;
+      if (data && data.id === row.id && data.organizationId === session.organization.id &&
+          data.siteId === row.siteId && data.revision === body.revision && data.verifiedAt === body.verifiedAt &&
+          /^[0-9a-f]{32}$(?![\s\S])/.test(data.code) &&
+          isProofTime(data.issuedAt) && isProofTime(data.expiresAt) &&
+          enrollmentCodeWindow(body.verifiedAt, Date.parse(data.issuedAt)) &&
+          enrollmentCodeWindow(data.issuedAt, now()) &&
+          Date.parse(data.expiresAt) - Date.parse(data.issuedAt) === ENROLLMENT_CODE_LIFETIME) {
+        publish({ kind: "visible", data });
+      } else {
+        publish({ kind: "failed" });
       }
     },
   };
