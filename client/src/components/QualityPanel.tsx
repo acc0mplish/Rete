@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import type { Codec, QualitySettings } from "../lib/api";
 import { useT } from "../lib/i18n";
 import { CODEC_CHOICES, codecUsable } from "../lib/codec";
@@ -8,6 +8,10 @@ import type { RemoteSession } from "../lib/session";
 import { store, useSession, useStore } from "../lib/store";
 import { IconInfo } from "./Icons";
 import { Popover } from "./Popover";
+
+const ViewFilterControls = import.meta.env.VITE_RETE_VIEW_FILTER === "1"
+  ? lazy(() => import("./ViewFilter"))
+  : null;
 
 const FPS = [15, 24, 30, 60, 90, 120];
 /** 没有 label 的是"原始分辨率"（文字随界面语言） */
@@ -175,6 +179,7 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
               </button>
             ))}
           </div>
+          {ViewFilterControls && <Suspense fallback={null}><ViewFilterControls s={s} /></Suspense>}
         </div>
       </div>
 

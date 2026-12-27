@@ -1,0 +1,50 @@
+.remote-screen > canvas.remote-canvas[data-rete-view-filter="contrast"] {
+  filter: contrast(1.5);
+}
+
+.remote-screen > canvas.remote-canvas[data-rete-view-filter="red-green"] {
+  filter: url("#rete-view-red-green");
+}
+
+.remote-screen > canvas.remote-canvas[data-rete-view-filter="blue-yellow"] {
+  filter: url("#rete-view-blue-yellow");
+}
+
+.view-filter-definitions {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.view-filter-controls {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+  margin: 4px 0 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text);
+}
+
+.view-filter-controls label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.view-filter-controls select {
+  max-inline-size: 100%;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+
+.view-filter-controls p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
