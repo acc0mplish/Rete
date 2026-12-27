@@ -1,4 +1,5 @@
-import type { DeviceRow, PolicyAction, PolicyPreview } from "./contracts.ts";
+import { useState } from "react";
+import type { DeviceRow, PolicyAction, PolicyPreview, PolicyPreviewItem } from "./contracts.ts";
 import "./policyPreviewResults.css";
 
 const actionLabels: Readonly<Record<PolicyAction, string>> = {
@@ -11,10 +12,41 @@ function groupLabelKey(row: DeviceRow) {
   return JSON.stringify([row.site.label, row.group?.label]);
 }
 
+const filterLabels = {
+  all: "전체",
+  different: "차이",
+  same: "일치",
+  unknown: "미확인",
+  conflict: "규칙 충돌",
+} as const;
+
+type ResultFilter = keyof typeof filterLabels;
+
+function comparison(item: PolicyPreviewItem) {
+  if (!item.observation) return "unknown";
+  return item.proposed === item.effective ? "same" : "different";
+}
+
+export function filterPolicyResultRows(
+  rows: readonly DeviceRow[],
+  items: readonly PolicyPreviewItem[],
+  filter: ResultFilter,
+) {
+  return rows.map((row, index) => ({ row, item: items[index] })).filter(({ item }) =>
+    filter === "conflict" ? item.conflict : filter === "all" || filter === comparison(item)
+  );
+}
+
 export function PolicyPreviewResults({ preview, rows }: {
   readonly preview: PolicyPreview;
   readonly rows: readonly DeviceRow[];
 }) {
+  const [selection, setSelection] = useState<{ preview: PolicyPreview; filter: ResultFilter }>({
+    preview, filter: "all",
+  });
+  const filter = selection.preview === preview ? selection.filter : "all";
+  if (selection.preview !== preview) setSelection({ preview, filter });
+
   const { items } = preview;
   if (rows.length !== items.length || rows.some((row, index) =>
     row.id !== items[index].id || (row.group?.id ?? null) !== items[index].groupId
@@ -24,15 +56,11 @@ export function PolicyPreviewResults({ preview, rows }: {
 
   const counts: Record<PolicyAction, number> = { deny: 0, approval_required: 0, allow: 0 };
   let conflicts = 0;
-  let matches = 0;
-  let differences = 0;
+  const comparisons = { same: 0, different: 0, unknown: 0 };
   for (const item of items) {
     counts[item.proposed]++;
     if (item.conflict) conflicts++;
-    if (item.observation) {
-      if (item.proposed === item.effective) matches++;
-      else differences++;
-    }
+    comparisons[comparison(item)]++;
   }
 
   const sitesByGroupLabel = new Map<string, Set<string>>();
@@ -44,6 +72,8 @@ export function PolicyPreviewResults({ preview, rows }: {
     sitesByGroupLabel.set(key, sites);
   }
 
+  const visibleRows = filterPolicyResultRows(rows, items, filter);
+
   return <section className="rm-policy-results" aria-label="정책 미리보기 결과" data-testid="policy-results">
     <h4>정책 미리보기 결과</h4>
     <p>정책 초안은 저장·발행되지 않습니다.</p>
@@ -51,12 +81,24 @@ export function PolicyPreviewResults({ preview, rows }: {
       전체 {items.length}대 · 거부 {counts.deny}대 · 승인 필요 {counts.approval_required}대 · 허용 {counts.allow}대 · 충돌 {conflicts}대
     </p>
     <p aria-label="초안 비교 요약">
-      초안 대비 일치 {matches}대 · 차이 {differences}대 · 미확인 {items.length - matches - differences}대
+      초안 대비 일치 {comparisons.same}대 · 차이 {comparisons.different}대 · 미확인 {comparisons.unknown}대
     </p>
-    {matches + differences > 0 && <p>기기 보고 기준으로 대조합니다. 실제 적용 여부와 인증 여부는 확인할 수 없습니다.</p>}
-    <ul className="rm-policy-results-list">
-      {rows.map((row, index) => {
-        const item = items[index];
+    {comparisons.same + comparisons.different > 0 && <p>기기 보고 기준으로 대조합니다. 실제 적용 여부와 인증 여부는 확인할 수 없습니다.</p>}
+    <label className="rm-policy-results-filter">
+      초안 대비 결과 필터
+      <select data-testid="policy-result-filter" value={filter} onChange={(event) =>
+        setSelection({ preview, filter: event.currentTarget.value as ResultFilter })
+      }>
+        {Object.entries(filterLabels).map(([value, label]) =>
+          <option key={value} value={value}>{label}</option>
+        )}
+      </select>
+    </label>
+    <p aria-live="polite">
+      필터 결과 {visibleRows.length}대{visibleRows.length === 0 && " · 표시할 기기가 없습니다."}
+    </p>
+    {visibleRows.length > 0 && <ul className="rm-policy-results-list">
+      {visibleRows.map(({ row, item }) => {
         const duplicateLabel = (sitesByGroupLabel.get(groupLabelKey(row))?.size ?? 0) > 1;
         const siteLabel = duplicateLabel ? `${row.site.label} (${row.site.id})` : row.site.label;
         return <li key={item.id} className="rm-policy-results-row" data-testid="policy-row">
@@ -80,10 +122,10 @@ export function PolicyPreviewResults({ preview, rows }: {
             <dt>기기 보고 유효값</dt><dd>{item.effective === "unknown" ? "미확인" : actionLabels[item.effective]}</dd>
             <dt>정책 버전</dt><dd>{item.observation.version}</dd>
             <dt>서버 수신 시각</dt><dd><time dateTime={item.observation.receivedAt}>{item.observation.receivedAt}</time></dd>
-            <dt>초안 대비</dt><dd data-testid="policy-comparison">{item.proposed === item.effective ? "일치" : "차이"}</dd>
+            <dt>초안 대비</dt><dd data-testid="policy-comparison">{filterLabels[comparison(item)]}</dd>
           </dl>}
         </li>;
       })}
-    </ul>
+    </ul>}
   </section>;
 }

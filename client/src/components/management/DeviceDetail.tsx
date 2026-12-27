@@ -73,6 +73,52 @@ function reportInterval(report: RecentReport, previous: RecentReport): number | 
   return Number.isFinite(elapsed) && elapsed >= 0 && report.sequence > previous.sequence ? elapsed : null;
 }
 
+function ReportTransitions({ reports }: { reports: readonly RecentReport[] }) {
+  const headingId = useId();
+  const recent = reports.slice(0, 20);
+  let comparable = 0;
+  let changed = 0;
+  let latestChange: { before: RecentReport; after: RecentReport } | undefined;
+
+  // Accepted reports are returned newest first for the current binding.
+  for (let index = 1; index < recent.length; index += 1) {
+    const after = recent[index - 1];
+    const before = recent[index];
+    if (!Number.isSafeInteger(after.sequence) || !Number.isSafeInteger(before.sequence)
+      || before.sequence <= 0 || reportInterval(after, before) === null) continue;
+
+    comparable += 1;
+    if (before.os !== after.os || before.version !== after.version) {
+      changed += 1;
+      latestChange ??= { before, after };
+    }
+  }
+
+  return (
+    <section className="mgmt-detail__transitions" data-testid="report-transitions" aria-labelledby={headingId}>
+      <h4 id={headingId}>최근 보고의 운영체제·버전 변경</h4>
+      <p className="mgmt-detail__muted">비교 가능 {comparable}쌍 · 변경 {changed}쌍</p>
+      {latestChange ? (
+        <>
+          <p><strong>가장 최근 변경</strong></p>
+          <dl className="mgmt-detail__fields">
+            <dt>운영체제 (이전 → 이후)</dt>
+            <dd>{OS_LABELS[latestChange.before.os]} → {OS_LABELS[latestChange.after.os]}</dd>
+            <dt>보고 버전 (이전 → 이후)</dt>
+            <dd>{latestChange.before.version} → {latestChange.after.version}</dd>
+            <dt>이후 보고의 서버 수신 시각</dt>
+            <dd><Timestamp value={latestChange.after.receivedAt} /></dd>
+          </dl>
+        </>
+      ) : (
+        <p>{recent.length < 2 ? "수락된 보고가 2건 미만입니다."
+          : comparable === 0 ? "비교 가능한 보고 쌍이 없습니다."
+          : "비교 가능한 보고에서 운영체제·버전 변경이 없습니다."}</p>
+      )}
+    </section>
+  );
+}
+
 function RecentReports({ reports, device }: { reports: readonly RecentReport[]; device: DeviceRecord }) {
   const [expanded, setExpanded] = useState(false);
   const headingId = useId();
@@ -131,6 +177,7 @@ function RecentReports({ reports, device }: { reports: readonly RecentReport[]; 
           )}
         </>
       )}
+      <ReportTransitions reports={reports} />
     </section>
   );
 }

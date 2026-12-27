@@ -233,6 +233,18 @@
   font-weight: var(--klic-component-heading-font-weight);
 }
 
+.mgmt-detail .mgmt-detail__transitions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  margin-block-start: var(--klic-component-card-spacing-default);
+}
+
+.mgmt-detail .mgmt-detail__transitions h4 {
+  margin: 0;
+  font-size: inherit;
+}
+
 @media (max-width: 480px) {
   .mgmt-detail .mgmt-detail__header,
   .mgmt-detail .mgmt-detail__body {

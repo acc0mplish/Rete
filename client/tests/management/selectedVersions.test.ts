@@ -69,4 +69,43 @@ test("counts selection snapshots by OS and reports suspended devices separately"
   assert.match(osRows[1], /Linux/);
   assert.match(osRows[1], /<dt>목표 미설정<\/dt><dd>1대<\/dd><dt>미확인<\/dt><dd>1대<\/dd>/);
   assert.doesNotMatch(html, /<(button|input|select|form)\b/i);
+  assert.match(html, /목표 미달 기기 1대/);
+  const devices = html.match(/data-testid="below-target-device"/g) ?? [];
+  assert.equal(devices.length, 1);
+  assert.match(html, /<dt>기기 ID<\/dt><dd>below<\/dd>/);
+  assert.match(html, /<dt>보고 버전<\/dt><dd>1\.0\.0<\/dd>/);
+  assert.match(html, /<dt>목표 버전<\/dt><dd>2\.0\.0<\/dd>/);
+  assert.match(html, /<dt>보고 정지<\/dt><dd>미확인<\/dd>/);
+});
+
+test("shows zero below-target devices when the configured selection has no matches", () => {
+  const html = render(rows.filter(row => row.id !== "below"));
+  assert.match(html, /목표 미달 기기 0대/);
+  assert.doesNotMatch(html, /below-target-device|목표 미달 기기 더 보기/);
+});
+
+test("renders the first five below-target snapshots in selection order with distinct site IDs", () => {
+  const below = rows[1];
+  const selection = [
+    { ...below, id: "z", alias: "<b>별칭</b>", reportSuspended: true as const },
+    rows[0],
+    { ...below, id: "a", site: { id: "other-site", label: base.site.label } },
+    { ...below, id: "m" },
+    { ...below, id: "d" },
+    { ...below, id: "p" },
+    { ...below, id: "hidden" },
+  ];
+  const html = render(selection);
+  assert.match(html, /목표 미달 기기 6대/);
+  assert.deepEqual(
+    Array.from(html.matchAll(/<dt>기기 ID<\/dt><dd>([^<]+)<\/dd>/g), match => match[1]),
+    ["z", "a", "m", "d", "p"],
+  );
+  assert.match(html, /본점 \(site\)/);
+  assert.match(html, /본점 \(other-site\)/);
+  assert.match(html, /<dt>보고 정지<\/dt><dd>정지<\/dd>/);
+  assert.match(html, /&lt;b&gt;별칭&lt;\/b&gt;/);
+  assert.match(html, /<button [^>]*type="button"[^>]*>목표 미달 기기 더 보기<\/button>/);
+  assert.equal((html.match(/<button\b/g) ?? []).length, 1);
+  assert.doesNotMatch(html, /<(input|select|form)\b/i);
 });

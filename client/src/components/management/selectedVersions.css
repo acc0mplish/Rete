@@ -22,7 +22,7 @@
   margin-block-start: var(--klic-component-field-spacing-internal);
 }
 
-.rm-selected-versions :is(p, ul, dl, dd) {
+.rm-selected-versions :is(h3, p, ul, dl, dd) {
   margin: 0;
 }
 
@@ -45,4 +45,29 @@
 
 .rm-selected-versions dt {
   color: var(--klic-component-block-color-muted);
+}
+
+.rm-below-target-devices dl {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+}
+
+.rm-selected-versions-more {
+  justify-self: start;
+  min-block-size: var(--klic-component-button-size-default-height);
+  padding-inline: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-input-border-default);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-button-background-default);
+  color: var(--klic-component-block-color-on-accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.rm-selected-versions-more:hover {
+  background: var(--klic-component-button-background-hover);
+}
+
+.rm-selected-versions :is(summary, button, li):focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color);
+  outline-offset: 2px;
 }

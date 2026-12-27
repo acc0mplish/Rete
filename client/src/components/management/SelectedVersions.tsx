@@ -1,16 +1,31 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import { OS_LABELS } from "./contracts.ts";
 import type { DeviceOs, DeviceRow, VersionState } from "./contracts.ts";
 import "./selectedVersions.css";
 
 type Counts = Record<VersionState | "unverified", number>;
+const batchSize = 5;
 
 export function SelectedVersions({ rows, configured }: {
   readonly rows: readonly DeviceRow[];
   readonly configured: boolean;
 }) {
+  const [page, setPage] = useState({ rows, visible: batchSize });
+  const visible = page.rows === rows ? page.visible : batchSize;
+  if (page.rows !== rows) setPage({ rows, visible });
+
+  const list = useRef<HTMLUListElement>(null);
+  const nextFocus = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (nextFocus.current === null) return;
+    (list.current?.children.item(nextFocus.current) as HTMLLIElement | null)?.focus();
+    nextFocus.current = null;
+  }, [visible]);
+
   if (!configured || rows.length === 0) return null;
 
   const byOs = new Map<DeviceOs, Counts>();
+  const belowTarget = rows.filter(row => row.versionTarget?.state === "below");
   let suspended = 0;
   for (const row of rows) {
     let counts = byOs.get(row.os);
@@ -47,6 +62,29 @@ export function SelectedVersions({ rows, configured }: {
             );
           })}
         </ul>
+        <h3>목표 미달 기기 {belowTarget.length}대</h3>
+        {belowTarget.length > 0 && (
+          <ul ref={list} role="list" className="rm-below-target-devices">
+            {belowTarget.slice(0, visible).map(row => (
+              <li key={row.id} data-testid="below-target-device" tabIndex={-1}>
+                <strong>{row.alias || row.name}</strong>
+                <dl>
+                  <dt>기기 ID</dt><dd>{row.id}</dd>
+                  <dt>사업장</dt><dd>{row.site.label} ({row.site.id})</dd>
+                  <dt>보고 버전</dt><dd>{row.version || "미보고"}</dd>
+                  <dt>목표 버전</dt><dd>{row.versionTarget?.target ?? "미확인"}</dd>
+                  <dt>보고 정지</dt><dd>{row.reportSuspended === true ? "정지" : "미확인"}</dd>
+                </dl>
+              </li>
+            ))}
+          </ul>
+        )}
+        {visible < belowTarget.length && (
+          <button type="button" className="rm-selected-versions-more" onClick={() => {
+            nextFocus.current = visible;
+            setPage({ rows, visible: visible + batchSize });
+          }}>목표 미달 기기 더 보기</button>
+        )}
       </div>
     </details>
   );

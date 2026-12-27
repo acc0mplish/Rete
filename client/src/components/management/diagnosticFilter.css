@@ -1,0 +1,23 @@
+.rm-diagnostic-totals, .rm-diagnostic-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--klic-component-field-spacing-internal);
+  margin-block-start: var(--klic-component-field-spacing-internal);
+}
+
+.rm-diagnostic-filter select {
+  color: inherit;
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--klic-component-button-size-lg-height);
+  padding-inline: calc(var(--klic-component-field-spacing-internal) * 5 / 4);
+  border: 1px solid var(--klic-component-input-border-default);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  font-size: calc(var(--klic-component-text-body-font-size) * 13 / 16);
+}
+
+.rm-site-diagnostics .rm-diagnostic-filter + p {
+  margin-block-start: var(--klic-component-field-spacing-internal);
+}

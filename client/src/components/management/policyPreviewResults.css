@@ -15,6 +15,11 @@
   margin: 0;
 }
 
+.rm-policy-results .rm-policy-results-filter {
+  justify-self: start;
+  max-inline-size: 100%;
+}
+
 .rm-policy-results-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

@@ -85,7 +85,16 @@ test("renders selected order, rule sources, outcomes, conflicts and unknown poli
   assert.match(renderedRows[1], /기기 규칙<\/dt><dd>거부<\/dd>/);
   assert.match(renderedRows[1], /data-testid="policy-proposed"><strong>거부<\/strong>/);
   assert.match(renderedRows[2], /data-testid="policy-proposed"><strong>허용<\/strong><\/dd><dt>충돌<\/dt><dd>없음<\/dd>/);
-  assert.doesNotMatch(html, /<(button|input|select|form)\b|tabindex=/i);
+  assert.doesNotMatch(html, /<(button|input|textarea|form)\b|tabindex=|contenteditable=/i);
+  assert.equal(html.match(/<select\b/g)?.length, 1);
+  assert.match(html, /<label[^>]*>초안 대비 결과 필터<select data-testid="policy-result-filter"/);
+  assert.match(html, /<option value="all" selected="">전체<\/option>/);
+  for (const [value, label] of [
+    ["different", "차이"], ["same", "일치"], ["unknown", "미확인"], ["conflict", "규칙 충돌"],
+  ]) {
+    assert.ok(html.includes(`<option value="${value}">${label}</option>`));
+  }
+  assert.match(html, /aria-live="polite">필터 결과 3대<\/p>/);
 });
 
 test("compares the draft with the reported effective action and preserves unknown rows", () => {
@@ -126,6 +135,37 @@ test("qualifies duplicate site and group labels with the site ID", () => {
   assert.doesNotMatch(distinctLabels, /\(site-[ab]\)/);
 });
 
+test("filters original row and item pairs in selection order, with independent conflicts", () => {
+  const observation = { version: 42, receivedAt: "2026-12-27T00:26:00.123Z" };
+  const items: PolicyPreview["items"] = [
+    { ...preview.items[0], effective: "approval_required", observation },
+    { ...preview.items[1], effective: "allow", observation },
+    { ...preview.items[2], effective: "allow" },
+  ];
+  const cases = {
+    all: [0, 1, 2],
+    different: [1],
+    same: [0],
+    unknown: [2],
+    conflict: [0, 1],
+  } as const;
+  for (const filter of ["all", "different", "same", "unknown", "conflict"] as const) {
+    const visible = view.filterPolicyResultRows(rows, items, filter);
+    assert.equal(visible.length, cases[filter].length, filter);
+    for (const [position, index] of cases[filter].entries()) {
+      assert.equal(visible[position].row, rows[index], filter);
+      assert.equal(visible[position].item, items[index], filter);
+    }
+  }
+  assert.deepEqual(view.filterPolicyResultRows(rows, preview.items, "different"), []);
+});
+
+test("announces zero devices for an empty preview", () => {
+  const html = render([], { ...preview, items: [] });
+  assert.match(html, /필터 결과 0대 · 표시할 기기가 없습니다\./);
+  assert.doesNotMatch(html, /data-testid="policy-row"/);
+});
+
 test("replaces all results with reload guidance when selection count, identity, order or group changes", () => {
   for (const selection of [
     rows.slice(1),
@@ -136,6 +176,6 @@ test("replaces all results with reload guidance when selection count, identity, 
   ]) {
     const html = render(selection);
     assert.match(html, /role="status">.*다시 조회해 주세요/);
-    assert.doesNotMatch(html, /data-testid="policy-(results|row|proposed)"|installation-/);
+    assert.doesNotMatch(html, /data-testid="policy-(results|row|proposed|result-filter)"|installation-/);
   }
 });
