@@ -1709,6 +1709,123 @@
           "web/src/trust.rs"
         ]
       }
+    },
+    "GH-100": {
+      "github": 100,
+      "title": "조직 웹 콘솔 · 클라이언트 목록과 상세의 개발용 화면 검증",
+      "size": "L",
+      "scope": {
+        "문서": [
+          "client/src/components/management/",
+          "client/tests/management/"
+        ]
+      },
+      "parts": {
+        "a": {
+          "title": "화면 계약과 상태 판정",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "client/src/components/management/contracts.ts",
+              "client/tests/management/contracts.test.ts"
+            ]
+          }
+        },
+        "b": {
+          "title": "조직 콘솔 조립과 개발 전용 진입점",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "client/src/components/management/ManagementShell.tsx",
+              "client/src/components/management/shell.css",
+              "client/tests/management/preview/"
+            ]
+          },
+          "after": [
+            "a"
+          ]
+        },
+        "c": {
+          "title": "클라이언트 목록과 검색",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "client/src/components/management/ManagementHome.tsx",
+              "client/src/components/management/list.css",
+              "client/tests/management/home.test.ts"
+            ]
+          },
+          "after": [
+            "a"
+          ]
+        },
+        "d": {
+          "title": "기기 상세",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "client/src/components/management/DeviceDetail.tsx",
+              "client/src/components/management/detail.css",
+              "client/tests/management/detail.test.ts"
+            ]
+          },
+          "after": [
+            "a"
+          ]
+        },
+        "e": {
+          "title": "조직 정보",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "client/src/components/management/OrganizationView.tsx",
+              "client/src/components/management/organization.css"
+            ]
+          },
+          "after": [
+            "a"
+          ]
+        },
+        "f": {
+          "title": "로그인 상태 화면",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "client/src/components/management/LoginView.tsx",
+              "client/src/components/management/login.css"
+            ]
+          },
+          "after": [
+            "a"
+          ]
+        },
+        "g": {
+          "title": "합성 등록부와 수집 장애",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "client/tests/management/fixtures.ts",
+              "client/tests/management/inventory.test.ts"
+            ]
+          },
+          "after": [
+            "a"
+          ]
+        },
+        "h": {
+          "title": "브라우저 인수 검증",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "client/tests/management/scenarios.md",
+              "client/tests/management/browser/"
+            ]
+          },
+          "after": [
+            "a"
+          ]
+        }
+      }
     }
   },
   "githubStates": {
@@ -1809,6 +1926,7 @@
     "96": "OPEN",
     "97": "OPEN",
     "98": "OPEN",
-    "99": "OPEN"
+    "99": "OPEN",
+    "100": "OPEN"
   }
 }
