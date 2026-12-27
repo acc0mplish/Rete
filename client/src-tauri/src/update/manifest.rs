@@ -141,15 +141,12 @@ pub(super) fn verify_with(
             {
                 return None;
             }
-            let names = crate::build_info::update_asset_names(&version, suffix);
-            let name = names
-                .iter()
-                .find(|name| **name == candidate.asset.name && signed.assets.contains_key(*name))
-                .cloned()
-                .or_else(|| {
-                    names
-                        .into_iter()
-                        .find(|name| signed.assets.contains_key(name))
+            // The candidate asset must be the canonical name for this build's
+            // compiled profile; another profile's asset is never a fallback.
+            let name = crate::build_info::update_asset_names(&version, suffix)
+                .into_iter()
+                .find(|name| {
+                    name == &candidate.asset.name && signed.assets.contains_key(name)
                 })?;
             let file = signed.assets.get(&name)?;
             (name, file)

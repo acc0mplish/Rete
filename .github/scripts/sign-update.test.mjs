@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  baseBuildIdentity, brandOptions, keyIdFromPublicKey, manifest,
+  BASE_PROFILES, baseBuildIdentity, brandOptions, keyIdFromPublicKey, manifest,
   manifestDocument, PRIMARY_MANIFEST_FORMAT, PRIMARY_MANIFEST_NAME,
   renderAssetName, renderBaseAssetName, resolveBaseProfile, resolveBaseProfileFromEnv,
   resolveEnvValue,
@@ -176,6 +176,98 @@ test("release workflow publishes canonical Rete names", () => {
     assert.ok(workflow.includes(fragment), fragment);
   }
   assert.equal(renderBaseAssetName("1.2.3", "android.apk", "full"), "Rete_1.2.3_full_android.apk");
+});
+
+test("release notes, checksums and manifest keys share the profile-qualified naming rule", () => {
+  const workflow = readFileSync(new URL("../workflows/release.yml", import.meta.url), "utf8");
+  const targets = [
+    "windows-x64-setup.exe", "macos-arm64.dmg", "macos-x64.dmg",
+    "linux-x64.deb", "linux-arm64.deb", "android.apk", "ios-unsigned.ipa",
+  ];
+  const profile = workflow.match(/^\s*RETE_PROFILE:\s*(\S+)\s*$/m)?.[1];
+  assert.equal(profile, "full");
+
+  // Every profile/platform/target pair gets a distinct profile-qualified name.
+  assert.deepEqual(BASE_PROFILES, ["full", "controller", "agent"]);
+  const allNames = new Set();
+  for (const current of BASE_PROFILES) {
+    for (const target of targets) {
+      const name = renderBaseAssetName("1.2.3", target, current);
+      assert.ok(name.includes(`_${current}_${target}`), name);
+      assert.ok(!allNames.has(name), name);
+      allNames.add(name);
+    }
+  }
+  assert.equal(allNames.size, BASE_PROFILES.length * targets.length);
+
+  // Release notes and collect steps derive names from the checked-in template.
+  const expectedTemplate = (target) => baseBuildIdentity.update_asset_name
+    .replace("{version}", "${v}")
+    .replace("{profile}", "${RETE_PROFILE}")
+    .replace("{target}", target);
+  const notesStart = workflow.indexOf("- name: Release notes");
+  assert.ok(notesStart > 0);
+  const notesEnd = workflow.indexOf("- uses: docker/setup-buildx-action", notesStart);
+  assert.ok(notesEnd > notesStart);
+  const notes = workflow.slice(notesStart, notesEnd);
+  for (const target of targets) {
+    assert.ok(notes.includes(`(link "${expectedTemplate(target)}")`), target);
+  }
+  // No profile-less legacy asset links or legacy manifest names remain.
+  assert.ok(!/Rete_\$\{v\}_(?!\$\{RETE_PROFILE\}_)/.test(workflow));
+  assert.ok(!/Rete_\$\{VERSION\}_(?!\$\{RETE_PROFILE\}_)/.test(workflow));
+  assert.ok(!/Airhand|airhand/.test(workflow));
+  const manifestNames = workflow.match(/[A-Za-z0-9._-]+-update\.json/g) ?? [];
+  assert.ok(manifestNames.length > 0);
+  assert.ok(manifestNames.every((name) => name === PRIMARY_MANIFEST_NAME));
+
+  // Manifest keys use the same canonical names for the six installer targets;
+  // iOS is a release-page download and is intentionally not in the manifest.
+  const payload = JSON.parse(
+    manifest(repo, "1.2.3", privateKey, asset, undefined, profile).payload,
+  );
+  assert.deepEqual(
+    Object.keys(payload.assets),
+    targets.filter((target) => target !== "ios-unsigned.ipa")
+      .map((target) => renderBaseAssetName("1.2.3", target, profile)),
+  );
+
+  // SHA256SUMS.txt is generated in dist after signing, so it covers the
+  // manifest and every profile-qualified release asset before upload.
+  const signIndex = workflow.indexOf("- name: Sign update manifest");
+  const checksumsIndex = workflow.indexOf("- name: Checksums");
+  assert.ok(signIndex > 0 && checksumsIndex > signIndex);
+  const checksums = workflow.slice(checksumsIndex, notesStart);
+  assert.match(checksums, /working-directory:\s*dist/);
+  assert.match(checksums, /sha256sum \* > SHA256SUMS\.txt/);
+  assert.ok(workflow.includes('gh release upload "$TAG" dist/*'));
+});
+
+test("white-label build setting channel binds brand_id and profile", () => {
+  const pub = publicKey.export({ format: "der", type: "spki" }).toString("base64");
+  const config = {
+    schema_version: 1, brand_id: "acme", profile: "full",
+    update_channel: "stable-acme-full",
+    update_asset_name: "Acme_Remote_{version}_{profile}_{brand}_{target}",
+    update_signing_key_id: keyIdFromPublicKey(pub),
+  };
+  assert.equal(brandOptions(config, pub).channel, "stable-acme-full");
+  assert.equal(
+    brandOptions({ ...config, profile: "controller", update_channel: "prerelease-acme-controller" }, pub).profile,
+    "controller",
+  );
+  for (const update_channel of [
+    "stable-beta-full", "stable-acme-controller", "prerelease-beta-full",
+    "acme-full", "stable-acme-full-extra",
+  ]) {
+    assert.throws(
+      () => brandOptions({ ...config, update_channel }, pub),
+      /update_channel must bind brand_id and profile/,
+      update_channel,
+    );
+  }
+  assert.throws(() => brandOptions({ ...config, brand_id: "" }, pub), /Invalid white-label field: brand_id/);
+  assert.throws(() => brandOptions({ ...config, update_asset_name: "" }, pub), /Invalid white-label field: update_asset_name/);
 });
 
 test("release workflow uses RETE variables and secrets only", () => {

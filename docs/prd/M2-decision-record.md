@@ -203,6 +203,14 @@ fallback·이중 수용·허용 목록은 남기지 않는다.
   하나다. 설정은 `RETE_UPDATE_REPO`/Gradle `rete.update*`를 사용하며 legacy
   자산·매니페스트·형식 이중 수용은 없다. 다른 프로필 자산으로의 대체는
   허용하지 않는다.
+- **매니페스트 스키마·채널 호환:** 기본판 `Rete-update.json` payload는
+  `rete-update-v1`의 `format`·`repo`·`version`·`prerelease`·`assets`만 두고
+  `brand_id`·`profile`·`channel`·`signing_key_id` 필드를 넣지 않는다. 기본판
+  클라이언트는 이 화이트라벨 필드가 있는 매니페스트를 거부하고, 프로필 ID는
+  profile-qualified 자산명으로만 결속한다. 기본판 업데이트 채널은
+  `update_channel_prefix`(`stable`)와 `stable`/`prerelease` 선택만 쓰며 프로필별
+  기본 채널을 따로 두지 않는다. 화이트라벨은 `{stable|prerelease}-{brand}-{profile}`
+  채널과 `brand_id`·`profile`·`channel`·`signing_key_id` 결속을 그대로 유지한다.
 - **근거·영향:** 프로필 ID가 없으면 같은 태그에서 프로필 간 자산 덮어쓰기가
   생긴다. 전면 치환 후에는 모든 클라이언트·서명·체크섬·매니페스트가 Rete
   자산군 하나만 사용한다.

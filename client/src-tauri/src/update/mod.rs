@@ -979,9 +979,25 @@ mod tests {
                 .is_none()
         );
 
-        // A base full build rejects another profile's asset even if its name is well formed.
+        // A base full build rejects another profile's asset or candidate even
+        // when the manifest also lists the compiled profile's asset.
         assert!(verify(&[&controller], &controller).is_none());
         assert!(verify(&[&controller], &full).is_none());
+        assert!(verify(&[&full, &controller], &controller).is_none());
+
+        // Base manifests keep the unbranded payload shape: brand/profile/
+        // channel/signing_key_id fields are rejected on the base product.
+        for field in ["brand_id", "profile", "channel", "signing_key_id"] {
+            let mut branded_field = payload(&[&full]);
+            branded_field[field] = serde_json::json!("acme");
+            let signed = key.envelope(&branded_field);
+            let candidate = candidate_for("1.2.3", &full);
+            assert!(
+                manifest::verify_with(&signed, &key.spki, REPO, &candidate, SUFFIX, "", None)
+                    .is_none(),
+                "{field}"
+            );
+        }
     }
 
     #[test]

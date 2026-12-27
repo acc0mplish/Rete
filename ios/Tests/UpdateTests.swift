@@ -175,6 +175,12 @@ final class UpdateTests: XCTestCase {
                                       channel: "stable-acme-full", signingKeyId: "").isValid)
         XCTAssertFalse(UpdateIdentity(template: brandTemplate, brand: "acme", profile: "full",
                                       channel: "stable-acme-full", signingKeyId: String(repeating: "0", count: 32)).isValid)
+        // Brand fields require the full branded binding; base identities reject them.
+        XCTAssertFalse(UpdateIdentity(template: brandTemplate, brand: "", profile: "full",
+                                      channel: "stable-acme-full", signingKeyId: brandKeyId).isValid)
+        XCTAssertFalse(UpdateIdentity(template: brandTemplate, brand: "acme", profile: "full",
+                                      channel: "", signingKeyId: brandKeyId).isValid)
+        XCTAssertFalse(UpdateIdentity(template: "Rete_{version}_{profile}_{target}", brand: "acme").isValid)
         XCTAssertNil(UpdateIdentity.profileFromChannel("stable-acme-full", brand: ""))
         XCTAssertNil(UpdateIdentity.profileFromChannel("stable-acme", brand: "acme"))
     }

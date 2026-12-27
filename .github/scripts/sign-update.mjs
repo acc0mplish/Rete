@@ -154,6 +154,13 @@ export function brandOptions(config, base64Spki) {
       throw new Error(`Invalid white-label field: ${field}`);
     }
   }
+  const expectedChannels = [
+    `stable-${config.brand_id}-${config.profile}`,
+    `prerelease-${config.brand_id}-${config.profile}`,
+  ];
+  if (!expectedChannels.includes(config.update_channel)) {
+    throw new Error("White-label update_channel must bind brand_id and profile");
+  }
   const signingKeyId = keyIdFromPublicKey(base64Spki);
   if (config.update_signing_key_id.toLowerCase() !== signingKeyId) {
     throw new Error("White-label update_signing_key_id does not match RETE_UPDATE_PUBLIC_KEY");

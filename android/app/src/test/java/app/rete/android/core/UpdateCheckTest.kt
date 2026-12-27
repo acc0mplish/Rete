@@ -631,6 +631,82 @@ class UpdateCheckTest {
     }
 
     @Test
+    fun baseManifestRejectsBrandFieldsAndCrossProfileAssets() {
+        val keyPair = newKeyPair()
+        val key = spki(keyPair)
+        val full = UpdateIdentity()
+        val controller = UpdateIdentity.fromConfig(
+            "Rete_{version}_{profile}_{target}",
+            "",
+            "stable",
+            "",
+            baseProfile = "controller",
+        )
+        val fullName = "Rete_1.2.3_full_android.apk"
+        val controllerName = "Rete_1.2.3_controller_android.apk"
+        fun payload(vararg names: String) = JSONObject()
+            .put("format", "rete-update-v1")
+            .put("repo", repo)
+            .put("version", "1.2.3")
+            .put("prerelease", false)
+            .put(
+                "assets",
+                JSONObject().apply {
+                    for (name in names) {
+                        put(name, JSONObject().put("size", 3).put("sha256", "ba".repeat(32)))
+                    }
+                },
+            )
+        val fullCandidate = UpdateCheck.pick(
+            JSONArray().put(brandedRelease("v1.2.3", fullName, controllerName)),
+            UpdateChannel.STABLE,
+            v("1.2.2"),
+            repo,
+            identity = full,
+        )!!
+        val verified = UpdateManifest.verify(
+            envelope(keyPair.private, payload(fullName)),
+            key, repo, fullCandidate, "",
+        )
+        assertEquals(fullName, verified.assetName)
+
+        // Base manifests must not carry white-label brand/profile/channel/key fields.
+        for (field in listOf("brand_id", "profile", "channel", "signing_key_id")) {
+            val branded = payload(fullName).put(field, "acme")
+            assertThrows(field, InvalidManifest::class.java) {
+                UpdateManifest.verify(envelope(keyPair.private, branded), key, repo, fullCandidate, "")
+            }
+        }
+
+        // A manifest without the compiled profile asset is rejected, and a
+        // controller candidate cannot verify under the full build identity.
+        assertThrows(InvalidManifest::class.java) {
+            UpdateManifest.verify(envelope(keyPair.private, payload(controllerName)), key, repo, fullCandidate, "")
+        }
+        val controllerCandidate = UpdateCheck.pick(
+            JSONArray().put(brandedRelease("v1.2.3", fullName, controllerName)),
+            UpdateChannel.STABLE,
+            v("1.2.2"),
+            repo,
+            identity = controller,
+        )!!
+        assertEquals(controllerName, controllerCandidate.assetName)
+        assertEquals(
+            controllerName,
+            UpdateManifest.verify(
+                envelope(keyPair.private, payload(fullName, controllerName)),
+                key, repo, controllerCandidate, "", controller,
+            ).assetName,
+        )
+        assertThrows(InvalidManifest::class.java) {
+            UpdateManifest.verify(
+                envelope(keyPair.private, payload(fullName, controllerName)),
+                key, repo, controllerCandidate, "", full,
+            )
+        }
+    }
+
+    @Test
     fun manifestAcceptsReteFormatOnly() {
         val keyPair = newKeyPair()
         val identity = brandIdentity(keyPair)

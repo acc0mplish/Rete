@@ -230,7 +230,7 @@
 
 ### M2-09. 업데이트 자산 프로필 ID 규칙 집행
 
-- 상태: 부분 착수(`b815a9f` 프로필 ID 자산명 템플릿·클라이언트 3종·릴리스 별칭 기준선 구현). **결정 A 수락(2026-12-26, `M2-decision-record.md` D6), 2026-12-27 `레거시 유지 필요없음 다바꿔`로 전면 Rete 집행: canonical `Rete_{version}_{profile}_{target}`(`full` `Rete_{version}_full_{target}`), `Rete-update.json`, `rete-update-v1`만 사용하며 legacy 별칭·이중 수용 없음. 릴리스·검증 및 M2-06·M2-08·M2-05 선행**
+- 상태: 구현·테스트 반영(2026-12-27; canonical `Rete_{version}_{profile}_{target}` 자산, `Rete-update.json`·`rete-update-v1`, 데스크톱/Android/iOS 프로필 선택·교차 프로필 거부, 기본판 브랜드 필드 거부, 화이트라벨 채널 바인딩, 릴리스 노트·`SHA256SUMS`·매니페스트 이름 정합 테스트). **잔여: 실제 릴리스 산출물·CI 실행 증거(M2-11)**. 결정 A 수락(2026-12-26, `M2-decision-record.md` D6), 2026-12-27 `레거시 유지 필요없음 다바꿔`로 전면 Rete 집행: legacy 별칭·이중 수용 없음. **M2-06·M2-08·M2-05 선행/M2-11 증거 수집**
 - 근거: PRD-1 0장 3항 G2("업데이트 자산명에 프로필 ID를 넣어 프로필 간 덮어쓰기를 막는다"), PRD-rest 부록 E "업데이트 설정·자산명" 행(`rete` 계열 + 프로필 ID, M2에서 집행), `docs/prd/M2-decision-record.md`(D6), 부록 F(업데이트 채널·자산명에 브랜드 ID와 프로필 ID), 18장 T29, M0-issue-map 지연·연기 추적, `M4-entitlement-design.md` 4장, `client/build-identity.json`·`.github/scripts/sign-update.mjs`·`.github/workflows/release.yml`·데스크톱/Android/iOS 업데이터 기준선.
 - 작업:
   - 기본판 빌드의 업데이트 자산명에 프로필 ID를 포함하는 규칙을 집행한다(G2, 부록 E). 화이트라벨의 기존 `{brand}`·`{profile}`·`{version}`·`{target}` 템플릿 규칙과 같은 원칙을 따르며, 기본판은 `client/build-identity.json` 템플릿 `Rete_{version}_{profile}_{target}`, `full`은 `Rete_{version}_full_{target}`, 매니페스트 `Rete-update.json`, 형식 `rete-update-v1`을 사용한다. legacy 자산 별칭·profile-less 별칭·이중 수용은 없다.
