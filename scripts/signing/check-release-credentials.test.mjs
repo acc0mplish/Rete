@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   IOS_EXPORT_METHODS,
   resolveExportMethod,
@@ -151,7 +152,7 @@ test("iOS credentials reject invalid export methods and mismatched certificates"
 
 test("CLI exits non-zero and fails closed when credentials are missing", async () => {
   const { spawnSync } = await import("node:child_process");
-  const script = new URL("./check-release-credentials.mjs", import.meta.url).pathname;
+  const script = fileURLToPath(new URL("./check-release-credentials.mjs", import.meta.url));
   const env = { PATH: process.env.PATH ?? "" };
   const failed = spawnSync(process.execPath, [script, "macos"], { env, encoding: "utf8" });
   assert.equal(failed.status, 1);

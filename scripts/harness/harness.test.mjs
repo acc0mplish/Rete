@@ -1,5 +1,5 @@
 // 각 검사가 지금 트리에서 통과하고, 일부러 만든 위반을 잡는지 확인한다: node --test scripts/harness/harness.test.mjs
-// 저장소를 임시 폴더에 복제해 고정된 커밋에서 시험한다. 문서와 코드가 바뀌어도 시험 입력은 그대로다. 한자는 이 파일이 문자열 가드에 걸리지 않게 이스케이프로 적는다.
+// 저장소를 임시 폴더에 복제해 현재 HEAD의 Rete 코드로 시험한다. 한자는 이 파일이 문자열 가드에 걸리지 않게 이스케이프로 적는다.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -7,10 +7,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after, beforeEach } from "node:test";
 import { fileURLToPath } from "node:url";
-import { CHECKS, now, python, quick, repoRoot, run } from "./checks.mjs";
+import { CHECKS, python, quick, repoRoot, run } from "./checks.mjs";
 import { canonical, collect, LIST, parse, problems, unlisted, unmapped } from "./issues.mjs";
 import { SUITES, triggered } from "./verify.mjs";
-import { DOC, MAP, SNAPSHOT, writeIssues } from "./fixture.mjs";
+import { DOC, MAP, writeIssues } from "./fixture.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const tmp = mkdtempSync(join(tmpdir(), "rete harness ")); // 공백이 있는 경로에서도 돌아야 한다
@@ -24,7 +24,6 @@ const sh = (...args) => {
   const r = run("git", ["clone", "-q", "--no-tags", repoRoot(here), root], tmp);
   assert.equal(r.code, 0, r.err);
 }
-assert.equal(run("git", ["checkout", "-q", "--detach", SNAPSHOT], root).code, 0, `시험 기준 커밋 ${SNAPSHOT.slice(0, 7)}이 없음 (얕은 복제면 git fetch --unshallow)`);
 mkdirSync(join(root, "scripts/harness"), { recursive: true });
 writeIssues(root);
 sh("add", "-A");
@@ -63,7 +62,7 @@ const caught = (id, pattern) => {
 const passes = (id) => assert.equal(failing()[id], undefined);
 const INVENTORY = "docs/prd/INVENTORY.md";
 const APPENDIX = "docs/prd/PRD-2-protocol.md";
-const HANDSHAKE = "crates/airhand-proto/src/handshake.rs";
+const HANDSHAKE = "crates/rete-proto/src/handshake.rs";
 
 test("바뀐 것이 없으면 모두 통과한다", () => assert.deepEqual(failing(), {}));
 
@@ -77,7 +76,7 @@ test("gates: CI 검사가 잡는 위반을 이유와 함께 알린다", () => {
 });
 
 test("gates: 소유 모듈이 없는 새 variant와 기준선 변경을 잡는다", () => {
-  edit("crates/airhand-proto/src/session.rs", "pub enum HostMsg {", "pub enum HostMsg {\n    #[n(35)]\n    Orphan,");
+  edit("crates/rete-proto/src/session.rs", "pub enum HostMsg {", "pub enum HostMsg {\n    #[n(35)]\n    Orphan,");
   add("scripts/string_guard_baseline.tsv", "x\ty\t1\n");
   const out = failing().gates;
   assert.match(out, /Orphan/);
@@ -132,59 +131,51 @@ test("wire: 기존 variant 삭제, 필드 번호 교체, PRD와 다른 Refusal �
   passes("wire");
 });
 
-test("wire: 동결된 ALPN을 바꾸면 잡고, 다른 파일로 옮기면 통과한다", () => {
-  edit("crates/airhand-proto/src/lib.rs", 'b"airhand/1"', 'b"airhand/2"');
-  caught("wire", /b"airhand\/1"/);
-  add("crates/airhand-proto/src/cbor.rs", '\npub const OLD: &[u8] = b"airhand/1";\n');
-  passes("wire");
-});
-
-test("wire와 names: 현재 Rete 트리에서 식별자는 허용하고 필드 번호와 ALPN 변경은 잡는다", () => {
-  const currentRoot = repoRoot(here);
-  const handshake = HANDSHAKE.replace("airhand", "rete");
-  const lib = "crates/rete-proto/src/lib.rs";
-  const before = (f) => now(currentRoot, f);
-  const changes = new Map([
-    [handshake, before(handshake).replace('#[cbor(n(1), with = "minicbor::bytes")]\n    pub pake:', '#[cbor(n(9), with = "minicbor::bytes")]\n    pub pake:')],
-    [lib, before(lib).replace('b"rete/1"', 'b"rete/2"') + "\nuse rete::Module;\n"],
-  ]);
-  const runCheck = (id, read) => CHECKS.find((c) => c.id === id).run({
-    root: currentRoot, base: "HEAD", files: [...changes.keys()], before, now: read,
+const wireCheck = CHECKS.find(({ id }) => id === "wire").run;
+for (const [kind, file, from, to, error] of [
+  ["CBOR", HANDSHAKE, "#[cbor(n(1), with", "#[cbor(n(9), with", /HandshakeInit\.pake의 필드 번호가 1에서 9/],
+  ["ALPN", "crates/rete-proto/src/lib.rs", 'b"rete/1"', 'b"rete/2"', /ALPN의 동결된 값 b"rete\/1"/],
+]) {
+  test(`wire: ${kind} 원본 복사본이 기존 선언 변경이나 이동 후 충돌을 가리지 않는다`, () => {
+    const copy = "crates/rete-proto/src/unused.rs";
+    const moved = "crates/rete-proto/src/moved.rs";
+    const original = read(file);
+    const changed = original.replace(from, to);
+    assert.notEqual(changed, original);
+    const check = (sources) => wireCheck({
+      root, base, files: [file, moved, copy],
+      before: (f) => f === moved || f === copy ? "" : read(f),
+      now: (f) => sources[f] ?? (f === file || f === moved || f === copy ? "" : read(f)),
+    });
+    assert.match(check({ [file]: changed, [copy]: original }).join("\n"), error);
+    assert.deepEqual(check({ [file]: original, [copy]: changed }), []);
+    assert.deepEqual(check({ [moved]: original }), []);
+    assert.match(check({ [moved]: changed, [copy]: original }).join("\n"), error);
   });
-  assert.deepEqual(runCheck("wire", before), []);
-  const read = (f) => changes.get(f) ?? before(f);
-  assert.deepEqual(runCheck("names", read), []);
-  const fails = runCheck("wire", read).join("\n");
-  assert.match(fails, /HandshakeInit\.pake의 필드 번호가 1에서 9/);
-  assert.match(fails, /b"rete\/1"/);
-});
+}
 
-test("wire: 프로토콜 소스 경로를 개명해도 기존 필드 번호 변경을 잡는다", () => {
-  const renamed = HANDSHAKE.replace("airhand", "rete");
-  add(renamed, read(HANDSHAKE).replace("#[cbor(n(1),", "#[cbor(n(9),"));
-  rmSync(join(root, HANDSHAKE));
-  caught("wire", /crates\/rete-proto\/src\/handshake\.rs: HandshakeInit\.pake의 필드 번호가 1에서 9/);
-});
-
-test("names: 게이트 전 rete 식별자를 잡고 저장소 주소와 이미 있던 줄은 통과시킨다", () => {
-  add("crates/rete-module/Cargo.toml", '[package]\nname = "rete-module"\n');
-  caught("names", /crates\/rete-module\/Cargo\.toml/);
-  rmSync(join(root, "crates/rete-module"), { recursive: true });
-  const notes = "client/src/notes.txt";
-  add(notes, "https://github.com/acc0mplish/Rete concrete-1 discrete.x\n// Rete M0-13\nuse airhand_module::Reteach\n");
-  passes("names");
-  for (const bad of ['"productName": "Rete Client"', "struct ReteManifest;", "const reteClient = 1", "use rete::Module;", '"name": "rete"']) {
-    writeFileSync(join(root, notes), `${bad}\n`);
-    caught("names", /notes\.txt:1/);
+test("wire: Rete ALPN 값을 바꾸면 기존 리터럴이 남아 있어도 잡는다", () => {
+  const lib = "crates/rete-proto/src/lib.rs";
+  for (const [name, value] of [["ALPN", "rete/1"], ["DIRECT_ALPN", "rete-direct/1"]]) {
+    reset();
+    edit(lib, `b"${value}"`, `b"${value.replace("/1", "/2")}"`);
+    add(lib, `\nconst UNUSED: &[u8] = b"${value}";\n`);
+    caught("wire", new RegExp(`${name}의 동결된 값 b"${value}"`));
   }
-  commit("already here");
-  const at = sh("rev-parse", "HEAD");
-  add(notes, "plain\n");
-  assert.equal(quick(root, at).find((r) => r.id === "names").fails.length, 0);
+});
+
+test("wire: Rete 프로토콜 소스를 옮겨도 기존 필드 번호 변경을 잡는다", () => {
+  const moved = "crates/rete-proto/src/moved_handshake.rs";
+  const body = read(HANDSHAKE);
+  add(moved, body);
+  rmSync(join(root, HANDSHAKE));
+  passes("wire");
+  edit(moved, "    #[cbor(n(1), with", "    #[cbor(n(9), with");
+  caught("wire", /moved_handshake\.rs: HandshakeInit\.pake의 필드 번호가 1에서 9/);
 });
 
 test("tests: 테스트를 이유 없이 끄거나 지우면 잡고, 옮기거나 이유를 적으면 통과한다", () => {
-  const from = "crates/airhand-proto/tests/envelope_spike.rs";
+  const from = "crates/rete-proto/tests/envelope_spike.rs";
   const body = read(from);
   assert.match(body, /#\[test\]/);
   writeFileSync(join(root, from), body.replace("#[test]", ""));
@@ -197,7 +188,7 @@ test("tests: 테스트를 이유 없이 끄거나 지우면 잡고, 옮기거나
   writeFileSync(join(root, from), body.replace("#[test]", '#[test]\n#[ignore = "needs a GPU"]'));
   passes("tests");
   rmSync(join(root, from));
-  writeFileSync(join(root, "crates/airhand-proto/tests/moved.rs"), body);
+  writeFileSync(join(root, "crates/rete-proto/tests/moved.rs"), body);
   passes("tests");
 });
 
@@ -212,7 +203,7 @@ const change = (fn) => {
 test("issues: 매핑 표와 이슈 문서에서 완료를 읽고, 조각과 GitHub 이슈를 하나의 표로 만든다", () => {
   const { issues } = parse(root);
   for (const id of ["M0-01", "M0-27", "E-06", "GH-32"]) assert.equal(issues.get(id).done, true, id);
-  for (const id of ["M9-01", "GH-33", "GH-35", "M2-05"]) assert.equal(issues.get(id).done, false, id);
+  for (const id of ["M9-01", "M9-30"]) assert.equal(issues.get(id).done, false, id);
   assert.deepEqual(issues.get("M9-02").partial, ["M9-E03"]);
   assert.deepEqual(issues.get("M9-26").hard, ["M9-26a", "M9-26b", "M9-26c"]);
   assert.deepEqual(issues.get("M9-26c").hard, ["M9-26a"]);
@@ -239,11 +230,9 @@ test("verify: 바뀐 파일이 그 파일을 쓰는 테스트 묶음을 모두 �
     "docs/prd/M2-issues.md": ["python"],
     "scripts/ci/check_identity_single_source.py": ["ci-gates", "python", "scripts"],
     "scripts/string_guard.py": ["python"],
-    "crates/airhand-module/scripts/m0_17_harness.py": ["python", "rust"],
     "crates/rete-module/scripts/m0_17_harness.py": ["python", "rust"],
     "client/build-identity.json": ["python", "scripts", ...platforms],
     "scripts/mobile/white-label-config.mjs": ["scripts", "web", "android", "ios"],
-    "crates/airhand-proto/src/lib.rs": ["link-wire-only", ...platforms],
     "crates/rete-proto/src/lib.rs": ["link-wire-only", ...platforms],
     "server/src/main.rs": ["rust"],
     "scripts/harness/verify.mjs": ["harness"],
@@ -266,7 +255,7 @@ test("issues: 문서와 목록이 어긋나면 잡고, 원래 있던 어긋남�
   const cases = [
     [(i) => delete i["M9-02"].hard, /M9-02: 의존 행의 M9-01이\(가\)/],
     [(i) => (i["M9-26"].hard = { 문서: ["M9-01"] }), /M9-26: M9-01을\(를\) "문서"의 의존이라고 적었지만/],
-    [(i) => (i["M9-01"].scope = { 문서: ["crates/airhand-link/"] }), /M9-01: crates\/airhand-link\/을\(를\) "문서"의 범위라고/],
+    [(i) => (i["M9-01"].scope = { 문서: ["crates/rete-link/"] }), /M9-01: crates\/rete-link\/을\(를\) "문서"의 범위라고/],
     [(i) => (i["M9-26"].blocked = { 문서: ["x"] }), /M9-26: 상태 행에 차단이 없는데/],
     [(i) => (i["M9-26"].hard = { 추정: ["M9-77"] }), /없는 이슈 M9-77/],
     [(i) => (i["M9-01"].hard = { 추정: ["M9-24"] }), /순환 의존/],
@@ -301,10 +290,10 @@ const hook = (input) => {
 
 test("훅: 위반이 있으면 한 번만 막고, 없으면 조용하다", () => {
   assert.equal(hook(JSON.stringify({ cwd: root, stop_hook_active: false })), null);
-  add("client/src/a.txt", "RETE_SERVER=1\n");
+  edit(HANDSHAKE, "    #[cbor(n(1), with", "    #[cbor(n(9), with");
   const out = hook(JSON.stringify({ cwd: join(root, "client"), stop_hook_active: false }));
   assert.equal(out.decision, "block");
-  assert.match(out.reason, /FAIL names/);
+  assert.match(out.reason, /FAIL wire[\s\S]*HandshakeInit\.pake/);
   assert.equal(hook(JSON.stringify({ cwd: root, stop_hook_active: true })), null);
 });
 
@@ -319,7 +308,7 @@ test("훅: 입력이 깨졌거나 git 저장소가 아니면 막지 않고 알�
 });
 
 test("파일 이름에 셸 문자가 있어도 명령으로 실행되지 않는다", { skip: process.platform === "win32" }, () => {
-  add("client/src/$(touch pwned);`touch pwned2`\n.txt", "RETE_X\n");
-  caught("names", /RETE_X/);
+  add("client/src/$(touch pwned);`touch pwned2`\n.rs", "#[test]\n#[ignore]\nfn example() {}\n");
+  caught("tests", /이유 없이 끈 테스트가 1개/);
   assert.equal(run("git", ["status", "--porcelain", "-z"], root).out.split("\0").filter(Boolean).length, 1);
 });

@@ -1,0 +1,75 @@
+# M2 게이트 검증 보고서
+
+**판정 보류.** 2026-12-27 M2-11(#52) 기준 커밋 `95d610d` 및 이 작업의 하네스 변경 기준. 진입 근거와 프로필 단계 정적 동기화를 확인했다. 개명 검사 잔여는 해소했다. 최종 통합 SHA의 CI·산출물·실기기 및 Apple 서명 증거와 제품 결정 확인이 남았다. 판정 기준은 [PRD-3 §16](PRD-3-policy-entitlement.md), [M2-11 수용 기준 및 §2 체크리스트](M2-issues.md)다.
+
+## 기준 커밋 CI
+
+[`95d610d` CI #1](https://github.com/acc0mplish/Rete/actions/runs/52068228643)에서 Client tests, CI Python tests, CI gates, Rust workspace tests의 성공을 확인했다. 조회 당시 전체 실행 상태는 `queued`였다. 이 기록은 기준 커밋의 증거이며 이후 변경된 코드와 릴리스 서명에 대한 검증은 별도로 필요하다.
+
+## 진입 전제
+
+- **M1 완료 기록 확인.** 2026-12-26 판정은 terminal·mic 파일럿의 PRD-3 §15 전 기준 충족, agent/controller 각 3셀 출하 제외 검사 0건, #35 A안 및 lifecycle seed 결정 A 수락에 근거한다. `165daa0`의 CI attempt 2 성공은 선행 기준선이다. [M1 게이트 보고서](M1-gate-report.md) · [CI 51929584049](https://github.com/acc0mplish/Rete/actions/runs/51929584049)
+- **#35 범위 수락 확인.** 외부 endpoint 설정과 `ApprovalTransport` fixture가 승인 범위다. 프로덕션 승인 서버와 HTTP binding은 미구현 후속이다. M1 lifecycle 결정 A는 pure dispatch·host 연결과 당시 seed 61종 빈 선언을 수락했고, 실제 seed 소비는 M2-03으로 이관했다. [#35 승인 결정](M1-approval-org-server-decision.md) · [결정 D7](M2-decision-record.md)
+- **M2-01 bulk 검증 기록 확인.** 보고서에 `clipboard.files` 프레임·정책·승인·감사·실행 명령과 §15 미검증 목록을 매핑했다. 이슈 문서는 후속 `648d2d3` CI `51949662577` 성공(14/14 게이트, 19/19 매트릭스)을 기록한다. 두 실행 모두 최종 M2 SHA 검증으로 승계할 수 없다. [bulk 검증 보고서](M2-01-clipboard-files-report.md) · [M2-01 상태](M2-issues.md)
+- **M2-E01 문서 범위 확인.** PRD-rest §12·13·14·17·19 및 결정 추적표가 작성됐다. 2026-12-27 상표·스토어 유예는 이름 집행을 허용한다. 확인 증거와 법적 clearance는 미확인이다. [PRD-rest](PRD-rest-categories.md) · [결정 기록 §7.4](M2-decision-record.md) · [개명 보고서 §4](M2-06-rename-gate-report.md)
+
+## PRD-3 §16 게이트 5항목
+
+| 게이트 | 판정 및 증거 | 최종 확인 조건 |
+|---|---|---|
+| ① controller·agent·테스트 빌드 산출물 검사 0건 | **부분.** `b5f1e5d` 패키징, `54d6a14` 테스트 빌드 게이트 안정화, `73c1a12` 크로스플랫폼 매니페스트 조정. 로컬 계약 검사 19셀, 게이트 12셀, 유예 7셀. [CI 워크플로](../../.github/workflows/ci.yml) | 동일 SHA에서 controller 3셀·agent 3셀·테스트 빌드 6셀의 실제 번들 및 패키징 매니페스트를 수집한다. `m0-17-final-matrix.json`에 12셀의 제외 검사 0건과 차단 결과, 전체 19셀의 실제 상태를 기록한다. 설치·제거·프로필 교체 후 제외 자산·서비스 잔존 0건을 플랫폼별 확인한다. |
+| ② capability 계약 | **부분.** `e844a50`의 신규 계약 테스트는 모듈 12개·링크 8개 통과 기록이 있다. 당시 모듈 전체 스위트는 lifecycle·entitlement seed 기대값 2건 실패했다. [계약 추적표 §3–5](M2-04-capability-contract-traceability.md) | 최종 SHA에서 양쪽 계약 및 전체 스위트를 재실행한다. PRD-2 §8 전 셀과 Optional 20종의 광고·거부·세션을 통합 런타임 등록 입구에서도 확인하고, Controller Web의 업그레이드 안내를 실제 런타임에서 확인한다. |
+| ③ 리브랜딩 데이터 이주 | **부분.** `6050afe`의 DB·감사 경로, 백업·충돌·롤백 및 fail-closed, 환경변수·도메인 검증 기록이 있다. 이후 `3926be3`에 모듈 소비자 구현이 들어갔다. [이주 보고서 §4·6](M2-07-data-migration-report.md) · [이주 설계](M2-migration-design.md) | 최종 SHA에서 설정·데이터 버전 상승/실패 복원·감사·비활성 모듈·다운그레이드, Windows ACL/서비스 계정, 실제 Docker 볼륨 `--migrate-db`, 설치·업그레이드 후 Rete 경로와 플랫폼 식별자를 확인한다. |
+| ④ macOS 공증·iOS 서명 | **외부 차단·미실행.** `87ae122`로 릴리스 경로를 연결했다. 서명된 패키지와 Apple 검증 결과는 미확보다. [서명 증거 §6–8](M2-10-evidence-report.md) | 승인된 릴리스에서 Developer ID/Hardened Runtime 서명, `codesign --verify --deep --strict`, `spctl --assess --type execute`, 앱·DMG `xcrun stapler validate` 및 깨끗한 Mac 설치·실행을 기록한다. iOS는 서명 IPA, 앱/확장 `codesign -dv`, 양쪽 프로비저닝 `security cms -D`, App Group, export·기기 설치/실행 및 게시 증거를 기록한다. 자격 증명 누락 시 unsigned 게시 차단 결과와 키 자료 비커밋 확인을 남긴다. |
+| ⑤ 식별자 단일 출처 | **로컬 통과, 최종 CI 미확인.** `1b205b4`로 차단 게이트 등록. `client/build-identity.json` 기준 로컬 8개 검사 실패 0, unexpected 0, 게이트 목록 14개를 확인했다. [빌드 식별자](../../client/build-identity.json) · [검사기](../../scripts/ci/check_identity_single_source.py) | 최종 SHA의 14개 게이트와 단일 출처 음성 테스트, 빌드 소비 지점 및 실제 산출물의 ID 대조를 기록한다. 이 작업에서 개명 잔여 0건을 확인했다. |
+
+## 범위와 이슈 대조
+
+GitHub 상태 출처는 [로컬 harness 스냅샷의 `githubStates`](../../scripts/harness/issues.json)이다. 원격 최신 상태는 확인하지 않았다. `CLOSED`는 이슈 상태이며 릴리스 승인 증거로 사용하지 않는다. [이슈 매핑](M2-issue-map.md)
+
+| 범위 | 스냅샷 | 구현·문서 증거와 남은 수용 확인 |
+|---|---|---|
+| M2-E01 #41 | CLOSED | `cc26e2a` PRD 장 작성 완료. §7.4 결정 상태 대조는 아래 참조. [결정 기록](M2-decision-record.md) |
+| M2-01 #42 | CLOSED | 진입 검증 기록 확인. [bulk 보고서](M2-01-clipboard-files-report.md) |
+| M2-02 #43 | CLOSED | `f0bb4e7` 기존 Optional 20종 런타임 등록과 테스트 구현. 최종 프로필·역할·플랫폼별 런타임/매니페스트 일치, 누락·중복 0건 및 비대상 제외 재확인. [등록 테스트](../../crates/rete-module/tests/optional_registration.rs) |
+| M2-03 #44 | CLOSED | `3926be3` 호스트 모듈 로더, 이주/롤백, assets/services, 보존·공유 데이터와 seed lifecycle 소비 구현. 서명 매니페스트의 형식·키 운용과 실제 검증·실패 경로, 삭제 UX와 모듈별 다운그레이드 정책, 공유 데이터 소비 및 실제 seed dispatch의 통합 결과 확인 필요. [호스트 로더](../../client/src-tauri/src/host/module_loader.rs) · [M2-03 수용 기준](M2-issues.md) |
+| M2-04 #45 | CLOSED | 게이트 ②. [계약 추적표](M2-04-capability-contract-traceability.md) |
+| M2-05 #46 | CLOSED | 게이트 ⑤. [식별자 검사기](../../scripts/ci/check_identity_single_source.py) |
+| M2-06 #47 | CLOSED | `77d0249` 및 부록 E 전면 집행 보고가 있다. 기준 커밋에서 발견한 하네스와 문서의 개명 잔여 53건은 현재 Rete 경로와 테스트 기준으로 전환해 해소했다. wire·persisted·env·도메인·OS·자산은 최종 산출물과 행별 대조한다. [개명 보고서](M2-06-rename-gate-report.md) |
+| M2-07 #48 | CLOSED | 게이트 ③. [이주 보고서](M2-07-data-migration-report.md) |
+| M2-08 #49 | CLOSED | 게이트 ①. 단계 값과 정적 계약 확인. 설치/제거·교체 및 실제 산출물 결과 대기. [매트릭스](../../crates/rete-module/seeds/profile_matrix.json) |
+| M2-09 #50 | CLOSED | `2c2abc4` 기반 프로필 고정과 교차 프로필 거부. 실제 릴리스에서 데스크톱·Android·iOS의 `Rete_{version}_{profile}_{target}`, `Rete-update.json`, `rete-update-v1`, 자산 키·업로드·릴리스 노트·`SHA256SUMS.txt` 일치 및 같은 버전/타깃의 프로필별 충돌 0건 확인 필요. 기본판 브랜드 필드 거부와 화이트라벨 브랜드·프로필·채널 바인딩도 재검증한다. [업데이트 테스트](../../.github/scripts/sign-update.test.mjs) · [릴리스 워크플로](../../.github/workflows/release.yml) |
+| M2-10 #51 | CLOSED | 게이트 ④. [서명 보고서](M2-10-evidence-report.md) |
+| M2-11 #52 | OPEN | 보고서 작성. 최종 증거 및 완료 선언 보류. [수용 기준](M2-issues.md#m2-11-m2-게이트-검증-패키지) |
+
+- **#37 CLOSED.** R3-M5 업데이트 자산명 프로필 ID는 M2-09(#50), M1 출하 0건은 M2-01·M2-08과 연결한다. R3-M8 provenance와 R3-M9 재추정은 §8에 별도 잔여로 기록돼 있다. [결정 기록 §8](M2-decision-record.md)
+- **#35 CLOSED.** M1 A안 수락과 프로덕션 승인 서버 후속 상태는 진입 전제 참조. [수락 기록](M1-approval-org-server-decision.md)
+- **#33 CLOSED.** W3 기본판 식별자, W4/W14 모바일·웹 base/plan, W4 검사기 승격이 선행됐다. 2026-12-26 P1 조직 우선, P2 토큰 없는 빌드 라이선스, P3 데스크톱 우선, P7 키 분리·제작사 보관, P8 호스팅 발급 보류·로컬 도구/오프라인 배포, P10 T16 보류가 수락됐다. `c61f83e`는 만료 훅·출하 로더·팔레트·브랜드 릴리스 잡을 추가했다. 실제 브랜드별 릴리스 완료 증거는 미확인이다. [M2 기존 이슈 관계](M2-issues.md) · [M4 설계](M4-entitlement-design.md)
+- **#39 CLOSED.** Main 소유 비차단 병행 트랙(P13), `8cba641` 중국어 리소스 제거. #38 CLOSED는 M0 Epic, M2 Epic #40은 OPEN이다. [이슈 매핑](M2-issue-map.md)
+
+## 프로필 단계 및 결정
+
+PRD-1 §7의 5개 프로필, `profile_matrix.json`의 최상위 stage, Rust `CURRENT_STAGE = Stage(2)`가 M2로 동기화됐다. 생성 매트릭스 드리프트와 계약 검사는 통과했다. 최종 매니페스트·레지스트리 드리프트와 제품의 공식 선언 시점은 확인이 남았다. §7.4의 M1 임시값 설명은 현재 코드와 차이가 있다. [PRD-1 §7](PRD-1-module-foundation.md) · [생성 매트릭스](../../crates/rete-module/seeds/profile_matrix.json) · [Rust 단계 값](../../crates/rete-module/src/profile.rs) · [결정 기록 §7.4](M2-decision-record.md)
+
+D1–D6 및 M1 D7/#35 수락 기록과 개명 전면 집행 결정을 확인했다. §7.4에서 제품·릴리스 확인이 남은 항목은 프로필별 대상 플랫폼·포맷·설치 범위, 아이콘·설치 문구, 단계 선언 시점, 매니페스트 서명 형식·대상·실패 처리·키 운용, 사용자 데이터 삭제 UX·정책, 모듈별 다운그레이드 처리, 서명 대상 범위, Apple 자격 증명·iOS export/스토어 제출이다. 상표·스토어 확인은 사용자 유예 상태다. [결정 기록](M2-decision-record.md)
+
+## 실행 및 최종 인계
+
+이번 워크트리의 소규모 검사 결과다. 각 명령 exit 0을 확인했다.
+
+| 실행 명령 | 관측 결과 |
+|---|---|
+| `python3 docs/prd/check_prd_consistency_v5.py docs/prd` | `FAIL 0 / WARN 0` |
+| `python3 docs/prd/check_appendices.py docs/prd` | `PASS`, `fails=0` |
+| `python3 crates/rete-module/scripts/generate_profile_matrix.py --check` | PRD-1 오라클 일치, 19셀·게이트 12·유예 7 |
+| `python3 scripts/ci/run_profile_matrix.py --validate-contract --root .` | 19셀/19 runner 할당·3 runner·파일럿 계약 통과 |
+| `python3 scripts/ci/check_identity_single_source.py --check --root .` | 8개 검사, 실패 0, unexpected 0 |
+| `python3 scripts/ci/run_gates.py --list` | 14개 등록, `identity-single-source` 포함 |
+| `python3 scripts/ci/check_rename_readiness.py --check --fail-on-remaining` | 변경 전 미허용 53건(6개 파일), 변경 후 0건. 부록 E 미결 0/5. 검사기와 허용 목록은 변경하지 않았다. |
+
+최종 통합 SHA에서 아래 미실행 검사를 수행하고, 같은 SHA의 명령별 종료 코드·출력·CI URL·실행 attempt·산출물 경로를 기록한다. 과거 실패는 동일 테스트의 최종 결과로 대조한다.
+
+1. [M2 공통 명령 묶음](M2-issues.md) 전체. clean checkout에서 `cd client && npm ci --no-audit --no-fund && node scripts/build-riv-web.mjs` 성공 확인 후 PRD·부록·`gen_inventory.py --check`, seed/registry/profile 생성 `--check`, 스토어 권한·문자열·기준선 불변·매니페스트 문자열 검사, 단일 출처/개명 음성 테스트를 재실행한다.
+2. `python3 scripts/ci/run_gates.py --baseline-ref main --out-dir ci-artifacts/gates`로 14개 게이트를 검증한다. 실제 빌드 및 셀별 패키징 매니페스트를 모은 후 `python3 scripts/ci/run_profile_matrix.py --final --root . --artifacts-root <artifacts> --enforce-gate`와 최종 JSON을 보존한다. [CI 게이트 실행 절차](../ci/CI_GATES.md)
+3. `cargo test --workspace`, `cd client && npm test`, `node --test .github/scripts/sign-update.test.mjs`, Android `cd android && ./gradlew testDebugUnitTest -Prete.abis=x86_64`, iOS `cd ios && xcodegen generate && xcodebuild -project Rete.xcodeproj -scheme Rete -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' test` 결과를 남긴다. 기능별 실환경 검사는 위 5개 게이트의 조건을 따른다.
+4. 승인된 릴리스 CI에서 산출물 번들·패키징 매니페스트·업데이트 목록·체크섬과 Apple 공증/서명/설치 증거를 수집한다. `m2`·게이트 이슈와 §7.4 결정 기록을 최종 대조한 후 M2 완료를 판정한다.

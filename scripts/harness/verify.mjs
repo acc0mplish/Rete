@@ -26,7 +26,7 @@ const CODE = /^(?!docs\/|\.claude\/).*\.(rs|ts|tsx|js|mjs|cjs|kt|kts|java|swift|
 
 const tracked = (root, re) => git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0").filter((f) => re.test(f) && existsSync(join(root, f)));
 const scriptTests = (root) => tracked(root, /^(?:\.github\/)?scripts\/(?!harness\/).*\.test\.mjs$/);
-const PY = /^(?:docs\/(?:prd|ci)\/|scripts\/(?!harness\/|mobile\/)|crates\/(?:airhand|rete)-module\/(?:scripts|seeds)\/|\.github\/)/;
+const PY = /^(?:docs\/(?:prd|ci)\/|scripts\/(?!harness\/|mobile\/)|crates\/rete-module\/(?:scripts|seeds)\/|\.github\/)/;
 // 여러 플랫폼의 빌드가 함께 읽는 신원 설정과 그것을 푸는 스크립트.
 const IDENTITY = /^client\/build-identity\.json$|^scripts\/mobile\//;
 const on = (...res) => new RegExp(res.map((r) => (typeof r === "string" ? r : r.source)).join("|"));
@@ -34,7 +34,7 @@ const on = (...res) => new RegExp(res.map((r) => (typeof r === "string" ? r : r.
 /** 파일마다 따로 도는 파이썬 테스트. 서로 독립이라 함께 돌린다. */
 const pythonTests = (root) => [
   ...(tracked(root, /^docs\/prd\/tests\/test_.*\.py$/).length ? [["-m", "unittest", "discover", "-s", "docs/prd/tests"]] : []),
-  ...tracked(root, /^(scripts|crates\/(?:airhand|rete)-module\/scripts)\/(.*\/)?test_.*\.py$/).map((f) => [f]),
+  ...tracked(root, /^(scripts|crates\/rete-module\/scripts)\/(.*\/)?test_.*\.py$/).map((f) => [f]),
   ...tracked(root, /^scripts\/ci\/m0_gate_report\.py$/).map((f) => [f, "--check"]),
 ];
 

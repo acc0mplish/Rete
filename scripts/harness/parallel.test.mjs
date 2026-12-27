@@ -1,5 +1,5 @@
 // parallel.mjs를 실제 프로세스 여러 개로 동시에 돌려 본다: node --test scripts/harness/parallel.test.mjs
-// 고정된 커밋에 지금 하네스를 얹은 임시 저장소를 쓴다. cargo는 호출만 흉내 내는 대역이라 앱 코드는 빌드하지 않는다.
+// 현재 HEAD에 작업 중인 하네스를 얹은 임시 저장소를 쓴다. cargo는 호출만 흉내 내는 대역이라 앱 코드는 빌드하지 않는다.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -9,7 +9,7 @@ import { after, describe, test as each } from "node:test";
 import { fileURLToPath } from "node:url";
 import { python, repoRoot, run } from "./checks.mjs";
 import { mayTouch, violations } from "./scopes.mjs";
-import { SNAPSHOT, writeIssues } from "./fixture.mjs";
+import { writeIssues } from "./fixture.mjs";
 
 const reviewers = ["adversarial-review-fix-1", "adversarial-review-fix-2"];
 const here = dirname(fileURLToPath(import.meta.url));
@@ -25,7 +25,7 @@ const git = (dir, ...args) => {
 const bin = join(tmp, "bin");
 mkdirSync(bin);
 // CARGO_FAKE_SLEEP이 있으면 그동안 멈춰 있고, 저장소에 BROKEN 파일이 있으면 실패한다. cargo run은 CI 검사가 읽는 표를 그대로 돌려준다.
-writeFileSync(join(bin, "cargo"), '#!/bin/sh\nif [ "$1" = run ]; then exec cat client/src/modules/pilot-targets.json; fi\necho started >> "$CARGO_FAKE_LOG"\nsleep "${CARGO_FAKE_SLEEP:-0}"\nd="$(git rev-parse --show-toplevel)/crates/airhand-module"\nif test -e "$d/OFFLINE"; then echo "error: failed to download x" >&2; exit 101; fi\necho "test result: ok. $(test -e "$d/EMPTY" && echo 0 || echo 3) passed; 0 failed"\ntest ! -e "$d/BROKEN"\n');
+writeFileSync(join(bin, "cargo"), '#!/bin/sh\nif [ "$1" = run ]; then exec cat client/src/modules/pilot-targets.json; fi\necho started >> "$CARGO_FAKE_LOG"\nsleep "${CARGO_FAKE_SLEEP:-0}"\nd="$(git rev-parse --show-toplevel)/crates/rete-module"\nif test -e "$d/OFFLINE"; then echo "error: failed to download x" >&2; exit 101; fi\necho "test result: ok. $(test -e "$d/EMPTY" && echo 0 || echo 3) passed; 0 failed"\ntest ! -e "$d/BROKEN"\n');
 chmodSync(join(bin, "cargo"), 0o755);
 
 let n = 0;
@@ -34,13 +34,15 @@ function fresh() {
   const root = join(tmp, `repo ${++n}`);
   const r = run("git", ["clone", "-q", "--no-tags", repoRoot(here), root], tmp);
   assert.equal(r.code, 0, r.err);
-  assert.equal(run("git", ["checkout", "-q", "-B", "main", SNAPSHOT], root).code, 0, `시험 기준 커밋이 없음 (얕은 복제면 git fetch --unshallow)`);
+  git(root, "checkout", "-q", "-B", "main");
   for (const [k, v] of [["user.name", "t"], ["user.email", "t@example.invalid"], ["commit.gpgsign", "false"]]) git(root, "config", k, v);
   cpSync(here, join(root, "scripts/harness"), { recursive: true });
   writeIssues(root);
   appendFileSync(join(root, ".gitignore"), "/.lanes/\n");
-  // 합칠 때마다 몇십 초씩 도는 파이썬 시험은 하나만 남긴다.
-  git(root, "rm", "-q", "scripts/ci/test_*.py", "scripts/ci/m0_gate_report.py", "scripts/test_string_guard.py", "crates/airhand-module/scripts/test_*.py");
+  // 이 임시 저장소에서는 통합 절차만 시험한다. 실제 CI/패키징 시험을
+  // 대역 cargo로 다시 돌리지 않고 docs/prd/tests의 Python 검증은 유지한다.
+  git(root, "rm", "-q", "--", "scripts/ci/test_*.py", "scripts/ci/m0_gate_report.py",
+    "scripts/test_string_guard.py", "crates/rete-module/scripts/test_*.py");
   git(root, "add", "-A");
   assert.equal(python(root, ["docs/prd/gen_inventory.py"]).code, 0);
   git(root, "add", "-A");
@@ -122,10 +124,10 @@ test("같은 이슈를 동시에 맡으면 하나만 성공하고, 겹치는 이
 test("각자 센 파일 수가 달라도 합친 인벤토리는 맞다", { skip }, async () => {
   const r = fresh();
   await Promise.all([r.good("start", "M9-01"), r.good("start", "M9-E04")]);
-  await r.good("widen", "M9-E04", "crates/airhand-link/src/other.rs");
+  await r.good("widen", "M9-E04", "crates/rete-link/src/other.rs");
   const before = sourceCount(r.show("docs/prd/INVENTORY.md"));
-  r.add("M9-01", "crates/airhand-link/src/module/mod.rs", "// a\n");
-  r.add("M9-E04", "crates/airhand-link/src/other.rs", "// b\n");
+  r.add("M9-01", "crates/rete-link/src/module_gate/fixture.rs", "// a\n");
+  r.add("M9-E04", "crates/rete-link/src/other.rs", "// b\n");
   for (const id of ["M9-01", "M9-E04"]) {
     r.commit(id);
     assert.equal(sourceCount(readFileSync(join(r.lane(id), "docs/prd/INVENTORY.md"), "utf8")), before + 1);
@@ -184,7 +186,7 @@ test("글자로는 충돌하지 않지만 합치면 깨지는 조합을 막는�
 test("테스트가 실패하면 합치지 않는다", { skip }, async () => {
   const r = fresh();
   await r.good("start", "M9-01");
-  r.add("M9-01", "crates/airhand-module/BROKEN", "x\n");
+  r.add("M9-01", "crates/rete-module/BROKEN", "x\n");
   r.commit("M9-01");
   await r.ready("M9-01", ...T);
   const tip = r.tip();
@@ -219,7 +221,7 @@ test("범위 밖 변경은 ready에서 막히고, widen은 다른 작업과 겹�
 test("통합 도중 강제로 꺼져도 브랜치는 그대로고 다시 합칠 수 있다", { skip }, async () => {
   const r = fresh();
   await r.good("start", "M9-01");
-  r.add("M9-01", "crates/airhand-module/a.txt", "a\n");
+  r.add("M9-01", "crates/rete-module/a.txt", "a\n");
   r.commit("M9-01");
   await r.ready("M9-01", ...T);
   const tip = r.tip();
@@ -235,7 +237,7 @@ test("통합 도중 강제로 꺼져도 브랜치는 그대로고 다시 합칠 
 test("합친 직후 꺼져 정리가 남았으면 다시 합치지 않고 정리만 한다", { skip }, async () => {
   const r = fresh();
   await r.good("start", "M9-01");
-  r.add("M9-01", "crates/airhand-module/a.txt", "a\n");
+  r.add("M9-01", "crates/rete-module/a.txt", "a\n");
   r.commit("M9-01");
   await r.ready("M9-01", ...T);
   const state = join(r.root, ".git/rete-lanes/M9-01.json");
@@ -252,24 +254,24 @@ test("합친 직후 꺼져 정리가 남았으면 다시 합치지 않고 정리
 test("작업자가 사라진 작업은 resume로 잇고 drop으로 접을 수 있으며 내용은 남는다", { skip }, async () => {
   const r = fresh();
   await r.good("start", "M9-01");
-  r.add("M9-01", "crates/airhand-module/a.txt", "a\n");
+  r.add("M9-01", "crates/rete-module/a.txt", "a\n");
   r.commit("M9-01", "first half");
   rmSync(r.lane("M9-01"), { recursive: true });
   assert.match(await r.good("status"), /폴더가 없거나 깨짐/);
   assert.match(await r.good("resume", "M9-01"), /first half/);
-  r.add("M9-01", "crates/airhand-module/b.txt", "uncommitted\n");
+  r.add("M9-01", "crates/rete-module/b.txt", "uncommitted\n");
   await r.good("hold", "M9-01", "--why", "크레이트 이름을 정해야 함");
   assert.match(await r.good("status"), /결정 대기[\s\S]*크레이트 이름/);
   await r.good("drop", "M9-01");
   const kept = git(r.root, "for-each-ref", "--format=%(refname)", "refs/lanes/dropped/M9-01");
-  assert.equal(git(r.root, "show", `${kept}:crates/airhand-module/b.txt`), "uncommitted");
+  assert.equal(git(r.root, "show", `${kept}:crates/rete-module/b.txt`), "uncommitted");
   await r.good("start", "M9-01");
 });
 
 test("원래 브랜치가 앞서 나가도 먼저 흡수하고, land는 fast-forward로 반영한다", { skip }, async () => {
   const r = fresh();
   await r.good("start", "M9-01");
-  r.add("M9-01", "crates/airhand-module/a.txt", "a\n");
+  r.add("M9-01", "crates/rete-module/a.txt", "a\n");
   r.commit("M9-01");
   await r.ready("M9-01", ...T);
   writeFileSync(join(r.root, "NOTES.txt"), "mine\n");
@@ -298,7 +300,7 @@ test("편집 훅: 범위 안은 통과, 밖과 통합 폴더와 lane-worker의 �
   };
   assert.equal(ask(join(r.lane("M9-E04"), "docs/prd/PRD-2-protocol.md")), undefined);
   assert.equal(ask(".lanes/M9-E04/docs/prd/M9-E04-result.md"), undefined);
-  assert.equal(ask(join(r.lane("M9-E04"), "crates/airhand-proto/src/lib.rs")), "deny");
+  assert.equal(ask(join(r.lane("M9-E04"), "crates/rete-proto/src/lib.rs")), "deny");
   assert.equal(ask(join(r.root, ".lanes/_integration/README.md")), "deny");
   assert.equal(ask(join(r.root, "README.md")), undefined);
   assert.equal(ask(join(r.root, "README.md"), { agent_type: "lane-worker" }), "deny");
@@ -308,7 +310,7 @@ test("편집 훅: 범위 안은 통과, 밖과 통합 폴더와 lane-worker의 �
 test("작업 폴더가 깨져 있어도 원래 폴더를 건드리지 않는다", { skip }, async () => {
   const r = fresh();
   await Promise.all([r.good("start", "M9-01"), r.good("start", "M9-E04")]);
-  r.add("M9-01", "crates/airhand-module/a.txt", "a\n");
+  r.add("M9-01", "crates/rete-module/a.txt", "a\n");
   r.commit("M9-01");
   await r.ready("M9-01", ...T);
   writeFileSync(join(r.root, "README.md"), "내가 고치던 것\n");
@@ -331,19 +333,19 @@ test("작업 폴더가 깨져 있어도 원래 폴더를 건드리지 않는다"
 test("합치는 동안 생긴 커밋과 변경은 들어가지도 사라지지도 않는다", { skip }, async () => {
   const r = fresh();
   await r.good("start", "M9-01");
-  r.add("M9-01", "crates/airhand-module/a.txt", "a\n");
+  r.add("M9-01", "crates/rete-module/a.txt", "a\n");
   r.commit("M9-01");
   await r.ready("M9-01", ...T);
   const p = r.cli(["merge", "M9-01"], { CARGO_FAKE_SLEEP: "2" });
   while (!existsSync(r.log)) await new Promise((ok) => setTimeout(ok, 50));
   r.add("M9-01", "README.md", "범위 밖\n");
   r.commit("M9-01", "late");
-  r.add("M9-01", "crates/airhand-module/late.txt", "late\n");
+  r.add("M9-01", "crates/rete-module/late.txt", "late\n");
   const done = await p;
   assert.equal(done.code, 0, done.out);
   assert.match(done.out, /작업 폴더를 남김/);
   assert.equal(r.show("README.md"), git(r.root, "show", "main:README.md"));
-  assert.ok(existsSync(join(r.lane("M9-01"), "crates/airhand-module/late.txt")));
+  assert.ok(existsSync(join(r.lane("M9-01"), "crates/rete-module/late.txt")));
   assert.match(await r.good("status"), /M9-01 작업 중 .*범위 밖 README\.md/);
 });
 
@@ -416,14 +418,14 @@ test("충돌을 풀던 중에 접어도 푼 내용이 남고, sync는 결정 대
 test("환경 문제는 코드 탓으로 돌리지 않고, 테스트가 0개면 통과가 아니다", { skip }, async () => {
   const r = fresh();
   await r.good("start", "M9-01");
-  r.add("M9-01", "crates/airhand-module/OFFLINE", "");
+  r.add("M9-01", "crates/rete-module/OFFLINE", "");
   r.commit("M9-01");
   await r.ready("M9-01", ...T);
   const tip = r.tip();
   await r.bad(/환경 문제로 시작하지 못해[\s\S]*환경 문제 rust/, "merge", "M9-01");
   assert.equal(r.tip(), tip);
   assert.match(await r.good("status"), /M9-01 합칠 준비됨/); // 고칠 것이 없으므로 돌려보내지 않는다
-  git(r.lane("M9-01"), "mv", "crates/airhand-module/OFFLINE", "crates/airhand-module/EMPTY");
+  git(r.lane("M9-01"), "mv", "crates/rete-module/OFFLINE", "crates/rete-module/EMPTY");
   r.commit("M9-01");
   await r.ready("M9-01");
   await r.bad(/FAIL rust\n\s+종료 코드는 0이지만 돈 테스트가 0개/, "merge", "M9-01");
@@ -434,7 +436,7 @@ test("자기를 막는 검사를 느슨하게 고친 작업은 이전 검사로 
   const r = fresh();
   await r.good("start", "M9-01");
   await r.good("widen", "M9-01", "scripts/harness/");
-  r.add("M9-01", "crates/airhand-module/src/a.rs", "#[test]\n#[ignore]\nfn a() {}\n");
+  r.add("M9-01", "crates/rete-module/src/a.rs", "#[test]\n#[ignore]\nfn a() {}\n");
   r.commit("M9-01");
   await r.bad(/이유 없이 끈 테스트가 1개/, "ready", "M9-01", ...T);
   r.swap("M9-01", "scripts/harness/checks.mjs", "if (y > x) out.push", "if (false) out.push");
@@ -489,7 +491,7 @@ test("나눈 조각은 함께 진행하고, 이슈는 조각이 모두 끝난 �
   await r.good("merge", "M9-26c");
   await r.good("start", "M9-26");
   // 지운 테스트의 이유는 합친 커밋에도 남아야 통합 쪽 검사를 통과한다.
-  const spike = "crates/airhand-proto/tests/envelope_spike.rs";
+  const spike = "crates/rete-proto/tests/envelope_spike.rs";
   await r.good("widen", "M9-26", spike);
   r.swap("M9-26", spike, "#[test]\n", "");
   r.commit("M9-26", "drop one\n\nTests-Removed: 다른 시험이 같은 것을 본다");
@@ -528,7 +530,7 @@ test("결정이 필요한 이슈와 배정하지 않는 이슈는 시작할 수 
 test("두 작업이 다시 만든 매니페스트가 충돌하면 도구가 다시 만든다", { skip }, async () => {
   const r = fresh();
   await Promise.all([r.good("start", "M9-01"), r.good("start", "M9-E04")]);
-  const gen = "crates/airhand-module/scripts/generate_seed_manifests.py";
+  const gen = "crates/rete-module/scripts/generate_seed_manifests.py";
   const out = "docs/prd/M0-04-seed-sources.md";
   const make = (id) => assert.equal(python(r.lane(id), [gen]).code, 0);
   // 생성기의 서로 다른 줄을 고치면 생성물은 같은 자리에서 충돌한다.
@@ -596,7 +598,7 @@ test("merge --no-test requires independent review evidence for the exact ready S
   const r = fresh();
   const id = "M9-01";
   await r.good("start", id);
-  r.add(id, "crates/airhand-module/reviewed.txt", "original\n");
+  r.add(id, "crates/rete-module/reviewed.txt", "original\n");
   r.commit(id);
   await r.good("ready", id, ...T);
   const tip = r.tip();
@@ -629,7 +631,7 @@ test("merge --no-test requires independent review evidence for the exact ready S
   r.add(id, "outside-merge.txt", "untracked\n");
   await r.bad(/outside-merge\.txt/, "merge", id, "--no-test");
   rmSync(join(r.lane(id), "outside-merge.txt"));
-  r.add(id, "crates/airhand-module/reviewed.txt", "new revision\n");
+  r.add(id, "crates/rete-module/reviewed.txt", "new revision\n");
   r.commit(id);
   await r.bad(/ready 뒤의 커밋/, "merge", id, "--no-test");
   await r.good("ready", id);

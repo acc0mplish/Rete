@@ -1,6 +1,6 @@
 # Rete
 
-airhand 포크를 모듈형 제품으로 바꾸는 저장소다. 작업 전 [병렬 하네스 운영 절차](scripts/harness/README.md)를 확인한다. 로컬 이슈 상태는 `node scripts/harness/issues.mjs status`로 본다.
+작업 전 [병렬 하네스 운영 절차](scripts/harness/README.md)를 확인한다. 로컬 이슈 상태는 `node scripts/harness/issues.mjs status`로 본다.
 무엇을 만들지는 `docs/prd/`가 정하고, 이 파일은 어디를 보고 어떻게 검증하는지만 적는다. 규칙을 여기로 옮겨 적지 않는다.
 
 ## 정본

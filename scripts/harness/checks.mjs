@@ -154,13 +154,12 @@ function assigned(prd) {
   return out;
 }
 
-/** 구조체 필드의 CBOR 번호를 "구조체.필드 → 번호"로 읽는다. */
-function fields(rust) {
-  const out = new Map();
-  for (const [, name, body] of rust.replace(/\/\/[^\n]*/g, "").matchAll(/\bstruct (\w+)[^{;(]*\{([\s\S]*?)\n\}/g)) {
-    for (const m of body.matchAll(/\bn\((\d+)\)[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))? )?(\w+)\s*:/g)) out.set(`${name}.${m[2]}`, Number(m[1]));
+function* declarations(rust) {
+  const source = rust.replace(/\/\/[^\n]*/g, "");
+  for (const [, name, body] of source.matchAll(/\bstruct (\w+)[^{;(]*\{([\s\S]*?)\n\}/g)) {
+    for (const m of body.matchAll(/\bn\((\d+)\)[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))? )?(\w+)\s*:/g)) yield [`${name}.${m[2]}`, Number(m[1])];
   }
-  return out;
+  for (const [, name, value] of source.matchAll(/^\s*pub const (ALPN|DIRECT_ALPN)\s*:\s*&\[u8\]\s*=\s*b"([^"]*)"/gm)) yield [name, value];
 }
 
 function wire({ root, base, files, now, before }) {
@@ -198,35 +197,38 @@ function wire({ root, base, files, now, before }) {
     }
   }
 
-  // 두 이름의 wire 문자열을 검사한다. 예전 체크아웃도 검사할 수 있어야 한다.
-  const literal = /b"((?:airhand|rete)[^"]*)"/g;
+  const literal = /b"(rete[^"]*)"/g;
   const src = files.filter((f) => /^crates\/[^/]+\/src\/.*\.rs$/.test(f));
   const kept = new Set(src.flatMap((f) => [...now(f).matchAll(literal)].map((m) => m[1])));
   for (const f of src) {
     for (const [, s] of before(f).matchAll(literal)) if (!kept.has(s)) out.push(`${f}: 동결된 wire 문자열 b"${s}"이(가) 사라짐`);
-    const proto = f.match(/^crates\/(airhand|rete)-proto\//);
-    if (!proto) continue;
-    const after = fields(now(f));
-    const previousPath = f.replace(proto[0], proto[1] === "airhand" ? "crates/rete-proto/" : "crates/airhand-proto/");
-    for (const [name, n] of fields(before(f) || before(previousPath))) if (after.has(name) && after.get(name) !== n) out.push(`${f}: ${name}의 필드 번호가 ${n}에서 ${after.get(name)}(으)로 바뀜. append만 허용한다(PRD-2 8장)`);
+  }
+
+  // 같은 프로토콜 크레이트 안에서 소스를 옮겨도 필드와 ALPN 선언을 비교한다.
+  const proto = src.filter((f) => f.startsWith("crates/rete-proto/src/"));
+  const after = new Map();
+  for (const f of proto) {
+    for (const [name, value] of declarations(now(f))) {
+      if (!after.has(name)) after.set(name, []);
+      after.get(name).push({ f, value });
+    }
+  }
+  for (const f of proto) {
+    for (const [name, value] of declarations(before(f))) {
+      const all = after.get(name) ?? [];
+      const local = all.filter((entry) => entry.f === f);
+      // 원래 파일에 선언이 없을 때만 이동 후보를 모두 검사한다.
+      const candidates = local.length ? local : all;
+      if (typeof value === "string") {
+        if (!candidates.length || candidates.some((entry) => entry.value !== value)) out.push(`${f}: ${name}의 동결된 값 b"${value}" 유지 필요`);
+      } else {
+        for (const got of candidates) {
+          if (got.value !== value) out.push(`${got.f}: ${name}의 필드 번호가 ${value}에서 ${got.value}(으)로 바뀜. append만 허용한다(PRD-2 8장)`);
+        }
+      }
+    }
   }
   return [...new Set(out)];
-}
-
-/** Cargo 작업 공간에 개명이 반영되기 전의 체크아웃에만 적용한다. */
-function names({ files, now, before }) {
-  if (/^\s*"crates\/rete-proto"\s*,?\s*$/m.test(now("Cargo.toml"))) return [];
-  const id = /(?<![\w/])rete(?:[-_./][a-z0-9]|[A-Z]|::|;|"|')|\bRETE_[A-Z]|\bRete[A-Z]\w/;
-  const text = (l) => !/^\s*(\/\/|\/\*|\*|#(?!\[)|<!--)/.test(l) && /(?<!acc0mplish\/)\bRete\b/.test(l);
-  const out = [];
-  for (const f of files.filter((p) => !/^(docs|scripts\/harness|\.claude)\/|\.md$/.test(p))) {
-    if (/(^|\/)rete[-_.][^/]*(\/|$)/.test(f)) out.push(`${f}: 경로 이름`);
-    const had = new Set(before(f).split("\n"));
-    now(f).split("\n").forEach((l, i) => {
-      if (!had.has(l) && (id.test(l) || text(l))) out.push(`${f}:${i + 1}: ${l.trim().slice(0, 100)}`);
-    });
-  }
-  return out;
 }
 
 /** 이슈 문서·매핑 표·목록이 서로 맞는지 본다. 기준 커밋에 이미 있던 문제는 이 변경의 탓이 아니므로 세지 않는다(plan이 알린다). */
@@ -269,7 +271,6 @@ export const CHECKS = [
   { id: "gates", rule: "docs/ci/CI_GATES.md: CI와 같은 검사(PRD 정합, 인벤토리, 매니페스트, 문자열)", run: gates },
   { id: "issues", rule: `${LIST}: 의존과 쓰기 범위가 이슈 문서와 맞음`, run: issueList },
   { id: "wire", rule: "PRD-2 8장·부록 D 번호와 필드 순서, PRD-1 0장 1항 wire 문자열 동결", run: wire },
-  { id: "names", rule: "PRD-1 0장 1항: 개명 전 작업 공간에서 Rete 식별자 사용 금지", run: names },
   { id: "tests", rule: "하네스 규칙: 테스트를 이유 없이 끄거나 지우지 않음", run: kept },
 ];
 
