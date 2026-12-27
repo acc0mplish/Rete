@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { createBatchDevice, parseBatchDevice } from './batch-device.mjs'
 import { prepareBatchIntegrity } from './batch-integrity.mjs'
 import { actorHash, isOperationId, snapshotHash } from './receipts.mjs'
 import { requireReportWrite } from './report-write.mjs'
@@ -71,9 +72,10 @@ function requireCreatedTargets(actual, expected) {
   return actual
 }
 
-export function createBatchWatch({ db, scope, inScope, findBound, assignments, reportWatches, transact }) {
+export function createBatchWatch({ db, scope, inScope, findBound, assignments, reportWatches, transact, outages }) {
   const find = db.prepare('SELECT * FROM report_watch_batch WHERE operation_id = ?')
   const integrity = prepareBatchIntegrity(db)
+  const readDevice = createBatchDevice(db, outages, reportWatches)
   const insert = db.prepare('INSERT INTO report_watch_batch VALUES (?, ?, ?, ?)')
   const insertTarget = db.prepare('INSERT INTO report_watch_batch_target VALUES (?, ?, ?, ?, ?, ?, ?)')
   const audit = db.prepare(`
@@ -165,6 +167,24 @@ export function createBatchWatch({ db, scope, inScope, findBound, assignments, r
         const batch = find.get(operationId)
         const rows = authorize(access, batch, actorHash(access.configured))
         return readAndAudit(access, batch, rows, new Date().toISOString(), 'read')
+      })
+    },
+    batchDevice(member, params) {
+      return transact(() => {
+        const access = administrator(member)
+        const { operationId, id } = parseBatchDevice(params)
+        const batch = find.get(operationId)
+        let rows, saved
+        try {
+          rows = authorize(access, batch, actorHash(access.configured))
+          saved = current(access, id)
+        } catch (error) {
+          if (error.code === 'ERR_OUT_OF_RANGE') missing()
+          throw error
+        }
+        const target = rows.find(row => row.id === id)
+        if (!target) missing()
+        return readDevice(access, batch, rows, target, saved, new Date().toISOString())
       })
     },
   }

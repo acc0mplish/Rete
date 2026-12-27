@@ -12,22 +12,22 @@ const INVALID = { ok: false, error: { status: 400, code: "invalid-watch-batch" }
 const NOT_FOUND = { ok: false, error: { status: 404, code: "not-found" } } as const;
 type ScopedRequest = LiveInventoryRequest & { readonly scopeRevision: ScopeRevision };
 
-function exactRecord(value: unknown, fields: readonly string[]): value is Record<string, unknown> {
+export function exactRecord(value: unknown, fields: readonly string[]): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) &&
     Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
 }
 
-function timestamp(value: unknown): number {
+export function timestamp(value: unknown): number {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return NaN;
   const time = Date.parse(value);
   return Number.isFinite(time) && new Date(time).toISOString() === value ? time : NaN;
 }
 
-function positiveInteger(value: unknown): boolean {
+export function positiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
-function validItem(item: unknown, startedAt: number): item is BatchWatchItem {
+export function validItem(item: unknown, startedAt: number): item is BatchWatchItem {
   if (!exactRecord(item, ITEM_FIELDS) || typeof item.id !== "string" || !ID.test(item.id) ||
       !positiveInteger(item.generation)) return false;
   if (item.state === "suspended" || item.state === "busy") {

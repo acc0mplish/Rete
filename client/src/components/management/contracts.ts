@@ -373,6 +373,18 @@ export interface BatchWatchPage {
   readonly items: readonly BatchWatchItem[];
 }
 
+export interface BatchDeviceDetail {
+  readonly scopeRevision: ScopeRevision;
+  readonly operationId: string;
+  readonly startedAt: string;
+  readonly snapshotHash: string;
+  readonly asOf: string;
+  readonly item: BatchWatchItem;
+  readonly status: ReportState | "suspended" | "outage";
+  readonly lastReportAt: string | null;
+  readonly lastSequence: number | null;
+}
+
 export interface ReportWatchAuditQuery {
   readonly operationId: string;
   readonly state: ReportWatch["state"] | null;
@@ -975,6 +987,10 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<BatchWatchResult>;
   getWatchBatch?(operationId: string,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<BatchWatchResult>;
+  getBatchDevice?(page: BatchWatchPage, id: DeviceId, request: {
+    readonly scopeRevision: ScopeRevision;
+    readonly signal: AbortSignal;
+  }): Promise<InventoryResult<BatchDeviceDetail>>;
   listWatchBatches?(query: BatchHistoryQuery,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<BatchHistoryResult>;
   listReportWatchAudit?(id: DeviceId, query: ReportWatchAuditQuery,

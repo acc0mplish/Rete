@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { createAssetLookup, reconcileAssetLookup } from './registry/asset-lookup.mjs'
 import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
+import { reconcileBatchDevice } from './registry/batch-device.mjs'
 import { createBatchHistory, reconcileBatchHistory } from './registry/batch-history.mjs'
 import { createBatchWatch, reconcileBatchWatch } from './registry/batch-watch.mjs'
 import { createBulkPreflight, reportState } from './registry/bulk-preflight.mjs'
@@ -161,6 +162,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcileReportControl(db)
     reconcileReportWatch(db)
     reconcileBatchWatch(db)
+    reconcileBatchDevice(db)
     reconcileBatchHistory(db)
     reconcileMemberScopes(db)
     reconcileReportWatchAudit(db)
@@ -330,7 +332,7 @@ export function createRegistry(config) {
       ...createServicePolicy({ ...serviceScope, outages, readMany: policyObservations.readMany }),
       ...createServiceWatches({ db, readers: config.serviceReaders, organizationId: organization.id,
         sites, inScope, transact }),
-      ...createBatchWatch({ db, scope, inScope, findBound, assignments, reportWatches, transact }),
+      ...createBatchWatch({ db, scope, inScope, findBound, assignments, reportWatches, transact, outages }),
       watchBatchHistory(member, params) {
         return transact(() => readBatchHistory(scope(member), params))
       },

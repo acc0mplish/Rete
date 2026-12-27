@@ -1,0 +1,21 @@
+.rm-batch-device {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+  margin-block-start: var(--klic-component-field-spacing-internal);
+  padding: var(--klic-component-card-spacing-default);
+  border: 1px solid var(--klic-component-input-border-default);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-soft);
+  overflow-wrap: anywhere;
+}
+
+.rm-batch-device-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.rm-batch-watch [data-testid="batch-device-read"] {
+  margin-block-start: var(--klic-component-field-spacing-internal);
+}

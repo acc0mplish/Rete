@@ -20,6 +20,7 @@ import { validDetailReportRecovery } from "./reportRecovery.ts";
 import { validReportWatch, validReportWatchOperationId, validReportWatchRevision } from "./reportWatch.ts";
 import { reportWatchAuditPath, validReportWatchAuditPage } from "./reportWatchAudit.ts";
 import { batchWatchMethods } from "./batchWatch.ts";
+import { validBatchDevice } from "./batchDevice.ts";
 import { batchHistoryPath, validBatchHistoryCursor, validBatchHistoryPage, validBatchHistoryQuery } from "./batchHistory.ts";
 import { validBulkPreflightPage, validBulkPreflightRequest } from "./bulkPreflight.ts";
 import { validPolicyPreview } from "./policyPreview.ts";
@@ -239,6 +240,28 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     return checkRevision({ ok: true, data: result.data }, scopeRevision);
   },
   ...batchWatchMethods(API, REQUEST_OPTIONS),
+  async getBatchDevice(page, id, { signal, scopeRevision }) {
+    signal.throwIfAborted();
+    if (typeof id !== "string" || !DEVICE_ID.test(id) || !validReportWatchOperationId(page.operationId)) {
+      return { ok: false, error: { status: 400, code: "invalid-query" } };
+    }
+    if (page.scopeRevision !== scopeRevision || scopeRevision.trim() === "" || scopeRevision.trim() !== scopeRevision) {
+      return { ok: false, error: FORBIDDEN };
+    }
+    const original = page.items.find(item => item.id === id);
+    if (!original) return { ok: false, error: { status: 404, code: "not-found" } };
+    const expected = { ...page };
+    const expectedItem = { ...original };
+    const params = new URLSearchParams({ operation: expected.operationId, device: id });
+    const result = await get<unknown>("/batch-device?" + params, signal, scopeRevision, true);
+    if (!result.ok) return result;
+    if (result.data && typeof result.data === "object" && "scopeRevision" in result.data &&
+        typeof result.data.scopeRevision === "string" && result.data.scopeRevision.trim() !== "" &&
+        result.data.scopeRevision !== scopeRevision) return { ok: false, error: FORBIDDEN };
+    return validBatchDevice(result.data, expected, expectedItem)
+      ? { ok: true, data: result.data }
+      : { ok: false, error: UNAVAILABLE };
+  },
   async listWatchBatches(query, { signal, scopeRevision }): Promise<BatchHistoryResult> {
     signal?.throwIfAborted();
     if (!validBatchHistoryQuery(query)) {

@@ -2579,3 +2579,82 @@ test('asset lookup HTTPS GET requires a current human administrator and commits 
     db.close();
   }
 });
+
+test('batch device HTTPS reads require a current administrator session and audit only authorized hits', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, id: 'admin', subject: 'admin', role: 'admin', sites: [] };
+  const other = { ...admin, id: 'other', subject: 'other' };
+  const accounts = new Map([['test=admin', admin], ['test=other', other], ['test=viewer', viewer]]);
+  config.members.push(admin, other);
+  const operation = 'abcdefab-1234-4000-8000-000000000001';
+  const revisions = new Map();
+  let started;
+  const server = await startServer(config, {
+    createAuth: () => ({ member: req => accounts.get(req.headers.cookie) ?? null }),
+    createRegistry(config) {
+      const registry = createRegistry(config);
+      const { editVersion } = registry.detail(admin, 'pc1').device;
+      started = registry.startWatchBatch(admin, { operationId: operation, targets: [{ id: 'pc1', editVersion }] });
+      for (const [cookie, member] of accounts) revisions.set(cookie, registry.me(member).scopeRevision);
+      return registry;
+    },
+  });
+  t.after(() => server.close());
+  const db = new DatabaseSync(config.db);
+  t.after(() => db.close());
+  const audit = () => db.prepare('SELECT * FROM report_watch_device_audit ORDER BY rowid').all()
+    .map(row => ({ ...row }));
+  const ca = await readFile(config.tls.deviceCa);
+  const query = `operation=${operation}&device=pc1`;
+  const route = API + '/batch-device';
+  const send = ({ path = `${route}?${query}`, cookie = 'test=admin', method = 'GET', headers, body } = {}) =>
+    exchange({
+      port: browserPort, ca, servername: 'console.localhost', path, method,
+      headers: {
+        Host: `console.localhost:${browserPort}`, Cookie: cookie,
+        'X-Rete-Scope-Revision': revisions.get(cookie) ?? 'missing', ...headers,
+      },
+    }, body);
+
+  expectError(await send({ cookie: 'test=missing' }), 401, 'unauthenticated');
+  expectError(await send({ headers: { Authorization: `Bearer ${'a'.repeat(64)}` } }), 401, 'unauthenticated');
+  expectError(await send({ cookie: 'test=viewer' }), 403, 'forbidden');
+  for (const revision of ['', 'stale', [revisions.get('test=admin'), revisions.get('test=admin')]]) {
+    expectError(await send({ headers: { 'X-Rete-Scope-Revision': revision } }), 403, 'forbidden');
+  }
+  expectError(await send({ cookie: 'test=other' }), 404, 'not-found');
+  expectError(await send({ path: `${route}?operation=${operation}&device=pc2` }), 404, 'not-found');
+  expectError(await send({ method: 'POST' }), 404, 'not-found');
+  for (const invalid of [
+    '', 'device=pc1', `operation=${operation}`, 'operation=&device=pc1',
+    `operation=${operation}&device=`, `operation=${operation.toUpperCase()}&device=pc1`,
+    `operation=${operation}&device=pc1%0A`, `operation=${operation}&device=pc%2F1`,
+    `${query}&device=pc1`, `${query}&operation=${operation}`, `${query}&extra=x`,
+    `operation=${operation}&operation=${operation}`, 'device=pc1&device=pc1',
+  ]) {
+    expectError(await send({ path: `${route}?${invalid}` }), 400, 'invalid-query');
+  }
+  for (const headers of [{ 'Content-Length': 2 }, { 'Transfer-Encoding': 'chunked' }]) {
+    expectError(await send({ headers, body: '{}' }), 400, 'invalid-query');
+  }
+  assert.deepEqual(audit(), []);
+
+  const response = await send();
+  assert.equal(response.status, 200);
+  assert.equal(response.headers['cache-control'], 'no-store');
+  const detail = JSON.parse(response.body);
+  const { items: [item], ...identity } = started;
+  assert.equal(new Date(detail.asOf).toISOString(), detail.asOf);
+  assert.ok(detail.asOf >= started.startedAt);
+  assert.deepEqual(detail, {
+    ...identity, asOf: detail.asOf, item, status: 'never-reported', lastReportAt: null, lastSequence: null,
+  });
+  const [entry] = audit();
+  assert.equal(audit().length, 1);
+  assert.match(entry.actor_hash, /^[0-9a-f]{64}$/);
+  assert.deepEqual(entry, {
+    operation_id: operation, actor_hash: entry.actor_hash, id: 'pc1', generation: 1, recorded_at: detail.asOf,
+  });
+  assert.equal(db.prepare('SELECT count(*) AS n FROM report_watch_batch_audit').get().n, 1);
+});

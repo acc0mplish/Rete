@@ -2,6 +2,7 @@ import { createHash, X509Certificate } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { pathToFileURL } from 'node:url';
+import { parseBatchDevice } from './registry/batch-device.mjs';
 import { validServiceAuditSummaryQuery } from './registry/service-audit-summary.mjs';
 import { createEnrollmentCodeLimiter, enrollmentCodeRoutes } from './server/enrollment-code.mjs';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
@@ -27,6 +28,7 @@ const REPORT_WATCH_AUDIT = `${API}/report-watch-audit/`;
 const WATCH_BATCHES = `${API}/report-watch-batches`;
 const WATCH_BATCH_DETAIL = `${WATCH_BATCHES}/`;
 const WATCH_BATCH_HISTORY = `${API}/report-watch-history`;
+const BATCH_DEVICE = `${API}/batch-device`;
 const SERVICE_AUDIT_SUMMARY = `${API}/service-audit-summary`;
 const MEMBER_SCOPES = `${API}/member-scopes`;
 const GROUP_READS = new Map([
@@ -186,6 +188,12 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       const member = authorizedMember(auth, registry, req, true);
       if (hasBody(req)) return rejectRequest(res, 400, 'invalid-query');
       return json(res, 200, registry.watchBatchHistory(member, params));
+    }
+    if (path === BATCH_DEVICE && req.method === 'GET') {
+      const member = authorizedMember(auth, registry, req, true);
+      if (hasBody(req)) return rejectRequest(res, 400, 'invalid-query');
+      parseBatchDevice(params);
+      return json(res, 200, registry.batchDevice(member, params));
     }
     if (path === SERVICE_AUDIT_SUMMARY && req.method === 'GET') {
       const member = authorizedMember(auth, registry, req, true);

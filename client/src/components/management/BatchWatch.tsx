@@ -3,6 +3,7 @@ import type {
   BatchHistoryItem, BatchWatchItem, BatchWatchPage, BatchWatchRequest, BatchWatchResult, DeviceRow,
   Inventory, InventoryError, ScopeRevision,
 } from "./contracts.ts";
+import { BatchDevice, useBatchDevice } from "./BatchDevice.tsx";
 import { BatchHistory, matchesBatchHistoryItem } from "./BatchHistory.tsx";
 import { filterWatchItems, watchAdvice } from "./batchTriage.ts";
 import "./batchWatch.css";
@@ -58,7 +59,7 @@ const emptyWatch: WatchState = {
   input: "", unconfirmedId: null, page: null, error: null, pending: false, filters: emptyFilters,
 };
 type Action =
-  | { type: "reset" | "leave" | "discard" }
+  | { type: "reset" | "leave" | "discard" | "detail-missing" }
   | { type: "edit"; input: string }
   | { type: "filter"; filters: WatchFilters }
   | { type: "begin"; startId?: string; historyId?: string }
@@ -76,6 +77,7 @@ export function batchWatchReducer(state: WatchState = emptyWatch, action: Action
     case "discard": return {
       ...state, page: null, pending: false, error: canLeaveWatch(state) ? 404 : null,
     };
+    case "detail-missing": return { ...state, page: null, error: 404 };
     case "edit": return {
       ...state, input: action.input, page: null, error: null,
       filters: action.input.trim() === state.input.trim() ? state.filters : emptyFilters,
@@ -124,7 +126,7 @@ export function settleBatchWatch(result: BatchWatchResult | undefined, request: 
 
 export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingTargets, onAccessError }: {
   readonly rows: readonly Pick<DeviceRow, "id" | "editVersion">[];
-  readonly inventory: Pick<Inventory, "startWatchBatch" | "getWatchBatch" | "listWatchBatches">;
+  readonly inventory: Pick<Inventory, "startWatchBatch" | "getWatchBatch" | "listWatchBatches" | "getBatchDevice">;
   readonly scopeRevision: ScopeRevision;
   readonly checking: boolean;
   readonly checkingTargets: boolean;
@@ -138,6 +140,7 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
   const fromHistory = useRef(false);
   const resultId = useId();
   const targets = batchWatchTargets(rows);
+  const selectionKey = JSON.stringify(rows.map(({ id, editVersion }) => [id, editVersion]));
   const canStart = !checking && !checkingTargets && targets !== null && !unconfirmedId && !!inventory.startWatchBatch;
   const readId = input.trim();
   const canRead = !checking && canReadBatchWatch(readId, unconfirmedId) && !!inventory.getWatchBatch;
@@ -228,7 +231,9 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
         onDiscard={() => discardResult(true)}
         onOpen={(summary, invalidate) => { void query(null, summary, invalidate); }} />}
       <div id={resultId} className="rm-batch-watch-content">
-        {page && <BatchWatchResultView page={page} filters={state.filters}
+        {page && <BatchWatchResultView key={selectionKey} page={page} filters={state.filters}
+          readDevice={open && !checking && !checkingTargets ? inventory.getBatchDevice : undefined}
+          onAccessError={onAccessError} onDeviceMissing={() => dispatch({ type: "detail-missing" })}
           onFilter={filters => dispatch({ type: "filter", filters })} />}
       </div>
     </div>
@@ -244,11 +249,21 @@ function StandaloneBatchWatchResults({ page }: { readonly page: BatchWatchPage }
   return <BatchWatchResultView page={page} filters={filters} onFilter={setFilters} />;
 }
 
-function BatchWatchResultView({ page, filters, onFilter }: {
+function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessError, onDeviceMissing }: {
   readonly page: BatchWatchPage;
   readonly filters: WatchFilters;
   readonly onFilter: (filters: WatchFilters) => void;
+  readonly readDevice?: Inventory["getBatchDevice"];
+  readonly onAccessError?: (error: InventoryError) => void;
+  readonly onDeviceMissing?: () => void;
 }) {
+  const detailId = useId();
+  const device = useBatchDevice(page, readDevice, onAccessError, onDeviceMissing);
+  function changeFilter(next: WatchFilters) {
+    device.close();
+    onFilter(next);
+  }
+
   const attentionDescriptionId = useId();
   const counts = new Map<BatchWatchItem["state"], number>();
   for (const { state } of page.items) counts.set(state, (counts.get(state) ?? 0) + 1);
@@ -265,7 +280,7 @@ function BatchWatchResultView({ page, filters, onFilter }: {
     </dl>
     <label>보고 확인 상태
       <select data-testid="batch-watch-filter" value={filters.state}
-        onChange={event => onFilter({ ...filters, state: event.currentTarget.value as Filter })}>
+        onChange={event => changeFilter({ ...filters, state: event.currentTarget.value as Filter })}>
         <option value="all">전체</option>
         {states.map(state => <option key={state} value={state}>{labels[state]}</option>)}
       </select>
@@ -273,16 +288,16 @@ function BatchWatchResultView({ page, filters, onFilter }: {
     <label>기기 ID 또는 개별 확인 작업 ID
       <input type="search" data-testid="batch-watch-search" value={filters.query}
         autoComplete="off" autoCapitalize="off" spellCheck={false}
-        onChange={event => onFilter({ ...filters, query: event.currentTarget.value })} />
+        onChange={event => changeFilter({ ...filters, query: event.currentTarget.value })} />
     </label>
     <label className="rm-batch-watch-attention">
       <input type="checkbox" data-testid="batch-watch-attention" checked={filters.attentionOnly}
         aria-describedby={attentionDescriptionId}
-        onChange={event => onFilter({ ...filters, attentionOnly: event.currentTarget.checked })} />
+        onChange={event => changeFilter({ ...filters, attentionOnly: event.currentTarget.checked })} />
       후속 점검만
     </label>
     <p id={attentionDescriptionId}>후속 점검 대상은 보고 정지, 기존 확인 진행 중, 만료, 중단, 취소 상태입니다.</p>
-    <button type="button" data-testid="batch-watch-clear" onClick={() => onFilter(emptyFilters)}>필터 초기화</button>
+    <button type="button" data-testid="batch-watch-clear" onClick={() => changeFilter(emptyFilters)}>필터 초기화</button>
     <p role="status">
       결과 {items.length}대 / 전체 {page.items.length}대
       {items.length === 0 && " · 선택한 필터에 맞는 기기가 없습니다."}
@@ -298,6 +313,17 @@ function BatchWatchResultView({ page, filters, onFilter }: {
           <dt>종료 시각</dt><dd>{item.finishedAt === null ? "—" : watchTime(item.finishedAt)}</dd>
           <dt>수신 순번</dt><dd>{item.sequence ?? "—"}</dd>
         </dl>
+        {readDevice && <button type="button" data-testid="batch-device-read"
+          aria-expanded={device.state?.id === item.id}
+          aria-controls={device.state?.id === item.id ? detailId : undefined}
+          onClick={() => {
+            if (device.state?.id === item.id) device.close();
+            else void device.query(item);
+          }}>현재 보고 대조</button>}
+        {readDevice && device.state?.id === item.id && <BatchDevice state={device.state}
+          panelId={detailId} labels={labels} time={watchTime}
+          onRefresh={() => { void device.query(item, true); }}
+          onClose={device.close} />}
       </li>)}
     </ul>
   </>;
