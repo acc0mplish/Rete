@@ -13,6 +13,7 @@ import { DeviceDetail } from "./DeviceDetail.tsx";
 import { LoginView } from "./LoginView.tsx";
 import { ManagementHome } from "./ManagementHome.tsx";
 import { OrganizationView } from "./OrganizationView.tsx";
+import { RetiredInventory } from "./RetiredInventory.tsx";
 import { FEATURE_UNAVAILABLE, matchesFeaturePage } from "./querySelection.ts";
 import { MAX_SELECTION, VERSION_CURSOR_EXPIRED_MESSAGE, VERSION_UNAVAILABLE_MESSAGE, useFleetSelection } from "./useFleetSelection.ts";
 import { useLoad } from "./useLoad.ts";
@@ -301,7 +302,12 @@ function ConsoleSession({
             ? account.permissions.organization
               ? <OrganizationView organization={{ kind: "ready", data: account,
                 refreshing: session.kind === "ready" && session.refreshing }} onRetry={refresh}
-                onBrowseClients={onBrowseClients} />
+                onBrowseClients={onBrowseClients}
+                retiredInventory={!previewControls && account.principal.role === "admin" &&
+                  session.kind === "ready" && !session.refreshing && (
+                    <RetiredInventory key={sessionKey} inventory={inventory} session={account}
+                      onAccessError={onSelectionAccessError} />
+                  )} />
               : login({ kind: "forbidden" })
             : !browseValid ? login({ kind: "checking" }) : account.permissions.clients
               ? <ClientWorkspace key={JSON.stringify([sessionKey, browse !== null])}

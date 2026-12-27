@@ -1,0 +1,86 @@
+import { useCallback, useState } from "react";
+import type {
+  Inventory, InventoryError, InventoryResult, ManagementSession, RetiredPage, RetiredQuery,
+} from "./contracts.ts";
+import { useLoad } from "./useLoad.ts";
+
+export type RetiredReader = Pick<Inventory, "listRetired">;
+
+const RETIRED_PAGE_SIZE = 20;
+const EMPTY_FILTERS = { q: "", site: null };
+const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
+
+export function scopeRetiredPage(
+  page: RetiredPage,
+  session: ManagementSession,
+  cursors: readonly (string | null)[] = [null],
+): InventoryResult<RetiredPage> {
+  const remaining = page.total - (cursors.length - 1) * RETIRED_PAGE_SIZE;
+  if (!Number.isSafeInteger(page.total) || cursors.length < 1 || remaining < 0 ||
+      (remaining === 0 && cursors.length > 1) ||
+      page.items.length !== Math.min(remaining, RETIRED_PAGE_SIZE)) return UNAVAILABLE;
+  if (remaining > RETIRED_PAGE_SIZE) {
+    if (!page.nextCursor?.trim() || cursors.includes(page.nextCursor)) return UNAVAILABLE;
+  } else if (page.nextCursor !== null) return UNAVAILABLE;
+
+  const allowed = new Set(session.scope.sites.map(site => site.id));
+  if (page.scopeRevision !== session.scopeRevision || page.items.some(row => !allowed.has(row.siteId))) {
+    return UNAVAILABLE;
+  }
+  return {
+    ok: true,
+    data: {
+      ...page,
+      items: page.items.map(row => ({
+        ...row,
+        events: row.events.filter(event => allowed.has(event.siteId)),
+      })),
+    },
+  };
+}
+
+export function useRetiredInventory(
+  inventory: RetiredReader,
+  session: ManagementSession,
+  onAccessError: (error: InventoryError) => void,
+) {
+  const [request, setRequest] = useState({
+    filters: EMPTY_FILTERS as Omit<RetiredQuery, "cursor">,
+    cursors: [null] as readonly (string | null)[],
+    version: 0,
+  });
+  const { filters, cursors, version } = request;
+  const cursor = cursors[cursors.length - 1] ?? null;
+  const read = useCallback(async (signal: AbortSignal) => {
+    const result = await inventory.listRetired?.({ ...filters, cursor }, {
+      scopeRevision: session.scopeRevision,
+      signal,
+    });
+    if (result && !result.ok && (result.error.status === 401 || result.error.status === 403)) {
+      onAccessError(result.error);
+    }
+    return result?.ok ? scopeRetiredPage(result.data, session, cursors) : result ?? UNAVAILABLE;
+  }, [inventory, session, filters, cursor, cursors, onAccessError]);
+
+  const state = useLoad(String(version), read);
+  const failure = state.kind === "error" ? state.error : null;
+
+  const page = state.kind === "ready" && !state.refreshing ? state.data : null;
+  function apply(next: Omit<RetiredQuery, "cursor">) {
+    setRequest(current => ({ filters: next, cursors: [null], version: current.version + 1 }));
+  }
+  function previous() {
+    if (!page || cursors.length === 1) return;
+    setRequest({ filters, cursors: cursors.slice(0, -1), version: version + 1 });
+  }
+  function next() {
+    if (!page?.nextCursor) return;
+    setRequest({ filters, cursors: [...cursors, page.nextCursor], version: version + 1 });
+  }
+  return {
+    page, failure, version, apply, previous, next,
+    pageNumber: cursors.length,
+    reset: () => apply(EMPTY_FILTERS),
+    first: () => apply(filters),
+  };
+}

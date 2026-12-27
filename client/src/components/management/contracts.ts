@@ -137,6 +137,27 @@ export interface EnrollmentHistory {
   readonly events: readonly EnrollmentEvent[];
 }
 
+export interface RetiredQuery {
+  readonly q: string;
+  readonly site: string | null;
+  readonly cursor: string | null;
+}
+
+export interface RetiredInstallation {
+  readonly id: DeviceId;
+  readonly generation: number;
+  readonly siteId: string;
+  readonly retiredAt: string;
+  readonly events: readonly EnrollmentEvent[];
+}
+
+export interface RetiredPage {
+  readonly scopeRevision: ScopeRevision;
+  readonly total: number;
+  readonly items: readonly RetiredInstallation[];
+  readonly nextCursor: string | null;
+}
+
 export interface DeviceRecord extends DeviceRow {
   /**
    * W7 supplies this installation's site outage even on direct detail loads.
@@ -345,6 +366,9 @@ export interface AssignmentReceipt {
 
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
   readonly assign?: Assign;
+  listRetired?(query: RetiredQuery, request: LiveInventoryRequest & {
+    readonly scopeRevision: ScopeRevision;
+  }): Promise<InventoryResult<RetiredPage>>;
   getSiteReview?(siteId: string, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<SiteReviewResult>;
@@ -435,6 +459,7 @@ export interface DeviceDetailProps {
 }
 
 export interface OrganizationViewProps {
+  readonly retiredInventory?: import("react").ReactNode;
   readonly organization: LoadState<ManagementSession>;
   readonly onRetry: () => void;
   readonly onBrowseClients?: (siteId: string, groupId: string | null) => void;

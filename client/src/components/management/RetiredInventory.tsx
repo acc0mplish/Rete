@@ -1,0 +1,141 @@
+import { useId, useState } from "react";
+import type { EnrollmentEvent, InventoryError, ManagementSession, RetiredInstallation } from "./contracts.ts";
+import { useRetiredInventory } from "./useRetiredInventory.ts";
+import type { RetiredReader } from "./useRetiredInventory.ts";
+import "./retired.css";
+
+const EVENT_LABELS: Record<EnrollmentEvent["kind"], string> = {
+  registered: "등록",
+  moved: "이동",
+  replaced: "교체",
+  retired: "퇴역",
+  reactivated: "재편입",
+  baseline: "기준 기록",
+};
+const formatTime = new Intl.DateTimeFormat("ko-KR", {
+  dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Seoul",
+});
+
+function RetiredTime({ value }: { value: string }) {
+  const timestamp = Date.parse(value);
+  return <time dateTime={value}>{Number.isFinite(timestamp) ? formatTime.format(timestamp) : value}</time>;
+}
+
+function RetiredRow({ row, sites }: { row: RetiredInstallation; sites: ReadonlyMap<string, string> }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <li className="retired-row" data-testid="retired-row">
+      <strong>{row.id}</strong>
+      <div>{sites.get(row.siteId)} · {row.generation}세대</div>
+      <div>퇴역 <RetiredTime value={row.retiredAt} /></div>
+      <button className="org-button" type="button" data-testid="retired-events"
+        aria-expanded={open} aria-controls={id} aria-label={`${row.id} 등록 이력`}
+        onClick={() => setOpen(value => !value)}>
+        {open ? "이력 닫기" : "이력 보기"}
+      </button>
+      <div id={id} hidden={!open}>
+        {open && <ol>
+          {row.events.map((event, index) => (
+            <li key={index}>
+              {EVENT_LABELS[event.kind]} · {sites.get(event.siteId)} · {event.generation}세대
+              {" · "}<RetiredTime value={event.recordedAt} />
+            </li>
+          ))}
+        </ol>}
+      </div>
+    </li>
+  );
+}
+
+interface RetiredInventoryProps {
+  readonly inventory: RetiredReader;
+  readonly session: ManagementSession;
+  readonly onAccessError: (error: InventoryError) => void;
+}
+
+function RetiredList({ inventory, session, onAccessError }: RetiredInventoryProps) {
+  const [q, setQuery] = useState("");
+  const [site, setSite] = useState("");
+  const {
+    page, failure, pageNumber, version, apply, reset, first, previous, next,
+  } = useRetiredInventory(inventory, session, onAccessError);
+  const sites = new Map(session.scope.sites.map(option => [option.id, option.label.trim() || option.id]));
+  const expired = failure?.code === "cursor-expired";
+
+  return (
+    <div className="retired-list">
+      <form className="retired-filters" onSubmit={event => {
+        event.preventDefault();
+        apply({ q, site: site || null });
+      }}>
+        <label>
+          기기 ID
+          <input type="search" value={q} onChange={event => setQuery(event.target.value)}
+            maxLength={64} pattern={"[A-Za-z0-9_\\-]{1,64}"} title="영문, 숫자, 밑줄, 하이픈을 사용할 수 있습니다."
+            data-testid="retired-search" />
+        </label>
+        <label>
+          사업장
+          <select value={site} onChange={event => setSite(event.target.value)} data-testid="retired-site">
+            <option value="">전체 사업장</option>
+            {Array.from(sites, ([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+        <div className="retired-actions">
+          <button className="org-button" type="submit" data-testid="retired-apply">적용</button>
+          <button className="org-button" type="button" data-testid="retired-reset" onClick={() => {
+            setQuery("");
+            setSite("");
+            reset();
+          }}>초기화</button>
+        </div>
+      </form>
+
+      {failure ? (
+        <div role="alert">
+          <p>{expired ? "목록 페이지가 만료되었습니다." : "퇴역 기기를 조회할 수 없습니다."}</p>
+          <button className="org-button" type="button" onClick={first}>
+            {expired ? "첫 페이지로 돌아가기" : "다시 시도"}
+          </button>
+        </div>
+      ) : (
+        <p role="status">
+          {page ? `총 ${page.total}대 · ${pageNumber}페이지` : "퇴역 기기를 불러오는 중입니다."}
+          {page?.items.length === 0 && " · 조건에 맞는 퇴역 기기가 없습니다."}
+        </p>
+      )}
+
+      {page && page.items.length > 0 && (
+        <ul className="retired-rows" key={version}>
+          {page.items.map(row => <RetiredRow key={row.id} row={row} sites={sites} />)}
+        </ul>
+      )}
+
+      <nav className="retired-actions" aria-label="퇴역 기기 페이지">
+        <button type="button" className="org-button" data-testid="retired-prev"
+          aria-disabled={!page || pageNumber === 1} onClick={previous}>이전</button>
+        <button type="button" className="org-button" data-testid="retired-next"
+          aria-disabled={!page?.nextCursor} onClick={next}>다음</button>
+      </nav>
+    </div>
+  );
+}
+
+export function RetiredInventory(props: RetiredInventoryProps) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <section className="org-card retired-inventory" aria-label="퇴역 기기">
+      <button className="org-button" type="button" data-testid="retired-toggle"
+        aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>
+        퇴역 기기
+      </button>
+      <div id={id} hidden={!open}>
+        {open && (props.inventory.listRetired
+          ? <RetiredList {...props} />
+          : <p role="status">퇴역 기기를 조회할 수 없습니다.</p>)}
+      </div>
+    </section>
+  );
+}

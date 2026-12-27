@@ -283,11 +283,12 @@ function ScopeList({
 }
 
 function OrganizationContent({
-  session, refreshing, onBrowseClients,
+  session, refreshing, onBrowseClients, retiredInventory,
 }: {
   readonly session: ManagementSession;
   readonly refreshing: boolean;
   readonly onBrowseClients: OrganizationViewProps["onBrowseClients"];
+  readonly retiredInventory: ReactNode;
 }) {
   const organizationName = session.organization.label.trim() || "이름 없는 조직";
   const organizationId = session.organization.id.trim() || "—";
@@ -484,6 +485,8 @@ function OrganizationContent({
         </section>
       </div>
 
+      {retiredInventory}
+
       <p className="org-footnote">
         <span className="org-footnote__icon"><Icon name="info" size={16} /></span>
         <span>
@@ -495,9 +498,9 @@ function OrganizationContent({
   );
 }
 
-export function OrganizationView({ organization, onRetry, onBrowseClients }: OrganizationViewProps) {
+export function OrganizationView({ organization, onRetry, onBrowseClients, retiredInventory }: OrganizationViewProps) {
   if (organization.kind === "loading") return <OrganizationLoading />;
   if (organization.kind === "error") return <OrganizationError error={organization.error} onRetry={onRetry} />;
   return <OrganizationContent session={organization.data} refreshing={organization.refreshing}
-    onBrowseClients={onBrowseClients} />;
+    onBrowseClients={onBrowseClients} retiredInventory={retiredInventory} />;
 }
