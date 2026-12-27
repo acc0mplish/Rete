@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """M2 rename readiness preflight checker (PRD-1 0/1, PRD-rest appendix E).
 
-The M2 rename gate (executed after 2026-12-27; docs/prd/M2-decision-record.md
-D1-D6) replaces the legacy airhand identifiers described in
+The M2 rename gate replaces the pre-gate airhand identifiers described in
 PRD-rest-categories.md appendix E with Rete names. This checker does not
 perform the rename. It:
 
@@ -11,28 +10,20 @@ perform the rename. It:
     occurrence counts plus sample file:line locations (including standalone
     lowercase ``airhand`` tokens used as data paths / URL schemes / cert SANs
     and the ``airhand-client`` package name). Script paths refer to the
-    post-gate ``crates/rete-*`` workspace layout,
-  * separates unallowlisted rename-target occurrences from explicitly
-    allowlisted legacy occurrences accepted by the gate decisions:
-      - D1 legacy app/bundle IDs (``app.airhand.*``,
-        ``group.app.airhand.ios``), URL scheme ``airhand`` and data path
-        ``airhand``,
-      - D4 persisted OS identifiers (Windows service/registry/VDD, macOS
-        helper/device names, FUSE/install paths, single-instance names) and
-        frozen wire/persisted strings,
-      - D6 legacy update asset/manifest compatibility names,
-      - compatibility fallback code (legacy ``AIRHAND_*`` env aliases,
-        ``airhand.*`` build/update settings, dual-accepted ``airhand-*``
-        domains, legacy ``airhand.db`` and audit-path migrations),
-      - historical docs/decision reports, localization zh-track files, test
-        fixtures and checker scripts,
+    ``crates/rete-*`` workspace layout,
+  * separates unallowlisted rename-target occurrences (every remaining
+    pre-rename airhand identifier) from explicitly allowlisted non-rename
+    occurrences: checker tooling definitions/tests, the appendix E source
+    document, and external project names (``airhand-dock`` and the
+    ``sqlpxc/airhand`` repository/registry namespace). No compatibility or
+    legacy exceptions for D1/D4/D6 identifiers remain,
   * reads a bounded binary-detection prefix and streams text files line by
     line instead of loading whole files into memory,
   * skips VCS/cache/dependency directories and only path-specific generated or
     build output directories (a source directory named ``build`` or ``gen`` is
     still scanned),
-  * classifies ALPN / Noise / pairing / maintained wire and persisted strings
-    as frozen (must NOT change) instead of rename targets,
+  * classifies the Rete ALPN / Noise / pairing / maintained wire and persisted
+    strings as frozen (must NOT change) instead of rename targets,
   * reports unresolved appendix E decision markers and recognizes explicit
     resolved decision markers (bundle/application ID scheme, server DB
     filename, audit path, internal identifier exposure, and build signing
@@ -41,9 +32,9 @@ perform the rename. It:
 
 Remaining unallowlisted occurrences are reported as progress and do not fail
 ``--check``; ``--fail-on-remaining`` fails when any unallowlisted rename-target
-occurrence remains (legacy-allowed occurrences excluded). Missing/unparseable
-appendix E rows and scanner errors always fail. ``--fail-on-unresolved`` fails
-when an appendix E decision marker is unresolved.
+occurrence remains. Missing/unparseable appendix E rows and scanner errors
+always fail. ``--fail-on-unresolved`` fails when an appendix E decision marker
+is unresolved.
 
 Usage:
   python3 scripts/ci/check_rename_readiness.py [--root PATH] [--prd PATH]
@@ -173,40 +164,40 @@ class CategorySpec:
 
 
 FROZEN_WIRE_PATTERNS: tuple[PatternSpec, ...] = (
-    PatternSpec("ALPN (signaling)", _token_pattern("airhand/1")),
-    PatternSpec("ALPN (direct)", _token_pattern("airhand-direct/1")),
-    PatternSpec("Noise prologue", _token_pattern("airhand e2e 9")),
-    PatternSpec("pairing password prefix", _token_pattern("airhand pairing 9")),
-    PatternSpec("PAKE controller identity", _token_pattern("airhand controller")),
-    PatternSpec("PAKE host identity", _token_pattern("airhand host")),
-    PatternSpec("session key label (control datagram)", _token_pattern("airhand control datagram")),
-    PatternSpec("session key label (control)", _token_pattern("airhand control")),
-    PatternSpec("session key label (video)", _token_pattern("airhand video")),
-    PatternSpec("session key label (bulk)", _token_pattern("airhand bulk")),
-    PatternSpec("session key label (files)", _token_pattern("airhand files")),
-    PatternSpec("session key label (audio)", _token_pattern("airhand audio")),
-    PatternSpec("safety-code derivation", _token_pattern("airhand safety code")),
+    PatternSpec("ALPN (signaling)", _token_pattern("rete/1")),
+    PatternSpec("ALPN (direct)", _token_pattern("rete-direct/1")),
+    PatternSpec("Noise prologue", _token_pattern("rete e2e 9")),
+    PatternSpec("pairing password prefix", _token_pattern("rete pairing 9")),
+    PatternSpec("PAKE controller identity", _token_pattern("rete controller")),
+    PatternSpec("PAKE host identity", _token_pattern("rete host")),
+    PatternSpec("session key label (control datagram)", _token_pattern("rete control datagram")),
+    PatternSpec("session key label (control)", _token_pattern("rete control")),
+    PatternSpec("session key label (video)", _token_pattern("rete video")),
+    PatternSpec("session key label (bulk)", _token_pattern("rete bulk")),
+    PatternSpec("session key label (files)", _token_pattern("rete files")),
+    PatternSpec("session key label (audio)", _token_pattern("rete audio")),
+    PatternSpec("safety-code derivation", _token_pattern("rete safety code")),
     # Persisted Windows DPAPI entropy is also compatibility-frozen: changing it
     # makes existing config.toml secrets unreadable after update.
     PatternSpec(
         "persisted DPAPI entropy (control code)",
-        _token_pattern("airhand control code secret v1"),
+        _token_pattern("rete control code secret v1"),
     ),
     PatternSpec(
         "persisted DPAPI entropy (saved device code)",
-        _token_pattern("airhand saved device code v1"),
+        _token_pattern("rete saved device code v1"),
     ),
     PatternSpec(
         "persisted DPAPI entropy (host identity)",
-        _token_pattern("airhand host identity v1"),
+        _token_pattern("rete host identity v1"),
     ),
     PatternSpec(
         "persisted DPAPI entropy (pairing code)",
-        _token_pattern("airhand pairing code v1"),
+        _token_pattern("rete pairing code v1"),
     ),
     PatternSpec(
         "persisted DPAPI entropy (console identity)",
-        _token_pattern("airhand console identity v1"),
+        _token_pattern("rete console identity v1"),
     ),
 )
 
@@ -423,9 +414,9 @@ CATEGORY_SPECS: tuple[CategorySpec, ...] = (
         disposition="frozen",
         patterns=FROZEN_WIRE_PATTERNS,
         note=(
-            "Do not include these in the rename replacement. ALPN, Noise/prologue, "
-            "PAKE, key-derivation labels, and persisted DPAPI entropy are compatibility "
-            "strings; old and new peers/saved data must keep working."
+            "Do not change these Rete wire strings. ALPN, Noise/prologue, PAKE, "
+            "key-derivation labels, and persisted DPAPI entropy are the fixed "
+            "protocol/persisted compatibility tokens."
         ),
     ),
     CategorySpec(
@@ -495,17 +486,17 @@ FROZEN_ROW_TARGETS = frozenset(
 
 
 # ---------------------------------------------------------------------------
-# Explicit legacy allowlist for accepted rename-gate exceptions
+# Explicit allowlist for non-rename occurrences
 # ---------------------------------------------------------------------------
-# The executed rename gate keeps the D1/D4 legacy values below, and one-major
-# compatibility fallbacks remain in code. Each entry is path/category/line
-# scoped so an unallowlisted legacy identifier still counts as a remaining
-# rename target and fails --fail-on-remaining.
+# Only tooling definitions/tests, the appendix E source document and external
+# project names are excluded from remaining. Every other pre-rename airhand
+# identifier still counts as a remaining rename target and fails
+# --fail-on-remaining.
 
 
 @dataclass(frozen=True)
 class LegacyAllowlistEntry:
-    """One explicit accepted-legacy rule with a reporting category and reason."""
+    """One explicit allowlisted non-rename rule with a reporting category and reason."""
 
     id: str
     category: str
@@ -531,240 +522,37 @@ class LegacyAllowlistEntry:
         return True
 
 
-_D4_PERSISTED_OS_PATHS = (
-    "client/src-tauri/src/winsvc/*",
-    "client/src-tauri/src/single_instance.rs",
-    "client/src-tauri/src/clipfiles/*",
-    "client/src-tauri/src/awdl/*",
-    "client/src-tauri/src/host/mic/*",
-    "client/src-tauri/src/host/camera.rs",
-    "client/src-tauri/src/host/virtual_display/*",
-    "client/src-tauri/src/host/audio/*",
-    "client/src-tauri/src/login_item.rs",
-    "client/src-tauri/src/uninstall.rs",
-    "client/src-tauri/src/update/install.rs",
-    "client/src-tauri/windows/*",
-    "client/src-tauri/linux/*",
-)
-
-_LEGACY_DOC_PATHS = ("docs/*", "*.md")
-_LEGACY_FIXTURE_PATHS = (
-    "*/tests/*",
-    "*/test/*",
-    "*/fixtures/*",
-    "*/tests.rs",
-    "scripts/ci/test_*.py",
-    "scripts/ci/check_rename_readiness.py",
-    "scripts/ci/check_identity_single_source.py",
-    "*.test.*",
-    "*Test.kt",
-    "*Tests.swift",
-)
-
 LEGACY_ALLOWLIST: tuple[LegacyAllowlistEntry, ...] = (
     LegacyAllowlistEntry(
-        id="d1-legacy-app-ids",
-        category="d1-legacy-app-id",
-        reason="D1 keeps app.airhand.* / group.app.airhand.ios through M2",
-        scanner_categories=("app_ids",),
-        text_regex=re.compile(r"(?:^|\.)app\.airhand(?:\.|$)|^airhand\.ios$"),
-    ),
-    LegacyAllowlistEntry(
-        id="d1-standalone-data-path",
-        category="d1-data-path-url-scheme",
-        reason="D1 keeps data_path airhand and URL scheme airhand through M2",
-        scanner_categories=("internal_identifiers",),
-        text_regex=re.compile(r"^airhand$"),
-    ),
-    LegacyAllowlistEntry(
-        id="compat-env-aliases",
-        category="compat-fallback-code",
-        reason="One-major legacy AIRHAND_* env var aliases remain readable",
-        scanner_categories=("env_vars",),
-    ),
-    LegacyAllowlistEntry(
-        id="compat-update-settings",
-        category="compat-fallback-code",
-        reason="D5/D6 legacy airhand.* update settings and Airhand_* asset aliases remain",
-        scanner_categories=("update_settings",),
-    ),
-    LegacyAllowlistEntry(
-        id="compat-build-signing",
-        category="compat-fallback-code",
-        reason="D5 rete.* primary with airhand.*/AIRHAND_* one-major fallback",
-        scanner_categories=("build_signing",),
-    ),
-    LegacyAllowlistEntry(
-        id="compat-domain-dual-accept",
-        category="compat-fallback-code",
-        reason="D4 derived/signing domains keep one-major airhand-* dual acceptance",
-        scanner_categories=("signing_domains",),
-    ),
-    LegacyAllowlistEntry(
-        id="legacy-db-migration",
-        category="legacy-migration",
-        reason="D2 migrates legacy airhand.db once and keeps legacy filename references",
-        scanner_categories=("server_db",),
-    ),
-    LegacyAllowlistEntry(
-        id="legacy-audit-migration",
-        category="legacy-migration",
-        reason="D3 migrates legacy airhand audit paths once",
-        scanner_categories=("audit_paths",),
-    ),
-    LegacyAllowlistEntry(
-        id="compat-db-migrate-code",
-        category="legacy-migration",
-        reason="D2 migration compatibility code names legacy airhand.db/aliases",
-        paths=("server/src/db_migrate.rs", "server/src/main.rs", "server/src/codes.rs"),
-    ),
-    LegacyAllowlistEntry(
-        id="compat-audit-migrate-code",
-        category="legacy-migration",
-        reason="D3 migration compatibility code names legacy airhand audit directories",
-        paths=("crates/rete-audit/src/*",),
-    ),
-    LegacyAllowlistEntry(
-        id="d6-legacy-asset-names",
-        category="d6-legacy-compat",
-        reason="D6 publishes legacy Airhand asset/manifest compatibility names for one major",
-        line_regex=re.compile(
-            r"(?:Airhand_(?:\$\{|\{version\}|[0-9]|update|old)|"
-            r"Airhand-update\.json|\.Airhand-(?:update|old)-|Airhand-old-|"
-            r"Airhand-server_|Airhand-web_)"
-        ),
-    ),
-    LegacyAllowlistEntry(
-        id="d4-persisted-os-identifiers",
-        category="d4-persisted-os",
-        reason="D4 keeps persisted Windows/macOS/Linux service, registry, VDD, helper, device, FUSE and install identifiers legacy",
-        paths=_D4_PERSISTED_OS_PATHS,
-    ),
-    LegacyAllowlistEntry(
-        id="d1-mobile-shared-data-paths",
-        category="d1-legacy-data-path",
-        reason="D1 keeps data_path/URL scheme, iOS shared directories and base-identity consumer compatibility names legacy",
+        id="checker-tooling-definitions",
+        category="tooling-definition",
+        reason="Rename readiness checker and its tests define legacy rename-target patterns and fixtures",
         paths=(
-            "ios/Shared/SharedStore.swift",
-            "ios/Airhand/Controller/ClipFiles.swift",
-            "ios/project.yml",
-            "ios/scripts/*",
-            "android/app/src/main/java/app/airhand/android/core/ClipFiles.kt",
-            "scripts/mobile/*",
-            "crates/rete-module/src/entitlement/white_label.rs",
-            "crates/rete-link/src/*",
-            "crates/rete-mobile/src/*",
-            "client/build-identity.json",
-            "client/scripts/*",
-            "client/src-tauri/src/lib.rs",
-            "client/src-tauri/src/tray.rs",
-            "client/src-tauri/src/config.rs",
+            "scripts/ci/check_rename_readiness.py",
+            "scripts/ci/test_rename_readiness.py",
+            "scripts/ci/check_identity_single_source.py",
+            "scripts/ci/test_identity_single_source.py",
         ),
     ),
     LegacyAllowlistEntry(
-        id="historical-docs",
-        category="historical-doc",
-        reason="Historical PRDs, decision records and migration docs keep legacy identifiers",
-        paths=_LEGACY_DOC_PATHS,
-    ),
-    LegacyAllowlistEntry(
-        id="fixtures-and-checkers",
-        category="test-fixture",
-        reason="Tests, fixtures and checker scripts intentionally assert legacy values",
-        paths=_LEGACY_FIXTURE_PATHS,
-    ),
-    LegacyAllowlistEntry(
-        id="zh-locale-track",
-        category="historical-doc",
-        reason="P13 defers zh locale resource rename to parallel #39 track",
-        paths=(
-            "android/app/src/main/res/values-zh/*",
-            "client/src/locales/zh.ts",
-        ),
-    ),
-    LegacyAllowlistEntry(
-        id="zh-string-guard-lines",
-        category="historical-doc",
-        reason="P13/#39 string-guard baseline freezes existing Han lines (comments/translations); they keep legacy identifiers until the zh track",
-        line_regex=re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]"),
-    ),
-    LegacyAllowlistEntry(
-        id="d6-legacy-update-clients-and-docs",
-        category="d6-legacy-compat",
-        reason="D6 keeps legacy Airhand asset/manifest fallback names and update-client compatibility helpers for one major",
-        paths=(
-            ".github/scripts/sign-update.mjs",
-            ".github/workflows/release.yml",
-            "android/app/src/main/java/app/airhand/android/core/Update.kt",
-            "ios/Airhand/Core/Updater.swift",
-            "ios/.gitignore",
-            "client/src-tauri/src/update/mod.rs",
-            "client/src-tauri/src/config/build_info.rs",
-        ),
-    ),
-    LegacyAllowlistEntry(
-        id="d4-persisted-device-names",
-        category="d4-persisted-os",
-        reason="D4 keeps persisted virtual device names and base virtual-display identifier legacy",
-        line_regex=re.compile(
-            r"Airhand (?:Microphone|Camera|Screen)|airhand-virtual-display"
-        ),
+        id="appendix-e-source",
+        category="appendix-source",
+        reason="PRD appendix E records the pre-rename identifiers in its current-value column",
+        paths=("docs/prd/PRD-rest-categories.md",),
     ),
     LegacyAllowlistEntry(
         id="external-airhand-dock-dependency",
-        category="compat-fallback-code",
-        reason="Upstream git dependency crate is named airhand-dock; not a Rete package rename target",
+        category="external-name",
+        reason="Upstream git dependency and project name airhand-dock; not a Rete package rename target",
         text_regex=re.compile(r"airhand[-_]dock"),
-        scanner_categories=("internal_identifiers",),
+        scanner_categories=("internal_identifiers", "rust_packages", "product_name_ui"),
     ),
     LegacyAllowlistEntry(
-        id="deployment-legacy-service-names",
-        category="compat-fallback-code",
-        reason="Existing Docker image/service/container names airhand-server/airhand-web stay for deployment compatibility",
-        paths=(
-            "docker-compose.yml",
-            "web/docker-compose.yml",
-            ".github/workflows/release.yml",
-        ),
-        text_regex=re.compile(r"airhand-(?:server|web)"),
-        scanner_categories=("rust_packages",),
-    ),
-    LegacyAllowlistEntry(
-        id="seed-manifest-legacy-path-map",
-        category="legacy-migration",
-        reason="Seed manifest generator maps legacy PRD/INVENTORY crate path tokens to renamed directories",
-        paths=("crates/rete-module/scripts/generate_seed_manifests.py",),
-        line_regex=re.compile(r'"crates/airhand-'),
-        scanner_categories=("rust_packages",),
-    ),
-    LegacyAllowlistEntry(
-        id="browser-persisted-storage-keys",
-        category="compat-fallback-code",
-        reason="Browser localStorage/IndexedDB keys persist user settings across the rename; legacy names remain readable",
-        paths=(
-            "client/src/lib/store.ts",
-            "client/src/lib/terminal.ts",
-            "client/src/lib/theme.ts",
-            "client/src/lib/wallpaper.ts",
-        ),
-        text_regex=re.compile(r"^airhand\.[a-zA-Z]"),
-        scanner_categories=("internal_identifiers",),
-    ),
-    LegacyAllowlistEntry(
-        id="web-auth-legacy-cookie",
-        category="compat-fallback-code",
-        reason="Web console accepts legacy airhand_auth/airhand-web-session tokens for one major",
-        paths=("web/src/auth.rs",),
-        text_regex=re.compile(r"^(?:airhand_auth|airhand-web-session)$"),
-        scanner_categories=("internal_identifiers",),
-    ),
-    LegacyAllowlistEntry(
-        id="web-service-identifier-test-assertions",
-        category="d4-persisted-os",
-        reason="Web base identity tests assert D4 persisted service_identifier legacy value",
-        paths=("web/src/branding.rs", "web/src/console.rs"),
-        line_regex=re.compile(r"service_identifier|serviceIdentifier"),
-        scanner_categories=("product_name_ui",),
+        id="external-project-repository-name",
+        category="external-name",
+        reason="External GitHub repository/registry namespace sqlpxc/airhand referenced by links and Docker image names",
+        line_regex=re.compile(r"sqlpxc/airhand"),
+        scanner_categories=("internal_identifiers", "rust_packages"),
     ),
 )
 LEGACY_ALLOWLIST_BY_ID = {entry.id: entry for entry in LEGACY_ALLOWLIST}
@@ -1394,8 +1182,8 @@ def render_text(result: PreflightResult) -> str:
         lines.append("")
 
     lines.append(
-        "Rename-target categories (unallowlisted legacy occurrences still to "
-        "replace; legacy-allowed occurrences are reported separately):"
+        "Rename-target categories (unallowlisted pre-rename occurrences still to "
+        "replace; allowlisted non-rename occurrences are reported separately):"
     )
     rename_categories = [
         category
@@ -1419,7 +1207,7 @@ def render_text(result: PreflightResult) -> str:
 
     summary_for_legacy = result.summary()
     lines.append(
-        "Legacy-allowed accepted gate exceptions (excluded from remaining; "
+        "Allowlisted non-rename occurrences (excluded from remaining; "
         "--fail-on-remaining ignores these):"
     )
     legacy_by_category = summary_for_legacy["legacy_allowed_by_category"]
@@ -1427,7 +1215,7 @@ def render_text(result: PreflightResult) -> str:
         lines.append("  (none)")
     for category_name, count in legacy_by_category.items():
         lines.append(
-            f"  [LEGACY-ALLOWED] {category_name}: {count} occurrence(s)"
+            f"  [ALLOWLISTED] {category_name}: {count} occurrence(s)"
         )
     for entry_id, count in summary_for_legacy["legacy_allowed_by_entry"].items():
         entry = LEGACY_ALLOWLIST_BY_ID.get(entry_id)
@@ -1490,7 +1278,7 @@ def render_text(result: PreflightResult) -> str:
         f"(binary skipped: {summary['binary_files_skipped']})"
     )
     lines.append(
-        "  rename-target categories with remaining airhand identifiers: "
+        "  rename-target categories with remaining pre-rename identifiers: "
         f"{summary['rename_target_categories_with_remaining']}/"
         f"{summary['rename_target_categories_total']}"
     )
@@ -1500,7 +1288,7 @@ def render_text(result: PreflightResult) -> str:
         f"{summary['rename_target_files']} file(s)"
     )
     lines.append(
-        "  legacy-allowed accepted occurrences (excluded from remaining): "
+        "  allowlisted non-rename occurrences (excluded from remaining): "
         f"{summary['legacy_allowed_occurrences']} across "
         f"{summary['legacy_allowed_files']} file(s)"
     )
@@ -1550,7 +1338,7 @@ def main(argv: list[str] | None = None) -> int:
         "--check",
         action="store_true",
         help=(
-            "CI preflight mode: remaining unallowlisted airhand occurrences do not "
+            "CI preflight mode: remaining unallowlisted pre-rename occurrences do not "
             "fail --check; missing/malformed appendix E rows and scanner errors "
             "exit 1 (use --fail-on-remaining to enforce zero unallowlisted targets)"
         ),
@@ -1570,7 +1358,7 @@ def main(argv: list[str] | None = None) -> int:
         "--fail-on-remaining",
         action="store_true",
         help=(
-            "exit 1 when any unallowlisted (not legacy-allowed or frozen) "
+            "exit 1 when any unallowlisted (not allowlisted or frozen) "
             "rename-target occurrence remains"
         ),
     )
@@ -1610,7 +1398,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "FAIL: --fail-on-remaining: "
             f"{summary['rename_target_occurrences_remaining']} unallowlisted "
-            "rename-target occurrence(s) remain (legacy-allowed excluded)",
+            "rename-target occurrence(s) remain (allowlisted non-rename excluded)",
             file=sys.stderr,
         )
         return 1

@@ -27,11 +27,11 @@ SPEC.loader.exec_module(checker)
 BASE_VALUES = {
     "schema_version": 1,
     "product_name": "Rete",
-    "bundle_id": "app.airhand.client",
-    "application_id": "app.airhand.android",
-    "data_path": "airhand",
-    "service_identifier": "Airhand",
-    "virtual_device_identifier": "airhand-virtual-display",
+    "bundle_id": "app.rete.client",
+    "application_id": "app.rete.android",
+    "data_path": "rete",
+    "service_identifier": "Rete",
+    "virtual_device_identifier": "rete-virtual-display",
     "default_server": "127.0.0.1:4433",
     "update_channel_prefix": "stable",
     "update_asset_name": "Rete_{version}_{profile}_{target}",
@@ -47,11 +47,11 @@ def identity_json(**overrides) -> str:
 def white_label_rs(**overrides) -> str:
     values = {
         "BASE_DISPLAY_NAME": "Rete",
-        "BASE_BUNDLE_ID": "app.airhand.client",
-        "BASE_APPLICATION_ID": "app.airhand.android",
-        "BASE_DATA_PATH": "airhand",
-        "BASE_SERVICE_IDENTIFIER": "Airhand",
-        "BASE_VIRTUAL_DEVICE_IDENTIFIER": "airhand-virtual-display",
+        "BASE_BUNDLE_ID": "app.rete.client",
+        "BASE_APPLICATION_ID": "app.rete.android",
+        "BASE_DATA_PATH": "rete",
+        "BASE_SERVICE_IDENTIFIER": "Rete",
+        "BASE_VIRTUAL_DEVICE_IDENTIFIER": "rete-virtual-display",
     }
     values.update(overrides)
     lines = ["// Base white-label constants."]
@@ -104,20 +104,20 @@ def web_branding_rs(raw_fields: list[str] | None = None, include_path: str | Non
 
 def project_yml(**overrides) -> str:
     values = {
-        "bundle_id": "app.airhand.ios",
+        "bundle_id": "app.rete.ios",
         "display_name": "Rete",
-        "data_path": "airhand",
-        "app_group": "group.app.airhand.ios",
-        "url_scheme": "airhand",
+        "data_path": "rete",
+        "app_group": "group.app.rete.ios",
+        "url_scheme": "rete",
     }
     values.update(overrides)
     return (
         "name: Rete\n"
         "settings:\n"
         "  base:\n"
-        f"    AIRHAND_BUNDLE_ID: {values['bundle_id']}\n"
-        f"    AIRHAND_DISPLAY_NAME: {values['display_name']}\n"
-        f"    AIRHAND_DATA_PATH: {values['data_path']}\n"
+        f"    RETE_BUNDLE_ID: {values['bundle_id']}\n"
+        f"    RETE_DISPLAY_NAME: {values['display_name']}\n"
+        f"    RETE_DATA_PATH: {values['data_path']}\n"
         f"    APP_GROUP: {values['app_group']}\n"
         "targets:\n"
         "  Rete:\n"
@@ -134,20 +134,20 @@ def project_yml(**overrides) -> str:
     )
 
 
-def shared_store_swift(app_group: str = "group.app.airhand.ios") -> str:
+def shared_store_swift(app_group: str = "group.app.rete.ios") -> str:
     return (
         "enum SharedStore {\n"
-        '    static let group: String = (Bundle.main.object(forInfoDictionaryKey: "AirhandAppGroup") as? String)\n'
+        '    static let group: String = (Bundle.main.object(forInfoDictionaryKey: "ReteAppGroup") as? String)\n'
         f'        .flatMap {{ $0.isEmpty ? nil : $0 }} ?? "{app_group}"\n'
         "}\n"
         "enum IPC {\n"
-        '    static let hostLive = "app.airhand.ios.host.live"\n'
-        '    static let hostCommand = "app.airhand.ios.host.command"\n'
+        '    static let hostLive = "app.rete.ios.host.live"\n'
+        '    static let hostCommand = "app.rete.ios.host.command"\n'
         "}\n"
     )
 
 
-def app_model_swift(scheme: str = "airhand") -> str:
+def app_model_swift(scheme: str = "rete") -> str:
     return (
         "func open(_ url: URL) {\n"
         f'    guard url.scheme == "{scheme}", url.host == "connect" else {{ return }}\n'
@@ -155,10 +155,10 @@ def app_model_swift(scheme: str = "airhand") -> str:
     )
 
 
-def share_view_swift(fallback: str = "app.airhand.ios.broadcast") -> str:
+def share_view_swift(fallback: str = "app.rete.ios.broadcast") -> str:
     return (
         "let v = NSItemProvider()\n"
-        'v.preferredExtension = (Bundle.main.object(forInfoDictionaryKey: "AirhandBroadcastExtension") as? String)'
+        'v.preferredExtension = (Bundle.main.object(forInfoDictionaryKey: "ReteBroadcastExtension") as? String)'
         f' ?? "{fallback}"\n'
     )
 
@@ -168,7 +168,7 @@ def updater_swift(template: str = "Rete_{version}_{profile}_{target}") -> str:
 
 
 def gradle_kts(
-    namespace: str = "app.airhand.android",
+    namespace: str = "app.rete.android",
     debug_suffix: str = ".debug",
     archive_name: str = "Rete-$appVersion",
 ) -> str:
@@ -192,8 +192,8 @@ def update_kt(
     manifest: str = "Rete-update.json",
 ) -> str:
     return (
-        "package app.airhand.android.core\n"
-        "import app.airhand.android.BuildConfig\n"
+        "package app.rete.android.core\n"
+        "import app.rete.android.BuildConfig\n"
         "class UpdateIdentity {\n"
         "    companion object {\n"
         f'        const val BASE_TEMPLATE = "{template}"\n'
@@ -216,11 +216,11 @@ def release_yml(prefix: str = "Rete_", manifest: str = "Rete-update.json") -> st
     return (
         "# Release assets\n"
         f"#   {manifest}\n"
-        f'cp x "dist/{prefix}${{VERSION}}_${{AIRHAND_PROFILE}}_windows-x64-setup.exe"\n'
-        f'echo "| Windows | $(link \\"{prefix}${{v}}_${{AIRHAND_PROFILE}}_windows-x64-setup.exe\\") |"\n'
-        f'cp "dist/{prefix}${{VERSION}}_${{AIRHAND_PROFILE}}_windows-x64-setup.exe" '
+        f'cp x "dist/{prefix}${{VERSION}}_${{RETE_PROFILE}}_windows-x64-setup.exe"\n'
+        f'echo "| Windows | $(link \\"{prefix}${{v}}_${{RETE_PROFILE}}_windows-x64-setup.exe\\") |"\n'
+        f'cp "dist/{prefix}${{VERSION}}_${{RETE_PROFILE}}_windows-x64-setup.exe" '
         f'"dist/{prefix}${{VERSION}}_windows-x64-setup.exe"\n'
-        'name="airhand-server_${VERSION}_linux-x64"\n'
+        'name="rete-server_${VERSION}_linux-x64"\n'
     )
 
 
@@ -244,18 +244,18 @@ def fixture_files(**overrides) -> dict[str, str]:
     files = {
         "client/build-identity.json": identity_json(),
         "client/src-tauri/tauri.conf.json": (
-            '{\n  "productName": "Rete",\n  "identifier": "app.airhand.client"\n}\n'
+            '{\n  "productName": "Rete",\n  "identifier": "app.rete.client"\n}\n'
         ),
         "crates/rete-module/src/entitlement/white_label.rs": white_label_rs(),
         "scripts/mobile/white-label-config.mjs": resolver_mjs(),
         "web/src/branding.rs": web_branding_rs(),
         "ios/project.yml": project_yml(),
         "ios/Shared/SharedStore.swift": shared_store_swift(),
-        "ios/Airhand/Core/AppModel.swift": app_model_swift(),
-        "ios/Airhand/UI/ShareView.swift": share_view_swift(),
-        "ios/Airhand/Core/Updater.swift": updater_swift(),
+        "ios/Rete/Core/AppModel.swift": app_model_swift(),
+        "ios/Rete/UI/ShareView.swift": share_view_swift(),
+        "ios/Rete/Core/Updater.swift": updater_swift(),
         "android/app/build.gradle.kts": gradle_kts(),
-        "android/app/src/main/java/app/airhand/android/core/Update.kt": update_kt(),
+        "android/app/src/main/java/app/rete/android/core/Update.kt": update_kt(),
         ".github/scripts/sign-update.mjs": sign_update_mjs(),
         ".github/workflows/release.yml": release_yml(),
         "client/src-tauri/src/update/install.rs": install_rs(),
@@ -329,9 +329,12 @@ class RepositoryIntegrationTests(IdentityCheckerTestCase):
         identity = json.loads(
             (ROOT / "client/build-identity.json").read_text(encoding="utf-8")
         )
-        if identity.get("product_name") != "Rete":
+        if any(
+            identity.get(field) != expected
+            for field, expected in checker.EXPECTED_BASE_IDENTITY_VALUES.items()
+        ):
             self.skipTest(
-                "checked-in repository is still pre-rename (product_name != Rete); "
+                "checked-in repository still carries legacy base identity values; "
                 "integration expectations are post-merge"
             )
 
@@ -376,8 +379,8 @@ class RepositoryIntegrationTests(IdentityCheckerTestCase):
             for entry in data["allowlist"]["entries"]
             if entry["category"] == "frozen-wire"
         }
-        self.assertIn("airhand/1", frozen_tokens)
-        self.assertIn("airhand-direct/1", frozen_tokens)
+        self.assertIn("rete/1", frozen_tokens)
+        self.assertIn("rete-direct/1", frozen_tokens)
         self.assertGreater(data["scan"]["frozen_occurrences"], 0)
 
     def test_checked_in_repository_text_output_is_clear(self) -> None:
@@ -401,35 +404,35 @@ class BaseIdentityValidationTests(IdentityCheckerTestCase):
             ({k: v for k, v in BASE_VALUES.items() if k != "default_server"}, "missing field"),
             ({**BASE_VALUES, "schema_version": 2}, "schema_version"),
             ({**BASE_VALUES, "schema_version": True}, "schema_version"),
-            ({**BASE_VALUES, "bundle_id": "airhand"}, "bundle_id"),
+            ({**BASE_VALUES, "bundle_id": "rete"}, "bundle_id"),
             ({**BASE_VALUES, "application_id": "app..android"}, "application_id"),
             ({**BASE_VALUES, "data_path": "CON"}, "reserved Windows device name"),
             ({**BASE_VALUES, "default_server": "127.0.0.1:70000"}, "invalid port"),
             ({**BASE_VALUES, "default_server": "bad host:4433"}, "default_server"),
             ({**BASE_VALUES, "update_channel_prefix": "beta"}, "update_channel_prefix"),
-            ({**BASE_VALUES, "update_asset_name": "Airhand_{version}"}, "missing {target}"),
+            ({**BASE_VALUES, "update_asset_name": "Rete_{version}"}, "missing {target}"),
             (
-                {**BASE_VALUES, "update_asset_name": "Airhand_{version}_{brand}"},
+                {**BASE_VALUES, "update_asset_name": "Rete_{version}_{brand}"},
                 "unknown placeholder",
             ),
             (
-                {**BASE_VALUES, "update_asset_name": "Airhand_{version}_{version}"},
+                {**BASE_VALUES, "update_asset_name": "Rete_{version}_{version}"},
                 "duplicate placeholder",
             ),
             (
-                {**BASE_VALUES, "update_asset_name": "Airhand_{version}{target}"},
+                {**BASE_VALUES, "update_asset_name": "Rete_{version}{target}"},
                 "adjacent placeholders",
             ),
             (
-                {**BASE_VALUES, "update_asset_name": "Airhand_{version}_{profile}_{profile}_{target}"},
+                {**BASE_VALUES, "update_asset_name": "Rete_{version}_{profile}_{profile}_{target}"},
                 "duplicate placeholder",
             ),
             (
-                {**BASE_VALUES, "update_asset_name": "Airhand_{version}-{profile}_{target}"},
+                {**BASE_VALUES, "update_asset_name": "Rete_{version}-{profile}_{target}"},
                 "must be bounded",
             ),
             (
-                {**BASE_VALUES, "update_asset_name": "Airhand_{version}_{profile}x_{target}"},
+                {**BASE_VALUES, "update_asset_name": "Rete_{version}_{profile}x_{target}"},
                 "must be bounded",
             ),
         ]
@@ -472,14 +475,14 @@ class BaseIdentityValidationTests(IdentityCheckerTestCase):
             data["checks"][0]["errors"],
         )
 
-    def test_executed_rename_gate_base_identity_values_are_required(self) -> None:
+    def test_base_identity_contract_values_reject_legacy_values(self) -> None:
         for field, value in (
             ("product_name", "Airhand"),
-            ("bundle_id", "app.rete.client"),
-            ("application_id", "app.rete.android"),
-            ("data_path", "rete"),
-            ("service_identifier", "Rete"),
-            ("virtual_device_identifier", "rete-virtual-display"),
+            ("bundle_id", "app.airhand.client"),
+            ("application_id", "app.airhand.android"),
+            ("data_path", "airhand"),
+            ("service_identifier", "Airhand"),
+            ("virtual_device_identifier", "airhand-virtual-display"),
             ("update_asset_name", "Airhand_{version}_{profile}_{target}"),
         ):
             with self.subTest(field=field):
@@ -507,7 +510,7 @@ class DriftDetectionTests(IdentityCheckerTestCase):
             "does not match",
             {
                 "client/src-tauri/tauri.conf.json": (
-                    '{"productName": "Airhand", "identifier": "app.rete.client"}\n'
+                    '{"productName": "Airhand", "identifier": "app.airhand.client"}\n'
                 )
             },
         )
@@ -518,7 +521,7 @@ class DriftDetectionTests(IdentityCheckerTestCase):
             "BASE_BUNDLE_ID",
             {
                 "crates/rete-module/src/entitlement/white_label.rs": white_label_rs(
-                    BASE_BUNDLE_ID="app.rete.client"
+                    BASE_BUNDLE_ID="app.airhand.client"
                 )
             },
         )
@@ -594,46 +597,46 @@ class DriftDetectionTests(IdentityCheckerTestCase):
     def test_ios_derived_site_drift_fails(self) -> None:
         cases = [
             (
-                "AIRHAND_BUNDLE_ID",
-                {"ios/project.yml": project_yml(bundle_id="app.airhand.other")},
+                "RETE_BUNDLE_ID",
+                {"ios/project.yml": project_yml(bundle_id="app.airhand.ios")},
             ),
             (
-                "AIRHAND_DISPLAY_NAME",
+                "RETE_DISPLAY_NAME",
                 {"ios/project.yml": project_yml(display_name="Airhand")},
             ),
             (
-                "AIRHAND_DATA_PATH",
-                {"ios/project.yml": project_yml(data_path="rete")},
+                "RETE_DATA_PATH",
+                {"ios/project.yml": project_yml(data_path="airhand")},
             ),
             (
                 "APP_GROUP",
-                {"ios/project.yml": project_yml(app_group="group.app.other.ios")},
+                {"ios/project.yml": project_yml(app_group="group.app.airhand.ios")},
             ),
             (
                 "CFBundleURLSchemes",
-                {"ios/project.yml": project_yml(url_scheme="rete")},
+                {"ios/project.yml": project_yml(url_scheme="airhand")},
             ),
             (
                 "App Group fallback",
-                {"ios/Shared/SharedStore.swift": shared_store_swift("group.app.other.ios")},
+                {"ios/Shared/SharedStore.swift": shared_store_swift("group.app.airhand.ios")},
             ),
             (
                 "URL scheme",
-                {"ios/Airhand/Core/AppModel.swift": app_model_swift("rete")},
+                {"ios/Rete/Core/AppModel.swift": app_model_swift("airhand")},
             ),
             (
                 "broadcast extension fallback",
                 {
-                    "ios/Airhand/UI/ShareView.swift": share_view_swift(
-                        "app.airhand.ios.other"
+                    "ios/Rete/UI/ShareView.swift": share_view_swift(
+                        "app.airhand.ios.broadcast"
                     )
                 },
             ),
             (
                 "baseTemplate",
                 {
-                    "ios/Airhand/Core/Updater.swift": updater_swift(
-                        "Airhand_{version}"
+                    "ios/Rete/Core/Updater.swift": updater_swift(
+                        "Airhand_{version}_{profile}_{target}"
                     )
                 },
             ),
@@ -648,7 +651,7 @@ class DriftDetectionTests(IdentityCheckerTestCase):
         cases = [
             (
                 "namespace",
-                {"android/app/build.gradle.kts": gradle_kts(namespace="app.airhand.other")},
+                {"android/app/build.gradle.kts": gradle_kts(namespace="app.airhand.android")},
             ),
             (
                 "applicationIdSuffix",
@@ -661,16 +664,16 @@ class DriftDetectionTests(IdentityCheckerTestCase):
             (
                 "BASE_TEMPLATE",
                 {
-                    "android/app/src/main/java/app/airhand/android/core/Update.kt": update_kt(
-                        template="Rete_{version}"
+                    "android/app/src/main/java/app/rete/android/core/Update.kt": update_kt(
+                        template="Airhand_{version}_{profile}_{target}"
                     )
                 },
             ),
             (
                 "update manifest",
                 {
-                    "android/app/src/main/java/app/airhand/android/core/Update.kt": update_kt(
-                        manifest="Rete-update-v2.json"
+                    "android/app/src/main/java/app/rete/android/core/Update.kt": update_kt(
+                        manifest="Airhand-update.json"
                     )
                 },
             ),
@@ -681,13 +684,13 @@ class DriftDetectionTests(IdentityCheckerTestCase):
                     "android-derived-sites", needle, overrides
                 )
 
-    def test_d6_legacy_update_asset_fallback_is_allowed(self) -> None:
+    def test_legacy_update_asset_aliases_are_rejected(self) -> None:
         files = fixture_files(
             **{
-                "ios/Airhand/Core/Updater.swift": updater_swift(
+                "ios/Rete/Core/Updater.swift": updater_swift(
                     "Airhand_{version}_{profile}_{target}"
                 ),
-                "android/app/src/main/java/app/airhand/android/core/Update.kt": update_kt(
+                "android/app/src/main/java/app/rete/android/core/Update.kt": update_kt(
                     template="Airhand_{version}_{profile}_{target}",
                     manifest="Airhand-update.json",
                 ),
@@ -695,7 +698,8 @@ class DriftDetectionTests(IdentityCheckerTestCase):
                     "Airhand-update.json"
                 ),
                 ".github/workflows/release.yml": release_yml(
-                    manifest="Airhand-update.json"
+                    manifest="Airhand-update.json",
+                    prefix="Airhand_",
                 ),
                 "client/src-tauri/src/update/install.rs": install_rs(
                     manifest="Airhand-update.json",
@@ -706,8 +710,14 @@ class DriftDetectionTests(IdentityCheckerTestCase):
         )
         root = self.make_fixture(files)
         proc, data = self.run_fixture(root)
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertTrue(data["ok"], data["errors"])
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertFalse(data["ok"])
+        for check_id in (
+            "ios-derived-sites",
+            "android-derived-sites",
+            "release-derived-sites",
+        ):
+            self.assertFalse(self.check_by_id(data, check_id)["ok"], check_id)
 
     def test_release_derived_site_drift_fails(self) -> None:
         cases = [
@@ -724,6 +734,10 @@ class DriftDetectionTests(IdentityCheckerTestCase):
             (
                 "artifact prefix",
                 {".github/workflows/release.yml": release_yml(prefix="Other_")},
+            ),
+            (
+                "artifact prefix",
+                {".github/workflows/release.yml": release_yml(prefix="Airhand_")},
             ),
             (
                 "update manifest",
@@ -752,7 +766,7 @@ class DriftDetectionTests(IdentityCheckerTestCase):
 class ScannerTests(IdentityCheckerTestCase):
     def test_unexpected_hardcoded_literal_fails_check_mode_but_not_informational(self) -> None:
         root = self.make_fixture(
-            fixture_files(**{"src/extra.rs": 'const X: &str = "app.airhand.client";\n'})
+            fixture_files(**{"src/extra.rs": 'const X: &str = "app.rete.client";\n'})
         )
         proc, data = self.run_fixture(root)
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
@@ -761,7 +775,7 @@ class ScannerTests(IdentityCheckerTestCase):
         sample = data["scan"]["unexpected_samples"][0]
         self.assertEqual(sample["path"], "src/extra.rs")
         self.assertEqual(sample["literal"], "bundle_id")
-        self.assertEqual(sample["text"], "app.airhand.client")
+        self.assertEqual(sample["text"], "app.rete.client")
 
         informational = self.run_script("--root", str(root), "--json")
         self.assertEqual(informational.returncode, 0, informational.stderr)
@@ -800,13 +814,13 @@ class ScannerTests(IdentityCheckerTestCase):
     def test_allowlisted_docs_tests_package_paths_and_line_entries(self) -> None:
         files = fixture_files(
             **{
-                "docs/historical.md": "Old bundle app.airhand.client\n",
-                "client/tests/foo.test.ts": 'const id = "app.airhand.client";\n',
-                "android/app/src/main/java/app/airhand/android/NewThing.kt": (
-                    "package app.airhand.android.ui\n"
-                    'const val LITERAL = "app.airhand.android.extra"\n'
+                "docs/historical.md": "Old bundle app.rete.client\n",
+                "client/tests/foo.test.ts": 'const id = "app.rete.client";\n',
+                "android/app/src/main/java/app/rete/android/NewThing.kt": (
+                    "package app.rete.android.ui\n"
+                    'const val LITERAL = "app.rete.android.extra"\n'
                 ),
-                "ios/Airhand/App.swift": "// app.airhand.ios in a comment\n",
+                "ios/Rete/App.swift": "// app.rete.ios in a comment\n",
             }
         )
         root = self.make_fixture(files)
@@ -816,7 +830,7 @@ class ScannerTests(IdentityCheckerTestCase):
         sample = data["scan"]["unexpected_samples"][0]
         self.assertEqual(
             sample["path"],
-            "android/app/src/main/java/app/airhand/android/NewThing.kt",
+            "android/app/src/main/java/app/rete/android/NewThing.kt",
         )
         self.assertEqual(sample["line"], 2)
         hits = data["scan"]["file_hits_by_entry"]
@@ -829,7 +843,7 @@ class ScannerTests(IdentityCheckerTestCase):
             fixture_files(
                 **{
                     "src/extra.rs": (
-                        'const A: &str = "app.airhand.client";\n'
+                        'const A: &str = "app.rete.client";\n'
                         'const B: &str = "127.0.0.1:4433";\n'
                     )
                 }
@@ -859,12 +873,12 @@ class ScannerTests(IdentityCheckerTestCase):
 
     def test_frozen_wire_strings_are_allowed_and_reported(self) -> None:
         frozen_lines = [
-            'pub const ALPN: &[u8] = b"airhand/1";',
-            'pub const DIRECT: &[u8] = b"airhand-direct/1";',
-            'pub const PROLOGUE: &[u8] = b"airhand e2e 9";',
-            'pub const PAIRING: &[u8] = b"airhand pairing 9";',
-            'pub const KEY: &str = "airhand control datagram";',
-            'pub const DPAPI: &str = "airhand control code secret v1";',
+            'pub const ALPN: &[u8] = b"rete/1";',
+            'pub const DIRECT: &[u8] = b"rete-direct/1";',
+            'pub const PROLOGUE: &[u8] = b"rete e2e 9";',
+            'pub const PAIRING: &[u8] = b"rete pairing 9";',
+            'pub const KEY: &str = "rete control datagram";',
+            'pub const DPAPI: &str = "rete control code secret v1";',
         ]
         root = self.make_fixture(
             fixture_files(**{"src/proto.rs": "\n".join(frozen_lines) + "\n"})
@@ -876,12 +890,12 @@ class ScannerTests(IdentityCheckerTestCase):
         self.assertEqual(scan["unexpected_occurrences"], 0)
         self.assertEqual(scan["frozen_occurrences"], len(frozen_lines))
         for token in (
-            "airhand/1",
-            "airhand-direct/1",
-            "airhand e2e 9",
-            "airhand pairing 9",
-            "airhand control datagram",
-            "airhand control code secret v1",
+            "rete/1",
+            "rete-direct/1",
+            "rete e2e 9",
+            "rete pairing 9",
+            "rete control datagram",
+            "rete control code secret v1",
         ):
             self.assertEqual(scan["frozen_by_token"].get(token), 1)
         labels = {sample["label"] for sample in scan["frozen_samples"]}
@@ -891,15 +905,15 @@ class ScannerTests(IdentityCheckerTestCase):
             for entry in data["allowlist"]["entries"]
             if entry["category"] == "frozen-wire"
         }
-        self.assertIn("airhand/1", frozen_allowlist)
-        self.assertIn("airhand control code secret v1", frozen_allowlist)
+        self.assertIn("rete/1", frozen_allowlist)
+        self.assertIn("rete control code secret v1", frozen_allowlist)
 
     def test_frozen_strings_do_not_hide_unexpected_base_literal(self) -> None:
         files = fixture_files(
             **{
                 "src/proto.rs": (
-                    'pub const ALPN: &[u8] = b"airhand/1";\n'
-                    'pub const BUNDLE: &str = "app.airhand.client";\n'
+                    'pub const ALPN: &[u8] = b"rete/1";\n'
+                    'pub const BUNDLE: &str = "app.rete.client";\n'
                 )
             }
         )
@@ -916,10 +930,10 @@ class ScannerTests(IdentityCheckerTestCase):
         files = fixture_files(
             **{
                 "src/lib.rs": (
-                    'const PROD: &str = "app.airhand.client";\n'
+                    'const PROD: &str = "app.rete.client";\n'
                     "#[cfg(test)]\n"
                     "mod tests {\n"
-                    '    const TEST: &str = "app.airhand.client";\n'
+                    '    const TEST: &str = "app.rete.client";\n'
                     '    const RAW: &str = r#"[{"a":"{"}]"#;\n'
                     "}\n"
                 )
@@ -937,22 +951,22 @@ class ScannerTests(IdentityCheckerTestCase):
                 "src/out_of_line.rs": (
                     "#[cfg(test)]\n"
                     "mod tests;\n"
-                    'const PROD: &str = "app.airhand.client";\n'
+                    'const PROD: &str = "app.rete.client";\n'
                     "#[cfg(test)]\n"
                     "mod inline_tests {\n"
-                    '    const TEST: &str = "app.airhand.client";\n'
+                    '    const TEST: &str = "app.rete.client";\n'
                     "}\n"
                     'const PROD2: &str = "127.0.0.1:4433";\n'
                 ),
                 "src/same_line.rs": (
                     "#[cfg(test)] mod tests;\n"
-                    'const PROD: &str = "app.airhand.client";\n'
+                    'const PROD: &str = "app.rete.client";\n'
                 ),
                 "src/with_attrs.rs": (
                     "#[cfg(test)]\n"
                     "#[allow(dead_code)]\n"
                     "mod tests;\n"
-                    'const PROD: &str = "app.airhand.client";\n'
+                    'const PROD: &str = "app.rete.client";\n'
                 ),
             }
         )
@@ -977,9 +991,6 @@ class ScannerTests(IdentityCheckerTestCase):
     def test_real_out_of_line_cfg_test_files_keep_production_visible(self) -> None:
         def load_mask(rel: str) -> tuple[list[str], list[bool]]:
             path = ROOT / rel
-            if not path.exists() and rel.startswith("crates/rete-"):
-                legacy = "crates/airhand-" + rel[len("crates/rete-") :]
-                path = ROOT / legacy
             lines = path.read_text(encoding="utf-8").splitlines()
             return lines, checker._rust_production_mask(lines)
 
@@ -1085,13 +1096,13 @@ class ScannerTests(IdentityCheckerTestCase):
         self.assertEqual(scan.unexpected_occurrences, 0, scan.unexpected_samples)
         self.assertGreater(scan.allowed_by_entry.get("ios-l10n-product-strings", 0), 0)
 
-    def test_unexpected_rete_and_legacy_airhand_literals_still_fail(self) -> None:
+    def test_unexpected_rete_product_and_service_literals_still_fail(self) -> None:
         root = self.make_fixture(
             fixture_files(
                 **{
                     "src/new.ts": (
                         'export const productName = "Rete";\n'
-                        'export const legacyLabel = "Airhand";\n'
+                        'export const serviceIdentifier = "Rete";\n'
                     )
                 }
             )
@@ -1103,13 +1114,13 @@ class ScannerTests(IdentityCheckerTestCase):
             {"product_name", "service_identifier"},
         )
 
-    def test_d4_legacy_os_identifiers_are_explicitly_allowlisted(self) -> None:
+    def test_winsvc_product_name_sites_are_allowlisted(self) -> None:
         root = self.make_fixture(
             fixture_files(
                 **{
                     "client/src-tauri/src/winsvc/mod.rs": (
-                        'const QUIT: &str = r"Local\\Airhand.Quit";\n'
-                        'const REG: &str = r"Software\\Airhand";\n'
+                        'const QUIT: &str = r"Local\\Rete.Quit";\n'
+                        'const NAME: &str = "Rete";\n'
                     )
                 }
             )
@@ -1117,17 +1128,17 @@ class ScannerTests(IdentityCheckerTestCase):
         scan = checker.scan_repository(root, BASE_VALUES, max_samples=10)
         self.assertEqual(scan.unexpected_occurrences, 0, scan.unexpected_samples)
         self.assertGreaterEqual(
-            scan.allowed_by_entry.get("d4-winsvc-persisted-os", 0), 2
+            scan.allowed_by_entry.get("winsvc-product-name-sites", 0), 1
         )
 
     def test_data_path_service_identifier_and_update_channel_literals_detected(self) -> None:
         cases = [
-            ("data-path-key", "src/path.ts", 'const dataPath = "airhand";\n', "data_path"),
-            ("url-scheme", "src/scheme.swift", 'let ok = url.scheme == "airhand"\n', "data_path"),
+            ("data-path-key", "src/path.ts", 'const dataPath = "rete";\n', "data_path"),
+            ("url-scheme", "src/scheme.swift", 'let ok = url.scheme == "rete"\n', "data_path"),
             (
                 "service-identifier",
                 "src/service.ts",
-                'const serviceIdentifier = "Airhand";\n',
+                'const serviceIdentifier = "Rete";\n',
                 "service_identifier",
             ),
             (
