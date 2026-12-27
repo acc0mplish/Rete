@@ -31,9 +31,9 @@ function fixture(t, deviceSites, options = {}) {
     return registry
   }
   const registry = open()
-  function report(index, age, os = 'linux', version = '1.0.0') {
+  function report(index, age, os = 'linux', version = '1.0.0', fields = {}) {
     const { id, generation, fingerprint } = devices[index]
-    registry.report(fingerprint, { id, generation, sequence: 1, os, version })
+    registry.report(fingerprint, { id, generation, sequence: 1, os, version, ...fields })
     const writer = new DatabaseSync(db)
     try {
       const receivedAt = new Date(Date.parse(asOf) - age).toISOString()
@@ -54,14 +54,26 @@ function query(site, group) {
   return new URLSearchParams(group === undefined ? { site } : { site, group })
 }
 
-function expected(registry, siteId, groupId, unassigned, reportCounts = {}, versionCounts = {}) {
+function expected(registry, siteId, groupId, unassigned, reportCounts = {}, versionCounts = {},
+  featureOverrides = {}, stateOverrides = {}) {
   const reports = {
     suspended: 0, outage: 0, pending: 0, never: 0, delayed: 0, longUnreported: 0, normal: 0,
     ...reportCounts,
   }
+  const total = Object.values(reports).reduce((sum, count) => sum + count, 0)
+  const featureCounts = Object.fromEntries(['terminal', 'clipboard.text-image', 'core.host'].map(id => [id, {
+    available: 0, 'not-included': 0, 'policy-blocked': 0, 'permission-required': 0,
+    'not-applicable': 0, unknown: total, ...featureOverrides[id],
+  }]))
   return {
     scopeRevision: registry.me(admin).scopeRevision, asOf, siteId, groupId,
-    total: Object.values(reports).reduce((sum, count) => sum + count, 0),
+    total,
+    featureCounts,
+    reportStates: {
+      'never-reported': reports.never, delayed: reports.delayed,
+      'long-unreported': reports.longUnreported, normal: reports.normal, pending: reports.pending,
+      ...stateOverrides,
+    },
     unassigned, reports, versions: { below: 0, met: 0, unknown: 0, unconfigured: 0, ...versionCounts },
   }
 }
@@ -88,20 +100,20 @@ test('group health counts report boundaries and precedence and limits versions t
   assign('pc5', 'Shared label')
   assert.deepEqual(registry.groupHealth(admin, query('a')), expected(registry, 'a', null, 6,
     { pending: 1, never: 1, delayed: 2, longUnreported: 1, normal: 3 },
-    { below: 1, met: 1, unconfigured: 1 }))
+    { below: 1, met: 1, unconfigured: 1 }, {}, { normal: 4, pending: 0 }))
   assert.deepEqual(registry.groupHealth(admin, query('a', group)), expected(registry, 'a', group, 0,
-    { pending: 1, normal: 1 }, { below: 1 }))
+    { pending: 1, normal: 1 }, { below: 1 }, {}, { normal: 2, pending: 0 }))
   assert.deepEqual(registry.groupHealth(admin, query('b')), expected(registry, 'b', null, 3,
-    { suspended: 1, outage: 2 }))
+    { suspended: 1, outage: 2 }, {}, {}, { pending: 3 }))
 })
 
 test('same labels stay site scoped, and moving or retiring the last binding removes a group', t => {
   const { registry, devices, open, report, assign } = fixture(t, ['a', 'b'])
-  report(0, 0)
+  report(0, 0, 'linux', '1.0.0', { features: { profile: 'full', modules: { terminal: 'available' } } })
   const groupA = assign('pc1', 'Shared label')
   const groupB = assign('pc2', 'Shared label')
   assert.deepEqual(registry.groupHealth(admin, query('a', groupA)),
-    expected(registry, 'a', groupA, 0, { normal: 1 }, { unconfigured: 1 }))
+    expected(registry, 'a', groupA, 0, { normal: 1 }, { unconfigured: 1 }, { terminal: { available: 1, unknown: 0 } }))
   assert.deepEqual(registry.groupHealth(admin, query('b', groupB)),
     expected(registry, 'b', groupB, 0, { never: 1 }))
   assert.throws(() => registry.groupHealth(admin, query('a', groupB)), notFound)
@@ -109,7 +121,7 @@ test('same labels stay site scoped, and moving or retiring the last binding remo
   const moved = assign('pc1', 'Destination')
   assert.throws(() => registry.groupHealth(admin, query('a', groupA)), notFound)
   assert.deepEqual(registry.groupHealth(admin, query('a', moved)),
-    expected(registry, 'a', moved, 0, { normal: 1 }, { unconfigured: 1 }))
+    expected(registry, 'a', moved, 0, { normal: 1 }, { unconfigured: 1 }, { terminal: { available: 1, unknown: 0 } }))
 
   const afterRetirement = open([devices[1]])
   assert.throws(() => afterRetirement.groupHealth(admin, query('a', moved)), notFound)
@@ -132,4 +144,32 @@ test('group health rechecks membership and validates the full query', t => {
     assert.throws(() => registry.groupHealth(admin, new URLSearchParams(malformed)),
       { status: 400, code: 'invalid-query' })
   }
+})
+
+test('group health counts latest feature observations across report states and clears replaced generations', t => {
+  const { registry, report, detail, devices, open } = fixture(t, ['a', 'a', 'a', 'a'])
+  report(0, 0, 'linux', '1.0.0', { features: { profile: 'controller', modules: {
+    terminal: 'policy-blocked', 'clipboard.text-image': 'permission-required', 'core.host': 'not-applicable',
+  } } })
+  report(1, 0, 'linux', '1.0.0', { features: { profile: 'full', modules: {
+    terminal: 'available', 'clipboard.text-image': 'not-included',
+  } } })
+  report(2, 0, 'linux', '1.0.0', { features: { profile: 'full', modules: { terminal: 'available' } } })
+  report(2, 0, 'linux', '1.0.0', { sequence: 2 })
+  registry.controlReport(admin, 'pc1', { action: 'suspend', revision: detail('pc1').reportControl.revision })
+
+  assert.deepEqual(registry.groupHealth(admin, query('a')), expected(registry, 'a', null, 4,
+    { suspended: 1, never: 1, normal: 2 }, { unconfigured: 2 }, {
+      terminal: { 'policy-blocked': 1, available: 1, unknown: 2 },
+      'clipboard.text-image': { 'permission-required': 1, 'not-included': 1, unknown: 2 },
+      'core.host': { 'not-applicable': 1, unknown: 3 },
+    }, { normal: 3 }))
+
+  const replacement = { ...devices[0], generation: 2, fingerprint: 'f'.repeat(64) }
+  const current = open([replacement, ...devices.slice(1)])
+  assert.deepEqual(current.groupHealth(admin, query('a')), expected(current, 'a', null, 4,
+    { never: 2, normal: 2 }, { unconfigured: 2 }, {
+      terminal: { available: 1, unknown: 3 },
+      'clipboard.text-image': { 'not-included': 1, unknown: 3 },
+    }))
 })

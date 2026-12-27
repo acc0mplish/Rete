@@ -83,8 +83,44 @@ test("results render asOf, all counts and the permitted list action", () => {
   assert.match(html, /정상 보고 기기의 버전 목표/);
   assert.match(html, /data-testid="group-health-browse"/);
   assert.match(html, /기기 목록의 상태별 집계는 조회 시점과 집계 기준에 따라 다를 수 있습니다/);
+  assert.doesNotMatch(html, /group-features-toggle/);
   assert.doesNotMatch(renderToStaticMarkup(createElement(view.GroupHealthResults, { summary })),
-    /group-health-browse/);
+    /group-health-browse|group-features-toggle/);
+});
+
+test("feature and raw report counts render with actions only for positive counts and permitted browsing", () => {
+  const statuses = {
+    available: 1, "not-included": 0, "policy-blocked": 2, "permission-required": 0,
+    "not-applicable": 0, unknown: 25,
+  };
+  const featureCounts = {
+    terminal: statuses,
+    "clipboard.text-image": statuses,
+    "core.host": { ...statuses, "not-applicable": 1, unknown: 24 },
+  };
+  const reportStates = { normal: 7, delayed: 5, "long-unreported": 6, "never-reported": 10, pending: 0 };
+  const enriched = { ...summary, groupId, featureCounts, reportStates };
+  const html = renderToStaticMarkup(createElement(view.GroupHealthResults, {
+    summary: enriched, onBrowseClients: () => assert.fail("render must not browse"),
+  }));
+  assert.match(html, /<details class="group-features"><summary data-testid="group-features-toggle"/);
+  assert.match(html, /마지막 보고 기준.*미확인.*접속 권한/);
+  assert.match(html, /정지.*사업장 보고 장애/);
+  const rendered = [...html.matchAll(/<(button|span) [^>]*data-testid="(group-(?:feature|report)-[^"]+)"[^>]*>(\d+)<\/\1>/g)]
+    .map(([, tag, id, value]) => [id, Number(value), tag]);
+  const expected = [
+    ...Object.entries(featureCounts).flatMap(([feature, counts]) =>
+      Object.entries(counts).map(([status, count]) => [`group-feature-${feature}-${status}`, count] as const)),
+    ...Object.entries(reportStates).map(([status, count]) => [`group-report-${status}`, count] as const),
+  ].map(([id, count]) => [id, count, count > 0 ? "button" : "span"]);
+  assert.deepEqual(rendered.sort(), expected.sort());
+  assert.match(html, /<button[^>]*data-testid="group-feature-terminal-policy-blocked"[^>]*>2<\/button>/);
+  assert.match(html, /<span data-testid="group-feature-clipboard\.text-image-not-applicable">0<\/span>/);
+  assert.match(html, /<button[^>]*data-testid="group-report-never-reported"[^>]*>10<\/button>/);
+  assert.match(html, /<span data-testid="group-report-pending">0<\/span>/);
+  const readOnly = renderToStaticMarkup(createElement(view.GroupHealthResults, { summary: enriched }));
+  assert.doesNotMatch(readOnly, /<button/);
+  assert.match(readOnly, /<span data-testid="group-report-never-reported">10<\/span>/);
 });
 
 test("A-to-B-to-A and same-query retries publish only the latest reply", async () => {

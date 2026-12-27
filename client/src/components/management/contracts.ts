@@ -865,7 +865,13 @@ export interface GroupHealth extends GroupHealthQuery {
     "suspended" | "outage" | "pending" | "never" | "delayed" | "longUnreported" | "normal", number
   >>;
   readonly versions: Readonly<Record<"below" | "met" | "unknown" | "unconfigured", number>>;
+  readonly featureCounts?: Readonly<Record<FeatureId, Readonly<Record<FeatureStatus, number>>>>;
+  readonly reportStates?: Readonly<Record<ReportState, number>>;
 }
+
+export type GroupBrowseFilter =
+  | { readonly feature: FeatureId; readonly featureStatus: FeatureStatus }
+  | { readonly status: ReportState };
 
 export type GroupChangeField = "alias" | "group" | "owner" | "tags";
 
@@ -1159,7 +1165,7 @@ export interface OrganizationViewProps {
   readonly receiptHistory?: import("react").ReactNode;
   readonly organization: LoadState<ManagementSession>;
   readonly onRetry: () => void;
-  readonly onBrowseClients?: (siteId: string, groupId: string | null) => void;
+  readonly onBrowseClients?: (siteId: string, groupId: string | null, filter?: GroupBrowseFilter) => void;
 }
 
 export type LoginState =

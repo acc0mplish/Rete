@@ -6,6 +6,7 @@ import type {
 import { GroupChanges } from "./GroupChanges.tsx";
 import { GroupRecoveries } from "./GroupRecoveries.tsx";
 import { GroupPreflight } from "./GroupPreflight.tsx";
+import { GroupFeatures } from "./GroupFeatures.tsx";
 import "./groupHealth.css";
 
 const REPORTS = [
@@ -84,6 +85,9 @@ export function GroupHealthResults({ summary, onBrowseClients }: {
           </dl>
         </div>
       </div>
+      {summary.featureCounts && summary.reportStates &&
+        <GroupFeatures featureCounts={summary.featureCounts} reportStates={summary.reportStates}
+          onBrowse={onBrowseClients && (filter => onBrowseClients(summary.siteId, summary.groupId, filter))} />}
       {onBrowseClients && <>
         <button type="button" className="org-button" data-testid="group-health-browse"
           onClick={() => onBrowseClients(summary.siteId, summary.groupId)}>이 범위 기기 보기</button>

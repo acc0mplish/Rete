@@ -379,7 +379,8 @@ export function createRegistry(config) {
         return transaction(db, () => readOnboarding(scope(member), params), 'BEGIN')
       },
       groupHealth(member, params) {
-        return transaction(db, () => readGroupHealth(scope(member), params, rows, outages), 'BEGIN')
+        return transaction(db, () =>
+          readGroupHealth(scope(member), params, rows, outages, features.readStatuses), 'BEGIN')
       },
       groupChanges(member, params) {
         return transact(() => readGroupChanges(scope(member), params))

@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { DEFAULT_PAGE_SIZE, clientQuery } from "./contracts.ts";
 import type {
   Assignment, AssignmentReceipt, AssignmentResult, ClientFilters, ClientPage, DeviceId, DeviceRecord, DeviceRow,
-  Inventory, InventoryError, InventoryResult,
+  GroupBrowseFilter, Inventory, InventoryError, InventoryResult,
   InventoryScenario, LiveInventoryRequest, LoadState, LoginState, ManagementSession, ScopeRevision,
 } from "./contracts.ts";
 import { AssignmentEditor } from "./AssignmentEditor.tsx";
@@ -73,7 +73,7 @@ function readRoute(): string {
 }
 
 type ListOrigin = { page: string; x: number; y: number };
-type ClientBrowse = { site: string; group: string | null; sessionKey: string };
+type ClientBrowse = { site: string; group: string | null; sessionKey: string; filter?: GroupBrowseFilter };
 type Navigation = { route: string; browse: ClientBrowse | null };
 
 function canBrowseSite(account: ManagementSession, site: string, group: string | null): boolean {
@@ -269,11 +269,11 @@ function ConsoleSession({
     return () => { currentBrowse.current = null; };
   }, [browseSession, checking]);
   const onBrowseClients = browseSession && !checking
-    ? (site: string, group: string | null) => {
+    ? (site: string, group: string | null, filter?: GroupBrowseFilter) => {
       const current = currentBrowse.current;
       if (current === browseSession && window.location.hash === ORGANIZATION &&
           canBrowseSite(current.account, site, group)) {
-        go(CLIENTS, false, undefined, { site, group, sessionKey: current.sessionKey });
+        go(CLIENTS, false, undefined, { site, group, sessionKey: current.sessionKey, filter });
       }
     }
     : undefined;
@@ -467,9 +467,14 @@ function ClientWorkspace({
   onSelectionAccessError: (error: InventoryError) => void;
 }) {
   const id = route.startsWith(CLIENTS + "/") ? decodeURIComponent(route.slice(CLIENTS.length + 1)) : null;
-  const [filters, setFilters] = useState<ClientFilters>(() => browse
-    ? { ...DEFAULT_FILTERS, site: browse.site, group: browse.group }
-    : DEFAULT_FILTERS);
+  const [filters, setFilters] = useState<ClientFilters>(() => {
+    if (!browse) return DEFAULT_FILTERS;
+    const scoped = { ...DEFAULT_FILTERS, site: browse.site, group: browse.group };
+    const filter = browse.filter;
+    if (!filter) return scoped;
+    if ("feature" in filter) return { ...scoped, feature: filter.feature, featureStatus: filter.featureStatus };
+    return { ...scoped, status: filter.status };
+  });
   const policyAvailable = canAssign && !!inventory.previewPolicy;
   const policyBlocked = policyFilterBlocked(filters, policyAvailable);
   const [cursors, setCursors] = useState(FIRST_PAGE);

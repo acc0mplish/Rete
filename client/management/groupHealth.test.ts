@@ -49,6 +49,55 @@ test("group health rejects invalid query IDs before fetch", async t => {
   assert.equal(fetch.mock.callCount(), 0);
 });
 
+test("group health validates feature and original report state counts together", async t => {
+  const terminal = {
+    available: 2, "not-included": 1, "policy-blocked": 1, "permission-required": 1,
+    "not-applicable": 0, unknown: 3,
+  };
+  const featureCounts = {
+    terminal, "clipboard.text-image": terminal,
+    "core.host": { ...terminal, unknown: 2, "not-applicable": 1 },
+  };
+  const reportStates = { normal: 3, delayed: 1, "long-unreported": 1, "never-reported": 1, pending: 2 };
+  const extended = { ...page, featureCounts, reportStates } satisfies GroupHealth;
+  let body: unknown = extended;
+  t.mock.method(globalThis, "fetch", async () => Response.json(body));
+  assert.deepEqual(await getGroupHealth(query, request), { ok: true, data: extended });
+
+  const zeroFeatures = {
+    available: 0, "not-included": 0, "policy-blocked": 0, "permission-required": 0,
+    "not-applicable": 0, unknown: 0,
+  };
+  body = {
+    ...emptySite,
+    featureCounts: { terminal: zeroFeatures, "clipboard.text-image": zeroFeatures, "core.host": zeroFeatures },
+    reportStates: { normal: 0, delayed: 0, "long-unreported": 0, "never-reported": 0, pending: 0 },
+  } satisfies GroupHealth;
+  assert.deepEqual(await getGroupHealth(siteQuery, request), { ok: true, data: body });
+
+  for (const invalid of [
+    { ...page, featureCounts },
+    { ...page, reportStates },
+    { ...extended, extra: 0 },
+    { ...extended, featureCounts: { ...featureCounts, microphone: terminal } },
+    { ...extended, featureCounts: { ...featureCounts, "core.host": undefined } },
+    { ...extended, featureCounts: { ...featureCounts, terminal: { ...terminal, extra: 0 } } },
+    { ...extended, featureCounts: { ...featureCounts, terminal: { ...terminal, unknown: undefined } } },
+    { ...extended, featureCounts: { ...featureCounts, terminal: { ...terminal, unknown: 2 } } },
+    { ...extended, featureCounts: { ...featureCounts, terminal: { ...terminal, unknown: 2, "not-applicable": 1 } } },
+    { ...extended, reportStates: { ...reportStates, pending: 1 } },
+    { ...extended, reportStates: { ...reportStates, suspended: 0 } },
+    { ...extended, reportStates: { ...reportStates, "never-reported": undefined, never: 1 } },
+    ...[-1, 0.5, "3", Number.MAX_SAFE_INTEGER + 1].flatMap(count => [
+      { ...extended, featureCounts: { ...featureCounts, terminal: { ...terminal, unknown: count } } },
+      { ...extended, reportStates: { ...reportStates, normal: count } },
+    ]),
+  ]) {
+    body = invalid;
+    assert.deepEqual(await getGroupHealth(query, request), unavailable, JSON.stringify(invalid));
+  }
+});
+
 test("group health rejects malformed fields, counts, times and response scopes", async t => {
   let body: unknown;
   t.mock.method(globalThis, "fetch", async () => Response.json(body));

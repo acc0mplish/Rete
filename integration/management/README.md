@@ -92,6 +92,8 @@
 - 관리자(`admin`)는 모든 사업장을 읽고, 조회자(`viewer`)는 명시한 사업장만 읽는다.
 - 조회 권한은 원격 제어·입력·파일 전송 권한을 부여하지 않는다.
 - 미보고 OS·버전은 `unknown`·미보고로 표시한다. 그룹은 조회 가능한 사업장에서 현재 쓰는 분류를 반환한다.
+- 관리자 `GET /api/management/group-health`의 `featureCounts`는 사업장·그룹에 속한 현재 활성 기기의 최신 보고를 기능별로 집계한다. `terminal`, `clipboard.text-image`, `core.host` 각각에 `available`, `not-included`, `policy-blocked`, `permission-required`, `not-applicable`, `unknown` 건수를 반환한다. 미보고 또는 최신 보고에 값이 없는 기능은 `unknown`이며, `not-applicable`은 호스트 기능에만 적용한다. 집계 중 현재 결속을 확인할 수 없는 기기가 있으면 503을 반환한다. 이 값은 실제 사용 가능성이나 접속 권한을 보증하지 않는다.
+- `reportStates`는 보고 정지·수집 장애 기기도 포함해 기기 목록의 `reportState` 그대로 `normal`, `delayed`, `long-unreported`, `never-reported`, `pending`을 집계한다. 각 기능의 상태 분포와 `reportStates`의 합계는 각각 `total`이다.
 - 목록의 `planned`는 조회 권한이 있는 사업장에서 정확한 `site` 필터와 `q` 검색을 만족하는 설치 예정 자산 수다. 검색은 양끝 공백을 제거하고 NFC 정규화 및 소문자 변환 후 ID 또는 이름의 부분 일치를 확인한다. 이름이 같아도 ID별로 세며 이름이나 제어 코드로 병합하지 않는다.
 - 예정 자산에는 그룹과 OS가 없으므로 `group` 또는 `os` 필터가 있으면 `planned`는 0이다. `status`, 정렬, 페이지 크기, 커서는 예정 건수에 영향을 주지 않는다. 설정을 생략하거나 빈 배열을 지정하면 0이다.
 - 예정 자산은 등록 목록의 `total`, `items`, 보고 상태별 집계에 포함되지 않는다. 예정 ID의 상세 조회는 404이며 보고는 등록 승인 요건을 그대로 적용해 거부한다. 예정 자산 설정 자체는 설치본 등록이나 DB 저장을 수행하지 않는다.

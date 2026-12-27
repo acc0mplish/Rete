@@ -2041,6 +2041,10 @@ test('group health HTTPS GET requires a scoped browser administrator and rejects
       const { editVersion } = registry.detail(admin, 'pc1').device;
       registry.assign(admin, { targets: [{ id: 'pc1', editVersion }], changes: { group: 'Private group' } });
       groupId = registry.detail(admin, 'pc1').device.group.id;
+      const { id, generation, fingerprint } = config.devices[0];
+      registry.report(fingerprint, { id, generation, sequence: 1, os: 'linux', version: '1.0.0',
+        features: { profile: 'controller', modules: { terminal: 'policy-blocked', 'core.host': 'not-applicable' } },
+      });
       return registry;
     },
   });
@@ -2084,10 +2088,18 @@ test('group health HTTPS GET requires a scoped browser administrator and rejects
     assert.equal(response.headers['cache-control'], 'no-store');
     const result = JSON.parse(response.body);
     assert.equal(new Date(result.asOf).toISOString(), result.asOf);
+    const counts = { available: 0, 'not-included': 0, 'policy-blocked': 0, 'permission-required': 0,
+      'not-applicable': 0, unknown: 0 };
     assert.deepEqual(result, {
       scopeRevision, asOf: result.asOf, siteId, groupId: selectedGroup, total, unassigned: 0,
-      reports: { suspended: 0, outage: 0, pending: 0, never: total, delayed: 0, longUnreported: 0, normal: 0 },
-      versions: { below: 0, met: 0, unknown: 0, unconfigured: 0 },
+      reports: { suspended: 0, outage: 0, pending: 0, never: 0, delayed: 0, longUnreported: 0, normal: total },
+      versions: { below: 0, met: 0, unknown: 0, unconfigured: total },
+      featureCounts: {
+        terminal: { ...counts, 'policy-blocked': total },
+        'clipboard.text-image': { ...counts, unknown: total },
+        'core.host': { ...counts, 'not-applicable': total },
+      },
+      reportStates: { 'never-reported': 0, delayed: 0, 'long-unreported': 0, normal: total, pending: 0 },
     });
   }
 });
