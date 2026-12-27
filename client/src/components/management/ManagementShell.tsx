@@ -11,6 +11,7 @@ import { DeviceDetail } from "./DeviceDetail.tsx";
 import { LoginView } from "./LoginView.tsx";
 import { ManagementHome } from "./ManagementHome.tsx";
 import { OrganizationView } from "./OrganizationView.tsx";
+import { MAX_SELECTION, useFleetSelection } from "./useFleetSelection.ts";
 import { useLoad } from "./useLoad.ts";
 import "./klic.css";
 import "./shell.css";
@@ -184,7 +185,8 @@ function ConsoleSession({
     : { kind: "checking" });
   const account = !error && session.kind === "ready" ? session.data : null;
   const sessionKey = account
-    ? JSON.stringify([identity, account.organization.id, account.principal.id, account.principal.role, account.scopeRevision])
+    ? JSON.stringify([identity, account.organization.id, account.principal.id, account.principal.role,
+      account.scopeRevision, account.permissions.clients, account.permissions.organization])
     : null;
   const browseValid = !browse || !!account && browse.sessionKey === sessionKey &&
     canBrowseSite(account, browse.site, browse.group);
@@ -217,7 +219,19 @@ function ConsoleSession({
       setAccessError(failure);
     }
   }, [browse, go, refresh]);
+  // Collection errors can arrive after leaving the list, while this session is still active.
+  const accessSession = useMemo(() => ({}), [sessionKey, blocked, inventory]);
+  const currentAccess = useRef<{ session: typeof accessSession; report: typeof onClientAccessError } | null>(null);
+  useLayoutEffect(() => {
+    currentAccess.current = blocked || sessionKey === null ? null : { session: accessSession, report: onClientAccessError };
+    return () => { currentAccess.current = null; };
+  }, [accessSession, blocked, onClientAccessError, sessionKey]);
+  const onSelectionAccessError = useCallback((failure: InventoryError) => {
+    const current = currentAccess.current;
+    if (current?.session === accessSession) current.report(failure);
+  }, [accessSession]);
   const logout = () => {
+    currentAccess.current = null;
     intendedRoute.current = null;
     setAccessError({ status: 401, code: "unauthenticated" });
     go(LOGIN, true);
@@ -294,7 +308,7 @@ function ConsoleSession({
                 checking={session.kind !== "ready" || session.refreshing}
                 onRefreshSession={refresh}
                 canAssign={!previewControls && account.permissions.organization && account.principal.role === "admin"}
-                onAccessError={onClientAccessError} />
+                onAccessError={onClientAccessError} onSelectionAccessError={onSelectionAccessError} />
               : login({ kind: "forbidden" })}
         </main>
       </div>
@@ -303,7 +317,7 @@ function ConsoleSession({
 }
 
 function ClientWorkspace({
-  account, inventory, route, go, browse, checking, onAccessError, onRefreshSession, canAssign,
+  account, inventory, route, go, browse, checking, onAccessError, onSelectionAccessError, onRefreshSession, canAssign,
 }: Pick<ReturnType<typeof useRoute>, "route" | "go"> & {
   account: ManagementSession;
   inventory: LiveInventory;
@@ -312,6 +326,7 @@ function ClientWorkspace({
   canAssign: boolean;
   onRefreshSession: () => void;
   onAccessError: (error: InventoryError) => void;
+  onSelectionAccessError: (error: InventoryError) => void;
 }) {
   const id = route.startsWith(CLIENTS + "/") ? decodeURIComponent(route.slice(CLIENTS.length + 1)) : null;
   const [filters, setFilters] = useState<ClientFilters>(() => browse
@@ -320,7 +335,6 @@ function ClientWorkspace({
   const [cursors, setCursors] = useState(FIRST_PAGE);
   const [pageVersion, setPageVersion] = useState(0);
   const [detailVersion, setDetailVersion] = useState(0);
-  const [selected, setSelected] = useState<readonly DeviceId[]>([]);
   const [saveState, setSaveState] = useState<AssignmentResult | "saving" | null>(null);
   const saving = useRef(false);
   const heading = useRef<HTMLElement | null>(null);
@@ -353,8 +367,13 @@ function ClientWorkspace({
   const mismatch = pageResult.kind === "ready" && pageResult.data.scopeRevision !== account.scopeRevision;
   const page = mismatch ? LOADING : pageResult;
   const items = page.kind === "ready" ? page.data.items : [];
-  const visibleIds = items.map(item => item.id);
-  const selectedIds = selected.filter(deviceId => visibleIds.includes(deviceId));
+  const { selected, collecting, message, cancel, clear, toggle, collect, pending } =
+    useFleetSelection(inventory, filters, scoped, onSelectionAccessError);
+  const selectedSet = new Set(selected.map(row => row.id));
+  const selectedIds = items.filter(row => selectedSet.has(row.id)).map(row => row.id);
+  useLayoutEffect(() => {
+    cancel();
+  }, [cancel, id, inventory, pageKey]);
 
   useLayoutEffect(() => {
     if (mismatch) {
@@ -368,19 +387,12 @@ function ClientWorkspace({
       }
     }
     if (pageResult.kind === "error" && pageResult.error.code === "cursor-expired" && cursor !== null) {
+      cancel();
       setCursors(FIRST_PAGE);
-      setSelected([]);
     }
-  }, [mismatch, pageResult, detail, cursor, onAccessError]);
+  }, [mismatch, pageResult, detail, cursor, onAccessError, cancel]);
 
   const settledPage = page.kind === "ready" && !page.refreshing ? page.data : null;
-  useEffect(() => {
-    if (!settledPage) return;
-    setSelected(previous => {
-      const remaining = previous.filter(deviceId => settledPage.items.some(item => item.id === deviceId));
-      return remaining.length === previous.length ? previous : remaining;
-    });
-  }, [settledPage]);
 
   const registerHeading = useCallback((element: HTMLElement | null) => { heading.current = element; }, []);
   useLayoutEffect(() => {
@@ -417,19 +429,19 @@ function ClientWorkspace({
   const changeFilters = (next: ClientFilters) => {
     setFilters(next);
     setCursors(FIRST_PAGE);
-    setSelected([]);
+    clear();
   };
   useLayoutEffect(() => {
     if (filters.group !== null && !account.scope.groups.some(group => group.id === filters.group)) {
       setFilters({ ...filters, group: null });
       setCursors(FIRST_PAGE);
-      setSelected([]);
+      clear();
     }
-  }, [account.scope.groups, filters]);
+  }, [account.scope.groups, clear, filters]);
 
   const reloadAssignments = () => {
     setCursors(FIRST_PAGE);
-    setSelected([]);
+    clear();
     setPageVersion(version => version + 1);
     setDetailVersion(version => version + 1);
     onRefreshSession();
@@ -437,8 +449,8 @@ function ClientWorkspace({
   const checkingTargets = checking || (id === null
     ? !settledPage
     : detail.kind !== "ready" || detail.refreshing);
-  const save = async (assignment: Assignment) => {
-    if (!canAssign || !inventory.assign || checkingTargets || saving.current) return;
+  const save = async (assignment: Assignment, bulk: boolean) => {
+    if (!canAssign || !inventory.assign || checkingTargets || saving.current || (bulk && pending.current)) return;
     saving.current = true;
     setSaveState("saving");
     const result = await inventory.assign(assignment, account.scopeRevision);
@@ -463,13 +475,29 @@ function ClientWorkspace({
       ? <p role="status">{saveState.updated ? `${saveState.updated}대의 분류를 저장했습니다.` : "변경된 분류가 없습니다."}</p>
       : null;
   const editing = canAssign && inventory.assign && saveError === null && saveState !== "saving";
-  const bulkRows = items.filter(row => selectedIds.includes(row.id));
+  const mixedSites = selected.some(row => row.site.id !== selected[0]?.site.id);
+  const selectionAvailable = canAssign && !!inventory.assign;
+  const total = page.kind === "ready" ? page.data.total : 0;
+  const selection = {
+    ids: selectedIds,
+    totalSelected: selected.length,
+    onToggle: (deviceId: DeviceId) => toggle(items.filter(row => row.id === deviceId)),
+    onTogglePage: () => toggle(items),
+    onSelectAll: selectionAvailable ? () => {
+      if (id === null && !checkingTargets && !saving.current && total > 0 && total <= MAX_SELECTION) void collect();
+    } : undefined,
+    onClear: clear,
+    onCancel: () => cancel("검색 결과 선택을 취소했습니다."),
+    collecting,
+    message,
+  };
   const editor = (targets: readonly DeviceRow[], bulk: boolean) => {
     if (!editing || !targets.length) return null;
     const versions = targets.map(row => [row.id, row.editVersion] as const)
       .sort(([a], [b]) => a.localeCompare(b));
     return <AssignmentEditor key={JSON.stringify([bulk ? pageKey : id, versions])}
-      rows={targets} bulk={bulk} checking={checkingTargets} onSave={save} />;
+      rows={targets} bulk={bulk} checking={checkingTargets || (bulk && collecting)}
+      onSave={assignment => save(assignment, bulk)} />;
   };
   const detailEditor = id !== null && detail.kind === "ready" && detail.data.editVersion
     ? editor([detail.data], false) : null;
@@ -478,35 +506,28 @@ function ClientWorkspace({
     <div inert={id !== null}>
       <ManagementHome
         filters={filters} scope={account.scope} page={page}
-        assignmentEditor={id === null && <>{feedback}{editor(bulkRows, true)}
-          {editing && new Set(bulkRows.map(row => row.site.id)).size > 1 &&
-            <p>같은 사업장의 기기만 일괄 편집할 수 있습니다.</p>}</>}
+        assignmentEditor={id === null && <>{feedback}{editor(selected, true)}
+          {selectionAvailable && selected.length > 100 && <p>최대 100대까지 일괄 편집할 수 있습니다.</p>}
+          {selectionAvailable && mixedSites && <p>같은 사업장의 기기만 일괄 편집할 수 있습니다.</p>}</>}
         pagination={{
           number: cursors.length,
           hasPrevious: cursors.length > 1,
           onPrevious: () => {
             if (cursors.length <= 1) return;
+            cancel();
             setCursors(cursors.slice(0, -1));
-            setSelected([]);
           },
           onNext: () => {
             if (nextCursor === null) return;
+            cancel();
             setCursors([...cursors, nextCursor]);
-            setSelected([]);
           },
         }}
-        selection={{
-          ids: selectedIds,
-          onToggle: deviceId => {
-            if (!visibleIds.includes(deviceId)) return;
-            setSelected(selectedIds.includes(deviceId)
-              ? selectedIds.filter(value => value !== deviceId) : [...selectedIds, deviceId]);
-          },
-          onTogglePage: () => setSelected(selectedIds.length === visibleIds.length ? [] : visibleIds),
-        }}
+        selection={selection}
         activeDeviceId={id}
         onFiltersChange={changeFilters} onResetFilters={() => changeFilters(DEFAULT_FILTERS)}
         onOpenDevice={deviceId => {
+          cancel();
           go(CLIENTS + "/" + encodeURIComponent(deviceId), false,
             { page: pageToken, x: window.scrollX, y: window.scrollY });
         }}

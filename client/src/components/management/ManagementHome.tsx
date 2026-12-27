@@ -7,6 +7,7 @@ import { formatDeviceTags } from "./tags.ts";
 import "./list.css";
 
 const numbers = new Intl.NumberFormat("ko-KR");
+const maxSelection = 2_000;
 const timestamps = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul", month: "2-digit", day: "2-digit", hour: "2-digit",
   minute: "2-digit", hourCycle: "h23",
@@ -199,6 +200,34 @@ function DeviceTable({ data, filters, selection, activeDeviceId, onOpenDevice, o
   );
 }
 
+function SelectionActions({ selection, resultTotal, totalSelected }: {
+  readonly selection: ManagementHomeProps["selection"];
+  readonly resultTotal: number;
+  readonly totalSelected: number;
+}) {
+  const canClear = totalSelected > 0 && !!selection.onClear;
+  const collecting = !!selection.onSelectAll && selection.collecting;
+  if (!selection.onSelectAll && !canClear) return null;
+  return (
+    <div className="rm-list-selection" role="group" aria-label="검색 결과 선택">
+      {selection.onSelectAll && resultTotal > 0 && resultTotal <= maxSelection && (
+        <button type="button" data-testid="select-results" disabled={selection.collecting}
+          onClick={selection.onSelectAll}>검색 결과 전체 선택</button>
+      )}
+      {collecting && selection.onCancel && (
+        <button type="button" data-testid="cancel-selection" onClick={selection.onCancel}>전체 선택 취소</button>
+      )}
+      {canClear && (
+        <button type="button" data-testid="clear-selection" disabled={collecting}
+          onClick={selection.onClear}>전체 선택 해제</button>
+      )}
+      {selection.onSelectAll && resultTotal > maxSelection && (
+        <span>검색 결과가 2,000대를 초과합니다. 검색 범위를 좁혀 주세요.</span>
+      )}
+    </div>
+  );
+}
+
 export function ManagementHome(props: ManagementHomeProps) {
   const { page } = props;
   if (page.kind === "error" && (page.error.status === 401 || page.error.status === 403)) {
@@ -246,6 +275,7 @@ function ClientList(props: ManagementHomeProps) {
   const filtering = Boolean(filters.q || filters.site || filters.group || filters.os || filters.status);
   const resetInMessage = data?.items.length === 0 || (page.kind === "error" && page.error.code === "invalid-query");
   const selectedCount = data ? pageSelection(data.items, selection.ids).count : 0;
+  const totalSelected = selection.totalSelected ?? selectedCount;
 
   return (
     <section className="rm-list" aria-label="클라이언트 목록">
@@ -311,8 +341,18 @@ function ClientList(props: ManagementHomeProps) {
           )}
           <div className="rm-list-result" role="status">
             <span>조회 결과 <strong>{numbers.format(data.total)}</strong>대</span>
-            {selectedCount > 0 && <span>현재 페이지에서 {numbers.format(selectedCount)}대 선택</span>}
+            {selection.totalSelected !== undefined && (
+              <span data-testid="selection-total">전체 {numbers.format(totalSelected)}대 선택</span>
+            )}
+            {(selection.totalSelected !== undefined || selectedCount > 0) && (
+              <span>현재 페이지에서 {numbers.format(selectedCount)}대 선택</span>
+            )}
             {page.kind === "ready" && page.refreshing && <span>갱신 중</span>}
+          </div>
+          <SelectionActions selection={selection} resultTotal={data.total} totalSelected={totalSelected} />
+          <div className="rm-list-selection-status" role="status">
+            {selection.onSelectAll && selection.collecting && <span>검색 결과를 선택하는 중입니다.</span>}
+            {selection.message && <span>{selection.message}</span>}
           </div>
           {props.assignmentEditor}
           {data.items.length > 0 ? <DeviceTable {...props} data={data} /> : (

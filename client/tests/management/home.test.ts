@@ -116,6 +116,56 @@ test("선택 상태는 현재 페이지의 설치본 ID만 사용한다", () => 
   assert.deepEqual(pageSelection([], [device.id]), { count: 0, all: false, mixed: false });
 });
 
+test("전체 선택 수와 현재 페이지 선택 수를 구분한다", () => {
+  const html = render({
+    selection: { ...props.selection, ids: [], totalSelected: 100, onSelectAll: noop, onClear: noop },
+  });
+  assert.match(html, /data-testid="selection-total">전체 100대 선택/);
+  assert.match(html, /현재 페이지에서 0대 선택/);
+  assert.match(html, /data-testid="select-results">검색 결과 전체 선택/);
+  assert.match(html, /data-testid="clear-selection">전체 선택 해제/);
+});
+
+test("수동 선택만 지원해도 다른 페이지의 선택을 모두 해제할 수 있다", () => {
+  const html = render({
+    selection: { ...props.selection, ids: [], totalSelected: 1, onClear: noop, onCancel: noop, collecting: true },
+  });
+  assert.match(html, /data-testid="clear-selection">전체 선택 해제/);
+  assert.doesNotMatch(html, /data-testid="(?:select-results|cancel-selection)"|검색 결과를 선택하는 중/);
+  assert.match(html, /aria-label="현재 페이지 전체 선택"/);
+});
+
+test("전체 선택과 선택 해제를 모두 사용할 수 없으면 동작 그룹을 숨긴다", () => {
+  for (const selection of [props.selection, { ...props.selection, ids: [], totalSelected: 0, onClear: noop }]) {
+    const html = render({ selection });
+    assert.doesNotMatch(html, /aria-label="검색 결과 선택"|data-testid="(?:select-results|clear-selection|cancel-selection)"/);
+  }
+});
+
+test("수집 중에는 중복 요청을 막고 취소를 제공하며 실패 뒤 재시도할 수 있다", () => {
+  const selection = { ...props.selection, onSelectAll: noop, onCancel: noop };
+  const collecting = render({ selection: { ...selection, collecting: true } });
+  assert.match(collecting, /data-testid="select-results"[^>]*disabled/);
+  assert.match(collecting, /data-testid="cancel-selection">전체 선택 취소/);
+  assert.match(collecting, /role="status"><span>검색 결과를 선택하는 중입니다/);
+
+  const failed = render({ selection: { ...selection, message: "전체 선택에 실패했습니다. 다시 시도해 주세요." } });
+  assert.match(failed, /role="status"><span>전체 선택에 실패했습니다/);
+  assert.doesNotMatch(failed, /cancel-selection|data-testid="select-results"[^>]*disabled/);
+});
+
+test("검색 결과가 1~2,000대일 때만 전체 선택을 제공한다", () => {
+  for (const total of [0, 1, 2_000, 2_001]) {
+    const html = render({
+      page: { kind: "ready", data: { ...page, total }, refreshing: false },
+      selection: { ...props.selection, onSelectAll: noop, onClear: noop },
+    });
+    assert.equal(html.includes('data-testid="select-results"'), total > 0 && total <= 2_000);
+    assert.equal(html.includes("검색 범위를 좁혀 주세요"), total > 2_000);
+    assert.match(html, /data-testid="clear-selection"/);
+  }
+});
+
 test("등록과 설치 예정 건수를 구분하고 동명 기기 버튼과 페이지 이동을 제공한다", () => {
   const html = render();
   assert.match(html, /등록 <strong>1,212<\/strong>대/);

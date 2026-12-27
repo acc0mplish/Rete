@@ -249,10 +249,16 @@ export interface PageControls {
 }
 
 export interface PageSelection {
-  /** Selection covers the current page. Opening a detail is tracked separately. */
+  /** Selected IDs on the current page. Opening a detail is tracked separately. */
   readonly ids: readonly DeviceId[];
   readonly onToggle: (id: DeviceId) => void;
   readonly onTogglePage: () => void;
+  readonly totalSelected?: number;
+  readonly onSelectAll?: () => void;
+  readonly onClear?: () => void;
+  readonly onCancel?: () => void;
+  readonly collecting?: boolean;
+  readonly message?: string;
 }
 
 /**
