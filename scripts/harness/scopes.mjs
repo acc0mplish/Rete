@@ -48,14 +48,14 @@ export function sections(path, text) {
 
 /** 파일 단위로만 본 범위. 절까지는 보지 않는다(편집 훅이 쓴다). */
 export function mayTouch(lane, shared, path) {
-  return path in shared || whole(lane).some((e) => covers(split(e).path, path));
+  return Object.hasOwn(shared, path) || whole(lane).some((e) => covers(split(e).path, path));
 }
 
 /** 범위를 벗어난 변경 목록. before·now는 경로를 받아 내용을 돌려준다. */
 export function violations(lane, shared, files, before, now) {
   const out = [];
   for (const path of files) {
-    if (path in shared) continue;
+    if (Object.hasOwn(shared, path)) continue;
     const mine = whole(lane).map(split).filter((e) => covers(e.path, path));
     if (mine.some((e) => !e.section)) continue;
     if (!mine.length) {

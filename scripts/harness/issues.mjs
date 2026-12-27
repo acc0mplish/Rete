@@ -5,20 +5,24 @@
 //   node scripts/harness/issues.mjs show M2-05    이슈 원문, 선행 이슈 상태, 목록에 적은 의존과 범위의 출처
 //
 // 읽는 문서: M*-issues.md(이슈 원문), M*-issue-map.md(상태와 GitHub 번호). 새 단계의 문서도 이름이 같은 꼴이면 저절로 읽는다.
-// 완료 = 매핑 표의 상태가 "완료"나 "닫힘"으로 시작하거나, 이슈의 "- 상태:" 행이 "완료"로 시작하거나, 수용 기준이 모두 [x].
-// ID: 문서 이슈는 M2-05, 문서 절이 없는 GitHub 이슈는 GH-33, 큰 이슈를 나눈 조각은 M2-05a.
-import { readdirSync, readFileSync } from "node:fs";
+// GitHub 스냅샷이 있으면 완료 판정에 우선한다. 그 외 기존 이슈는 매핑 표, 상태 행, 수용 기준을 따른다.
+// 카탈로그 전용 이슈는 CMP-01 또는 GH-33, 큰 이슈를 나눈 조각은 M2-05a.
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { realpathSync } from "node:fs";
 
 export const LIST = "scripts/harness/issues.json";
 export const ISSUE_DOC = /^docs\/prd\/M\d+-issues\.md$/;
 export const MAP_DOC = /^docs\/prd\/M\d+-issue-map\.md$/;
+const CMP_ID = /CMP-(?:0[1-9]|[1-3]\d|4[0-4])/;
+export const CMP_DOC = /^docs\/prd\/remote-features\/(CMP-\d{2})\.md$/;
+const GH_ID = /GH-[1-9]\d*/;
+const DOC_ID_SOURCE = `(?:M\\d+-E?\\d{2}|E-\\d{2}|${CMP_ID.source})`;
+const CATALOG_ID = new RegExp(`^(?:${CMP_ID.source}|${GH_ID.source})$`);
 /** 명령에 쓸 수 있는 ID. */
-export const LANE_ID = /^(?:(?:M\d+-E?\d{2}|E-\d{2})[a-z]?|GH-\d+)$/;
+export const LANE_ID = new RegExp(`^(?:${DOC_ID_SOURCE}|${GH_ID.source})[a-z]?$`);
 /** 이슈 문서의 절 제목에 쓰이는 ID. */
-export const DOC_ID = /(?:M\d+-E?\d{2}|E-\d{2})\b/;
+export const DOC_ID = new RegExp(`${DOC_ID_SOURCE}\\b`);
 
 const GUESS = "추정";
 const CITED = "문서";
@@ -30,12 +34,12 @@ const DAYS = { S: 0.5, M: 2, L: 4 };
 
 /** "M0-13–16", "M2-01–M2-10", "#35"가 섞인 글에서 ID를 뽑는다. byNumber는 GitHub 번호를 문서 ID로 바꾼다. */
 function mentioned(text, byNumber) {
-  const spread = text.replace(/\b(M\d+-E?|E-)(\d{2})\s*[–~]\s*(?:\1)?(\d{2})\b/g, (_, kind, from, to) => {
+  const spread = text.replace(/\b(M\d+-E?|E-|CMP-)(\d{2})\s*[–~]\s*(?:\1)?(\d{2})\b/g, (_, kind, from, to) => {
     const out = [];
     for (let n = Number(from); n <= Number(to); n++) out.push(`${kind}${String(n).padStart(2, "0")}`);
     return out.join(" ");
   });
-  const docs = [...spread.matchAll(/\b(?:M\d+-E?\d{2}|(?<!-)E-\d{2})\b/g)].map((m) => m[0]);
+  const docs = [...spread.matchAll(new RegExp(`(?<!-)\\b(?:${DOC_ID_SOURCE}|${GH_ID.source})\\b`, "g"))].map((m) => m[0]);
   return [...new Set([...docs, ...[...spread.matchAll(/#(\d+)/g)].map((m) => byNumber.get(m[1]) ?? `GH-${m[1]}`)])];
 }
 
@@ -73,6 +77,11 @@ function readMap(text, status, byNumber) {
   }
 }
 
+function checkboxCounts(body) {
+  const boxes = [...body.matchAll(/^\s*- \[([ xX])\]/gm)].map((m) => m[1] !== " ");
+  return { met: boxes.filter(Boolean).length, total: boxes.length };
+}
+
 /** 문서와 목록을 읽어 이슈 표를 만든다. paths는 저장소의 파일 목록, read는 경로를 받아 내용을 돌려준다. */
 export function collect(paths, read) {
   const get = (p) => read(p).replace(/\r\n/g, "\n");
@@ -85,38 +94,85 @@ export function collect(paths, read) {
     for (const part of get(doc).split(/^(?=###? )/m)) {
       const [, id, title] = part.match(new RegExp(`^### (${DOC_ID.source})\\. (.+)`)) ?? [];
       if (!id) continue;
-      const boxes = [...part.matchAll(/^\s*- \[([ xX])\]/gm)].map((m) => m[1] !== " ");
+      const { met, total } = checkboxCounts(part);
       const line = part.match(/^- 의존:.*$/m)?.[0] ?? "";
-      const met = boxes.filter(Boolean).length;
       const mapped = status.get(id);
       const state = part.match(/^- 상태: *(.*)$/m)?.[1] ?? "";
       issues.set(id, {
-        id, title: title.trim(), doc, body: part.trim(), line, state, met, total: boxes.length, github: mapped?.github,
-        said: finished(state) || (boxes.length > 0 && met === boxes.length), mapped: mapped?.done ?? false, days: DAYS[line.match(/크기: ([SML])/)?.[1]] ?? 0,
+        id, title: title.trim(), doc, body: part.trim(), line, state, met, total, github: mapped?.github,
+        said: finished(state) || (total > 0 && met === total), mapped: mapped?.done ?? false, days: DAYS[line.match(/크기: ([SML])/)?.[1]] ?? 0,
       });
     }
   }
   // 문서에 자기 절이 없는 GitHub 이슈. 상태는 매핑 표의 "기존 이슈" 표에서 온다.
   for (const [id, s] of status) {
-    if (!issues.has(id) && id.startsWith("GH-")) issues.set(id, { id, title: s.title, doc: null, body: `### #${s.github}. ${s.title}\n\n${s.body}`, line: "", state: s.text, met: 0, total: 0, github: s.github, said: false, mapped: s.done, days: 0 });
+    if (!issues.has(id) && !issues.has(byNumber.get(s.github)) && id.startsWith("GH-")) issues.set(id, { id, title: s.title, doc: null, body: `### #${s.github}. ${s.title}\n\n${s.body}`, line: "", state: s.text, met: 0, total: 0, github: s.github, said: false, mapped: s.done, days: 0 });
   }
-  if (!issues.size) throw new Error("docs/prd/M*-issues.md에서 이슈를 찾지 못함 (파일 이름이나 제목 형식이 바뀌었는지 확인)");
+  const numbers = new Map(byNumber);
+  for (const { github, id } of issues.values()) {
+    if (github && !numbers.has(github)) numbers.set(github, id);
+  }
+  for (const [id, entry] of Object.entries(list.issues ?? {})) {
+    if (!Object.hasOwn(entry, "github")) continue;
+    if (!Number.isSafeInteger(entry.github) || entry.github <= 0 || !LANE_ID.test(id)) throw new Error(`${id}: 유효한 이슈 ID와 양의 정수 github 번호 필요`);
+    const github = String(entry.github);
+    const existing = issues.get(id);
+    const owner = numbers.get(github);
+    if ((id.startsWith("GH-") && id !== `GH-${github}`) || (existing?.github && existing.github !== github) || (owner && owner !== id && existing?.github !== github)) {
+      throw new Error(`${id}: GitHub #${github} 매핑 충돌 (${owner ?? existing?.github ?? id})`);
+    }
+    if (!existing) {
+      if (!CATALOG_ID.test(id) || typeof entry.title !== "string" || !entry.title.trim()) throw new Error(`${id}: 카탈로그 이슈 ID와 title 필요`);
+      issues.set(id, {
+        id, title: entry.title, doc: null, body: `### ${id}. ${entry.title}\n\nGitHub #${github}`,
+        line: "", state: "", met: 0, total: 0, said: false, mapped: false, days: 0, github,
+      });
+    } else {
+      existing.github = github;
+    }
+    if (!owner) numbers.set(github, id);
+    if (!byNumber.has(github)) byNumber.set(github, id);
+  }
+  if (!issues.size) throw new Error("이슈를 찾지 못함 (문서 형식 또는 카탈로그 확인)");
 
+  const githubStates = list.githubStates === undefined ? {} : list.githubStates;
+  if (!githubStates || typeof githubStates !== "object" || Array.isArray(githubStates)) throw new Error("githubStates 객체 필요");
+  for (const [number, state] of Object.entries(githubStates)) {
+    if (!/^[1-9]\d*$/.test(number) || !Number.isSafeInteger(Number(number)) || (state !== "OPEN" && state !== "CLOSED")) throw new Error(`githubStates: GitHub #${number} 번호 또는 상태 오류`);
+  }
+
+  const cmpPaths = new Map(paths.map((p) => p.match(CMP_DOC)).filter(Boolean).map(([path, id]) => [id, path]));
+  const dependency = (id) => issues.has(id) || !id.startsWith("GH-") ? id : byNumber.get(id.slice(3)) ?? id;
   for (const it of [...issues.values()]) {
     const e = list.issues?.[it.id];
-    it.done = it.said || it.mapped;
+    it.githubState = githubStates[it.github];
+    it.awaitingGithubState = Boolean(e?.github && !it.githubState);
+    it.done = it.githubState === "CLOSED" || (!it.githubState && !it.awaitingGithubState && (it.said || it.mapped));
     it.listed = Boolean(e);
     it.outside = list.outside?.[it.id];
-    for (const k of KINDS) it[k] = flat(e?.[k]);
+    for (const k of KINDS) it[k] = flat(e?.[k]).map(dependency);
+    // CMP 원문과 체크 수는 표시용이다. 조각으로 나누기 전의 직접 의존만 대조한다.
+    if (!it.doc && cmpPaths.has(it.id)) {
+      it.body = get(cmpPaths.get(it.id)).trim();
+      Object.assign(it, checkboxCounts(it.body));
+      it.cmpLine = it.body.match(/^선행 항목 ·.*$/m)?.[0] ?? "";
+      it.cmpHard = it.hard.filter((d) => /^CMP-\d{2}$/.test(d));
+    }
     it.scope = flat(e?.scope);
     it.note = e?.note;
-    it.blocked = e?.blocked && flat(e.blocked).join(" / ");
+    it.blocked = [
+      ...flat(e?.blocked),
+      ...(it.awaitingGithubState ? [`githubStates에 GitHub #${it.github} 상태 없음`] : []),
+    ].join(" / ") || undefined;
     it.days ||= DAYS[e?.size] ?? 0;
+    if (e?.github && !it.days && !it.doc) it.days = DAYS.M;
     const parts = Object.entries(e?.parts ?? {});
     for (const [letter, p] of parts) {
+      if (!/^[a-z]$/.test(letter)) throw new Error(`${it.id}: 유효하지 않은 조각 ID ${letter}`);
       const id = it.id + letter;
       issues.set(id, {
         id, of: it.id, title: p.title, doc: null, github: it.github, line: "", state: "", listed: true, blocked: it.blocked, note: [it.note, p.note].filter(Boolean).join(" ") || undefined,
+        githubState: it.githubState, awaitingGithubState: it.awaitingGithubState,
         body: `### ${id}. ${p.title}\n\n${it.id}의 조각이다. 이 제목에 드는 작업만 하고, 나머지는 아래 원문의 다른 조각에 맡긴다. 아직 정해지지 않은 값이 필요한 부분은 남겨 결과 문서에 적는다. 그 결정은 ${it.id}을(를) 닫을 때 확인한다. 수용 기준 체크와 "- 상태:" 행은 조각이 모두 끝난 뒤 ${it.id}에서 고친다.\n끝나면 ${LIST}의 ${it.id} → parts → ${letter}에 "done": true를 적는다.\n\n${it.body}`,
         met: p.done ? 1 : 0, total: 1, done: Boolean(p.done) || it.done, days: DAYS[p.size] ?? DAYS.M,
         hard: [...it.hard, ...(p.after ?? []).map((l) => it.id + l)], partial: [], soft: [...it.partial, ...it.soft], scope: flat(p.scope),
@@ -128,10 +184,23 @@ export function collect(paths, read) {
       Object.assign(it, { hard: [...new Set([...it.hard, ...it.partial, ...it.parts])], partial: [], days: DAYS.S });
     }
   }
+  for (const it of issues.values()) {
+    const unknown = KINDS.flatMap((k) => it[k]).filter((id) => !issues.has(id));
+    if (unknown.length) it.blocked = [it.blocked, `등록되지 않은 선행 이슈: ${[...new Set(unknown)].join(", ")}`].filter(Boolean).join(" / ");
+  }
   return { issues, list, status, byNumber };
 }
 
-const walk = (root) => readdirSync(join(root, "docs/prd")).map((f) => `docs/prd/${f}`);
+function walk(root) {
+  const paths = readdirSync(join(root, "docs/prd")).map((f) => `docs/prd/${f}`);
+  const dir = "docs/prd/remote-features";
+  try {
+    return paths.concat(readdirSync(join(root, dir)).map((f) => `${dir}/${f}`).filter((p) => CMP_DOC.test(p)));
+  } catch (e) {
+    if (e.code === "ENOENT") return paths;
+    throw e;
+  }
+}
 export function parse(root) {
   return collect(walk(root), (p) => {
     try {
@@ -144,7 +213,7 @@ export function parse(root) {
 }
 
 /** 끝난 것으로 적혔지만 매핑 표에는 아직 반영되지 않은 이슈. */
-export const unmapped = (issues) => [...issues.values()].filter((i) => i.said && !i.mapped && i.doc && i.github).map((i) => i.id);
+export const unmapped = (issues) => [...issues.values()].filter((i) => i.said && !i.mapped && i.doc && i.github && !i.githubState).map((i) => i.id);
 /** 열려 있지만 목록에 없어 배정할 수 없는 이슈. */
 export const unlisted = (issues) => [...issues.values()].filter((i) => !i.done && !i.listed && !i.outside).map((i) => i.id);
 
@@ -158,8 +227,14 @@ export function problems({ issues, list, byNumber }) {
       out.push(`${id}: 이슈 문서와 매핑 표에 없는 이슈`);
       continue;
     }
-    for (const k of KINDS) for (const d of flat(e[k])) if (!issues.has(d) && !byNumber.has(d.slice(3))) out.push(`${id}: 없는 이슈 ${d}에 의존`);
+    for (const d of KINDS.flatMap((k) => it[k])) if (!issues.has(d)) out.push(`${id}: 없는 이슈 ${d}에 의존`);
     for (const p of Object.values(e.parts ?? {})) for (const l of p.after ?? []) if (!e.parts[l]) out.push(`${id}: 없는 조각 ${l} 뒤로 적힘`);
+    if (it.cmpHard) {
+      if (!it.cmpLine) out.push(`${id}: '선행 항목 ·' 행이 없음`);
+      const links = new Set([...it.cmpLine.matchAll(/\]\((?:\.\/)?(CMP-\d{2})\.md\)/g)].map((m) => m[1]));
+      for (const d of links) if (!it.cmpHard.includes(d)) out.push(`${id}: 선행 항목 ${d}이(가) ${LIST}의 hard에 없음`);
+      for (const d of it.cmpHard) if (!links.has(d)) out.push(`${id}: ${d} 선행 항목 링크가 없음`);
+    }
     if (it.done) continue;
     if (!it.days) out.push(`${id}: 크기(S·M·L)를 알 수 없음`);
     if (!it.doc) continue;
@@ -167,9 +242,9 @@ export function problems({ issues, list, byNumber }) {
     if (!it.total) out.push(`${id}: 수용 기준 체크박스가 없음`);
     // "문서"라고 적은 것은 정말 문서에 있어야 하고, 문서의 의존은 빠짐없이 목록에 있어야 한다.
     const row = cited(it.line, id, byNumber);
-    const listed = KINDS.flatMap((k) => flat(e[k]));
+    const listed = KINDS.flatMap((k) => it[k]);
     for (const d of row) if (!listed.includes(d) && !issues.get(d)?.done && issues.has(d)) out.push(`${id}: 의존 행의 ${d}이(가) ${LIST}에 없음`);
-    for (const d of KINDS.flatMap((k) => e[k]?.[CITED] ?? [])) if (!row.includes(d)) out.push(`${id}: ${d}을(를) "${CITED}"의 의존이라고 적었지만 의존 행에 없음. 짐작이면 "${GUESS}"에 적을 것`);
+    for (const d of KINDS.flatMap((k) => e[k]?.[CITED] ?? [])) if (!row.includes(d) && !(d.startsWith("GH-") && row.includes(byNumber.get(d.slice(3))))) out.push(`${id}: ${d}을(를) "${CITED}"의 의존이라고 적었지만 의존 행에 없음. 짐작이면 "${GUESS}"에 적을 것`);
     if (e.blocked?.[CITED] && !it.state.includes("차단")) out.push(`${id}: 상태 행에 차단이 없는데 blocked가 남아 있음`);
     for (const s of [e, ...Object.values(e.parts ?? {})].flatMap((x) => x.scope?.[CITED] ?? [])) {
       const file = s.split("#")[0];
@@ -177,9 +252,13 @@ export function problems({ issues, list, byNumber }) {
       if (![file, name, name.match(/^PRD-(?:\d|rest)/)?.[0]].some((w) => w && it.body.includes(w))) out.push(`${id}: ${s}을(를) "${CITED}"의 범위라고 적었지만 이슈 원문에 없음. 짐작이면 "${GUESS}"에 적을 것`);
     }
   }
-  for (const it of issues.values()) if (it.doc && !it.mapped && finished(it.state) && it.met < it.total) out.push(`${it.id}: '상태' 행은 완료인데 수용 기준이 ${it.met}/${it.total}`);
+  for (const it of issues.values()) if (it.doc && !it.mapped && !it.githubState && finished(it.state) && it.met < it.total) out.push(`${it.id}: '상태' 행은 완료인데 수용 기준이 ${it.met}/${it.total}`);
   for (const id of Object.keys(list.outside ?? {})) if (!issues.has(id)) out.push(`${id}: outside에 있지만 이슈 문서와 매핑 표에 없음`);
-  for (const it of issues.values()) if (it.doc && it.said && !it.of) for (const d of [...it.hard, ...it.partial]) if (issues.has(d) && !issues.get(d).done) out.push(`${it.id}: 완료로 표시됐지만 선행 ${d}가 미완`);
+  for (const it of issues.values()) {
+    const closedParent = CATALOG_ID.test(it.id) && it.listed && it.githubState === "CLOSED";
+    if (!it.done || it.of || !(closedParent || (it.doc && it.said))) continue;
+    for (const d of [...it.hard, ...it.partial]) if (issues.has(d) && !issues.get(d).done) out.push(`${it.id}: 완료로 표시됐지만 선행 ${d}가 미완`);
+  }
 
   const state = new Map();
   const visit = (id, path) => {
@@ -203,11 +282,11 @@ export function lacks(issues, it, done = (id) => issues.get(id)?.done) {
 const mark = (issues, id) => `${id}${issues.get(id)?.done ? " 완료" : " 미완"}`;
 
 function main([cmd, arg]) {
-  const { issues, list } = parse(resolve(fileURLToPath(import.meta.url), "../../.."));
+  const { issues, list, byNumber } = parse(resolve(fileURLToPath(import.meta.url), "../../.."));
   if (cmd === "status") {
     const all = [...issues.values()].filter((i) => !i.outside);
     const open = all.filter((i) => !i.done);
-    const row = (i) => `  ${i.id}${i.doc && !i.parts ? ` (${i.met}/${i.total})` : ""} ${i.title}`;
+    const row = (i) => `  ${i.id}${(i.doc || i.cmpHard) && !i.parts ? ` (${i.met}/${i.total})` : ""} ${i.title}`;
     console.log(`열린 이슈와 조각 ${open.length}`);
     console.log("\n착수 가능:");
     for (const i of open.filter((x) => x.listed && !lacks(issues, x).length)) {
@@ -222,12 +301,15 @@ function main([cmd, arg]) {
     if (unmapped(issues).length) console.log(`\n이슈 문서에는 완료인데 매핑 표(M*-issue-map.md)에 반영되지 않음: ${unmapped(issues).join(", ")}`);
     return 0;
   }
-  const it = cmd === "show" && issues.get(canonical(arg));
+  const id = canonical(arg);
+  const it = cmd === "show" && (issues.get(id) ?? (id.startsWith("GH-") && issues.get(byNumber.get(id.slice(3)))));
   if (it) {
     const waits = [...it.hard, ...it.partial];
     const e = list.issues?.[it.of ?? it.id];
     const from = (x) => [CITED, GUESS].flatMap((k) => (x?.[k]?.length ? `${x[k].join(", ")} (${k})` : [])).join("; ");
     console.log(it.body);
+    if (it.cmpHard) console.log(`\n수용 기준 ${it.met}/${it.total}`);
+    if (it.githubState) console.log(`\nGitHub #${it.github}: ${it.githubState} (${LIST} 스냅샷)`);
     console.log(`\n선행: ${waits.map((d) => mark(issues, d)).join(", ") || "없음"}`);
     console.log(`이 이슈를 기다리는 이슈: ${[...issues.values()].filter((i) => i.hard.includes(it.id) || i.partial.includes(it.id)).map((i) => i.id).join(", ") || "없음"}`);
     console.log(`\n${LIST}에 적은 것과 출처:`);

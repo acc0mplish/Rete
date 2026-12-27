@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { collect, ISSUE_DOC, LIST, MAP_DOC, problems } from "./issues.mjs";
+import { collect, CMP_DOC, ISSUE_DOC, LIST, MAP_DOC, problems } from "./issues.mjs";
 import * as scopes from "./scopes.mjs";
 
 /** 셸을 거치지 않고 실행한다. 파일 이름에 무엇이 들어 있어도 명령으로 해석되지 않는다. */
@@ -198,21 +198,24 @@ function wire({ root, base, files, now, before }) {
     }
   }
 
-  // b"airhand…" 문자열은 ALPN, Noise prologue, 페어링, 키 파생에 쓰인다.
-  const literal = /b"(airhand[^"]*)"/g;
+  // 두 이름의 wire 문자열을 검사한다. 예전 체크아웃도 검사할 수 있어야 한다.
+  const literal = /b"((?:airhand|rete)[^"]*)"/g;
   const src = files.filter((f) => /^crates\/[^/]+\/src\/.*\.rs$/.test(f));
   const kept = new Set(src.flatMap((f) => [...now(f).matchAll(literal)].map((m) => m[1])));
   for (const f of src) {
     for (const [, s] of before(f).matchAll(literal)) if (!kept.has(s)) out.push(`${f}: 동결된 wire 문자열 b"${s}"이(가) 사라짐`);
-    if (!f.startsWith("crates/airhand-proto/")) continue;
+    const proto = f.match(/^crates\/(airhand|rete)-proto\//);
+    if (!proto) continue;
     const after = fields(now(f));
-    for (const [name, n] of fields(before(f))) if (after.has(name) && after.get(name) !== n) out.push(`${f}: ${name}의 필드 번호가 ${n}에서 ${after.get(name)}(으)로 바뀜. append만 허용한다(PRD-2 8장)`);
+    const previousPath = f.replace(proto[0], proto[1] === "airhand" ? "crates/rete-proto/" : "crates/airhand-proto/");
+    for (const [name, n] of fields(before(f) || before(previousPath))) if (after.has(name) && after.get(name) !== n) out.push(`${f}: ${name}의 필드 번호가 ${n}에서 ${after.get(name)}(으)로 바뀜. append만 허용한다(PRD-2 8장)`);
   }
   return [...new Set(out)];
 }
 
-/** 개명 게이트(M2-06)를 통과하면 이 검사를 지운다. 저장소 주소(acc0mplish/Rete)는 식별자가 아니다. 이미 있던 줄은 세지 않는다. */
+/** Cargo 작업 공간에 개명이 반영되기 전의 체크아웃에만 적용한다. */
 function names({ files, now, before }) {
+  if (/^\s*"crates\/rete-proto"\s*,?\s*$/m.test(now("Cargo.toml"))) return [];
   const id = /(?<![\w/])rete(?:[-_./][a-z0-9]|[A-Z]|::|;|"|')|\bRETE_[A-Z]|\bRete[A-Z]\w/;
   const text = (l) => !/^\s*(\/\/|\/\*|\*|#(?!\[)|<!--)/.test(l) && /(?<!acc0mplish\/)\bRete\b/.test(l);
   const out = [];
@@ -266,7 +269,7 @@ export const CHECKS = [
   { id: "gates", rule: "docs/ci/CI_GATES.md: CI와 같은 검사(PRD 정합, 인벤토리, 매니페스트, 문자열)", run: gates },
   { id: "issues", rule: `${LIST}: 의존과 쓰기 범위가 이슈 문서와 맞음`, run: issueList },
   { id: "wire", rule: "PRD-2 8장·부록 D 번호와 필드 순서, PRD-1 0장 1항 wire 문자열 동결", run: wire },
-  { id: "names", rule: "PRD-1 0장 1항: 개명 게이트 전 식별자는 airhand", run: names },
+  { id: "names", rule: "PRD-1 0장 1항: 개명 전 작업 공간에서 Rete 식별자 사용 금지", run: names },
   { id: "tests", rule: "하네스 규칙: 테스트를 이유 없이 끄거나 지우지 않음", run: kept },
 ];
 
@@ -278,7 +281,7 @@ export function quick(root, base) {
   // 목록이 가리키는 절까지 기준 커밋에서 읽어야 하므로 docs/prd는 통째로 읽는다.
   const paths = [...new Set([...git(root, "ls-tree", "-r", "--name-only", "-z", base, "--", "docs/prd").split("\0"), ...git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "docs/prd").split("\0")])].filter(Boolean);
   const before = snapshot(root, base, [...new Set([...files, ...paths, LIST])]);
-  const ctx = { root, base, files, paths: paths.filter((p) => ISSUE_DOC.test(p) || MAP_DOC.test(p)), now: read, before };
+  const ctx = { root, base, files, paths: paths.filter((p) => ISSUE_DOC.test(p) || MAP_DOC.test(p) || CMP_DOC.test(p)), now: read, before };
   return CHECKS.map(({ id, rule, run: check }) => {
     try {
       return { id, rule, fails: check(ctx) };

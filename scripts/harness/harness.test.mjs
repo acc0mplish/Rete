@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after, beforeEach } from "node:test";
 import { fileURLToPath } from "node:url";
-import { python, quick, repoRoot, run } from "./checks.mjs";
+import { CHECKS, now, python, quick, repoRoot, run } from "./checks.mjs";
 import { canonical, collect, LIST, parse, problems, unlisted, unmapped } from "./issues.mjs";
 import { SUITES, triggered } from "./verify.mjs";
 import { DOC, MAP, SNAPSHOT, writeIssues } from "./fixture.mjs";
@@ -139,6 +139,33 @@ test("wire: 동결된 ALPN을 바꾸면 잡고, 다른 파일로 옮기면 통�
   passes("wire");
 });
 
+test("wire와 names: 현재 Rete 트리에서 식별자는 허용하고 필드 번호와 ALPN 변경은 잡는다", () => {
+  const currentRoot = repoRoot(here);
+  const handshake = HANDSHAKE.replace("airhand", "rete");
+  const lib = "crates/rete-proto/src/lib.rs";
+  const before = (f) => now(currentRoot, f);
+  const changes = new Map([
+    [handshake, before(handshake).replace('#[cbor(n(1), with = "minicbor::bytes")]\n    pub pake:', '#[cbor(n(9), with = "minicbor::bytes")]\n    pub pake:')],
+    [lib, before(lib).replace('b"rete/1"', 'b"rete/2"') + "\nuse rete::Module;\n"],
+  ]);
+  const runCheck = (id, read) => CHECKS.find((c) => c.id === id).run({
+    root: currentRoot, base: "HEAD", files: [...changes.keys()], before, now: read,
+  });
+  assert.deepEqual(runCheck("wire", before), []);
+  const read = (f) => changes.get(f) ?? before(f);
+  assert.deepEqual(runCheck("names", read), []);
+  const fails = runCheck("wire", read).join("\n");
+  assert.match(fails, /HandshakeInit\.pake의 필드 번호가 1에서 9/);
+  assert.match(fails, /b"rete\/1"/);
+});
+
+test("wire: 프로토콜 소스 경로를 개명해도 기존 필드 번호 변경을 잡는다", () => {
+  const renamed = HANDSHAKE.replace("airhand", "rete");
+  add(renamed, read(HANDSHAKE).replace("#[cbor(n(1),", "#[cbor(n(9),"));
+  rmSync(join(root, HANDSHAKE));
+  caught("wire", /crates\/rete-proto\/src\/handshake\.rs: HandshakeInit\.pake의 필드 번호가 1에서 9/);
+});
+
 test("names: 게이트 전 rete 식별자를 잡고 저장소 주소와 이미 있던 줄은 통과시킨다", () => {
   add("crates/rete-module/Cargo.toml", '[package]\nname = "rete-module"\n');
   caught("names", /crates\/rete-module\/Cargo\.toml/);
@@ -213,9 +240,11 @@ test("verify: 바뀐 파일이 그 파일을 쓰는 테스트 묶음을 모두 �
     "scripts/ci/check_identity_single_source.py": ["ci-gates", "python", "scripts"],
     "scripts/string_guard.py": ["python"],
     "crates/airhand-module/scripts/m0_17_harness.py": ["python", "rust"],
+    "crates/rete-module/scripts/m0_17_harness.py": ["python", "rust"],
     "client/build-identity.json": ["python", "scripts", ...platforms],
     "scripts/mobile/white-label-config.mjs": ["scripts", "web", "android", "ios"],
     "crates/airhand-proto/src/lib.rs": ["link-wire-only", ...platforms],
+    "crates/rete-proto/src/lib.rs": ["link-wire-only", ...platforms],
     "server/src/main.rs": ["rust"],
     "scripts/harness/verify.mjs": ["harness"],
   };
@@ -224,6 +253,7 @@ test("verify: 바뀐 파일이 그 파일을 쓰는 테스트 묶음을 모두 �
   // CI가 돌리는 cargo 명령과 같은 명령이어야 한다.
   const ci = readFileSync(join(repoRoot(here), ".github/workflows/ci.yml"), "utf8");
   for (const [name, , , cmd] of SUITES) if (cmd[0] === "cargo") assert.ok(ci.split("\n").some((l) => /cargo test/.test(l) && cmd.every((a) => l.includes(a))), name);
+  assert.ok(SUITES.find(([name]) => name === "android")[3].includes("-Prete.abis=x86_64"));
 });
 
 test("tests: 이름을 바꿔 돌지 않게 된 파이썬 테스트를 잡는다", () => {

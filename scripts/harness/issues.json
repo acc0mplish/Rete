@@ -1,20 +1,20 @@
 {
-  "about": "이슈별 의존과 쓰기 범위. 이슈 원문과 완료 상태는 docs/prd의 이슈 문서와 매핑 표에서 읽으므로 여기에 옮겨 적지 않는다. \"문서\"에는 이슈의 의존 행이나 원문에 있는 것만, \"추정\"에는 코드 구조를 보고 짐작한 것을 적는다. 추정이 틀리면 그 이슈를 맡은 작업에서 자기 항목을 고친다. hard는 먼저 끝나야 하는 이슈, partial은 끝나기 전에도 시작할 수 있지만 완료로 표시할 수는 없는 이슈, soft는 순서와 상관없이 맞춰 볼 이슈다. blocked는 사용자가 정해야 시작할 수 있는 이유이며, 정해지면 지운다. parts는 큰 이슈를 동시에 맡길 수 있게 나눈 조각이고 after는 먼저 끝나야 하는 조각이다. 범위는 '/'로 끝나면 폴더, '#' 뒤는 문서의 절, '/' 하나면 저장소 전체다. 범위가 겹치는 이슈는 동시에 시작할 수 없다. 자기 이슈의 절, 이 파일의 자기 항목, docs/prd/<ID>-result.md는 적지 않아도 쓸 수 있다.",
+  "about": "이슈별 의존과 쓰기 범위. 문서와 매핑 표에 GitHub 상태 스냅샷을 결합한다. githubStates는 sync-github.mjs로 갱신한다. CMP 및 GH 항목은 GitHub 번호와 제목을 명시한다. \"문서\"에는 이슈의 의존 행이나 원문에 있는 것만, \"추정\"에는 코드 구조를 보고 짐작한 것을 적는다. 추정이 틀리면 그 이슈를 맡은 작업에서 자기 항목을 고친다. hard는 먼저 끝나야 하는 이슈, partial은 끝나기 전에도 시작할 수 있지만 완료로 표시할 수는 없는 이슈, soft는 순서와 상관없이 맞춰 볼 이슈다. blocked는 사용자가 정해야 시작할 수 있는 이유이며, 정해지면 지운다. parts는 큰 이슈를 동시에 맡길 수 있게 나눈 조각이고 after는 먼저 끝나야 하는 조각이다. 범위는 '/'로 끝나면 폴더, '#' 뒤는 문서의 절, '/' 하나면 저장소 전체다. 범위가 겹치는 이슈는 동시에 시작할 수 없다. 자기 이슈의 절, 이 파일의 자기 항목, docs/prd/<ID>-result.md는 적지 않아도 쓸 수 있다.",
   "generated": [
     {
-      "run": "crates/airhand-module/scripts/generate_seed_manifests.py",
+      "run": "crates/rete-module/scripts/generate_seed_manifests.py",
       "files": [
-        "crates/airhand-module/seeds/manifests.json",
-        "crates/airhand-module/src/manifest/seeds.rs",
+        "crates/rete-module/seeds/manifests.json",
+        "crates/rete-module/src/manifest/seeds.rs",
         "docs/prd/M0-04-seed-sources.md"
       ]
     },
     {
-      "run": "crates/airhand-module/scripts/generate_registry_bindings.py",
+      "run": "crates/rete-module/scripts/generate_registry_bindings.py",
       "files": [
-        "crates/airhand-module/src/registry/generated.rs",
+        "crates/rete-module/src/registry/generated.rs",
         "client/src/generated/moduleRegistry.ts",
-        "android/app/src/main/java/app/airhand/android/module/RegistryBindings.kt",
+        "android/app/src/main/java/app/rete/android/module/RegistryBindings.kt",
         "ios/Shared/ModuleRegistryBindings.swift"
       ]
     },
@@ -27,8 +27,8 @@
   ],
   "shared": {
     "docs/prd/gen_inventory.py": "새 식별자의 소유 선언을 더하는 곳. 텍스트로 합친다",
-    "crates/airhand-module/scripts/generate_seed_manifests.py": "매니페스트 값을 더하는 곳. 텍스트로 합친다",
-    "crates/airhand-module/Cargo.toml": "여러 이슈가 의존성을 더하는 곳. 텍스트로 합친다",
+    "crates/rete-module/scripts/generate_seed_manifests.py": "매니페스트 값을 더하는 곳. 텍스트로 합친다",
+    "crates/rete-module/Cargo.toml": "여러 이슈가 의존성을 더하는 곳. 텍스트로 합친다",
     "Cargo.lock": "생성물. 충돌하면 cargo로 다시 만든다",
     "web/Cargo.lock": "생성물. 충돌하면 cargo로 다시 만든다",
     "client/src-tauri/Cargo.lock": "생성물. 충돌하면 cargo로 다시 만든다",
@@ -39,7 +39,9 @@
     "GH-35": "구현은 끝났고 결정 제안을 받아들일지 사용자가 정해야 함",
     "GH-37": "errata를 추적하는 이슈",
     "GH-38": "M0 Epic",
-    "GH-39": "저장소 전체의 중국어를 지우는 별도 트랙. 소유자가 따로 있음"
+    "GH-39": "저장소 전체의 중국어를 지우는 별도 트랙. 소유자가 따로 있음",
+    "GH-40": "M2 자식 이슈 인덱스 Epic",
+    "GH-54": "비교표 기반 기능 추가 계획 Epic"
   },
   "issues": {
     "M2-E01": {
@@ -66,10 +68,10 @@
           "docs/prd/M1-gate-report.md"
         ],
         "추정": [
-          "crates/airhand-module/src/pilot.rs",
-          "crates/airhand-module/tests/pilot.rs",
-          "crates/airhand-module/scripts/m0_17_harness.py",
-          "crates/airhand-link/src/files/",
+          "crates/rete-module/src/pilot.rs",
+          "crates/rete-module/tests/pilot.rs",
+          "crates/rete-module/scripts/m0_17_harness.py",
+          "crates/rete-link/src/files/",
           "client/src/lib/file-protocol.ts",
           "client/src/modules/",
           "client/tests/module-chunks.test.ts"
@@ -90,7 +92,7 @@
       },
       "scope": {
         "추정": [
-          "crates/airhand-module/",
+          "crates/rete-module/",
           "client/src/modules/"
         ]
       },
@@ -128,7 +130,7 @@
           "size": "M",
           "scope": {
             "추정": [
-              "crates/airhand-mobile/",
+              "crates/rete-mobile/",
               "android/",
               "ios/",
               "web/src/"
@@ -150,7 +152,7 @@
       },
       "scope": {
         "추정": [
-          "crates/airhand-module/",
+          "crates/rete-module/",
           "docs/prd/PRD-1-module-foundation.md#7"
         ]
       },
@@ -161,10 +163,10 @@
           "size": "M",
           "scope": {
             "추정": [
-              "crates/airhand-module/src/manifest/",
-              "crates/airhand-module/src/migration/",
-              "crates/airhand-module/tests/manifest_signature.rs",
-              "crates/airhand-module/tests/migration.rs",
+              "crates/rete-module/src/manifest/",
+              "crates/rete-module/src/migration/",
+              "crates/rete-module/tests/manifest_signature.rs",
+              "crates/rete-module/tests/migration.rs",
               "docs/prd/PRD-1-module-foundation.md#7"
             ]
           }
@@ -174,11 +176,11 @@
           "size": "M",
           "scope": {
             "문서": [
-              "crates/airhand-module/src/lifecycle.rs",
+              "crates/rete-module/src/lifecycle.rs",
               "client/src-tauri/src/host/lifecycle.rs"
             ],
             "추정": [
-              "crates/airhand-module/tests/lifecycle_hooks.rs",
+              "crates/rete-module/tests/lifecycle_hooks.rs",
               "client/src-tauri/src/uninstall.rs",
               "client/src-tauri/src/winsvc/",
               "client/src-tauri/windows/",
@@ -210,8 +212,8 @@
       },
       "scope": {
         "추정": [
-          "crates/airhand-link/tests/",
-          "crates/airhand-module/tests/advertisement.rs"
+          "crates/rete-link/tests/",
+          "crates/rete-module/tests/advertisement.rs"
         ]
       },
       "parts": {
@@ -220,8 +222,8 @@
           "size": "M",
           "scope": {
             "추정": [
-              "crates/airhand-link/tests/capability_matrix.rs",
-              "crates/airhand-module/tests/advertisement.rs"
+              "crates/rete-link/tests/capability_matrix.rs",
+              "crates/rete-module/tests/advertisement.rs"
             ]
           }
         },
@@ -230,8 +232,8 @@
           "size": "M",
           "scope": {
             "추정": [
-              "crates/airhand-link/tests/module_requests.rs",
-              "crates/airhand-link/tests/standalone.rs"
+              "crates/rete-link/tests/module_requests.rs",
+              "crates/rete-link/tests/standalone.rs"
             ]
           }
         }
@@ -258,7 +260,7 @@
           "scripts/ci/"
         ]
       },
-      "note": "구조는 현재 airhand 값으로 완성하고 값은 M2-06에서 바꾼다. 매핑 표 3장은 M2-E01과 병행할 수 있다고 적었다. 검사기는 폴더를 직접 훑으므로 게이트로 올릴 때 .lanes를 제외 폴더에 더해야 작업 중인 원래 폴더에서도 통과한다.",
+      "note": "개명 후에는 빌드 신원 단일 출처와 이전 설치 호환성을 함께 확인한다. 검사기에서 .lanes 작업 폴더는 제외한다.",
       "parts": {
         "a": {
           "title": "신원 스키마, 데스크톱 소비 지점, BASE_* 정리",
@@ -269,13 +271,13 @@
               "client/scripts/build-identity.mjs",
               "client/scripts/white-label-tauri.mjs",
               "client/src-tauri/build.rs",
-              "crates/airhand-module/src/entitlement/white_label.rs"
+              "crates/rete-module/src/entitlement/white_label.rs"
             ],
             "추정": [
-              "crates/airhand-module/src/entitlement/build_identity.rs",
-              "crates/airhand-entitlement/",
-              "crates/airhand-module/tests/build_identity.rs",
-              "crates/airhand-module/tests/white_label.rs",
+              "crates/rete-module/src/entitlement/build_identity.rs",
+              "crates/rete-entitlement/",
+              "crates/rete-module/tests/build_identity.rs",
+              "crates/rete-module/tests/white_label.rs",
               "client/src-tauri/src/config.rs",
               "client/src-tauri/src/config/build_info.rs",
               "client/src-tauri/tauri.conf.json",
@@ -302,7 +304,7 @@
             "추정": [
               "android/app/build.gradle.kts",
               "android/app/src/main/",
-              "ios/Airhand/",
+              "ios/Rete/",
               "ios/scripts/",
               "ios/Shared/",
               "web/src/auth.rs",
@@ -352,7 +354,7 @@
           "/"
         ]
       },
-      "note": "저장소 전체를 고치므로 다른 이슈와 함께 돌릴 수 없다. 원문이 적은 순서대로 나눠 여러 번 합친다. scripts/harness/checks.mjs의 names 검사는 개명 전 규칙이라 마지막 조각에서 사용자 승인을 받아 지운다."
+      "note": "개명은 완료됐다. 재개 시 저장소 전체 범위를 단독 배정하고 동결된 wire 식별자를 유지한다. names 검사는 개명 전 작업 공간에서만 적용한다."
     },
     "M2-07": {
       "hard": {
@@ -377,12 +379,12 @@
               "server/src/db_migrate.rs",
               "server/tests/db_migrate_cli.rs",
               "server/DB_MIGRATION.md",
-              "crates/airhand-audit/src/migrate.rs",
-              "crates/airhand-audit/tests/migration.rs"
+              "crates/rete-audit/src/migrate.rs",
+              "crates/rete-audit/tests/migration.rs"
             ],
             "추정": [
               "server/",
-              "crates/airhand-audit/"
+              "crates/rete-audit/"
             ]
           }
         },
@@ -404,9 +406,9 @@
           "size": "M",
           "scope": {
             "추정": [
-              "crates/airhand-link/src/",
-              "crates/airhand-approval/",
-              "crates/airhand-entitlement/",
+              "crates/rete-link/src/",
+              "crates/rete-approval/",
+              "crates/rete-entitlement/",
               "web/src/"
             ]
           }
@@ -453,13 +455,13 @@
           "size": "M",
           "scope": {
             "문서": [
-              "crates/airhand-module/seeds/profile_matrix.json"
+              "crates/rete-module/seeds/profile_matrix.json"
             ],
             "추정": [
-              "crates/airhand-module/scripts/generate_profile_matrix.py",
-              "crates/airhand-module/scripts/m0_17_harness.py",
-              "crates/airhand-module/scripts/test_m0_17_harness.py",
-              "crates/airhand-module/tests/profile_matrix.rs",
+              "crates/rete-module/scripts/generate_profile_matrix.py",
+              "crates/rete-module/scripts/m0_17_harness.py",
+              "crates/rete-module/scripts/test_m0_17_harness.py",
+              "crates/rete-module/tests/profile_matrix.rs",
               "scripts/ci/run_profile_matrix.py",
               "scripts/ci/run_matrix_cell.py",
               ".github/workflows/ci.yml"
@@ -527,14 +529,14 @@
           "scope": {
             "문서": [
               "client/src-tauri/src/update/",
-              "android/app/src/main/java/app/airhand/android/core/Update.kt",
-              "android/app/src/main/java/app/airhand/android/core/UpdateManifest.kt",
-              "ios/Airhand/Core/Updater.swift"
+              "android/app/src/main/java/app/rete/android/core/Update.kt",
+              "android/app/src/main/java/app/rete/android/core/UpdateManifest.kt",
+              "ios/Rete/Core/Updater.swift"
             ],
             "추정": [
               "android/app/src/test/",
               "ios/Tests/UpdateTests.swift",
-              "crates/airhand-module/src/entitlement/update.rs"
+              "crates/rete-module/src/entitlement/update.rs"
             ]
           }
         }
@@ -619,10 +621,10 @@
       "size": "L",
       "scope": {
         "추정": [
-          "crates/airhand-module/src/entitlement/hooks.rs",
-          "crates/airhand-module/src/entitlement/token.rs",
-          "crates/airhand-module/tests/entitlement.rs",
-          "crates/airhand-module/tests/entitlement_hooks.rs",
+          "crates/rete-module/src/entitlement/hooks.rs",
+          "crates/rete-module/src/entitlement/token.rs",
+          "crates/rete-module/tests/entitlement.rs",
+          "crates/rete-module/tests/entitlement_hooks.rs",
           "client/src-tauri/src/entitlement.rs",
           "client/src/lib/entitlement.ts",
           "client/src/lib/branding.ts",
@@ -631,6 +633,1182 @@
         ]
       },
       "note": "M4 이슈다. 남은 일은 docs/prd/M4-entitlement-design.md 7장에 있다. 가격, 발급 서비스, 키 보관, 화이트라벨 지원 범위는 사용자 결정이라 건드리지 않는다. 신원 설정과 white_label.rs는 M2-05와 맞춘다."
+    },
+    "GH-40": {
+      "github": 40,
+      "title": "[Epic] M2 확산 — PRD 이슈 분해",
+      "scope": {
+        "문서": [
+          "docs/prd/M2-issue-map.md"
+        ]
+      }
+    },
+    "GH-54": {
+      "github": 54,
+      "title": "[Epic] Rete 비교표 기반 기능 추가 계획",
+      "scope": {
+        "문서": [
+          "docs/prd/remote-features/README.md"
+        ]
+      }
+    },
+    "CMP-01": {
+      "github": 60,
+      "title": "설치본별 실행 가능 기능과 제한 사유 표시",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-07",
+          "M2-02",
+          "M2-04"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "crates/rete-module/src/profile.rs",
+          "client/src-tauri/src/status.rs",
+          "web/src/capabilities.rs",
+          "web/src/devices.rs",
+          "web/src/main.rs",
+          "docs/prd/remote-features/CMP-01.md"
+        ]
+      }
+    },
+    "CMP-02": {
+      "github": 74,
+      "title": "웹 제어자 신원 분리와 로그아웃 시 세션 회수",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-18",
+          "CMP-23",
+          "CMP-24"
+        ]
+      },
+      "soft": {
+        "문서": [
+          "GH-35"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "web/src/identity.rs",
+          "web/src/auth.rs",
+          "web/src/console.rs",
+          "web/src/main.rs",
+          "client/src/lib/backend/web.ts",
+          "client/src/lib/session.ts",
+          "docs/prd/remote-features/CMP-02.md"
+        ]
+      }
+    },
+    "CMP-03": {
+      "github": 62,
+      "title": "클라이언트 상세 패널과 최근 변경 이력",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-01",
+          "CMP-39"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/components/DeviceList.tsx",
+          "client/src/lib/store.ts",
+          "web/src/devices.rs",
+          "client/src/components/management/DeviceDetail.tsx",
+          "web/src/main.rs",
+          "docs/prd/remote-features/CMP-03.md"
+        ]
+      }
+    },
+    "CMP-04": {
+      "github": 75,
+      "title": "저장 장치에서 선택한 작업으로 바로 연결",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-01"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/components/DeviceList.tsx",
+          "client/src/lib/actions.ts",
+          "client/src/lib/session.ts",
+          "docs/prd/remote-features/CMP-04.md"
+        ]
+      }
+    },
+    "CMP-05": {
+      "github": 65,
+      "title": "기기 그룹별 정책 배포와 유효 설정 비교",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-01",
+          "CMP-24",
+          "CMP-25",
+          "CMP-40"
+        ]
+      },
+      "soft": {
+        "문서": [
+          "GH-32"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "crates/rete-module/src/policy/",
+          "client/src-tauri/src/host/m1.rs",
+          "web/src/policy.rs",
+          "web/src/main.rs",
+          "client/src-tauri/src/management/",
+          "web/src/audit/",
+          "docs/prd/remote-features/CMP-05.md"
+        ]
+      },
+      "note": "M3 정책 합성·만료 규칙과 M5 조직 정책 발행 진입 조건을 적용한다."
+    },
+    "CMP-06": {
+      "github": 58,
+      "title": "조직 설치본 등록부와 교체·퇴역 관리",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-18",
+          "CMP-24"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/lib/devices.ts",
+          "web/src/devices.rs",
+          "web/src/main.rs",
+          "web/src/management/store.rs",
+          "docs/prd/remote-features/CMP-06.md"
+        ]
+      }
+    },
+    "CMP-07": {
+      "github": 59,
+      "title": "클라이언트 상태 보고와 중복 없는 관리 작업 처리",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-06"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src-tauri/src/status.rs",
+          "client/src-tauri/src/update/mod.rs",
+          "client/src-tauri/src/management/",
+          "web/src/reports.rs",
+          "web/src/main.rs",
+          "web/src/management/store.rs",
+          "docs/prd/remote-features/CMP-07.md"
+        ]
+      }
+    },
+    "CMP-08": {
+      "github": 76,
+      "title": "설치 패키지별 구성 요소와 고지 목록 제공",
+      "size": "M",
+      "soft": {
+        "문서": [
+          "M2-08",
+          "GH-33"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "scripts/ci/generate_sbom.py",
+          ".github/workflows/release.yml",
+          "docs/building.md",
+          "docs/prd/remote-features/CMP-08.md"
+        ]
+      }
+    },
+    "CMP-09": {
+      "github": 66,
+      "title": "설치·업데이트 사전 점검과 복구 안내",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-01"
+        ]
+      },
+      "soft": {
+        "문서": [
+          "M2-08",
+          "M2-10"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src-tauri/src/host/virtual_display/mod.rs",
+          "client/src-tauri/src/update/mod.rs",
+          "client/src-tauri/src/update/preflight.rs",
+          "client/src-tauri/src/status.rs",
+          "crates/rete-dock/src/lib.rs",
+          "docs/prd/remote-features/CMP-09.md"
+        ]
+      }
+    },
+    "CMP-10": {
+      "github": 70,
+      "title": "시험군부터 단계별 업데이트와 실패분 재배포",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-05",
+          "CMP-09",
+          "M2-08",
+          "M2-09",
+          "M2-10"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src-tauri/src/update/",
+          "client/src-tauri/src/management/",
+          "web/src/rollouts.rs",
+          "web/src/main.rs",
+          "web/src/management/store.rs",
+          "web/src/audit/",
+          "docs/prd/remote-features/CMP-10.md"
+        ]
+      }
+    },
+    "CMP-11": {
+      "github": 67,
+      "title": "Windows 서비스·트레이 통합 상태와 설치 범위 진단",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-07"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src-tauri/src/status.rs",
+          "client/src-tauri/src/winsvc/",
+          "client/src-tauri/src/tray.rs",
+          "client/src-tauri/src/management/",
+          "docs/prd/remote-features/CMP-11.md"
+        ]
+      }
+    },
+    "CMP-12": {
+      "github": 68,
+      "title": "macOS 필수 권한 진단과 현장 조치 후 재확인",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-07"
+        ]
+      },
+      "soft": {
+        "문서": [
+          "M2-10"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src-tauri/src/host/macos.rs",
+          "client/src-tauri/src/status.rs",
+          "client/src-tauri/src/management/",
+          "docs/prd/remote-features/CMP-12.md"
+        ]
+      }
+    },
+    "CMP-13": {
+      "github": 69,
+      "title": "Linux X11·Wayland 접속 준비 상태 진단",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-07"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src-tauri/src/host/capture/wayland.rs",
+          "client/src-tauri/src/host/capture/x11.rs",
+          "client/src-tauri/src/host/input/wayland.rs",
+          "client/src-tauri/src/status.rs",
+          "client/src-tauri/src/management/",
+          "docs/prd/remote-features/CMP-13.md"
+        ]
+      }
+    },
+    "CMP-14": {
+      "github": 77,
+      "title": "Android 기기 역할과 화면 공유 상태 관리",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-07"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "android/app/src/main/java/app/rete/android/host/",
+          "android/app/src/main/java/app/rete/android/controller/",
+          "android/app/src/main/java/app/rete/android/ui/session/",
+          "android/native/src/",
+          "crates/rete-mobile/src/host/",
+          "web/src/reports.rs",
+          "docs/prd/remote-features/CMP-14.md"
+        ]
+      }
+    },
+    "CMP-15": {
+      "github": 78,
+      "title": "iPhone·iPad의 제어기 등록 및 시청 전용 공유 표시",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-07"
+        ]
+      },
+      "soft": {
+        "문서": [
+          "M2-10"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "ios/Rete/Controller/",
+          "ios/Rete/Core/",
+          "ios/Broadcast/",
+          "ios/native/src/",
+          "web/src/reports.rs",
+          "docs/prd/remote-features/CMP-15.md"
+        ]
+      }
+    },
+    "CMP-16": {
+      "github": 83,
+      "title": "웹 콘솔 사설 HTTPS 링크·QR과 안전한 뷰어 진입",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-02",
+          "CMP-22"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "web/src/console.rs",
+          "web/src/auth.rs",
+          "web/src/http.rs",
+          "web/src/main.rs",
+          "client/src/lib/backend/web.ts",
+          "docs/deploy.md",
+          "docs/prd/remote-features/CMP-16.md"
+        ]
+      }
+    },
+    "CMP-17": {
+      "github": 73,
+      "title": "한국어 관리 화면과 클라이언트 한글 입력 완성",
+      "size": "M",
+      "soft": {
+        "문서": [
+          "GH-39"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/locales/",
+          "client/src/lib/i18n.ts",
+          "android/app/src/main/java/app/rete/android/ui/session/Keyboard.kt",
+          "android/app/src/main/res/values-ko/",
+          "ios/Rete/Session/",
+          "ios/Shared/L10n.swift",
+          "docs/prd/remote-features/CMP-17.md"
+        ]
+      }
+    },
+    "CMP-18": {
+      "github": 57,
+      "title": "조직 설치본 등록·일회용 승인 코드와 기존 기기 편입",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-23",
+          "CMP-24"
+        ]
+      },
+      "soft": {
+        "문서": [
+          "M0-09",
+          "GH-35"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src-tauri/src/management/",
+          "web/src/enrollment.rs",
+          "web/src/devices.rs",
+          "web/src/main.rs",
+          "web/src/management/store.rs",
+          "client/src/lib/devices.ts",
+          "docs/prd/remote-features/CMP-18.md"
+        ]
+      },
+      "note": "조직 등록 증명과 원격 승인 요청 등록의 경계를 유지한다."
+    },
+    "CMP-19": {
+      "github": 79,
+      "title": "데스크톱 Tailscale 기기 선택과 사내 중계 등록",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-23"
+        ]
+      },
+      "soft": {
+        "문서": [
+          "CMP-16"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/components/SettingsView.tsx",
+          "client/src/lib/server-config.ts",
+          "client/src-tauri/src/config/relays.rs",
+          "crates/rete-link/src/net.rs",
+          "docs/deploy.md",
+          "docs/prd/remote-features/CMP-19.md"
+        ]
+      }
+    },
+    "CMP-20": {
+      "github": 80,
+      "title": "제한망 진단과 TCP 443 전용 중계 선택지",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "crates/rete-link/src/net.rs",
+          "crates/rete-link/src/transport.rs",
+          "server/src/main.rs",
+          "client/src-tauri/src/config/relays.rs",
+          "client/src/lib/server-config.ts",
+          "docs/deploy.md",
+          "docs/prd/remote-features/CMP-20.md"
+        ]
+      },
+      "note": "새 전송 방식 검토 전에는 제한망 진단까지 공개한다."
+    },
+    "CMP-21": {
+      "github": 81,
+      "title": "잠금·로그인 전 무인 지원 가능 여부 사전 확인",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-11",
+          "CMP-12",
+          "CMP-13"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src-tauri/src/status.rs",
+          "client/src-tauri/src/winsvc/",
+          "client/src-tauri/src/host/macos.rs",
+          "client/src-tauri/src/host/input/wayland.rs",
+          "client/src-tauri/src/management/",
+          "client/src/components/ConnectCard.tsx",
+          "docs/prd/remote-features/CMP-21.md"
+        ]
+      }
+    },
+    "CMP-22": {
+      "github": 82,
+      "title": "보기 전용 시작과 작업별 승인·실시간 회수",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-05",
+          "CMP-25",
+          "GH-35",
+          "GH-36"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "crates/rete-approval/src/",
+          "crates/rete-link/src/host/session.rs",
+          "crates/rete-link/src/enforcement.rs",
+          "client/src-tauri/src/host/gate.rs",
+          "client/src-tauri/src/host/m1.rs",
+          "web/src/approval.rs",
+          "web/src/main.rs",
+          "web/src/audit/",
+          "docs/prd/remote-features/CMP-22.md"
+        ]
+      }
+    },
+    "CMP-23": {
+      "github": 56,
+      "title": "조직 신뢰 설정과 등록 키 변경·폐기 경고",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "web/src/trust.rs",
+          "web/src/enrollment.rs",
+          "web/src/main.rs",
+          "web/src/audit/",
+          "client/src-tauri/src/management/",
+          "crates/rete-link/src/net.rs",
+          "docs/prd/remote-features/CMP-23.md"
+        ]
+      },
+      "note": "조직 등록 신뢰와 중계 신뢰의 경계를 유지한다."
+    },
+    "CMP-24": {
+      "github": 55,
+      "title": "관리자 SSO와 사용자 팀·기기 그룹별 권한",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "web/src/identity.rs",
+          "web/src/auth.rs",
+          "web/src/main.rs",
+          "web/src/organization/",
+          "web/src/management/store.rs",
+          "web/src/audit/",
+          "docs/prd/remote-features/CMP-24.md"
+        ]
+      },
+      "note": "M5 계정·조직 권한 진입 조건을 적용한다.",
+      "hard": {
+        "문서": [
+          "M2-11"
+        ]
+      },
+      "blocked": {
+        "문서": [
+          "PRD-3 §16의 M5 진입 전 M3 정책·감사 게이트 통과 근거 확인 필요. 확인 후 통합 담당이 이 차단 항목을 제거한다."
+        ]
+      }
+    },
+    "CMP-25": {
+      "github": 64,
+      "title": "조직 감사 수집과 관리자 변경 이력 추적",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "GH-34",
+          "M2-11"
+        ]
+      },
+      "partial": {
+        "문서": [
+          "CMP-24"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "crates/rete-audit/src/",
+          "crates/rete-module/src/audit.rs",
+          "client/src-tauri/src/host/audit.rs",
+          "client/src-tauri/src/management/",
+          "web/src/audit/",
+          "web/src/main.rs",
+          "web/src/management/store.rs",
+          "docs/prd/remote-features/CMP-25.md"
+        ]
+      },
+      "note": "M3 수집과 M5 관리자 조회·내보내기 진입 조건을 각각 적용한다."
+    },
+    "CMP-26": {
+      "github": 84,
+      "title": "코덱 호환성 진단과 선택 실패 원인 표시",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-01"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src-tauri/src/host/encoder/",
+          "client/src/lib/codec.ts",
+          "client/src/components/QualityPanel.tsx",
+          "client/src-tauri/src/status.rs",
+          "docs/prd/remote-features/CMP-26.md"
+        ]
+      }
+    },
+    "CMP-27": {
+      "github": 95,
+      "title": "목표 FPS와 실제 표시 성능 비교",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-26"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/components/QualityPanel.tsx",
+          "client/src/components/SessionView.tsx",
+          "client/src/lib/codec.ts",
+          "client/src-tauri/src/host/session/latency_bench.rs",
+          "docs/prd/remote-features/CMP-27.md"
+        ]
+      }
+    },
+    "CMP-28": {
+      "github": 85,
+      "title": "한글 문서 선명도와 저대역폭 품질 프리셋",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-26"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src-tauri/src/host/encoder/",
+          "client/src/lib/codec.ts",
+          "client/src/components/QualityPanel.tsx",
+          "docs/prd/remote-features/CMP-28.md"
+        ]
+      }
+    },
+    "CMP-29": {
+      "github": 86,
+      "title": "다중 모니터 창 배치 저장과 재연결 복원",
+      "size": "M",
+      "scope": {
+        "추정": [
+          "client/src/components/SessionView.tsx",
+          "client/src/components/GridView.tsx",
+          "client/src/lib/session.ts",
+          "client/src/lib/store.ts",
+          "docs/prd/remote-features/CMP-29.md"
+        ]
+      }
+    },
+    "CMP-30": {
+      "github": 96,
+      "title": "뷰어 크기에 맞춤과 원래 화면 구성 복구",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-29"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/components/VirtualDisplayPanel.tsx",
+          "client/src/components/SessionView.tsx",
+          "client/src-tauri/src/host/virtual_display/",
+          "docs/prd/remote-features/CMP-30.md"
+        ]
+      }
+    },
+    "CMP-31": {
+      "github": 87,
+      "title": "현장 화면 보호와 종료 잠금의 실제 상태 확인",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-05",
+          "CMP-22"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src-tauri/src/host/virtual_display/",
+          "client/src-tauri/src/host/gate.rs",
+          "client/src-tauri/src/host/session.rs",
+          "client/src/components/SessionToolbar.tsx",
+          "docs/prd/remote-features/CMP-31.md"
+        ]
+      }
+    },
+    "CMP-32": {
+      "github": 88,
+      "title": "단일 앱 공유 대상 확인과 창 변경 보호",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-22"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src-tauri/src/host/application.rs",
+          "client/src-tauri/src/host/capture/window.rs",
+          "client/src-tauri/src/host/capture/window/",
+          "client/src-tauri/src/host/gate.rs",
+          "client/src/components/ApplicationPanel.tsx",
+          "client/src/lib/application-window.ts",
+          "docs/prd/remote-features/CMP-32.md"
+        ]
+      }
+    },
+    "CMP-33": {
+      "github": 89,
+      "title": "원격 터미널 재개·종료와 소유자 확인",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-22",
+          "CMP-25"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/lib/terminal.ts",
+          "client/src/components/TerminalView.tsx",
+          "client/src-tauri/src/host/terminal/",
+          "crates/rete-link/src/host/terminal.rs",
+          "client/src-tauri/src/host/gate.rs",
+          "web/src/audit/",
+          "docs/prd/remote-features/CMP-33.md"
+        ]
+      }
+    },
+    "CMP-34": {
+      "github": 90,
+      "title": "양쪽 파일 목록과 전송 대기열·진행률·재시도",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-22",
+          "CMP-25"
+        ]
+      },
+      "partial": {
+        "문서": [
+          "M2-01"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "crates/rete-link/src/files/",
+          "client/src/lib/file-protocol.ts",
+          "client/src/lib/file-manager.ts",
+          "client/src/modules/entries/files-manager.tsx",
+          "client/src-tauri/src/host/gate.rs",
+          "client/src-tauri/src/clipboard.rs",
+          "web/src/audit/",
+          "docs/prd/remote-features/CMP-34.md"
+        ]
+      },
+      "note": "M5 files.manager의 별도 수용 기준을 적용한다."
+    },
+    "CMP-35": {
+      "github": 91,
+      "title": "클립보드 유형과 방향별 허용·차단 표시",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-05",
+          "CMP-22"
+        ]
+      },
+      "soft": {
+        "문서": [
+          "CMP-34"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src-tauri/src/clipboard.rs",
+          "client/src-tauri/src/clipboard/",
+          "client/src-tauri/src/host/gate.rs",
+          "crates/rete-link/src/files/",
+          "client/src/modules/entries/clipboard-files.tsx",
+          "client/src/modules/entries/clipboard-text-image.tsx",
+          "client/src/lib/file-protocol.ts",
+          "docs/prd/remote-features/CMP-35.md"
+        ]
+      }
+    },
+    "CMP-36": {
+      "github": 92,
+      "title": "마이크·카메라·주변 장치 사용 승인과 점유 상태",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-01",
+          "CMP-22"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "crates/rete-link/src/audio.rs",
+          "crates/rete-link/src/camera.rs",
+          "client/src-tauri/src/host/mic/",
+          "client/src-tauri/src/host/gate.rs",
+          "client/src/components/SessionToolbar.tsx",
+          "docs/prd/remote-features/CMP-36.md"
+        ]
+      }
+    },
+    "CMP-37": {
+      "github": 93,
+      "title": "장치별 지원 요청 배정과 담당자 인계",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-02",
+          "CMP-16",
+          "CMP-22",
+          "CMP-25"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "web/src/support.rs",
+          "web/src/console.rs",
+          "web/src/auth.rs",
+          "web/src/main.rs",
+          "web/src/management/store.rs",
+          "web/src/audit/",
+          "client/src-tauri/src/host/gate.rs",
+          "docs/prd/remote-features/CMP-37.md"
+        ]
+      }
+    },
+    "CMP-38": {
+      "github": 97,
+      "title": "관리 작업 조회 API와 읽기 전용 CLI",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-07",
+          "CMP-24",
+          "CMP-25"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "web/src/management_api.rs",
+          "web/src/main.rs",
+          "web/src/auth.rs",
+          "web/src/management/store.rs",
+          "web/src/audit/",
+          "web/src/bin/rete-admin.rs",
+          "docs/prd/remote-features/CMP-38.md"
+        ]
+      },
+      "note": "M5 읽기 전용 CLI·API 진입 조건을 적용한다."
+    },
+    "CMP-39": {
+      "github": 61,
+      "title": "클라이언트 목록 중심의 관리 홈과 상태별 필터",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-07",
+          "CMP-24"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/components/HomeView.tsx",
+          "client/src/components/DeviceList.tsx",
+          "client/src/components/management/ManagementHome.tsx",
+          "client/src/lib/devices.ts",
+          "client/src/lib/store.ts",
+          "web/src/devices.rs",
+          "web/src/main.rs",
+          "docs/prd/remote-features/CMP-39.md"
+        ]
+      }
+    },
+    "CMP-40": {
+      "github": 63,
+      "title": "기기 그룹·팀 주소록·태그와 소속 변경 추적",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-06",
+          "CMP-24"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/components/DeviceList.tsx",
+          "client/src/lib/devices.ts",
+          "web/src/devices.rs",
+          "web/src/groups.rs",
+          "web/src/main.rs",
+          "web/src/organization/",
+          "web/src/management/store.rs",
+          "web/src/audit/",
+          "docs/prd/remote-features/CMP-40.md"
+        ]
+      }
+    },
+    "CMP-41": {
+      "github": 71,
+      "title": "여러 기기의 일괄 작업 결과표와 그룹별 운영 보기",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-05",
+          "CMP-10",
+          "CMP-39"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/lib/store.ts",
+          "client/src/components/GridView.tsx",
+          "client/src/components/management/ManagementHome.tsx",
+          "web/src/rollouts.rs",
+          "web/src/management/store.rs",
+          "web/src/main.rs",
+          "docs/prd/remote-features/CMP-41.md"
+        ]
+      },
+      "note": "M5 일괄 작업 결과를 먼저 제공한다. M6 ops.wall은 별도 운영 승인 대상으로 둔다."
+    },
+    "CMP-42": {
+      "github": 94,
+      "title": "세션 숨김·복귀와 지원 종료를 분리",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-22"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/components/TitleBar.tsx",
+          "client/src/components/SessionView.tsx",
+          "client/src/lib/session.ts",
+          "client/src/lib/terminal.ts",
+          "client/src-tauri/src/update/mod.rs",
+          "docs/prd/remote-features/CMP-42.md"
+        ]
+      }
+    },
+    "CMP-43": {
+      "github": 72,
+      "title": "기기 장애 알림과 중계·품질 원인별 진단",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-07",
+          "CMP-39"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "client/src/components/Route.tsx",
+          "client/src/components/SessionToolbar.tsx",
+          "client/src/components/management/ManagementHome.tsx",
+          "client/src-tauri/src/status.rs",
+          "client/src-tauri/src/management/",
+          "web/src/reports.rs",
+          "web/src/main.rs",
+          "docs/prd/remote-features/CMP-43.md"
+        ]
+      }
+    },
+    "CMP-44": {
+      "github": 98,
+      "title": "모바일 한 손 단축 조작과 지원 범위 안내",
+      "size": "M",
+      "hard": {
+        "문서": [
+          "CMP-14",
+          "CMP-15"
+        ]
+      },
+      "scope": {
+        "추정": [
+          "android/app/src/main/java/app/rete/android/ui/session/",
+          "ios/Rete/Session/",
+          "ios/Rete/Controller/RemoteSession.swift",
+          "web/src/reports.rs",
+          "docs/prd/remote-features/CMP-44.md"
+        ]
+      }
+    },
+    "GH-99": {
+      "github": 99,
+      "title": "기본 중계 UDP 포트를 4433에서 7383으로 변경",
+      "size": "M",
+      "scope": {
+        "추정": [
+          ".github/workflows/release.yml",
+          "README.md",
+          "android/app/src/main/java/app/rete/android/ui/phone/SettingsTab.kt",
+          "android/app/src/main/res/values/strings.xml",
+          "android/app/src/test/java/app/rete/android/controller/DevicePresenceTest.kt",
+          "android/app/src/test/java/app/rete/android/core/CodeTest.kt",
+          "android/app/src/test/java/app/rete/android/data/RelaysTest.kt",
+          "android/native/examples/probe.rs",
+          "client/build-identity.json",
+          "client/scripts/linux-test.sh",
+          "client/src-tauri/src/config.rs",
+          "client/src-tauri/src/config/build_info.rs",
+          "client/src-tauri/src/config/relays.rs",
+          "client/src-tauri/src/console.rs",
+          "client/src-tauri/src/devices.rs",
+          "client/src-tauri/src/e2e.rs",
+          "client/src-tauri/src/lib.rs",
+          "client/src-tauri/src/update/mod.rs",
+          "client/src-tauri/src/winsvc/ipc.rs",
+          "client/src/lib/server-config.ts",
+          "client/src/locales/en.ts",
+          "client/tests/app-info.test.ts",
+          "client/tests/build-identity.test.ts",
+          "client/tests/console.test.ts",
+          "client/tests/devices.test.ts",
+          "client/tests/entitlement.test.ts",
+          "client/tests/server-config.test.ts",
+          "client/tests/session.test.ts",
+          "client/tests/white-label.test.ts",
+          "crates/rete-entitlement/fixtures/white-label-acme.json",
+          "crates/rete-entitlement/tests/build_identity_build.rs",
+          "crates/rete-entitlement/tests/update_key_separation.rs",
+          "crates/rete-entitlement/tests/white_label.rs",
+          "crates/rete-entitlement/tests/white_label_build.rs",
+          "crates/rete-mobile/src/ctl.rs",
+          "crates/rete-mobile/src/host/mod.rs",
+          "crates/rete-module/tests/build_identity.rs",
+          "crates/rete-module/tests/common/identity.rs",
+          "crates/rete-module/tests/update_binding.rs",
+          "crates/rete-module/tests/white_label.rs",
+          "docker-compose.yml",
+          "docs/architecture.md",
+          "docs/building.md",
+          "docs/deploy.md",
+          "docs/development.md",
+          "docs/ios.md",
+          "ios/Rete/UI/SettingsView.swift",
+          "ios/Shared/L10n.swift",
+          "ios/Tests/RelayTests.swift",
+          "ios/native/examples/fake_host.rs",
+          "ios/scripts/build-ipa.sh",
+          "ios/scripts/sim-run.sh",
+          "scripts/ci/check_identity_single_source.py",
+          "scripts/ci/test_identity_single_source.py",
+          "scripts/mobile/white-label-config.test.mjs",
+          "server/Dockerfile",
+          "server/src/main.rs",
+          "web/.env.example",
+          "web/docker-compose.yml",
+          "web/src/branding.rs",
+          "web/src/console.rs",
+          "web/src/main.rs",
+          "web/src/trust.rs"
+        ]
+      }
     }
+  },
+  "githubStates": {
+    "1": "CLOSED",
+    "2": "CLOSED",
+    "3": "CLOSED",
+    "4": "CLOSED",
+    "5": "CLOSED",
+    "6": "CLOSED",
+    "7": "CLOSED",
+    "8": "CLOSED",
+    "9": "CLOSED",
+    "10": "CLOSED",
+    "11": "CLOSED",
+    "12": "CLOSED",
+    "13": "CLOSED",
+    "14": "CLOSED",
+    "15": "CLOSED",
+    "16": "CLOSED",
+    "17": "CLOSED",
+    "18": "CLOSED",
+    "19": "CLOSED",
+    "20": "CLOSED",
+    "21": "CLOSED",
+    "22": "CLOSED",
+    "23": "CLOSED",
+    "24": "CLOSED",
+    "25": "CLOSED",
+    "26": "CLOSED",
+    "27": "CLOSED",
+    "28": "CLOSED",
+    "29": "CLOSED",
+    "30": "CLOSED",
+    "31": "CLOSED",
+    "32": "CLOSED",
+    "33": "CLOSED",
+    "34": "CLOSED",
+    "35": "CLOSED",
+    "36": "CLOSED",
+    "37": "CLOSED",
+    "38": "CLOSED",
+    "39": "CLOSED",
+    "40": "OPEN",
+    "41": "CLOSED",
+    "42": "CLOSED",
+    "43": "CLOSED",
+    "44": "CLOSED",
+    "45": "CLOSED",
+    "46": "CLOSED",
+    "47": "CLOSED",
+    "48": "CLOSED",
+    "49": "CLOSED",
+    "50": "CLOSED",
+    "51": "CLOSED",
+    "52": "OPEN",
+    "54": "OPEN",
+    "55": "OPEN",
+    "56": "OPEN",
+    "57": "OPEN",
+    "58": "OPEN",
+    "59": "OPEN",
+    "60": "OPEN",
+    "61": "OPEN",
+    "62": "OPEN",
+    "63": "OPEN",
+    "64": "OPEN",
+    "65": "OPEN",
+    "66": "OPEN",
+    "67": "OPEN",
+    "68": "OPEN",
+    "69": "OPEN",
+    "70": "OPEN",
+    "71": "OPEN",
+    "72": "OPEN",
+    "73": "OPEN",
+    "74": "OPEN",
+    "75": "OPEN",
+    "76": "OPEN",
+    "77": "OPEN",
+    "78": "OPEN",
+    "79": "OPEN",
+    "80": "OPEN",
+    "81": "OPEN",
+    "82": "OPEN",
+    "83": "OPEN",
+    "84": "OPEN",
+    "85": "OPEN",
+    "86": "OPEN",
+    "87": "OPEN",
+    "88": "OPEN",
+    "89": "OPEN",
+    "90": "OPEN",
+    "91": "OPEN",
+    "92": "OPEN",
+    "93": "OPEN",
+    "94": "OPEN",
+    "95": "OPEN",
+    "96": "OPEN",
+    "97": "OPEN",
+    "98": "OPEN",
+    "99": "OPEN"
   }
 }

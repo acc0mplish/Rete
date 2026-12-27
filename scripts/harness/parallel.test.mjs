@@ -8,8 +8,10 @@ import { delimiter, dirname, join } from "node:path";
 import { after, describe, test as each } from "node:test";
 import { fileURLToPath } from "node:url";
 import { python, repoRoot, run } from "./checks.mjs";
+import { mayTouch, violations } from "./scopes.mjs";
 import { SNAPSHOT, writeIssues } from "./fixture.mjs";
 
+const reviewers = ["adversarial-review-fix-1", "adversarial-review-fix-2"];
 const here = dirname(fileURLToPath(import.meta.url));
 const tmp = mkdtempSync(join(tmpdir(), "rete lanes "));
 const skip = process.platform === "win32" && "대역 cargo가 셸 스크립트라 Windows에서는 건너뜀";
@@ -80,9 +82,24 @@ function fresh() {
     assert.ok(s.includes(from), `${file}에 '${from}'이 없음`);
     writeFileSync(p, s.replace(from, () => to));
   };
+  const reviewArgs = (id, reviewer, evidence, sha = git(lane(id), "rev-parse", "HEAD")) =>
+    ["review", id, "--sha", sha, "--reviewer", reviewer, "--verdict", "PASS", "--evidence", evidence];
+  const report = (id, reviewer, overrides = {}, evidence = `.git/${id}-${reviewer}.json`) => {
+    const sha = git(lane(id), "rev-parse", "HEAD");
+    const data = { sha, reviewer, verdict: "PASS", sessionId: `${sha}-${reviewer}`, summary: "Fixture review", ...overrides };
+    writeFileSync(join(root, evidence), JSON.stringify(data));
+    return reviewArgs(id, reviewer, evidence, sha);
+  };
+  const approve = async (id) => {
+    for (const reviewer of reviewers) await good(...report(id, reviewer));
+  };
+  const ready = async (id, ...args) => {
+    await good("ready", id, ...args);
+    await approve(id);
+  };
   const tip = () => git(root, "rev-parse", "lanes/integration");
   const show = (file) => git(root, "show", `lanes/integration:${file}`);
-  return { root, cli, good, bad, lane, add, commit, swap, tip, show, log: env.CARGO_FAKE_LOG };
+  return { root, cli, good, bad, ready, approve, reviewArgs, report, lane, add, commit, swap, tip, show, log: env.CARGO_FAKE_LOG };
 }
 const cases = [];
 const test = (...args) => cases.push(args);
@@ -112,7 +129,7 @@ test("각자 센 파일 수가 달라도 합친 인벤토리는 맞다", { skip 
   for (const id of ["M9-01", "M9-E04"]) {
     r.commit(id);
     assert.equal(sourceCount(readFileSync(join(r.lane(id), "docs/prd/INVENTORY.md"), "utf8")), before + 1);
-    await r.good("ready", id, ...T);
+    await r.ready(id, ...T);
   }
   // 동시에 합치면 하나는 기다리지 않고 거절되고, 다시 하면 된다.
   const both = await Promise.all([r.cli(["merge", "M9-01"], { CARGO_FAKE_SLEEP: "1" }), r.cli(["merge", "M9-E04"], { CARGO_FAKE_SLEEP: "1" })]);
@@ -131,7 +148,7 @@ test("같은 줄을 고친 충돌은 통합 브랜치를 건드리지 않고 돌
   for (const [id, word] of [["M9-01", "one"], ["M9-E04", "two"]]) {
     r.swap(id, file, "# 소유 선언:", `# 소유 선언 ${word}:`);
     r.commit(id);
-    await r.good("ready", id, ...T);
+    await r.ready(id, ...T);
   }
   await r.good("merge", "M9-01");
   const tip = r.tip();
@@ -143,7 +160,7 @@ test("같은 줄을 고친 충돌은 통합 브랜치를 건드리지 않고 돌
   const p = join(r.lane("M9-E04"), file);
   writeFileSync(p, readFileSync(p, "utf8").replace(/<{7}[^\n]*\n[\s\S]*?>{7}[^\n]*\n/, '# 소유 선언 one two: "모듈: 식별자 식별자 ..."\n'));
   r.commit("M9-E04", "resolve");
-  await r.good("ready", "M9-E04"); // 제목은 지난 것을 쓴다
+  await r.ready("M9-E04"); // 제목은 지난 것을 쓴다
   await r.good("merge", "M9-E04");
   assert.match(r.show(file), /소유 선언 one two/);
 });
@@ -156,7 +173,7 @@ test("글자로는 충돌하지 않지만 합치면 깨지는 조합을 막는�
   r.swap("M9-01", "scripts/harness/issues.json", '"scripts/fixture/M9-24/"', '"docs/prd/M4-entitlement-design.md#6"');
   for (const id of ["M9-E02", "M9-01"]) {
     r.commit(id);
-    await r.good("ready", id, ...T);
+    await r.ready(id, ...T);
   }
   await r.good("merge", "M9-E02");
   const tip = r.tip();
@@ -169,7 +186,7 @@ test("테스트가 실패하면 합치지 않는다", { skip }, async () => {
   await r.good("start", "M9-01");
   r.add("M9-01", "crates/airhand-module/BROKEN", "x\n");
   r.commit("M9-01");
-  await r.good("ready", "M9-01", ...T);
+  await r.ready("M9-01", ...T);
   const tip = r.tip();
   await r.bad(/FAIL rust/, "merge", "M9-01");
   assert.equal(r.tip(), tip);
@@ -191,7 +208,7 @@ test("범위 밖 변경은 ready에서 막히고, widen은 다른 작업과 겹�
   await r.bad(/scope module은\(는\)/, "ready", "M9-E04", "--title", "feat(module): x");
   await r.good("widen", "M9-E04", "docs/prd/PRD-2-protocol.md#부록 C", "--approved");
   await r.good("widen", "M9-E04", "docs/prd/M9-issues.md#M9-E05");
-  await r.good("ready", "M9-E04", ...T);
+  await r.ready("M9-E04", ...T);
   await r.good("resume", "M9-E04"); // 읽기만 한 resume은 넘긴 작업을 되돌리지 않는다
   assert.match(await r.good("status"), /M9-E04 합칠 준비됨 · .*남은 수용 기준/);
   r.add("M9-E04", "docs/prd/M9-E04-result.md", "late\n");
@@ -204,7 +221,7 @@ test("통합 도중 강제로 꺼져도 브랜치는 그대로고 다시 합칠 
   await r.good("start", "M9-01");
   r.add("M9-01", "crates/airhand-module/a.txt", "a\n");
   r.commit("M9-01");
-  await r.good("ready", "M9-01", ...T);
+  await r.ready("M9-01", ...T);
   const tip = r.tip();
   const p = r.cli(["merge", "M9-01"], { CARGO_FAKE_SLEEP: "3" });
   while (!existsSync(r.log)) await new Promise((ok) => setTimeout(ok, 50));
@@ -220,7 +237,7 @@ test("합친 직후 꺼져 정리가 남았으면 다시 합치지 않고 정리
   await r.good("start", "M9-01");
   r.add("M9-01", "crates/airhand-module/a.txt", "a\n");
   r.commit("M9-01");
-  await r.good("ready", "M9-01", ...T);
+  await r.ready("M9-01", ...T);
   const state = join(r.root, ".git/rete-lanes/M9-01.json");
   const [saved, sha] = [readFileSync(state), git(r.lane("M9-01"), "rev-parse", "HEAD")];
   await r.good("merge", "M9-01");
@@ -254,7 +271,7 @@ test("원래 브랜치가 앞서 나가도 먼저 흡수하고, land는 fast-for
   await r.good("start", "M9-01");
   r.add("M9-01", "crates/airhand-module/a.txt", "a\n");
   r.commit("M9-01");
-  await r.good("ready", "M9-01", ...T);
+  await r.ready("M9-01", ...T);
   writeFileSync(join(r.root, "NOTES.txt"), "mine\n");
   git(r.root, "add", "NOTES.txt");
   git(r.root, "commit", "-qm", "user commit");
@@ -293,7 +310,7 @@ test("작업 폴더가 깨져 있어도 원래 폴더를 건드리지 않는다"
   await Promise.all([r.good("start", "M9-01"), r.good("start", "M9-E04")]);
   r.add("M9-01", "crates/airhand-module/a.txt", "a\n");
   r.commit("M9-01");
-  await r.good("ready", "M9-01", ...T);
+  await r.ready("M9-01", ...T);
   writeFileSync(join(r.root, "README.md"), "내가 고치던 것\n");
   const main = git(r.root, "rev-parse", "main");
   // 지난 통합 폴더에서 git이 모르는 찌꺼기만 남은 경우
@@ -316,7 +333,7 @@ test("합치는 동안 생긴 커밋과 변경은 들어가지도 사라지지�
   await r.good("start", "M9-01");
   r.add("M9-01", "crates/airhand-module/a.txt", "a\n");
   r.commit("M9-01");
-  await r.good("ready", "M9-01", ...T);
+  await r.ready("M9-01", ...T);
   const p = r.cli(["merge", "M9-01"], { CARGO_FAKE_SLEEP: "2" });
   while (!existsSync(r.log)) await new Promise((ok) => setTimeout(ok, 50));
   r.add("M9-01", "README.md", "범위 밖\n");
@@ -338,7 +355,7 @@ test("동결된 절은 문서째로 넓혀도 막고, 승인 기록이 있는 �
   assert.match(await r.good("widen", "M9-E04", `${doc}#부록 D`, "--approved"), /Approved-Change: docs\/prd\/PRD-2-protocol\.md#부록 D/);
   r.swap("M9-E04", doc, r.show(doc).match(/^## 부록 D.*$/m)[0], `${r.show(doc).match(/^## 부록 D.*$/m)[0]}\n\n시험용 설명.`);
   r.commit("M9-E04", `explain\n\nApproved-Change: ${doc}#부록 D`);
-  await r.good("ready", "M9-E04", ...T);
+  await r.ready("M9-E04", ...T);
   await r.good("merge", "M9-E04");
   assert.match(git(r.root, "log", "-1", "--format=%B", "lanes/integration"), /^Approved-Change: .*부록 D$/m);
 });
@@ -377,7 +394,7 @@ test("충돌을 풀던 중에 접어도 푼 내용이 남고, sync는 결정 대
   const file = "docs/prd/gen_inventory.py";
   r.swap("M9-01", file, "# 소유 선언:", "# 소유 선언 one:");
   r.commit("M9-01");
-  await r.good("ready", "M9-01", ...T);
+  await r.ready("M9-01", ...T);
   await r.good("merge", "M9-01");
   await r.good("hold", "M9-E04", "--why", "무엇으로 할지");
   await r.good("sync", "M9-E04");
@@ -387,7 +404,7 @@ test("충돌을 풀던 중에 접어도 푼 내용이 남고, sync는 결정 대
   r.commit("M9-E08");
   r.swap("M9-E04", file, "# 소유 선언 one:", "# 소유 선언 three:");
   r.commit("M9-E04");
-  await r.good("ready", "M9-E08", ...T);
+  await r.ready("M9-E08", ...T);
   await r.good("merge", "M9-E08");
   await r.bad(/충돌을 풀어야 함/, "sync", "M9-E04");
   writeFileSync(join(r.lane("M9-E04"), file), "resolved\n");
@@ -401,14 +418,14 @@ test("환경 문제는 코드 탓으로 돌리지 않고, 테스트가 0개면 �
   await r.good("start", "M9-01");
   r.add("M9-01", "crates/airhand-module/OFFLINE", "");
   r.commit("M9-01");
-  await r.good("ready", "M9-01", ...T);
+  await r.ready("M9-01", ...T);
   const tip = r.tip();
   await r.bad(/환경 문제로 시작하지 못해[\s\S]*환경 문제 rust/, "merge", "M9-01");
   assert.equal(r.tip(), tip);
   assert.match(await r.good("status"), /M9-01 합칠 준비됨/); // 고칠 것이 없으므로 돌려보내지 않는다
   git(r.lane("M9-01"), "mv", "crates/airhand-module/OFFLINE", "crates/airhand-module/EMPTY");
   r.commit("M9-01");
-  await r.good("ready", "M9-01");
+  await r.ready("M9-01");
   await r.bad(/FAIL rust\n\s+종료 코드는 0이지만 돈 테스트가 0개/, "merge", "M9-01");
   assert.match(await r.good("status"), /M9-01 되돌아옴/);
 });
@@ -425,11 +442,12 @@ test("자기를 막는 검사를 느슨하게 고친 작업은 이전 검사로 
   // 작업 폴더 안의, 고친 도구로 넘기는 경우
   const own = run(process.execPath, ["scripts/harness/parallel.mjs", "ready", "M9-01", ...T], r.lane("M9-01"));
   assert.equal(own.code, 0, own.out + own.err);
+  await r.approve("M9-01");
   const tip = r.tip();
   await r.bad(/고치기 전의 검사로는 실패함[\s\S]*이유 없이 끈 테스트/, "merge", "M9-01");
   assert.equal(r.tip(), tip);
   git(r.lane("M9-01"), "commit", "-q", "--allow-empty", "-m", "why\n\nApproved-Change: scripts/harness/");
-  await r.good("ready", "M9-01");
+  await r.ready("M9-01");
   assert.match(await r.good("merge", "M9-01"), /사용자가 승인한 변경임/);
 });
 
@@ -458,7 +476,7 @@ test("나눈 조각은 함께 진행하고, 이슈는 조각이 모두 끝난 �
   r.commit("M9-26a");
   r.commit("M9-26b");
   for (const id of ["M9-26a", "M9-26b"]) {
-    await r.good("ready", id, ...T);
+    await r.ready(id, ...T);
     await r.good("merge", id);
   }
   await r.bad(/이미 끝난 이슈/, "start", "M9-26a");
@@ -467,7 +485,7 @@ test("나눈 조각은 함께 진행하고, 이슈는 조각이 모두 끝난 �
   r.add("M9-26c", "scripts/strings/c/x.txt", "x\n");
   finish("M9-26c");
   r.commit("M9-26c");
-  await r.good("ready", "M9-26c", ...T);
+  await r.ready("M9-26c", ...T);
   await r.good("merge", "M9-26c");
   await r.good("start", "M9-26");
   // 지운 테스트의 이유는 합친 커밋에도 남아야 통합 쪽 검사를 통과한다.
@@ -480,7 +498,7 @@ test("나눈 조각은 함께 진행하고, 이슈는 조각이 모두 끝난 �
   const body = readFileSync(join(r.lane("M9-26"), doc), "utf8").match(/^### M9-26\.[\s\S]*?(?=^### )/m)[0];
   r.swap("M9-26", doc, body, body.replaceAll("- [ ]", "- [x]").replace("- 상태: 미착수", "- 상태: 완료"));
   r.commit("M9-26");
-  await r.good("ready", "M9-26", ...T);
+  await r.ready("M9-26", ...T);
   await r.good("merge", "M9-26");
   assert.match(git(r.root, "log", "-1", "--format=%B", "lanes/integration"), /^Tests-Removed: 다른 시험/m);
   assert.match(await r.good("plan"), /매핑 표\(docs\/prd\/M\*-issue-map\.md\)에는 아님: M9-26/);
@@ -501,7 +519,7 @@ test("결정이 필요한 이슈와 배정하지 않는 이슈는 시작할 수 
   // 문서에서 닫기 전까지 다시 나오는 이슈는 앞서 합친 적이 있다고 알린다.
   r.add("GH-33", "scripts/fixture/GH-33/x.txt", "x\n");
   r.commit("GH-33");
-  await r.good("ready", "GH-33", ...T);
+  await r.ready("GH-33", ...T);
   await r.good("merge", "GH-33");
   assert.match(await r.good("plan", "--max", "20"), /GH-33 .*앞서 1번 합침/);
   assert.match(git(r.root, "log", "-1", "--format=%s", "lanes/integration"), /\(#33\)$/);
@@ -523,11 +541,114 @@ test("두 작업이 다시 만든 매니페스트가 충돌하면 도구가 다�
   make("M9-E04");
   r.commit("M9-E04");
   for (const id of ["M9-01", "M9-E04"]) {
-    await r.good("ready", id, ...T);
+    await r.ready(id, ...T);
     await r.good("merge", id);
   }
   assert.match(r.show(out), /^- 하나$/m);
   assert.match(r.show(gen), /^# 설명$/m);
+});
+
+test("CMP-01 scope checks committed, staged and untracked changes", { skip }, async () => {
+  const r = fresh();
+  const id = "CMP-01";
+  const path = "scripts/harness/issues.json";
+  const list = JSON.parse(readFileSync(join(r.root, path), "utf8"));
+  list.issues[id] = { title: "Comparison fixture", github: 1999, scope: { 추정: ["scripts/fixture/CMP-01/"] } };
+  list.githubStates = { ...list.githubStates, 1999: "OPEN" };
+  writeFileSync(join(r.root, path), JSON.stringify(list));
+  git(r.root, "add", path);
+  git(r.root, "commit", "-qm", "register comparison issue");
+  await r.good("start", "cmp-01");
+  r.add(id, "scripts/fixture/CMP-01/allowed.txt", "allowed\n");
+  assert.match(await r.good("scope", id), /통과/);
+  r.add(id, "outside/새 파일.txt", "untracked\n");
+  await r.bad(/outside\/새 파일\.txt/, "scope", id);
+  await r.bad(/outside\/새 파일\.txt/, "ready", id, ...T);
+  rmSync(join(r.lane(id), "outside"), { recursive: true });
+  const tracked = "README.md";
+  const original = readFileSync(join(r.lane(id), tracked));
+  r.add(id, tracked, "\nstaged change\n");
+  git(r.lane(id), "add", tracked);
+  writeFileSync(join(r.lane(id), tracked), original);
+  await r.bad(/README\.md/, "scope", id);
+  git(r.lane(id), "reset", "-q", "HEAD", "--", tracked);
+  r.add(id, tracked, "\ncommitted change\n");
+  r.commit(id);
+  await r.bad(/README\.md/, "scope", id);
+  git(r.lane(id), "checkout", "HEAD^", "--", tracked);
+  r.commit(id);
+  await r.ready(id, ...T);
+  await r.good("merge", id, "--no-test");
+  assert.match(git(r.root, "log", "-1", "--format=%B", "lanes/integration"), /^Lane: CMP-01 /m);
+});
+
+test("inherited paths are not shared unless explicitly listed", () => {
+  const lane = { id: "M9-01", scope: [] };
+  const paths = ["constructor", "toString", "__proto__"];
+  for (const path of paths) {
+    assert.equal(mayTouch(lane, {}, path), false);
+    assert.equal(mayTouch(lane, { [path]: true }, path), true);
+  }
+  assert.deepEqual(violations(lane, {}, paths), paths);
+});
+
+test("merge --no-test requires independent review evidence for the exact ready SHA", { skip }, async () => {
+  const r = fresh();
+  const id = "M9-01";
+  await r.good("start", id);
+  r.add(id, "crates/airhand-module/reviewed.txt", "original\n");
+  r.commit(id);
+  await r.good("ready", id, ...T);
+  const tip = r.tip();
+  const first = git(r.lane(id), "rev-parse", "HEAD");
+  const gate = /독립 검토 PASS 2건/;
+  await r.bad(gate, "merge", id, "--no-test");
+  const [one, two] = reviewers;
+  await r.bad(/--reviewer/, ...r.report(id, "reviewer-one"));
+  await r.bad(/JSON 보고서/, ...r.reviewArgs(id, one, "missing.json"));
+  await r.bad(/JSON 보고서/, ...r.reviewArgs(id, one, ".git/HEAD"));
+  for (const invalid of [{ sha: "old" }, { reviewer: two }, { verdict: "FAIL" }, { sessionId: " " }, { summary: "" }]) {
+    await r.bad(/검토 보고서/, ...r.report(id, one, invalid));
+  }
+  const args = r.report(id, one);
+  const worker = run(process.execPath, [join(r.root, "scripts/harness/parallel.mjs"), ...args], r.lane(id));
+  assert.equal(worker.code, 1, worker.out + worker.err);
+  assert.match(worker.err, /조정자가 원래 작업 폴더/);
+  await r.good(...args);
+  await r.bad(/중복 검토자/, ...args);
+  await r.bad(/중복 검토자/, ...r.report(id, two, { sessionId: ` ${first}-${one} ` }));
+  await r.bad(/중복 검토자/, ...r.report(id, two, {}, args.at(-1)));
+  r.report(id, one);
+  await r.bad(gate, "merge", id, "--no-test");
+  await r.good(...r.report(id, two));
+  r.report(id, one, { summary: "Edited after approval" });
+  await r.bad(/검토 증거가 변경됨/, "merge", id, "--no-test");
+  rmSync(join(r.root, args.at(-1)));
+  await r.bad(/JSON 보고서/, "merge", id, "--no-test");
+  r.report(id, one);
+  r.add(id, "outside-merge.txt", "untracked\n");
+  await r.bad(/outside-merge\.txt/, "merge", id, "--no-test");
+  rmSync(join(r.lane(id), "outside-merge.txt"));
+  r.add(id, "crates/airhand-module/reviewed.txt", "new revision\n");
+  r.commit(id);
+  await r.bad(/ready 뒤의 커밋/, "merge", id, "--no-test");
+  await r.good("ready", id);
+  await r.bad(/검토 SHA가 ready SHA와 다름/, ...r.reviewArgs(id, one, args.at(-1), first));
+  await r.bad(gate, "merge", id, "--no-test");
+  assert.equal(r.tip(), tip);
+  await r.approve(id);
+  const sha = git(r.lane(id), "rev-parse", "HEAD");
+  await r.good("merge", id, "--no-test");
+  const log = git(r.root, "log", "-1", "--format=%B", "lanes/integration");
+  const reviews = [...log.matchAll(/^Lane-Review: (.+)$/gm)].map(([, json]) => JSON.parse(json));
+  assert.deepEqual(reviews.map((r) => r.reviewer), reviewers);
+  for (const review of reviews) {
+    assert.equal(review.sha, sha);
+    assert.equal(review.verdict, "PASS");
+    assert.equal(review.evidence, `.git/${id}-${review.reviewer}.json`);
+    assert.equal(review.sessionId, `${sha}-${review.reviewer}`);
+    assert.match(review.digest, /^[a-f0-9]{64}$/);
+  }
 });
 
 // 시험마다 저장소가 따로라 함께 돌려도 된다.

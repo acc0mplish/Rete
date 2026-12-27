@@ -30,7 +30,9 @@ export function writeIssues(root) {
   writeFileSync(join(root, DOC), `# M9 시험용\n\n${Object.entries(M9).map(block).join("\n")}`);
   const rows = Object.keys(M9).map((id, i) => `| ${id} | ${id} 제목 | 미착수 | [#${900 + i}](x) |`);
   writeFileSync(join(root, MAP), `# M9 매핑\n\n| ID | 제목 | 상태 | GitHub |\n|---|---|---|---|\n${rows.join("\n")}\n`);
-  const list = JSON.parse(readFileSync(new URL("./issues.json", import.meta.url), "utf8"));
+  // SNAPSHOT은 개명 전 커밋이다. 실사용 목록의 생성기와 공유 경로만 당시 이름으로 되돌린다.
+  const list = JSON.parse(readFileSync(new URL("./issues.json", import.meta.url), "utf8")
+    .replaceAll("crates/rete-", "crates/airhand-").replaceAll("/app/rete/android/", "/app/airhand/android/"));
   const issues = Object.fromEntries(Object.entries(M9).map(([id, [, needs, scope]]) => [id, { ...needs, scope: { 추정: scope }, ...(id === "M9-01" && { note: "시험용 참고" }) }]));
   issues["GH-33"] = { size: "M", scope: { 추정: ["scripts/fixture/GH-33/"] } };
   issues["M9-26"].parts = {

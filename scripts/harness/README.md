@@ -1,0 +1,56 @@
+# Rete 병렬 작업
+
+메인이 이슈를 배정하고 검토 근거를 확인한 뒤 통합한다. 작업자 한 명에 이슈 하나와 독립된 Git worktree 하나를 배정한다. 아래 명령은 저장소 루트에서 실행한다.
+
+## 1. 이슈 확인
+
+```sh
+node scripts/harness/sync-github.mjs
+git diff -- scripts/harness/issues.json
+node scripts/harness/issues.mjs status
+node scripts/harness/issues.mjs show CMP-01
+node scripts/harness/issues.mjs show GH-99
+```
+
+- 동기화 명령만 GitHub CLI로 `acc0mplish/Rete`를 조회한다. 원격 이슈를 변경하지 않는다. 네트워크 없이도 마지막으로 저장한 `githubStates`로 계획을 세울 수 있다.
+- GitHub 번호가 연결된 이슈는 저장된 OPEN/CLOSED 상태를 우선한다. 닫힌 부모의 작업 조각도 제외한다. 이슈 종료와 별도로 제품 수용 기준은 실제 결과로 확인한다.
+- 새 비교 항목은 `issues.json`의 `issues`에 CMP 번호와 실제 `github` 번호, 제목, 크기, 선행 조건, 쓰기 범위를 등록한다. 문서 절이 없는 일반 이슈는 `GH-번호`를 쓴다. Epic은 `outside`에 넣어 중복 배정을 막는다. GitHub 제목과 작업 범위는 자동으로 추정하지 않는다.
+- `issues.mjs`는 현재 파일을 읽는다. `parallel.mjs`는 `lanes/integration`이 있으면 그 커밋, 없으면 HEAD를 읽는다. 동기화한 목록을 검토하고 계획 기준 커밋에 반영한 뒤 배정한다. 기존 작업 도중에는 상태를 새로 받았다는 이유로 작업 폴더를 삭제하지 않는다.
+
+## 2. 구현 작업 배정
+
+```sh
+node scripts/harness/parallel.mjs plan --max 8
+node scripts/harness/parallel.mjs start GH-99
+node scripts/harness/parallel.mjs scope GH-99
+```
+
+`--max`는 동시 배정 후보의 상한이다. 의존성과 쓰기 범위가 겹치면 후보가 줄어든다. 위 예시는 포트 변경을 승인받은 경우에만 착수한다.
+
+Sol과 Astra에는 `start`가 출력한 절대 경로를 작업 디렉터리로 전달한다. deep은 해당 디렉터리와 작업 지시문을 받아 파일을 편집한다. 셸을 쓰지 못하는 작업자는 메인이 대신 범위와 테스트를 확인한다. 작업자별 결과와 검토 보고서는 작업 트리 밖에 보관한다.
+
+Claude 편집 훅은 보조 수단이다. 모든 작업자에 대해 메인이 `scope`로 커밋, 인덱스, 미추적 파일을 포함한 작업 폴더를 확인한다. 범위를 바꿔야 할 때는 다른 작업자와 충돌 여부를 확인한 뒤 `widen`을 쓴다. 이 검사는 Git에 나타난 변경을 판단하며 OS 수준에서 파일 접근을 막지는 않는다.
+
+## 3. 검토와 통합
+
+작업 폴더에서 변경을 검증하고 커밋한 뒤 `ready`를 실행한다. 통합 담당은 출력된 전체 SHA와 변경 범위를 독립 검토자 두 명에게 전달한다. 검토 중에는 읽기 전용으로 진행한다. 지적을 반영했다면 새 커밋에 대해 처음부터 다시 검토한다.
+
+```sh
+node scripts/harness/parallel.mjs ready GH-99 --title "fix: update default port"
+```
+
+실제 승인 후 원래 작업 폴더에서 검토자별 JSON 보고서를 등록한다. 두 보고서 모두 아래 필드를 포함해야 한다.
+
+- `sha`는 검토한 ready 커밋의 전체 SHA, `verdict`는 `PASS`다.
+- `reviewer`는 각각 `adversarial-review-fix-1`, `adversarial-review-fix-2`다.
+- `sessionId`에는 해당 작업의 실행 기록에서 확인한 독립 세션 ID를, `summary`에는 검토 결과를 기록한다.
+- `report1`, `report2`는 서로 다른 로컬 보고서 경로다. 통합할 때까지 파일을 보존한다. 경로와 세션 ID, 보고서 해시가 통합 커밋에 남으므로 민감한 정보를 넣지 않는다.
+
+```sh
+node scripts/harness/parallel.mjs review GH-99 --sha "$sha" --reviewer adversarial-review-fix-1 --verdict PASS --evidence "$report1"
+node scripts/harness/parallel.mjs review GH-99 --sha "$sha" --reviewer adversarial-review-fix-2 --verdict PASS --evidence "$report2"
+node scripts/harness/parallel.mjs merge GH-99
+node scripts/harness/parallel.mjs full
+```
+
+검토 기록은 통합 담당의 확인에 의존한다. 검토자의 실명이나 보고서 내용은 자동 인증하지 않는다. 통합 커밋의 `Lane-Review`에서 근거를 추적한다. `--no-test`로 검토를 생략할 수 없다. 전체 검증 결과와 미실행 항목을 확인하고 반영 승인을 받은 뒤에만 `land`를 사용한다.

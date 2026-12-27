@@ -8,7 +8,10 @@
 //   status                     진행 중인 작업 전체
 //   widen <ID> <경로>          쓰기 범위를 넓힌다. 다른 작업과 겹치면 거부한다. 동결된 절은 --approved 필요
 //   sync <ID>                  통합 브랜치의 새 내용을 작업 폴더로 가져온다
+//   scope <ID>                 커밋, 스테이지, 작업 폴더의 쓰기 범위를 검사한다
 //   ready <ID> --title "..."   범위와 규칙 검사를 통과하면 합칠 준비가 된 것으로 표시한다
+//   review <ID> --sha <SHA> --reviewer <ID> --verdict PASS --evidence <JSON 파일>
+//                              조정자가 원래 작업 폴더에서 구현에 참여하지 않은 검토자의 실제 PASS를 기록한다
 //   hold <ID> --why "..."      사용자 결정이 필요해 멈춘다
 //   merge <ID> [--no-test]     통합 브랜치에 커밋 하나로 합친다. 검증에 실패하면 아무것도 바뀌지 않는다
 //   drop <ID>                  작업을 접는다. 내용은 refs/lanes/에 남는다
@@ -18,12 +21,13 @@
 //
 // 이슈를 맡았다는 표시는 lane/<ID> 브랜치다. 상태 파일은 .git/rete-lanes/에 두며 커밋하지 않는다.
 // 통합 브랜치는 검증을 통과한 커밋으로만 움직이므로 중간에 꺼져도 깨진 상태가 남지 않는다.
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { APPROVED, changedFiles, git, INTEGRATION, now, python, quick, REMOVED, report, run, snapshot, trailers } from "./checks.mjs";
-import { canonical, collect, ISSUE_DOC, lacks, LANE_ID, LIST, MAP_DOC, problems, unlisted, unmapped } from "./issues.mjs";
+import { canonical, collect, CMP_DOC, ISSUE_DOC, lacks, LANE_ID, LIST, MAP_DOC, problems, unlisted, unmapped } from "./issues.mjs";
 import { covers, overlap, sections, together, violations, whole } from "./scopes.mjs";
 
 const SELF = "scripts/harness/parallel.mjs";
@@ -176,14 +180,14 @@ function plans(repo) {
   return { ...got, shared: together(got.list) };
 }
 /** 그 커밋의 이슈 문서와 목록을 읽는다. */
-const gather = (dir, at, show = (path) => git(dir, "show", `${at}:${path}`)) => collect(git(dir, "ls-tree", "-r", "--name-only", "-z", at, "--", "docs/prd").split("\0").filter((p) => ISSUE_DOC.test(p) || MAP_DOC.test(p)), show);
+const gather = (dir, at, show = (path) => git(dir, "show", `${at}:${path}`)) => collect(git(dir, "ls-tree", "-r", "--name-only", "-z", at, "--", "docs/prd").split("\0").filter((p) => ISSUE_DOC.test(p) || MAP_DOC.test(p) || CMP_DOC.test(p)), show);
 
 function need(repo, id) {
   return load(repo, id) ?? stop(`${id}은(는) 진행 중인 작업이 아님. node ${SELF} status로 확인할 것`);
 }
 
 function clean(dir, what) {
-  if (git(dir, "status", "--porcelain").trim()) stop(`${what}에 커밋하지 않은 변경이 있음: ${dir}`);
+  if (git(dir, "status", "--porcelain", "--untracked-files=all").trim()) stop(`${what}에 커밋하지 않은 변경이 있음: ${dir}`);
 }
 
 // ── 고르기 ────────────────────────────────────────────────────────
@@ -209,7 +213,7 @@ function pick(issues, busy, room, done = (id) => issues.get(id)?.done, forecasti
   const order = [...issues.keys()];
   const ready = order.filter((id) => {
     const it = issues.get(id);
-    if (done(id) || !it.listed || busy.some((b) => b.id === id)) return false;
+    if (done(id) || it.outside || it.awaitingGithubState || !it.listed || busy.some((b) => b.id === id)) return false;
     return forecasting ? [...it.hard, ...it.partial].every(done) : !lacks(issues, it, done).length;
   });
   ready.sort((a, b) => rank.get(b) - rank.get(a) || order.indexOf(a) - order.indexOf(b));
@@ -383,12 +387,36 @@ function behind(repo, id) {
   if (n) console.log(`${INTEGRATION}에 이 작업이 아직 가져오지 않은 커밋 ${n}개가 있음. 커밋한 뒤 node ${SELF} sync ${id}`);
 }
 
-/** 갈라진 뒤 바뀐 파일 중 범위를 벗어난 것. sha를 주면 작업 폴더가 아니라 그 커밋을 본다. */
+/** 갈라진 뒤 범위를 벗어난 변경. sha를 생략하면 스테이지와 작업 폴더도 본다. */
 function outside(repo, lane, sha) {
   const dir = sha ? repo.main : folder(repo, lane.id);
-  const base = git(dir, "merge-base", sha ?? "HEAD", INTEGRATION).trim();
-  const files = sha ? git(dir, "diff", "--name-only", "--no-renames", "-z", base, sha, "--").split("\0").filter(Boolean) : changedFiles(dir, base);
-  return { base, files, bad: violations(lane, plans(repo).shared, files, snapshot(dir, base, files), sha ? snapshot(dir, sha, files) : (p) => now(dir, p)) };
+  const head = sha ?? ref(dir, "HEAD");
+  const base = git(dir, "merge-base", head, INTEGRATION).trim();
+  const diff = (...args) => git(dir, "diff", "--name-only", "--no-renames", "-z", ...args, "--").split("\0").filter(Boolean);
+  const committed = diff(base, head);
+  const staged = sha ? [] : diff("--cached", base);
+  const working = sha ? [] : changedFiles(dir, base);
+  const files = [...new Set([...committed, ...staged, ...working])];
+  const before = snapshot(dir, base, files);
+  const shared = plans(repo).shared;
+  const check = (paths, read) => violations(lane, shared, paths, before, read);
+  const bad = new Set(check(committed, snapshot(dir, head, committed)));
+  if (!sha) {
+    for (const path of check(staged, snapshot(dir, "", staged))) bad.add(path);
+    for (const path of check(working, (p) => now(dir, p))) bad.add(path);
+  }
+  return { base, files, bad: [...bad] };
+}
+
+function checkScope(repo, lane, sha) {
+  const result = outside(repo, lane, sha);
+  if (result.bad.length) stop(`${lane.id}의 쓰기 범위를 벗어남:\n  ${result.bad.join("\n  ")}\n필요한 변경이면 widen으로 넓힐 것`);
+  return result;
+}
+
+function scope(repo, id) {
+  const { files } = checkScope(repo, need(repo, id));
+  console.log(`${id} 쓰기 범위 통과 (${files.length}개 변경 경로)`);
 }
 
 function status(repo) {
@@ -419,7 +447,7 @@ function status(repo) {
 function widen(repo, id, path, approved) {
   if (!path || /(^|\/)\.\.(\/|$)|^\/|[*\\]/.test(path)) stop("저장소 기준 상대 경로를 줄 것. 폴더는 '/'로 끝낸다");
   const { shared } = plans(repo);
-  if (path in shared) stop(`${path}은(는) 함께 쓰는 파일이라 범위에 넣지 않아도 됨`);
+  if (Object.hasOwn(shared, path)) stop(`${path}은(는) 함께 쓰는 파일이라 범위에 넣지 않아도 됨`);
   const [doc, section] = path.split("#");
   const docs = git(repo.main, "ls-tree", "-r", "--name-only", "-z", INTEGRATION, "--", "docs/prd").split("\0").filter((f) => f.endsWith(".md") && covers(doc, f));
   const parts = docs.map((f) => [f, sections(f, git(repo.main, "show", `${INTEGRATION}:${f}`))]);
@@ -512,18 +540,21 @@ function ready(repo, id, title) {
   const known = now(dir, ".github/workflows/pr-title.yml").split("scopes: |")[1]?.match(/^\s+[a-z]+$/gm)?.map((s) => s.trim()) ?? [];
   const odd = (named[1]?.split(",") ?? []).filter((s) => known.length && !known.includes(s));
   if (odd.length) stop(`커밋 제목의 scope ${odd.join(", ")}은(는) .github/workflows/pr-title.yml에 없음. 빼거나 다음에서 고를 것: ${known.join(", ")}`);
+  checkScope(repo, lane);
   clean(dir, id);
   const sha = ref(dir, "HEAD");
-  const { base, files, bad } = outside(repo, lane, sha);
+  const { base, files } = checkScope(repo, lane, sha);
   if (!files.length) stop(`${id}에 합칠 변경이 없음`);
-  if (bad.length) stop(`${id}의 쓰기 범위를 벗어남:\n  ${bad.join("\n  ")}\n필요한 변경이면 widen으로 넓히고, 아니면 되돌릴 것`);
   const failed = report(quick(dir, base), 20);
   // 검사를 바꾸는 것이 승인된 작업이면 그 작업 폴더의 새 검사로 본다.
   const renewed = failed && trailers(dir, base, APPROVED).includes("scripts/harness/") && run(process.execPath, [join(dir, "scripts/harness/verify.mjs"), "--base", base], dir).code === 0;
   if (failed && !renewed) stop(failed);
   const it = gather(dir, sha).issues.get(id) ?? stop(`${id}이(가) 이 작업 폴더의 이슈 목록에서 사라짐`);
-  update(repo, id, { state: "ready", sha, title, note: undefined, unmet: it.done ? 0 : it.total - it.met });
-  console.log(`${id} 합칠 준비됨. 통합하는 쪽에서 node ${SELF} merge ${id}`);
+  update(repo, id, (current) => {
+    checkScope(repo, current, sha);
+    return { state: "ready", sha, title, reviews: current.sha === sha ? current.reviews : undefined, note: undefined, unmet: it.done ? 0 : it.total - it.met };
+  });
+  console.log(`${id} 합칠 준비됨. SHA: ${sha}. 독립 검토 PASS 2건을 review로 기록한 뒤 node ${SELF} merge ${id}`);
   console.log("ready는 규칙 검사만 한다. 테스트 결과는 보고에 적고, 최종 판정은 merge가 합친 결과로 한다");
   behind(repo, id);
   if (!it.done) console.log(it.of ? `"done": true가 없어 합쳐도 조각이 열린 채 남음` : it.doc ? `수용 기준 ${it.met}/${it.total}만 표시됨. 합쳐도 이슈는 열린 채 남아 plan에 다시 나옴` : `${id}은(는) 합쳐도 열린 채 남음. 끝났는지는 GitHub와 매핑 표에서 사용자가 정함`);
@@ -657,6 +688,65 @@ function finish(repo, lane) {
   });
 }
 
+const reviewers = ["adversarial-review-fix-1", "adversarial-review-fix-2"];
+const nonblank = (value) => typeof value === "string" && value.trim().length > 0;
+
+// 실제 독립 검토 여부는 조정자가 확인한다. 여기서는 보고서와 기록의 일치만 검증한다.
+function readReview(repo, { reviewer, sha, verdict, evidence }, base) {
+  if (!reviewers.includes(reviewer) || verdict !== "PASS" || !nonblank(evidence)) stop("--reviewer <ID> --verdict PASS --evidence <JSON 파일>가 필요함");
+  let file, bytes, data;
+  try {
+    file = realpathSync.native(resolve(base, evidence));
+    if (!statSync(file).isFile()) stop("일반 파일이 아님");
+    bytes = readFileSync(file);
+    data = JSON.parse(bytes);
+  } catch {
+    stop("검토 증거는 로컬 JSON 보고서여야 함");
+  }
+  if (data?.sha !== sha || data.reviewer !== reviewer || data.verdict !== verdict || !nonblank(data.sessionId) || !nonblank(data.summary)) {
+    stop("검토 보고서의 SHA, 검토자, PASS, sessionId 또는 summary가 올바르지 않음");
+  }
+  return { reviewer, sha, verdict, evidence: relative(repo.main, file), sessionId: data.sessionId.trim(), digest: createHash("sha256").update(bytes).digest("hex") };
+}
+
+function distinct(reviews) {
+  for (const key of ["reviewer", "sessionId", "evidence"]) {
+    if (new Set(reviews.map((r) => r[key])).size !== reviews.length) stop("중복 검토자 또는 검토 증거 (sessionId, 경로)");
+  }
+}
+
+function assertReady(repo, lane) {
+  if (lane.state !== "ready") stop(`${lane.id}은(는) 아직 ready가 아님 (${lane.state})`);
+  if (!lane.sha || ref(repo.main, `refs/heads/lane/${lane.id}`) !== lane.sha) stop(`${lane.id}에 ready 뒤의 커밋이 있음. ready를 다시 실행할 것`);
+}
+
+function review(repo, id, values) {
+  if (realpathSync.native(git(process.cwd(), "rev-parse", "--show-toplevel").trim()) !== realpathSync.native(repo.main)) stop("review는 조정자가 원래 작업 폴더에서 실행할 것");
+  claim(repo, () => {
+    const lane = need(repo, id);
+    assertReady(repo, lane);
+    if (values.sha !== lane.sha) stop(`검토 SHA가 ready SHA와 다름: ${lane.sha}`);
+    const report = readReview(repo, values, process.cwd());
+    const reviews = [...(lane.reviews ?? []), { ...report, recordedAt: new Date().toISOString() }];
+    distinct(reviews);
+    put(repo, lane, { reviews });
+  });
+  console.log(`${id} ${values.sha} 검토 PASS 기록: ${values.reviewer}`);
+}
+
+function reviewTrailers(repo, lane) {
+  const reviews = lane.reviews ?? [];
+  if (reviews.length !== reviewers.length || reviews.some((r) => r?.sha !== lane.sha)) {
+    stop(`${lane.id}의 ready SHA ${lane.sha}에 독립 검토 PASS 2건이 필요함. 조정자가 review로 기록할 것`);
+  }
+  distinct(reviews);
+  return reviews.map((r) => {
+    const report = readReview(repo, r, repo.main);
+    if (report.digest !== r.digest || report.sessionId !== r.sessionId || report.evidence !== r.evidence) stop("기록 후 검토 증거가 변경됨");
+    return `Lane-Review: ${JSON.stringify(r)}`;
+  });
+}
+
 function merge(repo, id, test) {
   locked(repo, "merge", 0, () => {
     const lane = need(repo, id);
@@ -666,13 +756,14 @@ function merge(repo, id, test) {
       console.log(`${id}은(는) 이미 합쳐져 있어 작업 폴더만 정리함`);
       return finish(repo, lane);
     }
-    if (lane.state !== "ready") stop(`${id}은(는) 아직 ready가 아님 (${lane.state})`);
-    if (ref(repo.main, `refs/heads/lane/${id}`) !== lane.sha) stop(`${id}에 ready 뒤의 커밋이 있음. ready를 다시 실행할 것`);
+    assertReady(repo, lane);
+    checkScope(repo, lane);
     clean(folder(repo, id), id);
+    const reviews = reviewTrailers(repo, lane);
+    checkScope(repo, lane, lane.sha);
     absorb(repo, test);
     // 아래는 모두 ready 때의 커밋만 본다. 그 뒤에 생긴 커밋은 들어가지 않는다.
-    const { bad } = outside(repo, lane, lane.sha);
-    if (bad.length) stop(`${id}의 쓰기 범위를 벗어남: ${bad.join(", ")}`);
+    checkScope(repo, lane, lane.sha);
     const own = `${INTEGRATION}..${lane.sha}`;
     const trailers = [APPROVED, REMOVED, "Co-Authored-By"].flatMap((key) => [...new Set(git(repo.main, "log", `--format=%(trailers:key=${key})`, own).split("\n").filter(Boolean))]);
     const label = id.replace(/^GH-/, "#");
@@ -686,7 +777,7 @@ function merge(repo, id, test) {
         if (left.length) stop(`${id}이(가) 먼저 합쳐진 작업과 충돌함: ${left.join(", ")}\n${id} 작업 폴더에서 sync ${id}로 풀고 ready를 다시 할 것`);
         regenerate(dir);
         if (run("git", ["diff", "--cached", "--quiet"], dir).code === 0) stop(`${id}을(를) 합쳐도 바뀌는 것이 없음`);
-        git(dir, "commit", "-q", "-m", `${subject}\n\n${commits}\n${widened}\n${[trailer, ...trailers].join("\n")}`);
+        git(dir, "commit", "-q", "-m", `${subject}\n\n${commits}\n${widened}\n${[trailer, ...reviews, ...trailers].join("\n")}`);
       });
     } catch (e) {
       if (!(e instanceof Outside)) update(repo, id, (l) => (l.sha === lane.sha && l.state === "ready" ? { state: "returned", note: [e.message.split("\n")[0], ...e.message.split("\n").slice(1).filter((l, i, all) => (all.some((x) => /^FAIL /.test(x)) ? /^FAIL /.test(l) : i === 0))].join(" / ") } : {}));
@@ -731,7 +822,7 @@ function land(repo, test, accepted) {
 function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { max: { type: "string", default: "4" }, all: { type: "boolean" }, title: { type: "string" }, why: { type: "string" }, "no-test": { type: "boolean" }, approved: { type: "boolean" }, "accept-unrun": { type: "string", default: "" } },
+    options: { max: { type: "string", default: "4" }, all: { type: "boolean" }, title: { type: "string" }, why: { type: "string" }, "no-test": { type: "boolean" }, approved: { type: "boolean" }, "accept-unrun": { type: "string", default: "" }, sha: { type: "string" }, reviewer: { type: "string" }, verdict: { type: "string" }, evidence: { type: "string" } },
   });
   const [cmd, rawId, path] = positionals;
   const repo = open(process.cwd());
@@ -739,7 +830,7 @@ function main() {
   if (!Number.isInteger(max) || max < 1) stop("--max는 1 이상의 정수");
   const test = !values["no-test"];
   const id = rawId && canonical(rawId);
-  const withId = { start: () => start(repo, id), resume: () => resume(repo, id), widen: () => widen(repo, id, path, values.approved), sync: () => sync(repo, id), ready: () => ready(repo, id, values.title), merge: () => merge(repo, id, test), drop: () => drop(repo, id),
+  const withId = { start: () => start(repo, id), resume: () => resume(repo, id), widen: () => widen(repo, id, path, values.approved), sync: () => sync(repo, id), scope: () => scope(repo, id), ready: () => ready(repo, id, values.title), review: () => review(repo, id, values), merge: () => merge(repo, id, test), drop: () => drop(repo, id),
     hold: () => {
       if (!values.why) stop('--why "결정이 필요한 내용"이 필요함');
       claim(repo, () => put(repo, need(repo, id), { state: "hold", note: values.why }));
@@ -752,7 +843,7 @@ function main() {
     claim(repo, () => init(repo));
     return locked(repo, "merge", 0, () => full(repo, trunkOf(repo)));
   }
-  if (!Object.hasOwn(withId, cmd ?? "")) stop("사용법: plan | start | resume | status | widen | sync | ready | hold | merge | drop | full | land (파일 머리말 참고)");
+  if (!Object.hasOwn(withId, cmd ?? "")) stop("사용법: plan | start | resume | status | widen | sync | scope | ready | review | hold | merge | drop | full | land (파일 머리말 참고)");
   if (!LANE_ID.test(id ?? "")) stop(`이슈 ID가 필요함: ${cmd} M2-05a`);
   withId[cmd]();
 }

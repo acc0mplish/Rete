@@ -44,7 +44,7 @@ const xcode = (root) => now(root, "ios/project.yml").match(/^name: *(\S+)/m)?.[1
 // [이름, 걸리는 경로, 디렉터리, 명령, 돌릴 수 없는 이유, 덧붙일 인자]. 명령 자리에 함수가 있으면 인자 목록마다 파이썬을 하나씩 함께 띄운다.
 export const SUITES = [
   // issues.json은 규칙 검사가 본다. 자기 항목을 고칠 때마다 도구 전체를 시험할 필요는 없다.
-  ["harness", /^scripts\/harness\/(?!issues\.json$)/, ".", ["node", "--test", "scripts/harness/harness.test.mjs", "scripts/harness/parallel.test.mjs"],
+  ["harness", /^scripts\/harness\/(?!issues\.json$)/, ".", ["node", "--test", "scripts/harness/harness.test.mjs", "scripts/harness/parallel.test.mjs", "scripts/harness/sync-github.test.mjs"],
     () => process.env.HARNESS_SELF_TEST && "하네스 시험 안에서는 자기 자신을 다시 돌리지 않음"],
   ["ci-gates", /^(?!docs\/|\.claude\/|scripts\/harness\/).*\/|^Cargo\./, ".", (root) => [["scripts/ci/run_gates.py", "--root", ".", "--out-dir", join(root, "ci-artifacts/harness"), ...SLOW_GATES.flatMap((g) => ["--gate", g])]]],
   ["python", on(PY, IDENTITY), ".", pythonTests],
@@ -56,7 +56,7 @@ export const SUITES = [
   ["client-ui", on(PROTO, "^client/"), "client", ["npm", "test"],
     (root) => !existsSync(join(root, "client/node_modules")) && "client/node_modules 없음 (client에서 npm ci)"],
   ["client-rust", on(PROTO, IDENTITY, "^client/src-tauri/"), "client/src-tauri", ["cargo", "test", "--lib", "--locked"]],
-  ["android", on(PROTO, IDENTITY, "^android/"), "android", [win ? "gradlew.bat" : "./gradlew", "testDebugUnitTest", "-Pairhand.abis=x86_64"],
+  ["android", on(PROTO, IDENTITY, "^android/"), "android", [win ? "gradlew.bat" : "./gradlew", "testDebugUnitTest", "-Prete.abis=x86_64"],
     (root) => !process.env.ANDROID_HOME && !process.env.ANDROID_SDK_ROOT && !existsSync(join(root, "android/local.properties")) && "Android SDK 없음 (ANDROID_HOME)"],
   ["ios", on(PROTO, IDENTITY, "^ios/"), "ios", ["xcodebuild", "-sdk", "iphonesimulator", "-destination", "platform=iOS Simulator,name=iPhone 17", "test"],
     (root) => (!mac && "macOS에서만 가능") || (!existsSync(join(root, `ios/${xcode(root)}.xcodeproj`)) && "Xcode 프로젝트 없음 (ios에서 xcodegen generate)"),

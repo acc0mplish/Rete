@@ -10,10 +10,10 @@
       "Bash(python3 docs/prd/gen_inventory.py)",
       "Bash(python3 docs/prd/gen_inventory.py --check)",
       "Bash(python3 scripts/ci/run_gates.py *)",
-      "Bash(python3 crates/airhand-module/scripts/generate_seed_manifests.py *)",
-      "Bash(python3 crates/airhand-module/scripts/generate_seed_manifests.py)",
-      "Bash(python3 crates/airhand-module/scripts/generate_registry_bindings.py *)",
-      "Bash(python3 crates/airhand-module/scripts/generate_registry_bindings.py)"
+      "Bash(python3 crates/rete-module/scripts/generate_seed_manifests.py *)",
+      "Bash(python3 crates/rete-module/scripts/generate_seed_manifests.py)",
+      "Bash(python3 crates/rete-module/scripts/generate_registry_bindings.py *)",
+      "Bash(python3 crates/rete-module/scripts/generate_registry_bindings.py)"
     ],
     "ask": [
       "Bash(gh issue create *)",
