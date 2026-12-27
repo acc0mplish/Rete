@@ -1,0 +1,177 @@
+# 조직 관리 통합 환경 안내
+
+이 문서는 별도 실행하는 조직 관리 통합 환경의 설치·운영 기준이다. 개인용 데스크톱·웹 루트의 기본 진입점, 빌드, 배포는 바꾸지 않는다. 기준 계약은 `docs/prd/PRD-5-live.md` §3·§5이며, 이 환경은 Node.js 26.x ESM, 단일 프로세스, HTTPS 루프백, SQLite로 동작한다.
+
+## 1. 구성 요소와 경로
+
+| 구성 | 위치 | 실행/산출 (별도 표시 없으면 저장소 루트) |
+|---|---|---|
+| 인증 (W1) | `integration/management/auth.mjs` | `server.mjs`가 불러 쓴다 |
+| 등록부 (W2) | `integration/management/registry.mjs` | `server.mjs`가 불러 쓴다 |
+| 서버 (W3) | `integration/management/server.mjs` | `node integration/management/server.mjs CONFIG` |
+| 관리 화면 (W4) | `client/management/build.mjs` | `node management/build.mjs OUT` (client에서 실행) |
+| 보고 도구 (W5) | `integration/management/report.mjs` | `node integration/management/report.mjs CONFIG --init --once` (최초), `node integration/management/report.mjs CONFIG` (주기), `node integration/management/report.mjs CONFIG --once` (후속 단발) |
+| 시험 파일 생성 | `integration/management/tests/setup.py` | `python3 integration/management/tests/setup.py NEW_ABSOLUTE_DIRECTORY` |
+| 시험용 OIDC 공급자 (W6) | `integration/management/tests/provider/provider.mjs` | `node integration/management/tests/provider/provider.mjs CONFIG` (저장소 루트에서 실행) |
+| 인수 시험 (W7) | `integration/management/tests/acceptance/check.py` | `python3 integration/management/tests/acceptance/check.py --config FILE --output DIR --chrome` (저장소 루트, 이미 기동한 서버 사용) |
+
+인증서, 키, 비밀, DB, 빌드 산출물은 저장소 밖 별도 경로에 둔다. 설정 파일의 모든 파일 경로는 절대 경로다. OIDC 클라이언트 자격 증명은 저장소 밖 소유자 전용 설정 파일(0600)에 둔다. 비밀을 명령줄이나 로그에 남기지 않는다.
+
+## 2. 호스트·포트 결정
+
+- 로컬 시험은 콘솔 `console.localhost`, 시험 IdP `localhost`, 보고 `127.0.0.1`을 사용한다. 실제 연동 시 관리자가 구성한 신뢰된 HTTPS issuer를 사용한다. 콘솔과 issuer는 반드시 서로 다른 호스트를 사용해야 한다.
+- 브라우저 포트(예: 9443)와 보고 포트(예: 9444)는 서로 다른 TLS 포트다. 브라우저 포트는 클라이언트 인증서를 요구하지 않고, 보고 포트는 지정한 `deviceCa`로 mTLS를 강제한다.
+- 로컬 시험 리스너는 `127.0.0.1`에만 바인딩한다. 포트만 다른 같은 호스트에 개인 서비스와 콘솔을 두지 않는다.
+- 루프백 이름 해석과 시험 인증서 신뢰는 시험 프로필에만 한정한다. 시스템 전체 인증서 저장소를 바꾸지 않는다.
+- TLS 검증을 전체 해제하지 않는다. 서버(브라우저·보고)와 보고 도구 모두 지정 CA로 검증한다. W1은 `oidc.ca`를 사용하며, W3 기동 전 환경변수 `NODE_EXTRA_CA_CERTS`를 그 IdP CA 파일로 지정하는 구성을 허용한다.
+
+## 3. 설정 파일 스키마
+
+### 3.1 서버 설정 (`CONFIG`)
+
+아래는 필드 의미를 보여 주는 합성 예시이며 실제 비밀·운영 인증서가 아니다.
+
+```json
+{
+  "origin": "https://console.localhost:9443",
+  "reportPort": 9444,
+  "tls": {
+    "cert": "/private/server.pem",
+    "key": "/private/server.key",
+    "deviceCa": "/private/devices.pem"
+  },
+  "db": "/private/fleet.sqlite",
+  "ui": "/private/console",
+  "organization": { "id": "a", "label": "가온" },
+  "oidc": {
+    "issuer": "https://localhost:9445",
+    "ca": "/private/idp-ca.pem",
+    "clientId": "test-console",
+    "clientSecret": "example-only"
+  },
+  "sites": [{ "id": "s1", "label": "서울" }],
+  "members": [
+    {
+      "issuer": "https://localhost:9445",
+      "subject": "u1",
+      "id": "m1",
+      "label": "관리자",
+      "role": "admin",
+      "sites": ["s1"]
+    }
+  ],
+  "devices": [
+    {
+      "id": "pc1",
+      "name": "업무 PC",
+      "site": "s1",
+      "fingerprint": "<인증서 DER의 SHA256 64자 소문자 16진수>",
+      "generation": 1
+    }
+  ]
+}
+```
+
+| 필드 | 규칙 |
+|---|---|
+| `origin` | 콘솔의 HTTPS 전체 출처. OIDC `redirectUri`는 `origin + /auth/callback`이다. |
+| `reportPort` | 보고 전용 TLS 포트. 브라우저 포트와 달라야 한다. |
+| `tls.cert`, `tls.key` | 공용 서버 인증서와 개인 키의 절대 경로. 시험 인증서 SAN은 DNS `console.localhost`와 IP `127.0.0.1`을 모두 포함한다. |
+| `tls.deviceCa` | 보고 포트 mTLS가 신뢰하는 기기 인증서 CA. |
+| `db`, `ui` | SQLite 파일과 정적 콘솔 빌드 디렉터리 절대 경로. |
+| `organization` | 조직 ID와 표시 이름. 설치당 조직은 한 곳이다. |
+| `oidc.issuer`, `oidc.ca`, `oidc.clientId`, `oidc.clientSecret` | issuer·subject 쌍을 비교한다. `client_secret_basic`, `scope=openid`을 사용한다. |
+| `sites` | 사업장 ID·표시 이름. |
+| `members` | `issuer`·`subject`·`id`·`label`·`role`·`sites`. `id`는 ASCII 영숫자·밑줄·하이픈 1~64자, `role`은 `admin` 또는 `viewer`다. 회원 중복, issuer 불일치, 잘못된 참조·역할은 기동 시 거부한다. |
+| `devices` | `id`(같은 문자 규칙), `name`, `site`, `fingerprint`(인증서 DER의 SHA256 64자 소문자 16진수), `generation`(양의 정수). 승인 설치본은 최초 보고 전에도 표시된다. |
+
+- 관리자(`admin`)는 모든 사업장을 읽고, 조회자(`viewer`)는 명시한 사업장만 읽는다.
+- 조회 권한은 원격 제어·입력·파일 전송 권한을 부여하지 않는다.
+- 미보고 OS·버전은 `unknown`·미보고로 표시한다. 그룹과 설치 예정은 이 단계에서 빈 목록·0이다.
+
+### 3.2 보고 도구 설정
+
+```json
+{
+  "endpoint": "https://127.0.0.1:9444/api/management/reports",
+  "ca": "/private/server-ca.pem",
+  "cert": "/private/pc1.pem",
+  "key": "/private/pc1.key",
+  "id": "pc1",
+  "generation": 1,
+  "state": "/private/pc1-state.json"
+}
+```
+
+- `endpoint`는 보고 포트의 HTTPS 전체 URL이다. `id`·`generation`은 서버 설정의 승인 기기와 일치해야 한다.
+- `ca`로 서버 TLS를 검증하고, `cert`·`key`는 기기 mTLS 인증서다. `state`에는 순번이 원자적으로 기록된다.
+- 보고 본문은 `{id,generation,sequence,os,version}`뿐이다. 실행 호스트의 OS와 소스 트리 `client/package.json` 버전을 읽는다. 별도 시험 도구이며 설치된 데스크톱 바이너리에 통합되거나 설치본 버전을 측정하지 않는다. 인증서 키, 사용자명, 호스트명, IP, 주소록, 제어 코드, 화면·파일은 보내지 않는다.
+
+### 3.3 IdP 설정 (시험용 W6)
+
+```json
+{
+  "issuer": "https://localhost:9445",
+  "cert": "/private/idp.pem",
+  "key": "/private/idp.key",
+  "clientId": "test-console",
+  "clientSecret": "example-only",
+  "redirectUri": "https://console.localhost:9443/auth/callback"
+}
+```
+
+`redirectUri`는 콘솔 `origin + /auth/callback`이다. `clientId`·`clientSecret`은 서버 OIDC 설정과 같아야 한다. 시험 전용 계정 선택 화면의 버튼은 `button[data-subject="u1"]`, `u2`, `outsider`다. W6는 시험 전용 키·로컬 계정만 사용하며 외부 접속, 제품 번들, 고객 정보를 쓰지 않는다.
+
+## 4. 설치·기동 순서
+
+저장소 루트에서 Node.js 26.x와 npm, Python 3, OpenSSL을 사용한다. 인수 시험에는 Python Playwright와 Chrome이 필요하다. 아래 `TEST_DIR`은 신뢰할 수 있는 기존 상위 디렉터리 아래의 새 절대 경로로 바꾼다. 저장소 밖 경로를 쓰고 각 터미널에서 같은 값을 지정한다.
+
+```sh
+node --version
+npm ci --prefix integration/management
+npm ci --prefix client
+TEST_DIR=/tmp/rete-management-test
+python3 integration/management/tests/setup.py "$TEST_DIR"
+(cd client && node management/build.mjs "$TEST_DIR/ui")
+```
+
+- 생성기는 시험 CA·서버·IdP·기기 인증서와 `server.json`, `provider.json`, `report.json`을 만든다. 디렉터리는 0700, 파일은 0600이다. 시험 인증서는 하루 동안 유효하며 시스템 신뢰 저장소는 변경하지 않는다.
+- 저장소 루트에서 별도 터미널로 IdP를 시작한다. `curl --cacert "$TEST_DIR/ca.pem" https://localhost:9445/.well-known/openid-configuration`이 HTTP 200이면 준비 완료다.
+
+```sh
+node integration/management/tests/provider/provider.mjs "$TEST_DIR/provider.json"
+```
+
+- 저장소 루트에서 서버를 시작한다. 브라우저는 시험 프로필에서만 인증서를 신뢰하도록 설정한 뒤 `https://console.localhost:9443/`에 접속한다.
+
+```sh
+node integration/management/server.mjs "$TEST_DIR/server.json"
+```
+
+- 수동 보고와 인수 시험 중 하나를 선택한다. 수동 보고는 저장소 루트의 별도 터미널에서 실행한다. 새 세대의 최초 보고에는 `--init --once`가 모두 필요하다. 첫 명령이 성공하면 같은 설정 파일로 플래그 없이 다시 실행해 주기 보고를 시작한다.
+
+```sh
+TEST_DIR=/tmp/rete-management-test
+node integration/management/report.mjs "$TEST_DIR/report.json" --init --once &&
+  node integration/management/report.mjs "$TEST_DIR/report.json"
+```
+
+- 최초 단발 보고만 필요하면 첫 번째 `node` 명령에서 `&&`를 빼고 실행한다. 주기 보고는 55~65초 간격으로 반복된다. 같은 세대에서 재시작할 때는 두 번째 `node` 명령만 실행한다. 이후 단발 보고에는 `--once`만 붙인다.
+- 인수 시험은 수동 보고를 시작하기 전 새 시험 환경에서 실행한다. `--chrome`은 값 없는 플래그다. 서버와 IdP는 미리 기동한다. 인수 시험은 서버 설정 옆 `provider.json`과 `report.json`을 읽고 호스트별 공개키 핀을 쓰는 전용 Chromium 프로필을 사용한다.
+
+```sh
+python3 integration/management/tests/acceptance/check.py --config "$TEST_DIR/server.json" --output "$TEST_DIR/acceptance" --chrome
+```
+
+- 보고 도구, 서버, 시험 IdP는 Ctrl-C 또는 SIGTERM으로 중지한다. 보고 도구가 종료되면 전송이 멈춘다.
+
+## 5. 운영자 결정과 한계
+
+- **사전 배정만 허용**: 첫 운영자와 설치본은 서버 관리자가 설정 파일로 사전 배정한다. 가입 신청·자동 편입·자기 등록은 없다. 미소속 로그인은 403이다.
+- **계정·기기 제거**: 설정을 교체하고 서버를 재시작해 적용한다. 제거한 회원의 기존 세션과 제거한 기기의 보고는 차단된다. 제거한 기기의 재등록·재사용은 증가한 세대와 새 인증서가 모두 필요하다.
+- **세대와 지문**: 등록부는 조직 ID, 기기 ID, 세대, 사용한 모든 인증서 지문과 회수 이력을 영속화한다. DB 조직 변경, 세대 역행, 같은 세대의 키 변경, 중복 결속은 거절된다. 상태 손실 시에는 새 키와 새 세대로 다시 등록하고 새 설정으로 `--init --once`를 실행한다. 성공 후 같은 설정으로 플래그 없이 다시 실행해 주기 보고를 재개한다.
+- **순번**: 보고 도구는 전송 전 순번을 디스크에 원자적으로 기록한다. 주기 보고를 재시작할 때는 설정 파일만 지정해 이어 간다. 같은 세대에서 순번을 임의로 초기화하지 않는다. 역순·중복 보고는 409, 미승인·세대 오류는 403, 입력 오류는 400이다.
+- **세션·범위**: 브라우저 세션은 `__Host-` 쿠키다. 목록·상세 응답은 `X-Rete-Scope-Revision`이 현재 값과 다르면 403이다. 로그아웃 후 이전 쿠키 재사용은 401이다.
+- **개인과 조직 병행**: 개인은 기존 데스크톱과 개인용 웹 루트에서 조직 가입 없이 그대로 쓴다. 브라우저 로그인만으로는 이 PC가 등록되지 않는다. 담당자가 사전 승인한 설치본에서 사용자가 보고 도구를 명시적으로 실행한 동안만 전송하고, 종료하면 멈춘다. 기존 개인 기록은 이관하지 않으며 조직 탈퇴·기기 회수는 개인 사용을 막지 않는다. 설정 없는 개인 모드의 조직 관리 경로 네트워크 송신은 0건이다.
+- **복구**: 서버를 재시작하면 SQLite에 보존된 수신 이력과 세대·지문 기록이 유지된다. 설정 교체·DB 백업·인증서 교체는 서버를 중지한 상태에서 수행한다. DB와 설정을 함께 잃으면 새 환경으로 다시 구성한다. 로그와 오류 응답에 토큰·비밀·인증 코드를 남기지 않는다.
+- **이 단계의 한계**: 이 환경은 로컬 시험용 IdP와 합성 계정·기기로 검증하는 별도 실행 환경이다. 고객 IdP 연동, 운영 장비 실측, 배포된 고객 지원을 보장하지 않는다. 조직 서명 기반 일회성 등록, 자동 키 회전, IdP 제거 동기화, 감사 수집·복구, 부하 시험은 실서비스 전 별도 작업이다. M2 승인 보류, M3 정책·감사 증거 미확인, M5 미활성 상태를 유지한다.
