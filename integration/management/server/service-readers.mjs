@@ -2,7 +2,9 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { fail, json, rejectRequest } from './http.mjs';
 
 export const SERVICE_INVENTORY_PATH = '/api/service/v1/inventory';
-const permission = 'inventory:read';
+export const SERVICE_WATCHES_PATH = '/api/service/v1/report-watches';
+const inventoryPermission = 'inventory:read';
+const watchPermission = 'report-watches:read';
 const hex = /^[0-9a-f]{64}$/;
 const bearer = /^Bearer ([0-9a-f]{64})$/;
 const fields = ['id', 'organizationId', 'siteId', 'groupId', 'permission', 'tokenSha256', 'expiresAt'];
@@ -28,7 +30,8 @@ export function validateServiceReaders(readers, organizationId, siteIds, validId
         !fields.every(field => Object.prototype.propertyIsEnumerable.call(reader, field)) ||
         !validId(reader.id) || ids.has(reader.id) || reader.organizationId !== organizationId ||
         !siteIds.has(reader.siteId) || typeof reader.groupId !== 'string' || !hex.test(reader.groupId) ||
-        reader.permission !== permission || typeof reader.tokenSha256 !== 'string' ||
+        (reader.permission !== inventoryPermission && reader.permission !== watchPermission) ||
+        typeof reader.tokenSha256 !== 'string' ||
         !hex.test(reader.tokenSha256) || hashes.has(reader.tokenSha256) || !validExpiry(reader.expiresAt)) {
       throw invalid();
     }
@@ -42,7 +45,25 @@ export function hasServiceBearer(req) {
 }
 
 export function serviceInventoryRoute(registry, readers, now = Date.now) {
-  const entries = readers.map(({ tokenSha256, ...principal }) => ({
+  return serviceReadRoute(readers, inventoryPermission, now,
+    (principal, params) => registry.serviceInventory(principal, params),
+    principal => registry.serviceDenied(principal));
+}
+
+export function serviceWatchesRoute(registry, readers, now = Date.now) {
+  return serviceReadRoute(readers, watchPermission, now, async (principal, params) => {
+    const { total, items, nextCursor } = await registry.serviceWatches(principal, params);
+    return {
+      total,
+      items: items.map(({ id, generation, operationId, state, startedAt, expiresAt, finishedAt, sequence }) =>
+        ({ id, generation, operationId, state, startedAt, expiresAt, finishedAt, sequence })),
+      nextCursor,
+    };
+  }, principal => registry.serviceWatchDenied(principal));
+}
+
+function serviceReadRoute(readers, permission, now, read, deny) {
+  const entries = readers.filter(reader => reader.permission === permission).map(({ tokenSha256, ...principal }) => ({
     digest: Buffer.from(tokenSha256, 'hex'),
     principal: Object.freeze(principal),
     expires: Date.parse(principal.expiresAt),
@@ -66,7 +87,7 @@ export function serviceInventoryRoute(registry, readers, now = Date.now) {
         headers['content-length'][0] !== '0'));
     if (blocked || !entry || now() >= entry.expires) {
       try {
-        await registry.serviceDenied(entry?.principal ?? null);
+        await deny(entry?.principal ?? null);
       } catch {
         return rejectRequest(res, 503, 'unavailable');
       }
@@ -75,7 +96,7 @@ export function serviceInventoryRoute(registry, readers, now = Date.now) {
 
     let page;
     try {
-      page = await registry.serviceInventory(entry.principal, params);
+      page = await read(entry.principal, params);
     } catch (error) {
       if (error?.status === 400 && ['invalid-query', 'cursor-expired'].includes(error.code)) {
         return fail(res, 400, error.code);

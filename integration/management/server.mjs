@@ -8,7 +8,9 @@ import {
   reportControlBody, reportReadinessBody, reportWatchBody, RequestError, serveStatic, siteReviewBody, target,
   validClientQuery, validOperationId,
 } from './server/http.mjs';
-import { hasServiceBearer, SERVICE_INVENTORY_PATH, serviceInventoryRoute } from './server/service-readers.mjs';
+import {
+  hasServiceBearer, SERVICE_INVENTORY_PATH, SERVICE_WATCHES_PATH, serviceInventoryRoute, serviceWatchesRoute,
+} from './server/service-readers.mjs';
 
 const API = '/api/management';
 const REPORT_READINESS = `${API}/report-readiness`;
@@ -111,10 +113,11 @@ function validReceiptQuery(params) {
   return true;
 }
 
-function browserRoutes(auth, registry, ui, origin, serviceInventory) {
+function browserRoutes(auth, registry, ui, origin, serviceRoutes) {
   return async (req, res, { path, params }) => {
     if (path === REPORT_READINESS) return rejectRequest(res, 404, 'not-found');
-    if (path === SERVICE_INVENTORY_PATH) return serviceInventory(req, res, params);
+    const serviceRoute = serviceRoutes.get(path);
+    if (serviceRoute) return serviceRoute(req, res, params);
     if ((path === API || path.startsWith(`${API}/`)) && hasServiceBearer(req)) {
       return rejectRequest(res, 401, 'unauthenticated');
     }
@@ -328,8 +331,11 @@ export async function startServer(config, dependencies = {}) {
     await bind(report, config.reportPort);
     // Reconciliation can retire devices permanently. Both TLS listeners must bind first.
     registry = await createRegistry({ ...config, serviceReaders });
-    const serviceInventory = serviceInventoryRoute(registry, serviceReaders);
-    browser.on('request', listener(browserHost, browserRoutes(auth, registry, ui, config.origin, serviceInventory)));
+    const serviceRoutes = new Map([
+      [SERVICE_INVENTORY_PATH, serviceInventoryRoute(registry, serviceReaders)],
+      [SERVICE_WATCHES_PATH, serviceWatchesRoute(registry, serviceReaders)],
+    ]);
+    browser.on('request', listener(browserHost, browserRoutes(auth, registry, ui, config.origin, serviceRoutes)));
     report.on('request', listener(reportHost, reportRoutes(registry)));
     ready = true;
   } catch (error) {

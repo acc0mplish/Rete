@@ -16,16 +16,17 @@ const pageSize = 20
 const maxResponseBytes = 64 * 1024
 const timeoutMs = 5000
 
-const validDevice = value => isDeviceId(value) && !/\s/u.test(value)
+export const validDevice = value => isDeviceId(value) && !/\s/u.test(value)
 const validCursor = value => typeof value === 'string' && value.length > 0 &&
   value.length <= 512 && !/[\p{Cc}\p{Cs}]/u.test(value)
 
-export function parseArgs(args) {
+export function parseServiceArgs(args, endpoint, validOperationId) {
+  const allowed = validOperationId ? new Set([...options, '--operation-id']) : options
   const values = new Map()
   for (let index = 0; index < args.length; index += 2) {
     const option = args[index]
     const value = args[index + 1]
-    if (!options.has(option) || values.has(option) || !value) {
+    if (!allowed.has(option) || values.has(option) || !value) {
       throw new Error('invalid-arguments')
     }
     values.set(option, value)
@@ -33,15 +34,22 @@ export function parseArgs(args) {
   const ca = values.get('--ca')
   const device = values.get('--device')
   const cursor = values.get('--cursor')
+  const operationId = values.get('--operation-id')
   if (values.get('--origin') !== origin || !ca || !isAbsolute(ca) ||
       (device !== undefined && !validDevice(device)) ||
-      (cursor !== undefined && !validCursor(cursor))) {
+      (cursor !== undefined && !validCursor(cursor)) ||
+      (operationId !== undefined && !validOperationId(operationId))) {
     throw new Error('invalid-arguments')
   }
-  const url = new URL('/api/service/v1/inventory', origin)
+  const url = new URL(endpoint, origin)
   if (device !== undefined) url.searchParams.set('device', device)
+  if (operationId !== undefined) url.searchParams.set('operationId', operationId)
   if (cursor !== undefined) url.searchParams.set('cursor', cursor)
-  return { ca, device, cursor, path: url.pathname + url.search }
+  return { ca, device, cursor, ...(validOperationId && { operationId }), path: url.pathname + url.search }
+}
+
+export function parseArgs(args) {
+  return parseServiceArgs(args, '/api/service/v1/inventory')
 }
 
 export async function readToken(input) {
@@ -57,7 +65,7 @@ export async function readToken(input) {
   return token
 }
 
-function exactFields(value, fields) {
+export function exactFields(value, fields) {
   return value !== null && typeof value === 'object' && !Array.isArray(value) &&
     Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key))
 }
@@ -82,12 +90,12 @@ function validRow(row) {
     row.versionState === (compareVersions(row.version, row.target) < 0 ? 'below' : 'met')
 }
 
-function validPagination({ total, items, nextCursor }, device, cursor) {
+function validPagination({ total, items, nextCursor }, single, cursor) {
   const count = items.length
   const more = nextCursor !== null
   if (!Number.isSafeInteger(total) || total < count || count > pageSize ||
       (more && !validCursor(nextCursor))) return false
-  if (device !== undefined && (total > 1 || count !== total)) return false
+  if (single && (total > 1 || count !== total)) return false
   if (cursor === undefined) {
     return count === Math.min(total, pageSize) && more === (total > pageSize)
   }
@@ -97,7 +105,7 @@ function validPagination({ total, items, nextCursor }, device, cursor) {
   return (total - count) % pageSize === 0
 }
 
-export async function readPage(response, device, cursor) {
+export async function readServicePage(response, cursor, single, validItems) {
   if (response.statusCode !== 200 ||
       !/^application\/json(?:\s*;|$)/i.test(response.headers['content-type'] ?? '') ||
       ![undefined, 'identity'].includes(response.headers['content-encoding'])) {
@@ -117,16 +125,20 @@ export async function readPage(response, device, cursor) {
     throw new Error('invalid-response')
   }
   if (!exactFields(page, pageFields) || !Array.isArray(page.items) ||
-      !validPagination(page, device, cursor) ||
-      !page.items.every((row, index) => validRow(row) &&
-        (device === undefined || row.id === device) &&
-        (index === 0 || page.items[index - 1].id < row.id))) {
+      !validPagination(page, single, cursor) || !validItems(page.items)) {
     throw new Error('invalid-response')
   }
   return page
 }
 
-function fetchPage({ path, device, cursor }, ca, token) {
+export function readPage(response, device, cursor) {
+  return readServicePage(response, cursor, device !== undefined, items =>
+    items.every((row, index) => validRow(row) &&
+      (device === undefined || row.id === device) &&
+      (index === 0 || items[index - 1].id < row.id)))
+}
+
+function fetchPage(path, ca, token, readResponse) {
   return new Promise((resolve, reject) => {
     const req = request({
       hostname: '127.0.0.1',
@@ -140,7 +152,7 @@ function fetchPage({ path, device, cursor }, ca, token) {
       path,
       headers: { Host: `${hostname}:9443`, Accept: 'application/json' },
     }, response => {
-      readPage(response, device, cursor).then(resolve, error => {
+      readResponse(response).then(resolve, error => {
         req.destroy()
         reject(error)
       })
@@ -159,16 +171,16 @@ export function serializePage(page, token) {
   return output + '\n'
 }
 
-async function main() {
+export async function runServiceCli(parse, readResponse, requestError) {
   let code = 'invalid-arguments'
   try {
-    const args = parseArgs(process.argv.slice(2))
+    const args = parse(process.argv.slice(2))
     code = 'invalid-stdin'
     const token = await readToken(process.stdin)
     code = 'invalid-ca'
     const ca = await readFile(args.ca)
-    code = 'inventory-request-failed'
-    const page = await fetchPage(args, ca, token)
+    code = requestError
+    const page = await fetchPage(args.path, ca, token, response => readResponse(response, args))
     process.stdout.write(serializePage(page, token))
   } catch {
     process.stderr.write(code + '\n')
@@ -176,4 +188,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main()
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await runServiceCli(parseArgs, (response, { device, cursor }) => readPage(response, device, cursor),
+    'inventory-request-failed')
+}

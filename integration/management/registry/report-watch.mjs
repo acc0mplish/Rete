@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { actorHash, isOperationId } from './receipts.mjs'
 import { fail } from './validation.mjs'
 
@@ -46,8 +47,7 @@ function validate(body) {
       !/^[0-9a-f]{64}$/.test(body.revision)) fail(400, 'invalid-watch')
 }
 
-function project(watch, actor) {
-  if (!watch) return null
+export function projectWatchFields(watch) {
   return {
     operationId: watch.operation_id,
     state: watch.state,
@@ -55,8 +55,22 @@ function project(watch, actor) {
     expiresAt: watch.expires_at,
     finishedAt: watch.finished_at,
     sequence: watch.sequence,
+  }
+}
+
+function project(watch, actor) {
+  if (!watch) return null
+  return {
+    ...projectWatchFields(watch),
     canCancel: watch.state === 'waiting' && watch.actor_hash === actor,
   }
+}
+
+export function timeTransition(watch, now) {
+  if (watch?.state !== 'waiting') return null
+  if (now >= watch.expires_at) return { ...watch, state: 'expired', finished_at: watch.expires_at }
+  if (now < watch.started_at) return { ...watch, state: 'interrupted', finished_at: watch.started_at }
+  return null
 }
 
 export function createReportWatch(db) {
@@ -67,6 +81,7 @@ export function createReportWatch(db) {
       baseline_sequence, state, started_at, expires_at)
     VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?, ?)
   `)
+  const insertScope = db.prepare('INSERT INTO report_watch_scope VALUES (?, ?, ?)')
   const finish = db.prepare('UPDATE report_watch SET state = ?, finished_at = ?, sequence = ? WHERE ordinal = ?')
   const audit = db.prepare(`
     INSERT INTO report_watch_audit (id, generation, binding, operation_id, actor, state, recorded_at, sequence)
@@ -81,10 +96,8 @@ export function createReportWatch(db) {
 
   function current(saved, now) {
     const watch = latest.get(saved.binding)
-    if (watch?.state !== 'waiting') return watch
-    if (now >= watch.expires_at) return transition(watch, 'expired', now, watch.expires_at)
-    if (now < watch.started_at) return transition(watch, 'interrupted', now, watch.started_at)
-    return watch
+    const projected = timeTransition(watch, now)
+    return projected ? transition(watch, projected.state, now, projected.finished_at) : watch
   }
 
   function start(saved, watch, operationId, actor, now) {
@@ -92,6 +105,10 @@ export function createReportWatch(db) {
     if (saved.report_suspended || watch?.state === 'waiting' || used.get(operationId)) return null
     const expiresAt = new Date(Date.parse(now) + duration).toISOString()
     insert.run(saved.id, saved.generation, saved.binding, operationId, actor, saved.sequence, now, expiresAt)
+    if (saved.group_label !== null) {
+      const groupId = createHash('sha256').update(JSON.stringify([saved.site, saved.group_label])).digest('hex')
+      insertScope.run(operationId, saved.binding, groupId)
+    }
     audit.run(saved.id, saved.generation, saved.binding, operationId, actor, 'waiting', now, null)
     return latest.get(saved.binding)
   }

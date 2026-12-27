@@ -10,16 +10,19 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { startServer } from './server.mjs';
 import { validId } from './server/config.mjs';
-import { hasServiceBearer, SERVICE_INVENTORY_PATH, serviceInventoryRoute, validateServiceReaders } from './server/service-readers.mjs';
+import {
+  hasServiceBearer, SERVICE_INVENTORY_PATH, SERVICE_WATCHES_PATH,
+  serviceInventoryRoute, serviceWatchesRoute, validateServiceReaders,
+} from './server/service-readers.mjs';
 
-function fixture() {
+function fixture(permission = 'inventory:read', id = 'reader') {
   const token = randomBytes(32).toString('hex');
   const principal = {
-    id: 'reader',
+    id,
     organizationId: 'org',
     siteId: 'site',
     groupId: 'a'.repeat(64),
-    permission: 'inventory:read',
+    permission,
     expiresAt: '2030-01-01T00:00:00.000Z',
   };
   const reader = { ...principal, tokenSha256: createHash('sha256').update(token).digest('hex') };
@@ -30,7 +33,7 @@ function validate(readers) {
   validateServiceReaders(readers, 'org', new Set(['site']), validId);
 }
 
-test('browser HTTPS checks credentials beyond 1000 headers and retains the byte limit', async t => {
+test('browser HTTPS isolates service routes and checks credentials beyond 1000 headers', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'rete-reader-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const cert = join(dir, 'server.pem');
@@ -46,44 +49,65 @@ test('browser HTTPS checks credentials beyond 1000 headers and retains the byte 
     return socket.address().port;
   })).finally(() => Promise.all(sockets.map(socket => new Promise(resolve => socket.close(resolve)))));
   const { reader, authorization: [bearer] } = fixture();
+  const watch = fixture('report-watches:read', 'watch-reader');
   reader.expiresAt = new Date(Date.now() + 3600000).toISOString();
+  watch.reader.expiresAt = reader.expiresAt;
   const host = `console.localhost:${port}`;
   const server = await startServer({
     origin: `https://${host}`, reportPort, tls: { cert, key, deviceCa: cert },
     ui: dir, db: join(dir, 'fleet.sqlite'), organization: { id: 'org', label: 'Org' },
     oidc: { issuer: 'https://localhost', ca: cert, clientId: 'console', clientSecret: 'fixture' },
-    sites: [{ id: 'site', label: 'Site' }], members: [], devices: [], serviceReaders: [reader],
+    sites: [{ id: 'site', label: 'Site' }], members: [], devices: [], serviceReaders: [reader, watch.reader],
   }, {
     createAuth: () => ({}),
-    createRegistry: () => ({ serviceInventory: () => ({ items: [] }), serviceDenied() {}, close() {} }),
+    createRegistry: () => ({
+      serviceInventory: () => ({ items: [] }),
+      serviceWatches: () => ({ total: 0, items: [], nextCursor: null }),
+      serviceDenied() {},
+      serviceWatchDenied() {},
+      close() {},
+    }),
   });
   t.after(() => server.close());
   const ca = await readFile(cert);
-  async function status(...fields) {
-    const req = get({ hostname: '127.0.0.1', port, ca, agent: false, path: SERVICE_INVENTORY_PATH,
+  async function status(path, ...fields) {
+    const req = get({ hostname: '127.0.0.1', port, ca, agent: false, path,
       headers: ['Host', host, ...fields] });
     const [res] = await once(req, 'response');
     res.resume();
     return res.statusCode;
   }
   const padding = Array(1000).fill(['X', '1']).flat();
-  assert.equal(await status(...padding, 'Authorization', bearer), 200);
-  assert.equal(await status('Authorization', bearer, ...padding, 'Authorization', bearer), 401);
-  assert.equal(await status('Authorization', bearer, ...padding, 'Cookie', 'session=test'), 401);
-  assert.equal(await status('Authorization', bearer, 'X', 'a'.repeat(8192)), 431);
+  for (const [path, accepted, rejected] of [
+    [SERVICE_INVENTORY_PATH, bearer, watch.authorization[0]],
+    [SERVICE_WATCHES_PATH, watch.authorization[0], bearer],
+  ]) {
+    assert.equal(await status(path, ...padding, 'Authorization', accepted), 200);
+    assert.equal(await status(path, 'Authorization', accepted, ...padding, 'Authorization', accepted), 401);
+    assert.equal(await status(path, 'Authorization', accepted, ...padding, 'Cookie', 'session=test'), 401);
+    assert.equal(await status(path, 'Authorization', rejected), 401);
+    assert.equal(await status(path, 'Authorization', accepted, 'X', 'a'.repeat(8192)), 431);
+  }
+  assert.equal(await status(SERVICE_WATCHES_PATH, 'Cookie', 'session=test'), 401);
+  assert.equal(await status('/api/management/report-watches/sample',
+    'Authorization', watch.authorization[0], 'Cookie', 'session=test'), 401);
 });
 
 test('service reader configuration validates its shape, scope, expiry and uniqueness', () => {
   const { reader } = fixture();
+  const watch = fixture('report-watches:read', 'watch-reader').reader;
   validate(undefined);
   validate([]);
   validate([reader]);
+  validate([reader, watch]);
   for (const readers of [
     null,
     Array(1),
     Array(33).fill(reader),
     [reader, { ...reader }],
     [reader, { ...reader, id: 'other' }],
+    [reader, { ...watch, id: reader.id }],
+    [reader, { ...watch, tokenSha256: reader.tokenSha256 }],
     [{ ...reader, extra: true }],
     [{ ...reader, id: 'bad id' }],
     [{ ...reader, organizationId: 'other' }],
@@ -91,6 +115,7 @@ test('service reader configuration validates its shape, scope, expiry and unique
     [{ ...reader, groupId: 'A'.repeat(64) }],
     [{ ...reader, tokenSha256: 'short' }],
     [{ ...reader, permission: 'inventory:write' }],
+    [{ ...reader, permission: ['inventory:read', 'report-watches:read'] }],
     [{ ...reader, expiresAt: '2030-02-30T00:00:00.000Z' }],
     [{ ...reader, expiresAt: '2030-01-01T00:00:00Z' }],
   ]) {
@@ -174,4 +199,67 @@ test('inventory fails closed when denial audit fails and preserves fixed query e
   }, [reader], () => 0);
   assert.deepEqual(await request(route, {}), { status: 503, body: { code: 'unavailable' } });
   assert.deepEqual(await request(route, { authorization }), { status: 400, body: { code: 'cursor-expired' } });
+});
+
+test('report watches passes only the watch principal and returns the watch DTO', async () => {
+  const inventory = fixture();
+  const { reader, principal, authorization } = fixture('report-watches:read', 'watch-reader');
+  const item = {
+    id: 'sample',
+    generation: 1,
+    operationId: 'ee798ce4-f68d-43ad-a922-f7bf45f70145',
+    state: 'waiting',
+    startedAt: '2029-01-01T00:00:00.000Z',
+    expiresAt: '2029-01-01T00:15:00.000Z',
+    finishedAt: null,
+    sequence: null,
+  };
+  const params = new URLSearchParams({ device: item.id, operationId: item.operationId, cursor: 'opaque' });
+  const denied = [];
+  const route = serviceWatchesRoute({
+    serviceWatches(actual, query) {
+      assert.deepEqual(actual, principal);
+      assert.equal(query, params);
+      return { total: 1, items: [{ ...item, revision: 'hidden', canCancel: true }], nextCursor: null, extra: true };
+    },
+    serviceWatchDenied: value => denied.push(value),
+  }, [inventory.reader, reader], () => Date.parse(principal.expiresAt) - 1);
+  assert.deepEqual(await request(route, { authorization }, 'GET', params), {
+    status: 200, body: { total: 1, items: [item], nextCursor: null },
+  });
+  assert.deepEqual(await request(route, { authorization: inventory.authorization }), {
+    status: 401, body: { code: 'unauthenticated' },
+  });
+  assert.deepEqual(await request(route, { authorization }, 'POST'), {
+    status: 404, body: { code: 'not-found' },
+  });
+  assert.equal((await request(serviceWatchesRoute({}, [inventory.reader]), { authorization })).status, 404);
+  assert.equal((await request(serviceInventoryRoute({}, [reader]), { authorization })).status, 404);
+  assert.deepEqual(denied, [null]);
+});
+
+test('report watches rejects invalid envelopes and fails closed on audit failure', async () => {
+  const { reader, principal, authorization } = fixture('report-watches:read', 'watch-reader');
+  const denied = [];
+  let now = Date.parse(principal.expiresAt) - 1;
+  const route = serviceWatchesRoute({
+    serviceWatches() { throw Object.assign(new Error('synthetic failure'), { status: 400, code: 'invalid-query' }); },
+    serviceWatchDenied(value) { denied.push(value); },
+  }, [reader], () => now);
+  assert.deepEqual(await request(route, { authorization }), { status: 400, body: { code: 'invalid-query' } });
+  for (const headers of [
+    { authorization: authorization.map(value => value.replace('Bearer ', 'Bearer  ')) },
+    { authorization, origin: ['null'] },
+    { authorization, 'transfer-encoding': ['chunked'] },
+    { authorization, 'content-length': ['1'] },
+  ]) {
+    assert.equal((await request(route, headers)).status, 401);
+  }
+  now += 1;
+  assert.equal((await request(route, { authorization })).status, 401);
+  assert.deepEqual(denied, [null, principal, principal, principal, principal]);
+  const failing = serviceWatchesRoute({
+    async serviceWatchDenied() { throw new Error('synthetic audit failure'); },
+  }, [reader], () => now);
+  assert.deepEqual(await request(failing, { authorization }), { status: 503, body: { code: 'unavailable' } });
 });

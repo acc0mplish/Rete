@@ -18,6 +18,7 @@ import { createReports, reconcileReports } from './registry/reports.mjs'
 import { createRetiredReader } from './registry/retired.mjs'
 import { createReviews, reconcileReviews } from './registry/reviews.mjs'
 import { createServiceInventory, reconcileServiceInventory } from './registry/service-inventory.mjs'
+import { createServiceWatches, reconcileServiceWatches } from './registry/service-watches.mjs'
 import { fail, isDeviceId, validateReport, validPlannedAssets, validVersionTargets } from './registry/validation.mjs'
 import { projectVersionTarget } from './registry/versions.mjs'
 
@@ -141,6 +142,7 @@ function reconcile(db, config, sites, outages) {
     reconcileReviews(db, sites, outages)
     reconcileReportRecovery(db)
     reconcileServiceInventory(db)
+    reconcileServiceWatches(db)
   })
 }
 
@@ -278,8 +280,14 @@ export function createRegistry(config) {
       },
     })
 
+    const serviceWatches = createServiceWatches({
+      db, readers: config.serviceReaders, organizationId: organization.id, sites, inScope,
+      transact: operation => transaction(db, operation),
+    })
+
     return {
       ...serviceInventory,
+      ...serviceWatches,
       me(member) {
         const { configured, admin, allowed, revision } = scope(member)
         const scoped = transaction(db, () => rows(allowed, syncedAt, false), 'BEGIN')
