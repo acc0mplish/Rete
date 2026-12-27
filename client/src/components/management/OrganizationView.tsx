@@ -283,12 +283,13 @@ function ScopeList({
 }
 
 function OrganizationContent({
-  session, refreshing, onBrowseClients, onboardingQueue, retiredInventory, receiptHistory,
+  session, refreshing, onBrowseClients, onboardingQueue, enrollmentAudit, retiredInventory, receiptHistory,
 }: {
   readonly session: ManagementSession;
   readonly refreshing: boolean;
   readonly onBrowseClients: OrganizationViewProps["onBrowseClients"];
   readonly onboardingQueue: ReactNode;
+  readonly enrollmentAudit: ReactNode;
   readonly retiredInventory: ReactNode;
   readonly receiptHistory: ReactNode;
 }) {
@@ -488,6 +489,7 @@ function OrganizationContent({
       </div>
 
       {onboardingQueue}
+      {enrollmentAudit}
       {retiredInventory}
       {receiptHistory}
 
@@ -503,11 +505,11 @@ function OrganizationContent({
 }
 
 export function OrganizationView({
-  organization, onRetry, onBrowseClients, onboardingQueue, retiredInventory, receiptHistory,
+  organization, onRetry, onBrowseClients, onboardingQueue, enrollmentAudit, retiredInventory, receiptHistory,
 }: OrganizationViewProps) {
   if (organization.kind === "loading") return <OrganizationLoading />;
   if (organization.kind === "error") return <OrganizationError error={organization.error} onRetry={onRetry} />;
   return <OrganizationContent session={organization.data} refreshing={organization.refreshing}
-    onBrowseClients={onBrowseClients} onboardingQueue={onboardingQueue}
+    onBrowseClients={onBrowseClients} onboardingQueue={onboardingQueue} enrollmentAudit={enrollmentAudit}
     retiredInventory={retiredInventory} receiptHistory={receiptHistory} />;
 }

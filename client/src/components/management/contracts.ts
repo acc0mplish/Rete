@@ -79,6 +79,7 @@ export interface ScopeOptions {
 
 export interface ManagementSession {
   readonly enrollmentReviewSupported?: true;
+  readonly enrollmentAuditSupported?: true;
   readonly organization: Option;
   readonly principal: Option & { readonly role: string };
   readonly permissions: { readonly clients: boolean; readonly organization: boolean };
@@ -157,6 +158,32 @@ export interface RetiredPage {
   readonly scopeRevision: ScopeRevision;
   readonly total: number;
   readonly items: readonly RetiredInstallation[];
+  readonly nextCursor: string | null;
+}
+
+export type EnrollmentAuditAction = "approve" | "revoke" | "invalidate";
+
+export interface EnrollmentAuditQuery {
+  readonly device: string;
+  readonly site: string | null;
+  readonly action: EnrollmentAuditAction | null;
+  readonly cursor: string | null;
+}
+
+export interface EnrollmentAuditItem {
+  readonly eventId: string;
+  readonly id: DeviceId;
+  readonly siteId: string;
+  readonly action: EnrollmentAuditAction;
+  readonly actor: string | null;
+  readonly recordedAt: string;
+  readonly fingerprintSuffix: string;
+}
+
+export interface EnrollmentAuditPage {
+  readonly scopeRevision: ScopeRevision;
+  readonly total: number;
+  readonly items: readonly EnrollmentAuditItem[];
   readonly nextCursor: string | null;
 }
 
@@ -566,6 +593,8 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   }): Promise<InventoryResult<RetiredPage>>;
   enrollmentReview?(id: DeviceId, body: EnrollmentReviewCommand | null,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<EnrollmentReviewResult>;
+  listEnrollmentAudit?(query: EnrollmentAuditQuery,
+    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<EnrollmentAuditPage>>;
   listOnboarding?(query: OnboardingQuery, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<InventoryResult<OnboardingPage>>;
@@ -662,6 +691,7 @@ export interface DeviceDetailProps {
 }
 
 export interface OrganizationViewProps {
+  readonly enrollmentAudit?: import("react").ReactNode;
   readonly onboardingQueue?: import("react").ReactNode;
   readonly retiredInventory?: import("react").ReactNode;
   readonly receiptHistory?: import("react").ReactNode;

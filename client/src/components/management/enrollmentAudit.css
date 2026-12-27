@@ -1,0 +1,7 @@
+.enrollment-audit-list p {
+  margin-block: 0;
+}
+
+.enrollment-audit-list :is(time, code) {
+  font-variant-numeric: tabular-nums;
+}

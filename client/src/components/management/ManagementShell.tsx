@@ -17,6 +17,7 @@ import { PolicyPreviewPanel } from "./PolicyPreviewPanel.tsx";
 import { ReceiptHistory } from "./ReceiptHistory.tsx";
 import { ReportControlPanel } from "./ReportControlPanel.tsx";
 import { ReportWatchPanel } from "./ReportWatchPanel.tsx";
+import { EnrollmentAudit } from "./EnrollmentAudit.tsx";
 import { OnboardingQueue } from "./OnboardingQueue.tsx";
 import { RetiredInventory } from "./RetiredInventory.tsx";
 import { SelectedVersions } from "./SelectedVersions.tsx";
@@ -319,6 +320,10 @@ function ConsoleSession({
                     <OnboardingQueue key={JSON.stringify([sessionKey, refreshVersion])}
                       inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
                   )}
+                enrollmentAudit={!previewControls && session.kind === "ready" && !session.refreshing && (
+                  <EnrollmentAudit key={JSON.stringify([sessionKey, refreshVersion])}
+                    inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
+                )}
                 retiredInventory={!previewControls && account.principal.role === "admin" &&
                   session.kind === "ready" && !session.refreshing && (
                     <RetiredInventory key={sessionKey} inventory={inventory} session={account}
