@@ -146,8 +146,11 @@
   background: var(--klic-component-block-color-soft);
 }
 
-.mgmt-detail .mgmt-detail__notice--outage {
+.mgmt-detail .mgmt-detail__notice--report {
   margin-bottom: var(--klic-component-card-spacing-default);
+}
+
+.mgmt-detail .mgmt-detail__notice--warning {
   border-color: var(--klic-component-block-color-warning);
   background: var(--klic-component-block-color-warning-surface);
   color: var(--klic-component-block-color-warning);
@@ -187,6 +190,6 @@
   }
 
   .mgmt-detail .mgmt-detail__fields {
-    grid-template-columns: minmax(0, 84px) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 7em) minmax(0, 1fr);
   }
 }

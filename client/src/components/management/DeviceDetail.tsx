@@ -49,6 +49,10 @@ export function DeviceDetail({ id, detail, layout, onClose, onRetry, onRegisterH
   const device = detail.kind === "ready" && detail.data.id === id ? detail.data : null;
   const error = detail.kind === "error" ? detail.error : null;
   const refreshing = device !== null && detail.kind === "ready" && detail.refreshing;
+  const delayed = device?.reportState === "delayed";
+  const longUnreported = device?.reportState === "long-unreported";
+  const reportUncertain = Boolean(device?.collectionOutage) || device?.reportState === "pending";
+  const historicalReport = delayed || longUnreported || (reportUncertain && device?.lastReportAt != null);
 
   return (
     <section
@@ -90,23 +94,41 @@ export function DeviceDetail({ id, detail, layout, onClose, onRetry, onRegisterH
         {device && (
           <>
             {refreshing && <p className="mgmt-detail__muted" role="status">기기 상세를 새로고침하는 중입니다.</p>}
-            {device.collectionOutage && (
-              <aside className="mgmt-detail__notice mgmt-detail__notice--outage" role="status">
-                <strong>{device.collectionOutage.site.label} 보고 수집 장애</strong>
-                <p>마지막으로 확인된 보고 상태를 표시합니다.</p>
-                <p>수집 마지막 확인 · <Timestamp value={device.collectionOutage.lastConfirmedAt} /></p>
+            {reportUncertain ? (
+              <aside className="mgmt-detail__notice mgmt-detail__notice--report mgmt-detail__notice--warning" role="status">
+                <strong>{device.collectionOutage ? `${device.collectionOutage.site.label} 보고 수집 장애` : "현재 보고 상태 확인 불가"}</strong>
+                <p>{device.lastReportAt === null
+                  ? "현재 보고 상태를 확인할 수 없으며 마지막 성공 보고 시각도 확인되지 않습니다."
+                  : "현재 보고 상태를 확인할 수 없습니다. 보고 데이터는 이전 기록입니다."}</p>
+                {device.collectionOutage && (
+                  <p>수집 마지막 확인 · <Timestamp value={device.collectionOutage.lastConfirmedAt} /></p>
+                )}
+                <p>조직 관리자에게 수집 상태를 확인하고, 수집이 복구된 뒤 최신 보고를 확인하세요.</p>
               </aside>
-            )}
+            ) : delayed || longUnreported ? (
+              <aside className="mgmt-detail__notice mgmt-detail__notice--report mgmt-detail__notice--warning" role="status">
+                <strong>이전 보고 데이터</strong>
+                <p>설치 정보, 오류, 기능 상태는 이전 보고 기준입니다. 현재 접속 및 기능 사용 가능 여부는 확인되지 않습니다.</p>
+                <p>{longUnreported
+                  ? "기기 전원, 네트워크 연결, Rete 실행 상태를 확인하세요."
+                  : "잠시 후 새 보고가 들어오는지 확인하세요. 지연이 계속되면 기기의 네트워크와 Rete 실행 상태를 확인하세요."}</p>
+              </aside>
+            ) : device.reportState === "never-reported" ? (
+              <aside className="mgmt-detail__notice mgmt-detail__notice--report" role="status">
+                <strong>첫 보고 대기 중</strong>
+                <p>등록 이후 성공한 보고가 없습니다. 기기에서 Rete가 실행 중이고 네트워크에 연결되어 있는지 확인하세요.</p>
+              </aside>
+            ) : null}
 
             <section className="mgmt-detail__section">
               <h3>설치 및 보고</h3>
               <dl className="mgmt-detail__fields">
                 <dt>설치본 ID</dt><dd><code>{device.id}</code></dd>
-                <dt>보고 상태</dt>
+                <dt>{device.collectionOutage && device.reportState !== "pending" ? "마지막 확인 상태" : "보고 상태"}</dt>
                 <dd><span className={`mgmt-detail__state mgmt-detail__state--${device.reportState}`}>
                   {REPORT_STATE_LABELS[device.reportState]}
                 </span></dd>
-                <dt>마지막 보고</dt><dd><Timestamp value={device.lastReportAt} /></dd>
+                <dt>마지막 성공 보고</dt><dd><Timestamp value={device.lastReportAt} /></dd>
                 <dt>운영체제</dt><dd>{OS_LABELS[device.os]}</dd>
                 <dt>설치 버전</dt><dd>{device.version}</dd>
                 <dt>프로필</dt>
@@ -125,7 +147,7 @@ export function DeviceDetail({ id, detail, layout, onClose, onRetry, onRegisterH
             </section>
 
             <section className="mgmt-detail__section">
-              <h3>마지막 오류</h3>
+              <h3>{historicalReport ? "이전 보고의 오류" : "마지막 오류"}</h3>
               <ObservationValue observation={device.lastError} render={value => value ? (
                 <div className="mgmt-detail__notice">
                   <p><strong>{value.message}</strong></p>
@@ -135,14 +157,14 @@ export function DeviceDetail({ id, detail, layout, onClose, onRetry, onRegisterH
             </section>
 
             <section className="mgmt-detail__section">
-              <h3>기능 상태</h3>
+              <h3>{historicalReport ? "이전 보고의 기능 상태" : "보고된 기능 상태"}</h3>
               {device.capabilities.length ? (
                 <dl className="mgmt-detail__fields">
                   {device.capabilities.map(capability => (
                     <div className="mgmt-detail__capability" key={capability.id}>
                       <dt>{capability.label}</dt>
                       <dd>
-                        <ObservationValue observation={capability.available} render={value => value ? "사용 가능" : "사용 불가"} />
+                        <ObservationValue observation={capability.available} render={value => value ? "사용 가능으로 보고됨" : "사용 불가로 보고됨"} />
                       </dd>
                     </div>
                   ))}

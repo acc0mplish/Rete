@@ -17,7 +17,8 @@ before(async () => {
     root: fileURLToPath(new URL("../../", import.meta.url)),
     configFile: false,
     appType: "custom",
-    server: { middlewareMode: true, hmr: false, watch: null },
+    server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true, include: [] },
   });
   ({ DeviceDetail } = await vite.ssrLoadModule("/src/components/management/DeviceDetail.tsx"));
 });
@@ -39,7 +40,7 @@ const device: DeviceRecord = {
   version: "0.5.7",
   lastReportAt: observedAt,
   reportState: "delayed",
-  collectionOutage: { site, lastConfirmedAt: observedAt },
+  collectionOutage: { site, lastConfirmedAt: "2026-12-27T00:05:00Z" },
   profile: { kind: "observed", value: "agent", observedAt },
   capabilities: [
     { id: "diagnostic", label: "진단", available: { kind: "missing", reason: "unsupported", observedAt: null } },
@@ -66,15 +67,87 @@ function render(overrides: Partial<DeviceDetailProps> = {}) {
 test("renders installation identity, frozen report status, ownership, observations and timeline", () => {
   const html = render();
   for (const label of [
-    "installation-124", "업무용 기기", "운영실", "서울 사업장 보고 수집 장애", "보고 지연",
+    "installation-124", "업무용 기기", "운영실", "서울 사업장 보고 수집 장애", "보고 지연", "마지막 확인 상태",
     "Windows", "0.5.7", "agent", "설비팀", "김담당", "지원 안 함", "권한 부족",
     "사용 불가", "장치 점검 필요", "설치 로그를 확인하세요.", "상태 보고 수신",
   ]) {
     assert.ok(html.includes(label), label);
   }
   assert.ok(html.toLowerCase().includes(`datetime="${observedAt.toLowerCase()}"`));
+  assert.match(html, /수집 마지막 확인 · <time dateTime="2026-12-27T00:05:00Z"/i);
+  assert.doesNotMatch(html, /지연이 계속되면|첫 보고 대기 중/);
   assert.match(html, /tabindex="-1"/i);
   assert.ok(html.includes('data-testid="detail"'));
+});
+
+for (const [reportState, label, guidance] of [
+  ["delayed", "보고 지연", "잠시 후 새 보고가 들어오는지 확인하세요."],
+  ["long-unreported", "장기 미보고", "기기 전원, 네트워크 연결, Rete 실행 상태를 확인하세요."],
+] as const) {
+  test(`renders ${reportState} data as historical and keeps classification history separate`, () => {
+    const changedAt = "2026-12-27T01:00:00Z";
+    const html = render({
+      layout: "page",
+      detail: {
+        kind: "ready",
+        refreshing: false,
+        data: {
+          ...device,
+          reportState,
+          collectionOutage: null,
+          editVersion: "v2",
+          capabilities: [{
+            id: "display",
+            label: "화면",
+            available: { kind: "observed", value: true, observedAt },
+          }],
+          history: {
+            kind: "observed",
+            value: [{ receivedAt: changedAt, summary: "담당자 변경" }],
+            observedAt: changedAt,
+          },
+        },
+      },
+    });
+    assert.match(html, /mgmt-detail--page/);
+    assert.ok(html.includes(label));
+    assert.ok(html.includes(guidance));
+    assert.match(html, /이전 보고 데이터/);
+    assert.match(html, /마지막 성공 보고<\/dt><dd><time dateTime="2026-12-27T00:00:00Z"/i);
+    assert.match(html, /이전 보고의 오류/);
+    assert.match(html, /이전 보고의 기능 상태<\/h3>.*<dd>사용 가능으로 보고됨<small/);
+    assert.match(html, /<h3>분류 변경 이력<\/h3>.*<time dateTime="2026-12-27T01:00:00Z"[^>]*>[^<]+<\/time><\/small><p>담당자 변경<\/p>/i);
+    assert.equal(html.match(/<button\b/g)?.length, 1);
+  });
+}
+
+test("distinguishes first report pending from an unconfirmed report state", () => {
+  const unreported: DeviceRecord = {
+    ...device,
+    reportState: "never-reported",
+    collectionOutage: null,
+    lastReportAt: null,
+    os: "unknown",
+    version: "",
+    capabilities: [],
+    profile: { kind: "missing", reason: "not-collected", observedAt: null },
+    lastError: { kind: "missing", reason: "not-collected", observedAt: null },
+    history: { kind: "missing", reason: "not-collected", observedAt: null },
+  };
+  const first = render({ detail: { kind: "ready", data: unreported, refreshing: false } });
+  assert.match(first, /첫 보고 대기 중.*등록 이후 성공한 보고가 없습니다/);
+  assert.match(first, /마지막 성공 보고<\/dt><dd>기록 없음<\/dd>/);
+  assert.doesNotMatch(first, /이전 보고 데이터|현재 보고 상태 확인 불가/);
+
+  for (const collectionOutage of [null, { site, lastConfirmedAt: null }]) {
+    const pending = render({
+      detail: { kind: "ready", data: { ...unreported, reportState: "pending", collectionOutage }, refreshing: false },
+    });
+    assert.match(pending, /판정 보류/);
+    assert.match(pending, /현재 보고 상태를 확인할 수 없으며/);
+    assert.doesNotMatch(pending, /첫 보고 대기 중|등록 이후 성공한 보고가 없습니다|최초 미보고/);
+    assert.equal(pending.includes("서울 사업장 보고 수집 장애"), Boolean(collectionOutage));
+  }
 });
 
 test("distinguishes missing observations from an observed absence of errors", () => {
