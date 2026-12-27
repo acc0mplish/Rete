@@ -35,7 +35,23 @@
 }
 
 .rm-batch-watch :is(button, select) { justify-self: start; }
-.rm-batch-watch :is(input, select) { min-height: var(--klic-component-input-size-default-height); }
+.rm-batch-watch :is(input:not([type="checkbox"]), select) { min-height: var(--klic-component-input-size-default-height); }
+.rm-batch-watch :is(button, input, select):focus-visible {
+  outline: calc(var(--klic-component-field-spacing-internal) / 4) solid var(--klic-component-interaction-focus-color);
+  outline-offset: calc(var(--klic-component-field-spacing-internal) / 4);
+}
+.rm-batch-watch label.rm-batch-watch-attention {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  min-block-size: var(--klic-component-input-size-default-height);
+  justify-self: start;
+}
+.rm-batch-watch-attention input {
+  inline-size: var(--klic-component-button-icon-size);
+  block-size: var(--klic-component-button-icon-size);
+  margin: 0;
+  accent-color: var(--klic-component-block-color-accent);
+}
 .rm-batch-watch button { min-height: var(--klic-component-button-size-default-height); }
 .rm-batch-watch button:enabled {
   background: var(--klic-component-button-background-default);

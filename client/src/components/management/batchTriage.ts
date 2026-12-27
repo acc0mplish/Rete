@@ -1,0 +1,49 @@
+import type { BatchWatchItem } from "./contracts.ts";
+
+type WatchState = BatchWatchItem["state"];
+type WatchGroup = "excluded" | "waiting" | "received" | "unfinished";
+
+const groups = {
+  busy: "excluded",
+  suspended: "excluded",
+  waiting: "waiting",
+  received: "received",
+  expired: "unfinished",
+  interrupted: "unfinished",
+  cancelled: "unfinished",
+} satisfies Record<WatchState, WatchGroup>;
+
+const advice = {
+  busy: "이미 진행 중인 확인 작업을 검토하세요.",
+  suspended: "관리 보고가 정지된 사유를 확인하세요.",
+  waiting: "기존 확인 작업을 다시 조회하세요.",
+  received: "정기 보고 수신을 확인했습니다.",
+  expired: "기기의 최근 보고와 연결 상태를 확인하세요.",
+  interrupted: "기기의 등록 세대와 관리 보고 정지 여부를 확인하세요.",
+  cancelled: "확인 작업의 취소 이력을 확인하세요.",
+} satisfies Record<WatchState, string>;
+
+export function watchGroup(state: WatchState): WatchGroup {
+  return groups[state];
+}
+
+export function watchAdvice(state: WatchState): string {
+  return advice[state];
+}
+
+export function filterWatchItems(
+  items: readonly BatchWatchItem[],
+  state: WatchState | "all",
+  query: string,
+  attentionOnly: boolean,
+): BatchWatchItem[] {
+  const search = query.trim().toLowerCase();
+  return items.filter(item => {
+    if (state !== "all" && item.state !== state) return false;
+    const group = watchGroup(item.state);
+    if (attentionOnly && group !== "excluded" && group !== "unfinished") return false;
+    return !search
+      || item.id.toLowerCase().includes(search)
+      || (item.watchId?.toLowerCase().includes(search) ?? false);
+  });
+}

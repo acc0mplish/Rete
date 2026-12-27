@@ -6,6 +6,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import type { BatchWatchPage, Inventory } from "../../src/components/management/contracts.ts";
+import { watchAdvice } from "../../src/components/management/batchTriage.ts";
 
 const vite = await createServer({
   root: fileURLToPath(new URL("../..", import.meta.url)),
@@ -80,6 +81,19 @@ test("the result displays saved identities, all filter states, counts, timestamp
   }
   assert.equal(html.match(/data-testid="batch-watch-row"/g)?.length, 2);
   assert.match(html, /saved-received.*<dt>세대<\/dt><dd>2<\/dd>.*dateTime="2026-12-27T00:00:01\.000Z".*<dt>수신 순번<\/dt><dd>42<\/dd>.*saved-busy/);
+  assert.match(html, /<input type="search" data-testid="batch-watch-search"/);
+  assert.match(html, /<input type="checkbox" data-testid="batch-watch-attention"/);
+  assert.match(html, /<button type="button" data-testid="batch-watch-clear"/);
+  assert.doesNotMatch(html, /<form\b/);
+  assert.ok(html.includes("<p role=\"status\">결과 2대 / 전체 2대</p>"));
+  assert.ok(html.includes("후속 점검 대상은 보고 정지, 기존 확인 진행 중, 만료, 중단, 취소 상태입니다."));
+  assert.ok(html.includes(`<dt>개별 확인 작업 ID</dt><dd><code>${page.items[0].watchId}</code></dd>`));
+  assert.ok(html.includes("<dt>개별 확인 작업 ID</dt><dd>미생성</dd>"));
+  for (const item of page.items) assert.ok(html.includes(`<dt>안내</dt><dd>${watchAdvice(item.state)}</dd>`));
+
+  const empty = renderToStaticMarkup(createElement(BatchWatchResults, { page: { ...page, items: [] } }));
+  assert.match(empty, /결과 0대 \/ 전체 0대.*선택한 필터에 맞는 기기가 없습니다/);
+  assert.doesNotMatch(empty, /data-testid="batch-watch-row"/);
 });
 
 const operationId = "d837fafd-7638-4893-a141-28a57b518275";
@@ -143,5 +157,28 @@ test("editing clears prior results and session reset clears both lookup and unre
   assert.equal(batchWatchReducer(loaded, { type: "edit", input: operationId }).page, null);
   assert.deepEqual(batchWatchReducer(loaded, { type: "reset" }), {
     input: "", unconfirmedId: null, page: null, pending: false, error: null,
+    filters: { state: "all", query: "", attentionOnly: false },
   });
+});
+
+test("results stay hidden during a requery while filters follow the operation and scope", () => {
+  const page: BatchWatchPage = {
+    operationId, scopeRevision: lookup.scopeRevision, startedAt: "2026-12-27T00:00:00.000Z",
+    snapshotHash: "b".repeat(64), items: [],
+  };
+  const lookupState = batchWatchReducer(undefined, { type: "edit", input: operationId });
+  const loaded = batchWatchReducer(lookupState, { type: "success", page });
+  const filters = { state: "expired", query: "device-42", attentionOnly: true } as const;
+  const filtered = batchWatchReducer(loaded, { type: "filter", filters });
+  const pending = batchWatchReducer(filtered, { type: "begin" });
+  assert.equal(pending.page, null);
+  assert.equal(pending.pending, true);
+  assert.deepEqual(pending.filters, filters);
+  assert.deepEqual(batchWatchReducer(pending, { type: "success", page }).filters, filters);
+
+  const defaults = { state: "all", query: "", attentionOnly: false };
+  assert.deepEqual(batchWatchReducer(filtered, { type: "edit", input: ` ${operationId} ` }).filters, filters);
+  assert.deepEqual(batchWatchReducer(filtered, { type: "edit", input: otherId }).filters, defaults);
+  assert.deepEqual(batchWatchReducer(filtered, { type: "begin", startId: otherId }).filters, defaults);
+  assert.deepEqual(batchWatchReducer(filtered, { type: "reset" }).filters, defaults);
 });

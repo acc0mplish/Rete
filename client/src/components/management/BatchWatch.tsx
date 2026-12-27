@@ -3,6 +3,7 @@ import type {
   BatchWatchItem, BatchWatchPage, BatchWatchRequest, BatchWatchResult, DeviceRow,
   Inventory, InventoryError, ScopeRevision,
 } from "./contracts.ts";
+import { filterWatchItems, watchAdvice } from "./batchTriage.ts";
 import "./batchWatch.css";
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -17,6 +18,12 @@ const labels = {
 } satisfies Record<BatchWatchItem["state"], string>;
 const states = Object.keys(labels) as BatchWatchItem["state"][];
 type Filter = "all" | BatchWatchItem["state"];
+interface WatchFilters {
+  state: Filter;
+  query: string;
+  attentionOnly: boolean;
+}
+const emptyFilters: WatchFilters = { state: "all", query: "", attentionOnly: false };
 const messages = {
   400: "작업 ID 또는 대상 정보가 올바르지 않습니다.",
   404: "확인할 수 있는 작업 또는 대상이 없습니다.",
@@ -43,12 +50,16 @@ interface WatchState {
   page: BatchWatchPage | null;
   error: keyof typeof messages | null;
   pending: boolean;
+  filters: WatchFilters;
 }
 
-const emptyWatch: WatchState = { input: "", unconfirmedId: null, page: null, error: null, pending: false };
+const emptyWatch: WatchState = {
+  input: "", unconfirmedId: null, page: null, error: null, pending: false, filters: emptyFilters,
+};
 type Action =
   | { type: "reset" | "leave" }
   | { type: "edit"; input: string }
+  | { type: "filter"; filters: WatchFilters }
   | { type: "begin"; startId?: string }
   | { type: "success"; page: BatchWatchPage }
   | { type: "failure"; start: boolean; status: keyof typeof messages };
@@ -61,10 +72,15 @@ export function batchWatchReducer(state: WatchState = emptyWatch, action: Action
   switch (action.type) {
     case "reset": return emptyWatch;
     case "leave": return canLeaveWatch(state) ? emptyWatch : state;
-    case "edit": return { ...state, input: action.input, page: null, error: null };
+    case "edit": return {
+      ...state, input: action.input, page: null, error: null,
+      filters: action.input.trim() === state.input.trim() ? state.filters : emptyFilters,
+    };
+    case "filter": return { ...state, filters: action.filters };
     case "begin": return {
       ...emptyWatch, pending: true, input: action.startId ?? state.input,
       unconfirmedId: action.startId ?? state.unconfirmedId,
+      filters: action.startId ? emptyFilters : state.filters,
     };
     case "success": return {
       ...state, pending: false, page: action.page,
@@ -171,16 +187,30 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
           미확인 해제하고 새 작업 준비
         </button>
       </div>}
-      {page && <BatchWatchResults page={page} />}
+      {page && <BatchWatchResultView page={page} filters={state.filters}
+        onFilter={filters => dispatch({ type: "filter", filters })} />}
     </div>
   </section>;
 }
 
 export function BatchWatchResults({ page }: { readonly page: BatchWatchPage }) {
-  const [filter, setFilter] = useState<Filter>("all");
+  return <StandaloneBatchWatchResults key={JSON.stringify([page.scopeRevision, page.operationId])} page={page} />;
+}
+
+function StandaloneBatchWatchResults({ page }: { readonly page: BatchWatchPage }) {
+  const [filters, setFilters] = useState(emptyFilters);
+  return <BatchWatchResultView page={page} filters={filters} onFilter={setFilters} />;
+}
+
+function BatchWatchResultView({ page, filters, onFilter }: {
+  readonly page: BatchWatchPage;
+  readonly filters: WatchFilters;
+  readonly onFilter: (filters: WatchFilters) => void;
+}) {
+  const attentionDescriptionId = useId();
   const counts = new Map<BatchWatchItem["state"], number>();
   for (const { state } of page.items) counts.set(state, (counts.get(state) ?? 0) + 1);
-  const items = filter === "all" ? page.items : page.items.filter(item => item.state === filter);
+  const items = filterWatchItems(page.items, filters.state, filters.query, filters.attentionOnly);
   return <>
     <dl data-testid="batch-watch-summary">
       <dt>작업 ID</dt><dd><code>{page.operationId}</code></dd>
@@ -192,18 +222,37 @@ export function BatchWatchResults({ page }: { readonly page: BatchWatchPage }) {
       </Fragment>)}
     </dl>
     <label>보고 확인 상태
-      <select data-testid="batch-watch-filter" value={filter} onChange={event => setFilter(event.currentTarget.value as Filter)}>
+      <select data-testid="batch-watch-filter" value={filters.state}
+        onChange={event => onFilter({ ...filters, state: event.currentTarget.value as Filter })}>
         <option value="all">전체</option>
         {states.map(state => <option key={state} value={state}>{labels[state]}</option>)}
       </select>
     </label>
-    {items.length === 0 && <p role="status">이 상태의 기기가 없습니다.</p>}
+    <label>기기 ID 또는 개별 확인 작업 ID
+      <input type="search" data-testid="batch-watch-search" value={filters.query}
+        autoComplete="off" autoCapitalize="off" spellCheck={false}
+        onChange={event => onFilter({ ...filters, query: event.currentTarget.value })} />
+    </label>
+    <label className="rm-batch-watch-attention">
+      <input type="checkbox" data-testid="batch-watch-attention" checked={filters.attentionOnly}
+        aria-describedby={attentionDescriptionId}
+        onChange={event => onFilter({ ...filters, attentionOnly: event.currentTarget.checked })} />
+      후속 점검만
+    </label>
+    <p id={attentionDescriptionId}>후속 점검 대상은 보고 정지, 기존 확인 진행 중, 만료, 중단, 취소 상태입니다.</p>
+    <button type="button" data-testid="batch-watch-clear" onClick={() => onFilter(emptyFilters)}>필터 초기화</button>
+    <p role="status">
+      결과 {items.length}대 / 전체 {page.items.length}대
+      {items.length === 0 && " · 선택한 필터에 맞는 기기가 없습니다."}
+    </p>
     <ul>
       {items.map(item => <li key={item.id} data-testid="batch-watch-row">
         <dl>
           <dt>기기 ID</dt><dd><code>{item.id}</code></dd>
+          <dt>개별 확인 작업 ID</dt><dd>{item.watchId === null ? "미생성" : <code>{item.watchId}</code>}</dd>
           <dt>세대</dt><dd>{item.generation}</dd>
           <dt>상태</dt><dd>{labels[item.state]}</dd>
+          <dt>안내</dt><dd>{watchAdvice(item.state)}</dd>
           <dt>종료 시각</dt><dd>{item.finishedAt === null ? "—" : watchTime(item.finishedAt)}</dd>
           <dt>수신 순번</dt><dd>{item.sequence ?? "—"}</dd>
         </dl>
