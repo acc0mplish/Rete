@@ -1,0 +1,323 @@
+import { useEffect, useRef, useState } from "react";
+import { REPORT_STATES, REPORT_STATE_LABELS, registeredTotal } from "./contracts.ts";
+import type {
+  ClientFilters, ClientPage, DeviceRow, InventoryError, ManagementHomeProps, Os, ScopeOptions,
+} from "./contracts.ts";
+import "./list.css";
+
+const numbers = new Intl.NumberFormat("ko-KR");
+const timestamps = new Intl.DateTimeFormat("ko-KR", {
+  timeZone: "Asia/Seoul", month: "2-digit", day: "2-digit", hour: "2-digit",
+  minute: "2-digit", hourCycle: "h23",
+});
+const osNames: Record<Os, string> = { windows: "Windows", macos: "macOS", linux: "Linux" };
+
+const sortLabels: Record<ClientFilters["sort"]["by"], string> = {
+  name: "기기명", version: "설치 버전", lastReportAt: "마지막 보고",
+};
+
+export function toggleReportFilter(filters: ClientFilters, status: ClientFilters["status"]): ClientFilters {
+  return { ...filters, status: filters.status === status ? null : status };
+}
+
+export function changeSite(filters: ClientFilters, site: string | null, scope: ScopeOptions): ClientFilters {
+  const group = scope.groups.find(option => option.id === filters.group);
+  return { ...filters, site, group: group && (site === null || group.siteId === site) ? group.id : null };
+}
+
+export function nextSort(sort: ClientFilters["sort"], by: ClientFilters["sort"]["by"]): ClientFilters["sort"] {
+  if (sort.by === by) return { by, direction: sort.direction === "asc" ? "desc" : "asc" };
+  return { by, direction: by === "lastReportAt" ? "desc" : "asc" };
+}
+
+export function pendingSearch(value: string, composing: boolean, lastSent: string): string | null {
+  return composing || value === lastSent ? null : value;
+}
+
+export function pageSelection(rows: readonly DeviceRow[], ids: readonly string[]) {
+  const selected = new Set(ids);
+  const count = rows.filter(row => selected.has(row.id)).length;
+  return { count, all: rows.length > 0 && count === rows.length, mixed: count > 0 && count < rows.length };
+}
+
+function Icon({ name }: { readonly name: "search" | "device" | "previous" | "next" | "warning" }) {
+  const paths = {
+    search: <><circle cx="10.5" cy="10.5" r="5.5" /><path d="m15 15 4 4" /></>,
+    device: <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M12 16v4m-5 0h10" /></>,
+    previous: <path d="m14 6-6 6 6 6" />,
+    next: <path d="m10 6 6 6-6 6" />,
+    warning: <><circle cx="12" cy="12" r="9" /><path d="M12 7v6m0 3h.01" /></>,
+  };
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"
+    strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
+}
+
+function ReportTime({ value }: { readonly value: string | null }) {
+  return value === null ? "기록 없음" : <time dateTime={value} title={value}>{timestamps.format(new Date(value))}</time>;
+}
+
+function ListError({ error, onRetry, onReset }: {
+  readonly error: InventoryError;
+  readonly onRetry: () => void;
+  readonly onReset: () => void;
+}) {
+  const errors = {
+    "invalid-query": ["조회 조건을 확인해 주세요", "조건을 초기화한 후 다시 검색할 수 있습니다."],
+    "cursor-expired": ["목록 페이지가 만료되었습니다", "조회 조건으로 목록을 다시 불러오세요."],
+    unauthenticated: ["로그인이 필요합니다", "조직 계정으로 다시 로그인해 주세요."],
+    forbidden: ["클라이언트 조회 권한이 없습니다", "조직 관리자에게 조회 권한을 문의하세요."],
+    "no-membership": ["배정된 조직이 없습니다", "조직 관리자에게 소속 배정을 문의하세요."],
+    "not-found": ["클라이언트 목록을 찾을 수 없습니다", "목록을 다시 불러오세요."],
+    unavailable: ["클라이언트 목록을 불러오지 못했습니다", "잠시 후 다시 시도해 주세요."],
+  } as const;
+  const [title, description] = errors[error.code];
+  return (
+    <div className="rm-list-message">
+      <div role="alert"><strong>{title}</strong><p>{description}</p></div>
+      {error.status !== 401 && error.status !== 403 && (
+        <button type="button" data-testid="retry-list" onClick={onRetry}>다시 시도</button>
+      )}
+      {error.code === "invalid-query" && <button type="button" onClick={onReset}>조건 초기화</button>}
+    </div>
+  );
+}
+
+function Summary({ data, filters, onFiltersChange }: {
+  readonly data: ClientPage;
+  readonly filters: ClientFilters;
+  readonly onFiltersChange: ManagementHomeProps["onFiltersChange"];
+}) {
+  return (
+    <div className="rm-list-summary" role="group" aria-label="보고 상태별 필터">
+      <button type="button" aria-pressed={filters.status === null}
+        onClick={() => onFiltersChange(toggleReportFilter(filters, null))}>
+        <span>전체 등록</span><strong>{numbers.format(registeredTotal(data.counts, null))}</strong>
+      </button>
+      {REPORT_STATES.map(status => (
+        <button key={status} type="button" data-testid={`status-${status}`} aria-pressed={filters.status === status}
+          onClick={() => onFiltersChange(toggleReportFilter(filters, status))}>
+          <span><i className={`rm-list-dot rm-list-${status}`} />{REPORT_STATE_LABELS[status]}</span>
+          <strong>{numbers.format(data.counts[status])}</strong>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function DeviceTable({ data, filters, selection, activeDeviceId, onOpenDevice, onRegisterRow, onFiltersChange }: {
+  readonly data: ClientPage;
+} & Pick<ManagementHomeProps, "filters" | "selection" | "activeDeviceId" | "onOpenDevice" |
+  "onRegisterRow" | "onFiltersChange">) {
+  const selected = pageSelection(data.items, selection.ids);
+
+  function sortHeader(by: ClientFilters["sort"]["by"], className?: string) {
+    const current = filters.sort.by === by;
+    return (
+      <th scope="col" className={className}
+        aria-sort={current ? (filters.sort.direction === "asc" ? "ascending" : "descending") : undefined}>
+        <button className="rm-list-sort" type="button"
+          onClick={() => onFiltersChange({ ...filters, sort: nextSort(filters.sort, by) })}>
+          {sortLabels[by]}
+          <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" aria-hidden="true">
+            {(!current || filters.sort.direction === "asc") && <path d="m3 5 3-3 3 3" />}
+            {(!current || filters.sort.direction === "desc") && <path d="m3 7 3 3 3-3" />}
+          </svg>
+        </button>
+      </th>
+    );
+  }
+
+  return (
+    <table className="rm-list-table" aria-label="등록 클라이언트">
+      <thead>
+        <tr>
+          <th scope="col" className="rm-list-check">
+            <input type="checkbox" aria-label="현재 페이지 전체 선택" checked={selected.all}
+              ref={element => { if (element) element.indeterminate = selected.mixed; }}
+              onChange={selection.onTogglePage} />
+          </th>
+          <th scope="col" className="rm-list-status">보고 상태</th>
+          {sortHeader("name")}
+          <th scope="col" className="rm-list-wide rm-list-owner">소속·담당자</th>
+          <th scope="col" className="rm-list-wide rm-list-os">OS</th>
+          {sortHeader("version", "rm-list-wide rm-list-version")}
+          {sortHeader("lastReportAt", "rm-list-time")}
+        </tr>
+      </thead>
+      <tbody>
+        {data.items.map(row => (
+          <tr key={row.id} data-testid="device-row" className={activeDeviceId === row.id ? "rm-list-active" : undefined}>
+            <td className="rm-list-check">
+              <input type="checkbox" aria-label={`${row.name} (${row.id}) 선택`}
+                checked={selection.ids.includes(row.id)} onChange={() => selection.onToggle(row.id)} />
+            </td>
+            <td className="rm-list-status">
+              <span className={`rm-list-pill rm-list-${row.reportState}`}>
+                <i className="rm-list-dot" />{REPORT_STATE_LABELS[row.reportState]}
+              </span>
+            </td>
+            <td>
+              <div className="rm-list-device">
+                <span className="rm-list-device-icon"><Icon name="device" /></span>
+                <div className="rm-list-device-text">
+                  <button className="rm-list-open" type="button" data-testid="open-device"
+                    aria-label={`${row.name} (${row.id}) 상세 열기`}
+                    aria-current={activeDeviceId === row.id ? "true" : undefined}
+                    ref={element => onRegisterRow(row.id, element)} onClick={() => onOpenDevice(row.id)}>
+                    {row.name}
+                  </button>
+                  {row.alias && <span className="rm-list-secondary">{row.alias}</span>}
+                  <span className="rm-list-secondary">{row.id}</span>
+                </div>
+              </div>
+            </td>
+            <td className="rm-list-wide rm-list-owner">
+              {row.site.label}{row.group && ` / ${row.group.label}`}
+              <span className="rm-list-secondary">{row.owner ?? "담당자 미배정"}</span>
+            </td>
+            <td className="rm-list-wide rm-list-os">{osNames[row.os]}</td>
+            <td className="rm-list-wide rm-list-version">{row.version}</td>
+            <td className="rm-list-time"><ReportTime value={row.lastReportAt} /></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export function ManagementHome(props: ManagementHomeProps) {
+  const { page } = props;
+  if (page.kind === "error" && (page.error.status === 401 || page.error.status === 403)) {
+    return (
+      <section className="rm-list" aria-label="클라이언트 목록">
+        <header className="rm-list-heading">
+          <h1 tabIndex={-1} ref={props.onRegisterHeading}>클라이언트</h1>
+        </header>
+        <div className="rm-list-panel">
+          <ListError error={page.error} onRetry={props.onRetry} onReset={props.onResetFilters} />
+        </div>
+      </section>
+    );
+  }
+  return <ClientList {...props} />;
+}
+
+function ClientList(props: ManagementHomeProps) {
+  const { filters, scope, page, pagination, selection, onFiltersChange, onResetFilters } = props;
+  const [draft, setDraft] = useState(filters.q);
+  const composing = useRef(false);
+  const lastSearch = useRef(filters.q);
+
+  useEffect(() => {
+    lastSearch.current = filters.q;
+    if (!composing.current) setDraft(filters.q);
+  }, [filters.q]);
+
+  function updateSearch(value: string, inComposition = false) {
+    setDraft(value);
+    const query = pendingSearch(value, composing.current || inComposition, lastSearch.current);
+    if (query !== null) {
+      lastSearch.current = query;
+      onFiltersChange({ ...filters, q: query });
+    }
+  }
+
+  function resetFilters() {
+    setDraft("");
+    onResetFilters();
+  }
+
+  const data = page.kind === "ready" ? page.data : null;
+  const groups = scope.groups.filter(group => filters.site === null || group.siteId === filters.site);
+  const filtering = Boolean(filters.q || filters.site || filters.group || filters.os || filters.status);
+  const resetInMessage = data?.items.length === 0 || (page.kind === "error" && page.error.code === "invalid-query");
+  const selectedCount = data ? pageSelection(data.items, selection.ids).count : 0;
+
+  return (
+    <section className="rm-list" aria-label="클라이언트 목록">
+      <header className="rm-list-heading">
+        <h1 tabIndex={-1} ref={props.onRegisterHeading}>클라이언트</h1>
+        {data && <div className="rm-list-counts">
+          <span>등록 <strong>{numbers.format(registeredTotal(data.counts, null))}</strong>대</span>
+          <span>설치 예정 <strong>{numbers.format(data.planned)}</strong>대</span>
+        </div>}
+      </header>
+
+      <div className="rm-list-panel">
+        {data && <Summary data={data} filters={filters} onFiltersChange={onFiltersChange} />}
+        <div className="rm-list-filters" role="group" aria-label="클라이언트 검색 조건">
+          <label className="rm-list-search">
+            <Icon name="search" />
+            <input type="search" data-testid="search" aria-label="이름, 별칭, 담당자, 버전 검색"
+              placeholder="이름, 별칭, 담당자, 버전 검색" value={draft}
+              onCompositionStart={() => { composing.current = true; }}
+              onCompositionEnd={event => {
+                composing.current = false;
+                updateSearch(event.currentTarget.value);
+              }}
+              onChange={event => updateSearch(event.currentTarget.value,
+                "isComposing" in event.nativeEvent && event.nativeEvent.isComposing === true)} />
+          </label>
+          <select aria-label="사업장" value={filters.site ?? ""}
+            onChange={event => onFiltersChange(changeSite(filters, event.currentTarget.value || null, scope))}>
+            <option value="">모든 사업장</option>
+            {scope.sites.map(site => <option key={site.id} value={site.id}>{site.label}</option>)}
+          </select>
+          <select aria-label="그룹" value={filters.group ?? ""}
+            onChange={event => onFiltersChange({ ...filters, group: event.currentTarget.value || null })}>
+            <option value="">모든 그룹</option>
+            {groups.map(group => <option key={group.id} value={group.id}>{group.label}</option>)}
+          </select>
+          <select aria-label="OS" value={filters.os ?? ""} onChange={event => {
+            const os = scope.os.find(option => option.id === event.currentTarget.value);
+            onFiltersChange({ ...filters, os: os?.id ?? null });
+          }}>
+            <option value="">모든 OS</option>
+            {scope.os.map(os => <option key={os.id} value={os.id}>{os.label}</option>)}
+          </select>
+          {filtering && !resetInMessage && <button type="button" onClick={resetFilters}>조건 초기화</button>}
+        </div>
+
+        {page.kind === "loading" && <div className="rm-list-message" role="status">클라이언트 목록을 불러오는 중입니다.</div>}
+        {page.kind === "error" && <ListError error={page.error} onRetry={props.onRetry} onReset={resetFilters} />}
+        {data && <>
+          {data.collection.length > 0 && (
+            <div className="rm-list-outage" role="status">
+              <Icon name="warning" />
+              <div>
+                <strong>일부 사업장의 보고 수집이 지연되고 있습니다</strong>
+                <ul>
+                  {data.collection.map(outage => (
+                    <li key={outage.site.id}>{outage.site.label} · 마지막 확인 <ReportTime value={outage.lastConfirmedAt} /></li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+          <div className="rm-list-result" role="status">
+            <span>조회 결과 <strong>{numbers.format(data.total)}</strong>대</span>
+            {selectedCount > 0 && <span>현재 페이지에서 {numbers.format(selectedCount)}대 선택</span>}
+            {page.kind === "ready" && page.refreshing && <span>갱신 중</span>}
+          </div>
+          {data.items.length > 0 ? <DeviceTable {...props} data={data} /> : (
+            <div className="rm-list-message">
+              <strong>{filtering ? "조건에 맞는 클라이언트가 없습니다" : "등록된 클라이언트가 없습니다"}</strong>
+              <p>{filtering ? "검색어나 필터를 바꿔 다시 확인하세요." : "조직 관리자에게 클라이언트 등록 절차를 문의하세요."}</p>
+              {filtering && <button type="button" onClick={resetFilters}>조건 초기화</button>}
+            </div>
+          )}
+          <footer className="rm-list-footer">
+            <span>보고 시각 · 한국 표준시</span>
+            <nav aria-label="클라이언트 목록 페이지">
+              <button type="button" data-testid="previous" aria-label="이전 페이지" disabled={!pagination.hasPrevious}
+                onClick={pagination.onPrevious}><Icon name="previous" /></button>
+              <span aria-current="page">{numbers.format(pagination.number)} 페이지</span>
+              <button type="button" data-testid="next" aria-label="다음 페이지" disabled={data.nextCursor === null}
+                onClick={pagination.onNext}><Icon name="next" /></button>
+            </nav>
+          </footer>
+        </>}
+      </div>
+    </section>
+  );
+}
