@@ -27,7 +27,7 @@ import { validReportModePage } from "./reportMode.ts";
 import { retiredPath, validRetiredPage } from "./retired.ts";
 import { onboardingPath, validOnboardingPage } from "./onboarding.ts";
 import { receiptHistoryPath, validReceiptPage } from "./receiptHistory.ts";
-import { validServiceAuditSummary } from "./serviceAuditSummary.ts";
+import { serviceAuditSummaryPath, validServiceAuditSummary } from "./serviceAuditSummary.ts";
 import { validSiteReviewQueue } from "./siteReviewQueue.ts";
 import { groupHealthPath, validGroupHealth } from "./groupHealth.ts";
 import { groupChangesPath, validGroupChangesPage } from "./groupChanges.ts";
@@ -617,13 +617,15 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     if (!validGroupChangesPage(result.data, filters)) return { ok: false, error: UNAVAILABLE };
     return checkRevision({ ok: true, data: result.data }, scopeRevision);
   },
-  async getServiceAuditSummary({ scopeRevision, signal }) {
+  async getServiceAuditSummary({ scopeRevision, signal, siteId }) {
     signal?.throwIfAborted();
-    const result = await get<unknown>("/service-audit-summary", signal, scopeRevision, true);
+    const path = serviceAuditSummaryPath(siteId);
+    if (path === null) return { ok: false, error: { status: 400, code: "invalid-query" } };
+    const result = await get<unknown>(path, signal, scopeRevision, true);
     if (!result.ok) return result;
     signal?.throwIfAborted();
     const { data } = result;
-    if (!validServiceAuditSummary(data)) return { ok: false, error: UNAVAILABLE };
+    if (!validServiceAuditSummary(data, siteId)) return { ok: false, error: UNAVAILABLE };
     return checkRevision({ ok: true, data }, scopeRevision);
   },
   async listReportWatchAudit(id, query, { signal, scopeRevision }): Promise<InventoryResult<ReportWatchAuditPage>> {

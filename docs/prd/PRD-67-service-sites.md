@@ -1,0 +1,10 @@
+# PRD-67 서비스 감사의 사업장별 조회와 오류 분류 (#64 #97 #101)
+조직 관리자가 허용 사업장 한 곳의 최근 24시간 서비스 API 성공·거부·잘못된 조건·페이지 만료를 세 작업별로 확인한다. 개인 모드·미리보기·조회자와 서비스 토큰에 권한 추가 없음. 내보내기·운영 자격 변경·식별자 원문 추가 없음.
+- W1 integration/management/server.mjs 및 registry/service-audit-summary.mjs만. 기존 GET /service-audit-summary 무조건 조회(쿼리 없음)는 기존 응답 및 감사 그대로. 단일 선택은 ?siteId=<ID>만 허용, validId 대소문자 정확히, 중복·빈 값·다른 키·본문 400을 서버에서 거절하고 레지스트리도 쿼리 재검증. 기존 관리자·revision 확인 유지. scope.allowed에 없는 사업장과 미존재는 동일 403. SQL 집계 전에 한 곳으로 제한, 선택 응답에만 siteId 추가. 선택 시 기존 감사 대신 별도 service_site_summary_read_audit(organization_id,actor_hash,site_id,recorded_at) 한 행을 동일 트랜잭션에서 저장, 빈 결과 포함, 삽입 무시·오류·커밋 실패는 결과 차단. 기존 원본·전체 감사 스키마 유지.
+- W2 integration/management/{server.test.mjs,service-audit-summary.test.mjs}만. HTTPS·registry 테스트 보강. 기존 무쿼리와 잘못된 site 키 검사 보존. 격리·세 동작·미식별 제외·빈 결과·범위 외·중복·실패 시 감사 원자성 검증.
+- W3 client/src/components/management/contracts.ts, client/management/{inventory.ts,serviceAuditSummary.ts,serviceAuditSummary.test.ts}만. getServiceAuditSummary 옵션과 ServiceAuditSummary에 readonly siteId?: string 추가. 미지정 URL/응답 기존과 동일, 유효 선택만 전송, 응답은 요청한 ID 정확 일치 필수. 조건 없는 요청에 siteId 반환도 거절. 기존 엄격 검증과 취소·revision 유지. 테스트.
+- W4 client/src/components/management/{ServiceAuditSummary.tsx,serviceAuditSummary.css}, client/tests/management/serviceAuditSummary.test.ts만. 기존 카드에 session.scope.sites 기반 KLIC 접근 가능한 사업장 선택(data-testid="service-audit-site", 빈 값 전체 허용, 동명 대비 이름·ID) 및 로컬 오류 종류별 행 필터(data-testid="service-audit-result", 값 all/denied/invalidQuery/cursorExpired, 양수 행만, 빈 상태 구분). 전체 3행 기본. 범위 전환 즉시 이전 결과 제거, 늦은 응답 차단, 닫으면 초기화. 필터 변경은 추가 GET 없음. 기존 권한 오류 처리 보존. 390px 검증. 전체 및 단일 범위 의미 명확히. 기존 함수 호출 호환.
+검증은 메인이 합성 OIDC·서비스 토큰, Chrome 390px, 타입 및 관리 테스트로 진행한다.
+
+## 검토 반영 (우선 적용)
+사업장 ID는 validId 대신 기존 config.sites 기준으로 trim 후 비어 있지 않은 문자열. 비교 및 보관은 trim·정규화 없이 원문 그대로. UTF-8 왕복 불가능한 입력은 클라이언트에서 전송 금지. URLSearchParams로 인코딩하며 한글·점·공백·더하기·&를 포함한 ID도 검증한다. W4 로더도 revision 외 요청 siteId와 응답 일치를 독립 확인하고 불일치·누락은 unavailable 처리. 동일 revision의 범위 전환, 지연 응답 폐기, 기존 401/403 전달 검사. 선택형 쿼리의 사업장 ID가 기존 URL 로그로 노출되지 않게 기존 무로그 경계 유지.

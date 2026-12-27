@@ -1900,6 +1900,9 @@ test('service audit summary HTTPS GET requires a current administrator and fails
   const viewer = config.members[0];
   const admin = { ...viewer, role: 'admin' };
   const path = API + '/service-audit-summary';
+  const siteId = ' 서울. A+B&C ';
+  const selection = new URLSearchParams({ siteId });
+  const selectedPath = `${path}?${selection}`;
   const scopeRevision = 'scope';
   const summary = {
     scopeRevision,
@@ -1910,9 +1913,9 @@ test('service audit summary HTTPS GET requires a current administrator and fails
     })),
   };
   let auditUnavailable = false;
-  const serviceAuditSummary = t.mock.fn(() => {
+  const serviceAuditSummary = t.mock.fn((_member, params) => {
     if (auditUnavailable) throw new Error('synthetic audit failure');
-    return summary;
+    return params.size ? { ...summary, siteId: params.get('siteId') } : summary;
   });
   const server = await startServer(config, {
     createAuth: () => ({
@@ -1945,7 +1948,13 @@ test('service audit summary HTTPS GET requires a current administrator and fails
   expectError(await read({ 'X-Rete-Scope-Revision': 'stale' }), 403, 'forbidden');
   expectError(await read({ 'X-Rete-Scope-Revision': [scopeRevision, scopeRevision] }), 403, 'forbidden');
   expectError(await read({}, path + '?site=s1'), 400, 'invalid-query');
-  expectError(await read({ 'Content-Length': 2 }, path, '{}'), 400, 'invalid-query');
+  for (const query of ['siteId=', 'siteId=%20', 'siteId=s1&siteId=s1', 'siteId=s1&extra=x']) {
+    expectError(await read({}, `${path}?${query}`), 400, 'invalid-query');
+  }
+  for (const url of [path, selectedPath]) {
+    expectError(await read({ 'Content-Length': 2 }, url, '{}'), 400, 'invalid-query');
+  }
+  expectError(await read({ 'X-Rete-Scope-Revision': 'stale' }, selectedPath), 403, 'forbidden');
   assert.equal(serviceAuditSummary.mock.callCount(), 0);
 
   const response = await read();
@@ -1954,9 +1963,16 @@ test('service audit summary HTTPS GET requires a current administrator and fails
   assert.deepEqual(JSON.parse(response.body), summary);
   assert.deepEqual(serviceAuditSummary.mock.calls[0].arguments, [admin, new URLSearchParams()]);
 
+  const selected = await read({}, selectedPath);
+  assert.equal(selected.status, 200);
+  assert.equal(selected.headers['cache-control'], 'no-store');
+  assert.deepEqual(JSON.parse(selected.body), { ...summary, siteId });
+  assert.deepEqual(serviceAuditSummary.mock.calls[1].arguments, [admin, selection]);
+
   auditUnavailable = true;
   expectError(await read(), 503, 'unavailable');
-  assert.equal(serviceAuditSummary.mock.callCount(), 2);
+  expectError(await read({}, selectedPath), 503, 'unavailable');
+  assert.equal(serviceAuditSummary.mock.callCount(), 4);
 });
 
 test('group health HTTPS GET requires a scoped browser administrator and rejects invalid input', async t => {

@@ -2,6 +2,7 @@ import type { ServiceAuditSummary, ServiceAuditSummaryItem } from "../src/compon
 
 const ACTIONS = ["inventory:read", "report-watches:read", "policy-evidence:read"] as const;
 const SUMMARY_FIELDS = ["scopeRevision", "asOf", "from", "items"];
+const SITE_SUMMARY_FIELDS = [...SUMMARY_FIELDS, "siteId"];
 const ITEM_FIELDS = ["action", "ok", "denied", "invalidQuery", "cursorExpired", "returnedCount", "lastAt"];
 const WINDOW_MS = 86_400_000;
 const PAGE_SIZE = 20;
@@ -31,8 +32,17 @@ function validItem(value: unknown, action: ServiceAuditSummaryItem["action"], fr
   return lastTime > from && lastTime <= asOf;
 }
 
-export function validServiceAuditSummary(value: unknown): value is ServiceAuditSummary {
-  if (!exactRecord(value, SUMMARY_FIELDS)) return false;
+export function serviceAuditSummaryPath(siteId: string | undefined): string | null {
+  const path = "/service-audit-summary";
+  if (siteId === undefined) return path;
+  if (typeof siteId !== "string" || !siteId.trim()) return null;
+  const params = new URLSearchParams({ siteId });
+  return params.get("siteId") === siteId ? `${path}?${params}` : null;
+}
+
+export function validServiceAuditSummary(value: unknown, siteId?: string): value is ServiceAuditSummary {
+  const fields = siteId === undefined ? SUMMARY_FIELDS : SITE_SUMMARY_FIELDS;
+  if (!exactRecord(value, fields) || value.siteId !== siteId) return false;
   const { scopeRevision, items } = value;
   if (typeof scopeRevision !== "string" || !scopeRevision || scopeRevision.trim() !== scopeRevision ||
       !Array.isArray(items) || items.length !== ACTIONS.length) return false;

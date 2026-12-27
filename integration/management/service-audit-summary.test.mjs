@@ -17,6 +17,8 @@ const start = now - 86_400_000
 const timestamp = milliseconds => new Date(milliseconds).toISOString()
 const admin = { id: 'admin', role: 'admin', label: 'Admin', issuer: 'synthetic', subject: 'admin', sites: [] }
 const viewer = { ...admin, id: 'viewer', role: 'viewer', subject: 'viewer', sites: ['active'] }
+const selectedSite = ' 서울. A+B&C '
+const select = siteId => new URLSearchParams({ siteId })
 
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'rete-service-audit-summary-'))
@@ -31,7 +33,11 @@ function fixture(t) {
   registry = createRegistry({
     db: filename,
     organization: { id: 'org', label: 'Synthetic' },
-    sites: [{ id: 'active', label: 'Active' }, { id: 'other-active', label: 'Other active' }],
+    sites: [
+      { id: 'active', label: 'Active' },
+      { id: 'other-active', label: 'Other active' },
+      { id: selectedSite, label: 'Selected site' },
+    ],
     members: [admin, viewer],
     devices: [],
     serviceReaders: [],
@@ -44,6 +50,7 @@ function fixture(t) {
     db, scopeRevision,
     read: (member = admin, query = '') => registry.serviceAuditSummary(member, new URLSearchParams(query)),
     reads: () => tableRows('service_summary_read_audit'),
+    siteReads: () => tableRows('service_site_summary_read_audit'),
     originals: () => sources.map(([table]) => tableRows(table)),
     insert([table, action], {
       time = now, service = 'revoked-reader', org = 'org', site = 'active',
@@ -140,4 +147,72 @@ test('service audit rolls back a failed audit insertion and allows retry', t => 
   f.db.exec('DROP TRIGGER reject_summary')
   assert.deepEqual(f.read(), envelope(f, sources.map(([, action]) => item(action))))
   assert.equal(f.reads().length, 2)
+})
+
+test('selected service audit isolates all three actions and records empty selections', t => {
+  const f = fixture(t)
+  t.mock.method(Date, 'now', () => now)
+  const items = sources.map((source, index) => {
+    const count = index + 1
+    for (const result of ['ok', 'denied', 'invalid-query', 'cursor-expired']) {
+      f.insert(source, { site: selectedSite, result, count })
+    }
+    f.insert(source, { site: selectedSite, service: null, count: 19 })
+    f.insert(source, { site: selectedSite, group: null, count: 19 })
+    f.insert(source, { site: null, count: 19 })
+    f.insert(source, { site: 'other-active', count: 19 })
+    return item(source[1], {
+      ok: 1, denied: 1, invalidQuery: 1, cursorExpired: 1, returnedCount: count, lastAt: timestamp(now),
+    })
+  })
+  const originals = f.originals()
+  assert.deepEqual(f.read(admin, select(selectedSite)), { ...envelope(f, items), siteId: selectedSite })
+  assert.deepEqual(f.read(admin, select('active')), {
+    ...envelope(f, sources.map(([, action]) => item(action))), siteId: 'active',
+  })
+  assert.deepEqual(f.siteReads(), [selectedSite, 'active'].map(site_id => ({
+    organization_id: 'org', actor_hash: actorHash(admin), site_id, recorded_at: timestamp(now),
+  })))
+  assert.deepEqual(f.reads(), [])
+  assert.deepEqual(f.originals(), originals)
+})
+
+test('selected service audit rejects invalid queries and forbidden sites before recording a read', t => {
+  const f = fixture(t)
+  for (const query of ['siteId=', 'siteId=%20', 'siteId=active&siteId=active', 'siteId=active&extra=x']) {
+    assert.throws(() => f.read(admin, query), { status: 400, code: 'invalid-query' })
+  }
+  for (const siteId of ['removed-site', selectedSite.trim(), selectedSite.toLowerCase()]) {
+    assert.throws(() => f.read(admin, select(siteId)), { status: 403, code: 'forbidden' })
+  }
+  assert.throws(() => f.read(viewer, select(selectedSite)), { status: 403, code: 'forbidden' })
+  assert.deepEqual(f.siteReads(), [])
+  assert.deepEqual(f.reads(), [])
+})
+
+test('selected service audit withholds results and rolls back on insert or commit failure', t => {
+  const f = fixture(t)
+  const query = select(selectedSite)
+  f.db.exec(`
+    CREATE TABLE audit_parent (id INTEGER PRIMARY KEY);
+    CREATE TABLE audit_child (
+      id INTEGER REFERENCES audit_parent(id) DEFERRABLE INITIALLY DEFERRED
+    );
+  `)
+  for (const [timing, statement, error] of [
+    ['BEFORE', 'SELECT RAISE(IGNORE)', /audit insertion failed/],
+    ['AFTER', "SELECT RAISE(FAIL, 'synthetic audit failure')", /synthetic audit failure/],
+    ['AFTER', 'INSERT INTO audit_child VALUES (1)', /FOREIGN KEY constraint failed/],
+  ]) {
+    f.db.exec(`
+      CREATE TRIGGER reject_site_summary ${timing} INSERT ON service_site_summary_read_audit
+      BEGIN ${statement}; END
+    `)
+    assert.throws(() => f.read(admin, query), error)
+    assert.deepEqual(f.siteReads(), [])
+    assert.deepEqual(f.reads(), [])
+    f.db.exec('DROP TRIGGER reject_site_summary')
+  }
+  assert.equal(f.read(admin, query).siteId, selectedSite)
+  assert.equal(f.siteReads().length, 1)
 })

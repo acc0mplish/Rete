@@ -2,6 +2,7 @@ import { createHash, X509Certificate } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { pathToFileURL } from 'node:url';
+import { validServiceAuditSummaryQuery } from './registry/service-audit-summary.mjs';
 import { createEnrollmentCodeLimiter, enrollmentCodeRoutes } from './server/enrollment-code.mjs';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
 import {
@@ -185,7 +186,7 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     }
     if (path === SERVICE_AUDIT_SUMMARY && req.method === 'GET') {
       const member = authorizedMember(auth, registry, req, true);
-      if (hasBody(req) || params.size) return rejectRequest(res, 400, 'invalid-query');
+      if (hasBody(req) || !validServiceAuditSummaryQuery(params)) return rejectRequest(res, 400, 'invalid-query');
       return json(res, 200, registry.serviceAuditSummary(member, params));
     }
     if (path === GROUP_HEALTH && req.method === 'GET') {

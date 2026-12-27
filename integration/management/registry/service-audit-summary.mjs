@@ -8,6 +8,11 @@ const sources = [
   ['policy-evidence:read', 'service_policy_audit'],
 ]
 
+export function validServiceAuditSummaryQuery(params) {
+  return params instanceof URLSearchParams &&
+    (params.size === 0 || (params.size === 1 && Boolean(params.get('siteId')?.trim())))
+}
+
 export function reconcileServiceAuditSummary(db) {
   for (const [, table] of sources) {
     db.exec(`
@@ -19,6 +24,12 @@ export function reconcileServiceAuditSummary(db) {
     CREATE TABLE IF NOT EXISTS service_summary_read_audit (
       organization_id TEXT NOT NULL,
       actor_hash TEXT NOT NULL,
+      recorded_at TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS service_site_summary_read_audit (
+      organization_id TEXT NOT NULL,
+      actor_hash TEXT NOT NULL,
+      site_id TEXT NOT NULL,
       recorded_at TEXT NOT NULL
     ) STRICT
   `)
@@ -43,23 +54,31 @@ export function createServiceAuditSummary({ db, organizationId, scope, transact 
   const audit = db.prepare(`
     INSERT INTO service_summary_read_audit (organization_id, actor_hash, recorded_at) VALUES (?, ?, ?)
   `)
+  const siteAudit = db.prepare(`
+    INSERT INTO service_site_summary_read_audit (organization_id, actor_hash, site_id, recorded_at) VALUES (?, ?, ?, ?)
+  `)
 
   return (member, params) => {
     const access = scope(member)
     if (!access.admin) fail(403, 'forbidden')
-    if (!(params instanceof URLSearchParams) || params.size !== 0) fail(400, 'invalid-query')
+    if (!validServiceAuditSummaryQuery(params)) fail(400, 'invalid-query')
+    const siteId = params.get('siteId')
+    if (siteId !== null && !access.allowed.has(siteId)) fail(403, 'forbidden')
 
     return transact(() => {
       const now = Date.now()
       const asOf = new Date(now).toISOString()
       const from = new Date(now - 86_400_000).toISOString()
-      const sites = JSON.stringify([...access.allowed])
+      const sites = JSON.stringify(siteId === null ? [...access.allowed] : [siteId])
       const items = summaries.map(([action, statement]) => ({
         action, ...statement.get(organizationId, sites, from, asOf),
       }))
-      const { changes } = audit.run(organizationId, actorHash(access.configured), asOf)
+      const actor = actorHash(access.configured)
+      const { changes } = siteId === null
+        ? audit.run(organizationId, actor, asOf)
+        : siteAudit.run(organizationId, actor, siteId, asOf)
       if (changes !== 1) throw new Error('service summary audit insertion failed')
-      return { scopeRevision: access.revision, asOf, from, items }
+      return { scopeRevision: access.revision, asOf, from, items, ...(siteId === null ? {} : { siteId }) }
     })
   }
 }

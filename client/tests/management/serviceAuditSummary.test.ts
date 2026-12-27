@@ -73,6 +73,43 @@ test("denied-only activity displays the latest request time and is not empty", (
   assert.match(html, /마지막 요청<\/dt><dd><time datetime="2026-12-28T00:00:00\.000Z">/i);
 });
 
+test("error filters retain only rows with a positive count for the selected error", () => {
+  const active = {
+    ...summary,
+    items: summary.items.map((row, index) => ({
+      ...row, lastAt: summary.asOf, denied: Number(index === 0), invalidQuery: Number(index === 1),
+    })),
+  };
+  for (const [filter, label] of [["denied", "기기 목록 조회"], ["invalidQuery", "보고 작업 조회"]] as const) {
+    const html = renderToStaticMarkup(createElement(view.ServiceAuditResults, { summary: active, filter }));
+    assert.equal([...html.matchAll(/data-testid="service-audit-row"/g)].length, 1);
+    assert.ok(html.includes(`<h3>${label}</h3>`));
+  }
+  const html = renderToStaticMarkup(createElement(view.ServiceAuditResults, { summary: active, filter: "cursorExpired" }));
+  assert.doesNotMatch(html, /data-testid="service-audit-row"/);
+  assert.match(html, /선택한 오류가 발생한 작업이 없습니다/);
+});
+
+test("audit loader checks the exact site even when the scope revision matches", async () => {
+  const siteId = " 서울.1 + & ";
+  const signal = new AbortController().signal;
+  for (const [requested, returned] of [
+    [siteId, siteId], [siteId, undefined], [siteId, siteId.trim()], [undefined, siteId],
+  ] as const) {
+    const data = { ...summary, ...(returned !== undefined && { siteId: returned }) };
+    const result = await view.loadServiceAuditSummary({
+      async getServiceAuditSummary(options) {
+        assert.deepEqual(options, { scopeRevision: session.scopeRevision, signal,
+          ...(requested !== undefined && { siteId: requested }) });
+        return { ok: true, data };
+      },
+    }, session.scopeRevision, signal, () => assert.fail("site mismatch is unavailable"), requested);
+    assert.deepEqual(result, requested === returned
+      ? { ok: true, data }
+      : { ok: false, error: { status: 503, code: "unavailable" } });
+  }
+});
+
 test("late 401 and 403 still reach the session guard after a request is aborted", async () => {
   for (const error of [
     { status: 401, code: "unauthenticated" },

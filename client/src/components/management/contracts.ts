@@ -789,6 +789,7 @@ export interface ServiceAuditSummaryItem {
 
 export interface ServiceAuditSummary {
   readonly scopeRevision: ScopeRevision;
+  readonly siteId?: string;
   readonly asOf: string;
   readonly from: string;
   readonly items: readonly ServiceAuditSummaryItem[];
@@ -927,6 +928,7 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   readonly assign?: Assign;
   getServiceAuditSummary?(request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
+    readonly siteId?: string;
   }): Promise<InventoryResult<ServiceAuditSummary>>;
   previewPreflight?(body: BulkPreflightRequest, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;

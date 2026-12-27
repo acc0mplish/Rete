@@ -54,6 +54,35 @@ test("service audit summary rejects malformed shapes, counts, and time windows",
   assert.deepEqual(await getSummary(request), { ok: false, error: { status: 403, code: "forbidden" } });
 });
 
+test("service audit summary preserves the selected site ID and requires an exact response match", async t => {
+  const siteId = " 서울.A +& ";
+  const selected = { ...page, siteId };
+  let body: unknown = selected;
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string) => Response.json(body));
+  const scopedRequest = { ...request, siteId };
+  assert.deepEqual(await getSummary(scopedRequest), { ok: true, data: selected });
+  assert.equal(fetch.mock.calls[0].arguments[0],
+    "/api/management/service-audit-summary?siteId=+%EC%84%9C%EC%9A%B8.A+%2B%26+");
+  assert.deepEqual(await getSummary(request), unavailable);
+  for (const invalid of [page, { ...selected, siteId: siteId.trim() },
+    { ...selected, siteId: siteId.toLowerCase() }, { ...selected, siteId: 1 }]) {
+    body = invalid;
+    assert.deepEqual(await getSummary(scopedRequest), unavailable);
+  }
+  body = { ...selected, scopeRevision: "another-scope" };
+  assert.deepEqual(await getSummary(scopedRequest), { ok: false, error: { status: 403, code: "forbidden" } });
+});
+
+test("service audit summary rejects invalid site IDs before sending a request", async t => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json(page));
+  for (const siteId of ["", " \t ", "\ud800", "\udc00", null, 1]) {
+    assert.deepEqual(await getSummary({ ...request, siteId: siteId as string }), {
+      ok: false, error: { status: 400, code: "invalid-query" },
+    });
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
 test("service audit summary preserves late auth failures and rejects canceled success", async t => {
   let controller = new AbortController();
   let response: Response;
