@@ -5,6 +5,7 @@ import type {
   DeviceRow, Inventory, InventoryError, ScopeRevision,
 } from "./contracts.ts";
 import { PlatformChecks } from "./PlatformChecks.tsx";
+import { checkReasons, filterPreflight, type CheckReason } from "./preflightTriage.ts";
 import "./bulkPreflight.css";
 
 const MAX_TARGETS = 100;
@@ -49,17 +50,42 @@ export function matchesBulkPreflight(
 
 type Filter = "all" | BulkPreflightStatus;
 const statuses = Object.keys(STATUS_LABELS) as BulkPreflightStatus[];
+const REASON_LABELS = {
+  evidence: "점검 근거 없음",
+  space: "설치 공간 부족",
+  windows: "윈도우 서비스·트레이·세션 문제",
+  macos: "맥 화면·입력 권한 조치",
+  linux: "리눅스 세션·캡처·입력 조치",
+  unknown: "진단 미확인",
+} satisfies Record<CheckReason, string>;
+const reasons = Object.keys(REASON_LABELS) as CheckReason[];
+type ReasonFilter = "all" | CheckReason;
 
 export function BulkPreflightResults({ page }: { page: BulkPreflightPage }) {
   const [filter, setFilter] = useState<Filter>("all");
+  const [reason, setReason] = useState<ReasonFilter>("all");
+  const [query, setQuery] = useState("");
   const counts = new Map<BulkPreflightStatus, number>();
-  for (const { status } of page.items) counts.set(status, (counts.get(status) ?? 0) + 1);
-  const visible = filter === "all" ? page.items : page.items.filter(item => item.status === filter);
+  const reasonCounts = new Map<CheckReason, number>();
+  for (const item of page.items) {
+    counts.set(item.status, (counts.get(item.status) ?? 0) + 1);
+    for (const itemReason of checkReasons(item)) {
+      reasonCounts.set(itemReason, (reasonCounts.get(itemReason) ?? 0) + 1);
+    }
+  }
+  const visible = filterPreflight(page.items, filter, reason, query);
+
+  function resetFilters() {
+    setFilter("all");
+    setReason("all");
+    setQuery("");
+  }
 
   return <>
     <div data-testid="bulk-preflight-summary" role="status">
       <p>전체 {page.items.length}대 · {statuses.map(status => `${STATUS_LABELS[status]} ${counts.get(status) ?? 0}대`).join(" · ")}</p>
       <p>기준 시각 <time dateTime={page.asOf}>{page.asOf}</time></p>
+      <p>현장 조치 이유별 대수 (전체 결과 기준, 중복 집계) · {reasons.map(key => `${REASON_LABELS[key]} ${reasonCounts.get(key) ?? 0}대`).join(" · ")}</p>
     </div>
     <p>공간 충족은 설치 공간 기준만 충족한 상태입니다. 배포 적합성과 실제 접속 가능 여부는 별도로 확인하세요.</p>
     <label>점검 상태 필터
@@ -68,7 +94,17 @@ export function BulkPreflightResults({ page }: { page: BulkPreflightPage }) {
         {statuses.map(status => <option key={status} value={status}>{STATUS_LABELS[status]}</option>)}
       </select>
     </label>
-    <p aria-live="polite">필터 결과 {visible.length}대</p>
+    <label>현장 조치 이유 필터
+      <select data-testid="bulk-preflight-reason" value={reason} onChange={event => setReason(event.target.value as ReasonFilter)}>
+        <option value="all">전체</option>
+        {reasons.map(key => <option key={key} value={key}>{REASON_LABELS[key]}</option>)}
+      </select>
+    </label>
+    <label>기기 ID 검색
+      <input type="search" data-testid="bulk-preflight-query" value={query} onChange={event => setQuery(event.target.value)} />
+    </label>
+    <button type="button" data-testid="bulk-preflight-reset" onClick={resetFilters}>전체 조건 초기화</button>
+    <p aria-live="polite">필터 결과 {visible.length}대{visible.length === 0 && " · 조건에 맞는 기기가 없습니다."}</p>
     <ul>
       {visible.map(item => <li key={item.id} data-testid="bulk-preflight-row">
         <dl>
@@ -76,6 +112,9 @@ export function BulkPreflightResults({ page }: { page: BulkPreflightPage }) {
           <dt>등록 세대</dt><dd>{item.generation}</dd>
           <dt>운영체제</dt><dd>{OS_LABELS[item.os]}</dd>
           <dt>상태</dt><dd>{STATUS_LABELS[item.status]}</dd>
+          <dt>현장 조치 이유</dt><dd data-testid="bulk-preflight-reasons">
+            {checkReasons(item).map(key => REASON_LABELS[key]).join(" · ") || "해당 없음"}
+          </dd>
         </dl>
         <details>
           <summary data-testid="bulk-preflight-details">점검 상세</summary>

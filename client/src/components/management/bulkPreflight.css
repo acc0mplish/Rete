@@ -19,7 +19,7 @@
 .rm-bulk-preflight :is(p, ul, dl, dd) { margin: 0; }
 .rm-bulk-preflight ul { padding: 0; list-style: none; }
 
-.rm-bulk-preflight :is(button, select) {
+.rm-bulk-preflight :is(button, input, select) {
   justify-self: start;
   min-inline-size: 0;
   max-inline-size: 100%;
@@ -31,7 +31,11 @@
   font: inherit;
 }
 
-.rm-bulk-preflight select { min-height: var(--klic-component-input-size-default-height); }
+.rm-bulk-preflight :is(input, select) { min-height: var(--klic-component-input-size-default-height); }
+.rm-bulk-preflight input {
+  box-sizing: border-box;
+  inline-size: 100%;
+}
 .rm-bulk-preflight button { min-height: var(--klic-component-button-size-default-height); }
 .rm-bulk-preflight button:enabled {
   background: var(--klic-component-button-background-default);
