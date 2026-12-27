@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
 import {
   assignmentBody, assignmentOperationId, decodeSiteId, enrollmentProofBody, enrollmentReviewBody, fail, headers, json,
-  policyPreviewBody,
+  policyPreviewBody, preflightPreviewBody,
   rejectRequest, reportBody,
   reportControlBody, reportReadinessBody, reportWatchBody, RequestError, serveStatic, siteReviewBody, target,
   validClientQuery, validOperationId,
@@ -179,6 +179,28 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes) {
       const body = await siteReviewBody(req);
       const member = authorizedMember(auth, registry, req, true);
       return json(res, 200, registry.reviewSite(member, siteId, body));
+    }
+    if (req.method === 'POST' && path === `${API}/preflight-preview`) {
+      const origins = req.headersDistinct.origin;
+      if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
+      let member = authorizedMember(auth, registry, req, true);
+      if (req.url !== path) return rejectRequest(res, 400, 'invalid-preflight-preview');
+      let body;
+      try {
+        body = await preflightPreviewBody(req);
+      } finally {
+        member = authorizedMember(auth, registry, req, true);
+      }
+      let preview;
+      try {
+        preview = registry.previewPreflight(member, body);
+      } catch (error) {
+        if ([401, 403, 404].includes(error?.status) ||
+            (error?.status === 400 && error.code === 'invalid-preflight-preview') ||
+            (error?.status === 409 && error.code === 'stale-preflight-preview')) throw error;
+        return fail(res, 503, 'unavailable');
+      }
+      return json(res, 200, preview);
     }
     if (req.method === 'POST' && path === `${API}/policy-preview`) {
       const origins = req.headersDistinct.origin;

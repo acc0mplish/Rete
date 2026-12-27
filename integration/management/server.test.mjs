@@ -1451,3 +1451,82 @@ test('report watch audit HTTPS route authorizes and delegates unmodified query p
   expectError(await read('pc1?cursor=audit-failure'), 503, 'unavailable');
   assert.equal(reportWatchAudit.mock.callCount(), 5);
 });
+
+test('bulk preflight HTTPS POST protects the full bounded request', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const admin = { ...config.members[0], role: 'admin' };
+  const viewer = config.members[0];
+  const target = { id: 'pc1', editVersion: 'a'.repeat(64) };
+  const body = { targets: [target] };
+  const preview = {
+    scopeRevision: 'scope', asOf: '2026-12-27T00:00:00.000Z',
+    items: [{ id: 'pc1', generation: 1, os: 'unknown', status: 'never', preflight: null }],
+  };
+  let remaining = Infinity;
+  let revision = () => 'scope';
+  let failure;
+  const previewPreflight = t.mock.fn(() => {
+    if (failure) throw Object.assign(new Error(), failure);
+    return preview;
+  });
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member(req) {
+        if (req.headers.cookie === 'test=viewer') return viewer;
+        return req.headers.cookie === 'test=admin' && remaining-- > 0 ? admin : null;
+      },
+    }),
+    createRegistry: () => ({
+      me: member => ({ scopeRevision: revision(), permissions: { organization: member === admin } }),
+      previewPreflight,
+      close() {},
+    }),
+  });
+  t.after(() => server.close());
+  const ca = await readFile(config.tls.deviceCa);
+  const path = API + '/preflight-preview';
+  const send = (headers = {}, data = JSON.stringify(body), url = path) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path: url, method: 'POST',
+    headers: {
+      Host: `console.localhost:${browserPort}`, Origin: config.origin, Cookie: 'test=admin',
+      'Content-Type': 'application/json', 'X-Rete-Scope-Revision': 'scope', ...headers,
+    },
+  }, data);
+
+  expectError(await send({ Origin: [config.origin, config.origin] }), 403, 'forbidden');
+  expectError(await send({ Cookie: 'test=viewer' }, '{'), 403, 'forbidden');
+  expectError(await send({ 'X-Rete-Scope-Revision': ['scope', 'scope'] }), 403, 'forbidden');
+  expectError(await send({}, undefined, path + '?'), 400, 'invalid-preflight-preview');
+  expectError(await send({ 'Content-Type': 'text/plain' }), 415, 'unsupported-media-type');
+  expectError(await send({ 'Content-Length': 32769 }, ' '.repeat(32769)), 413, 'body-too-large');
+  expectError(await send({ 'Transfer-Encoding': 'chunked' }, ' '.repeat(32769)), 413, 'body-too-large');
+  for (const invalid of [
+    '{', 'null', '{}', JSON.stringify({ ...body, extra: true }),
+    ...[[], [target, target], [{ ...target, name: 'extra' }], [{ ...target, id: '/' }],
+      [{ ...target, editVersion: 'bad' }],
+      Array.from({ length: 101 }, (_, id) => ({ ...target, id: String(id) })),
+    ].map(targets => JSON.stringify({ targets })),
+  ]) {
+    expectError(await send({}, invalid), 400, 'invalid-preflight-preview');
+  }
+
+  remaining = 1;
+  expectError(await send({}, '{'), 401, 'unauthenticated');
+  remaining = Infinity;
+  let scopeChecks = 0;
+  revision = () => scopeChecks++ === 0 ? 'scope' : 'changed';
+  expectError(await send(), 403, 'forbidden');
+  assert.equal(previewPreflight.mock.callCount(), 0);
+
+  revision = () => 'scope';
+  const result = await send({}, JSON.stringify(body).padEnd(32768));
+  assert.equal(result.status, 200);
+  assert.deepEqual(JSON.parse(result.body), preview);
+  assert.deepEqual(previewPreflight.mock.calls[0].arguments, [admin, body]);
+  for (const [status, code] of [[404, 'not-found'], [409, 'stale-preflight-preview']]) {
+    failure = { status, code };
+    expectError(await send(), status, code);
+  }
+  failure = { status: 409, code: 'unexpected' };
+  expectError(await send(), 503, 'unavailable');
+});

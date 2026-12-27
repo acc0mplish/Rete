@@ -186,6 +186,25 @@ export async function policyPreviewBody(req) {
   return readJson(req, 32 * 1024, 'invalid-preview');
 }
 
+export async function preflightPreviewBody(req) {
+  if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
+    throw new RequestError(415, 'unsupported-media-type');
+  }
+  const code = 'invalid-preflight-preview';
+  const body = await readJson(req, 32 * 1024, code);
+  if (!body || Object.keys(body).length !== 1 || !Array.isArray(body.targets) ||
+      body.targets.length < 1 || body.targets.length > 100) throw new RequestError(400, code);
+
+  const seen = new Set();
+  for (const target of body.targets) {
+    if (!target || Object.keys(target).length !== 2 || !validId(target.id) ||
+        typeof target.editVersion !== 'string' || !/^[0-9a-f]{64}$/.test(target.editVersion) ||
+        seen.has(target.id)) throw new RequestError(400, code);
+    seen.add(target.id);
+  }
+  return body;
+}
+
 export async function reportControlBody(req) {
   if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
     throw new RequestError(415, 'unsupported-media-type');

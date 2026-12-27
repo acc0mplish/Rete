@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
+import { createBulkPreflight, reportState } from './registry/bulk-preflight.mjs'
 import { createEnrollmentAudit, reconcileEnrollmentAudit } from './registry/enrollment-audit.mjs'
 import { createEnrollmentProof } from './registry/enrollment-proof.mjs'
 import { createEnrollmentReader, readEnrollmentBindings, reconcileEnrollment } from './registry/enrollment.mjs'
@@ -17,7 +18,7 @@ import { createPreflightStore, reconcilePreflight } from './registry/preflight-s
 import { createReceiptHistory, reconcileReceiptAudit } from './registry/receipt-history.mjs'
 import { reconcileReceipts } from './registry/receipts.mjs'
 import { createReportControl, reconcileReportControl } from './registry/report-control.mjs'
-import { createReportRecovery, reconcileReportRecovery, reportDelayMs } from './registry/report-recovery.mjs'
+import { createReportRecovery, reconcileReportRecovery } from './registry/report-recovery.mjs'
 import { createReportWatch, reconcileReportWatch } from './registry/report-watch.mjs'
 import { createReportWatchAudit, reconcileReportWatchAudit } from './registry/report-watch-audit.mjs'
 import { createReports, reconcileReports } from './registry/reports.mjs'
@@ -154,18 +155,6 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcileEnrollmentAudit(db)
     return bindings
   })
-}
-
-function reportState(saved, asOf, outage) {
-  const cutoff = outage ? outage.lastConfirmedAt : asOf
-  if (outage && (cutoff === null || saved.received_at === null || saved.received_at > cutoff)) {
-    return 'pending'
-  }
-  if (saved.received_at === null) return 'never-reported'
-  const age = Date.parse(cutoff) - Date.parse(saved.received_at)
-  if (age <= reportDelayMs) return 'normal'
-  if (age <= 900_000) return 'delayed'
-  return 'long-unreported'
 }
 
 function deviceRow(device, site, saved, asOf, outage, versionTargets) {
@@ -307,6 +296,8 @@ export function createRegistry(config) {
       ...serviceInventory,
       ...serviceWatches,
       enrollmentProof,
+      previewPreflight: createBulkPreflight(db, bound, scope, inScope, assignments, outages,
+        operation => transaction(db, operation, 'BEGIN')),
       me(member) {
         const { configured, admin, allowed, revision } = scope(member)
         const scoped = transaction(db, () => rows(allowed, syncedAt, false), 'BEGIN')
@@ -315,7 +306,7 @@ export function createRegistry(config) {
           principal: { id: configured.id, label: configured.label, role: configured.role },
           permissions: { clients: true, organization: admin },
           scopeRevision: revision,
-          ...(admin ? { enrollmentAuditSupported: true, reportWatchAuditSupported: true } : {}),
+          ...(admin ? { enrollmentAuditSupported: true, reportWatchAuditSupported: true, bulkPreflightSupported: true } : {}),
           ...(admin && enrollmentBindings.size > 0 ? { enrollmentReviewSupported: true, enrollmentProofSupported: true } : {}),
           scope: {
             sites: [...allowed].map(id => ({ ...sites.get(id) })),

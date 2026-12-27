@@ -1,5 +1,5 @@
 import type {
-  AssignmentReceipt, ClientPage, ClientQuery, DeviceRecord, EnrollmentAuditPage, EnrollmentProofResult,
+  AssignmentReceipt, BulkPreflightResult, ClientPage, ClientQuery, DeviceRecord, EnrollmentAuditPage, EnrollmentProofResult,
   EnrollmentReviewResult, Inventory,
   InventoryError, InventoryResult,
   LiveInventoryRequest, ManagementSession, OnboardingPage, PolicyPreviewResult, ReceiptPage, ReportControlResult,
@@ -12,6 +12,7 @@ import { validDetailReportControl, validReportControl } from "./reportControl.ts
 import { validDetailReportRecovery } from "./reportRecovery.ts";
 import { validReportWatch, validReportWatchOperationId, validReportWatchRevision } from "./reportWatch.ts";
 import { reportWatchAuditPath, validReportWatchAuditPage } from "./reportWatchAudit.ts";
+import { validBulkPreflightPage, validBulkPreflightRequest } from "./bulkPreflight.ts";
 import { validPolicyPreview } from "./policyPreview.ts";
 import { validReportModePage } from "./reportMode.ts";
 import { retiredPath, validRetiredPage } from "./retired.ts";
@@ -324,6 +325,45 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       const data: unknown = await response.json();
       signal?.throwIfAborted();
       return validReportWatch(data, id, command) ? { ok: true, data } : { ok: false, error: UNAVAILABLE };
+    } catch {
+      signal?.throwIfAborted();
+      return { ok: false, error: UNAVAILABLE };
+    }
+  },
+  async previewPreflight(body, { signal, scopeRevision }): Promise<BulkPreflightResult> {
+    signal?.throwIfAborted();
+    if (!validBulkPreflightRequest(body)) {
+      return { ok: false, error: { status: 400, code: "invalid-preflight-preview" } };
+    }
+    const request = { targets: body.targets.map(({ id, editVersion }) => ({ id, editVersion })) };
+    try {
+      const response = await fetch(API + "/preflight-preview", {
+        ...REQUEST_OPTIONS, method: "POST", referrerPolicy: "strict-origin", signal,
+        headers: {
+          Accept: "application/json", "Content-Type": "application/json",
+          "X-Rete-Scope-Revision": scopeRevision,
+        },
+        body: JSON.stringify(request),
+      });
+      const status = response.status;
+      if (status === 401 || status === 403) {
+        void response.body?.cancel().catch(() => {});
+        return { ok: false, error: responseError(status, undefined) };
+      }
+      const data = await response.json();
+      signal?.throwIfAborted();
+      if (status === 400 && data?.code === "invalid-preflight-preview") {
+        return { ok: false, error: { status, code: "invalid-preflight-preview" } };
+      }
+      if (status === 409 && data?.code === "stale-preflight-preview") {
+        return { ok: false, error: { status, code: "stale-preflight-preview" } };
+      }
+      if (status === 404 && data?.code === "not-found") {
+        return { ok: false, error: responseError(status, undefined) };
+      }
+      return status === 200 && validBulkPreflightPage(data, request, scopeRevision)
+        ? { ok: true, data }
+        : { ok: false, error: UNAVAILABLE };
     } catch {
       signal?.throwIfAborted();
       return { ok: false, error: UNAVAILABLE };
