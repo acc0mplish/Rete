@@ -53,10 +53,7 @@ impl Stage {
         if dest.starts_with(&config)
             || crate::login_item::bundle().is_some_and(|bundle| dest.starts_with(bundle))
         {
-            return Err(io::Error::other(tr!(
-                "请选择 Rete 程序和配置目录以外的文件夹。",
-                "Choose a folder outside Rete’s application and configuration directories."
-            )));
+            return Err(io::Error::other(tr!("Choose a folder outside Rete’s application and configuration directories.")));
         }
         let token = format!("{:032x}", rand::random::<u128>());
         let record = config.join(format!("{RECORD_PREFIX}{token}"));

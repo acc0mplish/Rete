@@ -1,6 +1,6 @@
 # Deployment: relay server and web console
 
-[← Back to README](../README.md) · [简体中文](deploy.zh-CN.md)
+[← Back to README](../README.md)
 
 ## Relay server
 

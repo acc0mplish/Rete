@@ -1,33 +1,31 @@
-// 界面语言：简体中文 / 英文。
+// UI language: English.
 //
-// 当前语言由 Rust 端决定（选过的记在 config.toml 的 language 里，没选过就跟随系统语言，不是中文就用英文；
-// 托盘菜单里也能切换），打开控制台时通过 window.__RETE_LANG__ 注入，之后的切换通过 "lang-changed" 事件同步。
-// 切换时调用 api.setLanguage，由 Rust 端记进配置文件（网页版控制台没有配置文件，不保存）。词条在 src/locales/。
+// The console renders English copy from src/locales/en.ts. Module-boundary
+// strings keep their en/ko lookup in module-i18n.ts; the desktop shell injects
+// window.__RETE_LANG__ ("en") and keeps the "lang-changed" contract for future
+// locales.
 import { useSyncExternalStore } from "react";
 import en from "../locales/en.ts";
-import zh from "../locales/zh.ts";
 import { brandDisplayName } from "./branding.ts";
 
-export type Lang = "zh" | "en";
+export type Lang = "en";
 
 export type Params = Record<string, string | number | boolean>;
-/** 文案：字符串里的 {name} 会被参数替换；需要处理单复数等情况时写成函数 */
+/** Copy: `{name}` placeholders are replaced with params; use a function for plurals. */
 export type Msg = string | ((p: Params) => string);
-/** 全部词条（以 locales/zh.ts 为准） */
-export type MsgKey = keyof typeof zh;
+/** All message keys (en.ts is the source of truth). */
+export type MsgKey = keyof typeof en;
 
-const DICT: Record<Lang, Record<MsgKey, Msg>> = { zh, en };
+const DICT: Record<Lang, Record<MsgKey, Msg>> = { en };
 
-/** 与 Rust 端 i18n::Lang::from_tag 相同的规则：中文用中文，其它一律英文 */
-export function langFromTag(tag: string | undefined | null): Lang {
-  return /^zh(?:[-_.@]|$)/i.test(tag?.trim() ?? "") ? "zh" : "en";
+/** Language-tag detection kept for the driver contract; only English remains. */
+export function langFromTag(_tag: string | undefined | null): Lang {
+  return "en";
 }
 
 function initialLang(): Lang {
   const injected = (globalThis as { __RETE_LANG__?: unknown }).__RETE_LANG__;
-  if (injected === "zh" || injected === "en") return injected;
-  // 没有注入（例如直接用浏览器打开开发服务器）：按 WebView 的系统语言
-  return langFromTag(globalThis.navigator?.language);
+  return langFromTag(typeof injected === "string" ? injected : globalThis.navigator?.language);
 }
 
 let lang: Lang = initialLang();
@@ -35,14 +33,14 @@ const listeners = new Set<() => void>();
 
 function applyDocument() {
   if (typeof document === "undefined") return;
-  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.documentElement.lang = lang;
   document.title = brandDisplayName(t("app.title"));
 }
 applyDocument();
 
 export const getLang = () => lang;
 
-/** 只切换界面（通知 Rust 端请用 api.setLanguage） */
+/** Switch only the UI locale (call api.setLanguage to tell the Rust side). */
 export function setLang(next: Lang) {
   if (next === lang) return;
   lang = next;
@@ -56,14 +54,14 @@ function subscribe(fn: () => void) {
 }
 
 export function t(key: MsgKey, params?: Params): string {
-  // 词条缺失（例如 Rust 端新增了问题类型而前端还没补）时显示 key，而不是出错
+  // Missing copy (for example a new Rust problem kind without a frontend key) shows the key.
   const m = DICT[lang][key] ?? key;
   if (typeof m === "function") return m(params ?? {});
   if (!params) return m;
   return m.replace(/\{(\w+)\}/g, (all, k: string) => (k in params ? String(params[k]) : all));
 }
 
-/** 组件里使用：语言切换时重新渲染 */
+/** In components: re-render when the locale changes. */
 export function useT(): typeof t {
   useSyncExternalStore(subscribe, getLang);
   return t;

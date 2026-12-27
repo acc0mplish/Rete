@@ -27,7 +27,7 @@
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
       "nsis": {
         "installMode": "both",
-        "languages": ["SimpChinese", "English"],
+        "languages": ["English"],
         "installerHooks": "./windows/hooks.nsh"
       }
     }

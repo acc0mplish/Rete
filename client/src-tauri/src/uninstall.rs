@@ -40,24 +40,15 @@ pub struct Plan {
 pub fn confirm(mtm: MainThreadMarker) -> bool {
     let alert = NSAlert::new(mtm);
     alert.setAlertStyle(NSAlertStyle::Warning);
-    alert.setMessageText(&NSString::from_str(&tr!(
-        "卸载 Rete？",
-        "Uninstall Rete?"
-    )));
-    let mut text = tr!(
-        "会移除 Rete 虚拟麦克风，关掉登录时自动启动，清除 Rete 的“屏幕与系统录音”“辅助功能”等权限，删除配置文件（本机的控制码、“我的设备”里保存的电脑）和系统为它生成的缓存、记下的菜单栏图标设置，然后把 Rete 移到废纸篓并退出。\n\n正在控制本机的连接会断开。已接收的文件会保留。",
-        "This removes Rete Microphone, turns off open at login, clears Rete's permissions (Screen & System Audio Recording, Accessibility and so on), deletes the configuration file (this computer's control code and the computers saved in My devices) and the caches and menu bar icon settings macOS keeps for it, then moves Rete to the Trash and quits.\n\nAnyone controlling this computer will be disconnected. Files you have received will be kept."
-    );
+    alert.setMessageText(&NSString::from_str(&tr!("Uninstall Rete?")));
+    let mut text = tr!("This removes Rete Microphone, turns off open at login, clears Rete's permissions (Screen & System Audio Recording, Accessibility and so on), deletes the configuration file (this computer's control code and the computers saved in My devices) and the caches and menu bar icon settings macOS keeps for it, then moves Rete to the Trash and quits.\n\nAnyone controlling this computer will be disconnected. Files you have received will be kept.");
     if crate::awdl::present() {
-        text.push_str(&tr!(
-            "\n\n还会移除远程控制时暂停隔空投送的组件，要输入一次管理员密码。",
-            "\n\nThe helper that pauses AirDrop during remote control is removed too, which needs an administrator password."
-        ));
+        text.push_str(&tr!("\n\nThe helper that pauses AirDrop during remote control is removed too, which needs an administrator password."));
     }
     alert.setInformativeText(&NSString::from_str(&text));
     // 第一个按钮是默认按钮（回车）：默认是"取消"，不会一按回车就卸载了
-    alert.addButtonWithTitle(&NSString::from_str(&tr!("取消", "Cancel")));
-    let uninstall = alert.addButtonWithTitle(&NSString::from_str(&tr!("卸载", "Uninstall")));
+    alert.addButtonWithTitle(&NSString::from_str(&tr!("Cancel")));
+    let uninstall = alert.addButtonWithTitle(&NSString::from_str(&tr!("Uninstall")));
     uninstall.setHasDestructiveAction(true);
     show(mtm, &alert) == objc2_app_kit::NSAlertSecondButtonReturn
 }
@@ -66,32 +57,20 @@ pub fn confirm(mtm: MainThreadMarker) -> bool {
 pub fn done(mtm: MainThreadMarker, problems: &[String]) {
     let alert = NSAlert::new(mtm);
     let text = if problems.is_empty() {
-        alert.setMessageText(&NSString::from_str(&tr!(
-            "Rete 已卸载",
-            "Rete has been uninstalled"
-        )));
-        tr!(
-            "Rete 已经移到废纸篓，清空废纸篓就彻底删掉了。",
-            "Rete is in the Trash now; empty the Trash to delete it for good."
-        )
+        alert.setMessageText(&NSString::from_str(&tr!("Rete has been uninstalled")));
+        tr!("Rete is in the Trash now; empty the Trash to delete it for good.")
     } else {
         alert.setAlertStyle(NSAlertStyle::Warning);
-        alert.setMessageText(&NSString::from_str(&tr!(
-            "Rete 没有完全卸载",
-            "Rete wasn't completely uninstalled"
-        )));
+        alert.setMessageText(&NSString::from_str(&tr!("Rete wasn't completely uninstalled")));
         let list = problems
             .iter()
             .map(|p| format!("• {p}"))
             .collect::<Vec<_>>()
             .join("\n");
-        tr!(
-            "下面几项没有做成，可以按使用指南里“卸载”一节手动清理：\n\n{list}",
-            "These steps didn't work out; see \"Uninstalling\" in the usage guide to clean them up by hand:\n\n{list}"
-        )
+        tr!("These steps didn't work out; see \"Uninstalling\" in the usage guide to clean them up by hand:\n\n{list}")
     };
     alert.setInformativeText(&NSString::from_str(&text));
-    alert.addButtonWithTitle(&NSString::from_str(&tr!("好", "OK")));
+    alert.addButtonWithTitle(&NSString::from_str(&tr!("OK")));
     show(mtm, &alert);
 }
 
@@ -114,77 +93,56 @@ pub fn run(plan: &Plan) -> Vec<String> {
     };
     // Stop file writes before resetting access to the chosen folder or deleting the recovery link.
     if let Err(e) = crate::clipfiles::macos::shutdown() {
-        let what = tr!(
-            "清理未完成的文件接收（{e}）",
-            "Clean up the incomplete file transfer ({e})"
-        );
+        let what = tr!("Clean up the incomplete file transfer ({e})");
         step(what, Err(e.to_string()));
     }
     // App 外面、属于 root 的组件：要输管理员密码，先做（对话框里说明了是 Rete 要移除它）
     if crate::awdl::present() {
         step(
-            tr!(
-                "移除远程控制时暂停隔空投送的组件（/Library/PrivilegedHelperTools/app.rete.awdl）",
-                "Remove the helper that pauses AirDrop during remote control (/Library/PrivilegedHelperTools/app.rete.awdl)"
-            ),
+            tr!("Remove the helper that pauses AirDrop during remote control (/Library/PrivilegedHelperTools/app.rete.awdl)"),
             crate::awdl::remove(),
         );
     }
     // Join the publisher before resetting permissions or deleting the bundle, including when
     // a controller still holds its microphone lease. Also sweeps objects left by a forced quit.
     step(
-        tr!("移除 Rete 虚拟麦克风", "Remove Rete Microphone"),
+        tr!("Remove Rete Microphone"),
         crate::host::mic::shutdown().map_err(|e| e.to_string()),
     );
     // 1、2 都要在 App 还在的时候做
     step(
-        tr!("关掉登录时自动启动", "Turn off open at login"),
+        tr!("Turn off open at login"),
         crate::login_item::unregister(),
     );
     step(
-        tr!(
-            "清除权限记录（系统设置 → 隐私与安全性）",
-            "Clear the permissions (System Settings → Privacy & Security)"
-        ),
+        tr!("Clear the permissions (System Settings → Privacy & Security)"),
         reset_permissions(&plan.bundle_id),
     );
     if let Some(dir) = &plan.config_dir {
         let shown = dir.display();
         step(
-            tr!(
-                "删除配置文件（{shown}）",
-                "Delete the configuration ({shown})"
-            ),
+            tr!("Delete the configuration ({shown})"),
             remove_config(dir, &plan.bundle_id),
         );
     }
     step(
-        tr!(
-            "删除系统为它生成的缓存",
-            "Delete the caches macOS created for it"
-        ),
+        tr!("Delete the caches macOS created for it"),
         remove_caches(&plan.bundle_id),
     );
     step(
-        tr!("删除崩溃报告", "Delete the crash reports"),
+        tr!("Delete the crash reports"),
         remove_crash_reports(&plan.exe_name),
     );
     // 菜单栏图标已经拿掉了（见 lib.rs 的 uninstall_app）：移除时 AppKit 对偏好设置的改写在这之前早就写完了
     step(
-        tr!(
-            "删除菜单栏图标的设置（~/Library/Preferences/{id}.plist）",
-            "Delete the menu bar icon settings (~/Library/Preferences/{id}.plist)",
-            id = plan.bundle_id
-        ),
+        tr!("Delete the menu bar icon settings (~/Library/Preferences/{id}.plist)",
+            id = plan.bundle_id),
         remove_preferences(&plan.bundle_id),
     );
     if let Some(bundle) = &plan.bundle {
         let shown = bundle.display();
         step(
-            tr!(
-                "把 Rete 移到废纸篓（{shown}）",
-                "Move Rete to the Trash ({shown})"
-            ),
+            tr!("Move Rete to the Trash ({shown})"),
             trash(bundle),
         );
     }

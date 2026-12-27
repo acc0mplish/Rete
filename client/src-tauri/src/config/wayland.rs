@@ -36,10 +36,7 @@ impl Mode {
             Self::Wlr => "wlr",
         };
         put_setting(doc, "wayland_mode", value(name), || {
-            tr!(
-                "# Wayland：portal 每次询问（默认），remember 按控制端记住授权，wlr 直接共享所有屏幕（无门户弹窗）\n",
-                "# Wayland: portal asks each time (default), remember saves grants per controller, wlr shares all screens without a portal prompt\n"
-            )
+            tr!("# Wayland: portal asks each time (default), remember saves grants per controller, wlr shares all screens without a portal prompt\n")
         });
     }
 }

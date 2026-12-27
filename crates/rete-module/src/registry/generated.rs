@@ -1069,10 +1069,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         default_enabled: true,
         settings_schema: Some(RegistrySettingsSchema {
             keys: &[
-                RegistrySettingKey {
-                    key: "language",
-                    kind: RegistrySettingKind::Enum(&["zh", "en"]),
-                },
+                RegistrySettingKey { key: "language", kind: RegistrySettingKind::Enum(&["en"]) },
                 RegistrySettingKey {
                     key: "theme",
                     kind: RegistrySettingKind::Enum(&["system", "light", "dark"]),

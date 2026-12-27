@@ -1,6 +1,6 @@
 # Building
 
-[← Back to README](../README.md) · [简体中文](building.zh-CN.md)
+[← Back to README](../README.md)
 
 The clients have the **relay server's address and certificate fingerprint** compiled in as defaults, so [deploy the relay server](deploy.md#relay-server) first and note its certificate fingerprint.
 
@@ -39,7 +39,7 @@ Set them at build time with the `RETE_SERVER` and `RETE_SERVER_FP` environment v
 
 ### Desktop build identity
 
-The base desktop product identity comes from one checked-in document, `client/build-identity.json`: product name, bundle identifier, app-info identifiers (`application_id`, `data_path`, `service_identifier`, `virtual_device_identifier`), default server, update channel prefix and the update asset name template. `client/src-tauri/build.rs` and `client/scripts/white-label-tauri.mjs` validate it strictly at build time and derive the Tauri product name/identifier override and Rust build constants from it. A white-label build setting (`RETE_WHITE_LABEL_CONFIG`) is layered on top and takes precedence for its brand fields. The Rust `BASE_*` constants in `crates/rete-module/src/entitlement/white_label.rs` still duplicate these base values and must stay synchronized until M2-05 derives or checks them. (`docs/building.zh-CN.md` is stale for this section; it was kept out for the #39/string-guard baseline process.)
+The base desktop product identity comes from one checked-in document, `client/build-identity.json`: product name, bundle identifier, app-info identifiers (`application_id`, `data_path`, `service_identifier`, `virtual_device_identifier`), default server, update channel prefix and the update asset name template. `client/src-tauri/build.rs` and `client/scripts/white-label-tauri.mjs` validate it strictly at build time and derive the Tauri product name/identifier override and Rust build constants from it. A white-label build setting (`RETE_WHITE_LABEL_CONFIG`) is layered on top and takes precedence for its brand fields. The Rust `BASE_*` constants in `crates/rete-module/src/entitlement/white_label.rs` still duplicate these base values and must stay synchronized until M2-05 derives or checks them.
 
 `client/src-tauri/tauri.conf.json` keeps matching `productName`/`identifier` fallback values for direct Tauri CLI invocations that don't pass the generated override (for example `tauri info` or a bare `tauri build`; Tauri's config requires `identifier`). These fallbacks are duplicated for CLI compatibility and kept in sync with `client/build-identity.json` by the Node tests; `client/build-identity.json` remains the single build-time source.
 

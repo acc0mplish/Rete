@@ -1,6 +1,6 @@
 # Known limitations
 
-[← Back to README](../README.md) · [简体中文](limitations.zh-CN.md)
+[← Back to README](../README.md)
 
 ## General
 

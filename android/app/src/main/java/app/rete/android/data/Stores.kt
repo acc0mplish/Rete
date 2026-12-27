@@ -45,14 +45,13 @@ internal object JsonFile {
     }
 }
 
-/** 与 res/xml/locales_config.xml 一致。空标签表示跟随系统，不是固定用系统当前的语言。 */
+/** Matches res/xml/locales_config.xml. Empty tag follows the system; only English is bundled. */
 enum class AppLanguage(val tag: String) {
-    SYSTEM(""), ENGLISH("en"), CHINESE("zh-CN");
+    SYSTEM(""), ENGLISH("en");
 
     companion object {
         fun of(tag: String?) = when (tag?.substringBefore('-')) {
             "en" -> ENGLISH
-            "zh" -> CHINESE
             else -> SYSTEM
         }
     }

@@ -145,24 +145,21 @@ fn host_known(st: &AppStatus) -> bool {
 fn headline(st: &AppStatus) -> String {
     if !host_known(st) {
         return match st.service {
-            Some(s) if !s.running => tr!("被控端服务未运行", "Host service isn't running"),
-            Some(s) if s.elsewhere => tr!(
-                "被控端在屏幕前的另一个用户那里运行",
-                "The host runs for the other user at the screen"
-            ),
-            _ => tr!("被控端服务正在启动…", "Host service is starting…"),
+            Some(s) if !s.running => tr!("Host service isn't running"),
+            Some(s) if s.elsewhere => tr!("The host runs for the other user at the screen"),
+            _ => tr!("Host service is starting…"),
         };
     }
     match (&st.host.server, st.host.code) {
         (ServerState::Connected, Some(code)) => {
             let code = rete_proto::format_code(code);
-            tr!("控制码  {code}", "Control code  {code}")
+            tr!("Control code  {code}")
         }
         (ServerState::Connected, None) | (ServerState::Connecting, _) => {
-            tr!("正在连接服务器…", "Connecting to the server…")
+            tr!("Connecting to the server…")
         }
         (ServerState::Disconnected { .. }, _) => {
-            tr!("未连接服务器", "Not connected to the server")
+            tr!("Not connected to the server")
         }
     }
 }
@@ -192,21 +189,18 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
         menu.append(&item(
             app,
             "attention",
-            tr!(
-                "⚠ 有需要处理的问题，打开 Rete 查看",
-                "⚠ Something needs your attention, open Rete"
-            ),
+            tr!("⚠ Something needs your attention, open Rete"),
         )?)?;
     }
-    menu.append(&item(app, "open", tr!("打开 Rete", "Open Rete"))?)?;
+    menu.append(&item(app, "open", tr!("Open Rete"))?)?;
     if host_known(st) && st.host.server == ServerState::Connected && st.host.code.is_some() {
-        menu.append(&item(app, "copy_code", tr!("复制控制码", "Copy control code"))?)?;
+        menu.append(&item(app, "copy_code", tr!("Copy control code"))?)?;
     }
     if controllers > 0 {
         menu.append(&item(
             app,
             "kick_all",
-            tr!("断开所有控制端", "Disconnect all controllers"),
+            tr!("Disconnect all controllers"),
         )?)?;
     }
     // macOS：对方复制了文件、本机要粘贴时选个地方存（见 clipfiles::macos）。只在有文件可接收、正在接收时出现
@@ -226,10 +220,10 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
         menu.append(&item(
             app,
             "uninstall",
-            tr!("卸载 Rete…", "Uninstall Rete…"),
+            tr!("Uninstall Rete…"),
         )?)?;
     }
-    menu.append(&item(app, "quit", tr!("退出 Rete", "Quit Rete"))?)?;
+    menu.append(&item(app, "quit", tr!("Quit Rete"))?)?;
     Ok(menu)
 }
 
@@ -248,7 +242,7 @@ fn toggles(st: &AppStatus, awdl: Option<&AwdlView>) -> Vec<Toggle> {
     {
         items.push(Toggle {
             id: "lock_on_end",
-            text: tr!("结束远程后锁屏", "Lock the screen when remote control ends"),
+            text: tr!("Lock the screen when remote control ends"),
             checked: on,
             action: Some(Action::SetLockOnEnd { on: !on }),
         });
@@ -257,7 +251,7 @@ fn toggles(st: &AppStatus, awdl: Option<&AwdlView>) -> Vec<Toggle> {
     if let Some(on) = st.host.prevent_sleep {
         items.push(Toggle {
             id: "prevent_sleep",
-            text: tr!("不自动睡眠", "Prevent automatic sleeping"),
+            text: tr!("Prevent automatic sleeping"),
             checked: on,
             action: Some(Action::SetPreventSleep { on: !on }),
         });
@@ -266,10 +260,7 @@ fn toggles(st: &AppStatus, awdl: Option<&AwdlView>) -> Vec<Toggle> {
     if let Some(v) = awdl {
         items.push(Toggle {
             id: "pause_awdl",
-            text: tr!(
-                "远程控制时暂停隔空投送",
-                "Pause AirDrop during remote control"
-            ),
+            text: tr!("Pause AirDrop during remote control"),
             checked: v.on,
             action: (!v.busy).then_some(Action::SetPauseAwdl { on: !v.on }),
         });
@@ -303,18 +294,15 @@ fn settings_items(app: &AppHandle, menu: &Menu<Wry>, st: &AppStatus) -> tauri::R
     }
     if let Some(v) = awdl {
         if v.busy {
-            menu.append(&label(app, tr!("正在安装组件…", "Installing the helper…"))?)?;
+            menu.append(&label(app, tr!("Installing the helper…"))?)?;
         } else if v.problem.is_some() {
             menu.append(&item(
                 app,
                 "repair_awdl",
-                tr!(
-                    "⚠ 重新安装暂停隔空投送的组件…",
-                    "⚠ Reinstall the helper that pauses AirDrop…"
-                ),
+                tr!("⚠ Reinstall the helper that pauses AirDrop…"),
             )?)?;
         } else if v.paused {
-            menu.append(&label(app, tr!("隔空投送已暂停", "AirDrop is paused"))?)?;
+            menu.append(&label(app, tr!("AirDrop is paused"))?)?;
         }
     }
     Ok(())
@@ -330,12 +318,9 @@ fn update_item(app: &AppHandle, menu: &Menu<Wry>, u: &UpdateStatus) -> tauri::Re
         UpdateState::Available { release } => {
             let v = &release.version;
             let text = if u.can_install {
-                tr!("⬆ 更新到 v{v}", "⬆ Update to v{v}")
+                tr!("⬆ Update to v{v}")
             } else {
-                tr!(
-                    "⬆ 有新版本 v{v}（打开下载页面）",
-                    "⬆ v{v} is available (open the download page)"
-                )
+                tr!("⬆ v{v} is available (open the download page)")
             };
             menu.append(&item(app, "update_install", text)?)?;
         }
@@ -348,14 +333,14 @@ fn update_item(app: &AppHandle, menu: &Menu<Wry>, u: &UpdateStatus) -> tauri::Re
             let pct = (received * 100).checked_div(*total).unwrap_or(0).min(100);
             menu.append(&label(
                 app,
-                tr!("正在下载 v{v}… {pct}%", "Downloading v{v}… {pct}%"),
+                tr!("Downloading v{v}… {pct}%"),
             )?)?;
         }
         UpdateState::Installing { release } => {
             let v = &release.version;
             menu.append(&label(
                 app,
-                tr!("正在安装 v{v}…", "Installing v{v}…"),
+                tr!("Installing v{v}…"),
             )?)?;
         }
         UpdateState::Failed {
@@ -365,15 +350,9 @@ fn update_item(app: &AppHandle, menu: &Menu<Wry>, u: &UpdateStatus) -> tauri::Re
             let v = &release.version;
             // 自己换不了（没有权限、不是用安装包装的）：点了是打开下载页面（见 Updater::install）
             let text = if !u.can_install || *problem == UpdateProblem::NoPermission {
-                tr!(
-                    "⚠ 没能更新到 v{v}（打开下载页面）",
-                    "⚠ Couldn't update to v{v} (open the download page)"
-                )
+                tr!("⚠ Couldn't update to v{v} (open the download page)")
             } else {
-                tr!(
-                    "⚠ 没能更新到 v{v}（重试）",
-                    "⚠ Couldn't update to v{v} (retry)"
-                )
+                tr!("⚠ Couldn't update to v{v} (retry)")
             };
             menu.append(&item(app, "update_install", text)?)?;
         }
@@ -386,16 +365,13 @@ fn controlled_by(st: &AppStatus) -> String {
     let n = st.host.controllers.len();
     if st.host.controllers.iter().all(|c| c.view_only) {
         return match n {
-            1 => tr!("1 个设备正在观看", "1 device is viewing this screen"),
-            _ => tr!("{n} 个设备正在观看", "{n} devices are viewing this screen"),
+            1 => tr!("1 device is viewing this screen"),
+            _ => tr!("{n} devices are viewing this screen"),
         };
     }
     match n {
-        1 => tr!("正在被 1 个控制端控制", "Being controlled by 1 controller"),
-        _ => tr!(
-            "正在被 {n} 个控制端控制",
-            "Being controlled by {n} controllers"
-        ),
+        1 => tr!("Being controlled by 1 controller"),
+        _ => tr!("Being controlled by {n} controllers"),
     }
 }
 
@@ -422,7 +398,7 @@ pub fn refresh(app: &AppHandle, st: &AppStatus) {
         && st.update.enabled
     {
         let v = &release.version;
-        tip = format!("{tip}\n{}", tr!("有新版本 v{v}", "Update available: v{v}"));
+        tip = format!("{tip}\n{}", tr!("Update available: v{v}"));
     }
     let _ = tray.set_tooltip(Some(tip));
 }

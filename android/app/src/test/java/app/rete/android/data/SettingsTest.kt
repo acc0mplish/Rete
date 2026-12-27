@@ -23,8 +23,7 @@ class SettingsTest {
         assertEquals(AppLanguage.SYSTEM, Settings.parse(JSONObject()).language)
         assertEquals(AppLanguage.SYSTEM, Settings.parse(JSONObject().put("language", "unknown")).language)
         assertEquals(AppLanguage.ENGLISH, AppLanguage.of("en-US"))
-        assertEquals(AppLanguage.CHINESE, AppLanguage.of("zh"))
-        assertEquals(AppLanguage.CHINESE, AppLanguage.of("zh-CN"))
+        assertEquals(AppLanguage.SYSTEM, AppLanguage.of("zh-CN"))
         for (language in AppLanguage.entries) {
             val saved = Settings(language = language).toJson()
             assertEquals(language, Settings.parse(saved).language)

@@ -114,7 +114,7 @@
 | `core.ui-shell` | `config_keys` | language, theme | INVENTORY section 6 |
 | `core.ui-shell` | `actions` | OpenPermission, Quit | INVENTORY section 5 |
 | `core.ui-shell` | `role_code_paths` | local=[client/src-tauri/src/,client/src-tauri/src/console.rs,client/src-tauri/src/lib.rs,client/src-tauri/src/main.rs,client/src-tauri/src/status.rs,client/src/] | PRD-1 section 7 + INVENTORY section 2 |
-| `core.ui-shell` | `settings_schema` | language:Enum([zh,en]); theme:Enum([system,light,dark]) | PRD-1 settings schema + config.rs |
+| `core.ui-shell` | `settings_schema` | language:Enum([en]); theme:Enum([system,light,dark]) | PRD-1 settings schema + config.rs |
 | `usb.dock` | `config_keys` | usb_keyboard_mouse | INVENTORY section 6 |
 | `usb.dock` | `actions` | SetUsbKeyboardMouse | INVENTORY section 5 |
 | `usb.dock` | `role_code_paths` | host=[client/src-tauri/src/host/dock.rs] | PRD-1 section 7 + INVENTORY section 2 |

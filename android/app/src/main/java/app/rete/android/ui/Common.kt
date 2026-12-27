@@ -241,7 +241,6 @@ internal fun languageName(language: AppLanguage): String = stringResource(
     when (language) {
         AppLanguage.SYSTEM -> R.string.language_system
         AppLanguage.ENGLISH -> R.string.language_english
-        AppLanguage.CHINESE -> R.string.language_chinese
     },
 )
 

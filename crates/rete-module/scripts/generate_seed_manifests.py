@@ -142,7 +142,7 @@ SETTING_KINDS = {
     "check_updates": {"kind": "Bool"},
     "host_view_only": {"kind": "Bool"},
     "hw_encoder": {"kind": "Enum", "values": ["auto", "vaapi", "nvenc", "software"]},
-    "language": {"kind": "Enum", "values": ["zh", "en"]},
+    "language": {"kind": "Enum", "values": ["en"]},
     "lock_on_end": {"kind": "Bool"},
     "pause_awdl": {"kind": "Bool"},
     "play_remote_sound": {"kind": "Bool"},

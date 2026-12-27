@@ -4,8 +4,6 @@
 
 <p align="center"><b>High-performance, low-latency remote desktop</b><br>QUIC transport · hardware encoding and decoding · up to 120 fps<br>Windows · macOS · Linux · Android · iOS · browser</p>
 
-<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
-
 ---
 
 Rete is a **high-performance, low-latency** remote desktop: the screen is encoded on the GPU (AV1 / HEVC / H.264) at up to 120 fps and sent over QUIC; when the network slows down it skips to the latest frame instead of letting lag pile up; and the mouse pointer is drawn locally, so it moves without delay.
@@ -55,7 +53,7 @@ See [How it works → Video](docs/architecture.md#video) for details.
 - **Secure by default**: sessions are end-to-end encrypted, so the relay server can't see the screen or keystrokes; the first connection needs the pairing code shown on the other computer's Rete home page (it never goes through the server), and its identity is recognized afterwards; TLS 1.3 with certificate pinning, brute-force protection for control codes; the host always sees who is connected and can disconnect them with one click
 - **Leaves nothing behind**: when the window is closed the host is just a tray icon and doesn't keep a WebView running; settings are in `config.toml` (the main window size, Home wallpaper and optional privacy image are stored separately), other runtime files are deleted on exit, and nothing is left after [uninstalling](docs/usage.md#uninstalling) (Windows has an uninstaller, where you choose whether the virtual display driver goes too; macOS has "Uninstall Rete…" in Settings → About, Linux takes two commands)
 - **Automatic updates**: released builds check GitHub Releases for new versions, on the stable (default) or pre-release channel; computers download, verify and install them with one click (Windows, macOS, Linux), Android hands them to the system installer, iOS opens the download page. [Details](docs/usage.md#updates)
-- **English and Chinese**: follows the system language; notices from the other computer and the server also appear in **your** language
+- **English**: notices from the other computer and the server also appear in **your** language
 
 ## Platforms
 

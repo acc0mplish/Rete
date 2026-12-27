@@ -451,7 +451,7 @@ exact 경로 124개는 git 추적 파일 기준으로 실재한다. glob·`...` 
 | client/src-tauri/src/metal/ | media.metal-decode | 5 | client/src-tauri/src/metal/mod.rs |
 | client/src-tauri/src/update/ | system.update | 5 | client/src-tauri/src/update/brand.rs |
 | client/src-tauri/src/winsvc/ | host.winsvc | 6 | client/src-tauri/src/winsvc/agent.rs |
-| client/src/ | core.ui-shell | 48 | client/src/App.tsx |
+| client/src/ | core.ui-shell | 47 | client/src/App.tsx |
 | client/src/lib/ | core.controller | 39 | client/src/lib/ack.ts |
 | crates/rete-link/src/ | core.link | 25 | crates/rete-link/src/clock.rs |
 | crates/rete-link/src/controller/ | core.controller | 6 | crates/rete-link/src/controller/cursor.rs |

@@ -989,7 +989,6 @@
             "key": "language",
             "kind": "Enum",
             "values": [
-              "zh",
               "en"
             ]
           },

@@ -1,6 +1,6 @@
 # Development
 
-[← Back to README](../README.md) · [简体中文](development.zh-CN.md)
+[← Back to README](../README.md)
 
 ## Tests
 
@@ -56,7 +56,7 @@ cargo test --lib gamma_is_not_captured -- --ignored --nocapture
 # The phone core shared by Android and iOS (crates/rete-mobile: in-flight control, keyframes, audio fan-out, command format) runs in the root cargo test
 # ios/: Swift unit tests (protocol fixture, Annex-B, AV1, Opus, jitter buffer, gestures); end-to-end tests in the simulator are in docs/ios.md#testing
 xcodebuild -project Rete.xcodeproj -scheme Rete -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' test
-# android/: gestures (trackpad / touch / multi-touch / pass-through), keyboard, control codes, strings (every Rust problem / notice / system action has English and Chinese text)
+# android/: gestures (trackpad / touch / multi-touch / pass-through), keyboard, control codes, strings (every Rust problem / notice / system action has English text)
 ./gradlew testDebugUnitTest -Prete.abis=x86_64
 ```
 
@@ -242,12 +242,12 @@ The Rust side, the console (TypeScript), Android (Kotlin) and iOS (Swift) all sp
 
 ### Messages are types, not text
 
-Anything the user may see that crosses the network or comes from the Rust side is an enum (`ConnectError`, `Notice`, `ByeReason`, `Problem`…). The UI turns it into text in the user's language:
+Anything the user may see that crosses the network or comes from the Rust side is an enum (`ConnectError`, `Notice`, `ByeReason`, `Problem`…). The UI turns it into English text:
 
-- Console strings live in `client/src/locales/zh.ts` (the full list of keys) and `en.ts`
+- Console strings live in `client/src/locales/en.ts` (the full list of keys); `ko.ts` mirrors the M0-25 module-boundary keys
 - Tray strings use `tr!` in `client/src-tauri/src/tray.rs`
-- `npm test` fails if a Rust `Problem` / `NoticeView` variant has no string in either language
-- Android strings live in `android/app/src/main/res/values/strings.xml` (English, the default) and `values-zh/strings.xml`; `Messages.kt` maps the types to them. `./gradlew testDebugUnitTest` (`MessagesTest`) fails if a Rust `Problem` / `NoticeView` has no Android string, a string for a variant with `detail` doesn't show it, or the two languages differ in keys or placeholders
+- `npm test` fails if a Rust `Problem` / `NoticeView` variant has no English string
+- Android strings live in `android/app/src/main/res/values/strings.xml`; `Messages.kt` maps the types to them. `./gradlew testDebugUnitTest` (`MessagesTest`) fails if a Rust `Problem` / `NoticeView` has no Android string, a string for a variant with `detail` doesn't show it, or any resource string contains a Han character
 - Logs and internal errors are English
 
 ### Icon

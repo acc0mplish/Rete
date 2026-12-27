@@ -9,7 +9,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, toProblem, type HostState, type PrivacyChange, type Problem, type Relay, type ServerConfig, type UpdateChannel, type UpdateStatus } from "../lib/api";
 import { hostAction, trackAppearanceSave } from "../lib/actions";
-import { setLang, t, useLang, useT, type Lang, type MsgKey } from "../lib/i18n";
+import { t, useT, type MsgKey } from "../lib/i18n";
 import { problemText, updateProblemText } from "../lib/messages";
 import { localImage } from "../lib/local-image";
 import { OS } from "../lib/platform";
@@ -262,9 +262,6 @@ function GeneralPage() {
           checked={playRemoteSound}
           onChange={store.setPlayRemoteSound}
         />
-        <Row title="Language / 语言">
-          <LangSwitch />
-        </Row>
         <Row title={t("settings.name")} desc={t(web ? "settings.nameHintWeb" : "settings.nameHint")}>
           <span className="row-value" title={app?.hostname}>
             {app?.hostname || t("common.thisComputer")}
@@ -354,30 +351,6 @@ function ThemePicker() {
       </div>
       {pref === "system" && <div className="row-desc">{t(`theme.systemNow.${resolved}`)}</div>}
       {failed === pref && <div className="field-error" role="alert">{t("theme.saveFailed")}</div>}
-    </div>
-  );
-}
-
-/** 每个选项都用它自己的语言书写，看不懂当前语言的人也能找到 */
-const LANGS: { id: Lang; label: string }[] = [
-  { id: "zh", label: "简体中文" },
-  { id: "en", label: "English" },
-];
-
-export function LangSwitch() {
-  const lang = useLang();
-  const choose = (l: Lang) => {
-    setLang(l);
-    // 同步给 Rust 端：托盘菜单、之后产生的提示与错误
-    void api.setLanguage(l);
-  };
-  return (
-    <div className="segmented" role="group" aria-label="Language / 语言">
-      {LANGS.map((l) => (
-        <button key={l.id} className={lang === l.id ? "active" : ""} aria-pressed={lang === l.id} onClick={() => choose(l.id)}>
-          {l.label}
-        </button>
-      ))}
     </div>
   );
 }

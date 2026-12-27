@@ -160,6 +160,3 @@ Coverage and known limitations:
 - `ios/project.yml` keeps matching base defaults only as a fallback for direct
   Xcode use; App Group `group.app.rete.ios` and URL scheme `rete` are not
   derived from the identity document.
-- `docs/building.zh-CN.md` is stale after the base identity change (it lacks
-  the build-identity section; kept out for the #39/string-guard baseline
-  process). Do not add Chinese lines without checking the guard baseline.

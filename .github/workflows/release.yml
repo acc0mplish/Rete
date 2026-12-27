@@ -14,7 +14,7 @@
 # 需要在仓库 Settings → Secrets and variables → Actions 里配置：
 #   Variables（必需）：RETE_SERVER     中转服务器地址，如 relay.example.com:4433
 #                      RETE_SERVER_FP  服务器证书的 SHA-256 指纹（64 位十六进制）
-#   更新加速（两项一起配置，见 docs/building.zh-CN.md；不配置只支持直连）：
+#   Update proxy (set both; see docs/building.md; without them only direct connections work):
 #   Variable: RETE_UPDATE_PUBLIC_KEY    P-256 公钥（SPKI，Base64）
 #   Secret:   RETE_UPDATE_PRIVATE_KEY   对应的私钥（PEM，只给 Publish 的签名步骤）
 #   Secrets（可选，Android 发布签名；不配置时用一次性的调试密钥签名，装不上覆盖旧版本）：

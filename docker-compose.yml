@@ -3,8 +3,8 @@
 #   查看证书指纹：docker compose logs rete-server | grep fingerprint
 #   升级：先备份 data/，再 docker compose pull && docker compose up -d
 #   从源码构建：docker compose up -d --build
-#   固定版本：在本目录的 .env 文件里写 RETE_VERSION=0.4.2（见 docs/deploy.zh-CN.md 的“镜像与升级”）
-#   Linux 宿主机上先调大 UDP 缓冲区的上限（容器里改不了，见 docs/deploy.zh-CN.md）：
+#   Pin the version: set RETE_VERSION=0.4.2 in this directory's .env (see docs/deploy.md "Images and upgrades")
+#   Raise the UDP buffer limit on the Linux host first (cannot be changed in the container; see docs/deploy.md):
 #     sudo sysctl -w net.core.rmem_max=8388608 net.core.wmem_max=8388608
 # 网页控制台（在浏览器里使用的控制端）见 web/docker-compose.yml
 services:

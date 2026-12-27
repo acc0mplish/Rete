@@ -412,10 +412,7 @@ pub fn quit(on_stopped: impl FnOnce() + Send + 'static) {
                 MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
             };
             warn!("can't stop the Rete service: {e:#}");
-            let text = HSTRING::from(tr!(
-                "无法确认 Rete 服务已停止，本机仍可能被远程控制。请重试退出，或在 Windows 的“服务”中停止 Rete。\n\n{e:#}",
-                "Couldn't confirm that the Rete service stopped. This computer may still be controlled remotely. Try quitting again or stop Rete in Windows Services.\n\n{e:#}"
-            ));
+            let text = HSTRING::from(tr!("Couldn't confirm that the Rete service stopped. This computer may still be controlled remotely. Try quitting again or stop Rete in Windows Services.\n\n{e:#}"));
             unsafe {
                 MessageBoxW(
                     None,
@@ -843,10 +840,7 @@ fn process_path(pid: u32) -> Option<PathBuf> {
 #[cfg_attr(debug_assertions, allow(dead_code))]
 pub fn show_not_installed() {
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
-    let text = HSTRING::from(tr!(
-        "Rete 需要安装后才能使用：请运行 Rete 安装程序。\n\n为所有用户安装时，Rete 作为系统服务运行，锁屏、登录界面和 UAC 确认框也能被远程控制（需要管理员权限）。没有管理员权限也可以仅为自己安装，只是这些不能控制。",
-        "Rete needs to be installed: please run the Rete installer.\n\nInstalled for all users, Rete runs as a system service, so the lock screen, the sign-in screen and UAC prompts can be controlled remotely too (needs administrator rights). Without administrator rights you can install it just for yourself, only those can't be controlled."
-    ));
+    let text = HSTRING::from(tr!("Rete needs to be installed: please run the Rete installer.\n\nInstalled for all users, Rete runs as a system service, so the lock screen, the sign-in screen and UAC prompts can be controlled remotely too (needs administrator rights). Without administrator rights you can install it just for yourself, only those can't be controlled."));
     unsafe {
         MessageBoxW(None, &text, w!("Rete"), MB_OK | MB_ICONINFORMATION);
     }

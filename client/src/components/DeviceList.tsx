@@ -5,7 +5,7 @@ import {
 import { api, type DevicePresence, type SavedDevice } from "../lib/api";
 import { bestCodec } from "../lib/codec";
 import { devicePlatform, deviceTitle, fmtCode, matchDevice, relativeTime } from "../lib/devices";
-import { getLang, useT } from "../lib/i18n";
+import { useT } from "../lib/i18n";
 import { sessionStateText } from "../lib/messages";
 import { matchPreset, presetName, presetSettings } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
@@ -163,7 +163,7 @@ function DeviceItem({ device, online, session, disabled, videoReady, onOpen, onF
   const preset = device.quality && matchPreset(device.quality);
   const status = session
     ? session.state === "live" ? t("devices.open") : sessionStateText(session)
-    : relativeTime(device.lastUsed, Date.now(), getLang() === "zh" ? "zh-CN" : "en");
+    : relativeTime(device.lastUsed, Date.now(), "en");
   const quality = !session && device.quality && (preset ? presetName(preset) : t("connect.customQuality"));
   const subtitle = [status, quality].filter(Boolean).join(" · ");
   const presenceLabel = !session && online !== undefined ? t(online ? "devices.online" : "devices.offline") : undefined;

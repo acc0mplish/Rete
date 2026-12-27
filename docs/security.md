@@ -1,6 +1,6 @@
 # Security
 
-[← Back to README](../README.md) · [简体中文](security.zh-CN.md)
+[← Back to README](../README.md)
 
 ## Relay server and control codes
 

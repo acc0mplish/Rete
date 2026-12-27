@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "控制台窗口的权限（无边框窗口：拖动、最小化、最大化、关闭由界面处理）",
+  "description": "Console window permissions (frameless window: drag, minimize, maximize and close are handled by the UI)",
   "windows": ["main"],
   "permissions": [
     "core:default",

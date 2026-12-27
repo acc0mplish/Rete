@@ -1,6 +1,6 @@
 # iOS / iPadOS (iPhone, iPad)
 
-[← Back to README](../README.md) · [简体中文](ios.zh-CN.md)
+[← Back to README](../README.md)
 
 One app (`ios/`) for iPhone and iPad, iOS / iPadOS 17 or later:
 
@@ -10,7 +10,7 @@ One app (`ios/`) for iPhone and iPad, iOS / iPadOS 17 or later:
 | **Share** | **Be viewed**: share this iPhone / iPad's screen and the sound it plays through the system screen broadcast. iOS doesn't let apps inject touches, so it's **view only** |
 | **Settings** | Server, device name, control code, default quality and input mode… |
 
-The UI follows the system language (Chinese / English), dark theme.
+The UI is in English, dark theme.
 
 ## Remote
 

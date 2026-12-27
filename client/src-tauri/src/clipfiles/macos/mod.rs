@@ -83,13 +83,13 @@ pub fn menu_item() -> (&'static str, String, bool) {
     if let Some(job) = &state.job {
         (
             "cancel_receive",
-            tr!("取消接收文件", "Cancel file transfer"),
+            tr!("Cancel file transfer"),
             job.cancel.is_some(),
         )
     } else {
         (
             "receive_files",
-            tr!("接收文件到…", "Receive files to…"),
+            tr!("Receive files to…"),
             !state.stopped && !state.choosing && state.available().is_some(),
         )
     }
@@ -133,11 +133,8 @@ pub fn choose(app: &AppHandle) {
     panel.setAllowsMultipleSelection(false);
     let count = offer.items().len();
     let first = offer.items()[0].name();
-    panel.setMessage(Some(&NSString::from_str(&tr!(
-        "选择接收“{first}”等 {count} 项的文件夹。",
-        "Choose a folder for {count} item(s), starting with “{first}”."
-    ))));
-    panel.setPrompt(Some(&NSString::from_str(&tr!("接收", "Receive"))));
+    panel.setMessage(Some(&NSString::from_str(&tr!("Choose a folder for {count} item(s), starting with “{first}”."))));
+    panel.setPrompt(Some(&NSString::from_str(&tr!("Receive"))));
     crate::tray::front_panel(mtm, &panel);
     let dest = (panel.runModal() == NSModalResponseOK)
         .then(|| panel.URL().and_then(|u| u.to_file_path()))
@@ -150,10 +147,7 @@ pub fn choose(app: &AppHandle) {
                 .map(|job| state.job = Some(job))
                 .map_err(|e| e.to_string())
         }
-        Some(_) if !state.stopped => Err(tr!(
-            "文件清单已改变，请重新选择“接收文件到…”。",
-            "The file offer changed. Choose Receive files to… again."
-        )),
+        Some(_) if !state.stopped => Err(tr!("The file offer changed. Choose Receive files to… again.")),
         _ => Ok(()),
     };
     drop(state);
@@ -172,7 +166,7 @@ fn message_box(message: &str) {
     };
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(message));
-    alert.addButtonWithTitle(&NSString::from_str(&tr!("好", "OK")));
+    alert.addButtonWithTitle(&NSString::from_str(&tr!("OK")));
     crate::tray::front_panel(mtm, &alert.window());
     alert.runModal();
 }
@@ -207,16 +201,10 @@ impl Job {
         }
         refresh();
         let message = match result {
-            Ok(Some((n, 0))) => tr!("已接收 {n} 项。", "Received {n} item(s)."),
-            Ok(Some((n, skipped))) => tr!(
-                "已接收 {n} 项，跳过了 {skipped} 个链接或不支持的项目。",
-                "Received {n} item(s). Skipped {skipped} links or unsupported entries."
-            ),
+            Ok(Some((n, 0))) => tr!("Received {n} item(s)."),
+            Ok(Some((n, skipped))) => tr!("Received {n} item(s). Skipped {skipped} links or unsupported entries."),
             Ok(None) => return,
-            Err(e) => tr!(
-                "接收文件失败。\n{e:#}",
-                "Could not receive the files.\n{e:#}"
-            ),
+            Err(e) => tr!("Could not receive the files.\n{e:#}"),
         };
         let _ = app.run_on_main_thread(move || message_box(&message));
     }

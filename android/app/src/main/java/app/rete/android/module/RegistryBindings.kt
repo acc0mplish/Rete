@@ -1140,7 +1140,7 @@ object ModuleRegistryBindings {
                 keys = listOf(
                     SettingKey(
                         key = "language",
-                        kind = SettingKind.EnumSetting(values = listOf("zh", "en")),
+                        kind = SettingKind.EnumSetting(values = listOf("en")),
                     ),
                     SettingKey(
                         key = "theme",

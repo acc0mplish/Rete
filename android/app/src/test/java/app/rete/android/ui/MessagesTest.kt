@@ -19,8 +19,8 @@ import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
- * 文案：Rust 端每一种问题 / 提示在 Android 上都有文字（Rust 只传类型，文字全在界面这边），
- * 中英文的词条和参数一致。与桌面控制台的 client/tests/i18n.test.ts 是同一个检查。
+ * Strings: every Rust problem / notice has Android copy (Rust sends types only),
+ * and the English resource set stays complete. Same check as client/tests/i18n.test.ts.
  */
 class MessagesTest {
     /** 仓库根目录（build.gradle.kts 传进来；直接在 android/app 下运行时退回相对路径） */
@@ -73,7 +73,6 @@ class MessagesTest {
     }
 
     private val en by lazy { load("values") }
-    private val zh by lazy { load("values-zh") }
 
     /** 格式参数，例如 `%1$s`、`%2$d` */
     private fun placeholders(s: String): List<String> = Regex("%(\\d+\\$)?[sdf]").findAll(s).map { it.value }.sorted().toList()
@@ -87,11 +86,9 @@ class MessagesTest {
     private fun checkText(res: Int, what: String, showsDetail: Boolean) {
         val name = names[res]
         assertNotNull("$what 的资源 id $res 不在 R.string 里", name)
-        for ((lang, s) in listOf("en" to en, "zh" to zh)) {
-            val text = s.strings[name]
-            assertNotNull("$lang 缺少 $what 的文案 $name", text)
-            if (showsDetail) assertTrue("$lang 的 $name 没有用 %1\$s 显示 $what 的 detail: $text", text!!.contains("%1\$s"))
-        }
+        val text = en.strings[name]
+        assertNotNull("en is missing $what text $name", text)
+        if (showsDetail) assertTrue("en $name does not show $what detail with %1\$s: $text", text!!.contains("%1\$s"))
     }
 
     // ───────────── 测试 ─────────────
@@ -204,9 +201,7 @@ class MessagesTest {
         )
         for (a in SystemAction.entries) {
             val name = "action_" + a.name.lowercase()
-            for ((lang, s) in listOf("en" to en, "zh" to zh)) {
-                assertNotNull("$lang 缺少系统操作 ${a.wire} 的文案 $name", s.strings[name])
-            }
+            assertNotNull("en is missing system action ${a.wire} text $name", en.strings[name])
         }
     }
 
@@ -219,20 +214,16 @@ class MessagesTest {
     }
 
     @Test
-    fun bothLanguagesHaveTheSameStrings() {
-        assertTrue("没有读到词条", en.strings.size > 100)
-        assertEquals("中文缺少的词条", emptySet<String>(), en.strings.keys - zh.strings.keys)
-        assertEquals("英文（默认）缺少的词条", emptySet<String>(), zh.strings.keys - en.strings.keys)
+    fun englishStringsAreCompleteAndHaveNoHanCharacters() {
+        assertTrue("no strings loaded", en.strings.size > 100)
+        val han = Regex("[\\u3400-\\u4DBF\\u4E00-\\u9FFF]")
         for ((name, text) in en.strings) {
-            assertEquals("$name 的参数在两种语言里不一致", placeholders(text), placeholders(zh.strings.getValue(name)))
-            assertTrue("en $name 为空", text.isNotBlank())
-            assertTrue("zh $name 为空", zh.strings.getValue(name).isNotBlank())
+            assertTrue("en $name is blank", text.isNotBlank())
+            assertTrue("en $name contains Han: $text", !han.containsMatchIn(text))
         }
-        assertEquals("单复数词条不一致", en.plurals.keys, zh.plurals.keys)
         for ((name, items) in en.plurals) {
-            val enArgs = items.flatMap { placeholders(it) }.toSet()
-            val zhArgs = zh.plurals.getValue(name).flatMap { placeholders(it) }.toSet()
-            assertEquals("$name 的参数在两种语言里不一致", enArgs, zhArgs)
+            assertTrue("en $name has no items", items.isNotEmpty())
+            for (item in items) assertTrue("en $name contains Han: $item", !han.containsMatchIn(item))
         }
     }
 }

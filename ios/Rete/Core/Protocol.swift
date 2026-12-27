@@ -362,7 +362,7 @@ enum KeyMap {
         case "Enter": return "↵"
         case "Backspace": return "⌫"
         case "Delete": return "Del"
-        case "Space": return L.zh ? "空格" : "Space"
+        case "Space": return "Space"
         case "ArrowUp": return "↑"
         case "ArrowDown": return "↓"
         case "ArrowLeft": return "←"

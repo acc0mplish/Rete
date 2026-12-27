@@ -1,9 +1,9 @@
-// English strings. Keys must match zh.ts exactly (TypeScript checks this).
-import type { Msg, MsgKey, Params } from "../lib/i18n.ts";
+// English source strings (the single UI locale; module strings also have ko.ts).
+import type { Msg, Params } from "../lib/i18n.ts";
 
 const plural = (n: Params[string], one: string, many: string) => (Number(n) === 1 ? one : many);
 
-const en: Record<MsgKey, Msg> = {
+const en = {
   "app.title": "Rete",
 
   "common.connecting": "Connecting…",
@@ -844,7 +844,7 @@ const en: Record<MsgKey, Msg> = {
   "problem.consoleLost": "Lost connection to the Rete controller service",
   "problem.clipboardBlocked":
     "The browser didn't allow reading the clipboard. Allow clipboard access in the site settings (address bar)",
-};
+} satisfies Record<string, Msg>;
 
 export default en;
 

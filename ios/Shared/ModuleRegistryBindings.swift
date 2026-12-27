@@ -1060,7 +1060,7 @@ enum ModuleRegistryBindings {
             defaultEnabled: true,
             settingsSchema: SettingsSchema(
                 keys: [
-                    SettingKey(key: "language", kind: .enumeration(["zh", "en"])),
+                    SettingKey(key: "language", kind: .enumeration(["en"])),
                     SettingKey(key: "theme", kind: .enumeration(["system", "light", "dark"]))
                 ]
             ),

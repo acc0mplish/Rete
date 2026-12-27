@@ -1,5 +1,5 @@
 #!/bin/bash
-# 开发用：编译、装到模拟器上、启动（默认服务器 127.0.0.1:4433，见 docs/ios.zh-CN.md 的“测试”）
+# Development: build, install on the simulator and launch (default server 127.0.0.1:4433, see docs/ios.md Testing).
 set -euo pipefail
 IOS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$(cd "$IOS_DIR/.." && pwd)"

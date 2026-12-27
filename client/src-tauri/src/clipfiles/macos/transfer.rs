@@ -19,26 +19,11 @@ use super::staging::{Stage, available_name, private_dir};
 
 fn remote_error(e: FileError) -> anyhow::Error {
     anyhow::Error::msg(match e {
-        FileError::TooLarge => tr!(
-            "超出中转服务器的文件大小上限。",
-            "The files exceed the relay's size limit."
-        ),
-        FileError::Changed | FileError::NotFound => tr!(
-            "源文件已改变或被移除，请重新复制。",
-            "The source file changed or was removed. Copy it again."
-        ),
-        FileError::Closed | FileError::Expired => tr!(
-            "文件清单已失效，请在连接中重新复制。",
-            "The offer expired. Copy the files again while connected."
-        ),
-        FileError::Denied => tr!(
-            "对方没有权限读取源文件。",
-            "The other device cannot read the source file."
-        ),
-        _ => tr!(
-            "读取远程文件失败（{e:?}）。",
-            "Could not read the remote files ({e:?})."
-        ),
+        FileError::TooLarge => tr!("The files exceed the relay's size limit."),
+        FileError::Changed | FileError::NotFound => tr!("The source file changed or was removed. Copy it again."),
+        FileError::Closed | FileError::Expired => tr!("The offer expired. Copy the files again while connected."),
+        FileError::Denied => tr!("The other device cannot read the source file."),
+        _ => tr!("Could not read the remote files ({e:?})."),
     })
 }
 

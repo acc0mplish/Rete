@@ -215,9 +215,9 @@ const phase = async (name, ms) => {
   return { name, t0, t1 };
 };
 const off = await phase("关闭同步", 11000);
-await click('.tb-btn.icon[title^="声音"]');
+await click('.tb-btn.icon[title^="Sound"]');
 await sleep(400);
-const sw = await page.evaluate(`(() => { const l = [...document.querySelectorAll('.audio-menu .dd-item')].find(e => e.textContent.includes('音画同步')); l.querySelector('input').click(); return l.textContent; })()`);
+const sw = await page.evaluate(`(() => { const l = [...document.querySelectorAll('.audio-menu .dd-item')].find(e => e.textContent.includes('A/V sync')); l.querySelector('input').click(); return l.textContent; })()`);
 await sleep(300);
 await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
 await click(".stage");

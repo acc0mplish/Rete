@@ -244,14 +244,13 @@ enum GameTemplates {
     }
 
     static func shooter() -> GameLayout {
-        let zh = L.zh
         return GameLayout(name: L.t("game_tpl_shooter"), items: [
             stick(0.15, 0.70, GameItem.wasd, sprint: "ShiftLeft"),
-            button(0.86, 0.66, 86, ["mouse:left"], label: zh ? "开火" : "Fire", look: true),
-            button(0.93, 0.27, 60, ["mouse:right"], label: zh ? "开镜" : "Aim"),
-            button(0.93, 0.86, 62, ["Space"], label: zh ? "跳" : "Jump"),
-            button(0.79, 0.88, 54, ["KeyC"], label: zh ? "蹲" : "Crouch"),
-            button(0.74, 0.70, 50, ["KeyR"], label: zh ? "换弹" : "Reload"),
+            button(0.86, 0.66, 86, ["mouse:left"], label: "Fire", look: true),
+            button(0.93, 0.27, 60, ["mouse:right"], label: "Aim"),
+            button(0.93, 0.86, 62, ["Space"], label: "Jump"),
+            button(0.79, 0.88, 54, ["KeyC"], label: "Crouch"),
+            button(0.74, 0.70, 50, ["KeyR"], label: "Reload"),
             button(0.70, 0.88, 46, ["KeyE"]),
             button(0.64, 0.75, 46, ["KeyQ"]),
             button(0.70, 0.12, 44, ["Digit1"]),

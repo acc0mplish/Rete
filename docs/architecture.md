@@ -1,6 +1,6 @@
 # How it works
 
-[← Back to README](../README.md) · [简体中文](architecture.zh-CN.md)
+[← Back to README](../README.md)
 
 ## Architecture
 
@@ -399,6 +399,6 @@ Below, "the giver" is the end whose clipboard has the files and "the taker" is t
 - The console's WebView needs a data directory: it lives in a random subdirectory of the temp directory, runs in private mode (no cookies or cache saved), and is deleted when the window closes or the program exits. If the process is killed, leftovers are removed on the next start. On macOS WKWebView needs no data directory and keeps no website data in private mode
 - On macOS a few things live outside Rete's directory, kept by the system or created by system frameworks in Rete's name: Open at login (a system login item), the permission records (Screen & System Audio Recording, Accessibility…), a few directories WebKit and Metal create in the system's temporary and cache directories (mostly empty), and the settings macOS records when you move or turn off the menu bar icon (`~/Library/Preferences/app.rete.client.plist`, not used by Rete itself). See [Uninstalling → macOS](usage.md#macos) for the full list and how to remove all of them
 - On Linux, the few things that can only be handed over as files (the tray icon for AppIndicator, WebKitGTK's GStreamer plugin cache) live in a random per-process directory under `XDG_RUNTIME_DIR` (a RAM disk) that is removed on exit, including on SIGTERM / SIGINT. Files copied on the other side are mounted at `XDG_RUNTIME_DIR/rete-clip/<pid>` (FUSE, nothing on disk, unmounted on exit; see [Files on the clipboard](#files-on-the-clipboard)). The Mesa / NVIDIA on-disk shader caches are turned off
-- The UI language you pick is saved in `config.toml` (`language`); other console settings (closed tabs…) live in memory only
+- The UI is English; `language` in `config.toml` accepts `"en"`; other console settings (closed tabs…) live in memory only
 - Android: settings, saved devices and the phone's control code are only stored in the app's private directory, never backed up or transferred, and removed by the system on uninstall (see [Where the data is stored](android.md#where-the-data-is-stored))
 - All of the above is about the desktop client. The web console is a service you deploy: it keeps its self-signed HTTPS certificate in `web/data/`, and the browser also keeps settings in memory only; My devices isn't saved there and is cleared when the page reloads (plus a session cookie when a password is set)

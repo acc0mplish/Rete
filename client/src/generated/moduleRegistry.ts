@@ -894,7 +894,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     defaultEnabled: true,
     settingsSchema: {
       keys: [
-        { key: "language", kind: { type: "Enum", values: ["zh", "en"] } },
+        { key: "language", kind: { type: "Enum", values: ["en"] } },
         { key: "theme", kind: { type: "Enum", values: ["system", "light", "dark"] } },
       ],
     },

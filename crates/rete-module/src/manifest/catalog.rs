@@ -1783,7 +1783,7 @@ pub fn settings_schema(id: &str) -> Option<SettingsSchema> {
             keys: vec![
                 SettingKey {
                     key: "language".to_owned(),
-                    kind: SettingKind::Enum(vec!["zh".to_owned(), "en".to_owned()]),
+                    kind: SettingKind::Enum(vec!["en".to_owned()]),
                 },
                 SettingKey {
                     key: "theme".to_owned(),

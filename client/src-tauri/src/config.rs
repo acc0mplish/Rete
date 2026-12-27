@@ -747,18 +747,12 @@ fn put_server(doc: &mut DocumentMut, c: &ServerChoice) {
 
 /// `server` 前面的说明（控制台里改的时候加上；模板里只有注释掉的示例）
 fn server_note() -> String {
-    tr!(
-        "# 中转服务器地址 host:port（UDP），在主窗口的设置 → 服务器里修改时记下。删掉这一项就用编译进程序的地址\n",
-        "# Relay server address host:port (UDP), saved when you change it in the main window's Settings → Server. Delete this line to use the address built into the program\n"
-    )
+    tr!("# Relay server address host:port (UDP), saved when you change it in the main window's Settings → Server. Delete this line to use the address built into the program\n")
 }
 
 /// `server_fp` 前面的说明
 fn server_fp_note() -> String {
-    tr!(
-        "# 中转服务器证书的 SHA-256 指纹，在主窗口的设置 → 服务器里修改时记下。\"\" 表示不固定：第一次连接时记住服务器的证书。删掉这一项就用编译进程序的指纹\n",
-        "# SHA-256 fingerprint of the relay server certificate, saved when you change it in the main window's Settings → Server. \"\" means no fixed fingerprint: the server's certificate is remembered on the first connection. Delete this line to use the built-in fingerprint\n"
-    )
+    tr!("# SHA-256 fingerprint of the relay server certificate, saved when you change it in the main window's Settings → Server. \"\" means no fixed fingerprint: the server's certificate is remembered on the first connection. Delete this line to use the built-in fingerprint\n")
 }
 
 /// 现在是否固定了服务器证书指纹（否则第一次连接时记下，控制台据此说明）
@@ -819,10 +813,7 @@ fn put_trust(doc: &mut DocumentMut, server: &str, fp: &[u8; 32]) {
 
 /// 写在 `[server_trust]` 前面的说明
 fn trust_comment() -> String {
-    tr!(
-        "# 第一次连上中转服务器时记下的证书指纹（没有设置 server_fp 时使用）：之后服务器的证书变了就拒绝连接，防止有人冒充服务器。\n# 服务器确实换了证书时，删掉这一段（或者写上新的 server_fp），然后重新启动 Rete\n",
-        "# Certificate fingerprint remembered on the first connection to the relay server (used when server_fp isn't set): if the server's certificate changes later, Rete refuses to connect, so nobody can impersonate the server.\n# If the server really got a new certificate, delete this section (or set the new server_fp) and restart Rete\n"
-    )
+    tr!("# Certificate fingerprint remembered on the first connection to the relay server (used when server_fp isn't set): if the server's certificate changes later, Rete refuses to connect, so nobody can impersonate the server.\n# If the server really got a new certificate, delete this section (or set the new server_fp) and restart Rete\n")
 }
 
 // ───────────────────────────── 写配置 ─────────────────────────────
@@ -830,10 +821,7 @@ fn trust_comment() -> String {
 /// 新建配置文件时的内容（按系统语言写注释）
 fn template() -> String {
     let fp = if DEFAULT_SERVER_FP.is_empty() {
-        tr!(
-            "（未设置，第一次连接时记住服务器的证书）",
-            "(none, the server's certificate is remembered on the first connection)"
-        )
+        tr!("(none, the server's certificate is remembered on the first connection)")
     } else {
         DEFAULT_SERVER_FP.to_string()
     };
@@ -851,29 +839,7 @@ fn template() -> String {
 /// Windows 的模板：文件在安装目录里，由系统服务（仅为当前用户安装时是托盘进程）维护
 #[cfg(windows)]
 fn template_windows(server: &str, fp: &str) -> String {
-    tr!(
-        r#"# Rete 配置文件。修改后要重新启动 Rete 才生效（托盘菜单"退出 Rete"，然后再打开 Rete）。
-# 这个文件由 Rete 维护（保存控制码、开机自动启动、界面语言、主窗口的"我的设备"），手动修改的内容和注释都会保留。
-# 不小心删掉了也没关系：Rete 会按默认配置重新生成，控制码和我的设备不会丢。
-
-# 中转服务器地址 host:port（UDP）。不设置时使用编译进程序的地址：{server}
-# 服务器地址和下面的证书指纹也可以在主窗口的设置 → 服务器里修改，马上生效
-# server = "relay.example.com:4433"
-
-# 中转服务器证书的 SHA-256 指纹（服务器日志里打印的 64 位十六进制，可以用 : 或空格分隔）。
-# 设为 "" 表示不固定指纹：第一次连接时记住服务器的证书（下面的 [server_trust]），之后证书变了就拒绝连接。不设置时使用编译进程序的指纹：{fp}
-# server_fp = ""
-
-# 开机自动启动。为所有用户安装时：开机后被控端服务自动运行（登录之前也能被控制），登录后显示托盘图标；
-# 仅为当前用户安装时：这个用户登录后自动在托盘里打开 Rete。主窗口的设置 → 本机里也可以切换
-autostart = true
-
-# 控制码：第一次连上服务器时由服务器分配，之后一直使用同一个（重启、掉线、升级都不变）。
-# 主窗口主页上的"更换控制码"会换一个新的；删掉 code 和 secret 则下次启动时重新分配。
-# secret 是取回这个控制码的凭据，用 Windows DPAPI 加密过，只有这台电脑上的 Rete 能解开
-[code]
-"#,
-        r#"# Rete configuration. Restart Rete after editing it (tray menu "Quit Rete", then open Rete again).
+    tr!(r#"# Rete configuration. Restart Rete after editing it (tray menu "Quit Rete", then open Rete again).
 # Rete maintains this file (it saves the control code, the autostart setting, the UI language and the main window's "My devices"); your edits and comments are kept.
 # If it gets deleted by accident, Rete recreates it with the default settings, keeping the control code and your devices.
 
@@ -893,41 +859,18 @@ autostart = true
 # "Change control code" on the main window's home page gets a new one; delete code and secret to get a new one at the next start.
 # secret proves to the server that this computer owns the code. It's encrypted with Windows DPAPI, only Rete on this computer can read it
 [code]
-"#
-    )
+"#)
 }
 
 /// macOS / Linux 的模板：文件在用户自己的目录里，没有开机自动启动
 #[cfg(not(windows))]
 fn template_user(server: &str, fp: &str) -> String {
     let quit = if cfg!(target_os = "macos") {
-        tr!(
-            "菜单栏图标的菜单里选\"退出 Rete\"",
-            "\"Quit Rete\" in the menu bar icon's menu"
-        )
+        tr!("\"Quit Rete\" in the menu bar icon's menu")
     } else {
-        tr!("托盘菜单\"退出 Rete\"", "tray menu \"Quit Rete\"")
+        tr!("tray menu \"Quit Rete\"")
     };
-    tr!(
-        r#"# Rete 配置文件。修改后要重新启动 Rete 才生效（{quit}，然后再打开 Rete）。
-# 这个文件由 Rete 维护（保存控制码、界面语言和主窗口的"我的设备"），手动修改的内容和注释都会保留。
-# 不小心删掉了也没关系：Rete 会按默认配置重新生成，控制码和我的设备不会丢。
-# 里面的控制码能用来控制电脑，所以只有你的账户能读写这个文件（权限 600），不要发给别人。
-
-# 中转服务器地址 host:port（UDP）。不设置时使用编译进程序的地址：{server}
-# 服务器地址和下面的证书指纹也可以在主窗口的设置 → 服务器里修改，马上生效
-# server = "relay.example.com:4433"
-
-# 中转服务器证书的 SHA-256 指纹（服务器日志里打印的 64 位十六进制，可以用 : 或空格分隔）。
-# 设为 "" 表示不固定指纹：第一次连接时记住服务器的证书（下面的 [server_trust]），之后证书变了就拒绝连接。不设置时使用编译进程序的指纹：{fp}
-# server_fp = ""
-
-# 本机的控制码：第一次连上服务器时由服务器分配，之后一直使用同一个（重启、掉线、升级都不变）。
-# 主窗口主页上的"更换控制码"会换一个新的；删掉 code 和 secret 则下次启动时重新分配。
-# secret 是取回这个控制码的凭据
-[code]
-"#,
-        r#"# Rete configuration. Restart Rete after editing it ({quit}, then open Rete again).
+    tr!(r#"# Rete configuration. Restart Rete after editing it ({quit}, then open Rete again).
 # Rete maintains this file (it saves the control code, the UI language and the main window's "My devices"); your edits and comments are kept.
 # If it gets deleted by accident, Rete recreates it with the default settings, keeping the control code and your devices.
 # The control codes in it can be used to control computers, so only your account can read and write it (mode 600). Don't share it.
@@ -944,26 +887,16 @@ fn template_user(server: &str, fp: &str) -> String {
 # "Change control code" on the main window's home page gets a new one; delete code and secret to get a new one at the next start.
 # secret proves to the server that this computer owns the code
 [code]
-"#
-    )
+"#)
 }
 
 /// 写在第一台设备前面的说明
 fn devices_comment() -> String {
     #[cfg(windows)]
-    let how = tr!(
-        "code 用你的 Windows 账户加密过，别的账户、别的电脑解不开；手动添加时直接写 6 位数字。",
-        "code is encrypted with your Windows account; other accounts and computers can't read it. To add one by hand, just write the 6 digits."
-    );
+    let how = tr!("code is encrypted with your Windows account; other accounts and computers can't read it. To add one by hand, just write the 6 digits.");
     #[cfg(not(windows))]
-    let how = tr!(
-        "code 是对方的控制码，有了它就能控制那台电脑。",
-        "code is the remote computer's control code: anyone who has it can control that computer."
-    );
-    tr!(
-        "# 我的设备：主窗口连接过的电脑，连上时自动保存（主页上的\"我的设备\"，最多 50 台）。\n# {how}\n",
-        "# My devices: computers the main window has connected to, saved automatically (\"My devices\" on the home page, up to 50).\n# {how}\n"
-    )
+    let how = tr!("code is the remote computer's control code: anyone who has it can control that computer.");
+    tr!("# My devices: computers the main window has connected to, saved automatically (\"My devices\" on the home page, up to 50).\n# {how}\n")
 }
 
 /// 本进程最近一次读到 / 写入的配置文件内容。文件被删掉时从这里接着用控制码、开机自动启动、我的设备（见 [`regenerate`]）。
@@ -1363,18 +1296,12 @@ fn put_theme(doc: &mut DocumentMut, theme: crate::theme::Theme) {
 
 /// `theme` 前面的说明
 fn theme_note() -> String {
-    tr!(
-        "# 主窗口的外观：\"system\"（跟随系统）、\"light\"（浅色）或 \"dark\"（深色，默认），在主窗口的设置里切换时记下\n",
-        "# The main window's appearance: \"system\" (follow the system), \"light\" or \"dark\" (default), saved when you switch it in the main window's settings\n"
-    )
+    tr!("# The main window's appearance: \"system\" (follow the system), \"light\" or \"dark\" (default), saved when you switch it in the main window's settings\n")
 }
 
 fn put_software_cursor(doc: &mut DocumentMut, on: bool) {
     put_setting(doc, "software_cursor", toml_edit::value(on), || {
-        tr!(
-            "# 控制端光标：true 软件绘制，false 系统指针。删除本项恢复自动（仅 Windows 全屏时软件绘制）\n",
-            "# Controller cursor: true for software, false for system. Omit for automatic (software only in fullscreen on Windows)\n"
-        )
+        tr!("# Controller cursor: true for software, false for system. Omit for automatic (software only in fullscreen on Windows)\n")
     });
 }
 
@@ -1387,10 +1314,7 @@ pub fn save_play_remote_sound(on: bool) -> Result<()> {
 
 fn put_play_remote_sound(doc: &mut DocumentMut, on: bool) {
     put_setting(doc, "play_remote_sound", toml_edit::value(on), || {
-        tr!(
-            "# 控制端连接时播放远程声音（默认开启）\n",
-            "# Play remote sound when connecting (on by default)\n"
-        )
+        tr!("# Play remote sound when connecting (on by default)\n")
     });
 }
 
@@ -1405,10 +1329,7 @@ pub fn save_usb_keyboard_mouse(on: bool) -> Result<()> {
 #[cfg(windows)]
 fn put_usb_keyboard_mouse(doc: &mut DocumentMut, on: bool) {
     put_setting(doc, "usb_keyboard_mouse", toml_edit::value(on), || {
-        tr!(
-            "# Windows 被控端优先使用 USB HID 键鼠（默认开启）。关闭后不接入虚拟键鼠，只用 SendInput\n",
-            "# Prefer USB HID keyboard and mouse on Windows hosts (on by default). Turn off to use SendInput without attaching a virtual keyboard and mouse\n"
-        )
+        tr!("# Prefer USB HID keyboard and mouse on Windows hosts (on by default). Turn off to use SendInput without attaching a virtual keyboard and mouse\n")
     });
 }
 
@@ -1427,10 +1348,7 @@ fn put_virtual_display_gpu(doc: &mut DocumentMut, gpu: &str) {
         remove_setting(doc, "virtual_display_gpu");
     } else {
         put_setting(doc, "virtual_display_gpu", toml_edit::value(gpu), || {
-            tr!(
-                "# 虚拟显示器的渲染显卡（设置 → 本机）：DXGI 完整名称，\"default\" 交给驱动，删掉这一项自动选择\n",
-                "# Virtual display GPU (Settings → This device): full DXGI name, \"default\" for the driver's choice. Delete this line for automatic selection\n"
-            )
+            tr!("# Virtual display GPU (Settings → This device): full DXGI name, \"default\" for the driver's choice. Delete this line for automatic selection\n")
         });
     }
 }
@@ -1448,16 +1366,10 @@ fn put_privacy_policy(doc: &mut DocumentMut, policy: PrivacyPolicy) {
     let allowed = policy != PrivacyPolicy::Disabled;
     let automatic = policy == PrivacyPolicy::Automatic;
     put_setting(doc, "privacy_mode", toml_edit::value(allowed), || {
-        tr!(
-            "# 允许防窥模式（设置 → 本机）。false 同时禁止手动和自动开启\n",
-            "# Allow privacy mode (Settings → This device). false blocks both manual and automatic activation\n"
-        )
+        tr!("# Allow privacy mode (Settings → This device). false blocks both manual and automatic activation\n")
     });
     put_setting(doc, "privacy_on_start", toml_edit::value(automatic), || {
-        tr!(
-            "# 每次开始远程桌面控制时自动尝试开启防窥，默认关闭\n",
-            "# Try to start privacy mode when remote desktop control begins. Off by default\n"
-        )
+        tr!("# Try to start privacy mode when remote desktop control begins. Off by default\n")
     });
 }
 
@@ -1472,10 +1384,7 @@ pub fn save_privacy_saver(on: bool) -> Result<()> {
 #[cfg(windows)]
 fn put_privacy_saver(doc: &mut DocumentMut, on: bool) {
     put_setting(doc, "privacy_saver", toml_edit::value(on), || {
-        tr!(
-            "# Windows 防窥方式：true 隐私屏保（Windows 10 2004 起默认），false 物理屏幕隔离（虚拟显示器）\n",
-            "# Windows privacy method: true for the privacy screen (default since Windows 10 2004), false for physical display isolation\n"
-        )
+        tr!("# Windows privacy method: true for the privacy screen (default since Windows 10 2004), false for physical display isolation\n")
     });
 }
 
@@ -1490,10 +1399,7 @@ pub fn save_privacy_saver_usb(on: bool) -> Result<()> {
 #[cfg(windows)]
 fn put_privacy_saver_usb(doc: &mut DocumentMut, on: bool) {
     put_setting(doc, "privacy_saver_usb", toml_edit::value(on), || {
-        tr!(
-            "# 隐私屏保优先使用 USB HID 键鼠（默认关闭）。使用时本机键盘鼠标也能操作\n",
-            "# Prefer USB HID with the privacy screen (off by default). The local keyboard and mouse also work while in use\n"
-        )
+        tr!("# Prefer USB HID with the privacy screen (off by default). The local keyboard and mouse also work while in use\n")
     });
 }
 
@@ -1512,10 +1418,7 @@ fn put_lock_on_end(doc: &mut DocumentMut, on: bool) {
 
 /// `lock_on_end` 前面的说明
 fn lock_on_end_note() -> String {
-    tr!(
-        "# 远程控制结束后锁屏（控制端断开；断线的话等它重连 30 秒），防窥模式也随之退出。在托盘菜单或设置 → 本机里切换时记下\n",
-        "# Lock the screen when the remote control ends (the controller disconnects; if it dropped, after 30 seconds for it to reconnect), which also ends privacy mode. Saved when you switch it in the tray menu or Settings → This device\n"
-    )
+    tr!("# Lock the screen when the remote control ends (the controller disconnects; if it dropped, after 30 seconds for it to reconnect), which also ends privacy mode. Saved when you switch it in the tray menu or Settings → This device\n")
 }
 
 pub fn save_host_view_only(on: bool) -> Result<()> {
@@ -1527,10 +1430,7 @@ pub fn save_host_view_only(on: bool) -> Result<()> {
 
 fn put_host_view_only(doc: &mut DocumentMut, on: bool) {
     put_setting(doc, "host_view_only", toml_edit::value(on), || {
-        tr!(
-            "# 仅允许观看本机：禁止远程操作、剪贴板同步、远程终端、应用和扩展屏。\n",
-            "# View only: block remote input, clipboard sync, terminals, apps and wireless displays.\n"
-        )
+        tr!("# View only: block remote input, clipboard sync, terminals, apps and wireless displays.\n")
     });
 }
 
@@ -1554,10 +1454,7 @@ fn put_remote_terminal(doc: &mut DocumentMut, on: bool) {
 
 /// `remote_terminal` 前面的说明
 fn remote_terminal_note() -> String {
-    tr!(
-        "# 允许远程终端：配对过的控制端不看画面，以登录的用户的身份在这台电脑上开命令行终端。在主窗口的设置 → 本机里切换时记下。\n# 终端里跑什么 shell 可以用 terminal_shell 改（Windows 是一整条命令行，macOS / Linux 是 shell 的路径），重新启动后生效\n",
-        "# Allow remote terminal: paired controllers can open a command-line terminal on this computer as the signed-in user, without the screen. Saved when you switch it in the main window's Settings → This device.\n# Change the shell with terminal_shell (a whole command line on Windows, the shell's path on macOS / Linux); takes effect after a restart\n"
-    )
+    tr!("# Allow remote terminal: paired controllers can open a command-line terminal on this computer as the signed-in user, without the screen. Saved when you switch it in the main window's Settings → This device.\n# Change the shell with terminal_shell (a whole command line on Windows, the shell's path on macOS / Linux); takes effect after a restart\n")
 }
 
 /// 保存"不自动睡眠"（菜单栏图标的菜单里切换的，macOS）
@@ -1580,10 +1477,7 @@ fn put_prevent_sleep(doc: &mut DocumentMut, on: bool) {
 
 /// `prevent_sleep` 前面的说明
 fn prevent_sleep_note() -> String {
-    tr!(
-        "# 不自动睡眠（macOS）：Rete 作为被控端运行、接着外接电源时，电脑不因为空闲而睡眠，一直能被连接（显示器照常熄灭）。在菜单栏或设置 → 本机里切换时记下\n",
-        "# Prevent automatic sleeping (macOS): while Rete runs as a host on a power adapter, the computer doesn't sleep when idle, so it can always be reached (the display still turns off). Saved when you switch it in the menu bar or Settings → This device\n"
-    )
+    tr!("# Prevent automatic sleeping (macOS): while Rete runs as a host on a power adapter, the computer doesn't sleep when idle, so it can always be reached (the display still turns off). Saved when you switch it in the menu bar or Settings → This device\n")
 }
 
 /// 保存"远程控制时暂停隔空投送"（菜单栏图标的菜单里切换的，macOS）
@@ -1602,10 +1496,7 @@ fn put_pause_awdl(doc: &mut DocumentMut, on: bool) {
 
 /// `pause_awdl` 前面的说明
 fn pause_awdl_note() -> String {
-    tr!(
-        "# 远程控制时暂停隔空投送（macOS）：用 Wi-Fi 联网、被远程控制或者控制别的电脑时暂停 AWDL（隔空投送、隔空播放、随航、通用控制等用的 Wi-Fi 直连），远程控制不再周期性地卡顿，结束后恢复。要装一个小组件，在菜单栏或设置 → 本机里切换时记下\n",
-        "# Pause AirDrop during remote control (macOS): while on Wi-Fi and being controlled or controlling another computer, pause AWDL (the Wi-Fi peer-to-peer link of AirDrop, AirPlay, Sidecar, Universal Control and the like) so remote control doesn't stutter now and then; it resumes afterwards. Needs a small helper; saved when you switch it in the menu bar or Settings → This device\n"
-    )
+    tr!("# Pause AirDrop during remote control (macOS): while on Wi-Fi and being controlled or controlling another computer, pause AWDL (the Wi-Fi peer-to-peer link of AirDrop, AirPlay, Sidecar, Universal Control and the like) so remote control doesn't stutter now and then; it resumes afterwards. Needs a small helper; saved when you switch it in the menu bar or Settings → This device\n")
 }
 
 /// 保存更新的设置。服务也要校验从托盘收到的加速源；没有公钥的构建不改这个配置。
@@ -1628,10 +1519,7 @@ pub fn save_update(
 
 fn put_update_proxy(doc: &mut DocumentMut, proxy: &str) {
     put_setting(doc, "update_proxy", toml_edit::value(proxy), || {
-        tr!(
-            "# 更新加速：空串直连 GitHub，或填受信任的 HTTPS 前缀。只在内置了更新公钥时生效\n",
-            "# Update proxy: leave empty for GitHub or enter a trusted HTTPS prefix. Requires a built-in update public key\n"
-        )
+        tr!("# Update proxy: leave empty for GitHub or enter a trusted HTTPS prefix. Requires a built-in update public key\n")
     });
 }
 
@@ -1657,42 +1545,27 @@ fn put_check_updates(doc: &mut DocumentMut, on: bool) {
 
 /// `update_channel` 前面的说明
 fn update_channel_note() -> String {
-    tr!(
-        "# 更新通道：\"stable\"（正式版，默认）或 \"prerelease\"（预发布版：也升级到正在测试的 -rc 版本，新功能来得早，可能不稳定）。在主窗口的设置 → 更新里切换时记下。只往新版本升级：换回正式版不会降级\n",
-        "# Update channel: \"stable\" (releases, the default) or \"prerelease\" (also the -rc versions being tested: new features sooner, possibly unstable). Saved when you switch it in the main window's Settings → Updates. Updates only go forward: switching back to stable doesn't downgrade\n"
-    )
+    tr!("# Update channel: \"stable\" (releases, the default) or \"prerelease\" (also the -rc versions being tested: new features sooner, possibly unstable). Saved when you switch it in the main window's Settings → Updates. Updates only go forward: switching back to stable doesn't downgrade\n")
 }
 
 /// `check_updates` 前面的说明
 fn check_updates_note() -> String {
-    tr!(
-        "# 自动检查更新（启动后和每 6 小时问一次 GitHub）。发现新版本只提示，点了\"更新\"才下载安装。在主窗口的设置 → 更新里切换时记下\n",
-        "# Check for updates automatically (asks GitHub after starting and every 6 hours). A new version is only announced; it's downloaded and installed when you click \"Update\". Saved when you switch it in the main window's Settings → Updates\n"
-    )
+    tr!("# Check for updates automatically (asks GitHub after starting and every 6 hours). A new version is only announced; it's downloaded and installed when you click \"Update\". Saved when you switch it in the main window's Settings → Updates\n")
 }
 
 /// `language` 前面的说明
 fn language_note() -> String {
-    tr!(
-        "# 界面语言：\"zh\"（简体中文）或 \"en\"（English），在主窗口的设置里切换时记下。删掉这一项就跟随系统语言\n",
-        "# UI language: \"zh\" (Simplified Chinese) or \"en\" (English), saved when you switch it in the main window's settings. Delete this line to follow the system language\n"
-    )
+    tr!("# UI language: \"en\" (English)\n")
 }
 
 #[cfg(target_os = "linux")]
 fn hw_encoder_note() -> String {
-    tr!(
-        "# Linux 硬件编码后端：\"auto\"（默认）、\"vaapi\"、\"nvenc\" 或 \"software\"，修改后需重启 Rete\n",
-        "# Linux hardware encoder backend: \"auto\" (default), \"vaapi\", \"nvenc\" or \"software\" (restart Rete after changing)\n"
-    )
+    tr!("# Linux hardware encoder backend: \"auto\" (default), \"vaapi\", \"nvenc\" or \"software\" (restart Rete after changing)\n")
 }
 
 #[cfg(target_os = "linux")]
 fn vaapi_device_note() -> String {
-    tr!(
-        "# Linux VA-API 指定渲染节点（如 \"/dev/dri/renderD128\"），修改后需重启 Rete\n",
-        "# Linux VA-API render node override (e.g. \"/dev/dri/renderD128\"; restart Rete after changing)\n"
-    )
+    tr!("# Linux VA-API render node override (e.g. \"/dev/dri/renderD128\"; restart Rete after changing)\n")
 }
 
 /// 写入文件开头的一项设置（`key = value`）。已经有了就只改值；没有（模板里没有）时加上 `note()` 这段说明，
@@ -1788,10 +1661,7 @@ fn remove_setting(doc: &mut DocumentMut, key: &str) {
 
 /// macOS 上 `autostart` 前面的说明
 fn autostart_note() -> String {
-    tr!(
-        "# 登录时自动启动（\"系统设置 → 通用 → 登录项\"里的\"登录时打开\"）。第一次从\"应用程序\"文件夹运行时默认打开。\n# 以系统设置为准：在菜单栏图标的菜单里切换、或者在系统设置里改，这里都会跟着更新；只改这一项不起作用\n",
-        "# Open at login (\"Open at Login\" in System Settings → General → Login Items). Turned on the first time Rete runs from the Applications folder.\n# System Settings is what counts: switch it in the menu bar icon's menu or in System Settings and this line follows; editing only this line has no effect\n"
-    )
+    tr!("# Open at login (\"Open at Login\" in System Settings → General → Login Items). Turned on the first time Rete runs from the Applications folder.\n# System Settings is what counts: switch it in the menu bar icon's menu or in System Settings and this line follows; editing only this line has no effect\n")
 }
 
 /// 保存控制台的"我的设备"：整个列表换成 `list`（[`crate::devices::for_file`] 整理过的，`code` 已经加密）
@@ -1836,18 +1706,12 @@ pub struct HostSecurity {
 }
 /// 写在 `[host]` 前面的说明
 fn host_comment() -> String {
-    tr!(
-        "# 本机作为被控端的端到端加密身份（key）和配对码（pairing），由 Rete 维护，都是加密保存的。\n# 删掉 key 会生成新的身份：连过本机的控制端会提示本机的身份变了\n",
-        "# This computer's end-to-end encryption identity as a host (key) and its pairing code (pairing). Maintained by Rete, stored encrypted.\n# Deleting key creates a new identity: controllers that connected before will warn that this computer's identity changed\n"
-    )
+    tr!("# This computer's end-to-end encryption identity as a host (key) and its pairing code (pairing). Maintained by Rete, stored encrypted.\n# Deleting key creates a new identity: controllers that connected before will warn that this computer's identity changed\n")
 }
 
 /// 写在第一个 `[[paired]]` 前面的说明
 fn paired_comment() -> String {
-    tr!(
-        "# 配对过的控制端（它们的公钥）：不用配对码就能连本机。删掉一项就是忘掉那个控制端\n",
-        "# Paired controllers (their public keys): they can connect without the pairing code. Delete an entry to forget that controller\n"
-    )
+    tr!("# Paired controllers (their public keys): they can connect without the pairing code. Delete an entry to forget that controller\n")
 }
 
 /// 本机作为被控端的端到端状态（每次重新读文件）。密钥解不开（例如配置文件是从别的电脑拷来的）当作没有
@@ -2032,10 +1896,7 @@ pub fn save_controller_key(sealed: &str) -> Result<()> {
 
 /// 写在 `[controller]` 前面的说明
 fn controller_comment() -> String {
-    tr!(
-        "# 控制台的端到端加密身份（加密保存，Windows 上每个账户一把）。配对过的电脑靠它认出这个控制台；删掉了就要重新配对\n",
-        "# The console's end-to-end encryption identity (stored encrypted, one per account on Windows). Paired computers recognize this console by it; delete it and you'll have to pair again\n"
-    )
+    tr!("# The console's end-to-end encryption identity (stored encrypted, one per account on Windows). Paired computers recognize this console by it; delete it and you'll have to pair again\n")
 }
 
 /// 加密保存的东西：取回控制码用的密钥、"我的设备"里的控制码、端到端加密的身份密钥和配对码。
@@ -2649,15 +2510,12 @@ mod tests {
         assert_eq!((s.key, s.pairing), (Some(key), next));
     }
 
-    /// 选过的界面语言：写在设置后面、带一段说明，再选只改值；文件被删掉重新生成时接着用；没写、写错了就跟随系统语言
+    /// The saved language accepts only `"en"`; unknown codes follow the system (English).
     #[test]
     fn language_is_saved() {
         assert_eq!(parse("").unwrap().language, None);
         assert_eq!(parse("language = \"en\"").unwrap().language, Some(Lang::En));
-        assert_eq!(
-            parse("language = \" zh \"").unwrap().language,
-            Some(Lang::Zh)
-        );
+        assert_eq!(parse("language = \" zh \"").unwrap().language, None);
         assert_eq!(parse("language = \"fr\"").unwrap().language, None);
 
         let tpl = template();
@@ -2681,22 +2539,9 @@ mod tests {
         }
         assert_eq!(parse(&text).unwrap().language, Some(Lang::En));
 
-        put_language(&mut doc, Lang::Zh);
-        let text = doc.to_string();
-        assert_eq!(text.matches(note).count(), 1);
-        assert_eq!(text.matches("language = ").count(), 1);
-        let s = parse(&text).unwrap();
-        assert_eq!(s.language, Some(Lang::Zh));
-        assert_eq!(
-            s,
-            Settings {
-                language: Some(Lang::Zh),
-                ..Settings::default()
-            }
-        );
-
         let again = regenerate(Some(&text)).unwrap().to_string();
-        assert_eq!(parse(&again).unwrap().language, Some(Lang::Zh));
+        assert_eq!(parse(&again).unwrap().language, Some(Lang::En));
+        assert_eq!(again.matches(note).count(), 1);
         assert_eq!(again.matches("language = ").count(), 1);
     }
 

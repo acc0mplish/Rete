@@ -860,7 +860,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
                 keys: vec![
                     SettingKey {
                         key: "language".to_owned(),
-                        kind: SettingKind::Enum(vec!["zh".to_owned(), "en".to_owned()]),
+                        kind: SettingKind::Enum(vec!["en".to_owned()]),
                     },
                     SettingKey {
                         key: "theme".to_owned(),

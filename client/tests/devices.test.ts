@@ -199,6 +199,5 @@ test("多久以前", () => {
   assert.equal(relativeTime(now - 5_000, now, "en"), "now");
   assert.equal(relativeTime(now - 5 * 60_000, now, "en"), "5 minutes ago");
   assert.equal(relativeTime(now - 26 * 3600_000, now, "en"), "yesterday");
-  assert.equal(relativeTime(now - 3 * 86400_000, now, "zh-CN"), "3天前");
   assert.equal(relativeTime(0, now, "en"), "");
 });

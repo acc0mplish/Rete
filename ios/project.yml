@@ -1,11 +1,11 @@
-# Rete iOS 工程（XcodeGen：`xcodegen generate` 生成 Rete.xcodeproj，见 ../docs/ios.zh-CN.md）
+# Rete iOS project (XcodeGen: `xcodegen generate` produces Rete.xcodeproj; see ../docs/ios.md)
 name: Rete
 options:
   bundleIdPrefix: app.rete
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
-  developmentLanguage: zh-Hans
+  developmentLanguage: en
 
 settings:
   base:
@@ -88,8 +88,8 @@ targets:
         LSSupportsOpeningDocumentsInPlace: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        NSLocalNetworkUsageDescription: "Rete 会尝试在局域网里和对方设备直连，画面和声音不再绕道服务器，延迟更低。"
-        NSMicrophoneUsageDescription: "只在你打开“麦克风”时把声音转发给正在控制的电脑，供那里的会议软件和语音输入使用。"
+        NSLocalNetworkUsageDescription: "Rete tries to connect directly to the other device on the local network, so video and audio skip the relay server for lower latency."
+        NSMicrophoneUsageDescription: "Forwards audio to the computer you are controlling only when you turn on the microphone, for meeting apps and dictation there."
         CFBundleURLTypes:
           - CFBundleURLName: "$(RETE_BUNDLE_ID)"
             CFBundleURLSchemes: [rete]

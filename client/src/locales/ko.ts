@@ -1,5 +1,5 @@
 // Korean strings for M0-25 module-boundary UI. Keys mirror moduleStrings in en.ts.
-// Chinese removal is a separate track; new strings are en source plus ko only.
+// Chinese strings were removed (#39); new strings are en source plus ko only.
 import type { ModuleMsgKey } from "./en.ts";
 
 export const koModuleStrings: Record<ModuleMsgKey, string> = {

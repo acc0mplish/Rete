@@ -51,7 +51,6 @@ final class SessionTests: XCTestCase {
             XCTAssertEqual(tablet.defaultMode, .viewOnly)
         }
         for key in ConnectMode.allCases.map(\.rawValue) + ["control_hint", "extension_short", "menu_more"] {
-            XCTAssertNotNil(L.zhTable[key], key)
             XCTAssertNotNil(L.enTable[key], key)
         }
     }
@@ -80,7 +79,6 @@ final class SessionTests: XCTestCase {
         let keys = SessionTab.allCases.map(\.rawValue) + ["menu_open", "menu_swap_edge", "menu_pointer", "menu_audio",
             "tips_menu", "double_tap_keyboard", "double_tap_keyboard_desc", "g_menu_keyboard"]
         for key in keys {
-            XCTAssertFalse(L.zhTable[key]?.isEmpty ?? true, key)
             XCTAssertFalse(L.enTable[key]?.isEmpty ?? true, key)
         }
     }
@@ -89,7 +87,6 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(L.t("session_safety", "012-345").contains("012-345"))
         for key in ["safety_title", "safety_intro", "safety_peer", "safety_read_peer", "safety_encrypted",
                     "safety_relay", "safety_check", "safety_match", "safety_mismatch", "menu_return"] {
-            XCTAssertFalse(L.zhTable[key]?.isEmpty ?? true, key)
             XCTAssertFalse(L.enTable[key]?.isEmpty ?? true, key)
         }
     }

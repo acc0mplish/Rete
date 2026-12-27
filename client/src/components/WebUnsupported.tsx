@@ -6,7 +6,6 @@
 import { api } from "../lib/api";
 import { useT } from "../lib/i18n";
 import { IconWarn } from "./Icons";
-import { LangSwitch } from "./SettingsView";
 import smoke from "./smoke.webp";
 
 export type Unsupported = "insecure" | "noWebCodecs";
@@ -49,7 +48,6 @@ export function WebUnsupported({ reason }: { reason: Unsupported }) {
                   <p className="card-text">{t("web.unsupported.body")}</p>
                 </>
               )}
-              <LangSwitch />
             </section>
           </div>
         </div>
