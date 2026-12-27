@@ -1,10 +1,12 @@
 # M2 게이트 검증 보고서
 
-**판정 보류.** 2026-12-27 M2-11(#52) 기준 커밋 `95d610d` 및 이 작업의 하네스 변경 기준. 진입 근거와 프로필 단계 정적 동기화를 확인했다. 개명 검사 잔여는 해소했다. 최종 통합 SHA의 CI·산출물·실기기 및 Apple 서명 증거와 제품 결정 확인이 남았다. 판정 기준은 [PRD-3 §16](PRD-3-policy-entitlement.md), [M2-11 수용 기준 및 §2 체크리스트](M2-issues.md)다.
+**판정 보류.** 2026-12-27 M2-11(#52) 및 M2 Epic(#40)의 증거 대조 기준은 `8143dd4`다. 진입 근거, 현재 단계 값, 로컬 이슈 상태를 확인했다. 최종 통합 SHA의 CI·산출물·실기기·Apple 서명 증거와 제품 결정이 남았다. 판정 기준은 [PRD-3 §16](PRD-3-policy-entitlement.md), [M2-11 수용 기준 및 §2 체크리스트](M2-issues.md)다.
 
-## 기준 커밋 CI
+## 선행 CI 및 현재 소스 증거
 
 [`95d610d` CI #1](https://github.com/acc0mplish/Rete/actions/runs/52068228643)에서 Client tests, CI Python tests, CI gates, Rust workspace tests의 성공을 확인했다. 조회 당시 전체 실행 상태는 `queued`였다. 이 기록은 기준 커밋의 증거이며 이후 변경된 코드와 릴리스 서명에 대한 검증은 별도로 필요하다.
+
+`8143dd4`에는 `80272ea`의 Rete 개명 잔여 정리와 `b157c15`의 격리 워크트리 검사 제외가 포함된다. 이 SHA의 CI run·attempt 및 결과는 미확보다. 조직 콘솔 인수 시험이 추가됐으며, M2 게이트의 실행 증거는 별도로 수집해야 한다.
 
 ## 진입 전제
 
@@ -21,7 +23,7 @@
 | ② capability 계약 | **부분.** `e844a50`의 신규 계약 테스트는 모듈 12개·링크 8개 통과 기록이 있다. 당시 모듈 전체 스위트는 lifecycle·entitlement seed 기대값 2건 실패했다. [계약 추적표 §3–5](M2-04-capability-contract-traceability.md) | 최종 SHA에서 양쪽 계약 및 전체 스위트를 재실행한다. PRD-2 §8 전 셀과 Optional 20종의 광고·거부·세션을 통합 런타임 등록 입구에서도 확인하고, Controller Web의 업그레이드 안내를 실제 런타임에서 확인한다. |
 | ③ 리브랜딩 데이터 이주 | **부분.** `6050afe`의 DB·감사 경로, 백업·충돌·롤백 및 fail-closed, 환경변수·도메인 검증 기록이 있다. 이후 `3926be3`에 모듈 소비자 구현이 들어갔다. [이주 보고서 §4·6](M2-07-data-migration-report.md) · [이주 설계](M2-migration-design.md) | 최종 SHA에서 설정·데이터 버전 상승/실패 복원·감사·비활성 모듈·다운그레이드, Windows ACL/서비스 계정, 실제 Docker 볼륨 `--migrate-db`, 설치·업그레이드 후 Rete 경로와 플랫폼 식별자를 확인한다. |
 | ④ macOS 공증·iOS 서명 | **외부 차단·미실행.** `87ae122`로 릴리스 경로를 연결했다. 서명된 패키지와 Apple 검증 결과는 미확보다. [서명 증거 §6–8](M2-10-evidence-report.md) | 승인된 릴리스에서 Developer ID/Hardened Runtime 서명, `codesign --verify --deep --strict`, `spctl --assess --type execute`, 앱·DMG `xcrun stapler validate` 및 깨끗한 Mac 설치·실행을 기록한다. iOS는 서명 IPA, 앱/확장 `codesign -dv`, 양쪽 프로비저닝 `security cms -D`, App Group, export·기기 설치/실행 및 게시 증거를 기록한다. 자격 증명 누락 시 unsigned 게시 차단 결과와 키 자료 비커밋 확인을 남긴다. |
-| ⑤ 식별자 단일 출처 | **로컬 통과, 최종 CI 미확인.** `1b205b4`로 차단 게이트 등록. `client/build-identity.json` 기준 로컬 8개 검사 실패 0, unexpected 0, 게이트 목록 14개를 확인했다. [빌드 식별자](../../client/build-identity.json) · [검사기](../../scripts/ci/check_identity_single_source.py) | 최종 SHA의 14개 게이트와 단일 출처 음성 테스트, 빌드 소비 지점 및 실제 산출물의 ID 대조를 기록한다. 이 작업에서 개명 잔여 0건을 확인했다. |
+| ⑤ 식별자 단일 출처 | **로컬 통과, 최종 CI 미확인.** `1b205b4`로 차단 게이트 등록. `client/build-identity.json` 기준 로컬 8개 검사 실패 0, unexpected 0, 게이트 목록 14개를 확인했다. [빌드 식별자](../../client/build-identity.json) · [검사기](../../scripts/ci/check_identity_single_source.py) | 최종 SHA의 14개 게이트와 단일 출처 음성 테스트, 빌드 소비 지점 및 실제 산출물의 ID 대조를 기록한다. `80272ea`에 개명 잔여 0건 기록이 있다. |
 
 ## 범위와 이슈 대조
 
@@ -55,7 +57,7 @@ D1–D6 및 M1 D7/#35 수락 기록과 개명 전면 집행 결정을 확인했�
 
 ## 실행 및 최종 인계
 
-이번 워크트리의 소규모 검사 결과다. 각 명령 exit 0을 확인했다.
+`80272ea`에 기록된 이전 워크트리의 소규모 검사 결과다. 표의 exit 0은 당시 관측값이다. `8143dd4` 대조는 저장소 정적 확인까지 수행했다.
 
 | 실행 명령 | 관측 결과 |
 |---|---|
@@ -73,3 +75,12 @@ D1–D6 및 M1 D7/#35 수락 기록과 개명 전면 집행 결정을 확인했�
 2. `python3 scripts/ci/run_gates.py --baseline-ref main --out-dir ci-artifacts/gates`로 14개 게이트를 검증한다. 실제 빌드 및 셀별 패키징 매니페스트를 모은 후 `python3 scripts/ci/run_profile_matrix.py --final --root . --artifacts-root <artifacts> --enforce-gate`와 최종 JSON을 보존한다. [CI 게이트 실행 절차](../ci/CI_GATES.md)
 3. `cargo test --workspace`, `cd client && npm test`, `node --test .github/scripts/sign-update.test.mjs`, Android `cd android && ./gradlew testDebugUnitTest -Prete.abis=x86_64`, iOS `cd ios && xcodegen generate && xcodebuild -project Rete.xcodeproj -scheme Rete -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' test` 결과를 남긴다. 기능별 실환경 검사는 위 5개 게이트의 조건을 따른다.
 4. 승인된 릴리스 CI에서 산출물 번들·패키징 매니페스트·업데이트 목록·체크섬과 Apple 공증/서명/설치 증거를 수집한다. `m2`·게이트 이슈와 §7.4 결정 기록을 최종 대조한 후 M2 완료를 판정한다.
+
+## #52 및 #40 종료에 필요한 증거
+
+`8143dd4`의 하네스 스냅샷에서 선행 #41–#51은 `CLOSED`, #52와 #40은 `OPEN`이다. #52에는 최종 SHA의 실행 증거와 미해소 결정 목록을 첨부한다. #40은 [§2 체크리스트와 §4 완료 조건](M2-issues.md)에 따라 진입 전제, 5개 게이트, 범위 완료, 결정 대기 0건 및 #52 통과를 함께 확인한다.
+
+- **코디네이터 · 최종 SHA 검증** — 위 공통 명령, CI run URL·attempt·SHA 및 게이트 로그를 수집한다. 19셀 결과와 필수 12셀의 실제 번들·매니페스트 및 제외 위반 0건, 설치·제거·교체 결과, 실환경 계약·이주 결과, 업데이트 매니페스트·체크섬을 같은 SHA에 연결한다.
+- **macOS · 승인된 릴리스** — Developer ID Application ID와 `.p12`·암호, 공증용 App Store Connect 키·키 ID·issuer ID 또는 Apple ID·앱 전용 암호·팀 ID가 필요하다. 실제 공증 승인, 앱 서명·Gatekeeper·앱/DMG staple 검증, 깨끗한 Mac 설치·실행 결과와 릴리스 run을 확보한다.
+- **iOS · 승인된 릴리스** — Apple 팀 ID, 서명 ID와 `.p12`·암호, 앱·Broadcast 확장 각각의 프로비저닝 프로필과 공통 App Group, 승인된 export 방식이 필요하다. 서명 IPA, 양쪽 서명·프로필 검사, export 로그, 실기기 설치·실행, 릴리스 게시 증거를 확보한다. Apple 스토어 제출 여부와 경로는 제품 결정이다. 자격 증명 이름 및 명령은 [M2-10 §3·§7](M2-10-evidence-report.md)을 따른다.
+- **제품·릴리스 결정** — [§7.4](M2-decision-record.md)의 패키징·설치·단계 선언·모듈 서명/데이터 정책·릴리스 서명 범위를 확정한다. Rete로의 개명은 완료했고 상표·스토어 확인은 유예했다. 확인 증거는 제품·법무 소유로 미제출이다.
