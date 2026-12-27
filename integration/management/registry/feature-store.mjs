@@ -1,4 +1,5 @@
 import { projectFeatures } from './features.mjs'
+import { requireReportWrite } from './report-write.mjs'
 
 export function reconcileFeatures(db) {
   db.exec(`
@@ -81,9 +82,9 @@ export function createFeatureStore(db, devices) {
     },
     write(binding, sequence, features, frontendBuild) {
       if (features === undefined) remove.run(binding)
-      else save.run(binding, sequence, JSON.stringify(features))
+      else requireReportWrite(save.run(binding, sequence, JSON.stringify(features)))
       if (frontendBuild === undefined) removeBuild.run(binding)
-      else saveBuild.run(binding, sequence, JSON.stringify(frontendBuild))
+      else requireReportWrite(saveBuild.run(binding, sequence, JSON.stringify(frontendBuild)))
     },
   }
 }

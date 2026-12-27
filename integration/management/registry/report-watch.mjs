@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { actorHash, isOperationId } from './receipts.mjs'
+import { requireReportWrite } from './report-write.mjs'
 import { fail } from './validation.mjs'
 
 const duration = 900_000
@@ -89,15 +90,20 @@ export function createReportWatch(db) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `)
 
-  function transition(watch, state, now, finishedAt = now, actor = systemActor, sequence = null) {
-    finish.run(state, finishedAt, sequence, watch.ordinal)
-    audit.run(watch.id, watch.generation, watch.binding, watch.operation_id, actor, state, now, sequence)
+  function transition(watch, state, now, finishedAt = now, actor = systemActor, sequence = null,
+    requireWrite = false) {
+    const updated = finish.run(state, finishedAt, sequence, watch.ordinal)
+    if (requireWrite) requireReportWrite(updated)
+    const recorded = audit.run(watch.id, watch.generation, watch.binding, watch.operation_id, actor, state, now, sequence)
+    if (requireWrite) requireReportWrite(recorded)
     return { ...watch, state, finished_at: finishedAt, sequence }
   }
 
-  function settle(watch, now) {
+  function settle(watch, now, requireWrite = false) {
     const projected = timeTransition(watch, now)
-    return projected ? transition(watch, projected.state, now, projected.finished_at) : watch
+    return projected
+      ? transition(watch, projected.state, now, projected.finished_at, systemActor, null, requireWrite)
+      : watch
   }
 
   function current(saved, now) {
@@ -154,9 +160,9 @@ export function createReportWatch(db) {
       return { id: saved.id, generation: saved.generation, revision, watch: project(watch, actor) }
     },
     received(saved, sequence, now) {
-      const watch = current(saved, now)
+      const watch = settle(latest.get(saved.binding), now, true)
       if (watch?.state === 'waiting' && sequence > watch.baseline_sequence) {
-        transition(watch, 'received', now, now, systemActor, sequence)
+        transition(watch, 'received', now, now, systemActor, sequence, true)
       }
     },
     suspended(saved, now) {

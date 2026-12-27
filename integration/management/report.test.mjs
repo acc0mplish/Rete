@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { EventEmitter, once } from 'node:events';
+import { once } from 'node:events';
 import { chmod, link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -54,9 +54,25 @@ test('state is persisted before sending and a failed report consumes its sequenc
     const state = JSON.parse(await readFile(config.state, 'utf8'));
     assert.equal(state.sequence, body.sequence);
     sequences.push(body.sequence);
-    if (body.sequence === 1) throw new Error('Connection lost');
+    await sendReport(url, tls, body, new AbortController().signal, (_target, _options, respond) => {
+      const req = new PassThrough();
+      req.end = () => {
+        const response = Object.assign(new PassThrough(), {
+          statusCode: 200, complete: false,
+          headers: { 'content-type': 'application/json' },
+          headersDistinct: { 'content-type': ['application/json'] },
+          rawHeaders: ['Content-Type', 'application/json'],
+        });
+        respond(response);
+        response.complete = true;
+        response.end(body.sequence === 1 ? '{"accepted":false}' : '{"accepted":true}');
+      };
+      return req;
+    });
   };
-  await assert.rejects(runReporter(config, { once: true, init: true, send }), /Connection lost/);
+  await assert.rejects(runReporter(config, { once: true, init: true, send }));
+  assert.deepEqual(sequences, [1]);
+  assert.equal(JSON.parse(await readFile(config.state, 'utf8')).sequence, 1);
   if (process.getuid) assert.equal((await stat(config.state)).mode & 0o777, 0o600);
   await assert.rejects(runReporter(config, { once: true, init: true, send }), { code: 'EEXIST' });
   await assert.rejects(runReporter({ ...config, generation: 2 }, { once: true, send }), /installation binding/);
@@ -397,32 +413,5 @@ test('unsafe lock files fail before initialization', { skip: !process.getuid }, 
     await assert.rejects(runReporter(config, { once: true, init: true, send: assert.fail }), /Unsafe reporter lock/);
     await assert.rejects(stat(config.state), { code: 'ENOENT' });
     await rm(lock);
-  }
-});
-
-test('HTTPS transport verifies TLS, supplies mTLS material and rejects non-200 responses', async () => {
-  const url = new URL('https://127.0.0.1:9444/api/management/reports');
-  const signal = new AbortController().signal;
-  const body = { id: 'pc1' };
-  const tls = { ca: Buffer.from('ca'), cert: Buffer.from('cert'), key: Buffer.from('key') };
-  for (const statusCode of [200, 403]) {
-    const pending = sendReport(url, tls, body, signal, (target, options, respond) => {
-      assert.equal(target, url);
-      assert.equal(options.method, 'POST');
-      assert.equal(options.rejectUnauthorized, true);
-      for (const [name, value] of Object.entries(tls)) assert.equal(options[name], value);
-      const req = new EventEmitter();
-      req.end = (payload) => {
-        assert.equal(payload, JSON.stringify(body));
-        assert.equal(options.headers['Content-Length'], Buffer.byteLength(payload));
-        const response = new PassThrough();
-        response.statusCode = statusCode;
-        respond(response);
-        response.end();
-      };
-      return req;
-    });
-    if (statusCode === 200) await pending;
-    else await assert.rejects(pending, /HTTP 403/);
   }
 });

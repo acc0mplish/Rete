@@ -1,14 +1,16 @@
 import { randomInt, randomUUID, X509Certificate } from 'node:crypto';
 import { closeSync, constants, lstatSync, openSync } from 'node:fs';
 import { link, lstat, open, readFile, rename, unlink } from 'node:fs/promises';
-import { request } from 'node:https';
 import { isAbsolute, dirname, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { readFrontendBuild } from './build-manifest.mjs';
 import { probePlatform, validatePreflightProbe } from './probe-platform.mjs';
+import { sendReport } from './report-ack.mjs';
 import { sendReadiness } from './report-readiness.mjs';
 import { validFeatures } from './registry/features.mjs';
+
+export { sendReport };
 
 const reportPath = '/api/management/reports';
 const platforms = { win32: 'windows', darwin: 'macos', linux: 'linux' };
@@ -93,29 +95,6 @@ async function saveSequence(path, state, init) {
       if (error.code !== 'ENOENT') throw error;
     });
   }
-}
-
-export function sendReport(url, tls, body, signal, httpsRequest = request) {
-  const payload = JSON.stringify(body);
-  return new Promise((done, reject) => {
-    const req = httpsRequest(url, {
-      ...tls,
-      method: 'POST',
-      agent: false,
-      rejectUnauthorized: true,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
-    }, (res) => {
-      res.on('error', reject);
-      res.on('end', () => {
-        if (res.statusCode === 200) done();
-        else reject(new Error(`Report rejected (HTTP ${res.statusCode})`));
-      });
-      res.resume();
-    });
-    req.on('error', reject);
-    req.end(payload);
-  });
 }
 
 function validateStateDirectory(path) {
@@ -223,9 +202,9 @@ export async function runReporter(config, {
         if (signal.aborted) break;
         await send(url, tls, body, signal);
       } catch (error) {
-        if (signal.aborted) break;
         if (once) throw error;
         onError(error);
+        if (signal.aborted) break;
       }
       if (once || signal.aborted) break;
       try {
@@ -259,10 +238,14 @@ async function main() {
     }
     await runReporter(await readJson(config), {
       once, init, signal: controller.signal,
-      onError: () => console.error('보고 전송 실패. 다음 주기에 재시도합니다.'),
+      onError: () => console.error(controller.signal.aborted
+        ? '보고 전송 취소. 순번은 --check로 대조할 수 있습니다.'
+        : '보고 수락 확인 불가. --check로 순번을 대조할 수 있습니다. 다음 주기에는 새 순번을 사용합니다.'),
     });
   } catch {
-    console.error('보고 실행 실패. 설정, TLS 및 상태를 확인하세요.');
+    console.error(controller.signal.aborted
+      ? '보고 실행 취소. 순번은 --check로 대조할 수 있습니다.'
+      : '보고 실행 실패. 설정, TLS 및 상태를 확인하세요. 순번은 --check로 대조할 수 있습니다.');
     console.error('사용법: node report.mjs CONFIG [--once [--init] | --foreground | --check]');
     process.exitCode = 1;
   } finally {

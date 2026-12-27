@@ -1,3 +1,5 @@
+import { requireReportWrite } from './report-write.mjs'
+
 export const reportDelayMs = 180_000
 
 export function reconcileReportRecovery(db) {
@@ -81,8 +83,8 @@ export function createReportRecovery(db, outages) {
           confirmedAt = evidence.confirmedAt ?? receivedAt
         }
       }
-      save.run(saved.binding, saved.report_control_revision ?? 0, generation, sequence, receivedAt,
-        previousAt, firstAt, confirmedAt)
+      requireReportWrite(save.run(saved.binding, saved.report_control_revision ?? 0, generation, sequence, receivedAt,
+        previousAt, firstAt, confirmedAt))
     },
     remove(binding) {
       remove.run(binding)

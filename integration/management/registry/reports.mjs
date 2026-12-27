@@ -1,3 +1,4 @@
+import { requireReportWrite } from './report-write.mjs'
 import { validateReport } from './validation.mjs'
 
 const historyLimit = 20
@@ -14,9 +15,11 @@ function createHistoryWriter(db) {
       ORDER BY sequence DESC LIMIT 1 OFFSET ?
     )
   `)
+  const overflow = db.prepare('SELECT 1 FROM report_history WHERE binding = ? LIMIT 1 OFFSET ?')
   return (binding, sequence, receivedAt, os, version) => {
-    insert.run(binding, sequence, receivedAt, os, version)
+    requireReportWrite(insert.run(binding, sequence, receivedAt, os, version))
     prune.run(binding, binding, historyLimit - 1)
+    if (overflow.get(binding, historyLimit)) throw new Error('Report history limit exceeded')
   }
 }
 

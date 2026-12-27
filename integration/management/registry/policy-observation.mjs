@@ -1,3 +1,5 @@
+import { requireReportWrite } from './report-write.mjs'
+
 const modules = ['terminal', 'clipboard.text-image']
 const fields = ['version', 'local', 'effective']
 
@@ -59,7 +61,7 @@ export function createPolicyObservations(db) {
   return {
     write(binding, sequence, observation) {
       if (observation === undefined) remove.run(binding)
-      else save.run(binding, sequence, JSON.stringify(observation))
+      else requireReportWrite(save.run(binding, sequence, JSON.stringify(observation)))
     },
     readMany(ids, module) {
       if (ids.length === 0) return new Map()

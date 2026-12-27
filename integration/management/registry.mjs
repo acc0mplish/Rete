@@ -31,6 +31,7 @@ import { createReportControl, reconcileReportControl } from './registry/report-c
 import { createReportRecovery, reconcileReportRecovery } from './registry/report-recovery.mjs'
 import { createReportWatch, reconcileReportWatch } from './registry/report-watch.mjs'
 import { createReportWatchAudit, reconcileReportWatchAudit } from './registry/report-watch-audit.mjs'
+import { requireReportWrite } from './registry/report-write.mjs'
 import { createReports, reconcileReports } from './registry/reports.mjs'
 import { createRetiredReader } from './registry/retired.mjs'
 import { createReviews, reconcileReviews } from './registry/reviews.mjs'
@@ -529,7 +530,7 @@ export function createRegistry(config) {
           if (body.sequence <= saved.sequence) fail(409, 'invalid-sequence')
           const { binding } = saved
           const receivedAt = new Date().toISOString()
-          updateReport.run(body.sequence, body.os, body.version, receivedAt, body.id)
+          requireReportWrite(updateReport.run(body.sequence, body.os, body.version, receivedAt, body.id))
           reports.write(binding, body.sequence, receivedAt, body.os, body.version)
           features.write(binding, body.sequence, Object.hasOwn(body, 'features') ? body.features : undefined,
             Object.hasOwn(body, 'frontendBuild') ? body.frontendBuild : undefined)

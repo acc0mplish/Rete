@@ -1,3 +1,5 @@
+import { requireReportWrite } from './report-write.mjs'
+
 export function reconcilePreflight(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS report_preflight (
@@ -37,7 +39,7 @@ export function createPreflightStore(db) {
     },
     write(binding, sequence, preflight) {
       if (preflight === undefined) remove.run(binding)
-      else save.run(binding, sequence, JSON.stringify(preflight))
+      else requireReportWrite(save.run(binding, sequence, JSON.stringify(preflight)))
     },
   }
 }
