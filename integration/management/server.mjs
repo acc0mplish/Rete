@@ -124,9 +124,15 @@ function browserRoutes(auth, registry, ui, origin) {
       if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
       authorizedMember(auth, registry, req, true);
       if (req.url !== path) return rejectRequest(res, 400, 'invalid-preview');
+      const observation = req.headersDistinct['x-rete-policy-observation'];
+      if (observation !== undefined && (observation.length !== 1 || observation[0] !== '1')) {
+        return rejectRequest(res, 400, 'invalid-preview');
+      }
       const body = await policyPreviewBody(req);
       const member = authorizedMember(auth, registry, req, true);
-      return json(res, 200, registry.previewPolicy(member, body));
+      return json(res, 200, observation
+        ? registry.previewPolicy(member, body, true)
+        : registry.previewPolicy(member, body));
     }
     if (req.method === 'POST' && path === `${API}/assignments`) {
       if (params.size || req.url !== path) return rejectRequest(res, 400, 'invalid-assignment');

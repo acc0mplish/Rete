@@ -126,7 +126,13 @@ test('report body validation enforces the schema and caps chunked input', async 
     session: 'wayland', capture: 'approval-required', input: 'unknown',
   };
   for (const body of [report, featuredReport, { ...report, frontendBuild }]) {
-    const checkedReport = { ...body, preflight };
+    const checkedReport = {
+      ...body, preflight,
+      policyObservation: {
+        terminal: { version: 1, local: 'allow', effective: 'approval_required' },
+        'clipboard.text-image': { version: 2, local: 'deny', effective: 'deny' },
+      },
+    };
     assert.deepEqual(await parse(Buffer.from(JSON.stringify(checkedReport))), checkedReport);
   }
   for (const profile of ['full', 'controller', 'agent']) {
@@ -134,6 +140,8 @@ test('report body validation enforces the schema and caps chunked input', async 
     assert.deepEqual(await parse(Buffer.from(JSON.stringify(buildReport))), buildReport);
   }
   for (const body of [
+    { ...report, policyObservation: {} },
+    { ...report, policyObservation: { terminal: { version: 1, local: 'deny', effective: 'allow' } } },
     { ...report, sequence: 0 }, { ...report, os: 'unknown' }, { ...report, ip: 'private' },
     { ...report, features: null }, { ...report, features: { ...features, modules: {} } },
     { ...featuredReport, ip: 'private' }, { ...featuredReport, version: undefined },
@@ -353,11 +361,15 @@ test('HTTPS console and mTLS report listeners enforce distinct boundaries', asyn
   expectError(await send(report, { path: `${API}/me` }), 404, 'not-found');
   expectError(await send({ ...report, sequence: 0 }), 400, 'invalid-report');
   expectError(await send({ ...report, hostname: 'private' }), 400, 'invalid-report');
+  expectError(await send({ ...report, policyObservation: { terminal: 'allow' } }), 400, 'invalid-report');
   expectError(await send({ ...report, version: 'x'.repeat(4100) }), 413, 'body-too-large');
-  const accepted = await send(report, {}, { 'X-Certificate-Fingerprint': 'forged' });
+  const observed = {
+    ...report, policyObservation: { terminal: { version: 1, local: 'allow', effective: 'deny' } },
+  };
+  const accepted = await send(observed, {}, { 'X-Certificate-Fingerprint': 'forged' });
   assert.equal(accepted.status, 200);
   assert.deepEqual(JSON.parse(accepted.body), { accepted: true });
-  assert.deepEqual(reports, [{ identity: fingerprint, body: report }]);
+  assert.deepEqual(reports, [{ identity: fingerprint, body: observed }]);
 });
 
 test('retired HTTPS route forwards only valid queries from scoped administrators', async t => {
@@ -597,8 +609,17 @@ test('policy preview HTTPS POST checks access before and after reading bounded J
   };
   let remaining = Infinity;
   let failure;
-  const previewPolicy = t.mock.fn(() => {
+  const previewPolicy = t.mock.fn((_member, _draft, includeObservation) => {
     if (failure) throw Object.assign(new Error(), failure);
+    if (includeObservation) {
+      return {
+        ...preview,
+        items: [{
+          ...preview.items[0], local: 'allow', effective: 'deny',
+          observation: { version: 1, receivedAt: '2026-01-01T00:00:00.000Z' },
+        }],
+      };
+    }
     return preview;
   });
   const server = await startServer(config, {
@@ -642,6 +663,18 @@ test('policy preview HTTPS POST checks access before and after reading bounded J
   assert.equal(result.status, 200);
   assert.deepEqual(JSON.parse(result.body), preview);
   assert.deepEqual(previewPolicy.mock.calls[0].arguments, [admin, draft]);
+  const observationHeader = 'X-Rete-Policy-Observation';
+  for (const value of ['', '0', '01', '1, 1', ['1', '1'], ['1', '0']]) {
+    expectError(await send({ [observationHeader]: value }), 400, 'invalid-preview');
+  }
+  assert.equal(previewPolicy.mock.callCount(), 1);
+  const optedIn = await send({ [observationHeader]: '1' });
+  assert.equal(optedIn.status, 200);
+  assert.deepEqual(previewPolicy.mock.calls[1].arguments, [admin, draft, true]);
+  assert.deepEqual(JSON.parse(optedIn.body).items[0], {
+    ...preview.items[0], local: 'allow', effective: 'deny',
+    observation: { version: 1, receivedAt: '2026-01-01T00:00:00.000Z' },
+  });
   for (const [status, code] of [[400, 'invalid-preview'], [404, 'not-found'], [409, 'stale-preview']]) {
     failure = { status, code };
     expectError(await send(), status, code);

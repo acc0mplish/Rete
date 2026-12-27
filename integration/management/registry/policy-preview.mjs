@@ -35,7 +35,7 @@ function targetIds(body) {
   return [...ids]
 }
 
-export function previewPolicy({ admin, revision }, body, readTargets) {
+export function previewPolicy({ admin, revision }, body, readTargets, readObservations) {
   if (!admin) fail(403, 'forbidden')
   const ids = targetIds(body)
   const current = readTargets(ids)
@@ -48,15 +48,20 @@ export function previewPolicy({ admin, revision }, body, readTargets) {
   if ((group && !ids.some(id => current.get(id).groupId === group.id)) ||
       (device && !current.has(device.id))) invalid()
 
+  const eligible = readObservations ? ids.filter(id => current.get(id).observationEligible) : []
+  const observations = eligible.length ? readObservations(eligible, module) : null
   const items = ids.map(id => {
     const { generation, groupId } = current.get(id)
     const groupAction = group?.id === groupId ? group.action : null
     const deviceAction = device?.id === id ? device.action : null
     const candidates = new Set([organization, groupAction, deviceAction].filter(action => action !== null))
+    const observed = observations?.get(id)
     return {
       id, generation, groupId, organization, group: groupAction, device: deviceAction,
       proposed: actions.find(action => candidates.has(action)),
-      conflict: candidates.size > 1, local: 'unknown', effective: 'unknown',
+      conflict: candidates.size > 1,
+      local: observed?.local ?? 'unknown', effective: observed?.effective ?? 'unknown',
+      ...(observed && { observation: { version: observed.version, receivedAt: observed.receivedAt } }),
     }
   })
   return { scopeRevision: revision, module, items }

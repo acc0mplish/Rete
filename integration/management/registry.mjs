@@ -5,6 +5,7 @@ import { createEnrollmentReader, readEnrollmentBindings, reconcileEnrollment } f
 import { createFeatureStore, reconcileFeatures } from './registry/feature-store.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
+import { createPolicyObservations, reconcilePolicyObservations } from './registry/policy-observation.mjs'
 import { previewPolicy } from './registry/policy-preview.mjs'
 import { createPreflightStore, reconcilePreflight } from './registry/preflight-store.mjs'
 import { reconcileReceipts } from './registry/receipts.mjs'
@@ -108,6 +109,7 @@ function reconcile(db, config, sites, outages) {
     reconcilePreflight(db)
     reconcileReceipts(db)
     reconcileReports(db)
+    reconcilePolicyObservations(db)
     reconcileReportControl(db)
     reconcileReviews(db, sites, outages)
   })
@@ -162,6 +164,7 @@ export function createRegistry(config) {
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
     const assignments = createAssignments(db, startup, devices, findActive)
     const reports = createReports(db)
+    const policyObservations = createPolicyObservations(db)
     const reportControl = createReportControl(db, startup)
     const features = createFeatureStore(db, devices)
     const preflight = createPreflightStore(db)
@@ -275,19 +278,22 @@ export function createRegistry(config) {
       assign(member, body, operationId) {
         return transaction(db, () => assignments.assign(scope(member), body, operationId))
       },
-      previewPolicy(member, body) {
+      previewPolicy(member, body, includeObservation = false) {
         return transaction(db, () => {
           const access = scope(member)
           return previewPolicy(access, body, ids => {
             const scoped = findPreviewTargets.all(JSON.stringify(ids))
               .filter(saved => inScope(saved, access.allowed))
             const metadata = assignments.projectScoped(scoped.map(saved => saved.id), true)
+            const asOf = includeObservation ? new Date().toISOString() : null
             return new Map(scoped.map(saved => [saved.id, {
               generation: saved.generation,
               groupId: metadata.get(saved.id).group?.id ?? null,
               editVersion: metadata.get(saved.id).editVersion,
+              observationEligible: asOf !== null && !saved.report_suspended &&
+                !outages.has(saved.site) && reportState(saved, asOf) === 'normal',
             }]))
-          })
+          }, includeObservation ? policyObservations.readMany : undefined)
         }, 'BEGIN')
       },
       receipt(member, operationId) {
@@ -326,6 +332,8 @@ export function createRegistry(config) {
           features.write(binding, body.sequence, Object.hasOwn(body, 'features') ? body.features : undefined,
             Object.hasOwn(body, 'frontendBuild') ? body.frontendBuild : undefined)
           preflight.write(binding, body.sequence, Object.hasOwn(body, 'preflight') ? body.preflight : undefined)
+          policyObservations.write(binding, body.sequence,
+            Object.hasOwn(body, 'policyObservation') ? body.policyObservation : undefined)
           return { accepted: true }
         })
       },

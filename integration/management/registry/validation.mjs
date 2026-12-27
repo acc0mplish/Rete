@@ -1,4 +1,5 @@
 import { validFeatures } from './features.mjs'
+import { validPolicyObservation } from './policy-observation.mjs'
 import { validPreflight } from './preflight.mjs'
 
 const idPattern = /^[A-Za-z0-9_-]{1,64}$/
@@ -62,11 +63,15 @@ export function validReportEvidence(body) {
   const hasFeatures = Object.hasOwn(body, 'features')
   const hasFrontendBuild = Object.hasOwn(body, 'frontendBuild')
   const hasPreflight = Object.hasOwn(body, 'preflight')
+  const hasPolicyObservation = Object.hasOwn(body, 'policyObservation')
+  const extraFields = Number(hasFeatures) + Number(hasFrontendBuild) +
+    Number(hasPreflight) + Number(hasPolicyObservation)
   return !(hasFeatures && hasFrontendBuild) &&
-    Reflect.ownKeys(body).length === reportFields.length + Number(hasFeatures) + Number(hasFrontendBuild) + Number(hasPreflight) &&
+    Reflect.ownKeys(body).length === reportFields.length + extraFields &&
     (!hasFeatures || validFeatures(body.features)) &&
     (!hasFrontendBuild || validFrontendBuild(body.frontendBuild)) &&
-    (!hasPreflight || validPreflight(body.os, body.preflight))
+    (!hasPreflight || validPreflight(body.os, body.preflight)) &&
+    (!hasPolicyObservation || validPolicyObservation(body.policyObservation))
 }
 
 export function validateReport(body) {

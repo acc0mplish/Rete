@@ -21,10 +21,12 @@ function fixture(t, count = 2) {
     id: `pc${index + 1}`, name: 'Office', site: index === 1 ? 's2' : 's1',
     generation: index + 1, fingerprint: index.toString(16).padStart(64, '0'),
   }))
-  const registry = createRegistry({
+  const open = overrides => createRegistry({
     db, devices, members: [admin, viewer], organization: { id: 'org', label: 'Organization' },
     sites: [{ id: 's1', label: 'Seoul' }, { id: 's2', label: 'Busan' }],
+    ...overrides,
   })
+  const registry = open()
   t.after(() => registry.close())
   const detail = id => registry.detail(admin, id).device
   const target = id => ({ id, editVersion: detail(id).editVersion })
@@ -33,8 +35,54 @@ function fixture(t, count = 2) {
   const draft = (ids = ['pc1']) => ({
     module: 'terminal', organization: 'allow', group: null, device: null, targets: ids.map(target),
   })
-  return { registry, db, devices, detail, assignGroup, draft }
+  return { registry, db, devices, detail, assignGroup, draft, open }
 }
+
+test('preview exposes only fresh, selected-module observations for opted-in administrators', t => {
+  const { registry, db, devices: [device], detail, draft, open } = fixture(t)
+  const report = { id: device.id, generation: device.generation, sequence: 1, os: 'linux', version: '1.2.3' }
+  const observed = { version: 2, local: 'allow', effective: 'approval_required' }
+  registry.report(device.fingerprint, { ...report, policyObservation: { terminal: observed } })
+  const receivedAt = detail(device.id).lastReportAt
+  const body = draft([device.id, 'pc2'])
+  const legacy = registry.previewPolicy(admin, body)
+  assert.equal(legacy.items[0].local, 'unknown')
+  assert.equal(legacy.items[0].effective, 'unknown')
+  assert.equal(Object.hasOwn(legacy.items[0], 'observation'), false)
+  assert.deepEqual(registry.previewPolicy(admin, body, true), {
+    ...legacy,
+    items: [{
+      ...legacy.items[0], local: observed.local, effective: observed.effective,
+      observation: { version: observed.version, receivedAt },
+    }, legacy.items[1]],
+  })
+  const otherModule = { ...body, module: 'clipboard.text-image' }
+  assert.deepEqual(registry.previewPolicy(admin, otherModule, true), registry.previewPolicy(admin, otherModule))
+  assert.throws(() => registry.previewPolicy(viewer, body, true), { status: 403, code: 'forbidden' })
+
+  const outage = open({ collectionOutages: [{ site: device.site, lastConfirmedAt: receivedAt }] })
+  t.after(() => outage.close())
+  const outageBody = {
+    ...body, targets: body.targets.map(({ id }) => ({ id, editVersion: outage.detail(admin, id).device.editVersion })),
+  }
+  assert.equal(outage.detail(admin, device.id).device.reportState, 'normal')
+  assert.deepEqual(outage.previewPolicy(admin, outageBody, true), outage.previewPolicy(admin, outageBody))
+
+  const suspended = registry.controlReport(admin, device.id, {
+    action: 'suspend', revision: detail(device.id).reportControl.revision,
+  })
+  assert.deepEqual(registry.previewPolicy(admin, body, true), legacy)
+  registry.controlReport(admin, device.id, { action: 'resume', revision: suspended.revision })
+  const writer = new DatabaseSync(db)
+  t.after(() => writer.close())
+  writer.prepare('UPDATE installation SET received_at = ? WHERE id = ?')
+    .run(new Date(Date.parse(receivedAt) - 181_000).toISOString(), device.id)
+  assert.equal(detail(device.id).reportState, 'delayed')
+  assert.deepEqual(registry.previewPolicy(admin, body, true), legacy)
+
+  registry.report(device.fingerprint, { ...report, sequence: 2 })
+  assert.deepEqual(registry.previewPolicy(admin, body, true), legacy)
+})
 
 test('preview preserves order and matches exceptions by current site-specific group and installation ID', t => {
   const { registry, db, detail, assignGroup, draft } = fixture(t, 3)

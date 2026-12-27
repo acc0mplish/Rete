@@ -40,9 +40,14 @@ test("policy preview posts the scoped draft and validates every response row", a
     ...fetchOptions, method: "POST", referrerPolicy: "strict-origin", signal: request.signal,
     headers: {
       Accept: "application/json", "Content-Type": "application/json", "X-Rete-Scope-Revision": request.scopeRevision,
+      "X-Rete-Policy-Observation": "1",
     },
     body: JSON.stringify(policyDraft),
   }]);
+  const observation = { version: 2, receivedAt: "2026-12-27T00:00:00.000Z" };
+  const observed = { ...first, local: "allow", effective: "approval_required", observation };
+  body = { ...preview, items: [observed, second] };
+  assert.deepEqual(await inventory.previewPolicy!(policyDraft, request), { ok: true, data: body });
   for (body of [
     null, { ...preview, scopeRevision: "old" }, { ...preview, module: "clipboard.text-image" },
     { ...preview, items: [second, first] }, { ...preview, items: [first, first] }, { ...preview, items: [first] },
@@ -50,7 +55,17 @@ test("policy preview posts the scoped draft and validates every response row", a
       { generation: 0 }, { generation: 1.5 }, { groupId: "invalid" }, { organization: "deny" },
       { group: null }, { device: null }, { proposed: "approval_required" }, { conflict: false },
       { local: "allow" }, { effective: "deny" }, { realPolicy: "deny" },
+      { observation }, { local: "allow", effective: "deny" },
     ].map(change => ({ ...preview, items: [{ ...first, ...change }, second] })),
+    ...[
+      { local: "deny" }, { local: "unknown" }, { effective: "unknown" }, { effective: "approve" },
+      ...[
+        { version: 0 }, { version: -1 }, { version: 1.5 }, { version: Number.MAX_SAFE_INTEGER + 1 },
+        { version: "2" }, { receivedAt: "2026-02-30T00:00:00Z" },
+        { receivedAt: "2026-12-27T00:00:00+00:00" }, { extra: true },
+      ].map(change => ({ observation: { ...observation, ...change } })),
+      { observation: null },
+    ].map(change => ({ ...preview, items: [{ ...observed, ...change }, second] })),
     { ...preview, items: [first, { ...second, group: "approval_required" }] },
     { ...preview, items: [{ ...first, groupId: null, group: null }, second] },
   ]) {

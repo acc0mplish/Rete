@@ -199,6 +199,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
         headers: {
           Accept: "application/json", "Content-Type": "application/json",
           "X-Rete-Scope-Revision": scopeRevision,
+          "X-Rete-Policy-Observation": "1",
         },
         body: JSON.stringify(body),
       });

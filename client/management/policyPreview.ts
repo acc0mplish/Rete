@@ -4,10 +4,32 @@ import type {
 
 const GROUP_ID = /^[0-9a-f]{64}$/;
 const ACTIONS = ["deny", "approval_required", "allow"] as const satisfies readonly PolicyAction[];
+const ITEM_KEYS = [
+  "id", "generation", "groupId", "organization", "group", "device", "proposed", "conflict", "local", "effective",
+];
+const OBSERVED_ITEM_KEYS = [...ITEM_KEYS, "observation"];
 
 function hasKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) &&
     Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+}
+
+function validObservation(item: Record<string, unknown>): boolean {
+  if (!Object.hasOwn(item, "observation")) return item.local === "unknown" && item.effective === "unknown";
+  const observation = item.observation;
+  if ((item.local !== "allow" && item.local !== "deny") ||
+      !ACTIONS.some(action => action === item.effective) ||
+      (item.local === "deny" && item.effective !== "deny") ||
+      !hasKeys(observation, ["version", "receivedAt"]) ||
+      typeof observation.version !== "number" ||
+      !Number.isSafeInteger(observation.version) || observation.version < 1) return false;
+
+  const receivedAt = observation.receivedAt;
+  if (typeof receivedAt !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(receivedAt)) return false;
+  const time = Date.parse(receivedAt);
+  return Number.isFinite(time) &&
+    new Date(time).toISOString() === (receivedAt.includes(".") ? receivedAt : receivedAt.replace("Z", ".000Z"));
 }
 
 export function validPolicyPreview(
@@ -22,12 +44,11 @@ export function validPolicyPreview(
   let matchedGroup = false;
   let matchedDevice = false;
   for (const [index, item] of data.items.entries()) {
-    if (!hasKeys(item, [
-      "id", "generation", "groupId", "organization", "group", "device", "proposed", "conflict", "local", "effective",
-    ]) || typeof item.id !== "string" || item.id !== draft.targets[index].id || seen.has(item.id) ||
+    if ((!hasKeys(item, ITEM_KEYS) && !hasKeys(item, OBSERVED_ITEM_KEYS)) ||
+        typeof item.id !== "string" || item.id !== draft.targets[index].id || seen.has(item.id) ||
         typeof item.generation !== "number" || !Number.isSafeInteger(item.generation) || item.generation < 1 ||
         (item.groupId !== null && (typeof item.groupId !== "string" || !GROUP_ID.test(item.groupId))) ||
-        item.organization !== draft.organization || item.local !== "unknown" || item.effective !== "unknown") {
+        item.organization !== draft.organization || !validObservation(item)) {
       return false;
     }
     seen.add(item.id);
