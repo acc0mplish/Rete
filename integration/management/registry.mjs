@@ -477,8 +477,8 @@ export function createRegistry(config) {
           return result
         })
       },
-      siteReviewQueue(member, params) {
-        return transaction(db, () => reviews.queue(scope(member), params), 'BEGIN')
+      siteReviewQueue(member, params, includeChanges) {
+        return transaction(db, () => reviews.queue(scope(member), params, includeChanges), 'BEGIN')
       },
       siteReview(member, siteId) {
         return transaction(db, () => reviews.read(scope(member), siteId), 'BEGIN')

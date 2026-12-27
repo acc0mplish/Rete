@@ -718,6 +718,7 @@ export interface SiteReviewQueueItem {
   readonly cause: SiteDiagnostic["cause"];
   readonly affected: number;
   readonly status: SiteReviewQueueStatus;
+  readonly changeRevision?: string;
 }
 
 export interface SiteReviewQueuePage {
@@ -1164,6 +1165,7 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   getSiteReviewQueue?(request: {
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;
+    readonly includeChanges?: boolean;
   }): Promise<InventoryResult<SiteReviewQueuePage>>;
   reviewSite?(siteId: string, body: { action: "acknowledge" | "claim"; revision: string },
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<SiteReviewResult>;

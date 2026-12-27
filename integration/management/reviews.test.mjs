@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -219,6 +220,8 @@ for (const collectionOutages of [[], outage]) {
 }
 
 const queue = (registry, member = admin) => registry.siteReviewQueue(member, new URLSearchParams())
+const queueWithChanges = (registry, member = admin) =>
+  registry.siteReviewQueue(member, new URLSearchParams(), true)
 const queueRow = (siteId, status, cause = 'report-delay', affected = 1) =>
   ({ siteId, cause, affected, status })
 
@@ -261,6 +264,12 @@ test('review queue exposes only current diagnostics in status, cause, count and 
   assert.deepEqual(queue(registry, other).items, [
     ...common, queueRow('d', 'mine', 'collection-outage'), queueRow('c', 'other', 'report-delay', 2),
   ])
+  const watched = queueWithChanges(registry)
+  assert.equal(watched.scopeRevision, result.scopeRevision)
+  assert.deepEqual(watched.items.map(({ changeRevision, ...row }) => {
+    assert.match(changeRevision, /^[0-9a-f]{64}$/)
+    return row
+  }), result.items)
   assert.ok(result.items.length <= session.scope.sites.length)
   const allowed = new Set(session.scope.sites.map(({ id }) => id))
   assert.ok(result.items.every(({ siteId }) => allowed.has(siteId)))
@@ -273,6 +282,42 @@ test('review queue exposes only current diagnostics in status, cause, count and 
   assert.throws(() => queue(registry, { ...viewer, role: 'admin' }), { status: 403, code: 'forbidden' })
   assert.throws(() => queue(registry, { ...other, subject: 'imposter' }), { status: 403, code: 'no-membership' })
   assert.deepEqual(snapshot(), before)
+})
+
+test('queue change revision tracks same-count evidence changes independently of review actions', t => {
+  const fleet = fixture(t)
+  const registry = fleet.open()
+  const ageReport = device => fleet.inspect(db => db.prepare(
+    'UPDATE installation SET received_at = ? WHERE id = ?',
+  ).run('2020-01-01T00:00:00.000Z', device.id))
+  report(registry, devices[0], 1)
+  const initial = queueWithChanges(registry)
+  const [row] = initial.items
+  const detail = read(registry)
+  const acknowledged = write(registry, admin, 'acknowledge', detail)
+  const basis = fleet.inspect(db => db.prepare('SELECT basis FROM site_review').get().basis)
+  const expected = createHash('sha256').update(JSON.stringify([initial.scopeRevision, basis])).digest('hex')
+  assert.deepEqual(row, { ...queueRow('a', 'new'), changeRevision: expected })
+  assert.notEqual(row.changeRevision, detail.revision)
+  assert.deepEqual(queueWithChanges(registry).items, [{ ...row, status: 'unclaimed' }])
+  write(registry, admin, 'claim', acknowledged)
+  assert.deepEqual(queueWithChanges(registry).items, [{ ...row, status: 'mine' }])
+  assert.notEqual(queueWithChanges(registry, other).items[0].changeRevision, expected)
+  assert.throws(() => queueWithChanges(registry, viewer), { status: 403, code: 'forbidden' })
+
+  ageReport(devices[0])
+  report(registry, devices[1], 1)
+  const { items: [replacement], scopeRevision } = queueWithChanges(registry)
+  assert.equal(scopeRevision, initial.scopeRevision)
+  const { changeRevision, ...rest } = replacement
+  assert.deepEqual(rest, queueRow('a', 'new'))
+  assert.notEqual(changeRevision, expected)
+
+  report(registry, devices[0], 2)
+  ageReport(devices[0])
+  const { changeRevision: updated, ...sameRow } = queueWithChanges(registry).items[0]
+  assert.deepEqual(sameRow, rest)
+  assert.notEqual(updated, changeRevision)
 })
 
 test('queue orders new collection outages before larger report delays and tracks outage generation', t => {
@@ -380,6 +425,9 @@ test('review queue SQLite plan searches assignment by site and looks up installa
   assert.equal(fullReads.length, 1)
   assert.equal(fullReads[0].mock.callCount(), 1)
   assert.deepEqual(lookups[0].read.mock.calls.map(call => call.arguments), [['a'], ['b']])
+  assert.equal(queueWithChanges(registry).items.length, 1)
+  assert.deepEqual(lookups[0].read.mock.calls.map(call => call.arguments), [['a'], ['b'], ['a'], ['b']])
+  assert.equal(fullReads[0].mock.callCount(), 1)
   fleet.inspect(db => {
     const index = db.prepare('PRAGMA index_info(assignment_site_id)').all()
     assert.deepEqual(index.map(column => column.name), ['site', 'id'])

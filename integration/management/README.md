@@ -256,6 +256,12 @@ node integration/management/report.mjs "$TEST_DIR/report.json" --check
 - `suspended`이면 관리자에게 수신 재개 여부를 확인한다. 이 상태와 `behind`도 점검 성공이다. `hasReport`는 현 결속의 보고 수신 여부다. `collectionOutage`는 별도 사업장 수집 장애이므로 참이면 수집 상태를 확인한다.
 - 점검은 상태 파일이나 잠금을 생성하지 않고 보고·기능 탐색·재시도를 실행하지 않는다. 이전 세대의 상태는 거부한다. 결과는 조회 시점 기준이며 이후 실제 보고에서 인증서 결속, 수신 정지, 순번을 다시 검사한다.
 
+### 미확인 사업장 대기열 변경 조회
+
+관리자 세션과 현재 `X-Rete-Scope-Revision`으로 `GET /api/management/site-review-queue`를 호출한다. 쿼리와 본문은 허용되지 않는다. `X-Rete-Queue-Changes: 1`을 한 번 보내면 모든 행에 64자 소문자 16진수 `changeRevision`이 포함된다. 중복 헤더나 다른 값은 `400 invalid-query`다.
+
+`changeRevision`은 같은 범위 안에서 영향 기기나 진단 근거가 달라졌는지 비교하는 값이다. 장애 확인이나 인수는 상태만 바꾸며, 상세 쓰기에는 상세 API의 `revision`을 사용한다.
+
 ### 그룹 한정 서비스 조회 필터
 
 서비스 읽기 토큰은 표준 입력으로 전달한다. 아래 CLI는 모두 `--origin https://console.localhost:9443`과 절대 경로의 `--ca`를 요구한다.

@@ -67,7 +67,7 @@ test("only supported organization administrators see the initially closed queue"
   }), "");
   const html = render(props);
   assert.match(html, /data-testid="review-queue-toggle"[^>]*aria-expanded="false"/);
-  assert.doesNotMatch(html, /review-queue-(refresh|row)/);
+  assert.doesNotMatch(html, /review-queue-(refresh|row|watch)|queue-alerts/);
 });
 
 test("queue SSR preserves totals across AND filters and shows more after ten rows", () => {
@@ -123,6 +123,26 @@ test("queue accepts exact scoped Unicode IDs and rejects an entire stale or unau
   assert.deepEqual(await load({ ...page, items: [page.items[0], page.items[0]] }, errors, narrowed),
     { ok: false, error: { status: 503, code: "unavailable" } });
   assert.deepEqual(errors, []);
+});
+
+test("queue requests change metadata only when watching and still validates scope", async () => {
+  const signal = new AbortController().signal;
+  const data = {
+    ...page,
+    items: page.items.map(item => ({ ...item, changeRevision: "a".repeat(64) })),
+  };
+  const errors: InventoryError[] = [];
+  const load = (response: SiteReviewQueuePage) => view.loadSiteReviewQueue({
+    async getSiteReviewQueue(options) {
+      assert.deepEqual(options, { scopeRevision: session.scopeRevision, signal, includeChanges: true });
+      return { ok: true, data: response };
+    },
+  }, session, signal, error => errors.push(error), true);
+
+  assert.deepEqual(await load(data), { ok: true, data });
+  const error = { status: 403, code: "forbidden" };
+  assert.deepEqual(await load({ ...data, scopeRevision: "old" }), { ok: false, error });
+  assert.deepEqual(errors, [error]);
 });
 
 test("queue forwards late authorization errors only to the originating session", async () => {

@@ -72,11 +72,13 @@ async function get<T>(
   path: string, signal?: AbortSignal, revision?: ScopeRevision, statusOnlyAuthErrors = false,
   includePolicy?: true,
   onSuccessHeaders?: (headers: Headers) => void,
+  includeQueueChanges?: boolean,
 ): Promise<InventoryResult<T>> {
   try {
     const headers = new Headers({ Accept: "application/json" });
     if (revision !== undefined) headers.set("X-Rete-Scope-Revision", revision);
     if (includePolicy === true) headers.set("X-Rete-Policy-Observation", "1");
+    if (includeQueueChanges === true) headers.set("X-Rete-Queue-Changes", "1");
     const response = await fetch(API + path, { ...REQUEST_OPTIONS, headers, signal });
     if (!response.ok) {
       if (statusOnlyAuthErrors && (response.status === 401 || response.status === 403)) {
@@ -564,13 +566,14 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     }
   },
   getSiteReview: (siteId, request) => requestSiteReview(siteId, request),
-  async getSiteReviewQueue({ scopeRevision, signal }) {
+  async getSiteReviewQueue({ scopeRevision, signal, includeChanges }) {
     signal.throwIfAborted();
-    const result = await get<unknown>("/site-review-queue", signal, scopeRevision, true);
+    const result = await get<unknown>("/site-review-queue", signal, scopeRevision, true,
+      undefined, undefined, includeChanges);
     if (!result.ok) return result;
     signal.throwIfAborted();
     const { data } = result;
-    if (!validSiteReviewQueue(data)) return { ok: false, error: UNAVAILABLE };
+    if (!validSiteReviewQueue(data, includeChanges)) return { ok: false, error: UNAVAILABLE };
     return checkRevision({ ok: true, data }, scopeRevision);
   },
   reviewSite: (siteId, body, request) => requestSiteReview(siteId, request, body),

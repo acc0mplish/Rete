@@ -2353,19 +2353,27 @@ test('site review queue HTTPS GET uses the current human administrator scope and
   const session = await me('test=admin');
   const viewerSession = await me('test=viewer');
   const revision = session.scopeRevision;
+  const changes = { 'X-Rete-Queue-Changes': '1' };
   assert.notEqual(revision, previousRevision);
   expectError(await send({ revision, cookie: 'test=missing' }), 401, 'unauthenticated');
   expectError(await send({ revision, headers: { Authorization: `Bearer ${'a'.repeat(64)}` } }),
     401, 'unauthenticated');
   expectError(await send({ revision: viewerSession.scopeRevision, cookie: 'test=viewer' }), 403, 'forbidden');
+  expectError(await send({ revision, cookie: 'test=missing', headers: changes }), 401, 'unauthenticated');
+  expectError(await send({ revision: viewerSession.scopeRevision, cookie: 'test=viewer', headers: changes }),
+    403, 'forbidden');
+  for (const value of ['', '0', 'true', '1, 1', ['1', '1']]) {
+    expectError(await send({ revision, headers: { 'X-Rete-Queue-Changes': value } }), 400, 'invalid-query');
+  }
   for (const rejected of [undefined, previousRevision, [revision, revision]]) {
     expectError(await send({ revision: rejected }), 403, 'forbidden');
+    expectError(await send({ revision: rejected, headers: changes }), 403, 'forbidden');
   }
   for (const query of ['?', '?site=s1']) {
-    expectError(await send({ revision, url: path + query }), 400, 'invalid-query');
+    expectError(await send({ revision, url: path + query, headers: changes }), 400, 'invalid-query');
   }
   for (const headers of [{ 'Content-Length': 2 }, { 'Transfer-Encoding': 'chunked' }]) {
-    expectError(await send({ revision, headers, body: '{}' }), 400, 'invalid-query');
+    expectError(await send({ revision, headers: { ...headers, ...changes }, body: '{}' }), 400, 'invalid-query');
   }
   expectError(await send({ revision, method: 'POST' }), 404, 'not-found');
   expectError(await send({ revision, url: path + '/s1' }), 404, 'not-found');
@@ -2383,9 +2391,20 @@ test('site review queue HTTPS GET uses the current human administrator scope and
       items: [{ siteId: 's1', cause: 'report-delay', affected: 1, status: 'new' }],
     });
     assert.ok(page.items.length <= session.scope.sites.length);
+    const watched = await send({ revision, headers: changes });
+    assert.equal(watched.status, 200);
+    assert.equal(watched.headers['cache-control'], 'no-store');
+    const changedPage = JSON.parse(watched.body);
+    const [{ changeRevision }] = changedPage.items;
+    assert.match(changeRevision, /^[0-9a-f]{64}$/);
+    assert.deepEqual(changedPage, {
+      ...page, asOf: changedPage.asOf, items: [{ ...page.items[0], changeRevision }],
+    });
     const detail = await send({ revision, url: API + '/site-reviews/' + Buffer.from('s1').toString('base64url') });
     assert.equal(detail.status, 200);
-    assert.match(JSON.parse(detail.body).revision, /^[0-9a-f]{64}$/);
+    const writeRevision = JSON.parse(detail.body).revision;
+    assert.match(writeRevision, /^[0-9a-f]{64}$/);
+    assert.notEqual(changeRevision, writeRevision);
     assert.equal(count('site_review'), 0);
     assert.equal(count('site_review_audit'), 0);
 

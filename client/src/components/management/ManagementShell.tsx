@@ -419,7 +419,7 @@ function ConsoleSession({
                 siteReviewQueue={mountAdminPanels && inventory.getSiteReviewQueue && inventory.getSiteReview && inventory.reviewSite && (
                   <SiteReviewQueue key={JSON.stringify(["SiteReviewQueue", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError}
-                    onBrowseClients={onBrowseClients} />
+                    onBrowseClients={onBrowseClients} checking={checking} />
                 )}
                 retiredInventory={mountAdminPanels && (
                     <RetiredInventory key={JSON.stringify(["RetiredInventory", sessionKey])} inventory={inventory} session={account}

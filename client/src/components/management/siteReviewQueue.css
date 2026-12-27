@@ -29,7 +29,8 @@
   gap: var(--klic-component-field-spacing-internal);
 }
 
-.site-review-queue__controls label {
+.site-review-queue__controls label,
+.site-review-queue__watch {
   min-inline-size: 0;
   display: flex;
   flex-wrap: wrap;

@@ -246,7 +246,13 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     if (path === SITE_REVIEW_QUEUE && req.method === 'GET') {
       const member = authorizedMember(auth, registry, req, true);
       if (req.url !== path || hasBody(req)) return rejectRequest(res, 400, 'invalid-query');
-      return json(res, 200, registry.siteReviewQueue(member, params));
+      const changes = req.headersDistinct['x-rete-queue-changes'];
+      if (changes !== undefined && (changes.length !== 1 || changes[0] !== '1')) {
+        return rejectRequest(res, 400, 'invalid-query');
+      }
+      return json(res, 200, changes
+        ? registry.siteReviewQueue(member, params, true)
+        : registry.siteReviewQueue(member, params));
     }
     if (path.startsWith(SITE_REVIEWS) && (req.method === 'GET' || req.method === 'POST')) {
       if (req.url !== path) return rejectRequest(res, 400, 'invalid-query');

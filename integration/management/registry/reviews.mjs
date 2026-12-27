@@ -134,7 +134,7 @@ export function createReviews(db, reportState) {
   }
 
   return {
-    queue({ admin, allowed, configured, revision }, params) {
+    queue({ admin, allowed, configured, revision }, params, includeChanges) {
       if (!admin) fail(403, 'forbidden')
       if (!(params instanceof URLSearchParams) || params.size !== 0) fail(400, 'invalid-query')
       const asOf = new Date().toISOString()
@@ -150,7 +150,9 @@ export function createReviews(db, reportState) {
           if (saved.owner_actor === null) status = 'unclaimed'
           else status = saved.owner_actor === actor ? 'mine' : 'other'
         }
-        items.push({ siteId, cause, affected, status })
+        const item = { siteId, cause, affected, status }
+        if (includeChanges === true) item.changeRevision = hash([revision, basis])
+        items.push(item)
       }
       return { scopeRevision: revision, asOf, items: items.sort(compareQueueItems) }
     },

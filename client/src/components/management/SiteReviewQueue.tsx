@@ -1,9 +1,11 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type Ref } from "react";
 import type {
   Inventory, InventoryError, InventoryResult, ManagementSession, Option, OrganizationViewProps,
   SiteReviewAccess, SiteReviewQueueItem, SiteReviewQueuePage, SiteReviewQueueStatus,
 } from "./contracts.ts";
 import { SiteReviewContent } from "./SiteReviewPanel.tsx";
+import { QueueAlerts } from "./QueueAlerts.tsx";
+import { queueChanges } from "./queueChanges.ts";
 import { filterQueue, type QueueFilters } from "./reviewQueueFilter.ts";
 import { useLoad } from "./useLoad.ts";
 import { useSiteReview } from "./useSiteReview.ts";
@@ -32,17 +34,29 @@ type QueueProps = {
   session: ManagementSession;
   onAccessError: (error: InventoryError) => void;
   onBrowseClients?: OrganizationViewProps["onBrowseClients"];
+  checking?: boolean;
 };
 const ALL_FILTERS: QueueFilters = { status: "all", cause: "all" };
+
+function subscribeVisibility(onChange: () => void) {
+  document.addEventListener("visibilitychange", onChange);
+  return () => document.removeEventListener("visibilitychange", onChange);
+}
+
+const isVisible = () => document.visibilityState === "visible";
+const serverVisible = () => true;
 
 export async function loadSiteReviewQueue(
   inventory: QueueInventory,
   session: ManagementSession,
   signal: AbortSignal,
   onAccessError: QueueProps["onAccessError"],
+  includeChanges = false,
 ): Promise<InventoryResult<SiteReviewQueuePage>> {
   const { scopeRevision } = session;
-  const response = await inventory.getSiteReviewQueue?.({ scopeRevision, signal });
+  const response = await inventory.getSiteReviewQueue?.(includeChanges
+    ? { scopeRevision, signal, includeChanges: true }
+    : { scopeRevision, signal });
   if (!response) return { ok: false, error: { status: 503, code: "unavailable" } };
 
   let result = response;
@@ -136,7 +150,7 @@ export function SiteReviewQueueResults({
 }
 
 function QueueList({
-  inventory, session, onAccessError, filters, onFilter, onOpen, onBrowseClients, returnSiteId,
+  inventory, session, onAccessError, filters, onFilter, onOpen, onBrowseClients, returnSiteId, checking,
 }: QueueProps & {
   filters: QueueFilters;
   onFilter: (filters: QueueFilters) => void;
@@ -145,19 +159,31 @@ function QueueList({
 }) {
   const [version, setVersion] = useState(0);
   const [limit, setLimit] = useState(PAGE_SIZE);
+  const [watching, setWatching] = useState(false);
+  const [baseline, setBaseline] = useState<SiteReviewQueuePage | null>(null);
+  const visible = useSyncExternalStore(subscribeVisibility, isVisible, serverVisible);
+  const watchHelp = useId();
   const refresh = useRef<HTMLButtonElement>(null);
   const rowFocus = useRef<HTMLButtonElement>(null);
-  const load = useCallback((signal: AbortSignal) => loadSiteReviewQueue(inventory, session, signal, onAccessError),
-    [inventory, session, onAccessError]);
-  const state = useLoad(String(version), load);
-  const ready = state.kind === "ready" && !state.refreshing;
+  const load = useCallback(
+    (signal: AbortSignal) => loadSiteReviewQueue(inventory, session, signal, onAccessError, watching),
+    [inventory, session, onAccessError, watching],
+  );
+  const paused = watching && (checking || !visible);
+  const state = useLoad(JSON.stringify([version, watching]), load, paused);
+  const page = state.kind === "ready" && !state.refreshing ? state.data : null;
+  const sites = reviewQueueSiteOptions(session.scope.sites);
+
+  useLayoutEffect(() => {
+    if (watching && page) setBaseline(current => current ?? page);
+  }, [watching, page]);
 
   useLayoutEffect(() => {
     if (returnSiteId !== null) refresh.current?.focus();
   }, [returnSiteId]);
   useLayoutEffect(() => {
-    if (version === 0 && ready && refresh.current === document.activeElement) rowFocus.current?.focus();
-  }, [ready, version]);
+    if (version === 0 && !watching && page && refresh.current === document.activeElement) rowFocus.current?.focus();
+  }, [page, version, watching]);
 
   function changeFilter(next: QueueFilters) {
     onFilter(next);
@@ -192,9 +218,22 @@ function QueueList({
         {state.kind === "error" ? "다시 시도" : "새로고침"}
       </button>
     </div>
+    <label className="site-review-queue__watch">
+      <input type="checkbox" data-testid="review-queue-watch" checked={watching} aria-describedby={watchHelp}
+        onChange={event => {
+          setWatching(event.currentTarget.checked);
+          setBaseline(null);
+        }} />
+      미확인 사업장 변경 알림
+    </label>
+    <p id={watchHelp}>이 대기열에서만 표시합니다. 켜면 첫 조회를 기준으로 삼고,
+      화면이 보이는 동안 약 60초마다 세션을 재확인한 뒤 조회합니다. 대기열을 나가면 꺼집니다.</p>
     {state.kind === "error" && <p role="alert">장애 확인 대기열을 불러오지 못했습니다.</p>}
-    {!ready && state.kind !== "error" && <p role="status">장애 확인 대기열을 불러오는 중입니다.</p>}
-    {ready && <SiteReviewQueueResults page={state.data} sites={reviewQueueSiteOptions(session.scope.sites)}
+    {!page && state.kind !== "error" && <p role="status">장애 확인 대기열을 불러오는 중입니다.</p>}
+    {watching && baseline && page && <QueueAlerts alerts={queueChanges(baseline, page)} sites={sites}
+      onOpen={onOpen} onReset={() => setBaseline(page)} baselineAt={baseline.asOf}
+      currentCount={page.items.filter(item => item.status === "new").length} />}
+    {page && <SiteReviewQueueResults page={page} sites={sites}
       filters={filters} limit={limit} onOpen={onOpen} onMore={() => setLimit(value => value + PAGE_SIZE)}
       onBrowseClients={session.permissions.clients ? onBrowseClients : undefined}
       returnSiteId={returnSiteId} rowFocus={rowFocus} />}
@@ -211,7 +250,16 @@ function QueueDetail({ site, access, onBack, onSavingChange }: {
   const panel = useRef<HTMLElement>(null);
   const { state, reload, submit } = useSiteReview(site.id, access);
   const saving = state.kind === "saving";
-  useLayoutEffect(() => { panel.current?.focus(); }, []);
+  useLayoutEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    element.focus();
+    const controls = element.closest(".rete-ms-body")?.querySelector(".rete-ms-controls");
+    if (!controls) return;
+    const visibleTop = Math.max(0, controls.getBoundingClientRect().bottom) + 8;
+    const { top } = element.getBoundingClientRect();
+    if (top < visibleTop) window.scrollBy({ top: top - visibleTop, behavior: "instant" });
+  }, []);
   useLayoutEffect(() => { onSavingChange(saving); }, [onSavingChange, saving]);
 
   function act(action: () => void) {
