@@ -1,11 +1,33 @@
 import { MAX_PAGE_SIZE, clientQuery } from "./contracts.ts";
 import type {
-  ClientFilters, DeviceRow, Inventory, InventoryError, InventoryResult, LiveInventoryRequest, ScopeRevision,
+  ClientFilters, ClientPage, DeviceRow, FeatureStatus, Inventory, InventoryError, InventoryResult, LiveInventoryRequest,
+  ScopeRevision,
 } from "./contracts.ts";
 
 const MAX_PAGES = 20;
 const INVALID_QUERY = { ok: false, error: { status: 400, code: "invalid-query" } } as const;
 const FORBIDDEN = { ok: false, error: { status: 403, code: "forbidden" } } as const;
+export const FEATURE_UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
+const FEATURE_STATUSES: readonly FeatureStatus[] = [
+  "available", "not-included", "policy-blocked", "permission-required", "not-applicable", "unknown",
+];
+
+export function matchesFeaturePage(filters: ClientFilters, page: ClientPage): boolean {
+  const { feature, featureStatus } = filters;
+  if (feature == null) return featureStatus == null;
+  const counts = page.featureCounts;
+  return page.featureFilters === true && counts != null
+    && FEATURE_STATUSES.every(status => Object.hasOwn(counts, status)
+      && Number.isInteger(counts[status]) && counts[status] >= 0)
+    && (featureStatus == null || FEATURE_STATUSES.includes(featureStatus))
+    && (featureStatus !== "not-applicable" || feature === "core.host")
+    && Array.isArray(page.items) && page.items.every((row: DeviceRow) => {
+      const report = row?.featureReport;
+      return report?.id === feature && FEATURE_STATUSES.includes(report.status)
+        && (report.status !== "not-applicable" || feature === "core.host")
+        && (featureStatus == null || report.status === featureStatus);
+    });
+}
 
 export function selectionFailureAction(filters: ClientFilters, error: InventoryError) {
   if (filters.versionState != null) {
@@ -41,6 +63,7 @@ export async function collectSelection(
     const data = result.data;
     if (data.scopeRevision !== scopeRevision) return FORBIDDEN;
     if (snapshot.versionState != null && data.versionCounts === undefined) return INVALID_QUERY;
+    if (!matchesFeaturePage(snapshot, data)) return FEATURE_UNAVAILABLE;
     if (page === 0) {
       asOf = data.asOf;
       total = data.total;

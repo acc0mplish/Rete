@@ -5,6 +5,9 @@ export type ReportedFeatureStatus =
   | "permission-required"
   | "not-applicable";
 
+export type FeatureId = "terminal" | "clipboard.text-image" | "core.host";
+export type FeatureStatus = ReportedFeatureStatus | "unknown";
+
 export const CONTRACT_VERSION = 1;
 export const DEFAULT_PAGE_SIZE = 50;
 export const MAX_PAGE_SIZE = 100;
@@ -97,6 +100,7 @@ export interface DeviceRow {
   readonly lastReportAt: string | null;
   readonly reportState: ReportState;
   readonly versionTarget?: { readonly target: string | null; readonly state: VersionState };
+  readonly featureReport?: { readonly id: FeatureId; readonly status: FeatureStatus };
 }
 
 export type Observation<Value> =
@@ -172,6 +176,8 @@ export interface ClientFilters {
   readonly os: DeviceOs | null;
   readonly status: ReportState | null;
   readonly versionState?: VersionState | null;
+  readonly feature?: FeatureId | null;
+  readonly featureStatus?: FeatureStatus | null;
   readonly sort: {
     readonly by: "name" | "lastReportAt" | "version";
     readonly direction: "asc" | "desc";
@@ -179,8 +185,15 @@ export interface ClientFilters {
 }
 
 export function clientQuery(filters: ClientFilters, cursor: string | null, limit: number): ClientQuery {
-  const { versionState, ...rest } = filters;
-  return { ...rest, ...(versionState == null ? {} : { versionState }), cursor, limit };
+  const { versionState, feature, featureStatus, ...rest } = filters;
+  return {
+    ...rest,
+    ...(versionState == null ? {} : { versionState }),
+    ...(feature == null ? {} : { feature }),
+    ...(featureStatus == null ? {} : { featureStatus }),
+    cursor,
+    limit,
+  };
 }
 
 export interface ClientQuery extends ClientFilters {
@@ -196,6 +209,9 @@ export interface ClientPage {
   readonly siteDiagnostics?: readonly SiteDiagnostic[];
   /** Scoped search and site/group/OS filters apply before this tally. */
   readonly versionCounts?: Readonly<Record<VersionState, number>>;
+  readonly featureFilters?: true;
+  /** Scoped tally before feature status, version and report state filters. */
+  readonly featureCounts?: Readonly<Record<FeatureStatus, number>>;
   /** The version filter also applies before the report state tally. */
   readonly counts: Readonly<Record<ReportState, number>>;
   /** Planned assets have no installation ID and never enter counts, total or items. */

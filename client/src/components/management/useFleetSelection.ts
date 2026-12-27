@@ -32,7 +32,8 @@ export function useFleetSelection(
   }, [abort]);
   const clear = useCallback((message?: string) => {
     cancel();
-    setSelection({ selected: [], message });
+    setSelection(previous => previous.selected.length === 0 && previous.message === message
+      ? previous : { selected: [], message });
   }, [cancel]);
 
   const apply = (update: (previous: readonly DeviceRow[]) => readonly DeviceRow[]) => {
@@ -71,6 +72,8 @@ export function useFleetSelection(
         clear(VERSION_UNAVAILABLE_MESSAGE);
       } else if (action === "clear-expired") {
         clear(VERSION_CURSOR_EXPIRED_MESSAGE);
+      } else if (filters.feature != null) {
+        clear(RETRY_MESSAGE);
       } else {
         setSelection(previous => ({ ...previous, message: RETRY_MESSAGE }));
       }

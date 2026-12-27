@@ -5,6 +5,7 @@ import react from "@vitejs/plugin-react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
+import { clientQuery } from "../../src/components/management/contracts.ts";
 import type {
   ClientFilters, ClientPage, DeviceRow, ManagementHomeProps, SiteDiagnostic,
 } from "../../src/components/management/contracts.ts";
@@ -22,6 +23,8 @@ const {
   ManagementHome, VersionStateFilter, toggleReportFilter, changeSite, nextSort, pendingSearch, pageSelection,
 } = await vite.ssrLoadModule("/src/components/management/ManagementHome.tsx") as
   typeof import("../../src/components/management/ManagementHome.tsx");
+const { changeFeature } = await vite.ssrLoadModule("/src/components/management/FeatureFilter.tsx") as
+  typeof import("../../src/components/management/FeatureFilter.tsx");
 
 const filters: ClientFilters = {
   q: "",
@@ -343,6 +346,56 @@ test("optional version controls are hidden for legacy preview responses", () => 
   const html = render();
   assert.match(html, /보고 버전/);
   assert.doesNotMatch(html, /설치 버전|data-testid="version-(?:state-filter|target)"/);
+});
+
+test("기능 변경은 상태를 초기화하고 나머지 조건을 유지한다", () => {
+  const search = { ...filters, q: "현장", feature: "core.host", featureStatus: "not-applicable" } as const;
+  const terminal = changeFeature(search, "terminal");
+  assert.deepEqual(terminal, { ...search, feature: "terminal", featureStatus: null });
+  assert.deepEqual(clientQuery(terminal, null, 50), { ...filters, q: "현장", feature: "terminal", cursor: null, limit: 50 });
+  assert.deepEqual(clientQuery(changeFeature(search, null), null, 50), { ...filters, q: "현장", cursor: null, limit: 50 });
+  assert.equal(clientQuery(search, null, 50).featureStatus, "not-applicable");
+});
+
+test("지원 신호가 있는 목록에서만 기능 필터를 표시한다", () => {
+  assert.doesNotMatch(render(), /data-testid="feature-(?:status-)?filter"/);
+  const html = render({ page: { kind: "ready", data: { ...page, featureFilters: true }, refreshing: false } });
+  assert.match(html, /data-testid="feature-filter"><option value="" selected="">전체 기능/);
+  assert.match(html, /value="terminal">터미널.*value="clipboard.text-image">.*value="core.host">/);
+  assert.match(html, /data-testid="feature-status-filter" disabled=""><option value="" selected="">/);
+});
+
+test("기능 보고 사유별 범위 집계와 행별 미보고를 표시한다", () => {
+  const data: ClientPage = {
+    ...page,
+    planned: 0,
+    featureFilters: true,
+    featureCounts: {
+      available: 12, "not-included": 4, "policy-blocked": 3, "permission-required": 2,
+      "not-applicable": 0, unknown: 7,
+    },
+    items: [
+      { ...device, featureReport: { id: "terminal", status: "available" } },
+      { ...device, id: "device-002", featureReport: { id: "terminal", status: "unknown" } },
+    ],
+  };
+  const featurePage = { kind: "ready", data, refreshing: false } as const;
+  const html = render({ filters: { ...filters, feature: "terminal" }, page: featurePage });
+  assert.match(html, /사용 가능으로 보고됨 \(12\).*빌드 미포함 \(4\).*정책 차단 \(3\).*현장 권한 필요 \(2\).*미보고 \(7\)/);
+  assert.doesNotMatch(html, /value="not-applicable"/);
+  assert.match(html, /data-testid="feature-report">터미널 · 사용 가능으로 보고됨.*data-testid="feature-report">터미널 · 미보고/);
+  assert.match(html, /마지막 보고 기준이며 현재 실행 승인 여부와 무관합니다/);
+  assert.match(html, /조건 초기화/);
+  const host = render({
+    filters: { ...filters, feature: "core.host", featureStatus: "not-applicable" },
+    page: { ...featurePage, data: { ...data, items: [], total: 0 } },
+  });
+  assert.match(host, /value="not-applicable" selected="">해당 없음 \(0\)/);
+  assert.match(host, /조건에 맞는 클라이언트가 없습니다.*조건 초기화/);
+  assert.doesNotMatch(render({
+    filters: { ...filters, feature: "terminal" },
+    page: { ...featurePage, refreshing: true },
+  }), /미보고 \(7\)/);
 });
 
 test("version filter shows scoped counts separately and reports the compact row version during an outage", () => {

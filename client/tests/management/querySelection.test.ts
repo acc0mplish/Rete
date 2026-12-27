@@ -212,3 +212,61 @@ test("keeps expiry distinct and ignores canceled version failures except access 
     else assert.equal(await result, failure);
   }
 });
+
+const featureCounts = {
+  available: 2, "not-included": 0, "policy-blocked": 0,
+  "permission-required": 0, "not-applicable": 0, unknown: 1,
+};
+const featureRow = (id: string) => ({
+  ...row(id), featureReport: { id: "terminal", status: "available" },
+} as const);
+const featureFirst = {
+  ...page([featureRow("a")], 2, "next"), featureFilters: true, featureCounts,
+} as const;
+const featureLast = { ...featureFirst, items: [featureRow("b")], nextCursor: null };
+
+test("uses the original feature and status on every page", async () => {
+  const active = { ...filters, feature: "terminal", featureStatus: "available" } satisfies ClientFilters;
+  const result = await collectSelection(inventory(async query => {
+    assert.equal(query.feature, "terminal");
+    assert.equal(query.featureStatus, "available");
+    Object.assign(active, { feature: "core.host", featureStatus: "unknown" });
+    return ok(query.cursor === null ? featureFirst : featureLast);
+  }), active, request);
+  assert.deepEqual(result, { ok: true, data: [featureRow("a"), featureRow("b")] });
+});
+
+test("feature-only selection includes rows projected as unknown", async () => {
+  const unknown = { ...featureRow("b"), featureReport: { id: "terminal", status: "unknown" } } as const;
+  const result = await collectSelection(inventory(async query => {
+    assert.equal(query.feature, "terminal");
+    assert.equal(Object.hasOwn(query, "featureStatus"), false);
+    return ok(query.cursor === null ? featureFirst : { ...featureLast, items: [unknown] });
+  }), { ...filters, feature: "terminal", featureStatus: null }, request);
+  assert.deepEqual(result, { ok: true, data: [featureRow("a"), unknown] });
+});
+
+test("rejects missing or mismatched feature projection after a valid page", async () => {
+  const active = { ...filters, feature: "terminal", featureStatus: "available" } as const;
+  const { unknown: _unknown, ...incompleteCounts } = featureCounts;
+  const malformed: readonly ClientPage[] = [
+    { ...featureLast, featureFilters: undefined },
+    { ...featureLast, featureCounts: undefined },
+    { ...featureLast, featureCounts: incompleteCounts as typeof featureCounts },
+    { ...featureLast, featureCounts: { ...featureCounts, unknown: -1 } },
+    { ...featureLast, items: [row("b")] },
+    { ...featureLast, items: [{ ...featureRow("b"), featureReport: { id: "core.host", status: "available" } }] },
+    { ...featureLast, items: [{ ...featureRow("b"), featureReport: { id: "terminal", status: "unknown" } }] },
+  ];
+  for (const response of malformed) {
+    let calls = 0;
+    const result = await collectSelection(inventory(async query => {
+      calls++;
+      assert.equal(query.feature, active.feature);
+      assert.equal(query.featureStatus, active.featureStatus);
+      return ok(query.cursor === null ? featureFirst : response);
+    }), active, request);
+    assert.deepEqual(result, { ok: false, error: { status: 503, code: "unavailable" } });
+    assert.equal(calls, 2);
+  }
+});

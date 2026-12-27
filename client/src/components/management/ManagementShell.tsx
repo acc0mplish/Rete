@@ -13,6 +13,7 @@ import { DeviceDetail } from "./DeviceDetail.tsx";
 import { LoginView } from "./LoginView.tsx";
 import { ManagementHome } from "./ManagementHome.tsx";
 import { OrganizationView } from "./OrganizationView.tsx";
+import { FEATURE_UNAVAILABLE, matchesFeaturePage } from "./querySelection.ts";
 import { MAX_SELECTION, VERSION_CURSOR_EXPIRED_MESSAGE, VERSION_UNAVAILABLE_MESSAGE, useFleetSelection } from "./useFleetSelection.ts";
 import { useLoad } from "./useLoad.ts";
 import "./klic.css";
@@ -373,9 +374,12 @@ function ClientWorkspace({
   const scoped = useCallback((signal: AbortSignal): { scopeRevision: ScopeRevision; signal: AbortSignal } => ({
     scopeRevision: account.scopeRevision, signal,
   }), [account.scopeRevision]);
-  const listClients = useCallback((signal: AbortSignal) => {
+  const listClients = useCallback(async (signal: AbortSignal) => {
     void pageVersion;
-    return inventory.listClients(clientQuery(filters, cursor, DEFAULT_PAGE_SIZE), scoped(signal));
+    const request = scoped(signal);
+    const result = await inventory.listClients(clientQuery(filters, cursor, DEFAULT_PAGE_SIZE), request);
+    return result.ok && result.data.scopeRevision === request.scopeRevision && !matchesFeaturePage(filters, result.data)
+      ? FEATURE_UNAVAILABLE : result;
   }, [inventory, filters, cursor, scoped, pageVersion]);
   const getDetail = useCallback(async (signal: AbortSignal): Promise<InventoryResult<DeviceRecord>> => {
     void detailVersion;
@@ -425,10 +429,13 @@ function ClientWorkspace({
     }
     if (pageResult.kind === "error" && pageResult.error.code === "cursor-expired") {
       if (versionFiltered) clear(VERSION_CURSOR_EXPIRED_MESSAGE);
+      else if (filters.feature != null) clear();
       if (cursor !== null) {
         cancel();
         setCursors(FIRST_PAGE);
       }
+    } else if (pageResult.kind === "error" && filters.feature != null) {
+      clear();
     }
   }, [mismatch, pageResult, detail, cursor, filters, onAccessError, cancel, clear, resetVersionFilter]);
 

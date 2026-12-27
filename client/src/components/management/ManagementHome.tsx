@@ -5,6 +5,7 @@ import type {
 } from "./contracts.ts";
 import { formatDeviceTags } from "./tags.ts";
 import { SiteDiagnostics } from "./SiteDiagnostics.tsx";
+import { FeatureFilter, FeatureReport } from "./FeatureFilter.tsx";
 import "./list.css";
 
 const numbers = new Intl.NumberFormat("ko-KR");
@@ -188,6 +189,7 @@ function DeviceTable({ data, filters, selection, activeDeviceId, onOpenDevice, o
                       {VERSION_STATE_LABELS[row.versionTarget.state]} · 마지막 보고 기준
                     </span>
                   )}
+                  {data.featureFilters && <FeatureReport report={row.featureReport} feature={filters.feature} />}
                   <span className="rm-list-secondary rm-list-compact-version">보고 버전 · {row.version}</span>
                   <span className="rm-list-secondary rm-device-tags" data-testid="device-tags">태그 · {formatDeviceTags(row.tags)}</span>
                 </div>
@@ -307,7 +309,8 @@ function ClientList(props: ManagementHomeProps) {
     if (data) setHadVersionFilter(Boolean(data.versionCounts));
   }, [data]);
   const groups = scope.groups.filter(group => filters.site === null || group.siteId === filters.site);
-  const filtering = Boolean(filters.q || filters.site || filters.group || filters.os || filters.status || filters.versionState);
+  const filtering = Boolean(filters.q || filters.site || filters.group || filters.os || filters.status ||
+    filters.versionState || filters.feature || filters.featureStatus);
   const resetInMessage = data?.items.length === 0 || (page.kind === "error" && page.error.code === "invalid-query");
   const selectedCount = data ? pageSelection(data.items, selection.ids).count : 0;
   const totalSelected = selection.totalSelected ?? selectedCount;
@@ -358,6 +361,7 @@ function ClientList(props: ManagementHomeProps) {
           </select>
           <VersionStateFilter filters={filters} page={page} onFiltersChange={onFiltersChange}
             previouslyAvailable={hadVersionFilter} />
+          <FeatureFilter filters={filters} page={page} onFiltersChange={onFiltersChange} />
           {filtering && !resetInMessage && <button type="button" onClick={resetFilters}>조건 초기화</button>}
         </div>
 
