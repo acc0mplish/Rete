@@ -16,6 +16,7 @@ import { OrganizationView } from "./OrganizationView.tsx";
 import { PolicyPreviewPanel } from "./PolicyPreviewPanel.tsx";
 import { ReportControlPanel } from "./ReportControlPanel.tsx";
 import { RetiredInventory } from "./RetiredInventory.tsx";
+import { SelectedVersions } from "./SelectedVersions.tsx";
 import { FEATURE_UNAVAILABLE, REPORT_MODE_UNAVAILABLE, matchesFeaturePage, matchesReportModePage } from "./querySelection.ts";
 import { MAX_SELECTION, VERSION_CURSOR_EXPIRED_MESSAGE, VERSION_UNAVAILABLE_MESSAGE, useFleetSelection } from "./useFleetSelection.ts";
 import { useLoad } from "./useLoad.ts";
@@ -635,6 +636,8 @@ function ClientWorkspace({
         } : undefined}
         assignmentReceipt={id === null ? receipt : null}
         assignmentEditor={id === null && <>{feedback}{editor(selected, true)}
+          {canAssign && <SelectedVersions rows={selected}
+            configured={page.kind === "ready" && page.data.versionCounts !== undefined} />}
           {canAssign && inventory.assign && selected.length > 100 && <p>최대 100대까지 일괄 편집할 수 있습니다.</p>}
           {canAssign && inventory.assign && mixedSites && <p>같은 사업장의 기기만 일괄 편집할 수 있습니다.</p>}
           {policyAvailable && !checkingTargets && !collecting && <PolicyPreviewPanel

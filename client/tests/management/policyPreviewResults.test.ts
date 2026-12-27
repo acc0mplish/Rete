@@ -62,8 +62,8 @@ const preview: PolicyPreview = {
   ],
 };
 
-function render(selection: readonly DeviceRow[] = rows) {
-  return renderToStaticMarkup(createElement(view.PolicyPreviewResults, { preview, rows: selection }));
+function render(selection: readonly DeviceRow[] = rows, result: PolicyPreview = preview) {
+  return renderToStaticMarkup(createElement(view.PolicyPreviewResults, { preview: result, rows: selection }));
 }
 
 test("renders selected order, rule sources, outcomes, conflicts and unknown policies", () => {
@@ -71,6 +71,8 @@ test("renders selected order, rule sources, outcomes, conflicts and unknown poli
   assert.match(html, /data-testid="policy-results"/);
   assert.match(html, /정책 초안은 저장·발행되지 않습니다/);
   assert.match(html, /전체 3대 · 거부 1대 · 승인 필요 1대 · 허용 1대 · 충돌 2대/);
+  assert.match(html, /일치 0대 · 차이 0대 · 미확인 3대/);
+  assert.doesNotMatch(html, /data-testid="policy-(observation|comparison)"/);
   const renderedRows = html.split('data-testid="policy-row">').slice(1);
   assert.equal(renderedRows.length, rows.length);
   for (const [index, row] of renderedRows.entries()) {
@@ -84,6 +86,34 @@ test("renders selected order, rule sources, outcomes, conflicts and unknown poli
   assert.match(renderedRows[1], /data-testid="policy-proposed"><strong>거부<\/strong>/);
   assert.match(renderedRows[2], /data-testid="policy-proposed"><strong>허용<\/strong><\/dd><dt>충돌<\/dt><dd>없음<\/dd>/);
   assert.doesNotMatch(html, /<(button|input|select|form)\b|tabindex=/i);
+});
+
+test("compares the draft with the reported effective action and preserves unknown rows", () => {
+  const receivedAt = "2026-12-27T00:26:00.123Z";
+  const html = render(rows, {
+    ...preview,
+    items: [
+      { ...preview.items[0], local: "allow", effective: "approval_required", observation: { version: 42, receivedAt } },
+      { ...preview.items[1], local: "allow", effective: "allow", observation: { version: 43, receivedAt } },
+      preview.items[2],
+    ],
+  });
+
+  assert.equal(html.match(/role="status"/g)?.length, 1);
+  assert.match(html, /<p role="status">전체 3대 · 거부 1대 · 승인 필요 1대 · 허용 1대 · 충돌 2대<\/p>/);
+  assert.match(html, /<p aria-label="초안 비교 요약">초안 대비 일치 1대 · 차이 1대 · 미확인 1대<\/p>/);
+  assert.match(html, /기기 보고 기준으로 대조합니다/);
+  const [match, difference, unknown] = html.split('data-testid="policy-row">').slice(1);
+  assert.match(match, /data-testid="policy-observation"/);
+  assert.match(match, /기기 보고 로컬 정책<\/dt><dd>허용<\/dd>/);
+  assert.match(match, /기기 보고 유효값<\/dt><dd>승인 필요<\/dd>/);
+  assert.match(match, /정책 버전<\/dt><dd>42<\/dd>/);
+  assert.ok(match.includes(`서버 수신 시각</dt><dd><time dateTime="${receivedAt}">${receivedAt}</time></dd>`));
+  assert.match(match, /data-testid="policy-comparison">일치<\/dd>/);
+  assert.match(difference, /data-testid="policy-comparison">차이<\/dd>/);
+  assert.doesNotMatch(match + difference, /<dt>실제 적용<\/dt>/);
+  assert.match(unknown, /<dt>로컬 정책<\/dt><dd>미확인<\/dd><dt>실제 적용<\/dt><dd>미확인<\/dd>/);
+  assert.doesNotMatch(unknown, /data-testid="policy-(observation|comparison)"/);
 });
 
 test("qualifies duplicate site and group labels with the site ID", () => {

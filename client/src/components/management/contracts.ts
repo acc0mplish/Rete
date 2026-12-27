@@ -358,8 +358,9 @@ export interface PolicyPreviewItem {
   readonly device: PolicyAction | null;
   readonly proposed: PolicyAction;
   readonly conflict: boolean;
-  readonly local: "unknown";
-  readonly effective: "unknown";
+  readonly local: "unknown" | "allow" | "deny";
+  readonly effective: "unknown" | PolicyAction;
+  readonly observation?: { readonly version: number; readonly receivedAt: string };
 }
 
 export interface PolicyPreview {

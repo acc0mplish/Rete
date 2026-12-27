@@ -39,3 +39,9 @@
 .rm-policy-results-row dt {
   color: var(--klic-component-block-color-muted);
 }
+
+.rm-policy-results-row .rm-policy-observation {
+  margin-block-start: var(--klic-component-field-spacing-internal);
+  padding-block-start: var(--klic-component-field-spacing-internal);
+  border-block-start: 1px solid var(--klic-component-input-border-default);
+}
