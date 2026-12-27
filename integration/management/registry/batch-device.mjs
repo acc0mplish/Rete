@@ -1,5 +1,5 @@
 import { reportState } from './bulk-preflight.mjs'
-import { isOperationId, snapshotHash } from './receipts.mjs'
+import { isOperationId } from './receipts.mjs'
 import { requireReportWrite } from './report-write.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
@@ -64,7 +64,7 @@ export function createBatchDevice(db, outages, reportWatches) {
     VALUES (?, ?, ?, ?, ?)
   `)
 
-  return (access, batch, rows, target, saved, asOf) => {
+  return (access, batch, hash, target, saved, asOf) => {
     const { id, generation, binding, watch_id: watchId, exclusion } = target
     const startedAt = timestamp(batch.started_at)
     if (!Number.isFinite(startedAt)) missing()
@@ -88,7 +88,7 @@ export function createBatchDevice(db, outages, reportWatches) {
     requireReportWrite(audit.run(batch.operation_id, batch.actor_hash, id, generation, asOf))
     return {
       scopeRevision: access.revision, operationId: batch.operation_id,
-      startedAt: batch.started_at, snapshotHash: snapshotHash(rows), asOf,
+      startedAt: batch.started_at, snapshotHash: hash, asOf,
       item: { id, generation, watchId, state: fields.state, finishedAt: fields.finishedAt, sequence: fields.sequence },
       status, lastReportAt, lastSequence,
     }

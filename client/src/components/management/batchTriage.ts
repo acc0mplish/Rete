@@ -1,4 +1,4 @@
-import type { BatchWatchItem } from "./contracts.ts";
+import type { BatchDeviceDetail, BatchWatchItem, DeviceId } from "./contracts.ts";
 
 type WatchState = BatchWatchItem["state"];
 type WatchGroup = "excluded" | "waiting" | "received" | "unfinished";
@@ -36,12 +36,15 @@ export function filterWatchItems(
   state: WatchState | "all",
   query: string,
   attentionOnly: boolean,
+  followUp?: ReadonlyMap<DeviceId, Pick<BatchDeviceDetail, "status">>,
 ): BatchWatchItem[] {
   const search = query.trim().toLowerCase();
   return items.filter(item => {
     if (state !== "all" && item.state !== state) return false;
     const group = watchGroup(item.state);
-    if (attentionOnly && group !== "excluded" && group !== "unfinished") return false;
+    const current = followUp?.get(item.id);
+    if (attentionOnly && group !== "excluded" && group !== "unfinished"
+      && (!current || current.status === "normal")) return false;
     return !search
       || item.id.toLowerCase().includes(search)
       || (item.watchId?.toLowerCase().includes(search) ?? false);

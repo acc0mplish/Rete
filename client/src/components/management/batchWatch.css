@@ -70,6 +70,12 @@
 
 .rm-batch-watch dt { color: var(--klic-component-block-color-muted); }
 
+.rm-batch-watch .rm-batch-follow-up-row {
+  margin-block-start: var(--klic-component-field-spacing-internal);
+  padding-block-start: var(--klic-component-field-spacing-internal);
+  border-block-start: 1px solid var(--klic-component-input-border-default);
+}
+
 .rm-batch-history-actions {
   display: flex;
   flex-wrap: wrap;

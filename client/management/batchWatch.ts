@@ -1,55 +1,30 @@
 import type {
-  BatchWatchItem, BatchWatchPage, BatchWatchRequest, BatchWatchResult, LiveInventoryRequest, ScopeRevision,
+  BatchWatchPage, BatchWatchRequest, BatchWatchResult, LiveInventoryRequest, ScopeRevision,
 } from "../src/components/management/contracts.ts";
+import { exactRecord, timestamp, validBatchReport, validItem } from "./batchValidation.ts";
 import { validBulkPreflightRequest } from "./bulkPreflight.ts";
 import { validAttempts, validReportWatchOperationId, validReportWatchRevision } from "./reportWatch.ts";
 
 const PAGE_FIELDS = ["scopeRevision", "operationId", "startedAt", "snapshotHash", "items"];
 const ATTEMPT_PAGE_FIELDS = [...PAGE_FIELDS, "asOf", "attempts"];
 const ATTEMPT_ENTRY_FIELDS = ["id", "watchId", "attempts"];
-const ITEM_FIELDS = ["id", "generation", "state", "watchId", "finishedAt", "sequence"];
-const ID = /^[A-Za-z0-9_-]{1,64}$/;
+const FOLLOW_UP_PAGE_FIELDS = [...PAGE_FIELDS, "asOf", "followUp"];
+const FOLLOW_UP_ENTRY_FIELDS = ["id", "status", "lastReportAt", "lastSequence"];
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 const INVALID = { ok: false, error: { status: 400, code: "invalid-watch-batch" } } as const;
 const NOT_FOUND = { ok: false, error: { status: 404, code: "not-found" } } as const;
 type ScopedRequest = LiveInventoryRequest & { readonly scopeRevision: ScopeRevision };
 
-export function exactRecord(value: unknown, fields: readonly string[]): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value) &&
-    Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
-}
-
-export function timestamp(value: unknown): number {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return NaN;
-  const time = Date.parse(value);
-  return Number.isFinite(time) && new Date(time).toISOString() === value ? time : NaN;
-}
-
-export function positiveInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
-
-export function validItem(item: unknown, startedAt: number): item is BatchWatchItem {
-  if (!exactRecord(item, ITEM_FIELDS) || typeof item.id !== "string" || !ID.test(item.id) ||
-      !positiveInteger(item.generation)) return false;
-  if (item.state === "suspended" || item.state === "busy") {
-    return item.watchId === null && item.finishedAt === null && item.sequence === null;
-  }
-  if (!validReportWatchOperationId(item.watchId)) return false;
-  if (item.state === "waiting") return item.finishedAt === null && item.sequence === null;
-  const finishedAt = timestamp(item.finishedAt);
-  const expiresAt = startedAt + 900_000;
-  if (item.state === "expired") return finishedAt === expiresAt && item.sequence === null;
-  if (!(finishedAt >= startedAt && finishedAt < expiresAt)) return false;
-  if (item.state === "received") return positiveInteger(item.sequence);
-  return (item.state === "cancelled" || item.state === "interrupted") && item.sequence === null;
-}
+type BatchMode = "default" | "attempts" | "followUp";
+const pageFields = {
+  default: PAGE_FIELDS, attempts: ATTEMPT_PAGE_FIELDS, followUp: FOLLOW_UP_PAGE_FIELDS,
+};
 
 function validPage(
   data: unknown, operationId: string, scopeRevision: ScopeRevision, command: BatchWatchRequest | null,
-  includeAttempts: boolean,
+  mode: BatchMode,
 ): data is BatchWatchPage {
-  if (!exactRecord(data, includeAttempts ? ATTEMPT_PAGE_FIELDS : PAGE_FIELDS) || data.scopeRevision !== scopeRevision ||
+  if (!exactRecord(data, pageFields[mode]) || data.scopeRevision !== scopeRevision ||
       data.operationId !== operationId || !validReportWatchRevision(data.snapshotHash) ||
       !Array.isArray(data.items) || data.items.length < 1 || data.items.length > 100 ||
       (command !== null && data.items.length !== command.targets.length)) return false;
@@ -57,10 +32,11 @@ function validPage(
   if (typeof startedAtText !== "string") return false;
   const startedAt = timestamp(startedAtText);
   if (!Number.isFinite(startedAt)) return false;
-  const entries = includeAttempts ? data.attempts : undefined;
-  if (includeAttempts && (!Array.isArray(entries) || entries.length !== data.items.length ||
-      !Number.isFinite(timestamp(data.asOf)))) return false;
-  const expiresAt = includeAttempts ? new Date(startedAt + 900_000).toISOString() : "";
+  const entries = mode === "default" ? undefined : data[mode];
+  const asOf = timestamp(data.asOf);
+  if (mode !== "default" && (!Array.isArray(entries) || entries.length !== data.items.length ||
+      !Number.isFinite(asOf))) return false;
+  const expiresAt = mode === "attempts" ? new Date(startedAt + 900_000).toISOString() : "";
   const ids = new Set<string>();
   const watchIds = new Set<string>();
   for (const [index, item] of data.items.entries()) {
@@ -73,6 +49,11 @@ function validPage(
     }
     if (Array.isArray(entries)) {
       const entry: unknown = entries[index];
+      if (mode === "followUp") {
+        if (!exactRecord(entry, FOLLOW_UP_ENTRY_FIELDS) || entry.id !== item.id ||
+            !validBatchReport(item, asOf, entry)) return false;
+        continue;
+      }
       if (!exactRecord(entry, ATTEMPT_ENTRY_FIELDS) || entry.id !== item.id ||
           entry.watchId !== item.watchId) return false;
       const watch = item.state === "busy" || item.state === "suspended" ? null : {
@@ -94,12 +75,13 @@ export function batchWatchMethods(api: string, options: RequestInit) {
 
   async function requestBatch(
     operationId: string, command: BatchWatchRequest | null, { signal, scopeRevision }: ScopedRequest,
-    includeAttempts = false,
+    mode: BatchMode = "default",
   ): Promise<BatchWatchResult> {
     try {
       const headers = new Headers({ Accept: "application/json", "X-Rete-Scope-Revision": scopeRevision });
       const request: RequestInit = { ...options, headers, signal, method: "GET" };
-      if (includeAttempts) headers.set("X-Rete-Watch-Attempts", "1");
+      if (mode === "attempts") headers.set("X-Rete-Watch-Attempts", "1");
+      if (mode === "followUp") headers.set("X-Rete-Watch-Follow-Up", "1");
       if (command !== null) {
         headers.set("Content-Type", "application/json");
         request.method = "POST";
@@ -129,17 +111,17 @@ export function batchWatchMethods(api: string, options: RequestInit) {
       }
       const data: unknown = await response.json();
       signal?.throwIfAborted();
-      if (exactRecord(data, includeAttempts ? ATTEMPT_PAGE_FIELDS : PAGE_FIELDS) && typeof data.scopeRevision === "string" &&
+      if (exactRecord(data, pageFields[mode]) && typeof data.scopeRevision === "string" &&
           data.scopeRevision.trim() !== "" && data.scopeRevision !== scopeRevision) {
         return { ok: false, error: { status: 403, code: "forbidden" } };
       }
-      if (!validPage(data, operationId, scopeRevision, command, includeAttempts)) return UNAVAILABLE;
+      if (!validPage(data, operationId, scopeRevision, command, mode)) return UNAVAILABLE;
       const expectedHash = data.snapshotHash;
       const serialized = snapshot(data);
       const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(serialized));
       signal?.throwIfAborted();
       const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
-      return hash === expectedHash && validPage(data, operationId, scopeRevision, command, includeAttempts) &&
+      return hash === expectedHash && validPage(data, operationId, scopeRevision, command, mode) &&
         data.snapshotHash === expectedHash && snapshot(data) === serialized ? { ok: true, data } : UNAVAILABLE;
     } catch {
       signal?.throwIfAborted();
@@ -160,11 +142,15 @@ export function batchWatchMethods(api: string, options: RequestInit) {
       return requestBatch(command.operationId, command, request);
     },
     async getWatchBatch(
-      operationId: string, request: ScopedRequest & { readonly includeAttempts?: boolean },
+      operationId: string, request: ScopedRequest & { readonly includeAttempts?: boolean; readonly includeFollowUp?: boolean },
     ): Promise<BatchWatchResult> {
       request.signal?.throwIfAborted();
-      return validReportWatchOperationId(operationId)
-        ? requestBatch(operationId, null, request, request.includeAttempts === true) : NOT_FOUND;
+      const includeAttempts = request.includeAttempts === true;
+      const includeFollowUp = request.includeFollowUp === true;
+      if (includeAttempts && includeFollowUp) return INVALID;
+      if (!validReportWatchOperationId(operationId)) return NOT_FOUND;
+      return requestBatch(operationId, null, request,
+        includeFollowUp ? "followUp" : includeAttempts ? "attempts" : "default");
     },
   };
 }

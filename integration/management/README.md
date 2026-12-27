@@ -349,3 +349,11 @@ node integration/management/report.mjs "$TEST_DIR/report.json" --watch-once
 일괄 확인에서는 작업을 시작한 조직 관리자가 작업 ID를 입력하고 **설치본 시도 조회**를 선택한다. API를 직접 호출할 때는 인증된 세션으로 `GET /api/management/report-watch-batches/<operationId>`에 `X-Rete-Watch-Attempts: 1` 헤더를 한 번 보낸다. 헤더를 생략하면 기존 응답을 받는다. 잘못된 값, 중복 헤더 또는 일괄 확인 생성 POST에 이 헤더를 사용하면 `400 invalid-watch-batch`를 반환한다.
 
 선택 응답의 `asOf`는 서버가 결과를 정산한 UTC 시각이다. `attempts`는 `items`와 같은 순서이며 각 행의 `id`, `watchId`, 시도 목록을 제공한다. `busy`·`suspended` 행은 `watchId: null`과 빈 목록을 반환한다. 기기에서 후속 작업을 시작했어도 일괄 확인 당시의 작업 ID로 조회한다. 대상 결속이 바뀌면 전체 조회가 숨겨지고, 시도 기록이 손상되면 `503 unavailable`을 반환한다. 조회로 새 작업이나 시도를 시작하지 않는다.
+
+### 일괄 확인 후속 점검
+
+작업을 시작한 조직 관리자는 작업 ID를 입력하고 **후속 점검**을 선택한다. API에서는 인증된 세션으로 `GET /api/management/report-watch-batches/<operationId>`에 `X-Rete-Watch-Follow-Up: 1`을 한 번 보낸다. 값이 다르거나, 헤더가 중복되거나, 시도 조회 헤더와 함께 보내거나, 일괄 확인 생성 POST에 사용하면 `400 invalid-watch-batch`를 반환한다. 후속 점검 헤더를 생략하면 기존 일반 조회와 시도 조회 계약이 적용된다.
+
+응답의 `asOf`는 전체 조회에 공통으로 적용한 UTC 밀리초 정밀도 기준 시각이다. `followUp`은 `items`와 같은 길이·순서의 `{id, status, lastReportAt, lastSequence}` 목록이다. 상태와 보고 필드는 일괄 확인 기기 상세와 같은 의미를 가진다. 후속 점검에서 확인 필요 필터를 켜면 원작업의 제외·미완료 또는 현재 상태가 `normal` 외인 행을 확인할 수 있다. 원작업 결과는 `items`에 남는다.
+
+서버는 최대 100대 전체의 현재 등록 결속과 조회 권한을 다시 확인한다. 기기별 조회 감사와 일괄 조회 감사를 한 트랜잭션에 기록하며, 대상 불일치나 감사 실패 시 전체 조회를 거부하고 정산·감사 기록을 롤백한다. 후속 점검은 조회 기능이며 새 일괄 작업이나 재시도를 시작하지 않는다.

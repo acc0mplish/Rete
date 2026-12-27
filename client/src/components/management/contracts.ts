@@ -401,6 +401,9 @@ export interface BatchWatchPage {
   readonly snapshotHash: string;
   readonly items: readonly BatchWatchItem[];
   readonly asOf?: string;
+  readonly followUp?: readonly (Pick<BatchDeviceDetail, "status" | "lastReportAt" | "lastSequence"> & {
+    readonly id: DeviceId;
+  })[];
   readonly attempts?: readonly {
     readonly id: DeviceId;
     readonly watchId: string | null;
@@ -1155,7 +1158,11 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   startWatchBatch?(body: BatchWatchRequest,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<BatchWatchResult>;
   getWatchBatch?(operationId: string,
-    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision; readonly includeAttempts?: boolean }): Promise<BatchWatchResult>;
+    request: LiveInventoryRequest & {
+      readonly scopeRevision: ScopeRevision;
+      readonly includeAttempts?: boolean;
+      readonly includeFollowUp?: boolean;
+    }): Promise<BatchWatchResult>;
   getBatchDevice?(page: BatchWatchPage, id: DeviceId, request: {
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;
