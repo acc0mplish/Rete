@@ -313,6 +313,18 @@ export interface EnrollmentCodeRequest {
   readonly verifiedAt: string;
 }
 
+export interface EnrollmentCodeStatus extends EnrollmentCodeRequest {
+  readonly scopeRevision: ScopeRevision;
+  readonly id: DeviceId;
+  readonly organizationId: string;
+  readonly siteId: string;
+  readonly asOf: string;
+  readonly state: "none" | "pending" | "consumed" | "elapsed" | "inactive";
+  readonly issuedAt: string | null;
+  readonly expiresAt: string | null;
+  readonly consumedAt: string | null;
+}
+
 export interface EnrollmentCode extends EnrollmentCodeRequest {
   readonly id: DeviceId;
   readonly organizationId: string;
@@ -957,6 +969,8 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<EnrollmentProofResult>;
   issueEnrollmentCode?(id: DeviceId, body: EnrollmentCodeRequest,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<EnrollmentCodeResult>;
+  enrollmentCodeStatus?(id: DeviceId,
+    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<EnrollmentCodeStatus>>;
   listEnrollmentAudit?(query: EnrollmentAuditQuery,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<EnrollmentAuditPage>>;
   listOnboarding?(query: OnboardingQuery, request: LiveInventoryRequest & {

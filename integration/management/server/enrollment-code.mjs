@@ -4,6 +4,7 @@ import { enrollmentCodeBody, json, rejectRequest, RequestError } from './http.mj
 import { hasServiceBearer } from './service-readers.mjs';
 
 const ISSUE_PREFIX = '/api/management/enrollment-codes/';
+const STATUS_PREFIX = '/api/management/enrollment-code-status/';
 const CHECK_PATH = '/api/development/v1/enrollment-code-check';
 const INVALID = 'invalid-enrollment-code';
 const WINDOW_MS = 60_000;
@@ -92,11 +93,31 @@ export function enrollmentCodeRoutes(registry, origin, limiter, authorize) {
     }
   }
 
+  function status(req, res, path) {
+    const id = path.slice(STATUS_PREFIX.length);
+    if (!validId(id) || req.url.split('?', 1)[0] !== path) return rejectRequest(res, 404, 'not-found');
+    if (hasServiceBearer(req)) return rejectRequest(res, 401, 'unauthenticated');
+    const member = authorize(req);
+    const { 'content-length': length, 'transfer-encoding': encoding } = req.headersDistinct;
+    if (req.url !== path || encoding || (length && (length.length !== 1 || length[0] !== '0'))) {
+      return rejectRequest(res, 400, INVALID);
+    }
+    try {
+      return json(res, 200, registry.enrollmentCodeStatus(member, id));
+    } catch (error) {
+      if ([401, 403, 404].includes(error?.status)) throw error;
+      throw new RequestError(503, 'unavailable');
+    }
+  }
+
   return path => {
+    const statusRead = path === STATUS_PREFIX.slice(0, -1) || path.startsWith(STATUS_PREFIX);
     const installation = path === CHECK_PATH;
-    if (!installation && !path.startsWith(ISSUE_PREFIX)) return null;
+    if (!statusRead && !installation && !path.startsWith(ISSUE_PREFIX)) return null;
     return (req, res) => {
-      if (!limiter || req.method !== 'POST' || !isCurrent()) return rejectRequest(res, 404, 'not-found');
+      const method = statusRead ? 'GET' : 'POST';
+      if (!limiter || req.method !== method || !isCurrent()) return rejectRequest(res, 404, 'not-found');
+      if (statusRead) return status(req, res, path);
       return installation ? check(req, res) : issue(req, res);
     };
   };

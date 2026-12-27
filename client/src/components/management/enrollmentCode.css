@@ -1,4 +1,6 @@
-.enrollment-code {
+.enrollment-code,
+.enrollment-code-status,
+.enrollment-code-status [role="status"] {
   display: grid;
   justify-items: start;
   gap: var(--klic-component-field-spacing-internal);

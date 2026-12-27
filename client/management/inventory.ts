@@ -14,6 +14,7 @@ import {
   enrollmentCodeError, enrollmentCodeRequest, freshEnrollmentVerification, INVALID_ENROLLMENT_CODE,
   STALE_ENROLLMENT_CODE, validEnrollmentCode,
 } from "./enrollmentCode.ts";
+import { validEnrollmentCodeStatus } from "./enrollmentCodeStatus.ts";
 import { validDetailReportControl, validReportControl } from "./reportControl.ts";
 import { validDetailReportRecovery } from "./reportRecovery.ts";
 import { validReportWatch, validReportWatchOperationId, validReportWatchRevision } from "./reportWatch.ts";
@@ -252,6 +253,20 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     const { data } = result;
     if (!validBatchHistoryPage(data, cursor)) return { ok: false, error: UNAVAILABLE };
     return checkRevision({ ok: true, data }, scopeRevision);
+  },
+  async enrollmentCodeStatus(id, { signal, scopeRevision }) {
+    signal?.throwIfAborted();
+    if (typeof id !== "string" || !DEVICE_ID.test(id)) {
+      return { ok: false, error: { status: 404, code: "not-found" } };
+    }
+    if (typeof scopeRevision !== "string" || !scopeRevision || scopeRevision.trim() !== scopeRevision) {
+      return { ok: false, error: FORBIDDEN };
+    }
+    const result = await get<unknown>("/enrollment-code-status/" + id, signal, scopeRevision, true);
+    if (!result.ok) return result;
+    signal?.throwIfAborted();
+    if (!validEnrollmentCodeStatus(result.data, id)) return { ok: false, error: UNAVAILABLE };
+    return checkRevision({ ok: true, data: result.data }, scopeRevision);
   },
   async issueEnrollmentCode(id, body, { signal, scopeRevision }): Promise<EnrollmentCodeResult> {
     signal?.throwIfAborted();

@@ -1,28 +1,19 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type {
-  EnrollmentProof, EnrollmentReview, InventoryError, ManagementSession, OnboardingItem,
-} from "./contracts.ts";
+import { EnrollmentCodeStatusPanel } from "./EnrollmentCodeStatusPanel.tsx";
+import type { EnrollmentCodePanelProps } from "./EnrollmentCodeStatusPanel.tsx";
 import {
-  createEnrollmentCodeIssue, ENROLLMENT_CODE_LIFETIME, enrollmentCodeRequest, enrollmentCodeWindow,
+  createEnrollmentCodeIssue, ENROLLMENT_CODE_LIFETIME, enrollmentCodeBinding, enrollmentCodeWindow,
 } from "./useOnboardingQueue.ts";
-import type { EnrollmentCodeState, OnboardingReader } from "./useOnboardingQueue.ts";
+import type { EnrollmentCodeState } from "./useOnboardingQueue.ts";
 import "./enrollmentCode.css";
-
-type Props = {
-  readonly inventory: OnboardingReader;
-  readonly session: ManagementSession;
-  readonly row: OnboardingItem;
-  readonly review: EnrollmentReview;
-  readonly proof: EnrollmentProof;
-  readonly onAccessError: (error: InventoryError) => void;
-};
 
 const IDLE = { kind: "idle" } as const;
 
-function IssueCode({ inventory, session, row, review, proof, onAccessError, verifiedAt }: Props & {
+function IssueCode({ verifiedAt, ...props }: EnrollmentCodePanelProps & {
   readonly verifiedAt: string;
 }) {
+  const { inventory, session, row, review, proof, onAccessError } = props;
   const [state, setState] = useState<EnrollmentCodeState>(IDLE);
   const [now, setNow] = useState(Date.now);
   const issue = useRef<ReturnType<typeof createEnrollmentCodeIssue> | null>(null);
@@ -69,7 +60,7 @@ function IssueCode({ inventory, session, row, review, proof, onAccessError, veri
   return <section className="enrollment-code" aria-label="시험용 일회용 등록 코드">
     <p>개발 환경 시험용 코드입니다. 발급 후 10분간 유효하며 화면에는 한 번만 표시됩니다.
       실제 기기 등록, 인증서 발급, 보고 및 원격 접속 권한 부여는 이루어지지 않습니다.</p>
-    {state.kind === "idle" && <>
+    {state.kind === "idle" && inventory.issueEnrollmentCode && <>
       <button className="org-button" type="button" data-testid="enrollment-code-issue"
         disabled={!fresh} onClick={() => {
           if (!document.hidden) void issue.current?.issue();
@@ -85,11 +76,14 @@ function IssueCode({ inventory, session, row, review, proof, onAccessError, veri
       <button className="org-button" type="button" data-testid="enrollment-code-hide"
         onClick={() => issue.current?.hide()}>코드 숨기기</button>
     </>}
+    {inventory.enrollmentCodeStatus && state.kind !== "issuing" && !data &&
+      <EnrollmentCodeStatusPanel {...props} />}
   </section>;
 }
 
-export function EnrollmentCodePanel(props: Props) {
+export function EnrollmentCodePanel(props: EnrollmentCodePanelProps) {
   const { inventory, session, row, review, proof } = props;
-  const request = enrollmentCodeRequest(inventory, session, row, review, proof);
-  return request && <IssueCode {...props} verifiedAt={request.verifiedAt} />;
+  if (!inventory.issueEnrollmentCode && !inventory.enrollmentCodeStatus) return null;
+  const binding = enrollmentCodeBinding(inventory, session, row, review, proof);
+  return binding && <IssueCode {...props} verifiedAt={binding.verifiedAt} />;
 }

@@ -6,12 +6,16 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createRegistry } from './registry.mjs'
+import { prepareSchema } from './registry/enrollment-code-status.mjs'
+import { enrollmentCodeRoutes } from './server/enrollment-code.mjs'
+import { RequestError } from './server/http.mjs'
 
 const organization = { id: '합성 조직', label: 'Organization' }
 const asset = { id: 'planned', site: '합성 사업장', name: 'Planned device' }
 const admin = { id: 'a', label: 'Admin', role: 'admin', issuer: 'synthetic', subject: 'admin', sites: [] }
 const other = { ...admin, id: 'b', subject: 'other' }
 const viewer = { ...admin, role: 'viewer' }
+const readOnly = { ...viewer, id: 'reader', subject: 'reader' }
 const stale = { status: 409, code: 'stale-enrollment-code' }
 const forbidden = { status: 403, code: 'forbidden' }
 const invalid = { status: 400, code: 'invalid-enrollment-code' }
@@ -21,9 +25,14 @@ function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'rete-enrollment-code-'))
   const path = join(directory, 'fleet.sqlite')
   const db = new DatabaseSync(path)
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
-  const spki = publicKey.export({ format: 'der', type: 'spki' })
-  const spkiSha256 = createHash('sha256').update(spki).digest('hex')
+  let privateKey, spki, spkiSha256
+  function rotateKey() {
+    const pair = generateKeyPairSync('ed25519')
+    privateKey = pair.privateKey
+    spki = pair.publicKey.export({ format: 'der', type: 'spki' })
+    spkiSha256 = createHash('sha256').update(spki).digest('hex')
+  }
+  rotateKey()
   const registries = new Set()
   function close(registry) {
     registry.close()
@@ -37,7 +46,7 @@ function fixture(t) {
 
   function open(overrides) {
     const registry = createRegistry({
-      db: path, organization, members: [admin, other], devices: [],
+      db: path, organization, members: [admin, other, readOnly], devices: [],
       sites: [{ id: asset.site, label: 'Site' }], developmentEnrollmentCodes: true,
       plannedAssets: [asset], enrollmentCandidates: [{ id: asset.id, spkiSha256 }], ...overrides,
     })
@@ -69,7 +78,7 @@ function fixture(t) {
     }
   }
   const issue = (registry, body, member = admin) => registry.issueEnrollmentCode(member, asset.id, body)
-  return { db, open, close, review, challenge, proof, checkBody, issue }
+  return { db, open, close, rotateKey, review, challenge, proof, checkBody, issue }
 }
 
 test('one issuance per actor verification, one consumption across reopen, exact output and isolated state', t => {
@@ -150,6 +159,7 @@ for (const [name, overrides] of Object.entries({
       t.mock.timers.tick(1)
       assert.throws(() => issue(registry, body), { status: 404 })
       assert.throws(() => registry.checkEnrollmentCode(check), { status: 404 })
+      assert.throws(() => status(registry), missing)
       assert.deepEqual([clock.get(), audit.get()], before)
     } else if (name === 'downgrade') {
       assert.equal(registry.me(admin).enrollmentCodeSupported, undefined)
@@ -206,6 +216,7 @@ for (const [change, overrides] of Object.entries({
     assert.equal(old.enrollmentCodesCurrent(), false)
     assert.equal(changed.enrollmentCodesCurrent(), change !== 'disable')
     assert.throws(() => issue(old, body), missing)
+    assert.throws(() => status(old), missing)
     assert.deepEqual(version.get(), before)
     const restored = open()
     const fresh = proof(restored, revision, other)
@@ -263,4 +274,231 @@ test('audit failure rolls back issuance, replacement and consumption', t => {
   db.exec('DROP TRIGGER reject_code_audit')
   assert.deepEqual(registry.checkEnrollmentCode(old), { consumed: true })
   assert.deepEqual(registry.checkEnrollmentCode(checkBody(issue(registry, second, other))), { consumed: true })
+})
+
+const missing = { status: 404, code: 'not-found' }
+const status = (registry, member = admin) => registry.enrollmentCodeStatus(member, asset.id)
+
+async function getStatus(registry, member = admin) {
+  const url = '/api/management/enrollment-code-status/' + asset.id
+  const scopeRevision = registry.me(member).scopeRevision
+  const req = { url, method: 'GET', headers: {}, headersDistinct: {
+    'x-rete-scope-revision': [scopeRevision],
+  } }
+  const response = {}
+  const res = {
+    setHeader() {},
+    writeHead(code) { response.status = code },
+    end(payload) { response.body = JSON.parse(payload) },
+  }
+  try {
+    await enrollmentCodeRoutes(registry, 'https://console.localhost:9443', {}, () => member)(url)(req, res)
+  } catch (error) {
+    if (!(error instanceof RequestError) &&
+        !(error instanceof Error && error.status === missing.status && error.code === missing.code)) throw error
+    return { status: error.status, body: { code: error.code } }
+  }
+  return response
+}
+
+test('status returns exact states for each verified actor and keeps consumption across restart and expiry', t => {
+  const { db, open, close, review, proof, checkBody, issue } = fixture(t)
+  let registry = open()
+  assert.throws(() => status(registry), missing)
+  const { revision } = review(registry, 'approve')
+  assert.throws(() => status(registry), missing)
+  assert.throws(() => status(registry, readOnly), forbidden)
+  const body = proof(registry, revision)
+  const expected = {
+    scopeRevision: registry.me(admin).scopeRevision,
+    id: asset.id, organizationId: organization.id, siteId: asset.site, ...body,
+    asOf: new Date().toISOString(), state: 'none', issuedAt: null, expiresAt: null, consumedAt: null,
+  }
+  assert.deepEqual(status(registry), expected)
+  const receipt = issue(registry, body)
+  const { issuedAt, expiresAt } = receipt
+  const check = checkBody(receipt)
+  assert.throws(() => status(registry, other), missing)
+  proof(registry, revision, other)
+  assert.deepEqual(status(registry, other), { ...expected, scopeRevision: registry.me(other).scopeRevision })
+
+  const snapshot = () => [
+    db.prepare('SELECT * FROM enrollment_code').all(),
+    db.prepare('SELECT * FROM enrollment_code_clock').all(),
+    db.prepare('SELECT * FROM enrollment_code_audit').all(),
+  ]
+  const before = snapshot()
+  t.mock.timers.tick(1)
+  const asOf = new Date().toISOString()
+  assert.deepEqual(status(registry), { ...expected, asOf, state: 'pending', issuedAt, expiresAt })
+  assert.deepEqual(snapshot(), before)
+  const audit = db.prepare('SELECT organization_id, site_id, id, actor_hash, recorded_at FROM enrollment_code_status_audit ORDER BY rowid').all()
+  const { actor_hash } = db.prepare('SELECT actor_hash FROM enrollment_code').get()
+  assert.equal(audit.length, 3)
+  assert.deepEqual({ ...audit[2] }, {
+    organization_id: organization.id, site_id: asset.site, id: asset.id, actor_hash, recorded_at: asOf,
+  })
+
+  assert.deepEqual(registry.checkEnrollmentCode(check), { consumed: true })
+  const consumed = { ...expected, asOf, state: 'consumed', issuedAt, expiresAt, consumedAt: asOf }
+  assert.deepEqual(status(registry), consumed)
+  close(registry)
+  t.mock.timers.setTime(Date.parse(expiresAt))
+  registry = open()
+  assert.deepEqual(status(registry), { ...consumed, scopeRevision: registry.me(admin).scopeRevision, asOf: expiresAt })
+})
+
+function restoreLegacySchema(db) {
+  db.exec(`
+    DROP TRIGGER enrollment_code_status_proof_deleted;
+    DROP TRIGGER enrollment_code_status_proof_changed;
+    DROP TABLE enrollment_code_status_audit;
+    ALTER TABLE enrollment_code DROP COLUMN consumed_at;
+    ALTER TABLE enrollment_code DROP COLUMN detached;
+  `)
+}
+
+for (const evidence of ['unique', 'duplicate', 'missing']) {
+  test(`legacy status migration with ${evidence} verification evidence`, t => {
+    const { db, open, close, review, proof, issue, checkBody } = fixture(t)
+    let registry = open()
+    const { revision } = review(registry, 'approve')
+    const body = proof(registry, revision)
+    const receipt = issue(registry, body)
+    proof(registry, revision, other)
+    if (evidence === 'duplicate') assert.deepEqual(proof(registry, revision), body)
+    close(registry)
+    restoreLegacySchema(db)
+    if (evidence === 'missing') db.exec("DELETE FROM enrollment_proof_audit WHERE result = 'verified'")
+    const credential = db.prepare('SELECT digest FROM enrollment_code')
+    const before = credential.get()
+    prepareSchema(db)
+    assert.deepEqual(credential.get(), before)
+    assert.equal(db.prepare('SELECT detached FROM enrollment_code').get().detached, evidence === 'unique' ? 0 : 1)
+    registry = open()
+    if (evidence === 'unique') assert.equal(status(registry).state, 'pending')
+    else assert.throws(() => status(registry), { status: 404, code: 'not-found' })
+    if (evidence === 'unique') assert.deepEqual(registry.checkEnrollmentCode(checkBody(receipt)), { consumed: true })
+  })
+}
+
+test('legacy NULL digest without consumption timestamp is inactive until the exact expiry boundary', t => {
+  const { db, open, close, review, proof, checkBody, issue } = fixture(t)
+  let registry = open()
+  const { revision } = review(registry, 'approve')
+  const receipt = issue(registry, proof(registry, revision))
+  const { issuedAt, expiresAt } = receipt
+  assert.deepEqual(registry.checkEnrollmentCode(checkBody(receipt)), { consumed: true })
+  close(registry)
+  restoreLegacySchema(db)
+  registry = open()
+  t.mock.timers.setTime(Date.parse(expiresAt) - 1)
+  const before = status(registry)
+  assert.deepEqual([before.state, before.issuedAt, before.expiresAt, before.consumedAt],
+    ['inactive', issuedAt, expiresAt, null])
+  t.mock.timers.tick(1)
+  assert.deepEqual(status(registry), { ...before, asOf: expiresAt, state: 'elapsed' })
+})
+
+test('expiry status persists a clock floor without changing the code or write clock', t => {
+  const { db, open, close, review, proof, checkBody, issue } = fixture(t)
+  let registry = open()
+  const { revision } = review(registry, 'approve')
+  const receipt = issue(registry, proof(registry, revision))
+  const check = checkBody(receipt)
+  const clock = db.prepare('SELECT observed_at FROM enrollment_code_clock')
+  const before = clock.get()
+  t.mock.timers.setTime(Date.parse(receipt.expiresAt) - 1)
+  assert.equal(status(registry).state, 'pending')
+  t.mock.timers.tick(1)
+  assert.equal(status(registry).state, 'elapsed')
+  assert.deepEqual(clock.get(), before)
+  assert.equal(db.prepare('SELECT digest IS NOT NULL AS active FROM enrollment_code').get().active, 1)
+  close(registry)
+  t.mock.timers.setTime(Date.parse(receipt.expiresAt) - 1)
+  registry = open()
+  assert.throws(() => status(registry), { status: 503 })
+  assert.throws(() => registry.checkEnrollmentCode(check), forbidden)
+  const otherProof = proof(registry, revision, other)
+  assert.throws(() => issue(registry, otherProof, other), stale)
+  t.mock.timers.setTime(Date.parse(receipt.expiresAt))
+  assert.equal(issue(registry, otherProof, other).issuedAt, receipt.expiresAt)
+})
+
+test('same-millisecond re-verification does not reattach old issuance to GET', async t => {
+  const { open, close, rotateKey, review, proof, checkBody, issue } = fixture(t)
+  let registry = open()
+  const { revision } = review(registry, 'approve')
+  const body = proof(registry, revision)
+  assert.deepEqual(registry.checkEnrollmentCode(checkBody(issue(registry, body))), { consumed: true })
+  const response = await getStatus(registry)
+  assert.equal(response.status, 200)
+  assert.equal(response.body.state, 'consumed')
+
+  assert.deepEqual(proof(registry, revision), body)
+  close(registry)
+  registry = open()
+  assert.deepEqual(await getStatus(registry), { status: 404, body: { code: 'not-found' } })
+  assert.throws(() => issue(registry, body), stale)
+
+  review(registry, 'revoke')
+  assert.deepEqual(await getStatus(registry), { status: 404, body: { code: 'not-found' } })
+  close(registry)
+  rotateKey()
+  registry = open()
+  const renewed = review(registry, 'approve')
+  assert.deepEqual(await getStatus(registry), { status: 404, body: { code: 'not-found' } })
+  t.mock.timers.tick(1)
+  proof(registry, renewed.revision)
+  assert.equal(status(registry).state, 'none')
+})
+
+for (const failure of ["RAISE(ABORT, 'synthetic audit failure')", 'RAISE(IGNORE)']) {
+  test(`status and consumption require an audit row (${failure})`, async t => {
+    const { db, open, review, proof, checkBody, issue } = fixture(t)
+    const registry = open()
+    const check = checkBody(issue(registry, proof(registry, review(registry, 'approve').revision)))
+    db.exec(`
+      CREATE TRIGGER reject_status_audit BEFORE INSERT ON enrollment_code_status_audit
+      BEGIN SELECT ${failure}; END;
+      CREATE TRIGGER reject_consume_audit BEFORE INSERT ON enrollment_code_audit
+      WHEN NEW.result = 'consumed'
+      BEGIN SELECT ${failure}; END;
+    `)
+    assert.deepEqual(await getStatus(registry), { status: 503, body: { code: 'unavailable' } })
+    assert.equal(db.prepare('SELECT count(*) AS count FROM enrollment_code_status_audit').get().count, 0)
+    assert.throws(() => registry.checkEnrollmentCode(check))
+    db.exec('DROP TRIGGER reject_status_audit; DROP TRIGGER reject_consume_audit;')
+    assert.equal(status(registry).state, 'pending')
+    assert.deepEqual(registry.checkEnrollmentCode(check), { consumed: true })
+    assert.equal(status(registry).state, 'consumed')
+    assert.equal(db.prepare("SELECT count(*) AS count FROM enrollment_code_audit WHERE result = 'consumed'").get().count, 1)
+  })
+}
+
+test('GET fails closed on commit failure and leaves no lookup audit', async t => {
+  const { db, open, review, proof } = fixture(t)
+  const registry = open()
+  proof(registry, review(registry, 'approve').revision)
+  db.exec(`
+    CREATE TABLE required_status_parent (id INTEGER PRIMARY KEY);
+    CREATE TABLE required_status_child (
+      id INTEGER REFERENCES required_status_parent(id) DEFERRABLE INITIALLY DEFERRED
+    );
+    CREATE TRIGGER fail_status_commit AFTER INSERT ON enrollment_code_status_audit
+    BEGIN INSERT INTO required_status_child VALUES (1); END;
+  `)
+  assert.deepEqual(await getStatus(registry), { status: 503, body: { code: 'unavailable' } })
+  assert.equal(db.prepare('SELECT count(*) AS count FROM enrollment_code_status_audit').get().count, 0)
+  db.exec('INSERT INTO required_status_parent VALUES (1)')
+  assert.equal(status(registry).state, 'none')
+})
+
+test('GET refuses inconsistent recorded expiry', async t => {
+  const { db, open, review, proof, issue } = fixture(t)
+  const registry = open()
+  issue(registry, proof(registry, review(registry, 'approve').revision))
+  db.exec('UPDATE enrollment_code SET expires_at = expires_at + 1')
+  assert.deepEqual(await getStatus(registry), { status: 503, body: { code: 'unavailable' } })
+  assert.equal(db.prepare('SELECT count(*) AS count FROM enrollment_code_status_audit').get().count, 0)
 })

@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type {
-  EnrollmentCode, EnrollmentCodeRequest, EnrollmentCodeResult,
+  EnrollmentCode, EnrollmentCodeRequest, EnrollmentCodeResult, EnrollmentCodeStatus,
   EnrollmentProof, EnrollmentProofCommand, EnrollmentProofResult,
   EnrollmentReview, EnrollmentReviewCommand, EnrollmentReviewResult, Inventory, InventoryError,
   InventoryResult, ManagementSession, OnboardingItem, OnboardingPage, OnboardingQuery,
@@ -8,7 +8,7 @@ import type {
 import { useLoad } from "./useLoad.ts";
 
 export type OnboardingReader = Pick<Inventory,
-  "listOnboarding" | "enrollmentReview" | "enrollmentProof" | "issueEnrollmentCode">;
+  "listOnboarding" | "enrollmentReview" | "enrollmentProof" | "issueEnrollmentCode" | "enrollmentCodeStatus">;
 
 const ONBOARDING_PAGE_SIZE = 20;
 type OnboardingFilters = Required<Omit<OnboardingQuery, "cursor">>;
@@ -296,10 +296,74 @@ export function enrollmentCodeRequest(
   inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem,
   review: EnrollmentReview, proof: EnrollmentProof,
 ): EnrollmentCodeRequest | null {
-  if (session.enrollmentCodeSupported !== true || !inventory.issueEnrollmentCode ||
+  return inventory.issueEnrollmentCode ? enrollmentCodeBinding(inventory, session, row, review, proof) : null;
+}
+
+export function enrollmentCodeBinding(
+  inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem,
+  review: EnrollmentReview, proof: EnrollmentProof,
+): EnrollmentCodeRequest | null {
+  if (session.enrollmentCodeSupported !== true ||
       !canProveEnrollment(inventory, session, row, review) || proof.state !== "verified" ||
       !matchesEnrollmentProof(proof, review, null) || proof.verifiedAt === null) return null;
   return { revision: proof.revision, verifiedAt: proof.verifiedAt };
+}
+
+export type EnrollmentCodeStatusState =
+  | { kind: "idle" | "loading" | "failed" | "denied" }
+  | { kind: "ready"; data: EnrollmentCodeStatus };
+
+export function createEnrollmentCodeStatusRead(
+  inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem,
+  review: EnrollmentReview, proof: EnrollmentProof, publish: (state: EnrollmentCodeStatusState) => void,
+  onAccessError: (error: InventoryError) => void,
+) {
+  let active: AbortController | null = null;
+  let closed = false;
+
+  return {
+    close() {
+      closed = true;
+      const controller = active;
+      active = null;
+      controller?.abort();
+    },
+    async read() {
+      if (closed || active || !inventory.enrollmentCodeStatus) return;
+      const binding = enrollmentCodeBinding(inventory, session, row, review, proof);
+      if (!binding) return;
+
+      const controller = new AbortController();
+      active = controller;
+      const { scopeRevision } = session;
+      publish({ kind: "loading" });
+      let result: InventoryResult<EnrollmentCodeStatus> = UNAVAILABLE;
+      try {
+        result = await inventory.enrollmentCodeStatus(row.id, { scopeRevision, signal: controller.signal });
+      } catch {
+        // A retry requires another explicit request.
+      }
+      if (!result.ok && (result.error.status === 401 || result.error.status === 403)) {
+        if (active === controller) {
+          active = null;
+          closed = true;
+          publish({ kind: "denied" });
+        }
+        onAccessError(result.error);
+        return;
+      }
+      if (active !== controller) return;
+      active = null;
+      const data = result.ok ? result.data : null;
+      if (data && data.scopeRevision === scopeRevision && data.id === row.id &&
+          data.organizationId === session.organization.id && data.siteId === row.siteId &&
+          data.revision === binding.revision && data.verifiedAt === binding.verifiedAt) {
+        publish({ kind: "ready", data });
+      } else {
+        publish({ kind: "failed" });
+      }
+    },
+  };
 }
 
 export function enrollmentCodeWindow(start: string, now: number): boolean {

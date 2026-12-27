@@ -206,3 +206,64 @@ test('six overlapping requests share one bucket and exact rolling expiry survive
     db.close();
   }
 });
+
+const statusPath = '/api/management/enrollment-code-status/asset';
+
+test('status GET requires enabled current configuration and an exact path', async () => {
+  const registry = { enrollmentCodesCurrent, enrollmentCodeStatus: () => assert.fail('Unexpected lookup') };
+  const authorize = () => assert.fail('Unexpected authorization');
+  const disabled = enrollmentCodeRoutes(registry, origin, undefined, authorize);
+  const stale = enrollmentCodeRoutes({ ...registry, enrollmentCodesCurrent: () => false }, origin, {}, authorize);
+  const enabled = enrollmentCodeRoutes(registry, origin, {}, authorize);
+  for (const [routes, path, method] of [
+    [disabled, statusPath, 'GET'],
+    [stale, statusPath, 'GET'],
+    [enabled, statusPath, 'POST'],
+    [enabled, statusPath + '/', 'GET'],
+    [enabled, statusPath.replace('/asset', '/%61sset'), 'GET'],
+    [enabled, statusPath.slice(0, -'asset'.length), 'GET'],
+  ]) {
+    const response = await exchange(routes, path, { method });
+    expect(response, 404, 'not-found');
+    assert.equal(response.read(), false);
+  }
+});
+
+test('status GET admits current admin session only and rejects query or framed body', async () => {
+  const admin = { id: 'admin' };
+  const receipt = { id: 'asset', scopeRevision: 'current', state: 'none' };
+  const calls = [];
+  const registry = {
+    enrollmentCodesCurrent,
+    enrollmentCodeStatus(member, id) {
+      calls.push([member, id]);
+      return receipt;
+    },
+  };
+  const routes = enrollmentCodeRoutes(registry, origin, {}, req => {
+    if (!req.headers.cookie) throw new RequestError(401, 'unauthenticated');
+    if (req.headers.cookie !== 'admin' || req.headers['x-rete-scope-revision'] !== 'current') {
+      throw new RequestError(403, 'forbidden');
+    }
+    return admin;
+  });
+  const fields = { cookie: 'admin', 'x-rete-scope-revision': 'current' };
+  for (const [path, headers, status, code] of [
+    [statusPath, {}, 401, 'unauthenticated'],
+    [statusPath, { ...fields, authorization: 'Bearer ' + 'a'.repeat(64) }, 401, 'unauthenticated'],
+    [statusPath, { ...fields, cookie: 'viewer' }, 403, 'forbidden'],
+    [statusPath, { ...fields, 'x-rete-scope-revision': 'stale' }, 403, 'forbidden'],
+    [statusPath + '?', fields, 400, 'invalid-enrollment-code'],
+    [statusPath, { ...fields, 'content-length': '2' }, 400, 'invalid-enrollment-code'],
+    [statusPath, { ...fields, 'transfer-encoding': 'chunked' }, 400, 'invalid-enrollment-code'],
+  ]) {
+    const response = await exchange(routes, path, { method: 'GET', fields: headers });
+    expect(response, status, code);
+    assert.equal(response.read(), false);
+  }
+  const response = await exchange(routes, statusPath, { method: 'GET', fields });
+  expect(response, 200);
+  assert.equal(response.read(), false);
+  assert.deepEqual(response.body, receipt);
+  assert.deepEqual(calls, [[admin, 'asset']]);
+});

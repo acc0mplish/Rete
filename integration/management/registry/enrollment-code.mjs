@@ -1,8 +1,8 @@
 import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify } from 'node:crypto'
 import { actorHash } from './receipts.mjs'
 import { fail, isDeviceId } from './validation.mjs'
+import { createCodeClock, createCodeStatus, iso, lifetimeMs, prepareSchema } from './enrollment-code-status.mjs'
 
-const lifetimeMs = 600_000
 const issueFields = ['revision', 'verifiedAt']
 const checkFields = ['id', 'organizationId', 'siteId', 'revision', 'code', 'publicKey', 'signature']
 const nonempty = value => typeof value === 'string' && value.trim() !== ''
@@ -37,41 +37,10 @@ function parseCheck(body) {
   }
 }
 
-const iso = time => new Date(time).toISOString()
 const sha256 = value => createHash('sha256').update(value).digest()
 const message = ({ organizationId, siteId, id, revision, code }) =>
   ['rete-development-enrollment-code-v1', organizationId, siteId, id, revision, code]
 const digest = (body, fingerprint) => sha256(JSON.stringify([...message(body), fingerprint]))
-
-function prepareSchema(db) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS enrollment_code (
-      id TEXT NOT NULL, actor_hash TEXT NOT NULL, revision TEXT NOT NULL, verified_at TEXT NOT NULL,
-      organization_id TEXT NOT NULL, site_id TEXT NOT NULL, spki_sha256 TEXT NOT NULL,
-      digest BLOB, issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
-      UNIQUE (id, actor_hash, revision, verified_at)
-    ) STRICT;
-    CREATE UNIQUE INDEX IF NOT EXISTS enrollment_code_active
-      ON enrollment_code (id) WHERE digest IS NOT NULL;
-    CREATE TABLE IF NOT EXISTS enrollment_code_clock (
-      singleton INTEGER PRIMARY KEY CHECK (singleton = 1), observed_at INTEGER NOT NULL
-    ) STRICT;
-    CREATE TABLE IF NOT EXISTS enrollment_code_audit (
-      organization_id TEXT, site_id TEXT, id TEXT, actor_hash TEXT,
-      result TEXT NOT NULL CHECK (result IN ('issued', 'consumed', 'failed')), recorded_at TEXT NOT NULL
-    ) STRICT;
-    CREATE TRIGGER IF NOT EXISTS enrollment_code_proof_deleted
-    AFTER DELETE ON enrollment_proof BEGIN
-      UPDATE enrollment_code SET digest = NULL WHERE id = OLD.id AND actor_hash = OLD.actor_hash AND digest IS NOT NULL;
-    END;
-    CREATE TRIGGER IF NOT EXISTS enrollment_code_proof_changed
-    AFTER UPDATE ON enrollment_proof
-    WHEN NEW.verified_at IS NOT OLD.verified_at OR NEW.revision IS NOT OLD.revision OR NEW.nonce IS NOT OLD.nonce
-    BEGIN
-      UPDATE enrollment_code SET digest = NULL WHERE id = OLD.id AND actor_hash = OLD.actor_hash AND digest IS NOT NULL;
-    END;
-  `)
-}
 
 function configure(db, enabled, admins) {
   db.exec(`
@@ -97,10 +66,14 @@ function initializeEnrollmentCode({ db, enabled, members, reviewEnrollment, tran
   const generation = configure(db, enabled, admins)
   if (!enabled) {
     if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'enrollment_code'").get()) {
+      prepareSchema(db)
       db.exec('UPDATE enrollment_code SET digest = NULL WHERE digest IS NOT NULL')
     }
     const disabled = () => fail(404, 'not-found')
-    return { enrollmentCodesCurrent: () => false, issueEnrollmentCode: disabled, checkEnrollmentCode: disabled }
+    return {
+      enrollmentCodesCurrent: () => false, issueEnrollmentCode: disabled, checkEnrollmentCode: disabled,
+      enrollmentCodeStatus: disabled,
+    }
   }
 
   prepareSchema(db)
@@ -113,7 +86,11 @@ function initializeEnrollmentCode({ db, enabled, members, reviewEnrollment, tran
   const findActive = db.prepare('SELECT * FROM enrollment_code WHERE id = ? AND digest IS NOT NULL')
   const invalidate = db.prepare('UPDATE enrollment_code SET digest = NULL WHERE id = ? AND digest IS NOT NULL')
   const expire = db.prepare('UPDATE enrollment_code SET digest = NULL WHERE digest IS NOT NULL AND expires_at <= ?')
-  const currentClock = db.prepare('SELECT observed_at FROM enrollment_code_clock WHERE singleton = 1')
+  const clockForward = createCodeClock(db)
+  const consume = db.prepare(`
+    UPDATE enrollment_code SET digest = NULL, consumed_at = ?
+    WHERE id = ? AND digest IS NOT NULL AND consumed_at IS NULL
+  `)
   const saveClock = db.prepare(`
     INSERT INTO enrollment_code_clock VALUES (1, ?) ON CONFLICT (singleton) DO UPDATE SET observed_at = excluded.observed_at
   `)
@@ -127,7 +104,7 @@ function initializeEnrollmentCode({ db, enabled, members, reviewEnrollment, tran
   `)
 
   function observe(now) {
-    if (now < (currentClock.get()?.observed_at ?? now)) {
+    if (!clockForward(now)) {
       db.exec('UPDATE enrollment_code SET digest = NULL WHERE digest IS NOT NULL')
       return false
     }
@@ -146,6 +123,7 @@ function initializeEnrollmentCode({ db, enabled, members, reviewEnrollment, tran
   }
 
   function current(saved) {
+    if (saved.detached !== 0) return false
     const access = admins.get(saved.actor_hash)
     if (!access) return false
     let review
@@ -168,7 +146,7 @@ function initializeEnrollmentCode({ db, enabled, members, reviewEnrollment, tran
   }
 
   function record(result, now, review = null, actor = null) {
-    audit.run(review?.organizationId ?? null, review?.siteId ?? null, review?.id ?? null, actor, result, iso(now))
+    return audit.run(review?.organizationId ?? null, review?.siteId ?? null, review?.id ?? null, actor, result, iso(now))
   }
 
   function issueEnrollmentCode(member, id, body) {
@@ -230,8 +208,8 @@ function initializeEnrollmentCode({ db, enabled, members, reviewEnrollment, tran
         record('failed', now)
         return false
       }
-      invalidate.run(saved.id)
-      record('consumed', now, body, saved.actor_hash)
+      if (consume.run(now, saved.id).changes !== 1 ||
+          record('consumed', now, body, saved.actor_hash).changes !== 1) fail(503, 'unavailable')
       return true
     })
     if (!parsed) fail(400, 'invalid-enrollment-code')
@@ -239,5 +217,8 @@ function initializeEnrollmentCode({ db, enabled, members, reviewEnrollment, tran
     return { consumed: true }
   }
 
-  return { enrollmentCodesCurrent, issueEnrollmentCode, checkEnrollmentCode }
+  const enrollmentCodeStatus = createCodeStatus({
+    db, scope, transact, readReview, findProof, requireCurrentConfig, clockForward,
+  })
+  return { enrollmentCodesCurrent, issueEnrollmentCode, checkEnrollmentCode, enrollmentCodeStatus }
 }
