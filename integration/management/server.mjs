@@ -368,6 +368,11 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     const session = registry.me(member);
     if (me) {
       const revision = auth.sessionRevision?.(req);
+      if (auth.sessionRemainingMs !== undefined) {
+        const remainingMs = auth.sessionRemainingMs(req);
+        if (remainingMs === null) return fail(res, 401, 'unauthenticated');
+        res.setHeader('X-Rete-Session-Remaining-Ms', String(remainingMs));
+      }
       if (revision != null) res.setHeader('X-Rete-Session-Revision', revision);
       return json(res, 200, session);
     }

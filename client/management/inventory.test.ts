@@ -718,15 +718,18 @@ test("receipt discards a generation change during digest", async t => {
   assert.deepEqual(await inventory.getReceipt!(operationId, request), unavailable);
 });
 
-test("console session reads the login revision from the same unscoped GET", async t => {
+const remainingHeader = "X-Rete-Session-Remaining-Ms";
+
+test("console session reads the login revision and deadline from the same unscoped GET", async t => {
   const session = { scopeRevision: request.scopeRevision };
   const revision = "a".repeat(32);
-  const headers = new Headers({ "X-Rete-Session-Revision": revision });
+  const headers = new Headers({ "X-Rete-Session-Revision": revision, [remainingHeader]: "1800000" });
+  t.mock.getter(globalThis, "performance", () => ({ now: () => 100 }));
   const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _init: RequestInit) =>
     Response.json(session, { headers }));
 
   assert.deepEqual(await readConsoleSession(request.signal), {
-    result: { ok: true, data: session }, revision,
+    result: { ok: true, data: session }, revision, deadline: 1_800_100,
   });
   assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(fetch.mock.calls[0]?.arguments, ["/api/management/me", {
@@ -740,6 +743,47 @@ test("console session reads the login revision from the same unscoped GET", asyn
   headers.delete("X-Rete-Session-Revision");
   assert.deepEqual(await readConsoleSession(), { result: unavailable, revision: null });
   assert.deepEqual(await inventory.getSession({}), { ok: true, data: session });
+});
+
+test("console session fails closed for missing, malformed or duplicate remaining time", async t => {
+  const session = { scopeRevision: request.scopeRevision };
+  const headers = new Headers({ "X-Rete-Session-Revision": "a".repeat(32) });
+  t.mock.method(globalThis, "fetch", async () => Response.json(session, { headers }));
+
+  assert.deepEqual(await readConsoleSession(), { result: unavailable, revision: null });
+  for (const value of ["", "0", "-1", "+1", "01", "1.0", "1e3", "1800001", "1 0"]) {
+    headers.set(remainingHeader, value);
+    assert.deepEqual(await readConsoleSession(), { result: unavailable, revision: null }, value);
+  }
+  headers.set(remainingHeader, "1000");
+  headers.append(remainingHeader, "1000");
+  assert.deepEqual(await readConsoleSession(), { result: unavailable, revision: null });
+  assert.deepEqual(await inventory.getSession({}), { ok: true, data: session });
+});
+
+test("console session uses each request start when response bodies complete out of order", async t => {
+  let now = 100;
+  t.mock.getter(globalThis, "performance", () => ({ now: () => now }));
+  const session = { scopeRevision: request.scopeRevision };
+  const revision = "a".repeat(32);
+  const slow = Response.json(session, { headers: { "X-Rete-Session-Revision": revision, [remainingHeader]: "100" } });
+  let completeBody!: (data: typeof session) => void;
+  const body = new Promise<typeof session>(resolve => { completeBody = resolve; });
+  t.mock.method(slow, "json", () => body);
+  const fetch = t.mock.method(globalThis, "fetch", async () => slow);
+  const first = readConsoleSession();
+
+  now = 199;
+  fetch.mock.mockImplementation(async () => Response.json(session, {
+    headers: { "X-Rete-Session-Revision": revision, [remainingHeader]: "2" },
+  }));
+  assert.deepEqual(await readConsoleSession(), {
+    result: { ok: true, data: session }, revision, deadline: 201,
+  });
+
+  now = 200;
+  completeBody(session);
+  assert.deepEqual(await first, { result: unavailable, revision: null });
 });
 
 test("console session preserves authorization errors and cancellation", async t => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ManagementShell } from "../src/components/management/ManagementShell.tsx";
@@ -6,10 +6,13 @@ import type { InventoryError, LoadState, ManagementSession } from "../src/compon
 import { inventory, postLogout, readConsoleSession } from "./inventory.ts";
 import { compareLogoutSession, openSessionChannel } from "./sessionChannel.ts";
 import type { ConsoleIdentity } from "./sessionChannel.ts";
+import { expiryDelay } from "./sessionExpiry.ts";
 import "./page.css";
 
 const CLIENTS = "#/manage/clients";
 const UNAVAILABLE: InventoryError = { status: 503, code: "unavailable" };
+const MIN_EXPIRY_RECOVERY_MS = 1_000;
+type SessionDeadline = { deadline: number; expiryRecheck: boolean };
 
 // /me is JSON. Object key order is immaterial, but list order and all metadata matter.
 function samePayload(left: unknown, right: unknown): boolean {
@@ -27,14 +30,19 @@ function Console() {
   const [checking, setChecking] = useState<"blocking" | "background" | null>("blocking");
   const [session, setSession] = useState<LoadState<ManagementSession>>({ kind: "loading" });
   const [logoutFailed, setLogoutFailed] = useState(false);
+  const [sessionDeadline, setSessionDeadline] = useState<SessionDeadline | null>(null);
+  const [expiryWarning, setExpiryWarning] = useState(false);
   const identity = useRef<ConsoleIdentity | null>(null);
   const pendingLogout = useRef<ConsoleIdentity | null>(null);
   const request = useRef<AbortController | null>(null);
   const logoutAttempt = useRef(false);
+  const expiryRecheckPending = useRef(false);
   const refreshQueued = useRef(false);
   const channel = useRef<ReturnType<typeof openSessionChannel> | null>(null);
 
-  const check = useCallback(async (mode: "refresh" | "initial" | "retry", background = false) => {
+  const check = useCallback(async (
+    mode: "refresh" | "initial" | "retry", background = false, expiryRecheck = false,
+  ) => {
     if (logoutAttempt.current) {
       if (mode === "refresh") refreshQueued.current = true;
       return;
@@ -46,11 +54,14 @@ function Console() {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
+    expiryRecheckPending.current = expiryRecheck;
+    setSessionDeadline(null);
+    setExpiryWarning(false);
     // A focus event may supersede a manual refresh, but must not reopen its panels.
     const preserve = background && !target && identity.current !== null;
     setChecking(previous => preserve && previous !== "blocking" ? "background" : "blocking");
 
-    const read = async () => {
+    const read = async (): Promise<Awaited<ReturnType<typeof readConsoleSession>> & { deadline?: number }> => {
       try {
         return await readConsoleSession(controller.signal);
       } catch {
@@ -66,8 +77,11 @@ function Console() {
       }
       return observation;
     };
-    const classify = ({ result, revision }: Awaited<ReturnType<typeof read>>) => {
-      const current = result.ok && revision ? { revision, scopeRevision: result.data.scopeRevision } : null;
+    const classify = ({ result, revision, deadline }: Awaited<ReturnType<typeof read>>) => {
+      const recoveryAllowed = !expiryRecheck ||
+        (deadline !== undefined && deadline - performance.now() > MIN_EXPIRY_RECOVERY_MS);
+      const current = recoveryAllowed && result.ok && revision
+        ? { revision, scopeRevision: result.data.scopeRevision } : null;
       return { current, error: result.ok ? UNAVAILABLE : result.error };
     };
     const post = async (revision: string) => {
@@ -90,6 +104,7 @@ function Console() {
 
     request.current = null;
     logoutAttempt.current = false;
+    expiryRecheckPending.current = false;
     const comparison = target && compareLogoutSession(target, current, error.status);
     if (comparison === "same" || comparison === "unknown") {
       setLogoutFailed(true);
@@ -106,6 +121,9 @@ function Console() {
       identity.current = current;
       if (current && observation.result.ok) {
         const data = observation.result.data;
+        if (observation.deadline !== undefined) {
+          setSessionDeadline({ deadline: observation.deadline, expiryRecheck });
+        }
         // A fresh wrapper reloads the fleet without resetting unchanged panel inputs.
         setSession(last => ({
           kind: "ready", refreshing: false,
@@ -119,15 +137,47 @@ function Console() {
     setChecking(null);
   }, []);
 
+  useLayoutEffect(() => {
+    if (!active || checking || !sessionDeadline) return;
+    const { deadline, expiryRecheck } = sessionDeadline;
+    let timer: number | undefined;
+    const update = (fromTimer: boolean) => {
+      if (document.visibilityState !== "visible" || request.current || logoutAttempt.current ||
+        expiryRecheckPending.current) return;
+      const now = performance.now();
+      const { warning, delay } = expiryDelay(deadline, now);
+      if (!fromTimer && expiryRecheck && deadline - now <= MIN_EXPIRY_RECOVERY_MS) {
+        setSessionDeadline(null);
+        setExpiryWarning(false);
+        setSession({ kind: "error", error: UNAVAILABLE });
+        return;
+      }
+      if (delay === 0) {
+        const expire = () => void check("refresh", true, true);
+        if (fromTimer) flushSync(expire);
+        else expire();
+        return;
+      }
+      setExpiryWarning(warning);
+      timer = window.setTimeout(() => update(true), Math.ceil(delay));
+    };
+    update(false);
+    return () => window.clearTimeout(timer);
+  }, [active, check, checking, sessionDeadline]);
+
   useEffect(() => {
-    const hide = () => flushSync(() => setActive(false));
+    const hide = () => flushSync(() => {
+      setActive(false);
+      setSessionDeadline(null);
+      setExpiryWarning(false);
+    });
     const revalidate = () => {
       if (document.visibilityState !== "visible") {
         hide();
         return;
       }
       flushSync(() => {
-        void check("refresh", true);
+        void check("refresh", true, expiryRecheckPending.current);
         setActive(true);
       });
     };
@@ -145,6 +195,7 @@ function Console() {
     return () => {
       request.current?.abort();
       logoutAttempt.current = false;
+      expiryRecheckPending.current = false;
       window.removeEventListener("focus", revalidate);
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", onPageShow);
@@ -162,6 +213,7 @@ function Console() {
   return <div hidden={!active} inert={!active}>
     <ManagementShell key={generation} inventory={inventory} liveSession={session} onRefreshSession={refresh}
       backgroundCheck={checking === "background"}
+      sessionExpiryWarning={active && !checking && expiryWarning}
       blocked={checking ? { kind: "checking" } : logoutFailed ? { kind: "error", error: UNAVAILABLE } : undefined}
       onSignIn={signIn} onLogout={logout} />
   </div>;

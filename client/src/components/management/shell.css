@@ -87,6 +87,14 @@
   border-bottom: 1px solid var(--klic-component-block-color-border);
 }
 .rete-ms-context { display: flex; flex-wrap: wrap; align-items: baseline; gap: calc(var(--klic-component-field-spacing-internal) / 4) calc(var(--klic-component-field-spacing-internal) * 3 / 2); }
+.rete-ms-session-expiry {
+  margin: 0;
+  padding: var(--klic-component-field-spacing-internal) calc(var(--klic-component-card-spacing-default) * 2);
+  background: var(--klic-component-block-color-warning-surface);
+  color: var(--klic-component-block-color-warning);
+  font-size: var(--klic-component-block-typography-label-font-size);
+  overflow: auto;
+}
 .rete-ms-context > span, .rete-ms-actions time { color: var(--klic-component-block-color-muted); font-size: var(--klic-component-block-typography-label-font-size); }
 .rete-ms-actions { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--klic-component-field-spacing-internal) * 7 / 8); }
 .rete-ms-actions time { margin-right: calc(var(--klic-component-field-spacing-internal) * 5 / 8); }

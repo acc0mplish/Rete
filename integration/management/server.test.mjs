@@ -383,6 +383,8 @@ test('HTTPS console and mTLS report listeners enforce distinct boundaries', asyn
   ]);
   const fingerprint = new X509Certificate(cert).fingerprint256.replaceAll(':', '').toLowerCase();
   const reports = [];
+  let expireDuringMe = false;
+  let remainingMs = 123456;
   const auth = {
     member: req => req.headers.cookie === '__Host-test=valid' ? config.members[0] : null,
     async handle(req) {
@@ -393,7 +395,10 @@ test('HTTPS console and mTLS report listeners enforce distinct boundaries', asyn
   const server = await startServer(config, {
     createAuth: async () => auth,
     createRegistry: () => ({
-      me: member => ({ scopeRevision: 'revision', principal: member.id }),
+      me: member => {
+        if (expireDuringMe) remainingMs = null;
+        return { scopeRevision: 'revision', principal: member.id };
+      },
       list: (member, params) => ({ query: Object.fromEntries(params), principal: member.id }),
       detail: (_member, id) => {
         if (id !== 'pc1') throw Object.assign(new Error('private diagnostic'), { status: 404, code: 'missing' });
@@ -426,10 +431,12 @@ test('HTTPS console and mTLS report listeners enforce distinct boundaries', asyn
   }
   expectError(await consoleRequest(`${API}/me`, { 'X-Rete-Member': 'm1' }), 401, 'unauthenticated');
   const sessionRevisionHeader = 'x-rete-session-revision';
+  const remainingHeader = 'x-rete-session-remaining-ms';
   const legacyMe = await consoleRequest(`${API}/me`, signedIn);
   assert.equal(legacyMe.status, 200);
   assert.deepEqual(JSON.parse(legacyMe.body), { scopeRevision: 'revision', principal: 'm1' });
   assert.ok(legacyMe.headers[sessionRevisionHeader] === undefined, 'legacy adapter omits revision');
+  assert.ok(legacyMe.headers[remainingHeader] === undefined, 'legacy adapter omits remaining time');
 
   const sessionRevision = 'a'.repeat(32);
   let revisionReads = 0;
@@ -437,9 +444,11 @@ test('HTTPS console and mTLS report listeners enforce distinct boundaries', asyn
     revisionReads++;
     return sessionRevision;
   };
+  auth.sessionRemainingMs = () => remainingMs;
   const me = await consoleRequest(`${API}/me`, signedIn);
   assert.equal(me.status, 200);
   assert.ok(me.headers[sessionRevisionHeader] === sessionRevision, 'successful /me exposes revision');
+  assert.ok(me.headers[remainingHeader] === '123456', 'successful /me exposes one decimal value');
   assert.ok(me.body === legacyMe.body, '/me JSON is unchanged');
   const unauthenticated = await consoleRequest(`${API}/me`);
   expectError(unauthenticated, 401, 'unauthenticated');
@@ -451,9 +460,16 @@ test('HTTPS console and mTLS report listeners enforce distinct boundaries', asyn
     await consoleRequest(`${API}/clients/pc1`, scoped),
   ]) {
     assert.ok(response.headers[sessionRevisionHeader] === undefined, 'only successful GET /me exposes revision');
+    assert.ok(response.headers[remainingHeader] === undefined, 'only successful GET /me exposes remaining time');
     assert.ok(!response.body.includes(sessionRevision), 'revision does not appear in response body');
   }
   assert.equal(revisionReads, 1);
+  expireDuringMe = true;
+  const expired = await consoleRequest(`${API}/me`, signedIn);
+  expireDuringMe = false;
+  expectError(expired, 401, 'unauthenticated');
+  assert.ok(expired.headers[sessionRevisionHeader] === undefined, 'expired /me omits revision');
+  assert.ok(expired.headers[remainingHeader] === undefined, 'expired /me omits remaining time');
   expectError(await consoleRequest(`${API}/clients`, signedIn), 403, 'forbidden');
   expectError(await consoleRequest(`${API}/clients`, { ...scoped, 'X-Rete-Scope-Revision': 'stale' }), 403, 'forbidden');
   expectError(await consoleRequest(`${API}/clients?sort=invalid`, scoped), 400, 'invalid-query');

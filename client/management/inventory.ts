@@ -762,14 +762,22 @@ export const inventory: Inventory<LiveInventoryRequest> = {
 
 export async function readConsoleSession(
   signal?: AbortSignal,
-): Promise<{ result: InventoryResult<ManagementSession>; revision: string | null }> {
+): Promise<{ result: InventoryResult<ManagementSession>; revision: string | null; deadline?: number }> {
+  const started = performance.now();
   let revision: string | null = null;
+  let deadline = NaN;
   const result = await get<ManagementSession>("/me", signal, undefined, false, undefined, headers => {
     revision = headers.get(SESSION_REVISION_HEADER);
+    const value = headers.get("X-Rete-Session-Remaining-Ms");
+    if (value !== null && /^[1-9][0-9]{0,6}$/.test(value) && Number(value) <= 1_800_000) {
+      deadline = started + Number(value);
+    }
   });
   if (!result.ok) return { result, revision: null };
-  if (!validSessionRevision(revision)) return { result: { ok: false, error: UNAVAILABLE }, revision: null };
-  return { result, revision };
+  if (!validSessionRevision(revision) || !(deadline > performance.now())) {
+    return { result: { ok: false, error: UNAVAILABLE }, revision: null };
+  }
+  return { result, revision, deadline };
 }
 
 export async function postLogout(revision?: string): Promise<boolean> {

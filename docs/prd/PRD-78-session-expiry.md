@@ -1,0 +1,12 @@
+# PRD-78 조직 콘솔 만료 안내와 재확인 (#55 #61 #101)
+실제 개발 콘솔에서 서버가 확인한 로그인 잔여 시간이 5분 이내가 되면 편집 중인 운영자에게 알리고, 만료 시 기존 목록을 숨긴 채 서버에 재확인한다. 로그인 연장·자동 로그인·로그아웃 POST·토큰 노출 금지. 기존 30분 제한·개인/미리보기·권한 기준 유지.
+- W1 integration/management/{auth.mjs,server.mjs,auth.test.mjs,server.test.mjs,README.md}만. 실제 auth.sessionRemainingMs(req)는 TLS·현재 유효 로그인에서 남은 정수 ms(1..1800000, 시계 역행 시 상한 적용), 아니면 null. 성공 GET /api/management/me에만 X-Rete-Session-Remaining-Ms 단일 10진 정수 헤더 추가, 기존 revision 유지. registry.me 처리 중 만료되면 401 후 이전 헤더/본문 노출 금지. 기존 auth 대역 메서드 누락 시 호환. 만료 경계·재조회가 기한을 늘리지 않음·노출 범위 검사.
+- W2 client/management/{inventory.ts,inventory.test.ts,sessionExpiry.ts,sessionExpiry.test.ts}만. readConsoleSession 성공에 deadline?: number 추가. GET 시작 performance.now() + 엄격한 헤더값으로 계산한다. 비정상·중복·누락·이미 경과한 응답은 unavailable과 revision:null, 기존 오류·취소 및 inventory.getSession 호환. export function expiryDelay(deadline:number,now:number): {warning:boolean;delay:number} from sessionExpiry.ts. 만료 또는 비정상은 delay=0, warning=false. 남은 시간 300000ms 이내 warning=true와 만료까지 지연, 그 외 경고까지 남은 지연. 경계와 응답 지연·순서, 기존 테스트 갱신.
+- W3 client/management/main.tsx, client/src/components/management/{ManagementShell.tsx,shell.css}, 필요 시 client/management/useSessionExpiry.ts만. W2 deadline 기반 경고·만료 타이머. 재확인 중·숨김·실패·로그아웃·새 로그인·언마운트 시 이전 타이머와 경고 정리. 만료 때 이전 콘텐츠 즉시 숨기고 기존 check('refresh',true) 경로로 GET만 전송, 로그인 여부는 서버 기준. 지연 응답과 60초 갱신 및 복귀 이벤트 경합, 무한 즉시 재요청 금지. 기존 KLIC 상단에 data-testid=session-expiry, role=status, 5분 이내 로그인 만료 예정과 편집 내용 저장 안내. 동일 로그인에서 경고가 나타나도 기존 패널·편집·선택 보존. 계정 없거나 권한 오류 시 경고 노출 금지. 개인/미리보기 동작 불변.
+- W4 integration/management/tests/acceptance/session_lifecycle.py 단독. 기존 check.py 도우미와 임시 합성 HTTPS OIDC 설정, --config/--chrome 방식. 커밋할 인수 검사로 PRD-77 채널 불가·동일 계정 재로그인·실패한 로그아웃 재시도 시 새 세션 보호 및 자동 갱신 선택 보존, PRD-78 임박 안내와 경과 재확인·이전 정보 차단 검증. 고정 sleep 대신 조건 대기. 페이지 안에서만 합성 /me 헤더 잔여 시간 조절 가능. 실제 인증서·서비스 설정 변경 금지. 세션·표시값·원문 요청 로그 금지. 메인이 실행.
+- 메인이 기존 Chrome 인수·신규 인수·관리 단위와 타입·독립 검토를 실행한다.
+
+## 검토 반영
+- W1 Date.now와 서버 단조 시계의 30분 기한 중 먼저 만료되는 기준을 member·잔여 시간 모두에 적용하고, 시계 역행으로 이전에 관측한 잔여 시간이 다시 늘지 않도록 한다. registry.me 이후 실제 메서드가 null 반환 시 헤더 설정 전 401 처리. 대역에 메서드가 없는 경우만 호환.
+- W3 숨김·복귀·현재 요청·로그아웃 상태 확인. 숨김 중 응답은 경고·타이머를 활성화하지 않는다. 만료 재검증에서 서버가 동일 로그인으로 다시 양수 응답하더라도 남은 시간이 1초 이하이거나 React 반영 전 이미 경과했다면 즉시 반복 조회 없이 unavailable로 차단하고 다음 정기·수동 확인에서 복구한다. 충분한 잔여 시간이 있는 정상 200만 복구, 401은 로그인 화면. 만료 재검증 중 숨김 해제나 새 응답으로 이전 타이머가 재등록되지 않게 한다.
+- W4 최초만 sign_in 사용, 동일 컨텍스트의 다른 탭은 /auth/login 직접 진입. 일회성 합성 잔여 시간 후 다음 GET 보류 중 화면 차단과 실제 200 복구 검사. 별도 실제 세션 무효화 후 401 전환 검사. 타이머에 의한 자동 POST 없음 확인.

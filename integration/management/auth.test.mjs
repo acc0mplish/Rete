@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { test } from 'node:test';
 import { createAuth } from './auth.mjs';
@@ -289,4 +290,49 @@ test('flow and session expiry are enforced on the server', async (t) => {
   assert.ok(auth.member(browser));
   clock.mock.mockImplementation(() => now + 1_801_000);
   assert.equal(auth.member(browser), null);
+});
+
+test('session remaining time follows both clocks without increasing after rollback', async (t) => {
+  const { auth, begin, grant } = await fixture(t);
+  const wallStart = Date.now();
+  let wall = wallStart;
+  const monotonicStart = 100.25;
+  let monotonic = monotonicStart;
+  t.mock.method(Date, 'now', () => wall);
+  t.mock.method(performance, 'now', () => monotonic);
+
+  async function signIn(code) {
+    const flow = await begin();
+    const result = await request(auth, 'GET', grant(flow, code), { cookie: flow.browser });
+    const cookie = checkCookie(result.headers['set-cookie'][1], '__Host-rete-session', 1800);
+    return incoming('GET', '/api/management/me', { cookie });
+  }
+
+  const browser = await signIn('dual-clock-code');
+  const monotonicExpiry = await signIn('monotonic-expiry-code');
+  const wallExpiry = await signIn('wall-expiry-code');
+  assert.ok(auth.sessionRemainingMs(browser) === 1_800_000, 'fresh session has 30 minutes');
+  assert.equal(auth.sessionRemainingMs({ ...browser, socket: { encrypted: false } }), null);
+  assert.equal(auth.sessionRemainingMs(incoming('GET', '/api/management/me')), null);
+
+  wall = wallStart + 1_799_999;
+  assert.ok(auth.sessionRemainingMs(browser) === 1, 'wall clock leaves one millisecond');
+  assert.ok(auth.sessionRemainingMs(browser) === 1, 'repeated reads leave the deadline unchanged');
+  wall++;
+  assert.equal(auth.member(wallExpiry), null);
+  assert.equal(auth.sessionRemainingMs(wallExpiry), null);
+
+  wall = wallStart - 60_000;
+  assert.ok(auth.sessionRemainingMs(browser) === 1, 'rollback cannot restore remaining time');
+  monotonic += 0.5;
+  assert.ok(auth.member(browser));
+  monotonic += 0.5;
+  assert.equal(auth.member(browser), null);
+  assert.equal(auth.sessionRemainingMs(browser), null);
+
+  monotonic = monotonicStart + 1_799_999;
+  assert.ok(auth.member(monotonicExpiry));
+  monotonic++;
+  assert.equal(auth.member(monotonicExpiry), null);
+  assert.equal(auth.sessionRemainingMs(monotonicExpiry), null);
 });

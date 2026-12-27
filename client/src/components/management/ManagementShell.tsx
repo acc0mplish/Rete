@@ -131,6 +131,7 @@ export function reportSessionAccessError(current: AccessSession | null, origin: 
 type LiveSessionProps = {
   liveSession?: LoadState<ManagementSession>;
   backgroundCheck?: boolean;
+  sessionExpiryWarning?: boolean;
   onRefreshSession?: () => void;
 };
 
@@ -159,7 +160,8 @@ export function ManagementShell(props: ManagementShellProps) {
 }
 
 function ConsoleSession({
-  inventory, identity, scenarioControls, blocked, liveSession, backgroundCheck, onRefreshSession, onSignIn, onLogout, route, browse, go,
+  inventory, identity, scenarioControls, blocked, liveSession, backgroundCheck, sessionExpiryWarning,
+  onRefreshSession, onSignIn, onLogout, route, browse, go,
 }: ShellActions & LiveSessionProps & ReturnType<typeof useRoute> & {
   inventory: LiveInventory;
   identity: string;
@@ -372,6 +374,11 @@ function ConsoleSession({
               {account && <button type="button" data-testid="logout" onClick={logout}>로그아웃</button>}
             </div>
           </div>
+          {liveSession && account && !checking && route !== LOGIN && sessionExpiryWarning &&
+            (organizationRoute ? account.permissions.organization : account.permissions.clients) &&
+            <p className="rete-ms-session-expiry" data-testid="session-expiry" role="status">
+              로그인이 5분 이내에 만료됩니다. 편집 중인 내용을 저장하세요.
+            </p>}
           {previewControls && scenarioControls && <section id="rete-ms-scenarios" className="rete-ms-scenarios"
             aria-label="시험 시나리오" hidden={!showScenarios}>{scenarioControls}</section>}
         </header>

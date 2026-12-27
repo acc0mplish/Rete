@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { performance } from 'node:perf_hooks';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import * as oidc from 'openid-client';
 
@@ -8,6 +9,7 @@ const SESSION_COOKIE = '__Host-rete-session';
 const SESSION_REVISION_HEADER = 'x-rete-session-revision';
 const FLOW_SECONDS = 300;
 const SESSION_SECONDS = 1800;
+const SESSION_MS = SESSION_SECONDS * 1000;
 const FORBIDDEN = '<!doctype html><html lang="ko"><meta charset="utf-8"><title>로그인 실패</title><p>로그인할 수 없습니다.</p><a href="/auth/login">다시 로그인</a></html>';
 
 function cookie(name, value, seconds) {
@@ -83,14 +85,22 @@ export async function createAuth(config) {
     const key = readCookie(req, SESSION_COOKIE);
     const session = sessions.get(key);
     if (!session) return null;
-    if (session.expires <= Date.now()) {
+    const nowMonotonic = performance.now();
+    const remainingMs = Math.min(
+      session.remainingMs,
+      session.expires - Date.now(),
+      Math.ceil(session.monotonicExpiry - nowMonotonic),
+    );
+    if (remainingMs <= 0) {
       sessions.delete(key);
       return null;
     }
+    session.remainingMs = remainingMs;
+    session.monotonicExpiry = Math.min(session.monotonicExpiry, nowMonotonic + remainingMs);
     const member = config.members.find(({ issuer, subject }) => (
       issuer === settings.issuer && subject === session.subject
     ));
-    return member ? { key, member, revision: session.revision } : null;
+    return member ? { key, member, revision: session.revision, remainingMs } : null;
   }
 
   function member(req) {
@@ -99,6 +109,10 @@ export async function createAuth(config) {
 
   function sessionRevision(req) {
     return currentSession(req)?.revision ?? null;
+  }
+
+  function sessionRemainingMs(req) {
+    return currentSession(req)?.remainingMs ?? null;
   }
 
   async function login(req, res) {
@@ -153,7 +167,11 @@ export async function createAuth(config) {
       const sessionKey = randomBytes(32).toString('base64url');
       sessions.delete(readCookie(req, SESSION_COOKIE));
       remember(sessions, sessionKey, {
-        subject, revision: randomBytes(16).toString('hex'), expires: Date.now() + SESSION_SECONDS * 1000,
+        subject,
+        revision: randomBytes(16).toString('hex'),
+        expires: Date.now() + SESSION_MS,
+        monotonicExpiry: performance.now() + SESSION_MS,
+        remainingMs: SESSION_MS,
       }, 4096);
       res.setHeader('Set-Cookie', [
         cookie(FLOW_COOKIE, '', 0),
@@ -206,5 +224,5 @@ export async function createAuth(config) {
     return true;
   }
 
-  return { handle, member, sessionRevision };
+  return { handle, member, sessionRevision, sessionRemainingMs };
 }
