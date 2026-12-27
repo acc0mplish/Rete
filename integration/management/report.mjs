@@ -1,0 +1,208 @@
+import { randomInt, randomUUID, X509Certificate } from 'node:crypto';
+import { closeSync, constants, lstatSync, openSync } from 'node:fs';
+import { link, open, readFile, rename, unlink } from 'node:fs/promises';
+import { request } from 'node:https';
+import { isAbsolute, dirname, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+
+const reportPath = '/api/management/reports';
+const platforms = { win32: 'windows', darwin: 'macos', linux: 'linux' };
+const positive = (value) => Number.isSafeInteger(value) && value > 0;
+const readJson = async (path) => JSON.parse(await readFile(path, 'utf8'));
+
+export function parseArgs([config, ...flags]) {
+  const once = flags.includes('--once');
+  const init = flags.includes('--init');
+  if (!config || config.startsWith('-') || new Set(flags).size !== flags.length ||
+      flags.some((flag) => !['--once', '--init', '--foreground'].includes(flag)) ||
+      (init && !once) || (once && flags.includes('--foreground'))) {
+    throw new Error('Usage: node report.mjs CONFIG [--once [--init] | --foreground]');
+  }
+  return { config, once, init };
+}
+
+function validateConfig(config) {
+  const { endpoint, ca, cert, key, state, id, generation } = config;
+  const url = new URL(endpoint);
+  if (url.protocol !== 'https:' || url.hostname !== '127.0.0.1' ||
+      url.pathname !== reportPath || url.href !== url.origin + reportPath ||
+      typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id) ||
+      !positive(generation) ||
+      [ca, cert, key, state].some((path) => typeof path !== 'string' || !isAbsolute(path))) {
+    throw new Error('Invalid reporter configuration');
+  }
+  return url;
+}
+
+async function readSequence(path, binding) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || (process.getuid &&
+        (info.uid !== process.getuid() || (info.mode & 0o077) !== 0))) {
+      throw new Error('Reporter state must be an owner-only regular file');
+    }
+    const state = JSON.parse(await file.readFile('utf8'));
+    if (state.id !== binding.id || state.generation !== binding.generation ||
+        state.fingerprint !== binding.fingerprint || !positive(state.sequence) ||
+        !positive(state.sequence + 1)) {
+      throw new Error('Invalid reporter state or installation binding');
+    }
+    return state.sequence;
+  } finally {
+    await file.close();
+  }
+}
+
+async function saveSequence(path, state, init) {
+  const temp = path + '.' + randomUUID();
+  const file = await open(temp, 'wx', 0o600);
+  try {
+    try {
+      await file.writeFile(JSON.stringify(state) + '\n');
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    if (init) await link(temp, path);
+    else await rename(temp, path);
+    if (process.platform !== 'win32') {
+      const directory = await open(dirname(path), 'r');
+      try {
+        await directory.sync();
+      } finally {
+        await directory.close();
+      }
+    }
+  } finally {
+    await unlink(temp).catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+  }
+}
+
+export function sendReport(url, tls, body, signal, httpsRequest = request) {
+  const payload = JSON.stringify(body);
+  return new Promise((done, reject) => {
+    const req = httpsRequest(url, {
+      ...tls,
+      method: 'POST',
+      agent: false,
+      rejectUnauthorized: true,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
+    }, (res) => {
+      res.on('error', reject);
+      res.on('end', () => {
+        if (res.statusCode === 200) done();
+        else reject(new Error(`Report rejected (HTTP ${res.statusCode})`));
+      });
+      res.resume();
+    });
+    req.on('error', reject);
+    req.end(payload);
+  });
+}
+
+function acquireLock(path) {
+  const directory = lstatSync(dirname(path));
+  if (!directory.isDirectory() || (process.getuid &&
+      (directory.uid !== process.getuid() || (directory.mode & 0o022) !== 0))) {
+    throw new Error('Unsafe reporter lock directory');
+  }
+  // Only create the inode here. Closing another descriptor for an existing
+  // SQLite file can release this process's POSIX locks.
+  try {
+    closeSync(openSync(path, 'wx', 0o600));
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  const info = lstatSync(path);
+  // No schema or data writes. The lock stays empty, including after SIGKILL.
+  if (!info.isFile() || info.nlink !== 1 || info.size !== 0 ||
+      (process.getuid && (info.uid !== process.getuid() || (info.mode & 0o7777) !== 0o600)) ||
+      ['-journal', '-wal', '-shm'].some((suffix) => lstatSync(path + suffix, { throwIfNoEntry: false }))) {
+    throw new Error('Unsafe reporter lock');
+  }
+  const db = new DatabaseSync(path, { timeout: 0 });
+  try {
+    // Keep the rollback journal off disk so a crash leaves no sidecar.
+    db.exec('PRAGMA journal_mode=MEMORY; BEGIN IMMEDIATE');
+    return db;
+  } catch (error) {
+    db.close();
+    if (error.errcode === 5) throw new Error('Reporter already running');
+    throw error;
+  }
+}
+
+export async function runReporter(config, {
+  once, init, signal = new AbortController().signal,
+  send = sendReport, wait = sleep, onError = () => {},
+} = {}) {
+  if (init && !once) throw new Error('--init requires --once');
+  if (once) signal.throwIfAborted();
+  const url = validateConfig(config);
+  const { id, generation, state } = config;
+  const os = platforms[process.platform];
+  if (!os) throw new Error('Unsupported operating system');
+  const [ca, cert, key, { version }] = await Promise.all([
+    readFile(config.ca), readFile(config.cert), readFile(config.key),
+    readJson(new URL('../../client/package.json', import.meta.url)),
+  ]);
+  const fingerprint = new X509Certificate(cert).fingerprint256.replaceAll(':', '').toLowerCase();
+  const binding = { id, generation, fingerprint };
+  const lock = acquireLock(state + '.lock');
+  try {
+    let sequence = init ? 0 : await readSequence(state, binding);
+    while (!signal.aborted) {
+      sequence += 1;
+      if (!positive(sequence)) throw new Error('Reporter sequence exhausted');
+      await saveSequence(state, { ...binding, sequence }, init);
+      if (signal.aborted) break;
+      try {
+        await send(url, { ca, cert, key }, { id, generation, sequence, os, version }, signal);
+      } catch (error) {
+        if (signal.aborted) break;
+        if (once) throw error;
+        onError(error);
+      }
+      if (once || signal.aborted) break;
+      try {
+        await wait(randomInt(55_000, 65_001), undefined, { signal });
+      } catch (error) {
+        if (!signal.aborted || error.name !== 'AbortError') throw error;
+      }
+    }
+  } finally {
+    lock.close();
+  }
+  if (once) signal.throwIfAborted();
+}
+
+async function main() {
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+  try {
+    const { config, once, init } = parseArgs(process.argv.slice(2));
+    await runReporter(await readJson(config), {
+      once, init, signal: controller.signal,
+      onError: () => console.error('보고 전송 실패. 다음 주기에 재시도합니다.'),
+    });
+  } catch {
+    console.error('보고 실행 실패. 설정, TLS 및 상태를 확인하세요.');
+    console.error('사용법: node report.mjs CONFIG [--once [--init] | --foreground]');
+    process.exitCode = 1;
+  } finally {
+    process.removeListener('SIGINT', stop);
+    process.removeListener('SIGTERM', stop);
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  await main();
+}

@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
+import { chmod, link, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { rootCertificates } from 'node:tls';
+import { test } from 'node:test';
+import { parseArgs, runReporter, sendReport } from './report.mjs';
+
+async function fixture(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'rete-report-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cert = join(dir, 'cert.pem');
+  await writeFile(cert, rootCertificates[0], { mode: 0o600 });
+  return {
+    endpoint: 'https://127.0.0.1:9444/api/management/reports',
+    ca: cert, cert, key: cert, state: join(dir, 'state.json'), id: 'pc1', generation: 1,
+  };
+}
+
+test('initialization requires explicit single-report consent', () => {
+  assert.deepEqual(parseArgs(['config', '--init', '--once']), { config: 'config', init: true, once: true });
+  assert.deepEqual(parseArgs(['config', '--once']), { config: 'config', init: false, once: true });
+  assert.equal(parseArgs(['config', '--foreground']).once, false);
+  for (const args of [[], ['config', '--init'], ['config', '--once', '--foregound']]) {
+    assert.throws(() => parseArgs(args), /Usage/);
+  }
+});
+
+test('missing state and off-loopback endpoint produce no report', async (t) => {
+  const config = await fixture(t);
+  const send = () => assert.fail('Unexpected report');
+  await assert.rejects(runReporter(config, { once: true, send }), { code: 'ENOENT' });
+  await assert.rejects(runReporter({ ...config, endpoint: config.endpoint.replace('127.0.0.1', 'localhost') },
+    { once: true, init: true, send }), /Invalid reporter configuration/);
+  await assert.rejects(stat(config.state), { code: 'ENOENT' });
+});
+
+test('state is persisted before sending and a failed report consumes its sequence', async (t) => {
+  const config = await fixture(t);
+  const sequences = [];
+  const { version } = JSON.parse(await readFile(new URL('../../client/package.json', import.meta.url), 'utf8'));
+  const send = async (url, tls, body) => {
+    assert.equal(url.href, config.endpoint);
+    assert.equal(tls.cert.toString(), rootCertificates[0]);
+    assert.deepEqual(Object.keys(body).sort(), ['generation', 'id', 'os', 'sequence', 'version']);
+    assert.equal(body.id, config.id);
+    assert.equal(body.generation, config.generation);
+    assert.equal(body.os, { win32: 'windows', darwin: 'macos', linux: 'linux' }[process.platform]);
+    assert.equal(body.version, version);
+    const state = JSON.parse(await readFile(config.state, 'utf8'));
+    assert.equal(state.sequence, body.sequence);
+    sequences.push(body.sequence);
+    if (body.sequence === 1) throw new Error('Connection lost');
+  };
+  await assert.rejects(runReporter(config, { once: true, init: true, send }), /Connection lost/);
+  if (process.getuid) assert.equal((await stat(config.state)).mode & 0o777, 0o600);
+  await assert.rejects(runReporter(config, { once: true, init: true, send }), { code: 'EEXIST' });
+  await assert.rejects(runReporter({ ...config, generation: 2 }, { once: true, send }), /installation binding/);
+  await runReporter(config, { once: true, send });
+  assert.deepEqual(sequences, [1, 2]);
+});
+
+test('foreground process holds the state lock until shutdown', async (t) => {
+  const config = await fixture(t);
+  await runReporter(config, { once: true, init: true, send: async () => {} });
+  const controller = new AbortController();
+  const sent = [];
+  await runReporter(config, {
+    signal: controller.signal,
+    send: async (_url, _tls, body) => sent.push(body.sequence),
+    wait: async (delay, _value, { signal }) => {
+      assert.ok(delay >= 55_000 && delay <= 65_000);
+      assert.equal(signal, controller.signal);
+      await assert.rejects(
+        runReporter(config, { once: true, send: () => assert.fail('Competing report') }),
+        /Reporter already running/,
+      );
+      controller.abort();
+    },
+  });
+  assert.deepEqual(sent, [2]);
+  await runReporter(config, { once: true, send: async (_url, _tls, body) => {
+    assert.equal(body.sequence, 3);
+  } });
+});
+
+test('pre-canceled once fails without reserving a sequence', async (t) => {
+  const config = await fixture(t);
+  await assert.rejects(runReporter(config, {
+    once: true, init: true, signal: AbortSignal.abort(), send: assert.fail,
+  }), { name: 'AbortError' });
+  await assert.rejects(stat(config.state), { code: 'ENOENT' });
+});
+
+for (const signal of ['SIGKILL', 'SIGTERM', 'SIGINT']) {
+  test(`once interrupted by ${signal} cannot start a success chain and permits restart`,
+    { skip: process.platform === 'win32', timeout: 10000 }, async (t) => {
+      const config = await fixture(t);
+      const path = config.state + '.config';
+      await writeFile(path, JSON.stringify(config), { mode: 0o600 });
+      // Hold the real CLI in sendReport without making a network connection.
+      const preload = `
+        import https from 'node:https';
+        import { syncBuiltinESMExports } from 'node:module';
+        import { EventEmitter } from 'node:events';
+        https.request = (_, { signal }) => {
+          const req = new EventEmitter();
+          req.end = () => {
+            const timer = setInterval(() => {}, 1000);
+            signal.addEventListener('abort', () => {
+              clearInterval(timer);
+              req.emit('error', signal.reason);
+            });
+            process.send('sending');
+          };
+          return req;
+        };
+        syncBuiltinESMExports();
+      `;
+      const child = spawn(process.execPath, [
+        '--import', 'data:text/javascript,' + encodeURIComponent(preload),
+        join(import.meta.dirname, 'report.mjs'), path, '--once', '--init',
+      ], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+      t.after(() => child.kill('SIGKILL'));
+      const exited = once(child, 'exit');
+      assert.equal((await Promise.race([once(child, 'message'), exited]))[0], 'sending');
+      await assert.rejects(runReporter(config, { once: true, send: assert.fail }), /Reporter already running/);
+      child.kill(signal);
+      assert.deepEqual(await exited, signal === 'SIGKILL' ? [null, signal] : [1, null]);
+      const lock = await stat(config.state + '.lock');
+      assert.equal(lock.mode & 0o777, 0o600);
+      await runReporter(config, { once: true, send: (_, __, body) => assert.equal(body.sequence, 2) });
+      assert.equal((await stat(config.state + '.lock')).ino, lock.ino);
+    });
+}
+
+test('unsafe lock files fail before initialization', { skip: !process.getuid }, async (t) => {
+  const config = await fixture(t);
+  const lock = config.state + '.lock';
+  const empty = config.state + '.empty';
+  await writeFile(empty, '', { mode: 0o600 });
+  for (const prepare of [
+    () => symlink(empty, lock),
+    () => link(empty, lock),
+    async () => { await writeFile(lock, ''); await chmod(lock, 0o644); },
+  ]) {
+    await prepare();
+    await assert.rejects(runReporter(config, { once: true, init: true, send: assert.fail }), /Unsafe reporter lock/);
+    await assert.rejects(stat(config.state), { code: 'ENOENT' });
+    await rm(lock);
+  }
+});
+
+test('HTTPS transport verifies TLS, supplies mTLS material and rejects non-200 responses', async () => {
+  const url = new URL('https://127.0.0.1:9444/api/management/reports');
+  const signal = new AbortController().signal;
+  const body = { id: 'pc1' };
+  const tls = { ca: Buffer.from('ca'), cert: Buffer.from('cert'), key: Buffer.from('key') };
+  for (const statusCode of [200, 403]) {
+    const pending = sendReport(url, tls, body, signal, (target, options, respond) => {
+      assert.equal(target, url);
+      assert.equal(options.method, 'POST');
+      assert.equal(options.rejectUnauthorized, true);
+      for (const [name, value] of Object.entries(tls)) assert.equal(options[name], value);
+      const req = new EventEmitter();
+      req.end = (payload) => {
+        assert.equal(payload, JSON.stringify(body));
+        assert.equal(options.headers['Content-Length'], Buffer.byteLength(payload));
+        const response = new PassThrough();
+        response.statusCode = statusCode;
+        respond(response);
+        response.end();
+      };
+      return req;
+    });
+    if (statusCode === 200) await pending;
+    else await assert.rejects(pending, /HTTP 403/);
+  }
+});

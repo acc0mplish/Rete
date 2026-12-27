@@ -1901,7 +1901,8 @@
               "integration/management/report.mjs",
               "integration/management/report.test.mjs"
             ]
-          }
+          },
+          "done": true
         },
         "f": {
           "title": "시험용 로컬 OIDC 공급자",
