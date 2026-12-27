@@ -63,7 +63,7 @@ xcodebuild -project Rete.xcodeproj -scheme Rete -sdk iphonesimulator -destinatio
 Testing the Android host doesn't need a second phone: `android/native` has a protocol-level controller that connects to the phone's code from a computer, counts frames / audio, and can tap and type. Each run is a new controller identity, so pass the pairing code from the phone's Share screen tab:
 
 ```bash
-# android/native/ (an app in the emulator reaches a server on this computer at 10.0.2.2:4433)
+# android/native/ (an app in the emulator reaches a server on this computer at 10.0.2.2:7383)
 cargo run --example probe -- <phone's control code> 8 --tap 0.5,0.5 --text hello --audio --pairing <pairing code>
 # multi-touch and system actions: pinch out, open quick settings
 cargo run --example probe -- <phone's control code> 6 --pinch --action QuickSettings --pairing <pairing code>
@@ -155,7 +155,7 @@ To test Windows Fast Startup (#105), enable it on an all-users installation and 
 ## Web console
 
 ```bash
-# build the UI, then start the service in web/ (connects to a server on 127.0.0.1:4433, serves ../client/dist); open http://localhost:8080
+# build the UI, then start the service in web/ (connects to a server on 127.0.0.1:7383, serves ../client/dist); open http://localhost:8080
 (cd client && npm run build)
 cd web && cargo run
 # while working on the UI: npm run dev in client/ and open http://localhost:1420 (/ws is proxied to rete-web on port 8080)
@@ -181,7 +181,7 @@ cd ~/rete && bash client/scripts/linux-test.sh
 
 - The console works in WSLg: `RETE_DEV_CONTROLLER=1 npm run tauri dev` opens it on the Windows desktop
 - To run a host: `Xvfb :99 &`, then `XDG_SESSION_TYPE=x11 WAYLAND_DISPLAY= DISPLAY=:99 cargo run --example headless_host` (WSLg's own desktop is Wayland)
-- WSL2 uses NAT networking by default: Windows programs reach a server inside WSL through WSL's IP (`ip addr show eth0`), e.g. `RETE_SERVER=172.30.x.x:4433`
+- WSL2 uses NAT networking by default: Windows programs reach a server inside WSL through WSL's IP (`ip addr show eth0`), e.g. `RETE_SERVER=172.30.x.x:7383`
 
 ## Conventions
 

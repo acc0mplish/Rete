@@ -704,7 +704,7 @@ private fun ServerDialog(settings: Settings, original: String?, onDismiss: () ->
                 )
                 OutlinedTextField(
                     address, { address = it }, label = { Text(stringResource(R.string.server_address)) },
-                    placeholder = { Text("relay.example.com:4433") }, singleLine = true,
+                    placeholder = { Text("relay.example.com:7383") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     readOnly = inUse, isError = addressError != null && address.isNotEmpty(),
                     supportingText = { Text(stringResource(addressError?.takeIf { address.isNotEmpty() } ?: R.string.server_address_hint)) },

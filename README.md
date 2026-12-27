@@ -76,8 +76,8 @@ flowchart LR
     host["Host<br>Windows / macOS / Linux / Android / iOS"]
     relay["Relay server<br>rete-server (Docker)"]
     ctrl["Controller<br>desktop console / web console / Android / iOS"]
-    host <-->|"QUIC · UDP 4433"| relay
-    relay <-->|"QUIC · UDP 4433"| ctrl
+    host <-->|"QUIC · UDP 7383"| relay
+    relay <-->|"QUIC · UDP 7383"| ctrl
     host -. "direct (when possible)" .- ctrl
 ```
 
@@ -87,7 +87,7 @@ The host connects to the relay server and gets a 6-digit control code; the contr
 
 You need:
 
-- A machine both sides can reach, with Docker and **UDP 4433** open
+- A machine both sides can reach, with Docker and **UDP 7383** open
 - Rust, Node.js 22.18+ and CMake to build the client (per-platform requirements in [Building](docs/building.md#requirements))
 
 ### 1. Deploy the relay server
@@ -101,6 +101,8 @@ docker compose logs rete | grep fingerprint   # note the certificate's SHA-256 f
 
 The certificate and the control-code database live in `data/`. **Keep that directory**: with a new certificate, clients you've already built can no longer connect. Server settings are in [Deployment](docs/deploy.md#relay-server).
 
+For existing deployments using UDP 4433, see [relay port migration and rollback](docs/deploy.md#migrate-the-relay-port).
+
 ### 2. Build the client
 
 Compile in the server address and the fingerprint from step 1.
@@ -110,7 +112,7 @@ Windows (PowerShell):
 ```powershell
 cd client
 npm install
-$env:RETE_SERVER    = "relay.example.com:4433"
+$env:RETE_SERVER    = "relay.example.com:7383"
 $env:RETE_SERVER_FP = "<fingerprint from step 1>"
 npm run tauri build
 ```
@@ -120,7 +122,7 @@ macOS / Linux:
 ```bash
 cd client
 npm install
-export RETE_SERVER=relay.example.com:4433
+export RETE_SERVER=relay.example.com:7383
 export RETE_SERVER_FP=<fingerprint from step 1>
 npm run tauri build
 ```
@@ -149,7 +151,7 @@ Start the web console on any machine with Docker and use it from a browser:
 
 ```bash
 cd web
-RETE_SERVER=relay.example.com:4433 RETE_SERVER_FP=<fingerprint> docker compose up -d
+RETE_SERVER=relay.example.com:7383 RETE_SERVER_FP=<fingerprint> docker compose up -d
 ```
 
 Open `http://localhost:8080` on that machine, or `https://<its address>:8080` from other computers. For the access password, the HTTPS certificate and reverse proxies, see [Deployment → Web console](docs/deploy.md#web-console-docker).

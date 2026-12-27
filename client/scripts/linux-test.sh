@@ -60,7 +60,7 @@ fi
 
 step "端到端：真实服务器 + 被控端 + 协议级控制端"
 mkdir -p "$ROOT/target/e2e"
-RETE_LISTEN=127.0.0.1:4433 RETE_CERT="$ROOT/target/e2e/cert.pem" RETE_KEY="$ROOT/target/e2e/key.pem" \
+RETE_LISTEN=127.0.0.1:7383 RETE_CERT="$ROOT/target/e2e/cert.pem" RETE_KEY="$ROOT/target/e2e/key.pem" \
   RUST_LOG=warn "$ROOT/target/debug/rete-server" &
 SERVER=$!
 PIDS+=($SERVER)

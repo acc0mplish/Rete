@@ -30,7 +30,7 @@ Wayland hosts using the desktop portal also need `sudo apt install pipewire gstr
 
 Set them at build time with the `RETE_SERVER` and `RETE_SERVER_FP` environment variables, or change the default server in `client/build-identity.json`:
 
-- Without `RETE_SERVER` the client connects to the `default_server` in `client/build-identity.json` (`127.0.0.1:4433` by default)
+- Without `RETE_SERVER` the client connects to the `default_server` in `client/build-identity.json` (`127.0.0.1:7383` by default)
 - A malformed fingerprint (it must be 64 hex digits; `:` and spaces are allowed) fails the build
 - These are only defaults: once installed, `server` and `server_fp` in `config.toml` override them (also editable in the console by clicking the server status, see [Configuration file](usage.md#configuration-file)). An invalid `server_fp` there refuses every connection rather than turning verification off
 
@@ -79,7 +79,7 @@ Windows (PowerShell):
 ```powershell
 cd client
 npm install
-$env:RETE_SERVER    = "relay.example.com:4433"
+$env:RETE_SERVER    = "relay.example.com:7383"
 $env:RETE_SERVER_FP = "<server certificate fingerprint>"
 npm run tauri build
 ```
@@ -89,7 +89,7 @@ macOS / Linux:
 ```bash
 cd client
 npm install
-export RETE_SERVER=relay.example.com:4433
+export RETE_SERVER=relay.example.com:7383
 export RETE_SERVER_FP=<server certificate fingerprint>
 npm run tauri build
 ```
@@ -160,7 +160,7 @@ Windows (PowerShell):
 cd android
 # tell Gradle where the Android SDK is (or set ANDROID_HOME)
 "sdk.dir=C\:/Users/<you>/AppData/Local/Android/Sdk" | Out-File -Encoding ascii local.properties
-$env:RETE_SERVER    = "relay.example.com:4433"
+$env:RETE_SERVER    = "relay.example.com:7383"
 $env:RETE_SERVER_FP = "<server certificate fingerprint>"
 ./gradlew assembleRelease
 ```
@@ -170,7 +170,7 @@ macOS / Linux:
 ```bash
 cd android
 export ANDROID_HOME=~/Library/Android/sdk   # usually ~/Android/Sdk on Linux
-export RETE_SERVER=relay.example.com:4433
+export RETE_SERVER=relay.example.com:7383
 export RETE_SERVER_FP=<server certificate fingerprint>
 ./gradlew assembleRelease
 ```

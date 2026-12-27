@@ -1103,7 +1103,7 @@ async fn e2e_reconnect_keeps_code() {
     ));
     let spawn = || {
         std::process::Command::new(&exe)
-            .env("RETE_LISTEN", "127.0.0.1:4433")
+            .env("RETE_LISTEN", "127.0.0.1:7383")
             .env("RETE_CERT", root.join("target/e2e/cert.pem"))
             .env("RETE_KEY", root.join("target/e2e/key.pem"))
             .env("RUST_LOG", "warn")

@@ -19,5 +19,5 @@ ENV RETE_CERT=/data/cert.pem \
     RETE_KEY=/data/key.pem \
     RUST_LOG=info
 VOLUME ["/data"]
-EXPOSE 4433/udp
+EXPOSE 7383/udp
 ENTRYPOINT ["/usr/local/bin/rete-server"]

@@ -99,7 +99,7 @@ fn main() {
             .and_then(|i| args.get(i + 1))
             .cloned()
     };
-    let server = flag("--server").unwrap_or_else(|| "127.0.0.1:4433".into());
+    let server = flag("--server").unwrap_or_else(|| "127.0.0.1:7383".into());
     let tap = flag("--tap").map(|s| {
         let (x, y) = s.split_once(',').expect("--tap x,y");
         (x.parse::<f32>().unwrap(), y.parse::<f32>().unwrap())

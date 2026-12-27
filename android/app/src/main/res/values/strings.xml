@@ -208,7 +208,7 @@
     <string name="server_remove_text">Remove %1$s and its certificate record? Saved devices will reappear if you add the same address again.</string>
     <string name="server_forget">Forget remembered certificate</string>
     <string name="server_address">Server address</string>
-    <string name="server_address_hint">The relay server\'s host:port, e.g. relay.example.com:4433</string>
+    <string name="server_address_hint">The relay server\'s host:port, e.g. relay.example.com:7383</string>
     <string name="server_address_invalid">Use host:port</string>
     <string name="server_fingerprint">Certificate fingerprint</string>
     <string name="fingerprint_none">Not set: the server\'s certificate is remembered on the first connection</string>

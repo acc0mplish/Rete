@@ -47,6 +47,7 @@ class CodeTest {
 
     @Test
     fun serverAddress() {
+        assertTrue(validServer("relay.example.com:7383"))
         assertTrue(validServer("relay.example.com:4433"))
         assertTrue(validServer(" 10.0.2.2:4433 "))
         assertTrue(validServer("[::1]:4433"))

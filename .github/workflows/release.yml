@@ -12,7 +12,7 @@
 # Android 的自动更新要求每次用同一个密钥签名（配置下面的 RETE_ANDROID_KEYSTORE_*），否则系统装不上。
 #
 # 需要在仓库 Settings → Secrets and variables → Actions 里配置：
-#   Variables（必需）：RETE_SERVER     中转服务器地址，如 relay.example.com:4433
+#   Required variable:  RETE_SERVER     Relay address, e.g. relay.example.com:7383
 #                      RETE_SERVER_FP  服务器证书的 SHA-256 指纹（64 位十六进制）
 #   Update proxy (set both; see docs/building.md; without them only direct connections work):
 #   Variable: RETE_UPDATE_PUBLIC_KEY    P-256 公钥（SPKI，Base64）

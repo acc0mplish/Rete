@@ -1,5 +1,5 @@
 # Rete 网页控制台：控制端跑在容器里，用浏览器打开一个端口就能远程控制
-#   启动：RETE_SERVER=relay.example.com:4433 RETE_SERVER_FP=<指纹> docker compose up -d
+#   Start: RETE_SERVER=relay.example.com:7383 RETE_SERVER_FP=<fingerprint> docker compose up -d
 #        （也可以把这些变量写进本目录的 .env 文件，见 .env.example；拉取发布的镜像，拉不到时从源码构建）
 #   升级：docker compose pull && docker compose up -d
 #   从源码构建：docker compose up -d --build
@@ -25,7 +25,7 @@ services:
       - ./data:/data
     environment:
       # 中转服务器地址（host:port，UDP）
-      RETE_SERVER: ${RETE_SERVER:?set RETE_SERVER to the relay server address, e.g. relay.example.com:4433}
+      RETE_SERVER: ${RETE_SERVER:?set RETE_SERVER to the relay server address, e.g. relay.example.com:7383}
       # 中转服务器的证书指纹（docker compose logs rete-web | grep fingerprint）。留空则第一次连上时记下服务器的证书
       # （data/server-trust.txt），之后证书变了就拒绝连接；服务器确实换了证书时删掉那个文件
       RETE_SERVER_FP: ${RETE_SERVER_FP:-}

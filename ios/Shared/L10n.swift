@@ -63,7 +63,7 @@ enum L {
         "share_ext_text": "They can see this device's screen. From %@. Safety code %@: if nobody is in between, they see the same code.",
         "share_ext_failed": "Can't start sharing: %@", "share_ext_no_server": "No server configured. Set one up in Rete's settings first",
         "share_paired_badge": "New",
-        "settings_server": "Server", "server_address": "Server address", "server_address_hint": "host:port, e.g. relay.example.com:4433",
+        "settings_server": "Server", "server_address": "Server address", "server_address_hint": "host:port, e.g. relay.example.com:7383",
         "server_primary": "Primary server", "server_add": "Add server", "server_edit": "Edit server", "server_name": "Label (optional)",
         "server_duplicate": "This server address is already configured.", "server_remove": "Remove server", "server_forget": "Forget remembered certificate",
         "server_multi_hint": "Switch servers and device lists on the Remote tab without interrupting open sessions. Screen sharing always uses the primary server.",

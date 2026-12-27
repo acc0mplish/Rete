@@ -52,7 +52,7 @@ fn checked_in_base_build_identity_matches_current_base_values() {
     assert!(!config.data_path.is_empty());
     assert!(!config.service_identifier.is_empty());
     assert!(!config.virtual_device_identifier.is_empty());
-    assert_eq!(config.default_server, "127.0.0.1:4433");
+    assert_eq!(config.default_server, "127.0.0.1:7383");
     assert_eq!(config.update_channel_prefix, "stable");
     let brand = config
         .update_asset_name
@@ -157,7 +157,7 @@ fn constants_and_tauri_override_come_from_the_base_setting() {
             "pub(crate) const BASE_VIRTUAL_DEVICE_IDENTIFIER: &str = {:?};",
             config.virtual_device_identifier
         ),
-        "pub(crate) const BASE_DEFAULT_SERVER: &str = \"127.0.0.1:4433\";".to_owned(),
+        "pub(crate) const BASE_DEFAULT_SERVER: &str = \"127.0.0.1:7383\";".to_owned(),
         "pub(crate) const BASE_UPDATE_CHANNEL_PREFIX: &str = \"stable\";".to_owned(),
         format!(
             "pub(crate) const BASE_UPDATE_ASSET_TEMPLATE: &str = {:?};",

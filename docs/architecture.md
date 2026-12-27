@@ -9,8 +9,8 @@ flowchart LR
     host["<b>Host</b><br>Windows / macOS / Linux / Android<br><br>Screen capture (Windows: DXGI Desktop Duplication)<br>GPU scaling + NV12 conversion (zero-copy)<br>Hardware encoding AV1 / HEVC / H.264<br>Input injection (Windows: USB/IP HID, SendInput fallback)<br>System audio (Windows: WASAPI loopback) + Opus"]
     relay["<b>rete-server</b> (Docker)<br><br>Control-code registry / reclaim<br>Session pairing<br>Zero-copy byte relay<br>Brute-force rate limiting"]
     ctrl["<b>Controller</b><br>Desktop console / web console / Android<br><br>Hardware decoding (WebCodecs; MediaCodec on Android)<br>Low-latency rendering<br>Input capture + local cursor<br>Multi-session / overview<br>Jitter-buffered audio"]
-    host <-->|"QUIC / TLS 1.3<br>UDP 4433"| relay
-    relay <-->|"QUIC / TLS 1.3<br>UDP 4433"| ctrl
+    host <-->|"QUIC / TLS 1.3<br>UDP 7383"| relay
+    relay <-->|"QUIC / TLS 1.3<br>UDP 7383"| ctrl
     host -. "end-to-end: Noise handshake (X25519) + AES-256-GCM" .- ctrl
     host <-. "direct QUIC, hole-punched (when possible)" .-> ctrl
 ```

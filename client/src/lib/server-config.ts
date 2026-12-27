@@ -4,7 +4,7 @@
 /** 主机名里不能有的：空白和控制字符 */
 const BAD_HOST_CHAR = /[\s\u0000-\u001f\u007f-\u009f]/;
 
-/** 服务器地址 host:port：端口 1~65535，主机名里不能有空白，IPv6 地址写在方括号里（[2001:db8::1]:4433） */
+/** Relay address host:port: use port 1–65535, no whitespace in the host, and bracket IPv6 ([2001:db8::1]:7383). */
 export function validServer(value: string): boolean {
   const s = value.trim();
   const i = s.lastIndexOf(":");

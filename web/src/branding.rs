@@ -224,7 +224,7 @@ mod tests {
         "data_path": "rete",
         "service_identifier": "Rete",
         "virtual_device_identifier": "rete-virtual-display",
-        "default_server": "127.0.0.1:4433",
+        "default_server": "127.0.0.1:7383",
         "update_channel_prefix": "stable",
         "update_asset_name": "Rete_{version}_{profile}_{target}"
     }"##;
@@ -236,10 +236,10 @@ mod tests {
         assert_eq!(info.product_name, "Rete");
         assert_eq!(info.brand_id, None);
         assert!(!branding.is_white_label());
-        assert_eq!(info.default_server.as_deref(), Some("127.0.0.1:4433"));
+        assert_eq!(info.default_server.as_deref(), Some("127.0.0.1:7383"));
         assert_eq!(branding.product_name(), "Rete");
         assert_eq!(branding.console_name(), "Rete Web");
-        assert_eq!(branding.default_server(), Some("127.0.0.1:4433"));
+        assert_eq!(branding.default_server(), Some("127.0.0.1:7383"));
         assert_eq!(branding.update_channel(), Some("stable"));
         assert_eq!(
             branding.update_asset_name(),
@@ -315,7 +315,7 @@ mod tests {
         assert!(Branding::parse_base_json(&channel)
             .unwrap_err()
             .contains("update_channel_prefix"));
-        let server = BASE_IDENTITY_JSON.replace("127.0.0.1:4433", "127.0.0.1:0");
+        let server = BASE_IDENTITY_JSON.replace("127.0.0.1:7383", "127.0.0.1:0");
         assert!(Branding::parse_base_json(&server)
             .unwrap_err()
             .contains("default_server"));

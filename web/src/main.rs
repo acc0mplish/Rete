@@ -5,7 +5,7 @@
 //! 把画面原样转给浏览器，由浏览器用 WebCodecs 解码。
 //!
 //! 环境变量：
-//! * `RETE_SERVER`          中转服务器地址 `host:port`，默认 `127.0.0.1:4433`
+//! * `RETE_SERVER`          Relay address `host:port`, default `127.0.0.1:7383`
 //! * `RETE_SERVER_FP`       中转服务器的证书指纹（服务器日志里打印的那个）；不设置则第一次连上时记下服务器的指纹，
 //!   之后只认它（见 [`trust`]）
 //! * `RETE_SERVER_TRUST`    没有设置 `RETE_SERVER_FP` 时，记下的指纹存在这个文件里。默认放在 `RETE_WEB_CERT`

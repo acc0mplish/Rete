@@ -2,7 +2,7 @@
 //! 在电脑上测试 iOS 控制端（模拟器）不需要真的屏幕采集。走和 iPhone 被控端完全一样的网络代码（`rete_mobile::host`）。
 //!
 //! ```text
-//! cargo run --release --example fake_host -- [--server 127.0.0.1:4433] [--secs 600] [--state fake_host.json]
+//! cargo run --release --example fake_host -- [--server 127.0.0.1:7383] [--secs 600] [--state fake_host.json]
 //! ```
 //!
 //! `--state`：把控制码、配对状态和身份存进这个文件，下次启动时取回同一个控制码（测“对方上线后自动连接”）
@@ -49,7 +49,7 @@ impl YUVSource for I420 {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let mut server = "127.0.0.1:4433".to_string();
+    let mut server = "127.0.0.1:7383".to_string();
     let mut secs = 600u64;
     let mut state: Option<String> = None;
     while let Some(a) = args.next() {

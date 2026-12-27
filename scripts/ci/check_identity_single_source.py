@@ -83,7 +83,7 @@ EXPECTED_BASE_IDENTITY_VALUES = {
     "data_path": "rete",
     "service_identifier": "Rete",
     "virtual_device_identifier": "rete-virtual-display",
-    "default_server": "127.0.0.1:4433",
+    "default_server": "127.0.0.1:7383",
     "update_channel_prefix": "stable",
     "update_asset_name": "Rete_{version}_{profile}_{target}",
 }
@@ -449,7 +449,7 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "test-dev",
         "client/src-tauri/src/e2e.rs",
         literal="default_server",
-        line_pattern=r"127\.0\.0\.1:4433",
+        line_pattern=r"127\.0\.0\.1:7383",
         reason="End-to-end test harness default server",
     ),
     AllowlistEntry(
@@ -457,7 +457,7 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "test-dev",
         "client/scripts/linux-test.sh",
         literal="default_server",
-        line_pattern=r"127\.0\.0\.1:4433",
+        line_pattern=r"127\.0\.0\.1:7383",
         reason="Local end-to-end test script default server",
     ),
     AllowlistEntry(
@@ -465,7 +465,7 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "test-dev",
         "android/native/examples/probe.rs",
         literal="default_server",
-        line_pattern=r"127\.0\.0\.1:4433",
+        line_pattern=r"127\.0\.0\.1:7383",
         reason="Manual probe example default server",
     ),
     AllowlistEntry(
@@ -473,7 +473,7 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         "test-dev",
         "ios/native/examples/fake_host.rs",
         literal="default_server",
-        line_pattern=r"127\.0\.0\.1:4433",
+        line_pattern=r"127\.0\.0\.1:7383",
         reason="Manual fake host example default server",
     ),
     # Whole-file categories: documentation, test fixtures and build output.

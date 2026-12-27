@@ -4,13 +4,13 @@
 
 ## Relay server
 
-The server listens on **UDP 4433**. On first start it generates a self-signed certificate in the `data/` directory next to `docker-compose.yml`. **Keep that directory**: clients recognise the server by the certificate's fingerprint, and it holds the SQLite database with the hosts' fixed control codes (`rete.db`, plus its `-wal` / `-shm` files while the server runs). Every host that keeps its code (the desktop client with its `config.toml`, Android) gets the same code back from it, however long it has been offline.
+The server listens on **UDP 7383**. On first start it generates a self-signed certificate in the `data/` directory next to `docker-compose.yml`. **Keep that directory**: clients recognise the server by the certificate's fingerprint, and it holds the SQLite database with the hosts' fixed control codes (`rete.db`, plus its `-wal` / `-shm` files while the server runs). Every host that keeps its code (the desktop client with its `config.toml`, Android) gets the same code back from it, however long it has been offline.
 
 The server uses the single `rete.db` filename in `data/` (with its `-wal` / `-shm` sidecars while running). `RETE_DB` overrides the path; there is no legacy filename alias or fallback. Back up `data/` before upgrading; see [Migration helper](../server/DB_MIGRATION.md) for explicit path migration, conflict remediation and rollback.
 
 Upgrade the clients, web console service and relay together. All use signaling v10 and send video on one QUIC stream per frame. [Frame streams and reference invalidation](architecture.md#frame-streams-and-reference-invalidation)
 
-**Dual-stack candidates**: the relay now listens on both IPv4 and IPv6 by default. Check firewall rules for both, or set `RETE_LISTEN=0.0.0.0:4433` for IPv4 only. To discover both public mappings, configure clients with a relay hostname that has A and AAAA records. UDP on both families must reach the same relay with the same certificate. Check that Docker networking or UDP proxies preserve source IPs and ports; publishing a port alone may not preserve IPv6 sources. With an IP literal, a single-stack network or an unreachable second family, clients keep the original mapping and local interface candidates. No third-party STUN service is contacted.
+**Dual-stack candidates**: the relay now listens on both IPv4 and IPv6 by default. Check firewall rules for both, or set `RETE_LISTEN=0.0.0.0:7383` for IPv4 only. To discover both public mappings, configure clients with a relay hostname that has A and AAAA records. UDP on both families must reach the same relay with the same certificate. Check that Docker networking or UDP proxies preserve source IPs and ports; publishing a port alone may not preserve IPv6 sources. With an IP literal, a single-stack network or an unreachable second family, clients keep the original mapping and local interface candidates. No third-party STUN service is contacted.
 
 On its first start a newer server upgrades the database to a new format when needed (a table of retired control codes was added in schema v3); older servers then refuse to open the upgraded schema. Back up the `data/` directory before upgrading, and restore the backup if you need to go back (and pin the old version with `RETE_VERSION`, see [Images and upgrades](#images-and-upgrades)). All server versions and tools use the `rete.db` filename; see [Migration helper](../server/DB_MIGRATION.md#rollback) for rollback.
 
@@ -18,7 +18,7 @@ Environment variables (see `docker-compose.yml`): all settings use the `RETE_*` 
 
 | Variable | Default | Description |
 |---|---|---|
-| `RETE_LISTEN` | `[::]:4433` | Dual-stack UDP. If unset and dual stack is unavailable, falls back to `0.0.0.0:4433` |
+| `RETE_LISTEN` | `[::]:7383` | Dual-stack UDP. If unset and dual stack is unavailable, falls back to `0.0.0.0:7383` |
 | `RETE_CERT` / `RETE_KEY` | `data/cert.pem` / `data/key.pem` next to the server binary (`/data/cert.pem` / `/data/key.pem` in the Docker image) | Certificate paths; generated automatically if missing; the `data/` folder is created if it doesn't exist |
 | `RETE_CERT_NAMES` | `rete,localhost` | SANs written into an auto-generated certificate |
 | `RETE_DB` | `rete.db` next to the certificate (by default `data/rete.db` next to the server binary) | SQLite database with the fixed control codes (code, hash of the host's secret, last seen), the server signing key, and the retired ones (codes their hosts changed: code, when it was retired). Explicit paths are used verbatim. Without it, codes of hosts that are offline could go to other hosts (a host still gets its code back if nobody took it), and changed codes could be taken back. If it can't be opened, or was written by a newer server, the server doesn't start and logs an error (rather than handing codes out again from an empty table) |
@@ -41,13 +41,21 @@ sudo sysctl -w net.core.rmem_max=8388608 net.core.wmem_max=8388608
 echo -e 'net.core.rmem_max=8388608\nnet.core.wmem_max=8388608' | sudo tee /etc/sysctl.d/90-rete.conf
 ```
 
+## Migrate the relay port
+
+The default relay endpoint is now UDP 7383. Before switching, back up `data/` and allow inbound UDP 7383 through the host firewall, cloud firewall and any NAT or port forwarding on the relay path. Apply the rules for both IPv4 and IPv6 if you use both. With Docker, publish `7383:7383/udp`. Leave the web console's HTTP(S) port as configured.
+
+Update the relay address in desktop and mobile settings, the web console's `RETE_SERVER`, and any build or release configuration that sets `RETE_SERVER`. Saved relay addresses and explicit overrides keep their configured ports. Saved devices and remembered trust are scoped to the relay address. If the port changes, verify the same certificate fingerprint at the new address and reconnect or pair again as needed. Keep the relay certificate, key and database. Verify that hosts and controllers reconnect before closing UDP 4433.
+
+To keep the public endpoint on UDP 4433 with the new container, publish `4433:7383/udp` and keep clients on `host:4433`. For a native relay, set `RETE_LISTEN=[::]:4433` (or `0.0.0.0:4433` for IPv4 only). Other explicit ports work the same way. For rollback, reopen the previous UDP port, restore the corresponding mapping and endpoint settings, and verify connectivity. If rolling back to an older image that listens on 4433, restore `4433:4433/udp` and follow the database rollback guidance above if needed.
+
 ## Web console (Docker)
 
 The controller can also run in a container: start it with Docker Compose and open one port in a browser to get the console, with nothing to install or build on the computer you control from. It's the same console as the desktop one (several sessions, multi-screen overview, quality, sound, clipboard…); the computers being controlled still run the Rete client.
 
 ```bash
 cd web
-RETE_SERVER=relay.example.com:4433 RETE_SERVER_FP=<relay certificate fingerprint> docker compose up -d
+RETE_SERVER=relay.example.com:7383 RETE_SERVER_FP=<relay certificate fingerprint> docker compose up -d
 # or: cp .env.example .env, edit it, then just docker compose up -d
 ```
 
@@ -107,5 +115,5 @@ Both Compose files use `latest`, the newest stable release, by default. `docker 
 
   ```bash
   docker run -d --name rete-server --restart unless-stopped \
-    -p 4433:4433/udp -v "$PWD/data:/data" ghcr.io/sqlpxc/rete-server:latest
+    -p 7383:7383/udp -v "$PWD/data:/data" ghcr.io/sqlpxc/rete-server:latest
   ```

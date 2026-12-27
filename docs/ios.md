@@ -122,10 +122,10 @@ On a Mac with Xcode 27+ (which needs Apple silicon and macOS 26.6 or later; the 
 cd ios
 # Signed IPA exported with your Apple Developer team: build/Rete.ipa
 TEAM_ID=<team id> RETE_IOS_SIGNING_IDENTITY="Apple Development: Example Corp (TEAMID)" \
-  EXPORT_METHOD=development RETE_SERVER=relay.example.com:4433 RETE_SERVER_FP=<fingerprint> \
+  EXPORT_METHOD=development RETE_SERVER=relay.example.com:7383 RETE_SERVER_FP=<fingerprint> \
   scripts/build-ipa.sh
 # Local unsigned IPA (ad-hoc signed, App Group entitlements included), re-sign before installing:
-RETE_SERVER=relay.example.com:4433 RETE_SERVER_FP=<fingerprint> scripts/build-ipa.sh
+RETE_SERVER=relay.example.com:7383 RETE_SERVER_FP=<fingerprint> scripts/build-ipa.sh
 ```
 
 `EXPORT_METHOD` can be `development` (default), `ad-hoc`, `app-store-connect` (TestFlight / App Store) or `enterprise`. A release build must be signed: the release workflow sets `RETE_IOS_REQUIRE_SIGNING=1`, so missing signing credentials fail the build instead of silently publishing an unsigned IPA. For development, run `xcodegen generate` and open `ios/Rete.xcodeproj`; a build phase compiles the Rust core (`ios/native`), including the native terminal emulator, for the current SDK with `scripts/build-rust.sh`.
@@ -168,7 +168,7 @@ cd ios && xcodegen generate && xcodebuild -project Rete.xcodeproj -scheme Rete -
 
 End to end without devices: run a server and the simulated host (`ios/native`: `cargo run --release --example fake_host`, a color test pattern encoded with OpenH264 through the same network code as an iPhone host), then `ios/scripts/sim-run.sh -ReteConnect <code> -RetePairing <pairing>`. Debug builds also accept `-ReteSelfTest 1` (scripted gestures and typing, check the inputs `fake_host` prints), `-ReteNoTips 1`, `-ReteOpenMenu 1`, `-ReteKeyboard 1`, `-ReteGame 1`, `-ReteEditGame 1`, `-ReteTab share|settings`.
 
-The simulator has no screen broadcast: `-ReteHostSelfTest 1` runs the same `HostRunner` with a synthetic picture and a 440 Hz tone; connect with the protocol-level controller in `android/native` (`cargo run --release --example probe -- <code> 8 --audio --pairing <pairing> --server 127.0.0.1:4433`) or with a second simulator.
+The simulator has no screen broadcast: `-ReteHostSelfTest 1` runs the same `HostRunner` with a synthetic picture and a 440 Hz tone; connect with the protocol-level controller in `android/native` (`cargo run --release --example probe -- <code> 8 --audio --pairing <pairing> --server 127.0.0.1:7383`) or with a second simulator.
 
 ## Known limitations
 

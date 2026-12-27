@@ -1,7 +1,7 @@
 //! Rete 中转服务器。
 //!
 //! 环境变量：
-//! * `RETE_LISTEN`        监听地址，默认 `[::]:4433`（UDP 双栈，不可用时回退 IPv4）
+//! * `RETE_LISTEN`        UDP listen address, default `[::]:7383` (dual stack with IPv4 fallback)
 //! * `RETE_CERT`          证书路径，默认 `data/cert.pem`，`data` 是服务端程序旁边的文件夹（不存在则自动创建，证书不存在则自动生成）
 //! * `RETE_KEY`           私钥路径，默认 `data/key.pem`（同上）
 //! * `RETE_DB`            SQLite database path (fixed control code bindings and retired codes, see [`codes`]); if unset the server uses `rete.db` next to the certificate (default `data/rete.db`)
@@ -35,6 +35,8 @@ use quinn::{Endpoint, EndpointConfig, ServerConfig, TransportConfig, VarInt};
 use rete_proto::ALPN;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tracing::info;
+
+const DEFAULT_RELAY_PORT: u16 = 7383;
 
 /// Reads a `RETE_*` variable (blank values fall through), or returns
 /// `default`.
@@ -196,7 +198,7 @@ async fn main() -> Result<()> {
     );
 
     // 收发缓冲区调大了的 socket（见 rete_link::udp；Linux 上还要在宿主机上调大 net.core.rmem_max / wmem_max）
-    let socket = bind_relay(&env_or("RETE_LISTEN", ""), 4433)?;
+    let socket = bind_relay(&env_or("RETE_LISTEN", ""), DEFAULT_RELAY_PORT)?;
     let listen = socket.local_addr()?;
     let runtime = quinn::default_runtime().context("no async runtime")?;
     let endpoint = Endpoint::new(
@@ -326,8 +328,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn default_relay_port_is_7383() {
+        assert_eq!(DEFAULT_RELAY_PORT, 7383);
+    }
+
+    #[test]
     fn explicit_relay_bindings_are_respected() {
-        let socket = bind_relay("127.0.0.1:0", 4433).unwrap();
+        let socket = bind_relay("127.0.0.1:0", DEFAULT_RELAY_PORT).unwrap();
         assert_eq!(socket.local_addr().unwrap().ip(), Ipv4Addr::LOCALHOST);
         assert!(bind_relay("not an address", 0).is_err());
         let socket = bind_relay("", 0).unwrap();

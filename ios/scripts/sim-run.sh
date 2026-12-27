@@ -1,5 +1,5 @@
 #!/bin/bash
-# Development: build, install on the simulator and launch (default server 127.0.0.1:4433, see docs/ios.md Testing).
+# Development: build, install on the simulator and launch (default server 127.0.0.1:7383, see docs/ios.md Testing).
 set -euo pipefail
 IOS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$(cd "$IOS_DIR/.." && pwd)"

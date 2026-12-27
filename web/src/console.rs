@@ -240,7 +240,7 @@ mod tests {
         "data_path": "rete",
         "service_identifier": "Rete",
         "virtual_device_identifier": "rete-virtual-display",
-        "default_server": "127.0.0.1:4433",
+        "default_server": "127.0.0.1:7383",
         "update_channel_prefix": "stable",
         "update_asset_name": "Rete_{version}_{profile}_{target}"
     }"##;
@@ -265,7 +265,7 @@ mod tests {
         assert_eq!(info["serviceIdentifier"], "Rete");
         assert_eq!(info["virtualDeviceIdentifier"], "rete-virtual-display");
         assert!(info["brandId"].is_null());
-        assert_eq!(info["defaultServer"], "127.0.0.1:4433");
+        assert_eq!(info["defaultServer"], "127.0.0.1:7383");
         assert_eq!(info["updateChannel"], "stable");
         assert_eq!(info["updateAssetName"], "Rete_{version}_{profile}_{target}");
         assert!(info["updateSigningKeyId"].is_null());

@@ -2,7 +2,7 @@
 # Build Rete.ipa (Release, device arm64). See docs/ios.md "Building".
 #
 # Signed build (release default, also used locally):
-#   TEAM_ID=<team> RETE_SERVER=relay.example.com:4433 RETE_SERVER_FP=<fingerprint> \
+#   TEAM_ID=<team> RETE_SERVER=relay.example.com:7383 RETE_SERVER_FP=<fingerprint> \
 #     EXPORT_METHOD=app-store-connect ios/scripts/build-ipa.sh
 #
 # When TEAM_ID is set, build/Rete.ipa is a signed IPA exported by xcodebuild.

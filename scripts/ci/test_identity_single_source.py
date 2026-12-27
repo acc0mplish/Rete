@@ -32,7 +32,7 @@ BASE_VALUES = {
     "data_path": "rete",
     "service_identifier": "Rete",
     "virtual_device_identifier": "rete-virtual-display",
-    "default_server": "127.0.0.1:4433",
+    "default_server": "127.0.0.1:7383",
     "update_channel_prefix": "stable",
     "update_asset_name": "Rete_{version}_{profile}_{target}",
 }
@@ -794,7 +794,7 @@ class ScannerTests(IdentityCheckerTestCase):
                 "src/config.ts": (
                     'export const config = {\n'
                     '  productName: "Rete",\n'
-                    '  server: "127.0.0.1:4433",\n'
+                    '  server: "127.0.0.1:7383",\n'
                     '  template: "Rete_{version}_{profile}_{target}",\n'
                     "};\n"
                 )
@@ -844,7 +844,7 @@ class ScannerTests(IdentityCheckerTestCase):
                 **{
                     "src/extra.rs": (
                         'const A: &str = "app.rete.client";\n'
-                        'const B: &str = "127.0.0.1:4433";\n'
+                        'const B: &str = "127.0.0.1:7383";\n'
                     )
                 }
             )
@@ -956,7 +956,7 @@ class ScannerTests(IdentityCheckerTestCase):
                     "mod inline_tests {\n"
                     '    const TEST: &str = "app.rete.client";\n'
                     "}\n"
-                    'const PROD2: &str = "127.0.0.1:4433";\n'
+                    'const PROD2: &str = "127.0.0.1:7383";\n'
                 ),
                 "src/same_line.rs": (
                     "#[cfg(test)] mod tests;\n"

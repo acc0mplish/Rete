@@ -19,13 +19,13 @@ services:
     container_name: rete-server
     restart: unless-stopped
     ports:
-      - "4433:4433/udp" # QUIC 只需要 UDP
+      - "7383:7383/udp" # QUIC uses UDP
     volumes:
       - ./data:/data # generated TLS certificate (keep it stable; clients pin its fingerprint) and SQLite database rete.db (fixed control codes and the server key signing control-code secrets)
     environment:
       RUST_LOG: info
       # 默认 UDP 双栈，系统不支持时回退 IPv4。只监听 IPv4 时取消下一行注释。
-      # RETE_LISTEN: "0.0.0.0:4433"
+      # RETE_LISTEN: "0.0.0.0:7383"
       # 自动生成证书时写入的域名/IP（逗号分隔）
       RETE_CERT_NAMES: rete,localhost
       # 每台被控端最多允许几个控制端同时连接

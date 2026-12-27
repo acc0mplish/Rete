@@ -24,7 +24,7 @@ test("checked-in build identity keeps Rete product values and app identifiers", 
   assert.equal(config.data_path, "rete");
   assert.equal(config.service_identifier, "Rete");
   assert.equal(config.virtual_device_identifier, "rete-virtual-display");
-  assert.equal(config.default_server, "127.0.0.1:4433");
+  assert.equal(config.default_server, "127.0.0.1:7383");
   assert.equal(config.update_channel_prefix, "stable");
   assert.equal(config.update_asset_name, "Rete_{version}_{profile}_{target}");
   assert.equal(

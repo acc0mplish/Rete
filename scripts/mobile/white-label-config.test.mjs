@@ -93,7 +93,8 @@ test("base resolution derives Rete product/update values and identifiers from bu
   assert.equal(base.virtualDeviceIdentifier, config.virtual_device_identifier);
   assert.equal(base.virtualDeviceIdentifier, "rete-virtual-display");
   assert.equal(base.defaultServer, config.default_server);
-  assert.equal(base.defaultServer, "127.0.0.1:4433");
+  assert.equal(base.defaultServer, "127.0.0.1:7383");
+  assert.equal(fieldValue(base, "defaultServer"), "127.0.0.1:7383");
   assert.equal(base.updateChannel, config.update_channel_prefix);
   assert.equal(base.updateChannel, "stable");
   assert.equal(base.updateAssetName, config.update_asset_name);
@@ -108,7 +109,7 @@ test("base resolution derives Rete product/update values and identifiers from bu
   assert.match(gradle, /^dataPath=rete$/m);
   assert.match(gradle, /^serviceIdentifier=Rete$/m);
   assert.match(gradle, /^virtualDeviceIdentifier=rete-virtual-display$/m);
-  assert.match(gradle, /^defaultServer=127\.0\.0\.1:4433$/m);
+  assert.match(gradle, /^defaultServer=127\.0\.0\.1:7383$/m);
   assert.match(gradle, /^profile=full$/m);
   assert.match(gradle, /^updateChannel=stable$/m);
   assert.match(gradle, /^updateAssetName=Rete_\{version\}_\{profile\}_\{target\}$/m);

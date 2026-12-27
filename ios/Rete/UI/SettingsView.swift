@@ -287,7 +287,7 @@ private struct ServerEditor: View {
                         .onChange(of: name) { name = String(name.prefix(Relay.maxName)) }
                 }
                 Section(L.t("server_address")) {
-                    TextField(L.t("server_address"), text: $address, prompt: Text("relay.example.com:4433"))
+                    TextField(L.t("server_address"), text: $address, prompt: Text("relay.example.com:7383"))
                         .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).disabled(inUse)
                     if let addressError, !address.isEmpty { Text(addressError).font(.caption).foregroundStyle(Theme.bad) }
                 }

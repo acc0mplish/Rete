@@ -61,7 +61,7 @@ const en = {
   "server.fingerprint": "Certificate fingerprint",
   "server.optional": "optional",
   "server.fingerprintPlaceholder": "SHA-256 fingerprint printed in the server log",
-  "server.invalidAddress": "Use host:port, e.g. relay.example.com:4433 (put IPv6 addresses in brackets)",
+  "server.invalidAddress": "Use host:port, e.g. relay.example.com:7383 (put IPv6 addresses in brackets)",
   "server.invalidFingerprint": "The fingerprint must be 64 hex digits (colons and spaces are allowed)",
   "server.pinnedHint": "Only this certificate is accepted: if the server's certificate doesn't match, Rete refuses to connect, so nobody can impersonate the server",
   "server.unpinnedEditHint": "Empty: the server's certificate is remembered on the first connection, and a different one is refused later",

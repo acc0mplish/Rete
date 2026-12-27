@@ -3,7 +3,7 @@
 //! * 中转服务器地址和证书指纹的**默认值编译进程序**：构建时用环境变量覆盖，或者修改下面的默认值：
 //!
 //!   ```powershell
-//!   $env:RETE_SERVER="relay.example.com:4433"
+//!   $env:RETE_SERVER="relay.example.com:7383"
 //!   $env:RETE_SERVER_FP="<服务器日志中打印的证书 SHA-256 指纹>"
 //!   npm run tauri build
 //!   ```
@@ -639,7 +639,7 @@ fn check_server(s: &str) -> Result<()> {
     }
     let bracketed = host.starts_with('[');
     if bracketed != host.ends_with(']') || (!bracketed && host.contains(':')) {
-        bail!("write IPv6 server addresses in brackets, like [2001:db8::1]:4433");
+        bail!("write IPv6 server addresses in brackets, like [2001:db8::1]:7383");
     }
     Ok(())
 }
@@ -850,7 +850,7 @@ fn template_windows(server: &str, fp: &str) -> String {
 
 # Relay server address host:port (UDP). Without it the address built into the program is used: {server}
 # The address and the certificate fingerprint below can also be changed in the main window's Settings → Server, taking effect right away
-# server = "relay.example.com:4433"
+# server = "relay.example.com:7383"
 
 # SHA-256 fingerprint of the relay server certificate (the 64 hex digits printed in the server log, `:` and spaces are allowed).
 # "" means no fixed fingerprint: the server's certificate is remembered on the first connection ([server_trust] below) and a different one is refused later. Without it the built-in fingerprint is used: {fp}
@@ -882,7 +882,7 @@ fn template_user(server: &str, fp: &str) -> String {
 
 # Relay server address host:port (UDP). Without it the address built into the program is used: {server}
 # The address and the certificate fingerprint below can also be changed in the main window's Settings → Server, taking effect right away
-# server = "relay.example.com:4433"
+# server = "relay.example.com:7383"
 
 # SHA-256 fingerprint of the relay server certificate (the 64 hex digits printed in the server log, `:` and spaces are allowed).
 # "" means no fixed fingerprint: the server's certificate is remembered on the first connection ([server_trust] below) and a different one is refused later. Without it the built-in fingerprint is used: {fp}
@@ -2109,7 +2109,7 @@ mod tests {
 
         // 用户改了服务器地址，加了自己的注释
         text = text.replacen(
-            "# server = \"relay.example.com:4433\"",
+            "# server = \"relay.example.com:7383\"",
             "# 我的服务器\nserver = \"relay.example.com:4433\"",
             1,
         );
@@ -2726,7 +2726,7 @@ mod tests {
 
         // 用户自己写了 server：加在它后面，开头的说明不动
         let mine = tpl.replacen(
-            "# server = \"relay.example.com:4433\"",
+            "# server = \"relay.example.com:7383\"",
             "server = \"relay.example.com:4433\"",
             1,
         );
@@ -2954,7 +2954,7 @@ mod tests {
 
         // 用户自己写的 server（没有我们的说明）：改的时候只改值，留着他的注释
         let hand = tpl.replacen(
-            "# server = \"relay.example.com:4433\"",
+            "# server = \"relay.example.com:7383\"",
             "# 我的服务器\nserver = \"relay.example.com:4433\"",
             1,
         );
