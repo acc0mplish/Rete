@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
 import { createEnrollmentAudit, reconcileEnrollmentAudit } from './registry/enrollment-audit.mjs'
+import { createEnrollmentProof } from './registry/enrollment-proof.mjs'
 import { createEnrollmentReader, readEnrollmentBindings, reconcileEnrollment } from './registry/enrollment.mjs'
 import {
   createEnrollmentReview, reconcileEnrollmentReviews, validEnrollmentCandidates,
@@ -204,6 +205,7 @@ export function createRegistry(config) {
     const enrollmentBindings = reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidates)
     const readEnrollmentAudit = createEnrollmentAudit(db, organization.id)
     const reviewEnrollment = createEnrollmentReview(db, organization.id, enrollmentBindings, plannedAssets)
+    const enrollmentProof = createEnrollmentProof(db, reviewEnrollment, operation => transaction(db, operation), scope)
     const reviews = createReviews(db, reportState)
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
     const assignments = createAssignments(db, startup, devices, findActive)
@@ -301,6 +303,7 @@ export function createRegistry(config) {
     return {
       ...serviceInventory,
       ...serviceWatches,
+      enrollmentProof,
       me(member) {
         const { configured, admin, allowed, revision } = scope(member)
         const scoped = transaction(db, () => rows(allowed, syncedAt, false), 'BEGIN')
@@ -310,7 +313,7 @@ export function createRegistry(config) {
           permissions: { clients: true, organization: admin },
           scopeRevision: revision,
           ...(admin ? { enrollmentAuditSupported: true } : {}),
-          ...(admin && enrollmentBindings.size > 0 ? { enrollmentReviewSupported: true } : {}),
+          ...(admin && enrollmentBindings.size > 0 ? { enrollmentReviewSupported: true, enrollmentProofSupported: true } : {}),
           scope: {
             sites: [...allowed].map(id => ({ ...sites.get(id) })),
             groups: [...new Map(scoped.flatMap(row =>

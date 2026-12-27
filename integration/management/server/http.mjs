@@ -233,6 +233,34 @@ export async function enrollmentReviewBody(req) {
   return body;
 }
 
+function isHex32(value) {
+  return typeof value === 'string' && value.length === 64 && /^[0-9a-f]{64}$/.test(value);
+}
+
+function isCanonicalBase64Url(value, byteLength) {
+  if (typeof value !== 'string' || value.length !== Math.ceil(byteLength * 8 / 6)) return false;
+  const bytes = Buffer.from(value, 'base64url');
+  return bytes.length === byteLength && bytes.toString('base64url') === value;
+}
+
+export async function enrollmentProofBody(req) {
+  if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
+    throw new RequestError(415, 'unsupported-media-type');
+  }
+  const invalid = 'invalid-enrollment-proof';
+  const body = await readJson(req, BODY_LIMIT, invalid);
+  if (!body || typeof body !== 'object' || Array.isArray(body) || !isHex32(body.revision)) {
+    throw new RequestError(400, invalid);
+  }
+  const fields = Object.keys(body).length;
+  if (body.action === 'challenge' && fields === 2) return body;
+  if (body.action === 'verify' && fields === 5 && isHex32(body.nonce) &&
+      isCanonicalBase64Url(body.publicKey, 44) && isCanonicalBase64Url(body.signature, 64)) {
+    return body;
+  }
+  throw new RequestError(400, invalid);
+}
+
 export function decodeSiteId(segment) {
   if (!/^[A-Za-z0-9_-]+$/.test(segment)) return null;
   const bytes = Buffer.from(segment, 'base64url');

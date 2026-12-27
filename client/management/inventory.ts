@@ -1,10 +1,12 @@
 import type {
-  AssignmentReceipt, ClientPage, ClientQuery, DeviceRecord, EnrollmentAuditPage, EnrollmentReviewResult, Inventory,
+  AssignmentReceipt, ClientPage, ClientQuery, DeviceRecord, EnrollmentAuditPage, EnrollmentProofResult,
+  EnrollmentReviewResult, Inventory,
   InventoryError, InventoryResult,
   LiveInventoryRequest, ManagementSession, OnboardingPage, PolicyPreviewResult, ReceiptPage, ReportControlResult,
   ReportWatchCommand, ReportWatchResult, RetiredPage, ScopeRevision, SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
 import { enrollmentReviewError, validEnrollmentReview, validEnrollmentReviewCommand } from "./enrollmentReview.ts";
+import { enrollmentProofCommand, enrollmentProofError, validEnrollmentProof } from "./enrollmentProof.ts";
 import { enrollmentAuditPath, validEnrollmentAuditPage } from "./enrollmentAudit.ts";
 import { validDetailReportControl, validReportControl } from "./reportControl.ts";
 import { validDetailReportRecovery } from "./reportRecovery.ts";
@@ -204,6 +206,44 @@ async function requestSiteReview(
 }
 
 export const inventory: Inventory<LiveInventoryRequest> = {
+  async enrollmentProof(id, body, { signal, scopeRevision }): Promise<EnrollmentProofResult> {
+    signal?.throwIfAborted();
+    if (typeof id !== "string" || !DEVICE_ID.test(id)) {
+      return { ok: false, error: { status: 404, code: "not-found" } };
+    }
+    try {
+      const command = body === null ? null : enrollmentProofCommand(body);
+      if (body !== null && command === null) {
+        return { ok: false, error: { status: 400, code: "invalid-enrollment-proof" } };
+      }
+      const headers = new Headers({ Accept: "application/json", "X-Rete-Scope-Revision": scopeRevision });
+      const options: RequestInit = { ...REQUEST_OPTIONS, headers, signal, method: "GET" };
+      if (command !== null) {
+        headers.set("Content-Type", "application/json");
+        options.method = "POST";
+        options.referrerPolicy = "strict-origin";
+        options.body = JSON.stringify(command);
+      }
+      const response = await fetch(API + "/enrollment-proofs/" + id, options);
+      if (response.status === 400 || response.status === 409) {
+        const error = enrollmentProofError(response.status, await response.json());
+        signal?.throwIfAborted();
+        if (error != null) return { ok: false, error };
+        return { ok: false, error: UNAVAILABLE };
+      }
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        if (response.status !== 401 && response.status !== 403) signal?.throwIfAborted();
+        return { ok: false, error: responseError(response.status, undefined) };
+      }
+      const data: unknown = await response.json();
+      signal?.throwIfAborted();
+      return validEnrollmentProof(data, id, command) ? { ok: true, data } : { ok: false, error: UNAVAILABLE };
+    } catch {
+      signal?.throwIfAborted();
+      return { ok: false, error: UNAVAILABLE };
+    }
+  },
   async enrollmentReview(id, body, { signal, scopeRevision }): Promise<EnrollmentReviewResult> {
     signal?.throwIfAborted();
     if (typeof id !== "string" || !DEVICE_ID.test(id)) {

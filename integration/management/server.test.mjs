@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import { startServer } from './server.mjs';
 import { readConfig, validateConfig } from './server/config.mjs';
 import { BODY_LIMIT, reportBody } from './server/http.mjs';
@@ -1068,6 +1069,124 @@ test('enrollment reviews use browser admin scope and exact bounded commands', as
     [admin, candidate.id], [admin, candidate.id, approve], [admin, candidate.id, revoke],
     [admin, candidate.id, mismatch], [admin, 'unknown'],
   ]);
+});
+
+test('enrollment proofs use browser admin scope and exact bounded commands', async t => {
+  const { config, dir, browserPort, reportPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, role: 'admin', sites: [] };
+  const revision = 'a'.repeat(64);
+  const nonce = 'b'.repeat(64);
+  const challenge = { action: 'challenge', revision };
+  const verify = {
+    action: 'verify', revision, nonce,
+    publicKey: Buffer.alloc(44).toString('base64url'),
+    signature: Buffer.alloc(64).toString('base64url'),
+  };
+  const none = {
+    id: 'asset1', organizationId: config.organization.id, siteId: 's1', revision,
+    state: 'none', nonce: null, expiresAt: null, verifiedAt: null,
+  };
+  const pending = { ...none, state: 'pending', nonce, expiresAt: '2026-12-27T00:09:00.000Z' };
+  const verified = { ...none, state: 'verified', verifiedAt: '2026-12-27T00:01:00.000Z' };
+  const enrollmentProof = t.mock.fn((_member, id, body) => {
+    if (id !== none.id) throw Object.assign(new Error(), { status: 404 });
+    if (!body) return none;
+    if (body.revision !== revision) {
+      throw Object.assign(new Error(), { status: 409, code: 'stale-enrollment-proof' });
+    }
+    return body.action === 'challenge' ? pending : verified;
+  });
+  let scopeReads = 0;
+  let changeScope = false;
+  let supported = true;
+  const server = await startServer(config, {
+    createAuth: () => ({ member: req => ({ admin, viewer })[req.headers.cookie] ?? null }),
+    createRegistry: () => ({
+      me: member => ({
+        scopeRevision: changeScope && ++scopeReads > 1 ? 'changed' : 'scope',
+        permissions: { organization: member === admin },
+        ...(supported && member === admin && { enrollmentReviewSupported: true, enrollmentProofSupported: true }),
+      }),
+      enrollmentProof,
+      close() {},
+    }),
+  });
+  t.after(() => server.close());
+  const [ca, cert, key] = await Promise.all([
+    readFile(config.tls.deviceCa), readFile(join(dir, 'device.pem')), readFile(join(dir, 'device.key')),
+  ]);
+  const path = API + '/enrollment-proofs/' + none.id;
+  const send = (method, headers = {}, body, url = path) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path: url, method,
+    headers: {
+      Host: `console.localhost:${browserPort}`, Cookie: 'admin', 'X-Rete-Scope-Revision': 'scope',
+      ...(method === 'POST' && { Origin: config.origin, 'Content-Type': 'application/json' }), ...headers,
+    },
+  }, body);
+  const expectProofError = (response, status, code) => {
+    assert.equal(response.status, status);
+    assert.ok(response.body === JSON.stringify({ code }), 'unexpected proof error response');
+    assert.equal(response.headers['cache-control'], 'no-store');
+  };
+  const expectProof = (response, expected) => {
+    assert.equal(response.status, 200);
+    assert.ok(isDeepStrictEqual(JSON.parse(response.body), expected), 'unexpected proof response');
+  };
+  const me = async headers => JSON.parse((await send('GET', headers, undefined, API + '/me')).body);
+  assert.equal((await me()).enrollmentProofSupported, true);
+  assert.equal(Object.hasOwn(await me({ Cookie: 'viewer' }), 'enrollmentProofSupported'), false);
+  supported = false;
+  assert.equal(Object.hasOwn(await me(), 'enrollmentProofSupported'), false);
+  supported = true;
+
+  const encoded = JSON.stringify(challenge);
+  const invalid = 'invalid-enrollment-proof';
+  for (const [method, body] of [['GET', undefined], ['POST', encoded]]) {
+    expectProofError(await send(method, { Cookie: '' }, body), 401, 'unauthenticated');
+    expectProofError(await send(method, { Cookie: 'viewer' }, body), 403, 'forbidden');
+    expectProofError(await send(method, { 'X-Rete-Scope-Revision': 'previous' }, body), 403, 'forbidden');
+    expectProofError(await send(method, { 'X-Rete-Scope-Revision': ['scope', 'scope'] }, body), 403, 'forbidden');
+    expectProofError(await send(method, { Authorization: 'Bearer ' + 'c'.repeat(64) }, body), 401, 'unauthenticated');
+    expectProofError(await send(method, {}, body, path + '?'), 400, invalid);
+    expectProofError(await exchange({ port: reportPort, ca, cert, key, path, method }, body), 404, 'not-found');
+  }
+  expectProofError(await send('GET', { 'Content-Length': 1 }, 'x'), 400, invalid);
+  expectProofError(await send('GET', { 'Transfer-Encoding': 'chunked' }), 400, invalid);
+  expectProofError(await send('POST', { Origin: 'https://localhost:9443' }, encoded), 403, 'forbidden');
+  expectProofError(await send('POST', { Origin: [config.origin, config.origin] }, encoded), 403, 'forbidden');
+  expectProofError(await send('POST', { 'Content-Type': 'text/plain' }, encoded), 415, 'unsupported-media-type');
+  const oversized = ' '.repeat(BODY_LIMIT + 1);
+  expectProofError(await send('POST', { 'Content-Length': oversized.length }, oversized), 413, 'body-too-large');
+  expectProofError(await send('POST', { 'Transfer-Encoding': 'chunked' }, oversized), 413, 'body-too-large');
+  for (const command of [
+    null, [], { ...challenge, nonce }, { ...challenge, revision: revision + '\n' },
+    { ...verify, action: 'register' }, { ...verify, nonce: nonce.toUpperCase() },
+    { ...verify, signature: undefined }, { ...verify, publicKey: verify.publicKey + '=' },
+    { ...verify, publicKey: verify.publicKey.slice(0, -1) + 'B' },
+    { ...verify, signature: verify.signature.slice(0, -1) },
+    { ...verify, message: 'arbitrary message' }, { ...verify, privateKey: 'extra field' },
+    { ...verify, url: 'https://example.invalid' },
+  ]) {
+    expectProofError(await send('POST', {}, JSON.stringify(command)), 400, invalid);
+  }
+  expectProofError(await send('POST', {}, '{'), 400, invalid);
+  changeScope = true;
+  expectProofError(await send('POST', {}, encoded), 403, 'forbidden');
+  assert.equal(scopeReads, 2);
+  assert.equal(enrollmentProof.mock.callCount(), 0);
+
+  changeScope = false;
+  expectProof(await send('GET'), none);
+  expectProof(await send('POST', {}, encoded.padEnd(BODY_LIMIT)), pending);
+  expectProof(await send('POST', {}, JSON.stringify(verify)), verified);
+  const stale = { ...verify, revision: '0'.repeat(64) };
+  expectProofError(await send('POST', {}, JSON.stringify(stale)), 409, 'stale-enrollment-proof');
+  expectProofError(await send('GET', {}, undefined, API + '/enrollment-proofs/unknown'), 404, 'not-found');
+  assert.ok(isDeepStrictEqual(enrollmentProof.mock.calls.map(call => call.arguments), [
+    [admin, none.id], [admin, none.id, challenge], [admin, none.id, verify],
+    [admin, none.id, stale], [admin, 'unknown'],
+  ]), 'unexpected proof registry calls');
 });
 
 test('policy preview HTTPS POST checks access before and after reading bounded JSON', async t => {

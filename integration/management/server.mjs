@@ -4,7 +4,8 @@ import { createServer } from 'node:https';
 import { pathToFileURL } from 'node:url';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
 import {
-  assignmentBody, assignmentOperationId, decodeSiteId, enrollmentReviewBody, fail, headers, json, policyPreviewBody,
+  assignmentBody, assignmentOperationId, decodeSiteId, enrollmentProofBody, enrollmentReviewBody, fail, headers, json,
+  policyPreviewBody,
   rejectRequest, reportBody,
   reportControlBody, reportReadinessBody, reportWatchBody, RequestError, serveStatic, siteReviewBody, target,
   validClientQuery, validOperationId,
@@ -18,8 +19,11 @@ const REPORT_READINESS = `${API}/report-readiness`;
 const RECEIPTS = `${API}/assignment-receipts`;
 const RECEIPT_DETAIL = `${RECEIPTS}/`;
 const REPORT_CONTROLS = `${API}/report-controls/`;
-const REPORT_WATCHES = `${API}/report-watches/`;
-const ENROLLMENT_REVIEWS = `${API}/enrollment-reviews/`;
+const ADMIN_DEVICE_ROUTES = [
+  [`${API}/report-watches/`, 'reportWatch', 'invalid-watch', reportWatchBody],
+  [`${API}/enrollment-reviews/`, 'enrollmentReview', 'invalid-enrollment-review', enrollmentReviewBody],
+  [`${API}/enrollment-proofs/`, 'enrollmentProof', 'invalid-enrollment-proof', enrollmentProofBody],
+];
 const ENROLLMENT_AUDIT = `${API}/enrollment-audit`;
 const SITE_REVIEWS = `${API}/site-reviews/`;
 const AUTH_ROUTES = new Map([
@@ -124,14 +128,12 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes) {
     if ((path === API || path.startsWith(`${API}/`)) && hasServiceBearer(req)) {
       return rejectRequest(res, 401, 'unauthenticated');
     }
-    const enrollmentReview = path.startsWith(ENROLLMENT_REVIEWS);
-    if ((enrollmentReview || path.startsWith(REPORT_WATCHES)) &&
-        (req.method === 'GET' || req.method === 'POST')) {
-      const id = path.slice((enrollmentReview ? ENROLLMENT_REVIEWS : REPORT_WATCHES).length);
+    const deviceRoute = ADMIN_DEVICE_ROUTES.find(([prefix]) => path.startsWith(prefix));
+    if (deviceRoute && (req.method === 'GET' || req.method === 'POST')) {
+      const [prefix, operation, invalid, readCommand] = deviceRoute;
+      const id = path.slice(prefix.length);
       if (!validId(id)) return rejectRequest(res, 404, 'not-found');
       const member = authorizedMember(auth, registry, req, true);
-      const invalid = enrollmentReview ? 'invalid-enrollment-review' : 'invalid-watch';
-      const operation = enrollmentReview ? 'enrollmentReview' : 'reportWatch';
       if (req.url !== path) return rejectRequest(res, 400, invalid);
       if (req.method === 'GET') {
         if (hasBody(req)) return rejectRequest(res, 400, invalid);
@@ -139,7 +141,7 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes) {
       }
       const origins = req.headersDistinct.origin;
       if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
-      const body = await (enrollmentReview ? enrollmentReviewBody : reportWatchBody)(req);
+      const body = await readCommand(req);
       const currentMember = authorizedMember(auth, registry, req, true);
       return json(res, 200, registry[operation](currentMember, id, body));
     }
