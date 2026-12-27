@@ -160,7 +160,7 @@ test("release workflow publishes canonical Rete names", () => {
   assert.match(workflow, /^\s*RETE_BUILD_PROFILE: full$/m);
   const targets = [
     "windows-x64-setup.exe", "macos-arm64.dmg", "macos-x64.dmg",
-    "linux-x64.deb", "linux-arm64.deb", "android.apk", "ios-unsigned.ipa",
+    "linux-x64.deb", "linux-arm64.deb", "android.apk", "ios.ipa",
   ];
   assert.equal((workflow.match(/\(link "Rete_\$\{v\}_\$\{RETE_PROFILE\}_[^"]+"\)/g) ?? []).length, targets.length);
   for (const target of targets) {
@@ -171,7 +171,7 @@ test("release workflow publishes canonical Rete names", () => {
     "Rete_${VERSION}_${RETE_PROFILE}_linux-${{ matrix.arch }}.deb",
     "Rete_${VERSION}_${RETE_PROFILE}_macos-${{ matrix.arch }}.dmg",
     "Rete_${VERSION}_${RETE_PROFILE}_android.apk",
-    "Rete_${VERSION}_${RETE_PROFILE}_ios-unsigned.ipa",
+    "Rete_${VERSION}_${RETE_PROFILE}_ios.ipa",
   ]) {
     assert.ok(workflow.includes(fragment), fragment);
   }

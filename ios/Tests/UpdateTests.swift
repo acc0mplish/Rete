@@ -12,8 +12,8 @@ final class UpdateTests: XCTestCase {
         var assets: [JSON] = [["name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/\(repo)/releases/download/\(tag)/SHA256SUMS.txt"]]
         if ipa {
             assets.append([
-                "name": "Rete_\(ver)_full_ios-unsigned.ipa",
-                "browser_download_url": "https://github.com/\(repo)/releases/download/\(tag)/Rete_\(ver)_full_ios-unsigned.ipa",
+                "name": "Rete_\(ver)_full_ios.ipa",
+                "browser_download_url": "https://github.com/\(repo)/releases/download/\(tag)/Rete_\(ver)_full_ios.ipa",
             ])
         }
         return ["tag_name": tag, "draft": draft, "prerelease": prerelease,
@@ -109,8 +109,8 @@ final class UpdateTests: XCTestCase {
         XCTAssertTrue(base.isValid)
         XCTAssertEqual(base.template, "Rete_{version}_{profile}_{target}")
         XCTAssertEqual(base.baseProfile, "full")
-        XCTAssertEqual(base.assetName(version: "1.2.3"), "Rete_1.2.3_full_ios-unsigned.ipa")
-        XCTAssertEqual(base.assetNames(version: "1.2.3"), ["Rete_1.2.3_full_ios-unsigned.ipa"])
+        XCTAssertEqual(base.assetName(version: "1.2.3"), "Rete_1.2.3_full_ios.ipa")
+        XCTAssertEqual(base.assetNames(version: "1.2.3"), ["Rete_1.2.3_full_ios.ipa"])
 
         let info = [
             "ReteBrandId": "acme",
@@ -121,21 +121,21 @@ final class UpdateTests: XCTestCase {
         let identity = UpdateIdentity.fromInfoPlist { info[$0] ?? "" }
         XCTAssertTrue(identity.isValid)
         XCTAssertEqual(identity.profile, "full")
-        XCTAssertEqual(identity.assetName(version: "1.2.3"), "Acme_Remote_1.2.3_full_acme_ios-unsigned.ipa")
-        XCTAssertEqual(identity.assetName(version: "1.2.3-rc.4"), "Acme_Remote_1.2.3-rc.4_full_acme_ios-unsigned.ipa")
+        XCTAssertEqual(identity.assetName(version: "1.2.3"), "Acme_Remote_1.2.3_full_acme_ios.ipa")
+        XCTAssertEqual(identity.assetName(version: "1.2.3-rc.4"), "Acme_Remote_1.2.3-rc.4_full_acme_ios.ipa")
 
         // Unsubstituted Xcode build settings fall back to the base defaults.
         let unsubstituted = UpdateIdentity.fromInfoPlist { _ in "$(RETE_UPDATE_ASSET_NAME)" }
         XCTAssertTrue(unsubstituted.isValid)
-        XCTAssertEqual(unsubstituted.assetName(version: "1.2.3"), "Rete_1.2.3_full_ios-unsigned.ipa")
+        XCTAssertEqual(unsubstituted.assetName(version: "1.2.3"), "Rete_1.2.3_full_ios.ipa")
 
         let controller = UpdateIdentity.fromInfoPlist { key in
             key == "ReteUpdateProfile" ? "controller" : ""
         }
         XCTAssertTrue(controller.isValid)
         XCTAssertEqual(controller.baseProfile, "controller")
-        XCTAssertEqual(controller.assetName(version: "1.2.3"), "Rete_1.2.3_controller_ios-unsigned.ipa")
-        XCTAssertEqual(controller.assetNames(version: "1.2.3"), ["Rete_1.2.3_controller_ios-unsigned.ipa"])
+        XCTAssertEqual(controller.assetName(version: "1.2.3"), "Rete_1.2.3_controller_ios.ipa")
+        XCTAssertEqual(controller.assetNames(version: "1.2.3"), ["Rete_1.2.3_controller_ios.ipa"])
 
         // Mobile base profile allowlist fails closed for unknown values.
         for bad in ["relay", "web-console", "bogus", "Controller"] {
@@ -151,7 +151,7 @@ final class UpdateTests: XCTestCase {
         }
         XCTAssertTrue(blankProfile.isValid)
         XCTAssertEqual(blankProfile.baseProfile, "full")
-        XCTAssertEqual(blankProfile.assetName(version: "1.2.3"), "Rete_1.2.3_full_ios-unsigned.ipa")
+        XCTAssertEqual(blankProfile.assetName(version: "1.2.3"), "Rete_1.2.3_full_ios.ipa")
     }
 
     func testAssetTemplateValidationAndChannelBinding() {
@@ -189,10 +189,10 @@ final class UpdateTests: XCTestCase {
         let full = UpdateIdentity()
         let controller = UpdateIdentity(template: "Rete_{version}_{profile}_{target}", baseProfile: "controller")
         let agent = UpdateIdentity(template: "Rete_{version}_{profile}_{target}", baseProfile: "agent")
-        let fullName = "Rete_1.2.3_full_ios-unsigned.ipa"
-        let profilelessName = "Rete_1.2.3_ios-unsigned.ipa"
-        let controllerName = "Rete_1.2.3_controller_ios-unsigned.ipa"
-        let agentName = "Rete_1.2.3_agent_ios-unsigned.ipa"
+        let fullName = "Rete_1.2.3_full_ios.ipa"
+        let profilelessName = "Rete_1.2.3_ios.ipa"
+        let controllerName = "Rete_1.2.3_controller_ios.ipa"
+        let agentName = "Rete_1.2.3_agent_ios.ipa"
 
         let pickedFull = UpdateCheck.pick([releaseWithAssets("v1.2.3", [profilelessName, controllerName, fullName])],
                                           channel: .stable, current: v("1.2.2"), repo: repo, identity: full)
@@ -215,9 +215,9 @@ final class UpdateTests: XCTestCase {
 
     func testBrandedPickSelectsRenderedAssetOnly() {
         let identity = brandedIdentity()
-        let expected = "Acme_Remote_1.2.3_full_acme_ios-unsigned.ipa"
-        let other = "Acme_Remote_1.2.3_controller_acme_ios-unsigned.ipa"
-        let base = "Rete_1.2.3_full_ios-unsigned.ipa"
+        let expected = "Acme_Remote_1.2.3_full_acme_ios.ipa"
+        let other = "Acme_Remote_1.2.3_controller_acme_ios.ipa"
+        let base = "Rete_1.2.3_full_ios.ipa"
         let picked = UpdateCheck.pick([releaseWithAssets("v1.2.3", [base, other, expected])],
                                       channel: .stable, current: v("1.2.2"), repo: repo, identity: identity)!
         XCTAssertEqual(picked.assetName, expected)

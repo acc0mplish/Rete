@@ -135,8 +135,9 @@ Test native support with `cargo test --manifest-path src-tauri/Cargo.toml --lib 
 ### macOS notes
 
 - For just the .app use `npm run tauri build -- --bundles app`; it is built for the machine's own architecture (arm64 on Apple silicon)
-- The app is only ad-hoc signed, not notarized: a copy downloaded or AirDropped to another Mac won't open ("damaged" / "can't be verified"; right-click → Open doesn't help either), so run `xattr -dr com.apple.quarantine /Applications/Rete.app` once first
-- macOS remembers granted permissions by code signature, and an ad-hoc signature changes with every build: after rebuilding, remove Rete in System Settings → Privacy & Security and grant the permissions again. For long-term use, put your own Developer ID in `signingIdentity` in `client/src-tauri/tauri.macos.conf.json`
+- Release packages are signed with a **Developer ID Application** identity, use **Hardened Runtime** with `client/src-tauri/Entitlements.plist`, are notarized with Apple's `notarytool`, and have tickets stapled to both the `.app` and `.dmg`. Gatekeeper accepts them on a clean Mac without the `xattr -dr` quarantine workaround
+- `client/src-tauri/tauri.macos.conf.json` no longer hardcodes the ad-hoc `signingIdentity: "-"`. Tauri reads the identity from `APPLE_SIGNING_IDENTITY` (the release workflow injects the `RETE_MACOS_SIGNING_IDENTITY` secret there). A local build with no identity uses Tauri's default ad-hoc/unsigned signing, so a copy downloaded to another Mac may need `xattr -dr com.apple.quarantine /Applications/Rete.app`; for a local Developer ID build set `APPLE_SIGNING_IDENTITY="Developer ID Application: Example Corp (TEAMID)" npm run tauri build` with the certificate in your keychain
+- macOS remembers granted permissions by code signature, and an ad-hoc signature changes with every build: after rebuilding, remove Rete in System Settings → Privacy & Security and grant the permissions again. A stable Developer ID identity keeps those grants across updates
 - Bundles are signed with the Hardened Runtime, using the entitlements in `client/src-tauri/Entitlements.plist`. Without `com.apple.security.device.audio-input`, macOS denies the microphone silently, without asking
 - macOS usage descriptions are split between `client/src-tauri/Info.base.plist` (common keys) and `client/src-tauri/Info.<profile>.plist` (`full` includes screen/system-audio capture, `controller` has only microphone/camera, `agent` has no usage descriptions). Release bundles merge the base file with the profile extension selected by `bundle.macOS.infoPlist`. Tauri's development codegen embeds only `src-tauri/Info.plist` and ignores `bundle.macOS.infoPlist`, so `build.rs` merges the base and active profile into that fixed path before compilation and the generated file is gitignored. Direct `cargo run` invocations therefore need the matching profile feature (for example `cargo run --features profile-controller`) to embed the right usage descriptions; `npm run tauri dev` resolves and forwards the profile for you
 
@@ -181,6 +182,93 @@ This produces `android/app/build/outputs/apk/release/Rete-<version>-release.apk`
 - `./gradlew assembleDebug` builds a debug version (package `app.rete.android.debug`, installable next to the release)
 - A malformed fingerprint fails the build (same rule as the desktop)
 
+## Apple signing and notarization (M2-10)
+
+Release artifacts are signed and verified; credentials are supplied only through
+CI secrets or environment variables and are never committed to the repository or
+copied into docs. The release workflow runs a preflight check
+(`node scripts/signing/check-release-credentials.mjs macos` / `ios`) before each
+Apple build, and **fails the release** when credentials are missing or partial
+instead of silently publishing an ad-hoc/unsigned artifact.
+
+### macOS Developer ID signing and notarization
+
+- **Identity injection:** `client/src-tauri/tauri.macos.conf.json` has no ad-hoc
+  default (`signingIdentity` was removed) and enables `hardenedRuntime: true`;
+  `client/src-tauri/Entitlements.plist` is preserved. Tauri receives the identity
+  from `APPLE_SIGNING_IDENTITY`, set by the release workflow from the
+  `RETE_MACOS_SIGNING_IDENTITY` secret.
+- **Secrets/variables contract (macOS):**
+  - `RETE_MACOS_SIGNING_IDENTITY` — full `Developer ID Application: ... (TEAMID)` identity
+  - `RETE_MACOS_CERTIFICATE_BASE64` — base64 of the Developer ID Application `.p12`
+  - `RETE_MACOS_CERTIFICATE_PASSWORD` — `.p12` password
+  - Notary credentials, either App Store Connect API key
+    `RETE_NOTARY_KEY_P8_BASE64` + `RETE_NOTARY_KEY_ID` + `RETE_NOTARY_ISSUER_ID`,
+    or Apple ID `RETE_NOTARY_APPLE_ID` + `RETE_NOTARY_PASSWORD` +
+    `RETE_NOTARY_TEAM_ID`
+  - Local alternatives: `RETE_NOTARY_KEY_P8_PATH`, `RETE_NOTARY_KEYCHAIN_PROFILE`,
+    `RETE_MACOS_KEYCHAIN_PATH`
+- **Keychain:** `scripts/signing/macos-keychain.sh` creates an ephemeral keychain
+  under `$RUNNER_TEMP` (or `RETE_MACOS_KEYCHAIN_PATH`), decodes/imports the `.p12`,
+  sets the key partition list, unlocks it for the build, adds it to the user
+  search list/default, verifies the identity with
+  `security find-identity -v -p codesigning`, and logs the certificate subject and
+  `enddate`. The workflow deletes the keychain in an `always()` cleanup step.
+- **Certificate expiry:** `security find-identity -v` only lists non-expired
+  identities, so an expired Developer ID certificate fails the keychain step
+  (and the script also checks `openssl x509 -checkend 0`). Renew the Developer ID
+  Application certificate with the release team before expiry; Apple Developer
+  Program membership and notary API keys/Apple ID app-specific passwords expire
+  independently and must be rotated in GitHub secrets. Never commit a `.p12`,
+  `.p8`, provisioning profile or password.
+- **Nested signing order:** Signing is deterministic and nested-first because
+  signing an outer bundle seals its nested code; re-signing a nested helper after
+  the app invalidates the app signature. `scripts/signing/macos-sign-notarize.sh`
+  1. signs every loose Mach-O executable/dylib/framework binary deepest-first
+     (`codesign --force --sign <identity> --options runtime --timestamp`),
+  2. signs embedded bundles (`.framework`, `.xpc`, `.appex`, `.app`, `.bundle`,
+     `.plugin`) deepest-first,
+  3. signs the `.app` itself with `--options runtime --timestamp --entitlements client/src-tauri/Entitlements.plist`,
+  4. verifies the app signature/entitlements, zips the app, submits it with
+     `xcrun notarytool submit --wait`, and staples the app with
+     `xcrun stapler staple`/`validate`,
+  5. creates the `.dmg` from the stapled app with `hdiutil`, signs the dmg,
+     notarizes it with `notarytool`, staples/validates it,
+  6. runs `scripts/signing/verify_macos_bundle.py` for
+     `codesign --verify --deep --strict --verbose=2`,
+     `codesign -dv --verbose=4` (Developer ID authority + Hardened Runtime),
+     entitlement preservation, `spctl --assess --type execute --verbose=4`, and
+     `xcrun stapler validate` on the app and dmg.
+- On a failed notarization the script prints `xcrun notarytool log <id>` and
+  fails the job. The release workflow applies this to every shipped macOS
+  profile package (`RETE_PROFILE`: `full`, `controller`, `agent` as packaged by
+  the profile release jobs).
+- Local smoke check (signing only, no notarization):
+  `scripts/signing/macos-sign-notarize.sh --app path/Rete.app --dmg dist/Rete.dmg --identity "Developer ID Application: ..." --keychain "$KEYCHAIN" --skip-notarize`
+
+### iOS signed IPA
+
+Release CI builds and publishes a **signed** IPA; see [iOS / iPadOS](ios.md#building)
+for the build steps and verification details. The release job sets
+`RETE_IOS_REQUIRE_SIGNING=1` and requires:
+
+- `RETE_IOS_TEAM_ID`
+- `RETE_IOS_SIGNING_IDENTITY` (`Apple Development: ...` for `development`;
+  `Apple Distribution: ...` for `ad-hoc`, `app-store-connect` and `enterprise`)
+- `RETE_IOS_SIGNING_CERTIFICATE_BASE64` + `RETE_IOS_SIGNING_CERTIFICATE_PASSWORD`
+- `RETE_IOS_PROVISIONING_PROFILE_APP_BASE64` (app bundle id) and
+  `RETE_IOS_PROVISIONING_PROFILE_BROADCAST_BASE64` (broadcast extension)
+- `RETE_IOS_EXPORT_METHOD` — optional, defaults to `development`; allowed values
+  are `development`, `ad-hoc`, `app-store-connect`, `enterprise`. App Store
+  Connect upload is not performed by the workflow.
+
+`ios/scripts/configure-signing.sh` creates a temporary keychain, installs and
+validates both provisioning profiles (team, expiry, bundle id, App Group
+`group.<bundle-id>`), and `ios/scripts/build-ipa.sh` uses manual signing with the
+per-target `PROVISIONING_PROFILE_SPECIFIER` values from `ios/project.yml`.
+The exported IPA is verified by `ios/scripts/verify_signed_ipa.py` before it is
+copied to `dist/` as `Rete_<version>_<profile>_ios.ipa`.
+
 ## Build and signing settings (2026-12-27 full rename)
 
 Build, signing and update settings use `rete.*` Gradle properties and `RETE_*`
@@ -214,7 +302,11 @@ or docs. The Gradle resolver contract is exercised against real Gradle
 properties/environment variables by
 `node --test scripts/mobile/white-label-config.test.mjs`; update signing and
 release workflow settings are covered by
-`node .github/scripts/sign-update.test.mjs`.
+`node .github/scripts/sign-update.test.mjs`. Apple release signing uses
+`RETE_MACOS_*`, `RETE_NOTARY_*` and `RETE_IOS_*` secrets only; its preflight
+and shell contract tests are
+`node --test scripts/signing/check-release-credentials.test.mjs` and
+`python3 scripts/signing/test_signing_contracts.py`.
 
 ## Internal identifier classification (2026-12-27 full rename)
 

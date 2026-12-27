@@ -22,6 +22,25 @@
 #                      RETE_ANDROID_KEYSTORE_PASSWORD  keystore 密码
 #                      RETE_ANDROID_KEY_ALIAS          密钥别名
 #                      RETE_ANDROID_KEY_PASSWORD       密钥密码（和 keystore 密码相同可以不填）
+#   Secrets (required for release; the macOS/iOS jobs fail instead of publishing unsigned artifacts):
+#     macOS Developer ID signing and notarization:
+#                      RETE_MACOS_SIGNING_IDENTITY       Developer ID Application identity, e.g.
+#                                                        "Developer ID Application: Example Corp (TEAMID)"
+#                      RETE_MACOS_CERTIFICATE_BASE64     Developer ID Application .p12 base64 (base64 -w0 cert.p12)
+#                      RETE_MACOS_CERTIFICATE_PASSWORD   .p12 password
+#                      RETE_NOTARY_KEY_P8_BASE64         App Store Connect API key .p8 base64
+#                      RETE_NOTARY_KEY_ID                API key ID
+#                      RETE_NOTARY_ISSUER_ID             API issuer UUID
+#                      (or Apple ID: RETE_NOTARY_APPLE_ID, RETE_NOTARY_PASSWORD, RETE_NOTARY_TEAM_ID)
+#     iOS signed IPA (manual signing profiles; no App Store Connect upload):
+#                      RETE_IOS_TEAM_ID
+#                      RETE_IOS_SIGNING_IDENTITY         "Apple Development: ..." or "Apple Distribution: ..."
+#                      RETE_IOS_SIGNING_CERTIFICATE_BASE64
+#                      RETE_IOS_SIGNING_CERTIFICATE_PASSWORD
+#                      RETE_IOS_PROVISIONING_PROFILE_APP_BASE64       app profile
+#                      RETE_IOS_PROVISIONING_PROFILE_BROADCAST_BASE64 broadcast extension profile
+#                      RETE_IOS_EXPORT_METHOD            development (default), ad-hoc,
+#                                                        app-store-connect, or enterprise
 #
 # 发布的文件（V = 版本号，如 0.4.0-rc.1）：
 #   Rete_V_<profile>_windows-x64-setup.exe  Windows installer (NSIS)
@@ -30,7 +49,7 @@
 #   Rete_V_<profile>_linux-x64.deb          Linux x64
 #   Rete_V_<profile>_linux-arm64.deb        Linux arm64
 #   Rete_V_<profile>_android.apk            Android (arm64-v8a / armeabi-v7a / x86_64)
-#   Rete_V_<profile>_ios-unsigned.ipa       iOS / iPadOS (unsigned)
+#   Rete_V_<profile>_ios.ipa                iOS / iPadOS (signed)
 #   rete-server_V_linux-x64.tar.gz    中转服务器
 #   rete-server_V_linux-arm64.tar.gz
 #   rete-server_V_windows-x64.zip
@@ -294,18 +313,58 @@ jobs:
       - name: Set version
         run: node .github/scripts/set-version.mjs "$VERSION"
 
-      # CI=true 时 Tauri 打 dmg 跳过 Finder 排版（CI 里没有图形会话）
+      - name: Check signing credentials
+        env:
+          RETE_MACOS_SIGNING_IDENTITY: ${{ secrets.RETE_MACOS_SIGNING_IDENTITY }}
+          RETE_MACOS_CERTIFICATE_BASE64: ${{ secrets.RETE_MACOS_CERTIFICATE_BASE64 }}
+          RETE_MACOS_CERTIFICATE_PASSWORD: ${{ secrets.RETE_MACOS_CERTIFICATE_PASSWORD }}
+          RETE_NOTARY_KEY_P8_BASE64: ${{ secrets.RETE_NOTARY_KEY_P8_BASE64 }}
+          RETE_NOTARY_KEY_ID: ${{ secrets.RETE_NOTARY_KEY_ID }}
+          RETE_NOTARY_ISSUER_ID: ${{ secrets.RETE_NOTARY_ISSUER_ID }}
+          RETE_NOTARY_APPLE_ID: ${{ secrets.RETE_NOTARY_APPLE_ID }}
+          RETE_NOTARY_PASSWORD: ${{ secrets.RETE_NOTARY_PASSWORD }}
+          RETE_NOTARY_TEAM_ID: ${{ secrets.RETE_NOTARY_TEAM_ID }}
+        run: node scripts/signing/check-release-credentials.mjs macos
+
+      - name: Import signing certificate
+        env:
+          RETE_MACOS_SIGNING_IDENTITY: ${{ secrets.RETE_MACOS_SIGNING_IDENTITY }}
+          RETE_MACOS_CERTIFICATE_BASE64: ${{ secrets.RETE_MACOS_CERTIFICATE_BASE64 }}
+          RETE_MACOS_CERTIFICATE_PASSWORD: ${{ secrets.RETE_MACOS_CERTIFICATE_PASSWORD }}
+        run: scripts/signing/macos-keychain.sh
+
+      # Build only the app bundle with Tauri; the signing script re-signs nested
+      # code + app with Hardened Runtime/entitlements, creates/signs the dmg,
+      # notarizes and staples both artifacts, and runs the release checks.
       - name: Build
         working-directory: client
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.RETE_MACOS_SIGNING_IDENTITY }}
         run: |
           npm ci --no-audit --no-fund
-          node scripts/white-label-tauri.mjs build --target ${{ matrix.target }}
+          node scripts/white-label-tauri.mjs build --target ${{ matrix.target }} --bundles app
 
-      - name: Collect
+      - name: Sign, notarize, staple
+        env:
+          RETE_MACOS_SIGNING_IDENTITY: ${{ secrets.RETE_MACOS_SIGNING_IDENTITY }}
+          RETE_NOTARY_KEY_P8_BASE64: ${{ secrets.RETE_NOTARY_KEY_P8_BASE64 }}
+          RETE_NOTARY_KEY_ID: ${{ secrets.RETE_NOTARY_KEY_ID }}
+          RETE_NOTARY_ISSUER_ID: ${{ secrets.RETE_NOTARY_ISSUER_ID }}
+          RETE_NOTARY_APPLE_ID: ${{ secrets.RETE_NOTARY_APPLE_ID }}
+          RETE_NOTARY_PASSWORD: ${{ secrets.RETE_NOTARY_PASSWORD }}
+          RETE_NOTARY_TEAM_ID: ${{ secrets.RETE_NOTARY_TEAM_ID }}
         run: |
           mkdir -p dist
-          cp client/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg "dist/Rete_${VERSION}_${RETE_PROFILE}_macos-${{ matrix.arch }}.dmg"
+          scripts/signing/macos-sign-notarize.sh \
+            --app "client/src-tauri/target/${{ matrix.target }}/release/bundle/macos/Rete.app" \
+            --dmg "dist/Rete_${VERSION}_${RETE_PROFILE}_macos-${{ matrix.arch }}.dmg" \
+            --entitlements client/src-tauri/Entitlements.plist \
+            --keychain "${RETE_MACOS_KEYCHAIN:-}"
           ls -l dist
+
+      - name: Remove temporary keychain
+        if: always()
+        run: scripts/signing/macos-keychain.sh --cleanup
 
       - uses: actions/upload-artifact@v7
         with:
@@ -442,18 +501,36 @@ jobs:
       - name: Set version
         run: node .github/scripts/set-version.mjs "$VERSION"
 
-      # 不设 TEAM_ID：ad-hoc 签名、带 App Group 权限的 IPA，安装前要重新签名（见 docs/ios.md）
+      - name: Check signing credentials
+        env:
+          RETE_IOS_TEAM_ID: ${{ secrets.RETE_IOS_TEAM_ID }}
+          RETE_IOS_SIGNING_IDENTITY: ${{ secrets.RETE_IOS_SIGNING_IDENTITY }}
+          RETE_IOS_SIGNING_CERTIFICATE_BASE64: ${{ secrets.RETE_IOS_SIGNING_CERTIFICATE_BASE64 }}
+          RETE_IOS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.RETE_IOS_SIGNING_CERTIFICATE_PASSWORD }}
+          RETE_IOS_PROVISIONING_PROFILE_APP_BASE64: ${{ secrets.RETE_IOS_PROVISIONING_PROFILE_APP_BASE64 }}
+          RETE_IOS_PROVISIONING_PROFILE_BROADCAST_BASE64: ${{ secrets.RETE_IOS_PROVISIONING_PROFILE_BROADCAST_BASE64 }}
+          RETE_IOS_EXPORT_METHOD: ${{ secrets.RETE_IOS_EXPORT_METHOD }}
+        run: node scripts/signing/check-release-credentials.mjs ios
+
       - name: Build
         env:
           RETE_PROFILE: ${{ env.RETE_PROFILE }}
           RETE_BUILD_PROFILE: ${{ env.RETE_BUILD_PROFILE }}
+          RETE_IOS_REQUIRE_SIGNING: "1"
+          RETE_IOS_TEAM_ID: ${{ secrets.RETE_IOS_TEAM_ID }}
+          RETE_IOS_SIGNING_IDENTITY: ${{ secrets.RETE_IOS_SIGNING_IDENTITY }}
+          RETE_IOS_SIGNING_CERTIFICATE_BASE64: ${{ secrets.RETE_IOS_SIGNING_CERTIFICATE_BASE64 }}
+          RETE_IOS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.RETE_IOS_SIGNING_CERTIFICATE_PASSWORD }}
+          RETE_IOS_PROVISIONING_PROFILE_APP_BASE64: ${{ secrets.RETE_IOS_PROVISIONING_PROFILE_APP_BASE64 }}
+          RETE_IOS_PROVISIONING_PROFILE_BROADCAST_BASE64: ${{ secrets.RETE_IOS_PROVISIONING_PROFILE_BROADCAST_BASE64 }}
+          RETE_IOS_EXPORT_METHOD: ${{ secrets.RETE_IOS_EXPORT_METHOD }}
         run: ios/scripts/build-ipa.sh
 
       - name: Collect
         run: |
           mkdir -p dist
           ipa="ios/build/Rete.ipa"
-          cp "$ipa" "dist/Rete_${VERSION}_${RETE_PROFILE}_ios-unsigned.ipa"
+          cp "$ipa" "dist/Rete_${VERSION}_${RETE_PROFILE}_ios.ipa"
           ls -l dist
 
       - uses: actions/upload-artifact@v7
@@ -684,15 +761,15 @@ jobs:
           | Linux x64 (Debian 12+ / Ubuntu 24.04+) | $(link "Rete_${v}_${RETE_PROFILE}_linux-x64.deb") |
           | Linux arm64 (Debian 12+ / Ubuntu 24.04+) | $(link "Rete_${v}_${RETE_PROFILE}_linux-arm64.deb") |
           | Android 7+ (phones, tablets, Android TV / Google TV) | $(link "Rete_${v}_${RETE_PROFILE}_android.apk") |
-          | iOS / iPadOS 17+ (unsigned) | $(link "Rete_${v}_${RETE_PROFILE}_ios-unsigned.ipa") |
+          | iOS / iPadOS 17+ (signed) | $(link "Rete_${v}_${RETE_PROFILE}_ios.ipa") |
           | Relay server, Linux x64 | $(link "rete-server_${v}_linux-x64.tar.gz") |
           | Relay server, Linux arm64 | $(link "rete-server_${v}_linux-arm64.tar.gz") |
           | Relay server, Windows x64 | $(link "rete-server_${v}_windows-x64.zip") |
 
-          - **macOS**: ad-hoc signed, not notarized, so macOS refuses to open it ("damaged" / "can't be verified"). After dragging Rete into Applications, run this once in Terminal: \`xattr -dr com.apple.quarantine /Applications/Rete.app\`
+          - **macOS**: Developer ID signed with Hardened Runtime, notarized and stapled (app and dmg); open it normally without the \`xattr -dr\` quarantine workaround
           - **Android TV / Google TV**: the same APK; sideload it (e.g. \`adb install\`) and it shows up in the TV's launcher. View only, operated entirely with the remote
           - **Linux**: \`sudo apt install ./Rete_${v}_${RETE_PROFILE}_linux-x64.deb\` (pulls in the tray, audio and GStreamer dependencies)
-          - **iOS**: the IPA has no real signature; re-sign it (Sideloadly, AltStore or your own certificate) before installing
+          - **iOS**: signed IPA exported with the release Apple Developer team; install it through the configured distribution path (TestFlight/App Store, registered devices, or your own re-sign); no App Store Connect upload is performed here
           - **Relay server**: keeps its certificate and database in \`data/\` next to the program; see [Deployment](https://github.com/$GH_REPO/blob/$TAG/docs/deploy.md#relay-server). The Linux builds need glibc 2.31+
           - Checksums: $(link SHA256SUMS.txt)
 

@@ -260,8 +260,8 @@ struct UpdateRelease: Equatable {
 
 /// 选版本（纯函数，测试见 Tests/UpdateTests.swift）
 enum UpdateCheck {
-    /// 发布里的 IPA 叫 `Rete_<版本>_ios-unsigned.ipa`（见 release.yml）
-    static let assetSuffix = "ios-unsigned.ipa"
+    /// Release IPA asset name: `Rete_<version>_<profile>_ios.ipa` (see release.yml)
+    static let assetSuffix = "ios.ipa"
 
     /// 从 GitHub API 回答的发布列表里挑出这个通道上比 `current` 新、有 IPA 的最新版本。文件必须在 `repo` 的下载地址下面
     static func pick(_ releases: [JSON], channel: UpdateChannel, current: AppVersion, repo: String, suffix: String = assetSuffix, identity: UpdateIdentity = UpdateIdentity()) -> UpdateRelease? {

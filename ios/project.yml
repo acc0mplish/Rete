@@ -112,6 +112,9 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # Manual release signing passes per-target profile UUIDs through these
+        # user-defined build settings (build-ipa.sh / configure-signing.sh).
+        PROVISIONING_PROFILE_SPECIFIER: "$(RETE_IOS_APP_PROFILE_SPECIFIER)"
 
   ReteBroadcast:
     type: app-extension
@@ -149,6 +152,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: "$(RETE_BUNDLE_ID).broadcast"
         TARGETED_DEVICE_FAMILY: "1,2"
         APPLICATION_EXTENSION_API_ONLY: YES
+        PROVISIONING_PROFILE_SPECIFIER: "$(RETE_IOS_BROADCAST_PROFILE_SPECIFIER)"
 
   ReteTests:
     type: bundle.unit-test

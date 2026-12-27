@@ -128,7 +128,7 @@ class UpdateCheckTest {
         assertNull(UpdateCheck.digest(null))
         val sums = "${"11".repeat(32)}  Rete_0.4.1_windows-x64-setup.exe\n${"CD".repeat(32)}  Rete_0.4.1_full_android.apk\n"
         assertEquals("cd".repeat(32), UpdateCheck.sumOf(sums, "Rete_0.4.1_full_android.apk"))
-        assertNull(UpdateCheck.sumOf(sums, "Rete_0.4.1_ios-unsigned.ipa"))
+        assertNull(UpdateCheck.sumOf(sums, "Rete_0.4.1_ios.ipa"))
     }
 
     @Test

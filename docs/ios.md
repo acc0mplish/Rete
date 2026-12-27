@@ -108,7 +108,7 @@ Tap **Start sharing the screen** on the Share page and choose “Start Broadcast
 
 Like computers and Android, Rete checks GitHub Releases ([sqlpxc/rete](https://github.com/sqlpxc/rete/releases)) for new versions. The options are under About in Settings: **Update channel** (**Stable** by default; **Pre-release** also announces the `-rc.N` versions being tested, and switching back to stable doesn't downgrade), **Check automatically** (on by default: when you return to Rete, at most every 6 hours, announcing a new version once) and Check for updates.
 
-iOS doesn't let apps install updates themselves, and the released IPA has no real signature: when there's a new version, Download opens the release page; re-sign the IPA and install it over the old one like the first time (settings and saved devices are kept). Only released IPAs check for updates; your own builds have no update options by default, see [Building → Updates](building.md#updates).
+iOS doesn't let apps install updates themselves: when there's a new version, Download opens the release page, and you install the signed IPA through the configured distribution path over the old one like the first time (settings and saved devices are kept). Released IPAs are signed with the publisher's Apple Developer identity (no re-sign is needed when your distribution profile matches); local unsigned builds still need re-signing. Only released IPAs check for updates; your own builds have no update options by default, see [Building → Updates](building.md#updates).
 
 ## Data
 
@@ -120,15 +120,32 @@ On a Mac with Xcode 27+ (which needs Apple silicon and macOS 26.6 or later; the 
 
 ```bash
 cd ios
-# IPA without a real signature (ad-hoc signed, entitlements included): build/Rete.ipa
+# Signed IPA exported with your Apple Developer team: build/Rete.ipa
+TEAM_ID=<team id> RETE_IOS_SIGNING_IDENTITY="Apple Development: Example Corp (TEAMID)" \
+  EXPORT_METHOD=development RETE_SERVER=relay.example.com:4433 RETE_SERVER_FP=<fingerprint> \
+  scripts/build-ipa.sh
+# Local unsigned IPA (ad-hoc signed, App Group entitlements included), re-sign before installing:
 RETE_SERVER=relay.example.com:4433 RETE_SERVER_FP=<fingerprint> scripts/build-ipa.sh
-# Signed with your Apple developer account (signed in to Xcode): build/export/Rete.ipa
-TEAM_ID=<team id> EXPORT_METHOD=development RETE_SERVER=... RETE_SERVER_FP=... scripts/build-ipa.sh
 ```
 
-`EXPORT_METHOD` can also be `ad-hoc`, `app-store-connect` (TestFlight / App Store) or `enterprise`. For development, run `xcodegen generate` and open `ios/Rete.xcodeproj`; a build phase compiles the Rust core (`ios/native`), including the native terminal emulator, for the current SDK with `scripts/build-rust.sh`.
+`EXPORT_METHOD` can be `development` (default), `ad-hoc`, `app-store-connect` (TestFlight / App Store) or `enterprise`. A release build must be signed: the release workflow sets `RETE_IOS_REQUIRE_SIGNING=1`, so missing signing credentials fail the build instead of silently publishing an unsigned IPA. For development, run `xcodegen generate` and open `ios/Rete.xcodeproj`; a build phase compiles the Rust core (`ios/native`), including the native terminal emulator, for the current SDK with `scripts/build-rust.sh`.
 
-iOS only runs signed apps: use your developer account, Xcode with a free Apple ID (re-install every 7 days; if the App Group capability isn't available, remote control still works but sharing doesn't), or re-sign the unsigned IPA with tools like Sideloadly / AltStore (the app and its extension must share one App Group).
+### Signed release builds (CI secrets)
+
+Release CI uses manual signing with per-target provisioning profiles and fails if any credential is missing (checked by `scripts/signing/check-release-credentials.mjs ios`). Secrets are never committed:
+
+- `RETE_IOS_TEAM_ID` — Apple Developer team ID
+- `RETE_IOS_SIGNING_IDENTITY` — `Apple Development: ...` for `development`, `Apple Distribution: ...` for `ad-hoc` / `app-store-connect` / `enterprise`
+- `RETE_IOS_SIGNING_CERTIFICATE_BASE64` + `RETE_IOS_SIGNING_CERTIFICATE_PASSWORD` — signing certificate `.p12`
+- `RETE_IOS_PROVISIONING_PROFILE_APP_BASE64` — profile for the app bundle (`app.rete.ios` in the base build)
+- `RETE_IOS_PROVISIONING_PROFILE_BROADCAST_BASE64` — profile for the broadcast extension (`app.rete.ios.broadcast`)
+- `RETE_IOS_EXPORT_METHOD` — optional, defaults to `development`; set the decided distribution method (`ad-hoc`, `app-store-connect`, or `enterprise`) here. The workflow does not upload to App Store Connect.
+
+`ios/scripts/configure-signing.sh` creates an ephemeral keychain, imports the `.p12`, installs both profiles, and validates each profile's team, expiry, bundle id, and App Group entitlement. The App Group is derived from the resolved bundle id as `group.<bundle-id>` (`group.app.rete.ios` for the base build), matching `APP_GROUP` and the entitlements of both the app and `ReteBroadcast` in `ios/project.yml`; both target entitlements and `PROVISIONING_PROFILE_SPECIFIER` values are passed into the archive by `ios/scripts/build-ipa.sh`. Local manual signing accepts the same profile values as file paths via `RETE_IOS_PROVISIONING_PROFILE_APP` / `RETE_IOS_PROVISIONING_PROFILE_BROADCAST`; without any profile/certificate inputs, `TEAM_ID` uses Xcode automatic signing (requires a signed-in Xcode account).
+
+The exported IPA is validated automatically by `ios/scripts/verify_signed_ipa.py`: `codesign --verify --strict` (deep for the app), `codesign -dv --verbose=4` TeamIdentifier and Apple authority for both the app and `ReteBroadcast.appex`, signed entitlements (`application-identifier`, team id, `com.apple.security.application-groups` containing the App Group), and `security cms -D -i embedded.mobileprovision` for both targets. The signed IPA is written to `build/Rete.ipa` (and `build/export/Rete.ipa`) and published as `Rete_<version>_<profile>_ios.ipa`.
+
+iOS only runs signed apps: use your developer account, Xcode with a free Apple ID (re-install every 7 days; if the App Group capability isn't available, remote control still works but sharing doesn't), or re-sign the unsigned local IPA with tools like Sideloadly / AltStore (the app and its extension must share one App Group).
 
 ## How it works
 

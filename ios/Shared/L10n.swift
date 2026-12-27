@@ -106,7 +106,7 @@ enum L {
         "update_channel_stable_desc": "只提示正式发布的版本（推荐）。",
         "update_channel_prerelease_desc": "也提示正在测试的版本（-rc）：新功能来得早，可能不稳定。换回正式版不会降级。",
         "update_auto": "自动检查更新", "update_auto_desc": "回到 Rete 时检查（最多 6 小时一次）",
-        "update_ios_note": "iOS 不允许 App 自己安装新版本：发布的 IPA 没有正式签名，要用 Sideloadly、AltStore 或自己的证书重新签名后覆盖安装。“下载”打开发布页面。",
+        "update_ios_note": "iOS doesn't let apps install updates themselves. The released IPA is signed with the publisher's Apple Developer identity; download opens the release page, then install the update through the configured distribution path over the current build.",
         "update_found": "Rete 有新版本 %@", "update_view": "查看",
         // 画质预设
         "preset_saver": "省流", "preset_saver_desc": "720p · 24 fps · 1.2 Mbps，适合移动网络",
@@ -395,7 +395,7 @@ enum L {
         "update_channel_stable_desc": "Only announces released versions (recommended).",
         "update_channel_prerelease_desc": "Also announces versions being tested (-rc): new features sooner, possibly unstable. Switching back to stable doesn't downgrade.",
         "update_auto": "Check automatically", "update_auto_desc": "When you return to Rete, at most every 6 hours",
-        "update_ios_note": "iOS doesn't let apps install updates themselves, and the released IPA has no real signature: re-sign it with Sideloadly, AltStore or your own certificate, then install it over this one. Download opens the release page.",
+        "update_ios_note": "iOS doesn't let apps install updates themselves. The released IPA is signed with the publisher's Apple Developer identity; download opens the release page, then install the update through the configured distribution path over the current build.",
         "update_found": "Rete %@ is available", "update_view": "View",
         "preset_saver": "Data saver", "preset_saver_desc": "720p · 24 fps · 1.2 Mbps, for mobile data",
         "preset_balanced": "Balanced", "preset_balanced_desc": "1080p · 30 fps · 4 Mbps",
