@@ -54,6 +54,7 @@ import { RouteIndicator } from "./Route";
 import { SessionOverlay } from "./SessionOverlay";
 import { ShortcutPicker, SystemShortcuts } from "./SystemShortcuts";
 import { FullscreenControls, SessionToolbar } from "./SessionToolbar";
+import { useToolbarPreferences } from "./ToolbarPreferences";
 import { QualityPanel, fmtKbps } from "./QualityPanel";
 import { VirtualDisplayPanel } from "./VirtualDisplayPanel";
 import { ApplicationPicker, ApplicationStatus, DetachedApplication, ExtensionPositionPicker } from "../modules/lazy";
@@ -238,6 +239,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
 
   const st = s.stats;
   const live = s.state === "live";
+  const toolbar = useToolbarPreferences(api.kind, live);
+  const showStats = toolbar?.stats !== false;
   const canSendCamera = !s.viewOnly && s.cameraState !== null && s.cameraState !== "unsupported";
   const canOutputScreen = api.kind === "desktop" && OS !== "mac" && !s.application;
   const videoOn = s.cameraEnabled || s.screenEnabled;
@@ -293,15 +296,23 @@ export function SessionView({ s }: { s: RemoteSession }) {
           <div className="addr-stats">
             {live && s.application && !s.appWindow ? null : live ? (
               <>
-                <span title={s.metalFps == null ? undefined : `Metal: ${Math.round(s.metalFps)} fps`}>{Math.round(st.fps)} fps</span>
-                <span>{fmtKbps(st.kbps)}</span>
-                <span className={`rtt ${rttClass}`}>{rtt != null ? `${rtt} ms` : "— ms"}</span>
-                {s.syncActive && s.syncStats.videoDelayMs >= 5 && (
-                  <span className="muted" title={t("session.syncTitle")}>
-                    {t("session.sync", { ms: Math.round(s.syncStats.videoDelayMs) })}
-                  </span>
+                {showStats && (
+                  <>
+                    <span title={s.metalFps == null ? undefined : `Metal: ${Math.round(s.metalFps)} fps`}>{Math.round(st.fps)} fps</span>
+                    <span>{fmtKbps(st.kbps)}</span>
+                    <span className={`rtt ${rttClass}`}>{rtt != null ? `${rtt} ms` : "— ms"}</span>
+                  </>
                 )}
-                {st.width > 0 && (
+                {s.syncActive && s.syncStats.videoDelayMs >= 5 && (
+                  <>
+                    {/* Narrow toolbars reserve the single-child layout for connection status. */}
+                    {!showStats && <span hidden />}
+                    <span className="muted" title={t("session.syncTitle")}>
+                      {t("session.sync", { ms: Math.round(s.syncStats.videoDelayMs) })}
+                    </span>
+                  </>
+                )}
+                {showStats && st.width > 0 && (
                   <span className="muted stat-res">
                     {st.width}×{st.height}
                   </span>
@@ -312,7 +323,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
             )}
           </div>
           {live && st.direct !== null && <RouteIndicator direct={st.direct} route={st.route} target={s} />}
-          {s.encoder && live && (
+          {s.encoder && live && toolbar?.encoder !== false && (
             <span className={`tag ${s.encoder.hardware ? "hw" : ""}`} title={s.encoder.name}>
               <IconCpu size={13} />
               <span className="tag-text">

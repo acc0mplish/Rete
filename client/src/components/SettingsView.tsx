@@ -44,6 +44,7 @@ import { OfflineNotices } from "./OfflineNotices";
 import { PairingCode } from "./PairingCode";
 import { RelayDiagnostics, RelayDraftHint } from "./RelayDiagnostics";
 import { ToolbarPositionPicker } from "./SessionToolbar";
+import { ToolbarPreferencesRows, toolbarPositionHint, toolbarPreferencesAvailable } from "./ToolbarPreferences";
 import { RoutePreference } from "./Route";
 import { WallpaperPicker } from "./Wallpaper";
 import { GlassSelect, LiquidChoices, useGlassNav } from "./LiquidGlass";
@@ -280,9 +281,14 @@ function GeneralPage() {
             <option value="ko" lang="ko">한국어</option>
           </GlassSelect>
         </Row>
-        <Row title={t("toolbar.position")} desc={t("toolbar.hint")}>
+        <Row title={t("toolbar.position")} desc={
+          import.meta.env.VITE_RETE_TOOLBAR === "1" && toolbarPreferencesAvailable(api.kind)
+            ? toolbarPositionHint(lang)
+            : t("toolbar.hint")
+        }>
           <ToolbarPositionPicker />
         </Row>
+        {import.meta.env.VITE_RETE_TOOLBAR === "1" && <ToolbarPreferencesRows platform={api.kind} lang={lang} />}
         <ToggleRow
           title={t("settings.playRemoteSound")}
           desc={soundSaveFailed ? <span role="alert">{t("settings.soundSaveFailed")}</span> : t("settings.playRemoteSoundHint")}
