@@ -1,10 +1,13 @@
 import { createHash, generateKeyPairSync, randomBytes, sign, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
+import { basename } from 'node:path';
 
 const issuer = 'https://localhost:9445';
 const discoveryPath = '/.well-known/openid-configuration';
-const subjects = ['u1', 'u2', 'outsider'];
+const standardSubjects = ['u1', 'u2', 'outsider'];
+const scaleSubjects = Array.from({ length: 20 }, (_, index) =>
+  `scale-operator-${String(index + 1).padStart(2, '0')}`);
 const flowLifetime = 5 * 60_000;
 const codeLifetime = 60_000;
 
@@ -77,7 +80,7 @@ function authenticate(header, config) {
   }
 }
 
-function loginForm(flowId) {
+function loginForm(flowId, subjects) {
   const buttons = subjects.map(subject =>
     `<button type="submit" name="subject" value="${subject}" data-subject="${subject}">${subject}</button>`,
   ).join('\n');
@@ -91,6 +94,7 @@ ${buttons}
 }
 
 function createProvider(config, tls) {
+  const subjects = config.enableScaleSubjects === true ? scaleSubjects : standardSubjects;
   const consoleOrigin = new URL(config.redirectUri).origin;
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const kid = randomId();
@@ -125,7 +129,7 @@ function createProvider(config, tls) {
     const flowId = remember(flows, { state, nonce, challenge }, flowLifetime);
     if (!flowId) return error(response, 503, 'temporarily_unavailable');
     response.setHeader('referrer-policy', 'strict-origin');
-    reply(response, 200, loginForm(flowId), 'text/html; charset=utf-8');
+    reply(response, 200, loginForm(flowId, subjects), 'text/html; charset=utf-8');
   }
 
   async function selectAccount(request, response) {
@@ -216,6 +220,7 @@ async function main() {
   const config = JSON.parse(await readFile(process.argv[2], 'utf8'));
   const fields = ['issuer', 'cert', 'key', 'clientId', 'clientSecret', 'redirectUri'];
   if (!config || fields.some(field => typeof config[field] !== 'string' || !config[field].trim()) ||
+      (config.enableScaleSubjects === true && basename(process.argv[2]) !== 'provider-scale.json') ||
       config.issuer !== issuer || !config.cert.startsWith('/') || !config.key.startsWith('/') ||
       !/^https:\/\/console\.localhost(?::[0-9]+)?\/auth\/callback$/.test(config.redirectUri) ||
       new URL(config.redirectUri).hostname !== 'console.localhost') {

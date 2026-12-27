@@ -1,5 +1,6 @@
 import { open, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
+import { validateOutages } from '../registry/outages.mjs';
 import { validPlannedAssets } from '../registry/validation.mjs';
 
 export const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value);
@@ -68,6 +69,7 @@ export function validateConfig(config) {
     requireField(object(site) && nonempty(site.id) && nonempty(site.label), 'sites');
     unique(siteIds, site.id, 'site ID');
   }
+  validateOutages(config.collectionOutages, siteIds);
 
   requireField(Array.isArray(config.members), 'members');
   const memberIds = new Set();

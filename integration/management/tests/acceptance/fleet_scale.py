@@ -18,7 +18,7 @@ from check import API, api, require, sign_in, spki_pin
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scale_setup import ISSUER, ORIGIN, SYNTHETIC_DEVICES
+from scale_setup import ISSUER, ORIGIN, PROVIDER_CONFIG_NAME, SCALE_SUBJECTS, SYNTHETIC_DEVICES
 
 
 OPERATORS = 20
@@ -101,6 +101,9 @@ def benchmark(tls, sessions, expected_ids):
     p95 = sorted(samples)[math.ceil(0.95 * len(samples)) - 1] if samples else None
     print(json.dumps({
         "operators": OPERATORS,
+        "verified_principals": len(sessions),
+        "unique_scope_revisions": len({revision for _, revision in sessions}),
+        "unique_session_cookies": len({cookie for cookie, _ in sessions}),
         "rounds": ROUNDS,
         "registered_devices": len(expected_ids),
         "page_size": PAGE_SIZE,
@@ -127,13 +130,19 @@ def main():
 
     config_path = args.config.resolve(strict=True)
     config = json.loads(config_path.read_text(encoding="utf-8"))
-    provider = json.loads(config_path.with_name("provider.json").read_text(encoding="utf-8"))
+    provider = json.loads(config_path.with_name(PROVIDER_CONFIG_NAME).read_text(encoding="utf-8"))
     require(config["origin"] == ORIGIN and config["oidc"]["issuer"] == provider["issuer"] == ISSUER
-            and provider["redirectUri"] == ORIGIN + "/auth/callback",
+            and provider["redirectUri"] == ORIGIN + "/auth/callback"
+            and provider.get("enableScaleSubjects") is True,
             "use the local scale_setup.py fixture")
+    members = config["members"]
+    require(len(members) == OPERATORS and {member["subject"] for member in members} == set(SCALE_SUBJECTS)
+            and len({member["id"] for member in members}) == OPERATORS
+            and all(member["issuer"] == ISSUER and member["role"] == "admin" for member in members),
+            "use the scale fixture with 20 distinct configured admin members")
     expected_ids = {device["id"] for device in config["devices"]}
-    require(len(expected_ids) == len(config["devices"]) >= SYNTHETIC_DEVICES + 2,
-            "use a scale fixture with at least 1,202 distinct devices")
+    require(len(expected_ids) == len(config["devices"]) == SYNTHETIC_DEVICES + 2,
+            "use a scale fixture with exactly 1,202 distinct devices")
 
     from playwright.sync_api import sync_playwright
 
@@ -146,27 +155,33 @@ def main():
             args=[f"--ignore-certificate-errors-spki-list={pins}"],
         )
         try:
-            for _ in range(OPERATORS):
+            for expected_member in members:
                 context = browser.new_context()
                 try:
                     page = context.new_page()
-                    sign_in(page, ORIGIN, "u1")
+                    subject = expected_member["subject"]
+                    sign_in(page, ORIGIN, subject)
                     member = api(page, "/me")
-                    require(member["principal"]["role"] == "admin", "operator is not an admin")
+                    principal = member["principal"]
+                    require(principal["id"] == expected_member["id"] and principal["role"] == "admin",
+                            f"{subject}: /me returned the wrong principal")
                     revision = member["scopeRevision"]
-                    cookie, = [
+                    require(isinstance(revision, str) and revision, f"{subject}: missing scope revision")
+                    cookies = [
                         item["value"] for item in context.cookies([ORIGIN])
                         if item["name"] == SESSION_COOKIE and item["secure"] and item["httpOnly"]
                     ]
+                    require(len(cookies) == 1 and cookies[0], f"{subject}: missing or ambiguous session cookie")
                     if not sessions:
                         inventory(page, revision, expected_ids)
-                    sessions.append((cookie, revision))
+                    sessions.append((cookies[0], revision))
                 finally:
                     context.close()
         finally:
             browser.close()
 
     require(len({cookie for cookie, _ in sessions}) == OPERATORS, "sessions must be distinct")
+    require(len({revision for _, revision in sessions}) == OPERATORS, "scope revisions must be distinct")
     benchmark(tls, sessions, expected_ids)
 
 

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
+import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
 import { fail, isDeviceId, validateReport, validPlannedAssets } from './registry/validation.mjs'
 
@@ -51,6 +52,12 @@ function reconcile(db, config) {
 
     const approved = new Set()
     const find = db.prepare('SELECT * FROM installation WHERE id = ?')
+    const findPreviousAssignment = db.prepare(
+      "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'assignment'",
+    ).get() && db.prepare('SELECT site, generation FROM assignment WHERE id = ?')
+    const resetObservation = db.prepare(
+      'UPDATE installation SET os = NULL, version = NULL, received_at = NULL WHERE id = ?',
+    )
     for (const { id } of config.plannedAssets ?? []) {
       if (find.get(id)) fail(400, 'invalid-planned-assets')
     }
@@ -72,6 +79,10 @@ function reconcile(db, config) {
       approved.add(id)
       const previous = find.get(id)
       if (previous?.generation === generation && previous.fingerprint === fingerprint && previous.active) {
+        const assignment = findPreviousAssignment?.get(id)
+        if (assignment?.site !== device.site || assignment?.generation !== generation) {
+          resetObservation.run(id)
+        }
         continue
       }
       if ((previous && generation <= previous.generation) || used.get(fingerprint)) {
@@ -88,10 +99,13 @@ function reconcile(db, config) {
   })
 }
 
-function deviceRow(device, site, saved, asOf) {
-  const age = Date.parse(asOf) - Date.parse(saved.received_at)
+function deviceRow(device, site, saved, asOf, outage) {
+  const cutoff = outage ? outage.lastConfirmedAt : asOf
   let reportState = 'never-reported'
-  if (saved.received_at !== null) {
+  if (outage && (cutoff === null || saved.received_at === null || saved.received_at > cutoff)) {
+    reportState = 'pending'
+  } else if (saved.received_at !== null) {
+    const age = Date.parse(cutoff) - Date.parse(saved.received_at)
     if (age <= 180_000) reportState = 'normal'
     else if (age <= 900_000) reportState = 'delayed'
     else reportState = 'long-unreported'
@@ -110,6 +124,9 @@ function deviceRow(device, site, saved, asOf) {
 export function createRegistry(config) {
   const devices = new Map(config.devices.map(device => [device.id, { ...device }]))
   const sites = new Map(config.sites.map(site => [site.id, { id: site.id, label: site.label }]))
+  const outages = new Map([...validateOutages(config.collectionOutages, sites)].map(
+    ([id, lastConfirmedAt]) => [id, { site: sites.get(id), lastConfirmedAt }],
+  ))
   if (!validPlannedAssets(config.plannedAssets, sites, devices)) fail(400, 'invalid-planned-assets')
   const plannedAssets = (config.plannedAssets ?? []).map(asset => ({ ...asset }))
   const members = new Map(config.members.map(member => [member.id, { ...member, sites: [...member.sites] }]))
@@ -149,10 +166,11 @@ export function createRegistry(config) {
       const metadata = assignments.projectScoped(scoped.map(saved => saved.id), admin)
       return scoped.map(saved => {
         const device = devices.get(saved.id)
-        return { ...deviceRow(device, sites.get(device.site), saved, asOf), ...metadata.get(saved.id) }
+        const row = deviceRow(device, sites.get(device.site), saved, asOf, outages.get(device.site))
+        return { ...row, ...metadata.get(saved.id) }
       })
     }
-    const readPage = createPageReader(rows, plannedAssets)
+    const readPage = createPageReader(rows, plannedAssets, outages)
 
     return {
       me(member) {
@@ -181,13 +199,14 @@ export function createRegistry(config) {
         const saved = approved && allowed.has(approved.site) ? findActive.get(id) : null
         if (!saved) fail(404, 'not-found')
         const asOf = new Date().toISOString()
+        const outage = outages.get(approved.site)
         const missing = () => ({ kind: 'missing', reason: 'not-collected', observedAt: null })
         return {
           scopeRevision: revision,
           device: {
-            ...deviceRow(approved, sites.get(approved.site), saved, asOf),
+            ...deviceRow(approved, sites.get(approved.site), saved, asOf, outage),
             ...assignments.project(id, admin),
-            collectionOutage: null,
+            collectionOutage: outage ? { ...outage, site: { ...outage.site } } : null,
             profile: missing(),
             capabilities: [],
             lastError: missing(),

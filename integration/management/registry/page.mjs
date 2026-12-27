@@ -56,7 +56,7 @@ function matchesSearch(q, values) {
   return q === '' || values.some(value => value?.normalize('NFC').toLowerCase().includes(q))
 }
 
-export function createPageReader(rows, plannedAssets) {
+export function createPageReader(rows, plannedAssets, outages) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
 
@@ -85,14 +85,24 @@ export function createPageReader(rows, plannedAssets) {
     const previous = cursor === null ? null : readCursor(cursor, binding, now)
     const asOf = previous?.asOf ?? new Date(now).toISOString()
     const offset = previous?.offset ?? 0
-    const scoped = rows(allowed, asOf, admin).filter(row =>
+    const siteAndGroupRows = rows(allowed, asOf, admin).filter(row =>
       (query.site === null || row.site.id === query.site) &&
-      (query.group === null || row.group?.id === query.group) &&
+      (query.group === null || row.group?.id === query.group),
+    )
+    const groupSites = query.group === null ? null : new Set(siteAndGroupRows.map(row => row.site.id))
+    const collection = []
+    for (const [id, outage] of outages) {
+      if (allowed.has(id) && (query.site === null || query.site === id) &&
+          (groupSites === null || groupSites.has(id))) {
+        collection.push({ ...outage, site: { ...outage.site } })
+      }
+    }
+    const scoped = siteAndGroupRows.filter(row =>
       (query.os === null || row.os === query.os) &&
       matchesSearch(query.q, [row.name, row.id, row.version, row.alias, row.group?.label, row.owner]),
     ).sort((left, right) => compareRows(left, right, query))
 
-    const snapshot = createHash('sha256').update(JSON.stringify(scoped)).digest('hex')
+    const snapshot = createHash('sha256').update(JSON.stringify([scoped, collection])).digest('hex')
     if (previous && previous.snapshot !== snapshot) fail(400, 'cursor-expired')
     const counts = Object.fromEntries(states.map(state => [state, 0]))
     for (const row of scoped) counts[row.reportState]++
@@ -110,7 +120,7 @@ export function createPageReader(rows, plannedAssets) {
       nextCursor = `${payload}.${sign(payload).toString('base64url')}`
     }
     return {
-      asOf, scopeRevision: revision, collection: [], counts, planned,
+      asOf, scopeRevision: revision, collection, counts, planned,
       total: matching.length, items: matching.slice(offset, end), nextCursor,
     }
   }
