@@ -1911,7 +1911,8 @@
             "문서": [
               "integration/management/tests/provider/"
             ]
-          }
+          },
+          "done": true
         },
         "g": {
           "title": "인증 및 보고 인수 시험",
