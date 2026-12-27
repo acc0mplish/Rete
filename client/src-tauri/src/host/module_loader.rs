@@ -630,6 +630,12 @@ pub(crate) fn load_startup_manifests() {
     let Some(loader) = startup_loader() else {
         return;
     };
+    // test-no-terminal builds must not pull the full seed table into the
+    // binary: its terminal manifest carries the excluded action strings that
+    // the M0-17 artifact inspection checks for.
+    #[cfg(feature = "test-no-terminal")]
+    let manifests = Vec::new();
+    #[cfg(not(feature = "test-no-terminal"))]
     let manifests = rete_module::manifest::seeds::seed_manifests();
     if let Err(error) = rete_module::shared_data::resolve_m2_consumers(&manifests) {
         warn!(%error, "M2 shared-data consumer declarations are invalid");

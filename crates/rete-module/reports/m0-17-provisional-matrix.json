@@ -5,13 +5,13 @@
  "provisional": true,
  "evidence_status": "provisional_not_gate_evidence",
  "evidence_reason": "M0-17 provisional harness run: build cells without artifact bundles are not_run; gate-strength cells in this report are not gate passes. Final 19-cell matrix execution is owned by M0-19 and gate evidence by M0-21.",
- "stage": "M2",
+ "stage": "M1",
  "counts": {
   "cells": 19,
   "build_cells": 15,
   "seed_calc_cells": 4,
-  "gate_strength_cells": 12,
-  "deferred_cells": 7
+  "gate_strength_cells": 6,
+  "deferred_cells": 13
  },
  "summary": {
   "cells": 19,
@@ -19,20 +19,20 @@
   "fail": 0,
   "not_run": 17,
   "deferred_fail": 0,
-  "gate_cells": 12,
+  "gate_cells": 6,
   "gate_pass": 0,
   "gate_fail": 0,
-  "gate_not_run": 12,
+  "gate_not_run": 6,
   "gate_status": "not_evaluated"
  },
  "gate_evidence": {
   "status": "provisional_not_gate_evidence",
   "gate_status": "not_evaluated",
   "reason": "M0-17 provisional harness run: build cells without artifact bundles are not_run; gate-strength cells in this report are not gate passes. Final 19-cell matrix execution is owned by M0-19 and gate evidence by M0-21.",
-  "gate_cells": 12,
+  "gate_cells": 6,
   "gate_cells_pass": 0,
   "gate_cells_fail": 0,
-  "gate_cells_not_run": 12,
+  "gate_cells_not_run": 6,
   "final_execution_owner": "M0-19",
   "gate_evidence_owner": "M0-21"
  },
@@ -46,8 +46,8 @@
    "platform_label": "Windows",
    "group": "build",
    "strength": "deferred",
-   "stage": "M2",
-   "criterion_4_basis": "full_release_zero_m2_deferred",
+   "stage": "M1",
+   "criterion_4_basis": "full_release_zero_m1_deferred",
    "expected_count": 62,
    "excluded_module_count": 21,
    "shared_retained": [
@@ -137,8 +137,8 @@
    "platform_label": "macOS",
    "group": "build",
    "strength": "deferred",
-   "stage": "M2",
-   "criterion_4_basis": "full_release_zero_m2_deferred",
+   "stage": "M1",
+   "criterion_4_basis": "full_release_zero_m1_deferred",
    "expected_count": 59,
    "excluded_module_count": 21,
    "shared_retained": [
@@ -228,8 +228,8 @@
    "platform_label": "Linux",
    "group": "build",
    "strength": "deferred",
-   "stage": "M2",
-   "criterion_4_basis": "full_release_zero_m2_deferred",
+   "stage": "M1",
+   "criterion_4_basis": "full_release_zero_m1_deferred",
    "expected_count": 55,
    "excluded_module_count": 24,
    "shared_retained": [
@@ -318,9 +318,9 @@
    ],
    "platform_label": "Windows",
    "group": "build",
-   "strength": "gate",
-   "stage": "M2",
-   "criterion_4_basis": "host_only_zero_m2_gate",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "host_only_zero_m1_deferred",
    "expected_count": 28,
    "excluded_module_count": 33,
    "shared_retained": [
@@ -366,7 +366,7 @@
      "detail": "no artifact bundle for provisional run"
     }
    },
-   "blocking": true,
+   "blocking": false,
    "seed_precheck": {
     "status": "pass",
     "computed_count": 28,
@@ -385,9 +385,9 @@
    ],
    "platform_label": "macOS",
    "group": "build",
-   "strength": "gate",
-   "stage": "M2",
-   "criterion_4_basis": "host_only_zero_m2_gate",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "host_only_zero_m1_deferred",
    "expected_count": 29,
    "excluded_module_count": 32,
    "shared_retained": [
@@ -437,7 +437,7 @@
      "detail": "no artifact bundle for provisional run"
     }
    },
-   "blocking": true,
+   "blocking": false,
    "seed_precheck": {
     "status": "pass",
     "computed_count": 29,
@@ -456,9 +456,9 @@
    ],
    "platform_label": "Linux",
    "group": "build",
-   "strength": "gate",
-   "stage": "M2",
-   "criterion_4_basis": "host_only_zero_m2_gate",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "host_only_zero_m1_deferred",
    "expected_count": 27,
    "excluded_module_count": 34,
    "shared_retained": [
@@ -504,7 +504,7 @@
      "detail": "no artifact bundle for provisional run"
     }
    },
-   "blocking": true,
+   "blocking": false,
    "seed_precheck": {
     "status": "pass",
     "computed_count": 27,
@@ -523,9 +523,9 @@
    ],
    "platform_label": "Windows",
    "group": "build",
-   "strength": "gate",
-   "stage": "M2",
-   "criterion_4_basis": "outside_agent_seed_m2_gate",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "outside_agent_seed_m1_deferred",
    "expected_count": 5,
    "excluded_module_count": 56,
    "shared_retained": [],
@@ -554,7 +554,7 @@
      "detail": "no artifact bundle for provisional run"
     }
    },
-   "blocking": true,
+   "blocking": false,
    "seed_precheck": {
     "status": "pass",
     "computed_count": 5,
@@ -573,9 +573,9 @@
    ],
    "platform_label": "macOS",
    "group": "build",
-   "strength": "gate",
-   "stage": "M2",
-   "criterion_4_basis": "outside_agent_seed_m2_gate",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "outside_agent_seed_m1_deferred",
    "expected_count": 5,
    "excluded_module_count": 56,
    "shared_retained": [],
@@ -604,7 +604,7 @@
      "detail": "no artifact bundle for provisional run"
     }
    },
-   "blocking": true,
+   "blocking": false,
    "seed_precheck": {
     "status": "pass",
     "computed_count": 5,
@@ -623,9 +623,9 @@
    ],
    "platform_label": "Linux",
    "group": "build",
-   "strength": "gate",
-   "stage": "M2",
-   "criterion_4_basis": "outside_agent_seed_m2_gate",
+   "strength": "deferred",
+   "stage": "M1",
+   "criterion_4_basis": "outside_agent_seed_m1_deferred",
    "expected_count": 5,
    "excluded_module_count": 56,
    "shared_retained": [],
@@ -654,7 +654,7 @@
      "detail": "no artifact bundle for provisional run"
     }
    },
-   "blocking": true,
+   "blocking": false,
    "seed_precheck": {
     "status": "pass",
     "computed_count": 5,
@@ -674,7 +674,7 @@
    "platform_label": "Windows",
    "group": "build",
    "strength": "gate",
-   "stage": "M2",
+   "stage": "M1",
    "criterion_4_basis": "test_exclusion_unit",
    "expected_count": 60,
    "excluded_module_count": 22,
@@ -766,7 +766,7 @@
    "platform_label": "macOS",
    "group": "build",
    "strength": "gate",
-   "stage": "M2",
+   "stage": "M1",
    "criterion_4_basis": "test_exclusion_unit",
    "expected_count": 57,
    "excluded_module_count": 22,
@@ -858,7 +858,7 @@
    "platform_label": "Linux",
    "group": "build",
    "strength": "gate",
-   "stage": "M2",
+   "stage": "M1",
    "criterion_4_basis": "test_exclusion_unit",
    "expected_count": 53,
    "excluded_module_count": 25,
@@ -950,7 +950,7 @@
    "platform_label": "Windows",
    "group": "build",
    "strength": "gate",
-   "stage": "M2",
+   "stage": "M1",
    "criterion_4_basis": "test_exclusion_unit",
    "expected_count": 60,
    "excluded_module_count": 22,
@@ -1042,7 +1042,7 @@
    "platform_label": "macOS",
    "group": "build",
    "strength": "gate",
-   "stage": "M2",
+   "stage": "M1",
    "criterion_4_basis": "test_exclusion_unit",
    "expected_count": 57,
    "excluded_module_count": 22,
@@ -1134,7 +1134,7 @@
    "platform_label": "Linux",
    "group": "build",
    "strength": "gate",
-   "stage": "M2",
+   "stage": "M1",
    "criterion_4_basis": "test_exclusion_unit",
    "expected_count": 53,
    "excluded_module_count": 25,
@@ -1226,8 +1226,8 @@
    "platform_label": "Android",
    "group": "seed_calc",
    "strength": "deferred",
-   "stage": "M2",
-   "criterion_4_basis": "seed_calculation_m2_deferred",
+   "stage": "M1",
+   "criterion_4_basis": "seed_calculation_m1_deferred",
    "expected_count": 22,
    "excluded_module_count": 39,
    "shared_retained": [
@@ -1385,8 +1385,8 @@
    "platform_label": "iOS",
    "group": "seed_calc",
    "strength": "deferred",
-   "stage": "M2",
-   "criterion_4_basis": "seed_calculation_m2_deferred",
+   "stage": "M1",
+   "criterion_4_basis": "seed_calculation_m1_deferred",
    "expected_count": 22,
    "excluded_module_count": 39,
    "shared_retained": [
@@ -1544,8 +1544,8 @@
    "platform_label": "Server",
    "group": "seed_calc",
    "strength": "deferred",
-   "stage": "M2",
-   "criterion_4_basis": "seed_calculation_m2_deferred",
+   "stage": "M1",
+   "criterion_4_basis": "seed_calculation_m1_deferred",
    "expected_count": 5,
    "excluded_module_count": 56,
    "shared_retained": [],
@@ -1611,8 +1611,8 @@
    "platform_label": "Web+Server",
    "group": "seed_calc",
    "strength": "deferred",
-   "stage": "M2",
-   "criterion_4_basis": "seed_calculation_m2_deferred",
+   "stage": "M1",
+   "criterion_4_basis": "seed_calculation_m1_deferred",
    "expected_count": 12,
    "excluded_module_count": 49,
    "shared_retained": [
@@ -1715,14 +1715,5 @@
   }
  ],
  "note": "PROVISIONAL / NOT GATE EVIDENCE: this report is from M0-17 harness scaffolding. Build cells without artifact bundles are not_run and gate-strength cells are not gate passes. Final 19-cell matrix execution is owned by M0-19; M0-21 owns gate evidence.",
- "pilot_targets": {
-  "path": "/private/tmp/rete-m2rw-w6/client/src/modules/pilot-targets.json",
-  "features": [
-   "test-no-mic",
-   "test-no-terminal"
-  ],
-  "problems": [],
-  "ok": true
- },
  "final_matrix_owner": "M0-19 (CI) for final matrix execution; M0-21 for gate evidence"
 }

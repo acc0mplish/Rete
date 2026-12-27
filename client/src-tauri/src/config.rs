@@ -393,6 +393,11 @@ thread_local! {
 /// 测试结束时让 [`keep_file`] 的线程退出
 #[cfg(test)]
 static STOP_KEEPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Serializes tests that touch the process-global config cache (`LAST`) and
+/// file watcher so a deleted-file regeneration cannot pick up another test's
+/// control code.
+#[cfg(test)]
+static TEST_FILE_LOCK: Mutex<()> = Mutex::new(());
 
 /// 配置文件现在的内容（不存在、读不了时为 `None`）
 pub fn read_text() -> Option<String> {
@@ -2742,6 +2747,8 @@ mod tests {
     #[test]
     fn file_lifecycle() {
         use std::time::Instant;
+        let _lock = TEST_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        *last() = None;
         let root = std::env::temp_dir().join(format!(
             "rete-config-test-{:016x}",
             rand::random::<u64>()
@@ -3107,6 +3114,7 @@ mod tests {
     #[cfg(not(feature = "profile-agent"))]
     #[test]
     fn module_disable_and_downgrade_keep_persisted_data() {
+        let _lock = TEST_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use rete_proto::handshake::ExtensionPosition;
         use rete_proto::session::VirtualMonitor;
 
