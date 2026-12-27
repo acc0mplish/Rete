@@ -17,7 +17,7 @@ client/src-tauri/windows/conpty/conpty.dll
 client/src-tauri/windows/conpty/*/OpenConsole.exe
 *.log
 web/.env
-# 根目录的 .env：docker-compose.yml 的变量（如固定镜像版本的 AIRHAND_VERSION）
+# 根目录的 .env：docker-compose.yml 的变量（如固定镜像版本的 RETE_VERSION）
 /.env
 .DS_Store
 

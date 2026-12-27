@@ -1064,6 +1064,22 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         line_pattern=r"Rete Camera",
         reason="Virtual camera device name used by e2e harness uses the base product name",
     ),
+    AllowlistEntry(
+        "vendored-rete-dock-usb-product-name",
+        "documented-internal",
+        "crates/rete-dock/src/devices/hid.rs",
+        literal="product_name",
+        line_pattern=r'with_string\(1,\s*"Rete"\)',
+        reason="Vendored HID USB device product string uses the Rete brand name",
+    ),
+    AllowlistEntry(
+        "seed-manifest-android-package-root",
+        "documented-internal",
+        "crates/rete-module/scripts/generate_seed_manifests.py",
+        literal="data_path",
+        line_pattern=r'package != "rete"',
+        reason="Seed manifest generator canonicalizes legacy Android package roots to the Rete identity",
+    ),
 )
 
 
