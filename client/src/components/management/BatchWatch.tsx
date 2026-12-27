@@ -1,8 +1,9 @@
 import { Fragment, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type {
-  BatchWatchItem, BatchWatchPage, BatchWatchRequest, BatchWatchResult, DeviceRow,
+  BatchHistoryItem, BatchWatchItem, BatchWatchPage, BatchWatchRequest, BatchWatchResult, DeviceRow,
   Inventory, InventoryError, ScopeRevision,
 } from "./contracts.ts";
+import { BatchHistory, matchesBatchHistoryItem } from "./BatchHistory.tsx";
 import { filterWatchItems, watchAdvice } from "./batchTriage.ts";
 import "./batchWatch.css";
 
@@ -57,10 +58,10 @@ const emptyWatch: WatchState = {
   input: "", unconfirmedId: null, page: null, error: null, pending: false, filters: emptyFilters,
 };
 type Action =
-  | { type: "reset" | "leave" }
+  | { type: "reset" | "leave" | "discard" }
   | { type: "edit"; input: string }
   | { type: "filter"; filters: WatchFilters }
-  | { type: "begin"; startId?: string }
+  | { type: "begin"; startId?: string; historyId?: string }
   | { type: "success"; page: BatchWatchPage }
   | { type: "failure"; start: boolean; status: keyof typeof messages };
 
@@ -72,15 +73,19 @@ export function batchWatchReducer(state: WatchState = emptyWatch, action: Action
   switch (action.type) {
     case "reset": return emptyWatch;
     case "leave": return canLeaveWatch(state) ? emptyWatch : state;
+    case "discard": return {
+      ...state, page: null, pending: false, error: canLeaveWatch(state) ? 404 : null,
+    };
     case "edit": return {
       ...state, input: action.input, page: null, error: null,
       filters: action.input.trim() === state.input.trim() ? state.filters : emptyFilters,
     };
     case "filter": return { ...state, filters: action.filters };
     case "begin": return {
-      ...emptyWatch, pending: true, input: action.startId ?? state.input,
+      ...emptyWatch, pending: true, input: action.startId ?? action.historyId ?? state.input,
       unconfirmedId: action.startId ?? state.unconfirmedId,
-      filters: action.startId ? emptyFilters : state.filters,
+      filters: action.startId || (action.historyId && action.historyId !== state.input.trim())
+        ? emptyFilters : state.filters,
     };
     case "success": return {
       ...state, pending: false, page: action.page,
@@ -94,9 +99,13 @@ export function batchWatchReducer(state: WatchState = emptyWatch, action: Action
   }
 }
 
+export function canReadBatchWatch(operationId: string, unconfirmedId: string | null) {
+  return UUID_V4.test(operationId) && (unconfirmedId === null || operationId === unconfirmedId);
+}
+
 export function settleBatchWatch(result: BatchWatchResult | undefined, request: {
-  signal: AbortSignal; scopeRevision: ScopeRevision; operationId: string; start: boolean;
-}, onAccessError: (error: InventoryError) => void): Action | null {
+  signal: AbortSignal; scopeRevision: ScopeRevision; operationId: string; start: boolean; summary?: BatchHistoryItem;
+}, onAccessError: (error: InventoryError) => void, invalidateHistory?: () => void): Action | null {
   const failure = result && !result.ok ? result.error : null;
   if (failure?.status === 401 || failure?.status === 403) {
     // ManagementShell guards this callback by session even after panel unmount.
@@ -105,14 +114,17 @@ export function settleBatchWatch(result: BatchWatchResult | undefined, request: 
   }
   if (request.signal.aborted) return null;
   if (result?.ok && result.data.scopeRevision === request.scopeRevision && result.data.operationId === request.operationId) {
-    return { type: "success", page: result.data };
+    if (!request.summary || matchesBatchHistoryItem(request.summary, result.data, request.scopeRevision)) {
+      return { type: "success", page: result.data };
+    }
   }
+  if (request.summary) invalidateHistory?.();
   return { type: "failure", start: request.start, status: failure?.status ?? 503 };
 }
 
 export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingTargets, onAccessError }: {
   readonly rows: readonly Pick<DeviceRow, "id" | "editVersion">[];
-  readonly inventory: Pick<Inventory, "startWatchBatch" | "getWatchBatch">;
+  readonly inventory: Pick<Inventory, "startWatchBatch" | "getWatchBatch" | "listWatchBatches">;
   readonly scopeRevision: ScopeRevision;
   readonly checking: boolean;
   readonly checkingTargets: boolean;
@@ -122,42 +134,65 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
   const [open, setOpen] = useState(false);
   const [state, dispatch] = useReducer(batchWatchReducer, emptyWatch);
   const { input, unconfirmedId, page, error, pending } = state;
-  const active = useRef<AbortController | null>(null);
+  const active = useRef<{ controller: AbortController; start: boolean } | null>(null);
+  const fromHistory = useRef(false);
+  const resultId = useId();
   const targets = batchWatchTargets(rows);
   const canStart = !checking && !checkingTargets && targets !== null && !unconfirmedId && !!inventory.startWatchBatch;
   const readId = input.trim();
-  const canRead = !checking && UUID_V4.test(readId) && !!inventory.getWatchBatch;
+  const canRead = !checking && canReadBatchWatch(readId, unconfirmedId) && !!inventory.getWatchBatch;
 
   useLayoutEffect(() => {
+    fromHistory.current = false;
     dispatch({ type: "reset" });
     return () => {
-      active.current?.abort();
+      active.current?.controller.abort();
       active.current = null;
     };
   }, [inventory, scopeRevision, onAccessError]);
 
-  async function query(body: BatchWatchRequest | null) {
-    if (active.current) return;
-    const operationId = body?.operationId ?? readId;
+  function discardResult(historyOnly: boolean) {
+    if ((historyOnly && !fromHistory.current) || active.current?.start) return;
+    active.current?.controller.abort();
+    active.current = null;
+    fromHistory.current = false;
+    dispatch({ type: "discard" });
+  }
+
+  useLayoutEffect(() => {
+    if (checking) discardResult(true);
+  }, [checking]);
+
+  async function query(body: BatchWatchRequest | null, summary?: BatchHistoryItem, invalidateHistory?: () => void) {
+    if (active.current || checking) return;
+    const operationId = body?.operationId ?? summary?.operationId ?? readId;
+    if (body ? !canStart : !inventory.getWatchBatch || !canReadBatchWatch(operationId, unconfirmedId)) return;
     const controller = new AbortController();
     const request = { scopeRevision, signal: controller.signal };
-    active.current = controller;
-    dispatch(body ? { type: "begin", startId: operationId } : { type: "begin" });
+    const job = { controller, start: body !== null };
+    active.current = job;
+    fromHistory.current = summary !== undefined;
+    dispatch({ type: "begin", startId: body?.operationId, historyId: summary?.operationId });
     let result: BatchWatchResult | undefined;
     try {
       result = body ? await inventory.startWatchBatch?.(body, request) : await inventory.getWatchBatch?.(operationId, request);
     } catch {
       // The server may already have created a batch.
     }
-    const action = settleBatchWatch(result, { ...request, operationId, start: !!body }, onAccessError);
-    if (active.current !== controller) return;
+    const action = settleBatchWatch(
+      result, { ...request, operationId, start: job.start, summary }, onAccessError, invalidateHistory,
+    );
+    if (active.current !== job) return;
     active.current = null;
     if (action) dispatch(action);
   }
 
   return <section className="rm-batch-watch" aria-label="다음 정기 보고 일괄 확인">
     <button type="button" data-testid="batch-watch-toggle" aria-expanded={open}
-      aria-controls={contentId} onClick={() => setOpen(!open)}>다음 정기 보고 일괄 확인 {open ? "접기" : "펼치기"}</button>
+      aria-controls={contentId} onClick={() => {
+        if (open) discardResult(false);
+        setOpen(!open);
+      }}>다음 정기 보고 일괄 확인 {open ? "접기" : "펼치기"}</button>
     <div id={contentId} className="rm-batch-watch-content" hidden={!open}>
       <p>선택 {rows.length}대. 한 번에 1~100대까지, 15분 동안 서버가 수락하는 다음 정기 보고를 확인합니다.</p>
       <p>서버에서만 대기합니다. 이 결과로 접속, 배포, 복구 성공 여부를 판단할 수 없습니다.</p>
@@ -187,8 +222,15 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
           미확인 해제하고 새 작업 준비
         </button>
       </div>}
-      {page && <BatchWatchResultView page={page} filters={state.filters}
-        onFilter={filters => dispatch({ type: "filter", filters })} />}
+      {open && !checking && inventory.listWatchBatches && inventory.getWatchBatch && <BatchHistory
+        key={scopeRevision} inventory={inventory} scopeRevision={scopeRevision} onAccessError={onAccessError}
+        pending={pending} unconfirmedId={unconfirmedId} resultId={resultId}
+        onDiscard={() => discardResult(true)}
+        onOpen={(summary, invalidate) => { void query(null, summary, invalidate); }} />}
+      <div id={resultId} className="rm-batch-watch-content">
+        {page && <BatchWatchResultView page={page} filters={state.filters}
+          onFilter={filters => dispatch({ type: "filter", filters })} />}
+      </div>
     </div>
   </section>;
 }

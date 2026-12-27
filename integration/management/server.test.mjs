@@ -1740,3 +1740,72 @@ test('report watch batch HTTPS routes protect start and lookup', async t => {
   expectError(await post(), 503, 'unavailable');
   expectError(await get(), 503, 'unavailable');
 });
+
+test('report watch history HTTPS route requires a browser administrator and validates GET inputs', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, id: 'admin', subject: 'admin', role: 'admin', sites: [] };
+  config.members.push(admin);
+  let started;
+  let scopeRevision;
+  let viewerRevision;
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member(req) {
+        if (req.headers.cookie === 'test=admin') return admin;
+        if (req.headers.cookie === 'test=viewer') return viewer;
+        return null;
+      },
+    }),
+    createRegistry(config) {
+      const registry = createRegistry(config);
+      const { editVersion } = registry.detail(admin, 'pc1').device;
+      started = registry.startWatchBatch(admin, {
+        operationId: 'abcdefab-1234-4000-8000-000000000001', targets: [{ id: 'pc1', editVersion }],
+      });
+      scopeRevision = registry.me(admin).scopeRevision;
+      viewerRevision = registry.me(viewer).scopeRevision;
+      return registry;
+    },
+  });
+  t.after(() => server.close());
+  const ca = await readFile(config.tls.deviceCa);
+  const path = API + '/report-watch-history';
+  const send = ({ url = path, method = 'GET', headers, body } = {}) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path: url, method,
+    headers: {
+      Host: `console.localhost:${browserPort}`, Cookie: 'test=admin',
+      'X-Rete-Scope-Revision': scopeRevision, ...headers,
+    },
+  }, body);
+
+  expectError(await send({ method: 'POST' }), 404, 'not-found');
+  expectError(await send({ method: 'DELETE' }), 404, 'not-found');
+  expectError(await send({ url: path + '/pc1' }), 404, 'not-found');
+  expectError(await send({ headers: { Cookie: 'test=missing' } }), 401, 'unauthenticated');
+  expectError(await send({ headers: { Authorization: `Bearer ${'a'.repeat(64)}` } }), 401, 'unauthenticated');
+  expectError(await send({ headers: { Cookie: 'test=viewer', 'X-Rete-Scope-Revision': viewerRevision } }),
+    403, 'forbidden');
+  expectError(await send({ headers: { 'X-Rete-Scope-Revision': 'stale' } }), 403, 'forbidden');
+  expectError(await send({ headers: { 'X-Rete-Scope-Revision': [scopeRevision, scopeRevision] } }),
+    403, 'forbidden');
+
+  for (const query of ['extra=x', 'device=', 'cursor=', 'device=pc1&device=pc2', 'cursor=a&cursor=b',
+    'device=pc1%0A', 'operationId=abcdefab-1234-4000-8000-000000000001']) {
+    expectError(await send({ url: `${path}?${query}` }), 400, 'invalid-query');
+  }
+  expectError(await send({ url: path + '?cursor=malformed' }), 400, 'cursor-expired');
+  for (const headers of [{ 'Content-Length': 2 }, { 'Transfer-Encoding': 'chunked' }]) {
+    expectError(await send({ url: path + '?device=pc1', headers, body: '{}' }), 400, 'invalid-query');
+  }
+
+  const response = await send({ url: path + '?device=pc1' });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers['cache-control'], 'no-store');
+  assert.deepEqual(JSON.parse(response.body), {
+    scopeRevision, total: 1, nextCursor: null, items: [{
+      operationId: started.operationId, startedAt: started.startedAt,
+      targetCount: 1, snapshotHash: started.snapshotHash,
+    }],
+  });
+});

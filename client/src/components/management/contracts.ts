@@ -563,6 +563,27 @@ export type BatchWatchResult = InventoryResult<BatchWatchPage>
   | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-watch-batch" } }
   | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-watch-batch" } };
 
+export interface BatchHistoryQuery {
+  readonly device: string | null;
+  readonly cursor: string | null;
+}
+
+export interface BatchHistoryItem {
+  readonly operationId: string;
+  readonly startedAt: string;
+  readonly targetCount: number;
+  readonly snapshotHash: string;
+}
+
+export interface BatchHistoryPage {
+  readonly scopeRevision: ScopeRevision;
+  readonly total: number;
+  readonly items: readonly BatchHistoryItem[];
+  readonly nextCursor: string | null;
+}
+
+export type BatchHistoryResult = InventoryResult<BatchHistoryPage>;
+
 export interface SiteReview {
   readonly siteId: string;
   readonly cause: SiteDiagnostic["cause"];
@@ -751,6 +772,8 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<BatchWatchResult>;
   getWatchBatch?(operationId: string,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<BatchWatchResult>;
+  listWatchBatches?(query: BatchHistoryQuery,
+    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<BatchHistoryResult>;
   listReportWatchAudit?(id: DeviceId, query: ReportWatchAuditQuery,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<ReportWatchAuditPage>>;
   listRetired?(query: RetiredQuery, request: LiveInventoryRequest & {

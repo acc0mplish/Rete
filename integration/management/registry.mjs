@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
+import { createBatchHistory, reconcileBatchHistory } from './registry/batch-history.mjs'
 import { createBatchWatch, reconcileBatchWatch } from './registry/batch-watch.mjs'
 import { createBulkPreflight, reportState } from './registry/bulk-preflight.mjs'
 import { createEnrollmentAudit, reconcileEnrollmentAudit } from './registry/enrollment-audit.mjs'
@@ -150,6 +151,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcileReportControl(db)
     reconcileReportWatch(db)
     reconcileBatchWatch(db)
+    reconcileBatchHistory(db)
     reconcileReportWatchAudit(db)
     reconcileReviews(db, sites, outages)
     reconcileReportRecovery(db)
@@ -268,11 +270,12 @@ export function createRegistry(config) {
         saved.fingerprint === device.fingerprint && allowed.has(saved.site)
     }
 
-    const receiptHistory = createReceiptHistory(db, organization.id, allowed =>
-      active.all().filter(saved => inScope(saved, allowed)))
+    const readScopedDevices = allowed => active.all().filter(saved => inScope(saved, allowed))
+    const receiptHistory = createReceiptHistory(db, organization.id, readScopedDevices)
+    const readBatchHistory = createBatchHistory(db, organization.id, readScopedDevices)
 
     function rows(allowed, asOf, admin) {
-      const scoped = active.all().filter(saved => inScope(saved, allowed))
+      const scoped = readScopedDevices(allowed)
       const metadata = assignments.projectScoped(scoped.map(saved => saved.id), admin)
       return scoped.map(saved => {
         const device = devices.get(saved.id)
@@ -307,6 +310,9 @@ export function createRegistry(config) {
       ...createServiceWatches({ db, readers: config.serviceReaders, organizationId: organization.id,
         sites, inScope, transact }),
       ...createBatchWatch({ db, scope, inScope, findBound, assignments, reportWatches, transact }),
+      watchBatchHistory(member, params) {
+        return transact(() => readBatchHistory(scope(member), params))
+      },
       enrollmentProof,
       ...enrollmentCodes,
       previewPreflight: createBulkPreflight(db, bound, scope, inScope, assignments, outages,

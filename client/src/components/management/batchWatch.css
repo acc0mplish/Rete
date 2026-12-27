@@ -69,3 +69,13 @@
 }
 
 .rm-batch-watch dt { color: var(--klic-component-block-color-muted); }
+
+.rm-batch-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.rm-batch-watch [data-testid="batch-history-row"] button {
+  margin-block-start: var(--klic-component-field-spacing-internal);
+}

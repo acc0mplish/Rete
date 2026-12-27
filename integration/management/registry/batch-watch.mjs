@@ -34,6 +34,8 @@ export function reconcileBatchWatch(db) {
       request_hash TEXT NOT NULL,
       started_at TEXT NOT NULL
     ) STRICT;
+    CREATE INDEX IF NOT EXISTS report_watch_batch_actor_order
+      ON report_watch_batch (actor_hash, started_at DESC, operation_id ASC);
     CREATE TABLE IF NOT EXISTS report_watch_batch_target (
       operation_id TEXT NOT NULL REFERENCES report_watch_batch(operation_id),
       ordinal INTEGER NOT NULL,

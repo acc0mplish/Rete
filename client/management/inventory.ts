@@ -1,5 +1,5 @@
 import type {
-  AssignmentReceipt, BulkPreflightResult, ClientPage, ClientQuery, DeviceRecord, EnrollmentAuditPage,
+  AssignmentReceipt, BatchHistoryResult, BulkPreflightResult, ClientPage, ClientQuery, DeviceRecord, EnrollmentAuditPage,
   EnrollmentCodeResult, EnrollmentProofResult,
   EnrollmentReviewResult, Inventory,
   InventoryError, InventoryResult,
@@ -19,6 +19,7 @@ import { validDetailReportRecovery } from "./reportRecovery.ts";
 import { validReportWatch, validReportWatchOperationId, validReportWatchRevision } from "./reportWatch.ts";
 import { reportWatchAuditPath, validReportWatchAuditPage } from "./reportWatchAudit.ts";
 import { batchWatchMethods } from "./batchWatch.ts";
+import { batchHistoryPath, validBatchHistoryCursor, validBatchHistoryPage, validBatchHistoryQuery } from "./batchHistory.ts";
 import { validBulkPreflightPage, validBulkPreflightRequest } from "./bulkPreflight.ts";
 import { validPolicyPreview } from "./policyPreview.ts";
 import { validPolicyEvidence } from "./policyEvidence.ts";
@@ -219,6 +220,22 @@ async function requestSiteReview(
 
 export const inventory: Inventory<LiveInventoryRequest> = {
   ...batchWatchMethods(API, REQUEST_OPTIONS),
+  async listWatchBatches(query, { signal, scopeRevision }): Promise<BatchHistoryResult> {
+    signal?.throwIfAborted();
+    if (!validBatchHistoryQuery(query)) {
+      return { ok: false, error: { status: 400, code: "invalid-query" } };
+    }
+    const { cursor } = query;
+    if (cursor !== null && !validBatchHistoryCursor(cursor)) {
+      return { ok: false, error: { status: 400, code: "cursor-expired" } };
+    }
+    const result = await get<unknown>(batchHistoryPath(query), signal, scopeRevision, true);
+    if (!result.ok) return result;
+    signal?.throwIfAborted();
+    const { data } = result;
+    if (!validBatchHistoryPage(data, cursor)) return { ok: false, error: UNAVAILABLE };
+    return checkRevision({ ok: true, data }, scopeRevision);
+  },
   async issueEnrollmentCode(id, body, { signal, scopeRevision }): Promise<EnrollmentCodeResult> {
     signal?.throwIfAborted();
     if (typeof id !== "string" || !DEVICE_ID.test(id)) {
