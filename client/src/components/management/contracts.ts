@@ -118,6 +118,25 @@ export interface RecentReport {
   readonly version: string;
 }
 
+export interface FrontendBuild {
+  readonly profile: "full" | "controller" | "agent";
+  readonly terminal: boolean;
+  readonly clipboard: boolean;
+  readonly receivedAt: string;
+}
+
+export interface EnrollmentEvent {
+  readonly kind: "registered" | "moved" | "replaced" | "retired" | "reactivated" | "baseline";
+  readonly generation: number;
+  readonly siteId: string;
+  readonly recordedAt: string;
+}
+
+export interface EnrollmentHistory {
+  readonly generation: number;
+  readonly events: readonly EnrollmentEvent[];
+}
+
 export interface DeviceRecord extends DeviceRow {
   /**
    * W7 supplies this installation's site outage even on direct detail loads.
@@ -136,6 +155,8 @@ export interface DeviceRecord extends DeviceRow {
   readonly history: Observation<readonly { readonly receivedAt: string; readonly summary: string }[]>;
   /** Accepted reports for the current binding, newest sequence first. */
   readonly recentReports?: readonly RecentReport[];
+  readonly frontendBuild?: FrontendBuild;
+  readonly enrollment?: EnrollmentHistory;
 }
 
 export interface CollectionOutage {

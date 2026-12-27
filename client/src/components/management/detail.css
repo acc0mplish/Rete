@@ -192,6 +192,11 @@
   color: var(--klic-component-block-color-accent);
 }
 
+.mgmt-detail .mgmt-detail__enrollment-events,
+.mgmt-detail .mgmt-detail__enrollment-events .mgmt-detail__fields {
+  margin-top: var(--klic-component-field-spacing-internal);
+}
+
 .mgmt-detail .mgmt-detail__reports {
   list-style: none;
   display: grid;

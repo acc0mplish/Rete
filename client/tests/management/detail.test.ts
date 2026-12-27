@@ -458,3 +458,57 @@ test("version target is hidden for legacy detail and pending with no receipt sho
   } } });
   assert.match(html, /data-testid="detail-version-target".*보고 없음.*보고 버전<\/dt><dd>기록 없음/);
 });
+
+test("renders frontend build evidence independently of reported feature availability", () => {
+  const receivedAt = "2026-12-27T00:09:00.000Z";
+  for (const [profile, terminal, clipboard] of [
+    ["full", true, true],
+    ["controller", false, true],
+    ["agent", true, false],
+  ] as const) {
+    const html = render({ detail: { kind: "ready", refreshing: false, data: {
+      ...device, frontendBuild: { profile, terminal, clipboard, receivedAt },
+    } } });
+    const section = html.match(/data-testid="frontend-build".*?<\/section>/)?.[0] ?? "";
+    assert.ok(section.includes(`<dt>빌드 프로필</dt><dd>${profile}</dd>`));
+    assert.ok(section.includes(`data-testid="build-terminal">${terminal ? "포함" : "미포함"}</dd>`));
+    assert.ok(section.includes(`data-testid="build-clipboard">${clipboard ? "포함" : "미포함"}</dd>`));
+    assert.match(section, /서버 수신 시각<\/dt><dd><time datetime="2026-12-27T00:09:00\.000Z"/i);
+    assert.match(section, /실제 권한이나 실행 가능 여부를 확인할 수 없습니다/);
+    assert.match(html, /data-testid="reported-features".*권한 부족/);
+    assert.doesNotMatch(html, /data-testid="enrollment-history"/);
+  }
+});
+
+test("renders enrollment events in server order alongside classification history", () => {
+  const recordedAt = "2026-12-27T00:12:00Z";
+  const kinds = ["reactivated", "retired", "replaced", "moved", "registered", "baseline"] as const;
+  const html = render({ detail: { kind: "ready", refreshing: false, data: {
+    ...device,
+    editVersion: "v2",
+    enrollment: {
+      generation: 8,
+      events: kinds.map((kind, index) => ({ kind, generation: 8 - index, siteId: `site-${index}`, recordedAt })),
+    },
+  } } });
+  const section = html.match(/data-testid="enrollment-history".*?<\/section>/)?.[0] ?? "";
+  assert.match(section, /현재 등록 세대<\/dt><dd>8<\/dd>/);
+  const entries = [...section.matchAll(/<li><strong>([^<]+)<\/strong>(.*?)<\/li>/g)];
+  assert.deepEqual(entries.map(([, label]) => label),
+    ["재편입", "퇴역", "세대 교체", "사업장 이동", "최초 등록", "기존 등록 확인"]);
+  entries.forEach(([, , fields], index) => {
+    assert.ok(fields.includes(`사업장 ID</dt><dd>site-${index}</dd><dt>등록 세대</dt><dd>${8 - index}</dd>`));
+    assert.match(fields, /기록 시각<\/dt><dd><time datetime="2026-12-27T00:12:00Z"/i);
+  });
+  assert.match(html, /분류 변경 이력.*상태 보고 수신/);
+  assert.doesNotMatch(html, /data-testid="frontend-build"/);
+});
+
+test("hides absent evidence sections and keeps the current generation with an empty event list", () => {
+  assert.doesNotMatch(render(), /data-testid="(?:frontend-build|enrollment-history)"/);
+  const html = render({ detail: { kind: "ready", refreshing: false, data: {
+    ...device, enrollment: { generation: 2, events: [] },
+  } } });
+  assert.match(html, /data-testid="enrollment-history".*현재 등록 세대<\/dt><dd>2<\/dd>/);
+  assert.match(html, /표시할 등록 변경 이력이 없습니다/);
+});

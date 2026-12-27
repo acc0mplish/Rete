@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import { OS_LABELS, REPORT_STATE_LABELS, VERSION_STATE_LABELS } from "./contracts.ts";
 import type { DeviceDetailProps, DeviceRecord, InventoryError, Observation, RecentReport, ReportedFeatureStatus } from "./contracts.ts";
+import { InstallationEvidence } from "./InstallationEvidence.tsx";
 import { formatDeviceTags } from "./tags.ts";
 import "./detail.css";
 
@@ -306,6 +307,12 @@ export function DeviceDetail({
                 </p>
               )}
             </section>
+
+            <InstallationEvidence
+              frontendBuild={device.frontendBuild}
+              enrollment={device.enrollment}
+              Timestamp={Timestamp}
+            />
 
             {recentReports !== undefined && <RecentReports key={id} reports={recentReports} device={device} />}
 
