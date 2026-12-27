@@ -13,6 +13,7 @@ import { DeviceDetail } from "./DeviceDetail.tsx";
 import { LoginView } from "./LoginView.tsx";
 import { ManagementHome } from "./ManagementHome.tsx";
 import { OrganizationView } from "./OrganizationView.tsx";
+import { BulkPreflight } from "./BulkPreflight.tsx";
 import { PolicyPreviewPanel } from "./PolicyPreviewPanel.tsx";
 import { ReceiptHistory } from "./ReceiptHistory.tsx";
 import { ReportControlPanel } from "./ReportControlPanel.tsx";
@@ -608,7 +609,8 @@ function ClientWorkspace({
   const editing = canAssign && inventory.assign && saveError === null && saveState !== "saving";
   const mixedSites = selected.some(row => row.site.id !== selected[0]?.site.id);
   const policyAvailable = canAssign && !!inventory.previewPolicy;
-  const selectionAvailable = (canAssign && !!inventory.assign) || policyAvailable;
+  const preflightAvailable = canAssign && account.bulkPreflightSupported === true && !!inventory.previewPreflight;
+  const selectionAvailable = (canAssign && !!inventory.assign) || policyAvailable || preflightAvailable;
   const total = page.kind === "ready" ? page.data.total : 0;
   const selection = {
     ids: selectedIds,
@@ -671,6 +673,15 @@ function ClientWorkspace({
             configured={page.kind === "ready" && page.data.versionCounts !== undefined} />}
           {canAssign && inventory.assign && selected.length > 100 && <p>최대 100대까지 일괄 편집할 수 있습니다.</p>}
           {canAssign && inventory.assign && mixedSites && <p>같은 사업장의 기기만 일괄 편집할 수 있습니다.</p>}
+          {preflightAvailable && !checkingTargets && !collecting && saveState !== "saving" && <BulkPreflight
+            key={JSON.stringify([account.scopeRevision, selected.map(row => [row.id, row.editVersion])])}
+            rows={selected} inventory={inventory} scopeRevision={account.scopeRevision}
+            onAccessError={onSelectionAccessError}
+            onStale={() => {
+              clear("선택한 기기 정보가 변경되었습니다. 조회가 끝나면 기기를 다시 선택해 주세요.");
+              setCursors(FIRST_PAGE);
+              setPageVersion(version => version + 1);
+            }} />}
           {policyAvailable && !checkingTargets && !collecting && <PolicyPreviewPanel
             key={JSON.stringify(selected.map(row => [row.id, row.editVersion, row.name, row.site, row.group]))}
             rows={selected} inventory={inventory} scopeRevision={account.scopeRevision}

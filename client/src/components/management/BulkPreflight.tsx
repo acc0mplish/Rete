@@ -1,0 +1,156 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { OS_LABELS } from "./contracts.ts";
+import type {
+  BulkPreflightPage, BulkPreflightRequest, BulkPreflightResult, BulkPreflightStatus,
+  DeviceRow, Inventory, InventoryError, ScopeRevision,
+} from "./contracts.ts";
+import { PlatformChecks } from "./PlatformChecks.tsx";
+import "./bulkPreflight.css";
+
+const MAX_TARGETS = 100;
+const STATUS_LABELS = {
+  suspended: "보고 정지",
+  outage: "수집 장애",
+  never: "미보고",
+  stale: "보고 지연",
+  missing: "점검 누락",
+  insufficient: "공간 부족",
+  unknown: "공간 미확인",
+  enough: "공간 충족",
+} satisfies Record<BulkPreflightStatus, string>;
+
+const NEXT_STEPS: Partial<Record<BulkPreflightStatus, string>> = {
+  suspended: "관리자에게 보고 정지 사유와 재개 가능 여부를 확인하세요.",
+  outage: "사업장 수집 장애가 해결된 뒤 최근 보고를 확인하세요.",
+  never: "현장에서 설치본의 등록 상태와 첫 보고 여부를 확인하세요.",
+  stale: "현장 기기의 네트워크와 시스템 시각을 확인하고 최신 보고를 기다리세요.",
+  missing: "현장에서 현재 등록 세대의 보고 도구가 설치 전 점검을 수집하는지 확인하세요.",
+};
+
+export function bulkPreflightTargets(rows: readonly Pick<DeviceRow, "id" | "editVersion">[]): BulkPreflightRequest["targets"] | null {
+  if (rows.length < 1 || rows.length > MAX_TARGETS) return null;
+  const seen = new Set<string>();
+  const targets = [];
+  for (const { id, editVersion } of rows) {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || seen.has(id) ||
+      typeof editVersion !== "string" || !/^[0-9a-f]{64}$/.test(editVersion)) return null;
+    seen.add(id);
+    targets.push({ id, editVersion });
+  }
+  return targets;
+}
+
+export function matchesBulkPreflight(
+  page: BulkPreflightPage, scopeRevision: ScopeRevision, targets: BulkPreflightRequest["targets"],
+): boolean {
+  return page.scopeRevision === scopeRevision && page.items.length === targets.length &&
+    targets.every(({ id }, index) => page.items[index]?.id === id);
+}
+
+type Filter = "all" | BulkPreflightStatus;
+const statuses = Object.keys(STATUS_LABELS) as BulkPreflightStatus[];
+
+export function BulkPreflightResults({ page }: { page: BulkPreflightPage }) {
+  const [filter, setFilter] = useState<Filter>("all");
+  const counts = new Map<BulkPreflightStatus, number>();
+  for (const { status } of page.items) counts.set(status, (counts.get(status) ?? 0) + 1);
+  const visible = filter === "all" ? page.items : page.items.filter(item => item.status === filter);
+
+  return <>
+    <div data-testid="bulk-preflight-summary" role="status">
+      <p>전체 {page.items.length}대 · {statuses.map(status => `${STATUS_LABELS[status]} ${counts.get(status) ?? 0}대`).join(" · ")}</p>
+      <p>기준 시각 <time dateTime={page.asOf}>{page.asOf}</time></p>
+    </div>
+    <p>공간 충족은 설치 공간 기준만 충족한 상태입니다. 배포 적합성과 실제 접속 가능 여부는 별도로 확인하세요.</p>
+    <label>점검 상태 필터
+      <select data-testid="bulk-preflight-filter" value={filter} onChange={event => setFilter(event.target.value as Filter)}>
+        <option value="all">전체</option>
+        {statuses.map(status => <option key={status} value={status}>{STATUS_LABELS[status]}</option>)}
+      </select>
+    </label>
+    <p aria-live="polite">필터 결과 {visible.length}대</p>
+    <ul>
+      {visible.map(item => <li key={item.id} data-testid="bulk-preflight-row">
+        <dl>
+          <dt>기기 ID</dt><dd>{item.id}</dd>
+          <dt>등록 세대</dt><dd>{item.generation}</dd>
+          <dt>운영체제</dt><dd>{OS_LABELS[item.os]}</dd>
+          <dt>상태</dt><dd>{STATUS_LABELS[item.status]}</dd>
+        </dl>
+        <details>
+          <summary data-testid="bulk-preflight-details">점검 상세</summary>
+          {item.preflight
+            ? <PlatformChecks os={item.os} preflight={item.preflight} historical={false}
+              receivedAt={<time dateTime={item.preflight.receivedAt}>{item.preflight.receivedAt}</time>} />
+            : <p>{NEXT_STEPS[item.status]}</p>}
+        </details>
+      </li>)}
+    </ul>
+  </>;
+}
+
+type State =
+  | { kind: "idle" | "loading" }
+  | { kind: "error"; message: string }
+  | { kind: "ready"; page: BulkPreflightPage };
+
+export function BulkPreflight({ rows, inventory, scopeRevision, onAccessError, onStale }: {
+  rows: readonly DeviceRow[];
+  inventory: Pick<Inventory, "previewPreflight">;
+  scopeRevision: ScopeRevision;
+  onAccessError: (error: InventoryError) => void;
+  onStale: () => void;
+}) {
+  const [state, setState] = useState<State>({ kind: "idle" });
+  const pending = useRef<AbortController | null>(null);
+  const targets = bulkPreflightTargets(rows);
+
+  useLayoutEffect(() => {
+    setState({ kind: "idle" });
+    return () => {
+      pending.current?.abort();
+      pending.current = null;
+    };
+  }, [inventory, scopeRevision]);
+
+  async function run() {
+    if (!targets || !inventory.previewPreflight || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setState({ kind: "loading" });
+    let result: BulkPreflightResult;
+    try {
+      result = await inventory.previewPreflight({ targets }, { scopeRevision, signal: controller.signal });
+    } catch {
+      result = { ok: false, error: { status: 503, code: "unavailable" } };
+    }
+
+    if (!result.ok && (result.error.status === 401 || result.error.status === 403)) {
+      onAccessError(result.error);
+    }
+    if (pending.current !== controller) return;
+    pending.current = null;
+    if (result.ok && matchesBulkPreflight(result.data, scopeRevision, targets)) {
+      setState({ kind: "ready", page: result.data });
+    } else if (result.ok || result.error.status === 409 || result.error.status === 404) {
+      setState({ kind: "idle" });
+      onStale();
+    } else {
+      setState({ kind: "error", message: result.error.status === 400
+        ? "선택한 기기 정보를 다시 조회한 뒤 선택해 주세요."
+        : "설치 전 점검을 조회하지 못했습니다. 다시 조회하거나 기기를 다시 선택해 주세요." });
+    }
+  }
+
+  if (rows.length === 0) return null;
+  return <section className="rm-bulk-preflight" aria-label="선택한 기기 설치 전 점검">
+    <button type="button" data-testid="bulk-preflight-run" disabled={!targets || state.kind === "loading"}
+      onClick={() => void run()}>설치 전 점검 조회</button>
+    {!targets && <p>{rows.length > MAX_TARGETS
+      ? "설치 전 점검은 최대 100대까지 조회할 수 있습니다."
+      : "선택한 기기 정보를 다시 조회한 뒤 선택해 주세요."}</p>}
+    {state.kind === "loading" && <p role="status">설치 전 점검을 조회하는 중입니다.</p>}
+    {state.kind === "error" && <p role="alert">{state.message}</p>}
+    {state.kind === "ready" && <BulkPreflightResults page={state.page} />}
+  </section>;
+}

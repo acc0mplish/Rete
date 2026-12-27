@@ -78,6 +78,7 @@ export interface ScopeOptions {
 }
 
 export interface ManagementSession {
+  readonly bulkPreflightSupported?: true;
   readonly reportWatchAuditSupported?: true;
   readonly enrollmentReviewSupported?: true;
   readonly enrollmentProofSupported?: true;
@@ -529,6 +530,33 @@ export type PolicyPreviewResult = InventoryResult<PolicyPreview>
   | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-preview" } }
   | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-preview" } };
 
+export interface BulkPreflightRequest {
+  readonly targets: readonly { readonly id: DeviceId; readonly editVersion: string }[];
+}
+
+export type BulkPreflightStatus =
+  | "suspended" | "outage" | "never" | "stale" | "missing"
+  | "insufficient" | "unknown" | "enough";
+
+export interface BulkPreflightItem {
+  readonly id: DeviceId;
+  readonly generation: number;
+  readonly os: DeviceOs;
+  readonly status: BulkPreflightStatus;
+  readonly preflight: PlatformPreflight | null;
+}
+
+export interface BulkPreflightPage {
+  readonly scopeRevision: ScopeRevision;
+  readonly asOf: string;
+  readonly items: readonly BulkPreflightItem[];
+}
+
+export type BulkPreflightResult = InventoryResult<BulkPreflightPage>
+  | { readonly ok: false; readonly error:
+      | { readonly status: 400; readonly code: "invalid-preflight-preview" }
+      | { readonly status: 409; readonly code: "stale-preflight-preview" } };
+
 export type SessionScenario = "anonymous" | "unaffiliated" | "viewer" | "admin";
 
 /** Preview policy only. Real views use permissions returned by getSession. */
@@ -627,6 +655,9 @@ export interface ReceiptPage {
 
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
   readonly assign?: Assign;
+  previewPreflight?(body: BulkPreflightRequest, request: LiveInventoryRequest & {
+    readonly scopeRevision: ScopeRevision;
+  }): Promise<BulkPreflightResult>;
   previewPolicy?(body: PolicyDraft, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<PolicyPreviewResult>;
