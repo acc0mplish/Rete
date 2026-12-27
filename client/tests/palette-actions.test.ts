@@ -66,3 +66,29 @@ test("palette selection resolves the current object only for a unique, unchanged
   assert.equal(currentPaletteAction([...actions, device], device), null);
   assert.equal(currentPaletteAction([{ ...session, id: device.id }, ...actions], device), null);
 });
+
+test("home palette selection requires a unique action with the same tool and relay", () => {
+  const search = {
+    id: "home-search",
+    kind: "home",
+    tool: "search",
+    server: "relay",
+    label: "기기 검색",
+    hint: "Find devices",
+  } as const satisfies PaletteAction;
+  const updated = { ...search, label: "Find devices", hint: "기기 검색" };
+  const grid = { ...search, tool: "grid" } as const;
+  const otherRelay = { ...search, server: "other" };
+  const replacement = { ...device, id: search.id };
+
+  assert.equal(currentPaletteAction([updated], search), updated);
+  assert.equal(currentPaletteAction([otherRelay], search), null);
+  assert.equal(currentPaletteAction([grid], search), null);
+  assert.equal(currentPaletteAction([replacement], search), null);
+  assert.equal(currentPaletteAction([search, updated], search), null);
+  assert.equal(currentPaletteAction([replacement, search], search), null);
+  assert.equal(currentPaletteAction(actions, search), null);
+  assert.equal(currentPaletteAction(actions, grid), null);
+  assert.deepEqual(filterPaletteActions([...actions, search], "기기 검색"), [search]);
+  assert.deepEqual(filterPaletteActions([...actions, search], "find devices"), [search]);
+});

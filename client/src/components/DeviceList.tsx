@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import {
   forgetDevice, openSession, openTerminal, renameDevice, resetDraft, restoreDevice, setAutoHostMute, setAutoPrivacy,
 } from "../lib/actions";
@@ -28,7 +28,7 @@ function usePlainSearch(devices: SavedDevice[]) {
   return { query, updateQuery, shown, grid: undefined, palette: null };
 }
 
-function usePaletteSearch(devices: SavedDevice[], server: string) {
+function usePaletteSearch(devices: SavedDevice[], server: string, search: RefObject<HTMLInputElement | null>) {
   const [query, setQuery] = useState("");
   const [paletteDevice, setPaletteDevice] = useState<DeviceId | null>(null);
   const grid = useRef<HTMLUListElement>(null);
@@ -59,6 +59,10 @@ function usePaletteSearch(devices: SavedDevice[], server: string) {
         if (grid.current?.querySelector(".device-rename")) return;
         setQuery(fmtCode(device.code));
         setPaletteDevice({ server: device.server, code: device.code });
+      }} onSearch={() => {
+        setPaletteDevice(null);
+        search.current?.focus();
+        search.current?.select();
       }} />
     </Suspense>
   );
@@ -123,9 +127,9 @@ export function DeviceList() {
   const decoders = useStore((s) => s.decoders);
   const codec = bestCodec(decoders);
   const profiles = import.meta.env.VITE_RETE_PROFILES === "1" && profilesRegistered(api.kind);
-  const { query, updateQuery, shown, grid, palette } = useDeviceSearch(devices, relay.server);
-  const [removed, setRemoved] = useState<SavedDevice | null>(null);
   const search = useRef<HTMLInputElement>(null);
+  const { query, updateQuery, shown, grid, palette } = useDeviceSearch(devices, relay.server, search);
+  const [removed, setRemoved] = useState<SavedDevice | null>(null);
   const web = api.kind === "web";
   // 设备行始终对应远程桌面，不跟随控制码表单的连接方式。
   const desktops = new Map(sessions.filter(isDesktop)

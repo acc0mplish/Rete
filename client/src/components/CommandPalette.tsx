@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyEvent } from "react";
 import { currentPaletteAction, filterPaletteActions, paletteShortcut, type PaletteAction } from "../lib/palette-actions";
 import "./commandPalette.css";
 
@@ -76,11 +76,12 @@ export function guardPaletteEnter(host: Window, isOpen: () => boolean) {
   return guard;
 }
 
-export function CommandPalette({ actions, lang, onChoose, blocked }: {
+export function CommandPalette({ actions, lang, onChoose, blocked, relay }: {
   actions: readonly PaletteAction[];
   lang: "ko" | "en";
   onChoose: (action: PaletteAction) => void;
   blocked: boolean;
+  relay: string;
 }) {
   const t = copy[lang];
   const id = useId();
@@ -92,11 +93,16 @@ export function CommandPalette({ actions, lang, onChoose, blocked }: {
   const closeArmed = useRef(false);
   const enterGuard = useRef<AbortController | null>(null);
   const composing = useRef(false);
+  const [renaming, setRenaming] = useState(false);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<PaletteAction | null>(null);
   const results = filterPaletteActions(actions, query);
   const active = selected ? currentPaletteAction(results, selected) : null;
   const activeIndex = active ? results.indexOf(active) : -1;
+
+  function isRenaming() {
+    return !!trigger.current?.closest(".devices")?.querySelector(".device-rename");
+  }
 
   function cancelKeys() {
     closeArmed.current = false;
@@ -120,7 +126,7 @@ export function CommandPalette({ actions, lang, onChoose, blocked }: {
 
   function open() {
     const panel = dialog.current;
-    if (!panel || blocked || document.querySelector(otherDialog)) return false;
+    if (!panel || blocked || isRenaming() || document.querySelector(otherDialog)) return false;
     const focused = document.activeElement;
     opener.current = focused instanceof HTMLElement && focused !== document.body ? focused : trigger.current;
     setQuery("");
@@ -131,6 +137,21 @@ export function CommandPalette({ actions, lang, onChoose, blocked }: {
   }
 
   useEffect(() => () => enterGuard.current?.abort(), []);
+
+  useLayoutEffect(() => {
+    const devices = trigger.current?.closest(".devices");
+    if (!devices) return;
+    const sync = () => setRenaming(isRenaming());
+    const observer = new MutationObserver(sync);
+    observer.observe(devices, { childList: true, subtree: true });
+    sync();
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    pending.current = null;
+    setSelected(null);
+  }, [relay]);
 
   useEffect(() => {
     function onShortcut(event: KeyboardEvent) {
@@ -148,8 +169,8 @@ export function CommandPalette({ actions, lang, onChoose, blocked }: {
   });
 
   useEffect(() => {
-    if (blocked && dialog.current?.open) close();
-  }, [blocked]);
+    if ((blocked || renaming) && dialog.current?.open) close();
+  }, [blocked, renaming]);
 
   useEffect(() => {
     if (pending.current && (!active || !currentPaletteAction([active], pending.current))) pending.current = null;
@@ -158,7 +179,7 @@ export function CommandPalette({ actions, lang, onChoose, blocked }: {
   }, [active, activeIndex, id]);
 
   function choose(action: PaletteAction) {
-    if (blocked || !dialog.current?.open) return;
+    if (blocked || isRenaming() || !dialog.current?.open) return;
     const latest = currentPaletteAction(actions, action);
     if (!latest) return;
     close();
@@ -205,7 +226,11 @@ export function CommandPalette({ actions, lang, onChoose, blocked }: {
   return (
     <>
       <button ref={trigger} type="button" className="ghost-btn" aria-haspopup="dialog"
-        aria-keyshortcuts="Control+k Meta+k" aria-controls={id} disabled={blocked} onClick={open}
+        aria-keyshortcuts="Control+k Meta+k" aria-controls={id} disabled={blocked} aria-disabled={renaming || undefined}
+        tabIndex={renaming ? -1 : undefined} onClick={open}
+        onPointerDown={(event) => {
+          if (isRenaming()) event.preventDefault();
+        }}
         onKeyDown={(event) => {
           if (event.key === "Enter" && event.repeat) event.preventDefault();
         }}>

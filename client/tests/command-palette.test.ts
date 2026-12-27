@@ -38,7 +38,7 @@ test("renders a closed native dialog with localized accessible controls and empt
     ["ko", "명령 팔레트", "명령 검색", "일치하는 명령 없음"],
   ] as const) {
     const html = renderToStaticMarkup(createElement(view.CommandPalette, {
-      actions: [], lang, blocked: true, onChoose: () => assert.fail("SSR activated a command"),
+      actions: [], lang, relay: "relay.example.test:443", blocked: true, onChoose: () => assert.fail("SSR activated a command"),
     }));
     assert.match(html, /<button[^>]+aria-haspopup="dialog"[^>]+disabled=""/);
     assert.match(html, /<dialog[^>]+aria-labelledby="[^"]+"/);

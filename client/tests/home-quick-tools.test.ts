@@ -98,7 +98,7 @@ test("only the enabled build emits the lazy quick tools JavaScript and CSS", asy
         lib: { entry: "src/components/HomeView.tsx", formats: ["es"] },
         rollupOptions: {
           external: (id, importer) => !!importer && !id.startsWith(root) &&
-            !["./HomeQuickTools", "./homeQuickTools.css", "../lib/home-tools"].includes(id),
+            !["./HomeQuickTools", "./homeQuickTools.css", "./homeToolContext", "../lib/home-tools"].includes(id),
         },
       },
     });

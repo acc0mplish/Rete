@@ -2,6 +2,7 @@ export type PaletteAction = { id: string; label: string; hint: string } & (
   | { kind: "settings"; section: "general" | "server" | "about" | "host" | "updates" }
   | { kind: "device"; server: string; code: string }
   | { kind: "session"; sessionId: string }
+  | { kind: "home"; tool: "search" | "grid"; server: string }
 );
 
 function normalizeSearch(text: string): string {
@@ -45,5 +46,8 @@ export function currentPaletteAction(actions: readonly PaletteAction[], chosen: 
         current.code === chosen.code ? current : null;
     case "session":
       return current?.kind === "session" && current.sessionId === chosen.sessionId ? current : null;
+    case "home":
+      return current?.kind === "home" && current.tool === chosen.tool &&
+        current.server === chosen.server ? current : null;
   }
 }
