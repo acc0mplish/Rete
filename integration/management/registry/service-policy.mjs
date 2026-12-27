@@ -7,6 +7,9 @@ const permission = 'policy-evidence:read'
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const queryKeys = new Set(['device', 'cursor', 'module', 'comparison'])
+const moduleFields = new Map([['terminal', 'terminal'], ['clipboard.text-image', 'clipboard']])
+const comparisons = new Set(['different', 'same', 'unknown'])
 
 export function reconcileServicePolicy(db) {
   db.exec(`
@@ -27,14 +30,18 @@ function parseQuery(params) {
   if (!(params instanceof URLSearchParams)) fail(400, 'invalid-query')
   const seen = new Set()
   for (const [key, value] of params) {
-    if (seen.has(key) || (key !== 'device' && key !== 'cursor') || value === '') {
+    if (seen.has(key) || !queryKeys.has(key) || value === '') {
       fail(400, 'invalid-query')
     }
     seen.add(key)
   }
   const device = params.get('device')
   if (device !== null && !isDeviceId(device)) fail(400, 'invalid-query')
-  return { device, cursor: params.get('cursor') }
+  const module = params.get('module')
+  const comparison = params.get('comparison')
+  if ((module !== null || comparison !== null) &&
+      (!moduleFields.has(module) || !comparisons.has(comparison))) fail(400, 'invalid-query')
+  return { device, cursor: params.get('cursor'), module, comparison }
 }
 
 function projectObservation(observation) {
@@ -49,6 +56,7 @@ export function createServicePolicy({ db, readers = [], organizationId, sites, o
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
   const insertAudit = db.prepare('INSERT INTO service_policy_audit VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  const findOutage = db.prepare('SELECT active, generation, last_confirmed_at FROM site_review_outage WHERE site = ?')
 
   function identify(principal) {
     const reader = configured.get(principal?.id)
@@ -64,8 +72,9 @@ export function createServicePolicy({ db, readers = [], organizationId, sites, o
   }
 
   function audit(now, reader, result, count = 0) {
-    insertAudit.run(new Date(now).toISOString(), reader?.id ?? null, reader?.organizationId ?? null,
+    const { changes } = insertAudit.run(new Date(now).toISOString(), reader?.id ?? null, reader?.organizationId ?? null,
       reader?.siteId ?? null, reader?.groupId ?? null, permission, result, count)
+    if (changes !== 1) fail(503, 'unavailable')
   }
 
   function readCursor(cursor, binding, now) {
@@ -85,11 +94,12 @@ export function createServicePolicy({ db, readers = [], organizationId, sites, o
   }
 
   function read(reader, params, now) {
-    const { device, cursor } = parseQuery(params)
+    const { device, cursor, module, comparison } = parseQuery(params)
     const matching = rows(reader.siteId, device)
       .filter(saved => digest([reader.siteId, saved.group_label]) === reader.groupId)
     const asOf = new Date(now).toISOString()
-    const eligible = matching.filter(saved =>
+    const currentOutage = findOutage.get(reader.siteId) ?? null
+    const eligible = currentOutage?.active === 1 ? [] : matching.filter(saved =>
       saved.received_at !== null && saved.received_at <= asOf && policyObservationEligible(saved, asOf, outages),
     ).map(saved => saved.id)
     const terminal = readMany(eligible, 'terminal')
@@ -99,7 +109,7 @@ export function createServicePolicy({ db, readers = [], organizationId, sites, o
       terminal: projectObservation(terminal.get(id)),
       clipboard: projectObservation(clipboard.get(id)),
     }))
-    const binding = digest([reader, device, projected, matching.map(saved => [
+    const binding = digest([reader, device, module, comparison, currentOutage, projected, matching.map(saved => [
       saved.binding, saved.sequence, saved.report_control_revision, saved.report_suspended,
       saved.received_at,
       saved.received_at > asOf ? 'future' : reportState(saved, asOf, outages.get(saved.site)),
@@ -107,14 +117,19 @@ export function createServicePolicy({ db, readers = [], organizationId, sites, o
     const { issuedAt, offset } = cursor === null
       ? { issuedAt: now, offset: 0 }
       : readCursor(cursor, binding, now)
+    const selected = module === null ? projected : projected.filter(row => {
+      const observation = row[moduleFields.get(module)]
+      const state = observation === null ? 'unknown' : observation.different ? 'different' : 'same'
+      return state === comparison
+    })
     const end = offset + pageSize
-    const items = projected.slice(offset, end)
+    const items = selected.slice(offset, end)
     let nextCursor = null
-    if (end < projected.length) {
+    if (end < selected.length) {
       const payload = Buffer.from(JSON.stringify([binding, issuedAt, end])).toString('base64url')
       nextCursor = `${payload}.${sign(payload).toString('base64url')}`
     }
-    return { total: projected.length, items, nextCursor }
+    return { total: selected.length, items, nextCursor }
   }
 
   return {

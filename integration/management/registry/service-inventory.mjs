@@ -5,6 +5,7 @@ import { projectVersionTarget } from './versions.mjs'
 const permission = 'inventory:read'
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
+const versionStates = new Set(['below', 'met', 'unknown', 'unconfigured'])
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 export function reconcileServiceInventory(db) {
@@ -25,14 +26,16 @@ export function reconcileServiceInventory(db) {
 function parseQuery(params) {
   const seen = new Set()
   for (const [key, value] of params) {
-    if (seen.has(key) || (key !== 'device' && key !== 'cursor') || value === '') {
+    if (seen.has(key) || !['device', 'cursor', 'versionState'].includes(key) || value === '') {
       fail(400, 'invalid-query')
     }
     seen.add(key)
   }
   const device = params.get('device')
+  const versionState = params.get('versionState')
   if (device !== null && !isDeviceId(device)) fail(400, 'invalid-query')
-  return { device, cursor: params.get('cursor') }
+  if (versionState !== null && !versionStates.has(versionState)) fail(400, 'invalid-query')
+  return { device, versionState, cursor: params.get('cursor') }
 }
 
 function project(saved, targets) {
@@ -67,8 +70,9 @@ export function createServiceInventory({ db, readers = [], organizationId, sites
   }
 
   function audit(now, reader, result, count = 0) {
-    insertAudit.run(new Date(now).toISOString(), reader?.id ?? null, reader?.organizationId ?? null,
+    const { changes } = insertAudit.run(new Date(now).toISOString(), reader?.id ?? null, reader?.organizationId ?? null,
       reader?.siteId ?? null, reader?.groupId ?? null, permission, result, count)
+    if (changes !== 1) throw new Error('service inventory audit insertion failed')
   }
 
   function readCursor(cursor, binding, now) {
@@ -88,23 +92,24 @@ export function createServiceInventory({ db, readers = [], organizationId, sites
   }
 
   function read(reader, params, now) {
-    const { device, cursor } = parseQuery(params)
+    const { device, versionState, cursor } = parseQuery(params)
     const matching = rows(reader.siteId, device)
       .filter(saved => digest([reader.siteId, saved.group_label]) === reader.groupId)
     const projected = matching.map(saved => project(saved, targets))
-    const binding = digest([reader, device, projected, matching.map(saved =>
+    const binding = digest([reader, device, versionState, projected, matching.map(saved =>
       [saved.binding, saved.sequence, saved.report_control_revision])])
     const { issuedAt, offset } = cursor === null
       ? { issuedAt: now, offset: 0 }
       : readCursor(cursor, binding, now)
     const end = offset + pageSize
-    const items = projected.slice(offset, end)
+    const filtered = versionState === null ? projected : projected.filter(row => row.versionState === versionState)
+    const items = filtered.slice(offset, end)
     let nextCursor = null
-    if (end < projected.length) {
+    if (end < filtered.length) {
       const payload = Buffer.from(JSON.stringify([binding, issuedAt, end])).toString('base64url')
       nextCursor = `${payload}.${sign(payload).toString('base64url')}`
     }
-    return { total: projected.length, items, nextCursor }
+    return { total: filtered.length, items, nextCursor }
   }
 
   return {

@@ -6,9 +6,17 @@ import { validPolicyObservation } from './registry/policy-observation.mjs'
 
 const rowFields = ['id', 'generation', 'terminal', 'clipboard']
 const evidenceFields = ['version', 'local', 'effective', 'receivedAt', 'different']
+const policyFilters = new Map([
+  ['--module', ['module', ['terminal', 'clipboard.text-image']]],
+  ['--comparison', ['comparison', ['different', 'same', 'unknown']]],
+])
 
 export function parseArgs(args) {
-  return parseServiceArgs(args, '/api/service/v1/policy-evidence')
+  const parsed = parseServiceArgs(args, '/api/service/v1/policy-evidence', undefined, policyFilters)
+  if ((parsed.module === undefined) !== (parsed.comparison === undefined)) {
+    throw new Error('invalid-arguments')
+  }
+  return parsed
 }
 
 function validEvidence(module, evidence) {
@@ -31,14 +39,25 @@ function validRow(row) {
       row.terminal.receivedAt === row.clipboard.receivedAt)
 }
 
-export function readPage(response, device, cursor) {
+function matchesComparison(row, module, comparison) {
+  if (module === undefined) return comparison === undefined
+  if (module !== 'terminal' && module !== 'clipboard.text-image') return false
+  const evidence = module === 'terminal' ? row.terminal : row.clipboard
+  const state = evidence === null ? 'unknown' : evidence.different ? 'different' : 'same'
+  return state === comparison
+}
+
+export function readPage(response, device, cursor, module, comparison) {
   return readServicePage(response, cursor, device !== undefined, items =>
     items.every((row, index) => validRow(row) &&
       (device === undefined || row.id === device) &&
+      matchesComparison(row, module, comparison) &&
       (index === 0 || items[index - 1].id < row.id)))
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await runServiceCli(parseArgs, (response, { device, cursor }) => readPage(response, device, cursor),
+  await runServiceCli(parseArgs,
+    (response, { device, cursor, module, comparison }) =>
+      readPage(response, device, cursor, module, comparison),
     'policy-evidence-request-failed')
 }

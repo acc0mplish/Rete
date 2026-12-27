@@ -9,6 +9,9 @@ import { compareVersions } from './registry/versions.mjs'
 const hostname = 'console.localhost'
 const origin = `https://${hostname}:9443`
 const options = new Set(['--origin', '--ca', '--device', '--cursor'])
+const inventoryFilters = new Map([
+  ['--version-state', ['versionState', ['below', 'met', 'unknown', 'unconfigured']]],
+])
 const pageFields = ['total', 'items', 'nextCursor']
 const rowFields = ['id', 'generation', 'os', 'version', 'lastReportAt',
   'reportSuspended', 'target', 'versionState']
@@ -20,13 +23,14 @@ export const validDevice = value => isDeviceId(value) && !/\s/u.test(value)
 const validCursor = value => typeof value === 'string' && value.length > 0 &&
   value.length <= 512 && !/[\p{Cc}\p{Cs}]/u.test(value)
 
-export function parseServiceArgs(args, endpoint, validOperationId) {
-  const allowed = validOperationId ? new Set([...options, '--operation-id']) : options
+export function parseServiceArgs(args, endpoint, validOperationId, filters = new Map()) {
   const values = new Map()
   for (let index = 0; index < args.length; index += 2) {
     const option = args[index]
     const value = args[index + 1]
-    if (!allowed.has(option) || values.has(option) || !value) {
+    const allowed = options.has(option) || filters.has(option) ||
+      (option === '--operation-id' && validOperationId)
+    if (!allowed || values.has(option) || !value) {
       throw new Error('invalid-arguments')
     }
     values.set(option, value)
@@ -45,11 +49,22 @@ export function parseServiceArgs(args, endpoint, validOperationId) {
   if (device !== undefined) url.searchParams.set('device', device)
   if (operationId !== undefined) url.searchParams.set('operationId', operationId)
   if (cursor !== undefined) url.searchParams.set('cursor', cursor)
-  return { ca, device, cursor, ...(validOperationId && { operationId }), path: url.pathname + url.search }
+  const selectedFilters = {}
+  for (const [option, [field, allowedValues]] of filters) {
+    if (!values.has(option)) continue
+    const value = values.get(option)
+    if (!allowedValues.includes(value)) throw new Error('invalid-arguments')
+    selectedFilters[field] = value
+    url.searchParams.set(field, value)
+  }
+  return {
+    ca, device, cursor, ...(validOperationId && { operationId }), ...selectedFilters,
+    path: url.pathname + url.search,
+  }
 }
 
 export function parseArgs(args) {
-  return parseServiceArgs(args, '/api/service/v1/inventory')
+  return parseServiceArgs(args, '/api/service/v1/inventory', undefined, inventoryFilters)
 }
 
 export async function readToken(input) {
@@ -131,10 +146,11 @@ export async function readServicePage(response, cursor, single, validItems) {
   return page
 }
 
-export function readPage(response, device, cursor) {
+export function readPage(response, device, cursor, versionState) {
   return readServicePage(response, cursor, device !== undefined, items =>
     items.every((row, index) => validRow(row) &&
       (device === undefined || row.id === device) &&
+      (versionState === undefined || row.versionState === versionState) &&
       (index === 0 || items[index - 1].id < row.id)))
 }
 
@@ -189,6 +205,7 @@ export async function runServiceCli(parse, readResponse, requestError) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await runServiceCli(parseArgs, (response, { device, cursor }) => readPage(response, device, cursor),
+  await runServiceCli(parseArgs,
+    (response, { device, cursor, versionState }) => readPage(response, device, cursor, versionState),
     'inventory-request-failed')
 }

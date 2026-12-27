@@ -227,3 +227,12 @@ node integration/management/report.mjs "$TEST_DIR/report.json" --check
 - `behind`이면 로컬 상태가 없거나 서버보다 뒤처진다. 설치본 설정과 상태 보존 여부를 확인하고, 상태를 잃었다면 관리자와 재등록 절차를 따른다. `ahead`이면 이전 전송 실패 가능성이 있으므로 보고 실행 기록을 확인한다. 순번은 수동 조정하지 않는다.
 - `suspended`이면 관리자에게 수신 재개 여부를 확인한다. 이 상태와 `behind`도 점검 성공이다. `hasReport`는 현 결속의 보고 수신 여부다. `collectionOutage`는 별도 사업장 수집 장애이므로 참이면 수집 상태를 확인한다.
 - 점검은 상태 파일이나 잠금을 생성하지 않고 보고·기능 탐색·재시도를 실행하지 않는다. 이전 세대의 상태는 거부한다. 결과는 조회 시점 기준이며 이후 실제 보고에서 인증서 결속, 수신 정지, 순번을 다시 검사한다.
+
+### 그룹 한정 서비스 조회 필터
+
+서비스 읽기 토큰은 표준 입력으로 전달한다. 두 CLI 모두 `--origin https://console.localhost:9443`과 절대 경로의 `--ca`를 요구한다.
+
+- `inventory-cli.mjs --version-state`는 마지막 보고 버전을 기준으로 `below`(목표 미달), `met`(목표 이상), `unknown`(버전 미확인), `unconfigured`(목표 미설정) 중 하나를 고른다. 수신 지연이나 보고 정지 여부는 별도 상태다.
+- `policy-cli.mjs`는 `--module terminal|clipboard.text-image`와 `--comparison different|same|unknown`을 함께 받는다. `different`와 `same`은 선택한 모듈의 로컬 정책과 유효값을 비교한다. `unknown`은 최신 결속에서 쓸 수 있는 근거가 없는 경우다. 미보고, 오래된 보고, 보고 정지, 수집 장애 등이 포함된다.
+- 두 CLI 모두 `--device`를 함께 쓸 수 있다. 필터 적용 후 건수를 계산하고 한 페이지에 최대 20건을 반환한다. 결과가 없으면 `total: 0`, `items: []`, `nextCursor: null`이다.
+- 이어받을 때는 동일한 그룹 권한, 기기 조건, 필터를 유지하고 직전 응답의 `nextCursor`를 `--cursor`에 전달한다. 커서가 만료되거나 조회 범위·필터·서버 스냅샷이 바뀌면 이어받기가 거부될 수 있다. 이 경우 커서를 빼고 첫 페이지부터 조회한다.

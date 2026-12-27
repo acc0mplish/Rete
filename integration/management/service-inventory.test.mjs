@@ -83,9 +83,42 @@ test('inventory uses the active site group, exact filter, and minimal version DT
   assert.deepEqual(final.items.map(item => item.id), ['pc-20'])
   assert.equal(final.nextCursor, null)
   assert.deepEqual(f.list({ device: 'pc-00' }), { total: 1, items: [first.items[0]], nextCursor: null })
-  for (const device of ['PC-00', 'pc', 'other-site', 'ungrouped']) {
-    assert.deepEqual(f.list({ device }), { total: 0, items: [], nextCursor: null })
+  for (const item of first.items.slice(0, 4)) {
+    assert.deepEqual(f.list({ versionState: item.versionState, device: item.id }),
+      { total: 1, items: [item], nextCursor: null })
   }
+  for (const device of ['PC-00', 'pc', 'other-site', 'ungrouped']) {
+    for (const params of [{ device }, { device, versionState: 'unknown' }]) {
+      assert.deepEqual(f.list(params), { total: 0, items: [], nextCursor: null })
+    }
+  }
+  assert.deepEqual(f.list({ device: 'pc-00', versionState: 'met' }), { total: 0, items: [], nextCursor: null })
+})
+
+test('version filter paginates matching rows and binds the full scoped snapshot', t => {
+  const f = fixture(t)
+  const { fingerprint, id, generation } = f.devices[21]
+  const report = sequence => f.registry.report(fingerprint, { id, generation, sequence, os: 'linux', version: '2.0.0' })
+  report(1)
+  f.assign([id], group)
+  const first = f.list({ versionState: 'unknown' })
+  assert.equal(first.total, 21)
+  assert.deepEqual(first.items.map(item => item.id), f.devices.slice(0, 20).map(device => device.id))
+  assert.ok(first.nextCursor)
+  const cursor = first.nextCursor
+  const last = f.list({ cursor, versionState: 'unknown' })
+  assert.deepEqual(last, { total: 21, items: [f.list({ device: 'pc-20' }).items[0]], nextCursor: null })
+  assert.deepEqual(f.db.prepare('SELECT returned_count FROM service_inventory_audit ORDER BY rowid LIMIT 2')
+    .all().map(row => row.returned_count), [20, 1])
+  assert.deepEqual(f.list({ versionState: 'below' }), { total: 0, items: [], nextCursor: null })
+
+  const expired = { status: 400, code: 'cursor-expired' }
+  for (const params of [{ cursor }, { cursor, versionState: 'met' }, { cursor, versionState: 'unknown', device: 'pc-20' }]) {
+    assert.throws(() => f.list(params), expired)
+  }
+  assert.throws(() => f.list({ cursor, versionState: 'unknown' }, f.other), expired)
+  report(2)
+  assert.throws(() => f.list({ cursor, versionState: 'unknown' }), expired)
 })
 
 test('service cursors reject changed bindings, filters, snapshots, expiry and restart', t => {
@@ -172,4 +205,28 @@ test('query and authorization failures persist audit and audit write failure blo
   assert.throws(() => f.list('device='), error => error.code !== 'invalid-query')
   assert.throws(() => f.registry.serviceDenied(null))
   assert.equal(f.db.prepare('SELECT count(*) AS count FROM service_inventory_audit').get().count, rows.length)
+})
+
+test('inventory rejects invalid filter queries and fails closed when audit insertion is ignored', t => {
+  const f = fixture(t)
+  const invalidQueries = ['versionState=', 'versionState=Unknown', 'versionState=unknown&versionState=unknown',
+    'versionState=unknown&module=terminal', 'versionState=unknown&comparison=same']
+  for (const query of invalidQueries) {
+    assert.throws(() => f.list(query), { status: 400, code: 'invalid-query' })
+  }
+  assert.deepEqual(f.db.prepare('SELECT result FROM service_inventory_audit ORDER BY rowid').all()
+    .map(row => row.result), invalidQueries.map(() => 'invalid-query'))
+
+  f.db.exec(`
+    CREATE TRIGGER ignore_inventory_audit BEFORE INSERT ON service_inventory_audit
+    BEGIN SELECT RAISE(IGNORE); END
+  `)
+  const failure = { message: 'service inventory audit insertion failed' }
+  assert.throws(() => f.list({ versionState: 'below' }), failure)
+  assert.throws(() => f.list({ versionState: 'unknown' }), failure)
+  assert.throws(() => f.list('versionState='), failure)
+  assert.throws(() => f.list({ cursor: 'bad' }), failure)
+  assert.throws(() => f.list({}, { ...principal, groupId: groupId('site-b') }), failure)
+  assert.throws(() => f.registry.serviceDenied(null), failure)
+  assert.equal(f.db.prepare('SELECT count(*) AS count FROM service_inventory_audit').get().count, invalidQueries.length)
 })

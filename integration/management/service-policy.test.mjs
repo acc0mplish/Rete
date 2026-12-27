@@ -130,6 +130,62 @@ test('policy evidence requires a current nonfuture report and restores eligible 
   expectItem(missing)
 })
 
+test('policy filters projected evidence before paging and binds the entire scoped snapshot', t => {
+  const f = fixture(t, 22)
+  const id = 'pc-00'
+  f.report('other-site', 1, { terminal })
+  f.report('ungrouped', 1, { terminal })
+  const receivedAt = f.report(id, 1, { terminal, 'clipboard.text-image': clipboard })
+  t.mock.method(Date, 'now', () => Date.parse(receivedAt))
+  const unknown = { module: 'terminal', comparison: 'unknown' }
+  const different = { module: 'terminal', comparison: 'different' }
+  const same = { module: 'clipboard.text-image', comparison: 'same' }
+  const empty = { total: 0, items: [], nextCursor: null }
+  const first = f.list(unknown)
+  assert.equal(first.total, 21)
+  assert.deepEqual(first.items.map(row => row.id), f.ids.slice(1, 21))
+  assert.deepEqual(f.list({ cursor: first.nextCursor, comparison: 'unknown', module: 'terminal' }), {
+    total: 21, items: [{ id: 'pc-21', generation: 1, terminal: null, clipboard: null }], nextCursor: null,
+  })
+  const expected = f.list({ device: id })
+  assert.deepEqual(f.list({ ...different, device: id }), expected)
+  assert.deepEqual(f.list(same), expected)
+  assert.deepEqual(f.list({ ...different, comparison: 'same' }), empty)
+  for (const device of ['other-site', 'ungrouped']) {
+    assert.deepEqual(f.list({ ...different, device }), empty)
+  }
+  for (const filters of [{}, different, { ...unknown, module: same.module }, { ...unknown, device: 'pc-01' }]) {
+    assert.throws(() => f.list({ ...filters, cursor: first.nextCursor }), cursorExpired)
+  }
+  f.report(id, 2, { terminal, 'clipboard.text-image': clipboard })
+  assert.throws(() => f.list({ ...unknown, cursor: first.nextCursor }), cursorExpired)
+})
+
+test('current policy site outage hides evidence and invalidates cursors even when rows stay identical', t => {
+  const f = fixture(t, 22)
+  const receivedAt = f.report('pc-00', 1, { terminal })
+  t.mock.method(Date, 'now', () => Date.parse(receivedAt))
+  const setOutage = f.db.prepare('UPDATE site_review_outage SET active = ? WHERE site = ?')
+  const unknown = { module: 'clipboard.text-image', comparison: 'unknown' }
+  const filtered = { module: 'terminal', comparison: 'unknown' }
+  const first = f.list(unknown)
+  setOutage.run(1, 'site-b')
+  assert.equal(f.list({ ...unknown, cursor: first.nextCursor }).total, 22)
+  setOutage.run(1, 'site-a')
+  assert.throws(() => f.list({ ...unknown, cursor: first.nextCursor }), cursorExpired)
+  const duringOutage = f.list(filtered)
+  assert.equal(duringOutage.total, 22)
+  assert.deepEqual(duringOutage.items[0], { id: 'pc-00', generation: 1, terminal: null, clipboard: null })
+  setOutage.run(0, 'site-a')
+  assert.throws(() => f.list({ ...filtered, cursor: duringOutage.nextCursor }), cursorExpired)
+  assert.equal(f.list(filtered).total, 21)
+
+  const unchanged = fixture(t)
+  const cursor = unchanged.list(filtered).nextCursor
+  unchanged.db.exec("UPDATE site_review_outage SET active = 1 WHERE site = 'site-a'")
+  assert.throws(() => unchanged.list({ ...filtered, cursor }), cursorExpired)
+})
+
 test('policy cursor binds later rows, report sequence, control revision, reader and registry instance', t => {
   const f = fixture(t)
   const id = 'pc-20'
@@ -200,7 +256,12 @@ test('policy audits each outcome once, isolates other audits and keeps only perm
   }
   check(() => assert.equal(f.list({ device: 'pc-00' }).total, 1), 'ok', principal, 1)
   check(() => assert.equal(f.list({ device: 'ungrouped' }).total, 0), 'ok')
-  for (const query of ['device=', 'cursor=', 'device=a&device=b', 'device=a.b', 'extra=synthetic-marker']) {
+  for (const query of [
+    'device=', 'cursor=', 'device=a&device=b', 'device=a.b', 'extra=synthetic-marker', 'versionState=below',
+    'module=terminal', 'comparison=same', 'module=&comparison=same', 'module=terminal&comparison=',
+    'module=clipboard&comparison=same', 'module=terminal&comparison=other',
+    'module=terminal&module=terminal&comparison=same', 'module=terminal&comparison=same&comparison=same',
+  ]) {
     check(() => assert.throws(() => f.list(query), { status: 400, code: 'invalid-query' }), 'invalid-query')
   }
   check(() => assert.throws(() => f.list({ cursor: 'bad' }), cursorExpired), 'cursor-expired')
@@ -219,14 +280,14 @@ test('policy HTTP reads and denials fail closed when the real audit insert fails
   const token = 'f'.repeat(64)
   const reader = { ...principal, tokenSha256: createHash('sha256').update(token).digest('hex') }
   const route = servicePolicyRoute(f.registry, [reader])
-  async function request(headersDistinct) {
+  async function request(headersDistinct, params = { device: 'pc-00' }) {
     let status
     let body
     await route({ method: 'GET', headersDistinct }, {
       setHeader() {},
       writeHead(value) { status = value },
       end(value) { body = JSON.parse(value) },
-    }, new URLSearchParams({ device: 'pc-00' }))
+    }, new URLSearchParams(params))
     return { status, body }
   }
   const headers = { authorization: [`Bearer ${token}`] }
@@ -244,5 +305,15 @@ test('policy HTTP reads and denials fail closed when the real audit insert fails
   assert.throws(() => f.registry.servicePolicyDenied(null), /synthetic audit failure/)
   assert.deepEqual(await request(headers), unavailable)
   assert.deepEqual(await request({}), unavailable)
+  f.db.exec(`
+    DROP TRIGGER block_policy_audit;
+    CREATE TRIGGER ignore_policy_audit BEFORE INSERT ON service_policy_audit
+    BEGIN SELECT RAISE(IGNORE); END
+  `)
+  assert.deepEqual(await request(headers), unavailable)
+  assert.deepEqual(await request({}), unavailable)
+  assert.deepEqual(await request(headers, { module: 'terminal' }), unavailable)
+  assert.deepEqual(await request(headers, { cursor: 'bad' }), unavailable)
+  assert.throws(() => f.list({}, f.inventory), { status: 503, code: 'unavailable' })
   assert.equal(f.db.prepare('SELECT count(*) AS count FROM service_policy_audit').get().count, 2)
 })
