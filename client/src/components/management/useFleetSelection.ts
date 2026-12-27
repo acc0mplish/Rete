@@ -1,9 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { ClientFilters, DeviceRow, Inventory, InventoryError, InventoryResult, LiveInventoryRequest, ScopeRevision } from "./contracts.ts";
-import { collectSelection, toggleSelection } from "./querySelection.ts";
+import { collectSelection, selectionFailureAction, toggleSelection } from "./querySelection.ts";
 
 export const MAX_SELECTION = 2_000;
 const CAP_MESSAGE = "최대 2,000대까지 선택할 수 있습니다. 검색 범위를 좁히거나 기존 선택을 해제하세요.";
+export const VERSION_UNAVAILABLE_MESSAGE = "버전 목표 상태를 조회할 수 없어 버전 필터와 선택을 해제했습니다.";
+export const VERSION_CURSOR_EXPIRED_MESSAGE = "버전 필터 조회가 만료되어 선택을 해제했습니다. 다시 선택해 주세요.";
 const RETRY_MESSAGE = "검색 결과를 선택하지 못했습니다. 다시 시도해 주세요.";
 
 export function useFleetSelection(
@@ -11,6 +13,7 @@ export function useFleetSelection(
   filters: ClientFilters,
   scoped: (signal: AbortSignal) => LiveInventoryRequest & { readonly scopeRevision: ScopeRevision },
   onAccessError: (error: InventoryError) => void,
+  resetVersionFilter: () => void,
 ) {
   const [selection, setSelection] = useState<{ selected: readonly DeviceRow[]; message?: string }>({ selected: [] });
   const [collecting, setCollecting] = useState(false);
@@ -27,9 +30,9 @@ export function useFleetSelection(
     setCollecting(false);
     if (message) setSelection(previous => ({ ...previous, message }));
   }, [abort]);
-  const clear = useCallback(() => {
+  const clear = useCallback((message?: string) => {
     cancel();
-    setSelection({ selected: [] });
+    setSelection({ selected: [], message });
   }, [cancel]);
 
   const apply = (update: (previous: readonly DeviceRow[]) => readonly DeviceRow[]) => {
@@ -62,7 +65,15 @@ export function useFleetSelection(
     pending.current = null;
     setCollecting(false);
     if (!result.ok) {
-      setSelection(previous => ({ ...previous, message: RETRY_MESSAGE }));
+      const action = selectionFailureAction(filters, result.error);
+      if (action === "reset-version") {
+        resetVersionFilter();
+        clear(VERSION_UNAVAILABLE_MESSAGE);
+      } else if (action === "clear-expired") {
+        clear(VERSION_CURSOR_EXPIRED_MESSAGE);
+      } else {
+        setSelection(previous => ({ ...previous, message: RETRY_MESSAGE }));
+      }
       return;
     }
 

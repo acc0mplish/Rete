@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type {
   ClientFilters, ClientPage, DeviceRow, Inventory, InventoryResult, LiveInventoryRequest,
 } from "../../src/components/management/contracts.ts";
-import { collectSelection, toggleSelection } from "../../src/components/management/querySelection.ts";
+import { collectSelection, selectionFailureAction, toggleSelection } from "../../src/components/management/querySelection.ts";
 
 const revision = "r1";
 const filters = {
@@ -142,4 +142,73 @@ test("toggles by ID, preserves previous versions and leaves unrelated rows selec
 test("leaves combined selection limits to the caller", () => {
   const selected = Array.from({ length: 2000 }, (_, index) => row(String(index)));
   assert.equal(toggleSelection(selected, [row("extra")]).length, 2001);
+});
+
+const versionCounts = { below: 2, met: 0, unknown: 0, unconfigured: 0 };
+
+test("binds the version filter to every page and accepts only matching rows", async () => {
+  const active: ClientFilters = { ...filters, versionState: "below" };
+  const matching = [row("a"), row("b")].map(device => ({
+    ...device, versionTarget: { target: "2.0.0", state: "below" },
+  } as const));
+  const source = inventory(async query => {
+    assert.equal(query.versionState, "below");
+    return query.cursor === null ? ok({ ...page([matching[0]], 2, "next"), versionCounts }) : ok({ ...page([matching[1]], 2, null), versionCounts });
+  });
+  assert.deepEqual(await collectSelection(source, active, request), { ok: true, data: matching });
+
+  for (const versionTarget of [undefined, { target: "2.0.0", state: "met" }] as const) {
+    const rejected = inventory(async query => query.cursor === null
+      ? ok({ ...page([matching[0]], 2, "next"), versionCounts })
+      : ok({ ...page([{ ...matching[1], versionTarget }], 2, null), versionCounts }));
+    assert.deepEqual(await collectSelection(rejected, active, request), invalid);
+  }
+});
+
+test("omits an inactive version filter from the actual query", async () => {
+  for (const versionState of [null, undefined]) {
+    const source = inventory(async query => {
+      assert.equal(Object.hasOwn(query, "versionState"), false);
+      return ok(page([row("a")], 1, null));
+    });
+    assert.equal((await collectSelection(source, { ...filters, versionState }, request)).ok, true);
+  }
+});
+
+test("resets only active version filters on invalid query or a legacy page after partial collection", async () => {
+  const active = { ...filters, versionState: "below" } as const;
+  const matching = (id: string) => ({ ...row(id), versionTarget: { target: "2", state: "below" } } as const);
+  for (const response of [
+    { ok: false, error: { status: 400, code: "invalid-query" } } as const,
+    ok(page([matching("b")], 2, null)),
+  ]) {
+    const result = await collectSelection(inventory(async query => query.cursor === null
+      ? ok({ ...page([matching("a")], 2, "next"), versionCounts }) : response), active, request);
+    assert.deepEqual(result, invalid);
+    if (result.ok) assert.fail("Expected a rejected selection");
+    assert.equal(selectionFailureAction(active, result.error), "reset-version");
+    assert.equal(selectionFailureAction(filters, result.error), "retry");
+    assert.equal(selectionFailureAction({ ...filters, versionState: null }, result.error), "retry");
+  }
+});
+
+test("keeps expiry distinct and ignores canceled version failures except access errors", async () => {
+  const active = { ...filters, versionState: "below" } as const;
+  const expired = { status: 400, code: "cursor-expired" } as const;
+  assert.equal(selectionFailureAction(active, expired), "clear-expired");
+  assert.equal(selectionFailureAction(filters, expired), "retry");
+  assert.equal(selectionFailureAction(active, { status: 503, code: "unavailable" }), "retry");
+  for (const error of [
+    { status: 400, code: "invalid-query" }, { status: 401, code: "unauthenticated" },
+    { status: 403, code: "forbidden" },
+  ] as const) {
+    const controller = new AbortController();
+    const failure = { ok: false, error } as const;
+    const result = collectSelection(inventory(async () => {
+      controller.abort();
+      return failure;
+    }), active, { ...request, signal: controller.signal });
+    if (error.status === 400) await assert.rejects(result, { name: "AbortError" });
+    else assert.equal(await result, failure);
+  }
 });

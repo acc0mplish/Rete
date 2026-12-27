@@ -19,7 +19,7 @@ const vite = await createServer({
 after(() => vite.close());
 
 const {
-  ManagementHome, toggleReportFilter, changeSite, nextSort, pendingSearch, pageSelection,
+  ManagementHome, VersionStateFilter, toggleReportFilter, changeSite, nextSort, pendingSearch, pageSelection,
 } = await vite.ssrLoadModule("/src/components/management/ManagementHome.tsx") as
   typeof import("../../src/components/management/ManagementHome.tsx");
 
@@ -255,4 +255,53 @@ test("최초 등록 없음과 조건에 맞는 결과 없음을 구분한다", (
   const filtered = render({ filters: { ...filters, q: "검색어" }, page: emptyPage });
   assert.match(filtered, /조건에 맞는 클라이언트가 없습니다/);
   assert.match(filtered, /조건 초기화/);
+});
+
+test("optional version controls are hidden for legacy preview responses", () => {
+  const html = render();
+  assert.match(html, /보고 버전/);
+  assert.doesNotMatch(html, /설치 버전|data-testid="version-(?:state-filter|target)"/);
+});
+
+test("version filter shows scoped counts separately and reports the compact row version during an outage", () => {
+  const version = "1.2.3-".padEnd(94, "x");
+  const html = render({
+    filters: { ...filters, versionState: "below" },
+    page: { kind: "ready", refreshing: false, data: {
+      ...page,
+      planned: 0,
+      collection: [{ site, lastConfirmedAt: null }],
+      versionCounts: { below: 12, met: 320, unknown: 7, unconfigured: 2 },
+      items: [{ ...device, reportState: "pending", version, versionTarget: { state: "below", target: "2.0.0" } }],
+    } },
+  });
+  assert.match(html, /data-testid="version-state-filter".*전체 버전 상태/);
+  assert.match(html, /value="below" selected="">목표 미달 \(12\)/);
+  assert.match(html, /목표 충족 \(320\).*보고 없음 \(7\).*목표 미지정 \(2\)/);
+  assert.match(html, /등록 <strong>1,212<\/strong>/);
+  assert.match(html, /판정 보류.*data-testid="version-target">목표 미달 · 마지막 보고 기준/);
+  assert.ok(html.includes(`rm-list-compact-version">보고 버전 · ${version}`));
+  assert.match(html, /조건 초기화/);
+});
+
+test("조건 변경 후 로딩과 503에서는 버전 선택만 유지하고 이전 집계를 숨긴다", () => {
+  const renderFilter = (site: string, page: ManagementHomeProps["page"], previouslyAvailable: boolean) =>
+    renderToStaticMarkup(createElement(VersionStateFilter, {
+      filters: { ...filters, site, versionState: "below" }, page, previouslyAvailable, onFiltersChange: noop,
+    }));
+  const ready = (below: number) => ({
+    kind: "ready", refreshing: false,
+    data: { ...page, versionCounts: { below, met: 320, unknown: 7, unconfigured: 2 } },
+  } as const);
+  assert.match(renderFilter("east", ready(12), false), /목표 미달 \(12\)/);
+  for (const state of [
+    { kind: "loading" },
+    { kind: "error", error: { status: 503, code: "unavailable" } },
+  ] as const) {
+    const html = renderFilter("west", state, true);
+    assert.match(html, /value="below" selected="">목표 미달<\/option>/);
+    assert.doesNotMatch(html, /disabled|\(\d/);
+  }
+  assert.match(renderFilter("west", ready(0), true), /목표 미달 \(0\)/);
+  assert.equal(renderFilter("west", props.page, true), "");
 });

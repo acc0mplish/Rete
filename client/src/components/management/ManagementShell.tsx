@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { DEFAULT_PAGE_SIZE } from "./contracts.ts";
+import { DEFAULT_PAGE_SIZE, clientQuery } from "./contracts.ts";
 import type {
   Assignment, AssignmentResult, ClientFilters, ClientPage, DeviceId, DeviceRecord, DeviceRow,
   Inventory, InventoryError, InventoryResult,
@@ -11,7 +11,7 @@ import { DeviceDetail } from "./DeviceDetail.tsx";
 import { LoginView } from "./LoginView.tsx";
 import { ManagementHome } from "./ManagementHome.tsx";
 import { OrganizationView } from "./OrganizationView.tsx";
-import { MAX_SELECTION, useFleetSelection } from "./useFleetSelection.ts";
+import { MAX_SELECTION, VERSION_CURSOR_EXPIRED_MESSAGE, VERSION_UNAVAILABLE_MESSAGE, useFleetSelection } from "./useFleetSelection.ts";
 import { useLoad } from "./useLoad.ts";
 import "./klic.css";
 import "./shell.css";
@@ -351,7 +351,7 @@ function ClientWorkspace({
   }), [account.scopeRevision]);
   const listClients = useCallback((signal: AbortSignal) => {
     void pageVersion;
-    return inventory.listClients({ ...filters, cursor, limit: DEFAULT_PAGE_SIZE }, scoped(signal));
+    return inventory.listClients(clientQuery(filters, cursor, DEFAULT_PAGE_SIZE), scoped(signal));
   }, [inventory, filters, cursor, scoped, pageVersion]);
   const getDetail = useCallback(async (signal: AbortSignal): Promise<InventoryResult<DeviceRecord>> => {
     void detailVersion;
@@ -367,8 +367,12 @@ function ClientWorkspace({
   const mismatch = pageResult.kind === "ready" && pageResult.data.scopeRevision !== account.scopeRevision;
   const page = mismatch ? LOADING : pageResult;
   const items = page.kind === "ready" ? page.data.items : [];
+  const resetVersionFilter = useCallback(() => {
+    setFilters(previous => ({ ...previous, versionState: null }));
+    setCursors(FIRST_PAGE);
+  }, []);
   const { selected, collecting, message, cancel, clear, toggle, collect, pending } =
-    useFleetSelection(inventory, filters, scoped, onSelectionAccessError);
+    useFleetSelection(inventory, filters, scoped, onSelectionAccessError, resetVersionFilter);
   const selectedSet = new Set(selected.map(row => row.id));
   const selectedIds = items.filter(row => selectedSet.has(row.id)).map(row => row.id);
   useLayoutEffect(() => {
@@ -386,11 +390,23 @@ function ClientWorkspace({
         return;
       }
     }
-    if (pageResult.kind === "error" && pageResult.error.code === "cursor-expired" && cursor !== null) {
-      cancel();
-      setCursors(FIRST_PAGE);
+    const versionFiltered = filters.versionState != null;
+    if (versionFiltered && (
+      (pageResult.kind === "ready" && !pageResult.refreshing && pageResult.data.versionCounts === undefined) ||
+      (pageResult.kind === "error" && pageResult.error.code === "invalid-query")
+    )) {
+      resetVersionFilter();
+      clear(VERSION_UNAVAILABLE_MESSAGE);
+      return;
     }
-  }, [mismatch, pageResult, detail, cursor, onAccessError, cancel]);
+    if (pageResult.kind === "error" && pageResult.error.code === "cursor-expired") {
+      if (versionFiltered) clear(VERSION_CURSOR_EXPIRED_MESSAGE);
+      if (cursor !== null) {
+        cancel();
+        setCursors(FIRST_PAGE);
+      }
+    }
+  }, [mismatch, pageResult, detail, cursor, filters, onAccessError, cancel, clear, resetVersionFilter]);
 
   const settledPage = page.kind === "ready" && !page.refreshing ? page.data : null;
 
@@ -486,7 +502,7 @@ function ClientWorkspace({
     onSelectAll: selectionAvailable ? () => {
       if (id === null && !checkingTargets && !saving.current && total > 0 && total <= MAX_SELECTION) void collect();
     } : undefined,
-    onClear: clear,
+    onClear: () => clear(),
     onCancel: () => cancel("검색 결과 선택을 취소했습니다."),
     collecting,
     message,

@@ -269,6 +269,7 @@
 .rm-list-open:hover { text-decoration: underline; }
 .rm-list-secondary { display: block; color: var(--klic-component-block-color-muted); font-size: var(--klic-component-block-typography-label-font-size); }
 .rm-list-device-text .rm-device-tags { overflow-wrap: anywhere; }
+.rm-list-compact-version { display: none; }
 .rm-list-status-context { margin-block-end: calc(var(--klic-component-field-spacing-internal) / 4); }
 
 .rm-list-message { padding: calc(var(--klic-component-card-spacing-default) * 2) calc(var(--klic-component-field-spacing-internal) * 2); text-align: center; overflow-wrap: anywhere; }
@@ -292,6 +293,7 @@
 
 @container (width < 780px) {
   .rm-list-table .rm-list-wide { display: none; }
+  .rm-list-compact-version { display: block; }
 }
 
 @container (width < 540px) {
@@ -306,6 +308,7 @@
   .rm-list-selection:not(:empty), .rm-list-selection-status:not(:empty) { padding-inline: calc(var(--klic-component-field-spacing-internal) * 9 / 8); }
   .rm-list-search { flex-basis: 100%; max-width: none; }
   .rm-list-filters select { max-width: calc((100% - calc(var(--klic-component-field-spacing-internal) * 2)) / 3); padding-inline: calc(var(--klic-component-field-spacing-internal) * 5 / 8); }
+  .rm-list-filters select[data-testid="version-state-filter"] { max-width: 100%; }
   .rm-list-table th, .rm-list-table td { padding-inline: calc(var(--klic-component-field-spacing-internal) / 2); }
   .rm-list-table .rm-list-check { width: 28px; }
   .rm-list-table .rm-list-status { width: 89px; }

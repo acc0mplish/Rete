@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { OS_LABELS, REPORT_STATES, REPORT_STATE_LABELS, outageForSite, registeredTotal } from "./contracts.ts";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { OS_LABELS, REPORT_STATES, REPORT_STATE_LABELS, VERSION_STATES, VERSION_STATE_LABELS, outageForSite, registeredTotal } from "./contracts.ts";
 import type {
   ClientFilters, ClientPage, DeviceRow, InventoryError, ManagementHomeProps, ScopeOptions,
 } from "./contracts.ts";
@@ -14,7 +14,7 @@ const timestamps = new Intl.DateTimeFormat("ko-KR", {
 });
 
 const sortLabels: Record<ClientFilters["sort"]["by"], string> = {
-  name: "기기명", version: "설치 버전", lastReportAt: "마지막 보고",
+  name: "기기명", version: "보고 버전", lastReportAt: "마지막 보고",
 };
 
 export function toggleReportFilter(filters: ClientFilters, status: ClientFilters["status"]): ClientFilters {
@@ -182,6 +182,12 @@ function DeviceTable({ data, filters, selection, activeDeviceId, onOpenDevice, o
                   </button>
                   {row.alias && <span className="rm-list-secondary">{row.alias}</span>}
                   <span className="rm-list-secondary">{row.id}</span>
+                  {row.versionTarget && (
+                    <span className="rm-list-secondary" data-testid="version-target">
+                      {VERSION_STATE_LABELS[row.versionTarget.state]} · 마지막 보고 기준
+                    </span>
+                  )}
+                  <span className="rm-list-secondary rm-list-compact-version">보고 버전 · {row.version}</span>
                   <span className="rm-list-secondary rm-device-tags" data-testid="device-tags">태그 · {formatDeviceTags(row.tags)}</span>
                 </div>
               </div>
@@ -245,6 +251,26 @@ export function ManagementHome(props: ManagementHomeProps) {
   return <ClientList {...props} />;
 }
 
+export function VersionStateFilter({ filters, page, onFiltersChange, previouslyAvailable }:
+  Pick<ManagementHomeProps, "filters" | "page" | "onFiltersChange"> & { readonly previouslyAvailable: boolean }) {
+  const versionCounts = page.kind === "ready" ? page.data.versionCounts : undefined;
+  if (page.kind === "ready" ? !versionCounts : !previouslyAvailable) return null;
+  return (
+    <select aria-label="버전 목표 상태" data-testid="version-state-filter" value={filters.versionState ?? ""}
+      onChange={event => {
+        const versionState = VERSION_STATES.find(state => state === event.currentTarget.value) ?? null;
+        onFiltersChange({ ...filters, versionState });
+      }}>
+      <option value="">전체 버전 상태</option>
+      {VERSION_STATES.map(state => (
+        <option key={state} value={state}>
+          {VERSION_STATE_LABELS[state]}{versionCounts && ` (${numbers.format(versionCounts[state])})`}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 function ClientList(props: ManagementHomeProps) {
   const { filters, scope, page, pagination, selection, onFiltersChange, onResetFilters } = props;
   const [draft, setDraft] = useState(filters.q);
@@ -271,8 +297,12 @@ function ClientList(props: ManagementHomeProps) {
   }
 
   const data = page.kind === "ready" ? page.data : null;
+  const [hadVersionFilter, setHadVersionFilter] = useState(Boolean(data?.versionCounts));
+  useLayoutEffect(() => {
+    if (data) setHadVersionFilter(Boolean(data.versionCounts));
+  }, [data]);
   const groups = scope.groups.filter(group => filters.site === null || group.siteId === filters.site);
-  const filtering = Boolean(filters.q || filters.site || filters.group || filters.os || filters.status);
+  const filtering = Boolean(filters.q || filters.site || filters.group || filters.os || filters.status || filters.versionState);
   const resetInMessage = data?.items.length === 0 || (page.kind === "error" && page.error.code === "invalid-query");
   const selectedCount = data ? pageSelection(data.items, selection.ids).count : 0;
   const totalSelected = selection.totalSelected ?? selectedCount;
@@ -320,11 +350,19 @@ function ClientList(props: ManagementHomeProps) {
             <option value="">모든 OS</option>
             {scope.os.map(os => <option key={os.id} value={os.id}>{os.id === "unknown" ? OS_LABELS.unknown : os.label}</option>)}
           </select>
+          <VersionStateFilter filters={filters} page={page} onFiltersChange={onFiltersChange}
+            previouslyAvailable={hadVersionFilter} />
           {filtering && !resetInMessage && <button type="button" onClick={resetFilters}>조건 초기화</button>}
         </div>
 
         {page.kind === "loading" && <div className="rm-list-message" role="status">클라이언트 목록을 불러오는 중입니다.</div>}
         {page.kind === "error" && <ListError error={page.error} onRetry={props.onRetry} onReset={resetFilters} />}
+        {(selection.message || (selection.onSelectAll && selection.collecting)) && (
+          <div className="rm-list-selection-status" role="status">
+            {selection.onSelectAll && selection.collecting && <span>검색 결과를 선택하는 중입니다.</span>}
+            {selection.message && <span>{selection.message}</span>}
+          </div>
+        )}
         {data && <>
           {data.collection.length > 0 && (
             <div className="rm-list-outage" role="status">
@@ -350,10 +388,6 @@ function ClientList(props: ManagementHomeProps) {
             {page.kind === "ready" && page.refreshing && <span>갱신 중</span>}
           </div>
           <SelectionActions selection={selection} resultTotal={data.total} totalSelected={totalSelected} />
-          <div className="rm-list-selection-status" role="status">
-            {selection.onSelectAll && selection.collecting && <span>검색 결과를 선택하는 중입니다.</span>}
-            {selection.message && <span>{selection.message}</span>}
-          </div>
           {props.assignmentEditor}
           {data.items.length > 0 ? <DeviceTable {...props} data={data} /> : (
             <div className="rm-list-message">

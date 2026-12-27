@@ -176,7 +176,7 @@ test("renders a post-confirmation report as the latest receipt while the state s
   assert.match(html, /확인 시점의 기기 상태를 복원할 수 없어 판정을 보류합니다/);
   assert.match(html, /수집 마지막 확인 · <time dateTime="2026-12-27T00:05:00Z"/i);
   assert.match(html, /마지막 수신<\/dt><dd><time dateTime="2026-12-27T00:06:00\.000Z"/i);
-  assert.match(html, /설치 버전<\/dt><dd>0\.5\.8<\/dd>/);
+  assert.match(html, /보고 버전<\/dt><dd>0\.5\.8<\/dd>/);
   assert.match(html, /최신 수신 보고의 기능 상태<\/h3>.*<dd>사용 가능으로 보고됨<small/);
   assert.doesNotMatch(html, /마지막 확인 상태|이전 보고의 기능 상태|첫 보고 대기 중/);
 });
@@ -297,4 +297,26 @@ test("close and detail retry dispatch their respective callbacks", () => {
   assert.ok(invokeButton(panel, "retry-detail"));
   assert.ok(invokeButton(panel, "close-detail"));
   assert.deepEqual(actions, ["retry", "close"]);
+});
+
+test("version target uses the last receipt during a collection outage and guides manual verification", () => {
+  const target = "2.0.0-".padEnd(90, "x");
+  const html = render({ detail: { kind: "ready", refreshing: false, data: {
+    ...device, reportState: "pending", versionTarget: { state: "below", target },
+  } } });
+  const section = html.match(/data-testid="detail-version-target".*?<\/section>/)?.[0] ?? "";
+  assert.match(section, /목표 미달/);
+  assert.ok(section.includes(target));
+  assert.match(section, /보고 버전<\/dt><dd>0\.5\.7<\/dd>/);
+  assert.ok(section.includes(`dateTime="${observedAt}"`));
+  assert.match(section, /실제 설치 버전은 기기에서 직접 확인하세요/);
+  assert.doesNotMatch(section, /<button/);
+});
+
+test("version target is hidden for legacy detail and pending with no receipt shows report absence", () => {
+  assert.doesNotMatch(render(), /data-testid="detail-version-target"/);
+  const html = render({ detail: { kind: "ready", refreshing: false, data: {
+    ...device, reportState: "pending", lastReportAt: null, versionTarget: { state: "unknown", target: "2.0.0" },
+  } } });
+  assert.match(html, /data-testid="detail-version-target".*보고 없음.*보고 버전<\/dt><dd>기록 없음/);
 });

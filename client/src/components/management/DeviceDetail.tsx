@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import type { ReactNode } from "react";
-import { OS_LABELS, REPORT_STATE_LABELS } from "./contracts.ts";
+import { OS_LABELS, REPORT_STATE_LABELS, VERSION_STATE_LABELS } from "./contracts.ts";
 import type { DeviceDetailProps, InventoryError, Observation, RecentReport } from "./contracts.ts";
 import { formatDeviceTags } from "./tags.ts";
 import "./detail.css";
@@ -188,11 +188,26 @@ export function DeviceDetail({ id, detail, layout, onClose, onRetry, onRegisterH
                 <dt>{reportUncertain ? "마지막 수신" : "마지막 성공 보고"}</dt>
                 <dd><Timestamp value={device.lastReportAt} /></dd>
                 <dt>운영체제</dt><dd>{OS_LABELS[device.os]}</dd>
-                <dt>설치 버전</dt><dd>{device.version}</dd>
+                <dt>보고 버전</dt><dd>{device.lastReportAt === null ? "기록 없음" : device.version}</dd>
                 <dt>프로필</dt>
                 <dd><ObservationValue observation={device.profile} render={value => value} /></dd>
               </dl>
             </section>
+
+            {device.versionTarget && (
+              <section className="mgmt-detail__section" data-testid="detail-version-target">
+                <h3>버전 목표</h3>
+                <dl className="mgmt-detail__fields">
+                  <dt>목표 상태</dt><dd>{VERSION_STATE_LABELS[device.versionTarget.state]}</dd>
+                  <dt>목표 버전</dt><dd>{device.versionTarget.target ?? "미지정"}</dd>
+                  <dt>보고 버전</dt><dd>{device.lastReportAt === null ? "기록 없음" : device.version}</dd>
+                  <dt>서버 수신 시각</dt><dd><Timestamp value={device.lastReportAt} /></dd>
+                </dl>
+                <p className="mgmt-detail__muted">
+                  마지막 보고 기준입니다. 실제 설치 버전은 기기에서 직접 확인하세요.
+                </p>
+              </section>
+            )}
 
             <section className="mgmt-detail__section">
               <h3>소속 및 담당자</h3>

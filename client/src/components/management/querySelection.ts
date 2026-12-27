@@ -1,11 +1,19 @@
-import { MAX_PAGE_SIZE } from "./contracts.ts";
+import { MAX_PAGE_SIZE, clientQuery } from "./contracts.ts";
 import type {
-  ClientFilters, DeviceRow, Inventory, InventoryResult, LiveInventoryRequest, ScopeRevision,
+  ClientFilters, DeviceRow, Inventory, InventoryError, InventoryResult, LiveInventoryRequest, ScopeRevision,
 } from "./contracts.ts";
 
 const MAX_PAGES = 20;
 const INVALID_QUERY = { ok: false, error: { status: 400, code: "invalid-query" } } as const;
 const FORBIDDEN = { ok: false, error: { status: 403, code: "forbidden" } } as const;
+
+export function selectionFailureAction(filters: ClientFilters, error: InventoryError) {
+  if (filters.versionState != null) {
+    if (error.code === "invalid-query") return "reset-version";
+    if (error.code === "cursor-expired") return "clear-expired";
+  }
+  return "retry";
+}
 
 export async function collectSelection(
   inventory: Inventory<LiveInventoryRequest>,
@@ -24,7 +32,7 @@ export async function collectSelection(
   for (let page = 0; page < MAX_PAGES; page++) {
     signal?.throwIfAborted();
     const result = await inventory.listClients(
-      { ...snapshot, cursor, limit: MAX_PAGE_SIZE }, { ...request, scopeRevision, signal },
+      clientQuery(snapshot, cursor, MAX_PAGE_SIZE), { ...request, scopeRevision, signal },
     );
     if (!result.ok && (result.error.status === 401 || result.error.status === 403)) return result;
     signal?.throwIfAborted();
@@ -32,6 +40,7 @@ export async function collectSelection(
 
     const data = result.data;
     if (data.scopeRevision !== scopeRevision) return FORBIDDEN;
+    if (snapshot.versionState != null && data.versionCounts === undefined) return INVALID_QUERY;
     if (page === 0) {
       asOf = data.asOf;
       total = data.total;
@@ -44,7 +53,8 @@ export async function collectSelection(
 
     for (const row of data.items as readonly DeviceRow[]) {
       if (typeof row?.id !== "string" || row.id.trim() === "" || ids.has(row.id)
-        || typeof row.editVersion !== "string" || row.editVersion.trim() === "") return INVALID_QUERY;
+        || typeof row.editVersion !== "string" || row.editVersion.trim() === ""
+        || (snapshot.versionState != null && row.versionTarget?.state !== snapshot.versionState)) return INVALID_QUERY;
       ids.add(row.id);
       rows.push(row);
     }

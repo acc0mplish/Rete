@@ -6,6 +6,15 @@ export const REPORT_STATES = [
   "normal", "delayed", "long-unreported", "never-reported", "pending",
 ] as const;
 export type ReportState = (typeof REPORT_STATES)[number];
+export const VERSION_STATES = ["below", "met", "unknown", "unconfigured"] as const;
+export type VersionState = (typeof VERSION_STATES)[number];
+export const VERSION_STATE_LABELS: Readonly<Record<VersionState, string>> = {
+  below: "목표 미달",
+  met: "목표 충족",
+  unknown: "보고 없음",
+  unconfigured: "목표 미지정",
+};
+
 export type Os = "windows" | "macos" | "linux";
 export type DeviceOs = Os | "unknown";
 export const OS_LABELS: Readonly<Record<DeviceOs, string>> = {
@@ -80,6 +89,7 @@ export interface DeviceRow {
   readonly version: string;
   readonly lastReportAt: string | null;
   readonly reportState: ReportState;
+  readonly versionTarget?: { readonly target: string | null; readonly state: VersionState };
 }
 
 export type Observation<Value> =
@@ -128,10 +138,16 @@ export interface ClientFilters {
   readonly group: string | null;
   readonly os: DeviceOs | null;
   readonly status: ReportState | null;
+  readonly versionState?: VersionState | null;
   readonly sort: {
     readonly by: "name" | "lastReportAt" | "version";
     readonly direction: "asc" | "desc";
   };
+}
+
+export function clientQuery(filters: ClientFilters, cursor: string | null, limit: number): ClientQuery {
+  const { versionState, ...rest } = filters;
+  return { ...rest, ...(versionState == null ? {} : { versionState }), cursor, limit };
 }
 
 export interface ClientQuery extends ClientFilters {
@@ -144,6 +160,8 @@ export interface ClientPage {
   readonly scopeRevision: ScopeRevision;
   readonly collection: readonly CollectionOutage[];
   /** Scoped search and site/group/OS filters apply before this tally. */
+  readonly versionCounts?: Readonly<Record<VersionState, number>>;
+  /** The version filter also applies before the report state tally. */
   readonly counts: Readonly<Record<ReportState, number>>;
   /** Planned assets have no installation ID and never enter counts, total or items. */
   readonly planned: number;
