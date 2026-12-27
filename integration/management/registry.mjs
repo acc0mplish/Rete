@@ -13,6 +13,7 @@ import { createReceiptHistory, reconcileReceiptAudit } from './registry/receipt-
 import { reconcileReceipts } from './registry/receipts.mjs'
 import { createReportControl, reconcileReportControl } from './registry/report-control.mjs'
 import { createReportRecovery, reconcileReportRecovery, reportDelayMs } from './registry/report-recovery.mjs'
+import { createReportWatch, reconcileReportWatch } from './registry/report-watch.mjs'
 import { createReports, reconcileReports } from './registry/reports.mjs'
 import { createRetiredReader } from './registry/retired.mjs'
 import { createReviews, reconcileReviews } from './registry/reviews.mjs'
@@ -136,6 +137,7 @@ function reconcile(db, config, sites, outages) {
     reconcileReports(db)
     reconcilePolicyObservations(db)
     reconcileReportControl(db)
+    reconcileReportWatch(db)
     reconcileReviews(db, sites, outages)
     reconcileReportRecovery(db)
     reconcileServiceInventory(db)
@@ -193,6 +195,7 @@ export function createRegistry(config) {
     const reports = createReports(db)
     const policyObservations = createPolicyObservations(db)
     const reportControl = createReportControl(db, startup)
+    const reportWatches = createReportWatch(db)
     const reportRecovery = createReportRecovery(db, outages)
     const features = createFeatureStore(db, devices)
     const preflight = createPreflightStore(db)
@@ -335,6 +338,7 @@ export function createRegistry(config) {
               ...(admin && {
                 enrollment: readEnrollment(id, saved.generation, allowed),
                 reportControl: reportControl.read(saved),
+                reportWatchSupported: true,
               }),
             },
           }
@@ -386,9 +390,22 @@ export function createRegistry(config) {
           const saved = isDeviceId(id) && findBound.get(id)
           if (!saved || !inScope(saved, allowed)) fail(404, 'not-found')
           const control = reportControl.write(saved, configured.id, body)
+          if (control.suspended) reportWatches.suspended(saved, control.events[0].recordedAt)
           reportRecovery.remove(saved.binding)
           return control
         })
+      },
+      reportWatch(member, id, body) {
+        const result = transaction(db, () => {
+          const { configured, admin, allowed } = scope(member)
+          if (!admin) fail(403, 'forbidden')
+          const saved = isDeviceId(id) && findBound.get(id)
+          if (!saved || !inScope(saved, allowed)) fail(404, 'not-found')
+          return reportWatches.request(saved, configured, reportControl.read(saved).revision, body)
+        })
+        // Time-based transitions and their audits commit even when the command conflicts.
+        if (result === null) fail(409, 'stale-watch')
+        return result
       },
       reportReadiness(fingerprint, body) {
         validateReadiness(body)
@@ -418,6 +435,7 @@ export function createRegistry(config) {
           policyObservations.write(binding, body.sequence,
             Object.hasOwn(body, 'policyObservation') ? body.policyObservation : undefined)
           reportRecovery.write(saved, body.sequence, receivedAt)
+          reportWatches.received(saved, body.sequence, receivedAt)
           return { accepted: true }
         })
       },

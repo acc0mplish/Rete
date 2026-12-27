@@ -782,6 +782,101 @@ test('report control HTTPS POST validates requests and rechecks access before di
   expectError(await send({}, JSON.stringify({ ...action, revision: '0'.repeat(64) })), 409, 'stale-control');
 });
 
+test('report watches enforce the browser admin scope and dispatch exact GET and POST commands', async t => {
+  const { config, dir, browserPort, reportPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, role: 'admin' };
+  const view = { id: 'pc1', generation: 1, revision: 'a'.repeat(64), watch: null };
+  const start = { action: 'start', operationId: 'ab000000-0000-4000-8000-000000000000', revision: view.revision };
+  let scopeReads = 0;
+  let revokeAfterRead = false;
+  const reportWatch = t.mock.fn((_member, id, body) => {
+    if (id !== view.id) throw Object.assign(new Error(), { status: 404 });
+    if (!body) return view;
+    if (body.revision !== view.revision) throw Object.assign(new Error(), { status: 409, code: 'stale-watch' });
+    const cancelled = body.action === 'cancel';
+    return { ...view, watch: {
+      operationId: body.operationId, state: cancelled ? 'cancelled' : 'waiting',
+      startedAt: '2026-12-27T00:00:00.000Z', expiresAt: '2026-12-27T00:15:00.000Z',
+      finishedAt: cancelled ? '2026-12-27T00:01:00.000Z' : null, sequence: null, canCancel: !cancelled,
+    } };
+  });
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member(req) {
+        if (req.headers.cookie === 'test=admin') return admin;
+        if (req.headers.cookie === 'test=viewer') return viewer;
+        return null;
+      },
+    }),
+    createRegistry: () => ({
+      me: member => ({
+        scopeRevision: revokeAfterRead && ++scopeReads > 1 ? 'new-scope' : 'scope',
+        permissions: { organization: member === admin },
+      }),
+      reportWatch,
+      close() {},
+    }),
+  });
+  t.after(() => server.close());
+  const [ca, cert, key] = await Promise.all([
+    readFile(config.tls.deviceCa), readFile(join(dir, 'device.pem')), readFile(join(dir, 'device.key')),
+  ]);
+  const path = API + '/report-watches/pc1';
+  const send = (method, headers = {}, data, url = path) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path: url, method,
+    headers: {
+      Host: `console.localhost:${browserPort}`, Cookie: 'test=admin', 'X-Rete-Scope-Revision': 'scope',
+      ...(method === 'POST' && { Origin: config.origin, 'Content-Type': 'application/json' }), ...headers,
+    },
+  }, data);
+  const encoded = JSON.stringify(start);
+  for (const [method, data] of [['GET', undefined], ['POST', encoded]]) {
+    expectError(await send(method, { Cookie: '' }, data), 401, 'unauthenticated');
+    expectError(await send(method, { Cookie: 'test=viewer' }, data), 403, 'forbidden');
+    expectError(await send(method, { 'X-Rete-Scope-Revision': '' }, data), 403, 'forbidden');
+    expectError(await send(method, { 'X-Rete-Scope-Revision': ['scope', 'scope'] }, data), 403, 'forbidden');
+    expectError(await send(method, { Authorization: 'Bearer ' + 'a'.repeat(64) }, data), 401, 'unauthenticated');
+    expectError(await send(method, {}, data, path + '?'), 400, 'invalid-watch');
+    expectError(await exchange({ port: reportPort, ca, cert, key, path, method }, data), 404, 'not-found');
+  }
+  expectError(await send('GET', { 'Content-Length': 1 }, 'x'), 400, 'invalid-watch');
+  expectError(await send('GET', {}, undefined, API + '/report-watches/%70c1'), 404, 'not-found');
+  expectError(await send('POST', { Origin: 'https://localhost:9443' }, encoded), 403, 'forbidden');
+  expectError(await send('POST', { Origin: [config.origin, config.origin] }, encoded), 403, 'forbidden');
+  expectError(await send('POST', { 'Content-Type': 'text/plain' }, encoded), 415, 'unsupported-media-type');
+  expectError(await send('POST', { 'Content-Length': 4097 }, ' '.repeat(4097)), 413, 'body-too-large');
+  expectError(await send('POST', { 'Transfer-Encoding': 'chunked' }, ' '.repeat(4097)), 413, 'body-too-large');
+  for (const data of ['{', JSON.stringify({ ...start, actor: 'other' }),
+    JSON.stringify({ ...start, action: 'pause' }), JSON.stringify({ ...start, revision: 'scope' }),
+    JSON.stringify({ ...start, operationId: start.operationId.toUpperCase() }),
+    JSON.stringify({ ...start, operationId: start.operationId + '\n' }),
+    JSON.stringify({ ...start, operationId: start.operationId.replace('-4', '-5') })]) {
+    expectError(await send('POST', {}, data), 400, 'invalid-watch');
+  }
+  revokeAfterRead = true;
+  expectError(await send('POST', {}, encoded), 403, 'forbidden');
+  assert.equal(scopeReads, 2);
+  assert.equal(reportWatch.mock.callCount(), 0);
+
+  revokeAfterRead = false;
+  const read = await send('GET');
+  assert.equal(read.status, 200);
+  assert.deepEqual(JSON.parse(read.body), view);
+  const cancel = { ...start, action: 'cancel' };
+  for (const command of [start, cancel]) {
+    const written = await send('POST', {}, JSON.stringify(command));
+    assert.equal(written.status, 200);
+    assert.deepEqual(JSON.parse(written.body), reportWatch.mock.calls.at(-1).result);
+  }
+  const stale = { ...start, revision: '0'.repeat(64) };
+  expectError(await send('POST', {}, JSON.stringify(stale)), 409, 'stale-watch');
+  expectError(await send('GET', {}, undefined, API + '/report-watches/absent'), 404, 'not-found');
+  assert.deepEqual(reportWatch.mock.calls.map(call => call.arguments), [
+    [admin, 'pc1'], [admin, 'pc1', start], [admin, 'pc1', cancel], [admin, 'pc1', stale], [admin, 'absent'],
+  ]);
+});
+
 test('policy preview HTTPS POST checks access before and after reading bounded JSON', async t => {
   const { config, browserPort } = await serverFixture(t);
   const viewer = config.members[0];

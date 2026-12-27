@@ -1,10 +1,11 @@
 import type {
   AssignmentReceipt, ClientPage, ClientQuery, DeviceRecord, Inventory, InventoryError, InventoryResult,
   LiveInventoryRequest, ManagementSession, OnboardingPage, PolicyPreviewResult, ReceiptPage, ReportControlResult,
-  RetiredPage, ScopeRevision, SiteReview, SiteReviewResult,
+  ReportWatchCommand, ReportWatchResult, RetiredPage, ScopeRevision, SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
 import { validDetailReportControl, validReportControl } from "./reportControl.ts";
 import { validDetailReportRecovery } from "./reportRecovery.ts";
+import { validReportWatch, validReportWatchOperationId, validReportWatchRevision } from "./reportWatch.ts";
 import { validPolicyPreview } from "./policyPreview.ts";
 import { validReportModePage } from "./reportMode.ts";
 import { retiredPath, validRetiredPage } from "./retired.ts";
@@ -194,6 +195,52 @@ async function requestSiteReview(
 }
 
 export const inventory: Inventory<LiveInventoryRequest> = {
+  async reportWatch(id, body, { signal, scopeRevision }): Promise<ReportWatchResult> {
+    signal?.throwIfAborted();
+    if (!DEVICE_ID.test(id)) return { ok: false, error: { status: 404, code: "not-found" } };
+    const command: ReportWatchCommand | null = body === null ? null : {
+      action: body.action, operationId: body.operationId, revision: body.revision,
+    };
+    if (command !== null &&
+        ((command.action !== "start" && command.action !== "cancel") ||
+          !validReportWatchOperationId(command.operationId) ||
+          !validReportWatchRevision(command.revision))) {
+      return { ok: false, error: { status: 400, code: "invalid-watch" } };
+    }
+    try {
+      const headers = new Headers({ Accept: "application/json", "X-Rete-Scope-Revision": scopeRevision });
+      const options: RequestInit = { ...REQUEST_OPTIONS, headers, signal, method: "GET" };
+      if (command !== null) {
+        headers.set("Content-Type", "application/json");
+        options.method = "POST";
+        options.referrerPolicy = "strict-origin";
+        options.body = JSON.stringify(command);
+      }
+      const response = await fetch(API + "/report-watches/" + id, options);
+      if (response.status === 400 || response.status === 409) {
+        const error = await response.json();
+        signal?.throwIfAborted();
+        if (response.status === 400 && error?.code === "invalid-watch") {
+          return { ok: false, error: { status: 400, code: "invalid-watch" } };
+        }
+        if (response.status === 409 && error?.code === "stale-watch") {
+          return { ok: false, error: { status: 409, code: "stale-watch" } };
+        }
+        return { ok: false, error: UNAVAILABLE };
+      }
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        if (response.status !== 401 && response.status !== 403) signal?.throwIfAborted();
+        return { ok: false, error: responseError(response.status, undefined) };
+      }
+      const data: unknown = await response.json();
+      signal?.throwIfAborted();
+      return validReportWatch(data, id, command) ? { ok: true, data } : { ok: false, error: UNAVAILABLE };
+    } catch {
+      signal?.throwIfAborted();
+      return { ok: false, error: UNAVAILABLE };
+    }
+  },
   async previewPolicy(body, { signal, scopeRevision }): Promise<PolicyPreviewResult> {
     signal?.throwIfAborted();
     try {
@@ -353,7 +400,8 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     if (!result.ok) return result;
     const { device } = result.data;
     if (device?.id !== id) return { ok: false, error: { status: 404, code: "not-found" } };
-    return validDetailReportControl(device) && validDetailReportRecovery(device)
+    return validDetailReportControl(device) && validDetailReportRecovery(device) &&
+      (device.reportWatchSupported === undefined || device.reportWatchSupported === true)
       ? result
       : { ok: false, error: UNAVAILABLE };
   },

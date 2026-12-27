@@ -201,6 +201,22 @@ export async function reportControlBody(req) {
   return body;
 }
 
+export async function reportWatchBody(req) {
+  if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
+    throw new RequestError(415, 'unsupported-media-type');
+  }
+  const body = await readJson(req, BODY_LIMIT, 'invalid-watch');
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).length !== 3 ||
+      (body.action !== 'start' && body.action !== 'cancel') ||
+      !validOperationId(body.operationId) || body.operationId.length !== 36 ||
+      typeof body.revision !== 'string' || body.revision.length !== 64 ||
+      !/^[0-9a-f]{64}$/.test(body.revision)) {
+    throw new RequestError(400, 'invalid-watch');
+  }
+  return body;
+}
+
 export function decodeSiteId(segment) {
   if (!/^[A-Za-z0-9_-]+$/.test(segment)) return null;
   const bytes = Buffer.from(segment, 'base64url');

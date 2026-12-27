@@ -1,0 +1,132 @@
+import { actorHash, isOperationId } from './receipts.mjs'
+import { fail } from './validation.mjs'
+
+const duration = 900_000
+const systemActor = 'system'
+
+export function reconcileReportWatch(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS report_watch (
+      ordinal INTEGER PRIMARY KEY,
+      id TEXT NOT NULL,
+      generation INTEGER NOT NULL,
+      binding TEXT NOT NULL,
+      operation_id TEXT NOT NULL UNIQUE,
+      actor_hash TEXT NOT NULL,
+      baseline_sequence INTEGER NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('waiting', 'received', 'cancelled', 'expired', 'interrupted')),
+      started_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      finished_at TEXT,
+      sequence INTEGER
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS report_watch_latest ON report_watch(binding, ordinal DESC);
+    CREATE UNIQUE INDEX IF NOT EXISTS report_watch_waiting ON report_watch(binding) WHERE state = 'waiting';
+    CREATE TABLE IF NOT EXISTS report_watch_audit (
+      ordinal INTEGER PRIMARY KEY,
+      id TEXT NOT NULL,
+      generation INTEGER NOT NULL,
+      binding TEXT NOT NULL,
+      operation_id TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      state TEXT NOT NULL,
+      recorded_at TEXT NOT NULL,
+      sequence INTEGER
+    ) STRICT;
+  `)
+}
+
+function validate(body) {
+  if (body === null || typeof body !== 'object' ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(body)) ||
+      Reflect.ownKeys(body).length !== 3 ||
+      !['action', 'operationId', 'revision'].every(key => Object.hasOwn(body, key)) ||
+      !['start', 'cancel'].includes(body.action) || !isOperationId(body.operationId) ||
+      typeof body.revision !== 'string' || body.revision.length !== 64 ||
+      !/^[0-9a-f]{64}$/.test(body.revision)) fail(400, 'invalid-watch')
+}
+
+function project(watch, actor) {
+  if (!watch) return null
+  return {
+    operationId: watch.operation_id,
+    state: watch.state,
+    startedAt: watch.started_at,
+    expiresAt: watch.expires_at,
+    finishedAt: watch.finished_at,
+    sequence: watch.sequence,
+    canCancel: watch.state === 'waiting' && watch.actor_hash === actor,
+  }
+}
+
+export function createReportWatch(db) {
+  const latest = db.prepare('SELECT * FROM report_watch WHERE binding = ? ORDER BY ordinal DESC LIMIT 1')
+  const used = db.prepare('SELECT 1 FROM report_watch WHERE operation_id = ?')
+  const insert = db.prepare(`
+    INSERT INTO report_watch (id, generation, binding, operation_id, actor_hash,
+      baseline_sequence, state, started_at, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?, ?)
+  `)
+  const finish = db.prepare('UPDATE report_watch SET state = ?, finished_at = ?, sequence = ? WHERE ordinal = ?')
+  const audit = db.prepare(`
+    INSERT INTO report_watch_audit (id, generation, binding, operation_id, actor, state, recorded_at, sequence)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `)
+
+  function transition(watch, state, now, finishedAt = now, actor = systemActor, sequence = null) {
+    finish.run(state, finishedAt, sequence, watch.ordinal)
+    audit.run(watch.id, watch.generation, watch.binding, watch.operation_id, actor, state, now, sequence)
+    return { ...watch, state, finished_at: finishedAt, sequence }
+  }
+
+  function current(saved, now) {
+    const watch = latest.get(saved.binding)
+    if (watch?.state !== 'waiting') return watch
+    if (now >= watch.expires_at) return transition(watch, 'expired', now, watch.expires_at)
+    if (now < watch.started_at) return transition(watch, 'interrupted', now, watch.started_at)
+    return watch
+  }
+
+  function start(saved, watch, operationId, actor, now) {
+    if (watch?.operation_id === operationId) return watch.actor_hash === actor ? watch : null
+    if (saved.report_suspended || watch?.state === 'waiting' || used.get(operationId)) return null
+    const expiresAt = new Date(Date.parse(now) + duration).toISOString()
+    insert.run(saved.id, saved.generation, saved.binding, operationId, actor, saved.sequence, now, expiresAt)
+    audit.run(saved.id, saved.generation, saved.binding, operationId, actor, 'waiting', now, null)
+    return latest.get(saved.binding)
+  }
+
+  function cancel(watch, operationId, actor, now) {
+    if (watch?.operation_id !== operationId || watch.actor_hash !== actor) return null
+    if (watch.state === 'cancelled') return watch
+    if (watch.state !== 'waiting') return null
+    return transition(watch, 'cancelled', now, now, actor)
+  }
+
+  return {
+    request(saved, administrator, revision, body) {
+      if (body !== undefined) validate(body)
+      const now = new Date().toISOString()
+      let watch = current(saved, now)
+      const actor = actorHash(administrator)
+      if (body !== undefined) {
+        if (body.revision !== revision) return null
+        watch = body.action === 'start'
+          ? start(saved, watch, body.operationId, actor, now)
+          : cancel(watch, body.operationId, actor, now)
+        if (watch === null) return null
+      }
+      return { id: saved.id, generation: saved.generation, revision, watch: project(watch, actor) }
+    },
+    received(saved, sequence, now) {
+      const watch = current(saved, now)
+      if (watch?.state === 'waiting' && sequence > watch.baseline_sequence) {
+        transition(watch, 'received', now, now, systemActor, sequence)
+      }
+    },
+    suspended(saved, now) {
+      const watch = current(saved, now)
+      if (watch?.state === 'waiting') transition(watch, 'interrupted', now)
+    },
+  }
+}
