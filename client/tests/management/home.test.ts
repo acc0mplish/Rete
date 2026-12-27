@@ -277,6 +277,28 @@ test("사업장 진단은 접힌 상태로 합계를 표시하고 펼치면 첫 
   assert.match(html, /data-testid="more-diagnostics"/);
 });
 
+test("관리 보고 모드와 진단 제외 안내는 지원 서버에서만 표시한다", () => {
+  const legacy = render({ scope: diagnosticScope, page: diagnosticPage });
+  assert.doesNotMatch(legacy, /report-mode-filter|관리 보고 정지 기기 제외/);
+  const html = render({
+    scope: diagnosticScope,
+    filters: { ...filters, reportMode: "suspended" },
+    page: { ...diagnosticPage, data: {
+      ...diagnosticPage.data, reportModeCounts: { accepting: 1200, suspended: 1 },
+      items: [{ ...device, reportSuspended: true }],
+    } },
+  });
+  assert.match(html, /data-testid="report-mode-filter"/);
+  assert.match(html, /관리 보고 전체 \(1,201대\)/);
+  assert.match(html, /수락 중 \(1,200대\)/);
+  assert.match(html, /value="suspended" selected="">정지 \(1대\)/);
+  assert.match(html, /data-testid="report-suspended-row">관리 보고 정지/);
+  assert.match(html, /보고 상태 필터 제외 · 관리 보고 정지 기기 제외/);
+  assert.match(html, /조건 초기화/);
+  assert.equal(clientQuery({ ...filters, reportMode: "suspended" }, null, 50).reportMode, "suspended");
+  assert.equal(Object.hasOwn(clientQuery({ ...filters, reportMode: null }, null, 50), "reportMode"), false);
+});
+
 test("별도 진단이 없거나 조회가 완료되지 않으면 사업장 진단을 숨긴다", () => {
   const states: ManagementHomeProps["page"][] = [
     props.page,

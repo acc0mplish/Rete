@@ -6,6 +6,7 @@ import type {
 import { formatDeviceTags } from "./tags.ts";
 import { SiteDiagnostics } from "./SiteDiagnostics.tsx";
 import { FeatureFilter, FeatureReport } from "./FeatureFilter.tsx";
+import { ReportModeFilter } from "./ReportModeFilter.tsx";
 import "./list.css";
 
 const numbers = new Intl.NumberFormat("ko-KR");
@@ -308,12 +309,15 @@ function ClientList(props: ManagementHomeProps) {
     ? page.data.siteDiagnostics?.filter(entry => allowedSiteIds.has(entry.site.id))
     : undefined;
   const [hadVersionFilter, setHadVersionFilter] = useState(Boolean(data?.versionCounts));
+  const [hadReportModeFilter, setHadReportModeFilter] = useState(data?.reportModeCounts !== undefined);
   useLayoutEffect(() => {
     if (data) setHadVersionFilter(Boolean(data.versionCounts));
-  }, [data]);
+    if (page.kind !== "loading") setHadReportModeFilter(data?.reportModeCounts !== undefined);
+  }, [data, page.kind]);
+  const showReportModeFilter = page.kind === "loading" ? hadReportModeFilter : data?.reportModeCounts !== undefined;
   const groups = scope.groups.filter(group => filters.site === null || group.siteId === filters.site);
   const filtering = Boolean(filters.q || filters.site || filters.group || filters.os || filters.status ||
-    filters.versionState || filters.feature || filters.featureStatus);
+    filters.reportMode || filters.versionState || filters.feature || filters.featureStatus);
   const resetInMessage = data?.items.length === 0 || (page.kind === "error" && page.error.code === "invalid-query");
   const selectedCount = data ? pageSelection(data.items, selection.ids).count : 0;
   const totalSelected = selection.totalSelected ?? selectedCount;
@@ -364,6 +368,8 @@ function ClientList(props: ManagementHomeProps) {
           </select>
           <VersionStateFilter filters={filters} page={page} onFiltersChange={onFiltersChange}
             previouslyAvailable={hadVersionFilter} />
+          {showReportModeFilter && <ReportModeFilter value={filters.reportMode} counts={data?.reportModeCounts}
+            onChange={reportMode => onFiltersChange({ ...filters, reportMode })} />}
           <FeatureFilter filters={filters} page={page} onFiltersChange={onFiltersChange} />
           {filtering && !resetInMessage && <button type="button" onClick={resetFilters}>조건 초기화</button>}
         </div>
@@ -392,7 +398,7 @@ function ClientList(props: ManagementHomeProps) {
           )}
           {diagnostics && diagnostics.length > 0 && (
             <SiteDiagnostics key={JSON.stringify([filters, data.scopeRevision, props.pagination.number])}
-              entries={diagnostics} review={props.siteReview} />
+              entries={diagnostics} review={props.siteReview} excludesSuspended={data.reportModeCounts !== undefined} />
           )}
           <div className="rm-list-result" role="status">
             <span>조회 결과 <strong>{numbers.format(data.total)}</strong>대</span>

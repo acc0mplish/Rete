@@ -251,12 +251,15 @@ export function outageForSite(collection: readonly CollectionOutage[], site: Opt
   return collection.find(outage => outage.site.id === site.id) ?? null;
 }
 
+export type ReportMode = "accepting" | "suspended";
+
 export interface ClientFilters {
   readonly q: string;
   readonly site: string | null;
   readonly group: string | null;
   readonly os: DeviceOs | null;
   readonly status: ReportState | null;
+  readonly reportMode?: ReportMode | null;
   readonly versionState?: VersionState | null;
   readonly feature?: FeatureId | null;
   readonly featureStatus?: FeatureStatus | null;
@@ -267,9 +270,10 @@ export interface ClientFilters {
 }
 
 export function clientQuery(filters: ClientFilters, cursor: string | null, limit: number): ClientQuery {
-  const { versionState, feature, featureStatus, ...rest } = filters;
+  const { reportMode, versionState, feature, featureStatus, ...rest } = filters;
   return {
     ...rest,
+    ...(reportMode == null ? {} : { reportMode }),
     ...(versionState == null ? {} : { versionState }),
     ...(feature == null ? {} : { feature }),
     ...(featureStatus == null ? {} : { featureStatus }),
@@ -287,6 +291,8 @@ export interface ClientPage {
   readonly asOf: string;
   readonly scopeRevision: ScopeRevision;
   readonly collection: readonly CollectionOutage[];
+  /** Scoped tally before report mode, feature, version and report state filters. */
+  readonly reportModeCounts?: Readonly<Record<ReportMode, number>>;
   /** Scoped diagnostics before the report state filter and pagination. */
   readonly siteDiagnostics?: readonly SiteDiagnostic[];
   /** Scoped search and site/group/OS filters apply before this tally. */

@@ -8,6 +8,7 @@ const MAX_PAGES = 20;
 const INVALID_QUERY = { ok: false, error: { status: 400, code: "invalid-query" } } as const;
 const FORBIDDEN = { ok: false, error: { status: 403, code: "forbidden" } } as const;
 export const FEATURE_UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
+export const REPORT_MODE_UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 const FEATURE_STATUSES: readonly FeatureStatus[] = [
   "available", "not-included", "policy-blocked", "permission-required", "not-applicable", "unknown",
 ];
@@ -27,6 +28,24 @@ export function matchesFeaturePage(filters: ClientFilters, page: ClientPage): bo
         && (report.status !== "not-applicable" || feature === "core.host")
         && (featureStatus == null || report.status === featureStatus);
     });
+}
+
+export function matchesReportModePage(filters: ClientFilters, page: ClientPage): boolean {
+  const { reportMode, featureStatus, versionState, status } = filters;
+  if (reportMode == null) return true;
+  const counts = page.reportModeCounts;
+  if ((reportMode !== "accepting" && reportMode !== "suspended") || counts == null
+    || !Number.isSafeInteger(counts.accepting) || counts.accepting < 0
+    || !Number.isSafeInteger(counts.suspended) || counts.suspended < 0
+    || !Number.isSafeInteger(counts.accepting + counts.suspended)) return false;
+
+  const count = counts[reportMode];
+  const hasLaterFilter = featureStatus != null || versionState != null || status != null;
+  return Number.isSafeInteger(page.total) && page.total >= 0
+    && (hasLaterFilter ? count >= page.total : count === page.total)
+    && Array.isArray(page.items) && page.items.length <= page.total
+    && page.items.every(row => row != null
+      && row.reportSuspended === (reportMode === "suspended" ? true : undefined));
 }
 
 export function selectionFailureAction(filters: ClientFilters, error: InventoryError) {
@@ -62,6 +81,7 @@ export async function collectSelection(
 
     const data = result.data;
     if (data.scopeRevision !== scopeRevision) return FORBIDDEN;
+    if (!matchesReportModePage(snapshot, data)) return REPORT_MODE_UNAVAILABLE;
     if (snapshot.versionState != null && data.versionCounts === undefined) return INVALID_QUERY;
     if (!matchesFeaturePage(snapshot, data)) return FEATURE_UNAVAILABLE;
     if (page === 0) {

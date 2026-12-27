@@ -8,9 +8,10 @@ const timestamps = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul", dateStyle: "medium", timeStyle: "short",
 });
 
-export function SiteDiagnostics({ entries, review }: {
+export function SiteDiagnostics({ entries, review, excludesSuspended }: {
   readonly entries: readonly SiteDiagnostic[];
   readonly review?: SiteReviewAccess;
+  readonly excludesSuspended?: boolean;
 }) {
   const [visible, setVisible] = useState(batchSize);
   const [openSite, setOpenSite] = useState<string | null>(null);
@@ -41,7 +42,7 @@ export function SiteDiagnostics({ entries, review }: {
         <span>영향 사업장 {numbers.format(entries.length)}곳 · 영향 기기 {numbers.format(affected)}대</span>
       </summary>
       <div className="rm-site-diagnostics-body">
-        <p>집계 기준 · 보고 상태 필터 제외</p>
+        <p>집계 기준 · 보고 상태 필터 제외{excludesSuspended && " · 관리 보고 정지 기기 제외"}</p>
         <ul ref={list} role="list">
           {entries.slice(0, visible).map(entry => (
             <li key={entry.site.id} data-testid="diagnostic-site" data-site-id={entry.site.id} tabIndex={-1}>

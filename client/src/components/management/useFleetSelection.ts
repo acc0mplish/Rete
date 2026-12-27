@@ -72,7 +72,7 @@ export function useFleetSelection(
         clear(VERSION_UNAVAILABLE_MESSAGE);
       } else if (action === "clear-expired") {
         clear(VERSION_CURSOR_EXPIRED_MESSAGE);
-      } else if (filters.feature != null) {
+      } else if (filters.feature != null || filters.reportMode != null) {
         clear(RETRY_MESSAGE);
       } else {
         setSelection(previous => ({ ...previous, message: RETRY_MESSAGE }));

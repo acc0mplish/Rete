@@ -59,6 +59,44 @@ test("collects exactly 2000 rows using one filter snapshot and the supplied sign
 const first = page([row("a")], 2, "next");
 const last = page([row("b")], 2, null);
 
+test("report mode must agree with counts and rows on every selection page", async () => {
+  const active = { ...filters, reportMode: "suspended", status: "never-reported" } as const;
+  const suspended = (value: ClientPage): ClientPage => ({
+    ...value, reportModeCounts: { accepting: 0, suspended: 3 },
+    items: value.items.map(item => ({ ...item, reportSuspended: true })),
+  });
+  const firstSuspended = suspended(first);
+  const lastSuspended = suspended(last);
+  const collect = (response: ClientPage) => collectSelection(inventory(async query => {
+    assert.equal(query.reportMode, "suspended");
+    return ok(query.cursor === null ? firstSuspended : response);
+  }), active, request);
+  assert.deepEqual(await collect(lastSuspended), { ok: true, data: [...firstSuspended.items, ...lastSuspended.items] });
+  for (const response of [
+    { ...lastSuspended, reportModeCounts: undefined },
+    { ...lastSuspended, items: last.items },
+    { ...lastSuspended, reportModeCounts: { accepting: 5, suspended: 1 } },
+    { ...lastSuspended, reportModeCounts: { accepting: -1, suspended: 3 } },
+  ]) {
+    assert.deepEqual(await collect(response), { ok: false, error: { status: 503, code: "unavailable" } });
+  }
+});
+
+test("accepting selection requires absent suspension flags and an exact total without later filters", async () => {
+  const active = { ...filters, reportMode: "accepting", feature: "terminal" } as const;
+  const response: ClientPage = {
+    ...page([row("accepting")], 1, null), reportModeCounts: { accepting: 2, suspended: 0 },
+  };
+  for (const candidate of [
+    response,
+    { ...response, reportModeCounts: { accepting: 1, suspended: 0 },
+      items: [{ ...row("suspended"), reportSuspended: true as const }] },
+  ]) {
+    assert.deepEqual(await collectSelection(inventory(async () => ok(candidate)), active, request),
+      { ok: false, error: { status: 503, code: "unavailable" } });
+  }
+});
+
 for (const [label, response] of Object.entries({
   "snapshot change": { ...last, asOf: "2026-12-27T00:01:00Z" },
   "total change": { ...last, total: 3 },
