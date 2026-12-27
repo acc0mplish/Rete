@@ -40,6 +40,19 @@ function fixture(t) {
         database.close()
       }
     },
+    snapshot() {
+      const database = new DatabaseSync(db, { readOnly: true })
+      try {
+        return {
+          installation: database.prepare('SELECT * FROM installation ORDER BY id').all(),
+          usedCertificate: database.prepare('SELECT * FROM used_certificate ORDER BY fingerprint').all(),
+          assignment: database.prepare('SELECT * FROM assignment ORDER BY id').all(),
+          enrollmentEvent: database.prepare('SELECT * FROM enrollment_event ORDER BY sequence').all(),
+        }
+      } finally {
+        database.close()
+      }
+    },
   }
 }
 
@@ -119,3 +132,45 @@ test('later reconciliation failure rolls back enrollment events and binding chan
     ['replaced', 2, 's2'], ['registered', 1, 's1'],
   ])
 })
+
+test('ignored replacement event rolls back the binding and allows retry with the same certificate', t => {
+  const { run, sql, snapshot } = fixture(t)
+  run([device('s1')])
+  const before = snapshot()
+  const replacement = device('s2', 2)
+  sql(`
+    CREATE TRIGGER ignore_enrollment_event BEFORE INSERT ON enrollment_event
+    WHEN NEW.kind = 'replaced'
+    BEGIN SELECT RAISE(IGNORE); END;
+  `)
+  assert.throws(() => run([replacement]), /enrollment event insertion failed/)
+  assert.deepEqual(snapshot(), before)
+
+  sql('DROP TRIGGER ignore_enrollment_event')
+  assert.deepEqual(transitions(run([replacement], enrollment)), [
+    ['replaced', 2, 's2'], ['registered', 1, 's1'],
+  ])
+})
+
+for (const { binding, prepare, expected } of [
+  { binding: 'previous', prepare: '', expected: [['moved', 1, 's2'], ['baseline', 1, 's1']] },
+  { binding: 'current', prepare: 'DELETE FROM assignment;', expected: [['baseline', 1, 's2']] },
+]) {
+  test(`ignored baseline for the ${binding} binding rolls back reconciliation`, t => {
+    const { run, sql, snapshot } = fixture(t)
+    run([device('s1')])
+    sql(`
+      DELETE FROM enrollment_event;
+      ${prepare}
+      CREATE TRIGGER ignore_enrollment_event BEFORE INSERT ON enrollment_event
+      WHEN NEW.kind = 'baseline'
+      BEGIN SELECT RAISE(IGNORE); END;
+    `)
+    const before = snapshot()
+    assert.throws(() => run([device('s2')]), /enrollment event insertion failed/)
+    assert.deepEqual(snapshot(), before)
+
+    sql('DROP TRIGGER ignore_enrollment_event')
+    assert.deepEqual(transitions(run([device('s2')], enrollment)), expected)
+  })
+}

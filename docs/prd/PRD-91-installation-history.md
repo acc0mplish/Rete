@@ -1,0 +1,12 @@
+# PRD-91 기기 등록부의 세대 대조와 승인 내역 (#57 #58 #64 #101)
+관리자가 기기 상세 및 퇴역 목록의 이력에서 기준 세대와 조회 가능한 이전 세대의 최신 기록을 나란히 확인한다. 기기 상세에서만 선택한 기기 ID의 사전 승인 내역을 별도로 펼친다. 승인 기록에는 세대가 없어 동일 설치본의 승인이라고 추정하지 않는다. 조직 개인 경로 분리, KLIC 계층 및 320px 유지.
+- W1 integration/management/registry/enrollment.mjs 및 integration/management/enrollment.test.mjs 전담. 등록 이벤트 저장이 무시되면 변경과 이력이 어긋남. baseline 포함 모든 INSERT changes===1 검사, 실패 시 기존 트랜잭션에서 전체 실패. SQLite RAISE(IGNORE) 실제 교체와 기준 기록 회귀, 롤백·재시도 검증. API 변경 없음.
+- W2 client/src/components/management/{GenerationComparison.tsx,generationComparison.css,InstallationEvidence.tsx}와 client/tests/management/generationComparison.test.ts 전담. export function GenerationComparison({generation,events,retired=false}) props generation:number,events:readonly EnrollmentEvent[],retired?:boolean. 기준(현재 또는 퇴역 당시) 세대와 표시된 세대 중 기준보다 작은 가장 큰 세대의 각 첫 기록(서버 순) 종류·세대·사업장 ID·KST 일시를 비교. 기준 기록 없으면 미확인, 과거 기록 없을 때도 이전 세대 부재 단정 금지. 사업장 범위와 최대 20건 제한, 연속 세대·변경 발생 시각 추정 금지. data-testid=generation-comparison. 기존 상세 타임라인 보존. SSR·순서·누락 검사.
+- W3 client/src/components/management/{ManagementShell.tsx,DeviceApprovalHistory.tsx,useEnrollmentAudit.ts,deviceApprovalHistory.css} 및 client/tests/management/deviceApprovalHistory.test.ts 전담. 관리자 조직 권한 및 enrollmentAuditSupported와 listEnrollmentAudit 모두 있고 현재 상세 성공·ID 일치·enrollment 존재할 때만 상세 안에 기본 접힌 기기별 사전 승인 내역. reportChecking 중 제거. 초기 필터를 hook에 선택 인자로 추가해 첫 요청부터 해당 ID 고정, 전체 사업장/동작, 기존 scope 검사·권한 오류·20개 페이지·만료/재시도와 EnrollmentAuditRow 재사용. 장치·세대·세션 변경/접기 시 초기화. 세대 귀속 불가와 지문 일부 안내. data-testid=device-approval-toggle,device-approval-next,device-approval-prev. 전체 감사 화면과 개인 모드 불변. 단위 검사.
+- W4 client/src/components/management/{RetiredInventory.tsx,retired.css} 및 client/tests/management/retiredComparison.test.ts 전담. 퇴역 목록 각 펼친 이력에서 W2 GenerationComparison retired 사용. 목록의 퇴역 세대와 이전 세대 기록을 좁히는 전체/퇴역 세대/이전 세대들 필터와 표시 건수, 빈 상태. 기존 행 유지, 접기·페이지·행 변경 시 초기화. 서버 요청 없음. data-testid=retired-generation-filter, 값 all/current/older. 단위·SSR 검사.
+- 메인에서 합성 HTTPS 및 Chrome, 타입·단위·회귀 검증. 운영 등록증 발급이나 권한 변경 없음.
+
+## 독립 검토 반영
+W1 양쪽 baseline 분기 모두 무시 오류 회귀. 교체 실패 후 installation,used_certificate,assignment,enrollment_event 원상복구와 동일 인증서 재시도 성공 검증.
+W2·W4 각 서버 반환 순서 유지. 비교는 필터 전 events 사용. 기존 enrollment-history 밖에 비교 영역 배치, 비교에 li 사용 금지. build_evidence.py와 retired.py 수용 검사 보존.
+W3 detail.data.site.id가 account.scope.sites 범위일 때만 표시·요청. onSelectionAccessError 사용, 지연된 인증 오류의 이전 세션 분리 보존. 권한 회귀는 메인에서 Chrome 확인.

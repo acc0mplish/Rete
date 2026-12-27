@@ -6,7 +6,8 @@
 .retired-list,
 .retired-filters,
 .retired-rows,
-.retired-row {
+.retired-row,
+.retired-history {
   display: grid;
   gap: var(--klic-component-field-spacing-internal);
   min-inline-size: 0;
@@ -21,13 +22,15 @@
   align-items: end;
 }
 
-.retired-filters label {
+.retired-filters label,
+.retired-generation-filter {
   display: grid;
   gap: calc(var(--klic-component-field-spacing-internal) / 2);
   min-inline-size: 0;
 }
 
-.retired-filters :is(input, select) {
+.retired-filters :is(input, select),
+.retired-generation-filter select {
   box-sizing: border-box;
   inline-size: 100%;
   min-inline-size: 0;
@@ -72,4 +75,8 @@
 .retired-row > * {
   min-inline-size: 0;
   max-inline-size: 100%;
+}
+
+.retired-history > :is(p, ol) {
+  margin: 0;
 }

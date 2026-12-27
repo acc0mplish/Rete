@@ -41,9 +41,10 @@ export function useEnrollmentAudit(
   session: ManagementSession,
   onAccessError: (error: InventoryError) => void,
   editing: boolean,
+  initialFilters: EnrollmentAuditFilters = EMPTY_AUDIT_FILTERS,
 ) {
   const [{ filters, cursors, version }, setRequest] = useState({
-    filters: EMPTY_AUDIT_FILTERS,
+    filters: initialFilters,
     cursors: [null] as readonly (string | null)[],
     version: 0,
   });

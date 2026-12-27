@@ -24,6 +24,7 @@ import { ReportWatchPanel } from "./ReportWatchPanel.tsx";
 import { BatchWatch } from "./BatchWatch.tsx";
 import { ReportWatchAudit } from "./ReportWatchAudit.tsx";
 import { EnrollmentAudit } from "./EnrollmentAudit.tsx";
+import { DeviceApprovalHistory } from "./DeviceApprovalHistory.tsx";
 import { ServiceAuditSummary } from "./ServiceAuditSummary.tsx";
 import { SiteReviewQueue } from "./SiteReviewQueue.tsx";
 import { GroupHealth } from "./GroupHealth.tsx";
@@ -881,6 +882,8 @@ function ClientWorkspace({
         {reportControl}{reportWatch}{reportWatchAudit}
         {deviceReaders && <MemberScopes key={JSON.stringify(Object.values(deviceReaders.target))}
           inventory={inventory} session={account} onAccessError={onSelectionAccessError} deviceReaders={deviceReaders} />}
+        <DeviceApprovalHistory id={id} detail={detail} checking={reportChecking}
+          inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
       </div>}
       onRetry={() => setDetailVersion(version => version + 1)}
       onClose={() => {

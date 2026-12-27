@@ -36,17 +36,22 @@ export function reconcileEnrollment(db, before) {
     INSERT INTO enrollment_event (id, kind, generation, site, recorded_at) VALUES (?, ?, ?, ?, ?)
   `)
   const recordedAt = new Date().toISOString()
+  const record = (id, kind, generation, site) => {
+    if (insert.run(id, kind, generation, site, recordedAt).changes !== 1) {
+      throw new Error('enrollment event insertion failed')
+    }
+  }
   for (const current of readEnrollmentBindings(db).values()) {
     const previous = before.get(current.id)
     if (previous?.active && previous.site !== null && !hasHistory.get(current.id)) {
-      insert.run(current.id, 'baseline', previous.generation, previous.site, recordedAt)
+      record(current.id, 'baseline', previous.generation, previous.site)
     }
     const kind = transition(previous, current)
     if (kind) {
       const { generation, site } = kind === 'retired' ? previous : current
-      insert.run(current.id, kind, generation, site, recordedAt)
+      record(current.id, kind, generation, site)
     } else if (current.active && previous.site === null && !hasHistory.get(current.id)) {
-      insert.run(current.id, 'baseline', current.generation, current.site, recordedAt)
+      record(current.id, 'baseline', current.generation, current.site)
     }
   }
 }

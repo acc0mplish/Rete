@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import type { EnrollmentEvent, InventoryError, ManagementSession, RetiredInstallation } from "./contracts.ts";
+import { GenerationComparison } from "./GenerationComparison.tsx";
 import { useRetiredInventory } from "./useRetiredInventory.ts";
 import type { RetiredReader } from "./useRetiredInventory.ts";
 import "./retired.css";
@@ -21,6 +22,52 @@ function RetiredTime({ value }: { value: string }) {
   return <time dateTime={value}>{Number.isFinite(timestamp) ? formatTime.format(timestamp) : value}</time>;
 }
 
+type GenerationFilter = "all" | "current" | "older";
+
+export function filterRetiredEvents(row: RetiredInstallation, filter: GenerationFilter) {
+  if (filter === "all") return row.events;
+  return row.events.filter(event => filter === "current"
+    ? event.generation === row.generation
+    : event.generation < row.generation);
+}
+
+export function RetiredHistory({ row, sites }: {
+  row: RetiredInstallation;
+  sites: ReadonlyMap<string, string>;
+}) {
+  const [filter, setFilter] = useState<GenerationFilter>("all");
+  const events = filterRetiredEvents(row, filter);
+
+  return (
+    <div className="retired-history">
+      <GenerationComparison generation={row.generation} events={row.events} retired />
+      <label className="retired-generation-filter">
+        등록 이력 세대
+        <select data-testid="retired-generation-filter" value={filter}
+          onChange={event => setFilter(event.target.value as GenerationFilter)}>
+          <option value="all">전체</option>
+          <option value="current">퇴역 세대</option>
+          <option value="older">이전 세대들</option>
+        </select>
+      </label>
+      <p role="status">
+        등록 이력 {events.length}건 표시
+        {events.length === 0 && " · 표시할 기록이 없습니다."}
+      </p>
+      {events.length > 0 && (
+        <ol>
+          {events.map((event, index) => (
+            <li key={index}>
+              {EVENT_LABELS[event.kind]} · {sites.get(event.siteId)} · {event.generation}세대
+              {" · "}<RetiredTime value={event.recordedAt} />
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 function RetiredRow({ row, sites }: { row: RetiredInstallation; sites: ReadonlyMap<string, string> }) {
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -35,14 +82,7 @@ function RetiredRow({ row, sites }: { row: RetiredInstallation; sites: ReadonlyM
         {open ? "이력 닫기" : "이력 보기"}
       </button>
       <div id={id} hidden={!open}>
-        {open && <ol>
-          {row.events.map((event, index) => (
-            <li key={index}>
-              {EVENT_LABELS[event.kind]} · {sites.get(event.siteId)} · {event.generation}세대
-              {" · "}<RetiredTime value={event.recordedAt} />
-            </li>
-          ))}
-        </ol>}
+        {open && <RetiredHistory row={row} sites={sites} />}
       </div>
     </li>
   );
@@ -108,7 +148,9 @@ function RetiredList({ inventory, session, onAccessError }: RetiredInventoryProp
 
       {page && page.items.length > 0 && (
         <ul className="retired-rows" key={version}>
-          {page.items.map(row => <RetiredRow key={row.id} row={row} sites={sites} />)}
+          {page.items.map(row => (
+            <RetiredRow key={JSON.stringify([row.id, row.generation, row.retiredAt])} row={row} sites={sites} />
+          ))}
         </ul>
       )}
 

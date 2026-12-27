@@ -1,0 +1,28 @@
+.generation-comparison {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.generation-comparison__records {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.generation-comparison__record {
+  min-inline-size: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+}
+
+.generation-comparison__record dt {
+  margin-block-start: var(--klic-component-field-spacing-internal);
+}
+
+.generation-comparison__record dd {
+  margin-inline-start: 0;
+}

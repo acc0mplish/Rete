@@ -1,16 +1,8 @@
 import { useId } from "react";
 import type { ComponentType } from "react";
-import type { DesktopBuild, EnrollmentEvent, EnrollmentHistory, FrontendBuild } from "./contracts.ts";
+import type { DesktopBuild, EnrollmentHistory, FrontendBuild } from "./contracts.ts";
 import { OS_LABELS } from "./contracts.ts";
-
-const eventLabels: Record<EnrollmentEvent["kind"], string> = {
-  registered: "최초 등록",
-  moved: "사업장 이동",
-  replaced: "세대 교체",
-  retired: "퇴역",
-  reactivated: "재편입",
-  baseline: "기존 등록 확인",
-};
+import { enrollmentEventLabels, GenerationComparison } from "./GenerationComparison.tsx";
 
 export function InstallationEvidence({ desktopBuild, frontendBuild, enrollment, Timestamp }: {
   desktopBuild?: DesktopBuild;
@@ -77,7 +69,7 @@ export function InstallationEvidence({ desktopBuild, frontendBuild, enrollment, 
             <ol className="mgmt-detail__timeline mgmt-detail__enrollment-events">
               {enrollment.events.map(({ kind, generation, siteId, recordedAt }, index) => (
                 <li key={index}>
-                  <strong>{eventLabels[kind]}</strong>
+                  <strong>{enrollmentEventLabels[kind]}</strong>
                   <dl className="mgmt-detail__fields">
                     <dt>사업장 ID</dt>
                     <dd>{siteId}</dd>
@@ -92,6 +84,7 @@ export function InstallationEvidence({ desktopBuild, frontendBuild, enrollment, 
           ) : <p className="mgmt-detail__muted mgmt-detail__feature-guidance">표시할 등록 변경 이력이 없습니다.</p>}
         </section>
       )}
+      {enrollment && <GenerationComparison generation={enrollment.generation} events={enrollment.events} />}
     </>
   );
 }
