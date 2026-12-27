@@ -756,8 +756,28 @@ export interface ReceiptPage {
   readonly nextCursor: string | null;
 }
 
+export interface ServiceAuditSummaryItem {
+  readonly action: "inventory:read" | "report-watches:read" | "policy-evidence:read";
+  readonly ok: number;
+  readonly denied: number;
+  readonly invalidQuery: number;
+  readonly cursorExpired: number;
+  readonly returnedCount: number;
+  readonly lastAt: string | null;
+}
+
+export interface ServiceAuditSummary {
+  readonly scopeRevision: ScopeRevision;
+  readonly asOf: string;
+  readonly from: string;
+  readonly items: readonly ServiceAuditSummaryItem[];
+}
+
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
   readonly assign?: Assign;
+  getServiceAuditSummary?(request: LiveInventoryRequest & {
+    readonly scopeRevision: ScopeRevision;
+  }): Promise<InventoryResult<ServiceAuditSummary>>;
   previewPreflight?(body: BulkPreflightRequest, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<BulkPreflightResult>;
@@ -886,6 +906,7 @@ export interface DeviceDetailProps {
 }
 
 export interface OrganizationViewProps {
+  readonly serviceAuditSummary?: import("react").ReactNode;
   readonly enrollmentAudit?: import("react").ReactNode;
   readonly onboardingQueue?: import("react").ReactNode;
   readonly retiredInventory?: import("react").ReactNode;

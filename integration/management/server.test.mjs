@@ -1809,3 +1809,67 @@ test('report watch history HTTPS route requires a browser administrator and vali
     }],
   });
 });
+
+test('service audit summary HTTPS GET requires a current administrator and fails closed', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, role: 'admin' };
+  const path = API + '/service-audit-summary';
+  const scopeRevision = 'scope';
+  const summary = {
+    scopeRevision,
+    asOf: '2026-12-28T12:34:56.789Z',
+    from: '2026-12-27T12:34:56.789Z',
+    items: ['inventory:read', 'report-watches:read', 'policy-evidence:read'].map(action => ({
+      action, ok: 0, denied: 0, invalidQuery: 0, cursorExpired: 0, returnedCount: 0, lastAt: null,
+    })),
+  };
+  let auditUnavailable = false;
+  const serviceAuditSummary = t.mock.fn(() => {
+    if (auditUnavailable) throw new Error('synthetic audit failure');
+    return summary;
+  });
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member(req) {
+        if (req.headers.cookie === 'test=admin') return admin;
+        if (req.headers.cookie === 'test=viewer') return viewer;
+        return null;
+      },
+    }),
+    createRegistry: () => ({
+      me: member => ({ scopeRevision, permissions: { organization: member === admin } }),
+      serviceAuditSummary,
+      close() {},
+    }),
+  });
+  t.after(() => server.close());
+
+  const ca = await readFile(config.tls.deviceCa);
+  const read = (headers = {}, url = path, body) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path: url,
+    headers: {
+      Host: `console.localhost:${browserPort}`, Cookie: 'test=admin',
+      'X-Rete-Scope-Revision': scopeRevision, ...headers,
+    },
+  }, body);
+
+  expectError(await read({ Cookie: 'test=missing' }), 401, 'unauthenticated');
+  expectError(await read({ Authorization: `Bearer ${'a'.repeat(64)}` }), 401, 'unauthenticated');
+  expectError(await read({ Cookie: 'test=viewer' }), 403, 'forbidden');
+  expectError(await read({ 'X-Rete-Scope-Revision': 'stale' }), 403, 'forbidden');
+  expectError(await read({ 'X-Rete-Scope-Revision': [scopeRevision, scopeRevision] }), 403, 'forbidden');
+  expectError(await read({}, path + '?site=s1'), 400, 'invalid-query');
+  expectError(await read({ 'Content-Length': 2 }, path, '{}'), 400, 'invalid-query');
+  assert.equal(serviceAuditSummary.mock.callCount(), 0);
+
+  const response = await read();
+  assert.equal(response.status, 200);
+  assert.equal(response.headers['cache-control'], 'no-store');
+  assert.deepEqual(JSON.parse(response.body), summary);
+  assert.deepEqual(serviceAuditSummary.mock.calls[0].arguments, [admin, new URLSearchParams()]);
+
+  auditUnavailable = true;
+  expectError(await read(), 503, 'unavailable');
+  assert.equal(serviceAuditSummary.mock.callCount(), 2);
+});

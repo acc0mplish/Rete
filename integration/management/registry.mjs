@@ -28,6 +28,7 @@ import { createReportWatchAudit, reconcileReportWatchAudit } from './registry/re
 import { createReports, reconcileReports } from './registry/reports.mjs'
 import { createRetiredReader } from './registry/retired.mjs'
 import { createReviews, reconcileReviews } from './registry/reviews.mjs'
+import { createServiceAuditSummary, reconcileServiceAuditSummary } from './registry/service-audit-summary.mjs'
 import { createServiceInventory, reconcileServiceInventory } from './registry/service-inventory.mjs'
 import { createServicePolicy, reconcileServicePolicy } from './registry/service-policy.mjs'
 import { createServiceWatches, reconcileServiceWatches } from './registry/service-watches.mjs'
@@ -159,6 +160,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcileServiceInventory(db)
     reconcileServicePolicy(db)
     reconcileServiceWatches(db)
+    reconcileServiceAuditSummary(db)
     const bindings = reconcileEnrollmentReviews(db, config.organization.id, plannedAssets, enrollmentCandidates)
     reconcileEnrollmentAudit(db)
     return bindings
@@ -308,6 +310,7 @@ export function createRegistry(config) {
     }
 
     return {
+      serviceAuditSummary: createServiceAuditSummary({ db, organizationId: organization.id, scope, transact }),
       ...createServiceInventory({ ...serviceScope, targets }),
       ...createServicePolicy({ ...serviceScope, outages, readMany: policyObservations.readMany }),
       ...createServiceWatches({ db, readers: config.serviceReaders, organizationId: organization.id,

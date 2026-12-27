@@ -1,0 +1,52 @@
+.service-audit-summary {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.service-audit-content,
+.service-audit-rows,
+.service-audit-row dl {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.service-audit-content {
+  margin-block-start: var(--klic-component-card-spacing-default);
+  justify-items: start;
+}
+
+.service-audit-content :is(p, h3, dl, dd),
+.service-audit-rows {
+  margin: 0;
+}
+
+.service-audit-rows {
+  inline-size: 100%;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  padding: 0;
+  list-style: none;
+}
+
+.service-audit-row {
+  min-inline-size: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+}
+
+.service-audit-row h3 {
+  margin-block-end: var(--klic-component-field-spacing-internal);
+  font-size: inherit;
+}
+
+.service-audit-row dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: var(--klic-component-field-spacing-internal);
+}
+
+.service-audit-row dd,
+.service-audit-content time {
+  font-variant-numeric: tabular-nums;
+}

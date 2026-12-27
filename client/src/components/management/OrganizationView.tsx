@@ -284,6 +284,7 @@ function ScopeList({
 
 function OrganizationContent({
   session, refreshing, onBrowseClients, onboardingQueue, enrollmentAudit, retiredInventory, receiptHistory,
+  serviceAuditSummary,
 }: {
   readonly session: ManagementSession;
   readonly refreshing: boolean;
@@ -292,6 +293,7 @@ function OrganizationContent({
   readonly enrollmentAudit: ReactNode;
   readonly retiredInventory: ReactNode;
   readonly receiptHistory: ReactNode;
+  readonly serviceAuditSummary: ReactNode;
 }) {
   const organizationName = session.organization.label.trim() || "이름 없는 조직";
   const organizationId = session.organization.id.trim() || "—";
@@ -492,6 +494,7 @@ function OrganizationContent({
       {enrollmentAudit}
       {retiredInventory}
       {receiptHistory}
+      {serviceAuditSummary}
 
       <p className="org-footnote">
         <span className="org-footnote__icon"><Icon name="info" size={16} /></span>
@@ -506,10 +509,11 @@ function OrganizationContent({
 
 export function OrganizationView({
   organization, onRetry, onBrowseClients, onboardingQueue, enrollmentAudit, retiredInventory, receiptHistory,
+  serviceAuditSummary,
 }: OrganizationViewProps) {
   if (organization.kind === "loading") return <OrganizationLoading />;
   if (organization.kind === "error") return <OrganizationError error={organization.error} onRetry={onRetry} />;
   return <OrganizationContent session={organization.data} refreshing={organization.refreshing}
     onBrowseClients={onBrowseClients} onboardingQueue={onboardingQueue} enrollmentAudit={enrollmentAudit}
-    retiredInventory={retiredInventory} receiptHistory={receiptHistory} />;
+    retiredInventory={retiredInventory} receiptHistory={receiptHistory} serviceAuditSummary={serviceAuditSummary} />;
 }

@@ -27,6 +27,7 @@ import { validReportModePage } from "./reportMode.ts";
 import { retiredPath, validRetiredPage } from "./retired.ts";
 import { onboardingPath, validOnboardingPage } from "./onboarding.ts";
 import { receiptHistoryPath, validReceiptPage } from "./receiptHistory.ts";
+import { validServiceAuditSummary } from "./serviceAuditSummary.ts";
 
 const API = "/api/management";
 const UNAVAILABLE = { status: 503, code: "unavailable" } as const;
@@ -549,6 +550,15 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     return { ok: false, error: UNAVAILABLE };
   },
   getSession: ({ signal }) => get<ManagementSession>("/me", signal),
+  async getServiceAuditSummary({ scopeRevision, signal }) {
+    signal?.throwIfAborted();
+    const result = await get<unknown>("/service-audit-summary", signal, scopeRevision, true);
+    if (!result.ok) return result;
+    signal?.throwIfAborted();
+    const { data } = result;
+    if (!validServiceAuditSummary(data)) return { ok: false, error: UNAVAILABLE };
+    return checkRevision({ ok: true, data }, scopeRevision);
+  },
   async listReportWatchAudit(id, query, { signal, scopeRevision }): Promise<InventoryResult<ReportWatchAuditPage>> {
     if (!DEVICE_ID.test(id)) return { ok: false, error: { status: 404, code: "not-found" } };
     const filters = { ...query };

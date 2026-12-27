@@ -1,0 +1,65 @@
+import { validId } from '../server/config.mjs'
+import { actorHash } from './receipts.mjs'
+import { fail } from './validation.mjs'
+
+const sources = [
+  ['inventory:read', 'service_inventory_audit'],
+  ['report-watches:read', 'service_watch_audit'],
+  ['policy-evidence:read', 'service_policy_audit'],
+]
+
+export function reconcileServiceAuditSummary(db) {
+  for (const [, table] of sources) {
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS ${table}_scope_time
+      ON ${table}(organization_id, site_id, received_at);
+    `)
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS service_summary_read_audit (
+      organization_id TEXT NOT NULL,
+      actor_hash TEXT NOT NULL,
+      recorded_at TEXT NOT NULL
+    ) STRICT
+  `)
+}
+
+export function createServiceAuditSummary({ db, organizationId, scope, transact }) {
+  db.function('identified_service_audit', { deterministic: true }, (service, group) =>
+    Number(validId(service) && typeof group === 'string' && /^[0-9a-f]{64}$/.test(group)))
+
+  const summaries = sources.map(([action, table]) => [action, db.prepare(`
+    SELECT count(*) FILTER (WHERE result = 'ok') AS ok,
+      count(*) FILTER (WHERE result = 'denied') AS denied,
+      count(*) FILTER (WHERE result = 'invalid-query') AS invalidQuery,
+      count(*) FILTER (WHERE result = 'cursor-expired') AS cursorExpired,
+      coalesce(sum(returned_count) FILTER (WHERE result = 'ok'), 0) AS returnedCount,
+      max(received_at) AS lastAt
+    FROM ${table}
+    WHERE organization_id = ? AND site_id IN (SELECT value FROM json_each(?))
+      AND received_at > ? AND received_at <= ?
+      AND identified_service_audit(service_id, group_id)
+  `)])
+  const audit = db.prepare(`
+    INSERT INTO service_summary_read_audit (organization_id, actor_hash, recorded_at) VALUES (?, ?, ?)
+  `)
+
+  return (member, params) => {
+    const access = scope(member)
+    if (!access.admin) fail(403, 'forbidden')
+    if (!(params instanceof URLSearchParams) || params.size !== 0) fail(400, 'invalid-query')
+
+    return transact(() => {
+      const now = Date.now()
+      const asOf = new Date(now).toISOString()
+      const from = new Date(now - 86_400_000).toISOString()
+      const sites = JSON.stringify([...access.allowed])
+      const items = summaries.map(([action, statement]) => ({
+        action, ...statement.get(organizationId, sites, from, asOf),
+      }))
+      const { changes } = audit.run(organizationId, actorHash(access.configured), asOf)
+      if (changes !== 1) throw new Error('service summary audit insertion failed')
+      return { scopeRevision: access.revision, asOf, from, items }
+    })
+  }
+}

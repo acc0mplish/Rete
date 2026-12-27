@@ -21,6 +21,7 @@ import { ReportWatchPanel } from "./ReportWatchPanel.tsx";
 import { BatchWatch } from "./BatchWatch.tsx";
 import { ReportWatchAudit } from "./ReportWatchAudit.tsx";
 import { EnrollmentAudit } from "./EnrollmentAudit.tsx";
+import { ServiceAuditSummary } from "./ServiceAuditSummary.tsx";
 import { OnboardingQueue } from "./OnboardingQueue.tsx";
 import { RetiredInventory } from "./RetiredInventory.tsx";
 import { SelectedVersions } from "./SelectedVersions.tsx";
@@ -328,6 +329,10 @@ function ConsoleSession({
                   )}
                 enrollmentAudit={!previewControls && session.kind === "ready" && !session.refreshing && (
                   <EnrollmentAudit key={JSON.stringify([sessionKey, refreshVersion])}
+                    inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
+                )}
+                serviceAuditSummary={!previewControls && session.kind === "ready" && !session.refreshing && (
+                  <ServiceAuditSummary key={JSON.stringify([sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
                 )}
                 retiredInventory={!previewControls && account.principal.role === "admin" &&
