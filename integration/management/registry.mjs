@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
+import { createReports, reconcileReports } from './registry/reports.mjs'
 import { fail, isDeviceId, validateReport, validPlannedAssets } from './registry/validation.mjs'
 
 const osOptions = [
@@ -96,6 +97,7 @@ function reconcile(db, config) {
       if (!approved.has(id)) retire.run(id)
     }
     reconcileAssignments(db, config.devices)
+    reconcileReports(db)
   })
 }
 
@@ -138,6 +140,7 @@ export function createRegistry(config) {
     reconcile(db, config)
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
     const assignments = createAssignments(db, startup, devices, findActive)
+    const reports = createReports(db)
     const active = db.prepare('SELECT * FROM installation WHERE active = 1')
     const updateReport = db.prepare(`
       UPDATE installation SET sequence = ?, os = ?, version = ?, received_at = ? WHERE id = ?
@@ -211,6 +214,7 @@ export function createRegistry(config) {
             capabilities: [],
             lastError: missing(),
             history: assignments.history(id, asOf, admin),
+            recentReports: reports.recent(id, approved.site, saved.generation),
           },
         }
       },
@@ -220,12 +224,17 @@ export function createRegistry(config) {
       report(fingerprint, body) {
         validateReport(body)
         return transaction(db, () => {
-          const saved = devices.has(body.id) ? findActive.get(body.id) : null
+          const approved = devices.get(body.id)
+          const saved = approved ? findActive.get(body.id) : null
           if (!saved || saved.generation !== body.generation || saved.fingerprint !== fingerprint) {
             fail(403, 'forbidden')
           }
           if (body.sequence <= saved.sequence) fail(409, 'invalid-sequence')
-          updateReport.run(body.sequence, body.os, body.version, new Date().toISOString(), body.id)
+          const binding = reports.binding(body.id, approved.site, body.generation)
+          if (!binding) fail(403, 'forbidden')
+          const receivedAt = new Date().toISOString()
+          updateReport.run(body.sequence, body.os, body.version, receivedAt, body.id)
+          reports.write(binding, body.sequence, receivedAt, body.os, body.version)
           return { accepted: true }
         })
       },

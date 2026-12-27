@@ -37,8 +37,9 @@ test('list and detail share assignment projections within the member scope', t =
     const { items } = registry.list(member, new URLSearchParams())
     assert.deepEqual(items.map(row => row.id), ids)
     for (const row of items) {
-      const { collectionOutage, profile, capabilities, lastError, history, ...detailRow } =
+      const { collectionOutage, profile, capabilities, lastError, history, recentReports, ...detailRow } =
         registry.detail(member, row.id).device
+      assert.deepEqual(recentReports, [])
       assert.deepEqual(row, detailRow)
       assert.equal(Object.hasOwn(row, 'editVersion'), member === admin)
       assert.equal(history.kind, member === admin ? 'observed' : 'missing')

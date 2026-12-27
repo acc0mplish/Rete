@@ -1,0 +1,83 @@
+import { validateReport } from './validation.mjs'
+
+const historyLimit = 20
+
+function createHistoryWriter(db) {
+  const insert = db.prepare(`
+    INSERT INTO report_history (binding, sequence, received_at, os, version)
+    VALUES (?, ?, ?, ?, ?)
+  `)
+  const prune = db.prepare(`
+    DELETE FROM report_history
+    WHERE binding = ? AND sequence < (
+      SELECT sequence FROM report_history WHERE binding = ?
+      ORDER BY sequence DESC LIMIT 1 OFFSET ?
+    )
+  `)
+  return (binding, sequence, receivedAt, os, version) => {
+    insert.run(binding, sequence, receivedAt, os, version)
+    prune.run(binding, binding, historyLimit - 1)
+  }
+}
+
+export function reconcileReports(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS report_history (
+      binding TEXT NOT NULL,
+      sequence INTEGER NOT NULL,
+      received_at TEXT NOT NULL,
+      os TEXT NOT NULL,
+      version TEXT NOT NULL,
+      PRIMARY KEY (binding, sequence)
+    ) STRICT;
+    CREATE TRIGGER IF NOT EXISTS report_history_rebind
+    AFTER UPDATE OF binding, site, generation ON assignment
+    WHEN OLD.binding <> NEW.binding OR OLD.site <> NEW.site OR OLD.generation <> NEW.generation
+    BEGIN
+      DELETE FROM report_history WHERE binding IN (OLD.binding, NEW.binding);
+    END;
+    CREATE TRIGGER IF NOT EXISTS report_history_delete
+    AFTER DELETE ON assignment
+    BEGIN
+      DELETE FROM report_history WHERE binding = OLD.binding;
+    END;
+  `)
+
+  // Installation reconciliation clears observations whose previous assignment cannot be verified.
+  const latest = db.prepare(`
+    SELECT i.id, i.generation, i.sequence, i.received_at, i.os, i.version, a.binding
+    FROM installation AS i JOIN assignment AS a ON a.id = i.id AND a.generation = i.generation
+    WHERE i.active = 1 AND i.sequence > 0 AND i.received_at IS NOT NULL
+      AND i.os IS NOT NULL AND i.version IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM report_history AS h WHERE h.binding = a.binding AND h.sequence >= i.sequence
+      )
+  `)
+  const write = createHistoryWriter(db)
+  for (const { binding, received_at: receivedAt, ...report } of latest.all()) {
+    const time = Date.parse(receivedAt)
+    if (!Number.isFinite(time) || new Date(time).toISOString() !== receivedAt) continue
+    try {
+      validateReport(report)
+    } catch (error) {
+      if (error.code !== 'invalid-report') throw error
+      continue
+    }
+    write(binding, report.sequence, receivedAt, report.os, report.version)
+  }
+}
+
+export function createReports(db) {
+  const binding = db.prepare('SELECT binding FROM assignment WHERE id = ? AND site = ? AND generation = ?')
+  const recent = db.prepare(`
+    SELECT h.sequence, h.received_at AS receivedAt, h.os, h.version
+    FROM assignment AS a JOIN report_history AS h ON h.binding = a.binding
+    WHERE a.id = ? AND a.site = ? AND a.generation = ?
+    ORDER BY h.sequence DESC LIMIT ?
+  `)
+  return {
+    binding: (id, site, generation) => binding.get(id, site, generation)?.binding,
+    recent: (id, site, generation) => recent.all(id, site, generation, historyLimit).map(row => ({ ...row })),
+    write: createHistoryWriter(db),
+  }
+}
