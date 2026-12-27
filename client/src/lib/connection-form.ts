@@ -43,7 +43,7 @@ function validSize({ width, height }: ExtensionResolution) {
     && height >= 320 && height <= 8192 && width * height <= 8192 * 4320;
 }
 
-/** 与 airhand_proto::session::valid_virtual_layout 一致。整组共享一块 8K 的像素预算。 */
+/** 与 rete_proto::session::valid_virtual_layout 一致。整组共享一块 8K 的像素预算。 */
 export function validVirtualLayout(monitors: VirtualMonitor[]) {
   return Array.isArray(monitors) && monitors.length <= 4
     && monitors.every(m => m?.settings && validSize(m.settings) && m.settings.follow === false

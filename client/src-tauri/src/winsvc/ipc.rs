@@ -1,7 +1,7 @@
 //! 托盘 ⇄ 系统服务里的被控端：命名管道，每行一条 JSON 消息。
 //!
-//! * 管道名带会话编号（`\\.\pipe\airhand-host-<会话>`），每个会话的托盘只连自己会话里的被控端；
-//!   被控端还会核对连上来的进程是不是同一会话里的这份 Airhand；
+//! * 管道名带会话编号（`\\.\pipe\rete-host-<会话>`），每个会话的托盘只连自己会话里的被控端；
+//!   被控端还会核对连上来的进程是不是同一会话里的这份 Rete；
 //! * 关掉开机自动启动时，托盘的这条连接也是运行被控端的条件（见 [`Listener`]）；
 //! * 只有交互登录的用户（和 SYSTEM、管理员）能连接，而且不能另开同名管道冒充被控端（见 [`PIPE_SDDL`]）；
 //!   托盘还会核对管道的所有者是 SYSTEM（或管理员），普通用户的程序抢先开了同名管道也骗不了托盘；
@@ -62,7 +62,7 @@ pub(super) fn my_session() -> u32 {
 }
 
 fn pipe_name(session: u32) -> String {
-    format!(r"\\.\pipe\airhand-host-{session}")
+    format!(r"\\.\pipe\rete-host-{session}")
 }
 
 /// 被控端 → 托盘
@@ -835,7 +835,7 @@ mod tests {
     use crate::status;
 
     fn pipe() -> String {
-        format!(r"\\.\pipe\airhand-test-{:016x}", rand::random::<u64>())
+        format!(r"\\.\pipe\rete-test-{:016x}", rand::random::<u64>())
     }
 
     fn test_agent(hub: &StatusHub, autostart: bool) -> Agent {
@@ -869,7 +869,7 @@ mod tests {
         .unwrap();
     }
 
-    /// 快速启动恢复了服务，用户没有再打开 Airhand：等不到托盘就退出，不能留下空转的进程。
+    /// 快速启动恢复了服务，用户没有再打开 Rete：等不到托盘就退出，不能留下空转的进程。
     #[tokio::test]
     async fn manual_host_without_a_tray_times_out() {
         let result =

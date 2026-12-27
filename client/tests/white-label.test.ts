@@ -12,10 +12,9 @@ import {
   ensureProfileFeature,
   generateWhiteLabel,
   profileInfoPlistConfig,
-  LEGACY_WHITE_LABEL_CONFIG_ENV,
   profileInfoPlistConfigs,
   quoteWindowsShellArg,
-  readCompatEnv,
+  readBuildEnv,
   resolveBuildProfile,
   shellArgsForPlatform,
   tauriArgs,
@@ -139,39 +138,19 @@ test("white-label env sets plan paths and binds the build profile", () => {
   );
 });
 
-test("build env dual-read prefers RETE_* and falls back to legacy AIRHAND_*", () => {
+test("build env reads RETE_* variables only", () => {
   // unset
-  assert.equal(readCompatEnv({}, "PROFILE"), undefined);
+  assert.equal(readBuildEnv({}, "PROFILE"), undefined);
   assert.equal(WHITE_LABEL_CONFIG_ENV, "RETE_WHITE_LABEL_CONFIG");
-  assert.equal(LEGACY_WHITE_LABEL_CONFIG_ENV, "AIRHAND_WHITE_LABEL_CONFIG");
-  // old-only
-  assert.equal(readCompatEnv({ AIRHAND_PROFILE: "controller" }, "PROFILE"), "controller");
-  assert.equal(readCompatEnv({ AIRHAND_WHITE_LABEL_CONFIG: "/old.json" }, "WHITE_LABEL_CONFIG"), "/old.json");
-  // new-only
-  assert.equal(readCompatEnv({ RETE_PROFILE: "agent" }, "PROFILE"), "agent");
-  assert.equal(readCompatEnv({ RETE_WHITE_LABEL_CONFIG: "/new.json" }, "WHITE_LABEL_CONFIG"), "/new.json");
-  // both: new wins
-  assert.equal(
-    readCompatEnv({ RETE_PROFILE: "agent", AIRHAND_PROFILE: "controller" }, "PROFILE"),
-    "agent",
-  );
-  assert.equal(
-    readCompatEnv({ RETE_WHITE_LABEL_CONFIG: "/new.json", AIRHAND_WHITE_LABEL_CONFIG: "/old.json" }, "WHITE_LABEL_CONFIG"),
-    "/new.json",
-  );
-  // whitespace/empty new falls back to legacy
-  assert.equal(
-    readCompatEnv({ RETE_PROFILE: "   ", AIRHAND_PROFILE: "controller" }, "PROFILE"),
-    "controller",
-  );
-  // legacy-only profile env still resolves through resolveBuildProfile
-  assert.deepEqual(resolveBuildProfile({ args: ["build"], env: { AIRHAND_PROFILE: "agent" } }), {
+  // set
+  assert.equal(readBuildEnv({ RETE_PROFILE: "agent" }, "PROFILE"), "agent");
+  assert.equal(readBuildEnv({ RETE_WHITE_LABEL_CONFIG: "/new.json" }, "WHITE_LABEL_CONFIG"), "/new.json");
+  // whitespace/empty is unset
+  assert.equal(readBuildEnv({ RETE_PROFILE: "   " }, "PROFILE"), undefined);
+  // profile env resolves through resolveBuildProfile
+  assert.deepEqual(resolveBuildProfile({ args: ["build"], env: { RETE_PROFILE: "agent" } }), {
     profile: "agent",
   });
-  assert.deepEqual(
-    resolveBuildProfile({ args: ["build"], env: { RETE_PROFILE: "agent", AIRHAND_PROFILE: "controller" } }),
-    { profile: "agent" },
-  );
 });
 
 test("tauri override is forwarded only to build and dev", () => {

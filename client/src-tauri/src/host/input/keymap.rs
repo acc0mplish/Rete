@@ -1,7 +1,7 @@
 //! W3C `KeyboardEvent.code` → USB HID usage 和兼容路径的 PC/AT Set-1 扫描码。
 //! 两条路径都按物理键，布局和输入法由被控端决定。
 
-use airhand_dock::HidKey;
+use rete_dock::HidKey;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Key {

@@ -133,18 +133,16 @@ mod tests {
 
     #[test]
     fn fixture_public_key_derives_key_id_from_raw_point() {
-        // Public key from .github/scripts/test-update.json; the same vector is
-        // asserted by the publisher signing script tests.
+        // Public key from the canonical update fixture.
         let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../.github/scripts/test-update.json"))
-                .unwrap();
+            serde_json::from_str(include_str!("test-update.json")).unwrap();
         let key = fixture["key"].as_str().unwrap();
         let point = p256_point_from_spki(key).unwrap();
         assert_eq!(point.len(), 65);
         assert_eq!(point[0], 0x04);
         assert_eq!(
             rete_entitlement::hex::encode(key_id_from_point(&point).as_bytes()),
-            "739634a4b02963ce80428bb5c9f186ef"
+            "11b97bad67ca8c846f5f78406691a75d"
         );
     }
 

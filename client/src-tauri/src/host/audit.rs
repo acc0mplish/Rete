@@ -71,9 +71,8 @@ impl HostAuditSink {
     ///
     /// Windows SYSTEM agent processes use the system scope; user-profile
     /// processes (including macOS and Linux hosts) use the user-profile scope.
-    /// Startup runs one-time legacy `airhand` -> `rete` migration and prepares
-    /// storage before any log is opened. A migration or preparation failure is
-    /// retained so risky module sessions fail closed.
+    /// Startup prepares storage before any log is opened. A preparation
+    /// failure is retained so risky module sessions fail closed.
     pub(crate) fn default_host() -> Self {
         Self::from_path_result(ensure_default_host_audit_storage())
     }
@@ -187,9 +186,8 @@ pub(crate) fn default_host_audit_path() -> Result<PathBuf, AuditError> {
     default_audit_path(default_scope())
 }
 
-/// Ensures default host audit storage exists: runs one-time legacy `airhand`
-/// -> `rete` migration when needed and prepares the new storage directory and
-/// log before any host component opens it.
+/// Ensures default host audit storage exists: prepares the storage directory
+/// and log before any host component opens it.
 fn ensure_default_host_audit_storage() -> Result<PathBuf, AuditError> {
     ensure_default_audit_path(default_scope())
 }
@@ -208,8 +206,8 @@ pub(crate) fn default_grant_ledger_path() -> Result<PathBuf, AuditError> {
 
 /// Opens the persistent grant ledger beside the default host audit log.
 ///
-/// Ensures default audit storage first so legacy migration completes before
-/// opening/creating `grants.log` at the new `rete` path.
+/// Ensures default audit storage first before opening/creating `grants.log`
+/// at the `rete` path.
 pub(crate) fn open_default_grant_ledger() -> Result<GrantLedger, AuditError> {
     open_grant_ledger_at(ensure_default_host_audit_storage()?)
 }

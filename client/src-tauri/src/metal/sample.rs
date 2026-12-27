@@ -1,5 +1,5 @@
-//! 把 Airhand 的一帧改成 CoreMedia 的样本。只处理压缩数据，不接触解码后的像素。
-//! 与 ios/Airhand/Controller/VideoDecoder.swift 使用同一套格式。
+//! 把 Rete 的一帧改成 CoreMedia 的样本。只处理压缩数据，不接触解码后的像素。
+//! 与 ios/Rete/Controller/VideoDecoder.swift 使用同一套格式。
 use rete_proto::session::Codec;
 
 /// H.264: SPS/PPS；HEVC: VPS/SPS/PPS；AV1: av1C。后续关键帧参数没变时复用解码器。
@@ -117,7 +117,7 @@ fn av1(sample: &mut Sample, mut data: &[u8]) -> Option<()> {
     Some(())
 }
 
-/// Airhand 的 AV1 编码器输出 Main、8 bit、4:2:0。取第一个 operating point 的级别和 tier。
+/// Rete 的 AV1 编码器输出 Main、8 bit、4:2:0。取第一个 operating point 的级别和 tier。
 fn av1_config(data: &[u8]) -> Option<[u8; 4]> {
     let mut pos = 0;
     let mut bits = |n: usize| -> Option<u32> {

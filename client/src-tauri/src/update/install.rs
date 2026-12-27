@@ -1,16 +1,16 @@
 //! 更新的网络部分（查发布、下载）和各平台怎么装新版本。
 //!
 //! * **Windows**：以被动模式运行安装包（`/P`：有进度条、不问问题）。为所有用户安装的那一份要管理员权限：
-//!   以管理员身份运行（用户账户控制的确认）。安装包先停下这一份 Airhand（旧版本的 `--stop`，托盘也退出），
+//!   以管理员身份运行（用户账户控制的确认）。安装包先停下这一份 Rete（旧版本的 `--stop`，托盘也退出），
 //!   装完再以登录的用户的身份打开托盘（见 `windows/hooks.nsh`）。所以托盘只管启动安装包，之后被它关掉；
-//! * **macOS**：挂载下载的 dmg，把里面的 Airhand.app 复制到现在这个 App 的旁边，两个换一下名字，
+//! * **macOS**：挂载下载的 dmg，把里面的 Rete.app 复制到现在这个 App 的旁边，两个换一下名字，
 //!   退出之后由一个小脚本删掉旧的、打开新的。在普通用户写不了的地方（例如标准账户的"应用程序"文件夹）换不了：
 //!   提示用管理员账户更新，或者手动下载。下载的文件没有"隔离"标记（不是浏览器下载的），新的 App 不会被
 //!   门禁（Gatekeeper）拦下；不过它是 ad-hoc 签名的，换了版本系统就不认之前给的"屏幕与系统录音""辅助功能"权限了，
 //!   要重新允许一次（和手动更新一样）。旧的权限记录在系统设置里还显示为打开、其实不管用，不删掉的话新版本加不进去，
 //!   所以退出之后、打开新的之前清除它们（`tccutil reset All <bundle ID>`，和卸载一样），新版本像第一次安装那样请求权限；
 //! * **Linux**：`pkexec apt-get install <deb>`（系统弹出输入管理员密码的对话框），装好后由小脚本等本进程退出再打开新的。
-//!   只在用 deb 装的（`/usr/bin/airhand`）上这样做。
+//!   只在用 deb 装的（`/usr/bin/rete`）上这样做。
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -26,12 +26,10 @@ use super::{
 
 /// 下载目录的前缀（见 [`download_root`]）
 pub(super) const DIR_PREFIX: &str = "rete-update-";
-/// New and legacy temporary directory prefixes; both are swept on startup.
-const LEGACY_DIR_PREFIX: &str = "airhand-update-";
 /// 安装包不会有这么大：超过了就不是它
 pub(super) const MAX_SIZE: u64 = 512 << 20;
 
-/// 这一份 Airhand 怎么装新版本
+/// 这一份 Rete 怎么装新版本
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     /// 不能自己装（调试构建、不是用安装包装的……）：打开发布页面，手动下载
@@ -45,7 +43,7 @@ pub enum Target {
     /// macOS：换掉这个 App
     #[cfg(target_os = "macos")]
     App(PathBuf),
-    /// Linux：用 deb 装的，这是装好的程序（`/usr/bin/airhand`）
+    /// Linux：用 deb 装的，这是装好的程序（`/usr/bin/rete`）
     #[cfg(target_os = "linux")]
     Deb(PathBuf),
     /// 测试重试流程，不实际运行安装包
@@ -54,7 +52,7 @@ pub enum Target {
 }
 
 impl Target {
-    /// 看看这一份 Airhand 是怎么装的。`service_mode` / `user_install`：Windows 为所有用户 / 仅为当前用户安装（见 `crate::winsvc`）
+    /// 看看这一份 Rete 是怎么装的。`service_mode` / `user_install`：Windows 为所有用户 / 仅为当前用户安装（见 `crate::winsvc`）
     #[cfg_attr(not(windows), allow(unused_variables))]
     pub fn detect(service_mode: bool, user_install: bool) -> Target {
         #[cfg(windows)]
@@ -87,7 +85,7 @@ impl Target {
             let exe = std::env::current_exe().and_then(|p| p.canonicalize());
             match exe {
                 Ok(exe)
-                    if exe == Path::new("/usr/bin/airhand")
+                    if exe == Path::new("/usr/bin/rete")
                         && Path::new("/usr/bin/dpkg").exists() =>
                 {
                     Target::Deb(exe)
@@ -247,23 +245,8 @@ pub(super) fn check_with(
             .read_to_string()
             .map_err(net)
     };
-    // New releases publish the Rete manifest; fall back to the legacy
-    // Airhand manifest filename for releases from before the rename gate.
-    let fetch_legacy = || -> Result<String, UpdateProblem> {
-        let legacy_name = format!("{}-update{}", "Airhand", ".json");
-        let legacy_url = format!(
-            "{proxy}https://github.com/{repo}/releases/download/v{}/{legacy_name}",
-            candidate.version
-        );
-        let resp = agent.get(legacy_url).call().map_err(net)?;
-        read(resp)
-    };
-    let text = match agent.get(url).call() {
-        Ok(resp) if resp.status() == 404 => fetch_legacy()?,
-        Ok(resp) => read(resp)?,
-        Err(ureq::Error::StatusCode(404)) => fetch_legacy()?,
-        Err(e) => return Err(net(e)),
-    };
+    let resp = agent.get(url).call().map_err(net)?;
+    let text = read(resp)?;
     manifest::verify_with(&text, key, repo, &candidate, ASSET_SUFFIX, proxy, brand)
         .map(Some)
         .ok_or(UpdateProblem::Manifest)
@@ -434,20 +417,12 @@ pub(super) fn sweep(target: &Target) {
             }
         }
     };
-    remove(&download_root(), &[DIR_PREFIX, LEGACY_DIR_PREFIX]);
+    remove(&download_root(), &[DIR_PREFIX]);
     #[cfg(target_os = "macos")]
     if let Target::App(app) = target
         && let Some(parent) = app.parent()
     {
-        remove(
-            parent,
-            &[
-                macos::STAGED,
-                macos::OLD,
-                ".Airhand-update-",
-                ".Airhand-old-",
-            ],
-        );
+        remove(parent, &[macos::STAGED, macos::OLD]);
     }
     #[cfg(not(target_os = "macos"))]
     let _ = target;
@@ -555,7 +530,7 @@ mod windows {
     const ERROR_ELEVATION_REQUIRED: u32 = 740;
 
     /// 运行安装包（被动模式），等它结束。`elevate`：以管理员身份运行（为所有用户安装的那一份）。
-    /// 一般等不到结束：安装包停下这一份 Airhand 的时候本进程就退出了
+    /// 一般等不到结束：安装包停下这一份 Rete 的时候本进程就退出了
     pub(super) fn run_installer(file: &Path, elevate: bool) -> Result<Done, UpdateProblem> {
         // ShellExecuteEx 可能用到外壳扩展（COM）
         unsafe {
@@ -664,7 +639,7 @@ mod macos {
         unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
     }
 
-    /// 磁盘映像里的 App，而且确实是 Airhand（bundle ID 对得上）
+    /// 磁盘映像里的 App，而且确实是 Rete（bundle ID 对得上）
     fn find_app(mnt: &Path) -> Result<PathBuf, UpdateProblem> {
         let app = std::fs::read_dir(mnt)
             .map_err(|e| failed("can't read the disk image", e))?
@@ -787,7 +762,7 @@ mod macos {
                 app.join("Contents/Info.plist"),
                 format!(
                     r#"<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>app.airhand.update-test</string>
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>app.rete.update-test</string>
 <key>CFBundleExecutable</key><string>x</string><key>CFBundleShortVersionString</key><string>{marker}</string></dict></plist>"#
                 ),
             )
@@ -809,7 +784,7 @@ mod macos {
         #[test]
         fn ad_hoc_permissions_go_stale_across_versions() {
             let dir =
-                std::env::temp_dir().join(format!("airhand-update-test-{}", std::process::id()));
+                std::env::temp_dir().join(format!("rete-update-test-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             let a = make_app(&dir, "A.app", "1.0", true);
             let b = make_app(&dir, "B.app", "2.0", true);

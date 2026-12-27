@@ -1,6 +1,6 @@
 // 一个会话的麦克风编码（在 Worker 里，见 console-worker.ts）：音频线程（mic-worklet.ts）经端口直接送来 48 kHz
 // 单声道 PCM，每 20 ms 一块；WebCodecs 或 libopus 编成 Opus，打成声音包（media.ts 的 audioPacket）发出去。
-// 带上之前几包的副本、加密、走哪条路是控制端服务的事（见 crates/airhand-link/src/controller/mod.rs 的"麦克风"）。
+// 带上之前几包的副本、加密、走哪条路是控制端服务的事（见 crates/rete-link/src/controller/mod.rs 的"麦克风"）。
 import { AUDIO_FRAME, AUDIO_RATE, audioPacket } from "./media.ts";
 import { OpusStream } from "./opus.ts";
 
@@ -14,7 +14,7 @@ const MIC_CONFIG = {
   opus: { frameDuration: FRAME_US },
 } satisfies AudioEncoderConfig;
 
-/** 一个 Opus 包最多这么大（airhand_proto::media::MAX_OPUS_PACKET 的下限，32 kbps 的包只有一百来字节） */
+/** 一个 Opus 包最多这么大（rete_proto::media::MAX_OPUS_PACKET 的下限，32 kbps 的包只有一百来字节） */
 const MAX_OPUS = 900;
 
 interface Frame {

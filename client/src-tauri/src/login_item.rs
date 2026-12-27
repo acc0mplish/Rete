@@ -1,6 +1,6 @@
 //! macOS：登录时自动启动（登录项）。
 //!
-//! 用 `SMAppService.mainApp`（macOS 13+）把 Airhand.app 自己登记为登录项：出现在"系统设置 → 通用 → 登录项"（有的系统版本叫"登录项与扩展"）
+//! 用 `SMAppService.mainApp`（macOS 13+）把 Rete.app 自己登记为登录项：出现在"系统设置 → 通用 → 登录项"（有的系统版本叫"登录项与扩展"）
 //! 的"登录时打开"里，用户也可以在那里关掉。不写任何文件（系统自己记着），App 挪了位置也照样找得到
 //! （`~/Library/LaunchAgents` 里的 plist 写死了路径，App 一挪就失效，系统还照样显示"已启用"）。
 //!
@@ -8,7 +8,7 @@
 //! * 用户在系统设置里关掉之后，状态变成 `NotFound`（有的系统版本是 `RequiresApproval`），和"从来没登记过"分不出来，
 //!   而这时再 `register()` 会把它**重新打开**（Postgres.app 每次启动都登记一次，用户怎么关都关不掉）。
 //!   所以只在用户打开开关时、以及第一次运行时（默认打开，只做一次，见 `lib.rs`）登记，不会自己再登记；
-//! * 只在"应用程序"文件夹（/Applications、~/Applications）里的 Airhand.app 上做：直接运行可执行文件（开发时）
+//! * 只在"应用程序"文件夹（/Applications、~/Applications）里的 Rete.app 上做：直接运行可执行文件（开发时）
 //!   没有 App 可登记；从下载目录、磁盘映像里直接打开的 App，系统会把它挪到一个临时位置运行（App Translocation），
 //!   登记了下次也找不到。
 //!
@@ -38,7 +38,7 @@ pub enum State {
     NeedsApproval,
 }
 
-/// 本程序所在的 App 包（`…/Airhand.app`）。直接运行可执行文件时（开发时）为 `None`：没有这个功能
+/// 本程序所在的 App 包（`…/Rete.app`）。直接运行可执行文件时（开发时）为 `None`：没有这个功能
 pub fn bundle() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     bundle_of(&exe.canonicalize().unwrap_or(exe))
@@ -110,7 +110,7 @@ fn status() -> SMAppServiceStatus {
     unsafe { SMAppService::mainAppService().status() }
 }
 
-/// `…/Rete.app/Contents/MacOS/airhand` → `…/Rete.app`
+/// `…/Rete.app/Contents/MacOS/rete` → `…/Rete.app`
 fn bundle_of(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent()?;
     let contents = macos.parent()?;
@@ -165,14 +165,14 @@ mod tests {
     fn finds_the_bundle() {
         let p = |s: &str| bundle_of(Path::new(s));
         assert_eq!(
-            p("/Applications/Rete.app/Contents/MacOS/airhand"),
+            p("/Applications/Rete.app/Contents/MacOS/rete"),
             Some(PathBuf::from("/Applications/Rete.app"))
         );
         // 开发时直接运行的可执行文件
-        assert_eq!(p("/Users/me/airhand/target/release/airhand"), None);
-        assert_eq!(p("/Applications/Rete/Contents/MacOS/airhand"), None);
-        assert_eq!(p("/x/Rete.app/Contents/Resources/airhand"), None);
-        assert_eq!(p("airhand"), None);
+        assert_eq!(p("/Users/me/rete/target/release/rete"), None);
+        assert_eq!(p("/Applications/Rete/Contents/MacOS/rete"), None);
+        assert_eq!(p("/x/Rete.app/Contents/Resources/rete"), None);
+        assert_eq!(p("rete"), None);
     }
 
     #[test]

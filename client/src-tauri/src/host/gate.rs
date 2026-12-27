@@ -1,8 +1,8 @@
-//! 被控端的端到端身份和授权（协议见 `airhand_proto::handshake`）：本机的身份密钥、配对码、配对过的控制端。
+//! 被控端的端到端身份和授权（协议见 `rete_proto::handshake`）：本机的身份密钥、配对码、配对过的控制端。
 //!
 //! * 都保存在 config.toml 里（`[host]`、`[[paired]]`，见 [`crate::config`]），身份密钥和配对码加密保存；
 //! * 配对的规则（没配对过的都要配对码、连错几次暂停、换码之后旧握手作废）和 Android 共用，在
-//!   [`airhand_link::host::pairing`]；这里只管保存到哪里、托盘里显示什么；
+//!   [`rete_link::host::pairing`]；这里只管保存到哪里、托盘里显示什么；
 //! * 更换控制码时配对码也换一个、配对过的控制端全部忘掉（见 [`DesktopGate::reset`]）。
 
 use std::path::Path;

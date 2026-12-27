@@ -12,7 +12,7 @@ import {
   profileRouteModuleIds,
 } from "./src/modules/build-profile.ts";
 import { MODULE_ROUTE_CATALOG } from "./src/modules/route-catalog.ts";
-import { buildBrandingForVite, readCompatEnv } from "./scripts/white-label.mjs";
+import { buildBrandingForVite, readBuildEnv } from "./scripts/white-label.mjs";
 
 // Tauri's build hook sets TAURI_ENV_PLATFORM. Desktop builds must not carry
 // console.web-owned frontend modules (platforms.local = ["Web"]); the web
@@ -21,11 +21,11 @@ const desktop = !!process.env.TAURI_ENV_PLATFORM;
 
 // White-label builds emit one validated plan before Vite runs. Base builds
 // leave the plan unset and keep the base branding fallback.
-const whiteLabelPlanPath = readCompatEnv(process.env, "WHITE_LABEL_PLAN");
+const whiteLabelPlanPath = readBuildEnv(process.env, "WHITE_LABEL_PLAN");
 const whiteLabelBranding = whiteLabelPlanPath
   ? buildBrandingForVite(
       JSON.parse(readFileSync(whiteLabelPlanPath, "utf8")),
-      readCompatEnv(process.env, "WHITE_LABEL_ASSETS_DIR") ?? path.join(path.dirname(whiteLabelPlanPath), "assets"),
+      readBuildEnv(process.env, "WHITE_LABEL_ASSETS_DIR") ?? path.join(path.dirname(whiteLabelPlanPath), "assets"),
     )
   : null;
 
@@ -264,7 +264,7 @@ export default defineConfig({
     "import.meta.env.RETE_DESKTOP": desktop,
     ...(whiteLabelBranding ? { __RETE_BRANDING__: JSON.stringify(whiteLabelBranding) } : {}),
   },
-  // 相对路径：网页版放在反向代理的子路径下（例如 https://example.com/airhand/）也能用
+  // 相对路径：网页版放在反向代理的子路径下（例如 https://example.com/rete/）也能用
   base: "./",
   clearScreen: false,
   server: {
@@ -272,7 +272,7 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
     watch: { ignored: ["**/src-tauri/**"] },
-    // 在浏览器里打开开发服务器 = 网页版：WebSocket 转给本机运行的 airhand-web（见 README"开发"一节）
+    // 在浏览器里打开开发服务器 = 网页版：WebSocket 转给本机运行的 rete-web（见 README"开发"一节）
     proxy: { "/ws": { target: "http://127.0.0.1:8080", ws: true } },
   },
   build: {

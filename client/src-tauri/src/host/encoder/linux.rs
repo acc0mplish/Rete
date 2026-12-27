@@ -2287,7 +2287,7 @@ mod tests {
     //
     // 实机测试默认不跑（`#[ignore]`，和仓库里其他依赖环境的测试一样），在有显卡的机器上这样跑：
     //   RETE_REQUIRE_HW_TEST=1 cargo test --lib host::encoder::linux -- --ignored --nocapture
-    // 设了 AIRHAND_REQUIRE_HW_TEST=1 时找不到硬件算失败，不跳过；解码校验要装 ffmpeg。
+    // 设了 RETE_REQUIRE_HW_TEST=1 时找不到硬件算失败，不跳过；解码校验要装 ffmpeg。
 
     fn require_hw() -> bool {
         crate::env_compat::var("REQUIRE_HW_TEST")

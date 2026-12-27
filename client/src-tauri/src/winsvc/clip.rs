@@ -1,4 +1,4 @@
-//! 剪贴板里的文件（见 `airhand_link::files`、[`crate::clipfiles`]）在 Windows 服务里：被控端是 SYSTEM，交给托盘做。
+//! 剪贴板里的文件（见 `rete_link::files`、[`crate::clipfiles`]）在 Windows 服务里：被控端是 SYSTEM，交给托盘做。
 //!
 //! * 控制端复制的文件要放进剪贴板，成为资源管理器（登录的用户）粘贴得了的虚拟文件：SYSTEM 进程里的数据对象
 //!   资源管理器调不了，所以由托盘放（[`place`]），托盘粘贴时经管道向被控端列目录、读文件（被控端再向控制端取）；
@@ -7,7 +7,7 @@
 //! * 剪贴板里复制了哪些文件也请托盘读（[`copied_files`]）：资源管理器复制的文件 SYSTEM 进程在剪贴板里看不到
 //!   （文字看得到，`CF_HDROP` 这些格式看不到），自己读的话本机复制的文件永远公告不出去。
 //!
-//! 管道 `\\.\pipe\airhand-clip-<会话>`，安全设置和 [`super::ipc`] 的一样（只有交互登录的用户能连、不能冒充被控端，
+//! 管道 `\\.\pipe\rete-clip-<会话>`，安全设置和 [`super::ipc`] 的一样（只有交互登录的用户能连、不能冒充被控端，
 //! 托盘核对管道的所有者）。被控端是服务端，同一时刻只认最近连上的那个托盘。每条消息是
 //! `u32 JSON 长度 | u32 数据长度 | JSON | 数据`（数据是文件的内容）。请求带编号（`req`），回答带同一个编号。
 //! 没有托盘（没人登录、托盘退出了）时：控制端复制的文件不放，本机复制的文件不公告。
@@ -45,7 +45,7 @@ const COPIED_WAIT: Duration = Duration::from_secs(35);
 const KEEP_OFFERS: usize = 4;
 
 fn pipe_name(session: u32) -> String {
-    format!(r"\\.\pipe\airhand-clip-{session}")
+    format!(r"\\.\pipe\rete-clip-{session}")
 }
 
 /// 管道上的消息（见模块说明）
@@ -973,7 +973,7 @@ mod tests {
     /// 托盘读本机的文件、被控端经它公告：经过管道（这里是内存里的一对）读出来的和文件一样
     #[tokio::test]
     async fn the_tray_reads_local_files_for_the_host() {
-        let dir = std::env::temp_dir().join(format!("airhand-clip-pipe-{}", rand::random::<u32>()));
+        let dir = std::env::temp_dir().join(format!("rete-clip-pipe-{}", rand::random::<u32>()));
         std::fs::create_dir_all(dir.join("d")).unwrap();
         let data: Vec<u8> = (0..3_000_000u32).map(|i| (i % 253) as u8).collect();
         std::fs::write(dir.join("d").join("big"), &data).unwrap();
@@ -1027,7 +1027,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]
     async fn the_tray_tells_the_host_which_files_are_copied() {
-        let dir = std::env::temp_dir().join(format!("airhand-copied-{}", rand::random::<u32>()));
+        let dir = std::env::temp_dir().join(format!("rete-copied-{}", rand::random::<u32>()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("复制的.txt");
         std::fs::write(&file, b"x").unwrap();

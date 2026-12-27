@@ -1,4 +1,4 @@
-/* Airhand · 浅色 / 深色两套外观
+/* Rete · 浅色 / 深色两套外观
  *
  * 颜色全是下面的变量：<html data-theme="light|dark"> 决定用哪一套（由 src/lib/theme.ts 设置，跟随系统时是系统现在的）。
  * <meta name="color-scheme"> 映射到 color-scheme，滚动条、输入框这些浏览器画的部分跟着变。

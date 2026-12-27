@@ -20,8 +20,8 @@
 //!   重连（见 `ending::local_input`；回调里只记一下，监听的线程每 [`TICK`] 看一眼）；
 //! * 补屏的虚拟显示器（见 [`super::mac`]）不用调黑、不用盖：本机的人看不到它。
 //!
-//! 两个线程：事件监听在 `airhand-privacy-input` 的 run loop 上，这个线程不做别的（注入的输入也要经过监听，
-//! 和 WindowServer 打交道慢了会耽误它）；`airhand-privacy-screens` 每 [`TICK`] 看一次 gamma 表、显示器有没有变化，
+//! 两个线程：事件监听在 `rete-privacy-input` 的 run loop 上，这个线程不做别的（注入的输入也要经过监听，
+//! 和 WindowServer 打交道慢了会耽误它）；`rete-privacy-screens` 每 [`TICK`] 看一次 gamma 表、显示器有没有变化，
 //! 每 [`COVER_REFRESH`] 请主线程把黑窗口放回最前面。关掉时先放开键盘鼠标，再恢复 gamma 表
 //! （`CGDisplayRestoreColorSyncSettings`：所有显示器按 ColorSync 的设置恢复），最后撤掉黑窗口。
 

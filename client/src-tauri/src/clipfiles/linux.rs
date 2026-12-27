@@ -1,8 +1,8 @@
 //! Linux：对方复制的文件放在一个 FUSE 文件系统里，剪贴板里放它们的路径（见 [`super`]）。**读到哪里才向对方取到哪里**。
 //!
-//! * 文件系统挂在 `$XDG_RUNTIME_DIR/airhand-clip/<进程号>`（只读，只有本用户能看），每个公告一个子目录
+//! * 文件系统挂在 `$XDG_RUNTIME_DIR/rete-clip/<进程号>`（只读，只有本用户能看），每个公告一个子目录
 //!   （按 [`Source::key`]），下面是对方选中的那几项。列目录时才向对方列（一层），读文件时才向对方取，
-//!   文件管理器自己显示进度、可以取消。文件夹里指向文件夹外面的链接不呈现（见 `airhand_proto::files` 的"链接"）；
+//!   文件管理器自己显示进度、可以取消。文件夹里指向文件夹外面的链接不呈现（见 `rete_proto::files` 的"链接"）；
 //! * 剪贴板（X11 的 CLIPBOARD，Wayland 的程序经 XWayland 也看得到）由一个专门的线程拥有，提供
 //!   `text/uri-list`（KDE、GTK4）、`x-special/gnome-copied-files`（GNOME、Xfce、MATE 的文件管理器）和路径文本；
 //! * 退出时卸载（[`shutdown`]：挂载放在静态变量里，进程退出时不会自己卸，FUSE 的守护进程没了挂载点还在，
@@ -369,7 +369,7 @@ fn base() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join("airhand-clip")
+        .join("rete-clip")
 }
 
 /// 本程序上次没退干净留下的挂载点：进程已经不在了的卸掉、删掉
@@ -462,7 +462,7 @@ fn mount_at(base: &Path) -> Option<Mounted> {
     // 不用 AutoUnmount：fuser 会为它加上 allow_other，要 /etc/fuse.conf 里开了 user_allow_other 才挂得上
     let options = [
         MountOption::RO,
-        MountOption::FSName("airhand".into()),
+        MountOption::FSName("rete".into()),
         MountOption::NoDev,
         MountOption::NoSuid,
         MountOption::NoExec,
@@ -900,7 +900,7 @@ mod tests {
     #[ignore]
     fn unmounts_and_removes_the_mount_point() {
         let base =
-            std::env::temp_dir().join(format!("airhand-clip-unmount-{}", std::process::id()));
+            std::env::temp_dir().join(format!("rete-clip-unmount-{}", std::process::id()));
         let m = mount_at(&base).expect("FUSE");
         let mounted = || {
             std::fs::read_to_string("/proc/self/mounts")
@@ -918,7 +918,7 @@ mod tests {
     /// 上次没退干净留下的挂载点：进程不在了的删掉，还在的（自己的）不动；都删完了上一层也删掉
     #[test]
     fn sweeps_only_mount_points_of_dead_processes() {
-        let base = std::env::temp_dir().join(format!("airhand-clip-sweep-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("rete-clip-sweep-{}", std::process::id()));
         // u32::MAX 不会是进程号（Linux 的进程号最大 2^22）
         let dead = base.join(u32::MAX.to_string());
         let alive = base.join(std::process::id().to_string());

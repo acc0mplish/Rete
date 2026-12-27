@@ -2,7 +2,7 @@
 
 随 Windows 安装包带着的虚拟显示器驱动：关屏补屏、多块虚拟屏、无线扩展屏和物理屏幕隔离都靠它，隐私屏保不需要它
 （见 `src/host/virtual_display/`）。安装包把这几个文件放进安装目录的 `vdd\`，为所有用户安装时问用户要不要装，
-装的时候运行 `airhand.exe --install-vdd`（见 `windows/hooks.nsh`）。
+装的时候运行 `rete.exe --install-vdd`（见 `windows/hooks.nsh`）。
 
 | 文件 | 说明 |
 |---|---|
@@ -35,6 +35,6 @@ signtool verify /pa /c "$env:TEMP\vdd\MttVDD.cat" "$env:TEMP\vdd\MttVDD.dll" "$e
 Copy-Item "$env:TEMP\vdd\MttVDD.inf", "$env:TEMP\vdd\MttVDD.cat", "$env:TEMP\vdd\MttVDD.dll" .
 ```
 
-新版本的设置文件格式（`vdd_settings.xml`，Airhand 每次启用前自己写，见 `src/host/virtual_display/device.rs`）、
+新版本的设置文件格式（`vdd_settings.xml`，Rete 每次启用前自己写，见 `src/host/virtual_display/device.rs`）、
 硬件 ID（`Root\MttVDD`）、注册表里设置文件的位置（`HKLM\SOFTWARE\MikeTheTech\VirtualDisplayDriver` 的 `VDDPATH`）
 变了的话要跟着改。

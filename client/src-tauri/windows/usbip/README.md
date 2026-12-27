@@ -1,7 +1,7 @@
 # 虚拟 USB 设备的驱动（usbip-win2）
 
 Windows 被控端用 usbip-win2 插上虚拟 USB 键鼠、手柄和麦克风（见 `src/host/input/windows.rs`、`src/host/gamepad.rs`、`src/host/mic/usb.rs` 和
-[airhand-dock](https://github.com/sqlpxc/airhand-dock)）。Windows 安装包带着它的安装程序，安装时问用户要不要装
+[rete-dock](https://github.com/sqlpxc/rete-dock)）。Windows 安装包带着它的安装程序，安装时问用户要不要装
 （见 `windows/hooks.nsh`），用户不用自己去下载。没装驱动时键鼠仍能用，自动走 `SendInput`。
 
 | 文件 | 说明 |
@@ -14,7 +14,7 @@ Windows 被控端用 usbip-win2 插上虚拟 USB 键鼠、手柄和麦克风（�
 - 版本：0.9.8.1 发布里的 `USBip-0.9.8.1-x64.exe`（Inno Setup 安装程序，约 25 MB，里面带着 VC++ 运行库）
 - SHA-256：`38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a`
 - 签名：安装程序是 OSSign 签的（Cloudyne Systems (Scheibling Consulting AB)），里面的驱动有微软的签名（WHLK / attestation），
-  安装时 Windows 不会问是否信任发布者。只带 x64 的：Airhand 的 Windows 版只有 x64
+  安装时 Windows 不会问是否信任发布者。只带 x64 的：Rete 的 Windows 版只有 x64
 
 ## 安装包怎么用它
 
@@ -24,8 +24,8 @@ Windows 被控端用 usbip-win2 插上虚拟 USB 键鼠、手柄和麦克风（�
 - 装的时候把它解压到临时目录，运行
   `usbip-win2-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /COMPONENTS=main,client`：
   只装驱动和命令行工具（不装图形界面、SDK、调试符号），不重启。它装的时候所有 USB 设备会断开一下再恢复；
-  它自己说装完要重启，Airhand 不替用户重启
-- 已经装了（不管是谁装的、哪个版本）就不动它。卸载 Airhand 时也不动：它是单独的程序，在"设置 → 应用"里卸载
+  它自己说装完要重启，Rete 不替用户重启
+- 已经装了（不管是谁装的、哪个版本）就不动它。卸载 Rete 时也不动：它是单独的程序，在"设置 → 应用"里卸载
 - 打包时没有 `usbip-win2-setup.exe`（例如本机构建时下载不了）：安装包不带它，安装时也不问
 
 ## 更新
@@ -38,4 +38,4 @@ Windows 被控端用 usbip-win2 插上虚拟 USB 键鼠、手柄和麦克风（�
 2. 改 `client/scripts/fetch-usbip-win2.mjs` 里的 `VERSION` 和 `SHA256`，运行一次 `node scripts/fetch-usbip-win2.mjs`（在 `client/` 里）
 3. 看一下新版本的 `userspace/innosetup/setup.iss`：组件名（`main`、`client`）、命令行参数、AppId（卸载信息的键名）变了的话
    跟着改 `hooks.nsh`；许可证变了的话替换 `LICENSE.txt`
-4. airhand-dock 要认得新版本的驱动接口（它的 README 里有支持的版本；认不得时会退回调用 `usbip.exe`）
+4. rete-dock 要认得新版本的驱动接口（它的 README 里有支持的版本；认不得时会退回调用 `usbip.exe`）

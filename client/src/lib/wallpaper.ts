@@ -19,7 +19,7 @@ export function desktopWallpaper(data: ArrayBuffer): Wallpaper {
 /** 网页版继续使用原来的 IndexedDB，切回内置背景即覆盖照片。 */
 export async function browserWallpaper(next?: Wallpaper): Promise<Wallpaper> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("airhand.appearance", 1);
+    const request = indexedDB.open("rete.appearance", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("wallpaper");
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);

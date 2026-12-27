@@ -107,7 +107,7 @@ const HZ: f64 = 60.0;
 /// 虚拟显示器的身份（"AH"、"vd"）：一直一样，macOS 按它记住排列和窗口的位置
 const VENDOR: u32 = 0x4148;
 const PRODUCT: u32 = 0x7664;
-/// 测试建的用另一个序列号：同一个身份只能有一块（本机的 Airhand 正预备着时会被拒绝），也不动
+/// 测试建的用另一个序列号：同一个身份只能有一块（本机的 Rete 正预备着时会被拒绝），也不动
 /// macOS 给真的那块记着的排列
 const SERIAL: u32 = if cfg!(test) { 0x7e57 } else { 1 };
 /// 看、换虚拟显示器的模式的子进程最多等这么久（实测 0.4 秒左右）
@@ -115,7 +115,7 @@ const HELPER_WAIT: Duration = Duration::from_secs(5);
 /// 子进程的命令行参数（见 [`cli`]）
 const MODE_ARG: &str = "--virtual-display-mode";
 /// 子进程报告模式的那一行的开头（见 [`report`]）
-const REPORT: &str = "airhand-virtual-display-mode";
+const REPORT: &str = "rete-virtual-display-mode";
 
 unsafe extern "C" {
     fn ah_vd_supported() -> c_int;
@@ -395,7 +395,7 @@ impl VirtualDisplay {
                 VENDOR,
                 PRODUCT,
                 SERIAL,
-                c"Airhand".as_ptr(),
+                c"Rete".as_ptr(),
                 &mut id,
                 error.as_mut_ptr(),
                 error.len(),
@@ -424,7 +424,7 @@ impl Drop for VirtualDisplay {
     }
 }
 
-/// `airhand --virtual-display-mode <显示器编号> <点数宽> <高> <像素宽> <高>`：被控端起的子进程（见 [`check_mode`]、
+/// `rete --virtual-display-mode <显示器编号> <点数宽> <高> <像素宽> <高>`：被控端起的子进程（见 [`check_mode`]、
 /// 模块说明），看这块显示器现在的模式，不是这个就换成它、让系统记住，报告之前、之后的模式（[`report`]）。不是这个
 /// 命令行时为 `None`，否则是退出码
 pub(super) fn cli() -> Option<i32> {

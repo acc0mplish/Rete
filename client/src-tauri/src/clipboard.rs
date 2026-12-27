@@ -1,4 +1,4 @@
-//! 剪贴板双向同步（被控端与控制端共用）：文本、图片，以及复制的文件（只发清单，粘贴时才传，见 `airhand_link::files`）。
+//! 剪贴板双向同步（被控端与控制端共用）：文本、图片，以及复制的文件（只发清单，粘贴时才传，见 `rete_link::files`）。
 //!
 //! * 检测到变化后才读取内容：Windows 用 `GetClipboardSequenceNumber`，Linux 用 XFIXES 的
 //!   选择所有者变化通知，macOS 用 `NSPasteboard.changeCount`（都不需要读取内容，几乎零开销）；
@@ -524,7 +524,7 @@ impl ClipSync {
     }
 }
 
-/// 控制端会话用它同步本机剪贴板（见 `airhand_link::controller::Frontend::Desktop`）
+/// 控制端会话用它同步本机剪贴板（见 `rete_link::controller::Frontend::Desktop`）
 impl rete_link::controller::ClipboardSync for ClipSync {
     fn reset(&mut self) {
         *self = Self::new();

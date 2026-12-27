@@ -1,10 +1,10 @@
 //! 显示设置（Windows 的 CCD：`QueryDisplayConfig` / `SetDisplayConfig`）：哪些显示器是虚拟的、哪些在桌面上，
 //! 只留虚拟显示器（防窥），按 Windows 记着的设置恢复。
 //!
-//! * 认虚拟显示器先看显卡：多数电脑上虚拟显示器的"显卡"就是 Airhand 建的那个设备，它的设备路径里有设备的实例 ID
-//!   （`\\?\ROOT#AIRHANDVIRTUALDISPLAY#0000#{...}`）。有的电脑上看显卡认不出来（#50：核显停用、内屏接在 NVIDIA 上
+//! * 认虚拟显示器先看显卡：多数电脑上虚拟显示器的"显卡"就是 Rete 建的那个设备，它的设备路径里有设备的实例 ID
+//!   （`\\?\ROOT#RETEVIRTUALDISPLAY#0000#{...}`）。有的电脑上看显卡认不出来（#50：核显停用、内屏接在 NVIDIA 上
 //!   的笔记本，虚拟显示器和内屏列在同一块显卡下），再一个个输出看显示器：显示器的设备节点挂在报告它的显卡下面，
-//!   虚拟显示器的就挂在 Airhand 建的设备下面（见 [`monitor`]）；
+//!   虚拟显示器的就挂在 Rete 建的设备下面（见 [`monitor`]）；
 //! * 改设置一律不存进 Windows 的显示设置数据库（不带 `SDC_SAVE_TO_DATABASE`）：Windows 按"接着哪些显示器"记着
 //!   各自的设置，存进去的话，下次接着同样的显示器时它自己就会套用"本机的显示器不在桌面上"——开机就黑屏。
 //!   恢复时用的正是这个数据库（`SDC_USE_DATABASE_CURRENT`）；
@@ -103,7 +103,7 @@ fn source_name(adapter: LUID, id: u32) -> Option<String> {
 /// 接在一个输出上的显示器（见 [`monitor`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Monitor {
-    /// Airhand 的虚拟显示器：设备节点挂在 Airhand 建的设备下面
+    /// Rete 的虚拟显示器：设备节点挂在 Rete 建的设备下面
     Rete,
     /// 别的显示器，设备节点在
     Other,
@@ -116,9 +116,9 @@ enum Monitor {
 /// 认得出哪些输出接着虚拟显示器、显示器还在不在。每次查询显示设置用一个新的：每块显卡、每个输出只问一次
 /// （同一个输出在好几条路径上：每个源配每个输出），记下的只对这次查到的有效
 struct Displays {
-    /// Airhand 建的设备的设备节点（不在时为 `None`）
+    /// Rete 建的设备的设备节点（不在时为 `None`）
     rete_node: Option<u32>,
-    /// 按 LUID：这块显卡就是 Airhand 建的设备
+    /// 按 LUID：这块显卡就是 Rete 建的设备
     adapters: HashMap<i64, bool>,
     /// 按输出：接着的显示器
     monitors: HashMap<Target, Monitor>,
@@ -141,7 +141,7 @@ impl Displays {
             .or_insert_with(|| monitor(p.targetInfo.adapterId, p.targetInfo.id, self.rete_node))
     }
 
-    /// 这条路径的输出接着虚拟显示器：显卡就是 Airhand 建的设备，或者显示器挂在它下面（见模块说明）
+    /// 这条路径的输出接着虚拟显示器：显卡就是 Rete 建的设备，或者显示器挂在它下面（见模块说明）
     fn is_virtual(&mut self, p: &DISPLAYCONFIG_PATH_INFO) -> bool {
         let adapter = p.targetInfo.adapterId;
         let dedicated = *self.adapters.entry(luid_key(adapter)).or_insert_with(|| {
@@ -188,7 +188,7 @@ fn monitor_path(adapter: LUID, id: u32) -> Option<String> {
     (r == 0).then(|| wide_str(&name.monitorDevicePath))
 }
 
-/// 接在这个输出上的显示器：是不是 Airhand 的虚拟显示器（设备节点的父节点是 `airhand_node`），还在不在。
+/// 接在这个输出上的显示器：是不是 Rete 的虚拟显示器（设备节点的父节点是 `rete_node`），还在不在。
 ///
 /// 拔掉最后一个显示器时 Windows 可能什么都不改（实测：合着盖的笔记本拔掉接在 NVIDIA 上的 HDMI）：那条路径照样
 /// 在桌面上，`targetAvailable` 照样是真的，名字也照样查得到，DXGI 也还列着它，只是再也没有新画面。这时显示器的
@@ -888,7 +888,7 @@ pub(super) fn virtual_name() -> Option<String> {
     virtual_source().map(|(name, ..)| name.trim_start_matches(r"\\.\").to_string())
 }
 
-/// 每次写入前重新识别 Airhand 的活动源。不能按“第一个显示器”或缓存的
+/// 每次写入前重新识别 Rete 的活动源。不能按“第一个显示器”或缓存的
 /// DISPLAY 编号设置；拓扑变化时它可能已经属于本机，镜像源也不能改。
 fn independent_source() -> Result<(DISPLAYCONFIG_PATH_SOURCE_INFO, DISPLAYCONFIG_SOURCE_MODE)> {
     let cfg = query(QDC_ONLY_ACTIVE_PATHS)?;
@@ -1179,7 +1179,7 @@ mod tests {
         );
     }
 
-    /// 虚拟显示器和本机的显示器在同一块显卡下（显卡不是 Airhand 建的设备）：一个个输出各认各的
+    /// 虚拟显示器和本机的显示器在同一块显卡下（显卡不是 Rete 建的设备）：一个个输出各认各的
     #[test]
     fn virtual_and_physical_targets_on_the_same_gpu() {
         let mut panel = DISPLAYCONFIG_PATH_INFO::default();

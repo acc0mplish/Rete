@@ -7,7 +7,7 @@
 #   bash client/scripts/linux-test.sh
 #
 # 需要：Xvfb（xvfb 包）、Node.js 20+，以及 README"构建客户端"一节里的 Linux 依赖。
-# 在 WSL 里使用时，建议先把仓库复制到 WSL 自己的磁盘上（例如 ~/airhand）再运行，/mnt 下编译很慢。
+# 在 WSL 里使用时，建议先把仓库复制到 WSL 自己的磁盘上（例如 ~/rete）再运行，/mnt 下编译很慢。
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)

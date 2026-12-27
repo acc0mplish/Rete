@@ -993,7 +993,7 @@ test("选路偏好保存在控制端，未知值回退到自动", () => {
     load().setRoute(policy);
     assert.equal(load().get().route, policy);
   }
-  prefs.set("airhand.route", "invalid");
+  prefs.set("rete.route", "invalid");
   assert.equal(load().get().route, "auto");
 });
 
@@ -1070,7 +1070,7 @@ test("只有 Windows 桌面版默认全屏时自行绘制光标，尊重配置�
   assert.equal(desktop("win").get().softwareCursor, "fullscreen");
   assert.equal(desktop("mac").get().softwareCursor, false);
   assert.equal(desktop("linux").get().softwareCursor, false);
-  prefs.set("airhand.softwareCursor", "1");
+  prefs.set("rete.softwareCursor", "1");
   assert.equal(web().get().softwareCursor, true);
   assert.equal(desktop("win").get().softwareCursor, "fullscreen");
   assert.equal(desktop("win", false).get().softwareCursor, false);

@@ -377,7 +377,7 @@ async fn request(
 }
 
 fn token() -> Variant {
-    format!("airhand_{:016x}", rand::random::<u64>()).to_variant()
+    format!("rete_{:016x}", rand::random::<u64>()).to_variant()
 }
 
 async fn run(

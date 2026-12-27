@@ -172,7 +172,7 @@ test("问题文字：版本不兼容按版本号提示更新哪一方，技术�
   const before = getLang();
   try {
     setLang("zh");
-    assert.match(t("problem.incompatible", { server: 3, client: 2 }), /请更新 Airhand/);
+    assert.match(t("problem.incompatible", { server: 3, client: 2 }), /请更新 Rete/);
     assert.match(t("problem.incompatible", { server: 1, client: 2 }), /请更新服务器/);
     assert.equal(t("notice.captureFailed", { detail: "AcquireNextFrame: 0x887A0026" }), "对方电脑的屏幕采集失败，正在重试：AcquireNextFrame: 0x887A0026");
     setLang("en");

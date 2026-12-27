@@ -23,7 +23,7 @@ pub(crate) fn supported() -> bool {
 }
 
 fn image_path() -> Option<PathBuf> {
-    Some(config::path()?.with_file_name("airhand-privacy.png"))
+    Some(config::path()?.with_file_name("rete-privacy.png"))
 }
 
 pub(super) fn has_image() -> bool {
@@ -144,7 +144,7 @@ mod tests {
     #[test]
     fn image_is_local_validated_and_replaceable() {
         let path =
-            std::env::temp_dir().join(format!("airhand-privacy-{}.png", rand::random::<u64>()));
+            std::env::temp_dir().join(format!("rete-privacy-{}.png", rand::random::<u64>()));
         let mut png = Vec::new();
         let mut encoder = png::Encoder::new(&mut png, 1, 1);
         encoder.set_color(png::ColorType::Rgba);

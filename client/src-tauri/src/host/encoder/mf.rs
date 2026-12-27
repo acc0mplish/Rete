@@ -591,7 +591,7 @@ fn nv12_texture(device: &ID3D11Device, w: u32, h: u32) -> Result<ID3D11Texture2D
 
 // ───────────────────────────── 编码器 ─────────────────────────────
 
-/// 长期参考帧要几个槽位（见 `airhand_link::refs`）：一个是控制端确认收到了的，另一个轮流标最近的帧
+/// 长期参考帧要几个槽位（见 `rete_link::refs`）：一个是控制端确认收到了的，另一个轮流标最近的帧
 const LTR_SLOTS: u8 = 2;
 
 pub struct MfEncoder {
@@ -753,7 +753,7 @@ impl MfEncoder {
                 set(&CODECAPI_AVEncMPVGOPSize, VARIANT::from(fps as u32 * 600));
                 // 偏向速度（0=速度 100=质量）
                 set(&CODECAPI_AVEncCommonQualityVsSpeed, VARIANT::from(60u32));
-                // 长期参考帧（丢了帧时从控制端确认收到的那一帧接着编，不用编关键帧，见 airhand_link::refs）：
+                // 长期参考帧（丢了帧时从控制端确认收到的那一帧接着编，不用编关键帧，见 rete_link::refs）：
                 // 静态属性，要在设置媒体类型之前。低 16 位是槽位数，高 16 位是信任模式（1：一直可用，直到用
                 // CODECAPI_AVEncVideoUseLTRFrame 说明只用哪些）。编码器真的支持与否看输出（见下面的冒烟测试）。
                 // 只用在信得过的地方（见 ltr_trusted）
@@ -1495,7 +1495,7 @@ mod tests {
 
     /// ffmpeg 严格模式（`-err_detect explode`：码流有一点问题就报错）解出来的每一帧的 MD5。没装 ffmpeg 时为 `None`
     fn ffmpeg_md5(codec: Codec, stream: &[u8], tag: &str) -> Option<Vec<String>> {
-        let path = std::env::temp_dir().join(format!("airhand-{}-{tag}.bin", std::process::id()));
+        let path = std::env::temp_dir().join(format!("rete-{}-{tag}.bin", std::process::id()));
         std::fs::write(&path, stream).unwrap();
         let format = match codec {
             Codec::H265 => "hevc",

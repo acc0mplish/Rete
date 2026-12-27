@@ -13,7 +13,7 @@
 // * 页面：控制端的声音输出被改接到静音的 AnalyserNode（同机测试时不会形成回声环路），
 //   声音的播放时刻 = 分析器看到短音的音频时间，经 getOutputTimestamp 换算为本地时间；
 // * Worker：每次画完一帧读一个像素（看闪白）、解码后的声音（核对出声时刻）、音画同步收到的声音时钟、
-//   每帧送去解码时比计划晚了多少（开发构建里 Worker 的 self.__airhand.views 就是各会话的画面）。
+//   每帧送去解码时比计划晚了多少（开发构建里 Worker 的 self.__rete.views 就是各会话的画面）。
 //   Worker 的 performance.now() 从它自己创建时算起：都记成绝对时间（performance.timeOrigin + now），最后换到页面的时基。
 import { spawn } from "node:child_process";
 

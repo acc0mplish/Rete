@@ -1,0 +1,5 @@
+{
+  "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVxqAHP4KL1IcD+ZQ8tHg5AMsZS5Zrvhzwd0AOc0F8shSNj73AV/RsVp57e6UjCfd7T+aBq4K2z5dMe4nqKkgFQ==",
+  "payload": "{\"format\":\"rete-update-v1\",\"repo\":\"sqlpxc/rete\",\"version\":\"1.2.3\",\"prerelease\":false,\"assets\":{\"Rete_1.2.3_full_windows-x64-setup.exe\":{\"size\":3,\"sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"},\"Rete_1.2.3_full_macos-arm64.dmg\":{\"size\":3,\"sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"},\"Rete_1.2.3_full_macos-x64.dmg\":{\"size\":3,\"sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"},\"Rete_1.2.3_full_linux-x64.deb\":{\"size\":3,\"sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"},\"Rete_1.2.3_full_linux-arm64.deb\":{\"size\":3,\"sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"}}}",
+  "signature": "MEUCIQDpx+Fwh31s/dE2byIUBv0JM3a0pyl4GWwG3xunPI1ZnAIgRzo6v8yO8r59z+WUHQqjT3X9m2Flvz38fIjdBdyrD50="
+}

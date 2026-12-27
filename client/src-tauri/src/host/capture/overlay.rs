@@ -1,4 +1,4 @@
-//! 把光标画进画面（控制端的游戏模式要的，见 `airhand_proto::session` 的"鼠标"和 `QualitySettings::draw_cursor`）。
+//! 把光标画进画面（控制端的游戏模式要的，见 `rete_proto::session` 的"鼠标"和 `QualitySettings::draw_cursor`）。
 //!
 //! 采集到的画面里没有硬件光标（Windows 的桌面复制、X11 的 GetImage 都不带）：按系统自己画光标的方式把它叠上去，
 //! 包括反色的部分（文本输入的 I 形光标、黑白光标）——这里有画面的像素，可以真的和它异或，

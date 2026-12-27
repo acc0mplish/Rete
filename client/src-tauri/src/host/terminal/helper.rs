@@ -1,4 +1,4 @@
-//! 服务里的被控端（SYSTEM）开终端：以控制台会话里登录的用户的身份运行助手进程 `airhand.exe --terminal <列> <行>`，
+//! 服务里的被控端（SYSTEM）开终端：以控制台会话里登录的用户的身份运行助手进程 `rete.exe --terminal <列> <行>`，
 //! 终端（ConPTY + shell）开在助手里（见 [`super::conpty`]）。ConPTY 的宿主和里面的程序要是同一个用户：SYSTEM 开的伪终端
 //! 里跑不了用户的程序（`CreateProcessAsUser` 加伪终端的属性起不来）。
 //!
@@ -148,7 +148,7 @@ pub fn spawn_as_user(size: TermSize, configured: Option<&str>) -> Result<Pty, Sp
 
 // ───────────────────────────── 助手一侧 ─────────────────────────────
 
-/// `airhand.exe --terminal <列> <行> [-- <shell 的命令行>]`：以登录的用户的身份运行，开终端，经标准输入输出和被控端说话
+/// `rete.exe --terminal <列> <行> [-- <shell 的命令行>]`：以登录的用户的身份运行，开终端，经标准输入输出和被控端说话
 /// （见模块说明）。返回退出码（shell 的）
 pub fn helper_main(args: &[String]) -> i32 {
     let num = |i: usize| args.get(i).and_then(|s| s.parse::<u16>().ok()).unwrap_or(0);

@@ -1,7 +1,7 @@
-//! 控制端的手柄（见 `airhand_proto::session` 的"手柄"）：在本机插上虚拟的有线 Xbox 360 手柄，游戏看到的就是
+//! 控制端的手柄（见 `rete_proto::session` 的"手柄"）：在本机插上虚拟的有线 Xbox 360 手柄，游戏看到的就是
 //! 一个插在 USB 上的真手柄（XInput、DirectInput、Windows.Gaming.Input、SDL、Steam、evdev……）。
 //!
-//! 用的是 [airhand-dock](https://github.com/sqlpxc/airhand-dock)：Windows 经 usbip-win2（要先装好，不用管理员权限，
+//! 用的是 [rete-dock](https://github.com/sqlpxc/rete-dock)：Windows 经 usbip-win2（要先装好，不用管理员权限，
 //! 系统服务里的被控端也能用），Linux 是 root 时经 vhci-hcd，不是 root 时经 uinput（要能读写 `/dev/uinput`）。
 //! macOS 没有办法插虚拟手柄：告诉控制端不支持。
 //!
@@ -12,7 +12,7 @@
 //!   创建它、交给插拔线程去插（插一个要几十毫秒，usbip-win2 最多等 10 秒），插上之前收到的状态插上时一起给系统；
 //! * 插拔都在一个线程上（[`worker`]）：拔掉要等系统放开设备（最多两秒），不能在会话的任务里等。插不上的手柄
 //!   [`RETRY`] 之后再收到它的状态时再试；
-//! * 游戏让手柄震动（airhand-dock 的回调，在 USB/IP 连接的线程上）：发给这个控制端最新的会话（`HostMsg::Rumble`，
+//! * 游戏让手柄震动（rete-dock 的回调，在 USB/IP 连接的线程上）：发给这个控制端最新的会话（`HostMsg::Rumble`，
 //!   每个手柄只留最新值）；
 //! * 能不能接是整台电脑的事（[`status`]）：会话开始时看一次（不插手柄），插不上时变成插不上的原因，插上了又变回
 //!   能接；每个会话把变化告诉自己的控制端。缺驱动、没有权限时会话定时再看（[`probe`]），例如对方刚装好 usbip-win2。
@@ -138,7 +138,7 @@ mod imp {
     use std::sync::{LazyLock, Mutex, MutexGuard, mpsc};
     use std::time::Instant;
 
-    use airhand_dock::{BackendKind, Buttons, Dock, ErrorKind, GamepadState, Plugged, Xbox360};
+    use rete_dock::{BackendKind, Buttons, Dock, ErrorKind, GamepadState, Plugged, Xbox360};
     use rete_link::host::Outbox;
     use rete_proto::session::{GamepadSupport, HostMsg, InputEvent, MAX_GAMEPADS};
     use tracing::{info, warn};
@@ -154,7 +154,7 @@ mod imp {
         }
     }
 
-    /// airhand-dock 说的原因 → 告诉控制端的
+    /// rete-dock 说的原因 → 告诉控制端的
     fn support(reason: Option<ErrorKind>) -> GamepadSupport {
         match reason {
             Some(ErrorKind::BackendUnavailable) => GamepadSupport::NoDriver,
@@ -244,7 +244,7 @@ mod imp {
         }
     }
 
-    /// 插拔线程：整个进程一个，插拔都在这里一个一个做。手柄插在整个进程共用的 airhand-dock 的 [`Dock`] 上
+    /// 插拔线程：整个进程一个，插拔都在这里一个一个做。手柄插在整个进程共用的 rete-dock 的 [`Dock`] 上
     /// （见 [`crate::host::dock`]：第一次插手柄时打开，之后一直留着）
     fn worker(rx: mpsc::Receiver<Job>) {
         for job in rx {
@@ -290,7 +290,7 @@ mod imp {
         }
     }
 
-    /// 游戏让第 `index` 个手柄震动（airhand-dock 的回调，在 USB/IP 连接的线程上）：发给这个控制端最新的会话
+    /// 游戏让第 `index` 个手柄震动（rete-dock 的回调，在 USB/IP 连接的线程上）：发给这个控制端最新的会话
     fn rumble(controller: &Controller, index: u8, generation: u64, large: u8, small: u8) {
         let out = {
             let owners = owners();

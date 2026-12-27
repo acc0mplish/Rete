@@ -1,10 +1,10 @@
-//! 远程终端（终端会话，见 `airhand_proto::terminal`）。协议层的事（流量控制、断线后留着终端等控制端接回来……）在
-//! `airhand_link::host::terminal`，这里只管：
+//! 远程终端（终端会话，见 `rete_proto::terminal`）。协议层的事（流量控制、断线后留着终端等控制端接回来……）在
+//! `rete_link::host::terminal`，这里只管：
 //!
 //! * 开伪终端、跑登录的用户的 shell（[`DesktopShells`]）：
 //!   * macOS / Linux：`openpty` + 登录 shell（argv[0] 前面加 `-`，和 login(1) 一样），见 [`unix`]；
 //!   * Windows：ConPTY（[`conpty`]）。为所有用户安装时被控端是 SYSTEM：以登录的用户的身份开一个助手进程
-//!     （`airhand.exe --terminal`），终端开在它里面，被控端经它的标准输入输出收发（见 [`helper`]）。ConPTY 的宿主和
+//!     （`rete.exe --terminal`），终端开在它里面，被控端经它的标准输入输出收发（见 [`helper`]）。ConPTY 的宿主和
 //!     里面的程序得是同一个用户，SYSTEM 开的伪终端里跑不了用户的程序；
 //! * 终端会话的平台部分（[`TerminalSession`]）：不采集、不编码，只发 Hello，控制端确认了握手就在托盘里显示它，
 //!   会话期间电脑不因为空闲而睡眠（显示器照常熄灭）。

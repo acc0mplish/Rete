@@ -54,7 +54,7 @@ pub async fn changed(device: &mut Option<Camera>) -> CameraState {
 #[cfg(any(windows, target_os = "linux"))]
 mod usb {
     use super::*;
-    use airhand_dock::{BackendKind, CameraConfig, ErrorKind, VideoFormat};
+    use rete_dock::{BackendKind, CameraConfig, ErrorKind, VideoFormat};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
     use std::time::Duration;
@@ -96,7 +96,7 @@ mod usb {
         })
     }
 
-    fn failed(e: airhand_dock::Error) -> CameraState {
+    fn failed(e: rete_dock::Error) -> CameraState {
         tracing::warn!("can't plug a USB camera: {e}");
         match e.kind() {
             ErrorKind::BackendUnavailable | ErrorKind::DriverIncompatible => CameraState::NoDriver,
@@ -116,19 +116,19 @@ mod usb {
         }
         let config = match size {
             Some((w, h)) => CameraConfig::default()
-                .product("Airhand Screen")
-                .serial("AIRHANDSCREEN1")
+                .product("Rete Screen")
+                .serial("RETESCREEN1")
                 .format(VideoFormat::Nv12)
                 .size(w, h)
                 .fps(60),
             None => CameraConfig::default()
-                .product("Airhand Camera")
-                .serial("AIRHANDCAMERA1")
+                .product("Rete Camera")
+                .serial("RETECAMERA1")
                 .format(VideoFormat::Mjpeg)
                 .size(1280, 720)
                 .fps(30),
         };
-        let camera = airhand_dock::Camera::with_config(config).map_err(failed)?;
+        let camera = rete_dock::Camera::with_config(config).map_err(failed)?;
         if tx.is_closed() {
             return Ok(());
         }

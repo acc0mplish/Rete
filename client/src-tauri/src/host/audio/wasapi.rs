@@ -81,7 +81,7 @@ impl super::mute::Output for Speaker {
 }
 
 // 默认设备的普通环回在一些驱动上是静音之后的信号。只在本机静音期间用进程环回：
-// 排除 Airhand 自己，采集其它程序在端点音量调节之前的混音，不需要改音量或装虚拟声卡。
+// 排除 Rete 自己，采集其它程序在端点音量调节之前的混音，不需要改音量或装虚拟声卡。
 #[implement(IActivateAudioInterfaceCompletionHandler)]
 struct Activated(mpsc::Sender<()>);
 

@@ -1,4 +1,4 @@
-//! Windows：优先用 airhand-dock 经 usbip-win2 插上的 USB HID 键鼠。
+//! Windows：优先用 rete-dock 经 usbip-win2 插上的 USB HID 键鼠。
 //!
 //! 每个会话已有自己的注入线程（见 `thread`）。共用一套设备和按键计数，在同一把锁下按顺序交给
 //! USB 或 SendInput，不再另排一个取消不了的输入队列。按下时选定路径，松开时仍走原路。
@@ -12,8 +12,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::{Duration, Instant};
 
-use airhand_dock::usb::LinkEvent;
-use airhand_dock::{KeyboardMouse, UsbDevice};
+use rete_dock::usb::LinkEvent;
+use rete_dock::{KeyboardMouse, UsbDevice};
 use rete_proto::session::{DisplayInfo, InputEvent, MouseButton};
 use tracing::warn;
 use windows::Win32::UI::Input::KeyboardAndMouse::{

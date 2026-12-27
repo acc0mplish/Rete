@@ -1,12 +1,12 @@
 // 与 Rust 端的命令 / 数据结构一一对应。
 //
 // 控制台有两种运行方式，界面完全相同（见 Backend）。会话都走同一种 WebSocket（console.ts，协议见
-// crates/airhand-link/src/console.rs），只是连的地方不同：
+// crates/rete-link/src/console.rs），只是连的地方不同：
 // * 桌面版：Tauri 窗口，连本程序只监听 127.0.0.1 的服务；窗口、我的设备这些走 invoke（backend/tauri.ts）；
-// * 网页版：浏览器打开 airhand-web（web/）的端口，连它的 `/ws`（backend/web.ts）。
+// * 网页版：浏览器打开 rete-web（web/）的端口，连它的 `/ws`（backend/web.ts）。
 //
-// 对会话的操作是 Command（与 Rust 的 airhand_link::controller::Command 相同，Android 也一样），
-// 画面 / 光标 / 声音是媒体包（见 media.ts）。样例见 crates/airhand-link/tests/protocol.json。
+// 对会话的操作是 Command（与 Rust 的 rete_link::controller::Command 相同，Android 也一样），
+// 画面 / 光标 / 声音是媒体包（见 media.ts）。样例见 crates/rete-link/tests/protocol.json。
 //
 // 和 Rust 之间的 JSON 全都是 camelCase：字段名、枚举值（"h264"、"android"、"quickSettings"），
 // 带字段的联合类型用一个字段标明是哪一种（命令 cmd、事件和输入 type、问题和提示 kind）。
@@ -21,7 +21,7 @@ import type { Wallpaper } from "./wallpaper";
 
 export type Codec = "h264" | "h265" | "av1" | "av1High" | "riv";
 
-/** 与 airhand_proto::session::QualitySettings 对应 */
+/** 与 rete_proto::session::QualitySettings 对应 */
 export interface QualitySettings {
   fps: number;
   bitrateKbps: number;
@@ -41,7 +41,7 @@ export interface QualitySettings {
 }
 
 /**
- * 鼠标模式（见 input.ts 和 airhand_proto::session 的"鼠标"）：
+ * 鼠标模式（见 input.ts 和 rete_proto::session 的"鼠标"）：
  * auto：平时跟着本机指针，对方隐藏光标时（游戏里转视角）自动锁定、发相对移动（默认）；
  * desktop：一直跟着本机指针，从不锁定；
  * game：锁定本机指针、一直发相对移动，对方把光标画进画面里
@@ -76,7 +76,7 @@ export interface AppWindow {
 export type ApplicationState = "choose" | "closed" | "locked" | "active" | "inactive" | "minimized" | "failed";
 
 /**
- * 一路画面看哪个显示器（airhand_proto::session::StreamView，见那里的"多屏"）：`display` 是 DisplayInfo.index，
+ * 一路画面看哪个显示器（rete_proto::session::StreamView，见那里的"多屏"）：`display` 是 DisplayInfo.index，
  * `maxShort` 是按这一路显示的大小要的短边上限（0 = 不限，和画质设置里的取较严的）
  */
 export interface StreamView {
@@ -90,7 +90,7 @@ export type ServerState =
   | { state: "disconnected"; reason: Problem };
 
 /**
- * 显示给用户的问题，与 Rust 端 airhand_link::Problem 一一对应（JSON 以 kind 区分）。
+ * 显示给用户的问题，与 Rust 端 rete_link::Problem 一一对应（JSON 以 kind 区分）。
  *
  * Rust 端只传类型，界面显示时才按当前语言变成文字（见 messages.ts 的 problemText），
  * 所以不会出现别的电脑或服务器的语言，切换语言时已显示的问题也会跟着变。
@@ -111,7 +111,7 @@ export type Problem =
   | { kind: "serverTimeout" }
   /** 重连时对方不在线（服务器确认过是之前连上的那台）：对方重新上线时会收到 onHostOnline */
   | { kind: "hostOffline" }
-  // 端到端加密（见 Rust 的 airhand_proto::handshake）
+  // 端到端加密（见 Rust 的 rete_proto::handshake）
   /** 对方的身份（公钥）和记下的不一样：不自动重连，用户确认是对方重装之后输入配对码重新配对 */
   | { kind: "hostKeyChanged" }
   /** 对方要求配对码（第一次连这台电脑） */
@@ -136,12 +136,12 @@ export type Problem =
   | { kind: "noClipboardText" }
   | { kind: "failed"; detail: string }
   // 只在控制台里产生（Rust 端没有）
-  /** 与控制端服务（桌面版：本程序；网页版：airhand-web）的连接断了 */
+  /** 与控制端服务（桌面版：本程序；网页版：rete-web）的连接断了 */
   | { kind: "consoleLost" }
   /** 浏览器不允许读取剪贴板 */
   | { kind: "clipboardBlocked" };
 
-/** 被控端发来的提示，与 Rust 端 airhand_link::controller::NoticeView 对应 */
+/** 被控端发来的提示，与 Rust 端 rete_link::controller::NoticeView 对应 */
 export type RemoteNotice =
   | { kind: "noDisplays" }
   | { kind: "wayland" }
@@ -324,7 +324,7 @@ export interface HostState {
   canUninstall: boolean;
 }
 
-/** 主窗口里对本机和 Airhand 本身的操作（与 Rust 的 Action 对应，以 cmd 区分） */
+/** 主窗口里对本机和 Rete 本身的操作（与 Rust 的 Action 对应，以 cmd 区分） */
 export type HostAction =
   | { cmd: "kickAll" }
   | { cmd: "newCode" }
@@ -458,7 +458,7 @@ export interface SavedDevice {
 }
 
 /**
- * 重连凭证（与 airhand_proto::signal::ResumeToken 对应，16 个字节）：连上时得到，会话断了之后重连时原样带上。
+ * 重连凭证（与 rete_proto::signal::ResumeToken 对应，16 个字节）：连上时得到，会话断了之后重连时原样带上。
  * 带凭证的重连不会被服务器当成猜控制码而限速；对方不在线时回答 hostOffline，对方回来时通知 onHostOnline
  */
 export type ResumeToken = number[];
@@ -521,7 +521,7 @@ export interface RouteStats {
 }
 
 /**
- * 怎样连这台电脑（除了控制码），开始时的画质和声音。与 Rust 的 airhand_link::controller::ConnectOptions 对应，
+ * 怎样连这台电脑（除了控制码），开始时的画质和声音。与 Rust 的 rete_link::controller::ConnectOptions 对应，
  * 三种界面的 connect 都是这些字段加上控制码
  */
 export interface ConnectOptions {
@@ -555,20 +555,20 @@ export interface AvailableTerminal {
   token: string;
 }
 
-/** 终端的大小（字符数，airhand_proto::terminal::TermSize） */
+/** 终端的大小（字符数，rete_proto::terminal::TermSize） */
 export interface TermSize {
   cols: number;
   rows: number;
 }
 
 /**
- * 终端开不了的原因（airhand_proto::terminal::TermError）：unavailable = 对方开不了终端，noUser = 对方电脑没有人登录，
+ * 终端开不了的原因（rete_proto::terminal::TermError）：unavailable = 对方开不了终端，noUser = 对方电脑没有人登录，
  * tooMany = 开的终端太多了，expired = 要接回的终端已经不在了，spawnFailed = 启动 shell 失败
  */
 export type TermError = "unavailable" | "noUser" | "tooMany" | "expired" | "spawnFailed";
 
 /**
- * 剪贴板里的文件的一项（airhand_proto::files::FileEntry）：公告里 path 只有一段（名称），列表里是相对被列的目录的几段。
+ * 剪贴板里的文件的一项（rete_proto::files::FileEntry）：公告里 path 只有一段（名称），列表里是相对被列的目录的几段。
  * 链接带着它指向的路径（分隔符是 /）
  */
 export interface FileEntry {
@@ -580,7 +580,7 @@ export interface FileEntry {
   target?: string;
 }
 
-/** 剪贴板里的文件为什么传不了（airhand_proto::files::FileError） */
+/** 剪贴板里的文件为什么传不了（rete_proto::files::FileError） */
 export type FileError =
   | "notFound"
   | "denied"
@@ -593,11 +593,11 @@ export type FileError =
   | "tooMany"
   | "closed";
 
-/** 被控端的平台，与 airhand_proto::session::Platform 对应（对方的版本更新、报了这边不认识的平台时是 linux） */
+/** 被控端的平台，与 rete_proto::session::Platform 对应（对方的版本更新、报了这边不认识的平台时是 linux） */
 export type Platform = "windows" | "mac" | "linux" | "android" | "ios";
 
 /**
- * 被控端能不能接本机的麦克风（airhand_proto::session::MicState）：unsupported = 那个平台还不支持；
+ * 被控端能不能接本机的麦克风（rete_proto::session::MicState）：unsupported = 那个平台还不支持；
  * noDriver = Windows 缺驱动 usbip-win2，preparing = 正在准备设备。
  * 用 Steam Streaming Microphone 的旧版本 Windows 被控端还会发：noDevice = 打开转发时可安装驱动，
  * steamMissing = 需要先安装 Steam，setupFailed = 驱动未就绪。
@@ -614,7 +614,7 @@ export type MicState =
   | "noDriver";
 
 /**
- * 被控端的防窥模式（airhand_proto::session::PrivacyState）：unavailable = 对方的防窥方式不可用，
+ * 被控端的防窥模式（rete_proto::session::PrivacyState）：unavailable = 对方的防窥方式不可用，
  * notAllowed = 对方的设置不允许，starting = 正在打开或等待普通桌面恢复，
  * screenOnly = 仅遮住桌面、本机键鼠仍可用，failed = 刚才没能打开（已恢复原样）。
  */
@@ -622,13 +622,13 @@ export type PrivacyState = "unavailable" | "notAllowed" | "off" | "starting" | "
 export type ExtensionState = "unavailable" | "off" | "starting" | "on" | "privacy" | "failed";
 
 /**
- * 被控端能不能接本机的手柄（airhand_proto::session::GamepadSupport）：unsupported = 那个平台不支持（macOS），
+ * 被控端能不能接本机的手柄（rete_proto::session::GamepadSupport）：unsupported = 那个平台不支持（macOS），
  * noDriver = 缺驱动（Windows 没装 usbip-win2，Linux 没有 vhci-hcd / uinput），noPermission = Linux 上不能用 /dev/uinput，
  * failed = 插不上（下次用手柄时再试）。
  */
 export type GamepadSupport = "unsupported" | "noDriver" | "noPermission" | "ready" | "failed";
 
-/** 系统操作（手机的导航键等），与 airhand_proto::session::SystemAction 对应 */
+/** 系统操作（手机的导航键等），与 rete_proto::session::SystemAction 对应 */
 export type SystemAction =
   | "back"
   | "home"
@@ -728,7 +728,7 @@ export type MouseButton = "left" | "right" | "middle" | "back" | "forward";
 
 export type TouchPhase = "down" | "move" | "up" | "cancel";
 
-/** 与 airhand_proto::session::InputEvent 对应（以 type 区分） */
+/** 与 rete_proto::session::InputEvent 对应（以 type 区分） */
 export type InputEvent =
   /** 移到这个位置（0..1，相对第 stream 路画面；第 0 路不写） */
   | { type: "mouseMove"; x: number; y: number; stream?: number }
@@ -761,7 +761,7 @@ export type InputEvent =
   /** 第 pad 个手柄拔掉了：被控端拔掉对应的虚拟手柄 */
   | { type: "gamepadRemoved"; pad: number };
 
-/** 对会话的操作，与 airhand_link::controller::Command 对应（JSON 以 cmd 区分） */
+/** 对会话的操作，与 rete_link::controller::Command 对应（JSON 以 cmd 区分） */
 export type Command =
   | { cmd: "input"; sid: number; events: InputEvent[] }
   | { cmd: "settings"; sid: number; settings: QualitySettings }

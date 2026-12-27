@@ -18,7 +18,7 @@ let pending: Pending | null = null;
 
 /**
  * 怎么连：配对码（对方要求配对时；对方的身份变了、用户确认是重装之后也是重新配对，
- * 配对码认的就是对方，记着的旧公钥不作数，见 airhand_proto::handshake 的"身份"）
+ * 配对码认的就是对方，记着的旧公钥不作数，见 rete_proto::handshake 的"身份"）
  */
 export interface OpenOptions {
   pairing?: string | null;
@@ -161,7 +161,7 @@ export function reopenLast() {
 
 // ── 本机 ──
 
-/** 对本机（被控端）和 Airhand 本身的操作（桌面版） */
+/** 对本机（被控端）和 Rete 本身的操作（桌面版） */
 export function hostAction(action: HostAction) {
   void api.host?.run(action).catch((e) => console.warn("the action failed", action, e));
 }
@@ -316,7 +316,7 @@ export async function closeWindow() {
   await api.frame?.destroy();
 }
 
-/** 用户确认之后退出 Airhand（被控端也停下） */
+/** 用户确认之后退出 Rete（被控端也停下） */
 export async function quitApp() {
   store.setConfirm(null);
   await preferencesSaved();

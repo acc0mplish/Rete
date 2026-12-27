@@ -492,10 +492,9 @@ mod tests {
     }
 
     #[test]
-    fn env_inputs_dual_read_prefers_rete_and_accepts_legacy_airhand() {
+    fn env_inputs_read_rete_variables() {
         static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = ENV_LOCK.lock().unwrap();
-        let legacy = |key: &str| key.replacen("RETE_", "AIRHAND_", 1);
         let keys = [
             ENV_TOKEN_FILE,
             ENV_ORG_ID,
@@ -505,10 +504,7 @@ mod tests {
         let clear = || {
             for key in keys {
                 // SAFETY: guarded by ENV_LOCK and each test only touches these keys.
-                unsafe {
-                    std::env::remove_var(key);
-                    std::env::remove_var(legacy(key));
-                }
+                unsafe { std::env::remove_var(key) };
             }
         };
         clear();
@@ -516,31 +512,12 @@ mod tests {
         // unset
         assert_eq!(EntitlementConfig::from_env().unwrap().token_file, None);
 
-        // old-only
+        // set
         // SAFETY: guarded by ENV_LOCK.
-        unsafe { std::env::set_var(legacy(ENV_TOKEN_FILE), "/tmp/old-token.cbor") };
+        unsafe { std::env::set_var(ENV_TOKEN_FILE, "/tmp/token.cbor") };
         assert_eq!(
             EntitlementConfig::from_env().unwrap().token_file,
-            Some(PathBuf::from("/tmp/old-token.cbor"))
-        );
-
-        // new-only
-        // SAFETY: guarded by ENV_LOCK.
-        unsafe {
-            std::env::remove_var(legacy(ENV_TOKEN_FILE));
-            std::env::set_var(ENV_TOKEN_FILE, "/tmp/new-token.cbor");
-        }
-        assert_eq!(
-            EntitlementConfig::from_env().unwrap().token_file,
-            Some(PathBuf::from("/tmp/new-token.cbor"))
-        );
-
-        // both: new wins
-        // SAFETY: guarded by ENV_LOCK.
-        unsafe { std::env::set_var(legacy(ENV_TOKEN_FILE), "/tmp/old-token.cbor") };
-        assert_eq!(
-            EntitlementConfig::from_env().unwrap().token_file,
-            Some(PathBuf::from("/tmp/new-token.cbor"))
+            Some(PathBuf::from("/tmp/token.cbor"))
         );
 
         clear();

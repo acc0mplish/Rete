@@ -132,7 +132,7 @@ void *ah_mic_open(const char *uid, const char *unused, const char *name, char *e
             }
             res = -ETIMEDOUT;
         }
-        snprintf(error, size, "publish Airhand Microphone: %s", spa_strerror(res));
+        snprintf(error, size, "publish Rete Microphone: %s", spa_strerror(res));
     } else {
         snprintf(error, size, "create PipeWire source: %s", strerror(errno));
     }

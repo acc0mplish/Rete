@@ -20,7 +20,7 @@
 //! `mouse` 是上次用的鼠标模式（控制台的"桌面" / "游戏"，没有就是"自动"）。
 //! `swap_ctrl_command = true`：操作这台 Mac 时互换 Ctrl 和 Command；默认关闭。
 //!
-//! `host_key` 是那台电脑的端到端加密公钥（第一次连上时记下，见 `airhand_link::controller` 的"端到端加密"）：
+//! `host_key` 是那台电脑的端到端加密公钥（第一次连上时记下，见 `rete_link::controller` 的"端到端加密"）：
 //! 之后只认它，对不上就警告。是公钥，不用加密。
 //!
 //! 控制码能直接控制那台电脑，相当于钥匙：
@@ -131,7 +131,7 @@ fn mouse_mode(s: &str) -> Option<&'static str> {
     }
 }
 
-/// 6 位数字、不以 0 开头（与 airhand_proto::parse_code 相同）
+/// 6 位数字、不以 0 开头（与 rete_proto::parse_code 相同）
 pub fn valid_code(code: &str) -> bool {
     code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()) && !code.starts_with('0')
 }

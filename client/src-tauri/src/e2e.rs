@@ -272,7 +272,7 @@ async fn e2e_roundtrip() {
     let age_ms = |capture_us: u64| {
         (crate::host::clock::us(Instant::now()) as f64 - capture_us as f64) / 1000.0
     };
-    // 只用来确认关键帧解得出来：OpenH264 的解码器不支持硬件编码器那样用长期参考帧（见 airhand_link::refs），
+    // 只用来确认关键帧解得出来：OpenH264 的解码器不支持硬件编码器那样用长期参考帧（见 rete_link::refs），
     // 之后参考了长期参考帧的增量帧它解不出来（编码器层面的恢复由 mf.rs 的测试用 ffmpeg 检查）
     let mut decoder = openh264::decoder::Decoder::new().unwrap();
     let mut switched = false;
@@ -441,7 +441,7 @@ async fn e2e_roundtrip() {
             HostMsg::Bye(reason) => panic!("意外的 Bye: {reason:?}"),
             // 这个协议级的控制端不建直连（不回答，被控端就一直走中转）
             HostMsg::Direct(_) | HostMsg::MediaPath { .. } | HostMsg::PathReport(_) => {}
-            // 剪贴板里的文件：这个测试不管（见 airhand_link::files 的测试、服务器的测试）
+            // 剪贴板里的文件：这个测试不管（见 rete_link::files 的测试、服务器的测试）
             HostMsg::Files(_) => {}
             HostMsg::Displays { displays, .. } => {
                 if !sharing && !displays.is_empty() {
@@ -871,7 +871,7 @@ async fn e2e_camera() {
                         "-vcodec",
                         "mjpeg",
                         "-i",
-                        "video=Airhand Camera",
+                        "video=Rete Camera",
                         "-frames:v",
                         "3",
                         "-c:v",

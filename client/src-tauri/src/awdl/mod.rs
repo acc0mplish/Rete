@@ -13,16 +13,16 @@
 //!
 //! * 一个以 root 运行的小助手（`helper.c`，怎么装见 [`helper`]）：有人"拿着"它的时候让 awdl0 一直关着
 //!   （路由套接字一报接口变了就再关上），最后一个放开时恢复原样。只做这一件事，不接受参数；
-//! * Airhand 这边每个远程控制会话拿一个 [`Session`]：本机被控制（`host::session`）、本机控制别人
+//! * Rete 这边每个远程控制会话拿一个 [`Session`]：本机被控制（`host::session`）、本机控制别人
 //!   （控制台的每个连接，见 `console.rs`）都算。有会话、打开了这一项、而且本机正用 Wi-Fi 联网
 //!   （[`probe::wifi_in_use`]，插着网线时不用暂停）时，后台线程连上助手拿着它，不需要了就断开。断开就是放开：
-//!   Airhand 退出、崩溃时连接也会断，AWDL 不会一直关着。最后一个会话结束后再拿着 [`GRACE`]，断线重连时不来回开关；
+//!   Rete 退出、崩溃时连接也会断，AWDL 不会一直关着。最后一个会话结束后再拿着 [`GRACE`]，断线重连时不来回开关；
 //! * 被控端在会话里告诉控制端"这台 Mac 走 Wi-Fi、AWDL 开着"（`Notice::Awdl`，见 [`hint`]），
 //!   控制端提示插网线或者打开这一项。
 //!
 //! 暂停期间这台 Mac 的隔空投送、隔空播放到这台 Mac、随航、通用控制、连续互通相机、iPhone 镜像等用不了，
 //! 远程控制结束后恢复。第一次打开时先说明这些，再装助手（要输一次管理员密码）；关掉时助手留着（没人连它就不运行），
-//! 卸载 Airhand 时一起拿掉（见 [`remove`]）。
+//! 卸载 Rete 时一起拿掉（见 [`remove`]）。
 
 pub mod helper;
 mod probe;
@@ -334,7 +334,7 @@ fn install(app: AppHandle, enable: bool) {
     refresh();
     std::thread::spawn(move || {
         let r = helper::install(&tr!(
-            "Airhand 要安装一个小组件，在远程控制时暂停隔空投送，让 Wi-Fi 更流畅。",
+            "Rete 要安装一个小组件，在远程控制时暂停隔空投送，让 Wi-Fi 更流畅。",
             "Rete wants to install a small helper that pauses AirDrop during remote control for smoother Wi-Fi."
         ));
         {
@@ -366,12 +366,12 @@ fn install(app: AppHandle, enable: bool) {
     });
 }
 
-/// 助手装着（卸载 Airhand 时要拿掉它）
+/// 助手装着（卸载 Rete 时要拿掉它）
 pub fn present() -> bool {
     Path::new(helper::PLIST).exists() || Path::new(helper::PROGRAM).exists()
 }
 
-/// 卸载 Airhand 时：放开助手，再把它拿掉（要输一次管理员密码，阻塞到输完）
+/// 卸载 Rete 时：放开助手，再把它拿掉（要输一次管理员密码，阻塞到输完）
 pub fn remove() -> Result<(), String> {
     // 不再拿着，也不再连上去（卸载时配置文件也删了）
     ENABLED.store(false, Ordering::Relaxed);
@@ -380,7 +380,7 @@ pub fn remove() -> Result<(), String> {
         return Ok(());
     }
     let r = helper::uninstall(&tr!(
-        "Airhand 要移除在远程控制时暂停隔空投送的组件。",
+        "Rete 要移除在远程控制时暂停隔空投送的组件。",
         "Rete wants to remove the helper that pauses AirDrop during remote control."
     ));
     state().installed = None;
@@ -401,7 +401,7 @@ mod ui {
             "Pause AirDrop during remote control?"
         )));
         alert.setInformativeText(&NSString::from_str(&tr!(
-            "隔空投送、隔空播放、随航、通用控制等功能用的 Wi-Fi 直连（AWDL）和 Wi-Fi 共用这台 Mac 的无线网卡，每隔一会儿就把网卡借走一下，走 Wi-Fi 的远程控制因此会周期性地卡顿。\n\n打开之后，这台 Mac 用 Wi-Fi 联网、正在被远程控制或者控制别的电脑时，Airhand 会暂停 AWDL，远程控制结束后恢复。在此期间隔空投送、隔空播放到这台 Mac、随航、通用控制、连续互通相机、iPhone 镜像等用不了。插着网线时不暂停。\n\n这要安装一个只做这件事的小组件（以系统权限运行，要输入一次管理员密码），卸载 Airhand 时会一起移除。",
+            "隔空投送、隔空播放、随航、通用控制等功能用的 Wi-Fi 直连（AWDL）和 Wi-Fi 共用这台 Mac 的无线网卡，每隔一会儿就把网卡借走一下，走 Wi-Fi 的远程控制因此会周期性地卡顿。\n\n打开之后，这台 Mac 用 Wi-Fi 联网、正在被远程控制或者控制别的电脑时，Rete 会暂停 AWDL，远程控制结束后恢复。在此期间隔空投送、隔空播放到这台 Mac、随航、通用控制、连续互通相机、iPhone 镜像等用不了。插着网线时不暂停。\n\n这要安装一个只做这件事的小组件（以系统权限运行，要输入一次管理员密码），卸载 Rete 时会一起移除。",
             "AirDrop, AirPlay, Sidecar, Universal Control and similar features use a Wi-Fi peer-to-peer link (AWDL) that shares this Mac's wireless card with Wi-Fi and keeps borrowing it for a moment, so remote control over Wi-Fi stutters now and then.\n\nWith this on, while this Mac is on Wi-Fi and is being controlled or controls another computer, Rete pauses AWDL and resumes it when the remote control ends. Meanwhile AirDrop, AirPlay to this Mac, Sidecar, Universal Control, Continuity Camera, iPhone Mirroring and the like don't work. Nothing is paused while you use an Ethernet cable.\n\nThis needs a small helper that does only this (it runs with system privileges; you enter an administrator password once). It's removed when you uninstall Rete."
         )));
         alert.addButtonWithTitle(&NSString::from_str(&tr!("继续…", "Continue…")));

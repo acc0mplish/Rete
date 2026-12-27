@@ -15,7 +15,7 @@ function harness(writeText: (text: string) => Promise<void>) {
   const sandbox: any = {
     document: { hasFocus: () => true },
     navigator: { clipboard: { writeText } },
-    THEME_KEY: "airhand.theme",
+    THEME_KEY: "rete.theme",
     localStorage: {
       setItem: (key: string, value: string) => prefs.set(key, value),
       removeItem: (key: string) => prefs.delete(key),
@@ -41,7 +41,7 @@ test("网页版明确选择跟随系统时也保存，不能在刷新后变回�
   const { backend, prefs } = harness(async () => {});
   for (const theme of ["light", "dark", "system"]) {
     await backend.setTheme(theme);
-    assert.equal(prefs.get("airhand.theme"), theme);
+    assert.equal(prefs.get("rete.theme"), theme);
   }
 });
 

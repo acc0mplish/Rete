@@ -2,14 +2,11 @@
 //! 不信任镜像给出的链接、大小或摘要；验签后从仓库、版本和本机平台重建下载地址。
 //!
 //! White-label builds add optional signed brand fields to the same P-256 JSON
-//! envelope (`brand_id`, `profile`, `channel`, `signing_key_id`). The new
-//! manifest format is `rete-update-v1`; legacy `airhand-update-v1` envelopes
-//! are still accepted for one major. Base manifests keep the original shape
-//! and the update asset template from `client/build-identity.json`
-//! (`Rete_<version>_<profile>_<target>`; legacy `Rete_<version>_<target>`
-//! and `Airhand_<version>_<profile|profile-less>_<target>` aliases remain
-//! accepted for the compiled profile and `full`); branded manifests must match
-//! the embedded white-label build setting and the brand's registered update key.
+//! envelope (`brand_id`, `profile`, `channel`, `signing_key_id`). The manifest
+//! format is `rete-update-v1`. Base manifests keep the original shape and the
+//! update asset template from `client/build-identity.json`
+//! (`Rete_<version>_<profile>_<target>`); branded manifests must match the
+//! embedded white-label build setting and the brand's registered update key.
 
 use std::collections::HashMap;
 
@@ -23,10 +20,7 @@ use serde::Deserialize;
 use super::brand::{self, BrandTrust, BrandTrustError, p256_point_from_spki};
 use super::{Asset, Release};
 
-pub(super) const PUBLIC_KEY: Option<&str> = crate::env_compat::pick_build(
-    option_env!("RETE_UPDATE_PUBLIC_KEY"),
-    option_env!("AIRHAND_UPDATE_PUBLIC_KEY"),
-);
+pub(super) const PUBLIC_KEY: Option<&str> = crate::env_compat::pick_build(option_env!("RETE_UPDATE_PUBLIC_KEY"));
 
 #[derive(Deserialize)]
 struct Envelope {
@@ -105,7 +99,7 @@ pub(super) fn verify_with(
         .verify(envelope.payload.as_bytes(), &signature)
         .ok()?;
     let signed: Manifest = serde_json::from_str(&envelope.payload).ok()?;
-    if !matches!(signed.format.as_str(), "rete-update-v1" | "airhand-update-v1")
+    if signed.format != "rete-update-v1"
         || signed.repo != repo
         || signed.version != candidate.version
         || signed.prerelease != candidate.prerelease

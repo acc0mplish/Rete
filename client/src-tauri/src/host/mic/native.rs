@@ -1,4 +1,4 @@
-//! 会话期间发布的 Airhand Microphone。原生回调只从单生产者、单消费者的环形缓冲区取样本。
+//! 会话期间发布的 Rete Microphone。原生回调只从单生产者、单消费者的环形缓冲区取样本。
 //! 设备和回调的生命周期由播放线程持有，所有阻塞的系统调用都在打开或关闭设备时执行。
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -109,9 +109,9 @@ pub(super) fn open() -> Result<Box<dyn Output>> {
     let (uid, tap) = identifiers();
     let mut error = [0; 256];
     let name = if cfg!(test) {
-        c"Airhand Test Microphone"
+        c"Rete Test Microphone"
     } else {
-        c"Airhand Microphone"
+        c"Rete Microphone"
     };
     let ptr = unsafe {
         ah_mic_open(

@@ -1,7 +1,7 @@
 //! 自动更新（桌面版）：从 GitHub Releases 查新版本，下载安装包，校验之后安装。
 //!
-//! * **更新源**：构建时的环境变量 `AIRHAND_UPDATE_REPO`（`owner/repo`，见 [`REPO`]）。发布流程
-//!   （`.github/workflows/release.yml`）把它设成仓库自己（`sqlpxc/airhand`），发布的客户端就从这个仓库的 Releases 更新。
+//! * **更新源**：构建时的环境变量 `RETE_UPDATE_REPO`（`owner/repo`，见 [`REPO`]）。发布流程
+//!   （`.github/workflows/release.yml`）把它设成仓库自己（`sqlpxc/rete`），发布的客户端就从这个仓库的 Releases 更新。
 //!   没有设置时（自己构建的）不检查更新：发布的安装包里编译进去的是发布者的中转服务器，自己部署了服务器的人
 //!   装上它就连到别人的服务器上去了；
 //! * **通道**（[`Channel`]）：正式版（默认）只看正式发布的版本（GitHub 上没有标成 Pre-release、版本号不带 `-rc.N`）；
@@ -31,12 +31,9 @@ use crate::status::StatusHub;
 
 pub use install::{Target, open_url};
 
-/// 更新源：GitHub 仓库 `owner/repo`，构建时用环境变量 `AIRHAND_UPDATE_REPO` 指定（见模块说明）。
+/// 更新源：GitHub 仓库 `owner/repo`，构建时用环境变量 `RETE_UPDATE_REPO` 指定（见模块说明）。
 /// 没有设置（或者是空的）时为 `None`：不检查更新
-pub const REPO: Option<&str> = crate::env_compat::pick_build(
-    option_env!("RETE_UPDATE_REPO"),
-    option_env!("AIRHAND_UPDATE_REPO"),
-);
+pub const REPO: Option<&str> = crate::env_compat::pick_build(option_env!("RETE_UPDATE_REPO"));
 
 /// 空字符串表示直连；其余只接受 HTTPS 前缀，不接受凭据、查询参数、片段、转义和相对路径。
 /// 保留尾部一个斜杠，再直接拼上完整的 GitHub URL。和 Android 的 UpdateProxy 一致。
@@ -71,7 +68,7 @@ const _: () = assert!(
         Some(r) => repo_is_valid(r),
         None => true,
     },
-    "RETE_UPDATE_REPO must be a GitHub repository like sqlpxc/airhand"
+    "RETE_UPDATE_REPO must be a GitHub repository like sqlpxc/rete"
 );
 
 const fn repo_is_valid(s: &str) -> bool {
@@ -95,9 +92,7 @@ const fn repo_is_valid(s: &str) -> bool {
     slashes == 1 && part > 0
 }
 
-/// 本平台的安装包在发布里叫 `Airhand_<版本>_<这个>`（见 release.yml 的"发布的文件"）
-/// Profile-qualified assets add `{profile}` (`Rete_<version>_<profile>_<target>`);
-/// full builds also accept this legacy profile-less name.
+/// 本平台的安装包在发布里叫 `Rete_<版本>_<profile>_<这个>`（见 release.yml 的"发布的文件"）
 pub const ASSET_SUFFIX: &str = if cfg!(windows) {
     "windows-x64-setup.exe"
 } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
@@ -236,7 +231,7 @@ pub enum UpdateProblem {
     Corrupted,
     /// 用户在系统的提示里没有允许（Windows 的用户账户控制、Linux 的管理员密码）
     Declined,
-    /// 没有权限换掉现在的 Airhand（macOS：放在了普通用户写不了的地方）
+    /// 没有权限换掉现在的 Rete（macOS：放在了普通用户写不了的地方）
     NoPermission,
     /// 安装失败（`detail`：技术信息，英文）
     Install { detail: String },
@@ -255,7 +250,7 @@ pub struct UpdateStatus {
     pub proxy: Option<String>,
     /// 自动检查更新
     pub auto_check: bool,
-    /// 这一份 Airhand 能自己装新版本；不能的话"更新"打开发布页面
+    /// 这一份 Rete 能自己装新版本；不能的话"更新"打开发布页面
     pub can_install: bool,
     #[serde(flatten)]
     pub state: UpdateState,
@@ -299,10 +294,8 @@ fn parse_digest(d: &str) -> Option<[u8; 32]> {
     rete_link::secure::unhex32(&hex.to_ascii_lowercase())
 }
 
-/// 从 `releases` 里挑出这个通道上比 `current` 新、有本平台安装包（`Airhand_<版本>_<suffix>`）的最新版本。
+/// 从 `releases` 里挑出这个通道上比 `current` 新、有本平台安装包（`Rete_<版本>_<profile>_<suffix>`）的最新版本。
 /// 文件的地址必须在 `repo` 的发布下载地址下面
-/// Profile-qualified names (`Rete_<version>_<profile>_<suffix>`) are preferred;
-/// full builds fall back to the legacy profile-less name.
 pub fn pick(
     releases: Vec<GhRelease>,
     channel: Channel,
@@ -332,8 +325,7 @@ pub(super) fn pick_named(
     })
 }
 
-/// Picks the newest release carrying any of the candidate asset names, trying
-/// them in preference order (profile-qualified canonical name first).
+/// Picks the newest release carrying the candidate asset name.
 fn pick_names(
     releases: Vec<GhRelease>,
     channel: Channel,
@@ -723,7 +715,7 @@ impl Worker {
                 info!("the new version is in place, restarting");
                 (self.restart)();
             }
-            // Windows：安装包停下这一份 Airhand、装好之后重新打开托盘，一般等不到这里；
+            // Windows：安装包停下这一份 Rete、装好之后重新打开托盘，一般等不到这里；
             // 等到了（例如装的是别的地方的那一份）就当装好了，再查一次
             Ok(install::Done::InstallerExited) => {
                 info!("the installer finished");
@@ -743,7 +735,7 @@ impl Worker {
 mod tests {
     use super::*;
 
-    const REPO: &str = "sqlpxc/airhand";
+    const REPO: &str = "sqlpxc/rete";
     const SUFFIX: &str = "windows-x64-setup.exe";
 
     fn release(tag: &str, prerelease: bool, with_asset: bool) -> GhRelease {
@@ -758,9 +750,9 @@ mod tests {
         }];
         if with_asset {
             assets.push(GhAsset {
-                name: format!("Rete_{v}_{SUFFIX}"),
+                name: format!("Rete_{v}_full_{SUFFIX}"),
                 browser_download_url: format!(
-                    "https://github.com/{REPO}/releases/download/{tag}/Rete_{v}_{SUFFIX}"
+                    "https://github.com/{REPO}/releases/download/{tag}/Rete_{v}_full_{SUFFIX}"
                 ),
                 size: 4_000_000,
                 digest: Some(format!("sha256:{}", "AB".repeat(32))),
@@ -862,7 +854,7 @@ mod tests {
             r.page,
             format!("https://github.com/{REPO}/releases/tag/v0.4.1")
         );
-        assert_eq!(r.asset.name, "Rete_0.4.1_windows-x64-setup.exe");
+        assert_eq!(r.asset.name, "Rete_0.4.1_full_windows-x64-setup.exe");
         assert_eq!(r.asset.size, 4_000_000);
         assert_eq!(r.asset.sha256, Some([0xab; 32]));
         assert!(r.asset.sums.unwrap().ends_with("/v0.4.1/SHA256SUMS.txt"));
@@ -897,11 +889,9 @@ mod tests {
     }
 
     #[test]
-    fn base_profile_asset_selection_prefers_canonical_and_rejects_other_profiles() {
+    fn base_profile_asset_selection_accepts_only_canonical_name() {
         let full = format!("Rete_1.2.3_full_{SUFFIX}");
         let plain = format!("Rete_1.2.3_{SUFFIX}");
-        let legacy_full = format!("Airhand_1.2.3_full_{SUFFIX}");
-        let legacy_plain = format!("Airhand_1.2.3_{SUFFIX}");
         let controller = format!("Rete_1.2.3_controller_{SUFFIX}");
         let agent = format!("Rete_1.2.3_agent_{SUFFIX}");
         let current = Version::parse("1.2.2").unwrap();
@@ -909,13 +899,7 @@ mod tests {
         let picked = pick(
             vec![release_with_asset_names(
                 "v1.2.3",
-                &[
-                    legacy_plain.clone(),
-                    legacy_full.clone(),
-                    plain.clone(),
-                    controller.clone(),
-                    full.clone(),
-                ],
+                &[plain.clone(), controller.clone(), full.clone()],
             )],
             Channel::Stable,
             &current,
@@ -925,28 +909,29 @@ mod tests {
         .unwrap();
         assert_eq!(picked.asset.name, full);
 
-        for alias in [plain.clone(), legacy_full.clone(), legacy_plain.clone()] {
-            let picked_alias = pick(
-                vec![release_with_asset_names("v1.2.3", &[alias.clone()])],
-                Channel::Stable,
-                &current,
-                REPO,
-                SUFFIX,
-            )
-            .unwrap();
-            assert_eq!(picked_alias.asset.name, alias);
-        }
+        let picked_full = pick(
+            vec![release_with_asset_names("v1.2.3", &[full.clone()])],
+            Channel::Stable,
+            &current,
+            REPO,
+            SUFFIX,
+        )
+        .unwrap();
+        assert_eq!(picked_full.asset.name, full);
 
-        assert!(
-            pick(
-                vec![release_with_asset_names("v1.2.3", &[controller, agent])],
-                Channel::Stable,
-                &current,
-                REPO,
-                SUFFIX,
-            )
-            .is_none()
-        );
+        // Profile-less names are not canonical and other profiles are not selected.
+        for non_canonical in [plain, controller, agent] {
+            assert!(
+                pick(
+                    vec![release_with_asset_names("v1.2.3", &[non_canonical])],
+                    Channel::Stable,
+                    &current,
+                    REPO,
+                    SUFFIX,
+                )
+                .is_none()
+            );
+        }
     }
 
     #[test]
@@ -956,8 +941,6 @@ mod tests {
         let key = test_key();
         let full = format!("Rete_1.2.3_full_{SUFFIX}");
         let plain = format!("Rete_1.2.3_{SUFFIX}");
-        let legacy_full = format!("Airhand_1.2.3_full_{SUFFIX}");
-        let legacy_plain = format!("Airhand_1.2.3_{SUFFIX}");
         let controller = format!("Rete_1.2.3_controller_{SUFFIX}");
         let sha = rete_entitlement::hex::encode(&Sha256::digest(b"abc"));
         let payload_with = |assets: &[&str], format: &str| {
@@ -983,21 +966,13 @@ mod tests {
             manifest::verify_with(&signed, &key.spki, REPO, &candidate, SUFFIX, "", None)
         };
 
-        let verified = verify(&[&full, &legacy_full, &legacy_plain, &plain], &full).unwrap();
+        let verified = verify(&[&full, &plain, &controller], &full).unwrap();
         assert_eq!(verified.asset.name, full);
-        // Legacy Airhand profile-qualified and profile-less aliases remain accepted for full.
-        let verified_legacy_full = verify(&[&legacy_full, &legacy_plain], &legacy_full).unwrap();
-        assert_eq!(verified_legacy_full.asset.name, legacy_full);
-        let verified_legacy_plain = verify(&[&legacy_plain], &legacy_plain).unwrap();
-        assert_eq!(verified_legacy_plain.asset.name, legacy_plain);
+        // Only the canonical profile-qualified name is accepted.
+        assert!(verify(&[&plain], &plain).is_none());
 
-        // Legacy manifest format is dual-accepted; wrong formats are rejected.
-        let legacy_format_signed = key.envelope(&payload_with(&[&full], "airhand-update-v1"));
+        // Only the canonical manifest format is accepted; wrong formats are rejected.
         let candidate = candidate_for("1.2.3", &full);
-        assert!(
-            manifest::verify_with(&legacy_format_signed, &key.spki, REPO, &candidate, SUFFIX, "", None)
-                .is_some()
-        );
         let wrong_format_signed = key.envelope(&payload_with(&[&full], "other-update-v1"));
         assert!(
             manifest::verify_with(&wrong_format_signed, &key.spki, REPO, &candidate, SUFFIX, "", None)
@@ -1007,18 +982,16 @@ mod tests {
         // A base full build rejects another profile's asset even if its name is well formed.
         assert!(verify(&[&controller], &controller).is_none());
         assert!(verify(&[&controller], &full).is_none());
-        let legacy_controller = format!("Airhand_1.2.3_controller_{SUFFIX}");
-        assert!(verify(&[&legacy_controller], &legacy_controller).is_none());
     }
 
     #[test]
     fn github_json() {
         // GitHub API 的回答（截取）
         let json = r#"[{"tag_name":"v0.4.1-rc.4","draft":false,"prerelease":true,
-            "html_url":"https://github.com/sqlpxc/airhand/releases/tag/v0.4.1-rc.4","published_at":"2026-11-28T10:09:12Z",
+            "html_url":"https://github.com/sqlpxc/rete/releases/tag/v0.4.1-rc.4","published_at":"2026-11-28T10:09:12Z",
             "assets":[{"name":"Rete_0.4.1-rc.4_full_windows-x64-setup.exe","size":4331010,
             "digest":"sha256:eb9901c6be1e4a137095007aeeeb9d3d52a24fd02f3a6c13054db6291d13e714",
-            "browser_download_url":"https://github.com/sqlpxc/airhand/releases/download/v0.4.1-rc.4/Rete_0.4.1-rc.4_full_windows-x64-setup.exe"}]}]"#;
+            "browser_download_url":"https://github.com/sqlpxc/rete/releases/download/v0.4.1-rc.4/Rete_0.4.1-rc.4_full_windows-x64-setup.exe"}]}]"#;
         let list: Vec<GhRelease> = serde_json::from_str(json).unwrap();
         let r = pick(
             list,
@@ -1036,15 +1009,15 @@ mod tests {
     #[test]
     fn sums_file() {
         let sums = format!(
-            "{}  Rete_0.4.1_android.apk\n{}  Rete_0.4.1_windows-x64-setup.exe\n",
+            "{}  Rete_0.4.1_full_android.apk\n{}  Rete_0.4.1_full_windows-x64-setup.exe\n",
             "11".repeat(32),
             "CD".repeat(32)
         );
         assert_eq!(
-            sum_of(&sums, "Rete_0.4.1_windows-x64-setup.exe"),
+            sum_of(&sums, "Rete_0.4.1_full_windows-x64-setup.exe"),
             Some([0xcd; 32])
         );
-        assert_eq!(sum_of(&sums, "Rete_0.4.1_linux-x64.deb"), None);
+        assert_eq!(sum_of(&sums, "Rete_0.4.1_full_linux-x64.deb"), None);
         // sha256sum -b 的写法
         assert_eq!(
             sum_of(&format!("{} *a.deb", "22".repeat(32)), "a.deb"),
@@ -1054,10 +1027,10 @@ mod tests {
 
     #[test]
     fn repo_names() {
-        assert!(repo_is_valid("sqlpxc/airhand"));
+        assert!(repo_is_valid("sqlpxc/rete"));
         assert!(repo_is_valid("a-b_c/d.e"));
         for bad in [
-            "", "airhand", "/airhand", "sqlpxc/", "a/b/c", "a/b?c", "a b/c",
+            "", "rete", "/rete", "sqlpxc/", "a/b/c", "a/b?c", "a b/c",
         ] {
             assert!(!repo_is_valid(bad), "{bad}");
         }
@@ -1152,8 +1125,9 @@ mod tests {
         assert!(rx.try_recv().is_err());
     }
 
-    // Node 发布脚本签出的样例，和 Android 共用。生产构建只认编译进去的公钥。
-    const FIXTURE: &str = include_str!("../../../../.github/scripts/test-update.json");
+    // Canonical `rete-update-v1` fixture signed by a test key. Production builds
+    // only trust the embedded public key.
+    const FIXTURE: &str = include_str!("test-update.json");
 
     #[test]
     fn signed_update_through_proxy() {
@@ -1164,9 +1138,7 @@ mod tests {
         let key = fixture["key"].as_str().unwrap();
         let proxy = "https://mirror.example/gh/";
         let current = Version::parse("1.2.2").unwrap();
-        // The checked-in legacy fixture signs `airhand-update-v1` with legacy
-        // profile-less Airhand asset names; new clients must still accept it.
-        let name = format!("Airhand_1.2.3_{ASSET_SUFFIX}");
+        let name = format!("Rete_1.2.3_full_{ASSET_SUFFIX}");
         let base = format!("https://github.com/{REPO}/releases");
         let api = format!("{proxy}https://api.github.com/repos/{REPO}/releases");
         let manifest = format!("{proxy}{base}/download/v1.2.3/Rete-update.json");
@@ -1234,7 +1206,7 @@ mod tests {
     }
 
     #[test]
-    fn rete_manifest_and_legacy_manifest_filename_fallback() {
+    fn rete_manifest_requires_primary_manifest() {
         use sha2::{Digest, Sha256};
         use ureq::http::{Request, Response};
         use ureq::middleware::MiddlewareNext;
@@ -1242,9 +1214,9 @@ mod tests {
         let key = test_key();
         let current = Version::parse("1.2.2").unwrap();
         let sha = rete_entitlement::hex::encode(&Sha256::digest(b"abc"));
-        let signed = |format: &str, asset: &str| {
+        let signed = |asset: &str| {
             key.envelope(&serde_json::json!({
-                "format": format,
+                "format": "rete-update-v1",
                 "repo": REPO,
                 "version": "1.2.3",
                 "prerelease": false,
@@ -1252,7 +1224,7 @@ mod tests {
             }))
         };
         let base = format!("https://github.com/{REPO}/releases");
-        let make_agent = |asset: String, primary: Option<String>, legacy: Option<String>| {
+        let make_agent = |asset: String, primary: Option<String>| {
             let hint = serde_json::json!({
                 "tag_name": "v1.2.3",
                 "html_url": format!("{base}/tag/v1.2.3"),
@@ -1267,55 +1239,43 @@ mod tests {
             ureq::Agent::config_builder()
                 .middleware(move |req: Request<ureq::SendBody>, _: MiddlewareNext| {
                     let path = req.uri().path().to_owned();
-                    let body: Result<String, ureq::Error> = if path.ends_with("/latest") {
-                        Ok(hint.clone())
-                    } else if path.ends_with("/Rete-update.json") {
-                        match &primary {
-                            Some(body) => Ok(body.clone()),
-                            None => {
-                                return Ok(Response::builder()
-                                    .status(404)
-                                    .body(ureq::Body::builder().data(""))
-                                    .unwrap());
+                    if path.ends_with("/latest") {
+                        return Ok(Response::new(ureq::Body::builder().data(hint.clone())));
+                    }
+                    if path.ends_with("/Rete-update.json") {
+                        return match &primary {
+                            Some(body) => {
+                                Ok(Response::new(ureq::Body::builder().data(body.clone())))
                             }
-                        }
-                    } else if path.ends_with("/Airhand-update.json") {
-                        Ok(legacy.clone().unwrap())
-                    } else if path.ends_with(ASSET_SUFFIX) {
-                        Ok("abc".to_owned())
-                    } else {
-                        panic!("unexpected request: {path}");
-                    };
-                    Ok(Response::new(ureq::Body::builder().data(body.unwrap())))
+                            None => Ok(Response::builder()
+                                .status(404)
+                                .body(ureq::Body::builder().data(""))
+                                .unwrap()),
+                        };
+                    }
+                    if path.ends_with(ASSET_SUFFIX) {
+                        return Ok(Response::new(ureq::Body::builder().data("abc")));
+                    }
+                    panic!("unexpected request: {path}");
                 })
                 .build()
                 .new_agent()
         };
 
-        // New primary: rete-update.json with rete-update-v1 and canonical Rete asset.
+        // Primary manifest: Rete-update.json with rete-update-v1 and canonical Rete asset.
         let canonical = format!("Rete_1.2.3_full_{ASSET_SUFFIX}");
-        let agent = make_agent(
-            canonical.clone(),
-            Some(signed("rete-update-v1", &canonical)),
-            None,
-        );
+        let agent = make_agent(canonical.clone(), Some(signed(&canonical)));
         let found = install::check(&agent, REPO, Channel::Stable, &current, "", Some(&key.spki))
             .unwrap()
             .unwrap();
         assert_eq!(found.asset.name, canonical);
 
-        // Legacy continuity: primary manifest 404 falls back to Airhand-update.json
-        // carrying the legacy format and legacy asset filename.
-        let legacy_asset = format!("Airhand_1.2.3_{ASSET_SUFFIX}");
-        let agent = make_agent(
-            legacy_asset.clone(),
-            None,
-            Some(signed("airhand-update-v1", &legacy_asset)),
+        // A missing primary manifest fails closed with no alternate filename request.
+        let agent = make_agent(canonical, None);
+        assert_eq!(
+            install::check(&agent, REPO, Channel::Stable, &current, "", Some(&key.spki)),
+            Err(UpdateProblem::Manifest)
         );
-        let found = install::check(&agent, REPO, Channel::Stable, &current, "", Some(&key.spki))
-            .unwrap()
-            .unwrap();
-        assert_eq!(found.asset.name, legacy_asset);
     }
 
     #[test]
@@ -1344,7 +1304,7 @@ mod tests {
             )
             .is_none()
         );
-        assert!(verify(FIXTURE, "other/airhand", &candidate, SUFFIX).is_none());
+        assert!(verify(FIXTURE, "other/rete", &candidate, SUFFIX).is_none());
         assert!(verify(FIXTURE, REPO, &candidate, "unknown").is_none());
         candidate.prerelease = true;
         assert!(verify(FIXTURE, REPO, &candidate, SUFFIX).is_none());
@@ -1631,7 +1591,7 @@ mod tests {
         let digest: [u8; 32] = Sha256::digest(b"abc").into();
         assert_eq!(verified.asset.sha256, Some(digest));
 
-        // Base builds keep the legacy manifest and reject branded artifacts.
+        // Base builds keep the base manifest shape and reject branded artifacts.
         let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
         let key = fixture["key"].as_str().unwrap();
         let mut base_release = release("v1.2.3", false, true);
@@ -1650,7 +1610,7 @@ mod tests {
         .unwrap();
         let base =
             manifest::verify_with(FIXTURE, key, REPO, &base_candidate, SUFFIX, "", None).unwrap();
-        assert_eq!(base.asset.name, format!("Airhand_1.2.3_{SUFFIX}"));
+        assert_eq!(base.asset.name, crate::build_info::update_asset_name("1.2.3", SUFFIX));
         assert!(
             manifest::verify_with(&signed, &acme.spki, REPO, &candidate, SUFFIX, "", None)
                 .is_none()

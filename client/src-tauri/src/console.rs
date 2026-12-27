@@ -1,6 +1,6 @@
 //! 控制台窗口（WebView）和控制端服务之间的 WebSocket。
 //!
-//! 协议和网页版一样（见 `airhand_link::console`）：默认由 Worker 接收、解码和绘制。macOS 主窗口
+//! 协议和网页版一样（见 `rete_link::console`）：默认由 Worker 接收、解码和绘制。macOS 主窗口
 //! 可把压缩视频包直接交给本机播放器（见 `metal`），不经过 WebView。
 //! 命令按顺序到达，都不经过 Tauri 的 IPC（它的命令和 Channel 都要在主线程上来回，画面多了会挡住输入和确认）。
 //!
@@ -422,7 +422,7 @@ mod tests {
         assert_eq!(parse("screen=640x360&relay=other"), (None, Err(())));
     }
 
-    /// 只打开 Airhand Screen，验证静态桌面的一帧经过本机 WebSocket、USB 和 DirectShow 后会原样重复。
+    /// 只打开 Rete Screen，验证静态桌面的一帧经过本机 WebSocket、USB 和 DirectShow 后会原样重复。
     #[cfg(windows)]
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs usbip-win2 and FFmpeg"]
@@ -457,7 +457,7 @@ mod tests {
                             "-pixel_format",
                             "nv12",
                             "-i",
-                            "video=Airhand Screen",
+                            "video=Rete Screen",
                             "-frames:v",
                             "3",
                             "-c:v",

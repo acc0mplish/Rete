@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "product_name": "Rete",
-  "bundle_id": "app.airhand.client",
-  "application_id": "app.airhand.android",
-  "data_path": "airhand",
-  "service_identifier": "Airhand",
-  "virtual_device_identifier": "airhand-virtual-display",
+  "bundle_id": "app.rete.client",
+  "application_id": "app.rete.android",
+  "data_path": "rete",
+  "service_identifier": "Rete",
+  "virtual_device_identifier": "rete-virtual-display",
   "default_server": "127.0.0.1:4433",
   "update_channel_prefix": "stable",
   "update_asset_name": "Rete_{version}_{profile}_{target}"

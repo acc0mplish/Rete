@@ -45,7 +45,7 @@
 //!
 //! 管不了的：用电池时合上笔记本的盖子、没有会话又没开"不自动睡眠"时合上盖子、苹果菜单里选"睡眠"、
 //! 电量低，断言都挡不住。
-//! 这些都不需要什么权限，`pmset -g assertions` 里能看到它们（名字以 Airhand 开头）。
+//! 这些都不需要什么权限，`pmset -g assertions` 里能看到它们（名字以 Rete 开头）。
 
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};

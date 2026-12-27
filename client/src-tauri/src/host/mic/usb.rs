@@ -1,7 +1,7 @@
-//! Windows 的虚拟麦克风：经 [airhand-dock](https://github.com/sqlpxc/airhand-dock) 和 usbip-win2 插上的一个 USB 麦克风
-//! （USB Audio Class 1.0，见 `airhand_dock::Microphone`），和控制端的手柄插在同一个 [`Dock`] 上（见 `crate::host::dock`）。
-//! Windows 用自带的 usbaudio.sys 驱动它，程序里看到的是录音设备"麦克风 (Airhand Microphone)"：除了 usbip-win2
-//! （Airhand 的安装程序带着）不用装别的驱动，不要管理员权限，不用独占模式，也不改声音设置。
+//! Windows 的虚拟麦克风：经 [rete-dock](https://github.com/sqlpxc/rete-dock) 和 usbip-win2 插上的一个 USB 麦克风
+//! （USB Audio Class 1.0，见 `rete_dock::Microphone`），和控制端的手柄插在同一个 [`Dock`] 上（见 `crate::host::dock`）。
+//! Windows 用自带的 usbaudio.sys 驱动它，程序里看到的是录音设备"麦克风 (Rete Microphone)"：除了 usbip-win2
+//! （Rete 的安装程序带着）不用装别的驱动，不要管理员权限，不用独占模式，也不改声音设置。
 //!
 //! * 插上要几十毫秒，Windows 发布录音设备还要一秒左右。控制端打开麦克风时，播放线程插上它、等到录音设备
 //!   能用了才说能接（[`open`]，之前是 `Preparing`）。这台电脑第一次插上它时要等得久一些（见 [`FIRST_SETTLE`]）；
@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use airhand_dock::{BackendKind, Dock, ErrorKind, Microphone, MicrophoneConfig, Plugged};
+use rete_dock::{BackendKind, Dock, ErrorKind, Microphone, MicrophoneConfig, Plugged};
 use rete_proto::media::AUDIO_SAMPLE_RATE;
 use rete_proto::session::MicState;
 use anyhow::{Result, bail};
@@ -30,28 +30,28 @@ use windows::core::HSTRING;
 use super::wasapi::{self, Endpoint};
 use super::{Format, Output, Sample, Status};
 
-/// 录音设备的名字（USB 的产品名），程序里看到的是"麦克风 (Airhand Microphone)"。测试用另一个，不碰这台电脑上
+/// 录音设备的名字（USB 的产品名），程序里看到的是"麦克风 (Rete Microphone)"。测试用另一个，不碰这台电脑上
 /// 正在用的那个
 pub(super) const NAME: &str = if cfg!(test) {
-    "Airhand Test Microphone"
+    "Rete Test Microphone"
 } else {
-    "Airhand Microphone"
+    "Rete Microphone"
 };
-/// USB 的厂商、产品 ID（airhand-dock 默认的那一对，Linux 的 USB 声卡 gadget 也用它）。和序列号一起就是
+/// USB 的厂商、产品 ID（rete-dock 默认的那一对，Linux 的 USB 声卡 gadget 也用它）。和序列号一起就是
 /// Windows 认设备的依据：设备实例 `USB\VID_1D6B&PID_0101\<序列号>`
 const VENDOR_ID: u16 = 0x1D6B;
 const PRODUCT_ID: u16 = 0x0101;
 
-/// USB 序列号（见模块说明）。测试可以用 `AIRHAND_TEST_MIC_SERIAL` 换一个，当作这台电脑第一次插上它
+/// USB 序列号（见模块说明）。测试可以用 `RETE_TEST_MIC_SERIAL` 换一个，当作这台电脑第一次插上它
 fn serial() -> String {
     #[cfg(test)]
     if let Ok(s) = crate::env_compat::var("TEST_MIC_SERIAL") {
         return s;
     }
     if cfg!(test) {
-        "AIRHANDTEST1"
+        "RETETEST1"
     } else {
-        "AIRHANDMIC1"
+        "RETEMIC1"
     }
     .into()
 }
@@ -156,7 +156,7 @@ fn holders() -> MutexGuard<'static, Holders> {
     HOLDERS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// airhand-dock 说的原因 → 告诉控制端的（和手柄一样：缺驱动的装好就能用，别的是出错了）
+/// rete-dock 说的原因 → 告诉控制端的（和手柄一样：缺驱动的装好就能用，别的是出错了）
 fn state(reason: Option<ErrorKind>) -> MicState {
     match reason {
         Some(ErrorKind::BackendUnavailable) => MicState::NoDriver,
@@ -292,13 +292,13 @@ pub(super) fn open() -> Result<Result<Box<dyn Output>, Status>> {
     }
 }
 
-fn plug() -> airhand_dock::Result<Device> {
+fn plug() -> rete_dock::Result<Device> {
     let serial = serial();
     let known = known(&serial);
     let mic = Microphone::with_config(
         MicrophoneConfig::default()
             .ids(VENDOR_ID, PRODUCT_ID)
-            .manufacturer("Airhand")
+            .manufacturer("Rete")
             .product(NAME)
             .serial(serial),
     )?;
@@ -324,7 +324,7 @@ fn known(serial: &str) -> bool {
     unsafe { CM_Locate_DevNodeW(&mut node, &id, CM_LOCATE_DEVNODE_PHANTOM) == CR_SUCCESS }
 }
 
-/// 往麦克风里写：它的队列按时间清空，不管有没有程序在录（见 `airhand_dock::Microphone`），排着的就是延迟
+/// 往麦克风里写：它的队列按时间清空，不管有没有程序在录（见 `rete_dock::Microphone`），排着的就是延迟
 struct UsbOutput {
     mic: Microphone,
     bytes: Vec<u8>,
@@ -389,10 +389,10 @@ mod tests {
 
     /// 真的插上虚拟麦克风（要装好 usbip-win2），像控制端那样每 20 ms 发一包 1 kHz 的声音，从它的录音设备录到的应该
     /// 还是 1 kHz。关掉麦克风之后它还插着，会话结束了才拔掉。
-    /// `cargo test --lib mic_reaches_airhand_microphone -- --ignored --nocapture`
+    /// `cargo test --lib mic_reaches_rete_microphone -- --ignored --nocapture`
     #[test]
     #[ignore = "plugs a USB microphone through usbip-win2"]
-    fn mic_reaches_airhand_microphone() {
+    fn mic_reaches_rete_microphone() {
         use crate::host::mic::wasapi::tests::Recorder;
         use crate::host::mic::{MicInput, MicSession, open as open_mic, tests::goertzel};
         use rete_link::host::MicSink;

@@ -28,7 +28,7 @@ const viteBin = path.join(clientDir, "node_modules/vite/bin/vite.js");
 
 function build(outDir: string, feature?: string, profile?: string, desktop = false): void {
   const env = { ...process.env };
-  for (const prefix of ["RETE_", "AIRHAND_"]) {
+  for (const prefix of ["RETE_"]) {
     for (const name of [
       "FEATURES",
       "TEST_NO_TERMINAL",
@@ -185,21 +185,13 @@ test("build profile exclusions follow the M0-17 test feature names", () => {
   assert.throws(() => excludedModuleIds(parseBuildSelection({ RETE_EXCLUDE_MODULES: "not.a.module" })));
 });
 
-test("build selection env dual-read prefers RETE_* and accepts legacy AIRHAND_*", () => {
-  // old-only
-  assert.equal(parseBuildSelection({ AIRHAND_PROFILE: "controller" }).profile, "controller");
-  assert.deepEqual(excludedModuleIds(parseBuildSelection({ AIRHAND_TEST_NO_TERMINAL: "1" })), ["terminal"]);
-  // new-only
+test("build selection reads RETE_* env variables", () => {
   assert.equal(parseBuildSelection({ RETE_PROFILE: "controller" }).profile, "controller");
   assert.deepEqual(excludedModuleIds(parseBuildSelection({ RETE_TEST_NO_MIC: "1" })), ["media.mic"]);
-  // both: new wins
-  assert.equal(
-    parseBuildSelection({ RETE_PROFILE: "agent", AIRHAND_PROFILE: "controller" }).profile,
-    "agent",
-  );
+  assert.deepEqual(excludedModuleIds(parseBuildSelection({ RETE_TEST_NO_TERMINAL: "1" })), ["terminal"]);
   assert.deepEqual(
-    excludedModuleIds(parseBuildSelection({ RETE_FEATURES: "test-no-mic", AIRHAND_FEATURES: "test-no-terminal" })),
-    ["media.mic"],
+    excludedModuleIds(parseBuildSelection({ RETE_FEATURES: "test-no-mic,test-no-terminal" })),
+    ["media.mic", "terminal"],
   );
   // unset
   assert.equal(parseBuildSelection({}).profile, "full");

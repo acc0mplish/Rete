@@ -1,4 +1,4 @@
-// 与网页标签和安装包共用 Airhand 图标。网页版也可能部署在子路径下。
+// 与网页标签和安装包共用 Rete 图标。网页版也可能部署在子路径下。
 import { brandIconSrc } from "../lib/branding";
 
 export function Logo({ size = 28 }: { size?: number }) {

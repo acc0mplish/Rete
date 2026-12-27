@@ -123,18 +123,15 @@ function splitList(value: string | undefined): string[] {
   return (value ?? "").split(/[,\s]+/).map((item) => item.trim()).filter(Boolean);
 }
 
-/** Reads a build environment value by suffix, preferring RETE_ over legacy AIRHAND_. */
+/** Reads a build environment value by suffix from the `RETE_<suffix>` variable. */
 export function readBuildEnv(
   env: Readonly<Record<string, string | undefined>>,
   suffix: string,
 ): string | undefined {
-  for (const prefix of ["RETE_", "AIRHAND_"]) {
-    const raw = env[`${prefix}${suffix}`];
-    if (raw === undefined || raw === null) continue;
-    const value = String(raw);
-    if (value.trim() !== "") return value;
-  }
-  return undefined;
+  const raw = env[`RETE_${suffix}`];
+  if (raw === undefined || raw === null) return undefined;
+  const value = String(raw);
+  return value.trim() !== "" ? value : undefined;
 }
 
 export function parseBuildSelection(env: Readonly<Record<string, string | undefined>>): BuildProfileSelection {

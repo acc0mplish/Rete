@@ -56,7 +56,7 @@ const sessionMode = (s: Session): Draft["mode"] =>
   s.kind === "terminal" ? "terminal" : s.mode;
 
 /**
- * 等用户确认的操作：关闭窗口会断开所有会话；更换控制码、忘掉配对过的设备、退出 Airhand 都收不回来
+ * 等用户确认的操作：关闭窗口会断开所有会话；更换控制码、忘掉配对过的设备、退出 Rete 都收不回来
  */
 export type Confirm =
   | null
@@ -131,13 +131,13 @@ interface State {
 }
 
 const MAX_RECENT = 8;
-const ENHANCE_KEY = "airhand.enhance";
-const LOCAL_CURSOR_KEY = "airhand.localCursor";
-const SOFTWARE_CURSOR_KEY = "airhand.softwareCursor";
-const PLAY_REMOTE_SOUND_KEY = "airhand.playRemoteSound";
-const SCROLL_STYLE_KEY = "airhand.scrollStyle";
-const TOOLBAR_EDGE_KEY = "airhand.toolbarEdge";
-const ROUTE_KEY = "airhand.route";
+const ENHANCE_KEY = "rete.enhance";
+const LOCAL_CURSOR_KEY = "rete.localCursor";
+const SOFTWARE_CURSOR_KEY = "rete.softwareCursor";
+const PLAY_REMOTE_SOUND_KEY = "rete.playRemoteSound";
+const SCROLL_STYLE_KEY = "rete.scrollStyle";
+const TOOLBAR_EDGE_KEY = "rete.toolbarEdge";
+const ROUTE_KEY = "rete.route";
 
 function loadRoute(): RoutePolicy {
   try {

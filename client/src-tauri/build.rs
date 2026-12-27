@@ -14,7 +14,7 @@ fn main() {
     let target = std::env::var("TARGET").unwrap_or_default();
     if target.contains("windows-msvc") {
         println!("cargo:rustc-link-arg=/DELAYLOAD:mfplat.dll");
-        // 链接参数对这个包的所有目标生效：没有用到 Media Foundation 的（airhand.exe 的单元测试程序）链接器会报
+        // 链接参数对这个包的所有目标生效：没有用到 Media Foundation 的（rete.exe 的单元测试程序）链接器会报
         // LNK4199（没有来自 mfplat.dll 的导入，忽略 /DELAYLOAD）。本来就是无事可做，不算问题
         println!("cargo:rustc-link-arg=/IGNORE:4199");
         println!("cargo:rustc-link-lib=delayimp");
@@ -262,7 +262,7 @@ fn plist_dict_inner<'a>(text: &'a str, path: &std::path::Path) -> &'a str {
 }
 
 /// macOS：远程控制时暂停 AWDL 的助手（src/awdl/helper.c）是一个单独的可执行文件，由 launchd 以 root 身份运行。
-/// 编译到 OUT_DIR 里，再整个放进 Airhand 的可执行文件（`include_bytes!`）：安装时由管理员权限的脚本写到
+/// 编译到 OUT_DIR 里，再整个放进 Rete 的可执行文件（`include_bytes!`）：安装时由管理员权限的脚本写到
 /// /Library/PrivilegedHelperTools（见 src/awdl/helper.rs），不经过普通用户写得了的临时文件。
 /// 编译器和目标架构（交叉编译 Intel 版时是 x86_64）由 cc 按 `--target` 定；连接器给 Apple 芯片的可执行文件自动签上 ad-hoc 签名
 fn awdl_helper() {
@@ -342,9 +342,7 @@ fn white_label_build(base_tauri_config: String) {
 
     println!("cargo:rustc-check-cfg=cfg(rete_white_label)");
     println!("cargo:rerun-if-env-changed=RETE_WHITE_LABEL_CONFIG");
-    println!("cargo:rerun-if-env-changed=AIRHAND_WHITE_LABEL_CONFIG");
     println!("cargo:rerun-if-env-changed=RETE_WHITE_LABEL_ROOT");
-    println!("cargo:rerun-if-env-changed=AIRHAND_WHITE_LABEL_ROOT");
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     let manifest_dir =

@@ -1,11 +1,11 @@
-// 媒体包：画面、光标、声音。格式见 crates/airhand-proto/src/media.rs（被控端打包，控制端服务原样转交过来），
-// 样例在 crates/airhand-link/tests/protocol.json（tests/protocol.test.ts 检查这里的解析和它一致）。
+// 媒体包：画面、光标、声音。格式见 crates/rete-proto/src/media.rs（被控端打包，控制端服务原样转交过来），
+// 样例在 crates/rete-link/tests/protocol.json（tests/protocol.test.ts 检查这里的解析和它一致）。
 //
 // 头（小端）+ 数据：
 //   0 类型 u8（1 画面 / 2 光标 / 3 声音）  1 标志 u8  2 编码格式 u8（光标：槽位）  3 头的长度 u8（现在是 24）
 //   4 序号 u32  8 宽 u16  10 高 u16  12 热点 x u16（画面：第几路 u8）  14 热点 y u16  16 采集时间 u64（微秒，被控端时钟）
 //
-// 画面的第几路：同时看对方的好几个显示器时每个显示器一路（见 airhand_proto::session 的"多屏"），交给那一路的解码器。
+// 画面的第几路：同时看对方的好几个显示器时每个显示器一路（见 rete_proto::session 的"多屏"），交给那一路的解码器。
 //
 // 头可以变长：以后的版本把新字段加在第 24 字节之后，负载从"头的长度"处开始。所以负载一定从第 3 个字节给出的位置取
 // （payload），不认识的标志位、保留字节、24 字节之后的部分都不管；头的长度不对的包丢掉（kind 为 0）。
@@ -22,7 +22,7 @@ export const VIDEO = 1;
 export const CURSOR = 2;
 export const AUDIO = 3;
 
-/** 与 airhand_proto::media 一致：声音和麦克风都是 48 kHz、每包 20 ms；声音是立体声，麦克风是单声道 */
+/** 与 rete_proto::media 一致：声音和麦克风都是 48 kHz、每包 20 ms；声音是立体声，麦克风是单声道 */
 export const AUDIO_RATE = 48000;
 export const AUDIO_FRAME = 960;
 export const AUDIO_CHANNELS = 2;
@@ -138,7 +138,7 @@ export function audioPacket(h: AudioHeader, opus: Uint8Array): Uint8Array {
 }
 
 /**
- * 发给控制端服务的麦克风声音包：`2 | sid u32 LE | 声音包`（crates/airhand-link/src/console.rs 的 parse_mic），
+ * 发给控制端服务的麦克风声音包：`2 | sid u32 LE | 声音包`（crates/rete-link/src/console.rs 的 parse_mic），
  * 每 20 ms 一个，和画面确认一样不走 JSON
  */
 export function micMessage(sid: number, packet: Uint8Array): ArrayBuffer {

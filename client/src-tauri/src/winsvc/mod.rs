@@ -1,8 +1,8 @@
 //! Windows 安装版：被控端作为系统服务运行。
 //!
 //! 安装包（NSIS，钩子见 `windows/hooks.nsh`）可以为所有用户安装，或者仅为当前用户安装（见 [`user`]：没有系统服务，
-//! 被控端在托盘进程里运行）。为所有用户安装时把 airhand.exe 装进 Program Files，然后运行 `airhand.exe --install`
-//! 注册系统服务 `Airhand`。同一个 airhand.exe 按命令行参数扮演不同的角色：
+//! 被控端在托盘进程里运行）。为所有用户安装时把 rete.exe 装进 Program Files，然后运行 `rete.exe --install`
+//! 注册系统服务 `Rete`。同一个 rete.exe 按命令行参数扮演不同的角色：
 //!
 //! | 参数 | 角色 | 身份 / 会话 |
 //! |---|---|---|
@@ -11,29 +11,29 @@
 //! | `--agent` | 被控端：连接服务器、采集画面和声音、注入键鼠、同步剪贴板（[`agent`]） | SYSTEM，控制台会话 |
 //! | `--install` | 为所有用户安装：复制完文件后注册服务，开机自动启动打开时启动服务 | 管理员 |
 //! | `--install-user` | 仅为当前用户安装：复制完文件后记下安装位置（见 [`user`]） | 用户自己 |
-//! | `--stop` | 升级：覆盖文件之前停下这一份 Airhand（服务、托盘），运行的是旧版本 | 安装时的身份 |
+//! | `--stop` | 升级：覆盖文件之前停下这一份 Rete（服务、托盘），运行的是旧版本 | 安装时的身份 |
 //! | `--uninstall` | 卸载：删除这一份注册的东西，停下它；文件由卸载程序删除 | 安装时的身份 |
 //! | `--install-vdd` | 安装（升级）虚拟显示器驱动（见 `host::virtual_display`）。退出码：0 装好了，2 用户在 Windows 的提示里选了不装，3 已经有别人装的 | 管理员 |
-//! | `--uninstall-vdd` | 删除 Airhand 装的虚拟显示器驱动（卸载时用户勾选了的话） | 管理员 |
+//! | `--uninstall-vdd` | 删除 Rete 装的虚拟显示器驱动（卸载时用户勾选了的话） | 管理员 |
 //! | `--terminal` | 远程终端的助手：开伪终端、跑用户的 shell，经标准输入输出和被控端说话（见 `host::terminal::helper`） | 控制台会话里登录的用户 |
 //! | `--capture-window` | 远程应用的助手：检测 WGC 或只采集选定的窗口 | 控制台会话里登录的用户 |
 //!
-//! `--stop` 和 `--uninstall` 两种安装方式通用，只动属于这个 airhand.exe 的东西（服务运行的是它、记下的安装位置是它）：
+//! `--stop` 和 `--uninstall` 两种安装方式通用，只动属于这个 rete.exe 的东西（服务运行的是它、记下的安装位置是它）：
 //! 另一份安装的服务和托盘不受影响。托盘在一个命名事件上等着被叫退出（[`watch_quit`]），安装包也靠它判断
 //! 升级前托盘开着没有、装好后要不要重新打开。
 //!
 //! * 被控端以 SYSTEM 身份运行在用户的会话里，才能采集和操作 UAC 确认框、锁屏和登录界面（它们在安全桌面上，
 //!   见 `host::desktop`）。服务跟着"控制台会话"走：切换用户、注销时把被控端挪到新的控制台会话里；
 //! * 托盘经命名管道（[`ipc`]）显示被控端的状态、发送命令（断开控制端、更换控制码、开机自动启动）；
-//! * 托盘和服务同进同退：打开 Airhand 时启动服务，托盘"退出"时停止服务；服务停止（或者被卸载）时托盘也退出；
+//! * 托盘和服务同进同退：打开 Rete 时启动服务，托盘"退出"时停止服务；服务停止（或者被卸载）时托盘也退出；
 //! * 开机自动启动（`config.toml` 的 `autostart`，托盘里可以切换）= 服务的启动类型为"自动" + 登录时启动托盘
-//!   （`HKLM\...\Run` 里的 `Airhand`）。在任务管理器的"启动应用"里禁用过它的话，托盘里打开时一并恢复
+//!   （`HKLM\...\Run` 里的 `Rete`）。在任务管理器的"启动应用"里禁用过它的话，托盘里打开时一并恢复
 //!   （见 [`STARTUP_APPROVED_KEY`]）。关闭后只在当前控制台会话的托盘连着时运行被控端（见 [`ipc::Listener`]）；
 //! * 卸载（`--uninstall`）删除服务和这个启动项，安装目录里的文件（包括 config.toml）由卸载程序删除；
 //! * 服务以 SYSTEM 身份运行安装目录里的程序，所以为所有用户安装时安装包只允许装在 Program Files 里（普通用户改不了）。
 //!
 //! 服务和被控端没有控制台，日志写到 Windows 调试输出（`OutputDebugString`），用 Sysinternals 的 DebugView
-//! （勾选 Capture Global Win32）查看；日志级别同样由 `AIRHAND_LOG` 控制。
+//! （勾选 Capture Global Win32）查看；日志级别同样由 `RETE_LOG` 控制。
 
 mod agent;
 pub mod clip;
@@ -97,7 +97,7 @@ pub const SERVICE_NAME: &str = crate::build_info::SERVICE_IDENTIFIER;
 /// 开机启动托盘的注册表位置（为所有用户安装时在 HKLM 下，仅为当前用户安装时在 HKCU 下）
 const RUN_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
 /// 任务管理器的"启动应用"（还有"设置 → 应用 → 启动"）里启用 / 禁用过的启动项记在这里：一项一个值，值名和 [`RUN_KEY`]
-/// 里的一样（`Airhand`），没有这个值就是启用。HKLM 的 Run 项记在 HKLM 下，HKCU 的记在 HKCU 下。
+/// 里的一样（`Rete`），没有这个值就是启用。HKLM 的 Run 项记在 HKLM 下，HKCU 的记在 HKCU 下。
 /// 删掉 Run 项时系统不会删它：卸载后重新安装，Run 项还被"已禁用"挡着，托盘里勾着自动启动，其实不启动。
 /// 所以用户在托盘里打开自动启动时删掉它（[`choose_autostart`]、[`user::choose_autostart`]），安装包在卸载、
 /// 第一次安装时也删掉它（`windows/hooks.nsh`）；按 config.toml 同步时、升级时不动：那是用户在任务管理器里的选择
@@ -105,9 +105,9 @@ const STARTUP_APPROVED_KEY: &str =
     r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 /// 让托盘退出的命名事件（见 [`watch_quit`]）。每个会话一个，和单实例的互斥体一样（见 `crate::single_instance`）。
 /// 安装包（`windows/hooks.nsh`）看它在不在，判断升级前托盘开着没有
-const QUIT_EVENT: &str = r"Local\Airhand.Quit";
+const QUIT_EVENT: &str = r"Local\Rete.Quit";
 /// 服务的访问权限：在系统默认的基础上，允许交互登录的用户（IU）启动（RP）和停止（WP）服务——
-/// 打开 Airhand 时启动被控端、在托盘里"退出"时停止它，都不需要管理员权限
+/// 打开 Rete 时启动被控端、在托盘里"退出"时停止它，都不需要管理员权限
 const SERVICE_SDDL: &str = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
 /// `DELETE` 访问权限（删除服务）
 const DELETE: u32 = 0x0001_0000;
@@ -115,9 +115,9 @@ const DELETE: u32 = 0x0001_0000;
 /// 安装程序传给旧版本卸载程序的环境变量（见 `windows/hooks.nsh` 开头的说明）
 const INSTALLER_ENV: [&str; 4] = [
     "RETE_UPGRADE",
-    "AIRHAND_UPGRADE",
+    "RETE_UPGRADE",
     "RETE_INSTALLER_VERSION",
-    "AIRHAND_INSTALLER_VERSION",
+    "RETE_INSTALLER_VERSION",
 ];
 
 /// 去掉从安装程序继承来的 [`INSTALLER_ENV`]，不再传给本进程启动的程序。没有提升权限的安装程序（仅为当前用户安装）
@@ -253,7 +253,7 @@ fn open_scm(access: u32) -> Result<Sc> {
     .context("OpenSCManager")?))
 }
 
-/// 打开 Airhand 服务；不存在时返回 `Ok(None)`
+/// 打开 Rete 服务；不存在时返回 `Ok(None)`
 fn open_service(access: u32) -> Result<Option<Sc>> {
     let scm = open_scm(SC_MANAGER_CONNECT)?;
     match unsafe { OpenServiceW(scm.0, &HSTRING::from(SERVICE_NAME), access) } {
@@ -320,7 +320,7 @@ fn service_exe(svc: &Sc) -> Result<PathBuf> {
     }
 }
 
-/// 从命令行里取出程序路径：`"C:\Program Files\Airhand\airhand.exe" --service` → `C:\Program Files\Airhand\airhand.exe`
+/// 从命令行里取出程序路径：`"C:\Program Files\Rete\rete.exe" --service` → `C:\Program Files\Rete\rete.exe`
 fn command_exe(cmd: &str) -> &str {
     let cmd = cmd.trim();
     match cmd.strip_prefix('"') {
@@ -336,7 +336,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// 这个 airhand.exe 是不是为所有用户安装好了（Airhand 服务运行的就是它）。
+/// 这个 rete.exe 是不是为所有用户安装好了（Rete 服务运行的就是它）。
 /// 是的话被控端在服务里运行；不是的话（仅为当前用户安装、开发时直接运行的调试构建）被控端在本进程里运行。
 pub fn installed_here() -> bool {
     let check = || -> Result<bool> {
@@ -351,7 +351,7 @@ pub fn installed_here() -> bool {
     })
 }
 
-/// 这台电脑为所有用户安装了 Airhand：服务在，而且它登记的程序还在（不是卸载失败留下的服务）。
+/// 这台电脑为所有用户安装了 Rete：服务在，而且它登记的程序还在（不是卸载失败留下的服务）。
 /// 仅为当前用户安装的那一份看到它就不再运行（见 [`user::step_aside`]）
 pub fn service_present() -> bool {
     let check = || -> Result<bool> {
@@ -366,7 +366,7 @@ pub fn service_present() -> bool {
     })
 }
 
-/// Airhand 服务属于这个 airhand.exe：服务运行的就是它，或者服务登记的程序已经不在了（残留的服务，顺手清掉）。
+/// Rete 服务属于这个 rete.exe：服务运行的就是它，或者服务登记的程序已经不在了（残留的服务，顺手清掉）。
 /// `--stop`、`--uninstall` 只动这样的服务：仅为当前用户安装的那一份不会停掉、删掉为所有用户安装的服务
 fn service_is_mine() -> Result<bool> {
     let Some(svc) = open_service(SERVICE_QUERY_CONFIG)? else {
@@ -413,7 +413,7 @@ pub fn quit(on_stopped: impl FnOnce() + Send + 'static) {
             };
             warn!("can't stop the Rete service: {e:#}");
             let text = HSTRING::from(tr!(
-                "无法确认 Airhand 服务已停止，本机仍可能被远程控制。请重试退出，或在 Windows 的“服务”中停止 Airhand。\n\n{e:#}",
+                "无法确认 Rete 服务已停止，本机仍可能被远程控制。请重试退出，或在 Windows 的“服务”中停止 Rete。\n\n{e:#}",
                 "Couldn't confirm that the Rete service stopped. This computer may still be controlled remotely. Try quitting again or stop Rete in Windows Services.\n\n{e:#}"
             ));
             unsafe {
@@ -497,7 +497,7 @@ pub fn choose_autostart(on: bool) -> Result<()> {
     Ok(())
 }
 
-/// 删掉 `root`（HKLM / HKCU）下任务管理器对 Airhand 启动项的记录（见 [`STARTUP_APPROVED_KEY`]），启动项又算启用了。
+/// 删掉 `root`（HKLM / HKCU）下任务管理器对 Rete 启动项的记录（见 [`STARTUP_APPROVED_KEY`]），启动项又算启用了。
 /// 没有这条记录时什么也不做
 fn forget_startup_disabled(root: HKEY) -> Result<()> {
     let r = unsafe {
@@ -551,7 +551,7 @@ fn set_run_key(on: bool) -> Result<()> {
 fn install() -> Result<()> {
     let exe = std::env::current_exe()?;
     let bin = HSTRING::from(format!("\"{}\" --service", exe.display()));
-    let display = HSTRING::from("Airhand");
+    let display = HSTRING::from("Rete");
     crate::config::ensure_file().context("can't create config.toml")?;
     let autostart = crate::config::settings().autostart;
     let start_type: SERVICE_START_TYPE = if autostart {
@@ -604,7 +604,7 @@ fn install() -> Result<()> {
     };
 
     unsafe {
-        let mut desc: Vec<u16> = "Airhand remote desktop host: lets this computer be controlled remotely, including the sign-in screen and UAC prompts."
+        let mut desc: Vec<u16> = "Rete remote desktop host: lets this computer be controlled remotely, including the sign-in screen and UAC prompts."
             .encode_utf16()
             .chain([0])
             .collect();
@@ -682,7 +682,7 @@ fn install_vdd() -> i32 {
     }
 }
 
-/// `--uninstall`：删除这一份 Airhand 注册的东西——服务运行的是它的话删除服务和开机启动项（需要管理员权限），
+/// `--uninstall`：删除这一份 Rete 注册的东西——服务运行的是它的话删除服务和开机启动项（需要管理员权限），
 /// 记下的仅为当前用户安装的位置是它的话删除记录和登录时启动项——然后让它的托盘退出、等它的进程都退出。
 /// 别的安装的东西不动。安装目录里的文件由卸载程序删除
 fn uninstall() -> Result<()> {
@@ -708,9 +708,9 @@ fn uninstall() -> Result<()> {
     Ok(())
 }
 
-/// `--stop`：升级时覆盖文件之前停下这一份 Airhand——服务运行的是它的话停止服务（各个会话里的托盘随之退出），
-/// 本会话里它的托盘退出——等它的进程都退出，否则 airhand.exe 正在使用，无法覆盖。别的安装不受影响。
-/// 安装包运行的是旧版本的 airhand.exe；升级完了再由安装包重新打开托盘（见 `windows/hooks.nsh`）
+/// `--stop`：升级时覆盖文件之前停下这一份 Rete——服务运行的是它的话停止服务（各个会话里的托盘随之退出），
+/// 本会话里它的托盘退出——等它的进程都退出，否则 rete.exe 正在使用，无法覆盖。别的安装不受影响。
+/// 安装包运行的是旧版本的 rete.exe；升级完了再由安装包重新打开托盘（见 `windows/hooks.nsh`）
 fn stop_for_upgrade() -> Result<()> {
     let service = service_is_mine()?;
     if service && let Some(svc) = open_service(SERVICE_STOP | SERVICE_QUERY_STATUS)? {
@@ -723,7 +723,7 @@ fn stop_for_upgrade() -> Result<()> {
     Ok(())
 }
 
-/// 托盘：安装包升级、卸载这一份 Airhand 时（`--stop`、`--uninstall`）退出，否则 airhand.exe 正在使用。
+/// 托盘：安装包升级、卸载这一份 Rete 时（`--stop`、`--uninstall`）退出，否则 rete.exe 正在使用。
 /// 两种安装方式都等着：仅为当前用户安装时没有服务，托盘不会跟着服务一起退出。
 /// 安装包看这个事件在不在，判断升级前托盘开着没有（开着的话装好后重新打开）
 pub fn watch_quit(on_quit: impl FnOnce() + Send + 'static) {
@@ -746,7 +746,7 @@ pub fn watch_quit(on_quit: impl FnOnce() + Send + 'static) {
     });
 }
 
-/// 让本会话里这个 airhand.exe 的托盘退出（见 [`watch_quit`]）。事件是整个会话共用的：
+/// 让本会话里这个 rete.exe 的托盘退出（见 [`watch_quit`]）。事件是整个会话共用的：
 /// 本会话里开着的是另一份安装的托盘时不通知它
 fn ask_tray_to_quit() {
     let Some(session) = session_of(unsafe { GetCurrentProcessId() }) else {
@@ -769,8 +769,8 @@ fn session_of(pid: u32) -> Option<u32> {
     Some(session)
 }
 
-/// 等这个 airhand.exe 的其它进程（各个会话里的托盘、服务里的被控端）退出。
-/// `unknown_too`：看不到路径的 airhand.exe（别的用户、SYSTEM 的进程）也算上，宁可多等一会儿——服务是这一份的时候。
+/// 等这个 rete.exe 的其它进程（各个会话里的托盘、服务里的被控端）退出。
+/// `unknown_too`：看不到路径的 rete.exe（别的用户、SYSTEM 的进程）也算上，宁可多等一会儿——服务是这一份的时候。
 /// 不是的话（仅为当前用户安装）不算：要等的只是用户自己的托盘，看不到的是另一份安装的服务
 fn wait_for_other_instances(timeout: Duration, unknown_too: bool) {
     let deadline = Instant::now() + timeout;
@@ -787,7 +787,7 @@ fn wait_for_other_instances(timeout: Duration, unknown_too: bool) {
     }
 }
 
-/// 同名（airhand.exe）的其它进程里，`count(进程号, 是不是这个 airhand.exe)` 为真的有几个。
+/// 同名（rete.exe）的其它进程里，`count(进程号, 是不是这个 rete.exe)` 为真的有几个。
 /// 第二个参数为 `None`：看不到它的路径（别的用户、SYSTEM 的进程）
 fn other_instances(count: impl Fn(u32, Option<bool>) -> bool) -> usize {
     let Ok(me) = std::env::current_exe() else {
@@ -844,7 +844,7 @@ fn process_path(pid: u32) -> Option<PathBuf> {
 pub fn show_not_installed() {
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
     let text = HSTRING::from(tr!(
-        "Airhand 需要安装后才能使用：请运行 Airhand 安装程序。\n\n为所有用户安装时，Airhand 作为系统服务运行，锁屏、登录界面和 UAC 确认框也能被远程控制（需要管理员权限）。没有管理员权限也可以仅为自己安装，只是这些不能控制。",
+        "Rete 需要安装后才能使用：请运行 Rete 安装程序。\n\n为所有用户安装时，Rete 作为系统服务运行，锁屏、登录界面和 UAC 确认框也能被远程控制（需要管理员权限）。没有管理员权限也可以仅为自己安装，只是这些不能控制。",
         "Rete needs to be installed: please run the Rete installer.\n\nInstalled for all users, Rete runs as a system service, so the lock screen, the sign-in screen and UAC prompts can be controlled remotely too (needs administrator rights). Without administrator rights you can install it just for yourself, only those can't be controlled."
     ));
     unsafe {
@@ -857,16 +857,16 @@ mod tests {
     #[test]
     fn command_exe() {
         assert_eq!(
-            super::command_exe(r#""C:\Program Files\Airhand\airhand.exe" --service"#),
-            r"C:\Program Files\Airhand\airhand.exe"
+            super::command_exe(r#""C:\Program Files\Rete\rete.exe" --service"#),
+            r"C:\Program Files\Rete\rete.exe"
         );
         assert_eq!(
-            super::command_exe(r"C:\Airhand\airhand.exe --service"),
-            r"C:\Airhand\airhand.exe"
+            super::command_exe(r"C:\Rete\rete.exe --service"),
+            r"C:\Rete\rete.exe"
         );
         assert_eq!(
-            super::command_exe(r"C:\Airhand\airhand.exe"),
-            r"C:\Airhand\airhand.exe"
+            super::command_exe(r"C:\Rete\rete.exe"),
+            r"C:\Rete\rete.exe"
         );
     }
 }

@@ -2,8 +2,7 @@
 // config and the Tauri wrapper. Validation lives in the Rust
 // `rete-white-label-build` binary, which calls the existing M4 loader.
 //
-// New build settings use `RETE_*`; the legacy `AIRHAND_*` names are accepted
-// as a fallback for one major release, with the new name taking precedence.
+// Build settings use the `RETE_*` environment variables.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -12,21 +11,14 @@ export const WHITE_LABEL_CONFIG_ENV = "RETE_WHITE_LABEL_CONFIG";
 export const WHITE_LABEL_ROOT_ENV = "RETE_WHITE_LABEL_ROOT";
 export const WHITE_LABEL_PLAN_ENV = "RETE_WHITE_LABEL_PLAN";
 export const WHITE_LABEL_ASSETS_ENV = "RETE_WHITE_LABEL_ASSETS_DIR";
-export const LEGACY_WHITE_LABEL_CONFIG_ENV = "AIRHAND_WHITE_LABEL_CONFIG";
-export const LEGACY_WHITE_LABEL_ROOT_ENV = "AIRHAND_WHITE_LABEL_ROOT";
-export const LEGACY_WHITE_LABEL_PLAN_ENV = "AIRHAND_WHITE_LABEL_PLAN";
-export const LEGACY_WHITE_LABEL_ASSETS_ENV = "AIRHAND_WHITE_LABEL_ASSETS_DIR";
 
-/** Reads one build environment value by suffix (for example `PROFILE`),
- * preferring `RETE_<suffix>` over the legacy `AIRHAND_<suffix>` name. */
-export function readCompatEnv(env, suffix) {
-  for (const prefix of ["RETE_", "AIRHAND_"]) {
-    const raw = env?.[`${prefix}${suffix}`];
-    if (raw === undefined || raw === null) continue;
-    const value = String(raw);
-    if (value.trim() !== "") return value;
-  }
-  return undefined;
+/** Reads one build environment value by suffix (for example `PROFILE`) from
+ * the `RETE_<suffix>` variable. */
+export function readBuildEnv(env, suffix) {
+  const raw = env?.[`RETE_${suffix}`];
+  if (raw === undefined || raw === null) return undefined;
+  const value = String(raw);
+  return value.trim() !== "" ? value : undefined;
 }
 
 export function repoRootFor(clientDir) {
@@ -199,8 +191,8 @@ function profileFromFeatureList(features) {
 }
 
 function profileFromEnv(env) {
-  const primary = normalizeProfile(readCompatEnv(env, "PROFILE"), "RETE_PROFILE");
-  const build = normalizeProfile(readCompatEnv(env, "BUILD_PROFILE"), "RETE_BUILD_PROFILE");
+  const primary = normalizeProfile(readBuildEnv(env, "PROFILE"), "RETE_PROFILE");
+  const build = normalizeProfile(readBuildEnv(env, "BUILD_PROFILE"), "RETE_BUILD_PROFILE");
   if (primary && build && primary !== build) {
     throw new Error(
       `RETE_PROFILE=${primary} conflicts with RETE_BUILD_PROFILE=${build}`,

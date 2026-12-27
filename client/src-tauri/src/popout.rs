@@ -31,7 +31,7 @@ pub fn on_new_window(
     url: Url,
     features: NewWindowFeatures,
 ) -> NewWindowResponse<tauri::Wry> {
-    if url.as_str() == "https://github.com/sqlpxc/airhand" {
+    if url.as_str() == "https://github.com/sqlpxc/rete" {
         crate::update::open_url(url.as_str());
         return NewWindowResponse::Deny;
     }

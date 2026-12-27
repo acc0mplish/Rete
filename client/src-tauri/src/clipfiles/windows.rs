@@ -762,7 +762,7 @@ mod tests {
         use windows::Win32::UI::Shell::{
             CMINVOKECOMMANDINFO, IContextMenu, IShellFolder, SHBindToParent, SHParseDisplayName,
         };
-        let dir = std::env::temp_dir().join(format!("airhand-paste-{}", rand::random::<u32>()));
+        let dir = std::env::temp_dir().join(format!("rete-paste-{}", rand::random::<u32>()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = fake(0xa2);
         apply(f.clone());

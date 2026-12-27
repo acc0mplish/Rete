@@ -138,7 +138,7 @@ mod tests {
     }
 
     /// 每块显卡下面的每个显示器都能桌面复制。双显卡电脑上先在"设置 → 系统 → 屏幕 → 显示卡"里给测试程序
-    /// （`target\debug\deps\airhand_lib-*.exe`）选高性能或者节能再跑；设了 `AIRHAND_KEEP_GPU_PREFERENCE` 时不换掉
+    /// （`target\debug\deps\rete_lib-*.exe`）选高性能或者节能再跑；设了 `RETE_KEEP_GPU_PREFERENCE` 时不换掉
     /// 显卡偏好，对照着看。`cargo test --lib duplicates_every_output -- --ignored --nocapture`
     #[test]
     #[ignore]

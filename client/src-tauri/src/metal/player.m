@@ -15,7 +15,7 @@ typedef struct {
     VTDecompressionSessionRef session;
 } AHDecoder;
 
-// 位号与 airhand_proto::session::Codec 一致。具体 profile / 分辨率仍须通过建会话验证。
+// 位号与 rete_proto::session::Codec 一致。具体 profile / 分辨率仍须通过建会话验证。
 uint8_t ah_metal_decoders(void) {
     @autoreleasepool {
         if (!MTLCreateSystemDefaultDevice()) return 0;
@@ -278,7 +278,7 @@ CVPixelBufferRef ah_vt_decode(AHDecoder *p, const uint8_t *data, size_t len, int
             result = CMSampleBufferCreateReady(NULL, block, p->format, 1, 1, &timing, 1, &len, &sample);
         CFRelease(block);
         if (result != noErr) return NULL;
-        // 不允许异步或重排序：回调在函数返回之前完成。Airhand 不发 B 帧。
+        // 不允许异步或重排序：回调在函数返回之前完成。Rete 不发 B 帧。
         __block CVPixelBufferRef image = NULL;
         result = VTDecompressionSessionDecodeFrameWithOutputHandler(p->session, sample, 0, NULL,
             ^(OSStatus status, VTDecodeInfoFlags flags, CVImageBufferRef buffer, CMTime time, CMTime duration) {

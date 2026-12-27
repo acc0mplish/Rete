@@ -1,17 +1,17 @@
-//! Airhand 客户端：同一个二进制既是被控端也是控制端。
+//! Rete 客户端：同一个二进制既是被控端也是控制端。
 //!
 //! * **被控端**一直运行（托盘图标），关掉主窗口也不停；
 //! * **主窗口**把两件事放在一起：主页上一边是本机的控制码、配对码和谁在控制本机，一边是输入对方的控制码去控制它，
 //!   下面是我的设备；连上之后每台电脑一个标签。设置（外观、本机的选项、服务器、更新）也在主窗口里，托盘菜单只留随手要用的。
-//!   用户打开 Airhand 时打开主窗口，登录时自动启动的（[`BACKGROUND_ARG`]）只在托盘里；已经在运行时再打开一次，
+//!   用户打开 Rete 时打开主窗口，登录时自动启动的（[`BACKGROUND_ARG`]）只在托盘里；已经在运行时再打开一次，
 //!   运行着的那一个打开主窗口（见 [`single_instance`]）。被控端和控制端不互斥，主窗口开着时本机照样能被控制；
 //! * Windows 需要安装：为所有用户安装时被控端作为系统服务运行（见 `winsvc`），托盘只负责显示和操作；
 //!   仅为当前用户安装时（见 `winsvc::user`）没有系统服务，和调试构建直接运行时一样，被控端在本进程里运行。
 //!   macOS / Linux 的被控端一直在本进程里运行；
 //! * macOS 的登录时自动启动是系统的登录项（见 [`login_item`]），第一次从"应用程序"文件夹运行时默认打开；
 //! * `config.toml`（见 [`config`]）保存服务器设置、本机的控制码、控制台的"我的设备"
-//!   （见 [`devices`]）。Windows 在安装目录，macOS 在 `~/Library/Application Support/app.airhand.client/`，
-//!   Linux 在 `~/.config/airhand/`；被删掉了会自动重新生成。主窗口大小、主页背景和防窥图片单独存放，临时文件退出时删除（见 [`ephemeral`]）；
+//!   （见 [`devices`]）。Windows 在安装目录，macOS 在 `~/Library/Application Support/app.rete.client/`，
+//!   Linux 在 `~/.config/rete/`；被删掉了会自动重新生成。主窗口大小、主页背景和防窥图片单独存放，临时文件退出时删除（见 [`ephemeral`]）；
 //! * 界面支持中文 / 英文，默认跟随系统语言，选过的记在 `config.toml` 里（见 [`i18n`]）；
 //! * macOS 可以在远程控制时暂停 AWDL（隔空投送等用的 Wi-Fi 直连），走 Wi-Fi 时不再周期性地卡顿（见 `awdl`）；
 //! * 自动检查更新（GitHub Releases，正式版 / 预发布版两个通道），托盘菜单、控制台里一键更新（见 [`update`]）。
@@ -636,7 +636,7 @@ fn on_console_destroyed(app: &AppHandle) {
 // ───────────────────────────── 操作 ─────────────────────────────
 
 #[cfg(not(feature = "profile-agent"))]
-/// 主窗口里对本机（被控端）和 Airhand 本身的操作（`app_action` 命令）。托盘菜单里的几项也走这里。
+/// 主窗口里对本机（被控端）和 Rete 本身的操作（`app_action` 命令）。托盘菜单里的几项也走这里。
 /// 和界面之间的 JSON 是 `{ "cmd": "setLockOnEnd", "on": true }` 这样（见 `client/src/lib/api.ts` 的 `HostAction`）；
 /// 只有某个系统才有的操作在别的系统上什么也不做
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -703,10 +703,10 @@ enum Action {
     OpenPermission {
         pane: PermissionPane,
     },
-    /// macOS：卸载 Airhand（先确认）
+    /// macOS：卸载 Rete（先确认）
     #[cfg(not(feature = "profile-controller"))]
     Uninstall,
-    /// 退出 Airhand：被控端也停下，本机不能再被控制
+    /// 退出 Rete：被控端也停下，本机不能再被控制
     Quit,
 }
 
@@ -916,7 +916,7 @@ fn set_autostart(app: &AppHandle, on: bool) {
 }
 
 #[cfg(not(feature = "profile-agent"))]
-/// 退出 Airhand。Windows 安装版：被控端也停止（和直接运行时一样，退出后本机不能再被控制）
+/// 退出 Rete。Windows 安装版：被控端也停止（和直接运行时一样，退出后本机不能再被控制）
 fn quit(app: &AppHandle) {
     let state = app.state::<AppState>();
     #[cfg(windows)]
@@ -1425,7 +1425,7 @@ async fn read_terminal(
 }
 
 #[cfg(not(feature = "profile-agent"))]
-/// 主窗口里对本机和 Airhand 本身的操作（见 [`Action`]）
+/// 主窗口里对本机和 Rete 本身的操作（见 [`Action`]）
 #[tauri::command]
 fn app_action(app: AppHandle, window: tauri::WebviewWindow, action: Action) {
     // 可能允许免本机确认的共享方式只在本机主窗口里设置。
@@ -1608,7 +1608,7 @@ pub fn run() {
         std::process::exit(code);
     }
     init_logging();
-    // Windows：为所有用户安装的 Airhand 由系统服务运行被控端；仅为当前用户安装的（没有系统服务）和调试构建直接运行时
+    // Windows：为所有用户安装的 Rete 由系统服务运行被控端；仅为当前用户安装的（没有系统服务）和调试构建直接运行时
     // 一样，被控端在本进程里运行。发布版没有安装时不能运行，提示运行安装程序
     #[cfg(windows)]
     let service_mode = winsvc::installed_here();
@@ -1619,7 +1619,7 @@ pub fn run() {
         winsvc::show_not_installed();
         return;
     }
-    // 这台电脑（被别的用户）为所有用户安装了 Airhand：被控端在它的系统服务里运行，仅为当前用户安装的这一份让开
+    // 这台电脑（被别的用户）为所有用户安装了 Rete：被控端在它的系统服务里运行，仅为当前用户安装的这一份让开
     // （否则两个被控端同时运行）。在占用单实例之前检查：登录时两份一起启动的话，不能挡住为所有用户安装的那份托盘
     #[cfg(windows)]
     if user_install && winsvc::service_present() {
@@ -1776,7 +1776,7 @@ pub fn run() {
             }
             #[cfg(target_os = "linux")]
             exit_on_signals(handle.clone());
-            // Windows：安装包升级、卸载这一份 Airhand 时让托盘退出（见 winsvc::watch_quit）
+            // Windows：安装包升级、卸载这一份 Rete 时让托盘退出（见 winsvc::watch_quit）
             #[cfg(windows)]
             {
                 let h = handle.clone();
@@ -1805,8 +1805,8 @@ pub fn run() {
             if let Some(u) = update::start(hub.clone(), update_target, move || h.exit(0)) {
                 let _ = app.state::<AppState>().updater.set(u);
             }
-            // 用户打开了 Airhand：打开主窗口；登录时自动启动的只在托盘里。macOS 是菜单栏程序，登录时自动启动分辨不出来，
-            // 只在第一次运行时打开（之后在访达里再打开一次 Airhand 时打开，见下面的 RunEvent::Reopen）
+            // 用户打开了 Rete：打开主窗口；登录时自动启动的只在托盘里。macOS 是菜单栏程序，登录时自动启动分辨不出来，
+            // 只在第一次运行时打开（之后在访达里再打开一次 Rete 时打开，见下面的 RunEvent::Reopen）
             #[cfg(not(target_os = "macos"))]
             let show = !background;
             #[cfg(target_os = "macos")]
@@ -1869,7 +1869,7 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("can't initialize Tauri");
-    // 用户又打开了一次 Airhand（这一个已经在托盘里运行）：打开主窗口
+    // 用户又打开了一次 Rete（这一个已经在托盘里运行）：打开主窗口
     {
         let h = app.handle().clone();
         instance.on_activate(move || {
@@ -1877,7 +1877,7 @@ pub fn run() {
             let _ = h.run_on_main_thread(move || open_console(&handle));
         });
     }
-    // 单实例一直占到进程退出。仅为当前用户安装时交给下面的检查：运行中别的用户为所有用户安装了 Airhand 的话，
+    // 单实例一直占到进程退出。仅为当前用户安装时交给下面的检查：运行中别的用户为所有用户安装了 Rete 的话，
     // 这一份让开，那时提前放开
     #[cfg(windows)]
     let instance = if user_install {
@@ -1901,7 +1901,7 @@ pub fn run() {
         RunEvent::ExitRequested {
             code: None, api, ..
         } => api.prevent_exit(),
-        // macOS：在访达、启动台里又打开了一次 Airhand（系统不启动第二个，而是告诉这一个）、点了程序坞里的图标
+        // macOS：在访达、启动台里又打开了一次 Rete（系统不启动第二个，而是告诉这一个）、点了程序坞里的图标
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => open_console(app),
         RunEvent::Exit => {
@@ -1946,7 +1946,7 @@ pub fn run() {
 }
 
 #[cfg(not(feature = "profile-agent"))]
-/// Windows 安装版：被控端在系统服务里运行。打开 Airhand 时服务没有运行就启动它；服务停止后托盘也退出。
+/// Windows 安装版：被控端在系统服务里运行。打开 Rete 时服务没有运行就启动它；服务停止后托盘也退出。
 #[cfg(windows)]
 fn start_service_link(app: &AppHandle, hub: &StatusHub) -> Hosting {
     hub.send_modify(|s| {
@@ -1972,11 +1972,11 @@ fn start_service_link(app: &AppHandle, hub: &StatusHub) -> Hosting {
 }
 
 #[cfg(not(feature = "profile-agent"))]
-/// Windows 仅为当前用户安装：每隔一会儿看看这台电脑是不是（被别的用户）为所有用户安装了 Airhand。
+/// Windows 仅为当前用户安装：每隔一会儿看看这台电脑是不是（被别的用户）为所有用户安装了 Rete。
 /// 装了的话这一份让开（不能两个被控端同时运行），先把占着的、看得到的东西都放掉，再问用户要不要卸载这一份，然后退出：
 /// * 停下本进程里的被控端和控制端，不再写配置文件；
 /// * 关掉控制台、弹出窗口，拿掉托盘图标：被控端停了，菜单里的控制码、连接状态都不对了；
-/// * 放开单实例（`instance`）：问的时候为所有用户安装的那份托盘就能打开了（例如那边安装程序的完成页上点"运行 Airhand"）
+/// * 放开单实例（`instance`）：问的时候为所有用户安装的那份托盘就能打开了（例如那边安装程序的完成页上点"运行 Rete"）
 #[cfg(windows)]
 fn watch_service_installed(app: AppHandle, instance: single_instance::Guard) {
     std::thread::spawn(move || {
@@ -2094,7 +2094,7 @@ fn login_item_startup(hub: StatusHub) {
 }
 
 #[cfg(not(feature = "profile-agent"))]
-/// macOS：菜单里的"卸载 Airhand…"。确认之后停掉被控端和控制端、配置文件不再写入，再按顺序清理（见 [`uninstall`]），
+/// macOS：菜单里的"卸载 Rete…"。确认之后停掉被控端和控制端、配置文件不再写入，再按顺序清理（见 [`uninstall`]），
 /// 最后告诉用户结果并退出
 #[cfg(all(target_os = "macos", not(feature = "profile-controller")))]
 fn uninstall_app(app: &AppHandle) {
@@ -2126,7 +2126,7 @@ fn uninstall_app(app: &AppHandle) {
         exe_name: std::env::current_exe()
             .ok()
             .and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| "airhand".into()),
+            .unwrap_or_else(|| "rete".into()),
         config_dir: config::path().and_then(|p| Some(p.parent()?.to_path_buf())),
     };
     let problems = uninstall::run(&plan);
@@ -2271,11 +2271,11 @@ mod tests {
                 .unwrap()
                 .contains("Permission is hereby granted")
         );
-        assert_eq!(value["bundleId"], "app.airhand.client");
-        assert_eq!(value["applicationId"], "app.airhand.android");
-        assert_eq!(value["dataPath"], "airhand");
-        assert_eq!(value["serviceIdentifier"], "Airhand");
-        assert_eq!(value["virtualDeviceIdentifier"], "airhand-virtual-display");
+        assert_eq!(value["bundleId"], "app.rete.client");
+        assert_eq!(value["applicationId"], "app.rete.android");
+        assert_eq!(value["dataPath"], "rete");
+        assert_eq!(value["serviceIdentifier"], "Rete");
+        assert_eq!(value["virtualDeviceIdentifier"], "rete-virtual-display");
         assert!(value["brandId"].is_null());
         assert!(value["defaultServer"].is_null());
         assert_eq!(value["entitlement"]["state"], "absent");

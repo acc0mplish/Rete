@@ -89,7 +89,7 @@ fn check_backlog(device: &KeyboardMouse, owner: &Weak<Mutex<Shared>>) {
 mod tests {
     use std::sync::Arc;
 
-    use airhand_dock::UsbDevice;
+    use rete_dock::UsbDevice;
 
     use super::*;
 

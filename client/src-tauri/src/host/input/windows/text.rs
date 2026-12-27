@@ -253,7 +253,7 @@ mod tests {
             eprintln!("no US/Chinese keyboard layout loaded");
             return;
         };
-        let batch = scan_codes("AirhandText123", |unit| stroke(unit, layout, false)).unwrap();
+        let batch = scan_codes("ReteText123", |unit| stroke(unit, layout, false)).unwrap();
         let expected = [
             0x2a, 0x1e, 0x17, 0x13, 0x23, 0x1e, 0x31, 0x20, 0x2a, 0x14, 0x12, 0x2d, 0x14, 0x02,
             0x03, 0x04,

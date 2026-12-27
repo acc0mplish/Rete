@@ -1,8 +1,8 @@
 //! 被控端的单个远控会话：桌面版的 [`Platform`]。协议层的事（Pong、失联检测、踢人时发 Bye、
-//! 画质设置的校验）在 [`airhand_link::host::serve`]，这里只管采集、编码、注入输入、剪贴板、声音、
+//! 画质设置的校验）在 [`rete_link::host::serve`]，这里只管采集、编码、注入输入、剪贴板、声音、
 //! 控制端的麦克风（见 [`super::mic`]），以及定时检查权限和显示器有没有变化。
 //!
-//! 控制端可以同时看好几个显示器（见 `airhand_proto::session` 的"多屏"）：每一路画面一条编码管线（[`Pipeline`]），
+//! 控制端可以同时看好几个显示器（见 `rete_proto::session` 的"多屏"）：每一路画面一条编码管线（[`Pipeline`]），
 //! 各自的在途控制和码率（[`Flows`]）；采集按显示器和别的会话共用（见 [`capture`]），光标整个会话一份
 //! （[`SharedCursor`]）。鼠标的绝对坐标按它说的那一路画面的显示器换算。
 //!
@@ -312,7 +312,7 @@ pub async fn run(inc: Incoming, gate: Arc<DesktopGate>) -> Result<()> {
 /// 桌面版一个会话里的东西
 struct Desktop {
     session_id: u64,
-    /// 仅观看不接入本机输入设备和剪贴板；airhand-link 同时过滤请求和文件通道。
+    /// 仅观看不接入本机输入设备和剪贴板；rete-link 同时过滤请求和文件通道。
     view_only: bool,
     controller: gamepad::Controller,
     gate: Option<Arc<DesktopGate>>,
@@ -350,7 +350,7 @@ struct Desktop {
     /// 从同意控制时起同步，不把等待授权时复制的东西发出去。纯 Wayland 没有 X11 剪贴板。
     clip: Option<ClipSync>,
     clip_tick: Interval,
-    /// 剪贴板里的文件（见 `airhand_link::files`）。
+    /// 剪贴板里的文件（见 `rete_link::files`）。
     files: Option<rete_link::files::Files>,
     permission_tick: Interval,
     display_tick: Interval,
@@ -1375,7 +1375,7 @@ impl Platform for Desktop {
                     self.screens.configure_layout(_monitors);
                 }
             }
-            // 终端会话的请求由会话自己处理（见 airhand_link::host::terminal），到不了这里
+            // 终端会话的请求由会话自己处理（见 rete_link::host::terminal），到不了这里
             #[cfg(not(feature = "test-no-terminal"))]
             Request::Terminal(_) | Request::Application(_) | Request::ResizeApplication { .. } => {}
             #[cfg(feature = "test-no-terminal")]

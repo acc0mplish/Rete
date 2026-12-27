@@ -14,16 +14,16 @@ import {
 
 const clientRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-test("checked-in build identity keeps Rete product values and legacy app identifiers", () => {
+test("checked-in build identity keeps Rete product values and app identifiers", () => {
   const configPath = path.join(clientRoot, BUILD_IDENTITY_CONFIG_NAME);
   const config = JSON.parse(readFileSync(configPath, "utf8"));
   assert.equal(config.schema_version, 1);
   assert.equal(config.product_name, "Rete");
-  assert.equal(config.bundle_id, "app.airhand.client");
-  assert.equal(config.application_id, "app.airhand.android");
-  assert.equal(config.data_path, "airhand");
-  assert.equal(config.service_identifier, "Airhand");
-  assert.equal(config.virtual_device_identifier, "airhand-virtual-display");
+  assert.equal(config.bundle_id, "app.rete.client");
+  assert.equal(config.application_id, "app.rete.android");
+  assert.equal(config.data_path, "rete");
+  assert.equal(config.service_identifier, "Rete");
+  assert.equal(config.virtual_device_identifier, "rete-virtual-display");
   assert.equal(config.default_server, "127.0.0.1:4433");
   assert.equal(config.update_channel_prefix, "stable");
   assert.equal(config.update_asset_name, "Rete_{version}_{profile}_{target}");
@@ -79,7 +79,7 @@ test("generateBuildIdentity validates through the Rust binary and reads its over
       mkdirSync(path.dirname(tauriOut), { recursive: true });
       writeFileSync(
         tauriOut,
-        JSON.stringify({ productName: "Rete", identifier: "app.airhand.client" }),
+        JSON.stringify({ productName: "Rete", identifier: "app.rete.client" }),
       );
       return { status: 0 };
     };
@@ -93,7 +93,7 @@ test("generateBuildIdentity validates through the Rust binary and reads its over
     );
     assert.deepEqual(loaded.tauriConfig, {
       productName: "Rete",
-      identifier: "app.airhand.client",
+      identifier: "app.rete.client",
     });
     assert.throws(
       () => generateBuildIdentity({ clientDir, run: () => ({ status: 1 }) }),

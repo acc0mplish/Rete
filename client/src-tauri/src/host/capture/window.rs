@@ -661,7 +661,7 @@ mod tests {
         });
     }
 
-    /// AIRHAND_TEST_EXE 指向刚构建的 airhand.exe。与上面相同的检查，但跨真实进程和两台 D3D 设备。
+    /// RETE_TEST_EXE 指向刚构建的 rete.exe。与上面相同的检查，但跨真实进程和两台 D3D 设备。
     #[test]
     #[ignore]
     fn window_capture_helper_survives_occlusion_and_resize() {

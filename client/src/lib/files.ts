@@ -1,4 +1,4 @@
-// 剪贴板里的文件（见 crates/airhand-link/src/files、console.rs 的"剪贴板里的文件"）：复制时只发清单，粘贴时才传。
+// 剪贴板里的文件（见 crates/rete-link/src/files、console.rs 的"剪贴板里的文件"）：复制时只发清单，粘贴时才传。
 //
 // * 这里的文件（只有网页版：在画面上粘贴、拖到画面上；桌面版的本机剪贴板由 Rust 端自己同步）：
 //   LocalFiles 记着它们（File、目录的 FileSystemDirectoryEntry），公告给被控端；被控端粘贴时控制端服务来问
@@ -19,7 +19,7 @@ type Node =
   | { kind: "file"; name: string; file: File | null; entry: FileSystemFileEntry | null; size: number; mtime: number | null }
   | { kind: "dir"; name: string; entry: FileSystemDirectoryEntry; children: Map<string, Node> | null };
 
-/** 名字能不能用在协议里（见 airhand_proto::files::valid_name） */
+/** 名字能不能用在协议里（见 rete_proto::files::valid_name） */
 function validName(n: string): boolean {
   return n !== "" && n !== "." && n !== ".." && !/[/\\\0]/.test(n);
 }

@@ -152,7 +152,7 @@ fn open_pane(anchor: &str) {
 
 /// 没有"屏幕与系统录音"权限，无法采集画面和声音。
 ///
-/// 会话已经用 [`Notice::MissingPermissions`](airhand_proto::session::Notice::MissingPermissions)
+/// 会话已经用 [`Notice::MissingPermissions`](rete_proto::session::Notice::MissingPermissions)
 /// 告诉控制端了，所以采集线程认出这个错误后不再把它当作采集失败发过去（见 [`super::missing_permission`]）。
 #[derive(Debug)]
 pub struct PermissionDenied;

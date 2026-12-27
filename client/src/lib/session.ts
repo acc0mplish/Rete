@@ -125,7 +125,7 @@ export interface EncoderState {
 const BACKGROUND_FPS = 5;
 /** 被控端 QualitySettings::sanitized 接受的最低码率 */
 const MIN_BITRATE_KBPS = 100;
-/** 一个会话最多同时看几个显示器（airhand_proto::MAX_STREAMS） */
+/** 一个会话最多同时看几个显示器（rete_proto::MAX_STREAMS） */
 const MAX_STREAMS = 4;
 /** 一个光标形状按几种比例生成的图片留着（主窗口和弹出窗口里的比例可能不一样） */
 const MADE_CURSORS = 4;
@@ -846,7 +846,7 @@ export class RemoteSession implements GamepadTarget {
   /**
    * 带着用户输入的配对码重新连：对方要求配对（pairingRequired / pairingFailed），或者对方的身份变了
    * （hostKeyChanged，用户确认是对方重装了）。配对码认的就是对方，连上之后记下对方现在的公钥；
-   * 身份变了不能不验证就换成新的：hostKeyChanged 服务器也伪造得出来（见 airhand_proto::handshake 的"身份"）
+   * 身份变了不能不验证就换成新的：hostKeyChanged 服务器也伪造得出来（见 rete_proto::handshake 的"身份"）
    */
   pairWith(pairing: string) {
     this.pairing = pairing.replace(/\D/g, "");
@@ -1059,7 +1059,7 @@ export class RemoteSession implements GamepadTarget {
           // 对方把权限都打开了：撤下之前的权限提示
           if (this.notice?.kind === "missingPermissions" || this.notice?.kind === "androidNoInput") this.notice = null;
         } else if (n.kind === "missingPermissions" && this.hostPlatform === "android") {
-          // 对方是手机：缺的是 Airhand 的"远程操作"（无障碍服务），不是 Mac 的系统权限
+          // 对方是手机：缺的是 Rete 的"远程操作"（无障碍服务），不是 Mac 的系统权限
           this.notice = { kind: "androidNoInput" };
         } else if (n.kind === "awdl" && !n.active) {
           if (this.notice?.kind === "awdl") this.notice = null;

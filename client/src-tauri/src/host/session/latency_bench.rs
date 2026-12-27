@@ -52,7 +52,7 @@ use tokio::time::timeout;
 
 use super::{Desktop, ending};
 
-const SERVER_NAME: &str = "airhand";
+const SERVER_NAME: &str = "rete";
 
 struct KnownGate {
     me: Identity,

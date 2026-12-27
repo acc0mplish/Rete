@@ -231,7 +231,7 @@ fn run<I: Inject>(mut injector: I, jobs: mpsc::Receiver<Job>, shared: &Shared) {
     injector.release_all();
 }
 
-/// 一个输入事件按哪个显示器换算坐标（`displays` 的第 `i` 项是第 `i` 路画面的，见 `airhand_proto::session` 的"多屏"）：
+/// 一个输入事件按哪个显示器换算坐标（`displays` 的第 `i` 项是第 `i` 路画面的，见 `rete_proto::session` 的"多屏"）：
 /// 绝对移动按它说的那一路（没有这一路的按第 0 路），别的（触摸）按第 0 路；键盘、相对移动用不到它
 fn display_for<'a>(event: &InputEvent, displays: &'a [DisplayInfo]) -> &'a DisplayInfo {
     let stream = match event {

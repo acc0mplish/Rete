@@ -2,7 +2,7 @@
 // 主线程（console.ts）只处理 JSON 和界面，它忙的时候画面、确认和声音照样走。
 // macOS 单屏低延迟模式可由 Rust 直接接管视频和确认，Worker 继续负责声音、输入和渲染路径切换。
 //
-// 协议见 crates/airhand-link/src/console.rs。文本消息原样交给主线程；二进制是 `ch u32 LE | 媒体包`（media.ts），
+// 协议见 crates/rete-link/src/console.rs。文本消息原样交给主线程；二进制是 `ch u32 LE | 媒体包`（media.ts），
 // 按 ch 交给会话的画面（View）：画面一到就确认（ack.ts）再解码，声音解码后直接交给音频线程，光标交给主线程（它要改 CSS）。
 // 同时看对方的好几个显示器时（多屏）一个会话有好几路画面：每一路一个 canvas、一个解码器（VideoPlayer），
 // 按画面包头里的第几路交给它，确认、要关键帧也各路各算各的。
@@ -207,7 +207,7 @@ let ws: WebSocket | null = null;
 const views = new Map<number, View>();
 const chans = new Map<number, Chan>();
 
-// 仅开发模式：方便用 DevTools / 自动化脚本查看画面的状态（例如 scripts/measure-avsync.mjs），和页面的 __airhand 一样
+// 仅开发模式：方便用 DevTools / 自动化脚本查看画面的状态（例如 scripts/measure-avsync.mjs），和页面的 __rete 一样
 if (import.meta.env.DEV) Object.assign(self, { __rete: { views } });
 
 function post(m: FromWorker, transfer: Transferable[] = []) {

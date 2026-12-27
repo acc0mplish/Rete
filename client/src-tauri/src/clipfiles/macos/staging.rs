@@ -9,7 +9,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, symlink};
 use std::path::{Path, PathBuf};
 
-const PREFIX: &str = ".airhand-receive-";
+const PREFIX: &str = ".rete-receive-";
 const RECORD_PREFIX: &str = "pending-receive-";
 
 pub(super) fn config_dir() -> io::Result<PathBuf> {
@@ -54,7 +54,7 @@ impl Stage {
             || crate::login_item::bundle().is_some_and(|bundle| dest.starts_with(bundle))
         {
             return Err(io::Error::other(tr!(
-                "请选择 Airhand 程序和配置目录以外的文件夹。",
+                "请选择 Rete 程序和配置目录以外的文件夹。",
                 "Choose a folder outside Rete’s application and configuration directories."
             )));
         }

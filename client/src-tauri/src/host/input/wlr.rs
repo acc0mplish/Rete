@@ -155,11 +155,11 @@ impl Keyboard {
 
 /// XKB 键码 9..208（evdev 1..200）。只写数值，不把对端提供的字符串插入 XKB 语法。
 fn text_map(symbols: &[u32]) -> String {
-    let mut map = String::from("xkb_keymap { xkb_keycodes \"airhand\" { minimum=8; maximum=255;");
+    let mut map = String::from("xkb_keymap { xkb_keycodes \"rete\" { minimum=8; maximum=255;");
     for i in 0..symbols.len() {
         write!(map, "<T{i}>={};", i + 9).unwrap();
     }
-    map.push_str("}; xkb_types \"airhand\" { include \"complete\" }; xkb_compatibility \"airhand\" {}; xkb_symbols \"airhand\" {");
+    map.push_str("}; xkb_types \"rete\" { include \"complete\" }; xkb_compatibility \"rete\" {}; xkb_symbols \"rete\" {");
     for (i, sym) in symbols.iter().enumerate() {
         write!(map, "key <T{i}> {{ [ 0x{sym:x} ] }};").unwrap();
     }

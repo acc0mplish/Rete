@@ -1,4 +1,4 @@
-// 远程终端（终端会话，见 Rust 的 airhand_proto::terminal）：不传画面，在对方电脑上开一个终端，用 xterm.js 显示。
+// 远程终端（终端会话，见 Rust 的 rete_proto::terminal）：不传画面，在对方电脑上开一个终端，用 xterm.js 显示。
 // 只想在对方电脑上跑命令行程序（pi、claude、codex、编译……）时不用传整个桌面。
 //
 // * 连接、断线重连和桌面会话一样（重连凭证、配对码、等对方上线），只是连接选项里带着 terminal：对方不采集画面；
@@ -51,10 +51,10 @@ const RESIZE_DELAY_MS = 80;
 const MAX_PASTE = 512 * 1024;
 /** 一条输入最多这么长（长的粘贴分几条发） */
 const INPUT_CHUNK = 64 * 1024;
-/** 开终端之后这么久没有回答：对方的 Airhand 多半太旧，不认识终端的消息 */
+/** 开终端之后这么久没有回答：对方的 Rete 多半太旧，不认识终端的消息 */
 const OPEN_TIMEOUT_MS = 15_000;
 /** 字号：可以调，记在这台电脑上 */
-const FONT_KEY = "airhand.termFontSize";
+const FONT_KEY = "rete.termFontSize";
 export const FONT_SIZES = [11, 12, 13, 14, 15, 16, 18, 20, 22, 24] as const;
 const DEFAULT_FONT = 14;
 

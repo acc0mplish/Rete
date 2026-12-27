@@ -124,7 +124,7 @@ pub struct EncodedFrame {
     pub ltr: Option<LtrReport>,
 }
 
-/// 下一帧的长期参考帧控制（见 `airhand_link::refs`）。只对 [`VideoEncoder::ltr_slots`] 不为 0 的编码器有意义，
+/// 下一帧的长期参考帧控制（见 `rete_link::refs`）。只对 [`VideoEncoder::ltr_slots`] 不为 0 的编码器有意义，
 /// 编完那一帧就失效
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LtrControl {
@@ -149,7 +149,7 @@ pub trait VideoEncoder {
     fn request_refinement(&mut self) -> bool {
         true
     }
-    /// 能控制几个长期参考帧的槽位（0：不能，丢了帧只能编关键帧，见 `airhand_link::refs`）
+    /// 能控制几个长期参考帧的槽位（0：不能，丢了帧只能编关键帧，见 `rete_link::refs`）
     fn ltr_slots(&self) -> u8 {
         0
     }

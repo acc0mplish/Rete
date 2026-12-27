@@ -1,9 +1,9 @@
-// 本机的手柄：用浏览器的 Gamepad API 读，变成发给被控端的手柄输入（见 airhand_proto::session 的"手柄"）。
+// 本机的手柄：用浏览器的 Gamepad API 读，变成发给被控端的手柄输入（见 rete_proto::session 的"手柄"）。
 // 被控端为每个手柄插上一个虚拟的 Xbox 360 手柄，游戏让它震动时这里的手柄跟着震。
 //
 // * 整个网页一个 GamepadHub（navigator.getGamepads 是全局的），手柄交给当前在操作的会话（正在查看、画面可以操作，
 //   见 session.ts 的 syncGamepads）：同一时刻只有一个会话收到手柄。不再交给一个会话之前，先让它把按着的手柄放回原位
-//   （之后这里的变化它收不到；控制端服务还会把按着的隔一会儿再告诉它一次，见 airhand_link 的 controller::queue）。
+//   （之后这里的变化它收不到；控制端服务还会把按着的隔一会儿再告诉它一次，见 rete_link 的 controller::queue）。
 //   换了会话时，新的会话先收到一遍所有手柄的完整状态，以及空着的编号的"拔掉了"（它可能还以为插着）；
 // * 手柄的编号（pad，0..MAX_PADS-1）：先接上的用小的，拔掉之后它的编号空出来给下一个；
 // * 按 W3C 的标准布局（mapping "standard"）对应到 XInput：按钮的顺序、扳机是按钮 6 和 7 的 value、摇杆 Y 向下为正
@@ -15,7 +15,7 @@
 //   下一次设置，所以震着的时候每 RUMBLE_REFRESH_MS 重新放一次；换了会话、拔掉手柄时停下。
 import type { InputEvent } from "./api";
 
-/** 最多同时接几个手柄（airhand_proto::session::MAX_GAMEPADS） */
+/** 最多同时接几个手柄（rete_proto::session::MAX_GAMEPADS） */
 export const MAX_PADS = 4;
 /** 多久读一次手柄（毫秒） */
 const POLL_MS = 4;
@@ -26,7 +26,7 @@ const RUMBLE_MS = 5000;
 /** 震着的时候隔多久重新放一次（赶在上一次放完之前） */
 const RUMBLE_REFRESH_MS = 4000;
 
-/** XInput 的按钮位（airhand_proto::session::gamepad_buttons） */
+/** XInput 的按钮位（rete_proto::session::gamepad_buttons） */
 export const BUTTONS = {
   dpadUp: 0x0001,
   dpadDown: 0x0002,

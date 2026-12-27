@@ -5,7 +5,7 @@
 //! * macOS：在 bootstrap 服务里登记一个 Mach 端口名（`CFMessagePort`），同样只在内核 / launchd 里，
 //!   进程退出时端口失效、名字自动注销。
 //!
-//! 用户在已经运行着（只在托盘里）的时候又打开了一次 Airhand：请运行着的那一个打开主窗口，自己退出
+//! 用户在已经运行着（只在托盘里）的时候又打开了一次 Rete：请运行着的那一个打开主窗口，自己退出
 //! （[`acquire`] 的 `activate`、[`Guard::on_activate`]）。Windows 用一个命名事件，Linux 连一下那个套接字；
 //! macOS 上从访达再打开一次时系统不会启动第二个，而是告诉运行着的那一个（`RunEvent::Reopen`，见 `crate::run`）。
 
@@ -23,9 +23,9 @@ pub struct Guard {
 }
 
 #[cfg(windows)]
-const ACTIVATE_EVENT: windows::core::PCWSTR = windows::core::w!("Local\\Airhand.Activate");
+const ACTIVATE_EVENT: windows::core::PCWSTR = windows::core::w!("Local\\Rete.Activate");
 
-/// 占用单实例。已经有一个在运行时返回 `None`；`activate` 时还请它打开主窗口（用户又打开了一次 Airhand；
+/// 占用单实例。已经有一个在运行时返回 `None`；`activate` 时还请它打开主窗口（用户又打开了一次 Rete；
 /// 登录时自动启动的不请）
 #[cfg(windows)]
 pub fn acquire(activate: bool) -> Option<Guard> {
@@ -34,7 +34,7 @@ pub fn acquire(activate: bool) -> Option<Guard> {
     use windows::core::w;
 
     unsafe {
-        let handle = CreateMutexW(None, true, w!("Local\\Airhand.SingleInstance")).ok()?;
+        let handle = CreateMutexW(None, true, w!("Local\\Rete.SingleInstance")).ok()?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let _ = CloseHandle(handle);
             if activate {
@@ -97,7 +97,7 @@ impl Guard {
 #[cfg(target_os = "linux")]
 fn socket_name() -> String {
     // 每个用户一个实例
-    format!("airhand.single-instance.{}", unsafe { libc::getuid() })
+    format!("rete.single-instance.{}", unsafe { libc::getuid() })
 }
 
 #[cfg(target_os = "linux")]
@@ -170,7 +170,7 @@ pub fn acquire(_activate: bool) -> Option<Guard> {
     use objc2_core_foundation::{CFMessagePort, CFString};
 
     // 每个用户一个实例（不同用户的 bootstrap 命名空间本来就是分开的，带上 uid 更保险）
-    let name = CFString::from_str(&format!("app.airhand.single-instance.{}", unsafe {
+    let name = CFString::from_str(&format!("app.rete.single-instance.{}", unsafe {
         libc::getuid()
     }));
     let running = || CFMessagePort::new_remote(None, Some(&name)).is_some();
@@ -226,7 +226,7 @@ mod tests {
     #[test]
     fn only_one_instance() {
         let first = super::acquire(false)
-            .expect("第一个实例应该能运行（是不是已经有 Airhand 在运行？）");
+            .expect("第一个实例应该能运行（是不是已经有 Rete 在运行？）");
         assert!(super::acquire(false).is_none(), "第二个实例不应该运行");
         drop(first);
         assert!(super::acquire(false).is_some(), "第一个实例退出后应该可以再运行");
