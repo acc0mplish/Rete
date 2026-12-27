@@ -268,12 +268,19 @@ async fn resolve(addr: &str) -> Result<(Vec<SocketAddr>, String)> {
     } else {
         host.to_string()
     };
-    let addrs: Vec<SocketAddr> = tokio::net::lookup_host(addr)
-        .await
-        .with_context(|| format!("can't resolve {addr}"))?
-        .collect();
+    let guidance = || {
+        format!(
+            "중계 DNS 조회 실패 ({addr}). 중계 주소와 포트, 사내 DNS의 A/AAAA 레코드를 확인하세요."
+        )
+    };
+    let addrs: Vec<SocketAddr> =
+        tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::lookup_host(addr))
+            .await
+            .with_context(guidance)?
+            .with_context(guidance)?
+            .collect();
     if addrs.is_empty() {
-        bail!("{addr} has no usable IP address");
+        bail!("{}. 사용할 수 있는 IP 주소가 없습니다.", guidance());
     }
     Ok((interleave(addrs), sni))
 }
@@ -323,12 +330,14 @@ async fn attempt(
     if seen.mismatch.load(Ordering::Relaxed) {
         mismatch.store(true, Ordering::Relaxed);
     }
-    let conn = result.with_context(|| format!("can't connect to {addr}"))?;
-    let fp = seen
-        .fp
-        .lock()
-        .unwrap()
-        .ok_or_else(|| anyhow!("{addr} didn't present a certificate"))?;
+    let conn = result.with_context(|| {
+        format!("중계 QUIC 연결을 확인하지 못했습니다 ({addr}). 중계 주소와 서버 실행 상태를 확인하세요.")
+    })?;
+    let fp = seen.fp.lock().unwrap().ok_or_else(|| {
+        anyhow!(
+            "중계 인증서를 확인할 수 없습니다 ({addr}). 관리자에게 중계 인증서 설정을 확인하세요."
+        )
+    })?;
     Ok((endpoint, punch, conn, fp))
 }
 
@@ -359,13 +368,20 @@ async fn connect_any(
         let stagger = tokio::time::sleep(STAGGER);
         tokio::select! {
             _ = &mut deadline => {
-                return Err(last_err.unwrap_or_else(|| anyhow!("timed out connecting to {server}")));
+                let problem = relay_timeout(server);
+                return Err(match last_err {
+                    Some(e) if is_tls_failure(&e) => e,
+                    Some(e) => anyhow!("{problem} 이전 연결 시도 오류: {e:#}"),
+                    None => anyhow!(problem),
+                });
             }
             Some(done) = tasks.join_next() => match done {
                 // 返回时 tasks 被丢掉，其它还在进行的尝试随之取消
                 Ok(Ok(won)) => return Ok(won),
                 Ok(Err(e)) => {
-                    last_err = Some(e);
+                    if is_tls_failure(&e) || !last_err.as_ref().is_some_and(is_tls_failure) {
+                        last_err = Some(e);
+                    }
                     match next.next() {
                         Some(addr) => spawn(&mut tasks, addr),
                         None if tasks.is_empty() => return Err(last_err.unwrap()),
@@ -386,6 +402,22 @@ async fn connect_any(
 /// 连上服务器（QUIC + TLS，所有地址一起算）最多等这么久
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 
+fn relay_timeout(server: &str) -> String {
+    format!(
+        "중계 UDP/QUIC 연결 시간 초과 ({server}). UDP 차단 여부는 확인되지 않았습니다. 중계 서버 실행 상태와 해당 UDP 포트의 방화벽·NAT 규칙을 확인하세요."
+    )
+}
+
+fn is_tls_failure(error: &anyhow::Error) -> bool {
+    let code = match error.downcast_ref::<quinn::ConnectionError>() {
+        Some(quinn::ConnectionError::TransportError(error)) => error.code,
+        Some(quinn::ConnectionError::ConnectionClosed(error)) => error.error_code,
+        _ => return false,
+    };
+    // QUIC CRYPTO_ERROR range (TLS alerts).
+    (0x100..0x200).contains(&u64::from(code))
+}
+
 /// 连接服务器并完成 Hello 握手。
 ///
 /// `first`：紧跟着 Hello 发的第一条消息（被控端的 `Register`），不等服务器回答 Hello，省一个往返。
@@ -398,13 +430,26 @@ pub async fn connect_signal(
     role: Role,
     first: Option<&ClientMsg>,
 ) -> std::result::Result<Signal, Problem> {
+    if cfg.server.contains("://") {
+        return Err(Problem::Failed {
+            detail: "전송 방식이 포함된 중계 주소는 지원하지 않습니다. TCP 443 전용 모드는 호환성 검토 전까지 사용할 수 없습니다. UDP가 허용된 환경에서 중계 주소를 호스트:포트 형식으로 입력하세요.".into(),
+        });
+    }
     let mismatch = Arc::new(AtomicBool::new(false));
     handshake(cfg, role, first, mismatch.clone())
         .await
         .map_err(|e| {
             if mismatch.load(Ordering::Relaxed) {
+                warn!("중계 인증서 지문 불일치. 관리자에게 인증서 변경 여부와 새 지문을 확인하세요.");
                 Problem::CertMismatch
             } else {
+                let e = match e.downcast_ref::<quinn::ConnectionError>() {
+                    Some(quinn::ConnectionError::TimedOut) => e.context(relay_timeout(&cfg.server)),
+                    _ if is_tls_failure(&e) => e.context(
+                        "중계 QUIC/TLS 보안 연결 실패. 관리자에게 중계 인증서와 지문, Rete 버전 간 호환성을 확인하세요.",
+                    ),
+                    _ => e,
+                };
                 Problem::from_error(e, |detail| Problem::ServerUnreachable { detail })
             }
         })
@@ -433,7 +478,9 @@ async fn handshake(
         read_frame(&mut recv, MAX_SIGNAL_MSG, &mut buf),
     )
     .await
-    .map_err(|_| anyhow!("server handshake timed out"))??;
+    .map_err(|_| {
+        anyhow!("중계 QUIC 연결 후 Rete 응답 시간 초과. 중계 서버 상태와 Rete 버전을 확인하세요.")
+    })??;
     if !got {
         bail!("the server closed the connection during the handshake");
     }
@@ -692,9 +739,7 @@ impl Reconnect {
 mod tests {
     use super::*;
 
-    /// 另一地址族的连接必须复用打洞 socket，并且不因首次信任模式而接受另一张证书。
-    #[tokio::test]
-    async fn mapping_uses_the_same_udp_port_and_pins_the_primary_certificate() {
+    fn local_relay(alpn: &[u8]) -> (Endpoint, [u8; 32]) {
         let local: SocketAddr = "127.0.0.1:0".parse().unwrap();
         let ck = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let fp = Sha256::digest(ck.cert.der()).into();
@@ -707,10 +752,17 @@ mod tests {
         .with_no_client_auth()
         .with_single_cert(vec![ck.cert.der().clone()], key.into())
         .unwrap();
-        tls.alpn_protocols = vec![ALPN.to_vec()];
+        tls.alpn_protocols = vec![alpn.to_vec()];
         let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap();
         let server =
             Endpoint::server(quinn::ServerConfig::with_crypto(Arc::new(crypto)), local).unwrap();
+        (server, fp)
+    }
+
+    /// 另一地址族的连接必须复用打洞 socket，并且不因首次信任模式而接受另一张证书。
+    #[tokio::test]
+    async fn mapping_uses_the_same_udp_port_and_pins_the_primary_certificate() {
+        let (server, fp) = local_relay(ALPN);
         let addr = server.local_addr().unwrap();
         let (socket, _, rt) = crate::direct::bind(addr).unwrap();
         let ep = Endpoint::new_with_abstract_socket(Default::default(), None, socket, rt).unwrap();
@@ -756,7 +808,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             got,
-            Some(SocketAddr::new(local.ip(), ep.local_addr().unwrap().port()))
+            Some(SocketAddr::new(addr.ip(), ep.local_addr().unwrap().port()))
         );
         assert_eq!(right.mapped(&ep).await, got);
     }
@@ -765,21 +817,7 @@ mod tests {
     /// explicit rejection on both sides (client reports the server version).
     #[tokio::test]
     async fn signal_version_mismatch_is_rejected_explicitly() {
-        let local: SocketAddr = "127.0.0.1:0".parse().unwrap();
-        let ck = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
-        let key = rustls::pki_types::PrivatePkcs8KeyDer::from(ck.signing_key.serialize_der());
-        let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(vec![ck.cert.der().clone()], key.into())
-        .unwrap();
-        tls.alpn_protocols = vec![ALPN.to_vec()];
-        let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap();
-        let server =
-            Endpoint::server(quinn::ServerConfig::with_crypto(Arc::new(crypto)), local).unwrap();
+        let (server, _) = local_relay(ALPN);
         let addr = server.local_addr().unwrap();
         let bad_version = SIGNAL_VERSION + 1;
         let reply = async {
@@ -813,6 +851,84 @@ mod tests {
             client,
             Err(Problem::Incompatible { server, client: SIGNAL_VERSION })
                 if server == bad_version
+        ));
+    }
+
+    #[tokio::test]
+    async fn relay_dns_failure_has_dns_guidance() {
+        // Embedded NUL fails in the system resolver before any DNS packet can be sent.
+        let cfg = LinkConfig::new("relay\0invalid:7383", "", "", "").unwrap();
+        assert!(matches!(
+            connect_signal(&cfg, Role::Controller, None).await,
+            Err(Problem::ServerUnreachable { detail }) if detail.contains("중계 DNS 조회 실패")
+        ));
+    }
+
+    #[tokio::test]
+    async fn silent_udp_relay_times_out_without_claiming_blocking() {
+        let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let cfg = LinkConfig::new(silent.local_addr().unwrap().to_string(), "", "", "").unwrap();
+        assert!(matches!(
+            connect_signal(&cfg, Role::Controller, None).await,
+            Err(Problem::ServerUnreachable { detail })
+                if detail.contains("UDP/QUIC 연결 시간 초과")
+                    && detail.contains("UDP 차단 여부는 확인되지 않았습니다")
+        ));
+        // The actual connection attempted QUIC on the configured UDP port.
+        let mut packet = [0; 2048];
+        let (len, _) = tokio::time::timeout(Duration::from_secs(1), silent.recv_from(&mut packet))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(len > 0);
+    }
+
+    #[tokio::test]
+    async fn relay_pin_mismatch_preserves_trust_failure() {
+        let (server, mut wrong_pin) = local_relay(ALPN);
+        wrong_pin[0] ^= 1;
+        let cfg = LinkConfig::new(
+            server.local_addr().unwrap().to_string(),
+            &format_fingerprint(&wrong_pin),
+            "",
+            "",
+        )
+        .unwrap();
+        let reject = async {
+            assert!(server.accept().await.unwrap().await.is_err());
+        };
+        let (got, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(connect_signal(&cfg, Role::Controller, None), reject)
+        })
+        .await
+        .unwrap();
+        assert!(matches!(got, Err(Problem::CertMismatch)));
+    }
+
+    #[tokio::test]
+    async fn relay_tls_failure_has_security_guidance() {
+        let (server, _) = local_relay(b"unsupported-alpn");
+        let cfg = LinkConfig::new(server.local_addr().unwrap().to_string(), "", "", "").unwrap();
+        let reject = async {
+            assert!(server.accept().await.unwrap().await.is_err());
+        };
+        let (got, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(connect_signal(&cfg, Role::Controller, None), reject)
+        })
+        .await
+        .unwrap();
+        assert!(matches!(
+            got,
+            Err(Problem::ServerUnreachable { detail }) if detail.contains("QUIC/TLS 보안 연결 실패")
+        ));
+    }
+
+    #[tokio::test]
+    async fn tcp_443_address_is_rejected_before_resolving() {
+        let cfg = LinkConfig::new("tcp://127.0.0.1:443", "", "", "").unwrap();
+        assert!(matches!(
+            connect_signal(&cfg, Role::Controller, None).await,
+            Err(Problem::Failed { detail }) if detail.contains("TCP 443 전용 모드")
         ));
     }
 

@@ -7,6 +7,7 @@ const BAD_HOST_CHAR = /[\s\u0000-\u001f\u007f-\u009f]/;
 /** Relay address host:port: use port 1–65535, no whitespace in the host, and bracket IPv6 ([2001:db8::1]:7383). */
 export function validServer(value: string): boolean {
   const s = value.trim();
+  if (s.includes("://")) return false;
   const i = s.lastIndexOf(":");
   if (i <= 0) return false;
   const host = s.slice(0, i);

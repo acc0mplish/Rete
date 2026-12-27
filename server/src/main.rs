@@ -124,6 +124,14 @@ fn bind_relay(configured: &str, default_port: u16) -> Result<UdpSocket> {
         .with_context(|| format!("can't listen on UDP port {default_port}"))
 }
 
+fn check_relay_transport(mode: Option<&std::ffi::OsStr>) -> Result<()> {
+    anyhow::ensure!(
+        mode.is_none_or(|mode| mode == "udp"),
+        "RETE_RELAY_TRANSPORT에는 udp만 사용할 수 있습니다. TCP 443 전용 중계는 호환성 검토 전까지 지원하지 않습니다."
+    );
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
@@ -132,6 +140,8 @@ async fn main() -> Result<()> {
         println!("{}", db_migrate::describe(&outcome, &legacy, &target));
         return Ok(());
     }
+
+    check_relay_transport(std::env::var_os("RETE_RELAY_TRANSPORT").as_deref())?;
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -330,6 +340,17 @@ mod tests {
     #[test]
     fn default_relay_port_is_7383() {
         assert_eq!(DEFAULT_RELAY_PORT, 7383);
+    }
+
+    #[test]
+    fn unsupported_relay_transport_is_rejected() {
+        use std::ffi::OsStr;
+
+        assert!(check_relay_transport(None).is_ok());
+        assert!(check_relay_transport(Some(OsStr::new("udp"))).is_ok());
+        for mode in ["tcp-443", "tcp", ""] {
+            assert!(check_relay_transport(Some(OsStr::new(mode))).is_err());
+        }
     }
 
     #[test]

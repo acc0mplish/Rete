@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { normalizeFingerprint, validServer } from "../src/lib/server-config.ts";
 
+test("전송 방식이 포함된 주소는 거부하고 UDP 포트 443은 허용한다", () => {
+  assert.ok(validServer("relay.example.com:443"));
+  assert.ok(!validServer("tcp://relay.example.com:443"));
+  assert.ok(!validServer("TCP://relay.example.com:443"));
+  assert.ok(!validServer("https://relay.example.com:443"));
+});
+
 test("服务器地址：和 Rust 的 config::check_server 相同的规则", () => {
   // 与 client/src-tauri/src/config.rs 的 server_address_rules 相同
   assert.ok(validServer("relay.example.com:7383"));

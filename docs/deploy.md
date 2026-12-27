@@ -12,6 +12,15 @@ Upgrade the clients, web console service and relay together. All use signaling v
 
 **Dual-stack candidates**: the relay now listens on both IPv4 and IPv6 by default. Check firewall rules for both, or set `RETE_LISTEN=0.0.0.0:7383` for IPv4 only. To discover both public mappings, configure clients with a relay hostname that has A and AAAA records. UDP on both families must reach the same relay with the same certificate. Check that Docker networking or UDP proxies preserve source IPs and ports; publishing a port alone may not preserve IPv6 sources. With an IP literal, a single-stack network or an unreachable second family, clients keep the original mapping and local interface candidates. No third-party STUN service is contacted.
 
+### 제한망 연결 진단
+
+- 관리 콘솔 HTTPS와 Rete 중계 UDP는 별도 연결입니다. 콘솔 접속에 성공해도 클라이언트가 중계에 연결되는지는 별도로 확인해야 합니다.
+- DNS 조회 실패 시 설정한 중계 주소와 포트, 클라이언트가 사용하는 DNS의 A/AAAA 레코드를 확인하세요.
+- UDP/QUIC 연결 시간 초과는 연결 기한이 지났다는 의미입니다. 방화벽 차단 여부를 판단하려면 중계 가동 상태, 클라이언트의 UDP 송신 정책, 서버의 UDP 수신 방화벽, NAT 및 컨테이너 포트 매핑을 확인하세요. 기타 연결 오류는 표시된 오류 세부 정보와 중계 주소를 확인하세요.
+- 인증서 지문 불일치 또는 QUIC/TLS 오류가 발생하면 중계 관리자에게 신뢰할 수 있는 경로로 인증서 변경 여부와 지문을 확인하세요. TLS 오류가 지속되면 양쪽 Rete 버전도 확인하세요.
+- QUIC 연결 후 Rete 응답 시간 초과가 나면 중계 프로세스 상태와 Rete 버전을 확인하세요. 세션이 중계를 통해 동작하면서 직접 경로만 실패하면 양 끝의 방화벽·NAT 정책을 확인하세요.
+- 서버는 `RETE_RELAY_TRANSPORT`를 생략하거나 `udp`로 설정할 때 시작합니다. `tcp-443` 등 다른 값을 지정하면 시작을 거부합니다. 클라이언트 중계 주소에는 `호스트:포트`를 사용합니다. `호스트:443`도 UDP 포트이며 `tcp://호스트:443`는 거부됩니다. TCP 443 전용 전송은 호환성 검토 후 별도로 결정합니다.
+
 On its first start a newer server upgrades the database to a new format when needed (a table of retired control codes was added in schema v3); older servers then refuse to open the upgraded schema. Back up the `data/` directory before upgrading, and restore the backup if you need to go back (and pin the old version with `RETE_VERSION`, see [Images and upgrades](#images-and-upgrades)). All server versions and tools use the `rete.db` filename; see [Migration helper](../server/DB_MIGRATION.md#rollback) for rollback.
 
 Environment variables (see `docker-compose.yml`): all settings use the `RETE_*` names; there are no legacy aliases or fallbacks.
