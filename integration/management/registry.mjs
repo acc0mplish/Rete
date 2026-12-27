@@ -142,10 +142,14 @@ export function createRegistry(config) {
     }
 
     function rows(allowed, asOf, admin) {
-      return active.all().flatMap(saved => {
+      const scoped = active.all().filter(saved => {
         const device = devices.get(saved.id)
-        if (!device || !allowed.has(device.site)) return []
-        return [{ ...deviceRow(device, sites.get(device.site), saved, asOf), ...assignments.project(saved.id, admin) }]
+        return device && allowed.has(device.site)
+      })
+      const metadata = assignments.projectScoped(scoped.map(saved => saved.id), admin)
+      return scoped.map(saved => {
+        const device = devices.get(saved.id)
+        return { ...deviceRow(device, sites.get(device.site), saved, asOf), ...metadata.get(saved.id) }
       })
     }
     const readPage = createPageReader(rows, plannedAssets)

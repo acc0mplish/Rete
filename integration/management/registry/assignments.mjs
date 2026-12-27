@@ -72,6 +72,7 @@ export function reconcileAssignments(db, devices) {
 
 export function createAssignments(db, startup, devices, findActive) {
   const find = db.prepare('SELECT * FROM assignment WHERE id = ?')
+  const findScoped = db.prepare('SELECT * FROM assignment WHERE id IN (SELECT value FROM json_each(?))')
   const save = db.prepare('UPDATE assignment SET alias = ?, "group" = ?, owner = ?, version = version + 1 WHERE id = ?')
   const log = db.prepare(`
     INSERT INTO assignment_history (binding, id, generation, actor, received_at, fields)
@@ -83,17 +84,24 @@ export function createAssignments(db, startup, devices, findActive) {
   `)
   const version = saved => digest([startup, saved.id, saved.site, saved.generation, saved.binding, saved.version])
 
+  function project(saved, admin) {
+    return {
+      alias: saved.alias,
+      group: saved.group === null ? null : {
+        id: digest([saved.site, saved.group]), label: saved.group, siteId: saved.site,
+      },
+      owner: saved.owner,
+      ...(admin ? { editVersion: version(saved) } : {}),
+    }
+  }
+
   return {
     project(id, admin) {
-      const saved = find.get(id)
-      return {
-        alias: saved.alias,
-        group: saved.group === null ? null : {
-          id: digest([saved.site, saved.group]), label: saved.group, siteId: saved.site,
-        },
-        owner: saved.owner,
-        ...(admin ? { editVersion: version(saved) } : {}),
-      }
+      return project(find.get(id), admin)
+    },
+    projectScoped(ids, admin) {
+      if (!ids.length) return new Map()
+      return new Map(findScoped.all(JSON.stringify(ids)).map(saved => [saved.id, project(saved, admin)]))
     },
     history(id, asOf, admin) {
       if (!admin) return { kind: 'missing', reason: 'forbidden', observedAt: null }
