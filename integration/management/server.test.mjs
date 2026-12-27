@@ -1530,3 +1530,119 @@ test('bulk preflight HTTPS POST protects the full bounded request', async t => {
   failure = { status: 409, code: 'unexpected' };
   expectError(await send(), 503, 'unavailable');
 });
+
+test('report watch batch HTTPS routes protect start and lookup', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, role: 'admin' };
+  const operationId = 'abcdefab-1234-4000-8000-000000000001';
+  const target = { id: 'pc1', editVersion: 'a'.repeat(64) };
+  const body = { operationId, targets: [target] };
+  const path = API + '/report-watch-batches';
+  const detail = path + '/' + operationId;
+  let revision = 'scope';
+  let remaining = Infinity;
+  let changeScope = false;
+  let failure;
+  const result = () => {
+    if (failure) throw Object.assign(new Error(), failure);
+    return {
+      scopeRevision: revision, operationId, startedAt: '2026-12-27T00:00:00.000Z',
+      snapshotHash: 'b'.repeat(64),
+      items: [{ id: 'pc1', generation: 1, state: 'busy', watchId: null, finishedAt: null, sequence: null }],
+    };
+  };
+  const startWatchBatch = t.mock.fn(result);
+  const watchBatch = t.mock.fn(result);
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member(req) {
+        if (req.headers.cookie === 'test=viewer') return viewer;
+        return req.headers.cookie === 'test=admin' && remaining-- > 0 ? admin : null;
+      },
+    }),
+    createRegistry: () => ({
+      me: member => ({
+        scopeRevision: changeScope && remaining === 0 ? 'changed' : revision,
+        permissions: { organization: member === admin },
+      }),
+      startWatchBatch, watchBatch, close() {},
+    }),
+  });
+  t.after(() => server.close());
+  const ca = await readFile(config.tls.deviceCa);
+  const send = (method, url, headers, data) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path: url, method,
+    headers: {
+      Host: `console.localhost:${browserPort}`, Cookie: 'test=admin',
+      'X-Rete-Scope-Revision': revision, ...headers,
+    },
+  }, data);
+  const post = (headers = {}, data = JSON.stringify(body), url = path) => send('POST', url, {
+    Origin: config.origin, 'Content-Type': 'application/json', ...headers,
+  }, data);
+  const get = (headers, url = detail, data) => send('GET', url, headers, data);
+
+  expectError(await send('GET', path), 404, 'not-found');
+  expectError(await post({}, undefined, detail), 404, 'not-found');
+  expectError(await send('DELETE', detail), 404, 'not-found');
+  expectError(await get({}, path + '/' + operationId.toUpperCase()), 404, 'not-found');
+  expectError(await get({}, detail + '/extra'), 404, 'not-found');
+  for (const request of [get, post]) {
+    expectError(await request({ Cookie: 'test=missing' }), 401, 'unauthenticated');
+    expectError(await request({ Authorization: `Bearer ${'0'.repeat(64)}` }), 401, 'unauthenticated');
+    expectError(await request({ Cookie: 'test=viewer' }), 403, 'forbidden');
+    expectError(await request({ 'X-Rete-Scope-Revision': ['scope', 'scope'] }), 403, 'forbidden');
+    expectError(await request({ 'X-Rete-Scope-Revision': 'old-scope' }), 403, 'forbidden');
+  }
+  expectError(await post({ Origin: [config.origin, config.origin] }), 403, 'forbidden');
+  expectError(await post({ Origin: 'https://other.localhost' }), 403, 'forbidden');
+  expectError(await post({}, undefined, path + '?'), 400, 'invalid-watch-batch');
+  expectError(await get({}, detail + '?ignored=1'), 400, 'invalid-watch-batch');
+  expectError(await get({ 'Content-Length': 2 }, detail, '{}'), 400, 'invalid-watch-batch');
+  expectError(await post({ 'Content-Type': 'text/plain' }), 415, 'unsupported-media-type');
+  const oversized = ' '.repeat(32769);
+  expectError(await post({ 'Content-Length': 32769 }, oversized), 413, 'body-too-large');
+  expectError(await post({ 'Transfer-Encoding': 'chunked' }, oversized), 413, 'body-too-large');
+  for (const invalid of [
+    '{', 'null', '{}',
+    ...[{ ...body, extra: true }, { ...body, operationId: operationId.toUpperCase() },
+      ...[[], [target, target], [{ ...target, extra: true }], [{ ...target, id: '/' }],
+        [{ ...target, editVersion: 'bad' }],
+        Array.from({ length: 101 }, (_, id) => ({ ...target, id: String(id) })),
+      ].map(targets => ({ ...body, targets })),
+    ].map(value => JSON.stringify(value)),
+  ]) {
+    expectError(await post({}, invalid), 400, 'invalid-watch-batch');
+  }
+
+  remaining = 1;
+  expectError(await post({}, '{'), 401, 'unauthenticated');
+  remaining = 2;
+  changeScope = true;
+  expectError(await post(), 403, 'forbidden');
+  remaining = Infinity;
+  changeScope = false;
+  assert.equal(startWatchBatch.mock.callCount(), 0);
+  assert.equal(watchBatch.mock.callCount(), 0);
+
+  const started = await post({}, JSON.stringify(body).padEnd(32768));
+  assert.equal(started.status, 200);
+  assert.deepEqual(JSON.parse(started.body), result());
+  assert.deepEqual(startWatchBatch.mock.calls[0].arguments, [admin, body]);
+
+  revision = 'fresh-scope';
+  const read = await get();
+  assert.equal(read.status, 200);
+  assert.deepEqual(JSON.parse(read.body), result());
+  assert.deepEqual(watchBatch.mock.calls[0].arguments, [admin, operationId]);
+
+  failure = { status: 409, code: 'stale-watch-batch' };
+  expectError(await post(), 409, 'stale-watch-batch');
+  failure = { status: 404 };
+  expectError(await post(), 404, 'not-found');
+  expectError(await get(), 404, 'not-found');
+  failure = {};
+  expectError(await post(), 503, 'unavailable');
+  expectError(await get(), 503, 'unavailable');
+});

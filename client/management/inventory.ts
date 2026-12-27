@@ -17,6 +17,7 @@ import { validDetailReportControl, validReportControl } from "./reportControl.ts
 import { validDetailReportRecovery } from "./reportRecovery.ts";
 import { validReportWatch, validReportWatchOperationId, validReportWatchRevision } from "./reportWatch.ts";
 import { reportWatchAuditPath, validReportWatchAuditPage } from "./reportWatchAudit.ts";
+import { batchWatchMethods } from "./batchWatch.ts";
 import { validBulkPreflightPage, validBulkPreflightRequest } from "./bulkPreflight.ts";
 import { validPolicyPreview } from "./policyPreview.ts";
 import { validReportModePage } from "./reportMode.ts";
@@ -213,6 +214,7 @@ async function requestSiteReview(
 }
 
 export const inventory: Inventory<LiveInventoryRequest> = {
+  ...batchWatchMethods(API, REQUEST_OPTIONS),
   async issueEnrollmentCode(id, body, { signal, scopeRevision }): Promise<EnrollmentCodeResult> {
     signal?.throwIfAborted();
     if (typeof id !== "string" || !DEVICE_ID.test(id)) {

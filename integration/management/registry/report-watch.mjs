@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { actorHash, isOperationId } from './receipts.mjs'
 import { fail } from './validation.mjs'
 
@@ -75,6 +75,7 @@ export function timeTransition(watch, now) {
 
 export function createReportWatch(db) {
   const latest = db.prepare('SELECT * FROM report_watch WHERE binding = ? ORDER BY ordinal DESC LIMIT 1')
+  const findById = db.prepare('SELECT * FROM report_watch WHERE operation_id = ? AND binding = ?')
   const used = db.prepare('SELECT 1 FROM report_watch WHERE operation_id = ?')
   const insert = db.prepare(`
     INSERT INTO report_watch (id, generation, binding, operation_id, actor_hash,
@@ -94,10 +95,13 @@ export function createReportWatch(db) {
     return { ...watch, state, finished_at: finishedAt, sequence }
   }
 
-  function current(saved, now) {
-    const watch = latest.get(saved.binding)
+  function settle(watch, now) {
     const projected = timeTransition(watch, now)
     return projected ? transition(watch, projected.state, now, projected.finished_at) : watch
+  }
+
+  function current(saved, now) {
+    return settle(latest.get(saved.binding), now)
   }
 
   function start(saved, watch, operationId, actor, now) {
@@ -121,6 +125,20 @@ export function createReportWatch(db) {
   }
 
   return {
+    startForBatch(saved, actor, now) {
+      const watch = current(saved, now)
+      if (saved.report_suspended) return { exclusion: 'suspended', watchId: null }
+      if (watch?.state === 'waiting') return { exclusion: 'busy', watchId: null }
+      let watchId = randomUUID()
+      while (used.get(watchId)) watchId = randomUUID()
+      start(saved, watch, watchId, actor, now)
+      return { exclusion: null, watchId }
+    },
+    readForBatch(binding, watchId, now) {
+      const watch = findById.get(watchId, binding)
+      if (!watch) throw new Error('Missing batch report watch')
+      return projectWatchFields(settle(watch, now))
+    },
     request(saved, administrator, revision, body) {
       if (body !== undefined) validate(body)
       const now = new Date().toISOString()

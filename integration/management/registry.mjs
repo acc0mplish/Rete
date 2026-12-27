@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
+import { createBatchWatch, reconcileBatchWatch } from './registry/batch-watch.mjs'
 import { createBulkPreflight, reportState } from './registry/bulk-preflight.mjs'
 import { createEnrollmentAudit, reconcileEnrollmentAudit } from './registry/enrollment-audit.mjs'
 import { createEnrollmentCode } from './registry/enrollment-code.mjs'
@@ -147,6 +148,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcilePolicyObservations(db)
     reconcileReportControl(db)
     reconcileReportWatch(db)
+    reconcileBatchWatch(db)
     reconcileReportWatchAudit(db)
     reconcileReviews(db, sites, outages)
     reconcileReportRecovery(db)
@@ -193,15 +195,15 @@ export function createRegistry(config) {
   const syncedAt = new Date().toISOString()
   const startup = randomBytes(32).toString('hex')
   const db = new DatabaseSync(config.db)
+  const transact = operation => transaction(db, operation)
   try {
     const enrollmentBindings = reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidates)
     const readEnrollmentAudit = createEnrollmentAudit(db, organization.id)
     const reviewEnrollment = createEnrollmentReview(db, organization.id, enrollmentBindings, plannedAssets)
-    const enrollmentProof = createEnrollmentProof(db, reviewEnrollment, operation => transaction(db, operation), scope)
+    const enrollmentProof = createEnrollmentProof(db, reviewEnrollment, transact, scope)
     const enrollmentCodesEnabled = config.developmentEnrollmentCodes === true
     const enrollmentCodes = createEnrollmentCode({
-      db, enabled: enrollmentCodesEnabled, members, reviewEnrollment, scope,
-      transact: operation => transaction(db, operation),
+      db, enabled: enrollmentCodesEnabled, members, reviewEnrollment, scope, transact,
     })
     const reviews = createReviews(db, reportState)
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
@@ -285,22 +287,18 @@ export function createRegistry(config) {
       ORDER BY i.id COLLATE BINARY
     `)
     const serviceInventory = createServiceInventory({
-      db, readers: config.serviceReaders, organizationId: organization.id, sites, targets,
-      transact: operation => transaction(db, operation),
+      db, readers: config.serviceReaders, organizationId: organization.id, sites, targets, transact,
       rows: (site, device) => {
         const allowed = new Set([site])
         return serviceRows.all(site, device, device).filter(saved => inScope(saved, allowed))
       },
     })
 
-    const serviceWatches = createServiceWatches({
-      db, readers: config.serviceReaders, organizationId: organization.id, sites, inScope,
-      transact: operation => transaction(db, operation),
-    })
-
     return {
       ...serviceInventory,
-      ...serviceWatches,
+      ...createServiceWatches({ db, readers: config.serviceReaders, organizationId: organization.id,
+        sites, inScope, transact }),
+      ...createBatchWatch({ db, scope, inScope, findBound, assignments, reportWatches, transact }),
       enrollmentProof,
       ...enrollmentCodes,
       previewPreflight: createBulkPreflight(db, bound, scope, inScope, assignments, outages,
@@ -313,7 +311,10 @@ export function createRegistry(config) {
           principal: { id: configured.id, label: configured.label, role: configured.role },
           permissions: { clients: true, organization: admin },
           scopeRevision: revision,
-          ...(admin ? { enrollmentAuditSupported: true, reportWatchAuditSupported: true, bulkPreflightSupported: true } : {}),
+          ...(admin && {
+            enrollmentAuditSupported: true, reportWatchAuditSupported: true,
+            bulkPreflightSupported: true, batchWatchSupported: true,
+          }),
           ...(admin && enrollmentBindings.size > 0 ? { enrollmentReviewSupported: true, enrollmentProofSupported: true } : {}),
           ...(admin && enrollmentCodesEnabled && enrollmentBindings.size > 0 ? { enrollmentCodeSupported: true } : {}),
           scope: {

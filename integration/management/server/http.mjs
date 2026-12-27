@@ -192,15 +192,32 @@ export async function preflightPreviewBody(req) {
   }
   const code = 'invalid-preflight-preview';
   const body = await readJson(req, 32 * 1024, code);
-  if (!body || Object.keys(body).length !== 1 || !Array.isArray(body.targets) ||
-      body.targets.length < 1 || body.targets.length > 100) throw new RequestError(400, code);
+  if (!body || Object.keys(body).length !== 1 || !validVersionedTargets(body.targets)) {
+    throw new RequestError(400, code);
+  }
+  return body;
+}
 
+function validVersionedTargets(targets) {
+  if (!Array.isArray(targets) || targets.length < 1 || targets.length > 100) return false;
   const seen = new Set();
-  for (const target of body.targets) {
+  for (const target of targets) {
     if (!target || Object.keys(target).length !== 2 || !validId(target.id) ||
-        typeof target.editVersion !== 'string' || !/^[0-9a-f]{64}$/.test(target.editVersion) ||
-        seen.has(target.id)) throw new RequestError(400, code);
+        !isHex32(target.editVersion) || seen.has(target.id)) return false;
     seen.add(target.id);
+  }
+  return true;
+}
+
+export async function watchBatchBody(req) {
+  if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
+    throw new RequestError(415, 'unsupported-media-type');
+  }
+  const code = 'invalid-watch-batch';
+  const body = await readJson(req, 32 * 1024, code);
+  if (!body || Object.keys(body).length !== 2 ||
+      !validOperationId(body.operationId) || !validVersionedTargets(body.targets)) {
+    throw new RequestError(400, code);
   }
   return body;
 }

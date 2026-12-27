@@ -9,7 +9,7 @@ import {
   policyPreviewBody, preflightPreviewBody,
   rejectRequest, reportBody,
   reportControlBody, reportReadinessBody, reportWatchBody, RequestError, serveStatic, siteReviewBody, target,
-  validClientQuery, validOperationId,
+  validClientQuery, validOperationId, watchBatchBody,
 } from './server/http.mjs';
 import {
   hasServiceBearer, SERVICE_INVENTORY_PATH, SERVICE_WATCHES_PATH, serviceInventoryRoute, serviceWatchesRoute,
@@ -21,6 +21,8 @@ const RECEIPTS = `${API}/assignment-receipts`;
 const RECEIPT_DETAIL = `${RECEIPTS}/`;
 const REPORT_CONTROLS = `${API}/report-controls/`;
 const REPORT_WATCH_AUDIT = `${API}/report-watch-audit/`;
+const WATCH_BATCHES = `${API}/report-watch-batches`;
+const WATCH_BATCH_DETAIL = `${WATCH_BATCHES}/`;
 const ADMIN_DEVICE_ROUTES = [
   [`${API}/report-watches/`, 'reportWatch', 'invalid-watch', reportWatchBody],
   [`${API}/enrollment-reviews/`, 'enrollmentReview', 'invalid-enrollment-review', enrollmentReviewBody],
@@ -122,6 +124,29 @@ function validReceiptQuery(params) {
   return true;
 }
 
+async function watchBatchRoute(auth, registry, origin, req, res, path) {
+  const start = path === WATCH_BATCHES;
+  const operationId = start ? null : path.slice(WATCH_BATCH_DETAIL.length);
+  if (start ? req.method !== 'POST' : req.method !== 'GET' || !validOperationId(operationId)) {
+    return rejectRequest(res, 404, 'not-found');
+  }
+  let member = authorizedMember(auth, registry, req, true);
+  if (req.url !== path || (!start && hasBody(req))) {
+    return rejectRequest(res, 400, 'invalid-watch-batch');
+  }
+  if (!start) return json(res, 200, registry.watchBatch(member, operationId));
+
+  const origins = req.headersDistinct.origin;
+  if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
+  let body;
+  try {
+    body = await watchBatchBody(req);
+  } finally {
+    member = authorizedMember(auth, registry, req, true);
+  }
+  return json(res, 200, registry.startWatchBatch(member, body));
+}
+
 function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimit) {
   const enrollmentCodes = enrollmentCodeRoutes(registry, origin, enrollmentLimit,
     req => authorizedMember(auth, registry, req, true));
@@ -133,6 +158,9 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     if (serviceRoute) return serviceRoute(req, res, params);
     if ((path === API || path.startsWith(`${API}/`)) && hasServiceBearer(req)) {
       return rejectRequest(res, 401, 'unauthenticated');
+    }
+    if (path === WATCH_BATCHES || path.startsWith(WATCH_BATCH_DETAIL)) {
+      return watchBatchRoute(auth, registry, origin, req, res, path);
     }
     if (path.startsWith(REPORT_WATCH_AUDIT)) {
       const id = path.slice(REPORT_WATCH_AUDIT.length);
