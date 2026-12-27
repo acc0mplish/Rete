@@ -99,7 +99,9 @@ export function createPageReader(rows, plannedAssets, outages) {
     }
     const scoped = siteAndGroupRows.filter(row =>
       (query.os === null || row.os === query.os) &&
-      matchesSearch(query.q, [row.name, row.id, row.version, row.alias, row.group?.label, row.owner]),
+      matchesSearch(query.q, [
+        row.name, row.id, row.version, row.alias, row.group?.label, row.owner, ...(row.tags ?? []),
+      ]),
     ).sort((left, right) => compareRows(left, right, query))
 
     const snapshot = createHash('sha256').update(JSON.stringify([scoped, collection])).digest('hex')

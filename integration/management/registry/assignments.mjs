@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { migrateTags, parseTags } from './tags.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
-const labels = { alias: '별칭', group: '그룹', owner: '담당자' }
+const labels = { alias: '별칭', group: '그룹', owner: '담당자', tags: '태그' }
 const digest = values => createHash('sha256').update(JSON.stringify(values)).digest('hex')
 const invalid = () => fail(400, 'invalid-assignment')
 
@@ -21,6 +22,10 @@ function parse(body) {
   const changes = {}
   for (const field of keys) {
     const input = body.changes[field]
+    if (field === 'tags') {
+      changes.tags = JSON.stringify(parseTags(input, invalid))
+      continue
+    }
     if (input !== null && (typeof input !== 'string' || /[\p{Cc}\p{Cs}]/u.test(input))) invalid()
     const value = input === null ? null : input.trim().normalize('NFC')
     if (value !== null && (!value || [...value].length > 64)) invalid()
@@ -60,6 +65,7 @@ export function reconcileAssignments(db, devices) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS assignment_history_binding ON assignment_history(binding, sequence);
   `)
+  migrateTags(db)
   const bind = db.prepare(`
     INSERT INTO assignment (id, site, generation, binding) VALUES (?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET site = excluded.site, generation = excluded.generation,
@@ -71,9 +77,17 @@ export function reconcileAssignments(db, devices) {
 }
 
 export function createAssignments(db, startup, devices, findActive) {
-  const find = db.prepare('SELECT * FROM assignment WHERE id = ?')
-  const findScoped = db.prepare('SELECT * FROM assignment WHERE id IN (SELECT value FROM json_each(?))')
+  const select = `
+    SELECT assignment.*, COALESCE(assignment_tags.tags, '[]') AS tags
+    FROM assignment LEFT JOIN assignment_tags USING (binding)
+  `
+  const find = db.prepare(`${select} WHERE assignment.id = ?`)
+  const findScoped = db.prepare(`${select} WHERE assignment.id IN (SELECT value FROM json_each(?))`)
   const save = db.prepare('UPDATE assignment SET alias = ?, "group" = ?, owner = ?, version = version + 1 WHERE id = ?')
+  const saveTags = db.prepare(`
+    INSERT INTO assignment_tags (binding, tags) VALUES (?, ?)
+    ON CONFLICT(binding) DO UPDATE SET tags = excluded.tags
+  `)
   const log = db.prepare(`
     INSERT INTO assignment_history (binding, id, generation, actor, received_at, fields)
     VALUES (?, ?, ?, ?, ?, ?)
@@ -85,12 +99,14 @@ export function createAssignments(db, startup, devices, findActive) {
   const version = saved => digest([startup, saved.id, saved.site, saved.generation, saved.binding, saved.version])
 
   function project(saved, admin) {
+    const device = devices.get(saved.id)
     return {
       alias: saved.alias,
       group: saved.group === null ? null : {
         id: digest([saved.site, saved.group]), label: saved.group, siteId: saved.site,
       },
       owner: saved.owner,
+      tags: device.site === saved.site && device.generation === saved.generation ? JSON.parse(saved.tags) : [],
       ...(admin ? { editVersion: version(saved) } : {}),
     }
   }
@@ -136,6 +152,7 @@ export function createAssignments(db, startup, devices, findActive) {
         if (!fields.length) continue
         const next = { ...saved, ...changes }
         save.run(next.alias, next.group, next.owner, saved.id)
+        if (fields.includes('tags')) saveTags.run(saved.binding, next.tags)
         log.run(saved.binding, saved.id, saved.generation, configured.id, now, JSON.stringify(fields))
         updated++
       }
