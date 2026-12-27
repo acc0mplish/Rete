@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { OS_LABELS, REPORT_STATES, REPORT_STATE_LABELS, registeredTotal } from "./contracts.ts";
+import { OS_LABELS, REPORT_STATES, REPORT_STATE_LABELS, outageForSite, registeredTotal } from "./contracts.ts";
 import type {
   ClientFilters, ClientPage, DeviceRow, InventoryError, ManagementHomeProps, ScopeOptions,
 } from "./contracts.ts";
@@ -53,6 +53,21 @@ function Icon({ name }: { readonly name: "search" | "device" | "previous" | "nex
 
 function ReportTime({ value }: { readonly value: string | null }) {
   return value === null ? "기록 없음" : <time dateTime={value} title={value}>{timestamps.format(new Date(value))}</time>;
+}
+
+function RowStatus({ row, collection }: { readonly row: DeviceRow; readonly collection: ClientPage["collection"] }) {
+  const outage = outageForSite(collection, row.site);
+  const frozen = outage !== null && row.reportState !== "pending";
+  return (
+    <>
+      {outage && <span className="rm-list-secondary rm-list-status-context">
+        {frozen ? "마지막 확인 상태" : "수집 장애"}
+      </span>}
+      <span className={`rm-list-pill rm-list-${frozen ? "frozen" : row.reportState}`}>
+        <i className="rm-list-dot" />{REPORT_STATE_LABELS[row.reportState]}
+      </span>
+    </>
+  );
 }
 
 function ListError({ error, onRetry, onReset }: {
@@ -151,9 +166,7 @@ function DeviceTable({ data, filters, selection, activeDeviceId, onOpenDevice, o
                 checked={selection.ids.includes(row.id)} onChange={() => selection.onToggle(row.id)} />
             </td>
             <td className="rm-list-status">
-              <span className={`rm-list-pill rm-list-${row.reportState}`}>
-                <i className="rm-list-dot" />{REPORT_STATE_LABELS[row.reportState]}
-              </span>
+              <RowStatus row={row} collection={data.collection} />
             </td>
             <td>
               <div className="rm-list-device">

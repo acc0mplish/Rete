@@ -139,6 +139,11 @@
   color: var(--klic-component-block-color-danger);
 }
 
+.mgmt-detail .mgmt-detail__state--pending {
+  background: var(--klic-component-block-color-secondary-surface);
+  color: var(--klic-component-block-color-secondary);
+}
+
 .mgmt-detail .mgmt-detail__notice {
   padding: calc(var(--klic-component-field-spacing-internal) * 5 / 4) calc(var(--klic-component-field-spacing-internal) * 3 / 2);
   border: 1px solid var(--klic-component-block-color-border);

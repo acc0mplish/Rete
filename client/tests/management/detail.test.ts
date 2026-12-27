@@ -75,6 +75,7 @@ test("renders installation identity, frozen report status, ownership, observatio
   }
   assert.ok(html.toLowerCase().includes(`datetime="${observedAt.toLowerCase()}"`));
   assert.match(html, /수집 마지막 확인 · <time dateTime="2026-12-27T00:05:00Z"/i);
+  assert.match(html, /마지막 수신<\/dt><dd><time dateTime="2026-12-27T00:00:00Z"/i);
   assert.doesNotMatch(html, /지연이 계속되면|첫 보고 대기 중/);
   assert.match(html, /tabindex="-1"/i);
   assert.ok(html.includes('data-testid="detail"'));
@@ -145,9 +146,39 @@ test("distinguishes first report pending from an unconfirmed report state", () =
     });
     assert.match(pending, /판정 보류/);
     assert.match(pending, /현재 보고 상태를 확인할 수 없으며/);
+    assert.match(pending, /마지막 수신<\/dt><dd>기록 없음<\/dd>/);
+    if (collectionOutage) assert.match(pending, /수집 마지막 확인 · 기록 없음/);
     assert.doesNotMatch(pending, /첫 보고 대기 중|등록 이후 성공한 보고가 없습니다|최초 미보고/);
     assert.equal(pending.includes("서울 사업장 보고 수집 장애"), Boolean(collectionOutage));
   }
+});
+
+test("renders a post-confirmation report as the latest receipt while the state stays pending", () => {
+  const lastReportAt = "2026-12-27T00:06:00.000Z";
+  const html = render({
+    detail: {
+      kind: "ready",
+      refreshing: false,
+      data: {
+        ...device,
+        reportState: "pending",
+        lastReportAt,
+        version: "0.5.8",
+        capabilities: [{
+          id: "display",
+          label: "화면",
+          available: { kind: "observed", value: true, observedAt: lastReportAt },
+        }],
+      },
+    },
+  });
+  assert.match(html, /판정 보류/);
+  assert.match(html, /확인 시점의 기기 상태를 복원할 수 없어 판정을 보류합니다/);
+  assert.match(html, /수집 마지막 확인 · <time dateTime="2026-12-27T00:05:00Z"/i);
+  assert.match(html, /마지막 수신<\/dt><dd><time dateTime="2026-12-27T00:06:00\.000Z"/i);
+  assert.match(html, /설치 버전<\/dt><dd>0\.5\.8<\/dd>/);
+  assert.match(html, /최신 수신 보고의 기능 상태<\/h3>.*<dd>사용 가능으로 보고됨<small/);
+  assert.doesNotMatch(html, /마지막 확인 상태|이전 보고의 기능 상태|첫 보고 대기 중/);
 });
 
 test("distinguishes missing observations from an observed absence of errors", () => {

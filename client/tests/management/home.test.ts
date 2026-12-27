@@ -139,13 +139,38 @@ test("등록과 설치 예정 건수를 구분하고 동명 기기 버튼과 페
   assert.match(second, /aria-current="page">2 페이지/);
 });
 
-test("수집 장애는 기존 결과와 함께 표시하고 조회 실패는 재시도를 제공한다", () => {
-  const outage = render({
-    page: { kind: "ready", data: { ...page, collection: [{ site, lastConfirmedAt: page.asOf }] }, refreshing: false },
-  });
-  assert.match(outage, /동부 사업장 · 마지막 확인/);
-  assert.match(outage, /조회 결과 <strong>100<\/strong>대/);
+test("혼합 목록에서 현재 정상, 마지막 확인 정상, 판정 보류를 행별로 구분한다", () => {
+  const lastConfirmedAt = "2026-12-27T00:29:00.000Z";
+  const current = { ...device, id: "current", site: props.scope.sites[1], group: null, reportState: "normal" } as const;
+  const frozen = { ...device, id: "frozen", reportState: "normal" } as const;
+  const pending = { ...device, id: "pending", reportState: "pending", lastReportAt: page.asOf, version: "2.0.0" } as const;
+  const mixed = { ...page, collection: [{ site, lastConfirmedAt }], items: [current, frozen, pending] };
+  const html = render({ filters, page: { kind: "ready", data: mixed, refreshing: false } });
+  const [currentRow, frozenRow, pendingRow] = html.match(/<tr[^>]*data-testid="device-row"[^>]*>.*?<\/tr>/g) ?? [];
+  assert.match(currentRow, /rm-list-pill rm-list-normal[^>]*>.*보고 정상/);
+  assert.doesNotMatch(currentRow, /마지막 확인 상태|수집 장애|판정 보류/);
+  assert.match(frozenRow, /마지막 확인 상태.*rm-list-pill rm-list-frozen[^>]*>.*보고 정상/);
+  assert.match(pendingRow, /수집 장애.*rm-list-pill rm-list-pending[^>]*>.*판정 보류/);
+  assert.doesNotMatch(pendingRow, /마지막 확인 상태|보고 정상/);
+  assert.match(pendingRow, /2\.0\.0.*dateTime="2026-12-27T00:32:00\.000Z"/i);
+  assert.match(html, /동부 사업장 · 마지막 확인 <time dateTime="2026-12-27T00:29:00\.000Z"/i);
+  assert.match(html, /조회 결과 <strong>100<\/strong>대/);
+});
 
+test("검색 결과가 없어도 범위 내 수집 장애를 표시한다", () => {
+  const html = render({
+    filters: { ...filters, q: "검색 결과 없음" },
+    page: {
+      kind: "ready", refreshing: false,
+      data: { ...page, items: [], total: 0, nextCursor: null, collection: [{ site, lastConfirmedAt: null }] },
+    },
+  });
+  assert.match(html, /동부 사업장 · 마지막 확인 기록 없음/);
+  assert.match(html, /조건에 맞는 클라이언트가 없습니다/);
+  assert.doesNotMatch(html, /data-testid="device-row"/);
+});
+
+test("조회 실패는 재시도를 제공한다", () => {
   const unavailable = render({ page: { kind: "error", error: { status: 503, code: "unavailable" } } });
   assert.match(unavailable, /목록을 불러오지 못했습니다/);
   assert.match(unavailable, /data-testid="retry-list"/);
