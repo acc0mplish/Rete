@@ -1,14 +1,9 @@
-// UI language: English.
-//
-// The console renders English copy from src/locales/en.ts. Module-boundary
-// strings keep their en/ko lookup in module-i18n.ts; the desktop shell injects
-// window.__RETE_LANG__ ("en") and keeps the "lang-changed" contract for future
-// locales.
 import { useSyncExternalStore } from "react";
 import en from "../locales/en.ts";
+import { ko } from "../locales/ko.ts";
 import { brandDisplayName } from "./branding.ts";
 
-export type Lang = "en";
+export type Lang = "en" | "ko";
 
 export type Params = Record<string, string | number | boolean>;
 /** Copy: `{name}` placeholders are replaced with params; use a function for plurals. */
@@ -16,11 +11,19 @@ export type Msg = string | ((p: Params) => string);
 /** All message keys (en.ts is the source of truth). */
 export type MsgKey = keyof typeof en;
 
-const DICT: Record<Lang, Record<MsgKey, Msg>> = { en };
+const LANGUAGE_KEY = "rete.language";
 
-/** Language-tag detection kept for the driver contract; only English remains. */
-export function langFromTag(_tag: string | undefined | null): Lang {
-  return "en";
+export function langFromTag(tag: string | undefined | null): Lang {
+  return tag?.trim().toLowerCase().split("-")[0] === "ko" ? "ko" : "en";
+}
+
+function savedLanguage(): Lang | undefined {
+  try {
+    const saved = globalThis.localStorage?.getItem(LANGUAGE_KEY);
+    return saved === "en" || saved === "ko" ? saved : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function initialLang(): Lang {
@@ -28,7 +31,8 @@ function initialLang(): Lang {
   return langFromTag(typeof injected === "string" ? injected : globalThis.navigator?.language);
 }
 
-let lang: Lang = initialLang();
+let preference = savedLanguage();
+let lang: Lang = preference ?? initialLang();
 const listeners = new Set<() => void>();
 
 function applyDocument() {
@@ -40,8 +44,25 @@ applyDocument();
 
 export const getLang = () => lang;
 
-/** Switch only the UI locale (call api.setLanguage to tell the Rust side). */
+/** Apply the driver locale unless the user has explicitly selected one. */
 export function setLang(next: Lang) {
+  applyLang(preference ?? langFromTag(next));
+}
+
+/** Store the explicit UI selection independently of the desktop shell locale. */
+export function selectLanguage(next: Lang): boolean {
+  preference = next;
+  applyLang(next);
+  try {
+    if (!globalThis.localStorage) return false;
+    globalThis.localStorage.setItem(LANGUAGE_KEY, next);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function applyLang(next: Lang) {
   if (next === lang) return;
   lang = next;
   applyDocument();
@@ -55,7 +76,7 @@ function subscribe(fn: () => void) {
 
 export function t(key: MsgKey, params?: Params): string {
   // Missing copy (for example a new Rust problem kind without a frontend key) shows the key.
-  const m = DICT[lang][key] ?? key;
+  const m = (lang === "ko" ? ko[key] : undefined) ?? en[key] ?? key;
   if (typeof m === "function") return m(params ?? {});
   if (!params) return m;
   return m.replace(/\{(\w+)\}/g, (all, k: string) => (k in params ? String(params[k]) : all));

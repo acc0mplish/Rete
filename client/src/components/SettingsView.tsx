@@ -9,7 +9,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, toProblem, type HostState, type PrivacyChange, type Problem, type Relay, type ServerConfig, type UpdateChannel, type UpdateStatus } from "../lib/api";
 import { hostAction, trackAppearanceSave } from "../lib/actions";
-import { t, useT, type MsgKey } from "../lib/i18n";
+import { selectLanguage, t, useLang, useT, type MsgKey } from "../lib/i18n";
 import { fetchManagementTrust, type ManagementTrust } from "../lib/management-trust";
 import { problemText, updateProblemText } from "../lib/messages";
 import { localImage } from "../lib/local-image";
@@ -237,6 +237,8 @@ function CopyButton({ text }: { text: string }) {
 
 function GeneralPage() {
   const t = useT();
+  const lang = useLang();
+  const [languageSaveFailed, setLanguageSaveFailed] = useState(false);
   const app = useStore((s) => s.app);
   const playRemoteSound = useStore((s) => s.playRemoteSound);
   const soundSaveFailed = useStore((s) => s.soundSaveFailed);
@@ -250,10 +252,21 @@ function GeneralPage() {
         </div>
         <WallpaperPicker />
       </Group>
-      <Group title={moduleText("module.surface.title")}>
+      <Group title={moduleText("module.surface.title", lang)}>
         <BrandingProductRow />
       </Group>
       <Group title={t("settings.preferences")}>
+        <Row title={t("settings.language")}
+          desc={languageSaveFailed && <span role="alert">{t("settings.languageSaveFailed")}</span>}>
+          <GlassSelect
+            aria-label={t("settings.language")}
+            value={lang}
+            onChange={(event) => setLanguageSaveFailed(!selectLanguage(event.target.value === "ko" ? "ko" : "en"))}
+          >
+            <option value="en" lang="en">English</option>
+            <option value="ko" lang="ko">한국어</option>
+          </GlassSelect>
+        </Row>
         <Row title={t("toolbar.position")} desc={t("toolbar.hint")}>
           <ToolbarPositionPicker />
         </Row>
@@ -275,6 +288,7 @@ function GeneralPage() {
 
 /** M0-25 paid product boundary: derived from the generated ui.branding manifest and shown even while disabled. */
 function BrandingProductRow() {
+  const lang = useLang();
   const info = paidProductDisplay();
   const app = useStore((s) => s.app);
   const entitlement = entitlementView(app);
@@ -282,10 +296,10 @@ function BrandingProductRow() {
   if (!registration) return null;
   return (
     <Row
-      title={<span className="row-title-icon" data-module-id={registration.module}>{moduleText("module.ui_branding.title")}</span>}
+      title={<span className="row-title-icon" data-module-id={registration.module}>{moduleText("module.ui_branding.title", lang)}</span>}
       desc={
         <>
-          {moduleText("module.ui_branding.description")}
+          {moduleText("module.ui_branding.description", lang)}
           <span
             className="block"
             role="status"
@@ -293,7 +307,7 @@ function BrandingProductRow() {
             data-theme-selection={entitlement.theme}
             data-theme-fallback-reason={entitlement.fallbackReason ?? undefined}
           >
-            {moduleText(entitlement.statusKey)}
+            {moduleText(entitlement.statusKey, lang)}
           </span>
         </>
       }
@@ -304,7 +318,7 @@ function BrandingProductRow() {
         data-entitlement={info.entitlement}
         data-entitlement-state={entitlement.state}
       >
-        {moduleText("module.paid.badge")}
+        {moduleText("module.paid.badge", lang)}
       </span>
     </Row>
   );
@@ -875,7 +889,7 @@ function ServerPage() {
 }
 
 function ManagementTrustStatus() {
-  const locale = globalThis.navigator?.language.toLowerCase().split("-")[0] === "ko" ? "ko" : "en";
+  const locale = useLang();
   const text = (key: Parameters<typeof moduleText>[0]) => moduleText(key, locale);
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<ManagementTrust | "loading" | "unavailable" | "error">("loading");
@@ -1340,6 +1354,7 @@ const PROJECT_URL = "https://github.com/sqlpxc/rete";
 
 function AboutPage() {
   const t = useT();
+  const lang = useLang();
   const app = useStore((s) => s.app);
   const host = useStore((s) => s.host);
   const web = api.kind === "web";
@@ -1356,33 +1371,33 @@ function AboutPage() {
         </div>
       </div>
 
-      <Group title={moduleText("about.attribution")}>
-        <Row title={moduleText("about.manufacturer")} desc={<span className="mono">{info.manufacturer}</span>} />
-        <Row title={moduleText("about.mitCopyright")} desc={<span className="mono">{info.mitCopyright}</span>} />
+      <Group title={moduleText("about.attribution", lang)}>
+        <Row title={moduleText("about.manufacturer", lang)} desc={<span className="mono">{info.manufacturer}</span>} />
+        <Row title={moduleText("about.mitCopyright", lang)} desc={<span className="mono">{info.mitCopyright}</span>} />
       </Group>
 
-      <Group title={moduleText("about.license")}>
+      <Group title={moduleText("about.license", lang)}>
         <div className="row stack">
           <div className="row-text">
-            <div className="row-title">{moduleText("about.mitLicenseNotice")}</div>
+            <div className="row-title">{moduleText("about.mitLicenseNotice", lang)}</div>
             <pre className="about-license">{info.mitLicenseNotice}</pre>
           </div>
         </div>
       </Group>
 
-      <Group title={moduleText("about.identifiers")}>
+      <Group title={moduleText("about.identifiers", lang)}>
         {info.brandId && (
-          <Row title={moduleText("about.brandId")} desc={<span className="mono">{info.brandId}</span>}>
+          <Row title={moduleText("about.brandId", lang)} desc={<span className="mono">{info.brandId}</span>}>
             <CopyButton text={info.brandId} />
           </Row>
         )}
         {info.defaultServer && (
-          <Row title={moduleText("about.defaultServer")} desc={<span className="mono">{info.defaultServer}</span>}>
+          <Row title={moduleText("about.defaultServer", lang)} desc={<span className="mono">{info.defaultServer}</span>}>
             <CopyButton text={info.defaultServer} />
           </Row>
         )}
         {info.identifiers.map((entry) => (
-          <Row key={entry.id} title={moduleText(entry.labelKey)} desc={<span className="mono">{entry.value}</span>}>
+          <Row key={entry.id} title={moduleText(entry.labelKey, lang)} desc={<span className="mono">{entry.value}</span>}>
             {entry.value !== MISSING_ATTRIBUTION && <CopyButton text={entry.value} />}
           </Row>
         ))}

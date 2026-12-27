@@ -3,10 +3,111 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getLang, langFromTag, setLang, t, type MsgKey } from "../src/lib/i18n.ts";
 import en from "../src/locales/en.ts";
+import { ko } from "../src/locales/ko.ts";
+import { moduleText } from "../src/lib/module-i18n.ts";
 
-test("language tags resolve to en", () => {
+test("Korean tags resolve to ko and unsupported tags fall back to en", () => {
+  for (const tag of ["ko", "ko-KR", "KO-kr", "ko-Kore-KR"]) {
+    assert.equal(langFromTag(tag), "ko", tag);
+  }
   for (const tag of ["en", "en-US", "fr-FR", "ja", "zh", "zh-CN", "zh-Hans-CN", "", undefined, null]) {
     assert.equal(langFromTag(tag), "en", String(tag));
+  }
+});
+
+test("explicit locale choices survive reload and take precedence over driver updates", async () => {
+  const descriptors = {
+    localStorage: Object.getOwnPropertyDescriptor(globalThis, "localStorage"),
+    __RETE_LANG__: Object.getOwnPropertyDescriptor(globalThis, "__RETE_LANG__"),
+  };
+  const values = new Map<string, string>();
+  let rejectWrites = false;
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (rejectWrites) throw new Error("storage unavailable");
+        values.set(key, value);
+      },
+    },
+  });
+  Object.defineProperty(globalThis, "__RETE_LANG__", { configurable: true, value: "en" });
+  const reload = async (stage: string): Promise<typeof import("../src/lib/i18n.ts")> => {
+    const url = new URL("../src/lib/i18n.ts", import.meta.url);
+    url.search = stage;
+    return import(url.href);
+  };
+
+  try {
+    const initial = await reload("initial");
+    assert.equal(initial.getLang(), "en");
+    assert.equal(initial.selectLanguage("ko"), true);
+    initial.setLang("en");
+    assert.equal(initial.getLang(), "ko");
+
+    const korean = await reload("saved-ko");
+    assert.equal(korean.getLang(), "ko");
+    assert.equal(korean.selectLanguage("en"), true);
+    Object.defineProperty(globalThis, "__RETE_LANG__", { configurable: true, value: "ko-KR" });
+
+    const english = await reload("saved-en");
+    english.setLang("ko");
+    assert.equal(english.getLang(), "en");
+    rejectWrites = true;
+    assert.equal(english.selectLanguage("ko"), false);
+    assert.equal(english.getLang(), "ko");
+    assert.equal((await reload("failed-write")).getLang(), "en");
+  } finally {
+    for (const [key, descriptor] of Object.entries(descriptors)) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+test("Korean navigation, errors, fallback and module lookup", () => {
+  const before = getLang();
+  try {
+    setLang("ko");
+    assert.equal(t("tabs.home"), "홈");
+    assert.equal(t("settings.language"), "언어");
+    assert.equal(t("connect.go"), "연결");
+    assert.equal(t("problem.serverUnreachable", { detail: "E_CONN" }), "서버에 연결할 수 없습니다 (E_CONN).");
+    assert.match(t("problem.incompatible", { server: 3, client: 2 }), /Rete를 업데이트/);
+    assert.match(t("problem.incompatible", { server: 1, client: 2 }), /서버를 업데이트/);
+    assert.equal(t("session.typed", { n: 5 }), "문자 5개 입력됨");
+    assert.equal(t("annotation.pen"), en["annotation.pen"]);
+    assert.equal(t("app.title"), en["app.title"]);
+    assert.equal(moduleText("managementTrust.retry", getLang()), "다시 시도");
+    setLang("en");
+    assert.equal(t("settings.language"), "Language");
+    assert.equal(moduleText("managementTrust.retry", getLang()), "Retry");
+  } finally {
+    setLang(before);
+  }
+});
+
+test("Korean translations preserve English placeholders", () => {
+  const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
+  const args = { n: 42, server: 3, client: 2, peer: 1, ours: 2, screen: true, input: false };
+  const before = getLang();
+  try {
+    setLang("ko");
+    for (const key of Object.keys(ko) as MsgKey[]) {
+      const source = en[key];
+      const translated = ko[key];
+      assert.ok(translated);
+      assert.ok(t(key, args).trim(), key);
+      if (typeof source === "string" && typeof translated === "string") {
+        assert.deepEqual(placeholders(translated), placeholders(source), key);
+      } else if (typeof source === "function" && source(args).includes(String(args.n))) {
+        assert.ok(t(key, args).includes(String(args.n)), key);
+        assert.doesNotMatch(t(key, args), /\{n\}/, key);
+      }
+    }
+  } finally {
+    setLang(before);
   }
 });
 
@@ -84,6 +185,7 @@ test("Rust Problem / NoticeView have English entries", async () => {
     for (const key of [...problems.map((k) => `problem.${k}`), ...shown.map((k) => `notice.${k}`)]) {
       const text = t(key as MsgKey, { detail: "D", server: 3, client: 2 });
       assert.notEqual(text, key, `en is missing key ${key}`);
+      assert.ok(ko[key as MsgKey], `ko is missing key ${key}`);
     }
   } finally {
     setLang(before);
@@ -101,6 +203,7 @@ test("Rust UpdateProblem has English entries", async () => {
       const key = `update.problem.${k}` as MsgKey;
       const text = t(key, { detail: "D" });
       assert.notEqual(text, key, `en is missing key ${key}`);
+      assert.ok(ko[key], `ko is missing key ${key}`);
       if (k === "network" || k === "install") assert.ok(text.includes("D"), `en ${key} omits technical detail`);
     }
     assert.notEqual(t("update.channel.prerelease"), t("update.channel.stable"));

@@ -1,4 +1,4 @@
-// English source strings (the single UI locale; module strings also have ko.ts).
+// English source and fallback strings.
 import type { Msg, Params } from "../lib/i18n.ts";
 
 const plural = (n: Params[string], one: string, many: string) => (Number(n) === 1 ? one : many);
@@ -138,6 +138,8 @@ const en = {
   "toolbar.bottom": "Bottom",
   "toolbar.left": "Left",
   "toolbar.right": "Right",
+  "settings.language": "Language",
+  "settings.languageSaveFailed": "Couldn’t save the language on this device. The change only applies until you close or reload the console.",
   "settings.preferences": "Console preferences",
   "settings.playRemoteSound": "Play remote sound when connecting",
   "settings.playRemoteSoundHint": "Applies to new connections. Use the toolbar to change playback for one session without affecting the remote speakers.",
