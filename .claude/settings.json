@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(node scripts/harness/parallel.mjs *)",
+      "Bash(node scripts/harness/issues.mjs *)",
+      "Bash(node scripts/harness/verify.mjs)",
+      "Bash(node scripts/harness/verify.mjs *)",
+      "Bash(python3 docs/prd/check_prd_consistency_v5.py docs/prd)",
+      "Bash(python3 docs/prd/gen_inventory.py)",
+      "Bash(python3 docs/prd/gen_inventory.py --check)",
+      "Bash(python3 scripts/ci/run_gates.py *)",
+      "Bash(python3 crates/airhand-module/scripts/generate_seed_manifests.py *)",
+      "Bash(python3 crates/airhand-module/scripts/generate_seed_manifests.py)",
+      "Bash(python3 crates/airhand-module/scripts/generate_registry_bindings.py *)",
+      "Bash(python3 crates/airhand-module/scripts/generate_registry_bindings.py)"
+    ],
+    "ask": [
+      "Bash(gh issue create *)",
+      "Bash(node scripts/harness/parallel.mjs land *)",
+      "Bash(node scripts/harness/parallel.mjs land)",
+      "Bash(node scripts/harness/parallel.mjs drop *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/scripts/harness/lane-hook.mjs"
+            ],
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/scripts/harness/stop-hook.mjs"
+            ],
+            "timeout": 60,
+            "statusMessage": "PRD 규칙 검사"
+          }
+        ]
+      }
+    ]
+  }
+}

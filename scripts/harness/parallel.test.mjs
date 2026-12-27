@@ -1,0 +1,536 @@
+// parallel.mjs를 실제 프로세스 여러 개로 동시에 돌려 본다: node --test scripts/harness/parallel.test.mjs
+// 고정된 커밋에 지금 하네스를 얹은 임시 저장소를 쓴다. cargo는 호출만 흉내 내는 대역이라 앱 코드는 빌드하지 않는다.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { after, describe, test as each } from "node:test";
+import { fileURLToPath } from "node:url";
+import { python, repoRoot, run } from "./checks.mjs";
+import { SNAPSHOT, writeIssues } from "./fixture.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const tmp = mkdtempSync(join(tmpdir(), "rete lanes "));
+const skip = process.platform === "win32" && "대역 cargo가 셸 스크립트라 Windows에서는 건너뜀";
+after(() => rmSync(tmp, { recursive: true, force: true }));
+
+const git = (dir, ...args) => {
+  const r = run("git", args, dir);
+  assert.equal(r.code, 0, `git ${args.join(" ")}: ${r.err}`);
+  return r.out.trim();
+};
+const bin = join(tmp, "bin");
+mkdirSync(bin);
+// CARGO_FAKE_SLEEP이 있으면 그동안 멈춰 있고, 저장소에 BROKEN 파일이 있으면 실패한다. cargo run은 CI 검사가 읽는 표를 그대로 돌려준다.
+writeFileSync(join(bin, "cargo"), '#!/bin/sh\nif [ "$1" = run ]; then exec cat client/src/modules/pilot-targets.json; fi\necho started >> "$CARGO_FAKE_LOG"\nsleep "${CARGO_FAKE_SLEEP:-0}"\nd="$(git rev-parse --show-toplevel)/crates/airhand-module"\nif test -e "$d/OFFLINE"; then echo "error: failed to download x" >&2; exit 101; fi\necho "test result: ok. $(test -e "$d/EMPTY" && echo 0 || echo 3) passed; 0 failed"\ntest ! -e "$d/BROKEN"\n');
+chmodSync(join(bin, "cargo"), 0o755);
+
+let n = 0;
+/** 새 저장소를 만든다. 시험끼리 상태를 나누지 않는다. */
+function fresh() {
+  const root = join(tmp, `repo ${++n}`);
+  const r = run("git", ["clone", "-q", "--no-tags", repoRoot(here), root], tmp);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(run("git", ["checkout", "-q", "-B", "main", SNAPSHOT], root).code, 0, `시험 기준 커밋이 없음 (얕은 복제면 git fetch --unshallow)`);
+  for (const [k, v] of [["user.name", "t"], ["user.email", "t@example.invalid"], ["commit.gpgsign", "false"]]) git(root, "config", k, v);
+  cpSync(here, join(root, "scripts/harness"), { recursive: true });
+  writeIssues(root);
+  appendFileSync(join(root, ".gitignore"), "/.lanes/\n");
+  // 합칠 때마다 몇십 초씩 도는 파이썬 시험은 하나만 남긴다.
+  git(root, "rm", "-q", "scripts/ci/test_*.py", "scripts/ci/m0_gate_report.py", "scripts/test_string_guard.py", "crates/airhand-module/scripts/test_*.py");
+  git(root, "add", "-A");
+  assert.equal(python(root, ["docs/prd/gen_inventory.py"]).code, 0);
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "snapshot");
+  git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, CARGO_FAKE_LOG: join(tmp, `cargo ${n}.log`), HARNESS_SELF_TEST: "1", ANDROID_HOME: "", ANDROID_SDK_ROOT: "" };
+  const cli = (args, extra = {}) => {
+    const p = spawn(process.execPath, [join(root, "scripts/harness/parallel.mjs"), ...args], { cwd: root, env: { ...env, ...extra } });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.stderr.on("data", (d) => (out += d));
+    const done = new Promise((ok) => p.on("close", (code) => ok({ code, out })));
+    return Object.assign(done, { proc: p });
+  };
+  const good = async (...args) => {
+    const r2 = await cli(args);
+    assert.equal(r2.code, 0, `${args.join(" ")}\n${r2.out}`);
+    return r2.out;
+  };
+  const bad = async (pattern, ...args) => {
+    const r2 = await cli(args);
+    assert.equal(r2.code, 1, `${args.join(" ")}\n${r2.out}`);
+    assert.match(r2.out, pattern);
+  };
+  const lane = (id) => join(root, ".lanes", id);
+  const add = (id, file, text) => {
+    mkdirSync(dirname(join(lane(id), file)), { recursive: true });
+    appendFileSync(join(lane(id), file), text);
+  };
+  const commit = (id, msg = "work") => {
+    git(lane(id), "add", "-A");
+    assert.equal(python(lane(id), ["docs/prd/gen_inventory.py"]).code, 0);
+    git(lane(id), "add", "-A");
+    git(lane(id), "commit", "-qm", msg);
+  };
+  const swap = (id, file, from, to) => {
+    const p = join(lane(id), file);
+    const s = readFileSync(p, "utf8");
+    assert.ok(s.includes(from), `${file}에 '${from}'이 없음`);
+    writeFileSync(p, s.replace(from, () => to));
+  };
+  const tip = () => git(root, "rev-parse", "lanes/integration");
+  const show = (file) => git(root, "show", `lanes/integration:${file}`);
+  return { root, cli, good, bad, lane, add, commit, swap, tip, show, log: env.CARGO_FAKE_LOG };
+}
+const cases = [];
+const test = (...args) => cases.push(args);
+const T = ["--title", "feat(link): add a part"];
+const sourceCount = (text) => Number(text.match(/소스 파일 \(테스트 제외\) \| (\d+)/)[1]);
+
+test("같은 이슈를 동시에 맡으면 하나만 성공하고, 겹치는 이슈도 하나만 시작된다", { skip }, async () => {
+  const r = fresh();
+  const same = await Promise.all(Array.from({ length: 8 }, () => r.cli(["start", "M9-01"])));
+  assert.equal(same.filter((x) => x.code === 0).length, 1, same.map((x) => x.out).join("\n---\n"));
+  // M9-E01과 M9-E03은 둘 다 PRD-1 7장을 고친다.
+  const clash = await Promise.all(["M9-E01", "M9-E03", "M9-E01", "M9-E03"].map((id) => r.cli(["start", id])));
+  assert.equal(clash.filter((x) => x.code === 0).length, 1);
+  const apart = await Promise.all(["M9-E02", "M9-E04", "M9-E08", "M9-26a"].map((id) => r.cli(["start", id])));
+  assert.deepEqual(apart.map((x) => x.code), [0, 0, 0, 0], apart.map((x) => x.out).join("\n"));
+  await r.bad(/선행이 아직 끝나지 않음: M9-01/, "start", "M9-02");
+  assert.match(await r.good("status"), /M9-26a 작업 중/);
+});
+
+test("각자 센 파일 수가 달라도 합친 인벤토리는 맞다", { skip }, async () => {
+  const r = fresh();
+  await Promise.all([r.good("start", "M9-01"), r.good("start", "M9-E04")]);
+  await r.good("widen", "M9-E04", "crates/airhand-link/src/other.rs");
+  const before = sourceCount(r.show("docs/prd/INVENTORY.md"));
+  r.add("M9-01", "crates/airhand-link/src/module/mod.rs", "// a\n");
+  r.add("M9-E04", "crates/airhand-link/src/other.rs", "// b\n");
+  for (const id of ["M9-01", "M9-E04"]) {
+    r.commit(id);
+    assert.equal(sourceCount(readFileSync(join(r.lane(id), "docs/prd/INVENTORY.md"), "utf8")), before + 1);
+    await r.good("ready", id, ...T);
+  }
+  // 동시에 합치면 하나는 기다리지 않고 거절되고, 다시 하면 된다.
+  const both = await Promise.all([r.cli(["merge", "M9-01"], { CARGO_FAKE_SLEEP: "1" }), r.cli(["merge", "M9-E04"], { CARGO_FAKE_SLEEP: "1" })]);
+  assert.deepEqual(both.map((x) => x.code).sort(), [0, 1], both.map((x) => x.out).join("\n"));
+  await r.good("merge", both[0].code ? "M9-01" : "M9-E04");
+  assert.equal(sourceCount(r.show("docs/prd/INVENTORY.md")), before + 2);
+  assert.match(git(r.root, "log", "-1", "--format=%B", "lanes/integration"), /\(M9-01\)|\(M9-E04\)/);
+  assert.ok(!existsSync(r.lane("M9-01")) && !existsSync(r.lane("M9-E04")));
+  assert.equal(git(r.root, "for-each-ref", "refs/lanes/merged").split("\n").length, 2);
+});
+
+test("같은 줄을 고친 충돌은 통합 브랜치를 건드리지 않고 돌려보내며, sync로 풀면 합쳐진다", { skip }, async () => {
+  const r = fresh();
+  await Promise.all([r.good("start", "M9-01"), r.good("start", "M9-E04")]);
+  const file = "docs/prd/gen_inventory.py";
+  for (const [id, word] of [["M9-01", "one"], ["M9-E04", "two"]]) {
+    r.swap(id, file, "# 소유 선언:", `# 소유 선언 ${word}:`);
+    r.commit(id);
+    await r.good("ready", id, ...T);
+  }
+  await r.good("merge", "M9-01");
+  const tip = r.tip();
+  await r.bad(/먼저 합쳐진 작업과 충돌함: docs\/prd\/gen_inventory\.py/, "merge", "M9-E04");
+  assert.equal(r.tip(), tip);
+  assert.match(await r.good("status"), /M9-E04 되돌아옴/);
+  await r.bad(/충돌을 풀어야 함/, "sync", "M9-E04");
+  await r.bad(/남은 파일: docs\/prd\/gen_inventory\.py/, "sync", "M9-E04");
+  const p = join(r.lane("M9-E04"), file);
+  writeFileSync(p, readFileSync(p, "utf8").replace(/<{7}[^\n]*\n[\s\S]*?>{7}[^\n]*\n/, '# 소유 선언 one two: "모듈: 식별자 식별자 ..."\n'));
+  r.commit("M9-E04", "resolve");
+  await r.good("ready", "M9-E04"); // 제목은 지난 것을 쓴다
+  await r.good("merge", "M9-E04");
+  assert.match(r.show(file), /소유 선언 one two/);
+});
+
+test("글자로는 충돌하지 않지만 합치면 깨지는 조합을 막는다", { skip }, async () => {
+  const r = fresh();
+  await Promise.all([r.good("start", "M9-01"), r.good("start", "M9-E02")]);
+  // 한쪽은 문서의 절 이름을 바꾸고, 다른 쪽은 옛 이름을 새로 가리킨다. 각자는 통과한다.
+  r.swap("M9-E02", "docs/prd/M4-entitlement-design.md", "## 6. Design decisions log", "## 8. Design decisions log");
+  r.swap("M9-01", "scripts/harness/issues.json", '"scripts/fixture/M9-24/"', '"docs/prd/M4-entitlement-design.md#6"');
+  for (const id of ["M9-E02", "M9-01"]) {
+    r.commit(id);
+    await r.good("ready", id, ...T);
+  }
+  await r.good("merge", "M9-E02");
+  const tip = r.tip();
+  await r.bad(/검증에 실패함[\s\S]*FAIL issues/, "merge", "M9-01");
+  assert.equal(r.tip(), tip);
+});
+
+test("테스트가 실패하면 합치지 않는다", { skip }, async () => {
+  const r = fresh();
+  await r.good("start", "M9-01");
+  r.add("M9-01", "crates/airhand-module/BROKEN", "x\n");
+  r.commit("M9-01");
+  await r.good("ready", "M9-01", ...T);
+  const tip = r.tip();
+  await r.bad(/FAIL rust/, "merge", "M9-01");
+  assert.equal(r.tip(), tip);
+  assert.ok(existsSync(r.lane("M9-01")));
+});
+
+test("범위 밖 변경은 ready에서 막히고, widen은 다른 작업과 겹치지 않을 때만 된다", { skip }, async () => {
+  const r = fresh();
+  await Promise.all([r.good("start", "M9-E04"), r.good("start", "M9-E08")]);
+  r.add("M9-E04", "docs/prd/PRD-2-protocol.md", ""); // 변화 없음
+  r.swap("M9-E04", "docs/prd/PRD-2-protocol.md", "## 부록 C. extension_id 배정표 (동결)", "## 부록 C. extension_id 배정표 (동결)\n\n덧붙임");
+  r.swap("M9-E04", "docs/prd/M9-issues.md", "### M9-E05. M9-E05 제목", "### M9-E05. 고친 제목");
+  r.commit("M9-E04");
+  await r.bad(/PRD-2-protocol\.md#부록 C\n\s+docs\/prd\/M9-issues\.md#M9-E05|M9-issues\.md#M9-E05\n\s+docs\/prd\/PRD-2-protocol\.md#부록 C/, "ready", "M9-E04", ...T);
+  await r.bad(/M9-E08가 쓰는 중/, "widen", "M9-E04", "docs/prd/PRD-3-policy-entitlement.md#9");
+  await r.bad(/상대 경로/, "widen", "M9-E04", "../x");
+  await r.bad(/사용자 승인이 필요함/, "widen", "M9-E04", "docs/prd/PRD-2-protocol.md#부록 C");
+  await r.bad(/함께 쓰는 파일/, "widen", "M9-E04", "docs/prd/gen_inventory.py");
+  await r.bad(/scope module은\(는\)/, "ready", "M9-E04", "--title", "feat(module): x");
+  await r.good("widen", "M9-E04", "docs/prd/PRD-2-protocol.md#부록 C", "--approved");
+  await r.good("widen", "M9-E04", "docs/prd/M9-issues.md#M9-E05");
+  await r.good("ready", "M9-E04", ...T);
+  await r.good("resume", "M9-E04"); // 읽기만 한 resume은 넘긴 작업을 되돌리지 않는다
+  assert.match(await r.good("status"), /M9-E04 합칠 준비됨 · .*남은 수용 기준/);
+  r.add("M9-E04", "docs/prd/M9-E04-result.md", "late\n");
+  r.commit("M9-E04");
+  await r.bad(/ready 뒤의 커밋/, "merge", "M9-E04");
+});
+
+test("통합 도중 강제로 꺼져도 브랜치는 그대로고 다시 합칠 수 있다", { skip }, async () => {
+  const r = fresh();
+  await r.good("start", "M9-01");
+  r.add("M9-01", "crates/airhand-module/a.txt", "a\n");
+  r.commit("M9-01");
+  await r.good("ready", "M9-01", ...T);
+  const tip = r.tip();
+  const p = r.cli(["merge", "M9-01"], { CARGO_FAKE_SLEEP: "3" });
+  while (!existsSync(r.log)) await new Promise((ok) => setTimeout(ok, 50));
+  p.proc.kill("SIGKILL");
+  await p;
+  assert.equal(r.tip(), tip);
+  await r.good("merge", "M9-01");
+  assert.notEqual(r.tip(), tip);
+});
+
+test("합친 직후 꺼져 정리가 남았으면 다시 합치지 않고 정리만 한다", { skip }, async () => {
+  const r = fresh();
+  await r.good("start", "M9-01");
+  r.add("M9-01", "crates/airhand-module/a.txt", "a\n");
+  r.commit("M9-01");
+  await r.good("ready", "M9-01", ...T);
+  const state = join(r.root, ".git/rete-lanes/M9-01.json");
+  const [saved, sha] = [readFileSync(state), git(r.lane("M9-01"), "rev-parse", "HEAD")];
+  await r.good("merge", "M9-01");
+  const tip = r.tip();
+  writeFileSync(state, saved);
+  git(r.root, "worktree", "add", "-q", "-b", "lane/M9-01", r.lane("M9-01"), sha);
+  assert.match(await r.good("merge", "M9-01"), /작업 폴더만 정리/);
+  assert.equal(r.tip(), tip);
+  assert.ok(!existsSync(r.lane("M9-01")));
+});
+
+test("작업자가 사라진 작업은 resume로 잇고 drop으로 접을 수 있으며 내용은 남는다", { skip }, async () => {
+  const r = fresh();
+  await r.good("start", "M9-01");
+  r.add("M9-01", "crates/airhand-module/a.txt", "a\n");
+  r.commit("M9-01", "first half");
+  rmSync(r.lane("M9-01"), { recursive: true });
+  assert.match(await r.good("status"), /폴더가 없거나 깨짐/);
+  assert.match(await r.good("resume", "M9-01"), /first half/);
+  r.add("M9-01", "crates/airhand-module/b.txt", "uncommitted\n");
+  await r.good("hold", "M9-01", "--why", "크레이트 이름을 정해야 함");
+  assert.match(await r.good("status"), /결정 대기[\s\S]*크레이트 이름/);
+  await r.good("drop", "M9-01");
+  const kept = git(r.root, "for-each-ref", "--format=%(refname)", "refs/lanes/dropped/M9-01");
+  assert.equal(git(r.root, "show", `${kept}:crates/airhand-module/b.txt`), "uncommitted");
+  await r.good("start", "M9-01");
+});
+
+test("원래 브랜치가 앞서 나가도 먼저 흡수하고, land는 fast-forward로 반영한다", { skip }, async () => {
+  const r = fresh();
+  await r.good("start", "M9-01");
+  r.add("M9-01", "crates/airhand-module/a.txt", "a\n");
+  r.commit("M9-01");
+  await r.good("ready", "M9-01", ...T);
+  writeFileSync(join(r.root, "NOTES.txt"), "mine\n");
+  git(r.root, "add", "NOTES.txt");
+  git(r.root, "commit", "-qm", "user commit");
+  await r.good("merge", "M9-01");
+  assert.equal(r.show("NOTES.txt"), "mine");
+  writeFileSync(join(r.root, "NOTES.txt"), "dirty\n");
+  await r.bad(/커밋하지 않은 변경/, "land");
+  git(r.root, "checkout", "-q", "--", "NOTES.txt");
+  // 이 환경에서 돌지 못한 묶음은 이름을 대고 넘기기 전에는 반영하지 않는다.
+  await r.bad(/반영하지 않음:[\s\S]*client-ui: client\/node_modules 없음[\s\S]*--accept-unrun client-ui,android/, "land");
+  assert.notEqual(git(r.root, "rev-parse", "main"), r.tip());
+  assert.match(await r.good("status"), /전체 검사: 지금 커밋에서 통과/);
+  await r.good("land", "--accept-unrun", "client-ui,android,ios");
+  assert.equal(git(r.root, "rev-parse", "main"), r.tip());
+});
+
+test("편집 훅: 범위 안은 통과, 밖과 통합 폴더와 lane-worker의 바깥 편집은 거부", { skip }, async () => {
+  const r = fresh();
+  await r.good("start", "M9-E04");
+  const ask = (file, extra = {}) => {
+    const h = run(process.execPath, [join(here, "lane-hook.mjs")], r.root, { input: JSON.stringify({ cwd: r.root, tool_name: "Edit", tool_input: { file_path: file }, ...extra }) });
+    assert.equal(h.code, 0, h.err);
+    return h.out ? JSON.parse(h.out).hookSpecificOutput?.permissionDecision : undefined;
+  };
+  assert.equal(ask(join(r.lane("M9-E04"), "docs/prd/PRD-2-protocol.md")), undefined);
+  assert.equal(ask(".lanes/M9-E04/docs/prd/M9-E04-result.md"), undefined);
+  assert.equal(ask(join(r.lane("M9-E04"), "crates/airhand-proto/src/lib.rs")), "deny");
+  assert.equal(ask(join(r.root, ".lanes/_integration/README.md")), "deny");
+  assert.equal(ask(join(r.root, "README.md")), undefined);
+  assert.equal(ask(join(r.root, "README.md"), { agent_type: "lane-worker" }), "deny");
+  assert.equal(ask(join(tmp, "note.txt"), { agent_type: "lane-worker" }), undefined);
+});
+
+test("작업 폴더가 깨져 있어도 원래 폴더를 건드리지 않는다", { skip }, async () => {
+  const r = fresh();
+  await Promise.all([r.good("start", "M9-01"), r.good("start", "M9-E04")]);
+  r.add("M9-01", "crates/airhand-module/a.txt", "a\n");
+  r.commit("M9-01");
+  await r.good("ready", "M9-01", ...T);
+  writeFileSync(join(r.root, "README.md"), "내가 고치던 것\n");
+  const main = git(r.root, "rev-parse", "main");
+  // 지난 통합 폴더에서 git이 모르는 찌꺼기만 남은 경우
+  mkdirSync(join(r.root, ".lanes/_integration/client/node_modules"), { recursive: true });
+  await r.good("merge", "M9-01");
+  // 작업 폴더의 .git만 사라진 경우
+  rmSync(join(r.lane("M9-E04"), ".git"));
+  writeFileSync(join(r.lane("M9-E04"), "keep.txt"), "x\n");
+  assert.match(await r.good("status"), /M9-E04의 작업 폴더가 없거나 깨짐/);
+  await r.bad(/깨짐/, "ready", "M9-E04", ...T);
+  await r.good("resume", "M9-E04");
+  await r.good("drop", "M9-E04");
+  assert.equal(readFileSync(join(r.root, "README.md"), "utf8"), "내가 고치던 것\n");
+  assert.deepEqual([git(r.root, "rev-parse", "main"), git(r.root, "symbolic-ref", "--short", "HEAD")], [main, "main"]);
+  assert.ok(readdirSync(join(r.root, ".lanes/_lost")).some((d) => existsSync(join(r.root, ".lanes/_lost", d, "keep.txt"))));
+});
+
+test("합치는 동안 생긴 커밋과 변경은 들어가지도 사라지지도 않는다", { skip }, async () => {
+  const r = fresh();
+  await r.good("start", "M9-01");
+  r.add("M9-01", "crates/airhand-module/a.txt", "a\n");
+  r.commit("M9-01");
+  await r.good("ready", "M9-01", ...T);
+  const p = r.cli(["merge", "M9-01"], { CARGO_FAKE_SLEEP: "2" });
+  while (!existsSync(r.log)) await new Promise((ok) => setTimeout(ok, 50));
+  r.add("M9-01", "README.md", "범위 밖\n");
+  r.commit("M9-01", "late");
+  r.add("M9-01", "crates/airhand-module/late.txt", "late\n");
+  const done = await p;
+  assert.equal(done.code, 0, done.out);
+  assert.match(done.out, /작업 폴더를 남김/);
+  assert.equal(r.show("README.md"), git(r.root, "show", "main:README.md"));
+  assert.ok(existsSync(join(r.lane("M9-01"), "crates/airhand-module/late.txt")));
+  assert.match(await r.good("status"), /M9-01 작업 중 .*범위 밖 README\.md/);
+});
+
+test("동결된 절은 문서째로 넓혀도 막고, 승인 기록이 있는 변경만 통과한다", { skip }, async () => {
+  const r = fresh();
+  const doc = "docs/prd/PRD-2-protocol.md";
+  await r.good("start", "M9-E04");
+  await r.bad(/사용자 승인이 필요함: .*부록 D/, "widen", "M9-E04", doc);
+  assert.match(await r.good("widen", "M9-E04", `${doc}#부록 D`, "--approved"), /Approved-Change: docs\/prd\/PRD-2-protocol\.md#부록 D/);
+  r.swap("M9-E04", doc, r.show(doc).match(/^## 부록 D.*$/m)[0], `${r.show(doc).match(/^## 부록 D.*$/m)[0]}\n\n시험용 설명.`);
+  r.commit("M9-E04", `explain\n\nApproved-Change: ${doc}#부록 D`);
+  await r.good("ready", "M9-E04", ...T);
+  await r.good("merge", "M9-E04");
+  assert.match(git(r.root, "log", "-1", "--format=%B", "lanes/integration"), /^Approved-Change: .*부록 D$/m);
+});
+
+test("시작하다 꺼진 작업도 범위를 지키고 되살아나며, 남의 이슈 절로는 넓힐 수 없다", { skip }, async () => {
+  const r = fresh();
+  await r.good("start", "M9-E03");
+  // 상태만 적고 꺼진 경우: 브랜치와 폴더가 없다
+  git(r.root, "worktree", "remove", "--force", r.lane("M9-E03"));
+  git(r.root, "branch", "-qD", "lane/M9-E03");
+  await r.bad(/M9-E03와 겹침/, "start", "M9-E01");
+  // 상태 없이 브랜치만 남은 경우: 겹치면 되살리지 않는다
+  git(r.root, "branch", "lane/M9-E01", "main");
+  await r.bad(/M9-E03와 겹침/, "resume", "M9-E01");
+  await r.good("resume", "M9-E03");
+  assert.ok(existsSync(r.lane("M9-E03")));
+  await r.good("start", "M9-E04");
+  await r.bad(/M9-E03가 쓰는 중/, "widen", "M9-E04", "docs/prd/M9-issues.md#M9-E03");
+});
+
+test("죽은 프로세스가 남긴 잠금을 여럿이 동시에 치워도 한 번에 하나만 들어간다", { skip }, async () => {
+  const r = fresh();
+  await r.good("start", "M9-E04");
+  const lock = join(r.root, ".git/rete-lanes/claims.lock");
+  writeFileSync(lock, "999999999");
+  utimesSync(lock, 0, 0);
+  const all = await Promise.all(Array.from({ length: 10 }, (_, i) => r.cli(["widen", "M9-E04", `scripts/w${i}/`])));
+  assert.deepEqual(all.map((x) => x.code), Array(10).fill(0), all.map((x) => x.out).join("\n"));
+  const { scope } = JSON.parse(readFileSync(join(r.root, ".git/rete-lanes/M9-E04.json"), "utf8"));
+  assert.equal(scope.filter((s) => s.startsWith("scripts/w")).length, 10); // 하나라도 겹쳐 들어가면 서로의 값을 덮어쓴다
+});
+
+test("충돌을 풀던 중에 접어도 푼 내용이 남고, sync는 결정 대기를 지우지 않는다", { skip }, async () => {
+  const r = fresh();
+  await Promise.all([r.good("start", "M9-01"), r.good("start", "M9-E04")]);
+  const file = "docs/prd/gen_inventory.py";
+  r.swap("M9-01", file, "# 소유 선언:", "# 소유 선언 one:");
+  r.commit("M9-01");
+  await r.good("ready", "M9-01", ...T);
+  await r.good("merge", "M9-01");
+  await r.good("hold", "M9-E04", "--why", "무엇으로 할지");
+  await r.good("sync", "M9-E04");
+  assert.match(await r.good("status"), /M9-E04 결정 대기[\s\S]*무엇으로 할지/);
+  await r.good("start", "M9-E08");
+  r.swap("M9-E08", file, "# 소유 선언 one:", "# 소유 선언 two:");
+  r.commit("M9-E08");
+  r.swap("M9-E04", file, "# 소유 선언 one:", "# 소유 선언 three:");
+  r.commit("M9-E04");
+  await r.good("ready", "M9-E08", ...T);
+  await r.good("merge", "M9-E08");
+  await r.bad(/충돌을 풀어야 함/, "sync", "M9-E04");
+  writeFileSync(join(r.lane("M9-E04"), file), "resolved\n");
+  await r.good("drop", "M9-E04");
+  const kept = git(r.root, "for-each-ref", "--format=%(refname)", "refs/lanes/dropped/M9-E04");
+  assert.equal(git(r.root, "show", `${kept}:${file}`), "resolved");
+});
+
+test("환경 문제는 코드 탓으로 돌리지 않고, 테스트가 0개면 통과가 아니다", { skip }, async () => {
+  const r = fresh();
+  await r.good("start", "M9-01");
+  r.add("M9-01", "crates/airhand-module/OFFLINE", "");
+  r.commit("M9-01");
+  await r.good("ready", "M9-01", ...T);
+  const tip = r.tip();
+  await r.bad(/환경 문제로 시작하지 못해[\s\S]*환경 문제 rust/, "merge", "M9-01");
+  assert.equal(r.tip(), tip);
+  assert.match(await r.good("status"), /M9-01 합칠 준비됨/); // 고칠 것이 없으므로 돌려보내지 않는다
+  git(r.lane("M9-01"), "mv", "crates/airhand-module/OFFLINE", "crates/airhand-module/EMPTY");
+  r.commit("M9-01");
+  await r.good("ready", "M9-01");
+  await r.bad(/FAIL rust\n\s+종료 코드는 0이지만 돈 테스트가 0개/, "merge", "M9-01");
+  assert.match(await r.good("status"), /M9-01 되돌아옴/);
+});
+
+test("자기를 막는 검사를 느슨하게 고친 작업은 이전 검사로 막힌다", { skip }, async () => {
+  const r = fresh();
+  await r.good("start", "M9-01");
+  await r.good("widen", "M9-01", "scripts/harness/");
+  r.add("M9-01", "crates/airhand-module/src/a.rs", "#[test]\n#[ignore]\nfn a() {}\n");
+  r.commit("M9-01");
+  await r.bad(/이유 없이 끈 테스트가 1개/, "ready", "M9-01", ...T);
+  r.swap("M9-01", "scripts/harness/checks.mjs", "if (y > x) out.push", "if (false) out.push");
+  r.commit("M9-01");
+  // 작업 폴더 안의, 고친 도구로 넘기는 경우
+  const own = run(process.execPath, ["scripts/harness/parallel.mjs", "ready", "M9-01", ...T], r.lane("M9-01"));
+  assert.equal(own.code, 0, own.out + own.err);
+  const tip = r.tip();
+  await r.bad(/고치기 전의 검사로는 실패함[\s\S]*이유 없이 끈 테스트/, "merge", "M9-01");
+  assert.equal(r.tip(), tip);
+  git(r.lane("M9-01"), "commit", "-q", "--allow-empty", "-m", "why\n\nApproved-Change: scripts/harness/");
+  await r.good("ready", "M9-01");
+  assert.match(await r.good("merge", "M9-01"), /사용자가 승인한 변경임/);
+});
+
+test("나눈 조각은 함께 진행하고, 이슈는 조각이 모두 끝난 뒤에만 맡을 수 있다", { skip }, async () => {
+  const r = fresh();
+  const list = "scripts/harness/issues.json";
+  const finish = (id) => {
+    const p = join(r.lane(id), list);
+    const all = JSON.parse(readFileSync(p, "utf8"));
+    all.issues["M9-26"].parts[id.at(-1)].done = true;
+    writeFileSync(p, `${JSON.stringify(all, null, 2)}\n`);
+  };
+  await r.bad(/조각부터 맡길 것/, "start", "M9-26");
+  await r.bad(/끝나지 않음: M9-26a/, "start", "m9-26C");
+  const both = await Promise.all(["M9-26a", "M9-26b"].map((id) => r.cli(["start", id])));
+  assert.deepEqual(both.map((x) => x.code), [0, 0], both.map((x) => x.out).join("\n"));
+  for (const id of ["M9-26a", "M9-26b"]) {
+    r.add(id, `scripts/strings/${id.at(-1)}/x.txt`, "x\n");
+    finish(id);
+  }
+  // 다른 조각의 항목은 고칠 수 없다.
+  r.swap("M9-26a", list, "scripts/strings/b/", "scripts/strings/bb/");
+  r.commit("M9-26a");
+  await r.bad(/issues\.json#M9-26b/, "ready", "M9-26a", ...T);
+  r.swap("M9-26a", list, "scripts/strings/bb/", "scripts/strings/b/");
+  r.commit("M9-26a");
+  r.commit("M9-26b");
+  for (const id of ["M9-26a", "M9-26b"]) {
+    await r.good("ready", id, ...T);
+    await r.good("merge", id);
+  }
+  await r.bad(/이미 끝난 이슈/, "start", "M9-26a");
+  await r.bad(/끝나지 않음: M9-26c/, "start", "M9-26");
+  await r.good("start", "M9-26c");
+  r.add("M9-26c", "scripts/strings/c/x.txt", "x\n");
+  finish("M9-26c");
+  r.commit("M9-26c");
+  await r.good("ready", "M9-26c", ...T);
+  await r.good("merge", "M9-26c");
+  await r.good("start", "M9-26");
+  // 지운 테스트의 이유는 합친 커밋에도 남아야 통합 쪽 검사를 통과한다.
+  const spike = "crates/airhand-proto/tests/envelope_spike.rs";
+  await r.good("widen", "M9-26", spike);
+  r.swap("M9-26", spike, "#[test]\n", "");
+  r.commit("M9-26", "drop one\n\nTests-Removed: 다른 시험이 같은 것을 본다");
+  // 이슈 문서에서 닫으면 끝난 것으로 읽고, 매핑 표를 고치라고 알린다.
+  const doc = "docs/prd/M9-issues.md";
+  const body = readFileSync(join(r.lane("M9-26"), doc), "utf8").match(/^### M9-26\.[\s\S]*?(?=^### )/m)[0];
+  r.swap("M9-26", doc, body, body.replaceAll("- [ ]", "- [x]").replace("- 상태: 미착수", "- 상태: 완료"));
+  r.commit("M9-26");
+  await r.good("ready", "M9-26", ...T);
+  await r.good("merge", "M9-26");
+  assert.match(git(r.root, "log", "-1", "--format=%B", "lanes/integration"), /^Tests-Removed: 다른 시험/m);
+  assert.match(await r.good("plan"), /매핑 표\(docs\/prd\/M\*-issue-map\.md\)에는 아님: M9-26/);
+});
+
+test("결정이 필요한 이슈와 배정하지 않는 이슈는 시작할 수 없고 plan이 알린다", { skip }, async () => {
+  const r = fresh();
+  await r.bad(/사용자가 먼저 정해야 함: 이름을 정해야 함/, "start", "M9-30");
+  await r.bad(/배정하지 않는 이슈/, "start", "#35");
+  await r.bad(/이미 끝난 이슈/, "start", "M0-01");
+  await r.bad(/문서에도 .*에도 없음/, "start", "GH-99999");
+  const out = await r.good("plan", "--max", "20");
+  assert.match(out, /사용자가 정해야 풀림:\n\s+M9-30: 이름을 정해야 함/);
+  assert.match(out, /GH-33/);
+  assert.doesNotMatch(out.split("사용자가 정해야")[0], /M9-30|M0-|M9-02/);
+  await r.good("start", "#33");
+  assert.ok(existsSync(r.lane("GH-33")));
+  // 문서에서 닫기 전까지 다시 나오는 이슈는 앞서 합친 적이 있다고 알린다.
+  r.add("GH-33", "scripts/fixture/GH-33/x.txt", "x\n");
+  r.commit("GH-33");
+  await r.good("ready", "GH-33", ...T);
+  await r.good("merge", "GH-33");
+  assert.match(await r.good("plan", "--max", "20"), /GH-33 .*앞서 1번 합침/);
+  assert.match(git(r.root, "log", "-1", "--format=%s", "lanes/integration"), /\(#33\)$/);
+});
+
+test("두 작업이 다시 만든 매니페스트가 충돌하면 도구가 다시 만든다", { skip }, async () => {
+  const r = fresh();
+  await Promise.all([r.good("start", "M9-01"), r.good("start", "M9-E04")]);
+  const gen = "crates/airhand-module/scripts/generate_seed_manifests.py";
+  const out = "docs/prd/M0-04-seed-sources.md";
+  const make = (id) => assert.equal(python(r.lane(id), [gen]).code, 0);
+  // 생성기의 서로 다른 줄을 고치면 생성물은 같은 자리에서 충돌한다.
+  const line = r.show(gen).match(/^ +"- 재현: .*$/m)[0];
+  r.swap("M9-01", gen, line, `${line}\n        "- 하나",`);
+  make("M9-01");
+  r.commit("M9-01");
+  const head = r.show(gen).match(/^ROOT = .*$/m)[0];
+  r.swap("M9-E04", gen, head, `# 설명\n${head}`);
+  make("M9-E04");
+  r.commit("M9-E04");
+  for (const id of ["M9-01", "M9-E04"]) {
+    await r.good("ready", id, ...T);
+    await r.good("merge", id);
+  }
+  assert.match(r.show(out), /^- 하나$/m);
+  assert.match(r.show(gen), /^# 설명$/m);
+});
+
+// 시험마다 저장소가 따로라 함께 돌려도 된다.
+describe("parallel.mjs", { concurrency: 4 }, () => {
+  for (const args of cases) each(...args);
+});
