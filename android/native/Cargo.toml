@@ -7,7 +7,7 @@ license = "MIT"
 publish = false
 
 # 独立的 Cargo 工作区（和 client/src-tauri、web/ 一样），通过路径依赖使用 crates/ 里的库。
-# 由 Gradle 用 cargo-ndk 为各个 ABI 编译成 libairhand_android.so（见 ../app/build.gradle.kts）。
+# 由 Gradle 用 cargo-ndk 为各个 ABI 编译成 librete_android.so（见 ../app/build.gradle.kts）。
 [workspace]
 
 [features]

@@ -1,9 +1,9 @@
 import XCTest
-@testable import Airhand
+@testable import Rete
 
 /// 检查更新选版本的规则（和桌面版 client/src-tauri/src/update/mod.rs、Android 的 UpdateCheckTest 是同一套）
 final class UpdateTests: XCTestCase {
-    private let repo = "sqlpxc/airhand"
+    private let repo = "sqlpxc/rete"
 
     private func v(_ s: String) -> AppVersion { AppVersion(s)! }
 
@@ -84,8 +84,8 @@ final class UpdateTests: XCTestCase {
     }
 
     func testRepoNames() {
-        XCTAssertTrue(UpdateCheck.validRepo("sqlpxc/airhand"))
-        for bad in ["", "airhand", "/airhand", "sqlpxc/", "a/b/c", "a b/c"] { XCTAssertFalse(UpdateCheck.validRepo(bad), bad) }
+        XCTAssertTrue(UpdateCheck.validRepo("sqlpxc/rete"))
+        for bad in ["", "rete", "/rete", "sqlpxc/", "a/b/c", "a b/c"] { XCTAssertFalse(UpdateCheck.validRepo(bad), bad) }
     }
 
     private let brandTemplate = "Acme_Remote_{version}_{profile}_{brand}_{target}"
@@ -110,15 +110,13 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(base.template, "Rete_{version}_{profile}_{target}")
         XCTAssertEqual(base.baseProfile, "full")
         XCTAssertEqual(base.assetName(version: "1.2.3"), "Rete_1.2.3_full_ios-unsigned.ipa")
-        XCTAssertEqual(base.assetNames(version: "1.2.3"),
-                       ["Rete_1.2.3_full_ios-unsigned.ipa", "Rete_1.2.3_ios-unsigned.ipa",
-                        "Airhand_1.2.3_full_ios-unsigned.ipa", "Airhand_1.2.3_ios-unsigned.ipa"])
+        XCTAssertEqual(base.assetNames(version: "1.2.3"), ["Rete_1.2.3_full_ios-unsigned.ipa"])
 
         let info = [
-            "AirhandBrandId": "acme",
-            "AirhandUpdateChannel": "stable-acme-full",
-            "AirhandUpdateAssetName": brandTemplate,
-            "AirhandUpdateSigningKeyId": brandKeyId,
+            "ReteBrandId": "acme",
+            "ReteUpdateChannel": "stable-acme-full",
+            "ReteUpdateAssetName": brandTemplate,
+            "ReteUpdateSigningKeyId": brandKeyId,
         ]
         let identity = UpdateIdentity.fromInfoPlist { info[$0] ?? "" }
         XCTAssertTrue(identity.isValid)
@@ -132,7 +130,7 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(unsubstituted.assetName(version: "1.2.3"), "Rete_1.2.3_full_ios-unsigned.ipa")
 
         let controller = UpdateIdentity.fromInfoPlist { key in
-            key == "AirhandUpdateProfile" ? "controller" : ""
+            key == "ReteUpdateProfile" ? "controller" : ""
         }
         XCTAssertTrue(controller.isValid)
         XCTAssertEqual(controller.baseProfile, "controller")
@@ -142,14 +140,14 @@ final class UpdateTests: XCTestCase {
         // Mobile base profile allowlist fails closed for unknown values.
         for bad in ["relay", "web-console", "bogus", "Controller"] {
             let identity = UpdateIdentity.fromInfoPlist { key in
-                key == "AirhandUpdateProfile" ? bad : ""
+                key == "ReteUpdateProfile" ? bad : ""
             }
             XCTAssertFalse(identity.isValid, bad)
             XCTAssertNil(identity.assetName(version: "1.2.3"), bad)
             XCTAssertEqual(identity.assetNames(version: "1.2.3"), [], bad)
         }
         let blankProfile = UpdateIdentity.fromInfoPlist { key in
-            key == "AirhandUpdateProfile" ? "   " : ""
+            key == "ReteUpdateProfile" ? "   " : ""
         }
         XCTAssertTrue(blankProfile.isValid)
         XCTAssertEqual(blankProfile.baseProfile, "full")
@@ -186,34 +184,23 @@ final class UpdateTests: XCTestCase {
         let controller = UpdateIdentity(template: "Rete_{version}_{profile}_{target}", baseProfile: "controller")
         let agent = UpdateIdentity(template: "Rete_{version}_{profile}_{target}", baseProfile: "agent")
         let fullName = "Rete_1.2.3_full_ios-unsigned.ipa"
-        let legacyReteName = "Rete_1.2.3_ios-unsigned.ipa"
-        let legacyName = "Airhand_1.2.3_ios-unsigned.ipa"
-        let legacyFullName = "Airhand_1.2.3_full_ios-unsigned.ipa"
+        let profilelessName = "Rete_1.2.3_ios-unsigned.ipa"
         let controllerName = "Rete_1.2.3_controller_ios-unsigned.ipa"
         let agentName = "Rete_1.2.3_agent_ios-unsigned.ipa"
 
-        XCTAssertEqual(Set([fullName, legacyReteName, legacyName, legacyFullName, controllerName, agentName]).count, 6)
-
-        let pickedFull = UpdateCheck.pick([releaseWithAssets("v1.2.3", [legacyName, legacyFullName, controllerName, fullName])],
+        let pickedFull = UpdateCheck.pick([releaseWithAssets("v1.2.3", [profilelessName, controllerName, fullName])],
                                           channel: .stable, current: v("1.2.2"), repo: repo, identity: full)
         XCTAssertEqual(pickedFull?.assetName, fullName)
-        let pickedLegacy = UpdateCheck.pick([releaseWithAssets("v1.2.3", [legacyName])],
-                                            channel: .stable, current: v("1.2.2"), repo: repo, identity: full)
-        XCTAssertEqual(pickedLegacy?.assetName, legacyName)
-        let pickedLegacyFull = UpdateCheck.pick([releaseWithAssets("v1.2.3", [legacyFullName])],
-                                                channel: .stable, current: v("1.2.2"), repo: repo, identity: full)
-        XCTAssertEqual(pickedLegacyFull?.assetName, legacyFullName)
-        let pickedLegacyRete = UpdateCheck.pick([releaseWithAssets("v1.2.3", [legacyReteName])],
-                                                channel: .stable, current: v("1.2.2"), repo: repo, identity: full)
-        XCTAssertEqual(pickedLegacyRete?.assetName, legacyReteName)
+        XCTAssertNil(UpdateCheck.pick([releaseWithAssets("v1.2.3", [profilelessName])],
+                                      channel: .stable, current: v("1.2.2"), repo: repo, identity: full))
         XCTAssertNil(UpdateCheck.pick([releaseWithAssets("v1.2.3", [controllerName, agentName])],
                                       channel: .stable, current: v("1.2.2"), repo: repo, identity: full))
 
         let pickedController = UpdateCheck.pick(
-            [releaseWithAssets("v1.2.3", [legacyName, fullName, controllerName])],
+            [releaseWithAssets("v1.2.3", [fullName, controllerName])],
             channel: .stable, current: v("1.2.2"), repo: repo, identity: controller)
         XCTAssertEqual(pickedController?.assetName, controllerName)
-        XCTAssertNil(UpdateCheck.pick([releaseWithAssets("v1.2.3", [legacyName, fullName])],
+        XCTAssertNil(UpdateCheck.pick([releaseWithAssets("v1.2.3", [fullName])],
                                       channel: .stable, current: v("1.2.2"), repo: repo, identity: controller))
         let pickedAgent = UpdateCheck.pick([releaseWithAssets("v1.2.3", [fullName, agentName])],
                                            channel: .stable, current: v("1.2.2"), repo: repo, identity: agent)
@@ -224,7 +211,7 @@ final class UpdateTests: XCTestCase {
         let identity = brandedIdentity()
         let expected = "Acme_Remote_1.2.3_full_acme_ios-unsigned.ipa"
         let other = "Acme_Remote_1.2.3_controller_acme_ios-unsigned.ipa"
-        let base = "Airhand_1.2.3_ios-unsigned.ipa"
+        let base = "Rete_1.2.3_full_ios-unsigned.ipa"
         let picked = UpdateCheck.pick([releaseWithAssets("v1.2.3", [base, other, expected])],
                                       channel: .stable, current: v("1.2.2"), repo: repo, identity: identity)!
         XCTAssertEqual(picked.assetName, expected)
@@ -239,12 +226,10 @@ final class UpdateTests: XCTestCase {
                                       channel: .stable, current: v("1.2.2"), repo: repo, identity: invalid))
     }
 
-    func testManifestFormatAcceptsReteAndLegacyAirhand() {
+    func testManifestFormatAcceptsReteOnly() {
         XCTAssertTrue(UpdateManifestFormat.accepts("rete-update-v1"))
-        XCTAssertTrue(UpdateManifestFormat.accepts("airhand-update-v1"))
         XCTAssertFalse(UpdateManifestFormat.accepts("other-update-v1"))
         XCTAssertEqual(UpdateManifestFormat.primary, "rete-update-v1")
-        XCTAssertEqual(UpdateManifestFormat.legacy, "airhand-update-v1")
     }
 
     /// 更新的设置：默认正式版、自动检查；旧的设置文件里没有也读得出；认不出来的通道当作正式版

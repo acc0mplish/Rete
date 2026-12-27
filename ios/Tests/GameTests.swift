@@ -1,6 +1,6 @@
 import UIKit
 import XCTest
-@testable import Airhand
+@testable import Rete
 
 /// 游戏按键里画面上的手柄：按钮、扳机、摇杆拼成整个手柄的样子；摇杆换种类；方案存取（和 Android 的 GameControlsTest 对应）
 final class GameTests: XCTestCase {

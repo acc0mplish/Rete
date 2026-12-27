@@ -8,7 +8,7 @@ publish = false
 
 # 独立的 Cargo 工作区（和 android/native、client/src-tauri、web/ 一样），通过路径依赖使用 crates/ 里的库。
 # 由 ios/scripts/build-rust.sh 为真机（aarch64-apple-ios）和模拟器（aarch64-apple-ios-sim）编译成静态库，
-# App 和屏幕广播扩展都链接它。C 头文件在 include/airhand.h。
+# App 和屏幕广播扩展都链接它。C 头文件在 include/rete.h。
 [workspace]
 
 [features]

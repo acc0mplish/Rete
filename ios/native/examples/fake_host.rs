@@ -1,5 +1,5 @@
 //! 模拟一台被控端（开发调试用）：彩色的测试画面（OpenH264 编码，跟着控制端发来的鼠标画一个十字），
-//! 在电脑上测试 iOS 控制端（模拟器）不需要真的屏幕采集。走和 iPhone 被控端完全一样的网络代码（`airhand_mobile::host`）。
+//! 在电脑上测试 iOS 控制端（模拟器）不需要真的屏幕采集。走和 iPhone 被控端完全一样的网络代码（`rete_mobile::host`）。
 //!
 //! ```text
 //! cargo run --release --example fake_host -- [--server 127.0.0.1:4433] [--secs 600] [--state fake_host.json]

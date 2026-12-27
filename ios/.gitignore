@@ -1,11 +1,11 @@
 # 生成的：xcodegen generate、scripts/build-rust.sh、scripts/build-ipa.sh
-/Airhand.xcodeproj/
+/Rete.xcodeproj/
 /build/
 /native/target/
-/Airhand/Info.plist
+/Rete/Info.plist
 /Broadcast/Info.plist
-/Airhand/Airhand.entitlements
+/Rete/Rete.entitlements
 /Broadcast/Broadcast.entitlements
 # Staged by scripts/mobile/white-label-config.mjs for an explicit white-label plan
-/Airhand/Assets.xcassets/WhiteLabelIcon.appiconset/
-/Airhand/Assets.xcassets/WhiteLabelLogo.imageset/
+/Rete/Assets.xcassets/WhiteLabelIcon.appiconset/
+/Rete/Assets.xcassets/WhiteLabelLogo.imageset/

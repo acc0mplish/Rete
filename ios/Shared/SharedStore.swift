@@ -1,17 +1,17 @@
 import Foundation
 
 /// App 和屏幕广播扩展共用的存储：都在 App Group 的共享目录里（没有 App Group 时退回 App 自己的目录，
-/// 例如没签名的调试构建；那样扩展读不到，共享本机就用不了）。只有这台设备上 Airhand 自己的两个进程能读，
+/// 例如没签名的调试构建；那样扩展读不到，共享本机就用不了）。只有这台设备上 Rete 自己的两个进程能读，
 /// 不备份，卸载应用时系统一并删除。
 enum SharedStore {
-    static let group: String = (Bundle.main.object(forInfoDictionaryKey: "AirhandAppGroup") as? String)
-        .flatMap { $0.isEmpty ? nil : $0 } ?? "group.app.airhand.ios"
+    static let group: String = (Bundle.main.object(forInfoDictionaryKey: "ReteAppGroup") as? String)
+        .flatMap { $0.isEmpty ? nil : $0 } ?? "group.app.rete.ios"
 
     static let dir: URL = {
         let fm = FileManager.default
         let base = fm.containerURL(forSecurityApplicationGroupIdentifier: group)
             ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let d = base.appendingPathComponent("Airhand", isDirectory: true)
+        let d = base.appendingPathComponent("Rete", isDirectory: true)
         try? fm.createDirectory(at: d, withIntermediateDirectories: true)
         var u = d
         var v = URLResourceValues()
@@ -86,7 +86,7 @@ struct AppSettings: Codable, Equatable {
     var tipsShown: Bool = false
     /// 更新通道：stable（默认）/ prerelease（见 Updater.swift 的 UpdateChannel）
     var updateChannel: String = BuildDefaults.updateChannel
-    /// 回到 Airhand 时自动检查更新（最多 6 小时一次）
+    /// 回到 Rete 时自动检查更新（最多 6 小时一次）
     var checkUpdates: Bool = true
     /// 远程终端的字号（终端页面的 CSS 像素，8...28）：双指缩放、菜单里改，所有终端共用
     var terminalFont: Int = 13
@@ -142,21 +142,21 @@ struct AppSettings: Codable, Equatable {
     }
 }
 
-/// Compiled-in Info.plist defaults (RETE_SERVER / RETE_SERVER_FP, legacy
-/// AIRHAND_SERVER / AIRHAND_SERVER_FP, and base or white-label display/branding values).
+/// Compiled-in Info.plist defaults (RETE_SERVER / RETE_SERVER_FP and base or
+/// white-label display/branding values).
 enum BuildDefaults {
-    static var server: String { plist("AirhandServer") }
-    static var fingerprint: String { plist("AirhandServerFingerprint") }
+    static var server: String { plist("ReteServer") }
+    static var fingerprint: String { plist("ReteServerFingerprint") }
     static var displayName: String {
         let value = plist("CFBundleDisplayName")
         return value.isEmpty ? "Rete" : value
     }
     static var logoName: String {
-        let value = plist("AirhandLogoName")
+        let value = plist("ReteLogoName")
         return value.isEmpty ? "Logo" : value
     }
     static var updateChannel: String {
-        plist("AirhandUpdateChannel").hasPrefix("prerelease") ? "prerelease" : "stable"
+        plist("ReteUpdateChannel").hasPrefix("prerelease") ? "prerelease" : "stable"
     }
 
     private static func plist(_ k: String) -> String {
@@ -250,8 +250,8 @@ enum PairingFile {
 
 /// 进程之间的通知（Darwin notify）：只是“有变化了，去读文件”
 enum IPC {
-    static let hostLive = "app.airhand.ios.host.live"
-    static let hostCommand = "app.airhand.ios.host.command"
+    static let hostLive = "app.rete.ios.host.live"
+    static let hostCommand = "app.rete.ios.host.command"
 
     private final class Box { let f: () -> Void; init(_ f: @escaping () -> Void) { self.f = f } }
     private static var boxes: [String: Box] = [:]

@@ -1,7 +1,7 @@
-//! Airhand 的 Android 核心：Kotlin 经 JNI（`app.airhand.android.core.Native`）调用。
+//! Rete 的 Android 核心：Kotlin 经 JNI（`app.rete.android.core.Native`）调用。
 //!
-//! 控制端、被控端的网络部分和 iOS 共用（`crates/airhand-mobile`），这里只是 JNI 的包装：
-//! * [`ctl`]：控制端（看 / 操作别的设备），包装 `airhand_link` 的控制端服务；
+//! 控制端、被控端的网络部分和 iOS 共用（`crates/rete-mobile`），这里只是 JNI 的包装：
+//! * [`ctl`]：控制端（看 / 操作别的设备），包装 `rete_link` 的控制端服务；
 //! * [`host`]：被控端（手机被别人看 / 操作）：网络部分在这里，采集、编码、注入输入在 Kotlin 那边；
 //! * 句柄：`start` 返回一个 `long`，之后的调用都带着它；`stop` 之后作废。
 //!
@@ -72,7 +72,7 @@ fn guard<T>(default: T, f: impl FnOnce() -> T) -> T {
 // ───────────────────────────── 通用 ─────────────────────────────
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_init(
+pub extern "system" fn Java_app_rete_android_core_Native_init(
     mut env: JNIEnv,
     _: JClass,
     filter: JString,
@@ -87,7 +87,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_init(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_protocolVersion(
+pub extern "system" fn Java_app_rete_android_core_Native_protocolVersion(
     _: JNIEnv,
     _: JClass,
 ) -> jint {
@@ -96,7 +96,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_protocolVersion(
 
 /// 校验服务器证书指纹：合法返回 null，否则返回原因（英文）
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_checkFingerprint(
+pub extern "system" fn Java_app_rete_android_core_Native_checkFingerprint(
     mut env: JNIEnv,
     _: JClass,
     fp: JString,
@@ -111,7 +111,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_checkFingerprint(
 // ───────────────────────────── 控制端 ─────────────────────────────
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_ctlStart(
+pub extern "system" fn Java_app_rete_android_core_Native_ctlStart(
     mut env: JNIEnv,
     _: JClass,
     cfg: JString,
@@ -141,7 +141,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_ctlStart(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_ctlStop(
+pub extern "system" fn Java_app_rete_android_core_Native_ctlStop(
     _: JNIEnv,
     _: JClass,
     h: jlong,
@@ -152,7 +152,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_ctlStop(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_ctlPollEvent(
+pub extern "system" fn Java_app_rete_android_core_Native_ctlPollEvent(
     mut env: JNIEnv,
     _: JClass,
     h: jlong,
@@ -166,7 +166,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_ctlPollEvent(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_ctlCall(
+pub extern "system" fn Java_app_rete_android_core_Native_ctlCall(
     mut env: JNIEnv,
     _: JClass,
     h: jlong,
@@ -184,7 +184,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_ctlCall(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_ctlPollSession(
+pub extern "system" fn Java_app_rete_android_core_Native_ctlPollSession(
     env: JNIEnv,
     _: JClass,
     h: jlong,
@@ -222,7 +222,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_ctlPollSession(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_ctlAck(
+pub extern "system" fn Java_app_rete_android_core_Native_ctlAck(
     _: JNIEnv,
     _: JClass,
     h: jlong,
@@ -236,7 +236,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_ctlAck(
 
 /// MediaCodec 的输出缓冲区只在本次调用期间有效。Ctl::mic 会复制完整的声音包。
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_ctlMic(
+pub extern "system" fn Java_app_rete_android_core_Native_ctlMic(
     env: JNIEnv,
     _: JClass,
     h: jlong,
@@ -270,7 +270,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_ctlMic(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_screenCreate(
+pub extern "system" fn Java_app_rete_android_core_Native_screenCreate(
     _: JNIEnv,
     _: JClass,
     cols: jint,
@@ -280,7 +280,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_screenCreate(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_screenRelease(
+pub extern "system" fn Java_app_rete_android_core_Native_screenRelease(
     _: JNIEnv,
     _: JClass,
     id: jlong,
@@ -289,7 +289,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_screenRelease(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_screenAction(
+pub extern "system" fn Java_app_rete_android_core_Native_screenAction(
     mut env: JNIEnv,
     _: JClass,
     id: jlong,
@@ -300,7 +300,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_screenAction(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_screenFrame(
+pub extern "system" fn Java_app_rete_android_core_Native_screenFrame(
     env: JNIEnv,
     _: JClass,
     id: jlong,
@@ -316,7 +316,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_screenFrame(
 
 /// 列出对方复制的文件里的目录（`path` 是 JSON 数组）：`{"entries":[...]}` 或 `{"error":"..."}`。阻塞的
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_filesList(
+pub extern "system" fn Java_app_rete_android_core_Native_filesList(
     mut env: JNIEnv,
     _: JClass,
     key: jlong,
@@ -332,7 +332,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_filesList(
 
 /// 打开对方的一个文件（读的时候才取）：文件的编号，公告不在了是 0
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_filesOpen(
+pub extern "system" fn Java_app_rete_android_core_Native_filesOpen(
     mut env: JNIEnv,
     _: JClass,
     key: jlong,
@@ -346,7 +346,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_filesOpen(
 
 /// 从 `offset` 开始读到 `buf` 的前 `len` 个字节里：读了多少（0 是到末尾了），出错是负数。阻塞的
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_filesRead(
+pub extern "system" fn Java_app_rete_android_core_Native_filesRead(
     env: JNIEnv,
     _: JClass,
     file: jlong,
@@ -367,7 +367,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_filesRead(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_filesClose(
+pub extern "system" fn Java_app_rete_android_core_Native_filesClose(
     _: JNIEnv,
     _: JClass,
     file: jlong,
@@ -377,7 +377,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_filesClose(
 
 /// 对方复制的文件放进手机的剪贴板了（放不了也要说）
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_filesReady(
+pub extern "system" fn Java_app_rete_android_core_Native_filesReady(
     _: JNIEnv,
     _: JClass,
     key: jlong,
@@ -388,7 +388,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_filesReady(
 // ───────────────────────────── 被控端 ─────────────────────────────
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_hostStart(
+pub extern "system" fn Java_app_rete_android_core_Native_hostStart(
     mut env: JNIEnv,
     _: JClass,
     cfg: JString,
@@ -418,7 +418,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_hostStart(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_hostStop(
+pub extern "system" fn Java_app_rete_android_core_Native_hostStop(
     _: JNIEnv,
     _: JClass,
     h: jlong,
@@ -428,7 +428,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_hostStop(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_hostPollEvent(
+pub extern "system" fn Java_app_rete_android_core_Native_hostPollEvent(
     mut env: JNIEnv,
     _: JClass,
     h: jlong,
@@ -443,7 +443,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_hostPollEvent(
 
 /// 执行 [`host::Op`]。参数不对时抛 IllegalArgumentException
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_hostCall(
+pub extern "system" fn Java_app_rete_android_core_Native_hostCall(
     mut env: JNIEnv,
     _: JClass,
     h: jlong,
@@ -459,7 +459,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_hostCall(
 
 /// 渲染线程每一轮调用：有变化时返回 [`host::video::Tick`] 的 JSON，否则 null
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_hostTick(
+pub extern "system" fn Java_app_rete_android_core_Native_hostTick(
     mut env: JNIEnv,
     _: JClass,
     h: jlong,
@@ -472,7 +472,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_hostTick(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_hostWaitWindow(
+pub extern "system" fn Java_app_rete_android_core_Native_hostWaitWindow(
     _: JNIEnv,
     _: JClass,
     h: jlong,
@@ -502,7 +502,7 @@ fn direct_slice<'a>(env: &JNIEnv, buf: &JByteBuffer, offset: jint, len: jint) ->
 /// 编码器的一个输出。`flags`：bit0 = 关键帧，bit1 = 参数集（codec config）；`codec`：0 H.264 / 1 HEVC / 2 AV1
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub extern "system" fn Java_app_airhand_android_core_Native_hostVideo(
+pub extern "system" fn Java_app_rete_android_core_Native_hostVideo(
     env: JNIEnv,
     _: JClass,
     h: jlong,
@@ -540,7 +540,7 @@ pub extern "system" fn Java_app_airhand_android_core_Native_hostVideo(
 
 /// 一个 Opus 包
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_airhand_android_core_Native_hostAudio(
+pub extern "system" fn Java_app_rete_android_core_Native_hostAudio(
     env: JNIEnv,
     _: JClass,
     h: jlong,

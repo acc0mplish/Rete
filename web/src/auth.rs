@@ -1,4 +1,4 @@
-//! 可选的访问密码（`AIRHAND_WEB_PASSWORD`）。
+//! 可选的访问密码（`RETE_WEB_PASSWORD`）。
 //!
 //! 用浏览器自带的 HTTP Basic 登录框（用户名随意），不需要单独的登录页。登录成功后再发一个 Cookie：
 //! 并不是所有浏览器都会在 WebSocket 握手时带上 Basic 凭据，Cookie 则一定会带。
@@ -18,26 +18,17 @@ use sha2::{Digest, Sha256};
 use crate::http::{App, Conn};
 
 const COOKIE_NAME: &str = "rete_auth";
-const LEGACY_COOKIE_NAME: &str = "airhand_auth";
 const SESSION_DOMAIN: &[u8] = b"rete-web-session\0";
-const LEGACY_SESSION_DOMAIN: &[u8] = b"airhand-web-session\0";
 
 pub struct Auth {
     password: String,
     token: String,
-    /// Legacy cookie token from `airhand-web-session\0`, accepted for one major.
-    legacy_token: String,
 }
 
 impl Auth {
     pub fn new(password: String) -> Self {
         let token = session_token(SESSION_DOMAIN, &password);
-        let legacy_token = session_token(LEGACY_SESSION_DOMAIN, &password);
-        Self {
-            password,
-            token,
-            legacy_token,
-        }
+        Self { password, token }
     }
 
     /// 请求带着有效的 Cookie
@@ -52,10 +43,10 @@ impl Auth {
             let Some((name, value)) = pair.trim().split_once('=') else {
                 continue;
             };
-            if name != COOKIE_NAME && name != LEGACY_COOKIE_NAME {
+            if name != COOKIE_NAME {
                 continue;
             }
-            if same(value, &self.token) || same(value, &self.legacy_token) {
+            if same(value, &self.token) {
                 ok = true;
             }
         }
@@ -177,29 +168,22 @@ mod tests {
         assert!(auth.cookie_ok(&headers(&[(COOKIE, &format!("a=b; {pair}; c=d"))])));
         assert!(cookie.starts_with("rete_auth="), "{cookie}");
         assert!(!auth.cookie_ok(&headers(&[(COOKIE, "rete_auth=nope")])));
-        assert!(!auth.cookie_ok(&headers(&[(COOKIE, "airhand_auth=nope")])));
         assert!(!auth.cookie_ok(&HeaderMap::new()));
         // 换了密码，旧 Cookie 失效
         assert!(!Auth::new("other".into()).cookie_ok(&headers(&[(COOKIE, pair)])));
     }
 
     #[test]
-    fn accepts_legacy_cookie_and_session_domain_for_one_major() {
+    fn cookie_name_and_session_domain_are_rete_only() {
         let password = "s3cret:x";
         let auth = Auth::new(password.into());
-        let new_token = session_token(SESSION_DOMAIN, password);
-        let legacy_token = session_token(LEGACY_SESSION_DOMAIN, password);
-        assert_ne!(new_token, legacy_token);
-        // New primary cookie name with the new session domain.
-        assert!(auth.cookie_ok(&headers(&[(COOKIE, &format!("rete_auth={new_token}"))])));
-        // Legacy cookie name and/or legacy session domain remain accepted for one major.
-        assert!(auth.cookie_ok(&headers(&[(
-            COOKIE,
-            &format!("x=y; airhand_auth={legacy_token}; z=w")
-        )])));
-        assert!(auth.cookie_ok(&headers(&[(COOKIE, &format!("airhand_auth={new_token}"))])));
-        assert!(auth.cookie_ok(&headers(&[(COOKIE, &format!("rete_auth={legacy_token}"))])));
-        // A different cookie name does not match.
-        assert!(!auth.cookie_ok(&headers(&[(COOKIE, "other_auth=nope")])));
+        let token = session_token(SESSION_DOMAIN, password);
+        assert!(auth.cookie_ok(&headers(&[(COOKIE, &format!("rete_auth={token}"))])));
+        assert!(auth.cookie_ok(&headers(&[(COOKIE, &format!("x=y; rete_auth={token}; z=w"))])));
+        // A different cookie name or a token from another session domain does not match.
+        assert!(!auth.cookie_ok(&headers(&[(COOKIE, &format!("other_auth={token}"))])));
+        let other_domain = session_token(b"other-web-session\0", password);
+        assert_ne!(token, other_domain);
+        assert!(!auth.cookie_ok(&headers(&[(COOKIE, &format!("rete_auth={other_domain}"))])));
     }
 }

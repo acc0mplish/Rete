@@ -1,5 +1,5 @@
 import XCTest
-@testable import Airhand
+@testable import Rete
 
 final class ShortcutTests: XCTestCase {
     func testCopyUsesRemoteOperatingSystem() {

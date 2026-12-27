@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import Airhand
+@testable import Rete
 
 final class RelayTests: XCTestCase {
     private let home = "home:4433"

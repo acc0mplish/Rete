@@ -1,14 +1,12 @@
 //! White-label identity for the web console (M2/M4 single source).
 //!
-//! `RETE_WHITE_LABEL_PLAN` (legacy alias `AIRHAND_WHITE_LABEL_PLAN`) may
-//! point at the plan JSON emitted by `rete-white-label-build` from the single
-//! white-label build setting. When it is unset the console derives the base
-//! `rete` identity, default
-//! server and update metadata from the checked-in
-//! `client/build-identity.json` (W3 base build identity). The frontend assets
-//! and theme are built by the shared client Vite pipeline from the same plan;
-//! this module supplies the server side identity, default server and update
-//! metadata.
+//! `RETE_WHITE_LABEL_PLAN` may point at the plan JSON emitted by
+//! `rete-white-label-build` from the single white-label build setting. When it
+//! is unset the console derives the base `rete` identity, default server and
+//! update metadata from the checked-in `client/build-identity.json` (W3 base
+//! build identity). The frontend assets and theme are built by the shared
+//! client Vite pipeline from the same plan; this module supplies the server
+//! side identity, default server and update metadata.
 
 use std::fs;
 use std::path::Path;
@@ -211,16 +209,24 @@ mod tests {
         "defaultServer": "relay.acme.example:4433"
     }"##;
 
+    const D1_BASE: &str = r##"{
+        "schema_version": 1,
+        "product_name": "Rete",
+        "bundle_id": "app.rete.client",
+        "application_id": "app.rete.android",
+        "data_path": "rete",
+        "service_identifier": "Rete",
+        "virtual_device_identifier": "rete-virtual-display",
+        "default_server": "127.0.0.1:4433",
+        "update_channel_prefix": "stable",
+        "update_asset_name": "Rete_{version}_{profile}_{target}"
+    }"##;
+
     #[test]
-    fn base_keeps_existing_identity_and_console_name() {
+    fn base_loads_rete_console_defaults() {
         let branding = Branding::base();
         let info = branding.app_info("0.5.7");
         assert_eq!(info.product_name, "Rete");
-        assert_eq!(info.bundle_id, "app.airhand.client");
-        assert_eq!(info.application_id, "app.airhand.android");
-        assert_eq!(info.data_path, "airhand");
-        assert_eq!(info.service_identifier, "Airhand");
-        assert_eq!(info.virtual_device_identifier, "airhand-virtual-display");
         assert_eq!(info.brand_id, None);
         assert_eq!(info.default_server.as_deref(), Some("127.0.0.1:4433"));
         assert_eq!(branding.product_name(), "Rete");
@@ -233,6 +239,17 @@ mod tests {
         );
         assert_eq!(branding.update_signing_key_id(), None);
         assert_eq!(info.manufacturer, "sqlpxc");
+    }
+
+    #[test]
+    fn d1_base_identity_uses_rete_identifiers() {
+        let branding = Branding::parse_base_json(D1_BASE).unwrap();
+        let info = branding.app_info("0.5.7");
+        assert_eq!(info.bundle_id, "app.rete.client");
+        assert_eq!(info.application_id, "app.rete.android");
+        assert_eq!(info.data_path, "rete");
+        assert_eq!(info.service_identifier, "Rete");
+        assert_eq!(info.virtual_device_identifier, "rete-virtual-display");
     }
 
     #[test]

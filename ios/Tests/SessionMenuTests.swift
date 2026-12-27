@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import Airhand
+@testable import Rete
 
 final class SessionMenuTests: XCTestCase {
     func testViewOnlyKeepsMediaAndDisplayPickerButNoInput() {

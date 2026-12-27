@@ -1,5 +1,5 @@
-module AirhandCore {
-    header "airhand.h"
+module ReteCore {
+    header "rete.h"
     link "rete_ios"
     export *
 }

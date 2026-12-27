@@ -1,8 +1,8 @@
 //! 浏览器控制台的 WebSocket（`/ws`）。每个连接就是一个控制台（一个浏览器标签页），
 //! 有自己的控制端服务和到中转服务器的连接，标签页关掉时它的会话全部断开。
 //!
-//! 协议和桌面版一样，见 `airhand_link::console`；这里只管接受连接（检查 Origin）、把 axum 的 WebSocket 接上去。
-//! 剪贴板由浏览器自己同步（`airhand_link::controller::Frontend::Browser`）。
+//! 协议和桌面版一样，见 `rete_link::console`；这里只管接受连接（检查 Origin）、把 axum 的 WebSocket 接上去。
+//! 剪贴板由浏览器自己同步（`rete_link::controller::Frontend::Browser`）。
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -193,8 +193,8 @@ mod tests {
         // 反向代理改了 Host，但带了 X-Forwarded-Host
         assert!(same_origin(&h(&[
             ("host", "127.0.0.1:8080"),
-            ("x-forwarded-host", "airhand.example.com"),
-            ("origin", "https://airhand.example.com")
+            ("x-forwarded-host", "rete.example.com"),
+            ("origin", "https://rete.example.com")
         ])));
     }
 
@@ -214,9 +214,22 @@ mod tests {
         );
     }
 
+    const D1_BASE: &str = r##"{
+        "schema_version": 1,
+        "product_name": "Rete",
+        "bundle_id": "app.rete.client",
+        "application_id": "app.rete.android",
+        "data_path": "rete",
+        "service_identifier": "Rete",
+        "virtual_device_identifier": "rete-virtual-display",
+        "default_server": "127.0.0.1:4433",
+        "update_channel_prefix": "stable",
+        "update_asset_name": "Rete_{version}_{profile}_{target}"
+    }"##;
+
     #[test]
     fn app_info_json_includes_attribution_and_identifiers() {
-        let branding = Branding::base();
+        let branding = Branding::parse_base_json(D1_BASE).unwrap();
         let info = app_info_json("0.5.7", &branding, "relay.example:4433", true, "web");
         assert_eq!(info["version"], "0.5.7");
         assert_eq!(info["productName"], "Rete");
@@ -228,11 +241,11 @@ mod tests {
                 .unwrap()
                 .contains("Permission is hereby granted")
         );
-        assert_eq!(info["bundleId"], "app.airhand.client");
-        assert_eq!(info["applicationId"], "app.airhand.android");
-        assert_eq!(info["dataPath"], "airhand");
-        assert_eq!(info["serviceIdentifier"], "Airhand");
-        assert_eq!(info["virtualDeviceIdentifier"], "airhand-virtual-display");
+        assert_eq!(info["bundleId"], "app.rete.client");
+        assert_eq!(info["applicationId"], "app.rete.android");
+        assert_eq!(info["dataPath"], "rete");
+        assert_eq!(info["serviceIdentifier"], "Rete");
+        assert_eq!(info["virtualDeviceIdentifier"], "rete-virtual-display");
         assert!(info["brandId"].is_null());
         assert_eq!(info["defaultServer"], "127.0.0.1:4433");
         assert_eq!(info["updateChannel"], "stable");

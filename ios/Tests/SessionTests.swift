@@ -1,7 +1,7 @@
 import AVFoundation
 import UIKit
 import XCTest
-@testable import Airhand
+@testable import Rete
 
 final class SessionTests: XCTestCase {
     @MainActor

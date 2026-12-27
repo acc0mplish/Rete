@@ -1,7 +1,7 @@
-# Airhand iOS 工程（XcodeGen：`xcodegen generate` 生成 Airhand.xcodeproj，见 ../docs/ios.zh-CN.md）
-name: Airhand
+# Rete iOS 工程（XcodeGen：`xcodegen generate` 生成 Rete.xcodeproj，见 ../docs/ios.zh-CN.md）
+name: Rete
 options:
-  bundleIdPrefix: app.airhand
+  bundleIdPrefix: app.rete
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
@@ -12,9 +12,6 @@ settings:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.5.7"
     # 完整的版本号（带 -rc.N，MARKETING_VERSION 只能是 X.Y.Z）：检查更新时和发布比较。发布时 set-version.mjs 按 tag 改写
-    # RETE_* is the new primary; AIRHAND_* remains a one-major legacy alias read by ios/scripts.
-    # Legacy resolver AIRHAND_* settings are translated to RETE_* before xcodebuild.
-    AIRHAND_VERSION: "0.5.7"
     RETE_VERSION: "0.5.7"
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: ""
@@ -28,56 +25,42 @@ settings:
     SWIFT_INCLUDE_PATHS: "$(PROJECT_DIR)/native/include"
     OTHER_LDFLAGS: "-lrete_ios"
     # Compiled-in default server and certificate fingerprint (same as desktop and
-    # Android; changeable in Settings). RETE_* primary, AIRHAND_* legacy alias.
-    AIRHAND_SERVER: ""
+    # Android; changeable in Settings).
     RETE_SERVER: ""
-    AIRHAND_SERVER_FP: ""
     RETE_SERVER_FP: ""
-    # GitHub repository (owner/repo) used for update checks (see Airhand/Core/Updater.swift).
+    # GitHub repository (owner/repo) used for update checks (see Rete/Core/Updater.swift).
     # The release workflow sets this to the repository itself; empty disables checks.
-    AIRHAND_UPDATE_REPO: ""
     RETE_UPDATE_REPO: ""
     # Identity/branding defaults for base builds. An explicit white-label build
     # plan overrides these through xcodebuild command-line settings; see
     # scripts/mobile/README.md. Base values stay unchanged when no plan is set.
-    # Airhand bundle id, App Group and URL scheme stay legacy through M2 (D1).
-    AIRHAND_BUNDLE_ID: app.airhand.ios
-    RETE_BUNDLE_ID: app.airhand.ios
-    AIRHAND_DISPLAY_NAME: Rete
+    RETE_BUNDLE_ID: app.rete.ios
     RETE_DISPLAY_NAME: Rete
-    AIRHAND_DATA_PATH: airhand
-    RETE_DATA_PATH: airhand
-    AIRHAND_BRAND_ID: ""
+    RETE_DATA_PATH: rete
     RETE_BRAND_ID: ""
-    AIRHAND_LOGO_NAME: Logo
     RETE_LOGO_NAME: Logo
-    AIRHAND_UPDATE_CHANNEL: ""
     RETE_UPDATE_CHANNEL: ""
-    # Base builds resolve this from RETE_PROFILE / RETE_BUILD_PROFILE (legacy
-    # AIRHAND_PROFILE / AIRHAND_BUILD_PROFILE) via scripts/mobile/white-label-config.mjs;
-    # this is the direct-Xcode fallback.
-    AIRHAND_UPDATE_PROFILE: full
+    # Base builds resolve this from RETE_PROFILE / RETE_BUILD_PROFILE via
+    # scripts/mobile/white-label-config.mjs; this is the direct-Xcode fallback.
     RETE_UPDATE_PROFILE: full
-    AIRHAND_UPDATE_ASSET_NAME: ""
     RETE_UPDATE_ASSET_NAME: ""
-    AIRHAND_UPDATE_SIGNING_KEY_ID: ""
     RETE_UPDATE_SIGNING_KEY_ID: ""
-    APP_GROUP: group.app.airhand.ios
+    APP_GROUP: group.app.rete.ios
 
 targets:
-  Airhand:
+  Rete:
     type: application
     platform: iOS
     supportedDestinations: [iOS]
     sources:
-      - path: Airhand
+      - path: Rete
       - path: Shared
     preBuildScripts:
       - name: Rust core
         script: '"$PROJECT_DIR/scripts/build-rust.sh" "$PLATFORM_NAME" release'
         basedOnDependencyAnalysis: false
     dependencies:
-      - target: AirhandBroadcast
+      - target: ReteBroadcast
         embed: true
       - sdk: VideoToolbox.framework
       - sdk: ReplayKit.framework
@@ -86,11 +69,11 @@ targets:
       - sdk: CoreHaptics.framework
       - sdk: AudioToolbox.framework
     entitlements:
-      path: Airhand/Airhand.entitlements
+      path: Rete/Rete.entitlements
       properties:
-        com.apple.security.application-groups: ["group.app.airhand.ios"]
+        com.apple.security.application-groups: ["group.app.rete.ios"]
     info:
-      path: Airhand/Info.plist
+      path: Rete/Info.plist
       properties:
         CFBundleDisplayName: "$(RETE_DISPLAY_NAME)"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
@@ -105,24 +88,24 @@ targets:
         LSSupportsOpeningDocumentsInPlace: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        NSLocalNetworkUsageDescription: "Airhand 会尝试在局域网里和对方设备直连，画面和声音不再绕道服务器，延迟更低。"
+        NSLocalNetworkUsageDescription: "Rete 会尝试在局域网里和对方设备直连，画面和声音不再绕道服务器，延迟更低。"
         NSMicrophoneUsageDescription: "只在你打开“麦克风”时把声音转发给正在控制的电脑，供那里的会议软件和语音输入使用。"
         CFBundleURLTypes:
           - CFBundleURLName: "$(RETE_BUNDLE_ID)"
-            CFBundleURLSchemes: [airhand]
-        AirhandServer: "$(RETE_SERVER)"
-        AirhandServerFingerprint: "$(RETE_SERVER_FP)"
-        AirhandAppGroup: "$(APP_GROUP)"
-        AirhandBroadcastExtension: "$(PRODUCT_BUNDLE_IDENTIFIER).broadcast"
-        AirhandVersion: "$(RETE_VERSION)"
-        AirhandUpdateRepo: "$(RETE_UPDATE_REPO)"
-        AirhandBrandId: "$(RETE_BRAND_ID)"
-        AirhandDataPath: "$(RETE_DATA_PATH)"
-        AirhandLogoName: "$(RETE_LOGO_NAME)"
-        AirhandUpdateChannel: "$(RETE_UPDATE_CHANNEL)"
-        AirhandUpdateProfile: "$(RETE_UPDATE_PROFILE)"
-        AirhandUpdateAssetName: "$(RETE_UPDATE_ASSET_NAME)"
-        AirhandUpdateSigningKeyId: "$(RETE_UPDATE_SIGNING_KEY_ID)"
+            CFBundleURLSchemes: [rete]
+        ReteServer: "$(RETE_SERVER)"
+        ReteServerFingerprint: "$(RETE_SERVER_FP)"
+        ReteAppGroup: "$(APP_GROUP)"
+        ReteBroadcastExtension: "$(PRODUCT_BUNDLE_IDENTIFIER).broadcast"
+        ReteVersion: "$(RETE_VERSION)"
+        ReteUpdateRepo: "$(RETE_UPDATE_REPO)"
+        ReteBrandId: "$(RETE_BRAND_ID)"
+        ReteDataPath: "$(RETE_DATA_PATH)"
+        ReteLogoName: "$(RETE_LOGO_NAME)"
+        ReteUpdateChannel: "$(RETE_UPDATE_CHANNEL)"
+        ReteUpdateProfile: "$(RETE_UPDATE_PROFILE)"
+        ReteUpdateAssetName: "$(RETE_UPDATE_ASSET_NAME)"
+        ReteUpdateSigningKeyId: "$(RETE_UPDATE_SIGNING_KEY_ID)"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(RETE_BUNDLE_ID)"
@@ -130,7 +113,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
 
-  AirhandBroadcast:
+  ReteBroadcast:
     type: app-extension
     platform: iOS
     sources:
@@ -147,16 +130,16 @@ targets:
     entitlements:
       path: Broadcast/Broadcast.entitlements
       properties:
-        com.apple.security.application-groups: ["group.app.airhand.ios"]
+        com.apple.security.application-groups: ["group.app.rete.ios"]
     info:
       path: Broadcast/Info.plist
       properties:
         CFBundleDisplayName: "$(RETE_DISPLAY_NAME)"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        AirhandServer: "$(RETE_SERVER)"
-        AirhandServerFingerprint: "$(RETE_SERVER_FP)"
-        AirhandAppGroup: "$(APP_GROUP)"
+        ReteServer: "$(RETE_SERVER)"
+        ReteServerFingerprint: "$(RETE_SERVER_FP)"
+        ReteAppGroup: "$(APP_GROUP)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.broadcast-services-upload
           NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).SampleHandler"
@@ -167,30 +150,30 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         APPLICATION_EXTENSION_API_ONLY: YES
 
-  AirhandTests:
+  ReteTests:
     type: bundle.unit-test
     platform: iOS
     sources:
       - path: Tests
     dependencies:
-      - target: Airhand
+      - target: Rete
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(RETE_BUNDLE_ID).tests"
         GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Airhand.app/Airhand"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Rete.app/Rete"
         BUNDLE_LOADER: "$(TEST_HOST)"
 
 schemes:
-  Airhand:
+  Rete:
     build:
       targets:
-        Airhand: all
+        Rete: all
     run:
       config: Debug
     test:
       config: Debug
       targets:
-        - AirhandTests
+        - ReteTests
     archive:
       config: Release

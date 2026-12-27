@@ -28,29 +28,24 @@ val appVersionCode: Int = run {
 }
 
 /**
- * Build setting aliases (M2 decision A): accept the new `rete.<name>` Gradle
- * property or `RETE_<ENV>` environment variable first, then the legacy
- * `airhand.<name>` / `AIRHAND_<ENV>` pair for one major release. Blank values
- * are ignored at every step.
+ * Build setting aliases (M2 decision A): read the `rete.<name>` Gradle
+ * property or `RETE_<ENV>` environment variable. Blank values are ignored.
  */
 fun setting(name: String, envName: String): String? =
     (findProperty("rete.$name") as String?)?.takeIf { it.isNotBlank() }
         ?: System.getenv("RETE_$envName")?.takeIf { it.isNotBlank() }
-        ?: (findProperty("airhand.$name") as String?)?.takeIf { it.isNotBlank() }
-        ?: System.getenv("AIRHAND_$envName")?.takeIf { it.isNotBlank() }
 
 // Optional explicit update profile override (Gradle property or environment),
-// mirroring the iOS RETE_UPDATE_PROFILE build setting (legacy AIRHAND_UPDATE_PROFILE).
-// The resolver derives the base profile from RETE_PROFILE / RETE_BUILD_PROFILE
-// (legacy AIRHAND_PROFILE / AIRHAND_BUILD_PROFILE); when this
-// override is set it must agree with those inputs and is forwarded as both so
-// BuildConfig.UPDATE_PROFILE and the release asset names stay in sync.
+// mirroring the iOS RETE_UPDATE_PROFILE build setting.
+// The resolver derives the base profile from RETE_PROFILE / RETE_BUILD_PROFILE;
+// when this override is set it must agree with those inputs and is forwarded
+// as both so BuildConfig.UPDATE_PROFILE and the release asset names stay in sync.
 val whiteLabelUpdateProfileOverride = setting("updateProfile", "UPDATE_PROFILE")?.trim()
 
 // ───────────── Platform identity (M2/M4 identifier single source) ─────────────
 // Base values come from client/build-identity.json. Optional:
-// set -Prete.whiteLabelPlan=/path/plan.json or RETE_WHITE_LABEL_PLAN (legacy
-// -Pairhand.whiteLabelPlan / AIRHAND_WHITE_LABEL_PLAN) to the validated plan
+// set -Prete.whiteLabelPlan=/path/plan.json or RETE_WHITE_LABEL_PLAN to the
+// validated plan
 // JSON emitted by `rete-white-label-build` (see
 // scripts/mobile/README.md). Both base and white-label builds resolve their
 // values through scripts/mobile/white-label-config.mjs.
@@ -62,28 +57,18 @@ fun resolveWhiteLabelPlan(raw: String): File {
 }
 
 fun runWhiteLabelHelper(vararg args: String): String {
-    val node = System.getenv("RETE_NODE")?.takeIf { it.isNotBlank() }
-        ?: System.getenv("AIRHAND_NODE")?.takeIf { it.isNotBlank() }
-        ?: "node"
+    val node = System.getenv("RETE_NODE")?.takeIf { it.isNotBlank() } ?: "node"
     val script = repoRootDir.resolve("scripts/mobile/white-label-config.mjs").absolutePath
     val builder = ProcessBuilder(listOf(node, script) + args).directory(repoRootDir)
     whiteLabelUpdateProfileOverride?.let { profile ->
         val env = builder.environment()
-        for (name in listOf(
-            "RETE_PROFILE", "RETE_BUILD_PROFILE",
-            "AIRHAND_PROFILE", "AIRHAND_BUILD_PROFILE",
-        )) {
+        for (name in listOf("RETE_PROFILE", "RETE_BUILD_PROFILE")) {
             val current = env[name]?.trim().orEmpty()
             require(current.isEmpty() || current == profile) {
                 "$name=$current conflicts with RETE_UPDATE_PROFILE=$profile"
             }
         }
-        // Set the new primary names and keep the legacy aliases in sync for the
-        // one-major compatibility window.
-        for (name in listOf(
-            "RETE_PROFILE", "RETE_BUILD_PROFILE",
-            "AIRHAND_PROFILE", "AIRHAND_BUILD_PROFILE",
-        )) {
+        for (name in listOf("RETE_PROFILE", "RETE_BUILD_PROFILE")) {
             env[name] = profile
         }
     }
@@ -158,17 +143,17 @@ fun quotedBuildConfig(value: String): String =
     "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
 
 // 中转服务器地址和证书指纹的默认值编译进程序（和桌面版一样），装好之后可以在"设置"里改
-// An explicit -Prete.server / RETE_SERVER (legacy -Pairhand.server / AIRHAND_SERVER) still wins over the plan default.
+// An explicit -Prete.server / RETE_SERVER still wins over the plan default.
 val defaultServer = setting("server", "SERVER")
     ?: requiredWhiteLabelValue("defaultServer")
 val defaultFingerprint = setting("serverFp", "SERVER_FP") ?: ""
 run {
-    // 指纹写错了在构建时就报错（规则与 airhand_link::net::parse_fingerprint 相同）
+    // 指纹写错了在构建时就报错（规则与 rete_link::net::parse_fingerprint 相同）
     val hexDigits = "0123456789abcdef"
     val ok = defaultFingerprint.all { it.isWhitespace() || it == ':' || it.lowercaseChar() in hexDigits }
     val digits = defaultFingerprint.count { it.lowercaseChar() in hexDigits }
     require(ok && (digits == 0 || digits == 64)) {
-        "RETE_SERVER_FP (legacy AIRHAND_SERVER_FP) must be the 64 hex digit fingerprint printed in the server log (`:` and spaces are allowed)"
+        "RETE_SERVER_FP must be the 64 hex digit fingerprint printed in the server log (`:` and spaces are allowed)"
     }
 }
 
@@ -176,22 +161,22 @@ run {
 // 没有设置时不检查更新：发布的 APK 里编译进去的是发布者的中转服务器，自己部署服务器的不该被它替换
 val updateRepo = setting("updateRepo", "UPDATE_REPO")?.trim() ?: ""
 require(updateRepo.isEmpty() || Regex("""[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+""").matches(updateRepo)) {
-    "RETE_UPDATE_REPO (legacy AIRHAND_UPDATE_REPO) must be a GitHub repository like sqlpxc/airhand, got $updateRepo"
+    "RETE_UPDATE_REPO must be a GitHub repository like sqlpxc/rete, got $updateRepo"
 }
 val updatePublicKey = setting("updatePublicKey", "UPDATE_PUBLIC_KEY")?.trim().orEmpty()
 require(updatePublicKey.isEmpty() || Regex("""[A-Za-z0-9+/]{122}==""").matches(updatePublicKey)) {
-    "RETE_UPDATE_PUBLIC_KEY (legacy AIRHAND_UPDATE_PUBLIC_KEY) must be a base64 P-256 SPKI public key"
+    "RETE_UPDATE_PUBLIC_KEY must be a base64 P-256 SPKI public key"
 }
 
-// 编译哪些 ABI 的 Rust 库：默认手机 / 电视常见的三种；调试时可以只编一种（-Pairhand.abis=x86_64）
+// 编译哪些 ABI 的 Rust 库：默认手机 / 电视常见的三种；调试时可以只编一种（-Prete.abis=x86_64）
 val rustAbis = (setting("abis", "ABIS") ?: "arm64-v8a,armeabi-v7a,x86_64")
     .split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
-// 发布版签名：设置了 AIRHAND_KEYSTORE 就用它，否则用调试签名（这样构建出来的 APK 也能直接安装）
+// 发布版签名：设置了 RETE_KEYSTORE 就用它，否则用调试签名（这样构建出来的 APK 也能直接安装）
 val keystore = setting("keystore", "KEYSTORE")?.let { file(it) }
 
 android {
-    namespace = "app.airhand.android"
+    namespace = "app.rete.android"
     compileSdk = 35
     ndkVersion = "27.2.12479018"
 
