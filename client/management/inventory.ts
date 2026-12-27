@@ -28,6 +28,7 @@ import { retiredPath, validRetiredPage } from "./retired.ts";
 import { onboardingPath, validOnboardingPage } from "./onboarding.ts";
 import { receiptHistoryPath, validReceiptPage } from "./receiptHistory.ts";
 import { validServiceAuditSummary } from "./serviceAuditSummary.ts";
+import { validSiteReviewQueue } from "./siteReviewQueue.ts";
 import { groupHealthPath, validGroupHealth } from "./groupHealth.ts";
 import { groupChangesPath, validGroupChangesPage } from "./groupChanges.ts";
 
@@ -502,6 +503,15 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     }
   },
   getSiteReview: (siteId, request) => requestSiteReview(siteId, request),
+  async getSiteReviewQueue({ scopeRevision, signal }) {
+    signal.throwIfAborted();
+    const result = await get<unknown>("/site-review-queue", signal, scopeRevision, true);
+    if (!result.ok) return result;
+    signal.throwIfAborted();
+    const { data } = result;
+    if (!validSiteReviewQueue(data)) return { ok: false, error: UNAVAILABLE };
+    return checkRevision({ ok: true, data }, scopeRevision);
+  },
   reviewSite: (siteId, body, request) => requestSiteReview(siteId, request, body),
   async assign(body, scopeRevision, operationId) {
     try {

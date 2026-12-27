@@ -1,0 +1,91 @@
+.site-review-queue {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.site-review-queue__content,
+.site-review-queue__totals,
+.site-review-queue__rows {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.site-review-queue__content {
+  margin-block-start: var(--klic-component-card-spacing-default);
+  justify-items: start;
+}
+
+.site-review-queue__content :is(p, h3, dl, dd, ul) {
+  margin: 0;
+}
+
+.site-review-queue__controls,
+.site-review-queue__rows > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.site-review-queue__controls label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.site-review-queue__controls select {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  font: inherit;
+  color: inherit;
+  background: var(--klic-component-block-color-surface);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  padding: var(--klic-component-field-spacing-internal);
+}
+
+.site-review-queue__totals,
+.site-review-queue__rows {
+  inline-size: 100%;
+}
+
+.site-review-queue__totals {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+}
+
+.site-review-queue__rows {
+  padding: 0;
+  list-style: none;
+}
+
+.site-review-queue__rows > li,
+.site-review-queue__totals > div {
+  min-inline-size: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+}
+
+.site-review-queue__rows > li {
+  justify-content: space-between;
+}
+
+.site-review-queue__rows h3 {
+  font-size: inherit;
+}
+
+.site-review-queue__totals dd,
+.site-review-queue time {
+  font-variant-numeric: tabular-nums;
+}
+
+.site-review-queue :is(button, select, .rm-site-review):focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color);
+  outline-offset: 2px;
+}
+
+.site-review-queue button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

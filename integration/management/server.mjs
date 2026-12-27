@@ -35,6 +35,7 @@ const ADMIN_DEVICE_ROUTES = [
 ];
 const ENROLLMENT_AUDIT = `${API}/enrollment-audit`;
 const SITE_REVIEWS = `${API}/site-reviews/`;
+const SITE_REVIEW_QUEUE = `${API}/site-review-queue`;
 const AUTH_ROUTES = new Map([
   ['/auth/login', 'GET'],
   ['/auth/callback', 'GET'],
@@ -223,6 +224,11 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       const body = await reportControlBody(req);
       const member = authorizedMember(auth, registry, req, true);
       return json(res, 200, registry.controlReport(member, id, body));
+    }
+    if (path === SITE_REVIEW_QUEUE && req.method === 'GET') {
+      const member = authorizedMember(auth, registry, req, true);
+      if (req.url !== path || hasBody(req)) return rejectRequest(res, 400, 'invalid-query');
+      return json(res, 200, registry.siteReviewQueue(member, params));
     }
     if (path.startsWith(SITE_REVIEWS) && (req.method === 'GET' || req.method === 'POST')) {
       if (req.url !== path) return rejectRequest(res, 400, 'invalid-query');

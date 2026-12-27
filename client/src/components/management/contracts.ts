@@ -590,6 +590,21 @@ export interface BatchHistoryPage {
 
 export type BatchHistoryResult = InventoryResult<BatchHistoryPage>;
 
+export type SiteReviewQueueStatus = "new" | "unclaimed" | "mine" | "other";
+
+export interface SiteReviewQueueItem {
+  readonly siteId: string;
+  readonly cause: SiteDiagnostic["cause"];
+  readonly affected: number;
+  readonly status: SiteReviewQueueStatus;
+}
+
+export interface SiteReviewQueuePage {
+  readonly scopeRevision: ScopeRevision;
+  readonly asOf: string;
+  readonly items: readonly SiteReviewQueueItem[];
+}
+
 export interface SiteReview {
   readonly siteId: string;
   readonly cause: SiteDiagnostic["cause"];
@@ -865,6 +880,10 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   getSiteReview?(siteId: string, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<SiteReviewResult>;
+  getSiteReviewQueue?(request: {
+    readonly scopeRevision: ScopeRevision;
+    readonly signal: AbortSignal;
+  }): Promise<InventoryResult<SiteReviewQueuePage>>;
   reviewSite?(siteId: string, body: { action: "acknowledge" | "claim"; revision: string },
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<SiteReviewResult>;
   getReceipt?(operationId: string, request: LiveInventoryRequest & {
@@ -959,6 +978,7 @@ export interface DeviceDetailProps {
 }
 
 export interface OrganizationViewProps {
+  readonly siteReviewQueue?: import("react").ReactNode;
   readonly groupHealth?: import("react").ReactNode;
   readonly serviceAuditSummary?: import("react").ReactNode;
   readonly enrollmentAudit?: import("react").ReactNode;

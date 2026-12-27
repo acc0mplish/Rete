@@ -217,3 +217,175 @@ for (const collectionOutages of [[], outage]) {
     assert.throws(() => write(restarted, admin, 'acknowledge', original), stale)
   })
 }
+
+const queue = (registry, member = admin) => registry.siteReviewQueue(member, new URLSearchParams())
+const queueRow = (siteId, status, cause = 'report-delay', affected = 1) =>
+  ({ siteId, cause, affected, status })
+
+test('review queue exposes only current diagnostics in status, cause, count and JS ID order', t => {
+  const siteIds = ['a', 'b', 'c', 'd', 'empty', '\uE000', '𐀀', ' 현장 ']
+  const fleet = fixture(t)
+  const registry = fleet.open({
+    sites: siteIds.map(id => ({ id, label: 'Same label' })),
+    devices: ['a', 'b', 'b', 'c', 'c', 'd', '\uE000', '𐀀', ' 현장 '].map((site, index) => ({
+      id: `pc${index}`, site, name: 'Private device name', generation: 1,
+      fingerprint: String(index + 1).repeat(64),
+    })),
+    collectionOutages: [{ site: 'd', lastConfirmedAt: null }],
+  })
+  const review = (site, member, action) => registry.reviewSite(member, site, {
+    action, revision: registry.siteReview(member, site).revision,
+  })
+  for (const site of ['a', 'c', 'd']) review(site, admin, 'acknowledge')
+  review('c', admin, 'claim')
+  review('d', other, 'claim')
+
+  const snapshot = () => fleet.inspect(db => ['site_review', 'site_review_audit'].map(table =>
+    db.prepare(`SELECT * FROM ${table} ORDER BY site, basis`).all()))
+  const before = snapshot()
+  const session = registry.me(admin)
+  const start = Date.now()
+  const result = queue(registry)
+  const end = Date.now()
+  assert.equal(new Date(result.asOf).toISOString(), result.asOf)
+  assert.ok(Date.parse(result.asOf) >= start && Date.parse(result.asOf) <= end)
+  const common = [
+    queueRow('b', 'new', 'report-delay', 2),
+    queueRow(' 현장 ', 'new'), queueRow('𐀀', 'new'), queueRow('\uE000', 'new'),
+    queueRow('a', 'unclaimed'),
+  ]
+  assert.deepEqual(result, {
+    scopeRevision: session.scopeRevision, asOf: result.asOf,
+    items: [...common, queueRow('c', 'mine', 'report-delay', 2), queueRow('d', 'other', 'collection-outage')],
+  })
+  assert.deepEqual(queue(registry, other).items, [
+    ...common, queueRow('d', 'mine', 'collection-outage'), queueRow('c', 'other', 'report-delay', 2),
+  ])
+  assert.ok(result.items.length <= session.scope.sites.length)
+  const allowed = new Set(session.scope.sites.map(({ id }) => id))
+  assert.ok(result.items.every(({ siteId }) => allowed.has(siteId)))
+  for (const row of result.items) {
+    const { cause, affected } = registry.siteReview(admin, row.siteId)
+    assert.deepEqual({ cause: row.cause, affected: row.affected }, { cause, affected })
+  }
+
+  assert.throws(() => queue(registry, null), { status: 401, code: 'unauthenticated' })
+  assert.throws(() => queue(registry, { ...viewer, role: 'admin' }), { status: 403, code: 'forbidden' })
+  assert.throws(() => queue(registry, { ...other, subject: 'imposter' }), { status: 403, code: 'no-membership' })
+  assert.deepEqual(snapshot(), before)
+})
+
+test('queue orders new collection outages before larger report delays and tracks outage generation', t => {
+  const fleet = fixture(t)
+  const configured = [{ ...devices[0], site: 'b' }, devices[1], {
+    ...devices[1], id: 'pc3', fingerprint: '3'.repeat(64),
+  }]
+  const open = collectionOutages => fleet.open({ devices: configured, collectionOutages })
+  const declaration = [{ site: 'b', lastConfirmedAt: null }]
+  const registry = open(declaration)
+  const expected = [queueRow('b', 'new', 'collection-outage'), queueRow('a', 'new', 'report-delay', 2)]
+  assert.deepEqual(queue(registry).items, expected)
+  const checked = registry.reviewSite(admin, 'b', {
+    action: 'acknowledge', revision: registry.siteReview(admin, 'b').revision,
+  })
+  registry.reviewSite(other, 'b', { action: 'claim', revision: checked.revision })
+  assert.deepEqual(queue(open(declaration), other).items, [
+    queueRow('a', 'new', 'report-delay', 2), queueRow('b', 'mine', 'collection-outage'),
+  ])
+  assert.deepEqual(queue(open([])).items, [queueRow('a', 'new', 'report-delay', 2), queueRow('b', 'new')])
+  assert.deepEqual(queue(open(declaration)).items, expected)
+})
+
+test('queue identifies current owner by issuer, subject and ID across registry reopen', t => {
+  const fleet = fixture(t)
+  const first = fleet.open()
+  write(first, other, 'claim', write(first, admin, 'acknowledge', read(first)))
+  assert.deepEqual(queue(fleet.open(), other).items, [queueRow('a', 'mine', 'report-delay', 2)])
+  for (const replacement of [{ ...other, subject: 'replacement' }, { ...other, issuer: 'other-issuer' },
+    { ...other, id: 'replacement' }]) {
+    const reopened = fleet.open({ members: [admin, replacement] })
+    assert.deepEqual(queue(reopened, replacement).items, [queueRow('a', 'other', 'report-delay', 2)])
+  }
+})
+
+for (const collectionOutages of [[], outage]) {
+  const cause = collectionOutages.length ? 'collection-outage' : 'report-delay'
+  test(`review queue recalculates ${cause} against report sequence and control history`, t => {
+    const fleet = fixture(t)
+    const registry = fleet.open({ collectionOutages })
+    const ageReport = () => fleet.inspect(db => db.prepare(
+      'UPDATE installation SET received_at = ? WHERE id = ?',
+    ).run('2020-01-01T00:00:00.000Z', devices[0].id))
+    report(registry, devices[0], 1)
+    ageReport()
+    const claimed = write(registry, other, 'claim', write(registry, admin, 'acknowledge', read(registry)))
+    assert.deepEqual(queue(registry, other).items, [queueRow('a', 'mine', cause, 2)])
+    report(registry, devices[0], 2)
+    ageReport()
+    assert.deepEqual(queue(registry, other).items, [
+      queueRow('a', collectionOutages.length ? 'mine' : 'new', cause, 2),
+    ])
+    if (collectionOutages.length) assert.deepEqual(read(registry), claimed)
+    else assert.notEqual(read(registry).revision, claimed.revision)
+
+    const control = action => {
+      const { revision } = registry.detail(admin, devices[0].id).device.reportControl
+      registry.controlReport(admin, devices[0].id, { action, revision })
+    }
+    control('suspend')
+    assert.deepEqual(queue(registry).items, [queueRow('a', 'new', cause, 1)])
+    const reduced = write(registry, other, 'claim', write(registry, admin, 'acknowledge', read(registry)))
+    control('resume')
+    const restored = queue(registry, other).items
+    assert.deepEqual(restored, [queueRow('a', 'new', cause, 2)])
+    control('suspend')
+    assert.deepEqual(queue(registry, other).items, [queueRow('a', 'new', cause, 1)])
+    assert.notEqual(read(registry).revision, reduced.revision)
+  })
+}
+
+test('queue drops resolved diagnostics and invalidates a prior review after rebinding', t => {
+  const fleet = fixture(t)
+  const first = fleet.open()
+  write(first, admin, 'claim', write(first, admin, 'acknowledge', read(first)))
+  const replaced = { ...devices[0], generation: 2, fingerprint: '3'.repeat(64) }
+  const rebound = fleet.open({ devices: [replaced, devices[1]] })
+  assert.deepEqual(queue(rebound).items, [queueRow('a', 'new', 'report-delay', 2)])
+  report(rebound, replaced, 1)
+  assert.deepEqual(queue(rebound).items, [queueRow('a', 'new')])
+  report(rebound, devices[1], 1)
+  assert.deepEqual(queue(rebound).items, [])
+})
+
+test('review queue SQLite plan searches assignment by site and looks up installation by key', t => {
+  const prepare = DatabaseSync.prototype.prepare
+  const lookups = []
+  const fullReads = []
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (sql) {
+    const statement = prepare.call(this, sql)
+    if (/SELECT installation\.\*, assignment\.binding/.test(sql)) {
+      lookups.push({ sql, read: t.mock.method(statement, 'all') })
+    }
+    if (/FROM installation AS i[\s\S]+WHERE i\.active = 1\s*$/.test(sql)) {
+      fullReads.push(t.mock.method(statement, 'all'))
+    }
+    return statement
+  })
+  const fleet = fixture(t)
+  const registry = fleet.open()
+  registry.me(admin)
+  assert.deepEqual(queue(registry).items, [queueRow('a', 'new', 'report-delay', 2)])
+
+  assert.equal(lookups.length, 1)
+  assert.equal(fullReads.length, 1)
+  assert.equal(fullReads[0].mock.callCount(), 1)
+  assert.deepEqual(lookups[0].read.mock.calls.map(call => call.arguments), [['a'], ['b']])
+  fleet.inspect(db => {
+    const index = db.prepare('PRAGMA index_info(assignment_site_id)').all()
+    assert.deepEqual(index.map(column => column.name), ['site', 'id'])
+    const plan = db.prepare('EXPLAIN QUERY PLAN ' + lookups[0].sql).all('a').map(row => row.detail)
+    assert.match(plan.join('\n'), /SEARCH assignment USING INDEX assignment_site_id \(site=\?\)/)
+    assert.match(plan.join('\n'), /SEARCH installation USING INDEX .+ \(id=\?\)/)
+    assert.doesNotMatch(plan.join('\n'), /SCAN (?:assignment|installation)\b/)
+  })
+})

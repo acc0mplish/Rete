@@ -4,9 +4,21 @@ import { fail } from './validation.mjs'
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const stale = () => fail(409, 'stale-review')
 const delayedStates = new Set(['delayed', 'long-unreported', 'never-reported'])
+const statusOrder = { new: 0, unclaimed: 1, mine: 2, other: 3 }
+const actorHash = ({ issuer, subject, id }) => hash([issuer, subject, id])
+
+function compareQueueItems(left, right) {
+  if (left.status !== right.status) return statusOrder[left.status] - statusOrder[right.status]
+  if (left.cause !== right.cause) return left.cause === 'collection-outage' ? -1 : 1
+  if (left.affected !== right.affected) return right.affected - left.affected
+  if (left.siteId < right.siteId) return -1
+  if (left.siteId > right.siteId) return 1
+  return 0
+}
 
 export function reconcileReviews(db, sites, outages) {
   db.exec(`
+    CREATE INDEX IF NOT EXISTS assignment_site_id ON assignment(site, id);
     CREATE TABLE IF NOT EXISTS site_review_outage (
       site TEXT PRIMARY KEY,
       active INTEGER NOT NULL CHECK (active IN (0, 1)),
@@ -64,10 +76,11 @@ export function createReviews(db, reportState) {
   const installations = db.prepare(`
     SELECT installation.*, assignment.binding,
       report_control.suspended AS report_suspended, report_control.revision AS report_control_revision
-    FROM assignment JOIN installation USING (id, generation)
+    FROM assignment INDEXED BY assignment_site_id
+    CROSS JOIN installation USING (id, generation)
     LEFT JOIN report_control USING (id, generation)
     WHERE assignment.site = ? AND installation.active = 1
-    ORDER BY installation.id
+    ORDER BY assignment.id
   `)
   const findOutage = db.prepare('SELECT * FROM site_review_outage WHERE site = ?')
   const find = db.prepare('SELECT * FROM site_review WHERE site = ? AND basis = ?')
@@ -80,9 +93,7 @@ export function createReviews(db, reportState) {
   `)
   const audit = db.prepare('INSERT INTO site_review_audit VALUES (?, ?, ?, ?, ?, ?)')
 
-  function diagnostic({ admin, allowed }, siteId, asOf) {
-    if (!admin) fail(403, 'forbidden')
-    if (!allowed.has(siteId)) fail(404, 'not-found')
+  function diagnostic(siteId, asOf) {
     const declaration = findOutage.get(siteId)
     const outage = declaration?.active ? { lastConfirmedAt: declaration.last_confirmed_at } : null
     const affected = []
@@ -95,12 +106,20 @@ export function createReviews(db, reportState) {
       if (!outage && !delayedStates.has(state)) continue
       affected.push(outage ? [id, binding, state] : [id, binding, state, sequence])
     }
-    if (!affected.length) fail(404, 'not-found')
+    if (!affected.length) return null
     const cause = outage ? 'collection-outage' : 'report-delay'
     const evidence = [siteId, cause, declaration?.generation, outage?.lastConfirmedAt, affected]
     if (transitions.length) evidence.push(transitions)
     const basis = hash(evidence)
     return { siteId, cause, affected: affected.length, basis }
+  }
+
+  function requireDiagnostic({ admin, allowed }, siteId, asOf) {
+    if (!admin) fail(403, 'forbidden')
+    if (!allowed.has(siteId)) fail(404, 'not-found')
+    const current = diagnostic(siteId, asOf)
+    if (!current) fail(404, 'not-found')
+    return current
   }
 
   function project({ siteId, cause, affected, basis }, saved) {
@@ -115,20 +134,40 @@ export function createReviews(db, reportState) {
   }
 
   return {
+    queue({ admin, allowed, configured, revision }, params) {
+      if (!admin) fail(403, 'forbidden')
+      if (!(params instanceof URLSearchParams) || params.size !== 0) fail(400, 'invalid-query')
+      const asOf = new Date().toISOString()
+      const actor = actorHash(configured)
+      const items = []
+      for (const siteId of allowed) {
+        const current = diagnostic(siteId, asOf)
+        if (!current) continue
+        const { cause, affected, basis } = current
+        const saved = find.get(siteId, basis)
+        let status = 'new'
+        if (saved) {
+          if (saved.owner_actor === null) status = 'unclaimed'
+          else status = saved.owner_actor === actor ? 'mine' : 'other'
+        }
+        items.push({ siteId, cause, affected, status })
+      }
+      return { scopeRevision: revision, asOf, items: items.sort(compareQueueItems) }
+    },
     read(scope, siteId) {
-      const current = diagnostic(scope, siteId, new Date().toISOString())
+      const current = requireDiagnostic(scope, siteId, new Date().toISOString())
       return project(current, find.get(siteId, current.basis))
     },
     write(scope, siteId, body) {
       const now = new Date().toISOString()
-      const current = diagnostic(scope, siteId, now)
+      const current = requireDiagnostic(scope, siteId, now)
       const { basis } = current
       validateBody(body)
       const saved = find.get(siteId, basis)
       const dto = project(current, saved)
       if (body.revision !== dto.revision) stale()
-      const { issuer, subject, id } = scope.configured
-      const actor = hash([issuer, subject, id])
+      const { id } = scope.configured
+      const actor = actorHash(scope.configured)
       if (body.action === 'acknowledge') {
         if (saved?.acknowledged_actor === actor) return dto
         if (saved) stale()

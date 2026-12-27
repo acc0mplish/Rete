@@ -2121,3 +2121,92 @@ test('group changes HTTPS GET requires a browser administrator and a persisted r
     db.close();
   }
 });
+
+test('site review queue HTTPS GET uses the current human administrator scope and fails closed', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, id: 'admin', subject: 'admin', role: 'admin', sites: [] };
+  config.members.push(admin);
+  config.sites.push({ id: '빈 사업장', label: 'Empty site' });
+
+  const previousRegistry = createRegistry(config);
+  let previousRevision;
+  try {
+    previousRevision = previousRegistry.me(admin).scopeRevision;
+  } finally {
+    previousRegistry.close();
+  }
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member(req) {
+        if (req.headers.cookie === 'test=admin') return admin;
+        if (req.headers.cookie === 'test=viewer') return viewer;
+        return null;
+      },
+    }),
+    createRegistry,
+  });
+  t.after(() => server.close());
+
+  const ca = await readFile(config.tls.deviceCa);
+  const path = API + '/site-review-queue';
+  const send = ({ url = path, method = 'GET', revision, cookie = 'test=admin', headers, body } = {}) =>
+    exchange({
+      port: browserPort, ca, servername: 'console.localhost', path: url, method,
+      headers: {
+        Host: `console.localhost:${browserPort}`, Cookie: cookie,
+        ...(revision === undefined ? {} : { 'X-Rete-Scope-Revision': revision }),
+        ...headers,
+      },
+    }, body);
+  const me = async cookie => {
+    const response = await send({ url: API + '/me', cookie });
+    assert.equal(response.status, 200);
+    return JSON.parse(response.body);
+  };
+  const session = await me('test=admin');
+  const viewerSession = await me('test=viewer');
+  const revision = session.scopeRevision;
+  assert.notEqual(revision, previousRevision);
+  expectError(await send({ revision, cookie: 'test=missing' }), 401, 'unauthenticated');
+  expectError(await send({ revision, headers: { Authorization: `Bearer ${'a'.repeat(64)}` } }),
+    401, 'unauthenticated');
+  expectError(await send({ revision: viewerSession.scopeRevision, cookie: 'test=viewer' }), 403, 'forbidden');
+  for (const rejected of [undefined, previousRevision, [revision, revision]]) {
+    expectError(await send({ revision: rejected }), 403, 'forbidden');
+  }
+  for (const query of ['?', '?site=s1']) {
+    expectError(await send({ revision, url: path + query }), 400, 'invalid-query');
+  }
+  for (const headers of [{ 'Content-Length': 2 }, { 'Transfer-Encoding': 'chunked' }]) {
+    expectError(await send({ revision, headers, body: '{}' }), 400, 'invalid-query');
+  }
+  expectError(await send({ revision, method: 'POST' }), 404, 'not-found');
+  expectError(await send({ revision, url: path + '/s1' }), 404, 'not-found');
+
+  const db = new DatabaseSync(config.db);
+  try {
+    const count = table => db.prepare(`SELECT count(*) AS total FROM ${table}`).get().total;
+    const response = await send({ revision });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers['cache-control'], 'no-store');
+    const page = JSON.parse(response.body);
+    assert.equal(new Date(page.asOf).toISOString(), page.asOf);
+    assert.deepEqual(page, {
+      scopeRevision: revision, asOf: page.asOf,
+      items: [{ siteId: 's1', cause: 'report-delay', affected: 1, status: 'new' }],
+    });
+    assert.ok(page.items.length <= session.scope.sites.length);
+    const detail = await send({ revision, url: API + '/site-reviews/' + Buffer.from('s1').toString('base64url') });
+    assert.equal(detail.status, 200);
+    assert.match(JSON.parse(detail.body).revision, /^[0-9a-f]{64}$/);
+    assert.equal(count('site_review'), 0);
+    assert.equal(count('site_review_audit'), 0);
+
+    db.exec('DROP TABLE site_review');
+    expectError(await send({ revision }), 503, 'unavailable');
+    assert.equal(count('site_review_audit'), 0);
+  } finally {
+    db.close();
+  }
+});
