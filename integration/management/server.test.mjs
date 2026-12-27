@@ -109,6 +109,28 @@ test('configuration accepts optional planned assets and rejects invalid or colli
   }
 });
 
+test('enrollment candidates require distinct planned IDs and lowercase SPKI digests only', () => {
+  const config = fixture(tmpdir());
+  config.plannedAssets = [
+    { id: 'asset1', name: '설치 예정 1', site: 's1' },
+    { id: 'asset2', name: '설치 예정 2', site: 's1' },
+  ];
+  const candidate = { id: 'asset1', spkiSha256: 'a'.repeat(64) };
+  for (const enrollmentCandidates of [[], [candidate]]) {
+    assert.deepEqual(validateConfig({ ...config, enrollmentCandidates }), validateConfig(config));
+  }
+  for (const enrollmentCandidates of [
+    null, candidate, [null], [{ id: candidate.id }],
+    [{ ...candidate, publicKey: 'fixture' }],
+    [{ ...candidate, id: 'pc1' }], [{ ...candidate, id: 'unknown' }],
+    [{ ...candidate, spkiSha256: 'A'.repeat(64) }], [{ ...candidate, spkiSha256: candidate.spkiSha256 + '\n' }],
+    [candidate, { ...candidate, id: 'asset2' }],
+    [candidate, { ...candidate, spkiSha256: 'b'.repeat(64) }],
+  ]) {
+    assert.throws(() => validateConfig({ ...config, enrollmentCandidates }), /Invalid configuration: enrollmentCandidates/);
+  }
+});
+
 test('report body validation enforces the schema and caps chunked input', async () => {
   const report = { id: 'pc1', generation: 1, sequence: 1, os: 'linux', version: '1.0.0' };
   function parse(...chunks) {
@@ -647,7 +669,9 @@ test('assignment HTTPS route validates origin, media, size and session after bod
     assert.equal(response.status, 200);
     return JSON.parse(response.body);
   }
-  const revision = (await get('/me', 'admin')).scopeRevision;
+  const adminSession = await get('/me', 'admin');
+  assert.equal(Object.hasOwn(adminSession, 'enrollmentReviewSupported'), false);
+  const revision = adminSession.scopeRevision;
   const { device } = await get('/clients/pc1', 'admin', revision);
   const body = JSON.stringify({
     targets: [{ id: 'pc1', editVersion: device.editVersion }], changes: { group: '서울' },
@@ -656,6 +680,7 @@ test('assignment HTTPS route validates origin, media, size and session after bod
     Host: host, Origin: config.origin, Cookie: 'test=admin',
     'Content-Type': 'application/json', 'X-Rete-Scope-Revision': revision,
   };
+  expectError(await exchange({ ...options, headers, path: API + '/enrollment-reviews/pc1' }), 404, 'not-found');
   const send = (overrides = {}, data = body, path = '/assignments') =>
     exchange({ ...options, path: API + path, method: 'POST', headers: { ...headers, ...overrides } }, data);
   const operationId = 'a1234567-1234-4234-8234-123456789abc';
@@ -874,6 +899,103 @@ test('report watches enforce the browser admin scope and dispatch exact GET and 
   expectError(await send('GET', {}, undefined, API + '/report-watches/absent'), 404, 'not-found');
   assert.deepEqual(reportWatch.mock.calls.map(call => call.arguments), [
     [admin, 'pc1'], [admin, 'pc1', start], [admin, 'pc1', cancel], [admin, 'pc1', stale], [admin, 'absent'],
+  ]);
+});
+
+test('enrollment reviews use browser admin scope and exact bounded commands', async t => {
+  const { config, dir, browserPort, reportPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, role: 'admin', sites: [] };
+  const candidate = { id: 'asset1', spkiSha256: 'a'.repeat(64) };
+  config.plannedAssets = [{ id: candidate.id, name: 'Planned device', site: 's1' }];
+  config.enrollmentCandidates = [candidate];
+  const pending = {
+    ...candidate, organizationId: config.organization.id, siteId: 's1',
+    revision: 'b'.repeat(64), state: 'pending', actor: null, changedAt: null,
+  };
+  const approve = { action: 'approve', revision: pending.revision, spkiSha256: candidate.spkiSha256 };
+  const approved = {
+    ...pending, revision: 'd'.repeat(64), state: 'approved', actor: admin.id, changedAt: '2026-12-27T00:00:00.000Z',
+  };
+  const revoke = { ...approve, action: 'revoke', revision: approved.revision };
+  const revoked = { ...approved, revision: 'e'.repeat(64), state: 'revoked', changedAt: '2026-12-27T00:01:00.000Z' };
+  const enrollmentReview = t.mock.fn((_member, id, body) => {
+    if (id !== candidate.id) throw Object.assign(new Error(), { status: 404 });
+    if (!body) return pending;
+    if (body.spkiSha256 !== candidate.spkiSha256) {
+      throw Object.assign(new Error(), { status: 409, code: 'stale-enrollment-review' });
+    }
+    return body.action === 'revoke' ? revoked : approved;
+  });
+  let scopeReads = 0;
+  let changeScope = false;
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member: req => ({ admin, viewer })[req.headers.cookie] ?? null,
+    }),
+    createRegistry: () => ({
+      me: member => ({
+        scopeRevision: changeScope && ++scopeReads > 1 ? 'changed' : 'scope',
+        permissions: { organization: member === admin },
+      }),
+      enrollmentReview,
+      close() {},
+    }),
+  });
+  t.after(() => server.close());
+  const [ca, cert, key] = await Promise.all([
+    readFile(config.tls.deviceCa), readFile(join(dir, 'device.pem')), readFile(join(dir, 'device.key')),
+  ]);
+  const path = API + '/enrollment-reviews/' + candidate.id;
+  const send = (method, headers = {}, data, url = path) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path: url, method,
+    headers: {
+      Host: `console.localhost:${browserPort}`, Cookie: 'admin', 'X-Rete-Scope-Revision': 'scope',
+      ...(method === 'POST' && { Origin: config.origin, 'Content-Type': 'application/json' }), ...headers,
+    },
+  }, data);
+  const encoded = JSON.stringify(approve);
+  for (const [method, body] of [['GET', undefined], ['POST', encoded]]) {
+    expectError(await send(method, { Cookie: '' }, body), 401, 'unauthenticated');
+    expectError(await send(method, { Cookie: 'viewer' }, body), 403, 'forbidden');
+    expectError(await send(method, { 'X-Rete-Scope-Revision': 'previous' }, body), 403, 'forbidden');
+    expectError(await send(method, { Authorization: 'Bearer ' + 'c'.repeat(64) }, body), 401, 'unauthenticated');
+    expectError(await send(method, {}, body, path + '?'), 400, 'invalid-enrollment-review');
+    expectError(await exchange({ port: reportPort, ca, cert, key, path, method }, body), 404, 'not-found');
+  }
+  expectError(await send('GET', { 'Content-Length': 1 }, 'x'), 400, 'invalid-enrollment-review');
+  expectError(await send('POST', { Origin: 'https://localhost:9443' }, encoded), 403, 'forbidden');
+  expectError(await send('POST', { Origin: [config.origin, config.origin] }, encoded), 403, 'forbidden');
+  expectError(await send('POST', { 'Content-Type': 'text/plain' }, encoded), 415, 'unsupported-media-type');
+  expectError(await send('POST', { 'Content-Length': BODY_LIMIT + 1 }, ' '.repeat(BODY_LIMIT + 1)), 413, 'body-too-large');
+  expectError(await send('POST', { 'Transfer-Encoding': 'chunked' }, ' '.repeat(BODY_LIMIT + 1)), 413, 'body-too-large');
+  for (const body of ['{', JSON.stringify({ ...approve, actor: 'other' }),
+    JSON.stringify({ ...approve, action: 'register' }), JSON.stringify({ ...approve, revision: 'scope' }),
+    JSON.stringify({ ...approve, spkiSha256: approve.spkiSha256.toUpperCase() }),
+    JSON.stringify({ ...approve, spkiSha256: approve.spkiSha256 + '\n' })]) {
+    expectError(await send('POST', {}, body), 400, 'invalid-enrollment-review');
+  }
+  changeScope = true;
+  expectError(await send('POST', {}, encoded), 403, 'forbidden');
+  assert.equal(scopeReads, 2);
+  assert.equal(enrollmentReview.mock.callCount(), 0);
+
+  changeScope = false;
+  const read = await send('GET');
+  assert.equal(read.status, 200);
+  assert.deepEqual(JSON.parse(read.body), pending);
+  const written = await send('POST', {}, encoded.padEnd(BODY_LIMIT));
+  assert.equal(written.status, 200);
+  assert.deepEqual(JSON.parse(written.body), approved);
+  const withdrawn = await send('POST', {}, JSON.stringify(revoke));
+  assert.equal(withdrawn.status, 200);
+  assert.deepEqual(JSON.parse(withdrawn.body), revoked);
+  const mismatch = { ...approve, spkiSha256: '0'.repeat(64) };
+  expectError(await send('POST', {}, JSON.stringify(mismatch)), 409, 'stale-enrollment-review');
+  expectError(await send('GET', {}, undefined, API + '/enrollment-reviews/unknown'), 404, 'not-found');
+  assert.deepEqual(enrollmentReview.mock.calls.map(call => call.arguments), [
+    [admin, candidate.id], [admin, candidate.id, approve], [admin, candidate.id, revoke],
+    [admin, candidate.id, mismatch], [admin, 'unknown'],
   ]);
 });
 

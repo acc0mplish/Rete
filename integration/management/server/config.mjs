@@ -1,5 +1,6 @@
 import { open, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
+import { validEnrollmentCandidates } from '../registry/enrollment-review.mjs';
 import { validateOutages } from '../registry/outages.mjs';
 import { validPlannedAssets, validVersionTargets } from '../registry/validation.mjs';
 import { validateServiceReaders } from './service-readers.mjs';
@@ -98,6 +99,7 @@ export function validateConfig(config) {
     unique(fingerprints, device.fingerprint, 'device fingerprint');
   }
   requireField(validPlannedAssets(config.plannedAssets, siteIds, deviceIds), 'plannedAssets');
+  requireField(validEnrollmentCandidates(config.enrollmentCandidates, config.plannedAssets), 'enrollmentCandidates');
 
   return {
     browserPort,

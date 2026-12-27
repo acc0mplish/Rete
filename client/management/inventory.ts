@@ -1,8 +1,9 @@
 import type {
-  AssignmentReceipt, ClientPage, ClientQuery, DeviceRecord, Inventory, InventoryError, InventoryResult,
+  AssignmentReceipt, ClientPage, ClientQuery, DeviceRecord, EnrollmentReviewResult, Inventory, InventoryError, InventoryResult,
   LiveInventoryRequest, ManagementSession, OnboardingPage, PolicyPreviewResult, ReceiptPage, ReportControlResult,
   ReportWatchCommand, ReportWatchResult, RetiredPage, ScopeRevision, SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
+import { enrollmentReviewError, validEnrollmentReview, validEnrollmentReviewCommand } from "./enrollmentReview.ts";
 import { validDetailReportControl, validReportControl } from "./reportControl.ts";
 import { validDetailReportRecovery } from "./reportRecovery.ts";
 import { validReportWatch, validReportWatchOperationId, validReportWatchRevision } from "./reportWatch.ts";
@@ -195,6 +196,44 @@ async function requestSiteReview(
 }
 
 export const inventory: Inventory<LiveInventoryRequest> = {
+  async enrollmentReview(id, body, { signal, scopeRevision }): Promise<EnrollmentReviewResult> {
+    signal?.throwIfAborted();
+    if (typeof id !== "string" || !DEVICE_ID.test(id)) {
+      return { ok: false, error: { status: 404, code: "not-found" } };
+    }
+    if (body !== null && !validEnrollmentReviewCommand(body)) {
+      return { ok: false, error: { status: 400, code: "invalid-enrollment-review" } };
+    }
+    const command = body === null ? null : { ...body };
+    try {
+      const headers = new Headers({ Accept: "application/json", "X-Rete-Scope-Revision": scopeRevision });
+      const options: RequestInit = { ...REQUEST_OPTIONS, headers, signal, method: "GET" };
+      if (command !== null) {
+        headers.set("Content-Type", "application/json");
+        options.method = "POST";
+        options.referrerPolicy = "strict-origin";
+        options.body = JSON.stringify(command);
+      }
+      const response = await fetch(API + "/enrollment-reviews/" + id, options);
+      if (response.status === 400 || response.status === 409) {
+        const error = enrollmentReviewError(response.status, await response.json());
+        signal?.throwIfAborted();
+        if (error != null) return { ok: false, error };
+        return { ok: false, error: UNAVAILABLE };
+      }
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        if (response.status !== 401 && response.status !== 403) signal?.throwIfAborted();
+        return { ok: false, error: responseError(response.status, undefined) };
+      }
+      const data: unknown = await response.json();
+      signal?.throwIfAborted();
+      return validEnrollmentReview(data, id, command) ? { ok: true, data } : { ok: false, error: UNAVAILABLE };
+    } catch {
+      signal?.throwIfAborted();
+      return { ok: false, error: UNAVAILABLE };
+    }
+  },
   async reportWatch(id, body, { signal, scopeRevision }): Promise<ReportWatchResult> {
     signal?.throwIfAborted();
     if (!DEVICE_ID.test(id)) return { ok: false, error: { status: 404, code: "not-found" } };

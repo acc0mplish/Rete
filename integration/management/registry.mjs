@@ -2,6 +2,9 @@ import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
 import { createEnrollmentReader, readEnrollmentBindings, reconcileEnrollment } from './registry/enrollment.mjs'
+import {
+  createEnrollmentReview, reconcileEnrollmentReviews, validEnrollmentCandidates,
+} from './registry/enrollment-review.mjs'
 import { createFeatureStore, reconcileFeatures } from './registry/feature-store.mjs'
 import { createOnboardingReader } from './registry/onboarding.mjs'
 import { validateOutages } from './registry/outages.mjs'
@@ -61,8 +64,8 @@ function readinessState(saved, localSequence) {
   return 'ahead'
 }
 
-function reconcile(db, config, sites, outages) {
-  transaction(db, () => {
+function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidates) {
+  return transaction(db, () => {
     db.exec(`
       CREATE TABLE IF NOT EXISTS organization (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -143,6 +146,7 @@ function reconcile(db, config, sites, outages) {
     reconcileReportRecovery(db)
     reconcileServiceInventory(db)
     reconcileServiceWatches(db)
+    return reconcileEnrollmentReviews(db, config.organization.id, plannedAssets, enrollmentCandidates)
   })
 }
 
@@ -184,13 +188,18 @@ export function createRegistry(config) {
   ))
   if (!validPlannedAssets(config.plannedAssets, sites, devices)) fail(400, 'invalid-planned-assets')
   const plannedAssets = (config.plannedAssets ?? []).map(asset => ({ ...asset }))
+  if (!validEnrollmentCandidates(config.enrollmentCandidates, plannedAssets)) {
+    fail(400, 'invalid-enrollment-candidates')
+  }
+  const enrollmentCandidates = (config.enrollmentCandidates ?? []).map(({ id, spkiSha256 }) => ({ id, spkiSha256 }))
   const members = new Map(config.members.map(member => [member.id, { ...member, sites: [...member.sites] }]))
   const organization = { id: config.organization.id, label: config.organization.label }
   const syncedAt = new Date().toISOString()
   const startup = randomBytes(32).toString('hex')
   const db = new DatabaseSync(config.db)
   try {
-    reconcile(db, config, sites, outages)
+    const enrollmentBindings = reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidates)
+    const reviewEnrollment = createEnrollmentReview(db, organization.id, enrollmentBindings, plannedAssets)
     const reviews = createReviews(db, reportState)
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
     const assignments = createAssignments(db, startup, devices, findActive)
@@ -296,6 +305,7 @@ export function createRegistry(config) {
           principal: { id: configured.id, label: configured.label, role: configured.role },
           permissions: { clients: true, organization: admin },
           scopeRevision: revision,
+          ...(admin && enrollmentBindings.size > 0 ? { enrollmentReviewSupported: true } : {}),
           scope: {
             sites: [...allowed].map(id => ({ ...sites.get(id) })),
             groups: [...new Map(scoped.flatMap(row =>
@@ -402,6 +412,10 @@ export function createRegistry(config) {
           reportRecovery.remove(saved.binding)
           return control
         })
+      },
+      enrollmentReview(member, id, body) {
+        return transaction(db, () => reviewEnrollment(scope(member), id, body),
+          body === undefined ? 'BEGIN' : 'BEGIN IMMEDIATE')
       },
       reportWatch(member, id, body) {
         const result = transaction(db, () => {

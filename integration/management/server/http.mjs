@@ -217,6 +217,22 @@ export async function reportWatchBody(req) {
   return body;
 }
 
+export async function enrollmentReviewBody(req) {
+  if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
+    throw new RequestError(415, 'unsupported-media-type');
+  }
+  const invalid = 'invalid-enrollment-review';
+  const body = await readJson(req, BODY_LIMIT, invalid);
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).length !== 3 ||
+      (body.action !== 'approve' && body.action !== 'revoke') ||
+      ![body.revision, body.spkiSha256].every(value =>
+        typeof value === 'string' && value.length === 64 && /^[0-9a-f]{64}$/.test(value))) {
+    throw new RequestError(400, invalid);
+  }
+  return body;
+}
+
 export function decodeSiteId(segment) {
   if (!/^[A-Za-z0-9_-]+$/.test(segment)) return null;
   const bytes = Buffer.from(segment, 'base64url');
