@@ -19,6 +19,7 @@ const REPORT_READINESS = `${API}/report-readiness`;
 const RECEIPTS = `${API}/assignment-receipts`;
 const RECEIPT_DETAIL = `${RECEIPTS}/`;
 const REPORT_CONTROLS = `${API}/report-controls/`;
+const REPORT_WATCH_AUDIT = `${API}/report-watch-audit/`;
 const ADMIN_DEVICE_ROUTES = [
   [`${API}/report-watches/`, 'reportWatch', 'invalid-watch', reportWatchBody],
   [`${API}/enrollment-reviews/`, 'enrollmentReview', 'invalid-enrollment-review', enrollmentReviewBody],
@@ -127,6 +128,13 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes) {
     if (serviceRoute) return serviceRoute(req, res, params);
     if ((path === API || path.startsWith(`${API}/`)) && hasServiceBearer(req)) {
       return rejectRequest(res, 401, 'unauthenticated');
+    }
+    if (path.startsWith(REPORT_WATCH_AUDIT)) {
+      const id = path.slice(REPORT_WATCH_AUDIT.length);
+      if (req.method !== 'GET' || !validId(id)) return rejectRequest(res, 404, 'not-found');
+      const member = authorizedMember(auth, registry, req, true);
+      if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
+      return json(res, 200, registry.reportWatchAudit(member, id, params));
     }
     const deviceRoute = ADMIN_DEVICE_ROUTES.find(([prefix]) => path.startsWith(prefix));
     if (deviceRoute && (req.method === 'GET' || req.method === 'POST')) {

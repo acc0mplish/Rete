@@ -3,7 +3,7 @@ import type {
   EnrollmentReviewResult, Inventory,
   InventoryError, InventoryResult,
   LiveInventoryRequest, ManagementSession, OnboardingPage, PolicyPreviewResult, ReceiptPage, ReportControlResult,
-  ReportWatchCommand, ReportWatchResult, RetiredPage, ScopeRevision, SiteReview, SiteReviewResult,
+  ReportWatchAuditPage, ReportWatchCommand, ReportWatchResult, RetiredPage, ScopeRevision, SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
 import { enrollmentReviewError, validEnrollmentReview, validEnrollmentReviewCommand } from "./enrollmentReview.ts";
 import { enrollmentProofCommand, enrollmentProofError, validEnrollmentProof } from "./enrollmentProof.ts";
@@ -11,6 +11,7 @@ import { enrollmentAuditPath, validEnrollmentAuditPage } from "./enrollmentAudit
 import { validDetailReportControl, validReportControl } from "./reportControl.ts";
 import { validDetailReportRecovery } from "./reportRecovery.ts";
 import { validReportWatch, validReportWatchOperationId, validReportWatchRevision } from "./reportWatch.ts";
+import { reportWatchAuditPath, validReportWatchAuditPage } from "./reportWatchAudit.ts";
 import { validPolicyPreview } from "./policyPreview.ts";
 import { validReportModePage } from "./reportMode.ts";
 import { retiredPath, validRetiredPage } from "./retired.ts";
@@ -442,6 +443,18 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     return { ok: false, error: UNAVAILABLE };
   },
   getSession: ({ signal }) => get<ManagementSession>("/me", signal),
+  async listReportWatchAudit(id, query, { signal, scopeRevision }): Promise<InventoryResult<ReportWatchAuditPage>> {
+    if (!DEVICE_ID.test(id)) return { ok: false, error: { status: 404, code: "not-found" } };
+    const filters = { ...query };
+    const result = await get<ReportWatchAuditPage>(reportWatchAuditPath(id, filters), signal, scopeRevision, true);
+    if (!result.ok) return result;
+    const revision = result.data?.scopeRevision;
+    if (typeof revision === "string" && revision.trim() !== "" && revision !== scopeRevision) {
+      return { ok: false, error: FORBIDDEN };
+    }
+    if (!validReportWatchAuditPage(result.data, filters)) return { ok: false, error: UNAVAILABLE };
+    return { ok: true, data: result.data };
+  },
   async listEnrollmentAudit(query, { signal, scopeRevision }) {
     const filters = { ...query };
     const result = await get<EnrollmentAuditPage>(enrollmentAuditPath(filters), signal, scopeRevision, true);

@@ -19,6 +19,7 @@ import { reconcileReceipts } from './registry/receipts.mjs'
 import { createReportControl, reconcileReportControl } from './registry/report-control.mjs'
 import { createReportRecovery, reconcileReportRecovery, reportDelayMs } from './registry/report-recovery.mjs'
 import { createReportWatch, reconcileReportWatch } from './registry/report-watch.mjs'
+import { createReportWatchAudit, reconcileReportWatchAudit } from './registry/report-watch-audit.mjs'
 import { createReports, reconcileReports } from './registry/reports.mjs'
 import { createRetiredReader } from './registry/retired.mjs'
 import { createReviews, reconcileReviews } from './registry/reviews.mjs'
@@ -144,6 +145,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcilePolicyObservations(db)
     reconcileReportControl(db)
     reconcileReportWatch(db)
+    reconcileReportWatchAudit(db)
     reconcileReviews(db, sites, outages)
     reconcileReportRecovery(db)
     reconcileServiceInventory(db)
@@ -213,6 +215,7 @@ export function createRegistry(config) {
     const policyObservations = createPolicyObservations(db)
     const reportControl = createReportControl(db, startup)
     const reportWatches = createReportWatch(db)
+    const readReportWatchAudit = createReportWatchAudit(db, organization.id)
     const reportRecovery = createReportRecovery(db, outages)
     const features = createFeatureStore(db, devices)
     const preflight = createPreflightStore(db)
@@ -312,7 +315,7 @@ export function createRegistry(config) {
           principal: { id: configured.id, label: configured.label, role: configured.role },
           permissions: { clients: true, organization: admin },
           scopeRevision: revision,
-          ...(admin ? { enrollmentAuditSupported: true } : {}),
+          ...(admin ? { enrollmentAuditSupported: true, reportWatchAuditSupported: true } : {}),
           ...(admin && enrollmentBindings.size > 0 ? { enrollmentReviewSupported: true, enrollmentProofSupported: true } : {}),
           scope: {
             sites: [...allowed].map(id => ({ ...sites.get(id) })),
@@ -430,6 +433,17 @@ export function createRegistry(config) {
       enrollmentReview(member, id, body) {
         return transaction(db, () => reviewEnrollment(scope(member), id, body),
           body === undefined ? 'BEGIN' : 'BEGIN IMMEDIATE')
+      },
+      reportWatchAudit(member, id, params) {
+        const access = scope(member)
+        if (!access.admin) fail(403, 'forbidden')
+        const { page, error } = transaction(db, () => {
+          const saved = isDeviceId(id) && findBound.get(id)
+          if (!saved || !inScope(saved, access.allowed)) fail(404, 'not-found')
+          return readReportWatchAudit(access, saved, reportControl.read(saved).revision, params)
+        })
+        if (error) fail(400, error)
+        return page
       },
       reportWatch(member, id, body) {
         const result = transaction(db, () => {

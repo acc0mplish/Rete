@@ -1373,3 +1373,81 @@ test('site review HTTPS routes require canonical IDs and scoped administrator ac
   expectError(await send({}, JSON.stringify(stale)), 409, 'stale-review');
   assert.deepEqual(calls, [[admin, 'missing'], [admin, siteId], [admin, siteId, action], [admin, siteId, stale]]);
 });
+
+test('report watch audit HTTPS route authorizes and delegates unmodified query parameters', async t => {
+  const { config, dir, browserPort, reportPort } = await serverFixture(t);
+  const [ca, cert, key] = await Promise.all([
+    readFile(config.tls.deviceCa), readFile(join(dir, 'device.pem')), readFile(join(dir, 'device.key')),
+  ]);
+  const page = {
+    scopeRevision: 'current', id: 'pc1', generation: 1, revision: 'a'.repeat(64),
+    total: 0, items: [], nextCursor: null,
+  };
+  const reportWatchAudit = t.mock.fn((_member, id, params) => {
+    if (id !== 'pc1') throw Object.assign(new Error(), { status: 404 });
+    if (params.has('unknown')) throw Object.assign(new Error(), { status: 400, code: 'invalid-query' });
+    if (params.get('cursor') === 'old') throw Object.assign(new Error(), { status: 400, code: 'cursor-expired' });
+    if (params.get('cursor') === 'audit-failure') throw new Error('access audit failed');
+    return page;
+  });
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member: req => ['admin', 'viewer'].includes(req.headers.cookie) ? { role: req.headers.cookie } : null,
+    }),
+    createRegistry: () => ({
+      me: member => ({ scopeRevision: 'current', permissions: { organization: member.role === 'admin' } }),
+      reportWatchAudit,
+      close() {},
+    }),
+  });
+  t.after(() => server.close());
+
+  const prefix = API + '/report-watch-audit/';
+  const read = (suffix = 'pc1', {
+    cookie = 'admin', revision = 'current', method = 'GET', headers = {}, body,
+  } = {}) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', method, path: prefix + suffix,
+    headers: {
+      Host: `console.localhost:${browserPort}`, Cookie: cookie,
+      ...(revision !== null && { 'X-Rete-Scope-Revision': revision }),
+      ...headers,
+    },
+  }, body);
+
+  const invalid = 'pc1?state=&%73tate=received&unknown=1';
+  expectError(await read(invalid, { cookie: 'anonymous' }), 401, 'unauthenticated');
+  expectError(await read(invalid, { cookie: 'viewer' }), 403, 'forbidden');
+  for (const revision of [null, 'prior-session', ['current', 'current']]) {
+    expectError(await read('pc1?cursor=old', { revision }), 403, 'forbidden');
+  }
+  expectError(await read(invalid, { headers: { Authorization: `Bearer ${'a'.repeat(64)}` } }),
+    401, 'unauthenticated');
+  expectError(await read('pc1', { method: 'POST' }), 404, 'not-found');
+  expectError(await read('pc1', { headers: { 'Content-Length': 2 }, body: '{}' }), 400, 'invalid-request');
+  expectError(await read('%70c1'), 404, 'not-found');
+  expectError(await exchange({
+    port: reportPort, ca, cert, key, path: prefix + 'pc1', method: 'GET',
+    headers: { Host: `127.0.0.1:${reportPort}` },
+  }), 404, 'not-found');
+  assert.equal(reportWatchAudit.mock.callCount(), 0);
+
+  const filters = new URLSearchParams({
+    operationId: '01234567-89ab-4def-8012-3456789abcde', state: 'received', cursor: 'opaque+/=',
+  });
+  const response = await read('pc1?' + filters);
+  assert.equal(response.status, 200);
+  assert.deepEqual(JSON.parse(response.body), page);
+  const [member, id, params] = reportWatchAudit.mock.calls[0].arguments;
+  assert.deepEqual(member, { role: 'admin' });
+  assert.equal(id, 'pc1');
+  assert.ok(params instanceof URLSearchParams);
+  assert.deepEqual([...params], [...filters]);
+  expectError(await read(invalid), 400, 'invalid-query');
+  assert.deepEqual([...reportWatchAudit.mock.calls[1].arguments[2]], [
+    ['state', ''], ['state', 'received'], ['unknown', '1'],
+  ]);
+  expectError(await read('pc1?cursor=old'), 400, 'cursor-expired');
+  expectError(await read('absent'), 404, 'not-found');
+  expectError(await read('pc1?cursor=audit-failure'), 503, 'unavailable');
+  assert.equal(reportWatchAudit.mock.callCount(), 5);
+});
