@@ -62,8 +62,10 @@ function validateBody(body) {
 
 export function createReviews(db, reportState) {
   const installations = db.prepare(`
-    SELECT installation.*, assignment.binding
+    SELECT installation.*, assignment.binding,
+      report_control.suspended AS report_suspended, report_control.revision AS report_control_revision
     FROM assignment JOIN installation USING (id, generation)
+    LEFT JOIN report_control USING (id, generation)
     WHERE assignment.site = ? AND installation.active = 1
     ORDER BY installation.id
   `)
@@ -84,15 +86,20 @@ export function createReviews(db, reportState) {
     const declaration = findOutage.get(siteId)
     const outage = declaration?.active ? { lastConfirmedAt: declaration.last_confirmed_at } : null
     const affected = []
+    const transitions = []
     for (const installation of installations.all(siteId)) {
+      const { id, binding, sequence, report_suspended, report_control_revision } = installation
+      if (report_control_revision > 0) transitions.push([id, binding, report_control_revision])
+      if (report_suspended) continue
       const state = reportState(installation, asOf, outage)
       if (!outage && !delayedStates.has(state)) continue
-      const { id, binding, sequence } = installation
       affected.push(outage ? [id, binding, state] : [id, binding, state, sequence])
     }
     if (!affected.length) fail(404, 'not-found')
     const cause = outage ? 'collection-outage' : 'report-delay'
-    const basis = hash([siteId, cause, declaration?.generation, outage?.lastConfirmedAt, affected])
+    const evidence = [siteId, cause, declaration?.generation, outage?.lastConfirmedAt, affected]
+    if (transitions.length) evidence.push(transitions)
+    const basis = hash(evidence)
     return { siteId, cause, affected: affected.length, basis }
   }
 

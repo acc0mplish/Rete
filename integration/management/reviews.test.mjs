@@ -172,3 +172,48 @@ test('audit failure rolls back the acknowledgement and claim', t => {
   }
   assert.equal(current.owner, admin.id)
 })
+
+for (const collectionOutages of [[], outage]) {
+  const cause = collectionOutages.length ? 'collection-outage' : 'report-delay'
+  test(`report control invalidates ${cause} reviews across restart and resume`, t => {
+    const fleet = fixture(t)
+    const open = () => fleet.open({ collectionOutages })
+    const change = (registry, { id }, action) => {
+      const { revision } = registry.detail(admin, id).device.reportControl
+      registry.controlReport(admin, id, { action, revision })
+    }
+    const claim = registry => write(registry, other, 'claim', write(registry, admin, 'acknowledge', read(registry)))
+    const first = open()
+    const original = claim(first)
+    assert.deepEqual(read(open()), original)
+    assert.equal(original.affected, 2)
+    assert.equal(original.cause, cause)
+
+    change(first, devices[0], 'suspend')
+    const suspended = read(first)
+    assert.equal(suspended.affected, 1)
+    assert.equal(suspended.acknowledgedBy, null)
+    assert.equal(suspended.owner, null)
+    assert.throws(() => write(first, other, 'claim', original), stale)
+    const reduced = claim(first)
+
+    const restarted = open()
+    assert.deepEqual(read(restarted), reduced)
+    change(restarted, devices[1], 'suspend')
+    assert.throws(() => read(restarted), missing)
+    assert.throws(() => write(restarted, admin, 'acknowledge', reduced), missing)
+    change(restarted, devices[1], 'resume')
+    const sameReducedSet = read(restarted)
+    assert.equal(sameReducedSet.affected, 1)
+    assert.equal(sameReducedSet.acknowledgedBy, null)
+    assert.equal(sameReducedSet.owner, null)
+    assert.throws(() => write(restarted, other, 'claim', reduced), stale)
+
+    change(restarted, devices[0], 'resume')
+    const restored = read(open())
+    assert.equal(restored.affected, 2)
+    assert.equal(restored.acknowledgedBy, null)
+    assert.equal(restored.owner, null)
+    assert.throws(() => write(restarted, admin, 'acknowledge', original), stale)
+  })
+}

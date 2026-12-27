@@ -4,6 +4,7 @@ import type {
   SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
 import { validDetailReportControl, validReportControl } from "./reportControl.ts";
+import { validReportModePage } from "./reportMode.ts";
 import { retiredPath, validRetiredPage } from "./retired.ts";
 
 const API = "/api/management";
@@ -279,12 +280,15 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       direction: query.sort.direction,
       limit: String(query.limit),
     });
-    for (const key of ["site", "group", "os", "status", "cursor", "versionState", "feature", "featureStatus"] as const) {
+    for (const key of [
+      "site", "group", "os", "status", "cursor", "versionState", "feature", "featureStatus", "reportMode",
+    ] as const) {
       const value = query[key];
       if (value !== null && value !== undefined) params.set(key, value);
     }
     const result = checkRevision(await get<FeaturePage>("/clients?" + params, signal, scopeRevision), scopeRevision);
-    return result.ok && query.feature != null && !validFeaturePage(result.data, query)
+    return result.ok && (!validReportModePage(result.data, query) ||
+      (query.feature != null && !validFeaturePage(result.data, query)))
       ? { ok: false, error: UNAVAILABLE }
       : result;
   },

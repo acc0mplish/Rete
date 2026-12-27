@@ -2,6 +2,7 @@ export function collectSiteDiagnostics(rows, collection) {
   const outages = new Map(collection.map(outage => [outage.site.id, outage]))
   const sites = new Map()
   for (const row of rows) {
+    if (row.reportSuspended === true) continue
     const id = row.site.id
     let diagnostic = sites.get(id)
     if (!diagnostic) {

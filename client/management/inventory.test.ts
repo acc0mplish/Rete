@@ -155,6 +155,114 @@ test("live lists send versionState only when set and preserve version data", asy
   [["below"], [], []]);
 });
 
+const reportModeQuery: ClientQuery = { ...query, status: null };
+const acceptingRow = { id: "pc1" };
+const suspendedRow = { id: "pc2", reportSuspended: true };
+const reportModePage = {
+  scopeRevision: request.scopeRevision,
+  reportModeCounts: { accepting: 1, suspended: 1 },
+  total: 2,
+  items: [acceptingRow, suspendedRow],
+};
+
+test("live lists encode report mode and require support only when selected", async t => {
+  let payload: unknown = reportModePage;
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string) => Response.json(payload));
+  for (const reportMode of [undefined, null, "accepting", "suspended"] as const) {
+    payload = reportMode == null ? reportModePage : {
+      ...reportModePage, total: 1, items: [reportMode === "accepting" ? acceptingRow : suspendedRow],
+    };
+    assert.deepEqual(await inventory.listClients({ ...reportModeQuery, reportMode }, request),
+      { ok: true, data: payload });
+  }
+  assert.deepEqual(fetch.mock.calls.map(call =>
+    new URL(call.arguments[0], "https://console.localhost").searchParams.getAll("reportMode")),
+  [[], [], ["accepting"], ["suspended"]]);
+
+  payload = { scopeRevision: request.scopeRevision, total: 2, items: reportModePage.items };
+  assert.deepEqual(await inventory.listClients(reportModeQuery, request), { ok: true, data: payload });
+  assert.deepEqual(await inventory.listClients({ ...reportModeQuery, reportMode: "suspended" }, request), unavailable);
+});
+
+test("live lists reject malformed counts and contradictory report mode pages", async t => {
+  let payload: unknown;
+  t.mock.method(globalThis, "fetch", async () => Response.json(payload));
+  for (const reportModeCounts of [
+    null, [], { accepting: 1 }, { accepting: 1, suspended: 1, extra: 0 },
+    { accepting: "1", suspended: 1 }, { accepting: -1, suspended: 3 },
+    { accepting: 0.5, suspended: 1.5 }, { accepting: Number.MAX_SAFE_INTEGER + 1, suspended: 0 },
+    { accepting: Number.MAX_SAFE_INTEGER, suspended: 1 },
+    { accepting: 2, suspended: 0 }, { accepting: 0, suspended: 2 },
+  ]) {
+    payload = { ...reportModePage, reportModeCounts };
+    assert.deepEqual(await inventory.listClients(reportModeQuery, request), unavailable);
+  }
+  for (const changes of [
+    { total: 3 }, { total: -1 }, { items: null }, { items: [null] },
+    { items: [{ reportSuspended: false }] }, { items: [{ reportSuspended: null }] },
+    { items: [acceptingRow, suspendedRow, { id: "pc3" }] },
+  ]) {
+    payload = { ...reportModePage, ...changes };
+    assert.deepEqual(await inventory.listClients(reportModeQuery, request), unavailable);
+  }
+  payload = { ...reportModePage, total: 1, items: [acceptingRow] };
+  assert.deepEqual(await inventory.listClients({ ...reportModeQuery, reportMode: "suspended" }, request), unavailable);
+  payload = { ...reportModePage, total: 1, items: [suspendedRow] };
+  assert.deepEqual(await inventory.listClients({ ...reportModeQuery, reportMode: "accepting" }, request), unavailable);
+});
+
+test("report mode totals allow reductions only after a downstream filter", async t => {
+  const featureCounts = {
+    available: 1, "not-included": 0, "policy-blocked": 0, "permission-required": 0,
+    "not-applicable": 0, unknown: 0,
+  };
+  const page = {
+    ...reportModePage,
+    reportModeCounts: { accepting: 2, suspended: 2 },
+    total: 1, items: [suspendedRow],
+  };
+  let payload: unknown = page;
+  t.mock.method(globalThis, "fetch", async () => Response.json(payload));
+  for (const reportMode of [null, "suspended"] as const) {
+    const filters = { ...reportModeQuery, reportMode };
+    payload = page;
+    assert.deepEqual(await inventory.listClients(filters, request), unavailable);
+    for (const later of [{ status: "delayed" }, { versionState: "below" }] as const) {
+      assert.deepEqual(await inventory.listClients({ ...filters, ...later }, request), { ok: true, data: page });
+      payload = { ...page, total: 5 };
+      assert.deepEqual(await inventory.listClients({ ...filters, ...later }, request), unavailable);
+      payload = page;
+    }
+    payload = {
+      ...page, featureFilters: true, featureCounts,
+      items: [{ ...suspendedRow, featureReport: { id: "terminal", status: "available" } }],
+    };
+    const feature = { ...filters, feature: "terminal" } as const;
+    assert.deepEqual(await inventory.listClients(feature, request), unavailable);
+    assert.deepEqual(await inventory.listClients({ ...feature, featureStatus: "available" }, request),
+      { ok: true, data: payload });
+  }
+  payload = { ...page, total: 3 };
+  assert.deepEqual(await inventory.listClients({ ...reportModeQuery, reportMode: "suspended", status: "delayed" },
+    request), unavailable);
+});
+
+test("report mode validation preserves authorization failures", async t => {
+  const selected = { ...reportModeQuery, reportMode: "suspended" } as const;
+  let status = 200;
+  const controller = new AbortController();
+  t.mock.method(globalThis, "fetch", async () => {
+    if (status !== 200) controller.abort();
+    return Response.json({ scopeRevision: "stale", reportModeCounts: null }, { status });
+  });
+  assert.deepEqual(await inventory.listClients(selected, request), forbidden);
+  for (const [failure, code] of [[401, "unauthenticated"], [403, "forbidden"]] as const) {
+    status = failure;
+    assert.deepEqual(await inventory.listClients(selected, { ...request, signal: controller.signal }),
+      { ok: false, error: { status, code } });
+  }
+});
+
 test("live lists send feature filters and omit null values", async t => {
   const page = {
     scopeRevision: request.scopeRevision,

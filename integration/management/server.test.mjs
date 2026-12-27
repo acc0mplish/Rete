@@ -314,6 +314,8 @@ test('HTTPS console and mTLS report listeners enforce distinct boundaries', asyn
     { query: { sort: 'version' }, principal: 'm1' });
   for (const query of [
     { feature: 'clipboard.text-image' },
+    { reportMode: 'accepting' },
+    { reportMode: 'suspended', feature: 'terminal', featureStatus: 'unknown', versionState: 'below' },
     { feature: 'terminal', featureStatus: 'unknown', versionState: 'below' },
     { feature: 'core.host', featureStatus: 'not-applicable' },
   ]) {
@@ -327,11 +329,14 @@ test('HTTPS console and mTLS report listeners enforce distinct boundaries', asyn
     'feature=terminal&featureStatus=not-applicable',
     'feature=terminal&feature=core.host',
     'feature=core.host&featureStatus=available&featureStatus=unknown',
+    'reportMode=', 'reportMode=suspend', 'reportMode=accepting&reportMode=suspended',
   ]) {
     expectError(await consoleRequest(`${API}/clients?${query}`, scoped), 400, 'invalid-query');
   }
   expectError(await consoleRequest(`${API}/clients?feature=`), 401, 'unauthenticated');
   expectError(await consoleRequest(`${API}/clients?feature=`, signedIn), 403, 'forbidden');
+  expectError(await consoleRequest(`${API}/clients?reportMode=`), 401, 'unauthenticated');
+  expectError(await consoleRequest(`${API}/clients?reportMode=`, signedIn), 403, 'forbidden');
   assert.equal((await consoleRequest(`${API}/clients/pc1`, scoped)).status, 200);
   expectError(await consoleRequest(`${API}/clients/missing`, scoped), 404, 'not-found');
   expectError(await consoleRequest('/auth/callback?code=private', signedIn), 400, 'oauth-error');

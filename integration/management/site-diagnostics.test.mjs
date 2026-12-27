@@ -227,3 +227,32 @@ test('retired installations and superseded observations do not enter diagnostics
   assert.deepEqual(report(registry, replacement), { accepted: true })
   assert.deepEqual(list(registry).siteDiagnostics, [])
 })
+
+test('suspended installations are excluded from delay and outage diagnostics', t => {
+  const fleet = setup(t, [north, north])
+  const change = (registry, { id }, action) => {
+    const { revision } = registry.detail(admin, id).device.reportControl
+    registry.controlReport(admin, id, { action, revision })
+  }
+  let registry = fleet.open()
+  fleet.at(now)
+  const [first, second] = fleet.devices
+  const before = list(registry)
+  assert.deepEqual(before.siteDiagnostics, [delay(north, 2, 0, 0, 2)])
+  change(registry, first, 'suspend')
+  for (const member of [admin, viewer]) {
+    const page = list(registry, {}, member)
+    assert.equal(page.total, before.total)
+    assert.deepEqual(page.counts, before.counts)
+    assert.deepEqual(page.siteDiagnostics, [delay(north, 1, 0, 0, 1)])
+  }
+
+  registry = fleet.open({ collectionOutages: [{ site: north.id, lastConfirmedAt: null }] })
+  assert.deepEqual(list(registry).siteDiagnostics, [outage(north, 1, null)])
+  change(registry, second, 'suspend')
+  const allSuspended = list(registry)
+  assert.deepEqual(allSuspended.siteDiagnostics, [])
+  assert.deepEqual(allSuspended.collection, [{ site: north, lastConfirmedAt: null }])
+  change(registry, first, 'resume')
+  assert.deepEqual(list(registry).siteDiagnostics, [outage(north, 1, null)])
+})
