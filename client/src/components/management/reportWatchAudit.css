@@ -1,0 +1,64 @@
+.report-watch-audit-list,
+.report-watch-audit-filters,
+.report-watch-audit-rows,
+.report-watch-audit-rows > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.report-watch-audit-list {
+  margin-block-start: var(--klic-component-card-spacing-default);
+}
+
+.report-watch-audit-filters {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  align-items: end;
+}
+
+.report-watch-audit-filters label {
+  display: grid;
+  gap: calc(var(--klic-component-field-spacing-internal) / 2);
+  min-inline-size: 0;
+}
+
+.report-watch-audit-filters :is(input, select) {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--klic-component-input-size-default-height);
+  padding-inline: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-input-border-default);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  color: inherit;
+  font: inherit;
+}
+
+.report-watch-audit-filters :is(input, select):focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color);
+  outline-offset: 2px;
+}
+
+.report-watch-audit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.report-watch-audit-actions button[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.report-watch-audit-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.report-watch-audit-rows > li {
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  overflow-wrap: anywhere;
+}

@@ -17,6 +17,7 @@ import { PolicyPreviewPanel } from "./PolicyPreviewPanel.tsx";
 import { ReceiptHistory } from "./ReceiptHistory.tsx";
 import { ReportControlPanel } from "./ReportControlPanel.tsx";
 import { ReportWatchPanel } from "./ReportWatchPanel.tsx";
+import { ReportWatchAudit } from "./ReportWatchAudit.tsx";
 import { EnrollmentAudit } from "./EnrollmentAudit.tsx";
 import { OnboardingQueue } from "./OnboardingQueue.tsx";
 import { RetiredInventory } from "./RetiredInventory.tsx";
@@ -649,6 +650,12 @@ function ClientWorkspace({
         setPageVersion(version => version + 1);
       }} />
   );
+  const reportWatchAudit = control && control.id === id &&
+    account.reportWatchAuditSupported === true && inventory.listReportWatchAudit && (
+    <ReportWatchAudit key={JSON.stringify([id, control.generation, control.revision])}
+      control={control} inventory={inventory} scopeRevision={account.scopeRevision}
+      onAccessError={onSelectionAccessError} onReload={() => setDetailVersion(version => version + 1)} />
+  );
   const nextCursor = page.kind === "ready" ? page.data.nextCursor : null;
   const canReview = canAssign && !checking && id === null && !!inventory.getSiteReview && !!inventory.reviewSite;
   return <>
@@ -701,7 +708,7 @@ function ClientWorkspace({
       />
     </div>
     {id !== null && <DetailOverlay key={id} id={id} detail={detail} assignmentEditor={<>{feedback}{detailEditor}</>}
-      assignmentReceipt={receipt} reportControl={<>{reportControl}{reportWatch}</>}
+      assignmentReceipt={receipt} reportControl={<>{reportControl}{reportWatch}{reportWatchAudit}</>}
       onRetry={() => setDetailVersion(version => version + 1)}
       onClose={() => {
         if (history.state?.openedFromList) history.back();

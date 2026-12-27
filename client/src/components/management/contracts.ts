@@ -78,6 +78,7 @@ export interface ScopeOptions {
 }
 
 export interface ManagementSession {
+  readonly reportWatchAuditSupported?: true;
   readonly enrollmentReviewSupported?: true;
   readonly enrollmentProofSupported?: true;
   readonly enrollmentAuditSupported?: true;
@@ -305,6 +306,30 @@ export interface ReportWatchView {
   readonly generation: number;
   readonly revision: string;
   readonly watch: ReportWatch | null;
+}
+
+export interface ReportWatchAuditQuery {
+  readonly operationId: string;
+  readonly state: ReportWatch["state"] | null;
+  readonly cursor: string | null;
+}
+
+export interface ReportWatchAuditItem {
+  readonly operationId: string;
+  readonly state: ReportWatch["state"];
+  readonly actor: "self" | "admin" | "system";
+  readonly recordedAt: string;
+  readonly sequence: number | null;
+}
+
+export interface ReportWatchAuditPage {
+  readonly scopeRevision: ScopeRevision;
+  readonly id: DeviceId;
+  readonly generation: number;
+  readonly revision: string;
+  readonly total: number;
+  readonly items: readonly ReportWatchAuditItem[];
+  readonly nextCursor: string | null;
 }
 
 export interface ReportWatchCommand {
@@ -609,6 +634,8 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<ReportControlResult>;
   reportWatch?(id: DeviceId, body: ReportWatchCommand | null,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<ReportWatchResult>;
+  listReportWatchAudit?(id: DeviceId, query: ReportWatchAuditQuery,
+    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<ReportWatchAuditPage>>;
   listRetired?(query: RetiredQuery, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<InventoryResult<RetiredPage>>;

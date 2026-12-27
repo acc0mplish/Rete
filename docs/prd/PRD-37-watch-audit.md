@@ -1,0 +1,17 @@
+# PRD-37 · 기기별 보고 확인 작업의 전이 이력
+
+#59·#62·#64·#72. 조직 관리자가 현재 기기 상세에서 PRD-32 정기 보고 확인 작업의 시작·수신·취소·만료·중단 기록을 확인한다. 작업의 최신 상태와 과거 이벤트를 명확히 구분한다. 작업을 변경하거나 원격 명령을 전송하지 않는다. 개인 모드·미리보기 유지.
+
+- 실제 관리자 /me에 reportWatchAuditSupported:true. GET /api/management/report-watch-audit/<id>는 관리자와 현재 scope revision을 확인한다. 보고 포트·서비스 주체·POST·본문 거절. 현재 활성 기기와 generation·site·fingerprint·binding·사업장 권한 확인 후에만 반환한다. 권한 없는 조회자 403, 관리자에게 없는 기기 404. 사업장 이동·재등록·퇴역 전 결속의 기록은 숨긴다. 선택 조건 operationId(소문자 UUIDv4), state(waiting|received|cancelled|expired|interrupted), cursor. 빈 값·중복·미지원은 400 invalid-query. 조건은 교집합. 저장된 report_watch_audit 이벤트만 읽고 만료 등 현재 작업 상태를 변경하지 않는다.
+- 응답은 정확히 {scopeRevision,id,generation,revision,total,items,nextCursor}. revision은 현재 reportControl.revision. 행은 정확히 {operationId,state,actor,recordedAt,sequence}. actor는 waiting 및 cancelled에 대해 저장된 actorHash가 요청자와 같으면 self, 아니면 admin. received·expired·interrupted는 system. recordedAt은 변경이 기록된 서버 UTC ISO 밀리초. sequence는 received에서만 양의 안전 정수, 나머지 null. 시계 역전이 있을 수 있어 삽입 순번 역순. 같은 작업의 시작과 종료를 별개 행으로 유지한다. 내부 번호·관리자 ID·해시·원본 보고는 반환하지 않는다. 페이지당 20건. PRD-35처럼 5분간 유효한 최대 512자 불투명 커서를 주체·결속·제어 revision·필터·결과에 묶고 변경·만료·재시작·변조 시 400 cursor-expired.
+- 관리자 접근 자체는 report_watch_audit_access에 actorHash·조직·사업장·현재 기기와 세대·서버 UTC·유효한 필터·결과(ok,invalid-query,cursor-expired)·반환 건수만 원자 기록한다. 다른 기기나 범위 밖 operationId 원문, 사용자 입력 원문·커서 금지. 오류도 커밋 후 400 반환, 감사 실패 시 조회 차단.
+- W1 GH-101 integration/management/{registry.mjs,registry/report-watch-audit.mjs,report-watch-audit.test.mjs}. registry.reportWatchAudit(member,id,params:URLSearchParams) 및 지원 플래그 구현. 정렬·필터·두 관리자·권한·이동/교체·20+1·중복·오류 감사·롤백·조회 부작용 없음 테스트. 기존 구조 제한 준수.
+- W2 GH-101 integration/management/{server.mjs,server.test.mjs}, client/management/{inventory.ts,reportWatchAudit.ts,reportWatchAudit.test.ts}. 보호된 HTTP 라우트. 쿼리 검증은 레지스트리에 위임한다. 어댑터에서 DTO·조건·시간·단계별 actor와 sequence·동일 작업 동일 단계 중복·페이지 크기 검증. 기존 권한 실패 처리 유지. 서버 및 어댑터 테스트.
+- W3 GH-100 client/src/components/management/{contracts.ts,ManagementShell.tsx,ReportWatchAudit.tsx,useReportWatchAudit.ts,reportWatchAudit.css}, client/tests/management/reportWatchAudit.test.ts. ManagementSession.reportWatchAuditSupported?:true, ReportWatchAuditQuery {operationId:string,state:ReportWatch['state']|null,cursor:string|null}, ReportWatchAuditItem, ReportWatchAuditPage, Inventory.listReportWatchAudit?(id:DeviceId,query:ReportWatchAuditQuery,request:LiveInventoryRequest & {readonly scopeRevision:ScopeRevision}):Promise<InventoryResult<ReportWatchAuditPage>>. 빈 operationId와 null 조건 생략. 지원되는 실제 관리자 상세에서만 별도 수동 펼침. 기기·등록 세대·제어 revision·scopeRevision 일치 확인, 불일치 시 결과 숨김·상세 갱신 안내. 시작은 '대기 시작'으로 표시, 최신 상태와 구분. 필터·초기화·합계·이전·다음·0건·오류·만료 첫 페이지 복귀, 닫기·조회조건 변경·계정 변경 시 이전 결과 제거, 늦은 권한 오류 처리. KLIC·390px. testid watch-audit-toggle, watch-audit-operation, watch-audit-state, watch-audit-apply, watch-audit-reset, watch-audit-row, watch-audit-next, watch-audit-prev, watch-audit-first.
+- W4 GH-101 integration/management/tests/acceptance/report_watch_audit.py. 새 setup.py 시험 환경에 서버 실행 중 --config server.json --chrome. 실제 OIDC·mTLS로 pc1 대기 시작·취소 10회 후 11번째 시작, 관리자 상세에서 21행·필터·이전·다음·초기화·조회자 403·익명 401·다른 기기 격리·390px 검증. 첫 페이지 상태에서 실제 보고 수락 후 이전 커서 만료·첫 페이지 복구 및 수신 확인. 기존 check.py 등 재사용. 합성 환경 밖 실행·원본 설정 변경·비밀 출력 금지.
+
+메인에서 실제 합성 OIDC 환경으로 별도 권한과 상태 전이 검증. GH-100 선병합, 기능 미지원 시 숨김.
+
+## 검토 반영
+
+재시작 후 이전 scopeRevision은 권한 실패 403이다. 새 세션 범위로 이전 커서를 제출하면 400 cursor-expired. scopeRevision 불일치는 기존 권한 오류 처리로 통일한다. 상세 갱신 안내는 id·generation·제어 revision 불일치에만 사용한다. W2는 GH-100 타입과 결합한 엄격한 타입 검사에 맞게 결과 분기를 분리한다.
