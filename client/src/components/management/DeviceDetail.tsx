@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { createRef, useId, useState } from "react";
 import type { ReactNode } from "react";
 import { OS_LABELS, REPORT_STATE_LABELS, VERSION_STATE_LABELS } from "./contracts.ts";
 import type { DeviceDetailProps, DeviceRecord, InventoryError, Observation, RecentReport, ReportedFeatureStatus } from "./contracts.ts";
@@ -7,6 +7,7 @@ import { PlatformChecks } from "./PlatformChecks.tsx";
 import { PolicyEvidencePanel } from "./PolicyEvidencePanel.tsx";
 import { ReportRecoveryEvidence } from "./ReportRecoveryEvidence.tsx";
 import { formatDeviceTags } from "./tags.ts";
+import { DetailNextStep } from "./DeviceGuidance.tsx";
 import "./detail.css";
 
 const missingLabels: Record<Extract<Observation<unknown>, { kind: "missing" }>["reason"], string> = {
@@ -194,6 +195,10 @@ function RecentReports({ reports, device }: { reports: readonly RecentReport[]; 
 export function DeviceDetail({
   id, detail, layout, onClose, onRetry, onRegisterHeading, assignmentEditor, assignmentReceipt,
 }: DeviceDetailProps) {
+  const reportHeading = createRef<HTMLHeadingElement>();
+  const versionHeading = createRef<HTMLHeadingElement>();
+  const featureHeading = createRef<HTMLHeadingElement>();
+  const policyHeading = createRef<HTMLHeadingElement>();
   const device = detail.kind === "ready" && detail.data.id === id ? detail.data : null;
   const error = detail.kind === "error" ? detail.error : null;
   const refreshing = device !== null && detail.kind === "ready" && detail.refreshing;
@@ -207,6 +212,8 @@ export function DeviceDetail({
   const historicalReport = delayed || longUnreported || ((reportSuspended || reportUncertain) && device?.lastReportAt != null);
   const reportAfterConfirmation = outage?.lastConfirmedAt != null && device?.lastReportAt != null
     && parseUtcTimestamp(device.lastReportAt) > parseUtcTimestamp(outage.lastConfirmedAt);
+  const featureHeadingLabel = pending && !reportSuspended && device?.lastReportAt != null
+    ? "최신 수신 보고의 기능 상태" : historicalReport ? "이전 보고의 기능 상태" : "보고된 기능 상태";
   const recentReports = device?.recentReports;
   const hasReportedFeatures = device?.capabilities.some(capability => capability.reportedStatus !== undefined);
   const classificationHistory = recentReports !== undefined || Boolean(device?.editVersion);
@@ -239,6 +246,14 @@ export function DeviceDetail({
       </header>
 
       <div className="mgmt-detail__body">
+        {device && !refreshing && (
+          <DetailNextStep device={device} targets={{
+            report: { heading: reportHeading, label: "설치 및 보고" },
+            version: device.versionTarget ? { heading: versionHeading, label: "버전 목표" } : null,
+            features: { heading: featureHeading, label: featureHeadingLabel },
+            policy: device.policyEvidence ? { heading: policyHeading, label: "정책 보고 근거" } : null,
+          }} />
+        )}
         {assignmentReceipt}
         {error && (
           <div className="mgmt-detail__notice">
@@ -297,7 +312,7 @@ export function DeviceDetail({
             ) : null}
 
             <section className="mgmt-detail__section">
-              <h3>설치 및 보고</h3>
+              <h3 ref={reportHeading} tabIndex={-1}>설치 및 보고</h3>
               <dl className="mgmt-detail__fields">
                 <dt>설치본 ID</dt><dd><code>{device.id}</code></dd>
                 <dt>{frozen ? "마지막 확인 상태" : "보고 상태"}</dt>
@@ -323,7 +338,7 @@ export function DeviceDetail({
 
             {device.versionTarget && (
               <section className="mgmt-detail__section" data-testid="detail-version-target">
-                <h3>버전 목표</h3>
+                <h3 ref={versionHeading} tabIndex={-1}>버전 목표</h3>
                 <dl className="mgmt-detail__fields">
                   <dt>목표 상태</dt><dd>{VERSION_STATE_LABELS[device.versionTarget.state]}</dd>
                   <dt>목표 버전</dt><dd>{device.versionTarget.target ?? "미지정"}</dd>
@@ -358,7 +373,7 @@ export function DeviceDetail({
             </section>
 
             <section className="mgmt-detail__section" data-testid="reported-features">
-              <h3>{pending && !reportSuspended && device.lastReportAt !== null ? "최신 수신 보고의 기능 상태" : historicalReport ? "이전 보고의 기능 상태" : "보고된 기능 상태"}</h3>
+              <h3 ref={featureHeading} tabIndex={-1}>{featureHeadingLabel}</h3>
               {device.capabilities.length ? (
                 <dl className="mgmt-detail__fields">
                   {device.capabilities.map(capability => (
@@ -392,7 +407,7 @@ export function DeviceDetail({
             </section>
 
             {!refreshing && device.policyEvidence && (
-              <PolicyEvidencePanel evidence={device.policyEvidence} Timestamp={Timestamp} />
+              <PolicyEvidencePanel evidence={device.policyEvidence} Timestamp={Timestamp} headingRef={policyHeading} />
             )}
 
             <InstallationEvidence

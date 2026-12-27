@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { build, createServer, type Plugin } from "vite";
+import { build, type Plugin } from "vite";
+import { createTestServer } from "./vite-test-cache.ts";
 import type * as View from "../src/components/ToolbarPreferences.tsx";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -34,7 +35,7 @@ const cases = [
 
 for (const fixture of cases) {
   test(`SSR toolbar preferences: ${fixture.profile}, flag=${fixture.enabled}, excluded=${fixture.excluded.join(",")}`, async () => {
-    const vite = await createServer({
+    const vite = await createTestServer({
       root,
       configFile: false,
       envFile: false,

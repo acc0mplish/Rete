@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createServer } from "vite";
+import { createTestServer } from "./vite-test-cache.ts";
 import type * as View from "../src/components/TabCloseDialog.tsx";
 import type { Session } from "../src/lib/store";
 
@@ -12,7 +12,7 @@ test("tab-close dialog shows the targeted connection and isolates modal keys", a
   const source = "/src/components/TabCloseDialog.tsx";
   const fixtureId = "\0tab-close-view-fixture";
   const imports = new Set(["../lib/actions", "../lib/api", "../lib/messages", "../lib/store", "../lib/tab-close"]);
-  const vite = await createServer({
+  const vite = await createTestServer({
     root: fileURLToPath(new URL("../", import.meta.url)),
     configFile: false,
     envFile: false,

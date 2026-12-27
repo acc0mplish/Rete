@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
+import { createTestServer } from "./vite-test-cache.ts";
 import type * as TabClose from "../src/lib/tab-close";
 import type { Session } from "../src/lib/store";
 
@@ -53,7 +53,7 @@ test("tab close uses the current session object and the existing close action", 
   globals.__reteTabCloseMocks = mocks;
   t.after(() => { delete globals.__reteTabCloseMocks; });
 
-  const vite = await createServer({
+  const vite = await createTestServer({
     root,
     configFile: false,
     envFile: false,

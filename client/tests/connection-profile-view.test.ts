@@ -4,15 +4,16 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { build, createServer, type ViteDevServer } from "vite";
+import { build } from "vite";
+import { createTestServer } from "./vite-test-cache.ts";
 import type * as View from "../src/components/ConnectionProfile.tsx";
 import type { QualitySettings, SavedDevice } from "../src/lib/api.ts";
 
-let vite: ViteDevServer | undefined;
+let vite: Awaited<ReturnType<typeof createTestServer>> | undefined;
 let view: typeof View;
 
 before(async () => {
-  vite = await createServer({
+  vite = await createTestServer({
     root: fileURLToPath(new URL("../", import.meta.url)),
     configFile: false,
     plugins: [react()],

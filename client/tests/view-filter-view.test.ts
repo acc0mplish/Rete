@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
-import { build, createServer, type Plugin } from "vite";
+import { build, type Plugin } from "vite";
+import { createTestServer } from "./vite-test-cache.ts";
 import type * as View from "../src/components/ViewFilter.tsx";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -30,7 +31,7 @@ const fixtures = [
 ];
 
 function viewServer(fixture: typeof fixtures[number], plugins: Plugin[] = []) {
-  return createServer({
+  return createTestServer({
     root,
     configFile: false,
     envFile: false,

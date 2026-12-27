@@ -4,17 +4,17 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createServer, type ViteDevServer } from "vite";
+import { createTestServer } from "./vite-test-cache.ts";
 import type Picker from "../src/components/ShortcutPresetPicker.tsx";
 import type { Lang } from "../src/lib/i18n.ts";
 import type { ShortcutMode } from "../src/lib/keyboard-lock.ts";
 
-let vite: ViteDevServer | undefined;
+let vite: Awaited<ReturnType<typeof createTestServer>> | undefined;
 let ShortcutPresetPicker: typeof Picker;
 let setLang: (lang: Lang) => void;
 
 before(async () => {
-  vite = await createServer({
+  vite = await createTestServer({
     root: fileURLToPath(new URL("../", import.meta.url)),
     configFile: false,
     plugins: [

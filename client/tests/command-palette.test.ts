@@ -4,11 +4,11 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createServer, type ViteDevServer } from "vite";
+import { createTestServer } from "./vite-test-cache.ts";
 import type * as View from "../src/components/CommandPalette.tsx";
 import type { PaletteAction } from "../src/lib/palette-actions.ts";
 
-let vite: ViteDevServer | undefined;
+let vite: Awaited<ReturnType<typeof createTestServer>> | undefined;
 let view: typeof View;
 
 const action = { id: "device", kind: "device", label: "Desk", hint: "123", server: "relay", code: "123" } satisfies PaletteAction;
@@ -17,7 +17,7 @@ const down = { type: "keydown", repeat: false, isComposing: false, keyCode: 13 }
 const up = { ...down, type: "keyup" };
 
 before(async () => {
-  vite = await createServer({
+  vite = await createTestServer({
     root: fileURLToPath(new URL("../", import.meta.url)),
     configFile: false,
     plugins: [react()],

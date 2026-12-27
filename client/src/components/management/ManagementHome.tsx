@@ -8,6 +8,7 @@ import { SiteDiagnostics } from "./SiteDiagnostics.tsx";
 import { FeatureFilter, FeatureReport } from "./FeatureFilter.tsx";
 import { ReportModeFilter } from "./ReportModeFilter.tsx";
 import { PolicyReportFilter } from "./PolicyReportFilter.tsx";
+import { DeviceNextStep } from "./DeviceGuidance.tsx";
 import "./list.css";
 
 const numbers = new Intl.NumberFormat("ko-KR");
@@ -127,8 +128,11 @@ function Summary({ data, filters, onFiltersChange }: {
   );
 }
 
-function DeviceTable({ data, filters, selection, activeDeviceId, onOpenDevice, onRegisterRow, onFiltersChange }: {
+function DeviceTable({ data, filters, selection, activeDeviceId, onOpenDevice, onRegisterRow, onFiltersChange,
+  showGuidance, policyAvailable }: {
   readonly data: ClientPage;
+  readonly showGuidance: boolean;
+  readonly policyAvailable?: boolean;
 } & Pick<ManagementHomeProps, "filters" | "selection" | "activeDeviceId" | "onOpenDevice" |
   "onRegisterRow" | "onFiltersChange">) {
   const selected = pageSelection(data.items, selection.ids);
@@ -195,6 +199,11 @@ function DeviceTable({ data, filters, selection, activeDeviceId, onOpenDevice, o
                     </span>
                   )}
                   {data.featureFilters && <FeatureReport report={row.featureReport} feature={filters.feature} />}
+                  {showGuidance && (
+                    <DeviceNextStep row={row} outage={outageForSite(data.collection, row.site)}
+                      selectedFeature={data.featureFilters === true ? filters.feature : null}
+                      selectedPolicy={policyAvailable ? filters.policyReport : null} />
+                  )}
                   <span className="rm-list-secondary rm-list-compact-version">보고 버전 · {row.version}</span>
                   <span className="rm-list-secondary rm-device-tags" data-testid="device-tags">태그 · {formatDeviceTags(row.tags)}</span>
                 </div>
@@ -418,7 +427,7 @@ function ClientList(props: HomeProps) {
           </div>
           <SelectionActions selection={selection} resultTotal={data.total} totalSelected={totalSelected} />
           {props.assignmentEditor}
-          {data.items.length > 0 ? <DeviceTable {...props} data={data} /> : (
+          {data.items.length > 0 ? <DeviceTable {...props} data={data} showGuidance={page.kind === "ready" && !page.refreshing} /> : (
             <div className="rm-list-message">
               <strong>{filtering ? "조건에 맞는 클라이언트가 없습니다" : "등록된 클라이언트가 없습니다"}</strong>
               <p>{filtering ? "검색어나 필터를 바꿔 다시 확인하세요." : "조직 관리자에게 클라이언트 등록 절차를 문의하세요."}</p>

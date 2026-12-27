@@ -4,18 +4,19 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { build, createServer, type ViteDevServer } from "vite";
+import { build } from "vite";
+import { createTestServer } from "./vite-test-cache.ts";
 import type * as View from "../src/components/HomeQuickTools.tsx";
 import type * as I18n from "../src/lib/i18n.ts";
 import type { HomeToolContext } from "../src/lib/home-tools.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-let vite: ViteDevServer | undefined;
+let vite: Awaited<ReturnType<typeof createTestServer>> | undefined;
 let view: typeof View;
 let i18n: typeof I18n;
 
 before(async () => {
-  vite = await createServer({
+  vite = await createTestServer({
     root,
     configFile: false,
     envFile: false,

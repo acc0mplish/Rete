@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { ComponentType } from "react";
+import type { ComponentType, Ref } from "react";
 import type { PolicyAction, PolicyEvidence, PolicyModule } from "./contracts.ts";
 
 const modules: readonly { id: PolicyModule; label: string }[] = [
@@ -13,8 +13,9 @@ const actionLabels: Record<PolicyAction, string> = {
   deny: "거부",
 };
 
-export function PolicyEvidencePanel({ evidence, Timestamp }: {
+export function PolicyEvidencePanel({ evidence, Timestamp, headingRef }: {
   evidence: PolicyEvidence;
+  headingRef?: Ref<HTMLHeadingElement>;
   Timestamp: ComponentType<{ value: string }>;
 }) {
   const headingId = useId();
@@ -22,7 +23,7 @@ export function PolicyEvidencePanel({ evidence, Timestamp }: {
   return (
     <section className="mgmt-detail__section mgmt-detail__policy-evidence"
       data-testid="policy-evidence" aria-labelledby={headingId}>
-      <h3 id={headingId}>정책 보고 근거</h3>
+      <h3 id={headingId} ref={headingRef} tabIndex={headingRef ? -1 : undefined}>정책 보고 근거</h3>
       <p className="mgmt-detail__muted">
         기기가 보고한 설정입니다. 실제 정책 집행이나 기능 실행 권한을 보장하지 않습니다.
       </p>
