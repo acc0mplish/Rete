@@ -4,12 +4,13 @@ import { createServer } from 'node:https';
 import { pathToFileURL } from 'node:url';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
 import {
-  assignmentBody, assignmentOperationId, fail, headers, json, rejectRequest, reportBody,
-  RequestError, serveStatic, target, validClientQuery, validOperationId,
+  assignmentBody, assignmentOperationId, decodeSiteId, fail, headers, json, rejectRequest, reportBody,
+  RequestError, serveStatic, siteReviewBody, target, validClientQuery, validOperationId,
 } from './server/http.mjs';
 
 const API = '/api/management';
 const RECEIPTS = `${API}/assignment-receipts/`;
+const SITE_REVIEWS = `${API}/site-reviews/`;
 const AUTH_ROUTES = new Map([
   ['/auth/login', 'GET'],
   ['/auth/callback', 'GET'],
@@ -80,6 +81,22 @@ function authorizedMember(auth, registry, req, admin = false) {
 
 function browserRoutes(auth, registry, ui, origin) {
   return async (req, res, { path, params }) => {
+    if (path.startsWith(SITE_REVIEWS) && (req.method === 'GET' || req.method === 'POST')) {
+      if (req.url !== path) return rejectRequest(res, 400, 'invalid-query');
+      const siteId = decodeSiteId(path.slice(SITE_REVIEWS.length));
+      if (siteId === null) return rejectRequest(res, 404, 'not-found');
+      if (req.method === 'GET') {
+        if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
+        const member = authorizedMember(auth, registry, req, true);
+        return json(res, 200, registry.siteReview(member, siteId));
+      }
+      const origins = req.headersDistinct.origin;
+      if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
+      authorizedMember(auth, registry, req, true);
+      const body = await siteReviewBody(req);
+      const member = authorizedMember(auth, registry, req, true);
+      return json(res, 200, registry.reviewSite(member, siteId, body));
+    }
     if (req.method === 'POST' && path === `${API}/assignments`) {
       if (params.size || req.url !== path) return rejectRequest(res, 400, 'invalid-assignment');
       const origins = req.headersDistinct.origin;

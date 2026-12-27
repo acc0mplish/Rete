@@ -1,0 +1,138 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { fail } from './validation.mjs'
+
+const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const stale = () => fail(409, 'stale-review')
+const delayedStates = new Set(['delayed', 'long-unreported', 'never-reported'])
+
+export function reconcileReviews(db, sites, outages) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS site_review_outage (
+      site TEXT PRIMARY KEY,
+      active INTEGER NOT NULL CHECK (active IN (0, 1)),
+      last_confirmed_at TEXT,
+      generation TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS site_review (
+      site TEXT NOT NULL,
+      basis TEXT NOT NULL,
+      acknowledged_by TEXT NOT NULL,
+      acknowledged_actor TEXT NOT NULL,
+      acknowledged_at TEXT NOT NULL,
+      owner TEXT,
+      owner_actor TEXT,
+      claimed_at TEXT,
+      PRIMARY KEY (site, basis)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS site_review_audit (
+      site TEXT NOT NULL,
+      basis TEXT NOT NULL,
+      action TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      actor_hash TEXT NOT NULL,
+      received_at TEXT NOT NULL,
+      PRIMARY KEY (site, basis, action)
+    ) STRICT;
+  `)
+  const remove = db.prepare('DELETE FROM site_review_outage WHERE site = ?')
+  for (const { site } of db.prepare('SELECT site FROM site_review_outage').all()) {
+    if (!sites.has(site)) remove.run(site)
+  }
+  const save = db.prepare(`
+    INSERT INTO site_review_outage VALUES (?, ?, ?, ?)
+    ON CONFLICT(site) DO UPDATE SET active = excluded.active,
+      last_confirmed_at = excluded.last_confirmed_at, generation = excluded.generation
+    WHERE active <> excluded.active OR last_confirmed_at IS NOT excluded.last_confirmed_at
+  `)
+  for (const site of sites.keys()) {
+    const outage = outages.get(site)
+    save.run(site, Number(outages.has(site)), outage?.lastConfirmedAt ?? null, randomUUID())
+  }
+}
+
+function validateBody(body) {
+  if (!body || typeof body !== 'object' ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(body)) ||
+      Reflect.ownKeys(body).length !== 2 ||
+      !Object.hasOwn(body, 'action') || !Object.hasOwn(body, 'revision') ||
+      !['acknowledge', 'claim'].includes(body.action) ||
+      typeof body.revision !== 'string' || body.revision.length !== 64 ||
+      !/^[0-9a-f]{64}$/.test(body.revision)) fail(400, 'invalid-review')
+}
+
+export function createReviews(db, reportState) {
+  const installations = db.prepare(`
+    SELECT installation.*, assignment.binding
+    FROM assignment JOIN installation USING (id, generation)
+    WHERE assignment.site = ? AND installation.active = 1
+    ORDER BY installation.id
+  `)
+  const findOutage = db.prepare('SELECT * FROM site_review_outage WHERE site = ?')
+  const find = db.prepare('SELECT * FROM site_review WHERE site = ? AND basis = ?')
+  const acknowledge = db.prepare(`
+    INSERT INTO site_review (site, basis, acknowledged_by, acknowledged_actor, acknowledged_at)
+    VALUES (?, ?, ?, ?, ?)
+  `)
+  const claim = db.prepare(`
+    UPDATE site_review SET owner = ?, owner_actor = ?, claimed_at = ? WHERE site = ? AND basis = ?
+  `)
+  const audit = db.prepare('INSERT INTO site_review_audit VALUES (?, ?, ?, ?, ?, ?)')
+
+  function diagnostic({ admin, allowed }, siteId, asOf) {
+    if (!admin) fail(403, 'forbidden')
+    if (!allowed.has(siteId)) fail(404, 'not-found')
+    const declaration = findOutage.get(siteId)
+    const outage = declaration?.active ? { lastConfirmedAt: declaration.last_confirmed_at } : null
+    const affected = []
+    for (const installation of installations.all(siteId)) {
+      const state = reportState(installation, asOf, outage)
+      if (!outage && !delayedStates.has(state)) continue
+      const { id, binding, sequence } = installation
+      affected.push(outage ? [id, binding, state] : [id, binding, state, sequence])
+    }
+    if (!affected.length) fail(404, 'not-found')
+    const cause = outage ? 'collection-outage' : 'report-delay'
+    const basis = hash([siteId, cause, declaration?.generation, outage?.lastConfirmedAt, affected])
+    return { siteId, cause, affected: affected.length, basis }
+  }
+
+  function project({ siteId, cause, affected, basis }, saved) {
+    return {
+      siteId, cause, affected,
+      revision: hash([basis, saved?.owner_actor ? 2 : saved ? 1 : 0]),
+      acknowledgedBy: saved?.acknowledged_by ?? null,
+      acknowledgedAt: saved?.acknowledged_at ?? null,
+      owner: saved?.owner ?? null,
+      claimedAt: saved?.claimed_at ?? null,
+    }
+  }
+
+  return {
+    read(scope, siteId) {
+      const current = diagnostic(scope, siteId, new Date().toISOString())
+      return project(current, find.get(siteId, current.basis))
+    },
+    write(scope, siteId, body) {
+      const now = new Date().toISOString()
+      const current = diagnostic(scope, siteId, now)
+      const { basis } = current
+      validateBody(body)
+      const saved = find.get(siteId, basis)
+      const dto = project(current, saved)
+      if (body.revision !== dto.revision) stale()
+      const { issuer, subject, id } = scope.configured
+      const actor = hash([issuer, subject, id])
+      if (body.action === 'acknowledge') {
+        if (saved?.acknowledged_actor === actor) return dto
+        if (saved) stale()
+        acknowledge.run(siteId, basis, id, actor, now)
+      } else {
+        if (saved?.owner_actor === actor) return dto
+        if (!saved || saved.owner_actor !== null) stale()
+        claim.run(id, actor, now, siteId, basis)
+      }
+      audit.run(siteId, basis, body.action, id, actor, now)
+      return project(current, find.get(siteId, basis))
+    },
+  }
+}

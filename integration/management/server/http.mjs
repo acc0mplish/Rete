@@ -173,6 +173,32 @@ export async function assignmentBody(req) {
   return readJson(req, 32 * 1024, 'invalid-assignment');
 }
 
+export function decodeSiteId(segment) {
+  if (!/^[A-Za-z0-9_-]+$/.test(segment)) return null;
+  const bytes = Buffer.from(segment, 'base64url');
+  if (bytes.toString('base64url') !== segment) return null;
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+export async function siteReviewBody(req) {
+  if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
+    throw new RequestError(415, 'unsupported-media-type');
+  }
+  const body = await readJson(req, BODY_LIMIT, 'invalid-review');
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).length !== 2 ||
+      (body.action !== 'acknowledge' && body.action !== 'claim') ||
+      typeof body.revision !== 'string' || body.revision.length !== 64 ||
+      !/^[0-9a-f]{64}$/.test(body.revision)) {
+    throw new RequestError(400, 'invalid-review');
+  }
+  return body;
+}
+
 export function validOperationId(value) {
   return typeof value === 'string' &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);

@@ -5,6 +5,7 @@ import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
 import { reconcileReceipts } from './registry/receipts.mjs'
 import { createReports, reconcileReports } from './registry/reports.mjs'
+import { createReviews, reconcileReviews } from './registry/reviews.mjs'
 import { fail, isDeviceId, validateReport, validPlannedAssets, validVersionTargets } from './registry/validation.mjs'
 import { projectVersionTarget } from './registry/versions.mjs'
 
@@ -27,7 +28,7 @@ function transaction(db, operation, begin = 'BEGIN IMMEDIATE') {
   }
 }
 
-function reconcile(db, config) {
+function reconcile(db, config, sites, outages) {
   transaction(db, () => {
     db.exec(`
       CREATE TABLE IF NOT EXISTS organization (
@@ -101,20 +102,23 @@ function reconcile(db, config) {
     reconcileAssignments(db, config.devices)
     reconcileReceipts(db)
     reconcileReports(db)
+    reconcileReviews(db, sites, outages)
   })
 }
 
-function deviceRow(device, site, saved, asOf, outage, versionTargets) {
+function reportState(saved, asOf, outage) {
   const cutoff = outage ? outage.lastConfirmedAt : asOf
-  let reportState = 'never-reported'
   if (outage && (cutoff === null || saved.received_at === null || saved.received_at > cutoff)) {
-    reportState = 'pending'
-  } else if (saved.received_at !== null) {
-    const age = Date.parse(cutoff) - Date.parse(saved.received_at)
-    if (age <= 180_000) reportState = 'normal'
-    else if (age <= 900_000) reportState = 'delayed'
-    else reportState = 'long-unreported'
+    return 'pending'
   }
+  if (saved.received_at === null) return 'never-reported'
+  const age = Date.parse(cutoff) - Date.parse(saved.received_at)
+  if (age <= 180_000) return 'normal'
+  if (age <= 900_000) return 'delayed'
+  return 'long-unreported'
+}
+
+function deviceRow(device, site, saved, asOf, outage, versionTargets) {
   const row = {
     id: device.id,
     name: device.name,
@@ -122,7 +126,7 @@ function deviceRow(device, site, saved, asOf, outage, versionTargets) {
     os: saved.os ?? 'unknown',
     version: saved.version ?? '미보고',
     lastReportAt: saved.received_at,
-    reportState,
+    reportState: reportState(saved, asOf, outage),
   }
   if (versionTargets) row.versionTarget = projectVersionTarget(row, versionTargets)
   return row
@@ -145,7 +149,8 @@ export function createRegistry(config) {
   const startup = randomBytes(32).toString('hex')
   const db = new DatabaseSync(config.db)
   try {
-    reconcile(db, config)
+    reconcile(db, config, sites, outages)
+    const reviews = createReviews(db, reportState)
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
     const assignments = createAssignments(db, startup, devices, findActive)
     const reports = createReports(db)
@@ -231,6 +236,12 @@ export function createRegistry(config) {
       },
       receipt(member, operationId) {
         return transaction(db, () => assignments.receipt(scope(member), operationId), 'BEGIN')
+      },
+      siteReview(member, siteId) {
+        return transaction(db, () => reviews.read(scope(member), siteId), 'BEGIN')
+      },
+      reviewSite(member, siteId, body) {
+        return transaction(db, () => reviews.write(scope(member), siteId, body))
       },
       report(fingerprint, body) {
         validateReport(body)

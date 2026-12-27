@@ -1,0 +1,174 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import test from 'node:test'
+import { createRegistry } from './registry.mjs'
+
+const admin = { id: 'admin', role: 'admin', label: 'Admin', issuer: 'issuer', subject: 'admin', sites: [] }
+const other = { ...admin, id: 'other', subject: 'other' }
+const viewer = { ...admin, id: 'viewer', subject: 'viewer', role: 'viewer', sites: ['a'] }
+const devices = ['1', '2'].map(id => (
+  { id: `pc${id}`, name: `PC ${id}`, site: 'a', generation: 1, fingerprint: id.repeat(64) }
+))
+const sites = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }]
+const outage = [{ site: 'a', lastConfirmedAt: null }]
+const stale = { status: 409, code: 'stale-review' }
+const missing = { status: 404, code: 'not-found' }
+
+function fixture(t) {
+  const directory = mkdtempSync(join(tmpdir(), 'rete-reviews-'))
+  const db = join(directory, 'fleet.sqlite')
+  const openRegistries = []
+  t.after(() => {
+    for (const registry of openRegistries) registry.close()
+    rmSync(directory, { recursive: true, force: true })
+  })
+  return {
+    open(overrides) {
+      const registry = createRegistry({
+        db, organization: { id: 'org', label: 'Org' },
+        members: [admin, other, viewer], devices, sites, ...overrides,
+      })
+      openRegistries.push(registry)
+      return registry
+    },
+    inspect(operation) {
+      const connection = new DatabaseSync(db)
+      try {
+        return operation(connection)
+      } finally {
+        connection.close()
+      }
+    },
+  }
+}
+
+const read = registry => registry.siteReview(admin, 'a')
+const write = (registry, member, action, { revision }) =>
+  registry.reviewSite(member, 'a', { action, revision })
+
+function report(registry, { id, generation, fingerprint }, sequence) {
+  registry.report(fingerprint, { id, generation, sequence, os: 'linux', version: '1.0.0' })
+}
+
+test('admin reviews the full current diagnosis with raw DTOs and strict write validation', t => {
+  const registry = fixture(t).open()
+  const initial = read(registry)
+  assert.match(initial.revision, /^[0-9a-f]{64}$/)
+  assert.deepEqual(initial, {
+    siteId: 'a', cause: 'report-delay', affected: 2, revision: initial.revision,
+    acknowledgedBy: null, acknowledgedAt: null, owner: null, claimedAt: null,
+  })
+  assert.throws(() => registry.siteReview(null, 'a'), { status: 401, code: 'unauthenticated' })
+  assert.throws(() => registry.siteReview({ ...admin, subject: viewer.subject }, 'a'),
+    { status: 403, code: 'no-membership' })
+  for (const site of ['a', 'absent']) {
+    assert.throws(() => registry.siteReview({ ...viewer, role: 'admin' }, site),
+      { status: 403, code: 'forbidden' })
+    assert.throws(() => registry.reviewSite(viewer, site, {}), { status: 403, code: 'forbidden' })
+  }
+  assert.throws(() => registry.siteReview(admin, 'absent'), missing)
+  assert.throws(() => registry.siteReview(admin, 'b'), missing)
+  assert.throws(() => registry.reviewSite(admin, 'a',
+    { action: 'claim', revision: initial.revision, owner: other.id }), { status: 400, code: 'invalid-review' })
+  assert.throws(() => write(registry, admin, 'claim', initial), stale)
+  report(registry, devices[0], 1)
+  const one = read(registry)
+  assert.equal(one.affected, 1)
+  assert.throws(() => write(registry, admin, 'acknowledge', initial), stale)
+  report(registry, devices[0], 2)
+  const { id, editVersion } = registry.detail(admin, devices[1].id).device
+  registry.assign(admin, { targets: [{ id, editVersion }], changes: { group: 'Support' } })
+  assert.deepEqual(read(registry), one)
+  report(registry, devices[1], 1)
+  assert.throws(() => write(registry, admin, 'acknowledge', one), missing)
+  assert.throws(() => read(registry), missing)
+})
+
+test('same revision allows one claimant across connections and current retries are idempotent', async t => {
+  const fleet = fixture(t)
+  const first = fleet.open()
+  const second = fleet.open()
+  const initial = read(first)
+  const checked = write(first, admin, 'acknowledge', initial)
+  assert.notEqual(checked.revision, initial.revision)
+  assert.equal(checked.acknowledgedBy, admin.id)
+  assert.equal(new Date(checked.acknowledgedAt).toISOString(), checked.acknowledgedAt)
+  assert.throws(() => write(second, other, 'acknowledge', checked), stale)
+  assert.deepEqual(write(second, admin, 'acknowledge', checked), checked)
+  const results = await Promise.allSettled([
+    Promise.resolve().then(() => write(first, other, 'claim', checked)),
+    Promise.resolve().then(() => write(second, admin, 'claim', checked)),
+  ])
+  const [winner, loser] = results
+  assert.equal(winner.status, 'fulfilled')
+  assert.equal(loser.status, 'rejected')
+  assert.equal(loser.reason.code, stale.code)
+  const claimed = winner.value
+  assert.equal(claimed.owner, other.id)
+  assert.equal(new Date(claimed.claimedAt).toISOString(), claimed.claimedAt)
+  assert.equal(claimed.acknowledgedAt, checked.acknowledgedAt)
+  assert.notEqual(claimed.revision, checked.revision)
+  const restarted = fleet.open()
+  assert.deepEqual(read(restarted), claimed)
+  assert.deepEqual(write(restarted, other, 'claim', claimed), claimed)
+  assert.deepEqual(write(restarted, admin, 'acknowledge', claimed), claimed)
+  assert.throws(() => write(restarted, admin, 'claim', claimed), stale)
+  assert.equal(fleet.inspect(db => db.prepare('SELECT count(*) AS n FROM site_review_audit').get().n), 2)
+
+  const replacement = { ...admin, issuer: 'new-issuer' }
+  const ownerReplacement = { ...other, subject: 'new-subject' }
+  const changed = fleet.open({ members: [replacement, ownerReplacement] })
+  assert.throws(() => write(changed, replacement, 'acknowledge', claimed), stale)
+  assert.throws(() => write(changed, ownerReplacement, 'claim', claimed), stale)
+})
+
+test('outage transitions and rebinding prevent old acknowledgements from returning', t => {
+  const fleet = fixture(t)
+  const open = overrides => fleet.open({ collectionOutages: outage, ...overrides })
+  const first = open()
+  const checked = write(first, admin, 'acknowledge', read(first))
+  assert.equal(checked.cause, 'collection-outage')
+  assert.equal(checked.affected, 2)
+  assert.deepEqual(read(open()), checked)
+  fleet.open()
+  const redeclared = open()
+  assert.equal(read(redeclared).acknowledgedBy, null)
+  assert.throws(() => write(redeclared, admin, 'claim', checked), stale)
+
+  const confirmed = open({ collectionOutages: [{ site: 'a', lastConfirmedAt: '2020-01-01T00:00:00.000Z' }] })
+  const confirmedCheck = write(confirmed, admin, 'acknowledge', read(confirmed))
+  const beforeMove = open()
+  assert.equal(read(beforeMove).acknowledgedBy, null)
+  assert.notEqual(read(beforeMove).revision, confirmedCheck.revision)
+  const moved = [{ ...devices[0], site: 'b' }, devices[1]]
+  const before = write(beforeMove, admin, 'acknowledge', read(beforeMove))
+  open({ devices: moved })
+  const returned = open()
+  assert.equal(read(returned).acknowledgedBy, null)
+  assert.throws(() => write(returned, admin, 'claim', before), stale)
+  const beforeRegistration = write(returned, admin, 'acknowledge', read(returned))
+  const registered = [{ ...devices[0], generation: 2, fingerprint: '3'.repeat(64) }, devices[1]]
+  const rebound = open({ devices: registered })
+  assert.equal(read(rebound).acknowledgedBy, null)
+  assert.throws(() => write(rebound, admin, 'claim', beforeRegistration), stale)
+})
+
+test('audit failure rolls back the acknowledgement and claim', t => {
+  const fleet = fixture(t)
+  const registry = fleet.open()
+  let current = read(registry)
+  for (const action of ['acknowledge', 'claim']) {
+    fleet.inspect(db => db.exec(`
+      CREATE TRIGGER fail_audit BEFORE INSERT ON site_review_audit
+      BEGIN SELECT RAISE(ABORT, 'test audit failure'); END;
+    `))
+    assert.throws(() => write(registry, admin, action, current), /test audit failure/)
+    assert.deepEqual(read(registry), current)
+    fleet.inspect(db => db.exec('DROP TRIGGER fail_audit'))
+    current = write(registry, admin, action, current)
+  }
+  assert.equal(current.owner, admin.id)
+})

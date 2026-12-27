@@ -241,3 +241,79 @@ test("logout uses a same-origin POST and only confirms HTTP 204", async t => {
   fetch.mock.mockImplementation(async () => { throw new TypeError("network error"); });
   await assert.rejects(postLogout(), { name: "TypeError", message: "network error" });
 });
+
+const siteReview = {
+  siteId: "서울/+?🏢", cause: "report-delay", affected: 2, revision: "a".repeat(64),
+  acknowledgedBy: null, acknowledgedAt: null, owner: null, claimedAt: null,
+};
+
+test("site review GET and POST use canonical scoped URLs and validate success", async t => {
+  let payload: unknown = siteReview;
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _init: RequestInit) =>
+    Response.json(payload));
+  const body = { action: "acknowledge", revision: siteReview.revision } as const;
+
+  assert.deepEqual(await inventory.getSiteReview!(siteReview.siteId, request), { ok: true, data: siteReview });
+  payload = {
+    ...siteReview, revision: "b".repeat(64), acknowledgedBy: "member1", acknowledgedAt: "2026-12-27T00:00:00Z",
+  };
+  assert.deepEqual(await inventory.reviewSite!(siteReview.siteId, body, request), { ok: true, data: payload });
+  for (const [index, { arguments: [url, init] }] of fetch.mock.calls.entries()) {
+    assert.equal(url, "/api/management/site-reviews/7ISc7Jq4Lys_8J-Pog");
+    const { headers, ...options } = init;
+    assert.deepEqual(Object.fromEntries(new Headers(headers)), {
+      accept: "application/json", "x-rete-scope-revision": request.scopeRevision,
+      ...(index === 1 ? { "content-type": "application/json" } : {}),
+    });
+    assert.deepEqual(options, {
+      ...fetchOptions, signal: request.signal,
+      ...(index === 1 ? { method: "POST", referrerPolicy: "strict-origin", body: JSON.stringify(body) } : {}),
+    });
+  }
+
+  for (const invalid of [null, { ...siteReview, siteId: "other" }, { ...siteReview, affected: 0 },
+    { ...siteReview, owner: "member1" }, { ...siteReview, revision: "A".repeat(64) }]) {
+    payload = invalid;
+    assert.deepEqual(await inventory.getSiteReview!(siteReview.siteId, request), unavailable);
+  }
+  const calls = fetch.mock.callCount();
+  for (const id of ["", "\ud800"]) assert.deepEqual(await inventory.getSiteReview!(id, request), notFound);
+  assert.equal(fetch.mock.callCount(), calls);
+});
+
+test("site review failures settle from headers and POST is never retried", async t => {
+  let status = 401;
+  let cancelled = 0;
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response(
+    new ReadableStream({ cancel() { cancelled++; } }), { status },
+  ));
+  const body = { action: "claim", revision: siteReview.revision } as const;
+  const failures = [
+    [401, { ok: false, error: { status: 401, code: "unauthenticated" } }],
+    [403, forbidden], [404, notFound],
+    [409, { ok: false, error: { status: 409, code: "stale-review" } }],
+    [503, unavailable],
+  ] as const;
+  for (const [failure, expected] of failures) {
+    status = failure;
+    assert.deepEqual(await inventory.reviewSite!(siteReview.siteId, body, request), expected);
+    assert.deepEqual(await inventory.getSiteReview!(siteReview.siteId, request), expected);
+  }
+  assert.equal(cancelled, failures.length * 2);
+  fetch.mock.mockImplementation(async () => { throw new TypeError("connection lost"); });
+  assert.deepEqual(await inventory.reviewSite!(siteReview.siteId, body, request), unavailable);
+  assert.equal(fetch.mock.callCount(), failures.length * 2 + 1);
+});
+
+test("site review discards success when the request is aborted during body receipt", async t => {
+  const controller = new AbortController();
+  const response = new Response();
+  t.mock.method(response, "json", async () => {
+    controller.abort();
+    return siteReview;
+  });
+  t.mock.method(globalThis, "fetch", async () => response);
+  await assert.rejects(inventory.getSiteReview!(siteReview.siteId, {
+    ...request, signal: controller.signal,
+  }), { name: "AbortError" });
+});

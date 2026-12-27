@@ -402,3 +402,99 @@ test('assignment HTTPS route validates origin, media, size and session after bod
     targets: [{ id: 'pc1', generation: config.devices[0].generation, outcome: 'updated' }],
   });
 });
+
+test('site review HTTPS routes require canonical IDs and scoped administrator access', async t => {
+  const { config, dir, browserPort, reportPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, role: 'admin', id: 'm2' };
+  const siteId = '서울/+?🏢';
+  const review = {
+    siteId, cause: 'report-delay', affected: 2, revision: 'a'.repeat(64),
+    acknowledgedBy: null, acknowledgedAt: null, owner: null, claimedAt: null,
+  };
+  const calls = [];
+  let remaining = Infinity;
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member(req) {
+        if (req.headers.cookie === 'test=viewer') return viewer;
+        if (req.headers.cookie === 'test=admin' && remaining-- > 0) return admin;
+        return null;
+      },
+    }),
+    createRegistry: () => ({
+      me: member => ({ scopeRevision: 'scope', permissions: { organization: member === admin } }),
+      siteReview(member, id) {
+        calls.push([member, id]);
+        if (id !== siteId) throw Object.assign(new Error(), { status: 404 });
+        return review;
+      },
+      reviewSite(member, id, body) {
+        calls.push([member, id, body]);
+        if (body.revision !== review.revision) {
+          throw Object.assign(new Error(), { status: 409, code: 'stale-review' });
+        }
+        return { ...review, revision: 'b'.repeat(64), acknowledgedBy: member.id,
+          acknowledgedAt: '2026-12-27T00:00:00.000Z' };
+      },
+      close() {},
+    }),
+  });
+  t.after(() => server.close());
+  const ca = await readFile(config.tls.deviceCa);
+  const prefix = API + '/site-reviews/';
+  const segment = '7ISc7Jq4Lys_8J-Pog';
+  const path = prefix + segment;
+  const options = { port: browserPort, ca, servername: 'console.localhost' };
+  const scoped = {
+    Host: `console.localhost:${browserPort}`, Cookie: 'test=admin', 'X-Rete-Scope-Revision': 'scope',
+  };
+  const get = (url = path, headers = {}) =>
+    exchange({ ...options, path: url, headers: { ...scoped, ...headers } });
+  const action = { action: 'acknowledge', revision: review.revision };
+  const send = (headers = {}, data = JSON.stringify(action), url = path) => exchange({
+    ...options, path: url, method: 'POST',
+    headers: { ...scoped, Origin: config.origin, 'Content-Type': 'application/json', ...headers },
+  }, data);
+
+  for (const invalid of ['', segment + '=', segment.slice(0, -1) + 'h', '_w', '%37' + segment.slice(1)]) {
+    expectError(await get(prefix + invalid), 404, 'not-found');
+  }
+  expectError(await get(path + '?'), 400, 'invalid-query');
+  expectError(await send({}, undefined, path + '?site=x'), 400, 'invalid-query');
+  expectError(await get(path, { Cookie: 'test=invalid' }), 401, 'unauthenticated');
+  expectError(await get(path, { Cookie: 'test=viewer' }), 403, 'forbidden');
+  expectError(await get(path, { 'X-Rete-Scope-Revision': 'stale' }), 403, 'forbidden');
+  expectError(await send({ Host: `localhost:${browserPort}` }), 403, 'forbidden');
+  expectError(await send({ Cookie: 'test=viewer' }), 403, 'forbidden');
+  expectError(await send({ Origin: 'https://localhost:9443' }), 403, 'forbidden');
+  expectError(await send({ Origin: [config.origin, config.origin] }), 403, 'forbidden');
+  expectError(await send({ 'Content-Type': 'text/plain' }), 415, 'unsupported-media-type');
+  expectError(await send({ 'Content-Length': 4097 }, ' '.repeat(4097)), 413, 'body-too-large');
+  expectError(await send({ 'Transfer-Encoding': 'chunked' }, ' '.repeat(4097)), 413, 'body-too-large');
+  for (const data of ['{', JSON.stringify({ ...action, owner: 'other' }),
+    JSON.stringify({ ...action, revision: review.revision + '\n' })]) {
+    expectError(await send({}, data), 400, 'invalid-review');
+  }
+  const [cert, key] = await Promise.all([
+    readFile(join(dir, 'device.pem')), readFile(join(dir, 'device.key')),
+  ]);
+  expectError(await exchange({ port: reportPort, ca, cert, key, path }), 404, 'not-found');
+  expectError(await exchange({ port: reportPort, ca, cert, key, path, method: 'POST' },
+    JSON.stringify(action)), 404, 'not-found');
+
+  remaining = 1;
+  expectError(await send(), 401, 'unauthenticated');
+  assert.deepEqual(calls, []);
+  remaining = Infinity;
+  expectError(await get(prefix + 'bWlzc2luZw'), 404, 'not-found');
+  const read = await get();
+  assert.equal(read.status, 200);
+  assert.deepEqual(JSON.parse(read.body), review);
+  const written = await send();
+  assert.equal(written.status, 200);
+  assert.equal(JSON.parse(written.body).acknowledgedBy, admin.id);
+  const stale = { ...action, revision: '0'.repeat(64) };
+  expectError(await send({}, JSON.stringify(stale)), 409, 'stale-review');
+  assert.deepEqual(calls, [[admin, 'missing'], [admin, siteId], [admin, siteId, action], [admin, siteId, stale]]);
+});

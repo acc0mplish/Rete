@@ -1,6 +1,7 @@
 import type {
   AssignmentReceipt, ClientPage, DeviceRecord, Inventory, InventoryError, InventoryResult,
   LiveInventoryRequest, ManagementSession, ScopeRevision,
+  SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
 
 const API = "/api/management";
@@ -71,7 +72,66 @@ function validReceipt(data: AssignmentReceipt, operationId: string): boolean {
   return data.updated === updated;
 }
 
+function validReviewActor(actor: string | null, at: string | null): boolean {
+  return actor === null ? at === null
+    : typeof actor === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(actor) &&
+      typeof at === "string" && at.endsWith("Z") && Number.isFinite(Date.parse(at));
+}
+
+function validSiteReview(data: SiteReview, siteId: string): boolean {
+  return data?.siteId === siteId &&
+    (data.cause === "collection-outage" || data.cause === "report-delay") &&
+    Number.isSafeInteger(data.affected) && data.affected > 0 &&
+    typeof data.revision === "string" && data.revision.length === 64 &&
+    /^[0-9a-f]{64}$/.test(data.revision) &&
+    validReviewActor(data.acknowledgedBy, data.acknowledgedAt) &&
+    validReviewActor(data.owner, data.claimedAt) &&
+    (data.owner === null || data.acknowledgedBy !== null);
+}
+
+async function requestSiteReview(
+  siteId: string,
+  { signal, scopeRevision }: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision },
+  body?: { action: "acknowledge" | "claim"; revision: string },
+): Promise<SiteReviewResult> {
+  signal?.throwIfAborted();
+  const bytes = new TextEncoder().encode(siteId);
+  if (!bytes.length || new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes) !== siteId) {
+    return { ok: false, error: { status: 404, code: "not-found" } };
+  }
+  const segment = btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(""))
+    .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  const headers = new Headers({ Accept: "application/json", "X-Rete-Scope-Revision": scopeRevision });
+  const options: RequestInit = { ...REQUEST_OPTIONS, headers, signal };
+  if (body !== undefined) {
+    headers.set("Content-Type", "application/json");
+    options.method = "POST";
+    options.referrerPolicy = "strict-origin";
+    options.body = JSON.stringify({ action: body.action, revision: body.revision });
+  }
+  try {
+    const response = await fetch(API + "/site-reviews/" + segment, options);
+    if (!response.ok) {
+      // The endpoint's status is sufficient. A stalled error body must not block recovery.
+      void response.body?.cancel().catch(() => {});
+      if (response.status !== 401 && response.status !== 403) signal?.throwIfAborted();
+      if (response.status === 409) return { ok: false, error: { status: 409, code: "stale-review" } };
+      return { ok: false, error: responseError(response.status, undefined) };
+    }
+    const data = await response.json() as SiteReview;
+    signal?.throwIfAborted();
+    return validSiteReview(data, siteId)
+      ? { ok: true, data }
+      : { ok: false, error: UNAVAILABLE };
+  } catch {
+    signal?.throwIfAborted();
+    return { ok: false, error: UNAVAILABLE };
+  }
+}
+
 export const inventory: Inventory<LiveInventoryRequest> = {
+  getSiteReview: (siteId, request) => requestSiteReview(siteId, request),
+  reviewSite: (siteId, body, request) => requestSiteReview(siteId, request, body),
   async assign(body, scopeRevision, operationId) {
     try {
       const response = await fetch(API + "/assignments", {
