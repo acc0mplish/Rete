@@ -74,7 +74,7 @@ export function timeTransition(watch, now) {
   return null
 }
 
-export function createReportWatch(db) {
+export function createReportWatch(db, finishLease) {
   const latest = db.prepare('SELECT * FROM report_watch WHERE binding = ? ORDER BY ordinal DESC LIMIT 1')
   const findById = db.prepare('SELECT * FROM report_watch WHERE operation_id = ? AND binding = ?')
   const used = db.prepare('SELECT 1 FROM report_watch WHERE operation_id = ?')
@@ -94,6 +94,7 @@ export function createReportWatch(db) {
     requireReportWrite(finish.run(state, finishedAt, sequence, watch.ordinal))
     requireReportWrite(audit.run(watch.id, watch.generation, watch.binding, watch.operation_id,
       actor, state, now, sequence))
+    finishLease(watch, state, now, sequence)
     return { ...watch, state, finished_at: finishedAt, sequence }
   }
 
@@ -130,6 +131,9 @@ export function createReportWatch(db) {
   }
 
   return {
+    settle(saved, now) {
+      current(saved, now)
+    },
     startForBatch(saved, actor, now) {
       const watch = current(saved, now)
       if (saved.report_suspended) return { exclusion: 'suspended', watchId: null }

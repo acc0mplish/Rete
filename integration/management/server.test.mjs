@@ -384,6 +384,113 @@ test('report readiness uses a strict, read-only mTLS endpoint', async t => {
   assert.equal(report.mock.callCount(), 0);
 });
 
+test('report lease dispatches bounded commands only on the mTLS report listener', async t => {
+  const { config, dir, browserPort, reportPort } = await serverFixture(t);
+  const [ca, cert, key] = await Promise.all([
+    readFile(config.tls.deviceCa), readFile(join(dir, 'device.pem')), readFile(join(dir, 'device.key')),
+  ]);
+  const fingerprint = new X509Certificate(cert).fingerprint256.replaceAll(':', '').toLowerCase();
+  const operationId = 'aaaaaaaa-0000-4000-8000-000000000000';
+  const expiresAt = '2026-12-28T00:01:00.000Z';
+  const reportLease = t.mock.fn((_fingerprint, body) => {
+    if (body.id !== 'pc1') throw Object.assign(new Error('private diagnostic'), { status: 403 });
+    if (body.sequence === 1) return { state: 'idle' };
+    return { state: body.action === 'claim' ? 'leased' : 'started', operationId, attempt: 1, expiresAt };
+  });
+  const report = t.mock.fn();
+  const server = await startServer(config, {
+    createAuth: async () => ({}),
+    createRegistry: () => ({ reportLease, report, close() {} }),
+  });
+  t.after(() => server.close());
+
+  const path = API + '/report-lease';
+  const claim = { action: 'claim', id: 'pc1', generation: 1,
+    requestId: 'bbbbbbbb-0000-4000-8000-000000000000', sequence: 2 };
+  const start = { ...claim, action: 'start', operationId, attempt: 1 };
+  const options = { port: reportPort, ca, cert, key, method: 'POST', path };
+  const baseHeaders = { Host: `127.0.0.1:${reportPort}`, 'Content-Type': 'application/json' };
+  const send = (overrides = {}, headers = {}, body = JSON.stringify(claim)) =>
+    exchange({ ...options, ...overrides, headers: { ...baseHeaders, ...headers } }, body);
+
+  expectError(await exchange({
+    port: browserPort, ca, cert, key, servername: 'console.localhost', method: 'POST', path,
+    headers: { ...baseHeaders, Host: `console.localhost:${browserPort}` },
+  }, JSON.stringify(claim)), 404, 'not-found');
+  await assert.rejects(send({ cert: undefined, key: undefined }));
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
+    '-subj', '/CN=Untrusted device', '-keyout', 'untrusted.key', '-out', 'untrusted.pem'],
+  { cwd: dir, stdio: 'ignore' });
+  await assert.rejects(send({
+    cert: await readFile(join(dir, 'untrusted.pem')), key: await readFile(join(dir, 'untrusted.key')),
+  }));
+  for (const method of ['GET', 'PUT', 'OPTIONS']) {
+    expectError(await send({ method }, {}, ''), 404, 'not-found');
+  }
+  for (const alternate of [path + '/', path.replace('report-lease', '%72eport-lease')]) {
+    expectError(await send({ path: alternate }), 404, 'not-found');
+  }
+  for (const query of ['?', '?id=pc1']) {
+    expectError(await send({ path: path + query }), 400, 'invalid-report-lease');
+  }
+  for (const header of ['Cookie', 'Origin', 'Authorization']) {
+    expectError(await send({}, { [header]: '' }), 403, 'forbidden');
+  }
+  for (const type of ['text/plain', ['application/json', 'application/json']]) {
+    expectError(await send({}, { 'Content-Type': type }), 400, 'invalid-report-lease');
+  }
+  for (const body of [
+    null, [], { ...claim, id: 'invalid id' }, { ...claim, action: 'unknown' },
+    { ...claim, requestId: claim.requestId.toUpperCase() }, { ...claim, generation: 0 },
+    { ...claim, sequence: Number.MAX_SAFE_INTEGER + 1 }, { ...claim, operationId },
+    { ...start, operationId: undefined }, { ...start, attempt: 4 }, { ...start, attempt: '1' },
+  ]) {
+    expectError(await send({}, {}, JSON.stringify(body)), 400, 'invalid-report-lease');
+  }
+  for (const body of ['{', Buffer.from([0xff])]) {
+    expectError(await send({}, {}, body), 400, 'invalid-report-lease');
+  }
+  for (const headers of [{ 'Content-Length': BODY_LIMIT + 1 }, { 'Transfer-Encoding': 'chunked' }]) {
+    expectError(await send({}, headers, ' '.repeat(BODY_LIMIT + 1)), 413, 'body-too-large');
+  }
+  const stalled = request({
+    ...options, hostname: '127.0.0.1', agent: false,
+    headers: { ...baseHeaders, 'Content-Length': 1 },
+  });
+  try {
+    const response = once(stalled, 'response');
+    stalled.flushHeaders();
+    const [result] = await response;
+    assert.equal(result.statusCode, 408);
+    const chunks = [];
+    for await (const chunk of result) chunks.push(chunk);
+    assert.deepEqual(JSON.parse(Buffer.concat(chunks)), { code: 'request-timeout' });
+  } finally {
+    stalled.destroy();
+  }
+  assert.equal(reportLease.mock.callCount(), 0);
+
+  const unbound = { ...claim, id: 'pc2' };
+  expectError(await send({}, {}, JSON.stringify(unbound)), 403, 'forbidden');
+  const idle = { ...claim, sequence: 1 };
+  for (const [body, expected] of [
+    [idle, { state: 'idle' }],
+    [claim, { state: 'leased', operationId, attempt: 1, expiresAt }],
+    [start, { state: 'started', operationId, attempt: 1, expiresAt }],
+  ]) {
+    const result = await send({}, {
+      'Content-Type': 'application/json; charset=utf-8', 'X-Certificate-Fingerprint': 'forged',
+    }, JSON.stringify(body));
+    assert.equal(result.status, 200);
+    assert.equal(result.headers['content-type'], 'application/json');
+    assert.equal(result.headers['cache-control'], 'no-store');
+    assert.deepEqual(JSON.parse(result.body), expected);
+  }
+  assert.deepEqual(reportLease.mock.calls.map(call => call.arguments),
+    [unbound, idle, claim, start].map(body => [fingerprint, body]));
+  assert.equal(report.mock.callCount(), 0);
+});
+
 test('clients HTTPS validates assignment gap queries and restricts them to administrators', async t => {
   const { config, browserPort } = await serverFixture(t);
   const viewer = config.members[0];

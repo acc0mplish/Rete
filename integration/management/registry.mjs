@@ -31,6 +31,8 @@ import { createPreflightStore, reconcilePreflight } from './registry/preflight-s
 import { createReceiptHistory, reconcileReceiptAudit } from './registry/receipt-history.mjs'
 import { reconcileReceipts } from './registry/receipts.mjs'
 import { createReportControl, reconcileReportControl } from './registry/report-control.mjs'
+import { createReportLease, reconcileReportLease } from './registry/report-lease.mjs'
+import { validateReportLease } from './registry/report-lease-input.mjs'
 import { createReportRecovery, reconcileReportRecovery } from './registry/report-recovery.mjs'
 import { createReportWatch, reconcileReportWatch } from './registry/report-watch.mjs'
 import { createReportWatchAudit, reconcileReportWatchAudit } from './registry/report-watch-audit.mjs'
@@ -164,6 +166,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcilePolicyObservations(db)
     reconcileReportControl(db)
     reconcileReportWatch(db)
+    reconcileReportLease(db)
     reconcileBatchWatch(db)
     reconcileBatchDevice(db)
     reconcileBatchHistory(db)
@@ -233,7 +236,8 @@ export function createRegistry(config) {
     const reports = createReports(db)
     const policyObservations = createPolicyObservations(db)
     const reportControl = createReportControl(db, startup)
-    const reportWatches = createReportWatch(db)
+    const reportLeases = createReportLease(db)
+    const reportWatches = createReportWatch(db, reportLeases.finish)
     const readReportWatchAudit = createReportWatchAudit(db, organization.id)
     const reportRecovery = createReportRecovery(db, outages)
     const features = createFeatureStore(db, devices)
@@ -542,6 +546,17 @@ export function createRegistry(config) {
             collectionOutage: outages.has(saved.site),
           }
         }, 'BEGIN')
+      },
+      reportLease(fingerprint, body) {
+        validateReportLease(body)
+        return transact(() => {
+          const saved = requireReportBinding(fingerprint, body)
+          if (saved.report_suspended) fail(403, 'forbidden')
+          const now = new Date().toISOString()
+          const result = reportLeases.request(saved, body, now)
+          reportWatches.settle(saved, now)
+          return result
+        })
       },
       report(fingerprint, body) {
         validateReport(body)

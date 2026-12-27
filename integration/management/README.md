@@ -274,3 +274,12 @@ node integration/management/report.mjs "$TEST_DIR/report.json" --check
 - `watch-cli.mjs --state waiting|received|expired|interrupted|cancelled|attention`은 조회 시점의 보고 확인 상태로 검색한다. `attention`은 만료·중단·취소(`expired`, `interrupted`, `cancelled`)를 포함한다. `--device`, `--operation-id`와 함께 쓰면 모든 조건을 적용한다.
 - 세 CLI 모두 `--device`를 함께 쓸 수 있다. 필터 적용 후 건수를 계산하고 한 페이지에 최대 20건을 반환한다. 결과가 없으면 `total: 0`, `items: []`, `nextCursor: null`이다.
 - 이어받을 때는 동일한 그룹 권한, 기기 조건, 필터를 유지하고 직전 응답의 `nextCursor`를 `--cursor`에 전달한다. 커서가 만료되거나 조회 범위·필터·서버 스냅샷이 바뀌면 이어받기가 거부될 수 있다. 이 경우 커서를 빼고 첫 페이지부터 조회한다.
+
+### 다음 상태 보고 확인 점유
+
+승인된 설치본은 mTLS 보고 포트에서만 `POST /api/management/report-lease`를 호출할 수 있다. `claim`은 `action`, `id`, `generation`, `requestId`, `sequence`를 보낸다. `start`는 같은 요청 값에 점유 응답의 `operationId`, `attempt`를 추가한다. `requestId`와 `operationId`는 소문자 UUID v4다. 보고 순번은 서버가 마지막으로 수락한 순번보다 커야 한다.
+
+- 관리자가 만든 단일·일괄 확인 작업의 대기 기기에만 점유가 생긴다. `leased` 응답의 `expiresAt`은 60초와 원래 확인 만료 시각 중 이른 값이다. 같은 요청의 반복은 점유가 유효하고 시작 전일 때 같은 응답을 돌려준다. 시작 전 점유가 만료되면 새 요청 ID로 시도할 수 있으며 작업당 최대 3회다.
+- `started` 응답은 한 번만 반환한다. ACK 유실, 시작 후 만료, 시계 역전 이후에는 재시작할 수 없다. 사용할 수 있는 작업이나 점유가 없으면 `idle`을 반환한다. 잘못된 본문은 `400 invalid-report-lease`, 인증·결속 불일치 또는 보고 정지는 `403 forbidden`이다.
+- 일반 상태 보고는 기존 경로에서 계속 수락한다. 시작된 점유는 유효 시간 안에 같은 순번이 수락되면 `received`로 기록한다. 점유·시작·보고 수락은 서버 기록이며, 명령 실행이나 부작용 성공의 증거로 사용할 수 없다.
+- 이번 범위는 서버와 API다. 설치본 자동 호출, 관리자 화면 표시, 원격 명령 실행, 업데이트, 자격 변경 및 운영 배포는 별도 범위다.

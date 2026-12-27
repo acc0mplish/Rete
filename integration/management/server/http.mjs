@@ -5,6 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import { validFeatureQuery } from '../registry/features.mjs';
 import { validAssignmentGap, validReportMode, validVersionSource } from '../registry/page.mjs';
 import { validPolicyReport } from '../registry/policy-filter.mjs';
+import { validateReportLease } from '../registry/report-lease-input.mjs';
 import { validReportEvidence } from '../registry/validation.mjs';
 import { versionStates } from '../registry/versions.mjs';
 import { positiveInteger, validId } from './config.mjs';
@@ -368,12 +369,22 @@ export function assignmentOperationId(req) {
   return values[0];
 }
 
-export async function reportReadinessBody(req) {
-  const invalidCode = 'invalid-readiness';
+function readReportCommand(req, invalidCode) {
   if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
     throw new RequestError(400, invalidCode);
   }
-  const body = await readJson(req, BODY_LIMIT, invalidCode);
+  return readJson(req, BODY_LIMIT, invalidCode);
+}
+
+export async function reportLeaseBody(req) {
+  const body = await readReportCommand(req, 'invalid-report-lease');
+  validateReportLease(body);
+  return body;
+}
+
+export async function reportReadinessBody(req) {
+  const invalidCode = 'invalid-readiness';
+  const body = await readReportCommand(req, invalidCode);
   if (!body || Array.isArray(body) || typeof body !== 'object' ||
       Object.keys(body).length !== 3 || !validId(body.id) || !positiveInteger(body.generation) ||
       (body.localSequence !== null &&

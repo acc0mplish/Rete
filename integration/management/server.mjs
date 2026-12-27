@@ -10,7 +10,7 @@ import {
   assignmentBody, assignmentOperationId, decodeSiteId, enrollmentProofBody, enrollmentReviewBody, fail, headers, json,
   policyPreviewBody, preflightPreviewBody,
   rejectRequest, reportBody,
-  reportControlBody, reportReadinessBody, reportWatchBody, RequestError, serveStatic, siteReviewBody, target,
+  reportControlBody, reportLeaseBody, reportReadinessBody, reportWatchBody, RequestError, serveStatic, siteReviewBody, target,
   validClientQuery, validOperationId, watchBatchBody,
 } from './server/http.mjs';
 import {
@@ -19,7 +19,10 @@ import {
 } from './server/service-readers.mjs';
 
 const API = '/api/management';
-const REPORT_READINESS = `${API}/report-readiness`;
+const REPORT_COMMANDS = new Map([
+  [`${API}/report-readiness`, ['reportReadiness', 'invalid-readiness', reportReadinessBody]],
+  [`${API}/report-lease`, ['reportLease', 'invalid-report-lease', reportLeaseBody]],
+]);
 const ASSET_LOOKUP = `${API}/asset-lookup`;
 const RECEIPTS = `${API}/assignment-receipts`;
 const RECEIPT_DETAIL = `${RECEIPTS}/`;
@@ -172,7 +175,7 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
   return async (req, res, { path, params }) => {
     const enrollmentRoute = enrollmentCodes(path);
     if (enrollmentRoute) return enrollmentRoute(req, res);
-    if (path === REPORT_READINESS) return rejectRequest(res, 404, 'not-found');
+    if (REPORT_COMMANDS.has(path)) return rejectRequest(res, 404, 'not-found');
     const serviceRoute = serviceRoutes.get(path);
     if (serviceRoute) return serviceRoute(req, res, params);
     if ((path === API || path.startsWith(`${API}/`)) && hasServiceBearer(req)) {
@@ -410,12 +413,12 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
 
 function reportRoutes(registry) {
   return async (req, res, { path, params }) => {
-    const readiness = path === REPORT_READINESS;
-    if (req.method !== 'POST' || (!readiness && path !== `${API}/reports`)) {
+    const command = REPORT_COMMANDS.get(path);
+    if (req.method !== 'POST' || (!command && path !== `${API}/reports`)) {
       return rejectRequest(res, 404, 'not-found');
     }
-    if (readiness) {
-      if (req.url !== path) return rejectRequest(res, 400, 'invalid-readiness');
+    if (command) {
+      if (req.url !== path) return rejectRequest(res, 400, command[1]);
       const { cookie, origin, authorization } = req.headersDistinct;
       if (cookie || origin || authorization) return rejectRequest(res, 403, 'forbidden');
     } else if (params.size) {
@@ -426,8 +429,9 @@ function reportRoutes(registry) {
       return rejectRequest(res, 403, 'forbidden');
     }
     const fingerprint = createHash('sha256').update(certificate.raw).digest('hex');
-    if (readiness) {
-      return json(res, 200, registry.reportReadiness(fingerprint, await reportReadinessBody(req)));
+    if (command) {
+      const [operation, , readCommand] = command;
+      return json(res, 200, registry[operation](fingerprint, await readCommand(req)));
     }
     return json(res, 200, registry.report(fingerprint, await reportBody(req)));
   };
