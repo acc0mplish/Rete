@@ -45,7 +45,7 @@
   line-height: 1.3;
 }
 
-.mgmt-detail :is(.mgmt-detail__close, .mgmt-detail__retry) {
+.mgmt-detail :is(.mgmt-detail__close, .mgmt-detail__retry, .mgmt-detail__toggle-reports) {
   box-sizing: border-box;
   display: inline-grid;
   place-items: center;
@@ -65,17 +65,17 @@
   color: var(--klic-component-block-color-text);
 }
 
-.mgmt-detail .mgmt-detail__retry {
+.mgmt-detail :is(.mgmt-detail__retry, .mgmt-detail__toggle-reports) {
   min-height: calc(var(--klic-component-button-size-lg-height) + var(--klic-component-field-spacing-internal));
   padding: var(--klic-component-field-spacing-internal) calc(var(--klic-component-field-spacing-internal) * 3 / 2);
   margin-top: calc(var(--klic-component-field-spacing-internal) * 5 / 4);
 }
 
-.mgmt-detail :is(.mgmt-detail__close, .mgmt-detail__retry):hover {
+.mgmt-detail :is(.mgmt-detail__close, .mgmt-detail__retry, .mgmt-detail__toggle-reports):hover {
   background: var(--klic-component-block-color-soft);
 }
 
-.mgmt-detail :is(h2, .mgmt-detail__close, .mgmt-detail__retry):focus-visible {
+.mgmt-detail :is(h2, .mgmt-detail__close, .mgmt-detail__retry, .mgmt-detail__toggle-reports):focus-visible {
   outline: calc(var(--klic-component-field-spacing-internal) / 4) solid var(--klic-component-interaction-focus-color);
   outline-offset: calc(var(--klic-component-field-spacing-internal) / 4);
 }
@@ -186,6 +186,23 @@
 
 .mgmt-detail .mgmt-detail__timeline li::marker {
   color: var(--klic-component-block-color-accent);
+}
+
+.mgmt-detail .mgmt-detail__reports {
+  list-style: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  margin: var(--klic-component-field-spacing-internal) 0 0;
+  padding: 0;
+}
+
+.mgmt-detail .mgmt-detail__reports > li {
+  min-width: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-soft);
 }
 
 @media (max-width: 480px) {

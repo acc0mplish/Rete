@@ -1,6 +1,7 @@
+import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import { OS_LABELS, REPORT_STATE_LABELS } from "./contracts.ts";
-import type { DeviceDetailProps, InventoryError, Observation } from "./contracts.ts";
+import type { DeviceDetailProps, InventoryError, Observation, RecentReport } from "./contracts.ts";
 import { formatDeviceTags } from "./tags.ts";
 import "./detail.css";
 
@@ -46,6 +47,47 @@ function ObservationValue<Value>({ observation, render }: {
   );
 }
 
+function RecentReports({ reports }: { reports: readonly RecentReport[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const headingId = useId();
+  const listId = useId();
+  const canExpand = reports.length > 3;
+  const visibleReports = expanded ? reports : reports.slice(0, 3);
+
+  return (
+    <section className="mgmt-detail__section" data-testid="recent-reports" aria-labelledby={headingId}>
+      <h3 id={headingId}>최근 상태 보고</h3>
+      {reports.length === 0 ? (
+        <p className="mgmt-detail__muted">수락된 상태 보고가 없습니다.</p>
+      ) : (
+        <>
+          <p className="mgmt-detail__muted">
+            서버가 수락한 최신 20건까지 표시합니다. 순번 차이만으로 전송 장애를 판단할 수 없습니다.
+          </p>
+          <ol id={listId} className="mgmt-detail__reports" role="list">
+            {visibleReports.map(({ sequence, receivedAt, os, version }) => (
+              <li key={sequence} data-testid="report-entry">
+                <dl className="mgmt-detail__fields">
+                  <dt>서버 수신 시각</dt><dd><Timestamp value={receivedAt} /></dd>
+                  <dt>순번</dt><dd>{sequence}</dd>
+                  <dt>운영체제</dt><dd>{OS_LABELS[os]}</dd>
+                  <dt>보고 버전</dt><dd>{version}</dd>
+                </dl>
+              </li>
+            ))}
+          </ol>
+          {canExpand && (
+            <button type="button" className="mgmt-detail__toggle-reports" data-testid="toggle-reports"
+              aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(value => !value)}>
+              {expanded ? "상태 보고 접기" : "상태 보고 더 보기"}
+            </button>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 export function DeviceDetail({ id, detail, layout, onClose, onRetry, onRegisterHeading, assignmentEditor }: DeviceDetailProps) {
   const device = detail.kind === "ready" && detail.data.id === id ? detail.data : null;
   const error = detail.kind === "error" ? detail.error : null;
@@ -59,6 +101,10 @@ export function DeviceDetail({ id, detail, layout, onClose, onRetry, onRegisterH
   const historicalReport = delayed || longUnreported || (reportUncertain && device?.lastReportAt != null);
   const reportAfterConfirmation = outage?.lastConfirmedAt != null && device?.lastReportAt != null
     && Date.parse(device.lastReportAt) > Date.parse(outage.lastConfirmedAt);
+  const recentReports = device?.recentReports;
+  const classificationHistory = recentReports !== undefined || Boolean(device?.editVersion);
+  const history = device?.history;
+  const showHistory = history && !(recentReports !== undefined && history.kind === "missing" && history.reason === "forbidden");
 
   return (
     <section
@@ -185,19 +231,23 @@ export function DeviceDetail({ id, detail, layout, onClose, onRetry, onRegisterH
               ) : <p className="mgmt-detail__muted">보고된 기능 없음</p>}
             </section>
 
-            <section className="mgmt-detail__section">
-              <h3>{device.editVersion ? "분류 변경 이력" : "보고 이력"}</h3>
-              <ObservationValue observation={device.history} render={entries => entries.length ? (
-                <ol className="mgmt-detail__timeline">
-                  {entries.map(({ receivedAt, summary }, index) => (
-                    <li key={`${receivedAt}-${index}`}>
-                      <small className="mgmt-detail__muted"><Timestamp value={receivedAt} /></small>
-                      <p>{summary}</p>
-                    </li>
-                  ))}
-                </ol>
-              ) : device.editVersion ? "기록된 분류 변경 없음" : "기록된 보고 이력 없음"} />
-            </section>
+            {recentReports !== undefined && <RecentReports key={id} reports={recentReports} />}
+
+            {showHistory && (
+              <section className="mgmt-detail__section">
+                <h3>{classificationHistory ? "분류 변경 이력" : "보고 이력"}</h3>
+                <ObservationValue observation={history} render={entries => entries.length ? (
+                  <ol className="mgmt-detail__timeline">
+                    {entries.map(({ receivedAt, summary }, index) => (
+                      <li key={`${receivedAt}-${index}`}>
+                        <small className="mgmt-detail__muted"><Timestamp value={receivedAt} /></small>
+                        <p>{summary}</p>
+                      </li>
+                    ))}
+                  </ol>
+                ) : classificationHistory ? "기록된 분류 변경 없음" : "기록된 보고 이력 없음"} />
+              </section>
+            )}
           </>
         )}
       </div>

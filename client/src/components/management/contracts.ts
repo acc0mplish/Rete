@@ -90,6 +90,13 @@ export type Observation<Value> =
       readonly observedAt: string | null;
     };
 
+export interface RecentReport {
+  readonly sequence: number;
+  readonly receivedAt: string;
+  readonly os: Os;
+  readonly version: string;
+}
+
 export interface DeviceRecord extends DeviceRow {
   /**
    * W7 supplies this installation's site outage even on direct detail loads.
@@ -101,6 +108,8 @@ export interface DeviceRecord extends DeviceRow {
   readonly capabilities: readonly { readonly id: string; readonly label: string; readonly available: Observation<boolean> }[];
   readonly lastError: Observation<{ readonly message: string; readonly nextStep: string } | null>;
   readonly history: Observation<readonly { readonly receivedAt: string; readonly summary: string }[]>;
+  /** Accepted reports for the current binding, newest sequence first. */
+  readonly recentReports?: readonly RecentReport[];
 }
 
 export interface CollectionOutage {

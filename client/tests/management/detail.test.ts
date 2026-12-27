@@ -204,6 +204,59 @@ test("distinguishes missing observations from an observed absence of errors", ()
   assert.doesNotMatch(html, /보고 수집 장애/);
 });
 
+const recentReports = [
+  { sequence: 8, receivedAt: "2026-12-27T00:08:00Z", os: "linux", version: "report-" + "x".repeat(121) },
+  { sequence: 6, receivedAt: "2026-12-27T00:06:00Z", os: "macos", version: "report-second" },
+  { sequence: 5, receivedAt: "2026-12-27T00:05:00Z", os: "windows", version: "report-third" },
+  { sequence: 4, receivedAt: "2026-12-27T00:04:00Z", os: "linux", version: "report-fourth" },
+] as const satisfies NonNullable<DeviceRecord["recentReports"]>;
+
+test("renders the newest three accepted reports separately from classification history", () => {
+  const html = render({
+    detail: {
+      kind: "ready",
+      refreshing: false,
+      data: {
+        ...device,
+        editVersion: "v2",
+        recentReports,
+        history: { kind: "observed", value: [{ receivedAt: observedAt, summary: "담당자 변경" }], observedAt },
+      },
+    },
+  });
+  assert.match(html, /data-testid="recent-reports"[^>]*>.*최근 상태 보고/);
+  assert.match(html, /최신 20건.*순번 차이만으로 전송 장애를 판단할 수 없습니다/);
+  assert.equal(html.match(/data-testid="report-entry"/g)?.length, 3);
+  assert.match(html, /data-testid="toggle-reports" aria-expanded="false" aria-controls="[^"]+"/);
+  assert.match(html, /서버 수신 시각<\/dt><dd><time datetime="2026-12-27T00:08:00Z"/i);
+  assert.match(html, /순번<\/dt><dd>8<\/dd><dt>운영체제<\/dt><dd>Linux<\/dd><dt>보고 버전<\/dt>/);
+  assert.ok(html.includes(recentReports[0].version));
+  assert.match(html, /report-second.*report-third/);
+  assert.doesNotMatch(html, /report-fourth/);
+  assert.match(html, /<h3>분류 변경 이력<\/h3>.*담당자 변경/);
+});
+
+test("distinguishes absent and empty report history and allows viewers to see accepted reports", () => {
+  const viewer: DeviceRecord = {
+    ...device,
+    capabilities: [],
+    history: { kind: "missing", reason: "forbidden", observedAt: null },
+  };
+  const legacy = render({ detail: { kind: "ready", data: viewer, refreshing: false } });
+  assert.doesNotMatch(legacy, /recent-reports/);
+  assert.match(legacy, /<h3>보고 이력<\/h3>권한 부족/);
+
+  for (const reports of [[], recentReports.slice(0, 3)]) {
+    const html = render({
+      detail: { kind: "ready", data: { ...viewer, recentReports: reports }, refreshing: false },
+    });
+    assert.match(html, /data-testid="recent-reports"/);
+    assert.equal(html.includes("수락된 상태 보고가 없습니다."), reports.length === 0);
+    assert.equal(html.match(/data-testid="report-entry"/g)?.length ?? 0, reports.length);
+    assert.doesNotMatch(html, /toggle-reports|보고 이력|권한 부족/);
+  }
+});
+
 test("discards mismatched details and conceals prior data on access loss", () => {
   const mismatched = render({ id: "another-installation" });
   const denied = render({ detail: { kind: "error", error: { status: 403, code: "forbidden" } } });
