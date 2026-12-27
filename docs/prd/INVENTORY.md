@@ -1,7 +1,7 @@
 # INVENTORY: 모듈 인벤토리 전수 대조
 
 `gen_inventory.py`가 만든 파일이다. 직접 고치지 말고 생성기의 소유 선언을 고친 뒤 다시 생성한다.
-원본 `INVENTORY.md`(기준 코드 airhand@b853424)는 유실됐다. 이 문서는 2026-12-23에 현 저장소 코드에서 새로 만든 것이며 원본의 복원본이 아니다.
+원본 `INVENTORY.md`(기준 코드 rete@b853424)는 유실됐다. 이 문서는 2026-12-23에 현 저장소 코드에서 새로 만든 것이며 원본의 복원본이 아니다.
 식별자 집합은 코드에서 추출했고, 소유 모듈 배정은 PRD-1을 기준으로 새로 판단한 값이라 검토가 필요하다.
 completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android·iOS 네이티브 코드와 `crates/rete-mobile`은 대조하지 않는다.
 
@@ -67,7 +67,7 @@ completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android
 | `session.host-mute` | Optional | `client/src-tauri/src/host/audio/mute.rs` |
 | `session.direct` | Optional | `crates/rete-link/src/direct/` |
 | `console.web` | Optional | `client/src-tauri/src/console.rs`, `client/src/components/WebUnsupported.tsx`, `client/src/lib/backend/web.ts`, `crates/rete-link/src/console.rs` |
-| `console.tv` | Optional | `android/app/src/main/java/app/airhand/android/ui/tv/` |
+| `console.tv` | Optional | `android/app/src/main/java/app/rete/android/ui/tv/` |
 | `devices.address-book` | Optional | `client/src-tauri/src/devices.rs`, `client/src/components/DeviceList.tsx`, `client/src/lib/devices.ts` |
 | `system.update` | Optional | `client/src-tauri/src/update/` |
 | `system.tray` | Platform | `client/src-tauri/src/tray.rs` |
@@ -432,7 +432,7 @@ exact 경로 124개는 git 추적 파일 기준으로 실재한다. glob·`...` 
 
 | 잔여 소유 컨테이너 경로 | 소유 모듈 | 잔여 파일 수 | 예시 파일 |
 |---|---|---|---|
-| android/app/src/main/java/app/airhand/android/ui/tv/ | console.tv | 2 | android/app/src/main/java/app/airhand/android/ui/tv/TvActivity.kt |
+| android/app/src/main/java/app/rete/android/ui/tv/ | console.tv | 2 | android/app/src/main/java/app/rete/android/ui/tv/TvActivity.kt |
 | client/src-tauri/src/ | core.ui-shell | 13 | client/src-tauri/src/e2e.rs |
 | client/src-tauri/src/awdl/ | system.awdl | 4 | client/src-tauri/src/awdl/helper.c |
 | client/src-tauri/src/clipboard/ | clipboard.text-image | 1 | client/src-tauri/src/clipboard/image.rs |

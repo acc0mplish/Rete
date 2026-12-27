@@ -32,15 +32,15 @@ cargo test --lib mute_until_last_session_leaves -- --ignored
 cargo test --lib muted_output_still_captures_tone -- --ignored --nocapture
 # Windows: two sessions share one USB keyboard and mouse through usbip-win2 until the last one ends (sends no input)
 cargo test --lib plugs_one_keyboard_and_mouse -- --ignored --nocapture
-# Windows: the controller's microphone into a USB microphone plugged through airhand-dock (needs usbip-win2), recorded back
+# Windows: the controller's microphone into a USB microphone plugged through rete-dock (needs usbip-win2), recorded back
 # as a 1 kHz tone; still plugged after it's turned off, unplugged when the session ends. RETE_TEST_MIC_SERIAL=<new serial>
 # makes it a microphone this computer has never seen (Windows sets it up the first time)
-cargo test --lib mic_reaches_airhand_microphone -- --ignored --nocapture
-# Windows, usbip-win2 and FFmpeg: verify synthetic 1080p NV12 over local WebSocket → Airhand Screen → DirectShow
+cargo test --lib mic_reaches_rete_microphone -- --ignored --nocapture
+# Windows, usbip-win2 and FFmpeg: verify synthetic 1080p NV12 over local WebSocket → Rete Screen → DirectShow
 cargo test --lib screen_camera_directshow -- --ignored --nocapture
-# With a local relay running as below, verify synthetic JPEG from controller → relay → host → Airhand Camera
+# With a local relay running as below, verify synthetic JPEG from controller → relay → host → Rete Camera
 cargo test --lib e2e_camera -- --ignored --nocapture
-# a virtual Xbox 360 gamepad plugged and unplugged through airhand-dock (Windows: needs usbip-win2; Linux: root or access to /dev/uinput)
+# a virtual Xbox 360 gamepad plugged and unplugged through rete-dock (Windows: needs usbip-win2; Linux: root or access to /dev/uinput)
 cargo test --lib plugs_a_virtual_gamepad -- --ignored --nocapture
 # macOS 14.2+ / Linux with PipeWire and pactl: crash recovery, disconnect and uninstall during forwarding
 cargo test --lib native_mic_cleanup -- --ignored --nocapture
@@ -112,18 +112,18 @@ cargo run --release --example headless_host
 cargo run --release --example encode_bench
 # macOS: log of the helper that pauses AirDrop during remote control (src/awdl/helper.c, runs as root). While it pauses, `ifconfig awdl0` shows no UP flag
 # (cargo test --lib awdl runs the embedded helper as an ordinary user and only checks the protocol: without root it can't take awdl0 down)
-log stream --predicate 'subsystem == "app.airhand.awdl"' --level debug
+log stream --predicate 'subsystem == "app.rete.awdl"' --level debug
 
 # macOS login item (#194): run the packaged Rete.app from Applications, then leave only the menu bar icon.
 # Look for bursts of reads every ~2 seconds: there should be none. Repeat with Settings → This device open and idle.
-sudo fs_usage -w -f filesys -t 30 backgroundtaskmanagementd | grep -F 'Contents/MacOS/airhand'
+sudo fs_usage -w -f filesys -t 30 backgroundtaskmanagementd | grep -F 'Contents/MacOS/rete'
 ```
 
 Turn off Rete under Open at Login in macOS System Settings. Switch back to Settings → This device in Rete and check that the switch turns off and stays off after restarting Rete. `npm run tauri dev` doesn't run from an app bundle, so it can't exercise login items.
 
 Use release builds when judging smoothness or A/V sync: if the host falls back to CPU scaling, a debug build can take about 0.5 s per frame to shrink 4K to 1080p.
 
-**Checking Metal on the macOS controller (#188):** use a 120 Hz screen, one display in the main window, enhancement and A/V sync off, and a continuously moving 4K / 120 fps HEVC source. The toolbar shows **received** fps. Hover over it for `Metal: … fps`, the rate of **presented drawables**, not decoded or submitted frames (it can reach zero on a static desktop). Check cursor and annotation alignment after resizing, entering fullscreen, moving between screens, switching tabs and reconnecting. Toggle enhancement or A/V sync to switch to Canvas and back, including on a static desktop. For a comparison, quit the app completely and launch the same build with `RETE_DISABLE_METAL=1 /Applications/Rete.app/Contents/MacOS/airhand` and identical settings.
+**Checking Metal on the macOS controller (#188):** use a 120 Hz screen, one display in the main window, enhancement and A/V sync off, and a continuously moving 4K / 120 fps HEVC source. The toolbar shows **received** fps. Hover over it for `Metal: … fps`, the rate of **presented drawables**, not decoded or submitted frames (it can reach zero on a static desktop). Check cursor and annotation alignment after resizing, entering fullscreen, moving between screens, switching tabs and reconnecting. Toggle enhancement or A/V sync to switch to Canvas and back, including on a static desktop. For a comparison, quit the app completely and launch the same build with `RETE_DISABLE_METAL=1 /Applications/Rete.app/Contents/MacOS/rete` and identical settings.
 
 ## Debugging the Windows service
 
@@ -132,8 +132,8 @@ Test both window capture paths and the terminal helper from an unlocked desktop 
 ```powershell
 node ../scripts/fetch-conpty.mjs
 cargo test --lib bundled_conpty_forwards_tui_requests -- --ignored
-cargo build --bin airhand
-$env:RETE_TEST_EXE = (Resolve-Path .\target\debug\airhand.exe).Path
+cargo build --bin rete
+$env:RETE_TEST_EXE = (Resolve-Path .\target\debug\rete.exe).Path
 cargo test --lib -- window_capture_ terminal_helper_runs_a_shell --ignored --test-threads=1
 ```
 
@@ -143,14 +143,14 @@ Debug builds run the host inside the tray process, so `npm run tauri dev` needs 
 
 ```powershell
 # client/src-tauri/
-target\release\airhand.exe --install       # register the service and start it if autostart is on (creates config.toml next to the exe)
-target\release\airhand.exe --stop          # stop the service and the tray before rebuilding: the exe is in use
-target\release\airhand.exe --uninstall     # remove the service and the startup entry
+target\release\rete.exe --install       # register the service and start it if autostart is on (creates config.toml next to the exe)
+target\release\rete.exe --stop          # stop the service and the tray before rebuilding: the exe is in use
+target\release\rete.exe --uninstall     # remove the service and the startup entry
 ```
 
 The service and the host log with `OutputDebugString`: run Sysinternals DebugView as administrator and enable Capture → Capture Global Win32. For a different log level, add `RETE_LOG=debug` to the multi-string value `Environment` under `HKLM\SYSTEM\CurrentControlSet\Services\Rete` and restart the service. While the service is installed, a debug build started from elsewhere still runs its own in-process host (with its own `config.toml` and control code).
 
-To test Windows Fast Startup (#105), enable it on an all-users installation and turn off **Start with Windows** in Rete. Shut down from the Start menu (not Restart) and power back on, once with Rete still in the tray and once after choosing **Quit Rete**. A paired device should be unable to connect both before and after sign-in, and `Get-Service Airhand` should show `Stopped` after sign-in. Open Rete manually and check that the device can connect even when the screen is locked. Turn **Start with Windows** back on and repeat the shutdown and power-on; connecting before sign-in should work again.
+To test Windows Fast Startup (#105), enable it on an all-users installation and turn off **Start with Windows** in Rete. Shut down from the Start menu (not Restart) and power back on, once with Rete still in the tray and once after choosing **Quit Rete**. A paired device should be unable to connect both before and after sign-in, and `Get-Service Rete` should show `Stopped` after sign-in. Open Rete manually and check that the device can connect even when the screen is locked. Turn **Start with Windows** back on and repeat the shutdown and power-on; connecting before sign-in should work again.
 
 ## Web console
 
@@ -175,8 +175,8 @@ On Windows you can use WSL2 (tested on Ubuntu 24.04; WSLg ships with PulseAudio)
 
 ```bash
 # Copy the repository to WSL's own disk first (building under /mnt/c or /mnt/d is much slower)
-rsync -a --exclude target --exclude node_modules /mnt/<drive>/<path-to>/airhand/ ~/airhand/
-cd ~/airhand && bash client/scripts/linux-test.sh
+rsync -a --exclude target --exclude node_modules /mnt/<drive>/<path-to>/rete/ ~/rete/
+cd ~/rete && bash client/scripts/linux-test.sh
 ```
 
 - The console works in WSLg: `RETE_DEV_CONTROLLER=1 npm run tauri dev` opens it on the Windows desktop

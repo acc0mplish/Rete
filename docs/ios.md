@@ -23,7 +23,7 @@ Tap a server in Settings to edit it or remove an additional server. Close its se
 - **My devices**: devices you connect to are saved automatically. Tap a name to open **Control** (view only for iPhones and iPads). The mode above applies to codes you type or paste. Tap the terminal icon next to a computer for a shell. Tap **… More** or long-press the name for View only, Open terminal or Extend display, depending on the host OS. You can also rename a device, copy its code or remove it (with undo). If a device is offline, you can wait or cancel.
 - **Start privacy mode when connecting**: long-press a Windows PC or Mac to turn this on. New control sessions request [privacy mode](usage.md#privacy-mode); view-only, terminal and extended display sessions don't. The host chooses the method and can refuse the request. Check that privacy mode is on before working.
 - **Mute host speakers when connecting**: long-press a computer to turn this on. New control sessions request [host mute](usage.md#mute-host-speakers) once the host reports support. Playback on your iPhone or iPad is unaffected.
-- **Links**: `airhand://connect/123456?pairing=654321` connects with one tap (`pairing` is optional)
+- **Links**: `rete://connect/123456?pairing=654321` connects with one tap (`pairing` is optional)
 - **View only**: choose this before connecting, or toggle it in the session menu. Watch and listen, adjust quality or switch displays without sending input or syncing the clipboard. You can't resume control if the host allows viewing only or is an iPhone or iPad.
 - **Terminal**: select this before entering a code, or tap the terminal icon next to a saved device to open a command line without streaming the screen. The filled button shows what a completed code opens. See [Remote terminal](usage.md#remote-terminal) for the key bar, gestures and copying
 - **[Extend display](usage.md#wireless-second-display)**: use native pixels, scaled landscape or portrait presets, or a custom width and height. Choose **Left**, **Right**, **Above** or **Below** under **Second display position** on the connection page or in the session menu. Under **Second display orientation** in the session menu, switch between landscape and portrait or select **Auto-rotate**.
@@ -70,7 +70,7 @@ After zooming in, Rete asks the remote for a sharper picture once your fingers s
 - For a remote computer, the shortcuts page lets you add your own key combinations, change them with the pencil, reorder them after tapping Edit, and delete the ones you added. The list is saved on this iPhone or iPad separately for each remote OS (Mac uses ⌘C for Copy, Windows and Linux use Ctrl+C); built-in shortcuts added in later versions show up at the end
 - With the keyboard open for a remote computer, **Shortcuts** at the right end of the extra keys row swaps the system keyboard for the same list as buttons (with Add and Edit), at the keyboard's height; it turns into **Keyboard**, which switches back. The extra keys stay above both
 - **Clipboard**: text copied on the remote lands in this device's clipboard; the menu can send this device's text to the remote clipboard or type it (iOS asks once to allow pasting)
-- **Files**: files copied on the remote show a prompt; “Save to Files” transfers them into Files › On My iPhone › Airhand (legacy data_path kept in M2). “Send files” puts files from this device on the remote clipboard to paste there (only a list is sent until pasted)
+- **Files**: files copied on the remote show a prompt; “Save to Files” transfers them into Files › On My iPhone › Rete. “Send files” puts files from this device on the remote clipboard to paste there (only a list is sent until pasted)
 - **Sound** with adaptive jitter buffer; **A/V sync** for videos; **microphone** forwarding to Windows, macOS 14.2+ and Linux hosts, with system echo cancellation
 - **Privacy mode** (Windows and Mac hosts): for automatic activation, choose **Settings → This device → Privacy mode → Turn on when remote desktop starts** on the **host computer**. You can still switch it on or off from your phone. Wait until the page reports that privacy mode is on. A failure also pops up a message. See [Usage → Privacy mode](usage.md#privacy-mode)
 - A quick trip to another app keeps the session; after a longer time in the background iOS suspends the app and the session reconnects when you return (with its resume token — no pairing code needed). On the home page the picture drops to 5 fps; the card at the top returns to it
@@ -106,13 +106,13 @@ Tap **Start sharing the screen** on the Share page and choose “Start Broadcast
 
 ## Updates
 
-Like computers and Android, Rete checks GitHub Releases ([sqlpxc/airhand](https://github.com/sqlpxc/airhand/releases)) for new versions. The options are under About in Settings: **Update channel** (**Stable** by default; **Pre-release** also announces the `-rc.N` versions being tested, and switching back to stable doesn't downgrade), **Check automatically** (on by default: when you return to Rete, at most every 6 hours, announcing a new version once) and Check for updates.
+Like computers and Android, Rete checks GitHub Releases ([sqlpxc/rete](https://github.com/sqlpxc/rete/releases)) for new versions. The options are under About in Settings: **Update channel** (**Stable** by default; **Pre-release** also announces the `-rc.N` versions being tested, and switching back to stable doesn't downgrade), **Check automatically** (on by default: when you return to Rete, at most every 6 hours, announcing a new version once) and Check for updates.
 
 iOS doesn't let apps install updates themselves, and the released IPA has no real signature: when there's a new version, Download opens the release page; re-sign the IPA and install it over the old one like the first time (settings and saved devices are kept). Only released IPAs check for updates; your own builds have no update options by default, see [Building → Updates](building.md#updates).
 
 ## Data
 
-Settings, saved devices, the end-to-end identity, control code, pairing state and game layouts live in the App Group (`group.app.airhand.ios`) container, readable only by Rete and its broadcast extension, not backed up, deleted with the app. Received files are in the app's Documents/Airhand (legacy data_path kept in M2; visible in Files). Logs go to the system log (subsystem `app.airhand`).
+Settings, saved devices, the end-to-end identity, control code, pairing state and game layouts live in the App Group (`group.app.rete.ios`) container, readable only by Rete and its broadcast extension, not backed up, deleted with the app. Received files are in the app's Documents/Rete (visible in Files). Logs go to the system log (subsystem `app.rete`).
 
 ## Building
 

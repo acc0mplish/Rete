@@ -12,13 +12,13 @@
   Hosted issuance is deferred, and release-workflow wiring for white-label
   jobs and several client integration items remain open (not implemented), so
   issue #33 stays open.
-- Rename gate status (2026-12-27): the user-ordered rename gate (`개명 rrgo`)
-  is executed. Active code/documentation paths use `rete-*`; D1 legacy app IDs
-  (`app.airhand.*`, `group.app.airhand.ios`, URL scheme `airhand`, `data_path`
-  `airhand`) and D4 persisted OS identifiers remain legacy. For one major
-  release, legacy `AIRHAND_*` environment variable names and legacy
-  `airhand-*` signing/derived domains are dual-accepted; new `RETE_*`/`rete-*`
-  names take precedence. Final CI evidence is pending.
+- Rename gate status (2026-12-27): the user-ordered rename gate (`개명 rrgo`,
+  superseded in the same day by `레거시 유지 필요없음 다바꿔`) is fully
+  executed. All code/documentation paths and identifiers — including app IDs
+  (`app.rete.*`, `group.app.rete.ios`, URL scheme `rete`, `data_path` `rete`),
+  persisted OS identifiers, `RETE_*` environment variables and `rete-*`
+  signing/derived domains — use Rete names only. No legacy alias, fallback or
+  dual acceptance remains. Final CI evidence is pending.
 
 ## 1. Product token byte format (M4 decision)
 
@@ -43,7 +43,7 @@ The token is a canonical CBOR array of seven elements:
   carry a public key and key ID; verification rejects an entry whose key ID
   does not match its public key.
 - Signing input: `rete-entitlement-v1 || 0x00 || u32 BE body_length ||
-  canonical CBOR array(6)` (legacy `airhand-entitlement-v1` dual-accepted for one major) of the six elements before the signature, with the
+  canonical CBOR array(6)` of the six elements before the signature, with the
   array header rewritten from 7 to 6. Signature algorithm: Ed25519 over that
   byte string.
 - Validity window: `issued <= expires` is required. With a matching target
@@ -119,17 +119,17 @@ emergency stop. Schema and validation live in
 | Field | Rule |
 |---|---|
 | `schema_version` | Must be `1`. |
-| `brand_id` | Lowercase `[a-z0-9-]`, starts alphanumeric, no trailing `-`, 1..=32 chars; not reserved (`airhand`, `rete`, `base`, `default`). |
+| `brand_id` | Lowercase `[a-z0-9-]`, starts alphanumeric, no trailing `-`, 1..=32 chars; not reserved (`rete`, `base`, `default`). |
 | `profile` | Existing build profile (`full`, `controller`, `agent`, `relay`, `web-console`). |
 | `display_name` | Non-empty, trimmed, 1..=64 characters, no control characters. |
 | `icon_asset` | Required local asset path. |
 | `logo_asset` | Optional local asset path. |
 | Theme `light`/`dark` palette | `accent`, `background`, `foreground`, `surface`, `on_accent`, `danger`, each `#RRGGBB`. |
-| `bundle_id` | Reverse-DNS style, >= 2 segments, ASCII alnum/hyphen segments, <= 155 bytes; differs from legacy D1 `app.airhand.client`; second segment equals `brand_id` (case-insensitive) so two brands cannot share the same identifier. |
-| `application_id` | Same rules as `bundle_id`, second segment equal to `brand_id`; differs from legacy D1 `app.airhand.android`. |
-| `data_path` | Single `[A-Za-z0-9._-]` name, starts alphanumeric, no trailing `.`, <= 64 chars; differs from legacy D1 `airhand` (case-insensitive); Windows reserved device names rejected; equals `brand_id` or starts with `brand_id` followed only by `_` or `.` (case-insensitive, unambiguous brand boundary). |
-| `service_identifier` | Same single-name rules, <= 128 chars; differs from legacy D4 `Airhand` service identifier. |
-| `virtual_device_identifier` | Same single-name rules; differs from legacy D4 `airhand-virtual-display`. |
+| `bundle_id` | Reverse-DNS style, >= 2 segments, ASCII alnum/hyphen segments, <= 155 bytes; differs from base `app.rete.client`; second segment equals `brand_id` (case-insensitive) so two brands cannot share the same identifier. |
+| `application_id` | Same rules as `bundle_id`, second segment equal to `brand_id`; differs from base `app.rete.android`. |
+| `data_path` | Single `[A-Za-z0-9._-]` name, starts alphanumeric, no trailing `.`, <= 64 chars; differs from base `rete` (case-insensitive); Windows reserved device names rejected; equals `brand_id` or starts with `brand_id` followed only by `_` or `.` (case-insensitive, unambiguous brand boundary). |
+| `service_identifier` | Same single-name rules, <= 128 chars; differs from base `Rete` service identifier. |
+| `virtual_device_identifier` | Same single-name rules; differs from base `rete-virtual-display`. |
 | `update_channel` | Exact `{stable|prerelease}-{brand_id}-{profile}`. |
 | `update_asset_name` | Template <= 128 bytes, literal `[A-Za-z0-9._-]` only, containing each `{brand}`, `{profile}`, `{version}`, `{target}` exactly once; no path separators; no adjacent placeholders; `{brand}` and `{profile}` must be bounded by `_`, `.` or an end. |
 | `update_signing_key_id` | 32 hex chars in JSON; non-zero 16-byte key ID. |
@@ -182,7 +182,7 @@ size check cannot bypass the cap.
 ### Client updater wiring (P-256 envelope)
 
 The desktop updater (`client/src-tauri/src/update/`) keeps the existing ECDSA
-P-256 JSON envelope and base-product behavior intact (new primary format `rete-update-v1`, legacy `airhand-update-v1` dual-accepted for one major) and
+P-256 JSON envelope and base-product behavior intact (`rete-update-v1` format) and
 adds the brand binding checks on top:
 
 - White-label builds embed the single white-label build setting through the
@@ -202,7 +202,7 @@ adds the brand binding checks on top:
   updater.
 - Signed manifest schema extension: optional fields `brand_id`, `profile`,
   `channel` and `signing_key_id` inside the same P-256-signed payload
-  (`format` is `rete-update-v1`; legacy `airhand-update-v1` is dual-accepted for one major). Branded artifacts must carry all
+  (`format` is `rete-update-v1`). Branded artifacts must carry all
   four; base builds reject any manifest carrying them, so a branded artifact
   cannot install onto the base product. Base payload bytes are unchanged
   (the existing fixture and tests still verify byte-for-byte).
@@ -263,7 +263,7 @@ rete-entitlement-tool verify --token <path> --now <unix-sec> \
   frozen policy-bundle encoding rules, strict shortest-form rejection and
   existing pure-core CBOR decoder without adding dependencies.
 - Signed body array header rewritten to 6 and domain-separated prefix
-  (`rete-entitlement-v1 || 0x00 || u32 BE length`; legacy `airhand-entitlement-v1` dual-accepted for one major): matches the existing
+  (`rete-entitlement-v1 || 0x00 || u32 BE length`): matches the existing
   approval/policy signing convention, prevents cross-domain signature reuse.
 - Explicit target type byte: prevents ambiguity between organization and
   device ID spaces; a type mismatch is target mismatch.

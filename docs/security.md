@@ -59,10 +59,10 @@ TLS to the relay ends at the relay, so sessions get a second, end-to-end layer (
 
 ## Pausing AirDrop during remote control (macOS)
 
-- The helper installed when you turn [this option](usage.md#host-default) on (`/Library/PrivilegedHelperTools/app.airhand.awdl`) runs as root; launchd only starts it when a connection comes in, and it exits after a while with nobody using it. It does one thing: while a connection "holds" it, it keeps awdl0 down, and when all connections are gone it puts it back the way it was. The interface name is fixed, it takes no arguments, reads and writes no files, and its protocol has a single command (see `client/src-tauri/src/awdl/helper.c`)
-- It accepts connections on `/var/run/app.airhand.awdl.sock`, which programs of any local user can reach: the most they can do is keep this Mac's AirDrop, Sidecar and the like unavailable while they stay connected (it takes at most 16 connections at a time)
+- The helper installed when you turn [this option](usage.md#host-default) on (`/Library/PrivilegedHelperTools/app.rete.awdl`) runs as root; launchd only starts it when a connection comes in, and it exits after a while with nobody using it. It does one thing: while a connection "holds" it, it keeps awdl0 down, and when all connections are gone it puts it back the way it was. The interface name is fixed, it takes no arguments, reads and writes no files, and its protocol has a single command (see `client/src-tauri/src/awdl/helper.c`)
+- It accepts connections on `/var/run/app.rete.awdl.sock`, which programs of any local user can reach: the most they can do is keep this Mac's AirDrop, Sidecar and the like unavailable while they stay connected (it takes at most 16 connections at a time)
 - When installing, the helper itself (base64) and the launchd configuration travel inside the arguments of the administrator script, never through a temporary file an ordinary user could write, so no other program gets a chance to swap it before root copies it; the installed files belong to root and ordinary users can't change them
-- To get rid of it: turn the option off in the menu (the helper stays but doesn't run), turn `app.airhand.awdl` off under System Settings → General → Login Items & Extensions → Allow in the Background, or uninstall Rete (which removes it, see [Uninstalling](usage.md#uninstalling))
+- To get rid of it: turn the option off in the menu (the helper stays but doesn't run), turn `app.rete.awdl` off under System Settings → General → Login Items & Extensions → Allow in the Background, or uninstall Rete (which removes it, see [Uninstalling](usage.md#uninstalling))
 
 ## Web console
 

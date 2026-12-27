@@ -9,13 +9,13 @@ disagree on the same cell, and payloads frozen twice across documents drift.
 Checks 41-54 are mechanically decidable instances of that class. Passing
 FAIL 0 does not close blockers; code-reality checking stays with the
 adversarial review. Usage: check_prd_consistency_v5.py [dir]  (default
-~/workspace/airhand-review)
+~/workspace/rete-review)
 """
 import re
 import sys
 from pathlib import Path
 
-base = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.home() / "workspace/airhand-review"
+base = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.home() / "workspace/rete-review"
 docs = {
     "PRD-1": (base / "PRD-1-module-foundation.md").read_text(encoding="utf-8"),
     "PRD-2": (base / "PRD-2-protocol.md").read_text(encoding="utf-8"),

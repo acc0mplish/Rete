@@ -1,7 +1,7 @@
 # PRD-1: Rete 모듈 기반 (인벤토리·아키텍처·판정·매니페스트)
 
 - 정본: 이 저장소의 PRD-1·2·3과 PRD-rest-categories.md. PRD-modularization.md(Draft 2.0, 2026-12-22 분리)는 유실로 처리한다(2026-12-23).
-- 게이트 결정 G1~G8 유지. 개명은 2026-12-27 리브랜딩 게이트에서 Rete로 일괄 수행했다(사용자 지시 `개명 rrgo`; 상표·스토어 확인은 사용자 지시로 유예). 동결 wire·persisted 식별자와 D1 legacy 앱 식별자는 예외로 유지한다.
+- 게이트 결정 G1~G8 유지. 개명은 2026-12-27 리브랜딩 게이트에서 Rete로 전면 수행했다(사용자 지시 `개명 rrgo`; 상표·스토어 확인은 사용자 지시로 유예). wire·persisted·OS·빌드·업데이트 식별자를 모두 legacy 예외 없이 Rete 이름으로 치환했다.
 
 교차 참조 대상 (정본). 이 문서의 장·부록 번호 참조는 아래 표의 이 저장소 문서를 가리킨다. PRD-modularization.md는 유실됐으므로 이 문서의 참조는 그 원문을 근거로 하지 않는다. 충돌 시 PRD-1·2·3이 우선하고, 요약·참조 문장은 그 원문에 맞춰 고친다.
 
@@ -22,7 +22,7 @@
 
 ## 0. 결정 요약
 
-1. **포크 확정(G1).** 이 포크가 제품이다. upstream 머지는 포기한다. 중국어 제거와 모듈화는 제품 트랙으로 진행하고, 제품명은 **Rete**로 확정한다(2026-12-21). 개명 교체 값은 `PRD-rest-categories.md` 부록 E(개명 교체 표)에 동결하고, 미결 표기 항목은 사용자 결정 전까지 교체하지 않는다. 개명 시점은 이 항의 개명 게이트(M2 패키징 전)로 동결한다. 개명은 M2 패키징 전 **개명 게이트**로 한 번에 수행한다. 게이트 전에는 신규 크레이트를 포함해 모든 코드 식별자가 기존 이름 airhand를 썼고(`airhand-module` → 게이트 후 `rete-module`), 2026-12-27 사용자 지시(`개명 rrgo`)로 게이트를 집행했다. 게이트 조건은 이 항에 동결한다: `PRD-rest-categories.md` 부록 E의 교체 대상 항목 완료(미결 항목은 사용자 결정 뒤 확정)와 상표·스토어 확인 완료다. 상표·스토어 확인은 아직 사용자 확인 증거가 없고 2026-12-27 사용자 지시로 유예(deferral/waiver)했으며 법적 clearance를 뜻하지 않는다(`M2-06-rename-gate-report.md`). M2 리브랜딩 전제: 식별자는 한곳의 빌드 설정에서만 읽는다(PRD-3 16장, 부록 F). wire 문자열 동결 행과 env 병행 수용 행은 예외로 명시한다. wire 문자열(Noise prologue, 페어링 문자열)은 동결 유지한다. 바꾸면 구버전과 핸드셰이크 자체가 깨져 명시 거부조차 성립하지 않기 때문이다.
+1. **포크 확정(G1).** 이 포크가 제품이다. upstream 머지는 포기한다. 중국어 제거와 모듈화는 제품 트랙으로 진행하고, 제품명은 **Rete**로 확정한다(2026-12-21). 개명 교체 값은 `PRD-rest-categories.md` 부록 E(개명 교체 표)에 기록한다. 개명은 M2 패키징 전 **개명 게이트**로 한 번에 수행하며, 2026-12-27 사용자 지시(`개명 rrgo`)와 `레거시 유지 필요없음 다바꿔` 지시에 따라 게이트를 집행했다. 게이트 조건은 이 항에 동결한다: `PRD-rest-categories.md` 부록 E의 교체 대상 항목 완료와 상표·스토어 확인 완료다. 상표·스토어 확인은 아직 사용자 확인 증거가 없고 2026-12-27 사용자 지시로 유예(deferral/waiver)했으며 법적 clearance를 뜻하지 않는다(`M2-06-rename-gate-report.md`). M2 리브랜딩 전제: 식별자는 한곳의 빌드 설정에서만 읽는다(PRD-3 16장, 부록 F). 2026-12-27부터 모든 식별자는 `rete-*`/`Rete` 단일 이름을 쓰며 legacy 앱 ID·동결 wire 문자열·환경 변수 fallback·이중 수용 예외를 두지 않는다.
 2. enable/disable은 하나의 스위치가 아니라 **5계층**이다: ①컴파일 포함 ②런타임 enable ③정책 허용 ④entitlement(`ui.branding` 상품 전용, 나머지는 항상 통과) ⑤capability 협상. 판정 결과는 `Deny(reason) | Pending(approval) | Allow(constraints)` 타입으로 표현한다.
 3. **배포 모델(G2).** 기본 배포는 단일 full 바이너리이며 유료 잠금은 `ui.branding` 하나에만 건다(2026-12-23 결정). 컴파일 제거는 최소 권한·스토어 심사 프로필(controller/agent)에만 적용한다. 업데이트 자산명에 프로필 ID를 넣어 프로필 간 덮어쓰기를 막는다.
 4. 프로토콜 코어 스키마는 feature로 쪼개지 않는다. 기존 모듈 variant는 유지하고, 신규 모듈만 **opaque bytes envelope**를 control/bulk 레인으로 보낸다(G6). 모르는 모듈·디코딩 실패는 세션을 죽이지 않고 모듈만 거부한다.
@@ -256,7 +256,7 @@ Constraints {
 - 서명 대상: 결정값(승인/거부), 승인자 키 ID, 조직 ID, `request_id`, 호스트 기기 등록 키 해시, 세션 ID(호스트 생성 128비트 nonce), 모듈 extension_id, `params_hash`, 만료 시각 전수다. 서명 대상 배열 순서는 나열 순서를 따른다. 호스트는 결정 서명을 검증할 때 이 필드 전수를 자기가 보낸 요청의 값과 대조하고, 하나라도 다르면 승인을 거부한다.
 - 서명 방식: 서명은 Ed25519다. 서명 바이트는 전 서명(승인·인증서·폐기·등록·폴링) 공통으로 도메인 문자열 + 0x00 + CBOR 배열 바이트 길이 접두사(u32 BE) + 서명 원소를 제외하고 배열 헤더를 원소 수에 맞게 다시 쓴 CBOR 배열 바이트다. 검증도 같은 방식으로 수행하며 비정규 인코딩은 거부한다.
 - 서명 위치: 서명은 등록 payload 마지막 원소와 폴링 요청 본문 마지막 원소에 싣는다. 서명 대상 배열은 각 payload에서 서명 원소를 제외한 모든 앞 원소다(2026-12-26 erratum, `M2-decision-record.md` D35). 즉 9원소 등록 payload는 앞 8원소 전부, 4원소 폴링 인증 payload는 앞 3원소를 서명한다. 결정 서명은 `[결정값, 승인자 키 ID, 서명 bstr 64]` 구조이며 인증서 공개키로 검증한다. 폴링 인증 payload는 `[request_id, 폴링 nonce bstr 16, 시각 u64(Unix 초), 서명 bstr 64]`이며 기기 등록 키로 서명한다.
-- 서명 도메인: 승인은 `rete-approval-v1`(wire 문자열 동결 예외; legacy `airhand-approval-v1` 1개 메이저 이중 수용), 폴링은 `rete-approval-poll-v1`, 등록은 `rete-approval-register-v1`, 인증서는 `rete-admin-cert-v1`, 폐기 목록은 `rete-revocation-v1`이다. 도메인 문자열 교체는 `PRD-rest-categories.md` 부록 E의 서명·파생 도메인 문자열 행으로 관리하며 게이트 후 1개 메이저 동안 legacy `airhand-*`를 이중 수용한다.
+- 서명 도메인: 승인은 `rete-approval-v1`, 폴링은 `rete-approval-poll-v1`, 등록은 `rete-approval-register-v1`, 인증서는 `rete-admin-cert-v1`, 폐기 목록은 `rete-revocation-v1`이다. 도메인 문자열은 `PRD-rest-categories.md` 부록 E의 서명·파생 도메인 문자열 행에 따라 2026-12-27 Rete 이름으로 전면 치환됐으며 legacy 도메인 이중 수용은 없다.
 - 필드 타입: 결정값 u8(1=승인, 2=거부), 승인자 키 ID bstr 16, 조직 ID bstr 16, `request_id` bstr 16, 호스트 키 해시 bstr 32(SHA-256), 세션 nonce bstr 16, extension_id u16, `params_hash` bstr 32(SHA-256), 만료 시각 u64(Unix 초)다.
 - 등록 payload: `[request_id, 조직 ID, 호스트 키 해시, 세션 nonce, extension_id, 파라미터 원본 CBOR 맵 바이트, params_hash, 만료, 서명]`이다. 필드 타입은 request_id bstr 16, 조직 ID bstr 16, 호스트 키 해시 bstr 32, 세션 nonce bstr 16, extension_id u16, 파라미터 원본 bstr, params_hash bstr 32, 만료 u64, 서명 bstr 64다. 서버 등록 payload는 서명 조립에 필요한 전 필드를 포함한다.
 - 폴링 응답: `[결정 서명 또는 null, 인증서, 폐기 목록]`이다. 인증서와 폐기 목록은 결정 전에도 항상 싣고, 미등록 request_id는 null 결정으로 응답한다.

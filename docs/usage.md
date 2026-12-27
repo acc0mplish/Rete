@@ -62,7 +62,7 @@ Cancelling or stopping sharing in the portal disconnects that controller without
 
 ## Windows installation
 
-On Windows Rete is installed with its installer, either for all users or just for you. During M2 the Windows install directory, service, registry keys, `airhand.exe`, the virtual display instance and runtime device names keep their legacy `Airhand` names (D4); UI text follows the Rete product name.
+On Windows Rete is installed with its installer, either for all users or just for you. The install directory, service, registry keys, `rete.exe`, virtual display instance and runtime device names all use Rete names.
 
 | | For all users (recommended) | Just for me |
 |---|---|---|
@@ -99,9 +99,9 @@ The host runs as the system service **Rete**, as SYSTEM in the session of whoeve
 - Uninstalling and upgrading work the same as for all users (see [Uninstalling](#uninstalling))
 - If someone else then installs Rete for all users, the copy installed just for you stops running (two hosts would run at the same time) and no longer starts when you sign in, and asks whether to uninstall it. This also happens while it's running: its host stops as soon as it notices
 
-### Legacy OS names during M2
+### System names
 
-During M2 the Windows install/service/registry names and binary (`airhand.exe`), the macOS helper (`app.airhand.awdl`) and device product names (`Airhand Microphone`, `Airhand Camera`, `Airhand Screen`), the iOS shared data directory (`Airhand`), the Linux install path (`/usr/bin/airhand`), FUSE paths and single-instance names keep their legacy `airhand` values so upgrades and saved data keep working; new UI text and artifact names use Rete.
+All OS-visible names use Rete identifiers: the Windows install/service/registry names and binary (`rete.exe`), the macOS helper (`app.rete.awdl`) and device product names (`Rete Microphone`, `Rete Camera`, `Rete Screen`), the iOS shared data directory (`Rete`), the Linux install path (`/usr/bin/rete`), FUSE paths and single-instance names. UI text and artifact names also use Rete.
 
 ### Virtual display
 
@@ -116,22 +116,22 @@ On a computer with multiple GPUs, Rete prefers a GPU that can encode AV1 in hard
 
 Also, while a controller is connected Windows doesn't turn the screen off or go to sleep for lack of keyboard and mouse activity (this part doesn't need the driver): with the screen off the picture freezes, and on computers with Modern Standby, screen off means standby and the connection drops. Closing a laptop's lid or pressing the power button still puts it to sleep; to control a laptop with its lid closed, choose "Do nothing" under Power Options → Choose what closing the lid does.
 
-- **Installing**: asked once on the first install for all users (not again on upgrades). After you choose Yes, Windows may also ask whether to install device software from "SignPath Foundation" (the driver isn't signed by Microsoft): choose Install. If you skipped it, run `"C:\Program Files\Airhand\airhand.exe" --install-vdd` as administrator later (then quit Rete from the tray and open it again); it isn't available when installed just for you (turning the device on and off needs administrator rights)
+- **Installing**: asked once on the first install for all users (not again on upgrades). After you choose Yes, Windows may also ask whether to install device software from "SignPath Foundation" (the driver isn't signed by Microsoft): choose Install. If you skipped it, run `"C:\Program Files\Rete\rete.exe" --install-vdd` as administrator later (then quit Rete from the tray and open it again); it isn't available when installed just for you (turning the device on and off needs administrator rights)
 - **Uninstalling**: uninstalling Rete has a page with "Also remove the virtual display driver", unticked by default (if you keep it, reinstalling doesn't need it again). It's disabled either way, so no extra display is left. You can remove a kept driver later in Device Manager under "Display adapters" (tick "Delete the driver software for this device")
 - If another program (Sunshine, for example) already installed a Virtual Display Driver on this computer, Rete leaves it alone, and these features are unavailable
-- The driver's settings are in `%ProgramData%\Airhand\VirtualDisplay`, maintained by Rete
+- The driver's settings are in `%ProgramData%\Rete\VirtualDisplay`, maintained by Rete
 
-A bare `airhand.exe` doesn't run without being installed: release builds ask you to run the installer. Debug builds (`npm run tauri dev`) run the host inside the tray process, like on macOS and Linux, with `config.toml` next to the program (`client/src-tauri/target/debug/`)
+A bare `rete.exe` doesn't run without being installed: release builds ask you to run the installer. Debug builds (`npm run tauri dev`) run the host inside the tray process, like on macOS and Linux, with `config.toml` next to the program (`client/src-tauri/target/debug/`)
 
 ## Updates
 
-Released builds of Rete check GitHub Releases ([sqlpxc/airhand](https://github.com/sqlpxc/airhand/releases)) for new versions, tell you when there is one, and download and install it with one click. These options are under **Settings → Updates** in the main window (for Android and iOS see [Android](android.md#updates) and [iOS](ios.md#updates)):
+Released builds of Rete check GitHub Releases ([sqlpxc/rete](https://github.com/sqlpxc/rete/releases)) for new versions, tell you when there is one, and download and install it with one click. These options are under **Settings → Updates** in the main window (for Android and iOS see [Android](android.md#updates) and [iOS](ios.md#updates)):
 
 - **Channel**: **Stable** (the default) only updates to released versions; **Pre-release** also updates to versions being tested (`-rc.N`, marked Pre-release on GitHub): new features sooner, possibly unstable. Updates only go forward: switching from pre-release back to stable doesn't downgrade, you get the next stable version that's newer than yours
 - **Check automatically** (on by default): a minute after starting, then every 6 hours; **Check for updates now** works any time. It uses GitHub's API without signing in (60 requests per hour per IP). If GitHub needs a proxy, set `HTTPS_PROXY`; on Windows the system proxy settings work too
 - **Update proxy** (builds with an update public key): **GitHub (direct)** by default. If GitHub is unreachable, choose **GH-Proxy** (`https://gh-proxy.org/`) or a **Custom** HTTPS prefix. The proxy must accept both `https://api.github.com/…` and `https://github.com/…/releases/download/…` appended to the prefix. Checks, signed manifests and installer downloads go through it; release pages still open on GitHub. Use a service you trust: it can see your IP, version and platform, and may serve stale results or hide updates
 - **When there's a new version**: "Update to vX.Y.Z" shows in the tray menu, in the tray icon's tooltip and as a dot on the main window's gear. Nothing installs by itself: installing stops Rete, which ends the remote control sessions in progress (controllers reconnect afterwards)
-- **Installing**: builds with an update public key verify the publisher signature on `Airhand-update.json` (legacy-compatible manifest filename retained for one major) and check the installer size and SHA-256, even when connecting directly. Missing or invalid manifests and mismatched installers stop the update. Builds without a key connect directly and use GitHub's SHA-256 (or `SHA256SUMS.txt`):
+- **Installing**: builds with an update public key verify the publisher signature on `Rete-update.json` and check the installer size and SHA-256, even when connecting directly. Missing or invalid manifests and mismatched installers stop the update. Builds without a key connect directly and use GitHub's SHA-256 (or `SHA256SUMS.txt`):
   - Windows: the installer runs in passive mode (a progress bar, no questions) and upgrades the existing installation the same way it was installed. Installed for all users, it needs administrator rights, so User Account Control asks (you can answer it remotely too); the tray reopens afterwards
   - macOS: the new version replaces `Rete.app`, and Rete reopens. The app must be somewhere you can write to (the Applications folder of an administrator account is fine), otherwise you're asked to download it yourself. Releases are ad-hoc signed, so macOS can't carry permissions over to a new version. The updater clears the old entries after Rete quits and before the new version opens. This removes Rete from the lists, and you'll need to allow screen recording and Accessibility again. When updating by hand, clear the old entries yourself as shown in step 2 of [Uninstalling](#macos)
   - Linux (deb): installed with `pkexec apt-get install` (a dialog asks for an administrator password), then Rete reopens
@@ -145,11 +145,11 @@ Settings are saved in `config.toml` (with comments). On Windows, an optional pri
 
 | System | Location |
 |---|---|
-| Windows | The install directory: `C:\Program Files\Airhand\config.toml`, or `%LOCALAPPDATA%\Programs\Airhand\config.toml` when installed just for you (next to the program for debug builds that aren't installed) |
-| macOS | `~/Library/Application Support/app.airhand.client/config.toml` |
-| Linux | `$XDG_CONFIG_HOME/airhand/config.toml`, by default `~/.config/airhand/config.toml` |
+| Windows | The install directory: `C:\Program Files\Rete\config.toml`, or `%LOCALAPPDATA%\Programs\Rete\config.toml` when installed just for you (next to the program for debug builds that aren't installed) |
+| macOS | `~/Library/Application Support/app.rete.client/config.toml` |
+| Linux | `$XDG_CONFIG_HOME/rete/config.toml`, by default `~/.config/rete/config.toml` |
 
-For one major release, legacy `AIRHAND_*` environment variable names remain accepted as fallbacks where a `RETE_*` name exists; the new `RETE_*` name takes precedence. The main window size (`window-size.json`) and Home wallpaper (`wallpaper`) are saved per user under `%LOCALAPPDATA%\app.airhand.client\` on Windows or alongside `config.toml` on macOS and Linux. Resetting the wallpaper deletes the `wallpaper` file.
+Environment variables use the `RETE_*` names only. The main window size (`window-size.json`) and Home wallpaper (`wallpaper`) are saved per user under `%LOCALAPPDATA%\app.rete.client\` on Windows or alongside `config.toml` on macOS and Linux. Resetting the wallpaper deletes the `wallpaper` file.
 
 | Key | Description |
 |---|---|
@@ -196,9 +196,9 @@ After these steps nothing of Rete is left on the computer (except two things on 
 
 ### Windows
 
-Settings → Apps → Rete → Uninstall. The uninstaller stops and removes the Airhand service (when installed just for you, it closes the tray instead) and the startup entry (including whether it was enabled or disabled under Startup apps in Task Manager; otherwise it would still be disabled after reinstalling), and deletes the install directory (including `config.toml`), the registry keys the installer wrote, the Windows Firewall rules added for `airhand.exe`, and the console's temporary directories. Nothing else to do by hand.
+Settings → Apps → Rete → Uninstall. The uninstaller stops and removes the Rete service (when installed just for you, it closes the tray instead) and the startup entry (including whether it was enabled or disabled under Startup apps in Task Manager; otherwise it would still be disabled after reinstalling), and deletes the install directory (including `config.toml`), the registry keys the installer wrote, the Windows Firewall rules added for `rete.exe`, and the console's temporary directories. Nothing else to do by hand.
 
-If the [virtual display](#virtual-display) driver was installed, a page before the confirmation offers "Also remove the virtual display driver", unticked by default: unticked keeps the disabled driver (with the record that recognizes it, `HKLM\SOFTWARE\Airhand\VirtualDisplay`, and its settings in `%ProgramData%\Airhand\VirtualDisplay`) for a later reinstall; ticked removes it too.
+If the [virtual display](#virtual-display) driver was installed, a page before the confirmation offers "Also remove the virtual display driver", unticked by default: unticked keeps the disabled driver (with the record that recognizes it, `HKLM\SOFTWARE\Rete\VirtualDisplay`, and its settings in `%ProgramData%\Rete\VirtualDisplay`) for a later reinstall; ticked removes it too.
 
 The [virtual USB device driver usbip-win2](#gamepads), if it was installed with Rete, is a separate program and stays when Rete is uninstalled; uninstall USBip under Settings → Apps if you no longer need it (all USB devices disconnect for a moment, and it recommends restarting afterwards).
 
@@ -210,15 +210,15 @@ macOS apps have no uninstaller, and moving the app to the Trash only removes the
 
 | Item | Where | Notes |
 |---|---|---|
-| Incomplete file transfer | `.airhand-receive-<random ID>` in the selected folder, referenced by `pending-receive-<random ID>` in the configuration directory | Cancelling, quitting or uninstalling cleans up partial transfers and keeps completed items. After a forced quit, cleanup runs at the next launch. Reconnect any drive removed during a transfer first. |
-| Helper that pauses AirDrop | `/Library/PrivilegedHelperTools/app.airhand.awdl`, `/Library/LaunchDaemons/app.airhand.awdl.plist` | Only there if you turned on **Pause AirDrop during remote control**. Owned by root, so removing it needs an administrator password: uninstalling from the menu asks for it. If `/Library/PrivilegedHelperTools` was created by the install (nothing from other programs is in it), it goes too. The `app.airhand.awdl` entry under System Settings → General → Login Items & Extensions → Allow in the Background is kept by macOS; it usually disappears once the files are gone, sometimes only after a restart |
-| Airhand Microphone | Core Audio input device and its tap | Removed on quit. Startup and the uninstall menu also remove this user’s objects after a forced quit. |
+| Incomplete file transfer | `.rete-receive-<random ID>` in the selected folder, referenced by `pending-receive-<random ID>` in the configuration directory | Cancelling, quitting or uninstalling cleans up partial transfers and keeps completed items. After a forced quit, cleanup runs at the next launch. Reconnect any drive removed during a transfer first. |
+| Helper that pauses AirDrop | `/Library/PrivilegedHelperTools/app.rete.awdl`, `/Library/LaunchDaemons/app.rete.awdl.plist` | Only there if you turned on **Pause AirDrop during remote control**. Owned by root, so removing it needs an administrator password: uninstalling from the menu asks for it. If `/Library/PrivilegedHelperTools` was created by the install (nothing from other programs is in it), it goes too. The `app.rete.awdl` entry under System Settings → General → Login Items & Extensions → Allow in the Background is kept by macOS; it usually disappears once the files are gone, sometimes only after a restart |
+| Rete Microphone | Core Audio input device and its tap | Removed on quit. Startup and the uninstall menu also remove this user’s objects after a forced quit. |
 | Open at login | System Settings → General → Login Items ("Login Items & Extensions" on some versions of macOS), under both "Open at Login" and "App Background Activity" | Has to be unregistered by Rete itself: if you delete the app first, a dead Rete entry stays in both places |
 | Permissions | System Settings → Privacy & Security: Screen & System Audio Recording, Accessibility and so on | Can only be cleared while the app is still there; once it's deleted macOS can't find it any more |
-| Configuration | `~/Library/Application Support/app.airhand.client/` | Holds the control codes, so be sure to delete it |
-| Caches macOS created for it | `*app.airhand.client` in the system's cache and temporary directories (`getconf DARWIN_USER_CACHE_DIR`, `DARWIN_USER_TEMP_DIR`) | Created by Metal and WebKit under Rete's name; mostly empty, at most a small GPU shader cache. WebKit's ones in the temporary directory can't be removed, see the end |
-| Crash reports | `~/Library/Logs/DiagnosticReports/airhand-*.ips`, `~/Library/Application Support/CrashReporter/airhand_*.plist` | Only there if Rete has crashed |
-| Menu bar icon settings | `~/Library/Preferences/app.airhand.client.plist` | Rete doesn't use this file and it normally doesn't exist: macOS writes it when you ⌘-drag the menu bar icon (its position) or turn it off in System Settings → Menu Bar (hidden). If it stays, the icon is still hidden after installing Rete again |
+| Configuration | `~/Library/Application Support/app.rete.client/` | Holds the control codes, so be sure to delete it |
+| Caches macOS created for it | `*app.rete.client` in the system's cache and temporary directories (`getconf DARWIN_USER_CACHE_DIR`, `DARWIN_USER_TEMP_DIR`) | Created by Metal and WebKit under Rete's name; mostly empty, at most a small GPU shader cache. WebKit's ones in the temporary directory can't be removed, see the end |
+| Crash reports | `~/Library/Logs/DiagnosticReports/rete-*.ips`, `~/Library/Application Support/CrashReporter/rete_*.plist` | Only there if Rete has crashed |
+| Menu bar icon settings | `~/Library/Preferences/app.rete.client.plist` | Rete doesn't use this file and it normally doesn't exist: macOS writes it when you ⌘-drag the menu bar icon (its position) or turn it off in System Settings → Menu Bar (hidden). If it stays, the icon is still hidden after installing Rete again |
 
 **Uninstalling from the menu**: click the Rete icon in the menu bar and choose **Uninstall Rete…**. After you confirm, it removes everything in the table in that order (skipping what the system protects, see the end), moves Rete to the Trash and quits; empty the Trash to delete it for good. If an item didn't work out, the final message lists it; finish it with the matching command under "Uninstalling by hand" below.
 
@@ -228,45 +228,45 @@ macOS apps have no uninstaller, and moving the app to the Trash only removes the
 2. Open Terminal and clear the permissions (only Rete's):
 
    ```bash
-   tccutil reset All app.airhand.client
+   tccutil reset All app.rete.client
    ```
 
-   It should say `Successfully reset All approval status for app.airhand.client`. If it says `No such bundle identifier`, the app is already gone, see "Already deleted the app" below.
-3. If the app was force-quit during a transfer, reopen it once to clean up and then quit. For manual cleanup, `find "$HOME/Library/Application Support/app.airhand.client" -maxdepth 1 -type l -name 'pending-receive-*' -exec readlink {} \;` shows the hidden folder for that transfer. You can remove that folder in Finder. Keep the completed files alongside it.
+   It should say `Successfully reset All approval status for app.rete.client`. If it says `No such bundle identifier`, the app is already gone, see "Already deleted the app" below.
+3. If the app was force-quit during a transfer, reopen it once to clean up and then quit. For manual cleanup, `find "$HOME/Library/Application Support/app.rete.client" -maxdepth 1 -type l -name 'pending-receive-*' -exec readlink {} \;` shows the hidden folder for that transfer. You can remove that folder in Finder. Keep the completed files alongside it.
 4. Delete the rest and the program:
 
    ```bash
-   rm -rf ~/Library/Application\ Support/app.airhand.client
-   find "$(getconf DARWIN_USER_CACHE_DIR)" "$(getconf DARWIN_USER_TEMP_DIR)" -maxdepth 1 -name '*app.airhand.client' -exec rm -rf {} + 2>/dev/null
-   find ~/Library/Logs/DiagnosticReports ~/Library/Application\ Support/CrashReporter -maxdepth 1 -name 'airhand[-_]*' -delete 2>/dev/null
-   defaults delete app.airhand.client 2>/dev/null; rm -f ~/Library/Preferences/app.airhand.client.plist
+   rm -rf ~/Library/Application\ Support/app.rete.client
+   find "$(getconf DARWIN_USER_CACHE_DIR)" "$(getconf DARWIN_USER_TEMP_DIR)" -maxdepth 1 -name '*app.rete.client' -exec rm -rf {} + 2>/dev/null
+   find ~/Library/Logs/DiagnosticReports ~/Library/Application\ Support/CrashReporter -maxdepth 1 -name 'rete[-_]*' -delete 2>/dev/null
+   defaults delete app.rete.client 2>/dev/null; rm -f ~/Library/Preferences/app.rete.client.plist
    rm -rf /Applications/Rete.app ~/Applications/Rete.app
    ```
 
    If you turned on **Pause AirDrop during remote control**, also remove its helper (this needs an administrator password; on `bootout` it resumes AWDL if it had paused it, then exits; the last line only removes the directory if it's empty):
 
    ```bash
-   sudo launchctl bootout system/app.airhand.awdl
-   sudo rm -f /Library/LaunchDaemons/app.airhand.awdl.plist /Library/PrivilegedHelperTools/app.airhand.awdl
+   sudo launchctl bootout system/app.rete.awdl
+   sudo rm -f /Library/LaunchDaemons/app.rete.awdl.plist /Library/PrivilegedHelperTools/app.rete.awdl
    sudo rmdir /Library/PrivilegedHelperTools 2>/dev/null
    ```
 
    The first block has one line per item: the configuration, the caches macOS created for it, the crash reports, the menu bar icon settings and the program. Instead of the last line you can also drag Rete from the Applications folder to the Trash (and empty it). `find` runs into other apps' protected directories; those errors are silenced and don't affect the result. The menu bar icon settings are first deleted through the system's preferences service (`defaults delete`), which leaves an empty file behind for `rm` to delete.
 
-**Check**: if these commands print nothing except WebKit's empty directories in the temporary directory (they can't be removed, see the end), and neither System Settings → General → Login Items (including `app.airhand.awdl` under Allow in the Background, which may need a restart to disappear right after removal) nor Privacy & Security → Screen & System Audio Recording / Accessibility lists Rete, it's all gone.
+**Check**: if these commands print nothing except WebKit's empty directories in the temporary directory (they can't be removed, see the end), and neither System Settings → General → Login Items (including `app.rete.awdl` under Allow in the Background, which may need a restart to disappear right after removal) nor Privacy & Security → Screen & System Audio Recording / Accessibility lists Rete, it's all gone.
 
 ```bash
-ls -d ~/Library/Application\ Support/app.airhand.client ~/Library/Preferences/app.airhand.client.plist /Applications/Rete.app ~/Applications/Rete.app 2>/dev/null
-ls -d /Library/PrivilegedHelperTools/app.airhand.awdl /Library/LaunchDaemons/app.airhand.awdl.plist 2>/dev/null
-find "$(getconf DARWIN_USER_CACHE_DIR)" "$(getconf DARWIN_USER_TEMP_DIR)" -maxdepth 1 -name '*app.airhand.client' 2>/dev/null
-find ~/Library/Logs/DiagnosticReports ~/Library/Application\ Support/CrashReporter -maxdepth 1 -name 'airhand[-_]*' 2>/dev/null
+ls -d ~/Library/Application\ Support/app.rete.client ~/Library/Preferences/app.rete.client.plist /Applications/Rete.app ~/Applications/Rete.app 2>/dev/null
+ls -d /Library/PrivilegedHelperTools/app.rete.awdl /Library/LaunchDaemons/app.rete.awdl.plist 2>/dev/null
+find "$(getconf DARWIN_USER_CACHE_DIR)" "$(getconf DARWIN_USER_TEMP_DIR)" -maxdepth 1 -name '*app.rete.client' 2>/dev/null
+find ~/Library/Logs/DiagnosticReports ~/Library/Application\ Support/CrashReporter -maxdepth 1 -name 'rete[-_]*' 2>/dev/null
 ```
 
 **Already deleted the app** (without steps 1 and 2 first): put Rete.app back where it was (for example drag it from the downloaded `.dmg` into the Applications folder again), open it, and start again from step 1. macOS still remembers the login item, and turning it off in Settings removes both entries, under "Open at Login" and "App Background Activity". If you'd rather not install it again, remove them by hand: select Rete under "Open at Login" in Login Items and click "−", do the same in Privacy & Security → Screen & System Audio Recording / Accessibility, then follow steps 3 and 4.
 
 **What Rete can't remove**: the system protects these two.
 
-- WebKit's directories `com.apple.WebKit.*+app.airhand.client` in the system's temporary directory (only there if you've opened the main window): they're under System Integrity Protection (SIP), so nobody can remove them; deleting them says `Operation not permitted`, and uninstalling from the menu skips them. They're empty; every app that uses WebKit (Safari included) has directories like these there.
+- WebKit's directories `com.apple.WebKit.*+app.rete.client` in the system's temporary directory (only there if you've opened the main window): they're under System Integrity Protection (SIP), so nobody can remove them; deleting them says `Operation not permitted`, and uninstalling from the menu skips them. They're empty; every app that uses WebKit (Safari included) has directories like these there.
 - On macOS 26 and later, the list of apps allowed in the menu bar (System Settings → Menu Bar → Allow in the Menu Bar) may still show Rete. The system keeps that list in a protected file and offers no way to remove a single app from it; you can only reset the whole list as described below. It's only a record and does nothing if you leave it; if you install Rete again and had turned it off there before, its icon won't appear in the menu bar until you turn it back on there.
 
 **Resetting the menu bar app list** (optional, macOS 26 and later): the list is the `trackedApplications` entry in `~/Library/Group Containers/group.com.apple.controlcenter/Library/Preferences/group.com.apple.controlcenter.plist`. Once that entry is deleted and you've logged out and back in, the list is empty; apps with a menu bar icon are added again as they run, and deleted apps don't come back. This isn't something Apple provides, it edits the system's own file, and **it clears the choices for every app in the list**: menu bar icons you turned off will show up again, and you'll have to turn them off again in System Settings → Menu Bar.
@@ -289,11 +289,11 @@ To get the old list back: in a Terminal with Full Disk Access, run `defaults imp
 ### Linux
 
 ```bash
-sudo apt remove airhand     # stops the packaged app and releases its PipeWire microphone
-rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/airhand"  # remove this user's configuration and pairings
+sudo apt remove rete     # stops the packaged app and releases its PipeWire microphone
+rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/rete"  # remove this user's configuration and pairings
 ```
 
-There's no startup entry and no system permission to clean up on Linux. The tray icon's and the console's temporary directories (`$XDG_RUNTIME_DIR/airhand-run-*`, `/tmp/airhand-webview-*`) are deleted when Rete quits, and the FUSE mount holding files copied on the other side (`$XDG_RUNTIME_DIR/airhand-clip/<pid>`) is unmounted then too; they're only left behind if the process was killed (they're cleaned up at the next start), and the system usually clears them when you log out or reboot. To clean up by hand (unmount first, then delete): `fusermount3 -uz "$XDG_RUNTIME_DIR"/airhand-clip/* 2>/dev/null; rm -rf "$XDG_RUNTIME_DIR"/airhand-run-* "$XDG_RUNTIME_DIR"/airhand-clip /tmp/airhand-webview-*`.
+There's no startup entry and no system permission to clean up on Linux. The tray icon's and the console's temporary directories (`$XDG_RUNTIME_DIR/rete-run-*`, `/tmp/rete-webview-*`) are deleted when Rete quits, and the FUSE mount holding files copied on the other side (`$XDG_RUNTIME_DIR/rete-clip/<pid>`) is unmounted then too; they're only left behind if the process was killed (they're cleaned up at the next start), and the system usually clears them when you log out or reboot. To clean up by hand (unmount first, then delete): `fusermount3 -uz "$XDG_RUNTIME_DIR"/rete-clip/* 2>/dev/null; rm -rf "$XDG_RUNTIME_DIR"/rete-run-* "$XDG_RUNTIME_DIR"/rete-clip /tmp/rete-webview-*`.
 
 ### Android
 
@@ -477,8 +477,8 @@ Available with Windows 11 (build 20348 or later), macOS and Linux hosts, not in 
 
 Click the camera on the remote desktop toolbar. Both switches are off by default and reset on switching connections, disconnect or reconnect. Install the driver **where the camera should appear**: usbip-win2 on Windows, or `vhci-hcd`, `uvcvideo` and USB/IP attach privileges on Linux. The unprivileged `uinput` backend cannot attach cameras.
 
-- **Send this computer’s camera** requires support on both ends and control permission. Choose **Airhand Camera** in the remote app. The controller captures and sends encrypted 720p video at up to 30 fps only while an app reads it. The desktop console skips the extra permission prompt, but your operating system may still ask for access. On the web, your browser manages camera permissions and needs a secure context and WebCodecs. Switching to view-only stops forwarding.
-- **Use the remote screen as a local camera** is available on Windows and Linux desktop consoles. Add a Video Capture Device in OBS and choose **Airhand Screen** with device defaults. It includes the first remote display, not the toolbar, local pointer or other windows. The initial resolution is retained (up to 1080p60); later changes are scaled to fit. Minimizing the console does not pause the output. Decoded pixels stay local, with no second network stream.
+- **Send this computer’s camera** requires support on both ends and control permission. Choose **Rete Camera** in the remote app. The controller captures and sends encrypted 720p video at up to 30 fps only while an app reads it. The desktop console skips the extra permission prompt, but your operating system may still ask for access. On the web, your browser manages camera permissions and needs a secure context and WebCodecs. Switching to view-only stops forwarding.
+- **Use the remote screen as a local camera** is available on Windows and Linux desktop consoles. Add a Video Capture Device in OBS and choose **Rete Screen** with device defaults. It includes the first remote display, not the toolbar, local pointer or other windows. The initial resolution is retained (up to 1080p60); later changes are scaled to fit. Minimizing the console does not pause the output. Decoded pixels stay local, with no second network stream.
 
 Other apps with camera access can also read these devices. Allow a few seconds for first-time setup. Each direction can be used by one connection at a time. For voice, enable the microphone separately.
 
@@ -488,10 +488,10 @@ Send this device's microphone to the remote computer: programs there (meetings, 
 
 On [Android phones and tablets](android.md#remote-screen) and [iPhone or iPad](ios.md#remote-screen), open **Media → Audio** in the session menu and allow microphone access when prompted. Backgrounding the app, switching to view only or losing the connection turns forwarding off. Mobile hosts cannot receive a forwarded microphone.
 
-- **Windows hosts** plug in **Airhand Microphone** (legacy device name kept in M2), a virtual USB microphone that Windows drives with its own audio driver, through the same [usbip-win2](https://github.com/vadimgrn/usbip-win2) driver as [gamepads](#gamepads) (the Rete installer offers it; the microphone menu says so when the remote computer doesn't have it, and there's no need to restart Rete after installing it). Nothing else to install, no administrator rights, no sound settings changed. It's plugged in when you first turn on forwarding and is ready about a second later (about 6 s the very first time on a computer, while Windows sets it up). Turning forwarding off or switching to another connection doesn't unplug it, so a meeting app that chose it doesn't switch to the remote computer's own microphone: it just records silence. It's unplugged when you disconnect (30 s after a dropped connection that doesn't come back)
-- In programs on the remote computer, choose "Microphone (Airhand Microphone)" as the recording device, or make it the default under Sound settings → Input there, so programs that use the default microphone (such as Windows voice typing, Win+H) hear you directly. Windows remembers it, so the choice sticks the next time it's plugged in
+- **Windows hosts** plug in **Rete Microphone**, a virtual USB microphone that Windows drives with its own audio driver, through the same [usbip-win2](https://github.com/vadimgrn/usbip-win2) driver as [gamepads](#gamepads) (the Rete installer offers it; the microphone menu says so when the remote computer doesn't have it, and there's no need to restart Rete after installing it). Nothing else to install, no administrator rights, no sound settings changed. It's plugged in when you first turn on forwarding and is ready about a second later (about 6 s the very first time on a computer, while Windows sets it up). Turning forwarding off or switching to another connection doesn't unplug it, so a meeting app that chose it doesn't switch to the remote computer's own microphone: it just records silence. It's unplugged when you disconnect (30 s after a dropped connection that doesn't come back)
+- In programs on the remote computer, choose "Microphone (Rete Microphone)" as the recording device, or make it the default under Sound settings → Input there, so programs that use the default microphone (such as Windows voice typing, Win+H) hear you directly. Windows remembers it, so the choice sticks the next time it's plugged in
 - Only one controller at a time. Desktop and web consoles can wait to take over when the other controller stops. On mobile, turn forwarding on once the microphone is free.
-- **macOS 14.2+ and Linux with PipeWire** publish **Airhand Microphone** (legacy device name kept in M2) when forwarding starts. Choose it as the input in the remote app. macOS may ask for permission for that app to record system audio. Turning forwarding off or disconnecting removes the device. PipeWire also removes it when Rete exits. After a forced quit on Mac, reopening Rete or choosing **Uninstall Rete…** cleans up any leftover device and tap.
+- **macOS 14.2+ and Linux with PipeWire** publish **Rete Microphone** when forwarding starts. Choose it as the input in the remote app. macOS may ask for permission for that app to record system audio. Turning forwarding off or disconnecting removes the device. PipeWire also removes it when Rete exits. After a forced quit on Mac, reopening Rete or choosing **Uninstall Rete…** cleans up any leftover device and tap.
 
 ### Privacy mode
 
@@ -514,7 +514,7 @@ On the **Windows host**, choose **Settings → This device → Privacy method**.
 - **Privacy screen** (default on Windows 10 2004 or later, no driver required): enable it on the unlocked desktop. A black window covers each monitor while you keep seeing the original desktop, without switching displays or changing resolution, refresh rate or layout. Disconnect any wireless display extensions first. **The lock screen and UAC secure desktop aren't covered**. The pointer and some system windows may also be visible. If Windows can't exclude the cover from capture, Rete reports a failure rather than switching to a virtual display.
 - **Physical display isolation** (default on earlier versions of Windows) requires Rete installed for all users with the [virtual display driver](#virtual-display). The desktop moves to a virtual display. Local monitors lose their signal, hiding even the lock screen, UAC prompts and pointer. Switching takes a few seconds and may move windows.
 - With **Prefer USB HID keyboard and mouse** enabled (requires usbip-win2) and Privacy screen selected, you can check **Allow USB HID keyboard and mouse with the privacy screen**. Windows input hooks can't tell virtual USB devices from local hardware. Once USB is ready, **the screen stays covered but the local keyboard and mouse also work**, and controllers see a warning. While USB is unavailable, waiting for reconnect or on the secure desktop, Rete blocks local input and uses software input instead. Leave this unchecked if local input must stay blocked.
-- With Privacy screen selected, use **Choose image** (PNG, JPEG or WebP, up to 32 MB). The image is centered and scaled to fit, with black behind transparent areas and in the margins. **Remove image** restores plain black. Rete saves a local copy as `airhand-privacy.png` next to `config.toml`, shared across accounts for all-user installations. A missing or corrupt image falls back to black. Windows removes the windows and input hooks if Rete quits or crashes.
+- With Privacy screen selected, use **Choose image** (PNG, JPEG or WebP, up to 32 MB). The image is centered and scaled to fit, with black behind transparent areas and in the margins. **Remove image** restores plain black. Rete saves a local copy as `rete-privacy.png` next to `config.toml`, shared across accounts for all-user installations. A missing or corrupt image falls back to black. Windows removes the windows and input hooks if Rete quits or crashes.
 
 **Mac hosts** require Accessibility permission for Rete; otherwise the switch is disabled. You keep seeing and controlling the Mac's own displays, unchanged. At the Mac they go fully black (the backlight stays on), with a black window over each of them as well. The keyboard, mouse and trackpad (media keys and gestures included) are blocked. For what it can't block, see [Known limitations](limitations.md#macos).
 
@@ -534,7 +534,7 @@ Gamepads connected to the computer or phone you control from (Xbox, PlayStation,
   - It's a separate program (USBip under Settings → Apps): an existing installation is left alone, and uninstalling Rete keeps it. No administrator rights are needed afterwards, and it also works for the lock screen and the system service. Rete notices when it gets installed, no restart needed
 - **Linux hosts** use the kernel's `vhci-hcd` when Rete runs as root, otherwise `uinput`: Rete needs access to `/dev/uinput`. Steam's controller rules (`steam-devices`) already grant it to the user at the seat; otherwise add a udev rule:
   ```bash
-  echo 'KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"' | sudo tee /etc/udev/rules.d/60-airhand-uinput.rules
+  echo 'KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"' | sudo tee /etc/udev/rules.d/60-rete-uinput.rules
   sudo udevadm control --reload && sudo udevadm trigger --name-match=uinput
   ```
 - **macOS, Android and iOS hosts** can't take gamepads (macOS has no way for an app to plug in a virtual gamepad)

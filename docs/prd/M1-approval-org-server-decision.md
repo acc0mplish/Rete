@@ -1,12 +1,12 @@
 # M1 remote approval organization-server decision (2026-12-25, accepted 2026-12-26)
 
-- Scope: issue [#35](https://github.com/acc0mplish/Rete/issues/35) (`airhand-approval`), the open prerequisite in PRD-rest-categories.md chapter 20: "조직 서버 실체(원격 승인의 등록·폴링 상대): M1 착수 전 확정(M0-issues 5장). 미결."
+- Scope: issue [#35](https://github.com/acc0mplish/Rete/issues/35) (`rete-approval`), the open prerequisite in PRD-rest-categories.md chapter 20: "조직 서버 실체(원격 승인의 등록·폴링 상대): M1 착수 전 확정(M0-issues 5장). 미결."
 - Status: **ACCEPTED (2026-12-26)**. The user accepted option A: the M1
   organization server entity is the configured external endpoint accessed
   through `ApprovalTransport`, verified with a deterministic fixture double;
   no hosted production server or HTTP binding is built in M1. This document
   records the accepted M1 scope and the exact boundary implemented by
-  `crates/airhand-approval`; PRD-rest chapter 20 and appendix E marker status
+  `crates/rete-approval`; PRD-rest chapter 20 and appendix E marker status
   were updated to match the accepted decision, and the full decision record is
   `docs/prd/M2-decision-record.md` (D35). The production server/HTTP binding is
   tracked as a separate follow-up and is **not built or claimed done** here.
@@ -23,7 +23,7 @@ or RPC service.
 
 M1 ships:
 
-1. The host-side protocol and verification core in `crates/airhand-approval`:
+1. The host-side protocol and verification core in `crates/rete-approval`:
    registration payload signing and server-side verification helper, the
    2-second polling loop and deadline handling, polling request
    authentication and reference server-side replay guard, administrator
@@ -36,7 +36,7 @@ M1 ships:
    `FixtureTransport`, deterministic fixture keys, fake clock, fake sleeper
    and sequential nonces in `tests/common/mod.rs`. The fixture transport is
    test-scoped, not a public production double.
-4. Verification by `cargo test -p airhand-approval` against the fixture
+4. Verification by `cargo test -p rete-approval` against the fixture
    transport. PRD-3 section 16 already states that M1 has no registration or
    audit collection and that the M1 gate records fixture-based verification;
    this decision aligns the remote approval channel with that boundary.
@@ -59,7 +59,7 @@ built by this acceptance.
 
 ## 2. Boundary and API contract
 
-### 2.1 Transport port (`crates/airhand-approval/src/transport.rs`)
+### 2.1 Transport port (`crates/rete-approval/src/transport.rs`)
 
 ```rust
 pub trait ApprovalTransport {
@@ -77,7 +77,7 @@ pub trait ApprovalTransport {
 }
 ```
 
-- `Endpoint` is an opaque configured string. `airhand-approval` assigns it no
+- `Endpoint` is an opaque configured string. `rete-approval` assigns it no
   URL, scheme, socket or authentication semantics; a future adapter decides
   how to interpret it. The `https://org.example/approval` value in tests is
   only a fixture label.
@@ -99,7 +99,7 @@ pub trait ApprovalTransport {
   with types `bstr 16, bstr 16, bstr 32, bstr 16, u16, bstr, bstr 32, u64,
   bstr 64`.
 - Signed by the host device registration key under domain
-  `airhand-approval-register-v1`: domain string + `0x00` + u32 BE body length
+  `rete-approval-register-v1`: domain string + `0x00` + u32 BE body length
   + canonical CBOR array of the first eight elements (array header rewritten
   to 8; signature excluded).
 - `RegistrationPayload::verify_for_server(crypto, host_registration_public_key,
@@ -117,7 +117,7 @@ pub trait ApprovalTransport {
 - Canonical CBOR 4-element array
   `[request_id, nonce, timestamp, signature]` with types `bstr 16, bstr 16,
   u64, bstr 64`; signed by the host device registration key under domain
-  `airhand-approval-poll-v1` over the first three elements.
+  `rete-approval-poll-v1` over the first three elements.
 - `PollAuthPayload::sign` rejects the all-zero request ID and uses a fresh
   nonce supplied through the `PollNonceSource` port and the Unix-second
   timestamp from the `Clock` port.
@@ -135,14 +135,14 @@ pub trait ApprovalTransport {
   `[decision signature or null, admin certificate, revocation list]`.
 - Administrator certificate: canonical CBOR 5-element array
   `[org_id, approver_key_id, admin_public_key, expires_at, signature]` under
-  domain `airhand-admin-cert-v1`. Verification requires the certificate
+  domain `rete-admin-cert-v1`. Verification requires the certificate
   organization to equal both the pinned organization and the request
   organization, `approver_key_id` to equal `SHA-256(admin_public_key)` first
   16 bytes, a valid organization-key signature over the first four elements,
   and `now < expires_at`.
 - Revocation list: canonical CBOR 4-element array
   `[issued_at, version, [approver_key_id], signature]` under domain
-  `airhand-revocation-v1`; entries must be strictly sorted without
+  `rete-revocation-v1`; entries must be strictly sorted without
   duplicates. Verification requires the pinned organization signature, rejects
   future issuance, rejects lists older than 72 hours (exactly 72 hours is
   fresh), rejects lower versions as replay, accepts an identical same-version
@@ -151,7 +151,7 @@ pub trait ApprovalTransport {
 - Approval decision signature: wire array
   `[decision u8 (1=approve, 2=deny), approver_key_id, signature]`, verified
   with the administrator public key from the verified certificate under
-  domain `airhand-approval-v1` over the nine-element body
+  domain `rete-approval-v1` over the nine-element body
   `[decision, approver_key_id, org_id, request_id, host_key_hash, session_nonce, extension_id, params_hash, expires_at]`.
   The decision must match the verified certificate approver key ID and every
   field is compared with the host's own request context.
@@ -160,7 +160,7 @@ pub trait ApprovalTransport {
   nesting depth 4, and the frozen terminal parameter schema when the module
   name or extension ID identifies `terminal`. Parameter failures map to
   `temporarily_unavailable` in the caller.
-- Domain strings remain the pre-rename `airhand-*` forms frozen by PRD-1
+- Domain strings remain the pre-rename `rete-*` forms frozen by PRD-1
   section 6. `rete-*` dual acceptance belongs to the rename gate (PRD-rest
   appendix E) and is not enabled here.
 
@@ -208,9 +208,9 @@ pub trait ApprovalTransport {
 
 ### 2.6 Grant single-consumption boundary (`src/grant.rs`)
 
-- `airhand_audit::GrantLedger` owns the persistent consumption and
+- `rete_audit::GrantLedger` owns the persistent consumption and
   cancellation records (M1 audit issue #34).
-- `airhand-approval` builds `ApprovalGrantBinding` from the approved request
+- `rete-approval` builds `ApprovalGrantBinding` from the approved request
   context (request ID, organization ID, session nonce, module, parameter
   hash, peer key hash, expiry), converts it to the audit crate consumption
   record, and provides `consume_approval_grant` / `cancel_approval_grant`.
@@ -256,10 +256,10 @@ Issue text (M0-issues.md chapter 5, GitHub issue #35):
 
 - "승인 요청 등록·폴링(2초)" — implemented and tested.
 - "관리자 인증서·폐기 목록 검증" — implemented and tested.
-- "승인 서명 검증(`airhand-approval-v1` 등)" — implemented and tested,
+- "승인 서명 검증(`rete-approval-v1` 등)" — implemented and tested,
   including all five frozen domains and cross-domain rejection.
 - "grant 1회 소비 판정(기록 소유는 M1 감사)" — implemented as binding and
-  verdict delegation to `airhand_audit::GrantLedger`; tested including
+  verdict delegation to `rete_audit::GrantLedger`; tested including
   restart persistence.
 - "전제: 조직 서버 실체(등록·폴링 상대)가 M1에서 무엇인지 착수 전에 확정한다."
   — resolved by the accepted decision A (2026-12-26, `M2-decision-record.md`
@@ -267,7 +267,7 @@ Issue text (M0-issues.md chapter 5, GitHub issue #35):
   server deferred; registration response not frozen in M1). #35 scope is
   accepted; the production server is not built by this acceptance.
 
-| #35 clause | Implementation (`crates/airhand-approval/src/`) | Tests (`crates/airhand-approval/tests/`) | Verdict |
+| #35 clause | Implementation (`crates/rete-approval/src/`) | Tests (`crates/rete-approval/tests/`) | Verdict |
 |---|---|---|---|
 | Registration request | `registration.rs`, `client.rs` (`register` call), `context.rs`, `params.rs` | `remote_channel.rs::registers_polls_and_accepts_signed_approval`, `wire_formats.rs::registration_payload_server_verification_cases`, `wire_formats.rs::terminal_schema_is_enforced_automatically_in_context_signing_and_server_verification`, `remote_channel.rs::nonzero_request_id_and_parameter_validation_are_enforced_before_signing` | Met |
 | 2-second polling and 60-second timeout / grant expiry | `client.rs` (`DEFAULT_POLL_INTERVAL_SECS`, `DEFAULT_APPROVAL_TIMEOUT_SECS`, deadline and sleep logic) | `remote_channel.rs::polling_timeout_uses_two_second_cadence_and_sixty_second_cap`, `remote_channel.rs::grant_expiry_is_earlier_than_polling_timeout`, `remote_channel.rs::approval_arriving_at_or_after_deadline_is_discarded`, `remote_channel.rs::equal_grant_expiry_and_timeout_deadlines_report_expiry_cause`, `remote_channel.rs::invalid_config_and_expired_deadline_short_circuit_transport` | Met |
@@ -280,7 +280,7 @@ Issue text (M0-issues.md chapter 5, GitHub issue #35):
 | Grant single-use consumption decision | `grant.rs` | `grant_consumption.rs` (5 tests covering single use across restart, expiry boundary, cancellation precedence, binding mismatch, denied/timeout outcomes) | Met |
 | Organization server entity prerequisite | `transport.rs`, `client.rs`, `lib.rs`; this document; fixture double in `tests/common/mod.rs` | `remote_channel.rs::registers_polls_and_accepts_signed_approval` (endpoint passed to every call), endpoint/config/transport failure tests above | Resolved by accepted decision A (2026-12-26, `M2-decision-record.md` D35); #35 scope accepted |
 
-Test result after this audit (2026-12-25): `cargo test -p airhand-approval`
+Test result after this audit (2026-12-25): `cargo test -p rete-approval`
 passes 41 tests: 1 unit test in `src/poll_auth.rs`, 5 in
 `tests/grant_consumption.rs`, 6 in `tests/poll_auth.rs`, 17 in
 `tests/remote_channel.rs` and 12 in `tests/wire_formats.rs`. Before the audit
@@ -313,7 +313,7 @@ fail-closed behavior.
 
 ## 5. Explicit assumptions recorded by the implementation
 
-These are already documented in `crates/airhand-approval/src/lib.rs` and are
+These are already documented in `crates/rete-approval/src/lib.rs` and are
 repeated here as part of the M1 boundary:
 
 - First poll is immediate after successful registration; subsequent polls use
@@ -324,7 +324,7 @@ repeated here as part of the M1 boundary:
   `approval_denied`.
 - Poll `Unavailable` is retried on the polling cadence; registration failures
   and cryptographic/certificate failures fail closed immediately.
-- Domains use the frozen pre-rename `airhand-*` strings; `rete-*` dual
+- Domains use the frozen pre-rename `rete-*` strings; `rete-*` dual
   acceptance waits for the rename gate.
 - The local grant ledger additionally binds module name and peer key hash
   (from the core `ApprovalRequest`), which are not part of the PRD-1

@@ -1,4 +1,4 @@
-# Airhand 모듈화 — M0 착수 전 게이트 결정표
+# Rete 모듈화 — M0 착수 전 게이트 결정표
 
 상태: **2026-12-21 주인님 전부 승인. PRD Draft 0.3에 반영 완료.**
 기준: `PRD-modularization.md` Draft 0.2, `REVIEW-prd-0.2.md` (Blocker 10건)

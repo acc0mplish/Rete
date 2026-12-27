@@ -1,7 +1,7 @@
 # PRD-2: Rete Capability 프로토콜
 
 - 정본: 이 저장소의 PRD-1·2·3과 PRD-rest-categories.md. PRD-modularization.md(Draft 2.0, 2026-12-22 분리)는 유실로 처리한다(2026-12-23).
-- 게이트 결정 G1~G8 유지. 개명은 2026-12-27 리브랜딩 게이트에서 Rete로 일괄 수행했다(사용자 지시 `개명 rrgo`; 상표·스토어 확인 유예). 게이트 전 식별자는 airhand-*였고, 동결 wire·persisted 식별자와 D1 legacy 앱 식별자는 예외로 유지한다.
+- 게이트 결정 G1~G8 유지. 개명은 2026-12-27 리브랜딩 게이트에서 Rete로 전면 수행했다(사용자 지시 `개명 rrgo`; 상표·스토어 확인 유예). wire·persisted·OS·빌드·업데이트 식별자를 모두 legacy 예외 없이 Rete 이름으로 치환했으며 `rete/1`·`rete-direct/1`과 Noise 문자열도 Rete 이름이다.
 
 ## 8. Capability 프로토콜
 
@@ -52,7 +52,7 @@ capability 도입 버전에서 `SESSION_VERSION`을 1→2로 올린다. 혼합 �
 
 컨트롤러는 호스트 capability를 모른 채 `SessionMode`를 골라야 한다. 단독 모듈 세션(terminal 등)은 blind 요청으로 정의하고, 거부 의미론을 고정한다. `ModuleStandalone`은 데스크톱 세션 없이 envelope 모듈 하나를 여는 단독 모드다(선언 모듈은 `files.manager`·`net.port-forward`이며 매니페스트 `session_modes` 원본은 PRD-1 7장 잔여 필드 표). 모듈 특정은 Confirm 뒤 envelope Open으로 하며, coarse/상세 경계와 페어링 저장 표는 terminal 단독 세션과 같다. 신규 wire 모드 도입은 2026-12-23 승인됐다.
 
-SessionMode·Refusal wire 값 (동결, 원본). 기존 값은 현 코드(`crates/rete-proto/src/handshake.rs`, airhand@f7d4a90) 인코딩 그대로이며 신규 값은 append만 한다.
+SessionMode·Refusal wire 값 (동결, 원본). 기존 값은 현 코드(`crates/rete-proto/src/handshake.rs`, rete@f7d4a90) 인코딩 그대로이며 신규 값은 append만 한다.
 
 | SessionMode | wire 값 | Refusal (coarse) | 값 |
 |---|---|---|---|

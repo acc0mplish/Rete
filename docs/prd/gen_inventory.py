@@ -446,7 +446,7 @@ KINDS = {
     "Server": "server.relay server.codes server.limits server.web-console",
 }
 MODULES = {m: k for k, v in KINDS.items() for m in v.split()}
-OUTSIDE = {"console.tv": "android/app/src/main/java/app/airhand/android/ui/tv/"}
+OUTSIDE = {"console.tv": "android/app/src/main/java/app/rete/android/ui/tv/"}
 
 
 def fmt_mods(mods):
@@ -1149,7 +1149,7 @@ def render(ex, own, by_module, n_files, rules, manifest_stats, path_info):
         "# INVENTORY: 모듈 인벤토리 전수 대조",
         "",
         "`gen_inventory.py`가 만든 파일이다. 직접 고치지 말고 생성기의 소유 선언을 고친 뒤 다시 생성한다.",
-        "원본 `INVENTORY.md`(기준 코드 airhand@b853424)는 유실됐다. 이 문서는 2026-12-23에 현 저장소 코드에서 새로 만든 것이며 원본의 복원본이 아니다.",
+        "원본 `INVENTORY.md`(기준 코드 rete@b853424)는 유실됐다. 이 문서는 2026-12-23에 현 저장소 코드에서 새로 만든 것이며 원본의 복원본이 아니다.",
         "식별자 집합은 코드에서 추출했고, 소유 모듈 배정은 PRD-1을 기준으로 새로 판단한 값이라 검토가 필요하다.",
         "completeness 주장은 데스크톱+프로토콜 범위로 한정한다. Android·iOS 네이티브 코드와 `crates/rete-mobile`은 대조하지 않는다.",
         "",

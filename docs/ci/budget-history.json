@@ -36,7 +36,7 @@
     "base_commit": "2299243fdce6ed73d3849cc9192392fa59437d9f",
     "source_tree": "f76e99750ae3637121c60f6f2db9c6311dd5505e (M0-19 R1 console.web desktop boundary fix) on base 2299243fdce6ed73d3849cc9192392fa59437d9f",
     "command_template": "python3 scripts/ci/run_matrix_cell.py --root . --cell <cell> --out-dir ci-artifacts/cells/<cell> --timeout 540",
-    "cache_state": "workspace cargo target and root target/m0-17-seed removed before each cell; client/node_modules installed via npm ci; local cargo registry and npm caches warm; set TAURI_ENV_PLATFORM per runner split; client/src/lib/riv_web.wasm present from build-riv-web.mjs but desktop builds fold AIRHAND_DESKTOP and do not load it",
+    "cache_state": "workspace cargo target and root target/m0-17-seed removed before each cell; client/node_modules installed via npm ci; local cargo registry and npm caches warm; set TAURI_ENV_PLATFORM per runner split; client/src/lib/riv_web.wasm present from build-riv-web.mjs but desktop builds fold RETE_DESKTOP and do not load it",
     "cells": [
      "agent-macos",
      "controller-android",

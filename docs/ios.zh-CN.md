@@ -23,7 +23,7 @@
 - **我的设备**：连接成功后自动保存设备。点设备名默认远程控制，iPhone / iPad 只能观看。上方选中的方式只用于输入或粘贴控制码。点电脑旁的终端图标可直接打开终端；点 **… 更多** 或长按设备名可按对方系统选择仅观看、终端或扩展屏幕，也可以重命名、复制控制码或删除设备（可撤销）。对方不在线时可以等待上线或取消。
 - **连接时自动开启防窥模式**：长按 Windows 或 Mac 设备即可勾选。下次远程控制时请求开启，不影响仅观看、终端或扩展屏。方式和权限由被控端决定，请确认[防窥模式](usage.zh-CN.md#防窥模式)已开启再操作。
 - **连接时自动静音被控端**：长按电脑即可勾选。下次远程控制时，等对方报告支持后请求[静音对方的默认输出](usage.zh-CN.md#被控端静音)，不影响 iPhone 或 iPad 播放。
-- **链接**：`airhand://connect/123456?pairing=654321` 点一下就连（`pairing` 可以不带）
+- **链接**：`rete://connect/123456?pairing=654321` 点一下就连（`pairing` 可以不带）
 - **仅观看**：连接前可选，也可以在会话菜单里切换。可以看画面、听声音、调整画质和切换显示器，不发送输入，也不同步剪贴板。对方仅允许观看或对方是 iPhone / iPad 时不能切回控制。
 - **终端**：点“终端”再输入控制码，或者点设备右边的终端图标，只开命令行，不传画面。实心按钮是输满控制码时采用的连接方式。快捷键栏、手势、复制见[远程终端](usage.zh-CN.md#远程终端)
 - **[扩展屏幕](usage.zh-CN.md#无线扩展屏)**：可用本机分辨率、等比横竖屏预设或手输宽高。在连接页或会话菜单的 **扩展屏位置** 选择左侧、右侧、上方或下方。连接后可在会话菜单的 **扩展屏方向** 中切换横竖屏或选 **跟随本机**。
@@ -71,7 +71,7 @@
 - 控制电脑时，快捷键页可以添加自己的组合键、点铅笔修改、点“编辑”后拖动排序、删掉自己加的。列表存在这台 iPhone 或 iPad 上，按被控端的系统分开（Mac 的复制是 ⌘C，Windows 和 Linux 是 Ctrl+C），以后版本新加的内置快捷键会出现在最后
 - 控制电脑并打开键盘时，特殊键那一排最右边的**快捷键**把系统键盘换成一格格的快捷键（同一份列表，也能添加、编辑），和系统键盘一样高；这时它变成**键盘**，点了换回来。特殊键一直在上面
 - **剪贴板**：对方复制的文字自动放进本机剪贴板；操作 → 剪贴板可以把本机复制的文字发到对方的剪贴板，或者直接打进对方的输入框（读本机剪贴板时 iOS 会问一次“允许粘贴”）
-- **文件**：对方复制的文件会提示“对方复制了 N 项”，点“保存到‘文件’”才传，存在“文件 › 我的 iPhone › Airhand”；常用 → 发送文件选好本机的文件，放进对方的剪贴板，到对方那里粘贴（复制时只发清单，粘贴时才传）
+- **文件**：对方复制的文件会提示“对方复制了 N 项”，点“保存到‘文件’”才传，存在“文件 › 我的 iPhone › Rete”；常用 → 发送文件选好本机的文件，放进对方的剪贴板，到对方那里粘贴（复制时只发清单，粘贴时才传）
 - **声音**：对方的声音同步过来（Opus + 自适应抖动缓冲，和桌面版同一套做法）；**音画同步**看视频时打开。**麦克风**：对方能接收时（Windows、macOS 14.2+、Linux 被控端），菜单里打开就把本机的麦克风转发过去，开着系统的回声消除
 - **防窥模式**（Windows、Mac 被控端）：想每次连接都自动开启，在**被控电脑**的设置 → 本机 → 防窥模式里选择“远程桌面连接时自动开启”。手机上仍可手动开关。请等防窥页面显示已打开再操作；开启失败时还会弹出提示。详见[使用说明 → 防窥模式](usage.zh-CN.md#防窥模式)
 - 切到别的应用一会儿（复制个东西）再回来，会话不断；在后台久了 iOS 会挂起 App，回来时自动重连（带着重连凭证，不用再输配对码）。回到首页时画面降到每秒 5 帧，点首页顶部的卡片回到远程画面
@@ -119,13 +119,13 @@
 
 ## 更新
 
-和电脑、Android 一样从 GitHub Releases（[sqlpxc/airhand](https://github.com/sqlpxc/airhand/releases)）检查新版本，选项在设置的“关于”里：**更新通道**（**正式版**，默认；**预发布版**也提示正在测试的 `-rc.N` 版本，换回正式版不会降级）、**自动检查更新**（默认打开：回到 Airhand 时检查，最多 6 小时一次，找到了提示一次）、检查更新。
+和电脑、Android 一样从 GitHub Releases（[sqlpxc/rete](https://github.com/sqlpxc/rete/releases)）检查新版本，选项在设置的“关于”里：**更新通道**（**正式版**，默认；**预发布版**也提示正在测试的 `-rc.N` 版本，换回正式版不会降级）、**自动检查更新**（默认打开：回到 Rete 时检查，最多 6 小时一次，找到了提示一次）、检查更新。
 
 iOS 不允许 App 自己安装新版本，发布的 IPA 也没有正式签名：找到了新版本时“下载”打开发布页面，下载 IPA 后像第一次一样重新签名、覆盖安装（见[安装](#安装)；设置和保存的设备不会丢）。只有发布的 IPA 检查更新，自己构建的默认没有这些选项，见[构建 → 自动更新](building.zh-CN.md#自动更新)。
 
 ## 数据保存在哪里
 
-设置、保存的设备、本机的端到端加密身份、控制码、配对状态、游戏按键方案都在 App Group（`group.app.airhand.ios`）的共享目录里，只有 Airhand 自己和它的屏幕广播扩展能读，不备份，**卸载时系统一并删除**。收到的文件在 App 自己的“文稿/Airhand”里（“文件” App 能看到）。日志写到系统日志（子系统 `app.airhand`，Mac 上用“控制台” App 看）。
+设置、保存的设备、本机的端到端加密身份、控制码、配对状态、游戏按键方案都在 App Group（`group.app.rete.ios`）的共享目录里，只有 Rete 自己和它的屏幕广播扩展能读，不备份，**卸载时系统一并删除**。收到的文件在 App 自己的“文稿/Rete”里（“文件” App 能看到）。日志写到系统日志（子系统 `app.rete`，Mac 上用“控制台” App 看）。
 
 ## 构建
 
@@ -137,15 +137,15 @@ iOS 不允许 App 自己安装新版本，发布的 IPA 也没有正式签名：
 
 ```bash
 cd ios
-# 没有正式签名的 IPA（只做了 ad-hoc 签名，带着 App Group 等权限）：build/Airhand.ipa
-AIRHAND_SERVER=relay.example.com:4433 AIRHAND_SERVER_FP=<指纹> scripts/build-ipa.sh
+# 没有正式签名的 IPA（只做了 ad-hoc 签名，带着 App Group 等权限）：build/Rete.ipa
+RETE_SERVER=relay.example.com:4433 RETE_SERVER_FP=<指纹> scripts/build-ipa.sh
 
-# 用自己的 Apple 开发者账号签名（Xcode 里登录过这个账号），生成能直接安装的 build/export/Airhand.ipa
-TEAM_ID=<团队 ID> EXPORT_METHOD=development AIRHAND_SERVER=... AIRHAND_SERVER_FP=... scripts/build-ipa.sh
+# 用自己的 Apple 开发者账号签名（Xcode 里登录过这个账号），生成能直接安装的 build/export/Rete.ipa
+TEAM_ID=<团队 ID> EXPORT_METHOD=development RETE_SERVER=... RETE_SERVER_FP=... scripts/build-ipa.sh
 # EXPORT_METHOD 还可以是 ad-hoc（登记过的设备）、app-store-connect（TestFlight / App Store）、enterprise
 ```
 
-在 Xcode 里开发：`xcodegen generate` 之后打开 `ios/Airhand.xcodeproj`。构建阶段会调用 `scripts/build-rust.sh` 按当前的 SDK 编译包含原生终端模拟器的 Rust 核心（`ios/native`，静态库在 `ios/build/rust/<平台>/`）。
+在 Xcode 里开发：`xcodegen generate` 之后打开 `ios/Rete.xcodeproj`。构建阶段会调用 `scripts/build-rust.sh` 按当前的 SDK 编译包含原生终端模拟器的 Rust 核心（`ios/native`，静态库在 `ios/build/rust/<平台>/`）。
 
 ### 安装
 
@@ -161,22 +161,22 @@ iOS 只运行签过名的 App：
 
 ```mermaid
 flowchart TB
-    subgraph app["Airhand.app（SwiftUI + UIKit）"]
+    subgraph app["Rete.app（SwiftUI + UIKit）"]
         ui["界面：首页 / 共享本机 / 设置<br>远程画面（UIKit：手势、键盘、鼠标、游戏按键）"]
         media["VideoToolbox 硬件解码 → AVSampleBufferDisplayLayer<br>Opus（AudioToolbox）→ 抖动缓冲 → AVAudioEngine"]
     end
-    subgraph ext["AirhandBroadcast.appex（屏幕广播扩展）"]
+    subgraph ext["ReteBroadcast.appex（屏幕广播扩展）"]
         enc["ReplayKit 画面 → 转正、缩放 → VideoToolbox 编码<br>App 声音 → 48 kHz → Opus"]
     end
-    core["Rust 核心（ios/native → crates/airhand-mobile → airhand-link）<br>QUIC、端到端加密、直连、在途控制和码率"]
+    core["Rust 核心（ios/native → crates/rete-mobile → rete-link）<br>QUIC、端到端加密、直连、在途控制和码率"]
     ui --> core
     media <-- "媒体包 / 确认" --> core
     enc --> core
     app <-. "App Group 共享目录 + Darwin 通知" .-> ext
 ```
 
-- **一份网络代码**：`crates/airhand-mobile` 是 Android 和 iOS 共用的手机核心（控制端服务的包装、被控端的服务器连接和会话、在途控制和码率、剪贴板文件），Android 在 `android/native` 里包一层 JNI，iOS 在 `ios/native` 里包一层 C 接口（`ios/native/include/airhand.h`，Swift 里 `import AirhandCore`）。命令、事件和 Android 一样是 JSON；会话数据是媒体包（Rust 的内存直接交给 Swift，不再复制）；Rust 不回调 Swift，Swift 的线程阻塞地 `poll`
-- **控制端**和 Android 版是同一套逻辑（`ios/Airhand/Controller/RemoteSession.swift` 对应 `RemoteSession.kt`）：断线自动重连、对方离线时等它上线、凭证作废时的处理、后台降帧、放大时要更清楚的画面
+- **一份网络代码**：`crates/rete-mobile` 是 Android 和 iOS 共用的手机核心（控制端服务的包装、被控端的服务器连接和会话、在途控制和码率、剪贴板文件），Android 在 `android/native` 里包一层 JNI，iOS 在 `ios/native` 里包一层 C 接口（`ios/native/include/rete.h`，Swift 里 `import ReteCore`）。命令、事件和 Android 一样是 JSON；会话数据是媒体包（Rust 的内存直接交给 Swift，不再复制）；Rust 不回调 Swift，Swift 的线程阻塞地 `poll`
+- **控制端**和 Android 版是同一套逻辑（`ios/Rete/Controller/RemoteSession.swift` 对应 `RemoteSession.kt`）：断线自动重连、对方离线时等它上线、凭证作废时的处理、后台降帧、放大时要更清楚的画面
 - **画面**：Annex-B 换成长度前缀、参数集做成格式描述（AV1 从序列头拼 av1C），`VTDecompressionSession` 实时模式同步解码，解完标记“立即显示”交给 `AVSampleBufferDisplayLayer`，不排队等时钟。送进解码器后确认（音画同步时在有界等待队列里确认）；格式、参数集变了，出错，回到前台时重建解码器，从关键帧开始。本机能硬件解码哪些格式（H.264 总是；HEVC、AV1 看芯片）就告诉对方用哪些，按 AV1 > HEVC > H.264 选
 - **声音**：Opus 用系统的 AudioToolbox 解码（不额外带 libopus），抖动缓冲、变速、音画同步时钟和 Android / 网页版是同一套算法；一个 `AVAudioEngine` 同时负责播放和麦克风（同一个引擎才能做回声消除）
 - **输入**：手势（`Gestures.swift`，和 `Gestures.kt` 同一套规则）、软键盘（看不见的输入框，等输入法组完字再发）、外接键盘（HID 键码 → `KeyboardEvent.code`）、外接鼠标（`GCMouse` 的原始移动量、`UIHoverGestureRecognizer` 的位置、锁定指针）、游戏按键，最后都是协议里的输入事件，每 8 ms 合并成一批发出去
@@ -193,7 +193,7 @@ cargo test
 # ios/：Swift 单元测试（模拟器）：和 Rust / TypeScript / Kotlin 共用的协议样例（媒体包、输入事件、命令）、
 # Annex-B、AV1 的 av1C、Opus 编解码、抖动缓冲、手势
 xcodegen generate
-xcodebuild -project Airhand.xcodeproj -scheme Airhand -sdk iphonesimulator \
+xcodebuild -project Rete.xcodeproj -scheme Rete -sdk iphonesimulator \
   -destination 'platform=iOS Simulator,name=iPhone 17' test
 ```
 
@@ -201,20 +201,20 @@ xcodebuild -project Airhand.xcodeproj -scheme Airhand -sdk iphonesimulator \
 
 ```bash
 # 仓库根目录：启动一个不固定证书的服务器
-cargo build -p airhand-server
-AIRHAND_CERT=target/e2e/cert.pem AIRHAND_KEY=target/e2e/key.pem ./target/debug/airhand-server &
+cargo build -p rete-server
+RETE_CERT=target/e2e/cert.pem RETE_KEY=target/e2e/key.pem ./target/debug/rete-server &
 # ios/native/：模拟的被控端，打印控制码、配对码，以及收到的输入事件
 cargo run --release --example fake_host
 # ios/：编译、装到模拟器上（服务器默认 127.0.0.1:4433）、直接连上那个控制码
-scripts/sim-run.sh -AirhandConnect <控制码> -AirhandPairing <配对码>
+scripts/sim-run.sh -ReteConnect <控制码> -RetePairing <配对码>
 ```
 
-调试构建还认这些启动参数：`-AirhandSelfTest 1`（连上后模拟一串手势和键盘输入，看 `fake_host` 打印的输入事件）、`-AirhandNoTips 1`、`-AirhandOpenMenu 1`、`-AirhandKeyboard 1`、`-AirhandGame 1`、`-AirhandEditGame 1`、`-AirhandTab share|settings`。
+调试构建还认这些启动参数：`-ReteSelfTest 1`（连上后模拟一串手势和键盘输入，看 `fake_host` 打印的输入事件）、`-ReteNoTips 1`、`-ReteOpenMenu 1`、`-ReteKeyboard 1`、`-ReteGame 1`、`-ReteEditGame 1`、`-ReteTab share|settings`。
 
-模拟器里没有屏幕广播，被控端用 `-AirhandHostSelfTest 1` 测：App 用合成的画面（走动的彩条）和声音（440 Hz）跑一遍和广播扩展相同的 `HostRunner`，“共享本机”页显示控制码和配对码，再用 Android 核心里的协议级控制端连上去，统计收到的画面和声音：
+模拟器里没有屏幕广播，被控端用 `-ReteHostSelfTest 1` 测：App 用合成的画面（走动的彩条）和声音（440 Hz）跑一遍和广播扩展相同的 `HostRunner`，“共享本机”页显示控制码和配对码，再用 Android 核心里的协议级控制端连上去，统计收到的画面和声音：
 
 ```bash
-scripts/sim-run.sh -AirhandHostSelfTest 1 -AirhandTab share
+scripts/sim-run.sh -ReteHostSelfTest 1 -ReteTab share
 # android/native/
 cargo run --release --example probe -- <控制码> 8 --audio --pairing <配对码> --server 127.0.0.1:4433
 ```

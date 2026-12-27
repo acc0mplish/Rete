@@ -1,7 +1,7 @@
 # M0 작업 이슈 분해 (2026-12-23, 재적대검토 R2 반영 재개정)
 
-기준: 정본 PRD-1·2·3 (2026-12-23 수정 반영), INVENTORY.md (코드 airhand@f7d4a90, 2026-12-23 재생성), DECISIONS-gate.md G1–G8, 과거 적대검토 두 건(`REVIEW-M0-issues.md`, `REVIEW-M0-issues-r2.md`의 R2-B1–B7·Major 12. 원문은 저장소에 없다).
-식별자는 개명 게이트 전이라 전부 `airhand-*`를 쓴다. 이 파일은 이슈 분해 문서이며, GitHub 등록은 완료했다(2026-12-24, 매핑은 `M0-issue-map.md`).
+기준: 정본 PRD-1·2·3 (2026-12-23 수정 반영), INVENTORY.md (코드 rete@f7d4a90, 2026-12-23 재생성), DECISIONS-gate.md G1–G8, 과거 적대검토 두 건(`REVIEW-M0-issues.md`, `REVIEW-M0-issues-r2.md`의 R2-B1–B7·Major 12. 원문은 저장소에 없다).
+식별자는 개명 게이트 전이라 전부 `rete-*`를 쓴다. 이 파일은 이슈 분해 문서이며, GitHub 등록은 완료했다(2026-12-24, 매핑은 `M0-issue-map.md`).
 확정 결정 (2026-12-23): 정책 번들·감사는 M1 수직 절편으로 이동한다(G8 유지). 상품 토큰(`ui.branding`)은 M4다. 기능 60종은 전부 무료이며 유료 상품은 브랜딩 테마 하나다(PRD-1 0장 10). golden-bytes는 스파이크로 분리해 첫 착수 배치에 넣는다.
 
 ## 0. M0 범위와 게이트 동결
@@ -19,7 +19,7 @@
 
 | 구분 | M0에서 동결·구현 | M1 이후로 미룸 |
 |---|---|---|
-| 코어 | `airhand-module` 순수 코어 크레이트 + 입력 어댑터 경계, 판정 입력 조립 어댑터 (PRD-1 5·6장) | `airhand-core` 추출, controller 크레이트 분리 (M1) |
+| 코어 | `rete-module` 순수 코어 크레이트 + 입력 어댑터 경계, 판정 입력 조립 어댑터 (PRD-1 5·6장) | `rete-core` 추출, controller 크레이트 분리 (M1) |
 | 매니페스트 | 스키마·검증 규칙, 61종 시드 전 필드 생성·동결, 레지스트리 코드 생성, completeness 전수 검사 (PRD-1 4·7장) | 기존 Optional 전부 실등록 확산 (M2), 신규 모듈 실값 (M5 진입 시) |
 | 판정 | 5계층 판정 엔진·사유 코드·병합 대수·Pending 상태기계, 결정표 테스트. 정책·상품 판정(4층 입력 3종)·감사 **입력 타입과 판정 결과 인터페이스**까지 동결 (PRD-1 6장) | 정책 번들 검증·deny 적용·즉시 kill, 로컬 감사 저장, 파일럿 세션 실연동 (M1 수직 절편, 5장 이관 목록), 상품 토큰 검증·발급 (M4) |
 | 프로토콜 | capability 광고 생성·코덱, SESSION 버전 협상·호환 매트릭스, 승인·거부 variant 코덱과 append 인코딩, envelope wire 동결+합성 코덱 테스트, ModuleStandalone 협상 상태기계, golden-bytes 스파이크 (PRD-2 8장·부록 C·D·F·G·I) | envelope 실전 모듈·전송 계층 실연동 (M5), 원격 승인 채널 실연동 (M1, 5장), 데스크톱 내 terminal 하위 세션 (N7, 별도 보안 검토) |
@@ -34,12 +34,12 @@
 
 ## 1. 코드 이슈 목록 (묶음 순서이며 GitHub 생성 순서는 3장 위상 순서를 따른다)
 
-### M0-01. `airhand-module` 순수 코어 크레이트 골격과 어댑터 경계
+### M0-01. `rete-module` 순수 코어 크레이트 골격과 어댑터 경계
 
 - 근거: PRD-1 5장 크레이트 전략, PRD-3 16장 M0 행
-- 작업: `crates/airhand-module` 신설. 매니페스트 타입·레지스트리·판정·사유 코드·제약·감사 이벤트 타입이 들어갈 모듈 경계만 잡고(타입 정의와 분류 대응표는 M0-02 소유), IO·암호화 의존이 코어에 들어오지 않도록 어댑터 계층(정책·토큰 검증 결과 주입, 광고 파싱) 인터페이스를 분리한다. 기존 크레이트는 쪼개지 않는다.
+- 작업: `crates/rete-module` 신설. 매니페스트 타입·레지스트리·판정·사유 코드·제약·감사 이벤트 타입이 들어갈 모듈 경계만 잡고(타입 정의와 분류 대응표는 M0-02 소유), IO·암호화 의존이 코어에 들어오지 않도록 어댑터 계층(정책·토큰 검증 결과 주입, 광고 파싱) 인터페이스를 분리한다. 기존 크레이트는 쪼개지 않는다.
 - 수용 기준:
-  - [ ] `cargo build -p airhand-module` 통과, 워크스페이스 전체 빌드 회귀 없음
+  - [ ] `cargo build -p rete-module` 통과, 워크스페이스 전체 빌드 회귀 없음
   - [ ] 코어 크레이트 의존성 목록에 IO·암호화 크레이트 0건(스크립트 검사, 허용 목록을 이슈 산출물에 명시)
 - 의존: 없음. 크기: S. 게이트: 범위완료. PR 1개: 가능.
 
@@ -47,7 +47,7 @@
 
 - 상태: 완료(2026-12-23). 네 판정 모두 기대와 일치한다. 결과 원본은 `M0-22-result.md`다.
 - 근거: PRD-2 8장 명시 거부 성립 조건·단독 협상 wire 값표·부록 G 헤더 규칙, errata v2 D2
-- 작업: 현 코드(airhand@f7d4a90) 구 디코더에 신 바이트를 직접 먹이는 스파이크다. 다른 이슈 산출물이 필요 없고, 신 컨트롤러 표시 합성은 포함하지 않는다(M0-14 몫). 판정은 셋으로 나눈다. ① append 필드(session_range·capabilities·selected_session_version)를 실은 메시지를 구 디코더가 malformed가 아닌 종료로 처리하는가(성립해야 함). 방향별 통과 기준이 다르다: intro 방향은 호스트가 `Refusal::Incompatible` verdict를 만드는지, verdict 방향은 구 컨트롤러가 Refusal 없이 `Problem::PeerIncompatible`로 끝나는지(secure.rs:692-697)를 본다. 조합 분모는 방향별 append 필드 2개의 부분집합 3종씩(공집합 제외), 모두 6종이다. ② mode=u8 6(ModuleStandalone)에 대해 SESSION 1 호스트가 평문 `HandshakeReply{error: Malformed}`를 보내고 종료하는가(secure.rs:910-913 fail(); 승인된 G3 예외의 기대 동작 확인이며, 명시 거부 성립을 요구하지 않는다). ③ Refusal 값 5를 구 디코더가 Unknown(5)으로 수신하는가. envelope 헤더 후행 원소는 현 코드에 ModuleControl/ModuleBulk variant 자체가 없어 구 디코더 실측이 무효이므로, 8원소 헤더를 구현한 SESSION 2 합성 디코더 프로토타입으로 후행 원소 건너뜀을 실측하고 결과 소비자는 M0-15다(부록 G: 검증 전 헤더 확장 금지). ① append 실측의 인코딩 조건은 version=2, ControllerIntro 배열 길이 12·HostVerdict 4, 없는 append 필드 null 패딩, `privacy`·`mode`의 `skip_if` 해제로 고정한다.
+- 작업: 현 코드(rete@f7d4a90) 구 디코더에 신 바이트를 직접 먹이는 스파이크다. 다른 이슈 산출물이 필요 없고, 신 컨트롤러 표시 합성은 포함하지 않는다(M0-14 몫). 판정은 셋으로 나눈다. ① append 필드(session_range·capabilities·selected_session_version)를 실은 메시지를 구 디코더가 malformed가 아닌 종료로 처리하는가(성립해야 함). 방향별 통과 기준이 다르다: intro 방향은 호스트가 `Refusal::Incompatible` verdict를 만드는지, verdict 방향은 구 컨트롤러가 Refusal 없이 `Problem::PeerIncompatible`로 끝나는지(secure.rs:692-697)를 본다. 조합 분모는 방향별 append 필드 2개의 부분집합 3종씩(공집합 제외), 모두 6종이다. ② mode=u8 6(ModuleStandalone)에 대해 SESSION 1 호스트가 평문 `HandshakeReply{error: Malformed}`를 보내고 종료하는가(secure.rs:910-913 fail(); 승인된 G3 예외의 기대 동작 확인이며, 명시 거부 성립을 요구하지 않는다). ③ Refusal 값 5를 구 디코더가 Unknown(5)으로 수신하는가. envelope 헤더 후행 원소는 현 코드에 ModuleControl/ModuleBulk variant 자체가 없어 구 디코더 실측이 무효이므로, 8원소 헤더를 구현한 SESSION 2 합성 디코더 프로토타입으로 후행 원소 건너뜀을 실측하고 결과 소비자는 M0-15다(부록 G: 검증 전 헤더 확장 금지). ① append 실측의 인코딩 조건은 version=2, ControllerIntro 배열 길이 12·HostVerdict 4, 없는 append 필드 null 패딩, `privacy`·`mode`의 `skip_if` 해제로 고정한다.
 - 수용 기준:
   - [x] 판정 ①②③과 헤더 후행 원소(합성 디코더) 실측 결과가 각각 분리 기록되고, ①의 인코딩 조건(version=2, 배열 길이 12/4, null 패딩, skip_if 해제)이 실측 바이트와 함께 고정됨
   - [x] ①이 불성립이면 wire 재설계 후속 이슈를 신설하고 M0-13·M0-14·M0-23 착수를 막는 결함으로 보고함(통과를 전제하지 않음)
@@ -89,7 +89,7 @@
 ### M0-05. 인벤토리 completeness 전수 검사기
 
 - 근거: PRD-1 4장 completeness(전수 대조 범위와 추출 원본 동결), INVENTORY 1절·7절
-- 작업: 기존 `docs/prd/gen_inventory.py`(2026-12-23 작성, `--check`로 드리프트 검사)를 매니페스트 대조까지 확장한다. 새로 만드는 검사기가 아니다. 세 원본군을 전부 추출해 양방향 차집합 0건 + 중복 선언 차단을 검사한다. ① `protocol_variants`: 세션 variant 48종(HostMsg 26+ControllerMsg 22), FileMsg 8종, 데이터그램 7종, SessionMode 6종, DeviceAction 4종, Refusal 5종(INVENTORY 1절·7절 분모를 따른다). ② `commands`: Tauri 커맨드 31종. ③ `config_keys`: config 키 25종+섹션 7종(relay 추가). ④ Action variant 21종·Notice 종류 9종·주소록 `[[device]]` 필드 16종. Action과 config 키의 분모는 전 플랫폼 합집합이다. 추출 원본 파일은 PRD-1 4장 동결 표기(Action=`client/src-tauri/src/lib.rs`의 `enum Action`, Notice=`crates/airhand-proto/src/session.rs`의 `pub enum Notice`, 주소록=`client/src-tauri/src/devices.rs`의 `pub struct Device`)를 따르고, ①–③ 추출 원본 파일 목록은 `INVENTORY.md` 8절 `추출 원본 (동결)`과 `gen_inventory.py` 추출 정의에 동결한다. 신규 식별자 규칙(동결): 분모 갱신 수치는 세션 variant 48→60종(부록 D 신규 12행), SessionMode 6→7종(ModuleStandalone), Refusal 5→6종(ModuleStandaloneUnavailable)이며 나머지 분모는 불변이다. 소유 배정은 부록 D 행이 지정한 모듈을 소유자로 하고, ModuleStandalone은 files.manager·net.port-forward 공동 선언, ModuleStandaloneUnavailable은 core.proto 선언으로 한다. 검사 시점: 기준선(airhand@f7d4a90) 차집합은 이 이슈 완료 시점에 판정하고, 신규 식별자는 코드 추가와 매니페스트 선언을 같은 PR에 포함해야 하며 M0-19 CI가 PR마다 재실행한다. 최종 분모(60/7/6)는 M0-21 게이트 시점에 재확인한다. 부록 D의 신규 번호가 INVENTORY 3절의 기존 번호와 겹치면 실패한다(variant 번호 충돌 재발 방지). `provisional_declarations[]` 임시 소유권과 경계 애매 4건 처리 포함. 추출기가 코드 원본에서 식별자를 긁는 방식이며, 기대 목록을 검사기 안에 하드코딩해 자기생성으로 통과시키지 않는다.
+- 작업: 기존 `docs/prd/gen_inventory.py`(2026-12-23 작성, `--check`로 드리프트 검사)를 매니페스트 대조까지 확장한다. 새로 만드는 검사기가 아니다. 세 원본군을 전부 추출해 양방향 차집합 0건 + 중복 선언 차단을 검사한다. ① `protocol_variants`: 세션 variant 48종(HostMsg 26+ControllerMsg 22), FileMsg 8종, 데이터그램 7종, SessionMode 6종, DeviceAction 4종, Refusal 5종(INVENTORY 1절·7절 분모를 따른다). ② `commands`: Tauri 커맨드 31종. ③ `config_keys`: config 키 25종+섹션 7종(relay 추가). ④ Action variant 21종·Notice 종류 9종·주소록 `[[device]]` 필드 16종. Action과 config 키의 분모는 전 플랫폼 합집합이다. 추출 원본 파일은 PRD-1 4장 동결 표기(Action=`client/src-tauri/src/lib.rs`의 `enum Action`, Notice=`crates/rete-proto/src/session.rs`의 `pub enum Notice`, 주소록=`client/src-tauri/src/devices.rs`의 `pub struct Device`)를 따르고, ①–③ 추출 원본 파일 목록은 `INVENTORY.md` 8절 `추출 원본 (동결)`과 `gen_inventory.py` 추출 정의에 동결한다. 신규 식별자 규칙(동결): 분모 갱신 수치는 세션 variant 48→60종(부록 D 신규 12행), SessionMode 6→7종(ModuleStandalone), Refusal 5→6종(ModuleStandaloneUnavailable)이며 나머지 분모는 불변이다. 소유 배정은 부록 D 행이 지정한 모듈을 소유자로 하고, ModuleStandalone은 files.manager·net.port-forward 공동 선언, ModuleStandaloneUnavailable은 core.proto 선언으로 한다. 검사 시점: 기준선(rete@f7d4a90) 차집합은 이 이슈 완료 시점에 판정하고, 신규 식별자는 코드 추가와 매니페스트 선언을 같은 PR에 포함해야 하며 M0-19 CI가 PR마다 재실행한다. 최종 분모(60/7/6)는 M0-21 게이트 시점에 재확인한다. 부록 D의 신규 번호가 INVENTORY 3절의 기존 번호와 겹치면 실패한다(variant 번호 충돌 재발 방지). `provisional_declarations[]` 임시 소유권과 경계 애매 4건 처리 포함. 추출기가 코드 원본에서 식별자를 긁는 방식이며, 기대 목록을 검사기 안에 하드코딩해 자기생성으로 통과시키지 않는다.
 - 수용 기준:
   - [ ] 위 ①–④ 분모 전수에서 미매핑 0건·중복 선언 0건으로 통과
   - [ ] 부록 D 신규 번호(HostMsg 29–34, ControllerMsg 25–30)와 INVENTORY 3절 기존 번호의 교집합 0건을 검사하고, 겹치는 변형에서 검사 실패를 재현
@@ -137,7 +137,7 @@
 ### M0-09. 신원 스키마와 등록 증명 검증 인터페이스
 
 - 근거: PRD-3 9장 신원 모델, 형식 동결표의 ID 도출 규칙, G5
-- 작업: 조직 ID, 기기 ID(SHA-256(등록 공개키) 앞 16바이트), 그룹 ID 도출(`airhand-group` 도메인), 등록 증명 CBOR 타입과 서명 검증, 그룹 소속 판정(등록 증명의 조직 서명 그룹 소속만 인정, 자기주장 입력 차단), 서버 축 인증 인터페이스를 구현한다. 등록·발급 서버는 만들지 않으며 M1에서도 픽스처 기반이다(PRD-3 16장).
+- 작업: 조직 ID, 기기 ID(SHA-256(등록 공개키) 앞 16바이트), 그룹 ID 도출(`rete-group` 도메인), 등록 증명 CBOR 타입과 서명 검증, 그룹 소속 판정(등록 증명의 조직 서명 그룹 소속만 인정, 자기주장 입력 차단), 서버 축 인증 인터페이스를 구현한다. 등록·발급 서버는 만들지 않으며 M1에서도 픽스처 기반이다(PRD-3 16장).
 - 수용 기준:
   - [ ] ID 도출 픽스처 벡터 테스트(기대값 원본은 형식 동결표 도출 규칙에서 독립 계산)
   - [ ] 그룹 ID와 기기 ID 공간 분리, 서명 변조 등록 증명 거부 테스트
@@ -206,7 +206,7 @@
 ### M0-18. Confirm 전 부수효과 화이트리스트 이동 (P7, M0 몫)
 
 - 근거: PRD-1 3장 P7과 rate limit 계수표(원본), E-02
-- 작업: M0 몫과 M1 몫의 분해선을 먼저 긋는다. M0 이동 대상은 2026-12-23 코드 대조로 확인한 Confirm 전 부수효과다: `platform.start`(캡처·설정·오디오, crates/airhand-link/src/host/session.rs:518, client/src-tauri/src/host/session.rs:990), `started()`에 의한 직접연결 개시(crates/airhand-link/src/host/session.rs:526, direct/host.rs:188에서 해제를 기다리는 태스크), `set_mic`(crates/airhand-link/src/host/session.rs:511), files 태스크 생성(crates/airhand-link/src/host/streams.rs:484), 카메라 수신 태스크 생성(crates/airhand-link/src/host/streams.rs:519)을 화이트리스트에 맞게 Confirm 뒤로 옮긴다. 카메라 장치 열기(`Request::Camera`)는 컨트롤러 요청 처리에서 일어나고 첫 제어 프레임이 Confirm이므로 이미 Confirm 뒤다(client/src-tauri/src/host/session.rs:1186, streams.rs:743). privacy 커튼은 이미 Confirm 뒤에 적용되므로(client/src-tauri/src/host/session.rs:1119-1120, client/src-tauri/src/host/virtual_display/mod.rs:697) 이동 대상에서 빼고 회귀 테스트로 바꾼다. M1: 파일럿 세션 경로의 잔여 부수효과와 릴레이 측 출발지 제한 집행. pre-warm은 순수 계산만 허용한다. 세션 시작 지연 +1 RTT 기준은 측정 방법을 동결해 검증 가능하게 만든다: 이동 전 코드에서 동일 하드웨어·동일 시나리오로 세션 시작 지연을 표본 100회 측정해 기준선으로 기록하고, 이동 후 같은 방법으로 재측정해 중앙값 차이가 RTT 1회분 이내인지 판정한다. rate limit 신규 계수는 M0-27로 분리한다(통합 시 추정 7–10일로 8일 상한을 넘으므로 분할).
+- 작업: M0 몫과 M1 몫의 분해선을 먼저 긋는다. M0 이동 대상은 2026-12-23 코드 대조로 확인한 Confirm 전 부수효과다: `platform.start`(캡처·설정·오디오, crates/rete-link/src/host/session.rs:518, client/src-tauri/src/host/session.rs:990), `started()`에 의한 직접연결 개시(crates/rete-link/src/host/session.rs:526, direct/host.rs:188에서 해제를 기다리는 태스크), `set_mic`(crates/rete-link/src/host/session.rs:511), files 태스크 생성(crates/rete-link/src/host/streams.rs:484), 카메라 수신 태스크 생성(crates/rete-link/src/host/streams.rs:519)을 화이트리스트에 맞게 Confirm 뒤로 옮긴다. 카메라 장치 열기(`Request::Camera`)는 컨트롤러 요청 처리에서 일어나고 첫 제어 프레임이 Confirm이므로 이미 Confirm 뒤다(client/src-tauri/src/host/session.rs:1186, streams.rs:743). privacy 커튼은 이미 Confirm 뒤에 적용되므로(client/src-tauri/src/host/session.rs:1119-1120, client/src-tauri/src/host/virtual_display/mod.rs:697) 이동 대상에서 빼고 회귀 테스트로 바꾼다. M1: 파일럿 세션 경로의 잔여 부수효과와 릴레이 측 출발지 제한 집행. pre-warm은 순수 계산만 허용한다. 세션 시작 지연 +1 RTT 기준은 측정 방법을 동결해 검증 가능하게 만든다: 이동 전 코드에서 동일 하드웨어·동일 시나리오로 세션 시작 지연을 표본 100회 측정해 기준선으로 기록하고, 이동 후 같은 방법으로 재측정해 중앙값 차이가 RTT 1회분 이내인지 판정한다. rate limit 신규 계수는 M0-27로 분리한다(통합 시 추정 7–10일로 8일 상한을 넘으므로 분할).
 - 수용 기준:
   - [ ] Confirm 전 캡처 장치 열기·커튼 적용이 없음을 세션 테스트로 고정
   - [ ] privacy 커튼이 Confirm 뒤에 적용됨을 회귀 테스트로 고정(이동 대상 아님)
@@ -418,10 +418,10 @@ M1 선행 errata: E-05 ← E-08, E-06 ← E-08
 
 | 구 ID | M1 이슈 | 내용 | 선행 errata |
 |---|---|---|---|
-| 구 M0-10 | M1 정책 번들 검증·deny 적용 | canonical CBOR, Ed25519 서명 검증(`airhand-policy-v1`), audience 매칭, 롤백 거부, 만료·72시간 유지, 즉시 deny·kill 연동. 액션 합성은 PRD-3 16장이 M3로 미뤘으므로 이 이슈에 넣지 않는다. 미래 발급 거부는 동결값대로 now<발급-300초만 거부한다 | E-05, E-06(코퍼스 형식) |
+| 구 M0-10 | M1 정책 번들 검증·deny 적용 | canonical CBOR, Ed25519 서명 검증(`rete-policy-v1`), audience 매칭, 롤백 거부, 만료·72시간 유지, 즉시 deny·kill 연동. 액션 합성은 PRD-3 16장이 M3로 미뤘으므로 이 이슈에 넣지 않는다. 미래 발급 거부는 동결값대로 now<발급-300초만 거부한다 | E-05, E-06(코퍼스 형식) |
 | 구 M0-11 | M4 상품 토큰 검증·발급 (`ui.branding` 전용) | 4층 판정 연결, 토큰 바이트 형식 설계(M4에서 정함), 기본 테마 복귀, 토큰 파일 오프라인 검증, 화이트라벨 빌드 설정(부록 F) 구현 | M0-07 입력 타입(유효·없음·만료) |
 | 구 M0-12 | M1 로컬 감사 저장 | 레코드 CBOR·해시 체인, 프레이밍·꼬리 절단 복구, `audit.lock`, fsync, rate limit·집계, 저장 경로·권한, 용량·보존 삭제와 앵커 교체, 감사 실패 시 fail-closed 연동, grant 소비 기록(단일 소유자는 이 이슈이며 원격 승인 채널은 소비 판정만 참조한다) | E-06(앵커·삭제 단위) |
-| (신규 배정) | M1 원격 승인 채널 | 승인 요청 등록·폴링(2초), 관리자 인증서·폐기 목록 검증, 승인 서명 검증(`airhand-approval-v1` 등), grant 1회 소비 판정(기록 소유는 M1 감사). 전제: 조직 서버 실체(등록·폴링 상대)가 M1에서 무엇인지 착수 전에 확정한다. wire 코덱은 M0-23, 상태기계는 M0-08이 선행 | 없음 |
+| (신규 배정) | M1 원격 승인 채널 | 승인 요청 등록·폴링(2초), 관리자 인증서·폐기 목록 검증, 승인 서명 검증(`rete-approval-v1` 등), grant 1회 소비 판정(기록 소유는 M1 감사). 전제: 조직 서버 실체(등록·폴링 상대)가 M1에서 무엇인지 착수 전에 확정한다. wire 코덱은 M0-23, 상태기계는 M0-08이 선행 | 없음 |
 | (신규 배정) | M1 세션 경로 집행 | view-only 강등·Desktop terminal 금지(N7)의 실제 세션 경로 집행, snapshot 예외의 M1 집행 소유. 판정 인터페이스는 M0-24, snapshot 판정 입력은 M0-07이 선행 | 없음 |
 
 ## 6. 구→신 ID 매핑

@@ -6,25 +6,24 @@
 
 The server listens on **UDP 4433**. On first start it generates a self-signed certificate in the `data/` directory next to `docker-compose.yml`. **Keep that directory**: clients recognise the server by the certificate's fingerprint, and it holds the SQLite database with the hosts' fixed control codes (`rete.db`, plus its `-wal` / `-shm` files while the server runs). Every host that keeps its code (the desktop client with its `config.toml`, Android) gets the same code back from it, however long it has been offline.
 
-Upgrading an existing installation migrates the legacy sibling `airhand.db` to `rete.db` once at startup when neither `RETE_DB` nor `AIRHAND_DB` is set. The legacy file and its `-wal` / `-shm` sidecars are kept as `airhand.db.migrated-backup*` for rollback. If both `airhand.db` and `rete.db` exist in the data directory, the server refuses to start and logs both paths; stop the server, back up `data/`, verify which database is current, then move or remove the other set and restart (see [Migration helper](../server/DB_MIGRATION.md) for conflict remediation and rollback).
+The server uses the single `rete.db` filename in `data/` (with its `-wal` / `-shm` sidecars while running). `RETE_DB` overrides the path; there is no legacy filename alias or fallback. Back up `data/` before upgrading; see [Migration helper](../server/DB_MIGRATION.md) for explicit path migration, conflict remediation and rollback.
 
 Upgrade the clients, web console service and relay together. All use signaling v10 and send video on one QUIC stream per frame. [Frame streams and reference invalidation](architecture.md#frame-streams-and-reference-invalidation)
 
 **Dual-stack candidates**: the relay now listens on both IPv4 and IPv6 by default. Check firewall rules for both, or set `RETE_LISTEN=0.0.0.0:4433` for IPv4 only. To discover both public mappings, configure clients with a relay hostname that has A and AAAA records. UDP on both families must reach the same relay with the same certificate. Check that Docker networking or UDP proxies preserve source IPs and ports; publishing a port alone may not preserve IPv6 sources. With an IP literal, a single-stack network or an unreachable second family, clients keep the original mapping and local interface candidates. No third-party STUN service is contacted.
 
-On its first start a newer server upgrades the database to a new format when needed (a table of retired control codes was added in schema v3), and migrates the legacy default `airhand.db` to `rete.db`; older servers then refuse to open the upgraded schema and look for `airhand.db` by default. Back up the `data/` directory before upgrading, and restore the backup if you need to go back (and pin the old version with `RETE_VERSION`, see [Images and upgrades](#images-and-upgrades)). When rolling back after the filename migration, restore `airhand.db.migrated-backup` to `airhand.db` and remove `rete.db` (see [Migration helper](../server/DB_MIGRATION.md#rollback)).
+On its first start a newer server upgrades the database to a new format when needed (a table of retired control codes was added in schema v3); older servers then refuse to open the upgraded schema. Back up the `data/` directory before upgrading, and restore the backup if you need to go back (and pin the old version with `RETE_VERSION`, see [Images and upgrades](#images-and-upgrades)). All server versions and tools use the `rete.db` filename; see [Migration helper](../server/DB_MIGRATION.md#rollback) for rollback.
 
-Environment variables (see `docker-compose.yml`): for one major release the legacy `AIRHAND_*` names remain accepted as fallbacks where a new `RETE_*` name exists; `RETE_*` takes precedence and blank new values fall back to the legacy name.
+Environment variables (see `docker-compose.yml`): all settings use the `RETE_*` names; there are no legacy aliases or fallbacks.
 
 | Variable | Default | Description |
 |---|---|---|
 | `RETE_LISTEN` | `[::]:4433` | Dual-stack UDP. If unset and dual stack is unavailable, falls back to `0.0.0.0:4433` |
 | `RETE_CERT` / `RETE_KEY` | `data/cert.pem` / `data/key.pem` next to the server binary (`/data/cert.pem` / `/data/key.pem` in the Docker image) | Certificate paths; generated automatically if missing; the `data/` folder is created if it doesn't exist |
 | `RETE_CERT_NAMES` | `rete,localhost` | SANs written into an auto-generated certificate |
-| `RETE_DB` | `rete.db` next to the certificate (by default `data/rete.db` next to the server binary) | SQLite database with the fixed control codes (code, hash of the host's secret, last seen), the server signing key, and the retired ones (codes their hosts changed: code, when it was retired). Explicit paths are used verbatim and skip automatic sibling migration. Without it, codes of hosts that are offline could go to other hosts (a host still gets its code back if nobody took it), and changed codes could be taken back. If it can't be opened, or was written by a newer server, the server doesn't start and logs an error (rather than handing codes out again from an empty table) |
-| `AIRHAND_DB` | unset | Legacy path override used only when `RETE_DB` is unset or blank; an explicit value also skips automatic migration. Prefer `RETE_DB` for new deployments |
-| `RETE_DB_MIGRATE_FROM` | unset | Optional explicit one-time migration source path (before opening the database); fails closed if missing unless the target already exists or empty startup is allowed. Legacy alias `AIRHAND_DB_MIGRATE_FROM` is still supported; see [Migration helper](../server/DB_MIGRATION.md#startup-environment-hook) |
-| `RETE_DB_MIGRATE_ALLOW_EMPTY` | unset | Set to `1` to let `RETE_DB_MIGRATE_FROM` start with a fresh database when both legacy and target are missing. Legacy alias `AIRHAND_DB_MIGRATE_ALLOW_EMPTY` is still supported |
+| `RETE_DB` | `rete.db` next to the certificate (by default `data/rete.db` next to the server binary) | SQLite database with the fixed control codes (code, hash of the host's secret, last seen), the server signing key, and the retired ones (codes their hosts changed: code, when it was retired). Explicit paths are used verbatim. Without it, codes of hosts that are offline could go to other hosts (a host still gets its code back if nobody took it), and changed codes could be taken back. If it can't be opened, or was written by a newer server, the server doesn't start and logs an error (rather than handing codes out again from an empty table) |
+| `RETE_DB_MIGRATE_FROM` | unset | Optional explicit one-time migration source path (before opening the database); fails closed if missing unless the target already exists or empty startup is allowed; see [Migration helper](../server/DB_MIGRATION.md#startup-environment-hook) |
+| `RETE_DB_MIGRATE_ALLOW_EMPTY` | unset | Set to `1` to let `RETE_DB_MIGRATE_FROM` start with a fresh database when both source and target are missing |
 | `RETE_MAX_SESSIONS` | `4` | Max simultaneous controllers per host |
 | `RETE_MAX_CONNS_PER_IP` | `128` | Max simultaneous connections per IPv4 address / IPv6 /64 (a web console uses one per browser tab; raise it if many hosts share one public IP) |
 | `RETE_NEW_CODES_PER_IP` | `30` | Max fresh control codes per IPv4 address / IPv6 /48 per 10 minutes (getting an existing code back doesn't count) |
@@ -32,14 +31,14 @@ Environment variables (see `docker-compose.yml`): for one major release the lega
 | `RETE_MAX_FILE_SIZE` | `50MiB` | Clipboard file transfer: the most one paste may send through the relay (`512KiB`, `2GiB` or a byte count; `0`: the relay carries no files; `unlimited`: no limit). Doesn't apply while the two ends have a direct path. The server only sees ciphertext and enforces it per stream: it's a resource limit, not a security boundary |
 | `RUST_LOG` | `info` | Log level |
 
-The image (`ghcr.io/sqlpxc/airhand-server`, see [Images and upgrades](#images-and-upgrades)) is based on distroless and is about 28 MB. It runs as root inside the container, so the bind-mounted `data/` is writable whoever owns it (Docker creates it as root if it doesn't exist). On a Linux host with rootful Docker, the files the server creates there belong to root: use `sudo` to read, back up or delete them.
+The image (`ghcr.io/sqlpxc/rete-server`, see [Images and upgrades](#images-and-upgrades)) is based on distroless and is about 28 MB. It runs as root inside the container, so the bind-mounted `data/` is writable whoever owns it (Docker creates it as root if it doesn't exist). On a Linux host with rootful Docker, the files the server creates there belong to root: use `sudo` to read, back up or delete them.
 
 **UDP buffers**: the server sets its socket's send and receive buffers to 8 MiB (the system default is only about 208 KB, which a burst of video at a few tens of Mbps fills up, dropping whole batches of packets: stutter and latency spikes). The Linux kernel silently caps anything above `net.core.rmem_max` / `wmem_max` (this can't be changed from inside the container; set it on the host), and the server logs a warning at startup when that happens:
 
 ```bash
 sudo sysctl -w net.core.rmem_max=8388608 net.core.wmem_max=8388608
 # to keep it after a reboot:
-echo -e 'net.core.rmem_max=8388608\nnet.core.wmem_max=8388608' | sudo tee /etc/sysctl.d/90-airhand.conf
+echo -e 'net.core.rmem_max=8388608\nnet.core.wmem_max=8388608' | sudo tee /etc/sysctl.d/90-rete.conf
 ```
 
 ## Web console (Docker)
@@ -59,7 +58,7 @@ Then open it in a browser:
 
 The same port speaks both HTTP and HTTPS. Browsers only offer WebCodecs video decoding on secure pages (HTTPS or localhost), so use https:// from other computers (opened over http://, the page links you to the https address). The certificate is a self-signed one generated on first start and kept in `web/data/` (a bind mount; keep that directory so the browser doesn't warn again); the first time, the browser warns about it, and you continue to the site. Needs Chrome / Edge, Safari 16.4+ or Firefox 130+.
 
-Environment variables (see `web/docker-compose.yml` and `web/.env.example`): for one major release legacy `AIRHAND_*` names remain accepted as fallbacks; `RETE_*` takes precedence.
+Environment variables (see `web/docker-compose.yml` and `web/.env.example`): all settings use the `RETE_*` names.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -79,7 +78,7 @@ Environment variables (see `web/docker-compose.yml` and `web/.env.example`): for
 - The clipboard is the browser's: text copied on the remote computer is written to this computer's clipboard (while the page is in front); text copied here is sent when you come back to the page, which needs the browser's permission to read the clipboard (Chrome / Edge ask the first time). Firefox doesn't let pages read the clipboard on their own, so there it only syncs from the remote side
 - Outside fullscreen the browser keeps some shortcuts (Ctrl+W, Ctrl+T…) for itself; in fullscreen Chrome / Edge lock the keyboard, so the Win key, Alt+Tab and the like go to the remote computer
 - Behind a reverse proxy (for your own domain and certificate): proxy to the container's `http://…:8080`, forward WebSockets (`/ws`) and keep the `Host` header (or set `X-Forwarded-Host`), otherwise the WebSocket is rejected as cross-site. A sub-path works too
-- The image (`ghcr.io/sqlpxc/airhand-web`) is based on distroless, runs as root inside the container (like the relay's, so the bind-mounted `web/data/` is writable whoever owns it; with rootful Docker the files in it belong to root on the host), and is about 30 MB. It only needs outbound UDP (to the relay) and this one inbound TCP port
+- The image (`ghcr.io/sqlpxc/rete-web`) is based on distroless, runs as root inside the container (like the relay's, so the bind-mounted `web/data/` is writable whoever owns it; with rootful Docker the files in it belong to root on the host), and is about 30 MB. It only needs outbound UDP (to the relay) and this one inbound TCP port
 
 ## Images and upgrades
 
@@ -87,8 +86,8 @@ Every release also publishes the Docker images of the relay server and the web c
 
 | Image | For |
 |---|---|
-| `ghcr.io/sqlpxc/airhand-server` | Relay server (`docker-compose.yml`) |
-| `ghcr.io/sqlpxc/airhand-web` | Web console (`web/docker-compose.yml`) |
+| `ghcr.io/sqlpxc/rete-server` | Relay server (`docker-compose.yml`) |
+| `ghcr.io/sqlpxc/rete-web` | Web console (`web/docker-compose.yml`) |
 
 Every release is tagged with its version (`0.4.2`; pre-releases `0.4.2-rc.1`); stable releases also move the minor-version tag (such as `0.4`) and `latest`.
 
@@ -101,12 +100,12 @@ Both Compose files use `latest`, the newest stable release, by default. `docker 
   docker compose up -d    # recreate the container from it; the certificates and database in data/ are kept
   ```
 
-  Back up the relay's `data/` first (a newer server may migrate `airhand.db` to `rete.db` or upgrade the database format, see [Relay server](#relay-server)). Upgrade the clients, web console and relay together
+  Back up the relay's `data/` first (a newer server may migrate `rete.db` to `rete.db` or upgrade the database format, see [Relay server](#relay-server)). Upgrade the clients, web console and relay together
 - **Pin a version**: put `RETE_VERSION=0.4.2` in a `.env` file next to the Compose file (the repository root for the relay, `web/.env` for the web console). All `docker compose` commands then use that version, and `docker compose pull` doesn't move past it. To upgrade, change the version and run the two commands above; to go back, change it back to the old version (and, for the relay, restore the `data/` backup from before the upgrade)
 - **Build from source** (you changed the code, or want changes that aren't released yet): `docker compose up -d --build`. The built image gets the same name as above, so a later `docker compose pull` replaces it with the published one
 - Without Compose, run the image directly, e.g. the relay (pass environment variables with `-e`):
 
   ```bash
   docker run -d --name rete-server --restart unless-stopped \
-    -p 4433:4433/udp -v "$PWD/data:/data" ghcr.io/sqlpxc/airhand-server:latest
+    -p 4433:4433/udp -v "$PWD/data:/data" ghcr.io/sqlpxc/rete-server:latest
   ```

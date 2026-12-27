@@ -5,13 +5,18 @@
   상표·스토어를 "아직 생각하고 있지도 않음"이라고 밝혀 상표·스토어 확인을
   사용자 지시로 유예(deferral/waiver)했다. 이는 법적 clearance나 상표·스토어
   확인 완료를 뜻하지 않는다.
-- 상태: **수락됨(accepted, 2026-12-26); rename gate 집행됨(2026-12-27)**.
-  이 문서는 사용자가 수락한 권장안과 집행 후 구현 상태를 기록한다.
-  2026-12-27 기준 rename gate가 집행되어 기본 코드·문서 식별자는 `rete-*`/
-  `Rete`이고 D1 legacy 앱 식별자·D4 동결 wire/persisted 식별자·legacy 호환
-  별칭은 예외로 남는다. 상세 집행 표·증거·허용 목록은
-  `docs/prd/M2-06-rename-gate-report.md`에 기록한다. rename gate 이후 CI
-  검증은 아직 완료되지 않았으므로 이 문서는 CI green을 주장하지 않는다.
+- 사용자 지시(2026-12-27): **"레거시 유지 필요없음 다바꿔"** — 같은 날 앞선
+  legacy 유지 결정(D1 앱 ID·컨테이너, D4 동결 wire/persisted·persisted OS,
+  D5 fallback alias, D6 legacy 자산·매니페스트 이중 수용)을 대체한다. 이 지시에
+  따라 모든 legacy 식별자·호환 별칭·fallback·이중 수용·허용 목록을 제거하고
+  전면 치환했다.
+- 상태: **수락됨(accepted, 2026-12-26); rename gate 전면 집행됨(2026-12-27)**.
+  이 문서는 사용자가 수락한 결정과 2026-12-27 전면 치환 후 구현 상태를 기록한다.
+  2026-12-27 기준 모든 코드·문서·wire·persisted·OS·빌드·업데이트 식별자는
+  `rete-*`/`Rete` 단일 이름이며 legacy 예외·별칭·이중 수용·fallback은 없다.
+  상세 집행 표·증거는 `docs/prd/M2-06-rename-gate-report.md`에 기록한다.
+  rename gate 이후 CI 검증은 아직 완료되지 않았으므로 이 문서는 CI green을
+  주장하지 않는다.
 - 기준 스냅샷: `165daa0` (M1-gate-report 최신 CI 증거 기준) 이후 문서 결정.
   CI 실행 `51929584049`는 스냅샷 `165daa0` 기준 green이며 이 결정 기록의
   역사 스냅샷이다. 2026-12-27 rename gate 집행 커밋의 CI 증거는 아직 pending이다.
@@ -27,12 +32,12 @@
 | ID | 결정 항목 | 선택 | 상태 | 소유자 |
 |---|---|---|---|---|
 | D35 | M1 원격 승인 조직 서버 실체 (#35) | A: 설정된 외부 endpoint + `ApprovalTransport` + fixture, M1에 호스팅 프로덕션 서버/HTTP binding 없음 | 수락 | User(제품) / Main·M1 구현 소유 |
-| D1 | 앱·번들·application ID 체계 | A: `app.airhand.*`, `group.app.airhand.ios`, URL scheme `airhand`를 M2까지 유지 | 수락 | User(제품·스토어) / Tech(M2-05, M2-06, M2-07) |
-| D2 | 서버 DB 파일명과 이주 | A: 기본 `rete.db`, `airhand.db`에서 일회성 이주, `RETE_DB` 우선 + `AIRHAND_DB` 1개 메이저 fallback, 충돌 fail-closed | 수락 | User(제품) / Tech·Ops(M2-07) |
-| D3 | 감사 로그·grant 경로 | A: 기본 `rete` 경로, 기존 `airhand` 경로에서 일회성 이주, 해시 체인·grant·권한 보존, 충돌 fail-closed | 수락 | User(보안) / Tech(M2-07) |
-| D4 | 내부 식별자 노출 분류 | C: wire/persisted 동결 항목 유지, process-local·test-only 이름만 교체, persisted OS 식별자는 M2 동안 legacy 유지 | 수락 | Tech(M2-05, M2-06, M2-07) |
-| D5 | 빌드 서명 설정 이름 | A: `rete.*`/`RETE_*` 신규 우선 + `airhand.*`/`AIRHAND_*` 1개 메이저 fallback, 키·인증서 자료 불변 | 수락 | User(서명 소유자) / Release·Tech(M2-05, M2-06, M2-10) |
-| D6 | 업데이트 자산·프로필 규칙 | A: 프로필 포함 canonical 템플릿 + `full` legacy 별칭 1개 메이저; 게이트 후 Rete 프로필 자산과 legacy 호환 자산 병행, 기준선 호환 유지 | 수락 | User(제품·배포) / Release·Tech(M2-09) |
+| D1 | 앱·번들·application ID 체계 | 2026-12-27 전면 치환: `app.rete.*`, `group.app.rete.ios`, URL scheme `rete`, `data_path` `rete`, iOS 공유 디렉터리 `Rete` (초기 legacy 유지안은 대체됨) | 수락·집행 | User(제품·스토어) / Tech(M2-05, M2-06, M2-07) |
+| D2 | 서버 DB 파일명 | `rete.db` 기본, `RETE_DB` override, 충돌 fail-closed; legacy 파일명·환경 변수 fallback 없음 | 수락·집행 | User(제품) / Tech·Ops(M2-07) |
+| D3 | 감사 로그·grant 경로 | 기본 `rete` 경로, 해시 체인·grant·권한 보존, 충돌 fail-closed; legacy 경로 fallback 없음 | 수락·집행 | User(보안) / Tech(M2-07) |
+| D4 | 내부 식별자·wire·persisted 분류 | 2026-12-27 전면 치환: wire·persisted 동결 예외 없이 모든 식별자를 `rete-*`/`Rete`로 교체 (초기 hybrid C는 대체됨) | 수락·집행 | Tech(M2-05, M2-06, M2-07) |
+| D5 | 빌드 서명 설정 이름 | 2026-12-27 전면 치환: `rete.*`/`RETE_*` 단일 이름, legacy fallback 없음, 키·인증서 자료 불변 | 수락·집행 | User(서명 소유자) / Release·Tech(M2-05, M2-06, M2-10) |
+| D6 | 업데이트 자산·프로필 규칙 | 2026-12-27 전면 치환: canonical `Rete_{version}_{profile}_{target}`, `Rete-update.json`, `rete-update-v1`; legacy 별칭·이중 수용 없음 | 수락·집행 | User(제품·배포) / Release·Tech(M2-09) |
 | D7 | lifecycle hook seed 선언 | A: M1 dispatch·host 배선으로 M1 충분, 실제 seed 선언은 handler가 생기는 M2-03에서 | 수락 | User(제품) / Tech(M2-01, M2-03) |
 | P1 | 가격·판매 단위 | 조직 단위 우선 | 수락 | User(제품) |
 | P2 | 화이트라벨 브랜드 유지 | 빌드에 포함된 브랜드 설정(빌드 라이선스), 런타임 토큰 없음 | 수락 | User(제품) |
@@ -77,136 +82,134 @@
   8. M1 파일럿은 fixture 제공 관리자 인증서·폐기 목록을 사용한다. 관리자
      인증서 발급·폐기 목록 배포의 운영 소유자는 M1 범위 밖 후속으로 둔다.
 - **근거·영향:** M1 게이트는 픽스처 기반 검증임을 명시하고, 호스트 측 프로토콜·
-  검증 코어·grant 단일 소비 위임은 이미 `rete-approval`(게이트 전 `airhand-approval`)에 구현돼 있다.
+  검증 코어·grant 단일 소비 위임은 이미 `rete-approval`(게이트 전 `rete-approval`)에 구현돼 있다.
   조직 서버 등록·승인 운영 자동화는 범위 밖으로 남는다.
 - **구현 상태:** M1 범위는 수락·완료 판정(M1-gate-report 2026-12-26). 프로덕션
   승인 서버/HTTP binding은 미구현 후속 항목이다.
 
 ## 2. 개명·데이터 이주 결정 (D1-D6)
 
-### D1. 앱·번들·application ID 체계 — A
+2026-12-27 사용자 지시 "레거시 유지 필요없음 다바꿔"가 앞선 legacy 유지 결정을
+대체한다. 아래 D1-D6은 전면 치환 후 상태를 기록하며 legacy 식별자·호환 별칭·
+fallback·이중 수용·허용 목록은 남기지 않는다.
 
-- **선택: A.** M2 동안 `app.airhand.client`, `app.airhand.android`,
-  `app.airhand.ios`, `.broadcast`, `.tests`, App Group `group.app.airhand.ios`,
-  URL scheme `airhand`를 유지한다. 표시 이름·내부 코드 이름만 Rete로 바꾼다.
-  기존 번들/앱 신원과 함께 유지되는 기본 `data_path = "airhand"`와 iOS 공유
-  하위 디렉터리도 패키지 신원 이주 없이 유지한다(별도 결정 없이는 컨테이너
-  이주를 하지 않는다).
+### D1. 앱·번들·application ID 체계 — 전면 전환
+
+- **결정(2026-12-27 전면 치환, 초기 legacy 유지안 대체):** 앱·번들·application
+  ID 체계를 `app.rete.client`, `app.rete.android`, `app.rete.ios`,
+  `app.rete.ios.broadcast`, `app.rete.ios.tests`로 전환한다. App Group은
+  `group.app.rete.ios`, URL scheme은 `rete`, 기본 `data_path`는 `rete`,
+  iOS 공유 하위 디렉터리는 `Rete`다. legacy 앱 ID·컨테이너 별칭은 유지하지
+  않는다.
 - **근거·영향:** 데스크톱 업데이트 신원(`BUNDLE_ID`), macOS TCC·권한·Core Audio
-  UID, Android 패키지 데이터·업데이트 receiver, iOS App Group·확장 공유·URL
-  처리, 스토어 등록 연속성이 유지된다. 저장 데이터 이주는 기본 N/A이며 새
-  빌드가 legacy 컨테이너를 읽는지 검증한다. Rete 브랜드 ID 전환은 별도
-  일회성 이주로 후속 처리한다.
-- **구현 상태(2026-12-27 갱신):** **집행됨 — legacy 유지.** rename gate에서 표시
-  이름·내부 코드 이름을 Rete로 바꿨고, D1 legacy 앱·번들 ID(`app.airhand.*`),
-  App Group `group.app.airhand.ios`, URL scheme `airhand`, `data_path` `airhand`와
-  기존 컨테이너는 그대로 유지한다. 패키지 신원 이주는 N/A이며, 새 빌드가 legacy
-  컨테이너를 읽는지 검증은 M2-07이 담당한다.
+  UID, Android 패키지·업데이트 receiver, iOS App Group·확장 공유·URL 처리,
+  저장 컨테이너 경로가 모두 Rete 신원으로 통일된다. 패키지 데이터는
+  `app.rete.*`/`rete` 경로를 기준으로 하며 legacy 컨테이너 호환 읽기는 두지
+  않는다.
+- **구현 상태(2026-12-27 갱신):** **전면 집행 완료.** 표시 이름·내부 코드
+  이름뿐 아니라 앱·번들·application ID, App Group, URL scheme, `data_path`,
+  iOS 공유 디렉터리, Android namespace/package 경로와 `BASE_*`·validator·테스트를
+  모두 Rete 이름으로 치환했다. legacy 예외·컨테이너 별칭은 없으며 플랫폼
+  산출물 검증은 M2-07이 담당한다.
 - **소유자:** User(제품·스토어), Tech(M2-05/M2-06/M2-07).
 
-### D2. 서버 DB 파일명과 이주 — A
+### D2. 서버 DB 파일명 — `rete.db`
 
-- **선택: A.** 기본 파일명을 `rete.db`로 바꾸고, 새 파일이 없고 legacy
-  `airhand.db`가 있으면 최초 기동 시 일회성으로 이주한다. 환경 변수는
-  `RETE_DB`를 신규 우선으로 두고 `AIRHAND_DB`를 1개 메이저 동안 legacy
-  fallback으로 읽는다. `rete.db`와 `airhand.db`가 모두 있으면 추측하지 않고
-  fail-closed로 종료한다. 서버 키, 고정 코드·폐기 코드, `prev_hash`,
-  `user_version` 의미, WAL 커밋 내용을 보존한다.
+- **결정(2026-12-27 전면 치환):** 서버 DB 기본 파일명은 `rete.db` 하나이며
+  환경 변수는 `RETE_DB`만 사용한다. `rete.db`와 다른 파일명이 동시에 있거나
+  열 수 없으면 추측하지 않고 fail-closed로 종료한다. legacy 파일명 자동
+  이주·fallback은 두지 않는다. 서버 키, 고정 코드·폐기 코드, `prev_hash`,
+  `user_version` 의미, WAL 커밋 내용은 보존한다.
 - **근거·영향:** 새 DB를 조용히 만들면 서버 키와 코드 바인딩이 사라진다.
-  충돌 시 fail-closed와 백업·롤백 절차가 필요하다. 기준선의 opt-in
-  `--migrate-db`/`AIRHAND_DB_MIGRATE_FROM` 헬퍼는 결정 당시 기준선 설명이며,
-  2026-12-27 현재 기본 파일명과 자동 경로 배선이 구현됐다.
-- **구현 상태(2026-12-27 갱신):** **구현됨.** 기본 `rete.db`, `airhand.db` 일회성
-  자동 이주, `RETE_DB` 우선 + legacy `AIRHAND_DB` 1개 메이저 fallback, 충돌
-  fail-closed가 서버와 테스트에 반영돼 있다. rollback·Docker 절차와 최종 CI·플랫폼
-  증거는 M2-07/M2-11에서 확인한다(CI pending).
+  충돌 시 fail-closed와 백업·롤백 절차가 필요하다. 명시적 경로 이동을 위한
+  운영 도구 `--migrate-db <SOURCE> <TARGET>`와 `RETE_DB_MIGRATE_FROM`은
+  남기되 자동 legacy fallback이나 이름 별칭은 없다.
+- **구현 상태(2026-12-27 갱신):** **구현됨.** 기본 `rete.db`, `RETE_DB`
+  override, 충돌 fail-closed가 서버와 테스트에 반영돼 있다. rollback·Docker
+  절차와 최종 CI·플랫폼 증거는 M2-07/M2-11에서 확인한다(CI pending).
 - **소유자:** User(제품), Tech·Ops(M2-07).
 
-### D3. 감사 로그·grant 경로 — A
+### D3. 감사 로그·grant 경로 — `rete`
 
-- **선택: A.** 감사 로그·grant ledger의 기본 경로를 `rete` 디렉터리로 바꾸고
-  (`%ProgramData%\rete\audit.log`, `/Library/Application Support/rete/audit.log`,
-  `/var/lib/rete/audit.log`, 사용자 프로필별 OS 데이터 디렉터리 하위
-  `rete/audit.log`), 기존 `airhand` 경로가 있고 새 경로가 없으면 일회성으로
-  이주한다. `audit.log`·`grants.log`를 한 단위로 취급하고 바이트·해시 체인·
-  grant 소비/취소 상태·권한을 보존하며, 두 경로가 모두 있으면 fail-closed다.
-  `audit.lock`은 이주 데이터로 복사하지 않는다.
+- **결정(2026-12-27 전면 치환):** 감사 로그·grant ledger 경로는 `rete`
+  디렉터리 하나다(`%ProgramData%\rete\audit.log`,
+  `/Library/Application Support/rete/audit.log`, `/var/lib/rete/audit.log`,
+  사용자 프로필별 OS 데이터 디렉터리 하위 `rete/audit.log`).
+  `audit.log`·`grants.log`를 한 단위로 취급하고 바이트·해시 체인·grant
+  소비/취소 상태·권한을 보존하며, 충돌 시 fail-closed다. `audit.lock`은
+  이주 데이터로 복사하지 않는다. legacy 경로 fallback·이중 수용은 없다.
 - **근거·영향:** 새 체인을 시작하면 기존 감사 이력과 grant 일회성이 깨진다.
-  위험 모듈은 감사 불가 시 fail-closed이므로 경로·권한 이주 실패는
-  `audit_unavailable`로 이어진다. 기존 opt-in `rete-audit-migrate`(legacy
-  `airhand-audit-migrate`) 헬퍼는 결정 당시 기준선 설명이며, 2026-12-27 현재
-  기본 경로 전환과 자동 이주가 구현됐다.
-- **구현 상태(2026-12-27 갱신):** **구현됨.** 기본 `rete` 경로와 legacy `airhand`
-  경로에서의 일회성 자동 이주(해시 체인·grants·권한 보존, 충돌 fail-closed)가
-  감사 모듈과 테스트에 반영돼 있다. Windows ACL·rollback·최종 CI 증거는
-  M2-07/M2-11에서 확인한다(CI pending). PRD-3 11장과 형식 동결표의 경로 문구도
-  `rete` 기준으로 갱신했다.
+  위험 모듈은 감사 불가 시 fail-closed이므로 경로·권한 실패는
+  `audit_unavailable`로 이어진다. 명시적 경로 이동 도구 `rete-audit-migrate`는
+  남기되 자동 legacy 경로 fallback은 없다.
+- **구현 상태(2026-12-27 갱신):** **구현됨.** 기본 `rete` 경로와 해시 체인·
+  grants·권한 보존, 충돌 fail-closed가 감사 모듈과 테스트에 반영돼 있다.
+  Windows ACL·rollback·최종 CI 증거는 M2-07/M2-11에서 확인한다(CI pending).
+  PRD-3 11장과 형식 동결표의 경로 문구도 `rete` 기준으로 갱신했다.
 - **소유자:** User(보안), Tech(M2-07).
 
-### D4. 내부 식별자 노출 분류 — C
+### D4. 내부 식별자 — 전면 치환
 
-- **선택: C(보수적 hybrid).**
-  - **동결(교체 금지):** ALPN `airhand/1`, direct ALPN `airhand-direct/1`,
-    Noise prologue `airhand e2e 9`, 페어링 prefix `airhand pairing 9`, PAKE
-    identity `airhand controller`/`airhand host`, secure-channel/session key
-    labels(`airhand control datagram`, `airhand control`, `airhand video`,
-    `airhand bulk`, `airhand files`, `airhand audio`), safety-code derivation
-    `airhand safety code`, persisted DPAPI entropy(`airhand control code secret
-    v1`, `airhand saved device code v1`, `airhand host identity v1`, `airhand
-    pairing code v1`, `airhand console identity v1`).
-  - **교체:** process-local 이름(스레드 이름 등)과 test-only 이름만 교체한다.
-  - **M2 동안 legacy 유지:** persisted OS 식별자 — Windows 서비스·레지스트리·
-    VDD, macOS helper·device names, FUSE·설치 경로, single-instance 이름.
-    DPAPI entropy도 위 동결 항목으로 유지한다.
-- **근거·영향:** wire·persisted 값을 바꾸면 구버전 호환·저장 데이터 복호화·
-  OS 상태 정리가 깨진다. Windows 서비스/레지스트리/VDD·macOS helper·FUSE·설치
-  경로를 M2에서 이주하지 않으므로 조용한 업그레이드·제거 호환 위험을 줄인다.
-  파생·서명 도메인(`airhand-*-v1`, `airhand-group`, `airhand-update-v1` 등)은
-  wire 동결이 아니며 게이트 후 1개 메이저 이중 수용 규칙으로 교체한다.
-- **구현 상태(2026-12-27 갱신):** **부분 집행 — process-local/test-only 교체, persisted legacy 유지.**
-  process-local 스레드 이름과 test-only 마커는 `rete-*`로 교체됐다(`f30d50f` 및
-  rename gate). 동결 wire 문자열(ALPN `airhand/1`·`airhand-direct/1`, Noise·페어링·
-  PAKE·세션 키·safety-code, persisted DPAPI entropy)은 불변이다. persisted OS
-  식별자(Windows service/registry/VDD·`airhand.exe`, macOS helper/device 이름,
-  FUSE·설치 경로, single-instance, runtime device product 이름)는 M2 동안 legacy로
-  유지한다. 허용 목록과 잔존 검색 결과는 `M2-06-rename-gate-report.md`에 기록한다.
+- **결정(2026-12-27 전면 치환, 초기 hybrid C 대체):** wire·persisted·OS·
+  process-local·test-only를 구분하지 않고 모든 식별자를 Rete 이름으로 치환한다.
+  - wire: ALPN `rete/1`, direct ALPN `rete-direct/1`, Noise prologue
+    `rete e2e 9`, 페어링 prefix `rete pairing 9`, PAKE identity
+    `rete controller`/`rete host`, session key labels `rete control datagram`,
+    `rete control`, `rete video`, `rete bulk`, `rete files`, `rete audio`,
+    safety-code `rete safety code`.
+  - persisted DPAPI entropy: `rete control code secret v1`,
+    `rete saved device code v1`, `rete host identity v1`,
+    `rete pairing code v1`, `rete console identity v1`.
+  - process-local/test: `rete-clipfiles`, `rete-virtual-display`,
+    `rete-privacy-input`, `rete-mic`, `rete-truecolor`, `rete-begin`,
+    `rete-done`, `rete.single-instance.*`, `Local\Rete.*`/`Global\Rete.*`.
+  - persisted OS: Windows service·display·registry·VDD(`Rete`, `rete.exe`,
+    `ROOT\RETEVIRTUALDISPLAY\0000`, `SOFTWARE\Rete\VirtualDisplay`,
+    `%ProgramData%\Rete\VirtualDisplay`, pipes·firewall·privacy image),
+    macOS helper `app.rete.awdl`·bundle ID `app.rete.client`·device product
+    `Rete Microphone`/`Rete Camera`/`Rete Screen`·crash prefix
+    `rete_*.plist`·`TERM_PROGRAM=Rete`, Linux `/usr/bin/rete`·config
+    `~/.config/rete`·FUSE `rete-clip`/FSName `rete`; `rete-virtual-display`.
+- **근거·영향:** 2026-12-27 사용자 지시로 legacy 호환을 유지하지 않으므로
+  wire·persisted 값을 포함한 모든 식별자를 같은 이름으로 통일한다. 구버전과
+  혼합 실행·legacy 저장 데이터 복호화 호환은 보장하지 않으며 모든 소비자와
+  테스트를 함께 갱신한다.
+- **구현 상태(2026-12-27 갱신):** **전면 집행 완료.** wire·persisted·OS·
+  process-local·test 이름을 모두 `rete-*`/`Rete`로 치환했고 동결 예외·legacy
+  허용 목록·이중 수용은 없다. upgrade/uninstall·artifact 검증과 최종 CI는
+  M2-06/M2-07에서 확인한다.
 - **소유자:** Tech(M2-05/M2-06/M2-07).
 
-### D5. 빌드 서명 설정 이름 — A
+### D5. 빌드 서명 설정 이름 — `rete.*`/`RETE_*`
 
-- **선택: A.** Gradle·환경 설정 이름은 `rete.*`/`RETE_*`를 신규 우선으로 두고
-  `airhand.*`/`AIRHAND_*`를 1개 메이저 동안 fallback으로 읽는다. 키 자료와
-  인증서 자료는 값·소유를 옮기지 않는다.
+- **결정(2026-12-27 전면 치환):** Gradle·환경 설정 이름은 `rete.*`/`RETE_*`
+  단일 이름만 사용한다. legacy fallback·병행 수용은 두지 않는다. 키 자료와 인증서 자료는 값·소유를 옮기지 않는다.
 - **근거·영향:** 기존 Android `applicationId`와 업데이트 서명 연속성을 위해
-  keystore/key를 바꾸지 않는다. CI 변수·시크릿·로컬 빌드가 새 이름으로
-  전환하는 동안 legacy fallback이 깨지지 않게 한다. 인증서 소유자는 P4
-  결정(제작사, 고객사 브랜드 서명 허용)을 따르며 키 자료는 저장소·문서에
-  두지 않는다.
-- **구현 상태(2026-12-27 갱신):** **alias 구현됨.** `rete.*`/`RETE_*` 신규 우선 +
-  legacy `airhand.*`/`AIRHAND_*` 1개 메이저 fallback이 Gradle·환경·업데이트 서명
-  스크립트·release CI에 배선됐다(`f30d50f`, 테스트 포함; 빈 신 이름은 legacy로
-  fallback). 키·인증서 자료와 소유는 불변이다. 최종 빌드 서명·공증·CI 증거는
+  keystore/key를 바꾸지 않는다. CI 변수·시크릿·로컬 빌드를 새 이름으로
+  전환하며 fallback은 유지하지 않는다. 인증서 소유자는 P4 결정(제작사,
+  고객사 브랜드 서명 허용)을 따르며 키 자료는 저장소·문서에 두지 않는다.
+- **구현 상태(2026-12-27 갱신):** **전면 치환 완료.** Gradle·환경·업데이트
+  서명 스크립트·release CI가 `rete.*`/`RETE_*`를 사용한다. legacy fallback은
+  제거됐다. 키·인증서 자료와 소유는 불변이다. 최종 빌드 서명·공증·CI 증거는
   M2-10/M2-11에서 확인한다(CI pending).
 - **소유자:** User(서명 소유자), Release·Tech(M2-05/M2-06/M2-10).
 
-### D6. 업데이트 자산·프로필 규칙 — A
+### D6. 업데이트 자산·프로필 규칙 — `Rete_*`
 
-- **선택: A.** 프로필을 포함한 canonical 자산명 템플릿을 사용하고, `full`
-  프로필에 대해 legacy 자산명 별칭을 1개 메이저 동안 함께 게시한다. 게이트
-  후에는 Rete 프로필 자산명과 legacy 호환 자산을 함께 게시하고, 기존
-  `b815a9f` 기준선(`Airhand_{version}_{profile}_{target}`, `full` legacy
-  alias `Airhand_<version>_<target>`, 기존 `airhand-update-v1` 봉투·기본판
-  매니페스트 호환)을 유지한다. 다른 프로필 자산으로의 대체는 허용하지 않는다.
-- **근거·영향:** 설치된 구버전 클라이언트는 legacy 자산명·매니페스트만
-  찾으므로 하드 전환은 자동 업데이트를 깨뜨린다. 프로필 ID가 없으면 같은
-  태그에서 프로필 간 자산 덮어쓰기가 생긴다. 호환 기간 동안 두 자산군을 모두
-  서명·체크섬·매니페스트에 포함하고, legacy 제거는 기록된 게이트에서만 한다.
-- **구현 상태(2026-12-27 갱신):** **Rete 자산 + legacy 별칭 집행.** rename gate에서
-  canonical 자산 템플릿을 `Rete_{version}_{profile}_{target}`로 전환하고, `full`
-  legacy 별칭 `Airhand_<version>_<target>` 및 기존 `Airhand_<version>_<profile>_<target>`
-  자산을 1개 메이저 동안 병행 게시한다. `Airhand-update.json` 파일명·기본판
-  매니페스트 호환과 `airhand-update-v1` 이중 수용을 유지한다. 릴리스 노트 병기·
-  제거 게이트·최종 릴리스 증거는 M2-09/M2-11에서 확인한다(CI pending).
+- **결정(2026-12-27 전면 치환):** 프로필을 포함한 canonical 자산명
+  `Rete_{version}_{profile}_{target}`만 사용한다. `full` 프로필 자산은
+  `Rete_{version}_full_{target}`이며 profile-less legacy 별칭은 없다.
+  매니페스트 파일명은 `Rete-update.json`, 형식 문자열은 `rete-update-v1`
+  하나다. 설정은 `RETE_UPDATE_REPO`/Gradle `rete.update*`를 사용하며 legacy
+  자산·매니페스트·형식 이중 수용은 없다. 다른 프로필 자산으로의 대체는
+  허용하지 않는다.
+- **근거·영향:** 프로필 ID가 없으면 같은 태그에서 프로필 간 자산 덮어쓰기가
+  생긴다. 전면 치환 후에는 모든 클라이언트·서명·체크섬·매니페스트가 Rete
+  자산군 하나만 사용한다.
+- **구현 상태(2026-12-27 갱신):** **Rete 자산 전면 집행.** canonical 자산
+  템플릿, `Rete-update.json`, `rete-update-v1`, `RETE_UPDATE_*`/Gradle
+  `rete.update*`를 사용하며 legacy 별칭·이중 수용은 없다. 최종 릴리스 증거는
+  M2-09/M2-11에서 확인한다(CI pending).
 - **소유자:** User(제품·배포), Release·Tech(M2-09).
 
 ## 3. D7: lifecycle hook seed 선언 — A
@@ -246,7 +249,7 @@
   시크릿에 보관하며 제작사가 보관 책임을 진다. 고객사 서명 키는 저장소·문서에
   두지 않는다(부록 F·T28).
 - **P8 상품 토큰 발급·배포:** 호스팅 발급·결제·계정 서비스는 보류한다. M4는
-  로컬 발급 도구(`rete-entitlement-tool`, legacy `airhand-entitlement-tool`)와 수동·오프라인 토큰 파일 배포를
+  로컬 발급 도구(`rete-entitlement-tool`)와 수동·오프라인 토큰 파일 배포를
   사용한다. 호스팅 서비스는 구현됐다고 주장하지 않는다.
 - **P9 웹 콘솔 Controller Web 미확인 항목:** `media.mic`·`media.camera`·
   `input.gamepad`·`app.remote`·`session.direct`의 미확인 항목은 확인 전까지
@@ -259,8 +262,8 @@
   유지한다. 별도 완화 방식 도입은 이 결정 범위 밖이다.
 - **P12 N7 데스크톱 terminal 하위 세션:** M1·M2 범위 밖으로 둔다.
 - **P13 중국어 제거 트랙(#39):** 소유자 Main, M2와 병렬 진행하며 M2 게이트를
-  차단하지 않는다. M2는 en·ko 리소스 개명을 우선하고 zh 처리·로케일 분리는
-  #39와 조정한다.
+  차단하지 않는다. 2026-12-27 전면 치환에서 en·ko·zh 리소스와 zh-CN 문서도
+  Rete 이름으로 치환했으며 로케일 분리는 #39와 조정한다.
 
 ## 5. 아직 확인·결정이 남은 항목 (수락과 분리)
 
@@ -287,15 +290,15 @@
 
 ## 6. 구현 추적과 검증 상태
 
-- 이 문서는 결정·문서 정합 기록이며, 2026-12-27 rename gate 집행 후에는 집행 결과와
-  legacy 예외를 함께 기록한다. CI green이나 전체 코드 구현 완료를 주장하지 않는다.
+- 이 문서는 결정·문서 정합 기록이며, 2026-12-27 rename gate 전면 치환 후에는
+  모든 식별자가 Rete 이름임을 기록한다. CI green이나 전체 코드 구현 완료를
+  주장하지 않는다.
 - 관련 M2 이슈 상태는 `docs/prd/M2-issues.md`, `docs/prd/M2-issue-map.md`에
   반영한다. 코드 이슈는 실제 구현·검증 전까지 완료로 표시하지 않는다.
-- `docs/prd/M2-migration-design.md`는 이 결정을 반영해 상태를 ACCEPTED/집행됨으로
-  갱신하되 역사 기준선과 2026-12-27 집행·미검증 상태를 분리해 기록한다.
-- `docs/prd/M2-06-rename-gate-report.md`가 부록 E 행별 집행 결과, 동결·D1·D4
-  legacy 예외, 이중 수용, 사용자 상표·스토어 유예, 검증 명령·CI placeholder와
-  legacy 허용 목록을 기록한다.
+- `docs/prd/M2-migration-design.md`는 이 결정을 반영해 ACCEPTED/전면 집행됨
+  상태와 모든 식별자의 Rete 이름 전환을 기록한다.
+- `docs/prd/M2-06-rename-gate-report.md`가 부록 E 행별 전면 치환 결과, 사용자
+  상표·스토어 유예, 검증 명령·CI 상태를 기록한다.
 - `scripts/ci/check_rename_readiness.py` preflight는 이 결정 기록 반영 후
-  부록 E 미결 결정 0건을 보고한다. 이는 preflight/informational이며, 2026-12-27
-  집행 결과의 잔존 `airhand` 검색은 허용 목록과 함께 M2-06 보고서에 기록한다.
+  부록 E 미결 결정 0건을 보고한다. 이는 preflight/informational이며 2026-12-27
+  전면 치환 결과 문서에 legacy 식별자 잔존은 없다.

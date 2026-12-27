@@ -45,7 +45,7 @@ Choose a category at the side and a tab at the top. **Quick** shows the device n
 - **Media → Quality**: choose a preset or tap a value to edit the resolution (short side 64–65535 px, 0 for native), frame rate (1–120 fps) or bitrate (0.1–100 Mbps). Also includes adaptive bitrate, codec preference, stats overlay and auto-rotate. Manual quality changes become the default. Actual output depends on the source, connection and decoder.
 - Auto picks the first mutually supported format in order: AV1, HEVC, H.264. Decoder errors, missing output or persistent suspected black AV1 output after a refresh trigger a fallback for this session only. You can also pick H.264 manually.
 - **Media → Audio**: sound, host mute, A/V sync and microphone forwarding. Switch monitors under **Media → Displays** when available.
-  - Turn on **Send this device’s microphone**, allow recording and choose **Airhand Microphone** in the meeting or voice typing app on the computer. Remote sound can stay off. The phone needs an Opus encoder (standard since Android 10). See [Microphone](usage.md#microphone) for host requirements.
+  - Turn on **Send this device’s microphone**, allow recording and choose **Rete Microphone** in the meeting or voice typing app on the computer. Remote sound can stay off. The phone needs an Opus encoder (standard since Android 10). See [Microphone](usage.md#microphone) for host requirements.
   - Forwarding is off by default and unavailable in view-only mode. The microphone icon above the remote screen turns green when sending. Tap it to stop. Leaving the app, switching to view only or losing the connection turns forwarding off. Turn it back on manually when you return.
 - **Input → Pointer**: virtual mouse, mouse lock, local cursor, wheel and two-finger scrolling.
 - **Input → Keyboard**: double-tap the edge line for the keyboard, shortcuts (system actions when controlling a phone).
@@ -152,7 +152,7 @@ Remote input maps to the phone like this: touch points and the left mouse button
 
 ## Updates
 
-Like on computers, Rete checks GitHub Releases ([sqlpxc/airhand](https://github.com/sqlpxc/airhand/releases)) for new versions. The options are in Settings → About (on TVs, at the bottom of Settings):
+Like on computers, Rete checks GitHub Releases ([sqlpxc/rete](https://github.com/sqlpxc/rete/releases)) for new versions. The options are in Settings → About (on TVs, at the bottom of Settings):
 
 - **Update channel**: **Stable** (the default) only updates to released versions; **Pre-release** also updates to versions being tested (`-rc.N`). Updates only go forward; switching back to stable doesn't downgrade
 - **Check automatically** (on by default): when Rete opens, at most every 6 hours. When there's a new version, the phone's home screen says so once (tap Update to install it), and the TV shows it on the Settings button
@@ -174,4 +174,4 @@ Like on computers, Rete checks GitHub Releases ([sqlpxc/airhand](https://github.
 
 ## Where the data is stored
 
-Settings (`settings.json`), saved devices (`devices.json`), this phone's control code with the secret to reclaim it (`host.json`), its pairing code with the paired devices (`pairing.json`), the game key layouts (`game.json`) and the crash log (`crashes/`) are only kept in the app's private directory (`/data/data/app.airhand.android/files/`), which other apps can't read. Backup and device transfer are disabled in the manifest, and **uninstalling the app deletes all of it** (the crash log too: copy it out first if you want to report a problem). Runtime logs only go to logcat.
+Settings (`settings.json`), saved devices (`devices.json`), this phone's control code with the secret to reclaim it (`host.json`), its pairing code with the paired devices (`pairing.json`), the game key layouts (`game.json`) and the crash log (`crashes/`) are only kept in the app's private directory (`/data/data/app.rete.android/files/`), which other apps can't read. Backup and device transfer are disabled in the manifest, and **uninstalling the app deletes all of it** (the crash log too: copy it out first if you want to report a problem). Runtime logs only go to logcat.

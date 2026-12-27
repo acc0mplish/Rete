@@ -10,7 +10,7 @@
 
 | ID | GitHub | 제목 | 상태 |
 |---|---|---|---|
-| M0-01 | [#2](https://github.com/acc0mplish/Rete/issues/2) | `airhand-module` 순수 코어 크레이트 골격과 어댑터 경계 | 완료 |
+| M0-01 | [#2](https://github.com/acc0mplish/Rete/issues/2) | `rete-module` 순수 코어 크레이트 골격과 어댑터 경계 | 완료 |
 | M0-02 | [#12](https://github.com/acc0mplish/Rete/issues/12) | 매니페스트 스키마 타입과 검증 규칙 구현 | 완료 |
 | M0-03 | [#17](https://github.com/acc0mplish/Rete/issues/17) | 레지스트리 코드 생성과 드리프트 검사 | 완료 |
 | M0-04 | [#15](https://github.com/acc0mplish/Rete/issues/15) | 61종 매니페스트 시드 전 필드 생성 | 완료 |

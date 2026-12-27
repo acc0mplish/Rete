@@ -1,8 +1,8 @@
 # M0-22 실측 결과: SESSION 2 바이트를 받은 SESSION 1 코드의 동작
 
-- 실측일: 2026-12-23. 대상: airhand@f7d4a90의 `crates/`(이후 변경 없음), minicbor 2.3.1, minicbor-derive 0.19.5.
+- 실측일: 2026-12-23. 대상: rete@f7d4a90의 `crates/`(이후 변경 없음), minicbor 2.3.1, minicbor-derive 0.19.5.
 - 방법: 수신 쪽은 출하 코드(`respond`, `Initiator::finish`)를 그대로 쓰고 송신 바이트만 합성했다. 메모리 파이프로 실제 Noise 핸드셰이크를 끝까지 수행했다. 실제 네트워크와 릴레이는 거치지 않았다.
-- 재현: `cargo test -p airhand-link --lib m0_22`, `cargo test -p airhand-proto --test envelope_spike`
+- 재현: `cargo test -p rete-link --lib m0_22`, `cargo test -p rete-proto --test envelope_spike`
 
 ## 판정
 
