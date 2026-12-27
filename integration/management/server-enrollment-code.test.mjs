@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { Readable } from 'node:stream';
+import { test } from 'node:test';
+import { validateConfig } from './server/config.mjs';
+import { createEnrollmentCodeLimiter, enrollmentCodeRoutes } from './server/enrollment-code.mjs';
+import { headers, RequestError, target } from './server/http.mjs';
+
+const issuePath = '/api/management/enrollment-codes/asset';
+const checkPath = '/api/development/v1/enrollment-code-check';
+const origin = 'https://console.localhost:9443';
+const revision = 'a'.repeat(64);
+const issueBody = { revision, verifiedAt: '2026-01-01T00:00:00.000Z' };
+const enrollmentCodesCurrent = () => true;
+
+function database(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'rete-enrollment-limit-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return join(dir, 'test.sqlite');
+}
+
+function installBody() {
+  const { publicKey } = generateKeyPairSync('ed25519');
+  return {
+    id: 'asset', organizationId: 'org', siteId: 'site', revision, code: '1'.repeat(32),
+    publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64url'),
+    signature: Buffer.alloc(64).toString('base64url'),
+  };
+}
+
+async function exchange(routes, url, { method = 'POST', body, fields = {}, raw } = {}) {
+  let read = false;
+  const req = Object.assign(Readable.from((function* () {
+    read = true;
+    yield Buffer.from(raw ?? JSON.stringify(body ?? {}));
+  })()), {
+    url, method, headers: { 'content-type': 'application/json', ...fields },
+  });
+  req.headersDistinct = Object.fromEntries(Object.entries(req.headers).map(([name, value]) => [name, [value]]));
+  const response = { read: () => read, headers: {} };
+  const res = {
+    setHeader: (name, value) => { response.headers[name] = value; },
+    writeHead: status => { response.status = status; },
+    end: payload => { response.body = JSON.parse(payload); },
+  };
+  headers(res);
+  try {
+    await routes(target(req).path)(req, res);
+  } catch (error) {
+    if (!(error instanceof RequestError)) throw new Error('Unexpected route failure');
+    response.status = error.status;
+    response.body = { code: error.code };
+  }
+  return response;
+}
+
+function expect(response, status, code) {
+  assert.equal(response.status, status);
+  assert.equal(response.headers['Cache-Control'], 'no-store');
+  if (code) assert.equal(response.body.code === code, true, 'Expected fixed error code');
+}
+
+test('optional switch accepts booleans only', () => {
+  const config = {
+    origin, reportPort: 9444, tls: { cert: '/cert', key: '/key', deviceCa: '/ca' },
+    db: '/db', ui: '/ui', organization: { id: 'org', label: 'Org' },
+    oidc: { issuer: 'https://localhost:9445', clientId: 'test', clientSecret: 'fixture', ca: '/ca' },
+    sites: [], members: [], devices: [],
+  };
+  for (const valid of [config, { ...config, developmentEnrollmentCodes: true },
+    { ...config, developmentEnrollmentCodes: false }]) validateConfig(valid);
+  for (const value of [null, 1, 'true', undefined]) {
+    assert.throws(() => validateConfig({ ...config, developmentEnrollmentCodes: value }),
+      /Invalid configuration: developmentEnrollmentCodes/);
+  }
+});
+
+test('disabled paths and unsupported methods read no body and charge no attempts', async () => {
+  const limiter = { take: () => assert.fail('Unexpected charge') };
+  const disabled = enrollmentCodeRoutes({ enrollmentCodesCurrent: () => false }, origin, undefined);
+  const stale = enrollmentCodeRoutes({ enrollmentCodesCurrent: () => false }, origin, limiter);
+  const enabled = enrollmentCodeRoutes({ enrollmentCodesCurrent }, origin, limiter);
+  for (const path of [issuePath, checkPath]) {
+    for (const response of [await exchange(disabled, path), await exchange(stale, path),
+      await exchange(enabled, path, { method: 'GET' })]) {
+      expect(response, 404, 'not-found');
+      assert.equal(response.read(), false);
+    }
+  }
+});
+
+test('generation change before quota reservation leaves the bucket untouched', async t => {
+  const path = database(t);
+  const limiter = createEnrollmentCodeLimiter(path, () => 100_000);
+  t.after(limiter.close);
+  const db = new DatabaseSync(path);
+  t.after(() => db.close());
+  const bucket = db.prepare('SELECT * FROM development_enrollment_rate_limit');
+  let checks = 0;
+  const routes = enrollmentCodeRoutes({
+    enrollmentCodesCurrent() {
+      if (++checks === 1) return true;
+      assert.throws(() => db.exec('BEGIN IMMEDIATE'), /database is locked/);
+      return false;
+    },
+  }, origin, limiter);
+  const response = await exchange(routes, checkPath, { raw: '{' });
+  expect(response, 404, 'not-found');
+  assert.equal(response.read(), false);
+  assert.equal(checks, 2);
+  assert.deepEqual(bucket.all(), []);
+  assert.equal(limiter.take(enrollmentCodesCurrent), true);
+});
+
+test('installation preserves not-found when disabled during body read', async t => {
+  const limiter = createEnrollmentCodeLimiter(database(t));
+  t.after(limiter.close);
+  const routes = enrollmentCodeRoutes({
+    enrollmentCodesCurrent,
+    checkEnrollmentCode() { throw new RequestError(404, 'not-found'); },
+  }, origin, limiter);
+  expect(await exchange(routes, checkPath, { body: installBody() }), 404, 'not-found');
+});
+
+test('issuance requires session, administrator scope and exact origin, and rechecks after reading', async () => {
+  let calls = 0;
+  let rechecks = 0;
+  const registry = { enrollmentCodesCurrent, issueEnrollmentCode: () => { calls++; return {}; } };
+  const routes = enrollmentCodeRoutes(registry, origin, {}, req => {
+    rechecks++;
+    if (!req.headers.cookie) throw new RequestError(401, 'unauthenticated');
+    if (req.headers['x-rete-scope-revision'] !== 'current' || rechecks === 2) {
+      throw new RequestError(403, 'forbidden');
+    }
+    return {};
+  });
+  const fields = { origin, cookie: 'fixture', 'x-rete-scope-revision': 'current' };
+  expect(await exchange(routes, issuePath, { body: issueBody }), 401, 'unauthenticated');
+  rechecks = 0;
+  expect(await exchange(routes, issuePath, { body: issueBody, fields: { ...fields, origin: 'null' } }), 403, 'forbidden');
+  rechecks = 0;
+  expect(await exchange(routes, issuePath + '?', { body: issueBody, fields }), 400, 'invalid-enrollment-code');
+  rechecks = 0;
+  expect(await exchange(routes, issuePath, { body: issueBody, fields }), 403, 'forbidden');
+  assert.equal(rechecks, 2);
+  assert.equal(calls, 0);
+});
+
+test('installation rejects credentials and malformed input and masks failures before quota rejects the sixth request', async t => {
+  const limiter = createEnrollmentCodeLimiter(database(t), () => 100_000);
+  t.after(limiter.close);
+  let calls = 0;
+  const registry = {
+    enrollmentCodesCurrent,
+    checkEnrollmentCode() {
+      calls++;
+      if (calls === 1) throw new RequestError(403, 'private-detail');
+      throw new Error('private-detail');
+    },
+  };
+  const routes = enrollmentCodeRoutes(registry, origin, limiter);
+  for (const [url, options, status, code] of [
+    [checkPath, { fields: { authorization: 'fixture' } }, 403, 'forbidden'],
+    [checkPath + '?', {}, 400, 'invalid-enrollment-code'],
+    [checkPath, { raw: '{' }, 400, 'invalid-enrollment-code'],
+    [checkPath, { body: installBody() }, 403, 'forbidden'],
+    [checkPath, { body: installBody() }, 503, 'unavailable'],
+  ]) {
+    expect(await exchange(routes, url, options), status, code);
+  }
+  const limited = await exchange(routes, checkPath, { fields: { 'x-forwarded-for': '192.0.2.7' } });
+  expect(limited, 429, 'rate-limited');
+  assert.equal(limited.read(), false);
+  assert.equal(calls, 2);
+});
+
+test('six overlapping requests share one bucket and exact rolling expiry survives restart and rollback', async t => {
+  const path = database(t);
+  let time = 100_000;
+  let limiter = createEnrollmentCodeLimiter(path, () => time);
+  t.after(() => limiter?.close());
+  const routes = enrollmentCodeRoutes({ enrollmentCodesCurrent, checkEnrollmentCode: () => ({ consumed: true }) }, origin, limiter);
+  const responses = await Promise.all(Array.from({ length: 6 }, (_, index) =>
+    exchange(routes, checkPath, { body: installBody(), fields: { 'x-forwarded-for': `192.0.2.${index}` } })));
+  assert.deepEqual(responses.map(response => response.status), [200, 200, 200, 200, 200, 429]);
+  assert.equal(Object.keys(responses[0].body).length === 1 && responses[0].body.consumed === true, true);
+  limiter.close();
+  limiter = undefined;
+  time = 90_000;
+  limiter = createEnrollmentCodeLimiter(path, () => time);
+  assert.equal(limiter.take(enrollmentCodesCurrent), false);
+  time = 159_999;
+  assert.equal(limiter.take(enrollmentCodesCurrent), false);
+  time = 160_000;
+  assert.equal(limiter.take(enrollmentCodesCurrent), true);
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const rows = db.prepare('SELECT * FROM development_enrollment_rate_limit').all();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].attempts === '[160000]', true);
+  } finally {
+    db.close();
+  }
+});

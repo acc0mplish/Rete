@@ -2,6 +2,7 @@ import { createHash, X509Certificate } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { pathToFileURL } from 'node:url';
+import { createEnrollmentCodeLimiter, enrollmentCodeRoutes } from './server/enrollment-code.mjs';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
 import {
   assignmentBody, assignmentOperationId, decodeSiteId, enrollmentProofBody, enrollmentReviewBody, fail, headers, json,
@@ -121,8 +122,12 @@ function validReceiptQuery(params) {
   return true;
 }
 
-function browserRoutes(auth, registry, ui, origin, serviceRoutes) {
+function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimit) {
+  const enrollmentCodes = enrollmentCodeRoutes(registry, origin, enrollmentLimit,
+    req => authorizedMember(auth, registry, req, true));
   return async (req, res, { path, params }) => {
+    const enrollmentRoute = enrollmentCodes(path);
+    if (enrollmentRoute) return enrollmentRoute(req, res);
     if (path === REPORT_READINESS) return rejectRequest(res, 404, 'not-found');
     const serviceRoute = serviceRoutes.get(path);
     if (serviceRoute) return serviceRoute(req, res, params);
@@ -345,13 +350,18 @@ export async function startServer(config, dependencies = {}) {
   const createRegistry = dependencies.createRegistry ?? (await import('./registry.mjs')).createRegistry;
   const auth = await createAuth(config);
   let registry;
+  let enrollmentLimit;
   let ready = false;
   let browser;
   let report;
   async function close() {
     ready = false;
     await Promise.all([stop(browser), stop(report)]);
-    registry?.close();
+    try {
+      enrollmentLimit?.close();
+    } finally {
+      registry?.close();
+    }
   }
   try {
     browser = createServer({ ...TLS_OPTIONS, cert, key, requestCert: false });
@@ -375,11 +385,12 @@ export async function startServer(config, dependencies = {}) {
     await bind(report, config.reportPort);
     // Reconciliation can retire devices permanently. Both TLS listeners must bind first.
     registry = await createRegistry({ ...config, serviceReaders });
+    if (config.developmentEnrollmentCodes === true) enrollmentLimit = createEnrollmentCodeLimiter(config.db);
     const serviceRoutes = new Map([
       [SERVICE_INVENTORY_PATH, serviceInventoryRoute(registry, serviceReaders)],
       [SERVICE_WATCHES_PATH, serviceWatchesRoute(registry, serviceReaders)],
     ]);
-    browser.on('request', listener(browserHost, browserRoutes(auth, registry, ui, config.origin, serviceRoutes)));
+    browser.on('request', listener(browserHost, browserRoutes(auth, registry, ui, config.origin, serviceRoutes, enrollmentLimit)));
     report.on('request', listener(reportHost, reportRoutes(registry)));
     ready = true;
   } catch (error) {

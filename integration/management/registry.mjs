@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
 import { createBulkPreflight, reportState } from './registry/bulk-preflight.mjs'
 import { createEnrollmentAudit, reconcileEnrollmentAudit } from './registry/enrollment-audit.mjs'
+import { createEnrollmentCode } from './registry/enrollment-code.mjs'
 import { createEnrollmentProof } from './registry/enrollment-proof.mjs'
 import { createEnrollmentReader, readEnrollmentBindings, reconcileEnrollment } from './registry/enrollment.mjs'
 import {
@@ -197,6 +198,11 @@ export function createRegistry(config) {
     const readEnrollmentAudit = createEnrollmentAudit(db, organization.id)
     const reviewEnrollment = createEnrollmentReview(db, organization.id, enrollmentBindings, plannedAssets)
     const enrollmentProof = createEnrollmentProof(db, reviewEnrollment, operation => transaction(db, operation), scope)
+    const enrollmentCodesEnabled = config.developmentEnrollmentCodes === true
+    const enrollmentCodes = createEnrollmentCode({
+      db, enabled: enrollmentCodesEnabled, members, reviewEnrollment, scope,
+      transact: operation => transaction(db, operation),
+    })
     const reviews = createReviews(db, reportState)
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
     const assignments = createAssignments(db, startup, devices, findActive)
@@ -296,6 +302,7 @@ export function createRegistry(config) {
       ...serviceInventory,
       ...serviceWatches,
       enrollmentProof,
+      ...enrollmentCodes,
       previewPreflight: createBulkPreflight(db, bound, scope, inScope, assignments, outages,
         operation => transaction(db, operation, 'BEGIN')),
       me(member) {
@@ -308,6 +315,7 @@ export function createRegistry(config) {
           scopeRevision: revision,
           ...(admin ? { enrollmentAuditSupported: true, reportWatchAuditSupported: true, bulkPreflightSupported: true } : {}),
           ...(admin && enrollmentBindings.size > 0 ? { enrollmentReviewSupported: true, enrollmentProofSupported: true } : {}),
+          ...(admin && enrollmentCodesEnabled && enrollmentBindings.size > 0 ? { enrollmentCodeSupported: true } : {}),
           scope: {
             sites: [...allowed].map(id => ({ ...sites.get(id) })),
             groups: [...new Map(scoped.flatMap(row =>

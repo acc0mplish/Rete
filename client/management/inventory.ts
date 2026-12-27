@@ -1,5 +1,6 @@
 import type {
-  AssignmentReceipt, BulkPreflightResult, ClientPage, ClientQuery, DeviceRecord, EnrollmentAuditPage, EnrollmentProofResult,
+  AssignmentReceipt, BulkPreflightResult, ClientPage, ClientQuery, DeviceRecord, EnrollmentAuditPage,
+  EnrollmentCodeResult, EnrollmentProofResult,
   EnrollmentReviewResult, Inventory,
   InventoryError, InventoryResult,
   LiveInventoryRequest, ManagementSession, OnboardingPage, PolicyPreviewResult, ReceiptPage, ReportControlResult,
@@ -8,6 +9,10 @@ import type {
 import { enrollmentReviewError, validEnrollmentReview, validEnrollmentReviewCommand } from "./enrollmentReview.ts";
 import { enrollmentProofCommand, enrollmentProofError, validEnrollmentProof } from "./enrollmentProof.ts";
 import { enrollmentAuditPath, validEnrollmentAuditPage } from "./enrollmentAudit.ts";
+import {
+  enrollmentCodeError, enrollmentCodeRequest, freshEnrollmentVerification, INVALID_ENROLLMENT_CODE,
+  STALE_ENROLLMENT_CODE, validEnrollmentCode,
+} from "./enrollmentCode.ts";
 import { validDetailReportControl, validReportControl } from "./reportControl.ts";
 import { validDetailReportRecovery } from "./reportRecovery.ts";
 import { validReportWatch, validReportWatchOperationId, validReportWatchRevision } from "./reportWatch.ts";
@@ -208,6 +213,44 @@ async function requestSiteReview(
 }
 
 export const inventory: Inventory<LiveInventoryRequest> = {
+  async issueEnrollmentCode(id, body, { signal, scopeRevision }): Promise<EnrollmentCodeResult> {
+    signal?.throwIfAborted();
+    if (typeof id !== "string" || !DEVICE_ID.test(id)) {
+      return { ok: false, error: { status: 404, code: "not-found" } };
+    }
+    if (typeof scopeRevision !== "string" || !scopeRevision || scopeRevision.trim() !== scopeRevision) {
+      return { ok: false, error: FORBIDDEN };
+    }
+    try {
+      const command = enrollmentCodeRequest(body);
+      if (command === null) return { ok: false, error: INVALID_ENROLLMENT_CODE };
+      if (!freshEnrollmentVerification(command)) return { ok: false, error: STALE_ENROLLMENT_CODE };
+      const response = await fetch(API + "/enrollment-codes/" + id, {
+        ...REQUEST_OPTIONS, signal, method: "POST", referrerPolicy: "strict-origin",
+        headers: new Headers({
+          Accept: "application/json", "Content-Type": "application/json", "X-Rete-Scope-Revision": scopeRevision,
+        }),
+        body: JSON.stringify(command),
+      });
+      if (response.status === 400 || response.status === 409) {
+        const error = enrollmentCodeError(response.status, await response.json());
+        signal?.throwIfAborted();
+        if (error != null) return { ok: false, error };
+        return { ok: false, error: UNAVAILABLE };
+      }
+      if (response.status !== 200) {
+        void response.body?.cancel().catch(() => {});
+        if (response.status !== 401 && response.status !== 403) signal?.throwIfAborted();
+        return { ok: false, error: responseError(response.status, undefined) };
+      }
+      const data: unknown = await response.json();
+      signal?.throwIfAborted();
+      return validEnrollmentCode(data, id, command) ? { ok: true, data } : { ok: false, error: UNAVAILABLE };
+    } catch {
+      signal?.throwIfAborted();
+      return { ok: false, error: UNAVAILABLE };
+    }
+  },
   async enrollmentProof(id, body, { signal, scopeRevision }): Promise<EnrollmentProofResult> {
     signal?.throwIfAborted();
     if (typeof id !== "string" || !DEVICE_ID.test(id)) {

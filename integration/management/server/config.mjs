@@ -46,6 +46,8 @@ function unique(set, value, field) {
 
 export function validateConfig(config) {
   requireField(object(config), 'root');
+  requireField(!Object.hasOwn(config, 'developmentEnrollmentCodes') ||
+    typeof config.developmentEnrollmentCodes === 'boolean', 'developmentEnrollmentCodes');
   requireField(validVersionTargets(config.versionTargets), 'versionTargets');
   const origin = httpsUrl(config.origin, 'origin');
   const browserPort = Number(origin.port || 443);

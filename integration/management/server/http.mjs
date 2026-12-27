@@ -280,6 +280,33 @@ export async function enrollmentProofBody(req) {
   throw new RequestError(400, invalid);
 }
 
+const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
+const nonemptyIdentifier = value => typeof value === 'string' && value.trim().length > 0;
+
+export async function enrollmentCodeBody(req, installation = false) {
+  if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
+    throw new RequestError(415, 'unsupported-media-type');
+  }
+  const invalid = 'invalid-enrollment-code';
+  const body = await readJson(req, BODY_LIMIT, invalid);
+  if (!body || typeof body !== 'object' || Array.isArray(body) || !isHex32(body.revision)) {
+    throw new RequestError(400, invalid);
+  }
+  const fields = Object.keys(body).length;
+  if (installation) {
+    if (fields === 7 && validId(body.id) && nonemptyIdentifier(body.organizationId) &&
+        nonemptyIdentifier(body.siteId) && typeof body.code === 'string' && body.code.length === 32 &&
+        /^[0-9a-f]{32}$/.test(body.code) && isCanonicalBase64Url(body.publicKey, 44) &&
+        Buffer.from(body.publicKey, 'base64url').subarray(0, ED25519_SPKI_PREFIX.length).equals(ED25519_SPKI_PREFIX) &&
+        isCanonicalBase64Url(body.signature, 64)) return body;
+  } else if (fields === 2 && typeof body.verifiedAt === 'string' &&
+      /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(body.verifiedAt)) {
+    const timestamp = Date.parse(body.verifiedAt);
+    if (Number.isFinite(timestamp) && new Date(timestamp).toISOString() === body.verifiedAt) return body;
+  }
+  throw new RequestError(400, invalid);
+}
+
 export function decodeSiteId(segment) {
   if (!/^[A-Za-z0-9_-]+$/.test(segment)) return null;
   const bytes = Buffer.from(segment, 'base64url');
