@@ -195,8 +195,8 @@ adds the brand binding checks on top:
 - P-256 brand update key ID contract: first 16 bytes of SHA-256 over the raw
   uncompressed SEC1 public key point (`0x04 || x || y`, 65 bytes) carried by
   the SPKI key. It must equal `update_signing_key_id` in the build setting
-  and `signing_key_id` in the signed manifest. The committed fixture key
-  derives `739634a4b02963ce80428bb5c9f186ef` (asserted by both Rust and Node
+  and `signing_key_id` in the signed manifest. The committed update fixture key
+  derives `6f535f155cc4cf495af8e4cfd037e78b` (asserted by the Node signing
   tests). Key IDs use the same truncated SHA-256 rule as
   `BrandUpdateKey::new`, applied to the P-256 key bytes carried by the
   updater.

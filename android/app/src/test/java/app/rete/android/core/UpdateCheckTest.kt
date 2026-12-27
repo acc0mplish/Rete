@@ -302,7 +302,7 @@ class UpdateCheckTest {
 
     @Test
     fun signingKeyIdMatchesPublisherContract() {
-        assertEquals("739634a4b02963ce80428bb5c9f186ef", UpdateSigningKeyId.fromPublicKey(fixture.getString("key")))
+        assertEquals("6f535f155cc4cf495af8e4cfd037e78b", UpdateSigningKeyId.fromPublicKey(fixture.getString("key")))
         assertNull(UpdateSigningKeyId.fromPublicKey("not a key"))
         val generated = newKeyPair()
         assertEquals(keyId(generated), UpdateSigningKeyId.fromPublicKey(spki(generated)))
