@@ -28,9 +28,12 @@ export function validateServiceReaders(readers, organizationId, siteIds, validId
   const ids = new Set();
   const hashes = new Set();
   for (const reader of readers) {
-    if (!reader || typeof reader !== 'object' || Array.isArray(reader) ||
-        Reflect.ownKeys(reader).length !== fields.length ||
+    if (!reader || typeof reader !== 'object' || Array.isArray(reader)) throw invalid();
+    const hasFeatureFilter = Object.hasOwn(reader, 'featureFilter');
+    if (Reflect.ownKeys(reader).length !== fields.length + Number(hasFeatureFilter) ||
         !fields.every(field => Object.prototype.propertyIsEnumerable.call(reader, field)) ||
+        (hasFeatureFilter && (reader.permission !== inventoryPermission || reader.featureFilter !== true ||
+          !Object.prototype.propertyIsEnumerable.call(reader, 'featureFilter'))) ||
         !validId(reader.id) || ids.has(reader.id) || reader.organizationId !== organizationId ||
         !siteIds.has(reader.siteId) || typeof reader.groupId !== 'string' || !hex.test(reader.groupId) ||
         !permissions.has(reader.permission) ||

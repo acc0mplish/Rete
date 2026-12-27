@@ -230,3 +230,99 @@ test('inventory rejects invalid filter queries and fails closed when audit inser
   assert.throws(() => f.registry.serviceDenied(null), failure)
   assert.equal(f.db.prepare('SELECT count(*) AS count FROM service_inventory_audit').get().count, invalidQueries.length)
 })
+
+const featureQuery = { feature: 'terminal', featureStatus: 'available' }
+const featureReader = { ...principal, featureFilter: true }
+
+test('inventory feature filters require explicit opt-in from configuration and principal', t => {
+  const f = fixture(t)
+  const denied = { status: 403, code: 'denied' }
+  for (const query of [featureQuery, 'feature=', 'featureStatus=']) {
+    assert.throws(() => f.list(query), denied)
+    assert.throws(() => f.list(query, featureReader), denied)
+  }
+  f.reopen([featureReader])
+  assert.throws(() => f.list(featureQuery), denied)
+  assert.throws(() => f.list(featureQuery, { ...featureReader, groupId: groupId('site-b') }), denied)
+
+  const invalidQueries = [
+    'feature=terminal', 'featureStatus=available', 'feature=&featureStatus=available',
+    'feature=terminal&featureStatus=', 'feature=terminal&feature=terminal&featureStatus=available',
+    'feature=terminal&featureStatus=available&featureStatus=available',
+    'feature=missing&featureStatus=available', 'feature=terminal&featureStatus=Available',
+    'feature=terminal&featureStatus=not-applicable',
+  ]
+  for (const query of invalidQueries) {
+    assert.throws(() => f.list(query, featureReader), { status: 400, code: 'invalid-query' })
+  }
+  const rows = f.db.prepare('SELECT result, returned_count FROM service_inventory_audit ORDER BY rowid').all()
+  assert.deepEqual(rows.map(row => [row.result, row.returned_count]), [
+    ...Array.from({ length: 8 }, () => ['denied', 0]),
+    ...invalidQueries.map(() => ['invalid-query', 0]),
+  ])
+})
+
+test('inventory intersects feature, group, device and version before paginating and binds all scoped statuses', t => {
+  const f = fixture(t)
+  f.reopen([featureReader])
+  const list = params => f.list(params, featureReader)
+  const report = ({ id, fingerprint, generation }, sequence, status) => f.registry.report(fingerprint, {
+    id, generation, sequence, os: 'linux', version: id === 'pc-01' ? '2.0.0' : '1.9.0',
+    ...(status === undefined ? {} : { features: { profile: 'full', modules: { terminal: status } } }),
+  })
+  for (const device of f.devices) report(device, 1, 'available')
+  f.assign(['ungrouped'], 'Other group')
+  const { revision } = f.registry.detail(admin, 'pc-00').device.reportControl
+  f.registry.controlReport(admin, 'pc-00', { action: 'suspend', revision })
+
+  const first = list(featureQuery)
+  assert.equal(first.total, 21)
+  assert.deepEqual(first.items.map(item => item.id), f.devices.slice(0, 20).map(device => device.id))
+  assert.deepEqual(first.items.map(item => item.featureReport),
+    Array.from({ length: 20 }, () => ({ id: 'terminal', status: 'available' })))
+  assert.equal(first.items[0].reportSuspended, true)
+  assert.ok(first.nextCursor)
+  const last = list({ ...featureQuery, cursor: first.nextCursor })
+  assert.deepEqual(last, { total: 21, items: [list({ ...featureQuery, device: 'pc-20' }).items[0]], nextCursor: null })
+  assert.equal(last.items[0].id, 'pc-20')
+  assert.deepEqual(f.db.prepare('SELECT returned_count FROM service_inventory_audit ORDER BY rowid LIMIT 2')
+    .all().map(row => row.returned_count), [20, 1])
+  for (const device of ['other-site', 'ungrouped']) {
+    assert.deepEqual(list({ ...featureQuery, device }), { total: 0, items: [], nextCursor: null })
+  }
+  assert.deepEqual(list({ ...featureQuery, versionState: 'met' }), {
+    total: 1, items: [first.items[1]], nextCursor: null,
+  })
+  assert.deepEqual(list({ ...featureQuery, device: 'pc-01', versionState: 'below' }), {
+    total: 0, items: [], nextCursor: null,
+  })
+  const base = list({ device: 'pc-00' })
+  assert.equal(base.total, 1)
+  assert.equal(Object.hasOwn(base.items[0], 'featureReport'), false)
+  assert.deepEqual({ ...base.items[0], featureReport: first.items[0].featureReport }, first.items[0])
+
+  const extra = f.devices[21]
+  report(extra, 2)
+  f.assign([extra.id], group)
+  const unknown = { ...featureQuery, featureStatus: 'unknown' }
+  const unknownPage = list(unknown)
+  assert.equal(unknownPage.total, 1)
+  assert.equal(unknownPage.items[0].id, extra.id)
+  assert.deepEqual(unknownPage.items[0].featureReport, { id: 'terminal', status: 'unknown' })
+  const { nextCursor: cursor } = list(featureQuery)
+  assert.ok(cursor)
+  for (const query of [{}, unknown, { ...featureQuery, feature: 'core.host' }]) {
+    assert.throws(() => list({ ...query, cursor }), { status: 400, code: 'cursor-expired' })
+  }
+
+  // Change an excluded row's feature status independently of its version and report sequence.
+  f.db.prepare(`INSERT INTO report_features (binding, sequence, features)
+    SELECT binding, 2, ? FROM assignment WHERE id = ?`)
+    .run(JSON.stringify({ profile: 'full', modules: { terminal: 'policy-blocked' } }), extra.id)
+  assert.equal(list(featureQuery).total, 21)
+  assert.throws(() => list({ ...featureQuery, cursor }), { status: 400, code: 'cursor-expired' })
+
+  f.db.exec(`CREATE TRIGGER ignore_feature_inventory_audit BEFORE INSERT ON service_inventory_audit
+    BEGIN SELECT RAISE(IGNORE); END`)
+  assert.throws(() => list(featureQuery), { message: 'service inventory audit insertion failed' })
+})

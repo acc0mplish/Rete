@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { validFeatureQuery } from './features.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 import { projectVersionTarget } from './versions.mjs'
 
@@ -6,6 +7,7 @@ const permission = 'inventory:read'
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
 const versionStates = new Set(['below', 'met', 'unknown', 'unconfigured'])
+const queryKeys = new Set(['device', 'cursor', 'versionState', 'feature', 'featureStatus'])
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 export function reconcileServiceInventory(db) {
@@ -26,16 +28,21 @@ export function reconcileServiceInventory(db) {
 function parseQuery(params) {
   const seen = new Set()
   for (const [key, value] of params) {
-    if (seen.has(key) || !['device', 'cursor', 'versionState'].includes(key) || value === '') {
+    if (seen.has(key) || !queryKeys.has(key) || value === '') {
       fail(400, 'invalid-query')
     }
     seen.add(key)
   }
   const device = params.get('device')
   const versionState = params.get('versionState')
+  const feature = params.get('feature')
+  const featureStatus = params.get('featureStatus')
   if (device !== null && !isDeviceId(device)) fail(400, 'invalid-query')
   if (versionState !== null && !versionStates.has(versionState)) fail(400, 'invalid-query')
-  return { device, versionState, cursor: params.get('cursor') }
+  if ((feature === null) !== (featureStatus === null) || !validFeatureQuery(feature, featureStatus)) {
+    fail(400, 'invalid-query')
+  }
+  return { device, versionState, feature, featureStatus, cursor: params.get('cursor') }
 }
 
 function project(saved, targets) {
@@ -52,15 +59,20 @@ function project(saved, targets) {
   return { ...row, target, versionState: state }
 }
 
-export function createServiceInventory({ db, readers = [], organizationId, sites, targets, transact, rows }) {
-  const configured = new Map(readers.map(({ id, organizationId, siteId, groupId, permission, expiresAt }) =>
-    [id, { id, organizationId, siteId, groupId, permission, expiresAt }]))
+export function createServiceInventory({ db, readers = [], organizationId, sites, targets, transact, rows, readStatuses }) {
+  const configured = new Map(readers.map(reader => {
+    const { id, organizationId, siteId, groupId, permission, expiresAt } = reader
+    return [id, {
+      identity: { id, organizationId, siteId, groupId, permission, expiresAt },
+      featureFilter: Object.hasOwn(reader, 'featureFilter') && reader.featureFilter === true,
+    }]
+  }))
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
   const insertAudit = db.prepare('INSERT INTO service_inventory_audit VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
 
   function identify(principal) {
-    const reader = configured.get(principal?.id)
+    const reader = configured.get(principal?.id)?.identity
     if (reader && reader.organizationId === organizationId && sites.has(reader.siteId) &&
         /^[0-9a-f]{64}$/.test(reader.groupId) && reader.permission === permission &&
         Object.entries(reader).every(([field, value]) => principal[field] === value)) {
@@ -92,17 +104,28 @@ export function createServiceInventory({ db, readers = [], organizationId, sites
   }
 
   function read(reader, params, now) {
-    const { device, versionState, cursor } = parseQuery(params)
+    const { device, versionState, feature, featureStatus, cursor } = parseQuery(params)
     const matching = rows(reader.siteId, device)
       .filter(saved => digest([reader.siteId, saved.group_label]) === reader.groupId)
-    const projected = matching.map(saved => project(saved, targets))
-    const binding = digest([reader, device, versionState, projected, matching.map(saved =>
-      [saved.binding, saved.sequence, saved.report_control_revision])])
+    let projected = matching.map(saved => project(saved, targets))
+    if (feature !== null) {
+      const reported = readStatuses(matching.map(saved => saved.id), feature)
+      projected = projected.map(row => {
+        const status = reported.get(row.id) ?? 'unknown'
+        if (!reported.has(row.id) || !validFeatureQuery(feature, status)) fail(503, 'unavailable')
+        return { ...row, featureReport: { id: feature, status } }
+      })
+    }
+    const snapshot = [reader, device, versionState, projected, matching.map(saved =>
+      [saved.binding, saved.sequence, saved.report_control_revision])]
+    if (feature !== null) snapshot.push(feature, featureStatus)
+    const binding = digest(snapshot)
     const { issuedAt, offset } = cursor === null
       ? { issuedAt: now, offset: 0 }
       : readCursor(cursor, binding, now)
     const end = offset + pageSize
-    const filtered = versionState === null ? projected : projected.filter(row => row.versionState === versionState)
+    const filtered = projected.filter(row => (versionState === null || row.versionState === versionState) &&
+      (featureStatus === null || row.featureReport.status === featureStatus))
     const items = filtered.slice(offset, end)
     let nextCursor = null
     if (end < filtered.length) {
@@ -128,6 +151,12 @@ export function createServiceInventory({ db, readers = [], organizationId, sites
         if (expires <= now) {
           audit(now, reader, 'denied')
           return { error: 'unauthenticated' }
+        }
+        if ((params.has('feature') || params.has('featureStatus')) &&
+            !(configured.get(reader.id).featureFilter && Object.hasOwn(principal, 'featureFilter') &&
+              principal.featureFilter === true)) {
+          audit(now, reader, 'denied')
+          return { error: 'denied' }
         }
         let result
         try {

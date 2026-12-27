@@ -8,6 +8,7 @@ import { SiteDiagnostics } from "./SiteDiagnostics.tsx";
 import { FeatureFilter, FeatureReport } from "./FeatureFilter.tsx";
 import { ReportModeFilter } from "./ReportModeFilter.tsx";
 import { PolicyReportFilter } from "./PolicyReportFilter.tsx";
+import { GroupVersionReview } from "./GroupVersionReview.tsx";
 import { DeviceNextStep } from "./DeviceGuidance.tsx";
 import "./list.css";
 
@@ -328,6 +329,7 @@ function ClientList(props: HomeProps) {
   }, [data, page.kind]);
   const showReportModeFilter = page.kind === "loading" ? hadReportModeFilter : data?.reportModeCounts !== undefined;
   const groups = scope.groups.filter(group => filters.site === null || group.siteId === filters.site);
+  const selectedGroup = groups.find(group => group.id === filters.group);
   const filtering = Boolean(filters.q || filters.site || filters.group || filters.os || filters.status ||
     filters.reportMode || filters.versionState || filters.feature || filters.featureStatus ||
     (props.policyAvailable && filters.policyReport));
@@ -388,6 +390,13 @@ function ClientList(props: HomeProps) {
             onChange={policyReport => onFiltersChange({ ...filters, policyReport })} />}
           {filtering && !resetInMessage && <button type="button" onClick={resetFilters}>조건 초기화</button>}
         </div>
+
+        {props.policyAvailable && selectedGroup && filters.policyReport &&
+          page.kind === "ready" && !page.refreshing &&
+          page.data.policyReport === filters.policyReport && page.data.versionCounts && (
+            <GroupVersionReview groupLabel={selectedGroup.label} policyReport={filters.policyReport}
+              counts={page.data.versionCounts} filters={filters} onFiltersChange={onFiltersChange} />
+          )}
 
         {page.kind === "loading" && <div className="rm-list-message" role="status">클라이언트 목록을 불러오는 중입니다.</div>}
         {page.kind === "error" && <ListError error={page.error} onRetry={props.onRetry} onReset={resetFilters} />}

@@ -7,6 +7,7 @@ import { get } from 'node:https';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { startServer } from './server.mjs';
 import { validId } from './server/config.mjs';
@@ -54,31 +55,28 @@ test('browser HTTPS isolates service routes and checks credentials beyond 1000 h
   reader.expiresAt = new Date(Date.now() + 3600000).toISOString();
   watch.reader.expiresAt = reader.expiresAt;
   policy.reader.expiresAt = reader.expiresAt;
+  const optedIn = fixture('inventory:read', 'feature-reader');
+  optedIn.reader.expiresAt = reader.expiresAt;
+  optedIn.reader.featureFilter = true;
+  const dbPath = join(dir, 'fleet.sqlite');
   const host = `console.localhost:${port}`;
   const server = await startServer({
     origin: `https://${host}`, reportPort, tls: { cert, key, deviceCa: cert },
-    ui: dir, db: join(dir, 'fleet.sqlite'), organization: { id: 'org', label: 'Org' },
+    ui: dir, db: dbPath, organization: { id: 'org', label: 'Org' },
     oidc: { issuer: 'https://localhost', ca: cert, clientId: 'console', clientSecret: 'fixture' },
     sites: [{ id: 'site', label: 'Site' }], members: [], devices: [],
-    serviceReaders: [reader, watch.reader, policy.reader],
-  }, {
-    createAuth: () => ({}),
-    createRegistry: () => ({
-      serviceInventory: () => ({ items: [] }),
-      serviceWatches: () => ({ total: 0, items: [], nextCursor: null }),
-      servicePolicy: () => ({ total: 0, items: [], nextCursor: null }),
-      serviceDenied() {},
-      serviceWatchDenied() {},
-      servicePolicyDenied() {},
-      close() {},
-    }),
-  });
+    serviceReaders: [reader, watch.reader, policy.reader, optedIn.reader],
+  }, { createAuth: () => ({}) });
   t.after(() => server.close());
   const ca = await readFile(cert);
-  async function status(path, ...fields) {
+  async function response(path, ...fields) {
     const req = get({ hostname: '127.0.0.1', port, ca, agent: false, path,
       headers: ['Host', host, ...fields] });
     const [res] = await once(req, 'response');
+    return res;
+  }
+  async function status(path, ...fields) {
+    const res = await response(path, ...fields);
     res.resume();
     return res.statusCode;
   }
@@ -101,6 +99,20 @@ test('browser HTTPS isolates service routes and checks credentials beyond 1000 h
   assert.equal(await status(SERVICE_POLICY_PATH, 'Cookie', 'session=test'), 401);
   assert.equal(await status('/api/management/report-watches/sample',
     'Authorization', watch.authorization[0], 'Cookie', 'session=test'), 401);
+
+  const audit = new DatabaseSync(dbPath, { readOnly: true });
+  t.after(() => audit.close());
+  const path = `${SERVICE_INVENTORY_PATH}?feature=terminal&featureStatus=available`;
+  const denied = await response(path, 'Authorization', bearer);
+  assert.equal(denied.statusCode, 403);
+  assert.deepEqual(JSON.parse(Buffer.concat(await Array.fromAsync(denied))), { code: 'forbidden' });
+  const row = audit.prepare('SELECT result, returned_count FROM service_inventory_audit WHERE service_id = ? ORDER BY rowid DESC LIMIT 1')
+    .get(reader.id);
+  assert.deepEqual({ ...row }, { result: 'denied', returned_count: 0 });
+
+  const accepted = await response(path, 'Authorization', optedIn.authorization[0]);
+  assert.equal(accepted.statusCode, 200);
+  assert.deepEqual(JSON.parse(Buffer.concat(await Array.fromAsync(accepted))), { total: 0, items: [], nextCursor: null });
 });
 
 test('service reader configuration validates its shape, scope, expiry and uniqueness', () => {
@@ -110,6 +122,7 @@ test('service reader configuration validates its shape, scope, expiry and unique
   validate(undefined);
   validate([]);
   validate([reader]);
+  validate([{ ...reader, featureFilter: true }]);
   validate([reader, watch, policy]);
   for (const readers of [
     null,
@@ -122,6 +135,10 @@ test('service reader configuration validates its shape, scope, expiry and unique
     [reader, watch, { ...policy, id: watch.id }],
     [reader, watch, { ...policy, tokenSha256: reader.tokenSha256 }],
     [{ ...reader, extra: true }],
+    [{ ...reader, featureFilter: true, extra: true }],
+    ...[false, 'true', 1, null, undefined].map(featureFilter => [{ ...reader, featureFilter }]),
+    [{ ...watch, featureFilter: true }],
+    [{ ...policy, featureFilter: true }],
     [{ ...reader, id: 'bad id' }],
     [{ ...reader, organizationId: 'other' }],
     [{ ...reader, siteId: 'other' }],

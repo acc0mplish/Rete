@@ -3,6 +3,7 @@ import { request } from 'node:https'
 import { isAbsolute } from 'node:path'
 import { checkServerIdentity } from 'node:tls'
 import { pathToFileURL } from 'node:url'
+import { featureStatuses, validFeatureQuery } from './registry/features.mjs'
 import { isDeviceId, validVersionTargets } from './registry/validation.mjs'
 import { compareVersions } from './registry/versions.mjs'
 
@@ -11,10 +12,14 @@ const origin = `https://${hostname}:9443`
 const options = new Set(['--origin', '--ca', '--device', '--cursor'])
 const inventoryFilters = new Map([
   ['--version-state', ['versionState', ['below', 'met', 'unknown', 'unconfigured']]],
+  ['--feature', ['feature', value => validFeatureQuery(value, null)]],
+  ['--feature-status', ['featureStatus', featureStatuses]],
 ])
 const pageFields = ['total', 'items', 'nextCursor']
 const rowFields = ['id', 'generation', 'os', 'version', 'lastReportAt',
   'reportSuspended', 'target', 'versionState']
+const featureRowFields = [...rowFields, 'featureReport']
+const featureReportFields = ['id', 'status']
 const pageSize = 20
 const maxResponseBytes = 64 * 1024
 const timeoutMs = 5000
@@ -50,10 +55,12 @@ export function parseServiceArgs(args, endpoint, validOperationId, filters = new
   if (operationId !== undefined) url.searchParams.set('operationId', operationId)
   if (cursor !== undefined) url.searchParams.set('cursor', cursor)
   const selectedFilters = {}
-  for (const [option, [field, allowedValues]] of filters) {
+  for (const [option, [field, allowed]] of filters) {
     if (!values.has(option)) continue
     const value = values.get(option)
-    if (!allowedValues.includes(value)) throw new Error('invalid-arguments')
+    if (!(Array.isArray(allowed) ? allowed.includes(value) : allowed(value))) {
+      throw new Error('invalid-arguments')
+    }
     selectedFilters[field] = value
     url.searchParams.set(field, value)
   }
@@ -63,8 +70,16 @@ export function parseServiceArgs(args, endpoint, validOperationId, filters = new
   }
 }
 
+function validFeaturePair(feature, featureStatus) {
+  return feature === undefined && featureStatus === undefined ||
+    typeof feature === 'string' && typeof featureStatus === 'string' &&
+    validFeatureQuery(feature, featureStatus)
+}
+
 export function parseArgs(args) {
-  return parseServiceArgs(args, '/api/service/v1/inventory', undefined, inventoryFilters)
+  const parsed = parseServiceArgs(args, '/api/service/v1/inventory', undefined, inventoryFilters)
+  if (!validFeaturePair(parsed.feature, parsed.featureStatus)) throw new Error('invalid-arguments')
+  return parsed
 }
 
 export async function readToken(input) {
@@ -85,13 +100,15 @@ export function exactFields(value, fields) {
     Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key))
 }
 
-function validRow(row) {
-  if (!exactFields(row, rowFields) || !validDevice(row.id) ||
+function validRow(row, feature, featureStatus) {
+  if (!exactFields(row, feature === undefined ? rowFields : featureRowFields) || !validDevice(row.id) ||
       !Number.isSafeInteger(row.generation) || row.generation < 1 ||
       typeof row.reportSuspended !== 'boolean') return false
+  if (feature !== undefined && (!exactFields(row.featureReport, featureReportFields) ||
+      row.featureReport.id !== feature || row.featureReport.status !== featureStatus)) return false
   if (row.lastReportAt === null) {
     return row.os === 'unknown' && row.version === null && row.target === null &&
-      row.versionState === 'unknown'
+      row.versionState === 'unknown' && (feature === undefined || featureStatus === 'unknown')
   }
   if (!['windows', 'macos', 'linux'].includes(row.os) ||
       typeof row.lastReportAt !== 'string' || row.lastReportAt.length !== 24) return false
@@ -146,9 +163,10 @@ export async function readServicePage(response, cursor, single, validItems) {
   return page
 }
 
-export function readPage(response, device, cursor, versionState) {
+export async function readPage(response, device, cursor, versionState, feature, featureStatus) {
+  if (!validFeaturePair(feature, featureStatus)) throw new Error('invalid-response')
   return readServicePage(response, cursor, device !== undefined, items =>
-    items.every((row, index) => validRow(row) &&
+    items.every((row, index) => validRow(row, feature, featureStatus) &&
       (device === undefined || row.id === device) &&
       (versionState === undefined || row.versionState === versionState) &&
       (index === 0 || items[index - 1].id < row.id)))
@@ -206,6 +224,7 @@ export async function runServiceCli(parse, readResponse, requestError) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await runServiceCli(parseArgs,
-    (response, { device, cursor, versionState }) => readPage(response, device, cursor, versionState),
+    (response, { device, cursor, versionState, feature, featureStatus }) =>
+      readPage(response, device, cursor, versionState, feature, featureStatus),
     'inventory-request-failed')
 }

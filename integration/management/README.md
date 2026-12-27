@@ -239,6 +239,9 @@ node integration/management/report.mjs "$TEST_DIR/report.json" --check
 서비스 읽기 토큰은 표준 입력으로 전달한다. 아래 CLI는 모두 `--origin https://console.localhost:9443`과 절대 경로의 `--ca`를 요구한다.
 
 - `inventory-cli.mjs --version-state`는 마지막 보고 버전을 기준으로 `below`(목표 미달), `met`(목표 이상), `unknown`(버전 미확인), `unconfigured`(목표 미설정) 중 하나를 고른다. 수신 지연이나 보고 정지 여부는 별도 상태다.
+- `inventory-cli.mjs --feature terminal|clipboard.text-image|core.host`는 `--feature-status available|not-included|policy-blocked|permission-required|not-applicable|unknown`과 함께 쓴다. `not-applicable`은 `core.host`에서만 허용한다. `--device`와 `--version-state`를 함께 지정하면 모든 조건을 적용한다. 필터를 사용한 행에는 `featureReport`의 `id`와 `status`가 포함된다.
+- 합성 시험용 서버 설정에서는 해당 그룹의 `serviceReaders` 항목에 `"permission": "inventory:read", "featureFilter": true`를 명시해 기능 필터를 허용한다. `featureFilter`를 생략하면 기능 필터 요청은 HTTP 403 `forbidden`이다. 조회는 허용된 그룹의 현재 기기 결속에 한정하며, 지연·정지 기기도 마지막 수락 보고를 기준으로 조회한다. 미보고 또는 최신 보고에 해당 기능이 없으면 `unknown`이다.
+- 기능 필터 조회도 기존 인벤토리 감사에 서비스·조직·사업장·그룹 범위, 결과, 반환 건수를 기록한다. 권한 거부는 `denied`로 기록한다. 다음 페이지는 두 기능 옵션을 같은 값으로 전달하며, 일치 여부 판단에 쓰인 조회 상태가 바뀌면 기존 커서가 거부될 수 있다.
 - `policy-cli.mjs`는 `--module terminal|clipboard.text-image`와 `--comparison different|same|unknown`을 함께 받는다. `different`와 `same`은 선택한 모듈의 로컬 정책과 유효값을 비교한다. `unknown`은 최신 결속에서 쓸 수 있는 근거가 없는 경우다. 미보고, 오래된 보고, 보고 정지, 수집 장애 등이 포함된다.
 - `watch-cli.mjs --state waiting|received|expired|interrupted|cancelled|attention`은 조회 시점의 보고 확인 상태로 검색한다. `attention`은 만료·중단·취소(`expired`, `interrupted`, `cancelled`)를 포함한다. `--device`, `--operation-id`와 함께 쓰면 모든 조건을 적용한다.
 - 세 CLI 모두 `--device`를 함께 쓸 수 있다. 필터 적용 후 건수를 계산하고 한 페이지에 최대 20건을 반환한다. 결과가 없으면 `total: 0`, `items: []`, `nextCursor: null`이다.

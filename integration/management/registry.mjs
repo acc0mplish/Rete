@@ -329,7 +329,7 @@ export function createRegistry(config) {
       }),
       memberScopes: createMemberScopes({ db, organizationId: organization.id, members, scope, transact }),
       serviceAuditSummary: createServiceAuditSummary({ db, organizationId: organization.id, scope, transact }),
-      ...createServiceInventory({ ...serviceScope, targets }),
+      ...createServiceInventory({ ...serviceScope, targets, readStatuses: features.readStatuses }),
       ...createServicePolicy({ ...serviceScope, outages, readMany: policyObservations.readMany }),
       groupImpact: createGroupImpact({ ...serviceScope, scope, devices, findActive, findBound, assignments }),
       ...createServiceWatches({ db, readers: config.serviceReaders, organizationId: organization.id,

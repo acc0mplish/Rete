@@ -2,7 +2,7 @@ import { useId } from "react";
 import { POLICY_REPORTS } from "./contracts.ts";
 import type { PolicyReport } from "./contracts.ts";
 
-const labels: Readonly<Record<PolicyReport, string>> = {
+export const POLICY_REPORT_LABELS: Readonly<Record<PolicyReport, string>> = {
   "terminal:allow": "터미널 · 허용",
   "terminal:approval_required": "터미널 · 승인 필요",
   "terminal:deny": "터미널 · 차단",
@@ -25,7 +25,7 @@ export function PolicyReportFilter({ value, onChange }: {
         onChange(POLICY_REPORTS.find(report => report === selected) ?? null);
       }}>
       <option value="">전체 정책 보고</option>
-      {POLICY_REPORTS.map(report => <option key={report} value={report}>{labels[report]}</option>)}
+      {POLICY_REPORTS.map(report => <option key={report} value={report}>{POLICY_REPORT_LABELS[report]}</option>)}
     </select>
     <span id={descriptionId} className="rm-list-secondary">
       터미널과 클립보드(텍스트·이미지)의 기기 보고값입니다. 정책 발행·집행을 증명하지 않습니다.
