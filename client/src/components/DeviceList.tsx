@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   forgetDevice, openSession, openTerminal, renameDevice, resetDraft, restoreDevice, setAutoHostMute, setAutoPrivacy,
 } from "../lib/actions";
 import { api, type DevicePresence, type SavedDevice } from "../lib/api";
 import { bestCodec } from "../lib/codec";
-import { devicePlatform, deviceTitle, fmtCode, matchDevice, relativeTime } from "../lib/devices";
+import { devicePlatform, deviceTitle, fmtCode, matchDevice, relativeTime, sameDevice, type DeviceId } from "../lib/devices";
 import { useT } from "../lib/i18n";
 import { sessionStateText } from "../lib/messages";
 import { matchPreset, presetName, presetSettings } from "../lib/presets";
@@ -16,6 +16,83 @@ import {
   IconAndroid, IconApple, IconAppWindow, IconExtension, IconEye, IconHistory, IconLayers, IconLinux, IconMonitor,
   IconMore, IconPencil, IconPlus, IconSearch, IconShield, IconTerminal, IconTrash, IconVolumeOff, IconWindows,
 } from "./Icons";
+
+const HomePalette = import.meta.env.VITE_RETE_PALETTE === "1"
+  ? lazy(() => import("./HomePalette").then((module) => ({ default: module.HomePalette })))
+  : null;
+
+function usePlainSearch(devices: SavedDevice[]) {
+  const [query, updateQuery] = useState("");
+  const shown = devices.filter((d) => matchDevice(d, query));
+  return { query, updateQuery, shown, grid: undefined, palette: null };
+}
+
+function usePaletteSearch(devices: SavedDevice[], server: string) {
+  const [query, setQuery] = useState("");
+  const [paletteDevice, setPaletteDevice] = useState<DeviceId | null>(null);
+  const grid = useRef<HTMLUListElement>(null);
+  const target = paletteDevice?.server === server ? paletteDevice : null;
+  const shown = devices.filter((d) => target ? sameDevice(d, target) : matchDevice(d, query));
+
+  const updateQuery = (value: string) => {
+    setPaletteDevice(null);
+    setQuery(value);
+  };
+
+  useLayoutEffect(() => {
+    if (!paletteDevice) return;
+    if (paletteDevice.server !== server) {
+      setPaletteDevice(null);
+      setQuery("");
+      return;
+    }
+    const current = store.get();
+    if (current.view !== "home" || current.confirm || current.draft.busy || current.savingServers ||
+        current.selectedServer !== paletteDevice.server) return;
+    grid.current?.querySelector<HTMLButtonElement>(".device-open:enabled")?.focus();
+  }, [paletteDevice, server]);
+
+  const palette = HomePalette && (
+    <Suspense fallback={null}>
+      <HomePalette onDevice={(device) => {
+        if (grid.current?.querySelector(".device-rename")) return;
+        setQuery(fmtCode(device.code));
+        setPaletteDevice({ server: device.server, code: device.code });
+      }} />
+    </Suspense>
+  );
+  return { query, updateQuery, shown, grid, palette };
+}
+
+function usePaletteKeyboard(device: DeviceId, openDesktop: (event: KeyboardEvent<HTMLButtonElement>) => void) {
+  const enterArmed = useRef(false);
+  const deviceEnter = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === "Escape") enterArmed.current = false;
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const valid = !e.repeat && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229 &&
+      !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+    if (e.type === "keydown") {
+      enterArmed.current = valid;
+      return;
+    }
+    const armed = enterArmed.current;
+    enterArmed.current = false;
+    const current = store.get();
+    if (!armed || !valid || document.activeElement !== e.currentTarget || e.currentTarget.disabled ||
+        current.view !== "home" || current.confirm || current.draft.busy || current.savingServers ||
+        current.selectedServer !== device.server || !current.devices.some((d) => sameDevice(d, device))) return;
+    openDesktop(e);
+  };
+  return {
+    onKeyDown: deviceEnter,
+    onKeyUp: deviceEnter,
+    onBlur: () => { enterArmed.current = false; },
+  };
+}
+
+const useDeviceSearch = import.meta.env.VITE_RETE_PALETTE === "1" ? usePaletteSearch : usePlainSearch;
+const useDeviceKeyboard = import.meta.env.VITE_RETE_PALETTE === "1" ? usePaletteKeyboard : () => undefined;
 
 const DEVICE_ICONS = {
   mac: IconApple, ios: IconApple, windows: IconWindows, linux: IconLinux, android: IconAndroid, unknown: IconMonitor,
@@ -43,15 +120,13 @@ export function DeviceList() {
   const disabled = busy || relay.status.state !== "connected";
   const preset = useStore((s) => s.draft.preset);
   const codec = bestCodec(useStore((s) => s.decoders));
-  const [query, setQuery] = useState("");
+  const { query, updateQuery, shown, grid, palette } = useDeviceSearch(devices, relay.server);
   const [removed, setRemoved] = useState<SavedDevice | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const web = api.kind === "web";
   // 设备行始终对应远程桌面，不跟随控制码表单的连接方式。
   const desktops = new Map(sessions.filter(isDesktop)
     .filter((s) => s.server === relay.server && s.mode === "desktop").map((s) => [s.code, s]));
-  const shown = devices.filter((d) => matchDevice(d, query));
-
   useEffect(() => {
     if (!removed) return;
     const timer = window.setTimeout(() => setRemoved(null), 6000);
@@ -65,6 +140,7 @@ export function DeviceList() {
           <IconLayers size={22} />{t(web ? "devices.recent" : "devices.title")}
           {devices.length > 0 && <span className="count">{devices.length}</span>}
         </h2>
+        {palette}
         <button className="icon-btn" title={t("grid.add")} aria-label={t("grid.add")} disabled={busy}
           onClick={() => {
             resetDraft();
@@ -76,9 +152,9 @@ export function DeviceList() {
           <IconSearch size={19} />
           <input type="search" name="devices" ref={search} value={query} autoComplete="off" spellCheck={false}
             placeholder={t("devices.search")} aria-label={t("devices.search")}
-            onChange={(e) => setQuery(e.currentTarget.value)}
+            onChange={(e) => updateQuery(e.currentTarget.value)}
             onKeyDown={(e) => {
-              if (e.key === "Escape" && !e.nativeEvent.isComposing) setQuery("");
+              if (e.key === "Escape" && !e.nativeEvent.isComposing) updateQuery("");
             }} />
         </search>
       )}
@@ -92,7 +168,7 @@ export function DeviceList() {
         </div>
       )}
       {shown.length > 0 ? (
-        <ul className="device-grid" role="list">
+        <ul className="device-grid" role="list" ref={grid}>
           {shown.map((d) => (
             <DeviceItem key={`${d.server}/${d.code}`} device={d} online={presence.get(d.code)}
               session={desktops.get(d.code)} disabled={disabled} videoReady={!!codec}
@@ -110,7 +186,7 @@ export function DeviceList() {
         <div className="devices-empty">
           <p>{t("devices.noMatch")}</p>
           <button className="text-btn" onClick={() => {
-            setQuery("");
+            updateQuery("");
             search.current?.focus();
           }}>{t("devices.clearSearch")}</button>
         </div>
@@ -150,11 +226,13 @@ function DeviceItem({ device, online, session, disabled, videoReady, onOpen, onF
   const title = deviceTitle(device);
   const code = fmtCode(device.code);
   const moreLabel = t("devices.actions", { name: title });
-  const open = (mode: Draft["mode"]) => (e: MouseEvent<HTMLButtonElement>) => {
+  const open = (mode: Draft["mode"]) => (e: { currentTarget: HTMLButtonElement }) => {
     e.currentTarget.focus({ preventScroll: true });
     setExpanded(false);
     onOpen(mode);
   };
+  const openDesktop = open("desktop");
+  const keyboard = useDeviceKeyboard(device, openDesktop);
   const platform = session?.hostPlatform ?? devicePlatform(device.os);
   const windowsOrMac = platform === "windows" || platform === "mac";
   // 有些 Linux 发行版的名称识别不出来。实际请求要等对方报告支持静音。
@@ -242,7 +320,8 @@ function DeviceItem({ device, online, session, disabled, videoReady, onOpen, onF
         <div className="device-main">{summary}</div>
       ) : (
         <button type="button" className="device-main device-open" title={detail}
-          disabled={(disabled || !videoReady) && (!session || session.state === "closed")} onClick={open("desktop")}>
+          {...keyboard}
+          disabled={(disabled || !videoReady) && (!session || session.state === "closed")} onClick={openDesktop}>
           {summary}
         </button>
       )}
