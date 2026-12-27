@@ -1,0 +1,137 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { fail, isDeviceId } from './validation.mjs'
+
+const labels = { alias: '별칭', group: '그룹', owner: '담당자' }
+const digest = values => createHash('sha256').update(JSON.stringify(values)).digest('hex')
+const invalid = () => fail(400, 'invalid-assignment')
+
+function object(value) {
+  return value !== null && typeof value === 'object' &&
+    [Object.prototype, null].includes(Object.getPrototypeOf(value))
+}
+
+function parse(body) {
+  if (!object(body) || Reflect.ownKeys(body).length !== 2 ||
+      !Object.hasOwn(body, 'targets') || !Object.hasOwn(body, 'changes') ||
+      !Array.isArray(body.targets) || body.targets.length < 1 || body.targets.length > 100 ||
+      !object(body.changes)) invalid()
+  const keys = Reflect.ownKeys(body.changes)
+  if (!keys.length || keys.some(key => !Object.hasOwn(labels, key)) ||
+      (keys.includes('alias') && body.targets.length !== 1)) invalid()
+  const changes = {}
+  for (const field of keys) {
+    const input = body.changes[field]
+    if (input !== null && (typeof input !== 'string' || /[\p{Cc}\p{Cs}]/u.test(input))) invalid()
+    const value = input === null ? null : input.trim().normalize('NFC')
+    if (value !== null && (!value || [...value].length > 64)) invalid()
+    changes[field] = value
+  }
+  const ids = new Set()
+  for (const target of body.targets) {
+    if (!object(target) || Reflect.ownKeys(target).length !== 2 ||
+        !Object.hasOwn(target, 'id') || !Object.hasOwn(target, 'editVersion') ||
+        !isDeviceId(target.id) || ids.has(target.id) ||
+        typeof target.editVersion !== 'string' || !/^[0-9a-f]{64}$/.test(target.editVersion)) invalid()
+    ids.add(target.id)
+  }
+  return { targets: body.targets, changes }
+}
+
+export function reconcileAssignments(db, devices) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS assignment (
+      id TEXT PRIMARY KEY,
+      site TEXT NOT NULL,
+      generation INTEGER NOT NULL,
+      binding TEXT NOT NULL UNIQUE,
+      version INTEGER NOT NULL DEFAULT 0,
+      alias TEXT,
+      "group" TEXT,
+      owner TEXT
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS assignment_history (
+      sequence INTEGER PRIMARY KEY,
+      binding TEXT NOT NULL,
+      id TEXT NOT NULL,
+      generation INTEGER NOT NULL,
+      actor TEXT NOT NULL,
+      received_at TEXT NOT NULL,
+      fields TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS assignment_history_binding ON assignment_history(binding, sequence);
+  `)
+  const bind = db.prepare(`
+    INSERT INTO assignment (id, site, generation, binding) VALUES (?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET site = excluded.site, generation = excluded.generation,
+      binding = excluded.binding, version = 0, alias = NULL, "group" = NULL, owner = NULL
+    WHERE site <> excluded.site OR generation <> excluded.generation
+  `)
+  for (const device of devices) bind.run(device.id, device.site, device.generation, randomUUID())
+  db.exec('DELETE FROM assignment WHERE id IN (SELECT id FROM installation WHERE active = 0)')
+}
+
+export function createAssignments(db, startup, devices, findActive) {
+  const find = db.prepare('SELECT * FROM assignment WHERE id = ?')
+  const save = db.prepare('UPDATE assignment SET alias = ?, "group" = ?, owner = ?, version = version + 1 WHERE id = ?')
+  const log = db.prepare(`
+    INSERT INTO assignment_history (binding, id, generation, actor, received_at, fields)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `)
+  const recent = db.prepare(`
+    SELECT actor, received_at, fields FROM assignment_history
+    WHERE binding = ? ORDER BY sequence DESC LIMIT 20
+  `)
+  const version = saved => digest([startup, saved.id, saved.site, saved.generation, saved.binding, saved.version])
+
+  return {
+    project(id, admin) {
+      const saved = find.get(id)
+      return {
+        alias: saved.alias,
+        group: saved.group === null ? null : {
+          id: digest([saved.site, saved.group]), label: saved.group, siteId: saved.site,
+        },
+        owner: saved.owner,
+        ...(admin ? { editVersion: version(saved) } : {}),
+      }
+    },
+    history(id, asOf, admin) {
+      if (!admin) return { kind: 'missing', reason: 'forbidden', observedAt: null }
+      return {
+        kind: 'observed',
+        observedAt: asOf,
+        value: recent.all(find.get(id).binding).map(row => ({
+          receivedAt: row.received_at,
+          summary: `${row.actor} · ${JSON.parse(row.fields).map(field => labels[field]).join(', ')} 변경`,
+        })),
+      }
+    },
+    assign({ configured, admin, allowed }, body) {
+      if (!admin) fail(403, 'forbidden')
+      const { targets, changes } = parse(body)
+      let site
+      const pending = targets.map(target => {
+        const device = devices.get(target.id)
+        const active = device && allowed.has(device.site) && findActive.get(target.id)
+        if (!active) fail(404, 'not-found')
+        if (site !== undefined && site !== device.site) invalid()
+        site = device.site
+        const saved = find.get(target.id)
+        if (!saved || saved.site !== site || saved.generation !== active.generation ||
+            target.editVersion !== version(saved)) fail(409, 'stale-assignment')
+        const fields = Object.keys(changes).filter(field => saved[field] !== changes[field])
+        return { saved, fields }
+      })
+      const now = new Date().toISOString()
+      let updated = 0
+      for (const { saved, fields } of pending) {
+        if (!fields.length) continue
+        const next = { ...saved, ...changes }
+        save.run(next.alias, next.group, next.owner, saved.id)
+        log.run(saved.binding, saved.id, saved.generation, configured.id, now, JSON.stringify(fields))
+        updated++
+      }
+      return { updated }
+    },
+  }
+}

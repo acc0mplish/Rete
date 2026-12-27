@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
 import { createPageReader } from './registry/page.mjs'
 import { fail, isDeviceId, validateReport } from './registry/validation.mjs'
 
@@ -80,6 +81,7 @@ function reconcile(db, config) {
     for (const { id } of db.prepare('SELECT id FROM installation WHERE active = 1').all()) {
       if (!approved.has(id)) retire.run(id)
     }
+    reconcileAssignments(db, config.devices)
   })
 }
 
@@ -94,10 +96,7 @@ function deviceRow(device, site, saved, asOf) {
   return {
     id: device.id,
     name: device.name,
-    alias: null,
     site: { id: site.id, label: site.label },
-    group: null,
-    owner: null,
     os: saved.os ?? 'unknown',
     version: saved.version ?? '미보고',
     lastReportAt: saved.received_at,
@@ -116,6 +115,7 @@ export function createRegistry(config) {
   try {
     reconcile(db, config)
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
+    const assignments = createAssignments(db, startup, devices, findActive)
     const active = db.prepare('SELECT * FROM installation WHERE active = 1')
     const updateReport = db.prepare(`
       UPDATE installation SET sequence = ?, os = ?, version = ?, received_at = ? WHERE id = ?
@@ -136,11 +136,11 @@ export function createRegistry(config) {
       return { configured, admin, allowed, revision }
     }
 
-    function rows(allowed, asOf) {
+    function rows(allowed, asOf, admin) {
       return active.all().flatMap(saved => {
         const device = devices.get(saved.id)
         if (!device || !allowed.has(device.site)) return []
-        return [deviceRow(device, sites.get(device.site), saved, asOf)]
+        return [{ ...deviceRow(device, sites.get(device.site), saved, asOf), ...assignments.project(saved.id, admin) }]
       })
     }
     const readPage = createPageReader(rows)
@@ -155,7 +155,9 @@ export function createRegistry(config) {
           scopeRevision: revision,
           scope: {
             sites: [...allowed].map(id => ({ ...sites.get(id) })),
-            groups: [],
+            groups: [...new Map(rows(allowed, syncedAt, false).flatMap(row =>
+              row.group ? [[row.group.id, row.group]] : [],
+            )).values()],
             os: osOptions.map(option => ({ ...option })),
           },
           syncedAt,
@@ -165,22 +167,27 @@ export function createRegistry(config) {
         return readPage(scope(member), params)
       },
       detail(member, id) {
-        const { allowed, revision } = scope(member)
+        const { allowed, revision, admin } = scope(member)
         const approved = devices.get(id)
         const saved = approved && allowed.has(approved.site) ? findActive.get(id) : null
         if (!saved) fail(404, 'not-found')
+        const asOf = new Date().toISOString()
         const missing = () => ({ kind: 'missing', reason: 'not-collected', observedAt: null })
         return {
           scopeRevision: revision,
           device: {
-            ...deviceRow(approved, sites.get(approved.site), saved, new Date().toISOString()),
+            ...deviceRow(approved, sites.get(approved.site), saved, asOf),
+            ...assignments.project(id, admin),
             collectionOutage: null,
             profile: missing(),
             capabilities: [],
             lastError: missing(),
-            history: missing(),
+            history: assignments.history(id, asOf, admin),
           },
         }
+      },
+      assign(member, body) {
+        return transaction(db, () => assignments.assign(scope(member), body))
       },
       report(fingerprint, body) {
         validateReport(body)

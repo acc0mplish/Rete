@@ -45,7 +45,7 @@ function ObservationValue<Value>({ observation, render }: {
   );
 }
 
-export function DeviceDetail({ id, detail, layout, onClose, onRetry, onRegisterHeading }: DeviceDetailProps) {
+export function DeviceDetail({ id, detail, layout, onClose, onRetry, onRegisterHeading, assignmentEditor }: DeviceDetailProps) {
   const device = detail.kind === "ready" && detail.data.id === id ? detail.data : null;
   const error = detail.kind === "error" ? detail.error : null;
   const refreshing = device !== null && detail.kind === "ready" && detail.refreshing;
@@ -121,6 +121,7 @@ export function DeviceDetail({ id, detail, layout, onClose, onRetry, onRegisterH
                 <dt>그룹</dt><dd>{device.group?.label ?? "미배정"}</dd>
                 <dt>담당자</dt><dd>{device.owner ?? "미배정"}</dd>
               </dl>
+              {assignmentEditor}
             </section>
 
             <section className="mgmt-detail__section">
@@ -150,7 +151,7 @@ export function DeviceDetail({ id, detail, layout, onClose, onRetry, onRegisterH
             </section>
 
             <section className="mgmt-detail__section">
-              <h3>보고 이력</h3>
+              <h3>{device.editVersion ? "분류 변경 이력" : "보고 이력"}</h3>
               <ObservationValue observation={device.history} render={entries => entries.length ? (
                 <ol className="mgmt-detail__timeline">
                   {entries.map(({ receivedAt, summary }, index) => (
@@ -160,7 +161,7 @@ export function DeviceDetail({ id, detail, layout, onClose, onRetry, onRegisterH
                     </li>
                   ))}
                 </ol>
-              ) : "기록된 보고 이력 없음"} />
+              ) : device.editVersion ? "기록된 분류 변경 없음" : "기록된 보고 이력 없음"} />
             </section>
           </>
         )}

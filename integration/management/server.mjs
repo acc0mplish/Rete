@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { pathToFileURL } from 'node:url';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
-import { fail, headers, json, rejectRequest, reportBody, RequestError, serveStatic, target } from './server/http.mjs';
+import { assignmentBody, fail, headers, json, rejectRequest, reportBody, RequestError, serveStatic, target } from './server/http.mjs';
 
 const API = '/api/management';
 const AUTH_ROUTES = new Map([
@@ -71,8 +71,29 @@ function listener(host, route) {
   };
 }
 
-function browserRoutes(auth, registry, ui) {
+function authorizedMember(auth, registry, req, admin = false) {
+  const member = auth.member(req);
+  if (!member) throw new RequestError(401, 'unauthenticated');
+  const session = registry.me(member);
+  const revision = req.headersDistinct['x-rete-scope-revision'];
+  if (revision?.length !== 1 || revision[0] !== session.scopeRevision ||
+      (admin && !session.permissions.organization)) {
+    throw new RequestError(403, 'forbidden');
+  }
+  return member;
+}
+
+function browserRoutes(auth, registry, ui, origin) {
   return async (req, res, { path, params }) => {
+    if (req.method === 'POST' && path === `${API}/assignments`) {
+      if (params.size || req.url !== path) return rejectRequest(res, 400, 'invalid-assignment');
+      const origins = req.headersDistinct.origin;
+      if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
+      authorizedMember(auth, registry, req, true);
+      const body = await assignmentBody(req);
+      const member = authorizedMember(auth, registry, req, true);
+      return json(res, 200, registry.assign(member, body));
+    }
     if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
     if (AUTH_ROUTES.get(path) === req.method) {
       try {
@@ -186,7 +207,7 @@ export async function startServer(config, dependencies = {}) {
     await bind(report, config.reportPort);
     // Reconciliation can retire devices permanently. Both TLS listeners must bind first.
     registry = await createRegistry(config);
-    browser.on('request', listener(browserHost, browserRoutes(auth, registry, ui)));
+    browser.on('request', listener(browserHost, browserRoutes(auth, registry, ui, config.origin)));
     report.on('request', listener(reportHost, reportRoutes(registry)));
     ready = true;
   } catch (error) {

@@ -289,3 +289,67 @@ test('HTTPS console and mTLS report listeners enforce distinct boundaries', asyn
   assert.deepEqual(JSON.parse(accepted.body), { accepted: true });
   assert.deepEqual(reports, [{ identity: fingerprint, body: report }]);
 });
+
+test('assignment HTTPS route validates origin, media, size and session after body receipt', async t => {
+  const { config, dir, browserPort, reportPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, role: 'admin', id: 'm2', subject: 'admin' };
+  config.members.push(admin);
+  let remaining = Infinity;
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member(req) {
+        if (req.headers.cookie === 'test=viewer') return viewer;
+        if (req.headers.cookie === 'test=admin' && remaining-- > 0) return admin;
+        return null;
+      },
+    }),
+  });
+  t.after(() => server.close());
+  const ca = await readFile(config.tls.deviceCa);
+  const options = { port: browserPort, ca, servername: 'console.localhost' };
+  const host = `console.localhost:${browserPort}`;
+  async function get(path, actor, revision) {
+    const response = await exchange({ ...options, path: API + path, headers: {
+      Host: host, Cookie: `test=${actor}`, ...(revision ? { 'X-Rete-Scope-Revision': revision } : {}),
+    } });
+    assert.equal(response.status, 200);
+    return JSON.parse(response.body);
+  }
+  const revision = (await get('/me', 'admin')).scopeRevision;
+  const { device } = await get('/clients/pc1', 'admin', revision);
+  const body = JSON.stringify({
+    targets: [{ id: 'pc1', editVersion: device.editVersion }], changes: { group: '서울' },
+  });
+  const headers = {
+    Host: host, Origin: config.origin, Cookie: 'test=admin',
+    'Content-Type': 'application/json', 'X-Rete-Scope-Revision': revision,
+  };
+  const send = (overrides = {}, data = body, path = '/assignments') =>
+    exchange({ ...options, path: API + path, method: 'POST', headers: { ...headers, ...overrides } }, data);
+  expectError(await send({ Host: `localhost:${browserPort}` }), 403, 'forbidden');
+  expectError(await send({ Origin: 'https://localhost:9443' }), 403, 'forbidden');
+  expectError(await send({ Origin: [config.origin, config.origin] }), 403, 'forbidden');
+  expectError(await send({ 'X-Rete-Scope-Revision': 'stale' }), 403, 'forbidden');
+  expectError(await send({ Cookie: 'test=invalid' }), 401, 'unauthenticated');
+  const viewerRevision = (await get('/me', 'viewer')).scopeRevision;
+  expectError(await send({ Cookie: 'test=viewer', 'X-Rete-Scope-Revision': viewerRevision }), 403, 'forbidden');
+  expectError(await send({ 'Content-Type': 'text/plain' }), 415, 'unsupported-media-type');
+  expectError(await send({ 'Content-Length': 32769 }, ' '.repeat(32769)), 413, 'body-too-large');
+  expectError(await send({ 'Transfer-Encoding': 'chunked' }, ' '.repeat(32769)), 413, 'body-too-large');
+  expectError(await send({}, '{'), 400, 'invalid-assignment');
+  expectError(await send({}, body, '/assignments?'), 400, 'invalid-assignment');
+  expectError(await send({}, body, '/me'), 400, 'invalid-request');
+  const cert = await readFile(join(dir, 'device.pem'));
+  const key = await readFile(join(dir, 'device.key'));
+  expectError(await exchange({ port: reportPort, ca, cert, key, method: 'POST', path: API + '/assignments' }, body),
+    404, 'not-found');
+  remaining = 1;
+  expectError(await send(), 401, 'unauthenticated');
+  remaining = Infinity;
+  assert.equal((await get('/clients/pc1', 'admin', revision)).device.group, null);
+  const accepted = await send();
+  assert.equal(accepted.status, 200);
+  assert.deepEqual(JSON.parse(accepted.body), { updated: 1 });
+  expectError(await send(), 409, 'stale-assignment');
+});

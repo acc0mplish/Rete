@@ -31,7 +31,7 @@ function parseQuery(params) {
       !/^(?:[1-9][0-9]?|100)$/.test(limit)) {
     fail(400, 'invalid-query')
   }
-  return { q: q.trim().toLowerCase(), site, group, os, status, sort, direction, limit: Number(limit), cursor }
+  return { q: q.trim().normalize('NFC').toLowerCase(), site, group, os, status, sort, direction, limit: Number(limit), cursor }
 }
 
 function binaryCompare(left, right) {
@@ -74,18 +74,19 @@ export function createPageReader(rows) {
     return { asOf, offset, snapshot }
   }
 
-  return ({ revision, allowed }, params) => {
+  return ({ revision, allowed, admin }, params) => {
     const { cursor, ...query } = parseQuery(params)
     const now = Date.now()
     const binding = createHash('sha256').update(JSON.stringify([revision, query])).digest('hex')
     const previous = cursor === null ? null : readCursor(cursor, binding, now)
     const asOf = previous?.asOf ?? new Date(now).toISOString()
     const offset = previous?.offset ?? 0
-    const scoped = rows(allowed, asOf).filter(row =>
+    const scoped = rows(allowed, asOf, admin).filter(row =>
       (query.site === null || row.site.id === query.site) &&
-      query.group === null &&
+      (query.group === null || row.group?.id === query.group) &&
       (query.os === null || row.os === query.os) &&
-      (query.q === '' || [row.name, row.id, row.version].some(value => value.toLowerCase().includes(query.q))),
+      (query.q === '' || [row.name, row.id, row.version, row.alias, row.group?.label, row.owner]
+        .some(value => value?.normalize('NFC').toLowerCase().includes(query.q))),
     ).sort((left, right) => compareRows(left, right, query))
 
     const snapshot = createHash('sha256').update(JSON.stringify(scoped)).digest('hex')

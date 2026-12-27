@@ -52,6 +52,21 @@ function checkRevision<T extends { readonly scopeRevision: ScopeRevision }>(
 }
 
 export const inventory: Inventory<LiveInventoryRequest> = {
+  async assign(body, scopeRevision) {
+    try {
+      const response = await fetch(API + "/assignments", {
+        ...REQUEST_OPTIONS, method: "POST", referrerPolicy: "strict-origin",
+        headers: { "Content-Type": "application/json", "X-Rete-Scope-Revision": scopeRevision },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) return { status: response.status };
+      const data = await response.json();
+      return Number.isInteger(data?.updated) && data.updated >= 0 && data.updated <= body.targets.length
+        ? { updated: data.updated } : { status: 503 };
+    } catch {
+      return { status: 503 };
+    }
+  },
   getSession: ({ signal }) => get<ManagementSession>("/me", signal),
   async listClients(query, { signal, scopeRevision }) {
     const params = new URLSearchParams({

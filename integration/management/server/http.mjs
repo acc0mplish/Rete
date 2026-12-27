@@ -102,11 +102,13 @@ export async function serveStatic(path, root, res) {
   }
 }
 
-async function readBody(req) {
+async function readBody(req, limit, invalidCode) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
-    const timer = setTimeout(() => finish(new RequestError(408, 'request-timeout')), BODY_TIMEOUT);
+    const timeout = invalidCode === 'invalid-assignment'
+      ? new RequestError(400, invalidCode) : new RequestError(408, 'request-timeout');
+    const timer = setTimeout(() => finish(timeout), BODY_TIMEOUT);
     function finish(error) {
       clearTimeout(timer);
       req.off('data', data);
@@ -120,11 +122,11 @@ async function readBody(req) {
       }
     }
     function close() {
-      finish(new RequestError(400, 'invalid-report'));
+      finish(new RequestError(400, invalidCode));
     }
     function data(chunk) {
       size += chunk.length;
-      if (size > BODY_LIMIT) finish(new RequestError(413, 'body-too-large'));
+      if (size > limit) finish(new RequestError(413, 'body-too-large'));
       else chunks.push(chunk);
     }
     req.on('data', data);
@@ -133,20 +135,30 @@ async function readBody(req) {
   });
 }
 
-export async function reportBody(req) {
-  if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] ?? '')) {
-    throw new RequestError(400, 'invalid-report');
-  }
-  if (Number(req.headers['content-length']) > BODY_LIMIT) {
+async function readJson(req, limit, invalidCode) {
+  if (Number(req.headers['content-length']) > limit) {
     throw new RequestError(413, 'body-too-large');
   }
-  const bytes = await readBody(req);
-  let body;
+  const bytes = await readBody(req, limit, invalidCode);
   try {
-    body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
-    throw new RequestError(400, 'invalid-report');
+    throw new RequestError(400, invalidCode);
   }
+}
+
+function hasJsonType(req) {
+  return /^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] ?? '');
+}
+
+export async function assignmentBody(req) {
+  if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) throw new RequestError(415, 'unsupported-media-type');
+  return readJson(req, 32 * 1024, 'invalid-assignment');
+}
+
+export async function reportBody(req) {
+  if (!hasJsonType(req)) throw new RequestError(400, 'invalid-report');
+  const body = await readJson(req, BODY_LIMIT, 'invalid-report');
   if (!body || Array.isArray(body) || typeof body !== 'object' ||
     Object.keys(body).length !== 5 || !validId(body.id) ||
     !positiveInteger(body.generation) || !positiveInteger(body.sequence) ||

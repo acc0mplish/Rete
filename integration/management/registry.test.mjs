@@ -43,7 +43,7 @@ test('configured bindings survive restart and rejected reports preserve the last
   assert.equal(initial.version, '미보고')
   assert.equal(initial.lastReportAt, null)
   assert.equal(initial.reportState, 'never-reported')
-  assert.equal(initial.history.observedAt, null)
+  assert.deepEqual(initial.history.value, [])
   assert.deepEqual(registry.report(first.fingerprint, report(first, 4)), { accepted: true })
   const recorded = registry.detail(admin, first.id).device
   assert.equal(recorded.version, version)
@@ -58,7 +58,11 @@ test('configured bindings survive restart and rejected reports preserve the last
   }
   assert.throws(() => registry.report('b'.repeat(64), report(first, 5)), { status: 403 })
   assert.throws(() => registry.report(first.fingerprint, { ...report(first, 5), generation: 2 }), { status: 403 })
-  assert.deepEqual(registry.detail(admin, first.id).device, recorded)
+  const { history, editVersion, ...afterRestart } = registry.detail(admin, first.id).device
+  const { history: oldHistory, editVersion: oldVersion, ...beforeRestart } = recorded
+  assert.deepEqual(afterRestart, beforeRestart)
+  assert.deepEqual(history.value, oldHistory.value)
+  assert.notEqual(editVersion, oldVersion)
   assert.deepEqual(registry.report(first.fingerprint, report(first, 5)), { accepted: true })
 })
 
@@ -206,4 +210,108 @@ test('unknown fields and invalid input cannot create a receipt', t => {
   for (const query of ['limit=101', 'limit=0', 'limit=1e1', 'q=a&q=b', 'unexpected=1', 'sort=id', 'os=freebsd']) {
     assert.throws(() => registry.list(admin, new URLSearchParams(query)), { status: 400, code: 'invalid-query' })
   }
+})
+
+function target(registry, id) {
+  return { id, editVersion: registry.detail(admin, id).device.editVersion }
+}
+
+test('assignments enforce server membership, scope, normalized filters and atomic staleness', t => {
+  const first = device('pc1', 's1', 'a')
+  const registry = createRegistry(config(t, [first, device('pc2', 's2', 'b'), device('pc3', 's1', 'c')]))
+  t.after(() => registry.close())
+  const pc1 = target(registry, 'pc1')
+  const pc2 = target(registry, 'pc2')
+  const pc3 = target(registry, 'pc3')
+  const changes = { group: '  운영  ', owner: '담당자' }
+  const batch = { targets: [pc1, pc3], changes }
+  assert.throws(() => registry.assign(null, batch), { status: 401 })
+  assert.throws(() => registry.assign({ ...viewer, role: 'admin' }, batch), { status: 403 })
+  assert.throws(() => registry.assign({ ...admin, subject: 'wrong' }, batch), { status: 403 })
+  assert.throws(() => registry.assign(admin, { targets: [pc1, pc2], changes }), { status: 400 })
+  for (const invalid of [
+    { ...batch, targets: [pc1, pc1] },
+    { ...batch, changes: { alias: '공용' } },
+    { ...batch, changes: {} },
+    { ...batch, changes: { site: 's2' } },
+    { ...batch, changes: { group: 'a\nb' } },
+  ]) assert.throws(() => registry.assign(admin, invalid), { status: 400 })
+  registry.report(first.fingerprint, report(first))
+  assert.deepEqual(target(registry, 'pc1'), pc1)
+  assert.deepEqual(registry.assign(admin, { targets: [pc3], changes: { owner: '기존 변경' } }), { updated: 1 })
+  assert.throws(() => registry.assign(admin, batch), { status: 409, code: 'stale-assignment' })
+  const unchanged = registry.detail(admin, 'pc1').device
+  assert.equal(unchanged.editVersion, pc1.editVersion)
+  assert.equal(unchanged.owner, null)
+  assert.equal(unchanged.group, null)
+  assert.deepEqual(unchanged.history.value, [])
+  assert.deepEqual(registry.assign(admin, { ...batch, targets: [pc1, target(registry, 'pc3')] }), { updated: 2 })
+  assert.deepEqual(registry.assign(admin, { targets: [pc2], changes }), { updated: 1 })
+  const fresh = target(registry, 'pc1')
+  assert.deepEqual(registry.assign(admin, { targets: [fresh], changes }), { updated: 0 })
+  assert.deepEqual(target(registry, 'pc1'), fresh)
+  assert.deepEqual(registry.assign(admin, { targets: [fresh], changes: { alias: ' e\u0301 ' } }), { updated: 1 })
+  assert.equal(list(registry, viewer, { q: 'e\u0301' }).items[0].alias, 'é')
+  const groups = registry.me(admin).scope.groups
+  assert.equal(groups.length, 2)
+  assert.notEqual(groups[0].id, groups[1].id)
+  const [visible] = registry.me(viewer).scope.groups
+  const hidden = groups.find(group => group.siteId === 's2')
+  assert.equal(visible.label, '운영')
+  assert.equal(list(registry, viewer, { group: visible.id, q: '담당자' }).total, 2)
+  assert.equal(list(registry, viewer, { group: hidden.id }).total, 0)
+  assert.equal(list(registry, viewer).items[0].editVersion, undefined)
+  assert.equal(registry.detail(viewer, 'pc1').device.history.reason, 'forbidden')
+  assert.throws(() => registry.detail(viewer, 'pc2'), { status: 404 })
+})
+
+test('assignment persistence survives restart and resets across site or enrollment changes', t => {
+  const first = device('pc1', 's1', 'a')
+  const settings = config(t, [first])
+  let registry = createRegistry(settings)
+  t.after(() => registry.close())
+  function reopen(devices) {
+    registry.close()
+    registry = createRegistry({ ...settings, devices })
+  }
+  function assign(changes) {
+    return registry.assign(admin, { targets: [target(registry, first.id)], changes })
+  }
+  assign({ alias: '본사', group: '운영', owner: '담당' })
+  for (let i = 0; i < 22; i++) assign({ owner: `담당 ${i}` })
+  const saved = registry.detail(admin, first.id).device
+  assert.equal(saved.history.value.length, 20)
+  assert.deepEqual(saved.history.value[0], {
+    receivedAt: saved.history.value[0].receivedAt, summary: 'admin · 담당자 변경',
+  })
+  reopen([first])
+  const persisted = registry.detail(admin, first.id).device
+  assert.equal(persisted.alias, '본사')
+  assert.deepEqual(persisted.group, saved.group)
+  assert.equal(persisted.owner, '담당 21')
+  assert.deepEqual(persisted.history.value, saved.history.value)
+  assert.throws(() => registry.assign(admin, {
+    targets: [{ id: first.id, editVersion: saved.editVersion }], changes: { owner: null },
+  }), { status: 409 })
+  assert.deepEqual(assign({ owner: null }), { updated: 1 })
+  assert.equal(registry.detail(admin, first.id).device.owner, null)
+  assert.equal(registry.detail(admin, first.id).device.alias, '본사')
+  reopen([{ ...first, site: 's2' }])
+  assign({ group: '부산' })
+  reopen([first])
+  function assertEmpty() {
+    const current = registry.detail(admin, first.id).device
+    assert.equal(current.alias, null)
+    assert.equal(current.owner, null)
+    assert.equal(current.group, null)
+    assert.deepEqual(current.history.value, [])
+    assert.deepEqual(registry.me(admin).scope.groups, [])
+  }
+  assertEmpty()
+  assign({ group: '회수 전' })
+  const retired = target(registry, first.id)
+  reopen([])
+  assert.throws(() => registry.assign(admin, { targets: [retired], changes: { group: null } }), { status: 404 })
+  reopen([device(first.id, first.site, 'd', 2)])
+  assertEmpty()
 })

@@ -2,9 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { ReactNode } from "react";
 import { DEFAULT_PAGE_SIZE } from "./contracts.ts";
 import type {
-  ClientFilters, ClientPage, DeviceId, DeviceRecord, Inventory, InventoryError, InventoryResult,
+  Assignment, AssignmentResult, ClientFilters, ClientPage, DeviceId, DeviceRecord, DeviceRow,
+  Inventory, InventoryError, InventoryResult,
   InventoryScenario, LiveInventoryRequest, LoadState, LoginState, ManagementSession, ScopeRevision,
 } from "./contracts.ts";
+import { AssignmentEditor } from "./AssignmentEditor.tsx";
 import { DeviceDetail } from "./DeviceDetail.tsx";
 import { LoginView } from "./LoginView.tsx";
 import { ManagementHome } from "./ManagementHome.tsx";
@@ -238,6 +240,8 @@ function ConsoleSession({
                 account={account} inventory={inventory}
                 route={route} go={go}
                 checking={session.kind !== "ready" || session.refreshing}
+                onRefreshSession={refresh}
+                canAssign={!previewControls && account.permissions.organization && account.principal.role === "admin"}
                 onAccessError={setAccessError} />
               : login({ kind: "forbidden" })}
         </main>
@@ -247,11 +251,13 @@ function ConsoleSession({
 }
 
 function ClientWorkspace({
-  account, inventory, route, go, checking, onAccessError,
+  account, inventory, route, go, checking, onAccessError, onRefreshSession, canAssign,
 }: ReturnType<typeof useRoute> & {
   account: ManagementSession;
   inventory: LiveInventory;
   checking: boolean;
+  canAssign: boolean;
+  onRefreshSession: () => void;
   onAccessError: (error: InventoryError) => void;
 }) {
   const id = route.startsWith(CLIENTS + "/") ? decodeURIComponent(route.slice(CLIENTS.length + 1)) : null;
@@ -260,6 +266,8 @@ function ClientWorkspace({
   const [pageVersion, setPageVersion] = useState(0);
   const [detailVersion, setDetailVersion] = useState(0);
   const [selected, setSelected] = useState<readonly DeviceId[]>([]);
+  const [saveState, setSaveState] = useState<AssignmentResult | "saving" | null>(null);
+  const saving = useRef(false);
   const heading = useRef<HTMLElement | null>(null);
   const rows = useRef(new Map<DeviceId, HTMLElement>());
   const origin = useRef<{ id: DeviceId; x: number; y: number } | null>(null);
@@ -350,11 +358,68 @@ function ClientWorkspace({
     setCursors(FIRST_PAGE);
     setSelected([]);
   };
+  useLayoutEffect(() => {
+    if (filters.group !== null && !account.scope.groups.some(group => group.id === filters.group)) {
+      setFilters({ ...filters, group: null });
+      setCursors(FIRST_PAGE);
+      setSelected([]);
+    }
+  }, [account.scope.groups, filters]);
+
+  const reloadAssignments = () => {
+    setCursors(FIRST_PAGE);
+    setSelected([]);
+    setPageVersion(version => version + 1);
+    setDetailVersion(version => version + 1);
+    onRefreshSession();
+  };
+  const checkingTargets = checking || (id === null
+    ? !settledPage
+    : detail.kind !== "ready" || detail.refreshing);
+  const save = async (assignment: Assignment) => {
+    if (!canAssign || !inventory.assign || checkingTargets || saving.current) return;
+    saving.current = true;
+    setSaveState("saving");
+    const result = await inventory.assign(assignment, account.scopeRevision);
+    saving.current = false;
+    if ("status" in result && (result.status === 401 || result.status === 403)) {
+      onAccessError(result.status === 401 ? { status: 401, code: "unauthenticated" } : FORBIDDEN);
+      return;
+    }
+    setSaveState(result);
+    if ("updated" in result) reloadAssignments();
+  };
+  const saveError = saveState && saveState !== "saving" && "status" in saveState ? saveState.status : null;
+  const feedback = saveState === "saving" ? <p role="status">분류를 저장하는 중입니다.</p>
+    : saveError !== null ? <div role="alert">
+      <p>{saveError === 409 ? "다른 변경이 먼저 저장되었습니다."
+        : saveError === 400 ? "입력값 또는 대상이 올바르지 않습니다."
+        : saveError === 404 ? "편집 대상을 찾을 수 없습니다."
+        : "저장 결과를 확인하지 못했습니다."} 다시 조회한 뒤 현재 값을 확인하세요.</p>
+      <button className="rm-assignment-button" type="button"
+        onClick={() => { setSaveState(null); reloadAssignments(); }}>다시 조회</button>
+    </div> : saveState && "updated" in saveState
+      ? <p role="status">{saveState.updated ? `${saveState.updated}대의 분류를 저장했습니다.` : "변경된 분류가 없습니다."}</p>
+      : null;
+  const editing = canAssign && inventory.assign && saveError === null && saveState !== "saving";
+  const bulkRows = items.filter(row => selectedIds.includes(row.id));
+  const editor = (targets: readonly DeviceRow[], bulk: boolean) => {
+    if (!editing || !targets.length) return null;
+    const versions = targets.map(row => [row.id, row.editVersion] as const)
+      .sort(([a], [b]) => a.localeCompare(b));
+    return <AssignmentEditor key={JSON.stringify([bulk ? pageKey : id, versions])}
+      rows={targets} bulk={bulk} checking={checkingTargets} onSave={save} />;
+  };
+  const detailEditor = id !== null && detail.kind === "ready" && detail.data.editVersion
+    ? editor([detail.data], false) : null;
   const nextCursor = page.kind === "ready" ? page.data.nextCursor : null;
   return <>
     <div inert={id !== null}>
       <ManagementHome
         filters={filters} scope={account.scope} page={page}
+        assignmentEditor={id === null && <>{feedback}{editor(bulkRows, true)}
+          {editing && new Set(bulkRows.map(row => row.site.id)).size > 1 &&
+            <p>같은 사업장의 기기만 일괄 편집할 수 있습니다.</p>}</>}
         pagination={{
           number: cursors.length,
           hasPrevious: cursors.length > 1,
@@ -388,7 +453,7 @@ function ClientWorkspace({
         onRegisterHeading={registerHeading} onRegisterRow={registerRow}
       />
     </div>
-    {id !== null && <DetailOverlay key={id} id={id} detail={detail}
+    {id !== null && <DetailOverlay key={id} id={id} detail={detail} assignmentEditor={<>{feedback}{detailEditor}</>}
       onRetry={() => setDetailVersion(version => version + 1)}
       onClose={() => {
         if (history.state?.openedFromList) history.back();
@@ -398,9 +463,10 @@ function ClientWorkspace({
   </>;
 }
 
-function DetailOverlay({ id, detail, onRetry, onClose }: {
+function DetailOverlay({ id, detail, assignmentEditor, onRetry, onClose }: {
   id: DeviceId;
   detail: LoadState<DeviceRecord>;
+  assignmentEditor?: ReactNode;
   onRetry: () => void;
   onClose: () => void;
 }) {
@@ -457,7 +523,7 @@ function DetailOverlay({ id, detail, onRetry, onClose }: {
   return (
     <dialog ref={modal} className="rete-ms-detail" aria-label="클라이언트 상세">
       <div className="rete-ms-detail-content">
-        <DeviceDetail id={id} detail={detail} layout={compact ? "page" : "panel"}
+        <DeviceDetail id={id} detail={detail} assignmentEditor={assignmentEditor} layout={compact ? "page" : "panel"}
           onRetry={onRetry} onClose={onClose} onRegisterHeading={registerHeading} />
       </div>
     </dialog>

@@ -1,0 +1,94 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import type { Assignment, AssignmentField, DeviceRow } from "./contracts.ts";
+import "./assignment.css";
+
+const labels: Record<AssignmentField, string> = { alias: "별칭", group: "그룹", owner: "담당자" };
+
+function current(row: DeviceRow, field: AssignmentField) {
+  return field === "group" ? row.group?.label ?? null : row[field];
+}
+
+export function AssignmentEditor({ rows, bulk, checking, onSave }: {
+  rows: readonly DeviceRow[];
+  bulk: boolean;
+  checking: boolean;
+  onSave: (assignment: Assignment) => void;
+}) {
+  const [draft, setDraft] = useState<Assignment["changes"] | null>(null);
+  const [review, setReview] = useState<Assignment | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const open = draft !== null;
+  useLayoutEffect(() => {
+    if (open) heading.current?.focus();
+  }, [open, review]);
+
+  const first = rows[0];
+  const eligible = first && rows.length <= 100 &&
+    rows.every(row => row.site.id === first.site.id && row.editVersion);
+  if (!open || !eligible) return <button className="rm-assignment-button" ref={trigger} type="button" disabled={checking || !eligible}
+    data-testid={bulk ? "bulk-edit" : "edit-device"}
+    onClick={() => setDraft(bulk ? {} : { alias: first.alias, group: first.group?.label ?? null, owner: first.owner })}>
+    {bulk ? "선택 기기 분류" : "분류 편집"}
+  </button>;
+
+  const fields: readonly AssignmentField[] = bulk ? ["group", "owner"] : ["alias", "group", "owner"];
+  const changes: Partial<Record<AssignmentField, string | null>> = {};
+  let invalid = false;
+  for (const field of fields) {
+    const raw = draft[field];
+    if (raw === undefined) continue;
+    const value = raw?.trim().normalize("NFC") || null;
+    if (raw && (/[\p{Cc}\p{Cs}]/u.test(raw) || [...(value ?? "")].length > 64)) invalid = true;
+    if (bulk || value !== current(first, field)) changes[field] = value;
+  }
+
+  return <form className="rm-assignment" onSubmit={event => {
+    event.preventDefault();
+    if (checking) return;
+    if (review) onSave(review);
+    else if (!invalid && Object.keys(changes).length) {
+      setReview({ targets: rows.map(row => ({ id: row.id, editVersion: row.editVersion! })), changes });
+    }
+  }}>
+    <h4 ref={heading} tabIndex={-1}>{review ? "분류 변경 확인" : "기기 분류 편집"}</h4>
+    <p>{first.site.label} · {rows.length}대</p>
+    {review ? <ul>
+      {rows.map(row => <li key={row.id}>
+        <strong>{row.name} ({row.id})</strong>
+        <ul>{fields.filter(field => Object.hasOwn(review.changes, field)).map(field => (
+          <li key={field}>{labels[field]} · {current(row, field) ?? "미지정"} → {review.changes[field] ?? "미지정"}</li>
+        ))}</ul>
+      </li>)}
+    </ul> : <>
+      <p>빈 값으로 저장하면 지정을 해제합니다. 담당자는 표시용입니다.</p>
+      {fields.map(field => <div className="rm-assignment-field" key={field}>
+        {bulk && <label>
+          <input type="checkbox" checked={Object.hasOwn(draft, field)} onChange={event => {
+            const next = { ...draft };
+            if (event.currentTarget.checked) next[field] = "";
+            else delete next[field];
+            setDraft(next);
+          }} />
+          {labels[field]} 변경
+        </label>}
+        <label>{labels[field]}
+          <input type="text" data-testid={`edit-${field}`} value={draft[field] ?? ""}
+            disabled={bulk && !Object.hasOwn(draft, field)}
+            onChange={event => setDraft({ ...draft, [field]: event.currentTarget.value })} />
+        </label>
+      </div>)}
+      {invalid && <p role="alert">양끝 공백을 제외하고 최대 64자까지 입력하세요. 제어 문자는 사용할 수 없습니다.</p>}
+    </>}
+    <div className="rm-assignment-actions">
+      <button type="button" data-testid="cancel-changes" onClick={() => {
+        setDraft(null);
+        setReview(null);
+        requestAnimationFrame(() => trigger.current?.focus());
+      }}>취소</button>
+      {review ? <button key="confirm" type="submit" data-testid="confirm-changes" disabled={checking}>변경 저장</button>
+        : <button key="review" type="submit" data-testid="review-changes"
+          disabled={checking || invalid || !Object.keys(changes).length}>변경 확인</button>}
+    </div>
+  </form>;
+}

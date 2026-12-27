@@ -87,7 +87,7 @@
 
 - 관리자(`admin`)는 모든 사업장을 읽고, 조회자(`viewer`)는 명시한 사업장만 읽는다.
 - 조회 권한은 원격 제어·입력·파일 전송 권한을 부여하지 않는다.
-- 미보고 OS·버전은 `unknown`·미보고로 표시한다. 그룹과 설치 예정은 이 단계에서 빈 목록·0이다.
+- 미보고 OS·버전은 `unknown`·미보고로 표시한다. 그룹은 조회 가능한 사업장에서 현재 쓰는 분류를 반환한다. 설치 예정은 0이다.
 
 ### 3.2 보고 도구 설정
 
@@ -164,6 +164,24 @@ python3 integration/management/tests/acceptance/check.py --config "$TEST_DIR/ser
 ```
 
 - 보고 도구, 서버, 시험 IdP는 Ctrl-C 또는 SIGTERM으로 중지한다. 보고 도구가 종료되면 전송이 멈춘다.
+
+### 기기 분류 인수 시험
+
+위 절차로 생성한 시험 디렉터리에서 기존 IdP와 UI 빌드를 사용한다. 기본 서버를 중지한 뒤 분류 시험 전용 설정을 생성하고, 같은 포트에 해당 설정으로 서버를 시작한다. 분류 시험 설정은 서울에 pc3를 추가하고 새 SQLite 파일을 사용한다.
+
+```sh
+python3 integration/management/tests/acceptance/fleet.py --config "$TEST_DIR/server.json" --prepare
+node integration/management/server.mjs "$TEST_DIR/server-fleet.json"
+```
+
+서버가 기동하면 별도 터미널에서 실행한다.
+
+```sh
+python3 integration/management/tests/acceptance/fleet.py --config "$TEST_DIR/server-fleet.json" --chrome
+node --test integration/management/registry.test.mjs integration/management/server.test.mjs
+```
+
+Chrome 시험은 관리자 브라우저 세션 두 개와 조회자 세션 하나로 단일·일괄 편집, 다른 사업장과 조회자 쓰기 차단, 검색·그룹 필터·상세 이력, 오래된 일괄 요청의 원자성을 확인한다. Node 시험은 재기동·사업장 이동·재등록 시 SQLite 분류와 이력의 결속도 확인한다.
 
 ## 5. 운영자 결정과 한계
 

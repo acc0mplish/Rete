@@ -247,8 +247,8 @@ function ClientList(props: ManagementHomeProps) {
         <div className="rm-list-filters" role="group" aria-label="클라이언트 검색 조건">
           <label className="rm-list-search">
             <Icon name="search" />
-            <input type="search" data-testid="search" aria-label="이름, 별칭, 담당자, 버전 검색"
-              placeholder="이름, 별칭, 담당자, 버전 검색" value={draft}
+            <input type="search" data-testid="search" aria-label="이름, 별칭, 그룹, 담당자, 버전 검색"
+              placeholder="이름, 별칭, 그룹, 담당자, 버전 검색" value={draft}
               onCompositionStart={() => { composing.current = true; }}
               onCompositionEnd={event => {
                 composing.current = false;
@@ -265,7 +265,8 @@ function ClientList(props: ManagementHomeProps) {
           <select aria-label="그룹" value={filters.group ?? ""}
             onChange={event => onFiltersChange({ ...filters, group: event.currentTarget.value || null })}>
             <option value="">모든 그룹</option>
-            {groups.map(group => <option key={group.id} value={group.id}>{group.label}</option>)}
+            {groups.map(group => <option key={group.id} value={group.id}>{group.label}{filters.site === null && groups.some(other => other.id !== group.id && other.label === group.label)
+              ? ` · ${scope.sites.find(site => site.id === group.siteId)?.label ?? group.siteId}` : ""}</option>)}
           </select>
           <select aria-label="OS" value={filters.os ?? ""} onChange={event => {
             const os = scope.os.find(option => option.id === event.currentTarget.value);
@@ -298,6 +299,7 @@ function ClientList(props: ManagementHomeProps) {
             {selectedCount > 0 && <span>현재 페이지에서 {numbers.format(selectedCount)}대 선택</span>}
             {page.kind === "ready" && page.refreshing && <span>갱신 중</span>}
           </div>
+          {props.assignmentEditor}
           {data.items.length > 0 ? <DeviceTable {...props} data={data} /> : (
             <div className="rm-list-message">
               <strong>{filtering ? "조건에 맞는 클라이언트가 없습니다" : "등록된 클라이언트가 없습니다"}</strong>

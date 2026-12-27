@@ -71,6 +71,7 @@ export interface DeviceRow {
   readonly id: DeviceId;
   readonly name: string;
   readonly alias: string | null;
+  readonly editVersion?: string;
   readonly site: Option;
   readonly group: GroupOption | null;
   readonly owner: string | null;
@@ -204,7 +205,18 @@ export interface ScopedInventoryRequest extends InventoryRequest {
   readonly scopeRevision: ScopeRevision;
 }
 
+export type AssignmentField = "alias" | "group" | "owner";
+export interface Assignment {
+  readonly targets: readonly { readonly id: DeviceId; readonly editVersion: string }[];
+  readonly changes: Readonly<Partial<Record<AssignmentField, string | null>>>;
+}
+export type AssignmentResult =
+  | { readonly updated: number }
+  | { readonly status: number };
+export type Assign = (body: Assignment, scopeRevision: ScopeRevision) => Promise<AssignmentResult>;
+
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
+  readonly assign?: Assign;
   getSession(request: Request): Promise<InventoryResult<ManagementSession>>;
   listClients(query: ClientQuery, request: Request & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<ClientPage>>;
   getDevice(id: DeviceId, request: Request & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<{
@@ -246,6 +258,7 @@ export interface PageSelection {
  * W3 emits search changes after IME composition. W2 resets the page and fetches.
  */
 export interface ManagementHomeProps {
+  readonly assignmentEditor?: import("react").ReactNode;
   readonly filters: ClientFilters;
   readonly scope: ScopeOptions;
   readonly page: LoadState<ClientPage>;
@@ -261,6 +274,7 @@ export interface ManagementHomeProps {
 }
 
 export interface DeviceDetailProps {
+  readonly assignmentEditor?: import("react").ReactNode;
   readonly id: DeviceId;
   readonly detail: LoadState<DeviceRecord>;
   readonly layout: "panel" | "page";
