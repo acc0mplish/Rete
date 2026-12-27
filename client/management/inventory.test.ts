@@ -44,6 +44,39 @@ test("live reads use management URLs, encoded query parameters, and scoped heade
   }
 });
 
+for (const status of [401, 403, 200, 500]) {
+  test(`GET body abort after HTTP ${status} headers preserves authorization failures only`, async t => {
+    const controller = new AbortController();
+    const response = new Response(null, { status });
+    t.mock.method(response, "json", async () => {
+      controller.abort();
+      throw controller.signal.reason;
+    });
+    t.mock.method(globalThis, "fetch", async () => response);
+    const result = inventory.getSession({ signal: controller.signal });
+    if (status === 401) {
+      assert.deepEqual(await result, { ok: false, error: { status, code: "unauthenticated" } });
+    } else if (status === 403) {
+      assert.deepEqual(await result, forbidden);
+    } else {
+      await assert.rejects(result, { name: "AbortError" });
+    }
+  });
+}
+
+test("GET preserves no-membership when abort races with a readable 403 body", async t => {
+  const controller = new AbortController();
+  const response = new Response(null, { status: 403 });
+  t.mock.method(response, "json", async () => {
+    controller.abort();
+    return { code: "no-membership" };
+  });
+  t.mock.method(globalThis, "fetch", async () => response);
+  assert.deepEqual(await inventory.getSession({ signal: controller.signal }), {
+    ok: false, error: { status: 403, code: "no-membership" },
+  });
+});
+
 test("live reads normalize HTTP, malformed JSON, and network errors while preserving abort", async t => {
   let response: Response;
   const fetch = t.mock.method(globalThis, "fetch", async () => response);

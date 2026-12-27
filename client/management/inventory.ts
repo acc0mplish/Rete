@@ -30,7 +30,8 @@ async function get<T>(path: string, signal?: AbortSignal, revision?: ScopeRevisi
     const response = await fetch(API + path, { ...REQUEST_OPTIONS, headers, signal });
     if (!response.ok) {
       const body = await response.json().catch(() => null);
-      signal?.throwIfAborted();
+      // The caller checks whether a known authorization failure still applies to its session.
+      if (response.status !== 401 && response.status !== 403) signal?.throwIfAborted();
       return { ok: false, error: responseError(response.status, body?.code) };
     }
     const data = await response.json() as T;
