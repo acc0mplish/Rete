@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check PRD-21 against a fresh setup.py fixture with HTTPS and OIDC running."""
+"""Check PRD-21 and PRD-59 against a fresh setup.py fixture with HTTPS and OIDC running."""
 
 import argparse
 import json
@@ -139,6 +139,61 @@ def check_preflight(admin, viewer, config, reporter, fixture, expect):
         require("preflight" not in device, "Legacy report did not clear preflight")
         check_history(device, [*accepted, legacy])
     expect(open_checks(viewer, expect)).to_have_count(0)
+    check_comparison(admin, viewer, reporter, legacy["sequence"] + 1, expect)
+
+
+def check_comparison(admin, viewer, reporter, baseline, expect):
+    os_name, evidence, _, _ = PLATFORMS[2]
+    report = {"os": os_name, "version": "1.0.5", "preflight": evidence}
+    send_report(reporter, {**report, "sequence": baseline})
+    expect(open_checks(viewer, expect)).to_be_visible()
+    for name in ("baseline", "recheck", "clear", "comparison", "change"):
+        expect(viewer.get_by_test_id(f"preflight-{name}")).to_have_count(0)
+
+    checks = open_checks(admin, expect)
+    expect(checks).to_be_visible()
+    start = admin.get_by_test_id("preflight-baseline")
+    recheck = admin.get_by_test_id("preflight-recheck")
+    clear = admin.get_by_test_id("preflight-clear")
+    comparison = admin.get_by_test_id("preflight-comparison")
+    changes = admin.get_by_test_id("preflight-change")
+
+    def expect_controls(active):
+        expect(start).to_have_count(0 if active else 1)
+        for locator in (recheck, clear, comparison):
+            expect(locator).to_have_count(1 if active else 0)
+
+    expect_controls(False)
+    start.click()
+    expect(comparison).to_have_attribute("data-state", "waiting")
+    # Keep the same detail mounted so duplicate sibling keys cannot hide behind a reload.
+    for offset, state in enumerate(("waiting", "same", "changed")):
+        sequence = baseline + offset
+        if offset:
+            current = evidence if state == "same" else {**evidence, "space": "enough"}
+            send_report(reporter, {**report, "sequence": sequence, "preflight": current})
+        with admin.expect_response("**/api/management/clients/pc1") as pending:
+            recheck.click()
+        response = pending.value
+        require(response.request.method == "GET" and response.status == 200
+                and response.json()["device"]["recentReports"][0]["sequence"] == sequence,
+                f"{state}: recheck did not fetch report {sequence}")
+        expect(recheck).to_be_enabled()
+        expect_controls(True)
+        expect(comparison).to_be_visible()
+        expect(comparison).to_have_attribute("data-state", state)
+        expect(comparison.locator("dd span")).to_have_text(
+            [f"보고 순번 {baseline}", f"보고 순번 {sequence}"]
+        )
+        expect(changes).to_have_count(1 if state == "changed" else 0)
+
+    expect(changes).to_have_attribute("data-field", "space")
+    expect(changes.locator("dd")).to_have_text(["미확인", "충족"])
+    expect(checks.get_by_test_id("preflight-space")).to_contain_text("충족")
+    clear.click()
+    expect_controls(False)
+    expect(changes).to_have_count(0)
+    expect(start).to_be_enabled()
 
 
 def main():
@@ -165,7 +220,8 @@ def main():
             check_preflight(admin, viewer, config, reporter, path.parent, expect)
         finally:
             browser.close()
-    print("PASS PRD-21 platform checks, mTLS rejection, legacy reports, OIDC scope and 390px layout")
+    print("PASS PRD-21 platform checks, mTLS rejection, legacy reports, OIDC scope and 390px layout, "
+          "PRD-59 preflight comparison")
 
 
 if __name__ == "__main__":

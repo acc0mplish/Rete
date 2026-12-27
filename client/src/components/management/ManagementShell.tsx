@@ -768,6 +768,7 @@ function ClientWorkspace({
       />
     </div>
     {id !== null && <DetailOverlay key={id} id={id} detail={displayedDetail} assignmentEditor={<>{feedback}{detailEditor}</>}
+      canComparePreflight={preflightAvailable && !checking}
       assignmentReceipt={receipt} reportControl={<>{reportControl}{reportWatch}{reportWatchAudit}</>}
       onRetry={() => setDetailVersion(version => version + 1)}
       onClose={() => {
@@ -778,12 +779,13 @@ function ClientWorkspace({
   </>;
 }
 
-function DetailOverlay({ id, detail, assignmentEditor, assignmentReceipt, reportControl, onRetry, onClose }: {
+function DetailOverlay({ id, detail, assignmentEditor, assignmentReceipt, reportControl, canComparePreflight, onRetry, onClose }: {
   id: DeviceId;
   detail: LoadState<DeviceRecord>;
   assignmentEditor?: ReactNode;
   assignmentReceipt?: ReactNode;
   reportControl?: ReactNode;
+  canComparePreflight: boolean;
   onRetry: () => void;
   onClose: () => void;
 }) {
@@ -841,7 +843,7 @@ function DetailOverlay({ id, detail, assignmentEditor, assignmentReceipt, report
     <dialog ref={modal} className="rete-ms-detail" aria-label="클라이언트 상세">
       <div className="rete-ms-detail-content">
         <DeviceDetail id={id} detail={detail} assignmentEditor={assignmentEditor} assignmentReceipt={assignmentReceipt}
-          layout={compact ? "page" : "panel"}
+          layout={compact ? "page" : "panel"} canComparePreflight={canComparePreflight}
           onRetry={onRetry} onClose={onClose} onRegisterHeading={registerHeading} />
         {reportControl}
       </div>

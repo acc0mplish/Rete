@@ -4,6 +4,7 @@ import { OS_LABELS, REPORT_STATE_LABELS, VERSION_STATE_LABELS } from "./contract
 import type { DeviceDetailProps, DeviceRecord, InventoryError, Observation, RecentReport, ReportedFeatureStatus } from "./contracts.ts";
 import { InstallationEvidence } from "./InstallationEvidence.tsx";
 import { PlatformChecks } from "./PlatformChecks.tsx";
+import { PreflightCompare } from "./PreflightCompare.tsx";
 import { PolicyEvidencePanel } from "./PolicyEvidencePanel.tsx";
 import { ReportRecoveryEvidence } from "./ReportRecoveryEvidence.tsx";
 import { formatDeviceTags } from "./tags.ts";
@@ -193,7 +194,7 @@ function RecentReports({ reports, device }: { reports: readonly RecentReport[]; 
 }
 
 export function DeviceDetail({
-  id, detail, layout, onClose, onRetry, onRegisterHeading, assignmentEditor, assignmentReceipt,
+  id, detail, layout, onClose, onRetry, onRegisterHeading, assignmentEditor, assignmentReceipt, canComparePreflight,
 }: DeviceDetailProps) {
   const reportHeading = createRef<HTMLHeadingElement>();
   const versionHeading = createRef<HTMLHeadingElement>();
@@ -334,6 +335,9 @@ export function DeviceDetail({
               <PlatformChecks os={device.os} preflight={device.preflight}
                 historical={historicalReport || reportUncertain || reportSuspended}
                 receivedAt={<Timestamp value={device.preflight.receivedAt} />} />
+            )}
+            {canComparePreflight && (
+              <PreflightCompare key={`preflight-compare:${device.id}`} device={device} refreshing={refreshing} onRefresh={onRetry} />
             )}
 
             {device.versionTarget && (

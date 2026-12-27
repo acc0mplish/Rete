@@ -1,0 +1,30 @@
+.mgmt-detail .mgmt-preflight-compare__actions {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--klic-component-field-spacing-internal);
+}
+
+.mgmt-detail .mgmt-preflight-compare__actions button:disabled {
+  background: var(--klic-component-block-color-soft);
+  color: var(--klic-component-block-color-muted);
+  cursor: default;
+}
+
+.mgmt-detail .mgmt-preflight-compare__changes {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  list-style: none;
+  margin: var(--klic-component-field-spacing-internal) 0 0;
+  padding: 0;
+}
+
+.mgmt-detail .mgmt-preflight-compare__changes li {
+  min-width: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+}
+
+.mgmt-detail .mgmt-preflight-compare dd {
+  overflow-wrap: anywhere;
+}

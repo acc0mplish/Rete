@@ -947,6 +947,7 @@ export interface ManagementHomeProps {
 }
 
 export interface DeviceDetailProps {
+  readonly canComparePreflight?: boolean;
   readonly assignmentEditor?: import("react").ReactNode;
   readonly assignmentReceipt?: import("react").ReactNode;
   readonly id: DeviceId;
