@@ -110,6 +110,10 @@
   align-items: baseline;
 }
 
+.mgmt-detail .mgmt-detail__body .mgmt-detail__feature-guidance {
+  margin-top: var(--klic-component-field-spacing-internal);
+}
+
 .mgmt-detail .mgmt-detail__fields code {
   font-size: var(--klic-component-block-typography-label-font-size);
 }

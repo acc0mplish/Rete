@@ -1,3 +1,10 @@
+export type ReportedFeatureStatus =
+  | "available"
+  | "not-included"
+  | "policy-blocked"
+  | "permission-required"
+  | "not-applicable";
+
 export const CONTRACT_VERSION = 1;
 export const DEFAULT_PAGE_SIZE = 50;
 export const MAX_PAGE_SIZE = 100;
@@ -115,7 +122,12 @@ export interface DeviceRecord extends DeviceRow {
    */
   readonly collectionOutage: CollectionOutage | null;
   readonly profile: Observation<string>;
-  readonly capabilities: readonly { readonly id: string; readonly label: string; readonly available: Observation<boolean> }[];
+  readonly capabilities: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly available: Observation<boolean>;
+    readonly reportedStatus?: ReportedFeatureStatus;
+  }[];
   readonly lastError: Observation<{ readonly message: string; readonly nextStep: string } | null>;
   readonly history: Observation<readonly { readonly receivedAt: string; readonly summary: string }[]>;
   /** Accepted reports for the current binding, newest sequence first. */

@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import { OS_LABELS, REPORT_STATE_LABELS, VERSION_STATE_LABELS } from "./contracts.ts";
-import type { DeviceDetailProps, DeviceRecord, InventoryError, Observation, RecentReport } from "./contracts.ts";
+import type { DeviceDetailProps, DeviceRecord, InventoryError, Observation, RecentReport, ReportedFeatureStatus } from "./contracts.ts";
 import { formatDeviceTags } from "./tags.ts";
 import "./detail.css";
 
@@ -9,6 +9,14 @@ const missingLabels: Record<Extract<Observation<unknown>, { kind: "missing" }>["
   "not-collected": "미수집",
   unsupported: "지원 안 함",
   forbidden: "권한 부족",
+};
+
+const reportedFeatureLabels: Record<ReportedFeatureStatus, string> = {
+  available: "사용 가능으로 보고됨",
+  "not-included": "빌드 미포함",
+  "policy-blocked": "정책 차단",
+  "permission-required": "현장 권한 필요",
+  "not-applicable": "해당 없음",
 };
 
 const errorMessages: Record<InventoryError["code"], string> = {
@@ -40,15 +48,16 @@ function Timestamp({ value }: { value: string | null }) {
   return <time dateTime={value}>{timestampFormat.format(instant)} UTC</time>;
 }
 
-function ObservationValue<Value>({ observation, render }: {
+function ObservationValue<Value>({ observation, render, timestampLabel = "관측" }: {
   observation: Observation<Value>;
   render: (value: Value) => ReactNode;
+  timestampLabel?: string;
 }) {
   return (
     <>
       {observation.kind === "observed" ? render(observation.value) : missingLabels[observation.reason]}
       {observation.observedAt !== null && (
-        <small className="mgmt-detail__timestamp">관측 <Timestamp value={observation.observedAt} /></small>
+        <small className="mgmt-detail__timestamp">{timestampLabel} <Timestamp value={observation.observedAt} /></small>
       )}
     </>
   );
@@ -140,6 +149,7 @@ export function DeviceDetail({
   const reportAfterConfirmation = outage?.lastConfirmedAt != null && device?.lastReportAt != null
     && parseUtcTimestamp(device.lastReportAt) > parseUtcTimestamp(outage.lastConfirmedAt);
   const recentReports = device?.recentReports;
+  const hasReportedFeatures = device?.capabilities.some(capability => capability.reportedStatus !== undefined);
   const classificationHistory = recentReports !== undefined || Boolean(device?.editVersion);
   const history = device?.history;
   const showHistory = history && !(recentReports !== undefined && history.kind === "missing" && history.reason === "forbidden");
@@ -229,7 +239,8 @@ export function DeviceDetail({
                 <dt>운영체제</dt><dd>{OS_LABELS[device.os]}</dd>
                 <dt>보고 버전</dt><dd>{device.lastReportAt === null ? "기록 없음" : device.version}</dd>
                 <dt>프로필</dt>
-                <dd><ObservationValue observation={device.profile} render={value => value} /></dd>
+                <dd><ObservationValue observation={device.profile} render={value => value}
+                  timestampLabel={hasReportedFeatures ? "서버 수신 시각" : undefined} /></dd>
               </dl>
             </section>
 
@@ -269,20 +280,31 @@ export function DeviceDetail({
               ) : "보고된 오류 없음"} />
             </section>
 
-            <section className="mgmt-detail__section">
+            <section className="mgmt-detail__section" data-testid="reported-features">
               <h3>{pending && device.lastReportAt !== null ? "최신 수신 보고의 기능 상태" : historicalReport ? "이전 보고의 기능 상태" : "보고된 기능 상태"}</h3>
               {device.capabilities.length ? (
                 <dl className="mgmt-detail__fields">
                   {device.capabilities.map(capability => (
-                    <div className="mgmt-detail__capability" key={capability.id}>
+                    <div className="mgmt-detail__capability" key={capability.id} data-feature-id={capability.id}>
                       <dt>{capability.label}</dt>
                       <dd>
-                        <ObservationValue observation={capability.available} render={value => value ? "사용 가능으로 보고됨" : "사용 불가로 보고됨"} />
+                        <ObservationValue
+                          observation={capability.available}
+                          timestampLabel={capability.reportedStatus === undefined ? undefined : "서버 수신 시각"}
+                          render={value => capability.reportedStatus === undefined
+                            ? (value ? reportedFeatureLabels.available : "사용 불가로 보고됨")
+                            : reportedFeatureLabels[capability.reportedStatus]}
+                        />
                       </dd>
                     </div>
                   ))}
                 </dl>
               ) : <p className="mgmt-detail__muted">보고된 기능 없음</p>}
+              {hasReportedFeatures && (
+                <p className="mgmt-detail__muted mgmt-detail__feature-guidance">
+                  보고된 기능 상태는 기능 실행 승인과 무관합니다.
+                </p>
+              )}
             </section>
 
             {recentReports !== undefined && <RecentReports key={id} reports={recentReports} device={device} />}

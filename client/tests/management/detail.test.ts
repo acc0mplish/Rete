@@ -204,6 +204,40 @@ test("distinguishes missing observations from an observed absence of errors", ()
   assert.doesNotMatch(html, /보고 수집 장애/);
 });
 
+test("renders reported feature reasons and server receipt without granting execution approval", () => {
+  for (const [reportedStatus, label] of [
+    ["available", "사용 가능으로 보고됨"],
+    ["not-included", "빌드 미포함"],
+    ["policy-blocked", "정책 차단"],
+    ["permission-required", "현장 권한 필요"],
+    ["not-applicable", "해당 없음"],
+  ] as const) {
+    const isControllerHost = reportedStatus === "not-applicable";
+    const id = isControllerHost ? "core.host" : "terminal";
+    const profile = isControllerHost ? "controller" : "agent";
+    const html = render({ detail: { kind: "ready", refreshing: false, data: {
+      ...device,
+      reportState: "normal",
+      collectionOutage: null,
+      profile: { kind: "observed", value: profile, observedAt },
+      capabilities: [{
+        id,
+        label: isControllerHost ? "호스트 기능" : "터미널",
+        available: { kind: "observed", value: reportedStatus === "available", observedAt },
+        reportedStatus,
+      }],
+    } } });
+
+    const section = html.match(/data-testid="reported-features"[^>]*>(.*?)<\/section>/)?.[1] ?? "";
+    assert.ok(html.includes(`<dt>프로필</dt><dd>${profile}<small`));
+    assert.ok(section.includes(`data-feature-id="${id}"`));
+    assert.ok(section.includes(`<dd>${label}<small`));
+    assert.match(section, /서버 수신 시각 <time dateTime="2026-12-27T00:00:00Z"/i);
+    assert.match(section, /보고된 기능 상태는 기능 실행 승인과 무관합니다/);
+    assert.doesNotMatch(section, /<button|warning|role="alert"/);
+  }
+});
+
 const recentReports = [
   { sequence: 8, receivedAt: "2026-12-27T00:08:00Z", os: "linux", version: "report-" + "x".repeat(121) },
   { sequence: 6, receivedAt: "2026-12-27T00:06:00Z", os: "macos", version: "report-second" },
