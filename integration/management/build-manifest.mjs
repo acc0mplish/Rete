@@ -1,8 +1,8 @@
 import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
 import { basename, isAbsolute } from 'node:path';
+import { validDesktopBuild } from './registry/validation.mjs';
 
-const maxBytes = 1024 * 1024;
 const profiles = new Set(['full', 'controller', 'agent']);
 const stringList = (value) =>
   Array.isArray(value) && value.every((item) => typeof item === 'string' && item.length > 0);
@@ -36,14 +36,32 @@ function projectBuild(manifest) {
 }
 
 export async function readFrontendBuild(path) {
-  if (typeof path !== 'string' || !isAbsolute(path) || basename(path) !== 'module-chunks.json') {
+  return projectBuild(await readManifest(path, 'module-chunks.json', 1024 * 1024,
+    'Invalid frontend build manifest file'));
+}
+
+export async function readDesktopBuild(path, os) {
+  let build;
+  try {
+    build = await readManifest(path, 'desktop-build.json', 4096, 'Invalid desktop build manifest file');
+  } catch {
+    throw new Error('Invalid desktop build manifest file');
+  }
+  if (!validDesktopBuild(build) || build.os !== os) throw new Error('Invalid desktop build manifest');
+  return Object.freeze(build);
+}
+
+async function readManifest(path, name, maxBytes, fileError) {
+  if (typeof path !== 'string' || !isAbsolute(path) || basename(path) !== name) {
     throw new Error('Invalid reporter configuration');
   }
-  if (!(await lstat(path)).isFile()) throw new Error('Invalid frontend build manifest file');
+  const entry = await lstat(path, { bigint: true });
+  if (!entry.isFile()) throw new Error(fileError);
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const info = await file.stat();
-    if (!info.isFile() || info.size > maxBytes) throw new Error('Invalid frontend build manifest file');
+    const info = await file.stat({ bigint: true });
+    if (!info.isFile() || info.dev !== entry.dev || info.ino !== entry.ino ||
+        info.size > BigInt(maxBytes)) throw new Error(fileError);
     const buffer = Buffer.alloc(maxBytes + 1);
     let length = 0;
     while (length < buffer.length) {
@@ -51,8 +69,8 @@ export async function readFrontendBuild(path) {
       if (bytesRead === 0) break;
       length += bytesRead;
     }
-    if (length > maxBytes) throw new Error('Invalid frontend build manifest file');
-    return projectBuild(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, length))));
+    if (length > maxBytes) throw new Error(fileError);
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, length)));
   } finally {
     await file.close();
   }

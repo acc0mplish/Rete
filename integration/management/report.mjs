@@ -4,7 +4,7 @@ import { link, lstat, open, readFile, rename, unlink } from 'node:fs/promises';
 import { isAbsolute, dirname, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { readFrontendBuild } from './build-manifest.mjs';
+import { readDesktopBuild, readFrontendBuild } from './build-manifest.mjs';
 import { probePlatform, validatePreflightProbe } from './probe-platform.mjs';
 import { sendReport } from './report-ack.mjs';
 import { sendReadiness } from './report-readiness.mjs';
@@ -168,8 +168,13 @@ export async function runReporter(config, {
   const preflightProbe = Object.hasOwn(config, 'preflightProbe')
     ? await validatePreflightProbe(config.preflightProbe) : undefined;
   const hasFrontendManifest = Object.hasOwn(config, 'frontendManifest');
+  const hasDesktopManifest = Object.hasOwn(config, 'desktopManifest');
+  const hasFeatures = Object.hasOwn(config, 'features');
+  if (hasDesktopManifest && (hasFrontendManifest || hasFeatures)) {
+    throw new Error('Invalid reporter configuration');
+  }
   let features;
-  if (Object.hasOwn(config, 'features')) {
+  if (hasFeatures) {
     const configuredFeatures = config.features;
     if (hasFrontendManifest || !validFeatures(configuredFeatures)) throw new Error('Invalid reporter configuration');
     features = Object.freeze({
@@ -180,9 +185,10 @@ export async function runReporter(config, {
   const frontendBuild = hasFrontendManifest ? await readFrontendBuild(config.frontendManifest) : undefined;
   const os = platforms[process.platform];
   if (!os) throw new Error('Unsupported operating system');
+  const desktopBuild = hasDesktopManifest ? await readDesktopBuild(config.desktopManifest, os) : undefined;
   const [{ tls, fingerprint }, { version }, { DatabaseSync }] = await Promise.all([
     readReportCredentials(config),
-    readJson(new URL('../../client/package.json', import.meta.url)),
+    desktopBuild ?? readJson(new URL('../../client/package.json', import.meta.url)),
     import('node:sqlite'),
   ]);
   const binding = { id, generation, fingerprint };
@@ -198,6 +204,7 @@ export async function runReporter(config, {
         const body = { id, generation, sequence, os, version };
         if (features) body.features = features;
         if (frontendBuild) body.frontendBuild = frontendBuild;
+        if (desktopBuild) body.desktopBuild = desktopBuild;
         if (preflightProbe) body.preflight = await probePlatform(os, preflightProbe);
         if (signal.aborted) break;
         await send(url, tls, body, signal);

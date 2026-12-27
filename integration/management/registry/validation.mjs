@@ -64,17 +64,31 @@ function validFrontendBuild(value) {
     (value.profile !== 'agent' || !value.clipboard)
 }
 
+export function validDesktopBuild(value) {
+  return value !== null && typeof value === 'object' &&
+    [Object.prototype, null].includes(Object.getPrototypeOf(value)) &&
+    Reflect.ownKeys(value).length === 6 &&
+    ['schemaVersion', 'version', 'os', 'profile', 'terminalExcluded', 'microphoneExcluded']
+      .every(key => Object.hasOwn(value, key)) &&
+    value.schemaVersion === 1 && isVersion(value.version) &&
+    platforms.includes(value.os) && ['full', 'controller', 'agent'].includes(value.profile) &&
+    typeof value.terminalExcluded === 'boolean' && typeof value.microphoneExcluded === 'boolean'
+}
+
 export function validReportEvidence(body) {
   const hasFeatures = Object.hasOwn(body, 'features')
   const hasFrontendBuild = Object.hasOwn(body, 'frontendBuild')
+  const hasDesktopBuild = Object.hasOwn(body, 'desktopBuild')
   const hasPreflight = Object.hasOwn(body, 'preflight')
   const hasPolicyObservation = Object.hasOwn(body, 'policyObservation')
-  const extraFields = Number(hasFeatures) + Number(hasFrontendBuild) +
-    Number(hasPreflight) + Number(hasPolicyObservation)
-  return !(hasFeatures && hasFrontendBuild) &&
+  const buildFields = Number(hasFeatures) + Number(hasFrontendBuild) + Number(hasDesktopBuild)
+  const extraFields = buildFields + Number(hasPreflight) + Number(hasPolicyObservation)
+  return buildFields <= 1 &&
     Reflect.ownKeys(body).length === reportFields.length + extraFields &&
     (!hasFeatures || validFeatures(body.features)) &&
     (!hasFrontendBuild || validFrontendBuild(body.frontendBuild)) &&
+    (!hasDesktopBuild || (validDesktopBuild(body.desktopBuild) &&
+      body.desktopBuild.os === body.os && body.desktopBuild.version === body.version)) &&
     (!hasPreflight || validPreflight(body.os, body.preflight)) &&
     (!hasPolicyObservation || validPolicyObservation(body.policyObservation))
 }

@@ -7,6 +7,7 @@ import { reconcileBatchDevice } from './registry/batch-device.mjs'
 import { createBatchHistory, reconcileBatchHistory } from './registry/batch-history.mjs'
 import { createBatchWatch, reconcileBatchWatch } from './registry/batch-watch.mjs'
 import { createBulkPreflight, reportState } from './registry/bulk-preflight.mjs'
+import { createDesktopBuildStore, reconcileDesktopBuild } from './registry/desktop-build.mjs'
 import { createEnrollmentAudit, reconcileEnrollmentAudit } from './registry/enrollment-audit.mjs'
 import { createEnrollmentCode } from './registry/enrollment-code.mjs'
 import { createEnrollmentProof } from './registry/enrollment-proof.mjs'
@@ -155,6 +156,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcileGroupChanges(db)
     reconcileEnrollment(db, enrollmentBefore)
     reconcileFeatures(db)
+    reconcileDesktopBuild(db)
     reconcilePreflight(db)
     reconcileReceipts(db)
     reconcileReceiptAudit(db)
@@ -235,6 +237,7 @@ export function createRegistry(config) {
     const readReportWatchAudit = createReportWatchAudit(db, organization.id)
     const reportRecovery = createReportRecovery(db, outages)
     const features = createFeatureStore(db, devices)
+    const desktopBuilds = createDesktopBuildStore(db)
     const preflight = createPreflightStore(db)
     const readEnrollment = createEnrollmentReader(db)
     const readRetired = createRetiredReader(db)
@@ -411,7 +414,9 @@ export function createRegistry(config) {
           const row = deviceRow(approved, sites.get(approved.site), saved, asOf, outage, versionTargets)
           const recovery = admin && row.reportState === 'normal' && reportRecovery.read(saved, asOf)
           const missing = () => ({ kind: 'missing', reason: 'not-collected', observedAt: null })
-          const reportedFeatures = features.read(id, approved.site, approved.generation, saved.sequence)
+          const desktopBuild = desktopBuilds.read(id, approved.site, saved.generation, saved.sequence)
+          const reportedFeatures = desktopBuild ? undefined :
+            features.read(id, approved.site, approved.generation, saved.sequence)
           const reportedPreflight = preflight.read(id, approved.site, saved.generation, saved.sequence)
           return {
             scopeRevision: revision,
@@ -425,6 +430,7 @@ export function createRegistry(config) {
               history: assignments.history(id, asOf, admin),
               ...reports.recent(id, approved.site, saved.generation, admin),
               ...(reportedFeatures?.frontendBuild && { frontendBuild: reportedFeatures.frontendBuild }),
+              ...(desktopBuild && { desktopBuild }),
               ...(reportedPreflight && { preflight: reportedPreflight }),
               ...(recovery && { reportRecovery: recovery }),
               ...(includePolicy === true && {
@@ -550,6 +556,8 @@ export function createRegistry(config) {
           reports.write(binding, body.sequence, receivedAt, body.os, body.version, reportedFeatures?.modules)
           features.write(binding, body.sequence, reportedFeatures,
             Object.hasOwn(body, 'frontendBuild') ? body.frontendBuild : undefined)
+          desktopBuilds.write(binding, body.sequence,
+            Object.hasOwn(body, 'desktopBuild') ? body.desktopBuild : undefined)
           preflight.write(binding, body.sequence, Object.hasOwn(body, 'preflight') ? body.preflight : undefined)
           policyObservations.write(binding, body.sequence,
             Object.hasOwn(body, 'policyObservation') ? body.policyObservation : undefined)

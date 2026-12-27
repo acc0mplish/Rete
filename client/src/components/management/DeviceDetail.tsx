@@ -412,6 +412,7 @@ export function DeviceDetail({
             )}
 
             <InstallationEvidence
+              desktopBuild={device.desktopBuild}
               frontendBuild={device.frontendBuild}
               enrollment={device.enrollment}
               Timestamp={Timestamp}

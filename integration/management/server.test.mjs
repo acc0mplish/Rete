@@ -146,11 +146,15 @@ test('report body validation enforces the schema and caps chunked input', async 
   const featuredReport = { ...report, features };
   assert.deepEqual(await parse(Buffer.from(JSON.stringify(featuredReport))), featuredReport);
   const frontendBuild = { profile: 'full', terminal: true, clipboard: true };
+  const desktopBuild = {
+    schemaVersion: 1, version: report.version, os: report.os, profile: 'agent',
+    terminalExcluded: false, microphoneExcluded: true,
+  };
   const preflight = {
     arch: 'arm64', requiredMiB: 256, space: 'enough',
     session: 'wayland', capture: 'approval-required', input: 'unknown',
   };
-  for (const body of [report, featuredReport, { ...report, frontendBuild }]) {
+  for (const body of [report, featuredReport, { ...report, frontendBuild }, { ...report, desktopBuild }]) {
     const checkedReport = {
       ...body, preflight,
       policyObservation: {
@@ -172,6 +176,10 @@ test('report body validation enforces the schema and caps chunked input', async 
     { ...featuredReport, ip: 'private' }, { ...featuredReport, version: undefined },
     { ...featuredReport, frontendBuild }, { ...report, frontendBuild: null },
     { ...featuredReport, frontendBuild, preflight },
+    { ...featuredReport, desktopBuild }, { ...report, frontendBuild, desktopBuild },
+    { ...report, desktopBuild: { ...desktopBuild, os: 'windows' } },
+    { ...report, desktopBuild: { ...desktopBuild, version: '1.0.1' } },
+    { ...report, desktopBuild: { ...desktopBuild, extra: true } },
     { ...report, os: 'windows', preflight },
     { ...report, preflight: { ...preflight, session: 'x11' } },
     { ...report, preflight: { ...preflight, path: '/private' } },

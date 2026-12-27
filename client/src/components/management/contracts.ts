@@ -141,6 +141,16 @@ export interface FrontendBuild {
   readonly receivedAt: string;
 }
 
+export interface DesktopBuild {
+  readonly schemaVersion: 1;
+  readonly version: string;
+  readonly os: Os;
+  readonly profile: "full" | "controller" | "agent";
+  readonly terminalExcluded: boolean;
+  readonly microphoneExcluded: boolean;
+  readonly receivedAt: string;
+}
+
 export interface EnrollmentEvent {
   readonly kind: "registered" | "moved" | "replaced" | "retired" | "reactivated" | "baseline";
   readonly generation: number;
@@ -463,6 +473,7 @@ export interface DeviceRecord extends DeviceRow {
   readonly recentReports?: readonly RecentReport[];
   readonly featureHistory?: readonly FeatureHistoryEntry[];
   readonly frontendBuild?: FrontendBuild;
+  readonly desktopBuild?: DesktopBuild;
   readonly preflight?: PlatformPreflight;
   readonly enrollment?: EnrollmentHistory;
 }

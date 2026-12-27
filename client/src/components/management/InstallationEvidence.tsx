@@ -1,6 +1,7 @@
 import { useId } from "react";
 import type { ComponentType } from "react";
-import type { EnrollmentEvent, EnrollmentHistory, FrontendBuild } from "./contracts.ts";
+import type { DesktopBuild, EnrollmentEvent, EnrollmentHistory, FrontendBuild } from "./contracts.ts";
+import { OS_LABELS } from "./contracts.ts";
 
 const eventLabels: Record<EnrollmentEvent["kind"], string> = {
   registered: "최초 등록",
@@ -11,16 +12,42 @@ const eventLabels: Record<EnrollmentEvent["kind"], string> = {
   baseline: "기존 등록 확인",
 };
 
-export function InstallationEvidence({ frontendBuild, enrollment, Timestamp }: {
+export function InstallationEvidence({ desktopBuild, frontendBuild, enrollment, Timestamp }: {
+  desktopBuild?: DesktopBuild;
   frontendBuild?: FrontendBuild;
   enrollment?: EnrollmentHistory;
   Timestamp: ComponentType<{ value: string }>;
 }) {
   const buildHeadingId = useId();
+  const desktopHeadingId = useId();
   const enrollmentHeadingId = useId();
 
   return (
     <>
+      {desktopBuild && (
+        <section className="mgmt-detail__section mgmt-detail__desktop-build"
+          data-testid="desktop-build" aria-labelledby={desktopHeadingId}>
+          <h3 id={desktopHeadingId}>데스크톱 빌드 근거</h3>
+          <dl className="mgmt-detail__fields">
+            <dt>바이너리 파일 버전</dt>
+            <dd>{desktopBuild.version}</dd>
+            <dt>대상 OS</dt>
+            <dd>{OS_LABELS[desktopBuild.os]}</dd>
+            <dt>빌드 프로필</dt>
+            <dd>{desktopBuild.profile}</dd>
+            <dt>터미널 제외 플래그</dt>
+            <dd>{desktopBuild.terminalExcluded ? "설정됨" : "설정 안 됨"}</dd>
+            <dt>마이크 제외 플래그</dt>
+            <dd>{desktopBuild.microphoneExcluded ? "설정됨" : "설정 안 됨"}</dd>
+            <dt>서버 수신 시각</dt>
+            <dd><Timestamp value={desktopBuild.receivedAt} /></dd>
+          </dl>
+          <p className="mgmt-detail__muted mgmt-detail__feature-guidance">
+            데스크톱 바이너리 파일에서 추출해 보고한 정보입니다. 제외 플래그가 설정되지 않아도 기능 포함을 보장하지 않습니다.
+            이 정보로 서명, 실행 상태, 설치본 동일성, 권한을 확인할 수 없습니다.
+          </p>
+        </section>
+      )}
       {frontendBuild && (
         <section className="mgmt-detail__section" data-testid="frontend-build" aria-labelledby={buildHeadingId}>
           <h3 id={buildHeadingId}>웹 프런트엔드 빌드</h3>

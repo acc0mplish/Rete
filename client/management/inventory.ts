@@ -18,6 +18,7 @@ import { validEnrollmentCodeStatus } from "./enrollmentCodeStatus.ts";
 import { validDetailReportControl, validReportControl } from "./reportControl.ts";
 import { validDetailReportRecovery } from "./reportRecovery.ts";
 import { validDetailFeatureHistory } from "./featureHistory.ts";
+import { validDetailDesktopBuild } from "./desktopBuild.ts";
 import { validReportWatch, validReportWatchOperationId, validReportWatchRevision } from "./reportWatch.ts";
 import { reportWatchAuditPath, validReportWatchAuditPage } from "./reportWatchAudit.ts";
 import { batchWatchMethods } from "./batchWatch.ts";
@@ -759,6 +760,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     if (device?.id !== id) return { ok: false, error: { status: 404, code: "not-found" } };
     return validDetailReportControl(device) && validDetailReportRecovery(device) &&
       validPolicyEvidence(device, includePolicy) && validDetailFeatureHistory(device) &&
+      validDetailDesktopBuild(device) &&
       (device.reportWatchSupported === undefined || device.reportWatchSupported === true)
       ? result
       : { ok: false, error: UNAVAILABLE };
