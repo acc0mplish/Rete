@@ -159,6 +159,31 @@ export interface RetiredPage {
   readonly nextCursor: string | null;
 }
 
+export type OnboardingStage = "planned" | "awaiting" | "suspended";
+
+export interface OnboardingQuery {
+  readonly q: string;
+  readonly site: string | null;
+  readonly stage: OnboardingStage | null;
+  readonly cursor: string | null;
+}
+
+export interface OnboardingItem {
+  readonly id: DeviceId;
+  readonly name: string;
+  readonly siteId: string;
+  readonly generation: number | null;
+  readonly stage: OnboardingStage;
+  readonly collectionOutage: boolean;
+}
+
+export interface OnboardingPage {
+  readonly scopeRevision: ScopeRevision;
+  readonly total: number;
+  readonly items: readonly OnboardingItem[];
+  readonly nextCursor: string | null;
+}
+
 export type PlatformPreflight = {
   readonly arch: "x64" | "arm64" | "other";
   readonly requiredMiB: number;
@@ -479,6 +504,9 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   listRetired?(query: RetiredQuery, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<InventoryResult<RetiredPage>>;
+  listOnboarding?(query: OnboardingQuery, request: LiveInventoryRequest & {
+    readonly scopeRevision: ScopeRevision;
+  }): Promise<InventoryResult<OnboardingPage>>;
   getSiteReview?(siteId: string, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<SiteReviewResult>;
@@ -572,6 +600,7 @@ export interface DeviceDetailProps {
 }
 
 export interface OrganizationViewProps {
+  readonly onboardingQueue?: import("react").ReactNode;
   readonly retiredInventory?: import("react").ReactNode;
   readonly receiptHistory?: import("react").ReactNode;
   readonly organization: LoadState<ManagementSession>;

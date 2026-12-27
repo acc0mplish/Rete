@@ -16,6 +16,7 @@ import { OrganizationView } from "./OrganizationView.tsx";
 import { PolicyPreviewPanel } from "./PolicyPreviewPanel.tsx";
 import { ReceiptHistory } from "./ReceiptHistory.tsx";
 import { ReportControlPanel } from "./ReportControlPanel.tsx";
+import { OnboardingQueue } from "./OnboardingQueue.tsx";
 import { RetiredInventory } from "./RetiredInventory.tsx";
 import { SelectedVersions } from "./SelectedVersions.tsx";
 import { FEATURE_UNAVAILABLE, REPORT_MODE_UNAVAILABLE, matchesFeaturePage, matchesReportModePage } from "./querySelection.ts";
@@ -312,6 +313,11 @@ function ConsoleSession({
                 receiptHistory={canReadHistory && <ReceiptHistory
                   key={JSON.stringify([sessionKey, refreshVersion])} inventory={inventory}
                   scopeRevision={account.scopeRevision} onAccessError={onSelectionAccessError} />}
+                onboardingQueue={!previewControls && account.principal.role === "admin" &&
+                  session.kind === "ready" && !session.refreshing && inventory.listOnboarding && (
+                    <OnboardingQueue key={JSON.stringify([sessionKey, refreshVersion])}
+                      inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
+                  )}
                 retiredInventory={!previewControls && account.principal.role === "admin" &&
                   session.kind === "ready" && !session.refreshing && (
                     <RetiredInventory key={sessionKey} inventory={inventory} session={account}
