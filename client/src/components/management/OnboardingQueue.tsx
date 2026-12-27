@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import type { DeviceId, InventoryError, ManagementSession, OnboardingStage } from "./contracts.ts";
+import type { DeviceId, InventoryError, ManagementSession, OnboardingCollection, OnboardingPage, OnboardingStage } from "./contracts.ts";
 import { EnrollmentReviewPanel } from "./EnrollmentReviewPanel.tsx";
 import { canReviewEnrollment, useOnboardingQueue } from "./useOnboardingQueue.ts";
 import type { OnboardingReader } from "./useOnboardingQueue.ts";
@@ -11,6 +11,31 @@ const STAGE_LABELS: Record<OnboardingStage, string> = {
   suspended: "보고 정지",
 };
 const STAGES: readonly OnboardingStage[] = ["planned", "awaiting", "suspended"];
+const COLLECTIONS: readonly OnboardingCollection[] = ["all", "outage", "unflagged"];
+const COLLECTION_LABELS: Record<OnboardingCollection, string> = {
+  all: "전체",
+  outage: "장애 지정",
+  unflagged: "장애 미지정",
+};
+
+export function OnboardingCountSummary({ page }: { readonly page: OnboardingPage | null }) {
+  const counts = page?.counts;
+  if (!counts) return null;
+  return (
+    <div className="onboarding-counts" data-testid="onboarding-counts">
+      <p>검색어·사업장 기준 집계입니다. 단계·수집 장애 조건 적용 전 전체 대수입니다.</p>
+      <p>장애 미지정은 정상 작동을 보증하지 않습니다.</p>
+      <ul className="onboarding-rows">
+        {STAGES.map(stage => (
+          <li key={stage} className="onboarding-row">
+            <strong>{STAGE_LABELS[stage]}</strong>
+            <div>{COLLECTION_LABELS.outage} {counts[stage].outage}대 · {COLLECTION_LABELS.unflagged} {counts[stage].unflagged}대</div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 interface OnboardingQueueProps {
   readonly inventory: OnboardingReader;
@@ -24,10 +49,12 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
   const [q, setQuery] = useState("");
   const [site, setSite] = useState("");
   const [stage, setStage] = useState<OnboardingStage | null>(null);
+  const [collection, setCollection] = useState<OnboardingCollection>("all");
   const { page, failure, filters, pageNumber, apply, reset, first, previous, next } =
     useOnboardingQueue(inventory, session, onAccessError);
   const sites = new Map(session.scope.sites.map(option => [option.id, option.label.trim() || option.id]));
-  const dirty = q !== filters.q || (site || null) !== filters.site || stage !== filters.stage;
+  const dirty = q !== filters.q || (site || null) !== filters.site || stage !== filters.stage ||
+    collection !== filters.collection;
   const expired = failure?.code === "cursor-expired";
 
   return (
@@ -35,7 +62,7 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
       <form className="onboarding-filters" onSubmit={event => {
         event.preventDefault();
         setSelection(null);
-        apply({ q, site: site || null, stage });
+        apply({ q, site: site || null, stage, collection });
       }}>
         <label>
           기기 ID
@@ -61,6 +88,16 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
             {STAGES.map(value => <option key={value} value={value}>{STAGE_LABELS[value]}</option>)}
           </select>
         </label>
+        <label>
+          수집 장애
+          <select value={collection} onChange={event => {
+            setSelection(null);
+            const value = event.currentTarget.value;
+            setCollection(COLLECTIONS.find(option => option === value) ?? "all");
+          }} data-testid="onboarding-collection">
+            {COLLECTIONS.map(value => <option key={value} value={value}>{COLLECTION_LABELS[value]}</option>)}
+          </select>
+        </label>
         <div className="onboarding-actions">
           <button className="org-button" type="submit" data-testid="onboarding-apply">적용</button>
           <button className="org-button" type="button" data-testid="onboarding-reset" onClick={() => {
@@ -68,6 +105,7 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
             setQuery("");
             setSite("");
             setStage(null);
+            setCollection("all");
             reset();
           }}>초기화</button>
         </div>
@@ -88,6 +126,8 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
         </p>
       )}
 
+      <OnboardingCountSummary page={dirty ? null : page} />
+
       {!dirty && page && page.items.length > 0 && (
         <ul className="onboarding-rows">
           {page.items.map(row => (
@@ -96,7 +136,7 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
               <div>기기 ID {row.id}</div>
               <div>사업장 {sites.get(row.siteId)}</div>
               <div>{STAGE_LABELS[row.stage]} · {row.generation === null ? "미등록" : `등록 ${row.generation}세대`}</div>
-              <div>수집 장애 {row.collectionOutage ? "있음" : "없음"}</div>
+              <div>{COLLECTION_LABELS[row.collectionOutage ? "outage" : "unflagged"]}</div>
               {canReviewEnrollment(inventory, session, row) && <>
                 <button type="button" className="org-button" data-testid="enrollment-toggle"
                   aria-expanded={selection === row.id} aria-controls={reviewContent + row.id}

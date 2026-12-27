@@ -11,6 +11,7 @@ import type * as OnboardingLoader from "../../src/components/management/useOnboa
 
 let vite: ViteDevServer | undefined;
 let OnboardingQueue: typeof OnboardingView.OnboardingQueue;
+let OnboardingCountSummary: typeof OnboardingView.OnboardingCountSummary;
 let scopeOnboardingPage: typeof OnboardingLoader.scopeOnboardingPage;
 
 before(async () => {
@@ -21,7 +22,7 @@ before(async () => {
     server: { middlewareMode: true, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
-  ({ OnboardingQueue } = await vite.ssrLoadModule("/src/components/management/OnboardingQueue.tsx"));
+  ({ OnboardingQueue, OnboardingCountSummary } = await vite.ssrLoadModule("/src/components/management/OnboardingQueue.tsx"));
   ({ scopeOnboardingPage } = await vite.ssrLoadModule("/src/components/management/useOnboardingQueue.ts"));
 });
 
@@ -88,4 +89,47 @@ test("onboarding validates empty pages and cursor consistency for 20 plus 1 rows
   assert.deepEqual(scopeOnboardingPage(empty, session, [null, "second"]), unavailable);
   assert.deepEqual(scopeOnboardingPage({ ...first, total: 41 }, session, [null, "second"]), unavailable);
   assert.deepEqual(scopeOnboardingPage({ ...last, nextCursor: "third" }, session, [null, "second"]), unavailable);
+});
+
+test("onboarding shows all count buckets even when the selected conditions return no rows", () => {
+  const empty = {
+    ...page, total: 0, items: [],
+    counts: {
+      planned: { outage: 0, unflagged: 2 },
+      awaiting: { outage: 3, unflagged: 4 },
+      suspended: { outage: 5, unflagged: 6 },
+    },
+  };
+  const html = renderToStaticMarkup(createElement(OnboardingCountSummary, { page: empty }));
+  assert.match(html, /data-testid="onboarding-counts"/);
+  assert.match(html, /검색어·사업장 기준.*단계·수집 장애 조건 적용 전/);
+  assert.match(html, /장애 미지정은 정상 작동을 보증하지 않습니다/);
+  assert.match(html, /설치 예정<\/strong><div>장애 지정 0대 · 장애 미지정 2대/);
+  assert.match(html, /첫 보고 대기<\/strong><div>장애 지정 3대 · 장애 미지정 4대/);
+  assert.match(html, /보고 정지<\/strong><div>장애 지정 5대 · 장애 미지정 6대/);
+  assert.equal(renderToStaticMarkup(createElement(OnboardingCountSummary, { page: null })), "");
+});
+
+test("onboarding validates three pages and keeps the summary when returning to an earlier page", () => {
+  const items = Array.from({ length: 41 }, (_, index) => ({ ...planned, id: `planned-${index}` }));
+  const counts = {
+    planned: { outage: 0, unflagged: 41 },
+    awaiting: { outage: 0, unflagged: 0 },
+    suspended: { outage: 0, unflagged: 0 },
+  };
+  const first = { ...page, total: 41, counts, items: items.slice(0, 20), nextCursor: "second" };
+  const second = { ...first, items: items.slice(20, 40), nextCursor: "third" };
+  const third = { ...first, items: items.slice(40), nextCursor: null };
+  const summary = renderToStaticMarkup(createElement(OnboardingCountSummary, { page: first }));
+  for (const [candidate, cursors] of [
+    [first, [null]],
+    [second, [null, "second"]],
+    [third, [null, "second", "third"]],
+    [second, [null, "second"]],
+  ] as const) {
+    assert.deepEqual(scopeOnboardingPage(candidate, session, cursors), { ok: true, data: candidate });
+    assert.equal(renderToStaticMarkup(createElement(OnboardingCountSummary, { page: candidate })), summary);
+  }
+  assert.deepEqual([first, second, third].flatMap(candidate => candidate.items), items);
+  assert.deepEqual(scopeOnboardingPage({ ...second, nextCursor: "second" }, session, [null, "second"]), unavailable);
 });

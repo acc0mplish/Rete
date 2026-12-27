@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare and check PRD-29 against a fresh local HTTPS/OIDC/mTLS fixture."""
+"""Prepare and check onboarding against a fresh local HTTPS/OIDC/mTLS fixture."""
 
 import argparse
 import json
@@ -79,10 +79,10 @@ def prepare(path, config):
     print("PASS prepared server-onboarding.json with 19 planned and two registered installations")
 
 
-def expected_item(asset, stage, generation):
+def expected_item(asset, stage, generation, *, collection_outage=False):
     return {
         "id": asset["id"], "name": asset["name"], "siteId": asset["site"],
-        "generation": generation, "stage": stage, "collectionOutage": False,
+        "generation": generation, "stage": stage, "collectionOutage": collection_outage,
     }
 
 
@@ -94,7 +94,7 @@ def check_width(page):
     }"""), "Onboarding view has horizontal overflow at 390px")
 
 
-def check_page(page, expect, revision, action, matching, *, offset=0, **filters):
+def check_page(page, expect, revision, action, matching, counts, *, offset=0, **filters):
     with page.expect_response(
         lambda response: response.request.method == "GET"
         and urlsplit(response.url)._replace(query="", fragment="").geturl() == ORIGIN + API + ONBOARDING
@@ -117,10 +117,13 @@ def check_page(page, expect, revision, action, matching, *, offset=0, **filters)
         isinstance(next_cursor, str) and 0 < len(next_cursor) <= 512
         if offset + len(visible) < len(matching) else next_cursor is None
     )
-    require(set(body) == {"scopeRevision", "total", "items", "nextCursor"}
+    require(set(body) == {"scopeRevision", "total", "items", "nextCursor", "counts"}
             and body["scopeRevision"] == revision and body["total"] == len(matching)
             and body["items"] == visible and valid_cursor,
             "Incorrect onboarding scope, total, rows or cursor")
+    require(body["counts"] == counts
+            and all(type(value) is int for group in body["counts"].values() for value in group.values()),
+            "Incorrect onboarding counts before stage, collection and paging")
 
     rows = page.get_by_test_id("onboarding-row")
     expect(rows).to_have_count(len(visible))
@@ -156,8 +159,18 @@ def check_admin(page, expect, config, reporter):
     page.get_by_test_id("nav-organization").click()
     toggle = page.get_by_test_id("onboarding-toggle")
 
-    def check(action, items, **filters):
-        check_page(page, expect, revision, action, items, **filters)
+    def check(action, items, *, collection="all", **filters):
+        counts = {
+            stage: {"outage": 0, "unflagged": 0} for stage in ("planned", "awaiting", "suspended")
+        }
+        for item in matching:
+            if filters.get("site", item["siteId"]) != item["siteId"]:
+                continue
+            if filters.get("q", "").lower() not in item["id"].lower():
+                continue
+            group = "outage" if item["collectionOutage"] else "unflagged"
+            counts[item["stage"]][group] += 1
+        check_page(page, expect, revision, action, items, counts, collection=collection, **filters)
 
     check(lambda: toggle.press("Enter"), matching)
     check(page.get_by_test_id("onboarding-next").click, matching, offset=20)
@@ -166,6 +179,7 @@ def check_admin(page, expect, config, reporter):
     search = page.get_by_test_id("onboarding-search")
     site = page.get_by_test_id("onboarding-site")
     stage = page.get_by_test_id("onboarding-stage")
+    collection = page.get_by_test_id("onboarding-collection")
     apply = page.get_by_test_id("onboarding-apply")
     reset = page.get_by_test_id("onboarding-reset")
     search.fill("PLANNED-01")
@@ -179,9 +193,12 @@ def check_admin(page, expect, config, reporter):
     check(apply.click, [], site="s2", stage="suspended")
     stage.select_option("")
     check(apply.click, [item for item in matching if item["siteId"] == "s2"], site="s2")
+    collection.select_option("outage")
+    check(apply.click, [], site="s2", collection="outage")
     check(reset.click, matching)
     for control in (search, site, stage):
         expect(control).to_have_value("")
+    expect(collection).to_have_value("all")
 
     toggle.click()
     expect(search).to_be_hidden()
@@ -189,7 +206,8 @@ def check_admin(page, expect, config, reporter):
     resumed = post_control(page, revision, "resume", suspended["revision"], 200)
     require(resumed["suspended"] is False, "Synthetic pc1 report resumption did not take effect")
     send_report(reporter, {"sequence": 1, "os": "linux", "version": "1.0.29"})
-    check(toggle.click, matching[1:])
+    matching = matching[1:]
+    check(toggle.click, matching)
     stage.select_option("awaiting")
     check(apply.click, [awaiting], stage="awaiting")
 
@@ -237,7 +255,7 @@ def check_browser(path, config, chrome):
             check_admin(browser.new_page(viewport=VIEWPORT), expect, config, reporter)
         finally:
             browser.close()
-    print("PASS PRD-29 onboarding pagination, filters, first report, access and 390px layout")
+    print("PASS onboarding pagination, filters, counts, first report, access and 390px layout")
 
 
 def main():

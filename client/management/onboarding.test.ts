@@ -13,6 +13,11 @@ const awaiting = { ...planned, id: "pc_02", generation: 1, stage: "awaiting", co
 const suspended = { ...awaiting, id: "pc_03", generation: 2, stage: "suspended" };
 const page = { scopeRevision: request.scopeRevision, total: 1, items: [planned], nextCursor: null };
 const unavailable = { ok: false, error: { status: 503, code: "unavailable" } };
+const counts = {
+  planned: { outage: 1, unflagged: 0 },
+  awaiting: { outage: 0, unflagged: 1 },
+  suspended: { outage: 0, unflagged: 1 },
+};
 
 test("onboarding requests encode filters and preserve scope and configured names", async t => {
   let body = { ...page, total: 21 };
@@ -84,19 +89,72 @@ test("onboarding validates totals and page boundaries for opaque cursors", async
   }
 });
 
+test("onboarding requires six valid counts only for explicit collection filters", async t => {
+  let body: unknown = { ...page, counts };
+  t.mock.method(globalThis, "fetch", async () => Response.json(body));
+  const filtered = { ...query, collection: "all" } as const;
+  assert.deepEqual(await inventory.listOnboarding!(query, request), unavailable);
+  assert.deepEqual(await inventory.listOnboarding!(filtered, request), { ok: true, data: body });
+  assert.deepEqual(await inventory.listOnboarding!({ ...filtered, collection: "outage" }, request),
+    { ok: true, data: body });
+
+  body = { ...page, counts, total: 0, items: [] };
+  assert.deepEqual(await inventory.listOnboarding!({ ...filtered, collection: "unflagged" }, request),
+    { ok: true, data: body });
+  body = { ...page, counts, total: 3, items: [planned, awaiting, suspended] };
+  assert.deepEqual(await inventory.listOnboarding!({ ...filtered, stage: null }, request),
+    { ok: true, data: body });
+
+  for (const invalid of [
+    undefined, null, { ...counts, retired: counts.planned },
+    { ...counts, suspended: undefined },
+    { ...counts, planned: { ...counts.planned, extra: 0 } },
+    { ...counts, planned: { outage: 0, unflagged: 1 } },
+    { ...counts, awaiting: { outage: Number.MAX_SAFE_INTEGER - 1, unflagged: 0 } },
+    ...[-1, 1.5, Number.MAX_SAFE_INTEGER + 1, "1"].map(outage =>
+      ({ ...counts, planned: { ...counts.planned, outage } })),
+  ]) {
+    body = { ...page, counts: invalid };
+    assert.deepEqual(await inventory.listOnboarding!(filtered, request), unavailable);
+  }
+  body = { ...page, counts: { ...counts, planned: { outage: 2, unflagged: 0 } } };
+  assert.deepEqual(await inventory.listOnboarding!(filtered, request), unavailable);
+  body = { ...page, counts: { ...counts, planned: { outage: 1, unflagged: 1 } } };
+  assert.deepEqual(await inventory.listOnboarding!({ ...filtered, collection: "unflagged" }, request),
+    unavailable);
+});
+
+test("onboarding validates the response against the query sent before caller mutation", async t => {
+  const filtered = { ...query, collection: "outage" as OnboardingQuery["collection"] };
+  const body = { ...page, counts };
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string) => {
+    await Promise.resolve();
+    filtered.collection = "unflagged";
+    filtered.q = "different";
+    return Response.json(body);
+  });
+  assert.deepEqual(await inventory.listOnboarding!(filtered, request), { ok: true, data: body });
+  assert.equal(new URL(fetch.mock.calls[0].arguments[0], "https://example.test").searchParams.get("collection"),
+    "outage");
+});
+
 test("onboarding preserves cursor errors and authorization failures after abort", async t => {
   let status = 400;
   let controller = new AbortController();
   t.mock.method(globalThis, "fetch", async () => {
-    if (status !== 400) controller.abort();
+    if (status === 400) return Response.json({ code: "cursor-expired" }, { status });
+    controller.abort();
     return Response.json({ code: "cursor-expired" }, { status });
   });
+  const readBody = t.mock.method(Response.prototype, "json");
   assert.deepEqual(await inventory.listOnboarding!({ ...query, cursor: "expired" }, request),
     { ok: false, error: { status: 400, code: "cursor-expired" } });
   for (const [failure, code] of [[401, "unauthenticated"], [403, "forbidden"]] as const) {
     status = failure;
     controller = new AbortController();
-    assert.deepEqual(await inventory.listOnboarding!(query, { ...request, signal: controller.signal }),
+    assert.deepEqual(await inventory.listOnboarding!({ ...query, collection: "all" },
+      { ...request, signal: controller.signal }),
       { ok: false, error: { status, code } });
   }
+  assert.equal(readBody.mock.callCount(), 1);
 });

@@ -11,7 +11,8 @@ export type OnboardingReader = Pick<Inventory,
   "listOnboarding" | "enrollmentReview" | "enrollmentProof" | "issueEnrollmentCode">;
 
 const ONBOARDING_PAGE_SIZE = 20;
-const EMPTY_FILTERS: Omit<OnboardingQuery, "cursor"> = { q: "", site: null, stage: null };
+type OnboardingFilters = Required<Omit<OnboardingQuery, "cursor">>;
+const EMPTY_FILTERS: OnboardingFilters = { q: "", site: null, stage: null, collection: "all" };
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
 export function scopeOnboardingPage(
@@ -62,7 +63,7 @@ export function useOnboardingQueue(
   const failure = state.kind === "error" ? state.error : null;
 
   const page = state.kind === "ready" && !state.refreshing ? state.data : null;
-  function apply(next: Omit<OnboardingQuery, "cursor">) {
+  function apply(next: OnboardingFilters) {
     setRequest(current => ({ filters: next, cursors: [null], version: current.version + 1 }));
   }
   function previous() {

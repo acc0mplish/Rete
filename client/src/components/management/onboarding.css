@@ -5,6 +5,7 @@
 
 .onboarding-list,
 .onboarding-filters,
+.onboarding-counts,
 .onboarding-rows,
 .onboarding-row {
   display: grid;
@@ -14,6 +15,10 @@
 
 .onboarding-list {
   margin-block-start: var(--klic-component-card-spacing-default);
+}
+
+.onboarding-counts > p {
+  margin: 0;
 }
 
 .onboarding-filters {

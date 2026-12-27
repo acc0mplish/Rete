@@ -94,10 +94,100 @@ test('revalidates administrator identity before parsing strict query parameters'
       'q=', 'site=', 'stage=', 'cursor=', 'q=a&q=a', 'site=s1&site=s2',
       'stage=planned&stage=awaiting', 'cursor=a&cursor=b', 'stage=Awaiting',
       'unknown=x', 'q=%C3%A9', 'q=x%0A', `q=${'a'.repeat(65)}`,
+      'collection=', 'collection=unknown', 'collection=All', 'collection=all&%63ollection=outage',
     ]) {
       assert.throws(() => read(registry, query), { status: 400, code: 'invalid-query' })
     }
   })
+})
+
+test('counts all six onboarding groups before stage, collection and paging', t => {
+  const assets = [...planned, { id: 'p_outage', name: 'Planned outage', site: 's2' }]
+  const fleet = [...devices, registered('suspended_1'), registered('suspended_2', 's2')]
+  fixture(t).run(registry => {
+    for (const device of fleet.slice(2)) {
+      registry.controlReport(admin, device.id, {
+        action: 'suspend', revision: registry.detail(admin, device.id).device.reportControl.revision,
+      })
+    }
+    const counts = {
+      planned: { outage: 1, unflagged: 19 },
+      awaiting: { outage: 1, unflagged: 1 },
+      suspended: { outage: 1, unflagged: 1 },
+    }
+    const all = read(registry, { collection: 'all' })
+    assert.equal(all.total, 24)
+    assert.equal(all.items.length, 20)
+    assert.deepEqual(all.counts, counts)
+    const next = read(registry, { collection: 'all', cursor: all.nextCursor })
+    assert.equal(next.total, 24)
+    assert.equal(next.items.length, 4)
+    assert.equal(next.nextCursor, null)
+    assert.deepEqual(next.counts, counts)
+    for (const [stage, groups] of Object.entries(counts)) {
+      for (const [collection, total] of Object.entries(groups)) {
+        const page = read(registry, { stage, collection })
+        assert.deepEqual(page.counts, counts)
+        assert.equal(page.total, total)
+        assert.equal(page.items.length, total)
+        for (const item of page.items) {
+          assert.equal(item.stage, stage)
+          assert.equal(item.collectionOutage, collection === 'outage')
+        }
+      }
+    }
+    const empty = read(registry, { collection: 'outage', stage: 'awaiting', q: 'P_', site: 's1' })
+    const zeros = {
+      planned: { outage: 0, unflagged: 0 },
+      awaiting: { outage: 0, unflagged: 0 },
+      suspended: { outage: 0, unflagged: 0 },
+    }
+    assert.deepEqual(empty.items, [])
+    assert.equal(empty.total, 0)
+    assert.deepEqual(empty.counts, { ...zeros, planned: { outage: 0, unflagged: 19 } })
+    assert.deepEqual(read(registry, { collection: 'all', site: 'missing' }).counts, zeros)
+    assert.throws(() => read(registry, { cursor: all.nextCursor }), expired)
+    assert.throws(() => read(registry, { collection: 'unflagged', cursor: all.nextCursor }), expired)
+    assert.throws(() => read(registry, { collection: 'all', cursor: read(registry).nextCursor }), expired)
+  }, { plannedAssets: assets, devices: fleet })
+})
+
+test('onboarding cursor detects selected binding and control changes but ignores rows outside q and site', t => {
+  const outsideQuery = registered('outside')
+  const outsideSite = registered('p_remote', 's2')
+  const selected = registered('p_registered')
+  const assets = [...planned, { id: 'p_extra', name: 'Extra', site: 's1' }]
+  const { run, sql } = fixture(t)
+  run(registry => {
+    const filters = { collection: 'all', q: 'p_', site: 's1' }
+    const page = read(registry, filters)
+    const next = { ...filters, cursor: page.nextCursor }
+    assert.ok(next.cursor)
+    assert.deepEqual(read(registry, next).items.map(item => item.id), [selected.id])
+
+    for (const device of [outsideQuery, outsideSite]) {
+      assert.deepEqual(registry.report(device.fingerprint, {
+        id: device.id, generation: 1, sequence: 1, os: 'linux', version: '1.0.0',
+      }), { accepted: true })
+      assert.deepEqual(read(registry, next).counts, page.counts)
+      assert.deepEqual(read(registry, next).items.map(item => item.id), [selected.id])
+    }
+
+    sql("UPDATE assignment SET binding = 'updated' WHERE id = 'p_registered'")
+    const rebound = read(registry, filters)
+    assert.deepEqual(rebound.counts, page.counts)
+    assert.throws(() => read(registry, next), expired)
+
+    for (const action of ['suspend', 'resume']) {
+      registry.controlReport(admin, selected.id, {
+        action, revision: registry.detail(admin, selected.id).device.reportControl.revision,
+      })
+    }
+    const resumed = read(registry, filters)
+    assert.deepEqual(resumed.counts, rebound.counts)
+    assert.deepEqual(resumed.items, rebound.items)
+    assert.throws(() => read(registry, { ...filters, cursor: rebound.nextCursor }), expired)
+  }, { plannedAssets: assets, devices: [selected, outsideQuery, outsideSite] })
 })
 
 test('binds cursors to principal, filters, signature and original five-minute lifetime', t => {
@@ -144,6 +234,14 @@ test('tracks suspension, resumption and first report independently of collection
     assert.throws(() => read(registry, { cursor: resumed }), expired)
     assert.equal(read(registry).total, 20)
     assert.equal(read(registry, { site: 's2' }).total, 0)
+    control('suspend')
+    const afterReport = read(registry, { collection: 'outage', stage: 'suspended' })
+    assert.equal(afterReport.total, 0)
+    assert.deepEqual(afterReport.counts, {
+      planned: { outage: 0, unflagged: 19 },
+      awaiting: { outage: 0, unflagged: 1 },
+      suspended: { outage: 0, unflagged: 0 },
+    })
   })
 })
 

@@ -104,6 +104,7 @@ function authorizedMember(auth, registry, req, admin = false) {
 }
 
 const ONBOARDING_STAGES = new Set(['planned', 'awaiting', 'suspended']);
+const ONBOARDING_COLLECTIONS = new Set(['all', 'outage', 'unflagged']);
 
 function validEnrollmentQuery(params, onboarding) {
   const seen = new Set();
@@ -111,6 +112,7 @@ function validEnrollmentQuery(params, onboarding) {
     if (!value || seen.has(key)) return false;
     if (key === 'q' ? !validId(value)
       : key === 'stage' ? !onboarding || !ONBOARDING_STAGES.has(value)
+      : key === 'collection' ? !onboarding || !ONBOARDING_COLLECTIONS.has(value)
       : key !== 'site' && key !== 'cursor') return false;
     seen.add(key);
   }
@@ -290,6 +292,12 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
       return json(res, 200, registry.enrollmentAudit(member, params));
     }
+    if (path === `${API}/onboarding` && req.method === 'GET') {
+      const member = authorizedMember(auth, registry, req, true);
+      if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
+      if (!validEnrollmentQuery(params, true)) return fail(res, 400, 'invalid-query');
+      return json(res, 200, registry.onboarding(member, params));
+    }
     if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
     if (AUTH_ROUTES.get(path) === req.method) {
       try {
@@ -305,11 +313,10 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     }
     if (req.method !== 'GET') return fail(res, 404, 'not-found');
     if (path === '/' || path.startsWith('/assets/')) return serveStatic(path, ui, res);
-    if (path === `${API}/retired` || path === `${API}/onboarding`) {
+    if (path === `${API}/retired`) {
       const member = authorizedMember(auth, registry, req, true);
-      const onboarding = path === `${API}/onboarding`;
-      if (!validEnrollmentQuery(params, onboarding)) return fail(res, 400, 'invalid-query');
-      return json(res, 200, onboarding ? registry.onboarding(member, params) : registry.retired(member, params));
+      if (!validEnrollmentQuery(params, false)) return fail(res, 400, 'invalid-query');
+      return json(res, 200, registry.retired(member, params));
     }
     if (path === RECEIPTS) {
       const member = authorizedMember(auth, registry, req, true);

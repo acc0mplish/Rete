@@ -519,7 +519,7 @@ test('retired HTTPS route forwards only valid queries from scoped administrators
     expectError(await read('', 'admin', revision), 403, 'forbidden');
   }
   for (const invalid of [
-    'q=', 'q=abc&%71=def', 'site=', 'site=a&site=b', 'q=%C3%A9',
+    'q=', 'q=abc&%71=def', 'site=', 'site=a&site=b', 'q=%C3%A9', 'collection=all',
     `q=${'x'.repeat(65)}`, 'cursor=', 'cursor=a&cursor=b', 'limit=20',
   ]) {
     expectError(await read('?' + invalid, 'admin'), 400, 'invalid-query');
@@ -560,7 +560,7 @@ test('onboarding HTTPS route authorizes before forwarding validated filters', as
     }),
   });
   t.after(() => server.close());
-  const read = (query, cookie = 'admin', revision = 'revision', extraHeaders = {}) => exchange({
+  const read = (query, cookie = 'admin', revision = 'revision', extraHeaders = {}, body) => exchange({
     port: browserPort, ca, servername: 'console.localhost', method: 'GET',
     path: `${API}/onboarding${query}`,
     headers: {
@@ -568,7 +568,7 @@ test('onboarding HTTPS route authorizes before forwarding validated filters', as
       ...(revision !== null && { 'X-Rete-Scope-Revision': revision }),
       ...extraHeaders,
     },
-  });
+  }, body);
   expectError(await read('?stage=', 'anonymous'), 401, 'unauthenticated');
   expectError(await read('?stage=', 'viewer'), 403, 'forbidden');
   expectError(await read('?stage=', 'admin', 'revision', { Authorization: `Bearer ${'a'.repeat(64)}` }),
@@ -580,9 +580,17 @@ test('onboarding HTTPS route authorizes before forwarding validated filters', as
     '?stage=', '?stage=unknown', '?stage=Planned', '?stage=planned&%73tage=awaiting',
     '?q=', '?q=%C3%A9', `?q=${'x'.repeat(65)}`, '?q=pc1&q=pc2',
     '?site=', '?site=a&site=b', '?cursor=', '?cursor=a&cursor=b', '?limit=20',
+    '?collection=', '?collection=unknown', '?collection=all&%63ollection=outage',
   ]) {
     expectError(await read(query), 400, 'invalid-query');
   }
+  const bodyHeaders = { 'Content-Length': 2 };
+  expectError(await read('?collection=all', 'anonymous', 'revision', bodyHeaders, '{}'),
+    401, 'unauthenticated');
+  expectError(await read('?collection=all', 'viewer', 'revision', bodyHeaders, '{}'),
+    403, 'forbidden');
+  expectError(await read('?collection=all', 'admin', 'revision', bodyHeaders, '{}'),
+    400, 'invalid-request');
   assert.equal(onboarding.mock.callCount(), 0);
 
   for (const stage of [null, 'planned', 'awaiting', 'suspended']) {
@@ -596,7 +604,83 @@ test('onboarding HTTPS route authorizes before forwarding validated filters', as
     assert.deepEqual(Object.fromEntries(params), query);
   }
   assert.equal(onboarding.mock.callCount(), 4);
+  for (const collection of ['all', 'outage', 'unflagged']) {
+    assert.equal((await read(`?collection=${collection}`)).status, 200);
+    assert.equal(onboarding.mock.calls.at(-1).arguments[1].get('collection'), collection);
+  }
   expectError(await read('?cursor=expired'), 400, 'cursor-expired');
+});
+
+test('onboarding HTTPS keeps counts across 41 rows and expires cursors from their first issue', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const ca = await readFile(config.tls.deviceCa);
+  const operator = { ...config.members[0], role: 'admin', sites: [] };
+  config.members = [operator];
+  config.sites.push({ id: 's2', label: 'Site 2' });
+  config.collectionOutages = [{ site: 's1', lastConfirmedAt: null }];
+  config.plannedAssets = Array.from({ length: 42 }, (_, index) => ({
+    id: `planned-${String(index).padStart(2, '0')}`, name: `Planned ${index}`,
+    site: index === 41 ? 's2' : 's1',
+  }));
+  let registry;
+  const server = await startServer(config, {
+    createAuth: () => ({ member: () => operator }),
+    createRegistry: config => (registry = createRegistry(config)),
+  });
+  t.after(() => server.close());
+  const revision = registry.me(operator).scopeRevision;
+  const send = (cursor, collection = 'outage') => {
+    const params = new URLSearchParams({ stage: 'planned', ...(collection && { collection }),
+      ...(cursor && { cursor }) });
+    return exchange({
+      port: browserPort, ca, servername: 'console.localhost', method: 'GET',
+      path: `${API}/onboarding?${params}`,
+      headers: { Host: `console.localhost:${browserPort}`, 'X-Rete-Scope-Revision': revision },
+    });
+  };
+  const counts = {
+    planned: { outage: 41, unflagged: 1 },
+    awaiting: { outage: 1, unflagged: 0 },
+    suspended: { outage: 0, unflagged: 0 },
+  };
+  const page = async (cursor, expectedCounts = counts) => {
+    const response = await send(cursor);
+    assert.equal(response.status, 200);
+    const result = JSON.parse(response.body);
+    assert.equal(result.scopeRevision, revision);
+    assert.equal(result.total, 41);
+    assert.deepEqual(result.counts, expectedCounts);
+    assert.ok(result.items.every(item => item.stage === 'planned' && item.collectionOutage === true));
+    return result;
+  };
+  const start = Date.now();
+  const clock = t.mock.method(Date, 'now', () => start);
+  const first = await page();
+  assert.ok(first.nextCursor);
+  clock.mock.mockImplementation(() => start + 299_999);
+  const second = await page(first.nextCursor);
+  assert.ok(second.nextCursor);
+  const third = await page(second.nextCursor);
+  assert.deepEqual([first, second, third].map(result => result.items.length), [20, 20, 1]);
+  assert.deepEqual([first, second, third].flatMap(result => result.items.map(item => item.id)),
+    config.plannedAssets.slice(0, 41).map(asset => asset.id));
+  assert.equal(third.nextCursor, null);
+  assert.deepEqual(await page(first.nextCursor), second);
+  const previousFirst = await page();
+  assert.deepEqual(previousFirst.items, first.items);
+  expectError(await send(first.nextCursor, 'all'), 400, 'cursor-expired');
+  expectError(await send(first.nextCursor, null), 400, 'cursor-expired');
+  clock.mock.mockImplementation(() => start + 300_000);
+  expectError(await send(second.nextCursor), 400, 'cursor-expired');
+  assert.deepEqual((await page(previousFirst.nextCursor)).items, second.items);
+
+  const device = config.devices[0];
+  assert.deepEqual(registry.report(device.fingerprint, {
+    id: device.id, generation: device.generation, sequence: 1, os: 'linux', version: '1.0.0',
+  }), { accepted: true });
+  expectError(await send(previousFirst.nextCursor), 400, 'cursor-expired');
+  assert.deepEqual((await page(undefined, { ...counts, awaiting: { outage: 0, unflagged: 0 } })).items,
+    first.items);
 });
 
 test('enrollment audit HTTPS route protects reads and delegates all query validation', async t => {

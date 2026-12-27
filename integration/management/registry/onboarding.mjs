@@ -3,8 +3,9 @@ import { fail } from './validation.mjs'
 
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
-const queryKeys = new Set(['q', 'site', 'stage', 'cursor'])
+const queryKeys = new Set(['q', 'site', 'stage', 'collection', 'cursor'])
 const stages = new Set(['planned', 'awaiting', 'suspended'])
+const collections = new Set(['all', 'outage', 'unflagged'])
 
 function parseQuery(params) {
   const seen = new Set()
@@ -14,10 +15,12 @@ function parseQuery(params) {
   }
   const q = params.get('q') ?? ''
   const stage = params.get('stage')
-  if (q.length > 64 || /[^A-Za-z0-9_-]/.test(q) || (stage !== null && !stages.has(stage))) {
+  const collection = params.get('collection')
+  if (q.length > 64 || /[^A-Za-z0-9_-]/.test(q) || (stage !== null && !stages.has(stage)) ||
+      (collection !== null && !collections.has(collection))) {
     fail(400, 'invalid-query')
   }
-  return { q: q.toLowerCase(), site: params.get('site'), stage, cursor: params.get('cursor') }
+  return { q: q.toLowerCase(), site: params.get('site'), stage, collection, cursor: params.get('cursor') }
 }
 
 export function createOnboardingReader(plannedAssets, outages, devices, readUnreported) {
@@ -46,21 +49,35 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
 
   return ({ revision, allowed, admin }, params) => {
     if (!admin) fail(403, 'forbidden')
-    const { q, site, stage, cursor } = parseQuery(params)
+    const { q, site, stage, collection, cursor } = parseQuery(params)
     const accepts = (id, siteId, rowStage) =>
-      (site === null || siteId === site) && (stage === null || rowStage === stage) &&
+      (site === null || siteId === site) &&
+      (collection !== null || stage === null || rowStage === stage) &&
       id.toLowerCase().includes(q)
+    const counts = collection === null ? null : {
+      planned: { outage: 0, unflagged: 0 },
+      awaiting: { outage: 0, unflagged: 0 },
+      suspended: { outage: 0, unflagged: 0 },
+    }
     const matching = []
+    function add(row) {
+      const { item } = row
+      const bucket = item.collectionOutage ? 'outage' : 'unflagged'
+      if (counts !== null) counts[item.stage][bucket]++
+      if ((stage === null || stage === item.stage) &&
+          (collection === null || collection === 'all' || collection === bucket)) matching.push(row)
+    }
+
     for (const asset of plannedAssets) {
       if (allowed.has(asset.site) && accepts(asset.id, asset.site, 'planned')) {
-        matching.push({ item: project(asset, null, 'planned') })
+        add({ item: project(asset, null, 'planned') })
       }
     }
-    if (stage !== 'planned') {
+    if (collection !== null || stage !== 'planned') {
       for (const saved of readUnreported(allowed)) {
         const rowStage = saved.report_suspended ? 'suspended' : 'awaiting'
         if (accepts(saved.id, saved.site, rowStage)) {
-          matching.push({
+          add({
             item: project(devices.get(saved.id), saved.generation, rowStage),
             binding: saved.binding,
             controlRevision: saved.report_control_revision,
@@ -69,8 +86,10 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
       }
     }
     matching.sort((a, b) => (a.item.id < b.item.id ? -1 : 1))
+    const snapshot = [revision, q, site, stage, matching]
+    if (counts !== null) snapshot.push(collection, counts)
     const binding = createHash('sha256')
-      .update(JSON.stringify([revision, q, site, stage, matching])).digest('base64url')
+      .update(JSON.stringify(snapshot)).digest('base64url')
     const now = Date.now()
     const { issuedAt, offset } = cursor === null
       ? { issuedAt: now, offset: 0 }
@@ -82,6 +101,7 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
       const payload = Buffer.from(JSON.stringify([binding, issuedAt, end])).toString('base64url')
       nextCursor = `${payload}.${sign(payload).toString('base64url')}`
     }
-    return { scopeRevision: revision, total: matching.length, items, nextCursor }
+    return { scopeRevision: revision, total: matching.length, items, nextCursor,
+      ...(counts === null ? {} : { counts }) }
   }
 }

@@ -604,13 +604,14 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     return validEnrollmentAuditPage(result.data, filters) ? result : { ok: false, error: UNAVAILABLE };
   },
   async listOnboarding(query, { signal, scopeRevision }) {
-    const result = await get<OnboardingPage>(onboardingPath(query), signal, scopeRevision);
+    const filters = { ...query };
+    const result = await get<OnboardingPage>(onboardingPath(filters), signal, scopeRevision, true);
     if (!result.ok) return result;
     const revision = result.data?.scopeRevision;
     if (typeof revision === "string" && revision.trim() !== "" && revision !== scopeRevision) {
       return { ok: false, error: FORBIDDEN };
     }
-    return validOnboardingPage(result.data, query) ? result : { ok: false, error: UNAVAILABLE };
+    return validOnboardingPage(result.data, filters) ? result : { ok: false, error: UNAVAILABLE };
   },
   async listRetired(query, { signal, scopeRevision }) {
     const result = await get<RetiredPage>(retiredPath(query), signal, scopeRevision);
