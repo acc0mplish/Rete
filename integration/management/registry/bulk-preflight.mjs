@@ -34,7 +34,7 @@ function targetIds(body) {
   return [...ids]
 }
 
-function project(saved, asOf, outages) {
+export function projectPreflight(saved, asOf, outages) {
   const os = saved.received_at === null ? 'unknown' : saved.os ?? 'unknown'
   const row = { id: saved.id, generation: saved.generation, os }
   if (saved.report_suspended) return { ...row, status: 'suspended', preflight: null }
@@ -51,11 +51,17 @@ function project(saved, asOf, outages) {
   return { ...row, status: preflight.space, preflight }
 }
 
-export function createBulkPreflight(db, bound, scope, inScope, assignments, outages, transact) {
-  const findTargets = db.prepare(`
+export function preflightRows(bound) {
+  return `
     SELECT current.*, p.preflight, o.active AS outage_active FROM (${bound}) AS current
     LEFT JOIN site_review_outage AS o ON o.site = current.site
     LEFT JOIN report_preflight AS p ON p.binding = current.binding AND p.sequence = current.sequence
+  `
+}
+
+export function createBulkPreflight(db, bound, scope, inScope, assignments, outages, transact) {
+  const findTargets = db.prepare(`
+    ${preflightRows(bound)}
     WHERE current.id IN (SELECT value FROM json_each(?))
   `)
 
@@ -72,6 +78,6 @@ export function createBulkPreflight(db, bound, scope, inScope, assignments, outa
 
     const asOf = new Date().toISOString()
     const current = new Map(scoped.map(saved => [saved.id, saved]))
-    return { scopeRevision: revision, asOf, items: ids.map(id => project(current.get(id), asOf, outages)) }
+    return { scopeRevision: revision, asOf, items: ids.map(id => projectPreflight(current.get(id), asOf, outages)) }
   })
 }

@@ -33,6 +33,7 @@ import { validSiteReviewQueue } from "./siteReviewQueue.ts";
 import { groupHealthPath, validGroupHealth } from "./groupHealth.ts";
 import { groupChangesPath, validGroupChangesPage } from "./groupChanges.ts";
 import { groupRecoveriesPath, validGroupRecoveriesPage } from "./groupRecoveries.ts";
+import { groupPreflightPath, validGroupPreflightPage } from "./groupPreflight.ts";
 import { memberScopesPath, validMemberScopePage } from "./memberScopes.ts";
 import { validAssetLookup } from "./assetLookup.ts";
 
@@ -620,6 +621,17 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     if (!result.ok) return result;
     signal.throwIfAborted();
     if (!validGroupRecoveriesPage(result.data, filters)) return { ok: false, error: UNAVAILABLE };
+    return checkRevision({ ok: true, data: result.data }, scopeRevision);
+  },
+  async getGroupPreflight(query, { scopeRevision, signal }) {
+    signal.throwIfAborted();
+    const filters = { ...query };
+    const path = groupPreflightPath(filters);
+    if (path === null) return { ok: false, error: { status: 400, code: "invalid-query" } };
+    const result = await get<unknown>(path, signal, scopeRevision, true);
+    if (!result.ok) return result;
+    signal.throwIfAborted();
+    if (!validGroupPreflightPage(result.data, filters)) return { ok: false, error: UNAVAILABLE };
     return checkRevision({ ok: true, data: result.data }, scopeRevision);
   },
   async getGroupChanges(query, { scopeRevision, signal }) {

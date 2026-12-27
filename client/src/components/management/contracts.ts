@@ -865,6 +865,21 @@ export interface GroupRecoveriesPage extends GroupRecoveriesQuery {
   readonly items: readonly GroupRecoveryItem[];
 }
 
+export type GroupPreflightReason = "space" | "windows" | "macos" | "linux" | "unknown" | "evidence" | "clear";
+
+export interface GroupPreflightQuery extends GroupHealthQuery {
+  readonly reason: GroupPreflightReason | null;
+  readonly device: string | null;
+}
+
+export interface GroupPreflightPage extends GroupPreflightQuery {
+  readonly scopeRevision: ScopeRevision;
+  readonly asOf: string;
+  readonly total: number;
+  readonly counts: Readonly<Record<GroupPreflightReason, number>>;
+  readonly items: readonly BulkPreflightItem[];
+}
+
 export type MemberScopeRole = "admin" | "viewer";
 
 export interface MemberScopeQuery {
@@ -929,6 +944,10 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;
   }): Promise<InventoryResult<GroupRecoveriesPage>>;
+  getGroupPreflight?(query: GroupPreflightQuery, request: {
+    readonly scopeRevision: ScopeRevision;
+    readonly signal: AbortSignal;
+  }): Promise<InventoryResult<GroupPreflightPage>>;
   getGroupChanges?(query: GroupChangesQuery, request: {
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;

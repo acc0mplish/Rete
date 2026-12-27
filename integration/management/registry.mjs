@@ -15,6 +15,7 @@ import {
 import { createFeatureStore, reconcileFeatures } from './registry/feature-store.mjs'
 import { createGroupChanges, reconcileGroupChanges } from './registry/group-changes.mjs'
 import { readGroupHealth } from './registry/group-health.mjs'
+import { createGroupPreflight } from './registry/group-preflight.mjs'
 import { readGroupRecoveries } from './registry/group-recoveries.mjs'
 import { createMemberScopes, reconcileMemberScopes } from './registry/member-scopes.mjs'
 import { createOnboardingReader } from './registry/onboarding.mjs'
@@ -335,6 +336,8 @@ export function createRegistry(config) {
       enrollmentProof,
       ...enrollmentCodes,
       previewPreflight: createBulkPreflight(db, bound, scope, inScope, assignments, outages,
+        operation => transaction(db, operation, 'BEGIN')),
+      groupPreflight: createGroupPreflight(db, bound, scope, inScope, outages,
         operation => transaction(db, operation, 'BEGIN')),
       me(member) {
         const { configured, admin, allowed, revision } = scope(member)

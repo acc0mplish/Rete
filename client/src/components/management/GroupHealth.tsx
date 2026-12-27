@@ -5,6 +5,7 @@ import type {
 } from "./contracts.ts";
 import { GroupChanges } from "./GroupChanges.tsx";
 import { GroupRecoveries } from "./GroupRecoveries.tsx";
+import { GroupPreflight } from "./GroupPreflight.tsx";
 import "./groupHealth.css";
 
 const REPORTS = [
@@ -19,7 +20,7 @@ const formatTime = new Intl.DateTimeFormat("ko-KR", {
 });
 const formatCount = new Intl.NumberFormat("ko-KR");
 
-type HealthInventory = Pick<Inventory, "getGroupHealth" | "getGroupChanges" | "getGroupRecoveries">;
+type HealthInventory = Pick<Inventory, "getGroupHealth" | "getGroupChanges" | "getGroupRecoveries" | "getGroupPreflight">;
 type AccessHandler = (error: InventoryError) => void;
 type HealthResult = InventoryResult<Summary>;
 type State = { kind: "idle" | "loading" } | { kind: "settled"; result: HealthResult };
@@ -184,6 +185,10 @@ export function GroupHealth({ inventory, session, onAccessError, onBrowseClients
           scopeRevision={session.scopeRevision} onAccessError={onAccessError}
           onScopeMissing={onScopeMissing} />}
         {inventory.getGroupRecoveries && <GroupRecoveries inventory={inventory}
+          scope={{ siteId: result.data.siteId, groupId: result.data.groupId }}
+          scopeRevision={session.scopeRevision} onAccessError={onAccessError}
+          onScopeMissing={onScopeMissing} />}
+        {inventory.getGroupPreflight && <GroupPreflight inventory={inventory}
           scope={{ siteId: result.data.siteId, groupId: result.data.groupId }}
           scopeRevision={session.scopeRevision} onAccessError={onAccessError}
           onScopeMissing={onScopeMissing} />}

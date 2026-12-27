@@ -2227,7 +2227,7 @@ test('site review queue HTTPS GET uses the current human administrator scope and
   }
 });
 
-test('group recoveries HTTPS GET accepts Unicode scope and requires a current browser administrator', async t => {
+test('group recoveries and preflight HTTPS GET accepts Unicode scope and requires a current browser administrator', async t => {
   const { config, browserPort } = await serverFixture(t);
   const site = '서울 본사';
   const viewer = config.members[0];
@@ -2263,16 +2263,18 @@ test('group recoveries HTTPS GET accepts Unicode scope and requires a current br
     },
   }, body);
 
-  expectError(await send({ method: 'POST' }), 404, 'not-found');
-  expectError(await send({ headers: { Cookie: 'test=missing' } }), 401, 'unauthenticated');
-  expectError(await send({ headers: { Authorization: `Bearer ${'a'.repeat(64)}` } }), 401, 'unauthenticated');
-  expectError(await send({ revision: registry.me(viewer).scopeRevision, headers: { Cookie: 'test=viewer' } }),
-    403, 'forbidden');
-  for (const revision of [null, 'stale', [scopeRevision, scopeRevision]]) {
-    expectError(await send({ revision }), 403, 'forbidden');
-  }
-  for (const headers of [{ 'Content-Length': 2 }, { 'Transfer-Encoding': 'chunked' }]) {
-    expectError(await send({ headers, body: '{}' }), 400, 'invalid-query');
+  for (const route of ['group-recoveries', 'group-preflight']) {
+    expectError(await send({ route, method: 'POST' }), 404, 'not-found');
+    expectError(await send({ route, headers: { Cookie: 'test=missing' } }), 401, 'unauthenticated');
+    expectError(await send({ route, headers: { Authorization: `Bearer ${'a'.repeat(64)}` } }), 401, 'unauthenticated');
+    expectError(await send({ route, revision: registry.me(viewer).scopeRevision, headers: { Cookie: 'test=viewer' } }),
+      403, 'forbidden');
+    for (const revision of [null, 'stale', [scopeRevision, scopeRevision]]) {
+      expectError(await send({ route, revision }), 403, 'forbidden');
+    }
+    for (const headers of [{ 'Content-Length': 2 }, { 'Transfer-Encoding': 'chunked' }]) {
+      expectError(await send({ route, headers, body: '{}' }), 400, 'invalid-query');
+    }
   }
   for (const query of [
     '', 'site=', 'site=s1&site=s1', 'site=s1&extra=x', 'site=s1&group=',
@@ -2285,7 +2287,7 @@ test('group recoveries HTTPS GET accepts Unicode scope and requires a current br
     expectError(await send({ query }), 404, 'not-found');
   }
 
-  for (const route of ['group-health', 'group-changes', 'group-recoveries']) {
+  for (const route of ['group-health', 'group-changes', 'group-recoveries', 'group-preflight']) {
     const response = await send({ route });
     assert.equal(response.status, 200);
     assert.equal(response.headers['cache-control'], 'no-store');
@@ -2299,6 +2301,35 @@ test('group recoveries HTTPS GET accepts Unicode scope and requires a current br
     scopeRevision, asOf: result.asOf, from: new Date(Date.parse(result.asOf) - 86_400_000).toISOString(),
     siteId: site, groupId: null, phase: 'confirmed', device: 'pc1',
     counts: { observing: 0, confirmed: 0 }, items: [],
+  });
+
+  const route = 'group-preflight';
+  for (const query of [
+    '', 'site=', 'site=s1&site=s1', 'site=s1&unknown=x', 'site=s1&group=',
+    'site=s1&reason=', 'site=s1&reason=other', 'site=s1&reason=clear&reason=windows',
+    'site=s1&device=', 'site=s1&device=pc%2F1', 'site=s1&device=pc1&device=pc2',
+  ]) expectError(await send({ route, query }), 400, 'invalid-query');
+  for (const query of ['site=missing', `${unicode}&group=${'a'.repeat(64)}&reason=clear&device=pc1`]) {
+    expectError(await send({ route, query }), 404, 'not-found');
+  }
+  const readPreflight = async (site, reason) => {
+    const response = await send({ route, query: new URLSearchParams({ site, reason, device: 'pc1' }) });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers['cache-control'], 'no-store');
+    const page = JSON.parse(response.body);
+    assert.equal(new Date(page.asOf).toISOString(), page.asOf);
+    return page;
+  };
+  const isolated = await readPreflight(site, 'evidence');
+  const counts = { space: 0, windows: 0, macos: 0, linux: 0, unknown: 0, evidence: 0, clear: 0 };
+  assert.deepEqual(isolated, {
+    scopeRevision, asOf: isolated.asOf, siteId: site, groupId: null, reason: 'evidence',
+    device: 'pc1', total: 0, counts, items: [],
+  });
+  const selected = await readPreflight('s1', 'evidence');
+  assert.deepEqual(selected, {
+    ...isolated, asOf: selected.asOf, siteId: 's1', total: 1, counts: { ...counts, evidence: 1 },
+    items: [{ id: 'pc1', generation: 1, os: 'unknown', status: 'never', preflight: null }],
   });
 });
 

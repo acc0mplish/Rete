@@ -1,5 +1,5 @@
 import type {
-  BulkPreflightPage, BulkPreflightRequest, ScopeRevision,
+  BulkPreflightItem, BulkPreflightPage, BulkPreflightRequest, ScopeRevision,
 } from "../src/components/management/contracts.ts";
 
 const macPermissions = ["granted", "denied", "restart-required", "unknown"];
@@ -71,6 +71,19 @@ export function validBulkPreflightRequest(value: unknown): value is BulkPrefligh
   return true;
 }
 
+export function validBulkPreflightItem(item: unknown, asOf: number): item is BulkPreflightItem {
+  if (!hasKeys(item, ["id", "generation", "os", "status", "preflight"]) ||
+      typeof item.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(item.id) ||
+      typeof item.generation !== "number" || !Number.isSafeInteger(item.generation) || item.generation < 1 ||
+      typeof item.os !== "string" || (item.os !== "unknown" && !Object.hasOwn(platformFields, item.os)) ||
+      typeof item.status !== "string") return false;
+
+  if (spaces.includes(item.status)) return validPreflight(item.os, item.status, item.preflight, asOf);
+  return unavailableStatuses.includes(item.status) && item.preflight === null &&
+    (item.status !== "never" || item.os === "unknown") &&
+    ((item.status !== "stale" && item.status !== "missing") || item.os !== "unknown");
+}
+
 export function validBulkPreflightPage(
   data: unknown, request: BulkPreflightRequest, scopeRevision: ScopeRevision,
 ): data is BulkPreflightPage {
@@ -80,17 +93,7 @@ export function validBulkPreflightPage(
   if (!Number.isFinite(asOf)) return false;
 
   for (const [index, item] of data.items.entries()) {
-    if (!hasKeys(item, ["id", "generation", "os", "status", "preflight"]) ||
-        item.id !== request.targets[index].id || typeof item.generation !== "number" ||
-        !Number.isSafeInteger(item.generation) || item.generation < 1 ||
-        typeof item.os !== "string" || (item.os !== "unknown" && !Object.hasOwn(platformFields, item.os)) ||
-        typeof item.status !== "string") return false;
-
-    if (spaces.includes(item.status)) {
-      if (!validPreflight(item.os, item.status, item.preflight, asOf)) return false;
-    } else if (!unavailableStatuses.includes(item.status) || item.preflight !== null ||
-        (item.status === "never" && item.os !== "unknown") ||
-        ((item.status === "stale" || item.status === "missing") && item.os === "unknown")) return false;
+    if (!validBulkPreflightItem(item, asOf) || item.id !== request.targets[index].id) return false;
   }
   return true;
 }
