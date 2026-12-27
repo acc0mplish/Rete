@@ -6,6 +6,7 @@ import type {
 } from "./contracts.ts";
 import { PlatformChecks } from "./PlatformChecks.tsx";
 import { RolloutPreview } from "./RolloutPreview.tsx";
+import type { RolloutRecheckAccess } from "./RolloutRecheck.tsx";
 import { checkReasons, filterPreflight, type CheckReason } from "./preflightTriage.ts";
 import {
   matchesPreflightVersion, PreflightTime, PreflightVersionFilters, PreflightVersionRow,
@@ -68,7 +69,7 @@ const REASON_LABELS = {
 const reasons = Object.keys(REASON_LABELS) as CheckReason[];
 type ReasonFilter = "all" | CheckReason;
 
-export function BulkPreflightResults({ page }: { page: BulkPreflightPage }) {
+export function BulkPreflightResults({ page, recheck }: { page: BulkPreflightPage; recheck?: RolloutRecheckAccess }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [reason, setReason] = useState<ReasonFilter>("all");
   const [query, setQuery] = useState("");
@@ -101,7 +102,7 @@ export function BulkPreflightResults({ page }: { page: BulkPreflightPage }) {
       <p>현장 조치 이유별 대수 (전체 결과 기준, 중복 집계) · {reasons.map(key => `${REASON_LABELS[key]} ${reasonCounts.get(key) ?? 0}대`).join(" · ")}</p>
     </div>
     <p>공간 충족은 설치 공간 기준만 충족한 상태입니다. 배포 적합성과 실제 접속 가능 여부는 별도로 확인하세요.</p>
-    {hasVersionEvidence && <RolloutPreview page={page} />}
+    {hasVersionEvidence && <RolloutPreview page={page} recheck={recheck} />}
     <label>점검 상태 필터
       <select data-testid="bulk-preflight-filter" value={filter} onChange={event => setFilter(event.target.value as Filter)}>
         <option value="all">전체</option>
@@ -148,7 +149,7 @@ export function BulkPreflightResults({ page }: { page: BulkPreflightPage }) {
 type State =
   | { kind: "idle" | "loading" }
   | { kind: "error"; message: string }
-  | { kind: "ready"; page: BulkPreflightPage };
+  | { kind: "ready"; page: BulkPreflightPage; targets: BulkPreflightRequest["targets"] };
 
 export function BulkPreflight({ rows, inventory, scopeRevision, onAccessError, onStale }: {
   rows: readonly DeviceRow[];
@@ -161,6 +162,7 @@ export function BulkPreflight({ rows, inventory, scopeRevision, onAccessError, o
   const [includeVersionEvidence, setIncludeVersionEvidence] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const targets = bulkPreflightTargets(rows);
+  const selection = JSON.stringify(targets);
 
   useLayoutEffect(() => {
     setState({ kind: "idle" });
@@ -168,7 +170,7 @@ export function BulkPreflight({ rows, inventory, scopeRevision, onAccessError, o
       pending.current?.abort();
       pending.current = null;
     };
-  }, [inventory, scopeRevision]);
+  }, [inventory, scopeRevision, selection, onAccessError]);
 
   async function run() {
     if (!targets || !inventory.previewPreflight || pending.current) return;
@@ -191,7 +193,7 @@ export function BulkPreflight({ rows, inventory, scopeRevision, onAccessError, o
     if (pending.current !== controller) return;
     pending.current = null;
     if (result.ok && matchesBulkPreflight(result.data, scopeRevision, targets, includeVersionEvidence)) {
-      setState({ kind: "ready", page: result.data });
+      setState({ kind: "ready", page: result.data, targets });
     } else if (result.ok || result.error.status === 409 || result.error.status === 404) {
       setState({ kind: "idle" });
       onStale();
@@ -222,6 +224,12 @@ export function BulkPreflight({ rows, inventory, scopeRevision, onAccessError, o
       : "선택한 기기 정보를 다시 조회한 뒤 선택해 주세요."}</p>}
     {state.kind === "loading" && <p role="status">설치 전 점검을 조회하는 중입니다.</p>}
     {state.kind === "error" && <p role="alert">{state.message}</p>}
-    {state.kind === "ready" && <BulkPreflightResults page={state.page} />}
+    {state.kind === "ready" && <BulkPreflightResults page={state.page} recheck={{
+      inventory, targets: state.targets, onAccessError,
+      onStale: () => {
+        setState({ kind: "idle" });
+        onStale();
+      },
+    }} />}
   </section>;
 }

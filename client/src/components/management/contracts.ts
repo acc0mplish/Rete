@@ -1123,6 +1123,7 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   previewPreflight?(body: BulkPreflightRequest, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
     readonly includeVersionEvidence?: boolean;
+    readonly staleOnIdentityMismatch?: boolean;
   }): Promise<BulkPreflightResult>;
   previewPolicy?(body: PolicyDraft, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;

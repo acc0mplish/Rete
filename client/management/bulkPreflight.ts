@@ -59,6 +59,10 @@ function validPreflight(os: string, status: string, value: unknown, asOf: number
   return true;
 }
 
+function validTargetId(id: unknown): id is string {
+  return typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id);
+}
+
 export function validBulkPreflightRequest(value: unknown): value is BulkPreflightRequest {
   if (!hasKeys(value, ["targets"]) || !Array.isArray(value.targets) ||
       value.targets.length < 1 || value.targets.length > 100) return false;
@@ -66,7 +70,7 @@ export function validBulkPreflightRequest(value: unknown): value is BulkPrefligh
   const seen = new Set<string>();
   for (const target of value.targets) {
     if (!hasKeys(target, ["id", "editVersion"]) ||
-        typeof target.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(target.id) ||
+        !validTargetId(target.id) ||
         typeof target.editVersion !== "string" || !/^[0-9a-f]{64}$/.test(target.editVersion) ||
         seen.has(target.id)) return false;
     seen.add(target.id);
@@ -76,7 +80,7 @@ export function validBulkPreflightRequest(value: unknown): value is BulkPrefligh
 
 export function validBulkPreflightItem(item: unknown, asOf: number, includeVersionEvidence = false): item is BulkPreflightItem {
   if (!hasKeys(item, includeVersionEvidence ? versionItemFields : itemFields) ||
-      typeof item.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(item.id) ||
+      !validTargetId(item.id) ||
       typeof item.generation !== "number" || !Number.isSafeInteger(item.generation) || item.generation < 1 ||
       typeof item.os !== "string" || (item.os !== "unknown" && !Object.hasOwn(platformFields, item.os)) ||
       typeof item.status !== "string") return false;
@@ -88,6 +92,16 @@ export function validBulkPreflightItem(item: unknown, asOf: number, includeVersi
       ((item.status !== "stale" && item.status !== "missing") || item.os !== "unknown");
   return validPreflightState && (!includeVersionEvidence ||
     validPreflightVersion(item.versionEvidence, item.os, item.status, item.preflight, asOf));
+}
+
+export function bulkPreflightIdentityMismatch(
+  data: unknown, request: BulkPreflightRequest, scopeRevision: ScopeRevision,
+): boolean {
+  if (!hasKeys(data, ["scopeRevision", "asOf", "items"])) return false;
+  const { scopeRevision: revision, items } = data;
+  if (typeof revision === "string" && revision.trim() !== "" && revision !== scopeRevision) return true;
+  return Array.isArray(items) && (items.length !== request.targets.length ||
+    items.some((item, index) => validTargetId(item?.id) && item.id !== request.targets[index].id));
 }
 
 export function validBulkPreflightPage(

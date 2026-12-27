@@ -1,0 +1,90 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import type { BulkPreflightPage, BulkPreflightRequest, BulkPreflightResult, Inventory, InventoryError } from "./contracts.ts";
+import { rolloutFollowup, type RolloutFollowup } from "./rolloutFollowup.ts";
+import { RolloutFollowupView } from "./RolloutFollowupView.tsx";
+
+export interface RolloutRecheckAccess {
+  inventory: Pick<Inventory, "previewPreflight">;
+  targets: BulkPreflightRequest["targets"];
+  onAccessError: (error: InventoryError) => void;
+  onStale: () => void;
+}
+
+type RecheckOutcome =
+  | { kind: "ready"; result: RolloutFollowup }
+  | { kind: "stale" | "error" | "discarded" };
+
+export async function readRolloutRecheck(
+  original: BulkPreflightPage, access: RolloutRecheckAccess, signal: AbortSignal,
+): Promise<RecheckOutcome> {
+  const { inventory, targets, onAccessError } = access;
+  if (signal.aborted) return { kind: "discarded" };
+  let response: BulkPreflightResult | undefined;
+  try {
+    response = await inventory.previewPreflight?.({ targets }, {
+      scopeRevision: original.scopeRevision, signal, includeVersionEvidence: true, staleOnIdentityMismatch: true,
+    });
+  } catch {
+    return { kind: signal.aborted ? "discarded" : "error" };
+  }
+
+  if (response && !response.ok && (response.error.status === 401 || response.error.status === 403)) {
+    onAccessError(response.error);
+  }
+  if (signal.aborted) return { kind: "discarded" };
+  if (!response) return { kind: "error" };
+  if (!response.ok) {
+    return { kind: response.error.status === 409 || response.error.status === 404 ? "stale" : "error" };
+  }
+
+  const current = response.data;
+  if (!Array.isArray(current.items)) return { kind: "error" };
+  if (current.scopeRevision !== original.scopeRevision || current.items.length !== targets.length ||
+    targets.some(({ id }, index) => current.items[index]?.id !== id)) return { kind: "stale" };
+  const result = rolloutFollowup(original, current);
+  return result ? { kind: "ready", result } : { kind: "error" };
+}
+
+type State = Extract<RecheckOutcome, { kind: "ready" }> | { kind: "idle" | "loading" | "error" };
+
+export function RolloutRecheck({ original, access }: { original: BulkPreflightPage; access: RolloutRecheckAccess }) {
+  const [state, setState] = useState<State>({ kind: "idle" });
+  const [requestNumber, setRequestNumber] = useState(0);
+  const pending = useRef<AbortController | null>(null);
+  const { inventory, targets, onAccessError } = access;
+
+  useLayoutEffect(() => {
+    setState({ kind: "idle" });
+    return () => {
+      pending.current?.abort();
+      pending.current = null;
+    };
+  }, [original, inventory, targets, onAccessError]);
+
+  async function run() {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setRequestNumber(number => number + 1);
+    setState({ kind: "loading" });
+    const outcome = await readRolloutRecheck(original, access, controller.signal);
+    if (pending.current !== controller) return;
+    pending.current = null;
+    if (outcome.kind === "stale") {
+      setState({ kind: "idle" });
+      access.onStale();
+    } else if (outcome.kind === "ready") {
+      setState(outcome);
+    } else if (outcome.kind === "error") {
+      setState({ kind: "error" });
+    }
+  }
+
+  return <>
+    <button type="button" data-testid="rollout-recheck" disabled={state.kind === "loading"}
+      onClick={() => void run()}>후속 보고 조회</button>
+    {state.kind === "loading" && <p role="status">후속 보고를 조회하는 중입니다.</p>}
+    {state.kind === "error" && <p role="alert">후속 보고를 조회하지 못했습니다. 다시 시도해 주세요.</p>}
+    {state.kind === "ready" && <RolloutFollowupView key={requestNumber} result={state.result} />}
+  </>;
+}

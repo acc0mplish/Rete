@@ -1,0 +1,13 @@
+.rm-rollout-followup {
+  border-block-start: 1px solid var(--klic-component-input-border-default);
+  padding-block-start: var(--klic-component-field-spacing-internal);
+}
+
+.rm-rollout-followup [data-testid="rollout-followup-stage"] {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.rm-rollout-followup time {
+  white-space: normal;
+}

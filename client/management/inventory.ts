@@ -25,7 +25,7 @@ import { reportWatchAuditPath, validReportWatchAuditPage } from "./reportWatchAu
 import { batchWatchMethods } from "./batchWatch.ts";
 import { validBatchDevice } from "./batchDevice.ts";
 import { batchHistoryPath, validBatchHistoryCursor, validBatchHistoryPage, validBatchHistoryQuery } from "./batchHistory.ts";
-import { validBulkPreflightPage, validBulkPreflightRequest } from "./bulkPreflight.ts";
+import { bulkPreflightIdentityMismatch, validBulkPreflightPage, validBulkPreflightRequest } from "./bulkPreflight.ts";
 import { validPolicyPreview } from "./policyPreview.ts";
 import { validPolicyEvidence } from "./policyEvidence.ts";
 import { validReportModePage } from "./reportMode.ts";
@@ -462,7 +462,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       return { ok: false, error: UNAVAILABLE };
     }
   },
-  async previewPreflight(body, { signal, scopeRevision, includeVersionEvidence }): Promise<BulkPreflightResult> {
+  async previewPreflight(body, { signal, scopeRevision, includeVersionEvidence, staleOnIdentityMismatch }): Promise<BulkPreflightResult> {
     signal?.throwIfAborted();
     if (!validBulkPreflightRequest(body)) {
       return { ok: false, error: { status: 400, code: "invalid-preflight-preview" } };
@@ -488,8 +488,9 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       if (status === 400 && data?.code === "invalid-preflight-preview") {
         return { ok: false, error: { status, code: "invalid-preflight-preview" } };
       }
-      if (status === 409 && data?.code === "stale-preflight-preview") {
-        return { ok: false, error: { status, code: "stale-preflight-preview" } };
+      if ((status === 409 && data?.code === "stale-preflight-preview") ||
+          (status === 200 && staleOnIdentityMismatch === true && bulkPreflightIdentityMismatch(data, request, scopeRevision))) {
+        return { ok: false, error: { status: 409, code: "stale-preflight-preview" } };
       }
       if (status === 404 && data?.code === "not-found") {
         return { ok: false, error: responseError(status, undefined) };

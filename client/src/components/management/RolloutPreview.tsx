@@ -3,9 +3,10 @@ import { OS_LABELS, type BulkPreflightPage } from "./contracts.ts";
 import { PreflightTime } from "./PreflightVersions.tsx";
 import { rolloutPlan, type RolloutPlan } from "./rolloutPlan.ts";
 import { RolloutRows } from "./RolloutRows.tsx";
+import { RolloutRecheck, type RolloutRecheckAccess } from "./RolloutRecheck.tsx";
 import "./rolloutPreview.css";
 
-export function RolloutPreview({ page }: { page: BulkPreflightPage }) {
+export function RolloutPreview({ page, recheck }: { page: BulkPreflightPage; recheck?: RolloutRecheckAccess }) {
   const panelId = useId();
   const [draft, setDraft] = useState<{ page: BulkPreflightPage; plan: RolloutPlan | null } | null>(null);
   if (draft && draft.page !== page) setDraft(null);
@@ -18,17 +19,21 @@ export function RolloutPreview({ page }: { page: BulkPreflightPage }) {
       {current ? "시험군 검토 닫기" : "시험군 검토 열기"}
     </button>
     {current && <section id={panelId} className="rm-rollout-panel" aria-label="시험군 검토">
-      <RolloutPreviewResults plan={current.plan} />
+      <RolloutPreviewResults plan={current.plan} recheck={recheck && { original: page, access: recheck }} />
     </section>}
   </div>;
 }
 
-export function RolloutPreviewResults({ plan }: { plan: RolloutPlan | null }) {
+export function RolloutPreviewResults({ plan, recheck }: {
+  plan: RolloutPlan | null;
+  recheck?: { original: BulkPreflightPage; access: RolloutRecheckAccess };
+}) {
   if (!plan) return <p role="alert" data-testid="rollout-summary">
     점검 결과를 확인할 수 없어 시험군 초안을 만들지 못했습니다. 설치 전 점검을 다시 조회해 주세요.
   </p>;
 
   const candidates = plan.total - plan.excluded.length;
+  const canRecheck = plan.groups.length > 0 && !!recheck?.access.inventory.previewPreflight;
   return <>
     <div className="rm-rollout-summary" data-testid="rollout-summary">
       <p>기준 시각 <PreflightTime value={plan.asOf} localized /></p>
@@ -37,7 +42,9 @@ export function RolloutPreviewResults({ plan }: { plan: RolloutPlan | null }) {
     </div>
     <p>전체 선택을 기준으로 데스크톱 빌드 보고를 검토합니다. 각 그룹에서 최초 조회 순서대로 최대 5대를 시험군에 넣습니다.</p>
     <p>패키지, 서명, 프로필, 실제 설치본, 활성 세션은 확인하지 않았습니다. 설치 가능 여부, 설치 성공, 자동 확대를 판단할 수 없습니다.</p>
-    <p>저장하거나 실행하지 않는 초안입니다. 최신 상태는 설치 전 점검을 다시 조회해 확인하세요.</p>
+    <p>{canRecheck
+      ? "저장하거나 실행하지 않는 초안입니다. 설치 전 점검을 다시 조회하면 초안을 새로 만듭니다. 후속 보고 조회는 현재 초안의 대상과 단계를 유지합니다."
+      : "저장하거나 실행하지 않는 초안입니다. 최신 상태는 설치 전 점검을 다시 조회해 확인하세요."}</p>
     {plan.groups.length > 0 && <ul className="rm-rollout-groups" aria-label="시험군 그룹">
       {plan.groups.map(({ os, arch, target, stages }) => <li key={JSON.stringify([os, arch, target])}
         data-testid="rollout-group">
@@ -46,6 +53,7 @@ export function RolloutPreviewResults({ plan }: { plan: RolloutPlan | null }) {
           ` · 후속 ${index + 1}단계 ${stage.length}대`)}</p>
       </li>)}
     </ul>}
+    {canRecheck && <RolloutRecheck {...recheck} />}
     <RolloutRows plan={plan} />
   </>;
 }
