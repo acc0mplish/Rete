@@ -1,0 +1,20 @@
+# PRD-40 · 선택 기기의 다음 보고 일괄 확인
+
+#59·#71·#72·#64. 조직 관리자가 선택한 기기 1~100대의 정기 보고 수락 여부를 한 작업 ID로 묶어 확인한다. PRD-32 서버 대기만 사용한다. 기기에 명령을 전송하거나 보고를 강제하지 않는다. 접속·배포·복구 성공으로 간주하지 않는다. 개인과 미리보기 변경 없음.
+
+## 계약
+
+- 실제 관리자 /me에 batchWatchSupported:true. POST /api/management/report-watch-batches 에 정확히 {operationId,targets:[{id,editVersion}]}를 전송한다. operationId는 웹에서 만든 소문자 UUIDv4. PRD-38의 관리 세션·scope revision·Origin·JSON·32KiB·읽기 전후 권한 확인·쿼리 금지를 유지한다. GET /api/management/report-watch-batches/<operationId>는 생성 관리자만 원래 결과 재조회, 본문·쿼리 금지. 응답 손실 후 재시작·재로그인 시 새 scope revision으로도 조회 가능. 서비스 권한 추가 없음.
+- 대상 중복·형식 오류 400 invalid-watch-batch, 대상 누락·권한 밖 또는 타인 작업 404 not-found, 과거 editVersion이나 동일 주체의 동일 ID 다른 요청 409 stale-watch-batch. 현재 등록 결속·권한·수정 버전을 전부 검증한 뒤 한 SQLite 트랜잭션에서 대상 순서와 id·generation·binding·대기 작업 ID 또는 제외 사유를 고정한다. 동일 주체·동일 ID·동일 요청 재전송은 결과만 돌려준다. 작업 ID는 배치 내역 전체 UNIQUE. 조회와 재전송은 모든 대상의 현재 활성 결속과 범위를 확인하며 이전 결속이 하나라도 있으면 전체 404. 이후 그룹 변경·추가 기기·수정 버전 변화는 원래 결과표를 바꾸지 않는다. 시작·성공 조회·재전송은 별도 report_watch_batch_audit에 작업 ID·actorHash·서버 시각·동작·대상 수로 기록하고 감사 실패 시 차단한다.
+- 시작 시 보고 정지는 suspended, 기존 진행 중인 대기는 busy로 제외하고 기존 대기를 취소·공유하지 않는다. 그 외는 PRD-32의 개별 시작과 감사·그룹 결속을 재사용한다. 배치가 생성한 개별 작업 ID를 기준으로 상태를 조회해 이후 다른 대기가 시작되어도 섞지 않는다. 상태는 PRD-32처럼 지연 만료·시계 역전을 원자 반영한다. 제외 사유는 재시작 후에도 그대로다. 응답은 정확히 {scopeRevision,operationId,startedAt,snapshotHash,items}. snapshotHash는 기존 receipts.mjs snapshotHash(items)로 생성한다. 각 행은 정확히 {id,generation,state,watchId,finishedAt,sequence}. state는 suspended|busy|waiting|received|cancelled|expired|interrupted. 제외는 watchId=null, 나머지는 개별 UUIDv4. finishedAt은 제외·waiting에서만 null, 나머지는 개별 작업 종료 UTC ISO 밀리초. sequence는 received일 때만 양의 안전 정수. startedAt은 배치 시작 UTC ISO 밀리초.
+- W1 GH-101 integration/management/{registry.mjs,registry/report-watch.mjs,registry/batch-watch.mjs,batch-watch.test.mjs}. registry.startWatchBatch(member,body), registry.watchBatch(member,operationId) 및 지원 플래그. 기존 기능 유지. 100대·재시작·권한·중복·이동·교체·정지·busy·취소·만료·개별 새 작업 분리·감사 롤백 검증.
+- W2 GH-101 integration/management/{server.mjs,server/http.mjs,server.test.mjs}. 보호된 HTTP 경로·본문·메서드·인증 거부와 성공 테스트. 기존 경로 유지.
+- W3 GH-101 client/management/{inventory.ts,batchWatch.ts,batchWatch.test.ts}. W4 타입은 공통 contracts.ts에 선언되므로 중복 선언하지 않는다. 엄격한 응답 키·ID·단계·시각·중복·요청 순서·조직 scope·snapshotHash를 기존 crypto.subtle 방식으로 검증한다. 응답 손실 재전송 금지. 401/403 우선. 별도 모듈로 나누고 unavailable 반환 분리. 테스트 포함.
+- W4 GH-100 client/src/components/management/{contracts.ts,ManagementShell.tsx,BatchWatch.tsx,batchWatch.css}, client/tests/management/batchWatch.test.ts. ManagementSession.batchWatchSupported?:true, BatchWatchRequest {operationId:string,targets:readonly {id:DeviceId,editVersion:string}[]}, BatchWatchItem, BatchWatchPage, BatchWatchResult=InventoryResult<BatchWatchPage>|{ok:false,error:{status:400,code:'invalid-watch-batch'}|{status:409,code:'stale-watch-batch'}}. Inventory.startWatchBatch?(body:BatchWatchRequest,request:LiveInventoryRequest & {readonly scopeRevision:ScopeRevision}):Promise<BatchWatchResult>, Inventory.getWatchBatch?(operationId:string,request:LiveInventoryRequest & {readonly scopeRevision:ScopeRevision}):Promise<BatchWatchResult>. 지원 관리자 목록에서 수동 펼침. 선택 1~100대일 때만 새 대기 시작, 명시적 대상 수와 15분 안내. 선택 없이도 작업 ID 입력 재조회 가능. 새 ID crypto.randomUUID(), 응답 미확인은 해당 ID를 보존하고 GET만 안내. ID·해시·대수·상태별 합계와 필터, 행별 ID·세대·상태·종료 시각·수신 순번. 선택 변경으로 원작업에 추가하지 않는다. 중복 요청·이전 계정 응답 차단. KLIC·390px. testid batch-watch-toggle, batch-watch-start, batch-watch-id(입력), batch-watch-read, batch-watch-summary, batch-watch-filter(전체 all 또는 state), batch-watch-row.
+
+메인이 OIDC·mTLS 합성 환경에서 대기·정지·재로그인·응답 손실 및 모바일 레이아웃 검증. GH-100 선병합.
+
+## 독립 검토 반영
+
+- W1. 배치 시작·판정에 서버 시각 하나를 사용한다. busy 판단 전 기존 대기의 만료·역전 전이와 감사 처리. 같은 ID의 재요청은 형식 확인 후 생성자와 기존 대상 전체의 현재 결속을 우선 확인한다. 타인·이전 결속은 404. 원래 순서의 [id,editVersion] 배열 해시도 별도 영속화해 불일치 409. 최초 버전 검사는 새 배치에만 적용한다. 재조회와 재전송은 고정된 제외 사유와 개별 watchId의 최신 상태만 반환하고 회수된 report_watch_scope를 복원하지 않는다. 수정 버전 변경 후 동일 재전송, 다른 요청, 타인, 역전, 감사 실패 전체 롤백 테스트 포함.
+- W3·W4. startedAt은 모든 개별 대기의 동일한 시작 시각이다. 응답 유실 후 작업 ID는 선택 변경·패널 재개방에도 유지하고 계정 변경 시 제거한다. 재로그인 시 수동 입력 조회 가능, 자동 제출 금지. API 오류 400/409와 unavailable은 별도 반환한다.

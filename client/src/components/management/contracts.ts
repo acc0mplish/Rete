@@ -78,6 +78,7 @@ export interface ScopeOptions {
 }
 
 export interface ManagementSession {
+  readonly batchWatchSupported?: true;
   readonly bulkPreflightSupported?: true;
   readonly reportWatchAuditSupported?: true;
   readonly enrollmentReviewSupported?: true;
@@ -324,6 +325,28 @@ export interface ReportWatchView {
   readonly watch: ReportWatch | null;
 }
 
+export interface BatchWatchRequest {
+  readonly operationId: string;
+  readonly targets: readonly { readonly id: DeviceId; readonly editVersion: string }[];
+}
+
+export interface BatchWatchItem {
+  readonly id: DeviceId;
+  readonly generation: number;
+  readonly state: ReportWatch["state"] | "suspended" | "busy";
+  readonly watchId: string | null;
+  readonly finishedAt: string | null;
+  readonly sequence: number | null;
+}
+
+export interface BatchWatchPage {
+  readonly scopeRevision: ScopeRevision;
+  readonly operationId: string;
+  readonly startedAt: string;
+  readonly snapshotHash: string;
+  readonly items: readonly BatchWatchItem[];
+}
+
 export interface ReportWatchAuditQuery {
   readonly operationId: string;
   readonly state: ReportWatch["state"] | null;
@@ -499,6 +522,10 @@ export type EnrollmentCodeResult = InventoryResult<EnrollmentCode>
 export type ReportWatchResult = InventoryResult<ReportWatchView>
   | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-watch" } }
   | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-watch" } };
+
+export type BatchWatchResult = InventoryResult<BatchWatchPage>
+  | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-watch-batch" } }
+  | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-watch-batch" } };
 
 export interface SiteReview {
   readonly siteId: string;
@@ -684,6 +711,10 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<ReportControlResult>;
   reportWatch?(id: DeviceId, body: ReportWatchCommand | null,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<ReportWatchResult>;
+  startWatchBatch?(body: BatchWatchRequest,
+    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<BatchWatchResult>;
+  getWatchBatch?(operationId: string,
+    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<BatchWatchResult>;
   listReportWatchAudit?(id: DeviceId, query: ReportWatchAuditQuery,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<ReportWatchAuditPage>>;
   listRetired?(query: RetiredQuery, request: LiveInventoryRequest & {

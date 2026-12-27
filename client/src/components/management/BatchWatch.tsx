@@ -1,0 +1,217 @@
+import { Fragment, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
+import type {
+  BatchWatchItem, BatchWatchPage, BatchWatchRequest, BatchWatchResult, DeviceRow,
+  Inventory, InventoryError, ScopeRevision,
+} from "./contracts.ts";
+import "./batchWatch.css";
+
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const labels = {
+  suspended: "보고 정지",
+  busy: "기존 확인 진행 중",
+  waiting: "대기 중",
+  received: "수신 확인",
+  cancelled: "취소됨",
+  expired: "만료됨",
+  interrupted: "중단됨",
+} satisfies Record<BatchWatchItem["state"], string>;
+const states = Object.keys(labels) as BatchWatchItem["state"][];
+type Filter = "all" | BatchWatchItem["state"];
+const messages = {
+  400: "작업 ID 또는 대상 정보가 올바르지 않습니다.",
+  404: "확인할 수 있는 작업 또는 대상이 없습니다.",
+  409: "선택한 기기 정보가 변경되었습니다. 목록을 갱신하고 다시 선택하세요.",
+  503: "작업을 조회하지 못했습니다. 작업 ID로 다시 조회하세요.",
+};
+const timeFormat = new Intl.DateTimeFormat("ko-KR", {
+  dateStyle: "medium", timeStyle: "medium", timeZone: "Asia/Seoul",
+});
+
+export function batchWatchTargets(rows: readonly Pick<DeviceRow, "id" | "editVersion">[]): BatchWatchRequest["targets"] | null {
+  if (rows.length < 1 || rows.length > 100) return null;
+  const targets = [];
+  for (const { id, editVersion } of rows) {
+    if (!editVersion) return null;
+    targets.push({ id, editVersion });
+  }
+  return targets;
+}
+
+interface WatchState {
+  input: string;
+  unconfirmedId: string | null;
+  page: BatchWatchPage | null;
+  error: keyof typeof messages | null;
+  pending: boolean;
+}
+
+const emptyWatch: WatchState = { input: "", unconfirmedId: null, page: null, error: null, pending: false };
+type Action =
+  | { type: "reset" | "leave" }
+  | { type: "edit"; input: string }
+  | { type: "begin"; startId?: string }
+  | { type: "success"; page: BatchWatchPage }
+  | { type: "failure"; start: boolean; status: keyof typeof messages };
+
+export function canLeaveWatch(state: WatchState) {
+  return state.error === 404 && state.input.trim() === state.unconfirmedId;
+}
+
+export function batchWatchReducer(state: WatchState = emptyWatch, action: Action): WatchState {
+  switch (action.type) {
+    case "reset": return emptyWatch;
+    case "leave": return canLeaveWatch(state) ? emptyWatch : state;
+    case "edit": return { ...state, input: action.input, page: null, error: null };
+    case "begin": return {
+      ...emptyWatch, pending: true, input: action.startId ?? state.input,
+      unconfirmedId: action.startId ?? state.unconfirmedId,
+    };
+    case "success": return {
+      ...state, pending: false, page: action.page,
+      unconfirmedId: state.unconfirmedId === action.page.operationId ? null : state.unconfirmedId,
+    };
+    case "failure": return {
+      ...state, pending: false,
+      unconfirmedId: action.start && action.status !== 503 ? null : state.unconfirmedId,
+      error: action.start && action.status === 503 ? null : action.status,
+    };
+  }
+}
+
+export function settleBatchWatch(result: BatchWatchResult | undefined, request: {
+  signal: AbortSignal; scopeRevision: ScopeRevision; operationId: string; start: boolean;
+}, onAccessError: (error: InventoryError) => void): Action | null {
+  const failure = result && !result.ok ? result.error : null;
+  if (failure?.status === 401 || failure?.status === 403) {
+    // ManagementShell guards this callback by session even after panel unmount.
+    onAccessError(failure);
+    return request.signal.aborted ? null : { type: "reset" };
+  }
+  if (request.signal.aborted) return null;
+  if (result?.ok && result.data.scopeRevision === request.scopeRevision && result.data.operationId === request.operationId) {
+    return { type: "success", page: result.data };
+  }
+  return { type: "failure", start: request.start, status: failure?.status ?? 503 };
+}
+
+export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingTargets, onAccessError }: {
+  readonly rows: readonly Pick<DeviceRow, "id" | "editVersion">[];
+  readonly inventory: Pick<Inventory, "startWatchBatch" | "getWatchBatch">;
+  readonly scopeRevision: ScopeRevision;
+  readonly checking: boolean;
+  readonly checkingTargets: boolean;
+  readonly onAccessError: (error: InventoryError) => void;
+}) {
+  const contentId = useId();
+  const [open, setOpen] = useState(false);
+  const [state, dispatch] = useReducer(batchWatchReducer, emptyWatch);
+  const { input, unconfirmedId, page, error, pending } = state;
+  const active = useRef<AbortController | null>(null);
+  const targets = batchWatchTargets(rows);
+  const canStart = !checking && !checkingTargets && targets !== null && !unconfirmedId && !!inventory.startWatchBatch;
+  const readId = input.trim();
+  const canRead = !checking && UUID_V4.test(readId) && !!inventory.getWatchBatch;
+
+  useLayoutEffect(() => {
+    dispatch({ type: "reset" });
+    return () => {
+      active.current?.abort();
+      active.current = null;
+    };
+  }, [inventory, scopeRevision, onAccessError]);
+
+  async function query(body: BatchWatchRequest | null) {
+    if (active.current) return;
+    const operationId = body?.operationId ?? readId;
+    const controller = new AbortController();
+    const request = { scopeRevision, signal: controller.signal };
+    active.current = controller;
+    dispatch(body ? { type: "begin", startId: operationId } : { type: "begin" });
+    let result: BatchWatchResult | undefined;
+    try {
+      result = body ? await inventory.startWatchBatch?.(body, request) : await inventory.getWatchBatch?.(operationId, request);
+    } catch {
+      // The server may already have created a batch.
+    }
+    const action = settleBatchWatch(result, { ...request, operationId, start: !!body }, onAccessError);
+    if (active.current !== controller) return;
+    active.current = null;
+    if (action) dispatch(action);
+  }
+
+  return <section className="rm-batch-watch" aria-label="다음 정기 보고 일괄 확인">
+    <button type="button" data-testid="batch-watch-toggle" aria-expanded={open}
+      aria-controls={contentId} onClick={() => setOpen(!open)}>다음 정기 보고 일괄 확인 {open ? "접기" : "펼치기"}</button>
+    <div id={contentId} className="rm-batch-watch-content" hidden={!open}>
+      <p>선택 {rows.length}대. 한 번에 1~100대까지, 15분 동안 서버가 수락하는 다음 정기 보고를 확인합니다.</p>
+      <p>서버에서만 대기합니다. 이 결과로 접속, 배포, 복구 성공 여부를 판단할 수 없습니다.</p>
+      <button type="button" data-testid="batch-watch-start" disabled={!canStart || pending}
+        onClick={() => {
+          if (canStart && targets && !active.current) void query({ operationId: crypto.randomUUID(), targets });
+        }}>{rows.length}대 확인 시작</button>
+      <form className="rm-batch-watch-content" onSubmit={event => {
+        event.preventDefault();
+        if (canRead && !pending) void query(null);
+      }}>
+        <label>작업 ID
+          <input data-testid="batch-watch-id" value={input} disabled={pending}
+            autoComplete="off" autoCapitalize="off" spellCheck={false} onChange={event =>
+              dispatch({ type: "edit", input: event.currentTarget.value })} />
+        </label>
+        <button type="submit" data-testid="batch-watch-read" disabled={!canRead || pending}>작업 조회</button>
+      </form>
+      {pending && <p role="status">확인 중입니다.</p>}
+      {!pending && error !== null && <p role="alert">{messages[error]}</p>}
+      {!pending && unconfirmedId && <p role="status">
+        시작 결과 미확인. 작업 ID <code>{unconfirmedId}</code>로 조회하세요.
+      </p>}
+      {canLeaveWatch(state) && <div>
+        <p>작업이 현재 조회 권한 범위를 벗어났을 수 있습니다. 미확인을 해제해도 기존 작업은 취소되지 않으며 새 작업과 겹칠 수 있습니다.</p>
+        <button type="button" data-testid="batch-watch-leave" onClick={() => dispatch({ type: "leave" })}>
+          미확인 해제하고 새 작업 준비
+        </button>
+      </div>}
+      {page && <BatchWatchResults page={page} />}
+    </div>
+  </section>;
+}
+
+export function BatchWatchResults({ page }: { readonly page: BatchWatchPage }) {
+  const [filter, setFilter] = useState<Filter>("all");
+  const counts = new Map<BatchWatchItem["state"], number>();
+  for (const { state } of page.items) counts.set(state, (counts.get(state) ?? 0) + 1);
+  const items = filter === "all" ? page.items : page.items.filter(item => item.state === filter);
+  return <>
+    <dl data-testid="batch-watch-summary">
+      <dt>작업 ID</dt><dd><code>{page.operationId}</code></dd>
+      <dt>시작 시각</dt><dd>{watchTime(page.startedAt)}</dd>
+      <dt>결과 해시</dt><dd><code>{page.snapshotHash}</code></dd>
+      <dt>대상</dt><dd>{page.items.length}대</dd>
+      {states.map(state => <Fragment key={state}>
+        <dt>{labels[state]}</dt><dd>{counts.get(state) ?? 0}대</dd>
+      </Fragment>)}
+    </dl>
+    <label>보고 확인 상태
+      <select data-testid="batch-watch-filter" value={filter} onChange={event => setFilter(event.currentTarget.value as Filter)}>
+        <option value="all">전체</option>
+        {states.map(state => <option key={state} value={state}>{labels[state]}</option>)}
+      </select>
+    </label>
+    {items.length === 0 && <p role="status">이 상태의 기기가 없습니다.</p>}
+    <ul>
+      {items.map(item => <li key={item.id} data-testid="batch-watch-row">
+        <dl>
+          <dt>기기 ID</dt><dd><code>{item.id}</code></dd>
+          <dt>세대</dt><dd>{item.generation}</dd>
+          <dt>상태</dt><dd>{labels[item.state]}</dd>
+          <dt>종료 시각</dt><dd>{item.finishedAt === null ? "—" : watchTime(item.finishedAt)}</dd>
+          <dt>수신 순번</dt><dd>{item.sequence ?? "—"}</dd>
+        </dl>
+      </li>)}
+    </ul>
+  </>;
+}
+
+function watchTime(value: string) {
+  return <time dateTime={value}>{timeFormat.format(new Date(value))} (KST)</time>;
+}

@@ -18,6 +18,7 @@ import { PolicyPreviewPanel } from "./PolicyPreviewPanel.tsx";
 import { ReceiptHistory } from "./ReceiptHistory.tsx";
 import { ReportControlPanel } from "./ReportControlPanel.tsx";
 import { ReportWatchPanel } from "./ReportWatchPanel.tsx";
+import { BatchWatch } from "./BatchWatch.tsx";
 import { ReportWatchAudit } from "./ReportWatchAudit.tsx";
 import { EnrollmentAudit } from "./EnrollmentAudit.tsx";
 import { OnboardingQueue } from "./OnboardingQueue.tsx";
@@ -610,7 +611,9 @@ function ClientWorkspace({
   const mixedSites = selected.some(row => row.site.id !== selected[0]?.site.id);
   const policyAvailable = canAssign && !!inventory.previewPolicy;
   const preflightAvailable = canAssign && account.bulkPreflightSupported === true && !!inventory.previewPreflight;
-  const selectionAvailable = (canAssign && !!inventory.assign) || policyAvailable || preflightAvailable;
+  const batchWatchAvailable = canAssign && account.batchWatchSupported === true &&
+    !!inventory.startWatchBatch && !!inventory.getWatchBatch;
+  const selectionAvailable = (canAssign && !!inventory.assign) || policyAvailable || preflightAvailable || batchWatchAvailable;
   const total = page.kind === "ready" ? page.data.total : 0;
   const selection = {
     ids: selectedIds,
@@ -662,6 +665,10 @@ function ClientWorkspace({
   const canReview = canAssign && !checking && id === null && !!inventory.getSiteReview && !!inventory.reviewSite;
   return <>
     <div inert={id !== null}>
+      {batchWatchAvailable && <div hidden={id !== null}><BatchWatch
+        rows={selected} inventory={inventory} scopeRevision={account.scopeRevision}
+        checking={checking || id !== null} checkingTargets={checkingTargets || collecting || saveState === "saving"}
+        onAccessError={onSelectionAccessError} /></div>}
       <ManagementHome
         filters={filters} scope={account.scope} page={page}
         siteReview={canReview ? {
