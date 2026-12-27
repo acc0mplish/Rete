@@ -365,6 +365,7 @@
   .rm-list-search { flex-basis: 100%; max-width: none; }
   .rm-list-filters select { max-width: calc((100% - calc(var(--klic-component-field-spacing-internal) * 2)) / 3); padding-inline: calc(var(--klic-component-field-spacing-internal) * 5 / 8); }
   .rm-list-filters select[data-testid="version-state-filter"] { max-width: 100%; }
+  .rm-list-filters select[data-testid="assignment-gap-filter"],
   .rm-list-filters select[data-testid="feature-filter"],
   .rm-list-filters select[data-testid="feature-status-filter"] { max-width: 100%; }
   .rm-list-table th, .rm-list-table td { padding-inline: calc(var(--klic-component-field-spacing-internal) / 2); }

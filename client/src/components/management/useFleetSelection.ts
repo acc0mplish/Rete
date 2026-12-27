@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { ClientFilters, DeviceRow, Inventory, InventoryError, InventoryResult, LiveInventoryRequest, ScopeRevision } from "./contracts.ts";
-import { collectSelection, selectionFailureAction, shouldClearPolicySelection, toggleSelection } from "./querySelection.ts";
+import { collectSelection, selectionFailureAction, shouldClearAssignmentSelection, shouldClearPolicySelection, toggleSelection } from "./querySelection.ts";
 
 export const MAX_SELECTION = 2_000;
 const CAP_MESSAGE = "최대 2,000대까지 선택할 수 있습니다. 검색 범위를 좁히거나 기존 선택을 해제하세요.";
@@ -72,7 +72,8 @@ export function useFleetSelection(
         clear(VERSION_UNAVAILABLE_MESSAGE);
       } else if (action === "clear-expired") {
         clear(VERSION_CURSOR_EXPIRED_MESSAGE);
-      } else if (shouldClearPolicySelection(filters, result.error) || filters.feature != null || filters.reportMode != null) {
+      } else if (shouldClearPolicySelection(filters, result.error) || filters.feature != null ||
+        filters.reportMode != null || shouldClearAssignmentSelection(filters, result.error)) {
         clear(RETRY_MESSAGE);
       } else {
         setSelection(previous => ({ ...previous, message: RETRY_MESSAGE }));

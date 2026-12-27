@@ -8,6 +8,7 @@ import { SiteDiagnostics } from "./SiteDiagnostics.tsx";
 import { FeatureFilter, FeatureReport } from "./FeatureFilter.tsx";
 import { ReportModeFilter } from "./ReportModeFilter.tsx";
 import { PolicyReportFilter } from "./PolicyReportFilter.tsx";
+import { AssignmentGapFilter } from "./AssignmentGapFilter.tsx";
 import { GroupVersionReview } from "./GroupVersionReview.tsx";
 import { DeviceNextStep } from "./DeviceGuidance.tsx";
 import "./list.css";
@@ -252,7 +253,10 @@ function SelectionActions({ selection, resultTotal, totalSelected }: {
   );
 }
 
-type HomeProps = ManagementHomeProps & { readonly policyAvailable?: boolean };
+type HomeProps = ManagementHomeProps & {
+  readonly policyAvailable?: boolean;
+  readonly assignmentGapAvailable?: boolean;
+};
 
 export function ManagementHome(props: HomeProps) {
   const { page } = props;
@@ -330,9 +334,11 @@ function ClientList(props: HomeProps) {
   const showReportModeFilter = page.kind === "loading" ? hadReportModeFilter : data?.reportModeCounts !== undefined;
   const groups = scope.groups.filter(group => filters.site === null || group.siteId === filters.site);
   const selectedGroup = groups.find(group => group.id === filters.group);
+  const assignmentGap = props.assignmentGapAvailable ? filters.assignmentGap : null;
+  const groupConflict = filters.group !== null && assignmentGap === "group";
   const filtering = Boolean(filters.q || filters.site || filters.group || filters.os || filters.status ||
     filters.reportMode || filters.versionState || filters.feature || filters.featureStatus ||
-    (props.policyAvailable && filters.policyReport));
+    (props.policyAvailable && filters.policyReport) || assignmentGap);
   const resetInMessage = data?.items.length === 0 || (page.kind === "error" && page.error.code === "invalid-query");
   const selectedCount = data ? pageSelection(data.items, selection.ids).count : 0;
   const totalSelected = selection.totalSelected ?? selectedCount;
@@ -388,6 +394,8 @@ function ClientList(props: HomeProps) {
           <FeatureFilter filters={filters} page={page} onFiltersChange={onFiltersChange} />
           {props.policyAvailable && <PolicyReportFilter value={filters.policyReport}
             onChange={policyReport => onFiltersChange({ ...filters, policyReport })} />}
+          {props.assignmentGapAvailable && <AssignmentGapFilter value={assignmentGap}
+            onChange={assignmentGap => onFiltersChange({ ...filters, assignmentGap })} />}
           {filtering && !resetInMessage && <button type="button" onClick={resetFilters}>조건 초기화</button>}
         </div>
 
@@ -439,7 +447,9 @@ function ClientList(props: HomeProps) {
           {data.items.length > 0 ? <DeviceTable {...props} data={data} showGuidance={page.kind === "ready" && !page.refreshing} /> : (
             <div className="rm-list-message">
               <strong>{filtering ? "조건에 맞는 클라이언트가 없습니다" : "등록된 클라이언트가 없습니다"}</strong>
-              <p>{filtering ? "검색어나 필터를 바꿔 다시 확인하세요." : "조직 관리자에게 클라이언트 등록 절차를 문의하세요."}</p>
+              <p>{groupConflict ? "그룹을 지정하면 그룹 미배정 기기는 조회되지 않습니다."
+                : filtering ? "검색어나 필터를 바꿔 다시 확인하세요."
+                : "조직 관리자에게 클라이언트 등록 절차를 문의하세요."}</p>
               {filtering && <button type="button" onClick={resetFilters}>조건 초기화</button>}
             </div>
           )}

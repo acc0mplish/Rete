@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { DEFAULT_PAGE_SIZE, clientQuery } from "./contracts.ts";
+import { ASSIGNMENT_UNAVAILABLE, DEFAULT_PAGE_SIZE, clientQuery, matchesAssignmentPage } from "./contracts.ts";
 import type {
   Assignment, AssignmentReceipt, AssignmentResult, ClientFilters, ClientPage, DeviceId, DeviceRecord, DeviceRow,
   GroupBrowseFilter, Inventory, InventoryError, InventoryResult,
@@ -31,7 +31,7 @@ import { RetiredInventory } from "./RetiredInventory.tsx";
 import { SelectedVersions } from "./SelectedVersions.tsx";
 import {
   FEATURE_UNAVAILABLE, REPORT_MODE_UNAVAILABLE, matchesFeaturePage, matchesReportModePage,
-  policyFilterBlocked, shouldClearPolicySelection, validatePolicyPage,
+  policyFilterBlocked, shouldClearAssignmentSelection, shouldClearPolicySelection, validatePolicyPage,
 } from "./querySelection.ts";
 import { MAX_SELECTION, VERSION_CURSOR_EXPIRED_MESSAGE, VERSION_UNAVAILABLE_MESSAGE, useFleetSelection } from "./useFleetSelection.ts";
 import { useLoad } from "./useLoad.ts";
@@ -477,6 +477,8 @@ function ClientWorkspace({
   });
   const policyAvailable = canAssign && !!inventory.previewPolicy;
   const policyBlocked = policyFilterBlocked(filters, policyAvailable);
+  const assignmentGapAvailable = canAssign && !!inventory.assign;
+  const assignmentGapBlocked = !assignmentGapAvailable && filters.assignmentGap != null;
   const [cursors, setCursors] = useState(FIRST_PAGE);
   const [pageVersion, setPageVersion] = useState(0);
   const [detailVersion, setDetailVersion] = useState(0);
@@ -514,6 +516,7 @@ function ClientWorkspace({
     if (!result.ok || result.data.scopeRevision !== request.scopeRevision) return result;
     const policyResult = validatePolicyPage(filters, result);
     if (!policyResult.ok) return policyResult;
+    if (!matchesAssignmentPage(filters, result.data)) return ASSIGNMENT_UNAVAILABLE;
     if (!matchesReportModePage(filters, result.data)) return REPORT_MODE_UNAVAILABLE;
     return matchesFeaturePage(filters, result.data) ? result : FEATURE_UNAVAILABLE;
   }, [inventory, filters, cursor, scoped, pageVersion, sessionRefresh]);
@@ -528,7 +531,7 @@ function ClientWorkspace({
       ? { ok: true, data: { ...result.data.device } }
       : { ok: false, error: FORBIDDEN };
   }, [id, inventory, scoped, account.scopeRevision, detailVersion, policyAvailable, sessionRefresh]);
-  const pageResult = useLoad<ClientPage>(pageKey, policyBlocked ? null : listClients, checking);
+  const pageResult = useLoad<ClientPage>(pageKey, policyBlocked || assignmentGapBlocked ? null : listClients, checking);
   const detail = useLoad<DeviceRecord>(id ?? "", id === null ? null : getDetail, checking);
   let displayedDetail = detail;
   if (detail.kind === "ready" && detail.data.policyEvidence !== undefined &&
@@ -560,13 +563,21 @@ function ClientWorkspace({
   }, [policyBlocked, clear]);
 
   useLayoutEffect(() => {
+    if (!assignmentGapBlocked) return;
+    setFilters(previous => ({ ...previous, assignmentGap: null }));
+    setCursors(FIRST_PAGE);
+    clear();
+  }, [assignmentGapBlocked, clear]);
+
+  useLayoutEffect(() => {
     if (mismatch) {
+      if (filters.assignmentGap != null) clear();
       onAccessError(FORBIDDEN);
       return;
     }
     for (const state of [pageResult, detail]) {
       if (state.kind === "error" && (state.error.status === 401 || state.error.status === 403)) {
-        if (shouldClearPolicySelection(filters, state.error)) clear();
+        if (shouldClearAssignmentSelection(filters, state.error) || shouldClearPolicySelection(filters, state.error)) clear();
         onAccessError(state.error);
         return;
       }
@@ -581,7 +592,9 @@ function ClientWorkspace({
       return;
     }
     const clearOnError = pageResult.kind === "error" && (
-      shouldClearPolicySelection(filters, pageResult.error) || filters.feature != null || filters.reportMode != null
+      shouldClearAssignmentSelection(filters, pageResult.error) ||
+      shouldClearPolicySelection(filters, pageResult.error) ||
+      filters.feature != null || filters.reportMode != null
     );
     if (pageResult.kind === "error" && pageResult.error.code === "cursor-expired") {
       if (versionFiltered) clear(VERSION_CURSOR_EXPIRED_MESSAGE);
@@ -737,7 +750,7 @@ function ClientWorkspace({
   const preflightAvailable = canAssign && account.bulkPreflightSupported === true && !!inventory.previewPreflight;
   const batchWatchAvailable = canAssign && account.batchWatchSupported === true &&
     !!inventory.startWatchBatch && !!inventory.getWatchBatch;
-  const selectionAvailable = (canAssign && !!inventory.assign) || policyAvailable || preflightAvailable || batchWatchAvailable;
+  const selectionAvailable = assignmentGapAvailable || policyAvailable || preflightAvailable || batchWatchAvailable;
   const total = page.kind === "ready" ? page.data.total : 0;
   const selection = {
     ids: selectedIds,
@@ -798,6 +811,7 @@ function ClientWorkspace({
         onAccessError={onSelectionAccessError} /></div>}
       <ManagementHome
         filters={filters} scope={account.scope} page={page} policyAvailable={policyAvailable}
+        assignmentGapAvailable={assignmentGapAvailable}
         siteReview={canReview ? {
           inventory, scopeRevision: account.scopeRevision, onAccessError: onSelectionAccessError,
         } : undefined}

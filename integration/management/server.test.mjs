@@ -376,6 +376,53 @@ test('report readiness uses a strict, read-only mTLS endpoint', async t => {
   assert.equal(report.mock.callCount(), 0);
 });
 
+test('clients HTTPS validates assignment gap queries and restricts them to administrators', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, id: 'admin', subject: 'admin', role: 'admin', sites: [] };
+  config.members.push(admin);
+  const ca = await readFile(config.tls.deviceCa);
+  const server = await startServer(config, {
+    createAuth: async () => ({
+      member: req => [viewer, admin].find(member => req.headers.cookie === `test=${member.id}`),
+    }),
+  });
+  t.after(() => server.close());
+
+  const send = (path, headers = {}) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path: API + path,
+    headers: { Host: `console.localhost:${browserPort}`, ...headers },
+  });
+  const scope = async member => {
+    const Cookie = `test=${member.id}`;
+    const response = await send('/me', { Cookie });
+    assert.equal(response.status, 200);
+    return { Cookie, 'X-Rete-Scope-Revision': JSON.parse(response.body).scopeRevision };
+  };
+  const adminHeaders = await scope(admin);
+  const viewerHeaders = await scope(viewer);
+
+  for (const assignmentGap of ['group', 'owner', 'tags', 'any']) {
+    const query = new URLSearchParams({ assignmentGap, site: 's1', q: 'PC 1', os: 'unknown' });
+    const response = await send(`/clients?${query}`, adminHeaders);
+    assert.equal(response.status, 200);
+    const page = JSON.parse(response.body);
+    assert.equal(page.assignmentGap, assignmentGap);
+    assert.deepEqual(page.items.map(row => row.id), ['pc1']);
+    expectError(await send(`/clients?${query}`, viewerHeaders), 403, 'forbidden');
+  }
+  for (const query of ['assignmentGap=', 'assignmentGap=all', 'assignmentGap=any&assignmentGap=any']) {
+    expectError(await send(`/clients?${query}`, adminHeaders), 400, 'invalid-query');
+  }
+  expectError(await send('/clients?assignmentGap=any'), 401, 'unauthenticated');
+  expectError(await send('/clients?assignmentGap=any', { Cookie: adminHeaders.Cookie }), 403, 'forbidden');
+  const ordinary = await send('/clients', viewerHeaders);
+  assert.equal(ordinary.status, 200);
+  const page = JSON.parse(ordinary.body);
+  assert.equal(Object.hasOwn(page, 'assignmentGap'), false);
+  assert.deepEqual(page.items.map(row => row.id), ['pc1']);
+});
+
 test('HTTPS console and mTLS report listeners enforce distinct boundaries', async t => {
   const { config, dir, browserPort, reportPort } = await serverFixture(t);
   const [ca, cert, key] = await Promise.all([

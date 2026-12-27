@@ -8,13 +8,30 @@ import { versionStates } from './versions.mjs'
 const states = ['normal', 'delayed', 'long-unreported', 'never-reported', 'pending']
 const queryKeys = new Set([
   'q', 'site', 'group', 'os', 'status', 'reportMode', 'versionState', 'feature', 'featureStatus',
-  'sort', 'direction', 'cursor', 'limit', 'policyReport',
+  'sort', 'direction', 'cursor', 'limit', 'policyReport', 'assignmentGap',
 ])
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 const cursorLifetime = 5 * 60_000
 
 export function validReportMode(mode) {
   return mode === null || mode === 'accepting' || mode === 'suspended'
+}
+
+export function validAssignmentGap(gap) {
+  return gap === null || ['group', 'owner', 'tags', 'any'].includes(gap)
+}
+
+function matchesAssignmentGap(row, gap) {
+  if (gap === undefined) return true
+  const groupMissing = row.group === null
+  const ownerMissing = row.owner === null
+  const tagsMissing = Array.isArray(row.tags) && row.tags.length === 0
+  switch (gap) {
+    case 'group': return groupMissing
+    case 'owner': return ownerMissing
+    case 'tags': return tagsMissing
+    case 'any': return groupMissing || ownerMissing || tagsMissing
+  }
 }
 
 function reportModeOf(row) {
@@ -35,6 +52,7 @@ function parseQuery(params, hasVersionTargets) {
   const status = params.get('status')
   const reportMode = params.get('reportMode')
   const policyReport = params.get('policyReport')
+  const assignmentGap = params.get('assignmentGap')
   const versionState = params.get('versionState')
   const feature = params.get('feature')
   const featureStatus = params.get('featureStatus')
@@ -48,6 +66,7 @@ function parseQuery(params, hasVersionTargets) {
       (status !== null && !states.includes(status)) ||
       !validReportMode(reportMode) ||
       !validPolicyReport(policyReport) ||
+      !validAssignmentGap(assignmentGap) ||
       (versionState !== null && (!hasVersionTargets || !versionStates.includes(versionState))) ||
       !validFeatureQuery(feature, featureStatus) ||
       !['name', 'lastReportAt', 'version'].includes(sort) ||
@@ -59,6 +78,7 @@ function parseQuery(params, hasVersionTargets) {
     q: q.trim().normalize('NFC').toLowerCase(), site, group, os, status, sort, direction, limit: Number(limit), cursor,
     ...(versionState === null ? {} : { versionState }),
     ...(policyReport === null ? {} : { policyReport }),
+    ...(assignmentGap === null ? {} : { assignmentGap }),
     reportMode, feature, featureStatus,
   }
 }
@@ -110,7 +130,7 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
 
   return ({ revision, allowed, admin }, params) => {
     const { cursor, ...query } = parseQuery(params, hasVersionTargets)
-    if (query.policyReport !== undefined && !admin) fail(403, 'forbidden')
+    if (!admin && (query.policyReport !== undefined || query.assignmentGap !== undefined)) fail(403, 'forbidden')
     const now = Date.now()
     const binding = createHash('sha256').update(JSON.stringify([revision, query])).digest('hex')
     const previous = cursor === null ? null : readCursor(cursor, binding, now)
@@ -130,6 +150,7 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
     }
     let reportModeScope = siteAndGroupRows.filter(row =>
       (query.os === null || row.os === query.os) &&
+      matchesAssignmentGap(row, query.assignmentGap) &&
       matchesSearch(query.q, [
         row.name, row.id, row.version, row.alias, row.group?.label, row.owner, ...(row.tags ?? []),
       ]),
@@ -178,7 +199,7 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
     const siteDiagnostics = collectSiteDiagnostics(versionMatching, collection)
     const counts = Object.fromEntries(states.map(state => [state, 0]))
     for (const row of versionMatching) counts[row.reportState]++
-    const planned = query.policyReport === undefined && query.reportMode === null &&
+    const planned = query.assignmentGap === undefined && query.policyReport === undefined && query.reportMode === null &&
       query.feature === null && query.versionState === undefined &&
       query.group === null && query.os === null
       ? plannedAssets.filter(asset =>
@@ -201,6 +222,7 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
       ...(featureCounts ? { featureCounts } : {}),
       ...(versionCounts ? { versionCounts } : {}),
       ...(query.policyReport === undefined ? {} : { policyReport: query.policyReport }),
+      ...(query.assignmentGap === undefined ? {} : { assignmentGap: query.assignmentGap }),
       total: matching.length,
       items: query.policyReport === undefined ? items : items.map(row => ({ ...row, policyReport: query.policyReport })),
       nextCursor,

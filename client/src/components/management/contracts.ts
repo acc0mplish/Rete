@@ -499,6 +499,7 @@ export function outageForSite(collection: readonly CollectionOutage[], site: Opt
 }
 
 export type ReportMode = "accepting" | "suspended";
+export type AssignmentGap = "group" | "owner" | "tags" | "any";
 
 export interface ClientFilters {
   readonly q: string;
@@ -511,6 +512,7 @@ export interface ClientFilters {
   readonly feature?: FeatureId | null;
   readonly featureStatus?: FeatureStatus | null;
   readonly policyReport?: PolicyReport | null;
+  readonly assignmentGap?: AssignmentGap | null;
   readonly sort: {
     readonly by: "name" | "lastReportAt" | "version";
     readonly direction: "asc" | "desc";
@@ -518,7 +520,7 @@ export interface ClientFilters {
 }
 
 export function clientQuery(filters: ClientFilters, cursor: string | null, limit: number): ClientQuery {
-  const { reportMode, versionState, feature, featureStatus, policyReport, ...rest } = filters;
+  const { reportMode, versionState, feature, featureStatus, policyReport, assignmentGap, ...rest } = filters;
   return {
     ...rest,
     ...(reportMode == null ? {} : { reportMode }),
@@ -526,6 +528,7 @@ export function clientQuery(filters: ClientFilters, cursor: string | null, limit
     ...(feature == null ? {} : { feature }),
     ...(featureStatus == null ? {} : { featureStatus }),
     ...(policyReport == null ? {} : { policyReport }),
+    ...(assignmentGap == null ? {} : { assignmentGap }),
     cursor,
     limit,
   };
@@ -540,6 +543,7 @@ export interface ClientPage {
   readonly asOf: string;
   readonly scopeRevision: ScopeRevision;
   readonly policyReport?: PolicyReport;
+  readonly assignmentGap?: AssignmentGap;
   readonly collection: readonly CollectionOutage[];
   /** Scoped tally before report mode, feature, version and report state filters. */
   readonly reportModeCounts?: Readonly<Record<ReportMode, number>>;
@@ -560,6 +564,20 @@ export interface ClientPage {
   readonly nextCursor: string | null;
 }
 
+export function matchesAssignmentPage(
+  { assignmentGap }: Pick<ClientFilters, "assignmentGap">, page: ClientPage,
+): boolean {
+  if (assignmentGap == null) return page?.assignmentGap === undefined;
+  if (assignmentGap !== "group" && assignmentGap !== "owner" &&
+      assignmentGap !== "tags" && assignmentGap !== "any") return false;
+  return page?.assignmentGap === assignmentGap && page.planned === 0 &&
+    Array.isArray(page.items) && page.items.every(row =>
+      ((assignmentGap === "group" || assignmentGap === "any") && row?.group === null) ||
+      ((assignmentGap === "owner" || assignmentGap === "any") && row?.owner === null) ||
+      ((assignmentGap === "tags" || assignmentGap === "any") && Array.isArray(row?.tags) && row.tags.length === 0),
+    );
+}
+
 export function matchesPolicyPage({ policyReport }: Pick<ClientFilters, "policyReport">, page: ClientPage): boolean {
   const items = page?.items;
   if (policyReport == null) {
@@ -570,6 +588,7 @@ export function matchesPolicyPage({ policyReport }: Pick<ClientFilters, "policyR
     page.planned === 0 && Array.isArray(items) && items.every(row => row?.policyReport === policyReport);
 }
 
+export const ASSIGNMENT_UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable", assignmentMismatch: true } } as const;
 export const POLICY_UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable", policyMismatch: true } } as const;
 
 export type InventoryError =
@@ -577,7 +596,7 @@ export type InventoryError =
   | { readonly status: 401; readonly code: "unauthenticated" }
   | { readonly status: 403; readonly code: "forbidden" | "no-membership" }
   | { readonly status: 404; readonly code: "not-found" }
-  | { readonly status: 503; readonly code: "unavailable"; readonly policyMismatch?: true };
+  | { readonly status: 503; readonly code: "unavailable"; readonly policyMismatch?: true; readonly assignmentMismatch?: true };
 
 export type InventoryResult<Value> =
   | { readonly ok: true; readonly data: Value }
