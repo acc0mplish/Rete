@@ -1,0 +1,41 @@
+.shortcut-presets .shortcut-preset-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.shortcut-preset-description {
+  grid-column: 1 / -1;
+}
+
+.shortcut-presets:disabled .shortcut-preset-option {
+  cursor: default;
+}
+
+.shortcut-preset-notice,
+.shortcut-preset-guide {
+  margin: 0;
+  padding: 6px 10px;
+}
+
+.shortcut-preset-guide {
+  width: min(294px, calc(100vw - 32px));
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+
+.shortcut-preset-guide summary {
+  cursor: pointer;
+}
+
+.shortcut-preset-guide summary:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.shortcut-preset-guide p {
+  margin: 4px 0 0;
+}

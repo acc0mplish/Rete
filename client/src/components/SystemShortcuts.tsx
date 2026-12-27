@@ -1,17 +1,28 @@
-import { useLayoutEffect, useState } from "react";
+import { lazy, Suspense, useLayoutEffect, useState } from "react";
 import { api } from "../lib/api";
 import { useT } from "../lib/i18n";
 import { pageFullscreen, SHORTCUT_MODES, type ShortcutStatus } from "../lib/keyboard-lock";
 import { OS } from "../lib/platform";
 import type { RemoteSession } from "../lib/session";
+import { moduleUiRegistration } from "../modules/ui-registry";
 import { IconCheck, IconKeyboard, IconWarn } from "./Icons";
 
 // 只有 Windows 桌面版的 WebView2 能在保持原窗口大小的同时进入网页全屏并锁定键盘。
 const WINDOWED = api.kind === "desktop" && OS === "win";
+const ShortcutPresetPicker = import.meta.env.RETE_DESKTOP && import.meta.env.VITE_RETE_KEYS === "1"
+  ? lazy(() => import("./ShortcutPresetPicker"))
+  : null;
 
 export function ShortcutPicker({ s }: { s: RemoteSession }) {
   const t = useT();
   if (!WINDOWED || s.hostPlatform === "ios") return null;
+  if (ShortcutPresetPicker && s.mode === "desktop" && moduleUiRegistration("core.ui-shell")) {
+    return (
+      <Suspense fallback={null}>
+        <ShortcutPresetPicker s={s} />
+      </Suspense>
+    );
+  }
   return (
     <>
       <div className="dd-sep" />
@@ -41,7 +52,7 @@ export function SystemShortcuts({ s, screen, fullscreen }: {
   useLayoutEffect(() => {
     setStatus("off");
     return pageFullscreen(screen.ownerDocument).bind(screen, mode, setStatus);
-  }, [screen, mode]);
+  }, [s, screen, mode]);
 
   if (fullscreen || mode !== "focus" || status === "off") return null;
   return status === "locked" ? (
