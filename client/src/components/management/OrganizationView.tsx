@@ -283,10 +283,11 @@ function ScopeList({
 }
 
 function OrganizationContent({
-  session, refreshing,
+  session, refreshing, onBrowseClients,
 }: {
   readonly session: ManagementSession;
   readonly refreshing: boolean;
+  readonly onBrowseClients: OrganizationViewProps["onBrowseClients"];
 }) {
   const organizationName = session.organization.label.trim() || "이름 없는 조직";
   const organizationId = session.organization.id.trim() || "—";
@@ -297,6 +298,9 @@ function OrganizationContent({
   const { sites, groups, os } = session.scope;
   const siteNames = new Map(sites.map(site => [site.id, optionLabel(site, site.id)]));
   const scopeTotal = sites.length + groups.length + os.length;
+  const browseClients = !refreshing && session.permissions.organization && session.permissions.clients
+    ? onBrowseClients
+    : undefined;
 
   return (
     <div className="org-view" data-testid="organization">
@@ -430,6 +434,14 @@ function OrganizationContent({
                     <span className="org-scope-item__tag">사업장</span>
                     <span className="org-mono">{site.id}</span>
                   </span>
+                  {browseClients && site.id.trim() && (
+                    <button type="button" className="org-button org-scope-item__browse"
+                      data-testid="browse-site" data-scope-id={site.id}
+                      aria-label={`${optionLabel(site, site.id)} 사업장 기기 목록 열기`}
+                      onClick={() => browseClients(site.id, null)}>
+                      기기 목록 열기
+                    </button>
+                  )}
                 </li>
               ))}
             </ScopeList>
@@ -443,6 +455,14 @@ function OrganizationContent({
                     <span className="org-scope-item__tag">소속 사업장</span>
                     <span>{siteNames.get(group.siteId) ?? group.siteId}</span>
                   </span>
+                  {browseClients && group.id.trim() && group.siteId.trim() && siteNames.has(group.siteId) && (
+                    <button type="button" className="org-button org-scope-item__browse"
+                      data-testid="browse-group" data-scope-id={group.id}
+                      aria-label={`${optionLabel(group, group.id)} 그룹 기기 목록 열기 (${siteNames.get(group.siteId)} 사업장)`}
+                      onClick={() => browseClients(group.siteId, group.id)}>
+                      기기 목록 열기
+                    </button>
+                  )}
                 </li>
               ))}
             </ScopeList>
@@ -475,8 +495,9 @@ function OrganizationContent({
   );
 }
 
-export function OrganizationView({ organization, onRetry }: OrganizationViewProps) {
+export function OrganizationView({ organization, onRetry, onBrowseClients }: OrganizationViewProps) {
   if (organization.kind === "loading") return <OrganizationLoading />;
   if (organization.kind === "error") return <OrganizationError error={organization.error} onRetry={onRetry} />;
-  return <OrganizationContent session={organization.data} refreshing={organization.refreshing} />;
+  return <OrganizationContent session={organization.data} refreshing={organization.refreshing}
+    onBrowseClients={onBrowseClients} />;
 }

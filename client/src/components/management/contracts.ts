@@ -286,6 +286,7 @@ export interface DeviceDetailProps {
 export interface OrganizationViewProps {
   readonly organization: LoadState<ManagementSession>;
   readonly onRetry: () => void;
+  readonly onBrowseClients?: (siteId: string, groupId: string | null) => void;
 }
 
 export type LoginState =

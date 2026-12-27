@@ -50,11 +50,30 @@ function readRoute(): string {
 }
 
 type ListOrigin = { page: string; x: number; y: number };
+type ClientBrowse = { site: string; group: string | null; sessionKey: string };
+type Navigation = { route: string; browse: ClientBrowse | null };
+
+function canBrowseSite(account: ManagementSession, site: string, group: string | null): boolean {
+  return account.permissions.organization && account.permissions.clients &&
+    account.scope.sites.some(option => option.id === site) &&
+    (group === null || account.scope.groups.some(option => option.id === group && option.siteId === site));
+}
 
 function useRoute() {
-  const [route, setRoute] = useState(readRoute);
+  const [navigation, setNavigation] = useState<Navigation>(() => ({ route: readRoute(), browse: null }));
   useLayoutEffect(() => {
-    const sync = () => setRoute(readRoute());
+    const sync = () => {
+      const route = readRoute();
+      const openedFromList = history.state?.openedFromList === true;
+      setNavigation(previous => {
+        if (route === previous.route) return previous;
+        // Keep the current list while moving between it and its detail.
+        const returning = route === CLIENTS && previous.route.startsWith(CLIENTS + "/");
+        const reopening = previous.route === CLIENTS && route.startsWith(CLIENTS + "/") && openedFromList;
+        const browse = returning || reopening ? previous.browse : null;
+        return { route, browse };
+      });
+    };
     const scrollRestoration = history.scrollRestoration;
     history.scrollRestoration = "manual";
     window.addEventListener("hashchange", sync);
@@ -66,12 +85,12 @@ function useRoute() {
       history.scrollRestoration = scrollRestoration;
     };
   }, []);
-  const go = useCallback((hash: string, replace = false, origin?: ListOrigin) => {
+  const go = useCallback((hash: string, replace = false, origin?: ListOrigin, browse?: ClientBrowse) => {
     if (replace) history.replaceState(null, "", hash);
     else if (window.location.hash !== hash) history.pushState({ openedFromList: !!origin, origin }, "", hash);
-    setRoute(hash);
+    setNavigation(previous => ({ route: hash, browse: origin ? previous.browse : browse ?? null }));
   }, []);
-  return { route, go };
+  return { ...navigation, go };
 }
 
 interface ShellActions {
@@ -97,16 +116,16 @@ export function ManagementShell(props: ManagementShellProps) {
   const identity = scenario ? JSON.stringify([scenario.session, scenario.scope, scenario.scopeRevision]) : "";
   const previousIdentity = useRef(identity);
   useLayoutEffect(() => {
-    if (previousIdentity.current !== identity && navigation.route.startsWith(CLIENTS + "/")) {
+    if (previousIdentity.current !== identity && !navigation.browse && navigation.route.startsWith(CLIENTS + "/")) {
       navigation.go(CLIENTS, true);
     }
     previousIdentity.current = identity;
-  }, [identity, navigation.route, navigation.go]);
+  }, [identity, navigation.browse, navigation.route, navigation.go]);
   return <ConsoleSession {...props} {...navigation} inventory={boundInventory} identity={identity} />;
 }
 
 function ConsoleSession({
-  inventory, identity, scenarioControls, blocked, onSignIn, onLogout, route, go,
+  inventory, identity, scenarioControls, blocked, onSignIn, onLogout, route, browse, go,
 }: ShellActions & ReturnType<typeof useRoute> & {
   inventory: LiveInventory;
   identity: string;
@@ -164,14 +183,40 @@ function ConsoleSession({
     : error ? { kind: "error", error }
     : { kind: "checking" });
   const account = !error && session.kind === "ready" ? session.data : null;
+  const sessionKey = account
+    ? JSON.stringify([identity, account.organization.id, account.principal.id, account.principal.role, account.scopeRevision])
+    : null;
+  const browseValid = !browse || !!account && browse.sessionKey === sessionKey &&
+    canBrowseSite(account, browse.site, browse.group);
+  useLayoutEffect(() => {
+    if (!browse || browseValid || error?.status === 401) return;
+    go(blocked || error ? route : ORGANIZATION, true);
+  }, [blocked, browse, browseValid, error, go, route]);
+
   const previousScope = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (!account) return;
-    if (previousScope.current !== null && previousScope.current !== account.scopeRevision &&
+    if (!browse && previousScope.current !== null && previousScope.current !== account.scopeRevision &&
       route.startsWith(CLIENTS + "/")) go(CLIENTS, true);
     previousScope.current = account.scopeRevision;
-  }, [account, route, go]);
+  }, [account, browse, route, go]);
   const organizationRoute = route === ORGANIZATION;
+  const onBrowseClients = account && sessionKey !== null && session.kind === "ready" && !session.refreshing &&
+    account.permissions.organization && account.permissions.clients
+    ? (site: string, group: string | null) => {
+      if (window.location.hash === ORGANIZATION && canBrowseSite(account, site, group)) {
+        go(CLIENTS, false, undefined, { site, group, sessionKey });
+      }
+    }
+    : undefined;
+  const onClientAccessError = useCallback((failure: InventoryError) => {
+    if (browse && failure.status === 403) {
+      go(ORGANIZATION, true);
+      refresh();
+    } else {
+      setAccessError(failure);
+    }
+  }, [browse, go, refresh]);
   const logout = () => {
     intendedRoute.current = null;
     setAccessError({ status: 401, code: "unauthenticated" });
@@ -201,6 +246,11 @@ function ConsoleSession({
         </div>}
         <nav className="rete-ms-nav" aria-label="관리 메뉴">
           {account?.permissions.clients && <a href={CLIENTS} data-testid="nav-clients"
+            onClick={event => {
+              if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              go(CLIENTS);
+            }}
             aria-current={route.startsWith(CLIENTS) ? "page" : undefined}><Icon type="clients" />클라이언트</a>}
           {account?.permissions.organization && <a href={ORGANIZATION} data-testid="nav-organization"
             aria-current={organizationRoute ? "page" : undefined}><Icon type="organization" />조직 정보</a>}
@@ -233,16 +283,18 @@ function ConsoleSession({
           {!account || route === LOGIN ? login(loginState) : organizationRoute
             ? account.permissions.organization
               ? <OrganizationView organization={{ kind: "ready", data: account,
-                refreshing: session.kind === "ready" && session.refreshing }} onRetry={refresh} />
+                refreshing: session.kind === "ready" && session.refreshing }} onRetry={refresh}
+                onBrowseClients={onBrowseClients} />
               : login({ kind: "forbidden" })
-            : account.permissions.clients
-              ? <ClientWorkspace key={JSON.stringify([identity, account.organization.id, account.principal.id, account.scopeRevision])}
+            : !browseValid ? login({ kind: "checking" }) : account.permissions.clients
+              ? <ClientWorkspace key={JSON.stringify([sessionKey, browse !== null])}
                 account={account} inventory={inventory}
                 route={route} go={go}
+                browse={browse}
                 checking={session.kind !== "ready" || session.refreshing}
                 onRefreshSession={refresh}
                 canAssign={!previewControls && account.permissions.organization && account.principal.role === "admin"}
-                onAccessError={setAccessError} />
+                onAccessError={onClientAccessError} />
               : login({ kind: "forbidden" })}
         </main>
       </div>
@@ -251,17 +303,20 @@ function ConsoleSession({
 }
 
 function ClientWorkspace({
-  account, inventory, route, go, checking, onAccessError, onRefreshSession, canAssign,
-}: ReturnType<typeof useRoute> & {
+  account, inventory, route, go, browse, checking, onAccessError, onRefreshSession, canAssign,
+}: Pick<ReturnType<typeof useRoute>, "route" | "go"> & {
   account: ManagementSession;
   inventory: LiveInventory;
+  browse: ClientBrowse | null;
   checking: boolean;
   canAssign: boolean;
   onRefreshSession: () => void;
   onAccessError: (error: InventoryError) => void;
 }) {
   const id = route.startsWith(CLIENTS + "/") ? decodeURIComponent(route.slice(CLIENTS.length + 1)) : null;
-  const [filters, setFilters] = useState(DEFAULT_FILTERS);
+  const [filters, setFilters] = useState<ClientFilters>(() => browse
+    ? { ...DEFAULT_FILTERS, site: browse.site, group: browse.group }
+    : DEFAULT_FILTERS);
   const [cursors, setCursors] = useState(FIRST_PAGE);
   const [pageVersion, setPageVersion] = useState(0);
   const [detailVersion, setDetailVersion] = useState(0);
@@ -302,7 +357,10 @@ function ClientWorkspace({
   const selectedIds = selected.filter(deviceId => visibleIds.includes(deviceId));
 
   useLayoutEffect(() => {
-    if (mismatch) onAccessError(FORBIDDEN);
+    if (mismatch) {
+      onAccessError(FORBIDDEN);
+      return;
+    }
     for (const state of [pageResult, detail]) {
       if (state.kind === "error" && (state.error.status === 401 || state.error.status === 403)) {
         onAccessError(state.error);
@@ -325,6 +383,9 @@ function ClientWorkspace({
   }, [settledPage]);
 
   const registerHeading = useCallback((element: HTMLElement | null) => { heading.current = element; }, []);
+  useLayoutEffect(() => {
+    if (browse) heading.current?.focus();
+  }, [browse]);
   const registerRow = useCallback((deviceId: DeviceId, element: HTMLElement | null) => {
     if (element) rows.current.set(deviceId, element);
     else rows.current.delete(deviceId);
