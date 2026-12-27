@@ -9,6 +9,8 @@ package, deduplicated by ecosystem/name/version.
 Usage:
   python3 scripts/ci/generate_sbom.py [--root PATH] [--out FILE]
   python3 scripts/ci/generate_sbom.py --validate-only FILE
+  python3 scripts/ci/generate_sbom.py --notices-out FILE --profile PROFILE --platform OS
+  python3 scripts/ci/generate_sbom.py --validate-notices FILE --profile PROFILE --platform OS
 
 Generation or format validation failure exits non-zero, which fails the CI
 ``sbom`` gate and the job step.
@@ -16,13 +18,16 @@ Generation or format validation failure exits non-zero, which fails the CI
 from __future__ import annotations
 
 import argparse
+import codecs
 import datetime as dt
 import hashlib
 import json
 import os
+import re
 import sys
 import tomllib
 import uuid
+from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
@@ -316,16 +321,12 @@ def validate_sbom(data: object) -> list[str]:
         problems.append("version must be a positive integer")
     serial = data.get("serialNumber")
     if serial is not None:
-        import re
-
         if not re.fullmatch(f"urn:uuid:{UUID_RE}", serial):
             problems.append("serialNumber must be urn:uuid:<uuid>")
     metadata = data.get("metadata")
     if not isinstance(metadata, dict):
         problems.append("metadata object is required")
     else:
-        import re
-
         timestamp = metadata.get("timestamp")
         if not isinstance(timestamp, str) or not re.fullmatch(TIMESTAMP_RE, timestamp):
             problems.append("metadata.timestamp must be an ISO-8601 timestamp")
@@ -345,8 +346,6 @@ def validate_sbom(data: object) -> list[str]:
     if not isinstance(components, list) or not components:
         problems.append("components must be a non-empty array")
         return problems
-    import re
-
     seen_refs: set[str] = set()
     for index, component in enumerate(components):
         label = f"components[{index}]"
@@ -404,27 +403,180 @@ def validate_sbom(data: object) -> list[str]:
     return problems
 
 
+NOTICE_FILENAME = "rete-package-notices.html"
+BUILD_IDENTITY = "client/build-identity.json"
+PROFILE_MATRIX = "crates/rete-module/seeds/profile_matrix.json"
+MODULE_MANIFESTS = "crates/rete-module/seeds/manifests.json"
+DESKTOP_PLATFORMS = {"windows": "Windows", "macos": "Macos", "linux": "Linux"}
+DESKTOP_PROFILES = ("full", "controller", "agent")
+OPUS_NOTICE = "client/public/libopus-NOTICES.txt"
+
+
+def read_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def package_notices(root: Path, profile: str, platform: str) -> bytes:
+    cell_id = f"{profile}-{platform}"
+    cells = read_json(root / PROFILE_MATRIX)["cells"]
+    matching = [
+        cell for cell in cells
+        if cell["id"] == cell_id and cell["profile"] == profile
+        and cell["platforms"] == [DESKTOP_PLATFORMS[platform]] and cell["group"] == "build"
+    ]
+    if len(matching) != 1 or not matching[0]["expected_units"]:
+        raise ValueError(f"패키지 구성 기준을 확인할 수 없습니다: {cell_id}")
+    units = sorted({tuple(unit) for unit in matching[0]["expected_units"]})
+    manifests = {
+        module["id"]: module["version"]
+        for module in read_json(root / MODULE_MANIFESTS)["modules"]
+    }
+    tauri = root / "client/src-tauri"
+    product_name = read_json(root / BUILD_IDENTITY)["product_name"]
+    version = tomllib.loads((tauri / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+    notices = [
+        (product_name, version, "https://github.com/acc0mplish/Rete", "LICENSE"),
+    ]
+    # The frontend copies this public notice even when a profile excludes audio.
+    opus = read_json(root / "client/package-lock.json")["packages"]["node_modules/libopus-wasm"]
+    notices.append(("libopus-wasm", opus["version"], opus["resolved"], OPUS_NOTICE))
+    if platform in {"windows", "linux"}:
+        cargo_packages = tomllib.loads((tauri / "Cargo.lock").read_text(encoding="utf-8"))["package"]
+        versions = [item["version"] for item in cargo_packages if item["name"] == "libaom-sys"]
+        upstream = re.fullmatch(r"[^+]+\+libaom\.([0-9]+(?:\.[0-9]+){2})", versions[0]) if len(versions) == 1 else None
+        if not upstream:
+            raise ValueError("libaom-sys 버전을 확인할 수 없습니다")
+        notices.append(("libaom", upstream[1], "https://aomedia.googlesource.com/aom/",
+                        "client/src-tauri/licenses/libaom.txt"))
+        dock = tomllib.loads((root / "crates/rete-dock/Cargo.toml").read_text(encoding="utf-8"))["package"]
+        notices.append((dock["name"], dock["version"], dock["repository"], "crates/rete-dock/LICENSE"))
+    if platform == "windows":
+        windows = tauri / "windows"
+        conpty = read_json(windows / "conpty.json")["version"]
+        inf_bytes = (windows / "vdd/MttVDD.inf").read_bytes()
+        encoding = "utf-16" if inf_bytes.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else "utf-8-sig"
+        inf = inf_bytes.decode(encoding)
+        driver = re.search(
+            r"^[ \t]*DriverVer[ \t]*=[ \t]*[^,;\r\n]+,[ \t]*([0-9]+(?:\.[0-9]+){3})[ \t]*(?:;[^\r\n]*)?\r?$",
+            inf, re.MULTILINE | re.IGNORECASE,
+        )
+        fetcher = (root / "client/scripts/fetch-usbip-win2.mjs").read_text(encoding="utf-8")
+        usbip = re.search(r'^const VERSION = "([\d.]+)";$', fetcher, re.MULTILINE)
+        if not driver or not usbip:
+            raise ValueError("Windows 드라이버 버전을 확인할 수 없습니다")
+        notices.extend([
+            ("ConPTY", conpty, "https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY/",
+             "client/src-tauri/windows/conpty/LICENSE.txt"),
+            ("MttVDD", driver[1], "https://github.com/VirtualDrivers/Virtual-Display-Driver",
+             "client/src-tauri/windows/vdd/LICENSE.txt"),
+            ("usbip-win2", usbip[1], "https://github.com/vadimgrn/usbip-win2",
+             "client/src-tauri/windows/usbip/LICENSE.txt"),
+        ])
+
+    lines = [
+        '<!doctype html>', '<html lang="ko">', '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        '<title>패키지 구성 및 고지</title>', '<h1>패키지 구성 및 고지</h1>',
+        f'<p>{escape(product_name)} {escape(version)} · {escape(profile)} · {escape(platform)}</p>',
+        '<h2>프로필 구성 모듈</h2>',
+        f'<p>구성 기준 <code>{PROFILE_MATRIX}</code> · 버전 출처 <code>{MODULE_MANIFESTS}</code></p>',
+        f'<p>{escape(product_name)} 모듈에 적용되는 고지는 아래 LICENSE에서 확인할 수 있습니다.</p>',
+        '<ul>',
+    ]
+    for module, role in units:
+        lines.append(f"<li>{escape(module)} · {escape(role)} · {escape(manifests[module])}</li>")
+    lines.extend([
+        "</ul>", "<h2>패키지 동봉 고지</h2>",
+        "<p>공통 고지도 포함됩니다. 고지 목록은 활성 모듈 목록 및 전체 CycloneDX 의존성 목록과 별개입니다.</p>",
+    ])
+    if platform == "windows":
+        lines.append("<p>MttVDD와 usbip-win2 설치는 설치 과정에서 선택할 수 있습니다.</p>")
+    for name, component_version, source, notice in notices:
+        path = root / notice
+        if not path.is_file():
+            raise ValueError(f"필수 고지 파일 누락: {notice}")
+        content = path.read_text(encoding="utf-8")
+        if not content.strip():
+            raise ValueError(f"필수 고지 파일이 비어 있습니다: {notice}")
+        lines.extend([
+            f"<h3>{escape(name)} · {escape(component_version)}</h3>",
+            f"<p>출처 <code>{escape(source)}</code><br>고지 파일 <code>{escape(notice)}</code></p>",
+            f'<pre style="white-space: pre-wrap">{escape(content)}</pre>',
+        ])
+    lines.append("</html>")
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def diagnostic(message: str, *, error: bool = False) -> None:
+    stream = sys.stderr if error else sys.stdout
+    try:
+        print(message, file=stream)
+    except UnicodeEncodeError:
+        print(message.encode("ascii", "backslashreplace").decode("ascii"), file=stream)
+
+
+def notice_command(args: argparse.Namespace) -> int:
+    try:
+        expected = package_notices(args.root, args.profile, args.platform)
+        if args.validate_notices:
+            if args.validate_notices.read_bytes() != expected:
+                raise ValueError("패키지 고지가 프로필, 버전 또는 필수 원문과 일치하지 않습니다")
+            if args.frontend_dist:
+                chunks = read_json(args.frontend_dist / "module-chunks.json")
+                if chunks.get("profile") != args.profile or chunks.get("pilotFeatures") != []:
+                    raise ValueError("프런트엔드 빌드 프로필이 패키지 고지와 일치하지 않습니다")
+                packaged_opus = args.frontend_dist / Path(OPUS_NOTICE).name
+                if packaged_opus.read_bytes() != (args.root / OPUS_NOTICE).read_bytes():
+                    raise ValueError("번들 libopus 고지 원문이 일치하지 않습니다")
+        else:
+            args.notices_out.parent.mkdir(parents=True, exist_ok=True)
+            temporary = args.notices_out.with_suffix(args.notices_out.suffix + ".tmp")
+            temporary.write_bytes(expected)
+            temporary.replace(args.notices_out)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        diagnostic(f"FAIL: package notice processing failed: {exc}", error=True)
+        return 1
+    action = "validated" if args.validate_notices else "generated"
+    diagnostic(f"OK: {action} package notices ({args.profile}/{args.platform})")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--out", type=Path, default=None)
-    parser.add_argument("--validate-only", type=Path, default=None)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--validate-only", type=Path)
+    mode.add_argument("--notices-out", type=Path)
+    mode.add_argument("--validate-notices", type=Path)
+    parser.add_argument("--profile", choices=DESKTOP_PROFILES)
+    parser.add_argument("--platform", choices=DESKTOP_PLATFORMS)
+    parser.add_argument("--frontend-dist", type=Path)
     args = parser.parse_args(argv)
+
+    if args.notices_out or args.validate_notices:
+        if not args.profile or not args.platform or args.out is not None:
+            parser.error("notice mode requires --profile and --platform and disallows --out")
+        if args.frontend_dist and args.validate_notices != args.frontend_dist / NOTICE_FILENAME:
+            parser.error("--frontend-dist requires validation of the notice file in that directory")
+        return notice_command(args)
+    if args.profile or args.platform or args.frontend_dist:
+        parser.error("profile, platform and frontend options require notice mode")
 
     if args.validate_only is not None:
         try:
             data = json.loads(args.validate_only.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            print(f"FAIL: SBOM format validation failed: {exc}", file=sys.stderr)
+            diagnostic(f"FAIL: SBOM format validation failed: {exc}", error=True)
             return 1
         problems = validate_sbom(data)
         if problems:
-            print(f"FAIL: SBOM format validation failed ({len(problems)} problem(s))", file=sys.stderr)
+            diagnostic(f"FAIL: SBOM format validation failed ({len(problems)} problem(s))", error=True)
             for problem in problems:
-                print(f"  {problem}", file=sys.stderr)
+                diagnostic(f"  {problem}", error=True)
             return 1
         count = len(data.get("components", []))
-        print(f"OK: validated CycloneDX JSON ({count} components)")
+        diagnostic(f"OK: validated CycloneDX JSON ({count} components)")
         return 0
 
     root = args.root.resolve()
@@ -432,19 +584,19 @@ def main(argv: list[str] | None = None) -> int:
     try:
         sbom, stats = build_sbom(root)
     except Exception as exc:  # noqa: BLE001 - generation failure must fail CI
-        print(f"FAIL: SBOM generation failed: {exc}", file=sys.stderr)
+        diagnostic(f"FAIL: SBOM generation failed: {exc}", error=True)
         return 1
     problems = validate_sbom(sbom)
     if problems:
-        print(f"FAIL: generated SBOM failed format validation ({len(problems)} problem(s))", file=sys.stderr)
+        diagnostic(f"FAIL: generated SBOM failed format validation ({len(problems)} problem(s))", error=True)
         for problem in problems:
-            print(f"  {problem}", file=sys.stderr)
+            diagnostic(f"  {problem}", error=True)
         return 1
     out.parent.mkdir(parents=True, exist_ok=True)
     temporary = out.with_suffix(out.suffix + ".tmp")
     temporary.write_text(json.dumps(sbom, ensure_ascii=True, indent=1) + "\n", encoding="utf-8")
     temporary.replace(out)
-    print(
+    diagnostic(
         f"OK: wrote {out} (validated CycloneDX JSON, {stats['components']} components: "
         f"{stats['cargo']} cargo, {stats['npm']} npm; {len(stats['lockfiles'])} lockfiles)"
     )

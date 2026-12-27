@@ -40,6 +40,7 @@ import {
   IconWarn,
 } from "./Icons";
 import { Logo } from "./Logo";
+import { OfflineNotices } from "./OfflineNotices";
 import { PairingCode } from "./PairingCode";
 import { ToolbarPositionPicker } from "./SessionToolbar";
 import { RoutePreference } from "./Route";
@@ -1384,6 +1385,14 @@ function AboutPage() {
           </div>
         </div>
       </Group>
+
+      {!web && (
+        <Group>
+          <div className="row stack">
+            <OfflineNotices lang={lang} />
+          </div>
+        </Group>
+      )}
 
       <Group title={moduleText("about.identifiers", lang)}>
         {info.brandId && (

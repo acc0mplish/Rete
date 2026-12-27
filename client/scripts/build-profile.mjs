@@ -9,6 +9,7 @@
 // A white-label build setting (also accepted through RETE_WHITE_LABEL_CONFIG)
 // is validated by the Rust M4 loader before Vite reads the emitted plan.
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -80,10 +81,33 @@ if (features.length > 0) {
 }
 const run = (cmd, cmdArgs) => {
   const result = spawnSync(cmd, cmdArgs, { cwd: clientDir, env, stdio: "inherit" });
+  if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
 };
+// Release jobs stage a public file. Vite copies it verbatim, even for web builds.
+const noticeName = "rete-package-notices.html";
+const staged = path.join(clientDir, "public", noticeName);
+const dist = path.resolve(clientDir, outDir ?? "dist");
+const packaged = path.join(dist, noticeName);
+const platform = env.TAURI_ENV_PLATFORM;
+const hasStaged = existsSync(staged);
+const generate = env.RETE_PACKAGE_NOTICES === "1";
+const notices = (...args) => run(process.platform === "win32" ? "python" : "python3", [
+  path.join(clientDir, "../scripts/ci/generate_sbom.py"),
+  "--profile", env.RETE_PROFILE, "--platform", platform, ...args,
+]);
+if ((hasStaged || generate) && !platform) {
+  throw new Error(`Web build cannot include desktop notices. Remove public/${noticeName} and unset RETE_PACKAGE_NOTICES.`);
+}
+if (hasStaged) notices("--validate-notices", staged);
 if (typecheck) run(process.execPath, [path.join(clientDir, "node_modules/typescript/bin/tsc"), "--noEmit"]);
 const vite = path.join(clientDir, "node_modules/vite/bin/vite.js");
 const viteArgs = [vite, "build"];
 if (outDir) viteArgs.push("--outDir", outDir, "--emptyOutDir");
 run(process.execPath, viteArgs);
+if (generate && !hasStaged) notices("--notices-out", packaged);
+if (hasStaged || generate) {
+  notices("--validate-notices", packaged, "--frontend-dist", dist);
+} else if (existsSync(packaged)) {
+  throw new Error(`Unexpected package notice in ${dist}`);
+}

@@ -216,6 +216,13 @@ jobs:
       - name: Set version
         run: node .github/scripts/set-version.mjs "$VERSION"
 
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Generate package notices
+        run: python scripts/ci/generate_sbom.py --profile "$RETE_PROFILE" --platform windows --notices-out client/public/rete-package-notices.html
+
       # 打包之前 tauri build 会下载手柄驱动 usbip-win2 的安装程序、核对 SHA-256，打进安装包（tauri.windows.conf.json 的
       # beforeBundleCommand，见 client/src-tauri/windows/usbip/README.md）；CI 里下载不了就失败
       - name: Build
@@ -226,8 +233,11 @@ jobs:
 
       - name: Collect
         run: |
+          python scripts/ci/generate_sbom.py --profile "$RETE_PROFILE" --platform windows \
+            --validate-notices client/dist/rete-package-notices.html --frontend-dist client/dist
           mkdir -p dist
           cp client/src-tauri/target/release/bundle/nsis/*-setup.exe "dist/Rete_${VERSION}_${RETE_PROFILE}_windows-x64-setup.exe"
+          cp client/dist/rete-package-notices.html "dist/Rete_${VERSION}_${RETE_PROFILE}_windows-x64-setup.exe.notices.html"
           ls -l dist
 
       - uses: actions/upload-artifact@v7
@@ -260,7 +270,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates curl git file build-essential cmake pkg-config nasm \
+            ca-certificates curl git file python3 build-essential cmake pkg-config nasm \
             libssl-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
             libxdo-dev libxkbcommon-dev libpulse-dev libpipewire-0.3-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
@@ -278,6 +288,9 @@ jobs:
       - name: Set version
         run: node .github/scripts/set-version.mjs "$VERSION"
 
+      - name: Generate package notices
+        run: python3 scripts/ci/generate_sbom.py --profile "$RETE_PROFILE" --platform linux --notices-out client/public/rete-package-notices.html
+
       - name: Build
         working-directory: client
         run: |
@@ -286,8 +299,11 @@ jobs:
 
       - name: Collect
         run: |
+          python3 scripts/ci/generate_sbom.py --profile "$RETE_PROFILE" --platform linux \
+            --validate-notices client/dist/rete-package-notices.html --frontend-dist client/dist
           mkdir -p dist
           cp client/src-tauri/target/release/bundle/deb/*.deb "dist/Rete_${VERSION}_${RETE_PROFILE}_linux-${{ matrix.arch }}.deb"
+          cp client/dist/rete-package-notices.html "dist/Rete_${VERSION}_${RETE_PROFILE}_linux-${{ matrix.arch }}.deb.notices.html"
           ls -l dist
 
       - uses: actions/upload-artifact@v7
@@ -354,6 +370,13 @@ jobs:
           RETE_MACOS_CERTIFICATE_PASSWORD: ${{ secrets.RETE_MACOS_CERTIFICATE_PASSWORD }}
         run: scripts/signing/macos-keychain.sh
 
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Generate package notices
+        run: python3 scripts/ci/generate_sbom.py --profile "$RETE_PROFILE" --platform macos --notices-out client/public/rete-package-notices.html
+
       # Build only the app bundle with Tauri; the signing script re-signs nested
       # code + app with Hardened Runtime/entitlements, creates/signs the dmg,
       # notarizes and staples both artifacts, and runs the release checks.
@@ -376,11 +399,14 @@ jobs:
           RETE_NOTARY_TEAM_ID: ${{ secrets.RETE_NOTARY_TEAM_ID }}
         run: |
           mkdir -p dist
+          python3 scripts/ci/generate_sbom.py --profile "$RETE_PROFILE" --platform macos \
+            --validate-notices client/dist/rete-package-notices.html --frontend-dist client/dist
           scripts/signing/macos-sign-notarize.sh \
             --app "client/src-tauri/target/${{ matrix.target }}/release/bundle/macos/Rete.app" \
             --dmg "dist/Rete_${VERSION}_${RETE_PROFILE}_macos-${{ matrix.arch }}.dmg" \
             --entitlements client/src-tauri/Entitlements.plist \
             --keychain "${RETE_MACOS_KEYCHAIN:-}"
+          cp client/dist/rete-package-notices.html "dist/Rete_${VERSION}_${RETE_PROFILE}_macos-${{ matrix.arch }}.dmg.notices.html"
           ls -l dist
 
       - name: Remove temporary keychain
@@ -434,6 +460,13 @@ jobs:
       - name: Set version
         run: node .github/scripts/set-version.mjs "$VERSION"
 
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Generate package notices
+        run: python scripts/ci/generate_sbom.py --profile "$RETE_PROFILE" --platform windows --notices-out client/public/rete-package-notices.html
+
       - name: Build
         working-directory: client
         run: |
@@ -442,9 +475,12 @@ jobs:
 
       - name: Collect
         run: |
+          python scripts/ci/generate_sbom.py --profile "$RETE_PROFILE" --platform windows \
+            --validate-notices client/dist/rete-package-notices.html --frontend-dist client/dist
           name="$(node .github/scripts/white-label-release.mjs asset-name --config "$RETE_WHITE_LABEL_CONFIG" --version "$VERSION" --target "${{ matrix.target }}")"
           mkdir -p dist
           cp client/src-tauri/target/release/bundle/nsis/*-setup.exe "dist/$name"
+          cp client/dist/rete-package-notices.html "dist/$name.notices.html"
           ls -l dist
 
       - uses: actions/upload-artifact@v7
@@ -477,7 +513,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates curl git file build-essential cmake pkg-config nasm \
+            ca-certificates curl git file python3 build-essential cmake pkg-config nasm \
             libssl-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
             libxdo-dev libxkbcommon-dev libpulse-dev libpipewire-0.3-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
@@ -495,6 +531,9 @@ jobs:
       - name: Set version
         run: node .github/scripts/set-version.mjs "$VERSION"
 
+      - name: Generate package notices
+        run: python3 scripts/ci/generate_sbom.py --profile "$RETE_PROFILE" --platform linux --notices-out client/public/rete-package-notices.html
+
       - name: Build
         working-directory: client
         run: |
@@ -503,9 +542,12 @@ jobs:
 
       - name: Collect
         run: |
+          python3 scripts/ci/generate_sbom.py --profile "$RETE_PROFILE" --platform linux \
+            --validate-notices client/dist/rete-package-notices.html --frontend-dist client/dist
           name="$(node .github/scripts/white-label-release.mjs asset-name --config "$RETE_WHITE_LABEL_CONFIG" --version "$VERSION" --target "${{ matrix.target }}")"
           mkdir -p dist
           cp client/src-tauri/target/release/bundle/deb/*.deb "dist/$name"
+          cp client/dist/rete-package-notices.html "dist/$name.notices.html"
           ls -l dist
 
       - uses: actions/upload-artifact@v7
@@ -552,6 +594,13 @@ jobs:
       - name: Set version
         run: node .github/scripts/set-version.mjs "$VERSION"
 
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Generate package notices
+        run: python3 scripts/ci/generate_sbom.py --profile "$RETE_PROFILE" --platform macos --notices-out client/public/rete-package-notices.html
+
       - name: Build
         working-directory: client
         run: |
@@ -560,9 +609,12 @@ jobs:
 
       - name: Collect
         run: |
+          python3 scripts/ci/generate_sbom.py --profile "$RETE_PROFILE" --platform macos \
+            --validate-notices client/dist/rete-package-notices.html --frontend-dist client/dist
           name="$(node .github/scripts/white-label-release.mjs asset-name --config "$RETE_WHITE_LABEL_CONFIG" --version "$VERSION" --target "${{ matrix.target }}")"
           mkdir -p dist
           cp client/src-tauri/target/${{ matrix.tauri_target }}/release/bundle/dmg/*.dmg "dist/$name"
+          cp client/dist/rete-package-notices.html "dist/$name.notices.html"
           ls -l dist
 
       - uses: actions/upload-artifact@v7
@@ -921,7 +973,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
-          pattern: "!{docker-digest-*,*.dockerbuild}"
+          pattern: "!{docker-digest-*,*.dockerbuild,white-label-*}"
           merge-multiple: true
 
       - uses: actions/download-artifact@v8

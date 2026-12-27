@@ -47,6 +47,39 @@ Use `npm run tauri build` / `npm run tauri dev` (the wrapper script) rather than
 
 Desktop profile builds (`full`, `controller`, `agent`) use one authoritative profile across Rust, the frontend bundle and the macOS plist. The Tauri wrapper loads the white-label plan first, so its profile wins; otherwise it reads Cargo profile features from `-f` / `--features` (including equals forms such as `--features=profile-agent`) and `RETE_PROFILE` / `RETE_BUILD_PROFILE`. Conflicts between these inputs fail the build instead of mixing a full Rust binary with an agent frontend or plist. The wrapper activates the matching Cargo feature when needed, sets the frontend profile environment, and writes any macOS `Info.<profile>.plist` override JSON under `client/src-tauri/gen/profile/` (used only for macOS `build`/`dev`; Windows and Linux builds receive no macOS plist override). `scripts/build-profile.mjs` uses the same profile resolution rules. If a direct Cargo invocation enables both `profile-controller` and `profile-agent`, the build script resolves `agent` (matching the `client/src-tauri/src/lib.rs` stubs) for `BASE_PROFILE` and the generated macOS plist selection.
 
+### 데스크톱 패키지 구성 및 오프라인 고지
+
+데스크톱 릴리스에는 프로필별 모듈·역할·버전과 동봉 고지 원문을 담은
+`rete-package-notices.html`이 앱 프런트엔드 자산으로 포함됩니다. 설치 전에 검토하려면
+릴리스에서 해당 설치 파일과 이름이 같은 `<설치 파일명>.notices.html`을 받아
+브라우저에서 엽니다. HTML과 고지 원문은 인터넷 연결 없이 열립니다.
+Windows 드라이버 고지는 선택 설치 여부와 무관하게 유지됩니다.
+전체 작업공간 의존성은 기존 CycloneDX SBOM에서 확인합니다.
+
+일반 로컬 빌드는 고지를 생성하지 않습니다. 데스크톱 패키지에 고지를 넣으려면
+빌드 명령에만 `RETE_PACKAGE_NOTICES=1`을 지정합니다. 빌드 스크립트가 Tauri 대상
+플랫폼과 최종 프로필로 고지를 `dist`에 직접 생성하고 검증합니다.
+고지 생성·검증에는 Python 3.11 이상과 체크아웃된 소스가 필요합니다.
+
+릴리스에서 사용하는 `client/public/rete-package-notices.html`이 남아 있으면
+웹 빌드는 중단됩니다. 데스크톱 빌드도 현재 프로필·플랫폼·버전·원문과 다르면
+중단됩니다. 이전에 생성한 파일을 삭제한 뒤 다시 빌드하세요.
+
+Linux controller 예시입니다. 마지막 명령으로 번들을 별도 재검증할 수 있습니다.
+
+```sh
+export RETE_PROFILE=controller RETE_BUILD_PROFILE=controller
+(cd client && RETE_PACKAGE_NOTICES=1 npm run tauri build)
+python3 scripts/ci/generate_sbom.py --profile "$RETE_PROFILE" --platform linux \
+  --validate-notices client/dist/rete-package-notices.html --frontend-dist client/dist
+```
+
+Windows 로컬 빌드에서 usbip-win2 다운로드가 생략되면 해당 고지는 그대로 포함됩니다.
+릴리스의 기존 다운로드 게이트는 usbip-win2 다운로드 실패 시 빌드를 중단합니다.
+앱 정보 화면에는 로컬 `./rete-package-notices.html`을 여는 항목을 연결해야
+설치 후 앱에서 직접 열 수 있습니다.
+
+
 ### Updates
 
 Which GitHub repository's Releases a client checks for [updates](usage.md#updates) is set at build time with the `RETE_UPDATE_REPO` environment variable (`owner/repo`), the same for desktop, Android and iOS. The release workflow (`.github/workflows/release.yml`) sets it to the repository itself, so released clients update from [sqlpxc/rete](https://github.com/sqlpxc/rete/releases) (a fork's own releases when run in a fork).
