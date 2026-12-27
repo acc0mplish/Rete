@@ -4,6 +4,18 @@ import type { Msg, MsgKey } from "../lib/i18n.ts";
 import type { ModuleMsgKey } from "./en.ts";
 
 export const koModuleStrings: Record<ModuleMsgKey, string> = {
+  "relayGuide.summary": "중계 연결 점검",
+  "relayGuide.dns": "중계 서버 주소가 맞는지, 사내 DNS에서 호스트 이름을 확인할 수 있는지 점검하세요.",
+  "relayGuide.udp": "UDP/QUIC 연결 시간이 초과됐습니다. 중계 서버가 동작 중인지, 네트워크에서 설정된 포트로 UDP 통신을 허용하는지 확인하세요.",
+  "relayGuide.trust": "중계 서버 인증서와 버전 호환성을 확인하세요. 별도의 신뢰할 수 있는 경로로 관리자와 지문을 대조하고, 확인 전까지 기존 핀을 유지하세요.",
+  "relayGuide.version": "클라이언트와 중계 서버 버전이 호환되는지, 중계 서버가 동작 중인지 확인하세요.",
+  "relayGuide.response": "연결은 됐지만 중계 서버가 제시간에 응답하지 않았습니다. 중계 서버 상태를 확인하세요.",
+  "relayGuide.unknown": "중계 서버 주소와 상태를 확인한 뒤 관리자에게 UDP/QUIC 경로 점검을 요청하세요.",
+  "relayGuide.desktop": "관리용 HTTPS, 이 데스크톱에서 중계 서버로 가는 UDP/QUIC, 기기 간 직접 연결은 각각 별개입니다. TCP만 허용하는 네트워크에서는 이 중계 연결을 사용할 수 없습니다.",
+  "relayGuide.web": "웹 콘솔에 접속하는 관리용 HTTPS, 콘솔에서 중계 서버로 나가는 UDP/QUIC, 기기 간 직접 연결은 각각 별개입니다. TCP만 허용하는 네트워크에서는 이 중계 연결을 사용할 수 없습니다.",
+  "relayGuide.scheme": "URL 스킴 없이 host:port 또는 [IPv6]:port 형식으로 입력하세요.",
+  "relayGuide.port443": "중계 연결은 443 포트에서도 UDP를 사용합니다. TCP로 전환하지 않습니다.",
+
   "managementTrust.title": "신뢰 상태",
   "managementTrust.relayTitle": "릴레이 신뢰",
   "managementTrust.organizationTitle": "조직 신뢰",
@@ -620,7 +632,7 @@ export const ko: Partial<Record<MsgKey, Msg>> = {
   "web.unsupported.body": "OffscreenCanvas와 영상용 WebCodecs 또는 무손실 화면용 WebAssembly가 필요합니다. 최신 브라우저를 사용하세요.",
 
   "problem.serverUnreachable": "서버에 연결할 수 없습니다 ({detail}).",
-  "problem.certMismatch": "서버 인증서가 고정된 지문 또는 첫 연결에 기억한 지문과 일치하지 않습니다. 연결이 가로채졌을 수 있습니다. 인증서가 실제로 변경된 경우 데스크톱의 서버 설정에 새 지문을 입력하거나 config.toml의 [server_trust] 기록을 삭제하세요. 웹 콘솔에서는 RETE_SERVER_FP 또는 server-trust.txt를 확인하세요.",
+  "problem.certMismatch": "서버 인증서가 고정했거나 기억한 지문과 일치하지 않습니다. 별도의 신뢰할 수 있는 경로로 관리자와 새 지문을 대조하기 전에는 기존 핀을 삭제하거나 교체하지 마세요.",
   "problem.incompatible": (p) =>
     Number(p.server) > Number(p.client)
       ? "서버 버전이 더 높아 연결할 수 없습니다. Rete를 업데이트하세요."

@@ -1,0 +1,23 @@
+.relay-diagnostics,
+.relay-draft-description {
+  overflow-wrap: anywhere;
+}
+
+.relay-diagnostics {
+  margin-block-start: var(--klic-component-field-spacing-internal, .5rem);
+}
+
+.relay-diagnostics > summary {
+  width: fit-content;
+  max-width: 100%;
+  color: var(--primary);
+  cursor: pointer;
+}
+
+.relay-diagnostics > p {
+  margin-block: var(--klic-component-field-spacing-internal, .5rem) 0;
+}
+
+.relay-draft-description:empty {
+  display: none;
+}

@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { relayDiagnosis, relayDraftHint } from "../src/lib/relay-diagnostics.ts";
+
+test("classifies current relay connection error prefixes only at the start", () => {
+  const cases = [
+    ["중계 DNS 조회 실패 (relay.example:443). 중계 주소와 포트를 확인하세요.: lookup failed", "dns"],
+    ["중계 UDP/QUIC 연결 시간 초과 (relay.example:443). UDP 차단 여부는 확인되지 않았습니다.", "udp"],
+    ["중계 인증서를 확인할 수 없습니다 (192.0.2.1:443). 관리자에게 중계 인증서 설정을 확인하세요.", "trust"],
+    ["중계 QUIC/TLS 보안 연결 실패. 관리자에게 중계 인증서와 지문, Rete 버전 간 호환성을 확인하세요.: transport error", "trust"],
+    ["중계 QUIC 연결 후 Rete 응답 시간 초과. 중계 서버 상태와 Rete 버전을 확인하세요.", "response"],
+  ] as const;
+  for (const [detail, expected] of cases) {
+    assert.equal(relayDiagnosis({ kind: "serverUnreachable", detail }), expected, detail);
+    assert.equal(relayDiagnosis({ kind: "serverUnreachable", detail: `outer error: ${detail}` }), "unknown", detail);
+    assert.equal(relayDiagnosis({ kind: "serverLost", detail }), "unknown", detail);
+    assert.equal(relayDiagnosis({ kind: "failed", detail }), null, detail);
+  }
+});
+
+test("handles typed relay errors and excludes session timeouts", () => {
+  assert.equal(relayDiagnosis({ kind: "certMismatch" }), "trust");
+  assert.equal(relayDiagnosis({ kind: "incompatible", server: 2, client: 1 }), "version");
+  assert.equal(relayDiagnosis({ kind: "serverUnreachable", detail: "" }), "unknown");
+  assert.equal(relayDiagnosis({
+    kind: "serverUnreachable",
+    detail: "중계 QUIC 연결을 확인하지 못했습니다 (192.0.2.1:443).",
+  }), "unknown");
+  assert.equal(relayDiagnosis({ kind: "serverTimeout" }), null);
+  assert.equal(relayDiagnosis(null), null);
+  assert.equal(relayDiagnosis(undefined), null);
+});
+
+test("draft hint prioritizes the scheme marker and requires a valid address for numeric port 443", () => {
+  for (const address of ["https://relay.example:443", " TCP://relay.example:443 ", "://"]) {
+    assert.equal(relayDraftHint(address), "scheme", address);
+  }
+  for (const address of ["relay.example:443", "[2001:db8::1]:443", " relay.example:00443\t"]) {
+    assert.equal(relayDraftHint(address), "port443", address);
+  }
+  for (const address of [
+    "", " ", "relay443", "relay443:7383", "relay:4433", "[2001:db8::443]:7383",
+    "2001:db8::1:443", "[2001:db8::1:443", ":443", "re lay:443", "relay: 443",
+    "relay:+443", "relay:443/path",
+  ]) {
+    assert.equal(relayDraftHint(address), null, address);
+  }
+});

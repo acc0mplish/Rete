@@ -812,7 +812,7 @@ const en = {
     "The console needs OffscreenCanvas and either WebCodecs for video or WebAssembly for lossless desktops. Please use a recent browser.",
 
   "problem.serverUnreachable": "Can't connect to the server: {detail}",
-  "problem.certMismatch": "The server certificate doesn't match the pinned fingerprint (or the one remembered on the first connection). Someone may be intercepting the connection. If the server really got a new certificate, enter its new fingerprint (on the desktop, in Settings → Server, or delete the remembered [server_trust] in config.toml; RETE_SERVER_FP / server-trust.txt for the web console)",
+  "problem.certMismatch": "The server certificate doesn't match the pinned or remembered fingerprint. Keep the current pin. Do not delete or replace it until you verify the new fingerprint with your administrator through a separate trusted channel.",
   "problem.incompatible": (p) =>
     Number(p.server) > Number(p.client)
       ? "Incompatible with the server: the server is newer, please update Rete"
@@ -852,6 +852,18 @@ export default en;
 
 /** Module boundary UI strings added by M0-25. en is the source; ko.ts mirrors these keys. */
 export const moduleStrings = {
+  "relayGuide.summary": "Troubleshoot the relay connection",
+  "relayGuide.dns": "Check the relay address and whether your internal DNS can resolve its hostname.",
+  "relayGuide.udp": "The UDP/QUIC connection timed out. Check relay availability and whether the network permits UDP to the configured port.",
+  "relayGuide.trust": "Check the relay certificate and version compatibility. Verify the fingerprint with your administrator through a separate trusted channel and keep the current pin until verified.",
+  "relayGuide.version": "Check that the client and relay versions are compatible and that the relay is running.",
+  "relayGuide.response": "The connection opened, but the relay did not respond in time. Check the relay's status.",
+  "relayGuide.unknown": "Check the relay address and server status, then ask your administrator to check the UDP/QUIC path.",
+  "relayGuide.desktop": "Management HTTPS, UDP/QUIC from this desktop to the relay, and direct connections between devices are separate. A TCP-only network cannot carry this relay connection.",
+  "relayGuide.web": "Management HTTPS to the web console, outbound UDP/QUIC from the console to the relay, and direct connections between devices are separate. A TCP-only network cannot carry this relay connection.",
+  "relayGuide.scheme": "Enter host:port or [IPv6]:port without a URL scheme.",
+  "relayGuide.port443": "The relay uses UDP on port 443 too. It does not switch to TCP.",
+
   "managementTrust.title": "Trust status",
   "managementTrust.relayTitle": "Relay trust",
   "managementTrust.organizationTitle": "Organization trust",

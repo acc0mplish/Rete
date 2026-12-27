@@ -42,6 +42,7 @@ import {
 import { Logo } from "./Logo";
 import { OfflineNotices } from "./OfflineNotices";
 import { PairingCode } from "./PairingCode";
+import { RelayDiagnostics, RelayDraftHint } from "./RelayDiagnostics";
 import { ToolbarPositionPicker } from "./SessionToolbar";
 import { RoutePreference } from "./Route";
 import { WallpaperPicker } from "./Wallpaper";
@@ -833,6 +834,8 @@ function VirtualDisplayGpuRow({ value }: { value: string }) {
 
 function ServerPage() {
   const t = useT();
+  const lang = useLang();
+  const web = api.kind === "web";
   const servers = useStore((s) => s.servers);
   const selected = useStore((s) => s.selectedServer);
   const sessions = useStore((s) => s.sessions);
@@ -848,7 +851,7 @@ function ServerPage() {
         foot={
           <>
             {t("server.hint")}
-            <span className="block">{t(api.kind === "web" ? "server.webHint" : "server.multiHint")}</span>
+            <span className="block">{t(web ? "server.webHint" : "server.multiHint")}</span>
           </>
         }
       >
@@ -864,6 +867,7 @@ function ServerPage() {
                 <span className="mono">{r.server}</span>
                 {!pinned && <span className="badge warn" title={t("server.unpinnedHint")}>{t("server.unpinned")}</span>}
                 {r.problem && <span className="block field-error">{problemText(r.problem)} · {t(r.status.state === "connecting" ? "server.retrying" : "server.retryLater")}</span>}
+                <RelayDiagnostics problem={r.problem} lang={lang} web={web} />
                 {api.serverSettings && inUse && <span className="block">{t("server.inUse")}</span>}
               </>}>
               {r.link && <span className={`status-pill ${tone} ${r.status.state === "connecting" ? "trying" : ""}`}>
@@ -892,7 +896,7 @@ function ServerPage() {
           </div>
         ))}
       </Group>
-      {api.kind === "web" && <ManagementTrustStatus />}
+      {web && <ManagementTrustStatus />}
       <Group foot={t("route.apply")}>
         <RoutePreference />
       </Group>
@@ -960,6 +964,7 @@ function ServerForm({ original, onCancel, onSaved }: {
   original: string; onCancel: () => void; onSaved: (cfg: ServerConfig, select?: string) => void;
 }) {
   const t = useT();
+  const lang = useLang();
   const settings = api.serverSettings!;
   const [cfg, setCfg] = useState<ServerConfig | null>(null);
   const [name, setName] = useState("");
@@ -1013,6 +1018,7 @@ function ServerForm({ original, onCancel, onSaved }: {
   const server = address.trim();
   const duplicate = [cfg, ...cfg.relays].some((r) => r.server !== original && r.server.toLowerCase() === server.toLowerCase());
   const addressOk = validServer(address) && !duplicate;
+  const addressError = address.trim() && !addressOk ? `${addressId}-error` : null;
   const fp = normalizeFingerprint(fingerprint);
   const changed = server !== original || fp !== previous?.fingerprint || name.trim() !== previous?.name;
   const isDefault = server === cfg.defaultServer && fp === cfg.defaultFingerprint;
@@ -1068,7 +1074,7 @@ function ServerForm({ original, onCancel, onSaved }: {
           required
           maxLength={512}
           aria-invalid={!!address.trim() && !addressOk}
-          aria-describedby={address.trim() && !addressOk ? `${addressId}-error` : undefined}
+          aria-describedby={addressError ? `${addressError} ${addressId}-hint` : `${addressId}-hint`}
           className={`text-input mono ${address.trim() && !addressOk ? "invalid" : ""}`}
           value={address}
           placeholder={cfg.defaultServer}
@@ -1079,7 +1085,10 @@ function ServerForm({ original, onCancel, onSaved }: {
           disabled={busy}
           onChange={(e) => setAddress(e.target.value)}
         />
-        {address.trim() && !addressOk && <div id={`${addressId}-error`} className="field-error">{t(duplicate ? "server.duplicate" : "server.invalidAddress")}</div>}
+        {addressError && <div id={addressError} className="field-error">{t(duplicate ? "server.duplicate" : "server.invalidAddress")}</div>}
+        <div id={`${addressId}-hint`} className="relay-draft-description">
+          <RelayDraftHint address={address} lang={lang} />
+        </div>
       </div>
 
       <div className="field">

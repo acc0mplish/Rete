@@ -1,0 +1,35 @@
+import type { Problem } from "./api";
+import { validServer } from "./server-config.ts";
+
+export function relayDiagnosis(
+  problem: Problem | null | undefined,
+): "dns" | "udp" | "trust" | "version" | "response" | "unknown" | null {
+  switch (problem?.kind) {
+    case "certMismatch":
+      return "trust";
+    case "incompatible":
+      return "version";
+    case "serverLost":
+      return "unknown";
+    case "serverUnreachable": {
+      const { detail } = problem;
+      if (detail.startsWith("중계 DNS 조회 실패 (")) return "dns";
+      if (detail.startsWith("중계 UDP/QUIC 연결 시간 초과 (")) return "udp";
+      if (
+        detail.startsWith("중계 인증서를 확인할 수 없습니다 (") ||
+        detail.startsWith("중계 QUIC/TLS 보안 연결 실패.")
+      ) return "trust";
+      if (detail.startsWith("중계 QUIC 연결 후 Rete 응답 시간 초과.")) return "response";
+      return "unknown";
+    }
+    default:
+      return null;
+  }
+}
+
+export function relayDraftHint(address: string): "scheme" | "port443" | null {
+  if (address.includes("://")) return "scheme";
+  if (!validServer(address)) return null;
+  const port = address.slice(address.lastIndexOf(":") + 1);
+  return Number(port) === 443 ? "port443" : null;
+}
