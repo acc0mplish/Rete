@@ -7,6 +7,7 @@ import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
 import { reconcileReceipts } from './registry/receipts.mjs'
 import { createReports, reconcileReports } from './registry/reports.mjs'
+import { createRetiredReader } from './registry/retired.mjs'
 import { createReviews, reconcileReviews } from './registry/reviews.mjs'
 import { fail, isDeviceId, validateReport, validPlannedAssets, validVersionTargets } from './registry/validation.mjs'
 import { projectVersionTarget } from './registry/versions.mjs'
@@ -157,6 +158,7 @@ export function createRegistry(config) {
     const reports = createReports(db)
     const features = createFeatureStore(db, devices)
     const readEnrollment = createEnrollmentReader(db)
+    const readRetired = createRetiredReader(db)
     const bound = `
       SELECT i.id, i.generation, i.sequence, i.os, i.version, i.received_at, a.site
       FROM installation AS i
@@ -222,6 +224,9 @@ export function createRegistry(config) {
       list(member, params) {
         const access = scope(member)
         return transaction(db, () => readPage(access, params), 'BEGIN')
+      },
+      retired(member, params) {
+        return transaction(db, () => readRetired(scope(member), params), 'BEGIN')
       },
       detail(member, id) {
         const { allowed, revision, admin } = scope(member)

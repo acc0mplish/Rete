@@ -343,6 +343,65 @@ test('HTTPS console and mTLS report listeners enforce distinct boundaries', asyn
   assert.deepEqual(reports, [{ identity: fingerprint, body: report }]);
 });
 
+test('retired HTTPS route forwards only valid queries from scoped administrators', async t => {
+  const { config, dir, browserPort, reportPort } = await serverFixture(t);
+  const [ca, cert, key] = await Promise.all([
+    readFile(config.tls.deviceCa), readFile(join(dir, 'device.pem')), readFile(join(dir, 'device.key')),
+  ]);
+  const page = { scopeRevision: 'revision', total: 0, items: [], nextCursor: null };
+  const retired = t.mock.fn(() => page);
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member: req => ['admin', 'viewer'].includes(req.headers.cookie)
+        ? { role: req.headers.cookie } : null,
+    }),
+    createRegistry: () => ({
+      me: member => ({
+        scopeRevision: 'revision', permissions: { organization: member.role === 'admin' },
+      }),
+      retired,
+      close() {},
+    }),
+  });
+  t.after(() => server.close());
+  const path = `${API}/retired`;
+  const query = { q: 'Pc_1', site: '서울 + &', cursor: 'opaque+/=' };
+  const read = (suffix, cookie, revision = 'revision', method = 'GET') => exchange({
+    port: browserPort, ca, servername: 'console.localhost', method, path: path + suffix,
+    headers: {
+      Host: `console.localhost:${browserPort}`,
+      ...(cookie !== null && { Cookie: cookie }),
+      ...(revision !== null && { 'X-Rete-Scope-Revision': revision }),
+    },
+  });
+  expectError(await read('?q=', null), 401, 'unauthenticated');
+  expectError(await read('?q=', 'viewer'), 403, 'forbidden');
+  for (const revision of [null, 'stale', ['revision', 'revision']]) {
+    expectError(await read('', 'admin', revision), 403, 'forbidden');
+  }
+  for (const invalid of [
+    'q=', 'q=abc&%71=def', 'site=', 'site=a&site=b', 'q=%C3%A9',
+    `q=${'x'.repeat(65)}`, 'cursor=', 'cursor=a&cursor=b', 'limit=20',
+  ]) {
+    expectError(await read('?' + invalid, 'admin'), 400, 'invalid-query');
+  }
+  expectError(await read('', 'admin', 'revision', 'POST'), 404, 'not-found');
+  expectError(await exchange({
+    port: reportPort, ca, cert, key, method: 'GET', path,
+    headers: { Host: `127.0.0.1:${reportPort}` },
+  }), 404, 'not-found');
+  assert.equal(retired.mock.callCount(), 0);
+
+  const response = await read('?' + new URLSearchParams(query), 'admin');
+  assert.equal(response.status, 200);
+  assert.deepEqual(JSON.parse(response.body), page);
+  assert.equal(retired.mock.callCount(), 1);
+  const [member, params] = retired.mock.calls[0].arguments;
+  assert.deepEqual(member, { role: 'admin' });
+  assert.ok(params instanceof URLSearchParams);
+  assert.deepEqual(Object.fromEntries(params), query);
+});
+
 test('assignment HTTPS route validates origin, media, size and session after body receipt', async t => {
   const { config, dir, browserPort, reportPort } = await serverFixture(t);
   const viewer = config.members[0];

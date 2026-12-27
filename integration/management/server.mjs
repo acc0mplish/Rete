@@ -79,6 +79,16 @@ function authorizedMember(auth, registry, req, admin = false) {
   return member;
 }
 
+function validRetiredQuery(params) {
+  const seen = new Set();
+  for (const [key, value] of params) {
+    if (!['q', 'site', 'cursor'].includes(key) || seen.has(key) || !value ||
+        (key === 'q' && !validId(value))) return false;
+    seen.add(key);
+  }
+  return true;
+}
+
 function browserRoutes(auth, registry, ui, origin) {
   return async (req, res, { path, params }) => {
     if (path.startsWith(SITE_REVIEWS) && (req.method === 'GET' || req.method === 'POST')) {
@@ -122,6 +132,11 @@ function browserRoutes(auth, registry, ui, origin) {
     }
     if (req.method !== 'GET') return fail(res, 404, 'not-found');
     if (path === '/' || path.startsWith('/assets/')) return serveStatic(path, ui, res);
+    if (path === `${API}/retired`) {
+      const member = authorizedMember(auth, registry, req, true);
+      if (!validRetiredQuery(params)) return fail(res, 400, 'invalid-query');
+      return json(res, 200, registry.retired(member, params));
+    }
     if (path.startsWith(RECEIPTS)) {
       const operationId = path.slice(RECEIPTS.length);
       if (!validOperationId(operationId) || req.url !== path) return fail(res, 404, 'not-found');

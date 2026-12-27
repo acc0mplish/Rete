@@ -16,6 +16,100 @@ const fetchOptions = {
   credentials: "same-origin", cache: "no-store", redirect: "error", mode: "same-origin",
 } as const;
 
+const retiredQuery = { q: "PC", site: "서울 + &", cursor: null };
+const retiredAt = "2026-12-27T02:00:00.000Z";
+const retiredRow = {
+  id: "pc_1", generation: 2, siteId: retiredQuery.site, retiredAt,
+  events: [
+    { kind: "retired", generation: 2, siteId: retiredQuery.site, recordedAt: retiredAt },
+    { kind: "registered", generation: 1, siteId: "prior/site", recordedAt: retiredAt },
+  ],
+};
+const retiredPage = {
+  scopeRevision: request.scopeRevision, total: 1, items: [retiredRow], nextCursor: null,
+};
+
+test("retired reads encode filters, preserve scoped headers and omit unset parameters", async t => {
+  const cursor = "opaque+/=?";
+  const fetch = t.mock.method(globalThis, "fetch", async (url: string, _init: RequestInit) =>
+    Response.json(url.endsWith("/retired")
+      ? { ...retiredPage, items: [], total: 0 }
+      : { ...retiredPage, total: 21 }));
+  const result = await inventory.listRetired!({ ...retiredQuery, cursor }, request);
+  assert.deepEqual(result, { ok: true, data: { ...retiredPage, total: 21 } });
+  const [url, init] = fetch.mock.calls[0].arguments;
+  assert.equal(url, "/api/management/retired?q=PC&site=%EC%84%9C%EC%9A%B8+%2B+%26&cursor=opaque%2B%2F%3D%3F");
+  assert.equal(new Headers(init.headers).get("X-Rete-Scope-Revision"), request.scopeRevision);
+  assert.equal(init.signal, request.signal);
+  assert.equal((await inventory.listRetired!({ q: "", site: null, cursor: null }, request)).ok, true);
+  assert.equal(fetch.mock.calls[1].arguments[0], "/api/management/retired");
+});
+
+test("retired follow-up pages match the final remainder or leave room for another page", async t => {
+  const followUp = { ...retiredQuery, cursor: "opaque" };
+  const rows = Array.from({ length: 20 }, (_, i) => ({ ...retiredRow, id: `pc_${i}` }));
+  let body: unknown;
+  t.mock.method(globalThis, "fetch", async () => Response.json(body));
+  for (const [total, count, nextCursor, valid] of [
+    [20, 1, null, false],
+    [21, 2, null, false],
+    [21, 20, null, false],
+    [21, 20, "next", false],
+    [40, 20, "next", false],
+    [41, 19, "next", false],
+    [21, 1, null, true],
+    [40, 20, null, true],
+    [41, 20, "next", true],
+  ] as const) {
+    body = { ...retiredPage, total, items: rows.slice(0, count), nextCursor };
+    assert.deepEqual(await inventory.listRetired!(followUp, request),
+      valid ? { ok: true, data: body } : unavailable, `${total}/${count} next=${nextCursor}`);
+  }
+});
+
+test("retired reads reject malformed fields, rows, filters and history", async t => {
+  let body: unknown = retiredPage;
+  t.mock.method(globalThis, "fetch", async () => Response.json(body));
+  assert.deepEqual(await inventory.listRetired!(retiredQuery, request), { ok: true, data: retiredPage });
+  for (body of [
+    null, { ...retiredPage, scopeRevision: undefined }, { ...retiredPage, total: -1 },
+    { ...retiredPage, nextCursor: "x".repeat(513) },
+    { ...retiredPage, items: [retiredRow, retiredRow], total: 2 },
+    { ...retiredPage, items: Array.from({ length: 21 }, (_, i) => ({ ...retiredRow, id: `pc_${i}` })), total: 21 },
+    ...[
+      { id: "laptop" }, { id: "pc/x" }, { generation: 0 }, { siteId: "other" },
+      { retiredAt: "2026-02-30T02:00:00.000Z" }, { alias: "private" }, { events: [] },
+      { events: Array(21).fill(retiredRow.events[0]) },
+      ...[
+        { kind: "registered" }, { generation: 1 }, { siteId: "other" },
+        { recordedAt: "2026-12-26T02:00:00.000Z" },
+      ].map(change => ({ events: [{ ...retiredRow.events[0], ...change }] })),
+      { events: [retiredRow.events[0], { ...retiredRow.events[1], generation: 3 }] },
+    ].map(change => ({ ...retiredPage, items: [{ ...retiredRow, ...change }] })),
+  ]) {
+    assert.deepEqual(await inventory.listRetired!(retiredQuery, request), unavailable);
+  }
+  body = { ...retiredPage, scopeRevision: "stale", items: null };
+  assert.deepEqual(await inventory.listRetired!(retiredQuery, request), forbidden);
+});
+
+test("retired reads preserve authorization and cursor-expired errors", async t => {
+  let status = 400;
+  let controller = new AbortController();
+  t.mock.method(globalThis, "fetch", async () => {
+    if (status !== 400) controller.abort();
+    return Response.json({ code: "cursor-expired" }, { status });
+  });
+  assert.deepEqual(await inventory.listRetired!(retiredQuery, { ...request, signal: controller.signal }),
+    { ok: false, error: { status: 400, code: "cursor-expired" } });
+  for (const [failure, code] of [[401, "unauthenticated"], [403, "forbidden"]] as const) {
+    status = failure;
+    controller = new AbortController();
+    assert.deepEqual(await inventory.listRetired!(retiredQuery, { ...request, signal: controller.signal }),
+      { ok: false, error: { status, code } });
+  }
+});
+
 test("live reads use management URLs, encoded query parameters, and scoped headers", async t => {
   const session = { scopeRevision: request.scopeRevision };
   const device = { ...session, device: { id: "device_1-2" } };

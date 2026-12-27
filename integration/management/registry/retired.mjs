@@ -1,0 +1,95 @@
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { fail } from './validation.mjs'
+
+const pageSize = 20
+const cursorLifetime = 5 * 60_000
+const queryKeys = new Set(['q', 'site', 'cursor'])
+
+function parseQuery(params) {
+  const seen = new Set()
+  for (const [key, value] of params) {
+    if (!queryKeys.has(key) || seen.has(key) || value === '') fail(400, 'invalid-query')
+    seen.add(key)
+  }
+  const q = params.get('q') ?? ''
+  if (q.length > 64 || /[^A-Za-z0-9_-]/.test(q)) fail(400, 'invalid-query')
+  return { q: q.toLowerCase(), site: params.get('site'), cursor: params.get('cursor') }
+}
+
+function digest(value) {
+  return createHash('sha256').update(JSON.stringify(value)).digest('base64url')
+}
+
+export function createRetiredReader(db) {
+  const key = randomBytes(32)
+  const sign = payload => createHmac('sha256', key).update(payload).digest()
+  const list = db.prepare(`
+    SELECT i.id, i.generation, e.site AS siteId, e.recorded_at AS retiredAt,
+      CAST(e.sequence AS TEXT) AS retirementSequence
+    FROM installation AS i
+    JOIN enrollment_event AS e ON e.sequence = (
+      SELECT sequence FROM enrollment_event WHERE id = i.id ORDER BY sequence DESC LIMIT 1
+    )
+    WHERE i.active = 0 AND e.generation = i.generation AND e.kind = 'retired'
+      AND e.site IN (SELECT value FROM json_each(?))
+      AND (? IS NULL OR e.site = ?)
+      AND instr(lower(i.id), ?) > 0
+    ORDER BY e.recorded_at DESC, e.sequence DESC
+  `)
+  const history = db.prepare(`
+    WITH ranked AS (
+      SELECT id, kind, generation, site AS siteId, recorded_at AS recordedAt,
+        row_number() OVER (PARTITION BY id ORDER BY sequence DESC) AS position
+      FROM enrollment_event
+      WHERE id IN (SELECT value FROM json_each(?))
+        AND site IN (SELECT value FROM json_each(?))
+    )
+    SELECT id, kind, generation, siteId, recordedAt
+    FROM ranked WHERE position <= ?
+    ORDER BY id, position
+  `)
+
+  function readCursor(cursor, binding, now) {
+    if (cursor.length > 512 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(cursor)) {
+      fail(400, 'cursor-expired')
+    }
+    const [payload, signature] = cursor.split('.')
+    const received = Buffer.from(signature, 'base64url')
+    if (!timingSafeEqual(sign(payload), received) || received.toString('base64url') !== signature) {
+      fail(400, 'cursor-expired')
+    }
+    const [savedBinding, issuedAt, offset] = JSON.parse(Buffer.from(payload, 'base64url'))
+    if (savedBinding !== binding || issuedAt > now || now - issuedAt >= cursorLifetime) {
+      fail(400, 'cursor-expired')
+    }
+    return { issuedAt, offset }
+  }
+
+  return ({ revision, allowed, admin }, params) => {
+    if (!admin) fail(403, 'forbidden')
+    const { q, site, cursor } = parseQuery(params)
+    const allowedSites = JSON.stringify([...allowed])
+    const matching = list.all(allowedSites, site, site, q)
+    const binding = digest([revision, q, site, matching])
+    const now = Date.now()
+    const { issuedAt, offset } = cursor === null
+      ? { issuedAt: now, offset: 0 }
+      : readCursor(cursor, binding, now)
+    const end = offset + pageSize
+    const items = matching.slice(offset, end).map(({ id, generation, siteId, retiredAt }) => ({
+      id, generation, siteId, retiredAt, events: [],
+    }))
+    const byId = new Map(items.map(item => [item.id, item]))
+    if (items.length) {
+      for (const { id, ...event } of history.all(JSON.stringify([...byId.keys()]), allowedSites, pageSize)) {
+        byId.get(id).events.push(event)
+      }
+    }
+    let nextCursor = null
+    if (end < matching.length) {
+      const payload = Buffer.from(JSON.stringify([binding, issuedAt, end])).toString('base64url')
+      nextCursor = `${payload}.${sign(payload).toString('base64url')}`
+    }
+    return { scopeRevision: revision, total: matching.length, items, nextCursor }
+  }
+}

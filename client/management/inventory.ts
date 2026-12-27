@@ -1,8 +1,9 @@
 import type {
   AssignmentReceipt, ClientPage, ClientQuery, DeviceRecord, Inventory, InventoryError, InventoryResult,
-  LiveInventoryRequest, ManagementSession, ScopeRevision,
+  LiveInventoryRequest, ManagementSession, RetiredPage, ScopeRevision,
   SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
+import { retiredPath, validRetiredPage } from "./retired.ts";
 
 const API = "/api/management";
 const UNAVAILABLE = { status: 503, code: "unavailable" } as const;
@@ -233,6 +234,15 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     return { ok: false, error: UNAVAILABLE };
   },
   getSession: ({ signal }) => get<ManagementSession>("/me", signal),
+  async listRetired(query, { signal, scopeRevision }) {
+    const result = await get<RetiredPage>(retiredPath(query), signal, scopeRevision);
+    if (!result.ok) return result;
+    const revision = result.data?.scopeRevision;
+    if (typeof revision === "string" && revision.trim() !== "" && revision !== scopeRevision) {
+      return { ok: false, error: FORBIDDEN };
+    }
+    return validRetiredPage(result.data, query) ? result : { ok: false, error: UNAVAILABLE };
+  },
   async listClients(query: FeatureQuery, { signal, scopeRevision }) {
     const params = new URLSearchParams({
       q: query.q,
