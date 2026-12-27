@@ -5,6 +5,8 @@ import type {
 } from "./contracts.ts";
 import { BatchDevice, useBatchDevice } from "./BatchDevice.tsx";
 import { BatchHistory, matchesBatchHistoryItem } from "./BatchHistory.tsx";
+import { BatchAttemptRow, BatchAttemptSummary } from "./BatchAttempts.tsx";
+import { watchTime } from "./WatchAttempts.tsx";
 import { filterWatchItems, watchAdvice } from "./batchTriage.ts";
 import "./batchWatch.css";
 
@@ -32,10 +34,6 @@ const messages = {
   409: "선택한 기기 정보가 변경되었습니다. 목록을 갱신하고 다시 선택하세요.",
   503: "작업을 조회하지 못했습니다. 작업 ID로 다시 조회하세요.",
 };
-const timeFormat = new Intl.DateTimeFormat("ko-KR", {
-  dateStyle: "medium", timeStyle: "medium", timeZone: "Asia/Seoul",
-});
-
 export function batchWatchTargets(rows: readonly Pick<DeviceRow, "id" | "editVersion">[]): BatchWatchRequest["targets"] | null {
   if (rows.length < 1 || rows.length > 100) return null;
   const targets = [];
@@ -59,7 +57,7 @@ const emptyWatch: WatchState = {
   input: "", unconfirmedId: null, page: null, error: null, pending: false, filters: emptyFilters,
 };
 type Action =
-  | { type: "reset" | "leave" | "discard" | "detail-missing" }
+  | { type: "reset" | "leave" | "discard" | "discard-attempts" | "detail-missing" }
   | { type: "edit"; input: string }
   | { type: "filter"; filters: WatchFilters }
   | { type: "begin"; startId?: string; historyId?: string }
@@ -74,6 +72,7 @@ export function batchWatchReducer(state: WatchState = emptyWatch, action: Action
   switch (action.type) {
     case "reset": return emptyWatch;
     case "leave": return canLeaveWatch(state) ? emptyWatch : state;
+    case "discard-attempts": return state.page?.attempts === undefined ? state : { ...state, page: null };
     case "discard": return {
       ...state, page: null, pending: false, error: canLeaveWatch(state) ? 404 : null,
     };
@@ -106,6 +105,7 @@ export function canReadBatchWatch(operationId: string, unconfirmedId: string | n
 
 export function settleBatchWatch(result: BatchWatchResult | undefined, request: {
   signal: AbortSignal; scopeRevision: ScopeRevision; operationId: string; start: boolean; summary?: BatchHistoryItem;
+  includeAttempts?: boolean;
 }, onAccessError: (error: InventoryError) => void, invalidateHistory?: () => void): Action | null {
   const failure = result && !result.ok ? result.error : null;
   if (failure?.status === 401 || failure?.status === 403) {
@@ -115,7 +115,10 @@ export function settleBatchWatch(result: BatchWatchResult | undefined, request: 
   }
   if (request.signal.aborted) return null;
   if (result?.ok && result.data.scopeRevision === request.scopeRevision && result.data.operationId === request.operationId) {
-    if (!request.summary || matchesBatchHistoryItem(request.summary, result.data, request.scopeRevision)) {
+    const { asOf, attempts } = result.data;
+    const matchesMode = request.includeAttempts ? asOf !== undefined && attempts !== undefined :
+      asOf === undefined && attempts === undefined;
+    if (matchesMode && (!request.summary || matchesBatchHistoryItem(request.summary, result.data, request.scopeRevision))) {
       return { type: "success", page: result.data };
     }
   }
@@ -135,7 +138,7 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
   const [open, setOpen] = useState(false);
   const [state, dispatch] = useReducer(batchWatchReducer, emptyWatch);
   const { input, unconfirmedId, page, error, pending } = state;
-  const active = useRef<{ controller: AbortController; start: boolean } | null>(null);
+  const active = useRef<{ controller: AbortController; start: boolean; includeAttempts: boolean } | null>(null);
   const fromHistory = useRef(false);
   const resultId = useId();
   const targets = batchWatchTargets(rows);
@@ -164,25 +167,31 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
   useLayoutEffect(() => {
     if (checking) discardResult(true);
   }, [checking]);
+  useLayoutEffect(() => {
+    if (active.current?.includeAttempts) discardResult(false);
+    else dispatch({ type: "discard-attempts" });
+  }, [selectionKey, checking, checkingTargets]);
 
-  async function query(body: BatchWatchRequest | null, summary?: BatchHistoryItem, invalidateHistory?: () => void) {
+  async function query(body: BatchWatchRequest | null, summary?: BatchHistoryItem, invalidateHistory?: () => void,
+    includeAttempts = false) {
     if (active.current || checking) return;
     const operationId = body?.operationId ?? summary?.operationId ?? readId;
     if (body ? !canStart : !inventory.getWatchBatch || !canReadBatchWatch(operationId, unconfirmedId)) return;
     const controller = new AbortController();
     const request = { scopeRevision, signal: controller.signal };
-    const job = { controller, start: body !== null };
+    const job = { controller, start: body !== null, includeAttempts };
     active.current = job;
     fromHistory.current = summary !== undefined;
     dispatch({ type: "begin", startId: body?.operationId, historyId: summary?.operationId });
     let result: BatchWatchResult | undefined;
     try {
-      result = body ? await inventory.startWatchBatch?.(body, request) : await inventory.getWatchBatch?.(operationId, request);
+      result = body ? await inventory.startWatchBatch?.(body, request) :
+        await inventory.getWatchBatch?.(operationId, includeAttempts ? { ...request, includeAttempts: true } : request);
     } catch {
       // The server may already have created a batch.
     }
     const action = settleBatchWatch(
-      result, { ...request, operationId, start: job.start, summary }, onAccessError, invalidateHistory,
+      result, { ...request, operationId, start: job.start, summary, includeAttempts }, onAccessError, invalidateHistory,
     );
     if (active.current !== job) return;
     active.current = null;
@@ -211,7 +220,11 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
             autoComplete="off" autoCapitalize="off" spellCheck={false} onChange={event =>
               dispatch({ type: "edit", input: event.currentTarget.value })} />
         </label>
-        <button type="submit" data-testid="batch-watch-read" disabled={!canRead || pending}>작업 조회</button>
+        <div className="rm-batch-history-actions">
+          <button type="submit" data-testid="batch-watch-read" disabled={!canRead || pending}>작업 조회</button>
+          <button type="button" data-testid="batch-watch-attempts" disabled={!canRead || pending}
+            onClick={() => { if (canRead && !pending) void query(null, undefined, undefined, true); }}>설치본 시도 조회</button>
+        </div>
       </form>
       {pending && <p role="status">확인 중입니다.</p>}
       {!pending && error !== null && <p role="alert">{messages[error]}</p>}
@@ -267,6 +280,7 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
   const counts = new Map<BatchWatchItem["state"], number>();
   for (const { state } of page.items) counts.set(state, (counts.get(state) ?? 0) + 1);
   const items = filterWatchItems(page.items, filters.state, filters.query, filters.attentionOnly);
+  const attemptsByDevice = new Map(page.attempts?.map(row => [row.id, row]));
   return <>
     <dl data-testid="batch-watch-summary">
       <dt>작업 ID</dt><dd><code>{page.operationId}</code></dd>
@@ -277,6 +291,7 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
         <dt>{labels[state]}</dt><dd>{counts.get(state) ?? 0}대</dd>
       </Fragment>)}
     </dl>
+    {page.asOf && page.attempts && <BatchAttemptSummary asOf={page.asOf} rows={page.attempts} />}
     <label>보고 확인 상태
       <select data-testid="batch-watch-filter" value={filters.state}
         onChange={event => changeFilter({ ...filters, state: event.currentTarget.value as Filter })}>
@@ -312,6 +327,7 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
           <dt>종료 시각</dt><dd>{item.finishedAt === null ? "—" : watchTime(item.finishedAt)}</dd>
           <dt>수신 순번</dt><dd>{item.sequence ?? "—"}</dd>
         </dl>
+        {page.asOf && <BatchAttemptRow asOf={page.asOf} row={attemptsByDevice.get(item.id)} />}
         {readDevice && <button type="button" data-testid="batch-device-read"
           aria-expanded={device.state?.id === item.id}
           aria-controls={device.state?.id === item.id ? detailId : undefined}
@@ -326,8 +342,4 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
       </li>)}
     </ul>
   </>;
-}
-
-function watchTime(value: string) {
-  return <time dateTime={value}>{timeFormat.format(new Date(value))} (KST)</time>;
 }

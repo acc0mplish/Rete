@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { prepareBatchAttemptIntegrity } from './batch-attempts.mjs'
 import { actorHash, isOperationId } from './receipts.mjs'
 import { requireReportWrite } from './report-write.mjs'
 import { fail } from './validation.mjs'
@@ -77,6 +78,7 @@ export function timeTransition(watch, now) {
 export function createReportWatch(db, finishLease, readAttempts) {
   const latest = db.prepare('SELECT * FROM report_watch WHERE binding = ? ORDER BY ordinal DESC LIMIT 1')
   const findById = db.prepare('SELECT * FROM report_watch WHERE operation_id = ? AND binding = ?')
+  const requireAttemptIntegrity = prepareBatchAttemptIntegrity(db)
   const used = db.prepare('SELECT 1 FROM report_watch WHERE operation_id = ?')
   const insert = db.prepare(`
     INSERT INTO report_watch (id, generation, binding, operation_id, actor_hash,
@@ -147,6 +149,13 @@ export function createReportWatch(db, finishLease, readAttempts) {
       const watch = findById.get(watchId, binding)
       if (!watch) throw new Error('Missing batch report watch')
       return projectWatchFields(settle(watch, now))
+    },
+    readAttemptsForBatch(saved, watchId, now) {
+      const watch = findById.get(watchId, saved.binding)
+      if (!watch) fail(503, 'unavailable')
+      requireAttemptIntegrity(watchId)
+      const attempts = readAttempts(saved, watch, now)
+      return { ...projectWatchFields(settle(watch, now)), attempts }
     },
     request(saved, administrator, revision, body, includeAttempts) {
       if (body !== undefined) validate(body)

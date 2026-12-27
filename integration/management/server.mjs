@@ -149,13 +149,17 @@ function validReceiptQuery(params) {
 async function watchBatchRoute(auth, registry, origin, req, res, path) {
   const start = path === WATCH_BATCHES;
   const operationId = start ? null : path.slice(WATCH_BATCH_DETAIL.length);
-  if (start ? req.method !== 'POST' : req.method !== 'GET' || !validOperationId(operationId)) {
+  const attempts = req.headersDistinct['x-rete-watch-attempts'];
+  if (start ? req.method !== 'POST' : !validOperationId(operationId) ||
+      (req.method !== 'GET' && !(req.method === 'POST' && attempts !== undefined))) {
     return rejectRequest(res, 404, 'not-found');
   }
   let member = authorizedMember(auth, registry, req, true);
-  if (req.url !== path || (!start && hasBody(req))) {
+  if (req.url !== path || (!start && hasBody(req)) ||
+      (attempts !== undefined && (req.method !== 'GET' || attempts.length !== 1 || attempts[0] !== '1'))) {
     return rejectRequest(res, 400, 'invalid-watch-batch');
   }
+  if (attempts) return json(res, 200, registry.watchBatch(member, operationId, true));
   if (!start) return json(res, 200, registry.watchBatch(member, operationId));
 
   const origins = req.headersDistinct.origin;

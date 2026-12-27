@@ -52,7 +52,10 @@ function validWatch(watch: unknown, revision: string, command: ReportWatchComman
   }
 }
 
-function validAttempts(attempts: unknown, asOf: unknown, watch: ReportWatch | null): boolean {
+export function validAttempts(
+  attempts: unknown, asOf: unknown,
+  watch: Pick<ReportWatch, "state" | "startedAt" | "expiresAt" | "finishedAt" | "sequence"> | null,
+): boolean {
   const now = timestamp(asOf);
   if (!Number.isFinite(now) || !Array.isArray(attempts) || attempts.length > 3) return false;
   if (watch === null) return attempts.length === 0;

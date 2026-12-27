@@ -334,3 +334,7 @@ node integration/management/report.mjs "$TEST_DIR/report.json" --watch-once
 일반 상태 보고로도 작업이 `received`가 될 수 있다. 개별 시도의 `received`는 서버가 해당 순번의 보고를 수락했다는 뜻이다. 확인 중인 시도는 설치본의 로컬 저널과 보고 순번을 대조한다. 결과가 불확실하면 다시 실행하지 않는다.
 
 인증된 브라우저에서 `GET /api/management/report-watches/<id>` 요청에 `X-Rete-Watch-Attempts: 1` 헤더를 한 번만 보내면 기존 응답에 `attempts`와 `asOf`가 추가된다. 값이 잘못되거나 중복된 경우 또는 보고 확인 POST 요청에 이 헤더를 사용한 경우 `400 invalid-watch`를 반환한다.
+
+일괄 확인에서는 작업을 시작한 조직 관리자가 작업 ID를 입력하고 **설치본 시도 조회**를 선택한다. API를 직접 호출할 때는 인증된 세션으로 `GET /api/management/report-watch-batches/<operationId>`에 `X-Rete-Watch-Attempts: 1` 헤더를 한 번 보낸다. 헤더를 생략하면 기존 응답을 받는다. 잘못된 값, 중복 헤더 또는 일괄 확인 생성 POST에 이 헤더를 사용하면 `400 invalid-watch-batch`를 반환한다.
+
+선택 응답의 `asOf`는 서버가 결과를 정산한 UTC 시각이다. `attempts`는 `items`와 같은 순서이며 각 행의 `id`, `watchId`, 시도 목록을 제공한다. `busy`·`suspended` 행은 `watchId: null`과 빈 목록을 반환한다. 기기에서 후속 작업을 시작했어도 일괄 확인 당시의 작업 ID로 조회한다. 대상 결속이 바뀌면 전체 조회가 숨겨지고, 시도 기록이 손상되면 `503 unavailable`을 반환한다. 조회로 새 작업이나 시도를 시작하지 않는다.

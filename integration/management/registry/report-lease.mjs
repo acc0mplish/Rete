@@ -30,6 +30,8 @@ export function reconcileReportLease(db) {
       state TEXT NOT NULL,
       recorded_at TEXT NOT NULL
     ) STRICT;
+    CREATE INDEX IF NOT EXISTS report_lease_audit_operation_attempt
+      ON report_lease_audit(operation_id, attempt, ordinal);
   `)
 }
 

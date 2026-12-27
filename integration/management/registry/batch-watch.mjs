@@ -106,21 +106,27 @@ export function createBatchWatch({ db, scope, inScope, findBound, assignments, r
     return rows
   }
 
-  function result(access, batch, rows, now) {
+  function result(access, batch, rows, now, includeAttempts) {
+    const attempts = includeAttempts === true ? [] : undefined
     const items = rows.map(({ id, generation, binding, watch_id: watchId, exclusion }) => {
-      const { state, finishedAt, sequence } = watchId === null
+      const watch = watchId === null
         ? { state: exclusion, finishedAt: null, sequence: null }
-        : reportWatches.readForBatch(binding, watchId, now)
+        : attempts
+          ? reportWatches.readAttemptsForBatch(findBound.get(id), watchId, now)
+          : reportWatches.readForBatch(binding, watchId, now)
+      if (attempts) attempts.push({ id, watchId, attempts: watch.attempts ?? [] })
+      const { state, finishedAt, sequence } = watch
       return { id, generation, state, watchId, finishedAt, sequence }
     })
     return {
       scopeRevision: access.revision, operationId: batch.operation_id,
       startedAt: batch.started_at, snapshotHash: snapshotHash(items), items,
+      ...(attempts ? { asOf: now, attempts } : {}),
     }
   }
 
-  function readAndAudit(access, batch, rows, now, action) {
-    const response = result(access, batch, rows, now)
+  function readAndAudit(access, batch, rows, now, action, includeAttempts) {
+    const response = result(access, batch, rows, now, includeAttempts)
     requireReportWrite(audit.run(batch.operation_id, batch.actor_hash, now, action, rows.length))
     return response
   }
@@ -160,13 +166,13 @@ export function createBatchWatch({ db, scope, inScope, findBound, assignments, r
         return result(access, created, rows, now)
       })
     },
-    watchBatch(member, operationId) {
+    watchBatch(member, operationId, includeAttempts) {
       return transact(() => {
         const access = administrator(member)
         if (!isOperationId(operationId)) missing()
         const batch = find.get(operationId)
         const rows = authorize(access, batch, actorHash(access.configured))
-        return readAndAudit(access, batch, rows, new Date().toISOString(), 'read')
+        return readAndAudit(access, batch, rows, new Date().toISOString(), 'read', includeAttempts)
       })
     },
     batchDevice(member, params) {
