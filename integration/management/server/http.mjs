@@ -241,6 +241,21 @@ export function assignmentOperationId(req) {
   return values[0];
 }
 
+export async function reportReadinessBody(req) {
+  const invalidCode = 'invalid-readiness';
+  if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
+    throw new RequestError(400, invalidCode);
+  }
+  const body = await readJson(req, BODY_LIMIT, invalidCode);
+  if (!body || Array.isArray(body) || typeof body !== 'object' ||
+      Object.keys(body).length !== 3 || !validId(body.id) || !positiveInteger(body.generation) ||
+      (body.localSequence !== null &&
+        (!positiveInteger(body.localSequence) || body.localSequence >= Number.MAX_SAFE_INTEGER))) {
+    throw new RequestError(400, invalidCode);
+  }
+  return body;
+}
+
 export async function reportBody(req) {
   if (!hasJsonType(req)) throw new RequestError(400, 'invalid-report');
   const body = await readJson(req, BODY_LIMIT, 'invalid-report');

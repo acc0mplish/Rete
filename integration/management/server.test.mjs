@@ -266,6 +266,91 @@ test('both listeners reject traffic during registry open and close on failure', 
   for (const options of probes) await assert.rejects(exchange(options), { code: 'ECONNREFUSED' });
 });
 
+test('report readiness uses a strict, read-only mTLS endpoint', async t => {
+  const { config, dir, browserPort, reportPort } = await serverFixture(t);
+  const [ca, cert, key] = await Promise.all([
+    readFile(config.tls.deviceCa), readFile(join(dir, 'device.pem')), readFile(join(dir, 'device.key')),
+  ]);
+  const fingerprint = new X509Certificate(cert).fingerprint256.replaceAll(':', '').toLowerCase();
+  const response = { state: 'initial', hasReport: false, collectionOutage: false };
+  const reportReadiness = t.mock.fn((_fingerprint, body) => {
+    if (body.id !== 'pc1') throw Object.assign(new Error('private diagnostic'), { status: 403 });
+    return response;
+  });
+  const report = t.mock.fn();
+  const server = await startServer(config, {
+    createAuth: async () => ({}),
+    createRegistry: () => ({ reportReadiness, report, close() {} }),
+  });
+  t.after(() => server.close());
+
+  const path = API + '/report-readiness';
+  const payload = { id: 'pc1', generation: 1, localSequence: null };
+  const send = (options = {}, headers = {}, body = JSON.stringify(payload)) => exchange({
+    port: reportPort, ca, cert, key, method: 'POST', path,
+    headers: { Host: `127.0.0.1:${reportPort}`, 'Content-Type': 'application/json', ...headers },
+    ...options,
+  }, body);
+  expectError(await exchange({
+    port: browserPort, ca, servername: 'console.localhost', method: 'POST', path,
+    headers: { Host: `console.localhost:${browserPort}`, Authorization: `Bearer ${'a'.repeat(64)}` },
+  }), 404, 'not-found');
+  await assert.rejects(send({ cert: undefined, key: undefined }));
+  for (const method of ['GET', 'PUT', 'OPTIONS']) {
+    expectError(await send({ method }, {}, ''), 404, 'not-found');
+  }
+  for (const query of ['?', '?id=pc1']) {
+    expectError(await send({ path: path + query }), 400, 'invalid-readiness');
+  }
+  for (const header of ['Cookie', 'Origin', 'Authorization']) {
+    expectError(await send({}, { [header]: '' }), 403, 'forbidden');
+  }
+  expectError(await send({}, { X: Array(1001).fill('1'), Authorization: 'Bearer synthetic' }),
+    403, 'forbidden');
+  assert.equal((await send({}, { X: '1'.repeat(8192) })).status, 431);
+
+  for (const type of ['text/plain', ['application/json', 'application/json']]) {
+    expectError(await send({}, { 'Content-Type': type }), 400, 'invalid-readiness');
+  }
+  for (const body of [
+    null, [], { ...payload, id: 'invalid id' }, { ...payload, generation: 0 },
+    { ...payload, generation: Number.MAX_SAFE_INTEGER + 1 },
+    { ...payload, localSequence: 0 }, { ...payload, localSequence: 1.5 },
+    { ...payload, localSequence: '1' }, { ...payload, localSequence: Number.MAX_SAFE_INTEGER },
+    { id: 'pc1', generation: 1 }, { ...payload, sequence: 1 },
+    { id: 'pc1', generation: 1, sequence: 1, os: 'linux', version: '1.0.0' },
+  ]) {
+    expectError(await send({}, {}, JSON.stringify(body)), 400, 'invalid-readiness');
+  }
+  for (const body of ['{', Buffer.from([0xff])]) {
+    expectError(await send({}, {}, body), 400, 'invalid-readiness');
+  }
+  for (const headers of [{ 'Content-Length': BODY_LIMIT + 1 }, { 'Transfer-Encoding': 'chunked' }]) {
+    expectError(await send({}, headers, ' '.repeat(BODY_LIMIT + 1)), 413, 'body-too-large');
+  }
+  expectError(await send({ path: API + '/reports' }), 400, 'invalid-report');
+  assert.equal(reportReadiness.mock.callCount(), 0);
+  assert.equal(report.mock.callCount(), 0);
+
+  const unbound = { ...payload, id: 'pc2' };
+  expectError(await send({}, {}, JSON.stringify(unbound)), 403, 'forbidden');
+  assert.deepEqual(reportReadiness.mock.calls[0].arguments, [fingerprint, unbound]);
+
+  const current = { ...payload, generation: Number.MAX_SAFE_INTEGER, localSequence: Number.MAX_SAFE_INTEGER - 1 };
+  for (const body of [payload, current]) {
+    const result = await send({}, {
+      'Content-Type': 'application/json; charset=utf-8', 'X-Certificate-Fingerprint': 'forged',
+    }, JSON.stringify(body));
+    assert.equal(result.status, 200);
+    assert.equal(result.headers['content-type'], 'application/json');
+    assert.equal(result.headers['cache-control'], 'no-store');
+    assert.deepEqual(JSON.parse(result.body), response);
+  }
+  assert.deepEqual(reportReadiness.mock.calls.slice(1).map(call => call.arguments),
+    [[fingerprint, payload], [fingerprint, current]]);
+  assert.equal(report.mock.callCount(), 0);
+});
+
 test('HTTPS console and mTLS report listeners enforce distinct boundaries', async t => {
   const { config, dir, browserPort, reportPort } = await serverFixture(t);
   const [ca, cert, key] = await Promise.all([

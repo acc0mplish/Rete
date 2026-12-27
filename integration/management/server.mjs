@@ -5,11 +5,13 @@ import { pathToFileURL } from 'node:url';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
 import {
   assignmentBody, assignmentOperationId, decodeSiteId, fail, headers, json, policyPreviewBody, rejectRequest, reportBody,
-  reportControlBody, RequestError, serveStatic, siteReviewBody, target, validClientQuery, validOperationId,
+  reportControlBody, reportReadinessBody, RequestError, serveStatic, siteReviewBody, target, validClientQuery,
+  validOperationId,
 } from './server/http.mjs';
 import { hasServiceBearer, SERVICE_INVENTORY_PATH, serviceInventoryRoute } from './server/service-readers.mjs';
 
 const API = '/api/management';
+const REPORT_READINESS = `${API}/report-readiness`;
 const RECEIPTS = `${API}/assignment-receipts`;
 const RECEIPT_DETAIL = `${RECEIPTS}/`;
 const REPORT_CONTROLS = `${API}/report-controls/`;
@@ -110,6 +112,7 @@ function validReceiptQuery(params) {
 
 function browserRoutes(auth, registry, ui, origin, serviceInventory) {
   return async (req, res, { path, params }) => {
+    if (path === REPORT_READINESS) return rejectRequest(res, 404, 'not-found');
     if (path === SERVICE_INVENTORY_PATH) return serviceInventory(req, res, params);
     if ((path === API || path.startsWith(`${API}/`)) && hasServiceBearer(req)) {
       return rejectRequest(res, 401, 'unauthenticated');
@@ -221,15 +224,25 @@ function browserRoutes(auth, registry, ui, origin, serviceInventory) {
 
 function reportRoutes(registry) {
   return async (req, res, { path, params }) => {
-    if (req.method !== 'POST' || path !== `${API}/reports`) {
+    const readiness = path === REPORT_READINESS;
+    if (req.method !== 'POST' || (!readiness && path !== `${API}/reports`)) {
       return rejectRequest(res, 404, 'not-found');
     }
-    if (params.size) return rejectRequest(res, 400, 'invalid-report');
+    if (readiness) {
+      if (req.url !== path) return rejectRequest(res, 400, 'invalid-readiness');
+      const { cookie, origin, authorization } = req.headersDistinct;
+      if (cookie || origin || authorization) return rejectRequest(res, 403, 'forbidden');
+    } else if (params.size) {
+      return rejectRequest(res, 400, 'invalid-report');
+    }
     const certificate = req.socket.getPeerCertificate();
     if (!req.socket.authorized || !certificate?.raw) {
       return rejectRequest(res, 403, 'forbidden');
     }
     const fingerprint = createHash('sha256').update(certificate.raw).digest('hex');
+    if (readiness) {
+      return json(res, 200, registry.reportReadiness(fingerprint, await reportReadinessBody(req)));
+    }
     return json(res, 200, registry.report(fingerprint, await reportBody(req)));
   };
 }
@@ -279,10 +292,10 @@ export async function startServer(config, dependencies = {}) {
   }
   try {
     browser = createServer({ ...TLS_OPTIONS, cert, key, requestCert: false });
-    // Keep every credential header within the byte limit, even after 1000 fields.
-    browser.maxHeadersCount = 0;
     report = createServer({ ...TLS_OPTIONS, cert, key, ca, requestCert: true, rejectUnauthorized: true });
     for (const [server, host] of [[browser, browserHost], [report, reportHost]]) {
+      // Keep every credential header within the byte limit, even after 1000 fields.
+      server.maxHeadersCount = 0;
       server.timeout = 10000;
       server.on('connection', socket => {
         if (!ready) socket.destroy();

@@ -1,13 +1,13 @@
 import { randomInt, randomUUID, X509Certificate } from 'node:crypto';
 import { closeSync, constants, lstatSync, openSync } from 'node:fs';
-import { link, open, readFile, rename, unlink } from 'node:fs/promises';
+import { link, lstat, open, readFile, rename, unlink } from 'node:fs/promises';
 import { request } from 'node:https';
 import { isAbsolute, dirname, resolve } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { readFrontendBuild } from './build-manifest.mjs';
 import { probePlatform, validatePreflightProbe } from './probe-platform.mjs';
+import { sendReadiness } from './report-readiness.mjs';
 import { validFeatures } from './registry/features.mjs';
 
 const reportPath = '/api/management/reports';
@@ -18,12 +18,13 @@ const readJson = async (path) => JSON.parse(await readFile(path, 'utf8'));
 export function parseArgs([config, ...flags]) {
   const once = flags.includes('--once');
   const init = flags.includes('--init');
+  const check = flags.length === 1 && flags[0] === '--check';
   if (!config || config.startsWith('-') || new Set(flags).size !== flags.length ||
-      flags.some((flag) => !['--once', '--init', '--foreground'].includes(flag)) ||
+      (!check && flags.some((flag) => !['--once', '--init', '--foreground'].includes(flag))) ||
       (init && !once) || (once && flags.includes('--foreground'))) {
-    throw new Error('Usage: node report.mjs CONFIG [--once [--init] | --foreground]');
+    throw new Error('Usage: node report.mjs CONFIG [--once [--init] | --foreground | --check]');
   }
-  return { config, once, init };
+  return check ? { config, once, init, check } : { config, once, init };
 }
 
 function validateConfig(config) {
@@ -39,12 +40,20 @@ function validateConfig(config) {
   return url;
 }
 
-async function readSequence(path, binding) {
+async function readSequence(path, binding, allowMissing = false) {
+  let entry;
+  try {
+    entry = await lstat(path, { bigint: true });
+  } catch (error) {
+    if (allowMissing && error.code === 'ENOENT') return null;
+    throw error;
+  }
+  if (!entry.isFile()) throw new Error('Reporter state must be an owner-only regular file');
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const info = await file.stat();
-    if (!info.isFile() || (process.getuid &&
-        (info.uid !== process.getuid() || (info.mode & 0o077) !== 0))) {
+    const info = await file.stat({ bigint: true });
+    if (!info.isFile() || info.dev !== entry.dev || info.ino !== entry.ino ||
+        (process.getuid && (info.uid !== BigInt(process.getuid()) || (info.mode & 0o077n) !== 0n))) {
       throw new Error('Reporter state must be an owner-only regular file');
     }
     const state = JSON.parse(await file.readFile('utf8'));
@@ -109,12 +118,16 @@ export function sendReport(url, tls, body, signal, httpsRequest = request) {
   });
 }
 
-function acquireLock(path) {
+function validateStateDirectory(path) {
   const directory = lstatSync(dirname(path));
   if (!directory.isDirectory() || (process.getuid &&
       (directory.uid !== process.getuid() || (directory.mode & 0o022) !== 0))) {
     throw new Error('Unsafe reporter lock directory');
   }
+}
+
+function acquireLock(path, DatabaseSync) {
+  validateStateDirectory(path);
   // Only create the inode here. Closing another descriptor for an existing
   // SQLite file can release this process's POSIX locks.
   try {
@@ -141,6 +154,30 @@ function acquireLock(path) {
   }
 }
 
+async function readReportCredentials(config) {
+  const [ca, cert, key] = await Promise.all([
+    readFile(config.ca), readFile(config.cert), readFile(config.key),
+  ]);
+  const fingerprint = new X509Certificate(cert).fingerprint256.replaceAll(':', '').toLowerCase();
+  return { tls: { ca, cert, key }, fingerprint };
+}
+
+export async function runReadiness(config, {
+  signal = new AbortController().signal, send = sendReadiness,
+} = {}) {
+  const url = validateConfig(config);
+  const { id, generation, state } = config;
+  // A trailing separator names a directory, so it cannot describe a missing state file.
+  if (state.endsWith('/') || (process.platform === 'win32' && state.endsWith('\\'))) {
+    throw new Error('Invalid reporter state path');
+  }
+  const { tls, fingerprint } = await readReportCredentials(config);
+  validateStateDirectory(state);
+  const localSequence = await readSequence(state, { id, generation, fingerprint }, true);
+  if (localSequence === null) validateStateDirectory(state);
+  return send(url, tls, { id, generation, localSequence }, signal);
+}
+
 export async function runReporter(config, {
   once, init, signal = new AbortController().signal,
   send = sendReport, wait = sleep, onError = () => {},
@@ -164,13 +201,13 @@ export async function runReporter(config, {
   const frontendBuild = hasFrontendManifest ? await readFrontendBuild(config.frontendManifest) : undefined;
   const os = platforms[process.platform];
   if (!os) throw new Error('Unsupported operating system');
-  const [ca, cert, key, { version }] = await Promise.all([
-    readFile(config.ca), readFile(config.cert), readFile(config.key),
+  const [{ tls, fingerprint }, { version }, { DatabaseSync }] = await Promise.all([
+    readReportCredentials(config),
     readJson(new URL('../../client/package.json', import.meta.url)),
+    import('node:sqlite'),
   ]);
-  const fingerprint = new X509Certificate(cert).fingerprint256.replaceAll(':', '').toLowerCase();
   const binding = { id, generation, fingerprint };
-  const lock = acquireLock(state + '.lock');
+  const lock = acquireLock(state + '.lock', DatabaseSync);
   try {
     let sequence = init ? 0 : await readSequence(state, binding);
     while (!signal.aborted) {
@@ -184,7 +221,7 @@ export async function runReporter(config, {
         if (frontendBuild) body.frontendBuild = frontendBuild;
         if (preflightProbe) body.preflight = await probePlatform(os, preflightProbe);
         if (signal.aborted) break;
-        await send(url, { ca, cert, key }, body, signal);
+        await send(url, tls, body, signal);
       } catch (error) {
         if (signal.aborted) break;
         if (once) throw error;
@@ -209,14 +246,24 @@ async function main() {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   try {
-    const { config, once, init } = parseArgs(process.argv.slice(2));
+    const { config, once, init, check } = parseArgs(process.argv.slice(2));
+    if (check) {
+      try {
+        const result = await runReadiness(await readJson(config), { signal: controller.signal });
+        console.log(JSON.stringify(result));
+      } catch {
+        console.error('보고 준비 점검 실패. 설정, TLS 및 상태를 확인하세요.');
+        process.exitCode = 1;
+      }
+      return;
+    }
     await runReporter(await readJson(config), {
       once, init, signal: controller.signal,
       onError: () => console.error('보고 전송 실패. 다음 주기에 재시도합니다.'),
     });
   } catch {
     console.error('보고 실행 실패. 설정, TLS 및 상태를 확인하세요.');
-    console.error('사용법: node report.mjs CONFIG [--once [--init] | --foreground]');
+    console.error('사용법: node report.mjs CONFIG [--once [--init] | --foreground | --check]');
     process.exitCode = 1;
   } finally {
     process.removeListener('SIGINT', stop);

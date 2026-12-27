@@ -38,6 +38,26 @@ function transaction(db, operation, begin = 'BEGIN IMMEDIATE') {
   }
 }
 
+function validateReadiness(body) {
+  if (body === null || typeof body !== 'object' ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(body)) ||
+      Reflect.ownKeys(body).length !== 3 ||
+      !['id', 'generation', 'localSequence'].every(key => Object.hasOwn(body, key)) ||
+      !isDeviceId(body.id) || !Number.isSafeInteger(body.generation) || body.generation < 1 ||
+      (body.localSequence !== null && (!Number.isSafeInteger(body.localSequence) ||
+        body.localSequence < 1 || body.localSequence >= Number.MAX_SAFE_INTEGER))) {
+    fail(400, 'invalid-readiness')
+  }
+}
+
+function readinessState(saved, localSequence) {
+  if (saved.report_suspended) return 'suspended'
+  if (localSequence === null) return saved.sequence === 0 ? 'initial' : 'behind'
+  if (localSequence < saved.sequence) return 'behind'
+  if (localSequence === saved.sequence) return 'current'
+  return 'ahead'
+}
+
 function reconcile(db, config, sites, outages) {
   transaction(db, () => {
     db.exec(`
@@ -191,6 +211,17 @@ export function createRegistry(config) {
     const updateReport = db.prepare(`
       UPDATE installation SET sequence = ?, os = ?, version = ?, received_at = ? WHERE id = ?
     `)
+
+    function requireReportBinding(fingerprint, { id, generation }) {
+      const approved = devices.get(id)
+      const saved = approved ? findBound.get(id) : null
+      if (!saved || saved.site !== approved.site || saved.generation !== approved.generation ||
+          saved.generation !== generation || saved.fingerprint !== approved.fingerprint ||
+          saved.fingerprint !== fingerprint) {
+        fail(403, 'forbidden')
+      }
+      return saved
+    }
 
     function scope(member) {
       if (!member) fail(401, 'unauthenticated')
@@ -351,16 +382,23 @@ export function createRegistry(config) {
           return reportControl.write(saved, configured.id, body)
         })
       },
+      reportReadiness(fingerprint, body) {
+        validateReadiness(body)
+        return transaction(db, () => {
+          const saved = requireReportBinding(fingerprint, body)
+          if (!sites.has(saved.site)) fail(403, 'forbidden')
+          return {
+            state: readinessState(saved, body.localSequence),
+            hasReport: saved.received_at !== null,
+            collectionOutage: outages.has(saved.site),
+          }
+        }, 'BEGIN')
+      },
       report(fingerprint, body) {
         validateReport(body)
         return transaction(db, () => {
-          const approved = devices.get(body.id)
-          const saved = approved ? findBound.get(body.id) : null
-          if (!saved || saved.site !== approved.site || saved.generation !== approved.generation ||
-              saved.generation !== body.generation || saved.fingerprint !== approved.fingerprint ||
-              saved.fingerprint !== fingerprint || saved.report_suspended) {
-            fail(403, 'forbidden')
-          }
+          const saved = requireReportBinding(fingerprint, body)
+          if (saved.report_suspended) fail(403, 'forbidden')
           if (body.sequence <= saved.sequence) fail(409, 'invalid-sequence')
           const { binding } = saved
           const receivedAt = new Date().toISOString()
