@@ -13,6 +13,9 @@ import { AccessToggle } from "./SettingsView";
 import { loadModuleEntry, type TerminalEntry } from "../modules/runtime";
 
 const LocalTerminals = lazy(() => loadModuleEntry<TerminalEntry>("terminal").then((m) => ({ default: m.LocalView })));
+const HomeQuickTools = import.meta.env.VITE_RETE_HOME === "1"
+  ? lazy(() => import("./HomeQuickTools").then((m) => ({ default: m.HomeQuickTools })))
+  : null;
 
 export function HomeView() {
   const t = useT();
@@ -62,6 +65,7 @@ export function HomeView() {
         <aside className="device-pane glass-panel">
           <div className="device-scroll">
             {showHost && <ThisDevice host={host} />}
+            {HomeQuickTools && <Suspense fallback={null}><HomeQuickTools /></Suspense>}
             <DeviceList />
             {showHost && host?.runtime === "running" && host.controllers.length === 0 && (
               <p className="card-foot"><IconLock size={19} />{t("host.share")}</p>
