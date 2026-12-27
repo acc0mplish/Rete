@@ -9,6 +9,7 @@ import { probePlatform, validatePreflightProbe } from './probe-platform.mjs';
 import { sendReport } from './report-ack.mjs';
 import { sendReadiness } from './report-readiness.mjs';
 import { validFeatures } from './registry/features.mjs';
+import { runWatchOnce } from './watch-once.mjs';
 
 export { sendReport };
 
@@ -16,16 +17,19 @@ const reportPath = '/api/management/reports';
 const platforms = { win32: 'windows', darwin: 'macos', linux: 'linux' };
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
 const readJson = async (path) => JSON.parse(await readFile(path, 'utf8'));
+const usage = 'node report.mjs CONFIG [--once [--init] | --foreground | --check | --watch-once]';
 
 export function parseArgs([config, ...flags]) {
   const once = flags.includes('--once');
   const init = flags.includes('--init');
   const check = flags.length === 1 && flags[0] === '--check';
+  const watchOnce = flags.length === 1 && flags[0] === '--watch-once';
   if (!config || config.startsWith('-') || new Set(flags).size !== flags.length ||
-      (!check && flags.some((flag) => !['--once', '--init', '--foreground'].includes(flag))) ||
+      (!check && !watchOnce && flags.some((flag) => !['--once', '--init', '--foreground'].includes(flag))) ||
       (init && !once) || (once && flags.includes('--foreground'))) {
-    throw new Error('Usage: node report.mjs CONFIG [--once [--init] | --foreground | --check]');
+    throw new Error('Usage: ' + usage);
   }
+  if (watchOnce) return { config, once: true, init: false, watchOnce };
   return check ? { config, once, init, check } : { config, once, init };
 }
 
@@ -159,8 +163,12 @@ export async function runReadiness(config, {
 
 export async function runReporter(config, {
   once, init, signal = new AbortController().signal,
-  send = sendReport, wait = sleep, onError = () => {},
+  send = sendReport, wait = sleep, onError = () => {}, watchOnce = false, lease, journal,
 } = {}) {
+  if (watchOnce && (once !== true || init)) throw new Error('--watch-once must run alone');
+  if (watchOnce && (process.platform === 'win32' || !process.getuid)) {
+    throw new Error('--watch-once requires POSIX');
+  }
   if (init && !once) throw new Error('--init requires --once');
   if (once) signal.throwIfAborted();
   const url = validateConfig(config);
@@ -192,20 +200,32 @@ export async function runReporter(config, {
     import('node:sqlite'),
   ]);
   const binding = { id, generation, fingerprint };
+  const prepareReport = async (sequence) => {
+    const body = { id, generation, sequence, os, version };
+    if (features) body.features = features;
+    if (frontendBuild) body.frontendBuild = frontendBuild;
+    if (desktopBuild) body.desktopBuild = desktopBuild;
+    if (preflightProbe) body.preflight = await probePlatform(os, preflightProbe);
+    return body;
+  };
   const lock = acquireLock(state + '.lock', DatabaseSync);
   try {
     let sequence = init ? 0 : await readSequence(state, binding);
+    if (watchOnce) {
+      signal.throwIfAborted();
+      const body = await prepareReport(sequence + 1);
+      return await runWatchOnce({
+        url, tls, body, state, signal, send, lease, journal,
+        persistSequence: () => saveSequence(state, { ...binding, sequence: body.sequence }, false),
+      });
+    }
     while (!signal.aborted) {
       sequence += 1;
       if (!positive(sequence)) throw new Error('Reporter sequence exhausted');
       await saveSequence(state, { ...binding, sequence }, init);
       if (signal.aborted) break;
       try {
-        const body = { id, generation, sequence, os, version };
-        if (features) body.features = features;
-        if (frontendBuild) body.frontendBuild = frontendBuild;
-        if (desktopBuild) body.desktopBuild = desktopBuild;
-        if (preflightProbe) body.preflight = await probePlatform(os, preflightProbe);
+        const body = await prepareReport(sequence);
         if (signal.aborted) break;
         await send(url, tls, body, signal);
       } catch (error) {
@@ -231,8 +251,9 @@ async function main() {
   const stop = () => controller.abort();
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
+  const args = process.argv.slice(2);
   try {
-    const { config, once, init, check } = parseArgs(process.argv.slice(2));
+    const { config, once, init, check, watchOnce } = parseArgs(args);
     if (check) {
       try {
         const result = await runReadiness(await readJson(config), { signal: controller.signal });
@@ -243,17 +264,23 @@ async function main() {
       }
       return;
     }
-    await runReporter(await readJson(config), {
-      once, init, signal: controller.signal,
+    const result = await runReporter(await readJson(config), {
+      once, init, watchOnce, signal: controller.signal,
       onError: () => console.error(controller.signal.aborted
         ? '보고 전송 취소. 순번은 --check로 대조할 수 있습니다.'
         : '보고 수락 확인 불가. --check로 순번을 대조할 수 있습니다. 다음 주기에는 새 순번을 사용합니다.'),
     });
+    if (watchOnce) console.log(JSON.stringify(result));
   } catch {
+    if (args.includes('--watch-once')) {
+      console.error('보고 확인 실패. 사용법과 설정을 확인하고 작업 상태를 대조하세요.');
+      process.exitCode = 1;
+      return;
+    }
     console.error(controller.signal.aborted
       ? '보고 실행 취소. 순번은 --check로 대조할 수 있습니다.'
       : '보고 실행 실패. 설정, TLS 및 상태를 확인하세요. 순번은 --check로 대조할 수 있습니다.');
-    console.error('사용법: node report.mjs CONFIG [--once [--init] | --foreground | --check]');
+    console.error('사용법: ' + usage);
     process.exitCode = 1;
   } finally {
     process.removeListener('SIGINT', stop);
