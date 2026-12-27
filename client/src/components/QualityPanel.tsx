@@ -1,13 +1,14 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
-import type { Codec, QualitySettings } from "../lib/api";
+import type { QualitySettings } from "../lib/api";
 import { useT } from "../lib/i18n";
-import { CODEC_CHOICES, codecUsable } from "../lib/codec";
+import { codecDiagnostics } from "../lib/codec-diagnostics";
 import { ENHANCE_LEVELS } from "../lib/enhance";
 import { CODEC_LABEL, PRESETS, codecHint, matchPreset, presetDesc, presetName, presetSettings } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { store, useSession, useStore } from "../lib/store";
 import { IconInfo } from "./Icons";
 import { Popover } from "./Popover";
+import { QualityDiagnostics } from "./QualityDiagnostics";
 
 const ViewFilterControls = import.meta.env.VITE_RETE_VIEW_FILTER === "1"
   ? lazy(() => import("./ViewFilter"))
@@ -66,17 +67,17 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
   useEffect(() => setDraftKbps(cur.bitrateKbps), [cur.bitrateKbps]);
 
   const apply = (patch: Partial<QualitySettings>) => s.updateSettings({ ...s.settings, ...patch });
-  const codecOk = (c: Codec) => codecUsable(c, decoders, s.hostCodecs);
+  const evidence = s.qualityEvidence;
   // 面板内用短名称；工具栏仍显示完整编码格式。
   const codecNames = { ...CODEC_LABEL, h265: "H.265", av1High: t("quality.trueColor") };
-  // 高亮对方实际在用的格式（与工具栏一致）：请求的格式对方建不起来时会回退到 H.264
-  const activeCodec = s.encoder?.codec ?? cur.codec;
+  const encoder = s.encoder?.codec === evidence.encoderCodec ? s.encoder : null;
+  const activeCodec = encoder?.codec ?? cur.codec;
   const encoderLine =
-    s.encoder &&
+    encoder &&
     t("quality.encoder", {
-      name: s.encoder.name,
-      kind: s.encoder.hardware ? t("quality.hardware") : t("quality.software"),
-      size: `${s.encoder.width}×${s.encoder.height}`,
+      name: encoder.name,
+      kind: encoder.hardware ? t("quality.hardware") : t("quality.software"),
+      size: `${encoder.width}×${encoder.height}`,
     });
 
   return (
@@ -149,9 +150,14 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
 
           <Label text={t("quality.codec")} />
           <div className="segmented wrap" role="group" aria-label={t("quality.codec")}>
-            {CODEC_CHOICES.map((c) => {
-              const ok = codecOk(c);
-              const hint = ok ? codecHint(c) : t(decoders.includes(c) ? "quality.noEncoder" : "quality.noDecoder");
+            {codecDiagnostics(decoders, evidence.hostCodecs).map(({ codec: c, local, remote, selectable }) => {
+              const restrictions: string[] = [];
+              if (!local) restrictions.push(t("quality.noDecoder"));
+              if (remote === false) restrictions.push(t("quality.noEncoder"));
+              if (remote === null && !selectable) {
+                restrictions.push(t("quality.diagnostics.hostUnreported"));
+              }
+              const hint = selectable ? codecHint(c) : restrictions.join(" · ");
               return (
                 <button
                   key={c}
@@ -159,7 +165,7 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
                   className={activeCodec === c ? "active" : ""}
                   aria-pressed={activeCodec === c}
                   aria-description={hint}
-                  disabled={!ok}
+                  disabled={!selectable}
                   onClick={() => apply({ codec: c })}
                   title={`${CODEC_LABEL[c]} · ${hint}`}
                 >
@@ -181,6 +187,8 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
           </div>
           {ViewFilterControls && <Suspense fallback={null}><ViewFilterControls s={s} /></Suspense>}
         </div>
+
+        <QualityDiagnostics settings={cur} evidence={evidence} decoders={decoders} />
       </div>
 
       {encoderLine && (

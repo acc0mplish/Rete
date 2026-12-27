@@ -161,7 +161,8 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboa
 }
 
 function metalHarness() {
-  const { session: s, sandbox, store, calls } = sessionHarness();
+  const h = sessionHarness();
+  const { session: s, sandbox, store, calls } = h;
   const pending = new Map<number, { fn: () => void; ms: number }>();
   let id = 0, now = 0;
   Object.assign(sandbox, { innerWidth: 1920, innerHeight: 1200, devicePixelRatio: 2, bestCodec, codecUsable,
@@ -191,8 +192,81 @@ function metalHarness() {
     now += ms;
     timer.fn();
   };
-  return { s, store, calls, layouts, classes, pending, fire, advance: (ms: number) => { now += ms; } };
+  return { ...h, s, layouts, classes, pending, fire, advance: (ms: number) => { now += ms; } };
 }
+
+test("quality evidence uses only stats after Metal preparation in the current generation", async () => {
+  const { s, resolve } = metalHarness();
+  const connecting = s.start();
+  resolve();
+  await connecting;
+  s.updateNative();
+  const generation = s.nativeGeneration;
+  const notifications: unknown[] = [];
+  s.emit = () => notifications.push([s.videoMode, s.qualityEvidence.presentedFps]);
+  const stats = { state: "stats", presentedFps: 0, decodeMs: 1 };
+  s.nativeStatus(generation, stats);
+  s.nativeStatus(generation, { state: "prepared" });
+  assert.equal(s.qualityEvidence.presentedFps, null);
+  s.nativeStatus(generation, stats);
+  s.nativeStatus(generation, { ...stats, decodeMs: 2 });
+  assert.deepEqual(notifications, [["active", 0]]);
+  assert.equal(s.qualityEvidence.presentedFps, 0);
+  s.setVisible(false);
+  assert.equal(s.qualityEvidence.presentedFps, null);
+  s.setVisible(true);
+  assert.ok(s.nativeGeneration > generation);
+  s.nativeStatus(s.nativeGeneration, { state: "prepared" });
+  s.nativeStatus(generation, stats);
+  assert.equal(s.qualityEvidence.presentedFps, null);
+  s.nativeStatus(s.nativeGeneration, { ...stats, presentedFps: 35 });
+  assert.equal(s.qualityEvidence.presentedFps, 35);
+  s.stopNative();
+  s.stopNative();
+  assert.deepEqual(notifications, [
+    ["active", 0], ["background", null], ["active", null], ["active", 35], ["active", null],
+  ]);
+});
+
+test("Metal preparation and failure publish the final request and presentation together", async () => {
+  const { s, resolve, fire, calls } = metalHarness();
+  s.settings.codec = "av1";
+  const connecting = s.start();
+  resolve();
+  await connecting;
+  s.updateNative();
+  const notifications: unknown[] = [];
+  s.emit = () => {
+    const { requestedCodec, presentedFps } = s.qualityEvidence;
+    notifications.push([requestedCodec, presentedFps]);
+  };
+  const generation = s.nativeGeneration;
+  calls.length = 0;
+  s.nativeStatus(generation, { state: "prepared" });
+  s.nativeStatus(generation, { state: "prepared" });
+  s.nativeStatus(generation, { state: "stats", presentedFps: 30, decodeMs: 1 });
+  s.nativeStatus(generation, { state: "failed" });
+  assert.deepEqual(notifications, [["av1", null], ["av1", 30], ["h265", null]]);
+  assert.deepEqual(calls.map((c: any) => c[2].codec), ["av1", "h265"]);
+  assert.equal(s.settings.codec, "av1");
+  fire(500);
+  s.nativeStatus(s.nativeGeneration, { state: "prepared" });
+  s.disposed = true;
+  s.nativeStatus(s.nativeGeneration, { state: "stats", presentedFps: 20, decodeMs: 1 });
+  s.stopNative();
+  assert.equal(notifications.length, 4);
+});
+
+test("video mode notifies once per change before handshake without sending settings", () => {
+  const { session: s, calls } = sessionHarness();
+  const modes: string[] = [];
+  s.emit = () => modes.push(s.qualityEvidence.videoMode);
+  s.setVisible(false, true);
+  s.setVisible(false, true);
+  s.setVisible(true);
+  assert.deepEqual(modes, ["paused", "active"]);
+  assert.deepEqual(calls, []);
+});
 
 test("Metal：仅当前桌面、收到原生首帧才露出画面，迟到的就绪不能覆盖回退", () => {
   const { s, store, layouts, classes } = metalHarness();
@@ -393,7 +467,59 @@ test("Closed before connect reply cannot resurrect SID, erase reason or remember
   assert.equal(h.session.state, "closed");
   assert.equal(h.session.sid, null);
   assert.equal(h.session.closedReason.kind, "codeChanged");
+  assert.equal(h.session.qualityEvidence.requestedFps, null);
   assert.deepEqual(h.calls, [["disconnect", 7]]);
+});
+
+test("quality evidence separates requests and early reports across attempts", async () => {
+  const h = sessionHarness();
+  const s = h.session;
+  s.settings = { codec: "h265", fps: 60, bitrateKbps: 12000 };
+  assert.equal(s.qualityEvidence.requestedCodec, null);
+  assert.equal(s.qualityEvidence.receivedFps, null);
+  s.setVisible(false);
+  const connecting = s.start();
+  assert.equal(s.qualityEvidence.requestedCodec, "h265");
+  assert.equal(s.qualityEvidence.requestedFps, 5);
+  assert.equal(s.qualityEvidence.hostCodecs, undefined);
+  h.event({ type: "hello", platform: "windows", displays: [], codecs: [] });
+  h.event({ type: "encoder", stream: 1, codec: "av1" });
+  assert.equal(s.sid, null);
+  assert.deepEqual(plain(s.qualityEvidence.hostCodecs), []);
+  assert.equal(s.qualityEvidence.encoderCodec, null);
+  h.event({ type: "encoder", codec: "h264" });
+  h.event({ type: "stats", fps: 0 });
+  assert.equal(s.qualityEvidence.encoderCodec, "h264");
+  assert.equal(s.qualityEvidence.receivedFps, 0);
+  h.resolve();
+  await connecting;
+  s.setVisible(true);
+  assert.equal(s.qualityEvidence.requestedFps, 60);
+  assert.equal(h.calls.findLast(c => c[0] === "settings")[2].fps, 60);
+  s.setVisible(false, true);
+  h.event({ type: "stats", fps: 9 });
+  s.setVisible(true);
+  assert.equal(s.qualityEvidence.receivedFps, null);
+  h.event({ type: "closed", retry: true, reason: { kind: "hostOffline" } });
+  assert.equal(s.state, "waiting");
+  assert.equal(s.qualityEvidence.requestedCodec, null);
+  h.timers.at(-1)!();
+  assert.equal(s.qualityEvidence.hostCodecs, undefined);
+  assert.equal(s.qualityEvidence.encoderCodec, null);
+  assert.equal(s.qualityEvidence.receivedFps, null);
+  h.resolve();
+});
+
+test("connect failure clears quality requests and any early reports", async () => {
+  const failure = { kind: "hostOffline" };
+  const h = sessionHarness(async () => { throw failure; });
+  h.session.settings = { codec: "h264", fps: 30 };
+  const connecting = h.session.start();
+  h.event({ type: "stats", fps: 0 });
+  assert.equal(h.session.qualityEvidence.receivedFps, 0);
+  await assert.rejects(connecting, e => e === failure);
+  assert.equal(h.session.qualityEvidence.requestedFps, null);
+  assert.equal(h.session.qualityEvidence.receivedFps, null);
 });
 
 test("按显示区域请求分辨率：空闲时马上发，连续变化时停下来再发，原始大小时不限", () => {
@@ -645,6 +771,8 @@ test("应用会话：不选屏，弹窗被拦截时在标签内接收，关闭�
   assert.deepEqual(h.calls.at(-1), ["application", 7, 12]);
   assert.equal(s.appInteractive, false);
   report("active");
+  h.event({ type: "stats", fps: 24 });
+  assert.equal(s.qualityEvidence.receivedFps, 24);
   assert.deepEqual(canvases, [[null, 4]]);
   assert.deepEqual(h.calls.at(-1), ["view", 7, [{ display: 0, maxShort: 600 }]]);
   s.appReady = true;
@@ -670,7 +798,20 @@ test("应用会话：不选屏，弹窗被拦截时在标签内接收，关闭�
   report("choose");
   s.selectApplication(12, false);
   report("active", [w], 30);
+  h.event({ type: "stats", fps: 18 });
+  report("active", [w], 31);
+  assert.equal(s.qualityEvidence.receivedFps, null);
+  h.event({ type: "stats", fps: 10 });
+  h.event({ type: "encoder", stream: 0, codec: "h264" });
+  assert.equal(s.qualityEvidence.encoderCodec, "h264");
   s.listApplications();
+  assert.equal(s.appWindow, null);
+  assert.equal(s.qualityEvidence.encoderCodec, null);
+  h.event({ type: "encoder", stream: 0, codec: "h264" });
+  assert.equal(s.encoder?.codec, "h264");
+  assert.equal(s.qualityEvidence.encoderCodec, null);
+  h.event({ type: "stats", fps: 10 });
+  assert.equal(s.qualityEvidence.receivedFps, null);
   assert.deepEqual(h.calls.at(-1), ["application", 7, null]);
   assert.equal(s.appInteractive, false);
   await s.start();

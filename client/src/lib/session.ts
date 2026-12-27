@@ -97,6 +97,15 @@ import { ViewScroll } from "./scroll-style";
 export type SessionState = "connecting" | "live" | "reconnecting" | "waiting" | "closed";
 export type DesktopMode = "desktop" | "viewOnly" | "application" | "extension";
 type VideoMode = "active" | "background" | "paused";
+
+type QualityReports = {
+  requestedCodec: Codec | null;
+  requestedFps: number | null;
+  receivedFps: number | null;
+  presentedFps: number | null;
+  encoderCodec: Codec | null;
+  hostCodecs: Codec[] | undefined;
+};
 /** fit 和 localFit 都把画面放进窗口，只有 fit 按窗口限制串流分辨率；native 按固定倍率显示。 */
 export const SCALE_MODES = ["fit", "localFit", "native"] as const;
 export type ScaleMode = (typeof SCALE_MODES)[number];
@@ -226,6 +235,21 @@ export class RemoteSession implements GamepadTarget {
   hostActions: SystemAction[] = [];
   encoder: EncoderState | null = null;
   stats = initialStats();
+  private qualityReports: QualityReports | null = null;
+  private nativeQualityReports: QualityReports | null = null;
+
+  get qualityEvidence(): QualityReports & { videoMode: VideoMode } {
+    const reports = this.qualityReports;
+    return {
+      requestedCodec: reports?.requestedCodec ?? null,
+      requestedFps: reports?.requestedFps ?? null,
+      receivedFps: reports?.receivedFps ?? null,
+      presentedFps: this.videoMode === "active" ? reports?.presentedFps ?? null : null,
+      videoMode: this.videoMode,
+      encoderCodec: reports?.encoderCodec ?? null,
+      hostCodecs: reports?.hostCodecs?.slice(),
+    };
+  }
   /** 画面上方的提示（显示时才变成文字，见 messages.ts） */
   notice: SessionNotice | null = null;
   /** 切换前后台或重连时，对方可能会再次上报同一问题。 */
@@ -664,6 +688,7 @@ export class RemoteSession implements GamepadTarget {
   /** 建立连接。首次连接失败会抛出错误。 */
   async start(): Promise<void> {
     const gen = this.attempt.begin();
+    this.qualityReports = null;
     // 重连后旧连接的事件可能还会到达，按 gen 丢掉（画面、声音由 Worker 按连接分开：新的连接从头开始）
     const onEvent = (ev: SessionEvent) => {
       if (this.attempt.accepts(gen)) this.onEvent(ev);
@@ -713,6 +738,14 @@ export class RemoteSession implements GamepadTarget {
     this.sentView = null;
     const clipboard = !this.viewOnly && this.clipboardSync;
     try {
+      this.qualityReports = {
+        requestedCodec: sent.codec,
+        requestedFps: sent.fps,
+        receivedFps: null,
+        presentedFps: null,
+        encoderCodec: null,
+        hostCodecs: undefined,
+      };
       info = await this.link.connect(
         this.code,
         {
@@ -739,6 +772,7 @@ export class RemoteSession implements GamepadTarget {
       // A Closed event already decided whether to retry. An old failure must
       // not overwrite that decision, or restart a deliberately declined call.
       if (!this.attempt.accepts(gen) || this.disposed) return;
+      this.qualityReports = null;
       throw e;
     } finally {
       this.attempt.finish(gen);
@@ -833,6 +867,7 @@ export class RemoteSession implements GamepadTarget {
    */
   private scheduleRetry(reason: Problem | null) {
     if (this.disposed) return;
+    this.qualityReports = null;
     this.sid = null;
     this.stopUsbVideo();
     this.syncAudio();
@@ -901,6 +936,7 @@ export class RemoteSession implements GamepadTarget {
   /** 手动重连（关闭状态下） */
   reconnect() {
     if (this.disposed) return;
+    if (!this.attempt.attempting) this.qualityReports = null;
     this.retries = 0;
     this.state = "reconnecting";
     this.emit();
@@ -909,6 +945,7 @@ export class RemoteSession implements GamepadTarget {
 
   dispose() {
     this.disposed = true;
+    this.qualityReports = null;
     this.stopNative();
     this.annotating = false;
     this.annotationGeneration = 0;
@@ -937,6 +974,7 @@ export class RemoteSession implements GamepadTarget {
   private onEvent(ev: SessionEvent) {
     switch (ev.type) {
       case "hello":
+        if (this.qualityReports) this.qualityReports.hostCodecs = ev.codecs?.slice();
         this.state = "live";
         this.hostName = ev.hostname;
         this.hostOs = ev.os;
@@ -975,6 +1013,9 @@ export class RemoteSession implements GamepadTarget {
         this.onApplications(ev);
         break;
       case "stats":
+        if (this.qualityReports && this.videoMode !== "paused" && (!this.application || this.appFirstSeq !== undefined)) {
+          this.qualityReports.receivedFps = ev.fps;
+        }
         this.stats = {
           fps: ev.fps,
           kbps: ev.kbps,
@@ -990,6 +1031,9 @@ export class RemoteSession implements GamepadTarget {
       case "encoder":
         // 工具栏、画质面板显示的是第 0 路画面的编码器（各路的画质设置一样）
         if ((ev.stream ?? 0) !== 0) return;
+        if (this.qualityReports && (!this.application || this.appWindow)) {
+          this.qualityReports.encoderCodec = ev.codec;
+        }
         this.encoder = { codec: ev.codec, name: ev.name, hardware: ev.hardware, width: ev.width, height: ev.height };
         break;
       case "viewOnly":
@@ -1119,7 +1163,8 @@ export class RemoteSession implements GamepadTarget {
       }
       case "closed":
         if (this.disposed) return;
-        this.stopNative(false);
+        this.qualityReports = null;
+        this.stopNative({ restoreCodec: false });
         this.annotationGeneration = 0;
         this.annotating = false;
         this.resetVirtualDisplays();
@@ -1380,21 +1425,21 @@ export class RemoteSession implements GamepadTarget {
   }
 
   /** 只有 macOS 桌面版注入此能力。总览、弹窗、滚动画面和需要 Worker 处理的功能保留 Canvas。 */
-  private updateNative() {
+  private updateNative(notify = true) {
     const { nativeDecoders, enhance } = store.get();
     if (!nativeDecoders.length) return;
     this.nativeAvailable = false;
     if (this.disposed || this.nativeFailures > NATIVE_RETRY_MS.length || this.state !== "live" || this.sid === null ||
         this.mainVideo !== "active" || !this.interactive || !this.hostEl || this.application ||
         this.syncOn || this.screenEnabled || this.popouts.size || this.streamCount !== 1 ||
-        this.canvasHome[0] || enhance !== "off") return this.stopNative();
+        this.canvasHome[0] || enhance !== "off") return this.stopNative({ notify });
     const r = this.canvases[0].getBoundingClientRect();
     const host = this.hostEl.getBoundingClientRect();
     // 画面大于滚动区时由浏览器裁切。其余情况只在布局变化时把最终的矩形交给 AppKit。
     if (!r.width || !r.height || r.width > host.width + 0.5 || r.height > host.height + 0.5 ||
-        !innerWidth || !innerHeight) return this.stopNative();
+        !innerWidth || !innerHeight) return this.stopNative({ notify });
     this.nativeAvailable = true;
-    if (!nativeDecoders.includes(this.settings.codec)) return this.stopNative();
+    if (!nativeDecoders.includes(this.settings.codec)) return this.stopNative({ notify });
     if (this.nativeRetry !== undefined) return;
     const next = { x: r.left / innerWidth, y: r.top / innerHeight, w: r.width / innerWidth, h: r.height / innerHeight };
     const prev = this.nativeRect;
@@ -1404,6 +1449,7 @@ export class RemoteSession implements GamepadTarget {
         prev.x === next.x && prev.y === next.y && prev.w === next.w && prev.h === next.h) return;
     if (!prev) {
       ++this.nativeGeneration;
+      this.nativeQualityReports = this.qualityReports;
       this.watchNative();
     }
     this.nativeRect = next;
@@ -1418,9 +1464,14 @@ export class RemoteSession implements GamepadTarget {
     this.nativeTimeout = setTimeout(() => this.nativeStatus(generation, { state: "failed" }), 3000);
   }
 
-  private stopNative(restoreCodec = true) {
+  private stopNative({ restoreCodec = true, notify = true } = {}) {
+    const reports = this.qualityReports;
+    const codec = reports?.requestedCodec;
+    const cleared = reports && reports === this.nativeQualityReports && reports.presentedFps !== null;
     clearTimeout(this.nativeRetry);
     this.nativeRetry = undefined;
+    if (this.nativeQualityReports) this.nativeQualityReports.presentedFps = null;
+    this.nativeQualityReports = null;
     if (!this.nativeRect) return;
     const wasPrepared = this.nativePrepared;
     this.nativePrepared = false;
@@ -1432,14 +1483,17 @@ export class RemoteSession implements GamepadTarget {
     // 先切换编码，再让 Worker 接手并请求关键帧。旧编码的在途包仍需确认，但不能送进 WebCodecs。
     if (wasPrepared && restoreCodec && !this.disposed) this.refreshCodec();
     this.view.setNativeVideo(this.nativeGeneration, null, store.get().webDecoders);
+    if (notify && !this.disposed && (cleared || codec !== reports?.requestedCodec)) this.emit();
   }
 
   private nativeStatus(generation: number, status: NativeVideoStatus) {
-    if (!this.nativeRect || generation !== this.nativeGeneration) return;
+    if (this.disposed || !this.nativeRect || generation !== this.nativeGeneration) return;
     if (status.state === "prepared") {
       if (this.nativePrepared) return;
+      const codec = this.qualityReports?.requestedCodec;
       this.nativePrepared = true;
       this.refreshCodec();
+      if (codec !== this.qualityReports?.requestedCodec) this.emit();
       return;
     }
     if (status.state === "stats") {
@@ -1450,6 +1504,12 @@ export class RemoteSession implements GamepadTarget {
         if (status.presentedFps > 0 && performance.now() - this.nativeReadyAt >= NATIVE_STABLE_MS) {
           this.nativeFailures = 0;
         }
+      }
+      const reports = this.qualityReports;
+      if (this.nativePrepared && this.videoMode === "active" && reports &&
+          this.nativeQualityReports === reports && reports.presentedFps !== status.presentedFps) {
+        reports.presentedFps = status.presentedFps;
+        this.emit();
       }
       return;
     }
@@ -1793,12 +1853,12 @@ export class RemoteSession implements GamepadTarget {
     const mode = consoleHidden ? "paused" : inView ? "active" : "background";
     if (mode === this.mainVideo) return;
     this.mainVideo = mode;
-    this.updateNative();
+    this.updateNative(false); // syncVideo publishes the final mode and fallback together
     this.syncVideo();
   }
 
   /** 每个会话单独判断：有任一弹窗可见就保持原画质。单窗口会话弹出后，主窗口里没有画面。 */
-  private syncVideo() {
+  private syncVideo(notify = true) {
     if (this.disposed) return;
     let mode: VideoMode = this.application && this.popouts.size ? "paused" : this.mainVideo;
     for (const { popout } of this.popouts.values()) {
@@ -1812,9 +1872,15 @@ export class RemoteSession implements GamepadTarget {
     const previous = this.videoMode;
     if (mode === previous) return;
     this.videoMode = mode;
-    if (this.sid === null) return; // 握手完成时统一补发
-    this.pushSettings();
-    if (mode === "active" || previous === "paused") this.view.requestKeyframe();
+    if (this.qualityReports) {
+      this.qualityReports.presentedFps = null;
+      if (mode === "paused" || previous === "paused") this.qualityReports.receivedFps = null;
+    }
+    if (this.sid !== null) {
+      this.pushSettings();
+      if (mode === "active" || previous === "paused") this.view.requestKeyframe();
+    }
+    if (notify) this.emit();
   }
 
   /** 是否为当前正在查看的会话（只有它播放声音、只有它收本机的麦克风） */
@@ -1907,11 +1973,11 @@ export class RemoteSession implements GamepadTarget {
     if (on && (api.kind !== "desktop" || !this.foreground || this.disposed || this.application ||
       this.state !== "live" || this.sid === null)) return;
     this.screenEnabled = on;
-    this.updateNative();
+    this.updateNative(false);
     this.screenState = null;
     if (on) this.screenGeneration = (this.screenGeneration + 1) >>> 0 || 1;
     this.view.setScreenOutput(on ? this.screenGeneration : 0);
-    this.syncVideo();
+    this.syncVideo(false);
     this.emit();
   }
 
@@ -2121,15 +2187,15 @@ export class RemoteSession implements GamepadTarget {
   /** 音画同步开关：打开后画面会推迟到与声音对齐（操作反馈也会跟着变慢） */
   setAvSync(v: boolean) {
     this.avSync = v;
-    this.applySyncState();
+    this.applySyncState(false);
     this.emit();
   }
 
   /** 同步只在开关打开且正在播放声音时生效；不生效时排队的画面立即显示，声音也不再为画面额外等待 */
-  private applySyncState() {
+  private applySyncState(notify = true) {
     this.syncOn = this.avSync && this.audioOn;
     this.view.setSync(this.syncOn);
-    this.updateNative();
+    this.updateNative(notify);
   }
 
   private syncAudio() {
@@ -2171,7 +2237,7 @@ export class RemoteSession implements GamepadTarget {
       this.nativeFailures = 0;
       clearTimeout(this.nativeRetry);
       this.nativeRetry = undefined;
-      this.updateNative();
+      this.updateNative(false);
     }
     this.emit();
     this.onSettingsChange?.(this);
@@ -2232,6 +2298,10 @@ export class RemoteSession implements GamepadTarget {
     const settings = this.effectiveSettings();
     this.requestedCodec = settings.codec;
     this.requestedRivMask = settings.rivVideoMask;
+    if (this.qualityReports) {
+      this.qualityReports.requestedCodec = settings.codec;
+      this.qualityReports.requestedFps = settings.fps;
+    }
     this.command({ cmd: "settings", sid: this.sid, settings });
   }
 
@@ -2390,6 +2460,10 @@ export class RemoteSession implements GamepadTarget {
     this.appWindows = [];
     this.sentView = null;
     this.encoder = null;
+    if (this.qualityReports) {
+      this.qualityReports.receivedFps = null;
+      this.qualityReports.encoderCodec = null;
+    }
     this.input.reset();
     this.dockDisplay(0);
     this.displays = [];
@@ -2415,6 +2489,7 @@ export class RemoteSession implements GamepadTarget {
       this.setApplication(w);
       this.appState = ev.state;
       if (this.appFirstSeq !== ev.firstSeq) {
+        if (this.qualityReports) this.qualityReports.receivedFps = null;
         this.appFirstSeq = ev.firstSeq;
         this.frames[0] = { w: w.width, h: w.height };
         this.placeCanvases([0], true);
@@ -2606,7 +2681,7 @@ export class RemoteSession implements GamepadTarget {
     this.placeCanvases(this.wanted());
     this.layout();
     this.updateView(true);
-    this.syncVideo();
+    this.syncVideo(false);
     this.emit();
   }
 
