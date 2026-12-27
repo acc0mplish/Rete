@@ -1,11 +1,12 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type {
+  EnrollmentProof, EnrollmentProofCommand, EnrollmentProofResult,
   EnrollmentReview, EnrollmentReviewCommand, EnrollmentReviewResult, Inventory, InventoryError,
   InventoryResult, ManagementSession, OnboardingItem, OnboardingPage, OnboardingQuery,
 } from "./contracts.ts";
 import { useLoad } from "./useLoad.ts";
 
-export type OnboardingReader = Pick<Inventory, "listOnboarding" | "enrollmentReview">;
+export type OnboardingReader = Pick<Inventory, "listOnboarding" | "enrollmentReview" | "enrollmentProof">;
 
 const ONBOARDING_PAGE_SIZE = 20;
 const EMPTY_FILTERS: Omit<OnboardingQuery, "cursor"> = { q: "", site: null, stage: null };
@@ -170,4 +171,118 @@ export function useEnrollmentReview(
   }, [query]);
 
   return { state, query, version };
+}
+
+export function canProveEnrollment(
+  inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem, review: EnrollmentReview,
+) {
+  return !!inventory.enrollmentProof && session.enrollmentProofSupported === true &&
+    canReviewEnrollment(inventory, session, row) && review.state === "approved" &&
+    matchesEnrollmentReview(review, session.organization.id, row, null, session.principal.id);
+}
+
+export function enrollmentProofMessage(proof: EnrollmentProof): string {
+  return JSON.stringify([
+    "rete-enrollment-proof-v1", proof.organizationId, proof.siteId, proof.id,
+    proof.revision, proof.nonce, proof.expiresAt,
+  ]);
+}
+
+export function enrollmentProofVerification(
+  proof: EnrollmentProof, publicKey: string, signature: string,
+): EnrollmentProofCommand | null {
+  // Canonical base64url includes zero padding bits in the last character.
+  if (proof.state !== "pending" || !proof.nonce || publicKey.length !== 59 || signature.length !== 86 ||
+      !/^[A-Za-z0-9_-]{58}[AEIMQUYcgkosw048]$/.test(publicKey) ||
+      !/^[A-Za-z0-9_-]{85}[AQgw]$/.test(signature)) return null;
+  return { action: "verify", revision: proof.revision, nonce: proof.nonce, publicKey, signature };
+}
+
+function isProofTime(value: string | null): boolean {
+  if (!value || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
+  const time = new Date(value);
+  return Number.isFinite(time.getTime()) && time.toISOString() === value;
+}
+
+function matchesEnrollmentProof(proof: EnrollmentProof, review: EnrollmentReview, body: EnrollmentProofCommand | null) {
+  if (proof.id !== review.id || proof.siteId !== review.siteId || proof.organizationId !== review.organizationId ||
+      proof.revision !== review.revision) return false;
+  switch (proof.state) {
+    case "none":
+      return body === null && proof.nonce === null && proof.expiresAt === null && proof.verifiedAt === null;
+    case "pending":
+      return body?.action !== "verify" && typeof proof.nonce === "string" && fingerprintPattern.test(proof.nonce) &&
+        isProofTime(proof.expiresAt) && proof.verifiedAt === null;
+    case "verified":
+      return body?.action !== "challenge" && proof.nonce === null && proof.expiresAt === null &&
+        isProofTime(proof.verifiedAt);
+    default: return false;
+  }
+}
+
+export type EnrollmentProofState =
+  | { kind: "loading" | "missing" | "unavailable" | "unconfirmed" | "stale" | "invalid" | "denied" }
+  | { kind: "ready"; proof: EnrollmentProof };
+
+export function createEnrollmentProofRequest(
+  inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem, review: EnrollmentReview,
+  publish: (state: EnrollmentProofState) => void, onAccessError: (error: InventoryError) => void,
+) {
+  let active: AbortController | null = null;
+  let closed = false;
+  let state: EnrollmentProofState = { kind: "loading" };
+
+  function update(next: EnrollmentProofState) {
+    state = next;
+    publish(next);
+  }
+
+  return {
+    close() {
+      closed = true;
+      active?.abort();
+      active = null;
+    },
+    async query(body: EnrollmentProofCommand | null) {
+      if (closed || active || state.kind === "denied" || !inventory.enrollmentProof ||
+          !canProveEnrollment(inventory, session, row, review)) return;
+      if (body && (state.kind !== "ready" || body.revision !== review.revision ||
+          (body.action === "verify" && (body.nonce !== state.proof.nonce ||
+            !enrollmentProofVerification(state.proof, body.publicKey, body.signature))))) return;
+
+      const controller = new AbortController();
+      active = controller;
+      update({ kind: "loading" });
+      let result: EnrollmentProofResult = UNAVAILABLE;
+      try {
+        result = await inventory.enrollmentProof(row.id, body, {
+          scopeRevision: session.scopeRevision, signal: controller.signal,
+        });
+      } catch {
+        // A POST can commit before its response is lost.
+      }
+      if (!result.ok && (result.error.status === 401 || result.error.status === 403)) {
+        // The parent only applies access errors to the session that started the request.
+        if (active === controller) {
+          active = null;
+          update({ kind: "denied" });
+        }
+        onAccessError(result.error);
+        return;
+      }
+      if (active !== controller) return;
+      active = null;
+      if (result.ok && matchesEnrollmentProof(result.data, review, body)) {
+        update({ kind: "ready", proof: result.data });
+        return;
+      }
+      const code = result.ok ? null : result.error.code;
+      switch (code) {
+        case "not-found": update({ kind: "missing" }); break;
+        case "stale-enrollment-proof": update({ kind: "stale" }); break;
+        case "invalid-enrollment-proof": update({ kind: "invalid" }); break;
+        default: update({ kind: body ? "unconfirmed" : "unavailable" });
+      }
+    },
+  };
 }

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { EnrollmentProofPanel } from "./EnrollmentProofPanel.tsx";
 import type {
   EnrollmentReview, EnrollmentReviewCommand, InventoryError, ManagementSession, OnboardingItem,
 } from "./contracts.ts";
@@ -82,6 +83,9 @@ export function EnrollmentReviewPanel({ inventory, session, row, onAccessError }
             <dd>{state.review.changedAt ? <time dateTime={state.review.changedAt}>{state.review.changedAt}</time> : "없음"}</dd>
           </dl>
           <ReviewActions key={version} review={state.review} submit={command => void query(command)} />
+          <EnrollmentProofPanel key={JSON.stringify([
+            session.organization.id, session.principal.id, session.scopeRevision, row.id, row.siteId, state.review.revision,
+          ])} inventory={inventory} session={session} row={row} review={state.review} onAccessError={onAccessError} />
         </> : <p role="alert">{errors[state.kind]}</p>}
       {state.kind !== "denied" && <button className="org-button" type="button" data-testid="enrollment-refresh"
         disabled={state.kind === "loading"} onClick={() => void query(null)}>

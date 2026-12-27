@@ -1,0 +1,18 @@
+.enrollment-proof {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.enrollment-proof > div:not([hidden]) {
+  display: grid;
+  justify-items: start;
+  gap: var(--klic-component-field-spacing-internal);
+  padding-block-start: var(--klic-component-field-spacing-internal);
+}
+
+.enrollment-proof code {
+  display: block;
+  max-inline-size: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

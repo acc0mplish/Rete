@@ -79,6 +79,7 @@ export interface ScopeOptions {
 
 export interface ManagementSession {
   readonly enrollmentReviewSupported?: true;
+  readonly enrollmentProofSupported?: true;
   readonly enrollmentAuditSupported?: true;
   readonly organization: Option;
   readonly principal: Option & { readonly role: string };
@@ -273,6 +274,22 @@ export interface EnrollmentReviewCommand {
   readonly spkiSha256: string;
 }
 
+export interface EnrollmentProof {
+  readonly id: DeviceId;
+  readonly organizationId: string;
+  readonly siteId: string;
+  readonly revision: string;
+  readonly state: "none" | "pending" | "verified";
+  readonly nonce: string | null;
+  readonly expiresAt: string | null;
+  readonly verifiedAt: string | null;
+}
+
+export type EnrollmentProofCommand =
+  | { readonly action: "challenge"; readonly revision: string }
+  | { readonly action: "verify"; readonly revision: string; readonly nonce: string;
+    readonly publicKey: string; readonly signature: string };
+
 export interface ReportWatch {
   readonly operationId: string;
   readonly state: "waiting" | "received" | "cancelled" | "expired" | "interrupted";
@@ -429,6 +446,10 @@ export type ReportControlResult = InventoryResult<ReportControl>
 export type EnrollmentReviewResult = InventoryResult<EnrollmentReview>
   | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-enrollment-review" }
     | { readonly status: 409; readonly code: "stale-enrollment-review" } };
+
+export type EnrollmentProofResult = InventoryResult<EnrollmentProof>
+  | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-enrollment-proof" }
+    | { readonly status: 409; readonly code: "stale-enrollment-proof" } };
 
 export type ReportWatchResult = InventoryResult<ReportWatchView>
   | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-watch" } }
@@ -593,6 +614,8 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   }): Promise<InventoryResult<RetiredPage>>;
   enrollmentReview?(id: DeviceId, body: EnrollmentReviewCommand | null,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<EnrollmentReviewResult>;
+  enrollmentProof?(id: DeviceId, body: EnrollmentProofCommand | null,
+    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<EnrollmentProofResult>;
   listEnrollmentAudit?(query: EnrollmentAuditQuery,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<EnrollmentAuditPage>>;
   listOnboarding?(query: OnboardingQuery, request: LiveInventoryRequest & {
