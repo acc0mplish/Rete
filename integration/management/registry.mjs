@@ -14,6 +14,7 @@ import { createReportControl, reconcileReportControl } from './registry/report-c
 import { createReports, reconcileReports } from './registry/reports.mjs'
 import { createRetiredReader } from './registry/retired.mjs'
 import { createReviews, reconcileReviews } from './registry/reviews.mjs'
+import { createServiceInventory, reconcileServiceInventory } from './registry/service-inventory.mjs'
 import { fail, isDeviceId, validateReport, validPlannedAssets, validVersionTargets } from './registry/validation.mjs'
 import { projectVersionTarget } from './registry/versions.mjs'
 
@@ -114,6 +115,7 @@ function reconcile(db, config, sites, outages) {
     reconcilePolicyObservations(db)
     reconcileReportControl(db)
     reconcileReviews(db, sites, outages)
+    reconcileServiceInventory(db)
   })
 }
 
@@ -174,7 +176,8 @@ export function createRegistry(config) {
     const readRetired = createRetiredReader(db)
     const bound = `
       SELECT i.id, i.generation, i.fingerprint, i.sequence, i.os, i.version, i.received_at,
-        a.site, a.binding, c.suspended AS report_suspended, c.revision AS report_control_revision
+        a.site, a.binding, a."group" AS group_label,
+        c.suspended AS report_suspended, c.revision AS report_control_revision
       FROM installation AS i
       JOIN assignment AS a ON a.id = i.id AND a.generation = i.generation
       LEFT JOIN report_control AS c ON c.id = i.id AND c.generation = i.generation
@@ -221,8 +224,21 @@ export function createRegistry(config) {
       })
     }
     const readPage = createPageReader(rows, plannedAssets, outages, versionTargets !== null, features.readStatuses)
+    const serviceRows = db.prepare(`${bound}
+      AND a.site = ? AND a."group" IS NOT NULL AND (? IS NULL OR i.id = ?)
+      ORDER BY i.id COLLATE BINARY
+    `)
+    const serviceInventory = createServiceInventory({
+      db, readers: config.serviceReaders, organizationId: organization.id, sites, targets,
+      transact: operation => transaction(db, operation),
+      rows: (site, device) => {
+        const allowed = new Set([site])
+        return serviceRows.all(site, device, device).filter(saved => inScope(saved, allowed))
+      },
+    })
 
     return {
+      ...serviceInventory,
       me(member) {
         const { configured, admin, allowed, revision } = scope(member)
         const scoped = transaction(db, () => rows(allowed, syncedAt, false), 'BEGIN')

@@ -7,6 +7,7 @@ import {
   assignmentBody, assignmentOperationId, decodeSiteId, fail, headers, json, policyPreviewBody, rejectRequest, reportBody,
   reportControlBody, RequestError, serveStatic, siteReviewBody, target, validClientQuery, validOperationId,
 } from './server/http.mjs';
+import { hasServiceBearer, SERVICE_INVENTORY_PATH, serviceInventoryRoute } from './server/service-readers.mjs';
 
 const API = '/api/management';
 const RECEIPTS = `${API}/assignment-receipts`;
@@ -103,8 +104,12 @@ function validReceiptQuery(params) {
   return true;
 }
 
-function browserRoutes(auth, registry, ui, origin) {
+function browserRoutes(auth, registry, ui, origin, serviceInventory) {
   return async (req, res, { path, params }) => {
+    if (path === SERVICE_INVENTORY_PATH) return serviceInventory(req, res, params);
+    if ((path === API || path.startsWith(`${API}/`)) && hasServiceBearer(req)) {
+      return rejectRequest(res, 401, 'unauthenticated');
+    }
     if (req.method === 'POST' && path.startsWith(REPORT_CONTROLS)) {
       if (req.url !== path) return rejectRequest(res, 400, 'invalid-control');
       const id = path.slice(REPORT_CONTROLS.length);
@@ -244,6 +249,7 @@ async function stop(server) {
 
 export async function startServer(config, dependencies = {}) {
   const { browserPort, browserHost, reportHost } = validateConfig(config);
+  const serviceReaders = Object.freeze((config.serviceReaders ?? []).map(reader => Object.freeze({ ...reader })));
   const [cert, key, ca, ui] = await Promise.all([
     readFile(config.tls.cert), readFile(config.tls.key), readFile(config.tls.deviceCa), resolveUi(config.ui),
   ]);
@@ -268,6 +274,8 @@ export async function startServer(config, dependencies = {}) {
   }
   try {
     browser = createServer({ ...TLS_OPTIONS, cert, key, requestCert: false });
+    // Keep every credential header within the byte limit, even after 1000 fields.
+    browser.maxHeadersCount = 0;
     report = createServer({ ...TLS_OPTIONS, cert, key, ca, requestCert: true, rejectUnauthorized: true });
     for (const [server, host] of [[browser, browserHost], [report, reportHost]]) {
       server.timeout = 10000;
@@ -285,8 +293,9 @@ export async function startServer(config, dependencies = {}) {
     await bind(browser, browserPort);
     await bind(report, config.reportPort);
     // Reconciliation can retire devices permanently. Both TLS listeners must bind first.
-    registry = await createRegistry(config);
-    browser.on('request', listener(browserHost, browserRoutes(auth, registry, ui, config.origin)));
+    registry = await createRegistry({ ...config, serviceReaders });
+    const serviceInventory = serviceInventoryRoute(registry, serviceReaders);
+    browser.on('request', listener(browserHost, browserRoutes(auth, registry, ui, config.origin, serviceInventory)));
     report.on('request', listener(reportHost, reportRoutes(registry)));
     ready = true;
   } catch (error) {

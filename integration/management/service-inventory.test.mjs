@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import test from 'node:test'
+import { createRegistry } from './registry.mjs'
+
+const admin = { id: 'admin', role: 'admin', label: 'Admin', issuer: 'synthetic', subject: 'admin', sites: [] }
+const group = 'Lab'
+const groupId = site => createHash('sha256').update(JSON.stringify([site, group])).digest('hex')
+const principal = {
+  id: 'reader', organizationId: 'org', siteId: 'site-a', groupId: groupId('site-a'),
+  permission: 'inventory:read', expiresAt: '2099-01-01T00:00:00.000Z',
+}
+
+function fixture(t) {
+  const directory = mkdtempSync(join(tmpdir(), 'rete-service-inventory-'))
+  const devices = [...Array.from({ length: 21 }, (_, index) => `pc-${String(index).padStart(2, '0')}`),
+    'ungrouped', 'other-site'].map((id, index) => ({
+    id, name: 'Synthetic', generation: 1, site: id === 'other-site' ? 'site-b' : 'site-a',
+    fingerprint: (index + 1).toString(16).padStart(64, '0'),
+  }))
+  const reader = { ...principal }
+  const other = { ...reader, id: 'other-reader' }
+  const settings = {
+    db: join(directory, 'registry.sqlite'),
+    organization: { id: 'org', label: 'Synthetic' },
+    sites: [{ id: 'site-a', label: 'A' }, { id: 'site-b', label: 'B' }],
+    members: [admin], devices, versionTargets: { linux: '2.0.0' }, serviceReaders: [reader, other],
+  }
+  let registry
+  let db
+  t.after(() => {
+    db?.close()
+    registry?.close()
+    rmSync(directory, { recursive: true, force: true })
+  })
+  registry = createRegistry(settings)
+  const assign = (ids, label) => registry.assign(admin, {
+    targets: ids.map(id => ({ id, editVersion: registry.detail(admin, id).device.editVersion })),
+    changes: { group: label },
+  })
+  assign(devices.slice(0, 21).map(({ id }) => id), group)
+  assign(['other-site'], group)
+  db = new DatabaseSync(settings.db)
+  return {
+    db, devices, reader, other, assign,
+    reopen(readers = settings.serviceReaders) {
+      registry.close()
+      registry = null
+      registry = createRegistry({ ...settings, serviceReaders: readers })
+    },
+    get registry() { return registry },
+    list: (params, actor = principal) => registry.serviceInventory(actor, new URLSearchParams(params)),
+  }
+}
+
+test('inventory uses the active site group, exact filter, and minimal version DTO', t => {
+  const f = fixture(t)
+  for (const [index, os, version] of [[0, 'linux', '1.9.0'], [1, 'linux', '2.0.0'], [2, 'macos', '2.0.0']]) {
+    const { fingerprint, id, generation } = f.devices[index]
+    f.registry.report(fingerprint, { id, generation, sequence: 1, os, version })
+  }
+  const id = 'pc-03'
+  const { revision } = f.registry.detail(admin, id).device.reportControl
+  f.registry.controlReport(admin, id, { action: 'suspend', revision })
+
+  const first = f.list()
+  assert.deepEqual(Object.keys(first).sort(), ['items', 'nextCursor', 'total'])
+  assert.equal(first.total, 21)
+  assert.deepEqual(first.items.map(item => item.id), f.devices.slice(0, 20).map(device => device.id))
+  assert.deepEqual(first.items.slice(0, 4).map(item => item.versionState),
+    ['below', 'met', 'unconfigured', 'unknown'])
+  assert.deepEqual(first.items[3], {
+    id, generation: 1, os: 'unknown', version: null, lastReportAt: null,
+    reportSuspended: true, target: null, versionState: 'unknown',
+  })
+  assert.ok(first.nextCursor?.length <= 512)
+  const final = f.list({ cursor: first.nextCursor })
+  assert.equal(final.total, 21)
+  assert.deepEqual(final.items.map(item => item.id), ['pc-20'])
+  assert.equal(final.nextCursor, null)
+  assert.deepEqual(f.list({ device: 'pc-00' }), { total: 1, items: [first.items[0]], nextCursor: null })
+  for (const device of ['PC-00', 'pc', 'other-site', 'ungrouped']) {
+    assert.deepEqual(f.list({ device }), { total: 0, items: [], nextCursor: null })
+  }
+})
+
+test('service cursors reject changed bindings, filters, snapshots, expiry and restart', t => {
+  const f = fixture(t)
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const expired = { status: 400, code: 'cursor-expired' }
+  const cursor = () => f.list().nextCursor
+  const initial = cursor()
+  for (const params of [{ device: 'pc-00', cursor: initial }, { cursor: 'x'.repeat(513) }, { cursor: 'bad' }]) {
+    assert.throws(() => f.list(params), expired)
+  }
+  assert.throws(() => f.list({ cursor: initial }, f.other), expired)
+  f.assign(['pc-20'], 'Moved')
+  assert.throws(() => f.list({ cursor: initial }), expired)
+  f.assign(['pc-20'], group)
+  const beforeReport = cursor()
+  const { fingerprint, id, generation } = f.devices[20]
+  f.registry.report(fingerprint, { id, generation, sequence: 1, os: 'linux', version: '2.0.0' })
+  assert.throws(() => f.list({ cursor: beforeReport }), expired)
+  const beforeExpiry = cursor()
+  now += 5 * 60_000
+  assert.throws(() => f.list({ cursor: beforeExpiry }), expired)
+  const beforeRestart = cursor()
+  f.reopen()
+  assert.throws(() => f.list({ cursor: beforeRestart }), expired)
+})
+
+test('matching reader expires at the transaction boundary while mismatches remain denied', t => {
+  const f = fixture(t)
+  let now = Date.parse(principal.expiresAt) - 1
+  t.mock.method(Date, 'now', () => now)
+  assert.equal(f.list({ device: 'pc-00' }).total, 1)
+  now += 1
+  assert.throws(() => f.list(), { status: 401, code: 'unauthenticated' })
+  assert.throws(() => f.list({}, { ...principal, siteId: 'site-b' }), { status: 403, code: 'denied' })
+  const rows = f.db.prepare('SELECT * FROM service_inventory_audit WHERE received_at = ? ORDER BY rowid')
+    .all(principal.expiresAt)
+  assert.deepEqual(rows.map(row => [row.result, row.service_id, row.returned_count]), [
+    ['denied', principal.id, 0], ['denied', null, 0],
+  ])
+})
+
+test('query and authorization failures persist audit and audit write failure blocks reads', t => {
+  const f = fixture(t)
+  f.reader.groupId = groupId('site-b')
+  assert.equal(f.list({ device: 'pc-00' }).total, 1)
+  for (const query of ['device=', 'cursor=', 'device=a&device=b', 'device=a.b', 'extra=x']) {
+    assert.throws(() => f.list(query), { status: 400, code: 'invalid-query' })
+  }
+  assert.throws(() => f.list({ cursor: 'malformed' }), { status: 400, code: 'cursor-expired' })
+  assert.throws(() => f.list({}, { ...principal, groupId: groupId('site-b') }), { status: 403, code: 'denied' })
+  f.registry.serviceDenied(null)
+  f.registry.serviceDenied(principal)
+  const expired = { ...principal, expiresAt: '2000-01-01T00:00:00.000Z' }
+  f.reopen([expired])
+  assert.throws(() => f.list({}, expired), { status: 401, code: 'unauthenticated' })
+  f.reopen([])
+  assert.throws(() => f.list(), { status: 403, code: 'denied' })
+
+  const rows = f.db.prepare('SELECT * FROM service_inventory_audit ORDER BY rowid').all()
+  assert.deepEqual(Object.keys(rows[0]), [
+    'received_at', 'service_id', 'organization_id', 'site_id', 'group_id', 'action', 'result', 'returned_count',
+  ])
+  assert.deepEqual(rows.map(row => [row.result, row.service_id, row.returned_count]), [
+    ['ok', 'reader', 1], ...Array.from({ length: 5 }, () => ['invalid-query', 'reader', 0]),
+    ['cursor-expired', 'reader', 0], ['denied', null, 0], ['denied', null, 0],
+    ['denied', 'reader', 0], ['denied', 'reader', 0], ['denied', null, 0],
+  ])
+  for (const row of rows) {
+    assert.equal(new Date(row.received_at).toISOString(), row.received_at)
+    assert.equal(row.action, 'inventory:read')
+    assert.equal(row.organization_id, row.service_id === null ? null : principal.organizationId)
+    assert.equal(row.site_id, row.service_id === null ? null : principal.siteId)
+    assert.equal(row.group_id, row.service_id === null ? null : principal.groupId)
+  }
+
+  f.reopen([principal])
+  f.db.exec(`
+    CREATE TRIGGER block_inventory_audit BEFORE INSERT ON service_inventory_audit
+    BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END
+  `)
+  assert.throws(() => f.list())
+  assert.throws(() => f.list('device='), error => error.code !== 'invalid-query')
+  assert.throws(() => f.registry.serviceDenied(null))
+  assert.equal(f.db.prepare('SELECT count(*) AS count FROM service_inventory_audit').get().count, rows.length)
+})

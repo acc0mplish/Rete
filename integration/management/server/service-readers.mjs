@@ -1,0 +1,89 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { fail, json, rejectRequest } from './http.mjs';
+
+export const SERVICE_INVENTORY_PATH = '/api/service/v1/inventory';
+const permission = 'inventory:read';
+const hex = /^[0-9a-f]{64}$/;
+const bearer = /^Bearer ([0-9a-f]{64})$/;
+const fields = ['id', 'organizationId', 'siteId', 'groupId', 'permission', 'tokenSha256', 'expiresAt'];
+
+function validExpiry(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) {
+    return false;
+  }
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString() === value;
+}
+
+export function validateServiceReaders(readers, organizationId, siteIds, validId) {
+  if (readers === undefined) return;
+  const invalid = () => new Error('Invalid configuration: serviceReaders');
+  if (!Array.isArray(readers) || readers.length > 32) throw invalid();
+
+  const ids = new Set();
+  const hashes = new Set();
+  for (const reader of readers) {
+    if (!reader || typeof reader !== 'object' || Array.isArray(reader) ||
+        Reflect.ownKeys(reader).length !== fields.length ||
+        !fields.every(field => Object.prototype.propertyIsEnumerable.call(reader, field)) ||
+        !validId(reader.id) || ids.has(reader.id) || reader.organizationId !== organizationId ||
+        !siteIds.has(reader.siteId) || typeof reader.groupId !== 'string' || !hex.test(reader.groupId) ||
+        reader.permission !== permission || typeof reader.tokenSha256 !== 'string' ||
+        !hex.test(reader.tokenSha256) || hashes.has(reader.tokenSha256) || !validExpiry(reader.expiresAt)) {
+      throw invalid();
+    }
+    ids.add(reader.id);
+    hashes.add(reader.tokenSha256);
+  }
+}
+
+export function hasServiceBearer(req) {
+  return req.headersDistinct.authorization?.some(value => /^Bearer[ \t]+[0-9a-f]{64}$/i.test(value));
+}
+
+export function serviceInventoryRoute(registry, readers, now = Date.now) {
+  const entries = readers.map(({ tokenSha256, ...principal }) => ({
+    digest: Buffer.from(tokenSha256, 'hex'),
+    principal: Object.freeze(principal),
+    expires: Date.parse(principal.expiresAt),
+  }));
+
+  return async (req, res, params) => {
+    if (!entries.length || req.method !== 'GET') return rejectRequest(res, 404, 'not-found');
+    const headers = req.headersDistinct;
+    const authorization = headers.authorization;
+    const token = authorization?.length === 1 ? bearer.exec(authorization[0])?.[1] : undefined;
+    let entry;
+    if (token) {
+      const digest = createHash('sha256').update(token, 'utf8').digest();
+      for (const candidate of entries) {
+        if (timingSafeEqual(candidate.digest, digest)) entry = candidate;
+      }
+    }
+
+    const blocked = headers.cookie || headers.origin || headers['transfer-encoding'] ||
+      (headers['content-length'] && (headers['content-length'].length !== 1 ||
+        headers['content-length'][0] !== '0'));
+    if (blocked || !entry || now() >= entry.expires) {
+      try {
+        await registry.serviceDenied(entry?.principal ?? null);
+      } catch {
+        return rejectRequest(res, 503, 'unavailable');
+      }
+      return rejectRequest(res, 401, 'unauthenticated');
+    }
+
+    let page;
+    try {
+      page = await registry.serviceInventory(entry.principal, params);
+    } catch (error) {
+      if (error?.status === 400 && ['invalid-query', 'cursor-expired'].includes(error.code)) {
+        return fail(res, 400, error.code);
+      }
+      if (error?.status === 401) return fail(res, 401, 'unauthenticated');
+      if (error?.status === 403) return fail(res, 403, 'forbidden');
+      return rejectRequest(res, 503, 'unavailable');
+    }
+    return json(res, 200, page);
+  };
+}

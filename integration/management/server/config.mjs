@@ -2,6 +2,7 @@ import { open, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { validateOutages } from '../registry/outages.mjs';
 import { validPlannedAssets, validVersionTargets } from '../registry/validation.mjs';
+import { validateServiceReaders } from './service-readers.mjs';
 
 export const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value);
 export const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
@@ -71,6 +72,7 @@ export function validateConfig(config) {
     unique(siteIds, site.id, 'site ID');
   }
   validateOutages(config.collectionOutages, siteIds);
+  validateServiceReaders(config.serviceReaders, config.organization.id, siteIds, validId);
 
   requireField(Array.isArray(config.members), 'members');
   const memberIds = new Set();
