@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import test from 'node:test'
+import { createRegistry } from './registry.mjs'
+
+const issuer = 'https://localhost:9445'
+const admin = { id: 'admin', issuer, subject: 'admin', role: 'admin', sites: ['s1', 's2'] }
+const viewer = { id: 'viewer', issuer, subject: 'viewer', role: 'viewer', sites: ['s1'] }
+const invalid = { status: 400, code: 'invalid-preview' }
+const missing = { status: 404, code: 'not-found' }
+const stale = { status: 409, code: 'stale-preview' }
+
+function fixture(t, count = 2) {
+  const directory = mkdtempSync(join(tmpdir(), 'rete-policy-preview-'))
+  const db = join(directory, 'fleet.sqlite')
+  t.after(() => rmSync(directory, { force: true, recursive: true }))
+  const devices = Array.from({ length: count }, (_, index) => ({
+    id: `pc${index + 1}`, name: 'Office', site: index === 1 ? 's2' : 's1',
+    generation: index + 1, fingerprint: index.toString(16).padStart(64, '0'),
+  }))
+  const registry = createRegistry({
+    db, devices, members: [admin, viewer], organization: { id: 'org', label: 'Organization' },
+    sites: [{ id: 's1', label: 'Seoul' }, { id: 's2', label: 'Busan' }],
+  })
+  t.after(() => registry.close())
+  const detail = id => registry.detail(admin, id).device
+  const target = id => ({ id, editVersion: detail(id).editVersion })
+  const assignGroup = (id, group) =>
+    registry.assign(admin, { targets: [target(id)], changes: { group } })
+  const draft = (ids = ['pc1']) => ({
+    module: 'terminal', organization: 'allow', group: null, device: null, targets: ids.map(target),
+  })
+  return { registry, db, devices, detail, assignGroup, draft }
+}
+
+test('preview preserves order and matches exceptions by current site-specific group and installation ID', t => {
+  const { registry, db, detail, assignGroup, draft } = fixture(t, 3)
+  assignGroup('pc1', 'Office')
+  assignGroup('pc2', 'Office')
+  const firstGroup = detail('pc1').group.id
+  const secondGroup = detail('pc2').group.id
+  assert.notEqual(firstGroup, secondGroup)
+
+  const body = {
+    ...draft(['pc2', 'pc1', 'pc3']), module: 'clipboard.text-image',
+    group: { id: firstGroup, action: 'approval_required' },
+    device: { id: 'pc1', action: 'deny' },
+  }
+  const before = readFileSync(db)
+  assert.deepEqual(registry.previewPolicy(admin, body), {
+    scopeRevision: registry.me(admin).scopeRevision, module: 'clipboard.text-image',
+    items: [
+      {
+        id: 'pc2', generation: 2, groupId: secondGroup, organization: 'allow',
+        group: null, device: null, proposed: 'allow', conflict: false,
+        local: 'unknown', effective: 'unknown',
+      },
+      {
+        id: 'pc1', generation: 1, groupId: firstGroup, organization: 'allow',
+        group: 'approval_required', device: 'deny', proposed: 'deny', conflict: true,
+        local: 'unknown', effective: 'unknown',
+      },
+      {
+        id: 'pc3', generation: 3, groupId: null, organization: 'allow',
+        group: null, device: null, proposed: 'allow', conflict: false,
+        local: 'unknown', effective: 'unknown',
+      },
+    ],
+  })
+  const equalActions = {
+    ...body, organization: 'approval_required', device: { id: 'pc1', action: 'approval_required' },
+  }
+  const [, equal] = registry.previewPolicy(admin, equalActions).items
+  assert.equal(equal.proposed, 'approval_required')
+  assert.equal(equal.conflict, false)
+  assert.deepEqual(readFileSync(db), before)
+})
+
+test('preview checks administrator, shape, access, versions and exception membership in order', t => {
+  const { registry, detail, assignGroup, draft } = fixture(t)
+  assignGroup('pc1', 'Office')
+  const original = {
+    ...draft(), group: { id: detail('pc1').group.id, action: 'deny' },
+  }
+  assignGroup('pc1', null)
+  const unknown = { id: 'missing', editVersion: original.targets[0].editVersion }
+
+  assert.throws(() => registry.previewPolicy({ ...viewer, role: 'admin' }, null), {
+    status: 403, code: 'forbidden',
+  })
+  assert.throws(() => registry.previewPolicy(admin, { ...original, targets: [unknown, null] }), invalid)
+  assert.throws(() => registry.previewPolicy(admin, {
+    ...original, targets: [...original.targets, unknown],
+  }), missing)
+  assert.throws(() => registry.previewPolicy(admin, original), stale)
+  assert.throws(() => registry.previewPolicy(admin, { ...original, targets: draft().targets }), invalid)
+  assert.throws(() => registry.previewPolicy(admin, {
+    ...draft(), device: { id: 'pc2', action: 'deny' },
+  }), invalid)
+})
+
+test('preview accepts 100 targets and rejects malformed or duplicate input', t => {
+  const { registry, devices, draft } = fixture(t, 101)
+  const ids = devices.map(device => device.id)
+  assert.deepEqual(registry.previewPolicy(admin, draft(ids.slice(0, 100))).items.map(item => item.id),
+    ids.slice(0, 100))
+
+  const body = draft()
+  for (const malformed of [
+    null,
+    draft(ids),
+    { ...body, targets: [] },
+    { ...body, targets: [...body.targets, ...body.targets] },
+    { ...body, targets: [{ ...body.targets[0], editVersion: 'short' }] },
+    { ...body, targets: [{ ...body.targets[0], generation: 1 }] },
+    { ...body, module: 'clipboard' },
+    { ...body, organization: 'approve' },
+    { ...body, group: { id: 'pc1', action: 'deny' } },
+    { ...body, device: { id: 'pc1', action: 'deny', extra: true } },
+    { ...body, scopeRevision: 'extra' },
+  ]) {
+    assert.throws(() => registry.previewPolicy(admin, malformed), invalid)
+  }
+})
+
+test('preview rejects inactive and changed installation bindings', t => {
+  const { registry, db, devices: [device], draft } = fixture(t)
+  const body = draft()
+  const writer = new DatabaseSync(db)
+  t.after(() => writer.close())
+
+  writer.prepare('UPDATE installation SET active = 0 WHERE id = ?').run(device.id)
+  assert.throws(() => registry.previewPolicy(admin, body), missing)
+  writer.prepare('UPDATE installation SET active = 1, fingerprint = ? WHERE id = ?')
+    .run('f'.repeat(64), device.id)
+  assert.throws(() => registry.previewPolicy(admin, body), missing)
+  writer.prepare('UPDATE installation SET fingerprint = ?, generation = 9 WHERE id = ?')
+    .run(device.fingerprint, device.id)
+  writer.prepare('UPDATE assignment SET generation = 9 WHERE id = ?').run(device.id)
+  assert.throws(() => registry.previewPolicy(admin, body), missing)
+  writer.prepare('UPDATE installation SET generation = ? WHERE id = ?').run(device.generation, device.id)
+  writer.prepare("UPDATE assignment SET generation = ?, site = 's2' WHERE id = ?")
+    .run(device.generation, device.id)
+  assert.throws(() => registry.previewPolicy(admin, body), missing)
+})

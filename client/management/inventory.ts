@@ -1,9 +1,10 @@
 import type {
   AssignmentReceipt, ClientPage, ClientQuery, DeviceRecord, Inventory, InventoryError, InventoryResult,
-  LiveInventoryRequest, ManagementSession, ReportControlResult, RetiredPage, ScopeRevision,
+  LiveInventoryRequest, ManagementSession, PolicyPreviewResult, ReportControlResult, RetiredPage, ScopeRevision,
   SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
 import { validDetailReportControl, validReportControl } from "./reportControl.ts";
+import { validPolicyPreview } from "./policyPreview.ts";
 import { validReportModePage } from "./reportMode.ts";
 import { retiredPath, validRetiredPage } from "./retired.ts";
 
@@ -190,6 +191,40 @@ async function requestSiteReview(
 }
 
 export const inventory: Inventory<LiveInventoryRequest> = {
+  async previewPolicy(body, { signal, scopeRevision }): Promise<PolicyPreviewResult> {
+    signal?.throwIfAborted();
+    try {
+      const response = await fetch(API + "/policy-preview", {
+        ...REQUEST_OPTIONS, method: "POST", referrerPolicy: "strict-origin", signal,
+        headers: {
+          Accept: "application/json", "Content-Type": "application/json",
+          "X-Rete-Scope-Revision": scopeRevision,
+        },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) {
+        if (response.status === 409) {
+          const error = await response.json();
+          signal?.throwIfAborted();
+          return error?.code === "stale-preview"
+            ? { ok: false, error: { status: 409, code: "stale-preview" } }
+            : { ok: false, error: UNAVAILABLE };
+        }
+        void response.body?.cancel().catch(() => {});
+        if (response.status !== 401 && response.status !== 403) signal?.throwIfAborted();
+        if (response.status === 400) return { ok: false, error: { status: 400, code: "invalid-preview" } };
+        return { ok: false, error: responseError(response.status, undefined) };
+      }
+      const data: unknown = await response.json();
+      signal?.throwIfAborted();
+      return validPolicyPreview(data, body, scopeRevision)
+        ? { ok: true, data }
+        : { ok: false, error: UNAVAILABLE };
+    } catch {
+      signal?.throwIfAborted();
+      return { ok: false, error: UNAVAILABLE };
+    }
+  },
   async controlReport(id, { action, revision }, { signal, scopeRevision }): Promise<ReportControlResult> {
     signal?.throwIfAborted();
     if (!DEVICE_ID.test(id)) return { ok: false, error: { status: 404, code: "not-found" } };

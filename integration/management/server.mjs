@@ -4,7 +4,7 @@ import { createServer } from 'node:https';
 import { pathToFileURL } from 'node:url';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
 import {
-  assignmentBody, assignmentOperationId, decodeSiteId, fail, headers, json, rejectRequest, reportBody,
+  assignmentBody, assignmentOperationId, decodeSiteId, fail, headers, json, policyPreviewBody, rejectRequest, reportBody,
   reportControlBody, RequestError, serveStatic, siteReviewBody, target, validClientQuery, validOperationId,
 } from './server/http.mjs';
 
@@ -118,6 +118,15 @@ function browserRoutes(auth, registry, ui, origin) {
       const body = await siteReviewBody(req);
       const member = authorizedMember(auth, registry, req, true);
       return json(res, 200, registry.reviewSite(member, siteId, body));
+    }
+    if (req.method === 'POST' && path === `${API}/policy-preview`) {
+      const origins = req.headersDistinct.origin;
+      if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
+      authorizedMember(auth, registry, req, true);
+      if (req.url !== path) return rejectRequest(res, 400, 'invalid-preview');
+      const body = await policyPreviewBody(req);
+      const member = authorizedMember(auth, registry, req, true);
+      return json(res, 200, registry.previewPolicy(member, body));
     }
     if (req.method === 'POST' && path === `${API}/assignments`) {
       if (params.size || req.url !== path) return rejectRequest(res, 400, 'invalid-assignment');

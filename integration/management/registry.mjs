@@ -5,6 +5,7 @@ import { createEnrollmentReader, readEnrollmentBindings, reconcileEnrollment } f
 import { createFeatureStore, reconcileFeatures } from './registry/feature-store.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
+import { previewPolicy } from './registry/policy-preview.mjs'
 import { createPreflightStore, reconcilePreflight } from './registry/preflight-store.mjs'
 import { reconcileReceipts } from './registry/receipts.mjs'
 import { createReportControl, reconcileReportControl } from './registry/report-control.mjs'
@@ -175,6 +176,7 @@ export function createRegistry(config) {
       WHERE i.active = 1
     `
     const active = db.prepare(bound)
+    const findPreviewTargets = db.prepare(`${bound} AND i.id IN (SELECT value FROM json_each(?))`)
     const findBound = db.prepare(`${bound} AND i.id = ?`)
     const updateReport = db.prepare(`
       UPDATE installation SET sequence = ?, os = ?, version = ?, received_at = ? WHERE id = ?
@@ -272,6 +274,21 @@ export function createRegistry(config) {
       },
       assign(member, body, operationId) {
         return transaction(db, () => assignments.assign(scope(member), body, operationId))
+      },
+      previewPolicy(member, body) {
+        return transaction(db, () => {
+          const access = scope(member)
+          return previewPolicy(access, body, ids => {
+            const scoped = findPreviewTargets.all(JSON.stringify(ids))
+              .filter(saved => inScope(saved, access.allowed))
+            const metadata = assignments.projectScoped(scoped.map(saved => saved.id), true)
+            return new Map(scoped.map(saved => [saved.id, {
+              generation: saved.generation,
+              groupId: metadata.get(saved.id).group?.id ?? null,
+              editVersion: metadata.get(saved.id).editVersion,
+            }]))
+          })
+        }, 'BEGIN')
       },
       receipt(member, operationId) {
         return transaction(db, () => assignments.receipt(scope(member), operationId), 'BEGIN')

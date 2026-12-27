@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { inventory, postLogout } from "./inventory.ts";
-import type { ClientQuery } from "../src/components/management/contracts.ts";
+import type { ClientQuery, PolicyDraft } from "../src/components/management/contracts.ts";
 
 const query: ClientQuery = {
   q: "서울 + &", site: "site & 1", group: "group/1", os: "macos",
@@ -15,6 +15,72 @@ const unavailable = { ok: false, error: { status: 503, code: "unavailable" } };
 const fetchOptions = {
   credentials: "same-origin", cache: "no-store", redirect: "error", mode: "same-origin",
 } as const;
+
+const groupId = "a".repeat(64);
+const policyDraft = {
+  module: "terminal", organization: "allow",
+  group: { id: groupId, action: "approval_required" },
+  device: { id: "pc1", action: "deny" },
+  targets: [{ id: "pc1", editVersion: "b".repeat(64) }, { id: "pc2", editVersion: "c".repeat(64) }],
+} as const satisfies PolicyDraft;
+
+test("policy preview posts the scoped draft and validates every response row", async t => {
+  const first = {
+    id: "pc1", generation: 1, groupId, organization: "allow", group: "approval_required",
+    device: "deny", proposed: "deny", conflict: true, local: "unknown", effective: "unknown",
+  };
+  const second = {
+    ...first, id: "pc2", groupId: "d".repeat(64), group: null, device: null, proposed: "allow", conflict: false,
+  };
+  const preview = { scopeRevision: request.scopeRevision, module: policyDraft.module, items: [first, second] };
+  let body: unknown = preview;
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _init: RequestInit) => Response.json(body));
+  assert.deepEqual(await inventory.previewPolicy!(policyDraft, request), { ok: true, data: preview });
+  assert.deepEqual(fetch.mock.calls[0].arguments, ["/api/management/policy-preview", {
+    ...fetchOptions, method: "POST", referrerPolicy: "strict-origin", signal: request.signal,
+    headers: {
+      Accept: "application/json", "Content-Type": "application/json", "X-Rete-Scope-Revision": request.scopeRevision,
+    },
+    body: JSON.stringify(policyDraft),
+  }]);
+  for (body of [
+    null, { ...preview, scopeRevision: "old" }, { ...preview, module: "clipboard.text-image" },
+    { ...preview, items: [second, first] }, { ...preview, items: [first, first] }, { ...preview, items: [first] },
+    ...[
+      { generation: 0 }, { generation: 1.5 }, { groupId: "invalid" }, { organization: "deny" },
+      { group: null }, { device: null }, { proposed: "approval_required" }, { conflict: false },
+      { local: "allow" }, { effective: "deny" }, { realPolicy: "deny" },
+    ].map(change => ({ ...preview, items: [{ ...first, ...change }, second] })),
+    { ...preview, items: [first, { ...second, group: "approval_required" }] },
+    { ...preview, items: [{ ...first, groupId: null, group: null }, second] },
+  ]) {
+    assert.deepEqual(await inventory.previewPolicy!(policyDraft, request), unavailable);
+  }
+});
+
+test("policy preview isolates draft errors and preserves authorization when aborted", async t => {
+  let status = 400;
+  let code = "invalid-preview";
+  let controller = new AbortController();
+  t.mock.method(globalThis, "fetch", async () => {
+    if (status === 401 || status === 403) controller.abort();
+    return Response.json({ code }, { status });
+  });
+  const run = () => inventory.previewPolicy!(policyDraft, { ...request, signal: controller.signal });
+  assert.deepEqual(await run(), { ok: false, error: { status, code } });
+  status = 409;
+  code = "stale-preview";
+  assert.deepEqual(await run(), { ok: false, error: { status, code } });
+  code = "stale-assignment";
+  assert.deepEqual(await run(), unavailable);
+  status = 404;
+  assert.deepEqual(await run(), notFound);
+  status = 401;
+  assert.deepEqual(await run(), { ok: false, error: { status, code: "unauthenticated" } });
+  status = 403;
+  controller = new AbortController();
+  assert.deepEqual(await run(), forbidden);
+});
 
 const retiredQuery = { q: "PC", site: "서울 + &", cursor: null };
 const retiredAt = "2026-12-27T02:00:00.000Z";

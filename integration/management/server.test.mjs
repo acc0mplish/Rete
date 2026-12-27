@@ -580,6 +580,74 @@ test('report control HTTPS POST validates requests and rechecks access before di
   expectError(await send({}, JSON.stringify({ ...action, revision: '0'.repeat(64) })), 409, 'stale-control');
 });
 
+test('policy preview HTTPS POST checks access before and after reading bounded JSON', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, role: 'admin' };
+  const draft = {
+    module: 'terminal', organization: 'deny', group: null, device: null,
+    targets: [{ id: 'pc1', editVersion: 'a'.repeat(64) }],
+  };
+  const preview = {
+    scopeRevision: 'scope', module: 'terminal',
+    items: [{
+      id: 'pc1', generation: 1, groupId: null, organization: 'deny', group: null, device: null,
+      proposed: 'deny', conflict: false, local: 'unknown', effective: 'unknown',
+    }],
+  };
+  let remaining = Infinity;
+  let failure;
+  const previewPolicy = t.mock.fn(() => {
+    if (failure) throw Object.assign(new Error(), failure);
+    return preview;
+  });
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member(req) {
+        if (req.headers.cookie === 'test=viewer') return viewer;
+        return req.headers.cookie === 'test=admin' && remaining-- > 0 ? admin : null;
+      },
+    }),
+    createRegistry: () => ({
+      me: member => ({ scopeRevision: 'scope', permissions: { organization: member === admin } }),
+      previewPolicy,
+      close() {},
+    }),
+  });
+  t.after(() => server.close());
+  const ca = await readFile(config.tls.deviceCa);
+  const path = API + '/policy-preview';
+  const send = (headers = {}, data = JSON.stringify(draft), url = path) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path: url, method: 'POST',
+    headers: {
+      Host: `console.localhost:${browserPort}`, Origin: config.origin, Cookie: 'test=admin',
+      'Content-Type': 'application/json', 'X-Rete-Scope-Revision': 'scope', ...headers,
+    },
+  }, data);
+  expectError(await send({ Host: `localhost:${browserPort}` }), 403, 'forbidden');
+  expectError(await send({ Origin: [config.origin, config.origin] }), 403, 'forbidden');
+  expectError(await send({ Cookie: 'test=viewer' }, '{'), 403, 'forbidden');
+  expectError(await send({ 'X-Rete-Scope-Revision': 'stale' }), 403, 'forbidden');
+  expectError(await send({ 'Content-Type': 'text/plain' }), 415, 'unsupported-media-type');
+  expectError(await send({ 'Content-Length': 32769 }, ' '.repeat(32769)), 413, 'body-too-large');
+  expectError(await send({ 'Transfer-Encoding': 'chunked' }, ' '.repeat(32769)), 413, 'body-too-large');
+  expectError(await send({}, '{'), 400, 'invalid-preview');
+  expectError(await send({}, undefined, path + '?'), 400, 'invalid-preview');
+  remaining = 1;
+  expectError(await send(), 401, 'unauthenticated');
+  assert.equal(previewPolicy.mock.callCount(), 0);
+
+  remaining = Infinity;
+  const result = await send({}, JSON.stringify(draft).padEnd(32768));
+  assert.equal(result.status, 200);
+  assert.deepEqual(JSON.parse(result.body), preview);
+  assert.deepEqual(previewPolicy.mock.calls[0].arguments, [admin, draft]);
+  for (const [status, code] of [[400, 'invalid-preview'], [404, 'not-found'], [409, 'stale-preview']]) {
+    failure = { status, code };
+    expectError(await send(), status, code);
+  }
+});
+
 test('site review HTTPS routes require canonical IDs and scoped administrator access', async t => {
   const { config, dir, browserPort, reportPort } = await serverFixture(t);
   const viewer = config.members[0];

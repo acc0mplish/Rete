@@ -179,6 +179,13 @@ export async function assignmentBody(req) {
   return readJson(req, 32 * 1024, 'invalid-assignment');
 }
 
+export async function policyPreviewBody(req) {
+  if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
+    throw new RequestError(415, 'unsupported-media-type');
+  }
+  return readJson(req, 32 * 1024, 'invalid-preview');
+}
+
 export async function reportControlBody(req) {
   if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
     throw new RequestError(415, 'unsupported-media-type');
