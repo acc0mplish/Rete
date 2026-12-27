@@ -35,6 +35,14 @@ function fresh() {
   const r = run("git", ["clone", "-q", "--no-tags", repoRoot(here), root], tmp);
   assert.equal(r.code, 0, r.err);
   git(root, "checkout", "-q", "-B", "main");
+  const integrationRef = "refs/heads/lanes/integration";
+  // clone은 원본의 detached HEAD와 일치하는 통합 브랜치를 로컬에 만들 수 있다.
+  const inherited = run("git", ["rev-parse", "--verify", "--quiet", integrationRef], root);
+  if (inherited.code === 0) {
+    git(root, "update-ref", "--no-deref", "-d", integrationRef, inherited.out.trim());
+  } else {
+    assert.equal(inherited.code, 1, inherited.err);
+  }
   for (const [k, v] of [["user.name", "t"], ["user.email", "t@example.invalid"], ["commit.gpgsign", "false"]]) git(root, "config", k, v);
   cpSync(here, join(root, "scripts/harness"), { recursive: true });
   writeIssues(root);
@@ -48,6 +56,8 @@ function fresh() {
   git(root, "add", "-A");
   git(root, "commit", "-qm", "snapshot");
   git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  assert.ok(!git(root, "for-each-ref", "--format=%(refname)", integrationRef).split("\n").includes(integrationRef),
+    `fresh clone must start without ${integrationRef}`);
   const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, CARGO_FAKE_LOG: join(tmp, `cargo ${n}.log`), HARNESS_SELF_TEST: "1", ANDROID_HOME: "", ANDROID_SDK_ROOT: "" };
   const cli = (args, extra = {}) => {
     const p = spawn(process.execPath, [join(root, "scripts/harness/parallel.mjs"), ...args], { cwd: root, env: { ...env, ...extra } });
