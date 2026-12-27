@@ -1,0 +1,25 @@
+.rm-group-impact,
+.rm-group-impact [data-testid="group-impact-result"],
+.rm-assignment .rm-group-impact-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+  gap: var(--klic-component-field-spacing-internal);
+  overflow-wrap: anywhere;
+}
+
+.rm-assignment .rm-group-impact-rows {
+  list-style: none;
+  padding: 0;
+}
+
+.rm-group-impact-rows > li {
+  min-inline-size: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+}
+
+.rm-group-impact time {
+  font-variant-numeric: tabular-nums;
+}

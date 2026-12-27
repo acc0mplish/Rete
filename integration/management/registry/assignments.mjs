@@ -14,6 +14,13 @@ function object(value) {
     [Object.prototype, null].includes(Object.getPrototypeOf(value))
 }
 
+export function normalizeAssignmentLabel(input) {
+  if (input !== null && (typeof input !== 'string' || /[\p{Cc}\p{Cs}]/u.test(input))) invalid()
+  const value = input === null ? null : input.trim().normalize('NFC')
+  if (value !== null && (!value || [...value].length > 64)) invalid()
+  return value
+}
+
 function parse(body) {
   if (!object(body) || Reflect.ownKeys(body).length !== 2 ||
       !Object.hasOwn(body, 'targets') || !Object.hasOwn(body, 'changes') ||
@@ -29,10 +36,7 @@ function parse(body) {
       changes.tags = JSON.stringify(parseTags(input, invalid))
       continue
     }
-    if (input !== null && (typeof input !== 'string' || /[\p{Cc}\p{Cs}]/u.test(input))) invalid()
-    const value = input === null ? null : input.trim().normalize('NFC')
-    if (value !== null && (!value || [...value].length > 64)) invalid()
-    changes[field] = value
+    changes[field] = normalizeAssignmentLabel(input)
   }
   const ids = new Set()
   for (const target of body.targets) {

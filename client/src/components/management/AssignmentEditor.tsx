@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Assignment, AssignmentField, DeviceRow } from "./contracts.ts";
+import { GroupImpact, type GroupImpactAccess } from "./GroupImpact.tsx";
 import { formatDeviceTags, tagChange } from "./tags.ts";
 import "./assignment.css";
 
@@ -9,11 +10,12 @@ function current(row: DeviceRow, field: AssignmentField) {
   return field === "group" ? row.group?.label ?? null : row[field];
 }
 
-export function AssignmentEditor({ rows, bulk, checking, onSave }: {
+export function AssignmentEditor({ rows, bulk, checking, onSave, groupImpact }: {
   rows: readonly DeviceRow[];
   bulk: boolean;
   checking: boolean;
   onSave: (assignment: Assignment) => void;
+  groupImpact?: GroupImpactAccess;
 }) {
   const [draft, setDraft] = useState<(Partial<Record<AssignmentField, string | null>> & { tags?: string }) | null>(null);
   const [review, setReview] = useState<Assignment | null>(null);
@@ -108,6 +110,8 @@ export function AssignmentEditor({ rows, bulk, checking, onSave }: {
       </div>
       {invalid && <p role="alert">양끝 공백을 제외하고 최대 64자까지 입력하세요. 제어 문자는 사용할 수 없습니다.</p>}
     </>}
+    {groupImpact && !checking && review && review.changes.group !== undefined &&
+      <GroupImpact {...groupImpact} rows={rows} group={review.changes.group} targets={review.targets} />}
     <div className="rm-assignment-actions">
       <button type="button" data-testid="cancel-changes" onClick={() => {
         setDraft(null);

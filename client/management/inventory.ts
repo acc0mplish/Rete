@@ -37,6 +37,7 @@ import { groupRecoveriesPath, validGroupRecoveriesPage } from "./groupRecoveries
 import { groupPreflightPath, validGroupPreflightPage } from "./groupPreflight.ts";
 import { memberScopesPath, validMemberScopePage } from "./memberScopes.ts";
 import { validAssetLookup } from "./assetLookup.ts";
+import { groupImpactPreview } from "./groupImpact.ts";
 
 const API = "/api/management";
 const UNAVAILABLE = { status: 503, code: "unavailable" } as const;
@@ -229,6 +230,7 @@ async function requestSiteReview(
 }
 
 export const inventory: Inventory<LiveInventoryRequest> = {
+  previewGroupImpact: groupImpactPreview(API, REQUEST_OPTIONS, responseError),
   async getAssetLookup(id, { signal, scopeRevision }) {
     if (typeof id !== "string" || !DEVICE_ID.test(id)) {
       return { ok: false, error: { status: 400, code: "invalid-query" } };

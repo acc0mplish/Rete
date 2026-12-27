@@ -757,6 +757,34 @@ export interface ScopedInventoryRequest extends InventoryRequest {
 }
 
 export type AssignmentField = "alias" | "group" | "owner";
+export interface GroupImpactRequest {
+  readonly targets: Assignment["targets"];
+  readonly group: string | null;
+}
+
+export interface GroupImpactCounts {
+  readonly inventory: number;
+  readonly policy: number;
+  readonly watches: number;
+}
+
+export interface GroupImpactPage {
+  readonly scopeRevision: ScopeRevision;
+  readonly asOf: string;
+  readonly siteId: string;
+  readonly group: string | null;
+  readonly after: GroupImpactCounts;
+  readonly items: readonly (GroupImpactRequest["targets"][number] & {
+    readonly before: GroupImpactCounts;
+    readonly changed: boolean;
+  })[];
+}
+
+export type GroupImpactResult = InventoryResult<GroupImpactPage>
+  | { readonly ok: false; readonly error:
+      | { readonly status: 400; readonly code: "invalid-assignment" }
+      | { readonly status: 409; readonly code: "stale-assignment" } };
+
 export interface Assignment {
   readonly targets: readonly { readonly id: DeviceId; readonly editVersion: string }[];
   readonly changes: Readonly<Partial<Record<AssignmentField, string | null>> & {
@@ -973,6 +1001,10 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     readonly scopeRevision: ScopeRevision;
     readonly siteId?: string;
   }): Promise<InventoryResult<ServiceAuditSummary>>;
+  previewGroupImpact?(body: GroupImpactRequest, request: {
+    readonly scopeRevision: ScopeRevision;
+    readonly signal: AbortSignal;
+  }): Promise<GroupImpactResult>;
   previewPreflight?(body: BulkPreflightRequest, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<BulkPreflightResult>;

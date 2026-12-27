@@ -2658,3 +2658,103 @@ test('batch device HTTPS reads require a current administrator session and audit
   });
   assert.equal(db.prepare('SELECT count(*) AS n FROM report_watch_batch_audit').get().n, 1);
 });
+
+test('group impact HTTPS POST requires a current browser administrator and bounded JSON', async t => {
+  const { config, dir, browserPort, reportPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, role: 'admin', id: 'm2', subject: 'admin' };
+  const otherAdmin = { ...admin, id: 'm3', subject: 'other-admin' };
+  config.members.push(admin, otherAdmin);
+  let recheck = () => admin;
+  let checks = 0;
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member(req) {
+        if (req.headers.cookie === 'test=viewer') return viewer;
+        return req.headers.cookie === 'test=admin' ? (checks++ === 0 ? admin : recheck()) : null;
+      },
+    }),
+  });
+  t.after(() => server.close());
+  const ca = await readFile(config.tls.deviceCa);
+  const options = { port: browserPort, ca, servername: 'console.localhost' };
+  const host = `console.localhost:${browserPort}`;
+  async function get(route, cookie, revision) {
+    const response = await exchange({ ...options, path: API + route, headers: {
+      Host: host, Cookie: cookie, ...(revision && { 'X-Rete-Scope-Revision': revision }),
+    } });
+    assert.equal(response.status, 200);
+    return JSON.parse(response.body);
+  }
+  const { scopeRevision } = await get('/me', 'test=admin');
+  const viewerScope = (await get('/me', 'test=viewer')).scopeRevision;
+  const { device: { editVersion } } = await get('/clients/pc1', 'test=admin', scopeRevision);
+  const target = { id: 'pc1', editVersion };
+  const body = JSON.stringify({ targets: [target], group: ' 서울 Cafe\u0301 ' });
+  const path = API + '/group-impact';
+  const send = (headers = {}, data = body, url = path) => {
+    checks = 0;
+    return exchange({ ...options, path: url, method: 'POST', headers: {
+      Host: host, Origin: config.origin, Cookie: 'test=admin',
+      'Content-Type': 'application/json', 'X-Rete-Scope-Revision': scopeRevision, ...headers,
+    } }, data);
+  };
+
+  expectError(await send({ Cookie: 'test=missing' }), 401, 'unauthenticated');
+  expectError(await send({ Cookie: 'test=viewer', 'X-Rete-Scope-Revision': viewerScope }, '{'), 403, 'forbidden');
+  expectError(await send({ Authorization: `Bearer ${'a'.repeat(64)}` }), 401, 'unauthenticated');
+  expectError(await send({ Origin: 'https://foreign.localhost' }), 403, 'forbidden');
+  expectError(await send({ Origin: [config.origin, config.origin] }), 403, 'forbidden');
+  expectError(await send({ 'X-Rete-Scope-Revision': 'stale' }), 403, 'forbidden');
+  expectError(await send({ 'X-Rete-Scope-Revision': [scopeRevision, scopeRevision] }), 403, 'forbidden');
+  for (const query of ['?', '?extra=1']) {
+    expectError(await send({}, body, path + query), 400, 'invalid-assignment');
+  }
+  expectError(await send({ 'Content-Type': 'text/plain' }), 415, 'unsupported-media-type');
+  expectError(await send({ 'Content-Length': 32769 }, ' '.repeat(32769)), 413, 'body-too-large');
+  expectError(await send({ 'Transfer-Encoding': 'chunked' }, ' '.repeat(32769)), 413, 'body-too-large');
+  expectError(await send({}, '{'), 400, 'invalid-assignment');
+  expectError(await send({}, JSON.stringify({ targets: [target], group: null, extra: true })), 400, 'invalid-assignment');
+  for (const [postBodyMember, status, code] of [
+    [null, 401, 'unauthenticated'], [viewer, 403, 'forbidden'], [otherAdmin, 403, 'forbidden'],
+  ]) {
+    recheck = () => postBodyMember;
+    expectError(await send(), status, code);
+  }
+  recheck = () => admin;
+
+  const cert = await readFile(join(dir, 'device.pem'));
+  const key = await readFile(join(dir, 'device.key'));
+  expectError(await exchange({ port: reportPort, ca, cert, key, method: 'POST', path }, body), 404, 'not-found');
+  for (const [patch, status, code] of [
+    [{ id: 'absent' }, 404, 'not-found'], [{ editVersion: 'f'.repeat(64) }, 409, 'stale-assignment'],
+  ]) {
+    expectError(await send({}, JSON.stringify({ targets: [{ ...target, ...patch }], group: null })), status, code);
+  }
+
+  const db = new DatabaseSync(config.db);
+  t.after(() => db.close());
+  const count = db.prepare('SELECT count(*) AS count FROM group_impact_audit');
+  assert.equal(count.get().count, 0);
+  const duplicateGroup = body.replace(/,"group":/, ',"group":null,"group":');
+  const padded = duplicateGroup + ' '.repeat(32768 - Buffer.byteLength(duplicateGroup));
+  assert.equal(Buffer.byteLength(padded), 32768);
+  const response = await send({}, padded);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers['cache-control'], 'no-store');
+  const page = JSON.parse(response.body);
+  const zero = { inventory: 0, policy: 0, watches: 0 };
+  assert.equal(new Date(page.asOf).toISOString(), page.asOf);
+  assert.deepEqual(page, {
+    scopeRevision, asOf: page.asOf, siteId: 's1', group: '서울 Café', after: zero,
+    items: [{ ...target, before: zero, changed: true }],
+  });
+  assert.equal(count.get().count, 1);
+
+  db.exec(`
+    CREATE TRIGGER ignore_group_impact BEFORE INSERT ON group_impact_audit
+    BEGIN SELECT RAISE(IGNORE); END
+  `);
+  expectError(await send(), 503, 'unavailable');
+  assert.equal(count.get().count, 1);
+});

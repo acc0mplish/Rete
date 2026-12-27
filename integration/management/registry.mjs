@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { createAssetLookup, reconcileAssetLookup } from './registry/asset-lookup.mjs'
 import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
+import { createGroupImpact } from './registry/group-impact.mjs'
 import { reconcileBatchDevice } from './registry/batch-device.mjs'
 import { createBatchHistory, reconcileBatchHistory } from './registry/batch-history.mjs'
 import { createBatchWatch, reconcileBatchWatch } from './registry/batch-watch.mjs'
@@ -330,6 +331,7 @@ export function createRegistry(config) {
       serviceAuditSummary: createServiceAuditSummary({ db, organizationId: organization.id, scope, transact }),
       ...createServiceInventory({ ...serviceScope, targets }),
       ...createServicePolicy({ ...serviceScope, outages, readMany: policyObservations.readMany }),
+      groupImpact: createGroupImpact({ ...serviceScope, scope, devices, findActive, findBound, assignments }),
       ...createServiceWatches({ db, readers: config.serviceReaders, organizationId: organization.id,
         sites, inScope, transact }),
       ...createBatchWatch({ db, scope, inScope, findBound, assignments, reportWatches, transact, outages }),

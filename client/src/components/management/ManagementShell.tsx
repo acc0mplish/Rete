@@ -722,7 +722,9 @@ function ClientWorkspace({
       .sort(([a], [b]) => a.localeCompare(b));
     return <AssignmentEditor key={JSON.stringify([bulk ? pageKey : id, versions])}
       rows={targets} bulk={bulk} checking={checkingTargets || (bulk && collecting)}
-      onSave={assignment => save(assignment, bulk)} />;
+      onSave={assignment => save(assignment, bulk)}
+      groupImpact={inventory.previewGroupImpact ? { inventory, scopeRevision: account.scopeRevision,
+        onAccessError: onSelectionAccessError } : undefined} />;
   };
   const detailEditor = id !== null && detail.kind === "ready" && detail.data.editVersion
     ? editor([detail.data], false) : null;

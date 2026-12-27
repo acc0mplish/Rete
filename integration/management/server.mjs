@@ -299,15 +299,16 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
         ? registry.previewPolicy(member, body, true)
         : registry.previewPolicy(member, body));
     }
-    if (req.method === 'POST' && path === `${API}/assignments`) {
+    if (req.method === 'POST' && [`${API}/assignments`, `${API}/group-impact`].includes(path)) {
       if (params.size || req.url !== path) return rejectRequest(res, 400, 'invalid-assignment');
       const origins = req.headersDistinct.origin;
       if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
       authorizedMember(auth, registry, req, true);
-      const operationId = assignmentOperationId(req);
+      const impact = path === `${API}/group-impact`;
+      const operationId = impact ? undefined : assignmentOperationId(req);
       const body = await assignmentBody(req);
       const member = authorizedMember(auth, registry, req, true);
-      return json(res, 200, registry.assign(member, body, operationId));
+      return json(res, 200, impact ? registry.groupImpact(member, body) : registry.assign(member, body, operationId));
     }
     if (path === ENROLLMENT_AUDIT && req.method === 'GET') {
       const member = authorizedMember(auth, registry, req, true);
