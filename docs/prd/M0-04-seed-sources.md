@@ -342,6 +342,7 @@
 | `relay.managed` | `tombstone_extension_id` | 1010 | PRD-2 appendix C |
 | `agent.headless` | `tombstone_extension_id` | 1011 | PRD-2 appendix C |
 | `ui.branding` | `entitlement` | ui.branding | PRD-1 residual + PRD-3 section 10 |
+| `ui.branding` | `lifecycle_hooks` | OnEntitlementExpire | PRD-1 section 7 consumer table + M2-03/D7 |
 
 ## extension_id 부록 C 대조 (배정 32 + 합성 3 + 배정 없음 29)
 

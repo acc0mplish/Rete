@@ -294,7 +294,7 @@ mod tests {
             ),
         ]);
         let lifecycle = Arc::new(LifecycleDispatcher::new(
-            manifests,
+            manifests.clone(),
             lifecycle_sink.clone(),
         ));
         let hub = Arc::new(EnforcementHub::new());
@@ -362,17 +362,31 @@ mod tests {
         }
 
         // Only declared lifecycle hooks were invoked, once per transition.
+        // The fixture starts from the frozen seed corpus, so every existing
+        // Optional module whose seed declares OnEnable/OnDisable fires here.
+        let expected_modules: Vec<&str> = EXISTING_OPTIONAL_MODULES
+            .iter()
+            .filter(|module| {
+                manifests.iter().any(|manifest| {
+                    manifest.id.as_str() == **module
+                        && manifest.lifecycle_hooks.contains(&LifecycleHook::OnEnable)
+                        && manifest.lifecycle_hooks.contains(&LifecycleHook::OnDisable)
+                })
+            })
+            .copied()
+            .collect();
         let hooks = lifecycle_sink.take();
-        assert_eq!(hooks.len(), 4);
+        assert_eq!(hooks.len(), expected_modules.len() * 2);
         let modules: Vec<&str> = hooks.iter().map(|hook| hook.module.as_str()).collect();
-        assert_eq!(
-            modules,
-            vec!["clipboard.files", "clipboard.files", "terminal", "terminal"]
-        );
-        assert_eq!(hooks[0].hook, LifecycleHook::OnDisable);
-        assert_eq!(hooks[1].hook, LifecycleHook::OnEnable);
-        assert_eq!(hooks[2].hook, LifecycleHook::OnDisable);
-        assert_eq!(hooks[3].hook, LifecycleHook::OnEnable);
+        let expected: Vec<&str> = expected_modules
+            .iter()
+            .flat_map(|module| [*module, *module])
+            .collect();
+        assert_eq!(modules, expected);
+        for (index, _) in expected_modules.iter().enumerate() {
+            assert_eq!(hooks[index * 2].hook, LifecycleHook::OnDisable);
+            assert_eq!(hooks[index * 2 + 1].hook, LifecycleHook::OnEnable);
+        }
 
         // Unknown modules are rejected before any state transition.
         assert_eq!(

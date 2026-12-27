@@ -4,7 +4,6 @@ import test from "node:test";
 import {
   IOS_EXPORT_METHODS,
   resolveExportMethod,
-  validateCredentials,
   validateIosCredentials,
   validateMacosCredentials,
 } from "./check-release-credentials.mjs";

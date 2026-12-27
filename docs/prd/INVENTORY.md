@@ -438,7 +438,7 @@ exact 경로 124개는 git 추적 파일 기준으로 실재한다. glob·`...` 
 | client/src-tauri/src/clipboard/ | clipboard.text-image | 1 | client/src-tauri/src/clipboard/image.rs |
 | client/src-tauri/src/clipfiles/ | clipboard.files | 7 | client/src-tauri/src/clipfiles/linux.rs |
 | client/src-tauri/src/config/ | core.identity | 6 | client/src-tauri/src/config/build_info.rs |
-| client/src-tauri/src/host/ | core.host | 26 | client/src-tauri/src/host/audit.rs |
+| client/src-tauri/src/host/ | core.host | 27 | client/src-tauri/src/host/audit.rs |
 | client/src-tauri/src/host/annotation/ | session.annotation | 5 | client/src-tauri/src/host/annotation/macos.m |
 | client/src-tauri/src/host/audio/ | media.audio | 5 | client/src-tauri/src/host/audio/mod.rs |
 | client/src-tauri/src/host/capture/ | app.remote, core.capture-encode | 9 | client/src-tauri/src/host/capture/dxgi.rs |

@@ -183,7 +183,7 @@ test("release notes, checksums and manifest keys share the profile-qualified nam
   const workflow = readFileSync(new URL("../workflows/release.yml", import.meta.url), "utf8");
   const targets = [
     "windows-x64-setup.exe", "macos-arm64.dmg", "macos-x64.dmg",
-    "linux-x64.deb", "linux-arm64.deb", "android.apk", "ios-unsigned.ipa",
+    "linux-x64.deb", "linux-arm64.deb", "android.apk", "ios.ipa",
   ];
   const profile = workflow.match(/^\s*RETE_PROFILE:\s*(\S+)\s*$/m)?.[1];
   assert.equal(profile, "full");
@@ -217,7 +217,8 @@ test("release notes, checksums and manifest keys share the profile-qualified nam
   // No profile-less legacy asset links or legacy manifest names remain.
   assert.ok(!/Rete_\$\{v\}_(?!\$\{RETE_PROFILE\}_)/.test(workflow));
   assert.ok(!/Rete_\$\{VERSION\}_(?!\$\{RETE_PROFILE\}_)/.test(workflow));
-  assert.ok(!/Airhand|airhand/.test(workflow));
+  const legacyBrand = new RegExp(["Air", "hand"].join(""), "i");
+  assert.ok(!legacyBrand.test(workflow));
   const manifestNames = workflow.match(/[A-Za-z0-9._-]+-update\.json/g) ?? [];
   assert.ok(manifestNames.length > 0);
   assert.ok(manifestNames.every((name) => name === PRIMARY_MANIFEST_NAME));
@@ -229,7 +230,7 @@ test("release notes, checksums and manifest keys share the profile-qualified nam
   );
   assert.deepEqual(
     Object.keys(payload.assets),
-    targets.filter((target) => target !== "ios-unsigned.ipa")
+    targets.filter((target) => target !== "ios.ipa")
       .map((target) => renderBaseAssetName("1.2.3", target, profile)),
   );
 
