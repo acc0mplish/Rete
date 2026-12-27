@@ -1,14 +1,34 @@
-import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useId, useLayoutEffect, useRef, useState } from "react";
 import type { QualitySettings } from "../lib/api";
 import { useT } from "../lib/i18n";
 import { codecDiagnostics } from "../lib/codec-diagnostics";
 import { ENHANCE_LEVELS } from "../lib/enhance";
-import { CODEC_LABEL, PRESETS, codecHint, matchPreset, presetDesc, presetName, presetSettings } from "../lib/presets";
+import {
+  CODEC_LABEL, SESSION_PRESETS, codecHint, matchSessionPreset, presetDesc, presetName,
+  sessionPresetSettings, type SessionPresetId,
+} from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { store, useSession, useStore } from "../lib/store";
 import { IconInfo } from "./Icons";
 import { Popover } from "./Popover";
+import { QualityComparison } from "./QualityComparison";
 import { QualityDiagnostics } from "./QualityDiagnostics";
+import "./qualityPresets.css";
+
+type PresetPreview = {
+  id: SessionPresetId;
+  session: RemoteSession;
+  connection: number;
+  settings: QualitySettings;
+  requestedCodec: RemoteSession["qualityEvidence"]["requestedCodec"];
+};
+
+function commitBitrate(s: RemoteSession, connection: number | null, bitrateKbps: number) {
+  const { view, sessions } = store.get();
+  if (connection !== null && s.qualityConnection === connection && view === s.id && sessions.includes(s)) {
+    s.updateSettings({ ...s.settings, bitrateKbps });
+  }
+}
 
 const ViewFilterControls = import.meta.env.VITE_RETE_VIEW_FILTER === "1"
   ? lazy(() => import("./ViewFilter"))
@@ -58,16 +78,67 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
   useSession(s);
   const decoders = useStore((st) => s.nativeAvailable ? st.decoders : st.webDecoders);
   const enhance = useStore((st) => st.enhance);
-  const [draftKbps, setDraftKbps] = useState(s.settings.bitrateKbps);
-  const timer = useRef<number | undefined>(undefined);
+  const [draftKbps, setDraftKbps] = useState<number | null>(null);
+  const [selection, setSelection] = useState<PresetPreview | null>(null);
+  const pendingBitrate = useRef<{ timer: number; kbps: number } | null>(null);
   const adaptiveId = useId();
   const cur = s.settings;
-  const preset = matchPreset(cur);
-
-  useEffect(() => setDraftKbps(cur.bitrateKbps), [cur.bitrateKbps]);
-
-  const apply = (patch: Partial<QualitySettings>) => s.updateSettings({ ...s.settings, ...patch });
+  const connection = s.qualityConnection;
   const evidence = s.qualityEvidence;
+  const { requestedCodec } = evidence;
+  const preset = matchSessionPreset(cur);
+  const original = connection === null ? null : s.qualityBeforePreset;
+  const selected = selection?.session === s && selection.connection === connection && selection.settings === cur
+    && selection.requestedCodec === requestedCodec
+    ? selection
+    : null;
+  const preview = selected && sessionPresetSettings(selected.id, cur.codec);
+
+  useLayoutEffect(() => {
+    setSelection(null);
+  }, [s, connection, cur, requestedCodec]);
+
+  // A codec can switch away and back before React commits the next render.
+  const invalidated = useRef<PresetPreview | null>(null);
+  useLayoutEffect(() => {
+    if (!selected) return;
+    const off = s.subscribe(() => {
+      if (s.qualityEvidence.requestedCodec !== selected.requestedCodec) {
+        invalidated.current = selected;
+        setSelection(null);
+      }
+    });
+    return () => void off();
+  }, [s, selected]);
+
+  useLayoutEffect(() => {
+    setDraftKbps(null);
+    return () => {
+      const pending = pendingBitrate.current;
+      if (!pending) return;
+      pendingBitrate.current = null;
+      window.clearTimeout(pending.timer);
+      commitBitrate(s, connection, pending.kbps);
+    };
+  }, [s, connection]);
+
+  const apply = (patch: Partial<QualitySettings>) => {
+    setSelection(null);
+    s.updateSettings({ ...s.settings, ...patch });
+  };
+  const applyPreset = () => {
+    if (!selected || !preview) return;
+    setSelection(null);
+    if (invalidated.current === selected || pendingBitrate.current || s.qualityConnection !== selected.connection
+      || s.settings !== selected.settings || selected.id === matchSessionPreset(s.settings)
+      || s.qualityEvidence.requestedCodec !== selected.requestedCodec) return;
+    s.applyQualityPreset(preview);
+  };
+  const restorePreset = () => {
+    if (connection === null || s.qualityConnection !== connection || pendingBitrate.current) return;
+    setSelection(null);
+    s.restoreQualityPreset();
+  };
   // 面板内用短名称；工具栏仍显示完整编码格式。
   const codecNames = { ...CODEC_LABEL, h265: "H.265", av1High: t("quality.trueColor") };
   const encoder = s.encoder?.codec === evidence.encoderCodec ? s.encoder : null;
@@ -85,13 +156,26 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
       <div className="qp-head pop-title">{t("quality.title")}</div>
 
       <div className="qp-body">
-        <div className="segmented wrap" role="group" aria-label={t("quality.preset")}>
-          {PRESETS.map((p) => (
+        <div className="segmented wrap qp-presets" role="group" aria-label={t("quality.preset")}>
+          {SESSION_PRESETS.map((p) => (
             <button
               key={p.id}
+              type="button"
+              data-testid={`quality-preset-${p.id}`}
               className={preset === p.id ? "active" : ""}
+              data-preview={selected?.id === p.id}
+              aria-pressed={selected?.id === p.id}
+              aria-current={preset === p.id ? "true" : undefined}
+              disabled={connection === null || draftKbps !== null}
               title={presetDesc(p.id)}
-              onClick={() => s.updateSettings(presetSettings(p.id, cur.codec))}
+              onClick={() => {
+                if (connection !== null && s.qualityConnection === connection && s.settings === cur
+                  && !pendingBitrate.current && s.qualityEvidence.requestedCodec === requestedCodec) {
+                  setSelection({ id: p.id, session: s, connection, settings: cur, requestedCodec });
+                } else {
+                  setSelection(null);
+                }
+              }}
             >
               {presetName(p.id)}
             </button>
@@ -100,6 +184,35 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
             {t("quality.custom")}
           </button>
         </div>
+
+        {(selected || original) && (
+          <div className="qp-preset-controls">
+            {selected && <p>{t("quality.presetNotice")}</p>}
+            <div className="qp-preset-actions">
+              {selected && (
+                <>
+                  <button type="button" data-testid="quality-preset-apply"
+                    disabled={selected.id === preset || draftKbps !== null} onClick={applyPreset}>
+                    {t("quality.presetApply")}
+                  </button>
+                  <button type="button" data-testid="quality-preset-cancel" onClick={() => setSelection(null)}>
+                    {t("quality.presetCancel")}
+                  </button>
+                </>
+              )}
+              {original && (
+                <button type="button" data-testid="quality-preset-restore"
+                  disabled={draftKbps !== null} onClick={restorePreset}>
+                  {t("quality.presetRestore")}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {(preview || original) && (
+          <QualityComparison current={cur} preview={preview} original={original} evidence={evidence} kbps={s.stats.kbps} />
+        )}
 
         <div className="qp-grid">
           <Label text={t("quality.resolution")} />
@@ -127,16 +240,25 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
               min={0}
               max={100}
               step={0.5}
-              value={toSlider(draftKbps)}
+              value={toSlider(draftKbps ?? cur.bitrateKbps)}
+              disabled={connection === null}
               aria-label={t("quality.bitrate")}
               onChange={(e) => {
-                const k = fromSlider(Number(e.target.value));
-                setDraftKbps(k);
-                clearTimeout(timer.current);
-                timer.current = window.setTimeout(() => apply({ bitrateKbps: k }), 250);
+                if (connection === null || s.qualityConnection !== connection) return;
+                const kbps = fromSlider(Number(e.target.value));
+                setSelection(null);
+                setDraftKbps(kbps);
+                window.clearTimeout(pendingBitrate.current?.timer);
+                const timer = window.setTimeout(() => {
+                  if (pendingBitrate.current?.timer !== timer) return;
+                  pendingBitrate.current = null;
+                  setDraftKbps(null);
+                  commitBitrate(s, connection, kbps);
+                }, 250);
+                pendingBitrate.current = { timer, kbps };
               }}
             />
-            <span className="qp-value">{fmtKbps(draftKbps)}</span>
+            <span className="qp-value">{fmtKbps(draftKbps ?? cur.bitrateKbps)}</span>
           </div>
 
           <Label text={t("quality.adaptive")} hint={t("quality.adaptiveHint")} htmlFor={adaptiveId} />

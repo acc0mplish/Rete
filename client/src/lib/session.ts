@@ -178,6 +178,7 @@ const modifierController = modifierEnabled
   : null;
 
 let nextId = 1;
+let nextQualityConnection = 1;
 
 export class RemoteSession implements GamepadTarget {
   /** 桌面会话（和终端会话一起放在标签里，见 store.ts 的 Session） */
@@ -381,6 +382,9 @@ export class RemoteSession implements GamepadTarget {
   private decodeMs = 0;
   private videoSync: AvSyncStats = { skewMs: null, videoDelayMs: 0, extraMs: 0 };
   private readonly attempt = new ConnectionAttempt();
+  private qualityConnectionId: number | null = null;
+  private qualityHello = false;
+  private presetBaseline: QualitySettings | null = null;
   private disposed = false;
   private retryTimer: number | undefined;
   /** 控制码（数字），用来认出 hostOnline 通知 */
@@ -688,6 +692,7 @@ export class RemoteSession implements GamepadTarget {
   /** 建立连接。首次连接失败会抛出错误。 */
   async start(): Promise<void> {
     const gen = this.attempt.begin();
+    this.clearQualityConnection();
     this.qualityReports = null;
     // 重连后旧连接的事件可能还会到达，按 gen 丢掉（画面、声音由 Worker 按连接分开：新的连接从头开始）
     const onEvent = (ev: SessionEvent) => {
@@ -791,6 +796,7 @@ export class RemoteSession implements GamepadTarget {
     this.pairing = null;
     this.connectedOnce = true;
     this.sid = info.sid;
+    this.qualityConnectionId = nextQualityConnection++;
     this.nativeFailures = 0;
     if (clipboard && this.viewOnly) this.command({ cmd: "clipboardSync", sid: info.sid, enabled: false });
     this.hostName = info.hostName;
@@ -867,6 +873,7 @@ export class RemoteSession implements GamepadTarget {
    */
   private scheduleRetry(reason: Problem | null) {
     if (this.disposed) return;
+    this.clearQualityConnection();
     this.qualityReports = null;
     this.sid = null;
     this.stopUsbVideo();
@@ -936,6 +943,7 @@ export class RemoteSession implements GamepadTarget {
   /** 手动重连（关闭状态下） */
   reconnect() {
     if (this.disposed) return;
+    this.clearQualityConnection();
     if (!this.attempt.attempting) this.qualityReports = null;
     this.retries = 0;
     this.state = "reconnecting";
@@ -945,6 +953,7 @@ export class RemoteSession implements GamepadTarget {
 
   dispose() {
     this.disposed = true;
+    this.clearQualityConnection();
     this.qualityReports = null;
     this.stopNative();
     this.annotating = false;
@@ -974,6 +983,7 @@ export class RemoteSession implements GamepadTarget {
   private onEvent(ev: SessionEvent) {
     switch (ev.type) {
       case "hello":
+        this.qualityHello = true;
         if (this.qualityReports) this.qualityReports.hostCodecs = ev.codecs?.slice();
         this.state = "live";
         this.hostName = ev.hostname;
@@ -1163,6 +1173,7 @@ export class RemoteSession implements GamepadTarget {
       }
       case "closed":
         if (this.disposed) return;
+        this.clearQualityConnection();
         this.qualityReports = null;
         this.stopNative({ restoreCodec: false });
         this.annotationGeneration = 0;
@@ -2229,7 +2240,52 @@ export class RemoteSession implements GamepadTarget {
     this.layout();
   }
 
+  private clearQualityConnection() {
+    this.qualityConnectionId = null;
+    this.qualityHello = false;
+    this.presetBaseline = null;
+  }
+
+  get qualityConnection(): number | null {
+    return this.state === "live" && this.sid !== null && !this.disposed && this.qualityHello
+      ? this.qualityConnectionId : null;
+  }
+
+  get qualityBeforePreset(): QualitySettings | null {
+    return this.qualityConnection !== null && this.presetBaseline ? { ...this.presetBaseline } : null;
+  }
+
+  applyQualityPreset(next: QualitySettings): void {
+    if (this.qualityConnection === null) return;
+    const { fps, bitrateKbps, maxShort, adaptive } = next;
+    const { codec } = this.settings;
+    const settings = { fps, bitrateKbps, maxShort, adaptive, codec };
+    if (sameUserQuality(this.settings, settings)) return;
+    if (!this.presetBaseline) {
+      const { fps, bitrateKbps, maxShort, adaptive } = this.settings;
+      this.presetBaseline = { fps, bitrateKbps, maxShort, adaptive, codec };
+    }
+    this.commitSettings(settings);
+  }
+
+  restoreQualityPreset(): void {
+    if (this.qualityConnection === null || !this.presetBaseline) return;
+    const baseline = this.presetBaseline;
+    this.presetBaseline = null;
+    if (sameUserQuality(this.settings, baseline)) {
+      this.emit();
+      return;
+    }
+    this.commitSettings(baseline);
+  }
+
   updateSettings(s: QualitySettings) {
+    if (this.presetBaseline && sameUserQuality(this.settings, s)) return;
+    this.presetBaseline = null;
+    this.commitSettings(s);
+  }
+
+  private commitSettings(s: QualitySettings) {
     const codecChanged = this.settings.codec !== s.codec;
     this.settings = s;
     this.pushSettings();
@@ -2296,6 +2352,7 @@ export class RemoteSession implements GamepadTarget {
   private pushSettings() {
     if (this.sid === null) return;
     const settings = this.effectiveSettings();
+    if (settings.codec !== this.requestedCodec) this.presetBaseline = null;
     this.requestedCodec = settings.codec;
     this.requestedRivMask = settings.rivVideoMask;
     if (this.qualityReports) {
@@ -2974,7 +3031,11 @@ function sameView(a: StreamView[], b: StreamView[]): boolean {
 }
 
 function sameQuality(a: QualitySettings, b: QualitySettings): boolean {
-  return a.fps === b.fps && a.bitrateKbps === b.bitrateKbps && a.maxShort === b.maxShort
-    && a.adaptive === b.adaptive && a.codec === b.codec && a.rivVideoMask === b.rivVideoMask
+  return sameUserQuality(a, b) && a.rivVideoMask === b.rivVideoMask
     && !!a.drawCursor === !!b.drawCursor && !!a.videoPaused === !!b.videoPaused;
+}
+
+function sameUserQuality(a: QualitySettings, b: QualitySettings): boolean {
+  return a.fps === b.fps && a.bitrateKbps === b.bitrateKbps && a.maxShort === b.maxShort
+    && a.adaptive === b.adaptive && a.codec === b.codec;
 }

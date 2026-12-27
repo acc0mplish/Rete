@@ -1,7 +1,8 @@
 import type { Codec, QualitySettings } from "./api";
-import { t } from "./i18n";
+import { t } from "./i18n.ts";
 
 export type PresetId = "saver" | "balanced" | "smooth" | "hd" | "native";
+export type SessionPresetId = PresetId | "document";
 
 export interface Preset {
   id: PresetId;
@@ -19,8 +20,15 @@ export const PRESETS: Preset[] = [
 
 export const DEFAULT_PRESET: PresetId = "balanced";
 
-export const presetName = (id: PresetId) => t(`preset.${id}`);
-export const presetDesc = (id: PresetId) => t(`preset.${id}.desc`);
+const DOCUMENT_PRESET = {
+  id: "document",
+  settings: { fps: 24, bitrateKbps: 6000, maxShort: 1440, adaptive: true },
+} as const;
+
+export const SESSION_PRESETS = [...PRESETS, DOCUMENT_PRESET];
+
+export const presetName = (id: SessionPresetId) => t(`preset.${id}`);
+export const presetDesc = (id: SessionPresetId) => t(`preset.${id}.desc`);
 export const codecHint = (c: Codec) => t(`codec.hint.${c}`);
 
 export function presetSettings(id: PresetId, codec: Codec): QualitySettings {
@@ -37,6 +45,21 @@ export function matchPreset(s: QualitySettings): PresetId | null {
       p.settings.maxShort === s.maxShort,
   );
   return p?.id ?? null;
+}
+
+export function sessionPresetSettings(id: SessionPresetId, codec: Codec): QualitySettings {
+  return id === "document" ? { ...DOCUMENT_PRESET.settings, codec } : presetSettings(id, codec);
+}
+
+export function matchSessionPreset(s: QualitySettings): SessionPresetId | null {
+  const preset = SESSION_PRESETS.find(
+    ({ settings }) =>
+      settings.fps === s.fps &&
+      settings.bitrateKbps === s.bitrateKbps &&
+      settings.maxShort === s.maxShort &&
+      settings.adaptive === s.adaptive,
+  );
+  return preset?.id ?? null;
 }
 
 export const CODEC_LABEL: Record<Codec, string> = {

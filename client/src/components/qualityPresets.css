@@ -1,0 +1,48 @@
+.quality-panel .qp-presets button[data-preview="true"] {
+  outline: 1px dashed var(--klic-component-block-color-accent, var(--primary, currentColor));
+  outline-offset: -2px;
+}
+
+.qp-preset-controls {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  min-inline-size: 0;
+}
+
+.qp-preset-controls p {
+  margin: 0;
+  color: var(--klic-component-block-color-muted, var(--text-2, inherit));
+  font-size: var(--klic-component-block-typography-label-font-size, .8125rem);
+  overflow-wrap: anywhere;
+}
+
+.qp-preset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+}
+
+.qp-preset-actions button {
+  min-block-size: var(--klic-component-button-size-default-height, 2rem);
+  max-inline-size: 100%;
+  padding: .25rem .625rem;
+  border: 1px solid var(--klic-component-block-color-border, var(--border, #767676));
+  border-radius: var(--r-md, .5rem);
+  background: var(--klic-component-button-background-default, var(--sunken, transparent));
+  color: var(--text, inherit);
+  overflow-wrap: anywhere;
+}
+
+.qp-preset-actions button:hover:not(:disabled) {
+  background: var(--klic-component-button-background-hover, var(--hover, transparent));
+}
+
+.qp-preset-actions button:disabled {
+  opacity: .5;
+}
+
+.quality-panel .qp-presets button:focus-visible,
+.qp-preset-actions button:focus-visible {
+  outline: 2px solid var(--klic-component-block-color-accent, var(--primary, currentColor));
+  outline-offset: -2px;
+}

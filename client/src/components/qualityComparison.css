@@ -1,0 +1,43 @@
+.quality-comparison {
+  min-inline-size: 0;
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  font-size: var(--klic-component-block-typography-label-font-size, .8125rem);
+  overflow-wrap: anywhere;
+}
+
+.quality-comparison-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+}
+
+.quality-comparison-setting {
+  min-inline-size: 0;
+  display: grid;
+  align-content: start;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  border: 1px solid var(--klic-component-block-color-border, var(--border, #767676));
+  padding: var(--klic-component-field-spacing-internal, .5rem);
+}
+
+.quality-comparison-values {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  margin: 0;
+}
+
+.quality-comparison-values dt,
+.quality-comparison-note {
+  color: var(--klic-component-block-color-muted, var(--text-2, inherit));
+}
+
+.quality-comparison-values dd,
+.quality-comparison-note {
+  margin: 0;
+}
+
+.quality-comparison-values dd {
+  font-variant-numeric: tabular-nums;
+}

@@ -2210,6 +2210,133 @@ test("桌面和仅观看恢复本地显示方式，固定倍率与 Windows 缩�
 
 const windowsHello = { type: "hello", hostname: "PC", os: "Windows", platform: "windows", displays: [],
   current: 0, shown: [0], maxStreams: 1, actions: [], codecs: ["h264"] };
+
+const manualQuality = { fps: 60, bitrateKbps: 8000, maxShort: 1080, adaptive: false, codec: "h264" };
+const documentQuality = { fps: 24, bitrateKbps: 6000, maxShort: 1440, adaptive: true, codec: "h264" };
+
+test("quality presets keep the first baseline and send and save once per change", async () => {
+  const h = sessionHarness();
+  const s = h.create("desktop");
+  const initial = { ...manualQuality, videoPaused: true };
+  s.settings = initial;
+  const opening = s.start();
+  h.event(windowsHello);
+  assert.equal(s.qualityConnection, null);
+  s.applyQualityPreset(documentQuality);
+  h.resolve();
+  await opening;
+  assert.equal(typeof s.qualityConnection, "number");
+  assert.equal(s.settings, initial);
+
+  const sent = () => h.calls.filter(([cmd]) => cmd === "settings").length;
+  const initialSends = sent();
+  const saved: object[] = [];
+  s.onSettingsChange = () => saved.push(plain(s.settings));
+  s.applyQualityPreset({ ...manualQuality, codec: "av1" });
+  assert.equal(s.qualityBeforePreset, null);
+  const next = { ...documentQuality, codec: "av1", drawCursor: true, videoPaused: true, rivVideoMask: 1 };
+  s.applyQualityPreset(next);
+  next.fps = 120;
+  initial.fps = 120;
+  s.qualityBeforePreset.fps = 120;
+  assert.deepEqual(plain(s.qualityBeforePreset), manualQuality);
+  assert.deepEqual(plain(s.settings), documentQuality);
+  s.applyQualityPreset(documentQuality);
+  const saving = { ...documentQuality, maxShort: 720, bitrateKbps: 1200 };
+  s.applyQualityPreset(saving);
+
+  s.emit = () => assert.equal(s.qualityBeforePreset, null);
+  s.restoreQualityPreset();
+  s.restoreQualityPreset();
+  assert.deepEqual(saved, [documentQuality, saving, manualQuality]);
+  assert.equal(sent() - initialSends, 3);
+});
+
+test("rounded saver bitrate and current FPS preserve restore without sending or saving", async () => {
+  const h = sessionHarness(async () => granted);
+  const s = h.create("desktop");
+  s.settings = { ...manualQuality };
+  await s.start();
+  h.event(windowsHello);
+  s.applyQualityPreset({ ...documentQuality, maxShort: 720, bitrateKbps: 1200 });
+  const sent = () => h.calls.filter(([cmd]) => cmd === "settings").length;
+  const initialSends = sent();
+  const saved: object[] = [];
+  s.onSettingsChange = () => saved.push(plain(s.settings));
+
+  s.updateSettings({ ...s.settings, bitrateKbps: 1200 });
+  s.updateSettings({ ...s.settings, fps: 24 });
+  assert.deepEqual(plain(s.qualityBeforePreset), manualQuality);
+  assert.equal(sent(), initialSends);
+  assert.deepEqual(saved, []);
+
+  s.restoreQualityPreset();
+  s.updateSettings({ ...manualQuality });
+  assert.equal(sent() - initialSends, 2);
+  assert.deepEqual(saved, [manualQuality, manualQuality]);
+});
+
+test("quality preset restore consumes an already restored baseline without a settings write", async () => {
+  const h = sessionHarness(async () => granted);
+  const s = h.create("desktop");
+  s.settings = { ...manualQuality };
+  await s.start();
+  h.event(windowsHello);
+  s.applyQualityPreset(documentQuality);
+  s.applyQualityPreset(manualQuality);
+  const count = h.calls.length;
+  s.onSettingsChange = () => assert.fail("unchanged restore saved settings");
+  let emits = 0;
+  s.emit = () => { emits++; };
+  s.restoreQualityPreset();
+  assert.equal(s.qualityBeforePreset, null);
+  assert.equal(h.calls.length, count);
+  assert.equal(emits, 1);
+});
+
+test("quality preset baseline expires on manual changes, codec changes and connection replacement", async () => {
+  let failure: Error | undefined;
+  const h = sessionHarness(async () => {
+    if (failure) throw failure;
+    return granted;
+  });
+  const s = h.create("desktop");
+  s.settings = { ...manualQuality };
+  await s.start();
+  h.event(windowsHello);
+  const first = s.qualityConnection;
+  s.applyQualityPreset(documentQuality);
+  s.updateSettings({ ...manualQuality, codec: "h265" });
+  assert.equal(s.qualityBeforePreset, null);
+  s.applyQualityPreset(documentQuality);
+  h.sandbox.codecUsable = () => false;
+  h.event(windowsHello);
+  assert.equal(s.settings.codec, "h264");
+  assert.equal(s.qualityBeforePreset, null);
+
+  s.applyQualityPreset(manualQuality);
+  h.event({ type: "closed", retry: true, reason: { kind: "hostOffline" } });
+  assert.equal(s.state, "waiting");
+  assert.equal(s.qualityConnection, null);
+  assert.equal(s.qualityBeforePreset, null);
+  await s.start();
+  h.event(windowsHello);
+  assert.equal(s.sid, granted.sid);
+  assert.notEqual(s.qualityConnection, first);
+  assert.equal(s.qualityBeforePreset, null);
+  assert.deepEqual(plain(s.settings), manualQuality);
+
+  s.applyQualityPreset(documentQuality);
+  failure = new Error("connection failed");
+  await assert.rejects(s.start(), failure);
+  assert.equal(s.qualityConnection, null);
+  assert.equal(s.qualityBeforePreset, null);
+  s.restoreQualityPreset();
+  assert.deepEqual(plain(s.settings), documentQuality);
+  s.dispose();
+  assert.equal(s.qualityConnection, null);
+});
+
 const primary = { width: 0, height: 0, scale: 0, follow: false };
 const custom = { width: 2560, height: 1440, scale: 150, follow: false };
 const displayReport = (state: string, settings = primary) => ({
