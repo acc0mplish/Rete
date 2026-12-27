@@ -338,6 +338,40 @@ export interface SiteReview {
 export type SiteReviewResult = InventoryResult<SiteReview>
   | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-review" } };
 
+export type PolicyModule = "terminal" | "clipboard.text-image";
+export type PolicyAction = "deny" | "approval_required" | "allow";
+
+export interface PolicyDraft {
+  readonly module: PolicyModule;
+  readonly organization: PolicyAction;
+  readonly group: { readonly id: string; readonly action: PolicyAction } | null;
+  readonly device: { readonly id: DeviceId; readonly action: PolicyAction } | null;
+  readonly targets: readonly { readonly id: DeviceId; readonly editVersion: string }[];
+}
+
+export interface PolicyPreviewItem {
+  readonly id: DeviceId;
+  readonly generation: number;
+  readonly groupId: string | null;
+  readonly organization: PolicyAction;
+  readonly group: PolicyAction | null;
+  readonly device: PolicyAction | null;
+  readonly proposed: PolicyAction;
+  readonly conflict: boolean;
+  readonly local: "unknown";
+  readonly effective: "unknown";
+}
+
+export interface PolicyPreview {
+  readonly scopeRevision: ScopeRevision;
+  readonly module: PolicyModule;
+  readonly items: readonly PolicyPreviewItem[];
+}
+
+export type PolicyPreviewResult = InventoryResult<PolicyPreview>
+  | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-preview" } }
+  | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-preview" } };
+
 export type SessionScenario = "anonymous" | "unaffiliated" | "viewer" | "admin";
 
 /** Preview policy only. Real views use permissions returned by getSession. */
@@ -415,6 +449,9 @@ export interface AssignmentReceipt {
 
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
   readonly assign?: Assign;
+  previewPolicy?(body: PolicyDraft, request: LiveInventoryRequest & {
+    readonly scopeRevision: ScopeRevision;
+  }): Promise<PolicyPreviewResult>;
   controlReport?(id: DeviceId, body: { action: ReportControlAction; revision: string },
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<ReportControlResult>;
   listRetired?(query: RetiredQuery, request: LiveInventoryRequest & {

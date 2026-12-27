@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer, type ViteDevServer } from "vite";
+import type { DeviceRow, PolicyPreview } from "../../src/components/management/contracts.ts";
+import type * as View from "../../src/components/management/PolicyPreviewResults.tsx";
+
+let vite: ViteDevServer | undefined;
+let view: typeof View;
+
+before(async () => {
+  vite = await createServer({
+    root: fileURLToPath(new URL("../../", import.meta.url)),
+    configFile: false,
+    appType: "custom",
+    server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  view = await vite.ssrLoadModule("/src/components/management/PolicyPreviewResults.tsx") as typeof View;
+});
+
+after(async () => {
+  await vite?.close();
+});
+
+function device(id: string, siteId: string, groupId: string | null, siteLabel = "본점"): DeviceRow {
+  return {
+    id, name: id, alias: null, owner: null, os: "linux", version: "1",
+    lastReportAt: null, reportState: "never-reported",
+    site: { id: siteId, label: siteLabel },
+    group: groupId === null ? null : { id: groupId, label: "개발", siteId },
+  };
+}
+
+const rows = [
+  device("installation-".repeat(20) + "b", "site-b", "group-b"),
+  device("installation-a", "site-a", "group-a"),
+  device("installation-c", "site-c", null, "지점"),
+];
+
+const preview: PolicyPreview = {
+  scopeRevision: "rev-1",
+  module: "terminal",
+  items: [
+    {
+      id: rows[0].id, generation: 2, groupId: "group-b", organization: "allow",
+      group: "approval_required", device: null, proposed: "approval_required", conflict: true,
+      local: "unknown", effective: "unknown",
+    },
+    {
+      id: rows[1].id, generation: 1, groupId: "group-a", organization: "allow",
+      group: null, device: "deny", proposed: "deny", conflict: true,
+      local: "unknown", effective: "unknown",
+    },
+    {
+      id: rows[2].id, generation: 1, groupId: null, organization: "allow",
+      group: null, device: null, proposed: "allow", conflict: false,
+      local: "unknown", effective: "unknown",
+    },
+  ],
+};
+
+function render(selection: readonly DeviceRow[] = rows) {
+  return renderToStaticMarkup(createElement(view.PolicyPreviewResults, { preview, rows: selection }));
+}
+
+test("renders selected order, rule sources, outcomes, conflicts and unknown policies", () => {
+  const html = render();
+  assert.match(html, /data-testid="policy-results"/);
+  assert.match(html, /정책 초안은 저장·발행되지 않습니다/);
+  assert.match(html, /전체 3대 · 거부 1대 · 승인 필요 1대 · 허용 1대 · 충돌 2대/);
+  const renderedRows = html.split('data-testid="policy-row">').slice(1);
+  assert.equal(renderedRows.length, rows.length);
+  for (const [index, row] of renderedRows.entries()) {
+    assert.ok(row.includes(`<dt>기기 ID</dt><dd>${rows[index].id}</dd>`));
+    assert.match(row, /<dt>로컬 정책<\/dt><dd>미확인<\/dd><dt>실제 적용<\/dt><dd>미확인<\/dd>/);
+  }
+  assert.match(renderedRows[0], /<dt>등록 세대<\/dt><dd>2<\/dd>/);
+  assert.match(renderedRows[0], /조직 규칙<\/dt><dd>허용<\/dd><dt>그룹 규칙<\/dt><dd>승인 필요<\/dd><dt>기기 규칙<\/dt><dd>없음<\/dd>/);
+  assert.match(renderedRows[0], /data-testid="policy-proposed"><strong>승인 필요<\/strong><\/dd><dt>충돌<\/dt><dd>있음<\/dd>/);
+  assert.match(renderedRows[1], /기기 규칙<\/dt><dd>거부<\/dd>/);
+  assert.match(renderedRows[1], /data-testid="policy-proposed"><strong>거부<\/strong>/);
+  assert.match(renderedRows[2], /data-testid="policy-proposed"><strong>허용<\/strong><\/dd><dt>충돌<\/dt><dd>없음<\/dd>/);
+  assert.doesNotMatch(html, /<(button|input|select|form)\b|tabindex=/i);
+});
+
+test("qualifies duplicate site and group labels with the site ID", () => {
+  const html = render();
+  assert.ok(html.includes("본점 (site-b) / 개발"));
+  assert.ok(html.includes("본점 (site-a) / 개발"));
+  const distinctLabels = render([rows[0], device(rows[1].id, "site-a", "group-a", "분점"), rows[2]]);
+  assert.ok(distinctLabels.includes("본점 / 개발"));
+  assert.ok(distinctLabels.includes("분점 / 개발"));
+  assert.doesNotMatch(distinctLabels, /\(site-[ab]\)/);
+});
+
+test("replaces all results with reload guidance when selection count, identity, order or group changes", () => {
+  for (const selection of [
+    rows.slice(1),
+    [device("replacement", "site-b", "group-b"), rows[1], rows[2]],
+    [rows[1], rows[0], rows[2]],
+    [device(rows[0].id, "site-b", "other-group"), rows[1], rows[2]],
+    [rows[0], rows[1], device(rows[2].id, "site-c", "new-group")],
+  ]) {
+    const html = render(selection);
+    assert.match(html, /role="status">.*다시 조회해 주세요/);
+    assert.doesNotMatch(html, /data-testid="policy-(results|row|proposed)"|installation-/);
+  }
+});

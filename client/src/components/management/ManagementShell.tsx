@@ -13,6 +13,7 @@ import { DeviceDetail } from "./DeviceDetail.tsx";
 import { LoginView } from "./LoginView.tsx";
 import { ManagementHome } from "./ManagementHome.tsx";
 import { OrganizationView } from "./OrganizationView.tsx";
+import { PolicyPreviewPanel } from "./PolicyPreviewPanel.tsx";
 import { ReportControlPanel } from "./ReportControlPanel.tsx";
 import { RetiredInventory } from "./RetiredInventory.tsx";
 import { FEATURE_UNAVAILABLE, REPORT_MODE_UNAVAILABLE, matchesFeaturePage, matchesReportModePage } from "./querySelection.ts";
@@ -586,7 +587,8 @@ function ClientWorkspace({
       : null;
   const editing = canAssign && inventory.assign && saveError === null && saveState !== "saving";
   const mixedSites = selected.some(row => row.site.id !== selected[0]?.site.id);
-  const selectionAvailable = canAssign && !!inventory.assign;
+  const policyAvailable = canAssign && !!inventory.previewPolicy;
+  const selectionAvailable = (canAssign && !!inventory.assign) || policyAvailable;
   const total = page.kind === "ready" ? page.data.total : 0;
   const selection = {
     ids: selectedIds,
@@ -633,8 +635,18 @@ function ClientWorkspace({
         } : undefined}
         assignmentReceipt={id === null ? receipt : null}
         assignmentEditor={id === null && <>{feedback}{editor(selected, true)}
-          {selectionAvailable && selected.length > 100 && <p>최대 100대까지 일괄 편집할 수 있습니다.</p>}
-          {selectionAvailable && mixedSites && <p>같은 사업장의 기기만 일괄 편집할 수 있습니다.</p>}</>}
+          {canAssign && inventory.assign && selected.length > 100 && <p>최대 100대까지 일괄 편집할 수 있습니다.</p>}
+          {canAssign && inventory.assign && mixedSites && <p>같은 사업장의 기기만 일괄 편집할 수 있습니다.</p>}
+          {policyAvailable && !checkingTargets && !collecting && <PolicyPreviewPanel
+            key={JSON.stringify(selected.map(row => [row.id, row.editVersion, row.name, row.site, row.group]))}
+            rows={selected} inventory={inventory} scopeRevision={account.scopeRevision}
+            onAccessError={onSelectionAccessError}
+            onStale={() => {
+              clear("기기 정보가 변경되었습니다. 조회가 끝나면 기기를 다시 선택해 주세요.");
+              setCursors(FIRST_PAGE);
+              setPageVersion(version => version + 1);
+              onRefreshSession();
+            }} />}</>}
         pagination={{
           number: cursors.length,
           hasPrevious: cursors.length > 1,

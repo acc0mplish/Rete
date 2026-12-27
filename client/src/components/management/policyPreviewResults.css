@@ -1,0 +1,41 @@
+.rm-policy-results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  min-width: 0;
+  padding: var(--klic-component-card-spacing-default);
+  border: 1px solid var(--klic-component-input-border-default);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  color: var(--klic-component-block-color-text);
+  overflow-wrap: anywhere;
+}
+
+.rm-policy-results :is(h4, p, ul, dl, dd) {
+  margin: 0;
+}
+
+.rm-policy-results-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  padding: 0;
+  list-style: none;
+}
+
+.rm-policy-results-row {
+  min-width: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-input-border-default);
+  border-radius: var(--klic-component-card-radius-default);
+}
+
+.rm-policy-results-row dl {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.rm-policy-results-row dt {
+  color: var(--klic-component-block-color-muted);
+}
