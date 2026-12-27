@@ -15,6 +15,7 @@ import { createFeatureStore, reconcileFeatures } from './registry/feature-store.
 import { createGroupChanges, reconcileGroupChanges } from './registry/group-changes.mjs'
 import { readGroupHealth } from './registry/group-health.mjs'
 import { readGroupRecoveries } from './registry/group-recoveries.mjs'
+import { createMemberScopes, reconcileMemberScopes } from './registry/member-scopes.mjs'
 import { createOnboardingReader } from './registry/onboarding.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
@@ -158,6 +159,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcileReportWatch(db)
     reconcileBatchWatch(db)
     reconcileBatchHistory(db)
+    reconcileMemberScopes(db)
     reconcileReportWatchAudit(db)
     reconcileReviews(db, sites, outages)
     reconcileReportRecovery(db)
@@ -315,6 +317,7 @@ export function createRegistry(config) {
     }
 
     return {
+      memberScopes: createMemberScopes({ db, organizationId: organization.id, members, scope, transact }),
       serviceAuditSummary: createServiceAuditSummary({ db, organizationId: organization.id, scope, transact }),
       ...createServiceInventory({ ...serviceScope, targets }),
       ...createServicePolicy({ ...serviceScope, outages, readMany: policyObservations.readMany }),

@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import test from 'node:test'
+import { createRegistry } from './registry.mjs'
+import { actorHash } from './registry/receipts.mjs'
+
+const time = '2026-01-01T00:00:00.000Z'
+const site = ' 서울 + 연구 & 개발 '
+const admin = { id: 'z-admin', label: '운영', issuer: 'fixture-issuer', subject: 'principal-a', role: 'admin', sites: [] }
+const viewer = { ...admin, id: 'A-viewer', subject: 'principal-v', role: 'viewer', sites: [site, 'a'] }
+const unassigned = { ...viewer, id: 'b-viewer', subject: 'principal-u', sites: [] }
+const otherAdmin = { ...admin, id: 'A-admin', subject: 'principal-b', sites: ['a'] }
+const forbidden = { status: 403, code: 'forbidden' }
+const expired = { status: 400, code: 'cursor-expired' }
+
+function fixture(t, overrides = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'rete-member-scopes-'))
+  const config = {
+    db: join(dir, 'fleet.sqlite'),
+    devices: [{ id: 'pc1', site: 'a', name: 'Fixture device', fingerprint: 'a'.repeat(64), generation: 1 }],
+    members: [viewer, admin, unassigned, otherAdmin],
+    organization: { id: 'org', label: 'Organization' },
+    sites: ['a', site].map(id => ({ id, label: '동명 사업장' })),
+    ...overrides,
+  }
+  const registry = createRegistry(config)
+  const db = new DatabaseSync(config.db)
+  t.after(() => {
+    db.close()
+    registry.close()
+    rmSync(dir, { force: true, recursive: true })
+  })
+  return { registry, db }
+}
+
+const read = (registry, query = {}, actor = admin) => registry.memberScopes(actor, new URLSearchParams(query))
+const auditRows = db => db.prepare('SELECT * FROM member_scope_read_audit ORDER BY rowid').all()
+  .map(row => ({ ...row }))
+
+test('member scopes use effective configured scope and exact IDs, including an empty Unicode site', t => {
+  const { registry } = fixture(t)
+  const full = read(registry)
+  assert.deepEqual(full, {
+    scopeRevision: registry.me(admin).scopeRevision, role: null, siteId: null, member: null,
+    counts: { admin: 2, viewer: 2 },
+    items: [
+      { id: otherAdmin.id, label: otherAdmin.label, role: 'admin', siteIds: null },
+      { id: admin.id, label: admin.label, role: 'admin', siteIds: null },
+      { id: viewer.id, label: viewer.label, role: 'viewer', siteIds: [site, 'a'] },
+      { id: unassigned.id, label: unassigned.label, role: 'viewer', siteIds: [] },
+    ],
+    nextCursor: null,
+  })
+  assert.deepEqual(read(registry, { role: 'viewer', site }), {
+    ...full, role: 'viewer', siteId: site, counts: { admin: 2, viewer: 1 }, items: [full.items[2]],
+  })
+  assert.deepEqual(read(registry, { role: 'admin', member: viewer.id, site }), {
+    ...full, role: 'admin', siteId: site, member: viewer.id, counts: { admin: 0, viewer: 1 }, items: [],
+  })
+  assert.deepEqual(read(registry, { member: viewer.id.toLowerCase() }), {
+    ...full, member: viewer.id.toLowerCase(), counts: { admin: 0, viewer: 0 }, items: [],
+  })
+  for (const missing of ['missing', site.trim()]) {
+    assert.throws(() => read(registry, { site: missing }), { status: 404, code: 'not-found' })
+  }
+})
+
+test('an organization with no sites distinguishes administrators and unassigned viewers', t => {
+  const { registry } = fixture(t, { sites: [], devices: [], members: [unassigned, admin] })
+  assert.deepEqual(read(registry).items.map(({ siteIds }) => siteIds), [null, []])
+})
+
+test('member scopes recheck identity and administrator role before query parsing', t => {
+  const { registry, db } = fixture(t)
+  for (const actor of [{ ...viewer, role: 'admin' }, unassigned]) {
+    assert.throws(() => read(registry, { unknown: '' }, actor), forbidden)
+  }
+  for (const forged of [{ issuer: 'other' }, { subject: 'other' }, { id: otherAdmin.id }]) {
+    assert.throws(() => read(registry, { unknown: '' }, { ...admin, ...forged }),
+      { status: 403, code: 'no-membership' })
+  }
+  assert.throws(() => read(registry, {}, null), { status: 401, code: 'unauthenticated' })
+  assert.deepEqual(auditRows(db), [])
+})
+
+test('member scope cursors paginate 41 results and retain the original five-minute expiry', t => {
+  const start = Date.parse(time)
+  t.mock.timers.enable({ apis: ['Date'], now: start })
+  const viewers = Array.from({ length: 39 }, (_, index) => ({
+    ...viewer, id: `viewer-${String(index).padStart(2, '0')}`, subject: `principal-${index}`, sites: [],
+  }))
+  const { registry, db } = fixture(t, { members: [otherAdmin, ...viewers.toReversed(), admin] })
+  const query = { role: 'viewer' }
+  const first = read(registry, query)
+  assert.deepEqual(first.items.map(item => item.id), viewers.slice(0, 20).map(item => item.id))
+  assert.equal(first.counts.viewer, 39)
+  const all = read(registry)
+  assert.deepEqual(all.counts, { admin: 2, viewer: 39 })
+  assert.deepEqual(all.items.slice(0, 2).map(item => item.id), [otherAdmin.id, admin.id])
+  const cursor = all.nextCursor
+  assert.ok(typeof cursor === 'string' && cursor.length <= 512)
+  assert.throws(() => read(registry, { cursor }, otherAdmin), expired)
+  assert.throws(() => read(registry, { cursor, ...query }), expired)
+  assert.throws(() => read(registry, { cursor, site }), expired)
+  assert.throws(() => read(registry, { cursor, member: admin.id }), expired)
+  assert.throws(() => read(registry, { cursor: `${cursor}=` }), expired)
+  assert.throws(() => read(registry, { cursor: `${cursor[0] === 'A' ? 'B' : 'A'}${cursor.slice(1)}` }), expired)
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+  const noncanonical = cursor.slice(0, -1) + alphabet[alphabet.indexOf(cursor.at(-1)) + 1]
+  assert.deepEqual(Buffer.from(noncanonical.split('.')[1], 'base64url'), Buffer.from(cursor.split('.')[1], 'base64url'))
+  assert.throws(() => read(registry, { cursor: noncanonical }), expired)
+
+  for (let index = 0; index < 21; index++) {
+    const device = registry.detail(admin, 'pc1').device
+    registry.assign(admin, {
+      targets: [{ id: 'pc1', editVersion: device.editVersion }],
+      changes: { owner: `Operator ${index}` },
+    }, randomUUID())
+  }
+  const receiptPage = registry.receipts(admin, new URLSearchParams())
+  assert.ok(receiptPage.nextCursor)
+  assert.throws(() => read(registry, { cursor: receiptPage.nextCursor }), expired)
+  t.mock.timers.setTime(start - 1)
+  assert.throws(() => read(registry, { cursor }), expired)
+  t.mock.timers.setTime(start + 299_999)
+  const second = read(registry, { cursor })
+  assert.deepEqual(second.items.map(item => item.id), viewers.slice(18, 38).map(item => item.id))
+  assert.ok(second.nextCursor)
+  const last = read(registry, { cursor: second.nextCursor })
+  assert.deepEqual(last.items.map(item => item.id), viewers.slice(38).map(item => item.id))
+  assert.equal(last.nextCursor, null)
+  t.mock.timers.setTime(start + 300_000)
+  assert.throws(() => read(registry, { cursor: second.nextCursor }), expired)
+  assert.deepEqual(auditRows(db).map(row => row.returned_count), [20, 20, 20, 1])
+})
+
+test('member scope audit is strict and atomic for empty reads, INSERT failures and failed COMMIT', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(time) })
+  const { registry, db } = fixture(t)
+  assert.deepEqual(db.prepare('PRAGMA table_info(member_scope_read_audit)').all()
+    .map(row => [row.name, row.type, row.notnull]), [
+    ['organization_id', 'TEXT', 1], ['actor_hash', 'TEXT', 1],
+    ['recorded_at', 'TEXT', 1], ['returned_count', 'INTEGER', 1],
+  ])
+  assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'member_scope_read_audit'").get().strict, 1)
+  const missing = { member: 'missing' }
+  assert.deepEqual(read(registry, missing).items, [])
+  const firstAudit = { organization_id: 'org', actor_hash: actorHash(admin), recorded_at: time, returned_count: 0 }
+  assert.deepEqual(auditRows(db), [firstAudit])
+  for (const [action, message] of [
+    ["RAISE(ABORT, 'fixture failure')", /fixture failure/],
+    ['RAISE(IGNORE)', /audit insertion failed/],
+  ]) {
+    const before = auditRows(db)
+    db.exec(`CREATE TRIGGER audit_fault BEFORE INSERT ON member_scope_read_audit BEGIN SELECT ${action}; END`)
+    assert.throws(() => read(registry), message)
+    assert.deepEqual(auditRows(db), before)
+    db.exec('DROP TRIGGER audit_fault')
+    assert.deepEqual(read(registry, missing).items, [])
+    assert.deepEqual(auditRows(db), [...before, firstAudit])
+  }
+  db.exec(`
+    CREATE TABLE fixture_parent (id INTEGER PRIMARY KEY);
+    CREATE TABLE fixture_child (parent INTEGER REFERENCES fixture_parent(id) DEFERRABLE INITIALLY DEFERRED);
+    CREATE TRIGGER audit_fault AFTER INSERT ON member_scope_read_audit
+    BEGIN INSERT INTO fixture_child VALUES (1); END;
+  `)
+  assert.throws(() => read(registry), /FOREIGN KEY constraint failed/)
+  assert.deepEqual(auditRows(db), [firstAudit, firstAudit, firstAudit])
+  assert.equal(db.prepare('SELECT count(*) AS total FROM fixture_child').get().total, 0)
+  db.exec('DROP TRIGGER audit_fault')
+  assert.equal(read(registry, {}, otherAdmin).items.length, 4)
+  assert.deepEqual(auditRows(db), [firstAudit, firstAudit, firstAudit, {
+    ...firstAudit, actor_hash: actorHash(otherAdmin), returned_count: 4,
+  }])
+})

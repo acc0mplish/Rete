@@ -26,6 +26,7 @@ const WATCH_BATCHES = `${API}/report-watch-batches`;
 const WATCH_BATCH_DETAIL = `${WATCH_BATCHES}/`;
 const WATCH_BATCH_HISTORY = `${API}/report-watch-history`;
 const SERVICE_AUDIT_SUMMARY = `${API}/service-audit-summary`;
+const MEMBER_SCOPES = `${API}/member-scopes`;
 const GROUP_HEALTH = `${API}/group-health`;
 const GROUP_CHANGES = `${API}/group-changes`;
 const GROUP_RECOVERIES = `${API}/group-recoveries`;
@@ -167,6 +168,11 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     if (serviceRoute) return serviceRoute(req, res, params);
     if ((path === API || path.startsWith(`${API}/`)) && hasServiceBearer(req)) {
       return rejectRequest(res, 401, 'unauthenticated');
+    }
+    if (path === MEMBER_SCOPES && req.method === 'GET') {
+      const member = authorizedMember(auth, registry, req, true);
+      if (hasBody(req)) return rejectRequest(res, 400, 'invalid-query');
+      return json(res, 200, registry.memberScopes(member, params));
     }
     if (path === WATCH_BATCHES || path.startsWith(WATCH_BATCH_DETAIL)) {
       return watchBatchRoute(auth, registry, origin, req, res, path);

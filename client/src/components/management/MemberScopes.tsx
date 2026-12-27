@@ -1,0 +1,218 @@
+import { useCallback, useId, useState } from "react";
+import type {
+  Inventory, InventoryError, InventoryResult, ManagementSession,
+  MemberScopeItem, MemberScopePage, MemberScopeQuery, MemberScopeRole,
+} from "./contracts.ts";
+import { useLoad } from "./useLoad.ts";
+import "./onboarding.css";
+import "./memberScopes.css";
+
+const ROLE_LABELS: Record<MemberScopeRole, string> = { admin: "조직 관리자", viewer: "기기 조회자" };
+const EMPTY_FILTERS: Filters = { role: null, siteId: null, member: null };
+const PAGE_SIZE = 20;
+const INLINE_SITE_LIMIT = 3;
+const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
+
+type Filters = Omit<MemberScopeQuery, "cursor">;
+
+interface MemberScopesProps {
+  readonly inventory: Pick<Inventory, "listMemberScopes">;
+  readonly session: ManagementSession;
+  readonly onAccessError: (error: InventoryError) => void;
+}
+
+export async function readMemberScopes(
+  { inventory, session, onAccessError }: MemberScopesProps,
+  filters: Filters,
+  cursors: readonly (string | null)[],
+  signal: AbortSignal,
+): Promise<InventoryResult<MemberScopePage>> {
+  const query = { ...filters, cursor: cursors.at(-1) ?? null };
+  const result = await inventory.listMemberScopes?.(query, { scopeRevision: session.scopeRevision, signal });
+  if (result && !result.ok) {
+    // The shell checks session identity independently of this request's lifetime.
+    if (result.error.status === 401 || result.error.status === 403) onAccessError(result.error);
+    return result;
+  }
+  if (!result || signal.aborted) return UNAVAILABLE;
+
+  const page = result.data;
+  const allowed = new Set(session.scope.sites.map(site => site.id));
+  const { counts } = page;
+  const total = matchingCount(page);
+  const remaining = total - (cursors.length - 1) * PAGE_SIZE;
+  if (page.scopeRevision !== session.scopeRevision || page.role !== filters.role ||
+      page.siteId !== filters.siteId || page.member !== filters.member ||
+      (page.siteId !== null && !allowed.has(page.siteId)) ||
+      !Number.isSafeInteger(counts.admin) || counts.admin < 0 ||
+      !Number.isSafeInteger(counts.viewer) || counts.viewer < 0 ||
+      !Number.isSafeInteger(total) || (filters.member !== null && counts.admin + counts.viewer > 1) ||
+      remaining < 0 || (cursors.length > 1 && remaining === 0) ||
+      page.items.length !== Math.min(PAGE_SIZE, remaining)) return UNAVAILABLE;
+
+  if (remaining > PAGE_SIZE) {
+    if (!page.nextCursor?.trim() || page.nextCursor.length > 512 || cursors.includes(page.nextCursor)) return UNAVAILABLE;
+  } else if (page.nextCursor !== null) {
+    return UNAVAILABLE;
+  }
+  if (page.items.some((item, index) => {
+    const expectedRole = filters.role ?? ((cursors.length - 1) * PAGE_SIZE + index < counts.admin ? "admin" : "viewer");
+    return item.role !== expectedRole || (filters.member !== null && item.id !== filters.member) ||
+      (item.role === "admin" ? item.siteIds !== null : item.siteIds === null ||
+        item.siteIds.some(id => !allowed.has(id)) ||
+        (filters.siteId !== null && !item.siteIds.includes(filters.siteId)));
+  })) return UNAVAILABLE;
+
+  return result;
+}
+
+function matchingCount(page: MemberScopePage) {
+  return page.role === null ? page.counts.admin + page.counts.viewer : page.counts[page.role];
+}
+
+export function MemberScopeRow({ item, principalId, sites }: {
+  item: MemberScopeItem;
+  principalId: string;
+  sites: ReadonlyMap<string, string>;
+}) {
+  const siteList = item.siteIds && (
+    <ul className="member-scopes-sites">
+      {item.siteIds.map(id => <li key={id}>{sites.get(id)} (<bdi>{id}</bdi>)</li>)}
+    </ul>
+  );
+
+  return (
+    <li className="onboarding-row" data-testid="member-scopes-row">
+      <div><strong><bdi>{item.label}</bdi></strong>{item.id === principalId && " · 본인"}</div>
+      <div>내부 ID <bdi className="org-mono">{item.id}</bdi></div>
+      <span className={`org-role org-role--${item.role}`}>{ROLE_LABELS[item.role]}</span>
+      {item.siteIds === null ? <span>전체 사업장</span> : item.siteIds.length === 0 ? <span>사업장 미배정</span>
+        : item.siteIds.length <= INLINE_SITE_LIMIT ? siteList
+        : <details><summary>사업장 {item.siteIds.length}곳</summary>{siteList}</details>}
+    </li>
+  );
+}
+
+function MemberScopesList({ inventory, session, onAccessError }: MemberScopesProps) {
+  const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS);
+  const [editing, setEditing] = useState(false);
+  const [{ filters, cursors, version }, setRequest] = useState({
+    filters: EMPTY_FILTERS,
+    cursors: [null] as readonly (string | null)[],
+    version: 0,
+  });
+  const read = useCallback((signal: AbortSignal) =>
+    readMemberScopes({ inventory, session, onAccessError }, filters, cursors, signal),
+  [inventory, session, onAccessError, filters, cursors]);
+  const state = useLoad(String(version), editing ? null : read);
+  const page = state.kind === "ready" && !state.refreshing ? state.data : null;
+  const failure = state.kind === "error" ? state.error : null;
+  const expired = failure?.status === 400 && failure.code === "cursor-expired";
+  const sites = new Map(session.scope.sites.map(({ id, label }) => [id, label]));
+
+  function edit(changes: Partial<Filters>) {
+    setDraft(current => ({ ...current, ...changes }));
+    setEditing(true);
+  }
+
+  function apply(next: Filters) {
+    setDraft(next);
+    setEditing(false);
+    setRequest(current => ({ filters: next, cursors: [null], version: current.version + 1 }));
+  }
+
+  function navigate(back: boolean) {
+    if (!page || (back ? cursors.length === 1 : page.nextCursor === null)) return;
+    setRequest({ filters, cursors: back ? cursors.slice(0, -1) : [...cursors, page.nextCursor], version: version + 1 });
+  }
+
+  return (
+    <div className="onboarding-list member-scopes-list">
+      <p>현재 서버 설정에서 구성원이 기기를 조회할 수 있는 사업장을 확인합니다.</p>
+      <form className="onboarding-filters" onSubmit={event => { event.preventDefault(); apply(draft); }}>
+        <label>
+          내부 ID (완전 일치)
+          <input type="search" data-testid="member-scopes-id" value={draft.member ?? ""}
+            maxLength={64} pattern={"[A-Za-z0-9_\\-]{1,64}"}
+            onChange={event => edit({ member: event.currentTarget.value || null })} />
+        </label>
+        <label>
+          역할
+          <select data-testid="member-scopes-role" value={draft.role ?? ""} onChange={event => {
+            const value = event.currentTarget.value;
+            edit({ role: value === "admin" || value === "viewer" ? value : null });
+          }}>
+            <option value="">전체 역할</option>
+            <option value="admin">{ROLE_LABELS.admin}</option>
+            <option value="viewer">{ROLE_LABELS.viewer}</option>
+          </select>
+        </label>
+        <label>
+          사업장
+          <select data-testid="member-scopes-site" value={draft.siteId ?? ""}
+            onChange={event => edit({ siteId: event.currentTarget.value || null })}>
+            <option value="">전체 사업장</option>
+            {Array.from(sites, ([id, label]) => <option key={id} value={id}>{label} ({id})</option>)}
+          </select>
+        </label>
+        <div className="onboarding-actions">
+          <button className="org-button" type="submit" data-testid="member-scopes-apply">적용</button>
+          <button className="org-button" type="button" data-testid="member-scopes-reset"
+            onClick={() => apply(EMPTY_FILTERS)}>초기화</button>
+        </div>
+      </form>
+
+      {failure ? (
+        <div role="alert">
+          <p>{expired ? "페이지가 만료되었습니다." : "구성원 조회 범위를 불러오지 못했습니다."}</p>
+          <button className="org-button" type="button" onClick={() => {
+            if (expired) apply(filters);
+            else setRequest(current => ({ ...current, version: current.version + 1 }));
+          }}>
+            {expired ? "첫 페이지로 돌아가기" : "다시 시도"}
+          </button>
+        </div>
+      ) : (
+        <div role="status">
+          {editing ? <p>변경한 조건을 적용해 주세요.</p> : page ? <>
+            <p>사업장과 내부 ID 조건 기준 · 관리자 {page.counts.admin}명 · 조회자 {page.counts.viewer}명</p>
+            <p>{page.role === null ? "전체 역할" : ROLE_LABELS[page.role]} {matchingCount(page)}명{matchingCount(page) === 0
+              ? " · 조건에 맞는 구성원이 없습니다."
+              : ` · ${cursors.length}페이지`}</p>
+          </> : <p>구성원 조회 범위를 불러오는 중입니다.</p>}
+        </div>
+      )}
+
+      {page && page.items.length > 0 && (
+        <ul className="onboarding-rows">
+          {page.items.map(item => <MemberScopeRow key={item.id} item={item} principalId={session.principal.id} sites={sites} />)}
+        </ul>
+      )}
+      <nav className="onboarding-actions" aria-label="구성원 조회 범위 페이지">
+        <button className="org-button" type="button" data-testid="member-scopes-prev" onClick={() => navigate(true)}
+          aria-disabled={!page || cursors.length === 1}>이전</button>
+        <button className="org-button" type="button" data-testid="member-scopes-next" onClick={() => navigate(false)}
+          aria-disabled={!page?.nextCursor}>다음</button>
+      </nav>
+    </div>
+  );
+}
+
+export function MemberScopes(props: MemberScopesProps) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const { inventory, session } = props;
+  if (session.principal.role !== "admin" || !session.permissions.organization || !inventory.listMemberScopes) return null;
+
+  return (
+    <section className="org-card onboarding-queue member-scopes" aria-label="구성원 사업장 조회 범위">
+      <button className="org-button" type="button" data-testid="member-scopes-toggle" aria-expanded={open}
+        aria-controls={id} onClick={() => setOpen(value => !value)}>
+        구성원 사업장 조회 범위
+      </button>
+      <div id={id} hidden={!open}>
+        {open && <MemberScopesList {...props} />}
+      </div>
+    </section>
+  );
+}

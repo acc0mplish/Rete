@@ -1,0 +1,85 @@
+import type { MemberScopeItem, MemberScopePage, MemberScopeQuery } from "../src/components/management/contracts.ts";
+import { exactRecord, validCount } from "./groupHealth.ts";
+
+const PAGE_SIZE = 20;
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
+const CURSOR = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/;
+const ROLES = ["admin", "viewer"] as const;
+const PAGE_FIELDS = ["scopeRevision", "role", "siteId", "member", "counts", "items", "nextCursor"];
+const ITEM_FIELDS = ["id", "label", "role", "siteIds"];
+
+function nonblank(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+function validId(value: unknown): value is string {
+  return typeof value === "string" && ID.test(value);
+}
+
+export function memberScopesPath({ role, siteId, member, cursor }: MemberScopeQuery): string | null {
+  if ((role !== null && !ROLES.includes(role)) || (siteId !== null && !nonblank(siteId)) ||
+      (member !== null && !validId(member)) || (cursor !== null && !nonblank(cursor))) return null;
+
+  const params = new URLSearchParams();
+  if (role !== null) params.set("role", role);
+  if (siteId !== null) params.set("site", siteId);
+  if (member !== null) params.set("member", member);
+  if (cursor !== null) params.set("cursor", cursor);
+  return params.size ? "/member-scopes?" + params : "/member-scopes";
+}
+
+function validItem(value: unknown, query: MemberScopeQuery): value is MemberScopeItem {
+  if (!exactRecord(value, ITEM_FIELDS)) return false;
+  const { id, label, role, siteIds } = value;
+  if (!validId(id) || !nonblank(label) || (query.member !== null && id !== query.member) ||
+      (query.role !== null && role !== query.role)) return false;
+  if (role === "admin") return siteIds === null;
+  if (role !== "viewer" || !Array.isArray(siteIds)) return false;
+
+  let previous: string | undefined;
+  for (const site of siteIds) {
+    if (!nonblank(site) || (previous !== undefined && previous >= site)) return false;
+    previous = site;
+  }
+  return query.siteId === null || siteIds.includes(query.siteId);
+}
+
+function validPageSize(total: number, size: number, nextCursor: unknown, cursor: string | null): boolean {
+  if (cursor === null && size !== Math.min(total, PAGE_SIZE)) return false;
+  if (cursor !== null && total <= PAGE_SIZE) return false;
+  if (nextCursor === null) return size === (cursor === null ? total : total % PAGE_SIZE || PAGE_SIZE);
+  return typeof nextCursor === "string" && nextCursor.length <= 512 && CURSOR.test(nextCursor) &&
+    nextCursor !== cursor && size === PAGE_SIZE && total > (cursor === null ? PAGE_SIZE : 2 * PAGE_SIZE);
+}
+
+export function validMemberScopePage(value: unknown, query: MemberScopeQuery): value is MemberScopePage {
+  if (!exactRecord(value, PAGE_FIELDS)) return false;
+  const { scopeRevision, role, siteId, member, counts, items, nextCursor } = value;
+  if (!nonblank(scopeRevision) || scopeRevision.trim() !== scopeRevision ||
+      role !== query.role || siteId !== query.siteId || member !== query.member ||
+      !exactRecord(counts, ROLES) || !Array.isArray(items)) return false;
+  const { admin, viewer } = counts;
+  if (!validCount(admin) || !validCount(viewer)) return false;
+  const total = admin + viewer;
+  if (!Number.isSafeInteger(total) || (query.member !== null && total > 1)) return false;
+  const selectedTotal = query.role === null ? total : query.role === "admin" ? admin : viewer;
+  if (!validPageSize(selectedTotal, items.length, nextCursor, query.cursor)) return false;
+
+  const ids = new Set<string>();
+  let previous: MemberScopeItem | undefined;
+  let admins = 0;
+  for (const item of items) {
+    if (!validItem(item, query) || ids.has(item.id)) return false;
+    if (previous && (previous.role === item.role ? previous.id >= item.id : previous.role !== "admin")) {
+      return false;
+    }
+    ids.add(item.id);
+    if (item.role === "admin") admins++;
+    previous = item;
+  }
+  if (admins > admin || items.length - admins > viewer) return false;
+  if (query.role !== null) return true;
+  if (query.cursor === null) return admins === Math.min(admin, items.length);
+  if (nextCursor === null) return admins === Math.max(0, items.length - viewer);
+  return true;
+}

@@ -284,7 +284,7 @@ function ScopeList({
 
 function OrganizationContent({
   session, refreshing, onBrowseClients, onboardingQueue, enrollmentAudit, retiredInventory, receiptHistory,
-  serviceAuditSummary, groupHealth, siteReviewQueue,
+  serviceAuditSummary, groupHealth, siteReviewQueue, memberScopes,
 }: {
   readonly session: ManagementSession;
   readonly refreshing: boolean;
@@ -296,6 +296,7 @@ function OrganizationContent({
   readonly serviceAuditSummary: ReactNode;
   readonly groupHealth: ReactNode;
   readonly siteReviewQueue: ReactNode;
+  readonly memberScopes: ReactNode;
 }) {
   const organizationName = session.organization.label.trim() || "이름 없는 조직";
   const organizationId = session.organization.id.trim() || "—";
@@ -343,6 +344,8 @@ function OrganizationContent({
           </p>
         </div>
       )}
+
+      {memberScopes}
 
       <div className="org-grid">
         <section className="org-card" aria-labelledby="org-session-heading">
@@ -513,12 +516,12 @@ function OrganizationContent({
 
 export function OrganizationView({
   organization, onRetry, onBrowseClients, onboardingQueue, enrollmentAudit, retiredInventory, receiptHistory,
-  serviceAuditSummary, groupHealth, siteReviewQueue,
+  serviceAuditSummary, groupHealth, siteReviewQueue, memberScopes,
 }: OrganizationViewProps) {
   if (organization.kind === "loading") return <OrganizationLoading />;
   if (organization.kind === "error") return <OrganizationError error={organization.error} onRetry={onRetry} />;
   return <OrganizationContent session={organization.data} refreshing={organization.refreshing}
     onBrowseClients={onBrowseClients} onboardingQueue={onboardingQueue} enrollmentAudit={enrollmentAudit}
     retiredInventory={retiredInventory} receiptHistory={receiptHistory} serviceAuditSummary={serviceAuditSummary}
-    groupHealth={groupHealth} siteReviewQueue={siteReviewQueue} />;
+    groupHealth={groupHealth} siteReviewQueue={siteReviewQueue} memberScopes={memberScopes} />;
 }

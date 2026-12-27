@@ -12,6 +12,7 @@ import type { ReceiptCheck, ReceiptOperation } from "./AssignmentReceiptView.tsx
 import { DeviceDetail } from "./DeviceDetail.tsx";
 import { LoginView } from "./LoginView.tsx";
 import { ManagementHome } from "./ManagementHome.tsx";
+import { MemberScopes } from "./MemberScopes.tsx";
 import { OrganizationView } from "./OrganizationView.tsx";
 import { BulkPreflight } from "./BulkPreflight.tsx";
 import { PolicyPreviewPanel } from "./PolicyPreviewPanel.tsx";
@@ -342,6 +343,11 @@ function ConsoleSession({
               ? <OrganizationView organization={{ kind: "ready", data: account,
                 refreshing: session.kind === "ready" && session.refreshing }} onRetry={refresh}
                 onBrowseClients={onBrowseClients}
+                memberScopes={!blocked && !previewControls && account.principal.role === "admin" &&
+                  session.kind === "ready" && !session.refreshing && inventory.listMemberScopes && (
+                    <MemberScopes key={JSON.stringify(["MemberScopes", sessionKey, refreshVersion])}
+                      inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
+                  )}
                 groupHealth={!previewControls && session.kind === "ready" && !session.refreshing && (
                   <GroupHealth key={JSON.stringify(["GroupHealth", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError}

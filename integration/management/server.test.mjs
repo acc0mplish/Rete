@@ -2285,3 +2285,127 @@ test('group recoveries HTTPS GET accepts Unicode scope and requires a current br
     counts: { observing: 0, confirmed: 0 }, items: [],
   });
 });
+
+test('member scope HTTPS GET authenticates before parsing and isolates revisions and cursors across restart', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, id: 'admin', subject: 'fixture-admin', role: 'admin', sites: [] };
+  const site = ' 서울 + 연구 & 개발 ';
+  const extraViewers = Array.from({ length: 20 }, (_, index) => ({
+    ...viewer, id: `viewer-${index}`, subject: `fixture-viewer-${index}`, sites: [site],
+  }));
+  config.sites.push({ id: site, label: '빈 사업장' });
+  config.members.push(admin, ...extraViewers);
+  let server;
+  let sessions;
+  const start = async () => {
+    sessions = new Map([['test=admin', admin], ['test=viewer', viewer]]);
+    server = await startServer(config, {
+      createAuth: () => ({ member: req => sessions.get(req.headers.cookie) ?? null }),
+      createRegistry,
+    });
+  };
+  t.after(() => server?.close());
+  await start();
+  const ca = await readFile(config.tls.deviceCa);
+  const path = API + '/member-scopes';
+  const send = ({ url = path, revision, method = 'GET', headers, body } = {}) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path: url, method,
+    headers: {
+      Host: `console.localhost:${browserPort}`, Cookie: 'test=admin',
+      ...(revision === undefined ? {} : { 'X-Rete-Scope-Revision': revision }), ...headers,
+    },
+  }, body);
+  const currentRevision = async cookie => {
+    const result = await send({ url: API + '/me', headers: { Cookie: cookie } });
+    assert.equal(result.status, 200);
+    return JSON.parse(result.body).scopeRevision;
+  };
+  const revision = await currentRevision('test=admin');
+  const viewerRevision = await currentRevision('test=viewer');
+  const malformed = path + '?unknown=x&cursor=bad';
+  const db = new DatabaseSync(config.db);
+  try {
+    const counts = () => db.prepare('SELECT returned_count FROM member_scope_read_audit ORDER BY rowid')
+      .all().map(row => row.returned_count);
+    for (const headers of [
+      { Cookie: 'test=missing' },
+      { Cookie: 'test=missing', Authorization: `Bearer ${'a'.repeat(64)}` },
+      { Authorization: `Bearer ${'a'.repeat(64)}` },
+    ]) {
+      expectError(await send({ url: malformed, revision, headers }), 401, 'unauthenticated');
+    }
+    expectError(await send({ url: malformed, revision: viewerRevision, headers: { Cookie: 'test=viewer' } }),
+      403, 'forbidden');
+    for (const rejected of [undefined, 'stale', [revision, revision]]) {
+      expectError(await send({ url: malformed, revision: rejected }), 403, 'forbidden');
+    }
+    for (const query of ['unknown=x', 'role=', 'role=owner', 'role=admin&role=viewer', 'site=', 'site=s1&site=s1',
+      'member=', 'member=bad%2Fid', 'member=m1&member=m1', 'cursor=', 'cursor=a&cursor=b']) {
+      expectError(await send({ url: `${path}?${query}`, revision }), 400, 'invalid-query');
+    }
+    for (const headers of [{ 'Content-Length': 2 }, { 'Transfer-Encoding': 'chunked' }]) {
+      expectError(await send({ revision, headers, body: '{}' }), 400, 'invalid-query');
+    }
+    expectError(await send({ revision, method: 'POST' }), 404, 'not-found');
+    expectError(await send({ url: path + '?site=missing', revision }), 404, 'not-found');
+    expectError(await send({ url: path + '?cursor=invalid', revision }), 400, 'cursor-expired');
+    assert.deepEqual(counts(), []);
+
+    const selectedSite = `${path}?${new URLSearchParams({ site })}`;
+    for (const action of ["RAISE(ABORT, 'fixture failure')", 'RAISE(IGNORE)']) {
+      db.exec(`CREATE TRIGGER member_scope_fault BEFORE INSERT ON member_scope_read_audit
+        BEGIN SELECT ${action}; END`);
+      expectError(await send({ url: selectedSite, revision }), 503, 'unavailable');
+      assert.deepEqual(counts(), []);
+      db.exec('DROP TRIGGER member_scope_fault');
+    }
+
+    db.exec(`
+      CREATE TABLE member_scope_parent (id INTEGER PRIMARY KEY);
+      CREATE TABLE member_scope_child (parent INTEGER
+        REFERENCES member_scope_parent(id) DEFERRABLE INITIALLY DEFERRED);
+      CREATE TRIGGER member_scope_fault AFTER INSERT ON member_scope_read_audit
+      BEGIN INSERT INTO member_scope_child VALUES (1); END;
+    `);
+    expectError(await send({ url: selectedSite, revision }), 503, 'unavailable');
+    assert.deepEqual(counts(), []);
+    db.exec('DROP TRIGGER member_scope_fault');
+
+    const response = await send({ url: selectedSite, revision });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers['cache-control'], 'no-store');
+    const first = JSON.parse(response.body);
+    assert.equal(first.siteId, site);
+    assert.deepEqual(first.counts, { admin: 1, viewer: 20 });
+    assert.equal(first.items.length, 20);
+    assert.ok(first.nextCursor);
+    const next = `${path}?${new URLSearchParams({ site, cursor: first.nextCursor })}`;
+    const second = await send({ url: next, revision });
+    assert.equal(second.status, 200);
+    const last = JSON.parse(second.body);
+    assert.equal(last.items.length, 1);
+    assert.equal(last.nextCursor, null);
+    assert.deepEqual(counts(), [20, 1]);
+
+    await server.close();
+    config.members = config.members.filter(member => member.id !== extraViewers[0].id)
+      .map(member => member.id === extraViewers[1].id ? { ...member, sites: [] } : member);
+    await start();
+    const current = await currentRevision('test=admin');
+    assert.notEqual(current, revision);
+    expectError(await send({ url: next, revision }), 403, 'forbidden');
+    expectError(await send({ url: next, revision: current }), 400, 'cursor-expired');
+    assert.deepEqual(counts(), [20, 1]);
+    const updated = await send({ url: selectedSite, revision: current });
+    assert.equal(updated.status, 200);
+    const page = JSON.parse(updated.body);
+    assert.deepEqual(page.counts, { admin: 1, viewer: 18 });
+    assert.equal(page.items.length, 19);
+    assert.equal(page.nextCursor, null);
+    assert.ok(page.items.every(item => ![extraViewers[0].id, extraViewers[1].id].includes(item.id)));
+    assert.deepEqual(counts(), [20, 1, 19]);
+  } finally {
+    db.close();
+  }
+});

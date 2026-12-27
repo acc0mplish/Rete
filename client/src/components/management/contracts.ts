@@ -852,7 +852,35 @@ export interface GroupRecoveriesPage extends GroupRecoveriesQuery {
   readonly items: readonly GroupRecoveryItem[];
 }
 
+export type MemberScopeRole = "admin" | "viewer";
+
+export interface MemberScopeQuery {
+  readonly role: MemberScopeRole | null;
+  readonly siteId: string | null;
+  readonly member: string | null;
+  readonly cursor: string | null;
+}
+
+export type MemberScopeItem = {
+  readonly id: string;
+  readonly label: string;
+} & (
+  | { readonly role: "admin"; readonly siteIds: null }
+  | { readonly role: "viewer"; readonly siteIds: readonly string[] }
+);
+
+export interface MemberScopePage extends Omit<MemberScopeQuery, "cursor"> {
+  readonly scopeRevision: ScopeRevision;
+  readonly counts: Readonly<Record<MemberScopeRole, number>>;
+  readonly items: readonly MemberScopeItem[];
+  readonly nextCursor: string | null;
+}
+
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
+  listMemberScopes?(query: MemberScopeQuery, request: {
+    readonly scopeRevision: ScopeRevision;
+    readonly signal: AbortSignal;
+  }): Promise<InventoryResult<MemberScopePage>>;
   getGroupRecoveries?(query: GroupRecoveriesQuery, request: {
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;
@@ -1002,6 +1030,7 @@ export interface DeviceDetailProps {
 }
 
 export interface OrganizationViewProps {
+  readonly memberScopes?: import("react").ReactNode;
   readonly siteReviewQueue?: import("react").ReactNode;
   readonly groupHealth?: import("react").ReactNode;
   readonly serviceAuditSummary?: import("react").ReactNode;
