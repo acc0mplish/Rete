@@ -16,6 +16,9 @@
 //! * `RETE_WHITE_LABEL_PLAN`  path to a white-label build plan JSON emitted by
 //!   `rete-white-label-build`; unset keeps the base identity and defaults
 //! * `RETE_WEB_LISTEN`      监听地址（TCP），默认 `0.0.0.0:8080`。同一个端口同时支持 HTTP 和 HTTPS
+//! * `RETE_WEB_ORG_TRUST`  Operator-mounted public organization trust JSON (up to 4 KiB).
+//!   Fields `org_id`, `public_key`, and optional `admin_certificate` use standard padded base64.
+//!   The certificate uses canonical CBOR. The file is read at startup for status reporting.
 //! * `RETE_WEB_PASSWORD`    访问密码（浏览器弹出登录框，用户名随意）；不设置则不需要密码
 //! * `RETE_WEB_CERT` / `RETE_WEB_KEY`
 //!   HTTPS 证书和私钥（PEM）。文件不存在时生成一张自签名证书写到这里；不设置则每次启动临时生成
@@ -62,6 +65,9 @@ async fn main() -> Result<()> {
         )
         .init();
 
+    let organization_trust = std::env::var_os("RETE_WEB_ORG_TRUST")
+        .map(|path| enrollment::OrganizationTrust::load(Path::new(&path)))
+        .transpose()?;
     let branding = match env("RETE_WHITE_LABEL_PLAN") {
         Some(path) => Arc::new(
             branding::Branding::load(Path::new(&path))
@@ -135,6 +141,7 @@ async fn main() -> Result<()> {
     let app = Arc::new(http::App {
         link: Arc::new(link),
         relay_trust_file,
+        organization_trust,
         auth: password.map(auth::Auth::new),
         identity: identity::load(identity_file.as_deref()),
         branding,

@@ -26,6 +26,61 @@ test("accepts each relay state while organization registration remains blocked",
   }
 });
 
+test("requires the exact pin, certificate, verification flag, and block reason combinations", () => {
+  const allowed = new Set([
+    "not_configured/not_configured/false/verified_organization_trust_required",
+    "configured/not_configured/false/verified_organization_trust_required",
+    "configured/invalid/false/verified_organization_trust_required",
+    "configured/expired/false/verified_organization_trust_required",
+    "configured/verified/true/registration_unavailable",
+  ]);
+
+  for (const pinStatus of ["not_configured", "configured", "unknown"]) {
+    for (const certificateStatus of ["not_configured", "invalid", "expired", "verified", "unknown"]) {
+      for (const verified of [false, true]) {
+        for (const block_reason of ["verified_organization_trust_required", "registration_unavailable"]) {
+          const combination = [pinStatus, certificateStatus, verified, block_reason].join("/");
+          const payload = {
+            ...configured,
+            organization_registration: {
+              ...organization,
+              pin: { status: pinStatus, verified: false },
+              certificate: { status: certificateStatus, verified },
+              block_reason,
+            },
+          };
+          if (allowed.has(combination)) {
+            assert.deepEqual(parseManagementTrust(payload), payload, combination);
+          } else {
+            assert.throws(() => parseManagementTrust(payload), /Invalid management trust/, combination);
+          }
+        }
+      }
+    }
+  }
+});
+
+test("rejects registration authorization and extra fields even with a verified admin certificate", () => {
+  const verifiedOrganization = {
+    ...organization,
+    pin: { status: "configured", verified: false },
+    certificate: { status: "verified", verified: true },
+    block_reason: "registration_unavailable",
+  };
+
+  for (const organization_registration of [
+    { ...verifiedOrganization, registration_allowed: true },
+    { ...verifiedOrganization, auto_registration_allowed: true },
+    { ...verifiedOrganization, pin: { ...verifiedOrganization.pin, verified: true } },
+    { ...verifiedOrganization, pin: { ...verifiedOrganization.pin, public_key: "unexpected data" } },
+    { ...verifiedOrganization, certificate: { ...verifiedOrganization.certificate, identifier: "unexpected data" } },
+    { ...verifiedOrganization, certificate: { status: "verified" } },
+    { ...verifiedOrganization, extra: true },
+  ]) {
+    assert.throws(() => parseManagementTrust({ ...configured, organization_registration }), /Invalid management trust/);
+  }
+});
+
 test("rejects incomplete, inconsistent, or expanded trust responses", () => {
   for (const relay_pin of [
     null,
@@ -39,7 +94,7 @@ test("rejects incomplete, inconsistent, or expanded trust responses", () => {
 
   for (const organization_registration of [
     {},
-    { ...organization, pin: { status: "configured", verified: false } },
+    { ...organization, pin: { status: "not_configured" } },
     { ...organization, certificate: { status: "not_configured", verified: true } },
     { ...organization, pin: { status: "not_configured", verified: "false" } },
     { ...organization, registration_allowed: true },

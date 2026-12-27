@@ -1,16 +1,31 @@
 type UnconfiguredTrust = { status: "not_configured"; verified: false };
+type ConfiguredPin = { status: "configured"; verified: false };
+type BlockedOrganizationTrust = {
+  registration_allowed: false;
+  auto_registration_allowed: false;
+} & (
+  | {
+    pin: UnconfiguredTrust | ConfiguredPin;
+    certificate: UnconfiguredTrust;
+    block_reason: "verified_organization_trust_required";
+  }
+  | {
+    pin: ConfiguredPin;
+    certificate: { status: "invalid" | "expired"; verified: false };
+    block_reason: "verified_organization_trust_required";
+  }
+  | {
+    pin: ConfiguredPin;
+    certificate: { status: "verified"; verified: true };
+    block_reason: "registration_unavailable";
+  }
+);
 
 export type ManagementTrust = {
   relay_pin:
     | { source: "configured_fingerprint"; status: "configured" }
     | { source: "trust_on_first_use"; status: "previously_stored" | "not_observed" };
-  organization_registration: {
-    pin: UnconfiguredTrust;
-    certificate: UnconfiguredTrust;
-    registration_allowed: false;
-    block_reason: "verified_organization_trust_required";
-    auto_registration_allowed: false;
-  };
+  organization_registration: BlockedOrganizationTrust;
 };
 
 function fields(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
@@ -19,9 +34,26 @@ function fields(value: unknown, keys: readonly string[]): value is Record<string
     && keys.every((key) => Object.hasOwn(value, key));
 }
 
-function unconfigured(value: unknown): boolean {
-  return fields(value, ["status", "verified"])
-    && value.status === "not_configured" && value.verified === false;
+function blockedOrganizationTrust(value: unknown): boolean {
+  if (!fields(value, ["pin", "certificate", "registration_allowed", "block_reason", "auto_registration_allowed"])
+    || value.registration_allowed !== false || value.auto_registration_allowed !== false) {
+    return false;
+  }
+
+  const { pin, certificate, block_reason } = value;
+  if (!fields(pin, ["status", "verified"]) || pin.verified !== false
+    || (pin.status !== "not_configured" && pin.status !== "configured")
+    || !fields(certificate, ["status", "verified"])) {
+    return false;
+  }
+
+  if (certificate.status === "verified") {
+    return pin.status === "configured" && certificate.verified === true
+      && block_reason === "registration_unavailable";
+  }
+  return certificate.verified === false && block_reason === "verified_organization_trust_required"
+    && (certificate.status === "not_configured"
+      || (pin.status === "configured" && (certificate.status === "invalid" || certificate.status === "expired")));
 }
 
 export function parseManagementTrust(value: unknown): ManagementTrust {
@@ -35,12 +67,7 @@ export function parseManagementTrust(value: unknown): ManagementTrust {
         || (relay.source === "trust_on_first_use"
           && (relay.status === "previously_stored" || relay.status === "not_observed"))
       )
-      && fields(organization, ["pin", "certificate", "registration_allowed", "block_reason", "auto_registration_allowed"])
-      && unconfigured(organization.pin)
-      && unconfigured(organization.certificate)
-      && organization.registration_allowed === false
-      && organization.block_reason === "verified_organization_trust_required"
-      && organization.auto_registration_allowed === false
+      && blockedOrganizationTrust(organization)
     ) {
       return value as ManagementTrust;
     }

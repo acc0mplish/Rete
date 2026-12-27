@@ -890,29 +890,42 @@ function ManagementTrustStatus() {
     return () => controller.abort();
   }, [attempt]);
 
-  return (
-    <Group title={text("managementTrust.title")}>
-      {typeof status === "string" ? (
+  const refresh = () => {
+    setStatus("loading");
+    setAttempt((previous) => previous + 1);
+  };
+
+  if (typeof status === "string") {
+    return (
+      <Group title={text("managementTrust.title")}>
         <Row title={<span role="status">{text(`managementTrust.${status}`)}</span>}>
           {status === "error" && (
-            <button type="button" className="ghost-btn small" onClick={() => {
-              setStatus("loading");
-              setAttempt((previous) => previous + 1);
-            }}>{text("managementTrust.retry")}</button>
+            <button type="button" className="ghost-btn small" onClick={refresh}>{text("managementTrust.retry")}</button>
           )}
         </Row>
-      ) : (
-        <>
-          <Row title={text("managementTrust.relay")} desc={text(`managementTrust.${status.relay_pin.status}`)} />
-          <Row title={text("managementTrust.registrationKey")}
-            desc={text(`managementTrust.${status.organization_registration.pin.status}`)} />
-          <Row title={text("managementTrust.certificate")}
-            desc={text(`managementTrust.${status.organization_registration.certificate.status}`)} />
-          <Row title={text("managementTrust.registration")}
-            desc={text(`managementTrust.${status.organization_registration.block_reason}`)} />
-        </>
-      )}
-    </Group>
+      </Group>
+    );
+  }
+
+  const { pin, certificate, block_reason } = status.organization_registration;
+  return (
+    <>
+      <Group title={text("managementTrust.relayTitle")}>
+        <Row title={text("managementTrust.relay")} desc={text(`managementTrust.${status.relay_pin.status}`)} />
+      </Group>
+      <Group title={text("managementTrust.organizationTitle")}>
+        <Row title={text("managementTrust.organizationPin")} desc={text(
+          pin.status === "configured" ? "managementTrust.pin_configured" : "managementTrust.not_configured",
+        )} />
+        <Row title={text("managementTrust.certificate")} desc={text(
+          certificate.status === "not_configured" ? "managementTrust.not_configured"
+            : `managementTrust.certificate_${certificate.status}`,
+        )} />
+        <Row title={text("managementTrust.registration")} desc={text(`managementTrust.${block_reason}`)}>
+          <button type="button" className="ghost-btn small" onClick={refresh}>{text("managementTrust.refresh")}</button>
+        </Row>
+      </Group>
+    </>
   );
 }
 

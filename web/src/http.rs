@@ -38,6 +38,7 @@ const MANAGEMENT_TRUST_PATH: &str = "/api/management/trust";
 
 pub struct App {
     pub link: Arc<LinkConfig>,
+    pub organization_trust: Option<enrollment::OrganizationTrust>,
     pub relay_trust_file: Option<Arc<trust::FileTrust>>,
     pub auth: Option<Auth>,
     /// 网页控制台的身份（端到端加密，见 [`crate::identity`]）：所有标签页共用，配对过的电脑靠它认出这个控制台
@@ -75,7 +76,7 @@ async fn management_trust(State(app): State<Arc<App>>) -> Response {
     let relay = trust::relay_status(&app.link, app.relay_trust_file.as_deref());
     let status = serde_json::json!({
         "relay_pin": relay,
-        "organization_registration": enrollment::trust_status(),
+        "organization_registration": enrollment::trust_status(app.organization_trust.as_ref()),
     });
     ([(CONTENT_TYPE, "application/json")], status.to_string()).into_response()
 }
@@ -178,11 +179,16 @@ mod tests {
     const RELAY: &str = "private-relay.example:4433";
     const BASIC: &str = "Basic dXNlcjpzZWNyZXQ=";
 
-    fn trust_router(link: LinkConfig, auth: Option<Auth>) -> Router {
+    fn trust_router(
+        link: LinkConfig,
+        auth: Option<Auth>,
+        organization_trust: Option<enrollment::OrganizationTrust>,
+    ) -> Router {
         router(
             Arc::new(App {
                 link: Arc::new(link),
                 relay_trust_file: None,
+                organization_trust,
                 auth,
                 identity: rete_link::secure::Identity::generate(),
                 branding: Arc::new(crate::branding::Branding::base()),
@@ -228,7 +234,7 @@ mod tests {
     async fn management_trust_uses_console_auth_and_requires_it_to_be_configured() {
         let link = LinkConfig::new(RELAY, &"ab".repeat(32), "private identity", "test").unwrap();
         let request = || axum::http::Request::builder().uri(MANAGEMENT_TRUST_PATH);
-        let disabled = trust_router(link.clone(), None);
+        let disabled = trust_router(link.clone(), None, None);
         assert_eq!(
             send(&disabled, request()).await.status(),
             StatusCode::NOT_FOUND
@@ -240,7 +246,7 @@ mod tests {
             StatusCode::NOT_FOUND
         );
 
-        let enabled = trust_router(link, Some(Auth::new("secret".into())));
+        let enabled = trust_router(link, Some(Auth::new("secret".into())), None);
         assert_eq!(
             send(&enabled, request()).await.status(),
             StatusCode::UNAUTHORIZED
@@ -283,12 +289,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn configured_organization_trust_requires_auth_and_returns_only_status() {
+        let link = LinkConfig::new(RELAY, &"ab".repeat(32), "private identity", "test").unwrap();
+        let request = || axum::http::Request::builder().uri(MANAGEMENT_TRUST_PATH);
+        let trust = || Some(enrollment::tests::signed_trust(u64::MAX));
+
+        let disabled = trust_router(link.clone(), None, trust());
+        assert_eq!(
+            send(&disabled, request().header(AUTHORIZATION, BASIC))
+                .await
+                .status(),
+            StatusCode::NOT_FOUND,
+        );
+        let enabled = trust_router(link, Some(Auth::new("secret".into())), trust());
+        assert_eq!(
+            send(&enabled, request()).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            body(send(&enabled, request().header(AUTHORIZATION, BASIC)).await).await,
+            json!({
+                "relay_pin": { "source": "configured_fingerprint", "status": "configured" },
+                "organization_registration": {
+                    "pin": { "status": "configured", "verified": false },
+                    "certificate": { "status": "verified", "verified": true },
+                    "registration_allowed": false,
+                    "auto_registration_allowed": false,
+                    "block_reason": "registration_unavailable",
+                },
+            }),
+        );
+    }
+
+    #[tokio::test]
     async fn management_trust_reports_live_relay_observation_without_enabling_registration() {
         let store = Arc::new(MemoryTrust::default());
         let link = LinkConfig::new(RELAY, "", "private identity", "test")
             .unwrap()
             .with_store(store.clone());
-        let router = trust_router(link, Some(Auth::new("secret".into())));
+        let router = trust_router(link, Some(Auth::new("secret".into())), None);
         let request = || {
             axum::http::Request::builder()
                 .uri(format!(
