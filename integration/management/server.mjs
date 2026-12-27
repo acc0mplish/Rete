@@ -9,7 +9,8 @@ import {
 } from './server/http.mjs';
 
 const API = '/api/management';
-const RECEIPTS = `${API}/assignment-receipts/`;
+const RECEIPTS = `${API}/assignment-receipts`;
+const RECEIPT_DETAIL = `${RECEIPTS}/`;
 const REPORT_CONTROLS = `${API}/report-controls/`;
 const SITE_REVIEWS = `${API}/site-reviews/`;
 const AUTH_ROUTES = new Map([
@@ -90,6 +91,18 @@ function validRetiredQuery(params) {
   return true;
 }
 
+function validReceiptQuery(params) {
+  const seen = new Set();
+  for (const [key, value] of params) {
+    if (!value || seen.has(key)) return false;
+    if (key === 'device' ? !validId(value)
+      : key === 'operationId' ? !validOperationId(value)
+      : key !== 'cursor') return false;
+    seen.add(key);
+  }
+  return true;
+}
+
 function browserRoutes(auth, registry, ui, origin) {
   return async (req, res, { path, params }) => {
     if (req.method === 'POST' && path.startsWith(REPORT_CONTROLS)) {
@@ -164,8 +177,13 @@ function browserRoutes(auth, registry, ui, origin) {
       if (!validRetiredQuery(params)) return fail(res, 400, 'invalid-query');
       return json(res, 200, registry.retired(member, params));
     }
-    if (path.startsWith(RECEIPTS)) {
-      const operationId = path.slice(RECEIPTS.length);
+    if (path === RECEIPTS) {
+      const member = authorizedMember(auth, registry, req, true);
+      if (!validReceiptQuery(params)) return fail(res, 400, 'invalid-query');
+      return json(res, 200, registry.receipts(member, params));
+    }
+    if (path.startsWith(RECEIPT_DETAIL)) {
+      const operationId = path.slice(RECEIPT_DETAIL.length);
       if (!validOperationId(operationId) || req.url !== path) return fail(res, 404, 'not-found');
       const member = authorizedMember(auth, registry, req, true);
       return json(res, 200, registry.receipt(member, operationId));

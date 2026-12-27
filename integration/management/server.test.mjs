@@ -431,6 +431,53 @@ test('retired HTTPS route forwards only valid queries from scoped administrators
   assert.deepEqual(Object.fromEntries(params), query);
 });
 
+test('assignment history HTTPS route authorizes before validating its query', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const ca = await readFile(config.tls.deviceCa);
+  const page = { scopeRevision: 'revision', total: 0, items: [], nextCursor: null };
+  const receipts = t.mock.fn((_member, params) => {
+    if (params.get('cursor') === 'expired') throw Object.assign(new Error(), { status: 400, code: 'cursor-expired' });
+    return page;
+  });
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member: req => ['admin', 'viewer'].includes(req.headers.cookie) ? { role: req.headers.cookie } : null,
+    }),
+    createRegistry: () => ({
+      me: member => ({ scopeRevision: 'revision', permissions: { organization: member.role === 'admin' } }),
+      receipts,
+      close() {},
+    }),
+  });
+  t.after(() => server.close());
+  const read = (query, cookie = 'admin', revision = 'revision') => exchange({
+    port: browserPort, ca, servername: 'console.localhost', method: 'GET',
+    path: `${API}/assignment-receipts${query}`,
+    headers: { Host: `console.localhost:${browserPort}`, Cookie: cookie, 'X-Rete-Scope-Revision': revision },
+  });
+  expectError(await read('?device=', 'anonymous'), 401, 'unauthenticated');
+  expectError(await read('?device=', 'viewer'), 403, 'forbidden');
+  expectError(await read('?device=', 'admin', 'stale'), 403, 'forbidden');
+  expectError(await read('', 'admin', ['revision', 'revision']), 403, 'forbidden');
+  for (const query of [
+    '?device=', '?device=pc%2F1', '?operationId=', '?operationId=invalid', '?cursor=',
+    '?device=pc1&%64evice=pc2', '?cursor=a&cursor=b', '?limit=20',
+  ]) {
+    expectError(await read(query), 400, 'invalid-query');
+  }
+  assert.equal(receipts.mock.callCount(), 0);
+
+  const query = { device: 'pc1', operationId: 'a1234567-1234-4234-8234-123456789abc', cursor: 'opaque+/=' };
+  const response = await read('?' + new URLSearchParams(query));
+  assert.equal(response.status, 200);
+  assert.deepEqual(JSON.parse(response.body), page);
+  const [member, params] = receipts.mock.calls[0].arguments;
+  assert.deepEqual(member, { role: 'admin' });
+  assert.ok(params instanceof URLSearchParams);
+  assert.deepEqual(Object.fromEntries(params), query);
+  expectError(await read('?cursor=expired'), 400, 'cursor-expired');
+});
+
 test('assignment HTTPS route validates origin, media, size and session after body receipt', async t => {
   const { config, dir, browserPort, reportPort } = await serverFixture(t);
   const viewer = config.members[0];

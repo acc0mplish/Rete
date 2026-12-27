@@ -8,6 +8,7 @@ import { createPageReader } from './registry/page.mjs'
 import { createPolicyObservations, reconcilePolicyObservations } from './registry/policy-observation.mjs'
 import { previewPolicy } from './registry/policy-preview.mjs'
 import { createPreflightStore, reconcilePreflight } from './registry/preflight-store.mjs'
+import { createReceiptHistory, reconcileReceiptAudit } from './registry/receipt-history.mjs'
 import { reconcileReceipts } from './registry/receipts.mjs'
 import { createReportControl, reconcileReportControl } from './registry/report-control.mjs'
 import { createReports, reconcileReports } from './registry/reports.mjs'
@@ -108,6 +109,7 @@ function reconcile(db, config, sites, outages) {
     reconcileFeatures(db)
     reconcilePreflight(db)
     reconcileReceipts(db)
+    reconcileReceiptAudit(db)
     reconcileReports(db)
     reconcilePolicyObservations(db)
     reconcileReportControl(db)
@@ -206,6 +208,9 @@ export function createRegistry(config) {
         saved.fingerprint === device.fingerprint && allowed.has(saved.site)
     }
 
+    const receiptHistory = createReceiptHistory(db, organization.id, allowed =>
+      active.all().filter(saved => inScope(saved, allowed)))
+
     function rows(allowed, asOf, admin) {
       const scoped = active.all().filter(saved => inScope(saved, allowed))
       const metadata = assignments.projectScoped(scoped.map(saved => saved.id), admin)
@@ -296,8 +301,17 @@ export function createRegistry(config) {
           }, includeObservation ? policyObservations.readMany : undefined)
         }, 'BEGIN')
       },
+      receipts(member, params) {
+        const access = scope(member)
+        return transaction(db, () => receiptHistory.list(access, params))
+      },
       receipt(member, operationId) {
-        return transaction(db, () => assignments.receipt(scope(member), operationId), 'BEGIN')
+        const access = scope(member)
+        return transaction(db, () => {
+          const result = assignments.receipt(access, operationId)
+          receiptHistory.audit(access, 'detail', operationId, 1)
+          return result
+        })
       },
       siteReview(member, siteId) {
         return transaction(db, () => reviews.read(scope(member), siteId), 'BEGIN')

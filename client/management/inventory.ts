@@ -1,12 +1,13 @@
 import type {
   AssignmentReceipt, ClientPage, ClientQuery, DeviceRecord, Inventory, InventoryError, InventoryResult,
-  LiveInventoryRequest, ManagementSession, PolicyPreviewResult, ReportControlResult, RetiredPage, ScopeRevision,
+  LiveInventoryRequest, ManagementSession, PolicyPreviewResult, ReceiptPage, ReportControlResult, RetiredPage, ScopeRevision,
   SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
 import { validDetailReportControl, validReportControl } from "./reportControl.ts";
 import { validPolicyPreview } from "./policyPreview.ts";
 import { validReportModePage } from "./reportMode.ts";
 import { retiredPath, validRetiredPage } from "./retired.ts";
+import { receiptHistoryPath, validReceiptPage } from "./receiptHistory.ts";
 
 const API = "/api/management";
 const UNAVAILABLE = { status: 503, code: "unavailable" } as const;
@@ -273,6 +274,11 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     } catch {
       return { status: 503 };
     }
+  },
+  async listReceipts(query, { signal, scopeRevision }) {
+    const result = await get<ReceiptPage>(receiptHistoryPath(query), signal, scopeRevision);
+    if (!result.ok) return result;
+    return validReceiptPage(result.data, query, scopeRevision) ? result : { ok: false, error: UNAVAILABLE };
   },
   async getReceipt(operationId, { signal, scopeRevision }) {
     if (!OPERATION_ID.test(operationId)) return { ok: false, error: { status: 404, code: "not-found" } };

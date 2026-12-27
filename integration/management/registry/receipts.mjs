@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { fail } from './validation.mjs'
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-const actorHash = ({ issuer, subject, id }) => hash([issuer, subject, id])
+export const actorHash = ({ issuer, subject, id }) => hash([issuer, subject, id])
+export const snapshotHash = targets => hash(targets.map(({ id, generation }) => [id, generation]))
 const missing = () => fail(404, 'not-found')
 
 export function isOperationId(value) {
@@ -47,7 +48,7 @@ export function createReceipts(db, currentBinding) {
       const targets = authorize(scope, saved)
       return {
         operationId, completedAt: saved.completed_at, updated: saved.updated,
-        snapshotHash: hash(targets.map(({ id, generation }) => [id, generation])),
+        snapshotHash: snapshotHash(targets),
         targets: targets.map(({ id, generation, outcome }) => ({ id, generation, outcome })),
       }
     },

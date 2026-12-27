@@ -569,6 +569,74 @@ function receiptFixture() {
   };
 }
 
+test("receipt history forwards filters and preserves authorization after abort", async t => {
+  const { targets, ...receipt } = receiptFixture();
+  const summary = { ...receipt, targetCount: targets.length };
+  const page = { scopeRevision: request.scopeRevision, total: 1, items: [summary], nextCursor: null };
+  const query = { device: "pc_1", operationId, cursor: null };
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _init: RequestInit) => Response.json(page));
+  assert.deepEqual(await inventory.listReceipts!(query, request), { ok: true, data: page });
+  const [url, { headers, ...options }] = fetch.mock.calls[0]!.arguments;
+  assert.equal(url, "/api/management/assignment-receipts?device=pc_1&operationId=" + operationId);
+  assert.equal(new Headers(headers).get("X-Rete-Scope-Revision"), request.scopeRevision);
+  assert.deepEqual(options, { ...fetchOptions, signal: request.signal });
+
+  for (const [status, expected] of [
+    [401, { ok: false, error: { status: 401, code: "unauthenticated" } }],
+    [403, forbidden],
+  ] as const) {
+    const controller = new AbortController();
+    fetch.mock.mockImplementationOnce(async () => {
+      controller.abort();
+      return new Response("invalid JSON", { status });
+    });
+    assert.deepEqual(await inventory.listReceipts!(query, { ...request, signal: controller.signal }), expected);
+  }
+  fetch.mock.mockImplementationOnce(async () => Response.json({ code: "cursor-expired" }, { status: 400 }));
+  assert.deepEqual(await inventory.listReceipts!({ device: "", operationId: "", cursor: "opaque+/=" }, request),
+    { ok: false, error: { status: 400, code: "cursor-expired" } });
+  assert.equal(fetch.mock.calls.at(-1)!.arguments[0], "/api/management/assignment-receipts?cursor=opaque%2B%2F%3D");
+});
+
+test("receipt history rejects contradictions and accepts a 20+1 result", async t => {
+  const { targets, ...receipt } = receiptFixture();
+  const rows = Array.from({ length: 21 }, (_, index) => ({
+    ...receipt, operationId: operationId.slice(0, -2) + index.toString(16).padStart(2, "0"),
+    targetCount: targets.length,
+  }));
+  const page = { scopeRevision: request.scopeRevision, total: 21, items: rows.slice(0, 20), nextCursor: "page2" };
+  const last = { ...page, items: rows.slice(20), nextCursor: null };
+  const firstQuery = { device: "", operationId: "", cursor: null };
+  const secondQuery = { ...firstQuery, cursor: "page2" };
+  let body: unknown = page;
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string) => Response.json(body));
+  assert.deepEqual(await inventory.listReceipts!(firstQuery, request), { ok: true, data: page });
+  assert.equal(fetch.mock.calls[0]!.arguments[0], "/api/management/assignment-receipts");
+  body = last;
+  assert.deepEqual(await inventory.listReceipts!(secondQuery, request), { ok: true, data: last });
+
+  for (const invalid of [
+    null, { ...page, scopeRevision: "stale" }, { ...page, extra: true }, { ...page, total: 21.5 },
+    { ...page, total: 20 }, { ...page, nextCursor: null }, { ...page, nextCursor: "x".repeat(513) },
+    { ...page, items: rows }, { ...page, items: page.items.toReversed() },
+    ...[
+      { operationId: "invalid" }, { operationId: rows[1]!.operationId },
+      { completedAt: "2026-02-30T00:00:00.000Z" }, { completedAt: "2026-12-26T00:00:00.000Z" },
+      { targetCount: 101 }, { targetCount: 0 }, { updated: 3 }, { updated: 0.5 },
+      { snapshotHash: "A".repeat(64) }, { actor_hash: "private" },
+    ].map(patch => ({ ...page, items: [{ ...rows[0], ...patch }, ...page.items.slice(1)] })),
+  ]) {
+    body = invalid;
+    assert.deepEqual(await inventory.listReceipts!(firstQuery, request), unavailable);
+  }
+  for (const invalid of [{ ...last, items: [] }, { ...last, items: rows.slice(19) }, { ...page, nextCursor: "page3" }]) {
+    body = invalid;
+    assert.deepEqual(await inventory.listReceipts!(secondQuery, request), unavailable);
+  }
+  body = { ...last, total: 1 };
+  assert.deepEqual(await inventory.listReceipts!({ ...firstQuery, operationId }, request), unavailable);
+});
+
 test("receipt GET forwards scope and validates the raw receipt", async t => {
   const receipt = receiptFixture();
   let payload: unknown = receipt;
