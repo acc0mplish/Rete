@@ -28,9 +28,9 @@ GitHub 생성 순서는 아래 표의 순서(3장 위상 순서)를 따랐다. `
 
 | 순서 | ID | 제목 | 라벨 | 크기 | 게이트 | 상태 | GitHub | 선행·차단 |
 |---|---|---|---|---|---|---|---|---|
-| 1 | M2-E01 | [M2] 선행 errata: 미작성 PRD 장·결정 기록·게이트 정합 | `phase2`, `m2`, `task-split`, `errata`, `user-decision` | M | 범위완료 | 부분 착수(결정 기록 `M2-decision-record.md`·부록 E/20장/PRD 결정 반영)·**PRD-rest 12·13·17·19장·잔여 errata 대기** | [#41](https://github.com/acc0mplish/Rete/issues/41) | 없음(사용자 결정 일부 수락, PRD 작성·매니페스트 서명 errata 대기) |
+| 1 | M2-E01 | [M2] 선행 errata: 미작성 PRD 장·결정 기록·게이트 정합 | `phase2`, `m2`, `task-split`, `errata`, `user-decision` | M | 범위완료 | **M2 문서 범위 완료(2026-12-27)**: PRD-rest 12·13·14·17·19장, `M2-decision-record.md` §7 결정 추적표, PRD-3 16장 게이트·전제·기존 이슈 경계 정합, 프로필 단계 M1→M2 동기화 규칙(13장) 작성. 사용자 결정 대기 값(패키징 대상·프로필 단계 M2 선언 시점·매니페스트 서명 형식·키 운용 등)은 §7.4에 값 없이 유지 | [#41](https://github.com/acc0mplish/Rete/issues/41) | 없음(문서 선행); 사용자 결정 값·상표·스토어·외부 자격 증명은 후속 |
 | 2 | M2-01 | [M2] 확산 전제 검증: M1 게이트 완료 확인과 clipboard.files bulk 검증 | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | M | **게이트** | 완료(2026-12-26, main `648d2d3`, CI `51949662577` green 14/14 gates·matrix 19/19; 보고서 `M2-01-clipboard-files-report.md`, #42 closed) | [#42](https://github.com/acc0mplish/Rete/issues/42) | M1 #32·#34·#36 완료, #35 A안 scope 수락, `M1-gate-report.md` M1 완료(2026-12-26), M0-17·M0-20; `clipboard.files` 보고서 대상 |
-| 3 | M2-02 | [M2] 기존 Optional 전부 런타임·매니페스트 등록 완성 | `phase2`, `m2`, `task-split`, `user-decision` | L | 범위완료 | 미착수·M2-01 대기; Controller Web 정책 결정 P9(61종 표 유지·M2-04 검증) | [#43](https://github.com/acc0mplish/Rete/issues/43) | M2-01, M2-E01, M0-03·04·17·20·25 |
+| 3 | M2-02 | [M2] 기존 Optional 전부 런타임·매니페스트 등록 완성 | `phase2`, `m2`, `task-split`, `user-decision` | L | 범위완료 | 미착수·M2-01 완료(2026-12-26)·M2-E01 문서 범위 완료(2026-12-27)로 착수 가능; Controller Web 정책 결정 P9(61종 표 유지·M2-04 검증) | [#43](https://github.com/acc0mplish/Rete/issues/43) | M2-01, M2-E01, M0-03·04·17·20·25 |
 | 4 | M2-03 | [M2] 소비자 필드 구현: 서명 매니페스트·마이그레이션·assets/services·data_retention(+ shared_data M2 소비자) | `phase2`, `m2`, `task-split`, `user-decision` | L | 범위완료 | 미착수(부분 반영: M1 lifecycle dispatch·host 배선)·erratum·M2-03 seed hook 구현 대기(결정 A 수락) | [#44](https://github.com/acc0mplish/Rete/issues/44) | M2-E01, M2-02, M0-02·04·07·08·17, M1 #34 |
 | 5 | M2-04 | [M2] capability 계약 테스트 확장 (M2 게이트) | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | L | **게이트** | 미착수·Controller Web 검증 항목(P9)·#35 A안 수락(픽스처 경계) | [#45](https://github.com/acc0mplish/Rete/issues/45) | M2-01, M2-02, M0-13–16, M1 #32·#34·#36 |
 | 6 | M2-05 | [M2] 식별자 단일 출처 완성과 단일 출처 검사 게이트 | `phase2`, `m2`, `task-split`, `m2-게이트`, `user-decision` | L | **게이트** | 부분 착수(W4가 2026-12-26 canonical 14-gate denominator로 승격; 남은 소유권 공백·#33 조정)·결정 D1-D6/P3 수락 | [#46](https://github.com/acc0mplish/Rete/issues/46) | M2-E01, M4 #33(W3/W4/W14 완료분 포함 조정); M2-02 비의존 |
@@ -48,7 +48,7 @@ GitHub 생성 순서는 아래 표의 순서(3장 위상 순서)를 따랐다. `
 
 ```text
 M2-E01 ──> M2-02, M2-03, M2-05, M2-06, M2-07, M2-08, M2-09, M2-10, M2-11
-M1 게이트(#32,#34,#36,#35 A안 수락; M1-gate-report.md M1 완료 2026-12-26) ──> M2-01(잔여 clipboard.files 보고서)
+M1 게이트(#32,#34,#36,#35 A안 수락; M1-gate-report.md M1 완료 2026-12-26) ──> M2-01(2026-12-26 완료; clipboard.files 검증 보고서)
 M2-01 ──> M2-02
 M2-01 + M2-02 ──> M2-04
 M2-02 ──> M2-03
@@ -62,7 +62,7 @@ M2-01..M2-10 + M2-E01 ──> M2-11(M2 게이트 패키지)
 ```
 M2-05는 M2-02에 의존하지 않는다.
 
-- 임계 경로: M1 게이트(2026-12-26 M1 완료·#35 A안 수락) → M2-01(잔여 clipboard.files 보고서) → M2-02 → M2-08 → M2-09/M2-10 → M2-11. 병행 임계 분기: M2-E01/M2-05 → M2-06 → M2-07/M2-08.
+- 임계 경로: M1 게이트(2026-12-26 M1 완료·#35 A안 수락) → M2-01(2026-12-26 완료) → M2-02 → M2-08 → M2-09/M2-10 → M2-11. 병행 임계 분기: M2-E01/M2-05 → M2-06 → M2-07/M2-08.
 - 병렬 가능: M2-03·M2-04(둘 다 M2-02 이후), M2-05는 M2-02와 무관하게 M2-E01·M4 #33 조정과 병행 가능, M2-10의 Apple 계정·시크릿 준비는 M2-08과 병행 가능.
 - M2-E01 결정 기록은 코드를 막지 않는 부분이 있으나 M2-02·M2-03·M2-05·M2-06·M2-07·M2-08·M2-09·M2-10·M2-11 완료는 막는다.
 
@@ -70,9 +70,9 @@ M2-05는 M2-02에 의존하지 않는다.
 
 | 기존 이슈 | 현재 상태 | M2 관계 | 담당 M2 이슈 | 처리 원칙 |
 |---|---|---|---|---|
-| [#35](https://github.com/acc0mplish/Rete/issues/35) M1 원격 승인 채널 | 문서상 scope 수락(2026-12-26): `docs/prd/M1-approval-org-server-decision.md` A안(설정된 외부 endpoint + `ApprovalTransport` + fixture; 프로덕션 서버·HTTP binding은 M1 범위 밖 별도 후속), `docs/prd/M2-decision-record.md` D35. GitHub 이슈 상태는 이 커밋에서 수정하지 않음 | M1 게이트 차단 해소(2026-12-26, `M1-gate-report.md` M1 완료) | M2-01, M2-02, M2-04, M2-08 | #35 A안 수락으로 M2 확산의 M1 차단은 해소됐다. 프로덕션 승인 서버는 미구현 후속이며 픽스처 경계를 계약·보고서에 명시한다. M2 진입의 남은 전제는 M2-01 `clipboard.files` 검증 보고서와 M2-E01 잔여 PRD·errata, 상표·스토어·외부 자격 증명이다. M2가 #35 GitHub 이슈를 닫지 않는다 |
+| [#35](https://github.com/acc0mplish/Rete/issues/35) M1 원격 승인 채널 | 문서상 scope 수락(2026-12-26): `docs/prd/M1-approval-org-server-decision.md` A안(설정된 외부 endpoint + `ApprovalTransport` + fixture; 프로덕션 서버·HTTP binding은 M1 범위 밖 별도 후속), `docs/prd/M2-decision-record.md` D35. GitHub 이슈 상태는 이 커밋에서 수정하지 않음 | M1 게이트 차단 해소(2026-12-26, `M1-gate-report.md` M1 완료) | M2-01, M2-02, M2-04, M2-08 | #35 A안 수락으로 M2 확산의 M1 차단은 해소됐다. 프로덕션 승인 서버는 미구현 후속이며 픽스처 경계를 계약·보고서에 명시한다. M2-01 `clipboard.files` 보고서와 M2-E01 PRD-rest 12·13·14·17·19장은 2026-12-27 기준 완료·작성됐고, 남은 전제는 사용자 결정 대기 값·상표·스토어·외부 자격 증명이다. M2가 #35 GitHub 이슈를 닫지 않는다 |
 | [#33](https://github.com/acc0mplish/Rete/issues/33) M4 상품 토큰·화이트라벨 | 열림(M4 코어·어댑터·W3/W4/W14 기본 신원/모바일·web 배선 완료; 2026-12-26 결정 P1·P2·P3·P7·P8·P10 수락, 호스팅 발급 보류·로컬 발급 도구·수동/오프라인 배포, 테마 UI·브랜드 릴리스 잡·클라이언트 통합 잔여) | **직접 겹침**: 기본 신원+overlay·식별자 배선·업데이트 자산/브랜드 스키마·토큰 도메인 | M2-05, M2-06, M2-07, M2-09, M2-10 | 기본 환경은 `client/build-identity.json`(W3), 화이트라벨은 그 위 overlay다. M2-05가 #33의 `WhiteLabelConfig` 로더·스키마·`RETE_WHITE_LABEL_CONFIG` 경로와 W4/W14 `RETE_WHITE_LABEL_PLAN` 배선을 재사용·확장하고 `BASE_*` 중복 상수를 정리한다(별도 세 번째 원본을 만들지 않음). M2-06·M2-07·M2-09는 #33 테스트·스키마와 조정. #33은 호스팅 발급·테마 UI·브랜드별 릴리스 잡·클라이언트 통합으로 열린 상태 유지 |
-| [#37](https://github.com/acc0mplish/Rete/issues/37) M0-R3 errata 목록 | 열림 | M2 이관 추적: R3-M5의 "업데이트 자산명 프로필 ID(M2)" 전용 이슈는 M2-09(#50)로 배정 | M2-09([#50](https://github.com/acc0mplish/Rete/issues/50); 소유), M2-01([#42](https://github.com/acc0mplish/Rete/issues/42))·M2-08([#49](https://github.com/acc0mplish/Rete/issues/49))(M1 출하 0건 게이트 연결), M2-E01([#41](https://github.com/acc0mplish/Rete/issues/41))(기록) | M2-09로 R3-M5의 M2 항목을 닫을 수 있음. R3-M1·R3-M8·R3-M9 잔여는 #37 소유 유지. #37은 M2가 대신 닫지 않음 |
+| [#37](https://github.com/acc0mplish/Rete/issues/37) M0-R3 errata 목록 | 열림 | M2 이관 추적: R3-M5의 "업데이트 자산명 프로필 ID(M2)" 전용 이슈는 M2-09(#50)로 배정. R3-M8·R3-M9는 2026-12-27 M2-E01 확인 기준 미해소(정확한 상태는 `M2-decision-record.md` §8) | M2-09([#50](https://github.com/acc0mplish/Rete/issues/50); 소유), M2-01([#42](https://github.com/acc0mplish/Rete/issues/42))·M2-08([#49](https://github.com/acc0mplish/Rete/issues/49))(M1 출하 0건 게이트 연결), M2-E01([#41](https://github.com/acc0mplish/Rete/issues/41))(기록) | M2-09로 R3-M5의 M2 항목을 닫을 수 있음. R3-M1·R3-M8·R3-M9 잔여는 #37 소유 유지. R3-M8은 `PolicyResultInput` provenance 필드·PRD-3 번들 필드 전수 대조표 부재로 미해소, R3-M9는 역사 수치 유지로 미해소. #37은 M2가 대신 닫지 않음 |
 | [#39](https://github.com/acc0mplish/Rete/issues/39) 중국어 제거 병행 트랙 | 열림(소유자 Main, 별도 트랙; 2026-12-26 결정 P13: M2와 병렬·비차단) | **별도 트랙·M2 게이트 비차단**: UI·로케일 문자열 개명과 로케일 분리 순서만 조정 | M2-06([#47](https://github.com/acc0mplish/Rete/issues/47); 조정), M2-E01([#41](https://github.com/acc0mplish/Rete/issues/41); 기록) | zh 리소스·zh-CN 문서 이름도 전면 Rete 치환했고 로케일 모듈 분리는 #39 완료 후로 유지. zh 처리·로케일 분리 시점은 #39 소유 Main과 조정. #39 미완은 M2 게이트를 막지 않음 |
 | [#32](https://github.com/acc0mplish/Rete/issues/32) M1 정책 번들 | 닫힘 | M1 게이트·capability 계약 입력 | M2-01, M2-04 | 재사용, 변경 없음 |
 | [#34](https://github.com/acc0mplish/Rete/issues/34) M1 로컬 감사 저장 | 닫힘 | M2 감사 경로 이주·감사 기록·M2-03·M2-04 입력 | M2-01, M2-03, M2-04, M2-07 | 감사 코퍼스·저장 경로 이주 호환 검증 |
@@ -102,16 +102,18 @@ M2-05는 M2-02에 의존하지 않는다.
 | 웹 콘솔 Controller Web 표기 미확인 항목(`media.mic`·`media.camera`·`input.gamepad`·`app.remote`·`session.direct`)의 실제 동작 확인; 확인 전 PRD-1 7장 61종 표 불변 | PRD-rest 20장, `M2-decision-record.md` P9 | M2-E01, M2-02, M2-04 | **정책 수락(2026-12-26)**: 61종 표 유지, M2-04에서 검증(검증 전 표 변경 금지) |
 | 화이트라벨 지원 플랫폼 범위(데스크톱만 vs 모바일 포함) — W4/W14 Android/iOS/web plan 배선과 조정 | PRD-rest 20장, 부록 F, `M2-decision-record.md` P3 | M2-E01, M2-05, M2-08 (M4 #33 조정) | **수락(2026-12-26)**: 데스크톱 Windows·macOS·Linux `full`·`controller` 우선, 모바일 후속 |
 | M1 #35 scope 결정(A안 수락), M1 게이트 통과(`M1-gate-report.md` M1 완료) | PRD-rest 20장, PRD-3 15·16장, #35, `M2-decision-record.md` D35 | M2-01, M2-02, M2-04, M2-08 | **수락·M1 완료(2026-12-26)**: #35 A안 수락, `M1-gate-report.md` M1 완료(run `51929584049`·`165daa0`); 프로덕션 승인 서버는 별도 후속 |
-| PRD-rest 12·13·17·19장 내용, 프로필별 패키징 대상 플랫폼·포맷·설치 범위, 프로필 단계 M2 선언 | PRD-rest "큰 범주", PRD-1 7장 | M2-E01, M2-08, M2-11 | **대기(미작성)** |
-| 매니페스트 서명 필드 형식·서명 키 운용 | PRD-1 7장 소비자 없는 필드 표("스키마 필드 없음") | M2-03 | **대기(기술 errata 필요)** |
+| PRD-rest 12·13·14·17·19장 내용, 프로필별 패키징 대상 플랫폼·포맷·설치 범위, 패키지 아이콘·설치 문구, 프로필 단계 M2 선언 시점 | PRD-rest 12·13·14·17·19장, PRD-1 7장 | M2-E01, M2-08, M2-11 | **장 작성 완료(2026-12-27)**; 패키징 대상·아이콘/문구·프로필 단계 M2 선언 시점은 **대기**(`M2-decision-record.md` §7.4) |
+| 매니페스트 서명 필드 형식·서명 대상·검증 실패 처리·서명 키 운용 | PRD-1 7장 소비자 없는 필드 표("스키마 필드 없음") | M2-03 | **대기**(기술 errata 필요; `M2-decision-record.md` §7.4) |
+| 사용자 데이터 삭제 UX 문구·정책, 다운그레이드 시 읽기 전용/백업 후 초기화 선택이 필요한 모듈 | PRD-1 7장 `data_retention`·`migration` | M2-03 | **대기**(`M2-decision-record.md` §7.4) |
+| 서명 대상 프로필·플랫폼 범위 | PRD-3 16장 M2 게이트, M2-10 | M2-10 | **대기**(P3 데스크톱 우선과 정합 확인; `M2-decision-record.md` §7.4) |
 
-- 참고(비차단): 화이트라벨 빌드의 토큰 없는 브랜드 유지(P2), 판매 단위(P1 조직 우선), 브랜드 키 보관(P7 브랜드별 릴리스 시크릿·제작사 보관), 호스팅 발급 보류(P8 로컬 발급 도구·수동/오프라인 배포), T16(P10 조직 토큰+선택적 기기 바인딩 후속·엄격 요구 보류), T3(P11 5분 거부+세션 연속성 유지), N7(P12 M1·M2 범위 밖)은 2026-12-26 수락됐다(`M2-decision-record.md`). M2 기본판 게이트를 막는 것은 상표·스토어 확인 증거, 외부 Apple 자격 증명, M2-E01 잔여 PRD·errata다. M2-08 프로필 패키징이 브랜드 설정을 얹을 수 있는지 범위 확인은 M4 #33과 조정한다.
+- 참고(비차단): 화이트라벨 빌드의 토큰 없는 브랜드 유지(P2), 판매 단위(P1 조직 우선), 브랜드 키 보관(P7 브랜드별 릴리스 시크릿·제작사 보관), 호스팅 발급 보류(P8 로컬 발급 도구·수동·오프라인 배포), T16(P10 조직 토큰+선택적 기기 바인딩 후속·엄격 요구 보류), T3(P11 5분 거부+세션 연속성 유지), N7(P12 M1·M2 범위 밖)은 2026-12-26 수락됐다(`M2-decision-record.md`). M2-E01 PRD-rest 12·13·14·17·19장·결정 추적표는 2026-12-27 작성됐고, M2 기본판 게이트·완료를 막는 것은 `M2-decision-record.md` §7.4의 사용자 결정 대기 값, 상표·스토어 확인 증거, 외부 Apple 자격 증명이다. M2-08 프로필 패키징이 브랜드 설정을 얹을 수 있는지 범위 확인은 M4 #33과 조정한다.
 
 ## 6. 분해 중 발견한 gaps
 
-1. **M1 게이트 완료·#35 A안 수락(2026-12-26)**: `docs/prd/M1-gate-report.md`(2026-12-26, 최신 CI 스냅샷 `165daa0`, run `51929584049` green)의 최종 판정은 **M1 완료**다(PRD-3 15장 수용 기준 전부 + agent/controller 빌드 검사 0건 + #35 A안 수락 + lifecycle hook seed 결정 A 수락). `docs/prd/M1-approval-org-server-decision.md` A안(설정된 외부 endpoint + `ApprovalTransport` + fixture; 프로덕션 서버·HTTP binding은 M1 범위 밖 별도 후속)과 `docs/prd/M2-decision-record.md`(D35·D7·P1-P13)가 결정을 기록했다. 남은 M2 진입 전제는 M2-01 `clipboard.files` 검증 보고서(미착수)와 M2-E01 PRD-rest 12·13·17·19장·잔여 errata, 상표·스토어 확인·외부 Apple 자격 증명이다. lifecycle 61종 seed `lifecycle_hooks`는 결정에 따라 빈 목록이며 프로덕션 invocation 0건으로 M2-03 입력이다.
+1. **M1 게이트 완료·#35 A안 수락(2026-12-26)**: `docs/prd/M1-gate-report.md`(2026-12-26, 최신 CI 스냅샷 `165daa0`, run `51929584049` green)의 최종 판정은 **M1 완료**다(PRD-3 15장 수용 기준 전부 + agent/controller 빌드 검사 0건 + #35 A안 수락 + lifecycle hook seed 결정 A 수락). `docs/prd/M1-approval-org-server-decision.md` A안(설정된 외부 endpoint + `ApprovalTransport` + fixture; 프로덕션 서버·HTTP binding은 M1 범위 밖 별도 후속)과 `docs/prd/M2-decision-record.md`(D35·D7·P1-P13)가 결정을 기록했다. M2-01 `clipboard.files` 검증 보고서(`M2-01-clipboard-files-report.md`, 2026-12-26)와 M2-E01 PRD-rest 12·13·14·17·19장·결정 추적표(2026-12-27)는 작성·완료됐다. 남은 M2 진입·완료 전제는 `M2-decision-record.md` §7.4의 사용자 결정 대기 값, 상표·스토어 확인, 외부 Apple 자격 증명이다. lifecycle 61종 seed `lifecycle_hooks`는 결정에 따라 빈 목록이며 프로덕션 invocation 0건으로 M2-03 입력이다.
 2. **M1 출하 0건 게이트 전용 이슈 미배정**: `M0-issue-map.md` 지연·연기 추적에 "출하 0건 게이트(M1): 전용 이관 이슈 미배정"이 남아 있다. M2 게이트는 controller/agent/test 산출물 0건을 다시 요구하므로 M2-08이 M2 강도 집행을 맡고 M2-01이 M1 증거를 연결하되, M1 소유자와 소유 경계를 확인해야 한다.
-3. **PRD-rest 12·13·14·17·19장 미작성**: "해당 단계에서 작성" 상태로 남아 있어 M2 프로필 패키징·릴리스 CI·테스트 전략·수용 기준의 원문이 없다. M2-E01이 선행 작성·결정 기록을 소유한다.
+3. **PRD-rest 12·13·14·17·19장 작성 완료(2026-12-27)**: M2-E01이 PRD-3 16장·M2-issues·기존 결정을 참조해 M2 범위 최소 내용을 작성했다(12장 제품·패키징, 13장 빌드·CI·프로필 단계 M2 동기화 규칙, 14장 PRD-1 7장 61종 표 참조, 17장 테스트 전략, 19장 M2 수용 기준). 미확정 제품·패키징·CI·수용 기준 값은 `M2-decision-record.md` §7.4에 값 없이 남아 있으며, 원문을 복제하지 않고 참조한다.
 4. **부록 E·F·20장 결정 수락(2026-12-26); 구현·외부 증거 잔여**: 번들 ID/applicationId(D1), 서버 DB(D2), 감사 로그 경로(D3), 내부 식별자 노출(D4), 빌드 서명 속성(D5), 업데이트 자산(D6), 서명 인증서·스토어 계정 주체(P4/P5), Controller Web 정책(P9), 화이트라벨 지원 플랫폼(P3)은 `M2-decision-record.md`에 수락됐다. 남은 것은 구현·검증(각 M2 이슈)과 상표·스토어 확인 증거(사용자 소유, 미제출), 외부 Apple 자격 증명, 매니페스트 서명 필드·키 운용 errata다. 아직 수락되지 않은 값은 창작하지 않는다.
 5. **업데이트 자산명 프로필 ID 부분 집행·결정 D6 수락**: cafea74 이후 `b815a9f`가 `client/build-identity.json` 템플릿 `Rete_{version}_{profile}_{target}`와 데스크톱 `full`/`controller`/`agent` 프로필, 모바일 기본 `full`, `release.yml` `full` 프로필 게시, `sign-update.mjs` Rete-only 매니페스트(`Rete-update.json`, `rete-update-v1`), `full` 업데이트 자산은 `Rete_{version}_full_{target}`, `controller`/`agent`는 자기 프로필 자산만 선택한다. 2026-12-26 결정 D6은 canonical 템플릿을 수락했고 2026-12-27 전면 Rete 자산·매니페스트로 집행했다. 남은 것은 릴리스 산출물·기존 모바일 런타임 템플릿·M4 화이트라벨 템플릿 정합 검증이며 M2-09가 소유한다.
 6. **프로필 패키징 파이프라인 부재**: `release.yml`은 full 단일 빌드만 산출하고 프로필별 설치 패키지·프로필 교체 자산/서비스 수명주기·프로필 단계 M2 선언이 없다. M0-17 19셀 중 13셀은 유예 상태이며 controller/agent 데스크톱 6셀은 아직 게이트 강도가 아니다. M2-08이 패키징·0건 강제·단계 동기화를 담당한다.
@@ -129,14 +131,14 @@ M2-05는 M2-02에 의존하지 않는다.
 
 상세 원문은 `M2-issues.md` 2장이다. Epic [#40](https://github.com/acc0mplish/Rete/issues/40)과 마일스톤 `M2 확산`에 다음 체크리스트를 요약해 링크했다.
 
-- [ ] 진입 전제: `M1-gate-report.md` M1 완료 판정(2026-12-26; 15장 파일럿 + agent/controller 0건), #35 A안 수락, lifecycle 결정 A, `clipboard.files` 같은 틀 검증(미착수), M2-E01 결정 기록(`M2-decision-record.md` 완료·잔여 PRD/errata)
+- [x] 진입 전제: `M1-gate-report.md` M1 완료 판정(2026-12-26; 15장 파일럿 + agent/controller 0건), #35 A안 수락, lifecycle 결정 A, `clipboard.files` 같은 틀 검증(M2-01 완료 2026-12-26), M2-E01 PRD-rest 12·13·14·17·19장·결정 추적표(2026-12-27; 사용자 결정 대기 값은 §7.4)
 - [ ] M2 게이트 ① 산출물 검사 0건(controller/agent/테스트 빌드) — M2-08
 - [ ] M2 게이트 ② capability 계약 테스트 — M2-04
 - [ ] M2 게이트 ③ 리브랜딩 데이터 마이그레이션 검증 — M2-07
 - [ ] M2 게이트 ④ macOS 공증·iOS 서명 완료 — M2-10
 - [ ] M2 게이트 ⑤ 식별자 단일 출처 검사(리브랜딩 전제) — M2-05, 개명 후 M2-06
 - [ ] 범위 완료: 기존 Optional 20종 등록(M2-02), M2 소비자 필드(M2-03), 개명 게이트·상표/스토어(M2-06), 프로필 패키징(M2-08), 업데이트 자산 프로필 ID(M2-09), M2-E01 문서·결정, M2-11 게이트 보고서
-- [ ] 결정 대기 0건(또는 미해소 시 게이트 보류·차단 명시): 부록 E/F·20장·동결/파생 도메인·#35는 2026-12-26 수락(`M2-decision-record.md`); 남은 차단은 상표·스토어 확인 증거, 외부 Apple 자격 증명, M2-E01 PRD-rest 12·13·17·19장·매니페스트 서명 errata
+- [ ] 결정 대기 0건(또는 미해소 시 게이트 보류·차단 명시): 부록 E/F·20장·동결/파생 도메인·#35는 2026-12-26 수락(`M2-decision-record.md`); M2-E01 PRD-rest 12·13·14·17·19장·결정 추적표는 2026-12-27 작성. 남은 차단은 `M2-decision-record.md` §7.4의 사용자 결정 대기 값(패키징 대상, 프로필 단계 M2 선언 시점, 매니페스트 서명 형식·키 운용 등), 상표·스토어 확인 증거, 외부 Apple 자격 증명
 - [ ] 공통 검증 명령 묶음 통과(최종 커밋 기준): v5 FAIL 0/WARN 0, appendices PASS, inventory --check(clean checkout: `cd client && npm ci --no-audit --no-fund && node scripts/build-riv-web.mjs` 선행; CI gates/python-tests가 실행), manifest/profile matrix drift 0, 19셀+0건, store permissions, string guard/critical baseline, `python3 scripts/ci/check_identity_single_source.py --check --root .` unexpected 0건·`python3 scripts/ci/test_identity_single_source.py` 통과, `python3 scripts/ci/run_gates.py --baseline-ref main --out-dir ci-artifacts/gates` 전 게이트, `cargo test --workspace`, `client npm test`, sign-update tests, Android `cd android && ./gradlew testDebugUnitTest -Prete.abis=x86_64`, iOS `cd ios && xcodegen generate && xcodebuild -project Rete.xcodeproj -scheme Rete -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' test`, 릴리스 서명 CI run
 - [ ] `python3 scripts/ci/check_rename_readiness.py --check` preflight 보고 오류 0(동결 목록·결정 마커 포함; 2026-12-26 결정 반영 후 unresolved 0; CI 게이트 아님), `python3 scripts/ci/test_rename_readiness.py` 통과
 

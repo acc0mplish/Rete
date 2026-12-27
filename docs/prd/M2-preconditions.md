@@ -561,7 +561,9 @@ verification remains pending.
 - R3-M5: profile-ID asset naming for M2 is owned by M2-09 (#50) in this
   inventory and was registered 2026-12-26 under Epic #40. R3-M6 dependency edges
   are recorded as 0 remaining; R3-M7 sequential merge constraint remains
-  recorded in M0-issues 3장.
+  recorded in M0-issues 3장. R3-M8 (PolicyResultInput provenance / PRD-3
+  frozen-table comparison) and R3-M9 (historical estimate re-estimation) remain
+  unresolved under #37; exact status is in `M2-decision-record.md` §8.
 - M4 white-label schema validation is tied to current base identifiers
   (`app.rete.client`, `app.rete.android`, `rete`, `Rete`,
   `rete-virtual-display`); `white_label.rs` `BASE_*` constants duplicate

@@ -149,8 +149,6 @@ for m in re.finditer(r"PRD-3\s*(\d+)장", prd1):
         fail(f"PRD-3 {ch}장 미실재")
 for m in re.finditer(r"PRD-rest(?:-categories\.md)?\s*(\d+)장", prd1):
     ch = m.group(1)
-    if ch in {"12", "13", "14", "17", "19"}:
-        continue  # 해당 단계에서 작성
     if not re.search(rf"^## {ch}장\.", prdrest, re.M):
         fail(f"PRD-rest {ch}장 미실재")
 for m in re.finditer(r"PRD-rest(?:-categories\.md)?\s*부록 ([A-Z])", prd1):
@@ -190,7 +188,7 @@ for line in ct_lines[2:]:
         for a in group.split("·"):
             app_map.setdefault(a, set()).add(fname)
 
-PLACEHOLDER_CHAPTERS = {12, 13, 14, 17, 19}
+PLACEHOLDER_CHAPTERS = set()  # 12/13/14/17/19 written 2026-12-27; A/B remain placeholders
 bare_chapter_refs = 0
 bare_appendix_refs = 0
 inventory_refs = 0
