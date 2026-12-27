@@ -11,6 +11,9 @@ import { extensionResolution, oriented, validVirtualLayout } from "../src/lib/co
 import { renderPlan } from "../src/lib/enhance.ts";
 import { fitSize, stricter, viewMaxShort } from "../src/lib/fit.ts";
 import * as media from "../src/lib/media.ts";
+import {
+  applyWindowPlacement, captureWindowPlacement, monitorLayoutKey, readMonitorLayout, resolveMonitorLayout, resolveMonitorSelection,
+} from "../src/lib/monitor-layout.ts";
 import { hitTest, layoutTiles, placeDisplays } from "../src/lib/screens.ts";
 import { RemoteInput } from "../src/lib/input.ts";
 import { LocalCursor } from "../src/lib/cursor.ts";
@@ -62,6 +65,7 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboa
   const storeState: any = { enhance: "off", ...decoderSupport(["h264", "h265"], []), softwareCursor: false, playRemoteSound: true };
   const sandbox: any = { console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt, ApplicationWindow, oriented, extensionResolution,
     validVirtualLayout,
+    applyWindowPlacement, captureWindowPlacement, monitorLayoutKey, readMonitorLayout, resolveMonitorLayout, resolveMonitorSelection,
     t: (key: string) => key,
     watchLocalScreen(cb: typeof screenChanged) {
       screenChanged = cb;

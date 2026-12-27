@@ -162,6 +162,9 @@ export function SessionView({ s }: { s: RemoteSession }) {
     }
   }, [s.viewOnly]);
   const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => {
+    if (s.monitorLayoutWarning) setToast("일부 분리 창을 열거나 저장된 위치로 이동할 수 없었습니다.");
+  }, [s, s.monitorLayoutWarning]);
   const filesModule = useRef<ClipboardFilesEntry | null>(null);
   useEffect(() => {
     let live = true;
@@ -398,7 +401,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
               )}
             </div>
           )}
-          {!s.extension && s.displays.length > 1 && (
+          {!s.extension && (s.displays.length > 1 || (s.canStoreMonitorLayout && live && s.displays.length > 0)) && (
             <div className="menu-anchor">
               <button className="tb-btn" aria-expanded={menu === "display"} onClick={() => toggleMenu("display")} title={t("session.switchDisplay")}>
                 <IconMonitor size={17} />
@@ -480,6 +483,38 @@ export function SessionView({ s }: { s: RemoteSession }) {
                         />
                       </label>
                       <div className="dd-foot muted small">{t("session.popOutHint")}</div>
+                    </>
+                  )}
+                  {live && s.canStoreMonitorLayout && (
+                    <>
+                      <div className="dd-sep" />
+                      <button type="button" className="dd-item" onClick={() => {
+                        closeMenu();
+                        void s.saveMonitorLayout().then((result) => setToast(
+                          result === "saved" ? "모니터 배치를 저장했습니다."
+                            : result === "partial" ? "모니터 배치를 저장했습니다. 일부 창 위치는 저장할 수 없었습니다."
+                            : "모니터 배치를 저장할 수 없습니다.",
+                        ));
+                      }}>
+                        모니터 배치 저장
+                      </button>
+                      {s.hasMonitorLayout && (
+                        <>
+                          <button type="button" className="dd-item" onClick={() => {
+                            setMenu(null);
+                            s.restoreMonitorLayout();
+                          }}>
+                            저장한 모니터 배치 복원
+                          </button>
+                          <button type="button" className="dd-item" onClick={() => {
+                            closeMenu();
+                            setToast(s.resetMonitorLayout()
+                              ? "모니터 배치를 초기화했습니다." : "모니터 배치를 초기화할 수 없습니다.");
+                          }}>
+                            모니터 배치 초기화
+                          </button>
+                        </>
+                      )}
                     </>
                   )}
                 </Dropdown>

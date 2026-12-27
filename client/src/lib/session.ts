@@ -80,6 +80,10 @@ import { fitSize, viewMaxShort } from "./fit";
 import { renderPlan, type Area } from "./enhance";
 import { hitTest, layoutTiles, placeDisplays, type Rect } from "./screens";
 import { Popout } from "./popout";
+import {
+  applyWindowPlacement, captureWindowPlacement, monitorLayoutKey, readMonitorLayout, resolveMonitorLayout, resolveMonitorSelection,
+  type MonitorLayout, type WindowPlacement,
+} from "./monitor-layout";
 import type { ApplicationWindow } from "./application-window";
 import { ViewScroll } from "./scroll-style";
 
@@ -198,6 +202,10 @@ export class RemoteSession implements GamepadTarget {
   maxStreams = 1;
   /** 同时看对方所有的显示器（用户开关，默认只看一个） */
   allDisplays = false;
+  private monitorLayout: MonitorLayout | null = null;
+  private layoutRestorePending = false;
+  private layoutRevision = 0;
+  monitorLayoutWarning = false;
   hostCodecs?: Codec[];
   /** 对方报告的平台（hello 之前为 null，这时按 hostOs 猜） */
   hostPlatform: Platform | null = null;
@@ -446,6 +454,22 @@ export class RemoteSession implements GamepadTarget {
         this.zoom = saved.viewStyle?.mode === "native" ? saved.viewStyle.percent / 100 : 1;
         this.virtualDisplayChoice = saved.virtualDisplay ?? null;
         if (saved.virtualLayout && validVirtualLayout(saved.virtualLayout)) this.virtualLayoutChoice = saved.virtualLayout;
+      }
+    }
+    if (this.canStoreMonitorLayout) {
+      try {
+        const storage = globalThis.localStorage;
+        if (storage) this.monitorLayout = readMonitorLayout(storage, monitorLayoutKey(this.server, this.code));
+      } catch {
+        // Storage may be disabled by the WebView or browser.
+      }
+      if (this.monitorLayout) {
+        const { mode, zoom, selected, all } = this.monitorLayout;
+        this.scaleMode = mode;
+        this.zoom = mode === "native" ? Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom)) : 1;
+        this.wantName = selected;
+        this.allDisplays = all;
+        this.layoutRestorePending = api.kind === "desktop";
       }
     }
     this.pairing = pairing ?? null;
@@ -729,6 +753,7 @@ export class RemoteSession implements GamepadTarget {
     }
     // 看哪几个显示器：对方按握手里的开始（空的是主显示器）。Hello 先到了的话，现在想看的可能已经不一样了
     if (view.length) this.sentView = view;
+    this.restorePendingMonitorWindows();
     this.updateView(true);
     // 对方已经按握手里说的开始（或者没有开始）发声音；连接期间变了（例如切换了标签）再告诉对方
     this.audioOn = audio;
@@ -1277,7 +1302,7 @@ export class RemoteSession implements GamepadTarget {
     this.hostEl = null;
   }
 
-  setScaleMode(m: ScaleMode, zoom = 1) {
+  setScaleMode(m: ScaleMode, zoom = 1, persist = true) {
     const nextZoom = m === "native" && Number.isFinite(zoom) ? Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom)) : 1;
     if (this.scaleMode === m && this.zoom === nextZoom) return;
     const host = this.hostEl;
@@ -1302,7 +1327,7 @@ export class RemoteSession implements GamepadTarget {
       host.scrollLeft += after.left + focus.x * after.width - (beforeHost.left + beforeHost.width / 2);
       host.scrollTop += after.top + focus.y * after.height - (beforeHost.top + beforeHost.height / 2);
     }
-    if (this.mode === "desktop" || this.viewOnly) {
+    if (persist && (this.mode === "desktop" || this.viewOnly)) {
       this.onDisplaySettingsChange?.({
         viewStyle: m === "fit" ? null : m === "localFit" ? { mode: m } : { mode: m, percent: nextZoom * 100 },
       });
@@ -1586,7 +1611,17 @@ export class RemoteSession implements GamepadTarget {
     for (const name of [...this.popouts.keys()]) {
       if (this.maxStreams < 2 || (displays.length > 0 && !displays.some((d) => d.name === name))) this.dropPopout(name);
     }
+    if (displays.length && !this.extension) {
+      const detached = new Set([...this.popouts.keys(), ...this.opening.keys()]);
+      const { selected, allDetached } = resolveMonitorSelection(this.wantName, displays, detached);
+      this.wantName = selected;
+      if (allDetached && selected !== null) {
+        this.opening.get(selected)?.close();
+        this.dropPopout(selected);
+      }
+    }
     this.placeCanvases(this.shown);
+    this.restorePendingMonitorWindows();
   }
 
   /** 一路画面的新 canvas，放进 `home`（null = 主窗口）的画面里，还没交给 Worker */
@@ -1608,7 +1643,11 @@ export class RemoteSession implements GamepadTarget {
   private placeCanvases(displays: number[], replace = false) {
     if (this.application && this.appFirstSeq === undefined) return;
     const n = Math.min(displays.length, MAX_STREAMS);
-    if (!this.application && n > 0 && displays.slice(0, n).every((d) => this.homeOf(d))) this.dropPopout(this.displays[displays[0]].name);
+    // The host may still report only detached streams while the new main stream is pending.
+    if (!this.application && n > 0 && displays.slice(0, n).every((d) => this.homeOf(d))
+      && this.wanted().every((d) => this.homeOf(d))) {
+      this.dropPopout(this.displays[displays[0]].name);
+    }
     for (let i = 0; i < n; i++) {
       const home = this.homeOf(displays[i]);
       if (!replace && this.canvases[i] && this.canvasHome[i] === home) continue;
@@ -1659,7 +1698,8 @@ export class RemoteSession implements GamepadTarget {
     const n = this.displays.length;
     if (!n) return [];
     let first = this.displays.findIndex((d) => d.name === this.wantName);
-    if (first < 0) first = this.currentDisplay < n ? this.currentDisplay : 0;
+    if (first < 0 && this.monitorLayout) first = this.displays.findIndex((d) => d.primary);
+    if (first < 0) first = this.currentDisplay >= 0 && this.currentDisplay < n ? this.currentDisplay : 0;
     const limit = Math.min(this.maxStreams, MAX_STREAMS);
     if (limit < 2) return [first];
     const popped = (i: number) => this.popouts.has(this.displays[i].name);
@@ -1762,6 +1802,7 @@ export class RemoteSession implements GamepadTarget {
     if (this.foreground === v) return;
     this.foreground = v;
     if (!v) this.stopUsbVideo();
+    else this.restorePendingMonitorWindows();
     if (this.virtualDisplayChoice?.follow) this.syncVirtualDisplay();
     this.syncAudio();
     this.syncMic();
@@ -2206,6 +2247,113 @@ export class RemoteSession implements GamepadTarget {
     this.emit();
   }
 
+  get canStoreMonitorLayout(): boolean {
+    return !this.application && !this.extension;
+  }
+
+  get hasMonitorLayout(): boolean {
+    return this.monitorLayout !== null;
+  }
+
+  async saveMonitorLayout(): Promise<"saved" | "partial" | "failed"> {
+    const selected = this.displays[this.wanted()[0]]?.name;
+    if (!this.canStoreMonitorLayout || this.state !== "live" || !selected || this.opening.size) return "failed";
+    const revision = ++this.layoutRevision;
+    const { allDisplays: all, scaleMode: mode, zoom } = this;
+    const windows = await Promise.all([...this.popouts.values()].map(async ({ name, popout }) => ({
+      display: name,
+      placement: popout.fullscreen || popout.hidden ? null
+        : await captureWindowPlacement(popout, api.kind === "desktop").catch(() => null),
+    })));
+    if (this.disposed || revision !== this.layoutRevision || this.state !== "live"
+      || windows.length !== this.popouts.size || windows.some((w) => !this.popouts.has(w.display))) return "failed";
+    const layout = { selected, all, mode, zoom, windows };
+    try {
+      globalThis.localStorage.setItem(monitorLayoutKey(this.server, this.code), JSON.stringify(layout));
+    } catch {
+      return "failed";
+    }
+    this.monitorLayout = layout;
+    this.layoutRestorePending = false;
+    this.monitorLayoutWarning = false;
+    this.emit();
+    return windows.some((w) => !w.placement) ? "partial" : "saved";
+  }
+
+  private restorePendingMonitorWindows() {
+    if (this.layoutRestorePending && this.foreground && this.state === "live"
+      && this.sid !== null && this.displays.length) {
+      this.restoreMonitorLayout();
+    }
+  }
+
+  restoreMonitorLayout() {
+    const layout = this.monitorLayout;
+    if (!layout || !this.canStoreMonitorLayout || this.disposed || this.state !== "live" || !this.displays.length) return;
+    this.layoutRestorePending = false;
+    this.monitorLayoutWarning = false;
+    const revision = ++this.layoutRevision;
+    const { selected, windows } = resolveMonitorLayout(layout, this.displays, Math.min(this.maxStreams, MAX_STREAMS));
+    const retained = new Set(windows.map((w) => w.display));
+    for (const popout of [...this.opening.values()]) popout.close();
+    for (const name of [...this.popouts.keys()]) if (!retained.has(name)) this.dropPopout(name);
+
+    this.releaseAll();
+    // Reserve a main display while canPopOut checks each window, even when the selection is detached.
+    this.wantName = selected && retained.has(selected)
+      ? this.displays.find((d) => !retained.has(d.name))?.name ?? selected
+      : selected;
+    this.allDisplays = false;
+    for (const { display, placement } of windows) {
+      const existing = this.popouts.get(display)?.popout;
+      if (existing) {
+        this.restoreMonitorWindow(existing, placement, revision);
+        continue;
+      }
+      const index = this.displays.findIndex((d) => d.name === display);
+      if (!this.popOut(index, { placement, revision })) this.monitorLayoutWarning = true;
+    }
+    this.wantName = selected;
+    this.allDisplays = layout.all;
+    this.setScaleMode(layout.mode, layout.zoom, false);
+    this.popoutsChanged();
+  }
+
+  resetMonitorLayout(): boolean {
+    if (!this.canStoreMonitorLayout || this.disposed) return false;
+    try {
+      globalThis.localStorage.removeItem(monitorLayoutKey(this.server, this.code));
+    } catch {
+      return false;
+    }
+    ++this.layoutRevision;
+    this.monitorLayout = null;
+    this.layoutRestorePending = false;
+    this.monitorLayoutWarning = false;
+    for (const popout of [...this.opening.values()]) popout.close();
+    for (const name of [...this.popouts.keys()]) this.dropPopout(name);
+    this.releaseAll();
+    this.wantName = (this.displays.find((d) => d.primary) ?? this.displays[0])?.name ?? null;
+    this.allDisplays = false;
+    this.setScaleMode("fit", 1, false);
+    this.onDisplaySettingsChange?.({ viewStyle: null });
+    this.popoutsChanged();
+    return true;
+  }
+
+  private restoreMonitorWindow(popout: Popout, placement: WindowPlacement | null, revision: number) {
+    const active = () => !this.disposed && !popout.closed && this.layoutRevision === revision;
+    const failed = () => {
+      if (!active()) return;
+      this.monitorLayoutWarning = true;
+      this.emit();
+    };
+    if (!placement || popout.fullscreen || popout.hidden) return failed();
+    void applyWindowPlacement(popout, placement, api.kind === "desktop", active).then((applied) => {
+      if (!applied) failed();
+    }, failed);
+  }
+
   // ───────────────────────── 单窗口会话 ─────────────────────────
 
   get appInteractive(): boolean {
@@ -2329,7 +2477,7 @@ export class RemoteSession implements GamepadTarget {
    * 把第 index 个显示器放到单独的窗口里（要在点击里调用：浏览器只在用户操作里让开新窗口）。
    * 窗口准备好了才把画面换过去；打不开（例如浏览器拦住了）时返回 false
    */
-  popOut(index: number): boolean {
+  popOut(index: number, restore?: { placement: WindowPlacement | null; revision: number }): boolean {
     if (!this.canPopOut(index)) return false;
     const name = this.displays[index].name;
     const popout = Popout.open(this.appWindow?.title || this.hostName || this.code, this.appWindow ?? undefined);
@@ -2339,13 +2487,17 @@ export class RemoteSession implements GamepadTarget {
       if (this.opening.get(name) === popout) {
         this.opening.delete(name);
         if (this.application) this.appPopupBlocked = true;
+        if (restore && restore.revision === this.layoutRevision && !this.disposed) this.monitorLayoutWarning = true;
       }
       this.emit();
     };
     popout.onReady = () => {
       this.opening.delete(name);
       if (this.disposed || this.popouts.has(name) || !this.displays.some((d) => d.name === name)) popout.close();
-      else this.attachPopout(name, popout);
+      else {
+        this.attachPopout(name, popout);
+        if (restore) this.restoreMonitorWindow(popout, restore.placement, restore.revision);
+      }
     };
     this.emit();
     return true;
