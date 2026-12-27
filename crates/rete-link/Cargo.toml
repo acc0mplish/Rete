@@ -104,3 +104,9 @@ required-features = ["client"]
 name = "standalone"
 path = "tests/standalone.rs"
 required-features = ["client"]
+
+# M2-04 capability contract tests use the client-only secure session types.
+[[test]]
+name = "capability_contract"
+path = "tests/capability_contract.rs"
+required-features = ["client"]
