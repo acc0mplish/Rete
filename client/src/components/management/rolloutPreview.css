@@ -1,0 +1,21 @@
+.rm-rollout-preview,
+.rm-rollout-panel,
+.rm-rollout-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+}
+
+.rm-rollout-panel {
+  border-block-start: 1px solid var(--klic-component-input-border-default);
+  padding-block-start: var(--klic-component-field-spacing-internal);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.rm-rollout-groups li {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+}

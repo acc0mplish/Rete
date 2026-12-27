@@ -5,6 +5,7 @@ import type {
   DeviceRow, Inventory, InventoryError, ScopeRevision,
 } from "./contracts.ts";
 import { PlatformChecks } from "./PlatformChecks.tsx";
+import { RolloutPreview } from "./RolloutPreview.tsx";
 import { checkReasons, filterPreflight, type CheckReason } from "./preflightTriage.ts";
 import {
   matchesPreflightVersion, PreflightTime, PreflightVersionFilters, PreflightVersionRow,
@@ -100,6 +101,7 @@ export function BulkPreflightResults({ page }: { page: BulkPreflightPage }) {
       <p>현장 조치 이유별 대수 (전체 결과 기준, 중복 집계) · {reasons.map(key => `${REASON_LABELS[key]} ${reasonCounts.get(key) ?? 0}대`).join(" · ")}</p>
     </div>
     <p>공간 충족은 설치 공간 기준만 충족한 상태입니다. 배포 적합성과 실제 접속 가능 여부는 별도로 확인하세요.</p>
+    {hasVersionEvidence && <RolloutPreview page={page} />}
     <label>점검 상태 필터
       <select data-testid="bulk-preflight-filter" value={filter} onChange={event => setFilter(event.target.value as Filter)}>
         <option value="all">전체</option>
