@@ -28,7 +28,7 @@ function parseQuery(params, teamIds) {
         !Number.isSafeInteger(generation) || generation < 1 || String(generation) !== rawGeneration))) {
     fail(400, 'invalid-query')
   }
-  if (team !== null && (device !== null || (team !== '*' && team !== '~' && !teamIds.has(team)))) {
+  if (team !== null && team !== '*' && team !== '~' && !teamIds.has(team)) {
     fail(400, 'invalid-query')
   }
   return { role, siteId, member, cursor: query.get('cursor') ?? null, device, generation, team }

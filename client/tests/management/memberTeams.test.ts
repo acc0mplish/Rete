@@ -56,7 +56,45 @@ test("team filter and rows render duplicate names with IDs, and distinguish no m
   assert.match(row(["a", "b"]), /data-testid="member-teams-row".*운영<\/bdi> \(<bdi>a<\/bdi>\).*운영<\/bdi> \(<bdi>b<\/bdi>\)/);
   assert.match(row([]), /data-testid="member-teams-row">팀 미소속/);
   assert.doesNotMatch(row(), /member-teams-row/);
-  assert.doesNotMatch(row(["a"], true), /member-teams-row/);
+  assert.match(row(["a", "b"], true), /근거 · 전체 사업장 열람.*member-teams-row.*<bdi>a<\/bdi>.*<bdi>b<\/bdi>/);
+  assert.match(row([], true), /근거 · 전체 사업장 열람.*member-teams-row">팀 미소속/);
+  assert.doesNotMatch(row(undefined, true), /member-teams-row/);
+});
+
+test("device team reads keep the target fixed and reject stale or out-of-scope results", async () => {
+  const target = { device: "device", generation: 2, siteId: "site" };
+  const deviceSession = { ...session, scope: { ...session.scope, sites: [
+    { id: target.siteId, label: "사업장" }, { id: "other", label: "다른 사업장" },
+  ] } };
+  const viewer: MemberScopeItem = { id: "viewer", label: "조회자", role: "viewer", siteIds: [target.siteId] };
+  const devicePage: MemberScopePage = {
+    ...legacyPage, ...target, counts: { admin: 0, viewer: 1 }, items: [viewer],
+  };
+  const selectedPage: MemberScopePage = { ...devicePage, team: "a", teams, items: [{ ...viewer, teamIds: ["a", "b"] }] };
+  const read = (data: MemberScopePage, team?: string, controller = new AbortController()) => scopes.readMemberScopes({
+    session: deviceSession,
+    onAccessError: () => assert.fail("unexpected access error"),
+    deviceReaders: { target, onRefreshDetail: () => assert.fail("unexpected refresh") },
+    inventory: { listMemberScopes: async query => {
+      assert.deepEqual(query, { ...filters, ...target, cursor: null, ...(team === undefined ? {} : { team }) });
+      return { ok: true, data };
+    } },
+  }, team === undefined ? filters : { ...filters, team }, [null], controller.signal);
+
+  assert.equal((await read(devicePage)).ok, true);
+  assert.equal((await read(selectedPage, "a")).ok, true);
+  assert.equal((await read({ ...selectedPage, team: "*" }, "*")).ok, true);
+  assert.equal((await read({ ...selectedPage, team: "~", items: [{ ...viewer, teamIds: [] }] }, "~")).ok, true);
+  assert.equal((await read(selectedPage)).ok, false);
+  assert.equal((await read(devicePage, "a")).ok, false);
+  assert.equal((await read({ ...selectedPage, device: "previous" }, "a")).ok, false);
+  assert.equal((await read({ ...selectedPage, generation: 1 }, "a")).ok, false);
+  assert.equal((await read({ ...selectedPage, siteId: "other" }, "a")).ok, false);
+  assert.equal((await read({ ...selectedPage, items: [{ ...viewer, siteIds: ["site", "other"], teamIds: ["a"] }] }, "a")).ok, false);
+  const controller = new AbortController();
+  const pending = read(selectedPage, "a", controller);
+  controller.abort();
+  assert.equal((await pending).ok, false);
 });
 
 test("team requests require matching response metadata and membership before rendering", async () => {

@@ -14,21 +14,59 @@ const page = {
   counts: { admin: 0, viewer: 1 }, items: [row], nextCursor: null, team: query.team,
   teams: [{ id: "123", label: "지원" }, { id: "Z", label: "지원" }, { id: "a", label: "빈 팀" }],
 } satisfies MemberScopePage;
+const binding = { device: "device", generation: 1 };
+const deviceQuery = { ...query, ...binding };
+const devicePage = { ...page, ...binding };
 
-test("member team query encodes selectors and rejects malformed or device-bound filters", () => {
+test("member team query encodes selectors with or without a valid device binding", () => {
   for (const team of ["*", "~", "123"]) {
     const path = memberScopesPath({ ...base, team });
     assert.ok(path);
     assert.deepEqual(Object.fromEntries(new URLSearchParams(path.split("?")[1])), {
       role: base.role, site: base.siteId, member: base.member, team,
     });
+    const devicePath = memberScopesPath({ ...deviceQuery, team });
+    assert.ok(devicePath);
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(devicePath.split("?")[1])), {
+      role: base.role, site: base.siteId, member: base.member, team,
+      device: binding.device, generation: String(binding.generation),
+    });
   }
   for (const team of [123, null, [], "", " ", "a&role=admin", "Z\n", "a".repeat(65)]) {
     assert.equal(memberScopesPath({ ...base, team } as MemberScopeQuery), null);
   }
-  assert.equal(memberScopesPath({ ...query, device: "device", generation: 1 }), null);
   assert.equal(memberScopesPath({ ...query, generation: 1 }), null);
+  assert.equal(memberScopesPath({ ...query, device: binding.device }), null);
+  assert.equal(memberScopesPath({ ...deviceQuery, siteId: null }), null);
+  assert.equal(memberScopesPath({ ...deviceQuery, generation: 0 }), null);
   assert.doesNotMatch(memberScopesPath(base)!, /[?&]team=/);
+});
+
+test("device team pages enforce both exact contracts and minimize viewer sites", () => {
+  assert.equal(validMemberScopePage(devicePage, deviceQuery), true);
+  assert.equal(validMemberScopePage({ ...devicePage, team: "*" }, { ...deviceQuery, team: "*" }), true);
+  assert.equal(validMemberScopePage({ ...devicePage, team: "~", items: [{ ...row, teamIds: [] }] },
+    { ...deviceQuery, team: "~" }), true);
+  const legacyQuery = { ...base, ...binding };
+  const { team, teams, ...legacyPage } = devicePage;
+  const { teamIds, ...legacyRow } = row;
+  assert.equal(validMemberScopePage({ ...legacyPage, items: [legacyRow] }, legacyQuery), true);
+  assert.equal(validMemberScopePage(devicePage, legacyQuery), false);
+  assert.equal(validMemberScopePage(devicePage, query), false);
+  for (const invalid of [
+    page,
+    legacyPage,
+    { ...devicePage, device: "other" },
+    { ...devicePage, generation: 2 },
+    { ...devicePage, siteId: "other" },
+    { ...devicePage, extra: true },
+    { ...devicePage, items: [legacyRow] },
+    { ...devicePage, items: [{ ...row, teamIds: ["Z"] }] },
+    { ...devicePage, items: [{ ...row, siteIds: [base.siteId, "other"] }] },
+    { ...devicePage, items: [{ ...row, siteIds: ["other"] }] },
+  ]) {
+    assert.equal(validMemberScopePage(invalid, deviceQuery), false, JSON.stringify(invalid));
+  }
 });
 
 test("member team pages validate exact keys, sorted catalog, references and filter intersection", () => {
@@ -106,4 +144,12 @@ test("inventory member team adapter works without a browser and rejects malforme
   assert.deepEqual(await read(query, request), { ok: false, error: { status: 403, code: "forbidden" } });
   response = Response.json({ code: "invalid-query" }, { status: 400 });
   assert.deepEqual(await read(query, request), { ok: false, error: { status: 400, code: "invalid-query" } });
+
+  response = Response.json(devicePage);
+  assert.deepEqual(await read(deviceQuery, request), { ok: true, data: devicePage });
+  assert.equal(fetch.mock.calls.at(-1)?.arguments[0], "/api/management" + memberScopesPath(deviceQuery));
+  response = Response.json({ ...devicePage, generation: 2 });
+  assert.deepEqual(await read(deviceQuery, request), { ok: false, error: { status: 503, code: "unavailable" } });
+  response = Response.json({ code: "not-found" }, { status: 404 });
+  assert.deepEqual(await read(deviceQuery, request), { ok: false, error: { status: 404, code: "not-found" } });
 });

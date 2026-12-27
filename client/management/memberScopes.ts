@@ -8,7 +8,9 @@ const ROLES = ["admin", "viewer"] as const;
 const PAGE_FIELDS = ["scopeRevision", "role", "siteId", "member", "counts", "items", "nextCursor"];
 const DEVICE_PAGE_FIELDS = [...PAGE_FIELDS, "device", "generation"];
 const ITEM_FIELDS = ["id", "label", "role", "siteIds"];
-const TEAM_PAGE_FIELDS = [...PAGE_FIELDS, "team", "teams"];
+const TEAM_FIELDS_ON_PAGE = ["team", "teams"];
+const TEAM_PAGE_FIELDS = [...PAGE_FIELDS, ...TEAM_FIELDS_ON_PAGE];
+const DEVICE_TEAM_PAGE_FIELDS = [...DEVICE_PAGE_FIELDS, ...TEAM_FIELDS_ON_PAGE];
 const TEAM_ITEM_FIELDS = [...ITEM_FIELDS, "teamIds"];
 const TEAM_FIELDS = ["id", "label"];
 const CONTROL = /\p{Cc}/u;
@@ -27,9 +29,8 @@ function validDeviceTarget({ device, generation, siteId }: MemberScopeQuery): bo
     Number.isSafeInteger(generation) && generation > 0;
 }
 
-function validTeamTarget({ team, device, generation }: MemberScopeQuery): boolean {
-  return team === undefined || (device === undefined && generation === undefined &&
-    (team === "*" || team === "~" || validId(team)));
+function validTeamTarget({ team }: MemberScopeQuery): boolean {
+  return team === undefined || team === "*" || team === "~" || validId(team);
 }
 
 export function memberScopesPath(query: MemberScopeQuery): string | null {
@@ -105,8 +106,9 @@ function validPageSize(total: number, size: number, nextCursor: unknown, cursor:
 
 export function validMemberScopePage(value: unknown, query: MemberScopeQuery): value is MemberScopePage {
   if (!validDeviceTarget(query) || !validTeamTarget(query)) return false;
-  const fields = query.team !== undefined ? TEAM_PAGE_FIELDS :
-    query.device !== undefined ? DEVICE_PAGE_FIELDS : PAGE_FIELDS;
+  const fields = query.device !== undefined
+    ? (query.team !== undefined ? DEVICE_TEAM_PAGE_FIELDS : DEVICE_PAGE_FIELDS)
+    : (query.team !== undefined ? TEAM_PAGE_FIELDS : PAGE_FIELDS);
   if (!exactRecord(value, fields)) return false;
   if (query.device !== undefined &&
       (value.device !== query.device || value.generation !== query.generation)) return false;

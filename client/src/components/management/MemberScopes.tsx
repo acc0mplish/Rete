@@ -116,7 +116,7 @@ export function MemberScopeRow({ item, principalId, sites, deviceScoped, teams }
       {item.siteIds === null ? <span>전체 사업장</span> : item.siteIds.length === 0 ? <span>사업장 미배정</span>
         : item.siteIds.length <= INLINE_SITE_LIMIT ? siteList
         : <details><summary>사업장 {item.siteIds.length}곳</summary>{siteList}</details>}
-      {!deviceScoped && teams && item.teamIds && <MemberTeamMembership ids={item.teamIds} teams={teams} />}
+      {teams && item.teamIds && <MemberTeamMembership ids={item.teamIds} teams={teams} />}
     </li>
   );
 }
@@ -138,7 +138,7 @@ function MemberScopesList({ inventory, session, onAccessError, deviceReaders }: 
   const expired = failure?.status === 400 && failure.code === "cursor-expired";
   const target = deviceReaders?.target;
   const sites = new Map(session.scope.sites.map(({ id, label }) => [id, label]));
-  const teamMode = !target && filters.team !== undefined;
+  const teamMode = filters.team !== undefined;
   const teams = teamMode && state.kind === "ready" && (editing || !state.refreshing) ? state.data.teams : undefined;
   const teamLabels = teams && new Map(teams.map(({ id, label }) => [id, label]));
 
@@ -172,14 +172,14 @@ function MemberScopesList({ inventory, session, onAccessError, deviceReaders }: 
         </div>
         <p>현재 서버 설정 기준입니다. 로그인 상태, IdP 계정 활성 상태, 원격 접속 및 제어 권한은 이 목록에서 확인할 수 없습니다.</p>
       </> : <p>현재 서버 설정에서 구성원이 기기를 조회할 수 있는 사업장을 확인합니다.</p>}
-      {!target && <div className="member-scopes-team-controls">
+      <div className="member-scopes-team-controls">
         <label>
           <input type="checkbox" data-testid="member-teams-toggle" checked={teamMode} onChange={toggleTeams} />
           사용자 팀 표시
         </label>
         <p>팀 표시를 바꾸면 적용하지 않은 조건을 초기화합니다.</p>
         {teamMode && <p>사용자 팀은 구성원 분류입니다. 팀에 사업장 조회 범위를 부여할 수 없으며 기기 그룹과 별개입니다.</p>}
-      </div>}
+      </div>
       <form className="onboarding-filters" onSubmit={event => { event.preventDefault(); apply(draft); }}>
         <label>
           내부 ID (완전 일치)
