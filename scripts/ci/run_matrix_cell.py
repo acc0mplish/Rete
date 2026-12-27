@@ -50,16 +50,6 @@ def sanitized_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         "RETE_WHITE_LABEL_ROOT",
         "RETE_WHITE_LABEL_PLAN",
         "RETE_WHITE_LABEL_ASSETS_DIR",
-        "AIRHAND_PROFILE",
-        "AIRHAND_BUILD_PROFILE",
-        "AIRHAND_FEATURES",
-        "AIRHAND_TEST_NO_TERMINAL",
-        "AIRHAND_TEST_NO_MIC",
-        "AIRHAND_EXCLUDE_MODULES",
-        "AIRHAND_WHITE_LABEL_CONFIG",
-        "AIRHAND_WHITE_LABEL_ROOT",
-        "AIRHAND_WHITE_LABEL_PLAN",
-        "AIRHAND_WHITE_LABEL_ASSETS_DIR",
         # A developer-global CARGO_TARGET_DIR must not redirect builds away
         # from the workspace-local target/ directory that find_binary inspects.
         "CARGO_TARGET_DIR",
@@ -179,10 +169,8 @@ def matrix_runner_os(root: Path, cell_id: str) -> str | None:
 
 def find_binary(workspace: Path) -> Path | None:
     # Current crate produces `rete`; accept the alternative Cargo package
-    # binary names used by the client/mobile workspaces and the legacy
-    # D4-retained OS executable names as a fallback.
-    for name in ("rete", "rete.exe", "rete-client", "rete-client.exe",
-                 "airhand", "airhand.exe"):
+    # binary names used by the client/mobile workspaces.
+    for name in ("rete", "rete.exe", "rete-client", "rete-client.exe"):
         candidate = workspace / "target" / "debug" / name
         if candidate.exists():
             return candidate
@@ -191,11 +179,11 @@ def find_binary(workspace: Path) -> Path | None:
 
 def find_dep_info(workspace: Path) -> Path | None:
     debug = workspace / "target" / "debug"
-    for name in ("rete.d", "rete-client.d", "airhand.d"):
+    for name in ("rete.d", "rete-client.d"):
         direct = debug / name
         if direct.exists():
             return direct
-    for pattern in ("deps/rete-*.d", "deps/rete_*.d", "deps/airhand-*.d"):
+    for pattern in ("deps/rete-*.d", "deps/rete_*.d"):
         candidates = sorted(debug.glob(pattern), key=lambda path: path.stat().st_mtime)
         if candidates:
             return candidates[-1]
@@ -229,7 +217,7 @@ def run_build_cell(
         "--no-typecheck",
         *frontend_features,
     ]
-    env = sanitized_env({"RETE_PROFILE": cell["profile"], "AIRHAND_PROFILE": cell["profile"]})
+    env = sanitized_env({"RETE_PROFILE": cell["profile"]})
     runner_os = matrix_runner_os(root, cell["id"])
     if runner_os:
         env["TAURI_ENV_PLATFORM"] = runner_os

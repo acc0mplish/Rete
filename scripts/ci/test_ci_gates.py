@@ -193,9 +193,10 @@ def mutate_sbom(root: Path, fixture: Fixture) -> None:
 
 
 def mutate_identity_single_source(root: Path, fixture: Fixture) -> None:
+    identity = json.loads(fixture.read("client/build-identity.json"))
     fixture.write(
         "client/src/lib/ci_identity_violation.ts",
-        'export const identity = "app.airhand.client";\n',
+        f'export const identity = "{identity["bundle_id"]}";\n',
     )
 
 
@@ -1424,15 +1425,12 @@ class ProfileMatrixTests(unittest.TestCase):
 
     def test_cell_runner_drops_global_cargo_target_dir(self) -> None:
         tracked = (
-            "CARGO_TARGET_DIR", "RETE_PROFILE", "AIRHAND_PROFILE",
-            "RETE_FEATURES", "AIRHAND_FEATURES",
+            "CARGO_TARGET_DIR", "RETE_PROFILE", "RETE_FEATURES",
         )
         previous = {name: os.environ.get(name) for name in tracked}
         os.environ["CARGO_TARGET_DIR"] = "/tmp/developer-global-target"
         os.environ["RETE_PROFILE"] = "agent"
-        os.environ["AIRHAND_PROFILE"] = "agent"
         os.environ["RETE_FEATURES"] = "test-no-mic"
-        os.environ["AIRHAND_FEATURES"] = "test-no-mic"
         try:
             env = run_matrix_cell.sanitized_env()
             for name in tracked:
@@ -1440,11 +1438,9 @@ class ProfileMatrixTests(unittest.TestCase):
             explicit = run_matrix_cell.sanitized_env({
                 "CARGO_TARGET_DIR": "/tmp/workspace-target",
                 "RETE_PROFILE": "controller",
-                "AIRHAND_PROFILE": "controller",
             })
             self.assertEqual(explicit["CARGO_TARGET_DIR"], "/tmp/workspace-target")
             self.assertEqual(explicit["RETE_PROFILE"], "controller")
-            self.assertEqual(explicit["AIRHAND_PROFILE"], "controller")
         finally:
             for name, value in previous.items():
                 if value is None:

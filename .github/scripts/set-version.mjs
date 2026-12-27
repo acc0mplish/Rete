@@ -3,7 +3,7 @@
 //   node .github/scripts/set-version.mjs 0.4.0-rc.1
 //
 // 版本号只能是 X.Y.Z 或 X.Y.Z-rc.N：Android 的 versionCode 由它算出（见 android/app/build.gradle.kts 的 appVersionCode）。
-// iOS 的 MARKETING_VERSION 只写数字部分（CFBundleShortVersionString 必须是 X.Y.Z），完整版本另外写进 AIRHAND_VERSION
+// iOS 的 MARKETING_VERSION 只写数字部分（CFBundleShortVersionString 必须是 X.Y.Z），完整版本另外写进 RETE_VERSION
 // （检查更新时和发布比较）；其余各端写完整版本（含 -rc.N）。
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -28,7 +28,7 @@ const targets = [
   // iOS
   ["ios/native/Cargo.toml", /^(version\s*=\s*")([^"]*)(")/m, version],
   ["ios/project.yml", /^(\s*MARKETING_VERSION:\s*")([^"]*)(")/m, base],
-  ["ios/project.yml", /^(\s*(?:RETE_VERSION|AIRHAND_VERSION):\s*")([^"]*)(")/m, version],
+  ["ios/project.yml", /^(\s*RETE_VERSION:\s*")([^"]*)(")/m, version],
   // 网页控制台（菜单里显示的版本 = web/src/console.rs 的 CARGO_PKG_VERSION）。它的 Docker 镜像用 --locked 构建，
   // Cargo.lock 里记着它自己的版本，要一起改，否则 cargo 要更新 Cargo.lock、构建失败
   ["web/Cargo.toml", /^(version\s*=\s*")([^"]*)(")/m, version],

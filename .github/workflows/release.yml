@@ -6,53 +6,47 @@
 # 版本号以 tag 为准：编译前用 .github/scripts/set-version.mjs 写进各端的清单文件（不提交）。
 # Android 的 versionCode 由版本号算出（0.4.0-rc.1 → 40001，0.4.0 → 40099，见 android/app/build.gradle.kts）。
 #
-# 自动更新：发布的客户端都编译进 AIRHAND_UPDATE_REPO = 这个仓库，从它的 Releases 检查更新：正式版通道只看标成 Latest 的，
+# 自动更新：发布的客户端都编译进 RETE_UPDATE_REPO = 这个仓库，从它的 Releases 检查更新：正式版通道只看标成 Latest 的，
 # 预发布版通道也看 Pre-release。桌面和 Android 配置了更新公钥后只按签名清单校验；没配置时仅直连，用 GitHub 的摘要或 SHA256SUMS.txt。
-# 所以改文件名时要一起改客户端（client/src-tauri/src/update/、android/.../core/Update.kt、ios/Airhand/Core/Updater.swift）。
-# Android 的自动更新要求每次用同一个密钥签名（配置下面的 ANDROID_KEYSTORE_*），否则系统装不上。
+# 所以改文件名时要一起改客户端（client/src-tauri/src/update/、android/.../core/Update.kt、ios/Rete/Core/Updater.swift）。
+# Android 的自动更新要求每次用同一个密钥签名（配置下面的 RETE_ANDROID_KEYSTORE_*），否则系统装不上。
 #
 # 需要在仓库 Settings → Secrets and variables → Actions 里配置：
-#   Variables（必需）：AIRHAND_SERVER     中转服务器地址，如 relay.example.com:4433
-#                      AIRHAND_SERVER_FP  服务器证书的 SHA-256 指纹（64 位十六进制）
+#   Variables（必需）：RETE_SERVER     中转服务器地址，如 relay.example.com:4433
+#                      RETE_SERVER_FP  服务器证书的 SHA-256 指纹（64 位十六进制）
 #   更新加速（两项一起配置，见 docs/building.zh-CN.md；不配置只支持直连）：
-#   Variable: AIRHAND_UPDATE_PUBLIC_KEY    P-256 公钥（SPKI，Base64）
-#   Secret:   AIRHAND_UPDATE_PRIVATE_KEY   对应的私钥（PEM，只给 Publish 的签名步骤）
+#   Variable: RETE_UPDATE_PUBLIC_KEY    P-256 公钥（SPKI，Base64）
+#   Secret:   RETE_UPDATE_PRIVATE_KEY   对应的私钥（PEM，只给 Publish 的签名步骤）
 #   Secrets（可选，Android 发布签名；不配置时用一次性的调试密钥签名，装不上覆盖旧版本）：
-#                      ANDROID_KEYSTORE_BASE64    keystore 文件的 base64（base64 -w0 release.jks）
-#                      ANDROID_KEYSTORE_PASSWORD  keystore 密码
-#                      ANDROID_KEY_ALIAS          密钥别名
-#                      ANDROID_KEY_PASSWORD       密钥密码（和 keystore 密码相同可以不填）
+#                      RETE_ANDROID_KEYSTORE_BASE64    keystore 文件的 base64（base64 -w0 release.jks）
+#                      RETE_ANDROID_KEYSTORE_PASSWORD  keystore 密码
+#                      RETE_ANDROID_KEY_ALIAS          密钥别名
+#                      RETE_ANDROID_KEY_PASSWORD       密钥密码（和 keystore 密码相同可以不填）
 #
 # 发布的文件（V = 版本号，如 0.4.0-rc.1）：
-#   Airhand_V_<profile>_windows-x64-setup.exe  Windows installer (NSIS)
-#   Airhand_V_<profile>_macos-arm64.dmg        macOS Apple silicon
-#   Airhand_V_<profile>_macos-x64.dmg          macOS Intel
-#   Airhand_V_<profile>_linux-x64.deb          Linux x64
-#   Airhand_V_<profile>_linux-arm64.deb        Linux arm64
-#   Airhand_V_<profile>_android.apk            Android (arm64-v8a / armeabi-v7a / x86_64)
-#   Airhand_V_<profile>_ios-unsigned.ipa       iOS / iPadOS (unsigned)
-#   airhand-server_V_linux-x64.tar.gz    中转服务器
-#   airhand-server_V_linux-arm64.tar.gz
-#   airhand-server_V_windows-x64.zip
+#   Rete_V_<profile>_windows-x64-setup.exe  Windows installer (NSIS)
+#   Rete_V_<profile>_macos-arm64.dmg        macOS Apple silicon
+#   Rete_V_<profile>_macos-x64.dmg          macOS Intel
+#   Rete_V_<profile>_linux-x64.deb          Linux x64
+#   Rete_V_<profile>_linux-arm64.deb        Linux arm64
+#   Rete_V_<profile>_android.apk            Android (arm64-v8a / armeabi-v7a / x86_64)
+#   Rete_V_<profile>_ios-unsigned.ipa       iOS / iPadOS (unsigned)
+#   rete-server_V_linux-x64.tar.gz    中转服务器
+#   rete-server_V_linux-arm64.tar.gz
+#   rete-server_V_windows-x64.zip
 #   SHA256SUMS.txt
-#   Airhand-update.json                 更新清单和签名（配置了更新密钥时）
-#   Airhand_V_<platform>                Legacy alias of the full profile asset,
-#                                       published so pre-profile-ID clients update
+#   Rete-update.json                 更新清单和签名（配置了更新密钥时）
 #
 # Docker 镜像（linux/amd64 + linux/arm64）推送到这个仓库的 GitHub Container Registry，显示在仓库首页右侧的 Packages 里：
-#   ghcr.io/<owner>/airhand-server       中转服务器（server/Dockerfile）
-#   ghcr.io/<owner>/airhand-web          网页控制台（web/Dockerfile）
+#   ghcr.io/<owner>/rete-server       中转服务器（server/Dockerfile）
+#   ghcr.io/<owner>/rete-web          网页控制台（web/Dockerfile）
 # 标签：每个版本都打 V（如 0.4.0-rc.1）；正式版另外更新 X.Y（如 0.4）和 latest。
 # 每个平台在原生机器上编译（不用 QEMU 模拟），先只按摘要推送、不打标签；所有平台都编译成功后，在 Publish 里公开 Release 之前
 # 合成多平台镜像、打上标签。用的是 GITHUB_TOKEN，不用另外配置 Secret。
 # 包第一次推送后默认是私有的：在仓库首页 Packages → 包 → Package settings → Change visibility 改成 Public（两个包各改一次），
 # 别人才能不登录直接 docker pull。
-# Rete rename gate (D6): canonical client update assets are
-# Rete_<version>_<profile>_<target>. Byte-identical legacy aliases
-# Airhand_<version>_<profile>_<target> and, for full,
-# Airhand_<version>_<target> plus the legacy Airhand-update.json
-# (airhand-update-v1) compatibility manifest are published for one major
-# alongside the primary Rete-update.json (rete-update-v1) manifest.
+# Canonical client update assets are Rete_<version>_<profile>_<target>,
+# with Rete-update.json (rete-update-v1).
 
 name: Release
 
@@ -70,25 +64,18 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Build/signing/update setting aliases (M2 decision A): RETE_* names are
-  # primary; legacy AIRHAND_* variables/secrets remain accepted for one major.
-  RETE_SERVER: ${{ vars.RETE_SERVER || vars.AIRHAND_SERVER }}
-  AIRHAND_SERVER: ${{ vars.RETE_SERVER || vars.AIRHAND_SERVER }}
-  RETE_SERVER_FP: ${{ vars.RETE_SERVER_FP || vars.AIRHAND_SERVER_FP }}
-  AIRHAND_SERVER_FP: ${{ vars.RETE_SERVER_FP || vars.AIRHAND_SERVER_FP }}
+  # Build/signing/update settings use RETE_* names.
+  RETE_SERVER: ${{ vars.RETE_SERVER }}
+  RETE_SERVER_FP: ${{ vars.RETE_SERVER_FP }}
   # 自动更新从这个仓库的 Releases 取新版本（见文件开头）
-  RETE_UPDATE_REPO: ${{ vars.RETE_UPDATE_REPO || vars.AIRHAND_UPDATE_REPO || github.repository }}
-  AIRHAND_UPDATE_REPO: ${{ vars.RETE_UPDATE_REPO || vars.AIRHAND_UPDATE_REPO || github.repository }}
-  RETE_UPDATE_PUBLIC_KEY: ${{ vars.RETE_UPDATE_PUBLIC_KEY || vars.AIRHAND_UPDATE_PUBLIC_KEY }}
-  AIRHAND_UPDATE_PUBLIC_KEY: ${{ vars.RETE_UPDATE_PUBLIC_KEY || vars.AIRHAND_UPDATE_PUBLIC_KEY }}
+  RETE_UPDATE_REPO: ${{ vars.RETE_UPDATE_REPO || github.repository }}
+  RETE_UPDATE_PUBLIC_KEY: ${{ vars.RETE_UPDATE_PUBLIC_KEY }}
   # Base build profile embedded in update asset names (full/controller/agent).
   # The release workflow publishes the full profile. Profile-specific jobs must
-  # override the RETE_* and AIRHAND_* profile values together so mobile
-  # resolvers and sign-update agree.
+  # override the RETE_* profile values together so mobile resolvers and
+  # sign-update agree.
   RETE_PROFILE: full
   RETE_BUILD_PROFILE: full
-  AIRHAND_PROFILE: full
-  AIRHAND_BUILD_PROFILE: full
   CARGO_TERM_COLOR: always
   # macOS / iOS 用的 Xcode（xcode-27 机器上装着的版本之一），和开发时用的一致
   XCODE_VERSION: "27.2"
@@ -128,13 +115,13 @@ jobs:
           if [ -n "${BASH_REMATCH[2]}" ]; then prerelease=true; else prerelease=false; fi
 
           if [ -z "$RETE_SERVER" ]; then
-            echo "::error::Repository variable RETE_SERVER / AIRHAND_SERVER is not set (Settings → Secrets and variables → Actions → Variables)"
+            echo "::error::Repository variable RETE_SERVER is not set (Settings → Secrets and variables → Actions → Variables)"
             exit 1
           fi
           # 与客户端编译时的检查相同：64 位十六进制，允许 ':' 和空白
           fp_digits="$(printf '%s' "$RETE_SERVER_FP" | tr -d ' :\t\r\n')"
           if [[ ! "$fp_digits" =~ ^[0-9A-Fa-f]{64}$ ]]; then
-            echo "::error::Repository variable RETE_SERVER_FP / AIRHAND_SERVER_FP must be the server certificate's SHA-256 fingerprint (64 hex digits)"
+            echo "::error::Repository variable RETE_SERVER_FP must be the server certificate's SHA-256 fingerprint (64 hex digits)"
             exit 1
           fi
 
@@ -154,7 +141,7 @@ jobs:
             echo "- Pre-release: $prerelease"
             echo "- Server: \`$RETE_SERVER\`"
             echo "- Updates from: \`$RETE_UPDATE_REPO\`"
-            echo "- Docker images: \`$registry/airhand-server\`, \`$registry/airhand-web\`"
+            echo "- Docker images: \`$registry/rete-server\`, \`$registry/rete-web\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ───────────── 桌面客户端 ─────────────
@@ -389,14 +376,13 @@ jobs:
 
       - name: Signing key
         env:
-          KEYSTORE_BASE64: ${{ secrets.RETE_ANDROID_KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_BASE64: ${{ secrets.RETE_ANDROID_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "RETE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-            echo "AIRHAND_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
           else
-            echo "::warning::Secret RETE_ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_BASE64 is not set: the APK is signed with a throwaway debug key and can't be installed over earlier releases"
+            echo "::warning::Secret RETE_ANDROID_KEYSTORE_BASE64 is not set: the APK is signed with a throwaway debug key and can't be installed over earlier releases"
           fi
 
       - name: Build
@@ -404,14 +390,9 @@ jobs:
         env:
           RETE_PROFILE: ${{ env.RETE_PROFILE }}
           RETE_BUILD_PROFILE: ${{ env.RETE_BUILD_PROFILE }}
-          AIRHAND_PROFILE: ${{ env.AIRHAND_PROFILE }}
-          AIRHAND_BUILD_PROFILE: ${{ env.AIRHAND_BUILD_PROFILE }}
-          RETE_KEYSTORE_PASSWORD: ${{ secrets.RETE_ANDROID_KEYSTORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
-          RETE_KEY_ALIAS: ${{ secrets.RETE_ANDROID_KEY_ALIAS || secrets.ANDROID_KEY_ALIAS }}
-          RETE_KEY_PASSWORD: ${{ secrets.RETE_ANDROID_KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
-          AIRHAND_KEYSTORE_PASSWORD: ${{ secrets.RETE_ANDROID_KEYSTORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
-          AIRHAND_KEY_ALIAS: ${{ secrets.RETE_ANDROID_KEY_ALIAS || secrets.ANDROID_KEY_ALIAS }}
-          AIRHAND_KEY_PASSWORD: ${{ secrets.RETE_ANDROID_KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
+          RETE_KEYSTORE_PASSWORD: ${{ secrets.RETE_ANDROID_KEYSTORE_PASSWORD }}
+          RETE_KEY_ALIAS: ${{ secrets.RETE_ANDROID_KEY_ALIAS }}
+          RETE_KEY_PASSWORD: ${{ secrets.RETE_ANDROID_KEY_PASSWORD }}
         # Kotlin 在 Gradle 进程里编译：不另开 Kotlin 守护进程（CI 只构建一次，用不上），也就没有它启动时的误报
         # “e: The daemon has terminated unexpectedly ... Kotlin compile daemon is ready”
         run: ./gradlew assembleRelease -Pkotlin.compiler.execution.strategy=in-process
@@ -466,15 +447,12 @@ jobs:
         env:
           RETE_PROFILE: ${{ env.RETE_PROFILE }}
           RETE_BUILD_PROFILE: ${{ env.RETE_BUILD_PROFILE }}
-          AIRHAND_PROFILE: ${{ env.AIRHAND_PROFILE }}
-          AIRHAND_BUILD_PROFILE: ${{ env.AIRHAND_BUILD_PROFILE }}
         run: ios/scripts/build-ipa.sh
 
       - name: Collect
         run: |
           mkdir -p dist
           ipa="ios/build/Rete.ipa"
-          if [ ! -f "$ipa" ]; then ipa="ios/build/Airhand.ipa"; fi
           cp "$ipa" "dist/Rete_${VERSION}_${RETE_PROFILE}_ios-unsigned.ipa"
           ls -l dist
 
@@ -585,7 +563,7 @@ jobs:
       packages: write
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
-      IMAGE: ${{ needs.prepare.outputs.registry }}/airhand-${{ matrix.image }}
+      IMAGE: ${{ needs.prepare.outputs.registry }}/rete-${{ matrix.image }}
       # build-push-action 默认把构建记录传成 artifact（<owner>~<repo>~<id>.dockerbuild），用不上，
       # 而且会被 Publish 当成要发布的文件（v0.4.2-rc.3 就这样多了 4 个附件）；构建摘要仍然显示在任务页面上
       DOCKER_BUILD_RECORD_UPLOAD: false
@@ -618,7 +596,7 @@ jobs:
           file: ${{ matrix.image }}/Dockerfile
           platforms: linux/${{ matrix.arch }}
           labels: |
-            org.opencontainers.image.title=airhand-${{ matrix.image }}
+            org.opencontainers.image.title=rete-${{ matrix.image }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.version=${{ env.VERSION }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -676,32 +654,12 @@ jobs:
           pattern: docker-digest-*
           merge-multiple: true
 
-      # Legacy-compatible aliases for one major: old clients look for
-      # Airhand_<version>_<profile>_<target> (profile-capable baseline) and
-      # Airhand_<version>_<target> (pre-profile full alias). Both are
-      # byte-identical to the canonical Rete profile asset.
-      - name: Publish legacy-compatible asset aliases
-        working-directory: dist
-        run: |
-          for target in windows-x64-setup.exe macos-arm64.dmg macos-x64.dmg \
-            linux-x64.deb linux-arm64.deb android.apk ios-unsigned.ipa; do
-            cp "Rete_${VERSION}_${RETE_PROFILE}_${target}" "Airhand_${VERSION}_${RETE_PROFILE}_${target}"
-            if [ "${RETE_PROFILE}" = "full" ]; then
-              cp "Rete_${VERSION}_${RETE_PROFILE}_${target}" "Airhand_${VERSION}_${target}"
-            fi
-          done
-          ls -l
-
-      # Writes canonical Rete-update.json (rete-update-v1) and the legacy
-      # Airhand-update.json (airhand-update-v1) compatibility manifest.
-      - name: Sign Rete and legacy-compatible update manifests
+      # Writes canonical Rete-update.json (rete-update-v1).
+      - name: Sign update manifest
         env:
           RETE_PROFILE: ${{ env.RETE_PROFILE }}
           RETE_BUILD_PROFILE: ${{ env.RETE_BUILD_PROFILE }}
-          AIRHAND_PROFILE: ${{ env.AIRHAND_PROFILE }}
-          AIRHAND_BUILD_PROFILE: ${{ env.AIRHAND_BUILD_PROFILE }}
-          RETE_UPDATE_PRIVATE_KEY: ${{ secrets.RETE_UPDATE_PRIVATE_KEY || secrets.AIRHAND_UPDATE_PRIVATE_KEY }}
-          AIRHAND_UPDATE_PRIVATE_KEY: ${{ secrets.RETE_UPDATE_PRIVATE_KEY || secrets.AIRHAND_UPDATE_PRIVATE_KEY }}
+          RETE_UPDATE_PRIVATE_KEY: ${{ secrets.RETE_UPDATE_PRIVATE_KEY }}
         run: node .github/scripts/sign-update.mjs sign dist
 
       - name: Checksums
@@ -731,24 +689,6 @@ jobs:
           | Relay server, Linux arm64 | $(link "rete-server_${v}_linux-arm64.tar.gz") |
           | Relay server, Windows x64 | $(link "rete-server_${v}_windows-x64.zip") |
 
-          Legacy-compatible aliases (byte-identical to the Rete assets; one-major compatibility window):
-          - $(link "Airhand_${v}_${RETE_PROFILE}_windows-x64-setup.exe")
-          - $(link "Airhand_${v}_${RETE_PROFILE}_macos-arm64.dmg")
-          - $(link "Airhand_${v}_${RETE_PROFILE}_macos-x64.dmg")
-          - $(link "Airhand_${v}_${RETE_PROFILE}_linux-x64.deb")
-          - $(link "Airhand_${v}_${RETE_PROFILE}_linux-arm64.deb")
-          - $(link "Airhand_${v}_${RETE_PROFILE}_android.apk")
-          - $(link "Airhand_${v}_${RETE_PROFILE}_ios-unsigned.ipa")
-
-          Full-profile pre-profile aliases (`full` only):
-          - $(link "Airhand_${v}_windows-x64-setup.exe")
-          - $(link "Airhand_${v}_macos-arm64.dmg")
-          - $(link "Airhand_${v}_macos-x64.dmg")
-          - $(link "Airhand_${v}_linux-x64.deb")
-          - $(link "Airhand_${v}_linux-arm64.deb")
-          - $(link "Airhand_${v}_android.apk")
-          - $(link "Airhand_${v}_ios-unsigned.ipa")
-
           - **macOS**: ad-hoc signed, not notarized, so macOS refuses to open it ("damaged" / "can't be verified"). After dragging Rete into Applications, run this once in Terminal: \`xattr -dr com.apple.quarantine /Applications/Rete.app\`
           - **Android TV / Google TV**: the same APK; sideload it (e.g. \`adb install\`) and it shows up in the TV's launcher. View only, operated entirely with the remote
           - **Linux**: \`sudo apt install ./Rete_${v}_${RETE_PROFILE}_linux-x64.deb\` (pulls in the tray, audio and GStreamer dependencies)
@@ -762,8 +702,8 @@ jobs:
 
           | | Image |
           |---|---|
-          | Relay server | \`$REGISTRY/airhand-server:$v\` |
-          | Web console | \`$REGISTRY/airhand-web:$v\` |
+          | Relay server | \`$REGISTRY/rete-server:$v\` |
+          | Web console | \`$REGISTRY/rete-web:$v\` |
 
           The repository's \`docker-compose.yml\` and \`web/docker-compose.yml\` use these images: upgrade with \`docker compose pull && docker compose up -d\` (back up the relay's \`data/\` first). See [Deployment → Images and upgrades](https://github.com/$GH_REPO/blob/$TAG/docs/deploy.md#images-and-upgrades).
 
@@ -784,13 +724,13 @@ jobs:
         run: |
           base="${VERSION%%-*}" # 0.4.0-rc.1 → 0.4.0
           for image in server web; do
-            repo="$REGISTRY/airhand-$image"
+            repo="$REGISTRY/rete-$image"
             sources=()
             for f in digests/"$image"-*; do
               [ -f "$f" ] && sources+=("$repo@$(cat "$f")")
             done
             if [ "${#sources[@]}" -ne 2 ]; then
-              echo "::error::Expected 2 platform digests for airhand-$image, found ${#sources[@]}"
+              echo "::error::Expected 2 platform digests for rete-$image, found ${#sources[@]}"
               exit 1
             fi
             tags=(-t "$repo:$VERSION")
@@ -802,7 +742,7 @@ jobs:
               web) desc="Rete web console: the controller in a container, used from a browser" ;;
             esac
             docker buildx imagetools create "${tags[@]}" \
-              --annotation "index:org.opencontainers.image.title=airhand-$image" \
+              --annotation "index:org.opencontainers.image.title=rete-$image" \
               --annotation "index:org.opencontainers.image.description=$desc" \
               --annotation "index:org.opencontainers.image.source=$GITHUB_SERVER_URL/$GH_REPO" \
               --annotation "index:org.opencontainers.image.version=$VERSION" \

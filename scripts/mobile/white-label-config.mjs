@@ -9,7 +9,7 @@
 // consume these values through this helper so identifiers, display name,
 // default server, update metadata and branding assets do not need to be
 // duplicated in each platform build file. When no plan is supplied the base
-// `Rete` product/update values and the legacy package identifiers are derived
+// `Rete` product/update values and the package identifiers are derived
 // from `client/build-identity.json`.
 //
 // Usage:
@@ -17,13 +17,10 @@
 //   node scripts/mobile/white-label-config.mjs xcode-args [--plan PATH] [--base-identity PATH] [--stage-root IOS_DIR]
 //   node scripts/mobile/white-label-config.mjs value --field NAME [--plan PATH] [--base-identity PATH]
 //
-// Environment settings use RETE_* primary names with one-major legacy
-// AIRHAND_* fallback; blank values fall back to the legacy name.
-// If --plan is omitted, RETE_WHITE_LABEL_PLAN is used when present, then
-// legacy AIRHAND_WHITE_LABEL_PLAN.
+// Environment settings use RETE_* names; blank values are unset.
+// If --plan is omitted, RETE_WHITE_LABEL_PLAN is used when present.
 // If --base-identity is omitted, RETE_BUILD_IDENTITY is used when present,
-// then legacy AIRHAND_BUILD_IDENTITY, then the checked-in
-// client/build-identity.json.
+// then the checked-in client/build-identity.json.
 import { spawnSync } from "node:child_process";
 import {
   closeSync,
@@ -47,12 +44,6 @@ export const ASSETS_ENV = "RETE_WHITE_LABEL_ASSETS_DIR";
 export const BASE_IDENTITY_ENV = "RETE_BUILD_IDENTITY";
 export const PROFILE_ENV = "RETE_PROFILE";
 export const BUILD_PROFILE_ENV = "RETE_BUILD_PROFILE";
-export const LEGACY_PLAN_ENV = "AIRHAND_WHITE_LABEL_PLAN";
-export const LEGACY_ROOT_ENV = "AIRHAND_WHITE_LABEL_ROOT";
-export const LEGACY_ASSETS_ENV = "AIRHAND_WHITE_LABEL_ASSETS_DIR";
-export const LEGACY_BASE_IDENTITY_ENV = "AIRHAND_BUILD_IDENTITY";
-export const LEGACY_PROFILE_ENV = "AIRHAND_PROFILE";
-export const LEGACY_BUILD_PROFILE_ENV = "AIRHAND_BUILD_PROFILE";
 
 export const BASE_PROFILES = Object.freeze(["full", "controller", "agent"]);
 
@@ -113,7 +104,7 @@ const PLAN_ASSET_PLACEHOLDERS = [
 ];
 const PLAN_PROFILES = ["full", "controller", "agent", "relay", "web-console"];
 const UPDATE_CHANNEL_BASES = ["stable", "prerelease"];
-const RESERVED_BRAND_IDS = new Set(["airhand", "rete", "base", "default"]);
+const RESERVED_BRAND_IDS = new Set(["rete", "base", "default"]);
 
 function fail(message) {
   throw new Error(message);
@@ -133,17 +124,15 @@ function readEnvValue(env, name) {
 }
 
 /**
- * Resolves one setting with RETE_* primary and one-major legacy AIRHAND_*
- * fallback. Blank primary values are ignored.
+ * Resolves one RETE_* setting. Blank values are unset.
  */
-export function resolveEnvValue(env, primary, legacy) {
-  return readEnvValue(env, primary) ?? readEnvValue(env, legacy) ?? undefined;
+export function resolveEnvValue(env, name) {
+  return readEnvValue(env, name) ?? undefined;
 }
 
 /**
  * Resolves the base mobile update profile from RETE_PROFILE and
- * RETE_BUILD_PROFILE, falling back to legacy AIRHAND_PROFILE and
- * AIRHAND_BUILD_PROFILE. Blank values are unset; unknown values and
+ * RETE_BUILD_PROFILE. Blank values are unset; unknown values and
  * conflicting inputs fail closed instead of silently mixing release assets.
  */
 export function resolveBaseProfile(env = process.env) {
@@ -155,19 +144,15 @@ export function resolveBaseProfile(env = process.env) {
     }
     return value;
   };
-  const resolveOne = (primaryName, legacyName) => {
-    const primaryRaw = readEnvValue(env, primaryName);
-    if (primaryRaw !== null) {
-      return { name: primaryName, value: validate(primaryName, primaryRaw) };
-    }
-    const legacyRaw = readEnvValue(env, legacyName);
-    if (legacyRaw !== null) {
-      return { name: legacyName, value: validate(legacyName, legacyRaw) };
+  const resolveOne = (name) => {
+    const raw = readEnvValue(env, name);
+    if (raw !== null) {
+      return { name, value: validate(name, raw) };
     }
     return null;
   };
-  const primary = resolveOne(PROFILE_ENV, LEGACY_PROFILE_ENV);
-  const build = resolveOne(BUILD_PROFILE_ENV, LEGACY_BUILD_PROFILE_ENV);
+  const primary = resolveOne(PROFILE_ENV);
+  const build = resolveOne(BUILD_PROFILE_ENV);
   if (primary !== null && build !== null && primary.value !== build.value) {
     fail(`${primary.name}=${primary.value} conflicts with ${build.name}=${build.value}`);
   }
@@ -494,8 +479,8 @@ function validateBaseAssetTemplate(value, source) {
 
 /**
  * Derives the iOS bundle identifier from the base desktop bundle identifier by
- * replacing its final label with `ios` (for example `app.airhand.client` ->
- * `app.airhand.ios`), preserving the legacy D1 base `app.airhand.ios` identifier.
+ * replacing its final label with `ios` (for example `app.rete.client` ->
+ * `app.rete.ios`).
  */
 export function deriveIosBundleId(bundleId) {
   const segments = bundleId.split(".");
@@ -836,11 +821,11 @@ export function resolvePlanPath(raw, cwd = process.cwd(), repoRoot = REPO_ROOT) 
   fail(`white-label plan not found: ${value} (checked ${cwd} and ${repoRoot})`);
 }
 
-function resolveAsset(planPath, plan, file, assetPath, options) {
+function resolveAsset(planPath, file, assetPath, options) {
   const candidates = [];
   if (options.assetsDir) candidates.push(path.resolve(options.assetsDir, file));
   else {
-    const assetsDirEnv = resolveEnvValue(process.env, ASSETS_ENV, LEGACY_ASSETS_ENV);
+    const assetsDirEnv = resolveEnvValue(process.env, ASSETS_ENV);
     if (assetsDirEnv) {
       candidates.push(path.resolve(assetsDirEnv, file));
     }
@@ -848,7 +833,7 @@ function resolveAsset(planPath, plan, file, assetPath, options) {
   }
   const root =
     options.root ||
-    resolveEnvValue(process.env, ROOT_ENV, LEGACY_ROOT_ENV) ||
+    resolveEnvValue(process.env, ROOT_ENV) ||
     path.dirname(planPath);
   if (typeof assetPath === "string" && assetPath.trim() !== "") {
     candidates.push(path.resolve(root, assetPath));
@@ -867,12 +852,12 @@ export function resolveWhiteLabel({
   repoRoot = REPO_ROOT,
   env = process.env,
 } = {}) {
-  const raw = planPathRaw ?? resolveEnvValue(process.env, PLAN_ENV, LEGACY_PLAN_ENV);
+  const raw = planPathRaw ?? resolveEnvValue(process.env, PLAN_ENV);
   if (!raw || !String(raw).trim()) {
     const rawBase =
       baseIdentityPathRaw ??
       baseIdentityPath ??
-      resolveEnvValue(process.env, BASE_IDENTITY_ENV, LEGACY_BASE_IDENTITY_ENV);
+      resolveEnvValue(process.env, BASE_IDENTITY_ENV);
     const base = loadBaseIdentity({ rawPath: rawBase, cwd, repoRoot, env });
     return {
       planned: false,
@@ -892,14 +877,14 @@ export function resolveWhiteLabel({
   const planValues = validatePlan(plan);
   const resolvedAssetsDir =
     assetsDir ||
-    resolveEnvValue(process.env, ASSETS_ENV, LEGACY_ASSETS_ENV) ||
+    resolveEnvValue(process.env, ASSETS_ENV) ||
     path.join(path.dirname(planPath), "assets");
-  const iconPath = resolveAsset(planPath, plan, planValues.iconFile, plan.iconAsset, { assetsDir, root });
+  const iconPath = resolveAsset(planPath, planValues.iconFile, plan.iconAsset, { assetsDir, root });
   if (!iconPath) {
     fail(`white-label icon asset not found: ${planValues.iconFile} (plan ${planPath}, assets ${resolvedAssetsDir})`);
   }
   const logoPath = planValues.logoFile
-    ? resolveAsset(planPath, plan, planValues.logoFile, plan.logoAsset, { assetsDir, root })
+    ? resolveAsset(planPath, planValues.logoFile, plan.logoAsset, { assetsDir, root })
     : null;
   if (planValues.logoFile && !logoPath) {
     fail(`white-label logo asset not found: ${planValues.logoFile} (plan ${planPath}, assets ${resolvedAssetsDir})`);
@@ -978,13 +963,7 @@ function writeJson(file, value) {
 }
 
 function iosAppResourceRoot(stageRoot) {
-  const productDir = BASE.displayName;
-  if (existsSync(path.join(stageRoot, productDir, "Assets.xcassets"))) {
-    return path.join(stageRoot, productDir);
-  }
-  const legacy = path.join(stageRoot, "Airhand", "Assets.xcassets");
-  if (existsSync(legacy)) return path.join(stageRoot, "Airhand");
-  return path.join(stageRoot, productDir);
+  return path.join(stageRoot, BASE.displayName);
 }
 
 function stageIosAppIcon(iconPath, stageRoot) {
@@ -1032,16 +1011,6 @@ export function xcodeArgs(resolved, { stageRoot = null } = {}) {
     RETE_UPDATE_PROFILE: resolved.profile || "full",
     RETE_UPDATE_ASSET_NAME: resolved.updateAssetName,
     RETE_UPDATE_SIGNING_KEY_ID: resolved.updateSigningKeyId,
-    // Legacy setting names remain emitted for one major compatibility window.
-    AIRHAND_BUNDLE_ID: resolved.iosBundleId,
-    AIRHAND_DISPLAY_NAME: resolved.displayName,
-    AIRHAND_DATA_PATH: resolved.dataPath,
-    AIRHAND_BRAND_ID: resolved.brandId,
-    AIRHAND_LOGO_NAME: ASSET_DEFAULTS.logoName,
-    AIRHAND_UPDATE_CHANNEL: resolved.updateChannel,
-    AIRHAND_UPDATE_PROFILE: resolved.profile || "full",
-    AIRHAND_UPDATE_ASSET_NAME: resolved.updateAssetName,
-    AIRHAND_UPDATE_SIGNING_KEY_ID: resolved.updateSigningKeyId,
   };
   if (resolved.planned) {
     if (stageRoot) {
@@ -1050,7 +1019,6 @@ export function xcodeArgs(resolved, { stageRoot = null } = {}) {
       if (resolved.logoPath) {
         stageIosLogo(resolved.logoPath, stageRoot);
         settings.RETE_LOGO_NAME = ASSET_DEFAULTS.whiteLabelLogoName;
-        settings.AIRHAND_LOGO_NAME = ASSET_DEFAULTS.whiteLabelLogoName;
       }
     }
   }
@@ -1119,10 +1087,10 @@ export function main(argv = process.argv.slice(2)) {
     fail(USAGE);
   }
   const planPathRaw =
-    options.plan ?? resolveEnvValue(process.env, PLAN_ENV, LEGACY_PLAN_ENV) ?? null;
+    options.plan ?? resolveEnvValue(process.env, PLAN_ENV) ?? null;
   const baseIdentityPathRaw =
     options.baseIdentity ??
-    resolveEnvValue(process.env, BASE_IDENTITY_ENV, LEGACY_BASE_IDENTITY_ENV) ??
+    resolveEnvValue(process.env, BASE_IDENTITY_ENV) ??
     null;
   const resolved = resolveWhiteLabel({
     planPathRaw,
