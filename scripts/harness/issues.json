@@ -1880,7 +1880,8 @@
               "integration/management/server.test.mjs",
               "integration/management/server/"
             ]
-          }
+          },
+          "done": true
         },
         "d": {
           "title": "KLIC 콘솔 실데이터 연결",

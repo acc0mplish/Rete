@@ -1,0 +1,218 @@
+import { createHash, X509Certificate } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:https';
+import { pathToFileURL } from 'node:url';
+import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
+import { fail, headers, json, rejectRequest, reportBody, RequestError, serveStatic, target } from './server/http.mjs';
+
+const API = '/api/management';
+const AUTH_ROUTES = new Map([
+  ['/auth/login', 'GET'],
+  ['/auth/callback', 'GET'],
+  ['/auth/logout', 'POST'],
+]);
+const QUERY_KEYS = new Set(['q', 'site', 'group', 'os', 'status', 'sort', 'direction', 'cursor', 'limit']);
+const SORT_FIELDS = ['name', 'lastReportAt', 'version'];
+const TLS_OPTIONS = {
+  maxHeaderSize: 8192,
+  headersTimeout: 5000,
+  requestTimeout: 10000,
+  connectionsCheckingInterval: 1000,
+  handshakeTimeout: 5000,
+  keepAliveTimeout: 5000,
+};
+
+function checkQuery(params) {
+  for (const key of params.keys()) {
+    if (!QUERY_KEYS.has(key) || params.getAll(key).length !== 1) return false;
+  }
+  return !params.has('sort') || SORT_FIELDS.includes(params.get('sort'));
+}
+
+function hasBody(req) {
+  return req.headers['transfer-encoding'] !== undefined || Number(req.headers['content-length']) > 0;
+}
+
+function handleFailure(res, error) {
+  if (res.destroyed || res.writableEnded) return;
+  if (res.headersSent) return res.destroy();
+  if (error instanceof RequestError) return rejectRequest(res, error.status, error.code);
+  switch (error?.status) {
+    case 401: return fail(res, 401, 'unauthenticated');
+    case 403: return fail(res, 403, 'forbidden');
+    case 404: return fail(res, 404, 'not-found');
+    case 400:
+    case 409:
+      if (typeof error.code === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(error.code)) {
+        return fail(res, error.status, error.code);
+      }
+      break;
+  }
+  return fail(res, 503, 'unavailable');
+}
+
+function matchesHost(req, host) {
+  return req.headersDistinct.host?.length === 1 && req.headers.host === host;
+}
+
+function listener(host, route) {
+  return async (req, res) => {
+    headers(res);
+    if (!matchesHost(req, host)) {
+      return rejectRequest(res, 403, 'forbidden');
+    }
+    const address = target(req);
+    if (!address) return rejectRequest(res, 400, 'invalid-request');
+    try {
+      await route(req, res, address);
+    } catch (error) {
+      handleFailure(res, error);
+    }
+  };
+}
+
+function browserRoutes(auth, registry, ui) {
+  return async (req, res, { path, params }) => {
+    if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
+    if (AUTH_ROUTES.get(path) === req.method) {
+      try {
+        if (await auth.handle(req, res)) return;
+      } catch (error) {
+        if (res.headersSent) return res.destroy();
+        if (path === '/auth/callback') {
+          return error?.status === 403 ? fail(res, 403, 'no-membership') : fail(res, 400, 'oauth-error');
+        }
+        throw error;
+      }
+      return fail(res, 404, 'not-found');
+    }
+    if (req.method !== 'GET') return fail(res, 404, 'not-found');
+    if (path === '/' || path.startsWith('/assets/')) return serveStatic(path, ui, res);
+
+    const clients = `${API}/clients`;
+    const me = path === `${API}/me`;
+    const list = path === clients;
+    const id = path.startsWith(clients + '/') ? path.slice(clients.length + 1) : null;
+    if (!me && !list && !validId(id)) return fail(res, 404, 'not-found');
+
+    const member = auth.member(req);
+    if (!member) return fail(res, 401, 'unauthenticated');
+    const session = registry.me(member);
+    if (me) return json(res, 200, session);
+    const revision = req.headersDistinct['x-rete-scope-revision'];
+    if (revision?.length !== 1 || revision[0] !== session.scopeRevision) {
+      return fail(res, 403, 'forbidden');
+    }
+    if (!list) return json(res, 200, registry.detail(member, id));
+    if (!checkQuery(params)) return fail(res, 400, 'invalid-query');
+    return json(res, 200, registry.list(member, params));
+  };
+}
+
+function reportRoutes(registry) {
+  return async (req, res, { path, params }) => {
+    if (req.method !== 'POST' || path !== `${API}/reports`) {
+      return rejectRequest(res, 404, 'not-found');
+    }
+    if (params.size) return rejectRequest(res, 400, 'invalid-report');
+    const certificate = req.socket.getPeerCertificate();
+    if (!req.socket.authorized || !certificate?.raw) {
+      return rejectRequest(res, 403, 'forbidden');
+    }
+    const fingerprint = createHash('sha256').update(certificate.raw).digest('hex');
+    return json(res, 200, registry.report(fingerprint, await reportBody(req)));
+  };
+}
+
+function bind(server, port) {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+}
+
+async function stop(server) {
+  if (!server?.listening) return;
+  await new Promise(resolve => {
+    server.close(resolve);
+    server.closeAllConnections();
+  });
+}
+
+export async function startServer(config, dependencies = {}) {
+  const { browserPort, browserHost, reportHost } = validateConfig(config);
+  const [cert, key, ca, ui] = await Promise.all([
+    readFile(config.tls.cert), readFile(config.tls.key), readFile(config.tls.deviceCa), resolveUi(config.ui),
+  ]);
+  const certificate = new X509Certificate(cert);
+  if (!certificate.checkHost('console.localhost', { subject: 'never', wildcards: false }) ||
+      !certificate.checkIP('127.0.0.1')) {
+    throw new Error('Invalid server certificate names');
+  }
+  if (!new X509Certificate(ca).ca) throw new Error('Invalid device CA');
+
+  const createAuth = dependencies.createAuth ?? (await import('./auth.mjs')).createAuth;
+  const createRegistry = dependencies.createRegistry ?? (await import('./registry.mjs')).createRegistry;
+  const auth = await createAuth(config);
+  let registry;
+  let ready = false;
+  let browser;
+  let report;
+  async function close() {
+    ready = false;
+    await Promise.all([stop(browser), stop(report)]);
+    registry?.close();
+  }
+  try {
+    browser = createServer({ ...TLS_OPTIONS, cert, key, requestCert: false });
+    report = createServer({ ...TLS_OPTIONS, cert, key, ca, requestCert: true, rejectUnauthorized: true });
+    for (const [server, host] of [[browser, browserHost], [report, reportHost]]) {
+      server.timeout = 10000;
+      server.on('connection', socket => {
+        if (!ready) socket.destroy();
+      });
+      const rejectExpectation = (req, res) => {
+        headers(res);
+        if (!matchesHost(req, host)) return rejectRequest(res, 403, 'forbidden');
+        return rejectRequest(res, 417, 'expectation-failed');
+      };
+      server.on('checkContinue', rejectExpectation);
+      server.on('checkExpectation', rejectExpectation);
+    }
+    await bind(browser, browserPort);
+    await bind(report, config.reportPort);
+    // Reconciliation can retire devices permanently. Both TLS listeners must bind first.
+    registry = await createRegistry(config);
+    browser.on('request', listener(browserHost, browserRoutes(auth, registry, ui)));
+    report.on('request', listener(reportHost, reportRoutes(registry)));
+    ready = true;
+  } catch (error) {
+    await close();
+    throw error;
+  }
+  let closing;
+  return { browser, report, close: () => closing ??= close() };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv.length !== 3) {
+    console.error('Usage: node server.mjs CONFIG');
+    process.exitCode = 1;
+  } else {
+    try {
+      const server = await startServer(await readConfig(process.argv[2]));
+      const shutdown = () => server.close().catch(() => {
+        console.error('Management server shutdown failed');
+        process.exitCode = 1;
+      });
+      process.once('SIGINT', shutdown);
+      process.once('SIGTERM', shutdown);
+    } catch {
+      console.error('Management server startup failed');
+      process.exitCode = 1;
+    }
+  }
+}

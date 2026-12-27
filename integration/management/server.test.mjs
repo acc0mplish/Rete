@@ -1,0 +1,291 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { X509Certificate } from 'node:crypto';
+import { once } from 'node:events';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { request } from 'node:https';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { test } from 'node:test';
+import { startServer } from './server.mjs';
+import { readConfig, validateConfig } from './server/config.mjs';
+import { BODY_LIMIT, reportBody } from './server/http.mjs';
+
+const API = '/api/management';
+
+function fixture(dir, browserPort = 9443, reportPort = 9444) {
+  const issuer = 'https://localhost:9445';
+  return {
+    origin: `https://console.localhost:${browserPort}`,
+    reportPort,
+    tls: { cert: join(dir, 'server.pem'), key: join(dir, 'server.key'), deviceCa: join(dir, 'ca.pem') },
+    db: join(dir, 'fleet.sqlite'),
+    ui: join(dir, 'ui'),
+    organization: { id: 'org', label: 'Organization' },
+    oidc: { issuer, ca: join(dir, 'ca.pem'), clientId: 'console', clientSecret: 'fixture-secret' },
+    sites: [{ id: 's1', label: 'Site 1' }],
+    members: [{ issuer, subject: 'subject', id: 'm1', label: 'Member', role: 'viewer', sites: ['s1'] }],
+    devices: [{ id: 'pc1', name: 'PC 1', site: 's1', fingerprint: 'a'.repeat(64), generation: 1 }],
+  };
+}
+
+test('OIDC accepts explicit HTTPS providers and keeps exact identities and loopback hosts', () => {
+  for (const issuer of ['https://login.example.org', 'https://Login.example.org:8443/realms/Org/',
+    'https://localhost:9445/test']) {
+    const config = fixture(tmpdir());
+    config.oidc.issuer = config.members[0].issuer = issuer;
+    config.members.push({ ...config.members[0], id: 'm2', subject: 'Subject' });
+    assert.deepEqual(validateConfig(config), {
+      browserPort: 9443, browserHost: 'console.localhost:9443', reportHost: '127.0.0.1:9444',
+    });
+    assert.equal(config.oidc.issuer, issuer);
+    config.members[0].issuer += '/';
+    assert.throws(() => validateConfig(config), /Invalid configuration: members/);
+  }
+});
+
+test('OIDC rejects console aliases, credentials, query, fragment and malformed issuers', () => {
+  for (const issuer of [
+    'https://console.localhost', 'https://CONSOLE.localhost.:8443/org', 'https://console%2elocalhost',
+    'https://user:pass@login.example.org', 'https://@login.example.org',
+    'https://login.example.org/org?x', 'https://login.example.org/org#x',
+    'https://login.example.org?', 'https://login.example.org#',
+    'http://localhost', 'ftp://login.example.org', 'https:login.example.org', 'https:///org',
+    'https://bad..host', 'https://host:0', 'https://host:99999', 'https://host:', 'https://host/a b',
+    'https://host/%xx', 'https://host\\org', '', null,
+  ]) {
+    const config = fixture(tmpdir());
+    config.oidc.issuer = config.members[0].issuer = issuer;
+    assert.throws(() => validateConfig(config), /Invalid configuration: oidc\.issuer/, String(issuer));
+  }
+});
+
+test('configuration rejects invalid ports, identities, permissions and references', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'rete-management-config-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const mutations = [
+    config => { config.origin = 'https://localhost:9443'; },
+    config => { config.origin += '/'; },
+    config => { config.reportPort = 9443; },
+    config => { config.reportPort = 65536; },
+    config => { config.oidc.ca = 'relative.pem'; },
+    config => { config.members[0].role = 'owner'; },
+    config => { config.members[0].id = 'member/name'; },
+    config => { config.members[0].issuer += '/'; },
+    config => { config.members[0].sites = ['missing']; },
+    config => { config.members.push({ ...config.members[0], id: 'm2' }); },
+    config => { config.devices[0].site = 'missing'; },
+    config => { config.devices[0].generation = 0; },
+    config => { config.devices.push({ ...config.devices[0], id: 'pc2' }); },
+  ];
+  for (const mutate of mutations) {
+    const config = fixture(dir);
+    mutate(config);
+    assert.throws(() => validateConfig(config), /Invalid configuration/);
+  }
+  const config = fixture(dir);
+  const path = join(dir, 'config.json');
+  await writeFile(path, JSON.stringify(config), { mode: 0o600 });
+  assert.deepEqual(await readConfig(path), config);
+  await chmod(path, 0o644);
+  await assert.rejects(readConfig(path), /config file permissions/);
+});
+
+test('report body validation enforces the schema and caps chunked input', async () => {
+  const report = { id: 'pc1', generation: 1, sequence: 1, os: 'linux', version: '1.0.0' };
+  function parse(...chunks) {
+    const input = Readable.from(chunks);
+    input.headers = { 'content-type': 'application/json' };
+    return reportBody(input);
+  }
+  assert.deepEqual(await parse(Buffer.from(JSON.stringify(report))), report);
+  for (const body of [{ ...report, sequence: 0 }, { ...report, os: 'unknown' }, { ...report, ip: 'private' }]) {
+    await assert.rejects(parse(Buffer.from(JSON.stringify(body))), { status: 400, code: 'invalid-report' });
+  }
+  await assert.rejects(parse(Buffer.from([0xff])), { status: 400, code: 'invalid-report' });
+  await assert.rejects(parse(Buffer.alloc(BODY_LIMIT), Buffer.from('x')), { status: 413, code: 'body-too-large' });
+});
+
+function certificates(dir) {
+  const openssl = (...args) => execFileSync('openssl', args, { cwd: dir, stdio: 'ignore' });
+  openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
+    '-subj', '/CN=Management test CA', '-addext', 'basicConstraints=critical,CA:TRUE',
+    '-keyout', 'ca.key', '-out', 'ca.pem');
+  for (const name of ['server', 'device']) {
+    openssl('req', '-newkey', 'rsa:2048', '-nodes', '-subj', `/CN=${name}`,
+      '-keyout', `${name}.key`, '-out', `${name}.csr`);
+    openssl('x509', '-req', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-days', '2',
+      '-in', `${name}.csr`, '-out', `${name}.pem`, '-extfile', `${name}.ext`);
+  }
+}
+
+async function availablePorts() {
+  const sockets = [createServer(), createServer()];
+  try {
+    await Promise.all(sockets.map(socket => once(socket.listen(0, '127.0.0.1'), 'listening')));
+    return sockets.map(socket => socket.address().port);
+  } finally {
+    await Promise.all(sockets.map(socket => new Promise(resolve => socket.close(resolve))));
+  }
+}
+
+function exchange(options, body) {
+  return new Promise((resolve, reject) => {
+    const req = request({ ...options, hostname: '127.0.0.1', agent: false }, res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('error', reject);
+      res.on('end', () => resolve({
+        status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString(),
+      }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+function expectError(response, status, code) {
+  assert.equal(response.status, status);
+  assert.deepEqual(JSON.parse(response.body), { code });
+  assert.equal(response.headers['cache-control'], 'no-store');
+}
+
+async function serverFixture(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'rete-management-server-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const [browserPort, reportPort] = await availablePorts();
+  const config = fixture(dir, browserPort, reportPort);
+  await mkdir(join(config.ui, 'assets'), { recursive: true });
+  await Promise.all([
+    writeFile(join(config.ui, 'index.html'), '<script type="module" src="/assets/index.js"></script>'),
+    writeFile(join(config.ui, 'assets', 'index.js'), 'export {};'),
+    writeFile(join(dir, 'private.js'), 'private data'),
+    writeFile(join(dir, 'server.ext'), 'subjectAltName=DNS:console.localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n'),
+    writeFile(join(dir, 'device.ext'), 'extendedKeyUsage=clientAuth\n'),
+  ]);
+  await symlink(join(dir, 'private.js'), join(config.ui, 'assets', 'private.js'));
+  certificates(dir);
+  return { config, dir, browserPort, reportPort };
+}
+
+test('zero browser port fails before registry mutation', async t => {
+  const createRegistry = t.mock.fn();
+  await assert.rejects(startServer(fixture(tmpdir(), 0), { createRegistry }),
+    /Invalid configuration: origin/);
+  assert.equal(createRegistry.mock.callCount(), 0);
+});
+
+test('occupied report port prevents registry reconciliation and releases the console', async t => {
+  const { config, browserPort, reportPort } = await serverFixture(t);
+  const occupied = createServer();
+  await once(occupied.listen(reportPort, '127.0.0.1'), 'listening');
+  t.after(() => new Promise(resolve => occupied.close(resolve)));
+  const createRegistry = t.mock.fn(() => ({ close() {} }));
+  await assert.rejects(startServer(config, { createAuth: () => ({}), createRegistry }),
+    { code: 'EADDRINUSE' });
+  assert.equal(createRegistry.mock.callCount(), 0);
+  await assert.rejects(exchange({ port: browserPort, servername: 'console.localhost' }),
+    { code: 'ECONNREFUSED' });
+  const consolePort = createServer();
+  await once(consolePort.listen(browserPort, '127.0.0.1'), 'listening');
+  await new Promise(resolve => consolePort.close(resolve));
+});
+
+test('both listeners reject traffic during registry open and close on failure', async t => {
+  const { config, dir, browserPort, reportPort } = await serverFixture(t);
+  const ca = await readFile(config.tls.deviceCa);
+  const cert = await readFile(join(dir, 'device.pem'));
+  const key = await readFile(join(dir, 'device.key'));
+  const probes = [
+    { port: browserPort, ca, servername: 'console.localhost', headers: { Host: `console.localhost:${browserPort}` } },
+    { port: reportPort, ca, cert, key },
+  ];
+  const failure = new Error('registry open failed');
+  await assert.rejects(startServer(config, {
+    createAuth: () => ({}),
+    async createRegistry() {
+      await Promise.all(probes.map(options => assert.rejects(exchange(options), { code: 'ECONNRESET' })));
+      throw failure;
+    },
+  }), error => error === failure);
+  for (const options of probes) await assert.rejects(exchange(options), { code: 'ECONNREFUSED' });
+});
+
+test('HTTPS console and mTLS report listeners enforce distinct boundaries', async t => {
+  const { config, dir, browserPort, reportPort } = await serverFixture(t);
+  const [ca, cert, key] = await Promise.all([
+    readFile(config.tls.deviceCa), readFile(join(dir, 'device.pem')), readFile(join(dir, 'device.key')),
+  ]);
+  const fingerprint = new X509Certificate(cert).fingerprint256.replaceAll(':', '').toLowerCase();
+  const reports = [];
+  const server = await startServer(config, {
+    createAuth: async () => ({
+      member: req => req.headers.cookie === '__Host-test=valid' ? config.members[0] : null,
+      async handle(req) {
+        if (req.url.startsWith('/auth/callback?')) throw new Error('private diagnostic');
+        return false;
+      },
+    }),
+    createRegistry: () => ({
+      me: member => ({ scopeRevision: 'revision', principal: member.id }),
+      list: (member, params) => ({ sort: params.get('sort'), principal: member.id }),
+      detail: (_member, id) => {
+        if (id !== 'pc1') throw Object.assign(new Error('private diagnostic'), { status: 404, code: 'missing' });
+        return { device: { id }, scopeRevision: 'revision' };
+      },
+      report: (identity, body) => {
+        reports.push({ identity, body });
+        return { accepted: true };
+      },
+      close() {},
+    }),
+  });
+
+  t.after(() => server.close());
+  const consoleRequest = (path, headers = {}, method = 'GET') => exchange({
+    port: browserPort, ca, servername: 'console.localhost', method, path,
+    headers: { Host: `console.localhost:${browserPort}`, ...headers },
+  });
+  const signedIn = { Cookie: '__Host-test=valid' };
+  const scoped = { ...signedIn, 'X-Rete-Scope-Revision': 'revision' };
+
+  const index = await consoleRequest('/');
+  assert.equal(index.status, 200);
+  assert.match(index.headers['content-security-policy'], /script-src 'self'/);
+  assert.match(index.body, /\/assets\/index.js/);
+  assert.match((await consoleRequest('/assets/index.js')).headers['content-type'], /javascript/);
+  expectError(await consoleRequest('/', { Host: `CONSOLE.localhost:${browserPort}` }), 403, 'forbidden');
+  for (const path of ['/index.html', '/assets/private.js', '/assets/%2e%2e/index.html', '/assets/%2findex.js']) {
+    expectError(await consoleRequest(path), 404, 'not-found');
+  }
+  expectError(await consoleRequest(`${API}/me`, { 'X-Rete-Member': 'm1' }), 401, 'unauthenticated');
+  assert.equal(JSON.parse((await consoleRequest(`${API}/me`, signedIn)).body).scopeRevision, 'revision');
+  expectError(await consoleRequest(`${API}/clients`, signedIn), 403, 'forbidden');
+  expectError(await consoleRequest(`${API}/clients`, { ...scoped, 'X-Rete-Scope-Revision': 'stale' }), 403, 'forbidden');
+  expectError(await consoleRequest(`${API}/clients?sort=invalid`, scoped), 400, 'invalid-query');
+  assert.deepEqual(JSON.parse((await consoleRequest(`${API}/clients?sort=version`, scoped)).body),
+    { sort: 'version', principal: 'm1' });
+  assert.equal((await consoleRequest(`${API}/clients/pc1`, scoped)).status, 200);
+  expectError(await consoleRequest(`${API}/clients/missing`, scoped), 404, 'not-found');
+  expectError(await consoleRequest('/auth/callback?code=private', signedIn), 400, 'oauth-error');
+  expectError(await consoleRequest(`${API}/reports`, {}, 'POST'), 404, 'not-found');
+
+  const report = { id: 'pc1', generation: 1, sequence: 1, os: 'linux', version: '1.0.0' };
+  const send = (body, options = {}, headers = {}) => exchange({
+    port: reportPort, ca, cert, key, method: 'POST', path: `${API}/reports`,
+    headers: { Host: `127.0.0.1:${reportPort}`, 'Content-Type': 'application/json', ...headers },
+    ...options,
+  }, JSON.stringify(body));
+  await assert.rejects(send(report, { cert: undefined, key: undefined }));
+  expectError(await send(report, {}, { Host: `console.localhost:${reportPort}` }), 403, 'forbidden');
+  expectError(await send(report, { path: `${API}/me` }), 404, 'not-found');
+  expectError(await send({ ...report, sequence: 0 }), 400, 'invalid-report');
+  expectError(await send({ ...report, hostname: 'private' }), 400, 'invalid-report');
+  expectError(await send({ ...report, version: 'x'.repeat(4100) }), 413, 'body-too-large');
+  const accepted = await send(report, {}, { 'X-Certificate-Fingerprint': 'forged' });
+  assert.equal(accepted.status, 200);
+  assert.deepEqual(JSON.parse(accepted.body), { accepted: true });
+  assert.deepEqual(reports, [{ identity: fingerprint, body: report }]);
+});

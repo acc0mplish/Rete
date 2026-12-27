@@ -1,0 +1,159 @@
+import { open, realpath } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { extname, join, sep } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { positiveInteger, validId } from './config.mjs';
+
+const MIME = new Map([
+  ['.html', 'text/html; charset=utf-8'],
+  ['.js', 'text/javascript; charset=utf-8'],
+  ['.mjs', 'text/javascript; charset=utf-8'],
+  ['.css', 'text/css; charset=utf-8'],
+  ['.json', 'application/json'],
+  ['.svg', 'image/svg+xml'],
+  ['.png', 'image/png'],
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.webp', 'image/webp'],
+  ['.ico', 'image/x-icon'],
+  ['.woff', 'font/woff'],
+  ['.woff2', 'font/woff2'],
+  ['.ttf', 'font/ttf'],
+]);
+const CSP = [
+  "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:", "font-src 'self' data:", "connect-src 'self'",
+  "base-uri 'none'", "object-src 'none'", "frame-ancestors 'none'", "form-action 'self'",
+].join('; ');
+
+export const BODY_LIMIT = 4096;
+export const BODY_TIMEOUT = 5000;
+
+export function headers(res) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Security-Policy', CSP);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+}
+
+export function json(res, status, value) {
+  const body = JSON.stringify(value);
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
+  res.end(body);
+}
+
+export function fail(res, status, code) {
+  json(res, status, { code });
+}
+
+export function rejectRequest(res, status, code) {
+  res.setHeader('Connection', 'close');
+  fail(res, status, code);
+}
+
+export class RequestError extends Error {
+  constructor(status, code) {
+    super(code);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function target(req) {
+  const raw = req.url;
+  if (!raw?.startsWith('/') || raw.startsWith('//') || raw.includes('#')) return null;
+  const query = raw.indexOf('?');
+  const path = query === -1 ? raw : raw.slice(0, query);
+  return { path, params: new URLSearchParams(query === -1 ? '' : raw.slice(query + 1)) };
+}
+
+export async function serveStatic(path, root, res) {
+  let segments;
+  try {
+    segments = path === '/' ? ['index.html'] : path.slice(1).split('/').map(decodeURIComponent);
+  } catch {
+    return fail(res, 404, 'not-found');
+  }
+  if (segments.some(segment => !/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(segment))) {
+    return fail(res, 404, 'not-found');
+  }
+  const filePath = join(root, ...segments);
+  const type = MIME.get(extname(filePath));
+  if (!type || (path !== '/' && type.startsWith('text/html'))) return fail(res, 404, 'not-found');
+
+  let file;
+  try {
+    const resolved = await realpath(filePath);
+    const boundary = path === '/' ? filePath : join(root, 'assets') + sep;
+    if (path === '/' ? resolved !== boundary : !resolved.startsWith(boundary)) {
+      return fail(res, 404, 'not-found');
+    }
+    file = await open(resolved, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const info = await file.stat();
+    if (!info.isFile()) return fail(res, 404, 'not-found');
+    res.writeHead(200, { 'Content-Type': type, 'Content-Length': info.size });
+    await pipeline(file.createReadStream({ autoClose: false }), res);
+  } catch (error) {
+    if (res.headersSent || res.destroyed) return res.destroy();
+    if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) return fail(res, 404, 'not-found');
+    throw error;
+  } finally {
+    await file?.close();
+  }
+}
+
+async function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    const timer = setTimeout(() => finish(new RequestError(408, 'request-timeout')), BODY_TIMEOUT);
+    function finish(error) {
+      clearTimeout(timer);
+      req.off('data', data);
+      req.off('end', finish);
+      req.off('close', close);
+      if (error) {
+        req.pause();
+        reject(error);
+      } else {
+        resolve(Buffer.concat(chunks, size));
+      }
+    }
+    function close() {
+      finish(new RequestError(400, 'invalid-report'));
+    }
+    function data(chunk) {
+      size += chunk.length;
+      if (size > BODY_LIMIT) finish(new RequestError(413, 'body-too-large'));
+      else chunks.push(chunk);
+    }
+    req.on('data', data);
+    req.once('end', finish);
+    req.once('close', close);
+  });
+}
+
+export async function reportBody(req) {
+  if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] ?? '')) {
+    throw new RequestError(400, 'invalid-report');
+  }
+  if (Number(req.headers['content-length']) > BODY_LIMIT) {
+    throw new RequestError(413, 'body-too-large');
+  }
+  const bytes = await readBody(req);
+  let body;
+  try {
+    body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    throw new RequestError(400, 'invalid-report');
+  }
+  if (!body || Array.isArray(body) || typeof body !== 'object' ||
+    Object.keys(body).length !== 5 || !validId(body.id) ||
+    !positiveInteger(body.generation) || !positiveInteger(body.sequence) ||
+    !['windows', 'macos', 'linux'].includes(body.os) ||
+    typeof body.version !== 'string' || !body.version.trim() || body.version.length > 128 ||
+    /[\x00-\x1f\x7f]/.test(body.version)) {
+    throw new RequestError(400, 'invalid-report');
+  }
+  return body;
+}
