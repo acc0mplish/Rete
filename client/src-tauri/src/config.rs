@@ -187,7 +187,7 @@ pub struct Settings {
     pub server_fp: String,
     /// 开机自动启动（`autostart`，Windows 安装版）。macOS 上以系统设置为准，这一项只是记录（见 [`autostart_default_pending`]）
     pub autostart: bool,
-    /// 界面语言（`language`）：主窗口的设置里选过的。`None`：没选过，跟随系统语言
+    /// UI language selected in the main window ("en" or "ko"). None means no valid explicit selection.
     pub language: Option<Lang>,
     /// 主窗口的外观（`theme`）：跟随系统 / 浅色 / 深色（默认）。模板里没有它：在主窗口的设置里切换时写入（[`save_theme`]）
     pub theme: crate::theme::Theme,
@@ -410,8 +410,6 @@ pub fn persistent() -> bool {
 }
 
 /// 进程启动时读到的配置（之后的修改，例如更换控制码，由各自的模块记在内存里）。
-///
-/// 第一次用到界面语言时也会读它（[`crate::i18n::current`]），所以读配置时不能用 `tr!`
 pub fn settings() -> &'static Settings {
     static SETTINGS: LazyLock<Settings> = LazyLock::new(|| {
         let Some(path) = path() else {
@@ -1276,7 +1274,7 @@ pub fn save_language(lang: Lang) -> Result<()> {
     })
 }
 
-/// 写入 `language`（模板里没有：没选过就跟随系统语言。加上时带一段说明）
+/// Write `language` with a comment when explicitly selected, since the template omits it.
 fn put_language(doc: &mut DocumentMut, lang: Lang) {
     put_setting(
         doc,
@@ -1560,7 +1558,7 @@ fn check_updates_note() -> String {
 
 /// `language` 前面的说明
 fn language_note() -> String {
-    tr!("# UI language: \"en\" (English)\n")
+    tr!("# UI language: \"en\" (English) or \"ko\" (Korean)\n")
 }
 
 #[cfg(target_os = "linux")]
@@ -2515,7 +2513,6 @@ mod tests {
         assert_eq!((s.key, s.pairing), (Some(key), next));
     }
 
-    /// The saved language accepts only `"en"`; unknown codes follow the system (English).
     #[test]
     fn language_is_saved() {
         assert_eq!(parse("").unwrap().language, None);
@@ -2524,30 +2521,33 @@ mod tests {
         assert_eq!(parse("language = \"fr\"").unwrap().language, None);
 
         let tpl = template();
-        let mut doc: DocumentMut = tpl.parse().unwrap();
-        put_language(&mut doc, Lang::En);
-        let text = doc.to_string();
-        let note = language_note();
-        let note = note.lines().next().unwrap();
-        let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("missing {s:?}"));
-        assert!(
-            text.starts_with(tpl.lines().next().unwrap()),
-            "开头的说明不在第一行了"
-        );
-        assert!(at(note) < at("language = \"en\""));
-        assert!(at("language = \"en\"") < at("[code]"));
-        // Windows 的模板里有 autostart：排在它后面
-        #[cfg(windows)]
-        assert!(at("autostart = true") < at(note));
-        for line in tpl.lines().filter(|l| !l.is_empty()) {
-            assert!(text.contains(line), "少了 {line:?}");
-        }
-        assert_eq!(parse(&text).unwrap().language, Some(Lang::En));
+        for (lang, code) in [(Lang::En, "en"), (Lang::Ko, "ko")] {
+            let mut doc: DocumentMut = tpl.parse().unwrap();
+            put_language(&mut doc, lang);
+            let text = doc.to_string();
+            let note = language_note();
+            let note = note.lines().next().unwrap();
+            let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("missing {s:?}"));
+            assert!(
+                text.starts_with(tpl.lines().next().unwrap()),
+                "the header comment is no longer on the first line"
+            );
+            let setting = format!("language = \"{code}\"");
+            assert!(at(note) < at(&setting));
+            assert!(at(&setting) < at("[code]"));
+            // On Windows, the language setting follows autostart in the template.
+            #[cfg(windows)]
+            assert!(at("autostart = true") < at(note));
+            for line in tpl.lines().filter(|l| !l.is_empty()) {
+                assert!(text.contains(line), "missing {line:?}");
+            }
+            assert_eq!(parse(&text).unwrap().language, Some(lang));
 
-        let again = regenerate(Some(&text)).unwrap().to_string();
-        assert_eq!(parse(&again).unwrap().language, Some(Lang::En));
-        assert_eq!(again.matches(note).count(), 1);
-        assert_eq!(again.matches("language = ").count(), 1);
+            let again = regenerate(Some(&text)).unwrap().to_string();
+            assert_eq!(parse(&again).unwrap().language, Some(lang));
+            assert_eq!(again.matches(note).count(), 1);
+            assert_eq!(again.matches("language = ").count(), 1);
+        }
     }
 
     #[test]

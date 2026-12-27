@@ -9,7 +9,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, toProblem, type HostState, type PrivacyChange, type Problem, type Relay, type ServerConfig, type UpdateChannel, type UpdateStatus } from "../lib/api";
 import { hostAction, trackAppearanceSave } from "../lib/actions";
-import { selectLanguage, t, useLang, useT, type MsgKey } from "../lib/i18n";
+import { selectLanguage, t, useLang, useT, type Lang, type MsgKey } from "../lib/i18n";
 import { fetchManagementTrust, type ManagementTrust } from "../lib/management-trust";
 import { problemText, updateProblemText } from "../lib/messages";
 import { localImage } from "../lib/local-image";
@@ -240,10 +240,20 @@ function GeneralPage() {
   const t = useT();
   const lang = useLang();
   const [languageSaveFailed, setLanguageSaveFailed] = useState(false);
+  const [languageSaving, setLanguageSaving] = useState(false);
   const app = useStore((s) => s.app);
   const playRemoteSound = useStore((s) => s.playRemoteSound);
   const soundSaveFailed = useStore((s) => s.soundSaveFailed);
   const web = api.kind === "web";
+
+  async function changeLanguage(next: Lang) {
+    setLanguageSaving(true);
+    setLanguageSaveFailed(false);
+    const saved = await selectLanguage(next, api);
+    setLanguageSaveFailed(!saved);
+    setLanguageSaving(false);
+  }
+
   return (
     <>
       <h1 className="page-title">{t("settings.general")}</h1>
@@ -262,7 +272,8 @@ function GeneralPage() {
           <GlassSelect
             aria-label={t("settings.language")}
             value={lang}
-            onChange={(event) => setLanguageSaveFailed(!selectLanguage(event.target.value === "ko" ? "ko" : "en"))}
+            disabled={languageSaving}
+            onChange={(event) => void changeLanguage(event.currentTarget.value === "ko" ? "ko" : "en")}
           >
             <option value="en" lang="en">English</option>
             <option value="ko" lang="ko">한국어</option>

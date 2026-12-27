@@ -1706,6 +1706,10 @@ pub fn run() {
     clipfiles::macos::init(&hub);
     #[cfg(target_os = "macos")]
     awdl::init(&hub);
+    let settings = config::settings();
+    if let Some(lang) = settings.language {
+        i18n::set(lang);
+    }
     let app = tauri::Builder::default()
         .manage(AppState {
             hub: hub.clone(),
@@ -1716,8 +1720,8 @@ pub fn run() {
             service_mode,
             console: Default::default(),
             updater: Default::default(),
-            theme: Mutex::new(config::settings().theme),
-            play_remote_sound: AtomicBool::new(config::settings().play_remote_sound),
+            theme: Mutex::new(settings.theme),
+            play_remote_sound: AtomicBool::new(settings.play_remote_sound),
         })
         .invoke_handler(tauri::generate_handler![
             console_url,

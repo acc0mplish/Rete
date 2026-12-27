@@ -19,12 +19,22 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, Tray
 use tauri::{AppHandle, Wry};
 
 use crate::Action;
+use crate::i18n::{self, Lang};
 use crate::status::{AppStatus, AwdlView};
 use crate::update::{UpdateProblem, UpdateState, UpdateStatus};
 use rete_link::ServerState;
 
 const TRAY_ID: &str = "rete";
 static ICON_PNG: &[u8] = include_bytes!("../icons/tray.png");
+
+macro_rules! tray_text {
+    ($lang:expr, $en:literal, $ko:literal) => {
+        match $lang {
+            Lang::Ko => format!($ko),
+            _ => format!($en),
+        }
+    };
+}
 
 fn icon_online() -> Image<'static> {
     static IMG: OnceLock<Image<'static>> = OnceLock::new();
@@ -91,7 +101,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
     builder
         .icon(icon_offline())
         .tooltip(crate::build_info::PRODUCT_NAME)
-        .menu(&build_menu(app, &st)?)
+        .menu(&build_menu(app, &st, i18n::current())?)
         // macOS 的菜单栏图标点一下就是菜单（菜单里有"打开 Rete"）；Windows / Linux 左键单击打开主窗口，右键是菜单
         .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| crate::on_menu(app, event.id().as_ref()))
@@ -142,24 +152,32 @@ fn host_known(st: &AppStatus) -> bool {
 }
 
 /// 菜单第一行：控制码，或者现在为什么没有
-fn headline(st: &AppStatus) -> String {
+fn headline(st: &AppStatus, lang: Lang) -> String {
     if !host_known(st) {
         return match st.service {
-            Some(s) if !s.running => tr!("Host service isn't running"),
-            Some(s) if s.elsewhere => tr!("The host runs for the other user at the screen"),
-            _ => tr!("Host service is starting…"),
+            Some(s) if !s.running => tray_text!(
+                lang,
+                "Host service isn't running",
+                "호스트 서비스가 실행 중이 아닙니다"
+            ),
+            Some(s) if s.elsewhere => tray_text!(
+                lang,
+                "The host runs for the other user at the screen",
+                "현재 화면을 사용 중인 다른 사용자의 호스트가 실행 중입니다"
+            ),
+            _ => tray_text!(lang, "Host service is starting…", "호스트 서비스 시작 중…"),
         };
     }
     match (&st.host.server, st.host.code) {
         (ServerState::Connected, Some(code)) => {
             let code = rete_proto::format_code(code);
-            tr!("Control code  {code}")
+            tray_text!(lang, "Control code  {code}", "제어 코드  {code}")
         }
         (ServerState::Connected, None) | (ServerState::Connecting, _) => {
-            tr!("Connecting to the server…")
+            tray_text!(lang, "Connecting to the server…", "서버에 연결 중…")
         }
         (ServerState::Disconnected { .. }, _) => {
-            tr!("Not connected to the server")
+            tray_text!(lang, "Not connected to the server", "서버에 연결되지 않음")
         }
     }
 }
@@ -172,16 +190,16 @@ fn needs_attention(st: &AppStatus) -> bool {
     (host_known(st) && st.host.pairing_locked) || st.missing_permissions.is_some()
 }
 
-fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
+fn build_menu(app: &AppHandle, st: &AppStatus, lang: Lang) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;
-    menu.append(&label(app, headline(st))?)?;
+    menu.append(&label(app, headline(st, lang))?)?;
     let controllers = if host_known(st) {
         st.host.controllers.len()
     } else {
         0
     };
     if controllers > 0 {
-        menu.append(&label(app, format!("● {}", controlled_by(st)))?)?;
+        menu.append(&label(app, format!("● {}", controlled_by(st, lang)))?)?;
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
 
@@ -189,18 +207,34 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
         menu.append(&item(
             app,
             "attention",
-            tr!("⚠ Something needs your attention, open Rete"),
+            tray_text!(
+                lang,
+                "⚠ Something needs your attention, open Rete",
+                "⚠ 확인이 필요합니다. Rete 열기"
+            ),
         )?)?;
     }
-    menu.append(&item(app, "open", tr!("Open Rete"))?)?;
+    menu.append(&item(
+        app,
+        "open",
+        tray_text!(lang, "Open Rete", "Rete 열기"),
+    )?)?;
     if host_known(st) && st.host.server == ServerState::Connected && st.host.code.is_some() {
-        menu.append(&item(app, "copy_code", tr!("Copy control code"))?)?;
+        menu.append(&item(
+            app,
+            "copy_code",
+            tray_text!(lang, "Copy control code", "제어 코드 복사"),
+        )?)?;
     }
     if controllers > 0 {
         menu.append(&item(
             app,
             "kick_all",
-            tr!("Disconnect all controllers"),
+            tray_text!(
+                lang,
+                "Disconnect all controllers",
+                "모든 제어 기기 연결 해제"
+            ),
         )?)?;
     }
     // macOS：对方复制了文件、本机要粘贴时选个地方存（见 clipfiles::macos）。只在有文件可接收、正在接收时出现
@@ -208,11 +242,16 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
     {
         let (id, title, enabled) = crate::clipfiles::macos::menu_item();
         if enabled {
+            let title = match (lang, id) {
+                (Lang::Ko, "cancel_receive") => "파일 전송 취소",
+                (Lang::Ko, "receive_files") => "파일 받을 위치 선택…",
+                _ => &title,
+            };
             menu.append(&MenuItem::with_id(app, id, title, true, None::<&str>)?)?;
         }
     }
-    update_item(app, &menu, &st.update)?;
-    settings_items(app, &menu, st)?;
+    update_item(app, &menu, &st.update, lang)?;
+    settings_items(app, &menu, st, lang)?;
 
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     #[cfg(target_os = "macos")]
@@ -220,10 +259,14 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
         menu.append(&item(
             app,
             "uninstall",
-            tr!("Uninstall Rete…"),
+            tray_text!(lang, "Uninstall Rete…", "Rete 제거…"),
         )?)?;
     }
-    menu.append(&item(app, "quit", tr!("Quit Rete"))?)?;
+    menu.append(&item(
+        app,
+        "quit",
+        tray_text!(lang, "Quit Rete", "Rete 종료"),
+    )?)?;
     Ok(menu)
 }
 
@@ -235,14 +278,18 @@ struct Toggle {
     action: Option<Action>,
 }
 
-fn toggles(st: &AppStatus, awdl: Option<&AwdlView>) -> Vec<Toggle> {
+fn toggles(st: &AppStatus, awdl: Option<&AwdlView>, lang: Lang) -> Vec<Toggle> {
     let mut items = Vec::new();
     if host_known(st)
         && let Some(on) = st.host.lock_on_end
     {
         items.push(Toggle {
             id: "lock_on_end",
-            text: tr!("Lock the screen when remote control ends"),
+            text: tray_text!(
+                lang,
+                "Lock the screen when remote control ends",
+                "원격 제어가 끝나면 화면 잠금"
+            ),
             checked: on,
             action: Some(Action::SetLockOnEnd { on: !on }),
         });
@@ -251,7 +298,7 @@ fn toggles(st: &AppStatus, awdl: Option<&AwdlView>) -> Vec<Toggle> {
     if let Some(on) = st.host.prevent_sleep {
         items.push(Toggle {
             id: "prevent_sleep",
-            text: tr!("Prevent automatic sleeping"),
+            text: tray_text!(lang, "Prevent automatic sleeping", "자동 잠자기 방지"),
             checked: on,
             action: Some(Action::SetPreventSleep { on: !on }),
         });
@@ -260,7 +307,11 @@ fn toggles(st: &AppStatus, awdl: Option<&AwdlView>) -> Vec<Toggle> {
     if let Some(v) = awdl {
         items.push(Toggle {
             id: "pause_awdl",
-            text: tr!("Pause AirDrop during remote control"),
+            text: tray_text!(
+                lang,
+                "Pause AirDrop during remote control",
+                "원격 제어 중 AirDrop 일시 중지"
+            ),
             checked: v.on,
             action: (!v.busy).then_some(Action::SetPauseAwdl { on: !v.on }),
         });
@@ -269,15 +320,20 @@ fn toggles(st: &AppStatus, awdl: Option<&AwdlView>) -> Vec<Toggle> {
 }
 
 pub(super) fn toggle_action(st: &AppStatus, id: &str) -> Option<Action> {
-    toggles(st, crate::status::awdl().as_ref())
+    toggles(st, crate::status::awdl().as_ref(), i18n::current())
         .into_iter()
         .find(|t| t.id == id)?
         .action
 }
 
-fn settings_items(app: &AppHandle, menu: &Menu<Wry>, st: &AppStatus) -> tauri::Result<()> {
+fn settings_items(
+    app: &AppHandle,
+    menu: &Menu<Wry>,
+    st: &AppStatus,
+    lang: Lang,
+) -> tauri::Result<()> {
     let awdl = crate::status::awdl();
-    let items = toggles(st, awdl.as_ref());
+    let items = toggles(st, awdl.as_ref(), lang);
     if items.is_empty() {
         return Ok(());
     }
@@ -294,15 +350,25 @@ fn settings_items(app: &AppHandle, menu: &Menu<Wry>, st: &AppStatus) -> tauri::R
     }
     if let Some(v) = awdl {
         if v.busy {
-            menu.append(&label(app, tr!("Installing the helper…"))?)?;
+            menu.append(&label(
+                app,
+                tray_text!(lang, "Installing the helper…", "도우미 설치 중…"),
+            )?)?;
         } else if v.problem.is_some() {
             menu.append(&item(
                 app,
                 "repair_awdl",
-                tr!("⚠ Reinstall the helper that pauses AirDrop…"),
+                tray_text!(
+                    lang,
+                    "⚠ Reinstall the helper that pauses AirDrop…",
+                    "⚠ AirDrop 일시 중지 도우미 다시 설치…"
+                ),
             )?)?;
         } else if v.paused {
-            menu.append(&label(app, tr!("AirDrop is paused"))?)?;
+            menu.append(&label(
+                app,
+                tray_text!(lang, "AirDrop is paused", "AirDrop이 일시 중지됨"),
+            )?)?;
         }
     }
     Ok(())
@@ -310,7 +376,12 @@ fn settings_items(app: &AppHandle, menu: &Menu<Wry>, st: &AppStatus) -> tauri::R
 
 /// 自动更新（见 [`crate::update`]）：找到了新版本、正在下载 / 安装、没能更新时有一项，点一下更新（重试）。
 /// 更新的设置在主窗口里
-fn update_item(app: &AppHandle, menu: &Menu<Wry>, u: &UpdateStatus) -> tauri::Result<()> {
+fn update_item(
+    app: &AppHandle,
+    menu: &Menu<Wry>,
+    u: &UpdateStatus,
+    lang: Lang,
+) -> tauri::Result<()> {
     if !u.enabled {
         return Ok(());
     }
@@ -318,9 +389,13 @@ fn update_item(app: &AppHandle, menu: &Menu<Wry>, u: &UpdateStatus) -> tauri::Re
         UpdateState::Available { release } => {
             let v = &release.version;
             let text = if u.can_install {
-                tr!("⬆ Update to v{v}")
+                tray_text!(lang, "⬆ Update to v{v}", "⬆ v{v}(으)로 업데이트")
             } else {
-                tr!("⬆ v{v} is available (open the download page)")
+                tray_text!(
+                    lang,
+                    "⬆ v{v} is available (open the download page)",
+                    "⬆ v{v} 사용 가능 (다운로드 페이지 열기)"
+                )
             };
             menu.append(&item(app, "update_install", text)?)?;
         }
@@ -333,14 +408,14 @@ fn update_item(app: &AppHandle, menu: &Menu<Wry>, u: &UpdateStatus) -> tauri::Re
             let pct = (received * 100).checked_div(*total).unwrap_or(0).min(100);
             menu.append(&label(
                 app,
-                tr!("Downloading v{v}… {pct}%"),
+                tray_text!(lang, "Downloading v{v}… {pct}%", "v{v} 다운로드 중… {pct}%"),
             )?)?;
         }
         UpdateState::Installing { release } => {
             let v = &release.version;
             menu.append(&label(
                 app,
-                tr!("Installing v{v}…"),
+                tray_text!(lang, "Installing v{v}…", "v{v} 설치 중…"),
             )?)?;
         }
         UpdateState::Failed {
@@ -350,9 +425,17 @@ fn update_item(app: &AppHandle, menu: &Menu<Wry>, u: &UpdateStatus) -> tauri::Re
             let v = &release.version;
             // 自己换不了（没有权限、不是用安装包装的）：点了是打开下载页面（见 Updater::install）
             let text = if !u.can_install || *problem == UpdateProblem::NoPermission {
-                tr!("⚠ Couldn't update to v{v} (open the download page)")
+                tray_text!(
+                    lang,
+                    "⚠ Couldn't update to v{v} (open the download page)",
+                    "⚠ v{v} 업데이트 실패 (다운로드 페이지 열기)"
+                )
             } else {
-                tr!("⚠ Couldn't update to v{v} (retry)")
+                tray_text!(
+                    lang,
+                    "⚠ Couldn't update to v{v} (retry)",
+                    "⚠ v{v} 업데이트 실패 (다시 시도)"
+                )
             };
             menu.append(&item(app, "update_install", text)?)?;
         }
@@ -361,17 +444,33 @@ fn update_item(app: &AppHandle, menu: &Menu<Wry>, u: &UpdateStatus) -> tauri::Re
     Ok(())
 }
 
-fn controlled_by(st: &AppStatus) -> String {
+fn controlled_by(st: &AppStatus, lang: Lang) -> String {
     let n = st.host.controllers.len();
     if st.host.controllers.iter().all(|c| c.view_only) {
         return match n {
-            1 => tr!("1 device is viewing this screen"),
-            _ => tr!("{n} devices are viewing this screen"),
+            1 => tray_text!(
+                lang,
+                "1 device is viewing this screen",
+                "기기 1대가 이 화면을 보는 중"
+            ),
+            _ => tray_text!(
+                lang,
+                "{n} devices are viewing this screen",
+                "기기 {n}대가 이 화면을 보는 중"
+            ),
         };
     }
     match n {
-        1 => tr!("Being controlled by 1 controller"),
-        _ => tr!("Being controlled by {n} controllers"),
+        1 => tray_text!(
+            lang,
+            "Being controlled by 1 controller",
+            "기기 1대에서 원격 제어 중"
+        ),
+        _ => tray_text!(
+            lang,
+            "Being controlled by {n} controllers",
+            "기기 {n}대에서 원격 제어 중"
+        ),
     }
 }
 
@@ -379,7 +478,8 @@ pub fn refresh(app: &AppHandle, st: &AppStatus) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
-    if let Ok(menu) = build_menu(app, st) {
+    let lang = i18n::current();
+    if let Ok(menu) = build_menu(app, st, lang) {
         let _ = tray.set_menu(Some(menu));
     }
     let online = host_known(st) && st.host.server == ServerState::Connected;
@@ -389,16 +489,23 @@ pub fn refresh(app: &AppHandle, st: &AppStatus) {
         icon_offline()
     }));
     let controllers = st.host.controllers.len();
-    let mut tip = format!("{} · {}", crate::build_info::PRODUCT_NAME, headline(st));
+    let mut tip = format!(
+        "{} · {}",
+        crate::build_info::PRODUCT_NAME,
+        headline(st, lang)
+    );
     if host_known(st) && controllers > 0 {
-        tip = format!("{tip}\n{}", controlled_by(st));
+        tip = format!("{tip}\n{}", controlled_by(st, lang));
     }
     // 找到了新版本：鼠标停在图标上就看得到
     if let UpdateState::Available { release } = &st.update.state
         && st.update.enabled
     {
         let v = &release.version;
-        tip = format!("{tip}\n{}", tr!("Update available: v{v}"));
+        tip = format!(
+            "{tip}\n{}",
+            tray_text!(lang, "Update available: v{v}", "업데이트 가능: v{v}")
+        );
     }
     let _ = tray.set_tooltip(Some(tip));
 }
@@ -426,12 +533,45 @@ mod tests {
     }
 
     #[test]
+    fn headline_localizes_status_and_preserves_formatted_code() {
+        let mut st = AppStatus::default();
+        st.host.server = ServerState::Connecting;
+        assert_eq!(headline(&st, Lang::En), "Connecting to the server…");
+        assert_eq!(headline(&st, Lang::Ko), "서버에 연결 중…");
+
+        st.host.server = ServerState::Connected;
+        st.host.code = Some(12345);
+        assert_eq!(headline(&st, Lang::En), "Control code  012 345");
+        assert_eq!(headline(&st, Lang::Ko), "제어 코드  012 345");
+    }
+
+    #[test]
+    fn lock_toggle_localizes_label_without_changing_action() {
+        let mut st = AppStatus::default();
+        st.host.lock_on_end = Some(true);
+
+        for (lang, text) in [
+            (Lang::En, "Lock the screen when remote control ends"),
+            (Lang::Ko, "원격 제어가 끝나면 화면 잠금"),
+        ] {
+            let items = toggles(&st, None, lang);
+            assert_eq!(items[0].id, "lock_on_end");
+            assert_eq!(items[0].text, text);
+            assert!(items[0].checked);
+            assert!(matches!(
+                items[0].action,
+                Some(Action::SetLockOnEnd { on: false })
+            ));
+        }
+    }
+
+    #[test]
     fn lock_toggle_tracks_the_host_not_the_relay() {
         let mut st = AppStatus::default();
-        assert!(toggles(&st, None).is_empty());
+        assert!(toggles(&st, None, Lang::En).is_empty());
         for checked in [false, true] {
             st.host.lock_on_end = Some(checked);
-            let items = toggles(&st, None);
+            let items = toggles(&st, None, Lang::En);
             assert_eq!(items[0].checked, checked);
             assert!(matches!(
                 toggle_action(&st, items[0].id),
@@ -445,7 +585,7 @@ mod tests {
             elsewhere: false,
             autostart: true,
         });
-        assert!(toggles(&st, None).is_empty());
+        assert!(toggles(&st, None, Lang::En).is_empty());
         assert!(toggle_action(&st, "lock_on_end").is_none());
     }
 
@@ -453,7 +593,7 @@ mod tests {
     fn prevent_sleep_is_mac_only() {
         let mut st = AppStatus::default();
         st.host.prevent_sleep = Some(true);
-        let items = toggles(&st, None);
+        let items = toggles(&st, None, Lang::En);
         if cfg!(target_os = "macos") {
             assert!(items[0].checked);
             assert!(matches!(
@@ -474,13 +614,13 @@ mod tests {
             paused: false,
             problem: None,
         };
-        let items = toggles(&st, Some(&v));
+        let items = toggles(&st, Some(&v), Lang::En);
         assert!(items[0].checked);
         assert!(matches!(
             items[0].action,
             Some(Action::SetPauseAwdl { on: false })
         ));
         v.busy = true;
-        assert!(toggles(&st, Some(&v))[0].action.is_none());
+        assert!(toggles(&st, Some(&v), Lang::En)[0].action.is_none());
     }
 }

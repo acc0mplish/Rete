@@ -22,6 +22,10 @@ test("explicit locale choices survive reload and take precedence over driver upd
   };
   const values = new Map<string, string>();
   let rejectWrites = false;
+  const web = {
+    kind: "web",
+    setLanguage: async () => assert.fail("the web backend must not receive language writes"),
+  } as const;
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
     value: {
@@ -42,22 +46,47 @@ test("explicit locale choices survive reload and take precedence over driver upd
   try {
     const initial = await reload("initial");
     assert.equal(initial.getLang(), "en");
-    assert.equal(initial.selectLanguage("ko"), true);
+    initial.setLang("ko");
+    assert.equal(initial.getLang(), "ko");
+    assert.equal(values.size, 0, "startup and driver updates must not write a preference");
+    assert.equal(await initial.selectLanguage("ko", web), true);
     initial.setLang("en");
     assert.equal(initial.getLang(), "ko");
 
     const korean = await reload("saved-ko");
     assert.equal(korean.getLang(), "ko");
-    assert.equal(korean.selectLanguage("en"), true);
+    assert.equal(await korean.selectLanguage("en", web), true);
     Object.defineProperty(globalThis, "__RETE_LANG__", { configurable: true, value: "ko-KR" });
 
     const english = await reload("saved-en");
     english.setLang("ko");
     assert.equal(english.getLang(), "en");
     rejectWrites = true;
-    assert.equal(english.selectLanguage("ko"), false);
+    assert.equal(await english.selectLanguage("ko", web), false);
     assert.equal(english.getLang(), "ko");
     assert.equal((await reload("failed-write")).getLang(), "en");
+
+    const nativeWrites: string[] = [];
+    const desktop = {
+      kind: "desktop",
+      async setLanguage(next: string) { nativeWrites.push(next); },
+    } as const;
+    assert.equal(await english.selectLanguage("ko", desktop), false);
+    assert.deepEqual(nativeWrites, ["ko"], "local storage failure still updates native language");
+
+    rejectWrites = false;
+    assert.equal(await english.selectLanguage("en", desktop), true);
+    assert.deepEqual(nativeWrites, ["ko", "en"]);
+
+    const failedNativeSave = Promise.withResolvers<void>();
+    const saving = english.selectLanguage("ko", {
+      kind: "desktop",
+      setLanguage: () => failedNativeSave.promise,
+    });
+    assert.equal(english.getLang(), "ko");
+    failedNativeSave.reject(new Error("native save failed"));
+    assert.equal(await saving, false);
+    assert.equal((await reload("failed-native-write")).getLang(), "ko");
   } finally {
     for (const [key, descriptor] of Object.entries(descriptors)) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);

@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import en from "../locales/en.ts";
 import { ko } from "../locales/ko.ts";
 import { brandDisplayName } from "./branding.ts";
+import type { Backend } from "./api.ts";
 
 export type Lang = "en" | "ko";
 
@@ -49,17 +50,27 @@ export function setLang(next: Lang) {
   applyLang(preference ?? langFromTag(next));
 }
 
-/** Store the explicit UI selection independently of the desktop shell locale. */
-export function selectLanguage(next: Lang): boolean {
+/** Save an explicit Settings choice and synchronize the native desktop shell. */
+export async function selectLanguage(next: Lang, backend: Pick<Backend, "kind" | "setLanguage">): Promise<boolean> {
   preference = next;
   applyLang(next);
+  let savedLocally = false;
   try {
-    if (!globalThis.localStorage) return false;
-    globalThis.localStorage.setItem(LANGUAGE_KEY, next);
-    return true;
+    const storage = globalThis.localStorage;
+    if (storage) {
+      storage.setItem(LANGUAGE_KEY, next);
+      savedLocally = true;
+    }
+  } catch {
+    // A local storage failure must not prevent updating the native shell.
+  }
+  if (backend.kind !== "desktop") return savedLocally;
+  try {
+    await backend.setLanguage(next);
   } catch {
     return false;
   }
+  return savedLocally;
 }
 
 function applyLang(next: Lang) {
