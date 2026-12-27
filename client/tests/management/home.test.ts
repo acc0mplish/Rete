@@ -83,6 +83,21 @@ function render(overrides: Partial<ManagementHomeProps> = {}) {
   return renderToStaticMarkup(createElement(ManagementHome, { ...props, ...overrides }));
 }
 
+test("보고 정지는 해당 행에만 표시하고 기존 보고 상태와 수신 시각을 유지한다", () => {
+  const html = render({
+    page: {
+      kind: "ready",
+      data: { ...page, items: [{ ...device, reportSuspended: true }, { ...device, id: "device-002" }] },
+      refreshing: false,
+    },
+  });
+  const rows = html.match(/<tr[^>]*data-testid="device-row".*?<\/tr>/g) ?? [];
+  assert.equal(rows.length, 2);
+  assert.match(rows[0], /보고 지연.*data-testid="report-suspended-row">관리 보고 정지/);
+  assert.ok(rows[0].includes(`dateTime="${device.lastReportAt}"`));
+  assert.doesNotMatch(rows[1], /report-suspended-row|관리 보고 정지/);
+});
+
 test("보고 상태 필터는 같은 상태를 다시 누르면 해제되고 다른 조건을 유지한다", () => {
   const search = { ...filters, q: "현장", group: group.id };
   const delayed = toggleReportFilter(search, "delayed");

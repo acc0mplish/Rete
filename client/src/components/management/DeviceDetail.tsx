@@ -147,7 +147,8 @@ export function DeviceDetail({
   const pending = device?.reportState === "pending";
   const frozen = Boolean(outage) && !pending;
   const reportUncertain = Boolean(outage) || pending;
-  const historicalReport = delayed || longUnreported || (reportUncertain && device?.lastReportAt != null);
+  const reportSuspended = device?.reportSuspended === true;
+  const historicalReport = delayed || longUnreported || ((reportSuspended || reportUncertain) && device?.lastReportAt != null);
   const reportAfterConfirmation = outage?.lastConfirmedAt != null && device?.lastReportAt != null
     && parseUtcTimestamp(device.lastReportAt) > parseUtcTimestamp(outage.lastConfirmedAt);
   const recentReports = device?.recentReports;
@@ -197,6 +198,17 @@ export function DeviceDetail({
         {device && (
           <>
             {refreshing && <p className="mgmt-detail__muted" role="status">기기 상세를 새로고침하는 중입니다.</p>}
+            {reportSuspended && (
+              <aside className="mgmt-detail__notice mgmt-detail__notice--report mgmt-detail__notice--warning"
+                data-testid="report-suspended-detail" role="status">
+                <strong>마지막 조회 상태 · 관리 보고 정지</strong>
+                <p>정지 중에는 서버가 새 관리 보고를 수락하지 않습니다.</p>
+                <p>{device.lastReportAt === null
+                  ? "아직 수락된 보고가 없습니다."
+                  : "표시된 설치 정보, 오류, 기능 상태는 마지막으로 수락한 보고 기준입니다."}</p>
+                <p>보고 상태는 기존 수신 기록과 수집 상태에 따른 판정입니다. 현재 접속 및 기능 사용 가능 여부는 확인되지 않습니다.</p>
+              </aside>
+            )}
             {reportUncertain ? (
               <aside className="mgmt-detail__notice mgmt-detail__notice--report mgmt-detail__notice--warning" role="status">
                 <strong>{outage ? `${outage.site.label} 보고 수집 장애` : "현재 보고 상태 확인 불가"}</strong>
@@ -211,9 +223,9 @@ export function DeviceDetail({
                 {outage && (
                   <p>수집 마지막 확인 · <Timestamp value={outage.lastConfirmedAt} /></p>
                 )}
-                <p>조직 관리자에게 수집 상태를 확인하고, 수집이 복구된 뒤 최신 보고를 확인하세요.</p>
+                {!reportSuspended && <p>조직 관리자에게 수집 상태를 확인하고, 수집이 복구된 뒤 최신 보고를 확인하세요.</p>}
               </aside>
-            ) : delayed || longUnreported ? (
+            ) : reportSuspended ? null : delayed || longUnreported ? (
               <aside className="mgmt-detail__notice mgmt-detail__notice--report mgmt-detail__notice--warning" role="status">
                 <strong>이전 보고 데이터</strong>
                 <p>설치 정보, 오류, 기능 상태는 이전 보고 기준입니다. 현재 접속 및 기능 사용 가능 여부는 확인되지 않습니다.</p>
@@ -248,7 +260,7 @@ export function DeviceDetail({
 
             {device.preflight && (
               <PlatformChecks os={device.os} preflight={device.preflight}
-                historical={historicalReport || reportUncertain}
+                historical={historicalReport || reportUncertain || reportSuspended}
                 receivedAt={<Timestamp value={device.preflight.receivedAt} />} />
             )}
 
@@ -279,7 +291,7 @@ export function DeviceDetail({
             </section>
 
             <section className="mgmt-detail__section">
-              <h3>{pending && device.lastReportAt !== null ? "최신 수신 보고의 오류" : historicalReport ? "이전 보고의 오류" : "마지막 오류"}</h3>
+              <h3>{pending && !reportSuspended && device.lastReportAt !== null ? "최신 수신 보고의 오류" : historicalReport ? "이전 보고의 오류" : "마지막 오류"}</h3>
               <ObservationValue observation={device.lastError} render={value => value ? (
                 <div className="mgmt-detail__notice">
                   <p><strong>{value.message}</strong></p>
@@ -289,7 +301,7 @@ export function DeviceDetail({
             </section>
 
             <section className="mgmt-detail__section" data-testid="reported-features">
-              <h3>{pending && device.lastReportAt !== null ? "최신 수신 보고의 기능 상태" : historicalReport ? "이전 보고의 기능 상태" : "보고된 기능 상태"}</h3>
+              <h3>{pending && !reportSuspended && device.lastReportAt !== null ? "최신 수신 보고의 기능 상태" : historicalReport ? "이전 보고의 기능 상태" : "보고된 기능 상태"}</h3>
               {device.capabilities.length ? (
                 <dl className="mgmt-detail__fields">
                   {device.capabilities.map(capability => (

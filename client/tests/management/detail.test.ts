@@ -64,6 +64,33 @@ function render(overrides: Partial<DeviceDetailProps> = {}) {
   return renderToStaticMarkup(createElement(DeviceDetail, { ...props, ...overrides }));
 }
 
+test("shows suspension without controls and preserves the receipt and report classification", () => {
+  assert.doesNotMatch(render(), /report-suspended-detail/);
+  for (const [reportState, collectionOutage, label] of [
+    ["normal", null, "보고 정상"],
+    ["delayed", device.collectionOutage, "보고 지연"],
+    ["pending", device.collectionOutage, "판정 보류"],
+  ] as const) {
+    const html = render({ detail: { kind: "ready", refreshing: false, data: {
+      ...device, reportSuspended: true, reportState, collectionOutage,
+    } } });
+    assert.match(html, /data-testid="report-suspended-detail"[^>]*>.*마지막 조회 상태 · 관리 보고 정지.*마지막으로 수락한 보고 기준.*기존 수신 기록과 수집 상태에 따른 판정/);
+    assert.match(html, new RegExp(`<dt>(?:보고 상태|마지막 확인 상태)</dt><dd><span[^>]*>${label}</span>`));
+    assert.match(html, /마지막 (?:성공 보고|수신)<\/dt><dd><time dateTime="2026-12-27T00:00:00Z"/i);
+    assert.match(html, /이전 보고의 오류.*이전 보고의 기능 상태/);
+    assert.doesNotMatch(html, /data-testid="(?:report-control|request-resume)"/);
+  }
+});
+
+test("distinguishes suspension before the first accepted report", () => {
+  const html = render({ detail: { kind: "ready", refreshing: false, data: {
+    ...device, reportSuspended: true, reportState: "never-reported", collectionOutage: null, lastReportAt: null,
+  } } });
+  assert.match(html, /data-testid="report-suspended-detail"[^>]*>.*마지막 조회 상태 · 관리 보고 정지.*아직 수락된 보고가 없습니다/);
+  assert.match(html, /마지막 성공 보고<\/dt><dd>기록 없음/);
+  assert.doesNotMatch(html, /첫 보고 대기 중/);
+});
+
 test("renders installation identity, frozen report status, ownership, observations and timeline", () => {
   const html = render();
   for (const label of [

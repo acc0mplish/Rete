@@ -13,6 +13,7 @@ import { DeviceDetail } from "./DeviceDetail.tsx";
 import { LoginView } from "./LoginView.tsx";
 import { ManagementHome } from "./ManagementHome.tsx";
 import { OrganizationView } from "./OrganizationView.tsx";
+import { ReportControlPanel } from "./ReportControlPanel.tsx";
 import { RetiredInventory } from "./RetiredInventory.tsx";
 import { FEATURE_UNAVAILABLE, matchesFeaturePage } from "./querySelection.ts";
 import { MAX_SELECTION, VERSION_CURSOR_EXPIRED_MESSAGE, VERSION_UNAVAILABLE_MESSAGE, useFleetSelection } from "./useFleetSelection.ts";
@@ -609,6 +610,17 @@ function ClientWorkspace({
   };
   const detailEditor = id !== null && detail.kind === "ready" && detail.data.editVersion
     ? editor([detail.data], false) : null;
+  const control = canAssign && !checking && detail.kind === "ready" && !detail.refreshing
+    ? detail.data.reportControl : undefined;
+  const reportControl = control && control.id === id && inventory.controlReport && (
+    <ReportControlPanel key={JSON.stringify([control.id, control.generation, control.revision])}
+      control={control} inventory={inventory} scopeRevision={account.scopeRevision}
+      onAccessError={onSelectionAccessError}
+      onReload={() => {
+        setDetailVersion(version => version + 1);
+        setPageVersion(version => version + 1);
+      }} />
+  );
   const nextCursor = page.kind === "ready" ? page.data.nextCursor : null;
   const canReview = canAssign && !checking && id === null && !!inventory.getSiteReview && !!inventory.reviewSite;
   return <>
@@ -649,7 +661,7 @@ function ClientWorkspace({
       />
     </div>
     {id !== null && <DetailOverlay key={id} id={id} detail={detail} assignmentEditor={<>{feedback}{detailEditor}</>}
-      assignmentReceipt={receipt}
+      assignmentReceipt={receipt} reportControl={reportControl}
       onRetry={() => setDetailVersion(version => version + 1)}
       onClose={() => {
         if (history.state?.openedFromList) history.back();
@@ -659,11 +671,12 @@ function ClientWorkspace({
   </>;
 }
 
-function DetailOverlay({ id, detail, assignmentEditor, assignmentReceipt, onRetry, onClose }: {
+function DetailOverlay({ id, detail, assignmentEditor, assignmentReceipt, reportControl, onRetry, onClose }: {
   id: DeviceId;
   detail: LoadState<DeviceRecord>;
   assignmentEditor?: ReactNode;
   assignmentReceipt?: ReactNode;
+  reportControl?: ReactNode;
   onRetry: () => void;
   onClose: () => void;
 }) {
@@ -723,6 +736,7 @@ function DetailOverlay({ id, detail, assignmentEditor, assignmentReceipt, onRetr
         <DeviceDetail id={id} detail={detail} assignmentEditor={assignmentEditor} assignmentReceipt={assignmentReceipt}
           layout={compact ? "page" : "panel"}
           onRetry={onRetry} onClose={onClose} onRegisterHeading={registerHeading} />
+        {reportControl}
       </div>
     </dialog>
   );

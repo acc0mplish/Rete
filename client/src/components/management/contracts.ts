@@ -99,6 +99,7 @@ export interface DeviceRow {
   readonly version: string;
   readonly lastReportAt: string | null;
   readonly reportState: ReportState;
+  readonly reportSuspended?: true;
   readonly versionTarget?: { readonly target: string | null; readonly state: VersionState };
   readonly featureReport?: { readonly id: FeatureId; readonly status: FeatureStatus };
 }
@@ -181,7 +182,22 @@ export type PlatformPreflight = {
   }
 );
 
+export type ReportControlAction = "suspend" | "resume";
+
+export interface ReportControl {
+  readonly id: DeviceId;
+  readonly generation: number;
+  readonly suspended: boolean;
+  readonly revision: string;
+  readonly events: readonly {
+    readonly action: ReportControlAction;
+    readonly actor: string;
+    readonly recordedAt: string;
+  }[];
+}
+
 export interface DeviceRecord extends DeviceRow {
+  readonly reportControl?: ReportControl;
   /**
    * W7 supplies this installation's site outage even on direct detail loads.
    * W4 warns whenever non-null and renders the supplied frozen reportState
@@ -299,6 +315,9 @@ export type InventoryResult<Value> =
   | { readonly ok: true; readonly data: Value }
   | { readonly ok: false; readonly error: InventoryError };
 
+export type ReportControlResult = InventoryResult<ReportControl>
+  | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-control" } };
+
 export interface SiteReview {
   readonly siteId: string;
   readonly cause: SiteDiagnostic["cause"];
@@ -390,6 +409,8 @@ export interface AssignmentReceipt {
 
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
   readonly assign?: Assign;
+  controlReport?(id: DeviceId, body: { action: ReportControlAction; revision: string },
+    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<ReportControlResult>;
   listRetired?(query: RetiredQuery, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<InventoryResult<RetiredPage>>;

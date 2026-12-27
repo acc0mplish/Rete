@@ -70,6 +70,9 @@ function RowStatus({ row, collection }: { readonly row: DeviceRow; readonly coll
       <span className={`rm-list-pill rm-list-${frozen ? "frozen" : row.reportState}`}>
         <i className="rm-list-dot" />{REPORT_STATE_LABELS[row.reportState]}
       </span>
+      {row.reportSuspended === true && (
+        <span className="rm-list-secondary rm-list-report-suspended" data-testid="report-suspended-row">관리 보고 정지</span>
+      )}
     </>
   );
 }
