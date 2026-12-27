@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { collectSiteDiagnostics } from './site-diagnostics.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 import { versionStates } from './versions.mjs'
 
@@ -121,6 +122,7 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
     const versionMatching = query.versionState === undefined
       ? scoped
       : scoped.filter(row => row.versionTarget.state === query.versionState)
+    const siteDiagnostics = collectSiteDiagnostics(versionMatching, collection)
     const counts = Object.fromEntries(states.map(state => [state, 0]))
     for (const row of versionMatching) counts[row.reportState]++
     const planned = query.versionState === undefined && query.group === null && query.os === null
@@ -139,7 +141,7 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
       nextCursor = `${payload}.${sign(payload).toString('base64url')}`
     }
     return {
-      asOf, scopeRevision: revision, collection, counts, planned,
+      asOf, scopeRevision: revision, collection, siteDiagnostics, counts, planned,
       ...(versionCounts ? { versionCounts } : {}),
       total: matching.length, items: matching.slice(offset, end), nextCursor,
     }
