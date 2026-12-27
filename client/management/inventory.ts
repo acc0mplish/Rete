@@ -277,7 +277,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     if (!result.ok) return result;
     signal?.throwIfAborted();
     const { data } = result;
-    if (!validBatchHistoryPage(data, cursor)) return { ok: false, error: UNAVAILABLE };
+    if (!validBatchHistoryPage(data, cursor, query.state)) return { ok: false, error: UNAVAILABLE };
     return checkRevision({ ok: true, data }, scopeRevision);
   },
   async enrollmentCodeStatus(id, { signal, scopeRevision }) {

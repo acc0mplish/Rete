@@ -49,6 +49,7 @@ test("batch history validates queries locally and omits null parameters", async 
   for (const bad of [
     null, { device: null }, { ...query, extra: "field" }, { ...query, cursor: 1 }, { ...query, cursor: "" },
     ...["", "pc/1", "pc 1", "pc\n", "a".repeat(65)].map(device => ({ ...query, device })),
+    ...["", "all", "Waiting", null, ["waiting", "received"]].map(state => ({ ...query, state })),
   ]) {
     assert.deepEqual(await list(bad as BatchHistoryQuery, request), {
       ok: false, error: { status: 400, code: "invalid-query" },
@@ -65,6 +66,28 @@ test("batch history validates queries locally and omits null parameters", async 
   assert.equal(fetch.mock.callCount(), 0);
   assert.deepEqual(await list(query, request), { ok: true, data: empty });
   assert.equal(fetch.mock.calls[0].arguments[0], endpoint);
+});
+
+test("batch history sends state on every page and requires an exact response echo", async t => {
+  let response: unknown;
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string) => Response.json(response));
+  for (const state of [
+    "waiting", "received", "expired", "interrupted", "cancelled", "suspended", "busy", "attention",
+  ] as const) {
+    const search = { ...query, device: "pc_1-N", state };
+    response = { ...first, state };
+    assert.deepEqual(await list(search, request), { ok: true, data: response });
+    assert.equal(fetch.mock.calls.at(-1)?.arguments[0], endpoint + "?device=pc_1-N&state=" + state);
+    response = { ...last, state };
+    assert.deepEqual(await list({ ...search, cursor }, request), { ok: true, data: response });
+    assert.equal(fetch.mock.calls.at(-1)?.arguments[0], endpoint + "?device=pc_1-N&cursor=" + cursor + "&state=" + state);
+  }
+
+  for (response of [single, { ...single, state: "received" }, { ...single, state: null }]) {
+    assert.deepEqual(await list({ ...query, state: "attention" }, request), unavailable);
+  }
+  response = { ...single, state: "attention" };
+  assert.deepEqual(await list(query, request), unavailable);
 });
 
 test("batch history rejects invalid page shapes, values, sort order and cursor transitions", async t => {

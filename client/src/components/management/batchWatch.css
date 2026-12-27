@@ -76,6 +76,8 @@
   gap: var(--klic-component-field-spacing-internal);
 }
 
+.rm-batch-watch .rm-batch-history-state { justify-self: stretch; }
+
 .rm-batch-watch [data-testid="batch-history-row"] button {
   margin-block-start: var(--klic-component-field-spacing-internal);
 }

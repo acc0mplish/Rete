@@ -7,9 +7,13 @@ import { isOperationId } from './registry/receipts.mjs'
 const rowFields = ['id', 'generation', 'operationId', 'state', 'startedAt',
   'expiresAt', 'finishedAt', 'sequence']
 const watchDurationMs = 900_000
+const attentionStates = ['expired', 'interrupted', 'cancelled']
+const watchFilters = new Map([
+  ['--state', ['state', ['waiting', 'received', ...attentionStates, 'attention']]],
+])
 
 export function parseArgs(args) {
-  return parseServiceArgs(args, '/api/service/v1/report-watches', isOperationId)
+  return parseServiceArgs(args, '/api/service/v1/report-watches', isOperationId, watchFilters)
 }
 
 function timestamp(value) {
@@ -35,11 +39,13 @@ function validRow(row) {
   return ['cancelled', 'interrupted'].includes(row.state) && row.sequence === null
 }
 
-export function readPage(response, { device, operationId, cursor } = {}) {
+export function readPage(response, { device, operationId, cursor, state } = {}) {
+  const selectedStates = state === 'attention' ? attentionStates : [state]
   return readServicePage(response, cursor, operationId !== undefined, items =>
     items.every(row => validRow(row) &&
       (device === undefined || row.id === device) &&
-      (operationId === undefined || row.operationId === operationId)) &&
+      (operationId === undefined || row.operationId === operationId) &&
+      (state === undefined || selectedStates.includes(row.state))) &&
     new Set(items.map(row => row.operationId)).size === items.length)
 }
 

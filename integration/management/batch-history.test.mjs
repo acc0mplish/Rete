@@ -45,6 +45,17 @@ function fixture(t) {
     list: (query = '', member = admin) => registry.watchBatchHistory(member, new URLSearchParams(query)),
     detail: (n, member = admin) => registry.watchBatch(member, operation(n)),
     session: () => registry.me(admin),
+    control({ id }, action) {
+      const { revision } = registry.detail(admin, id).device.reportControl
+      registry.controlReport(admin, id, { action, revision })
+    },
+    cancel({ id }, operationId) {
+      const { revision } = registry.reportWatch(admin, id)
+      registry.reportWatch(admin, id, { action: 'cancel', operationId, revision })
+    },
+    report({ id, fingerprint, generation }) {
+      registry.report(fingerprint, { id, generation, sequence: 1, os: 'linux', version: '1.0.0' })
+    },
     classify() {
       const { editVersion } = registry.detail(admin, a.id).device
       registry.assign(admin, { targets: [{ id: a.id, editVersion }], changes: { group: 'changed' } })
@@ -217,4 +228,97 @@ test('batch history audits hits and misses atomically without settling watches o
   assert.doesNotMatch(JSON.stringify(rows), /pc1|missing|issuer\.test|00000000-0000/)
   assert.equal(fleet.detail(1).items[0].state, 'expired')
   assert.equal(fleet.audit().length, 2)
+})
+
+test('state filtering matches the same target as device and preserves complete summaries and detail', t => {
+  const fleet = fixture(t)
+  fleet.control(b, 'suspend')
+  const first = fleet.start(1, [a, b])
+  fleet.start(2, [a])
+  fleet.start(3, [b], other)
+  fleet.control(b, 'resume')
+  const operations = query => fleet.list(query).items.map(item => item.operationId)
+
+  assert.deepEqual(operations('device=pc1&state=suspended'), [])
+  assert.deepEqual(operations('device=pc2&state=waiting'), [])
+  assert.deepEqual(operations('device=pc1&state=waiting'), [operation(1)])
+  assert.deepEqual(operations('state=busy'), [operation(2)])
+  assert.deepEqual(operations('state=attention'), [operation(1), operation(2)])
+  assert.deepEqual(fleet.list('state=suspended', other).items.map(item => item.operationId), [operation(3)])
+  const filtered = fleet.list('device=pc2&state=suspended')
+  assert.deepEqual(filtered, {
+    ...fleet.list('device=pc2'), state: 'suspended',
+  })
+  assert.deepEqual(filtered.items, [{
+    operationId: first.operationId, startedAt: first.startedAt, targetCount: 2, snapshotHash: first.snapshotHash,
+  }])
+  assert.deepEqual(fleet.detail(1).items, first.items)
+
+  fleet.report(a)
+  assert.deepEqual(operations('device=pc1&state=received'), [operation(1)])
+  assert.deepEqual(operations('device=pc2&state=received'), [])
+  assert.deepEqual(operations('state=busy'), [operation(2)])
+  fleet.stored.prepare('UPDATE assignment SET binding = ? WHERE id = ?').run(operation(99), b.id)
+  assert.deepEqual(operations('device=pc1&state=received'), [])
+})
+
+test('state pagination binds the filter and projected matches with the same matching batch set', t => {
+  const fleet = fixture(t)
+  const started = fleet.start(1, [a, b])
+  fleet.cancel(a, started.items[0].watchId)
+  fleet.cancel(b, started.items[1].watchId)
+  assert.deepEqual(fleet.list('state=cancelled').items.map(item => item.operationId), [operation(1)])
+  fleet.control(a, 'suspend')
+  for (let n = 2; n <= 21; n++) fleet.start(n)
+  const first = fleet.list('state=attention')
+  assert.equal(first.total, 21)
+  assert.equal(first.state, 'attention')
+  assert.deepEqual(first.items.map(item => item.operationId), Array.from({ length: 20 }, (_, i) => operation(i + 1)))
+  const cursor = `cursor=${first.nextCursor}`
+  const query = `state=attention&${cursor}`
+  const last = fleet.list(query)
+  assert.equal(last.total, 21)
+  assert.equal(last.state, 'attention')
+  assert.equal(last.nextCursor, null)
+  assert.deepEqual(last.items.map(item => item.operationId), [operation(21)])
+  const unfiltered = fleet.list()
+  const audit = fleet.audit()
+  assert.throws(() => fleet.list(cursor), expired)
+  assert.throws(() => fleet.list(`state=suspended&${cursor}`), expired)
+  assert.throws(() => fleet.list(query, other), expired)
+  assert.throws(() => fleet.list(query, viewer), forbidden)
+  for (const malformed of ['state=', 'state=unknown', 'state=Waiting', 'state=waiting%20', 'state=busy&state=busy']) {
+    assert.throws(() => fleet.list(malformed), invalid, malformed)
+  }
+  fleet.stored.prepare("UPDATE report_watch SET state = 'interrupted' WHERE id = ?").run(a.id)
+  assert.throws(() => fleet.list(query), expired)
+  assert.deepEqual(fleet.audit(), audit)
+  const next = fleet.list('state=attention')
+  assert.deepEqual(next.items, first.items)
+  fleet.stored.prepare("UPDATE report_watch SET state = 'received' WHERE id = ?").run(b.id)
+  assert.throws(() => fleet.list(`state=attention&cursor=${next.nextCursor}`), expired)
+  assert.equal(fleet.list(`cursor=${unfiltered.nextCursor}`).total, 21)
+})
+
+test('state history projects expiration and clock reversal without changing watches or their audits', t => {
+  const fleet = fixture(t)
+  fleet.start(1)
+  t.mock.timers.setTime(now + 899_999)
+  for (let n = 2; n <= 22; n++) fleet.start(n)
+  const readState = () => ['report_watch', 'report_watch_audit', 'report_watch_batch_audit']
+    .map(table => fleet.stored.prepare(`SELECT * FROM ${table} ORDER BY ordinal`).all())
+  const original = readState()
+  const attention = fleet.list('state=attention')
+  assert.equal(attention.total, 21)
+  assert.equal(fleet.list('state=waiting').total, 1)
+  assert.equal(fleet.list('state=expired').total, 0)
+  t.mock.timers.setTime(now + 900_000)
+  assert.throws(() => fleet.list(`state=attention&cursor=${attention.nextCursor}`), expired)
+  assert.equal(fleet.list('state=waiting').total, 0)
+  assert.equal(fleet.list('state=busy').total, 21)
+  assert.deepEqual(fleet.list('state=expired').items.map(item => item.operationId), [operation(1)])
+  t.mock.timers.setTime(now - 1)
+  assert.deepEqual(fleet.list('state=interrupted').items.map(item => item.operationId), [operation(1)])
+  assert.equal(fleet.list('state=attention').total, 22)
+  assert.deepEqual(readState(), original)
 })

@@ -593,9 +593,12 @@ export type BatchWatchResult = InventoryResult<BatchWatchPage>
   | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-watch-batch" } }
   | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-watch-batch" } };
 
+export type BatchHistoryState = BatchWatchItem["state"] | "attention";
+
 export interface BatchHistoryQuery {
   readonly device: string | null;
   readonly cursor: string | null;
+  readonly state?: BatchHistoryState;
 }
 
 export interface BatchHistoryItem {
@@ -607,6 +610,7 @@ export interface BatchHistoryItem {
 
 export interface BatchHistoryPage {
   readonly scopeRevision: ScopeRevision;
+  readonly state?: BatchHistoryState;
   readonly total: number;
   readonly items: readonly BatchHistoryItem[];
   readonly nextCursor: string | null;

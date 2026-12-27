@@ -230,9 +230,10 @@ node integration/management/report.mjs "$TEST_DIR/report.json" --check
 
 ### 그룹 한정 서비스 조회 필터
 
-서비스 읽기 토큰은 표준 입력으로 전달한다. 두 CLI 모두 `--origin https://console.localhost:9443`과 절대 경로의 `--ca`를 요구한다.
+서비스 읽기 토큰은 표준 입력으로 전달한다. 아래 CLI는 모두 `--origin https://console.localhost:9443`과 절대 경로의 `--ca`를 요구한다.
 
 - `inventory-cli.mjs --version-state`는 마지막 보고 버전을 기준으로 `below`(목표 미달), `met`(목표 이상), `unknown`(버전 미확인), `unconfigured`(목표 미설정) 중 하나를 고른다. 수신 지연이나 보고 정지 여부는 별도 상태다.
 - `policy-cli.mjs`는 `--module terminal|clipboard.text-image`와 `--comparison different|same|unknown`을 함께 받는다. `different`와 `same`은 선택한 모듈의 로컬 정책과 유효값을 비교한다. `unknown`은 최신 결속에서 쓸 수 있는 근거가 없는 경우다. 미보고, 오래된 보고, 보고 정지, 수집 장애 등이 포함된다.
-- 두 CLI 모두 `--device`를 함께 쓸 수 있다. 필터 적용 후 건수를 계산하고 한 페이지에 최대 20건을 반환한다. 결과가 없으면 `total: 0`, `items: []`, `nextCursor: null`이다.
+- `watch-cli.mjs --state waiting|received|expired|interrupted|cancelled|attention`은 조회 시점의 보고 확인 상태로 검색한다. `attention`은 만료·중단·취소(`expired`, `interrupted`, `cancelled`)를 포함한다. `--device`, `--operation-id`와 함께 쓰면 모든 조건을 적용한다.
+- 세 CLI 모두 `--device`를 함께 쓸 수 있다. 필터 적용 후 건수를 계산하고 한 페이지에 최대 20건을 반환한다. 결과가 없으면 `total: 0`, `items: []`, `nextCursor: null`이다.
 - 이어받을 때는 동일한 그룹 권한, 기기 조건, 필터를 유지하고 직전 응답의 `nextCursor`를 `--cursor`에 전달한다. 커서가 만료되거나 조회 범위·필터·서버 스냅샷이 바뀌면 이어받기가 거부될 수 있다. 이 경우 커서를 빼고 첫 페이지부터 조회한다.

@@ -3,7 +3,8 @@ import { spawnSync } from 'node:child_process'
 import { Readable } from 'node:stream'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { serializePage } from './inventory-cli.mjs'
+import { parseArgs as parseInventoryArgs, serializePage } from './inventory-cli.mjs'
+import { parseArgs as parsePolicyArgs } from './policy-cli.mjs'
 import { parseArgs, readPage } from './watch-cli.mjs'
 
 const origin = 'https://console.localhost:9443'
@@ -40,8 +41,25 @@ test('arguments pin the target and encode conjunctive filters', () => {
     [...args, '--operation-id', row.operationId, '--operation-id', row.operationId],
     [...args, '--cursor', 'x'.repeat(513)], [...args, '--device', 'device A'],
     [...args, '--token', token],
+    [...args, '--state'],
+    [...args, '--state', ''],
+    [...args, '--state', 'waiting', '--state', 'received'],
+    ...['WAITING', 'waiting\n', 'suspended', 'busy', 'unknown'].map(state => [...args, '--state', state]),
   ]) {
     assert.throws(() => parseArgs(invalid), { message: 'invalid-arguments' })
+  }
+})
+
+test('state is encoded with existing filters and scoped to the watch CLI', () => {
+  for (const state of ['waiting', 'received', 'expired', 'interrupted', 'cancelled', 'attention']) {
+    const parsed = parseArgs([...args, '--device', row.id, '--operation-id', row.operationId,
+      '--cursor', '+/=?&', '--state', state])
+    assert.equal(parsed.state, state)
+    assert.equal(parsed.path, '/api/service/v1/report-watches?device=device_A&operationId=' +
+      row.operationId + '&cursor=%2B%2F%3D%3F%26&state=' + state)
+  }
+  for (const parse of [parseInventoryArgs, parsePolicyArgs]) {
+    assert.throws(() => parse([...args, '--state', 'waiting']), { message: 'invalid-arguments' })
   }
 })
 
@@ -53,6 +71,11 @@ test('same-device history supports 20+1, preserving server row order', async () 
   const last = page([row], 21)
   assert.deepEqual(await readPage(response(first), { device: row.id }), first)
   assert.deepEqual(await readPage(response(last), { device: row.id, cursor: 'next' }), last)
+  const filters = { device: row.id, state: 'waiting' }
+  assert.deepEqual(await readPage(response(first), filters), first)
+  assert.deepEqual(await readPage(response(last), { ...filters, cursor: 'next' }), last)
+  const expired = { ...row, state: 'expired', finishedAt: row.expiresAt }
+  await assert.rejects(readPage(response(page([expired], 21)), { ...filters, cursor: 'next' }), invalidResponse)
   for (const invalid of [
     page(items, 21), page([...items, row], 21), page([row, row]),
     page([row, { ...row, id: 'device_B' }]),
@@ -61,6 +84,30 @@ test('same-device history supports 20+1, preserving server row order', async () 
   }
   await assert.rejects(readPage(response(page([row])), { device: 'device_B' }), invalidResponse)
   await assert.rejects(readPage(response(page([row], 22)), { cursor: 'next' }), invalidResponse)
+})
+
+test('state validation matches exact values and attention accepts only follow-up states', async () => {
+  const expired = { ...row, state: 'expired', finishedAt: row.expiresAt }
+  const interrupted = { ...row, state: 'interrupted', operationId: operationId(2), finishedAt: row.startedAt }
+  const cancelled = { ...row, state: 'cancelled', operationId: operationId(3), finishedAt: row.startedAt }
+  const received = { ...row, state: 'received', operationId: operationId(4), finishedAt: row.startedAt, sequence: 1 }
+  const attention = page([expired, interrupted, cancelled])
+  assert.deepEqual(await readPage(response(attention), { state: 'attention', device: row.id }), attention)
+  for (const item of [row, expired, interrupted, cancelled, received]) {
+    const value = page([item])
+    assert.deepEqual(await readPage(response(value), {
+      device: item.id, operationId: item.operationId, state: item.state,
+    }), value)
+    const otherState = item.state === 'waiting' ? 'expired' : 'waiting'
+    await assert.rejects(readPage(response(value), { state: otherState }), invalidResponse)
+  }
+  for (const item of [row, received]) {
+    await assert.rejects(readPage(response(page([item])), { state: 'attention' }), invalidResponse)
+  }
+  const empty = page([])
+  assert.deepEqual(await readPage(response(empty), {
+    operationId: row.operationId, state: 'attention',
+  }), empty)
 })
 
 test('operation ID restricts results to an exact singleton or empty page', async () => {

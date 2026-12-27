@@ -6,6 +6,8 @@ import { projectWatchFields, timeTransition } from './report-watch.mjs'
 const permission = 'report-watches:read'
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
+const attentionStates = new Set(['expired', 'interrupted', 'cancelled'])
+const watchStates = new Set(['waiting', 'received', ...attentionStates, 'attention'])
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 export function reconcileServiceWatches(db) {
@@ -43,7 +45,7 @@ export function reconcileServiceWatches(db) {
 }
 
 function parseQuery(params) {
-  const keys = new Set(['device', 'operationId', 'cursor'])
+  const keys = new Set(['device', 'operationId', 'state', 'cursor'])
   const seen = new Set()
   for (const [key, value] of params) {
     if (seen.has(key) || !keys.has(key) || value === '') {
@@ -55,7 +57,9 @@ function parseQuery(params) {
   if (device !== null && !isDeviceId(device)) fail(400, 'invalid-query')
   const operationId = params.get('operationId')
   if (operationId !== null && !isOperationId(operationId)) fail(400, 'invalid-query')
-  return { device, operationId, cursor: params.get('cursor') }
+  const state = params.get('state')
+  if (state !== null && !watchStates.has(state)) fail(400, 'invalid-query')
+  return { device, operationId, state, cursor: params.get('cursor') }
 }
 
 export function createServiceWatches({ db, readers = [], organizationId, sites, transact, inScope }) {
@@ -108,7 +112,7 @@ export function createServiceWatches({ db, readers = [], organizationId, sites, 
   }
 
   function read(reader, params, now) {
-    const { device, operationId, cursor } = parseQuery(params)
+    const { device, operationId, state, cursor } = parseQuery(params)
     const allowed = new Set([reader.siteId])
     const matching = rows.all(reader.groupId, reader.siteId, device, device, operationId, operationId)
       .filter(row => inScope(row, allowed) && digest([row.site, row.group_label]) === reader.groupId)
@@ -118,18 +122,21 @@ export function createServiceWatches({ db, readers = [], organizationId, sites, 
       generation: row.generation,
       ...projectWatchFields(timeTransition(row, asOf) ?? row),
     }))
-    const binding = digest([reader, device, operationId, projected])
+    const binding = digest(state === null ? [reader, device, operationId, projected]
+      : [reader, device, operationId, projected, state])
+    const filtered = state === null ? projected : projected.filter(row =>
+      state === 'attention' ? attentionStates.has(row.state) : row.state === state)
     const { issuedAt, offset } = cursor === null
       ? { issuedAt: now, offset: 0 }
       : readCursor(cursor, binding, now)
     const end = offset + pageSize
-    const items = projected.slice(offset, end)
+    const items = filtered.slice(offset, end)
     let nextCursor = null
-    if (end < projected.length) {
+    if (end < filtered.length) {
       const payload = Buffer.from(JSON.stringify([binding, issuedAt, end])).toString('base64url')
       nextCursor = `${payload}.${sign(payload).toString('base64url')}`
     }
-    return { total: projected.length, items, nextCursor }
+    return { total: filtered.length, items, nextCursor }
   }
 
   return {

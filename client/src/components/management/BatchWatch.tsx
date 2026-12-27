@@ -86,8 +86,7 @@ export function batchWatchReducer(state: WatchState = emptyWatch, action: Action
     case "begin": return {
       ...emptyWatch, pending: true, input: action.startId ?? action.historyId ?? state.input,
       unconfirmedId: action.startId ?? state.unconfirmedId,
-      filters: action.startId || (action.historyId && action.historyId !== state.input.trim())
-        ? emptyFilters : state.filters,
+      filters: action.startId || action.historyId ? emptyFilters : state.filters,
     };
     case "success": return {
       ...state, pending: false, page: action.page,

@@ -11,7 +11,7 @@ export function prepareBatchIntegrity(db) {
       t.id,
       CASE WHEN t.generation BETWEEN 1 AND ${Number.MAX_SAFE_INTEGER} THEN t.generation END AS generation,
       t.binding, t.watch_id, t.exclusion,
-      w.operation_id AS matching_watch
+      w.operation_id AS matching_watch, w.state, w.started_at, w.expires_at
     FROM report_watch_batch_target AS t
     LEFT JOIN report_watch AS w ON w.operation_id = t.watch_id
       AND w.actor_hash = ? AND w.started_at = ?

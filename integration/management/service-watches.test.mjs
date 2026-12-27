@@ -56,6 +56,9 @@ function fixture(t) {
       const { reportControl } = registry.detail(admin, id).device
       return registry.reportWatch(admin, id, { operationId, action, revision: reportControl.revision })
     },
+    report: sequence => registry.report(device.fingerprint, {
+      id: device.id, generation: device.generation, sequence, os: 'windows', version: '1.0.0',
+    }),
     read: (query, reader = principal) => registry.serviceWatches(reader, new URLSearchParams(query)),
     deny: reader => registry.serviceWatchDenied(reader),
   }
@@ -169,16 +172,70 @@ test('expiry and clock reversal project without writing the watch or transition 
   const f = fixture(t)
   f.assign({ group: 'Lab' })
   f.write(op(1))
+  assert.equal(f.read({ state: 'waiting' }).total, 1)
+  assert.deepEqual(f.read({ state: 'attention' }), empty)
   t.mock.timers.setTime(now - 1)
   const [interrupted] = f.read().items
   assert.equal(interrupted.state, 'interrupted')
   assert.equal(interrupted.finishedAt, interrupted.startedAt)
+  assert.deepEqual(f.read({ state: 'interrupted' }).items, [interrupted])
+  assert.deepEqual(f.read({ state: 'attention' }).items, [interrupted])
+  t.mock.timers.setTime(now + 899_999)
+  assert.equal(f.read({ state: 'waiting' }).total, 1)
+  assert.deepEqual(f.read({ state: 'expired' }), empty)
   t.mock.timers.setTime(now + 900_000)
   const [expired] = f.read().items
   assert.equal(expired.state, 'expired')
   assert.equal(expired.finishedAt, expired.expiresAt)
+  assert.deepEqual(f.read({ state: 'expired' }).items, [expired])
+  assert.deepEqual(f.read({ state: 'attention' }).items, [expired])
+  assert.deepEqual(f.read({ state: 'waiting' }), empty)
   assert.equal(f.db.prepare('SELECT state FROM report_watch').get().state, 'waiting')
   assert.deepEqual(f.db.prepare('SELECT state FROM report_watch_audit').all().map(row => row.state), ['waiting'])
+})
+
+test('state filters scope results and paginate 20+1 with cursors bound to the full projection', t => {
+  const f = fixture(t)
+  f.assign({ group: 'Lab' })
+  f.assign({ group: 'Lab' }, otherDevice.id)
+  f.write(op(24), 'start', otherDevice.id)
+  f.write(op(24), 'cancel', otherDevice.id)
+  for (let number = 21; number >= 1; number--) {
+    f.write(op(number))
+    f.write(op(number), 'cancel')
+  }
+  f.write(op(22))
+  t.mock.timers.setTime(now + 1)
+  f.report(1)
+  f.write(op(23))
+
+  const query = { device: device.id, state: 'cancelled' }
+  const page = f.read(query)
+  assert.deepEqual(Object.keys(page).sort(), ['items', 'nextCursor', 'total'])
+  assert.equal(page.total, 21)
+  assert.deepEqual(page.items.map(row => row.operationId), Array.from({ length: 20 }, (_, i) => op(i + 1)))
+  assert.ok(page.items.every(row => row.state === 'cancelled'))
+  const cursor = page.nextCursor
+  assert.ok(cursor)
+  const last = f.read({ ...query, cursor })
+  assert.deepEqual(last, { total: 21, items: f.read({ ...query, operationId: op(21) }).items, nextCursor: null })
+  assert.deepEqual(last.items.map(row => row.operationId), [op(21)])
+  assert.equal(f.read({ state: 'attention' }).total, 21)
+  assert.deepEqual(f.read({ ...query, operationId: op(22) }), empty)
+  assert.deepEqual(f.read({ state: 'cancelled', operationId: op(24) }), empty)
+  assert.deepEqual(f.read({ device: device.id, operationId: op(22), state: 'received' })
+    .items.map(row => [row.operationId, row.state]), [[op(22), 'received']])
+  assert.throws(() => f.read({ ...query, state: 'attention', cursor }), expiredCursor)
+  assert.throws(() => f.read({ device: device.id, cursor }), expiredCursor)
+  assert.throws(() => f.read({ ...query, cursor }, inventory), { status: 403, code: 'denied' })
+
+  t.mock.timers.setTime(now + 900_000)
+  const beforeExpiry = f.read(query).nextCursor
+  assert.ok(beforeExpiry)
+  t.mock.timers.setTime(now + 900_001)
+  assert.throws(() => f.read({ ...query, cursor: beforeExpiry }), expiredCursor)
+  assert.equal(f.read(query).total, 21)
+  assert.equal(f.read({ state: 'attention' }).total, 22)
 })
 
 test('service errors persist in the service audit and audit failures block results', t => {
@@ -187,7 +244,8 @@ test('service errors persist in the service audit and audit failures block resul
   f.write(op(1))
   assert.equal(f.read().total, 1)
   for (const query of ['device=', 'cursor=', 'device=pc1&device=pc2', 'operationId=INVALID',
-    `operationId=${op(1)}&operationId=${op(2)}`, 'extra=x']) {
+    `operationId=${op(1)}&operationId=${op(2)}`, 'extra=x', 'state=', 'state=waiting&state=waiting',
+    'state=WAITING', 'state=suspended', 'state=busy']) {
     assert.throws(() => f.read(query), invalidQuery)
   }
   assert.throws(() => f.read('cursor=bad'), expiredCursor)
@@ -204,7 +262,7 @@ test('service errors persist in the service audit and audit failures block resul
   ])
   assert.deepEqual(before.map(row => [row.result, row.service_id, row.returned_count]), [
     ['ok', principal.id, 1],
-    ...Array.from({ length: 6 }, () => ['invalid-query', principal.id, 0]),
+    ...Array.from({ length: 11 }, () => ['invalid-query', principal.id, 0]),
     ['cursor-expired', principal.id, 0],
     ['denied', null, 0], ['denied', null, 0],
     ['denied', principal.id, 0], ['denied', principal.id, 0],

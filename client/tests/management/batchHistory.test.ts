@@ -41,6 +41,7 @@ test("history is hidden without the extension and makes no requests while closed
   }));
   assert.match(html, /data-testid="batch-history-toggle" aria-expanded="false"/);
   assert.doesNotMatch(html, /data-testid="batch-history-device"/);
+  assert.doesNotMatch(html, /data-testid="batch-history-state"/);
 });
 
 test("history rows identify the task and disable other recovery IDs and unavailable pages", () => {
@@ -67,11 +68,32 @@ test("history accepts a 20+1 boundary and rejects stale scope or recycled cursor
   const last = { ok: true, data: { scopeRevision, total: 21, items: [item], nextCursor: null } } as const;
   assert.equal(settleBatchHistory(first, scopeRevision, [null], props.onAccessError), first);
   assert.equal(settleBatchHistory(last, scopeRevision, [null, cursor], props.onAccessError), last);
+  const filtered = { ...last, data: { ...last.data, state: "attention" as const } };
+  assert.equal(settleBatchHistory(filtered, scopeRevision, [null, cursor], props.onAccessError, "attention"), filtered);
+  assert.equal(settleBatchHistory(filtered, scopeRevision, [null, cursor], props.onAccessError, "busy").ok, false);
+  assert.equal(settleBatchHistory(filtered, scopeRevision, [null, cursor], props.onAccessError).ok, false);
+  assert.equal(settleBatchHistory(last, scopeRevision, [null, cursor], props.onAccessError, "attention").ok, false);
   assert.equal(settleBatchHistory(last, "scope-2", [null, cursor], props.onAccessError).ok, false);
   const recycled = { ...first, data: { ...first.data, total: 41 } };
   assert.equal(settleBatchHistory(recycled, scopeRevision, [null, cursor], props.onAccessError).ok, false);
   const expired = { ok: false, error: { status: 400, code: "cursor-expired" } } as const;
   assert.equal(settleBatchHistory(expired, scopeRevision, [null, cursor], props.onAccessError), expired);
+});
+
+test("reopening the same result from history clears all filters while direct reread preserves them", () => {
+  const page: BatchWatchPage = {
+    operationId: item.operationId, startedAt: item.startedAt, snapshotHash: item.snapshotHash, scopeRevision,
+    items: [{ id: "device-1", generation: 1, state: "busy", watchId: null, finishedAt: null, sequence: null }],
+  };
+  const opening = batchWatchReducer(undefined, { type: "begin", historyId: item.operationId });
+  const loaded = batchWatchReducer(opening, { type: "success", page });
+  const filters = { state: "expired", query: "device-2", attentionOnly: true } as const;
+  const filtered = batchWatchReducer(loaded, { type: "filter", filters });
+  assert.deepEqual(batchWatchReducer(filtered, { type: "begin" }).filters, filters);
+  const reopening = batchWatchReducer(filtered, { type: "begin", historyId: item.operationId });
+  const reopened = batchWatchReducer(reopening, { type: "success", page });
+  assert.deepEqual(reopened.filters, { state: "all", query: "", attentionOnly: false });
+  assert.equal(reopened.page, page);
 });
 
 test("history forwards access errors to the originating callback", () => {
