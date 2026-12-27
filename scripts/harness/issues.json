@@ -1834,6 +1834,100 @@
           "done": true
         }
       }
+    },
+    "GH-101": {
+      "github": 101,
+      "title": "개인 사용 유지 및 조직 인증·설치본 등록부·상태 보고 통합 검증",
+      "size": "L",
+      "scope": {
+        "문서": [
+          "integration/management/",
+          "client/management/"
+        ]
+      },
+      "parts": {
+        "a": {
+          "title": "OIDC 조직 로그인과 세션 폐기",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "integration/management/auth.mjs",
+              "integration/management/auth.test.mjs",
+              "integration/management/package.json",
+              "integration/management/package-lock.json"
+            ]
+          }
+        },
+        "b": {
+          "title": "설치본 등록부와 보고 순서",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "integration/management/registry.mjs",
+              "integration/management/registry.test.mjs",
+              "integration/management/registry/"
+            ]
+          }
+        },
+        "c": {
+          "title": "TLS 관리 및 보고 API",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "integration/management/server.mjs",
+              "integration/management/server.test.mjs",
+              "integration/management/server/"
+            ]
+          }
+        },
+        "d": {
+          "title": "KLIC 콘솔 실데이터 연결",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "client/management/",
+              "client/src/components/management/"
+            ]
+          }
+        },
+        "e": {
+          "title": "설치본 상태 보고 도구",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "integration/management/report.mjs",
+              "integration/management/report.test.mjs"
+            ]
+          }
+        },
+        "f": {
+          "title": "시험용 로컬 OIDC 공급자",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "integration/management/tests/provider/"
+            ]
+          }
+        },
+        "g": {
+          "title": "인증 및 보고 인수 시험",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "integration/management/tests/acceptance/"
+            ]
+          }
+        },
+        "h": {
+          "title": "개인 사용과 조직 설정 안내",
+          "size": "M",
+          "scope": {
+            "문서": [
+              "integration/management/README.md"
+            ]
+          }
+        }
+      }
     }
   },
   "githubStates": {
@@ -1935,6 +2029,7 @@
     "97": "OPEN",
     "98": "OPEN",
     "99": "OPEN",
-    "100": "OPEN"
+    "100": "OPEN",
+    "101": "OPEN"
   }
 }
