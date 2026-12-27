@@ -1,10 +1,13 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { featureStatuses, validFeatureQuery } from './features.mjs'
 import { collectSiteDiagnostics } from './site-diagnostics.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 import { versionStates } from './versions.mjs'
 
 const states = ['normal', 'delayed', 'long-unreported', 'never-reported', 'pending']
-const queryKeys = new Set(['q', 'site', 'group', 'os', 'status', 'versionState', 'sort', 'direction', 'cursor', 'limit'])
+const queryKeys = new Set([
+  'q', 'site', 'group', 'os', 'status', 'versionState', 'feature', 'featureStatus', 'sort', 'direction', 'cursor', 'limit',
+])
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 const cursorLifetime = 5 * 60_000
 
@@ -21,6 +24,8 @@ function parseQuery(params, hasVersionTargets) {
   const os = params.get('os')
   const status = params.get('status')
   const versionState = params.get('versionState')
+  const feature = params.get('feature')
+  const featureStatus = params.get('featureStatus')
   const sort = params.get('sort') ?? 'name'
   const direction = params.get('direction') ?? 'asc'
   const cursor = params.get('cursor')
@@ -30,6 +35,7 @@ function parseQuery(params, hasVersionTargets) {
       (os !== null && !['windows', 'macos', 'linux', 'unknown'].includes(os)) ||
       (status !== null && !states.includes(status)) ||
       (versionState !== null && (!hasVersionTargets || !versionStates.includes(versionState))) ||
+      !validFeatureQuery(feature, featureStatus) ||
       !['name', 'lastReportAt', 'version'].includes(sort) ||
       !['asc', 'desc'].includes(direction) ||
       !/^(?:[1-9][0-9]?|100)$/.test(limit)) {
@@ -38,6 +44,7 @@ function parseQuery(params, hasVersionTargets) {
   return {
     q: q.trim().normalize('NFC').toLowerCase(), site, group, os, status, sort, direction, limit: Number(limit), cursor,
     ...(versionState === null ? {} : { versionState }),
+    feature, featureStatus,
   }
 }
 
@@ -63,7 +70,7 @@ function matchesSearch(q, values) {
   return q === '' || values.some(value => value?.normalize('NFC').toLowerCase().includes(q))
 }
 
-export function createPageReader(rows, plannedAssets, outages, hasVersionTargets = false) {
+export function createPageReader(rows, plannedAssets, outages, hasVersionTargets, readFeatureStatuses) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
 
@@ -104,28 +111,41 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
         collection.push({ ...outage, site: { ...outage.site } })
       }
     }
-    const scoped = siteAndGroupRows.filter(row =>
+    let scoped = siteAndGroupRows.filter(row =>
       (query.os === null || row.os === query.os) &&
       matchesSearch(query.q, [
         row.name, row.id, row.version, row.alias, row.group?.label, row.owner, ...(row.tags ?? []),
       ]),
     ).sort((left, right) => compareRows(left, right, query))
 
+    let featureCounts
+    if (query.feature !== null) {
+      featureCounts = Object.fromEntries(featureStatuses.map(status => [status, 0]))
+      const reported = readFeatureStatuses(scoped.map(row => row.id), query.feature)
+      scoped = scoped.filter(row => reported.has(row.id)).map(row => {
+        const status = reported.get(row.id) ?? 'unknown'
+        featureCounts[status]++
+        return { ...row, featureReport: { id: query.feature, status } }
+      })
+    }
     const snapshot = createHash('sha256').update(JSON.stringify([scoped, collection])).digest('hex')
     if (previous && previous.snapshot !== snapshot) fail(400, 'cursor-expired')
+    const featureMatching = query.featureStatus === null
+      ? scoped
+      : scoped.filter(row => row.featureReport.status === query.featureStatus)
     const versionCounts = hasVersionTargets
       ? Object.fromEntries(versionStates.map(state => [state, 0]))
       : null
     if (versionCounts) {
-      for (const row of scoped) versionCounts[row.versionTarget.state]++
+      for (const row of featureMatching) versionCounts[row.versionTarget.state]++
     }
     const versionMatching = query.versionState === undefined
-      ? scoped
-      : scoped.filter(row => row.versionTarget.state === query.versionState)
+      ? featureMatching
+      : featureMatching.filter(row => row.versionTarget.state === query.versionState)
     const siteDiagnostics = collectSiteDiagnostics(versionMatching, collection)
     const counts = Object.fromEntries(states.map(state => [state, 0]))
     for (const row of versionMatching) counts[row.reportState]++
-    const planned = query.versionState === undefined && query.group === null && query.os === null
+    const planned = query.feature === null && query.versionState === undefined && query.group === null && query.os === null
       ? plannedAssets.filter(asset =>
         allowed.has(asset.site) && (query.site === null || asset.site === query.site) &&
         matchesSearch(query.q, [asset.name, asset.id]),
@@ -141,7 +161,8 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
       nextCursor = `${payload}.${sign(payload).toString('base64url')}`
     }
     return {
-      asOf, scopeRevision: revision, collection, siteDiagnostics, counts, planned,
+      asOf, scopeRevision: revision, collection, siteDiagnostics, counts, planned, featureFilters: true,
+      ...(featureCounts ? { featureCounts } : {}),
       ...(versionCounts ? { versionCounts } : {}),
       total: matching.length, items: matching.slice(offset, end), nextCursor,
     }

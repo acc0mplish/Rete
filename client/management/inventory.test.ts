@@ -61,6 +61,101 @@ test("live lists send versionState only when set and preserve version data", asy
   [["below"], [], []]);
 });
 
+test("live lists send feature filters and omit null values", async t => {
+  const page = {
+    scopeRevision: request.scopeRevision,
+    total: 1, featureFilters: true,
+    featureCounts: {
+      available: 0, "not-included": 0, "policy-blocked": 0,
+      "permission-required": 0, "not-applicable": 0, unknown: 1,
+    },
+    items: [{ id: "pc1", featureReport: { id: "clipboard.text-image", status: "unknown" } }],
+  };
+  const selected = { ...query, feature: "clipboard.text-image", featureStatus: "unknown" } as const;
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string) => Response.json(page));
+  for (const filters of [selected, { ...selected, featureStatus: null }, {
+    ...selected, feature: null, featureStatus: null,
+  }]) {
+    assert.deepEqual(await inventory.listClients(filters, request), { ok: true, data: page });
+  }
+  assert.deepEqual(fetch.mock.calls.map(({ arguments: [url] }) => {
+    const params = new URL(url, "https://console.localhost").searchParams;
+    return [params.getAll("feature"), params.getAll("featureStatus")];
+  }), [
+    [["clipboard.text-image"], ["unknown"]],
+    [["clipboard.text-image"], []],
+    [[], []],
+  ]);
+});
+
+test("feature-filtered lists reject invalid pages and preserve authorization failures", async t => {
+  const counts = {
+    available: 1, "not-included": 0, "policy-blocked": 0,
+    "permission-required": 0, "not-applicable": 0, unknown: 0,
+  };
+  const page = {
+    scopeRevision: request.scopeRevision, total: 1, featureFilters: true, featureCounts: counts,
+    items: [{ featureReport: { id: "terminal", status: "available" } }],
+  };
+  const selected = { ...query, status: null, cursor: null, feature: "terminal", featureStatus: "available" } as const;
+  let payload: unknown;
+  let status = 200;
+  t.mock.method(globalThis, "fetch", async () => Response.json(payload, { status }));
+  for (const invalid of [
+    ...[undefined, null, "1", -1, 0.5, Number.MAX_SAFE_INTEGER + 1].map(total => ({ ...page, total })),
+    { ...page, featureCounts: { ...counts, unknown: Number.MAX_SAFE_INTEGER } },
+    { ...page, featureFilters: undefined }, { ...page, featureFilters: false },
+    { ...page, featureCounts: undefined }, { ...page, featureCounts: { available: 1 } },
+    { ...page, featureCounts: { ...counts, available: "1" } },
+    { ...page, featureCounts: { ...counts, available: -1 } },
+    { ...page, featureCounts: { ...counts, available: 0.5 } },
+    { ...page, items: undefined }, { ...page, items: [null] }, { ...page, items: [{}] },
+    { ...page, items: [{ featureReport: { id: "core.host", status: "available" } }] },
+    { ...page, items: [{ featureReport: { id: "terminal", status: "policy-blocked" } }] },
+  ]) {
+    payload = invalid;
+    assert.deepEqual(await inventory.listClients(selected, request), unavailable);
+  }
+  const featureOnly = { ...selected, featureStatus: null };
+  for (const reportStatus of ["unsupported", "not-applicable"]) {
+    payload = { ...page, items: [{ featureReport: { id: "terminal", status: reportStatus } }] };
+    assert.deepEqual(await inventory.listClients(featureOnly, request), unavailable);
+  }
+  payload = { ...page, featureCounts: { ...counts, "not-applicable": 1 } };
+  assert.deepEqual(await inventory.listClients(selected, request), unavailable);
+  payload = { ...page, total: 2, items: [...page.items, ...page.items], featureCounts: { ...counts, unknown: 1 } };
+  assert.deepEqual(await inventory.listClients(featureOnly, request), unavailable);
+  payload = { ...page, total: 2 };
+  assert.deepEqual(await inventory.listClients(featureOnly, request), unavailable);
+  payload = { ...page, total: 2, featureCounts: { ...counts, unknown: 1 } };
+  assert.deepEqual(await inventory.listClients(selected, request), unavailable);
+  payload = { ...page, featureCounts: { ...counts, unknown: 1 } };
+  assert.deepEqual(await inventory.listClients(featureOnly, request), unavailable);
+  assert.deepEqual(await inventory.listClients(selected, request), { ok: true, data: payload });
+  payload = { ...page, featureCounts: { ...counts, available: 3, unknown: 2 } };
+  for (const filters of [selected, featureOnly]) {
+    assert.deepEqual(await inventory.listClients(filters, request), unavailable);
+    for (const later of [{ status: "delayed" }, { versionState: "below" }] as const) {
+      assert.deepEqual(await inventory.listClients({ ...filters, ...later }, request), { ok: true, data: payload });
+    }
+  }
+  payload = { ...page, total: 0 };
+  assert.deepEqual(await inventory.listClients({ ...selected, status: "delayed" }, request), unavailable);
+  payload = {
+    ...page, featureCounts: { ...counts, available: 0, "not-applicable": 1 },
+    items: [{ featureReport: { id: "core.host", status: "not-applicable" } }],
+  };
+  const host = { ...featureOnly, feature: "core.host" } as const;
+  assert.deepEqual(await inventory.listClients(host, request), { ok: true, data: payload });
+  payload = { ...page, total: 2, scopeRevision: "stale" };
+  assert.deepEqual(await inventory.listClients(selected, request), forbidden);
+  payload = { ...page, total: 2, code: "no-membership" };
+  for (const [failure, code] of [[401, "unauthenticated"], [403, "no-membership"]] as const) {
+    status = failure;
+    assert.deepEqual(await inventory.listClients(selected, request), { ok: false, error: { status, code } });
+  }
+});
+
 test("aborted version-filtered lists discard the received page", async t => {
   const controller = new AbortController();
   const response = new Response();

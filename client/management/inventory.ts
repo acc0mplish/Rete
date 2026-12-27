@@ -1,5 +1,5 @@
 import type {
-  AssignmentReceipt, ClientPage, DeviceRecord, Inventory, InventoryError, InventoryResult,
+  AssignmentReceipt, ClientPage, ClientQuery, DeviceRecord, Inventory, InventoryError, InventoryResult,
   LiveInventoryRequest, ManagementSession, ScopeRevision,
   SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
@@ -9,6 +9,9 @@ const UNAVAILABLE = { status: 503, code: "unavailable" } as const;
 const FORBIDDEN = { status: 403, code: "forbidden" } as const;
 const OPERATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const DEVICE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const FEATURE_STATUSES = new Set([
+  "available", "not-included", "policy-blocked", "permission-required", "not-applicable", "unknown",
+]);
 const REQUEST_OPTIONS = {
   credentials: "same-origin",
   cache: "no-store",
@@ -53,6 +56,54 @@ function checkRevision<T extends { readonly scopeRevision: ScopeRevision }>(
   return result.ok && result.data?.scopeRevision !== expected
     ? { ok: false, error: FORBIDDEN }
     : result;
+}
+
+type FeatureQuery = ClientQuery & {
+  readonly feature?: string | null;
+  readonly featureStatus?: string | null;
+};
+
+type FeaturePage = Omit<ClientPage, "items"> & {
+  readonly featureFilters?: unknown;
+  readonly featureCounts?: Readonly<Record<string, number>>;
+  readonly items: readonly (ClientPage["items"][number] & {
+    readonly featureReport?: { id: string; status: string };
+  })[];
+};
+
+function validFeaturePage(data: FeaturePage, query: FeatureQuery): boolean {
+  const { feature, featureStatus: status } = query;
+  const { featureCounts, items, total } = data;
+  if (data.featureFilters !== true || !Array.isArray(items) ||
+      !Number.isSafeInteger(total) || total < 0 || items.length > total ||
+      featureCounts == null ||
+      typeof featureCounts !== "object" || Array.isArray(featureCounts) ||
+      Object.keys(featureCounts).length !== FEATURE_STATUSES.size) return false;
+
+  const remaining = new Map<string, number>();
+  let sum = 0;
+  for (const key of FEATURE_STATUSES) {
+    const count = featureCounts[key];
+    if (!Object.hasOwn(featureCounts, key) || typeof count !== "number" ||
+        !Number.isSafeInteger(count) || count < 0 ||
+        (key === "not-applicable" && feature !== "core.host" && count > 0)) return false;
+    remaining.set(key, count);
+    sum += count;
+  }
+  if (!Number.isSafeInteger(sum)) return false;
+  const expected = status == null ? sum : remaining.get(status);
+  const hasLaterFilter = query.versionState != null || query.status != null;
+  if (expected == null || (hasLaterFilter ? expected < total : expected !== total)) return false;
+
+  // With an exact total, a full page must exhaust every applicable bucket.
+  for (const row of items) {
+    const report = row?.featureReport;
+    if (report?.id !== feature || (status != null && report.status !== status)) return false;
+    const count = remaining.get(report.status);
+    if (!count) return false;
+    remaining.set(report.status, count - 1);
+  }
+  return true;
 }
 
 function validReceipt(data: AssignmentReceipt, operationId: string): boolean {
@@ -182,18 +233,21 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     return { ok: false, error: UNAVAILABLE };
   },
   getSession: ({ signal }) => get<ManagementSession>("/me", signal),
-  async listClients(query, { signal, scopeRevision }) {
+  async listClients(query: FeatureQuery, { signal, scopeRevision }) {
     const params = new URLSearchParams({
       q: query.q,
       sort: query.sort.by,
       direction: query.sort.direction,
       limit: String(query.limit),
     });
-    for (const key of ["site", "group", "os", "status", "cursor", "versionState"] as const) {
+    for (const key of ["site", "group", "os", "status", "cursor", "versionState", "feature", "featureStatus"] as const) {
       const value = query[key];
       if (value !== null && value !== undefined) params.set(key, value);
     }
-    return checkRevision(await get<ClientPage>("/clients?" + params, signal, scopeRevision), scopeRevision);
+    const result = checkRevision(await get<FeaturePage>("/clients?" + params, signal, scopeRevision), scopeRevision);
+    return result.ok && query.feature != null && !validFeaturePage(result.data, query)
+      ? { ok: false, error: UNAVAILABLE }
+      : result;
   },
   async getDevice(id, { signal, scopeRevision }) {
     if (!DEVICE_ID.test(id)) return { ok: false, error: { status: 404, code: "not-found" } };

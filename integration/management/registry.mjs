@@ -156,8 +156,15 @@ export function createRegistry(config) {
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
     const assignments = createAssignments(db, startup, devices, findActive)
     const reports = createReports(db)
-    const features = createFeatureStore(db)
-    const active = db.prepare('SELECT * FROM installation WHERE active = 1')
+    const features = createFeatureStore(db, devices)
+    const bound = `
+      SELECT i.id, i.generation, i.sequence, i.os, i.version, i.received_at, a.site
+      FROM installation AS i
+      JOIN assignment AS a ON a.id = i.id AND a.generation = i.generation
+      WHERE i.active = 1
+    `
+    const active = db.prepare(bound)
+    const findBound = db.prepare(`${bound} AND i.id = ?`)
     const updateReport = db.prepare(`
       UPDATE installation SET sequence = ?, os = ?, version = ?, received_at = ? WHERE id = ?
     `)
@@ -177,11 +184,13 @@ export function createRegistry(config) {
       return { configured, admin, allowed, revision }
     }
 
+    function inScope(saved, allowed) {
+      const device = devices.get(saved.id)
+      return device && saved.site === device.site && saved.generation === device.generation && allowed.has(saved.site)
+    }
+
     function rows(allowed, asOf, admin) {
-      const scoped = active.all().filter(saved => {
-        const device = devices.get(saved.id)
-        return device && allowed.has(device.site)
-      })
+      const scoped = active.all().filter(saved => inScope(saved, allowed))
       const metadata = assignments.projectScoped(scoped.map(saved => saved.id), admin)
       return scoped.map(saved => {
         const device = devices.get(saved.id)
@@ -189,11 +198,12 @@ export function createRegistry(config) {
         return { ...row, ...metadata.get(saved.id) }
       })
     }
-    const readPage = createPageReader(rows, plannedAssets, outages, versionTargets !== null)
+    const readPage = createPageReader(rows, plannedAssets, outages, versionTargets !== null, features.readStatuses)
 
     return {
       me(member) {
         const { configured, admin, allowed, revision } = scope(member)
+        const scoped = transaction(db, () => rows(allowed, syncedAt, false), 'BEGIN')
         return {
           organization: { ...organization },
           principal: { id: configured.id, label: configured.label, role: configured.role },
@@ -201,7 +211,7 @@ export function createRegistry(config) {
           scopeRevision: revision,
           scope: {
             sites: [...allowed].map(id => ({ ...sites.get(id) })),
-            groups: [...new Map(rows(allowed, syncedAt, false).flatMap(row =>
+            groups: [...new Map(scoped.flatMap(row =>
               row.group ? [[row.group.id, row.group]] : [],
             )).values()],
             os: osOptions.map(option => ({ ...option })),
@@ -210,30 +220,33 @@ export function createRegistry(config) {
         }
       },
       list(member, params) {
-        return readPage(scope(member), params)
+        const access = scope(member)
+        return transaction(db, () => readPage(access, params), 'BEGIN')
       },
       detail(member, id) {
         const { allowed, revision, admin } = scope(member)
         const approved = devices.get(id)
-        const saved = approved && allowed.has(approved.site) ? findActive.get(id) : null
-        if (!saved) fail(404, 'not-found')
-        const asOf = new Date().toISOString()
-        const outage = outages.get(approved.site)
-        const missing = () => ({ kind: 'missing', reason: 'not-collected', observedAt: null })
-        const reportedFeatures = features.read(id, approved.site, approved.generation, saved.sequence)
-        return {
-          scopeRevision: revision,
-          device: {
-            ...deviceRow(approved, sites.get(approved.site), saved, asOf, outage, versionTargets),
-            ...assignments.project(id, admin),
-            collectionOutage: outage ? { ...outage, site: { ...outage.site } } : null,
-            profile: reportedFeatures?.profile ?? missing(),
-            capabilities: reportedFeatures?.capabilities ?? [],
-            lastError: missing(),
-            history: assignments.history(id, asOf, admin),
-            recentReports: reports.recent(id, approved.site, saved.generation),
-          },
-        }
+        return transaction(db, () => {
+          const saved = approved && findBound.get(id)
+          if (!saved || !inScope(saved, allowed)) fail(404, 'not-found')
+          const asOf = new Date().toISOString()
+          const outage = outages.get(approved.site)
+          const missing = () => ({ kind: 'missing', reason: 'not-collected', observedAt: null })
+          const reportedFeatures = features.read(id, approved.site, approved.generation, saved.sequence)
+          return {
+            scopeRevision: revision,
+            device: {
+              ...deviceRow(approved, sites.get(approved.site), saved, asOf, outage, versionTargets),
+              ...assignments.project(id, admin),
+              collectionOutage: outage ? { ...outage, site: { ...outage.site } } : null,
+              profile: reportedFeatures?.profile ?? missing(),
+              capabilities: reportedFeatures?.capabilities ?? [],
+              lastError: missing(),
+              history: assignments.history(id, asOf, admin),
+              recentReports: reports.recent(id, approved.site, saved.generation),
+            },
+          }
+        }, 'BEGIN')
       },
       assign(member, body, operationId) {
         return transaction(db, () => assignments.assign(scope(member), body, operationId))

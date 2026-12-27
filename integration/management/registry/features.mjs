@@ -5,6 +5,14 @@ const modules = new Map([
   ['core.host', '호스트 기능'],
 ])
 const statuses = ['available', 'not-included', 'policy-blocked', 'permission-required']
+export const featureStatuses = [...statuses, 'not-applicable', 'unknown']
+
+export function validFeatureQuery(feature, status) {
+  if (feature === null) return status === null
+  return modules.has(feature) &&
+    (status === null || featureStatuses.includes(status)) &&
+    (status !== 'not-applicable' || feature === 'core.host')
+}
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' &&

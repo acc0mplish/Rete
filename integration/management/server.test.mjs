@@ -253,7 +253,7 @@ test('HTTPS console and mTLS report listeners enforce distinct boundaries', asyn
     }),
     createRegistry: () => ({
       me: member => ({ scopeRevision: 'revision', principal: member.id }),
-      list: (member, params) => ({ sort: params.get('sort'), principal: member.id }),
+      list: (member, params) => ({ query: Object.fromEntries(params), principal: member.id }),
       detail: (_member, id) => {
         if (id !== 'pc1') throw Object.assign(new Error('private diagnostic'), { status: 404, code: 'missing' });
         return { device: { id }, scopeRevision: 'revision' };
@@ -289,7 +289,27 @@ test('HTTPS console and mTLS report listeners enforce distinct boundaries', asyn
   expectError(await consoleRequest(`${API}/clients`, { ...scoped, 'X-Rete-Scope-Revision': 'stale' }), 403, 'forbidden');
   expectError(await consoleRequest(`${API}/clients?sort=invalid`, scoped), 400, 'invalid-query');
   assert.deepEqual(JSON.parse((await consoleRequest(`${API}/clients?sort=version`, scoped)).body),
-    { sort: 'version', principal: 'm1' });
+    { query: { sort: 'version' }, principal: 'm1' });
+  for (const query of [
+    { feature: 'clipboard.text-image' },
+    { feature: 'terminal', featureStatus: 'unknown', versionState: 'below' },
+    { feature: 'core.host', featureStatus: 'not-applicable' },
+  ]) {
+    const response = await consoleRequest(`${API}/clients?${new URLSearchParams(query)}`, scoped);
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(response.body), { query, principal: 'm1' });
+  }
+  for (const query of [
+    'feature=', 'feature=unsupported', 'featureStatus=available',
+    'feature=terminal&featureStatus=', 'feature=terminal&featureStatus=unsupported',
+    'feature=terminal&featureStatus=not-applicable',
+    'feature=terminal&feature=core.host',
+    'feature=core.host&featureStatus=available&featureStatus=unknown',
+  ]) {
+    expectError(await consoleRequest(`${API}/clients?${query}`, scoped), 400, 'invalid-query');
+  }
+  expectError(await consoleRequest(`${API}/clients?feature=`), 401, 'unauthenticated');
+  expectError(await consoleRequest(`${API}/clients?feature=`, signedIn), 403, 'forbidden');
   assert.equal((await consoleRequest(`${API}/clients/pc1`, scoped)).status, 200);
   expectError(await consoleRequest(`${API}/clients/missing`, scoped), 404, 'not-found');
   expectError(await consoleRequest('/auth/callback?code=private', signedIn), 400, 'oauth-error');
