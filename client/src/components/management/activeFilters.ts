@@ -1,5 +1,5 @@
 import { OS_LABELS, REPORT_STATE_LABELS, VERSION_STATE_LABELS } from "./contracts.ts";
-import type { ClientFilters, ScopeOptions } from "./contracts.ts";
+import type { ClientFilters, ScopeOptions, VersionSource } from "./contracts.ts";
 import {
   ASSIGNMENT_GAP_OPTIONS, FEATURE_LABELS, FEATURE_STATUS_LABELS, POLICY_REPORT_LABELS, REPORT_MODE_LABELS,
 } from "./filterLabels.ts";
@@ -8,13 +8,20 @@ export type ActiveFilterKey = Exclude<keyof ClientFilters, "sort">;
 
 const unavailable = "확인 불가";
 
+export const VERSION_SOURCE_LABELS: Readonly<Record<VersionSource, string>> = {
+  desktop: "데스크톱 파일 근거 있음",
+  other: "데스크톱 근거 없는 보고",
+  unreported: "미보고",
+};
+
 export function activeFilters(
   filters: ClientFilters,
   scope: ScopeOptions,
   policyAvailable: boolean,
   assignmentGapAvailable: boolean,
 ): readonly { key: ActiveFilterKey; label: string }[] {
-  const { q, site, group, os, status, reportMode, versionState, feature, featureStatus, policyReport, assignmentGap } = filters;
+  const { q, site, group, os, status, reportMode, versionState, versionSource,
+    feature, featureStatus, policyReport, assignmentGap } = filters;
   const items: { key: ActiveFilterKey; label: string }[] = [];
 
   if (q) items.push({ key: "q", label: `검색어: ${q.trim() ? q : "공백"}` });
@@ -39,6 +46,7 @@ export function activeFilters(
   if (status) items.push({ key: "status", label: `보고 상태: ${REPORT_STATE_LABELS[status]}` });
   if (reportMode) items.push({ key: "reportMode", label: `관리 보고: ${REPORT_MODE_LABELS[reportMode]}` });
   if (versionState) items.push({ key: "versionState", label: `버전 목표 상태: ${VERSION_STATE_LABELS[versionState]}` });
+  if (versionSource) items.push({ key: "versionSource", label: `버전 근거: ${VERSION_SOURCE_LABELS[versionSource]}` });
   if (feature) items.push({ key: "feature", label: `기능: ${FEATURE_LABELS[feature]}` });
   if (featureStatus) {
     items.push({ key: "featureStatus", label: `기능 보고 상태: ${FEATURE_STATUS_LABELS[featureStatus]}` });

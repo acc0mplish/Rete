@@ -155,6 +155,7 @@ test('detail rejects invalid stored desktop builds without exposing stored field
   ]) {
     replace.run(stored)
     assert.throws(() => f.detail(viewer), { status: 503, code: 'unavailable' })
+    assert.throws(() => f.list(), { status: 503, code: 'unavailable' })
   }
 })
 
@@ -172,6 +173,7 @@ test('desktop detail requires matching latest report history', async t => {
       f.submit(1, { desktopBuild })
       assert.equal(f.inspect.prepare(sql).run().changes, 1)
       assert.throws(() => f.detail(viewer), { status: 503, code: 'unavailable' })
+      assert.throws(() => f.list(), { status: 503, code: 'unavailable' })
     })
   }
 })
@@ -184,11 +186,13 @@ test('desktop detail rejects conflicting evidence only at the current sequence',
   for (const [table, value] of [['report_features', features], ['report_frontend_build', frontendBuild]]) {
     f.inspect.prepare(`INSERT INTO ${table} VALUES (?, 2, ?)`).run(binding, JSON.stringify(value))
     assert.throws(() => f.detail(), { status: 503, code: 'unavailable' })
+    assert.throws(() => f.list(), { status: 503, code: 'unavailable' })
     f.inspect.exec(`DELETE FROM ${table}`)
   }
   const update = f.inspect.prepare('UPDATE report_history SET feature_modules = ? WHERE sequence = 2')
   update.run(JSON.stringify(features.modules))
   assert.throws(() => f.detail(viewer), { status: 503, code: 'unavailable' })
+  assert.throws(() => f.list(), { status: 503, code: 'unavailable' })
   update.run(null)
   assert.deepEqual(f.detail().featureHistory, [{ sequence: 1, modules: features.modules }])
 })

@@ -7,12 +7,13 @@ import { formatDeviceTags } from "./tags.ts";
 import { SiteDiagnostics } from "./SiteDiagnostics.tsx";
 import { FeatureFilter, FeatureReport } from "./FeatureFilter.tsx";
 import { ReportModeFilter } from "./ReportModeFilter.tsx";
+import { VersionSourceFilter } from "./VersionSourceFilter.tsx";
 import { PolicyReportFilter } from "./PolicyReportFilter.tsx";
 import { AssignmentGapFilter } from "./AssignmentGapFilter.tsx";
 import { GroupVersionReview } from "./GroupVersionReview.tsx";
 import { DeviceNextStep } from "./DeviceGuidance.tsx";
 import { ActiveFilterSummary } from "./ActiveFilterSummary.tsx";
-import { activeFilters, removeFilter, type ActiveFilterKey } from "./activeFilters.ts";
+import { activeFilters, removeFilter, VERSION_SOURCE_LABELS, type ActiveFilterKey } from "./activeFilters.ts";
 import "./list.css";
 
 const numbers = new Intl.NumberFormat("ko-KR");
@@ -209,6 +210,11 @@ function DeviceTable({ data, filters, selection, activeDeviceId, onOpenDevice, o
                       selectedPolicy={policyAvailable ? filters.policyReport : null} />
                   )}
                   <span className="rm-list-secondary rm-list-compact-version">보고 버전 · {row.version}</span>
+                  {row.versionSource && (
+                    <span className="rm-list-secondary rm-list-version-source" data-testid="version-source-row">
+                      {VERSION_SOURCE_LABELS[row.versionSource]}
+                    </span>
+                  )}
                   <span className="rm-list-secondary rm-device-tags" data-testid="device-tags">태그 · {formatDeviceTags(row.tags)}</span>
                 </div>
               </div>
@@ -350,7 +356,7 @@ function ClientList(props: HomeProps) {
   const assignmentGap = props.assignmentGapAvailable ? filters.assignmentGap : null;
   const groupConflict = filters.group !== null && assignmentGap === "group";
   const filtering = Boolean(filters.q || filters.site || filters.group || filters.os || filters.status ||
-    filters.reportMode || filters.versionState || filters.feature || filters.featureStatus ||
+    filters.reportMode || filters.versionState || filters.versionSource || filters.feature || filters.featureStatus ||
     (props.policyAvailable && filters.policyReport) || assignmentGap);
   const resetInMessage = data?.items.length === 0 || (page.kind === "error" && page.error.code === "invalid-query");
   const selectedCount = data ? pageSelection(data.items, selection.ids).count : 0;
@@ -402,6 +408,10 @@ function ClientList(props: HomeProps) {
           </select>
           <VersionStateFilter filters={filters} page={page} onFiltersChange={onFiltersChange}
             previouslyAvailable={hadVersionFilter} />
+          {data?.versionSourceCounts && (
+            <VersionSourceFilter value={filters.versionSource} counts={data.versionSourceCounts}
+              onChange={versionSource => onFiltersChange({ ...filters, versionSource })} />
+          )}
           {showReportModeFilter && <ReportModeFilter value={filters.reportMode} counts={data?.reportModeCounts}
             onChange={reportMode => onFiltersChange({ ...filters, reportMode })} />}
           <FeatureFilter filters={filters} page={page} onFiltersChange={onFiltersChange} />
@@ -424,6 +434,9 @@ function ClientList(props: HomeProps) {
 
         {page.kind === "loading" && <div className="rm-list-message" role="status">클라이언트 목록을 불러오는 중입니다.</div>}
         {page.kind === "error" && <ListError error={page.error} onRetry={props.onRetry} onReset={resetFilters} />}
+        {page.kind === "error" && totalSelected > 0 && selection.onClear && (
+          <SelectionActions selection={selection} resultTotal={0} totalSelected={totalSelected} />
+        )}
         {(selection.message || (selection.onSelectAll && selection.collecting)) && (
           <div className="rm-list-selection-status" role="status">
             {selection.onSelectAll && selection.collecting && <span>검색 결과를 선택하는 중입니다.</span>}

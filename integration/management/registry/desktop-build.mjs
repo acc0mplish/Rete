@@ -19,8 +19,8 @@ export function reconcileDesktopBuild(db) {
 }
 
 export function createDesktopBuildStore(db) {
-  const find = db.prepare(`
-    SELECT b.desktop_build, i.os, i.version, i.received_at AS receivedAt,
+  const current = `
+    SELECT a.id, b.desktop_build, i.os, i.version, i.received_at AS receivedAt,
       (f.binding IS NOT NULL OR front.binding IS NOT NULL OR h.feature_modules IS NOT NULL
         OR h.binding IS NULL OR h.os IS NOT i.os OR h.version IS NOT i.version
         OR h.received_at IS NOT i.received_at
@@ -34,9 +34,10 @@ export function createDesktopBuildStore(db) {
     LEFT JOIN report_features AS f ON f.binding = b.binding AND f.sequence = b.sequence
     LEFT JOIN report_frontend_build AS front ON front.binding = b.binding AND front.sequence = b.sequence
     LEFT JOIN report_history AS h ON h.binding = b.binding AND h.sequence = b.sequence
-    WHERE a.id = ? AND a.site = ? AND a.generation = ? AND i.sequence = ?
-      AND i.active = 1 AND i.received_at IS NOT NULL
-  `)
+    WHERE i.active = 1 AND i.received_at IS NOT NULL
+  `
+  const find = db.prepare(`${current} AND a.id = ? AND a.site = ? AND a.generation = ? AND i.sequence = ?`)
+  const findMany = db.prepare(`${current} AND a.id IN (SELECT value FROM json_each(?))`)
   const save = db.prepare(`
     INSERT INTO report_desktop_build (binding, sequence, desktop_build) VALUES (?, ?, ?)
     ON CONFLICT(binding) DO UPDATE SET sequence = excluded.sequence, desktop_build = excluded.desktop_build
@@ -44,21 +45,31 @@ export function createDesktopBuildStore(db) {
   const remove = db.prepare('DELETE FROM report_desktop_build WHERE binding = ?')
   const exists = db.prepare('SELECT 1 FROM report_desktop_build WHERE binding = ?')
 
+  function validate(snapshot) {
+    if (snapshot.conflict) fail(503, 'unavailable')
+    let build
+    try {
+      build = JSON.parse(snapshot.desktop_build)
+    } catch {
+      fail(503, 'unavailable')
+    }
+    if (!validDesktopBuild(build) || build.os !== snapshot.os || build.version !== snapshot.version) {
+      fail(503, 'unavailable')
+    }
+    return build
+  }
+
   return {
     read(id, site, generation, sequence) {
       const snapshot = find.get(id, site, generation, sequence)
-      if (!snapshot) return
-      if (snapshot.conflict) fail(503, 'unavailable')
-      let build
-      try {
-        build = JSON.parse(snapshot.desktop_build)
-      } catch {
-        fail(503, 'unavailable')
-      }
-      if (!validDesktopBuild(build) || build.os !== snapshot.os || build.version !== snapshot.version) {
-        fail(503, 'unavailable')
-      }
-      return { ...build, receivedAt: snapshot.receivedAt }
+      if (snapshot) return { ...validate(snapshot), receivedAt: snapshot.receivedAt }
+    },
+    readIds(ids) {
+      if (!ids.length) return new Set()
+      return new Set(findMany.all(JSON.stringify(ids)).map(snapshot => {
+        validate(snapshot)
+        return snapshot.id
+      }))
     },
     write(binding, sequence, desktopBuild) {
       if (desktopBuild !== undefined) {

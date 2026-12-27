@@ -424,10 +424,28 @@ test('clients HTTPS validates assignment gap queries and restricts them to admin
   }
   expectError(await send('/clients?assignmentGap=any'), 401, 'unauthenticated');
   expectError(await send('/clients?assignmentGap=any', { Cookie: adminHeaders.Cookie }), 403, 'forbidden');
+  for (const headers of [adminHeaders, viewerHeaders]) {
+    for (const versionSource of ['desktop', 'other', 'unreported']) {
+      const response = await send(`/clients?versionSource=${versionSource}`, headers);
+      assert.equal(response.status, 200);
+      const page = JSON.parse(response.body);
+      assert.equal(page.versionSource, versionSource);
+      assert.deepEqual(page.versionSourceCounts, { desktop: 0, other: 0, unreported: 1 });
+      assert.deepEqual(page.items.map(row => [row.id, row.versionSource]),
+        versionSource === 'unreported' ? [['pc1', 'unreported']] : []);
+    }
+    for (const query of ['versionSource=', 'versionSource=unknown', 'versionSource=desktop&versionSource=desktop']) {
+      expectError(await send(`/clients?${query}`, headers), 400, 'invalid-query');
+    }
+  }
+  expectError(await send('/clients?versionSource=desktop'), 401, 'unauthenticated');
+  expectError(await send('/clients?versionSource=desktop', { Cookie: viewerHeaders.Cookie }), 403, 'forbidden');
   const ordinary = await send('/clients', viewerHeaders);
   assert.equal(ordinary.status, 200);
   const page = JSON.parse(ordinary.body);
   assert.equal(Object.hasOwn(page, 'assignmentGap'), false);
+  assert.equal(Object.hasOwn(page, 'versionSource'), false);
+  assert.deepEqual(page.versionSourceCounts, { desktop: 0, other: 0, unreported: 1 });
   assert.deepEqual(page.items.map(row => row.id), ['pc1']);
 });
 

@@ -311,7 +311,7 @@ export function createRegistry(config) {
       return policyObservations.readMany(eligible, module)
     }
     const readPage = createPageReader(rows, plannedAssets, outages, versionTargets !== null, features.readStatuses,
-      readPolicyReports)
+      readPolicyReports, desktopBuilds.readIds)
     const latestEnrollmentEvents = db.prepare(`
       SELECT e.id, CAST(e.sequence AS TEXT) AS sequence, e.kind, e.site, e.generation, e.recorded_at
       FROM json_each(?) AS target

@@ -148,7 +148,8 @@
 }
 
 .rm-list-filters select { min-height: calc(var(--klic-component-input-size-default-height) + var(--klic-component-field-spacing-internal)); min-width: 0; max-width: min(160px, 100%); }
-.rm-list-filters select[data-testid="report-mode-filter"] { max-width: 100%; }
+.rm-list-filters select[data-testid="report-mode-filter"],
+.rm-list-filters select[data-testid="version-source-filter"] { max-width: 100%; }
 .rm-list-filters button:hover, .rm-list-message button:hover, .rm-list-footer button:not(:disabled):hover,
 .rm-list-selection button:not(:disabled):hover, .rm-site-diagnostics button:hover { background: var(--klic-component-block-color-surface); }
 .rm-list .rm-list-selection button:disabled { background: var(--klic-component-block-color-soft); }
@@ -312,13 +313,14 @@
 .rm-list-open:hover { text-decoration: underline; }
 .rm-list-secondary { display: block; color: var(--klic-component-block-color-muted); font-size: var(--klic-component-block-typography-label-font-size); }
 .rm-list-next-step,
+.rm-list-version-source,
 .rm-list-policy-report { overflow-wrap: anywhere; }
 .rm-list-next-step {
   margin-block-start: calc(var(--klic-component-field-spacing-internal) / 4);
   color: var(--klic-component-block-color-text);
   font-weight: var(--klic-component-heading-font-weight);
 }
-.rm-list-feature-hint { flex: 0 0 100%; overflow-wrap: anywhere; }
+.rm-list-feature-hint, .rm-list-version-source-hint { flex: 0 0 100%; overflow-wrap: anywhere; }
 .rm-list-device-text .rm-device-tags { overflow-wrap: anywhere; }
 .rm-list-compact-version { display: none; }
 .rm-list-status-context { margin-block-end: calc(var(--klic-component-field-spacing-internal) / 4); }
@@ -365,6 +367,7 @@
   .rm-list-search { flex-basis: 100%; max-width: none; }
   .rm-list-filters select { max-width: calc((100% - calc(var(--klic-component-field-spacing-internal) * 2)) / 3); padding-inline: calc(var(--klic-component-field-spacing-internal) * 5 / 8); }
   .rm-list-filters select[data-testid="version-state-filter"] { max-width: 100%; }
+  .rm-list-filters select[data-testid="version-source-filter"],
   .rm-list-filters select[data-testid="assignment-gap-filter"],
   .rm-list-filters select[data-testid="feature-filter"],
   .rm-list-filters select[data-testid="feature-status-filter"] { max-width: 100%; }

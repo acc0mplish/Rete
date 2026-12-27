@@ -1,7 +1,8 @@
-import { ASSIGNMENT_UNAVAILABLE, MAX_PAGE_SIZE, POLICY_UNAVAILABLE, clientQuery, matchesAssignmentPage, matchesPolicyPage } from "./contracts.ts";
+import { ASSIGNMENT_UNAVAILABLE, MAX_PAGE_SIZE, POLICY_UNAVAILABLE, VERSION_SOURCES, VERSION_SOURCE_UNAVAILABLE,
+  clientQuery, matchesAssignmentPage, matchesPolicyPage, matchesVersionSourcePage } from "./contracts.ts";
 import type {
   ClientFilters, ClientPage, DeviceRow, FeatureStatus, Inventory, InventoryError, InventoryResult, LiveInventoryRequest,
-  ScopeRevision,
+  ScopeRevision, VersionSource,
 } from "./contracts.ts";
 
 const MAX_PAGES = 20;
@@ -60,6 +61,10 @@ export function shouldClearAssignmentSelection(filters: ClientFilters, error: In
   return filters.assignmentGap != null || (error.status === 503 && error.assignmentMismatch === true);
 }
 
+export function shouldClearVersionSourceSelection(filters: ClientFilters, error: InventoryError): boolean {
+  return filters.versionSource != null || (error.status === 503 && error.versionSourceMismatch === true);
+}
+
 export function shouldClearPolicySelection(filters: ClientFilters, error: InventoryError): boolean {
   return filters.policyReport != null || (error.status === 503 && error.policyMismatch === true);
 }
@@ -85,6 +90,8 @@ export async function collectSelection(
   let cursor: string | null = null;
   let asOf: string | undefined;
   let total: number | undefined;
+  let sourceCounts: ClientPage["versionSourceCounts"];
+  const sourceRows: Record<VersionSource, number> = { desktop: 0, other: 0, unreported: 0 };
 
   for (let page = 0; page < MAX_PAGES; page++) {
     signal?.throwIfAborted();
@@ -97,6 +104,14 @@ export async function collectSelection(
 
     const data = result.data;
     if (data.scopeRevision !== scopeRevision) return FORBIDDEN;
+    if (!matchesVersionSourcePage(snapshot, data)) return VERSION_SOURCE_UNAVAILABLE;
+    const counts = data.versionSourceCounts;
+    if (page === 0) {
+      sourceCounts = counts === undefined ? undefined : { ...counts };
+    } else if ((sourceCounts === undefined) !== (counts === undefined) ||
+      VERSION_SOURCES.some(source => sourceCounts?.[source] !== counts?.[source])) {
+      return VERSION_SOURCE_UNAVAILABLE;
+    }
     const policyResult = validatePolicyPage(snapshot, result);
     if (!policyResult.ok) return policyResult;
     if (!matchesAssignmentPage(snapshot, data)) return ASSIGNMENT_UNAVAILABLE;
@@ -117,6 +132,10 @@ export async function collectSelection(
       if (typeof row?.id !== "string" || row.id.trim() === "" || ids.has(row.id)
         || typeof row.editVersion !== "string" || row.editVersion.trim() === ""
         || (snapshot.versionState != null && row.versionTarget?.state !== snapshot.versionState)) return INVALID_QUERY;
+      const source = row.versionSource;
+      if (sourceCounts !== undefined && source !== undefined && ++sourceRows[source] > sourceCounts[source]) {
+        return VERSION_SOURCE_UNAVAILABLE;
+      }
       ids.add(row.id);
       rows.push(row);
     }

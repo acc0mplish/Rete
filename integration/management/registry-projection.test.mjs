@@ -46,7 +46,8 @@ test('list and detail share assignment projections within the member scope', t =
       assert.deepEqual(recentReports, [])
       assert.equal(enrollment?.generation, member === admin ? 1 : undefined)
       assert.equal(reportControl?.suspended, member === admin ? false : undefined)
-      assert.deepEqual(row, detailRow)
+      assert.equal(Object.hasOwn(device, 'versionSource'), false)
+      assert.deepEqual(row, { ...detailRow, versionSource: 'unreported' })
       assert.equal(Object.hasOwn(row, 'editVersion'), member === admin)
       assert.equal(history.kind, member === admin ? 'observed' : 'missing')
     }

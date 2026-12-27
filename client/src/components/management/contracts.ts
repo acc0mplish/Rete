@@ -113,6 +113,7 @@ export interface DeviceRow {
   readonly version: string;
   readonly lastReportAt: string | null;
   readonly reportState: ReportState;
+  readonly versionSource?: VersionSource;
   readonly reportSuspended?: true;
   readonly versionTarget?: { readonly target: string | null; readonly state: VersionState };
   readonly featureReport?: { readonly id: FeatureId; readonly status: FeatureStatus };
@@ -509,6 +510,9 @@ export function outageForSite(collection: readonly CollectionOutage[], site: Opt
   return collection.find(outage => outage.site.id === site.id) ?? null;
 }
 
+export type VersionSource = "desktop" | "other" | "unreported";
+export const VERSION_SOURCES: readonly VersionSource[] = ["desktop", "other", "unreported"];
+
 export type ReportMode = "accepting" | "suspended";
 export type AssignmentGap = "group" | "owner" | "tags" | "any";
 
@@ -519,6 +523,7 @@ export interface ClientFilters {
   readonly os: DeviceOs | null;
   readonly status: ReportState | null;
   readonly reportMode?: ReportMode | null;
+  readonly versionSource?: VersionSource | null;
   readonly versionState?: VersionState | null;
   readonly feature?: FeatureId | null;
   readonly featureStatus?: FeatureStatus | null;
@@ -531,10 +536,11 @@ export interface ClientFilters {
 }
 
 export function clientQuery(filters: ClientFilters, cursor: string | null, limit: number): ClientQuery {
-  const { reportMode, versionState, feature, featureStatus, policyReport, assignmentGap, ...rest } = filters;
+  const { reportMode, versionSource, versionState, feature, featureStatus, policyReport, assignmentGap, ...rest } = filters;
   return {
     ...rest,
     ...(reportMode == null ? {} : { reportMode }),
+    ...(versionSource == null ? {} : { versionSource }),
     ...(versionState == null ? {} : { versionState }),
     ...(feature == null ? {} : { feature }),
     ...(featureStatus == null ? {} : { featureStatus }),
@@ -555,6 +561,8 @@ export interface ClientPage {
   readonly scopeRevision: ScopeRevision;
   readonly policyReport?: PolicyReport;
   readonly assignmentGap?: AssignmentGap;
+  readonly versionSource?: VersionSource;
+  readonly versionSourceCounts?: Readonly<Record<VersionSource, number>>;
   readonly collection: readonly CollectionOutage[];
   /** Scoped tally before report mode, feature, version and report state filters. */
   readonly reportModeCounts?: Readonly<Record<ReportMode, number>>;
@@ -599,6 +607,48 @@ export function matchesPolicyPage({ policyReport }: Pick<ClientFilters, "policyR
     page.planned === 0 && Array.isArray(items) && items.every(row => row?.policyReport === policyReport);
 }
 
+export function matchesVersionSourcePage(
+  { versionSource, reportMode, featureStatus, versionState, status }: ClientFilters, page: ClientPage,
+): boolean {
+  if (page == null) return false;
+  const { items, total, versionSourceCounts: counts, reportModeCounts } = page;
+  const hasEcho = Object.hasOwn(page, "versionSource");
+  if (!Object.hasOwn(page, "versionSourceCounts")) {
+    return versionSource == null && !hasEcho &&
+      !(Array.isArray(items) && items.some(row => row != null && Object.hasOwn(row, "versionSource")));
+  }
+  if (versionSource == null ? hasEcho : !hasEcho || !VERSION_SOURCES.includes(versionSource) ||
+    page.versionSource !== versionSource || page.planned !== 0) return false;
+  if (counts == null || typeof counts !== "object" || Object.keys(counts).length !== VERSION_SOURCES.length ||
+    !VERSION_SOURCES.every(source => Object.hasOwn(counts, source) &&
+      Number.isSafeInteger(counts[source]) && counts[source] >= 0)) return false;
+
+  const sum = counts.desktop + counts.other + counts.unreported;
+  const accepting = reportModeCounts?.accepting;
+  const suspended = reportModeCounts?.suspended;
+  if (!Number.isSafeInteger(sum) || accepting === undefined || suspended === undefined ||
+    !Number.isSafeInteger(accepting) || accepting < 0 || !Number.isSafeInteger(suspended) || suspended < 0 ||
+    accepting + suspended !== (versionSource == null ? sum : counts[versionSource])) return false;
+
+  const limit = reportMode == null ? accepting + suspended : reportModeCounts?.[reportMode];
+  const hasLaterFilter = featureStatus != null || versionState != null || status != null;
+  if (limit === undefined || !Number.isSafeInteger(total) || total < 0 || !Array.isArray(items) || items.length > total ||
+    (hasLaterFilter ? total > limit : total !== limit)) return false;
+
+  const seen: Record<VersionSource, number> = { desktop: 0, other: 0, unreported: 0 };
+  return items.every((row: DeviceRow) => {
+    const source = row?.versionSource;
+    if (source === undefined || !VERSION_SOURCES.includes(source) ||
+      (versionSource != null && source !== versionSource)) return false;
+    const time = row.lastReportAt;
+    return (source === "unreported" ? time === null : typeof time === "string" && time.trim() !== "") &&
+      ++seen[source] <= counts[source];
+  });
+}
+
+export const VERSION_SOURCE_UNAVAILABLE = {
+  ok: false, error: { status: 503, code: "unavailable", versionSourceMismatch: true },
+} as const;
 export const ASSIGNMENT_UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable", assignmentMismatch: true } } as const;
 export const POLICY_UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable", policyMismatch: true } } as const;
 
@@ -607,7 +657,7 @@ export type InventoryError =
   | { readonly status: 401; readonly code: "unauthenticated" }
   | { readonly status: 403; readonly code: "forbidden" | "no-membership" }
   | { readonly status: 404; readonly code: "not-found" }
-  | { readonly status: 503; readonly code: "unavailable"; readonly policyMismatch?: true; readonly assignmentMismatch?: true };
+  | { readonly status: 503; readonly code: "unavailable"; readonly policyMismatch?: true; readonly assignmentMismatch?: true; readonly versionSourceMismatch?: true };
 
 export type InventoryResult<Value> =
   | { readonly ok: true; readonly data: Value }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { ASSIGNMENT_UNAVAILABLE, DEFAULT_PAGE_SIZE, clientQuery, matchesAssignmentPage } from "./contracts.ts";
+import { ASSIGNMENT_UNAVAILABLE, DEFAULT_PAGE_SIZE, VERSION_SOURCE_UNAVAILABLE,
+  clientQuery, matchesAssignmentPage, matchesVersionSourcePage } from "./contracts.ts";
 import type {
   Assignment, AssignmentReceipt, AssignmentResult, ClientFilters, ClientPage, DeviceId, DeviceRecord, DeviceRow,
   GroupBrowseFilter, Inventory, InventoryError, InventoryResult,
@@ -31,7 +32,7 @@ import { RetiredInventory } from "./RetiredInventory.tsx";
 import { SelectedVersions } from "./SelectedVersions.tsx";
 import {
   FEATURE_UNAVAILABLE, REPORT_MODE_UNAVAILABLE, matchesFeaturePage, matchesReportModePage,
-  policyFilterBlocked, shouldClearAssignmentSelection, shouldClearPolicySelection, validatePolicyPage,
+  policyFilterBlocked, shouldClearAssignmentSelection, shouldClearPolicySelection, shouldClearVersionSourceSelection, validatePolicyPage,
 } from "./querySelection.ts";
 import { MAX_SELECTION, VERSION_CURSOR_EXPIRED_MESSAGE, VERSION_UNAVAILABLE_MESSAGE, useFleetSelection } from "./useFleetSelection.ts";
 import { useLoad } from "./useLoad.ts";
@@ -513,6 +514,7 @@ function ClientWorkspace({
     const request = scoped(signal);
     const result = await inventory.listClients(clientQuery(filters, cursor, DEFAULT_PAGE_SIZE), request);
     if (!result.ok || result.data.scopeRevision !== request.scopeRevision) return result;
+    if (!matchesVersionSourcePage(filters, result.data)) return VERSION_SOURCE_UNAVAILABLE;
     const policyResult = validatePolicyPage(filters, result);
     if (!policyResult.ok) return policyResult;
     if (!matchesAssignmentPage(filters, result.data)) return ASSIGNMENT_UNAVAILABLE;
@@ -570,13 +572,14 @@ function ClientWorkspace({
 
   useLayoutEffect(() => {
     if (mismatch) {
-      if (filters.assignmentGap != null) clear();
+      if (filters.assignmentGap != null || filters.versionSource != null) clear();
       onAccessError(FORBIDDEN);
       return;
     }
     for (const state of [pageResult, detail]) {
       if (state.kind === "error" && (state.error.status === 401 || state.error.status === 403)) {
-        if (shouldClearAssignmentSelection(filters, state.error) || shouldClearPolicySelection(filters, state.error)) clear();
+        if (shouldClearAssignmentSelection(filters, state.error) || shouldClearPolicySelection(filters, state.error) ||
+          shouldClearVersionSourceSelection(filters, state.error)) clear();
         onAccessError(state.error);
         return;
       }
@@ -593,6 +596,7 @@ function ClientWorkspace({
     const clearOnError = pageResult.kind === "error" && (
       shouldClearAssignmentSelection(filters, pageResult.error) ||
       shouldClearPolicySelection(filters, pageResult.error) ||
+      shouldClearVersionSourceSelection(filters, pageResult.error) ||
       filters.feature != null || filters.reportMode != null
     );
     if (pageResult.kind === "error" && pageResult.error.code === "cursor-expired") {
