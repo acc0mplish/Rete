@@ -90,19 +90,17 @@ export function createReportWatch(db) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `)
 
-  function transition(watch, state, now, finishedAt = now, actor = systemActor, sequence = null,
-    requireWrite = false) {
-    const updated = finish.run(state, finishedAt, sequence, watch.ordinal)
-    if (requireWrite) requireReportWrite(updated)
-    const recorded = audit.run(watch.id, watch.generation, watch.binding, watch.operation_id, actor, state, now, sequence)
-    if (requireWrite) requireReportWrite(recorded)
+  function transition(watch, state, now, finishedAt = now, actor = systemActor, sequence = null) {
+    requireReportWrite(finish.run(state, finishedAt, sequence, watch.ordinal))
+    requireReportWrite(audit.run(watch.id, watch.generation, watch.binding, watch.operation_id,
+      actor, state, now, sequence))
     return { ...watch, state, finished_at: finishedAt, sequence }
   }
 
-  function settle(watch, now, requireWrite = false) {
+  function settle(watch, now) {
     const projected = timeTransition(watch, now)
     return projected
-      ? transition(watch, projected.state, now, projected.finished_at, systemActor, null, requireWrite)
+      ? transition(watch, projected.state, now, projected.finished_at)
       : watch
   }
 
@@ -114,12 +112,13 @@ export function createReportWatch(db) {
     if (watch?.operation_id === operationId) return watch.actor_hash === actor ? watch : null
     if (saved.report_suspended || watch?.state === 'waiting' || used.get(operationId)) return null
     const expiresAt = new Date(Date.parse(now) + duration).toISOString()
-    insert.run(saved.id, saved.generation, saved.binding, operationId, actor, saved.sequence, now, expiresAt)
+    requireReportWrite(insert.run(saved.id, saved.generation, saved.binding, operationId, actor,
+      saved.sequence, now, expiresAt))
     if (saved.group_label !== null) {
       const groupId = createHash('sha256').update(JSON.stringify([saved.site, saved.group_label])).digest('hex')
-      insertScope.run(operationId, saved.binding, groupId)
+      requireReportWrite(insertScope.run(operationId, saved.binding, groupId))
     }
-    audit.run(saved.id, saved.generation, saved.binding, operationId, actor, 'waiting', now, null)
+    requireReportWrite(audit.run(saved.id, saved.generation, saved.binding, operationId, actor, 'waiting', now, null))
     return latest.get(saved.binding)
   }
 
@@ -160,9 +159,9 @@ export function createReportWatch(db) {
       return { id: saved.id, generation: saved.generation, revision, watch: project(watch, actor) }
     },
     received(saved, sequence, now) {
-      const watch = settle(latest.get(saved.binding), now, true)
+      const watch = current(saved, now)
       if (watch?.state === 'waiting' && sequence > watch.baseline_sequence) {
-        transition(watch, 'received', now, now, systemActor, sequence, true)
+        transition(watch, 'received', now, now, systemActor, sequence)
       }
     },
     suspended(saved, now) {

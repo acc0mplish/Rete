@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { requireReportWrite } from './report-write.mjs'
 import { fail } from './validation.mjs'
 
 export function reconcileReportControl(db) {
@@ -69,8 +70,8 @@ export function createReportControl(db, startup) {
       }
 
       const next = (saved.report_control_revision ?? 0) + 1
-      save.run(saved.id, saved.generation, Number(suspended), next)
-      audit.run(saved.binding, body.action, actor, new Date().toISOString())
+      requireReportWrite(save.run(saved.id, saved.generation, Number(suspended), next))
+      requireReportWrite(audit.run(saved.binding, body.action, actor, new Date().toISOString()))
       return read({ ...saved, report_suspended: suspended, report_control_revision: next })
     },
   }

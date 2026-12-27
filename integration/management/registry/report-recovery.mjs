@@ -43,6 +43,7 @@ export function createReportRecovery(db, outages) {
       previous_at = excluded.previous_at, first_at = excluded.first_at, confirmed_at = excluded.confirmed_at
   `)
   const remove = db.prepare('DELETE FROM report_recovery WHERE binding = ?')
+  const exists = db.prepare('SELECT 1 FROM report_recovery WHERE binding = ?')
 
   function eligibleGeneration(saved) {
     const outage = findOutage.get(saved.site)
@@ -88,6 +89,7 @@ export function createReportRecovery(db, outages) {
     },
     remove(binding) {
       remove.run(binding)
+      if (exists.get(binding)) throw new Error('Report recovery evidence was not removed')
     },
   }
 }

@@ -1,5 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { prepareBatchIntegrity } from './batch-integrity.mjs'
 import { actorHash, snapshotHash } from './receipts.mjs'
+import { requireReportWrite } from './report-write.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
 const pageSize = 20
@@ -31,12 +33,11 @@ export function createBatchHistory(db, organizationId, readScopedDevices) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
   const find = db.prepare(`
-    SELECT b.operation_id, b.started_at, t.id, t.generation, t.binding
-    FROM report_watch_batch AS b
-    JOIN report_watch_batch_target AS t ON t.operation_id = b.operation_id
-    WHERE b.actor_hash = ?
-    ORDER BY b.started_at DESC, b.operation_id ASC, t.ordinal ASC
+    SELECT operation_id, actor_hash, started_at FROM report_watch_batch
+    WHERE actor_hash = ?
+    ORDER BY started_at DESC, operation_id ASC
   `)
+  const integrity = prepareBatchIntegrity(db)
   const audit = db.prepare(`
     INSERT INTO report_watch_history_audit (actor_hash, recorded_at, returned_count)
     VALUES (?, ?, ?)
@@ -64,29 +65,22 @@ export function createBatchHistory(db, organizationId, readScopedDevices) {
     const end = offset + pageSize
     const items = []
     let total = 0
-    let batch = null
-
-    function finishBatch({ operationId, startedAt, targets, oversized }) {
-      if (oversized || targets.some(({ id, generation, binding }) => {
+    for (const batch of find.iterate(actor)) {
+      const rows = integrity.readExisting(batch)
+      if (!rows || rows.some(({ id, generation, binding }) => {
         const current = devices.get(id)
         return !current || current.generation !== generation || current.binding !== binding
-      })) return
-      if (device !== null && !targets.some(target => target.id === device)) return
-      const summary = { operationId, startedAt, targetCount: targets.length, snapshotHash: snapshotHash(targets) }
+      })) continue
+      if (device !== null && !rows.some(row => row.id === device)) continue
+      const targets = rows.map(({ id, generation, binding }) => ({ id, generation, binding }))
+      const summary = {
+        operationId: batch.operation_id, startedAt: batch.started_at,
+        targetCount: targets.length, snapshotHash: snapshotHash(targets),
+      }
       snapshot.update(JSON.stringify([summary, targets]))
       if (total >= offset && total < end) items.push(summary)
       total++
     }
-
-    for (const { operation_id, started_at, id, generation, binding } of find.iterate(actor)) {
-      if (!batch || batch.operationId !== operation_id) {
-        if (batch) finishBatch(batch)
-        batch = { operationId: operation_id, startedAt: started_at, targets: [], oversized: false }
-      }
-      if (batch.targets.length === 100) batch.oversized = true
-      else batch.targets.push({ id, generation, binding })
-    }
-    if (batch) finishBatch(batch)
 
     const binding = snapshot.digest('hex')
     if (previous && previous.binding !== binding) expired()
@@ -95,8 +89,7 @@ export function createBatchHistory(db, organizationId, readScopedDevices) {
       const payload = Buffer.from(JSON.stringify([binding, previous?.issuedAt ?? now, end])).toString('base64url')
       nextCursor = `${payload}.${sign(payload).toString('base64url')}`
     }
-    const result = audit.run(actor, new Date(now).toISOString(), items.length)
-    if (result.changes !== 1) throw new Error('batch history audit insertion failed')
+    requireReportWrite(audit.run(actor, new Date(now).toISOString(), items.length))
     return { scopeRevision: access.revision, total, items, nextCursor }
   }
 }

@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
+import { prepareBatchIntegrity } from './batch-integrity.mjs'
 import { actorHash, isOperationId, snapshotHash } from './receipts.mjs'
+import { requireReportWrite } from './report-write.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
 const missing = () => fail(404, 'not-found')
@@ -55,12 +57,23 @@ export function reconcileBatchWatch(db) {
       action TEXT NOT NULL CHECK (action IN ('start', 'read', 'replay')),
       target_count INTEGER NOT NULL
     ) STRICT;
+    CREATE INDEX IF NOT EXISTS report_watch_batch_audit_start
+      ON report_watch_batch_audit (operation_id) WHERE action = 'start';
   `)
+}
+
+function requireCreatedTargets(actual, expected) {
+  if (actual?.length !== expected.length || !actual.every((row, ordinal) => {
+    const target = expected[ordinal]
+    return row.id === target.id && row.generation === target.generation && row.binding === target.binding &&
+      row.watch_id === target.watchId && row.exclusion === target.exclusion
+  })) throw new Error('Stored watch batch targets differ from the requested targets')
+  return actual
 }
 
 export function createBatchWatch({ db, scope, inScope, findBound, assignments, reportWatches, transact }) {
   const find = db.prepare('SELECT * FROM report_watch_batch WHERE operation_id = ?')
-  const targets = db.prepare('SELECT * FROM report_watch_batch_target WHERE operation_id = ? ORDER BY ordinal')
+  const integrity = prepareBatchIntegrity(db)
   const insert = db.prepare('INSERT INTO report_watch_batch VALUES (?, ?, ?, ?)')
   const insertTarget = db.prepare('INSERT INTO report_watch_batch_target VALUES (?, ?, ?, ?, ?, ?, ?)')
   const audit = db.prepare(`
@@ -82,7 +95,8 @@ export function createBatchWatch({ db, scope, inScope, findBound, assignments, r
 
   function authorize(access, batch, actor) {
     if (!batch || batch.actor_hash !== actor) missing()
-    const rows = targets.all(batch.operation_id)
+    const rows = integrity.readExisting(batch)
+    if (!rows) missing()
     for (const row of rows) {
       const saved = current(access, row.id)
       if (saved.binding !== row.binding || saved.generation !== row.generation) missing()
@@ -90,18 +104,23 @@ export function createBatchWatch({ db, scope, inScope, findBound, assignments, r
     return rows
   }
 
-  function result(access, batch, rows, now, action) {
+  function result(access, batch, rows, now) {
     const items = rows.map(({ id, generation, binding, watch_id: watchId, exclusion }) => {
       const { state, finishedAt, sequence } = watchId === null
         ? { state: exclusion, finishedAt: null, sequence: null }
         : reportWatches.readForBatch(binding, watchId, now)
       return { id, generation, state, watchId, finishedAt, sequence }
     })
-    audit.run(batch.operation_id, batch.actor_hash, now, action, items.length)
     return {
       scopeRevision: access.revision, operationId: batch.operation_id,
       startedAt: batch.started_at, snapshotHash: snapshotHash(items), items,
     }
+  }
+
+  function readAndAudit(access, batch, rows, now, action) {
+    const response = result(access, batch, rows, now)
+    requireReportWrite(audit.run(batch.operation_id, batch.actor_hash, now, action, rows.length))
+    return response
   }
 
   return {
@@ -115,7 +134,7 @@ export function createBatchWatch({ db, scope, inScope, findBound, assignments, r
         if (batch) {
           const rows = authorize(access, batch, actor)
           if (hash !== batch.request_hash) stale()
-          return result(access, batch, rows, now, 'replay')
+          return readAndAudit(access, batch, rows, now, 'replay')
         }
 
         const ids = [...versions.keys()]
@@ -124,12 +143,19 @@ export function createBatchWatch({ db, scope, inScope, findBound, assignments, r
         for (const [id, editVersion] of versions) {
           if (metadata.get(id).editVersion !== editVersion) stale()
         }
-        insert.run(operationId, actor, hash, now)
-        for (const [ordinal, row] of saved.entries()) {
+        requireReportWrite(insert.run(operationId, actor, hash, now))
+        const expected = saved.map((row, ordinal) => {
           const { watchId, exclusion } = reportWatches.startForBatch(row, actor, now)
-          insertTarget.run(operationId, ordinal, row.id, row.generation, row.binding, watchId, exclusion)
+          requireReportWrite(insertTarget.run(operationId, ordinal, row.id, row.generation, row.binding, watchId, exclusion))
+          return { id: row.id, generation: row.generation, binding: row.binding, watchId, exclusion }
+        })
+        requireReportWrite(audit.run(operationId, actor, now, 'start', expected.length))
+        const created = find.get(operationId)
+        if (!created || created.actor_hash !== actor || created.request_hash !== hash || created.started_at !== now) {
+          throw new Error('Stored watch batch differs from the request')
         }
-        return result(access, find.get(operationId), targets.all(operationId), now, 'start')
+        const rows = requireCreatedTargets(integrity.readExisting(created), expected)
+        return result(access, created, rows, now)
       })
     },
     watchBatch(member, operationId) {
@@ -138,7 +164,7 @@ export function createBatchWatch({ db, scope, inScope, findBound, assignments, r
         if (!isOperationId(operationId)) missing()
         const batch = find.get(operationId)
         const rows = authorize(access, batch, actorHash(access.configured))
-        return result(access, batch, rows, new Date().toISOString(), 'read')
+        return readAndAudit(access, batch, rows, new Date().toISOString(), 'read')
       })
     },
   }
