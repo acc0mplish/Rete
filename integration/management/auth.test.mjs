@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createServer } from 'node:https';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { getCACertificates, setDefaultCACertificates } from 'node:tls';
+import { test } from 'node:test';
+import { createAuth } from './auth.mjs';
+
+const origin = 'https://console.localhost:9443';
+
+async function fixture(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'rete-auth-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const cert = join(directory, 'ca.pem');
+  const key = join(directory, 'key.pem');
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+    '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost',
+    '-keyout', key, '-out', cert,
+  ], { stdio: 'ignore' });
+  const originalCAs = getCACertificates('default');
+  t.after(() => setDefaultCACertificates(originalCAs));
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'test', alg: 'RS256' };
+  const codes = new Map();
+  let issuer;
+  let exchanges = 0;
+  const server = createServer({ cert: await readFile(cert), key: await readFile(key) }, async (req, res) => {
+    const reply = (status, body) => res.writeHead(status, {
+      'Content-Type': 'application/json',
+    }).end(JSON.stringify(body));
+    if (req.url === '/.well-known/openid-configuration') {
+      return reply(200, {
+        issuer,
+        authorization_endpoint: issuer + '/authorize',
+        token_endpoint: issuer + '/token',
+        jwks_uri: issuer + '/jwks',
+        response_types_supported: ['code'],
+        subject_types_supported: ['public'],
+        id_token_signing_alg_values_supported: ['RS256'],
+        code_challenge_methods_supported: ['S256'],
+        token_endpoint_auth_methods_supported: ['client_secret_basic'],
+      });
+    }
+    if (req.url === '/jwks') return reply(200, { keys: [jwk] });
+    if (req.url !== '/token') return reply(404, {});
+
+    exchanges++;
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const form = new URLSearchParams(body);
+    const grant = codes.get(form.get('code'));
+    codes.delete(form.get('code'));
+    const [scheme, credentials] = (req.headers.authorization ?? '').split(' ');
+    const basic = scheme === 'Basic' && credentials
+      ? Buffer.from(credentials, 'base64').toString().split(':').map(decodeURIComponent)
+      : [];
+    const challenge = createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url');
+    if (!grant || basic.length !== 2 || basic[0] !== 'test-console' || basic[1] !== 'test-secret' || form.has('client_secret')
+      || form.get('redirect_uri') !== origin + '/auth/callback' || challenge !== grant.challenge) {
+      return reply(400, { error: 'invalid_grant', error_description: 'private provider diagnostic' });
+    }
+
+    const now = Math.floor(Date.now() / 1000);
+    const encode = (data) => Buffer.from(JSON.stringify(data)).toString('base64url');
+    const input = encode({ alg: 'RS256', kid: 'test' }) + '.' + encode({
+      iss: issuer, sub: grant.subject, aud: 'test-console', iat: now, exp: now + 120, nonce: grant.nonce,
+    });
+    const signature = sign('sha256', Buffer.from(input), privateKey);
+    if (grant.tamper) signature[0] ^= 1;
+    reply(200, {
+      access_token: 'test-access-token',
+      token_type: 'Bearer',
+      id_token: input + '.' + signature.toString('base64url'),
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(resolve));
+  });
+  await once(server, 'listening');
+  issuer = `https://localhost:${server.address().port}`;
+  const configuredMember = { issuer, subject: 'u1', id: 'm1', role: 'admin' };
+  const config = {
+    origin,
+    oidc: { issuer, ca: cert, clientId: 'test-console', clientSecret: 'test-secret' },
+    members: [configuredMember],
+  };
+  const auth = await createAuth(config);
+
+  async function begin() {
+    const response = await request(auth, 'GET', '/auth/login');
+    assert.equal(response.status, 302);
+    const params = new URL(response.headers.location).searchParams;
+    assert.equal(params.get('response_type'), 'code');
+    assert.equal(params.get('scope'), 'openid');
+    assert.equal(params.get('code_challenge_method'), 'S256');
+    assert.equal(params.get('redirect_uri'), origin + '/auth/callback');
+    const browser = checkCookie(response.headers['set-cookie'], '__Host-rete-flow', 300);
+    return { browser, params };
+  }
+
+  function grant(flow, code, options = {}) {
+    codes.set(code, {
+      subject: 'u1', nonce: flow.params.get('nonce'),
+      challenge: flow.params.get('code_challenge'), ...options,
+    });
+    return '/auth/callback?' + new URLSearchParams({ state: flow.params.get('state'), code });
+  }
+
+  return { auth, begin, grant, config, configuredMember, exchanges: () => exchanges };
+}
+
+function checkCookie(value, name, time) {
+  const [pair, ...attributes] = value.split('; ');
+  assert.match(pair, new RegExp(`^${name}=[A-Za-z0-9_-]{43}$`));
+  assert.deepEqual(new Set(attributes), new Set([
+    `Max-Age=${time}`, 'Path=/', 'Secure', 'HttpOnly', 'SameSite=Lax',
+  ]));
+  return pair;
+}
+
+function incoming(method, url, headers = {}, encrypted = true) {
+  return { method, url, headers, socket: { encrypted } };
+}
+
+async function request(auth, method, url, headers, encrypted) {
+  const response = {
+    headers: {},
+    setHeader(name, value) { this.headers[name.toLowerCase()] = value; },
+    writeHead(status, values = {}) {
+      this.status = status;
+      this.headersSent = true;
+      for (const [name, value] of Object.entries(values)) this.setHeader(name, value);
+      return this;
+    },
+    end(body = '') { this.body = body; },
+  };
+  response.handled = await auth.handle(incoming(method, url, headers, encrypted), response);
+  return response;
+}
+
+function forbidden(response) {
+  assert.equal(response.status, 403);
+  assert.equal(response.headers['cache-control'], 'no-store');
+  assert.match(response.headers['content-type'], /^text\/html; charset=utf-8$/);
+  assert.match(response.body, /lang="ko".*href="\/auth\/login"/);
+  assert.doesNotMatch(response.body, /private provider diagnostic|test-secret|test-access-token/);
+  return response.body;
+}
+
+test('valid signed login, synchronous membership, origin-bound logout and revocation', async (t) => {
+  const { auth, begin, grant, config, configuredMember } = await fixture(t);
+  const flow = await begin();
+  const result = await request(auth, 'GET', grant(flow, 'member-code'), { cookie: flow.browser });
+  assert.equal(result.status, 302);
+  assert.equal(result.headers.location, '/');
+  const session = checkCookie(result.headers['set-cookie'][1], '__Host-rete-session', 1800);
+  const browser = incoming('GET', '/', { cookie: session });
+  assert.equal(auth.member(browser), configuredMember);
+  assert.equal(auth.member(incoming('GET', '/', { cookie: session }, false)), null);
+  assert.equal(auth.member(incoming('GET', '/', { cookie: `${session}; ${session}` })), null);
+  config.members = [];
+  assert.equal(auth.member(browser), null);
+  config.members = [configuredMember];
+  assert.equal((await request(auth, 'GET', '/')).handled, false);
+  forbidden(await request(auth, 'POST', '/auth/logout', { cookie: session }));
+  assert.equal(auth.member(browser), configuredMember);
+  const logout = await request(auth, 'POST', '/auth/logout', { origin, cookie: session });
+  assert.equal(logout.status, 204);
+  assert.equal(logout.body, '');
+  assert.equal(auth.member(browser), null);
+  assert.ok(logout.headers['set-cookie'].every((value) => value.includes('Max-Age=0')));
+});
+
+test('callback is browser-bound and single-use, and rejected auth uses one generic response', async (t) => {
+  const { auth, begin, grant, exchanges } = await fixture(t);
+  const first = await begin();
+  const second = await begin();
+  const url = grant(first, 'member-code');
+  const error = forbidden(await request(auth, 'GET', url, { cookie: second.browser }));
+  assert.equal(forbidden(await request(auth, 'GET', url + '&state=duplicate', { cookie: first.browser })), error);
+  assert.equal(exchanges(), 0);
+  const results = await Promise.all([
+    request(auth, 'GET', url, { cookie: first.browser }),
+    request(auth, 'GET', url, { cookie: first.browser }),
+  ]);
+  assert.deepEqual(results.map(({ status }) => status).sort(), [302, 403]);
+  assert.equal(exchanges(), 1);
+
+  for (const [code, options] of [
+    ['outside-code', { subject: 'outsider' }],
+    ['bad-nonce-code', { nonce: 'unexpected' }],
+    ['bad-signature-code', { tamper: true }],
+    ['bad-pkce-code', { challenge: 'unexpected' }],
+  ]) {
+    const flow = await begin();
+    const result = await request(auth, 'GET', grant(flow, code, options), { cookie: flow.browser });
+    assert.equal(forbidden(result), error);
+    assert.equal(result.headers['set-cookie'], undefined);
+  }
+});
+
+test('flow and session expiry are enforced on the server', async (t) => {
+  const { auth, begin, grant, exchanges } = await fixture(t);
+  const oldFlow = await begin();
+  const oldUrl = grant(oldFlow, 'old-code');
+  const flow = await begin();
+  const result = await request(auth, 'GET', grant(flow, 'session-code'), { cookie: flow.browser });
+  const session = checkCookie(result.headers['set-cookie'][1], '__Host-rete-session', 1800);
+  const browser = incoming('GET', '/', { cookie: session });
+  const now = Date.now();
+  const clock = t.mock.method(Date, 'now', () => now + 301_000);
+  forbidden(await request(auth, 'GET', oldUrl, { cookie: oldFlow.browser }));
+  assert.equal(exchanges(), 1);
+  assert.ok(auth.member(browser));
+  clock.mock.mockImplementation(() => now + 1_801_000);
+  assert.equal(auth.member(browser), null);
+});

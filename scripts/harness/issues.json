@@ -1856,7 +1856,8 @@
               "integration/management/package.json",
               "integration/management/package-lock.json"
             ]
-          }
+          },
+          "done": true
         },
         "b": {
           "title": "설치본 등록부와 보고 순서",

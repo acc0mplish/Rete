@@ -1,0 +1,187 @@
+import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { getCACertificates, setDefaultCACertificates } from 'node:tls';
+import * as oidc from 'openid-client';
+
+const FLOW_COOKIE = '__Host-rete-flow';
+const SESSION_COOKIE = '__Host-rete-session';
+const FLOW_SECONDS = 300;
+const SESSION_SECONDS = 1800;
+const FORBIDDEN = '<!doctype html><html lang="ko"><meta charset="utf-8"><title>로그인 실패</title><p>로그인할 수 없습니다.</p><a href="/auth/login">다시 로그인</a></html>';
+
+function cookie(name, value, seconds) {
+  return `${name}=${value}; Max-Age=${seconds}; Path=/; Secure; HttpOnly; SameSite=Lax`;
+}
+
+function readCookie(req, name) {
+  let value = null;
+  for (const part of (req.headers.cookie ?? '').split(';')) {
+    const entry = part.trim();
+    if (!entry.startsWith(`${name}=`)) continue;
+    if (value !== null) return null;
+    value = entry.slice(name.length + 1);
+  }
+  return value && /^[A-Za-z0-9_-]{43}$/.test(value) ? value : null;
+}
+
+function remember(entries, key, record, capacity) {
+  const now = Date.now();
+  for (const [id, value] of entries) {
+    if (value.expires <= now) entries.delete(id);
+  }
+  if (entries.size >= capacity) entries.delete(entries.keys().next().value);
+  entries.set(key, record);
+}
+
+function redirect(res, location) {
+  res.writeHead(302, { Location: location }).end();
+}
+
+function deny(res) {
+  res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' }).end(FORBIDDEN);
+}
+
+function httpsUrl(value) {
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password) throw new Error();
+  return url;
+}
+
+export async function createAuth(config) {
+  const settings = config.oidc;
+  let origin;
+  let provider;
+  try {
+    origin = httpsUrl(config.origin).origin;
+    const issuer = httpsUrl(settings.issuer);
+    if (!settings.clientSecret) throw new Error();
+    const ca = await readFile(settings.ca, 'utf8');
+    setDefaultCACertificates([...getCACertificates('default'), ca]);
+    provider = await oidc.discovery(
+      issuer,
+      settings.clientId,
+      { token_endpoint_auth_method: 'client_secret_basic' },
+      oidc.ClientSecretBasic(settings.clientSecret),
+      { timeout: 5, execute: [oidc.enableNonRepudiationChecks] },
+    );
+    const metadata = provider.serverMetadata();
+    if (metadata.issuer !== settings.issuer) throw new Error();
+    for (const endpoint of [metadata.authorization_endpoint, metadata.token_endpoint, metadata.jwks_uri]) {
+      httpsUrl(endpoint);
+    }
+  } catch {
+    throw new Error('조직 로그인 설정을 초기화할 수 없습니다.');
+  }
+
+  const callbackUrl = new URL('/auth/callback', origin);
+  const flows = new Map();
+  const sessions = new Map();
+
+  function member(req) {
+    if (!req.socket?.encrypted) return null;
+    const key = readCookie(req, SESSION_COOKIE);
+    const session = sessions.get(key);
+    if (!session) return null;
+    if (session.expires <= Date.now()) {
+      sessions.delete(key);
+      return null;
+    }
+    return config.members.find(({ issuer, subject }) => (
+      issuer === settings.issuer && subject === session.subject
+    )) ?? null;
+  }
+
+  async function login(req, res) {
+    const browserKey = randomBytes(32).toString('base64url');
+    const state = oidc.randomState();
+    const nonce = oidc.randomNonce();
+    const verifier = oidc.randomPKCECodeVerifier();
+    const destination = oidc.buildAuthorizationUrl(provider, {
+      redirect_uri: callbackUrl.href,
+      response_type: 'code',
+      scope: 'openid',
+      state,
+      nonce,
+      code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
+      code_challenge_method: 'S256',
+    });
+    flows.delete(readCookie(req, FLOW_COOKIE));
+    remember(flows, browserKey, {
+      state, nonce, verifier, expires: Date.now() + FLOW_SECONDS * 1000, claimed: false,
+    }, 1024);
+    res.setHeader('Set-Cookie', cookie(FLOW_COOKIE, browserKey, FLOW_SECONDS));
+    redirect(res, destination.href);
+  }
+
+  async function callback(req, res, url) {
+    const key = readCookie(req, FLOW_COOKIE);
+    const flow = flows.get(key);
+    const states = url.searchParams.getAll('state');
+    if (!flow || flow.claimed || flow.expires <= Date.now()
+      || states.length !== 1 || states[0] !== flow.state) {
+      return deny(res);
+    }
+
+    // Claim before yielding. Keep the claim revocable during the token exchange.
+    flow.claimed = true;
+    try {
+      const currentUrl = new URL(callbackUrl);
+      currentUrl.search = url.search;
+      const tokens = await oidc.authorizationCodeGrant(provider, currentUrl, {
+        expectedState: flow.state,
+        expectedNonce: flow.nonce,
+        pkceCodeVerifier: flow.verifier,
+        idTokenExpected: true,
+      });
+      const claims = tokens.claims();
+      const subject = claims?.sub;
+      if (flows.get(key) !== flow || flow.expires <= Date.now()
+        || claims?.iss !== settings.issuer || typeof subject !== 'string'
+        || !config.members.some((entry) => entry.issuer === claims.iss && entry.subject === subject)) {
+        return deny(res);
+      }
+      const sessionKey = randomBytes(32).toString('base64url');
+      sessions.delete(readCookie(req, SESSION_COOKIE));
+      remember(sessions, sessionKey, {
+        subject, expires: Date.now() + SESSION_SECONDS * 1000,
+      }, 4096);
+      res.setHeader('Set-Cookie', [
+        cookie(FLOW_COOKIE, '', 0),
+        cookie(SESSION_COOKIE, sessionKey, SESSION_SECONDS),
+      ]);
+      redirect(res, '/');
+    } finally {
+      flows.delete(key);
+    }
+  }
+
+  async function handle(req, res) {
+    if (!req.url?.startsWith('/') || req.url.startsWith('//')) return false;
+    const url = URL.parse(req.url, origin);
+    if (url?.origin !== origin) return false;
+    const isLogin = req.method === 'GET' && url.pathname === '/auth/login';
+    const isCallback = req.method === 'GET' && url.pathname === '/auth/callback';
+    const isLogout = req.method === 'POST' && url.pathname === '/auth/logout';
+    if (!isLogin && !isCallback && !isLogout) return false;
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    try {
+      if (!req.socket?.encrypted) deny(res);
+      else if (isLogin) await login(req, res);
+      else if (isCallback) await callback(req, res, url);
+      else if (req.headers.origin !== origin) deny(res);
+      else {
+        flows.delete(readCookie(req, FLOW_COOKIE));
+        sessions.delete(readCookie(req, SESSION_COOKIE));
+        res.setHeader('Set-Cookie', [cookie(FLOW_COOKIE, '', 0), cookie(SESSION_COOKIE, '', 0)]);
+        res.writeHead(204).end();
+      }
+    } catch {
+      if (!res.headersSent) deny(res);
+    }
+    return true;
+  }
+
+  return { handle, member };
+}
