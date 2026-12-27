@@ -1729,7 +1729,8 @@
               "client/src/components/management/contracts.ts",
               "client/tests/management/contracts.test.ts"
             ]
-          }
+          },
+          "done": true
         },
         "b": {
           "title": "조직 콘솔 조립과 개발 전용 진입점",

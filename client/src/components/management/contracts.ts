@@ -1,0 +1,276 @@
+export const CONTRACT_VERSION = 1;
+export const DEFAULT_PAGE_SIZE = 50;
+export const MAX_PAGE_SIZE = 100;
+
+export const REPORT_STATES = [
+  "normal", "delayed", "long-unreported", "never-reported", "pending",
+] as const;
+export type ReportState = (typeof REPORT_STATES)[number];
+export type Os = "windows" | "macos" | "linux";
+export type DeviceId = string;
+export type ScopeRevision = string;
+
+export const REPORT_STATE_LABELS: Readonly<Record<ReportState, string>> = {
+  normal: "보고 정상",
+  delayed: "보고 지연",
+  "long-unreported": "장기 미보고",
+  "never-reported": "최초 미보고",
+  pending: "판정 보류",
+};
+
+export type ReportClock =
+  | { readonly kind: "collecting"; readonly asOf: string }
+  | { readonly kind: "outage"; readonly lastConfirmedState: ReportState | null };
+
+/** Timestamps are UTC server receipt/snapshot times in ISO 8601. */
+export function classifyReport(lastReportAt: string | null, clock: ReportClock): ReportState {
+  if (clock.kind === "outage") return clock.lastConfirmedState ?? "pending";
+  if (lastReportAt === null) return "never-reported";
+
+  const ageMs = Date.parse(clock.asOf) - Date.parse(lastReportAt);
+  if (!Number.isFinite(ageMs) || ageMs < 0) {
+    throw new RangeError("보고 수신 시각 또는 기준 시각이 올바르지 않습니다.");
+  }
+  if (ageMs <= 180_000) return "normal";
+  if (ageMs <= 900_000) return "delayed";
+  return "long-unreported";
+}
+
+export interface Option<Value extends string = string> {
+  readonly id: Value;
+  readonly label: string;
+}
+
+export interface GroupOption extends Option {
+  readonly siteId: string;
+}
+
+export interface ScopeOptions {
+  readonly sites: readonly Option[];
+  readonly groups: readonly GroupOption[];
+  readonly os: readonly Option<Os>[];
+}
+
+export interface ManagementSession {
+  readonly organization: Option;
+  readonly principal: Option & { readonly role: string };
+  readonly permissions: { readonly clients: boolean; readonly organization: boolean };
+  readonly scopeRevision: ScopeRevision;
+  readonly scope: ScopeOptions;
+  readonly syncedAt: string;
+}
+
+export interface DeviceRow {
+  readonly id: DeviceId;
+  readonly name: string;
+  readonly alias: string | null;
+  readonly site: Option;
+  readonly group: GroupOption | null;
+  readonly owner: string | null;
+  readonly os: Os;
+  readonly version: string;
+  readonly lastReportAt: string | null;
+  readonly reportState: ReportState;
+}
+
+export type Observation<Value> =
+  | { readonly kind: "observed"; readonly value: Value; readonly observedAt: string }
+  | {
+      readonly kind: "missing";
+      readonly reason: "not-collected" | "unsupported" | "forbidden";
+      readonly observedAt: string | null;
+    };
+
+export interface DeviceRecord extends DeviceRow {
+  /**
+   * W7 supplies this installation's site outage even on direct detail loads.
+   * W4 warns whenever non-null and renders the supplied frozen reportState
+   * (pending if never confirmed). Null means collection is unaffected.
+   */
+  readonly collectionOutage: CollectionOutage | null;
+  readonly profile: Observation<string>;
+  readonly capabilities: readonly { readonly id: string; readonly label: string; readonly available: Observation<boolean> }[];
+  readonly lastError: Observation<{ readonly message: string; readonly nextStep: string } | null>;
+  readonly history: Observation<readonly { readonly receivedAt: string; readonly summary: string }[]>;
+}
+
+export interface CollectionOutage {
+  readonly site: Option;
+  /** Last confirmed collection snapshot, not the device's last report. */
+  readonly lastConfirmedAt: string | null;
+}
+
+export function outageForSite(collection: readonly CollectionOutage[], site: Option): CollectionOutage | null {
+  return collection.find(outage => outage.site.id === site.id) ?? null;
+}
+
+export interface ClientFilters {
+  readonly q: string;
+  readonly site: string | null;
+  readonly group: string | null;
+  readonly os: Os | null;
+  readonly status: ReportState | null;
+  readonly sort: {
+    readonly by: "name" | "lastReportAt" | "version";
+    readonly direction: "asc" | "desc";
+  };
+}
+
+export interface ClientQuery extends ClientFilters {
+  readonly cursor: string | null;
+  readonly limit: number;
+}
+
+export interface ClientPage {
+  readonly asOf: string;
+  readonly scopeRevision: ScopeRevision;
+  readonly collection: readonly CollectionOutage[];
+  /** Scoped search and site/group/OS filters apply before this tally. */
+  readonly counts: Readonly<Record<ReportState, number>>;
+  /** Planned assets have no installation ID and never enter counts, total or items. */
+  readonly planned: number;
+  /** Registered installations after applying the status filter. */
+  readonly total: number;
+  readonly items: readonly DeviceRow[];
+  readonly nextCursor: string | null;
+}
+
+export type InventoryError =
+  | { readonly status: 400; readonly code: "invalid-query" | "cursor-expired" }
+  | { readonly status: 401; readonly code: "unauthenticated" }
+  | { readonly status: 403; readonly code: "forbidden" | "no-membership" }
+  | { readonly status: 404; readonly code: "not-found" }
+  | { readonly status: 503; readonly code: "unavailable" };
+
+export type InventoryResult<Value> =
+  | { readonly ok: true; readonly data: Value }
+  | { readonly ok: false; readonly error: InventoryError };
+
+export type SessionScenario = "anonymous" | "unaffiliated" | "viewer" | "admin";
+
+/** Preview policy only. Real views use permissions returned by getSession. */
+export function previewAccess(
+  session: SessionScenario,
+  feature?: keyof ManagementSession["permissions"],
+): InventoryResult<ManagementSession["permissions"]> {
+  if (session === "anonymous") return { ok: false, error: { status: 401, code: "unauthenticated" } };
+  if (session === "unaffiliated") return { ok: false, error: { status: 403, code: "no-membership" } };
+  const permissions = { clients: true, organization: session === "admin" };
+  if (feature && !permissions[feature]) return { ok: false, error: { status: 403, code: "forbidden" } };
+  return { ok: true, data: permissions };
+}
+
+/** Resolve only within authorized registered installations after feature checks. */
+export function scopedDevice<Row extends DeviceRow>(rows: readonly Row[], id: DeviceId): InventoryResult<Row> {
+  const device = rows.find(row => row.id === id);
+  return device ? { ok: true, data: device } : { ok: false, error: { status: 404, code: "not-found" } };
+}
+
+export function registeredTotal(counts: ClientPage["counts"], status: ClientFilters["status"]): number {
+  return status === null ? REPORT_STATES.reduce((sum, state) => sum + counts[state], 0) : counts[status];
+}
+
+export type InventoryOperation = "me" | "clients" | "detail";
+
+export interface InventoryScenario {
+  readonly session: SessionScenario;
+  readonly scope: "primary" | "alternate";
+  readonly scopeRevision: ScopeRevision;
+  /** Simulates interruption at one fixture site. */
+  readonly outage: boolean;
+  /** Returns unavailable for the selected operation within an authorized scope. */
+  readonly fail: InventoryOperation | null;
+  /** Delays this request so the shell can exercise cancellation and late results. */
+  readonly delayMs: number;
+}
+
+export interface InventoryRequest {
+  readonly scenario: InventoryScenario;
+  readonly signal?: AbortSignal;
+}
+
+export interface ScopedInventoryRequest extends InventoryRequest {
+  /** Caller revision from getSession. A stale page cursor returns cursor-expired. */
+  readonly scopeRevision: ScopeRevision;
+}
+
+export interface Inventory {
+  getSession(request: InventoryRequest): Promise<InventoryResult<ManagementSession>>;
+  listClients(query: ClientQuery, request: ScopedInventoryRequest): Promise<InventoryResult<ClientPage>>;
+  getDevice(id: DeviceId, request: ScopedInventoryRequest): Promise<InventoryResult<{
+    readonly scopeRevision: ScopeRevision;
+    readonly device: DeviceRecord;
+  }>>;
+}
+
+/**
+ * W7 exports createInventory from tests/management/fixtures.ts.
+ * Snapshot controls when called. Abort rejects with AbortError. Bind cursors to
+ * query, scope, revision and asOf, break sort ties by ID, and hide out-of-scope
+ * detail IDs behind the same 404 as unknown IDs.
+ */
+export type CreateInventory = () => Inventory;
+
+export type LoadState<Value> =
+  | { readonly kind: "loading" }
+  | { readonly kind: "error"; readonly error: InventoryError }
+  | { readonly kind: "ready"; readonly data: Value; readonly refreshing: boolean };
+
+export interface PageControls {
+  readonly number: number;
+  readonly hasPrevious: boolean;
+  readonly onPrevious: () => void;
+  readonly onNext: () => void;
+}
+
+export interface PageSelection {
+  /** Selection covers the current page. Opening a detail is tracked separately. */
+  readonly ids: readonly DeviceId[];
+  readonly onToggle: (id: DeviceId) => void;
+  readonly onTogglePage: () => void;
+}
+
+/**
+ * Views register focusable elements using callback refs. W2 owns focus moves
+ * and scroll restoration, using the list heading if the opening row is gone.
+ * W3 emits search changes after IME composition. W2 resets the page and fetches.
+ */
+export interface ManagementHomeProps {
+  readonly filters: ClientFilters;
+  readonly scope: ScopeOptions;
+  readonly page: LoadState<ClientPage>;
+  readonly pagination: PageControls;
+  readonly selection: PageSelection;
+  readonly activeDeviceId: DeviceId | null;
+  readonly onFiltersChange: (filters: ClientFilters) => void;
+  readonly onResetFilters: () => void;
+  readonly onOpenDevice: (id: DeviceId) => void;
+  readonly onRetry: () => void;
+  readonly onRegisterHeading: (element: HTMLElement | null) => void;
+  readonly onRegisterRow: (id: DeviceId, element: HTMLElement | null) => void;
+}
+
+export interface DeviceDetailProps {
+  readonly id: DeviceId;
+  readonly detail: LoadState<DeviceRecord>;
+  readonly layout: "panel" | "page";
+  readonly onClose: () => void;
+  readonly onRetry: () => void;
+  readonly onRegisterHeading: (element: HTMLElement | null) => void;
+}
+
+export interface OrganizationViewProps {
+  readonly organization: LoadState<ManagementSession>;
+  readonly onRetry: () => void;
+}
+
+export type LoginState =
+  | { readonly kind: "checking" | "signed-out" | "no-membership" | "forbidden" }
+  | { readonly kind: "error"; readonly error: InventoryError };
+
+export interface LoginViewProps {
+  readonly state: LoginState;
+  readonly onSignIn: () => void;
+  readonly onRetry: () => void;
+  readonly onContactAdmin: () => void;
+}
