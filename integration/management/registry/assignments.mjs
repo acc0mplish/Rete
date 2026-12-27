@@ -7,7 +7,7 @@ const labels = { alias: '별칭', group: '그룹', owner: '담당자', tags: '�
 const digest = values => createHash('sha256').update(JSON.stringify(values)).digest('hex')
 const invalid = () => fail(400, 'invalid-assignment')
 const isCurrentInstallation = (device, active) =>
-  active?.generation === device.generation && active.fingerprint === device.fingerprint
+  active && active.generation === device.generation && active.fingerprint === device.fingerprint
 
 function object(value) {
   return value !== null && typeof value === 'object' &&
@@ -91,6 +91,7 @@ export function createAssignments(db, startup, devices, findActive) {
   const find = db.prepare(`${select} WHERE assignment.id = ?`)
   const findScoped = db.prepare(`${select} WHERE assignment.id IN (SELECT value FROM json_each(?))`)
   const save = db.prepare('UPDATE assignment SET alias = ?, "group" = ?, owner = ?, version = version + 1 WHERE id = ?')
+  const remainingWatchScope = db.prepare('SELECT 1 FROM report_watch_scope WHERE binding = ? LIMIT 1')
   const saveTags = db.prepare(`
     INSERT INTO assignment_tags (binding, tags) VALUES (?, ?)
     ON CONFLICT(binding) DO UPDATE SET tags = excluded.tags
@@ -104,13 +105,14 @@ export function createAssignments(db, startup, devices, findActive) {
     WHERE binding = ? ORDER BY sequence DESC LIMIT 20
   `)
   const version = saved => digest([startup, saved.id, saved.site, saved.generation, saved.binding, saved.version])
-  const receipts = createReceipts(db, ({ allowed }, id) => {
+  const receipts = createReceipts(db, ({ allowed }, id, generation) => {
     const device = devices.get(id)
     if (!device || !allowed.has(device.site)) return null
     const active = findActive.get(id)
-    if (!isCurrentInstallation(device, active)) return null
+    if (!isCurrentInstallation(device, active) || active.generation !== generation) return null
     const saved = find.get(id)
-    return saved?.site === device.site && saved.generation === active.generation ? saved.binding : null
+    if (saved?.site !== device.site || saved.generation !== generation || !isOperationId(saved.binding)) return null
+    return { binding: saved.binding, site: saved.site }
   })
 
   function project(saved, admin) {
@@ -159,12 +161,12 @@ export function createAssignments(db, startup, devices, findActive) {
       const pending = targets.map(target => {
         const device = devices.get(target.id)
         const active = device && allowed.has(device.site) && findActive.get(target.id)
-        if (!active || (operationId !== undefined && !isCurrentInstallation(device, active))) fail(404, 'not-found')
+        if (!isCurrentInstallation(device, active)) fail(404, 'not-found')
         if (site !== undefined && site !== device.site) invalid()
         site = device.site
         const saved = find.get(target.id)
         if (!saved || saved.site !== site || saved.generation !== active.generation ||
-            target.editVersion !== version(saved)) fail(409, 'stale-assignment')
+            !isOperationId(saved.binding) || target.editVersion !== version(saved)) fail(409, 'stale-assignment')
         const fields = Object.keys(changes).filter(field => saved[field] !== changes[field])
         return { saved, fields }
       })
@@ -173,9 +175,18 @@ export function createAssignments(db, startup, devices, findActive) {
       for (const { saved, fields } of pending) {
         if (!fields.length) continue
         const next = { ...saved, ...changes }
-        save.run(next.alias, next.group, next.owner, saved.id)
-        if (fields.includes('tags')) saveTags.run(saved.binding, next.tags)
-        log.run(saved.binding, saved.id, saved.generation, configured.id, now, JSON.stringify(fields))
+        if (save.run(next.alias, next.group, next.owner, saved.id).changes !== 1) {
+          throw new Error('assignment update failed')
+        }
+        if (fields.includes('group') && remainingWatchScope.get(saved.binding)) {
+          throw new Error('assignment watch scope revocation failed')
+        }
+        if (fields.includes('tags') && saveTags.run(saved.binding, next.tags).changes !== 1) {
+          throw new Error('assignment tags write failed')
+        }
+        if (log.run(saved.binding, saved.id, saved.generation, configured.id, now, JSON.stringify(fields)).changes !== 1) {
+          throw new Error('assignment history insertion failed')
+        }
         updated++
       }
       if (operationId !== undefined) {

@@ -86,8 +86,9 @@ export function createServiceWatches({ db, readers = [], organizationId, sites, 
   }
 
   function audit(now, reader, result, count = 0) {
-    insertAudit.run(new Date(now).toISOString(), reader?.id ?? null, reader?.organizationId ?? null,
+    const { changes } = insertAudit.run(new Date(now).toISOString(), reader?.id ?? null, reader?.organizationId ?? null,
       reader?.siteId ?? null, reader?.groupId ?? null, permission, result, count)
+    if (changes !== 1) throw new Error('service watch audit insertion failed')
   }
 
   function readCursor(cursor, binding, now) {

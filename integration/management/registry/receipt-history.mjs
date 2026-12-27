@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { actorHash, isOperationId, snapshotHash } from './receipts.mjs'
+import { actorHash, isOperationId, receiptColumns, receiptTargets, snapshotHash } from './receipts.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
 const pageSize = 20
@@ -41,7 +41,7 @@ export function createReceiptHistory(db, organizationId, readScopedDevices) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
   const find = db.prepare(`
-    SELECT operation_id, completed_at, updated, targets FROM assignment_receipt
+    SELECT ${receiptColumns} FROM assignment_receipt
     WHERE actor_hash = ? ORDER BY completed_at DESC, operation_id ASC
   `)
   const insert = db.prepare(`
@@ -73,12 +73,14 @@ export function createReceiptHistory(db, organizationId, readScopedDevices) {
     const devices = new Map(readScopedDevices(access.allowed).map(saved => [saved.id, saved]))
     const snapshot = createHash('sha256').update(JSON.stringify([access.revision, device, operationId]))
     const matching = []
-    for (const saved of find.iterate(actorHash(access.configured))) {
-      const targets = JSON.parse(saved.targets)
-      if (!targets.length || targets.some(({ id, generation, binding }) => {
-        const current = devices.get(id)
-        return !current || current.generation !== generation || current.binding !== binding
-      })) continue
+    const owner = actorHash(access.configured)
+    const currentBinding = (id, generation) => {
+      const current = devices.get(id)
+      return current?.generation === generation ? current : null
+    }
+    for (const saved of find.iterate(owner)) {
+      const targets = receiptTargets(saved, owner, currentBinding)
+      if (!targets) continue
       const summary = {
         operationId: saved.operation_id, completedAt: saved.completed_at,
         targetCount: targets.length, updated: saved.updated, snapshotHash: snapshotHash(targets),
