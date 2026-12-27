@@ -180,14 +180,19 @@ test("assignment POST sends an operation header only when provided", async t => 
   }
 });
 
-test("receipt GET forwards scope and validates the raw receipt", async t => {
-  const receipt = {
+function receiptFixture() {
+  return {
     operationId, completedAt: "2026-12-27T00:00:00.000Z", updated: 1,
+    snapshotHash: "13d07a4a7db8b1e4862e195787ed3bda4293ab54d60903f571bab06a3b4b81fc",
     targets: [
       { id: "pc2", generation: 2, outcome: "unchanged" },
       { id: "pc1", generation: 1, outcome: "updated" },
     ],
   };
+}
+
+test("receipt GET forwards scope and validates the raw receipt", async t => {
+  const receipt = receiptFixture();
   let payload: unknown = receipt;
   let status = 200;
   const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _init: RequestInit) =>
@@ -206,6 +211,12 @@ test("receipt GET forwards scope and validates the raw receipt", async t => {
     { ...receipt, targets: [{ id: "pc1", generation: 0, outcome: "updated" }] },
     { ...receipt, targets: [{ id: "pc1", generation: 1, outcome: "unknown" }] },
     { ...receipt, updated: 2 },
+    { ...receipt, snapshotHash: undefined },
+    { ...receipt, snapshotHash: receipt.snapshotHash.toUpperCase() },
+    { ...receipt, snapshotHash: receipt.snapshotHash + "\n" },
+    { ...receipt, snapshotHash: "0".repeat(64) },
+    { ...receipt, targets: receipt.targets.toReversed() },
+    { ...receipt, targets: receipt.targets.map(target => ({ ...target, generation: target.generation + 1 })) },
   ]) {
     payload = malformed;
     assert.deepEqual(await inventory.getReceipt!(operationId, request), unavailable);
@@ -220,6 +231,45 @@ test("receipt GET forwards scope and validates the raw receipt", async t => {
   const calls = fetch.mock.callCount();
   assert.deepEqual(await inventory.getReceipt!("../clients", request), notFound);
   assert.equal(fetch.mock.callCount(), calls);
+});
+
+test("receipt digest failure is unavailable", async t => {
+  t.mock.method(globalThis, "fetch", async () => Response.json(receiptFixture()));
+  const digest = t.mock.method(globalThis.crypto.subtle, "digest", async () => {
+    throw new Error("digest failed");
+  });
+  assert.deepEqual(await inventory.getReceipt!(operationId, request), unavailable);
+  assert.equal(digest.mock.callCount(), 1);
+});
+
+test("receipt abort during digest preserves the abort reason", async t => {
+  const controller = new AbortController();
+  const reason = new Error("receipt check cancelled");
+  const subtle = globalThis.crypto.subtle;
+  const digest = subtle.digest.bind(subtle);
+  t.mock.method(globalThis, "fetch", async () => Response.json(receiptFixture()));
+  t.mock.method(subtle, "digest", async (algorithm: AlgorithmIdentifier, bytes: BufferSource) => {
+    const hash = await digest(algorithm, bytes);
+    controller.abort(reason);
+    return hash;
+  });
+  await assert.rejects(inventory.getReceipt!(operationId, { ...request, signal: controller.signal }),
+    error => error === reason);
+});
+
+test("receipt discards a generation change during digest", async t => {
+  const receipt = receiptFixture();
+  const response = new Response();
+  const subtle = globalThis.crypto.subtle;
+  const digest = subtle.digest.bind(subtle);
+  t.mock.method(response, "json", async () => receipt);
+  t.mock.method(globalThis, "fetch", async () => response);
+  t.mock.method(subtle, "digest", async (algorithm: AlgorithmIdentifier, bytes: BufferSource) => {
+    const hash = await digest(algorithm, bytes);
+    receipt.targets[0]!.generation++;
+    return hash;
+  });
+  assert.deepEqual(await inventory.getReceipt!(operationId, request), unavailable);
 });
 
 test("logout uses a same-origin POST and only confirms HTTP 204", async t => {

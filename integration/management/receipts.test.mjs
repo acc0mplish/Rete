@@ -16,6 +16,7 @@ const b = device('pc2', '2')
 const missing = { status: 404, code: 'not-found' }
 const stale = { status: 409, code: 'stale-assignment' }
 const forbidden = { status: 403, code: 'forbidden' }
+const snapshotHash = '0097b9ad38fc281e73bd7d094608aac87802e0b7fb47382b8a455f47b276e1f1'
 
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'rete-assignment-receipts-'))
@@ -58,6 +59,7 @@ test('legacy assignment and receipt replay keep the updated-only response and or
   assert.equal(new Date(receipt.completedAt).toISOString(), receipt.completedAt)
   assert.deepEqual(receipt, {
     operationId, completedAt: receipt.completedAt, updated: 1,
+    snapshotHash,
     targets: [
       { id: b.id, generation: 1, outcome: 'updated' },
       { id: a.id, generation: 1, outcome: 'unchanged' },
@@ -86,6 +88,29 @@ test('legacy assignment and receipt replay keep the updated-only response and or
   } finally {
     stored.close()
   }
+})
+
+test('receipt hash depends on target order and generation, independent of outcomes', t => {
+  const fleet = fixture(t)
+  let registry = fleet.open()
+  const readAssignment = ids => {
+    const operationId = randomUUID()
+    registry.assign(admin, request(registry, ids, { owner: 'Operator' }), operationId)
+    return registry.receipt(admin, operationId)
+  }
+
+  const initial = readAssignment([b.id, a.id])
+  assert.equal(initial.updated, 2)
+  assert.equal(initial.snapshotHash, snapshotHash)
+  const unchanged = readAssignment([b.id, a.id])
+  assert.equal(unchanged.updated, 0)
+  assert.equal(unchanged.snapshotHash, snapshotHash)
+  assert.equal(readAssignment([a.id, b.id]).snapshotHash,
+    '9d89c47b3da987d21cac31691615218d23f32db863bab6143d07e69f8468236d')
+
+  registry = fleet.open({ devices: [a, { ...b, generation: 2, fingerprint: '3'.repeat(64) }] })
+  assert.equal(readAssignment([b.id, a.id]).snapshotHash,
+    '13d07a4a7db8b1e4862e195787ed3bda4293ab54d60903f571bab06a3b4b81fc')
 })
 
 for (const [name, overrides, principal, error] of [

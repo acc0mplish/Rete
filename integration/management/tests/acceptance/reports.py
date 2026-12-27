@@ -61,14 +61,21 @@ def open_reports(page, device_id, expect):
     return section
 
 
-def check_entries(section, history, expect):
+def check_entries(section, history, expect, *, folded=False):
+    visible = history[:3] if folded else history
     entries = section.get_by_test_id("report-entry").filter(visible=True)
-    expect(entries).to_have_count(len(history))
-    for index, report in enumerate(history):
+    expect(entries).to_have_count(len(visible))
+    for index, report in enumerate(visible):
         entry = entries.nth(index)
         expect(entry).to_contain_text(report["version"])
         expect(entry).to_contain_text(OS_LABELS[report["os"]])
-        expect(entry.locator("time")).to_have_attribute("datetime", report["receivedAt"])
+        current = entry.locator('dt:text-is("서버 수신 시각") + dd time')
+        expect(current).to_have_attribute("datetime", report["receivedAt"])
+        previous = entry.locator('dt:text-is("이전 보고 수신 시각") + dd')
+        if index + 1 < len(history):
+            expect(previous.locator("time")).to_have_attribute("datetime", history[index + 1]["receivedAt"])
+        else:
+            expect(previous).to_have_text("기록 없음")
 
 
 def check_mobile_overflow(page, section, expect):
@@ -116,18 +123,24 @@ def check_reports(admin, viewer, config, reporter, fixture, expect):
                       "cert": str(fixture / "pc2.pem"), "key": str(fixture / "pc2.key")}
     other_report = {"sequence": 1, "os": "windows", "version": "2.0.1-other-site"}
     send_report(other_reporter, other_report)
-    check_history(detail(admin, admin_revision, "pc2"), [other_report])
+    other_history = check_history(detail(admin, admin_revision, "pc2"), [other_report])
     listing = api(admin, "/clients", revision=admin_revision)
     require(all("recentReports" not in device for device in listing["items"]),
             "List response exposed report history")
 
+    single = open_reports(admin, "pc2", expect)
+    check_entries(single, other_history, expect)
+    expect(single.get_by_text("최근 2회 수신 간격 정상")).to_have_count(0)
+    admin.get_by_test_id("close-detail").click()
+
     section = open_reports(admin, "pc1", expect)
+    expect(section.get_by_text("최근 2회 수신 간격 정상")).to_be_visible()
     toggle = section.get_by_test_id("toggle-reports")
-    check_entries(section, history[:3], expect)
+    check_entries(section, history, expect, folded=True)
     toggle.click()
     check_entries(section, history, expect)
     toggle.click()
-    check_entries(section, history[:3], expect)
+    check_entries(section, history, expect, folded=True)
 
     sign_in(viewer, origin, "u2")
     viewer_session = api(viewer, "/me")
@@ -138,7 +151,8 @@ def check_reports(admin, viewer, config, reporter, fixture, expect):
     api(viewer, "/clients/pc2", expected=404, revision=viewer_revision)
     expect(viewer.get_by_test_id("device-row").filter(has_text=DEVICES["pc2"])).to_have_count(0)
     section = open_reports(viewer, "pc1", expect)
-    check_entries(section, history[:3], expect)
+    expect(section.get_by_text("최근 2회 수신 간격 정상")).to_be_visible()
+    check_entries(section, history, expect, folded=True)
     section.get_by_test_id("toggle-reports").click()
     check_entries(section, history, expect)
     check_mobile_overflow(viewer, section, expect)

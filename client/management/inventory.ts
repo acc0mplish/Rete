@@ -72,6 +72,12 @@ function validReceipt(data: AssignmentReceipt, operationId: string): boolean {
   return data.updated === updated;
 }
 
+type HashedReceipt = AssignmentReceipt & { readonly snapshotHash: string };
+
+function receiptSnapshot(data: AssignmentReceipt): string {
+  return JSON.stringify(data.targets.map(({ id, generation }) => [id, generation]));
+}
+
 function validReviewActor(actor: string | null, at: string | null): boolean {
   return actor === null ? at === null
     : typeof actor === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(actor) &&
@@ -152,10 +158,28 @@ export const inventory: Inventory<LiveInventoryRequest> = {
   },
   async getReceipt(operationId, { signal, scopeRevision }) {
     if (!OPERATION_ID.test(operationId)) return { ok: false, error: { status: 404, code: "not-found" } };
-    const result = await get<AssignmentReceipt>("/assignment-receipts/" + operationId, signal, scopeRevision);
-    return result.ok && !validReceipt(result.data, operationId)
-      ? { ok: false, error: UNAVAILABLE }
-      : result;
+    const result = await get<HashedReceipt>("/assignment-receipts/" + operationId, signal, scopeRevision);
+    if (!result.ok) return result;
+    signal?.throwIfAborted();
+    const { data } = result;
+    if (!validReceipt(data, operationId) || typeof data.snapshotHash !== "string" ||
+        data.snapshotHash.length !== 64 || !/^[0-9a-f]{64}$/.test(data.snapshotHash)) {
+      return { ok: false, error: UNAVAILABLE };
+    }
+    try {
+      const expectedHash = data.snapshotHash;
+      const snapshot = receiptSnapshot(data);
+      const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(snapshot));
+      signal?.throwIfAborted();
+      const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+      if (hash === expectedHash && data.snapshotHash === expectedHash &&
+          validReceipt(data, operationId) && receiptSnapshot(data) === snapshot) {
+        return result;
+      }
+    } catch {
+      signal?.throwIfAborted();
+    }
+    return { ok: false, error: UNAVAILABLE };
   },
   getSession: ({ signal }) => get<ManagementSession>("/me", signal),
   async listClients(query, { signal, scopeRevision }) {

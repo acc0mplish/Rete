@@ -399,6 +399,7 @@ test('assignment HTTPS route validates origin, media, size and session after bod
   assert.ok(Number.isFinite(Date.parse(payload.completedAt)));
   assert.deepEqual(payload, {
     operationId, completedAt: payload.completedAt, updated: 1,
+    snapshotHash: '11bdf197f4d67010b7b18da0998f418299a4bad11cf55fd2c3b7c3b878a2c385',
     targets: [{ id: 'pc1', generation: config.devices[0].generation, outcome: 'updated' }],
   });
 });

@@ -47,6 +47,7 @@ export function createReceipts(db, currentBinding) {
       const targets = authorize(scope, saved)
       return {
         operationId, completedAt: saved.completed_at, updated: saved.updated,
+        snapshotHash: hash(targets.map(({ id, generation }) => [id, generation])),
         targets: targets.map(({ id, generation, outcome }) => ({ id, generation, outcome })),
       }
     },

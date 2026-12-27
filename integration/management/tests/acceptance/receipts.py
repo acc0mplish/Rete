@@ -4,6 +4,7 @@
 import argparse
 from contextlib import contextmanager
 from datetime import datetime
+import hashlib
 import json
 from pathlib import Path
 from uuid import UUID
@@ -185,9 +186,15 @@ def check_receipts(admin, observer, viewer, anonymous, origin, generations, expe
             {"id": device_id, "generation": generations[device_id], "outcome": outcomes[device_id]}
             for device_id in order
         ]
-        require(set(original) == {"operationId", "completedAt", "updated", "targets"}
+        snapshot_hash = hashlib.sha256(json.dumps(
+            [[device_id, generations[device_id]] for device_id in order],
+            ensure_ascii=False, separators=(",", ":"),
+        ).encode("utf-8")).hexdigest()
+        require(set(original) == {"operationId", "completedAt", "updated", "snapshotHash", "targets"}
                 and original["operationId"] == operation_id and original["updated"] == 1
-                and original["targets"] == expected_targets, "최초 결과의 형식, 순서 또는 분류 결과 불일치")
+                and original["snapshotHash"] == snapshot_hash
+                and original["targets"] == expected_targets,
+                "최초 결과의 형식, 순서, 해시 또는 분류 결과 불일치")
         require(datetime.fromisoformat(original["completedAt"].replace("Z", "+00:00")).utcoffset()
                 is not None, "최초 결과 완료 시각에 시간대 없음")
 
@@ -214,6 +221,31 @@ def check_receipts(admin, observer, viewer, anonymous, origin, generations, expe
         expect(panel.locator("time")).to_have_attribute("datetime", original["completedAt"])
         require(panel.evaluate("(node) => node.getBoundingClientRect().right <= window.innerWidth + 1"),
                 "390px 화면에서 결과표가 뷰포트를 넘음")
+        expect(panel.get_by_test_id("receipt-hash")).to_contain_text(snapshot_hash)
+        filter_select = panel.get_by_test_id("receipt-filter")
+        expect(filter_select).to_have_value("all")
+        for choice in ("updated", "unchanged"):
+            filter_select.select_option(choice)
+            filtered = [device_id for device_id in order if outcomes[device_id] == choice]
+            expect(rows).to_have_count(len(filtered))
+            for index, device_id in enumerate(filtered):
+                row = rows.nth(index)
+                expect(row.get_by_role("rowheader")).to_have_text(device_id)
+                expect(row.get_by_role("cell")).to_have_text([
+                    str(generations[device_id]), "변경" if choice == "updated" else "동일",
+                ])
+            expect(panel.get_by_role("status")).to_have_text("1대 변경 · 1대 동일")
+            expect(panel.get_by_test_id("receipt-hash")).to_contain_text(snapshot_hash)
+            require(panel.evaluate("(node) => node.getBoundingClientRect().right <= window.innerWidth + 1"),
+                    "390px 화면에서 필터 적용 결과표가 뷰포트를 넘음")
+        filter_select.select_option("all")
+        expect(rows).to_have_count(len(order))
+        for index, device_id in enumerate(order):
+            row = rows.nth(index)
+            expect(row.get_by_role("rowheader")).to_have_text(device_id)
+            expect(row.get_by_role("cell")).to_have_text([
+                str(generations[device_id]), "변경" if outcomes[device_id] == "updated" else "동일",
+            ])
         expect(save_failure(admin)).to_have_count(0)
         for device_id in TARGETS:
             row = device_row(admin, device_id)
@@ -238,7 +270,8 @@ def check_receipts(admin, observer, viewer, anonymous, origin, generations, expe
     require(api(observer, path, 403) == {"code": "forbidden"}, "범위 리비전 없는 결과 조회 제한 오류")
     require(api(viewer, path, 403, viewer_revision) == {"code": "forbidden"}, "조회자 결과 조회 제한 오류")
     require(api(anonymous, path, 401, revision) == {"code": "unauthenticated"}, "미로그인 결과 조회 제한 오류")
-    print("PASS 실제 OIDC 분류 결과, 커밋 전 차단·응답 유실 복구, 390px 결과표, 재전송 및 접근 제한")
+    print("PASS 실제 OIDC 분류 결과, 스냅샷 해시, 모바일 필터·전체 복원, "
+          "커밋 전 차단·응답 유실 복구, 390px 결과표, 재전송 및 접근 제한")
 
 
 def main():
