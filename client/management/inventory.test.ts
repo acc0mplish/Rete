@@ -44,6 +44,38 @@ test("live reads use management URLs, encoded query parameters, and scoped heade
   }
 });
 
+test("live lists send versionState only when set and preserve version data", async t => {
+  const page = {
+    scopeRevision: request.scopeRevision,
+    versionCounts: { below: 1, met: 0, unknown: 0, unconfigured: 0 },
+    items: [{ id: "device-1", versionTarget: { target: "2.0.0", state: "below" } }],
+  };
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string) => Response.json(page));
+  assert.deepEqual(await inventory.listClients({ ...query, versionState: "below" }, request), {
+    ok: true, data: page,
+  });
+  await inventory.listClients({ ...query, versionState: null }, request);
+  await inventory.listClients(query, request);
+  assert.deepEqual(fetch.mock.calls.map(call =>
+    new URL(call.arguments[0], "https://console.localhost").searchParams.getAll("versionState")),
+  [["below"], [], []]);
+});
+
+test("aborted version-filtered lists discard the received page", async t => {
+  const controller = new AbortController();
+  const response = new Response();
+  t.mock.method(response, "json", async () => {
+    controller.abort();
+    return { scopeRevision: request.scopeRevision, versionCounts: { below: 1 } };
+  });
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _init: RequestInit) => response);
+  await assert.rejects(inventory.listClients(
+    { ...query, versionState: "below" },
+    { ...request, signal: controller.signal },
+  ), { name: "AbortError" });
+  assert.equal(fetch.mock.calls[0]?.arguments[1].signal, controller.signal);
+});
+
 for (const status of [401, 403, 200, 500]) {
   test(`GET body abort after HTTP ${status} headers preserves authorization failures only`, async t => {
     const controller = new AbortController();
@@ -108,10 +140,12 @@ test("live reads normalize HTTP, malformed JSON, and network errors while preser
 });
 
 test("live scope and device guards reject stale or mismatched data and skip invalid IDs", async t => {
-  let payload: unknown = { scopeRevision: "stale", device: { id: "device-1" } };
+  let payload: unknown = {
+    scopeRevision: "stale", device: { id: "device-1" }, versionCounts: { below: 1 },
+  };
   const fetch = t.mock.method(globalThis, "fetch", async () => Response.json(payload));
 
-  assert.deepEqual(await inventory.listClients(query, request), forbidden);
+  assert.deepEqual(await inventory.listClients({ ...query, versionState: "below" }, request), forbidden);
   assert.deepEqual(await inventory.getDevice("device-1", request), forbidden);
   payload = { device: { id: "device-1" } };
   assert.deepEqual(await inventory.listClients(query, request), forbidden);

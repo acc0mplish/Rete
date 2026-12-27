@@ -1,12 +1,13 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { fail, isDeviceId } from './validation.mjs'
+import { versionStates } from './versions.mjs'
 
 const states = ['normal', 'delayed', 'long-unreported', 'never-reported', 'pending']
-const queryKeys = new Set(['q', 'site', 'group', 'os', 'status', 'sort', 'direction', 'cursor', 'limit'])
+const queryKeys = new Set(['q', 'site', 'group', 'os', 'status', 'versionState', 'sort', 'direction', 'cursor', 'limit'])
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 const cursorLifetime = 5 * 60_000
 
-function parseQuery(params) {
+function parseQuery(params, hasVersionTargets) {
   const seen = new Set()
   for (const [key] of params) {
     if (!queryKeys.has(key) || seen.has(key)) fail(400, 'invalid-query')
@@ -18,6 +19,7 @@ function parseQuery(params) {
   const group = params.get('group')
   const os = params.get('os')
   const status = params.get('status')
+  const versionState = params.get('versionState')
   const sort = params.get('sort') ?? 'name'
   const direction = params.get('direction') ?? 'asc'
   const cursor = params.get('cursor')
@@ -26,12 +28,16 @@ function parseQuery(params) {
       (group !== null && !isDeviceId(group)) ||
       (os !== null && !['windows', 'macos', 'linux', 'unknown'].includes(os)) ||
       (status !== null && !states.includes(status)) ||
+      (versionState !== null && (!hasVersionTargets || !versionStates.includes(versionState))) ||
       !['name', 'lastReportAt', 'version'].includes(sort) ||
       !['asc', 'desc'].includes(direction) ||
       !/^(?:[1-9][0-9]?|100)$/.test(limit)) {
     fail(400, 'invalid-query')
   }
-  return { q: q.trim().normalize('NFC').toLowerCase(), site, group, os, status, sort, direction, limit: Number(limit), cursor }
+  return {
+    q: q.trim().normalize('NFC').toLowerCase(), site, group, os, status, sort, direction, limit: Number(limit), cursor,
+    ...(versionState === null ? {} : { versionState }),
+  }
 }
 
 function binaryCompare(left, right) {
@@ -56,7 +62,7 @@ function matchesSearch(q, values) {
   return q === '' || values.some(value => value?.normalize('NFC').toLowerCase().includes(q))
 }
 
-export function createPageReader(rows, plannedAssets, outages) {
+export function createPageReader(rows, plannedAssets, outages, hasVersionTargets = false) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
 
@@ -79,7 +85,7 @@ export function createPageReader(rows, plannedAssets, outages) {
   }
 
   return ({ revision, allowed, admin }, params) => {
-    const { cursor, ...query } = parseQuery(params)
+    const { cursor, ...query } = parseQuery(params, hasVersionTargets)
     const now = Date.now()
     const binding = createHash('sha256').update(JSON.stringify([revision, query])).digest('hex')
     const previous = cursor === null ? null : readCursor(cursor, binding, now)
@@ -106,15 +112,26 @@ export function createPageReader(rows, plannedAssets, outages) {
 
     const snapshot = createHash('sha256').update(JSON.stringify([scoped, collection])).digest('hex')
     if (previous && previous.snapshot !== snapshot) fail(400, 'cursor-expired')
+    const versionCounts = hasVersionTargets
+      ? Object.fromEntries(versionStates.map(state => [state, 0]))
+      : null
+    if (versionCounts) {
+      for (const row of scoped) versionCounts[row.versionTarget.state]++
+    }
+    const versionMatching = query.versionState === undefined
+      ? scoped
+      : scoped.filter(row => row.versionTarget.state === query.versionState)
     const counts = Object.fromEntries(states.map(state => [state, 0]))
-    for (const row of scoped) counts[row.reportState]++
-    const planned = query.group === null && query.os === null
+    for (const row of versionMatching) counts[row.reportState]++
+    const planned = query.versionState === undefined && query.group === null && query.os === null
       ? plannedAssets.filter(asset =>
         allowed.has(asset.site) && (query.site === null || asset.site === query.site) &&
         matchesSearch(query.q, [asset.name, asset.id]),
       ).length
       : 0
-    const matching = query.status === null ? scoped : scoped.filter(row => row.reportState === query.status)
+    const matching = query.status === null
+      ? versionMatching
+      : versionMatching.filter(row => row.reportState === query.status)
     const end = offset + query.limit
     let nextCursor = null
     if (end < matching.length) {
@@ -123,6 +140,7 @@ export function createPageReader(rows, plannedAssets, outages) {
     }
     return {
       asOf, scopeRevision: revision, collection, counts, planned,
+      ...(versionCounts ? { versionCounts } : {}),
       total: matching.length, items: matching.slice(offset, end), nextCursor,
     }
   }

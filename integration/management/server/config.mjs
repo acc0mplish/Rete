@@ -1,7 +1,7 @@
 import { open, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { validateOutages } from '../registry/outages.mjs';
-import { validPlannedAssets } from '../registry/validation.mjs';
+import { validPlannedAssets, validVersionTargets } from '../registry/validation.mjs';
 
 export const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value);
 export const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
@@ -44,6 +44,7 @@ function unique(set, value, field) {
 
 export function validateConfig(config) {
   requireField(object(config), 'root');
+  requireField(validVersionTargets(config.versionTargets), 'versionTargets');
   const origin = httpsUrl(config.origin, 'origin');
   const browserPort = Number(origin.port || 443);
   requireField(origin.hostname === 'console.localhost' && config.origin === origin.origin, 'origin');

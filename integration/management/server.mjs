@@ -3,7 +3,10 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { pathToFileURL } from 'node:url';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
-import { assignmentBody, fail, headers, json, rejectRequest, reportBody, RequestError, serveStatic, target } from './server/http.mjs';
+import {
+  assignmentBody, fail, headers, json, rejectRequest, reportBody, RequestError, serveStatic, target,
+  validClientQuery,
+} from './server/http.mjs';
 
 const API = '/api/management';
 const AUTH_ROUTES = new Map([
@@ -11,8 +14,6 @@ const AUTH_ROUTES = new Map([
   ['/auth/callback', 'GET'],
   ['/auth/logout', 'POST'],
 ]);
-const QUERY_KEYS = new Set(['q', 'site', 'group', 'os', 'status', 'sort', 'direction', 'cursor', 'limit']);
-const SORT_FIELDS = ['name', 'lastReportAt', 'version'];
 const TLS_OPTIONS = {
   maxHeaderSize: 8192,
   headersTimeout: 5000,
@@ -21,13 +22,6 @@ const TLS_OPTIONS = {
   handshakeTimeout: 5000,
   keepAliveTimeout: 5000,
 };
-
-function checkQuery(params) {
-  for (const key of params.keys()) {
-    if (!QUERY_KEYS.has(key) || params.getAll(key).length !== 1) return false;
-  }
-  return !params.has('sort') || SORT_FIELDS.includes(params.get('sort'));
-}
 
 function hasBody(req) {
   return req.headers['transfer-encoding'] !== undefined || Number(req.headers['content-length']) > 0;
@@ -125,7 +119,7 @@ function browserRoutes(auth, registry, ui, origin) {
       return fail(res, 403, 'forbidden');
     }
     if (!list) return json(res, 200, registry.detail(member, id));
-    if (!checkQuery(params)) return fail(res, 400, 'invalid-query');
+    if (!validClientQuery(params)) return fail(res, 400, 'invalid-query');
     return json(res, 200, registry.list(member, params));
   };
 }

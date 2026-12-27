@@ -4,7 +4,8 @@ import { createAssignments, reconcileAssignments } from './registry/assignments.
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
 import { createReports, reconcileReports } from './registry/reports.mjs'
-import { fail, isDeviceId, validateReport, validPlannedAssets } from './registry/validation.mjs'
+import { fail, isDeviceId, validateReport, validPlannedAssets, validVersionTargets } from './registry/validation.mjs'
+import { projectVersionTarget } from './registry/versions.mjs'
 
 const osOptions = [
   { id: 'windows', label: 'Windows' },
@@ -101,7 +102,7 @@ function reconcile(db, config) {
   })
 }
 
-function deviceRow(device, site, saved, asOf, outage) {
+function deviceRow(device, site, saved, asOf, outage, versionTargets) {
   const cutoff = outage ? outage.lastConfirmedAt : asOf
   let reportState = 'never-reported'
   if (outage && (cutoff === null || saved.received_at === null || saved.received_at > cutoff)) {
@@ -112,7 +113,7 @@ function deviceRow(device, site, saved, asOf, outage) {
     else if (age <= 900_000) reportState = 'delayed'
     else reportState = 'long-unreported'
   }
-  return {
+  const row = {
     id: device.id,
     name: device.name,
     site: { id: site.id, label: site.label },
@@ -121,9 +122,14 @@ function deviceRow(device, site, saved, asOf, outage) {
     lastReportAt: saved.received_at,
     reportState,
   }
+  if (versionTargets) row.versionTarget = projectVersionTarget(row, versionTargets)
+  return row
 }
 
 export function createRegistry(config) {
+  if (!validVersionTargets(config.versionTargets)) fail(400, 'invalid-version-targets')
+  const targets = Object.assign(Object.create(null), config.versionTargets)
+  const versionTargets = Object.keys(targets).length === 0 ? null : targets
   const devices = new Map(config.devices.map(device => [device.id, { ...device }]))
   const sites = new Map(config.sites.map(site => [site.id, { id: site.id, label: site.label }]))
   const outages = new Map([...validateOutages(config.collectionOutages, sites)].map(
@@ -169,11 +175,11 @@ export function createRegistry(config) {
       const metadata = assignments.projectScoped(scoped.map(saved => saved.id), admin)
       return scoped.map(saved => {
         const device = devices.get(saved.id)
-        const row = deviceRow(device, sites.get(device.site), saved, asOf, outages.get(device.site))
+        const row = deviceRow(device, sites.get(device.site), saved, asOf, outages.get(device.site), versionTargets)
         return { ...row, ...metadata.get(saved.id) }
       })
     }
-    const readPage = createPageReader(rows, plannedAssets, outages)
+    const readPage = createPageReader(rows, plannedAssets, outages, versionTargets !== null)
 
     return {
       me(member) {
@@ -207,7 +213,7 @@ export function createRegistry(config) {
         return {
           scopeRevision: revision,
           device: {
-            ...deviceRow(approved, sites.get(approved.site), saved, asOf, outage),
+            ...deviceRow(approved, sites.get(approved.site), saved, asOf, outage, versionTargets),
             ...assignments.project(id, admin),
             collectionOutage: outage ? { ...outage, site: { ...outage.site } } : null,
             profile: missing(),

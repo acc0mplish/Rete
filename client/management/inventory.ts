@@ -76,9 +76,9 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       direction: query.sort.direction,
       limit: String(query.limit),
     });
-    for (const key of ["site", "group", "os", "status", "cursor"] as const) {
+    for (const key of ["site", "group", "os", "status", "cursor", "versionState"] as const) {
       const value = query[key];
-      if (value !== null) params.set(key, value);
+      if (value !== null && value !== undefined) params.set(key, value);
     }
     return checkRevision(await get<ClientPage>("/clients?" + params, signal, scopeRevision), scopeRevision);
   },

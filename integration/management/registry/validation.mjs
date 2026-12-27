@@ -38,6 +38,13 @@ function isVersion(value) {
   return Boolean(match && !match[4]?.split('.').some(part => /^0[0-9]+$/.test(part)))
 }
 
+export function validVersionTargets(targets) {
+  if (targets === undefined) return true
+  return targets !== null && typeof targets === 'object' &&
+    [Object.prototype, null].includes(Object.getPrototypeOf(targets)) &&
+    Reflect.ownKeys(targets).every(os => platforms.includes(os) && isVersion(targets[os]))
+}
+
 export function validateReport(body) {
   if (body === null || typeof body !== 'object' ||
       ![Object.prototype, null].includes(Object.getPrototypeOf(body)) ||

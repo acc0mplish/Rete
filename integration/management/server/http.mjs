@@ -2,6 +2,7 @@ import { open, realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { extname, join, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { versionStates } from '../registry/versions.mjs';
 import { positiveInteger, validId } from './config.mjs';
 
 const MIME = new Map([
@@ -25,6 +26,10 @@ const CSP = [
   "img-src 'self' data:", "font-src 'self' data:", "connect-src 'self'",
   "base-uri 'none'", "object-src 'none'", "frame-ancestors 'none'", "form-action 'self'",
 ].join('; ');
+const CLIENT_QUERY_KEYS = new Set([
+  'q', 'site', 'group', 'os', 'status', 'sort', 'direction', 'cursor', 'limit', 'versionState',
+]);
+const SORT_FIELDS = ['name', 'lastReportAt', 'version'];
 
 export const BODY_LIMIT = 4096;
 export const BODY_TIMEOUT = 5000;
@@ -65,6 +70,18 @@ export function target(req) {
   const query = raw.indexOf('?');
   const path = query === -1 ? raw : raw.slice(0, query);
   return { path, params: new URLSearchParams(query === -1 ? '' : raw.slice(query + 1)) };
+}
+
+export function validClientQuery(params) {
+  const seen = new Set();
+  for (const key of params.keys()) {
+    if (!CLIENT_QUERY_KEYS.has(key) || seen.has(key)) return false;
+    seen.add(key);
+  }
+  const sort = params.get('sort');
+  const versionState = params.get('versionState');
+  return (sort === null || SORT_FIELDS.includes(sort)) &&
+    (versionState === null || versionStates.includes(versionState));
 }
 
 export async function serveStatic(path, root, res) {
