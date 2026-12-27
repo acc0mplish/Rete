@@ -1,11 +1,13 @@
 import type {
-  ClientPage, DeviceRecord, Inventory, InventoryError, InventoryResult,
+  AssignmentReceipt, ClientPage, DeviceRecord, Inventory, InventoryError, InventoryResult,
   LiveInventoryRequest, ManagementSession, ScopeRevision,
 } from "../src/components/management/contracts.ts";
 
 const API = "/api/management";
 const UNAVAILABLE = { status: 503, code: "unavailable" } as const;
 const FORBIDDEN = { status: 403, code: "forbidden" } as const;
+const OPERATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const DEVICE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const REQUEST_OPTIONS = {
   credentials: "same-origin",
   cache: "no-store",
@@ -52,12 +54,32 @@ function checkRevision<T extends { readonly scopeRevision: ScopeRevision }>(
     : result;
 }
 
+function validReceipt(data: AssignmentReceipt, operationId: string): boolean {
+  if (data?.operationId !== operationId || typeof data.completedAt !== "string" ||
+      !Number.isFinite(Date.parse(data.completedAt)) ||
+      !Array.isArray(data.targets) || data.targets.length < 1 || data.targets.length > 100) return false;
+
+  const ids = new Set<string>();
+  let updated = 0;
+  for (const target of data.targets) {
+    if (typeof target?.id !== "string" || !DEVICE_ID.test(target.id) || ids.has(target.id) ||
+        !Number.isSafeInteger(target.generation) || target.generation < 1 ||
+        (target.outcome !== "updated" && target.outcome !== "unchanged")) return false;
+    ids.add(target.id);
+    if (target.outcome === "updated") updated++;
+  }
+  return data.updated === updated;
+}
+
 export const inventory: Inventory<LiveInventoryRequest> = {
-  async assign(body, scopeRevision) {
+  async assign(body, scopeRevision, operationId) {
     try {
       const response = await fetch(API + "/assignments", {
         ...REQUEST_OPTIONS, method: "POST", referrerPolicy: "strict-origin",
-        headers: { "Content-Type": "application/json", "X-Rete-Scope-Revision": scopeRevision },
+        headers: {
+          "Content-Type": "application/json", "X-Rete-Scope-Revision": scopeRevision,
+          ...(operationId === undefined ? {} : { "X-Rete-Operation-Id": operationId }),
+        },
         body: JSON.stringify(body),
       });
       if (!response.ok) return { status: response.status };
@@ -67,6 +89,13 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     } catch {
       return { status: 503 };
     }
+  },
+  async getReceipt(operationId, { signal, scopeRevision }) {
+    if (!OPERATION_ID.test(operationId)) return { ok: false, error: { status: 404, code: "not-found" } };
+    const result = await get<AssignmentReceipt>("/assignment-receipts/" + operationId, signal, scopeRevision);
+    return result.ok && !validReceipt(result.data, operationId)
+      ? { ok: false, error: UNAVAILABLE }
+      : result;
   },
   getSession: ({ signal }) => get<ManagementSession>("/me", signal),
   async listClients(query, { signal, scopeRevision }) {
@@ -83,7 +112,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     return checkRevision(await get<ClientPage>("/clients?" + params, signal, scopeRevision), scopeRevision);
   },
   async getDevice(id, { signal, scopeRevision }) {
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return { ok: false, error: { status: 404, code: "not-found" } };
+    if (!DEVICE_ID.test(id)) return { ok: false, error: { status: 404, code: "not-found" } };
     const result = checkRevision(await get<{ scopeRevision: ScopeRevision; device: DeviceRecord }>(
       "/clients/" + id, signal, scopeRevision,
     ), scopeRevision);

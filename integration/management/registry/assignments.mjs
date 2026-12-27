@@ -1,10 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { createReceipts, isOperationId } from './receipts.mjs'
 import { migrateTags, parseTags } from './tags.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
 const labels = { alias: '별칭', group: '그룹', owner: '담당자', tags: '태그' }
 const digest = values => createHash('sha256').update(JSON.stringify(values)).digest('hex')
 const invalid = () => fail(400, 'invalid-assignment')
+const isCurrentInstallation = (device, active) =>
+  active?.generation === device.generation && active.fingerprint === device.fingerprint
 
 function object(value) {
   return value !== null && typeof value === 'object' &&
@@ -97,6 +100,14 @@ export function createAssignments(db, startup, devices, findActive) {
     WHERE binding = ? ORDER BY sequence DESC LIMIT 20
   `)
   const version = saved => digest([startup, saved.id, saved.site, saved.generation, saved.binding, saved.version])
+  const receipts = createReceipts(db, ({ allowed }, id) => {
+    const device = devices.get(id)
+    if (!device || !allowed.has(device.site)) return null
+    const active = findActive.get(id)
+    if (!isCurrentInstallation(device, active)) return null
+    const saved = find.get(id)
+    return saved?.site === device.site && saved.generation === active.generation ? saved.binding : null
+  })
 
   function project(saved, admin) {
     const device = devices.get(saved.id)
@@ -130,14 +141,21 @@ export function createAssignments(db, startup, devices, findActive) {
         })),
       }
     },
-    assign({ configured, admin, allowed }, body) {
+    receipt: receipts.read,
+    assign(scope, body, operationId) {
+      const { configured, admin, allowed } = scope
       if (!admin) fail(403, 'forbidden')
+      if (operationId !== undefined) {
+        if (!isOperationId(operationId)) invalid()
+        const previous = receipts.replay(scope, operationId, body)
+        if (previous) return previous
+      }
       const { targets, changes } = parse(body)
       let site
       const pending = targets.map(target => {
         const device = devices.get(target.id)
         const active = device && allowed.has(device.site) && findActive.get(target.id)
-        if (!active) fail(404, 'not-found')
+        if (!active || (operationId !== undefined && !isCurrentInstallation(device, active))) fail(404, 'not-found')
         if (site !== undefined && site !== device.site) invalid()
         site = device.site
         const saved = find.get(target.id)
@@ -155,6 +173,15 @@ export function createAssignments(db, startup, devices, findActive) {
         if (fields.includes('tags')) saveTags.run(saved.binding, next.tags)
         log.run(saved.binding, saved.id, saved.generation, configured.id, now, JSON.stringify(fields))
         updated++
+      }
+      if (operationId !== undefined) {
+        receipts.save(configured, body, {
+          operationId, completedAt: now, updated,
+          targets: pending.map(({ saved, fields }) => ({
+            id: saved.id, generation: saved.generation, binding: saved.binding,
+            outcome: fields.length ? 'updated' : 'unchanged',
+          })),
+        })
       }
       return { updated }
     },

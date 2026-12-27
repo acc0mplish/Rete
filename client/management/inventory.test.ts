@@ -159,6 +159,69 @@ test("live scope and device guards reject stale or mismatched data and skip inva
   assert.equal(fetch.mock.callCount(), callsBeforeInvalidIds);
 });
 
+const operationId = "a1234567-1234-4234-8234-123456789abc";
+
+test("assignment POST sends an operation header only when provided", async t => {
+  const body = { targets: [{ id: "pc1", editVersion: "v1" }], changes: { group: "서울" } };
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _init: RequestInit) =>
+    Response.json({ updated: 1 }));
+  for (const id of [undefined, operationId]) {
+    assert.deepEqual(await inventory.assign!(body, request.scopeRevision, id), { updated: 1 });
+    const [url, init] = fetch.mock.calls.at(-1)!.arguments;
+    assert.equal(url, "/api/management/assignments");
+    assert.deepEqual(init, {
+      ...fetchOptions, method: "POST", referrerPolicy: "strict-origin",
+      headers: {
+        "Content-Type": "application/json", "X-Rete-Scope-Revision": request.scopeRevision,
+        ...(id === undefined ? {} : { "X-Rete-Operation-Id": id }),
+      },
+      body: JSON.stringify(body),
+    });
+  }
+});
+
+test("receipt GET forwards scope and validates the raw receipt", async t => {
+  const receipt = {
+    operationId, completedAt: "2026-12-27T00:00:00.000Z", updated: 1,
+    targets: [
+      { id: "pc2", generation: 2, outcome: "unchanged" },
+      { id: "pc1", generation: 1, outcome: "updated" },
+    ],
+  };
+  let payload: unknown = receipt;
+  let status = 200;
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _init: RequestInit) =>
+    Response.json(payload, { status }));
+  assert.deepEqual(await inventory.getReceipt!(operationId, request), { ok: true, data: receipt });
+  const [url, { headers, ...options }] = fetch.mock.calls[0]!.arguments;
+  assert.equal(url, "/api/management/assignment-receipts/" + operationId);
+  assert.deepEqual(options, { ...fetchOptions, signal: request.signal });
+  assert.deepEqual(Object.fromEntries(new Headers(headers)), {
+    accept: "application/json", "x-rete-scope-revision": request.scopeRevision,
+  });
+  for (const malformed of [
+    null, { ...receipt, operationId: operationId.toUpperCase() }, { ...receipt, completedAt: "" },
+    { ...receipt, targets: [] }, { ...receipt, targets: [receipt.targets[0], receipt.targets[0]] },
+    { ...receipt, targets: [{ id: "../pc1", generation: 1, outcome: "updated" }] },
+    { ...receipt, targets: [{ id: "pc1", generation: 0, outcome: "updated" }] },
+    { ...receipt, targets: [{ id: "pc1", generation: 1, outcome: "unknown" }] },
+    { ...receipt, updated: 2 },
+  ]) {
+    payload = malformed;
+    assert.deepEqual(await inventory.getReceipt!(operationId, request), unavailable);
+  }
+  for (const [failure, expected] of [
+    [401, { ok: false, error: { status: 401, code: "unauthenticated" } }],
+    [403, forbidden], [404, notFound], [503, unavailable],
+  ] as const) {
+    status = failure;
+    assert.deepEqual(await inventory.getReceipt!(operationId, request), expected);
+  }
+  const calls = fetch.mock.callCount();
+  assert.deepEqual(await inventory.getReceipt!("../clients", request), notFound);
+  assert.equal(fetch.mock.callCount(), calls);
+});
+
 test("logout uses a same-origin POST and only confirms HTTP 204", async t => {
   let status = 204;
   const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _init: RequestInit) =>

@@ -343,6 +343,8 @@ test('assignment HTTPS route validates origin, media, size and session after bod
   };
   const send = (overrides = {}, data = body, path = '/assignments') =>
     exchange({ ...options, path: API + path, method: 'POST', headers: { ...headers, ...overrides } }, data);
+  const operationId = 'a1234567-1234-4234-8234-123456789abc';
+  const operation = { 'X-Rete-Operation-Id': operationId };
   expectError(await send({ Host: `localhost:${browserPort}` }), 403, 'forbidden');
   expectError(await send({ Origin: 'https://localhost:9443' }), 403, 'forbidden');
   expectError(await send({ Origin: [config.origin, config.origin] }), 403, 'forbidden');
@@ -351,6 +353,10 @@ test('assignment HTTPS route validates origin, media, size and session after bod
   const viewerRevision = (await get('/me', 'viewer')).scopeRevision;
   expectError(await send({ Cookie: 'test=viewer', 'X-Rete-Scope-Revision': viewerRevision }), 403, 'forbidden');
   expectError(await send({ 'Content-Type': 'text/plain' }), 415, 'unsupported-media-type');
+  for (const invalid of ['', operationId.toUpperCase(), operationId.replace('-4', '-5'),
+    operationId.replace('-8', '-7'), [operationId, operationId], `${operationId}, ${operationId}`]) {
+    expectError(await send({ 'X-Rete-Operation-Id': invalid }), 400, 'invalid-assignment');
+  }
   expectError(await send({ 'Content-Length': 32769 }, ' '.repeat(32769)), 413, 'body-too-large');
   expectError(await send({ 'Transfer-Encoding': 'chunked' }, ' '.repeat(32769)), 413, 'body-too-large');
   expectError(await send({}, '{'), 400, 'invalid-assignment');
@@ -361,11 +367,38 @@ test('assignment HTTPS route validates origin, media, size and session after bod
   expectError(await exchange({ port: reportPort, ca, cert, key, method: 'POST', path: API + '/assignments' }, body),
     404, 'not-found');
   remaining = 1;
-  expectError(await send(), 401, 'unauthenticated');
+  expectError(await send(operation), 401, 'unauthenticated');
   remaining = Infinity;
   assert.equal((await get('/clients/pc1', 'admin', revision)).device.group, null);
   const accepted = await send();
   assert.equal(accepted.status, 200);
   assert.deepEqual(JSON.parse(accepted.body), { updated: 1 });
   expectError(await send(), 409, 'stale-assignment');
+
+  const receiptPath = `${API}/assignment-receipts/${operationId}`;
+  const scoped = { Host: host, Cookie: 'test=admin', 'X-Rete-Scope-Revision': revision };
+  const receipt = (overrides = {}, path = receiptPath) =>
+    exchange({ ...options, path, headers: { ...scoped, ...overrides } });
+  expectError(await receipt(), 404, 'not-found');
+  const latest = (await get('/clients/pc1', 'admin', revision)).device;
+  const saved = await send(operation, JSON.stringify({
+    targets: [{ id: 'pc1', editVersion: latest.editVersion }], changes: { group: '부산' },
+  }));
+  assert.equal(saved.status, 200);
+  assert.deepEqual(JSON.parse(saved.body), { updated: 1 });
+  expectError(await receipt({ Cookie: 'test=invalid' }), 401, 'unauthenticated');
+  expectError(await receipt({ Cookie: 'test=viewer', 'X-Rete-Scope-Revision': viewerRevision }), 403, 'forbidden');
+  for (const invalid of ['', 'stale', [revision, revision]]) {
+    expectError(await receipt({ 'X-Rete-Scope-Revision': invalid }), 403, 'forbidden');
+  }
+  expectError(await receipt({}, receiptPath + '?'), 404, 'not-found');
+  const received = await receipt();
+  assert.equal(received.status, 200);
+  assert.equal(received.headers['cache-control'], 'no-store');
+  const payload = JSON.parse(received.body);
+  assert.ok(Number.isFinite(Date.parse(payload.completedAt)));
+  assert.deepEqual(payload, {
+    operationId, completedAt: payload.completedAt, updated: 1,
+    targets: [{ id: 'pc1', generation: config.devices[0].generation, outcome: 'updated' }],
+  });
 });

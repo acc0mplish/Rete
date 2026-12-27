@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
+import { reconcileReceipts } from './registry/receipts.mjs'
 import { createReports, reconcileReports } from './registry/reports.mjs'
 import { fail, isDeviceId, validateReport, validPlannedAssets, validVersionTargets } from './registry/validation.mjs'
 import { projectVersionTarget } from './registry/versions.mjs'
@@ -14,8 +15,8 @@ const osOptions = [
   { id: 'unknown', label: '미보고' },
 ]
 
-function transaction(db, operation) {
-  db.exec('BEGIN IMMEDIATE')
+function transaction(db, operation, begin = 'BEGIN IMMEDIATE') {
+  db.exec(begin)
   try {
     const result = operation()
     db.exec('COMMIT')
@@ -98,6 +99,7 @@ function reconcile(db, config) {
       if (!approved.has(id)) retire.run(id)
     }
     reconcileAssignments(db, config.devices)
+    reconcileReceipts(db)
     reconcileReports(db)
   })
 }
@@ -224,8 +226,11 @@ export function createRegistry(config) {
           },
         }
       },
-      assign(member, body) {
-        return transaction(db, () => assignments.assign(scope(member), body))
+      assign(member, body, operationId) {
+        return transaction(db, () => assignments.assign(scope(member), body, operationId))
+      },
+      receipt(member, operationId) {
+        return transaction(db, () => assignments.receipt(scope(member), operationId), 'BEGIN')
       },
       report(fingerprint, body) {
         validateReport(body)

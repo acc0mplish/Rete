@@ -173,6 +173,20 @@ export async function assignmentBody(req) {
   return readJson(req, 32 * 1024, 'invalid-assignment');
 }
 
+export function validOperationId(value) {
+  return typeof value === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+}
+
+export function assignmentOperationId(req) {
+  const values = req.headersDistinct['x-rete-operation-id'];
+  if (values === undefined) return undefined;
+  if (values.length !== 1 || !validOperationId(values[0])) {
+    throw new RequestError(400, 'invalid-assignment');
+  }
+  return values[0];
+}
+
 export async function reportBody(req) {
   if (!hasJsonType(req)) throw new RequestError(400, 'invalid-report');
   const body = await readJson(req, BODY_LIMIT, 'invalid-report');

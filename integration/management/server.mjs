@@ -4,11 +4,12 @@ import { createServer } from 'node:https';
 import { pathToFileURL } from 'node:url';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
 import {
-  assignmentBody, fail, headers, json, rejectRequest, reportBody, RequestError, serveStatic, target,
-  validClientQuery,
+  assignmentBody, assignmentOperationId, fail, headers, json, rejectRequest, reportBody,
+  RequestError, serveStatic, target, validClientQuery, validOperationId,
 } from './server/http.mjs';
 
 const API = '/api/management';
+const RECEIPTS = `${API}/assignment-receipts/`;
 const AUTH_ROUTES = new Map([
   ['/auth/login', 'GET'],
   ['/auth/callback', 'GET'],
@@ -84,9 +85,10 @@ function browserRoutes(auth, registry, ui, origin) {
       const origins = req.headersDistinct.origin;
       if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
       authorizedMember(auth, registry, req, true);
+      const operationId = assignmentOperationId(req);
       const body = await assignmentBody(req);
       const member = authorizedMember(auth, registry, req, true);
-      return json(res, 200, registry.assign(member, body));
+      return json(res, 200, registry.assign(member, body, operationId));
     }
     if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
     if (AUTH_ROUTES.get(path) === req.method) {
@@ -103,6 +105,12 @@ function browserRoutes(auth, registry, ui, origin) {
     }
     if (req.method !== 'GET') return fail(res, 404, 'not-found');
     if (path === '/' || path.startsWith('/assets/')) return serveStatic(path, ui, res);
+    if (path.startsWith(RECEIPTS)) {
+      const operationId = path.slice(RECEIPTS.length);
+      if (!validOperationId(operationId) || req.url !== path) return fail(res, 404, 'not-found');
+      const member = authorizedMember(auth, registry, req, true);
+      return json(res, 200, registry.receipt(member, operationId));
+    }
 
     const clients = `${API}/clients`;
     const me = path === `${API}/me`;
