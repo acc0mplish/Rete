@@ -1351,4 +1351,90 @@ mod tests {
         assert_eq!(run.outcome, Outcome::AlreadyMigrated);
         assert_eq!(fs::read(&target).unwrap(), target_bytes);
     }
+
+    #[test]
+    fn only_rete_db_env_name_is_read_without_unprefixed_fallback() {
+        let cert = Path::new("/srv/data/cert.pem");
+
+        // The default path is used even when a decoy unprefixed variable is
+        // set; only RETE_DB is consulted.
+        let decoy_only = resolve_startup_db(cert, env_map(&[("DB", "/decoy/old.db")]));
+        assert_eq!(decoy_only.path, PathBuf::from("/srv/data/rete.db"));
+        assert_eq!(decoy_only.migration, StartupMigration::None);
+
+        // RETE_DB wins over the decoy and is used verbatim.
+        let both = resolve_startup_db(
+            cert,
+            env_map(&[("DB", "/decoy/old.db"), (RETE_DB_ENV, "/data/rete.db")]),
+        );
+        assert_eq!(both.path, PathBuf::from("/data/rete.db"));
+
+        // A blank RETE_DB is ignored even when the decoy is set.
+        let blank = resolve_startup_db(
+            cert,
+            env_map(&[("DB", "/decoy/old.db"), (RETE_DB_ENV, "  ")]),
+        );
+        assert_eq!(blank.path, PathBuf::from("/srv/data/rete.db"));
+
+        // Likewise only RETE_DB_MIGRATE_FROM opts into the startup hook.
+        let hook = resolve_startup_db(
+            cert,
+            env_map(&[
+                ("DB_MIGRATE_FROM", "/decoy/old.db"),
+                (RETE_MIGRATE_FROM_ENV, "/data/old.db"),
+            ]),
+        );
+        assert_eq!(
+            hook.migration,
+            StartupMigration::Explicit {
+                legacy: PathBuf::from("/data/old.db"),
+                allow_empty: false,
+            }
+        );
+    }
+
+    #[test]
+    fn operator_rollback_restores_source_backup_and_can_migrate_again() {
+        let temp = TempDir::new();
+        let legacy = temp.path().join("data").join("old.db");
+        let target = temp.path().join("data").join("rete.db");
+        let db = seed_db(&legacy);
+        seed_values(&db);
+        drop(db);
+
+        let outcome = migrate(&legacy, &target).unwrap();
+        let backup = with_suffix(&legacy, BACKUP_SUFFIX);
+        assert_eq!(
+            outcome,
+            Outcome::Migrated {
+                backup: backup.clone()
+            }
+        );
+        assert_seeded(&target);
+        assert_seeded(&backup);
+
+        // Rollback procedure from server/DB_MIGRATION.md: remove the published
+        // target and its sidecars, then move the backup back to the legacy
+        // path. The restored source opens through the server loader and keeps
+        // the server key, fixed code, retired code and previous hash.
+        fs::write(with_suffix(&target, "-wal"), b"partial wal").unwrap();
+        fs::write(with_suffix(&target, "-shm"), b"partial shm").unwrap();
+        for suffix in ["", "-wal", "-shm"] {
+            fs::remove_file(with_suffix(&target, suffix)).unwrap();
+        }
+        fs::rename(&backup, &legacy).unwrap();
+        assert!(!target.exists());
+        assert!(!backup.exists());
+        assert_seeded(&legacy);
+        let bindings = Bindings::open(Some(&legacy)).unwrap();
+        assert_eq!(bindings.server_key(), KEY);
+        assert_eq!(bindings.check(FIXED_CODE, &[7; 16]), Owner::Current);
+        assert_eq!(bindings.check(RETIRED_CODE, &[7; 16]), Owner::Other);
+        drop(bindings);
+
+        // After rollback, an explicit retry migrates the restored source again.
+        let retry = migrate(&legacy, &target).unwrap();
+        assert!(matches!(retry, Outcome::Migrated { .. }));
+        assert_seeded(&target);
+    }
 }

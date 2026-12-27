@@ -703,3 +703,117 @@ fn cli_migrates_and_requires_overwrite_on_conflict() {
     assert_eq!(fs::read(&new_log).unwrap(), legacy_bytes2);
     assert!(!legacy_log2.exists());
 }
+
+#[test]
+fn copy_mode_keeps_legacy_storage_as_a_verifiable_rollback_copy() {
+    let temp = TempDir::new("migrate-copy-rollback");
+    let legacy_dir = temp.join("old");
+    let new_dir = temp.join("rete");
+    let legacy_log = legacy_dir.join("audit.log");
+    let legacy_tip = seed_audit_log(&legacy_log);
+    let legacy_bytes = fs::read(&legacy_log).unwrap();
+    let grant = grant_request(3);
+    let ledger = GrantLedger::open(&legacy_log).unwrap();
+    assert_eq!(
+        ledger.consume(&grant, 100).unwrap(),
+        GrantVerdict::Consumed { consumed_at: 100 }
+    );
+    drop(ledger);
+    let legacy_grants = fs::read(legacy_dir.join("grants.log")).unwrap();
+
+    let new_log = new_dir.join("audit.log");
+    let report =
+        migrate_audit_storage(&legacy_log, &new_log, &MigrationOptions::default()).unwrap();
+    assert_eq!(report.status, MigrationStatus::Migrated);
+    assert_eq!(report.audit_log, FileMigration::Copied);
+
+    // New storage continues the chain; the legacy copy remains byte-identical
+    // and independently verifiable for an operator rollback to the old path.
+    let new_verification = verify_bytes(&fs::read(&new_log).unwrap());
+    assert!(new_verification.valid);
+    assert_eq!(new_verification.complete_frames, 2);
+
+    let legacy_verification = verify_bytes(&fs::read(&legacy_log).unwrap());
+    assert!(legacy_verification.valid);
+    assert_eq!(legacy_verification.complete_frames, 2);
+    assert_eq!(fs::read(&legacy_log).unwrap(), legacy_bytes);
+    assert_eq!(
+        fs::read(legacy_dir.join("grants.log")).unwrap(),
+        legacy_grants
+    );
+    assert!(!audit_lock_path(&legacy_log).exists());
+    assert!(!audit_lock_path(&new_log).exists());
+
+    // If the operator rolls back by pointing callers at the old path again,
+    // the chain continues from its original tip and the grant consumption is
+    // still recorded.
+    let log = AuditLog::open(&legacy_log).unwrap();
+    let next = log
+        .append_event(
+            103,
+            AuditEventValue::SessionEnd,
+            "",
+            None,
+            PEER,
+            SESSION,
+            Vec::new(),
+        )
+        .unwrap()
+        .written
+        .unwrap();
+    assert_eq!(next.prev_hash, legacy_tip);
+    assert!(log.verify().unwrap().valid);
+
+    let ledger = GrantLedger::open(&legacy_log).unwrap();
+    assert_eq!(
+        ledger.consume(&grant, 104).unwrap(),
+        GrantVerdict::AlreadyConsumed { consumed_at: 100 }
+    );
+}
+
+#[test]
+fn cli_failure_preserves_source_and_creates_no_destination() {
+    let temp = TempDir::new("migrate-cli-corrupt");
+    let legacy_dir = temp.join("old");
+    let new_dir = temp.join("rete");
+    let legacy_log = legacy_dir.join("audit.log");
+    let log = AuditLog::open(&legacy_log).unwrap();
+    log.append_event(
+        100,
+        AuditEventValue::SessionStart,
+        "",
+        None,
+        PEER,
+        SESSION,
+        Vec::new(),
+    )
+    .unwrap();
+    drop(log);
+    let mut corrupt = fs::read(&legacy_log).unwrap();
+    let last = corrupt.len() - 1;
+    corrupt[last] ^= 0xFF;
+    fs::write(&legacy_log, &corrupt).unwrap();
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_rete-audit-migrate"))
+        .args([
+            "--legacy",
+            legacy_dir.to_str().unwrap(),
+            "--new",
+            new_dir.to_str().unwrap(),
+            "--mode",
+            "move",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("migration failed"), "{stderr}");
+    assert_eq!(fs::read(&legacy_log).unwrap(), corrupt);
+    assert!(!new_dir.exists());
+    assert!(!audit_lock_path(&legacy_log).exists());
+}

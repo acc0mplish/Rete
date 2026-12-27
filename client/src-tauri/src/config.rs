@@ -308,6 +308,37 @@ impl Settings {
     }
 }
 
+/// Platform branch for [`resolve_config_path`] (a pure, testable path rule).
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConfigPlatform {
+    Windows,
+    MacOs,
+    Linux,
+}
+
+/// Pure config-file path rule per platform:
+/// * Windows: `config.toml` next to the executable (the install directory);
+/// * macOS: `<config base>/<bundle ID>/config.toml`;
+/// * Linux: `<config base>/<data_path>/config.toml`.
+///
+/// The bundle ID (`app.rete.client` for base builds) and `data_path` (`rete`
+/// for base builds) come from the compiled build identity (base or white-label
+/// overlay); no legacy directory alias is consulted.
+fn resolve_config_path(
+    platform: ConfigPlatform,
+    exe_dir: Option<&Path>,
+    config_dir: Option<&Path>,
+    bundle_id: &str,
+    data_path: &str,
+) -> Option<PathBuf> {
+    match platform {
+        ConfigPlatform::Windows => exe_dir.map(|dir| dir.join(FILE_NAME)),
+        ConfigPlatform::MacOs => config_dir.map(|base| base.join(bundle_id).join(FILE_NAME)),
+        ConfigPlatform::Linux => config_dir.map(|base| base.join(data_path).join(FILE_NAME)),
+    }
+}
+
 /// 配置文件的路径：
 /// * Windows：程序所在目录（安装目录）下的 `config.toml`。为所有用户安装时被控端（系统服务）和所有账户共用，
 ///   仅为当前用户安装时只有这个用户用；
@@ -319,17 +350,36 @@ impl Settings {
 pub fn path() -> Option<PathBuf> {
     #[cfg(all(windows, not(test)))]
     {
-        let exe = std::env::current_exe().ok()?;
-        Some(exe.parent()?.join(FILE_NAME))
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf));
+        resolve_config_path(
+            ConfigPlatform::Windows,
+            exe_dir.as_deref(),
+            None,
+            BUNDLE_ID,
+            DATA_PATH,
+        )
     }
-    #[cfg(all(not(windows), not(test)))]
+    #[cfg(all(target_os = "macos", not(test)))]
     {
-        let base = dirs::config_dir()?;
-        #[cfg(target_os = "macos")]
-        let dir = base.join(BUNDLE_ID);
-        #[cfg(not(target_os = "macos"))]
-        let dir = base.join(DATA_PATH);
-        Some(dir.join(FILE_NAME))
+        resolve_config_path(
+            ConfigPlatform::MacOs,
+            None,
+            dirs::config_dir().as_deref(),
+            BUNDLE_ID,
+            DATA_PATH,
+        )
+    }
+    #[cfg(all(not(windows), not(target_os = "macos"), not(test)))]
+    {
+        resolve_config_path(
+            ConfigPlatform::Linux,
+            None,
+            dirs::config_dir().as_deref(),
+            BUNDLE_ID,
+            DATA_PATH,
+        )
     }
     // 测试默认不读写配置文件（每次都是新的控制码）；测试配置文件本身时在那个测试的线程里指定一个临时路径
     #[cfg(test)]
@@ -3119,5 +3169,230 @@ mod tests {
         let parsed = parse(&regen).unwrap();
         assert_eq!(parsed.hw_encoder, HwEncoderPref::Vaapi);
         assert_eq!(parsed.vaapi_device.as_deref(), Some("/dev/dri/renderD128"));
+    }
+
+    #[test]
+    fn config_path_rules_cover_platform_and_white_label_paths() {
+        // Base desktop identity: app.rete.client and data_path rete.
+        assert_eq!(BUNDLE_ID, "app.rete.client");
+        assert_eq!(DATA_PATH, "rete");
+
+        let exe_dir = Path::new(r"C:\Program Files\Rete");
+        assert_eq!(
+            resolve_config_path(
+                ConfigPlatform::Windows,
+                Some(exe_dir),
+                Some(Path::new("/ignored")),
+                BUNDLE_ID,
+                DATA_PATH,
+            ),
+            Some(exe_dir.join(FILE_NAME))
+        );
+        assert_eq!(
+            resolve_config_path(
+                ConfigPlatform::Windows,
+                None,
+                Some(Path::new("/ignored")),
+                BUNDLE_ID,
+                DATA_PATH,
+            ),
+            None
+        );
+
+        let mac_base = Path::new("/Users/x/Library/Application Support");
+        let mac_config = resolve_config_path(
+            ConfigPlatform::MacOs,
+            None,
+            Some(mac_base),
+            BUNDLE_ID,
+            DATA_PATH,
+        )
+        .unwrap();
+        assert_eq!(mac_config, mac_base.join("app.rete.client").join(FILE_NAME));
+        // Per-user files (window-size.json, wallpaper, rete-privacy.png) live
+        // beside config.toml in the same platform directory.
+        assert_eq!(
+            mac_config.with_file_name("window-size.json"),
+            mac_base.join("app.rete.client").join("window-size.json")
+        );
+
+        let linux_base = Path::new("/home/x/.config");
+        let linux_config = resolve_config_path(
+            ConfigPlatform::Linux,
+            None,
+            Some(linux_base),
+            BUNDLE_ID,
+            DATA_PATH,
+        )
+        .unwrap();
+        assert_eq!(linux_config, linux_base.join("rete").join(FILE_NAME));
+        assert_eq!(
+            resolve_config_path(ConfigPlatform::Linux, None, None, BUNDLE_ID, DATA_PATH,),
+            None
+        );
+
+        // White-label overlay: Linux uses data_path; macOS uses the bundle ID.
+        assert_eq!(
+            resolve_config_path(
+                ConfigPlatform::Linux,
+                None,
+                Some(linux_base),
+                "app.acme.desktop",
+                "acme_remote",
+            ),
+            Some(linux_base.join("acme_remote").join(FILE_NAME))
+        );
+        assert_eq!(
+            resolve_config_path(
+                ConfigPlatform::MacOs,
+                None,
+                Some(mac_base),
+                "app.acme.desktop",
+                "acme_remote",
+            ),
+            Some(mac_base.join("app.acme.desktop").join(FILE_NAME))
+        );
+    }
+
+    /// Disabling modules changes only their settings toggles; persisted
+    /// private and shared data (codes, devices with layout, paired
+    /// controllers, host/controller identities, relay trust) is retained.
+    /// Unknown keys written by a newer build are tolerated on read and kept on
+    /// ordinary edits (downgrade declaration fixture).
+    #[cfg(not(feature = "profile-agent"))]
+    #[test]
+    fn module_disable_and_downgrade_keep_persisted_data() {
+        use rete_proto::handshake::ExtensionPosition;
+        use rete_proto::session::VirtualMonitor;
+
+        let mut doc: DocumentMut = template().parse().unwrap();
+        doc["server"] = toml_edit::value("relay.example.com:4433");
+
+        // Saved control code from the server.
+        let code = Reclaim {
+            code: 654_321,
+            secret: [5; 16],
+        };
+        let t = doc["code"].as_table_mut().unwrap();
+        t["code"] = toml_edit::value(i64::from(code.code));
+        t["secret"] = toml_edit::value(secret::seal(&code.secret).unwrap());
+
+        // Host identity, pairing code, paired controllers and controller key.
+        let host_key = [9u8; 32];
+        host_table(&mut doc).unwrap()["key"] =
+            toml_edit::value(secret::seal_bytes(&host_key, secret::Kind::HostKey).unwrap());
+        let t = host_table(&mut doc).unwrap();
+        t["pairing"] =
+            toml_edit::value(secret::seal_bytes(b"482913", secret::Kind::Pairing).unwrap());
+        t["pairing_locked"] = toml_edit::value(true);
+        let paired = vec![Paired {
+            key: "cd".repeat(32),
+            name: "DESIGN-PC".into(),
+            since: 1_762_597_230_000,
+        }];
+        put_paired(&mut doc, &paired);
+        let controller = doc
+            .entry("controller")
+            .or_insert_with(|| Item::Table(toml_edit::Table::new()));
+        controller.as_table_mut().unwrap()["keys"] =
+            toml_edit::value(toml_edit::Array::from_iter(["sealed-controller-key"]));
+        put_trust(&mut doc, "relay.example.com:4433", &[0xab; 32]);
+
+        // Address book / device entry including a shared virtual layout.
+        let mut dev = device("482913");
+        let mut layout_settings = dev.virtual_display.clone().unwrap();
+        layout_settings.width = 1920;
+        layout_settings.height = 1080;
+        layout_settings.follow = false;
+        let layout = VirtualMonitor {
+            settings: layout_settings,
+            position: ExtensionPosition::Left,
+        };
+        dev.virtual_layout = vec![layout];
+        put_devices(&mut doc, &[dev.clone()]);
+
+        // Disable module-related toggles (terminal, audio, privacy, updates,
+        // cursor, lock/sleep/AirDrop host features). Toggling is a settings
+        // change only.
+        put_remote_terminal(&mut doc, false);
+        put_play_remote_sound(&mut doc, false);
+        put_host_view_only(&mut doc, false);
+        put_privacy_policy(&mut doc, PrivacyPolicy::Disabled);
+        put_check_updates(&mut doc, false);
+        put_software_cursor(&mut doc, false);
+        put_lock_on_end(&mut doc, true);
+        put_prevent_sleep(&mut doc, true);
+        put_pause_awdl(&mut doc, true);
+
+        let text = doc.to_string();
+        let settings = parse(&text).unwrap();
+        assert!(!settings.remote_terminal);
+        assert!(!settings.play_remote_sound);
+        assert!(!settings.host_view_only);
+        assert_eq!(settings.privacy_policy, PrivacyPolicy::Disabled);
+        assert!(!settings.check_updates);
+        assert_eq!(settings.software_cursor, Some(false));
+        assert_eq!(settings.code(), Some(code));
+        assert_eq!(
+            crate::devices::entries(&text.parse().unwrap()),
+            vec![dev.clone()]
+        );
+        let security = host_security_in(&text.parse().unwrap());
+        assert_eq!(security.key, Some(host_key));
+        assert_eq!(
+            security.pairing,
+            PairingState {
+                code: "482913".into(),
+                locked: true,
+                paired,
+            }
+        );
+        assert_eq!(
+            saved_trust(&text, "relay.example.com:4433"),
+            Some([0xab; 32])
+        );
+        assert!(text.contains("sealed-controller-key"));
+
+        // Regeneration (for example after the file was deleted) keeps every
+        // state field and still contains the disabled toggles.
+        let regen = regenerate(Some(&text)).unwrap().to_string();
+        let reparsed: DocumentMut = regen.parse().unwrap();
+        assert_eq!(crate::devices::entries(&reparsed), vec![dev.clone()]);
+        assert_eq!(parse(&regen).unwrap().code(), Some(code));
+        assert_eq!(host_security_in(&reparsed).key, Some(host_key));
+        assert_eq!(
+            saved_trust(&regen, "relay.example.com:4433"),
+            Some([0xab; 32])
+        );
+        assert!(regen.contains("sealed-controller-key"));
+        assert!(regen.contains("[[paired]]"));
+        assert!(regen.contains("virtual_layout"));
+
+        // Downgrade/forward-compat fixture: a newer build's unknown key is
+        // ignored on read, and an ordinary edit preserves it on disk instead of
+        // resetting module data.
+        let future = format!("{text}\nfuture_module_data = \"keep-on-disk\"\n");
+        let parsed_future = parse(&future).unwrap();
+        assert_eq!(parsed_future, settings);
+        assert_eq!(parsed_future.code(), Some(code));
+
+        let root = std::env::temp_dir().join(format!(
+            "rete-config-downgrade-{:016x}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join(FILE_NAME);
+        std::fs::write(&file, future.as_bytes()).unwrap();
+        edit_at(&file, |doc| {
+            put_remote_terminal(doc, false);
+            Ok(())
+        })
+        .unwrap();
+        let edited = std::fs::read_to_string(&file).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(edited.contains("future_module_data = \"keep-on-disk\""));
+        assert_eq!(crate::devices::entries(&edited.parse().unwrap()), vec![dev]);
+        assert_eq!(parse(&edited).unwrap().code(), Some(code));
+        assert!(edited.contains("sealed-controller-key"));
     }
 }

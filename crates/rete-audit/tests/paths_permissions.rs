@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 
 use common::TempDir;
 use rete_audit::paths::{
-    AuditPlatform, AuditScope, PathRoots, WindowsAccess, mode_is_private, path_is_private,
-    permission_spec, prepare_audit_storage, resolve_audit_log_path,
+    AuditPlatform, AuditScope, PathRoots, WindowsAccess, ensure_default_audit_storage,
+    mode_is_private, path_is_private, permission_spec, prepare_audit_storage,
+    resolve_audit_log_path,
 };
 use rete_audit::{audit_lock_path, grant_ledger_path};
 
@@ -191,4 +192,49 @@ fn explicit_prepare_path_creates_only_explicit_storage() {
         b"existing-grants"
     );
     assert!(!temp.join("rete").exists());
+}
+
+#[test]
+fn ensure_default_audit_storage_prepares_rete_path_for_every_platform_scope() {
+    for platform in [
+        AuditPlatform::Windows,
+        AuditPlatform::MacOs,
+        AuditPlatform::Linux,
+    ] {
+        let temp = TempDir::new("default-storage");
+        let roots = PathRoots {
+            program_data: None,
+            user_data: Some(temp.path()),
+        };
+        let log_path =
+            ensure_default_audit_storage(platform, AuditScope::UserProfile, &roots).unwrap();
+        assert_eq!(log_path, temp.path().join("rete").join("audit.log"));
+        assert_eq!(fs::read(&log_path).unwrap(), b"");
+        assert_eq!(
+            log_path
+                .parent()
+                .unwrap()
+                .metadata()
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        assert_eq!(
+            log_path.metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    // Windows system scope resolves under %ProgramData%\rete.
+    let temp = TempDir::new("default-programdata");
+    let roots = PathRoots {
+        program_data: Some(temp.path()),
+        user_data: None,
+    };
+    let system_log =
+        ensure_default_audit_storage(AuditPlatform::Windows, AuditScope::System, &roots).unwrap();
+    assert_eq!(system_log, temp.path().join("rete").join("audit.log"));
+    assert!(system_log.is_file());
 }

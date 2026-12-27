@@ -550,8 +550,6 @@ fn rete_db_override_without_migration_leaves_other_files_untouched() {
 
 #[test]
 fn cert_generation_uses_default_and_override_names() {
-    // Fresh certificate generation uses the new `rete,localhost` default SAN
-    // (or RETE_CERT_NAMES when set).
     let temp = TempDir::new("cert-san");
     let data = temp.path().join("data");
     let cert = data.join("cert.pem");
@@ -580,4 +578,139 @@ fn cert_generation_uses_default_and_override_names() {
     let _ = wait_for_log(&mut child, &log_path, "control code database");
     stop_server(child);
     assert!(names_cert.exists());
+}
+
+#[test]
+fn unprefixed_env_decoy_names_are_ignored() {
+    // Rete-only configuration: only RETE_* names are read. Invalid unprefixed
+    // decoys must not affect startup, paths, DB naming or log/max-size rules.
+    let temp = TempDir::new("decoy-env");
+    let data = temp.path().join("data");
+    let cert = data.join("cert.pem");
+    let key = data.join("key.pem");
+    let log_path = temp.path().join("server.log");
+    let decoy_cert = temp.path().join("decoy-cert.pem");
+    let decoy_key = temp.path().join("decoy-key.pem");
+    let decoy_db = temp.path().join("decoy-db.db");
+    let decoy_legacy = temp.path().join("decoy-legacy.db");
+
+    let mut command = base_server_command();
+    command
+        .env("RETE_CERT", &cert)
+        .env("RETE_KEY", &key)
+        .env("RETE_LISTEN", "127.0.0.1:0")
+        .env("CERT", &decoy_cert)
+        .env("KEY", &decoy_key)
+        .env("LISTEN", "not-a-socket-address")
+        .env("DB", &decoy_db)
+        .env("MAX_FILE_SIZE", "not-a-size")
+        .env("CERT_NAMES", "decoy.invalid")
+        .env("DB_MIGRATE_FROM", &decoy_legacy);
+    let mut child = spawn_logged(command, &log_path);
+    let _ = wait_for_log(&mut child, &log_path, "control code database");
+    stop_server(child);
+
+    assert!(cert.exists() && key.exists());
+    assert!(data.join("rete.db").exists());
+    assert!(!decoy_cert.exists());
+    assert!(!decoy_key.exists());
+    assert!(!decoy_db.exists());
+    assert!(!decoy_legacy.exists());
+    assert!(!temp.path().join("rete.db").exists());
+
+    // RETE_DB wins over an unprefixed DB decoy.
+    let custom = temp.path().join("custom").join("rete.db");
+    let other = temp.path().join("other").join("decoy.db");
+    let log_path2 = temp.path().join("server2.log");
+    let mut command = base_server_command();
+    command
+        .env("RETE_CERT", &cert)
+        .env("RETE_KEY", &key)
+        .env("RETE_LISTEN", "127.0.0.1:0")
+        .env("RETE_DB", &custom)
+        .env("DB", &other);
+    let mut child = spawn_logged(command, &log_path2);
+    let _ = wait_for_log(&mut child, &log_path2, "control code database");
+    stop_server(child);
+    assert!(custom.exists());
+    assert!(!other.exists());
+}
+
+#[test]
+fn rete_max_file_size_is_read_and_invalid_value_fails_closed() {
+    let temp = TempDir::new("max-file-size");
+    let data = temp.path().join("data");
+    let cert = data.join("cert.pem");
+
+    // Invalid RETE_MAX_FILE_SIZE fails before certificate generation; an
+    // unprefixed valid decoy does not rescue it.
+    let output = base_server_command()
+        .env("RETE_CERT", &cert)
+        .env("RETE_KEY", data.join("key.pem"))
+        .env("RETE_LISTEN", "127.0.0.1:0")
+        .env("RETE_MAX_FILE_SIZE", "not-a-size")
+        .env("MAX_FILE_SIZE", "50MiB")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("invalid RETE_MAX_FILE_SIZE"), "{stderr}");
+    assert!(!cert.exists());
+
+    // Valid RETE_MAX_FILE_SIZE is accepted and reported at startup.
+    let log_path = temp.path().join("server.log");
+    let mut command = base_server_command();
+    command
+        .env("RETE_CERT", &cert)
+        .env("RETE_KEY", data.join("key.pem"))
+        .env("RETE_LISTEN", "127.0.0.1:0")
+        .env("RETE_MAX_FILE_SIZE", "1MiB")
+        .env("MAX_FILE_SIZE", "not-a-size");
+    let mut child = spawn_logged(command, &log_path);
+    let log = wait_for_log(&mut child, &log_path, "clipboard files: up to");
+    stop_server(child);
+    assert!(log.contains("1.0 MiB"), "{log}");
+}
+
+#[test]
+fn migration_rollback_procedure_restores_source_and_retry_works() {
+    let temp = TempDir::new("rollback");
+    let data = temp.path().join("data");
+    let legacy = data.join("old.db");
+    let target = data.join("rete.db");
+    let backup = data.join("old.db.migrated-backup");
+    drop(seed_server_db(&legacy));
+
+    let first = run_cli(&legacy, &target);
+    assert!(
+        first.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert_server_db(&target);
+    assert_server_db(&backup);
+    assert!(!legacy.exists());
+
+    // Operator rollback (server/DB_MIGRATION.md): remove the published target
+    // and its sidecars, then move the backup back to the source path.
+    fs::write(data.join("rete.db-wal"), b"stale wal").unwrap();
+    fs::write(data.join("rete.db-shm"), b"stale shm").unwrap();
+    for suffix in ["", "-wal", "-shm"] {
+        fs::remove_file(data.join(format!("rete.db{suffix}"))).unwrap();
+    }
+    fs::rename(&backup, &legacy).unwrap();
+    assert_server_db(&legacy);
+    assert!(!target.exists());
+    assert!(!backup.exists());
+
+    // Starting from the restored source and migrating again succeeds.
+    let retry = run_cli(&legacy, &target);
+    assert!(
+        retry.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    assert_server_db(&target);
+    assert_server_db(&backup);
+    assert!(!legacy.exists());
 }

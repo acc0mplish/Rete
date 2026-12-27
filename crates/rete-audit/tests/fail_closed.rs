@@ -280,3 +280,30 @@ fn failure_guidance_covers_storage_full_permission_corrupt_and_lock() {
     assert_eq!(corrupt.failure_guidance().recovery, None);
     assert!(!corrupt.is_recoverable());
 }
+
+#[test]
+fn migration_conflict_fails_closed_for_risky_modules_only() {
+    let mut hook = FailClosedHook::new();
+    let mut sessions = RecordingSessions::default();
+    let conflict =
+        AuditError::MigrationConflict("legacy and destination audit storage both exist".to_owned());
+    assert!(!hook.observe_result(Err(conflict), &mut sessions));
+    assert_eq!(sessions.terminal_kills, 1);
+    assert_eq!(sessions.mic_releases, 1);
+    assert_eq!(sessions.files_session_ends, 1);
+    for module in FailClosedHook::risky_modules() {
+        assert_eq!(
+            hook.check_new_session(module),
+            Err(ReasonCode::AuditUnavailable),
+            "{module} must fail closed after a migration conflict"
+        );
+    }
+    assert_eq!(hook.check_new_session("ui.branding"), Ok(()));
+    assert_eq!(hook.check_new_session("clipboard.text-image"), Ok(()));
+
+    // Recovery guidance classifies migration conflicts as operator-resolved.
+    let guidance =
+        AuditError::Migration("destination verification failed".to_owned()).failure_guidance();
+    assert_eq!(guidance.kind, rete_audit::AuditFailureKind::Other);
+    assert_eq!(guidance.recovery, None);
+}
