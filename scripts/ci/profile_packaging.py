@@ -152,7 +152,10 @@ def find_cell(oracle: dict, cell_id: str) -> dict:
 def identity_snapshot(root: Path) -> dict:
     path = root / "client" / "build-identity.json"
     raw = path.read_bytes()
-    identity = json.loads(raw.decode("utf-8"))
+    # Normalize CRLF so manifests generated on Windows and verified on Linux
+    # hash the same base identity source.
+    normalized = raw.replace(b"\r\n", b"\n")
+    identity = json.loads(normalized.decode("utf-8"))
     required = (
         "product_name",
         "bundle_id",
@@ -171,7 +174,7 @@ def identity_snapshot(root: Path) -> dict:
     tauri = load_json(tauri_path)
     return {
         "path": "client/build-identity.json",
-        "sha256": hashlib.sha256(raw).hexdigest(),
+        "sha256": hashlib.sha256(normalized).hexdigest(),
         "product_name": identity["product_name"],
         "bundle_id": identity["bundle_id"],
         "application_id": identity["application_id"],
@@ -891,7 +894,7 @@ def resolve_stage_dir(manifest_path: Path, manifest: dict) -> Path | None:
     stage_path = manifest.get("package", {}).get("stage_path")
     if not stage_path:
         return None
-    path = Path(stage_path)
+    path = Path(str(stage_path).replace("\\", "/"))
     if not path.is_absolute():
         path = (manifest_path.parent / path).resolve()
     return path

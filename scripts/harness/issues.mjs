@@ -10,6 +10,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { realpathSync } from "node:fs";
 
 export const LIST = "scripts/harness/issues.json";
 export const ISSUE_DOC = /^docs\/prd\/M\d+-issues\.md$/;
@@ -246,7 +247,7 @@ export function canonical(raw) {
   return s.replace(/(?<=\d)([A-Z])$/, (c) => c.toLowerCase());
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
     process.exitCode = main(process.argv.slice(2));
   } catch (e) {

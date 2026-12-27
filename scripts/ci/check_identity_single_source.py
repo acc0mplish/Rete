@@ -543,6 +543,12 @@ ALLOWLIST: tuple[AllowlistEntry, ...] = FROZEN_WIRE_ENTRIES + (
         reason="Identity checker tests use temp fixtures",
     ),
     AllowlistEntry(
+        "harness-test-fixture",
+        "test-fixture",
+        "scripts/harness/harness.test.mjs",
+        reason="Harness self-test rename fixtures reference base identity literals",
+    ),
+    AllowlistEntry(
         "generated-build-identity",
         "generated",
         "client/src-tauri/gen/*",

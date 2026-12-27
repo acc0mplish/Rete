@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Claude Code PreToolUse 훅: 작업 폴더(.lanes/<ID>)에서 그 이슈의 쓰기 범위를 벗어난 편집을 막는다.
 // 셸로 고친 파일은 여기서 보지 못하지만 ready와 merge가 같은 범위로 다시 검사한다.
-import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { git } from "./checks.mjs";
 import { LIST } from "./issues.mjs";
 import { mayTouch, together } from "./scopes.mjs";
@@ -12,7 +12,10 @@ const deny = (reason) => console.log(JSON.stringify({ hookSpecificOutput: { hook
 try {
   const input = JSON.parse(readFileSync(0, "utf8"));
   const target = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
-  const path = target && resolve(input.cwd ?? ".", target).replaceAll("\\", "/");
+  const real = (p) => {
+    try { return realpathSync(p); } catch { try { return join(realpathSync(dirname(p)), basename(p)); } catch { return p; } }
+  };
+  const path = target && real(resolve(input.cwd ?? ".", target)).replaceAll("\\", "/");
   const hit = path?.match(/^(.*)\/\.lanes\/([^/]+)\/(.+)$/);
   if (hit) {
     const [, root, id, file] = hit;
