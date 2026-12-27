@@ -1,0 +1,107 @@
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { fail, isDeviceId } from './validation.mjs'
+
+const states = ['normal', 'delayed', 'long-unreported', 'never-reported', 'pending']
+const queryKeys = new Set(['q', 'site', 'group', 'os', 'status', 'sort', 'direction', 'cursor', 'limit'])
+const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
+const cursorLifetime = 5 * 60_000
+
+function parseQuery(params) {
+  const seen = new Set()
+  for (const [key] of params) {
+    if (!queryKeys.has(key) || seen.has(key)) fail(400, 'invalid-query')
+    seen.add(key)
+  }
+
+  const q = params.get('q') ?? ''
+  const site = params.get('site')
+  const group = params.get('group')
+  const os = params.get('os')
+  const status = params.get('status')
+  const sort = params.get('sort') ?? 'name'
+  const direction = params.get('direction') ?? 'asc'
+  const cursor = params.get('cursor')
+  const limit = params.get('limit') ?? '50'
+  if (q.length > 256 || site === '' ||
+      (group !== null && !isDeviceId(group)) ||
+      (os !== null && !['windows', 'macos', 'linux', 'unknown'].includes(os)) ||
+      (status !== null && !states.includes(status)) ||
+      !['name', 'lastReportAt', 'version'].includes(sort) ||
+      !['asc', 'desc'].includes(direction) ||
+      !/^(?:[1-9][0-9]?|100)$/.test(limit)) {
+    fail(400, 'invalid-query')
+  }
+  return { q: q.trim().toLowerCase(), site, group, os, status, sort, direction, limit: Number(limit), cursor }
+}
+
+function binaryCompare(left, right) {
+  if (left < right) return -1
+  if (left > right) return 1
+  return 0
+}
+
+function compareRows(left, right, { sort, direction }) {
+  if (sort === 'lastReportAt' && (left.lastReportAt === null) !== (right.lastReportAt === null)) {
+    return left.lastReportAt === null ? 1 : -1
+  }
+  if (sort === 'version' && (left.os === 'unknown') !== (right.os === 'unknown')) {
+    return left.os === 'unknown' ? 1 : -1
+  }
+  const compare = sort === 'lastReportAt' ? binaryCompare : collator.compare
+  const order = compare(left[sort], right[sort])
+  return order * (direction === 'asc' ? 1 : -1) || binaryCompare(left.id, right.id)
+}
+
+export function createPageReader(rows) {
+  const key = randomBytes(32)
+  const sign = payload => createHmac('sha256', key).update(payload).digest()
+
+  function readCursor(cursor, binding, now) {
+    if (cursor.length > 512 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(cursor)) {
+      fail(400, 'cursor-expired')
+    }
+    const [payload, signature] = cursor.split('.')
+    const expected = sign(payload)
+    const received = Buffer.from(signature, 'base64url')
+    if (!timingSafeEqual(expected, received) || received.toString('base64url') !== signature) {
+      fail(400, 'cursor-expired')
+    }
+    const [savedBinding, asOf, offset, snapshot] = JSON.parse(Buffer.from(payload, 'base64url'))
+    const timestamp = Date.parse(asOf)
+    if (savedBinding !== binding || timestamp > now || now - timestamp > cursorLifetime) {
+      fail(400, 'cursor-expired')
+    }
+    return { asOf, offset, snapshot }
+  }
+
+  return ({ revision, allowed }, params) => {
+    const { cursor, ...query } = parseQuery(params)
+    const now = Date.now()
+    const binding = createHash('sha256').update(JSON.stringify([revision, query])).digest('hex')
+    const previous = cursor === null ? null : readCursor(cursor, binding, now)
+    const asOf = previous?.asOf ?? new Date(now).toISOString()
+    const offset = previous?.offset ?? 0
+    const scoped = rows(allowed, asOf).filter(row =>
+      (query.site === null || row.site.id === query.site) &&
+      query.group === null &&
+      (query.os === null || row.os === query.os) &&
+      (query.q === '' || [row.name, row.id, row.version].some(value => value.toLowerCase().includes(query.q))),
+    ).sort((left, right) => compareRows(left, right, query))
+
+    const snapshot = createHash('sha256').update(JSON.stringify(scoped)).digest('hex')
+    if (previous && previous.snapshot !== snapshot) fail(400, 'cursor-expired')
+    const counts = Object.fromEntries(states.map(state => [state, 0]))
+    for (const row of scoped) counts[row.reportState]++
+    const matching = query.status === null ? scoped : scoped.filter(row => row.reportState === query.status)
+    const end = offset + query.limit
+    let nextCursor = null
+    if (end < matching.length) {
+      const payload = Buffer.from(JSON.stringify([binding, asOf, end, snapshot])).toString('base64url')
+      nextCursor = `${payload}.${sign(payload).toString('base64url')}`
+    }
+    return {
+      asOf, scopeRevision: revision, collection: [], counts, planned: 0,
+      total: matching.length, items: matching.slice(offset, end), nextCursor,
+    }
+  }
+}

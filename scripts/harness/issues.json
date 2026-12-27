@@ -1868,7 +1868,8 @@
               "integration/management/registry.test.mjs",
               "integration/management/registry/"
             ]
-          }
+          },
+          "done": true
         },
         "c": {
           "title": "TLS 관리 및 보고 API",

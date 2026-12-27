@@ -1,0 +1,205 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
+import { createPageReader } from './registry/page.mjs'
+import { fail, isDeviceId, validateReport } from './registry/validation.mjs'
+
+const osOptions = [
+  { id: 'windows', label: 'Windows' },
+  { id: 'macos', label: 'macOS' },
+  { id: 'linux', label: 'Linux' },
+  { id: 'unknown', label: '미보고' },
+]
+
+function transaction(db, operation) {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const result = operation()
+    db.exec('COMMIT')
+    return result
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+}
+
+function reconcile(db, config) {
+  transaction(db, () => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS organization (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        id TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS installation (
+        id TEXT PRIMARY KEY,
+        generation INTEGER NOT NULL,
+        fingerprint TEXT NOT NULL UNIQUE,
+        active INTEGER NOT NULL CHECK (active IN (0, 1)),
+        sequence INTEGER NOT NULL DEFAULT 0,
+        os TEXT,
+        version TEXT,
+        received_at TEXT
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS used_certificate (
+        fingerprint TEXT PRIMARY KEY
+      ) STRICT;
+    `)
+    db.prepare('INSERT OR IGNORE INTO organization VALUES (1, ?)').run(config.organization.id)
+    if (db.prepare('SELECT id FROM organization').get().id !== config.organization.id) {
+      fail(400, 'organization-mismatch')
+    }
+
+    const approved = new Set()
+    const find = db.prepare('SELECT * FROM installation WHERE id = ?')
+    const used = db.prepare('SELECT 1 FROM used_certificate WHERE fingerprint = ?')
+    const saveCertificate = db.prepare('INSERT INTO used_certificate VALUES (?)')
+    const bind = db.prepare(`
+      INSERT INTO installation (id, generation, fingerprint, active) VALUES (?, ?, ?, 1)
+      ON CONFLICT(id) DO UPDATE SET generation = excluded.generation,
+        fingerprint = excluded.fingerprint, active = 1, sequence = 0,
+        os = NULL, version = NULL, received_at = NULL
+    `)
+    for (const device of config.devices) {
+      const { id, generation, fingerprint } = device
+      if (!isDeviceId(id) || !Number.isSafeInteger(generation) || generation < 1 ||
+          typeof fingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(fingerprint) ||
+          approved.has(id)) {
+        fail(400, 'invalid-device-binding')
+      }
+      approved.add(id)
+      const previous = find.get(id)
+      if (previous?.generation === generation && previous.fingerprint === fingerprint && previous.active) {
+        continue
+      }
+      if ((previous && generation <= previous.generation) || used.get(fingerprint)) {
+        fail(400, 'invalid-device-binding')
+      }
+      saveCertificate.run(fingerprint)
+      bind.run(id, generation, fingerprint)
+    }
+    const retire = db.prepare('UPDATE installation SET active = 0 WHERE id = ?')
+    for (const { id } of db.prepare('SELECT id FROM installation WHERE active = 1').all()) {
+      if (!approved.has(id)) retire.run(id)
+    }
+  })
+}
+
+function deviceRow(device, site, saved, asOf) {
+  const age = Date.parse(asOf) - Date.parse(saved.received_at)
+  let reportState = 'never-reported'
+  if (saved.received_at !== null) {
+    if (age <= 180_000) reportState = 'normal'
+    else if (age <= 900_000) reportState = 'delayed'
+    else reportState = 'long-unreported'
+  }
+  return {
+    id: device.id,
+    name: device.name,
+    alias: null,
+    site: { id: site.id, label: site.label },
+    group: null,
+    owner: null,
+    os: saved.os ?? 'unknown',
+    version: saved.version ?? '미보고',
+    lastReportAt: saved.received_at,
+    reportState,
+  }
+}
+
+export function createRegistry(config) {
+  const devices = new Map(config.devices.map(device => [device.id, { ...device }]))
+  const sites = new Map(config.sites.map(site => [site.id, { id: site.id, label: site.label }]))
+  const members = new Map(config.members.map(member => [member.id, { ...member, sites: [...member.sites] }]))
+  const organization = { id: config.organization.id, label: config.organization.label }
+  const syncedAt = new Date().toISOString()
+  const startup = randomBytes(32).toString('hex')
+  const db = new DatabaseSync(config.db)
+  try {
+    reconcile(db, config)
+    const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
+    const active = db.prepare('SELECT * FROM installation WHERE active = 1')
+    const updateReport = db.prepare(`
+      UPDATE installation SET sequence = ?, os = ?, version = ?, received_at = ? WHERE id = ?
+    `)
+
+    function scope(member) {
+      if (!member) fail(401, 'unauthenticated')
+      const configured = members.get(member.id)
+      if (!configured || configured.issuer !== member.issuer || configured.subject !== member.subject) {
+        fail(403, 'no-membership')
+      }
+      const admin = configured.role === 'admin'
+      const allowed = new Set(admin ? sites.keys() : configured.sites)
+      const revision = createHash('sha256').update(JSON.stringify([
+        startup, organization.id, configured.id, configured.issuer, configured.subject,
+        configured.role, [...allowed].sort(),
+      ])).digest('hex')
+      return { configured, admin, allowed, revision }
+    }
+
+    function rows(allowed, asOf) {
+      return active.all().flatMap(saved => {
+        const device = devices.get(saved.id)
+        if (!device || !allowed.has(device.site)) return []
+        return [deviceRow(device, sites.get(device.site), saved, asOf)]
+      })
+    }
+    const readPage = createPageReader(rows)
+
+    return {
+      me(member) {
+        const { configured, admin, allowed, revision } = scope(member)
+        return {
+          organization: { ...organization },
+          principal: { id: configured.id, label: configured.label, role: configured.role },
+          permissions: { clients: true, organization: admin },
+          scopeRevision: revision,
+          scope: {
+            sites: [...allowed].map(id => ({ ...sites.get(id) })),
+            groups: [],
+            os: osOptions.map(option => ({ ...option })),
+          },
+          syncedAt,
+        }
+      },
+      list(member, params) {
+        return readPage(scope(member), params)
+      },
+      detail(member, id) {
+        const { allowed, revision } = scope(member)
+        const approved = devices.get(id)
+        const saved = approved && allowed.has(approved.site) ? findActive.get(id) : null
+        if (!saved) fail(404, 'not-found')
+        const missing = () => ({ kind: 'missing', reason: 'not-collected', observedAt: null })
+        return {
+          scopeRevision: revision,
+          device: {
+            ...deviceRow(approved, sites.get(approved.site), saved, new Date().toISOString()),
+            collectionOutage: null,
+            profile: missing(),
+            capabilities: [],
+            lastError: missing(),
+            history: missing(),
+          },
+        }
+      },
+      report(fingerprint, body) {
+        validateReport(body)
+        return transaction(db, () => {
+          const saved = devices.has(body.id) ? findActive.get(body.id) : null
+          if (!saved || saved.generation !== body.generation || saved.fingerprint !== fingerprint) {
+            fail(403, 'forbidden')
+          }
+          if (body.sequence <= saved.sequence) fail(409, 'invalid-sequence')
+          updateReport.run(body.sequence, body.os, body.version, new Date().toISOString(), body.id)
+          return { accepted: true }
+        })
+      },
+      close() {
+        db.close()
+      },
+    }
+  } catch (error) {
+    db.close()
+    throw error
+  }
+}
