@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { REPORT_STATES, REPORT_STATE_LABELS, registeredTotal } from "./contracts.ts";
+import { OS_LABELS, REPORT_STATES, REPORT_STATE_LABELS, registeredTotal } from "./contracts.ts";
 import type {
-  ClientFilters, ClientPage, DeviceRow, InventoryError, ManagementHomeProps, Os, ScopeOptions,
+  ClientFilters, ClientPage, DeviceRow, InventoryError, ManagementHomeProps, ScopeOptions,
 } from "./contracts.ts";
 import "./list.css";
 
@@ -10,7 +10,6 @@ const timestamps = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul", month: "2-digit", day: "2-digit", hour: "2-digit",
   minute: "2-digit", hourCycle: "h23",
 });
-const osNames: Record<Os, string> = { windows: "Windows", macos: "macOS", linux: "Linux" };
 
 const sortLabels: Record<ClientFilters["sort"]["by"], string> = {
   name: "기기명", version: "설치 버전", lastReportAt: "마지막 보고",
@@ -175,7 +174,7 @@ function DeviceTable({ data, filters, selection, activeDeviceId, onOpenDevice, o
               {row.site.label}{row.group && ` / ${row.group.label}`}
               <span className="rm-list-secondary">{row.owner ?? "담당자 미배정"}</span>
             </td>
-            <td className="rm-list-wide rm-list-os">{osNames[row.os]}</td>
+            <td className="rm-list-wide rm-list-os">{OS_LABELS[row.os]}</td>
             <td className="rm-list-wide rm-list-version">{row.version}</td>
             <td className="rm-list-time"><ReportTime value={row.lastReportAt} /></td>
           </tr>
@@ -273,7 +272,7 @@ function ClientList(props: ManagementHomeProps) {
             onFiltersChange({ ...filters, os: os?.id ?? null });
           }}>
             <option value="">모든 OS</option>
-            {scope.os.map(os => <option key={os.id} value={os.id}>{os.label}</option>)}
+            {scope.os.map(os => <option key={os.id} value={os.id}>{os.id === "unknown" ? OS_LABELS.unknown : os.label}</option>)}
           </select>
           {filtering && !resetInMessage && <button type="button" onClick={resetFilters}>조건 초기화</button>}
         </div>

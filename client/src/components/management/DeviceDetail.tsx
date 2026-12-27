@@ -1,13 +1,7 @@
 import type { ReactNode } from "react";
-import { REPORT_STATE_LABELS } from "./contracts.ts";
-import type { DeviceDetailProps, InventoryError, Observation, Os } from "./contracts.ts";
+import { OS_LABELS, REPORT_STATE_LABELS } from "./contracts.ts";
+import type { DeviceDetailProps, InventoryError, Observation } from "./contracts.ts";
 import "./detail.css";
-
-const osLabels: Record<Os, string> = {
-  windows: "Windows",
-  macos: "macOS",
-  linux: "Linux",
-};
 
 const missingLabels: Record<Extract<Observation<unknown>, { kind: "missing" }>["reason"], string> = {
   "not-collected": "미수집",
@@ -113,7 +107,7 @@ export function DeviceDetail({ id, detail, layout, onClose, onRetry, onRegisterH
                   {REPORT_STATE_LABELS[device.reportState]}
                 </span></dd>
                 <dt>마지막 보고</dt><dd><Timestamp value={device.lastReportAt} /></dd>
-                <dt>운영체제</dt><dd>{osLabels[device.os]}</dd>
+                <dt>운영체제</dt><dd>{OS_LABELS[device.os]}</dd>
                 <dt>설치 버전</dt><dd>{device.version}</dd>
                 <dt>프로필</dt>
                 <dd><ObservationValue observation={device.profile} render={value => value} /></dd>

@@ -1891,7 +1891,8 @@
               "client/management/",
               "client/src/components/management/"
             ]
-          }
+          },
+          "done": true
         },
         "e": {
           "title": "설치본 상태 보고 도구",

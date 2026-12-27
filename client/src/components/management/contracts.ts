@@ -7,6 +7,13 @@ export const REPORT_STATES = [
 ] as const;
 export type ReportState = (typeof REPORT_STATES)[number];
 export type Os = "windows" | "macos" | "linux";
+export type DeviceOs = Os | "unknown";
+export const OS_LABELS: Readonly<Record<DeviceOs, string>> = {
+  windows: "Windows",
+  macos: "macOS",
+  linux: "Linux",
+  unknown: "미보고",
+};
 export type DeviceId = string;
 export type ScopeRevision = string;
 
@@ -48,7 +55,7 @@ export interface GroupOption extends Option {
 export interface ScopeOptions {
   readonly sites: readonly Option[];
   readonly groups: readonly GroupOption[];
-  readonly os: readonly Option<Os>[];
+  readonly os: readonly Option<DeviceOs>[];
 }
 
 export interface ManagementSession {
@@ -67,7 +74,7 @@ export interface DeviceRow {
   readonly site: Option;
   readonly group: GroupOption | null;
   readonly owner: string | null;
-  readonly os: Os;
+  readonly os: DeviceOs;
   readonly version: string;
   readonly lastReportAt: string | null;
   readonly reportState: ReportState;
@@ -108,7 +115,7 @@ export interface ClientFilters {
   readonly q: string;
   readonly site: string | null;
   readonly group: string | null;
-  readonly os: Os | null;
+  readonly os: DeviceOs | null;
   readonly status: ReportState | null;
   readonly sort: {
     readonly by: "name" | "lastReportAt" | "version";
@@ -184,9 +191,12 @@ export interface InventoryScenario {
   readonly delayMs: number;
 }
 
-export interface InventoryRequest {
-  readonly scenario: InventoryScenario;
+export interface LiveInventoryRequest {
   readonly signal?: AbortSignal;
+}
+
+export interface InventoryRequest extends LiveInventoryRequest {
+  readonly scenario: InventoryScenario;
 }
 
 export interface ScopedInventoryRequest extends InventoryRequest {
@@ -194,10 +204,10 @@ export interface ScopedInventoryRequest extends InventoryRequest {
   readonly scopeRevision: ScopeRevision;
 }
 
-export interface Inventory {
-  getSession(request: InventoryRequest): Promise<InventoryResult<ManagementSession>>;
-  listClients(query: ClientQuery, request: ScopedInventoryRequest): Promise<InventoryResult<ClientPage>>;
-  getDevice(id: DeviceId, request: ScopedInventoryRequest): Promise<InventoryResult<{
+export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
+  getSession(request: Request): Promise<InventoryResult<ManagementSession>>;
+  listClients(query: ClientQuery, request: Request & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<ClientPage>>;
+  getDevice(id: DeviceId, request: Request & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<{
     readonly scopeRevision: ScopeRevision;
     readonly device: DeviceRecord;
   }>>;

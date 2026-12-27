@@ -3,19 +3,23 @@ import type { ReactNode } from "react";
 import { DEFAULT_PAGE_SIZE } from "./contracts.ts";
 import type {
   ClientFilters, ClientPage, DeviceId, DeviceRecord, Inventory, InventoryError, InventoryResult,
-  InventoryScenario, LoadState, LoginState, ManagementSession, ScopedInventoryRequest,
+  InventoryScenario, LiveInventoryRequest, LoadState, LoginState, ManagementSession, ScopeRevision,
 } from "./contracts.ts";
 import { DeviceDetail } from "./DeviceDetail.tsx";
 import { LoginView } from "./LoginView.tsx";
 import { ManagementHome } from "./ManagementHome.tsx";
 import { OrganizationView } from "./OrganizationView.tsx";
+import { useLoad } from "./useLoad.ts";
 import "./klic.css";
 import "./shell.css";
+
+declare const __RETE_MANAGEMENT_PREVIEW__: boolean;
+// Preview entry points do not set the live build's compile-time flag.
+const previewControls = typeof __RETE_MANAGEMENT_PREVIEW__ === "undefined" || __RETE_MANAGEMENT_PREVIEW__;
 
 const CLIENTS = "#/manage/clients";
 const ORGANIZATION = "#/manage/organization";
 const LOGIN = "#/manage/login";
-const UNAVAILABLE: InventoryError = { status: 503, code: "unavailable" };
 const FORBIDDEN: InventoryError = { status: 403, code: "forbidden" };
 const LOADING = { kind: "loading" } as const;
 const FIRST_PAGE: readonly (string | null)[] = [null];
@@ -68,80 +72,45 @@ function useRoute() {
   return { route, go };
 }
 
-function useLoad<T>(
-  key: string,
-  run: ((signal: AbortSignal) => Promise<InventoryResult<T>>) | null,
-  paused = false,
-): LoadState<T> {
-  const [entry, setEntry] = useState<{
-    key: string;
-    run: typeof run;
-    state: LoadState<T>;
-  } | null>(null);
-  useLayoutEffect(() => {
-    if (paused) return;
-    if (!run) {
-      setEntry(null);
-      return;
-    }
-    const controller = new AbortController();
-    setEntry(previous => previous?.key === key && previous.state.kind === "ready"
-      ? { key, run, state: { ...previous.state, refreshing: true } }
-      : { key, run, state: LOADING });
-    void (async () => {
-      let result: InventoryResult<T>;
-      try {
-        result = await run(controller.signal);
-      } catch {
-        result = { ok: false, error: UNAVAILABLE };
-      }
-      if (controller.signal.aborted) return;
-      setEntry({
-        key,
-        run,
-        state: result.ok
-          ? { kind: "ready", data: result.data, refreshing: false }
-          : { kind: "error", error: result.error },
-      });
-    })();
-    return () => controller.abort();
-  }, [key, run, paused]);
-  if (!run || entry?.key !== key) return LOADING;
-  if (entry.run !== run || paused) {
-    return entry.state.kind === "ready" ? { ...entry.state, refreshing: true } : LOADING;
-  }
-  return entry.state;
-}
-
-interface ManagementShellProps {
-  readonly inventory: Inventory;
-  readonly scenario: InventoryScenario;
-  readonly scenarioControls?: ReactNode;
+interface ShellActions {
   readonly onSignIn: () => void;
   readonly onLogout: () => void;
 }
 
+type LiveInventory = Inventory<LiveInventoryRequest>;
+
+type ManagementShellProps = ShellActions & (
+  | { inventory: Inventory; scenario: InventoryScenario; scenarioControls?: ReactNode; blocked?: never }
+  | { inventory: LiveInventory; scenario?: undefined; scenarioControls?: never; blocked?: LoginState }
+);
+
 export function ManagementShell(props: ManagementShellProps) {
   const navigation = useRoute();
-  const previousIdentity = useRef(props.scenario);
+  const { inventory, scenario } = props;
+  const boundInventory = useMemo<LiveInventory>(() => scenario === undefined ? inventory : {
+    getSession: request => inventory.getSession({ ...request, scenario }),
+    listClients: (query, request) => inventory.listClients(query, { ...request, scenario }),
+    getDevice: (id, request) => inventory.getDevice(id, { ...request, scenario }),
+  }, [inventory, scenario]);
+  const identity = scenario ? JSON.stringify([scenario.session, scenario.scope, scenario.scopeRevision]) : "";
+  const previousIdentity = useRef(identity);
   useLayoutEffect(() => {
-    const previous = previousIdentity.current;
-    previousIdentity.current = props.scenario;
-    if ((previous.session !== props.scenario.session || previous.scope !== props.scenario.scope ||
-      previous.scopeRevision !== props.scenario.scopeRevision) &&
-      navigation.route.startsWith(CLIENTS + "/")) navigation.go(CLIENTS, true);
-  }, [props.scenario, navigation.route, navigation.go]);
-  return (
-    <ConsoleSession
-      {...props}
-      {...navigation}
-    />
-  );
+    if (previousIdentity.current !== identity && navigation.route.startsWith(CLIENTS + "/")) {
+      navigation.go(CLIENTS, true);
+    }
+    previousIdentity.current = identity;
+  }, [identity, navigation.route, navigation.go]);
+  return <ConsoleSession {...props} {...navigation} inventory={boundInventory} identity={identity} />;
 }
 
 function ConsoleSession({
-  inventory, scenario, scenarioControls, onSignIn, onLogout, route, go,
-}: ManagementShellProps & ReturnType<typeof useRoute>) {
+  inventory, identity, scenarioControls, blocked, onSignIn, onLogout, route, go,
+}: ShellActions & ReturnType<typeof useRoute> & {
+  inventory: LiveInventory;
+  identity: string;
+  scenarioControls?: ReactNode;
+  blocked?: LoginState;
+}) {
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [contact, setContact] = useState(false);
   const [accessError, setAccessError] = useState<InventoryError | null>(null);
@@ -157,18 +126,17 @@ function ConsoleSession({
       if (document.visibilityState === "visible") refresh();
     };
     const interval = window.setInterval(refreshWhenVisible, 60_000);
-    document.addEventListener("visibilitychange", refreshWhenVisible);
+    if (identity) document.addEventListener("visibilitychange", refreshWhenVisible);
     return () => {
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
-  }, [refresh]);
+  }, [identity, refresh]);
 
   const getSession = useCallback((signal: AbortSignal) => {
     void refreshVersion;
-    return inventory.getSession({ scenario, signal });
-  }, [inventory, scenario, refreshVersion]);
-  const identity = JSON.stringify([scenario.session, scenario.scope, scenario.scopeRevision]);
+    return inventory.getSession({ signal });
+  }, [inventory, refreshVersion]);
   const previousIdentity = useRef(identity);
   useLayoutEffect(() => {
     if (previousIdentity.current !== identity) {
@@ -177,7 +145,7 @@ function ConsoleSession({
       setContact(false);
     }
   }, [identity]);
-  const session = useLoad(identity, getSession);
+  const session = useLoad(identity, blocked || accessError ? null : getSession);
   const error = (previousIdentity.current === identity ? accessError : null) ?? (session.kind === "error" ? session.error : null);
   useLayoutEffect(() => {
     if (error?.status === 401 && route !== LOGIN) {
@@ -188,11 +156,11 @@ function ConsoleSession({
       intendedRoute.current = null;
     }
   }, [error, session.kind, route, go]);
-  const loginState: LoginState = error?.status === 401 ? { kind: "signed-out" }
+  const loginState: LoginState = blocked ?? (error?.status === 401 ? { kind: "signed-out" }
     : error?.code === "no-membership" ? { kind: "no-membership" }
     : error?.status === 403 ? { kind: "forbidden" }
     : error ? { kind: "error", error }
-    : { kind: "checking" };
+    : { kind: "checking" });
   const account = !error && session.kind === "ready" ? session.data : null;
   const previousScope = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -209,7 +177,8 @@ function ConsoleSession({
     onLogout();
   };
   const login = (state: LoginState) => <>
-    <LoginView state={state} onSignIn={onSignIn} onRetry={refresh} onContactAdmin={() => setContact(true)} />
+    <LoginView state={state} onSignIn={onSignIn} onRetry={blocked ? onLogout : refresh}
+      onContactAdmin={() => setContact(true)} />
     {contact && <p className="rete-ms-contact" role="status">소속 조직 관리자에게 콘솔 접근 권한을 요청하세요.</p>}
   </>;
 
@@ -244,18 +213,18 @@ function ConsoleSession({
             </div>
             <div className="rete-ms-actions">
               {account && <time dateTime={account.syncedAt}>갱신 {formatSyncedAt.format(new Date(account.syncedAt))} KST</time>}
-              {scenarioControls && <>
+              {previewControls && scenarioControls && <>
                 <span className="rete-ms-badge">시험 데이터</span>
                 <button type="button" data-testid="scenarios" aria-expanded={showScenarios}
                   aria-controls="rete-ms-scenarios" onClick={() => setShowScenarios(open => !open)}>
                   시나리오 <span aria-hidden="true">{showScenarios ? "▴" : "▾"}</span>
                 </button>
               </>}
-              <button type="button" data-testid="refresh" onClick={refresh}><Icon type="refresh" />새로고침</button>
+              <button type="button" data-testid="refresh" onClick={blocked ? onLogout : refresh}><Icon type="refresh" />새로고침</button>
               {account && <button type="button" data-testid="logout" onClick={logout}>로그아웃</button>}
             </div>
           </div>
-          {scenarioControls && <section id="rete-ms-scenarios" className="rete-ms-scenarios"
+          {previewControls && scenarioControls && <section id="rete-ms-scenarios" className="rete-ms-scenarios"
             aria-label="시험 시나리오" hidden={!showScenarios}>{scenarioControls}</section>}
         </header>
         <main className="rete-ms-main" aria-label="조직 관리">
@@ -267,7 +236,7 @@ function ConsoleSession({
             : account.permissions.clients
               ? <ClientWorkspace key={JSON.stringify([identity, account.organization.id, account.principal.id, account.scopeRevision])}
                 account={account} inventory={inventory}
-                scenario={scenario} route={route} go={go}
+                route={route} go={go}
                 checking={session.kind !== "ready" || session.refreshing}
                 onAccessError={setAccessError} />
               : login({ kind: "forbidden" })}
@@ -278,11 +247,10 @@ function ConsoleSession({
 }
 
 function ClientWorkspace({
-  account, inventory, scenario, route, go, checking, onAccessError,
+  account, inventory, route, go, checking, onAccessError,
 }: ReturnType<typeof useRoute> & {
   account: ManagementSession;
-  inventory: Inventory;
-  scenario: InventoryScenario;
+  inventory: LiveInventory;
   checking: boolean;
   onAccessError: (error: InventoryError) => void;
 }) {
@@ -301,9 +269,9 @@ function ClientWorkspace({
   const pageKey = JSON.stringify([filters, cursor]);
   // Keep identity and filters out of history. Each mounted list page owns its own token.
   const pageToken = useMemo(() => crypto.getRandomValues(new Uint32Array(4)).join("-"), [pageKey]);
-  const scoped = useCallback((signal: AbortSignal): ScopedInventoryRequest => ({
-    scenario, scopeRevision: account.scopeRevision, signal,
-  }), [scenario, account.scopeRevision]);
+  const scoped = useCallback((signal: AbortSignal): { scopeRevision: ScopeRevision; signal: AbortSignal } => ({
+    scopeRevision: account.scopeRevision, signal,
+  }), [account.scopeRevision]);
   const listClients = useCallback((signal: AbortSignal) => {
     void pageVersion;
     return inventory.listClients({ ...filters, cursor, limit: DEFAULT_PAGE_SIZE }, scoped(signal));
