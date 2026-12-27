@@ -16,6 +16,7 @@ untracked 파일)만 대상으로 한다. 작업 트리에서 삭제된 추적 �
 남아 있어도 제외하고, `.gitignore` 생성 산출물(예: `client/src/lib/riv_web.wasm`)은 untracked여도
 제외하므로 깨끗한 체크아웃과 CI에서 동일하게 동작한다.
 """
+import importlib.util
 import json
 from fnmatch import fnmatchcase
 import re
@@ -1247,6 +1248,16 @@ def render(ex, own, by_module, n_files, rules, manifest_stats, path_info):
     return "\n".join(o).rstrip() + "\n"
 
 
+def optional_registration_errors():
+    checker = ROOT / "crates" / "rete-module" / "scripts" / "check_optional_registration.py"
+    if not checker.is_file():
+        return ["optional registration checker missing: crates/rete-module/scripts/check_optional_registration.py"]
+    spec = importlib.util.spec_from_file_location("check_optional_registration", checker)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.check_root(ROOT)
+
+
 def main():
     ex = extract()
     own = build_owner_maps()
@@ -1258,6 +1269,7 @@ def main():
     manifest_stats = check_manifests(
         modules, ex, expected_owners, provisional_table, provisional_declarer
     )
+    errors.extend(optional_registration_errors())
     by_module, n_files, rules = paths()
 
     base_text = render(ex, own, by_module, n_files, rules, manifest_stats, None)
@@ -1297,6 +1309,7 @@ def main():
         )
     )
     print("시드 동결 선언 가능: role_code_paths 파일시스템 실재 대조 PASS")
+    print("optional registration: 20 existing Optional modules x 11 facets, missing 0, duplicate 0")
     return 0
 
 

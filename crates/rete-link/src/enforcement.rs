@@ -621,6 +621,21 @@ pub trait SnapshotAuditSink: Send + Sync {
     /// Records one snapshot exception audit event.
     fn record(&self, record: SnapshotAuditRecord) -> Result<(), SnapshotAuditError>;
 
+    /// Records one local module enable/disable audit event.
+    ///
+    /// PRD-3 event values 4 (`module_enabled`) and 5 (`module_disabled`) are
+    /// local events with an empty summary and zero peer/session identifiers.
+    /// The default implementation is a no-op for test sinks that only model
+    /// snapshot exceptions.
+    fn record_module_toggle(
+        &self,
+        _module: &str,
+        _enabled: bool,
+        _now: Timestamp,
+    ) -> Result<(), SnapshotAuditError> {
+        Ok(())
+    }
+
     /// Verifies durable audit storage can accept a new risky module session.
     ///
     /// Mirrors `rete_audit::FailClosedHook::check_new_session`: risky

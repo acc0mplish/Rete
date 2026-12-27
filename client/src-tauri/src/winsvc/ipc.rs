@@ -420,8 +420,13 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) -> Option<FromAgen
             }
         }
         ToAgent::SetPlayRemoteSound { on } => {
-            let r = tokio::task::spawn_blocking(move || crate::config::save_play_remote_sound(on))
-                .await;
+            let gate = agent.gate.clone();
+            let r = tokio::task::spawn_blocking(move || {
+                crate::config::save_play_remote_sound(on)?;
+                let _ = gate.set_module_enabled("media.audio", on);
+                Ok::<(), anyhow::Error>(())
+            })
+            .await;
             match r {
                 Ok(Ok(())) => debug!(on, "remote sound preference saved"),
                 Ok(Err(e)) => warn!("can't save the remote sound preference: {e:#}"),

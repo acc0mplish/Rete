@@ -1224,10 +1224,20 @@ async fn set_play_remote_sound(state: tauri::State<'_, AppState>, on: bool) -> R
     if state.service_mode {
         return state.send_to_service(winsvc::ipc::ToAgent::SetPlayRemoteSound { on });
     }
-    tauri::async_runtime::spawn_blocking(move || config::save_play_remote_sound(on))
-        .await
-        .map_err(Problem::failed)?
-        .map_err(|e| Problem::failed(format!("{e:#}")))
+    let gate = match &state.services.lock().unwrap().host {
+        Some(Hosting::InProcess(host)) => Some(host.gate().clone()),
+        _ => None,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        config::save_play_remote_sound(on)?;
+        if let Some(gate) = gate {
+            let _ = gate.set_module_enabled("media.audio", on);
+        }
+        Ok::<(), anyhow::Error>(())
+    })
+    .await
+    .map_err(Problem::failed)?
+    .map_err(|e| Problem::failed(format!("{e:#}")))
 }
 
 #[cfg(not(feature = "profile-agent"))]

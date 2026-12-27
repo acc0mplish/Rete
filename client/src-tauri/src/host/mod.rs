@@ -35,6 +35,7 @@ pub(crate) mod gamepad;
 pub mod gate;
 pub(crate) mod lifecycle;
 pub mod m1;
+pub(crate) mod optional_runtime;
 #[cfg(not(feature = "profile-agent"))]
 mod input;
 #[cfg(all(target_os = "macos", not(feature = "profile-agent")))]

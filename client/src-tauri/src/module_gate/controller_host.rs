@@ -37,6 +37,9 @@ impl DesktopGate {
     pub fn new_pairing_code(&self) {}
     pub fn forget_paired(&self) {}
     pub fn set_view_only(&self, _on: bool) {}
+    pub fn set_module_enabled(&self, _module: &str, _on: bool) -> bool {
+        false
+    }
 }
 
 impl HostService {

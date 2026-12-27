@@ -17,6 +17,8 @@
 //! * [`pending`]: Pending approval lifecycle state machine.
 //! * [`reason`]: closed reason-code set contract.
 //! * [`constraints`]: constraint type and merge-algebra contract.
+//! * [`optional`]: existing Optional 20 registration, completeness and
+//!   runtime-toggle config mapping contract (M2-02).
 //! * [`audit`]: audit event type contract.
 //! * [`identity`]: identity schema, registration-proof verification, group
 //!   membership, pinning/revocation/clone decisions and server authentication.
@@ -44,6 +46,7 @@ pub mod entitlement;
 pub mod identity;
 pub mod lifecycle;
 pub mod manifest;
+pub mod optional;
 pub mod pending;
 pub mod pilot;
 pub mod policy;

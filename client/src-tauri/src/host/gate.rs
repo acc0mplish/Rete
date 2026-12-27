@@ -31,6 +31,7 @@ use super::m1::{
     ApprovalOutcomeIntake, GrantExpiryReport, HostM1, HostM1Error, PolicyBundleIntake,
     PolicyBundleReceipt, SessionCleanupReport,
 };
+use super::optional_runtime::OptionalRuntime;
 use crate::config;
 use crate::status::StatusHub;
 
@@ -64,6 +65,7 @@ pub struct DesktopGate {
     hub: StatusHub,
     enforcement: Arc<EnforcementHub>,
     lifecycle: Arc<LifecycleDispatcher>,
+    optional_runtime: Arc<OptionalRuntime>,
     m1: Arc<HostM1>,
     #[cfg(test)]
     _test_ledger_dir: Option<TestLedgerDir>,
@@ -208,6 +210,11 @@ impl DesktopGate {
         let state = pairing.state();
         info!(key = %hex(identity.public()), paired = state.paired.len(), "host identity loaded");
         publish(&hub, &state);
+        let optional_runtime = Arc::new(OptionalRuntime::from_config(
+            Some(enforcement.clone()),
+            lifecycle.clone(),
+            enforcement.audit_sink(),
+        ));
         Self {
             identity,
             pairing,
@@ -219,6 +226,7 @@ impl DesktopGate {
             )),
             lifecycle,
             enforcement,
+            optional_runtime,
             #[cfg(test)]
             _test_ledger_dir: None,
         }
@@ -227,6 +235,21 @@ impl DesktopGate {
     /// Host-facing M1 policy/approval enforcement handle shared by sessions.
     pub fn m1(&self) -> &Arc<HostM1> {
         &self.m1
+    }
+
+    /// Toggles one existing Optional module at runtime and records the
+    /// enable/disable audit event. Returns whether the state changed.
+    pub fn set_module_enabled(&self, module: &str, on: bool) -> bool {
+        match self
+            .optional_runtime
+            .set_enabled(module, on, rete_link::enforcement::unix_now())
+        {
+            Ok(changed) => changed,
+            Err(error) => {
+                warn!(module, on, "optional module runtime toggle failed: {error}");
+                false
+            }
+        }
     }
 
     /// Host intake hook: receives and verifies one frozen policy bundle.
@@ -469,10 +492,24 @@ impl Gate for DesktopGate {
     /// cannot override local false); otherwise the verified M1 decision applies.
     fn module_decision(&self, session_id: u64, module: &str) -> Decision {
         if module == "terminal" && super::terminal::supported() && !super::terminal::allowed() {
-            Decision::deny(ReasonCode::PolicyDenied)
-        } else {
-            self.m1.module_decision(session_id, module)
+            return Decision::deny(ReasonCode::PolicyDenied);
         }
+        if module == "display.privacy"
+            && self
+                .hub
+                .borrow()
+                .host
+                .privacy_settings
+                .as_ref()
+                .and_then(|settings| settings.policy)
+                .is_some_and(|policy| policy == config::PrivacyPolicy::Disabled)
+        {
+            return Decision::deny(ReasonCode::DisabledLocal);
+        }
+        if let Some(decision) = self.optional_runtime.decision_override(module) {
+            return decision;
+        }
+        self.m1.module_decision(session_id, module)
     }
 
     fn extension(&self) -> bool {

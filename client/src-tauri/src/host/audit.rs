@@ -259,6 +259,29 @@ impl SnapshotAuditSink for HostAuditSink {
         result
     }
 
+    fn record_module_toggle(
+        &self,
+        module: &str,
+        enabled: bool,
+        now: rete_module::constraints::Timestamp,
+    ) -> Result<(), SnapshotAuditError> {
+        let result = (|| {
+            let log = self.log()?;
+            let event = if enabled {
+                rete_audit::AuditEventValue::ModuleEnabled
+            } else {
+                rete_audit::AuditEventValue::ModuleDisabled
+            };
+            log.append_local_event(now, event, module, None)
+                .map(|_| ())
+                .map_err(|error| {
+                    SnapshotAuditError::new(format!("host audit append failed: {error}"))
+                })
+        })();
+        self.observe(result.is_ok());
+        result
+    }
+
     fn check_new_session(&self, module: &str) -> Result<(), SnapshotAuditError> {
         if !is_risky(module) {
             return Ok(());
