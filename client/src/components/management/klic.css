@@ -1,0 +1,257 @@
+/* KLIC Original · data / flat / light · release 2879c5f5217f0f69
+ * https://design.klic.co.kr
+ * References from tokens.light.json. Primitive literals from the first light block in theme.css.
+ */
+.rete-ms {
+  /* Primitive */
+  --klic-primitive-color-blue-050: #eaf0fb;
+  --klic-primitive-color-blue-royal: #2641b9;
+  --klic-primitive-color-chart-contrast-series-1: #183d73;
+  --klic-primitive-color-chart-contrast-series-2: #7b91b4;
+  --klic-primitive-color-chart-contrast-series-3: #2c60ab;
+  --klic-primitive-color-chart-contrast-series-4: #aabbd2;
+  --klic-primitive-color-chart-contrast-series-5: #4c6b94;
+  --klic-primitive-color-chart-contrast-series-6: #d3dce9;
+  --klic-primitive-color-danger-050: #fff0f0;
+  --klic-primitive-color-danger-700: #b13c43;
+  --klic-primitive-color-palette-navy-accent: #1e4c8a;
+  --klic-primitive-color-palette-navy-active: #13325b;
+  --klic-primitive-color-palette-navy-hover: #183e71;
+  --klic-primitive-color-theme-klic-light-control-border: #7e8fa7;
+  --klic-primitive-color-theme-klic-light-line: #dfe5ee;
+  --klic-primitive-color-theme-klic-light-muted: #52657b;
+  --klic-primitive-color-theme-klic-light-on-secondary: #ffffff;
+  --klic-primitive-color-theme-klic-light-panel: #ffffff;
+  --klic-primitive-color-theme-klic-light-secondary: #2641b9;
+  --klic-primitive-color-theme-klic-light-secondary-surface: #eaf0fb;
+  --klic-primitive-color-theme-klic-light-selected: #eaf0fb;
+  --klic-primitive-color-theme-klic-light-soft: #f5f7fb;
+  --klic-primitive-color-theme-klic-light-surface: #fbfcfe;
+  --klic-primitive-color-theme-klic-light-text: #132c46;
+  --klic-primitive-color-warning-050: #fff4dd;
+  --klic-primitive-color-warning-800: #835600;
+  --klic-primitive-color-white: #ffffff;
+
+  --klic-primitive-dimension-custom-content-width-1200: 75rem;
+  --klic-primitive-dimension-custom-control-a-compact: 1.75rem;
+  --klic-primitive-dimension-custom-radius-4: 0.25rem;
+  --klic-primitive-dimension-custom-spacing-compact: 0.875rem;
+  --klic-primitive-dimension-custom-type-body-100: 1rem;
+  --klic-primitive-dimension-custom-type-label-100: 0.75rem;
+  --klic-primitive-dimension-identity-data-section: 1.375rem;
+  --klic-primitive-dimension-identity-data-title: 1.875rem;
+  --klic-primitive-dimension-panel-width-default: 32rem;
+  --klic-primitive-dimension-panel-width-wide: 44rem;
+  --klic-primitive-dimension-step-2: 0.5rem;
+  --klic-primitive-dimension-step-4: 1rem;
+  --klic-primitive-dimension-step-6: 1.5rem;
+  --klic-primitive-dimension-step-7: 1.75rem;
+  --klic-primitive-dimension-step-9: 2.25rem;
+
+  --klic-primitive-font-family-pretendard: KlicPretendard;
+
+  --klic-primitive-font-weight-semibold: 600;
+
+  /* Brand */
+  --klic-brand-chart-series-1: var(--klic-primitive-color-chart-contrast-series-1);
+  --klic-brand-chart-series-2: var(--klic-primitive-color-chart-contrast-series-2);
+  --klic-brand-chart-series-3: var(--klic-primitive-color-chart-contrast-series-3);
+  --klic-brand-chart-series-4: var(--klic-primitive-color-chart-contrast-series-4);
+  --klic-brand-chart-series-5: var(--klic-primitive-color-chart-contrast-series-5);
+  --klic-brand-chart-series-6: var(--klic-primitive-color-chart-contrast-series-6);
+
+  --klic-brand-color-accent: var(--klic-primitive-color-palette-navy-accent);
+  --klic-brand-color-accent-active: var(--klic-primitive-color-palette-navy-active);
+  --klic-brand-color-accent-hover: var(--klic-primitive-color-palette-navy-hover);
+  --klic-brand-color-border: var(--klic-primitive-color-theme-klic-light-line);
+  --klic-brand-color-control-border: var(--klic-primitive-color-theme-klic-light-control-border);
+  --klic-brand-color-danger: var(--klic-primitive-color-danger-700);
+  --klic-brand-color-danger-surface: var(--klic-primitive-color-danger-050);
+  --klic-brand-color-focus: var(--klic-primitive-color-palette-navy-accent);
+  --klic-brand-color-identity: var(--klic-primitive-color-blue-royal);
+  --klic-brand-color-muted: var(--klic-primitive-color-theme-klic-light-muted);
+  --klic-brand-color-navigation: var(--klic-primitive-color-blue-royal);
+  --klic-brand-color-on-accent: var(--klic-primitive-color-white);
+  --klic-brand-color-on-secondary: var(--klic-primitive-color-theme-klic-light-on-secondary);
+  --klic-brand-color-panel: var(--klic-primitive-color-theme-klic-light-panel);
+  --klic-brand-color-secondary: var(--klic-primitive-color-theme-klic-light-secondary);
+  --klic-brand-color-secondary-surface: var(--klic-primitive-color-theme-klic-light-secondary-surface);
+  --klic-brand-color-showcase-accent: var(--klic-primitive-color-palette-navy-accent);
+  --klic-brand-color-showcase-border: var(--klic-primitive-color-theme-klic-light-line);
+  --klic-brand-color-showcase-canvas: var(--klic-primitive-color-theme-klic-light-surface);
+  --klic-brand-color-showcase-ink: var(--klic-primitive-color-theme-klic-light-text);
+  --klic-brand-color-showcase-muted: var(--klic-primitive-color-theme-klic-light-muted);
+  --klic-brand-color-showcase-night: var(--klic-primitive-color-theme-klic-light-text);
+  --klic-brand-color-showcase-surface: var(--klic-primitive-color-theme-klic-light-soft);
+  --klic-brand-color-success: var(--klic-primitive-color-palette-navy-hover);
+  --klic-brand-color-success-surface: var(--klic-primitive-color-blue-050);
+  --klic-brand-color-surface: var(--klic-primitive-color-theme-klic-light-surface);
+  --klic-brand-color-surface-selected: var(--klic-primitive-color-theme-klic-light-selected);
+  --klic-brand-color-surface-soft: var(--klic-primitive-color-theme-klic-light-soft);
+  --klic-brand-color-text: var(--klic-primitive-color-theme-klic-light-text);
+  --klic-brand-color-warning: var(--klic-primitive-color-warning-800);
+  --klic-brand-color-warning-surface: var(--klic-primitive-color-warning-050);
+
+  --klic-brand-dimension-content-width-wide: var(--klic-primitive-dimension-custom-content-width-1200);
+  --klic-brand-dimension-control-height-lg: var(--klic-primitive-dimension-step-9);
+  --klic-brand-dimension-control-height-md: var(--klic-primitive-dimension-custom-control-a-compact);
+  --klic-brand-dimension-control-height-sm: var(--klic-primitive-dimension-step-7);
+  --klic-brand-dimension-panel-width-default: var(--klic-primitive-dimension-panel-width-default);
+  --klic-brand-dimension-panel-width-wide: var(--klic-primitive-dimension-panel-width-wide);
+
+  --klic-brand-icon-size-md: var(--klic-primitive-dimension-step-4);
+
+  --klic-brand-radius-md: var(--klic-primitive-dimension-custom-radius-4);
+
+  --klic-brand-spacing-md: var(--klic-primitive-dimension-custom-spacing-compact);
+  --klic-brand-spacing-section: var(--klic-primitive-dimension-step-6);
+  --klic-brand-spacing-sm: var(--klic-primitive-dimension-step-2);
+
+  --klic-brand-typography-family-body: var(--klic-primitive-font-family-pretendard);
+  --klic-brand-typography-family-heading: var(--klic-primitive-font-family-pretendard);
+  --klic-brand-typography-scale-body-font-size: var(--klic-primitive-dimension-custom-type-body-100);
+  --klic-brand-typography-scale-label-font-size: var(--klic-primitive-dimension-custom-type-label-100);
+  --klic-brand-typography-scale-section-font-size: var(--klic-primitive-dimension-identity-data-section);
+  --klic-brand-typography-scale-title-font-size: var(--klic-primitive-dimension-identity-data-title);
+  --klic-brand-typography-weight-heading: var(--klic-primitive-font-weight-semibold);
+
+  /* Semantic */
+  --klic-semantic-chart-series-1: var(--klic-brand-chart-series-1);
+  --klic-semantic-chart-series-2: var(--klic-brand-chart-series-2);
+  --klic-semantic-chart-series-3: var(--klic-brand-chart-series-3);
+  --klic-semantic-chart-series-4: var(--klic-brand-chart-series-4);
+  --klic-semantic-chart-series-5: var(--klic-brand-chart-series-5);
+  --klic-semantic-chart-series-6: var(--klic-brand-chart-series-6);
+
+  --klic-semantic-color-accent: var(--klic-brand-color-accent);
+  --klic-semantic-color-accent-active: var(--klic-brand-color-accent-active);
+  --klic-semantic-color-accent-hover: var(--klic-brand-color-accent-hover);
+  --klic-semantic-color-border: var(--klic-brand-color-border);
+  --klic-semantic-color-control-border: var(--klic-brand-color-control-border);
+  --klic-semantic-color-danger: var(--klic-brand-color-danger);
+  --klic-semantic-color-danger-surface: var(--klic-brand-color-danger-surface);
+  --klic-semantic-color-focus: var(--klic-brand-color-focus);
+  --klic-semantic-color-identity: var(--klic-brand-color-identity);
+  --klic-semantic-color-muted: var(--klic-brand-color-muted);
+  --klic-semantic-color-navigation: var(--klic-brand-color-navigation);
+  --klic-semantic-color-on-accent: var(--klic-brand-color-on-accent);
+  --klic-semantic-color-on-secondary: var(--klic-brand-color-on-secondary);
+  --klic-semantic-color-panel: var(--klic-brand-color-panel);
+  --klic-semantic-color-secondary: var(--klic-brand-color-secondary);
+  --klic-semantic-color-secondary-surface: var(--klic-brand-color-secondary-surface);
+  --klic-semantic-color-showcase-accent: var(--klic-brand-color-showcase-accent);
+  --klic-semantic-color-showcase-border: var(--klic-brand-color-showcase-border);
+  --klic-semantic-color-showcase-canvas: var(--klic-brand-color-showcase-canvas);
+  --klic-semantic-color-showcase-ink: var(--klic-brand-color-showcase-ink);
+  --klic-semantic-color-showcase-muted: var(--klic-brand-color-showcase-muted);
+  --klic-semantic-color-showcase-night: var(--klic-brand-color-showcase-night);
+  --klic-semantic-color-showcase-surface: var(--klic-brand-color-showcase-surface);
+  --klic-semantic-color-success: var(--klic-brand-color-success);
+  --klic-semantic-color-success-surface: var(--klic-brand-color-success-surface);
+  --klic-semantic-color-surface: var(--klic-brand-color-surface);
+  --klic-semantic-color-surface-selected: var(--klic-brand-color-surface-selected);
+  --klic-semantic-color-surface-soft: var(--klic-brand-color-surface-soft);
+  --klic-semantic-color-text: var(--klic-brand-color-text);
+  --klic-semantic-color-warning: var(--klic-brand-color-warning);
+  --klic-semantic-color-warning-surface: var(--klic-brand-color-warning-surface);
+
+  --klic-semantic-radius-container-default: var(--klic-brand-radius-md);
+
+  --klic-semantic-size-action-default: var(--klic-brand-dimension-control-height-md);
+  --klic-semantic-size-action-lg: var(--klic-brand-dimension-control-height-lg);
+  --klic-semantic-size-action-sm: var(--klic-brand-dimension-control-height-sm);
+  --klic-semantic-size-icon-default: var(--klic-brand-icon-size-md);
+  --klic-semantic-size-input-default: var(--klic-brand-dimension-control-height-md);
+  --klic-semantic-size-layout-content-max: var(--klic-brand-dimension-content-width-wide);
+  --klic-semantic-size-panel-width-default: var(--klic-brand-dimension-panel-width-default);
+  --klic-semantic-size-panel-width-wide: var(--klic-brand-dimension-panel-width-wide);
+
+  --klic-semantic-space-container-default: var(--klic-brand-spacing-md);
+  --klic-semantic-space-field-internal: var(--klic-brand-spacing-sm);
+  --klic-semantic-space-layout-section: var(--klic-brand-spacing-section);
+
+  --klic-semantic-typography-body-font-family: var(--klic-brand-typography-family-body);
+  --klic-semantic-typography-body-font-size: var(--klic-brand-typography-scale-body-font-size);
+  --klic-semantic-typography-heading-font-family: var(--klic-brand-typography-family-heading);
+  --klic-semantic-typography-heading-font-weight: var(--klic-brand-typography-weight-heading);
+  --klic-semantic-typography-label-font-size: var(--klic-brand-typography-scale-label-font-size);
+  --klic-semantic-typography-section-font-size: var(--klic-brand-typography-scale-section-font-size);
+  --klic-semantic-typography-title-font-size: var(--klic-brand-typography-scale-title-font-size);
+
+  /* Component */
+  --klic-component-block-chart-series-1: var(--klic-semantic-chart-series-1);
+  --klic-component-block-chart-series-2: var(--klic-semantic-chart-series-2);
+  --klic-component-block-chart-series-3: var(--klic-semantic-chart-series-3);
+  --klic-component-block-chart-series-4: var(--klic-semantic-chart-series-4);
+  --klic-component-block-chart-series-5: var(--klic-semantic-chart-series-5);
+  --klic-component-block-chart-series-6: var(--klic-semantic-chart-series-6);
+  --klic-component-block-color-accent: var(--klic-semantic-color-accent);
+  --klic-component-block-color-accent-hover: var(--klic-semantic-color-accent-hover);
+  --klic-component-block-color-border: var(--klic-semantic-color-border);
+  --klic-component-block-color-control-border: var(--klic-semantic-color-control-border);
+  --klic-component-block-color-danger: var(--klic-semantic-color-danger);
+  --klic-component-block-color-danger-surface: var(--klic-semantic-color-danger-surface);
+  --klic-component-block-color-muted: var(--klic-semantic-color-muted);
+  --klic-component-block-color-on-accent: var(--klic-semantic-color-on-accent);
+  --klic-component-block-color-on-secondary: var(--klic-semantic-color-on-secondary);
+  --klic-component-block-color-panel: var(--klic-semantic-color-panel);
+  --klic-component-block-color-secondary: var(--klic-semantic-color-secondary);
+  --klic-component-block-color-secondary-surface: var(--klic-semantic-color-secondary-surface);
+  --klic-component-block-color-selected: var(--klic-semantic-color-surface-selected);
+  --klic-component-block-color-soft: var(--klic-semantic-color-surface-soft);
+  --klic-component-block-color-success: var(--klic-semantic-color-success);
+  --klic-component-block-color-success-surface: var(--klic-semantic-color-success-surface);
+  --klic-component-block-color-surface: var(--klic-semantic-color-surface);
+  --klic-component-block-color-text: var(--klic-semantic-color-text);
+  --klic-component-block-color-warning: var(--klic-semantic-color-warning);
+  --klic-component-block-color-warning-surface: var(--klic-semantic-color-warning-surface);
+  --klic-component-block-container-padding: var(--klic-semantic-space-container-default);
+  --klic-component-block-content-max-width: var(--klic-semantic-size-layout-content-max);
+  --klic-component-block-control-height: var(--klic-semantic-size-action-default);
+  --klic-component-block-icon-size: var(--klic-semantic-size-icon-default);
+  --klic-component-block-right-panel-width-default: var(--klic-semantic-size-panel-width-default);
+  --klic-component-block-right-panel-width-wide: var(--klic-semantic-size-panel-width-wide);
+  --klic-component-block-section-gap: var(--klic-semantic-space-layout-section);
+  --klic-component-block-surface-radius: var(--klic-semantic-radius-container-default);
+  --klic-component-block-typography-body-font-size: var(--klic-semantic-typography-body-font-size);
+  --klic-component-block-typography-label-font-size: var(--klic-semantic-typography-label-font-size);
+
+  --klic-component-button-background-active: var(--klic-semantic-color-accent-active);
+  --klic-component-button-background-default: var(--klic-semantic-color-accent);
+  --klic-component-button-background-hover: var(--klic-semantic-color-accent-hover);
+  --klic-component-button-icon-size: var(--klic-semantic-size-icon-default);
+  --klic-component-button-size-default-height: var(--klic-semantic-size-action-default);
+  --klic-component-button-size-lg-height: var(--klic-semantic-size-action-lg);
+  --klic-component-button-size-sm-height: var(--klic-semantic-size-action-sm);
+
+  --klic-component-card-background-default: var(--klic-semantic-color-panel);
+  --klic-component-card-radius-default: var(--klic-semantic-radius-container-default);
+  --klic-component-card-spacing-default: var(--klic-semantic-space-container-default);
+
+  --klic-component-field-spacing-internal: var(--klic-semantic-space-field-internal);
+
+  --klic-component-heading-font-family: var(--klic-semantic-typography-heading-font-family);
+  --klic-component-heading-font-weight: var(--klic-semantic-typography-heading-font-weight);
+  --klic-component-heading-section-font-size: var(--klic-semantic-typography-section-font-size);
+  --klic-component-heading-title-font-size: var(--klic-semantic-typography-title-font-size);
+
+  --klic-component-input-border-default: var(--klic-semantic-color-control-border);
+  --klic-component-input-size-default-height: var(--klic-semantic-size-input-default);
+
+  --klic-component-interaction-focus-color: var(--klic-semantic-color-focus);
+
+  --klic-component-navigation-color-selected: var(--klic-semantic-color-navigation);
+
+  --klic-component-showcase-color-accent: var(--klic-semantic-color-showcase-accent);
+  --klic-component-showcase-color-border: var(--klic-semantic-color-showcase-border);
+  --klic-component-showcase-color-canvas: var(--klic-semantic-color-showcase-canvas);
+  --klic-component-showcase-color-ink: var(--klic-semantic-color-showcase-ink);
+  --klic-component-showcase-color-muted: var(--klic-semantic-color-showcase-muted);
+  --klic-component-showcase-color-night: var(--klic-semantic-color-showcase-night);
+  --klic-component-showcase-color-surface: var(--klic-semantic-color-showcase-surface);
+
+  --klic-component-text-body-font-family: var(--klic-semantic-typography-body-font-family);
+  --klic-component-text-body-font-size: var(--klic-semantic-typography-body-font-size);
+
+  --klic-component-wordmark-color: var(--klic-semantic-color-identity);
+}

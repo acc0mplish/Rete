@@ -1,23 +1,6 @@
 /* 조직 콘솔 로그인 상태 화면. 모든 선택자는 .rete-login 아래로 한정한다. */
 
 .rete-login {
-  --rl-backdrop: #f5f7fa;
-  --rl-surface: #ffffff;
-  --rl-rule: #e1e6ee;
-  --rl-rule-strong: #cdd5e1;
-  --rl-ink: #17243b;
-  --rl-muted: #596982;
-  --rl-accent: #245fe6;
-  --rl-accent-hover: #1c4fc7;
-  --rl-accent-soft: #eaf0fd;
-  --rl-accent-ink: #1b47ad;
-  --rl-warn-soft: #fff4e5;
-  --rl-warn-ink: #9a4d06;
-  --rl-danger-soft: #fdecea;
-  --rl-danger-ink: #b32d22;
-  --rl-neutral-soft: #eef1f6;
-  --rl-focus: #245fe6;
-
   box-sizing: border-box;
   min-height: 100vh;
   min-height: 100dvh;
@@ -25,12 +8,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 40px 24px;
-  background: var(--rl-backdrop);
-  color: var(--rl-ink);
-  font-family: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic",
-    "Noto Sans KR", system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-size: 14px;
+  padding: calc(var(--klic-component-field-spacing-internal) * 5) calc(var(--klic-component-field-spacing-internal) * 3);
+  background: var(--klic-component-block-color-surface);
+  color: var(--klic-component-block-color-text);
+  font-family: var(--klic-component-text-body-font-family), "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+  font-size: calc(var(--klic-component-text-body-font-size) * 7 / 8);
   line-height: 1.5;
   text-align: left;
   -webkit-font-smoothing: antialiased;
@@ -45,48 +27,48 @@
 .rete-login__panel {
   width: 100%;
   max-width: 432px;
-  padding: 28px 32px 24px;
-  background: var(--rl-surface);
-  border: 1px solid var(--rl-rule);
-  border-radius: 8px;
-  box-shadow: 0 1px 2px rgba(23, 36, 59, 0.04), 0 10px 28px rgba(23, 36, 59, 0.06);
+  padding: calc(var(--klic-component-card-spacing-default) * 2) calc(var(--klic-component-field-spacing-internal) * 4) calc(var(--klic-component-field-spacing-internal) * 3);
+  background: var(--klic-component-card-background-default);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  box-shadow: 0 calc(var(--klic-component-field-spacing-internal) * 5 / 4) calc(var(--klic-component-card-spacing-default) * 2) color-mix(in srgb, var(--klic-component-block-color-text) 6%, transparent);
 }
 
 /* 브랜드 */
 .rete-login__brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding-bottom: 20px;
-  border-bottom: 1px solid var(--rl-rule);
+  gap: calc(var(--klic-component-field-spacing-internal) * 5 / 4);
+  padding-bottom: calc(var(--klic-component-field-spacing-internal) * 5 / 2);
+  border-bottom: 1px solid var(--klic-component-block-color-border);
 }
 
 .rete-login__mark {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  background: var(--rl-accent);
-  color: #ffffff;
+  width: var(--klic-component-button-size-lg-height);
+  height: var(--klic-component-button-size-lg-height);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-button-background-default);
+  color: var(--klic-component-block-color-on-accent);
   flex: none;
 }
 
 .rete-login__wordmark {
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--rl-ink);
+  font-family: var(--klic-component-heading-font-family), "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+  font-size: var(--klic-component-heading-section-font-size);
+  font-weight: var(--klic-component-heading-font-weight);
+  color: var(--klic-component-wordmark-color);
 }
 
 .rete-login__tag {
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: var(--rl-accent-soft);
-  color: var(--rl-accent-ink);
-  font-size: 12px;
-  font-weight: 600;
+  padding: calc(var(--klic-component-field-spacing-internal) / 4) var(--klic-component-field-spacing-internal);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-selected);
+  color: var(--klic-component-block-color-accent);
+  font-size: var(--klic-component-block-typography-label-font-size);
+  font-weight: var(--klic-component-heading-font-weight);
   line-height: 1.5;
   white-space: nowrap;
 }
@@ -96,68 +78,68 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  padding-top: 24px;
+  padding-top: calc(var(--klic-component-field-spacing-internal) * 3);
 }
 
 .rete-login__icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 8px;
-  margin-bottom: 14px;
+  width: calc(var(--klic-component-button-size-lg-height) + var(--klic-component-field-spacing-internal));
+  height: calc(var(--klic-component-button-size-lg-height) + var(--klic-component-field-spacing-internal));
+  border-radius: var(--klic-component-card-radius-default);
+  margin-bottom: var(--klic-component-card-spacing-default);
   flex: none;
 }
 
 .rete-login__icon--neutral {
-  background: var(--rl-neutral-soft);
-  color: var(--rl-muted);
+  background: var(--klic-component-block-color-soft);
+  color: var(--klic-component-block-color-muted);
 }
 
 .rete-login__icon--info {
-  background: var(--rl-accent-soft);
-  color: var(--rl-accent);
+  background: var(--klic-component-block-color-selected);
+  color: var(--klic-component-block-color-accent);
 }
 
 .rete-login__icon--warn {
-  background: var(--rl-warn-soft);
-  color: var(--rl-warn-ink);
+  background: var(--klic-component-block-color-warning-surface);
+  color: var(--klic-component-block-color-warning);
 }
 
 .rete-login__icon--danger {
-  background: var(--rl-danger-soft);
-  color: var(--rl-danger-ink);
+  background: var(--klic-component-block-color-danger-surface);
+  color: var(--klic-component-block-color-danger);
 }
 
 .rete-login__title {
   margin: 0;
-  font-size: 20px;
-  font-weight: 700;
+  font-family: var(--klic-component-heading-font-family), "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+  font-size: var(--klic-component-heading-section-font-size);
+  font-weight: var(--klic-component-heading-font-weight);
   line-height: 1.35;
-  letter-spacing: -0.015em;
-  color: var(--rl-ink);
+  color: var(--klic-component-block-color-text);
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
 
 .rete-login__desc {
-  margin: 8px 0 0;
-  font-size: 14px;
+  margin: var(--klic-component-field-spacing-internal) 0 0;
+  font-size: calc(var(--klic-component-text-body-font-size) * 7 / 8);
   line-height: 1.65;
-  color: var(--rl-muted);
+  color: var(--klic-component-block-color-muted);
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
 
 .rete-login__ref {
-  margin: 10px 0 0;
-  padding: 5px 10px;
-  border-radius: 4px;
-  background: #f3f5f9;
-  border: 1px solid var(--rl-rule);
-  color: var(--rl-muted);
-  font-size: 12px;
+  margin: calc(var(--klic-component-field-spacing-internal) * 5 / 4) 0 0;
+  padding: calc(var(--klic-component-field-spacing-internal) * 5 / 8) calc(var(--klic-component-field-spacing-internal) * 5 / 4);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-soft);
+  border: 1px solid var(--klic-component-block-color-border);
+  color: var(--klic-component-block-color-muted);
+  font-size: var(--klic-component-block-typography-label-font-size);
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
@@ -168,9 +150,9 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 8px;
+  gap: var(--klic-component-field-spacing-internal);
   width: 100%;
-  margin-top: 22px;
+  margin-top: calc(var(--klic-component-field-spacing-internal) * 11 / 4);
 }
 
 .rete-login__button {
@@ -179,13 +161,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 42px;
-  padding: 9px 18px;
-  border-radius: 8px;
+  min-height: calc(var(--klic-component-button-size-lg-height) + var(--klic-component-field-spacing-internal) / 2);
+  padding: calc(var(--klic-component-field-spacing-internal) * 9 / 8) calc(var(--klic-component-field-spacing-internal) * 9 / 4);
+  border-radius: var(--klic-component-card-radius-default);
   border: 1px solid transparent;
   font: inherit;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: calc(var(--klic-component-text-body-font-size) * 7 / 8);
+  font-weight: var(--klic-component-heading-font-weight);
   line-height: 1.3;
   cursor: pointer;
   text-align: center;
@@ -195,55 +177,55 @@
 }
 
 .rete-login__button--primary {
-  background: var(--rl-accent);
-  border-color: var(--rl-accent);
-  color: #ffffff;
+  background: var(--klic-component-button-background-default);
+  border-color: var(--klic-component-button-background-default);
+  color: var(--klic-component-block-color-on-accent);
 }
 
 .rete-login__button--primary:hover {
-  background: var(--rl-accent-hover);
-  border-color: var(--rl-accent-hover);
+  background: var(--klic-component-button-background-hover);
+  border-color: var(--klic-component-button-background-hover);
 }
 
 .rete-login__button--primary:active {
-  background: #1843a8;
-  border-color: #1843a8;
+  background: var(--klic-component-button-background-active);
+  border-color: var(--klic-component-button-background-active);
 }
 
 .rete-login__button--secondary {
-  background: var(--rl-surface);
-  border-color: var(--rl-rule-strong);
-  color: var(--rl-ink);
+  background: var(--klic-component-card-background-default);
+  border-color: var(--klic-component-input-border-default);
+  color: var(--klic-component-block-color-text);
 }
 
 .rete-login__button--secondary:hover {
-  background: #f3f6fb;
-  border-color: #b7c2d3;
+  background: var(--klic-component-block-color-soft);
+  border-color: var(--klic-component-block-color-accent);
 }
 
 .rete-login__button--secondary:active {
-  background: #e9eef6;
+  background: var(--klic-component-block-color-selected);
 }
 
 .rete-login__button--quiet {
   background: transparent;
   border-color: transparent;
-  color: var(--rl-accent-ink);
-  min-height: 38px;
-  padding: 7px 14px;
+  color: var(--klic-component-block-color-accent);
+  min-height: var(--klic-component-button-size-lg-height);
+  padding: calc(var(--klic-component-field-spacing-internal) * 7 / 8) var(--klic-component-card-spacing-default);
 }
 
 .rete-login__button--quiet:hover {
-  background: var(--rl-accent-soft);
+  background: var(--klic-component-block-color-soft);
 }
 
 .rete-login__button--quiet:active {
-  background: #dce7fb;
+  background: var(--klic-component-block-color-selected);
 }
 
 .rete-login__button:focus-visible {
-  outline: 2px solid var(--rl-focus);
-  outline-offset: 2px;
+  outline: calc(var(--klic-component-field-spacing-internal) / 4) solid var(--klic-component-interaction-focus-color);
+  outline-offset: calc(var(--klic-component-field-spacing-internal) / 4);
 }
 
 .rete-login__button:focus:not(:focus-visible) {
@@ -252,13 +234,13 @@
 
 /* 보조 안내 */
 .rete-login__note {
-  margin: 20px 0 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: #f7f9fc;
-  border: 1px solid var(--rl-rule);
-  color: var(--rl-muted);
-  font-size: 13px;
+  margin: calc(var(--klic-component-field-spacing-internal) * 5 / 2) 0 0;
+  padding: calc(var(--klic-component-field-spacing-internal) * 5 / 4) calc(var(--klic-component-field-spacing-internal) * 3 / 2);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-soft);
+  border: 1px solid var(--klic-component-block-color-border);
+  color: var(--klic-component-block-color-muted);
+  font-size: var(--klic-component-block-typography-label-font-size);
   line-height: 1.6;
   word-break: keep-all;
   overflow-wrap: anywhere;
@@ -268,12 +250,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 6px;
-  margin-top: 24px;
-  padding-top: 16px;
-  border-top: 1px solid var(--rl-rule);
-  color: var(--rl-muted);
-  font-size: 12px;
+  gap: calc(var(--klic-component-field-spacing-internal) / 2) calc(var(--klic-component-field-spacing-internal) * 3 / 4);
+  margin-top: calc(var(--klic-component-field-spacing-internal) * 3);
+  padding-top: calc(var(--klic-component-field-spacing-internal) * 2);
+  border-top: 1px solid var(--klic-component-block-color-border);
+  color: var(--klic-component-block-color-muted);
+  font-size: var(--klic-component-block-typography-label-font-size);
   line-height: 1.5;
 }
 
@@ -293,21 +275,17 @@
 @media (max-width: 420px) {
   .rete-login {
     align-items: flex-start;
-    padding: 24px 16px;
+    padding: calc(var(--klic-component-field-spacing-internal) * 3) calc(var(--klic-component-field-spacing-internal) * 2);
   }
 
   .rete-login__panel {
-    padding: 22px 20px 20px;
-  }
-
-  .rete-login__title {
-    font-size: 19px;
+    padding: calc(var(--klic-component-field-spacing-internal) * 11 / 4) calc(var(--klic-component-field-spacing-internal) * 5 / 2) calc(var(--klic-component-field-spacing-internal) * 5 / 2);
   }
 
   .rete-login__foot {
     flex-direction: column;
     align-items: flex-start;
-    gap: 2px;
+    gap: calc(var(--klic-component-field-spacing-internal) / 4);
   }
 
   .rete-login__foot > [aria-hidden="true"] {
@@ -319,8 +297,8 @@
 @media (min-width: 421px) and (max-height: 520px) {
   .rete-login {
     align-items: flex-start;
-    padding-top: 24px;
-    padding-bottom: 24px;
+    padding-top: calc(var(--klic-component-field-spacing-internal) * 3);
+    padding-bottom: calc(var(--klic-component-field-spacing-internal) * 3);
   }
 }
 

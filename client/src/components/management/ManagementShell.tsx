@@ -1,0 +1,506 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { DEFAULT_PAGE_SIZE } from "./contracts.ts";
+import type {
+  ClientFilters, ClientPage, DeviceId, DeviceRecord, Inventory, InventoryError, InventoryResult,
+  InventoryScenario, LoadState, LoginState, ManagementSession, ScopedInventoryRequest,
+} from "./contracts.ts";
+import { DeviceDetail } from "./DeviceDetail.tsx";
+import { LoginView } from "./LoginView.tsx";
+import { ManagementHome } from "./ManagementHome.tsx";
+import { OrganizationView } from "./OrganizationView.tsx";
+import "./klic.css";
+import "./shell.css";
+
+const CLIENTS = "#/manage/clients";
+const ORGANIZATION = "#/manage/organization";
+const LOGIN = "#/manage/login";
+const UNAVAILABLE: InventoryError = { status: 503, code: "unavailable" };
+const FORBIDDEN: InventoryError = { status: 403, code: "forbidden" };
+const LOADING = { kind: "loading" } as const;
+const FIRST_PAGE: readonly (string | null)[] = [null];
+const DEFAULT_FILTERS: ClientFilters = {
+  q: "", site: null, group: null, os: null, status: null,
+  sort: { by: "name", direction: "asc" },
+};
+const formatSyncedAt = new Intl.DateTimeFormat("ko-KR", {
+  dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Seoul",
+});
+
+function readRoute(): string {
+  const hash = window.location.hash;
+  if (hash === LOGIN || hash === ORGANIZATION || hash === CLIENTS) return hash;
+  if (hash.startsWith(CLIENTS + "/")) {
+    const segment = hash.slice(CLIENTS.length + 1);
+    if (segment && !segment.includes("/")) {
+      try {
+        return CLIENTS + "/" + encodeURIComponent(decodeURIComponent(segment));
+      } catch {
+        return CLIENTS;
+      }
+    }
+  }
+  return CLIENTS;
+}
+
+type ListOrigin = { page: string; x: number; y: number };
+
+function useRoute() {
+  const [route, setRoute] = useState(readRoute);
+  useLayoutEffect(() => {
+    const sync = () => setRoute(readRoute());
+    const scrollRestoration = history.scrollRestoration;
+    history.scrollRestoration = "manual";
+    window.addEventListener("hashchange", sync);
+    window.addEventListener("popstate", sync);
+    if (window.location.hash !== readRoute()) history.replaceState(null, "", readRoute());
+    return () => {
+      window.removeEventListener("hashchange", sync);
+      window.removeEventListener("popstate", sync);
+      history.scrollRestoration = scrollRestoration;
+    };
+  }, []);
+  const go = useCallback((hash: string, replace = false, origin?: ListOrigin) => {
+    if (replace) history.replaceState(null, "", hash);
+    else if (window.location.hash !== hash) history.pushState({ openedFromList: !!origin, origin }, "", hash);
+    setRoute(hash);
+  }, []);
+  return { route, go };
+}
+
+function useLoad<T>(
+  key: string,
+  run: ((signal: AbortSignal) => Promise<InventoryResult<T>>) | null,
+  paused = false,
+): LoadState<T> {
+  const [entry, setEntry] = useState<{
+    key: string;
+    run: typeof run;
+    state: LoadState<T>;
+  } | null>(null);
+  useLayoutEffect(() => {
+    if (paused) return;
+    if (!run) {
+      setEntry(null);
+      return;
+    }
+    const controller = new AbortController();
+    setEntry(previous => previous?.key === key && previous.state.kind === "ready"
+      ? { key, run, state: { ...previous.state, refreshing: true } }
+      : { key, run, state: LOADING });
+    void (async () => {
+      let result: InventoryResult<T>;
+      try {
+        result = await run(controller.signal);
+      } catch {
+        result = { ok: false, error: UNAVAILABLE };
+      }
+      if (controller.signal.aborted) return;
+      setEntry({
+        key,
+        run,
+        state: result.ok
+          ? { kind: "ready", data: result.data, refreshing: false }
+          : { kind: "error", error: result.error },
+      });
+    })();
+    return () => controller.abort();
+  }, [key, run, paused]);
+  if (!run || entry?.key !== key) return LOADING;
+  if (entry.run !== run || paused) {
+    return entry.state.kind === "ready" ? { ...entry.state, refreshing: true } : LOADING;
+  }
+  return entry.state;
+}
+
+interface ManagementShellProps {
+  readonly inventory: Inventory;
+  readonly scenario: InventoryScenario;
+  readonly scenarioControls?: ReactNode;
+  readonly onSignIn: () => void;
+  readonly onLogout: () => void;
+}
+
+export function ManagementShell(props: ManagementShellProps) {
+  const navigation = useRoute();
+  const previousIdentity = useRef(props.scenario);
+  useLayoutEffect(() => {
+    const previous = previousIdentity.current;
+    previousIdentity.current = props.scenario;
+    if ((previous.session !== props.scenario.session || previous.scope !== props.scenario.scope ||
+      previous.scopeRevision !== props.scenario.scopeRevision) &&
+      navigation.route.startsWith(CLIENTS + "/")) navigation.go(CLIENTS, true);
+  }, [props.scenario, navigation.route, navigation.go]);
+  return (
+    <ConsoleSession
+      {...props}
+      {...navigation}
+    />
+  );
+}
+
+function ConsoleSession({
+  inventory, scenario, scenarioControls, onSignIn, onLogout, route, go,
+}: ManagementShellProps & ReturnType<typeof useRoute>) {
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [contact, setContact] = useState(false);
+  const [accessError, setAccessError] = useState<InventoryError | null>(null);
+  const [showScenarios, setShowScenarios] = useState(false);
+  const intendedRoute = useRef<string | null>(null);
+  const refresh = useCallback(() => {
+    setAccessError(null);
+    setRefreshVersion(version => version + 1);
+  }, []);
+
+  useEffect(() => {
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    const interval = window.setInterval(refreshWhenVisible, 60_000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [refresh]);
+
+  const getSession = useCallback((signal: AbortSignal) => {
+    void refreshVersion;
+    return inventory.getSession({ scenario, signal });
+  }, [inventory, scenario, refreshVersion]);
+  const identity = JSON.stringify([scenario.session, scenario.scope, scenario.scopeRevision]);
+  const previousIdentity = useRef(identity);
+  useLayoutEffect(() => {
+    if (previousIdentity.current !== identity) {
+      previousIdentity.current = identity;
+      setAccessError(null);
+      setContact(false);
+    }
+  }, [identity]);
+  const session = useLoad(identity, getSession);
+  const error = (previousIdentity.current === identity ? accessError : null) ?? (session.kind === "error" ? session.error : null);
+  useLayoutEffect(() => {
+    if (error?.status === 401 && route !== LOGIN) {
+      intendedRoute.current = route;
+      go(LOGIN, true);
+    } else if (!error && session.kind === "ready" && route === LOGIN) {
+      go(intendedRoute.current ?? CLIENTS, true);
+      intendedRoute.current = null;
+    }
+  }, [error, session.kind, route, go]);
+  const loginState: LoginState = error?.status === 401 ? { kind: "signed-out" }
+    : error?.code === "no-membership" ? { kind: "no-membership" }
+    : error?.status === 403 ? { kind: "forbidden" }
+    : error ? { kind: "error", error }
+    : { kind: "checking" };
+  const account = !error && session.kind === "ready" ? session.data : null;
+  const previousScope = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!account) return;
+    if (previousScope.current !== null && previousScope.current !== account.scopeRevision &&
+      route.startsWith(CLIENTS + "/")) go(CLIENTS, true);
+    previousScope.current = account.scopeRevision;
+  }, [account, route, go]);
+  const organizationRoute = route === ORGANIZATION;
+  const logout = () => {
+    intendedRoute.current = null;
+    setAccessError({ status: 401, code: "unauthenticated" });
+    go(LOGIN, true);
+    onLogout();
+  };
+  const login = (state: LoginState) => <>
+    <LoginView state={state} onSignIn={onSignIn} onRetry={refresh} onContactAdmin={() => setContact(true)} />
+    {contact && <p className="rete-ms-contact" role="status">소속 조직 관리자에게 콘솔 접근 권한을 요청하세요.</p>}
+  </>;
+
+  return (
+    <div className="rete-ms">
+      <aside className="rete-ms-sidebar" aria-label="콘솔 탐색">
+        <div className="rete-ms-brand">
+          <svg viewBox="0 0 40 40" width="38" height="38" aria-hidden="true">
+            <rect className="rete-ms-brand-mark" width="40" height="40" rx="10" />
+            <path d="M12 28V12h13l4 6-8 4 7 6M12 12l9 10-9 6" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinejoin="round" />
+            <path d="M12 12h.01M25 12h.01M29 18h.01M21 22h.01M12 28h.01M28 28h.01" stroke="currentColor" strokeWidth="4.5" strokeLinecap="round" />
+          </svg>
+          <div><strong>Rete</strong><span>조직 관리 콘솔</span></div>
+        </div>
+        {account && <div className="rete-ms-workspace">
+          <span className="rete-ms-org-icon"><Icon type="organization" /></span>
+          <div><span>현재 조직</span><strong>{account.organization.label}</strong></div>
+        </div>}
+        <nav className="rete-ms-nav" aria-label="관리 메뉴">
+          {account?.permissions.clients && <a href={CLIENTS} data-testid="nav-clients"
+            aria-current={route.startsWith(CLIENTS) ? "page" : undefined}><Icon type="clients" />클라이언트</a>}
+          {account?.permissions.organization && <a href={ORGANIZATION} data-testid="nav-organization"
+            aria-current={organizationRoute ? "page" : undefined}><Icon type="organization" />조직 정보</a>}
+        </nav>
+      </aside>
+      <div className="rete-ms-body">
+        <header className="rete-ms-controls">
+          <div className="rete-ms-toolbar">
+            <div className="rete-ms-context">
+              <strong>{account?.organization.label ?? "조직 관리 콘솔"}</strong>
+              {account && <span>{account.principal.label} <span aria-hidden="true">·</span> {account.principal.role}</span>}
+            </div>
+            <div className="rete-ms-actions">
+              {account && <time dateTime={account.syncedAt}>갱신 {formatSyncedAt.format(new Date(account.syncedAt))} KST</time>}
+              {scenarioControls && <>
+                <span className="rete-ms-badge">시험 데이터</span>
+                <button type="button" data-testid="scenarios" aria-expanded={showScenarios}
+                  aria-controls="rete-ms-scenarios" onClick={() => setShowScenarios(open => !open)}>
+                  시나리오 <span aria-hidden="true">{showScenarios ? "▴" : "▾"}</span>
+                </button>
+              </>}
+              <button type="button" data-testid="refresh" onClick={refresh}><Icon type="refresh" />새로고침</button>
+              {account && <button type="button" data-testid="logout" onClick={logout}>로그아웃</button>}
+            </div>
+          </div>
+          {scenarioControls && <section id="rete-ms-scenarios" className="rete-ms-scenarios"
+            aria-label="시험 시나리오" hidden={!showScenarios}>{scenarioControls}</section>}
+        </header>
+        <main className="rete-ms-main" aria-label="조직 관리">
+          {!account || route === LOGIN ? login(loginState) : organizationRoute
+            ? account.permissions.organization
+              ? <OrganizationView organization={{ kind: "ready", data: account,
+                refreshing: session.kind === "ready" && session.refreshing }} onRetry={refresh} />
+              : login({ kind: "forbidden" })
+            : account.permissions.clients
+              ? <ClientWorkspace key={JSON.stringify([identity, account.organization.id, account.principal.id, account.scopeRevision])}
+                account={account} inventory={inventory}
+                scenario={scenario} route={route} go={go}
+                checking={session.kind !== "ready" || session.refreshing}
+                onAccessError={setAccessError} />
+              : login({ kind: "forbidden" })}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function ClientWorkspace({
+  account, inventory, scenario, route, go, checking, onAccessError,
+}: ReturnType<typeof useRoute> & {
+  account: ManagementSession;
+  inventory: Inventory;
+  scenario: InventoryScenario;
+  checking: boolean;
+  onAccessError: (error: InventoryError) => void;
+}) {
+  const id = route.startsWith(CLIENTS + "/") ? decodeURIComponent(route.slice(CLIENTS.length + 1)) : null;
+  const [filters, setFilters] = useState(DEFAULT_FILTERS);
+  const [cursors, setCursors] = useState(FIRST_PAGE);
+  const [pageVersion, setPageVersion] = useState(0);
+  const [detailVersion, setDetailVersion] = useState(0);
+  const [selected, setSelected] = useState<readonly DeviceId[]>([]);
+  const heading = useRef<HTMLElement | null>(null);
+  const rows = useRef(new Map<DeviceId, HTMLElement>());
+  const origin = useRef<{ id: DeviceId; x: number; y: number } | null>(null);
+  const wasOpen = useRef(false);
+  const pendingRestore = useRef(false);
+  const cursor = cursors.at(-1) ?? null;
+  const pageKey = JSON.stringify([filters, cursor]);
+  // Keep identity and filters out of history. Each mounted list page owns its own token.
+  const pageToken = useMemo(() => crypto.getRandomValues(new Uint32Array(4)).join("-"), [pageKey]);
+  const scoped = useCallback((signal: AbortSignal): ScopedInventoryRequest => ({
+    scenario, scopeRevision: account.scopeRevision, signal,
+  }), [scenario, account.scopeRevision]);
+  const listClients = useCallback((signal: AbortSignal) => {
+    void pageVersion;
+    return inventory.listClients({ ...filters, cursor, limit: DEFAULT_PAGE_SIZE }, scoped(signal));
+  }, [inventory, filters, cursor, scoped, pageVersion]);
+  const getDetail = useCallback(async (signal: AbortSignal): Promise<InventoryResult<DeviceRecord>> => {
+    void detailVersion;
+    if (id === null) return { ok: false, error: { status: 404, code: "not-found" } };
+    const result = await inventory.getDevice(id, scoped(signal));
+    if (!result.ok) return result;
+    return result.data.scopeRevision === account.scopeRevision
+      ? { ok: true, data: result.data.device }
+      : { ok: false, error: FORBIDDEN };
+  }, [id, inventory, scoped, account.scopeRevision, detailVersion]);
+  const pageResult = useLoad<ClientPage>(pageKey, listClients, checking);
+  const detail = useLoad<DeviceRecord>(id ?? "", id === null ? null : getDetail, checking);
+  const mismatch = pageResult.kind === "ready" && pageResult.data.scopeRevision !== account.scopeRevision;
+  const page = mismatch ? LOADING : pageResult;
+  const items = page.kind === "ready" ? page.data.items : [];
+  const visibleIds = items.map(item => item.id);
+  const selectedIds = selected.filter(deviceId => visibleIds.includes(deviceId));
+
+  useLayoutEffect(() => {
+    if (mismatch) onAccessError(FORBIDDEN);
+    for (const state of [pageResult, detail]) {
+      if (state.kind === "error" && (state.error.status === 401 || state.error.status === 403)) {
+        onAccessError(state.error);
+        return;
+      }
+    }
+    if (pageResult.kind === "error" && pageResult.error.code === "cursor-expired" && cursor !== null) {
+      setCursors(FIRST_PAGE);
+      setSelected([]);
+    }
+  }, [mismatch, pageResult, detail, cursor, onAccessError]);
+
+  const settledPage = page.kind === "ready" && !page.refreshing ? page.data : null;
+  useEffect(() => {
+    if (!settledPage) return;
+    setSelected(previous => {
+      const remaining = previous.filter(deviceId => settledPage.items.some(item => item.id === deviceId));
+      return remaining.length === previous.length ? previous : remaining;
+    });
+  }, [settledPage]);
+
+  const registerHeading = useCallback((element: HTMLElement | null) => { heading.current = element; }, []);
+  const registerRow = useCallback((deviceId: DeviceId, element: HTMLElement | null) => {
+    if (element) rows.current.set(deviceId, element);
+    else rows.current.delete(deviceId);
+  }, []);
+  useLayoutEffect(() => {
+    if (id !== null) {
+      wasOpen.current = true;
+      const saved = history.state?.origin;
+      origin.current = saved?.page === pageToken ? { id, x: saved.x, y: saved.y } : null;
+      return;
+    }
+    if (wasOpen.current) {
+      pendingRestore.current = true;
+      wasOpen.current = false;
+    }
+    if (!pendingRestore.current || page.kind === "loading") return;
+    pendingRestore.current = false;
+    const previous = origin.current;
+    origin.current = null;
+    const row = previous && rows.current.get(previous.id);
+    if (previous && row?.isConnected) {
+      window.scrollTo(previous.x, previous.y);
+      row.focus({ preventScroll: true });
+    } else {
+      heading.current?.focus();
+    }
+  }, [id, page.kind, pageToken]);
+
+  const changeFilters = (next: ClientFilters) => {
+    setFilters(next);
+    setCursors(FIRST_PAGE);
+    setSelected([]);
+  };
+  const nextCursor = page.kind === "ready" ? page.data.nextCursor : null;
+  return <>
+    <div inert={id !== null}>
+      <ManagementHome
+        filters={filters} scope={account.scope} page={page}
+        pagination={{
+          number: cursors.length,
+          hasPrevious: cursors.length > 1,
+          onPrevious: () => {
+            if (cursors.length <= 1) return;
+            setCursors(cursors.slice(0, -1));
+            setSelected([]);
+          },
+          onNext: () => {
+            if (nextCursor === null) return;
+            setCursors([...cursors, nextCursor]);
+            setSelected([]);
+          },
+        }}
+        selection={{
+          ids: selectedIds,
+          onToggle: deviceId => {
+            if (!visibleIds.includes(deviceId)) return;
+            setSelected(selectedIds.includes(deviceId)
+              ? selectedIds.filter(value => value !== deviceId) : [...selectedIds, deviceId]);
+          },
+          onTogglePage: () => setSelected(selectedIds.length === visibleIds.length ? [] : visibleIds),
+        }}
+        activeDeviceId={id}
+        onFiltersChange={changeFilters} onResetFilters={() => changeFilters(DEFAULT_FILTERS)}
+        onOpenDevice={deviceId => {
+          go(CLIENTS + "/" + encodeURIComponent(deviceId), false,
+            { page: pageToken, x: window.scrollX, y: window.scrollY });
+        }}
+        onRetry={() => setPageVersion(version => version + 1)}
+        onRegisterHeading={registerHeading} onRegisterRow={registerRow}
+      />
+    </div>
+    {id !== null && <DetailOverlay key={id} id={id} detail={detail}
+      onRetry={() => setDetailVersion(version => version + 1)}
+      onClose={() => {
+        if (history.state?.openedFromList) history.back();
+        else go(CLIENTS, true);
+      }}
+    />}
+  </>;
+}
+
+function DetailOverlay({ id, detail, onRetry, onClose }: {
+  id: DeviceId;
+  detail: LoadState<DeviceRecord>;
+  onRetry: () => void;
+  onClose: () => void;
+}) {
+  const modal = useRef<HTMLDialogElement | null>(null);
+  const heading = useRef<HTMLElement | null>(null);
+  const [compact, setCompact] = useState(() => matchMedia("(max-width: 720px)").matches);
+  useLayoutEffect(() => {
+    const element = modal.current;
+    if (!element) return;
+    const controls = element.closest(".rete-ms-body")?.querySelector(".rete-ms-controls");
+    const align = () => {
+      element.style.top = Math.max(0, controls?.getBoundingClientRect().bottom ?? 0) + "px";
+    };
+    const resize = new ResizeObserver(align);
+    if (controls) resize.observe(controls);
+    window.addEventListener("resize", align);
+    window.addEventListener("scroll", align);
+    align();
+    element.show();
+    heading.current?.focus({ preventScroll: true });
+    const body = document.body;
+    const overflow = body.style.overflow;
+    body.style.overflow = "hidden";
+    return () => {
+      resize.disconnect();
+      window.removeEventListener("resize", align);
+      window.removeEventListener("scroll", align);
+      element.close();
+      body.style.overflow = overflow;
+    };
+  }, []);
+  useEffect(() => {
+    const media = matchMedia("(max-width: 720px)");
+    const sync = () => setCompact(media.matches);
+    media.addEventListener("change", sync);
+    sync();
+    return () => media.removeEventListener("change", sync);
+  }, []);
+  useEffect(() => {
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", dismiss);
+    return () => document.removeEventListener("keydown", dismiss);
+  }, [onClose]);
+  const registerHeading = useCallback((element: HTMLElement | null) => {
+    heading.current = element;
+    if (modal.current?.open && (document.activeElement === modal.current ||
+      !modal.current.contains(document.activeElement))) element?.focus();
+  }, []);
+  return (
+    <dialog ref={modal} className="rete-ms-detail" aria-label="클라이언트 상세">
+      <div className="rete-ms-detail-content">
+        <DeviceDetail id={id} detail={detail} layout={compact ? "page" : "panel"}
+          onRetry={onRetry} onClose={onClose} onRegisterHeading={registerHeading} />
+      </div>
+    </dialog>
+  );
+}
+
+function Icon({ type }: { type: "organization" | "clients" | "refresh" }) {
+  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {type === "organization" && <path d="M4 21h16M6 21V4h9v17m0-12h3v12M9 8h3m-3 4h3m-3 4h3" />}
+    {type === "clients" && <path d="M4 5h16v11H4zM8 20h8m-4-4v4" />}
+    {type === "refresh" && <path d="M20 7v5h-5M4 17v-5h5m-5 0a8 8 0 0 1 14-5l2 5M4 12l2 5a8 8 0 0 0 14-5" />}
+  </svg>;
+}
