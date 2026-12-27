@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
+import { createEnrollmentAudit, reconcileEnrollmentAudit } from './registry/enrollment-audit.mjs'
 import { createEnrollmentReader, readEnrollmentBindings, reconcileEnrollment } from './registry/enrollment.mjs'
 import {
   createEnrollmentReview, reconcileEnrollmentReviews, validEnrollmentCandidates,
@@ -146,7 +147,9 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcileReportRecovery(db)
     reconcileServiceInventory(db)
     reconcileServiceWatches(db)
-    return reconcileEnrollmentReviews(db, config.organization.id, plannedAssets, enrollmentCandidates)
+    const bindings = reconcileEnrollmentReviews(db, config.organization.id, plannedAssets, enrollmentCandidates)
+    reconcileEnrollmentAudit(db)
+    return bindings
   })
 }
 
@@ -199,6 +202,7 @@ export function createRegistry(config) {
   const db = new DatabaseSync(config.db)
   try {
     const enrollmentBindings = reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidates)
+    const readEnrollmentAudit = createEnrollmentAudit(db, organization.id)
     const reviewEnrollment = createEnrollmentReview(db, organization.id, enrollmentBindings, plannedAssets)
     const reviews = createReviews(db, reportState)
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
@@ -305,6 +309,7 @@ export function createRegistry(config) {
           principal: { id: configured.id, label: configured.label, role: configured.role },
           permissions: { clients: true, organization: admin },
           scopeRevision: revision,
+          ...(admin ? { enrollmentAuditSupported: true } : {}),
           ...(admin && enrollmentBindings.size > 0 ? { enrollmentReviewSupported: true } : {}),
           scope: {
             sites: [...allowed].map(id => ({ ...sites.get(id) })),
@@ -412,6 +417,12 @@ export function createRegistry(config) {
           reportRecovery.remove(saved.binding)
           return control
         })
+      },
+      enrollmentAudit(member, params) {
+        const access = scope(member)
+        const { page, error } = transaction(db, () => readEnrollmentAudit(access, params))
+        if (error) fail(400, error)
+        return page
       },
       enrollmentReview(member, id, body) {
         return transaction(db, () => reviewEnrollment(scope(member), id, body),

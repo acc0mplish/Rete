@@ -1,9 +1,11 @@
 import type {
-  AssignmentReceipt, ClientPage, ClientQuery, DeviceRecord, EnrollmentReviewResult, Inventory, InventoryError, InventoryResult,
+  AssignmentReceipt, ClientPage, ClientQuery, DeviceRecord, EnrollmentAuditPage, EnrollmentReviewResult, Inventory,
+  InventoryError, InventoryResult,
   LiveInventoryRequest, ManagementSession, OnboardingPage, PolicyPreviewResult, ReceiptPage, ReportControlResult,
   ReportWatchCommand, ReportWatchResult, RetiredPage, ScopeRevision, SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
 import { enrollmentReviewError, validEnrollmentReview, validEnrollmentReviewCommand } from "./enrollmentReview.ts";
+import { enrollmentAuditPath, validEnrollmentAuditPage } from "./enrollmentAudit.ts";
 import { validDetailReportControl, validReportControl } from "./reportControl.ts";
 import { validDetailReportRecovery } from "./reportRecovery.ts";
 import { validReportWatch, validReportWatchOperationId, validReportWatchRevision } from "./reportWatch.ts";
@@ -38,12 +40,18 @@ function responseError(status: number, code: unknown): InventoryError {
   }
 }
 
-async function get<T>(path: string, signal?: AbortSignal, revision?: ScopeRevision): Promise<InventoryResult<T>> {
+async function get<T>(
+  path: string, signal?: AbortSignal, revision?: ScopeRevision, statusOnlyAuthErrors = false,
+): Promise<InventoryResult<T>> {
   try {
     const headers = new Headers({ Accept: "application/json" });
     if (revision !== undefined) headers.set("X-Rete-Scope-Revision", revision);
     const response = await fetch(API + path, { ...REQUEST_OPTIONS, headers, signal });
     if (!response.ok) {
+      if (statusOnlyAuthErrors && (response.status === 401 || response.status === 403)) {
+        void response.body?.cancel().catch(() => {});
+        return { ok: false, error: responseError(response.status, undefined) };
+      }
       const body = await response.json().catch(() => null);
       // The caller checks whether a known authorization failure still applies to its session.
       if (response.status !== 401 && response.status !== 403) signal?.throwIfAborted();
@@ -394,6 +402,16 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     return { ok: false, error: UNAVAILABLE };
   },
   getSession: ({ signal }) => get<ManagementSession>("/me", signal),
+  async listEnrollmentAudit(query, { signal, scopeRevision }) {
+    const filters = { ...query };
+    const result = await get<EnrollmentAuditPage>(enrollmentAuditPath(filters), signal, scopeRevision, true);
+    if (!result.ok) return result;
+    const revision = result.data?.scopeRevision;
+    if (typeof revision === "string" && revision.trim() !== "" && revision !== scopeRevision) {
+      return { ok: false, error: FORBIDDEN };
+    }
+    return validEnrollmentAuditPage(result.data, filters) ? result : { ok: false, error: UNAVAILABLE };
+  },
   async listOnboarding(query, { signal, scopeRevision }) {
     const result = await get<OnboardingPage>(onboardingPath(query), signal, scopeRevision);
     if (!result.ok) return result;

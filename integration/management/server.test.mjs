@@ -596,6 +596,77 @@ test('onboarding HTTPS route authorizes before forwarding validated filters', as
   expectError(await read('?cursor=expired'), 400, 'cursor-expired');
 });
 
+test('enrollment audit HTTPS route protects reads and delegates all query validation', async t => {
+  const { config, dir, browserPort, reportPort } = await serverFixture(t);
+  const [ca, cert, key] = await Promise.all([
+    readFile(config.tls.deviceCa), readFile(join(dir, 'device.pem')), readFile(join(dir, 'device.key')),
+  ]);
+  const page = { scopeRevision: 'revision', total: 0, items: [], nextCursor: null };
+  const enrollmentAudit = t.mock.fn((_member, params) => {
+    if (params.getAll('action').length > 1 || params.has('unexpected')) {
+      throw Object.assign(new Error(), { status: 400, code: 'invalid-query' });
+    }
+    if (params.get('cursor') === 'expired') {
+      throw Object.assign(new Error(), { status: 400, code: 'cursor-expired' });
+    }
+    if (params.get('cursor') === 'access-failure') throw new Error('access audit failed');
+    return page;
+  });
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member: req => ['admin', 'viewer'].includes(req.headers.cookie) ? { role: req.headers.cookie } : null,
+    }),
+    createRegistry: () => ({
+      me: member => ({ scopeRevision: 'revision', permissions: { organization: member.role === 'admin' } }),
+      enrollmentAudit,
+      close() {},
+    }),
+  });
+  t.after(() => server.close());
+  const path = `${API}/enrollment-audit`;
+  const read = (query, {
+    cookie = 'admin', revision = 'revision', headers = {}, method = 'GET', body = undefined,
+  } = {}) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', method, path: path + query,
+    headers: {
+      Host: `console.localhost:${browserPort}`, Cookie: cookie,
+      ...(revision !== null && { 'X-Rete-Scope-Revision': revision }),
+      ...headers,
+    },
+  }, body);
+  const invalid = '?action=&%61ction=revoke&unexpected=1';
+  expectError(await read(invalid, { cookie: 'anonymous' }), 401, 'unauthenticated');
+  expectError(await read(invalid, { cookie: 'viewer' }), 403, 'forbidden');
+  expectError(await read(invalid, { headers: { Authorization: `Bearer ${'a'.repeat(64)}` } }),
+    401, 'unauthenticated');
+  for (const revision of [null, 'stale', ['revision', 'revision']]) {
+    expectError(await read(invalid, { revision }), 403, 'forbidden');
+  }
+  expectError(await read('', { method: 'POST' }), 404, 'not-found');
+  expectError(await read('', { headers: { 'Content-Length': 2 }, body: '{}' }), 400, 'invalid-request');
+  expectError(await exchange({
+    port: reportPort, ca, cert, key, method: 'GET', path,
+    headers: { Host: `127.0.0.1:${reportPort}` },
+  }), 404, 'not-found');
+  assert.equal(enrollmentAudit.mock.callCount(), 0);
+
+  const filters = new URLSearchParams({ device: 'PC_1', site: ' 서울 + & ', action: 'approve', cursor: 'opaque+/=' });
+  const response = await read('?' + filters);
+  assert.equal(response.status, 200);
+  assert.deepEqual(JSON.parse(response.body), page);
+  expectError(await read(invalid), 400, 'invalid-query');
+  expectError(await read('?cursor=expired'), 400, 'cursor-expired');
+  expectError(await read('?cursor=access-failure'), 503, 'unavailable');
+  assert.equal(enrollmentAudit.mock.callCount(), 4);
+  const [member, params] = enrollmentAudit.mock.calls[0].arguments;
+  assert.deepEqual(member, { role: 'admin' });
+  assert.ok(params instanceof URLSearchParams);
+  assert.deepEqual([...params], [...filters]);
+  assert.deepEqual([...enrollmentAudit.mock.calls[1].arguments[1]], [
+    ['action', ''], ['action', 'revoke'], ['unexpected', '1'],
+  ]);
+});
+
 test('assignment history HTTPS route authorizes before validating its query', async t => {
   const { config, browserPort } = await serverFixture(t);
   const ca = await readFile(config.tls.deviceCa);

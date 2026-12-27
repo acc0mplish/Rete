@@ -20,6 +20,7 @@ const RECEIPT_DETAIL = `${RECEIPTS}/`;
 const REPORT_CONTROLS = `${API}/report-controls/`;
 const REPORT_WATCHES = `${API}/report-watches/`;
 const ENROLLMENT_REVIEWS = `${API}/enrollment-reviews/`;
+const ENROLLMENT_AUDIT = `${API}/enrollment-audit`;
 const SITE_REVIEWS = `${API}/site-reviews/`;
 const AUTH_ROUTES = new Map([
   ['/auth/login', 'GET'],
@@ -193,6 +194,11 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes) {
       const body = await assignmentBody(req);
       const member = authorizedMember(auth, registry, req, true);
       return json(res, 200, registry.assign(member, body, operationId));
+    }
+    if (path === ENROLLMENT_AUDIT && req.method === 'GET') {
+      const member = authorizedMember(auth, registry, req, true);
+      if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
+      return json(res, 200, registry.enrollmentAudit(member, params));
     }
     if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
     if (AUTH_ROUTES.get(path) === req.method) {
