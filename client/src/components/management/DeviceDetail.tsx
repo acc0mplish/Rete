@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { OS_LABELS, REPORT_STATE_LABELS, VERSION_STATE_LABELS } from "./contracts.ts";
 import type { DeviceDetailProps, DeviceRecord, InventoryError, Observation, RecentReport, ReportedFeatureStatus } from "./contracts.ts";
 import { InstallationEvidence } from "./InstallationEvidence.tsx";
+import { PlatformChecks } from "./PlatformChecks.tsx";
 import { formatDeviceTags } from "./tags.ts";
 import "./detail.css";
 
@@ -244,6 +245,12 @@ export function DeviceDetail({
                   timestampLabel={hasReportedFeatures ? "서버 수신 시각" : undefined} /></dd>
               </dl>
             </section>
+
+            {device.preflight && (
+              <PlatformChecks os={device.os} preflight={device.preflight}
+                historical={historicalReport || reportUncertain}
+                receivedAt={<Timestamp value={device.preflight.receivedAt} />} />
+            )}
 
             {device.versionTarget && (
               <section className="mgmt-detail__section" data-testid="detail-version-target">

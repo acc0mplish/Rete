@@ -158,6 +158,29 @@ export interface RetiredPage {
   readonly nextCursor: string | null;
 }
 
+export type PlatformPreflight = {
+  readonly arch: "x64" | "arm64" | "other";
+  readonly requiredMiB: number;
+  readonly space: "enough" | "insufficient" | "unknown";
+  readonly receivedAt: string;
+} & (
+  | {
+    readonly install: "system" | "user" | "unknown";
+    readonly service: "running" | "stopped" | "missing" | "not-applicable" | "unknown";
+    readonly tray: "running" | "stopped" | "unknown";
+    readonly session: "active" | "signed-out" | "unknown";
+  }
+  | {
+    readonly screen: "granted" | "denied" | "restart-required" | "unknown";
+    readonly input: "granted" | "denied" | "restart-required" | "unknown";
+  }
+  | {
+    readonly session: "x11" | "wayland" | "headless" | "unknown";
+    readonly capture: "available" | "blocked" | "approval-required" | "unknown";
+    readonly input: "available" | "blocked" | "approval-required" | "unknown";
+  }
+);
+
 export interface DeviceRecord extends DeviceRow {
   /**
    * W7 supplies this installation's site outage even on direct detail loads.
@@ -177,6 +200,7 @@ export interface DeviceRecord extends DeviceRow {
   /** Accepted reports for the current binding, newest sequence first. */
   readonly recentReports?: readonly RecentReport[];
   readonly frontendBuild?: FrontendBuild;
+  readonly preflight?: PlatformPreflight;
   readonly enrollment?: EnrollmentHistory;
 }
 

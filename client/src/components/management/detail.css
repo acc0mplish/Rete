@@ -114,6 +114,14 @@
   margin-top: var(--klic-component-field-spacing-internal);
 }
 
+.mgmt-detail .mgmt-detail__preflight .mgmt-detail__fields {
+  margin-block-start: var(--klic-component-field-spacing-internal);
+}
+
+.mgmt-detail .mgmt-detail__preflight .mgmt-detail__notice {
+  margin-block-start: var(--klic-component-field-spacing-internal);
+}
+
 .mgmt-detail .mgmt-detail__fields code {
   font-size: var(--klic-component-block-typography-label-font-size);
 }
