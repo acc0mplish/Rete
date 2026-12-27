@@ -75,10 +75,15 @@ export function parseManagementTrust(value: unknown): ManagementTrust {
   throw new Error("Invalid management trust response");
 }
 
-export async function fetchManagementTrust(
+export type RevocationReason =
+  | "admin_key_revoked"
+  | "admin_revocation_list_stale"
+  | "admin_revocation_list_invalid";
+
+export async function fetchManagementTrustReport(
   signal: AbortSignal,
   request: typeof fetch = fetch,
-): Promise<ManagementTrust | null> {
+): Promise<{ trust: ManagementTrust; reason: RevocationReason | null } | null> {
   const response = await request("/api/management/trust", {
     method: "GET",
     mode: "same-origin",
@@ -92,5 +97,23 @@ export async function fetchManagementTrust(
     || response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
     throw new Error("Unable to load management trust");
   }
-  return parseManagementTrust(await response.json());
+  const trust = parseManagementTrust(await response.json());
+  if (trust.organization_registration.certificate.status !== "invalid") {
+    return { trust, reason: null };
+  }
+
+  const reason = response.headers.get("rete-admin-revocation-reason");
+  if (reason === "admin_key_revoked"
+    || reason === "admin_revocation_list_stale"
+    || reason === "admin_revocation_list_invalid") {
+    return { trust, reason };
+  }
+  return { trust, reason: null };
+}
+
+export async function fetchManagementTrust(
+  signal: AbortSignal,
+  request: typeof fetch = fetch,
+): Promise<ManagementTrust | null> {
+  return (await fetchManagementTrustReport(signal, request))?.trust ?? null;
 }

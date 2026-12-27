@@ -10,7 +10,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, toProblem, type HostState, type PrivacyChange, type Problem, type Relay, type ServerConfig, type UpdateChannel, type UpdateStatus } from "../lib/api";
 import { hostAction, trackAppearanceSave } from "../lib/actions";
 import { selectLanguage, t, useLang, useT, type Lang, type MsgKey } from "../lib/i18n";
-import { fetchManagementTrust, type ManagementTrust } from "../lib/management-trust";
+import { fetchManagementTrustReport } from "../lib/management-trust";
 import { problemText, updateProblemText } from "../lib/messages";
 import { localImage } from "../lib/local-image";
 import { OS } from "../lib/platform";
@@ -908,13 +908,15 @@ function ManagementTrustStatus() {
   const locale = useLang();
   const text = (key: Parameters<typeof moduleText>[0]) => moduleText(key, locale);
   const [attempt, setAttempt] = useState(0);
-  const [status, setStatus] = useState<ManagementTrust | "loading" | "unavailable" | "error">("loading");
+  const [status, setStatus] = useState<
+    NonNullable<Awaited<ReturnType<typeof fetchManagementTrustReport>>> | "loading" | "unavailable" | "error"
+  >("loading");
 
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    void fetchManagementTrust(signal).then(
-      (trust) => { if (!signal.aborted) setStatus(trust ?? "unavailable"); },
+    void fetchManagementTrustReport(signal).then(
+      (report) => { if (!signal.aborted) setStatus(report ?? "unavailable"); },
       () => { if (!signal.aborted) setStatus("error"); },
     );
     return () => controller.abort();
@@ -937,20 +939,29 @@ function ManagementTrustStatus() {
     );
   }
 
-  const { pin, certificate, block_reason } = status.organization_registration;
+  const { trust, reason } = status;
+  const { pin, certificate, block_reason } = trust.organization_registration;
   return (
     <>
       <Group title={text("managementTrust.relayTitle")}>
-        <Row title={text("managementTrust.relay")} desc={text(`managementTrust.${status.relay_pin.status}`)} />
+        <Row title={text("managementTrust.relay")} desc={text(`managementTrust.${trust.relay_pin.status}`)} />
       </Group>
       <Group title={text("managementTrust.organizationTitle")}>
         <Row title={text("managementTrust.organizationPin")} desc={text(
           pin.status === "configured" ? "managementTrust.pin_configured" : "managementTrust.not_configured",
         )} />
-        <Row title={text("managementTrust.certificate")} desc={text(
-          certificate.status === "not_configured" ? "managementTrust.not_configured"
-            : `managementTrust.certificate_${certificate.status}`,
-        )} />
+        <Row title={text("managementTrust.certificate")} desc={
+          <>
+            {text(certificate.status === "not_configured" ? "managementTrust.not_configured"
+              : `managementTrust.certificate_${certificate.status}`)}
+            {reason && (
+              <div className="alert warn" role="alert">
+                {text(`managementTrust.${reason}`)}{" "}
+                {text("managementTrust.confirmWithOrganizationAdmin")}
+              </div>
+            )}
+          </>
+        } />
         <Row title={text("managementTrust.registration")} desc={text(`managementTrust.${block_reason}`)}>
           <button type="button" className="ghost-btn small" onClick={refresh}>{text("managementTrust.refresh")}</button>
         </Row>

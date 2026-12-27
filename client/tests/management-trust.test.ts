@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fetchManagementTrust, parseManagementTrust } from "../src/lib/management-trust.ts";
+import { fetchManagementTrust, fetchManagementTrustReport, parseManagementTrust } from "../src/lib/management-trust.ts";
 
 const organization = {
   pin: { status: "not_configured", verified: false },
@@ -111,7 +111,9 @@ test("rejects incomplete, inconsistent, or expanded trust responses", () => {
 
 test("fetches trust from the console origin without cache or redirects", async () => {
   const { signal } = new AbortController();
+  let requests = 0;
   const trust = await fetchManagementTrust(signal, async (path, options) => {
+    requests += 1;
     assert.equal(path, "/api/management/trust");
     assert.deepEqual(options, {
       method: "GET",
@@ -124,14 +126,89 @@ test("fetches trust from the console origin without cache or redirects", async (
     return Response.json(configured);
   });
   assert.deepEqual(trust, configured);
+  assert.equal(requests, 1);
+});
+
+const invalidCertificateTrust = {
+  ...configured,
+  organization_registration: {
+    ...organization,
+    pin: { status: "configured", verified: false },
+    certificate: { status: "invalid", verified: false },
+  },
+};
+
+const reasonHeader = "rete-admin-revocation-reason";
+
+test("reports only recognized revocation reasons for an invalid organization certificate", async () => {
+  const { signal } = new AbortController();
+  for (const reason of ["admin_key_revoked", "admin_revocation_list_stale", "admin_revocation_list_invalid"]) {
+    let requests = 0;
+    const report = await fetchManagementTrustReport(signal, async () => {
+      requests += 1;
+      return Response.json(invalidCertificateTrust, { headers: { [reasonHeader]: reason } });
+    });
+    assert.deepEqual(report, { trust: invalidCertificateTrust, reason });
+    assert.equal(requests, 1);
+  }
+});
+
+test("falls back to a generic warning for missing, unknown, empty, or multiple reasons", async () => {
+  const { signal } = new AbortController();
+  for (const values of [
+    [],
+    [""],
+    ["unknown"],
+    ["ADMIN_KEY_REVOKED"],
+    ["admin_key_revoked", "admin_key_revoked"],
+    ["admin_key_revoked", "admin_revocation_list_stale"],
+  ]) {
+    const headers = new Headers();
+    for (const value of values) headers.append(reasonHeader, value);
+    const report = await fetchManagementTrustReport(signal, async () =>
+      Response.json(invalidCertificateTrust, { headers }));
+    assert.deepEqual(report, { trust: invalidCertificateTrust, reason: null });
+  }
+});
+
+test("ignores a revocation reason when the organization certificate is not invalid", async () => {
+  const { signal } = new AbortController();
+  for (const status of ["not_configured", "expired", "verified"]) {
+    const trust = {
+      ...invalidCertificateTrust,
+      organization_registration: {
+        ...invalidCertificateTrust.organization_registration,
+        certificate: { status, verified: status === "verified" },
+        block_reason: status === "verified"
+          ? "registration_unavailable"
+          : "verified_organization_trust_required",
+      },
+    };
+    const report = await fetchManagementTrustReport(signal, async () =>
+      Response.json(trust, { headers: { [reasonHeader]: "admin_key_revoked" } }));
+    assert.deepEqual(report, { trust, reason: null });
+  }
+});
+
+test("keeps the legacy trust-only return even when a revocation reason is present", async () => {
+  const { signal } = new AbortController();
+  const trust = await fetchManagementTrust(signal, async () => Response.json(invalidCertificateTrust, {
+    headers: { [reasonHeader]: "admin_key_revoked" },
+  }));
+  assert.deepEqual(trust, invalidCertificateTrust);
 });
 
 test("treats old or inaccessible endpoints as unavailable without reading the body", async () => {
   const { signal } = new AbortController();
   for (const status of [401, 403, 404]) {
-    const response = new Response("not a trust response", { status });
-    assert.equal(await fetchManagementTrust(signal, async () => response), null);
-    assert.equal(response.bodyUsed, false);
+    for (const load of [fetchManagementTrust, fetchManagementTrustReport]) {
+      const response = new Response("not a trust response", {
+        status,
+        headers: { [reasonHeader]: "admin_key_revoked" },
+      });
+      assert.equal(await load(signal, async () => response), null);
+      assert.equal(response.bodyUsed, false);
+    }
   }
 });
 
@@ -139,12 +216,19 @@ test("rejects HTTP failures, non-JSON responses, and malformed trust payloads", 
   const { signal } = new AbortController();
   for (const response of [
     new Response("server error", { status: 500 }),
+    Response.json(invalidCertificateTrust, { status: 201, headers: { [reasonHeader]: "admin_key_revoked" } }),
     new Response("<html></html>", { headers: { "content-type": "text/html" } }),
     new Response("{", { headers: { "content-type": "application/json" } }),
-    Response.json({}),
+    Response.json({}, { headers: { [reasonHeader]: "admin_key_revoked" } }),
   ]) {
     await assert.rejects(fetchManagementTrust(signal, async () => response));
   }
+});
+
+test("propagates transport errors from the report request", async () => {
+  const { signal } = new AbortController();
+  const error = new TypeError("request failed");
+  await assert.rejects(fetchManagementTrustReport(signal, async () => { throw error; }), (failure) => failure === error);
 });
 
 test("propagates request cancellation", async () => {
