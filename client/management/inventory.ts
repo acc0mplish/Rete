@@ -4,6 +4,7 @@ import type {
   RetiredPage, ScopeRevision, SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
 import { validDetailReportControl, validReportControl } from "./reportControl.ts";
+import { validDetailReportRecovery } from "./reportRecovery.ts";
 import { validPolicyPreview } from "./policyPreview.ts";
 import { validReportModePage } from "./reportMode.ts";
 import { retiredPath, validRetiredPage } from "./retired.ts";
@@ -352,7 +353,9 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     if (!result.ok) return result;
     const { device } = result.data;
     if (device?.id !== id) return { ok: false, error: { status: 404, code: "not-found" } };
-    return validDetailReportControl(device) ? result : { ok: false, error: UNAVAILABLE };
+    return validDetailReportControl(device) && validDetailReportRecovery(device)
+      ? result
+      : { ok: false, error: UNAVAILABLE };
   },
 };
 

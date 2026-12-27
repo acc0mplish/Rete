@@ -12,6 +12,7 @@ import { createPreflightStore, reconcilePreflight } from './registry/preflight-s
 import { createReceiptHistory, reconcileReceiptAudit } from './registry/receipt-history.mjs'
 import { reconcileReceipts } from './registry/receipts.mjs'
 import { createReportControl, reconcileReportControl } from './registry/report-control.mjs'
+import { createReportRecovery, reconcileReportRecovery, reportDelayMs } from './registry/report-recovery.mjs'
 import { createReports, reconcileReports } from './registry/reports.mjs'
 import { createRetiredReader } from './registry/retired.mjs'
 import { createReviews, reconcileReviews } from './registry/reviews.mjs'
@@ -136,6 +137,7 @@ function reconcile(db, config, sites, outages) {
     reconcilePolicyObservations(db)
     reconcileReportControl(db)
     reconcileReviews(db, sites, outages)
+    reconcileReportRecovery(db)
     reconcileServiceInventory(db)
   })
 }
@@ -147,7 +149,7 @@ function reportState(saved, asOf, outage) {
   }
   if (saved.received_at === null) return 'never-reported'
   const age = Date.parse(cutoff) - Date.parse(saved.received_at)
-  if (age <= 180_000) return 'normal'
+  if (age <= reportDelayMs) return 'normal'
   if (age <= 900_000) return 'delayed'
   return 'long-unreported'
 }
@@ -191,6 +193,7 @@ export function createRegistry(config) {
     const reports = createReports(db)
     const policyObservations = createPolicyObservations(db)
     const reportControl = createReportControl(db, startup)
+    const reportRecovery = createReportRecovery(db, outages)
     const features = createFeatureStore(db, devices)
     const preflight = createPreflightStore(db)
     const readEnrollment = createEnrollmentReader(db)
@@ -310,13 +313,15 @@ export function createRegistry(config) {
           if (!saved || !inScope(saved, allowed)) fail(404, 'not-found')
           const asOf = new Date().toISOString()
           const outage = outages.get(approved.site)
+          const row = deviceRow(approved, sites.get(approved.site), saved, asOf, outage, versionTargets)
+          const recovery = admin && row.reportState === 'normal' && reportRecovery.read(saved, asOf)
           const missing = () => ({ kind: 'missing', reason: 'not-collected', observedAt: null })
           const reportedFeatures = features.read(id, approved.site, approved.generation, saved.sequence)
           const reportedPreflight = preflight.read(id, approved.site, saved.generation, saved.sequence)
           return {
             scopeRevision: revision,
             device: {
-              ...deviceRow(approved, sites.get(approved.site), saved, asOf, outage, versionTargets),
+              ...row,
               ...assignments.project(id, admin),
               collectionOutage: outage ? { ...outage, site: { ...outage.site } } : null,
               profile: reportedFeatures?.profile ?? missing(),
@@ -326,6 +331,7 @@ export function createRegistry(config) {
               recentReports: reports.recent(id, approved.site, saved.generation),
               ...(reportedFeatures?.frontendBuild && { frontendBuild: reportedFeatures.frontendBuild }),
               ...(reportedPreflight && { preflight: reportedPreflight }),
+              ...(recovery && { reportRecovery: recovery }),
               ...(admin && {
                 enrollment: readEnrollment(id, saved.generation, allowed),
                 reportControl: reportControl.read(saved),
@@ -379,7 +385,9 @@ export function createRegistry(config) {
           if (!admin) fail(403, 'forbidden')
           const saved = isDeviceId(id) && findBound.get(id)
           if (!saved || !inScope(saved, allowed)) fail(404, 'not-found')
-          return reportControl.write(saved, configured.id, body)
+          const control = reportControl.write(saved, configured.id, body)
+          reportRecovery.remove(saved.binding)
+          return control
         })
       },
       reportReadiness(fingerprint, body) {
@@ -409,6 +417,7 @@ export function createRegistry(config) {
           preflight.write(binding, body.sequence, Object.hasOwn(body, 'preflight') ? body.preflight : undefined)
           policyObservations.write(binding, body.sequence,
             Object.hasOwn(body, 'policyObservation') ? body.policyObservation : undefined)
+          reportRecovery.write(saved, body.sequence, receivedAt)
           return { accepted: true }
         })
       },
