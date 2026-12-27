@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { Children, createElement, isValidElement } from "react";
+import type { ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
+import type { ViteDevServer } from "vite";
+import type { DeviceDetailProps, DeviceRecord } from "../../src/components/management/contracts.ts";
+import type { DeviceDetail as DeviceDetailComponent } from "../../src/components/management/DeviceDetail.tsx";
+
+let vite: ViteDevServer | undefined;
+let DeviceDetail: typeof DeviceDetailComponent;
+
+before(async () => {
+  vite = await createServer({
+    root: fileURLToPath(new URL("../../", import.meta.url)),
+    configFile: false,
+    appType: "custom",
+    server: { middlewareMode: true, hmr: false, watch: null },
+  });
+  ({ DeviceDetail } = await vite.ssrLoadModule("/src/components/management/DeviceDetail.tsx"));
+});
+
+after(async () => {
+  await vite?.close();
+});
+
+const observedAt = "2026-12-27T00:00:00Z";
+const site = { id: "site-1", label: "서울 사업장" };
+const device: DeviceRecord = {
+  id: "installation-124",
+  name: "업무용 기기",
+  alias: "운영실",
+  site,
+  group: { id: "group-1", siteId: site.id, label: "설비팀" },
+  owner: "김담당",
+  os: "windows",
+  version: "0.5.7",
+  lastReportAt: observedAt,
+  reportState: "delayed",
+  collectionOutage: { site, lastConfirmedAt: observedAt },
+  profile: { kind: "observed", value: "agent", observedAt },
+  capabilities: [
+    { id: "diagnostic", label: "진단", available: { kind: "missing", reason: "unsupported", observedAt: null } },
+    { id: "terminal", label: "터미널", available: { kind: "missing", reason: "forbidden", observedAt: null } },
+    { id: "display", label: "화면", available: { kind: "observed", value: false, observedAt } },
+  ],
+  lastError: { kind: "observed", value: { message: "장치 점검 필요", nextStep: "설치 로그를 확인하세요." }, observedAt },
+  history: { kind: "observed", value: [{ receivedAt: observedAt, summary: "상태 보고 수신" }], observedAt },
+};
+
+const props: DeviceDetailProps = {
+  id: device.id,
+  detail: { kind: "ready", data: device, refreshing: false },
+  layout: "panel",
+  onClose: () => {},
+  onRetry: () => {},
+  onRegisterHeading: () => {},
+};
+
+function render(overrides: Partial<DeviceDetailProps> = {}) {
+  return renderToStaticMarkup(createElement(DeviceDetail, { ...props, ...overrides }));
+}
+
+test("renders installation identity, frozen report status, ownership, observations and timeline", () => {
+  const html = render();
+  for (const label of [
+    "installation-124", "업무용 기기", "운영실", "서울 사업장 보고 수집 장애", "보고 지연",
+    "Windows", "0.5.7", "agent", "설비팀", "김담당", "지원 안 함", "권한 부족",
+    "사용 불가", "장치 점검 필요", "설치 로그를 확인하세요.", "상태 보고 수신",
+  ]) {
+    assert.ok(html.includes(label), label);
+  }
+  assert.ok(html.toLowerCase().includes(`datetime="${observedAt.toLowerCase()}"`));
+  assert.match(html, /tabindex="-1"/i);
+  assert.ok(html.includes('data-testid="detail"'));
+});
+
+test("distinguishes missing observations from an observed absence of errors", () => {
+  const html = render({
+    layout: "page",
+    detail: {
+      kind: "ready",
+      refreshing: true,
+      data: {
+        ...device,
+        collectionOutage: null,
+        profile: { kind: "missing", reason: "not-collected", observedAt: null },
+        lastError: { kind: "observed", value: null, observedAt },
+        history: { kind: "observed", value: [], observedAt },
+      },
+    },
+  });
+  assert.match(html, /mgmt-detail--page/);
+  assert.match(html, /새로고침하는 중/);
+  assert.match(html, /미수집/);
+  assert.match(html, /보고된 오류 없음/);
+  assert.match(html, /기록된 보고 이력 없음/);
+  assert.doesNotMatch(html, /보고 수집 장애/);
+});
+
+test("discards mismatched details and conceals prior data on access loss", () => {
+  const mismatched = render({ id: "another-installation" });
+  const denied = render({ detail: { kind: "error", error: { status: 403, code: "forbidden" } } });
+  const unknown = render({ detail: { kind: "error", error: { status: 404, code: "not-found" } } });
+  assert.match(mismatched, /불러오는 중/);
+  assert.match(denied, /조회 권한이 없습니다/);
+  assert.match(unknown, /조회할 수 있는 기기를 찾지 못했습니다/);
+  for (const html of [mismatched, denied, unknown]) {
+    assert.doesNotMatch(html, /김담당|installation-124|retry-detail/);
+    assert.match(html, /close-detail/);
+  }
+});
+
+function invokeButton(node: ReactNode, testId: string): boolean {
+  return Children.toArray(node).some(child => {
+    if (!isValidElement<{ children?: ReactNode; "data-testid"?: string; onClick?: () => void }>(child)) {
+      return false;
+    }
+    if (child.type === "button" && child.props["data-testid"] === testId) {
+      assert.ok(child.props.onClick);
+      child.props.onClick();
+      return true;
+    }
+    return invokeButton(child.props.children, testId);
+  });
+}
+
+test("close and detail retry dispatch their respective callbacks", () => {
+  const actions: string[] = [];
+  const failed = {
+    ...props,
+    detail: { kind: "error", error: { status: 503, code: "unavailable" } },
+    onRetry: () => actions.push("retry"),
+    onClose: () => actions.push("close"),
+  } satisfies DeviceDetailProps;
+
+  const panel = DeviceDetail(failed);
+  assert.ok(invokeButton(panel, "retry-detail"));
+  assert.ok(invokeButton(panel, "close-detail"));
+  assert.deepEqual(actions, ["retry", "close"]);
+});
