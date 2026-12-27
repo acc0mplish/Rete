@@ -1,0 +1,92 @@
+import { useState } from "react";
+import type {
+  EnrollmentReview, EnrollmentReviewCommand, InventoryError, ManagementSession, OnboardingItem,
+} from "./contracts.ts";
+import { enrollmentReviewCommand, useEnrollmentReview } from "./useOnboardingQueue.ts";
+import type { OnboardingReader } from "./useOnboardingQueue.ts";
+import "./enrollmentReview.css";
+
+const stateLabels: Record<EnrollmentReview["state"], string> = {
+  pending: "사전 승인 대기",
+  approved: "사전 승인됨",
+  revoked: "철회됨",
+};
+
+const errors = {
+  missing: "이 자산에 사전 승인 후보가 없습니다.",
+  unavailable: "사전 승인 기록을 조회하지 못했습니다.",
+  unconfirmed: "변경 결과를 확인하지 못했습니다. 다시 조회해 주세요.",
+  mismatch: "응답의 조직, 사업장 또는 자산 정보를 확인할 수 없습니다.",
+  stale: "사전 승인 정보가 변경되었습니다. 다시 조회해 주세요.",
+  invalid: "사전 승인 요청이 거부되었습니다. 다시 조회해 주세요.",
+  denied: "사전 승인 기록에 접근할 권한이 없습니다.",
+};
+
+function ReviewActions({ review, submit }: {
+  readonly review: EnrollmentReview;
+  readonly submit: (command: EnrollmentReviewCommand) => void;
+}) {
+  const [input, setInput] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const approval = enrollmentReviewCommand(review, "approve", input, false);
+  const revocation = enrollmentReviewCommand(review, "revoke", "", confirmed);
+
+  if (review.state === "pending") return <>
+    <label>
+      별도 경로로 확인한 SHA-256 지문 (소문자 64자)
+      <input type="text" data-testid="enrollment-input" value={input}
+        autoComplete="off" autoCapitalize="none" spellCheck={false}
+        onChange={event => setInput(event.currentTarget.value)} />
+    </label>
+    <button className="org-button" type="button" data-testid="enrollment-approve"
+      disabled={!approval} onClick={() => { if (approval) submit(approval); }}>
+      사전 승인
+    </button>
+  </>;
+
+  if (review.state === "revoked") return <p>이 조직에서 철회한 지문은 다시 승인할 수 없습니다.</p>;
+  return confirmed ? <>
+    <p role="status">이 지문의 사전 승인을 철회합니다. 이 조직에서 같은 지문을 다시 승인할 수 없습니다.</p>
+    <div className="onboarding-actions">
+      <button className="org-button" type="button" data-testid="enrollment-confirm-revoke"
+        onClick={() => { if (revocation) submit(revocation); }}>철회 확인</button>
+      <button className="org-button" type="button" onClick={() => setConfirmed(false)}>취소</button>
+    </div>
+  </> : <button className="org-button" type="button" data-testid="enrollment-revoke"
+    onClick={() => setConfirmed(true)}>철회</button>;
+}
+
+export function EnrollmentReviewPanel({ inventory, session, row, onAccessError }: {
+  readonly inventory: OnboardingReader;
+  readonly session: ManagementSession;
+  readonly row: OnboardingItem;
+  readonly onAccessError: (error: InventoryError) => void;
+}) {
+  const { state, query, version } = useEnrollmentReview(inventory, session, row, onAccessError);
+
+  return (
+    <section className="enrollment-review" aria-label="공개키 사전 승인">
+      <p>관리자의 의사를 기록합니다. 기기 등록, 인증서 검증, 보고 또는 원격 접속 권한 부여는 이루어지지 않습니다.
+        수동 등록에는 기존 인증서 검증이 필요합니다.</p>
+      {state.kind === "loading" ? <p role="status">사전 승인 기록을 확인하는 중입니다.</p>
+        : state.kind === "ready" ? <>
+          <p data-testid="enrollment-state" role="status">{stateLabels[state.review.state]}</p>
+          <dl>
+            <dt>조직 ID</dt><dd>{state.review.organizationId}</dd>
+            <dt>사업장 ID</dt><dd>{state.review.siteId}</dd>
+            <dt>설치 예정 자산 ID</dt><dd>{state.review.id}</dd>
+            <dt>공개키 SHA-256 지문</dt>
+            <dd><code data-testid="enrollment-fingerprint">{state.review.spkiSha256}</code></dd>
+            <dt>변경자</dt><dd>{state.review.actor ?? "없음"}</dd>
+            <dt>변경 시각 (UTC)</dt>
+            <dd>{state.review.changedAt ? <time dateTime={state.review.changedAt}>{state.review.changedAt}</time> : "없음"}</dd>
+          </dl>
+          <ReviewActions key={version} review={state.review} submit={command => void query(command)} />
+        </> : <p role="alert">{errors[state.kind]}</p>}
+      {state.kind !== "denied" && <button className="org-button" type="button" data-testid="enrollment-refresh"
+        disabled={state.kind === "loading"} onClick={() => void query(null)}>
+        다시 조회
+      </button>}
+    </section>
+  );
+}

@@ -78,6 +78,7 @@ export interface ScopeOptions {
 }
 
 export interface ManagementSession {
+  readonly enrollmentReviewSupported?: true;
   readonly organization: Option;
   readonly principal: Option & { readonly role: string };
   readonly permissions: { readonly clients: boolean; readonly organization: boolean };
@@ -226,6 +227,23 @@ export interface ReportRecovery {
   readonly previousAt: string;
   readonly firstAt: string;
   readonly confirmedAt: string | null;
+}
+
+export interface EnrollmentReview {
+  readonly id: DeviceId;
+  readonly organizationId: string;
+  readonly siteId: string;
+  readonly spkiSha256: string;
+  readonly revision: string;
+  readonly state: "pending" | "approved" | "revoked";
+  readonly actor: string | null;
+  readonly changedAt: string | null;
+}
+
+export interface EnrollmentReviewCommand {
+  readonly action: "approve" | "revoke";
+  readonly revision: string;
+  readonly spkiSha256: string;
 }
 
 export interface ReportWatch {
@@ -380,6 +398,10 @@ export type InventoryResult<Value> =
 
 export type ReportControlResult = InventoryResult<ReportControl>
   | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-control" } };
+
+export type EnrollmentReviewResult = InventoryResult<EnrollmentReview>
+  | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-enrollment-review" }
+    | { readonly status: 409; readonly code: "stale-enrollment-review" } };
 
 export type ReportWatchResult = InventoryResult<ReportWatchView>
   | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-watch" } }
@@ -542,6 +564,8 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   listRetired?(query: RetiredQuery, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<InventoryResult<RetiredPage>>;
+  enrollmentReview?(id: DeviceId, body: EnrollmentReviewCommand | null,
+    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<EnrollmentReviewResult>;
   listOnboarding?(query: OnboardingQuery, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<InventoryResult<OnboardingPage>>;

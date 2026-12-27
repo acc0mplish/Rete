@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
-import type { InventoryError, ManagementSession, OnboardingStage } from "./contracts.ts";
-import { useOnboardingQueue } from "./useOnboardingQueue.ts";
+import type { DeviceId, InventoryError, ManagementSession, OnboardingStage } from "./contracts.ts";
+import { EnrollmentReviewPanel } from "./EnrollmentReviewPanel.tsx";
+import { canReviewEnrollment, useOnboardingQueue } from "./useOnboardingQueue.ts";
 import type { OnboardingReader } from "./useOnboardingQueue.ts";
 import "./onboarding.css";
 
@@ -18,6 +19,8 @@ interface OnboardingQueueProps {
 }
 
 function OnboardingList({ inventory, session, onAccessError }: OnboardingQueueProps) {
+  const [selection, setSelection] = useState<DeviceId | null>(null);
+  const reviewContent = useId();
   const [q, setQuery] = useState("");
   const [site, setSite] = useState("");
   const [stage, setStage] = useState<OnboardingStage | null>(null);
@@ -31,17 +34,18 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
     <div className="onboarding-list">
       <form className="onboarding-filters" onSubmit={event => {
         event.preventDefault();
+        setSelection(null);
         apply({ q, site: site || null, stage });
       }}>
         <label>
           기기 ID
-          <input type="search" value={q} onChange={event => setQuery(event.target.value)}
+          <input type="search" value={q} onChange={event => { setSelection(null); setQuery(event.target.value); }}
             maxLength={64} pattern={"[A-Za-z0-9_\\-]{1,64}"} title="영문, 숫자, 밑줄, 하이픈을 사용할 수 있습니다."
             data-testid="onboarding-search" />
         </label>
         <label>
           사업장
-          <select value={site} onChange={event => setSite(event.target.value)} data-testid="onboarding-site">
+          <select value={site} onChange={event => { setSelection(null); setSite(event.target.value); }} data-testid="onboarding-site">
             <option value="">전체 사업장</option>
             {Array.from(sites, ([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
@@ -49,6 +53,7 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
         <label>
           단계
           <select value={stage ?? ""} onChange={event => {
+            setSelection(null);
             const value = event.currentTarget.value;
             setStage(STAGES.find(option => option === value) ?? null);
           }} data-testid="onboarding-stage">
@@ -59,6 +64,7 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
         <div className="onboarding-actions">
           <button className="org-button" type="submit" data-testid="onboarding-apply">적용</button>
           <button className="org-button" type="button" data-testid="onboarding-reset" onClick={() => {
+            setSelection(null);
             setQuery("");
             setSite("");
             setStage(null);
@@ -71,7 +77,7 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
         <div role="alert">
           <p>{expired ? "목록 페이지가 만료되었습니다." : "등록·첫 보고 대기 목록을 조회할 수 없습니다."}</p>
           <button className="org-button" type="button" data-testid={expired ? "onboarding-first" : undefined}
-            onClick={first}>
+            onClick={() => { setSelection(null); first(); }}>
             {expired ? "첫 페이지로 돌아가기" : "다시 시도"}
           </button>
         </div>
@@ -91,6 +97,18 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
               <div>사업장 {sites.get(row.siteId)}</div>
               <div>{STAGE_LABELS[row.stage]} · {row.generation === null ? "미등록" : `등록 ${row.generation}세대`}</div>
               <div>수집 장애 {row.collectionOutage ? "있음" : "없음"}</div>
+              {canReviewEnrollment(inventory, session, row) && <>
+                <button type="button" className="org-button" data-testid="enrollment-toggle"
+                  aria-expanded={selection === row.id} aria-controls={reviewContent + row.id}
+                  onClick={() => setSelection(selection === row.id ? null : row.id)}>
+                  공개키 사전 승인 {selection === row.id ? "접기" : "펼치기"}
+                </button>
+                <div id={reviewContent + row.id} hidden={selection !== row.id}>
+                  {selection === row.id && <EnrollmentReviewPanel
+                    key={JSON.stringify([session.organization.id, session.principal.id, session.scopeRevision, row.siteId])}
+                    inventory={inventory} session={session} row={row} onAccessError={onAccessError} />}
+                </div>
+              </>}
               {row.stage === "suspended" && <div>보고를 재개할 때까지 보고를 수신할 수 없습니다.</div>}
             </li>
           ))}
@@ -99,9 +117,9 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
 
       <nav className="onboarding-actions" aria-label="등록·첫 보고 대기 페이지">
         <button type="button" className="org-button" data-testid="onboarding-prev"
-          aria-disabled={dirty || !page || pageNumber === 1} onClick={() => { if (!dirty) previous(); }}>이전</button>
+          aria-disabled={dirty || !page || pageNumber === 1} onClick={() => { if (!dirty && page && pageNumber > 1) { setSelection(null); previous(); } }}>이전</button>
         <button type="button" className="org-button" data-testid="onboarding-next"
-          aria-disabled={dirty || !page?.nextCursor} onClick={() => { if (!dirty) next(); }}>다음</button>
+          aria-disabled={dirty || !page?.nextCursor} onClick={() => { if (!dirty && page?.nextCursor) { setSelection(null); next(); } }}>다음</button>
       </nav>
     </div>
   );
