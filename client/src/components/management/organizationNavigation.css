@@ -1,0 +1,82 @@
+.org-jumps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+}
+
+.org-jumps__group {
+  min-inline-size: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-soft);
+}
+
+.org-jumps__group > h2 {
+  margin: 0 0 calc(var(--klic-component-field-spacing-internal) / 2);
+  color: var(--klic-component-block-color-muted);
+  font-size: var(--klic-component-block-typography-label-font-size);
+  font-weight: var(--klic-component-heading-font-weight);
+}
+
+.org-jumps__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.org-jumps__link,
+.org-jumps__return {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: calc(var(--klic-component-button-size-lg-height) + var(--klic-component-field-spacing-internal));
+  padding: calc(var(--klic-component-field-spacing-internal) / 2)
+    var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-control-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  color: var(--klic-component-block-color-text);
+  font: inherit;
+  font-weight: var(--klic-component-heading-font-weight);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.org-jumps__link:hover,
+.org-jumps__return:hover {
+  background: var(--klic-component-block-color-soft);
+  border-color: var(--klic-component-block-color-accent);
+}
+
+.org-jumps__link[aria-current="location"] {
+  background: var(--klic-component-block-color-selected);
+  border-color: var(--klic-component-navigation-color-selected);
+  color: var(--klic-component-navigation-color-selected);
+}
+
+.org-jumps__link:focus-visible,
+.org-jumps__return:focus-visible,
+.org-destination:focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color);
+  outline-offset: 2px;
+}
+
+.org-destination {
+  min-inline-size: 0;
+}
+
+.org-destination__bar {
+  margin-block-end: var(--klic-component-field-spacing-internal);
+}
+
+@media (max-width: 56.25em) {
+  .org-jumps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

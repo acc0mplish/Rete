@@ -254,8 +254,7 @@ function ConsoleSession({
   const organizationRoute = route === ORGANIZATION;
   const checking = !!blocked || session.kind !== "ready" || session.refreshing;
   const mountPanels = !previewControls && (!checking || backgroundCheck);
-  const canReadHistory = mountPanels && account?.principal.role === "admin" &&
-    !!inventory.listReceipts && !!inventory.getReceipt;
+  const mountAdminPanels = mountPanels && account?.principal.role === "admin";
   // Suspend callbacks during revalidation, but only retire them on a blocking reset.
   const blocking = backgroundCheck ? undefined : blocked;
   const browseSession = useMemo(() => (
@@ -388,40 +387,40 @@ function ConsoleSession({
               ? <OrganizationView key={liveSession ? sessionKey : undefined} organization={{ kind: "ready", data: account,
                 refreshing: session.kind === "ready" && session.refreshing }} onRetry={refresh}
                 onBrowseClients={onBrowseClients}
-                assetLookup={mountPanels && account.principal.role === "admin" && inventory.getAssetLookup && (
+                assetLookup={mountAdminPanels && inventory.getAssetLookup && (
                     <AssetLookup key={JSON.stringify(["AssetLookup", sessionKey, refreshVersion])}
                       inventory={inventory} session={account} onAccessError={onAssetAccessError} />
                   )}
-                memberScopes={mountPanels && account.principal.role === "admin" && inventory.listMemberScopes && (
+                memberScopes={mountAdminPanels && inventory.listMemberScopes && (
                     <MemberScopes key={JSON.stringify(["MemberScopes", sessionKey, refreshVersion])}
                       inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
                   )}
-                groupHealth={mountPanels && (
+                groupHealth={mountAdminPanels && inventory.getGroupHealth && (
                   <GroupHealth key={JSON.stringify(["GroupHealth", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError}
                     onBrowseClients={onBrowseClients} />
                 )}
-                receiptHistory={canReadHistory && <ReceiptHistory
+                receiptHistory={mountAdminPanels && inventory.listReceipts && inventory.getReceipt && <ReceiptHistory
                   key={JSON.stringify(["ReceiptHistory", sessionKey, refreshVersion])} inventory={inventory}
                   scopeRevision={account.scopeRevision} onAccessError={onSelectionAccessError} />}
-                onboardingQueue={mountPanels && account.principal.role === "admin" && inventory.listOnboarding && (
+                onboardingQueue={mountAdminPanels && inventory.listOnboarding && (
                     <OnboardingQueue key={JSON.stringify(["OnboardingQueue", sessionKey, refreshVersion])}
                       inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
                   )}
-                enrollmentAudit={mountPanels && (
+                enrollmentAudit={mountAdminPanels && account.enrollmentAuditSupported === true && inventory.listEnrollmentAudit && (
                   <EnrollmentAudit key={JSON.stringify(["EnrollmentAudit", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
                 )}
-                serviceAuditSummary={mountPanels && (
+                serviceAuditSummary={mountAdminPanels && inventory.getServiceAuditSummary && (
                   <ServiceAuditSummary key={JSON.stringify(["ServiceAuditSummary", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
                 )}
-                siteReviewQueue={mountPanels && (
+                siteReviewQueue={mountAdminPanels && inventory.getSiteReviewQueue && inventory.getSiteReview && inventory.reviewSite && (
                   <SiteReviewQueue key={JSON.stringify(["SiteReviewQueue", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError}
                     onBrowseClients={onBrowseClients} />
                 )}
-                retiredInventory={mountPanels && account.principal.role === "admin" && (
+                retiredInventory={mountAdminPanels && (
                     <RetiredInventory key={JSON.stringify(["RetiredInventory", sessionKey])} inventory={inventory} session={account}
                       onAccessError={onSelectionAccessError} />
                   )} />

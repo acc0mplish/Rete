@@ -5,6 +5,7 @@ import type {
   Option,
   OrganizationViewProps,
 } from "./contracts.ts";
+import { useOrganizationNavigation } from "./OrganizationNavigation.tsx";
 import "./organization.css";
 
 const KST_TIME_ZONE = "Asia/Seoul";
@@ -299,6 +300,17 @@ function OrganizationContent({
   readonly memberScopes: ReactNode;
   readonly assetLookup: ReactNode;
 }) {
+  const { navigation, destination, showNavigation } = useOrganizationNavigation({
+    asset: assetLookup,
+    health: groupHealth,
+    review: siteReviewQueue,
+    onboarding: onboardingQueue,
+    retired: retiredInventory,
+    enrollment: enrollmentAudit,
+    members: memberScopes,
+    receipts: receiptHistory,
+    service: serviceAuditSummary,
+  }, session.permissions.organization && session.principal.role === "admin");
   const organizationName = session.organization.label.trim() || "이름 없는 조직";
   const organizationId = session.organization.id.trim() || "—";
   const principalName = session.principal.label.trim() || "이름 없는 계정";
@@ -323,7 +335,9 @@ function OrganizationContent({
             <p className="org-hero__id">조직 ID <span className="org-mono">{organizationId}</span></p>
           </div>
         </div>
-        <span className="org-badge"><Icon name="lock" size={16} />조회 전용</span>
+        <span className="org-badge">
+          <Icon name="lock" size={16} />{showNavigation ? "조직 기본 정보 조회" : "조회 전용"}
+        </span>
       </header>
 
       {refreshing && (
@@ -346,10 +360,11 @@ function OrganizationContent({
         </div>
       )}
 
-      {assetLookup}
-      {memberScopes}
+      {navigation}
+      {destination("asset", assetLookup)}
+      {destination("members", memberScopes)}
 
-      <div className="org-grid">
+      {destination("overview", <div className="org-grid">
         <section className="org-card" aria-labelledby="org-session-heading">
           <header className="org-card__head">
             <h2 id="org-session-heading" className="org-card__title">
@@ -495,20 +510,21 @@ function OrganizationContent({
             </ScopeList>
           </div>
         </section>
-      </div>
+      </div>)}
 
-      {groupHealth}
-      {siteReviewQueue}
-      {onboardingQueue}
-      {enrollmentAudit}
-      {retiredInventory}
-      {receiptHistory}
-      {serviceAuditSummary}
+      {destination("health", groupHealth)}
+      {destination("review", siteReviewQueue)}
+      {destination("onboarding", onboardingQueue)}
+      {destination("enrollment", enrollmentAudit)}
+      {destination("retired", retiredInventory)}
+      {destination("receipts", receiptHistory)}
+      {destination("service", serviceAuditSummary)}
 
       <p className="org-footnote">
         <span className="org-footnote__icon"><Icon name="info" size={16} /></span>
         <span>
-          현재 조직 정보는 조회만 제공합니다. 조직명 변경, 구성원 초대, 역할 편집은 추후 제공됩니다.
+          {showNavigation ? "조직 기본 정보는 조회만 제공합니다." : "현재 조직 정보는 조회만 제공합니다."}
+          {" "}조직명 변경, 구성원 초대, 역할 편집은 추후 제공됩니다.
           범위 변경이나 권한 회수는 다음 동기화 때 반영됩니다.
         </span>
       </p>
