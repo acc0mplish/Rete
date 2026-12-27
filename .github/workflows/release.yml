@@ -982,6 +982,13 @@ jobs:
           pattern: docker-digest-*
           merge-multiple: true
 
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Validate desktop release notices
+        run: python3 scripts/ci/check_release_notices.py --dist dist --profile "$RETE_PROFILE" --version "$VERSION"
+
       # Writes canonical Rete-update.json (rete-update-v1).
       - name: Sign update manifest
         env:
@@ -1000,22 +1007,23 @@ jobs:
         run: |
           v="$VERSION"
           url="https://github.com/$GH_REPO/releases/download/$TAG"
-          link() { echo "[$1]($url/$1)"; }
+          link() { echo "[${2:-$1}]($url/$1)"; }
+          notices() { link "$1.notices.html" "Package notices"; }
           cat > notes.md <<EOF
           ## Downloads
 
-          | Platform | File |
-          |---|---|
-          | Windows 10 / 11 (x64) | $(link "Rete_${v}_${RETE_PROFILE}_windows-x64-setup.exe") |
-          | macOS 13+ (Apple silicon) | $(link "Rete_${v}_${RETE_PROFILE}_macos-arm64.dmg") |
-          | macOS 13+ (Intel) | $(link "Rete_${v}_${RETE_PROFILE}_macos-x64.dmg") |
-          | Linux x64 (Debian 12+ / Ubuntu 24.04+) | $(link "Rete_${v}_${RETE_PROFILE}_linux-x64.deb") |
-          | Linux arm64 (Debian 12+ / Ubuntu 24.04+) | $(link "Rete_${v}_${RETE_PROFILE}_linux-arm64.deb") |
-          | Android 7+ (phones, tablets, Android TV / Google TV) | $(link "Rete_${v}_${RETE_PROFILE}_android.apk") |
-          | iOS / iPadOS 17+ (signed) | $(link "Rete_${v}_${RETE_PROFILE}_ios.ipa") |
-          | Relay server, Linux x64 | $(link "rete-server_${v}_linux-x64.tar.gz") |
-          | Relay server, Linux arm64 | $(link "rete-server_${v}_linux-arm64.tar.gz") |
-          | Relay server, Windows x64 | $(link "rete-server_${v}_windows-x64.zip") |
+          | Platform | File | Notices |
+          |---|---|---|
+          | Windows 10 / 11 (x64) | $(link "Rete_${v}_${RETE_PROFILE}_windows-x64-setup.exe") | $(notices "Rete_${v}_${RETE_PROFILE}_windows-x64-setup.exe") |
+          | macOS 13+ (Apple silicon) | $(link "Rete_${v}_${RETE_PROFILE}_macos-arm64.dmg") | $(notices "Rete_${v}_${RETE_PROFILE}_macos-arm64.dmg") |
+          | macOS 13+ (Intel) | $(link "Rete_${v}_${RETE_PROFILE}_macos-x64.dmg") | $(notices "Rete_${v}_${RETE_PROFILE}_macos-x64.dmg") |
+          | Linux x64 (Debian 12+ / Ubuntu 24.04+) | $(link "Rete_${v}_${RETE_PROFILE}_linux-x64.deb") | $(notices "Rete_${v}_${RETE_PROFILE}_linux-x64.deb") |
+          | Linux arm64 (Debian 12+ / Ubuntu 24.04+) | $(link "Rete_${v}_${RETE_PROFILE}_linux-arm64.deb") | $(notices "Rete_${v}_${RETE_PROFILE}_linux-arm64.deb") |
+          | Android 7+ (phones, tablets, Android TV / Google TV) | $(link "Rete_${v}_${RETE_PROFILE}_android.apk") | |
+          | iOS / iPadOS 17+ (signed) | $(link "Rete_${v}_${RETE_PROFILE}_ios.ipa") | |
+          | Relay server, Linux x64 | $(link "rete-server_${v}_linux-x64.tar.gz") | |
+          | Relay server, Linux arm64 | $(link "rete-server_${v}_linux-arm64.tar.gz") | |
+          | Relay server, Windows x64 | $(link "rete-server_${v}_windows-x64.zip") | |
 
           - **macOS**: Developer ID signed with Hardened Runtime, notarized and stapled (app and dmg); open it normally without the \`xattr -dr\` quarantine workaround
           - **Android TV / Google TV**: the same APK; sideload it (e.g. \`adb install\`) and it shows up in the TV's launcher. View only, operated entirely with the remote
@@ -1131,6 +1139,15 @@ jobs:
           path: dist
           pattern: white-label-${{ matrix.brand }}-${{ matrix.profile }}-*
           merge-multiple: true
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Validate white-label desktop release notices
+        run: |
+          python3 scripts/ci/check_release_notices.py --dist dist --profile "$RETE_PROFILE" --version "$VERSION" \
+            --brand-config "$RETE_WHITE_LABEL_CONFIG"
 
       # Writes the brand-bound Rete-update.json (rete-update-v1) from the
       # single white-label build setting and the brand's P-256 key.

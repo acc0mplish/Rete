@@ -74,6 +74,21 @@ python3 scripts/ci/generate_sbom.py --profile "$RETE_PROFILE" --platform linux \
   --validate-notices client/dist/rete-package-notices.html --frontend-dist client/dist
 ```
 
+기본 및 화이트라벨 릴리스는 데스크톱 산출물을 다운로드한 뒤, 업데이트 매니페스트에
+서명하기 전에 설치 파일과 고지 파일을 검증합니다. 검증이 실패하면 해당 게시 작업이
+중단됩니다. 기본 릴리스의 Downloads 표에는 데스크톱 설치 파일 5개의 고지 링크가 있습니다.
+
+로컬에서는 릴리스 태그를 체크아웃한 저장소 루트에서, 검사할 릴리스의
+설치 파일과 고지 파일을 `dist/`에 함께 둡니다. `RETE_PROFILE`에는 빌드 프로필을,
+`VERSION`에는 `v`를 뺀 릴리스 버전을 지정합니다(예: `0.4.0-rc.1`).
+
+```sh
+python3 scripts/ci/check_release_notices.py --dist dist --profile "$RETE_PROFILE" --version "$VERSION"
+```
+
+화이트라벨 산출물을 검사할 때는 위 명령에
+`--brand-config "$RETE_WHITE_LABEL_CONFIG"`를 추가하고, 빌드에 사용한 설정 파일을 지정합니다.
+
 Windows 로컬 빌드에서 usbip-win2 다운로드가 생략되면 해당 고지는 그대로 포함됩니다.
 릴리스의 기존 다운로드 게이트는 usbip-win2 다운로드 실패 시 빌드를 중단합니다.
 앱 정보 화면에는 로컬 `./rete-package-notices.html`을 여는 항목을 연결해야
