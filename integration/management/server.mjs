@@ -12,7 +12,8 @@ import {
   validClientQuery, validOperationId, watchBatchBody,
 } from './server/http.mjs';
 import {
-  hasServiceBearer, SERVICE_INVENTORY_PATH, SERVICE_WATCHES_PATH, serviceInventoryRoute, serviceWatchesRoute,
+  hasServiceBearer, SERVICE_INVENTORY_PATH, SERVICE_POLICY_PATH, SERVICE_WATCHES_PATH,
+  serviceInventoryRoute, servicePolicyRoute, serviceWatchesRoute,
 } from './server/service-readers.mjs';
 
 const API = '/api/management';
@@ -431,6 +432,7 @@ export async function startServer(config, dependencies = {}) {
     const serviceRoutes = new Map([
       [SERVICE_INVENTORY_PATH, serviceInventoryRoute(registry, serviceReaders)],
       [SERVICE_WATCHES_PATH, serviceWatchesRoute(registry, serviceReaders)],
+      [SERVICE_POLICY_PATH, servicePolicyRoute(registry, serviceReaders)],
     ]);
     browser.on('request', listener(browserHost, browserRoutes(auth, registry, ui, config.origin, serviceRoutes, enrollmentLimit)));
     report.on('request', listener(reportHost, reportRoutes(registry)));

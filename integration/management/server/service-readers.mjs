@@ -3,8 +3,11 @@ import { fail, json, rejectRequest } from './http.mjs';
 
 export const SERVICE_INVENTORY_PATH = '/api/service/v1/inventory';
 export const SERVICE_WATCHES_PATH = '/api/service/v1/report-watches';
+export const SERVICE_POLICY_PATH = '/api/service/v1/policy-evidence';
 const inventoryPermission = 'inventory:read';
 const watchPermission = 'report-watches:read';
+const policyPermission = 'policy-evidence:read';
+const permissions = new Set([inventoryPermission, watchPermission, policyPermission]);
 const hex = /^[0-9a-f]{64}$/;
 const bearer = /^Bearer ([0-9a-f]{64})$/;
 const fields = ['id', 'organizationId', 'siteId', 'groupId', 'permission', 'tokenSha256', 'expiresAt'];
@@ -30,7 +33,7 @@ export function validateServiceReaders(readers, organizationId, siteIds, validId
         !fields.every(field => Object.prototype.propertyIsEnumerable.call(reader, field)) ||
         !validId(reader.id) || ids.has(reader.id) || reader.organizationId !== organizationId ||
         !siteIds.has(reader.siteId) || typeof reader.groupId !== 'string' || !hex.test(reader.groupId) ||
-        (reader.permission !== inventoryPermission && reader.permission !== watchPermission) ||
+        !permissions.has(reader.permission) ||
         typeof reader.tokenSha256 !== 'string' ||
         !hex.test(reader.tokenSha256) || hashes.has(reader.tokenSha256) || !validExpiry(reader.expiresAt)) {
       throw invalid();
@@ -60,6 +63,25 @@ export function serviceWatchesRoute(registry, readers, now = Date.now) {
       nextCursor,
     };
   }, principal => registry.serviceWatchDenied(principal));
+}
+
+function policyEvidence(observation) {
+  if (observation === null) return null;
+  const { version, local, effective, receivedAt, different } = observation;
+  return { version, local, effective, receivedAt, different };
+}
+
+export function servicePolicyRoute(registry, readers, now = Date.now) {
+  return serviceReadRoute(readers, policyPermission, now, async (principal, params) => {
+    const { total, items, nextCursor } = await registry.servicePolicy(principal, params);
+    return {
+      total,
+      items: items.map(({ id, generation, terminal, clipboard }) => ({
+        id, generation, terminal: policyEvidence(terminal), clipboard: policyEvidence(clipboard),
+      })),
+      nextCursor,
+    };
+  }, principal => registry.servicePolicyDenied(principal));
 }
 
 function serviceReadRoute(readers, permission, now, read, deny) {

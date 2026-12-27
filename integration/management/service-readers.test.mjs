@@ -11,8 +11,8 @@ import test from 'node:test';
 import { startServer } from './server.mjs';
 import { validId } from './server/config.mjs';
 import {
-  hasServiceBearer, SERVICE_INVENTORY_PATH, SERVICE_WATCHES_PATH,
-  serviceInventoryRoute, serviceWatchesRoute, validateServiceReaders,
+  hasServiceBearer, SERVICE_INVENTORY_PATH, SERVICE_POLICY_PATH, SERVICE_WATCHES_PATH,
+  serviceInventoryRoute, servicePolicyRoute, serviceWatchesRoute, validateServiceReaders,
 } from './server/service-readers.mjs';
 
 function fixture(permission = 'inventory:read', id = 'reader') {
@@ -50,21 +50,26 @@ test('browser HTTPS isolates service routes and checks credentials beyond 1000 h
   })).finally(() => Promise.all(sockets.map(socket => new Promise(resolve => socket.close(resolve)))));
   const { reader, authorization: [bearer] } = fixture();
   const watch = fixture('report-watches:read', 'watch-reader');
+  const policy = fixture('policy-evidence:read', 'policy-reader');
   reader.expiresAt = new Date(Date.now() + 3600000).toISOString();
   watch.reader.expiresAt = reader.expiresAt;
+  policy.reader.expiresAt = reader.expiresAt;
   const host = `console.localhost:${port}`;
   const server = await startServer({
     origin: `https://${host}`, reportPort, tls: { cert, key, deviceCa: cert },
     ui: dir, db: join(dir, 'fleet.sqlite'), organization: { id: 'org', label: 'Org' },
     oidc: { issuer: 'https://localhost', ca: cert, clientId: 'console', clientSecret: 'fixture' },
-    sites: [{ id: 'site', label: 'Site' }], members: [], devices: [], serviceReaders: [reader, watch.reader],
+    sites: [{ id: 'site', label: 'Site' }], members: [], devices: [],
+    serviceReaders: [reader, watch.reader, policy.reader],
   }, {
     createAuth: () => ({}),
     createRegistry: () => ({
       serviceInventory: () => ({ items: [] }),
       serviceWatches: () => ({ total: 0, items: [], nextCursor: null }),
+      servicePolicy: () => ({ total: 0, items: [], nextCursor: null }),
       serviceDenied() {},
       serviceWatchDenied() {},
+      servicePolicyDenied() {},
       close() {},
     }),
   });
@@ -78,17 +83,22 @@ test('browser HTTPS isolates service routes and checks credentials beyond 1000 h
     return res.statusCode;
   }
   const padding = Array(1000).fill(['X', '1']).flat();
-  for (const [path, accepted, rejected] of [
-    [SERVICE_INVENTORY_PATH, bearer, watch.authorization[0]],
-    [SERVICE_WATCHES_PATH, watch.authorization[0], bearer],
-  ]) {
+  const routes = [
+    [SERVICE_INVENTORY_PATH, bearer],
+    [SERVICE_WATCHES_PATH, watch.authorization[0]],
+    [SERVICE_POLICY_PATH, policy.authorization[0]],
+  ];
+  for (const [path, accepted] of routes) {
     assert.equal(await status(path, ...padding, 'Authorization', accepted), 200);
     assert.equal(await status(path, 'Authorization', accepted, ...padding, 'Authorization', accepted), 401);
     assert.equal(await status(path, 'Authorization', accepted, ...padding, 'Cookie', 'session=test'), 401);
-    assert.equal(await status(path, 'Authorization', rejected), 401);
+    for (const [otherPath, rejected] of routes) {
+      if (path !== otherPath) assert.equal(await status(path, 'Authorization', rejected), 401);
+    }
     assert.equal(await status(path, 'Authorization', accepted, 'X', 'a'.repeat(8192)), 431);
   }
   assert.equal(await status(SERVICE_WATCHES_PATH, 'Cookie', 'session=test'), 401);
+  assert.equal(await status(SERVICE_POLICY_PATH, 'Cookie', 'session=test'), 401);
   assert.equal(await status('/api/management/report-watches/sample',
     'Authorization', watch.authorization[0], 'Cookie', 'session=test'), 401);
 });
@@ -96,10 +106,11 @@ test('browser HTTPS isolates service routes and checks credentials beyond 1000 h
 test('service reader configuration validates its shape, scope, expiry and uniqueness', () => {
   const { reader } = fixture();
   const watch = fixture('report-watches:read', 'watch-reader').reader;
+  const policy = fixture('policy-evidence:read', 'policy-reader').reader;
   validate(undefined);
   validate([]);
   validate([reader]);
-  validate([reader, watch]);
+  validate([reader, watch, policy]);
   for (const readers of [
     null,
     Array(1),
@@ -108,6 +119,8 @@ test('service reader configuration validates its shape, scope, expiry and unique
     [reader, { ...reader, id: 'other' }],
     [reader, { ...watch, id: reader.id }],
     [reader, { ...watch, tokenSha256: reader.tokenSha256 }],
+    [reader, watch, { ...policy, id: watch.id }],
+    [reader, watch, { ...policy, tokenSha256: reader.tokenSha256 }],
     [{ ...reader, extra: true }],
     [{ ...reader, id: 'bad id' }],
     [{ ...reader, organizationId: 'other' }],
@@ -262,4 +275,90 @@ test('report watches rejects invalid envelopes and fails closed on audit failure
     async serviceWatchDenied() { throw new Error('synthetic audit failure'); },
   }, [reader], () => now);
   assert.deepEqual(await request(failing, { authorization }), { status: 503, body: { code: 'unavailable' } });
+});
+
+test('policy evidence forwards the scoped query and exposes only the requested DTO fields', async () => {
+  const { reader, principal, authorization } = fixture('policy-evidence:read', 'policy-reader');
+  const terminal = {
+    version: 1, local: 'allow', effective: 'deny',
+    receivedAt: '2029-01-01T00:00:00.000Z', different: true,
+  };
+  const clipboard = { ...terminal, effective: 'allow', different: false };
+  const items = [
+    { id: 'first', generation: 1, terminal, clipboard },
+    { id: 'second', generation: 2, terminal: null, clipboard: null },
+  ];
+  const params = new URLSearchParams('device=first&cursor=opaque');
+  const route = servicePolicyRoute({
+    servicePolicy(actual, query) {
+      assert.deepEqual(actual, principal);
+      assert.equal(query, params);
+      return {
+        total: 3,
+        items: [
+          { ...items[0], sequence: 10, terminal: { ...terminal, sequence: 10 },
+            clipboard: { ...clipboard, module: 'clipboard.text-image' } },
+          { ...items[1], groupId: principal.groupId },
+        ],
+        nextCursor: 'next',
+        extra: true,
+      };
+    },
+  }, [reader], () => 0);
+  assert.deepEqual(await request(route, { authorization }, 'GET', params), {
+    status: 200, body: { total: 3, items, nextCursor: 'next' },
+  });
+});
+
+test('policy evidence audits rejected envelopes and skips audit for disabled routes and methods', async () => {
+  const { reader, principal, authorization } = fixture('policy-evidence:read', 'policy-reader');
+  const inventory = fixture();
+  const watch = fixture('report-watches:read', 'watch-reader');
+  const denied = [];
+  const registry = { servicePolicyDenied: value => denied.push(value) };
+  let now = Date.parse(principal.expiresAt) - 1;
+  const route = servicePolicyRoute(registry, [reader, inventory.reader, watch.reader], () => now);
+  for (const [headers, expected] of [
+    [{ cookie: ['session=test'] }, null],
+    [{ authorization: inventory.authorization }, null],
+    [{ authorization: watch.authorization }, null],
+    [{ authorization: [...authorization, ...authorization] }, null],
+    [{ authorization, cookie: [''] }, principal],
+    [{ authorization, origin: ['null'] }, principal],
+    [{ authorization, 'transfer-encoding': ['chunked'] }, principal],
+    [{ authorization, 'content-length': ['1'] }, principal],
+  ]) {
+    assert.deepEqual(await request(route, headers), { status: 401, body: { code: 'unauthenticated' } });
+    assert.deepEqual(denied.splice(0), [expected]);
+  }
+  now += 1;
+  assert.equal((await request(route, { authorization })).status, 401);
+  assert.deepEqual(denied.splice(0), [principal]);
+  assert.equal((await request(route, { authorization }, 'POST')).status, 404);
+  assert.equal((await request(servicePolicyRoute(registry, [inventory.reader]), { authorization })).status, 404);
+  assert.deepEqual(denied, []);
+});
+
+test('policy evidence maps registry errors and fails closed on both audit paths', async () => {
+  const { reader, authorization } = fixture('policy-evidence:read', 'policy-reader');
+  for (const [status, code, responseCode] of [
+    [400, 'invalid-query', 'invalid-query'],
+    [400, 'cursor-expired', 'cursor-expired'],
+    [401, 'hidden', 'unauthenticated'],
+    [403, 'hidden', 'forbidden'],
+    [503, 'hidden', 'unavailable'],
+  ]) {
+    const route = servicePolicyRoute({
+      servicePolicy() { throw Object.assign(new Error('synthetic failure'), { status, code }); },
+    }, [reader], () => 0);
+    assert.deepEqual(await request(route, { authorization }), { status, body: { code: responseCode } });
+  }
+
+  const route = servicePolicyRoute({
+    servicePolicy() { throw new Error('synthetic audit failure'); },
+    servicePolicyDenied() { throw new Error('synthetic audit failure'); },
+  }, [reader], () => 0);
+  for (const headers of [{ authorization }, {}]) {
+    assert.deepEqual(await request(route, headers), { status: 503, body: { code: 'unavailable' } });
+  }
 });

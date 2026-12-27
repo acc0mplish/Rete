@@ -29,6 +29,7 @@ import { createReports, reconcileReports } from './registry/reports.mjs'
 import { createRetiredReader } from './registry/retired.mjs'
 import { createReviews, reconcileReviews } from './registry/reviews.mjs'
 import { createServiceInventory, reconcileServiceInventory } from './registry/service-inventory.mjs'
+import { createServicePolicy, reconcileServicePolicy } from './registry/service-policy.mjs'
 import { createServiceWatches, reconcileServiceWatches } from './registry/service-watches.mjs'
 import { fail, isDeviceId, validateReport, validPlannedAssets, validVersionTargets } from './registry/validation.mjs'
 import { projectVersionTarget } from './registry/versions.mjs'
@@ -156,6 +157,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcileReviews(db, sites, outages)
     reconcileReportRecovery(db)
     reconcileServiceInventory(db)
+    reconcileServicePolicy(db)
     reconcileServiceWatches(db)
     const bindings = reconcileEnrollmentReviews(db, config.organization.id, plannedAssets, enrollmentCandidates)
     reconcileEnrollmentAudit(db)
@@ -297,16 +299,17 @@ export function createRegistry(config) {
       AND a.site = ? AND a."group" IS NOT NULL AND (? IS NULL OR i.id = ?)
       ORDER BY i.id COLLATE BINARY
     `)
-    const serviceInventory = createServiceInventory({
-      db, readers: config.serviceReaders, organizationId: organization.id, sites, targets, transact,
+    const serviceScope = {
+      db, readers: config.serviceReaders, organizationId: organization.id, sites, transact,
       rows: (site, device) => {
         const allowed = new Set([site])
         return serviceRows.all(site, device, device).filter(saved => inScope(saved, allowed))
       },
-    })
+    }
 
     return {
-      ...serviceInventory,
+      ...createServiceInventory({ ...serviceScope, targets }),
+      ...createServicePolicy({ ...serviceScope, outages, readMany: policyObservations.readMany }),
       ...createServiceWatches({ db, readers: config.serviceReaders, organizationId: organization.id,
         sites, inScope, transact }),
       ...createBatchWatch({ db, scope, inScope, findBound, assignments, reportWatches, transact }),
