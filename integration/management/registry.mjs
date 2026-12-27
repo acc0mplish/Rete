@@ -21,6 +21,7 @@ import { readGroupHealth } from './registry/group-health.mjs'
 import { createGroupPreflight } from './registry/group-preflight.mjs'
 import { readGroupRecoveries } from './registry/group-recoveries.mjs'
 import { createMemberScopes, reconcileMemberScopes } from './registry/member-scopes.mjs'
+import { indexMemberTeams, validMemberTeams } from './registry/member-teams.mjs'
 import { createOnboardingReader } from './registry/onboarding.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
@@ -47,6 +48,7 @@ import { createServicePolicy, reconcileServicePolicy } from './registry/service-
 import { createServiceWatches, reconcileServiceWatches } from './registry/service-watches.mjs'
 import { fail, isDeviceId, validateReport, validPlannedAssets, validVersionTargets } from './registry/validation.mjs'
 import { projectVersionTarget } from './registry/versions.mjs'
+import { validId } from './server/config.mjs'
 
 const osOptions = [
   { id: 'windows', label: 'Windows' },
@@ -217,6 +219,8 @@ export function createRegistry(config) {
   }
   const enrollmentCandidates = (config.enrollmentCandidates ?? []).map(({ id, spkiSha256 }) => ({ id, spkiSha256 }))
   const members = new Map(config.members.map(member => [member.id, { ...member, sites: [...member.sites] }]))
+  if (!validMemberTeams(config.memberTeams, members, validId)) fail(400, 'invalid-member-teams')
+  const memberTeams = indexMemberTeams(config.memberTeams)
   const organization = { id: config.organization.id, label: config.organization.label }
   const syncedAt = new Date().toISOString()
   const startup = randomBytes(32).toString('hex')
@@ -344,7 +348,7 @@ export function createRegistry(config) {
         db, organizationId: organization.id, scope, transact, devices, plannedAssets, outages, findBound, inScope,
       }),
       memberScopes: createMemberScopes({
-        db, organizationId: organization.id, members, scope, transact, findBound, inScope,
+        db, organizationId: organization.id, members, memberTeams, scope, transact, findBound, inScope,
       }),
       serviceAuditSummary: createServiceAuditSummary({ db, organizationId: organization.id, scope, transact }),
       ...createServiceInventory({ ...serviceScope, targets, readStatuses: features.readStatuses }),

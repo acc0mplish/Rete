@@ -5,10 +5,10 @@ import { fail, isDeviceId } from './validation.mjs'
 
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
-const queryKeys = new Set(['role', 'site', 'member', 'cursor', 'device', 'generation'])
+const queryKeys = new Set(['role', 'site', 'member', 'cursor', 'device', 'generation', 'team'])
 const expired = () => fail(400, 'cursor-expired')
 
-function parseQuery(params) {
+function parseQuery(params, teamIds) {
   const query = new Map()
   for (const [key, value] of params) {
     if (!queryKeys.has(key) || query.has(key) || value === '') fail(400, 'invalid-query')
@@ -18,6 +18,7 @@ function parseQuery(params) {
   const member = query.get('member') ?? null
   const siteId = query.get('site') ?? null
   const device = query.get('device') ?? null
+  const team = query.get('team') ?? null
   const rawGeneration = query.get('generation') ?? null
   const generation = rawGeneration === null ? null : Number(rawGeneration)
   if ((role !== null && role !== 'admin' && role !== 'viewer') ||
@@ -27,7 +28,10 @@ function parseQuery(params) {
         !Number.isSafeInteger(generation) || generation < 1 || String(generation) !== rawGeneration))) {
     fail(400, 'invalid-query')
   }
-  return { role, siteId, member, cursor: query.get('cursor') ?? null, device, generation }
+  if (team !== null && (device !== null || (team !== '*' && team !== '~' && !teamIds.has(team)))) {
+    fail(400, 'invalid-query')
+  }
+  return { role, siteId, member, cursor: query.get('cursor') ?? null, device, generation, team }
 }
 
 export function reconcileMemberScopes(db) {
@@ -41,7 +45,7 @@ export function reconcileMemberScopes(db) {
   `)
 }
 
-export function createMemberScopes({ db, organizationId, members, scope, transact, findBound, inScope }) {
+export function createMemberScopes({ db, organizationId, members, memberTeams, scope, transact, findBound, inScope }) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
   const audit = db.prepare(`
@@ -53,6 +57,8 @@ export function createMemberScopes({ db, organizationId, members, scope, transac
     return { id, label: configured.label, role: configured.role, siteIds: admin ? null : [...allowed].sort() }
   })
   const ordered = [...scopes.filter(item => item.role === 'admin'), ...scopes.filter(item => item.role === 'viewer')]
+  const { catalog, membership, teamIds } = memberTeams
+  const withTeams = ordered.map(item => ({ ...item, teamIds: membership.get(item.id) ?? [] }))
 
   function readCursor(cursor, now) {
     if (cursor.length > 512 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(cursor)) expired()
@@ -69,7 +75,7 @@ export function createMemberScopes({ db, organizationId, members, scope, transac
   return (principal, params) => {
     const access = scope(principal)
     if (!access.admin) fail(403, 'forbidden')
-    const { role, siteId, member, cursor, device, generation } = parseQuery(params)
+    const { role, siteId, member, cursor, device, generation, team } = parseQuery(params, teamIds)
     if (siteId !== null && !access.allowed.has(siteId)) fail(404, 'not-found')
 
     return transact(() => {
@@ -81,9 +87,11 @@ export function createMemberScopes({ db, organizationId, members, scope, transac
       const previous = cursor === null ? null : readCursor(cursor, now)
       const actor = actorHash(access.configured)
       const counts = { admin: 0, viewer: 0 }
-      const matching = ordered.filter(item =>
+      const candidates = team === null ? ordered : withTeams
+      const matching = candidates.filter(item =>
         (member === null || item.id === member) &&
-        (siteId === null || item.siteIds === null || item.siteIds.includes(siteId)))
+        (siteId === null || item.siteIds === null || item.siteIds.includes(siteId)) &&
+        (team === null || team === '*' || (team === '~' ? item.teamIds.length === 0 : item.teamIds.includes(team))))
       const selected = matching.filter(item => {
         counts[item.role]++
         return role === null || item.role === role
@@ -91,6 +99,7 @@ export function createMemberScopes({ db, organizationId, members, scope, transac
       const binding = createHash('sha256').update(JSON.stringify([
         organizationId, actor, access.revision, role, siteId, member, matching,
         ...(saved ? [device, generation, saved.binding] : []),
+        ...(team === null ? [] : [team, catalog]),
       ])).digest('hex')
       if (previous && previous.binding !== binding) expired()
 
@@ -98,6 +107,7 @@ export function createMemberScopes({ db, organizationId, members, scope, transac
       const end = offset + pageSize
       const items = selected.slice(offset, end).map(item => ({
         ...item, siteIds: item.siteIds === null ? null : saved ? [siteId] : [...item.siteIds],
+        ...(team === null ? {} : { teamIds: [...item.teamIds] }),
       }))
       let nextCursor = null
       if (end < selected.length) {
@@ -109,6 +119,7 @@ export function createMemberScopes({ db, organizationId, members, scope, transac
       return {
         scopeRevision: access.revision, role, siteId, member, counts, items, nextCursor,
         ...(saved ? { device, generation } : {}),
+        ...(team === null ? {} : { team, teams: catalog.map(entry => ({ ...entry })) }),
       }
     })
   }

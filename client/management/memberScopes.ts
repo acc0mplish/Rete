@@ -8,6 +8,10 @@ const ROLES = ["admin", "viewer"] as const;
 const PAGE_FIELDS = ["scopeRevision", "role", "siteId", "member", "counts", "items", "nextCursor"];
 const DEVICE_PAGE_FIELDS = [...PAGE_FIELDS, "device", "generation"];
 const ITEM_FIELDS = ["id", "label", "role", "siteIds"];
+const TEAM_PAGE_FIELDS = [...PAGE_FIELDS, "team", "teams"];
+const TEAM_ITEM_FIELDS = [...ITEM_FIELDS, "teamIds"];
+const TEAM_FIELDS = ["id", "label"];
+const CONTROL = /\p{Cc}/u;
 
 function nonblank(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
@@ -23,11 +27,16 @@ function validDeviceTarget({ device, generation, siteId }: MemberScopeQuery): bo
     Number.isSafeInteger(generation) && generation > 0;
 }
 
+function validTeamTarget({ team, device, generation }: MemberScopeQuery): boolean {
+  return team === undefined || (device === undefined && generation === undefined &&
+    (team === "*" || team === "~" || validId(team)));
+}
+
 export function memberScopesPath(query: MemberScopeQuery): string | null {
-  const { role, siteId, member, cursor, device, generation } = query;
+  const { role, siteId, member, cursor, device, generation, team } = query;
   if ((role !== null && !ROLES.includes(role)) || (siteId !== null && !nonblank(siteId)) ||
       (member !== null && !validId(member)) || (cursor !== null && !nonblank(cursor)) ||
-      !validDeviceTarget(query)) return null;
+      !validDeviceTarget(query) || !validTeamTarget(query)) return null;
 
   const params = new URLSearchParams();
   if (role !== null) params.set("role", role);
@@ -36,11 +45,41 @@ export function memberScopesPath(query: MemberScopeQuery): string | null {
   if (cursor !== null) params.set("cursor", cursor);
   if (device !== undefined) params.set("device", device);
   if (generation !== undefined) params.set("generation", String(generation));
+  if (team !== undefined) params.set("team", team);
   return params.size ? "/member-scopes?" + params : "/member-scopes";
 }
 
-function validItem(value: unknown, query: MemberScopeQuery): value is MemberScopeItem {
-  if (!exactRecord(value, ITEM_FIELDS)) return false;
+function readTeamIds(value: unknown): ReadonlySet<string> | null {
+  if (!Array.isArray(value) || value.length > 100) return null;
+  const ids = new Set<string>();
+  let previous: string | undefined;
+  for (const team of value) {
+    if (!exactRecord(team, TEAM_FIELDS)) return null;
+    const { id, label } = team;
+    if (!validId(id) || (previous !== undefined && previous >= id) ||
+        !nonblank(label) || label.trim() !== label || label.length > 80 || CONTROL.test(label)) return null;
+    ids.add(id);
+    previous = id;
+  }
+  return ids;
+}
+
+function validMembership(value: unknown, team: string, catalog: ReadonlySet<string>): boolean {
+  if (!Array.isArray(value) || value.length > catalog.size) return false;
+  let previous: string | undefined;
+  for (const id of value) {
+    if (!validId(id) || !catalog.has(id) || (previous !== undefined && previous >= id)) return false;
+    previous = id;
+  }
+  if (team === "*") return true;
+  return team === "~" ? value.length === 0 : value.includes(team);
+}
+
+function validItem(
+  value: unknown, query: MemberScopeQuery, catalog: ReadonlySet<string> | undefined,
+): value is MemberScopeItem {
+  if (!exactRecord(value, catalog === undefined ? ITEM_FIELDS : TEAM_ITEM_FIELDS)) return false;
+  if (catalog !== undefined && !validMembership(value.teamIds, query.team!, catalog)) return false;
   const { id, label, role, siteIds } = value;
   if (!validId(id) || !nonblank(label) || (query.member !== null && id !== query.member) ||
       (query.role !== null && role !== query.role)) return false;
@@ -65,10 +104,19 @@ function validPageSize(total: number, size: number, nextCursor: unknown, cursor:
 }
 
 export function validMemberScopePage(value: unknown, query: MemberScopeQuery): value is MemberScopePage {
-  if (!validDeviceTarget(query) ||
-      !exactRecord(value, query.device === undefined ? PAGE_FIELDS : DEVICE_PAGE_FIELDS)) return false;
+  if (!validDeviceTarget(query) || !validTeamTarget(query)) return false;
+  const fields = query.team !== undefined ? TEAM_PAGE_FIELDS :
+    query.device !== undefined ? DEVICE_PAGE_FIELDS : PAGE_FIELDS;
+  if (!exactRecord(value, fields)) return false;
   if (query.device !== undefined &&
       (value.device !== query.device || value.generation !== query.generation)) return false;
+  let catalog: ReadonlySet<string> | undefined;
+  if (query.team !== undefined) {
+    if (value.team !== query.team) return false;
+    const ids = readTeamIds(value.teams);
+    if (ids === null || (query.team !== "*" && query.team !== "~" && !ids.has(query.team))) return false;
+    catalog = ids;
+  }
   const { scopeRevision, role, siteId, member, counts, items, nextCursor } = value;
   if (!nonblank(scopeRevision) || scopeRevision.trim() !== scopeRevision ||
       role !== query.role || siteId !== query.siteId || member !== query.member ||
@@ -84,7 +132,7 @@ export function validMemberScopePage(value: unknown, query: MemberScopeQuery): v
   let previous: MemberScopeItem | undefined;
   let admins = 0;
   for (const item of items) {
-    if (!validItem(item, query) || ids.has(item.id)) return false;
+    if (!validItem(item, query, catalog) || ids.has(item.id)) return false;
     if (previous && (previous.role === item.role ? previous.id >= item.id : previous.role !== "admin")) {
       return false;
     }

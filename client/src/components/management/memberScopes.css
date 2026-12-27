@@ -20,7 +20,20 @@
   white-space: pre-wrap;
 }
 
-.member-scopes-target {
+.member-scopes-target,
+.member-scopes-team-controls {
   display: grid;
   gap: var(--klic-component-field-spacing-internal);
+}
+
+.member-scopes-team-controls label {
+  display: flex;
+  align-items: center;
+  gap: var(--klic-component-field-spacing-internal);
+  min-block-size: var(--klic-component-button-size-lg-height);
+}
+
+.member-scopes-team-controls input {
+  flex: none;
+  accent-color: var(--klic-component-block-color-accent);
 }

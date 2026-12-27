@@ -463,6 +463,7 @@ async function stop(server) {
 export async function startServer(config, dependencies = {}) {
   const { browserPort, browserHost, reportHost } = validateConfig(config);
   const serviceReaders = Object.freeze((config.serviceReaders ?? []).map(reader => Object.freeze({ ...reader })));
+  const memberTeams = config.memberTeams?.map(({ id, label, memberIds }) => ({ id, label, memberIds: [...memberIds] }));
   const [cert, key, ca, ui] = await Promise.all([
     readFile(config.tls.cert), readFile(config.tls.key), readFile(config.tls.deviceCa), resolveUi(config.ui),
   ]);
@@ -511,7 +512,10 @@ export async function startServer(config, dependencies = {}) {
     await bind(browser, browserPort);
     await bind(report, config.reportPort);
     // Reconciliation can retire devices permanently. Both TLS listeners must bind first.
-    registry = await createRegistry({ ...config, serviceReaders });
+    const { memberTeams: _memberTeams, ...registryConfig } = config;
+    registry = await createRegistry({
+      ...registryConfig, serviceReaders, ...(memberTeams === undefined ? {} : { memberTeams }),
+    });
     if (config.developmentEnrollmentCodes === true) enrollmentLimit = createEnrollmentCodeLimiter(config.db);
     const serviceRoutes = new Map([
       [SERVICE_INVENTORY_PATH, serviceInventoryRoute(registry, serviceReaders)],

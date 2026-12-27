@@ -1053,11 +1053,13 @@ export interface MemberScopeQuery {
   readonly cursor: string | null;
   readonly device?: string;
   readonly generation?: number;
+  readonly team?: string;
 }
 
 export type MemberScopeItem = {
   readonly id: string;
   readonly label: string;
+  readonly teamIds?: readonly string[];
 } & (
   | { readonly role: "admin"; readonly siteIds: null }
   | { readonly role: "viewer"; readonly siteIds: readonly string[] }
@@ -1065,6 +1067,7 @@ export type MemberScopeItem = {
 
 export interface MemberScopePage extends Omit<MemberScopeQuery, "cursor"> {
   readonly scopeRevision: ScopeRevision;
+  readonly teams?: readonly { readonly id: string; readonly label: string }[];
   readonly counts: Readonly<Record<MemberScopeRole, number>>;
   readonly items: readonly MemberScopeItem[];
   readonly nextCursor: string | null;

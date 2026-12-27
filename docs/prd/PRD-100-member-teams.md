@@ -1,0 +1,12 @@
+# PRD-100 조직 사용자 팀과 사업장 조회 범위 (#55 #63 #64 #101)
+그룹에 속한 기기와 사용자 팀을 구분한다. 관리자가 조직 구성원 사업장 조회 범위에서 명시된 사용자 팀과 기존 조회 근거를 대조한다. 팀은 분류 전용. 인증·역할·권한·개인 주소록·기기 그룹·세션·실행 권한을 변경하지 않는다. 실운영 설정 수정이나 외부 동기화 없음.
+- 서버 시작 설정 memberTeams?:{id:string,label:string,memberIds:string[]}[] (최대 100팀). ID 기존 validId, label 양끝 공백 없는 1..80자·제어문자 금지. 정확 키. 팀 ID 유일, 팀 안의 사용자 ID는 등록된 구성원으로 중복 금지, 복수 팀 소속·빈 팀·동명 허용. 설정 생략과 빈 배열은 팀 없음. GET member-scopes 기존 스키마 유지. 일반 관리자 조회에서만 선택 쿼리 team=* 전체 팀 표시, team=~ 미소속, team=<id> 팀 조건. 없는 팀·중복·오류·device와 동반은 400 invalid-query. 선택 시에만 기존 응답에 team:string(조건 그대로),teams:{id,label}[] (전체 팀 카탈로그, ID 코드 단위 오름차순), 각 item에 teamIds:string[] (모든 소속 팀 ID 오름차순) 추가. 역할별 대수는 팀·사업장·구성원 ID 교집합 후 role 조건 이전. 기존 20건 커서·감사 원자성 및 관리자만 조회 유지.
+- W1 integration/management/{registry.mjs,registry/member-scopes.mjs,registry/member-teams.mjs,server/config.mjs} 전담. validateConfig 및 createRegistry 모두 DB 변경 전 검증. 설정 복사 후 변경 영향 방지, 기본 응답·커서 불변. team·카탈로그·필터 결과를 선택 커서에 결속. 기본 경로 및 기기별 조회에서 팀 노출 금지. OIDC·기기 접근 범위 불변.
+- W2 integration/management/{member-teams.test.mjs,README.md} 전담. 실제 createRegistry와 validateConfig 검증, 잘못된 입력·권한·20+1·다중/빈 팀·동명·미소속·교집합·커서 오용·감사 실패·미선택 불변, 구성원 사이트 권한 불변. 한국어 설정 예와 운영 경계.
+- W3 client/src/components/management/contracts.ts 및 client/management/{memberScopes.ts,memberTeams.test.ts} 전담. MemberScopeQuery.team?:string, MemberScopePage.teams?:readonly {id:string;label:string}[], MemberScopeItem.teamIds?:readonly string[]. query 인코딩(숫자나 빈 값·잘못된 입력·device 동반 거부), 기존 및 선택 응답의 정확 키·정렬·유일성·참조·조건·페이지·교집합 검증. 기존 inventory 호출 재사용, SSR와 별도 실제 어댑터 테스트.
+- W4 client/src/components/management/{MemberScopes.tsx,MemberTeamFilter.tsx,memberScopes.css} 및 client/tests/management/memberTeams.test.ts 전담. 일반 구성원 화면에서만 기본 꺼진 명시 팀 표시 버튼 또는 체크박스 data-testid=member-teams-toggle. 켜면 바로 team=* 기존 적용 조건으로 첫 페이지 요청, 끄면 기존 모드. 정상 결과에서 team 선택 data-testid=member-teams-filter (* 전체, ~ 미소속, 각 팀명+ID), 조건 적용·초기화·이전/다음 연동. 초기화는 현재 모드 유지하며 팀 조건 전체로. 편집 중 결과 숨김·팀 선택지 유지, 실패 시 잘못된 팀 노출 금지. 각 행 팀명 및 ID 또는 팀 미소속 data-testid=member-teams-row. 팀별 조회 범위 부여·기기 그룹과 다름 안내. 조회자·기기별 모드에는 숨김. 미지원 서버에서 해제 가능. 320px KLIC 및 한국어, SSR·회귀.
+- 메인 합성 OIDC 320px 20+1·관리자·조회자·필터·장치별 경로 및 기존 감사 검증. 기기별 팀 대조는 후속 분리.
+
+## 독립 검토 반영
+- W1 integration/management/server.mjs 추가. 시작 첫 await 전 검증된 memberTeams와 각 memberIds 깊은 복사 후 레지스트리에 전달. 기존 설정 생략 시 형태 유지. W2 integration/management/server.test.mjs 추가, 서버 시작 중 원본 변경 회귀 검증. 문서는 integration/management/README.md만.
+- W3 숫자 타입 123 거부·문자열 "123" 허용. W4 편집 중 토글은 기존 적용 조건을 사용하며 미적용 초안이 초기화되는 점 안내. 팀 모드의 인원 집계는 팀 조건 포함 표시. team 파라미터 생략 시 기존 계약 유지.

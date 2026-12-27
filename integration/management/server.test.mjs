@@ -263,6 +263,35 @@ test('zero browser port fails before registry mutation', async t => {
   assert.equal(createRegistry.mock.callCount(), 0);
 });
 
+test('server startup snapshots validated member teams before yielding', async t => {
+  const { config } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, id: 'admin', subject: 'fixture-admin', role: 'admin', sites: [] };
+  config.members.push(admin);
+  const memberIds = [viewer.id];
+  const team = { id: 'original', label: '원래 팀', memberIds };
+  config.memberTeams = [team];
+  let registry;
+  const starting = startServer(config, {
+    createAuth: () => ({}),
+    createRegistry(options) {
+      registry = createRegistry(options);
+      return registry;
+    },
+  });
+  memberIds.splice(0, 1, admin.id);
+  team.label = '수정된 팀';
+  config.memberTeams.push({ id: 'late', label: '추가된 팀', memberIds: [] });
+  const server = await starting;
+  t.after(() => server.close());
+
+  const page = registry.memberScopes(admin, new URLSearchParams({ team: '*' }));
+  assert.deepEqual(page.teams, [{ id: 'original', label: '원래 팀' }]);
+  assert.deepEqual(page.items.map(({ id, teamIds }) => [id, teamIds]), [
+    [admin.id, []], [viewer.id, ['original']],
+  ]);
+});
+
 test('occupied report port prevents registry reconciliation and releases the console', async t => {
   const { config, browserPort, reportPort } = await serverFixture(t);
   const occupied = createServer();

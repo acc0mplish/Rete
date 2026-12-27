@@ -1,6 +1,7 @@
 import { open, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { validEnrollmentCandidates } from '../registry/enrollment-review.mjs';
+import { validMemberTeams } from '../registry/member-teams.mjs';
 import { validateOutages } from '../registry/outages.mjs';
 import { validPlannedAssets, validVersionTargets } from '../registry/validation.mjs';
 import { validateServiceReaders } from './service-readers.mjs';
@@ -89,6 +90,7 @@ export function validateConfig(config) {
     unique(memberIds, member.id, 'member ID');
     unique(subjects, member.subject, 'member subject');
   }
+  requireField(validMemberTeams(config.memberTeams, memberIds, validId), 'memberTeams');
 
   requireField(Array.isArray(config.devices), 'devices');
   const deviceIds = new Set();
