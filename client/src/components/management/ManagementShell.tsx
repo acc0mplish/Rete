@@ -14,6 +14,7 @@ import { LoginView } from "./LoginView.tsx";
 import { ManagementHome } from "./ManagementHome.tsx";
 import { OrganizationView } from "./OrganizationView.tsx";
 import { PolicyPreviewPanel } from "./PolicyPreviewPanel.tsx";
+import { ReceiptHistory } from "./ReceiptHistory.tsx";
 import { ReportControlPanel } from "./ReportControlPanel.tsx";
 import { RetiredInventory } from "./RetiredInventory.tsx";
 import { SelectedVersions } from "./SelectedVersions.tsx";
@@ -210,6 +211,8 @@ function ConsoleSession({
     previousScope.current = account.scopeRevision;
   }, [account, browse, route, go]);
   const organizationRoute = route === ORGANIZATION;
+  const canReadHistory = !previewControls && account?.principal.role === "admin" &&
+    session.kind === "ready" && !session.refreshing && !!inventory.listReceipts && !!inventory.getReceipt;
   const onBrowseClients = account && sessionKey !== null && session.kind === "ready" && !session.refreshing &&
     account.permissions.organization && account.permissions.clients
     ? (site: string, group: string | null) => {
@@ -306,6 +309,9 @@ function ConsoleSession({
               ? <OrganizationView organization={{ kind: "ready", data: account,
                 refreshing: session.kind === "ready" && session.refreshing }} onRetry={refresh}
                 onBrowseClients={onBrowseClients}
+                receiptHistory={canReadHistory && <ReceiptHistory
+                  key={JSON.stringify([sessionKey, refreshVersion])} inventory={inventory}
+                  scopeRevision={account.scopeRevision} onAccessError={onSelectionAccessError} />}
                 retiredInventory={!previewControls && account.principal.role === "admin" &&
                   session.kind === "ready" && !session.refreshing && (
                     <RetiredInventory key={sessionKey} inventory={inventory} session={account}

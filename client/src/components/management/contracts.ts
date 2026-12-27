@@ -448,6 +448,27 @@ export interface AssignmentReceipt {
   }[];
 }
 
+export interface ReceiptQuery {
+  readonly device: string;
+  readonly operationId: string;
+  readonly cursor: string | null;
+}
+
+export interface ReceiptSummary {
+  readonly operationId: string;
+  readonly completedAt: string;
+  readonly targetCount: number;
+  readonly updated: number;
+  readonly snapshotHash: string;
+}
+
+export interface ReceiptPage {
+  readonly scopeRevision: ScopeRevision;
+  readonly total: number;
+  readonly items: readonly ReceiptSummary[];
+  readonly nextCursor: string | null;
+}
+
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
   readonly assign?: Assign;
   previewPolicy?(body: PolicyDraft, request: LiveInventoryRequest & {
@@ -466,6 +487,9 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   getReceipt?(operationId: string, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<InventoryResult<AssignmentReceipt>>;
+  listReceipts?(query: ReceiptQuery, request: LiveInventoryRequest & {
+    readonly scopeRevision: ScopeRevision;
+  }): Promise<InventoryResult<ReceiptPage>>;
   getSession(request: Request): Promise<InventoryResult<ManagementSession>>;
   listClients(query: ClientQuery, request: Request & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<ClientPage>>;
   getDevice(id: DeviceId, request: Request & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<{
@@ -549,6 +573,7 @@ export interface DeviceDetailProps {
 
 export interface OrganizationViewProps {
   readonly retiredInventory?: import("react").ReactNode;
+  readonly receiptHistory?: import("react").ReactNode;
   readonly organization: LoadState<ManagementSession>;
   readonly onRetry: () => void;
   readonly onBrowseClients?: (siteId: string, groupId: string | null) => void;
