@@ -5,6 +5,7 @@ import * as oidc from 'openid-client';
 
 const FLOW_COOKIE = '__Host-rete-flow';
 const SESSION_COOKIE = '__Host-rete-session';
+const SESSION_REVISION_HEADER = 'x-rete-session-revision';
 const FLOW_SECONDS = 300;
 const SESSION_SECONDS = 1800;
 const FORBIDDEN = '<!doctype html><html lang="ko"><meta charset="utf-8"><title>로그인 실패</title><p>로그인할 수 없습니다.</p><a href="/auth/login">다시 로그인</a></html>';
@@ -77,7 +78,7 @@ export async function createAuth(config) {
   const flows = new Map();
   const sessions = new Map();
 
-  function member(req) {
+  function currentSession(req) {
     if (!req.socket?.encrypted) return null;
     const key = readCookie(req, SESSION_COOKIE);
     const session = sessions.get(key);
@@ -86,9 +87,18 @@ export async function createAuth(config) {
       sessions.delete(key);
       return null;
     }
-    return config.members.find(({ issuer, subject }) => (
+    const member = config.members.find(({ issuer, subject }) => (
       issuer === settings.issuer && subject === session.subject
-    )) ?? null;
+    ));
+    return member ? { key, member, revision: session.revision } : null;
+  }
+
+  function member(req) {
+    return currentSession(req)?.member ?? null;
+  }
+
+  function sessionRevision(req) {
+    return currentSession(req)?.revision ?? null;
   }
 
   async function login(req, res) {
@@ -143,7 +153,7 @@ export async function createAuth(config) {
       const sessionKey = randomBytes(32).toString('base64url');
       sessions.delete(readCookie(req, SESSION_COOKIE));
       remember(sessions, sessionKey, {
-        subject, expires: Date.now() + SESSION_SECONDS * 1000,
+        subject, revision: randomBytes(16).toString('hex'), expires: Date.now() + SESSION_SECONDS * 1000,
       }, 4096);
       res.setHeader('Set-Cookie', [
         cookie(FLOW_COOKIE, '', 0),
@@ -153,6 +163,24 @@ export async function createAuth(config) {
     } finally {
       flows.delete(key);
     }
+  }
+
+  function logout(req, res) {
+    const header = req.headers[SESSION_REVISION_HEADER];
+    const revisions = req.headersDistinct?.[SESSION_REVISION_HEADER] ??
+      (header === undefined ? undefined : [header]);
+    if (revisions !== undefined) {
+      const session = currentSession(req);
+      if (!session || revisions.length !== 1 || revisions[0] !== session.revision) {
+        return res.writeHead(409).end();
+      }
+      sessions.delete(session.key);
+    } else {
+      flows.delete(readCookie(req, FLOW_COOKIE));
+      sessions.delete(readCookie(req, SESSION_COOKIE));
+      res.setHeader('Set-Cookie', [cookie(FLOW_COOKIE, '', 0), cookie(SESSION_COOKIE, '', 0)]);
+    }
+    res.writeHead(204).end();
   }
 
   async function handle(req, res) {
@@ -171,17 +199,12 @@ export async function createAuth(config) {
       else if (isLogin) await login(req, res);
       else if (isCallback) await callback(req, res, url);
       else if (req.headers.origin !== origin) deny(res);
-      else {
-        flows.delete(readCookie(req, FLOW_COOKIE));
-        sessions.delete(readCookie(req, SESSION_COOKIE));
-        res.setHeader('Set-Cookie', [cookie(FLOW_COOKIE, '', 0), cookie(SESSION_COOKIE, '', 0)]);
-        res.writeHead(204).end();
-      }
+      else logout(req, res);
     } catch {
       if (!res.headersSent) deny(res);
     }
     return true;
   }
 
-  return { handle, member };
+  return { handle, member, sessionRevision };
 }

@@ -128,7 +128,13 @@ export function reportSessionAccessError(current: AccessSession | null, origin: 
   if (current?.session === origin) current.report(failure);
 }
 
-type ManagementShellProps = ShellActions & (
+type LiveSessionProps = {
+  liveSession?: LoadState<ManagementSession>;
+  backgroundCheck?: boolean;
+  onRefreshSession?: () => void;
+};
+
+type ManagementShellProps = ShellActions & LiveSessionProps & (
   | { inventory: Inventory; scenario: InventoryScenario; scenarioControls?: ReactNode; blocked?: never }
   | { inventory: LiveInventory; scenario?: undefined; scenarioControls?: never; blocked?: LoginState }
 );
@@ -153,8 +159,8 @@ export function ManagementShell(props: ManagementShellProps) {
 }
 
 function ConsoleSession({
-  inventory, identity, scenarioControls, blocked, onSignIn, onLogout, route, browse, go,
-}: ShellActions & ReturnType<typeof useRoute> & {
+  inventory, identity, scenarioControls, blocked, liveSession, backgroundCheck, onRefreshSession, onSignIn, onLogout, route, browse, go,
+}: ShellActions & LiveSessionProps & ReturnType<typeof useRoute> & {
   inventory: LiveInventory;
   identity: string;
   scenarioControls?: ReactNode;
@@ -174,10 +180,12 @@ function ConsoleSession({
     currentBrowse.current = null;
     currentAssetAccess.current = null;
     setAccessError(null);
-    setRefreshVersion(version => version + 1);
-  }, []);
+    if (onRefreshSession) onRefreshSession();
+    else setRefreshVersion(version => version + 1);
+  }, [onRefreshSession]);
 
   useEffect(() => {
+    if (liveSession) return;
     const refreshWhenVisible = () => {
       if (document.visibilityState === "visible") refresh();
     };
@@ -187,7 +195,7 @@ function ConsoleSession({
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
-  }, [identity, refresh]);
+  }, [identity, liveSession, refresh]);
 
   const getSession = useCallback((signal: AbortSignal) => {
     void refreshVersion;
@@ -201,9 +209,14 @@ function ConsoleSession({
       setContact(false);
     }
   }, [identity]);
-  const session = useLoad(identity, blocked || accessError ? null : getSession);
+  const previewSession = useLoad(identity, liveSession || blocked || accessError ? null : getSession);
+  useLayoutEffect(() => {
+    if (liveSession?.kind === "ready") setAccessError(null);
+  }, [liveSession]);
+  const session = liveSession ?? previewSession;
   const error = (previousIdentity.current === identity ? accessError : null) ?? (session.kind === "error" ? session.error : null);
   useLayoutEffect(() => {
+    if (blocked) return;
     if (error?.status === 401 && route !== LOGIN) {
       intendedRoute.current = route;
       go(LOGIN, true);
@@ -211,7 +224,7 @@ function ConsoleSession({
       go(intendedRoute.current ?? CLIENTS, true);
       intendedRoute.current = null;
     }
-  }, [error, session.kind, route, go]);
+  }, [blocked, error, session.kind, route, go]);
   const loginState: LoginState = blocked ?? (error?.status === 401 ? { kind: "signed-out" }
     : error?.code === "no-membership" ? { kind: "no-membership" }
     : error?.status === 403 ? { kind: "forbidden" }
@@ -225,8 +238,8 @@ function ConsoleSession({
   const browseValid = !browse || !!account && browse.sessionKey === sessionKey &&
     canBrowseSite(account, browse.site, browse.group);
   useLayoutEffect(() => {
-    if (!browse || browseValid || error?.status === 401) return;
-    go(blocked || error ? route : ORGANIZATION, true);
+    if (blocked || !browse || browseValid || error?.status === 401) return;
+    go(error ? route : ORGANIZATION, true);
   }, [blocked, browse, browseValid, error, go, route]);
 
   const previousScope = useRef<string | null>(null);
@@ -237,19 +250,23 @@ function ConsoleSession({
     previousScope.current = account.scopeRevision;
   }, [account, browse, route, go]);
   const organizationRoute = route === ORGANIZATION;
-  const canReadHistory = !previewControls && account?.principal.role === "admin" &&
-    session.kind === "ready" && !session.refreshing && !!inventory.listReceipts && !!inventory.getReceipt;
+  const checking = !!blocked || session.kind !== "ready" || session.refreshing;
+  const mountPanels = !previewControls && (!checking || backgroundCheck);
+  const canReadHistory = mountPanels && account?.principal.role === "admin" &&
+    !!inventory.listReceipts && !!inventory.getReceipt;
+  // Suspend callbacks during revalidation, but only retire them on a blocking reset.
+  const blocking = backgroundCheck ? undefined : blocked;
   const browseSession = useMemo(() => (
-    account && sessionKey !== null && session.kind === "ready" && !session.refreshing &&
+    account && sessionKey !== null && !blocking &&
       account.permissions.organization && account.permissions.clients
       ? { account, sessionKey }
       : null
-  ), [account, sessionKey, session, inventory]);
+  ), [account, sessionKey, blocking, refreshVersion, inventory]);
   useLayoutEffect(() => {
-    currentBrowse.current = browseSession;
+    currentBrowse.current = checking ? null : browseSession;
     return () => { currentBrowse.current = null; };
-  }, [browseSession]);
-  const onBrowseClients = browseSession
+  }, [browseSession, checking]);
+  const onBrowseClients = browseSession && !checking
     ? (site: string, group: string | null) => {
       const current = currentBrowse.current;
       if (current === browseSession && window.location.hash === ORGANIZATION &&
@@ -267,7 +284,7 @@ function ConsoleSession({
     }
   }, [browse, go, refresh]);
   // Collection errors can arrive after leaving the list, while this session is still active.
-  const accessSession = useMemo(() => ({}), [sessionKey, blocked, inventory]);
+  const accessSession = useMemo(() => ({}), [sessionKey, blocking, inventory]);
   const currentAccess = useRef<AccessSession | null>(null);
   useLayoutEffect(() => {
     currentAccess.current = blocked || sessionKey === null ? null : { session: accessSession, report: onClientAccessError };
@@ -278,14 +295,18 @@ function ConsoleSession({
   }, [accessSession]);
   const assetAccessSession = useMemo(() => ({}), [account, accessSession, refreshVersion]);
   useLayoutEffect(() => {
-    currentAssetAccess.current = blocked || !account || session.kind !== "ready" || session.refreshing
+    currentAssetAccess.current = checking || !account
       ? null : { session: assetAccessSession, report: onSelectionAccessError };
     return () => { currentAssetAccess.current = null; };
-  }, [account, assetAccessSession, blocked, onSelectionAccessError, session]);
+  }, [account, assetAccessSession, checking, onSelectionAccessError, session]);
   const onAssetAccessError = useCallback((failure: InventoryError) => {
     reportSessionAccessError(currentAssetAccess.current, assetAccessSession, failure);
   }, [assetAccessSession]);
   const logout = () => {
+    if (liveSession) {
+      onLogout();
+      return;
+    }
     currentBrowse.current = null;
     currentAccess.current = null;
     currentAssetAccess.current = null;
@@ -300,8 +321,12 @@ function ConsoleSession({
     {contact && <p className="rete-ms-contact" role="status">소속 조직 관리자에게 콘솔 접근 권한을 요청하세요.</p>}
   </>;
 
-  return (
-    <div className="rete-ms">
+  const concealed = !!liveSession && (!!blocked || (liveSession.kind === "ready" && liveSession.refreshing));
+  return <>
+    {concealed && <div className="rete-ms">
+      <main className="rete-ms-main" style={{ gridColumn: "1 / -1" }}>{login(loginState)}</main>
+    </div>}
+    <div className="rete-ms" hidden={concealed} inert={concealed} style={concealed ? { display: "none" } : undefined}>
       <aside className="rete-ms-sidebar" aria-label="콘솔 탐색">
         <div className="rete-ms-brand">
           <svg viewBox="0 0 40 40" width="38" height="38" aria-hidden="true">
@@ -351,22 +376,20 @@ function ConsoleSession({
             aria-label="시험 시나리오" hidden={!showScenarios}>{scenarioControls}</section>}
         </header>
         <main className="rete-ms-main" aria-label="조직 관리">
-          {!account || route === LOGIN ? login(loginState) : organizationRoute
-            ? account.permissions.organization
-              ? <OrganizationView organization={{ kind: "ready", data: account,
+          {!account || route === LOGIN ? !concealed && login(loginState) : organizationRoute
+            ? concealed && !backgroundCheck ? null : account.permissions.organization
+              ? <OrganizationView key={liveSession ? sessionKey : undefined} organization={{ kind: "ready", data: account,
                 refreshing: session.kind === "ready" && session.refreshing }} onRetry={refresh}
                 onBrowseClients={onBrowseClients}
-                assetLookup={!blocked && !previewControls && account.principal.role === "admin" &&
-                  session.kind === "ready" && !session.refreshing && inventory.getAssetLookup && (
+                assetLookup={mountPanels && account.principal.role === "admin" && inventory.getAssetLookup && (
                     <AssetLookup key={JSON.stringify(["AssetLookup", sessionKey, refreshVersion])}
                       inventory={inventory} session={account} onAccessError={onAssetAccessError} />
                   )}
-                memberScopes={!blocked && !previewControls && account.principal.role === "admin" &&
-                  session.kind === "ready" && !session.refreshing && inventory.listMemberScopes && (
+                memberScopes={mountPanels && account.principal.role === "admin" && inventory.listMemberScopes && (
                     <MemberScopes key={JSON.stringify(["MemberScopes", sessionKey, refreshVersion])}
                       inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
                   )}
-                groupHealth={!previewControls && session.kind === "ready" && !session.refreshing && (
+                groupHealth={mountPanels && (
                   <GroupHealth key={JSON.stringify(["GroupHealth", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError}
                     onBrowseClients={onBrowseClients} />
@@ -374,36 +397,34 @@ function ConsoleSession({
                 receiptHistory={canReadHistory && <ReceiptHistory
                   key={JSON.stringify(["ReceiptHistory", sessionKey, refreshVersion])} inventory={inventory}
                   scopeRevision={account.scopeRevision} onAccessError={onSelectionAccessError} />}
-                onboardingQueue={!previewControls && account.principal.role === "admin" &&
-                  session.kind === "ready" && !session.refreshing && inventory.listOnboarding && (
+                onboardingQueue={mountPanels && account.principal.role === "admin" && inventory.listOnboarding && (
                     <OnboardingQueue key={JSON.stringify(["OnboardingQueue", sessionKey, refreshVersion])}
                       inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
                   )}
-                enrollmentAudit={!previewControls && session.kind === "ready" && !session.refreshing && (
+                enrollmentAudit={mountPanels && (
                   <EnrollmentAudit key={JSON.stringify(["EnrollmentAudit", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
                 )}
-                serviceAuditSummary={!previewControls && session.kind === "ready" && !session.refreshing && (
+                serviceAuditSummary={mountPanels && (
                   <ServiceAuditSummary key={JSON.stringify(["ServiceAuditSummary", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
                 )}
-                siteReviewQueue={!previewControls && session.kind === "ready" && !session.refreshing && (
+                siteReviewQueue={mountPanels && (
                   <SiteReviewQueue key={JSON.stringify(["SiteReviewQueue", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError}
                     onBrowseClients={onBrowseClients} />
                 )}
-                retiredInventory={!previewControls && account.principal.role === "admin" &&
-                  session.kind === "ready" && !session.refreshing && (
+                retiredInventory={mountPanels && account.principal.role === "admin" && (
                     <RetiredInventory key={JSON.stringify(["RetiredInventory", sessionKey])} inventory={inventory} session={account}
                       onAccessError={onSelectionAccessError} />
                   )} />
               : login({ kind: "forbidden" })
             : !browseValid ? login({ kind: "checking" }) : account.permissions.clients
               ? <ClientWorkspace key={JSON.stringify([sessionKey, browse !== null])}
-                account={account} inventory={inventory}
+                account={account} inventory={inventory} sessionRefresh={liveSession}
                 route={route} go={go}
                 browse={browse}
-                checking={session.kind !== "ready" || session.refreshing}
+                checking={checking}
                 onRefreshSession={refresh}
                 canAssign={!previewControls && account.permissions.organization && account.principal.role === "admin"}
                 onAccessError={onClientAccessError} onSelectionAccessError={onSelectionAccessError} />
@@ -411,7 +432,7 @@ function ConsoleSession({
         </main>
       </div>
     </div>
-  );
+  </>;
 }
 
 type PendingReceipt = ReceiptOperation & { responseLost: boolean };
@@ -426,12 +447,13 @@ export function resolveReceiptCheck(
 }
 
 function ClientWorkspace({
-  account, inventory, route, go, browse, checking, onAccessError, onSelectionAccessError, onRefreshSession, canAssign,
+  account, inventory, route, go, browse, checking, sessionRefresh, onAccessError, onSelectionAccessError, onRefreshSession, canAssign,
 }: Pick<ReturnType<typeof useRoute>, "route" | "go"> & {
   account: ManagementSession;
   inventory: LiveInventory;
   browse: ClientBrowse | null;
   checking: boolean;
+  sessionRefresh?: LoadState<ManagementSession>;
   canAssign: boolean;
   onRefreshSession: () => void;
   onAccessError: (error: InventoryError) => void;
@@ -474,6 +496,7 @@ function ClientWorkspace({
   }), [account.scopeRevision]);
   const listClients = useCallback(async (signal: AbortSignal) => {
     void pageVersion;
+    void sessionRefresh;
     const request = scoped(signal);
     const result = await inventory.listClients(clientQuery(filters, cursor, DEFAULT_PAGE_SIZE), request);
     if (!result.ok || result.data.scopeRevision !== request.scopeRevision) return result;
@@ -481,9 +504,10 @@ function ClientWorkspace({
     if (!policyResult.ok) return policyResult;
     if (!matchesReportModePage(filters, result.data)) return REPORT_MODE_UNAVAILABLE;
     return matchesFeaturePage(filters, result.data) ? result : FEATURE_UNAVAILABLE;
-  }, [inventory, filters, cursor, scoped, pageVersion]);
+  }, [inventory, filters, cursor, scoped, pageVersion, sessionRefresh]);
   const getDetail = useCallback(async (signal: AbortSignal): Promise<InventoryResult<DeviceRecord>> => {
     void detailVersion;
+    void sessionRefresh;
     if (id === null) return { ok: false, error: { status: 404, code: "not-found" } };
     const request = scoped(signal);
     const result = await inventory.getDevice(id, policyAvailable ? { ...request, includePolicy: true } : request);
@@ -491,7 +515,7 @@ function ClientWorkspace({
     return result.data.scopeRevision === account.scopeRevision
       ? { ok: true, data: { ...result.data.device } }
       : { ok: false, error: FORBIDDEN };
-  }, [id, inventory, scoped, account.scopeRevision, detailVersion, policyAvailable]);
+  }, [id, inventory, scoped, account.scopeRevision, detailVersion, policyAvailable, sessionRefresh]);
   const pageResult = useLoad<ClientPage>(pageKey, policyBlocked ? null : listClients, checking);
   const detail = useLoad<DeviceRecord>(id ?? "", id === null ? null : getDetail, checking);
   let displayedDetail = detail;
@@ -728,8 +752,8 @@ function ClientWorkspace({
   };
   const detailEditor = id !== null && detail.kind === "ready" && detail.data.editVersion
     ? editor([detail.data], false) : null;
-  const control = canAssign && !checking && detail.kind === "ready" && !detail.refreshing
-    ? detail.data.reportControl : undefined;
+  const reportChecking = checking || (detail.kind === "ready" && detail.refreshing);
+  const control = canAssign && detail.kind === "ready" ? detail.data.reportControl : undefined;
   const reportWatch = control && control.id === id && detail.kind === "ready" &&
     detail.data.reportWatchSupported === true && inventory.reportWatch && (
     <ReportWatchPanel key={JSON.stringify([id, control.generation, control.revision])}
@@ -771,7 +795,8 @@ function ClientWorkspace({
             configured={page.kind === "ready" && page.data.versionCounts !== undefined} />}
           {canAssign && inventory.assign && selected.length > 100 && <p>최대 100대까지 일괄 편집할 수 있습니다.</p>}
           {canAssign && inventory.assign && mixedSites && <p>같은 사업장의 기기만 일괄 편집할 수 있습니다.</p>}
-          {preflightAvailable && !checkingTargets && !collecting && saveState !== "saving" && <BulkPreflight
+          {preflightAvailable && !collecting && saveState !== "saving" && <div hidden={checkingTargets}
+            inert={checkingTargets}><BulkPreflight
             key={JSON.stringify([account.scopeRevision, selected.map(row => [row.id, row.editVersion])])}
             rows={selected} inventory={inventory} scopeRevision={account.scopeRevision}
             onAccessError={onSelectionAccessError}
@@ -779,8 +804,8 @@ function ClientWorkspace({
               clear("선택한 기기 정보가 변경되었습니다. 조회가 끝나면 기기를 다시 선택해 주세요.");
               setCursors(FIRST_PAGE);
               setPageVersion(version => version + 1);
-            }} />}
-          {policyAvailable && !checkingTargets && !collecting && <PolicyPreviewPanel
+            }} /></div>}
+          {policyAvailable && !collecting && <div hidden={checkingTargets} inert={checkingTargets}><PolicyPreviewPanel
             key={JSON.stringify(selected.map(row => [row.id, row.editVersion, row.name, row.site, row.group]))}
             rows={selected} inventory={inventory} scopeRevision={account.scopeRevision}
             onAccessError={onSelectionAccessError}
@@ -789,7 +814,7 @@ function ClientWorkspace({
               setCursors(FIRST_PAGE);
               setPageVersion(version => version + 1);
               onRefreshSession();
-            }} />}</>}
+            }} /></div>}</>}
         pagination={{
           number: cursors.length,
           hasPrevious: cursors.length > 1,
@@ -818,7 +843,9 @@ function ClientWorkspace({
     </div>
     {id !== null && <DetailOverlay key={id} id={id} detail={displayedDetail} assignmentEditor={<>{feedback}{detailEditor}</>}
       canComparePreflight={preflightAvailable && !checking}
-      assignmentReceipt={receipt} reportControl={<>{reportControl}{reportWatch}{reportWatchAudit}</>}
+      assignmentReceipt={receipt} reportControl={<div hidden={reportChecking} inert={reportChecking}>
+        {reportControl}{reportWatch}{reportWatchAudit}
+      </div>}
       onRetry={() => setDetailVersion(version => version + 1)}
       onClose={() => {
         if (history.state?.openedFromList) history.back();
@@ -875,7 +902,7 @@ function DetailOverlay({ id, detail, assignmentEditor, assignmentReceipt, report
   }, []);
   useEffect(() => {
     const dismiss = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) {
+      if (event.key === "Escape" && !event.defaultPrevented && !modal.current?.closest("[inert]")) {
         event.preventDefault();
         onClose();
       }

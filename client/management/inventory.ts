@@ -38,6 +38,7 @@ import { groupPreflightPath, validGroupPreflightPage } from "./groupPreflight.ts
 import { memberScopesPath, validMemberScopePage } from "./memberScopes.ts";
 import { validAssetLookup } from "./assetLookup.ts";
 import { groupImpactPreview } from "./groupImpact.ts";
+import { SESSION_REVISION_HEADER, validSessionRevision } from "./sessionIdentity.ts";
 
 const API = "/api/management";
 const UNAVAILABLE = { status: 503, code: "unavailable" } as const;
@@ -67,6 +68,7 @@ function responseError(status: number, code: unknown): InventoryError {
 async function get<T>(
   path: string, signal?: AbortSignal, revision?: ScopeRevision, statusOnlyAuthErrors = false,
   includePolicy?: true,
+  onSuccessHeaders?: (headers: Headers) => void,
 ): Promise<InventoryResult<T>> {
   try {
     const headers = new Headers({ Accept: "application/json" });
@@ -85,6 +87,7 @@ async function get<T>(
     }
     const data = await response.json() as T;
     signal?.throwIfAborted();
+    onSuccessHeaders?.(response.headers);
     return { ok: true, data };
   } catch {
     signal?.throwIfAborted();
@@ -757,10 +760,27 @@ export const inventory: Inventory<LiveInventoryRequest> = {
   },
 };
 
-export async function postLogout(): Promise<boolean> {
-  // Fetch supplies the protected Origin header for this same-origin POST.
-  const response = await fetch("/auth/logout", {
-    ...REQUEST_OPTIONS, method: "POST", referrerPolicy: "strict-origin",
+export async function readConsoleSession(
+  signal?: AbortSignal,
+): Promise<{ result: InventoryResult<ManagementSession>; revision: string | null }> {
+  let revision: string | null = null;
+  const result = await get<ManagementSession>("/me", signal, undefined, false, undefined, headers => {
+    revision = headers.get(SESSION_REVISION_HEADER);
   });
+  if (!result.ok) return { result, revision: null };
+  if (!validSessionRevision(revision)) return { result: { ok: false, error: UNAVAILABLE }, revision: null };
+  return { result, revision };
+}
+
+export async function postLogout(revision?: string): Promise<boolean> {
+  const options: RequestInit = {
+    ...REQUEST_OPTIONS, method: "POST", referrerPolicy: "strict-origin",
+  };
+  if (arguments.length !== 0) {
+    if (!validSessionRevision(revision)) return false;
+    options.headers = new Headers({ [SESSION_REVISION_HEADER]: revision });
+  }
+  // Fetch supplies the protected Origin header for this same-origin POST.
+  const response = await fetch("/auth/logout", options);
   return response.status === 204;
 }

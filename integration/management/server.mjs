@@ -366,7 +366,11 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     const member = auth.member(req);
     if (!member) return fail(res, 401, 'unauthenticated');
     const session = registry.me(member);
-    if (me) return json(res, 200, session);
+    if (me) {
+      const revision = auth.sessionRevision?.(req);
+      if (revision != null) res.setHeader('X-Rete-Session-Revision', revision);
+      return json(res, 200, session);
+    }
     const revision = req.headersDistinct['x-rete-scope-revision'];
     if (revision?.length !== 1 || revision[0] !== session.scopeRevision) {
       return fail(res, 403, 'forbidden');

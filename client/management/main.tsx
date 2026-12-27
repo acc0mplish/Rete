@@ -1,112 +1,170 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ManagementShell } from "../src/components/management/ManagementShell.tsx";
-import type { LoginState, ScopeRevision } from "../src/components/management/contracts.ts";
-import { inventory, postLogout } from "./inventory.ts";
+import type { InventoryError, LoadState, ManagementSession } from "../src/components/management/contracts.ts";
+import { inventory, postLogout, readConsoleSession } from "./inventory.ts";
+import { compareLogoutSession, openSessionChannel } from "./sessionChannel.ts";
+import type { ConsoleIdentity } from "./sessionChannel.ts";
 import "./page.css";
 
-const SESSION_CHANNEL = "rete-management-session";
 const CLIENTS = "#/manage/clients";
-const LOGIN = "#/manage/login";
-const LOGOUT_FAILED: LoginState = { kind: "error", error: { status: 503, code: "unavailable" } };
+const UNAVAILABLE: InventoryError = { status: 503, code: "unavailable" };
+
+// /me is JSON. Object key order is immaterial, but list order and all metadata matter.
+function samePayload(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+  if (Array.isArray(left) !== Array.isArray(right)) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every(key =>
+    Object.hasOwn(right, key) && samePayload(Reflect.get(left, key), Reflect.get(right, key)));
+}
 
 function Console() {
   const [active, setActive] = useState(() => document.visibilityState === "visible");
-  const [revision, setRevision] = useState(0);
-  const [blocked, setBlocked] = useState<LoginState>();
-  const scope = useRef<ScopeRevision | undefined>(undefined);
-  const liveInventory = useMemo<typeof inventory>(() => ({
-    ...inventory,
-    async getSession(request) {
-      const result = await inventory.getSession(request);
-      if (!request.signal?.aborted && result.ok) scope.current = result.data.scopeRevision;
-      return result;
-    },
-  }), []);
-  const pending = useRef<AbortController | null>(null);
-  const sessionChannel = useRef<BroadcastChannel | null>(null);
+  const [generation, setGeneration] = useState(0);
+  const [checking, setChecking] = useState<"blocking" | "background" | null>("blocking");
+  const [session, setSession] = useState<LoadState<ManagementSession>>({ kind: "loading" });
+  const [logoutFailed, setLogoutFailed] = useState(false);
+  const identity = useRef<ConsoleIdentity | null>(null);
+  const pendingLogout = useRef<ConsoleIdentity | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const logoutAttempt = useRef(false);
+  const refreshQueued = useRef(false);
+  const channel = useRef<ReturnType<typeof openSessionChannel> | null>(null);
 
-  const logout = async (mode: "initial" | "retry" | "revalidate") => {
-    pending.current?.abort();
-    const attempt = new AbortController();
-    pending.current = attempt;
-    setBlocked({ kind: "checking" });
-    try {
-      const checkSession = () => inventory.getSession({ signal: attempt.signal });
-      let session = mode === "initial" ? undefined : await checkSession();
-      if (attempt.signal.aborted) return;
-      const sameScope = session?.ok && scope.current && session.data.scopeRevision === scope.current;
-      if (mode === "initial" || (mode === "retry" && sameScope)) {
-        const posted = await postLogout();
-        if (attempt.signal.aborted) return;
-        if (!posted) throw new Error("Logout was not confirmed");
-        sessionChannel.current?.postMessage("logout");
-        session = await checkSession();
-        if (attempt.signal.aborted) return;
-      }
-      if (!session) throw new Error("Missing session check");
-      // A different scope starts a fresh console. Only 401 confirms sign-out.
-      const changed = session.ok && session.data.scopeRevision &&
-        session.data.scopeRevision !== scope.current;
-      if (!changed && (session.ok || session.error.status !== 401)) {
-        throw new Error("Session is not confirmed signed out");
-      }
-      pending.current = null;
-      scope.current = undefined;
-      setBlocked(undefined);
-      setRevision(value => value + 1);
-    } catch {
-      if (!attempt.signal.aborted) setBlocked(LOGOUT_FAILED);
+  const check = useCallback(async (mode: "refresh" | "initial" | "retry", background = false) => {
+    if (logoutAttempt.current) {
+      if (mode === "refresh") refreshQueued.current = true;
+      return;
     }
-  };
+    const target = pendingLogout.current ?? (mode === "initial" ? identity.current : null);
+    if (mode !== "refresh" && !target) return;
+    if (mode !== "refresh") pendingLogout.current = target;
+    logoutAttempt.current = mode !== "refresh";
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    // A focus event may supersede a manual refresh, but must not reopen its panels.
+    const preserve = background && !target && identity.current !== null;
+    setChecking(previous => preserve && previous !== "blocking" ? "background" : "blocking");
+
+    const read = async () => {
+      try {
+        return await readConsoleSession(controller.signal);
+      } catch {
+        return { result: { ok: false, error: UNAVAILABLE } as const, revision: null };
+      }
+    };
+    const readLatest = async () => {
+      refreshQueued.current = false;
+      let observation = await read();
+      while (refreshQueued.current && !controller.signal.aborted) {
+        refreshQueued.current = false;
+        observation = await read();
+      }
+      return observation;
+    };
+    const classify = ({ result, revision }: Awaited<ReturnType<typeof read>>) => {
+      const current = result.ok && revision ? { revision, scopeRevision: result.data.scopeRevision } : null;
+      return { current, error: result.ok ? UNAVAILABLE : result.error };
+    };
+    const post = async (revision: string) => {
+      const sent = await postLogout(revision).catch(() => false);
+      if (sent && !controller.signal.aborted) channel.current?.send("logout");
+    };
+
+    if (mode === "initial" && target) await post(target.revision);
+    if (controller.signal.aborted) return;
+    let observation = await readLatest();
+    if (controller.signal.aborted) return;
+    let { current, error } = classify(observation);
+    if (mode === "retry" && target && compareLogoutSession(target, current, error.status) === "same") {
+      await post(target.revision);
+      if (controller.signal.aborted) return;
+      observation = await readLatest();
+      if (controller.signal.aborted) return;
+      ({ current, error } = classify(observation));
+    }
+
+    request.current = null;
+    logoutAttempt.current = false;
+    const comparison = target && compareLogoutSession(target, current, error.status);
+    if (comparison === "same" || comparison === "unknown") {
+      setLogoutFailed(true);
+    } else {
+      pendingLogout.current = null;
+      setLogoutFailed(false);
+      const previous = identity.current;
+      const sameSession = previous && current && previous.revision === current.revision &&
+        previous.scopeRevision === current.scopeRevision;
+      if (previous && !sameSession) {
+        if (window.location.hash.startsWith(CLIENTS + "/")) history.replaceState(null, "", CLIENTS);
+        setGeneration(value => value + 1);
+      }
+      identity.current = current;
+      if (current && observation.result.ok) {
+        const data = observation.result.data;
+        // A fresh wrapper reloads the fleet without resetting unchanged panel inputs.
+        setSession(last => ({
+          kind: "ready", refreshing: false,
+          data: preserve && sameSession && last.kind === "ready" && samePayload(last.data, data)
+            ? last.data : data,
+        }));
+      } else {
+        setSession({ kind: "error", error });
+      }
+    }
+    setChecking(null);
+  }, []);
 
   useEffect(() => {
-    const channel = new BroadcastChannel(SESSION_CHANNEL);
-    sessionChannel.current = channel;
-    const reset = (visible: boolean, route?: string) => {
-      const hash = window.location.hash;
-      if (route || hash.startsWith(CLIENTS + "/")) history.replaceState(null, "", route ?? CLIENTS);
+    const hide = () => flushSync(() => setActive(false));
+    const revalidate = () => {
+      if (document.visibilityState !== "visible") {
+        hide();
+        return;
+      }
       flushSync(() => {
-        setActive(visible);
-        setRevision(value => value + 1);
+        void check("refresh", true);
+        setActive(true);
       });
     };
-    const hide = () => reset(false);
-    const revalidate = () => reset(document.visibilityState === "visible");
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) revalidate();
     };
-    const onSessionChange = ({ data }: MessageEvent) => {
-      if (data !== "logout" && data !== "sign-in") return;
-      reset(document.visibilityState === "visible", data === "logout" ? LOGIN : undefined);
-      if (pending.current) void logout("revalidate");
-    };
-    channel.addEventListener("message", onSessionChange);
-    // Direct /auth/login navigations have no local marker. Never echo a received event.
-    channel.postMessage("sign-in");
     window.addEventListener("focus", revalidate);
     window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", onPageShow);
     document.addEventListener("visibilitychange", revalidate);
+    const interval = window.setInterval(revalidate, 60_000);
+    channel.current = openSessionChannel(revalidate);
+    channel.current.send("sign-in");
+    if (document.visibilityState === "visible") void check("refresh");
     return () => {
-      pending.current?.abort();
-      sessionChannel.current = null;
-      channel.close();
+      request.current?.abort();
+      logoutAttempt.current = false;
       window.removeEventListener("focus", revalidate);
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", revalidate);
+      window.clearInterval(interval);
+      channel.current?.close();
+      channel.current = null;
     };
-  }, []);
+  }, [check]);
 
+  const refresh = useCallback(() => void check("refresh"), [check]);
   const signIn = () => window.location.assign("/auth/login");
-  const onLogout = () => {
-    if (blocked?.kind !== "checking") void logout(pending.current ? "retry" : "initial");
-  };
+  const logout = () => void check(pendingLogout.current ? "retry" : "initial");
 
-  return active ? <ManagementShell key={revision} inventory={liveInventory} blocked={blocked}
-    onSignIn={signIn} onLogout={onLogout} /> : null;
+  return <div hidden={!active} inert={!active}>
+    <ManagementShell key={generation} inventory={inventory} liveSession={session} onRefreshSession={refresh}
+      backgroundCheck={checking === "background"}
+      blocked={checking ? { kind: "checking" } : logoutFailed ? { kind: "error", error: UNAVAILABLE } : undefined}
+      onSignIn={signIn} onLogout={logout} />
+  </div>;
 }
 
 const container = document.getElementById("rete-management");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inventory, postLogout } from "./inventory.ts";
+import { inventory, postLogout, readConsoleSession } from "./inventory.ts";
 import type { ClientQuery, PolicyDraft } from "../src/components/management/contracts.ts";
 
 const query: ClientQuery = {
@@ -716,6 +716,68 @@ test("receipt discards a generation change during digest", async t => {
     return hash;
   });
   assert.deepEqual(await inventory.getReceipt!(operationId, request), unavailable);
+});
+
+test("console session reads the login revision from the same unscoped GET", async t => {
+  const session = { scopeRevision: request.scopeRevision };
+  const revision = "a".repeat(32);
+  const headers = new Headers({ "X-Rete-Session-Revision": revision });
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _init: RequestInit) =>
+    Response.json(session, { headers }));
+
+  assert.deepEqual(await readConsoleSession(request.signal), {
+    result: { ok: true, data: session }, revision,
+  });
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(fetch.mock.calls[0]?.arguments, ["/api/management/me", {
+    ...fetchOptions, headers: new Headers({ Accept: "application/json" }), signal: request.signal,
+  }]);
+
+  headers.append("X-Rete-Session-Revision", revision);
+  assert.deepEqual(await readConsoleSession(), { result: unavailable, revision: null });
+  headers.set("X-Rete-Session-Revision", revision.toUpperCase());
+  assert.deepEqual(await readConsoleSession(), { result: unavailable, revision: null });
+  headers.delete("X-Rete-Session-Revision");
+  assert.deepEqual(await readConsoleSession(), { result: unavailable, revision: null });
+  assert.deepEqual(await inventory.getSession({}), { ok: true, data: session });
+});
+
+test("console session preserves authorization errors and cancellation", async t => {
+  const headers = { "X-Rete-Session-Revision": "a".repeat(32) };
+  const controller = new AbortController();
+  const response = Response.json({ code: "no-membership" }, { status: 403, headers });
+  t.mock.method(response, "json", async () => {
+    controller.abort();
+    return { code: "no-membership" };
+  });
+  const fetch = t.mock.method(globalThis, "fetch", async () => response);
+  assert.deepEqual(await readConsoleSession(controller.signal), {
+    result: { ok: false, error: { status: 403, code: "no-membership" } }, revision: null,
+  });
+  fetch.mock.mockImplementation(async () => new Response("malformed JSON", { headers }));
+  assert.deepEqual(await readConsoleSession(), { result: unavailable, revision: null });
+  await assert.rejects(readConsoleSession(controller.signal), { name: "AbortError" });
+  fetch.mock.mockImplementation(async () => { throw new TypeError("network error"); });
+  assert.deepEqual(await readConsoleSession(), { result: unavailable, revision: null });
+});
+
+test("logout only sends a revision header for a valid explicit revision", async t => {
+  const revision = "a".repeat(32);
+  let status = 204;
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _init: RequestInit) =>
+    new Response(null, { status }));
+
+  for (const invalid of [undefined, "", revision.toUpperCase(), revision + ", " + revision]) {
+    assert.equal(await postLogout(invalid), false);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(await postLogout(revision), true);
+  assert.deepEqual(fetch.mock.calls[0]?.arguments, ["/auth/logout", {
+    ...fetchOptions, method: "POST", referrerPolicy: "strict-origin",
+    headers: new Headers({ "X-Rete-Session-Revision": revision }),
+  }]);
+  status = 409;
+  assert.equal(await postLogout(revision), false);
 });
 
 test("logout uses a same-origin POST and only confirms HTTP 204", async t => {

@@ -118,15 +118,23 @@ async function fixture(t) {
 
 function checkCookie(value, name, time) {
   const [pair, ...attributes] = value.split('; ');
-  assert.match(pair, new RegExp(`^${name}=[A-Za-z0-9_-]{43}$`));
-  assert.deepEqual(new Set(attributes), new Set([
+  assert.ok(new RegExp(`^${name}=[A-Za-z0-9_-]{43}$`).test(pair), 'cookie pair format');
+  const expectedAttributes = [
     `Max-Age=${time}`, 'Path=/', 'Secure', 'HttpOnly', 'SameSite=Lax',
-  ]));
+  ];
+  assert.ok(attributes.length === expectedAttributes.length
+    && expectedAttributes.every(attribute => attributes.includes(attribute)), 'cookie attributes');
   return pair;
 }
 
 function incoming(method, url, headers = {}, encrypted = true) {
-  return { method, url, headers, socket: { encrypted } };
+  const headersDistinct = Object.fromEntries(Object.entries(headers)
+    .map(([name, value]) => [name, Array.isArray(value) ? value : [value]]));
+  const rawHeaders = Object.entries(headersDistinct)
+    .flatMap(([name, values]) => values.flatMap(value => [name, value]));
+  const joinedHeaders = Object.fromEntries(Object.entries(headersDistinct)
+    .map(([name, values]) => [name, values.join(', ')]));
+  return { method, url, headers: joinedHeaders, headersDistinct, rawHeaders, socket: { encrypted } };
 }
 
 async function request(auth, method, url, headers, encrypted) {
@@ -176,6 +184,66 @@ test('valid signed login, synchronous membership, origin-bound logout and revoca
   assert.equal(logout.body, '');
   assert.equal(auth.member(browser), null);
   assert.ok(logout.headers['set-cookie'].every((value) => value.includes('Max-Age=0')));
+});
+
+test('session revision guards logout across same-member logins and preserves pending flows', async (t) => {
+  const { auth, begin, grant, config, configuredMember } = await fixture(t);
+  const header = 'x-rete-session-revision';
+  const inspect = (cookie, encrypted = true) => incoming('GET', '/api/management/me', { cookie }, encrypted);
+  const logout = (cookie, revision, requestOrigin = origin, encrypted = true) => request(
+    auth, 'POST', '/auth/logout', { origin: requestOrigin, ...(cookie && { cookie }), [header]: revision }, encrypted,
+  );
+  async function login(code, flow) {
+    flow ??= await begin();
+    const response = await request(auth, 'GET', grant(flow, code), { cookie: flow.browser });
+    assert.equal(response.status, 302);
+    assert.ok(response.headers[header] === undefined, 'login redirect omits session revision');
+    return checkCookie(response.headers['set-cookie'][1], '__Host-rete-session', 1800);
+  }
+  function checkLogout(response, status) {
+    assert.equal(response.status, status);
+    assert.ok(response.headers['set-cookie'] === undefined, 'guarded logout must not overwrite cookies');
+    assert.ok(response.headers[header] === undefined, 'logout omits session revision');
+  }
+
+  const previous = await login('previous-login');
+  const previousRevision = auth.sessionRevision(inspect(previous));
+  assert.ok(typeof previousRevision === 'string' && /^[a-f0-9]{32}$/.test(previousRevision), 'revision format');
+  const current = await login('current-login');
+  const currentRevision = auth.sessionRevision(inspect(current));
+  assert.ok(typeof currentRevision === 'string' && /^[a-f0-9]{32}$/.test(currentRevision), 'revision format');
+  assert.ok(currentRevision !== previousRevision, 'same-member logins have distinct revisions');
+  assert.ok(auth.sessionRevision(inspect(current)) === currentRevision, 'revision is stable');
+  assert.ok(auth.sessionRevision(inspect(current, false)) == null, 'TLS is required');
+  assert.ok(auth.sessionRevision(incoming('GET', '/api/management/me')) == null, 'session is required');
+
+  const pending = await begin();
+  const cookies = `${current}; ${pending.browser}`;
+  config.members = [];
+  assert.ok(auth.sessionRevision(inspect(current)) == null, 'current membership is required');
+  checkLogout(await logout(cookies, currentRevision), 409);
+  config.members = [configuredMember];
+  checkLogout(await logout(cookies, currentRevision, 'https://other.localhost'), 403);
+  checkLogout(await logout(cookies, currentRevision, origin, false), 403);
+  checkLogout(await logout(cookies, [currentRevision, currentRevision]), 409);
+  checkLogout(await logout(cookies, 'invalid-revision'), 409);
+  checkLogout(await logout(cookies, previousRevision), 409);
+  checkLogout(await logout(null, currentRevision), 409);
+  assert.ok(auth.sessionRevision(inspect(current)) === currentRevision, 'rejections preserve current session');
+
+  const delayedResponse = await logout(`${previous}; ${pending.browser}`, previousRevision);
+  const newest = await login('pending-login', pending);
+  checkLogout(delayedResponse, 204);
+  assert.equal(delayedResponse.body, '');
+  assert.ok(auth.sessionRevision(inspect(previous)) == null, 'matched session is revoked');
+  assert.ok(auth.sessionRevision(inspect(current)) === currentRevision, 'another valid session survives');
+  assert.equal(auth.member(inspect(newest)), configuredMember);
+  checkLogout(await logout(previous, previousRevision), 409);
+
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  t.mock.timers.tick(1800 * 1000);
+  checkLogout(await logout(current, currentRevision), 409);
+  assert.ok(auth.sessionRevision(inspect(current)) == null, 'expired session has no revision');
 });
 
 test('callback is browser-bound and single-use, and rejected auth uses one generic response', async (t) => {

@@ -383,14 +383,15 @@ test('HTTPS console and mTLS report listeners enforce distinct boundaries', asyn
   ]);
   const fingerprint = new X509Certificate(cert).fingerprint256.replaceAll(':', '').toLowerCase();
   const reports = [];
+  const auth = {
+    member: req => req.headers.cookie === '__Host-test=valid' ? config.members[0] : null,
+    async handle(req) {
+      if (req.url.startsWith('/auth/callback?')) throw new Error('private diagnostic');
+      return false;
+    },
+  };
   const server = await startServer(config, {
-    createAuth: async () => ({
-      member: req => req.headers.cookie === '__Host-test=valid' ? config.members[0] : null,
-      async handle(req) {
-        if (req.url.startsWith('/auth/callback?')) throw new Error('private diagnostic');
-        return false;
-      },
-    }),
+    createAuth: async () => auth,
     createRegistry: () => ({
       me: member => ({ scopeRevision: 'revision', principal: member.id }),
       list: (member, params) => ({ query: Object.fromEntries(params), principal: member.id }),
@@ -424,7 +425,35 @@ test('HTTPS console and mTLS report listeners enforce distinct boundaries', asyn
     expectError(await consoleRequest(path), 404, 'not-found');
   }
   expectError(await consoleRequest(`${API}/me`, { 'X-Rete-Member': 'm1' }), 401, 'unauthenticated');
-  assert.equal(JSON.parse((await consoleRequest(`${API}/me`, signedIn)).body).scopeRevision, 'revision');
+  const sessionRevisionHeader = 'x-rete-session-revision';
+  const legacyMe = await consoleRequest(`${API}/me`, signedIn);
+  assert.equal(legacyMe.status, 200);
+  assert.deepEqual(JSON.parse(legacyMe.body), { scopeRevision: 'revision', principal: 'm1' });
+  assert.ok(legacyMe.headers[sessionRevisionHeader] === undefined, 'legacy adapter omits revision');
+
+  const sessionRevision = 'a'.repeat(32);
+  let revisionReads = 0;
+  auth.sessionRevision = () => {
+    revisionReads++;
+    return sessionRevision;
+  };
+  const me = await consoleRequest(`${API}/me`, signedIn);
+  assert.equal(me.status, 200);
+  assert.ok(me.headers[sessionRevisionHeader] === sessionRevision, 'successful /me exposes revision');
+  assert.ok(me.body === legacyMe.body, '/me JSON is unchanged');
+  const unauthenticated = await consoleRequest(`${API}/me`);
+  expectError(unauthenticated, 401, 'unauthenticated');
+  const wrongMethod = await consoleRequest(`${API}/me`, signedIn, 'POST');
+  assert.ok(wrongMethod.status >= 400, 'non-GET /me is rejected');
+  for (const response of [
+    unauthenticated, wrongMethod, await consoleRequest('/', signedIn),
+    await consoleRequest(`${API}/clients`, scoped),
+    await consoleRequest(`${API}/clients/pc1`, scoped),
+  ]) {
+    assert.ok(response.headers[sessionRevisionHeader] === undefined, 'only successful GET /me exposes revision');
+    assert.ok(!response.body.includes(sessionRevision), 'revision does not appear in response body');
+  }
+  assert.equal(revisionReads, 1);
   expectError(await consoleRequest(`${API}/clients`, signedIn), 403, 'forbidden');
   expectError(await consoleRequest(`${API}/clients`, { ...scoped, 'X-Rete-Scope-Revision': 'stale' }), 403, 'forbidden');
   expectError(await consoleRequest(`${API}/clients?sort=invalid`, scoped), 400, 'invalid-query');

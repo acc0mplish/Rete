@@ -1,0 +1,14 @@
+# PRD-77 조직 콘솔의 탭 복귀와 로그아웃 재시도 (#55 #61 #101)
+기존 콘솔은 BroadcastChannel 생성 실패 시 focus·pagehide·visibility 리스너도 설치되지 않는다. 또한 같은 계정으로 다시 로그인하면 scopeRevision이 같아 실패한 로그아웃을 재시도할 때 새 로그인을 해제할 수 있다. 개발용 조직 웹 콘솔에서 이 두 경로를 보완한다. 권한과 운영 자격·개인 홈은 변경하지 않는다.
+- W1 integration/management/{auth.mjs,server.mjs,README.md}만. 로그인마다 쿠키와 독립인 randomBytes(16) 소문자 hex 32자 표시값을 메모리 세션에 추가. auth.sessionRevision(req)는 유효한 TLS 세션·현재 구성원인 경우에만 반환. 성공 GET /api/management/me의 X-Rete-Session-Revision 응답 헤더에만 표시한다. 기존 JSON·scopeRevision·권한 불변. 기존 테스트용 auth 어댑터는 메서드 없으면 헤더 생략. POST /auth/logout은 기존 TLS·Origin 검증 뒤 선택 헤더 X-Rete-Session-Revision이 존재하면 정확히 단일 유효값과 현재 세션을 대조한다. 중복·불일치·만료는 409, 세션·flow·쿠키 변경 금지. 일치 시 해당 서버 세션만 폐기하고 204. 지연 응답이 새 로그인을 덮지 않도록 이 경로만 Set-Cookie를 보내지 않는다. 무효화된 HttpOnly 쿠키는 기존 만료 또는 다음 로그인 때 교체된다. 기존 헤더 없는 경로는 호환 유지. 표시값은 인증 수단이 아니며 원문 출력·로그·다른 API·교차 탭 메시지에 포함 금지.
+- W2 integration/management/{auth.test.mjs,server.test.mjs} 단독. 동일 사용자 재로그인 시 구별·안정성·권한·만료, 중복 헤더·잘못된 Origin·구세션·인증 없는 요청 거절, 지연 응답 쿠키 보호 및 기존 경로, /me 전용 노출·응답 형식 불변 검사.
+- W3 client/management/{inventory.ts,inventory.test.ts,sessionIdentity.ts,sessionIdentity.test.ts} 단독. export async function readConsoleSession(signal?:AbortSignal) from inventory.ts returns Promise<{result:InventoryResult<ManagementSession>,revision:string|null}>. 기존 inventory.getSession 요청 옵션·오류·취소와 동일한 한 번의 GET으로 서버 표시값과 기존 result 반환. 성공 시 헤더 누락·형식 오류는 503, revision=null. 기존 inventory.getSession은 호환 유지. postLogout(revision?:string):Promise<boolean>에 유효 표시값이 있으면 헤더를 전송, 잘못된 인자는 미전송. 기존 무인자 호출은 유지. 어댑터 검사 포함.
+- W4 client/management/{main.tsx,sessionChannel.ts,sessionChannel.test.ts} 단독. W3 readConsoleSession으로 실제 콘솔을 연결한다. 기존 scope 및 해당 로그인 표시값을 메모리에만 보관, logout은 클릭 당시 로그인 표시값으로만 전송, retry는 동일 로그인과 동일 scope가 확인된 경우만 전송. 같은 계정의 다른 로그인은 POST하지 않고 새 콘솔로 전환, 401이면 로그아웃 확인. 재검증·로그아웃 중 기존 정보·선택은 표시하지 않는다. 기존 BroadcastChannel 메시지는 logout/sign-in만 허용. 생성·등록·전송·종료 실패가 focus·가시성·BFCache·60초 갱신이나 로그아웃 처리를 막지 않게 한다. 채널 불가 시 복귀와 주기 조회로 대조, 저장소·다른 전송 추가 금지. 지연된 이전 요청 세션 덮어쓰기·메시지 반사 금지. 탭 신호와 비교 분기 테스트 포함.
+- 메인은 임시 HTTPS OIDC와 실제 Chrome에서 동일 사용자 재로그인·재시도 경합, 탭 간 권한 전환 및 채널 불가, 기존 인수 검사 검증. 테스트 중 세션 쿠키 및 표시값 출력 금지.
+
+## 검토 반영
+- W1 만료 세션은 기존 정리 허용. 유효한 다른 세션이나 flow 변경 금지. W2 기존 테스트에 추가하며 위 경계 포함.
+- W3 잘못된 표시값을 인자로 받으면 POST 자체를 금지한다. 명시적 인자 undefined도 금지, arguments.length===0만 기존 호환.
+- W4 client/src/components/management/ManagementShell.tsx도 소유한다. 기존 편집/선택을 동일 로그인에서 유지하되 실제 콘솔의 주기 및 수동 세션 재검증 중에는 기존 조직·목록·상세를 화면과 접근성 트리에서 숨기고 조작 차단. 로그인 표시값이 바뀌면 같은 계정도 새 콘솔로 초기화하고 이전 상세 경로와 선택을 제거한다. 이전 응답이 새 로그인 정보를 바꾸지 못하게 한다. 미리보기 보존. 실패 후 pending 로그아웃은 채널 없이도 복귀·주기 이벤트로 GET 재검증한다. 활성 POST와 중복 전송 금지.
+- 메인 소유 임시 live77.py에서 동일 계정 로그인 재시도, 지연 응답, 채널 실패, 복귀 및 주기 확인. W4는 순수 비교·채널 실패 회귀를 저장소에 유지한다.
+- 갱신 회귀 기준을 구분한다. 자동 주기·포커스·탭 복귀 시 동일 로그인과 권한이면 조직 사업장·그룹 선택과 패널 입력을 보존한다. 사용자가 명시적으로 조직 새로고침을 누르면 기존 organization.py와 같이 열린 장애 큐를 초기화한다. 재검증 중에는 화면·조작·이동을 차단한다. 다른 로그인과 권한 변경, 로그아웃 시 이전 상태 제거.
