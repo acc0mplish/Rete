@@ -228,8 +228,32 @@ export interface ReportRecovery {
   readonly confirmedAt: string | null;
 }
 
+export interface ReportWatch {
+  readonly operationId: string;
+  readonly state: "waiting" | "received" | "cancelled" | "expired" | "interrupted";
+  readonly startedAt: string;
+  readonly expiresAt: string;
+  readonly finishedAt: string | null;
+  readonly sequence: number | null;
+  readonly canCancel: boolean;
+}
+
+export interface ReportWatchView {
+  readonly id: DeviceId;
+  readonly generation: number;
+  readonly revision: string;
+  readonly watch: ReportWatch | null;
+}
+
+export interface ReportWatchCommand {
+  readonly action: "start" | "cancel";
+  readonly operationId: string;
+  readonly revision: string;
+}
+
 export interface DeviceRecord extends DeviceRow {
   readonly reportControl?: ReportControl;
+  readonly reportWatchSupported?: true;
   readonly reportRecovery?: ReportRecovery;
   /**
    * W7 supplies this installation's site outage even on direct detail loads.
@@ -356,6 +380,10 @@ export type InventoryResult<Value> =
 
 export type ReportControlResult = InventoryResult<ReportControl>
   | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-control" } };
+
+export type ReportWatchResult = InventoryResult<ReportWatchView>
+  | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-watch" } }
+  | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-watch" } };
 
 export interface SiteReview {
   readonly siteId: string;
@@ -509,6 +537,8 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   }): Promise<PolicyPreviewResult>;
   controlReport?(id: DeviceId, body: { action: ReportControlAction; revision: string },
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<ReportControlResult>;
+  reportWatch?(id: DeviceId, body: ReportWatchCommand | null,
+    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<ReportWatchResult>;
   listRetired?(query: RetiredQuery, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<InventoryResult<RetiredPage>>;
