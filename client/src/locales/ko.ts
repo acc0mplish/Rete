@@ -3,6 +3,21 @@
 import type { ModuleMsgKey } from "./en.ts";
 
 export const koModuleStrings: Record<ModuleMsgKey, string> = {
+  "managementTrust.title": "신뢰 상태",
+  "managementTrust.relay": "릴레이 인증서 지문",
+  "managementTrust.registrationKey": "조직 등록 키",
+  "managementTrust.certificate": "조직 인증서",
+  "managementTrust.registration": "조직 등록 차단됨",
+  "managementTrust.configured": "지문 설정됨",
+  "managementTrust.previously_stored": "첫 연결에서 기억한 지문",
+  "managementTrust.not_observed": "첫 연결에서 확인된 지문 없음",
+  "managementTrust.not_configured": "설정되지 않음",
+  "managementTrust.verified_organization_trust_required": "수동 및 자동 등록에는 검증된 조직 신뢰가 필요합니다.",
+  "managementTrust.loading": "신뢰 상태 불러오는 중…",
+  "managementTrust.unavailable": "이 서버 또는 현재 접근 권한으로는 신뢰 상태를 볼 수 없습니다.",
+  "managementTrust.error": "신뢰 상태를 불러오지 못했습니다.",
+  "managementTrust.retry": "다시 시도",
+
   "module.surface.title": "모듈",
   "module.surface.unavailable": "이 모듈은 아직 이 빌드에 대화형 UI가 없습니다.",
   "module.ui_branding.title": "브랜딩 테마",

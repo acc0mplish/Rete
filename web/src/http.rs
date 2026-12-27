@@ -9,20 +9,20 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rete_link::LinkConfig;
 use axum::Router;
-use axum::extract::{ConnectInfo, Request};
-use axum::http::HeaderValue;
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_SECURITY_POLICY, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS,
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS,
     X_FRAME_OPTIONS,
 };
+use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
+use rete_link::LinkConfig;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
@@ -32,9 +32,13 @@ use tracing::{debug, warn};
 
 use crate::auth::{self, Auth};
 use crate::console;
+use crate::{enrollment, trust};
+
+const MANAGEMENT_TRUST_PATH: &str = "/api/management/trust";
 
 pub struct App {
     pub link: Arc<LinkConfig>,
+    pub relay_trust_file: Option<Arc<trust::FileTrust>>,
     pub auth: Option<Auth>,
     /// 网页控制台的身份（端到端加密，见 [`crate::identity`]）：所有标签页共用，配对过的电脑靠它认出这个控制台
     pub identity: rete_link::secure::Identity,
@@ -56,6 +60,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub fn router(app: Arc<App>, root: &Path) -> Router {
     Router::new()
+        .route(MANAGEMENT_TRUST_PATH, get(management_trust))
         .route("/ws", get(console::upgrade))
         .fallback_service(ServeDir::new(root))
         .layer(middleware::from_fn_with_state(app.clone(), auth::check))
@@ -63,9 +68,22 @@ pub fn router(app: Arc<App>, root: &Path) -> Router {
         .with_state(app)
 }
 
+async fn management_trust(State(app): State<Arc<App>>) -> Response {
+    if app.auth.is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let relay = trust::relay_status(&app.link, app.relay_trust_file.as_deref());
+    let status = serde_json::json!({
+        "relay_pin": relay,
+        "organization_registration": enrollment::trust_status(),
+    });
+    ([(CONTENT_TYPE, "application/json")], status.to_string()).into_response()
+}
+
 async fn headers(req: Request, next: Next) -> Response {
     // Vite 输出的 assets/ 文件名里带内容哈希，可以一直缓存；其它（index.html）每次都检查
     let immutable = req.uri().path().contains("/assets/");
+    let management_trust = req.uri().path() == MANAGEMENT_TRUST_PATH;
     let mut res = next.run(req).await;
     let h = res.headers_mut();
     h.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
@@ -74,7 +92,9 @@ async fn headers(req: Request, next: Next) -> Response {
     h.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     h.insert(
         CACHE_CONTROL,
-        HeaderValue::from_static(if immutable {
+        HeaderValue::from_static(if management_trust {
+            "no-store"
+        } else if immutable {
             "public, max-age=31536000, immutable"
         } else {
             "no-cache"
@@ -143,5 +163,152 @@ where
         .with_upgrades();
     if let Err(e) = conn.await {
         debug!(%peer, "HTTP connection ended: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::{Body, to_bytes};
+    use axum::http::Method;
+    use axum::http::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
+    use rete_link::net::{MemoryTrust, TrustStore};
+    use serde_json::{Value, json};
+
+    const RELAY: &str = "private-relay.example:4433";
+    const BASIC: &str = "Basic dXNlcjpzZWNyZXQ=";
+
+    fn trust_router(link: LinkConfig, auth: Option<Auth>) -> Router {
+        router(
+            Arc::new(App {
+                link: Arc::new(link),
+                relay_trust_file: None,
+                auth,
+                identity: rete_link::secure::Identity::generate(),
+                branding: Arc::new(crate::branding::Branding::base()),
+            }),
+            Path::new("."),
+        )
+    }
+
+    async fn send(router: &Router, request: axum::http::request::Builder) -> Response {
+        let response = router
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+        response
+    }
+
+    fn assert_status(body: Value, source: &str, status: &str) {
+        assert_eq!(
+            body,
+            json!({
+                "relay_pin": { "source": source, "status": status },
+                "organization_registration": {
+                    "pin": { "status": "not_configured", "verified": false },
+                    "certificate": { "status": "not_configured", "verified": false },
+                    "registration_allowed": false,
+                    "block_reason": "verified_organization_trust_required",
+                    "auto_registration_allowed": false,
+                },
+            })
+        );
+    }
+
+    async fn body(response: Response) -> Value {
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[CONTENT_TYPE], "application/json");
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn management_trust_uses_console_auth_and_requires_it_to_be_configured() {
+        let link = LinkConfig::new(RELAY, &"ab".repeat(32), "private identity", "test").unwrap();
+        let request = || axum::http::Request::builder().uri(MANAGEMENT_TRUST_PATH);
+        let disabled = trust_router(link.clone(), None);
+        assert_eq!(
+            send(&disabled, request()).await.status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            send(&disabled, request().header(AUTHORIZATION, BASIC))
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+
+        let enabled = trust_router(link, Some(Auth::new("secret".into())));
+        assert_eq!(
+            send(&enabled, request()).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            send(&enabled, request().header(COOKIE, "rete_auth=forged"))
+                .await
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            send(
+                &enabled,
+                request().header(AUTHORIZATION, "Basic dXNlcjp3cm9uZw==")
+            )
+            .await
+            .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let response = send(&enabled, request().header(AUTHORIZATION, BASIC)).await;
+        let cookie = response.headers()[SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        assert_status(body(response).await, "configured_fingerprint", "configured");
+        let response = send(&enabled, request().header(COOKIE, cookie)).await;
+        assert_status(body(response).await, "configured_fingerprint", "configured");
+        assert_eq!(
+            send(
+                &enabled,
+                request().method(Method::POST).header(AUTHORIZATION, BASIC)
+            )
+            .await
+            .status(),
+            StatusCode::METHOD_NOT_ALLOWED
+        );
+    }
+
+    #[tokio::test]
+    async fn management_trust_reports_live_relay_observation_without_enabling_registration() {
+        let store = Arc::new(MemoryTrust::default());
+        let link = LinkConfig::new(RELAY, "", "private identity", "test")
+            .unwrap()
+            .with_store(store.clone());
+        let router = trust_router(link, Some(Auth::new("secret".into())));
+        let request = || {
+            axum::http::Request::builder()
+                .uri(format!(
+                    "{MANAGEMENT_TRUST_PATH}?registration_allowed=true&pin=forged"
+                ))
+                .header(AUTHORIZATION, BASIC)
+        };
+
+        store.save("other-relay.example:4433", [1; 32]);
+        assert_status(
+            body(send(&router, request()).await).await,
+            "trust_on_first_use",
+            "not_observed",
+        );
+        assert_eq!(store.load(RELAY), None);
+        store.save(RELAY, [2; 32]);
+        assert_status(
+            body(send(&router, request()).await).await,
+            "trust_on_first_use",
+            "previously_stored",
+        );
     }
 }

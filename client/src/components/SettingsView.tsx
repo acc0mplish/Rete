@@ -10,6 +10,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, toProblem, type HostState, type PrivacyChange, type Problem, type Relay, type ServerConfig, type UpdateChannel, type UpdateStatus } from "../lib/api";
 import { hostAction, trackAppearanceSave } from "../lib/actions";
 import { t, useT, type MsgKey } from "../lib/i18n";
+import { fetchManagementTrust, type ManagementTrust } from "../lib/management-trust";
 import { problemText, updateProblemText } from "../lib/messages";
 import { localImage } from "../lib/local-image";
 import { OS } from "../lib/platform";
@@ -865,10 +866,53 @@ function ServerPage() {
           </div>
         ))}
       </Group>
+      {api.kind === "web" && <ManagementTrustStatus />}
       <Group foot={t("route.apply")}>
         <RoutePreference />
       </Group>
     </>
+  );
+}
+
+function ManagementTrustStatus() {
+  const locale = globalThis.navigator?.language.toLowerCase().split("-")[0] === "ko" ? "ko" : "en";
+  const text = (key: Parameters<typeof moduleText>[0]) => moduleText(key, locale);
+  const [attempt, setAttempt] = useState(0);
+  const [status, setStatus] = useState<ManagementTrust | "loading" | "unavailable" | "error">("loading");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void fetchManagementTrust(signal).then(
+      (trust) => { if (!signal.aborted) setStatus(trust ?? "unavailable"); },
+      () => { if (!signal.aborted) setStatus("error"); },
+    );
+    return () => controller.abort();
+  }, [attempt]);
+
+  return (
+    <Group title={text("managementTrust.title")}>
+      {typeof status === "string" ? (
+        <Row title={<span role="status">{text(`managementTrust.${status}`)}</span>}>
+          {status === "error" && (
+            <button type="button" className="ghost-btn small" onClick={() => {
+              setStatus("loading");
+              setAttempt((previous) => previous + 1);
+            }}>{text("managementTrust.retry")}</button>
+          )}
+        </Row>
+      ) : (
+        <>
+          <Row title={text("managementTrust.relay")} desc={text(`managementTrust.${status.relay_pin.status}`)} />
+          <Row title={text("managementTrust.registrationKey")}
+            desc={text(`managementTrust.${status.organization_registration.pin.status}`)} />
+          <Row title={text("managementTrust.certificate")}
+            desc={text(`managementTrust.${status.organization_registration.certificate.status}`)} />
+          <Row title={text("managementTrust.registration")}
+            desc={text(`managementTrust.${status.organization_registration.block_reason}`)} />
+        </>
+      )}
+    </Group>
   );
 }
 

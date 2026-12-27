@@ -850,6 +850,21 @@ export default en;
 
 /** Module boundary UI strings added by M0-25. en is the source; ko.ts mirrors these keys. */
 export const moduleStrings = {
+  "managementTrust.title": "Trust status",
+  "managementTrust.relay": "Relay certificate fingerprint",
+  "managementTrust.registrationKey": "Organization registration key",
+  "managementTrust.certificate": "Organization certificate",
+  "managementTrust.registration": "Organization registration blocked",
+  "managementTrust.configured": "Fingerprint configured",
+  "managementTrust.previously_stored": "Fingerprint remembered on first use",
+  "managementTrust.not_observed": "No first-use fingerprint observed",
+  "managementTrust.not_configured": "Not configured",
+  "managementTrust.verified_organization_trust_required": "Verified organization trust is required for manual and automatic registration.",
+  "managementTrust.loading": "Loading trust status…",
+  "managementTrust.unavailable": "Trust status is unavailable on this server or with your current access.",
+  "managementTrust.error": "Could not load trust status.",
+  "managementTrust.retry": "Retry",
+
   "module.surface.title": "Module",
   "module.surface.unavailable": "This module has no interactive UI surface in this build yet.",
   "module.ui_branding.title": "Branding theme",

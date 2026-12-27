@@ -6,7 +6,9 @@
 
 use std::path::PathBuf;
 
-use rete_link::net::{MemoryTrust, TrustStore, format_fingerprint, parse_fingerprint};
+use rete_link::LinkConfig;
+use rete_link::net::{MemoryTrust, Trust, TrustStore, format_fingerprint, parse_fingerprint};
+use serde::Serialize;
 use tracing::{info, warn};
 
 pub struct FileTrust {
@@ -29,6 +31,40 @@ impl FileTrust {
             return None;
         }
         parse_fingerprint(fp).ok()?
+    }
+
+    fn remembered(&self, server: &str) -> bool {
+        self.mem.load(server).is_some() || self.read(server).is_some()
+    }
+}
+
+#[derive(Serialize)]
+pub struct RelayPinStatus {
+    source: &'static str,
+    status: &'static str,
+}
+
+pub fn relay_status(link: &LinkConfig, file: Option<&FileTrust>) -> RelayPinStatus {
+    match &link.trust {
+        Trust::Pinned(_) => RelayPinStatus {
+            source: "configured_fingerprint",
+            status: "configured",
+        },
+        Trust::FirstUse(store) => {
+            // FileTrust::load seeds the verifier's memory. A status read must not.
+            let remembered = match file {
+                Some(file) => file.remembered(&link.server),
+                None => store.load(&link.server).is_some(),
+            };
+            RelayPinStatus {
+                source: "trust_on_first_use",
+                status: if remembered {
+                    "previously_stored"
+                } else {
+                    "not_observed"
+                },
+            }
+        }
     }
 }
 
@@ -77,7 +113,13 @@ mod tests {
         assert_eq!(a.load("relay:4433"), None);
         a.save("relay:4433", [7; 32]);
         // 重新启动：从文件里读
-        let b = FileTrust::new(path.clone());
+        let b = std::sync::Arc::new(FileTrust::new(path.clone()));
+        let link = LinkConfig::new("relay:4433", "", "", "")
+            .unwrap()
+            .with_store(b.clone());
+        assert_eq!(relay_status(&link, Some(&b)).status, "previously_stored");
+        assert_eq!(b.mem.load("relay:4433"), None);
+        assert!(!b.remembered("other:4433"));
         assert_eq!(b.load("relay:4433"), Some([7; 32]));
         assert_eq!(b.load("other:4433"), None);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());

@@ -27,6 +27,7 @@
 mod auth;
 mod branding;
 mod console;
+mod enrollment;
 mod http;
 mod identity;
 mod tls;
@@ -36,8 +37,8 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rete_link::LinkConfig;
 use anyhow::{Context, Result, bail, ensure};
+use rete_link::LinkConfig;
 use tracing::{info, warn};
 
 fn non_blank(value: Option<String>) -> Option<String> {
@@ -74,22 +75,23 @@ async fn main() -> Result<()> {
     let fingerprint = env("RETE_SERVER_FP").unwrap_or_default();
     let name = env_or("RETE_NAME", &branding.console_name());
     let os = format!("{} (web console)", std::env::consts::OS);
-    let mut link = LinkConfig::new(server.trim(), &fingerprint, name, os)
-        .context("invalid RETE_SERVER_FP")?;
+    let mut link =
+        LinkConfig::new(server.trim(), &fingerprint, name, os).context("invalid RETE_SERVER_FP")?;
+    let mut relay_trust_file = None;
     if !link.pinned() {
-        let trust_file = env("RETE_SERVER_TRUST")
-            .map(PathBuf::from)
-            .or_else(|| {
-                env("RETE_WEB_CERT")
-                    .and_then(|c| Some(Path::new(&c).parent()?.join("server-trust.txt")))
-            });
+        let trust_file = env("RETE_SERVER_TRUST").map(PathBuf::from).or_else(|| {
+            env("RETE_WEB_CERT")
+                .and_then(|c| Some(Path::new(&c).parent()?.join("server-trust.txt")))
+        });
         match trust_file {
             Some(path) => {
                 info!(
                     "RETE_SERVER_FP is not set: the relay server's certificate is remembered on the first connection ({}) and a different one is refused later",
                     path.display()
                 );
-                link = link.with_store(Arc::new(trust::FileTrust::new(path)));
+                let store = Arc::new(trust::FileTrust::new(path));
+                link = link.with_store(store.clone());
+                relay_trust_file = Some(store);
             }
             None => warn!(
                 "RETE_SERVER_FP is not set: the relay server's certificate is remembered on the first connection, but only until restart (set RETE_SERVER_TRUST to keep it, or RETE_SERVER_FP to pin it)"
@@ -127,14 +129,12 @@ async fn main() -> Result<()> {
             "RETE_WEB_PASSWORD is not set: anyone who can reach this port can use the console (a control code is still needed for each computer)"
         );
     }
-    let identity_file = env("RETE_WEB_IDENTITY")
-        .map(PathBuf::from)
-        .or_else(|| {
-            env("RETE_WEB_CERT")
-                .and_then(|c| Some(Path::new(&c).parent()?.join("controller-key.txt")))
-        });
+    let identity_file = env("RETE_WEB_IDENTITY").map(PathBuf::from).or_else(|| {
+        env("RETE_WEB_CERT").and_then(|c| Some(Path::new(&c).parent()?.join("controller-key.txt")))
+    });
     let app = Arc::new(http::App {
         link: Arc::new(link),
+        relay_trust_file,
         auth: password.map(auth::Auth::new),
         identity: identity::load(identity_file.as_deref()),
         branding,
