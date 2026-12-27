@@ -24,7 +24,7 @@ intentional-violation tests in `scripts/ci/test_ci_gates.py`.
 | `manifest-drift` | `generate_seed_manifests.py --check`, `generate_registry_bindings.py --check`, `generate_profile_matrix.py --check` | drift 0 | M0-03, M0-04, M0-17, M0-19 |
 | `appendix-references` | `python3 docs/prd/check_appendices.py docs/prd` | `PASS: appendix H rows=...`, `appendix E refs=...`, `fails=0` | E-01, E-02, M0-19 |
 | `role-code-paths` | `python3 docs/prd/gen_inventory.py --check` | `M0-06 role_code_paths:`, seed freeze PASS | M0-06, M0-19 |
-| `profile-matrix` | `python3 scripts/ci/run_profile_matrix.py --validate-contract --root .` plus matrix jobs | contract OK; final 19-cell harness run enforces gate cells | M0-17, M0-20, M0-19 |
+| `profile-matrix` | `python3 scripts/ci/run_profile_matrix.py --validate-contract --root .` and `python3 scripts/ci/profile_packaging.py --validate-contract --root .` plus matrix jobs | contract OK; packaging manifests and lifecycle verified; final 19-cell harness run enforces the M2 gate cells | M0-17, M0-20, M0-19, M2-08 |
 | `store-permissions` | `python3 scripts/ci/check_store_permissions.py --root .` | gate cells match; deferred mismatches warn | M0-17, M0-19 |
 | `string-guard` | `python3 scripts/string_guard.py` | no new or increased Han strings | M0-26, M0-19 |
 | `baseline-immutability` | `python3 scripts/string_guard.py --check-baseline-unchanged <REF>` | baseline bytes identical to `<REF>` | M0-26, M0-19 |
@@ -133,10 +133,27 @@ keep the real web backend and unsupported-browser UI. The guard is covered by th
 all cell artifacts, and runs
 `python3 scripts/ci/run_profile_matrix.py --final --artifacts-root ... --enforce-gate`.
 It passes `--seed-freeze-verified` only when the `gates` job passed; otherwise the final
-report is emitted as `provisional_not_gate_evidence`, never gate evidence. Gate-strength
-cells (the six `test-no-terminal` / `test-no-mic` desktop cells) block; deferred cells (13)
-are recorded and do not block, matching M0-17. Store permission comparison is part of the
-harness and also available as the standalone `store-permissions` gate.
+report is emitted as `provisional_not_gate_evidence`, never gate evidence. The M2 gate-strength
+cells (12: the six `test-no-terminal` / `test-no-mic` desktop cells plus the three
+controller-desktop and three agent-desktop cells) block; deferred cells (7: the three full
+desktop cells and four seed-calculation cells) are recorded and do not block. Store
+permission comparison is part of the harness and also available as the standalone
+`store-permissions` gate.
+
+Profile packaging (M2-08): every matrix cell runs
+`python3 scripts/ci/profile_packaging.py --root . --cell <cell> ...` and writes
+`packaging-manifest.json` (profile, platform, independent-oracle seed units, identifier
+source hash, included assets/services/icons/permissions, lifecycle actions, and
+signing/notarization status). Build cells stage the real compiled binary, frontend dist,
+platform files, icons, and declared platform resources under a profile/cell-scoped
+`packages/<profile>/<cell-id>/` layout; seed-calculation cells write a seed-only manifest
+explicitly marked with no native build. `matrix-gate` runs
+`profile_packaging.py --verify-artifacts --cells-root ci-artifacts/cells`, which validates
+every manifest, re-runs independent-oracle inclusion, positive inclusion, cross-cell diff
+oracle, zero excluded artifacts, store permissions, and the install/uninstall/profile-switch
+residual asset/service simulation. Native installers, code signing, and macOS notarization
+remain platform release-build evidence (M2-10 handoff); manifests record that boundary
+without claiming produced signing evidence.
 
 Seed freeze rule: provisional matrix results recorded before seed freeze are never gate
 evidence. Only reruns after the seed freeze (M0-06 pass) count as final M0-21 evidence.

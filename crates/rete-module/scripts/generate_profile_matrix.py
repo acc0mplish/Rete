@@ -455,6 +455,11 @@ def cell_definitions() -> list[dict]:
     desktop_platforms = [("windows", ["Windows"], "Windows"), ("macos", ["Macos"], "macOS"), ("linux", ["Linux"], "Linux")]
     for profile in ("full", "controller", "agent"):
         for slug, platforms, label in desktop_platforms:
+            # M2 gate: controller desktop 3 cells (host-only modules 0) and
+            # agent desktop 3 cells (outside agent seed 0) are blocking along
+            # with the six test-build cells. The full desktop cells remain
+            # recorded/deferred.
+            strength = "deferred" if profile == "full" else "gate"
             cells.append(
                 {
                     "id": f"{profile}-{slug}",
@@ -462,7 +467,7 @@ def cell_definitions() -> list[dict]:
                     "platforms": platforms,
                     "platform_label": label,
                     "group": "build",
-                    "strength": "deferred",
+                    "strength": strength,
                     "exclusion": None,
                     "build_definition": {
                         "cargo_workspace": "client/src-tauri",
@@ -565,12 +570,12 @@ def basis_for(cell: dict) -> str:
     if cell["exclusion"]:
         return "test_exclusion_unit"
     if cell["group"] == "seed_calc":
-        return "seed_calculation_m1_deferred"
+        return "seed_calculation_m2_deferred"
     if cell["profile"] == "controller":
-        return "host_only_zero_m1_deferred"
+        return "host_only_zero_m2_gate"
     if cell["profile"] == "agent":
-        return "outside_agent_seed_m1_deferred"
-    return "full_release_zero_m1_deferred"
+        return "outside_agent_seed_m2_gate"
+    return "full_release_zero_m2_deferred"
 
 
 def generate(repo: Path) -> dict:
@@ -621,16 +626,16 @@ def generate(repo: Path) -> dict:
                 (module, role) for module, role in cell["expected_units"]
             }
             cell["expected_diff_from_full"] = sorted_units(diff)
-    # Validate frozen counts and stage.
-    if all(stages[p] == 1 for p in PROFILES):
-        stage_value = "M1"
-    else:
-        stage_value = "M" + str(max(stages.values()))
+    # Validate frozen counts and stage. The stage value comes from the
+    # PRD-1 profile stage table (currently M2); all profiles share it.
+    if len(set(stages.values())) != 1:
+        raise ValueError(f"profile stages diverge: {stages}")
+    stage_value = "M" + str(next(iter(stages.values())))
     gate = [cell["id"] for cell in cells if cell["strength"] == "gate"]
     deferred = [cell["id"] for cell in cells if cell["strength"] == "deferred"]
     build = [cell["id"] for cell in cells if cell["group"] == "build"]
     seed_calc = [cell["id"] for cell in cells if cell["group"] == "seed_calc"]
-    if (len(gate), len(deferred), len(build), len(seed_calc)) != (6, 13, 15, 4):
+    if (len(gate), len(deferred), len(build), len(seed_calc)) != (12, 7, 15, 4):
         raise ValueError(
             f"unexpected cell group counts: gate={len(gate)} deferred={len(deferred)} "
             f"build={len(build)} seed_calc={len(seed_calc)}"
@@ -640,6 +645,7 @@ def generate(repo: Path) -> dict:
         "generated_by": "crates/rete-module/scripts/generate_profile_matrix.py",
         "source": "docs/prd/PRD-1-module-foundation.md section 7 and appendix H (independent of Rust implementation and M0-04 seeds)",
         "stage_policy": "PRD-1 section 7 profile stage table current stage applied to all profiles",
+        "gate_policy": "M2 gate: controller desktop 3 cells, agent desktop 3 cells, and test-build 6 cells",
         "stage": stage_value,
         "profile_stages": {profile: f"M{stages[profile]}" for profile in PROFILES},
         "counts": {

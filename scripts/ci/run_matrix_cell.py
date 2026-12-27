@@ -287,7 +287,57 @@ def run_build_cell(
         collect_command.extend(["--dep-info", str(dep_info)])
     collect_command.extend(["--binary", str(binary)])
     collected = run_step("collect-artifacts", collect_command, root, sanitized_env(), timeout, steps)
-    return collected.returncode == 0, seed
+    if collected.returncode != 0:
+        return False, seed
+    packaged = run_packaging(
+        root,
+        cell,
+        out_dir,
+        steps,
+        timeout,
+        binary=binary,
+        frontend_dist=dist,
+    )
+    return packaged, seed
+
+
+def run_packaging(
+    root: Path,
+    cell: dict,
+    out_dir: Path,
+    steps: list[dict],
+    timeout: int,
+    *,
+    binary: Path | None = None,
+    frontend_dist: Path | None = None,
+) -> bool:
+    command = [
+        PYTHON,
+        str(root / "scripts/ci/profile_packaging.py"),
+        "--root",
+        str(root),
+        "--cell",
+        cell["id"],
+        "--out-dir",
+        str(out_dir),
+        "--seed-json",
+        str(out_dir / "seed.json"),
+    ]
+    if cell["group"] == "build":
+        command.extend([
+            "--mode",
+            "build",
+            "--bundle",
+            str(out_dir / "bundle.json"),
+            "--frontend-dist",
+            str(frontend_dist if frontend_dist is not None else root / "client" / "dist"),
+        ])
+        if binary is not None:
+            command.extend(["--binary", str(binary)])
+    else:
+        command.extend(["--mode", "seed-only"])
+    result = run_step("package-profile", command, root, sanitized_env(), timeout, steps)
+    return result.returncode == 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -326,11 +376,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if cell["group"] == "seed_calc":
             run_profile_seed(root, cell, out_dir, steps)
+            packaged = run_packaging(root, cell, out_dir, steps, args.timeout)
             if cell.get("binding_compile"):
                 binding_status = run_binding_compile(root, cell, steps, args.timeout)
-                status = "pass" if binding_status == "pass" else "fail"
+                status = "pass" if binding_status == "pass" and packaged else "fail"
             else:
-                status = "pass"
+                status = "pass" if packaged else "fail"
         else:
             ok, _seed = run_build_cell(root, cell, out_dir, steps, args.timeout)
             status = "pass" if ok else "fail"

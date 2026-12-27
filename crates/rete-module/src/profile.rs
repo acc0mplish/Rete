@@ -20,15 +20,17 @@ pub const MATRIX_CELL_COUNT: usize = 19;
 pub const BUILD_CELL_COUNT: usize = 15;
 /// Number of seed-calculation cells in the matrix.
 pub const SEED_CALC_CELL_COUNT: usize = 4;
-/// Number of blocking (gate-strength) cells: the test builds.
-pub const GATE_CELL_COUNT: usize = 6;
+/// Number of blocking (gate-strength) cells: the six test builds plus the
+/// three controller desktop and three agent desktop cells (M2 gate).
+pub const GATE_CELL_COUNT: usize = 12;
 /// Number of deferred cells.
-pub const DEFERRED_CELL_COUNT: usize = 13;
+pub const DEFERRED_CELL_COUNT: usize = 7;
 
 /// Current release stage from the PRD-1 section 7 profile stage table.
 ///
-/// M1 applies to every profile until a release gate advances it.
-pub const CURRENT_STAGE: Stage = Stage(1);
+/// M2 applies to every profile at the M2 release gate; later release gates
+/// advance it together with `profile_matrix.json` and the generator oracle.
+pub const CURRENT_STAGE: Stage = Stage(2);
 
 /// Release stage `M0`..`M6`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

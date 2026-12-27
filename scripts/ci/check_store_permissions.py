@@ -6,8 +6,8 @@ whose platforms include Android/iOS/macOS against the declarations in the
 repository platform manifests (AndroidManifest.xml, ios/project.yml,
 client/src-tauri/Info.base.plist merged with the cell profile's
 Info.<profile>.plist; generated Info.plist is ignored). Gate-strength cells
-block; deferred cells are reported as warnings only, matching the M0-17
-strength split.
+block; deferred cells are reported as warnings only. The M2 gate expands the
+blocking cells to include controller/agent macOS and the six test builds.
 
 Usage:
   python3 scripts/ci/check_store_permissions.py [--root PATH]

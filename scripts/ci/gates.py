@@ -77,12 +77,15 @@ GATES: tuple[Gate, ...] = (
     ),
     Gate(
         id="profile-matrix",
-        title="19-cell profile build matrix contract and final execution",
-        acceptance="M0-17, M0-20, M0-19",
+        title="19-cell profile build matrix contract, packaging and final execution",
+        acceptance="M0-17, M0-20, M0-19, M2-08",
         description=(
             "The contract check validates the frozen 19-cell oracle, M0-20 "
-            "pilot registration, and OS runner split. CI also executes every "
-            "cell on its assigned runner and enforces gate-strength cells."
+            "pilot registration, OS runner split, M2 profile stage/gate "
+            "synchronization, and profile packaging manifest/lifecycle "
+            "contract. CI also executes every cell on its assigned runner, "
+            "packages each cell, verifies packaging manifests and artifact "
+            "inspection, and enforces the M2 gate-strength cells."
         ),
     ),
     Gate(

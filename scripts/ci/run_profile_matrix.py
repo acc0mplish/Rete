@@ -71,10 +71,14 @@ def validate_contract(root: Path) -> tuple[list[str], dict]:
         "cells": 19,
         "build_cells": 15,
         "seed_calc_cells": 4,
-        "gate_strength_cells": 6,
-        "deferred_cells": 13,
+        "gate_strength_cells": 12,
+        "deferred_cells": 7,
     }:
         problems.append(f"oracle counts changed: {oracle.get('counts')}")
+    if oracle.get("stage") != "M2":
+        problems.append(f"oracle stage {oracle.get('stage')!r} != 'M2'")
+    if not oracle.get("gate_policy"):
+        problems.append("oracle gate_policy is missing")
     cells = oracle.get("cells", [])
     if len(cells) != 19:
         problems.append(f"oracle cell count {len(cells)} != 19")
@@ -83,12 +87,38 @@ def validate_contract(root: Path) -> tuple[list[str], dict]:
         problems.append("oracle cell ids are not unique")
 
     gate_ids = {cell["id"] for cell in cells if cell.get("strength") == "gate"}
-    if len(gate_ids) != 6:
-        problems.append(f"gate-strength cell count {len(gate_ids)} != 6")
+    if len(gate_ids) != 12:
+        problems.append(f"gate-strength cell count {len(gate_ids)} != 12")
+    expected_gate = {
+        "controller-windows",
+        "controller-macos",
+        "controller-linux",
+        "agent-windows",
+        "agent-macos",
+        "agent-linux",
+        "test-no-terminal-windows",
+        "test-no-terminal-macos",
+        "test-no-terminal-linux",
+        "test-no-mic-windows",
+        "test-no-mic-macos",
+        "test-no-mic-linux",
+    }
+    if gate_ids != expected_gate:
+        problems.append(
+            "M2 gate cell set differs: "
+            f"missing={sorted(expected_gate - gate_ids)} extra={sorted(gate_ids - expected_gate)}"
+        )
     for cell in cells:
         if cell.get("group") == "build" and cell.get("strength") == "gate":
-            if not cell.get("exclusion"):
-                problems.append(f"{cell['id']}: gate build cell has no exclusion feature")
+            if cell.get("exclusion"):
+                if not cell.get("excluded_units"):
+                    problems.append(f"{cell['id']}: test gate cell has no excluded_units")
+            elif cell.get("profile") not in {"controller", "agent"}:
+                problems.append(f"{cell['id']}: non-test gate build cell must be controller or agent")
+        if cell.get("profile") == "full" and cell.get("group") == "build" and not cell.get("exclusion") and cell.get("strength") != "deferred":
+            problems.append(f"{cell['id']}: full build cell must stay deferred")
+        if cell.get("group") == "seed_calc" and cell.get("strength") != "deferred":
+            problems.append(f"{cell['id']}: seed_calc cell must stay deferred")
 
     if split.get("schema_version") != 1 or not split.get("frozen"):
         problems.append("runner_split.json must be schema_version 1 and frozen")

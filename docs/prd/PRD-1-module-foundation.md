@@ -466,11 +466,11 @@ Permission 매핑 (동결): 9종 전수 × 플랫폼 축 표가 원본이며, �
 
   | 프로필 | 현재 단계 | 단계 도달 판정 |
   |---|---|---|
-  | `full` | M1 | 부록 H 진입표의 진입 단계 ≤ 현재 단계인 신규 모듈만 시드 포함 |
-  | `controller` | M1 | 위와 같음 |
-  | `agent` | M1 | 위와 같음 |
-  | `relay` | M1 | 위와 같음 |
-  | `web-console` | M1 | 위와 같음 |
+  | `full` | M2 | 부록 H 진입표의 진입 단계 ≤ 현재 단계인 신규 모듈만 시드 포함 |
+  | `controller` | M2 | 위와 같음 |
+  | `agent` | M2 | 위와 같음 |
+  | `relay` | M2 | 위와 같음 |
+  | `web-console` | M2 | 위와 같음 |
 
 모듈별 kind·roles·platforms 표 (동결, 61종 전수: 기능 60종 무료 + 유료 상품 1종 `ui.branding`). 매니페스트 `kind`·`roles`·역할별 `platforms`의 단일 원본이며 기본값·산문 규칙으로 대체할 수 없다. 표에 없는 역할의 `platforms` 키는 빈 목록이다. `system.maintenance`의 uninstall 기능만 Macos이며 나머지 기능은 표의 플랫폼 전체에서 동작한다.
 

@@ -1377,8 +1377,8 @@ class ProfileMatrixTests(unittest.TestCase):
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             report = json.loads(out.read_text(encoding="utf-8"))
-            self.assertEqual(report["summary"]["gate_cells"], 6)
-            self.assertEqual(report["summary"]["gate_pass"], 6)
+            self.assertEqual(report["summary"]["gate_cells"], 12)
+            self.assertEqual(report["summary"]["gate_pass"], 12)
             self.assertEqual(report["evidence_status"], "gate_evidence")
             self.assertTrue(report["enforce_gate"]["ok"])
 
@@ -1456,6 +1456,8 @@ class ProfileMatrixTests(unittest.TestCase):
             "test_identity_single_source.py",
             "fromJSON(needs.matrix-plan.outputs.matrix)",
             "run_matrix_cell.py",
+            "profile_packaging.py",
+            "--verify-artifacts",
             "--enforce-gate",
             "--seed-freeze-verified",
             "needs: [matrix-plan, profile-matrix, profile-matrix-macos, gates]",

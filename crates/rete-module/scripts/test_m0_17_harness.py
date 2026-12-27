@@ -163,24 +163,42 @@ class OracleTests(unittest.TestCase):
             "cells": 19,
             "build_cells": 15,
             "seed_calc_cells": 4,
-            "gate_strength_cells": 6,
-            "deferred_cells": 13,
+            "gate_strength_cells": 12,
+            "deferred_cells": 7,
         })
-        self.assertEqual(oracle["stage"], "M1")
+        self.assertEqual(oracle["stage"], "M2")
         self.assertEqual(oracle["profile_stages"], {
-            "full": "M1",
-            "controller": "M1",
-            "agent": "M1",
-            "relay": "M1",
-            "web-console": "M1",
+            "full": "M2",
+            "controller": "M2",
+            "agent": "M2",
+            "relay": "M2",
+            "web-console": "M2",
         })
         self.assertEqual(len(oracle["cells"]), 19)
         gate = [cell["id"] for cell in oracle["cells"] if cell["strength"] == "gate"]
-        self.assertEqual(len(gate), 6)
-        self.assertTrue(all("test-no-" in cell_id for cell_id in gate))
+        self.assertEqual(len(gate), 12)
+        expected_gate = {
+            *(f"{profile}-{platform}"
+              for profile in ("controller", "agent")
+              for platform in ("windows", "macos", "linux")),
+            *(f"{test}-{platform}"
+              for test in ("test-no-terminal", "test-no-mic")
+              for platform in ("windows", "macos", "linux")),
+        }
+        self.assertEqual(set(gate), expected_gate)
         self.assertTrue(all(
             cell["group"] == "build" for cell in oracle["cells"] if cell["strength"] == "gate"
         ))
+        deferred = [cell["id"] for cell in oracle["cells"] if cell["strength"] == "deferred"]
+        self.assertEqual(len(deferred), 7)
+        self.assertEqual(
+            set(deferred),
+            {
+                "full-windows", "full-macos", "full-linux",
+                "controller-android", "controller-ios", "relay-server",
+                "web-console-web-server",
+            },
+        )
 
     def test_generator_is_independent_and_check_mode_passes(self):
         generator = SCRIPT_DIR / "generate_profile_matrix.py"
@@ -303,7 +321,7 @@ class SeedCellTests(unittest.TestCase):
         self.assertEqual(report["summary"]["pass"], 2)
         self.assertEqual(report["summary"]["not_run"], 17)
         self.assertEqual(report["summary"]["gate_fail"], 0)
-        self.assertEqual(report["summary"]["gate_not_run"], 6)
+        self.assertEqual(report["summary"]["gate_not_run"], 12)
         self.assertEqual(report["summary"]["gate_status"], "not_evaluated")
 
     def test_seed_calculation_cells_pass_with_supplied_binding_compile(self):
@@ -657,6 +675,9 @@ class BidirectionalArtifactTests(unittest.TestCase):
             for violation in missing["criterion_4"]["violations"]
         ))
 
+        self.assertEqual(missing["verdict"], "deferred_fail")
+        self.assertFalse(missing["blocking"])
+
         bundles = self.macos_bundles(oracle, manifests)
         bundles["controller-macos"] = build_bundle(
             cell_by_id(oracle, "controller-macos"), manifests
@@ -664,7 +685,7 @@ class BidirectionalArtifactTests(unittest.TestCase):
         report = run_with_bundles(bundles)
         controller = result_by_id(report, "controller-macos")
         self.assertEqual(controller["verdict"], "pass", controller["criteria"])
-        self.assertFalse(controller["blocking"])
+        self.assertTrue(controller["blocking"])
 
         bundles["controller-macos"] = build_bundle(
             cell_by_id(oracle, "controller-macos"),
@@ -674,8 +695,8 @@ class BidirectionalArtifactTests(unittest.TestCase):
         report = run_with_bundles(bundles)
         controller = result_by_id(report, "controller-macos")
         self.assertEqual(controller["criteria"]["4"]["status"], "fail")
-        self.assertEqual(controller["verdict"], "deferred_fail")
-        self.assertFalse(controller["blocking"])
+        self.assertEqual(controller["verdict"], "fail")
+        self.assertTrue(controller["blocking"])
 
     def test_repo_store_manifest_comparison_matches_profile_plists(self):
         repo, oracle, manifests, _ = load_inputs()
@@ -700,7 +721,7 @@ class BidirectionalArtifactTests(unittest.TestCase):
         self.assertEqual(repo_store["extra"], [])
         self.assertEqual(repo_store["missing"], [])
         self.assertEqual(controller["verdict"], "pass")
-        self.assertFalse(controller["blocking"])
+        self.assertTrue(controller["blocking"])
 
     def test_repo_store_permissions_read_profile_plist(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -750,26 +771,33 @@ class BidirectionalArtifactTests(unittest.TestCase):
         self.assertFalse(report["enforce_gate"]["ok"])
         self.assertEqual(
             sorted(report["enforce_gate"]["failures"]),
-            [
+            sorted([
+                "agent-linux",
+                "agent-macos",
+                "agent-windows",
+                "controller-linux",
+                "controller-macos",
+                "controller-windows",
                 "test-no-mic-linux",
                 "test-no-mic-windows",
                 "test-no-terminal-linux",
                 "test-no-terminal-windows",
-            ],
+            ]),
         )
         bundles = {
-            "full-windows": build_bundle(cell_by_id(oracle, "full-windows"), manifests),
-            **{
-                f"{test}-{platform}": build_bundle(
-                    cell_by_id(oracle, f"{test}-{platform}"), manifests
-                )
-                for test in ("test-no-terminal", "test-no-mic")
-                for platform in ("windows", "macos", "linux")
-            },
+            f"{profile}-{platform}": build_bundle(
+                cell_by_id(oracle, f"{profile}-{platform}"), manifests
+            )
+            for profile in ("full", "controller", "agent")
+            for platform in ("windows", "macos", "linux")
         }
-        # Add a full macOS reference for the macos test cells diff check.
-        bundles["full-macos"] = build_bundle(cell_by_id(oracle, "full-macos"), manifests)
-        bundles["full-linux"] = build_bundle(cell_by_id(oracle, "full-linux"), manifests)
+        bundles.update({
+            f"{test}-{platform}": build_bundle(
+                cell_by_id(oracle, f"{test}-{platform}"), manifests
+            )
+            for test in ("test-no-terminal", "test-no-mic")
+            for platform in ("windows", "macos", "linux")
+        })
         report = run_with_bundles(bundles, enforce_gate=True)
         self.assertTrue(report["enforce_gate"]["ok"], report["enforce_gate"])
         # Restore a terminal action string in a gate build: blocking failure.
@@ -949,7 +977,7 @@ class ProvisionalRecordTests(unittest.TestCase):
         self.assertEqual(gate_evidence["gate_status"], "not_evaluated")
         self.assertEqual(gate_evidence["gate_cells_pass"], 0)
         self.assertEqual(gate_evidence["gate_cells_fail"], 0)
-        self.assertEqual(gate_evidence["gate_cells_not_run"], 6)
+        self.assertEqual(gate_evidence["gate_cells_not_run"], 12)
         self.assertEqual(gate_evidence["final_execution_owner"], "M0-19")
         self.assertEqual(gate_evidence["gate_evidence_owner"], "M0-21")
         self.assertEqual(len(report["cells"]), 19)
@@ -958,9 +986,9 @@ class ProvisionalRecordTests(unittest.TestCase):
         self.assertEqual(report["summary"]["not_run"], 17)
         self.assertEqual(report["summary"]["gate_pass"], 0)
         self.assertEqual(report["summary"]["gate_fail"], 0)
-        self.assertEqual(report["summary"]["gate_not_run"], 6)
+        self.assertEqual(report["summary"]["gate_not_run"], 12)
         self.assertEqual(report["summary"]["gate_status"], "not_evaluated")
-        self.assertEqual(report["counts"]["gate_strength_cells"], 6)
+        self.assertEqual(report["counts"]["gate_strength_cells"], 12)
         for cell in report["cells"]:
             self.assertIn("strength", cell)
             self.assertIn("verdict", cell)

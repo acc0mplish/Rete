@@ -3,20 +3,21 @@
  "generated_by": "crates/rete-module/scripts/generate_profile_matrix.py",
  "source": "docs/prd/PRD-1-module-foundation.md section 7 and appendix H (independent of Rust implementation and M0-04 seeds)",
  "stage_policy": "PRD-1 section 7 profile stage table current stage applied to all profiles",
- "stage": "M1",
+ "gate_policy": "M2 gate: controller desktop 3 cells, agent desktop 3 cells, and test-build 6 cells",
+ "stage": "M2",
  "profile_stages": {
-  "full": "M1",
-  "controller": "M1",
-  "agent": "M1",
-  "relay": "M1",
-  "web-console": "M1"
+  "full": "M2",
+  "controller": "M2",
+  "agent": "M2",
+  "relay": "M2",
+  "web-console": "M2"
  },
  "counts": {
   "cells": 19,
   "build_cells": 15,
   "seed_calc_cells": 4,
-  "gate_strength_cells": 6,
-  "deferred_cells": 13
+  "gate_strength_cells": 12,
+  "deferred_cells": 7
  },
  "cells": [
   {
@@ -36,7 +37,7 @@
      "profile-full"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "app.remote",
@@ -378,7 +379,7 @@
      "Local"
     ]
    ],
-   "criterion_4_basis": "full_release_zero_m1_deferred"
+   "criterion_4_basis": "full_release_zero_m2_deferred"
   },
   {
    "id": "full-macos",
@@ -397,7 +398,7 @@
      "profile-full"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "app.remote",
@@ -727,7 +728,7 @@
      "Local"
     ]
    ],
-   "criterion_4_basis": "full_release_zero_m1_deferred"
+   "criterion_4_basis": "full_release_zero_m2_deferred"
   },
   {
    "id": "full-linux",
@@ -746,7 +747,7 @@
      "profile-full"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "app.remote",
@@ -1063,7 +1064,7 @@
      "Local"
     ]
    ],
-   "criterion_4_basis": "full_release_zero_m1_deferred"
+   "criterion_4_basis": "full_release_zero_m2_deferred"
   },
   {
    "id": "controller-windows",
@@ -1073,7 +1074,7 @@
    ],
    "platform_label": "Windows",
    "group": "build",
-   "strength": "deferred",
+   "strength": "gate",
    "exclusion": null,
    "build_definition": {
     "cargo_workspace": "client/src-tauri",
@@ -1082,7 +1083,7 @@
      "profile-controller"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "app.remote",
@@ -1281,7 +1282,7 @@
      "Local"
     ]
    ],
-   "criterion_4_basis": "host_only_zero_m1_deferred",
+   "criterion_4_basis": "host_only_zero_m2_gate",
    "expected_diff_from_full": [
     [
      "app.remote",
@@ -1429,7 +1430,7 @@
    ],
    "platform_label": "macOS",
    "group": "build",
-   "strength": "deferred",
+   "strength": "gate",
    "exclusion": null,
    "build_definition": {
     "cargo_workspace": "client/src-tauri",
@@ -1438,7 +1439,7 @@
      "profile-controller"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "app.remote",
@@ -1644,7 +1645,7 @@
      "Local"
     ]
    ],
-   "criterion_4_basis": "host_only_zero_m1_deferred",
+   "criterion_4_basis": "host_only_zero_m2_gate",
    "expected_diff_from_full": [
     [
      "clipboard.backend",
@@ -1776,7 +1777,7 @@
    ],
    "platform_label": "Linux",
    "group": "build",
-   "strength": "deferred",
+   "strength": "gate",
    "exclusion": null,
    "build_definition": {
     "cargo_workspace": "client/src-tauri",
@@ -1785,7 +1786,7 @@
      "profile-controller"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "app.remote",
@@ -1981,7 +1982,7 @@
      "Local"
     ]
    ],
-   "criterion_4_basis": "host_only_zero_m1_deferred",
+   "criterion_4_basis": "host_only_zero_m2_gate",
    "expected_diff_from_full": [
     [
      "clipboard.backend",
@@ -2105,7 +2106,7 @@
    ],
    "platform_label": "Windows",
    "group": "build",
-   "strength": "deferred",
+   "strength": "gate",
    "exclusion": null,
    "build_definition": {
     "cargo_workspace": "client/src-tauri",
@@ -2114,7 +2115,7 @@
      "profile-agent"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "core.host",
@@ -2206,7 +2207,7 @@
      "Agent"
     ]
    ],
-   "criterion_4_basis": "outside_agent_seed_m1_deferred",
+   "criterion_4_basis": "outside_agent_seed_m2_gate",
    "expected_diff_from_full": [
     [
      "app.remote",
@@ -2466,7 +2467,7 @@
    ],
    "platform_label": "macOS",
    "group": "build",
-   "strength": "deferred",
+   "strength": "gate",
    "exclusion": null,
    "build_definition": {
     "cargo_workspace": "client/src-tauri",
@@ -2475,7 +2476,7 @@
      "profile-agent"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "core.host",
@@ -2567,7 +2568,7 @@
      "Agent"
     ]
    ],
-   "criterion_4_basis": "outside_agent_seed_m1_deferred",
+   "criterion_4_basis": "outside_agent_seed_m2_gate",
    "expected_diff_from_full": [
     [
      "app.remote",
@@ -2815,7 +2816,7 @@
    ],
    "platform_label": "Linux",
    "group": "build",
-   "strength": "deferred",
+   "strength": "gate",
    "exclusion": null,
    "build_definition": {
     "cargo_workspace": "client/src-tauri",
@@ -2824,7 +2825,7 @@
      "profile-agent"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "core.host",
@@ -2916,7 +2917,7 @@
      "Agent"
     ]
    ],
-   "criterion_4_basis": "outside_agent_seed_m1_deferred",
+   "criterion_4_basis": "outside_agent_seed_m2_gate",
    "expected_diff_from_full": [
     [
      "app.remote",
@@ -3168,7 +3169,7 @@
      "test-no-terminal"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "app.remote",
@@ -3543,7 +3544,7 @@
      "test-no-terminal"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "app.remote",
@@ -3906,7 +3907,7 @@
      "test-no-terminal"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "app.remote",
@@ -4256,7 +4257,7 @@
      "test-no-mic"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "app.remote",
@@ -4631,7 +4632,7 @@
      "test-no-mic"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "app.remote",
@@ -4994,7 +4995,7 @@
      "test-no-mic"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "app.remote",
@@ -5335,7 +5336,7 @@
      "profile-controller"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "app.remote",
@@ -5516,7 +5517,7 @@
      "Local"
     ]
    ],
-   "criterion_4_basis": "seed_calculation_m1_deferred"
+   "criterion_4_basis": "seed_calculation_m2_deferred"
   },
   {
    "id": "controller-ios",
@@ -5537,7 +5538,7 @@
      "profile-controller"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "app.remote",
@@ -5718,7 +5719,7 @@
      "Local"
     ]
    ],
-   "criterion_4_basis": "seed_calculation_m1_deferred"
+   "criterion_4_basis": "seed_calculation_m2_deferred"
   },
   {
    "id": "relay-server",
@@ -5737,7 +5738,7 @@
      "profile-relay"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "core.link",
@@ -5829,7 +5830,7 @@
      "Relay"
     ]
    ],
-   "criterion_4_basis": "seed_calculation_m1_deferred"
+   "criterion_4_basis": "seed_calculation_m2_deferred"
   },
   {
    "id": "web-console-web-server",
@@ -5849,7 +5850,7 @@
      "profile-web-console"
     ]
    },
-   "stage": "M1",
+   "stage": "M2",
    "expected_units": [
     [
      "clipboard.backend",
@@ -5995,7 +5996,7 @@
      "Server"
     ]
    ],
-   "criterion_4_basis": "seed_calculation_m1_deferred"
+   "criterion_4_basis": "seed_calculation_m2_deferred"
   }
  ]
 }

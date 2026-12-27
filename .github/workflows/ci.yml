@@ -355,6 +355,10 @@ jobs:
               done
             fi
           done
+      - name: Verify profile packaging manifests and artifact inspection
+        run: |
+          python3 scripts/ci/profile_packaging.py --root . \
+            --verify-artifacts --cells-root ci-artifacts/cells
       - name: Run final 19-cell harness and enforce gate cells
         env:
           GATES_RESULT: ${{ needs.gates.result }}

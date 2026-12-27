@@ -360,15 +360,15 @@ fn frozen_counts_match_issue_contract() {
     );
     assert_eq!(BUILD_CELL_COUNT + SEED_CALC_CELL_COUNT, MATRIX_CELL_COUNT);
     assert_eq!(GATE_CELL_COUNT + DEFERRED_CELL_COUNT, MATRIX_CELL_COUNT);
-    assert_eq!(root.field("stage").as_str(), "M1");
+    assert_eq!(root.field("stage").as_str(), "M2");
     for profile in Profile::ALL {
         assert_eq!(profile.current_stage(), CURRENT_STAGE);
     }
-    assert_eq!(CURRENT_STAGE, Stage(1));
+    assert_eq!(CURRENT_STAGE, Stage(2));
 }
 
 #[test]
-fn only_the_six_test_build_cells_are_gate_strength() {
+fn m2_gate_strength_cells_are_controller_agent_desktop_and_test_builds() {
     let cells = parse_cells();
     let gate: Vec<_> = cells
         .iter()
@@ -377,16 +377,15 @@ fn only_the_six_test_build_cells_are_gate_strength() {
         .collect();
     assert_eq!(gate.len(), GATE_CELL_COUNT);
     for cell in &cells {
-        assert_eq!(
-            cell.strength,
-            if cell.exclusion.is_some() {
-                "gate"
-            } else {
-                "deferred"
-            },
-            "cell {} strength",
-            cell.id
-        );
+        let expected_strength = if cell.exclusion.is_some()
+            || ((cell.profile == Profile::Controller || cell.profile == Profile::Agent)
+                && cell.group == "build")
+        {
+            "gate"
+        } else {
+            "deferred"
+        };
+        assert_eq!(cell.strength, expected_strength, "cell {} strength", cell.id);
         assert_eq!(
             cell.group,
             if cell.exclusion.is_some() {
@@ -553,14 +552,21 @@ fn agent_seed_is_terminal_only_and_excludes_host_resources() {
             );
         }
     }
-    // New modules are in the entry table but M1 has not reached them.
+    // New modules are in the entry table but M2 has not reached their M3+
+    // entry stages, so the stage filter keeps them out of the seed.
     for rule in NEW_MODULE_ENTRIES {
+        assert!(
+            rule.entry_stage > 2,
+            "M2 entry table unexpectedly reaches {} at M{}",
+            rule.module,
+            rule.entry_stage
+        );
         assert!(
             !agent
                 .expected
                 .iter()
                 .any(|unit| unit.module.as_str() == rule.module),
-            "agent seed at M1 must not contain new module {}",
+            "agent seed at M2 must not contain new module {}",
             rule.module
         );
     }

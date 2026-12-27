@@ -120,10 +120,22 @@ def gate_plan(gate_id: str, root: Path, args: argparse.Namespace, out_dir: Path)
             "patterns": [r"PASS: appendix H rows=\d+", r"appendix E refs=\d+", r"fails=0"],
         }]
     if gate_id == "profile-matrix":
-        return [{
-            "command": cmd(root / "scripts/ci/run_profile_matrix.py", "--validate-contract", "--root", root),
-            "patterns": [r"OK: profile matrix contract", r"19 cells", r"19 runner assignments"],
-        }]
+        return [
+            {
+                "command": cmd(root / "scripts/ci/run_profile_matrix.py", "--validate-contract", "--root", root),
+                "patterns": [r"OK: profile matrix contract", r"19 cells", r"19 runner assignments", r"12 gate"],
+            },
+            {
+                "command": cmd(root / "scripts/ci/profile_packaging.py", "--validate-contract", "--root", root),
+                "patterns": [
+                    r"OK: profile packaging contract",
+                    r"19 cells",
+                    r"12 gate",
+                    r"stage=M2",
+                    r"lifecycle ok",
+                ],
+            },
+        ]
     if gate_id == "store-permissions":
         return [{
             "command": cmd(root / "scripts/ci/check_store_permissions.py", "--root", root),
