@@ -14,6 +14,7 @@ import {
 import { createFeatureStore, reconcileFeatures } from './registry/feature-store.mjs'
 import { createGroupChanges, reconcileGroupChanges } from './registry/group-changes.mjs'
 import { readGroupHealth } from './registry/group-health.mjs'
+import { readGroupRecoveries } from './registry/group-recoveries.mjs'
 import { createOnboardingReader } from './registry/onboarding.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
@@ -366,6 +367,10 @@ export function createRegistry(config) {
       },
       groupChanges(member, params) {
         return transact(() => readGroupChanges(scope(member), params))
+      },
+      groupRecoveries(member, params) {
+        return transaction(db, () =>
+          readGroupRecoveries(scope(member), params, readScopedDevices, outages, reportRecovery), 'BEGIN')
       },
       detail(member, id, includePolicy = false) {
         const { allowed, revision, admin } = scope(member)

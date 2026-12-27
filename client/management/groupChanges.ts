@@ -1,6 +1,7 @@
 import type {
   GroupChangeField, GroupChangesPage, GroupChangesQuery,
 } from "../src/components/management/contracts.ts";
+import { exactRecord, groupScopeParams, validTimestamp } from "./groupHealth.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const PAGE_SIZE = 20;
@@ -13,26 +14,13 @@ function validId(value: unknown): value is string {
 }
 
 export function groupChangesPath({ siteId, groupId, field, device }: GroupChangesQuery): string | null {
-  if (!validId(siteId) ||
-      (groupId !== null && (typeof groupId !== "string" || !/^[0-9a-f]{64}$/.test(groupId))) ||
+  const params = groupScopeParams({ siteId, groupId });
+  if (params === null ||
       (field !== null && !CHANGE_FIELDS.has(field)) ||
       (device !== null && !validId(device))) return null;
-  const params = new URLSearchParams({ site: siteId });
-  if (groupId !== null) params.set("group", groupId);
   if (field !== null) params.set("field", field);
   if (device !== null) params.set("device", device);
   return "/group-changes?" + params;
-}
-
-function exactRecord(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value) &&
-    Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
-}
-
-function validTimestamp(value: unknown): boolean {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
-  const time = Date.parse(value);
-  return Number.isFinite(time) && new Date(time).toISOString() === value;
 }
 
 function validItem(value: unknown, { device, field }: GroupChangesQuery): boolean {

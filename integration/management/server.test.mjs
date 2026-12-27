@@ -2210,3 +2210,78 @@ test('site review queue HTTPS GET uses the current human administrator scope and
     db.close();
   }
 });
+
+test('group recoveries HTTPS GET accepts Unicode scope and requires a current browser administrator', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const site = '서울 본사';
+  const viewer = config.members[0];
+  const admin = { ...viewer, id: 'admin', subject: 'admin', role: 'admin', sites: [] };
+  config.members.push(admin);
+  config.sites.push({ id: site, label: site });
+  let registry;
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member(req) {
+        if (req.headers.cookie === 'test=admin') return admin;
+        if (req.headers.cookie === 'test=viewer') return viewer;
+        return null;
+      },
+    }),
+    createRegistry(options) {
+      registry = createRegistry(options);
+      return registry;
+    },
+  });
+  t.after(() => server.close());
+  const ca = await readFile(config.tls.deviceCa);
+  const scopeRevision = registry.me(admin).scopeRevision;
+  const unicode = new URLSearchParams({ site });
+  const send = ({
+    route = 'group-recoveries', query = unicode, method = 'GET',
+    revision = scopeRevision, headers, body,
+  } = {}) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path: `${API}/${route}?${query}`, method,
+    headers: {
+      Host: `console.localhost:${browserPort}`, Cookie: 'test=admin',
+      ...(revision === null ? {} : { 'X-Rete-Scope-Revision': revision }), ...headers,
+    },
+  }, body);
+
+  expectError(await send({ method: 'POST' }), 404, 'not-found');
+  expectError(await send({ headers: { Cookie: 'test=missing' } }), 401, 'unauthenticated');
+  expectError(await send({ headers: { Authorization: `Bearer ${'a'.repeat(64)}` } }), 401, 'unauthenticated');
+  expectError(await send({ revision: registry.me(viewer).scopeRevision, headers: { Cookie: 'test=viewer' } }),
+    403, 'forbidden');
+  for (const revision of [null, 'stale', [scopeRevision, scopeRevision]]) {
+    expectError(await send({ revision }), 403, 'forbidden');
+  }
+  for (const headers of [{ 'Content-Length': 2 }, { 'Transfer-Encoding': 'chunked' }]) {
+    expectError(await send({ headers, body: '{}' }), 400, 'invalid-query');
+  }
+  for (const query of [
+    '', 'site=', 'site=s1&site=s1', 'site=s1&extra=x', 'site=s1&group=',
+    'site=s1&phase=', 'site=s1&phase=other', 'site=s1&phase=observing&phase=confirmed',
+    'site=s1&device=', 'site=s1&device=pc%2F1', 'site=s1&device=pc1&device=pc2',
+  ]) {
+    expectError(await send({ query }), 400, 'invalid-query');
+  }
+  for (const query of ['site=missing', `${unicode}&group=${'a'.repeat(64)}&device=missing`]) {
+    expectError(await send({ query }), 404, 'not-found');
+  }
+
+  for (const route of ['group-health', 'group-changes', 'group-recoveries']) {
+    const response = await send({ route });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers['cache-control'], 'no-store');
+    assert.equal(JSON.parse(response.body).siteId, site);
+  }
+  const response = await send({ query: new URLSearchParams({ site, phase: 'confirmed', device: 'pc1' }) });
+  assert.equal(response.status, 200);
+  const result = JSON.parse(response.body);
+  assert.equal(new Date(result.asOf).toISOString(), result.asOf);
+  assert.deepEqual(result, {
+    scopeRevision, asOf: result.asOf, from: new Date(Date.parse(result.asOf) - 86_400_000).toISOString(),
+    siteId: site, groupId: null, phase: 'confirmed', device: 'pc1',
+    counts: { observing: 0, confirmed: 0 }, items: [],
+  });
+});

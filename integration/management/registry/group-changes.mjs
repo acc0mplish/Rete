@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { actorHash } from './receipts.mjs'
-import { fail, isDeviceId } from './validation.mjs'
+import { fail, isDeviceId, isSiteId } from './validation.mjs'
 
 const fields = new Set(['alias', 'group', 'owner', 'tags'])
 
@@ -11,7 +11,7 @@ function parseQuery(params) {
   const field = params.get('field')
   const device = params.get('device')
   const count = [siteId, groupId, field, device].filter(value => value !== null).length
-  if (params.size !== count || !isDeviceId(siteId) ||
+  if (params.size !== count || !isSiteId(siteId) ||
       (groupId !== null && !/^[0-9a-f]{64}$/.test(groupId)) ||
       (field !== null && !fields.has(field)) ||
       (device !== null && !isDeviceId(device))) fail(400, 'invalid-query')

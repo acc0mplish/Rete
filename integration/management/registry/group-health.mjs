@@ -1,4 +1,4 @@
-import { fail, isDeviceId } from './validation.mjs'
+import { fail, isSiteId } from './validation.mjs'
 import { versionStates } from './versions.mjs'
 
 const reportKeys = {
@@ -18,9 +18,10 @@ function reportKey(row, asOf, outages) {
 
 export function readGroupHealth({ admin, allowed, revision }, params, rows, outages) {
   if (!admin) fail(403, 'forbidden')
+  if (!(params instanceof URLSearchParams)) fail(400, 'invalid-query')
   const siteId = params.get('site')
   const groupId = params.get('group')
-  if (!isDeviceId(siteId) || (groupId !== null && !/^[0-9a-f]{64}$/.test(groupId)) ||
+  if (!isSiteId(siteId) || (groupId !== null && !/^[0-9a-f]{64}$/.test(groupId)) ||
       params.size !== (groupId === null ? 1 : 2)) fail(400, 'invalid-query')
   if (!allowed.has(siteId)) fail(404, 'not-found')
 

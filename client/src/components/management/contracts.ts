@@ -832,7 +832,31 @@ export interface GroupChangesPage extends GroupChangesQuery {
   readonly items: readonly GroupChangeItem[];
 }
 
+export interface GroupRecoveriesQuery extends GroupHealthQuery {
+  readonly phase: ReportRecovery["phase"] | null;
+  readonly device: DeviceId | null;
+}
+
+export interface GroupRecoveryItem {
+  readonly id: DeviceId;
+  readonly generation: number;
+  readonly lastReportAt: string;
+  readonly recovery: ReportRecovery;
+}
+
+export interface GroupRecoveriesPage extends GroupRecoveriesQuery {
+  readonly scopeRevision: ScopeRevision;
+  readonly asOf: string;
+  readonly from: string;
+  readonly counts: Readonly<Record<ReportRecovery["phase"], number>>;
+  readonly items: readonly GroupRecoveryItem[];
+}
+
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
+  getGroupRecoveries?(query: GroupRecoveriesQuery, request: {
+    readonly scopeRevision: ScopeRevision;
+    readonly signal: AbortSignal;
+  }): Promise<InventoryResult<GroupRecoveriesPage>>;
   getGroupChanges?(query: GroupChangesQuery, request: {
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;

@@ -8,27 +8,33 @@ const VERSION_KEYS = [
   "below", "met", "unknown", "unconfigured",
 ] as const satisfies readonly (keyof GroupHealth["versions"])[];
 
-export function groupHealthPath({ siteId, groupId }: GroupHealthQuery): string | null {
-  if (typeof siteId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(siteId)) return null;
+export function groupScopeParams({ siteId, groupId }: GroupHealthQuery): URLSearchParams | null {
+  if (typeof siteId !== "string" || !/^[\p{L}\p{M}\p{N} _-]{1,64}$/u.test(siteId) ||
+      siteId.trim() === "") return null;
   if (groupId !== null &&
       (typeof groupId !== "string" || groupId.length !== 64 || !/^[0-9a-f]{64}$/.test(groupId))) return null;
   const params = new URLSearchParams({ site: siteId });
   if (groupId !== null) params.set("group", groupId);
-  return "/group-health?" + params;
+  return params;
 }
 
-function exactRecord(value: unknown, fields: readonly string[]): value is Record<string, unknown> {
+export function groupHealthPath(query: GroupHealthQuery): string | null {
+  const params = groupScopeParams(query);
+  return params === null ? null : "/group-health?" + params;
+}
+
+export function exactRecord(value: unknown, fields: readonly string[]): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) &&
     Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
 }
 
-function validTimestamp(value: unknown): boolean {
+export function validTimestamp(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
   const time = Date.parse(value);
   return Number.isFinite(time) && new Date(time).toISOString() === value;
 }
 
-function validCount(value: unknown): value is number {
+export function validCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 

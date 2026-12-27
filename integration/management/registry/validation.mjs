@@ -3,6 +3,7 @@ import { validPolicyObservation } from './policy-observation.mjs'
 import { validPreflight } from './preflight.mjs'
 
 const idPattern = /^[A-Za-z0-9_-]{1,64}$/
+const siteIdPattern = /^[\p{L}\p{M}\p{N} _-]{1,64}$/u
 const reportFields = ['id', 'generation', 'sequence', 'os', 'version']
 const platforms = ['windows', 'macos', 'linux']
 
@@ -15,6 +16,10 @@ export function fail(status, code) {
 
 export function isDeviceId(id) {
   return typeof id === 'string' && idPattern.test(id)
+}
+
+export function isSiteId(id) {
+  return typeof id === 'string' && siteIdPattern.test(id) && id.trim() !== ''
 }
 
 export function validPlannedAssets(assets, sites, devices) {

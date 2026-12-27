@@ -4,6 +4,7 @@ import type {
   ManagementSession, Option, OrganizationViewProps, ScopeRevision,
 } from "./contracts.ts";
 import { GroupChanges } from "./GroupChanges.tsx";
+import { GroupRecoveries } from "./GroupRecoveries.tsx";
 import "./groupHealth.css";
 
 const REPORTS = [
@@ -18,11 +19,15 @@ const formatTime = new Intl.DateTimeFormat("ko-KR", {
 });
 const formatCount = new Intl.NumberFormat("ko-KR");
 
-type HealthInventory = Pick<Inventory, "getGroupHealth" | "getGroupChanges">;
+type HealthInventory = Pick<Inventory, "getGroupHealth" | "getGroupChanges" | "getGroupRecoveries">;
 type AccessHandler = (error: InventoryError) => void;
 type HealthResult = InventoryResult<Summary>;
 type State = { kind: "idle" | "loading" } | { kind: "settled"; result: HealthResult };
 const unavailable = { ok: false, error: { status: 503, code: "unavailable" } } as const;
+
+export function invalidateGroupHealth(current: State, origin: State, error: Extract<InventoryError, { status: 404 }>): State {
+  return current === origin ? { kind: "settled", result: { ok: false, error } } : current;
+}
 
 export async function readGroupHealth(
   inventory: HealthInventory,
@@ -112,14 +117,17 @@ export function GroupHealth({ inventory, session, onAccessError, onBrowseClients
   const [groupId, setGroupId] = useState("");
   const [state, setState] = useState<State>({ kind: "idle" });
   const active = useRef<AbortController | null>(null);
+  const canRead = session.principal.role === "admin" && session.permissions.organization && !!inventory.getGroupHealth;
   useLayoutEffect(() => {
     setState({ kind: "idle" });
     return () => active.current?.abort();
-  }, [inventory, session.scopeRevision]);
+  }, [inventory, session.scopeRevision, session.principal.id, canRead]);
 
-  if (session.principal.role !== "admin" || !session.permissions.organization || !inventory.getGroupHealth) return null;
+  if (!canRead) return null;
   const groups = session.scope.groups.filter(group => group.siteId === siteId);
   const result = state.kind === "settled" ? state.result : null;
+  const onScopeMissing = (error: Extract<InventoryError, { status: 404 }>) =>
+    setState(current => invalidateGroupHealth(current, state, error));
 
   function clearResult() {
     active.current?.abort();
@@ -174,9 +182,11 @@ export function GroupHealth({ inventory, session, onAccessError, onBrowseClients
         {inventory.getGroupChanges && <GroupChanges inventory={inventory}
           scope={{ siteId: result.data.siteId, groupId: result.data.groupId }}
           scopeRevision={session.scopeRevision} onAccessError={onAccessError}
-          onScopeMissing={error => setState(current => current === state
-            ? { kind: "settled", result: { ok: false, error } }
-            : current)} />}
+          onScopeMissing={onScopeMissing} />}
+        {inventory.getGroupRecoveries && <GroupRecoveries inventory={inventory}
+          scope={{ siteId: result.data.siteId, groupId: result.data.groupId }}
+          scopeRevision={session.scopeRevision} onAccessError={onAccessError}
+          onScopeMissing={onScopeMissing} />}
       </>}
     </section>
   );
