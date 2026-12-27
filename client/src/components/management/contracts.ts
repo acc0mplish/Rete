@@ -385,7 +385,20 @@ export interface ReportWatchCommand {
   readonly revision: string;
 }
 
+interface PolicyEvidenceEntry {
+  readonly version: number;
+  readonly local: "allow" | "deny";
+  readonly effective: "allow" | "approval_required" | "deny";
+  readonly receivedAt: string;
+}
+
+export type PolicyEvidence = {
+  readonly terminal: PolicyEvidenceEntry | null;
+  readonly "clipboard.text-image": PolicyEvidenceEntry | null;
+};
+
 export interface DeviceRecord extends DeviceRow {
+  readonly policyEvidence?: PolicyEvidence;
   readonly reportControl?: ReportControl;
   readonly reportWatchSupported?: true;
   readonly reportRecovery?: ReportRecovery;
@@ -767,7 +780,10 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   }): Promise<InventoryResult<ReceiptPage>>;
   getSession(request: Request): Promise<InventoryResult<ManagementSession>>;
   listClients(query: ClientQuery, request: Request & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<ClientPage>>;
-  getDevice(id: DeviceId, request: Request & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<{
+  getDevice(id: DeviceId, request: Request & {
+    readonly scopeRevision: ScopeRevision;
+    readonly includePolicy?: true;
+  }): Promise<InventoryResult<{
     readonly scopeRevision: ScopeRevision;
     readonly device: DeviceRecord;
   }>>;

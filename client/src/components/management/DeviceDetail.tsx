@@ -4,6 +4,7 @@ import { OS_LABELS, REPORT_STATE_LABELS, VERSION_STATE_LABELS } from "./contract
 import type { DeviceDetailProps, DeviceRecord, InventoryError, Observation, RecentReport, ReportedFeatureStatus } from "./contracts.ts";
 import { InstallationEvidence } from "./InstallationEvidence.tsx";
 import { PlatformChecks } from "./PlatformChecks.tsx";
+import { PolicyEvidencePanel } from "./PolicyEvidencePanel.tsx";
 import { ReportRecoveryEvidence } from "./ReportRecoveryEvidence.tsx";
 import { formatDeviceTags } from "./tags.ts";
 import "./detail.css";
@@ -20,6 +21,13 @@ const reportedFeatureLabels: Record<ReportedFeatureStatus, string> = {
   "policy-blocked": "정책 차단",
   "permission-required": "현장 권한 필요",
   "not-applicable": "해당 없음",
+};
+
+const reportedFeatureGuidance: Partial<Record<ReportedFeatureStatus, string>> = {
+  "not-included": "설치본의 빌드 프로필과 기능 포함 여부를 확인하세요.",
+  "policy-blocked": "기기에서 현재 정책 설정을 확인하세요.",
+  "permission-required": "기기에서 기능에 필요한 권한을 확인하세요.",
+  "not-applicable": "기기의 운영체제와 기능 지원 조건을 확인하세요.",
 };
 
 const errorMessages: Record<InventoryError["code"], string> = {
@@ -362,7 +370,14 @@ export function DeviceDetail({
                           timestampLabel={capability.reportedStatus === undefined ? undefined : "서버 수신 시각"}
                           render={value => capability.reportedStatus === undefined
                             ? (value ? reportedFeatureLabels.available : "사용 불가로 보고됨")
-                            : reportedFeatureLabels[capability.reportedStatus]}
+                            : <>
+                              {reportedFeatureLabels[capability.reportedStatus]}
+                              {reportedFeatureGuidance[capability.reportedStatus] && (
+                                <small className="mgmt-detail__feature-check">
+                                  {reportedFeatureGuidance[capability.reportedStatus]}
+                                </small>
+                              )}
+                            </>}
                         />
                       </dd>
                     </div>
@@ -375,6 +390,10 @@ export function DeviceDetail({
                 </p>
               )}
             </section>
+
+            {!refreshing && device.policyEvidence && (
+              <PolicyEvidencePanel evidence={device.policyEvidence} Timestamp={Timestamp} />
+            )}
 
             <InstallationEvidence
               frontendBuild={device.frontendBuild}

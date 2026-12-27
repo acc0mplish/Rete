@@ -14,7 +14,7 @@ import { createFeatureStore, reconcileFeatures } from './registry/feature-store.
 import { createOnboardingReader } from './registry/onboarding.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
-import { policyObservationEligible } from './registry/policy-filter.mjs'
+import { policyObservationEligible, readPolicyEvidence } from './registry/policy-filter.mjs'
 import { createPolicyObservations, reconcilePolicyObservations } from './registry/policy-observation.mjs'
 import { previewPolicy } from './registry/policy-preview.mjs'
 import { createPreflightStore, reconcilePreflight } from './registry/preflight-store.mjs'
@@ -345,8 +345,9 @@ export function createRegistry(config) {
       onboarding(member, params) {
         return transaction(db, () => readOnboarding(scope(member), params), 'BEGIN')
       },
-      detail(member, id) {
+      detail(member, id, includePolicy = false) {
         const { allowed, revision, admin } = scope(member)
+        if (includePolicy === true && !admin) fail(403, 'forbidden')
         const approved = devices.get(id)
         return transaction(db, () => {
           const saved = approved && findBound.get(id)
@@ -372,6 +373,9 @@ export function createRegistry(config) {
               ...(reportedFeatures?.frontendBuild && { frontendBuild: reportedFeatures.frontendBuild }),
               ...(reportedPreflight && { preflight: reportedPreflight }),
               ...(recovery && { reportRecovery: recovery }),
+              ...(includePolicy === true && {
+                policyEvidence: readPolicyEvidence(saved, asOf, outages, policyObservations.readMany),
+              }),
               ...(admin && {
                 enrollment: readEnrollment(id, saved.generation, allowed),
                 reportControl: reportControl.read(saved),

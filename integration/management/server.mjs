@@ -312,7 +312,15 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     if (revision?.length !== 1 || revision[0] !== session.scopeRevision) {
       return fail(res, 403, 'forbidden');
     }
-    if (!list) return json(res, 200, registry.detail(member, id));
+    if (!list) {
+      const observation = req.headersDistinct['x-rete-policy-observation'];
+      if (observation !== undefined && (observation.length !== 1 || observation[0] !== '1')) {
+        return fail(res, 400, 'invalid-query');
+      }
+      return json(res, 200, observation
+        ? registry.detail(member, id, true)
+        : registry.detail(member, id));
+    }
     if (!validClientQuery(params)) return fail(res, 400, 'invalid-query');
     return json(res, 200, registry.list(member, params));
   };

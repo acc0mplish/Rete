@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
+import { createRegistry } from './registry.mjs';
 import { startServer } from './server.mjs';
 import { readConfig, validateConfig } from './server/config.mjs';
 import { BODY_LIMIT, reportBody } from './server/http.mjs';
@@ -1187,6 +1188,99 @@ test('enrollment proofs use browser admin scope and exact bounded commands', asy
     [admin, none.id], [admin, none.id, challenge], [admin, none.id, verify],
     [admin, none.id, stale], [admin, 'unknown'],
   ]), 'unexpected proof registry calls');
+});
+
+test('device detail HTTPS GET requires a single policy opt-in and current administrator scope', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, id: 'm2', subject: 'admin', role: 'admin' };
+  config.members.push(admin);
+  const terminal = { version: 3, local: 'allow', effective: 'deny' };
+  const { id, generation, fingerprint } = config.devices[0];
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member(req) {
+        if (req.headers.cookie === 'test=admin') return admin;
+        if (req.headers.cookie === 'test=viewer') return viewer;
+        return null;
+      },
+    }),
+    createRegistry(options) {
+      const registry = createRegistry(options);
+      try {
+        registry.report(fingerprint, {
+          id, generation, sequence: 1, os: 'linux', version: '1.0.0',
+          policyObservation: { terminal },
+        });
+        return registry;
+      } catch (error) {
+        registry.close();
+        throw error;
+      }
+    },
+  });
+  t.after(() => server.close());
+  const ca = await readFile(config.tls.deviceCa);
+  const get = (suffix, headers) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', method: 'GET',
+    path: API + suffix,
+    headers: { Host: `console.localhost:${browserPort}`, ...headers },
+  });
+  const revisionHeader = 'X-Rete-Scope-Revision';
+  const policyHeader = 'X-Rete-Policy-Observation';
+  const optIn = { [policyHeader]: '1' };
+  async function scoped(actor) {
+    const headers = { Cookie: `test=${actor}` };
+    const session = await get('/me', headers);
+    assert.equal(session.status, 200);
+    return { ...headers, [revisionHeader]: JSON.parse(session.body).scopeRevision };
+  }
+
+  const path = `/clients/${id}`;
+  const adminHeaders = await scoped('admin');
+  const viewerHeaders = await scoped('viewer');
+  expectError(await get(path, optIn), 401, 'unauthenticated');
+  expectError(await get(path, { Cookie: adminHeaders.Cookie, ...optIn }), 403, 'forbidden');
+  const revision = adminHeaders[revisionHeader];
+  for (const value of ['stale', viewerHeaders[revisionHeader], [revision, revision]]) {
+    expectError(await get(path, { ...adminHeaders, ...optIn, [revisionHeader]: value }), 403, 'forbidden');
+  }
+  for (const value of ['', '0', '01', '1, 1', ['1', '1'], ['1', '0']]) {
+    expectError(await get(path, { ...adminHeaders, [policyHeader]: value }), 400, 'invalid-query');
+  }
+  const viewerResponse = await get(path, viewerHeaders);
+  assert.equal(viewerResponse.status, 200);
+  assert.equal(Object.hasOwn(JSON.parse(viewerResponse.body).device, 'policyEvidence'), false);
+  expectError(await get(path, { ...viewerHeaders, ...optIn }), 403, 'forbidden');
+
+  const ordinary = await get(path, adminHeaders);
+  assert.equal(ordinary.status, 200);
+  const baseline = JSON.parse(ordinary.body);
+  assert.equal(Object.hasOwn(baseline.device, 'policyEvidence'), false);
+  const response = await get(path, { ...adminHeaders, ...optIn });
+  assert.equal(response.status, 200);
+  const detail = JSON.parse(response.body);
+  for (const { device } of [baseline, detail]) {
+    const { observedAt } = device.history;
+    assert.equal(observedAt, new Date(observedAt).toISOString());
+    assert.ok(observedAt >= device.lastReportAt && observedAt <= new Date().toISOString());
+  }
+  assert.deepEqual(detail, {
+    ...baseline,
+    device: {
+      ...baseline.device,
+      history: { ...baseline.device.history, observedAt: detail.device.history.observedAt },
+      policyEvidence: {
+        terminal: { ...terminal, receivedAt: baseline.device.lastReportAt },
+        'clipboard.text-image': null,
+      },
+    },
+  });
+  const list = await get('/clients', { ...adminHeaders, ...optIn });
+  assert.equal(list.status, 200);
+  const { items } = JSON.parse(list.body);
+  assert.deepEqual(items.map(item => item.id), [id]);
+  assert.equal(Object.hasOwn(items[0], 'policyEvidence'), false);
 });
 
 test('policy preview HTTPS POST checks access before and after reading bounded JSON', async t => {

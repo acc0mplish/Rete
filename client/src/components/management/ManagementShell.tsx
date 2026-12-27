@@ -384,6 +384,7 @@ function ClientWorkspace({
   const [cursors, setCursors] = useState(FIRST_PAGE);
   const [pageVersion, setPageVersion] = useState(0);
   const [detailVersion, setDetailVersion] = useState(0);
+  const [invalidatedPolicyDetail, setInvalidatedPolicyDetail] = useState<DeviceRecord | null>(null);
   const [saveState, setSaveState] = useState<AssignmentResult | "saving" | null>(null);
   const saving = useRef<object | null>(null);
   const [receiptCheck, setReceiptCheck] = useState<(PendingReceipt & { check: ReceiptCheck }) | null>(null);
@@ -422,14 +423,22 @@ function ClientWorkspace({
   const getDetail = useCallback(async (signal: AbortSignal): Promise<InventoryResult<DeviceRecord>> => {
     void detailVersion;
     if (id === null) return { ok: false, error: { status: 404, code: "not-found" } };
-    const result = await inventory.getDevice(id, scoped(signal));
+    const request = scoped(signal);
+    const result = await inventory.getDevice(id, policyAvailable ? { ...request, includePolicy: true } : request);
     if (!result.ok) return result;
     return result.data.scopeRevision === account.scopeRevision
-      ? { ok: true, data: result.data.device }
+      ? { ok: true, data: { ...result.data.device } }
       : { ok: false, error: FORBIDDEN };
-  }, [id, inventory, scoped, account.scopeRevision, detailVersion]);
+  }, [id, inventory, scoped, account.scopeRevision, detailVersion, policyAvailable]);
   const pageResult = useLoad<ClientPage>(pageKey, policyBlocked ? null : listClients, checking);
   const detail = useLoad<DeviceRecord>(id ?? "", id === null ? null : getDetail, checking);
+  let displayedDetail = detail;
+  if (detail.kind === "ready" && detail.data.policyEvidence !== undefined &&
+      (!policyAvailable || detail.refreshing || detail.data === invalidatedPolicyDetail)) {
+    const data = { ...detail.data };
+    delete data.policyEvidence;
+    displayedDetail = { ...detail, data };
+  }
   const mismatch = pageResult.kind === "ready" && pageResult.data.scopeRevision !== account.scopeRevision;
   const page = mismatch ? LOADING : pageResult;
   const items = page.kind === "ready" ? page.data.items : [];
@@ -663,10 +672,11 @@ function ClientWorkspace({
       control={control} inventory={inventory} scopeRevision={account.scopeRevision}
       onAccessError={onSelectionAccessError} onReload={() => setDetailVersion(version => version + 1)} />
   );
-  const reportControl = control && control.id === id && inventory.controlReport && (
+  const reportControl = control && control.id === id && inventory.controlReport && detail.kind === "ready" && (
     <ReportControlPanel key={JSON.stringify([control.id, control.generation, control.revision])}
       control={control} inventory={inventory} scopeRevision={account.scopeRevision}
       onAccessError={onSelectionAccessError}
+      onSubmit={() => setInvalidatedPolicyDetail(detail.data)}
       onReload={() => {
         setDetailVersion(version => version + 1);
         setPageVersion(version => version + 1);
@@ -742,7 +752,7 @@ function ClientWorkspace({
         onRegisterHeading={registerHeading} onRegisterRow={registerRow}
       />
     </div>
-    {id !== null && <DetailOverlay key={id} id={id} detail={detail} assignmentEditor={<>{feedback}{detailEditor}</>}
+    {id !== null && <DetailOverlay key={id} id={id} detail={displayedDetail} assignmentEditor={<>{feedback}{detailEditor}</>}
       assignmentReceipt={receipt} reportControl={<>{reportControl}{reportWatch}{reportWatchAudit}</>}
       onRetry={() => setDetailVersion(version => version + 1)}
       onClose={() => {

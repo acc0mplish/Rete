@@ -11,3 +11,11 @@ export function validPolicyReport(value) {
 export function policyObservationEligible(saved, asOf, outages) {
   return !saved.report_suspended && !outages.has(saved.site) && reportState(saved, asOf) === 'normal'
 }
+
+export function readPolicyEvidence(saved, asOf, outages, readMany) {
+  const ids = policyObservationEligible(saved, asOf, outages) ? [saved.id] : []
+  return {
+    terminal: readMany(ids, 'terminal').get(saved.id) ?? null,
+    'clipboard.text-image': readMany(ids, 'clipboard.text-image').get(saved.id) ?? null,
+  }
+}

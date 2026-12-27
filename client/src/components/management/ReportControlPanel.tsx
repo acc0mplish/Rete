@@ -7,12 +7,13 @@ const timestamps = new Intl.DateTimeFormat("ko-KR", {
   dateStyle: "medium", timeStyle: "medium", timeZone: "Asia/Seoul",
 });
 
-export function ReportControlPanel({ control, inventory, scopeRevision, onAccessError, onReload }: {
+export function ReportControlPanel({ control, inventory, scopeRevision, onAccessError, onReload, onSubmit }: {
   readonly control: ReportControl;
   readonly inventory: Pick<Inventory, "controlReport">;
   readonly scopeRevision: ScopeRevision;
   readonly onAccessError: (error: InventoryError) => void;
   readonly onReload: () => void;
+  readonly onSubmit?: () => void;
 }) {
   const [state, setState] = useState<"idle" | "confirming" | "pending" | "unconfirmed">("idle");
   const request = useRef<AbortController | null>(null);
@@ -26,6 +27,7 @@ export function ReportControlPanel({ control, inventory, scopeRevision, onAccess
     const controller = new AbortController();
     request.current = controller;
     setState("pending");
+    onSubmit?.();
     const result = await inventory.controlReport(control.id, { action, revision: control.revision },
       { scopeRevision, signal: controller.signal }).catch(() => null);
 

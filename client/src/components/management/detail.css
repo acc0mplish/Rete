@@ -127,8 +127,20 @@
   align-items: baseline;
 }
 
-.mgmt-detail .mgmt-detail__body .mgmt-detail__feature-guidance {
+.mgmt-detail .mgmt-detail__feature-check {
+  display: block;
+  color: var(--klic-component-block-color-muted);
+  font-size: var(--klic-component-block-typography-label-font-size);
+}
+
+.mgmt-detail .mgmt-detail__body .mgmt-detail__feature-guidance,
+.mgmt-detail .mgmt-detail__policy-module {
   margin-top: var(--klic-component-field-spacing-internal);
+}
+
+.mgmt-detail .mgmt-detail__policy-module h4 {
+  margin: 0 0 calc(var(--klic-component-field-spacing-internal) / 2);
+  font-size: inherit;
 }
 
 .mgmt-detail .mgmt-detail__preflight .mgmt-detail__fields {

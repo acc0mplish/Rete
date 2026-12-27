@@ -21,6 +21,7 @@ import { reportWatchAuditPath, validReportWatchAuditPage } from "./reportWatchAu
 import { batchWatchMethods } from "./batchWatch.ts";
 import { validBulkPreflightPage, validBulkPreflightRequest } from "./bulkPreflight.ts";
 import { validPolicyPreview } from "./policyPreview.ts";
+import { validPolicyEvidence } from "./policyEvidence.ts";
 import { validReportModePage } from "./reportMode.ts";
 import { retiredPath, validRetiredPage } from "./retired.ts";
 import { onboardingPath, validOnboardingPage } from "./onboarding.ts";
@@ -53,10 +54,12 @@ function responseError(status: number, code: unknown): InventoryError {
 
 async function get<T>(
   path: string, signal?: AbortSignal, revision?: ScopeRevision, statusOnlyAuthErrors = false,
+  includePolicy?: true,
 ): Promise<InventoryResult<T>> {
   try {
     const headers = new Headers({ Accept: "application/json" });
     if (revision !== undefined) headers.set("X-Rete-Scope-Revision", revision);
+    if (includePolicy === true) headers.set("X-Rete-Policy-Observation", "1");
     const response = await fetch(API + path, { ...REQUEST_OPTIONS, headers, signal });
     if (!response.ok) {
       if (statusOnlyAuthErrors && (response.status === 401 || response.status === 403)) {
@@ -589,15 +592,16 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       ? { ok: false, error: UNAVAILABLE }
       : result;
   },
-  async getDevice(id, { signal, scopeRevision }) {
+  async getDevice(id, { signal, scopeRevision, includePolicy }) {
     if (!DEVICE_ID.test(id)) return { ok: false, error: { status: 404, code: "not-found" } };
     const result = checkRevision(await get<{ scopeRevision: ScopeRevision; device: DeviceRecord }>(
-      "/clients/" + id, signal, scopeRevision,
+      "/clients/" + id, signal, scopeRevision, false, includePolicy,
     ), scopeRevision);
     if (!result.ok) return result;
     const { device } = result.data;
     if (device?.id !== id) return { ok: false, error: { status: 404, code: "not-found" } };
     return validDetailReportControl(device) && validDetailReportRecovery(device) &&
+      validPolicyEvidence(device, includePolicy) &&
       (device.reportWatchSupported === undefined || device.reportWatchSupported === true)
       ? result
       : { ok: false, error: UNAVAILABLE };
