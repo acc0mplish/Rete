@@ -6,6 +6,7 @@ import { isAbsolute, dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { readFrontendBuild } from './build-manifest.mjs';
 import { validFeatures } from './registry/features.mjs';
 
 const reportPath = '/api/management/reports';
@@ -147,15 +148,17 @@ export async function runReporter(config, {
   if (once) signal.throwIfAborted();
   const url = validateConfig(config);
   const { id, generation, state } = config;
+  const hasFrontendManifest = Object.hasOwn(config, 'frontendManifest');
   let features;
   if (Object.hasOwn(config, 'features')) {
     const configuredFeatures = config.features;
-    if (!validFeatures(configuredFeatures)) throw new Error('Invalid reporter configuration');
+    if (hasFrontendManifest || !validFeatures(configuredFeatures)) throw new Error('Invalid reporter configuration');
     features = Object.freeze({
       profile: configuredFeatures.profile,
       modules: Object.freeze({ ...configuredFeatures.modules }),
     });
   }
+  const frontendBuild = hasFrontendManifest ? await readFrontendBuild(config.frontendManifest) : undefined;
   const os = platforms[process.platform];
   if (!os) throw new Error('Unsupported operating system');
   const [ca, cert, key, { version }] = await Promise.all([
@@ -175,6 +178,7 @@ export async function runReporter(config, {
       try {
         const body = { id, generation, sequence, os, version };
         if (features) body.features = features;
+        if (frontendBuild) body.frontendBuild = frontendBuild;
         await send(url, { ca, cert, key }, body, signal);
       } catch (error) {
         if (signal.aborted) break;

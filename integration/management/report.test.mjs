@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { chmod, link, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { rootCertificates } from 'node:tls';
 import { test } from 'node:test';
@@ -123,6 +123,134 @@ test('invalid explicit features fail before creating or advancing reporter state
   await assert.rejects(runReporter({ ...config, features: null }, { once: true, send: assert.fail }),
     /Invalid reporter configuration/);
   assert.equal(await readFile(config.state, 'utf8'), state);
+});
+
+function buildManifest(profile, excludedRouteModules = []) {
+  const modules = ['terminal', 'clipboard.text-image'];
+  const profileRouteModules = profile === 'agent' ? ['terminal'] : modules;
+  const boundaries = modules.map((module) => {
+    const present = profileRouteModules.includes(module) && !excludedRouteModules.includes(module);
+    return { module, present, files: present ? [`assets/${module}.js`] : [] };
+  });
+  return {
+    schemaVersion: 1, profile, profileRouteModules, excludedRouteModules, boundaries,
+    excludedModules: excludedRouteModules,
+    files: boundaries.flatMap((row) => row.files),
+  };
+}
+
+test('frontend manifests report only the selected build profile and module flags', async (t) => {
+  const config = await fixture(t);
+  config.frontendManifest = join(dirname(config.state), 'module-chunks.json');
+  for (const [index, [profile, excluded, terminal, clipboard]] of [
+    ['full', [], true, true],
+    ['controller', [], true, true],
+    ['agent', [], true, false],
+    ['full', ['media.mic'], true, true],
+    ['full', ['terminal'], false, true],
+  ].entries()) {
+    await writeFile(config.frontendManifest, JSON.stringify(buildManifest(profile, excluded)));
+    await runReporter(config, {
+      once: true, init: index === 0,
+      send: async (_url, _tls, body) => {
+        assert.deepEqual(Object.keys(body).sort(), ['frontendBuild', 'generation', 'id', 'os', 'sequence', 'version']);
+        assert.deepEqual(body.frontendBuild, { profile, terminal, clipboard });
+      },
+    });
+  }
+});
+
+test('frontend route membership ignores duplicates and exclusion order', async (t) => {
+  const config = await fixture(t);
+  config.frontendManifest = join(dirname(config.state), 'module-chunks.json');
+  const manifest = buildManifest('full', ['media.mic', 'terminal', 'terminal']);
+  manifest.profileRouteModules.push('terminal', 'clipboard.text-image');
+  manifest.excludedModules = ['terminal', 'media.mic', 'terminal', 'terminal'];
+  await writeFile(config.frontendManifest, JSON.stringify(manifest));
+  await runReporter(config, {
+    once: true, init: true,
+    send: async (_url, _tls, body) => {
+      assert.deepEqual(body.frontendBuild, { profile: 'full', terminal: false, clipboard: true });
+    },
+  });
+});
+
+test('frontend manifest is read once for a reporting run', async (t) => {
+  const config = await fixture(t);
+  const controller = new AbortController();
+  config.frontendManifest = join(dirname(config.state), 'module-chunks.json');
+  await writeFile(config.frontendManifest, JSON.stringify(buildManifest('full')));
+  await runReporter(config, { once: true, init: true, send: async () => {} });
+  let reports = 0;
+  await runReporter(config, {
+    signal: controller.signal,
+    onError: (error) => { throw error; },
+    wait: async () => writeFile(config.frontendManifest, JSON.stringify(buildManifest('agent'))),
+    send: async (_url, _tls, body) => {
+      assert.deepEqual(body.frontendBuild, { profile: 'full', terminal: true, clipboard: true });
+      assert.ok(Object.isFrozen(body.frontendBuild));
+      if (++reports === 2) controller.abort();
+    },
+  });
+  assert.equal(reports, 2);
+});
+
+test('invalid frontend manifests leave reporter state and lock untouched', async (t) => {
+  const config = await fixture(t);
+  const path = join(dirname(config.state), 'module-chunks.json');
+  const options = { once: true, init: true, send: assert.fail };
+  const full = buildManifest('full');
+  const missingClipboard = buildManifest('agent');
+  const noTerminal = buildManifest('full', ['terminal']);
+  const invalid = [
+    '{',
+    Buffer.from([0xc0, 0xaf]),
+    Buffer.alloc(1024 * 1024 + 1, 0x20),
+    ...[
+      { ...full, schemaVersion: 2 },
+      { ...full, profile: 'web-console' },
+      { ...full, boundaries: full.boundaries.slice(1) },
+      { ...full, boundaries: [...full.boundaries, full.boundaries[0]] },
+      { ...full, excludedRouteModules: ['terminal'], excludedModules: ['terminal'] },
+      { ...buildManifest('agent', ['media.mic']), profile: 'full' },
+      { ...noTerminal, profileRouteModules: ['clipboard.text-image'] },
+      { ...buildManifest('full', ['clipboard.text-image']), profile: 'agent' },
+      { ...buildManifest('full', ['media.mic', 'terminal']), excludedModules: ['media.mic'] },
+      { ...buildManifest('agent', ['media.mic']), excludedModules: ['media.mic', 'clipboard.text-image'] },
+      { ...full, boundaries: [{ ...full.boundaries[0], present: 1 }, full.boundaries[1]] },
+      { ...noTerminal, boundaries: [{ ...noTerminal.boundaries[0], present: null }, noTerminal.boundaries[1]] },
+      { ...full, boundaries: [{ ...full.boundaries[0], files: ['unknown.js'] }, full.boundaries[1]] },
+      { ...noTerminal, boundaries: [{ ...noTerminal.boundaries[0], files: '' }, noTerminal.boundaries[1]] },
+      { ...noTerminal, excludedModules: [] },
+      { ...full, excludedModules: ['clipboard.text-image'] },
+      { ...noTerminal, boundaries: [
+        { ...noTerminal.boundaries[0], files: noTerminal.files }, noTerminal.boundaries[1],
+      ] },
+      { ...full, files: [] },
+      { ...full, boundaries: [{ ...full.boundaries[0], files: [] }, full.boundaries[1]] },
+      { ...missingClipboard, profile: 'controller' },
+      { ...full, profile: 'agent' },
+    ].map((manifest) => JSON.stringify(manifest)),
+  ];
+  for (const input of invalid) {
+    await writeFile(path, input);
+    await assert.rejects(runReporter({ ...config, frontendManifest: path }, options));
+  }
+  await writeFile(path, JSON.stringify(full));
+  await assert.rejects(runReporter({
+    ...config, frontendManifest: path, features: { profile: 'full', modules: { terminal: 'available' } },
+  }, options), /Invalid reporter configuration/);
+  await assert.rejects(runReporter({ ...config, frontendManifest: 'module-chunks.json' }, options),
+    /Invalid reporter configuration/);
+  if (process.getuid) {
+    const target = path + '.target';
+    await writeFile(target, JSON.stringify(full));
+    await rm(path);
+    await symlink(target, path);
+    await assert.rejects(runReporter({ ...config, frontendManifest: path }, options), /Invalid frontend build manifest file/);
+  }
+  await assert.rejects(stat(config.state), { code: 'ENOENT' });
+  await assert.rejects(stat(config.state + '.lock'), { code: 'ENOENT' });
 });
 
 test('pre-canceled once fails without reserving a sequence', async (t) => {

@@ -1,0 +1,17 @@
+# PRD-19 · 빌드 산출물과 등록부 변경 이력
+
+#59·#60과 #58·#63. 개인·로그인 경로와 앱 빌드 과정은 그대로 두고 관리용 보고 도구에서만 명시적으로 선택한 Vite 산출물을 읽는다. 웹 프런트엔드에 포함된 모듈 엔트리과 실제 원격 실행 권한은 별개다. 관리자에게는 활성 설치본의 등록 변경 이력을 제공한다.
+
+1. W1 GH-101 integration/management/{report.mjs,report.test.mjs,build-manifest.mjs,README.md}. 보고 설정의 선택 키 frontendManifest는 절대 경로의 module-chunks.json이며 수동 features와 양립할 수 없다. 최초 상태 저장 전 1회 읽어 고정한다. 일반 파일, 심볼릭 링크·파이프 거부, 1MiB 상한, UTF-8·JSON·schemaVersion 1, full/controller/agent만 허용한다. client/vite.config.ts의 boundaries에서 terminal과 clipboard.text-image 항목이 각각 1개인지 확인한다. present는 프로필 경로 포함 및 미제외와 일치하고, 포함 경로는 비어 있지 않은 파일 목록이 manifest.files에 있어야 한다. 입력 내 경로를 따라가거나 파일을 실행하지 않는다. 보고에는 frontendBuild:{profile,terminal,clipboard}만 추가한다. 두 플래그는 boolean이다. 경로·목록·원본은 전송하지 않는다. 기본 보고 변경 없음. 실제 설치된 네이티브 앱 측정·서명 인증 주장은 금지한다.
+2. W2 GH-101 integration/management/registry/{validation.mjs,feature-store.mjs}, server/http.mjs, server.test.mjs, frontend-build.test.mjs. HTTP 및 레지스트리에서 위 선택 필드를 기존 5개 외에 허용한다. features 동시 사용 금지. 엄격한 3키 검사와 프로필·불리언 검증, agent의 clipboard:true 거부. 기존 feature-store의 reconcileFeatures와 createFeatureStore에 전용 SQLite 보관을 추가한다. 결속·순번·서버 수신 시각 대조, 교체·이동·퇴역과 다음 보고 시 누락 정리, 기존 기능 보고와 상호 교체. store.write(binding,sequence,features,frontendBuild)와 store.read(id,site,generation,sequence) 계약이다. 읽기는 기존 반환값 또는 {frontendBuild:{profile,terminal,clipboard,receivedAt}}이다. 목록·기능 집계에 포함 여부를 가용 상태로 내보내지 않는다. 회귀 테스트 포함.
+3. W3 GH-101 integration/management/{registry.mjs,registry/enrollment.mjs,enrollment.test.mjs,registry-projection.test.mjs}. 위 W2의 write 네 번째 인수를 전달하고 상세에 frontendBuild가 있을 때만 추가한다. 별개로 등록부 조정 트랜잭션에서 변경 전후를 비교해 최초 등록 registered, 사업장 이동 moved, 세대 교체 replaced, 퇴역 retired, 재편입 reactivated 이력을 영속 저장한다. 재기동 중복 금지. 기존 DB는 과거 시점 추정 금지, 최초 관찰된 기존 활성은 baseline으로 기록한다. 세대 교체와 동시 이동은 replaced 한 건. 활성 상세 중 관리자만 enrollment:{generation,events:[{kind,generation,siteId,recordedAt}]} 제공. 최신 순으로 최대 20개, 시각은 서버 UTC, 동일 시각은 역삽입순, siteId는 당시 사업장 ID이며 퇴역은 직전 사업장. 현재 조직 관리 범위에서 제거된 siteId 이력은 반환하지 않는다. 목록·조회자·타 조직·비활성 상세에 노출 금지. 비밀·지문·이전 별칭·보고 미포함. 사업장 이동·교체·퇴역·재편입·실패 롤백 회귀 검사 포함.
+4. W4 GH-100 client/src/components/management/{contracts.ts,DeviceDetail.tsx,detail.css,InstallationEvidence.tsx}와 client/tests/management/detail.test.ts. 위 선택 계약만 렌더한다. data-testid frontend-build에서 프로필 원문, 터미널 및 텍스트·이미지 클립보드 모듈 엔트리 포함/미포함과 수신 시각을 보여 주고 실제 권한·실행 가능 여부를 확인할 수 없음을 표시한다. data-testid enrollment-history에서 현재 등록 세대와 이벤트 종류별 한국어, 사업장 ID·세대·기록 시각을 표시한다. baseline은 기존 등록 확인이다. KLIC 계층, 390px, 기존 기능·분류 이력·미리보기 유지.
+5. W5 GH-101 integration/management/tests/acceptance/build_evidence.py. --config server.json --chrome --manifest /절대경로/module-chunks.json, 기존 check.py와 reports.py 도우미 사용. 새 합성 시험 환경에서 실제 report.mjs --once --init과 관리자·조회자 OIDC 390px로 최초 등록, 빌드 프로필·표시, 조회자 이력 부재, 기존 보고로 복귀한 후 빌드 제거를 확인한다. 원본 설정 변경 없이 시험 폴더만 사용한다.
+
+메인 검증은 실제 full·controller·agent 산출물을 별도 생성하고 보고와 브라우저를 대조한다. 운영 등록 승인과 퇴역 전용 목록은 후속 작업이다.
+
+## 독립 검토 반영
+
+- 정확히 한 번은 boundaries에서 각 모듈을 찾을 때만 적용한다. profileRouteModules 및 excludedRouteModules는 빈 배열 가능, 개별 모듈 누락 가능. 실제 full·controller에는 두 경로가, agent에는 terminal만 있고 test-no-terminal은 제외 목록에 terminal이 있다. agent의 터미널은 헤드리스 진입점이다. 화면이나 실행 권한 제공으로 표현하지 않는다.
+- W4와 W5의 공통 선택자는 data-testid="frontend-build", data-testid="enrollment-history", data-testid="build-terminal", data-testid="build-clipboard"이다. 각 모듈별 값은 정확히 '포함' 또는 '미포함'이다. 등록 이벤트의 registered 문구는 '최초 등록'이다.
+- W1은 최소한 정상 3개 프로필에서 두 모듈 경로 선언이 실제 경로 집합과 일치하는지 확인한다. 시험용 제외 목록과 경로 선언은 독립이다. W2는 기존 5필드와 features 선택 보고 모두 유지한다.

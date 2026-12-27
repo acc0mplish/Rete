@@ -7,22 +7,32 @@ export function reconcileFeatures(db) {
       sequence INTEGER NOT NULL,
       features TEXT NOT NULL
     ) STRICT;
-    DELETE FROM report_features
-    WHERE NOT EXISTS (
-      SELECT 1 FROM assignment AS a
-      JOIN installation AS i ON i.id = a.id AND i.generation = a.generation
-      WHERE a.binding = report_features.binding AND i.sequence = report_features.sequence
-        AND i.active = 1 AND i.received_at IS NOT NULL
-    );
+    CREATE TABLE IF NOT EXISTS report_frontend_build (
+      binding TEXT PRIMARY KEY,
+      sequence INTEGER NOT NULL,
+      frontend_build TEXT NOT NULL
+    ) STRICT;
   `)
+  for (const table of ['report_features', 'report_frontend_build']) {
+    db.exec(`
+      DELETE FROM ${table}
+      WHERE NOT EXISTS (
+        SELECT 1 FROM assignment AS a
+        JOIN installation AS i ON i.id = a.id AND i.generation = a.generation
+        WHERE a.binding = ${table}.binding AND i.sequence = ${table}.sequence
+          AND i.active = 1 AND i.received_at IS NOT NULL
+      )
+    `)
+  }
 }
 
 export function createFeatureStore(db, devices) {
   const find = db.prepare(`
-    SELECT f.features, i.received_at
+    SELECT f.features, b.frontend_build, i.received_at
     FROM assignment AS a
     JOIN installation AS i ON i.id = a.id AND i.generation = a.generation
-    JOIN report_features AS f ON f.binding = a.binding AND f.sequence = i.sequence
+    LEFT JOIN report_features AS f ON f.binding = a.binding AND f.sequence = i.sequence
+    LEFT JOIN report_frontend_build AS b ON b.binding = a.binding AND b.sequence = i.sequence
     WHERE a.id = ? AND a.site = ? AND a.generation = ? AND i.sequence = ?
       AND i.active = 1 AND i.received_at IS NOT NULL
   `)
@@ -42,6 +52,11 @@ export function createFeatureStore(db, devices) {
     ON CONFLICT(binding) DO UPDATE SET sequence = excluded.sequence, features = excluded.features
   `)
   const remove = db.prepare('DELETE FROM report_features WHERE binding = ?')
+  const saveBuild = db.prepare(`
+    INSERT INTO report_frontend_build (binding, sequence, frontend_build) VALUES (?, ?, ?)
+    ON CONFLICT(binding) DO UPDATE SET sequence = excluded.sequence, frontend_build = excluded.frontend_build
+  `)
+  const removeBuild = db.prepare('DELETE FROM report_frontend_build WHERE binding = ?')
 
   return {
     readStatuses(ids, feature) {
@@ -55,11 +70,20 @@ export function createFeatureStore(db, devices) {
     },
     read(id, site, generation, sequence) {
       const snapshot = find.get(id, site, generation, sequence)
-      return snapshot && projectFeatures(JSON.parse(snapshot.features), snapshot.received_at)
+      if (snapshot?.features != null) {
+        return projectFeatures(JSON.parse(snapshot.features), snapshot.received_at)
+      }
+      if (snapshot?.frontend_build != null) {
+        const { profile, terminal, clipboard } = JSON.parse(snapshot.frontend_build)
+        return { frontendBuild: { profile, terminal, clipboard, receivedAt: snapshot.received_at } }
+      }
+      return undefined
     },
-    write(binding, sequence, features) {
+    write(binding, sequence, features, frontendBuild) {
       if (features === undefined) remove.run(binding)
       else save.run(binding, sequence, JSON.stringify(features))
+      if (frontendBuild === undefined) removeBuild.run(binding)
+      else saveBuild.run(binding, sequence, JSON.stringify(frontendBuild))
     },
   }
 }

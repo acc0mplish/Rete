@@ -2,7 +2,8 @@ import { open, realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { extname, join, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { validFeatureQuery, validFeatures } from '../registry/features.mjs';
+import { validFeatureQuery } from '../registry/features.mjs';
+import { validReportEvidence } from '../registry/validation.mjs';
 import { versionStates } from '../registry/versions.mjs';
 import { positiveInteger, validId } from './config.mjs';
 
@@ -220,8 +221,7 @@ export async function reportBody(req) {
   if (!hasJsonType(req)) throw new RequestError(400, 'invalid-report');
   const body = await readJson(req, BODY_LIMIT, 'invalid-report');
   if (!body || Array.isArray(body) || typeof body !== 'object' ||
-    Object.keys(body).length !== 5 + Number(Object.hasOwn(body, 'features')) ||
-    (Object.hasOwn(body, 'features') && !validFeatures(body.features)) || !validId(body.id) ||
+    !validReportEvidence(body) || !validId(body.id) ||
     !positiveInteger(body.generation) || !positiveInteger(body.sequence) ||
     !['windows', 'macos', 'linux'].includes(body.os) ||
     typeof body.version !== 'string' || !body.version.trim() || body.version.length > 128 ||

@@ -47,12 +47,30 @@ export function validVersionTargets(targets) {
     Reflect.ownKeys(targets).every(os => platforms.includes(os) && isVersion(targets[os]))
 }
 
+function validFrontendBuild(value) {
+  return value !== null && typeof value === 'object' &&
+    [Object.prototype, null].includes(Object.getPrototypeOf(value)) &&
+    Reflect.ownKeys(value).length === 3 &&
+    ['profile', 'terminal', 'clipboard'].every(key => Object.hasOwn(value, key)) &&
+    ['full', 'controller', 'agent'].includes(value.profile) &&
+    typeof value.terminal === 'boolean' && typeof value.clipboard === 'boolean' &&
+    (value.profile !== 'agent' || !value.clipboard)
+}
+
+export function validReportEvidence(body) {
+  const hasFeatures = Object.hasOwn(body, 'features')
+  const hasFrontendBuild = Object.hasOwn(body, 'frontendBuild')
+  return !(hasFeatures && hasFrontendBuild) &&
+    Reflect.ownKeys(body).length === reportFields.length + Number(hasFeatures) + Number(hasFrontendBuild) &&
+    (!hasFeatures || validFeatures(body.features)) &&
+    (!hasFrontendBuild || validFrontendBuild(body.frontendBuild))
+}
+
 export function validateReport(body) {
   if (body === null || typeof body !== 'object' ||
       ![Object.prototype, null].includes(Object.getPrototypeOf(body)) ||
-      Reflect.ownKeys(body).length !== reportFields.length + Number(Object.hasOwn(body, 'features')) ||
+      !validReportEvidence(body) ||
       !reportFields.every(field => Object.hasOwn(body, field)) ||
-      (Object.hasOwn(body, 'features') && !validFeatures(body.features)) ||
       !isDeviceId(body.id) || !Number.isSafeInteger(body.generation) || body.generation < 1 ||
       !Number.isSafeInteger(body.sequence) || body.sequence < 1 ||
       !platforms.includes(body.os) || !isVersion(body.version)) {

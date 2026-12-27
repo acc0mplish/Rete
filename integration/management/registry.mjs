@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
+import { createEnrollmentReader, readEnrollmentBindings, reconcileEnrollment } from './registry/enrollment.mjs'
 import { createFeatureStore, reconcileFeatures } from './registry/feature-store.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
@@ -55,11 +56,9 @@ function reconcile(db, config, sites, outages) {
       fail(400, 'organization-mismatch')
     }
 
+    const enrollmentBefore = readEnrollmentBindings(db)
     const approved = new Set()
     const find = db.prepare('SELECT * FROM installation WHERE id = ?')
-    const findPreviousAssignment = db.prepare(
-      "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'assignment'",
-    ).get() && db.prepare('SELECT site, generation FROM assignment WHERE id = ?')
     const resetObservation = db.prepare(
       'UPDATE installation SET os = NULL, version = NULL, received_at = NULL WHERE id = ?',
     )
@@ -84,8 +83,7 @@ function reconcile(db, config, sites, outages) {
       approved.add(id)
       const previous = find.get(id)
       if (previous?.generation === generation && previous.fingerprint === fingerprint && previous.active) {
-        const assignment = findPreviousAssignment?.get(id)
-        if (assignment?.site !== device.site || assignment?.generation !== generation) {
+        if (enrollmentBefore.get(id)?.site !== device.site) {
           resetObservation.run(id)
         }
         continue
@@ -101,6 +99,7 @@ function reconcile(db, config, sites, outages) {
       if (!approved.has(id)) retire.run(id)
     }
     reconcileAssignments(db, config.devices)
+    reconcileEnrollment(db, enrollmentBefore)
     reconcileFeatures(db)
     reconcileReceipts(db)
     reconcileReports(db)
@@ -157,6 +156,7 @@ export function createRegistry(config) {
     const assignments = createAssignments(db, startup, devices, findActive)
     const reports = createReports(db)
     const features = createFeatureStore(db, devices)
+    const readEnrollment = createEnrollmentReader(db)
     const bound = `
       SELECT i.id, i.generation, i.sequence, i.os, i.version, i.received_at, a.site
       FROM installation AS i
@@ -244,6 +244,8 @@ export function createRegistry(config) {
               lastError: missing(),
               history: assignments.history(id, asOf, admin),
               recentReports: reports.recent(id, approved.site, saved.generation),
+              ...(reportedFeatures?.frontendBuild && { frontendBuild: reportedFeatures.frontendBuild }),
+              ...(admin && { enrollment: readEnrollment(id, saved.generation, allowed) }),
             },
           }
         }, 'BEGIN')
@@ -274,7 +276,8 @@ export function createRegistry(config) {
           const receivedAt = new Date().toISOString()
           updateReport.run(body.sequence, body.os, body.version, receivedAt, body.id)
           reports.write(binding, body.sequence, receivedAt, body.os, body.version)
-          features.write(binding, body.sequence, Object.hasOwn(body, 'features') ? body.features : undefined)
+          features.write(binding, body.sequence, Object.hasOwn(body, 'features') ? body.features : undefined,
+            Object.hasOwn(body, 'frontendBuild') ? body.frontendBuild : undefined)
           return { accepted: true }
         })
       },
