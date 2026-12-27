@@ -1,6 +1,17 @@
 # M2 게이트 검증 보고서
 
-**판정 보류.** 2026-12-27 M2-11(#52) 및 M2 Epic(#40)의 증거 대조 기준은 `8143dd4`다. 진입 근거, 현재 단계 값, 로컬 이슈 상태를 확인했다. 최종 통합 SHA의 CI·산출물·실기기·Apple 서명 증거와 제품 결정이 남았다. 판정 기준은 [PRD-3 §16](PRD-3-policy-entitlement.md), [M2-11 수용 기준 및 §2 체크리스트](M2-issues.md)다.
+**판정 보류.** 2026-12-27 M2-11(#52) 및 M2 Epic(#40)의 선행 증거는 `8143dd4` 스냅샷에 근거한다. 당시 진입 근거, 단계 값, 로컬 이슈 상태를 확인했다. 최종 통합 SHA의 CI·산출물·실기기·Apple 서명 증거와 제품 결정이 남았다. 판정 기준은 [PRD-3 §16](PRD-3-policy-entitlement.md), [M2-11 수용 기준 및 §2 체크리스트](M2-issues.md)다.
+
+## 2026-12-28 KST 로컬 검증
+
+코디네이터가 로컬 `lanes/integration`의 깨끗한 기준선 `01df11460f209a8fcea003cac08968d80560d561`에서 확인했다.
+
+- `RUST_TEST_THREADS=2 node scripts/harness/parallel.mjs full`은 exit 0, 스위트 9개 통과·실패 0개·미실행 2개. 테스트 통과 수는 `harness` 60, `python` 248, `scripts` 44, `rust` 1084, `link-wire-only` 65, `web` 29, `client-ui` 461, `client-rust` 351이다. `ci-gates`는 통과했으며 세부 건수는 미제공이다.
+- Android는 하네스에서 SDK를 감지하지 못했다. iOS는 `Rete.xcodeproj`가 없고 `xcodegen`을 사용할 수 없었다. Xcode 27.3은 설치됐으나 `xcrun simctl list runtimes -j` 결과에 iOS 런타임이 없었다.
+- 같은 기준선에서 `python3 -B docs/prd/check_prd_consistency_v5.py docs/prd`는 `FAIL 0 / WARN 0`, `docs/prd/check_appendices.py docs/prd`는 통과했다. `crates/rete-module/scripts/generate_profile_matrix.py --check`는 전체 19셀·게이트 12셀·유예 7셀과 일치했다. `scripts/ci/run_profile_matrix.py --validate-contract --root .`는 19개 할당·러너 3개·파일럿 계약을 확인했고, `scripts/ci/check_identity_single_source.py --check --root .`는 `unexpected 0`이었다.
+- `gh run list --commit 01df11460f209a8fcea003cac08968d80560d561` 조회 결과 실행 0건이며 attempt와 URL도 없다. `gh issue list` 조회 당시 #41–#51은 `CLOSED`, #40과 #52는 `OPEN`이었다.
+
+이 증거는 위 SHA에만 적용한다. M2 판정은 보류하며 실제 빌드·패키징, 실기기, 릴리스, 서명, 상표 확인이 남았다.
 
 ## 선행 CI 및 현재 소스 증거
 
@@ -27,7 +38,7 @@
 
 ## 범위와 이슈 대조
 
-GitHub 상태 출처는 [로컬 harness 스냅샷의 `githubStates`](../../scripts/harness/issues.json)이다. 원격 최신 상태는 확인하지 않았다. `CLOSED`는 이슈 상태이며 릴리스 승인 증거로 사용하지 않는다. [이슈 매핑](M2-issue-map.md)
+아래 표는 `8143dd4`의 [로컬 harness 스냅샷 `githubStates`](../../scripts/harness/issues.json)에 근거한다. 2026-12-28 원격 조회 결과는 위 로컬 검증 절에 기록했다. `CLOSED`는 이슈 상태이며 릴리스 승인 증거로 사용하지 않는다. [이슈 매핑](M2-issue-map.md)
 
 | 범위 | 스냅샷 | 구현·문서 증거와 남은 수용 확인 |
 |---|---|---|
