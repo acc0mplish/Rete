@@ -335,7 +335,9 @@ export function createRegistry(config) {
       assetLookup: createAssetLookup({
         db, organizationId: organization.id, scope, transact, devices, plannedAssets, outages, findBound, inScope,
       }),
-      memberScopes: createMemberScopes({ db, organizationId: organization.id, members, scope, transact }),
+      memberScopes: createMemberScopes({
+        db, organizationId: organization.id, members, scope, transact, findBound, inScope,
+      }),
       serviceAuditSummary: createServiceAuditSummary({ db, organizationId: organization.id, scope, transact }),
       ...createServiceInventory({ ...serviceScope, targets, readStatuses: features.readStatuses }),
       ...createServicePolicy({ ...serviceScope, outages, readMany: policyObservations.readMany }),

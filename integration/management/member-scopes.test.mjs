@@ -148,6 +148,7 @@ test('member scope audit is strict and atomic for empty reads, INSERT failures a
   ])
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'member_scope_read_audit'").get().strict, 1)
   const missing = { member: 'missing' }
+  const device = { site: 'a', device: 'pc1', generation: 1 }
   assert.deepEqual(read(registry, missing).items, [])
   const firstAudit = { organization_id: 'org', actor_hash: actorHash(admin), recorded_at: time, returned_count: 0 }
   assert.deepEqual(auditRows(db), [firstAudit])
@@ -158,6 +159,7 @@ test('member scope audit is strict and atomic for empty reads, INSERT failures a
     const before = auditRows(db)
     db.exec(`CREATE TRIGGER audit_fault BEFORE INSERT ON member_scope_read_audit BEGIN SELECT ${action}; END`)
     assert.throws(() => read(registry), message)
+    assert.throws(() => read(registry, device), message)
     assert.deepEqual(auditRows(db), before)
     db.exec('DROP TRIGGER audit_fault')
     assert.deepEqual(read(registry, missing).items, [])
@@ -170,6 +172,7 @@ test('member scope audit is strict and atomic for empty reads, INSERT failures a
     BEGIN INSERT INTO fixture_child VALUES (1); END;
   `)
   assert.throws(() => read(registry), /FOREIGN KEY constraint failed/)
+  assert.throws(() => read(registry, device), /FOREIGN KEY constraint failed/)
   assert.deepEqual(auditRows(db), [firstAudit, firstAudit, firstAudit])
   assert.equal(db.prepare('SELECT count(*) AS total FROM fixture_child').get().total, 0)
   db.exec('DROP TRIGGER audit_fault')
@@ -177,4 +180,20 @@ test('member scope audit is strict and atomic for empty reads, INSERT failures a
   assert.deepEqual(auditRows(db), [firstAudit, firstAudit, firstAudit, {
     ...firstAudit, actor_hash: actorHash(otherAdmin), returned_count: 4,
   }])
+})
+
+test('member scope device selector requires an exact ID, site, and canonical safe generation', t => {
+  const { registry, db } = fixture(t)
+  for (const query of [
+    'site=a&device=pc1', 'site=a&generation=1', 'device=pc1&generation=1',
+    'site=a&device=pc1&device=pc1&generation=1', 'site=a&device=pc1&generation=1&generation=1',
+    ...['', 'bad%2Fid', 'pc1%20', 'a'.repeat(65)].map(id => `site=a&device=${id}&generation=1`),
+    ...['', '0', '-1', '01', '%2B1', '%201', '1%20', '1.0', '1e0', '0x1', '9007199254740992']
+      .map(generation => `site=a&device=pc1&generation=${generation}`),
+  ]) {
+    assert.throws(() => read(registry, query), { status: 400, code: 'invalid-query' }, query)
+  }
+  assert.throws(() => read(registry, { site: 'a', device: 'pc1', generation: Number.MAX_SAFE_INTEGER }),
+    { status: 404, code: 'not-found' })
+  assert.deepEqual(auditRows(db), [])
 })

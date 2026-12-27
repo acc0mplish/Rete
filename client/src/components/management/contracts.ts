@@ -969,6 +969,8 @@ export interface MemberScopeQuery {
   readonly siteId: string | null;
   readonly member: string | null;
   readonly cursor: string | null;
+  readonly device?: string;
+  readonly generation?: number;
 }
 
 export type MemberScopeItem = {

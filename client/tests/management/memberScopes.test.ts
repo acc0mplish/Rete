@@ -144,3 +144,59 @@ test("a canceled success is dropped while late authorization errors use the orig
     }
   }
 });
+
+const target = { device: "pc_1", generation: 2, siteId: sites[0].id };
+const deviceReaders = { target, onRefreshDetail: unexpected };
+
+test("device reader control renders closed without fetching", () => {
+  const props = {
+    inventory: { listMemberScopes: async () => assert.fail("collapsed panel must not read") },
+    session, onAccessError: unexpected, deviceReaders,
+  };
+  assert.match(renderToStaticMarkup(createElement(view.MemberScopes, props)),
+    /data-testid="device-readers-toggle"[^>]*aria-expanded="false"/);
+  assert.equal(renderToStaticMarkup(createElement(view.MemberScopes, { ...props, inventory: {} })), "");
+});
+
+test("device reader target requires matching device, session site, and current generation", () => {
+  const detail = {
+    id: target.device, site: sites[0],
+    reportControl: { id: target.device, generation: target.generation },
+  };
+  type DeviceDetail = Parameters<typeof view.deviceReaderTarget>[1];
+  const read = (record: object, id = target.device) => view.deviceReaderTarget(id, record as DeviceDetail, session);
+  assert.deepEqual(read(detail), target);
+  assert.equal(read(detail, "other"), null);
+  for (const change of [
+    { site: { id: "unknown" } },
+    { reportControl: undefined },
+    { reportControl: { ...detail.reportControl, id: "other" } },
+    { reportControl: { ...detail.reportControl, generation: 0 } },
+    { enrollment: { generation: 1 } },
+  ]) assert.equal(read({ ...detail, ...change }), null);
+});
+
+test("device reader pages retain the target and reject stale targets and extra viewer sites", async () => {
+  const query = { ...filters, role: "viewer" as const };
+  const row = { ...viewer, siteIds: [target.siteId] };
+  const data = { ...page, ...query, ...target, counts: { admin: 1, viewer: 21 }, items: [row] };
+  const read = (result: InventoryResult<MemberScopePage>, signal = new AbortController().signal) =>
+    view.readMemberScopes({
+      session, onAccessError: unexpected, deviceReaders,
+      inventory: { listMemberScopes: async request => {
+        assert.deepEqual(request, { ...query, ...target, cursor: "second" });
+        return result;
+      } },
+    }, query, [null, "second"], signal);
+
+  assert.deepEqual(await read({ ok: true, data }), { ok: true, data });
+  assert.deepEqual(await read({ ok: true, data }, AbortSignal.abort()), unavailable);
+  for (const change of [
+    { device: undefined }, { generation: 1 }, { siteId: sites[1].id },
+    ...[[], [sites[1].id], [target.siteId, sites[1].id], [target.siteId, target.siteId]]
+      .map(siteIds => ({ items: [{ ...row, siteIds }] })),
+  ]) assert.deepEqual(await read({ ok: true, data: { ...data, ...change } }), unavailable);
+
+  const missing = { ok: false, error: { status: 404, code: "not-found" } } as const;
+  assert.deepEqual(await read(missing), missing);
+});

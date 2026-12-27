@@ -19,3 +19,8 @@
 .member-scopes bdi {
   white-space: pre-wrap;
 }
+
+.member-scopes-target {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+}

@@ -1,6 +1,6 @@
 import { useCallback, useId, useState } from "react";
 import type {
-  Inventory, InventoryError, InventoryResult, ManagementSession,
+  DeviceRecord, Inventory, InventoryError, InventoryResult, ManagementSession,
   MemberScopeItem, MemberScopePage, MemberScopeQuery, MemberScopeRole,
 } from "./contracts.ts";
 import { useLoad } from "./useLoad.ts";
@@ -13,21 +13,33 @@ const PAGE_SIZE = 20;
 const INLINE_SITE_LIMIT = 3;
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
-type Filters = Omit<MemberScopeQuery, "cursor">;
+type Filters = Pick<MemberScopeQuery, "role" | "siteId" | "member">;
+type DeviceReaderTarget = { readonly device: string; readonly generation: number; readonly siteId: string };
 
 interface MemberScopesProps {
   readonly inventory: Pick<Inventory, "listMemberScopes">;
   readonly session: ManagementSession;
   readonly onAccessError: (error: InventoryError) => void;
+  readonly deviceReaders?: { readonly target: DeviceReaderTarget; readonly onRefreshDetail: () => void };
+}
+
+export function deviceReaderTarget(id: string | null, detail: DeviceRecord, session: ManagementSession): DeviceReaderTarget | null {
+  const { reportControl, site, enrollment } = detail;
+  if (id === null || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || id !== detail.id || id !== reportControl?.id ||
+      !Number.isSafeInteger(reportControl.generation) || reportControl.generation < 1 ||
+      (enrollment !== undefined && enrollment?.generation !== reportControl.generation) ||
+      !site.id.trim() || !session.scope.sites.some(option => option.id === site.id)) return null;
+  return { device: id, generation: reportControl.generation, siteId: site.id };
 }
 
 export async function readMemberScopes(
-  { inventory, session, onAccessError }: MemberScopesProps,
+  { inventory, session, onAccessError, deviceReaders }: MemberScopesProps,
   filters: Filters,
   cursors: readonly (string | null)[],
   signal: AbortSignal,
 ): Promise<InventoryResult<MemberScopePage>> {
-  const query = { ...filters, cursor: cursors.at(-1) ?? null };
+  const target = deviceReaders?.target;
+  const query = { ...filters, ...target, cursor: cursors.at(-1) ?? null };
   const result = await inventory.listMemberScopes?.(query, { scopeRevision: session.scopeRevision, signal });
   if (result && !result.ok) {
     // The shell checks session identity independently of this request's lifetime.
@@ -42,7 +54,8 @@ export async function readMemberScopes(
   const total = matchingCount(page);
   const remaining = total - (cursors.length - 1) * PAGE_SIZE;
   if (page.scopeRevision !== session.scopeRevision || page.role !== filters.role ||
-      page.siteId !== filters.siteId || page.member !== filters.member ||
+      page.siteId !== query.siteId || page.member !== filters.member ||
+      page.device !== target?.device || page.generation !== target?.generation ||
       (page.siteId !== null && !allowed.has(page.siteId)) ||
       !Number.isSafeInteger(counts.admin) || counts.admin < 0 ||
       !Number.isSafeInteger(counts.viewer) || counts.viewer < 0 ||
@@ -59,8 +72,9 @@ export async function readMemberScopes(
     const expectedRole = filters.role ?? ((cursors.length - 1) * PAGE_SIZE + index < counts.admin ? "admin" : "viewer");
     return item.role !== expectedRole || (filters.member !== null && item.id !== filters.member) ||
       (item.role === "admin" ? item.siteIds !== null : item.siteIds === null ||
-        item.siteIds.some(id => !allowed.has(id)) ||
-        (filters.siteId !== null && !item.siteIds.includes(filters.siteId)));
+        (target ? item.siteIds.length !== 1 || item.siteIds[0] !== target.siteId
+          : item.siteIds.some(id => !allowed.has(id)) ||
+            (query.siteId !== null && !item.siteIds.includes(query.siteId))));
   })) return UNAVAILABLE;
 
   return result;
@@ -70,10 +84,11 @@ function matchingCount(page: MemberScopePage) {
   return page.role === null ? page.counts.admin + page.counts.viewer : page.counts[page.role];
 }
 
-export function MemberScopeRow({ item, principalId, sites }: {
+export function MemberScopeRow({ item, principalId, sites, deviceScoped }: {
   item: MemberScopeItem;
   principalId: string;
   sites: ReadonlyMap<string, string>;
+  deviceScoped?: boolean;
 }) {
   const siteList = item.siteIds && (
     <ul className="member-scopes-sites">
@@ -86,6 +101,7 @@ export function MemberScopeRow({ item, principalId, sites }: {
       <div><strong><bdi>{item.label}</bdi></strong>{item.id === principalId && " · 본인"}</div>
       <div>내부 ID <bdi className="org-mono">{item.id}</bdi></div>
       <span className={`org-role org-role--${item.role}`}>{ROLE_LABELS[item.role]}</span>
+      {deviceScoped && <span>{item.role === "admin" ? "근거 · 전체 사업장 열람" : "근거 · 해당 사업장 배정"}</span>}
       {item.siteIds === null ? <span>전체 사업장</span> : item.siteIds.length === 0 ? <span>사업장 미배정</span>
         : item.siteIds.length <= INLINE_SITE_LIMIT ? siteList
         : <details><summary>사업장 {item.siteIds.length}곳</summary>{siteList}</details>}
@@ -93,7 +109,7 @@ export function MemberScopeRow({ item, principalId, sites }: {
   );
 }
 
-function MemberScopesList({ inventory, session, onAccessError }: MemberScopesProps) {
+function MemberScopesList({ inventory, session, onAccessError, deviceReaders }: MemberScopesProps) {
   const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS);
   const [editing, setEditing] = useState(false);
   const [{ filters, cursors, version }, setRequest] = useState({
@@ -102,12 +118,13 @@ function MemberScopesList({ inventory, session, onAccessError }: MemberScopesPro
     version: 0,
   });
   const read = useCallback((signal: AbortSignal) =>
-    readMemberScopes({ inventory, session, onAccessError }, filters, cursors, signal),
-  [inventory, session, onAccessError, filters, cursors]);
+    readMemberScopes({ inventory, session, onAccessError, deviceReaders }, filters, cursors, signal),
+  [inventory, session, onAccessError, deviceReaders, filters, cursors]);
   const state = useLoad(String(version), editing ? null : read);
   const page = state.kind === "ready" && !state.refreshing ? state.data : null;
   const failure = state.kind === "error" ? state.error : null;
   const expired = failure?.status === 400 && failure.code === "cursor-expired";
+  const target = deviceReaders?.target;
   const sites = new Map(session.scope.sites.map(({ id, label }) => [id, label]));
 
   function edit(changes: Partial<Filters>) {
@@ -128,7 +145,13 @@ function MemberScopesList({ inventory, session, onAccessError }: MemberScopesPro
 
   return (
     <div className="onboarding-list member-scopes-list">
-      <p>현재 서버 설정에서 구성원이 기기를 조회할 수 있는 사업장을 확인합니다.</p>
+      {target ? <>
+        <div className="member-scopes-target">
+          <p>기기 ID <bdi className="org-mono">{target.device}</bdi> · 세대 {target.generation}</p>
+          <p>사업장 {sites.get(target.siteId)} (<bdi>{target.siteId}</bdi>)</p>
+        </div>
+        <p>현재 서버 설정 기준입니다. 로그인 상태, IdP 계정 활성 상태, 원격 접속 및 제어 권한은 이 목록에서 확인할 수 없습니다.</p>
+      </> : <p>현재 서버 설정에서 구성원이 기기를 조회할 수 있는 사업장을 확인합니다.</p>}
       <form className="onboarding-filters" onSubmit={event => { event.preventDefault(); apply(draft); }}>
         <label>
           내부 ID (완전 일치)
@@ -147,14 +170,14 @@ function MemberScopesList({ inventory, session, onAccessError }: MemberScopesPro
             <option value="viewer">{ROLE_LABELS.viewer}</option>
           </select>
         </label>
-        <label>
+        {!target && <label>
           사업장
           <select data-testid="member-scopes-site" value={draft.siteId ?? ""}
             onChange={event => edit({ siteId: event.currentTarget.value || null })}>
             <option value="">전체 사업장</option>
             {Array.from(sites, ([id, label]) => <option key={id} value={id}>{label} ({id})</option>)}
           </select>
-        </label>
+        </label>}
         <div className="onboarding-actions">
           <button className="org-button" type="submit" data-testid="member-scopes-apply">적용</button>
           <button className="org-button" type="button" data-testid="member-scopes-reset"
@@ -162,7 +185,12 @@ function MemberScopesList({ inventory, session, onAccessError }: MemberScopesPro
         </div>
       </form>
 
-      {failure ? (
+      {deviceReaders && failure?.status === 404 ? (
+        <div role="alert">
+          <p>현재 기기 결속을 확인할 수 없습니다. 기기 상세를 새로고침해 주세요.</p>
+          <button className="org-button" type="button" onClick={deviceReaders.onRefreshDetail}>기기 상세 새로고침</button>
+        </div>
+      ) : failure ? (
         <div role="alert">
           <p>{expired ? "페이지가 만료되었습니다." : "구성원 조회 범위를 불러오지 못했습니다."}</p>
           <button className="org-button" type="button" onClick={() => {
@@ -185,7 +213,8 @@ function MemberScopesList({ inventory, session, onAccessError }: MemberScopesPro
 
       {page && page.items.length > 0 && (
         <ul className="onboarding-rows">
-          {page.items.map(item => <MemberScopeRow key={item.id} item={item} principalId={session.principal.id} sites={sites} />)}
+          {page.items.map(item => <MemberScopeRow key={item.id} item={item} principalId={session.principal.id}
+            sites={sites} deviceScoped={!!target} />)}
         </ul>
       )}
       <nav className="onboarding-actions" aria-label="구성원 조회 범위 페이지">
@@ -201,14 +230,15 @@ function MemberScopesList({ inventory, session, onAccessError }: MemberScopesPro
 export function MemberScopes(props: MemberScopesProps) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const { inventory, session } = props;
+  const { inventory, session, deviceReaders } = props;
   if (session.principal.role !== "admin" || !session.permissions.organization || !inventory.listMemberScopes) return null;
+  const title = deviceReaders ? "이 기기의 조직 열람 범위" : "구성원 사업장 조회 범위";
 
   return (
-    <section className="org-card onboarding-queue member-scopes" aria-label="구성원 사업장 조회 범위">
-      <button className="org-button" type="button" data-testid="member-scopes-toggle" aria-expanded={open}
+    <section className="org-card onboarding-queue member-scopes" aria-label={title}>
+      <button className="org-button" type="button" data-testid={deviceReaders ? "device-readers-toggle" : "member-scopes-toggle"} aria-expanded={open}
         aria-controls={id} onClick={() => setOpen(value => !value)}>
-        구성원 사업장 조회 범위
+        {title}
       </button>
       <div id={id} hidden={!open}>
         {open && <MemberScopesList {...props} />}

@@ -2513,7 +2513,8 @@ test('member scope HTTPS GET authenticates before parsing and isolates revisions
       expectError(await send({ url: malformed, revision: rejected }), 403, 'forbidden');
     }
     for (const query of ['unknown=x', 'role=', 'role=owner', 'role=admin&role=viewer', 'site=', 'site=s1&site=s1',
-      'member=', 'member=bad%2Fid', 'member=m1&member=m1', 'cursor=', 'cursor=a&cursor=b']) {
+      'member=', 'member=bad%2Fid', 'member=m1&member=m1', 'cursor=', 'cursor=a&cursor=b',
+      'device=pc1&generation=1', 'site=s1&device=pc1', 'site=s1&device=pc1&generation=01']) {
       expectError(await send({ url: `${path}?${query}`, revision }), 400, 'invalid-query');
     }
     for (const headers of [{ 'Content-Length': 2 }, { 'Transfer-Encoding': 'chunked' }]) {
@@ -2522,6 +2523,10 @@ test('member scope HTTPS GET authenticates before parsing and isolates revisions
     expectError(await send({ revision, method: 'POST' }), 404, 'not-found');
     expectError(await send({ url: path + '?site=missing', revision }), 404, 'not-found');
     expectError(await send({ url: path + '?cursor=invalid', revision }), 400, 'cursor-expired');
+    const deviceReaders = path + '?site=s1&device=pc1&generation=1';
+    expectError(await send({ url: deviceReaders, revision: viewerRevision, headers: { Cookie: 'test=viewer' } }),
+      403, 'forbidden');
+    expectError(await send({ url: path + '?site=s1&device=pc1&generation=2', revision }), 404, 'not-found');
     assert.deepEqual(counts(), []);
 
     const selectedSite = `${path}?${new URLSearchParams({ site })}`;
@@ -2529,6 +2534,7 @@ test('member scope HTTPS GET authenticates before parsing and isolates revisions
       db.exec(`CREATE TRIGGER member_scope_fault BEFORE INSERT ON member_scope_read_audit
         BEGIN SELECT ${action}; END`);
       expectError(await send({ url: selectedSite, revision }), 503, 'unavailable');
+      expectError(await send({ url: deviceReaders, revision }), 503, 'unavailable');
       assert.deepEqual(counts(), []);
       db.exec('DROP TRIGGER member_scope_fault');
     }
@@ -2541,6 +2547,7 @@ test('member scope HTTPS GET authenticates before parsing and isolates revisions
       BEGIN INSERT INTO member_scope_child VALUES (1); END;
     `);
     expectError(await send({ url: selectedSite, revision }), 503, 'unavailable');
+    expectError(await send({ url: deviceReaders, revision }), 503, 'unavailable');
     assert.deepEqual(counts(), []);
     db.exec('DROP TRIGGER member_scope_fault');
 
@@ -2577,6 +2584,16 @@ test('member scope HTTPS GET authenticates before parsing and isolates revisions
     assert.equal(page.nextCursor, null);
     assert.ok(page.items.every(item => ![extraViewers[0].id, extraViewers[1].id].includes(item.id)));
     assert.deepEqual(counts(), [20, 1, 19]);
+    const deviceResponse = await send({ url: deviceReaders, revision: current });
+    assert.equal(deviceResponse.status, 200);
+    assert.equal(deviceResponse.headers['cache-control'], 'no-store');
+    const readers = JSON.parse(deviceResponse.body);
+    assert.deepEqual([readers.device, readers.generation, readers.siteId], ['pc1', 1, 's1']);
+    assert.deepEqual(readers.items, [
+      { id: admin.id, label: admin.label, role: 'admin', siteIds: null },
+      { id: viewer.id, label: viewer.label, role: 'viewer', siteIds: ['s1'] },
+    ]);
+    assert.deepEqual(counts(), [20, 1, 19, 2]);
   } finally {
     db.close();
   }

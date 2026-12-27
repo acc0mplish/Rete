@@ -1,11 +1,11 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { validId } from '../server/config.mjs'
-import { actorHash } from './receipts.mjs'
-import { fail } from './validation.mjs'
+import { actorHash, isOperationId } from './receipts.mjs'
+import { fail, isDeviceId } from './validation.mjs'
 
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
-const queryKeys = new Set(['role', 'site', 'member', 'cursor'])
+const queryKeys = new Set(['role', 'site', 'member', 'cursor', 'device', 'generation'])
 const expired = () => fail(400, 'cursor-expired')
 
 function parseQuery(params) {
@@ -16,9 +16,18 @@ function parseQuery(params) {
   }
   const role = query.get('role') ?? null
   const member = query.get('member') ?? null
+  const siteId = query.get('site') ?? null
+  const device = query.get('device') ?? null
+  const rawGeneration = query.get('generation') ?? null
+  const generation = rawGeneration === null ? null : Number(rawGeneration)
   if ((role !== null && role !== 'admin' && role !== 'viewer') ||
       (member !== null && !validId(member))) fail(400, 'invalid-query')
-  return { role, siteId: query.get('site') ?? null, member, cursor: query.get('cursor') ?? null }
+  if ((device === null) !== (generation === null) ||
+      (device !== null && (siteId === null || !isDeviceId(device) ||
+        !Number.isSafeInteger(generation) || generation < 1 || String(generation) !== rawGeneration))) {
+    fail(400, 'invalid-query')
+  }
+  return { role, siteId, member, cursor: query.get('cursor') ?? null, device, generation }
 }
 
 export function reconcileMemberScopes(db) {
@@ -32,7 +41,7 @@ export function reconcileMemberScopes(db) {
   `)
 }
 
-export function createMemberScopes({ db, organizationId, members, scope, transact }) {
+export function createMemberScopes({ db, organizationId, members, scope, transact, findBound, inScope }) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
   const audit = db.prepare(`
@@ -60,10 +69,14 @@ export function createMemberScopes({ db, organizationId, members, scope, transac
   return (principal, params) => {
     const access = scope(principal)
     if (!access.admin) fail(403, 'forbidden')
-    const { role, siteId, member, cursor } = parseQuery(params)
+    const { role, siteId, member, cursor, device, generation } = parseQuery(params)
     if (siteId !== null && !access.allowed.has(siteId)) fail(404, 'not-found')
 
     return transact(() => {
+      const saved = device === null ? null : findBound.get(device)
+      if (device !== null && (!saved || !isOperationId(saved.binding) || !inScope(saved, access.allowed) ||
+          saved.site !== siteId || saved.generation !== generation)) fail(404, 'not-found')
+
       const now = Date.now()
       const previous = cursor === null ? null : readCursor(cursor, now)
       const actor = actorHash(access.configured)
@@ -77,13 +90,14 @@ export function createMemberScopes({ db, organizationId, members, scope, transac
       })
       const binding = createHash('sha256').update(JSON.stringify([
         organizationId, actor, access.revision, role, siteId, member, matching,
+        ...(saved ? [device, generation, saved.binding] : []),
       ])).digest('hex')
       if (previous && previous.binding !== binding) expired()
 
       const offset = previous?.offset ?? 0
       const end = offset + pageSize
       const items = selected.slice(offset, end).map(item => ({
-        ...item, siteIds: item.siteIds === null ? null : [...item.siteIds],
+        ...item, siteIds: item.siteIds === null ? null : saved ? [siteId] : [...item.siteIds],
       }))
       let nextCursor = null
       if (end < selected.length) {
@@ -92,7 +106,10 @@ export function createMemberScopes({ db, organizationId, members, scope, transac
       }
       const result = audit.run(organizationId, actor, new Date(now).toISOString(), items.length)
       if (result.changes !== 1) throw new Error('member scope audit insertion failed')
-      return { scopeRevision: access.revision, role, siteId, member, counts, items, nextCursor }
+      return {
+        scopeRevision: access.revision, role, siteId, member, counts, items, nextCursor,
+        ...(saved ? { device, generation } : {}),
+      }
     })
   }
 }

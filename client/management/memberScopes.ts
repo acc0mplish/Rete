@@ -6,6 +6,7 @@ const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const CURSOR = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/;
 const ROLES = ["admin", "viewer"] as const;
 const PAGE_FIELDS = ["scopeRevision", "role", "siteId", "member", "counts", "items", "nextCursor"];
+const DEVICE_PAGE_FIELDS = [...PAGE_FIELDS, "device", "generation"];
 const ITEM_FIELDS = ["id", "label", "role", "siteIds"];
 
 function nonblank(value: unknown): value is string {
@@ -16,15 +17,25 @@ function validId(value: unknown): value is string {
   return typeof value === "string" && ID.test(value);
 }
 
-export function memberScopesPath({ role, siteId, member, cursor }: MemberScopeQuery): string | null {
+function validDeviceTarget({ device, generation, siteId }: MemberScopeQuery): boolean {
+  if (device === undefined && generation === undefined) return true;
+  return validId(device) && nonblank(siteId) && typeof generation === "number" &&
+    Number.isSafeInteger(generation) && generation > 0;
+}
+
+export function memberScopesPath(query: MemberScopeQuery): string | null {
+  const { role, siteId, member, cursor, device, generation } = query;
   if ((role !== null && !ROLES.includes(role)) || (siteId !== null && !nonblank(siteId)) ||
-      (member !== null && !validId(member)) || (cursor !== null && !nonblank(cursor))) return null;
+      (member !== null && !validId(member)) || (cursor !== null && !nonblank(cursor)) ||
+      !validDeviceTarget(query)) return null;
 
   const params = new URLSearchParams();
   if (role !== null) params.set("role", role);
   if (siteId !== null) params.set("site", siteId);
   if (member !== null) params.set("member", member);
   if (cursor !== null) params.set("cursor", cursor);
+  if (device !== undefined) params.set("device", device);
+  if (generation !== undefined) params.set("generation", String(generation));
   return params.size ? "/member-scopes?" + params : "/member-scopes";
 }
 
@@ -35,6 +46,7 @@ function validItem(value: unknown, query: MemberScopeQuery): value is MemberScop
       (query.role !== null && role !== query.role)) return false;
   if (role === "admin") return siteIds === null;
   if (role !== "viewer" || !Array.isArray(siteIds)) return false;
+  if (query.device !== undefined) return siteIds.length === 1 && siteIds[0] === query.siteId;
 
   let previous: string | undefined;
   for (const site of siteIds) {
@@ -53,7 +65,10 @@ function validPageSize(total: number, size: number, nextCursor: unknown, cursor:
 }
 
 export function validMemberScopePage(value: unknown, query: MemberScopeQuery): value is MemberScopePage {
-  if (!exactRecord(value, PAGE_FIELDS)) return false;
+  if (!validDeviceTarget(query) ||
+      !exactRecord(value, query.device === undefined ? PAGE_FIELDS : DEVICE_PAGE_FIELDS)) return false;
+  if (query.device !== undefined &&
+      (value.device !== query.device || value.generation !== query.generation)) return false;
   const { scopeRevision, role, siteId, member, counts, items, nextCursor } = value;
   if (!nonblank(scopeRevision) || scopeRevision.trim() !== scopeRevision ||
       role !== query.role || siteId !== query.siteId || member !== query.member ||

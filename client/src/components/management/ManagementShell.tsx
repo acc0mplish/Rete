@@ -13,7 +13,7 @@ import type { ReceiptCheck, ReceiptOperation } from "./AssignmentReceiptView.tsx
 import { DeviceDetail } from "./DeviceDetail.tsx";
 import { LoginView } from "./LoginView.tsx";
 import { ManagementHome } from "./ManagementHome.tsx";
-import { MemberScopes } from "./MemberScopes.tsx";
+import { deviceReaderTarget, MemberScopes } from "./MemberScopes.tsx";
 import { OrganizationView } from "./OrganizationView.tsx";
 import { BulkPreflight } from "./BulkPreflight.tsx";
 import { PolicyPreviewPanel } from "./PolicyPreviewPanel.tsx";
@@ -779,6 +779,11 @@ function ClientWorkspace({
     ? editor([detail.data], false) : null;
   const reportChecking = checking || (detail.kind === "ready" && detail.refreshing);
   const control = canAssign && detail.kind === "ready" ? detail.data.reportControl : undefined;
+  const deviceReaders = useMemo(() => {
+    if (!canAssign || reportChecking || !inventory.listMemberScopes || detail.kind !== "ready") return undefined;
+    const target = deviceReaderTarget(id, detail.data, account);
+    return target ? { target, onRefreshDetail: () => setDetailVersion(version => version + 1) } : undefined;
+  }, [canAssign, reportChecking, inventory, detail, id, account]);
   const reportWatch = control && control.id === id && detail.kind === "ready" &&
     detail.data.reportWatchSupported === true && inventory.reportWatch && (
     <ReportWatchPanel key={JSON.stringify([id, control.generation, control.revision])}
@@ -871,6 +876,8 @@ function ClientWorkspace({
       canComparePreflight={preflightAvailable && !checking}
       assignmentReceipt={receipt} reportControl={<div hidden={reportChecking} inert={reportChecking}>
         {reportControl}{reportWatch}{reportWatchAudit}
+        {deviceReaders && <MemberScopes key={JSON.stringify(Object.values(deviceReaders.target))}
+          inventory={inventory} session={account} onAccessError={onSelectionAccessError} deviceReaders={deviceReaders} />}
       </div>}
       onRetry={() => setDetailVersion(version => version + 1)}
       onClose={() => {
