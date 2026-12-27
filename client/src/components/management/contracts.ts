@@ -75,6 +75,7 @@ export interface DeviceRow {
   readonly site: Option;
   readonly group: GroupOption | null;
   readonly owner: string | null;
+  readonly tags?: readonly string[];
   readonly os: DeviceOs;
   readonly version: string;
   readonly lastReportAt: string | null;
@@ -208,7 +209,9 @@ export interface ScopedInventoryRequest extends InventoryRequest {
 export type AssignmentField = "alias" | "group" | "owner";
 export interface Assignment {
   readonly targets: readonly { readonly id: DeviceId; readonly editVersion: string }[];
-  readonly changes: Readonly<Partial<Record<AssignmentField, string | null>>>;
+  readonly changes: Readonly<Partial<Record<AssignmentField, string | null>> & {
+    tags?: readonly string[];
+  }>;
 }
 export type AssignmentResult =
   | { readonly updated: number }

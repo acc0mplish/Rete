@@ -198,3 +198,4 @@
     grid-template-columns: minmax(0, 7em) minmax(0, 1fr);
   }
 }
+.mgmt-detail__fields .rm-device-tags { overflow-wrap: anywhere; }

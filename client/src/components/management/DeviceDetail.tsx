@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { OS_LABELS, REPORT_STATE_LABELS } from "./contracts.ts";
 import type { DeviceDetailProps, InventoryError, Observation } from "./contracts.ts";
+import { formatDeviceTags } from "./tags.ts";
 import "./detail.css";
 
 const missingLabels: Record<Extract<Observation<unknown>, { kind: "missing" }>["reason"], string> = {
@@ -153,6 +154,7 @@ export function DeviceDetail({ id, detail, layout, onClose, onRetry, onRegisterH
                 <dt>사업장</dt><dd>{device.site.label}</dd>
                 <dt>그룹</dt><dd>{device.group?.label ?? "미배정"}</dd>
                 <dt>담당자</dt><dd>{device.owner ?? "미배정"}</dd>
+                <dt>태그</dt><dd className="rm-device-tags" data-testid="device-tags">{formatDeviceTags(device.tags)}</dd>
               </dl>
               {assignmentEditor}
             </section>

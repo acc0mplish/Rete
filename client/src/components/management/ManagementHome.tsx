@@ -3,6 +3,7 @@ import { OS_LABELS, REPORT_STATES, REPORT_STATE_LABELS, outageForSite, registere
 import type {
   ClientFilters, ClientPage, DeviceRow, InventoryError, ManagementHomeProps, ScopeOptions,
 } from "./contracts.ts";
+import { formatDeviceTags } from "./tags.ts";
 import "./list.css";
 
 const numbers = new Intl.NumberFormat("ko-KR");
@@ -180,6 +181,7 @@ function DeviceTable({ data, filters, selection, activeDeviceId, onOpenDevice, o
                   </button>
                   {row.alias && <span className="rm-list-secondary">{row.alias}</span>}
                   <span className="rm-list-secondary">{row.id}</span>
+                  <span className="rm-list-secondary rm-device-tags" data-testid="device-tags">태그 · {formatDeviceTags(row.tags)}</span>
                 </div>
               </div>
             </td>
@@ -260,8 +262,8 @@ function ClientList(props: ManagementHomeProps) {
         <div className="rm-list-filters" role="group" aria-label="클라이언트 검색 조건">
           <label className="rm-list-search">
             <Icon name="search" />
-            <input type="search" data-testid="search" aria-label="이름, 별칭, 그룹, 담당자, 버전 검색"
-              placeholder="이름, 별칭, 그룹, 담당자, 버전 검색" value={draft}
+            <input type="search" data-testid="search" aria-label="이름, 별칭, 그룹, 담당자, 버전, 태그 검색"
+              placeholder="이름, 별칭, 그룹, 담당자, 버전, 태그 검색" value={draft}
               onCompositionStart={() => { composing.current = true; }}
               onCompositionEnd={event => {
                 composing.current = false;

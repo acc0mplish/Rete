@@ -24,7 +24,11 @@
   padding-inline: var(--klic-component-field-spacing-internal);
   font: inherit;
 }
-.rm-assignment-actions { display: flex; gap: var(--klic-component-field-spacing-internal); }
+.rm-assignment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--klic-component-field-spacing-internal);
+}
 .rete-ms :is(.rm-assignment-button, .rm-assignment-actions button) {
   min-height: var(--klic-component-button-size-default-height);
   padding-inline: var(--klic-component-field-spacing-internal);
