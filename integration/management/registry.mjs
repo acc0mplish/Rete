@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
 import { createPageReader } from './registry/page.mjs'
-import { fail, isDeviceId, validateReport } from './registry/validation.mjs'
+import { fail, isDeviceId, validateReport, validPlannedAssets } from './registry/validation.mjs'
 
 const osOptions = [
   { id: 'windows', label: 'Windows' },
@@ -51,6 +51,9 @@ function reconcile(db, config) {
 
     const approved = new Set()
     const find = db.prepare('SELECT * FROM installation WHERE id = ?')
+    for (const { id } of config.plannedAssets ?? []) {
+      if (find.get(id)) fail(400, 'invalid-planned-assets')
+    }
     const used = db.prepare('SELECT 1 FROM used_certificate WHERE fingerprint = ?')
     const saveCertificate = db.prepare('INSERT INTO used_certificate VALUES (?)')
     const bind = db.prepare(`
@@ -107,6 +110,8 @@ function deviceRow(device, site, saved, asOf) {
 export function createRegistry(config) {
   const devices = new Map(config.devices.map(device => [device.id, { ...device }]))
   const sites = new Map(config.sites.map(site => [site.id, { id: site.id, label: site.label }]))
+  if (!validPlannedAssets(config.plannedAssets, sites, devices)) fail(400, 'invalid-planned-assets')
+  const plannedAssets = (config.plannedAssets ?? []).map(asset => ({ ...asset }))
   const members = new Map(config.members.map(member => [member.id, { ...member, sites: [...member.sites] }]))
   const organization = { id: config.organization.id, label: config.organization.label }
   const syncedAt = new Date().toISOString()
@@ -143,7 +148,7 @@ export function createRegistry(config) {
         return [{ ...deviceRow(device, sites.get(device.site), saved, asOf), ...assignments.project(saved.id, admin) }]
       })
     }
-    const readPage = createPageReader(rows)
+    const readPage = createPageReader(rows, plannedAssets)
 
     return {
       me(member) {

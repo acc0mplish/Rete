@@ -52,7 +52,11 @@ function compareRows(left, right, { sort, direction }) {
   return order * (direction === 'asc' ? 1 : -1) || binaryCompare(left.id, right.id)
 }
 
-export function createPageReader(rows) {
+function matchesSearch(q, values) {
+  return q === '' || values.some(value => value?.normalize('NFC').toLowerCase().includes(q))
+}
+
+export function createPageReader(rows, plannedAssets) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
 
@@ -85,14 +89,19 @@ export function createPageReader(rows) {
       (query.site === null || row.site.id === query.site) &&
       (query.group === null || row.group?.id === query.group) &&
       (query.os === null || row.os === query.os) &&
-      (query.q === '' || [row.name, row.id, row.version, row.alias, row.group?.label, row.owner]
-        .some(value => value?.normalize('NFC').toLowerCase().includes(query.q))),
+      matchesSearch(query.q, [row.name, row.id, row.version, row.alias, row.group?.label, row.owner]),
     ).sort((left, right) => compareRows(left, right, query))
 
     const snapshot = createHash('sha256').update(JSON.stringify(scoped)).digest('hex')
     if (previous && previous.snapshot !== snapshot) fail(400, 'cursor-expired')
     const counts = Object.fromEntries(states.map(state => [state, 0]))
     for (const row of scoped) counts[row.reportState]++
+    const planned = query.group === null && query.os === null
+      ? plannedAssets.filter(asset =>
+        allowed.has(asset.site) && (query.site === null || asset.site === query.site) &&
+        matchesSearch(query.q, [asset.name, asset.id]),
+      ).length
+      : 0
     const matching = query.status === null ? scoped : scoped.filter(row => row.reportState === query.status)
     const end = offset + query.limit
     let nextCursor = null
@@ -101,7 +110,7 @@ export function createPageReader(rows) {
       nextCursor = `${payload}.${sign(payload).toString('base64url')}`
     }
     return {
-      asOf, scopeRevision: revision, collection: [], counts, planned: 0,
+      asOf, scopeRevision: revision, collection: [], counts, planned,
       total: matching.length, items: matching.slice(offset, end), nextCursor,
     }
   }

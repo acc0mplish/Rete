@@ -93,6 +93,22 @@ test('configuration rejects invalid ports, identities, permissions and reference
   await assert.rejects(readConfig(path), /config file permissions/);
 });
 
+test('configuration accepts optional planned assets and rejects invalid or colliding IDs', () => {
+  const config = fixture(tmpdir());
+  const asset = { id: 'asset_1-A', site: 's1', name: 'PC 1' };
+  for (const plannedAssets of [[], [asset, { ...asset, id: 'asset_1-B' }]]) {
+    assert.deepEqual(validateConfig({ ...config, plannedAssets }), validateConfig(config));
+  }
+  for (const plannedAssets of [
+    null, asset, [null], [{ id: asset.id, site: asset.site }], [{ ...asset, name: ' ' }],
+    [{ ...asset, id: 'asset 1' }], [{ ...asset, id: 'asset\n' }], [{ ...asset, id: 'a'.repeat(65) }],
+    [{ ...asset, site: 'S1' }], [{ ...asset, controlCode: 'pc1' }],
+    [{ ...asset, id: 'pc1' }], [asset, { ...asset, name: '다른 이름' }],
+  ]) {
+    assert.throws(() => validateConfig({ ...config, plannedAssets }), /Invalid configuration: plannedAssets/);
+  }
+});
+
 test('report body validation enforces the schema and caps chunked input', async () => {
   const report = { id: 'pc1', generation: 1, sequence: 1, os: 'linux', version: '1.0.0' };
   function parse(...chunks) {

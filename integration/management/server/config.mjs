@@ -1,5 +1,6 @@
 import { open, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
+import { validPlannedAssets } from '../registry/validation.mjs';
 
 export const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value);
 export const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
@@ -91,6 +92,7 @@ export function validateConfig(config) {
     unique(deviceIds, device.id, 'device ID');
     unique(fingerprints, device.fingerprint, 'device fingerprint');
   }
+  requireField(validPlannedAssets(config.plannedAssets, siteIds, deviceIds), 'plannedAssets');
 
   return {
     browserPort,

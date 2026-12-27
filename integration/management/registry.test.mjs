@@ -33,6 +33,61 @@ function list(registry, member = admin, params = {}) {
   return registry.list(member, new URLSearchParams(params))
 }
 
+test('planned assets are counted separately within exact site and search scopes', t => {
+  const first = device('pc1', 's1', 'a')
+  const registry = createRegistry({
+    ...config(t, [first, device('pc2', 's1', 'b')]),
+    plannedAssets: [
+      { id: 'plan-a', site: 's1', name: 'Office' },
+      { id: 'plan-b', site: 's1', name: 'Office' },
+      { id: 'plan-c', site: 's2', name: 'Équipe' },
+    ],
+  })
+  t.after(() => registry.close())
+
+  assert.equal(list(registry).planned, 3)
+  const page = list(registry, viewer, { limit: '1', q: ' OFFICE ' })
+  assert.equal(page.planned, 2)
+  assert.equal(page.total, 2)
+  assert.deepEqual(page.items.map(row => row.id), ['pc1'])
+  assert.equal(page.counts['never-reported'], 2)
+  const next = list(registry, viewer, { limit: '1', q: ' OFFICE ', cursor: page.nextCursor })
+  assert.equal(next.planned, 2)
+  assert.deepEqual(next.items.map(row => row.id), ['pc2'])
+  assert.equal(list(registry, admin, { site: 's2', q: 'e\u0301QUIPE' }).planned, 1)
+  assert.equal(list(registry, admin, { site: 'S2' }).planned, 0)
+  assert.equal(list(registry, { ...viewer, sites: ['s2'] }, { site: 's2' }).planned, 0)
+  assert.equal(list(registry, viewer, { q: 'plan-c' }).planned, 0)
+  assert.equal(list(registry, viewer, { q: 'PLAN-A' }).planned, 1)
+  assert.equal(list(registry, viewer, { q: 'missing' }).planned, 0)
+  for (const params of [{ group: 'g1' }, { os: 'unknown' }, { os: 'linux' }]) {
+    assert.equal(list(registry, viewer, params).planned, 0)
+  }
+  const filtered = list(registry, viewer, { status: 'normal' })
+  assert.equal(filtered.planned, 2)
+  assert.equal(filtered.total, 0)
+  for (const id of ['plan-a', 'missing']) {
+    assert.throws(() => registry.detail(admin, id), { status: 404, code: 'not-found' })
+    assert.throws(() => registry.report(first.fingerprint, { ...report(first), id }),
+      { status: 403, code: 'forbidden' })
+  }
+  assert.deepEqual(registry.report(first.fingerprint, report(first)), { accepted: true })
+  assert.equal(list(registry, viewer).planned, 2)
+})
+
+test('planned IDs cannot reuse active or retired installation IDs', t => {
+  const first = device('pc1', 's1', 'a')
+  const settings = config(t, [first])
+  const plannedAssets = [{ id: first.id, site: first.site, name: first.name }]
+  const invalid = { status: 400, code: 'invalid-planned-assets' }
+  assert.throws(() => createRegistry({ ...settings, plannedAssets }), invalid)
+  createRegistry(settings).close()
+  const withoutDevice = { ...settings, devices: [] }
+  assert.throws(() => createRegistry({ ...withoutDevice, plannedAssets }), invalid)
+  createRegistry(withoutDevice).close()
+  assert.throws(() => createRegistry({ ...withoutDevice, plannedAssets }), invalid)
+})
+
 test('configured bindings survive restart and rejected reports preserve the last receipt', t => {
   const first = device('pc1', 's1', 'a')
   const settings = config(t, [first])

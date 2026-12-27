@@ -13,6 +13,25 @@ export function isDeviceId(id) {
   return typeof id === 'string' && idPattern.test(id)
 }
 
+export function validPlannedAssets(assets, sites, devices) {
+  if (assets === undefined) return true
+  if (!Array.isArray(assets)) return false
+  const ids = new Set()
+  for (const asset of assets) {
+    if (asset === null || typeof asset !== 'object' ||
+        ![Object.prototype, null].includes(Object.getPrototypeOf(asset)) ||
+        Reflect.ownKeys(asset).length !== 3 ||
+        !['id', 'site', 'name'].every(key => Object.hasOwn(asset, key)) ||
+        !isDeviceId(asset.id) || !sites.has(asset.site) ||
+        typeof asset.name !== 'string' || asset.name.trim() === '' ||
+        devices.has(asset.id) || ids.has(asset.id)) {
+      return false
+    }
+    ids.add(asset.id)
+  }
+  return true
+}
+
 function isVersion(value) {
   if (typeof value !== 'string' || value.length > 128) return false
   const match = versionPattern.exec(value)
