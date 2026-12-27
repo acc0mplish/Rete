@@ -2,6 +2,7 @@ import { createRef, useId, useState } from "react";
 import type { ReactNode } from "react";
 import { OS_LABELS, REPORT_STATE_LABELS, VERSION_STATE_LABELS } from "./contracts.ts";
 import type { DeviceDetailProps, DeviceRecord, InventoryError, Observation, RecentReport, ReportedFeatureStatus } from "./contracts.ts";
+import { BuildComparison } from "./BuildComparison.tsx";
 import { InstallationEvidence } from "./InstallationEvidence.tsx";
 import { PlatformChecks } from "./PlatformChecks.tsx";
 import { PreflightCompare } from "./PreflightCompare.tsx";
@@ -411,6 +412,7 @@ export function DeviceDetail({
               <PolicyEvidencePanel evidence={device.policyEvidence} Timestamp={Timestamp} headingRef={policyHeading} />
             )}
 
+            {!refreshing && <BuildComparison device={device} />}
             <InstallationEvidence
               desktopBuild={device.desktopBuild}
               frontendBuild={device.frontendBuild}
