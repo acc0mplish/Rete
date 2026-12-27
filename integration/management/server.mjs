@@ -269,6 +269,10 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
       let member = authorizedMember(auth, registry, req, true);
       if (req.url !== path) return rejectRequest(res, 400, 'invalid-preflight-preview');
+      const evidence = req.headersDistinct['x-rete-version-evidence'];
+      if (evidence !== undefined && (evidence.length !== 1 || evidence[0] !== '1')) {
+        return rejectRequest(res, 400, 'invalid-preflight-preview');
+      }
       let body;
       try {
         body = await preflightPreviewBody(req);
@@ -277,7 +281,9 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       }
       let preview;
       try {
-        preview = registry.previewPreflight(member, body);
+        preview = evidence
+          ? registry.previewPreflight(member, body, true)
+          : registry.previewPreflight(member, body);
       } catch (error) {
         if ([401, 403, 404].includes(error?.status) ||
             (error?.status === 400 && error.code === 'invalid-preflight-preview') ||

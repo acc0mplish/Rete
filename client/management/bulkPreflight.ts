@@ -1,6 +1,7 @@
 import type {
   BulkPreflightItem, BulkPreflightPage, BulkPreflightRequest, ScopeRevision,
 } from "../src/components/management/contracts.ts";
+import { validPreflightVersion } from "./preflightVersion.ts";
 
 const macPermissions = ["granted", "denied", "restart-required", "unknown"];
 const linuxCapabilities = ["available", "blocked", "approval-required", "unknown"];
@@ -20,6 +21,8 @@ const platformFields: Record<string, Record<string, readonly string[]>> = {
 };
 const spaces = ["insufficient", "unknown", "enough"];
 const unavailableStatuses = ["suspended", "outage", "never", "stale", "missing"];
+const itemFields = ["id", "generation", "os", "status", "preflight"];
+const versionItemFields = [...itemFields, "versionEvidence"];
 
 function hasKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) &&
@@ -71,21 +74,24 @@ export function validBulkPreflightRequest(value: unknown): value is BulkPrefligh
   return true;
 }
 
-export function validBulkPreflightItem(item: unknown, asOf: number): item is BulkPreflightItem {
-  if (!hasKeys(item, ["id", "generation", "os", "status", "preflight"]) ||
+export function validBulkPreflightItem(item: unknown, asOf: number, includeVersionEvidence = false): item is BulkPreflightItem {
+  if (!hasKeys(item, includeVersionEvidence ? versionItemFields : itemFields) ||
       typeof item.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(item.id) ||
       typeof item.generation !== "number" || !Number.isSafeInteger(item.generation) || item.generation < 1 ||
       typeof item.os !== "string" || (item.os !== "unknown" && !Object.hasOwn(platformFields, item.os)) ||
       typeof item.status !== "string") return false;
 
-  if (spaces.includes(item.status)) return validPreflight(item.os, item.status, item.preflight, asOf);
-  return unavailableStatuses.includes(item.status) && item.preflight === null &&
-    (item.status !== "never" || item.os === "unknown") &&
-    ((item.status !== "stale" && item.status !== "missing") || item.os !== "unknown");
+  const validPreflightState = spaces.includes(item.status)
+    ? validPreflight(item.os, item.status, item.preflight, asOf)
+    : unavailableStatuses.includes(item.status) && item.preflight === null &&
+      (item.status !== "never" || item.os === "unknown") &&
+      ((item.status !== "stale" && item.status !== "missing") || item.os !== "unknown");
+  return validPreflightState && (!includeVersionEvidence ||
+    validPreflightVersion(item.versionEvidence, item.os, item.status, item.preflight, asOf));
 }
 
 export function validBulkPreflightPage(
-  data: unknown, request: BulkPreflightRequest, scopeRevision: ScopeRevision,
+  data: unknown, request: BulkPreflightRequest, scopeRevision: ScopeRevision, includeVersionEvidence = false,
 ): data is BulkPreflightPage {
   if (!hasKeys(data, ["scopeRevision", "asOf", "items"]) || data.scopeRevision !== scopeRevision ||
       !Array.isArray(data.items) || data.items.length !== request.targets.length) return false;
@@ -93,7 +99,7 @@ export function validBulkPreflightPage(
   if (!Number.isFinite(asOf)) return false;
 
   for (const [index, item] of data.items.entries()) {
-    if (!validBulkPreflightItem(item, asOf) || item.id !== request.targets[index].id) return false;
+    if (!validBulkPreflightItem(item, asOf, includeVersionEvidence) || item.id !== request.targets[index].id) return false;
   }
   return true;
 }

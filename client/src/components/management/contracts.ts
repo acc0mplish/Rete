@@ -783,12 +783,21 @@ export type BulkPreflightStatus =
   | "suspended" | "outage" | "never" | "stale" | "missing"
   | "insufficient" | "unknown" | "enough";
 
+export interface PreflightVersionEvidence {
+  readonly source: VersionSource;
+  readonly version: string | null;
+  readonly target: string | null;
+  readonly state: VersionState;
+  readonly receivedAt: string | null;
+}
+
 export interface BulkPreflightItem {
   readonly id: DeviceId;
   readonly generation: number;
   readonly os: DeviceOs;
   readonly status: BulkPreflightStatus;
   readonly preflight: PlatformPreflight | null;
+  readonly versionEvidence?: PreflightVersionEvidence;
 }
 
 export interface BulkPreflightPage {
@@ -1112,6 +1121,7 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   }): Promise<GroupImpactResult>;
   previewPreflight?(body: BulkPreflightRequest, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
+    readonly includeVersionEvidence?: boolean;
   }): Promise<BulkPreflightResult>;
   previewPolicy?(body: PolicyDraft, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;

@@ -146,9 +146,14 @@ test('validates entire request, authorization and versions and accepts at most 1
     { targets: [{ ...first, editVersion: first.editVersion + '\n' }] },
     { targets: [{ ...first, generation: 1 }] }, { ...request, scopeRevision: 'extra' },
   ]) assert.throws(() => registry.previewPreflight(admin, malformed), invalid)
-  assert.throws(() => registry.previewPreflight({ ...viewer, role: 'admin' }, request),
-    { status: 403, code: 'forbidden' })
-  assert.throws(() => registry.previewPreflight(null, request), { status: 401, code: 'unauthenticated' })
+  for (const includeVersionEvidence of [undefined, true]) {
+    assert.throws(() => registry.previewPreflight(viewer, request, includeVersionEvidence),
+      { status: 403, code: 'forbidden' })
+    assert.throws(() => registry.previewPreflight({ ...viewer, role: 'admin' }, request, includeVersionEvidence),
+      { status: 403, code: 'forbidden' })
+    assert.throws(() => registry.previewPreflight(null, request, includeVersionEvidence),
+      { status: 401, code: 'unauthenticated' })
+  }
   registry.assign(admin, { targets: [second], changes: { group: 'Office' } })
   assert.throws(() => registry.previewPreflight(admin, request), { status: 409, code: 'stale-preflight-preview' })
   assert.throws(() => registry.previewPreflight(admin, {
@@ -165,10 +170,19 @@ for (const [transition, update] of [
     report(0, 'linux')
     const selected = body(['pc2', 'pc1'])
     const reopened = open({ devices: [update(devices[0]), devices[1]] })
-    assert.throws(() => registry.previewPreflight(admin, selected), { status: 404, code: 'not-found' })
-    assert.throws(() => reopened.previewPreflight(admin, selected), { status: 409, code: 'stale-preflight-preview' })
-    const { items } = reopened.previewPreflight(admin, body(['pc1'], reopened))
+    for (const includeVersionEvidence of [undefined, true]) {
+      assert.throws(() => registry.previewPreflight(admin, selected, includeVersionEvidence),
+        { status: 404, code: 'not-found' })
+      assert.throws(() => reopened.previewPreflight(admin, selected, includeVersionEvidence),
+        { status: 409, code: 'stale-preflight-preview' })
+    }
+    const request = body(['pc1'], reopened)
+    const { items } = reopened.previewPreflight(admin, request)
     assert.equal(items[0].preflight, null)
     assert.equal(items[0].generation, update(devices[0]).generation)
+    assert.deepEqual(reopened.previewPreflight(admin, request, true).items, [{
+      ...items[0],
+      versionEvidence: { source: 'unreported', version: null, target: null, state: 'unknown', receivedAt: null },
+    }])
   })
 }

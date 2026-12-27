@@ -1,5 +1,6 @@
 import { reportDelayMs } from './report-recovery.mjs'
 import { fail, isDeviceId } from './validation.mjs'
+import { projectVersionTarget } from './versions.mjs'
 
 export function reportState(saved, asOf, outage) {
   const cutoff = outage ? outage.lastConfirmedAt : asOf
@@ -59,13 +60,26 @@ export function preflightRows(bound) {
   `
 }
 
-export function createBulkPreflight(db, bound, scope, inScope, assignments, outages, transact) {
+function projectVersionEvidence(saved, targets, desktopIds) {
+  const receivedAt = saved.received_at
+  if (receivedAt === null) {
+    return { source: 'unreported', version: null, target: null, state: 'unknown', receivedAt }
+  }
+  return {
+    source: desktopIds.has(saved.id) ? 'desktop' : 'other',
+    version: saved.version,
+    ...projectVersionTarget({ os: saved.os, version: saved.version, lastReportAt: receivedAt }, targets),
+    receivedAt,
+  }
+}
+
+export function createBulkPreflight(db, bound, scope, inScope, assignments, outages, transact, targets, readDesktopIds) {
   const findTargets = db.prepare(`
     ${preflightRows(bound)}
     WHERE current.id IN (SELECT value FROM json_each(?))
   `)
 
-  return (member, body) => transact(() => {
+  return (member, body, includeVersionEvidence) => transact(() => {
     const { admin, allowed, revision } = scope(member)
     if (!admin) fail(403, 'forbidden')
     const ids = targetIds(body)
@@ -78,6 +92,13 @@ export function createBulkPreflight(db, bound, scope, inScope, assignments, outa
 
     const asOf = new Date().toISOString()
     const current = new Map(scoped.map(saved => [saved.id, saved]))
-    return { scopeRevision: revision, asOf, items: ids.map(id => projectPreflight(current.get(id), asOf, outages)) }
+    const desktopIds = includeVersionEvidence === true ? readDesktopIds(ids) : null
+    const items = ids.map(id => {
+      const saved = current.get(id)
+      const item = projectPreflight(saved, asOf, outages)
+      if (desktopIds) item.versionEvidence = projectVersionEvidence(saved, targets, desktopIds)
+      return item
+    })
+    return { scopeRevision: revision, asOf, items }
   })
 }

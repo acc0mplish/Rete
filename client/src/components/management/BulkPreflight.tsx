@@ -6,6 +6,10 @@ import type {
 } from "./contracts.ts";
 import { PlatformChecks } from "./PlatformChecks.tsx";
 import { checkReasons, filterPreflight, type CheckReason } from "./preflightTriage.ts";
+import {
+  matchesPreflightVersion, PreflightTime, PreflightVersionFilters, PreflightVersionRow,
+  type VersionSourceFilter, type VersionStateFilter,
+} from "./PreflightVersions.tsx";
 import "./bulkPreflight.css";
 
 const MAX_TARGETS = 100;
@@ -43,9 +47,11 @@ export function bulkPreflightTargets(rows: readonly Pick<DeviceRow, "id" | "edit
 
 export function matchesBulkPreflight(
   page: BulkPreflightPage, scopeRevision: ScopeRevision, targets: BulkPreflightRequest["targets"],
+  includeVersionEvidence = false,
 ): boolean {
   return page.scopeRevision === scopeRevision && page.items.length === targets.length &&
-    targets.every(({ id }, index) => page.items[index]?.id === id);
+    targets.every(({ id }, index) => page.items[index]?.id === id &&
+      (page.items[index].versionEvidence != null) === includeVersionEvidence);
 }
 
 type Filter = "all" | BulkPreflightStatus;
@@ -65,6 +71,9 @@ export function BulkPreflightResults({ page }: { page: BulkPreflightPage }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [reason, setReason] = useState<ReasonFilter>("all");
   const [query, setQuery] = useState("");
+  const [versionState, setVersionState] = useState<VersionStateFilter>("all");
+  const [versionSource, setVersionSource] = useState<VersionSourceFilter>("all");
+  const hasVersionEvidence = page.items.length > 0 && page.items.every(item => item.versionEvidence != null);
   const counts = new Map<BulkPreflightStatus, number>();
   const reasonCounts = new Map<CheckReason, number>();
   for (const item of page.items) {
@@ -73,18 +82,21 @@ export function BulkPreflightResults({ page }: { page: BulkPreflightPage }) {
       reasonCounts.set(itemReason, (reasonCounts.get(itemReason) ?? 0) + 1);
     }
   }
-  const visible = filterPreflight(page.items, filter, reason, query);
+  const visible = filterPreflight(page.items, filter, reason, query)
+    .filter(item => matchesPreflightVersion(item, versionState, versionSource));
 
   function resetFilters() {
     setFilter("all");
     setReason("all");
     setQuery("");
+    setVersionState("all");
+    setVersionSource("all");
   }
 
   return <>
     <div data-testid="bulk-preflight-summary" role="status">
       <p>전체 {page.items.length}대 · {statuses.map(status => `${STATUS_LABELS[status]} ${counts.get(status) ?? 0}대`).join(" · ")}</p>
-      <p>기준 시각 <time dateTime={page.asOf}>{page.asOf}</time></p>
+      <p>기준 시각 <PreflightTime value={page.asOf} localized={hasVersionEvidence} /></p>
       <p>현장 조치 이유별 대수 (전체 결과 기준, 중복 집계) · {reasons.map(key => `${REASON_LABELS[key]} ${reasonCounts.get(key) ?? 0}대`).join(" · ")}</p>
     </div>
     <p>공간 충족은 설치 공간 기준만 충족한 상태입니다. 배포 적합성과 실제 접속 가능 여부는 별도로 확인하세요.</p>
@@ -103,6 +115,8 @@ export function BulkPreflightResults({ page }: { page: BulkPreflightPage }) {
     <label>기기 ID 검색
       <input type="search" data-testid="bulk-preflight-query" value={query} onChange={event => setQuery(event.target.value)} />
     </label>
+    {hasVersionEvidence && <PreflightVersionFilters items={page.items} state={versionState} source={versionSource}
+      onState={setVersionState} onSource={setVersionSource} />}
     <button type="button" data-testid="bulk-preflight-reset" onClick={resetFilters}>전체 조건 초기화</button>
     <p aria-live="polite">필터 결과 {visible.length}대{visible.length === 0 && " · 조건에 맞는 기기가 없습니다."}</p>
     <ul>
@@ -116,11 +130,12 @@ export function BulkPreflightResults({ page }: { page: BulkPreflightPage }) {
             {checkReasons(item).map(key => REASON_LABELS[key]).join(" · ") || "해당 없음"}
           </dd>
         </dl>
+        {item.versionEvidence && <PreflightVersionRow evidence={item.versionEvidence} status={item.status} />}
         <details>
           <summary data-testid="bulk-preflight-details">점검 상세</summary>
           {item.preflight
             ? <PlatformChecks os={item.os} preflight={item.preflight} historical={false}
-              receivedAt={<time dateTime={item.preflight.receivedAt}>{item.preflight.receivedAt}</time>} />
+              receivedAt={<PreflightTime value={item.preflight.receivedAt} localized={hasVersionEvidence} />} />
             : <p>{NEXT_STEPS[item.status]}</p>}
         </details>
       </li>)}
@@ -141,6 +156,7 @@ export function BulkPreflight({ rows, inventory, scopeRevision, onAccessError, o
   onStale: () => void;
 }) {
   const [state, setState] = useState<State>({ kind: "idle" });
+  const [includeVersionEvidence, setIncludeVersionEvidence] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const targets = bulkPreflightTargets(rows);
 
@@ -159,7 +175,10 @@ export function BulkPreflight({ rows, inventory, scopeRevision, onAccessError, o
     setState({ kind: "loading" });
     let result: BulkPreflightResult;
     try {
-      result = await inventory.previewPreflight({ targets }, { scopeRevision, signal: controller.signal });
+      result = await inventory.previewPreflight({ targets }, {
+        scopeRevision, signal: controller.signal,
+        ...(includeVersionEvidence ? { includeVersionEvidence: true } : {}),
+      });
     } catch {
       result = { ok: false, error: { status: 503, code: "unavailable" } };
     }
@@ -169,7 +188,7 @@ export function BulkPreflight({ rows, inventory, scopeRevision, onAccessError, o
     }
     if (pending.current !== controller) return;
     pending.current = null;
-    if (result.ok && matchesBulkPreflight(result.data, scopeRevision, targets)) {
+    if (result.ok && matchesBulkPreflight(result.data, scopeRevision, targets, includeVersionEvidence)) {
       setState({ kind: "ready", page: result.data });
     } else if (result.ok || result.error.status === 409 || result.error.status === 404) {
       setState({ kind: "idle" });
@@ -183,8 +202,19 @@ export function BulkPreflight({ rows, inventory, scopeRevision, onAccessError, o
 
   if (rows.length === 0) return null;
   return <section className="rm-bulk-preflight" aria-label="선택한 기기 설치 전 점검">
-    <button type="button" data-testid="bulk-preflight-run" disabled={!targets || state.kind === "loading"}
-      onClick={() => void run()}>설치 전 점검 조회</button>
+    <div className="rm-preflight-actions">
+      <button type="button" data-testid="bulk-preflight-run" disabled={!targets || state.kind === "loading"}
+        onClick={() => void run()}>설치 전 점검 조회</button>
+      <label className="rm-preflight-version-toggle">
+        <input type="checkbox" data-testid="bulk-preflight-versions" checked={includeVersionEvidence}
+          disabled={state.kind === "loading"} onChange={event => {
+            if (pending.current) return;
+            setIncludeVersionEvidence(event.target.checked);
+            setState({ kind: "idle" });
+          }} />
+        보고 버전과 목표 대조
+      </label>
+    </div>
     {!targets && <p>{rows.length > MAX_TARGETS
       ? "설치 전 점검은 최대 100대까지 조회할 수 있습니다."
       : "선택한 기기 정보를 다시 조회한 뒤 선택해 주세요."}</p>}

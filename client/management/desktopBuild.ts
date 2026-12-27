@@ -7,7 +7,7 @@ const BUILD_FIELDS = [
 ];
 const VERSION = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
-function validVersion(value: unknown): value is string {
+export function validVersion(value: unknown): value is string {
   if (typeof value !== "string" || value.length > 128) return false;
   const match = VERSION.exec(value);
   return match !== null && !match[1]?.split(".").some(part => /^0[0-9]+$/.test(part));

@@ -59,3 +59,35 @@
   min-height: var(--klic-component-button-size-default-height);
   cursor: pointer;
 }
+
+.rm-preflight-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.rm-bulk-preflight .rm-preflight-version-toggle {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  cursor: pointer;
+}
+
+.rm-preflight-version-toggle input[type="checkbox"] {
+  inline-size: auto;
+  min-height: auto;
+}
+
+.rm-preflight-version {
+  margin-block-start: var(--klic-component-field-spacing-internal);
+  padding-block-start: var(--klic-component-field-spacing-internal);
+  border-block-start: 1px solid var(--klic-component-input-border-default);
+}
+
+.rm-preflight-version p { margin-block-start: var(--klic-component-field-spacing-internal); }
+
+.rm-bulk-preflight .rm-preflight-time {
+  overflow-wrap: normal;
+  text-wrap: balance;
+  font-variant-numeric: tabular-nums;
+}

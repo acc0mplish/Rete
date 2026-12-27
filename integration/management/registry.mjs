@@ -354,7 +354,7 @@ export function createRegistry(config) {
       enrollmentProof,
       ...enrollmentCodes,
       previewPreflight: createBulkPreflight(db, bound, scope, inScope, assignments, outages,
-        operation => transaction(db, operation, 'BEGIN')),
+        operation => transaction(db, operation, 'BEGIN'), targets, desktopBuilds.readIds),
       groupPreflight: createGroupPreflight(db, bound, scope, inScope, outages,
         operation => transaction(db, operation, 'BEGIN')),
       me(member) {

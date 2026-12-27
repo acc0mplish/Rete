@@ -102,6 +102,8 @@
 - 배정 누락 필터는 사업장·그룹·검색·OS와 교집합을 취하고 보고 모드·기능·버전·상태 집계 전에 적용한다. 특정 그룹과 `assignmentGap=group`을 함께 지정하면 기기 결과는 0건이다. 필터를 지정한 응답만 최상위 `assignmentGap`을 반환하며 `planned`는 0이다. 다음 페이지는 동일한 필터와 조회 스냅샷을 요구한다.
 - 관리자·조회자 `GET /api/management/clients`는 목표 버전 설정과 무관하게 `versionSource=desktop|other|unreported`를 지원한다. 각각 현재 보고의 검증된 데스크톱 파일 근거, 해당 근거 없는 보고, 미보고를 뜻한다. 빈 값·중복·기타 값은 400이고 현재 데스크톱 근거가 모순되면 503이다. 파일 근거만으로 실제 설치나 실행 상태를 증명할 수 없다.
 - 각 행은 `versionSource`를 반환한다. `versionSourceCounts`는 기존 검색·범위·OS·배정·정책 조건을 적용한 뒤 출처를 고르기 전 집계다. `reportModeCounts`는 출처 적용 후 집계한다. 출처를 지정하면 응답 최상위에도 `versionSource`가 포함되고 `planned`는 0이다. 다음 페이지는 출처 조건과 집계 대상이 동일해야 한다.
+- 관리자 `POST /api/management/preflight-preview`에 `X-Rete-Version-Evidence: 1`을 한 번 보내면 각 행에 `versionEvidence`가 추가된다. 요청 본문은 그대로이며 빈 값, 중복, 기타 값은 400 `invalid-preflight-preview`다.
+- `versionEvidence`는 `source`, `version`, `target`, `state`, `receivedAt`을 담는다. 마지막 수락 보고의 출처는 `desktop` 또는 `other`다. 상태는 목표와 비교한 `below` 또는 `met`이며 목표가 없으면 `unconfigured`다. 미보고는 `unreported`와 `unknown`을 반환하고 나머지 세 필드는 `null`이다. 정지·장애·지연·미래 시각에도 마지막 수락 보고 값은 유지된다. 손상된 데스크톱 근거는 503이다. 버전 근거는 설치 실행이나 접속을 허가하지 않는다.
 
 ### 3.2 보고 도구 설정
 

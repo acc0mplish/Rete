@@ -1780,12 +1780,20 @@ test('bulk preflight HTTPS POST protects the full bounded request', async t => {
     scopeRevision: 'scope', asOf: '2026-12-27T00:00:00.000Z',
     items: [{ id: 'pc1', generation: 1, os: 'unknown', status: 'never', preflight: null }],
   };
+  const withEvidence = {
+    ...preview,
+    items: [{
+      ...preview.items[0],
+      versionEvidence: { source: 'unreported', version: null, target: null, state: 'unknown', receivedAt: null },
+    }],
+  };
+  const evidenceHeader = { 'X-Rete-Version-Evidence': '1' };
   let remaining = Infinity;
   let revision = () => 'scope';
   let failure;
-  const previewPreflight = t.mock.fn(() => {
+  const previewPreflight = t.mock.fn((_member, _body, includeVersionEvidence) => {
     if (failure) throw Object.assign(new Error(), failure);
-    return preview;
+    return includeVersionEvidence ? withEvidence : preview;
   });
   const server = await startServer(config, {
     createAuth: () => ({
@@ -1828,6 +1836,13 @@ test('bulk preflight HTTPS POST protects the full bounded request', async t => {
     expectError(await send({}, invalid), 400, 'invalid-preflight-preview');
   }
 
+  for (const value of ['', '0', 'true', '01', '1, 1', ['1', '1'], ['1', '']]) {
+    expectError(await send({ 'X-Rete-Version-Evidence': value }), 400, 'invalid-preflight-preview');
+  }
+  expectError(await send({ ...evidenceHeader, Cookie: 'test=viewer' }), 403, 'forbidden');
+  expectError(await send(evidenceHeader, JSON.stringify({ ...body, includeVersionEvidence: true })),
+    400, 'invalid-preflight-preview');
+
   remaining = 1;
   expectError(await send({}, '{'), 401, 'unauthenticated');
   remaining = Infinity;
@@ -1841,6 +1856,10 @@ test('bulk preflight HTTPS POST protects the full bounded request', async t => {
   assert.equal(result.status, 200);
   assert.deepEqual(JSON.parse(result.body), preview);
   assert.deepEqual(previewPreflight.mock.calls[0].arguments, [admin, body]);
+  const optedIn = await send(evidenceHeader);
+  assert.equal(optedIn.status, 200);
+  assert.deepEqual(JSON.parse(optedIn.body), withEvidence);
+  assert.deepEqual(previewPreflight.mock.calls[1].arguments, [admin, body, true]);
   for (const [status, code] of [[404, 'not-found'], [409, 'stale-preflight-preview']]) {
     failure = { status, code };
     expectError(await send(), status, code);
@@ -2463,8 +2482,8 @@ test('group recoveries and preflight HTTPS GET accepts Unicode scope and require
   for (const query of ['site=missing', `${unicode}&group=${'a'.repeat(64)}&reason=clear&device=pc1`]) {
     expectError(await send({ route, query }), 404, 'not-found');
   }
-  const readPreflight = async (site, reason) => {
-    const response = await send({ route, query: new URLSearchParams({ site, reason, device: 'pc1' }) });
+  const readPreflight = async (site, reason, headers) => {
+    const response = await send({ route, query: new URLSearchParams({ site, reason, device: 'pc1' }), headers });
     assert.equal(response.status, 200);
     assert.equal(response.headers['cache-control'], 'no-store');
     const page = JSON.parse(response.body);
@@ -2482,6 +2501,8 @@ test('group recoveries and preflight HTTPS GET accepts Unicode scope and require
     ...isolated, asOf: selected.asOf, siteId: 's1', total: 1, counts: { ...counts, evidence: 1 },
     items: [{ id: 'pc1', generation: 1, os: 'unknown', status: 'never', preflight: null }],
   });
+  const withHeader = await readPreflight('s1', 'evidence', { 'X-Rete-Version-Evidence': '1' });
+  assert.deepEqual(withHeader, { ...selected, asOf: withHeader.asOf });
 });
 
 test('member scope HTTPS GET authenticates before parsing and isolates revisions and cursors across restart', async t => {

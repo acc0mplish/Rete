@@ -460,7 +460,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       return { ok: false, error: UNAVAILABLE };
     }
   },
-  async previewPreflight(body, { signal, scopeRevision }): Promise<BulkPreflightResult> {
+  async previewPreflight(body, { signal, scopeRevision, includeVersionEvidence }): Promise<BulkPreflightResult> {
     signal?.throwIfAborted();
     if (!validBulkPreflightRequest(body)) {
       return { ok: false, error: { status: 400, code: "invalid-preflight-preview" } };
@@ -472,6 +472,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
         headers: {
           Accept: "application/json", "Content-Type": "application/json",
           "X-Rete-Scope-Revision": scopeRevision,
+          ...(includeVersionEvidence === true ? { "X-Rete-Version-Evidence": "1" } : {}),
         },
         body: JSON.stringify(request),
       });
@@ -491,7 +492,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       if (status === 404 && data?.code === "not-found") {
         return { ok: false, error: responseError(status, undefined) };
       }
-      return status === 200 && validBulkPreflightPage(data, request, scopeRevision)
+      return status === 200 && validBulkPreflightPage(data, request, scopeRevision, includeVersionEvidence === true)
         ? { ok: true, data }
         : { ok: false, error: UNAVAILABLE };
     } catch {
