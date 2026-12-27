@@ -80,6 +80,36 @@ def check_navigation(admin, viewer, origin, expect):
 
     open_list(admin.get_by_test_id("nav-clients").click, SITES)
 
+    admin.get_by_test_id("nav-organization").click()
+    queue = admin.get_by_test_id("review-queue-toggle")
+    browse = admin.get_by_test_id("review-queue-browse")
+
+    def queue_action(site):
+        return admin.locator(f'[data-testid="review-queue-row"][data-site-id="{site}"]').get_by_test_id(
+            "review-queue-browse"
+        )
+
+    queue.click()
+    expect(queue).to_have_attribute("aria-expanded", "true")
+    expect(browse).to_have_count(len(SITES))
+    for site in SITES.values():
+        expect(queue_action(site)).to_be_visible()
+
+    with admin.expect_response(lambda response: response.request.method == "GET"
+                               and response.url == origin + API + "/me") as refreshed:
+        admin.get_by_test_id("refresh").click()
+    require(refreshed.value.ok, "Organization session refresh failed")
+    # Scope actions return only after the refreshed session is ready.
+    expect(admin.get_by_test_id("browse-site")).to_have_count(len(SITES))
+    expect(browse).to_have_count(0)
+    for test_id in ("group-health-read", "review-queue-toggle", "onboarding-toggle",
+                    "enrollment-audit-toggle", "retired-toggle", "history-toggle", "service-audit-toggle"):
+        expect(admin.get_by_test_id(test_id)).to_have_count(1)
+    expect(queue).to_have_attribute("aria-expanded", "false")
+
+    queue.click()
+    open_list(queue_action("s2").click, ["pc2"], site="s2")
+
     sign_in(viewer, origin, "u2")
     session = api(viewer, "/me")
     require(session["principal"]["role"] == "viewer" and not session["permissions"]["organization"],

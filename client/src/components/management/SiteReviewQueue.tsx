@@ -1,9 +1,10 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type Ref } from "react";
 import type {
-  Inventory, InventoryError, InventoryResult, ManagementSession, Option,
+  Inventory, InventoryError, InventoryResult, ManagementSession, Option, OrganizationViewProps,
   SiteReviewAccess, SiteReviewQueueItem, SiteReviewQueuePage, SiteReviewQueueStatus,
 } from "./contracts.ts";
 import { SiteReviewContent } from "./SiteReviewPanel.tsx";
+import { filterQueue, type QueueFilters } from "./reviewQueueFilter.ts";
 import { useLoad } from "./useLoad.ts";
 import { useSiteReview } from "./useSiteReview.ts";
 import "./siteReviewQueue.css";
@@ -30,11 +31,9 @@ type QueueProps = {
   inventory: QueueInventory;
   session: ManagementSession;
   onAccessError: (error: InventoryError) => void;
+  onBrowseClients?: OrganizationViewProps["onBrowseClients"];
 };
-type Filters = {
-  status: SiteReviewQueueStatus | "all";
-  cause: SiteReviewQueueItem["cause"] | "all";
-};
+const ALL_FILTERS: QueueFilters = { status: "all", cause: "all" };
 
 export async function loadSiteReviewQueue(
   inventory: QueueInventory,
@@ -74,13 +73,16 @@ export function reviewQueueSiteOptions(sites: readonly Option[]): ReadonlyMap<st
   ]));
 }
 
-export function SiteReviewQueueResults({ page, sites, filters, limit, onOpen, onMore, returnSiteId, rowFocus }: {
+export function SiteReviewQueueResults({
+  page, sites, filters, limit, onOpen, onMore, onBrowseClients, returnSiteId, rowFocus,
+}: {
   page: SiteReviewQueuePage;
   sites: ReadonlyMap<string, Option>;
-  filters: Filters;
+  filters: QueueFilters;
   limit: number;
   onOpen: (site: Option) => void;
   onMore: () => void;
+  onBrowseClients?: OrganizationViewProps["onBrowseClients"];
   returnSiteId?: string | null;
   rowFocus?: Ref<HTMLButtonElement>;
 }) {
@@ -90,17 +92,22 @@ export function SiteReviewQueueResults({ page, sites, filters, limit, onOpen, on
     counts[item.status]++;
     affected += item.affected;
   }
-  const rows = page.items.filter(item =>
-    (filters.status === "all" || item.status === filters.status) &&
-    (filters.cause === "all" || item.cause === filters.cause));
+  const rows = filterQueue(page.items, sites, filters);
+  const matchingAffected = rows.reduce((total, item) => total + item.affected, 0);
   return <>
     <p>집계 시각 <time dateTime={page.asOf} title={page.asOf}>{time.format(new Date(page.asOf))} KST</time></p>
+    <p>전체 대기열 기준</p>
     <dl className="site-review-queue__totals">
       {statuses.map(status => (
         <div key={status}><dt>{STATUSES[status]}</dt><dd>{number.format(counts[status])}곳</dd></div>
       ))}
       <div><dt>영향 기기 합계</dt><dd>{number.format(affected)}대</dd></div>
     </dl>
+    <p data-testid="review-queue-matches" aria-live="polite" aria-atomic="true">
+      필터 일치 사업장 {number.format(rows.length)}곳 · 영향 기기 소계 {number.format(matchingAffected)}대
+    </p>
+    {onBrowseClients && rows.length > 0 &&
+      <p>사업장 전체 기기 목록에는 영향 기기 외 등록 기기도 포함될 수 있습니다.</p>}
     {rows.length === 0 && <p role="status">
       {page.items.length === 0 ? "확인할 사업장 진단이 없습니다." : "필터에 해당하는 사업장이 없습니다."}
     </p>}
@@ -112,9 +119,14 @@ export function SiteReviewQueueResults({ page, sites, filters, limit, onOpen, on
             <h3>{site.label}</h3>
             <p>{STATUSES[item.status]} · {CAUSES[item.cause]} · 영향 기기 {number.format(item.affected)}대</p>
           </div>
-          <button type="button" className="org-button" data-testid="review-queue-open"
-            aria-label={`${site.label} 전체 진단 열기`} ref={site.id === returnSiteId ? rowFocus : undefined}
-            onClick={() => onOpen(site)}>전체 진단 열기</button>
+          <div className="site-review-queue__actions">
+            <button type="button" className="org-button" data-testid="review-queue-open"
+              aria-label={`${site.label} 전체 진단 열기`} ref={site.id === returnSiteId ? rowFocus : undefined}
+              onClick={() => onOpen(site)}>전체 진단 열기</button>
+            {onBrowseClients && <button type="button" className="org-button" data-testid="review-queue-browse"
+              aria-label={`${site.label} 사업장 전체 기기 보기`}
+              onClick={() => onBrowseClients(site.id, null)}>사업장 전체 기기 보기</button>}
+          </div>
         </li>;
       })}
     </ul>}
@@ -123,9 +135,11 @@ export function SiteReviewQueueResults({ page, sites, filters, limit, onOpen, on
   </>;
 }
 
-function QueueList({ inventory, session, onAccessError, filters, onFilter, onOpen, returnSiteId }: QueueProps & {
-  filters: Filters;
-  onFilter: (filters: Filters) => void;
+function QueueList({
+  inventory, session, onAccessError, filters, onFilter, onOpen, onBrowseClients, returnSiteId,
+}: QueueProps & {
+  filters: QueueFilters;
+  onFilter: (filters: QueueFilters) => void;
   onOpen: (site: Option) => void;
   returnSiteId: string | null;
 }) {
@@ -145,7 +159,7 @@ function QueueList({ inventory, session, onAccessError, filters, onFilter, onOpe
     if (version === 0 && ready && refresh.current === document.activeElement) rowFocus.current?.focus();
   }, [ready, version]);
 
-  function changeFilter(next: Filters) {
+  function changeFilter(next: QueueFilters) {
     onFilter(next);
     setLimit(PAGE_SIZE);
   }
@@ -154,19 +168,25 @@ function QueueList({ inventory, session, onAccessError, filters, onFilter, onOpe
     <div className="site-review-queue__controls">
       <label>상태
         <select data-testid="review-queue-status" value={filters.status}
-          onChange={event => changeFilter({ ...filters, status: event.currentTarget.value as Filters["status"] })}>
+          onChange={event => changeFilter({ ...filters, status: event.currentTarget.value as QueueFilters["status"] })}>
           <option value="all">전체</option>
           {statuses.map(status => <option key={status} value={status}>{STATUSES[status]}</option>)}
         </select>
       </label>
       <label>원인
         <select data-testid="review-queue-cause" value={filters.cause}
-          onChange={event => changeFilter({ ...filters, cause: event.currentTarget.value as Filters["cause"] })}>
+          onChange={event => changeFilter({ ...filters, cause: event.currentTarget.value as QueueFilters["cause"] })}>
           <option value="all">전체</option>
           <option value="collection-outage">{CAUSES["collection-outage"]}</option>
           <option value="report-delay">{CAUSES["report-delay"]}</option>
         </select>
       </label>
+      <label>사업장 이름 또는 ID
+        <input type="search" data-testid="review-queue-search" value={filters.query ?? ""}
+          onChange={event => changeFilter({ ...filters, query: event.currentTarget.value })} />
+      </label>
+      <button type="button" className="org-button" data-testid="review-queue-reset"
+        onClick={() => changeFilter(ALL_FILTERS)}>필터 초기화</button>
       <button type="button" className="org-button" data-testid="review-queue-refresh" ref={refresh}
         onClick={() => setVersion(value => value + 1)}>
         {state.kind === "error" ? "다시 시도" : "새로고침"}
@@ -176,6 +196,7 @@ function QueueList({ inventory, session, onAccessError, filters, onFilter, onOpe
     {!ready && state.kind !== "error" && <p role="status">장애 확인 대기열을 불러오는 중입니다.</p>}
     {ready && <SiteReviewQueueResults page={state.data} sites={reviewQueueSiteOptions(session.scope.sites)}
       filters={filters} limit={limit} onOpen={onOpen} onMore={() => setLimit(value => value + PAGE_SIZE)}
+      onBrowseClients={session.permissions.clients ? onBrowseClients : undefined}
       returnSiteId={returnSiteId} rowFocus={rowFocus} />}
   </div>;
 }
@@ -214,7 +235,7 @@ export function SiteReviewQueue(props: QueueProps) {
   const [open, setOpen] = useState(false);
   const [site, setSite] = useState<Option | null>(null);
   const [returnSiteId, setReturnSiteId] = useState<string | null>(null);
-  const [filters, setFilters] = useState<Filters>({ status: "all", cause: "all" });
+  const [filters, setFilters] = useState<QueueFilters>(ALL_FILTERS);
   const [saving, setSaving] = useState(false);
   if (session.principal.role !== "admin" || !session.permissions.organization ||
       !inventory.getSiteReviewQueue || !inventory.getSiteReview || !inventory.reviewSite) return null;
@@ -223,7 +244,7 @@ export function SiteReviewQueue(props: QueueProps) {
     setOpen(value => !value);
     setSite(null);
     setReturnSiteId(null);
-    setFilters({ status: "all", cause: "all" });
+    setFilters(ALL_FILTERS);
   }
 
   return <section className="org-card site-review-queue" aria-labelledby={`${id}-title`}>

@@ -163,7 +163,12 @@ function ConsoleSession({
   const [accessError, setAccessError] = useState<InventoryError | null>(null);
   const [showScenarios, setShowScenarios] = useState(false);
   const intendedRoute = useRef<string | null>(null);
+  const currentBrowse = useRef<{
+    account: ManagementSession;
+    sessionKey: string;
+  } | null>(null);
   const refresh = useCallback(() => {
+    currentBrowse.current = null;
     setAccessError(null);
     setRefreshVersion(version => version + 1);
   }, []);
@@ -230,11 +235,22 @@ function ConsoleSession({
   const organizationRoute = route === ORGANIZATION;
   const canReadHistory = !previewControls && account?.principal.role === "admin" &&
     session.kind === "ready" && !session.refreshing && !!inventory.listReceipts && !!inventory.getReceipt;
-  const onBrowseClients = account && sessionKey !== null && session.kind === "ready" && !session.refreshing &&
-    account.permissions.organization && account.permissions.clients
+  const browseSession = useMemo(() => (
+    account && sessionKey !== null && session.kind === "ready" && !session.refreshing &&
+      account.permissions.organization && account.permissions.clients
+      ? { account, sessionKey }
+      : null
+  ), [account, sessionKey, session, inventory]);
+  useLayoutEffect(() => {
+    currentBrowse.current = browseSession;
+    return () => { currentBrowse.current = null; };
+  }, [browseSession]);
+  const onBrowseClients = browseSession
     ? (site: string, group: string | null) => {
-      if (window.location.hash === ORGANIZATION && canBrowseSite(account, site, group)) {
-        go(CLIENTS, false, undefined, { site, group, sessionKey });
+      const current = currentBrowse.current;
+      if (current === browseSession && window.location.hash === ORGANIZATION &&
+          canBrowseSite(current.account, site, group)) {
+        go(CLIENTS, false, undefined, { site, group, sessionKey: current.sessionKey });
       }
     }
     : undefined;
@@ -257,6 +273,7 @@ function ConsoleSession({
     reportSessionAccessError(currentAccess.current, accessSession, failure);
   }, [accessSession]);
   const logout = () => {
+    currentBrowse.current = null;
     currentAccess.current = null;
     intendedRoute.current = null;
     setAccessError({ status: 401, code: "unauthenticated" });
@@ -326,33 +343,34 @@ function ConsoleSession({
                 refreshing: session.kind === "ready" && session.refreshing }} onRetry={refresh}
                 onBrowseClients={onBrowseClients}
                 groupHealth={!previewControls && session.kind === "ready" && !session.refreshing && (
-                  <GroupHealth key={JSON.stringify([sessionKey, refreshVersion])}
+                  <GroupHealth key={JSON.stringify(["GroupHealth", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError}
                     onBrowseClients={onBrowseClients} />
                 )}
                 receiptHistory={canReadHistory && <ReceiptHistory
-                  key={JSON.stringify([sessionKey, refreshVersion])} inventory={inventory}
+                  key={JSON.stringify(["ReceiptHistory", sessionKey, refreshVersion])} inventory={inventory}
                   scopeRevision={account.scopeRevision} onAccessError={onSelectionAccessError} />}
                 onboardingQueue={!previewControls && account.principal.role === "admin" &&
                   session.kind === "ready" && !session.refreshing && inventory.listOnboarding && (
-                    <OnboardingQueue key={JSON.stringify([sessionKey, refreshVersion])}
+                    <OnboardingQueue key={JSON.stringify(["OnboardingQueue", sessionKey, refreshVersion])}
                       inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
                   )}
                 enrollmentAudit={!previewControls && session.kind === "ready" && !session.refreshing && (
-                  <EnrollmentAudit key={JSON.stringify([sessionKey, refreshVersion])}
+                  <EnrollmentAudit key={JSON.stringify(["EnrollmentAudit", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
                 )}
                 serviceAuditSummary={!previewControls && session.kind === "ready" && !session.refreshing && (
-                  <ServiceAuditSummary key={JSON.stringify([sessionKey, refreshVersion])}
+                  <ServiceAuditSummary key={JSON.stringify(["ServiceAuditSummary", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
                 )}
                 siteReviewQueue={!previewControls && session.kind === "ready" && !session.refreshing && (
-                  <SiteReviewQueue key={JSON.stringify([sessionKey, refreshVersion])}
-                    inventory={inventory} session={account} onAccessError={onSelectionAccessError} />
+                  <SiteReviewQueue key={JSON.stringify(["SiteReviewQueue", sessionKey, refreshVersion])}
+                    inventory={inventory} session={account} onAccessError={onSelectionAccessError}
+                    onBrowseClients={onBrowseClients} />
                 )}
                 retiredInventory={!previewControls && account.principal.role === "admin" &&
                   session.kind === "ready" && !session.refreshing && (
-                    <RetiredInventory key={sessionKey} inventory={inventory} session={account}
+                    <RetiredInventory key={JSON.stringify(["RetiredInventory", sessionKey])} inventory={inventory} session={account}
                       onAccessError={onSelectionAccessError} />
                   )} />
               : login({ kind: "forbidden" })

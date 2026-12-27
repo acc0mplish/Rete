@@ -11,6 +11,7 @@
 }
 
 .site-review-queue__content {
+  grid-template-columns: minmax(0, 1fr);
   margin-block-start: var(--klic-component-card-spacing-default);
   justify-items: start;
 }
@@ -20,6 +21,7 @@
 }
 
 .site-review-queue__controls,
+.site-review-queue__actions,
 .site-review-queue__rows > li {
   display: flex;
   flex-wrap: wrap;
@@ -28,13 +30,15 @@
 }
 
 .site-review-queue__controls label {
+  min-inline-size: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--klic-component-field-spacing-internal);
 }
 
-.site-review-queue__controls select {
+.site-review-queue__controls :is(input, select) {
+  box-sizing: border-box;
   min-inline-size: 0;
   max-inline-size: 100%;
   font: inherit;
@@ -71,6 +75,12 @@
   justify-content: space-between;
 }
 
+.site-review-queue__rows > li > div,
+.site-review-queue__actions > button {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
 .site-review-queue__rows h3 {
   font-size: inherit;
 }
@@ -80,7 +90,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.site-review-queue :is(button, select, .rm-site-review):focus-visible {
+.site-review-queue :is(button, input, select, .rm-site-review):focus-visible {
   outline: 2px solid var(--klic-component-interaction-focus-color);
   outline-offset: 2px;
 }
