@@ -21,6 +21,40 @@ class KeyboardControllerTest {
     }
 
     @Test
+    fun numpadEnterConsumesMarkedPressThenForwardsCtrlAndRelease() {
+        val router = Composition.KeyRouter()
+        val buffer = StringBuilder("한")
+        val events = mutableListOf<String>()
+        val kb = KeyboardController { batch ->
+            for (item in batch) {
+                val key = item as JSONObject
+                events.add(key.getString("code") + if (key.getBoolean("down")) "↓" else "↑")
+            }
+        }
+        fun send(down: Boolean, repeatCount: Int = 0) {
+            assertEquals(true, router.forwardKey(
+                "NumpadEnter", down, buffer, { error("Unexpected Enter") },
+                { events.add(Composition.finish(buffer) { buffer.clear() }) },
+                marked = Composition.markedRange(buffer, 0, buffer.length) != null,
+                repeatCount = repeatCount,
+            ) {
+                if (down) kb.keyDown("NumpadEnter", KeyEvent.META_CTRL_ON)
+                else kb.keyUp("NumpadEnter")
+                events.add(if (down) "forwarded down" else "forwarded up")
+            })
+        }
+
+        send(true)
+        send(true, repeatCount = 1)
+        send(false)
+        assertEquals(listOf("한"), events)
+        send(true)
+        send(false)
+        assertEquals(listOf("한", "ControlLeft↓", "NumpadEnter↓", "NumpadEnter↑", "ControlLeft↑",
+            "forwarded down", "forwarded up"), events)
+    }
+
+    @Test
     fun plainTextIsSentAsText() {
         kb.text("你好 world")
         assertEquals(listOf("text:你好 world"), sent)

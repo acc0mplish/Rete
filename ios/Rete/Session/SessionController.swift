@@ -37,6 +37,20 @@ final class SessionCanvas: UIView {
     override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent?) { controller?.touches(t, e, .cancelled) }
 }
 
+enum KeyboardComposition: Equatable {
+    case marked(String)
+    case committed(String)
+    case empty
+
+    init(text: String, markedText: String?) {
+        if let markedText {
+            self = .marked(markedText)
+        } else {
+            self = text.isEmpty ? .empty : .committed(text)
+        }
+    }
+}
+
 /// 软键盘的输入框（看不见）：输入法组字时等它组完再发；删除键在框是空的时候也收得到
 final class KeyField: UITextField, UITextFieldDelegate {
     var onText: (String) -> Void = { _ in }
@@ -44,6 +58,7 @@ final class KeyField: UITextField, UITextFieldDelegate {
     var onEnter: () -> Void = {}
     var onComposing: (String) -> Void = { _ in }
     var onPresses: (Set<UIPress>, Bool) -> Bool = { _, _ in false }
+    private var textMutationDepth = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -64,24 +79,61 @@ final class KeyField: UITextField, UITextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private var composition: KeyboardComposition {
+        KeyboardComposition(
+            text: text ?? "",
+            markedText: markedTextRange.map { self.text(in: $0) ?? "" }
+        )
+    }
+
     @objc private func changed() {
-        if markedTextRange != nil {
-            onComposing(text ?? "")
-            return
-        }
-        onComposing("")
-        if let t = text, !t.isEmpty {
-            onText(t)
+        guard textMutationDepth == 0 else { return }
+        switch composition {
+        case .marked(let preview):
+            onComposing(preview)
+        case .committed(let value):
+            // Drain the field before delivering the commit, including on unmarkText.
             text = ""
+            onComposing("")
+            onText(value)
+        case .empty:
+            onComposing("")
         }
+    }
+
+    override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        textMutationDepth += 1
+        super.setMarkedText(markedText, selectedRange: selectedRange)
+        textMutationDepth -= 1
+        changed()
+    }
+
+    override func unmarkText() {
+        textMutationDepth += 1
+        super.unmarkText()
+        textMutationDepth -= 1
+        changed()
     }
 
     override func deleteBackward() {
-        if (text ?? "").isEmpty { onBackspace() } else { super.deleteBackward() }
+        if composition == .empty && textMutationDepth == 0 {
+            onBackspace()
+        } else {
+            textMutationDepth += 1
+            super.deleteBackward()
+            textMutationDepth -= 1
+            changed()
+        }
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        if markedTextRange == nil { onEnter() }
+        guard textMutationDepth == 0 else { return false }
+        if case .marked = composition {
+            unmarkText()
+        } else {
+            changed()
+            onEnter()
+        }
         return false
     }
 

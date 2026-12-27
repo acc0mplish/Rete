@@ -1,5 +1,7 @@
 package app.rete.android.ui.session
 
+import android.text.Editable
+import android.text.Selection
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
@@ -162,9 +164,6 @@ class KeyboardController(
     private fun heldModifiers(codes: Collection<String>): Set<String> = codes.filter { it in MODIFIER_CODES }.mapTo(HashSet(), ::side)
 
     companion object {
-        private val MODIFIER_CODES = setOf(
-            "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight",
-        )
         private val CTRL_COMMAND_SWAP = mapOf(
             "ControlLeft" to "MetaLeft", "MetaLeft" to "ControlLeft",
             "ControlRight" to "MetaRight", "MetaRight" to "ControlRight",
@@ -196,58 +195,141 @@ internal class ImeBypass {
 }
 
 /**
- * 软键盘的输入连接：本地的编辑框始终是空的，提交的文字立刻发给远端。
- * 拼音这类组字过程留在输入法里（同时显示在界面上），提交时才发；删除键变成退格键。
+ * The soft keyboard keeps only unsent text in the local editor and flushes on commit at the end or on finish.
+ * Only an empty editor forwards deletion to the host.
+ * 로컬 편집기가 비어 있을 때만 삭제 키를 원격으로 보낸다.
  */
 class RemoteInputConnection(view: View, private val kb: KeyboardController) : BaseInputConnection(view, true) {
+    private val keyRouter = Composition.KeyRouter()
+
+    private fun markedRange(buffer: Editable): IntRange? =
+        Composition.markedRange(buffer, getComposingSpanStart(buffer), getComposingSpanEnd(buffer))
+
+    private fun markedText(): String = editable?.let { buffer ->
+        markedRange(buffer)?.let { buffer.substring(it) }
+    }.orEmpty()
+
     private fun clear() {
         editable?.let {
             removeComposingSpans(it)
             it.clear()
+            Selection.setSelection(it, 0)
         }
         kb.composing = ""
     }
 
+    override fun setSelection(start: Int, end: Int): Boolean {
+        return Composition.withSelection(editable ?: return false, start, end) {
+            super.setSelection(start, end)
+        }
+    }
+
+    private inline fun editSelection(edit: () -> Boolean): Boolean {
+        val buffer = editable ?: return false
+        return Composition.withSelection(buffer, Selection.getSelectionStart(buffer), Selection.getSelectionEnd(buffer), edit)
+    }
+
     override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-        val s = text?.toString() ?: ""
-        clear()
-        kb.text(s)
+        if (!editSelection { super.commitText(text ?: "", newCursorPosition) }) return false
+        val buffer = editable ?: return false
+        kb.composing = markedText()
+        val committed = Composition.commit(
+            buffer, Selection.getSelectionStart(buffer), Selection.getSelectionEnd(buffer), ::clear,
+        )
+        kb.text(committed)
         return true
     }
 
     override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
-        super.setComposingText(text, newCursorPosition)
-        kb.composing = text?.toString() ?: ""
-        return true
+        return editSelection {
+            val handled = super.setComposingText(text ?: "", newCursorPosition)
+            kb.composing = markedText()
+            handled
+        }
+    }
+
+    override fun setComposingRegion(start: Int, end: Int): Boolean {
+        return Composition.setRegion(editable ?: return false, start, end) {
+            val handled = super.setComposingRegion(start, end)
+            kb.composing = markedText()
+            handled
+        }
     }
 
     override fun finishComposingText(): Boolean {
-        val pending = editable?.toString() ?: ""
-        clear()
-        super.finishComposingText()
-        if (pending.isNotEmpty()) kb.text(pending)
+        val buffer = editable
+        val pending = Composition.finish(buffer ?: "", ::clear)
+        val handled = super.finishComposingText()
+        kb.text(pending)
+        return handled
+    }
+
+    private fun deleteSurrounding(before: Int, after: Int, codePoints: Boolean): Boolean {
+        if (before <= 0 && after <= 0) return true
+        val buffer = editable
+        if (!buffer.isNullOrEmpty()) {
+            val ranges = Composition.surroundingRanges(
+                buffer, Selection.getSelectionStart(buffer), Selection.getSelectionEnd(buffer),
+                before, after, codePoints, getComposingSpanStart(buffer), getComposingSpanEnd(buffer),
+            )
+            // An invalid cursor or an edge deletion must not flush pending text.
+            // 잘못된 커서나 경계에서 삭제할 내용이 없으면 미전송 텍스트를 유지한다.
+            if (ranges.isEmpty()) return true
+            for (range in ranges) buffer.delete(range.first, range.last + 1)
+            kb.composing = markedText()
+        } else {
+            repeat(before.coerceIn(0, 64)) { kb.press("Backspace") }
+            repeat(after.coerceIn(0, 64)) { kb.press("Delete") }
+        }
         return true
     }
 
-    override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-        if (kb.composing.isNotEmpty()) return super.deleteSurroundingText(beforeLength, afterLength)
-        repeat(beforeLength.coerceAtMost(64)) { kb.press("Backspace") }
-        repeat(afterLength.coerceAtMost(64)) { kb.press("Delete") }
-        return true
+    override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean =
+        deleteSurrounding(beforeLength, afterLength, codePoints = false)
+
+    override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
+        deleteSurrounding(beforeLength, afterLength, codePoints = true)
+
+    private fun deleteKey(forward: Boolean) {
+        val buffer = editable
+        if (buffer.isNullOrEmpty()) {
+            kb.press(if (forward) "Delete" else "Backspace")
+            return
+        }
+        val range = Composition.keyDeletionRange(
+            buffer, Selection.getSelectionStart(buffer), Selection.getSelectionEnd(buffer), forward,
+        ) ?: return
+        buffer.delete(range.first, range.last + 1)
+        kb.composing = markedText()
     }
 
     override fun sendKeyEvent(event: KeyEvent): Boolean {
-        if (event.keyCode == KeyEvent.KEYCODE_DEL || event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_FORWARD_DEL) {
-            if (event.action == KeyEvent.ACTION_DOWN) kb.press(if (event.keyCode == KeyEvent.KEYCODE_DEL) "Backspace" else if (event.keyCode == KeyEvent.KEYCODE_ENTER) "Enter" else "Delete")
+        val down = event.action == KeyEvent.ACTION_DOWN
+        val code = KeyMap.code(event.keyCode)
+        if (code == "Backspace" || code == "Delete") {
+            if (down) deleteKey(forward = code == "Delete")
             return true
         }
-        return kb.key(event) || super.sendKeyEvent(event)
+        val buffer = editable
+        return keyRouter.forwardKey(
+            code, down, buffer ?: "", ::enter, { finishComposingText() },
+            marked = buffer?.let(::markedRange) != null,
+            repeatCount = event.repeatCount,
+        ) {
+            kb.key(event) || super.sendKeyEvent(event)
+        }
     }
 
-    override fun performEditorAction(actionCode: Int): Boolean {
-        kb.press("Enter")
+    // The Enter that accepts a marked syllable must not also submit remotely.
+    private fun enter(): Boolean {
+        val buffer = editable
+        Composition.enter(buffer ?: "", buffer?.let(::markedRange), { finishComposingText() }) {
+            kb.press("Enter")
+        }
         return true
     }
+
+    override fun performEditorAction(actionCode: Int): Boolean = enter()
 
     companion object {
         fun configure(outAttrs: EditorInfo) {
