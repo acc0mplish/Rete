@@ -7,7 +7,12 @@
 // 选的外观：桌面版记在 config.toml（Rust 端，打开窗口时注入 window.__RETE_THEME__，见 api.setTheme），
 // 网页版记在浏览器的 localStorage。
 import { useSyncExternalStore } from "react";
-import { brandThemeCssVars, branding } from "./branding.ts";
+import {
+  applyBrandThemePalette,
+  branding,
+  resolveBrandThemePalette,
+  type BrandTheme,
+} from "./branding.ts";
 import {
   applyEntitlementThemeFallback,
   entitlementView,
@@ -40,6 +45,8 @@ function initial(): ThemePref {
 let pref: ThemePref = initial();
 /** Latest ui.branding entitlement view; absent/default until appInfo loads. */
 let entitlementFallback: EntitlementView | null = null;
+/** Optional branded palette delivered by the shipping entitlement config. */
+let appBrandTheme: BrandTheme | null = null;
 const listeners = new Set<() => void>();
 
 /** 系统现在是不是深色 */
@@ -54,21 +61,26 @@ function apply() {
   if (typeof document === "undefined") return;
   const theme = resolvedTheme();
   document.documentElement.dataset.theme = theme;
-  const brand = branding();
-  if (brand) {
-    for (const [name, value] of Object.entries(brandThemeCssVars(brand.theme, theme))) {
-      document.documentElement.style.setProperty(name, value);
-    }
-  }
+  const entitlement = entitlementFallback ?? entitlementView(null);
+  const palette = resolveBrandThemePalette({
+    injected: branding(),
+    appBrandTheme,
+    entitlementState: entitlement.state,
+  });
+  applyBrandThemePalette(document.documentElement, palette?.theme ?? null, theme);
   document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", pref === "system" ? "light dark" : pref);
-  applyEntitlementThemeFallback(entitlementFallback ?? entitlementView(null));
+  applyEntitlementThemeFallback(entitlement);
 }
 
-/** Applies ui.branding theme selection (branding or default fallback) without touching light/dark. */
-export function setEntitlementFallback(next: EntitlementView | null) {
+/**
+ * Applies ui.branding theme selection (branding or default fallback) and the
+ * optional shipping-config palette without touching light/dark preference.
+ */
+export function setEntitlementFallback(next: EntitlementView | null, brandTheme: BrandTheme | null = null) {
   entitlementFallback = next;
+  appBrandTheme = brandTheme;
   if (typeof document !== "undefined") {
-    applyEntitlementThemeFallback(entitlementFallback ?? entitlementView(null));
+    apply();
   }
 }
 

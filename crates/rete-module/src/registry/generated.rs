@@ -4961,7 +4961,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
         services: &[],
         ui_surfaces: &[],
         audit_events: &[],
-        lifecycle_hooks: &[],
+        lifecycle_hooks: &[LifecycleHook::OnEntitlementExpire],
         max_datagram_rate_per_sec: None,
     },
 ];

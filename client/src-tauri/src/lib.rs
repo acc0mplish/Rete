@@ -997,6 +997,9 @@ struct AppInfo {
     virtual_device_identifier: String,
     brand_id: Option<String>,
     default_server: Option<String>,
+    /// Optional branded palette from the shipping entitlement config; applied
+    /// only while the product token verdict is valid (base builds).
+    brand_theme: Option<entitlement::BrandThemeStatus>,
     /// Offline ui.branding entitlement state and default-theme fallback reason.
     entitlement: entitlement::EntitlementStatus,
     server: String,
@@ -1016,6 +1019,7 @@ fn base_app_info(
     lang: Lang,
     config_path: Option<String>,
     entitlement: entitlement::EntitlementStatus,
+    brand_theme: Option<entitlement::BrandThemeStatus>,
 ) -> AppInfo {
     app_info_with(
         build_info::app_info(version),
@@ -1025,6 +1029,7 @@ fn base_app_info(
         lang,
         config_path,
         entitlement,
+        brand_theme,
     )
 }
 
@@ -1037,6 +1042,7 @@ fn app_info_with(
     lang: Lang,
     config_path: Option<String>,
     entitlement: entitlement::EntitlementStatus,
+    brand_theme: Option<entitlement::BrandThemeStatus>,
 ) -> AppInfo {
     AppInfo {
         version: base.version,
@@ -1051,6 +1057,7 @@ fn app_info_with(
         virtual_device_identifier: base.virtual_device_identifier,
         brand_id: base.brand_id,
         default_server: base.default_server,
+        brand_theme,
         entitlement,
         server,
         pinned,
@@ -1062,6 +1069,7 @@ fn app_info_with(
 
 #[cfg(not(feature = "profile-agent"))]
 fn app_info() -> AppInfo {
+    let snapshot = entitlement::current_snapshot();
     base_app_info(
         config::VERSION,
         config::link().server.clone(),
@@ -1069,7 +1077,8 @@ fn app_info() -> AppInfo {
         sysinfo::host_identity().0,
         i18n::current(),
         config::path().map(|p| p.display().to_string()),
-        entitlement::current_status(),
+        snapshot.status,
+        snapshot.brand_theme,
     )
 }
 
@@ -1815,6 +1824,15 @@ pub fn run() {
             if let Some(u) = update::start(hub.clone(), update_target, move || h.exit(0)) {
                 let _ = app.state::<AppState>().updater.set(u);
             }
+            // M4 product checker: evaluate the offline ui.branding token at
+            // startup and periodically so an expiry transition dispatches the
+            // seed OnEntitlementExpire hook while the app is running.
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    let _ = entitlement::current_status();
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                }
+            });
             // 用户打开了 Rete：打开主窗口；登录时自动启动的只在托盘里。macOS 是菜单栏程序，登录时自动启动分辨不出来，
             // 只在第一次运行时打开（之后在访达里再打开一次 Rete 时打开，见下面的 RunEvent::Reopen）
             #[cfg(not(target_os = "macos"))]
@@ -2269,6 +2287,7 @@ mod tests {
             Lang::En,
             Some("/tmp/config.toml".to_owned()),
             entitlement::EntitlementStatus::absent_default(),
+            None,
         );
         let value = serde_json::to_value(info).unwrap();
         assert_eq!(value["version"], "0.5.7");
@@ -2333,6 +2352,7 @@ mod tests {
             Lang::En,
             None,
             entitlement::EntitlementStatus::absent_default(),
+            None,
         );
         let value = serde_json::to_value(info).unwrap();
         assert_eq!(value["productName"], "Acme Remote");

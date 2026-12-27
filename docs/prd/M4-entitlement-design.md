@@ -9,9 +9,17 @@
   P-256 updater's brand/profile/channel/key-id and asset binding checks are
   implemented. Product decisions accepted on 2026-12-26 are recorded in
   `docs/prd/M2-decision-record.md` (P1-P3, P7, P8, P10; see section 7).
-  Hosted issuance is deferred, and release-workflow wiring for white-label
-  jobs and several client integration items remain open (not implemented), so
-  issue #33 stays open.
+  The 2026-12-27 integration slice adds the `ui.branding` seed
+  `OnEntitlementExpire` declaration and production runtime dispatch, the
+  shipping entitlement configuration source (`entitlement.json`),
+  branded-palette expiry/missing-token policy (white-label P2 build licence
+  always applies; base palette only while valid), white-label web-console
+  build-licence status, and per-brand desktop release-workflow jobs with
+  brand-bound desktop manifests. Hosted issuance/payment/accounts (P8) remain
+  deferred; actual production issuer keys, organization IDs, brand configs and
+  secrets, brand release repository/tag selection, signing-key rotation and
+  remaining packaging/mobile/web-branding items remain external/product
+  blockers, so issue #33 stays open.
 - Rename gate status (2026-12-27): the user-ordered rename gate (`개명 rrgo`,
   superseded in the same day by `레거시 유지 필요없음 다바꿔`) is fully
   executed. All code/documentation paths and identifiers — including app IDs
@@ -100,9 +108,19 @@ The token is a canonical CBOR array of seven elements:
   the frozen no-cut guarantee (`cuts_session`, `cuts_connection`,
   `cuts_other_modules` all `false`) travels with the hook list.
 - Dispatch is pure and does not track transitions; the caller invokes it when
-  a verdict becomes expired. The frozen seed `ui.branding` manifest still
-  declares no lifecycle hooks, so dispatch over the current seed corpus emits
-  no invocations until a manifest declares the hook.
+  a verdict becomes expired. The seed `ui.branding` manifest now declares
+  `[OnEntitlementExpire]` (generated seed corpus and `M0-04-seed-sources.md`
+  updated); the other 60 seeds stay empty and no M1 hooks are added.
+- Production runtime consumption (desktop): `client/src-tauri/src/entitlement.rs`
+  wraps the pure dispatch with `EntitlementDispatcher` (seed manifests,
+  logging sink, panic isolation like the M1 dispatcher), a transition tracker
+  (`EntitlementExpiryTracker`: fires once per transition into `Expired`,
+  resets on valid/absent) and a process-wide production consumer invoked by
+  `appInfo` evaluation plus a startup/60-second monitor. Expired transitions
+  dispatch the `ui.branding` `OnEntitlementExpire` invocation once to the host
+  sink; sessions/connections/other modules are never cut. White-label builds
+  have no runtime token check (P2) and report the build-licence status without
+  dispatching token-expiry hooks.
 
 ## 3. White-label build setting
 
@@ -217,14 +235,19 @@ adds the brand binding checks on top:
   output remains unchanged. Its CLI computes the same key ID from
   `RETE_UPDATE_PUBLIC_KEY` and rejects a build setting whose
   `update_signing_key_id` does not match before signing.
-- Remaining for white-label updates: release-workflow per-brand jobs (config
-  file, key secrets, repository/channel selection), brand signing key rotation
-  implementation, and runtime wiring of the build setting's other identifiers
-  and `ui.branding` theme. Accepted 2026-12-26 P3 sets the M4 target scope to
-  desktop Windows/macOS/Linux `full`/`controller` first with mobile later;
-  P7 records per-brand signing keys separated in release secrets with the
-  manufacturer as custodian. No hosted service is required (P8 defers hosted
-  issuance; M4 uses the local issuance tool plus manual/offline token
+- Per-brand desktop release jobs are implemented in `.github/workflows/release.yml`
+  (section 9): registry-driven Windows/macOS/Linux builds for the P3
+  `full`/`controller` desktop scope, brand key variables/secrets and a
+  brand-bound desktop manifest signed with `sign-update.mjs`. Remaining for
+  white-label updates: brand signing key rotation implementation, actual brand
+  config/key provisioning, and the product decision for brand release
+  repository/tag/channel layout when several brands share one repository (the
+  updater still reads one `Rete-update.json` per release; entries can target a
+  distinct release repository). Accepted 2026-12-26 P3 sets the M4 target
+  scope to desktop Windows/macOS/Linux `full`/`controller` first with mobile
+  later; P7 records per-brand signing keys separated in release secrets with
+  the manufacturer as custodian. No hosted service is required (P8 defers
+  hosted issuance; M4 uses the local issuance tool plus manual/offline token
   distribution).
 
 ## 5. Issuance helper (local fixture tool)
@@ -314,10 +337,11 @@ rete-entitlement-tool verify --token <path> --now <unix-sec> \
   `entitlement_required`); malformed configuration logs and also falls back to
   the default theme. No network call exists.
 - `appInfo` gains an `entitlement` object (`state`, `theme`, `fallbackReason`,
-  `absentReason`, `defaultTheme`, and the three `cuts*` flags). The web
-  console emits the base absent/default status because no local token check is
-  wired there yet. The client mirrors the three-state fallback in a pure view
-  and exposes `data-entitlement-state`, `data-theme-selection` and
+  `absentReason`, `defaultTheme`, and the three `cuts*` flags). Base web
+  consoles emit the absent/default status because no local token check is
+  wired there yet; white-label web consoles report the P2 build-licence
+  `valid`/`branding` status. The client mirrors the three-state fallback in a
+  pure view and exposes `data-entitlement-state`, `data-theme-selection` and
   `data-theme-fallback-reason` attributes without changing the existing
   light/dark preference path.
 
@@ -353,13 +377,14 @@ accepted remain open in PRD-rest chapter 20.
   (`rete-entitlement-tool`) plus manual/offline token file distribution.
   Hosted service is not implemented or claimed built.
 - `lifecycle_hooks` `OnEntitlementExpire` dispatch (PRD-1 consumer-free field
-  table assigns its first consumer to the M4 product checker): **still open /
-  not implemented** — the pure-core dispatch interface and tests exist, but the
-  seed `ui.branding` manifest still declares no lifecycle hooks and no runtime
-  module manager consumes the invocations yet. (The 2026-12-26 M1 lifecycle
-  decision D7 covers M1 `OnEnable`/`OnDisable`/`OnPolicyDeny` seed timing only,
-  not M4.) Wiring hook execution and any seed declaration remains
-  client/runtime integration and issue #33 stays open for it.
+  table assigns its first consumer to the M4 product checker): **implemented
+  (2026-12-27)** — the seed `ui.branding` manifest declares
+  `[OnEntitlementExpire]`, the pure-core dispatch interface and tests exist,
+  and the desktop client has a production runtime consumer
+  (`EntitlementDispatcher` + transition tracker) invoked on `appInfo`
+  evaluation and a startup/60-second monitor. The 2026-12-26 M1 lifecycle
+  decision D7 still covers M1 `OnEnable`/`OnDisable`/`OnPolicyDeny` seed timing
+  only; M1 seed hook declarations remain owned by M2-03.
 - Client integration for M4 acceptance: the desktop and web `appInfo`
   payloads source the product display name, fixed manufacturer, MIT
   copyright/notice and actual identifiers from `AppInfo::base` (or the
@@ -368,20 +393,103 @@ accepted remain open in PRD-rest chapter 20.
   token file and exposes entitlement state plus the default-theme fallback
   reason in `appInfo` and the `ui.branding` settings row; the desktop P-256
   updater enforces brand/profile/channel/key-id and asset trust for embedded
-  white-label build settings (base builds unchanged). The build-time
-  white-label loading path is implemented in section 8. Accepted P8 fixes the
-  distribution method (local tool, manual/offline token files); **still
-  pending implementation**: trusted issuer provisioning, organization/device
-  IDs and white-label identifiers in a shipping configuration source (current
-  desktop inputs are `RETE_ENTITLEMENT_*` environment variables and
-  `RETE_WHITE_LABEL_CONFIG`), applying the branded theme palette under an
-  expired/missing token policy, and per-brand release-workflow jobs (P3
-  desktop-first scope).
+  white-label build settings (base builds unchanged). Accepted P8 fixes the
+  distribution method (local tool, manual/offline token files). The 2026-12-27
+  slice implements the shipping entitlement configuration source (section 8),
+  the branded-palette expiry/missing-token policy (section 8), the white-label
+  web-console build-licence status (`valid`/`branding` instead of
+  `absent`/`default` for white-label plans) and per-brand desktop release jobs
+  (section 9). Actual production trusted issuer keys, organization IDs, brand
+  config files and brand key secrets are external provisioning inputs and are
+  not committed; the base web console still has no local token check wired and
+  emits the base `absent`/`default` status.
 - The app-info screen shows `brandId`/`defaultServer` when the desktop
   white-label build wiring supplies them; base builds emit both as `null`.
-  Base `appInfo` and web console emit `entitlement.state = "absent"` with the
-  default theme and `entitlement_required` until a token check is configured.
+  Base `appInfo` and base web console emit `entitlement.state = "absent"` with
+  the default theme and `entitlement_required` until a token check is
+  configured; white-label builds emit `state = "valid"`, `theme = "branding"`
+  (P2 build licence) and no fallback reason.
 - The committed fixture corpus is limited to `white-label-acme.json` (with
   local fixture assets under `fixtures/assets/brand/`) and the token tests
   generated from fixed seeds; a frozen product-token fixture corpus file
   format remains open (PRD-3 format table note).
+
+## 8. Shipping entitlement configuration and branded palette policy (2026-12-27)
+
+- New adapter module `crates/rete-entitlement/src/entitlement_config.rs` loads
+  one strict shipping JSON document (64 KiB limit, unknown fields rejected at
+  every level):
+  - `schema_version`: must be `1`;
+  - `trusted_issuers`: array of `{key_id, public_key}` entries (32/64 hex);
+    each key ID must equal the SHA-256-derived key ID of its Ed25519 public
+    key and duplicate key IDs are rejected;
+  - `organization_id` / `device_id`: optional 32-hex local identifiers;
+  - `token_file`: optional token path (relative paths resolve against the
+    config file directory; when omitted the client uses
+    `entitlement-token.cbor` next to the config);
+  - `brand_theme`: optional `{light, dark}` palettes using the same
+    `#RRGGBB` validation as the white-label theme.
+- Desktop resolution: `RETE_ENTITLEMENT_CONFIG` selects an explicit config
+  file; otherwise the client looks for `entitlement.json` next to `config.toml`
+  in the app config directory. Individual `RETE_ENTITLEMENT_*` environment
+  variables override the corresponding config fields (explicit `TOKEN_FILE`,
+  `ORG_ID`, `DEVICE_ID`, `ISSUERS`; issuer env replaces the file list). An
+  explicit config path that is missing or invalid fails closed to the default
+  theme with a logged warning. This is repo-side provisioning only: committing
+  or distributing the real issuer public key(s), organization IDs and token
+  files remains an external product/operations input (P8 manual/offline
+  distribution).
+- Branded palette policy (`client/src/lib/branding.ts`, `theme.ts`):
+  - white-label builds (embedded branding, P2 build licence) always apply the
+    embedded palette regardless of a missing/expired token;
+  - base builds apply the shipping-config `brand_theme` (delivered as
+    `appInfo.brandTheme`) only while the product-token verdict is `valid`;
+  - absent/expired verdicts remove every previously applied brand CSS custom
+    property so the default theme palette is restored, without touching the
+    user's light/dark preference, sessions, connections or other modules;
+  - the desktop UI re-reads `appInfo` every 60 seconds so a token expiry or
+    missing-token transition while the app is open updates the palette and the
+    `ui.branding` settings status without reloading;
+  - white-label desktop builds report `valid`/`branding` build-licence status
+    in `appInfo.entitlement`; the web console reports the same status for
+    white-label plans and keeps `absent`/`default` for base builds.
+  - The desktop client reports the shipping-config palette in
+    `appInfo.brandTheme` even when the verdict is absent/expired (so the UI
+    can decide); only the pure client policy chooses whether to apply it.
+    `appInfo` adds the optional `brandTheme` field; `entitlement` remains the
+    three-state verdict/fallback object.
+
+## 9. Per-brand desktop release workflow (2026-12-27)
+
+- `.github/workflows/release.yml` adds registry-driven white-label jobs for
+  the P3 desktop-first scope (Windows/macOS/Linux, profiles `full` and
+  `controller`; mobile later):
+  - `prepare` reads the repository variable `RETE_WHITE_LABEL_BRANDS` (JSON
+    array of config paths or `{config, repository?, root?}` entries), validates
+    the single white-label build settings through
+    `.github/scripts/white-label-release.mjs` (strict schema, P3 profile
+    allowlist, `{stable|prerelease}-{brand}-{profile}` channel and update
+    template) and emits per-platform matrices;
+  - per-brand jobs build the desktop installers with
+    `RETE_WHITE_LABEL_CONFIG`/`RETE_WHITE_LABEL_ROOT` and the brand's update
+    public key variable (`RETE_WHITE_LABEL_UPDATE_PUBLIC_KEY_<BRAND_KEY>`) and
+    collect assets using the rendered template;
+  - the publish job downloads that brand/profile's desktop artifacts, signs a
+    brand-bound `Rete-update.json` with `RETE_WHITE_LABEL_DESKTOP_ONLY=1`
+    (manifest covers the five desktop targets; base manifests are unchanged)
+    using `RETE_WHITE_LABEL_UPDATE_PRIVATE_KEY_<BRAND_KEY>` (P7 secret naming)
+    and uploads assets to the configured release repository/tag.
+  - `<BRAND_KEY>` is the uppercase brand ID with non-alphanumeric characters
+    replaced by `_`. Optional `RETE_WHITE_LABEL_RELEASE_TOKEN` supplies
+    cross-repository publishing credentials; key material stays out of the
+    repository and docs.
+- Open product/ops items recorded here rather than invented: actual brand
+  config files and key material; brand signing key rotation procedure; target
+  release repository/tag/channel layout when multiple brands would share one
+  release (each brand entry can name its own release repository because the
+  updater reads one canonical `Rete-update.json` per release). No hosted
+  issuance/payment/account service is added (P8 deferred).
+- Still open outside this slice: installer icon/NSIS/registry polish,
+  mobile/web white-label branding beyond the existing plan wiring, base web
+  console token check, hosted issuance/account flow and PRD-rest chapter 20
+  product decisions.

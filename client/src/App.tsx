@@ -76,9 +76,21 @@ function Main() {
     }), loadDevices()]).then(([info, cfg]) => {
       if (!live) return;
       store.configureServers(info, cfg);
-      setEntitlementFallback(entitlementView(info));
+      setEntitlementFallback(entitlementView(info), info.brandTheme ?? null);
       setLang(info.lang);
     });
+    // Desktop: refresh the offline product-token verdict periodically so an
+    // expiry/missing-token transition falls back to the default theme and
+    // updates the ui.branding row while the app stays open.
+    const entitlementTimer = api.kind === "desktop"
+      ? setInterval(() => {
+          void api.appInfo().then((info) => {
+            if (!live) return;
+            store.setEntitlement(info);
+            setEntitlementFallback(entitlementView(info), info.brandTheme ?? null);
+          }).catch(() => {});
+        }, 60_000)
+      : null;
     const unServer = observeServer(api);
     // 本机的被控端（桌面版）：主页上的控制码、谁在控制本机，设置里本机的选项
     const unHost = api.host?.onChanged(store.setHost);
@@ -128,6 +140,7 @@ function Main() {
     return () => {
       unVisibility();
       live = false;
+      if (entitlementTimer !== null) clearInterval(entitlementTimer);
       unServer();
       unLang();
       unHost?.();

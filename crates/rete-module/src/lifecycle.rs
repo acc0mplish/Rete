@@ -24,8 +24,8 @@
 //! state change. The M2-03 seed declarations cover the modules with real host
 //! consumers (`terminal`, `session.view-only` and `display.privacy` declare
 //! `OnEnable`/`OnDisable`/`OnPolicyDeny`; `usb.dock` and `system.power`
-//! declare `OnEnable`/`OnDisable`). `OnEntitlementExpire` remains an M4
-//! declaration.
+//! declare `OnEnable`/`OnDisable`). `ui.branding` declares only the M4
+//! `OnEntitlementExpire` hook, which the M4 product checker dispatches.
 
 use crate::manifest::{LifecycleHook, ModuleId, ModuleManifest};
 

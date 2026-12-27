@@ -4780,7 +4780,7 @@ enum ModuleRegistryBindings {
             services: [],
             uiSurfaces: [],
             auditEvents: [],
-            lifecycleHooks: [],
+            lifecycleHooks: [.onEntitlementExpire],
             maxDatagramRatePerSec: nil
         )
     }

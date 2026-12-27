@@ -115,6 +115,13 @@ impl Branding {
         &self.display_name
     }
 
+    /// True when this console was built from a validated white-label plan.
+    /// White-label builds keep their brand without a runtime token check
+    /// (decision P2) and report the build-licence entitlement status.
+    pub fn is_white_label(&self) -> bool {
+        self.brand_id.is_some()
+    }
+
     /// Default relay server from the plan or the base build identity.
     pub fn default_server(&self) -> Option<&str> {
         self.default_server.as_deref()
@@ -228,6 +235,7 @@ mod tests {
         let info = branding.app_info("0.5.7");
         assert_eq!(info.product_name, "Rete");
         assert_eq!(info.brand_id, None);
+        assert!(!branding.is_white_label());
         assert_eq!(info.default_server.as_deref(), Some("127.0.0.1:4433"));
         assert_eq!(branding.product_name(), "Rete");
         assert_eq!(branding.console_name(), "Rete Web");
@@ -324,6 +332,7 @@ mod tests {
         assert_eq!(info.service_identifier, "Acme_Remote_Service");
         assert_eq!(info.virtual_device_identifier, "acme_remote_display");
         assert_eq!(info.brand_id.as_deref(), Some("acme"));
+        assert!(branding.is_white_label());
         assert_eq!(
             info.default_server.as_deref(),
             Some("relay.acme.example:4433")

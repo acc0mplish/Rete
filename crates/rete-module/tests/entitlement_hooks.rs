@@ -142,7 +142,7 @@ fn dispatch_never_cuts_sessions_connections_or_other_modules() {
 }
 
 #[test]
-fn frozen_seed_manifests_currently_declare_no_entitlement_expire_hook() {
+fn ui_branding_seed_declares_entitlement_expire_hook_for_expired_verdicts() {
     let seeds = seed_manifests();
     assert_eq!(seeds.len(), 61);
     let ui_branding = seeds
@@ -154,22 +154,33 @@ fn frozen_seed_manifests_currently_declare_no_entitlement_expire_hook() {
         Some(GrantId::ui_branding()),
         "ui.branding declares the product entitlement"
     );
-    assert!(
-        ui_branding.lifecycle_hooks.is_empty(),
-        "M0-frozen seed declares no lifecycle hooks yet"
+    assert_eq!(
+        ui_branding.lifecycle_hooks,
+        vec![LifecycleHook::OnEntitlementExpire],
+        "ui.branding seed declares the M4 OnEntitlementExpire hook"
     );
     for manifest in &seeds {
-        assert!(
-            !manifest
-                .lifecycle_hooks
-                .contains(&LifecycleHook::OnEntitlementExpire)
-        );
+        if manifest.id.as_str() != "ui.branding" {
+            assert!(
+                !manifest
+                    .lifecycle_hooks
+                    .contains(&LifecycleHook::OnEntitlementExpire),
+                "only ui.branding declares OnEntitlementExpire, got {}",
+                manifest.id
+            );
+        }
     }
 
     let token = signed_token(900, 1_000);
     let expired = verdict(&token, 1_001);
     let dispatch = dispatch_entitlement_expire(&expired, &seeds);
-    assert!(dispatch.is_empty());
+    assert_eq!(
+        dispatch.invocations,
+        vec![HookInvocation {
+            module: rete_module::manifest::ModuleId::new("ui.branding"),
+            hook: LifecycleHook::OnEntitlementExpire,
+        }]
+    );
     assert_eq!(
         dispatch.effect,
         EntitlementEffect {
@@ -178,5 +189,18 @@ fn frozen_seed_manifests_currently_declare_no_entitlement_expire_hook() {
             cuts_connection: false,
             cuts_other_modules: false,
         }
+    );
+
+    // Valid and absent verdicts still emit no expiry hook over the seed corpus.
+    let valid_token = signed_token(900, 1_100);
+    assert!(
+        dispatch_entitlement_expire(&verdict(&valid_token, 1_000), &seeds).is_empty()
+    );
+    assert!(
+        dispatch_entitlement_expire(
+            &EntitlementVerdict::Absent(rete_module::entitlement::AbsentReason::NoToken),
+            &seeds
+        )
+        .is_empty()
     );
 }

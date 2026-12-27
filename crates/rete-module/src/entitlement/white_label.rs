@@ -188,6 +188,15 @@ pub struct ThemePalette {
     pub danger: String,
 }
 
+impl ThemeBundle {
+    /// Validates both light and dark palettes under `prefix` (for example
+    /// `theme` or `brand_theme`), returning the dotted field path on failure.
+    pub fn validate_with_prefix(&self, prefix: &str) -> Result<(), WhiteLabelError> {
+        validate_palette(&format!("{prefix}.light"), &self.light)?;
+        validate_palette(&format!("{prefix}.dark"), &self.dark)
+    }
+}
+
 impl ThemePalette {
     fn entries(&self) -> [(&'static str, &str); 6] {
         [
@@ -517,8 +526,7 @@ fn validate_asset_path(field: &str, value: &str) -> Result<(), WhiteLabelError> 
 }
 
 fn validate_theme(theme: &ThemeBundle) -> Result<(), WhiteLabelError> {
-    validate_palette("theme.light", &theme.light)?;
-    validate_palette("theme.dark", &theme.dark)
+    theme.validate_with_prefix("theme")
 }
 
 fn validate_palette(prefix: &str, palette: &ThemePalette) -> Result<(), WhiteLabelError> {

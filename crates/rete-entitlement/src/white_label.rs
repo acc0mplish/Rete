@@ -178,7 +178,7 @@ pub fn load_local_asset(
     )
 }
 
-fn read_bounded_regular_file(
+pub(crate) fn read_bounded_regular_file(
     path: &Path,
     max_bytes: u64,
     too_large: fn() -> WhiteLabelLoadError,

@@ -22,7 +22,15 @@ import {
   WHITE_LABEL_CONFIG_ENV,
   WHITE_LABEL_PLAN_ENV,
 } from "../scripts/white-label.mjs";
-import { brandDisplayName, branding, brandIconSrc, brandThemeCssVars } from "../src/lib/branding.ts";
+import {
+  BRAND_THEME_CSS_PROPS,
+  applyBrandThemePalette,
+  brandDisplayName,
+  branding,
+  brandIconSrc,
+  brandThemeCssVars,
+  resolveBrandThemePalette,
+} from "../src/lib/branding.ts";
 import { appInfoView, FALLBACK_PRODUCT_NAME } from "../src/lib/app-info.ts";
 
 const plan = {
@@ -446,4 +454,72 @@ test("generateWhiteLabel invokes the Rust loader and reads the emitted plan", ()
   } finally {
     rmSync(clientDir, { recursive: true, force: true });
   }
+});
+
+test("brand palette policy applies white-label build licence regardless of token state", () => {
+  const injected = {
+    brandId: "acme",
+    profile: "full",
+    displayName: "Acme Remote",
+    iconAsset: "assets/brand/acme-icon.png",
+    logoAsset: null,
+    iconSrc: null,
+    logoSrc: null,
+    theme: plan.theme,
+    bundleId: "com.acme.remote",
+    applicationId: "com.acme.remote.android",
+    dataPath: "acme_remote",
+    serviceIdentifier: "Acme_Remote_Service",
+    virtualDeviceIdentifier: "acme_remote_display",
+    defaultServer: "relay.acme.example:4433",
+    updateChannel: "stable-acme-full",
+    updateAssetName: plan.updateAssetName,
+    updateSigningKeyId: plan.updateSigningKeyId,
+  };
+  for (const entitlementState of ["valid", "absent", "expired"] as const) {
+    const resolved = resolveBrandThemePalette({
+      injected,
+      appBrandTheme: null,
+      entitlementState,
+    });
+    assert.equal(resolved?.source, "white-label");
+    assert.equal(resolved?.theme.dark.accent, "#88aaff");
+  }
+});
+
+test("base build palette applies only while the product token is valid", () => {
+  assert.equal(
+    resolveBrandThemePalette({ injected: null, appBrandTheme: null, entitlementState: "valid" }),
+    null,
+  );
+  assert.equal(
+    resolveBrandThemePalette({ injected: null, appBrandTheme: plan.theme, entitlementState: "valid" })?.source,
+    "entitlement",
+  );
+  for (const entitlementState of ["absent", "expired"] as const) {
+    assert.equal(
+      resolveBrandThemePalette({ injected: null, appBrandTheme: plan.theme, entitlementState }),
+      null,
+    );
+  }
+});
+
+test("applying and clearing the brand palette sets and removes every brand CSS variable", () => {
+  const properties = new Map<string, string>();
+  const target = {
+    style: {
+      setProperty(name: string, value: string) {
+        properties.set(name, value);
+      },
+      removeProperty(name: string) {
+        properties.delete(name);
+      },
+    },
+  };
+  applyBrandThemePalette(target, plan.theme, "dark");
+  assert.equal(properties.get("--primary"), "#88aaff");
+  assert.equal(properties.get("--bg"), "#101418");
+  for (const name of BRAND_THEME_CSS_PROPS) assert.ok(properties.has(name), name);
+  applyBrandThemePalette(target, null, "dark");
+  assert.equal(properties.size, 0);
 });

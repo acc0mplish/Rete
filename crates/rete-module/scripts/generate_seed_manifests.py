@@ -176,13 +176,15 @@ MAX_DATAGRAM_RATE_PER_SEC = {
 # * terminal, session.view-only, display.privacy have runtime enable/disable
 #   toggles and policy deny handling;
 # * usb.dock and system.power have runtime enable/disable toggles.
-# `OnEntitlementExpire` remains an M4 declaration and is not seeded here.
+# M4 #33: the ui.branding seed declares the OnEntitlementExpire lifecycle hook
+# for the M4 product checker (PRD-1 section 7 consumer table, PRD-3 section 10).
 LIFECYCLE_HOOKS = {
     "terminal": ["OnEnable", "OnDisable", "OnPolicyDeny"],
     "session.view-only": ["OnEnable", "OnDisable", "OnPolicyDeny"],
     "display.privacy": ["OnEnable", "OnDisable", "OnPolicyDeny"],
     "usb.dock": ["OnEnable", "OnDisable"],
     "system.power": ["OnEnable", "OnDisable"],
+    "ui.branding": ["OnEntitlementExpire"],
 }
 
 # M2-03 shared_data consumers (PRD-1 section 7 consumer table). M1 pairing
@@ -1093,7 +1095,7 @@ def build_seeds() -> tuple[list[dict], dict]:
                 "services": [],
                 "ui_surfaces": [],
                 "audit_events": [],
-                "lifecycle_hooks": LIFECYCLE_HOOKS.get(module_id, []),
+                "lifecycle_hooks": list(LIFECYCLE_HOOKS.get(module_id, [])),
                 "max_datagram_rate_per_sec": MAX_DATAGRAM_RATE_PER_SEC.get(
                     module_id
                 ),
@@ -1641,8 +1643,8 @@ FIELD_SOURCES = [
     (
         "lifecycle_hooks",
         "value source + E-03 default",
-        "PRD-1 section 7 consumer table; M2-03 decision D7",
-        "Real M1 consumers declare OnEnable/OnDisable/OnPolicyDeny (terminal, session.view-only, display.privacy) or OnEnable/OnDisable (usb.dock, system.power); all other seeds keep the empty E-03 default. OnEntitlementExpire remains M4.",
+        "PRD-1 section 7 consumer table; M2-03 decision D7; PRD-3 section 10",
+        "Real M1 consumers declare OnEnable/OnDisable/OnPolicyDeny (terminal, session.view-only, display.privacy) or OnEnable/OnDisable (usb.dock, system.power); ui.branding declares [OnEntitlementExpire] for the M4 product checker; all other seeds keep the empty E-03 default.",
     ),
     (
         "max_datagram_rate_per_sec",
@@ -1977,6 +1979,12 @@ def rs_strings(values: list[str]) -> str:
     return "vec![" + ", ".join(f"{rs_str(value)}.to_owned()" for value in values) + "]"
 
 
+def rs_lifecycle_hooks(values: list[str]) -> str:
+    if not values:
+        return "Vec::new()"
+    return "vec![" + ", ".join(f"LifecycleHook::{value}" for value in values) + "]"
+
+
 def rs_roles(values: list[str]) -> str:
     if not values:
         return "Vec::new()"
@@ -2219,12 +2227,6 @@ def rs_shared_data(values: list[str]) -> str:
     return "vec![" + ", ".join(
         f"SharedDataId::new({rs_str(value)})" for value in values
     ) + "]"
-
-
-def rs_lifecycle_hooks(values: list[str]) -> str:
-    if not values:
-        return "Vec::new()"
-    return "vec![" + ", ".join(f"LifecycleHook::{value}" for value in values) + "]"
 
 
 def rs_assets(values: list[dict]) -> str:

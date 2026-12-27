@@ -4285,7 +4285,7 @@ export const REGISTRY: readonly ModuleManifest[] = [
     services: [],
     uiSurfaces: [],
     auditEvents: [],
-    lifecycleHooks: [],
+    lifecycleHooks: ["OnEntitlementExpire"],
     maxDatagramRatePerSec: null,
   },
 ];

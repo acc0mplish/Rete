@@ -108,19 +108,37 @@ fn app_info_json(
         "virtualDeviceIdentifier": base.virtual_device_identifier,
         "brandId": base.brand_id,
         "defaultServer": base.default_server,
+        "brandTheme": null,
         "updateChannel": branding.update_channel(),
         "updateAssetName": branding.update_asset_name(),
         "updateSigningKeyId": branding.update_signing_key_id(),
-        "entitlement": base_entitlement_json(),
+        "entitlement": entitlement_json(branding.is_white_label()),
         "server": server,
         "pinned": pinned,
         "hostname": hostname,
     })
 }
 
-/// Base web-console entitlement status: no local token check is wired, so the
-/// default theme applies with `entitlement_required` and nothing is cut.
-fn base_entitlement_json() -> serde_json::Value {
+/// Web-console entitlement status.
+///
+/// White-label builds have no runtime token check (decision P2) and report the
+/// build-licence `valid`/`branding` status. Base web consoles have no local
+/// token check wired yet, so the default theme applies with
+/// `entitlement_required`; nothing is cut in either case.
+fn entitlement_json(white_label: bool) -> serde_json::Value {
+    if white_label {
+        let fallback = resolve_theme_fallback(EntitlementState::Valid);
+        return json!({
+            "state": "valid",
+            "theme": "branding",
+            "fallbackReason": serde_json::Value::Null,
+            "absentReason": serde_json::Value::Null,
+            "defaultTheme": fallback.effect.default_theme,
+            "cutsSession": fallback.effect.cuts_session,
+            "cutsConnection": fallback.effect.cuts_connection,
+            "cutsOtherModules": fallback.effect.cuts_other_modules,
+        });
+    }
     let fallback = resolve_theme_fallback(EntitlementState::Absent);
     json!({
         "state": "absent",
@@ -251,6 +269,7 @@ mod tests {
         assert_eq!(info["updateChannel"], "stable");
         assert_eq!(info["updateAssetName"], "Rete_{version}_{profile}_{target}");
         assert!(info["updateSigningKeyId"].is_null());
+        assert!(info["brandTheme"].is_null());
         assert_eq!(info["entitlement"]["state"], "absent");
         assert_eq!(info["entitlement"]["theme"], "default");
         assert_eq!(
@@ -308,5 +327,15 @@ mod tests {
         );
         assert_eq!(info["manufacturer"], "sqlpxc");
         assert_eq!(info["hostname"], "Acme Remote Web");
+        assert!(info["brandTheme"].is_null());
+        // White-label web console build licence (P2): valid branding, no cuts.
+        assert_eq!(info["entitlement"]["state"], "valid");
+        assert_eq!(info["entitlement"]["theme"], "branding");
+        assert!(info["entitlement"]["fallbackReason"].is_null());
+        assert!(info["entitlement"]["absentReason"].is_null());
+        assert_eq!(info["entitlement"]["defaultTheme"], false);
+        assert_eq!(info["entitlement"]["cutsSession"], false);
+        assert_eq!(info["entitlement"]["cutsConnection"], false);
+        assert_eq!(info["entitlement"]["cutsOtherModules"], false);
     }
 }

@@ -160,7 +160,7 @@ fn lifecycle_dispatch_keeps_core_session_connection_and_other_modules() {
 }
 
 #[test]
-fn seed_manifests_declare_m1_hooks_only_for_real_consumers() {
+fn seed_manifests_declare_m1_hooks_for_real_consumers_and_m4_expiry_hook() {
     let seeds = seed_manifests();
     assert_eq!(seeds.len(), 61);
     let expected: [(&str, &[LifecycleHook]); 5] = [
@@ -199,24 +199,30 @@ fn seed_manifests_declare_m1_hooks_only_for_real_consumers() {
     ];
 
     for manifest in &seeds {
-        let hooks = expected
-            .iter()
-            .find(|(id, _)| *id == manifest.id.as_str())
-            .map(|(_, hooks)| *hooks)
-            .unwrap_or(&[]);
+        let hooks = if manifest.id.as_str() == "ui.branding" {
+            vec![LifecycleHook::OnEntitlementExpire]
+        } else {
+            expected
+                .iter()
+                .find(|(id, _)| *id == manifest.id.as_str())
+                .map(|(_, hooks)| hooks.to_vec())
+                .unwrap_or_default()
+        };
         assert_eq!(
             manifest.lifecycle_hooks,
-            hooks.to_vec(),
-            "{} lifecycle_hooks differ from the M2-03 consumer declarations",
+            hooks,
+            "{} lifecycle_hooks differ from the M2-03/M4 seed declarations",
             manifest.id
         );
-        assert!(
-            !manifest
-                .lifecycle_hooks
-                .contains(&LifecycleHook::OnEntitlementExpire),
-            "M4 OnEntitlementExpire remains a separate M4 declaration"
-        );
     }
+    assert_eq!(
+        seeds
+            .iter()
+            .find(|manifest| manifest.id.as_str() == "ui.branding")
+            .expect("ui.branding seed")
+            .lifecycle_hooks,
+        vec![LifecycleHook::OnEntitlementExpire]
+    );
 
     for module in ["terminal", "session.view-only", "display.privacy"] {
         for kind in [

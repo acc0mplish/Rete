@@ -16,6 +16,7 @@ import type { MediaView, ViewOutput } from "./console";
 import type { LocalFiles } from "./files";
 import type { Lang } from "./i18n";
 import type { ThemePref } from "./theme";
+import type { BrandTheme } from "./branding.ts";
 import type { VisibilityWindow } from "./visibility";
 import type { Wallpaper } from "./wallpaper";
 
@@ -205,6 +206,8 @@ export interface AppInfo {
   brandId: string | null;
   /** White-label default server; null for the base product */
   defaultServer: string | null;
+  /** Optional branded palette from the shipping entitlement config (base builds). */
+  brandTheme?: BrandTheme | null;
   /** Optional offline ui.branding entitlement state; missing payloads use base default-theme fallback. */
   entitlement?: AppEntitlement | null;
   /** 中转服务器地址 */

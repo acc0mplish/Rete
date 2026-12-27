@@ -6156,7 +6156,9 @@
       "services": [],
       "ui_surfaces": [],
       "audit_events": [],
-      "lifecycle_hooks": [],
+      "lifecycle_hooks": [
+        "OnEntitlementExpire"
+      ],
       "max_datagram_rate_per_sec": null
     }
   ]

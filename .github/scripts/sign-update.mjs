@@ -22,6 +22,8 @@ const platforms = [
   "windows-x64-setup.exe", "macos-arm64.dmg", "macos-x64.dmg",
   "linux-x64.deb", "linux-arm64.deb", "android.apk",
 ];
+// P3 white-label desktop release scope: Windows/macOS/Linux first (mobile later).
+export const DESKTOP_PLATFORMS = Object.freeze(platforms.filter((p) => p !== "android.apk"));
 
 // Signed manifest contract (M2 decisions D6/appendix E): canonical Rete names only.
 export const PRIMARY_MANIFEST_NAME = "Rete-update.json";
@@ -176,12 +178,13 @@ export function brandOptions(config, base64Spki) {
 
 export function manifest(
   repo, version, privateKey, readAsset, brand = undefined, baseProfile = "full",
+  platformList = platforms,
 ) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^\d+\.\d+\.\d+(-rc\.\d+)?$/.test(version)) {
     throw new Error("Invalid update repository or version");
   }
   const assets = {};
-  for (const platform of platforms) {
+  for (const platform of platformList) {
     if (brand) {
       const name = renderAssetName(brand.asset_template, {
         brand: brand.brand_id, profile: brand.profile, version, target: platform,
@@ -213,8 +216,11 @@ export function manifest(
 }
 
 // Builds the canonical Rete update manifest.
-export function manifestDocument(repo, version, privateKey, readAsset, brand = undefined, baseProfile = "full") {
-  const document = manifest(repo, version, privateKey, readAsset, brand, baseProfile);
+export function manifestDocument(
+  repo, version, privateKey, readAsset, brand = undefined, baseProfile = "full",
+  platformList = platforms,
+) {
+  const document = manifest(repo, version, privateKey, readAsset, brand, baseProfile, platformList);
   return { filename: PRIMARY_MANIFEST_NAME, ...document };
 }
 
@@ -271,10 +277,15 @@ function main() {
   const brand = whiteLabelConfig
     ? brandOptions(JSON.parse(readFileSync(whiteLabelConfig, "utf8")), pub)
     : undefined;
+  // White-label desktop release jobs set this flag (P3 desktop-first scope) so
+  // the brand manifest covers the desktop installers that were built; base
+  // manifests and full white-label signing keep the complete platform list.
+  const desktopOnly = brand && Boolean(resolveEnvValue(env, "RETE_WHITE_LABEL_DESKTOP_ONLY"));
   const document = manifestDocument(
     repo, VERSION, key,
     (name) => readFileSync(join(path, name)),
     brand, brand ? brand.profile : baseProfile,
+    desktopOnly ? DESKTOP_PLATFORMS : platforms,
   );
   writeManifest(path, document);
 }

@@ -18,6 +18,16 @@
 #   Variable: RETE_UPDATE_PUBLIC_KEY    P-256 公钥（SPKI，Base64）
 #   Secret:   RETE_UPDATE_PRIVATE_KEY   对应的私钥（PEM，只给 Publish 的签名步骤）
 #   Secrets（可选，Android 发布签名；不配置时用一次性的调试密钥签名，装不上覆盖旧版本）：
+#   White-label per-brand desktop releases (M4 #33, P3 desktop-first scope):
+#   Variable: RETE_WHITE_LABEL_BRANDS         JSON array of brand config entries, e.g.
+#                                              ["brands/acme/white-label.json"] or
+#                                              [{"config":"brands/acme/white-label.json","repository":"owner/acme-releases"}]
+#   Variable: RETE_WHITE_LABEL_UPDATE_PUBLIC_KEY_<BRAND_KEY>   brand P-256 public key (SPKI Base64)
+#   Secret:   RETE_WHITE_LABEL_UPDATE_PRIVATE_KEY_<BRAND_KEY>  brand P-256 private key (PEM)
+#   Secret:   RETE_WHITE_LABEL_RELEASE_TOKEN  optional token for a different release repository
+#   <BRAND_KEY> is brand_id uppercased with non-alphanumeric characters replaced by `_`.
+#   Each brand/profile builds desktop Windows/macOS/Linux artifacts (full/controller only)
+#   and publishes its signed Rete-update.json to its configured release repository.
 #                      RETE_ANDROID_KEYSTORE_BASE64    keystore 文件的 base64（base64 -w0 release.jks）
 #                      RETE_ANDROID_KEYSTORE_PASSWORD  keystore 密码
 #                      RETE_ANDROID_KEY_ALIAS          密钥别名
@@ -112,13 +122,24 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
       registry: ${{ steps.meta.outputs.registry }}
+      has_white_label_brands: ${{ steps.white_label.outputs.has_white_label_brands }}
+      white_label_windows: ${{ steps.white_label.outputs.white_label_windows }}
+      white_label_linux: ${{ steps.white_label.outputs.white_label_linux }}
+      white_label_macos: ${{ steps.white_label.outputs.white_label_macos }}
+      white_label_publish: ${{ steps.white_label.outputs.white_label_publish }}
     steps:
       - uses: actions/checkout@v6
 
       - name: Check update public key
         run: |
           node .github/scripts/sign-update.mjs check
-          node --test .github/scripts/sign-update.test.mjs
+          node --test .github/scripts/sign-update.test.mjs .github/scripts/white-label-release.test.mjs
+
+      - name: Prepare white-label brand matrices
+        id: white_label
+        env:
+          RETE_WHITE_LABEL_BRANDS: ${{ vars.RETE_WHITE_LABEL_BRANDS }}
+        run: node .github/scripts/white-label-release.mjs prepare --out "$GITHUB_OUTPUT"
 
       - name: Parse tag, check variables
         id: meta
@@ -369,6 +390,184 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: macos-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  # ───────────── White-label desktop builds (M4 #33, P3 desktop-first: full/controller) ─────────────
+
+  white-label-windows:
+    name: White-label Windows ${{ matrix.brand }} (${{ matrix.profile }})
+    needs: prepare
+    if: needs.prepare.outputs.has_white_label_brands == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.white_label_windows) }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      RETE_PROFILE: ${{ matrix.profile }}
+      RETE_BUILD_PROFILE: ${{ matrix.profile }}
+      RETE_WHITE_LABEL_CONFIG: ${{ matrix.config }}
+      RETE_WHITE_LABEL_ROOT: ${{ matrix.root }}
+      RETE_UPDATE_REPO: ${{ matrix.repository || vars.RETE_UPDATE_REPO || github.repository }}
+      RETE_UPDATE_PUBLIC_KEY: ${{ vars[format('RETE_WHITE_LABEL_UPDATE_PUBLIC_KEY_{0}', matrix.brand_key)] }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install NASM
+        run: |
+          if choco install nasm -y --no-progress; then
+            echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          else
+            echo "::warning::NASM is unavailable: OpenH264 and libaom are built without assembly"
+          fi
+
+      - name: Set version
+        run: node .github/scripts/set-version.mjs "$VERSION"
+
+      - name: Build
+        working-directory: client
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/white-label-tauri.mjs build
+
+      - name: Collect
+        run: |
+          name="$(node .github/scripts/white-label-release.mjs asset-name --config "$RETE_WHITE_LABEL_CONFIG" --version "$VERSION" --target "${{ matrix.target }}")"
+          mkdir -p dist
+          cp client/src-tauri/target/release/bundle/nsis/*-setup.exe "dist/$name"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: white-label-${{ matrix.brand }}-${{ matrix.profile }}-windows-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  white-label-linux:
+    name: White-label Linux ${{ matrix.brand }} (${{ matrix.profile }}) ${{ matrix.arch }}
+    needs: prepare
+    if: needs.prepare.outputs.has_white_label_brands == 'true'
+    runs-on: ${{ matrix.runner }}
+    container: debian:bookworm
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.white_label_linux) }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      DEBIAN_FRONTEND: noninteractive
+      RETE_PROFILE: ${{ matrix.profile }}
+      RETE_BUILD_PROFILE: ${{ matrix.profile }}
+      RETE_WHITE_LABEL_CONFIG: ${{ matrix.config }}
+      RETE_WHITE_LABEL_ROOT: ${{ matrix.root }}
+      RETE_UPDATE_REPO: ${{ matrix.repository || vars.RETE_UPDATE_REPO || github.repository }}
+      RETE_UPDATE_PUBLIC_KEY: ${{ vars[format('RETE_WHITE_LABEL_UPDATE_PUBLIC_KEY_{0}', matrix.brand_key)] }}
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git file build-essential cmake pkg-config nasm \
+            libssl-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libxkbcommon-dev libpulse-dev libpipewire-0.3-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Set version
+        run: node .github/scripts/set-version.mjs "$VERSION"
+
+      - name: Build
+        working-directory: client
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/white-label-tauri.mjs build
+
+      - name: Collect
+        run: |
+          name="$(node .github/scripts/white-label-release.mjs asset-name --config "$RETE_WHITE_LABEL_CONFIG" --version "$VERSION" --target "${{ matrix.target }}")"
+          mkdir -p dist
+          cp client/src-tauri/target/release/bundle/deb/*.deb "dist/$name"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: white-label-${{ matrix.brand }}-${{ matrix.profile }}-linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  white-label-macos:
+    name: White-label macOS ${{ matrix.brand }} (${{ matrix.profile }}) ${{ matrix.arch }}
+    needs: prepare
+    if: needs.prepare.outputs.has_white_label_brands == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.white_label_macos) }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      RETE_PROFILE: ${{ matrix.profile }}
+      RETE_BUILD_PROFILE: ${{ matrix.profile }}
+      RETE_WHITE_LABEL_CONFIG: ${{ matrix.config }}
+      RETE_WHITE_LABEL_ROOT: ${{ matrix.root }}
+      RETE_UPDATE_REPO: ${{ matrix.repository || vars.RETE_UPDATE_REPO || github.repository }}
+      RETE_UPDATE_PUBLIC_KEY: ${{ vars[format('RETE_WHITE_LABEL_UPDATE_PUBLIC_KEY_{0}', matrix.brand_key)] }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
+          xcodebuild -version
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.tauri_target }}
+
+      - name: Set version
+        run: node .github/scripts/set-version.mjs "$VERSION"
+
+      - name: Build
+        working-directory: client
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/white-label-tauri.mjs build --target ${{ matrix.tauri_target }}
+
+      - name: Collect
+        run: |
+          name="$(node .github/scripts/white-label-release.mjs asset-name --config "$RETE_WHITE_LABEL_CONFIG" --version "$VERSION" --target "${{ matrix.target }}")"
+          mkdir -p dist
+          cp client/src-tauri/target/${{ matrix.tauri_target }}/release/bundle/dmg/*.dmg "dist/$name"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: white-label-${{ matrix.brand }}-${{ matrix.profile }}-macos-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
 
@@ -841,3 +1040,62 @@ jobs:
           gh release upload "$TAG" dist/* --clobber
           if [ "$PRERELEASE" = true ]; then latest=false; else latest=true; fi
           gh release edit "$TAG" --draft=false --prerelease="$PRERELEASE" --latest="$latest"
+
+  white-label-release:
+    name: Publish white-label ${{ matrix.brand }} (${{ matrix.profile }})
+    needs: [prepare, white-label-windows, white-label-linux, white-label-macos, release]
+    if: needs.prepare.outputs.has_white_label_brands == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.white_label_publish) }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ github.ref_name }}
+      PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+      RETE_PROFILE: ${{ matrix.profile }}
+      RETE_BUILD_PROFILE: ${{ matrix.profile }}
+      RETE_WHITE_LABEL_CONFIG: ${{ matrix.config }}
+      RETE_WHITE_LABEL_DESKTOP_ONLY: "1"
+      RETE_UPDATE_REPO: ${{ matrix.repository || vars.RETE_UPDATE_REPO || github.repository }}
+      RETE_UPDATE_PUBLIC_KEY: ${{ vars[format('RETE_WHITE_LABEL_UPDATE_PUBLIC_KEY_{0}', matrix.brand_key)] }}
+      RETE_UPDATE_PRIVATE_KEY: ${{ secrets[format('RETE_WHITE_LABEL_UPDATE_PRIVATE_KEY_{0}', matrix.brand_key)] }}
+      RETE_WHITE_LABEL_RELEASE_TOKEN: ${{ secrets.RETE_WHITE_LABEL_RELEASE_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: white-label-${{ matrix.brand }}-${{ matrix.profile }}-*
+          merge-multiple: true
+
+      # Writes the brand-bound Rete-update.json (rete-update-v1) from the
+      # single white-label build setting and the brand's P-256 key.
+      - name: Sign white-label update manifest
+        run: node .github/scripts/sign-update.mjs sign dist
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish brand release assets
+        run: |
+          token="${RETE_WHITE_LABEL_RELEASE_TOKEN:-$GITHUB_TOKEN}"
+          if ! GH_REPO="$RETE_UPDATE_REPO" GH_TOKEN="$token" gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::error::Release $TAG was not found in $RETE_UPDATE_REPO; push/create the tag and release there first"
+            exit 1
+          fi
+          GH_REPO="$RETE_UPDATE_REPO" GH_TOKEN="$token" gh release upload "$TAG" dist/* --clobber

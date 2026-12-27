@@ -29,21 +29,29 @@
 //! remains open and must not be hard-coded here.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rete_entitlement::hex;
 use rete_entitlement::token_file::verify_token_file;
+use rete_entitlement::{ENTITLEMENT_CONFIG_FILENAME, hex, load_entitlement_config};
 use rete_module::decision::EntitlementState;
 use rete_module::entitlement::{
-    AbsentReason, EntitlementVerdict, EntitlementVerifyContext, ThemeFallback, ThemeSelection,
-    TrustedIssuer, resolve_theme_fallback,
+    AbsentReason, EntitlementHookDispatch, EntitlementVerdict, EntitlementVerifyContext,
+    HookInvocation, ThemeBundle, ThemeFallback, ThemePalette, ThemeSelection, TrustedIssuer,
+    dispatch_entitlement_expire, resolve_theme_fallback,
 };
 use rete_module::identity::{DeviceId, KeyId, OrgId, PublicKey};
+use rete_module::manifest::ModuleManifest;
+#[cfg(not(feature = "test-no-terminal"))]
+use rete_module::manifest::seeds::seed_manifests;
 use rete_module::reason::ReasonCode;
 use serde::Serialize;
-use tracing::warn;
+use tracing::{info, warn};
 
+/// Environment input: optional path to a shipping entitlement JSON config.
+pub const ENV_CONFIG_FILE: &str = "RETE_ENTITLEMENT_CONFIG";
 /// Environment input: optional path to a raw canonical CBOR token file.
 pub const ENV_TOKEN_FILE: &str = "RETE_ENTITLEMENT_TOKEN_FILE";
 /// Environment input: optional 32-hex-character local organization ID.
@@ -82,14 +90,30 @@ pub struct EntitlementConfig {
     pub device_id: Option<DeviceId>,
     /// Trusted issuer entries (key ID and Ed25519 public key).
     pub trusted_issuers: Vec<TrustedIssuer>,
+    /// Optional branded palette unlocked only by a valid product token.
+    pub brand_theme: Option<ThemeBundle>,
 }
 
 impl EntitlementConfig {
-    /// Builds a configuration from an explicit key lookup.
+    /// Builds a configuration from an explicit key lookup (environment only).
     ///
     /// Empty and whitespace-only values are treated as absent. Malformed
-    /// identifiers or issuer entries are reported as configuration errors.
+    /// identifiers, issuer entries or config files are reported as
+    /// configuration errors.
     pub fn from_lookup<F>(lookup: F) -> Result<Self, ConfigError>
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        Self::from_lookup_with_default(lookup, None)
+    }
+
+    /// Builds a configuration from the environment lookup plus an optional
+    /// shipping configuration file used when `RETE_ENTITLEMENT_CONFIG` is not
+    /// set. Explicit `RETE_ENTITLEMENT_*` values override the file fields.
+    pub fn from_lookup_with_default<F>(
+        lookup: F,
+        default_config_file: Option<&Path>,
+    ) -> Result<Self, ConfigError>
     where
         F: Fn(&str) -> Option<String>,
     {
@@ -99,41 +123,76 @@ impl EntitlementConfig {
                 .filter(|trimmed| !trimmed.is_empty())
         };
 
-        let token_file = value(ENV_TOKEN_FILE).map(PathBuf::from);
-        let org_id = match value(ENV_ORG_ID) {
-            Some(raw) => Some(OrgId::from_bytes(
-                hex::decode_fixed::<16>(&raw).ok_or_else(|| {
-                    ConfigError::new(format!("{ENV_ORG_ID} must be 32 hex characters"))
-                })?,
-            )),
-            None => None,
+        let explicit_config = value(ENV_CONFIG_FILE).map(PathBuf::from);
+        let config_path = match explicit_config.as_deref() {
+            Some(path) => Some(path.to_path_buf()),
+            None => default_config_file
+                .filter(|path| path.exists())
+                .map(Path::to_path_buf),
         };
-        let device_id = match value(ENV_DEVICE_ID) {
-            Some(raw) => Some(DeviceId::from_bytes(
+        let mut token_file = None;
+        let mut org_id = None;
+        let mut device_id = None;
+        let mut trusted_issuers = Vec::new();
+        let mut brand_theme = None;
+        if let Some(path) = config_path.as_deref() {
+            let file = load_entitlement_config(path)
+                .map_err(|error| ConfigError::new(format!("{}: {error}", path.display())))?;
+            let config_dir = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            token_file = Some(file.resolve_token_file(config_dir));
+            org_id = file.organization_id;
+            device_id = file.device_id;
+            trusted_issuers = file.trusted_issuers;
+            brand_theme = file.brand_theme;
+        }
+
+        if let Some(raw) = value(ENV_TOKEN_FILE) {
+            token_file = Some(PathBuf::from(raw));
+        }
+        if let Some(raw) = value(ENV_ORG_ID) {
+            org_id = Some(OrgId::from_bytes(hex::decode_fixed::<16>(&raw).ok_or_else(
+                || ConfigError::new(format!("{ENV_ORG_ID} must be 32 hex characters")),
+            )?));
+        }
+        if let Some(raw) = value(ENV_DEVICE_ID) {
+            device_id = Some(DeviceId::from_bytes(
                 hex::decode_fixed::<16>(&raw).ok_or_else(|| {
                     ConfigError::new(format!("{ENV_DEVICE_ID} must be 32 hex characters"))
                 })?,
-            )),
-            None => None,
-        };
-        let trusted_issuers = match value(ENV_ISSUERS) {
-            Some(raw) => parse_trusted_issuers(&raw)?,
-            None => Vec::new(),
-        };
+            ));
+        }
+        if let Some(raw) = value(ENV_ISSUERS) {
+            trusted_issuers = parse_trusted_issuers(&raw)?;
+        }
         Ok(Self {
             token_file,
             org_id,
             device_id,
             trusted_issuers,
+            brand_theme,
         })
     }
 
     /// Reads the documented configuration inputs from the process environment.
     pub fn from_env() -> Result<Self, ConfigError> {
-        Self::from_lookup(|key| {
-            let suffix = key.strip_prefix("RETE_").unwrap_or(key);
-            crate::env_compat::var(suffix).ok()
-        })
+        Self::from_env_with_default(None)
+    }
+
+    /// Reads the process environment with an optional shipping configuration
+    /// file fallback (`RETE_ENTITLEMENT_CONFIG` still wins when set).
+    pub fn from_env_with_default(
+        default_config_file: Option<&Path>,
+    ) -> Result<Self, ConfigError> {
+        Self::from_lookup_with_default(
+            |key| {
+                let suffix = key.strip_prefix("RETE_").unwrap_or(key);
+                crate::env_compat::var(suffix).ok()
+            },
+            default_config_file,
+        )
     }
 }
 
@@ -228,6 +287,80 @@ impl EntitlementStatus {
     }
 }
 
+impl EntitlementStatus {
+    /// White-label build status (P2 build licence): brand settings apply
+    /// without a runtime token check and never cut sessions or connections.
+    pub fn valid_build_license() -> Self {
+        Self {
+            state: "valid",
+            theme: "branding",
+            fallback_reason: None,
+            absent_reason: None,
+            default_theme: false,
+            cuts_session: false,
+            cuts_connection: false,
+            cuts_other_modules: false,
+        }
+    }
+}
+
+/// One theme palette serialized to the frontend (`#RRGGBB` values).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemePaletteStatus {
+    /// Primary accent color.
+    pub accent: String,
+    /// App background color.
+    pub background: String,
+    /// Primary foreground text color.
+    pub foreground: String,
+    /// Surface/panel color.
+    pub surface: String,
+    /// Foreground color on accent surfaces.
+    pub on_accent: String,
+    /// Danger/error accent color.
+    pub danger: String,
+}
+
+impl ThemePaletteStatus {
+    fn from_palette(palette: &ThemePalette) -> Self {
+        Self {
+            accent: palette.accent.clone(),
+            background: palette.background.clone(),
+            foreground: palette.foreground.clone(),
+            surface: palette.surface.clone(),
+            on_accent: palette.on_accent.clone(),
+            danger: palette.danger.clone(),
+        }
+    }
+}
+
+/// Light/dark branded palette from the shipping entitlement config.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrandThemeStatus {
+    /// Light palette.
+    pub light: ThemePaletteStatus,
+    /// Dark palette.
+    pub dark: ThemePaletteStatus,
+}
+
+impl BrandThemeStatus {
+    /// Converts the validated core theme bundle to its app-info wire shape.
+    pub fn from_bundle(bundle: &ThemeBundle) -> Self {
+        Self {
+            light: ThemePaletteStatus::from_palette(&bundle.light),
+            dark: ThemePaletteStatus::from_palette(&bundle.dark),
+        }
+    }
+}
+
+/// Computed entitlement status and optional shipping brand palette.
+pub(crate) struct EntitlementSnapshot {
+    pub status: EntitlementStatus,
+    pub brand_theme: Option<BrandThemeStatus>,
+}
+
 /// Evaluates the optional offline token using `now` as the current Unix time.
 ///
 /// No network access happens here. A missing token file path maps to
@@ -248,16 +381,158 @@ pub fn evaluate_entitlement(config: &EntitlementConfig, now: u64) -> Entitlement
     }
 }
 
-/// Status for the current process environment and current Unix time.
-pub fn current_status() -> EntitlementStatus {
-    let config = match EntitlementConfig::from_env() {
+/// Receives `OnEntitlementExpire` lifecycle hook invocations from the M4
+/// product checker.
+pub(crate) trait EntitlementHookSink: Send + Sync {
+    /// Handles one hook invocation.
+    fn invoked(&self, invocation: &HookInvocation);
+}
+
+struct LogSink;
+
+impl EntitlementHookSink for LogSink {
+    fn invoked(&self, invocation: &HookInvocation) {
+        info!(
+            module = invocation.module.as_str(),
+            hook = ?invocation.hook,
+            "entitlement hook invoke"
+        );
+    }
+}
+
+/// Host-side consumer for M4 `OnEntitlementExpire` hook dispatch.
+///
+/// The pure mapping lives in `rete_module::entitlement::hooks`. This runner
+/// owns the seed manifests whose `lifecycle_hooks` are read and delivers the
+/// resulting invocations to a sink with the same panic isolation as the M1
+/// host lifecycle dispatcher. Hook dispatch is an observer of the expiry
+/// transition and never cuts sessions, connections or other modules.
+pub(crate) struct EntitlementDispatcher {
+    manifests: Vec<ModuleManifest>,
+    sink: Arc<dyn EntitlementHookSink>,
+}
+
+impl EntitlementDispatcher {
+    /// Creates a dispatcher reading `manifests` and delivering invocations to
+    /// `sink`.
+    pub(crate) fn new(manifests: Vec<ModuleManifest>, sink: Arc<dyn EntitlementHookSink>) -> Self {
+        Self { manifests, sink }
+    }
+
+    /// Production dispatcher: frozen seed manifests and a logging sink.
+    ///
+    /// `test-no-terminal` builds omit the full seed table for the same reason
+    /// as the M1 host dispatcher (terminal manifest strings stay out of the
+    /// excluded build).
+    pub(crate) fn default_host() -> Self {
+        #[cfg(feature = "test-no-terminal")]
+        let manifests = Vec::new();
+        #[cfg(not(feature = "test-no-terminal"))]
+        let manifests = seed_manifests();
+        Self::new(manifests, Arc::new(LogSink))
+    }
+
+    /// Maps `verdict` to `OnEntitlementExpire` invocations and delivers them.
+    pub(crate) fn dispatch_expire(
+        &self,
+        verdict: &EntitlementVerdict,
+    ) -> EntitlementHookDispatch {
+        let dispatch = dispatch_entitlement_expire(verdict, &self.manifests);
+        for invocation in &dispatch.invocations {
+            if catch_unwind(AssertUnwindSafe(|| self.sink.invoked(invocation))).is_err() {
+                warn!(
+                    module = invocation.module.as_str(),
+                    hook = ?invocation.hook,
+                    "entitlement hook sink panicked; continuing"
+                );
+            }
+        }
+        dispatch
+    }
+}
+
+/// Process-wide production entitlement hook dispatcher.
+pub(crate) fn host_dispatcher() -> Arc<EntitlementDispatcher> {
+    static HOST: LazyLock<Arc<EntitlementDispatcher>> =
+        LazyLock::new(|| Arc::new(EntitlementDispatcher::default_host()));
+    HOST.clone()
+}
+
+/// Tracks the last observed entitlement state so hook dispatch fires once per
+/// transition into `Expired` (the pure dispatch function carries no previous
+/// state).
+#[derive(Default)]
+pub(crate) struct EntitlementExpiryTracker {
+    last: Mutex<Option<EntitlementState>>,
+}
+
+impl EntitlementExpiryTracker {
+    /// Returns `true` when `state` is `Expired` and the previous observed state
+    /// was not `Expired`.
+    pub(crate) fn observe(&self, state: EntitlementState) -> bool {
+        let mut last = self.last.lock().unwrap();
+        let became_expired = state == EntitlementState::Expired && *last != Some(EntitlementState::Expired);
+        *last = Some(state);
+        became_expired
+    }
+}
+
+/// Dispatches `OnEntitlementExpire` once when `verdict` becomes expired.
+pub(crate) fn observe_verdict(
+    verdict: &EntitlementVerdict,
+    tracker: &EntitlementExpiryTracker,
+    dispatcher: &EntitlementDispatcher,
+) -> Option<EntitlementHookDispatch> {
+    tracker
+        .observe(verdict.state())
+        .then(|| dispatcher.dispatch_expire(verdict))
+}
+
+fn default_config_path() -> Option<PathBuf> {
+    crate::config::path().and_then(|path| {
+        path.parent()
+            .map(|dir| dir.join(ENTITLEMENT_CONFIG_FILENAME))
+    })
+}
+
+fn dispatch_production_expiry(verdict: &EntitlementVerdict) {
+    static TRACKER: LazyLock<EntitlementExpiryTracker> =
+        LazyLock::new(EntitlementExpiryTracker::default);
+    let _ = observe_verdict(verdict, &TRACKER, &host_dispatcher());
+}
+
+/// Production entitlement snapshot from the shipping config/env and current
+/// Unix time.
+///
+/// This is the production consumer of `OnEntitlementExpire`: when a base
+/// build's verdict transitions into `Expired`, the seed manifest hook
+/// invocations are dispatched to the host sink once. White-label builds have
+/// no runtime token check (P2) and report the build-licence status.
+pub(crate) fn current_snapshot() -> EntitlementSnapshot {
+    if crate::build_info::WHITE_LABEL_BUILD {
+        return EntitlementSnapshot {
+            status: EntitlementStatus::valid_build_license(),
+            brand_theme: None,
+        };
+    }
+    let config = match EntitlementConfig::from_env_with_default(default_config_path().as_deref()) {
         Ok(config) => config,
         Err(error) => {
             warn!(%error, "invalid product entitlement configuration; using the default theme");
             EntitlementConfig::default()
         }
     };
-    EntitlementStatus::from_verdict(&evaluate_entitlement(&config, unix_now()))
+    let verdict = evaluate_entitlement(&config, unix_now());
+    dispatch_production_expiry(&verdict);
+    EntitlementSnapshot {
+        status: EntitlementStatus::from_verdict(&verdict),
+        brand_theme: config.brand_theme.as_ref().map(BrandThemeStatus::from_bundle),
+    }
+}
+
+/// Status for the current process environment, shipping config and Unix time.
+pub fn current_status() -> EntitlementStatus {
+    current_snapshot().status
 }
 
 fn unix_now() -> u64 {
@@ -521,6 +796,211 @@ mod tests {
         );
 
         clear();
+    }
+
+    struct RecordingSink(Mutex<Vec<HookInvocation>>);
+
+    impl RecordingSink {
+        fn take(&self) -> Vec<HookInvocation> {
+            std::mem::take(&mut *self.0.lock().unwrap())
+        }
+    }
+
+    impl EntitlementHookSink for RecordingSink {
+        fn invoked(&self, invocation: &HookInvocation) {
+            self.0.lock().unwrap().push(invocation.clone());
+        }
+    }
+
+    #[test]
+    fn expired_verdict_dispatches_seed_on_entitlement_expire_hook_once() {
+        let temp = TempDir::new("expiry-hook");
+        let signer = signer();
+        let issuer = signer.trusted_issuer();
+        let path = temp.path("token.cbor");
+        let config = token_config(&path, &issuer);
+        let valid = signer
+            .issue_ui_branding(TokenTarget::Org(org_id()), 900, 1_100)
+            .unwrap();
+        fs::write(&path, valid.to_cbor()).unwrap();
+
+        let sink = Arc::new(RecordingSink(Mutex::new(Vec::new())));
+        let dispatcher = EntitlementDispatcher::new(
+            rete_module::manifest::seeds::seed_manifests(),
+            sink.clone(),
+        );
+        let tracker = EntitlementExpiryTracker::default();
+
+        // First observation of an expired verdict dispatches once.
+        let expired = evaluate_entitlement(&config, 1_101);
+        let dispatch = observe_verdict(&expired, &tracker, &dispatcher).unwrap();
+        assert_eq!(dispatch.invocations.len(), 1);
+        assert_eq!(dispatch.invocations[0].module.as_str(), "ui.branding");
+        assert_eq!(
+            dispatch.invocations[0].hook,
+            rete_module::manifest::LifecycleHook::OnEntitlementExpire
+        );
+        assert_eq!(
+            sink.take(),
+            vec![HookInvocation {
+                module: rete_module::manifest::ModuleId::new("ui.branding"),
+                hook: rete_module::manifest::LifecycleHook::OnEntitlementExpire,
+            }]
+        );
+        assert!(dispatch.effect.default_theme);
+        assert!(!dispatch.effect.cuts_session);
+        assert!(!dispatch.effect.cuts_connection);
+        assert!(!dispatch.effect.cuts_other_modules);
+
+        // Staying expired does not repeat the hook.
+        assert!(observe_verdict(&expired, &tracker, &dispatcher).is_none());
+        assert!(sink.take().is_empty());
+
+        // Valid verdict resets the state; a later expiry dispatches again.
+        let valid = evaluate_entitlement(&config, 1_000);
+        assert!(observe_verdict(&valid, &tracker, &dispatcher).is_none());
+        assert!(sink.take().is_empty());
+        assert!(observe_verdict(&expired, &tracker, &dispatcher).is_some());
+        assert_eq!(sink.take().len(), 1);
+    }
+
+    #[test]
+    fn absent_verdict_emits_no_expiry_hook() {
+        let sink = Arc::new(RecordingSink(Mutex::new(Vec::new())));
+        let dispatcher = EntitlementDispatcher::new(
+            rete_module::manifest::seeds::seed_manifests(),
+            sink.clone(),
+        );
+        let tracker = EntitlementExpiryTracker::default();
+        let absent = EntitlementVerdict::Absent(AbsentReason::NoToken);
+        assert!(observe_verdict(&absent, &tracker, &dispatcher).is_none());
+        assert!(sink.take().is_empty());
+    }
+
+    struct PanickingSink;
+
+    impl EntitlementHookSink for PanickingSink {
+        fn invoked(&self, _invocation: &HookInvocation) {
+            panic!("sink failure");
+        }
+    }
+
+    #[test]
+    fn panicking_entitlement_hook_sink_does_not_escape_dispatch() {
+        let manifests = rete_module::manifest::seeds::seed_manifests();
+        let dispatcher = EntitlementDispatcher::new(manifests, Arc::new(PanickingSink));
+        let expired = EntitlementVerdict::Expired(
+            signer()
+                .issue_ui_branding(TokenTarget::Org(org_id()), 900, 1_000)
+                .unwrap(),
+        );
+        let dispatch = dispatcher.dispatch_expire(&expired);
+        assert_eq!(dispatch.invocations.len(), 1);
+        assert_eq!(dispatch.invocations[0].module.as_str(), "ui.branding");
+    }
+
+    #[test]
+    fn shipping_config_file_supplies_issuers_ids_token_path_and_brand_theme() {
+        let temp = TempDir::new("shipping-config");
+        let signer = signer();
+        let issuer = signer.trusted_issuer();
+        let token_path = temp.path("entitlement-token.cbor");
+        let valid = signer
+            .issue_ui_branding(TokenTarget::Org(org_id()), 900, 1_100)
+            .unwrap();
+        fs::write(&token_path, valid.to_cbor()).unwrap();
+        let config_path = temp.path("entitlement.json");
+        let body = serde_json::json!({
+            "schema_version": 1,
+            "trusted_issuers": [{
+                "key_id": hex32(*issuer.key_id.as_bytes()),
+                "public_key": hex::encode(issuer.public_key.as_bytes()),
+            }],
+            "organization_id": hex32([0xaa; 16]),
+            "brand_theme": {
+                "light": {
+                    "accent": "#005b9b",
+                    "background": "#ffffff",
+                    "foreground": "#0a2038",
+                    "surface": "#f5faff",
+                    "on_accent": "#ffffff",
+                    "danger": "#bd2434"
+                },
+                "dark": {
+                    "accent": "#90d9ff",
+                    "background": "#050f1d",
+                    "foreground": "#f7fbff",
+                    "surface": "#132639",
+                    "on_accent": "#05172a",
+                    "danger": "#ffb1b7"
+                }
+            }
+        })
+        .to_string();
+        fs::write(&config_path, body).unwrap();
+
+        let config = EntitlementConfig::from_lookup_with_default(|_| None, Some(&config_path)).unwrap();
+        assert_eq!(config.token_file, Some(token_path.clone()));
+        assert_eq!(config.org_id, Some(org_id()));
+        assert_eq!(config.trusted_issuers, vec![issuer.clone()]);
+        assert!(config.brand_theme.is_some());
+
+        let verdict = evaluate_entitlement(&config, 1_000);
+        assert_eq!(
+            EntitlementStatus::from_verdict(&verdict).state,
+            "valid"
+        );
+        let snapshot_theme = BrandThemeStatus::from_bundle(config.brand_theme.as_ref().unwrap());
+        let value = serde_json::to_value(&snapshot_theme).unwrap();
+        assert_eq!(value["light"]["accent"], "#005b9b");
+        assert_eq!(value["light"]["onAccent"], "#ffffff");
+        assert_eq!(value["dark"]["background"], "#050f1d");
+
+        // Expired token still returns the theme payload; the client policy
+        // decides to fall back to the default palette.
+        let expired = evaluate_entitlement(&config, 1_101);
+        assert_eq!(EntitlementStatus::from_verdict(&expired).state, "expired");
+        assert!(config.brand_theme.is_some());
+
+        // Environment values override the file fields.
+        let updated_path = temp.path("other-token.cbor");
+        let overridden = EntitlementConfig::from_lookup_with_default(
+            lookup(&[
+                (ENV_CONFIG_FILE, config_path.display().to_string()),
+                (ENV_TOKEN_FILE, updated_path.display().to_string()),
+                (ENV_DEVICE_ID, hex32([0xbb; 16])),
+                (ENV_ISSUERS, issuer_env(&signer.trusted_issuer())),
+            ]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(overridden.token_file, Some(updated_path));
+        assert_eq!(overridden.device_id, Some(device_id()));
+        assert_eq!(overridden.org_id, Some(org_id()));
+        assert!(overridden.brand_theme.is_some());
+
+        // An explicit missing config path fails closed instead of silently
+        // dropping trusted issuers.
+        let missing = EntitlementConfig::from_lookup_with_default(
+            lookup(&[(
+                ENV_CONFIG_FILE,
+                temp.path("missing.json").display().to_string(),
+            )]),
+            None,
+        )
+        .unwrap_err();
+        assert!(missing.to_string().contains("missing.json"));
+    }
+
+    #[test]
+    fn white_label_build_license_status_is_valid_and_never_cuts() {
+        let status = EntitlementStatus::valid_build_license();
+        assert_eq!(status.state, "valid");
+        assert_eq!(status.theme, "branding");
+        assert_eq!(status.fallback_reason, None);
+        assert_eq!(status.absent_reason, None);
+        assert!(!status.default_theme);
+        assert!(!status.cuts_session && !status.cuts_connection && !status.cuts_other_modules);
     }
 
     #[test]

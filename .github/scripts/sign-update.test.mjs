@@ -7,7 +7,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  BASE_PROFILES, baseBuildIdentity, brandOptions, keyIdFromPublicKey, manifest,
+  BASE_PROFILES, DESKTOP_PLATFORMS, baseBuildIdentity, brandOptions, keyIdFromPublicKey,
+  manifest,
   manifestDocument, PRIMARY_MANIFEST_FORMAT, PRIMARY_MANIFEST_NAME,
   renderAssetName, renderBaseAssetName, resolveBaseProfile, resolveBaseProfileFromEnv,
   resolveEnvValue,
@@ -405,4 +406,88 @@ test("white-label manifest binds brand/profile/channel/key id and rendered asset
   writeFileSync(configPath, JSON.stringify(mismatch));
   assert.throws(() => run("check"));
   assert.throws(() => brandOptions(mismatch, pub));
+});
+
+test("desktop-only white-label manifests cover P3 desktop assets without mobile", () => {
+  assert.deepEqual(DESKTOP_PLATFORMS, [
+    "windows-x64-setup.exe", "macos-arm64.dmg", "macos-x64.dmg",
+    "linux-x64.deb", "linux-arm64.deb",
+  ]);
+  const brand = {
+    brand_id: "acme", profile: "full", channel: "stable-acme-full",
+    asset_template: "Acme_Remote_{version}_{profile}_{brand}_{target}",
+    signing_key_id: "1234567890abcdef1234567890abcdef",
+  };
+  const payload = JSON.parse(
+    manifest(repo, "1.2.3", privateKey, asset, brand, "full", DESKTOP_PLATFORMS).payload,
+  );
+  const names = Object.keys(payload.assets);
+  assert.equal(names.length, 5);
+  assert.ok(names.every((name) => !name.endsWith(".apk")), names.join(","));
+  assert.ok(names.includes("Acme_Remote_1.2.3_full_acme_windows-x64-setup.exe"));
+});
+
+test("release workflow wires per-brand white-label desktop jobs and keys", () => {
+  const workflow = readFileSync(new URL("../workflows/release.yml", import.meta.url), "utf8");
+  for (const fragment of [
+    "node .github/scripts/white-label-release.mjs prepare --out \"$GITHUB_OUTPUT\"",
+    "white-label-windows:",
+    "white-label-linux:",
+    "white-label-macos:",
+    "white-label-release:",
+    "RETE_WHITE_LABEL_CONFIG: ${{ matrix.config }}",
+    "RETE_WHITE_LABEL_DESKTOP_ONLY: \"1\"",
+    "RETE_WHITE_LABEL_UPDATE_PUBLIC_KEY_{0}",
+    "RETE_WHITE_LABEL_UPDATE_PRIVATE_KEY_{0}",
+    "white-label-${{ matrix.brand }}-${{ matrix.profile }}-",
+  ]) {
+    assert.ok(workflow.includes(fragment), fragment);
+  }
+  // P3 desktop-first scope: the white-label build/publish jobs do not build mobile.
+  for (const job of ["white-label-windows:", "white-label-linux:", "white-label-macos:"]) {
+    const start = workflow.indexOf(job);
+    const end = workflow.indexOf("\n  ", start + job.length);
+    const body = workflow.slice(start, end);
+    for (const forbidden of ["android", "ios-unsigned", "assembleRelease", "build-ipa"]) {
+      assert.ok(!body.includes(forbidden), `${job} must stay desktop-only (${forbidden})`);
+    }
+  }
+});
+
+test("release CLI signs desktop-only white-label manifests when flagged", (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), "rete-sign-brand-desktop-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL("sign-update.mjs", import.meta.url));
+  const baseEnv = { ...process.env, VERSION: "1.2.3", RETE_PROFILE: "", RETE_BUILD_PROFILE: "",
+    RETE_UPDATE_REPO: repo };
+  for (const name of ["RETE_WHITE_LABEL_CONFIG", "RETE_UPDATE_PUBLIC_KEY", "RETE_UPDATE_PRIVATE_KEY", "RETE_WHITE_LABEL_DESKTOP_ONLY"]) {
+    delete baseEnv[name];
+  }
+  const pem = join(tmp, "private.pem");
+  const pub = execFileSync(process.execPath, [script, "keygen", pem], { env: baseEnv, encoding: "utf8" }).trim();
+  const configPath = join(tmp, "white-label.json");
+  const config = {
+    schema_version: 1, brand_id: "acme", profile: "full",
+    update_channel: "stable-acme-full",
+    update_asset_name: "Acme_Remote_{version}_{profile}_{brand}_{target}",
+    update_signing_key_id: keyIdFromPublicKey(pub),
+  };
+  writeFileSync(configPath, JSON.stringify(config));
+  const names = DESKTOP_PLATFORMS.map((target) => renderAssetName(config.update_asset_name, {
+    brand: config.brand_id, profile: config.profile, version: "1.2.3", target,
+  }));
+  for (const name of names) writeFileSync(join(tmp, name), asset());
+  execFileSync(process.execPath, [script, "sign", tmp], {
+    env: {
+      ...baseEnv,
+      RETE_UPDATE_PUBLIC_KEY: pub,
+      RETE_UPDATE_PRIVATE_KEY: readFileSync(pem, "utf8"),
+      RETE_WHITE_LABEL_CONFIG: configPath,
+      RETE_WHITE_LABEL_DESKTOP_ONLY: "1",
+    },
+    stdio: "pipe",
+  });
+  const payload = JSON.parse(JSON.parse(readFileSync(join(tmp, PRIMARY_MANIFEST_NAME), "utf8")).payload);
+  assert.deepEqual(Object.keys(payload.assets).sort(), [...names].sort());
+  assert.equal(Object.keys(payload.assets).length, 5);
 });

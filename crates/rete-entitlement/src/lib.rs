@@ -11,6 +11,8 @@
 //!   desktop build identity;
 //! * [`build_identity_build`]: Tauri override and Rust constant generation
 //!   for the base desktop build identity;
+//! * [`entitlement_config`]: strict shipping configuration loader for
+//!   trusted issuers, local identifiers, token path and optional brand theme;
 //! * [`white_label`]: strict single-document JSON loader and local asset
 //!   reader;
 //! * [`white_label_build`]: build-time plan, Tauri override, asset copying
@@ -29,6 +31,7 @@
 pub mod build_identity;
 pub mod build_identity_build;
 pub mod crypto;
+pub mod entitlement_config;
 pub mod hex;
 pub mod signer;
 pub mod token_file;
@@ -45,6 +48,11 @@ pub use build_identity_build::{
     render_base_identity_constants, resolve_base_profile_from_features,
 };
 pub use crypto::Ed25519Crypto;
+pub use entitlement_config::{
+    DEFAULT_TOKEN_FILENAME, ENTITLEMENT_CONFIG_FILENAME, ENTITLEMENT_CONFIG_SCHEMA_VERSION,
+    EntitlementConfigFile, EntitlementConfigLoadError, MAX_ENTITLEMENT_CONFIG_BYTES,
+    load_entitlement_config, parse_entitlement_config_json,
+};
 pub use signer::TokenSigner;
 pub use token_file::{
     MAX_TOKEN_FILE_BYTES, TokenFileError, VerifiedEntitlement, verify_token_file,

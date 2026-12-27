@@ -369,6 +369,18 @@ function configureServers(app: AppInfo, cfg?: ServerConfig, select?: string) {
   });
 }
 
+/** Updates only the entitlement/palette fields of the cached app info (desktop periodic refresh). */
+function setEntitlement(info: Pick<AppInfo, "entitlement" | "brandTheme">) {
+  if (!state.app) return;
+  set({
+    app: {
+      ...state.app,
+      entitlement: info.entitlement,
+      brandTheme: info.brandTheme,
+    },
+  });
+}
+
 /** 标签栏从左到右的顺序（设置不是标签） */
 export function tabOrder(st: State = state): View[] {
   return ["home", ...(showGrid(st) ? ["grid"] : []), ...st.sessions.map((s) => s.id)];
@@ -385,6 +397,7 @@ export const store = {
     return () => listeners.delete(fn);
   },
   configureServers,
+  setEntitlement,
   selectServer,
   setSavingServers: (savingServers: boolean) => set({ savingServers }),
   setHost: (host: HostState) => set({ host }),

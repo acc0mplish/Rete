@@ -9,10 +9,11 @@
 //! seed declarations cover the modules with real host consumers: `terminal`,
 //! `session.view-only` and `display.privacy` declare `OnEnable`, `OnDisable`
 //! and `OnPolicyDeny`; `usb.dock` and `system.power` declare `OnEnable` and
-//! `OnDisable`. Real HOST dispatches therefore emit invocations for those
-//! modules. Tests inject fixture manifests derived from the seed corpus and a
-//! recording sink; the production corpus tests observe the seeded declarations
-//! directly.
+//! `OnDisable`. `ui.branding` declares only the M4 `OnEntitlementExpire` hook,
+//! owned by `crate::entitlement::EntitlementDispatcher`. Real HOST dispatches
+//! emit invocations for the seeded M1 modules. Tests inject fixture manifests
+//! derived from the seed corpus and a recording sink; the production corpus
+//! tests observe the seeded declarations directly.
 //!
 //! M1 host runtime toggle mapping (INVENTORY section 6 config-key owners):
 //!

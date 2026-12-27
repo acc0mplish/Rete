@@ -5247,7 +5247,7 @@ object ModuleRegistryBindings {
             services = emptyList(),
             uiSurfaces = emptyList(),
             auditEvents = emptyList(),
-            lifecycleHooks = emptyList(),
+            lifecycleHooks = listOf(LifecycleHook.ON_ENTITLEMENT_EXPIRE),
             maxDatagramRatePerSec = null,
         )
 
