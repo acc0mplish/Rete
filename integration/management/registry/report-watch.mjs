@@ -74,7 +74,7 @@ export function timeTransition(watch, now) {
   return null
 }
 
-export function createReportWatch(db, finishLease) {
+export function createReportWatch(db, finishLease, readAttempts) {
   const latest = db.prepare('SELECT * FROM report_watch WHERE binding = ? ORDER BY ordinal DESC LIMIT 1')
   const findById = db.prepare('SELECT * FROM report_watch WHERE operation_id = ? AND binding = ?')
   const used = db.prepare('SELECT 1 FROM report_watch WHERE operation_id = ?')
@@ -148,10 +148,14 @@ export function createReportWatch(db, finishLease) {
       if (!watch) throw new Error('Missing batch report watch')
       return projectWatchFields(settle(watch, now))
     },
-    request(saved, administrator, revision, body) {
+    request(saved, administrator, revision, body, includeAttempts) {
       if (body !== undefined) validate(body)
       const now = new Date().toISOString()
-      let watch = current(saved, now)
+      let watch = latest.get(saved.binding)
+      const attempts = body === undefined && includeAttempts === true
+        ? readAttempts(saved, watch, now)
+        : undefined
+      watch = settle(watch, now)
       const actor = actorHash(administrator)
       if (body !== undefined) {
         if (body.revision !== revision) return null
@@ -160,7 +164,10 @@ export function createReportWatch(db, finishLease) {
           : cancel(watch, body.operationId, actor, now)
         if (watch === null) return null
       }
-      return { id: saved.id, generation: saved.generation, revision, watch: project(watch, actor) }
+      return {
+        id: saved.id, generation: saved.generation, revision, watch: project(watch, actor),
+        ...(attempts === undefined ? {} : { attempts, asOf: now }),
+      }
     },
     received(saved, sequence, now) {
       const watch = current(saved, now)

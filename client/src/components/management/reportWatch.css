@@ -24,6 +24,31 @@
   gap: var(--klic-component-field-spacing-internal);
 }
 
+.rm-watch-attempts,
+.rm-watch-attempts-list,
+.rm-watch-attempts-list > li {
+  display: grid;
+  min-width: 0;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.rm-watch-attempts h3,
+.rm-watch-attempts-list {
+  margin: 0;
+}
+
+.rm-watch-attempts-list {
+  padding: 0;
+  list-style: none;
+}
+
+.rm-watch-attempts-list > li {
+  padding: var(--klic-component-card-spacing-default);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-panel);
+}
+
 .rete-ms .rm-report-watch button {
   min-height: var(--klic-component-button-size-default-height);
   padding-inline: var(--klic-component-field-spacing-internal);

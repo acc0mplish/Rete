@@ -225,8 +225,13 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       if (!validId(id)) return rejectRequest(res, 404, 'not-found');
       const member = authorizedMember(auth, registry, req, true);
       if (req.url !== path) return rejectRequest(res, 400, invalid);
+      const attempts = operation === 'reportWatch' && req.headersDistinct['x-rete-watch-attempts'];
+      if (attempts && (req.method !== 'GET' || attempts.length !== 1 || attempts[0] !== '1')) {
+        return rejectRequest(res, 400, invalid);
+      }
       if (req.method === 'GET') {
         if (hasBody(req)) return rejectRequest(res, 400, invalid);
+        if (attempts) return json(res, 200, registry.reportWatch(member, id, undefined, true));
         return json(res, 200, registry[operation](member, id));
       }
       const origins = req.headersDistinct.origin;

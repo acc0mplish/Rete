@@ -34,6 +34,7 @@ import { createReportControl, reconcileReportControl } from './registry/report-c
 import { createReportLease, reconcileReportLease } from './registry/report-lease.mjs'
 import { validateReportLease } from './registry/report-lease-input.mjs'
 import { createReportRecovery, reconcileReportRecovery } from './registry/report-recovery.mjs'
+import { createWatchAttempts } from './registry/watch-attempts.mjs'
 import { createReportWatch, reconcileReportWatch } from './registry/report-watch.mjs'
 import { createReportWatchAudit, reconcileReportWatchAudit } from './registry/report-watch-audit.mjs'
 import { requireReportWrite } from './registry/report-write.mjs'
@@ -237,7 +238,7 @@ export function createRegistry(config) {
     const policyObservations = createPolicyObservations(db)
     const reportControl = createReportControl(db, startup)
     const reportLeases = createReportLease(db)
-    const reportWatches = createReportWatch(db, reportLeases.finish)
+    const reportWatches = createReportWatch(db, reportLeases.finish, createWatchAttempts(db, reportLeases.settle))
     const readReportWatchAudit = createReportWatchAudit(db, organization.id)
     const reportRecovery = createReportRecovery(db, outages)
     const features = createFeatureStore(db, devices)
@@ -523,13 +524,13 @@ export function createRegistry(config) {
         if (error) fail(400, error)
         return page
       },
-      reportWatch(member, id, body) {
+      reportWatch(member, id, body, includeAttempts) {
         const result = transaction(db, () => {
           const { configured, admin, allowed } = scope(member)
           if (!admin) fail(403, 'forbidden')
           const saved = isDeviceId(id) && findBound.get(id)
           if (!saved || !inScope(saved, allowed)) fail(404, 'not-found')
-          return reportWatches.request(saved, configured, reportControl.read(saved).revision, body)
+          return reportWatches.request(saved, configured, reportControl.read(saved).revision, body, includeAttempts)
         })
         // Time-based transitions and their audits commit even when the command conflicts.
         if (result === null) fail(409, 'stale-watch')

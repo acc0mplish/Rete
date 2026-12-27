@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type {
-  Inventory, InventoryError, ReportControl, ReportWatch, ReportWatchCommand, ReportWatchResult, ScopeRevision,
+  Inventory, InventoryError, ReportControl, ReportWatch, ReportWatchCommand, ReportWatchResult, ReportWatchView, ScopeRevision,
 } from "./contracts.ts";
+import { WatchAttempts, watchTime } from "./WatchAttempts.tsx";
 import "./reportWatch.css";
 
 const labels: Record<ReportWatch["state"], string> = {
@@ -12,31 +13,41 @@ const labels: Record<ReportWatch["state"], string> = {
   interrupted: "중단됨",
 };
 
-const timestamps = new Intl.DateTimeFormat("ko-KR", {
-  dateStyle: "medium", timeStyle: "medium", timeZone: "Asia/Seoul",
-});
-
 type WatchState =
   | { kind: "idle" | "pending" | "stale" | "unavailable" | "unconfirmed" }
   | { kind: "ready"; watch: ReportWatch | null };
 
-export function ReportWatchPanel({ control, inventory, scopeRevision, onAccessError, onReload }: {
+type AttemptsState =
+  | { kind: "idle" | "pending" | "unavailable" | "replaced" }
+  | { kind: "ready"; attempts: NonNullable<ReportWatchView["attempts"]>; asOf: string };
+
+interface Props {
   readonly control: ReportControl;
   readonly inventory: Pick<Inventory, "reportWatch">;
   readonly scopeRevision: ScopeRevision;
   readonly onAccessError: (error: InventoryError) => void;
   readonly onReload: () => void;
-}) {
+}
+
+export function ReportWatchPanel(props: Props) {
+  const { control, scopeRevision } = props;
+  return <ReportWatchContent key={JSON.stringify([control.id, control.generation, control.revision, scopeRevision])}
+    {...props} />;
+}
+
+function ReportWatchContent({ control, inventory, scopeRevision, onAccessError, onReload }: Props) {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<WatchState>({ kind: "idle" });
+  const [attempts, setAttempts] = useState<AttemptsState>({ kind: "idle" });
   const request = useRef<AbortController | null>(null);
   const content = useId();
   const watch = state.kind === "ready" ? state.watch : null;
 
   useLayoutEffect(() => () => { request.current?.abort(); }, []);
 
-  async function query(action: ReportWatchCommand["action"] | null) {
+  async function query(action: ReportWatchCommand["action"] | null, includeAttempts = false) {
     if (request.current || !inventory.reportWatch || state.kind === "stale") return;
+    if (includeAttempts && (!open || !watch)) return;
     let body: ReportWatchCommand | null = null;
     if (action === "start") {
       if (state.kind !== "ready" || control.suspended || watch?.state === "waiting") return;
@@ -48,26 +59,46 @@ export function ReportWatchPanel({ control, inventory, scopeRevision, onAccessEr
 
     const controller = new AbortController();
     request.current = controller;
-    setState({ kind: "pending" });
+    setAttempts({ kind: includeAttempts ? "pending" : "idle" });
+    if (!includeAttempts) setState({ kind: "pending" });
     let result: ReportWatchResult | null = null;
     try {
-      result = await inventory.reportWatch(control.id, body, { scopeRevision, signal: controller.signal });
+      const options = { scopeRevision, signal: controller.signal };
+      result = await inventory.reportWatch(control.id, body, includeAttempts ? { ...options, includeAttempts } : options);
     } catch {
       // A mutation may have reached the server before the response was lost.
     }
 
+    const current = request.current === controller && !controller.signal.aborted;
+    if (current) request.current = null;
     if (result && !result.ok && (result.error.status === 401 || result.error.status === 403)) {
+      if (current) setAttempts({ kind: "idle" });
       onAccessError(result.error);
       return;
     }
-    if (controller.signal.aborted) return;
-    request.current = null;
+    if (!current) return;
     if (result?.ok) {
       const { id, generation, revision, watch: latest } = result.data;
-      setState(id === control.id && generation === control.generation && revision === control.revision
-        ? { kind: "ready", watch: latest } : { kind: "stale" });
+      if (id !== control.id || generation !== control.generation || revision !== control.revision) {
+        setAttempts({ kind: "idle" });
+        setState({ kind: "stale" });
+      } else if (includeAttempts) {
+        const { attempts: rows, asOf } = result.data;
+        if (!rows || !asOf) {
+          setAttempts({ kind: "unavailable" });
+          return;
+        }
+        setState({ kind: "ready", watch: latest });
+        setAttempts(latest?.operationId === watch?.operationId
+          ? { kind: "ready", attempts: rows, asOf } : { kind: "replaced" });
+      } else {
+        setState({ kind: "ready", watch: latest });
+      }
     } else if (result?.error.status === 409 || result?.error.status === 404) {
+      setAttempts({ kind: "idle" });
       setState({ kind: "stale" });
+    } else if (includeAttempts) {
+      setAttempts({ kind: "unavailable" });
     } else {
       setState({ kind: body ? "unconfirmed" : "unavailable" });
     }
@@ -78,6 +109,11 @@ export function ReportWatchPanel({ control, inventory, scopeRevision, onAccessEr
       <button type="button" data-testid="watch-toggle" aria-expanded={open} aria-controls={content}
         disabled={state.kind === "pending"} onClick={() => {
           setOpen(!open);
+          if (open) {
+            request.current?.abort();
+            request.current = null;
+            setAttempts({ kind: "idle" });
+          }
           if (!open && state.kind === "idle") void query(null);
         }}>
         다음 상태 보고 확인 {open ? "접기" : "펼치기"}
@@ -101,16 +137,26 @@ export function ReportWatchPanel({ control, inventory, scopeRevision, onAccessEr
             {watch.sequence !== null && <><dt>보고 순번</dt><dd>{watch.sequence}</dd></>}
           </dl>}
         </>}
+        {attempts.kind === "pending" && <p role="status">설치본 시도를 조회 중입니다.</p>}
+        {attempts.kind === "unavailable" && <p role="alert">설치본 시도를 조회하지 못했습니다. 다시 조회해 주세요.</p>}
+        {attempts.kind === "replaced" && <p role="status">
+          보고 확인 작업이 변경되었습니다. {watch ? "현재 작업의 설치본 시도를 다시 조회해 주세요." : "다시 조회해 주세요."}
+        </p>}
+        {attempts.kind === "ready" && <WatchAttempts attempts={attempts.attempts} asOf={attempts.asOf} />}
         <div className="rm-report-watch-actions">
           {state.kind === "ready" && <>
-            <button type="button" data-testid="watch-start" disabled={control.suspended || watch?.state === "waiting"}
+            {watch && <button type="button" data-testid="watch-attempts-load" disabled={attempts.kind === "pending"}
+              onClick={() => void query(null, true)}>설치본 시도 조회</button>}
+            <button type="button" data-testid="watch-start"
+              disabled={attempts.kind === "pending" || control.suspended || watch?.state === "waiting"}
               onClick={() => void query("start")}>확인 시작</button>
             {watch?.state === "waiting" && watch.canCancel && (
-              <button type="button" data-testid="watch-cancel" onClick={() => void query("cancel")}>확인 취소</button>
+              <button type="button" data-testid="watch-cancel" disabled={attempts.kind === "pending"}
+                onClick={() => void query("cancel")}>확인 취소</button>
             )}
           </>}
           {state.kind !== "idle" && <button type="button" data-testid="watch-refresh"
-            disabled={state.kind === "pending"}
+            disabled={state.kind === "pending" || attempts.kind === "pending"}
             onClick={state.kind === "stale" ? onReload : () => void query(null)}>
             {state.kind === "stale" ? "상세 갱신" : "다시 조회"}
           </button>}
@@ -118,8 +164,4 @@ export function ReportWatchPanel({ control, inventory, scopeRevision, onAccessEr
       </div>
     </section>
   );
-}
-
-function watchTime(value: string) {
-  return <time dateTime={value}>{timestamps.format(new Date(value))} (KST)</time>;
 }

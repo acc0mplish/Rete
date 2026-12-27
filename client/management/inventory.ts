@@ -416,8 +416,12 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       return { ok: false, error: UNAVAILABLE };
     }
   },
-  async reportWatch(id, body, { signal, scopeRevision }): Promise<ReportWatchResult> {
+  async reportWatch(id, body, { signal, scopeRevision, includeAttempts }): Promise<ReportWatchResult> {
     signal?.throwIfAborted();
+    const withAttempts = includeAttempts === true;
+    if (withAttempts && body !== null) {
+      return { ok: false, error: { status: 400, code: "invalid-watch" } };
+    }
     if (!DEVICE_ID.test(id)) return { ok: false, error: { status: 404, code: "not-found" } };
     const command: ReportWatchCommand | null = body === null ? null : {
       action: body.action, operationId: body.operationId, revision: body.revision,
@@ -431,6 +435,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     try {
       const headers = new Headers({ Accept: "application/json", "X-Rete-Scope-Revision": scopeRevision });
       const options: RequestInit = { ...REQUEST_OPTIONS, headers, signal, method: "GET" };
+      if (withAttempts) headers.set("X-Rete-Watch-Attempts", "1");
       if (command !== null) {
         headers.set("Content-Type", "application/json");
         options.method = "POST";
@@ -456,7 +461,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       }
       const data: unknown = await response.json();
       signal?.throwIfAborted();
-      return validReportWatch(data, id, command) ? { ok: true, data } : { ok: false, error: UNAVAILABLE };
+      return validReportWatch(data, id, command, withAttempts) ? { ok: true, data } : { ok: false, error: UNAVAILABLE };
     } catch {
       signal?.throwIfAborted();
       return { ok: false, error: UNAVAILABLE };

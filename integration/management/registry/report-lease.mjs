@@ -42,6 +42,11 @@ function clockReversed(watch, lease, now) {
     (lease.started_at !== null && now < lease.started_at)
 }
 
+export function reportLeaseDeadline(claimedAt, watch) {
+  const deadline = new Date(Date.parse(claimedAt) + leaseDuration).toISOString()
+  return deadline < watch.expires_at ? deadline : watch.expires_at
+}
+
 function response(lease, state = lease.state) {
   return { state, operationId: lease.operation_id, attempt: lease.attempt, expiresAt: lease.expires_at }
 }
@@ -74,30 +79,37 @@ export function createReportLease(db) {
     requireReportWrite(audit.run(lease.operation_id, lease.attempt, state, now))
   }
 
+  function settle(watch, lease, now) {
+    if (active(lease)) {
+      if (clockReversed(watch, lease, now)) {
+        transition(lease, 'checking', now)
+        return 'checking'
+      }
+      if (now >= lease.expires_at || now >= watch.expires_at) {
+        const state = lease.state === 'started' ? 'checking' : 'expired'
+        transition(lease, state, now)
+        return state
+      }
+    }
+
+    if (lease?.state === 'expired') {
+      const decision = expiry.get(lease.operation_id, lease.attempt)
+      if (!decision || now < lease.expires_at || now < decision.recorded_at) {
+        transition(lease, 'checking', now)
+        return 'checking'
+      }
+    }
+
+    return lease?.state
+  }
+
   return {
+    settle,
     request(saved, body, now) {
       const watch = waiting.get(saved.binding, saved.id, saved.generation)
       if (!watch) return idle
       const lease = latest.get(watch.operation_id)
-      let state = lease?.state
-      if (active(lease)) {
-        if (clockReversed(watch, lease, now)) {
-          transition(lease, 'checking', now)
-          return idle
-        }
-        if (now >= lease.expires_at || now >= watch.expires_at) {
-          state = state === 'started' ? 'checking' : 'expired'
-          transition(lease, state, now)
-        }
-      }
-
-      if (lease?.state === 'expired') {
-        const decision = expiry.get(lease.operation_id, lease.attempt)
-        if (!decision || now < lease.expires_at || now < decision.recorded_at) {
-          transition(lease, 'checking', now)
-          return idle
-        }
-      }
+      const state = settle(watch, lease, now)
 
       if (state !== 'leased' && (body.action !== 'claim' || (lease && state !== 'expired') ||
           used.get(saved.id, saved.generation, body.requestId))) return idle
@@ -115,8 +127,7 @@ export function createReportLease(db) {
 
       const attempt = (lease?.attempt ?? 0) + 1
       if (attempt > maxAttempts) return idle
-      const deadline = new Date(Date.parse(now) + leaseDuration).toISOString()
-      const expiresAt = deadline < watch.expires_at ? deadline : watch.expires_at
+      const expiresAt = reportLeaseDeadline(now, watch)
       requireReportWrite(insert.run(watch.operation_id, attempt, saved.id, saved.generation, saved.binding,
         body.requestId, body.sequence, now, expiresAt))
       requireReportWrite(audit.run(watch.operation_id, attempt, 'leased', now))

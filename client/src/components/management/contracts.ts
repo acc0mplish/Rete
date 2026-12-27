@@ -362,11 +362,22 @@ export interface ReportWatch {
   readonly canCancel: boolean;
 }
 
+export interface ReportWatchAttempt {
+  readonly attempt: number;
+  readonly state: "leased" | "started" | "expired" | "closed" | "checking" | "received";
+  readonly sequence: number;
+  readonly claimedAt: string;
+  readonly startedAt: string | null;
+  readonly expiresAt: string;
+}
+
 export interface ReportWatchView {
   readonly id: DeviceId;
   readonly generation: number;
   readonly revision: string;
   readonly watch: ReportWatch | null;
+  readonly attempts?: readonly ReportWatchAttempt[];
+  readonly asOf?: string;
 }
 
 export interface BatchWatchRequest {
@@ -1131,7 +1142,7 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   controlReport?(id: DeviceId, body: { action: ReportControlAction; revision: string },
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<ReportControlResult>;
   reportWatch?(id: DeviceId, body: ReportWatchCommand | null,
-    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<ReportWatchResult>;
+    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision; readonly includeAttempts?: boolean }): Promise<ReportWatchResult>;
   startWatchBatch?(body: BatchWatchRequest,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<BatchWatchResult>;
   getWatchBatch?(operationId: string,

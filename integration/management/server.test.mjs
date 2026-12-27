@@ -1208,10 +1208,17 @@ test('report watches enforce the browser admin scope and dispatch exact GET and 
   const admin = { ...viewer, role: 'admin' };
   const view = { id: 'pc1', generation: 1, revision: 'a'.repeat(64), watch: null };
   const start = { action: 'start', operationId: 'ab000000-0000-4000-8000-000000000000', revision: view.revision };
+  const attemptsHeader = { 'X-Rete-Watch-Attempts': '1' };
+  const attemptsView = { ...view, attempts: [], asOf: '2026-12-27T00:00:00.000Z' };
   let scopeReads = 0;
   let revokeAfterRead = false;
-  const reportWatch = t.mock.fn((_member, id, body) => {
+  let attemptsUnavailable = false;
+  const reportWatch = t.mock.fn((_member, id, body, includeAttempts) => {
     if (id !== view.id) throw Object.assign(new Error(), { status: 404 });
+    if (includeAttempts) {
+      if (attemptsUnavailable) throw new Error('watch attempts unavailable');
+      return attemptsView;
+    }
     if (!body) return view;
     if (body.revision !== view.revision) throw Object.assign(new Error(), { status: 409, code: 'stale-watch' });
     const cancelled = body.action === 'cancel';
@@ -1261,6 +1268,18 @@ test('report watches enforce the browser admin scope and dispatch exact GET and 
     expectError(await exchange({ port: reportPort, ca, cert, key, path, method }, data), 404, 'not-found');
   }
   expectError(await send('GET', { 'Content-Length': 1 }, 'x'), 400, 'invalid-watch');
+  for (const value of ['', '0', '01', 'true', '1, 1', ['1', '1']]) {
+    const headers = { 'X-Rete-Watch-Attempts': value };
+    expectError(await send('GET', headers), 400, 'invalid-watch');
+    expectError(await send('POST', headers, encoded), 400, 'invalid-watch');
+  }
+  expectError(await send('POST', attemptsHeader, encoded), 400, 'invalid-watch');
+  expectError(await send('GET', attemptsHeader, undefined, path + '?'), 400, 'invalid-watch');
+  expectError(await send('GET', { ...attemptsHeader, 'Content-Length': 1 }, 'x'), 400, 'invalid-watch');
+  expectError(await send('GET', { ...attemptsHeader, Cookie: '' }), 401, 'unauthenticated');
+  expectError(await send('GET', { ...attemptsHeader, Cookie: 'test=viewer' }), 403, 'forbidden');
+  expectError(await send('GET', { ...attemptsHeader, 'X-Rete-Scope-Revision': 'stale' }), 403, 'forbidden');
+  expectError(await exchange({ port: reportPort, ca, cert, key, path, headers: attemptsHeader }), 404, 'not-found');
   expectError(await send('GET', {}, undefined, API + '/report-watches/%70c1'), 404, 'not-found');
   expectError(await send('POST', { Origin: 'https://localhost:9443' }, encoded), 403, 'forbidden');
   expectError(await send('POST', { Origin: [config.origin, config.origin] }, encoded), 403, 'forbidden');
@@ -1283,6 +1302,11 @@ test('report watches enforce the browser admin scope and dispatch exact GET and 
   const read = await send('GET');
   assert.equal(read.status, 200);
   assert.deepEqual(JSON.parse(read.body), view);
+  const attemptsRead = await send('GET', attemptsHeader);
+  assert.equal(attemptsRead.status, 200);
+  assert.deepEqual(JSON.parse(attemptsRead.body), attemptsView);
+  attemptsUnavailable = true;
+  expectError(await send('GET', attemptsHeader), 503, 'unavailable');
   const cancel = { ...start, action: 'cancel' };
   for (const command of [start, cancel]) {
     const written = await send('POST', {}, JSON.stringify(command));
@@ -1293,7 +1317,8 @@ test('report watches enforce the browser admin scope and dispatch exact GET and 
   expectError(await send('POST', {}, JSON.stringify(stale)), 409, 'stale-watch');
   expectError(await send('GET', {}, undefined, API + '/report-watches/absent'), 404, 'not-found');
   assert.deepEqual(reportWatch.mock.calls.map(call => call.arguments), [
-    [admin, 'pc1'], [admin, 'pc1', start], [admin, 'pc1', cancel], [admin, 'pc1', stale], [admin, 'absent'],
+    [admin, 'pc1'], [admin, 'pc1', undefined, true], [admin, 'pc1', undefined, true],
+    [admin, 'pc1', start], [admin, 'pc1', cancel], [admin, 'pc1', stale], [admin, 'absent'],
   ]);
 });
 
