@@ -26,22 +26,22 @@ pub const WHITE_LABEL_SCHEMA_VERSION: u32 = 1;
 pub const BASE_DISPLAY_NAME: &str = "Rete";
 
 /// Base desktop bundle ID.
-pub const BASE_BUNDLE_ID: &str = "app.airhand.client";
+pub const BASE_BUNDLE_ID: &str = "app.rete.client";
 
 /// Base Android application ID.
-pub const BASE_APPLICATION_ID: &str = "app.airhand.android";
+pub const BASE_APPLICATION_ID: &str = "app.rete.android";
 
-/// Base config/data directory name (legacy persisted path retained through M2, D1/D4).
-pub const BASE_DATA_PATH: &str = "airhand";
+/// Base config/data directory name.
+pub const BASE_DATA_PATH: &str = "rete";
 
-/// Base Windows service identifier (legacy persisted OS identifier retained through M2, D4).
-pub const BASE_SERVICE_IDENTIFIER: &str = "Airhand";
+/// Base Windows service identifier.
+pub const BASE_SERVICE_IDENTIFIER: &str = "Rete";
 
-/// Base virtual display device identifier (legacy persisted OS identifier retained through M2, D4).
-pub const BASE_VIRTUAL_DEVICE_IDENTIFIER: &str = "airhand-virtual-display";
+/// Base virtual display device identifier.
+pub const BASE_VIRTUAL_DEVICE_IDENTIFIER: &str = "rete-virtual-display";
 
 /// Brand IDs reserved for the base product or the rebranding gate.
-pub const RESERVED_BRAND_IDS: &[&str] = &["airhand", "rete", "base", "default"];
+pub const RESERVED_BRAND_IDS: &[&str] = &["rete", "base", "default"];
 
 /// Manufacturer attribution always shown on the app-info screen (P8).
 pub const MANUFACTURER: &str = "sqlpxc";

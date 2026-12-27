@@ -52,9 +52,7 @@
 //! * Polling transport failures are retried on the polling cadence until the
 //!   deadline. Registration failures and cryptographic or certificate failures
 //!   fail closed immediately.
-//! * New signatures use the `rete-*` domains from PRD-1 section 6 (renamed at
-//!   the M2 gate). Verification dual-accepts the legacy `airhand-*` domains
-//!   for one major compatibility window (PRD-rest-categories.md appendix E).
+//! * Signatures use the `rete-*` domains from PRD-1 section 6.
 //! * The local grant ledger binds organization, session nonce, module,
 //!   parameters, peer key hash and expiry. The peer key hash and module name
 //!   come from the core `ApprovalRequest` and are not part of the PRD-1
@@ -104,24 +102,14 @@ mod transport;
 
 /// Signature domain for approval decisions (PRD-1 section 6).
 pub const APPROVAL_SIGNATURE_DOMAIN: &str = "rete-approval-v1";
-/// Legacy pre-rename approval decision domain, still accepted for one major.
-pub const LEGACY_APPROVAL_SIGNATURE_DOMAIN: &str = "airhand-approval-v1";
 /// Signature domain for polling authentication payloads.
 pub const APPROVAL_POLL_SIGNATURE_DOMAIN: &str = "rete-approval-poll-v1";
-/// Legacy pre-rename polling authentication domain, still accepted for one major.
-pub const LEGACY_APPROVAL_POLL_SIGNATURE_DOMAIN: &str = "airhand-approval-poll-v1";
 /// Signature domain for approval registration payloads.
 pub const APPROVAL_REGISTER_SIGNATURE_DOMAIN: &str = "rete-approval-register-v1";
-/// Legacy pre-rename registration domain, still accepted for one major.
-pub const LEGACY_APPROVAL_REGISTER_SIGNATURE_DOMAIN: &str = "airhand-approval-register-v1";
 /// Signature domain for administrator certificates.
 pub const ADMIN_CERT_SIGNATURE_DOMAIN: &str = "rete-admin-cert-v1";
-/// Legacy pre-rename administrator certificate domain, still accepted for one major.
-pub const LEGACY_ADMIN_CERT_SIGNATURE_DOMAIN: &str = "airhand-admin-cert-v1";
 /// Signature domain for the approver-key revocation list.
 pub const REVOCATION_SIGNATURE_DOMAIN: &str = "rete-revocation-v1";
-/// Legacy pre-rename revocation-list domain, still accepted for one major.
-pub const LEGACY_REVOCATION_SIGNATURE_DOMAIN: &str = "airhand-revocation-v1";
 
 pub use rete_audit::{
     AuditError, CancelVerdict, GrantConsumption, GrantLedger, GrantStatus, GrantVerdict,

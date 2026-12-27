@@ -5,8 +5,7 @@
 //! `[issued u64, monotonic version u64, [approver key ID bstr 16], signature
 //! bstr 64]`. Entries are canonical only when sorted in byte order without
 //! duplicates. The organization key signs the canonical array of the first
-//! three elements under domain `rete-revocation-v1` (legacy
-//! `airhand-revocation-v1` accepted for one major).
+//! three elements under domain `rete-revocation-v1`.
 //!
 //! A higher version supersedes a lower one; a lower or conflicting same-version
 //! list is rejected, a future `issued` timestamp is rejected, and a list older
@@ -22,12 +21,11 @@ use rete_module::identity::{
     Signature,
 };
 
+use crate::REVOCATION_SIGNATURE_DOMAIN;
 use crate::codec::{
     decode_array_shape, encode_value, exact_bytes, signing_input_for_items, unsigned,
-    verify_ed25519_with_domains,
 };
 use crate::error::ApprovalError;
-use crate::{LEGACY_REVOCATION_SIGNATURE_DOMAIN, REVOCATION_SIGNATURE_DOMAIN};
 
 /// Frozen revocation-list stale limit (72 hours, in seconds).
 pub const REVOCATION_MAX_STALE_SECS: u64 = IDENTITY_REVOCATION_MAX_STALE_SECS;
@@ -223,14 +221,7 @@ impl RevocationTracker {
         now: u64,
     ) -> Result<VerifiedAdminRevocationList, ApprovalError> {
         let signing_input = list.signing_input()?;
-        let legacy_input = list.signing_input_with_domain(LEGACY_REVOCATION_SIGNATURE_DOMAIN)?;
-        if !verify_ed25519_with_domains(
-            crypto,
-            pin.public_key(),
-            &signing_input,
-            &legacy_input,
-            list.signature(),
-        ) {
+        if !crypto.verify_ed25519(pin.public_key(), &signing_input, list.signature()) {
             return Err(ApprovalError::InvalidSignature {
                 what: "revocation list",
             });
@@ -305,15 +296,7 @@ impl RevocationTracker {
             value => {
                 let list = AdminRevocationList::from_value(&value)?;
                 let signing_input = list.signing_input()?;
-                let legacy_input =
-                    list.signing_input_with_domain(LEGACY_REVOCATION_SIGNATURE_DOMAIN)?;
-                if !verify_ed25519_with_domains(
-                    crypto,
-                    pin.public_key(),
-                    &signing_input,
-                    &legacy_input,
-                    list.signature(),
-                ) {
+                if !crypto.verify_ed25519(pin.public_key(), &signing_input, list.signature()) {
                     return Err(ApprovalError::InvalidSignature {
                         what: "revocation list",
                     });

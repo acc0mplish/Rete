@@ -4,8 +4,7 @@
 //! This module is the pure, dependency-free side of M4:
 //!
 //! * [`token`]: canonical CBOR product token format, `rete-entitlement-v1`
-//!   signing input (legacy `airhand-entitlement-v1` dual-accepted) and offline
-//!   verification through [`IdentityCrypto`];
+//!   signing input and offline verification through [`IdentityCrypto`];
 //! * [`white_label`]: single-source white-label build configuration schema,
 //!   validation, app-info display data and P8 branding surface;
 //! * [`update`]: per-brand update signing key separation and update asset
@@ -35,8 +34,8 @@ pub use build_identity::{
 pub use hooks::{EntitlementHookDispatch, HookInvocation, dispatch_entitlement_expire};
 pub use token::{
     AbsentReason, ENTITLEMENT_SIGNATURE_DOMAIN, EntitlementVerdict, EntitlementVerifyContext,
-    LEGACY_ENTITLEMENT_SIGNATURE_DOMAIN, ProductToken, ProductTokenDraft, TOKEN_ARRAY_LEN,
-    TOKEN_BODY_ARRAY_LEN, TokenError, TokenTarget, TrustedIssuer, verify_token,
+    ProductToken, ProductTokenDraft, TOKEN_ARRAY_LEN, TOKEN_BODY_ARRAY_LEN, TokenError,
+    TokenTarget, TrustedIssuer, verify_token,
 };
 pub use update::{
     BrandUpdateError, BrandUpdateKey, BrandUpdateTrust, UpdateArtifact, accept_brand_update,

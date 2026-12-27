@@ -16,21 +16,13 @@ fn base_server_command() -> Command {
     let mut command = Command::new(BIN);
     for key in [
         "RETE_DB",
-        "AIRHAND_DB",
         "RETE_DB_MIGRATE_FROM",
-        "AIRHAND_DB_MIGRATE_FROM",
         "RETE_DB_MIGRATE_ALLOW_EMPTY",
-        "AIRHAND_DB_MIGRATE_ALLOW_EMPTY",
         "RETE_CERT",
-        "AIRHAND_CERT",
         "RETE_KEY",
-        "AIRHAND_KEY",
         "RETE_LISTEN",
-        "AIRHAND_LISTEN",
         "RETE_CERT_NAMES",
-        "AIRHAND_CERT_NAMES",
         "RETE_MAX_FILE_SIZE",
-        "AIRHAND_MAX_FILE_SIZE",
     ] {
         command.env_remove(key);
     }
@@ -209,7 +201,7 @@ fn run_cli(legacy: &Path, target: &Path) -> Output {
 #[test]
 fn migrate_db_cli_migrates_is_idempotent_and_fails_closed() {
     let temp = TempDir::new("cli");
-    let legacy = temp.path().join("airhand.db");
+    let legacy = temp.path().join("old.db");
     let target = temp.path().join("rete.db");
     seed(&legacy);
 
@@ -223,7 +215,7 @@ fn migrate_db_cli_migrates_is_idempotent_and_fails_closed() {
     assert!(stdout.contains("migrated SQLite database"), "{stdout}");
     assert!(target.exists());
     assert!(!legacy.exists());
-    assert!(temp.path().join("airhand.db.migrated-backup").exists());
+    assert!(temp.path().join("old.db.migrated-backup").exists());
 
     let db = Connection::open(&target).unwrap();
     let code: u32 = db
@@ -267,7 +259,7 @@ fn migrate_db_cli_rejects_wrong_argument_count() {
 #[test]
 fn startup_env_hook_runs_before_other_startup_work() {
     let temp = TempDir::new("env");
-    let legacy = temp.path().join("airhand.db");
+    let legacy = temp.path().join("old.db");
     let target = temp.path().join("rete.db");
     seed(&legacy);
     seed(&target);
@@ -290,7 +282,7 @@ fn startup_env_hook_runs_before_other_startup_work() {
 #[test]
 fn startup_env_hook_fails_closed_when_legacy_is_missing() {
     let temp = TempDir::new("env-missing");
-    let legacy = temp.path().join("missing").join("airhand.db");
+    let legacy = temp.path().join("missing").join("old.db");
     let target = temp.path().join("data").join("rete.db");
 
     let output = base_server_command()
@@ -315,7 +307,7 @@ fn startup_env_hook_fails_closed_when_legacy_is_missing() {
 #[test]
 fn startup_env_hook_allows_empty_only_with_explicit_opt_in() {
     let temp = TempDir::new("env-empty");
-    let legacy = temp.path().join("missing").join("airhand.db");
+    let legacy = temp.path().join("missing").join("old.db");
     let target = temp.path().join("data").join("rete.db");
 
     let output = base_server_command()
@@ -342,7 +334,7 @@ fn startup_env_hook_allows_empty_only_with_explicit_opt_in() {
 #[test]
 fn startup_env_hook_accepts_existing_target_without_legacy() {
     let temp = TempDir::new("env-existing");
-    let legacy = temp.path().join("missing").join("airhand.db");
+    let legacy = temp.path().join("missing").join("old.db");
     let target = temp.path().join("rete.db");
     seed(&target);
     let target_bytes = fs::read(&target).unwrap();
@@ -369,12 +361,12 @@ fn startup_env_hook_accepts_existing_target_without_legacy() {
 #[test]
 fn migrate_db_cli_opens_file_prefixed_path_literally() {
     let temp = TempDir::new("file-uri");
-    seed(&temp.path().join("file:airhand.db"));
+    seed(&temp.path().join("file:old.db"));
 
     let output = Command::new(BIN)
         .current_dir(temp.path())
         .arg("--migrate-db")
-        .arg("file:airhand.db")
+        .arg("file:old.db")
         .arg("rete.db")
         .output()
         .unwrap();
@@ -384,8 +376,8 @@ fn migrate_db_cli_opens_file_prefixed_path_literally() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(temp.path().join("rete.db").exists());
-    assert!(temp.path().join("file:airhand.db.migrated-backup").exists());
-    assert!(!temp.path().join("file:airhand.db").exists());
+    assert!(temp.path().join("file:old.db.migrated-backup").exists());
+    assert!(!temp.path().join("file:old.db").exists());
 
     let db = Connection::open(temp.path().join("rete.db")).unwrap();
     let code: u32 = db
@@ -413,7 +405,7 @@ fn fresh_startup_creates_rete_db_next_to_certificate() {
 
     assert!(log.contains("rete.db"), "{log}");
     assert!(data.join("rete.db").exists());
-    assert!(!data.join("airhand.db").exists());
+    assert!(!data.join("old.db").exists());
     assert!(cert.exists() && key.exists());
     let db = Connection::open(data.join("rete.db")).unwrap();
     let version: i64 = db
@@ -423,7 +415,7 @@ fn fresh_startup_creates_rete_db_next_to_certificate() {
 }
 
 #[test]
-fn legacy_sibling_auto_migrates_with_wal_and_key_preserved() {
+fn explicit_env_migration_moves_wal_set_with_key_preserved() {
     let temp = TempDir::new("auto-sibling");
     let data = temp.path().join("data");
     let cert = data.join("cert.pem");
@@ -432,7 +424,7 @@ fn legacy_sibling_auto_migrates_with_wal_and_key_preserved() {
 
     // Simulate a crashed WAL-mode legacy set with a committed row only in -wal.
     let live_dir = temp.path().join("live");
-    let live = live_dir.join("airhand.db");
+    let live = live_dir.join("old.db");
     let db = seed_server_db(&live);
     db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;")
         .unwrap();
@@ -441,22 +433,24 @@ fn legacy_sibling_auto_migrates_with_wal_and_key_preserved() {
         [],
     )
     .unwrap();
-    let live_wal = live_dir.join("airhand.db-wal");
-    let live_shm = live_dir.join("airhand.db-shm");
+    let live_wal = live_dir.join("old.db-wal");
+    let live_shm = live_dir.join("old.db-shm");
     assert!(fs::metadata(&live_wal).unwrap().len() > 0);
     assert!(live_shm.exists());
 
     fs::create_dir_all(&data).unwrap();
-    let legacy = data.join("airhand.db");
+    let legacy = data.join("old.db");
     fs::copy(&live, &legacy).unwrap();
-    fs::copy(&live_wal, data.join("airhand.db-wal")).unwrap();
-    fs::copy(&live_shm, data.join("airhand.db-shm")).unwrap();
+    fs::copy(&live_wal, data.join("old.db-wal")).unwrap();
+    fs::copy(&live_shm, data.join("old.db-shm")).unwrap();
     drop(db);
 
     let target = data.join("rete.db");
-    let backup = data.join("airhand.db.migrated-backup");
+    let backup = data.join("old.db.migrated-backup");
     let mut command = base_server_command();
     command
+        .env("RETE_DB_MIGRATE_FROM", &legacy)
+        .env("RETE_DB", &target)
         .env("RETE_CERT", &cert)
         .env("RETE_KEY", &key_path)
         .env("RETE_LISTEN", "127.0.0.1:0");
@@ -467,8 +461,8 @@ fn legacy_sibling_auto_migrates_with_wal_and_key_preserved() {
     assert!(log.contains("migrated SQLite database"), "{log}");
     assert!(target.exists());
     assert!(!legacy.exists());
-    assert!(!data.join("airhand.db-wal").exists());
-    assert!(!data.join("airhand.db-shm").exists());
+    assert!(!data.join("old.db-wal").exists());
+    assert!(!data.join("old.db-shm").exists());
     assert!(backup.exists());
 
     assert_server_db(&target);
@@ -490,17 +484,19 @@ fn legacy_sibling_auto_migrates_with_wal_and_key_preserved() {
 }
 
 #[test]
-fn automatic_migration_conflict_fails_closed_before_tls_or_writes() {
+fn explicit_env_migration_conflict_fails_closed_before_tls_or_writes() {
     let temp = TempDir::new("conflict");
     let data = temp.path().join("data");
     fs::create_dir_all(&data).unwrap();
-    let legacy = data.join("airhand.db");
+    let legacy = data.join("old.db");
     let target = data.join("rete.db");
     fs::write(&legacy, b"legacy bytes").unwrap();
     fs::write(&target, b"target bytes").unwrap();
     let cert = data.join("cert.pem");
 
     let output = base_server_command()
+        .env("RETE_DB_MIGRATE_FROM", &legacy)
+        .env("RETE_DB", &target)
         .env("RETE_CERT", &cert)
         .env("RETE_KEY", data.join("key.pem"))
         .env("RETE_LISTEN", "127.0.0.1:0")
@@ -520,138 +516,40 @@ fn automatic_migration_conflict_fails_closed_before_tls_or_writes() {
     assert!(stderr.contains("verify which one is current"), "{stderr}");
     assert_eq!(fs::read(&legacy).unwrap(), b"legacy bytes");
     assert_eq!(fs::read(&target).unwrap(), b"target bytes");
-    assert!(!data.join("airhand.db.migrated-backup").exists());
+    assert!(!data.join("old.db.migrated-backup").exists());
     assert!(!cert.exists());
 }
 
 #[test]
-fn rete_db_takes_precedence_over_airhand_db_at_startup() {
-    let temp = TempDir::new("precedence");
-    let legacy = temp.path().join("legacy.db");
-    let rete_target = temp.path().join("chosen-rete.db");
-    let airhand_target = temp.path().join("ignored-airhand.db");
-    drop(seed_server_db(&legacy));
-
-    let output = base_server_command()
-        .env("RETE_DB_MIGRATE_FROM", &legacy)
-        .env("RETE_DB", &rete_target)
-        .env("AIRHAND_DB", &airhand_target)
-        .env("RETE_CERT", temp.path().join("cert.pem"))
-        .env("RETE_KEY", temp.path().join("key.pem"))
-        .env("RETE_LISTEN", "not-a-socket-address")
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("invalid RETE_LISTEN"), "{stderr}");
-    assert!(rete_target.exists());
-    assert_server_db(&rete_target);
-    assert!(!airhand_target.exists());
-    assert!(!legacy.exists());
-    assert!(temp.path().join("legacy.db.migrated-backup").exists());
-}
-
-#[test]
-fn explicit_override_skips_automatic_sibling_migration() {
+fn rete_db_override_without_migration_leaves_other_files_untouched() {
     let temp = TempDir::new("override-skip");
     let data = temp.path().join("data");
-    let legacy = data.join("airhand.db");
+    let legacy = data.join("old.db");
     drop(seed_server_db(&legacy));
     let legacy_bytes = fs::read(&legacy).unwrap();
-    let backup = data.join("airhand.db.migrated-backup");
+    let backup = data.join("old.db.migrated-backup");
     let sibling_target = data.join("rete.db");
     let cert = data.join("cert.pem");
 
-    for key in ["RETE_DB", "AIRHAND_DB"] {
-        let custom = temp.path().join(format!("explicit-{key}.db"));
-        let output = base_server_command()
-            .env(key, &custom)
-            .env("RETE_CERT", &cert)
-            .env("RETE_KEY", data.join("key.pem"))
-            .env("RETE_LISTEN", "not-a-socket-address")
-            .output()
-            .unwrap();
-        assert!(!output.status.success());
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("invalid RETE_LISTEN"), "{stderr}");
-        assert!(!custom.exists());
-        assert!(!sibling_target.exists());
-        assert!(!backup.exists());
-        assert_eq!(fs::read(&legacy).unwrap(), legacy_bytes);
-    }
-}
-
-#[test]
-fn legacy_airhand_env_vars_still_work_when_rete_env_vars_are_unset() {
-    let temp = TempDir::new("legacy-env");
-    let data = temp.path().join("data");
-    let legacy = data.join("airhand.db");
-    drop(seed_server_db(&legacy));
-    let log_path = temp.path().join("server.log");
-
-    // Only legacy AIRHAND_* config names are set; startup follows the same
-    // cert path resolution and automatic sibling migration as the new names.
-    let mut command = base_server_command();
-    command
-        .env("AIRHAND_CERT", data.join("cert.pem"))
-        .env("AIRHAND_KEY", data.join("key.pem"))
-        .env("AIRHAND_LISTEN", "127.0.0.1:0");
-    let mut child = spawn_logged(command, &log_path);
-    let log = wait_for_log(&mut child, &log_path, "control code database");
-    stop_server(child);
-
-    assert!(log.contains("migrated SQLite database"), "{log}");
-    assert!(data.join("rete.db").exists());
-    assert!(data.join("airhand.db.migrated-backup").exists());
-    assert!(data.join("cert.pem").exists());
-}
-
-#[test]
-fn rete_env_vars_take_precedence_over_legacy_airhand_vars() {
-    let temp = TempDir::new("env-precedence");
-    // New primary name wins over the legacy name: the invalid RETE_LISTEN is
-    // reported even though AIRHAND_LISTEN is valid.
+    let custom = temp.path().join("explicit-rete.db");
     let output = base_server_command()
+        .env("RETE_DB", &custom)
+        .env("RETE_CERT", &cert)
+        .env("RETE_KEY", data.join("key.pem"))
         .env("RETE_LISTEN", "not-a-socket-address")
-        .env("AIRHAND_LISTEN", "127.0.0.1:0")
-        .env("RETE_CERT", temp.path().join("cert.pem"))
-        .env("AIRHAND_CERT", temp.path().join("legacy-cert.pem"))
-        .env("RETE_KEY", temp.path().join("key.pem"))
         .output()
         .unwrap();
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("invalid RETE_LISTEN"), "{stderr}");
-    assert!(temp.path().join("cert.pem").exists());
-    assert!(!temp.path().join("legacy-cert.pem").exists());
+    assert!(!custom.exists());
+    assert!(!sibling_target.exists());
+    assert!(!backup.exists());
+    assert_eq!(fs::read(&legacy).unwrap(), legacy_bytes);
 }
 
 #[test]
-fn legacy_migration_env_aliases_keep_fallback_semantics() {
-    let temp = TempDir::new("legacy-migrate-env");
-    let legacy = temp.path().join("airhand.db");
-    let target = temp.path().join("rete.db");
-    seed(&legacy);
-    seed(&target);
-
-    let output = base_server_command()
-        .env_remove("RETE_DB")
-        .env_remove("RETE_DB_MIGRATE_FROM")
-        .env_remove("RETE_DB_MIGRATE_ALLOW_EMPTY")
-        .env("AIRHAND_DB_MIGRATE_FROM", &legacy)
-        .env("AIRHAND_DB", &target)
-        .env("RETE_CERT", temp.path().join("cert.pem"))
-        .env("RETE_KEY", temp.path().join("key.pem"))
-        .env("RETE_LISTEN", "127.0.0.1:0")
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("both legacy database"), "{stderr}");
-}
-
-#[test]
-fn legacy_cert_names_and_new_cert_names_default_san_is_rete() {
+fn cert_generation_uses_default_and_override_names() {
     // Fresh certificate generation uses the new `rete,localhost` default SAN
     // (or RETE_CERT_NAMES when set).
     let temp = TempDir::new("cert-san");

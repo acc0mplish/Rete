@@ -126,7 +126,7 @@ fn brand_id_rules() {
     config.brand_id = "a".repeat(33);
     assert_invalid(&config, "brand_id", WhiteLabelRule::TooLong);
 
-    for reserved in ["airhand", "rete", "base", "default"] {
+    for reserved in ["rete", "base", "default"] {
         config.brand_id = reserved.to_owned();
         assert_invalid(&config, "brand_id", WhiteLabelRule::Reserved);
     }

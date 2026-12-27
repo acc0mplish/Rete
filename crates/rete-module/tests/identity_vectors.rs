@@ -13,10 +13,8 @@ use common::{
 };
 use rete_module::identity::{
     ApprovalCodeHash, DEVICE_REVOCATION_SIGNATURE_DOMAIN, DeviceId, GROUP_ID_DOMAIN, GroupId,
-    KeyId, LEGACY_DEVICE_REVOCATION_SIGNATURE_DOMAIN, LEGACY_GROUP_ID_DOMAIN,
-    LEGACY_REGISTER_SIGNATURE_DOMAIN, LEGACY_REMOTE_APPROVAL_REVOCATION_DOMAIN, OrgId,
-    REGISTER_SIGNATURE_DOMAIN, REMOTE_APPROVAL_REVOCATION_DOMAIN, derive_approval_code_hash,
-    derive_device_id, derive_group_id, derive_key_id, derive_legacy_group_id,
+    KeyId, REGISTER_SIGNATURE_DOMAIN, REMOTE_APPROVAL_REVOCATION_DOMAIN, derive_approval_code_hash,
+    derive_device_id, derive_group_id, derive_key_id,
 };
 
 #[test]
@@ -132,35 +130,14 @@ fn group_id_and_device_id_spaces_are_separated() {
     assert_eq!(hex_encode(device_id.as_bytes()), DEV_A_HEX);
     assert_ne!(group_id.as_bytes(), device_id.as_bytes());
 
-    // Renamed primary domains and the one-major legacy fallbacks.
+    // Frozen domain strings.
     assert_eq!(GROUP_ID_DOMAIN, b"rete-group");
-    assert_eq!(LEGACY_GROUP_ID_DOMAIN, b"airhand-group");
     assert_eq!(REGISTER_SIGNATURE_DOMAIN, "rete-register-v1");
-    assert_eq!(LEGACY_REGISTER_SIGNATURE_DOMAIN, "airhand-register-v1");
     assert_eq!(
         DEVICE_REVOCATION_SIGNATURE_DOMAIN,
         "rete-device-revocation-v1"
     );
-    assert_eq!(
-        LEGACY_DEVICE_REVOCATION_SIGNATURE_DOMAIN,
-        "airhand-device-revocation-v1"
-    );
     assert_eq!(REMOTE_APPROVAL_REVOCATION_DOMAIN, "rete-revocation-v1");
-    assert_eq!(
-        LEGACY_REMOTE_APPROVAL_REVOCATION_DOMAIN,
-        "airhand-revocation-v1"
-    );
-
-    // Legacy group derivation remains available for one major compatibility.
-    let org: OrgId = org_a();
-    assert_eq!(
-        hex_encode(derive_legacy_group_id(&FixtureCrypto, &org, "engineering").as_bytes()),
-        "3623f8a1aa511176bf08fb1c532cc3d9"
-    );
-    assert_eq!(
-        hex_encode(derive_legacy_group_id(&FixtureCrypto, &org, "ops").as_bytes()),
-        "69997935b421d8ee62e02473eaf5c2fd"
-    );
 }
 
 #[test]

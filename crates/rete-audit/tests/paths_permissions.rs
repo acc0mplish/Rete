@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use common::TempDir;
 use rete_audit::paths::{
     AuditPlatform, AuditScope, PathRoots, WindowsAccess, mode_is_private, path_is_private,
-    permission_spec, prepare_audit_storage, resolve_audit_log_path, resolve_legacy_audit_log_path,
+    permission_spec, prepare_audit_storage, resolve_audit_log_path,
 };
 use rete_audit::{audit_lock_path, grant_ledger_path};
 
@@ -82,47 +82,36 @@ fn resolved_paths_for_every_platform_scope_and_sibling_files() {
             AuditPlatform::Windows,
             AuditScope::System,
             program_data.join("rete").join("audit.log"),
-            program_data.join("airhand").join("audit.log"),
         ),
         (
             AuditPlatform::Windows,
             AuditScope::UserProfile,
             user_data.join("rete").join("audit.log"),
-            user_data.join("airhand").join("audit.log"),
         ),
         (
             AuditPlatform::MacOs,
             AuditScope::System,
             PathBuf::from("/Library/Application Support/rete/audit.log"),
-            PathBuf::from("/Library/Application Support/airhand/audit.log"),
         ),
         (
             AuditPlatform::MacOs,
             AuditScope::UserProfile,
             user_data.join("rete").join("audit.log"),
-            user_data.join("airhand").join("audit.log"),
         ),
         (
             AuditPlatform::Linux,
             AuditScope::System,
             PathBuf::from("/var/lib/rete/audit.log"),
-            PathBuf::from("/var/lib/airhand/audit.log"),
         ),
         (
             AuditPlatform::Linux,
             AuditScope::UserProfile,
             user_data.join("rete").join("audit.log"),
-            user_data.join("airhand").join("audit.log"),
         ),
     ];
-    for (platform, scope, expected, expected_legacy) in cases {
+    for (platform, scope, expected) in cases {
         let actual = resolve_audit_log_path(platform, scope, &roots).unwrap();
         assert_eq!(actual, expected, "{platform:?}/{scope:?}");
-        assert_eq!(
-            resolve_legacy_audit_log_path(platform, scope, &roots).unwrap(),
-            expected_legacy,
-            "legacy {platform:?}/{scope:?}"
-        );
         assert_eq!(
             audit_lock_path(&actual),
             actual.with_file_name("audit.lock")
@@ -182,13 +171,13 @@ fn default_path_uses_frozen_rete_system_and_user_locations_on_this_platform() {
 }
 
 #[test]
-fn explicit_prepare_path_does_not_migrate_legacy_sibling_storage() {
+fn explicit_prepare_path_creates_only_explicit_storage() {
     let temp = TempDir::new("explicit");
-    let legacy_airhand = temp.join("airhand");
-    let legacy_log = legacy_airhand.join("audit.log");
-    fs::create_dir_all(&legacy_airhand).unwrap();
-    fs::write(&legacy_log, b"legacy-bytes").unwrap();
-    fs::write(legacy_airhand.join("grants.log"), b"legacy-grants").unwrap();
+    let existing_dir = temp.join("existing");
+    let existing_log = existing_dir.join("audit.log");
+    fs::create_dir_all(&existing_dir).unwrap();
+    fs::write(&existing_log, b"existing-bytes").unwrap();
+    fs::write(existing_dir.join("grants.log"), b"existing-grants").unwrap();
 
     let explicit_dir = temp.join("custom");
     let explicit_log = explicit_dir.join("audit.log");
@@ -196,10 +185,10 @@ fn explicit_prepare_path_does_not_migrate_legacy_sibling_storage() {
 
     assert!(explicit_log.is_file());
     assert_eq!(fs::read(&explicit_log).unwrap(), b"");
-    assert_eq!(fs::read(&legacy_log).unwrap(), b"legacy-bytes");
+    assert_eq!(fs::read(&existing_log).unwrap(), b"existing-bytes");
     assert_eq!(
-        fs::read(legacy_airhand.join("grants.log")).unwrap(),
-        b"legacy-grants"
+        fs::read(existing_dir.join("grants.log")).unwrap(),
+        b"existing-grants"
     );
     assert!(!temp.join("rete").exists());
 }

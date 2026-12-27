@@ -11,7 +11,7 @@ Generated outputs (all repository-relative, written by default, compared by
 
 * crates/rete-module/src/registry/generated.rs
 * client/src/generated/moduleRegistry.ts
-* android/app/src/main/java/app/airhand/android/module/RegistryBindings.kt
+* android/app/src/main/java/app/rete/android/module/RegistryBindings.kt
 * ios/Shared/ModuleRegistryBindings.swift
 
 Usage (from anywhere):
@@ -37,7 +37,7 @@ SOURCE_REL = "crates/rete-module/seeds/manifests.json"
 RUST_OUT_REL = "crates/rete-module/src/registry/generated.rs"
 TS_OUT_REL = "client/src/generated/moduleRegistry.ts"
 KOTLIN_OUT_REL = (
-    "android/app/src/main/java/app/airhand/android/module/RegistryBindings.kt"
+    "android/app/src/main/java/app/rete/android/module/RegistryBindings.kt"
 )
 SWIFT_OUT_REL = "ios/Shared/ModuleRegistryBindings.swift"
 OUTPUT_RELS = (RUST_OUT_REL, TS_OUT_REL, KOTLIN_OUT_REL, SWIFT_OUT_REL)
@@ -2528,7 +2528,7 @@ def kotlin_enum(name: str, values: tuple[str, ...], property: str) -> list[str]:
 
 def render_kotlin(modules: list[dict]) -> str:
     lines: list[str] = [
-        "package app.airhand.android.module",
+        "package app.rete.android.module",
         "",
         "/**",
         " * Generated module registry bindings for the 61 catalog manifests (M0-03).",

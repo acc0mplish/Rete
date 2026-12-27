@@ -8,14 +8,14 @@ fn valid() -> BuildIdentityConfig {
     BuildIdentityConfig {
         schema_version: BUILD_IDENTITY_SCHEMA_VERSION,
         product_name: "Rete".to_owned(),
-        bundle_id: "app.airhand.client".to_owned(),
-        application_id: "app.airhand.android".to_owned(),
-        data_path: "airhand".to_owned(),
-        service_identifier: "Airhand".to_owned(),
-        virtual_device_identifier: "airhand-virtual-display".to_owned(),
+        bundle_id: "app.rete.client".to_owned(),
+        application_id: "app.rete.android".to_owned(),
+        data_path: "rete".to_owned(),
+        service_identifier: "Rete".to_owned(),
+        virtual_device_identifier: "rete-virtual-display".to_owned(),
         default_server: "127.0.0.1:4433".to_owned(),
         update_channel_prefix: "stable".to_owned(),
-        update_asset_name: "Airhand_{version}_{profile}_{target}".to_owned(),
+        update_asset_name: "Rete_{version}_{profile}_{target}".to_owned(),
     }
 }
 
@@ -34,19 +34,19 @@ fn base_identity_matches_current_values_and_renders_assets() {
         config
             .render_update_asset_name("1.2.3", "macos-arm64.dmg", "full")
             .as_deref(),
-        Some("Airhand_1.2.3_full_macos-arm64.dmg")
+        Some("Rete_1.2.3_full_macos-arm64.dmg")
     );
     assert_eq!(
         config
             .render_update_asset_name("1.2.3", "windows-x64-setup.exe", "controller")
             .as_deref(),
-        Some("Airhand_1.2.3_controller_windows-x64-setup.exe")
+        Some("Rete_1.2.3_controller_windows-x64-setup.exe")
     );
     assert_eq!(
         config
             .render_update_asset_name("1.2.3-rc.4", "android.apk", "agent")
             .as_deref(),
-        Some("Airhand_1.2.3-rc.4_agent_android.apk")
+        Some("Rete_1.2.3-rc.4_agent_android.apk")
     );
     assert!(
         config
@@ -71,19 +71,19 @@ fn base_identity_matches_current_values_and_renders_assets() {
 
     // A legacy template without {profile} stays valid and ignores the profile.
     let mut legacy = valid();
-    legacy.update_asset_name = "Airhand_{version}_{target}".to_owned();
+    legacy.update_asset_name = "Rete_{version}_{target}".to_owned();
     legacy.validate().unwrap();
     assert_eq!(
         legacy
             .render_update_asset_name("1.2.3", "macos-arm64.dmg", "controller")
             .as_deref(),
-        Some("Airhand_1.2.3_macos-arm64.dmg")
+        Some("Rete_1.2.3_macos-arm64.dmg")
     );
     assert_eq!(
         legacy
             .render_update_asset_name("1.2.3", "macos-arm64.dmg", "bad/profile")
             .as_deref(),
-        Some("Airhand_1.2.3_macos-arm64.dmg")
+        Some("Rete_1.2.3_macos-arm64.dmg")
     );
 
     let mut prerelease = valid();
@@ -111,7 +111,7 @@ fn required_identity_fields_are_validated() {
     assert_invalid(&config, "product_name", BuildIdentityRule::InvalidFormat);
 
     let mut config = valid();
-    config.bundle_id = "airhand".to_owned();
+    config.bundle_id = "rete".to_owned();
     assert_invalid(&config, "bundle_id", BuildIdentityRule::InvalidFormat);
 
     let mut config = valid();
@@ -123,7 +123,7 @@ fn required_identity_fields_are_validated() {
     assert_invalid(&config, "data_path", BuildIdentityRule::ReservedName);
 
     let mut config = valid();
-    config.data_path = "airhand.".to_owned();
+    config.data_path = "rete.".to_owned();
     assert_invalid(&config, "data_path", BuildIdentityRule::InvalidFormat);
 
     let mut config = valid();
@@ -178,38 +178,38 @@ fn default_server_channel_prefix_and_asset_template_are_strict() {
 
     for (template, rule) in [
         ("", BuildIdentityRule::Empty),
-        ("Airhand_{version}", BuildIdentityRule::MissingTarget),
-        ("Airhand_{target}", BuildIdentityRule::MissingVersion),
+        ("Rete_{version}", BuildIdentityRule::MissingTarget),
+        ("Rete_{target}", BuildIdentityRule::MissingVersion),
         (
-            "Airhand_{version}_{version}_{target}",
+            "Rete_{version}_{version}_{target}",
             BuildIdentityRule::DuplicatePlaceholder,
         ),
         (
-            "Airhand_{version}_{brand}_{target}",
+            "Rete_{version}_{brand}_{target}",
             BuildIdentityRule::UnknownPlaceholder,
         ),
         (
-            "Airhand_{version}{target}",
+            "Rete_{version}{target}",
             BuildIdentityRule::PlaceholderBoundary,
         ),
         (
-            "dir/Airhand_{version}_{target}",
+            "dir/Rete_{version}_{target}",
             BuildIdentityRule::InvalidFormat,
         ),
         (
-            "Airhand_{version}_{profile}_{profile}_{target}",
+            "Rete_{version}_{profile}_{profile}_{target}",
             BuildIdentityRule::DuplicatePlaceholder,
         ),
         (
-            "Airhand_{version}_{profile}_{brand}_{target}",
+            "Rete_{version}_{profile}_{brand}_{target}",
             BuildIdentityRule::UnknownPlaceholder,
         ),
         (
-            "Airhand_{version}-{profile}_{target}",
+            "Rete_{version}-{profile}_{target}",
             BuildIdentityRule::PlaceholderBoundary,
         ),
         (
-            "Airhand_{version}_{profile}x_{target}",
+            "Rete_{version}_{profile}x_{target}",
             BuildIdentityRule::PlaceholderBoundary,
         ),
     ] {

@@ -9,8 +9,8 @@ use super::crypto::{
     AdminApprovalChannel, AdminRotationConfirmation, IdentityCrypto, RotationChainVerifier,
 };
 use super::ids::{
-    DEVICE_REVOCATION_SIGNATURE_DOMAIN, DeviceId, KeyId, LEGACY_DEVICE_REVOCATION_SIGNATURE_DOMAIN,
-    OrgId, PublicKey, RevocationId, Signature, derive_key_id, signature_input,
+    DEVICE_REVOCATION_SIGNATURE_DOMAIN, DeviceId, KeyId, OrgId, PublicKey, RevocationId, Signature,
+    derive_key_id, signature_input,
 };
 use super::proof::{
     DeviceRole, GroupMembership, RegistrationVerifyContext, VerifiedRegistration, group_membership,
@@ -192,10 +192,6 @@ impl DeviceRevocationList {
     }
 
     /// Returns the exact signing input using an explicit domain string.
-    ///
-    /// New signatures use [`DEVICE_REVOCATION_SIGNATURE_DOMAIN`]; this helper
-    /// lets callers and compatibility tests construct the legacy
-    /// `airhand-device-revocation-v1` input accepted for one major.
     pub fn signing_input_with_domain(&self, domain: &str) -> Vec<u8> {
         let mut encoder = Encoder::new();
         self.encode_body(&mut encoder);
@@ -246,8 +242,7 @@ impl DeviceRevocationList {
 /// Verifies the device-organization signature over a device revocation list.
 ///
 /// The list is signed under the M0-09 device-revocation domain
-/// (`rete-device-revocation-v1`; legacy `airhand-device-revocation-v1` is
-/// accepted for one major); a remote-approval list signed under PRD-1
+/// (`rete-device-revocation-v1`); a remote-approval list signed under PRD-1
 /// `rete-revocation-v1` fails here.
 pub fn verify_device_revocation_list(
     crypto: &impl IdentityCrypto,
@@ -255,10 +250,7 @@ pub fn verify_device_revocation_list(
     org_public_key: &PublicKey,
 ) -> Result<(), IdentityError> {
     let primary = list.signing_input();
-    let legacy = list.signing_input_with_domain(LEGACY_DEVICE_REVOCATION_SIGNATURE_DOMAIN);
-    if crypto.verify_ed25519(org_public_key, &primary, list.signature())
-        || crypto.verify_ed25519(org_public_key, &legacy, list.signature())
-    {
+    if crypto.verify_ed25519(org_public_key, &primary, list.signature()) {
         Ok(())
     } else {
         Err(IdentityError::InvalidSignature)

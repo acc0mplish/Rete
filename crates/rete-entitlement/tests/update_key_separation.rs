@@ -62,7 +62,6 @@ fn artifact_for(brand_id: &str, profile: Profile, key_id: KeyId) -> UpdateArtifa
 }
 
 const UPDATE_BINDING_DOMAIN: &str = "rete-update-v1";
-const LEGACY_UPDATE_BINDING_DOMAIN: &str = "airhand-update-v1";
 
 fn update_binding_payload_with_domain(artifact: &UpdateArtifact, domain: &str) -> Vec<u8> {
     format!(
@@ -112,16 +111,6 @@ fn brand_update_keys_are_separate_and_signatures_do_not_cross_verify() {
     let acme_signature = acme_signer.sign_bytes(&payload);
     assert!(Ed25519Crypto.verify_ed25519(&acme_key.public_key, &payload, &acme_signature));
     assert!(!Ed25519Crypto.verify_ed25519(&beta_key.public_key, &payload, &acme_signature));
-
-    // The legacy airhand-update-v1 binding domain remains distinct and is
-    // still verifiable for the one-major compatibility window.
-    let legacy_payload =
-        update_binding_payload_with_domain(&acme_artifact, LEGACY_UPDATE_BINDING_DOMAIN);
-    assert!(legacy_payload.starts_with(b"airhand-update-v1\0"));
-    assert_ne!(legacy_payload, payload);
-    let legacy_signature = acme_signer.sign_bytes(&legacy_payload);
-    assert!(Ed25519Crypto.verify_ed25519(&acme_key.public_key, &legacy_payload, &legacy_signature));
-    assert!(!Ed25519Crypto.verify_ed25519(&acme_key.public_key, &payload, &legacy_signature));
 
     let beta_payload = update_binding_payload(&beta_artifact);
     let beta_signature = beta_signer.sign_bytes(&beta_payload);

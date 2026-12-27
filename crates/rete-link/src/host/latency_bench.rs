@@ -2,7 +2,7 @@
 //!
 //! 시나리오를 동결한다: 표본마다 프로세스 안의 새 QUIC 연결(연결/TLS 핸드셰이크는 측정 전에 끝냄)에 왕복 지연을
 //! 넣은 UDP 중계를 두고, 컨트롤러가 `establish`(핸드셰이크 + Confirm 전송)를 시작하기 직전부터 `HostMsg::Hello`를
-//! 받은 시각까지를 "세션 시작 지연"으로 잰다. 각 표본에서 시작 시 지연을 `RETE_BENCH_START_MS`(legacy `AIRHAND_BENCH_START_MS`)만큼 흉내 내고,
+//! 받은 시각까지를 "세션 시작 지연"으로 잰다. 각 표본에서 시작 시 지연을 `RETE_BENCH_START_MS`만큼 흉내 내고,
 //! 같은 세션에서 Ping/Pong 왕복을 재어 그 표본의 RTT로 쓴다. 워밍업 표본은 집계에서 뺀다.
 //!
 //! 판정: (이동 후 세션 시작 지연 중앙값) - (이동 전 기준선 중앙값) <= (이동 후 실행에서 잰 RTT 중앙값) 1회분.
@@ -15,7 +15,6 @@
 //!
 //! 환경 변수(기본값): `RETE_BENCH_SAMPLES=100`, `RETE_BENCH_WARMUP=10`, `RETE_BENCH_DELAY_MS=10`,
 //! `RETE_BENCH_START_MS=5`, `RETE_BENCH_PREWARM_MS=0`; `RETE_BENCH_RAW=<csv path>`이면 표본별 CSV를 쓴다.
-//! Legacy `AIRHAND_BENCH_*` names are still accepted as fallback for one major.
 //! `START_MS` is the total simulated pre-Hello platform work. `PREWARM_MS` optionally models a pure
 //! pre-warm-eligible portion overlapped before Confirm by `Platform::prewarm`; the default is 0 because
 //! after the R1 P7 fix the real Desktop pre-warms only cached, resource-free host identity.

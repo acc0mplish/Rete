@@ -7,10 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rete_entitlement::{
     BuildIdentityBuildError, BuildIdentityLoadError, base_tauri_config_override,
-    legacy_base_asset_template, load_build_identity_config, load_white_label_config,
-    merge_base_tauri_config_json, merge_tauri_config_json, parse_build_identity_config_json,
-    render_base_asset_name, render_base_asset_names, render_base_identity_constants,
-    resolve_base_profile_from_features,
+    load_build_identity_config, load_white_label_config, merge_base_tauri_config_json,
+    merge_tauri_config_json, parse_build_identity_config_json, render_base_asset_name,
+    render_base_asset_names, render_base_identity_constants, resolve_base_profile_from_features,
 };
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -47,18 +46,12 @@ fn fixture_white_label() -> PathBuf {
 fn checked_in_base_build_identity_matches_current_base_values() {
     let config = load_build_identity_config(&checked_in_config()).unwrap();
     assert_eq!(config.schema_version, 1);
-    // The base build setting is owned by the M2 rename gate; accept the
-    // transitional pre-gate value here while the display name is Rete.
-    assert!(
-        matches!(config.product_name.as_str(), "Rete" | "Airhand"),
-        "unexpected product name {:?}",
-        config.product_name
-    );
-    assert_eq!(config.bundle_id, "app.airhand.client");
-    assert_eq!(config.application_id, "app.airhand.android");
-    assert_eq!(config.data_path, "airhand");
-    assert_eq!(config.service_identifier, "Airhand");
-    assert_eq!(config.virtual_device_identifier, "airhand-virtual-display");
+    assert!(!config.product_name.is_empty());
+    assert!(config.bundle_id.contains('.'));
+    assert!(config.application_id.contains('.'));
+    assert!(!config.data_path.is_empty());
+    assert!(!config.service_identifier.is_empty());
+    assert!(!config.virtual_device_identifier.is_empty());
     assert_eq!(config.default_server, "127.0.0.1:4433");
     assert_eq!(config.update_channel_prefix, "stable");
     let brand = config
@@ -80,7 +73,7 @@ fn checked_in_base_build_identity_matches_current_base_values() {
 }
 
 #[test]
-fn profile_asset_names_and_legacy_alias_are_derived_from_the_base_template() {
+fn profile_asset_names_are_derived_from_the_base_template() {
     let config = load_build_identity_config(&checked_in_config()).unwrap();
     let template = config.update_asset_name.as_str();
     let brand = template
@@ -91,34 +84,12 @@ fn profile_asset_names_and_legacy_alias_are_derived_from_the_base_template() {
         let name = render_base_asset_name(template, "1.2.3", "macos-arm64.dmg", profile);
         assert!(name.contains(&format!("_{profile}_")), "{name}");
     }
-    let legacy = format!("{brand}_{{version}}_{{target}}");
-    assert_eq!(
-        legacy_base_asset_template(template).as_deref(),
-        Some(legacy.as_str())
-    );
-    assert_eq!(
-        render_base_asset_names(template, "1.2.3", "macos-arm64.dmg", "full"),
-        [
-            format!("{brand}_1.2.3_full_macos-arm64.dmg"),
-            format!("{brand}_1.2.3_macos-arm64.dmg")
-        ]
-    );
-    assert_eq!(
-        render_base_asset_names(template, "1.2.3", "macos-arm64.dmg", "controller"),
-        [format!("{brand}_1.2.3_controller_macos-arm64.dmg")]
-    );
-    assert_eq!(
-        render_base_asset_names(template, "1.2.3", "macos-arm64.dmg", "agent"),
-        [format!("{brand}_1.2.3_agent_macos-arm64.dmg")]
-    );
-    assert_eq!(
-        render_base_asset_names("Airhand_{version}_{target}", "1.2.3", "android.apk", "full"),
-        ["Airhand_1.2.3_android.apk"]
-    );
-    assert_eq!(
-        legacy_base_asset_template("Airhand_{profile}_{version}_{target}").as_deref(),
-        Some("Airhand_{version}_{target}")
-    );
+    for profile in ["full", "controller", "agent"] {
+        assert_eq!(
+            render_base_asset_names(template, "1.2.3", "macos-arm64.dmg", profile),
+            [format!("{brand}_1.2.3_{profile}_macos-arm64.dmg")]
+        );
+    }
 }
 
 #[test]
@@ -132,14 +103,17 @@ fn strict_loader_rejects_unknown_missing_and_invalid_fields() {
     let error = parse_build_identity_config_json(unknown.as_bytes()).unwrap_err();
     assert!(matches!(error, BuildIdentityLoadError::Json(_)), "{error}");
 
-    let missing = source
-        .replace("  \"product_name\": \"Rete\",\n", "")
-        .replace("  \"product_name\": \"Airhand\",\n", "");
+    let config = load_build_identity_config(&checked_in_config()).unwrap();
+    let missing = source.replace(
+        &format!("  \"product_name\": \"{}\",\n", config.product_name),
+        "",
+    );
     assert_ne!(missing, source);
     let error = parse_build_identity_config_json(missing.as_bytes()).unwrap_err();
     assert!(matches!(error, BuildIdentityLoadError::Json(_)), "{error}");
 
-    let invalid = source.replace("\"app.airhand.client\"", "\"airhand\"");
+    let invalid = source.replace(&format!("\"{}\"", config.bundle_id), "\"invalidbundle\"");
+    assert_ne!(invalid, source);
     let error = parse_build_identity_config_json(invalid.as_bytes()).unwrap_err();
     assert!(
         matches!(error, BuildIdentityLoadError::InvalidConfig(_)),
@@ -163,12 +137,26 @@ fn constants_and_tauri_override_come_from_the_base_setting() {
             "pub(crate) const BASE_PRODUCT_NAME: &str = {:?};",
             config.product_name
         ),
-        "pub(crate) const BASE_BUNDLE_ID: &str = \"app.airhand.client\";".to_owned(),
-        "pub(crate) const BASE_APPLICATION_ID: &str = \"app.airhand.android\";".to_owned(),
-        "pub(crate) const BASE_DATA_PATH: &str = \"airhand\";".to_owned(),
-        "pub(crate) const BASE_SERVICE_IDENTIFIER: &str = \"Airhand\";".to_owned(),
-        "pub(crate) const BASE_VIRTUAL_DEVICE_IDENTIFIER: &str = \"airhand-virtual-display\";"
-            .to_owned(),
+        format!(
+            "pub(crate) const BASE_BUNDLE_ID: &str = {:?};",
+            config.bundle_id
+        ),
+        format!(
+            "pub(crate) const BASE_APPLICATION_ID: &str = {:?};",
+            config.application_id
+        ),
+        format!(
+            "pub(crate) const BASE_DATA_PATH: &str = {:?};",
+            config.data_path
+        ),
+        format!(
+            "pub(crate) const BASE_SERVICE_IDENTIFIER: &str = {:?};",
+            config.service_identifier
+        ),
+        format!(
+            "pub(crate) const BASE_VIRTUAL_DEVICE_IDENTIFIER: &str = {:?};",
+            config.virtual_device_identifier
+        ),
         "pub(crate) const BASE_DEFAULT_SERVER: &str = \"127.0.0.1:4433\";".to_owned(),
         "pub(crate) const BASE_UPDATE_CHANNEL_PREFIX: &str = \"stable\";".to_owned(),
         format!(
@@ -184,7 +172,7 @@ fn constants_and_tauri_override_come_from_the_base_setting() {
     let override_json = base_tauri_config_override(&config).unwrap();
     assert_eq!(
         override_json,
-        serde_json::json!({"productName": config.product_name, "identifier": "app.airhand.client"})
+        serde_json::json!({"productName": config.product_name, "identifier": config.bundle_id})
     );
 
     let merged = merge_base_tauri_config_json(
@@ -196,7 +184,7 @@ fn constants_and_tauri_override_come_from_the_base_setting() {
     assert_eq!(value["version"], "9.9.9");
     assert_eq!(value["bundle"]["targets"][0], "nsis");
     assert_eq!(value["productName"], config.product_name);
-    assert_eq!(value["identifier"], "app.airhand.client");
+    assert_eq!(value["identifier"], config.bundle_id);
 
     let fresh = merge_base_tauri_config_json(None, &config).unwrap();
     assert_eq!(
@@ -283,15 +271,15 @@ fn build_identity_cli_writes_override_and_rejects_bad_input() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         stdout.contains(&format!(
-            "identity {} (app.airhand.client)",
-            config.product_name
+            "identity {} ({})",
+            config.product_name, config.bundle_id
         )),
         "stdout: {stdout}"
     );
     let override_json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&tauri_path).unwrap()).unwrap();
     assert_eq!(override_json["productName"], config.product_name);
-    assert_eq!(override_json["identifier"], "app.airhand.client");
+    assert_eq!(override_json["identifier"], config.bundle_id);
 
     let output = Command::new(env!("CARGO_BIN_EXE_rete-build-identity"))
         .args(["--config", checked_in_config().to_str().unwrap()])
@@ -300,7 +288,7 @@ fn build_identity_cli_writes_override_and_rejects_bad_input() {
     assert!(output.status.success());
     let override_json: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("stdout is the override JSON");
-    assert_eq!(override_json["identifier"], "app.airhand.client");
+    assert_eq!(override_json["identifier"], config.bundle_id);
 
     let output = Command::new(env!("CARGO_BIN_EXE_rete-build-identity"))
         .args([

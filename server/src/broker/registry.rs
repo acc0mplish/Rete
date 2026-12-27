@@ -215,7 +215,7 @@ impl Broker {
                 }
                 (ClientMsg::Release, Some(c)) => {
                     if let Some(barrier) = self.release(conn_id, c) {
-                        // 落盘之后再接着读：被控端等到连接断开才算放弃完了（见 airhand_link::host），
+                        // 落盘之后再接着读：被控端等到连接断开才算放弃完了（见 rete_link::host），
                         // 之后服务器崩溃了，旧密钥也取不回这个控制码
                         self.persisted(barrier).await;
                         info!(

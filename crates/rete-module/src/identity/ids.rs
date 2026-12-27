@@ -4,9 +4,7 @@
 //! * Key ID: first 16 bytes of `SHA-256(public key)` (issuer/key identifiers).
 //! * Group ID: first 16 bytes of
 //!   `SHA-256("rete-group" || org ID || group name UTF-8)`. The domain prefix
-//!   separates the group ID space from the device ID space. The legacy
-//!   `airhand-group` domain is kept as [`LEGACY_GROUP_ID_DOMAIN`] for the
-//!   one-major compatibility window.
+//!   separates the group ID space from the device ID space.
 //! * Approval code hash:
 //!   `SHA-256(0x00 || org ID || SHA-256(device public key) || approval code)`.
 
@@ -15,16 +13,8 @@ use super::IdentityCrypto;
 /// Domain prefix for group ID derivation (`rete-group`).
 pub const GROUP_ID_DOMAIN: &[u8] = b"rete-group";
 
-/// Legacy pre-rename group ID derivation domain (`airhand-group`), kept
-/// readable for one major compatibility window.
-pub const LEGACY_GROUP_ID_DOMAIN: &[u8] = b"airhand-group";
-
 /// Signature domain for the organization signature over a registration proof.
 pub const REGISTER_SIGNATURE_DOMAIN: &str = "rete-register-v1";
-
-/// Legacy pre-rename registration-proof signature domain, still accepted
-/// during the one-major compatibility window.
-pub const LEGACY_REGISTER_SIGNATURE_DOMAIN: &str = "airhand-register-v1";
 
 /// Signature domain for the M0-09 device-revocation fixture list.
 ///
@@ -38,18 +28,10 @@ pub const LEGACY_REGISTER_SIGNATURE_DOMAIN: &str = "airhand-register-v1";
 /// [`REMOTE_APPROVAL_REVOCATION_DOMAIN`].
 pub const DEVICE_REVOCATION_SIGNATURE_DOMAIN: &str = "rete-device-revocation-v1";
 
-/// Legacy pre-rename device-revocation fixture signature domain, still
-/// accepted during the one-major compatibility window.
-pub const LEGACY_DEVICE_REVOCATION_SIGNATURE_DOMAIN: &str = "airhand-device-revocation-v1";
-
 /// PRD-1 6장 remote-approval revocation-list domain (admin-key revocation,
 /// owned by the M1 remote-approval channel). M0-09 never uses this domain for
 /// device revocation; it is exported so cross-context rejection is testable.
 pub const REMOTE_APPROVAL_REVOCATION_DOMAIN: &str = "rete-revocation-v1";
-
-/// Legacy pre-rename remote-approval revocation-list domain, still accepted
-/// by approval verification during the one-major compatibility window.
-pub const LEGACY_REMOTE_APPROVAL_REVOCATION_DOMAIN: &str = "airhand-revocation-v1";
 
 macro_rules! id_type {
     ($(#[$meta:meta])* $name:ident, $len:expr) => {
@@ -154,30 +136,10 @@ pub fn derive_key_id(crypto: &impl IdentityCrypto, public_key: &PublicKey) -> Ke
 /// `rete-group` domain prefix and by the distinct [`GroupId`] and
 /// [`DeviceId`] types.
 pub fn derive_group_id(crypto: &impl IdentityCrypto, org_id: &OrgId, group_name: &str) -> GroupId {
-    derive_group_id_with_domain(crypto, org_id, group_name, GROUP_ID_DOMAIN)
-}
-
-/// Derives a group ID with the legacy `airhand-group` domain.
-///
-/// Kept for one-major compatibility with identifiers derived before the rename
-/// gate; new derivations use [`derive_group_id`].
-pub fn derive_legacy_group_id(
-    crypto: &impl IdentityCrypto,
-    org_id: &OrgId,
-    group_name: &str,
-) -> GroupId {
-    derive_group_id_with_domain(crypto, org_id, group_name, LEGACY_GROUP_ID_DOMAIN)
-}
-
-fn derive_group_id_with_domain(
-    crypto: &impl IdentityCrypto,
-    org_id: &OrgId,
-    group_name: &str,
-    domain: &[u8],
-) -> GroupId {
     let name = group_name.as_bytes();
-    let mut input = Vec::with_capacity(domain.len() + org_id.as_bytes().len() + name.len());
-    input.extend_from_slice(domain);
+    let mut input =
+        Vec::with_capacity(GROUP_ID_DOMAIN.len() + org_id.as_bytes().len() + name.len());
+    input.extend_from_slice(GROUP_ID_DOMAIN);
     input.extend_from_slice(org_id.as_bytes());
     input.extend_from_slice(name);
     GroupId::from_bytes(first_16(&crypto.sha256(&input)))

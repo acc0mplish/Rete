@@ -211,7 +211,7 @@ fn invalid_build_setting_and_invalid_existing_tauri_config_are_rejected() {
     let path = temp.0.join("white-label.json");
     let json = fs::read_to_string(&fixture_config())
         .unwrap()
-        .replace("\"com.acme.remote\"", "\"app.airhand.client\"");
+        .replace("\"com.acme.remote\"", "\"app.rete.client\"");
     fs::write(&path, json).unwrap();
     let error = emit_build_setting(&path, Some(&fixtures_root()), None, None, None).unwrap_err();
     assert!(matches!(error, WhiteLabelBuildError::Load(_)));

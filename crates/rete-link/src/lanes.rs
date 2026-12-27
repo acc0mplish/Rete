@@ -63,10 +63,10 @@ pub struct Feed {
 /// 一个会话收的一端（见模块说明）
 pub struct Inbox {
     pub control: LaneStreams,
-    /// 画面的每一路（第 `i` 项是第 `i` 路，一共 [`airhand_proto::MAX_STREAMS`] 路）
+    /// 画面的每一路（第 `i` 项是第 `i` 路，一共 [`rete_proto::MAX_STREAMS`] 路）
     pub video: Vec<LaneStreams>,
     pub bulk: LaneStreams,
-    /// 文件通道：剪贴板里的文件，每次取用一条帧流（见 `airhand_proto::files`）
+    /// 文件通道：剪贴板里的文件，每次取用一条帧流（见 `rete_proto::files`）
     pub files: LaneStreams,
     /// 声音数据报（整个数据报，还是密文）
     pub audio: mpsc::Receiver<Bytes>,

@@ -8,7 +8,6 @@
 //! layer is reused directly; non-canonical input is rejected.
 
 use rete_audit::cbor::{Value, encode_canonical};
-use rete_module::identity::{IdentityCrypto, PublicKey, Signature};
 
 use crate::RequestId;
 use crate::error::ApprovalError;
@@ -54,19 +53,6 @@ pub(crate) fn signing_input_for_items(
 ) -> Result<Vec<u8>, ApprovalError> {
     let body = encode_array(body_items)?;
     signature_input(domain, &body)
-}
-
-/// Verifies an Ed25519 signature against a primary signing input or its
-/// legacy-domain counterpart (one-major compatibility window).
-pub(crate) fn verify_ed25519_with_domains(
-    crypto: &impl IdentityCrypto,
-    public_key: &PublicKey,
-    primary_input: &[u8],
-    legacy_input: &[u8],
-    signature: &Signature,
-) -> bool {
-    crypto.verify_ed25519(public_key, primary_input, signature)
-        || crypto.verify_ed25519(public_key, legacy_input, signature)
 }
 
 /// Extracts a fixed-length byte string field.

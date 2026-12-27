@@ -6,22 +6,18 @@
 //! u64, signature bstr 64]`.
 //!
 //! The host device registration key signs the canonical array of the first
-//! eight elements under domain `rete-approval-register-v1` (legacy
-//! `airhand-approval-register-v1` accepted for one major).
+//! eight elements under domain `rete-approval-register-v1`.
 
 use rete_audit::cbor::{Value, decode_canonical};
 use rete_module::identity::{IdentityCrypto, OrgId, PublicKey, Signature};
 
 use crate::codec::{
     bytes_vec, decode_array_shape, encode_value, exact_bytes, request_id_field,
-    signing_input_for_items, u16_value, unsigned, verify_ed25519_with_domains,
+    signing_input_for_items, u16_value, unsigned,
 };
 use crate::error::ApprovalError;
 use crate::params::{is_terminal_extension_id, validate_params_hash, validate_terminal_params};
-use crate::{
-    APPROVAL_REGISTER_SIGNATURE_DOMAIN, ApprovalContext, DeviceKeySigner,
-    LEGACY_APPROVAL_REGISTER_SIGNATURE_DOMAIN, RequestId,
-};
+use crate::{APPROVAL_REGISTER_SIGNATURE_DOMAIN, ApprovalContext, DeviceKeySigner, RequestId};
 
 /// Signed approval registration payload sent to the organization endpoint.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -204,13 +200,9 @@ impl RegistrationPayload {
             });
         }
         let signing_input = self.signing_input()?;
-        let legacy_input =
-            self.signing_input_with_domain(LEGACY_APPROVAL_REGISTER_SIGNATURE_DOMAIN)?;
-        if !verify_ed25519_with_domains(
-            crypto,
+        if !crypto.verify_ed25519(
             host_registration_public_key,
             &signing_input,
-            &legacy_input,
             &self.signature,
         ) {
             return Err(ApprovalError::InvalidSignature {

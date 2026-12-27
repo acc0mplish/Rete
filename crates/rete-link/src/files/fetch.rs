@@ -214,7 +214,7 @@ impl RemoteOffer {
         &self.inner.rt
     }
 
-    /// 告诉对方：放进本机剪贴板了（放不了也要说，对方在等，见 `airhand_proto::files`）
+    /// 告诉对方：放进本机剪贴板了（放不了也要说，对方在等，见 `rete_proto::files`）
     pub fn ready(&self) {
         self.inner.send(FileMsg::Ready { clip: self.clip });
     }

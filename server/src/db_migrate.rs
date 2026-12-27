@@ -5,27 +5,22 @@
 //! migration primitive and explicit hooks:
 //!
 //! * [`resolve_startup_db`] applies the path precedence (non-empty `RETE_DB`,
-//!   then non-empty `AIRHAND_DB`, then `<cert dir>/rete.db`) and decides
-//!   whether an automatic or explicit migration applies. It is pure over an
-//!   environment closure so tests do not mutate process globals.
-//! * [`StartupDbPlan::prepare`] runs the selected migration. When neither
-//!   database override nor explicit migrate-from hook is set, the default
-//!   sibling migration migrates `<cert dir>/airhand.db` once into
-//!   `<cert dir>/rete.db`. A fresh install with neither file continues without
-//!   error and creates `rete.db` normally; a failure (including both files
-//!   existing) aborts startup.
+//!   then `<cert dir>/rete.db`) and decides whether an explicit migration
+//!   applies. It is pure over an environment closure so tests do not mutate
+//!   process globals.
+//! * [`StartupDbPlan::prepare`] runs the selected migration. Without an
+//!   explicit migrate-from hook, startup opens the resolved path directly and
+//!   creates `rete.db` normally on a fresh install.
 //! * [`migrate`] migrates `legacy` to `target` only when `target` is absent and
 //!   `legacy` exists, and fails closed when both exist or either path is in an
 //!   ambiguous state.
 //! * `rete-server --migrate-db <LEGACY> <TARGET>` runs only the migration
 //!   and exits (see [`parse_cli`]).
-//! * `RETE_DB_MIGRATE_FROM=<LEGACY>` (legacy alias `AIRHAND_DB_MIGRATE_FROM`)
-//!   runs an explicit migration at startup into the configured database path
-//!   before the broker opens it. Startup fails closed when the legacy database
-//!   is missing and the target does not exist yet, unless
-//!   `RETE_DB_MIGRATE_ALLOW_EMPTY=1` (legacy alias
-//!   `AIRHAND_DB_MIGRATE_ALLOW_EMPTY`) opts into starting with a fresh empty
-//!   database.
+//! * `RETE_DB_MIGRATE_FROM=<LEGACY>` runs an explicit migration at startup
+//!   into the configured database path before the broker opens it. Startup
+//!   fails closed when the legacy database is missing and the target does not
+//!   exist yet, unless `RETE_DB_MIGRATE_ALLOW_EMPTY=1` opts into starting with
+//!   a fresh empty database.
 //!
 //! The migration uses SQLite's online backup API to build a consistent snapshot
 //! in a hidden temporary file next to the target (including committed WAL
@@ -50,22 +45,14 @@ use std::time::Duration;
 
 /// Default database filename next to the resolved certificate path.
 pub const DEFAULT_DB_FILENAME: &str = "rete.db";
-/// Legacy default database filename migrated once when no override is set.
-pub const LEGACY_DB_FILENAME: &str = "airhand.db";
-/// Primary database path override.
+/// Database path override.
 pub const RETE_DB_ENV: &str = "RETE_DB";
-/// Legacy database path override, used when `RETE_DB` is unset or blank.
-pub const AIRHAND_DB_ENV: &str = "AIRHAND_DB";
-/// Primary environment variable that opts into a one-time startup migration.
+/// Environment variable that opts into a one-time startup migration.
 pub const RETE_MIGRATE_FROM_ENV: &str = "RETE_DB_MIGRATE_FROM";
-/// Legacy alias of [`RETE_MIGRATE_FROM_ENV`].
-pub const MIGRATE_FROM_ENV: &str = "AIRHAND_DB_MIGRATE_FROM";
-/// Primary explicit opt-in (`=1`) allowing a startup migration whose legacy
+/// Explicit opt-in (`=1`) allowing a startup migration whose legacy
 /// and target databases are both absent to continue with a fresh empty
 /// database.
 pub const RETE_ALLOW_EMPTY_ENV: &str = "RETE_DB_MIGRATE_ALLOW_EMPTY";
-/// Legacy alias of [`RETE_ALLOW_EMPTY_ENV`].
-pub const ALLOW_EMPTY_ENV: &str = "AIRHAND_DB_MIGRATE_ALLOW_EMPTY";
 /// Explicit CLI mode: `rete-server --migrate-db <LEGACY> <TARGET>`.
 pub const CLI_FLAG: &str = "--migrate-db";
 /// Suffix added to the legacy path after a successful migration.
@@ -74,10 +61,7 @@ const BACKUP_SUFFIX: &str = ".migrated-backup";
 /// Migration selected for startup by [`resolve_startup_db`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartupMigration {
-    /// No database override and no explicit migrate-from hook: run the
-    /// one-time sibling migration from `legacy` into the resolved target path.
-    AutoSibling { legacy: PathBuf },
-    /// Explicit `RETE_DB_MIGRATE_FROM` / `AIRHAND_DB_MIGRATE_FROM` hook.
+    /// Explicit `RETE_DB_MIGRATE_FROM` hook.
     Explicit { legacy: PathBuf, allow_empty: bool },
     /// Open the resolved path directly without migration.
     None,
@@ -100,26 +84,12 @@ pub struct StartupMigrationRun {
 impl StartupDbPlan {
     /// Execute the migration part of this plan before the server opens [`Self::path`].
     ///
-    /// Automatic sibling migration treats two absent files as a fresh install
-    /// (`Outcome::Nothing`), while every failure (including both files present
-    /// or a corrupt legacy database) is returned as an error so startup fails
-    /// closed. Explicit migrate-from hooks preserve [`migrate_startup`]'s
-    /// missing-legacy policy.
+    /// Explicit migrate-from hooks preserve [`migrate_startup`]'s
+    /// missing-legacy policy; every failure (including both files present or
+    /// a corrupt legacy database) is returned as an error so startup fails
+    /// closed.
     pub fn prepare(&self) -> Result<Option<StartupMigrationRun>> {
         match &self.migration {
-            StartupMigration::AutoSibling { legacy } => {
-                let outcome = migrate(legacy, &self.path).with_context(|| {
-                    format!(
-                        "can't migrate control code database from {} to {}",
-                        legacy.display(),
-                        self.path.display()
-                    )
-                })?;
-                Ok(Some(StartupMigrationRun {
-                    legacy: legacy.clone(),
-                    outcome,
-                }))
-            }
             StartupMigration::Explicit {
                 legacy,
                 allow_empty,
@@ -153,37 +123,23 @@ fn sibling_path(cert_path: &Path, filename: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(filename))
 }
 
-/// Resolve the database path and one-time startup migration behavior.
+/// Resolve the database path and explicit startup migration behavior.
 ///
-/// Resolution precedence is non-empty `RETE_DB`, non-empty `AIRHAND_DB`, then
+/// Resolution precedence is non-empty `RETE_DB`, then
 /// `<certificate directory>/rete.db`. Blank environment values are ignored and
-/// explicit overrides are exact paths: when either override is set, automatic
-/// sibling migration is skipped. Without an override, an explicit
-/// `RETE_DB_MIGRATE_FROM` / `AIRHAND_DB_MIGRATE_FROM` hook takes precedence
-/// over automatic sibling migration so the operator-selected source is the
-/// only one migrated.
+/// explicit overrides are exact paths. An explicit `RETE_DB_MIGRATE_FROM` hook
+/// runs a migration into the resolved target path.
 pub fn resolve_startup_db<F>(cert_path: &Path, env: F) -> StartupDbPlan
 where
     F: Fn(&str) -> Option<String>,
 {
-    let rete = non_blank(env(RETE_DB_ENV));
-    let airhand = non_blank(env(AIRHAND_DB_ENV));
-    let explicit_override = rete.is_some() || airhand.is_some();
-    let path = match rete {
-        Some(value) => PathBuf::from(value),
-        None => match airhand {
-            Some(value) => PathBuf::from(value),
-            None => sibling_path(cert_path, DEFAULT_DB_FILENAME),
-        },
-    };
+    let path = non_blank(env(RETE_DB_ENV))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| sibling_path(cert_path, DEFAULT_DB_FILENAME));
     let migration = if let Some(legacy) = resolve_migrate_from(&env) {
         StartupMigration::Explicit {
             legacy,
             allow_empty: resolve_allow_empty(&env),
-        }
-    } else if !explicit_override {
-        StartupMigration::AutoSibling {
-            legacy: sibling_path(cert_path, LEGACY_DB_FILENAME),
         }
     } else {
         StartupMigration::None
@@ -191,30 +147,22 @@ where
     StartupDbPlan { path, migration }
 }
 
-/// Resolve the explicit migrate-from hook (`RETE_DB_MIGRATE_FROM` first, then
-/// legacy `AIRHAND_DB_MIGRATE_FROM`). Blank values fall through.
+/// Resolve the explicit migrate-from hook (`RETE_DB_MIGRATE_FROM`). Blank
+/// values disable the hook.
 pub fn resolve_migrate_from<F>(env: &F) -> Option<PathBuf>
 where
     F: Fn(&str) -> Option<String>,
 {
-    let value = non_blank(env(RETE_MIGRATE_FROM_ENV));
-    if let Some(path) = parse_migrate_from(value.as_deref()) {
-        return Some(path);
-    }
-    parse_migrate_from(env(MIGRATE_FROM_ENV).as_deref())
+    parse_migrate_from(non_blank(env(RETE_MIGRATE_FROM_ENV)).as_deref())
 }
 
-/// Resolve the allow-empty opt-in (`RETE_DB_MIGRATE_ALLOW_EMPTY` first, then
-/// legacy `AIRHAND_DB_MIGRATE_ALLOW_EMPTY`). Only `1` opts in.
+/// Resolve the allow-empty opt-in (`RETE_DB_MIGRATE_ALLOW_EMPTY`). Only `1`
+/// opts in.
 pub fn resolve_allow_empty<F>(env: &F) -> bool
 where
     F: Fn(&str) -> Option<String>,
 {
-    if let Some(value) = non_blank(env(RETE_ALLOW_EMPTY_ENV)) {
-        parse_allow_empty(Some(&value))
-    } else {
-        parse_allow_empty(env(ALLOW_EMPTY_ENV).as_deref())
-    }
+    parse_allow_empty(non_blank(env(RETE_ALLOW_EMPTY_ENV)).as_deref())
 }
 
 /// Result of a migration request.
@@ -266,7 +214,7 @@ pub fn parse_cli(args: &[OsString]) -> Result<Option<(PathBuf, PathBuf)>> {
     }
 }
 
-/// Parse the value of [`MIGRATE_FROM_ENV`]: blank or unset means disabled.
+/// Parse the value of [`RETE_MIGRATE_FROM_ENV`]: blank or unset means disabled.
 pub fn parse_migrate_from(value: Option<&str>) -> Option<PathBuf> {
     value
         .map(str::trim)
@@ -274,7 +222,7 @@ pub fn parse_migrate_from(value: Option<&str>) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Parse the value of [`ALLOW_EMPTY_ENV`]: only `1` opts in.
+/// Parse the value of [`RETE_ALLOW_EMPTY_ENV`]: only `1` opts in.
 pub fn parse_allow_empty(value: Option<&str>) -> bool {
     value.map(str::trim) == Some("1")
 }
@@ -293,8 +241,7 @@ pub fn migrate_startup(legacy: &Path, target: &Path, allow_empty: bool) -> Resul
         bail!(
             "legacy database {} is missing and target database {} does not exist; \
              refusing to start with a fresh empty database \
-             (set {RETE_ALLOW_EMPTY_ENV}=1 or legacy alias {ALLOW_EMPTY_ENV}=1 \
-             to allow an empty database)",
+             (set {RETE_ALLOW_EMPTY_ENV}=1 to allow an empty database)",
             legacy.display(),
             target.display()
         );
@@ -728,7 +675,7 @@ mod tests {
 
     fn hash_for(secret: &[u8; 16]) -> Vec<u8> {
         let mut hash = Sha256::new();
-        hash.update(b"airhand code binding v1\0");
+        hash.update(b"rete code binding v1\0");
         hash.update(secret);
         hash.finalize().to_vec()
     }
@@ -850,7 +797,7 @@ mod tests {
     #[test]
     fn migrates_preserving_tables_key_fixed_and_retired_codes() {
         let temp = TempDir::new();
-        let legacy = temp.path().join("data").join("airhand.db");
+        let legacy = temp.path().join("data").join("old.db");
         let target = temp.path().join("new-data").join("rete.db");
         let db = seed_db(&legacy);
         seed_values(&db);
@@ -892,7 +839,7 @@ mod tests {
     fn migrates_committed_wal_contents_and_moves_sidecars() {
         let temp = TempDir::new();
         let source_dir = temp.path().join("live");
-        let legacy = source_dir.join("airhand.db");
+        let legacy = source_dir.join("old.db");
         let db = seed_db(&legacy);
         db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;")
             .unwrap();
@@ -906,7 +853,7 @@ mod tests {
         // server whose committed rows still live only in the WAL.
         let crashed_dir = temp.path().join("crashed");
         fs::create_dir_all(&crashed_dir).unwrap();
-        let crashed = crashed_dir.join("airhand.db");
+        let crashed = crashed_dir.join("old.db");
         fs::copy(&legacy, &crashed).unwrap();
         fs::copy(&wal, with_suffix(&crashed, "-wal")).unwrap();
         fs::copy(&shm, with_suffix(&crashed, "-shm")).unwrap();
@@ -940,7 +887,7 @@ mod tests {
     #[test]
     fn refuses_when_both_legacy_and_target_exist() {
         let temp = TempDir::new();
-        let legacy = temp.path().join("airhand.db");
+        let legacy = temp.path().join("old.db");
         let target = temp.path().join("rete.db");
         let db = seed_db(&legacy);
         seed_values(&db);
@@ -969,7 +916,7 @@ mod tests {
     #[test]
     fn nothing_and_already_migrated_are_noops() {
         let temp = TempDir::new();
-        let legacy = temp.path().join("missing").join("airhand.db");
+        let legacy = temp.path().join("missing").join("old.db");
         let target = temp.path().join("missing-target").join("rete.db");
         assert_eq!(migrate(&legacy, &target).unwrap(), Outcome::Nothing);
         assert!(!legacy.exists());
@@ -985,7 +932,7 @@ mod tests {
     #[test]
     fn fails_closed_on_backup_collision_and_orphan_sidecars() {
         let temp = TempDir::new();
-        let legacy = temp.path().join("airhand.db");
+        let legacy = temp.path().join("old.db");
         let target = temp.path().join("rete.db");
         let db = seed_db(&legacy);
         seed_values(&db);
@@ -1019,7 +966,7 @@ mod tests {
     #[test]
     fn corrupt_legacy_fails_without_publishing_target() {
         let temp = TempDir::new();
-        let legacy = temp.path().join("airhand.db");
+        let legacy = temp.path().join("old.db");
         let target = temp.path().join("target").join("rete.db");
         fs::write(&legacy, b"this is not a SQLite database").unwrap();
         let legacy_bytes = fs::read(&legacy).unwrap();
@@ -1034,7 +981,7 @@ mod tests {
     #[test]
     fn moves_legacy_and_sidecars_to_backup_and_rolls_back_on_conflict() {
         let temp = TempDir::new();
-        let legacy = temp.path().join("airhand.db");
+        let legacy = temp.path().join("old.db");
         let backup = with_suffix(&legacy, BACKUP_SUFFIX);
         fs::write(&legacy, b"main").unwrap();
         fs::write(with_suffix(&legacy, "-wal"), b"wal").unwrap();
@@ -1063,7 +1010,7 @@ mod tests {
     #[test]
     fn identical_paths_are_rejected() {
         let temp = TempDir::new();
-        let path = temp.path().join("airhand.db");
+        let path = temp.path().join("old.db");
         assert!(migrate(&path, &path).is_err());
         assert!(!path.exists());
     }
@@ -1071,7 +1018,7 @@ mod tests {
     #[test]
     fn legacy_move_failure_rolls_back_published_target() {
         let temp = TempDir::new();
-        let legacy = temp.path().join("airhand.db");
+        let legacy = temp.path().join("old.db");
         let target = temp.path().join("target").join("rete.db");
         let db = seed_db(&legacy);
         seed_values(&db);
@@ -1117,7 +1064,7 @@ mod tests {
     #[test]
     fn legacy_move_failure_keeps_target_when_legacy_not_restored() {
         let temp = TempDir::new();
-        let legacy = temp.path().join("airhand.db");
+        let legacy = temp.path().join("old.db");
         let target = temp.path().join("rete.db");
         let db = seed_db(&legacy);
         seed_values(&db);
@@ -1144,12 +1091,12 @@ mod tests {
     #[test]
     fn migrate_startup_fails_closed_only_when_both_are_missing() {
         let temp = TempDir::new();
-        let legacy = temp.path().join("missing").join("airhand.db");
+        let legacy = temp.path().join("missing").join("old.db");
         let target = temp.path().join("missing-target").join("rete.db");
 
         let error = migrate_startup(&legacy, &target, false).unwrap_err();
         let rendered = format!("{error:#}");
-        assert!(rendered.contains(ALLOW_EMPTY_ENV), "{rendered}");
+        assert!(rendered.contains(RETE_ALLOW_EMPTY_ENV), "{rendered}");
         assert!(!legacy.exists());
         assert!(!target.exists());
         assert!(!target.parent().unwrap().exists());
@@ -1195,8 +1142,8 @@ mod tests {
         assert_eq!(parse_migrate_from(Some("")), None);
         assert_eq!(parse_migrate_from(Some("   ")), None);
         assert_eq!(
-            parse_migrate_from(Some("  /data/airhand.db \n")),
-            Some(PathBuf::from("/data/airhand.db"))
+            parse_migrate_from(Some("  /data/old.db \n")),
+            Some(PathBuf::from("/data/old.db"))
         );
 
         assert!(!parse_allow_empty(None));
@@ -1210,7 +1157,7 @@ mod tests {
     #[test]
     fn cli_mode_round_trip_through_parse_and_migrate() {
         let temp = TempDir::new();
-        let legacy = temp.path().join("airhand.db");
+        let legacy = temp.path().join("old.db");
         let target = temp.path().join("rete.db");
         let db = seed_db(&legacy);
         seed_values(&db);
@@ -1238,180 +1185,154 @@ mod tests {
     }
 
     #[test]
-    fn startup_db_resolution_precedence_and_overrides() {
+    fn startup_db_resolution_defaults_and_rete_db_override() {
         let cert = Path::new("/srv/rete/data/cert.pem");
         let default = resolve_startup_db(cert, env_map(&[]));
         assert_eq!(default.path, PathBuf::from("/srv/rete/data/rete.db"));
-        assert_eq!(
-            default.migration,
-            StartupMigration::AutoSibling {
-                legacy: PathBuf::from("/srv/rete/data/airhand.db")
-            }
-        );
+        assert_eq!(default.migration, StartupMigration::None);
 
-        let blanks = resolve_startup_db(
-            cert,
-            env_map(&[(RETE_DB_ENV, ""), (AIRHAND_DB_ENV, " \t ")]),
-        );
+        let blanks = resolve_startup_db(cert, env_map(&[(RETE_DB_ENV, " \t ")]));
         assert_eq!(blanks, default);
 
-        let airhand = resolve_startup_db(
-            cert,
-            env_map(&[(AIRHAND_DB_ENV, "/data/legacy-override.db")]),
-        );
-        assert_eq!(airhand.path, PathBuf::from("/data/legacy-override.db"));
-        assert_eq!(airhand.migration, StartupMigration::None);
-
-        let both = resolve_startup_db(
-            cert,
-            env_map(&[
-                (AIRHAND_DB_ENV, "/data/legacy-override.db"),
-                (RETE_DB_ENV, "/data/rete-override.db"),
-            ]),
-        );
-        assert_eq!(both.path, PathBuf::from("/data/rete-override.db"));
-        assert_eq!(both.migration, StartupMigration::None);
-
-        let blank_rete_wins_fallback = resolve_startup_db(
-            cert,
-            env_map(&[
-                (RETE_DB_ENV, "   "),
-                (AIRHAND_DB_ENV, "/data/legacy-override.db"),
-            ]),
-        );
-        assert_eq!(
-            blank_rete_wins_fallback.path,
-            PathBuf::from("/data/legacy-override.db")
-        );
-        assert_eq!(blank_rete_wins_fallback.migration, StartupMigration::None);
-
-        // Explicit override values are exact paths (no trimming) and skip
-        // automatic sibling migration even when they point at the default name.
+        // Explicit override values are exact paths (no trimming).
         let exact = resolve_startup_db(cert, env_map(&[(RETE_DB_ENV, " /data/custom.db ")]));
         assert_eq!(exact.path, PathBuf::from(" /data/custom.db "));
         assert_eq!(exact.migration, StartupMigration::None);
 
         let explicit_default =
             resolve_startup_db(cert, env_map(&[(RETE_DB_ENV, "/srv/rete/data/rete.db")]));
+        assert_eq!(
+            explicit_default.path,
+            PathBuf::from("/srv/rete/data/rete.db")
+        );
         assert_eq!(explicit_default.migration, StartupMigration::None);
 
         let relative_cert = resolve_startup_db(Path::new("cert.pem"), env_map(&[]));
         assert_eq!(relative_cert.path, PathBuf::from("rete.db"));
-        assert_eq!(
-            relative_cert.migration,
-            StartupMigration::AutoSibling {
-                legacy: PathBuf::from("airhand.db")
-            }
-        );
+        assert_eq!(relative_cert.migration, StartupMigration::None);
     }
 
     #[test]
-    fn startup_db_migration_env_aliases_and_precedence() {
+    fn startup_db_migration_env_parsing() {
         let cert = Path::new("/srv/data/cert.pem");
 
-        let legacy_hook = resolve_startup_db(
+        let hook = resolve_startup_db(
             cert,
-            env_map(&[(MIGRATE_FROM_ENV, "  /legacy/airhand.db \n")]),
+            env_map(&[(RETE_MIGRATE_FROM_ENV, "  /legacy/old.db \n")]),
         );
-        assert_eq!(legacy_hook.path, PathBuf::from("/srv/data/rete.db"));
+        assert_eq!(hook.path, PathBuf::from("/srv/data/rete.db"));
         assert_eq!(
-            legacy_hook.migration,
+            hook.migration,
             StartupMigration::Explicit {
-                legacy: PathBuf::from("/legacy/airhand.db"),
+                legacy: PathBuf::from("/legacy/old.db"),
                 allow_empty: false,
             }
         );
 
-        let new_hook = resolve_startup_db(
+        let allow = resolve_startup_db(
             cert,
             env_map(&[
-                (RETE_MIGRATE_FROM_ENV, "/new/legacy.db"),
-                (MIGRATE_FROM_ENV, "/old/legacy.db"),
+                (RETE_MIGRATE_FROM_ENV, "/old/legacy.db"),
                 (RETE_ALLOW_EMPTY_ENV, "1"),
-                (ALLOW_EMPTY_ENV, "0"),
             ]),
         );
         assert_eq!(
-            new_hook.migration,
-            StartupMigration::Explicit {
-                legacy: PathBuf::from("/new/legacy.db"),
-                allow_empty: true,
-            }
-        );
-
-        let blank_new_falls_back = resolve_startup_db(
-            cert,
-            env_map(&[
-                (RETE_MIGRATE_FROM_ENV, "  "),
-                (MIGRATE_FROM_ENV, "/old/legacy.db"),
-                (RETE_ALLOW_EMPTY_ENV, ""),
-                (ALLOW_EMPTY_ENV, " 1 "),
-            ]),
-        );
-        assert_eq!(
-            blank_new_falls_back.migration,
+            allow.migration,
             StartupMigration::Explicit {
                 legacy: PathBuf::from("/old/legacy.db"),
                 allow_empty: true,
             }
         );
 
-        let new_allow_zero_overrides_legacy = resolve_startup_db(
+        let blank_hook = resolve_startup_db(
+            cert,
+            env_map(&[(RETE_MIGRATE_FROM_ENV, "  "), (RETE_ALLOW_EMPTY_ENV, "1")]),
+        );
+        assert_eq!(blank_hook.migration, StartupMigration::None);
+
+        let allow_zero = resolve_startup_db(
             cert,
             env_map(&[
-                (MIGRATE_FROM_ENV, "/old/legacy.db"),
+                (RETE_MIGRATE_FROM_ENV, "/old/legacy.db"),
                 (RETE_ALLOW_EMPTY_ENV, "0"),
-                (ALLOW_EMPTY_ENV, "1"),
             ]),
         );
         assert_eq!(
-            new_allow_zero_overrides_legacy.migration,
+            allow_zero.migration,
             StartupMigration::Explicit {
                 legacy: PathBuf::from("/old/legacy.db"),
                 allow_empty: false,
             }
         );
 
-        // An explicit DB override still receives an explicit migrate-from hook,
-        // but never automatic sibling migration.
+        // An explicit DB override still receives an explicit migrate-from hook.
         let override_with_hook = resolve_startup_db(
             cert,
             env_map(&[
                 (RETE_DB_ENV, "/custom/rete.db"),
-                (MIGRATE_FROM_ENV, "/legacy/airhand.db"),
+                (RETE_MIGRATE_FROM_ENV, "/legacy/old.db"),
             ]),
         );
         assert_eq!(override_with_hook.path, PathBuf::from("/custom/rete.db"));
         assert_eq!(
             override_with_hook.migration,
             StartupMigration::Explicit {
-                legacy: PathBuf::from("/legacy/airhand.db"),
+                legacy: PathBuf::from("/legacy/old.db"),
                 allow_empty: false,
             }
         );
     }
 
     #[test]
-    fn automatic_sibling_plan_handles_fresh_migrate_and_conflict() {
+    fn explicit_migration_plan_keeps_startup_fail_closed_policy() {
+        let temp = TempDir::new();
+        let legacy = temp.path().join("missing").join("old.db");
+        let target = temp.path().join("data").join("rete.db");
+        let cert = temp.path().join("certs").join("cert.pem");
+
+        let plan = resolve_startup_db(
+            &cert,
+            env_map(&[
+                (RETE_DB_ENV, target.to_str().unwrap()),
+                (RETE_MIGRATE_FROM_ENV, legacy.to_str().unwrap()),
+            ]),
+        );
+        let error = plan.prepare().unwrap_err();
+        let rendered = format!("{error:#}");
+        assert!(rendered.contains(RETE_ALLOW_EMPTY_ENV), "{rendered}");
+        assert!(!target.exists());
+
+        let plan = resolve_startup_db(
+            &cert,
+            env_map(&[
+                (RETE_DB_ENV, target.to_str().unwrap()),
+                (RETE_MIGRATE_FROM_ENV, legacy.to_str().unwrap()),
+                (RETE_ALLOW_EMPTY_ENV, "1"),
+            ]),
+        );
+        let run = plan.prepare().unwrap().unwrap();
+        assert_eq!(run.outcome, Outcome::Nothing);
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn explicit_migration_plan_migrates_once_and_skips_missing_legacy_when_target_exists() {
         let temp = TempDir::new();
         let data = temp.path().join("data");
-        let cert = data.join("cert.pem");
-        let legacy = data.join("airhand.db");
+        let legacy = data.join("old.db");
         let target = data.join("rete.db");
-
-        // Fresh install: neither file exists; nothing is created before the
-        // server opens the target database normally.
-        let plan = resolve_startup_db(&cert, env_map(&[]));
-        assert_eq!(plan.path, target);
-        let run = plan.prepare().unwrap().unwrap();
-        assert_eq!(run.legacy, legacy);
-        assert_eq!(run.outcome, Outcome::Nothing);
-        assert!(!legacy.exists() && !target.exists());
-
-        // Legacy present, target absent: automatic migration runs once.
+        let cert = data.join("cert.pem");
         let db = seed_db(&legacy);
         seed_values(&db);
         drop(db);
+
+        let plan = resolve_startup_db(
+            &cert,
+            env_map(&[
+                (RETE_DB_ENV, target.to_str().unwrap()),
+                (RETE_MIGRATE_FROM_ENV, legacy.to_str().unwrap()),
+            ]),
+        );
         let run = plan.prepare().unwrap().unwrap();
         let backup = with_suffix(&legacy, BACKUP_SUFFIX);
         assert_eq!(
@@ -1429,84 +1350,5 @@ mod tests {
         let run = plan.prepare().unwrap().unwrap();
         assert_eq!(run.outcome, Outcome::AlreadyMigrated);
         assert_eq!(fs::read(&target).unwrap(), target_bytes);
-
-        // Both present: fail closed before modifying either file.
-        let backup = with_suffix(&legacy, BACKUP_SUFFIX);
-        let backup_bytes = fs::read(&backup).unwrap();
-        fs::write(&legacy, b"conflicting legacy").unwrap();
-        let legacy_bytes = fs::read(&legacy).unwrap();
-        let error = plan.prepare().unwrap_err();
-        let rendered = format!("{error:#}");
-        assert!(rendered.contains("both legacy database"), "{rendered}");
-        assert!(
-            rendered.contains(legacy.to_string_lossy().as_ref()),
-            "{rendered}"
-        );
-        assert!(
-            rendered.contains(target.to_string_lossy().as_ref()),
-            "{rendered}"
-        );
-        assert_eq!(fs::read(&legacy).unwrap(), legacy_bytes);
-        assert_eq!(fs::read(&target).unwrap(), target_bytes);
-        assert_eq!(fs::read(&backup).unwrap(), backup_bytes);
-    }
-
-    #[test]
-    fn explicit_override_skips_automatic_sibling_migration() {
-        let temp = TempDir::new();
-        let data = temp.path().join("data");
-        let cert = data.join("cert.pem");
-        let legacy = data.join("airhand.db");
-        let custom = temp.path().join("custom.db");
-        let db = seed_db(&legacy);
-        seed_values(&db);
-        drop(db);
-        let legacy_bytes = fs::read(&legacy).unwrap();
-
-        for (key, expected) in [
-            (RETE_DB_ENV, custom.clone()),
-            (AIRHAND_DB_ENV, custom.clone()),
-        ] {
-            let plan = resolve_startup_db(&cert, env_map(&[(key, custom.to_str().unwrap())]));
-            assert_eq!(plan.path, expected);
-            assert_eq!(plan.migration, StartupMigration::None);
-            assert!(plan.prepare().unwrap().is_none());
-            assert!(!custom.exists());
-            assert_eq!(fs::read(&legacy).unwrap(), legacy_bytes);
-            assert!(!with_suffix(&legacy, BACKUP_SUFFIX).exists());
-        }
-    }
-
-    #[test]
-    fn explicit_migration_alias_keeps_startup_fail_closed_policy() {
-        let temp = TempDir::new();
-        let legacy = temp.path().join("missing").join("airhand.db");
-        let target = temp.path().join("data").join("rete.db");
-        let cert = temp.path().join("certs").join("cert.pem");
-
-        let plan = resolve_startup_db(
-            &cert,
-            env_map(&[
-                (RETE_DB_ENV, target.to_str().unwrap()),
-                (RETE_MIGRATE_FROM_ENV, legacy.to_str().unwrap()),
-            ]),
-        );
-        let error = plan.prepare().unwrap_err();
-        let rendered = format!("{error:#}");
-        assert!(rendered.contains(RETE_ALLOW_EMPTY_ENV), "{rendered}");
-        assert!(rendered.contains(ALLOW_EMPTY_ENV), "{rendered}");
-        assert!(!target.exists());
-
-        let plan = resolve_startup_db(
-            &cert,
-            env_map(&[
-                (RETE_DB_ENV, target.to_str().unwrap()),
-                (RETE_MIGRATE_FROM_ENV, legacy.to_str().unwrap()),
-                (RETE_ALLOW_EMPTY_ENV, "1"),
-            ]),
-        );
-        let run = plan.prepare().unwrap().unwrap();
-        assert_eq!(run.outcome, Outcome::Nothing);
-        assert!(!target.exists());
     }
 }

@@ -12,8 +12,7 @@ use common::{
 };
 use rete_module::identity::{
     ActiveKeyUse, CloneVerdict, DEVICE_REVOCATION_SIGNATURE_DOMAIN, DeviceAuthenticator,
-    DeviceRevocationList, DeviceRole, IdentityError, LEGACY_DEVICE_REVOCATION_SIGNATURE_DOMAIN,
-    LEGACY_REMOTE_APPROVAL_REVOCATION_DOMAIN, OrgPin, REMOTE_APPROVAL_REVOCATION_DOMAIN,
+    DeviceRevocationList, DeviceRole, IdentityError, OrgPin, REMOTE_APPROVAL_REVOCATION_DOMAIN,
     REQUEST_CLOCK_SKEW_SECS, REQUEST_NONCE_WINDOW_SECS, REVOCATION_MAX_STALE_SECS,
     RegistrationProof, ReplayRejection, RevocationId, RevocationState, ServerAuthContext,
     ServerAuthError, SessionId, Signature, VerifiedDeviceRevocationList,
@@ -334,15 +333,7 @@ fn device_revocation_domain_does_not_collide_with_remote_approval() {
         DEVICE_REVOCATION_SIGNATURE_DOMAIN,
         "rete-device-revocation-v1"
     );
-    assert_eq!(
-        LEGACY_DEVICE_REVOCATION_SIGNATURE_DOMAIN,
-        "airhand-device-revocation-v1"
-    );
     assert_eq!(REMOTE_APPROVAL_REVOCATION_DOMAIN, "rete-revocation-v1");
-    assert_eq!(
-        LEGACY_REMOTE_APPROVAL_REVOCATION_DOMAIN,
-        "airhand-revocation-v1"
-    );
     assert_ne!(
         DEVICE_REVOCATION_SIGNATURE_DOMAIN,
         REMOTE_APPROVAL_REVOCATION_DOMAIN
@@ -389,33 +380,6 @@ fn device_revocation_domain_does_not_collide_with_remote_approval() {
         remote_signature_again.as_bytes()
     );
     verify_device_revocation_list(&FixtureCrypto, &device_list, &pk_b()).unwrap();
-}
-
-#[test]
-fn legacy_device_revocation_domain_is_accepted_for_one_major() {
-    let unsigned = DeviceRevocationList::new(
-        1_700_000_000,
-        7,
-        vec![revocation_id_a()],
-        Signature::from_bytes([0u8; 64]),
-    );
-    let legacy_input =
-        unsigned.signing_input_with_domain(LEGACY_DEVICE_REVOCATION_SIGNATURE_DOMAIN);
-    let legacy_domain = b"airhand-device-revocation-v1";
-    assert!(legacy_input.starts_with(legacy_domain));
-    assert_eq!(legacy_input[legacy_domain.len()], 0);
-    let body_len = u32::from_be_bytes(
-        legacy_input[legacy_domain.len() + 1..legacy_domain.len() + 5]
-            .try_into()
-            .unwrap(),
-    ) as usize;
-    assert_eq!(legacy_input.len(), legacy_domain.len() + 1 + 4 + body_len);
-    let legacy_signature = fixture_sign(&pk_b(), &legacy_input);
-    let legacy_list =
-        DeviceRevocationList::new(1_700_000_000, 7, vec![revocation_id_a()], legacy_signature);
-    verify_device_revocation_list(&FixtureCrypto, &legacy_list, &pk_b()).unwrap();
-    let pin = pin_for(org_a(), pk_b());
-    accept_device_revocation_list(&FixtureCrypto, legacy_list, &pin, None, NOW).unwrap();
 }
 
 #[test]

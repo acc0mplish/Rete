@@ -8,10 +8,9 @@ use common::{
     org_b, pin_for, pk_a, pk_b, revocation_id_a, signed_fixture_proof, unsigned_fixture_proof,
 };
 use rete_module::identity::{
-    DeviceId, DeviceRole, IdentityError, LEGACY_REGISTER_SIGNATURE_DOMAIN, OrgPin,
-    REGISTER_SIGNATURE_DOMAIN, RegistrationProof, RegistrationVerifyContext, Signature,
-    group_membership, pin_org_key_from_admin_channel, verify_registration_proof,
-    verify_registration_proof_cbor,
+    DeviceId, DeviceRole, IdentityError, OrgPin, REGISTER_SIGNATURE_DOMAIN, RegistrationProof,
+    RegistrationVerifyContext, Signature, group_membership, pin_org_key_from_admin_channel,
+    verify_registration_proof, verify_registration_proof_cbor,
 };
 
 const GOLDEN_FULL_HEX: &str = concat!(
@@ -118,29 +117,6 @@ fn proof_signing_input_golden_vector() {
     // Signature is not part of the signing input.
     let signed = proof_with_placeholder_signature();
     assert_eq!(signed.signing_input(), input);
-}
-
-#[test]
-fn legacy_register_domain_is_accepted_for_one_major() {
-    let unsigned = unsigned_fixture_proof();
-    let legacy_input = unsigned.signing_input_with_domain(LEGACY_REGISTER_SIGNATURE_DOMAIN);
-    assert!(legacy_input.starts_with(b"airhand-register-v1\0"));
-    let legacy_signature = fixture_sign(&pk_b(), &legacy_input);
-    let legacy_proof = RegistrationProof::new(
-        *unsigned.org_id(),
-        *unsigned.device_id(),
-        *unsigned.device_public_key(),
-        unsigned.role(),
-        unsigned.issued_at(),
-        unsigned.expires_at(),
-        *unsigned.revocation_id(),
-        *unsigned.approval_code_hash(),
-        unsigned.groups().to_vec(),
-        legacy_signature,
-    );
-    let verified = verify(legacy_proof, NOW, Some(&approval_code_a())).unwrap();
-    assert_eq!(verified.device_id(), &dev_a());
-    assert_eq!(verified.signature(), &legacy_signature);
 }
 
 #[test]

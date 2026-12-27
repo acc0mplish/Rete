@@ -3174,7 +3174,7 @@ pub static REGISTRY: [RegistryEntry; 61] = [
             controller: &[],
             relay: &[],
             agent: &[],
-            local: &["android/app/src/main/java/app/airhand/android/ui/tv/"],
+            local: &["android/app/src/main/java/app/rete/android/ui/tv/"],
             server: &[],
         },
         policy_tags: &[],

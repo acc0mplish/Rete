@@ -3329,7 +3329,7 @@ pub fn seed_manifests() -> Vec<ModuleManifest> {
                 controller: Vec::new(),
                 relay: Vec::new(),
                 agent: Vec::new(),
-                local: vec!["android/app/src/main/java/app/airhand/android/ui/tv/".to_owned()],
+                local: vec!["android/app/src/main/java/app/rete/android/ui/tv/".to_owned()],
                 server: Vec::new(),
             },
             policy_tags: Vec::new(),

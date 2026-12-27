@@ -18,8 +18,7 @@
 //!   Ed25519 issuer public key (same key-ID rule as policy issuers).
 //! * `signature`: Ed25519 over
 //!   `"rete-entitlement-v1" || 0x00 || u32 BE length || canonical CBOR
-//!   array(6) of the first six elements` (array header rewritten to 6). The
-//!   legacy `"airhand-entitlement-v1"` domain is accepted for one major.
+//!   array(6) of the first six elements` (array header rewritten to 6).
 //! * The full token file is the canonical CBOR array(7) with no trailing
 //!   bytes.
 //!
@@ -41,10 +40,6 @@ use crate::reason::ReasonCode;
 
 /// Signing domain for `ui.branding` product tokens.
 pub const ENTITLEMENT_SIGNATURE_DOMAIN: &str = "rete-entitlement-v1";
-
-/// Legacy pre-rename product-token signing domain, still accepted during the
-/// one-major compatibility window.
-pub const LEGACY_ENTITLEMENT_SIGNATURE_DOMAIN: &str = "airhand-entitlement-v1";
 
 /// Total number of elements in the canonical token array.
 pub const TOKEN_ARRAY_LEN: usize = 7;
@@ -178,10 +173,6 @@ impl ProductTokenDraft {
     }
 
     /// Returns the exact signing input using an explicit domain string.
-    ///
-    /// New signatures use [`ENTITLEMENT_SIGNATURE_DOMAIN`]; this helper lets
-    /// callers and compatibility tests construct the legacy
-    /// `airhand-entitlement-v1` input accepted for one major.
     pub fn signing_input_with_domain(&self, domain: &str) -> Vec<u8> {
         let mut encoder = Encoder::new();
         encoder.array(TOKEN_BODY_ARRAY_LEN);
@@ -502,10 +493,7 @@ pub fn verify_token(
         return EntitlementVerdict::Absent(AbsentReason::TargetMismatch);
     }
     let primary_input = token.signing_input();
-    let legacy_input = token.signing_input_with_domain(LEGACY_ENTITLEMENT_SIGNATURE_DOMAIN);
-    if !crypto.verify_ed25519(&issuer.public_key, &primary_input, &token.signature)
-        && !crypto.verify_ed25519(&issuer.public_key, &legacy_input, &token.signature)
-    {
+    if !crypto.verify_ed25519(&issuer.public_key, &primary_input, &token.signature) {
         return EntitlementVerdict::Absent(AbsentReason::InvalidSignature);
     }
     if context.now > token.expires {

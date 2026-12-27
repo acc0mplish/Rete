@@ -12,8 +12,7 @@ use rete_module::identity::{
 use rete_module::manifest::ReadOnlyKind;
 use rete_module::policy::{
     ApplyPhase, BundleAction, FIXTURE_INFO_DEVICE, FIXTURE_INFO_ORG, FIXTURE_INFO_SERVER,
-    FixtureError, FixtureKeyDerivation, KeyMaterial, LEGACY_FIXTURE_INFO_DEVICE,
-    LEGACY_FIXTURE_INFO_ORG, LEGACY_FIXTURE_INFO_SERVER, PolicyBundle, fixture_issuer,
+    FixtureError, FixtureKeyDerivation, KeyMaterial, PolicyBundle, fixture_issuer,
     load_key_material, parse_bundle_corpus, run_bundle_corpus, sign_bundle,
 };
 
@@ -1548,36 +1547,4 @@ fn raw_bundle_with_version(fixture: &Fixture, version: &[u8]) -> Vec<u8> {
         raw_bytes(&[0u8; 64]),
     ];
     raw_array(&elements)
-}
-
-#[test]
-fn legacy_fixture_info_strings_are_accepted_for_one_major() {
-    let org_seed = hkdf_sha256_32(&TEST_SEED, &[0; 32], LEGACY_FIXTURE_INFO_ORG);
-    let server_seed = hkdf_sha256_32(&TEST_SEED, &[0; 32], LEGACY_FIXTURE_INFO_SERVER);
-    let device_seed = hkdf_sha256_32(&TEST_SEED, &[0; 32], LEGACY_FIXTURE_INFO_DEVICE);
-    assert_eq!(
-        hex(&org_seed),
-        "cce8e7f7412c29200b84344466f3a69a86dd31b36b5946f11967620c5acbc158"
-    );
-    assert_eq!(
-        hex(&server_seed),
-        "4639bcdae5d149bc1be5274cfb7bc448c3420951e6119d4ae7bf4eab5d42ab01"
-    );
-    assert_eq!(
-        hex(&device_seed),
-        "f58013b64ab393289abd4bc4d4d27ed3d5dbcd8b62ba62686a74013ee8f437df"
-    );
-    let org_public_key = fixture_public_key(&org_seed);
-    let server_public_key = fixture_public_key(&server_seed);
-    let device_public_key = fixture_public_key(&device_seed);
-    let key_file = raw_array(&[
-        raw_bytes(org_public_key.as_bytes()),
-        raw_bytes(server_public_key.as_bytes()),
-        raw_bytes(device_public_key.as_bytes()),
-        raw_bytes(&TEST_SEED),
-    ]);
-    let material = load_key_material(&CorpusCrypto, &key_file).unwrap();
-    assert_eq!(material.org_seed(), &org_seed);
-    assert_eq!(material.server_seed(), &server_seed);
-    assert_eq!(material.device_seed(), &device_seed);
 }

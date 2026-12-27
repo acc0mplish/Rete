@@ -1,4 +1,4 @@
-//! 被控端的配对（协议见 `airhand_proto::handshake` 的"配对"）：配对码、配对过的控制端、未成功尝试的预算。
+//! 被控端的配对（协议见 `rete_proto::handshake` 的"配对"）：配对码、配对过的控制端、未成功尝试的预算。
 //!
 //! 桌面版和 Android 共用这一份，保存在哪里由平台决定（[`PairingStore`]：桌面版写 config.toml，Android 交给 Kotlin）：
 //!
@@ -42,7 +42,7 @@ pub struct Paired {
 /// 要保存、要显示的配对状态
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct PairingState {
-    /// 配对码（[`airhand_proto::PAIRING_DIGITS`] 位数字）
+    /// 配对码（[`rete_proto::PAIRING_DIGITS`] 位数字）
     pub code: String,
     /// 有人多次输错，暂停了配对：本机用户换一个配对码才恢复
     pub locked: bool,
@@ -74,7 +74,7 @@ struct Inner {
     generation: u64,
 }
 
-/// 新的配对码：[`airhand_proto::PAIRING_DIGITS`] 位随机数字
+/// 新的配对码：[`rete_proto::PAIRING_DIGITS`] 位随机数字
 fn new_code() -> String {
     format!("{:06}", rand::random_range(0..1_000_000u32))
 }

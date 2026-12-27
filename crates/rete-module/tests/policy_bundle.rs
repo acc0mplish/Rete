@@ -16,9 +16,9 @@ use rete_module::identity::{
 use rete_module::manifest::ReadOnlyKind;
 use rete_module::policy::{
     ApplyPhase, BundleAction, BundleError, EvaluationPhase, ImmediateDenyEnforcer,
-    LEGACY_POLICY_SIGNATURE_DOMAIN, LocalPolicyAction, POLICY_SIGNATURE_DOMAIN, PolicyBundle,
-    PolicyEnforcementRequest, PolicyEvaluationRequest, PolicyKillDirective, PolicyRejection,
-    PolicyStore, PolicyVerifyContext, ReceiveOutcome, RevocationInput, verify_policy_bundle,
+    LocalPolicyAction, POLICY_SIGNATURE_DOMAIN, PolicyBundle, PolicyEnforcementRequest,
+    PolicyEvaluationRequest, PolicyKillDirective, PolicyRejection, PolicyStore,
+    PolicyVerifyContext, ReceiveOutcome, RevocationInput, verify_policy_bundle,
 };
 use rete_module::reason::ReasonCode;
 
@@ -498,7 +498,6 @@ fn validator_enforces_string_and_count_limits_and_setting_value_shapes() {
 fn signing_input_uses_rete_policy_v1_domain_zero_and_length_prefix() {
     let bundle = base_bundle(3, NOW);
     assert_eq!(POLICY_SIGNATURE_DOMAIN, "rete-policy-v1");
-    assert_eq!(LEGACY_POLICY_SIGNATURE_DOMAIN, "airhand-policy-v1");
     let input = bundle.signing_input();
     assert!(input.starts_with(b"rete-policy-v1\x00"));
     let length_offset = "rete-policy-v1".len() + 1;
@@ -519,16 +518,6 @@ fn signing_input_uses_rete_policy_v1_domain_zero_and_length_prefix() {
         ApplyPhase::Immediate,
     );
     assert_eq!(zero_sig.signing_input(), input);
-}
-
-#[test]
-fn legacy_policy_domain_is_accepted_for_one_major() {
-    let mut bundle = base_bundle(1, NOW);
-    let legacy_input = bundle.signing_input_with_domain(LEGACY_POLICY_SIGNATURE_DOMAIN);
-    assert!(legacy_input.starts_with(b"airhand-policy-v1\x00"));
-    bundle.set_signature(fixture_sign(&pk_b(), &legacy_input));
-    let bytes = bundle.to_cbor();
-    assert!(verify_at(&bytes, NOW, 0, &RevocationInput::default()).is_ok());
 }
 
 #[test]

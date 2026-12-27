@@ -1,4 +1,4 @@
-//! 进程里唯一的 tokio 运行时，以及日志（Android 上写到 logcat，标签 `airhand`）。
+//! 进程里唯一的 tokio 运行时，以及日志（Android 上写到 logcat，标签 `rete`）。
 
 use std::sync::{LazyLock, Once};
 

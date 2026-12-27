@@ -28,10 +28,6 @@ use super::cbor::{
 /// Signature domain for organization-signed policy bundles.
 pub const POLICY_SIGNATURE_DOMAIN: &str = "rete-policy-v1";
 
-/// Legacy pre-rename policy-bundle signature domain, still accepted during
-/// the one-major compatibility window.
-pub const LEGACY_POLICY_SIGNATURE_DOMAIN: &str = "airhand-policy-v1";
-
 /// Clock tolerance for future bundle issuance (`now < issued - 300` rejects).
 pub const FUTURE_ISSUED_TOLERANCE_SECS: u64 = 300;
 
@@ -476,10 +472,6 @@ impl PolicyBundle {
     }
 
     /// Returns the exact signing input using an explicit domain string.
-    ///
-    /// New signatures use [`POLICY_SIGNATURE_DOMAIN`]; this helper lets
-    /// callers and compatibility tests construct the legacy
-    /// `airhand-policy-v1` input accepted for one major.
     pub fn signing_input_with_domain(&self, domain: &str) -> Vec<u8> {
         let mut encoder = Encoder::new();
         self.encode_body(&mut encoder);

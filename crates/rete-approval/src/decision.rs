@@ -6,21 +6,16 @@
 //! 64]`. The signed array is the nine-element array
 //! `[decision, approver key ID, org ID, request ID, host key hash, session
 //! nonce, extension ID, params hash, expires]` under domain
-//! `rete-approval-v1` (legacy `airhand-approval-v1` accepted for one major);
-//! every field is compared with the host's own request
+//! `rete-approval-v1`; every field is compared with the host's own request
 //! values, so a signature over any differing field fails verification.
 
 use rete_module::identity::{IdentityCrypto, KeyId, OrgId, PublicKey, Signature};
 
 use crate::codec::{
     decode_array_shape, encode_value, exact_bytes, signing_input_for_items, unsigned,
-    verify_ed25519_with_domains,
 };
 use crate::error::ApprovalError;
-use crate::{
-    APPROVAL_SIGNATURE_DOMAIN, ApprovalContext, LEGACY_APPROVAL_SIGNATURE_DOMAIN, RequestId,
-    VerifiedAdminCertificate,
-};
+use crate::{APPROVAL_SIGNATURE_DOMAIN, ApprovalContext, RequestId, VerifiedAdminCertificate};
 
 /// Signed decision value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -174,13 +169,9 @@ impl ApprovalDecisionSignature {
             });
         }
         let signing_input = self.signing_input(context)?;
-        let legacy_input =
-            self.signing_input_with_domain(LEGACY_APPROVAL_SIGNATURE_DOMAIN, context)?;
-        if !verify_ed25519_with_domains(
-            crypto,
+        if !crypto.verify_ed25519(
             certificate.admin_public_key(),
             &signing_input,
-            &legacy_input,
             &self.signature,
         ) {
             return Err(ApprovalError::InvalidSignature {

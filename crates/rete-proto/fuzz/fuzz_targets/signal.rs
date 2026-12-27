@@ -1,4 +1,4 @@
-//! 信令流上的消息（长度前缀 + CBOR），和服务器读它们时走的是同一段代码（`airhand_link::wire::read_msg` 也是
+//! 信令流上的消息（长度前缀 + CBOR），和服务器读它们时走的是同一段代码（`rete_link::wire::read_msg` 也是
 //! `framing::payload_len` + `framing::decode`）
 #![no_main]
 

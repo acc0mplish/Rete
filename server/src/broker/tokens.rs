@@ -35,27 +35,17 @@ impl Secrets {
     }
 }
 
-/// Primary resume-proof HMAC domain for newly issued tokens.
+/// Resume-proof HMAC domain for issued tokens.
 const RESUME_PROOF_DOMAIN: &[u8] = b"rete resume proof v1\0";
-/// Legacy pre-rename resume-proof domain accepted for one major.
-const LEGACY_RESUME_PROOF_DOMAIN: &[u8] = b"airhand resume proof v1\0";
-/// Primary resume-token authentication domain for newly issued tokens.
+/// Resume-token authentication domain for issued tokens.
 const RESUME_TOKEN_DOMAIN: &[u8] = b"rete resume token v2\0";
-/// Legacy pre-rename resume-token authentication domain accepted for one major.
-const LEGACY_RESUME_TOKEN_DOMAIN: &[u8] = b"airhand resume token v2\0";
-/// Primary control-code secret MAC domain for newly issued secrets.
+/// Control-code secret MAC domain for issued secrets.
 const CODE_SECRET_DOMAIN: &[u8] = b"rete code secret v1\0";
-/// Legacy pre-rename control-code secret MAC domain accepted for one major.
-const LEGACY_CODE_SECRET_DOMAIN: &[u8] = b"airhand code secret v1\0";
 
 /// 重连凭证的前一半：服务器为控制码 `code` 签的名（见 [`Broker::resume_token`]）
 fn token_proof(key: &[u8; 32], code: u32) -> [u8; 8] {
-    token_proof_with_domain(key, code, RESUME_PROOF_DOMAIN)
-}
-
-fn token_proof_with_domain(key: &[u8; 32], code: u32, domain: &[u8]) -> [u8; 8] {
     let mut parts: Vec<&[u8]> = Vec::with_capacity(2);
-    parts.push(domain);
+    parts.push(RESUME_PROOF_DOMAIN);
     let code_bytes = code.to_le_bytes();
     parts.push(&code_bytes);
     let mac = hmac_sha256(key, &parts);
@@ -64,12 +54,8 @@ fn token_proof_with_domain(key: &[u8; 32], code: u32, domain: &[u8]) -> [u8; 8] 
 
 /// 重连凭证的后一半：只对密钥 `secret` 有效（见 [`Broker::resume_token`]）
 fn token_auth(code: u32, secret: &[u8; 16]) -> [u8; 8] {
-    token_auth_with_domain(code, secret, RESUME_TOKEN_DOMAIN)
-}
-
-fn token_auth_with_domain(code: u32, secret: &[u8; 16], domain: &[u8]) -> [u8; 8] {
     let mut h = Sha256::new();
-    h.update(domain);
+    h.update(RESUME_TOKEN_DOMAIN);
     h.update(code.to_le_bytes());
     h.update(secret);
     h.finalize()[..8].try_into().unwrap()
@@ -101,12 +87,8 @@ pub(super) fn hmac_sha256(key: &[u8; 32], parts: &[&[u8]]) -> [u8; 32] {
 
 /// 控制码密钥的签名：`密钥 = 随机数（8 字节）| HMAC(服务器密钥, 控制码 | 随机数) 的前 8 字节`
 fn secret_mac(key: &[u8; 32], code: u32, nonce: &[u8]) -> [u8; 8] {
-    secret_mac_with_domain(key, code, nonce, CODE_SECRET_DOMAIN)
-}
-
-fn secret_mac_with_domain(key: &[u8; 32], code: u32, nonce: &[u8], domain: &[u8]) -> [u8; 8] {
     let code_bytes = code.to_le_bytes();
-    let mac = hmac_sha256(key, &[domain, &code_bytes, nonce]);
+    let mac = hmac_sha256(key, &[CODE_SECRET_DOMAIN, &code_bytes, nonce]);
     mac[..8].try_into().unwrap()
 }
 
@@ -128,24 +110,12 @@ impl Broker {
     /// `token` 是不是本服务器给控制码 `code` 的控制端发的（不管现在还有没有效）
     pub(super) fn vouches(&self, code: u32, token: &ResumeToken) -> bool {
         ct_eq(&token[..8], &token_proof(&self.key, code))
-            || ct_eq(
-                &token[..8],
-                &token_proof_with_domain(&self.key, code, LEGACY_RESUME_PROOF_DOMAIN),
-            )
     }
 
-    /// Whether `token` matches current secret `secret` for control code `code` (accepts new and legacy domain one major).
+    /// Whether `token` matches current secret `secret` for control code `code`.
     pub(super) fn token_matches(&self, code: u32, secret: &[u8; 16], token: &ResumeToken) -> bool {
-        let proof_ok = ct_eq(&token[..8], &token_proof(&self.key, code))
-            || ct_eq(
-                &token[..8],
-                &token_proof_with_domain(&self.key, code, LEGACY_RESUME_PROOF_DOMAIN),
-            );
-        let auth_ok = ct_eq(&token[8..], &token_auth(code, secret))
-            || ct_eq(
-                &token[8..],
-                &token_auth_with_domain(code, secret, LEGACY_RESUME_TOKEN_DOMAIN),
-            );
+        let proof_ok = ct_eq(&token[..8], &token_proof(&self.key, code));
+        let auth_ok = ct_eq(&token[8..], &token_auth(code, secret));
         proof_ok && auth_ok
     }
 
@@ -159,13 +129,8 @@ impl Broker {
     }
 
     /// `secret` 是不是本服务器为 `code` 签发的（服务器重启之后也认得）
-    /// Legacy `airhand code secret v1` signatures remain accepted for one major.
     pub(super) fn issued_here(&self, code: u32, secret: &[u8; 16]) -> bool {
         ct_eq(&secret[8..], &secret_mac(&self.key, code, &secret[..8]))
-            || ct_eq(
-                &secret[8..],
-                &secret_mac_with_domain(&self.key, code, &secret[..8], LEGACY_CODE_SECRET_DOMAIN),
-            )
     }
 }
 
@@ -188,68 +153,33 @@ mod tests {
     }
 
     #[test]
-    fn resume_tokens_use_new_domains_and_accept_legacy() {
+    fn resume_tokens_use_rete_domains() {
         let broker = test_broker();
         let code = 123_456;
         let secret = [7u8; 16];
         let token = broker.resume_token(code, &secret);
         assert!(broker.vouches(code, &token));
         assert!(broker.token_matches(code, &secret, &token));
-        // Newly issued tokens use the new primary domains.
-        let mut primary = [0u8; 16];
-        primary[..8].copy_from_slice(&token_proof(&broker.key, code));
-        primary[8..].copy_from_slice(&token_auth(code, &secret));
-        assert_eq!(token, primary);
-        assert_ne!(
-            token_proof(&broker.key, code),
-            token_proof_with_domain(&broker.key, code, LEGACY_RESUME_PROOF_DOMAIN)
-        );
-        assert_ne!(
-            token_auth(code, &secret),
-            token_auth_with_domain(code, &secret, LEGACY_RESUME_TOKEN_DOMAIN)
-        );
-
-        // Legacy-domain token is still vouched and matches the same secret.
-        let mut legacy = [0u8; 16];
-        legacy[..8].copy_from_slice(&token_proof_with_domain(
-            &broker.key,
-            code,
-            LEGACY_RESUME_PROOF_DOMAIN,
-        ));
-        legacy[8..].copy_from_slice(&token_auth_with_domain(
-            code,
-            &secret,
-            LEGACY_RESUME_TOKEN_DOMAIN,
-        ));
-        assert!(broker.vouches(code, &legacy));
-        assert!(broker.token_matches(code, &secret, &legacy));
-        // Wrong secret or wrong domain still fails.
-        assert!(!broker.token_matches(code, &[8u8; 16], &legacy));
-        assert!(!broker.vouches(code + 1, &legacy));
+        let mut expected = [0u8; 16];
+        expected[..8].copy_from_slice(&token_proof(&broker.key, code));
+        expected[8..].copy_from_slice(&token_auth(code, &secret));
+        assert_eq!(token, expected);
+        // Wrong secret or wrong code still fails.
+        assert!(!broker.token_matches(code, &[8u8; 16], &token));
+        assert!(!broker.vouches(code + 1, &token));
         assert!(!broker.vouches(code, &[0u8; 16]));
     }
 
     #[test]
-    fn code_secrets_use_new_domain_and_accept_legacy_signatures() {
+    fn code_secrets_use_rete_domain() {
         let broker = test_broker();
         let code = 654_321;
         let issued = broker.issue_secret(code);
         assert!(broker.issued_here(code, &issued));
         let nonce = &issued[..8];
-        assert_eq!(
-            &issued[8..],
-            &secret_mac_with_domain(&broker.key, code, nonce, CODE_SECRET_DOMAIN)
-        );
-
-        let mut legacy = [0u8; 16];
-        legacy[..8].copy_from_slice(nonce);
-        legacy[8..].copy_from_slice(&secret_mac_with_domain(
-            &broker.key,
-            code,
-            nonce,
-            LEGACY_CODE_SECRET_DOMAIN,
-        ));
-        assert!(broker.issued_here(code, &legacy));
-        assert!(!broker.issued_here(code + 1, &legacy));
+        let code_bytes = code.to_le_bytes();
+        let mac = hmac_sha256(&broker.key, &[CODE_SECRET_DOMAIN, &code_bytes, nonce]);
+        assert_eq!(&issued[8..], &mac[..8]);
+        assert!(!broker.issued_here(code + 1, &issued));
     }
 }

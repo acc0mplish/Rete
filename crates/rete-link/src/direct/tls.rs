@@ -24,7 +24,7 @@ pub(crate) const SERVER_NAME: &str = "rete";
 
 /// 直连的传输参数：和连中转的差不多（BBR、大窗口、2 秒内发现掉线），另外打洞时第一个包常常被对方的 NAT 丢掉
 /// （对方还没往这边发过包）：起始 RTT 按 100 ms 算，重发得快一点。每条通道是一条单向流，没有双向流；
-/// 画面用帧流时每帧一条（见 `airhand_proto::session` 的"帧流"），同时开着的不超过在途的帧数
+/// 画面用帧流时每帧一条（见 `rete_proto::session` 的"帧流"），同时开着的不超过在途的帧数
 pub(crate) fn transport() -> TransportConfig {
     let mut t = TransportConfig::default();
     t.max_concurrent_bidi_streams(VarInt::from_u32(0));

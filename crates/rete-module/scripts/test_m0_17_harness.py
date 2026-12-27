@@ -112,7 +112,7 @@ def build_bundle(
     if "usb.dock" in included_modules and not drop_shared_artifacts:
         artifacts.extend(
             [
-                {"kind": "dependency", "name": "airhand-dock"},
+                {"kind": "dependency", "name": "rete-dock"},
                 {"kind": "string", "name": "host/dock"},
             ]
         )

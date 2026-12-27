@@ -671,22 +671,16 @@ def parse_appendix_h(specs_by_id: dict[str, dict]) -> dict[str, list[dict]]:
     return deps
 
 
-CRATE_PATH_PREFIXES = {
-    "crates/airhand-proto": "crates/rete-proto",
-    "crates/airhand-link": "crates/rete-link",
-    "crates/airhand-mobile": "crates/rete-mobile",
-    "crates/airhand-module": "crates/rete-module",
-    "crates/airhand-audit": "crates/rete-audit",
-    "crates/airhand-approval": "crates/rete-approval",
-    "crates/airhand-entitlement": "crates/rete-entitlement",
-}
+ANDROID_APP_PACKAGE_PREFIX = "android/app/src/main/java/app/"
 
 
 def normalize_inventory_path(token: str) -> str:
-    """Maps legacy pre-gate crate path tokens to the renamed crate paths."""
-    for legacy, current in CRATE_PATH_PREFIXES.items():
-        if token == legacy or token.startswith(legacy + "/"):
-            return current + token[len(legacy) :]
+    """Canonicalizes the Android app package root to the `rete` identity."""
+    if token.startswith(ANDROID_APP_PACKAGE_PREFIX):
+        rest = token[len(ANDROID_APP_PACKAGE_PREFIX) :]
+        package, separator, tail = rest.partition("/")
+        if separator and tail.startswith("android/") and package != "rete":
+            return ANDROID_APP_PACKAGE_PREFIX + "rete/" + tail
     return token
 
 

@@ -40,14 +40,6 @@ pub const FIXTURE_INFO_SERVER: &[u8] = b"rete-fixture-server";
 /// HKDF-SHA256 info for the device fixture signing seed.
 pub const FIXTURE_INFO_DEVICE: &[u8] = b"rete-fixture-device";
 
-/// Legacy pre-rename HKDF-SHA256 info strings, retained for one-major
-/// compatibility with existing fixture key-injection files.
-pub const LEGACY_FIXTURE_INFO_ORG: &[u8] = b"airhand-fixture-org";
-/// Legacy pre-rename server fixture signing-seed info.
-pub const LEGACY_FIXTURE_INFO_SERVER: &[u8] = b"airhand-fixture-server";
-/// Legacy pre-rename device fixture signing-seed info.
-pub const LEGACY_FIXTURE_INFO_DEVICE: &[u8] = b"airhand-fixture-device";
-
 /// Cryptography port required by the E-06 fixture loader.
 ///
 /// Real adapters implement HKDF-SHA256 and Ed25519 public-key derivation;
@@ -188,38 +180,14 @@ pub fn load_key_material(
     decoder.finish().map_err(|_| FixtureError::InvalidKeyFile)?;
 
     let salt = [0u8; 32];
-    let primary = derive_key_material(
+    derive_key_material(
         crypto,
         &signing_seed,
         &salt,
         &org_public_key,
         &server_public_key,
         &device_public_key,
-        (FIXTURE_INFO_ORG, FIXTURE_INFO_SERVER, FIXTURE_INFO_DEVICE),
-    );
-    match primary {
-        Ok(material) => Ok(material),
-        Err(primary_error @ FixtureError::PublicKeyMismatch(_)) => {
-            let legacy = derive_key_material(
-                crypto,
-                &signing_seed,
-                &salt,
-                &org_public_key,
-                &server_public_key,
-                &device_public_key,
-                (
-                    LEGACY_FIXTURE_INFO_ORG,
-                    LEGACY_FIXTURE_INFO_SERVER,
-                    LEGACY_FIXTURE_INFO_DEVICE,
-                ),
-            );
-            match legacy {
-                Ok(material) => Ok(material),
-                Err(_) => Err(primary_error),
-            }
-        }
-        Err(error) => Err(error),
-    }
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -230,12 +198,10 @@ fn derive_key_material(
     org_public_key: &PublicKey,
     server_public_key: &PublicKey,
     device_public_key: &PublicKey,
-    info: (&[u8], &[u8], &[u8]),
 ) -> Result<KeyMaterial, FixtureError> {
-    let (org_info, server_info, device_info) = info;
-    let org_seed = crypto.hkdf_sha256_32(signing_seed, salt, org_info);
-    let server_seed = crypto.hkdf_sha256_32(signing_seed, salt, server_info);
-    let device_seed = crypto.hkdf_sha256_32(signing_seed, salt, device_info);
+    let org_seed = crypto.hkdf_sha256_32(signing_seed, salt, FIXTURE_INFO_ORG);
+    let server_seed = crypto.hkdf_sha256_32(signing_seed, salt, FIXTURE_INFO_SERVER);
+    let device_seed = crypto.hkdf_sha256_32(signing_seed, salt, FIXTURE_INFO_DEVICE);
 
     if org_seed == server_seed || org_seed == device_seed || server_seed == device_seed {
         return Err(FixtureError::DerivedSeedCollision);

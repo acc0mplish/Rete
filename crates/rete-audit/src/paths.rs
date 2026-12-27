@@ -11,16 +11,8 @@
 //!   `~/Library/Application Support`; Linux is `$XDG_DATA_HOME` or
 //!   `~/.local/share`.
 //!
-//! The legacy `airhand` directory is the sibling using the same roots and file
-//! names ([`resolve_legacy_audit_log_path`]). [`ensure_default_audit_storage`]
-//! performs the one-time automatic migration from legacy `airhand` storage to
-//! the new `rete` path before preparing storage: legacy `audit.log` and
-//! `grants.log` are moved only after the destination is durable and verified,
-//! both sets existing fails closed with [`AuditError::MigrationConflict`],
-//! corrupt legacy data fails closed, and lock handling follows the migration
-//! helper semantics. The legacy directory itself is left in place (it may hold
-//! unrelated files). Explicit-path callers use [`prepare_audit_storage`]
-//! directly and never trigger automatic migration.
+//! [`ensure_default_audit_storage`] prepares the default storage path;
+//! explicit-path callers use [`prepare_audit_storage`] directly.
 //!
 //! The lock file is always `audit.lock` beside the log file. Unix enforcement
 //! applies 0700 to the storage directory and 0600 to the log, lock and grant
@@ -33,7 +25,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::error::AuditError;
-use crate::migrate::{ConflictPolicy, MigrationMode, MigrationOptions, migrate_audit_storage};
 
 /// Operating system whose frozen path rule is being resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,7 +93,6 @@ pub const fn permission_spec(scope: AuditScope) -> PermissionSpec {
 }
 
 const DEFAULT_AUDIT_DIRECTORY: &str = "rete";
-const LEGACY_AUDIT_DIRECTORY: &str = "airhand";
 
 fn resolve_audit_log_path_in(
     platform: AuditPlatform,
@@ -146,19 +136,6 @@ pub fn resolve_audit_log_path(
     roots: &PathRoots<'_>,
 ) -> Result<PathBuf, AuditError> {
     resolve_audit_log_path_in(platform, scope, roots, DEFAULT_AUDIT_DIRECTORY)
-}
-
-/// Resolves the legacy (`airhand`) audit log path for the same platform,
-/// scope and roots.
-///
-/// Automatic default-path migration treats this sibling path as the legacy
-/// source for [`resolve_audit_log_path`].
-pub fn resolve_legacy_audit_log_path(
-    platform: AuditPlatform,
-    scope: AuditScope,
-    roots: &PathRoots<'_>,
-) -> Result<PathBuf, AuditError> {
-    resolve_audit_log_path_in(platform, scope, roots, LEGACY_AUDIT_DIRECTORY)
 }
 
 /// Returns the frozen lock path beside the audit log file.
@@ -212,7 +189,7 @@ impl OwnedPathRoots {
 /// environment.
 ///
 /// This resolver is pure and has no filesystem side effects; call
-/// [`ensure_default_audit_path`] to migrate legacy storage and prepare it.
+/// [`ensure_default_audit_path`] to prepare it.
 pub fn default_audit_path(scope: AuditScope) -> Result<PathBuf, AuditError> {
     let platform = current_platform();
     let roots = OwnedPathRoots::for_current_environment(platform);
@@ -220,24 +197,7 @@ pub fn default_audit_path(scope: AuditScope) -> Result<PathBuf, AuditError> {
 }
 
 /// Ensures the default (`rete`) audit storage exists for an explicit platform,
-/// scope and roots, running one-time legacy `airhand` -> `rete` migration when
-/// needed and then preparing the storage directory and log file.
-///
-/// Semantics:
-///
-/// * New storage absent and legacy data present: migrate `audit.log` and
-///   `grants.log` with [`MigrationMode::Move`] and
-///   [`crate::migrate::ConflictPolicy::Fail`] using the migration helper, then
-///   prepare the new directory and log. Legacy files are removed only after
-///   the destination is durable and verified; legacy locks are reclaimed by
-///   the helper protocol and never copied. The legacy directory itself is left
-///   in place.
-/// * Both new and legacy storage present: fail closed with
-///   [`AuditError::MigrationConflict`] without creating or changing storage.
-/// * New storage present and legacy absent: use the new path; no migration.
-/// * Neither present: create fresh private storage at the new path.
-/// * Corrupt legacy audit or grant ledger: fail closed before preparing the
-///   new path, so no empty chain is published.
+/// scope and roots, preparing the storage directory and log file.
 ///
 /// This function has no dependency on process environment variables; tests and
 /// callers supply `platform`, `scope` and `roots` explicitly. It does not
@@ -248,13 +208,6 @@ pub fn ensure_default_audit_storage(
     roots: &PathRoots<'_>,
 ) -> Result<PathBuf, AuditError> {
     let log_path = resolve_audit_log_path(platform, scope, roots)?;
-    let legacy_log = resolve_legacy_audit_log_path(platform, scope, roots)?;
-    let options = MigrationOptions {
-        mode: MigrationMode::Move,
-        conflict_policy: ConflictPolicy::Fail,
-        ..MigrationOptions::default()
-    };
-    migrate_audit_storage(&legacy_log, &log_path, &options)?;
     prepare_audit_storage(&log_path)?;
     let grants = grant_ledger_path(&log_path);
     if grants.exists() {
@@ -264,7 +217,7 @@ pub fn ensure_default_audit_storage(
 }
 
 /// Ensures the default (`rete`) audit storage for the current OS, scope and
-/// process environment, running one-time legacy migration and preparation.
+/// process environment.
 pub fn ensure_default_audit_path(scope: AuditScope) -> Result<PathBuf, AuditError> {
     let platform = current_platform();
     let roots = OwnedPathRoots::for_current_environment(platform);
@@ -289,8 +242,7 @@ fn user_data_root(platform: AuditPlatform) -> Option<PathBuf> {
 /// Creates the audit directory and log file if needed and enforces the frozen
 /// private permissions. Returns the created log path.
 ///
-/// This is the explicit-path preparation primitive: it never inspects or
-/// migrates a legacy default path. Default-path callers use
+/// This is the explicit-path preparation primitive. Default-path callers use
 /// [`ensure_default_audit_storage`] instead.
 pub fn prepare_audit_storage(log_path: &Path) -> Result<(), AuditError> {
     let directory = log_path.parent().ok_or_else(|| {
@@ -459,56 +411,6 @@ mod tests {
             )
             .unwrap(),
             PathBuf::from("/home/x/.local/share/rete/audit.log")
-        );
-    }
-
-    #[test]
-    fn legacy_paths_use_the_sibling_airhand_directory() {
-        let program_data = resolve_legacy_audit_log_path(
-            AuditPlatform::Windows,
-            AuditScope::System,
-            &PathRoots {
-                program_data: Some(Path::new("C:/ProgramData")),
-                user_data: None,
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            program_data,
-            PathBuf::from("C:/ProgramData/airhand/audit.log")
-        );
-
-        let user = resolve_legacy_audit_log_path(
-            AuditPlatform::Linux,
-            AuditScope::UserProfile,
-            &PathRoots {
-                program_data: None,
-                user_data: Some(Path::new("/home/x/.local/share")),
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            user,
-            PathBuf::from("/home/x/.local/share/airhand/audit.log")
-        );
-
-        assert_eq!(
-            resolve_legacy_audit_log_path(
-                AuditPlatform::MacOs,
-                AuditScope::System,
-                &PathRoots::default()
-            )
-            .unwrap(),
-            PathBuf::from("/Library/Application Support/airhand/audit.log")
-        );
-        assert_eq!(
-            resolve_legacy_audit_log_path(
-                AuditPlatform::Linux,
-                AuditScope::System,
-                &PathRoots::default()
-            )
-            .unwrap(),
-            PathBuf::from("/var/lib/airhand/audit.log")
         );
     }
 

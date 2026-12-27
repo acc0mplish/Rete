@@ -2,8 +2,7 @@
 //!
 //! The verifier checks, in order: canonical CBOR and integrity rules,
 //! organization match, organization pin and issuer hash, Ed25519 signature over
-//! the `rete-policy-v1` signing input (legacy `airhand-policy-v1` accepted for
-//! one major), audience match against the device ID
+//! the `rete-policy-v1` signing input, audience match against the device ID
 //! or organization-signed registration groups, per-audience version monotonic,
 //! future-issued tolerance, expiry, and revocation list entries.
 //!
@@ -243,11 +242,7 @@ where
         return Err(PolicyRejection::IssuerPinMismatch);
     }
     let primary_input = bundle.signing_input();
-    let legacy_input =
-        bundle.signing_input_with_domain(crate::policy::bundle::LEGACY_POLICY_SIGNATURE_DOMAIN);
-    if !crypto.verify_ed25519(context.pin.public_key(), &primary_input, bundle.signature())
-        && !crypto.verify_ed25519(context.pin.public_key(), &legacy_input, bundle.signature())
-    {
+    if !crypto.verify_ed25519(context.pin.public_key(), &primary_input, bundle.signature()) {
         return Err(PolicyRejection::InvalidSignature);
     }
     if !context.audience_matches(bundle.audience()) {

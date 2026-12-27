@@ -20,7 +20,7 @@ SOURCE_REL = "crates/rete-module/seeds/manifests.json"
 OUTPUT_RELS = (
     "crates/rete-module/src/registry/generated.rs",
     "client/src/generated/moduleRegistry.ts",
-    "android/app/src/main/java/app/airhand/android/module/RegistryBindings.kt",
+    "android/app/src/main/java/app/rete/android/module/RegistryBindings.kt",
     "ios/Shared/ModuleRegistryBindings.swift",
 )
 

@@ -8,15 +8,12 @@
 //!
 //! The organization signature covers the first nine elements as a canonical
 //! CBOR array, prefixed by `rete-register-v1`, `0x00`, and a u32 BE length.
-//! Verification also accepts the legacy `airhand-register-v1` domain for one
-//! major compatibility window; newly signed proofs use `rete-register-v1`.
 
 use super::cbor::{Decoder, Encoder};
 use super::crypto::IdentityCrypto;
 use super::ids::{
-    ApprovalCodeHash, DeviceId, GroupId, LEGACY_REGISTER_SIGNATURE_DOMAIN, OrgId, PublicKey,
-    REGISTER_SIGNATURE_DOMAIN, RevocationId, Signature, derive_approval_code_hash,
-    derive_device_id, signature_input,
+    ApprovalCodeHash, DeviceId, GroupId, OrgId, PublicKey, REGISTER_SIGNATURE_DOMAIN, RevocationId,
+    Signature, derive_approval_code_hash, derive_device_id, signature_input,
 };
 use super::{IdentityError, OrgPin};
 
@@ -185,10 +182,6 @@ impl RegistrationProof {
     }
 
     /// Returns the exact signing input using an explicit domain string.
-    ///
-    /// New signatures use [`REGISTER_SIGNATURE_DOMAIN`]; this helper lets
-    /// callers and compatibility tests construct the legacy
-    /// `airhand-register-v1` input accepted for one major.
     pub fn signing_input_with_domain(&self, domain: &str) -> Vec<u8> {
         let mut encoder = Encoder::new();
         self.encode_body(&mut encoder);
@@ -389,8 +382,7 @@ pub fn group_membership(verified: &VerifiedRegistration) -> GroupMembership<'_> 
 ///
 /// Checks, in order: pin presence (TOFU forbidden), organization match,
 /// validity window, device ID derivation, optional approval-code original, and
-/// the organization signature over the `rete-register-v1` signing input
-/// (legacy `airhand-register-v1` signatures are accepted for one major).
+/// the organization signature over the `rete-register-v1` signing input.
 pub fn verify_registration_proof(
     crypto: &impl IdentityCrypto,
     proof: RegistrationProof,
@@ -421,10 +413,7 @@ pub fn verify_registration_proof(
         }
     }
     let primary_input = proof.signing_input();
-    let legacy_input = proof.signing_input_with_domain(LEGACY_REGISTER_SIGNATURE_DOMAIN);
-    if !crypto.verify_ed25519(pin.public_key(), &primary_input, proof.signature())
-        && !crypto.verify_ed25519(pin.public_key(), &legacy_input, proof.signature())
-    {
+    if !crypto.verify_ed25519(pin.public_key(), &primary_input, proof.signature()) {
         return Err(IdentityError::InvalidSignature);
     }
     Ok(VerifiedRegistration {

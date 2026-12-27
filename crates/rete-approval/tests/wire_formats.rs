@@ -12,12 +12,10 @@ use rete_approval::{
     ADMIN_CERT_SIGNATURE_DOMAIN, APPROVAL_POLL_SIGNATURE_DOMAIN,
     APPROVAL_REGISTER_SIGNATURE_DOMAIN, APPROVAL_SIGNATURE_DOMAIN, AdminCertificate,
     AdminRevocationList, ApprovalContext, ApprovalDecisionSignature, ApprovalError, DecisionValue,
-    Ed25519Crypto, LEGACY_ADMIN_CERT_SIGNATURE_DOMAIN, LEGACY_APPROVAL_POLL_SIGNATURE_DOMAIN,
-    LEGACY_APPROVAL_REGISTER_SIGNATURE_DOMAIN, LEGACY_APPROVAL_SIGNATURE_DOMAIN,
-    LEGACY_REVOCATION_SIGNATURE_DOMAIN, ParamsError, PollAuthPayload, PollingResponse,
-    REVOCATION_MAX_STALE_SECS, REVOCATION_SIGNATURE_DOMAIN, RegistrationPayload,
-    RemoteApprovalChannel, RemoteApprovalConfig, RevocationTracker, compute_params_hash,
-    validate_params, validate_params_hash, validate_terminal_params,
+    Ed25519Crypto, ParamsError, PollAuthPayload, PollingResponse, REVOCATION_MAX_STALE_SECS,
+    REVOCATION_SIGNATURE_DOMAIN, RegistrationPayload, RemoteApprovalChannel, RemoteApprovalConfig,
+    RevocationTracker, compute_params_hash, validate_params, validate_params_hash,
+    validate_terminal_params,
 };
 use rete_audit::cbor::{Encoder, Value, encode_canonical};
 use rete_module::identity::{
@@ -47,17 +45,6 @@ fn frozen_domains_are_distinct_and_match_prd_strings() {
     );
     assert_eq!(ADMIN_CERT_SIGNATURE_DOMAIN, "rete-admin-cert-v1");
     assert_eq!(REVOCATION_SIGNATURE_DOMAIN, "rete-revocation-v1");
-    assert_eq!(LEGACY_APPROVAL_SIGNATURE_DOMAIN, "airhand-approval-v1");
-    assert_eq!(
-        LEGACY_APPROVAL_POLL_SIGNATURE_DOMAIN,
-        "airhand-approval-poll-v1"
-    );
-    assert_eq!(
-        LEGACY_APPROVAL_REGISTER_SIGNATURE_DOMAIN,
-        "airhand-approval-register-v1"
-    );
-    assert_eq!(LEGACY_ADMIN_CERT_SIGNATURE_DOMAIN, "airhand-admin-cert-v1");
-    assert_eq!(LEGACY_REVOCATION_SIGNATURE_DOMAIN, "airhand-revocation-v1");
     assert_eq!(
         REVOCATION_SIGNATURE_DOMAIN,
         REMOTE_APPROVAL_REVOCATION_DOMAIN
@@ -250,109 +237,6 @@ fn cross_domain_signatures_are_rejected() {
             what: "poll authentication"
         })
     );
-}
-
-#[test]
-fn legacy_domains_are_accepted_for_one_major() {
-    let keys = FixtureKeys::new();
-    let context = sample_context(&keys, 1_000);
-    let pin = keys.pin();
-
-    // Admin certificate signed under the legacy domain.
-    let admin_public_key = keys.admin.public_key();
-    let key_id = rete_module::identity::derive_key_id(&Ed25519Crypto, &admin_public_key);
-    let unsigned_cert = AdminCertificate::new(
-        keys.org_id,
-        key_id,
-        admin_public_key,
-        500,
-        Signature::from_bytes([0u8; 64]),
-    );
-    let legacy_cert_input = unsigned_cert
-        .signing_input_with_domain(LEGACY_ADMIN_CERT_SIGNATURE_DOMAIN)
-        .unwrap();
-    let legacy_cert_sig = keys.org.sign_message(&legacy_cert_input);
-    let legacy_cert =
-        AdminCertificate::new(keys.org_id, key_id, admin_public_key, 500, legacy_cert_sig);
-    let verified_cert = legacy_cert
-        .verify(&Ed25519Crypto, &pin, 100, keys.org_id)
-        .unwrap();
-
-    // Revocation list signed under the legacy domain.
-    let unsigned_revocation =
-        AdminRevocationList::new(99, 7, Vec::new(), Signature::from_bytes([0u8; 64]));
-    let legacy_revocation_input = unsigned_revocation
-        .signing_input_with_domain(LEGACY_REVOCATION_SIGNATURE_DOMAIN)
-        .unwrap();
-    let legacy_revocation_sig = keys.org.sign_message(&legacy_revocation_input);
-    let legacy_revocation = AdminRevocationList::new(99, 7, Vec::new(), legacy_revocation_sig);
-    let mut tracker = RevocationTracker::new();
-    tracker
-        .accept(legacy_revocation.clone(), &Ed25519Crypto, &pin, 100)
-        .unwrap();
-    let restored = RevocationTracker::restore_state(
-        &Ed25519Crypto,
-        &pin,
-        &legacy_revocation.to_cbor().unwrap(),
-    )
-    .unwrap();
-    assert_eq!(restored.last_version(), Some(7));
-
-    // Approval decision signed under the legacy domain.
-    let unsigned_decision = ApprovalDecisionSignature::new(
-        DecisionValue::Approve,
-        *verified_cert.approver_key_id(),
-        Signature::from_bytes([0u8; 64]),
-    );
-    let legacy_decision_input = unsigned_decision
-        .signing_input_with_domain(LEGACY_APPROVAL_SIGNATURE_DOMAIN, &context)
-        .unwrap();
-    let legacy_decision_sig = keys.admin.sign_message(&legacy_decision_input);
-    let legacy_decision = ApprovalDecisionSignature::new(
-        DecisionValue::Approve,
-        *verified_cert.approver_key_id(),
-        legacy_decision_sig,
-    );
-    legacy_decision
-        .verify(&context, &verified_cert, &Ed25519Crypto)
-        .unwrap();
-
-    // Registration payload signed under the legacy domain.
-    let registration = RegistrationPayload::sign(&context, &keys.host, &Ed25519Crypto).unwrap();
-    let legacy_registration_input = registration
-        .signing_input_with_domain(LEGACY_APPROVAL_REGISTER_SIGNATURE_DOMAIN)
-        .unwrap();
-    let legacy_registration_sig = keys.host.sign_message(&legacy_registration_input);
-    let mut reg_value = rete_audit::cbor::decode_canonical(&registration.to_cbor().unwrap())
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .to_vec();
-    reg_value[8] = Value::Bytes(legacy_registration_sig.as_bytes().to_vec());
-    let legacy_registration =
-        RegistrationPayload::from_cbor(&encode_canonical(&Value::Array(reg_value)).unwrap())
-            .unwrap();
-    legacy_registration
-        .verify_for_server(&Ed25519Crypto, &keys.host.public_key(), keys.org_id, 100)
-        .unwrap();
-
-    // Poll authentication payload signed under the legacy domain.
-    let poll = PollAuthPayload::sign(context.request_id, [0x44; 16], 100, &keys.host).unwrap();
-    let legacy_poll_input = poll
-        .signing_input_with_domain(LEGACY_APPROVAL_POLL_SIGNATURE_DOMAIN)
-        .unwrap();
-    let legacy_poll_sig = keys.host.sign_message(&legacy_poll_input);
-    let mut poll_value = rete_audit::cbor::decode_canonical(&poll.to_cbor().unwrap())
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .to_vec();
-    poll_value[3] = Value::Bytes(legacy_poll_sig.as_bytes().to_vec());
-    let legacy_poll =
-        PollAuthPayload::from_cbor(&encode_canonical(&Value::Array(poll_value)).unwrap()).unwrap();
-    legacy_poll
-        .verify(&Ed25519Crypto, &keys.host.public_key())
-        .unwrap();
 }
 
 #[test]

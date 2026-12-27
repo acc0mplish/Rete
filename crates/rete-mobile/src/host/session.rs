@@ -1,6 +1,6 @@
 //! 被控端的单个远控会话：手机的 [`Platform`]（对应桌面版的 `client/src-tauri/src/host/session.rs`）。
 //!
-//! 协议层的事（Pong、失联检测、踢人时发 Bye、画质设置的校验）和桌面版一样在 [`airhand_link::host::serve`]。
+//! 协议层的事（Pong、失联检测、踢人时发 Bye、画质设置的校验）和桌面版一样在 [`rete_link::host::serve`]。
 //! 让不让这个控制端进来和桌面版一样看配对（[`Shared`] 的 `Gate`）：配对过的直接连上，控制端确认了握手之后
 //! Kotlin 提醒手机前的人有人连上来了（[`Platform::confirmed`]）。
 //!
@@ -91,7 +91,7 @@ pub(crate) struct Phone {
 
 impl Phone {
     pub(crate) fn new(shared: Arc<Shared>, id: u64, senders: Senders, view_only: bool) -> Self {
-        // 剪贴板里的文件（控制端也支持时）：手机分享给 Airhand 的文件公告给这个会话的控制端（见 crate::files）
+        // 剪贴板里的文件（控制端也支持时）：手机分享给 Rete 的文件公告给这个会话的控制端（见 crate::files）
         if let Some(f) = &senders.files {
             shared.files.lock().unwrap().insert(id, f.clone());
         }

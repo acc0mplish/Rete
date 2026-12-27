@@ -180,48 +180,12 @@ pub fn render_base_asset_name(
     name
 }
 
-/// Derives the legacy base asset template by removing the `{profile}`
-/// placeholder and one adjacent `_` or `.` separator. Returns `None` when the
-/// template has no profile placeholder or the result would still contain it.
-pub fn legacy_base_asset_template(template: &str) -> Option<String> {
-    let index = template.find(PLACEHOLDER_PROFILE)?;
-    if index > 0 && matches!(template.as_bytes()[index - 1], b'_' | b'.') {
-        let mut legacy = String::with_capacity(template.len());
-        legacy.push_str(&template[..index - 1]);
-        legacy.push_str(&template[index + PLACEHOLDER_PROFILE.len()..]);
-        return (!legacy.contains(PLACEHOLDER_PROFILE)).then_some(legacy);
-    }
-    let after = index + PLACEHOLDER_PROFILE.len();
-    if after < template.len() && matches!(template.as_bytes()[after], b'_' | b'.') {
-        let mut legacy = String::with_capacity(template.len());
-        legacy.push_str(&template[..index]);
-        legacy.push_str(&template[after + 1..]);
-        return (!legacy.contains(PLACEHOLDER_PROFILE)).then_some(legacy);
-    }
-    None
-}
-
 /// Renders the base update asset names for a build profile.
-///
-/// The profile-qualified template name comes first. The `full` profile also
-/// accepts the legacy profile-less name (`Airhand_<version>_<target>`) so
-/// releases published before profile-qualified naming remain discoverable;
-/// `controller` and `agent` only accept their own profile-qualified name.
 pub fn render_base_asset_names(
     template: &str,
     version: &str,
     target: &str,
     profile: &str,
 ) -> Vec<String> {
-    let primary = render_base_asset_name(template, version, target, profile);
-    let mut names = vec![primary.clone()];
-    if profile == "full" {
-        if let Some(legacy_template) = legacy_base_asset_template(template) {
-            let legacy = render_base_asset_name(&legacy_template, version, target, profile);
-            if legacy != primary {
-                names.push(legacy);
-            }
-        }
-    }
-    names
+    vec![render_base_asset_name(template, version, target, profile)]
 }

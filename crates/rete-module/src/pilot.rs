@@ -157,7 +157,7 @@ pub const TEST_BUILD_TARGETS: [TestBuildTarget; 2] = [
             "client/src-tauri/src/host/dock.rs",
             "crates/rete-link/src/audio.rs",
         ],
-        shared_dependencies: &["opus", "airhand-dock"],
+        shared_dependencies: &["opus", "rete-dock"],
         shared_permissions: &[SharedPermission {
             permission: "Microphone",
             shared_with: &["media.audio"],

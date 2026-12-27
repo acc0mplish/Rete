@@ -260,7 +260,7 @@
 | `console.web` | `role_code_paths` | local=[client/src-tauri/src/console.rs,client/src/components/WebUnsupported.tsx,client/src/lib/backend/web.ts,crates/rete-link/src/console.rs] | PRD-1 section 7 + INVENTORY section 2 |
 | `console.tv` | `depends_on` | core.controller:Controller | PRD-1 appendix H |
 | `console.tv` | `tombstone_extension_id` | 18 | PRD-2 appendix C |
-| `console.tv` | `role_code_paths` | local=[android/app/src/main/java/app/airhand/android/ui/tv/] | PRD-1 section 7 + INVENTORY section 2 |
+| `console.tv` | `role_code_paths` | local=[android/app/src/main/java/app/rete/android/ui/tv/] | PRD-1 section 7 + INVENTORY section 2 |
 | `devices.address-book` | `tombstone_extension_id` | 19 | PRD-2 appendix C |
 | `devices.address-book` | `commands` | devices_load, devices_save | INVENTORY section 5 |
 | `devices.address-book` | `config_keys` | device | INVENTORY section 6 |

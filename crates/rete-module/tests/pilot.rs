@@ -399,7 +399,7 @@ fn test_build_targets_consume_m0_17_features_and_keep_shared_dependencies() {
     assert!(no_mic.shared_modules.contains(&"media.opus"));
     assert!(no_mic.shared_modules.contains(&"usb.dock"));
     assert!(no_mic.shared_dependencies.contains(&"opus"));
-    assert!(no_mic.shared_dependencies.contains(&"airhand-dock"));
+    assert!(no_mic.shared_dependencies.contains(&"rete-dock"));
     assert!(no_mic.shared_artifacts.contains(&"client/src/lib/opus.ts"));
     assert!(
         no_mic

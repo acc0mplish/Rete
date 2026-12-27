@@ -12,7 +12,7 @@ default = []
 session2 = ["rete-link/session2", "rete-proto/session2"]
 
 # 手机应用共用的核心（与界面、与 JNI / C ABI 无关）：
-# * android/native：JNI 包装（Kotlin 调用），cargo-ndk 编译成 libairhand_android.so；
+# * android/native：JNI 包装（Kotlin 调用），cargo-ndk 编译成 librete_android.so；
 # * ios/native：C ABI 包装（Swift 调用），编译成静态库。
 # 采集、编码、注入输入和绘制都在各平台自己那边；网络、会话和终端模拟器在这里。
 

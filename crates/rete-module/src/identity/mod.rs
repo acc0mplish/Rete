@@ -7,8 +7,7 @@
 //!   ([`OrgId`], [`DeviceId`], [`GroupId`], [`KeyId`], [`RevocationId`]);
 //! * the canonical CBOR registration proof (`[org, device, public key, role,
 //!   issued, expires, revocation id, approval code hash, groups, signature]`)
-//!   and its `rete-register-v1` signing input (legacy `airhand-register-v1`
-//!   signatures remain accepted for one major);
+//!   and its `rete-register-v1` signing input;
 //! * group membership derived only from an organization-signed registration
 //!   proof — self-claimed group lists cannot be passed to the membership or
 //!   server-authentication API at the type level;
@@ -19,8 +18,7 @@
 //! Device revocation list ownership: PRD-3 9장 freezes the device revocation
 //! list as server-distributed but not its wire format or signature domain.
 //! [`DeviceRevocationList`] and [`DEVICE_REVOCATION_SIGNATURE_DOMAIN`]
-//! (`rete-device-revocation-v1`; legacy `airhand-device-revocation-v1` is
-//! dual-accepted) are **M0-09 fixture-local and not
+//! (`rete-device-revocation-v1`) are **M0-09 fixture-local and not
 //! wire-frozen**; the domain is absent from the PRD-rest frozen domain
 //! inventory and M0-08/M1 must not put it on the wire without a PRD freeze.
 //! It is kept disjoint from PRD-1 6장's remote-approval admin-key revocation
@@ -50,11 +48,9 @@ pub use crypto::{
 };
 pub use ids::{
     ApprovalCodeHash, DEVICE_REVOCATION_SIGNATURE_DOMAIN, DeviceId, GROUP_ID_DOMAIN, GroupId,
-    KeyId, LEGACY_DEVICE_REVOCATION_SIGNATURE_DOMAIN, LEGACY_GROUP_ID_DOMAIN,
-    LEGACY_REGISTER_SIGNATURE_DOMAIN, LEGACY_REMOTE_APPROVAL_REVOCATION_DOMAIN, OrgId, PublicKey,
-    REGISTER_SIGNATURE_DOMAIN, REMOTE_APPROVAL_REVOCATION_DOMAIN, RevocationId, Signature,
-    derive_approval_code_hash, derive_device_id, derive_group_id, derive_key_id,
-    derive_legacy_group_id,
+    KeyId, OrgId, PublicKey, REGISTER_SIGNATURE_DOMAIN, REMOTE_APPROVAL_REVOCATION_DOMAIN,
+    RevocationId, Signature, derive_approval_code_hash, derive_device_id, derive_group_id,
+    derive_key_id,
 };
 pub use proof::{
     DeviceRole, GroupMembership, RegistrationProof, RegistrationVerifyContext,

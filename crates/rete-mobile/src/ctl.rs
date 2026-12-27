@@ -1,9 +1,9 @@
-//! 控制端：在 [`airhand_link::controller::ControllerService`] 外面包一层给手机界面（Kotlin / Swift）用的接口。
+//! 控制端：在 [`rete_link::controller::ControllerService`] 外面包一层给手机界面（Kotlin / Swift）用的接口。
 //!
 //! * 服务事件（与服务器的连接状态、等待的被控端上线了）：JSON 字符串，[`Ctl::poll_event`] 取：
 //!   `{"type":"server","state":ServerState}`、`{"type":"hostOnline","code":123456}`、`devicePresence` 快照（和网页控制台一样）；
 //! * 会话数据：每个会话一个队列，[`Ctl::poll_session`] 取。画面 / 光标 / 声音是媒体包
-//!   （`airhand_proto::media`，第一个字节是类型 1 / 2 / 3），会话事件是 JSON（第一个字节是 `{`）；
+//!   （`rete_proto::media`，第一个字节是类型 1 / 2 / 3），会话事件是 JSON（第一个字节是 `{`）；
 //! * 命令：JSON（[`Cmd`]：`connect` 加上和桌面版、网页版一样的 [`Command`]），[`Ctl::call`] 执行。
 //!   画面的确认走单独的 [`Ctl::ack`]（每帧一次，不经过 JSON）。
 //!
@@ -36,7 +36,7 @@ use crate::session_queue::SessionQueue;
 #[serde(rename_all = "camelCase")]
 pub struct LinkSettings {
     pub server: String,
-    /// 设置里填的证书指纹；空字符串表示第一次连上时记下（见 `airhand_link::net`）
+    /// 设置里填的证书指纹；空字符串表示第一次连上时记下（见 `rete_link::net`）
     #[serde(default)]
     pub fingerprint: String,
     /// 之前第一次连上服务器时记下的指纹（Kotlin 保存在设置里，见 [`TRUST_EVENT`]）
@@ -143,7 +143,7 @@ pub enum Cmd {
     },
     /// 被控端复制的文件（会话事件 `clipboardFiles` 的 `clip`）：回复给 Kotlin 用的 `key`（见 crate::files）
     RemoteFiles { sid: u32, clip: u32 },
-    /// 手机上分享给 Airhand 的文件（打开着的文件描述符）：公告给被控端，它粘贴时才来取（见 crate::files）
+    /// 手机上分享给 Rete 的文件（打开着的文件描述符）：公告给被控端，它粘贴时才来取（见 crate::files）
     OfferFiles {
         sid: u32,
         files: Vec<crate::files::FdFile>,
@@ -208,7 +208,7 @@ impl Ctl {
         let _ = self.svc.ack(sid, 0, seq);
     }
 
-    /// 界面采集、编码好的一个麦克风声音包（`airhand_proto::media` 的声音包：头 + Opus）。
+    /// 界面采集、编码好的一个麦克风声音包（`rete_proto::media` 的声音包：头 + Opus）。
     /// 先用 `mic` 命令打开；没打开、包不对、网络跟不上时丢掉
     pub fn mic(&self, sid: u32, packet: &[u8]) {
         let _ = self.svc.mic(sid, bytes::Bytes::copy_from_slice(packet));
@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn commands_parse() {
-        // 和桌面版、网页版共用的命令样例（crates/airhand-link/tests/protocol.json）
+        // 和桌面版、网页版共用的命令样例（crates/rete-link/tests/protocol.json）
         let fixture: serde_json::Value =
             serde_json::from_str(include_str!("../../rete-link/tests/protocol.json")).unwrap();
         for c in fixture["commands"].as_array().unwrap() {

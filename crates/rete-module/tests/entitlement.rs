@@ -11,8 +11,8 @@ use rete_module::decision::{
 };
 use rete_module::entitlement::{
     AbsentReason, ENTITLEMENT_SIGNATURE_DOMAIN, EntitlementVerdict, EntitlementVerifyContext,
-    LEGACY_ENTITLEMENT_SIGNATURE_DOMAIN, ProductToken, ProductTokenDraft, ThemeFallback,
-    ThemeSelection, TokenError, TokenTarget, TrustedIssuer, resolve_theme_fallback, verify_token,
+    ProductToken, ProductTokenDraft, ThemeFallback, ThemeSelection, TokenError, TokenTarget,
+    TrustedIssuer, resolve_theme_fallback, verify_token,
 };
 use rete_module::identity::{DeviceId, PublicKey, Signature, derive_key_id};
 use rete_module::manifest::GrantId;
@@ -177,35 +177,6 @@ fn token_rejects_unsupported_grant_target_type_and_window() {
     assert_eq!(
         ProductToken::from_cbor(&bytes),
         Err(TokenError::UnsupportedGrant)
-    );
-}
-
-#[test]
-fn legacy_entitlement_domain_is_accepted_for_one_major() {
-    assert_eq!(ENTITLEMENT_SIGNATURE_DOMAIN, "rete-entitlement-v1");
-    assert_eq!(
-        LEGACY_ENTITLEMENT_SIGNATURE_DOMAIN,
-        "airhand-entitlement-v1"
-    );
-    let draft = ProductTokenDraft::ui_branding(TokenTarget::Org(org_a()), 100, 200, issuer_id())
-        .expect("valid token window");
-    let legacy_input = draft.signing_input_with_domain(LEGACY_ENTITLEMENT_SIGNATURE_DOMAIN);
-    assert!(legacy_input.starts_with(b"airhand-entitlement-v1\0"));
-    let token = draft.finish(common::fixture_sign(&issuer_key(), &legacy_input));
-    assert_eq!(
-        verify_at(&token, 150),
-        EntitlementVerdict::Valid(token.clone())
-    );
-    // A signature over a different domain is still rejected.
-    let bad = ProductTokenDraft::ui_branding(TokenTarget::Org(org_a()), 100, 200, issuer_id())
-        .expect("valid token window")
-        .finish(common::fixture_sign(
-            &issuer_key(),
-            b"rete-update-v1\0other",
-        ));
-    assert_eq!(
-        verify_at(&bad, 150),
-        EntitlementVerdict::Absent(AbsentReason::InvalidSignature)
     );
 }
 

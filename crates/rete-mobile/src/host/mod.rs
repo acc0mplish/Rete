@@ -8,7 +8,7 @@
 //!   正在控制的设备、需不需要画面 / 声音、控制端发来的输入和剪贴板；
 //! * 画面的节奏由 [`video::VideoHub`] 控制（Kotlin 的渲染线程每一轮调用 `tick` 和 `wait_window`）。
 //!
-//! 与服务器的连接和会话的各条通道和桌面版共用 [`airhand_link::host`]。控制码像桌面版一样固定
+//! 与服务器的连接和会话的各条通道和桌面版共用 [`rete_link::host`]。控制码像桌面版一样固定
 //!（`Register::keep`）：Kotlin 把服务器分配的控制码和密钥保存在应用自己的数据目录里，
 //! 下次启动时带上（[`HostConfig::reclaim`]）取回同一个控制码。
 
@@ -67,7 +67,7 @@ pub struct HostConfig {
     /// 能执行的系统操作（返回、主页……，随系统版本不同）
     #[serde(default)]
     pub actions: Vec<SystemAction>,
-    /// 上次保存的配对状态（配对码、暂停了没有、配对过的控制端，见 [`airhand_link::host::pairing`]）。
+    /// 上次保存的配对状态（配对码、暂停了没有、配对过的控制端，见 [`rete_link::host::pairing`]）。
     /// 没有时生成一个配对码，用 `pairing` 事件交给 Kotlin 保存
     #[serde(default)]
     pub pairing: Option<PairingState>,
@@ -121,7 +121,7 @@ pub enum Op {
     Clipboard {
         text: String,
     },
-    /// 手机上分享给 Airhand 的文件（打开着的文件描述符）：公告给所有控制端，它们粘贴时才来取（见 crate::files）
+    /// 手机上分享给 Rete 的文件（打开着的文件描述符）：公告给所有控制端，它们粘贴时才来取（见 crate::files）
     OfferFiles {
         files: Vec<crate::files::FdFile>,
     },
@@ -153,7 +153,7 @@ pub(crate) struct Shared {
     pub video: video::VideoHub,
     pub audio: audio::AudioHub,
     /// 发给所有会话的消息（显示器变化、编码器信息、提示、剪贴板……），已编码（同一条消息只编码一次），
-    /// 带着走哪条通道（见 `airhand_link::host::queue`）
+    /// 带着走哪条通道（见 `rete_link::host::queue`）
     pub broadcast: broadcast::Sender<Encoded>,
     controllers: Mutex<Vec<ControllerView>>,
     view_only: watch::Sender<bool>,
@@ -193,7 +193,7 @@ pub(crate) struct ControllerView {
     /// 控制端在加密握手里确认过的名称
     pub name: String,
     ip: String,
-    /// 安全码：控制端显示的是同一个，两边的人可以对一下（见 `airhand_proto::handshake`）
+    /// 安全码：控制端显示的是同一个，两边的人可以对一下（见 `rete_proto::handshake`）
     pub safety: String,
     /// 这次刚用配对码配对（不是之前配对过的）
     #[serde(rename = "justPaired")]

@@ -136,7 +136,7 @@ fn brand_update_keys_must_be_unique_per_brand() {
             })
         );
     }
-    for reserved in ["airhand", "rete", "base", "default"] {
+    for reserved in ["rete", "base", "default"] {
         let mut trust = BrandUpdateTrust::new();
         assert_eq!(
             trust.insert(

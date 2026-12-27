@@ -1,9 +1,9 @@
-//! 剪贴板里的文件（见 `airhand_link::files`），给 Kotlin 用（`core/ClipFiles.kt`）：
+//! 剪贴板里的文件（见 `rete_link::files`），给 Kotlin 用（`core/ClipFiles.kt`）：
 //!
 //! * 对方复制的文件：被控端（手机在被控）收到公告时发事件 `{"type":"clipboardFiles","key","items"}`；控制端收到
 //!   会话事件 `clipboardFiles` 之后用 `remoteFiles` 命令换一个 `key`。Kotlin 用 `key` 把它们放进手机的剪贴板
 //!   （content URI，由 `ClipFilesProvider` 提供），别的应用读的时候才经这里向对方取（[`list`]、[`open`]、[`read`]）；
-//! * 手机这边的文件（分享给 Airhand 的）：Kotlin 打开每个文件、把文件描述符交过来（[`FdFiles`]），公告给对方，
+//! * 手机这边的文件（分享给 Rete 的）：Kotlin 打开每个文件、把文件描述符交过来（[`FdFiles`]），公告给对方，
 //!   对方粘贴时从这些文件描述符读。只有文件，没有文件夹（分享菜单给不了文件夹）。
 
 use std::collections::HashMap;
@@ -133,7 +133,7 @@ pub struct FdFile {
     pub fd: i32,
 }
 
-/// 手机上分享给 Airhand 的文件（见模块说明）
+/// 手机上分享给 Rete 的文件（见模块说明）
 pub struct FdFiles {
     files: Vec<(FileEntry, Arc<File>)>,
 }

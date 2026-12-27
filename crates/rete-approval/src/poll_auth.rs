@@ -4,8 +4,7 @@
 //! Poll request payload: canonical CBOR array
 //! `[request_id bstr 16, poll nonce bstr 16, timestamp u64 (Unix seconds),
 //! signature bstr 64]`. The host device registration key signs the canonical
-//! three-element body under domain `rete-approval-poll-v1` (legacy
-//! `airhand-approval-poll-v1` accepted for one major).
+//! three-element body under domain `rete-approval-poll-v1`.
 //!
 //! The server stores polling nonces for 60 seconds keyed by
 //! `(organization ID, request_id, host key hash)`; nonce reuse inside the
@@ -24,13 +23,10 @@ use rete_module::identity::{
 
 use crate::codec::{
     decode_array_shape, encode_value, exact_bytes, request_id_field, signing_input_for_items,
-    unsigned, verify_ed25519_with_domains,
+    unsigned,
 };
 use crate::error::ApprovalError;
-use crate::{
-    APPROVAL_POLL_SIGNATURE_DOMAIN, DeviceKeySigner, LEGACY_APPROVAL_POLL_SIGNATURE_DOMAIN,
-    RequestId,
-};
+use crate::{APPROVAL_POLL_SIGNATURE_DOMAIN, DeviceKeySigner, RequestId};
 
 /// Host polling authentication payload.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,12 +136,9 @@ impl PollAuthPayload {
         host_registration_public_key: &PublicKey,
     ) -> Result<(), ApprovalError> {
         let signing_input = self.signing_input()?;
-        let legacy_input = self.signing_input_with_domain(LEGACY_APPROVAL_POLL_SIGNATURE_DOMAIN)?;
-        if !verify_ed25519_with_domains(
-            crypto,
+        if !crypto.verify_ed25519(
             host_registration_public_key,
             &signing_input,
-            &legacy_input,
             &self.signature,
         ) {
             return Err(ApprovalError::InvalidSignature {

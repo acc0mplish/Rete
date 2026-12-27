@@ -1,5 +1,5 @@
-//! 被控端的参考帧：每一帧参考哪一帧（写进画面包头，见 `airhand_proto::media` 的"参考帧"），控制端等不到帧时怎么恢复
-//! （`ControllerDatagram::Lost`，见 `airhand_proto::session` 的"帧流"）。和编码器无关，编码器只要能做两件事：
+//! 被控端的参考帧：每一帧参考哪一帧（写进画面包头，见 `rete_proto::media` 的"参考帧"），控制端等不到帧时怎么恢复
+//! （`ControllerDatagram::Lost`，见 `rete_proto::session` 的"帧流"）。和编码器无关，编码器只要能做两件事：
 //!
 //! * 把一帧标成**长期参考帧**放进某个槽位（[`Plan::mark`]）；
 //! * 下一帧只参考某个槽位里的长期参考帧，之后的帧也不再参考这之前的短期参考帧、别的槽位（[`Plan::recover`]，

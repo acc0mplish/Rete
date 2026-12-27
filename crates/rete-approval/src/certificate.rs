@@ -5,8 +5,7 @@
 //! expires u64, signature bstr 64]`.
 //!
 //! The organization key signs the canonical array of the first four elements
-//! under domain `rete-admin-cert-v1` (legacy `airhand-admin-cert-v1` accepted
-//! for one major). The approver key ID is the first 16
+//! under domain `rete-admin-cert-v1`. The approver key ID is the first 16
 //! bytes of SHA-256 of the administrator public key and the certificate scope
 //! is the whole organization.
 
@@ -15,12 +14,11 @@ use rete_module::identity::{
     IdentityCrypto, KeyId, OrgId, OrgPin, PublicKey, Signature, derive_key_id,
 };
 
+use crate::ADMIN_CERT_SIGNATURE_DOMAIN;
 use crate::codec::{
     decode_array_shape, encode_value, exact_bytes, signing_input_for_items, unsigned,
-    verify_ed25519_with_domains,
 };
 use crate::error::ApprovalError;
-use crate::{ADMIN_CERT_SIGNATURE_DOMAIN, LEGACY_ADMIN_CERT_SIGNATURE_DOMAIN};
 
 /// Unverified administrator certificate decoded from the polling response.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,8 +137,7 @@ impl AdminCertificate {
     /// Checks that the certificate belongs to the pinned organization and the
     /// approval request organization, that `approver_key_id` is derived from
     /// `admin_public_key`, that the organization signature over
-    /// `rete-admin-cert-v1` (or the legacy `airhand-admin-cert-v1` domain)
-    /// verifies, and that the certificate has not
+    /// `rete-admin-cert-v1` verifies, and that the certificate has not
     /// expired at `now`.
     pub fn verify(
         &self,
@@ -157,14 +154,7 @@ impl AdminCertificate {
             return Err(ApprovalError::CertificateKeyIdMismatch);
         }
         let signing_input = self.signing_input()?;
-        let legacy_input = self.signing_input_with_domain(LEGACY_ADMIN_CERT_SIGNATURE_DOMAIN)?;
-        if !verify_ed25519_with_domains(
-            crypto,
-            pin.public_key(),
-            &signing_input,
-            &legacy_input,
-            &self.signature,
-        ) {
+        if !crypto.verify_ed25519(pin.public_key(), &signing_input, &self.signature) {
             return Err(ApprovalError::InvalidSignature {
                 what: "admin certificate",
             });

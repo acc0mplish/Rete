@@ -151,7 +151,7 @@ fn missing_fields_and_bad_values_are_reported() {
             if error.field() == "icon_asset" && error.rule() == WhiteLabelRule::ExternalUrl
     ));
 
-    let bad_bundle = base.replace("\"com.acme.remote\"", "\"app.airhand.client\"");
+    let bad_bundle = base.replace("\"com.acme.remote\"", "\"app.rete.client\"");
     assert!(matches!(
         parse_white_label_config_json(bad_bundle.as_bytes()).unwrap_err(),
         WhiteLabelLoadError::InvalidConfig(error)

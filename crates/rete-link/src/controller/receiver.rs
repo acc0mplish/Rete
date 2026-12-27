@@ -2,7 +2,7 @@
 //! 控制数据报，解密之后交出来（[`HostReceiver`]）。被控端的探测（`HostDatagram::Probe`）在这里就从原来的那条路弹回去，
 //! 不交出来。
 //!
-//! 画面的每一路（多屏同时显示时每个显示器一路，见 `airhand_proto::session` 的"多屏"）一个 [`Merge`]，各自在一个任务里
+//! 画面的每一路（多屏同时显示时每个显示器一路，见 `rete_proto::session` 的"多屏"）一个 [`Merge`]，各自在一个任务里
 //! 合并、等缺着的帧，交到同一个信箱：一路等着重传、一路来得很快，谁也不挡谁。
 
 use std::collections::VecDeque;
@@ -30,7 +30,7 @@ pub enum FromHost {
     Control(HostMsg),
     /// 回应 Ping（`HostDatagram::Pong`）：`t` 是 Ping 里的时刻
     Pong(u64),
-    /// 第 `stream` 路的画面包（`airhand_proto::media` 格式：头 + 码流），解得了，原样交给界面。`arrived`：开始从网络上
+    /// 第 `stream` 路的画面包（`rete_proto::media` 格式：头 + 码流），解得了，原样交给界面。`arrived`：开始从网络上
     /// 到达的时刻（控制端的时钟，微秒，见 [`crate::wire::read_packet_timed`]），确认时带给被控端（见 `ControllerDatagram::Ack`）。
     /// `direct`：从直连来的
     Video {
@@ -41,7 +41,7 @@ pub enum FromHost {
     },
     /// 第几路画面上别的事：解不了的帧、等不到的帧、要关键帧（见 [`crate::merge::Video`]）
     VideoEvent(u8, Video),
-    /// 声音包（`airhand_proto::media` 格式：头 + Opus 包），原样交给界面。一个数据报里带着之前几包的副本，
+    /// 声音包（`rete_proto::media` 格式：头 + Opus 包），原样交给界面。一个数据报里带着之前几包的副本，
     /// 拆开之后只交出没收过的（丢了的包这样补回来，见 `crate::audio`），一个一个、按采集先后
     Audio(Vec<u8>),
 }

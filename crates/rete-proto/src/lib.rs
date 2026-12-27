@@ -1,4 +1,4 @@
-//! Airhand v10 协议定义，只做编解码，不依赖异步运行时。
+//! Rete v10 协议定义，只做编解码，不依赖异步运行时。
 //!
 //! # 两层协议
 //!
@@ -63,9 +63,9 @@ pub const SESSION_VERSION: u16 = 2;
 pub const SESSION_VERSION: u16 = 1;
 
 /// 信令 QUIC ALPN，具体版本由 Hello 校验。
-pub const ALPN: &[u8] = b"airhand/1";
+pub const ALPN: &[u8] = b"rete/1";
 /// 会话内协商的直连 QUIC ALPN。
-pub const DIRECT_ALPN: &[u8] = b"airhand-direct/1";
+pub const DIRECT_ALPN: &[u8] = b"rete-direct/1";
 
 /// 控制码范围：6 位数字，首位不为 0。
 pub const CODE_MIN: u32 = 100_000;
