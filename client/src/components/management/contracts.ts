@@ -789,7 +789,33 @@ export interface GroupHealth extends GroupHealthQuery {
   readonly versions: Readonly<Record<"below" | "met" | "unknown" | "unconfigured", number>>;
 }
 
+export type GroupChangeField = "alias" | "group" | "owner" | "tags";
+
+export interface GroupChangesQuery extends GroupHealthQuery {
+  readonly field: GroupChangeField | null;
+  readonly device: DeviceId | null;
+}
+
+export interface GroupChangeItem {
+  readonly id: DeviceId;
+  readonly generation: number;
+  readonly actorId: string;
+  readonly receivedAt: string;
+  readonly fields: readonly GroupChangeField[];
+}
+
+export interface GroupChangesPage extends GroupChangesQuery {
+  readonly scopeRevision: ScopeRevision;
+  readonly asOf: string;
+  readonly hasMore: boolean;
+  readonly items: readonly GroupChangeItem[];
+}
+
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
+  getGroupChanges?(query: GroupChangesQuery, request: {
+    readonly scopeRevision: ScopeRevision;
+    readonly signal: AbortSignal;
+  }): Promise<InventoryResult<GroupChangesPage>>;
   getGroupHealth?(query: GroupHealthQuery, request: {
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;

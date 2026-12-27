@@ -12,6 +12,7 @@ import {
   createEnrollmentReview, reconcileEnrollmentReviews, validEnrollmentCandidates,
 } from './registry/enrollment-review.mjs'
 import { createFeatureStore, reconcileFeatures } from './registry/feature-store.mjs'
+import { createGroupChanges, reconcileGroupChanges } from './registry/group-changes.mjs'
 import { readGroupHealth } from './registry/group-health.mjs'
 import { createOnboardingReader } from './registry/onboarding.mjs'
 import { validateOutages } from './registry/outages.mjs'
@@ -144,6 +145,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
       if (!approved.has(id)) retire.run(id)
     }
     reconcileAssignments(db, config.devices)
+    reconcileGroupChanges(db)
     reconcileEnrollment(db, enrollmentBefore)
     reconcileFeatures(db)
     reconcilePreflight(db)
@@ -276,6 +278,7 @@ export function createRegistry(config) {
     }
 
     const readScopedDevices = allowed => active.all().filter(saved => inScope(saved, allowed))
+    const readGroupChanges = createGroupChanges(db, organization.id, readScopedDevices)
     const receiptHistory = createReceiptHistory(db, organization.id, readScopedDevices)
     const readBatchHistory = createBatchHistory(db, organization.id, readScopedDevices)
 
@@ -360,6 +363,9 @@ export function createRegistry(config) {
       },
       groupHealth(member, params) {
         return transaction(db, () => readGroupHealth(scope(member), params, rows, outages), 'BEGIN')
+      },
+      groupChanges(member, params) {
+        return transact(() => readGroupChanges(scope(member), params))
       },
       detail(member, id, includePolicy = false) {
         const { allowed, revision, admin } = scope(member)

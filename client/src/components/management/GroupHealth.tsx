@@ -3,6 +3,7 @@ import type {
   GroupHealth as Summary, GroupHealthQuery, Inventory, InventoryError, InventoryResult,
   ManagementSession, Option, OrganizationViewProps, ScopeRevision,
 } from "./contracts.ts";
+import { GroupChanges } from "./GroupChanges.tsx";
 import "./groupHealth.css";
 
 const REPORTS = [
@@ -17,7 +18,7 @@ const formatTime = new Intl.DateTimeFormat("ko-KR", {
 });
 const formatCount = new Intl.NumberFormat("ko-KR");
 
-type HealthInventory = Pick<Inventory, "getGroupHealth">;
+type HealthInventory = Pick<Inventory, "getGroupHealth" | "getGroupChanges">;
 type AccessHandler = (error: InventoryError) => void;
 type HealthResult = InventoryResult<Summary>;
 type State = { kind: "idle" | "loading" } | { kind: "settled"; result: HealthResult };
@@ -168,7 +169,15 @@ export function GroupHealth({ inventory, session, onAccessError, onBrowseClients
       {result && !result.ok && <p role="alert">{result.error.status === 404
         ? "선택한 사업장 또는 그룹을 조회할 수 없습니다. 조직 정보를 새로고침한 뒤 다시 선택하세요."
         : "사업장·그룹 상태를 불러올 수 없습니다."}</p>}
-      {result?.ok && <GroupHealthResults summary={result.data} onBrowseClients={onBrowseClients} />}
+      {result?.ok && <>
+        <GroupHealthResults summary={result.data} onBrowseClients={onBrowseClients} />
+        {inventory.getGroupChanges && <GroupChanges inventory={inventory}
+          scope={{ siteId: result.data.siteId, groupId: result.data.groupId }}
+          scopeRevision={session.scopeRevision} onAccessError={onAccessError}
+          onScopeMissing={error => setState(current => current === state
+            ? { kind: "settled", result: { ok: false, error } }
+            : current)} />}
+      </>}
     </section>
   );
 }
