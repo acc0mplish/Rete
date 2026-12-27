@@ -9,11 +9,12 @@ import {
   resolutionPresets, screenResolution, validControlCode, validPairing, type Orientation, type ResolutionDraft,
 } from "../lib/connection-form";
 import { deviceTitle } from "../lib/devices";
-import { useT, type MsgKey } from "../lib/i18n";
+import { getLang, useT, type MsgKey } from "../lib/i18n";
 import { problemText } from "../lib/messages";
 import { CODEC_LABEL, PRESETS, presetDesc, presetName, presetSettings } from "../lib/presets";
 import { selectedRelay, store, useStore } from "../lib/store";
 import { IconAppWindow, IconArrowRight, IconChevron, IconClipboard, IconClose, IconExtension, IconEye, IconInfo, IconMonitor, IconServer, IconTerminal, IconWarn } from "./Icons";
+import { ConnectionProfile, desktopConnectionProfile, profilesRegistered } from "./ConnectionProfile";
 import { GlassSelect, LiquidChoices } from "./LiquidGlass";
 import { ExtensionPositionPicker } from "../modules/lazy";
 import crystal from "./crystal.svg";
@@ -125,6 +126,20 @@ function ResolutionFields() {
   );
 }
 
+const useProfileChoice = import.meta.env.VITE_RETE_PROFILES === "1"
+  ? function useDesktopProfileChoice(enabled: boolean, server: string, code: string) {
+      const target = enabled ? JSON.stringify([server, code]) : null;
+      const [globalTarget, setGlobalTarget] = useState<string | null>(null);
+      useEffect(() => {
+        setGlobalTarget(null);
+      }, [target]);
+      return {
+        useSaved: globalTarget === null || globalTarget !== target,
+        onUseSaved: (saved: boolean) => setGlobalTarget(saved ? null : target),
+      };
+    }
+  : () => null;
+
 export function ConnectCard() {
   const t = useT();
   const { code, preset, mode, pairing, busy, error, resolution } = useStore((s) => s.draft);
@@ -136,8 +151,18 @@ export function ConnectCard() {
   const relay = useStore(selectedRelay);
   const online = !!relay.server && relay.status.state === "connected";
   const serverProblem = relay.problem;
-  const codec = bestCodec(useStore((s) => s.decoders));
+  const decoders = useStore((s) => s.decoders);
+  const codec = bestCodec(decoders);
   const known = useStore((s) => s.devices.find((d) => d.server === relay.server && d.code === code));
+  const profiles = import.meta.env.VITE_RETE_PROFILES === "1" && mode === "desktop" && profilesRegistered(api.kind);
+  const choice = useProfileChoice(profiles, relay.server, code);
+  const useSaved = import.meta.env.VITE_RETE_PROFILES === "1" && (choice?.useSaved ?? true);
+  const savedProfile = import.meta.env.VITE_RETE_PROFILES === "1" && profiles
+    ? desktopConnectionProfile(known ? [known] : [], relay.server, code, preset, decoders, true)
+    : null;
+  const profile = import.meta.env.VITE_RETE_PROFILES === "1" && profiles && !useSaved
+    ? desktopConnectionProfile([], relay.server, code, preset, decoders, false)
+    : savedProfile;
   const codeInput = useRef<HTMLInputElement>(null);
   const pairingInput = useRef<HTMLInputElement>(null);
   const [feedback, setFeedback] = useState<MsgKey | null>(null);
@@ -207,7 +232,15 @@ export function ConnectCard() {
     setFeedback(null);
     const options = { pairing: pairing || null };
     if (terminal) void openTerminal(code, options);
-    else if (codec) void openSession(code, presetSettings(preset, codec), { ...options, mode });
+    else if (import.meta.env.VITE_RETE_PROFILES === "1" && profiles) {
+      const current = store.get();
+      const target = selectedRelay(current);
+      if (target.server !== relay.server || target.status.state !== "connected" || current.savingServers ||
+          current.draft.busy || current.draft.mode !== mode || current.draft.code !== code ||
+          current.draft.pairing !== pairing) return;
+      const next = desktopConnectionProfile(current.devices, target.server, code, current.draft.preset, current.decoders, useSaved);
+      if (next) void openSession(code, next.quality, { ...options, mode });
+    } else if (codec) void openSession(code, presetSettings(preset, codec), { ...options, mode });
   };
 
   return (
@@ -329,26 +362,33 @@ export function ConnectCard() {
           <div className="field quality-field">
             <div className="field-label">
               <span id="quality-title">{t("connect.quality")}</span>
-              {codec && <span className="codec-hint">{t("connect.prefer", { codec: CODEC_LABEL[codec] })}</span>}
+              {!profiles && codec && <span className="codec-hint">{t("connect.prefer", { codec: CODEC_LABEL[codec] })}</span>}
             </div>
-            <LiquidChoices className="presets" count={PRESETS.length} index={PRESETS.findIndex((p) => p.id === preset)}
-              disabled={busy} aria-labelledby="quality-title">
-              {PRESETS.map(({ id }) => (
-                <label key={id} title={presetDesc(id)}>
-                  <input type="radio" name="quality" value={id} checked={preset === id}
-                    onChange={() => store.patchDraft({ preset: id })} />
-                  <span>{presetName(id)}</span>
-                </label>
-              ))}
-            </LiquidChoices>
-            <p className="field-hint" aria-live="polite"><span key={mode + preset}>
-              {application ? t("connect.applicationTip") : mode === "viewOnly" ? t("connect.viewOnlyTip") : presetDesc(preset)}
-            </span></p>
+            {import.meta.env.VITE_RETE_PROFILES === "1" && profiles && (
+              <ConnectionProfile profile={profile} lang={getLang()} disabled={busy || saving}
+                canRestore={savedProfile?.source === "device"}
+                onUseSaved={choice?.onUseSaved} />
+            )}
+            {(!profiles || profile?.source === "global") && <>
+              <LiquidChoices className="presets" count={PRESETS.length} index={PRESETS.findIndex((p) => p.id === preset)}
+                disabled={busy} aria-labelledby="quality-title">
+                {PRESETS.map(({ id }) => (
+                  <label key={id} title={presetDesc(id)}>
+                    <input type="radio" name="quality" value={id} checked={preset === id}
+                      onChange={() => store.patchDraft({ preset: id })} />
+                    <span>{presetName(id)}</span>
+                  </label>
+                ))}
+              </LiquidChoices>
+              <p className="field-hint" aria-live="polite"><span key={mode + preset}>
+                {application ? t("connect.applicationTip") : mode === "viewOnly" ? t("connect.viewOnlyTip") : presetDesc(preset)}
+              </span></p>
+            </>}
           </div>
         )}
 
         <div className="card-actions">
-          <button type="submit" className="connect-button" aria-busy={busy} disabled={busy || saving || !online || (!terminal && !codec)}>
+          <button type="submit" className="connect-button" aria-busy={busy} disabled={busy || saving || !online || (profiles ? !profile : !terminal && !codec)}>
             {busy && <span className="spinner" />}
             <span>{t(busy ? "connect.busy" : terminal ? "connect.openTerminal" : application ? "apps.choose" : "connect.go")}</span>
             {!busy && <IconArrowRight size={20} strokeWidth={2} />}

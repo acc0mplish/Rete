@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import react from "@vitejs/plugin-react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { build, createServer, type ViteDevServer } from "vite";
+import type * as View from "../src/components/ConnectionProfile.tsx";
+import type { QualitySettings, SavedDevice } from "../src/lib/api.ts";
+
+let vite: ViteDevServer | undefined;
+let view: typeof View;
+
+before(async () => {
+  vite = await createServer({
+    root: fileURLToPath(new URL("../", import.meta.url)),
+    configFile: false,
+    plugins: [react()],
+    appType: "custom",
+    server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  view = await vite.ssrLoadModule("/src/components/ConnectionProfile.tsx") as typeof View;
+});
+
+after(async () => {
+  await vite?.close();
+});
+
+const quality: QualitySettings = { codec: "h264", fps: 90, maxShort: 1440, bitrateKbps: 15000, adaptive: false };
+const saved: SavedDevice = {
+  server: "relay.example", code: "123456", name: "Test device", os: "", alias: null, resume: null, lastUsed: 0, quality,
+};
+
+test("registered platforms resolve saved quality only for the exact relay and code", () => {
+  for (const platform of ["web", "desktop"] as const) assert.equal(view.profilesRegistered(platform), true);
+
+  const resolve = (server: string, code: string) =>
+    view.desktopConnectionProfile([saved], server, code, "balanced", ["h264", "av1"], true);
+
+  assert.deepEqual(resolve(saved.server, saved.code), { source: "device", quality, stale: false });
+  assert.equal(resolve("other.example", saved.code)?.source, "global");
+  assert.equal(resolve(saved.server, "654321")?.source, "global");
+});
+
+test("next connection uses freshly saved quality and rejects unsupported initial codecs", () => {
+  const resolve = (devices: SavedDevice[], useSaved: boolean) =>
+    view.desktopConnectionProfile(devices, saved.server, saved.code, "balanced", ["h264", "av1High"], useSaved);
+
+  const override = resolve([saved], false);
+  assert.equal(override?.source, "global");
+  assert.equal(override.quality.fps, 30);
+  const updated = { ...saved, quality: override.quality };
+  assert.deepEqual(resolve([updated], true), { source: "device", quality: override.quality, stale: false });
+  const high = { ...saved, quality: { ...quality, codec: "av1High" as const } };
+  assert.deepEqual(resolve([high], true), { source: "global", quality: override.quality, stale: true });
+  assert.equal(view.desktopConnectionProfile([high], saved.server, saved.code, "balanced", ["av1High"], true), null);
+});
+
+test("SSR shows effective quality, override guidance, fallback, and blocking in both locales", () => {
+  const device = view.desktopConnectionProfile([saved], saved.server, saved.code, "balanced", ["h264"], true);
+  const global = view.desktopConnectionProfile([saved], saved.server, saved.code, "balanced", ["h264"], false);
+  assert.ok(global);
+
+  for (const lang of ["en", "ko"] as const) {
+    const render = (profile: View.ProfileResolution) => renderToStaticMarkup(createElement(view.ConnectionProfile, {
+      profile, lang, canRestore: true, onUseSaved: () => {},
+    }));
+    const deviceHtml = render(device);
+    assert.match(deviceHtml, /90 fps · 1440p · 15000 kbps · H\.264/);
+    assert.match(deviceHtml, lang === "en" ? /Use global preset/ : /전역 프리셋 사용/);
+    assert.doesNotMatch(deviceHtml, /30 fps/);
+    const override = render(global);
+    assert.match(override, /30 fps · 1080p · 4000 kbps · H\.264/);
+    assert.match(override, lang === "en" ? /may replace saved quality/ : /저장 품질이 바뀔 수 있습니다/);
+    const stale = render({ ...global, stale: true });
+    assert.match(stale, lang === "en" ? /Saved quality is unavailable/ : /저장 품질을 사용할 수 없어/);
+    assert.match(render(null), /role="alert"/);
+  }
+});
+
+test("OFF strips profile hooks, resolver and copy from both connection views", async () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  for (const enabled of [true, false]) {
+    const result = await build({
+      root,
+      configFile: false,
+      envFile: false,
+      logLevel: "silent",
+      define: { "import.meta.env.VITE_RETE_PROFILES": JSON.stringify(enabled ? "1" : "0") },
+      build: {
+        write: false,
+        minify: false,
+        lib: {
+          entry: ["src/components/ConnectCard.tsx", "src/components/DeviceList.tsx"],
+          formats: ["es"],
+        },
+        rollupOptions: {
+          external: (id, importer) => !!importer && !id.startsWith(root) &&
+            !["./ConnectionProfile", "../lib/connection-profile"].includes(id),
+        },
+      },
+    });
+    const code = [result].flat().flatMap(({ output }) =>
+      output.map((item) => item.type === "chunk" ? item.code : ""),
+    ).join("\n");
+    for (const marker of ["useProfileChoice", "globalTarget", "resolveQuality", "Saved device quality", "전역 프리셋 사용"]) {
+      assert.equal(code.includes(marker), enabled, marker);
+    }
+  }
+});

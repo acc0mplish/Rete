@@ -5,11 +5,12 @@ import {
 import { api, type DevicePresence, type SavedDevice } from "../lib/api";
 import { bestCodec } from "../lib/codec";
 import { devicePlatform, deviceTitle, fmtCode, matchDevice, relativeTime, sameDevice, type DeviceId } from "../lib/devices";
-import { useT } from "../lib/i18n";
+import { getLang, useT } from "../lib/i18n";
 import { sessionStateText } from "../lib/messages";
 import { matchPreset, presetName, presetSettings } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { isDesktop, selectedRelay, store, useSession, useStore, type Draft } from "../lib/store";
+import { ConnectionProfile, desktopConnectionProfile, profilesRegistered, type ProfileResolution } from "./ConnectionProfile";
 import { ToggleRow } from "./SettingsView";
 import devicesIllustration from "./devices.svg";
 import {
@@ -119,7 +120,9 @@ export function DeviceList() {
   const busy = useStore((s) => s.draft.busy || s.savingServers);
   const disabled = busy || relay.status.state !== "connected";
   const preset = useStore((s) => s.draft.preset);
-  const codec = bestCodec(useStore((s) => s.decoders));
+  const decoders = useStore((s) => s.decoders);
+  const codec = bestCodec(decoders);
+  const profiles = import.meta.env.VITE_RETE_PROFILES === "1" && profilesRegistered(api.kind);
   const { query, updateQuery, shown, grid, palette } = useDeviceSearch(devices, relay.server);
   const [removed, setRemoved] = useState<SavedDevice | null>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -172,9 +175,27 @@ export function DeviceList() {
           {shown.map((d) => (
             <DeviceItem key={`${d.server}/${d.code}`} device={d} online={presence.get(d.code)}
               session={desktops.get(d.code)} disabled={disabled} videoReady={!!codec}
+              profile={import.meta.env.VITE_RETE_PROFILES === "1" && profiles
+                ? desktopConnectionProfile([d], relay.server, d.code, preset, decoders, true)
+                : undefined}
               onOpen={(mode) => {
                 if (mode === "terminal") void openTerminal(d.code);
-                else if (codec) void openSession(d.code, d.quality ?? presetSettings(preset, codec), { mode });
+                else if (import.meta.env.VITE_RETE_PROFILES === "1" && profiles && mode === "desktop") {
+                  const current = store.get();
+                  const target = selectedRelay(current);
+                  if (target.server !== d.server || current.savingServers) return;
+                  const active = current.sessions.find((s) => isDesktop(s) && s.mode === "desktop" &&
+                    s.state !== "closed" && sameDevice(s, d));
+                  if (active) {
+                    store.setView(active.id);
+                    return;
+                  }
+                  if (target.status.state !== "connected" || current.draft.busy ||
+                      !current.devices.some((device) => sameDevice(device, d))) return;
+                  const profile = desktopConnectionProfile(current.devices, target.server, d.code,
+                    current.draft.preset, current.decoders, true);
+                  if (profile) void openSession(d.code, profile.quality, { mode });
+                } else if (codec) void openSession(d.code, d.quality ?? presetSettings(preset, codec), { mode });
               }}
               onForget={() => {
                 forgetDevice(d);
@@ -205,12 +226,13 @@ export function DeviceList() {
   );
 }
 
-function DeviceItem({ device, online, session, disabled, videoReady, onOpen, onForget }: {
+function DeviceItem({ device, online, session, disabled, videoReady, profile, onOpen, onForget }: {
   device: SavedDevice;
   online?: boolean;
   session?: RemoteSession;
   disabled: boolean;
   videoReady: boolean;
+  profile?: ProfileResolution;
   onOpen: (mode: Draft["mode"]) => void;
   onForget: () => void;
 }) {
@@ -242,7 +264,7 @@ function DeviceItem({ device, online, session, disabled, videoReady, onOpen, onF
   const status = session
     ? session.state === "live" ? t("devices.open") : sessionStateText(session)
     : relativeTime(device.lastUsed, Date.now(), "en");
-  const quality = !session && device.quality && (preset ? presetName(preset) : t("connect.customQuality"));
+  const quality = profile === undefined && !session && device.quality && (preset ? presetName(preset) : t("connect.customQuality"));
   const subtitle = [status, quality].filter(Boolean).join(" · ");
   const presenceLabel = !session && online !== undefined ? t(online ? "devices.online" : "devices.offline") : undefined;
   const detail = [
@@ -321,7 +343,7 @@ function DeviceItem({ device, online, session, disabled, videoReady, onOpen, onF
       ) : (
         <button type="button" className="device-main device-open" title={detail}
           {...keyboard}
-          disabled={(disabled || !videoReady) && (!session || session.state === "closed")} onClick={openDesktop}>
+          disabled={(disabled || (profile === undefined ? !videoReady : !profile)) && (!session || session.state === "closed")} onClick={openDesktop}>
           {summary}
         </button>
       )}
@@ -336,6 +358,11 @@ function DeviceItem({ device, online, session, disabled, videoReady, onOpen, onF
           e.currentTarget.focus({ preventScroll: true });
           setExpanded(!expanded);
         }}><IconMore size={21} /></button>
+      {import.meta.env.VITE_RETE_PROFILES === "1" && profile !== undefined && (!session || session.state === "closed") && (
+        <div style={{ flexBasis: "100%", minWidth: 0 }}>
+          <ConnectionProfile profile={profile} lang={getLang()} />
+        </div>
+      )}
       {expanded && (
         <div className="device-actions" ref={actions}>
           <div className="device-modes" role="group" aria-label={t("connect.mode")}>
