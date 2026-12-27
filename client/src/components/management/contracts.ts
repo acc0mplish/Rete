@@ -128,6 +128,27 @@ export interface CollectionOutage {
   readonly lastConfirmedAt: string | null;
 }
 
+export type SiteDiagnostic = {
+  readonly site: Option;
+  readonly registered: number;
+  readonly affected: number;
+} & (
+  | {
+    readonly cause: "collection-outage";
+    readonly delayed: null;
+    readonly longUnreported: null;
+    readonly neverReported: null;
+    readonly lastConfirmedAt: string | null;
+  }
+  | {
+    readonly cause: "report-delay";
+    readonly delayed: number;
+    readonly longUnreported: number;
+    readonly neverReported: number;
+    readonly lastConfirmedAt: null;
+  }
+);
+
 export function outageForSite(collection: readonly CollectionOutage[], site: Option): CollectionOutage | null {
   return collection.find(outage => outage.site.id === site.id) ?? null;
 }
@@ -159,6 +180,8 @@ export interface ClientPage {
   readonly asOf: string;
   readonly scopeRevision: ScopeRevision;
   readonly collection: readonly CollectionOutage[];
+  /** Scoped diagnostics before the report state filter and pagination. */
+  readonly siteDiagnostics?: readonly SiteDiagnostic[];
   /** Scoped search and site/group/OS filters apply before this tally. */
   readonly versionCounts?: Readonly<Record<VersionState, number>>;
   /** The version filter also applies before the report state tally. */

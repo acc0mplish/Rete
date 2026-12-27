@@ -4,6 +4,7 @@ import type {
   ClientFilters, ClientPage, DeviceRow, InventoryError, ManagementHomeProps, ScopeOptions,
 } from "./contracts.ts";
 import { formatDeviceTags } from "./tags.ts";
+import { SiteDiagnostics } from "./SiteDiagnostics.tsx";
 import "./list.css";
 
 const numbers = new Intl.NumberFormat("ko-KR");
@@ -297,6 +298,10 @@ function ClientList(props: ManagementHomeProps) {
   }
 
   const data = page.kind === "ready" ? page.data : null;
+  const allowedSiteIds = new Set(scope.sites.map(site => site.id));
+  const diagnostics = page.kind === "ready" && !page.refreshing
+    ? page.data.siteDiagnostics?.filter(entry => allowedSiteIds.has(entry.site.id))
+    : undefined;
   const [hadVersionFilter, setHadVersionFilter] = useState(Boolean(data?.versionCounts));
   useLayoutEffect(() => {
     if (data) setHadVersionFilter(Boolean(data.versionCounts));
@@ -376,6 +381,9 @@ function ClientList(props: ManagementHomeProps) {
                 </ul>
               </div>
             </div>
+          )}
+          {diagnostics && diagnostics.length > 0 && (
+            <SiteDiagnostics key={JSON.stringify([filters, data.scopeRevision])} entries={diagnostics} />
           )}
           <div className="rm-list-result" role="status">
             <span>조회 결과 <strong>{numbers.format(data.total)}</strong>대</span>

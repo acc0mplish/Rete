@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import type {
-  ClientFilters, ClientPage, DeviceRow, ManagementHomeProps,
+  ClientFilters, ClientPage, DeviceRow, ManagementHomeProps, SiteDiagnostic,
 } from "../../src/components/management/contracts.ts";
 
 const vite = await createServer({
@@ -218,6 +218,69 @@ test("검색 결과가 없어도 범위 내 수집 장애를 표시한다", () =
   assert.match(html, /동부 사업장 · 마지막 확인 기록 없음/);
   assert.match(html, /조건에 맞는 클라이언트가 없습니다/);
   assert.doesNotMatch(html, /data-testid="device-row"/);
+  assert.doesNotMatch(html, /data-testid="site-diagnostics"/);
+});
+
+const diagnosticSites = [
+  site, { ...site, id: "same-name" },
+  ...Array.from({ length: 4 }, (_, index) => ({ id: `site-${index}`, label: `사업장 ${index}` })),
+];
+const diagnostics: readonly SiteDiagnostic[] = diagnosticSites.map((site, index) => index < 2
+  ? {
+    site, cause: "collection-outage", registered: 20, affected: 20,
+    delayed: null, longUnreported: null, neverReported: null,
+    lastConfirmedAt: index === 0 ? page.asOf : null,
+  }
+  : {
+    site, cause: "report-delay", registered: 10, affected: 6,
+    delayed: 3, longUnreported: 2, neverReported: 1, lastConfirmedAt: null,
+  });
+const diagnosticScope = { ...props.scope, sites: diagnosticSites };
+const diagnosticPage = {
+  kind: "ready", refreshing: false, data: { ...page, siteDiagnostics: diagnostics },
+} as const;
+
+test("사업장 진단은 접힌 상태로 합계를 표시하고 펼치면 첫 5개 및 추가 버튼을 제공한다", () => {
+  const html = render({ scope: diagnosticScope, page: diagnosticPage });
+  assert.match(html, /<details class="rm-site-diagnostics" data-testid="site-diagnostics">/);
+  assert.match(html, /<summary data-testid="toggle-diagnostics">/);
+  assert.match(html, /영향 사업장 6곳 · 영향 기기 64대/);
+  assert.match(html, /보고 상태 필터 제외/);
+  assert.deepEqual(
+    [...html.matchAll(/data-testid="diagnostic-site" data-site-id="([^"]+)"/g)].map(match => match[1]),
+    diagnosticSites.slice(0, 5).map(site => site.id),
+  );
+  assert.match(html, /동부 사업장 \(east\).*동부 사업장 \(same-name\)/);
+  assert.match(html, /수집 장애 · 영향 기기 20대.*<time dateTime="2026-12-27T00:32:00.000Z"/i);
+  assert.match(html, /최근 확인 기록 없음/);
+  assert.match(html, /보고 지연 3대 · 장기 미보고 2대 · 최초 미보고 1대/);
+  assert.match(html, /수집 상태와 최근 확인 시각을 운영 담당자에게 확인하세요/);
+  assert.match(html, /개별 클라이언트의 마지막 보고 시각과 최근 보고 기록을 확인하세요/);
+  assert.match(html, /data-testid="more-diagnostics"/);
+});
+
+test("별도 진단이 없거나 조회가 완료되지 않으면 사업장 진단을 숨긴다", () => {
+  const states: ManagementHomeProps["page"][] = [
+    props.page,
+    { ...diagnosticPage, data: { ...page, siteDiagnostics: [] } },
+    { ...diagnosticPage, refreshing: true },
+    { kind: "loading" },
+    { kind: "error", error: { status: 503, code: "unavailable" } },
+    { kind: "error", error: { status: 401, code: "unauthenticated" } },
+    { kind: "error", error: { status: 403, code: "forbidden" } },
+    { kind: "error", error: { status: 403, code: "no-membership" } },
+    { kind: "error", error: { status: 400, code: "cursor-expired" } },
+  ];
+  for (const page of states) {
+    assert.doesNotMatch(render({ scope: diagnosticScope, page }), /data-testid="site-diagnostics"|영향 기기 64대/);
+  }
+});
+
+test("권한 범위에서 사라진 사업장은 진단 목록과 합계에서 즉시 사라진다", () => {
+  const html = render({ scope: { ...diagnosticScope, sites: [site] }, page: diagnosticPage });
+  assert.match(html, /영향 사업장 1곳 · 영향 기기 20대/);
+  assert.match(html, /data-testid="diagnostic-site" data-site-id="east"/);
+  assert.doesNotMatch(html, /data-site-id="same-name"|data-testid="more-diagnostics"/);
 });
 
 test("조회 실패는 재시도를 제공한다", () => {

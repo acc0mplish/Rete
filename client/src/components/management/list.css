@@ -137,7 +137,8 @@
 .rm-list-search input:focus-visible { outline: none; }
 .rm-list-search input::placeholder { color: var(--klic-component-block-color-muted); }
 
-.rm-list-filters select, .rm-list-filters button, .rm-list-message button, .rm-list-footer button, .rm-list-selection button {
+.rm-list-filters select, .rm-list-filters button, .rm-list-message button, .rm-list-footer button, .rm-list-selection button,
+.rm-site-diagnostics button {
   min-height: var(--klic-component-button-size-lg-height);
   padding: 0 calc(var(--klic-component-field-spacing-internal) * 5 / 4);
   border: 1px solid var(--klic-component-input-border-default);
@@ -148,7 +149,7 @@
 
 .rm-list-filters select { min-height: calc(var(--klic-component-input-size-default-height) + var(--klic-component-field-spacing-internal)); min-width: 0; max-width: min(160px, 100%); }
 .rm-list-filters button:hover, .rm-list-message button:hover, .rm-list-footer button:not(:disabled):hover,
-.rm-list-selection button:not(:disabled):hover { background: var(--klic-component-block-color-surface); }
+.rm-list-selection button:not(:disabled):hover, .rm-site-diagnostics button:hover { background: var(--klic-component-block-color-surface); }
 .rm-list .rm-list-selection button:disabled { background: var(--klic-component-block-color-soft); }
 
 .rm-list-outage {
@@ -163,6 +164,47 @@
 }
 
 .rm-list-outage ul { margin: calc(var(--klic-component-field-spacing-internal) / 2) 0 0; padding-inline-start: calc(var(--klic-component-field-spacing-internal) * 2); }
+
+.rm-site-diagnostics {
+  padding: var(--klic-component-field-spacing-internal) calc(var(--klic-component-field-spacing-internal) * 2);
+  border-bottom: 1px solid var(--klic-component-block-color-border);
+  overflow-wrap: anywhere;
+}
+
+.rm-site-diagnostics summary {
+  padding: var(--klic-component-field-spacing-internal);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-surface);
+  cursor: pointer;
+}
+
+.rm-site-diagnostics summary span {
+  display: block;
+  color: var(--klic-component-block-color-muted);
+}
+
+.rm-site-diagnostics-body {
+  padding: var(--klic-component-field-spacing-internal);
+}
+
+.rm-site-diagnostics p { margin: 0; }
+.rm-site-diagnostics-body > p { color: var(--klic-component-block-color-muted); }
+.rm-site-diagnostics ul {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  margin: var(--klic-component-field-spacing-internal) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rm-site-diagnostics li {
+  min-width: 0;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+}
+
+.rm-site-diagnostics button { margin-block-start: var(--klic-component-field-spacing-internal); }
 
 .rm-list-result {
   display: flex;
