@@ -95,6 +95,23 @@
   font-size: calc(var(--klic-component-text-body-font-size) * 7 / 8);
 }
 
+.mgmt-detail .mgmt-detail__report-recovery {
+  margin-top: var(--klic-component-card-spacing-default);
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-block-color-soft);
+}
+
+.mgmt-detail .mgmt-detail__report-recovery h4 {
+  margin: 0;
+  font-size: inherit;
+}
+
+.mgmt-detail .mgmt-detail__report-recovery p + p {
+  margin-top: var(--klic-component-field-spacing-internal);
+}
+
 .mgmt-detail .mgmt-detail__fields {
   display: grid;
   grid-template-columns: minmax(0, 100px) minmax(0, 1fr);

@@ -221,8 +221,16 @@ export interface ReportControl {
   }[];
 }
 
+export interface ReportRecovery {
+  readonly phase: "observing" | "confirmed";
+  readonly previousAt: string;
+  readonly firstAt: string;
+  readonly confirmedAt: string | null;
+}
+
 export interface DeviceRecord extends DeviceRow {
   readonly reportControl?: ReportControl;
+  readonly reportRecovery?: ReportRecovery;
   /**
    * W7 supplies this installation's site outage even on direct detail loads.
    * W4 warns whenever non-null and renders the supplied frozen reportState

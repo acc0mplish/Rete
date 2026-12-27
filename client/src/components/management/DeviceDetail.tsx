@@ -4,6 +4,7 @@ import { OS_LABELS, REPORT_STATE_LABELS, VERSION_STATE_LABELS } from "./contract
 import type { DeviceDetailProps, DeviceRecord, InventoryError, Observation, RecentReport, ReportedFeatureStatus } from "./contracts.ts";
 import { InstallationEvidence } from "./InstallationEvidence.tsx";
 import { PlatformChecks } from "./PlatformChecks.tsx";
+import { ReportRecoveryEvidence } from "./ReportRecoveryEvidence.tsx";
 import { formatDeviceTags } from "./tags.ts";
 import "./detail.css";
 
@@ -303,6 +304,7 @@ export function DeviceDetail({
                 <dd><ObservationValue observation={device.profile} render={value => value}
                   timestampLabel={hasReportedFeatures ? "서버 수신 시각" : undefined} /></dd>
               </dl>
+              <ReportRecoveryEvidence device={device} />
             </section>
 
             {device.preflight && (
