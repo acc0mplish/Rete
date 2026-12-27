@@ -11,6 +11,8 @@ import { PolicyReportFilter } from "./PolicyReportFilter.tsx";
 import { AssignmentGapFilter } from "./AssignmentGapFilter.tsx";
 import { GroupVersionReview } from "./GroupVersionReview.tsx";
 import { DeviceNextStep } from "./DeviceGuidance.tsx";
+import { ActiveFilterSummary } from "./ActiveFilterSummary.tsx";
+import { activeFilters, removeFilter, type ActiveFilterKey } from "./activeFilters.ts";
 import "./list.css";
 
 const numbers = new Intl.NumberFormat("ko-KR");
@@ -298,6 +300,7 @@ export function VersionStateFilter({ filters, page, onFiltersChange, previouslyA
 function ClientList(props: HomeProps) {
   const { filters, scope, page, pagination, selection, onFiltersChange, onResetFilters } = props;
   const [draft, setDraft] = useState(filters.q);
+  const searchInput = useRef<HTMLInputElement>(null);
   const composing = useRef(false);
   const lastSearch = useRef(filters.q);
 
@@ -318,6 +321,16 @@ function ClientList(props: HomeProps) {
   function resetFilters() {
     setDraft("");
     onResetFilters();
+  }
+
+  function removeActiveFilter(key: ActiveFilterKey) {
+    if (composing.current) return false;
+    const next = removeFilter({ ...filters, q: lastSearch.current }, key);
+    if (key === "q") {
+      lastSearch.current = next.q;
+      setDraft(next.q);
+    }
+    onFiltersChange(next);
   }
 
   const data = page.kind === "ready" ? page.data : null;
@@ -359,7 +372,7 @@ function ClientList(props: HomeProps) {
         <div className="rm-list-filters" role="group" aria-label="클라이언트 검색 조건">
           <label className="rm-list-search">
             <Icon name="search" />
-            <input type="search" data-testid="search" aria-label="이름, 별칭, 그룹, 담당자, 버전, 태그 검색"
+            <input ref={searchInput} type="search" data-testid="search" aria-label="이름, 별칭, 그룹, 담당자, 버전, 태그 검색"
               placeholder="이름, 별칭, 그룹, 담당자, 버전, 태그 검색" value={draft}
               onCompositionStart={() => { composing.current = true; }}
               onCompositionEnd={event => {
@@ -398,6 +411,9 @@ function ClientList(props: HomeProps) {
             onChange={assignmentGap => onFiltersChange({ ...filters, assignmentGap })} />}
           {filtering && !resetInMessage && <button type="button" onClick={resetFilters}>조건 초기화</button>}
         </div>
+        <ActiveFilterSummary items={activeFilters(filters, scope, props.policyAvailable === true,
+          props.assignmentGapAvailable === true)} onRemove={removeActiveFilter}
+          loading={page.kind === "loading"} searchInput={searchInput} />
 
         {props.policyAvailable && selectedGroup && filters.policyReport &&
           page.kind === "ready" && !page.refreshing &&

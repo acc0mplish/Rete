@@ -1,3 +1,4 @@
+import { REPORT_MODE_LABELS } from "./filterLabels.ts";
 import type { ClientFilters, ClientPage, ReportMode } from "./contracts.ts";
 
 const numbers = new Intl.NumberFormat("ko-KR");
@@ -14,8 +15,8 @@ export function ReportModeFilter({ value, counts, onChange }: {
         onChange(mode === "accepting" || mode === "suspended" ? mode : null);
       }}>
       <option value="">관리 보고 전체{counts && ` (${numbers.format(counts.accepting + counts.suspended)}대)`}</option>
-      <option value="accepting">수락 중{counts && ` (${numbers.format(counts.accepting)}대)`}</option>
-      <option value="suspended">정지{counts && ` (${numbers.format(counts.suspended)}대)`}</option>
+      <option value="accepting">{REPORT_MODE_LABELS.accepting}{counts && ` (${numbers.format(counts.accepting)}대)`}</option>
+      <option value="suspended">{REPORT_MODE_LABELS.suspended}{counts && ` (${numbers.format(counts.suspended)}대)`}</option>
     </select>
   );
 }

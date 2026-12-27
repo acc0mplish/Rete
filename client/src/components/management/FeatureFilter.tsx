@@ -1,22 +1,10 @@
+import { FEATURE_LABELS, FEATURE_STATUS_LABELS } from "./filterLabels.ts";
 import { useId, useLayoutEffect, useState } from "react";
 import type { ClientFilters, DeviceRow, FeatureId, FeatureStatus, ManagementHomeProps } from "./contracts.ts";
 
 const numbers = new Intl.NumberFormat("ko-KR");
-const features: Readonly<Record<FeatureId, string>> = {
-  terminal: "터미널",
-  "clipboard.text-image": "클립보드 텍스트·이미지",
-  "core.host": "호스트",
-};
-const statuses: Readonly<Record<FeatureStatus, string>> = {
-  available: "사용 가능으로 보고됨",
-  "not-included": "빌드 미포함",
-  "policy-blocked": "정책 차단",
-  "permission-required": "현장 권한 필요",
-  "not-applicable": "해당 없음",
-  unknown: "미보고",
-};
-const featureIds = Object.keys(features) as FeatureId[];
-const featureStatuses = Object.keys(statuses) as FeatureStatus[];
+const featureIds = Object.keys(FEATURE_LABELS) as FeatureId[];
+const featureStatuses = Object.keys(FEATURE_STATUS_LABELS) as FeatureStatus[];
 
 export function changeFeature(filters: ClientFilters, feature: FeatureId | null): ClientFilters {
   return { ...filters, feature, featureStatus: null };
@@ -43,7 +31,7 @@ export function FeatureFilter({ filters, page, onFiltersChange }:
           onFiltersChange(changeFeature(filters, featureIds.find(id => id === value) ?? null));
         }}>
         <option value="">전체 기능</option>
-        {featureIds.map(id => <option key={id} value={id}>{features[id]}</option>)}
+        {featureIds.map(id => <option key={id} value={id}>{FEATURE_LABELS[id]}</option>)}
       </select>
       <select aria-label="기능 보고 상태" aria-describedby={hintId} data-testid="feature-status-filter"
         disabled={feature === null} value={feature === null ? "" : filters.featureStatus ?? ""}
@@ -54,7 +42,7 @@ export function FeatureFilter({ filters, page, onFiltersChange }:
         <option value="">전체 기능 보고 상태</option>
         {options.map(status => (
           <option key={status} value={status}>
-            {statuses[status]}{counts && ` (${numbers.format(counts[status])})`}
+            {FEATURE_STATUS_LABELS[status]}{counts && ` (${numbers.format(counts[status])})`}
           </option>
         ))}
       </select>
@@ -70,5 +58,5 @@ export function FeatureReport({ report, feature }: {
   readonly feature: ClientFilters["feature"];
 }) {
   if (!report || report.id !== feature) return null;
-  return <span className="rm-list-secondary" data-testid="feature-report">{features[report.id]} · {statuses[report.status]}</span>;
+  return <span className="rm-list-secondary" data-testid="feature-report">{FEATURE_LABELS[report.id]} · {FEATURE_STATUS_LABELS[report.status]}</span>;
 }

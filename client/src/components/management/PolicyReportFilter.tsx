@@ -1,17 +1,9 @@
+import { POLICY_REPORT_LABELS } from "./filterLabels.ts";
 import { useId } from "react";
 import { POLICY_REPORTS } from "./contracts.ts";
 import type { PolicyReport } from "./contracts.ts";
 
-export const POLICY_REPORT_LABELS: Readonly<Record<PolicyReport, string>> = {
-  "terminal:allow": "터미널 · 허용",
-  "terminal:approval_required": "터미널 · 승인 필요",
-  "terminal:deny": "터미널 · 차단",
-  "terminal:unknown": "터미널 · 미확인",
-  "clipboard.text-image:allow": "클립보드 · 허용",
-  "clipboard.text-image:approval_required": "클립보드 · 승인 필요",
-  "clipboard.text-image:deny": "클립보드 · 차단",
-  "clipboard.text-image:unknown": "클립보드 · 미확인",
-};
+export { POLICY_REPORT_LABELS } from "./filterLabels.ts";
 
 export function PolicyReportFilter({ value, onChange }: {
   readonly value?: PolicyReport | null;
