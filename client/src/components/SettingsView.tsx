@@ -40,6 +40,7 @@ import {
   IconWarn,
 } from "./Icons";
 import { Logo } from "./Logo";
+import { MacPermissionCheck } from "./MacPermissionCheck";
 import { OfflineNotices } from "./OfflineNotices";
 import { PairingCode } from "./PairingCode";
 import { RelayDiagnostics, RelayDraftHint } from "./RelayDiagnostics";
@@ -411,6 +412,8 @@ function HostPage({ host }: { host: HostState }) {
   const autostart = host.autostart;
   const waylandHint = useId();
   const running = host.runtime === "running";
+  const localHost = api.host;
+  const checkMacPermissions = localHost?.checkMacPermissions;
   // macOS 的登录项也能在系统设置里改。只在进入本页、切回本页时查，不在后台轮询。
   useEffect(() => {
     if (OS !== "mac") return;
@@ -533,6 +536,10 @@ function HostPage({ host }: { host: HostState }) {
             </ToggleRow>
           )}
         </Group>
+      )}
+
+      {OS === "mac" && host.available && running && typeof checkMacPermissions === "function" && (
+        <MacPermissionCheck check={() => checkMacPermissions.call(localHost)} viewOnly={host.viewOnly === true} />
       )}
 
       {host.privacySettings && (

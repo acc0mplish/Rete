@@ -354,6 +354,7 @@ export type HostAction =
 /** 桌面版：本机的被控端（见 src-tauri/src/status.rs 的 HostView） */
 export interface LocalHost {
   state(): Promise<HostState>;
+  checkMacPermissions?(): Promise<{ screen: boolean; input: boolean } | null>;
   readTerminal(number: number, offset: number): Promise<TerminalChunk | null>;
   virtualDisplayGpus(): Promise<string[]>;
   /** 变了（包括在托盘菜单里操作的）。返回取消订阅的函数 */

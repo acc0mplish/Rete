@@ -54,9 +54,9 @@ function PermissionCheck({ field, label, status }: {
 }) {
   const checks: Record<typeof status, Check> = {
     granted: ["허용됨"],
-    denied: ["허용 안 됨", `시스템 설정의 개인정보 보호 및 보안에서 Rete의 ${label} 권한을 확인하세요.`],
-    "restart-required": ["재실행 필요", `현장에서 ${label} 권한을 확인한 뒤 Rete를 종료하고 다시 실행하세요.`],
-    unknown: ["미확인", `시스템 설정에서 Rete의 ${label} 권한을 확인하세요.`],
+    denied: ["허용 안 됨", `현장에서 실행 중인 Rete 앱의 ${label} 권한을 다시 확인하세요. 앱에서 여전히 미확인으로 표시되면 시스템 설정 → 개인정보 보호 및 보안에서 해당 권한의 상태를 확인하세요.`],
+    "restart-required": ["재실행 필요", `보고에 기록된 상태입니다. 현장에서 ${label} 권한을 다시 확인하세요. 현재 앱을 다시 실행해야 하는지는 이 보고로 판단할 수 없습니다.`],
+    unknown: ["미확인", `현장에서 실행 중인 Rete 앱의 ${label} 권한을 확인하세요.`],
   };
   return <CheckField field={field} label={label} check={checks[status]} />;
 }
@@ -128,6 +128,7 @@ export function PlatformChecks({ os, preflight, historical, receivedAt }: {
   receivedAt: ReactNode;
 }) {
   const headingId = useId();
+  const macPreflight = os === "macos" && "screen" in preflight ? preflight : null;
   return (
     <section className="mgmt-detail__section mgmt-detail__preflight" data-testid="platform-checks"
       aria-labelledby={headingId}>
@@ -135,6 +136,22 @@ export function PlatformChecks({ os, preflight, historical, receivedAt }: {
       <p className="mgmt-detail__muted">실제 접속 가능 여부는 별도로 확인하세요.</p>
       {historical && (
         <p className="mgmt-detail__notice mgmt-detail__notice--warning">이전 보고의 점검 결과입니다.</p>
+      )}
+      {macPreflight && (
+        <div data-testid="mac-local-guidance" className="mgmt-detail__muted">
+          <p>
+            아래 권한 상태는 마지막으로 수신한 보고에 기록된 값입니다.
+            {historical && " 이전 보고이므로 현재 상태는 현장에서 다시 확인해야 합니다."}
+          </p>
+          <p>
+            현장 사용자는 실행 중인 Rete 앱의 설정 → 이 기기에서 화면 기록과 입력 제어 권한을 확인할 수 있습니다.
+            {" "}이 로컬 점검 결과는 조직에 자동 보고되지 않습니다.
+            {" "}보고와 로컬 점검 결과만으로 무인 지원 가능 여부를 판단할 수 없습니다.
+          </p>
+          {!historical && macPreflight.screen === "granted" && macPreflight.input === "granted" && (
+            <p>두 권한이 허용된 것으로 보고됐어도 현재 앱의 상태가 필요하면 현장에서 다시 확인하세요.</p>
+          )}
+        </div>
       )}
       <dl className="mgmt-detail__fields">
         <dt>운영체제</dt><dd>{OS_LABELS[os]}</dd>

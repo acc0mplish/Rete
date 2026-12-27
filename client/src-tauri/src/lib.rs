@@ -1263,10 +1263,64 @@ async fn virtual_display_gpus() -> Result<Vec<String>, Problem> {
 }
 
 #[cfg(not(feature = "profile-agent"))]
+#[derive(Serialize)]
+struct MacPermissionCheck {
+    screen: bool,
+    input: bool,
+}
+
+#[cfg(not(feature = "profile-agent"))]
+#[derive(Serialize)]
+#[serde(untagged)]
+enum HostStateResponse {
+    View(status::HostView),
+    Permissions(Option<MacPermissionCheck>),
+}
+
+#[cfg(not(feature = "profile-agent"))]
 /// 主窗口里"本机"显示的（之后的变化是 `host-changed` 事件）
 #[tauri::command]
-fn host_state(state: tauri::State<'_, AppState>) -> status::HostView {
-    host_view(&state)
+fn host_state(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    permission_check: Option<bool>,
+) -> HostStateResponse {
+    host_state_response(
+        permission_check,
+        window.label(),
+        || host_view(&state),
+        || {
+            #[cfg(all(target_os = "macos", not(feature = "profile-controller")))]
+            {
+                if state.services.lock().unwrap().host.is_none() {
+                    return None;
+                }
+                let permissions = host::macos::permissions();
+                return Some(MacPermissionCheck {
+                    screen: permissions.screen,
+                    input: permissions.input,
+                });
+            }
+            #[cfg(not(all(target_os = "macos", not(feature = "profile-controller"))))]
+            None
+        },
+    )
+}
+
+#[cfg(not(feature = "profile-agent"))]
+fn host_state_response(
+    permission_check: Option<bool>,
+    window_label: &str,
+    view: impl FnOnce() -> status::HostView,
+    check: impl FnOnce() -> Option<MacPermissionCheck>,
+) -> HostStateResponse {
+    if permission_check != Some(true) {
+        HostStateResponse::View(view())
+    } else if window_label == CONSOLE {
+        HostStateResponse::Permissions(check())
+    } else {
+        HostStateResponse::Permissions(None)
+    }
 }
 
 #[cfg(not(feature = "profile-agent"))]
@@ -2255,6 +2309,62 @@ pub(crate) fn enable_dpi_awareness() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_state_default_and_false_preserve_host_view_json() {
+        let hub = status::new_hub();
+        let view = status::HostView::of(&hub.borrow(), true);
+        let expected = serde_json::to_value(&view).unwrap();
+        for permission_check in [None, Some(false)] {
+            let response = host_state_response(
+                permission_check,
+                CONSOLE,
+                || view.clone(),
+                || panic!("ordinary host state must not check permissions"),
+            );
+            assert_eq!(serde_json::to_value(response).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn host_state_explicit_permission_check_has_its_own_json_shape() {
+        let response = host_state_response(
+            Some(true),
+            CONSOLE,
+            || panic!("permission check must not read the host view"),
+            || {
+                Some(MacPermissionCheck {
+                    screen: true,
+                    input: false,
+                })
+            },
+        );
+        assert_eq!(
+            serde_json::to_value(response).unwrap(),
+            serde_json::json!({ "screen": true, "input": false })
+        );
+
+        let unsupported = host_state_response(
+            Some(true),
+            CONSOLE,
+            || panic!("unsupported permission check must not read the host view"),
+            || None,
+        );
+        let other_window = host_state_response(
+            Some(true),
+            "viewer",
+            || panic!("non-main window must not receive the host view for a permission check"),
+            || panic!("non-main window must not check permissions"),
+        );
+        assert_eq!(
+            serde_json::to_value(unsupported).unwrap(),
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            serde_json::to_value(other_window).unwrap(),
+            serde_json::Value::Null
+        );
+    }
 
     #[cfg(all(
         debug_assertions,

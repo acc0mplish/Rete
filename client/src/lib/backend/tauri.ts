@@ -21,6 +21,7 @@ import type {
 } from "../api";
 import { ConsoleLink } from "../console";
 import type { Lang } from "../i18n";
+import { checkMacPermissions } from "../mac-permission-check";
 import type { ThemePref } from "../theme";
 import { reportFirstPaint } from "../visibility";
 import { desktopWallpaper, wallpaperBytes, type Wallpaper } from "../wallpaper";
@@ -94,6 +95,7 @@ const serverSettings: ServerSettings = {
 /** 本机的被控端（见 src-tauri/src/status.rs 的 HostView、lib.rs 的 Action）：状态由 Rust 维护，托盘菜单里的操作也会发 host-changed */
 const host: LocalHost = {
   state: () => invoke<HostState>("host_state"),
+  checkMacPermissions: () => checkMacPermissions(invoke),
   readTerminal: (number, offset) => invoke<TerminalChunk | null>("read_terminal", { number, offset }),
   virtualDisplayGpus: () => invoke<string[]>("virtual_display_gpus"),
   onChanged: (cb) => unlistenLater(listen<HostState>("host-changed", (e) => cb(e.payload))),

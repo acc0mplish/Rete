@@ -1,0 +1,28 @@
+.mac-permission,
+.mac-permission-button {
+  overflow-wrap: anywhere;
+}
+
+.mac-permission-button {
+  align-self: flex-start;
+  max-inline-size: 100%;
+  white-space: normal;
+}
+
+.mac-permission-status:empty {
+  position: absolute;
+}
+
+.mac-permission-results {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal, .5rem);
+  margin: var(--klic-component-field-spacing-internal, .5rem) 0 0;
+}
+
+.mac-permission-results dd {
+  margin: 0;
+}
+
+.mac-permission-results .row-status {
+  margin-block-start: 2px;
+}
