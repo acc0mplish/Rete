@@ -37,10 +37,12 @@ test('list and detail share assignment projections within the member scope', t =
     const { items } = registry.list(member, new URLSearchParams())
     assert.deepEqual(items.map(row => row.id), ids)
     for (const row of items) {
-      const { collectionOutage, profile, capabilities, lastError, history, recentReports, enrollment, ...detailRow } =
+      const { collectionOutage, profile, capabilities, lastError, history, recentReports, enrollment, reportControl,
+        ...detailRow } =
         registry.detail(member, row.id).device
       assert.deepEqual(recentReports, [])
       assert.equal(enrollment?.generation, member === admin ? 1 : undefined)
+      assert.equal(reportControl?.suspended, member === admin ? false : undefined)
       assert.deepEqual(row, detailRow)
       assert.equal(Object.hasOwn(row, 'editVersion'), member === admin)
       assert.equal(history.kind, member === admin ? 'observed' : 'missing')
@@ -80,10 +82,12 @@ test('assignment updates invalidate cursors only when their scoped projection ch
 test('list and me each read assignment metadata in one SQL statement', t => {
   const registry = setup(t)
   const reads = []
+  const controlReads = []
   for (const method of ['all', 'get']) {
     const original = StatementSync.prototype[method]
     t.mock.method(StatementSync.prototype, method, function (...args) {
       if (/\bFROM assignment\b/i.test(this.sourceSQL)) reads.push({ method, args })
+      if (/\breport_control\b/i.test(this.sourceSQL)) controlReads.push(method)
       return Reflect.apply(original, this, args)
     })
   }
@@ -93,9 +97,11 @@ test('list and me each read assignment metadata in one SQL statement', t => {
     () => registry.me(viewer),
   ]) {
     reads.length = 0
+    controlReads.length = 0
     read()
     assert.equal(reads.length, 1)
     assert.equal(reads[0].method, 'all')
     assert.deepEqual(JSON.parse(reads[0].args[0]).sort(), ['pc1', 'pc2', 'pc3'])
+    assert.deepEqual(controlReads, ['all'])
   }
 })

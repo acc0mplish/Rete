@@ -113,8 +113,14 @@ test('configured bindings survive restart and rejected reports preserve the last
   }
   assert.throws(() => registry.report('b'.repeat(64), report(first, 5)), { status: 403 })
   assert.throws(() => registry.report(first.fingerprint, { ...report(first, 5), generation: 2 }), { status: 403 })
-  const { history, editVersion, ...afterRestart } = registry.detail(admin, first.id).device
-  const { history: oldHistory, editVersion: oldVersion, ...beforeRestart } = recorded
+  const { history, editVersion, reportControl, ...afterRestart } = registry.detail(admin, first.id).device
+  const { history: oldHistory, editVersion: oldVersion, reportControl: oldControl, ...beforeRestart } = recorded
+  const { revision, ...controlFields } = reportControl
+  const { revision: oldRevision, ...oldControlFields } = oldControl
+  assert.match(oldRevision, /^[a-f0-9]{64}$/)
+  assert.match(revision, /^[a-f0-9]{64}$/)
+  assert.notEqual(revision, oldRevision)
+  assert.deepEqual(controlFields, oldControlFields)
   assert.deepEqual(afterRestart, beforeRestart)
   assert.deepEqual(history.value, oldHistory.value)
   assert.notEqual(editVersion, oldVersion)

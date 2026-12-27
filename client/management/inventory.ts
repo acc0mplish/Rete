@@ -1,8 +1,9 @@
 import type {
   AssignmentReceipt, ClientPage, ClientQuery, DeviceRecord, Inventory, InventoryError, InventoryResult,
-  LiveInventoryRequest, ManagementSession, RetiredPage, ScopeRevision,
+  LiveInventoryRequest, ManagementSession, ReportControlResult, RetiredPage, ScopeRevision,
   SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
+import { validDetailReportControl, validReportControl } from "./reportControl.ts";
 import { retiredPath, validRetiredPage } from "./retired.ts";
 
 const API = "/api/management";
@@ -188,6 +189,34 @@ async function requestSiteReview(
 }
 
 export const inventory: Inventory<LiveInventoryRequest> = {
+  async controlReport(id, { action, revision }, { signal, scopeRevision }): Promise<ReportControlResult> {
+    signal?.throwIfAborted();
+    if (!DEVICE_ID.test(id)) return { ok: false, error: { status: 404, code: "not-found" } };
+    try {
+      const response = await fetch(API + "/report-controls/" + id, {
+        ...REQUEST_OPTIONS, method: "POST", referrerPolicy: "strict-origin", signal,
+        headers: {
+          Accept: "application/json", "Content-Type": "application/json",
+          "X-Rete-Scope-Revision": scopeRevision,
+        },
+        body: JSON.stringify({ action, revision }),
+      });
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        if (response.status !== 401 && response.status !== 403) signal?.throwIfAborted();
+        if (response.status === 409) return { ok: false, error: { status: 409, code: "stale-control" } };
+        return { ok: false, error: responseError(response.status, undefined) };
+      }
+      const data: unknown = await response.json();
+      signal?.throwIfAborted();
+      return validReportControl(data, id) && data.suspended === (action === "suspend")
+        ? { ok: true, data }
+        : { ok: false, error: UNAVAILABLE };
+    } catch {
+      signal?.throwIfAborted();
+      return { ok: false, error: UNAVAILABLE };
+    }
+  },
   getSiteReview: (siteId, request) => requestSiteReview(siteId, request),
   reviewSite: (siteId, body, request) => requestSiteReview(siteId, request, body),
   async assign(body, scopeRevision, operationId) {
@@ -264,9 +293,10 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     const result = checkRevision(await get<{ scopeRevision: ScopeRevision; device: DeviceRecord }>(
       "/clients/" + id, signal, scopeRevision,
     ), scopeRevision);
-    return result.ok && result.data.device?.id !== id
-      ? { ok: false, error: { status: 404, code: "not-found" } }
-      : result;
+    if (!result.ok) return result;
+    const { device } = result.data;
+    if (device?.id !== id) return { ok: false, error: { status: 404, code: "not-found" } };
+    return validDetailReportControl(device) ? result : { ok: false, error: UNAVAILABLE };
   },
 };
 

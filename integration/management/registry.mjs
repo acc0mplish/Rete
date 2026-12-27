@@ -7,6 +7,7 @@ import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
 import { createPreflightStore, reconcilePreflight } from './registry/preflight-store.mjs'
 import { reconcileReceipts } from './registry/receipts.mjs'
+import { createReportControl, reconcileReportControl } from './registry/report-control.mjs'
 import { createReports, reconcileReports } from './registry/reports.mjs'
 import { createRetiredReader } from './registry/retired.mjs'
 import { createReviews, reconcileReviews } from './registry/reviews.mjs'
@@ -106,6 +107,7 @@ function reconcile(db, config, sites, outages) {
     reconcilePreflight(db)
     reconcileReceipts(db)
     reconcileReports(db)
+    reconcileReportControl(db)
     reconcileReviews(db, sites, outages)
   })
 }
@@ -133,6 +135,7 @@ function deviceRow(device, site, saved, asOf, outage, versionTargets) {
     reportState: reportState(saved, asOf, outage),
   }
   if (versionTargets) row.versionTarget = projectVersionTarget(row, versionTargets)
+  if (saved.report_suspended) row.reportSuspended = true
   return row
 }
 
@@ -158,14 +161,17 @@ export function createRegistry(config) {
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
     const assignments = createAssignments(db, startup, devices, findActive)
     const reports = createReports(db)
+    const reportControl = createReportControl(db, startup)
     const features = createFeatureStore(db, devices)
     const preflight = createPreflightStore(db)
     const readEnrollment = createEnrollmentReader(db)
     const readRetired = createRetiredReader(db)
     const bound = `
-      SELECT i.id, i.generation, i.sequence, i.os, i.version, i.received_at, a.site
+      SELECT i.id, i.generation, i.fingerprint, i.sequence, i.os, i.version, i.received_at,
+        a.site, a.binding, c.suspended AS report_suspended, c.revision AS report_control_revision
       FROM installation AS i
       JOIN assignment AS a ON a.id = i.id AND a.generation = i.generation
+      LEFT JOIN report_control AS c ON c.id = i.id AND c.generation = i.generation
       WHERE i.active = 1
     `
     const active = db.prepare(bound)
@@ -191,7 +197,8 @@ export function createRegistry(config) {
 
     function inScope(saved, allowed) {
       const device = devices.get(saved.id)
-      return device && saved.site === device.site && saved.generation === device.generation && allowed.has(saved.site)
+      return device && saved.site === device.site && saved.generation === device.generation &&
+        saved.fingerprint === device.fingerprint && allowed.has(saved.site)
     }
 
     function rows(allowed, asOf, admin) {
@@ -255,7 +262,10 @@ export function createRegistry(config) {
               recentReports: reports.recent(id, approved.site, saved.generation),
               ...(reportedFeatures?.frontendBuild && { frontendBuild: reportedFeatures.frontendBuild }),
               ...(reportedPreflight && { preflight: reportedPreflight }),
-              ...(admin && { enrollment: readEnrollment(id, saved.generation, allowed) }),
+              ...(admin && {
+                enrollment: readEnrollment(id, saved.generation, allowed),
+                reportControl: reportControl.read(saved),
+              }),
             },
           }
         }, 'BEGIN')
@@ -272,17 +282,27 @@ export function createRegistry(config) {
       reviewSite(member, siteId, body) {
         return transaction(db, () => reviews.write(scope(member), siteId, body))
       },
+      controlReport(member, id, body) {
+        return transaction(db, () => {
+          const { configured, admin, allowed } = scope(member)
+          if (!admin) fail(403, 'forbidden')
+          const saved = isDeviceId(id) && findBound.get(id)
+          if (!saved || !inScope(saved, allowed)) fail(404, 'not-found')
+          return reportControl.write(saved, configured.id, body)
+        })
+      },
       report(fingerprint, body) {
         validateReport(body)
         return transaction(db, () => {
           const approved = devices.get(body.id)
-          const saved = approved ? findActive.get(body.id) : null
-          if (!saved || saved.generation !== body.generation || saved.fingerprint !== fingerprint) {
+          const saved = approved ? findBound.get(body.id) : null
+          if (!saved || saved.site !== approved.site || saved.generation !== approved.generation ||
+              saved.generation !== body.generation || saved.fingerprint !== approved.fingerprint ||
+              saved.fingerprint !== fingerprint || saved.report_suspended) {
             fail(403, 'forbidden')
           }
           if (body.sequence <= saved.sequence) fail(409, 'invalid-sequence')
-          const binding = reports.binding(body.id, approved.site, body.generation)
-          if (!binding) fail(403, 'forbidden')
+          const { binding } = saved
           const receivedAt = new Date().toISOString()
           updateReport.run(body.sequence, body.os, body.version, receivedAt, body.id)
           reports.write(binding, body.sequence, receivedAt, body.os, body.version)

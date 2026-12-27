@@ -512,6 +512,69 @@ test('assignment HTTPS route validates origin, media, size and session after bod
   });
 });
 
+test('report control HTTPS POST validates requests and rechecks access before dispatch', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const admin = { ...config.members[0], role: 'admin' };
+  const revision = 'a'.repeat(64);
+  const control = { id: 'pc1', generation: 1, suspended: true, revision: 'b'.repeat(64), events: [] };
+  let remaining = Infinity;
+  const controlReport = t.mock.fn((_member, id, body) => {
+    if (id !== control.id) throw Object.assign(new Error(), { status: 404 });
+    if (body.revision !== revision) throw Object.assign(new Error(), { status: 409, code: 'stale-control' });
+    return control;
+  });
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member(req) {
+        if (req.headers.cookie === 'test=viewer') return config.members[0];
+        if (req.headers.cookie === 'test=admin' && remaining-- > 0) return admin;
+        return null;
+      },
+    }),
+    createRegistry: () => ({
+      me: member => ({ scopeRevision: 'scope', permissions: { organization: member === admin } }),
+      controlReport,
+      close() {},
+    }),
+  });
+  t.after(() => server.close());
+  const ca = await readFile(config.tls.deviceCa);
+  const path = API + '/report-controls/pc1';
+  const action = { action: 'suspend', revision };
+  const send = (headers = {}, data = JSON.stringify(action), url = path) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path: url, method: 'POST',
+    headers: {
+      Host: `console.localhost:${browserPort}`, Origin: config.origin, Cookie: 'test=admin',
+      'Content-Type': 'application/json', 'X-Rete-Scope-Revision': 'scope', ...headers,
+    },
+  }, data);
+
+  expectError(await send({ Host: `localhost:${browserPort}` }), 403, 'forbidden');
+  expectError(await send({ Origin: [config.origin, config.origin] }), 403, 'forbidden');
+  expectError(await send({ Cookie: 'test=viewer' }), 403, 'forbidden');
+  expectError(await send({ 'X-Rete-Scope-Revision': 'stale' }), 403, 'forbidden');
+  expectError(await send({ 'Content-Type': 'text/plain' }), 415, 'unsupported-media-type');
+  expectError(await send({ 'Content-Length': 4097 }, ' '.repeat(4097)), 413, 'body-too-large');
+  expectError(await send({ 'Transfer-Encoding': 'chunked' }, ' '.repeat(4097)), 413, 'body-too-large');
+  expectError(await send({}, undefined, path + '?'), 400, 'invalid-control');
+  expectError(await send({}, undefined, API + '/report-controls/%70c1'), 404, 'not-found');
+  for (const data of ['{', JSON.stringify({ ...action, id: 'pc1' }),
+    JSON.stringify({ ...action, actor: 'm1' }), JSON.stringify({ ...action, action: 'pause' }),
+    JSON.stringify({ ...action, revision: revision.toUpperCase() })]) {
+    expectError(await send({}, data), 400, 'invalid-control');
+  }
+  remaining = 1;
+  expectError(await send(), 401, 'unauthenticated');
+  assert.equal(controlReport.mock.callCount(), 0);
+  remaining = Infinity;
+  const accepted = await send();
+  assert.equal(accepted.status, 200);
+  assert.deepEqual(JSON.parse(accepted.body), control);
+  assert.deepEqual(controlReport.mock.calls[0].arguments, [admin, 'pc1', action]);
+  expectError(await send({}, undefined, API + '/report-controls/absent'), 404, 'not-found');
+  expectError(await send({}, JSON.stringify({ ...action, revision: '0'.repeat(64) })), 409, 'stale-control');
+});
+
 test('site review HTTPS routes require canonical IDs and scoped administrator access', async t => {
   const { config, dir, browserPort, reportPort } = await serverFixture(t);
   const viewer = config.members[0];

@@ -5,11 +5,12 @@ import { pathToFileURL } from 'node:url';
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
 import {
   assignmentBody, assignmentOperationId, decodeSiteId, fail, headers, json, rejectRequest, reportBody,
-  RequestError, serveStatic, siteReviewBody, target, validClientQuery, validOperationId,
+  reportControlBody, RequestError, serveStatic, siteReviewBody, target, validClientQuery, validOperationId,
 } from './server/http.mjs';
 
 const API = '/api/management';
 const RECEIPTS = `${API}/assignment-receipts/`;
+const REPORT_CONTROLS = `${API}/report-controls/`;
 const SITE_REVIEWS = `${API}/site-reviews/`;
 const AUTH_ROUTES = new Map([
   ['/auth/login', 'GET'],
@@ -91,6 +92,17 @@ function validRetiredQuery(params) {
 
 function browserRoutes(auth, registry, ui, origin) {
   return async (req, res, { path, params }) => {
+    if (req.method === 'POST' && path.startsWith(REPORT_CONTROLS)) {
+      if (req.url !== path) return rejectRequest(res, 400, 'invalid-control');
+      const id = path.slice(REPORT_CONTROLS.length);
+      if (!validId(id)) return rejectRequest(res, 404, 'not-found');
+      const origins = req.headersDistinct.origin;
+      if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
+      authorizedMember(auth, registry, req, true);
+      const body = await reportControlBody(req);
+      const member = authorizedMember(auth, registry, req, true);
+      return json(res, 200, registry.controlReport(member, id, body));
+    }
     if (path.startsWith(SITE_REVIEWS) && (req.method === 'GET' || req.method === 'POST')) {
       if (req.url !== path) return rejectRequest(res, 400, 'invalid-query');
       const siteId = decodeSiteId(path.slice(SITE_REVIEWS.length));

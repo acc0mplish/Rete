@@ -177,6 +177,21 @@ export async function assignmentBody(req) {
   return readJson(req, 32 * 1024, 'invalid-assignment');
 }
 
+export async function reportControlBody(req) {
+  if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
+    throw new RequestError(415, 'unsupported-media-type');
+  }
+  const body = await readJson(req, BODY_LIMIT, 'invalid-control');
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).length !== 2 ||
+      (body.action !== 'suspend' && body.action !== 'resume') ||
+      typeof body.revision !== 'string' || body.revision.length !== 64 ||
+      !/^[0-9a-f]{64}$/.test(body.revision)) {
+    throw new RequestError(400, 'invalid-control');
+  }
+  return body;
+}
+
 export function decodeSiteId(segment) {
   if (!/^[A-Za-z0-9_-]+$/.test(segment)) return null;
   const bytes = Buffer.from(segment, 'base64url');

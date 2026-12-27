@@ -556,3 +556,74 @@ test("site review discards success when the request is aborted during body recei
     ...request, signal: controller.signal,
   }), { name: "AbortError" });
 });
+
+const reportControl = {
+  id: "pc_1", generation: 2, suspended: true, revision: "b".repeat(64),
+  events: [{ action: "suspend", actor: "m1", recordedAt: retiredAt }],
+};
+
+test("report control posts only the transition and validates the returned target and state", async t => {
+  let body: unknown = reportControl;
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _init: RequestInit) => Response.json(body));
+  const action = { action: "suspend", revision: "a".repeat(64) } as const;
+  const run = () => inventory.controlReport!("pc_1", action, request);
+  assert.deepEqual(await run(), { ok: true, data: reportControl });
+  const [url, init] = fetch.mock.calls[0].arguments;
+  assert.equal(url, "/api/management/report-controls/pc_1");
+  assert.equal(init.method, "POST");
+  assert.equal(init.signal, request.signal);
+  assert.equal(new Headers(init.headers).get("X-Rete-Scope-Revision"), request.scopeRevision);
+  assert.deepEqual(JSON.parse(init.body as string), action);
+  for (body of [
+    { ...reportControl, id: "other" }, { ...reportControl, suspended: false },
+    { ...reportControl, generation: 0 }, { ...reportControl, revision: "A".repeat(64) },
+    { ...reportControl, events: Array(21).fill(reportControl.events[0]) },
+    { ...reportControl, events: [{ ...reportControl.events[0], actor: "other/member" }] },
+    { ...reportControl, events: [{ ...reportControl.events[0], recordedAt: "2026-02-30T02:00:00Z" }] },
+  ]) {
+    const calls = fetch.mock.callCount();
+    assert.deepEqual(await run(), unavailable);
+    assert.equal(fetch.mock.callCount(), calls + 1);
+  }
+});
+
+test("report control preserves late authorization failures and never retries", async t => {
+  let status = 409;
+  let controller = new AbortController();
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    if (status === 401 || status === 403) controller.abort();
+    if (status === 503) throw new TypeError("connection lost");
+    return new Response(null, { status });
+  });
+  const run = () => inventory.controlReport!("pc_1", { action: "resume", revision: "a".repeat(64) },
+    { ...request, signal: controller.signal });
+  assert.deepEqual(await run(), { ok: false, error: { status: 409, code: "stale-control" } });
+  status = 503;
+  assert.deepEqual(await run(), unavailable);
+  status = 401;
+  assert.deepEqual(await run(), { ok: false, error: { status: 401, code: "unauthenticated" } });
+  controller = new AbortController();
+  status = 403;
+  assert.deepEqual(await run(), forbidden);
+  assert.equal(fetch.mock.callCount(), 4);
+});
+
+test("detail accepts legacy and just-moved report controls and rejects conflicting detail evidence", async t => {
+  const device = { id: "pc_1", enrollment: { generation: 2 }, reportSuspended: true,
+    reportControl: { ...reportControl, events: [] } };
+  let detail: unknown = device;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ scopeRevision: request.scopeRevision, device: detail }));
+  const run = () => inventory.getDevice("pc_1", request);
+  assert.equal((await run()).ok, true);
+  detail = { id: "pc_1" };
+  assert.equal((await run()).ok, true);
+  for (detail of [
+    { ...device, reportControl: null },
+    { ...device, reportControl: { ...reportControl, id: "other" } },
+    { ...device, enrollment: { generation: 3 } },
+    { ...device, reportSuspended: undefined },
+    { ...device, reportControl: { ...reportControl, suspended: false } },
+  ]) {
+    assert.deepEqual(await run(), unavailable);
+  }
+});
