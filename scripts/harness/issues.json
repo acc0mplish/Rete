@@ -1922,7 +1922,8 @@
             "문서": [
               "integration/management/tests/acceptance/"
             ]
-          }
+          },
+          "done": true
         },
         "h": {
           "title": "개인 사용과 조직 설정 안내",
