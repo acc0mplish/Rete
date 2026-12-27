@@ -85,8 +85,8 @@ test('projects exact fields and pages 21 results in ASCII order with scoped filt
 
 test('revalidates administrator identity before parsing strict query parameters', t => {
   fixture(t).run(registry => {
-    assert.throws(() => read(registry, 'unknown=x', null), { status: 401, code: 'unauthenticated' })
-    assert.throws(() => read(registry, 'unknown=x', { ...viewer, role: 'admin' }),
+    assert.throws(() => read(registry, 'age=', null), { status: 401, code: 'unauthenticated' })
+    assert.throws(() => read(registry, 'age=', { ...viewer, role: 'admin' }),
       { status: 403, code: 'forbidden' })
     assert.throws(() => read(registry, {}, { ...admin, subject: 'wrong' }),
       { status: 403, code: 'no-membership' })
@@ -95,6 +95,10 @@ test('revalidates administrator identity before parsing strict query parameters'
       'stage=planned&stage=awaiting', 'cursor=a&cursor=b', 'stage=Awaiting',
       'unknown=x', 'q=%C3%A9', 'q=x%0A', `q=${'a'.repeat(65)}`,
       'collection=', 'collection=unknown', 'collection=All', 'collection=all&%63ollection=outage',
+      'stage=awaiting&collection=all&age=', 'stage=awaiting&collection=all&age=Day',
+      'stage=awaiting&collection=all&age=all&%61ge=day', 'stage=awaiting&age=day',
+      'collection=all&age=day', 'stage=planned&collection=all&age=all',
+      'stage=suspended&collection=all&age=unknown',
     ]) {
       assert.throws(() => read(registry, query), { status: 400, code: 'invalid-query' })
     }

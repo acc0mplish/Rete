@@ -1,0 +1,12 @@
+# PRD-82 현재 등록 이력 기준 첫 보고 대기 (#57 #58 #59 #61 #72 #101)
+관리자가 등록·첫 보고 대기 목록에서 첫 보고가 없는 활성 설치본 중 현재 등록 이벤트 후 24시간 이상 지난 기기와 시각 근거가 불명확한 기기를 구분한다. 24시간은 운영자 조회 조건이다. 연결 장애·등록 실패 또는 정지 시간을 제외한 실제 대기 시간을 단정하지 않는다. 등록·개인 모드·키·보고 전송은 변경하지 않는다.
+- W1 integration/management/{registry.mjs,registry/onboarding.mjs,README.md}만. 기존 관리자 GET onboarding에 age=all|day|unknown 선택. 명시 시 stage=awaiting 과 collection 명시 필수. 중복·빈값·다른 조합 400. 미지정은 응답·계약 그대로. 기존 결속 허용 범위에서 최신 enrollment_event 한 건(sequence DESC)의 site와 generation이 현재와 같고 kind=registered|moved|replaced|reactivated, 정상 UTC ISO ms이고 미래가 아닐 때만 근거 인정. baseline·불일치·누락은 null. 이전 이벤트로 대체 금지. 같은 읽기 트랜잭션, 일괄 조회. age 지정 시에만 page에 asOf(서버 UTC ISO ms), 각 행에 since:null 또는 {kind,recordedAt} 추가. age=day는 asOf-recordedAt >= 86400000ms, unknown은 null, all은 전체 대기. 기존 counts는 q·site 후, stage·collection·age 적용 전 유지. total과 페이지는 모든 필터 적용 후. 커서에 age와 현재 결과 전체 근거 결속, asOf 자체는 결속하지 않음. 시간 경계로 필터 결과 달라지면 cursor-expired, 원래 첫 발급 5분 수명 유지.
+- W2 integration/management/{onboarding.test.mjs,onboarding-age.test.mjs,server.test.mjs}만. 실제 DB로 위 인증·시각 경계·기준선·누락·세대·사업장·정지·첫 보고·장애·20+1·커서·오래된 요청 호환 검증.
+- W3 client/src/components/management/contracts.ts 와 client/management/{onboarding.ts,onboarding.test.ts,onboardingAge.test.ts,inventory.ts}만. export type OnboardingAge = "all" | "day" | "unknown". OnboardingQuery.age?: OnboardingAge, OnboardingPage.asOf?:string, OnboardingItem.since?:null|{readonly kind:"registered"|"moved"|"replaced"|"reactivated";readonly recordedAt:string}. URL 생성·엄격한 필드·시각·도메인·조건 검증. counts와 total은 age=all 또는 미지정 시 기존 일치, day/unknown 시 total은 해당 awaiting 수 이하, 기존 행별 상한 유지. 검사 추가.
+- W4 client/src/components/management/{OnboardingQueue.tsx,useOnboardingQueue.ts,onboarding.css} 및 client/tests/management/onboarding.test.ts만. stage=awaiting 선택 시만 data-testid=onboarding-age 선택기(기본 all, day, unknown) 노출·전송, 다른 단계·초기화 시 age 제거. dirty 상태·페이지·권한 처리 유지. 기준 시각과 산정 의미·한계, 각 행 data-testid=onboarding-wait 에 현재 등록/이동/교체/재활성 시각·경과 일/시간/분 또는 근거 미확인 표시. counts 안내 보정. KLIC 390px, SSR 등 검사.
+- 메인이 합성 OIDC·mTLS Chrome, 관리 단위·타입, 독립 검토 2명으로 검증.
+
+## 검토 반영
+- W1 integration/management/server.mjs 추가 소유. validEnrollmentQuery에 onboarding 전용 허용값·조합 추가, retired 등 다른 경로 거부 유지.
+- W2 integration/management/tests/acceptance/onboarding.py 추가 소유. awaiting UI 요청 age=all, asOf와 since를 정확히 대조하고 age 미지정 API 계약 검증 유지. 메인이 Chrome 실행. 기존 검증 약화 금지.
+- W4 기존 Required<Omit<OnboardingQuery,...>>가 age 필수로 바뀌지 않도록 선택 필드로 조정. 다른 단계에는 age 키를 보내지 않는다.

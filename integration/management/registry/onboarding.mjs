@@ -3,9 +3,12 @@ import { fail } from './validation.mjs'
 
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
-const queryKeys = new Set(['q', 'site', 'stage', 'collection', 'cursor'])
+const dayMs = 86_400_000
+const queryKeys = new Set(['q', 'site', 'stage', 'collection', 'age', 'cursor'])
 const stages = new Set(['planned', 'awaiting', 'suspended'])
 const collections = new Set(['all', 'outage', 'unflagged'])
+const ages = new Set(['all', 'day', 'unknown'])
+const enrollmentKinds = new Set(['registered', 'moved', 'replaced', 'reactivated'])
 
 function parseQuery(params) {
   const seen = new Set()
@@ -16,14 +19,26 @@ function parseQuery(params) {
   const q = params.get('q') ?? ''
   const stage = params.get('stage')
   const collection = params.get('collection')
+  const age = params.get('age')
   if (q.length > 64 || /[^A-Za-z0-9_-]/.test(q) || (stage !== null && !stages.has(stage)) ||
-      (collection !== null && !collections.has(collection))) {
+      (collection !== null && !collections.has(collection)) ||
+      (age !== null && (!ages.has(age) || stage !== 'awaiting' || collection === null))) {
     fail(400, 'invalid-query')
   }
-  return { q: q.toLowerCase(), site: params.get('site'), stage, collection, cursor: params.get('cursor') }
+  return { q: q.toLowerCase(), site: params.get('site'), stage, collection, age, cursor: params.get('cursor') }
 }
 
-export function createOnboardingReader(plannedAssets, outages, devices, readUnreported) {
+function firstReportSince(saved, event, now) {
+  if (!event || event.site !== saved.site || event.generation !== saved.generation ||
+      !enrollmentKinds.has(event.kind)) return null
+  const recordedAt = event.recorded_at
+  const time = Date.parse(recordedAt)
+  if (!Number.isFinite(time) || time > now ||
+      recordedAt.length !== 24 || new Date(time).toISOString() !== recordedAt) return null
+  return { kind: event.kind, recordedAt }
+}
+
+export function createOnboardingReader(plannedAssets, outages, devices, readUnreported, readLatestEvents) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
 
@@ -49,7 +64,8 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
 
   return ({ revision, allowed, admin }, params) => {
     if (!admin) fail(403, 'forbidden')
-    const { q, site, stage, collection, cursor } = parseQuery(params)
+    const { q, site, stage, collection, age, cursor } = parseQuery(params)
+    const asOfTime = age === null ? null : Date.now()
     const accepts = (id, siteId, rowStage) =>
       (site === null || siteId === site) &&
       (collection !== null || stage === null || rowStage === stage) &&
@@ -65,7 +81,10 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
       const bucket = item.collectionOutage ? 'outage' : 'unflagged'
       if (counts !== null) counts[item.stage][bucket]++
       if ((stage === null || stage === item.stage) &&
-          (collection === null || collection === 'all' || collection === bucket)) matching.push(row)
+          (collection === null || collection === 'all' || collection === bucket) &&
+          (age !== 'unknown' || item.since === null) &&
+          (age !== 'day' || (item.since !== null &&
+            asOfTime - Date.parse(item.since.recordedAt) >= dayMs))) matching.push(row)
     }
 
     for (const asset of plannedAssets) {
@@ -74,23 +93,34 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
       }
     }
     if (collection !== null || stage !== 'planned') {
-      for (const saved of readUnreported(allowed)) {
+      const unreported = readUnreported(allowed)
+      const events = age === null ? null : readLatestEvents(unreported
+        .filter(saved => !saved.report_suspended && accepts(saved.id, saved.site, 'awaiting'))
+        .map(saved => saved.id))
+      for (const saved of unreported) {
         const rowStage = saved.report_suspended ? 'suspended' : 'awaiting'
         if (accepts(saved.id, saved.site, rowStage)) {
-          add({
+          const row = {
             item: project(devices.get(saved.id), saved.generation, rowStage),
             binding: saved.binding,
             controlRevision: saved.report_control_revision,
-          })
+          }
+          if (events !== null && rowStage === 'awaiting') {
+            const event = events.get(saved.id)
+            row.item.since = firstReportSince(saved, event, asOfTime)
+            if (row.item.since !== null) row.enrollmentSequence = event.sequence
+          }
+          add(row)
         }
       }
     }
     matching.sort((a, b) => (a.item.id < b.item.id ? -1 : 1))
     const snapshot = [revision, q, site, stage, matching]
     if (counts !== null) snapshot.push(collection, counts)
+    if (age !== null) snapshot.push(age)
     const binding = createHash('sha256')
       .update(JSON.stringify(snapshot)).digest('base64url')
-    const now = Date.now()
+    const now = asOfTime ?? Date.now()
     const { issuedAt, offset } = cursor === null
       ? { issuedAt: now, offset: 0 }
       : readCursor(cursor, binding, now)
@@ -102,6 +132,7 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
       nextCursor = `${payload}.${sign(payload).toString('base64url')}`
     }
     return { scopeRevision: revision, total: matching.length, items, nextCursor,
-      ...(counts === null ? {} : { counts }) }
+      ...(counts === null ? {} : { counts }),
+      ...(asOfTime === null ? {} : { asOf: new Date(asOfTime).toISOString() }) }
   }
 }

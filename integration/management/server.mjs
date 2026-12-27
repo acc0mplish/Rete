@@ -115,6 +115,7 @@ function authorizedMember(auth, registry, req, admin = false) {
 
 const ONBOARDING_STAGES = new Set(['planned', 'awaiting', 'suspended']);
 const ONBOARDING_COLLECTIONS = new Set(['all', 'outage', 'unflagged']);
+const ONBOARDING_AGES = new Set(['all', 'day', 'unknown']);
 
 function validEnrollmentQuery(params, onboarding) {
   const seen = new Set();
@@ -123,10 +124,11 @@ function validEnrollmentQuery(params, onboarding) {
     if (key === 'q' ? !validId(value)
       : key === 'stage' ? !onboarding || !ONBOARDING_STAGES.has(value)
       : key === 'collection' ? !onboarding || !ONBOARDING_COLLECTIONS.has(value)
+      : key === 'age' ? !onboarding || !ONBOARDING_AGES.has(value)
       : key !== 'site' && key !== 'cursor') return false;
     seen.add(key);
   }
-  return true;
+  return !seen.has('age') || (params.get('stage') === 'awaiting' && seen.has('collection'));
 }
 
 function validReceiptQuery(params) {

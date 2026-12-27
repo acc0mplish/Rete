@@ -6,6 +6,7 @@
 .onboarding-list,
 .onboarding-filters,
 .onboarding-counts,
+.onboarding-age-summary,
 .onboarding-rows,
 .onboarding-row {
   display: grid;
@@ -17,8 +18,17 @@
   margin-block-start: var(--klic-component-card-spacing-default);
 }
 
-.onboarding-counts > p {
+:is(.onboarding-counts, .onboarding-age-summary) > p {
   margin: 0;
+}
+
+.onboarding-time {
+  display: block;
+  word-break: keep-all;
+}
+
+.onboarding-elapsed > span {
+  white-space: nowrap;
 }
 
 .onboarding-filters {

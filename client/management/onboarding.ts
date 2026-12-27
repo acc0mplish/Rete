@@ -1,17 +1,31 @@
 import type { OnboardingCounts, OnboardingPage, OnboardingQuery, OnboardingStage } from "../src/components/management/contracts.ts";
+import { exactRecord, validTimestamp } from "./groupHealth.ts";
 
 const PAGE_SIZE = 20;
 const MAX_CURSOR_LENGTH = 512;
 const DEVICE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const STAGES = new Set<OnboardingStage>(["planned", "awaiting", "suspended"]);
 
-export function onboardingPath({ q, site, stage, cursor, collection }: OnboardingQuery): string {
+const PAGE_FIELDS = ["scopeRevision", "total", "items", "nextCursor"];
+const COUNT_PAGE_FIELDS = [...PAGE_FIELDS, "counts"];
+const AGE_PAGE_FIELDS = [...COUNT_PAGE_FIELDS, "asOf"];
+const ROW_FIELDS = ["id", "name", "siteId", "generation", "stage", "collectionOutage"];
+const AGE_ROW_FIELDS = [...ROW_FIELDS, "since"];
+const SINCE_FIELDS = ["kind", "recordedAt"];
+const EVENT_KINDS = new Set(["registered", "moved", "replaced", "reactivated"]);
+const DAY_MS = 86_400_000;
+
+export function onboardingPath({ q, site, stage, cursor, collection, age }: OnboardingQuery): string | null {
+  if (age !== undefined && (stage !== "awaiting" ||
+      (collection !== "all" && collection !== "outage" && collection !== "unflagged") ||
+      (age !== "all" && age !== "day" && age !== "unknown"))) return null;
   const params = new URLSearchParams();
   if (q !== "") params.set("q", q);
   if (site !== null) params.set("site", site);
   if (stage !== null) params.set("stage", stage);
   if (cursor !== null) params.set("cursor", cursor);
   if (collection !== undefined) params.set("collection", collection);
+  if (age !== undefined) params.set("age", age);
   return params.size ? "/onboarding?" + params : "/onboarding";
 }
 
@@ -38,15 +52,21 @@ function validCounts(counts: OnboardingCounts | undefined, query: OnboardingQuer
       if (query.collection !== "outage") selected += bucket.unflagged;
     }
   }
-  return Number.isSafeInteger(overall) && selected === total;
+  return Number.isSafeInteger(overall) && (query.age === "day" || query.age === "unknown" ? total <= selected : total === selected);
 }
 
 export function validOnboardingPage(data: OnboardingPage, query: OnboardingQuery): boolean {
+  const includesAge = query.age !== undefined;
   const includesCounts = query.collection !== undefined;
-  if (!nonempty(data?.scopeRevision) || Object.keys(data).length !== (includesCounts ? 5 : 4) ||
+  const fields = includesAge ? AGE_PAGE_FIELDS : includesCounts ? COUNT_PAGE_FIELDS : PAGE_FIELDS;
+  if (!exactRecord(data, fields) || !nonempty(data.scopeRevision) ||
       !Number.isSafeInteger(data.total) || !Array.isArray(data.items) ||
       data.items.length > PAGE_SIZE || data.items.length > data.total) return false;
   if (includesCounts ? !validCounts(data.counts, query, data.total) : "counts" in data) return false;
+
+  const asOf = data.asOf;
+  if (includesAge && !validTimestamp(asOf)) return false;
+  const asOfMs = asOf === undefined ? NaN : Date.parse(asOf);
 
   const items: OnboardingPage["items"] = data.items;
   const count = items.length;
@@ -69,12 +89,25 @@ export function validOnboardingPage(data: OnboardingPage, query: OnboardingQuery
   };
   let previousId = "";
   for (const row of items) {
-    if (typeof row?.id !== "string" || !DEVICE_ID.test(row.id) || row.id <= previousId ||
-        Object.keys(row).length !== 6 || !nonempty(row.name) || !nonempty(row.siteId) ||
+    if (!exactRecord(row, includesAge ? AGE_ROW_FIELDS : ROW_FIELDS) ||
+        typeof row.id !== "string" || !DEVICE_ID.test(row.id) || row.id <= previousId ||
+        !nonempty(row.name) || !nonempty(row.siteId) ||
         typeof row.collectionOutage !== "boolean" || !STAGES.has(row.stage) ||
         (row.stage === "planned" ? row.generation !== null : !validGeneration(row.generation)) ||
         !row.id.toLowerCase().includes(q) || (query.site !== null && row.siteId !== query.site) ||
         (query.stage !== null && row.stage !== query.stage)) return false;
+    if (includesAge) {
+      if (row.stage !== "awaiting") return false;
+      const since = row.since;
+      if (since === null) {
+        if (query.age === "day") return false;
+      } else {
+        if (query.age === "unknown" || !exactRecord(since, SINCE_FIELDS) || !EVENT_KINDS.has(since.kind) ||
+            !validTimestamp(since.recordedAt)) return false;
+        const elapsed = asOfMs - Date.parse(since.recordedAt);
+        if (elapsed < (query.age === "day" ? DAY_MS : 0)) return false;
+      }
+    }
     const bucket = row.collectionOutage ? "outage" : "unflagged";
     if (query.collection !== undefined && query.collection !== "all" && query.collection !== bucket) return false;
     if (data.counts && ++observed[row.stage][bucket] > data.counts[row.stage][bucket]) return false;

@@ -565,6 +565,7 @@ test('retired HTTPS route forwards only valid queries from scoped administrators
   }
   for (const invalid of [
     'q=', 'q=abc&%71=def', 'site=', 'site=a&site=b', 'q=%C3%A9', 'collection=all',
+    'stage=awaiting&collection=all&age=day',
     `q=${'x'.repeat(65)}`, 'cursor=', 'cursor=a&cursor=b', 'limit=20',
   ]) {
     expectError(await read('?' + invalid, 'admin'), 400, 'invalid-query');
@@ -614,18 +615,23 @@ test('onboarding HTTPS route authorizes before forwarding validated filters', as
       ...extraHeaders,
     },
   }, body);
-  expectError(await read('?stage=', 'anonymous'), 401, 'unauthenticated');
-  expectError(await read('?stage=', 'viewer'), 403, 'forbidden');
-  expectError(await read('?stage=', 'admin', 'revision', { Authorization: `Bearer ${'a'.repeat(64)}` }),
+  const invalidAge = '?stage=awaiting&collection=all&age=';
+  expectError(await read(invalidAge, 'anonymous'), 401, 'unauthenticated');
+  expectError(await read(invalidAge, 'viewer'), 403, 'forbidden');
+  expectError(await read(invalidAge, 'admin', 'revision', { Authorization: `Bearer ${'a'.repeat(64)}` }),
     401, 'unauthenticated');
   for (const revision of [null, 'stale', ['revision', 'revision']]) {
-    expectError(await read('?stage=', 'admin', revision), 403, 'forbidden');
+    expectError(await read(invalidAge, 'admin', revision), 403, 'forbidden');
   }
   for (const query of [
     '?stage=', '?stage=unknown', '?stage=Planned', '?stage=planned&%73tage=awaiting',
     '?q=', '?q=%C3%A9', `?q=${'x'.repeat(65)}`, '?q=pc1&q=pc2',
     '?site=', '?site=a&site=b', '?cursor=', '?cursor=a&cursor=b', '?limit=20',
     '?collection=', '?collection=unknown', '?collection=all&%63ollection=outage',
+    '?stage=awaiting&collection=all&age=', '?stage=awaiting&collection=all&age=recent',
+    '?stage=awaiting&collection=all&age=all&%61ge=day', '?stage=awaiting&age=day',
+    '?collection=all&age=all', '?stage=planned&collection=all&age=day',
+    '?stage=suspended&collection=all&age=unknown',
   ]) {
     expectError(await read(query), 400, 'invalid-query');
   }
@@ -652,6 +658,12 @@ test('onboarding HTTPS route authorizes before forwarding validated filters', as
   for (const collection of ['all', 'outage', 'unflagged']) {
     assert.equal((await read(`?collection=${collection}`)).status, 200);
     assert.equal(onboarding.mock.calls.at(-1).arguments[1].get('collection'), collection);
+  }
+  for (const age of ['all', 'day', 'unknown']) {
+    const query = { stage: 'awaiting', collection: 'all', age };
+    const response = await read('?' + new URLSearchParams(query));
+    assert.equal(response.status, 200);
+    assert.deepEqual(Object.fromEntries(onboarding.mock.calls.at(-1).arguments[1]), query);
   }
   expectError(await read('?cursor=expired'), 400, 'cursor-expired');
 });

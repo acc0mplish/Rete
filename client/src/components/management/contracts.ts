@@ -202,6 +202,7 @@ export interface EnrollmentAuditPage {
 
 export type OnboardingStage = "planned" | "awaiting" | "suspended";
 export type OnboardingCollection = "all" | "outage" | "unflagged";
+export type OnboardingAge = "all" | "day" | "unknown";
 export type OnboardingCounts = Readonly<Record<
   OnboardingStage, Readonly<Record<Exclude<OnboardingCollection, "all">, number>>
 >>;
@@ -212,6 +213,7 @@ export interface OnboardingQuery {
   readonly stage: OnboardingStage | null;
   readonly cursor: string | null;
   readonly collection?: OnboardingCollection;
+  readonly age?: OnboardingAge;
 }
 
 export interface OnboardingItem {
@@ -221,6 +223,10 @@ export interface OnboardingItem {
   readonly generation: number | null;
   readonly stage: OnboardingStage;
   readonly collectionOutage: boolean;
+  readonly since?: null | {
+    readonly kind: "registered" | "moved" | "replaced" | "reactivated";
+    readonly recordedAt: string;
+  };
 }
 
 export interface OnboardingPage {
@@ -229,6 +235,7 @@ export interface OnboardingPage {
   readonly items: readonly OnboardingItem[];
   readonly nextCursor: string | null;
   readonly counts?: OnboardingCounts;
+  readonly asOf?: string;
 }
 
 export type PlatformPreflight = {

@@ -11,7 +11,7 @@ export type OnboardingReader = Pick<Inventory,
   "listOnboarding" | "enrollmentReview" | "enrollmentProof" | "issueEnrollmentCode" | "enrollmentCodeStatus">;
 
 const ONBOARDING_PAGE_SIZE = 20;
-type OnboardingFilters = Required<Omit<OnboardingQuery, "cursor">>;
+type OnboardingFilters = Required<Omit<OnboardingQuery, "cursor" | "age">> & Pick<OnboardingQuery, "age">;
 const EMPTY_FILTERS: OnboardingFilters = { q: "", site: null, stage: null, collection: "all" };
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 

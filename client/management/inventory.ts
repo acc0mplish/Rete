@@ -708,7 +708,9 @@ export const inventory: Inventory<LiveInventoryRequest> = {
   },
   async listOnboarding(query, { signal, scopeRevision }) {
     const filters = { ...query };
-    const result = await get<OnboardingPage>(onboardingPath(filters), signal, scopeRevision, true);
+    const path = onboardingPath(filters);
+    if (path === null) return { ok: false, error: { status: 400, code: "invalid-query" } };
+    const result = await get<OnboardingPage>(path, signal, scopeRevision, true);
     if (!result.ok) return result;
     const revision = result.data?.scopeRevision;
     if (typeof revision === "string" && revision.trim() !== "" && revision !== scopeRevision) {

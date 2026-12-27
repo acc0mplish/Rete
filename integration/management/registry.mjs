@@ -309,8 +309,16 @@ export function createRegistry(config) {
     }
     const readPage = createPageReader(rows, plannedAssets, outages, versionTargets !== null, features.readStatuses,
       readPolicyReports)
+    const latestEnrollmentEvents = db.prepare(`
+      SELECT e.id, CAST(e.sequence AS TEXT) AS sequence, e.kind, e.site, e.generation, e.recorded_at
+      FROM json_each(?) AS target
+      JOIN enrollment_event AS e ON e.sequence = (
+        SELECT sequence FROM enrollment_event WHERE id = target.value ORDER BY sequence DESC LIMIT 1
+      )
+    `)
     const readOnboarding = createOnboardingReader(plannedAssets, outages, devices, allowed =>
-      unreported.all().filter(saved => inScope(saved, allowed)))
+      unreported.all().filter(saved => inScope(saved, allowed)), ids =>
+      new Map(latestEnrollmentEvents.all(JSON.stringify(ids)).map(event => [event.id, event])))
     const serviceRows = db.prepare(`${bound}
       AND a.site = ? AND a."group" IS NOT NULL AND (? IS NULL OR i.id = ?)
       ORDER BY i.id COLLATE BINARY

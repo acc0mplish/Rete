@@ -12,6 +12,8 @@ import type * as OnboardingLoader from "../../src/components/management/useOnboa
 let vite: ViteDevServer | undefined;
 let OnboardingQueue: typeof OnboardingView.OnboardingQueue;
 let OnboardingCountSummary: typeof OnboardingView.OnboardingCountSummary;
+let OnboardingAgeSummary: typeof OnboardingView.OnboardingAgeSummary;
+let OnboardingWait: typeof OnboardingView.OnboardingWait;
 let scopeOnboardingPage: typeof OnboardingLoader.scopeOnboardingPage;
 
 before(async () => {
@@ -22,7 +24,8 @@ before(async () => {
     server: { middlewareMode: true, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
-  ({ OnboardingQueue, OnboardingCountSummary } = await vite.ssrLoadModule("/src/components/management/OnboardingQueue.tsx"));
+  ({ OnboardingQueue, OnboardingCountSummary, OnboardingAgeSummary, OnboardingWait } =
+    await vite.ssrLoadModule("/src/components/management/OnboardingQueue.tsx"));
   ({ scopeOnboardingPage } = await vite.ssrLoadModule("/src/components/management/useOnboardingQueue.ts"));
 });
 
@@ -62,7 +65,7 @@ test("onboarding is hidden without the adapter or organization administrator acc
   }
   const collapsed = renderToStaticMarkup(createElement(OnboardingQueue, { inventory, session, onAccessError }));
   assert.match(collapsed, /data-testid="onboarding-toggle"[^>]*aria-expanded="false"/);
-  assert.doesNotMatch(collapsed, /data-testid="onboarding-search"/);
+  assert.doesNotMatch(collapsed, /data-testid="onboarding-(search|age|wait)"/);
 });
 
 test("onboarding rejects stale scopes and rows from removed sites", () => {
@@ -102,12 +105,30 @@ test("onboarding shows all count buckets even when the selected conditions retur
   };
   const html = renderToStaticMarkup(createElement(OnboardingCountSummary, { page: empty }));
   assert.match(html, /data-testid="onboarding-counts"/);
-  assert.match(html, /검색어·사업장 기준.*단계·수집 장애 조건 적용 전/);
+  assert.match(html, /검색어·사업장 기준.*단계·수집 장애·경과 시간 조건 적용 전/);
   assert.match(html, /장애 미지정은 정상 작동을 보증하지 않습니다/);
   assert.match(html, /설치 예정<\/strong><div>장애 지정 0대 · 장애 미지정 2대/);
   assert.match(html, /첫 보고 대기<\/strong><div>장애 지정 3대 · 장애 미지정 4대/);
   assert.match(html, /보고 정지<\/strong><div>장애 지정 5대 · 장애 미지정 6대/);
   assert.equal(renderToStaticMarkup(createElement(OnboardingCountSummary, { page: null })), "");
+});
+
+test("onboarding renders event ages and unknown evidence against the server snapshot", () => {
+  const asOf = "2025-01-02T20:04:00.000Z";
+  const recordedAt = "2025-01-01T00:00:00.000Z";
+  const summary = renderToStaticMarkup(createElement(OnboardingAgeSummary, { asOf }));
+  assert.ok(summary.includes(`서버 기준 시각 <time class="onboarding-time" dateTime="${asOf}">2025년 1월 3일 05:04 KST</time>`));
+  assert.match(summary, /24시간은 조회 기준/);
+  assert.match(summary, /연결 장애나 등록 실패.*보고 정지 시간도 차감하지 않습니다/);
+  for (const [kind, label] of [
+    ["registered", "등록"], ["moved", "이동"], ["replaced", "교체"], ["reactivated", "재활성"],
+  ] as const) {
+    const html = renderToStaticMarkup(createElement(OnboardingWait, { asOf, since: { kind, recordedAt } }));
+    assert.ok(html.includes(`data-testid="onboarding-wait">현재 ${label} 시각 <time class="onboarding-time" dateTime="${recordedAt}">2025년 1월 1일 09:00 KST</time>`));
+    assert.ok(html.includes("경과 <span>1일</span> <span>20시간</span> <span>4분</span>"));
+  }
+  const unknown = renderToStaticMarkup(createElement(OnboardingWait, { asOf, since: null }));
+  assert.match(unknown, /data-testid="onboarding-wait">시각 근거 미확인/);
 });
 
 test("onboarding validates three pages and keeps the summary when returning to an earlier page", () => {

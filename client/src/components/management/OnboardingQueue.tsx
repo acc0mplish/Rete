@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import type { DeviceId, InventoryError, ManagementSession, OnboardingCollection, OnboardingPage, OnboardingStage } from "./contracts.ts";
+import type { DeviceId, InventoryError, ManagementSession, OnboardingAge, OnboardingCollection, OnboardingItem, OnboardingPage, OnboardingStage } from "./contracts.ts";
 import { EnrollmentReviewPanel } from "./EnrollmentReviewPanel.tsx";
 import { canReviewEnrollment, useOnboardingQueue } from "./useOnboardingQueue.ts";
 import type { OnboardingReader } from "./useOnboardingQueue.ts";
@@ -17,13 +17,61 @@ const COLLECTION_LABELS: Record<OnboardingCollection, string> = {
   outage: "장애 지정",
   unflagged: "장애 미지정",
 };
+const AGES: readonly OnboardingAge[] = ["all", "day", "unknown"];
+const AGE_LABELS: Record<OnboardingAge, string> = {
+  all: "전체",
+  day: "24시간 이상",
+  unknown: "시각 근거 미확인",
+};
+const EVENT_LABELS: Record<NonNullable<OnboardingItem["since"]>["kind"], string> = {
+  registered: "등록",
+  moved: "이동",
+  replaced: "교체",
+  reactivated: "재활성",
+};
+
+const seoulTime = new Intl.DateTimeFormat("ko-KR", {
+  dateStyle: "long", timeStyle: "short", hourCycle: "h23", timeZone: "Asia/Seoul",
+});
+
+function OnboardingTime({ value }: { readonly value: string }) {
+  return <time className="onboarding-time" dateTime={value}>{seoulTime.format(new Date(value))} KST</time>;
+}
+
+export function OnboardingAgeSummary({ asOf }: { readonly asOf: string }) {
+  return (
+    <div className="onboarding-age-summary">
+      <p>서버 기준 시각 <OnboardingTime value={asOf} /></p>
+      <p>현재 등록 이력의 이벤트 시각부터 계산합니다. 24시간은 조회 기준입니다.</p>
+      <p>이 경과 시간만으로 연결 장애나 등록 실패를 판단할 수 없으며, 보고 정지 시간도 차감하지 않습니다.</p>
+    </div>
+  );
+}
+
+export function OnboardingWait({ since, asOf }: {
+  readonly since: OnboardingItem["since"];
+  readonly asOf: string;
+}) {
+  const minutes = since ? Math.floor((Date.parse(asOf) - Date.parse(since.recordedAt)) / 60_000) : NaN;
+  if (!since || !Number.isFinite(minutes) || minutes < 0) {
+    return <div data-testid="onboarding-wait">시각 근거 미확인</div>;
+  }
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor(minutes / 60) % 24;
+  return (
+    <div data-testid="onboarding-wait">
+      현재 {EVENT_LABELS[since.kind]} 시각 <OnboardingTime value={since.recordedAt} />
+      <div className="onboarding-elapsed">경과 <span>{days}일</span> <span>{hours}시간</span> <span>{minutes % 60}분</span></div>
+    </div>
+  );
+}
 
 export function OnboardingCountSummary({ page }: { readonly page: OnboardingPage | null }) {
   const counts = page?.counts;
   if (!counts) return null;
   return (
     <div className="onboarding-counts" data-testid="onboarding-counts">
-      <p>검색어·사업장 기준 집계입니다. 단계·수집 장애 조건 적용 전 전체 대수입니다.</p>
+      <p>검색어·사업장 기준 집계입니다. 단계·수집 장애·경과 시간 조건 적용 전 전체 대수입니다.</p>
       <p>장애 미지정은 정상 작동을 보증하지 않습니다.</p>
       <ul className="onboarding-rows">
         {STAGES.map(stage => (
@@ -50,11 +98,13 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
   const [site, setSite] = useState("");
   const [stage, setStage] = useState<OnboardingStage | null>(null);
   const [collection, setCollection] = useState<OnboardingCollection>("all");
+  const [age, setAge] = useState<OnboardingAge>("all");
   const { page, failure, filters, pageNumber, apply, reset, first, previous, next } =
     useOnboardingQueue(inventory, session, onAccessError);
   const sites = new Map(session.scope.sites.map(option => [option.id, option.label.trim() || option.id]));
+  const activeAge = stage === "awaiting" ? age : undefined;
   const dirty = q !== filters.q || (site || null) !== filters.site || stage !== filters.stage ||
-    collection !== filters.collection;
+    collection !== filters.collection || activeAge !== filters.age;
   const expired = failure?.code === "cursor-expired";
 
   return (
@@ -62,7 +112,7 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
       <form className="onboarding-filters" onSubmit={event => {
         event.preventDefault();
         setSelection(null);
-        apply({ q, site: site || null, stage, collection });
+        apply({ q, site: site || null, stage, collection, ...(activeAge === undefined ? {} : { age: activeAge }) });
       }}>
         <label>
           기기 ID
@@ -82,7 +132,9 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
           <select value={stage ?? ""} onChange={event => {
             setSelection(null);
             const value = event.currentTarget.value;
-            setStage(STAGES.find(option => option === value) ?? null);
+            const nextStage = STAGES.find(option => option === value) ?? null;
+            setStage(nextStage);
+            if (nextStage !== "awaiting") setAge("all");
           }} data-testid="onboarding-stage">
             <option value="">전체 단계</option>
             {STAGES.map(value => <option key={value} value={value}>{STAGE_LABELS[value]}</option>)}
@@ -98,6 +150,16 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
             {COLLECTIONS.map(value => <option key={value} value={value}>{COLLECTION_LABELS[value]}</option>)}
           </select>
         </label>
+        {stage === "awaiting" && <label>
+          경과 시간
+          <select value={age} onChange={event => {
+            setSelection(null);
+            const value = event.currentTarget.value;
+            setAge(AGES.find(option => option === value) ?? "all");
+          }} data-testid="onboarding-age">
+            {AGES.map(value => <option key={value} value={value}>{AGE_LABELS[value]}</option>)}
+          </select>
+        </label>}
         <div className="onboarding-actions">
           <button className="org-button" type="submit" data-testid="onboarding-apply">적용</button>
           <button className="org-button" type="button" data-testid="onboarding-reset" onClick={() => {
@@ -106,6 +168,7 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
             setSite("");
             setStage(null);
             setCollection("all");
+            setAge("all");
             reset();
           }}>초기화</button>
         </div>
@@ -127,6 +190,7 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
       )}
 
       <OnboardingCountSummary page={dirty ? null : page} />
+      {!dirty && filters.age !== undefined && page?.asOf && <OnboardingAgeSummary asOf={page.asOf} />}
 
       {!dirty && page && page.items.length > 0 && (
         <ul className="onboarding-rows">
@@ -137,6 +201,8 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
               <div>사업장 {sites.get(row.siteId)}</div>
               <div>{STAGE_LABELS[row.stage]} · {row.generation === null ? "미등록" : `등록 ${row.generation}세대`}</div>
               <div>{COLLECTION_LABELS[row.collectionOutage ? "outage" : "unflagged"]}</div>
+              {row.stage === "awaiting" && filters.age !== undefined && page.asOf &&
+                <OnboardingWait since={row.since} asOf={page.asOf} />}
               {canReviewEnrollment(inventory, session, row) && <>
                 <button type="button" className="org-button" data-testid="enrollment-toggle"
                   aria-expanded={selection === row.id} aria-controls={reviewContent + row.id}

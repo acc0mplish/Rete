@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -94,7 +95,12 @@ def check_width(page):
     }"""), "Onboarding view has horizontal overflow at 390px")
 
 
+def utc_now_ms():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
 def check_page(page, expect, revision, action, matching, counts, *, offset=0, **filters):
+    started_at = utc_now_ms()
     with page.expect_response(
         lambda response: response.request.method == "GET"
         and urlsplit(response.url)._replace(query="", fragment="").geturl() == ORIGIN + API + ONBOARDING
@@ -110,14 +116,24 @@ def check_page(page, expect, revision, action, matching, counts, *, offset=0, **
             and (len(cursor) == 1 and bool(cursor[0]) if offset else not cursor),
             "Unexpected onboarding request filters or cursor")
 
+    finished_at = utc_now_ms()
     body = response.json()
+    fields = {"scopeRevision", "total", "items", "nextCursor", "counts"}
+    if "age" in filters:
+        fields.add("asOf")
+        as_of = body.get("asOf")
+        require(isinstance(as_of, str), "Missing onboarding asOf")
+        parsed = datetime.strptime(as_of, "%Y-%m-%dT%H:%M:%S.%fZ")
+        require(parsed.isoformat(timespec="milliseconds") + "Z" == as_of
+                and started_at <= as_of <= finished_at,
+                "Onboarding asOf is outside the request window or is not canonical UTC milliseconds")
     visible = matching[offset:offset + 20]
     next_cursor = body.get("nextCursor")
     valid_cursor = (
         isinstance(next_cursor, str) and 0 < len(next_cursor) <= 512
         if offset + len(visible) < len(matching) else next_cursor is None
     )
-    require(set(body) == {"scopeRevision", "total", "items", "nextCursor", "counts"}
+    require(set(body) == fields
             and body["scopeRevision"] == revision and body["total"] == len(matching)
             and body["items"] == visible and valid_cursor,
             "Incorrect onboarding scope, total, rows or cursor")
@@ -132,6 +148,8 @@ def check_page(page, expect, revision, action, matching, counts, *, offset=0, **
         expect(row).to_be_visible()
         expect(row).to_contain_text(item["id"])
         expect(row).to_contain_text(item["name"])
+        if "age" in filters:
+            expect(row.get_by_test_id("onboarding-wait")).to_be_visible()
     check_width(page)
 
 
@@ -154,6 +172,14 @@ def check_admin(page, expect, config, reporter):
 
     planned = [expected_item(asset, "planned", None) for asset in PLANNED]
     awaiting = expected_item(pc2, "awaiting", 1)
+    enrollment = detail(page, revision, pc2["id"])["enrollment"]
+    events = enrollment["events"]
+    require(enrollment["generation"] == 1 and len(events) == 1
+            and events[0]["kind"] == "registered" and events[0]["generation"] == 1
+            and events[0]["siteId"] == pc2["site"], "Expected pc2's original registration event")
+    awaiting_with_age = {
+        **awaiting, "since": {key: events[0][key] for key in ("kind", "recordedAt")},
+    }
     suspended_item = expected_item(pc1, "suspended", 1)
     matching = [suspended_item, awaiting, *planned]
     page.get_by_test_id("nav-organization").click()
@@ -185,10 +211,22 @@ def check_admin(page, expect, config, reporter):
     search.fill("PLANNED-01")
     check(apply.click, [planned[1]], q="PLANNED-01")
     search.fill("")
-    for value, items in (("planned", planned), ("awaiting", [awaiting]), ("suspended", [suspended_item])):
+    for value, items in (("planned", planned), ("suspended", [suspended_item])):
         stage.select_option(value)
         check(apply.click, items, stage=value)
 
+    stage.select_option("awaiting")
+    age = page.get_by_test_id("onboarding-age")
+    expect(age).to_have_value("all")
+    check(apply.click, [awaiting_with_age], stage="awaiting", age="all")
+    legacy = api(page, ONBOARDING + "?stage=awaiting&collection=all", revision=revision)
+    require(legacy == {
+        "scopeRevision": revision, "total": 1, "items": [awaiting], "nextCursor": None,
+        "counts": {stage: {"outage": 0, "unflagged": total}
+                   for stage, total in (("planned", 19), ("awaiting", 1), ("suspended", 1))},
+    }, "Onboarding without age changed its legacy response")
+
+    stage.select_option("suspended")
     site.select_option("s2")
     check(apply.click, [], site="s2", stage="suspended")
     stage.select_option("")
@@ -209,7 +247,7 @@ def check_admin(page, expect, config, reporter):
     matching = matching[1:]
     check(toggle.click, matching)
     stage.select_option("awaiting")
-    check(apply.click, [awaiting], stage="awaiting")
+    check(apply.click, [awaiting_with_age], stage="awaiting", age="all")
 
 
 def check_viewer(page, expect):
