@@ -74,11 +74,20 @@ async fn management_trust(State(app): State<Arc<App>>) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     }
     let relay = trust::relay_status(&app.link, app.relay_trust_file.as_deref());
+    let (organization_registration, reason) =
+        enrollment::trust_status(app.organization_trust.as_ref());
     let status = serde_json::json!({
         "relay_pin": relay,
-        "organization_registration": enrollment::trust_status(app.organization_trust.as_ref()),
+        "organization_registration": organization_registration,
     });
-    ([(CONTENT_TYPE, "application/json")], status.to_string()).into_response()
+    let mut response = ([(CONTENT_TYPE, "application/json")], status.to_string()).into_response();
+    if let Some(reason) = reason {
+        response.headers_mut().insert(
+            "rete-admin-revocation-reason",
+            axum::http::HeaderValue::from_static(reason),
+        );
+    }
+    response
 }
 
 async fn headers(req: Request, next: Next) -> Response {
@@ -306,8 +315,14 @@ mod tests {
             send(&enabled, request()).await.status(),
             StatusCode::UNAUTHORIZED
         );
+        let response = send(&enabled, request().header(AUTHORIZATION, BASIC)).await;
+        assert!(
+            !response
+                .headers()
+                .contains_key("rete-admin-revocation-reason")
+        );
         assert_eq!(
-            body(send(&enabled, request().header(AUTHORIZATION, BASIC)).await).await,
+            body(response).await,
             json!({
                 "relay_pin": { "source": "configured_fingerprint", "status": "configured" },
                 "organization_registration": {
@@ -316,6 +331,47 @@ mod tests {
                     "registration_allowed": false,
                     "auto_registration_allowed": false,
                     "block_reason": "registration_unavailable",
+                },
+            }),
+        );
+    }
+
+    #[tokio::test]
+    async fn revoked_admin_status_preserves_json_contract_and_returns_only_reason_code() {
+        let link = LinkConfig::new(RELAY, &"ab".repeat(32), "private identity", "test").unwrap();
+        let issued_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let router = trust_router(
+            link,
+            Some(Auth::new("secret".into())),
+            Some(enrollment::tests::revoked_trust(issued_at)),
+        );
+        let request = || axum::http::Request::builder().uri(MANAGEMENT_TRUST_PATH);
+        let denied = send(&router, request()).await;
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        assert!(
+            !denied
+                .headers()
+                .contains_key("rete-admin-revocation-reason")
+        );
+
+        let response = send(&router, request().header(AUTHORIZATION, BASIC)).await;
+        assert_eq!(
+            response.headers()["rete-admin-revocation-reason"],
+            "admin_key_revoked"
+        );
+        assert_eq!(
+            body(response).await,
+            json!({
+                "relay_pin": { "source": "configured_fingerprint", "status": "configured" },
+                "organization_registration": {
+                    "pin": { "status": "configured", "verified": false },
+                    "certificate": { "status": "invalid", "verified": false },
+                    "registration_allowed": false,
+                    "auto_registration_allowed": false,
+                    "block_reason": "verified_organization_trust_required",
                 },
             }),
         );

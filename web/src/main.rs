@@ -16,9 +16,11 @@
 //! * `RETE_WHITE_LABEL_PLAN`  path to a white-label build plan JSON emitted by
 //!   `rete-white-label-build`; unset keeps the base identity and defaults
 //! * `RETE_WEB_LISTEN`      监听地址（TCP），默认 `0.0.0.0:8080`。同一个端口同时支持 HTTP 和 HTTPS
-//! * `RETE_WEB_ORG_TRUST`  Operator-mounted public organization trust JSON (up to 4 KiB).
-//!   Fields `org_id`, `public_key`, and optional `admin_certificate` use standard padded base64.
-//!   The certificate uses canonical CBOR. The file is read at startup for status reporting.
+//! * `RETE_WEB_ORG_TRUST` 운영자가 마운트한 조직 공개 신뢰 정보 JSON(최대 4 KiB).
+//!   `org_id`, `public_key`, 선택 필드 `admin_certificate`, `admin_revocation_list`는
+//!   표준 패딩 Base64를 사용한다. 인증서와 서명된 폐기 목록은 정규 CBOR다.
+//!   시작 시 파일을 읽고 상태 조회마다 폐기 목록의 유효성을 확인한다.
+//!   폐기 관련 차단 사유는 `Rete-Admin-Revocation-Reason` 응답 헤더에 표시한다.
 //! * `RETE_WEB_PASSWORD`    访问密码（浏览器弹出登录框，用户名随意）；不设置则不需要密码
 //! * `RETE_WEB_CERT` / `RETE_WEB_KEY`
 //!   HTTPS 证书和私钥（PEM）。文件不存在时生成一张自签名证书写到这里；不设置则每次启动临时生成

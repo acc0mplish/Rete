@@ -8,7 +8,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Result, anyhow};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ed25519_dalek::VerifyingKey;
-use rete_approval::{AdminCertificate, ApprovalError, Ed25519Crypto};
+use rete_approval::{
+    AdminCertificate, AdminRevocationList, ApprovalError, Ed25519Crypto, RevocationTracker,
+};
 use rete_module::identity::{
     AdminApprovalChannel, OrgId, OrgPin, PublicKey, pin_org_key_from_admin_channel,
 };
@@ -24,6 +26,8 @@ struct Config {
     public_key: String,
     #[serde(default, deserialize_with = "present_string")]
     admin_certificate: Option<String>,
+    #[serde(default, deserialize_with = "present_string")]
+    admin_revocation_list: Option<String>,
 }
 
 fn present_string<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
@@ -41,6 +45,7 @@ impl AdminApprovalChannel for MountedAdminKey {
 pub struct OrganizationTrust {
     pin: OrgPin,
     certificate: Option<AdminCertificate>,
+    revocation_list: Option<AdminRevocationList>,
 }
 
 impl OrganizationTrust {
@@ -84,21 +89,47 @@ impl OrganizationTrust {
         } else {
             None
         };
-        Some(Self { pin, certificate })
+        let revocation_list = if let Some(encoded) = config.admin_revocation_list {
+            Some(AdminRevocationList::from_cbor(&STANDARD.decode(encoded).ok()?).ok()?)
+        } else {
+            None
+        };
+        Some(Self {
+            pin,
+            certificate,
+            revocation_list,
+        })
     }
 
-    fn certificate_status(&self, now: Option<u64>) -> &'static str {
+    fn certificate_status(&self, now: Option<u64>) -> (&'static str, Option<&'static str>) {
         let Some(certificate) = &self.certificate else {
-            return "not_configured";
+            return ("not_configured", None);
         };
         let Some(now) = now else {
-            return "invalid";
+            return ("invalid", None);
         };
         match certificate.verify(&Ed25519Crypto, &self.pin, now, *self.pin.org_id()) {
-            Ok(_) => "verified",
-            Err(ApprovalError::CertificateExpired { .. }) => "expired",
-            Err(_) => "invalid",
+            Ok(_) => {}
+            Err(ApprovalError::CertificateExpired { .. }) => return ("expired", None),
+            Err(_) => return ("invalid", None),
         }
+
+        if let Some(list) = &self.revocation_list {
+            // The mount is a startup snapshot. Recheck its freshness at request time.
+            let result =
+                RevocationTracker::new().accept(list.clone(), &Ed25519Crypto, &self.pin, now);
+            match result {
+                Ok(list) if list.is_revoked(certificate.approver_key_id()) => {
+                    return ("invalid", Some("admin_key_revoked"));
+                }
+                Ok(_) => {}
+                Err(ApprovalError::RevocationStale { .. }) => {
+                    return ("invalid", Some("admin_revocation_list_stale"));
+                }
+                Err(_) => return ("invalid", Some("admin_revocation_list_invalid")),
+            }
+        }
+        ("verified", None)
     }
 }
 
@@ -109,7 +140,7 @@ fn ensure_valid_key(public_key: &PublicKey) -> Option<()> {
     (!key.is_weak() && key.to_edwards().compress().as_bytes() == bytes).then_some(())
 }
 
-pub fn trust_status(trust: Option<&OrganizationTrust>) -> Value {
+pub fn trust_status(trust: Option<&OrganizationTrust>) -> (Value, Option<&'static str>) {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
@@ -117,15 +148,20 @@ pub fn trust_status(trust: Option<&OrganizationTrust>) -> Value {
     trust_status_at(trust, now)
 }
 
-fn trust_status_at(trust: Option<&OrganizationTrust>, now: Option<u64>) -> Value {
+fn trust_status_at(
+    trust: Option<&OrganizationTrust>,
+    now: Option<u64>,
+) -> (Value, Option<&'static str>) {
     let pin = if trust.is_some() {
         "configured"
     } else {
         "not_configured"
     };
-    let certificate = trust.map_or("not_configured", |trust| trust.certificate_status(now));
+    let (certificate, reason) = trust.map_or(("not_configured", None), |trust| {
+        trust.certificate_status(now)
+    });
     let verified = certificate == "verified";
-    json!({
+    let status = json!({
         "pin": { "status": pin, "verified": false },
         "certificate": { "status": certificate, "verified": verified },
         "registration_allowed": false,
@@ -135,14 +171,15 @@ fn trust_status_at(trust: Option<&OrganizationTrust>, now: Option<u64>) -> Value
             "verified_organization_trust_required"
         },
         "auto_registration_allowed": false,
-    })
+    });
+    (status, reason)
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use rete_approval::Ed25519Signer;
-    use rete_module::identity::{Signature, derive_key_id};
+    use rete_approval::{Ed25519Signer, REVOCATION_MAX_STALE_SECS};
+    use rete_module::identity::{KeyId, Signature, derive_key_id};
 
     const ORG: OrgId = OrgId::from_bytes([17; 16]);
 
@@ -184,10 +221,51 @@ pub(crate) mod tests {
         parse_config(config(Some(&certificate))).unwrap()
     }
 
+    fn signed_list(
+        signer: &Ed25519Signer,
+        issued_at: u64,
+        entries: Vec<KeyId>,
+    ) -> AdminRevocationList {
+        let unsigned =
+            AdminRevocationList::new(issued_at, 1, entries, Signature::from_bytes([0; 64]));
+        let signature = signer.sign_message(&unsigned.signing_input().unwrap());
+        AdminRevocationList::new(issued_at, 1, unsigned.entries().to_vec(), signature)
+    }
+
+    fn trust_with_list(
+        certificate: &AdminCertificate,
+        list: &AdminRevocationList,
+    ) -> OrganizationTrust {
+        let mut config = config(Some(certificate));
+        config["admin_revocation_list"] = json!(STANDARD.encode(list.to_cbor().unwrap()));
+        parse_config(config).unwrap()
+    }
+
+    pub(crate) fn revoked_trust(issued_at: u64) -> OrganizationTrust {
+        let certificate = signed_certificate(&org_signer(), ORG, u64::MAX);
+        let list = signed_list(
+            &org_signer(),
+            issued_at,
+            vec![*certificate.approver_key_id()],
+        );
+        trust_with_list(&certificate, &list)
+    }
+
     fn assert_report(trust: Option<&OrganizationTrust>, now: Option<u64>, expected: &str) {
+        assert_report_with_reason(trust, now, expected, None);
+    }
+
+    fn assert_report_with_reason(
+        trust: Option<&OrganizationTrust>,
+        now: Option<u64>,
+        expected: &str,
+        reason: Option<&str>,
+    ) {
         let verified = expected == "verified";
+        let (status, actual_reason) = trust_status_at(trust, now);
+        assert_eq!(actual_reason, reason);
         assert_eq!(
-            trust_status_at(trust, now),
+            status,
             json!({
                 "pin": {
                     "status": if trust.is_some() { "configured" } else { "not_configured" },
@@ -219,6 +297,70 @@ pub(crate) mod tests {
         assert_report(Some(&trust), Some(100), "expired");
         assert_report(Some(&trust), Some(101), "expired");
         assert_report(Some(&trust), None, "invalid");
+    }
+
+    #[test]
+    fn signed_list_blocks_revoked_key_and_checks_freshness_on_every_report() {
+        let certificate = signed_certificate(&org_signer(), ORG, u64::MAX);
+        let unrelated_admin = Ed25519Signer::from_seed([32; 32]).public_key();
+        let list = signed_list(
+            &org_signer(),
+            100,
+            vec![derive_key_id(&Ed25519Crypto, &unrelated_admin)],
+        );
+        let trust = trust_with_list(&certificate, &list);
+        let last_fresh = 100 + REVOCATION_MAX_STALE_SECS;
+        assert_report(Some(&trust), Some(last_fresh), "verified");
+        assert_report_with_reason(
+            Some(&trust),
+            Some(last_fresh + 1),
+            "invalid",
+            Some("admin_revocation_list_stale"),
+        );
+        assert_report_with_reason(
+            Some(&revoked_trust(100)),
+            Some(100),
+            "invalid",
+            Some("admin_key_revoked"),
+        );
+        let expiring = signed_certificate(&org_signer(), ORG, 101);
+        let expired = trust_with_list(&expiring, &list);
+        assert_report(Some(&expired), Some(101), "expired");
+    }
+
+    #[test]
+    fn wrong_list_signature_and_future_issuance_fail_closed() {
+        let certificate = signed_certificate(&org_signer(), ORG, u64::MAX);
+        let entries = vec![*certificate.approver_key_id()];
+        let wrong_signer = Ed25519Signer::from_seed([41; 32]);
+        let valid = signed_list(&org_signer(), 100, entries.clone());
+        let tampered = AdminRevocationList::new(100, 2, entries.clone(), *valid.signature());
+        for list in [
+            signed_list(&wrong_signer, 100, entries.clone()),
+            signed_list(&org_signer(), 101, entries),
+            tampered,
+        ] {
+            assert_report_with_reason(
+                Some(&trust_with_list(&certificate, &list)),
+                Some(100),
+                "invalid",
+                Some("admin_revocation_list_invalid"),
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_or_oversized_revocation_list_configuration() {
+        for value in [
+            Value::Null,
+            json!("%%%invalid-base64"),
+            json!(STANDARD.encode([0])),
+            json!("A".repeat(MAX_CONFIG_BYTES)),
+        ] {
+            let mut config = config(None);
+            config["admin_revocation_list"] = value;
+            assert!(parse_config(config).is_none());
+        }
     }
 
     #[test]
