@@ -7,3 +7,6 @@ W1 단독 crates/rete-module/scripts/{generate_ux_candidates.py,test_ux_candidat
 
 ## 검토 반영
 W1 Local 의존은 Windows·Macos·Linux에서 core.ui-shell, Web에서 console.web으로 build_when.platforms를 분리하고 대상 역할·플랫폼을 검증한다. 생성 JSON은 메인이 generator 실행으로 만든다.
+
+## 후속 후보 목록
+[PRD-66](PRD-66-ux-candidates.md)에서 기존 8개에 12개를 추가해 무료 UI 후보 20개를 정의한다. 동결된 운영 시드와 분리한다.

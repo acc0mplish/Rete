@@ -22,12 +22,24 @@ class UxCandidatesTest(unittest.TestCase):
             [
                 (126, "ui.palette"),
                 (127, "ui.profiles"),
+                (128, "ui.resume"),
+                (129, "ui.drop"),
+                (130, "ui.capture"),
+                (131, "ui.cursor"),
+                (132, "ui.text-send"),
                 (133, "ui.keys"),
+                (134, "ui.minimap"),
                 (135, "ui.tabs"),
                 (136, "ui.view-filter"),
+                (138, "ui.keystroke"),
+                (139, "ui.history"),
                 (140, "ui.toolbar"),
+                (141, "ui.app-lock"),
+                (142, "ui.backup"),
                 (143, "ui.home"),
                 (144, "ui.modifier"),
+                (145, "ui.workspace"),
+                (146, "ui.snippets"),
             ],
         )
         for row in candidates:
@@ -141,7 +153,12 @@ class UxCandidatesTest(unittest.TestCase):
                         self.assert_tamper_rejected(output, payload)
 
                 payload = json.loads(expected)
-                payload["candidates"][0]["tier"] = "paid"
+                new_candidate = next(row for row in payload["candidates"] if row["github"] == 128)
+                new_candidate["tier"] = "paid"
+                self.assert_tamper_rejected(output, payload)
+
+                payload = json.loads(expected)
+                payload["candidates"] = [row for row in payload["candidates"] if row["github"] != 128]
                 self.assert_tamper_rejected(output, payload)
 
     def assert_tamper_rejected(self, output, payload):

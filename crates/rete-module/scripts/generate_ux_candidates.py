@@ -16,12 +16,24 @@ PLATFORMS = {*DESKTOP, *WEB, "Android", "Ios", "Server"}
 CANDIDATES = (
     (126, "ui.palette"),
     (127, "ui.profiles"),
+    (128, "ui.resume"),
+    (129, "ui.drop"),
+    (130, "ui.capture"),
+    (131, "ui.cursor"),
+    (132, "ui.text-send"),
     (133, "ui.keys"),
+    (134, "ui.minimap"),
     (135, "ui.tabs"),
     (136, "ui.view-filter"),
+    (138, "ui.keystroke"),
+    (139, "ui.history"),
     (140, "ui.toolbar"),
+    (141, "ui.app-lock"),
+    (142, "ui.backup"),
     (143, "ui.home"),
     (144, "ui.modifier"),
+    (145, "ui.workspace"),
+    (146, "ui.snippets"),
 )
 LOCAL_DEPENDENCIES = (("core.ui-shell", DESKTOP), ("console.web", WEB))
 
