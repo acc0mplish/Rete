@@ -87,6 +87,44 @@ test('foreground process holds the state lock until shutdown', async (t) => {
   } });
 });
 
+test('explicit features are snapshotted for every report in a run', async (t) => {
+  const config = await fixture(t);
+  await runReporter(config, { once: true, init: true, send: async () => {} });
+  config.features = { profile: 'controller', modules: { 'core.host': 'not-applicable' } };
+  const expected = structuredClone(config.features);
+  const controller = new AbortController();
+  const sequences = [];
+  const running = runReporter(config, {
+    signal: controller.signal,
+    send: async (_url, _tls, body) => {
+      assert.deepEqual(body.features, expected);
+      sequences.push(body.sequence);
+      if (body.sequence === 3) controller.abort();
+    },
+    wait: async () => {},
+    onError: (error) => { throw error; },
+  });
+  config.features.profile = 'full';
+  config.features.modules['core.host'] = 'available';
+  await running;
+  assert.deepEqual(sequences, [2, 3]);
+});
+
+test('invalid explicit features fail before creating or advancing reporter state', async (t) => {
+  const config = await fixture(t);
+  for (const features of [undefined, null, {}, { profile: 'controller', modules: { 'core.host': 'available' } }]) {
+    await assert.rejects(runReporter({ ...config, features }, { once: true, init: true, send: assert.fail }),
+      /Invalid reporter configuration/);
+  }
+  await assert.rejects(stat(config.state), { code: 'ENOENT' });
+  await assert.rejects(stat(config.state + '.lock'), { code: 'ENOENT' });
+  await runReporter(config, { once: true, init: true, send: async () => {} });
+  const state = await readFile(config.state, 'utf8');
+  await assert.rejects(runReporter({ ...config, features: null }, { once: true, send: assert.fail }),
+    /Invalid reporter configuration/);
+  assert.equal(await readFile(config.state, 'utf8'), state);
+});
+
 test('pre-canceled once fails without reserving a sequence', async (t) => {
   const config = await fixture(t);
   await assert.rejects(runReporter(config, {

@@ -6,6 +6,7 @@ import { isAbsolute, dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { validFeatures } from './registry/features.mjs';
 
 const reportPath = '/api/management/reports';
 const platforms = { win32: 'windows', darwin: 'macos', linux: 'linux' };
@@ -146,6 +147,15 @@ export async function runReporter(config, {
   if (once) signal.throwIfAborted();
   const url = validateConfig(config);
   const { id, generation, state } = config;
+  let features;
+  if (Object.hasOwn(config, 'features')) {
+    const configuredFeatures = config.features;
+    if (!validFeatures(configuredFeatures)) throw new Error('Invalid reporter configuration');
+    features = Object.freeze({
+      profile: configuredFeatures.profile,
+      modules: Object.freeze({ ...configuredFeatures.modules }),
+    });
+  }
   const os = platforms[process.platform];
   if (!os) throw new Error('Unsupported operating system');
   const [ca, cert, key, { version }] = await Promise.all([
@@ -163,7 +173,9 @@ export async function runReporter(config, {
       await saveSequence(state, { ...binding, sequence }, init);
       if (signal.aborted) break;
       try {
-        await send(url, { ca, cert, key }, { id, generation, sequence, os, version }, signal);
+        const body = { id, generation, sequence, os, version };
+        if (features) body.features = features;
+        await send(url, { ca, cert, key }, body, signal);
       } catch (error) {
         if (signal.aborted) break;
         if (once) throw error;

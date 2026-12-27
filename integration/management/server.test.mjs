@@ -117,7 +117,14 @@ test('report body validation enforces the schema and caps chunked input', async 
     return reportBody(input);
   }
   assert.deepEqual(await parse(Buffer.from(JSON.stringify(report))), report);
-  for (const body of [{ ...report, sequence: 0 }, { ...report, os: 'unknown' }, { ...report, ip: 'private' }]) {
+  const features = { profile: 'controller', modules: { 'core.host': 'not-applicable' } };
+  const featuredReport = { ...report, features };
+  assert.deepEqual(await parse(Buffer.from(JSON.stringify(featuredReport))), featuredReport);
+  for (const body of [
+    { ...report, sequence: 0 }, { ...report, os: 'unknown' }, { ...report, ip: 'private' },
+    { ...report, features: null }, { ...report, features: { ...features, modules: {} } },
+    { ...featuredReport, ip: 'private' }, { ...featuredReport, version: undefined },
+  ]) {
     await assert.rejects(parse(Buffer.from(JSON.stringify(body))), { status: 400, code: 'invalid-report' });
   }
   await assert.rejects(parse(Buffer.from([0xff])), { status: 400, code: 'invalid-report' });

@@ -112,7 +112,9 @@
 
 - `endpoint`는 보고 포트의 HTTPS 전체 URL이다. `id`·`generation`은 서버 설정의 승인 기기와 일치해야 한다.
 - `ca`로 서버 TLS를 검증하고, `cert`·`key`는 기기 mTLS 인증서다. `state`에는 순번이 원자적으로 기록된다.
-- 보고 본문은 `{id,generation,sequence,os,version}`뿐이다. 실행 호스트의 OS와 소스 트리 `client/package.json` 버전을 읽는다. 별도 시험 도구이며 설치된 데스크톱 바이너리에 통합되거나 설치본 버전을 측정하지 않는다. 인증서 키, 사용자명, 호스트명, IP, 주소록, 제어 코드, 화면·파일은 보내지 않는다.
+- 기본 보고 본문은 `{id,generation,sequence,os,version}`이다. 실행 호스트의 OS와 소스 트리 `client/package.json` 버전을 읽는다. 별도 시험 도구이며 설치된 데스크톱 바이너리에 통합되거나 설치본 버전을 측정하지 않는다. 인증서 키, 사용자명, 호스트명, IP, 주소록, 제어 코드, 화면·파일은 보내지 않는다.
+- 모듈별 제한 정보 전송에 별도로 동의한 경우에만 시험용 `report.json`에 `features`를 추가한다. 합성 설정 예시는 `{"profile":"controller","modules":{"terminal":"policy-blocked","core.host":"not-applicable"}}`이다. 값은 설정 작성자가 입력하며 설치된 앱의 실제 빌드, 정책, 현장 권한을 자동 확인하지 않는다. 보고 값은 원격 제어를 승인하거나 실행하지 않는다.
+- `features`에는 `profile`과 `modules`만 허용한다. 프로필은 `full`, `controller`, `agent` 중 하나다. `modules`에는 `terminal`, `clipboard.text-image`, `core.host` 중 하나 이상을 지정한다. 상태는 `available`, `not-included`, `policy-blocked`, `permission-required` 중 하나다. `controller`의 `core.host`는 생략하거나 `not-applicable`만 지정할 수 있다. 잘못된 값은 순번 저장 전에 거부한다. 한 번 시작한 보고 도구는 시작 시 검증한 복사본을 사용하므로 설정을 바꾸려면 재시작한다. `features`를 생략하면 기본 본문으로 전송한다.
 
 ### 3.3 IdP 설정 (시험용 W6)
 

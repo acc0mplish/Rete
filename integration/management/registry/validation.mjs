@@ -1,3 +1,5 @@
+import { validFeatures } from './features.mjs'
+
 const idPattern = /^[A-Za-z0-9_-]{1,64}$/
 const reportFields = ['id', 'generation', 'sequence', 'os', 'version']
 const platforms = ['windows', 'macos', 'linux']
@@ -48,8 +50,9 @@ export function validVersionTargets(targets) {
 export function validateReport(body) {
   if (body === null || typeof body !== 'object' ||
       ![Object.prototype, null].includes(Object.getPrototypeOf(body)) ||
-      Reflect.ownKeys(body).length !== reportFields.length ||
+      Reflect.ownKeys(body).length !== reportFields.length + Number(Object.hasOwn(body, 'features')) ||
       !reportFields.every(field => Object.hasOwn(body, field)) ||
+      (Object.hasOwn(body, 'features') && !validFeatures(body.features)) ||
       !isDeviceId(body.id) || !Number.isSafeInteger(body.generation) || body.generation < 1 ||
       !Number.isSafeInteger(body.sequence) || body.sequence < 1 ||
       !platforms.includes(body.os) || !isVersion(body.version)) {

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { createAssignments, reconcileAssignments } from './registry/assignments.mjs'
+import { createFeatureStore, reconcileFeatures } from './registry/feature-store.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
 import { reconcileReceipts } from './registry/receipts.mjs'
@@ -100,6 +101,7 @@ function reconcile(db, config, sites, outages) {
       if (!approved.has(id)) retire.run(id)
     }
     reconcileAssignments(db, config.devices)
+    reconcileFeatures(db)
     reconcileReceipts(db)
     reconcileReports(db)
     reconcileReviews(db, sites, outages)
@@ -154,6 +156,7 @@ export function createRegistry(config) {
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
     const assignments = createAssignments(db, startup, devices, findActive)
     const reports = createReports(db)
+    const features = createFeatureStore(db)
     const active = db.prepare('SELECT * FROM installation WHERE active = 1')
     const updateReport = db.prepare(`
       UPDATE installation SET sequence = ?, os = ?, version = ?, received_at = ? WHERE id = ?
@@ -217,14 +220,15 @@ export function createRegistry(config) {
         const asOf = new Date().toISOString()
         const outage = outages.get(approved.site)
         const missing = () => ({ kind: 'missing', reason: 'not-collected', observedAt: null })
+        const reportedFeatures = features.read(id, approved.site, approved.generation, saved.sequence)
         return {
           scopeRevision: revision,
           device: {
             ...deviceRow(approved, sites.get(approved.site), saved, asOf, outage, versionTargets),
             ...assignments.project(id, admin),
             collectionOutage: outage ? { ...outage, site: { ...outage.site } } : null,
-            profile: missing(),
-            capabilities: [],
+            profile: reportedFeatures?.profile ?? missing(),
+            capabilities: reportedFeatures?.capabilities ?? [],
             lastError: missing(),
             history: assignments.history(id, asOf, admin),
             recentReports: reports.recent(id, approved.site, saved.generation),
@@ -257,6 +261,7 @@ export function createRegistry(config) {
           const receivedAt = new Date().toISOString()
           updateReport.run(body.sequence, body.os, body.version, receivedAt, body.id)
           reports.write(binding, body.sequence, receivedAt, body.os, body.version)
+          features.write(binding, body.sequence, Object.hasOwn(body, 'features') ? body.features : undefined)
           return { accepted: true }
         })
       },
