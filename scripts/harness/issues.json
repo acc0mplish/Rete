@@ -1940,8 +1940,13 @@
     },
     "GH-102": {
       "github": 102,
-      "title": "[RND1-01] HDR10·10bit + 4:4:4 색정확 모드",
+      "title": "[RND1-01] 4:4:4 색정확 모드 (HDR10은 스파이크 후 2단계)",
       "size": "L",
+      "hard": {
+        "추정": [
+          "M2-11"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src/components/QualityPanel.tsx",
@@ -1949,12 +1954,18 @@
           "crates/rete-proto/src/media.rs",
           "client/src-tauri/src/host/"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 M2-11(#52). 4:4:4 색정확 모드를 먼저 다룬다. HDR10은 스파이크 이후 2단계 범위다."
     },
     "GH-104": {
       "github": 104,
-      "title": "[RND1-02] 스타일러스 압력·틸트 펜 입력",
+      "title": "[RND1-02] 스타일러스 압력·틸트 펜 입력 (Windows/Linux 호스트)",
       "size": "L",
+      "hard": {
+        "추정": [
+          "M2-11"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src/lib/input.ts",
@@ -1962,12 +1973,20 @@
           "crates/rete-link/src/host/",
           "crates/rete-proto/src/session.rs"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 M2-11(#52). 호스트 범위는 Windows와 Linux다."
     },
     "GH-105": {
       "github": 105,
       "title": "[RND1-03] 다중 참여자 공동제어 룸과 제어권 큐",
       "size": "L",
+      "hard": {
+        "추정": [
+          "CMP-02",
+          "CMP-16",
+          "CMP-22"
+        ]
+      },
       "scope": {
         "추정": [
           "crates/rete-link/src/collaboration/",
@@ -1975,16 +1994,17 @@
           "client/src/components/CollaborationRoom.tsx"
         ]
       },
-      "note": "GH-119~GH-125를 묶는 상위 이슈. 구현은 하위 이슈에서만 진행한다."
+      "note": "S2 선행 의존. 선행 CMP-02, CMP-16, CMP-22. GH-119~GH-125를 묶는 상위 이슈. 구현은 하위 이슈에서만 진행한다."
     },
     "GH-108": {
       "github": 108,
-      "title": "[RND1-06] 가상 프린터 리다이렉션",
+      "title": "[RND1-06] 가상 프린터 리다이렉션 (1단계 PDF 전용)",
       "size": "L",
       "hard": {
         "추정": [
           "CMP-05",
-          "CMP-25"
+          "CMP-25",
+          "M2-11"
         ]
       },
       "scope": {
@@ -1993,19 +2013,26 @@
           "crates/rete-link/src/printer/",
           "crates/rete-proto/src/printer.rs"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 CMP-05, CMP-25, M2-11(#52). 1단계는 PDF 전용이다."
     },
     "GH-109": {
       "github": 109,
-      "title": "[RND1-07] USB 장치 패스스루(보안키·시리얼·동글)",
+      "title": "[RND1-07] USB 장치 패스스루 (시리얼 등 허용 클래스만)",
       "size": "L",
+      "hard": {
+        "추정": [
+          "M2-11"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src/modules/entries/usb-passthrough.tsx",
           "crates/rete-link/src/usb/",
           "crates/rete-proto/src/usb.rs"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 M2-11(#52). 시리얼 등 허용 클래스만 다룬다."
     },
     "GH-110": {
       "github": 110,
@@ -2014,7 +2041,8 @@
       "hard": {
         "추정": [
           "CMP-05",
-          "CMP-25"
+          "CMP-25",
+          "M2-11"
         ]
       },
       "scope": {
@@ -2023,15 +2051,21 @@
           "client/src/lib/local-screen.ts",
           "client/src/components/SessionView.tsx"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 CMP-05, CMP-25, M2-11(#52)."
     },
     "GH-112": {
       "github": 112,
-      "title": "[RND1-10] 세션 내 텍스트·음성 채팅(현장 사용자와)",
+      "title": "[RND1-10] 1:1 세션 텍스트 채팅 (현장 사용자와, 음성 제외)",
       "size": "L",
       "soft": {
         "추정": [
           "GH-124"
+        ]
+      },
+      "hard": {
+        "추정": [
+          "M2-11"
         ]
       },
       "scope": {
@@ -2042,43 +2076,61 @@
           "crates/rete-link/src/session_chat.rs"
         ]
       },
-      "note": "GH-124와 세션 채팅 구현 경로를 공유한다. 채팅 기능을 중복 구현하지 않는다."
+      "note": "S3 M2 게이트 후. 선행 M2-11(#52). 현장 사용자와의 1:1 텍스트 채팅 전용이다. 음성과 GH-124의 룸 채팅은 범위에서 제외한다."
     },
     "GH-113": {
       "github": 113,
       "title": "[RND2-01] SSH·터미널 안에서 원격 데스크톱 보기 (Kitty/Sixel)",
       "size": "M",
+      "hard": {
+        "추정": [
+          "M2-11"
+        ]
+      },
       "scope": {
         "추정": [
           "crates/rete-link/src/controller/",
           "client/src/lib/video.ts",
           "crates/rete-dock/"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
     },
     "GH-114": {
       "github": 114,
       "title": "[RND2-02] [스파이크] libghostty-vt 임베드로 원격 터미널 렌더러 교체 검증",
       "size": "M",
+      "hard": {
+        "추정": [
+          "M2-11"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src/components/TerminalView.tsx",
           "client/src/lib/terminal.ts",
           "client/src-tauri/src/console.rs"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 M2-11(#52). 렌더러 교체 가능성 검증용 스파이크다. 신규 모듈 ID 대상에서 제외한다."
     },
     "GH-115": {
       "github": 115,
       "title": "[RND2-03] 외부 자격증명 금고 연동 (1Password·OpenBao)",
       "size": "L",
+      "hard": {
+        "추정": [
+          "CMP-24"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src/components/SettingsView.tsx",
           "client/src-tauri/src/config/",
           "client/src-tauri/src/credential_vault.rs"
         ]
-      }
+      },
+      "note": "S2 선행 의존. 선행 CMP-24."
     },
     "GH-116": {
       "github": 116,
@@ -2092,13 +2144,19 @@
           "CMP-25"
         ]
       },
+      "hard": {
+        "추정": [
+          "CMP-41",
+          "CMP-43"
+        ]
+      },
       "scope": {
         "추정": [
           "integration/management/",
           "client/src/components/management/"
         ]
       },
-      "note": "수집 없는 고지·데이터 계약 설계는 선행 가능하다. CMP-05·CMP-07·CMP-24·CMP-25 충족 전 실제 수집·출시·완료 금지. 기본 꺼짐, 별도 동의·조직 정책·모듈 5계층 승인 및 관리자 조회 범위·감사 게이트를 지킨다."
+      "note": "S2 선행 의존. 선행 CMP-41, CMP-43. 수집 없는 고지·데이터 계약 설계는 선행 가능하다. CMP-05·CMP-07·CMP-24·CMP-25 충족 전 실제 수집·출시·완료 금지. 기본 꺼짐, 별도 동의·조직 정책·모듈 5계층 승인 및 관리자 조회 범위·감사 게이트를 지킨다."
     },
     "GH-117": {
       "github": 117,
@@ -2106,7 +2164,8 @@
       "size": "L",
       "hard": {
         "추정": [
-          "GH-116"
+          "GH-116",
+          "CMP-41"
         ]
       },
       "scope": {
@@ -2115,24 +2174,37 @@
           "client/src/components/management/"
         ]
       },
-      "note": "GH-116 이후 승인된 제품 기준표 대조부터 진행한다. 조직 관리자 조회 권한과 개인정보·감사 게이트를 지킨다. 자동 설치·재부팅·원격 명령은 범위 밖이다."
+      "note": "S2 선행 의존. 선행 GH-116, CMP-41. GH-116 이후 승인된 제품 기준표 대조부터 진행한다. 조직 관리자 조회 권한과 개인정보·감사 게이트를 지킨다. 자동 설치·재부팅·원격 명령은 범위 밖이다."
     },
     "GH-118": {
       "github": 118,
       "title": "[RND2-06] 세션 워터마크·캡처 보호 (호스트 합성)",
       "size": "L",
+      "hard": {
+        "추정": [
+          "M2-11"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src-tauri/src/host/",
           "crates/rete-proto/src/media.rs",
           "client/src/components/QualityPanel.tsx"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
     },
     "GH-119": {
       "github": 119,
       "title": "[COLLAB-01] 룸 수명·참여자 모델과 프레임 팬아웃",
       "size": "L",
+      "hard": {
+        "추정": [
+          "CMP-02",
+          "CMP-16",
+          "CMP-22"
+        ]
+      },
       "scope": {
         "추정": [
           "crates/rete-link/src/collaboration/",
@@ -2140,36 +2212,54 @@
           "client/src/components/CollaborationRoom.tsx",
           "crates/rete-link/src/host/session.rs"
         ]
-      }
+      },
+      "note": "S2 선행 의존. 선행 CMP-02, CMP-16, CMP-22."
     },
     "GH-120": {
       "github": 120,
       "title": "[COLLAB-02] Loro 조정 문서 스키마와 동기화 경로 (문서 오염 방지)",
       "size": "L",
+      "hard": {
+        "추정": [
+          "GH-119"
+        ]
+      },
       "scope": {
         "추정": [
           "crates/rete-link/src/collaboration/",
           "crates/rete-proto/src/collaboration.rs",
           "client/src/components/CollaborationRoom.tsx"
         ]
-      }
+      },
+      "note": "S2 선행 의존. 선행 GH-119."
     },
     "GH-121": {
       "github": 121,
       "title": "[COLLAB-03] 토큰 발급·양도 판정 — 권위는 호스트 서명, CRDT는 제안",
       "size": "L",
+      "hard": {
+        "추정": [
+          "GH-120"
+        ]
+      },
       "scope": {
         "추정": [
           "crates/rete-link/src/collaboration/",
           "crates/rete-proto/src/collaboration.rs",
           "client/src/components/CollaborationRoom.tsx"
         ]
-      }
+      },
+      "note": "S2 선행 의존. 선행 GH-120."
     },
     "GH-122": {
       "github": 122,
       "title": "[COLLAB-04] 프레즌스·이름표 커서·주석 공유",
       "size": "M",
+      "hard": {
+        "추정": [
+          "GH-120"
+        ]
+      },
       "scope": {
         "추정": [
           "crates/rete-link/src/collaboration/",
@@ -2178,7 +2268,8 @@
           "client/src/components/Annotation.tsx",
           "client/src/lib/cursor.ts"
         ]
-      }
+      },
+      "note": "S2 선행 의존. 선행 GH-120."
     },
     "GH-123": {
       "github": 123,
@@ -2198,31 +2289,41 @@
           "client/src/components/CollaborationRoom.tsx",
           "web/"
         ]
-      }
+      },
+      "note": "S2 선행 의존. 선행 CMP-16, CMP-02, CMP-22."
     },
     "GH-124": {
       "github": 124,
-      "title": "[COLLAB-06] 세션 채팅·공유 메모와 보존 정책",
+      "title": "[COLLAB-06] 룸 참여자 채팅·공유 메모와 보존 정책",
       "size": "L",
       "soft": {
         "추정": [
           "GH-112"
         ]
       },
-      "scope": {
+      "hard": {
         "추정": [
-          "client/src/components/SessionChat.tsx",
-          "client/src/lib/session-chat.ts",
-          "crates/rete-proto/src/session_chat.rs",
-          "crates/rete-link/src/session_chat.rs"
+          "GH-120"
         ]
       },
-      "note": "GH-112와 세션 채팅 구현 경로를 공유한다. 채팅 기능을 중복 구현하지 않는다."
+      "scope": {
+        "추정": [
+          "client/src/components/CollaborationRoom.tsx",
+          "crates/rete-proto/src/collaboration.rs",
+          "crates/rete-link/src/collaboration/"
+        ]
+      },
+      "note": "S2 선행 의존. 선행 GH-120. 룸 참여자 채팅·공유 메모·보존 정책만 다룬다. 1:1 세션 텍스트 채팅은 GH-112 범위다."
     },
     "GH-125": {
       "github": 125,
       "title": "[COLLAB-07] 녹화 동의·감사 타임라인·entitlement",
       "size": "L",
+      "hard": {
+        "추정": [
+          "GH-119"
+        ]
+      },
       "scope": {
         "추정": [
           "crates/rete-link/src/collaboration/",
@@ -2232,7 +2333,8 @@
           "crates/rete-audit/",
           "crates/rete-entitlement/"
         ]
-      }
+      },
+      "note": "S2 선행 의존. 선행 GH-119."
     },
     "GH-126": {
       "github": 126,
@@ -2244,7 +2346,8 @@
           "client/src/lib/actions.ts",
           "client/src/components/HomeView.tsx"
         ]
-      }
+      },
+      "note": "S1 CMP 병행. 선행 없음. CMP 에픽(#54)과 병행 착수 가능."
     },
     "GH-127": {
       "github": 127,
@@ -2256,67 +2359,98 @@
           "client/src/lib/devices.ts",
           "client/src/components/ConnectCard.tsx"
         ]
-      }
+      },
+      "note": "S1 CMP 병행. 선행 없음. CMP 에픽(#54)과 병행 착수 가능."
     },
     "GH-128": {
       "github": 128,
       "title": "[RND3-03] 자동 재연결 + 뷰 상태 복원",
       "size": "L",
+      "hard": {
+        "추정": [
+          "CMP-42"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src/lib/session.ts",
           "client/src/lib/connection-attempt.ts",
           "client/src/components/SessionView.tsx"
         ]
-      }
+      },
+      "note": "S2 선행 의존. 선행 CMP-42."
     },
     "GH-129": {
       "github": 129,
       "title": "[RND3-04] 드래그앤드롭 파일 전송 + 드롭존",
       "size": "M",
+      "hard": {
+        "추정": [
+          "CMP-34"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src/components/SessionView.tsx",
           "client/src/lib/file-protocol.ts",
           "client/src/lib/files.ts"
         ]
-      }
+      },
+      "note": "S2 선행 의존. 선행 CMP-34."
     },
     "GH-130": {
       "github": 130,
       "title": "[RND3-05] 스크린샷·영역 캡처 후 주석/복사 (클립보드까지만)",
       "size": "M",
+      "hard": {
+        "추정": [
+          "M2-11"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src/lib/local-screen.ts",
           "client/src/components/Annotation.tsx",
           "client/src/components/SessionToolbar.tsx"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
     },
     "GH-131": {
       "github": 131,
       "title": "[RND3-06] [스파이크] 로컬 커서 예측 에코",
       "size": "M",
+      "hard": {
+        "추정": [
+          "M2-11"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src/lib/cursor.ts",
           "client/src/lib/input.ts",
           "client/src/components/SessionView.tsx"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
     },
     "GH-132": {
       "github": 132,
       "title": "[RND3-07] 텍스트 전송 박스 (무기록 전제)",
       "size": "M",
+      "hard": {
+        "추정": [
+          "M2-11"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src/components/SessionToolbar.tsx",
           "client/src/lib/input.ts",
           "crates/rete-proto/src/session.rs"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
     },
     "GH-133": {
       "github": 133,
@@ -2328,19 +2462,26 @@
           "client/src/lib/keyboard-lock.ts",
           "client/src/lib/input.ts"
         ]
-      }
+      },
+      "note": "S1 CMP 병행. 선행 없음. CMP 에픽(#54)과 병행 착수 가능."
     },
     "GH-134": {
       "github": 134,
       "title": "[RND3-09] 미니맵/뷰포트 내비게이션 (확대 상태에서만)",
       "size": "M",
+      "hard": {
+        "추정": [
+          "M2-11"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src/components/SessionView.tsx",
           "client/src/components/ViewportMinimap.tsx",
           "client/src/lib/fit.ts"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
     },
     "GH-135": {
       "github": 135,
@@ -2353,7 +2494,8 @@
           "client/src/lib/session.ts",
           "client/src/lib/input.ts"
         ]
-      }
+      },
+      "note": "S1 CMP 병행. 선행 없음. CMP 에픽(#54)과 병행 착수 가능."
     },
     "GH-136": {
       "github": 136,
@@ -2365,43 +2507,62 @@
           "client/src/lib/enhance.ts",
           "client/src/lib/video.ts"
         ]
-      }
+      },
+      "note": "S1 CMP 병행. 선행 없음. CMP 에픽(#54)과 병행 착수 가능."
     },
     "GH-137": {
       "github": 137,
       "title": "[RND4-03] 절전 방지 토글 + 전원/배터리 상태 표시",
       "size": "M",
+      "hard": {
+        "추정": [
+          "M2-11"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src/components/SessionToolbar.tsx",
           "client/src/lib/platform.ts",
           "client/src-tauri/src/power.rs"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 M2-11(#52). 신규 모듈 ID 대상에서 제외한다."
     },
     "GH-138": {
       "github": 138,
       "title": "[RND4-04] 키스트로크 표시 (기본 꺼짐, 로컬 표시부터)",
       "size": "M",
+      "hard": {
+        "추정": [
+          "M2-11"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src/components/SessionOverlay.tsx",
           "client/src/lib/input.ts",
           "client/src/lib/store.ts"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
     },
     "GH-139": {
       "github": 139,
       "title": "[RND4-05] 내 세션 히스토리 검색 (개인 로컬)",
       "size": "M",
+      "hard": {
+        "추정": [
+          "M2-11"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src/components/HomeView.tsx",
           "client/src/lib/session-history.ts",
           "client/src/lib/store.ts"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
     },
     "GH-140": {
       "github": 140,
@@ -2413,7 +2574,8 @@
           "client/src/lib/toolbar.ts",
           "client/src/lib/store.ts"
         ]
-      }
+      },
+      "note": "S1 CMP 병행. 선행 없음. CMP 에픽(#54)과 병행 착수 가능."
     },
     "GH-141": {
       "github": 141,
@@ -2425,19 +2587,26 @@
           "client/src-tauri/src/config/",
           "client/src-tauri/src/app_lock.rs"
         ]
-      }
+      },
+      "note": "S2 선행 의존. 선행 없음. GH-147의 선행."
     },
     "GH-142": {
       "github": 142,
       "title": "[RND5-02] 설정 가져오기/내보내기 + 암호화 백업 (메타데이터까지만)",
       "size": "L",
+      "hard": {
+        "추정": [
+          "M2-11"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src/components/SettingsView.tsx",
           "client/src-tauri/src/config/",
           "client/src-tauri/src/settings_backup.rs"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
     },
     "GH-143": {
       "github": 143,
@@ -2449,7 +2618,8 @@
           "client/src/components/GridView.tsx",
           "client/src/lib/actions.ts"
         ]
-      }
+      },
+      "note": "S1 CMP 병행. 선행 없음. CMP 에픽(#54)과 병행 착수 가능."
     },
     "GH-144": {
       "github": 144,
@@ -2461,31 +2631,44 @@
           "client/src/lib/input.ts",
           "client/src/lib/keyboard-lock.ts"
         ]
-      }
+      },
+      "note": "S1 CMP 병행. 선행 없음. CMP 에픽(#54)과 병행 착수 가능."
     },
     "GH-145": {
       "github": 145,
       "title": "[RND5-05] 워크스페이스 레이아웃 저장/복원",
       "size": "M",
+      "hard": {
+        "추정": [
+          "M2-11"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src/components/GridView.tsx",
           "client/src/lib/popout.ts",
           "client/src/lib/store.ts"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
     },
     "GH-146": {
       "github": 146,
       "title": "[RND5-06] 스니펫 라이브러리 (로컬 기본, 비밀번호 금지)",
       "size": "M",
+      "hard": {
+        "추정": [
+          "M2-11"
+        ]
+      },
       "scope": {
         "추정": [
           "client/src/components/SettingsView.tsx",
           "client/src/lib/snippets.ts",
           "client/src/lib/store.ts"
         ]
-      }
+      },
+      "note": "S3 M2 게이트 후. 선행 M2-11(#52)."
     },
     "GH-147": {
       "github": 147,
@@ -2502,7 +2685,31 @@
           "client/src-tauri/src/app_lock.rs",
           "client/src-tauri/src/totp.rs"
         ]
-      }
+      },
+      "note": "S2 선행 의존. 선행 GH-141."
+    },
+    "GH-148": {
+      "github": 148,
+      "title": "[RND-CAT] RND 신규 모듈 카탈로그 등록과 매니페스트 시드 확정",
+      "size": "L",
+      "scope": {
+        "추정": [
+          "crates/rete-module/scripts/generate_seed_manifests.py",
+          "crates/rete-module/scripts/generate_registry_bindings.py",
+          "crates/rete-module/seeds/manifests.json",
+          "crates/rete-module/src/manifest/seeds.rs",
+          "crates/rete-module/src/registry.rs",
+          "crates/rete-module/src/registry/generated.rs",
+          "client/src/generated/moduleRegistry.ts",
+          "android/app/src/main/java/app/rete/android/module/RegistryBindings.kt",
+          "ios/Shared/ModuleRegistryBindings.swift",
+          "docs/prd/M0-04-seed-sources.md",
+          "crates/rete-module/scripts/test_registry_bindings.py",
+          "crates/rete-module/tests/registry_bindings.rs",
+          "crates/rete-module/tests/seed_manifests.rs"
+        ]
+      },
+      "note": "모듈 카탈로그. 신규 모듈 ID와 매니페스트 시드를 여기서 확정한다. GH-114와 GH-137은 신규 ID 대상에서 제외한다."
     }
   },
   "githubStates": {
@@ -2647,6 +2854,7 @@
     "144": "OPEN",
     "145": "OPEN",
     "146": "OPEN",
-    "147": "OPEN"
+    "147": "OPEN",
+    "148": "OPEN"
   }
 }
