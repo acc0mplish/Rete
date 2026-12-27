@@ -1,0 +1,807 @@
+{
+  "schema_version": 1,
+  "generated_by": "crates/rete-module/scripts/generate_ux_candidates.py",
+  "source": "docs/prd/PRD-47-ux-seeds.md",
+  "candidates": [
+    {
+      "status": "candidate",
+      "tier": "free",
+      "github": 126,
+      "module": {
+        "schema_version": 1,
+        "id": "ui.palette",
+        "version": "0.1.0",
+        "kind": "Optional",
+        "depends_on": [
+          {
+            "module": "core.ui-shell",
+            "for_role": "Local",
+            "target_role": "Local",
+            "build_when": {
+              "platforms": [
+                "Windows",
+                "Macos",
+                "Linux"
+              ],
+              "roles": [],
+              "for_role": "Local"
+            },
+            "runtime_when": null
+          },
+          {
+            "module": "console.web",
+            "for_role": "Local",
+            "target_role": "Local",
+            "build_when": {
+              "platforms": [
+                "Web"
+              ],
+              "roles": [],
+              "for_role": "Local"
+            },
+            "runtime_when": null
+          }
+        ],
+        "conflicts_with": [],
+        "platforms": {
+          "host": [],
+          "controller": [],
+          "relay": [],
+          "agent": [],
+          "local": [
+            "Windows",
+            "Macos",
+            "Linux",
+            "Web"
+          ],
+          "server": []
+        },
+        "roles": [
+          "Local"
+        ],
+        "entitlement": null,
+        "sharing": "Shared",
+        "permissions": [],
+        "protocol": null,
+        "tombstone_extension_id": null,
+        "protocol_variants": [],
+        "commands": [],
+        "config_keys": [],
+        "actions": [],
+        "advertised_actions": {
+          "host": [],
+          "controller": []
+        },
+        "notice_kinds": [],
+        "shared_fields": [],
+        "provisional_declarations": [],
+        "read_only_semantics": null,
+        "advertise_priority": 0,
+        "session_modes": [],
+        "coalesce_key": null,
+        "role_code_paths": {
+          "host": [],
+          "controller": [],
+          "relay": [],
+          "agent": [],
+          "local": [],
+          "server": []
+        },
+        "policy_tags": [],
+        "default_enabled": false,
+        "settings_schema": null,
+        "settings_version": 0,
+        "data_version": 0,
+        "migration": null,
+        "data_retention": "KeepOnDisable",
+        "shared_data": [],
+        "assets": [],
+        "services": [],
+        "ui_surfaces": [],
+        "audit_events": [],
+        "lifecycle_hooks": [],
+        "max_datagram_rate_per_sec": null
+      }
+    },
+    {
+      "status": "candidate",
+      "tier": "free",
+      "github": 127,
+      "module": {
+        "schema_version": 1,
+        "id": "ui.profiles",
+        "version": "0.1.0",
+        "kind": "Optional",
+        "depends_on": [
+          {
+            "module": "core.ui-shell",
+            "for_role": "Local",
+            "target_role": "Local",
+            "build_when": {
+              "platforms": [
+                "Windows",
+                "Macos",
+                "Linux"
+              ],
+              "roles": [],
+              "for_role": "Local"
+            },
+            "runtime_when": null
+          },
+          {
+            "module": "console.web",
+            "for_role": "Local",
+            "target_role": "Local",
+            "build_when": {
+              "platforms": [
+                "Web"
+              ],
+              "roles": [],
+              "for_role": "Local"
+            },
+            "runtime_when": null
+          }
+        ],
+        "conflicts_with": [],
+        "platforms": {
+          "host": [],
+          "controller": [],
+          "relay": [],
+          "agent": [],
+          "local": [
+            "Windows",
+            "Macos",
+            "Linux",
+            "Web"
+          ],
+          "server": []
+        },
+        "roles": [
+          "Local"
+        ],
+        "entitlement": null,
+        "sharing": "Shared",
+        "permissions": [],
+        "protocol": null,
+        "tombstone_extension_id": null,
+        "protocol_variants": [],
+        "commands": [],
+        "config_keys": [],
+        "actions": [],
+        "advertised_actions": {
+          "host": [],
+          "controller": []
+        },
+        "notice_kinds": [],
+        "shared_fields": [],
+        "provisional_declarations": [],
+        "read_only_semantics": null,
+        "advertise_priority": 0,
+        "session_modes": [],
+        "coalesce_key": null,
+        "role_code_paths": {
+          "host": [],
+          "controller": [],
+          "relay": [],
+          "agent": [],
+          "local": [],
+          "server": []
+        },
+        "policy_tags": [],
+        "default_enabled": false,
+        "settings_schema": null,
+        "settings_version": 0,
+        "data_version": 0,
+        "migration": null,
+        "data_retention": "KeepOnDisable",
+        "shared_data": [],
+        "assets": [],
+        "services": [],
+        "ui_surfaces": [],
+        "audit_events": [],
+        "lifecycle_hooks": [],
+        "max_datagram_rate_per_sec": null
+      }
+    },
+    {
+      "status": "candidate",
+      "tier": "free",
+      "github": 133,
+      "module": {
+        "schema_version": 1,
+        "id": "ui.keys",
+        "version": "0.1.0",
+        "kind": "Optional",
+        "depends_on": [
+          {
+            "module": "core.ui-shell",
+            "for_role": "Local",
+            "target_role": "Local",
+            "build_when": {
+              "platforms": [
+                "Windows",
+                "Macos",
+                "Linux"
+              ],
+              "roles": [],
+              "for_role": "Local"
+            },
+            "runtime_when": null
+          },
+          {
+            "module": "console.web",
+            "for_role": "Local",
+            "target_role": "Local",
+            "build_when": {
+              "platforms": [
+                "Web"
+              ],
+              "roles": [],
+              "for_role": "Local"
+            },
+            "runtime_when": null
+          }
+        ],
+        "conflicts_with": [],
+        "platforms": {
+          "host": [],
+          "controller": [],
+          "relay": [],
+          "agent": [],
+          "local": [
+            "Windows",
+            "Macos",
+            "Linux",
+            "Web"
+          ],
+          "server": []
+        },
+        "roles": [
+          "Local"
+        ],
+        "entitlement": null,
+        "sharing": "Shared",
+        "permissions": [],
+        "protocol": null,
+        "tombstone_extension_id": null,
+        "protocol_variants": [],
+        "commands": [],
+        "config_keys": [],
+        "actions": [],
+        "advertised_actions": {
+          "host": [],
+          "controller": []
+        },
+        "notice_kinds": [],
+        "shared_fields": [],
+        "provisional_declarations": [],
+        "read_only_semantics": null,
+        "advertise_priority": 0,
+        "session_modes": [],
+        "coalesce_key": null,
+        "role_code_paths": {
+          "host": [],
+          "controller": [],
+          "relay": [],
+          "agent": [],
+          "local": [],
+          "server": []
+        },
+        "policy_tags": [],
+        "default_enabled": false,
+        "settings_schema": null,
+        "settings_version": 0,
+        "data_version": 0,
+        "migration": null,
+        "data_retention": "KeepOnDisable",
+        "shared_data": [],
+        "assets": [],
+        "services": [],
+        "ui_surfaces": [],
+        "audit_events": [],
+        "lifecycle_hooks": [],
+        "max_datagram_rate_per_sec": null
+      }
+    },
+    {
+      "status": "candidate",
+      "tier": "free",
+      "github": 135,
+      "module": {
+        "schema_version": 1,
+        "id": "ui.tabs",
+        "version": "0.1.0",
+        "kind": "Optional",
+        "depends_on": [
+          {
+            "module": "core.ui-shell",
+            "for_role": "Local",
+            "target_role": "Local",
+            "build_when": {
+              "platforms": [
+                "Windows",
+                "Macos",
+                "Linux"
+              ],
+              "roles": [],
+              "for_role": "Local"
+            },
+            "runtime_when": null
+          },
+          {
+            "module": "console.web",
+            "for_role": "Local",
+            "target_role": "Local",
+            "build_when": {
+              "platforms": [
+                "Web"
+              ],
+              "roles": [],
+              "for_role": "Local"
+            },
+            "runtime_when": null
+          }
+        ],
+        "conflicts_with": [],
+        "platforms": {
+          "host": [],
+          "controller": [],
+          "relay": [],
+          "agent": [],
+          "local": [
+            "Windows",
+            "Macos",
+            "Linux",
+            "Web"
+          ],
+          "server": []
+        },
+        "roles": [
+          "Local"
+        ],
+        "entitlement": null,
+        "sharing": "Shared",
+        "permissions": [],
+        "protocol": null,
+        "tombstone_extension_id": null,
+        "protocol_variants": [],
+        "commands": [],
+        "config_keys": [],
+        "actions": [],
+        "advertised_actions": {
+          "host": [],
+          "controller": []
+        },
+        "notice_kinds": [],
+        "shared_fields": [],
+        "provisional_declarations": [],
+        "read_only_semantics": null,
+        "advertise_priority": 0,
+        "session_modes": [],
+        "coalesce_key": null,
+        "role_code_paths": {
+          "host": [],
+          "controller": [],
+          "relay": [],
+          "agent": [],
+          "local": [],
+          "server": []
+        },
+        "policy_tags": [],
+        "default_enabled": false,
+        "settings_schema": null,
+        "settings_version": 0,
+        "data_version": 0,
+        "migration": null,
+        "data_retention": "KeepOnDisable",
+        "shared_data": [],
+        "assets": [],
+        "services": [],
+        "ui_surfaces": [],
+        "audit_events": [],
+        "lifecycle_hooks": [],
+        "max_datagram_rate_per_sec": null
+      }
+    },
+    {
+      "status": "candidate",
+      "tier": "free",
+      "github": 136,
+      "module": {
+        "schema_version": 1,
+        "id": "ui.view-filter",
+        "version": "0.1.0",
+        "kind": "Optional",
+        "depends_on": [
+          {
+            "module": "core.ui-shell",
+            "for_role": "Local",
+            "target_role": "Local",
+            "build_when": {
+              "platforms": [
+                "Windows",
+                "Macos",
+                "Linux"
+              ],
+              "roles": [],
+              "for_role": "Local"
+            },
+            "runtime_when": null
+          },
+          {
+            "module": "console.web",
+            "for_role": "Local",
+            "target_role": "Local",
+            "build_when": {
+              "platforms": [
+                "Web"
+              ],
+              "roles": [],
+              "for_role": "Local"
+            },
+            "runtime_when": null
+          }
+        ],
+        "conflicts_with": [],
+        "platforms": {
+          "host": [],
+          "controller": [],
+          "relay": [],
+          "agent": [],
+          "local": [
+            "Windows",
+            "Macos",
+            "Linux",
+            "Web"
+          ],
+          "server": []
+        },
+        "roles": [
+          "Local"
+        ],
+        "entitlement": null,
+        "sharing": "Shared",
+        "permissions": [],
+        "protocol": null,
+        "tombstone_extension_id": null,
+        "protocol_variants": [],
+        "commands": [],
+        "config_keys": [],
+        "actions": [],
+        "advertised_actions": {
+          "host": [],
+          "controller": []
+        },
+        "notice_kinds": [],
+        "shared_fields": [],
+        "provisional_declarations": [],
+        "read_only_semantics": null,
+        "advertise_priority": 0,
+        "session_modes": [],
+        "coalesce_key": null,
+        "role_code_paths": {
+          "host": [],
+          "controller": [],
+          "relay": [],
+          "agent": [],
+          "local": [],
+          "server": []
+        },
+        "policy_tags": [],
+        "default_enabled": false,
+        "settings_schema": null,
+        "settings_version": 0,
+        "data_version": 0,
+        "migration": null,
+        "data_retention": "KeepOnDisable",
+        "shared_data": [],
+        "assets": [],
+        "services": [],
+        "ui_surfaces": [],
+        "audit_events": [],
+        "lifecycle_hooks": [],
+        "max_datagram_rate_per_sec": null
+      }
+    },
+    {
+      "status": "candidate",
+      "tier": "free",
+      "github": 140,
+      "module": {
+        "schema_version": 1,
+        "id": "ui.toolbar",
+        "version": "0.1.0",
+        "kind": "Optional",
+        "depends_on": [
+          {
+            "module": "core.ui-shell",
+            "for_role": "Local",
+            "target_role": "Local",
+            "build_when": {
+              "platforms": [
+                "Windows",
+                "Macos",
+                "Linux"
+              ],
+              "roles": [],
+              "for_role": "Local"
+            },
+            "runtime_when": null
+          },
+          {
+            "module": "console.web",
+            "for_role": "Local",
+            "target_role": "Local",
+            "build_when": {
+              "platforms": [
+                "Web"
+              ],
+              "roles": [],
+              "for_role": "Local"
+            },
+            "runtime_when": null
+          }
+        ],
+        "conflicts_with": [],
+        "platforms": {
+          "host": [],
+          "controller": [],
+          "relay": [],
+          "agent": [],
+          "local": [
+            "Windows",
+            "Macos",
+            "Linux",
+            "Web"
+          ],
+          "server": []
+        },
+        "roles": [
+          "Local"
+        ],
+        "entitlement": null,
+        "sharing": "Shared",
+        "permissions": [],
+        "protocol": null,
+        "tombstone_extension_id": null,
+        "protocol_variants": [],
+        "commands": [],
+        "config_keys": [],
+        "actions": [],
+        "advertised_actions": {
+          "host": [],
+          "controller": []
+        },
+        "notice_kinds": [],
+        "shared_fields": [],
+        "provisional_declarations": [],
+        "read_only_semantics": null,
+        "advertise_priority": 0,
+        "session_modes": [],
+        "coalesce_key": null,
+        "role_code_paths": {
+          "host": [],
+          "controller": [],
+          "relay": [],
+          "agent": [],
+          "local": [],
+          "server": []
+        },
+        "policy_tags": [],
+        "default_enabled": false,
+        "settings_schema": null,
+        "settings_version": 0,
+        "data_version": 0,
+        "migration": null,
+        "data_retention": "KeepOnDisable",
+        "shared_data": [],
+        "assets": [],
+        "services": [],
+        "ui_surfaces": [],
+        "audit_events": [],
+        "lifecycle_hooks": [],
+        "max_datagram_rate_per_sec": null
+      }
+    },
+    {
+      "status": "candidate",
+      "tier": "free",
+      "github": 143,
+      "module": {
+        "schema_version": 1,
+        "id": "ui.home",
+        "version": "0.1.0",
+        "kind": "Optional",
+        "depends_on": [
+          {
+            "module": "core.ui-shell",
+            "for_role": "Local",
+            "target_role": "Local",
+            "build_when": {
+              "platforms": [
+                "Windows",
+                "Macos",
+                "Linux"
+              ],
+              "roles": [],
+              "for_role": "Local"
+            },
+            "runtime_when": null
+          },
+          {
+            "module": "console.web",
+            "for_role": "Local",
+            "target_role": "Local",
+            "build_when": {
+              "platforms": [
+                "Web"
+              ],
+              "roles": [],
+              "for_role": "Local"
+            },
+            "runtime_when": null
+          }
+        ],
+        "conflicts_with": [],
+        "platforms": {
+          "host": [],
+          "controller": [],
+          "relay": [],
+          "agent": [],
+          "local": [
+            "Windows",
+            "Macos",
+            "Linux",
+            "Web"
+          ],
+          "server": []
+        },
+        "roles": [
+          "Local"
+        ],
+        "entitlement": null,
+        "sharing": "Shared",
+        "permissions": [],
+        "protocol": null,
+        "tombstone_extension_id": null,
+        "protocol_variants": [],
+        "commands": [],
+        "config_keys": [],
+        "actions": [],
+        "advertised_actions": {
+          "host": [],
+          "controller": []
+        },
+        "notice_kinds": [],
+        "shared_fields": [],
+        "provisional_declarations": [],
+        "read_only_semantics": null,
+        "advertise_priority": 0,
+        "session_modes": [],
+        "coalesce_key": null,
+        "role_code_paths": {
+          "host": [],
+          "controller": [],
+          "relay": [],
+          "agent": [],
+          "local": [],
+          "server": []
+        },
+        "policy_tags": [],
+        "default_enabled": false,
+        "settings_schema": null,
+        "settings_version": 0,
+        "data_version": 0,
+        "migration": null,
+        "data_retention": "KeepOnDisable",
+        "shared_data": [],
+        "assets": [],
+        "services": [],
+        "ui_surfaces": [],
+        "audit_events": [],
+        "lifecycle_hooks": [],
+        "max_datagram_rate_per_sec": null
+      }
+    },
+    {
+      "status": "candidate",
+      "tier": "free",
+      "github": 144,
+      "module": {
+        "schema_version": 1,
+        "id": "ui.modifier",
+        "version": "0.1.0",
+        "kind": "Optional",
+        "depends_on": [
+          {
+            "module": "core.ui-shell",
+            "for_role": "Local",
+            "target_role": "Local",
+            "build_when": {
+              "platforms": [
+                "Windows",
+                "Macos",
+                "Linux"
+              ],
+              "roles": [],
+              "for_role": "Local"
+            },
+            "runtime_when": null
+          },
+          {
+            "module": "console.web",
+            "for_role": "Local",
+            "target_role": "Local",
+            "build_when": {
+              "platforms": [
+                "Web"
+              ],
+              "roles": [],
+              "for_role": "Local"
+            },
+            "runtime_when": null
+          }
+        ],
+        "conflicts_with": [],
+        "platforms": {
+          "host": [],
+          "controller": [],
+          "relay": [],
+          "agent": [],
+          "local": [
+            "Windows",
+            "Macos",
+            "Linux",
+            "Web"
+          ],
+          "server": []
+        },
+        "roles": [
+          "Local"
+        ],
+        "entitlement": null,
+        "sharing": "Shared",
+        "permissions": [],
+        "protocol": null,
+        "tombstone_extension_id": null,
+        "protocol_variants": [],
+        "commands": [],
+        "config_keys": [],
+        "actions": [],
+        "advertised_actions": {
+          "host": [],
+          "controller": []
+        },
+        "notice_kinds": [],
+        "shared_fields": [],
+        "provisional_declarations": [],
+        "read_only_semantics": null,
+        "advertise_priority": 0,
+        "session_modes": [],
+        "coalesce_key": null,
+        "role_code_paths": {
+          "host": [],
+          "controller": [],
+          "relay": [],
+          "agent": [],
+          "local": [],
+          "server": []
+        },
+        "policy_tags": [],
+        "default_enabled": false,
+        "settings_schema": null,
+        "settings_version": 0,
+        "data_version": 0,
+        "migration": null,
+        "data_retention": "KeepOnDisable",
+        "shared_data": [],
+        "assets": [],
+        "services": [],
+        "ui_surfaces": [],
+        "audit_events": [],
+        "lifecycle_hooks": [],
+        "max_datagram_rate_per_sec": null
+      }
+    }
+  ]
+}
