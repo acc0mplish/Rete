@@ -1,0 +1,14 @@
+.rm-stage-evidence {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  padding: var(--klic-component-field-spacing-internal);
+  overflow-wrap: anywhere;
+  min-inline-size: 0;
+  font-variant-numeric: tabular-nums;
+  border-inline-start: 2px solid var(--klic-component-block-color-accent);
+}
+
+.rm-stage-evidence p {
+  margin: 0;
+}

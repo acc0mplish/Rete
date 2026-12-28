@@ -1,8 +1,11 @@
 import { useId, useState } from "react";
 import { OS_LABELS } from "./contracts.ts";
 import { PreflightTime } from "./PreflightVersions.tsx";
+import { RolloutStageEvidence, RolloutStageNotice } from "./RolloutStageEvidence.tsx";
+import { RolloutStageFilter } from "./RolloutStageFilter.tsx";
 import type { FollowupRow, RolloutFollowup } from "./rolloutFollowup.ts";
 import { rolloutProgress, type RolloutProgress } from "./rolloutProgress.ts";
+import { stageKey } from "./rolloutStageEvidence.ts";
 import "./rolloutRows.css";
 import "./rolloutFollowup.css";
 
@@ -37,6 +40,7 @@ function stageLabel(stage: number) {
 
 export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
   const heading = useId();
+  const [stageFilter, setStageFilter] = useState("");
   const [filter, setFilter] = useState<"all" | Outcome>("all");
   const [progressFilter, setProgressFilter] = useState<"all" | RolloutProgress>("all");
   const [query, setQuery] = useState("");
@@ -46,15 +50,16 @@ export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
   const matched: { row: FollowupRow; progress: RolloutProgress | null }[] = [];
   const stages = new Map<string, FollowupRow[]>();
   for (const row of result.rows) {
+    const key = stageKey(row);
     const progress = rolloutProgress(row);
     if (progress !== null) progressCounts[progress]++;
-    if ((filter === "all" || row.outcome === filter)
+    if ((stageFilter === "" || stageFilter === key)
+      && (filter === "all" || row.outcome === filter)
       && (filter !== "below" || progressFilter === "all" || progress === progressFilter)
       && row.id.toLowerCase().includes(search)) {
       matched.push({ row, progress });
     }
 
-    const key = JSON.stringify([row.os, row.arch, row.target, row.stage]);
     const stage = stages.get(key);
     if (stage) stage.push(row);
     else stages.set(key, [row]);
@@ -73,6 +78,7 @@ export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
     </p>
     <p>목표 미달 기기의 이전·이후 데스크톱 빌드 버전을 SemVer 우선순위로 비교하며 빌드 메타데이터는 제외합니다.</p>
     <p>목표 충족은 데스크톱 빌드 보고 기준입니다. 업데이트 성공이나 확대 승인을 뜻하지 않습니다.</p>
+    <RolloutStageNotice />
     {stages.size > 0 && <ul className="rm-rollout-rows__list" aria-label="최초 그룹과 단계별 결과">
       {Array.from(stages, ([key, rows]) => {
         const { os, arch, target, stage } = rows[0];
@@ -80,10 +86,15 @@ export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
           <p>{OS_LABELS[os]} · 보고 도구 {arch} · 목표 {target}</p>
           <p>{stageLabel(stage)} · 최초 {rows.length}대</p>
           <p>{outcomeCounts(rows)}</p>
+          <RolloutStageEvidence rows={rows} />
         </li>;
       })}
     </ul>}
     <div className="rm-rollout-rows__controls">
+      <RolloutStageFilter stages={stages} value={stageFilter} onChange={value => {
+        setStageFilter(value);
+        setLimit(PAGE_SIZE);
+      }} />
       <label>후속 결과
         <select data-testid="rollout-followup-filter" value={filter} onChange={event => {
           setFilter(event.currentTarget.value as "all" | Outcome);
