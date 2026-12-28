@@ -5,6 +5,8 @@ import type {
 } from "./contracts.ts";
 import { useLoad } from "./useLoad.ts";
 import { MemberTeamFilter, MemberTeamMembership } from "./MemberTeamFilter.tsx";
+import { MemberNameField } from "./MemberNameField.tsx";
+import { matchesMemberName, validMemberName } from "./memberName.ts";
 import "./onboarding.css";
 import "./memberScopes.css";
 
@@ -14,7 +16,7 @@ const PAGE_SIZE = 20;
 const INLINE_SITE_LIMIT = 3;
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
-type Filters = Pick<MemberScopeQuery, "role" | "siteId" | "member" | "team">;
+type Filters = Pick<MemberScopeQuery, "role" | "siteId" | "member" | "team" | "name">;
 type DeviceReaderTarget = { readonly device: string; readonly generation: number; readonly siteId: string };
 
 interface MemberScopesProps {
@@ -39,6 +41,8 @@ export async function readMemberScopes(
   cursors: readonly (string | null)[],
   signal: AbortSignal,
 ): Promise<InventoryResult<MemberScopePage>> {
+  const { name } = filters;
+  if (name !== undefined && !validMemberName(name)) return UNAVAILABLE;
   const target = deviceReaders?.target;
   const query = { ...filters, ...target, cursor: cursors.at(-1) ?? null };
   const result = await inventory.listMemberScopes?.(query, { scopeRevision: session.scopeRevision, signal });
@@ -59,7 +63,7 @@ export async function readMemberScopes(
   const total = matchingCount(page);
   const remaining = total - (cursors.length - 1) * PAGE_SIZE;
   if (page.scopeRevision !== session.scopeRevision || page.role !== filters.role ||
-      page.siteId !== query.siteId || page.member !== filters.member ||
+      page.siteId !== query.siteId || page.member !== filters.member || page.name !== name ||
       page.device !== target?.device || page.generation !== target?.generation ||
       (page.siteId !== null && !allowed.has(page.siteId)) ||
       !Number.isSafeInteger(counts.admin) || counts.admin < 0 ||
@@ -81,6 +85,7 @@ export async function readMemberScopes(
       ids.some(id => !teamIds.has(id)) ||
       (team === "~" ? ids.length !== 0 : team !== "*" && !ids.includes(team));
     return wrongTeam || item.role !== expectedRole || (filters.member !== null && item.id !== filters.member) ||
+      (name !== undefined && (typeof item.label !== "string" || !matchesMemberName(item.label, name))) ||
       (item.role === "admin" ? item.siteIds !== null : item.siteIds === null ||
         (target ? item.siteIds.length !== 1 || item.siteIds[0] !== target.siteId
           : item.siteIds.some(id => !allowed.has(id)) ||
@@ -124,6 +129,7 @@ export function MemberScopeRow({ item, principalId, sites, deviceScoped, teams }
 function MemberScopesList({ inventory, session, onAccessError, deviceReaders }: MemberScopesProps) {
   const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS);
   const [editing, setEditing] = useState(false);
+  const [invalidName, setInvalidName] = useState(false);
   const [{ filters, cursors, version }, setRequest] = useState({
     filters: EMPTY_FILTERS,
     cursors: [null] as readonly (string | null)[],
@@ -150,7 +156,18 @@ function MemberScopesList({ inventory, session, onAccessError, deviceReaders }: 
   function apply(next: Filters) {
     setDraft(next);
     setEditing(false);
+    setInvalidName(false);
     setRequest(current => ({ filters: next, cursors: [null], version: current.version + 1 }));
+  }
+
+  function submit() {
+    const { name, ...otherFilters } = draft;
+    const trimmed = name?.trim() ?? "";
+    if (trimmed && !validMemberName(trimmed)) {
+      setInvalidName(true);
+      return;
+    }
+    apply(trimmed ? { ...otherFilters, name: trimmed } : otherFilters);
   }
 
   function navigate(back: boolean) {
@@ -159,8 +176,8 @@ function MemberScopesList({ inventory, session, onAccessError, deviceReaders }: 
   }
 
   function toggleTeams() {
-    const { role, siteId, member } = filters;
-    apply(teamMode ? { role, siteId, member } : { role, siteId, member, team: "*" });
+    const { team, ...otherFilters } = filters;
+    apply(team === undefined ? { ...otherFilters, team: "*" } : otherFilters);
   }
 
   return (
@@ -180,13 +197,18 @@ function MemberScopesList({ inventory, session, onAccessError, deviceReaders }: 
         <p>팀 표시를 바꾸면 적용하지 않은 조건을 초기화합니다.</p>
         {teamMode && <p>사용자 팀은 구성원 분류입니다. 팀에 사업장 조회 범위를 부여할 수 없으며 기기 그룹과 별개입니다.</p>}
       </div>
-      <form className="onboarding-filters" onSubmit={event => { event.preventDefault(); apply(draft); }}>
+      <form className="onboarding-filters" onSubmit={event => { event.preventDefault(); submit(); }}>
         <label>
           내부 ID (완전 일치)
           <input type="search" data-testid="member-scopes-id" value={draft.member ?? ""}
             maxLength={64} pattern={"[A-Za-z0-9_\\-]{1,64}"}
             onChange={event => edit({ member: event.currentTarget.value || null })} />
         </label>
+        <MemberNameField value={draft.name ?? ""} onChange={name => {
+          setInvalidName(false);
+          edit({ name });
+        }} />
+        {invalidName && <p role="alert">표시 이름은 80자 이내로 입력하고 제어 문자나 잘못된 문자를 제거해 주세요.</p>}
         <label>
           역할
           <select data-testid="member-scopes-role" value={draft.role ?? ""} onChange={event => {
@@ -232,7 +254,8 @@ function MemberScopesList({ inventory, session, onAccessError, deviceReaders }: 
       ) : (
         <div role="status">
           {editing ? <p>변경한 조건을 적용해 주세요.</p> : page ? <>
-            <p>{teamMode ? "팀·사업장·내부 ID 조건 기준" : "사업장과 내부 ID 조건 기준"} · 관리자 {page.counts.admin}명 · 조회자 {page.counts.viewer}명</p>
+            <p>{page.name !== undefined ? (teamMode ? "팀·사업장·내부 ID·표시 이름 조건 기준" : "사업장·내부 ID·표시 이름 조건 기준")
+              : teamMode ? "팀·사업장·내부 ID 조건 기준" : "사업장과 내부 ID 조건 기준"} · 관리자 {page.counts.admin}명 · 조회자 {page.counts.viewer}명</p>
             <p>{page.role === null ? "전체 역할" : ROLE_LABELS[page.role]} {matchingCount(page)}명{matchingCount(page) === 0
               ? " · 조건에 맞는 구성원이 없습니다."
               : ` · ${cursors.length}페이지`}</p>
@@ -262,6 +285,8 @@ export function MemberScopes(props: MemberScopesProps) {
   const { inventory, session, deviceReaders } = props;
   if (session.principal.role !== "admin" || !session.permissions.organization || !inventory.listMemberScopes) return null;
   const title = deviceReaders ? "이 기기의 조직 열람 범위" : "구성원 사업장 조회 범위";
+  const target = deviceReaders?.target;
+  const targetKey = target ? JSON.stringify([target.device, target.generation, target.siteId]) : "organization";
 
   return (
     <section className="org-card onboarding-queue member-scopes" aria-label={title}>
@@ -270,7 +295,7 @@ export function MemberScopes(props: MemberScopesProps) {
         {title}
       </button>
       <div id={id} hidden={!open}>
-        {open && <MemberScopesList {...props} />}
+        {open && <MemberScopesList key={targetKey} {...props} />}
       </div>
     </section>
   );

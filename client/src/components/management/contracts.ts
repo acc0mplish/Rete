@@ -1396,6 +1396,7 @@ export interface MemberScopeQuery {
   readonly device?: string;
   readonly generation?: number;
   readonly team?: string;
+  readonly name?: string;
 }
 
 export type MemberScopeItem = {

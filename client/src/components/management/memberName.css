@@ -1,0 +1,15 @@
+.rm-member-name {
+  display: grid;
+  min-width: 0;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.rm-member-name input[type="search"] {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.rm-member-name small {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}

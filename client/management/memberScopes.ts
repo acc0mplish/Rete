@@ -1,4 +1,5 @@
 import type { MemberScopeItem, MemberScopePage, MemberScopeQuery } from "../src/components/management/contracts.ts";
+import { matchesMemberName, validMemberName } from "../src/components/management/memberName.ts";
 import { exactRecord, validCount } from "./groupHealth.ts";
 
 const PAGE_SIZE = 20;
@@ -34,9 +35,10 @@ function validTeamTarget({ team }: MemberScopeQuery): boolean {
 }
 
 export function memberScopesPath(query: MemberScopeQuery): string | null {
-  const { role, siteId, member, cursor, device, generation, team } = query;
+  const { role, siteId, member, cursor, device, generation, team, name } = query;
   if ((role !== null && !ROLES.includes(role)) || (siteId !== null && !nonblank(siteId)) ||
       (member !== null && !validId(member)) || (cursor !== null && !nonblank(cursor)) ||
+      (name !== undefined && !validMemberName(name)) ||
       !validDeviceTarget(query) || !validTeamTarget(query)) return null;
 
   const params = new URLSearchParams();
@@ -47,6 +49,7 @@ export function memberScopesPath(query: MemberScopeQuery): string | null {
   if (device !== undefined) params.set("device", device);
   if (generation !== undefined) params.set("generation", String(generation));
   if (team !== undefined) params.set("team", team);
+  if (name !== undefined) params.set("name", name);
   return params.size ? "/member-scopes?" + params : "/member-scopes";
 }
 
@@ -83,6 +86,7 @@ function validItem(
   if (catalog !== undefined && !validMembership(value.teamIds, query.team!, catalog)) return false;
   const { id, label, role, siteIds } = value;
   if (!validId(id) || !nonblank(label) || (query.member !== null && id !== query.member) ||
+      (query.name !== undefined && !matchesMemberName(label, query.name)) ||
       (query.role !== null && role !== query.role)) return false;
   if (role === "admin") return siteIds === null;
   if (role !== "viewer" || !Array.isArray(siteIds)) return false;
@@ -105,11 +109,14 @@ function validPageSize(total: number, size: number, nextCursor: unknown, cursor:
 }
 
 export function validMemberScopePage(value: unknown, query: MemberScopeQuery): value is MemberScopePage {
-  if (!validDeviceTarget(query) || !validTeamTarget(query)) return false;
+  const { name } = query;
+  if (!validDeviceTarget(query) || !validTeamTarget(query) ||
+      (name !== undefined && !validMemberName(name))) return false;
   const fields = query.device !== undefined
     ? (query.team !== undefined ? DEVICE_TEAM_PAGE_FIELDS : DEVICE_PAGE_FIELDS)
     : (query.team !== undefined ? TEAM_PAGE_FIELDS : PAGE_FIELDS);
-  if (!exactRecord(value, fields)) return false;
+  if (!exactRecord(value, name === undefined ? fields : [...fields, "name"])) return false;
+  if (name !== undefined && value.name !== name) return false;
   if (query.device !== undefined &&
       (value.device !== query.device || value.generation !== query.generation)) return false;
   let catalog: ReadonlySet<string> | undefined;

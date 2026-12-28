@@ -5,7 +5,7 @@ import { fail, isDeviceId } from './validation.mjs'
 
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
-const queryKeys = new Set(['role', 'site', 'member', 'cursor', 'device', 'generation', 'team'])
+const queryKeys = new Set(['role', 'site', 'member', 'cursor', 'device', 'generation', 'team', 'name'])
 const expired = () => fail(400, 'cursor-expired')
 
 function parseQuery(params, teamIds) {
@@ -16,6 +16,7 @@ function parseQuery(params, teamIds) {
   }
   const role = query.get('role') ?? null
   const member = query.get('member') ?? null
+  const name = query.get('name') ?? null
   const siteId = query.get('site') ?? null
   const device = query.get('device') ?? null
   const team = query.get('team') ?? null
@@ -23,6 +24,9 @@ function parseQuery(params, teamIds) {
   const generation = rawGeneration === null ? null : Number(rawGeneration)
   if ((role !== null && role !== 'admin' && role !== 'viewer') ||
       (member !== null && !validId(member))) fail(400, 'invalid-query')
+  if (name !== null && (name.length > 80 || name.trim() !== name || /[\p{Cc}\p{Cs}\uFFFD]/u.test(name))) {
+    fail(400, 'invalid-query')
+  }
   if ((device === null) !== (generation === null) ||
       (device !== null && (siteId === null || !isDeviceId(device) ||
         !Number.isSafeInteger(generation) || generation < 1 || String(generation) !== rawGeneration))) {
@@ -31,7 +35,7 @@ function parseQuery(params, teamIds) {
   if (team !== null && team !== '*' && team !== '~' && !teamIds.has(team)) {
     fail(400, 'invalid-query')
   }
-  return { role, siteId, member, cursor: query.get('cursor') ?? null, device, generation, team }
+  return { role, siteId, member, cursor: query.get('cursor') ?? null, device, generation, team, name }
 }
 
 export function reconcileMemberScopes(db) {
@@ -75,7 +79,7 @@ export function createMemberScopes({ db, organizationId, members, memberTeams, s
   return (principal, params) => {
     const access = scope(principal)
     if (!access.admin) fail(403, 'forbidden')
-    const { role, siteId, member, cursor, device, generation, team } = parseQuery(params, teamIds)
+    const { role, siteId, member, cursor, device, generation, team, name } = parseQuery(params, teamIds)
     if (siteId !== null && !access.allowed.has(siteId)) fail(404, 'not-found')
 
     return transact(() => {
@@ -88,8 +92,10 @@ export function createMemberScopes({ db, organizationId, members, memberTeams, s
       const actor = actorHash(access.configured)
       const counts = { admin: 0, viewer: 0 }
       const candidates = team === null ? ordered : withTeams
+      const normalizedName = name === null ? null : name.normalize('NFC').toLowerCase()
       const matching = candidates.filter(item =>
         (member === null || item.id === member) &&
+        (normalizedName === null || item.label.normalize('NFC').toLowerCase().includes(normalizedName)) &&
         (siteId === null || item.siteIds === null || item.siteIds.includes(siteId)) &&
         (team === null || team === '*' || (team === '~' ? item.teamIds.length === 0 : item.teamIds.includes(team))))
       const selected = matching.filter(item => {
@@ -100,6 +106,7 @@ export function createMemberScopes({ db, organizationId, members, memberTeams, s
         organizationId, actor, access.revision, role, siteId, member, matching,
         ...(saved ? [device, generation, saved.binding] : []),
         ...(team === null ? [] : [team, catalog]),
+        ...(name === null ? [] : [name]),
       ])).digest('hex')
       if (previous && previous.binding !== binding) expired()
 
@@ -120,6 +127,7 @@ export function createMemberScopes({ db, organizationId, members, memberTeams, s
         scopeRevision: access.revision, role, siteId, member, counts, items, nextCursor,
         ...(saved ? { device, generation } : {}),
         ...(team === null ? {} : { team, teams: catalog.map(entry => ({ ...entry })) }),
+        ...(name === null ? {} : { name }),
       }
     })
   }
