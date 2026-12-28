@@ -1,0 +1,11 @@
+# PRD-191 · 일괄 확인의 사업장 수집 장애와 개별 미보고 분리
+
+#71 #72 #59. 등록 세대가 확인된 일괄 보고 결과에서 원작업 상태와 현재 보고 상태를 독립적으로 좁힌다. 사업장 수집 장애를 기기 자체 장애나 재실행 근거로 보지 않는다. 현재 권한·점유·보고 경로, 개인 모드와 기존 자동화 조건 유지. 알림 전송이나 원격 명령은 추가하지 않는다.
+
+- W1 client/src/components/management/followUpStatus.ts 단독. export type CurrentStatus = BatchDeviceDetail["status"]; export type StatusFilter = CurrentStatus | "all"; export const statusLabels 기존 REPORT_STATE_LABELS 및 suspended 보고 정지, outage 수집 장애. export function followUpCounts(page:BatchWatchPage):ReadonlyMap<CurrentStatus,number>|null. 전체 7종 0 포함. followUp과 asOf 필수. 길이·순서·ID 중복·알 수 없는 상태 불일치 시 null. export function statusAdvice(status:CurrentStatus):string. outage는 사업장 수집 장애 확인 우선·개별 기기 장애 단정 금지, suspended 정지 확인, pending 기준 시각, 지연/최초/장기 미보고는 개별 보고 점검·접속 불가 단정 금지, normal은 수신 근거 한계.
+- W2 client/src/components/management/BatchFollowUp.tsx 및 integration/management/README.md. W1 라벨과 statusAdvice 재사용, 기존 요약과 행 정보 유지, 행에 data-testid batch-current-advice로 현재 상태 안내 추가. export function CurrentStatusFilter({counts,value,onChange}) props counts:ReadonlyMap<CurrentStatus,number>, value:StatusFilter, onChange:(value:StatusFilter)=>void. 기존 KLIC label/select 패턴, 현재 보고 상태 레이블, data-testid batch-current-status, 전체 all과 각 7종 원래 코드 옵션에 필터 전 전체 대수. 수집 장애·정지 시 마지막 수신은 과거 기록임을 안내. 운영 지침과 한계 문서화.
+- W3 client/src/components/management/BatchWatch.tsx 단독. W1 W2 연결. followUp 있는 모든 화면에서만 CurrentStatusFilter 표시. 잘못된 followUpCounts 입력이면 결과 대신 경고. 기존 상태·검색·후속 점검과 교집합, 전체 요약 유지. page별 로컬 선택, 새 응답·모드 전환·초기화 시 all. 변경 시 changeFilter(filters)로 상세 닫기 및 기존 선택·재확인·재요청 계획 폐기, 무요청. 현재 outage인 행에 기존 watchAdvice 대신 사업장 수집 경로 점검 우선 안내. 기존 확인 결과 미확인 보호 유지.
+- W4 client/tests/management/followUpStatus.test.ts 단독. W1 전체 상태, 정상·이상·누락·중복·순서·잘못된 상태 거부, 안내 확인. 실제 canRecheck 수집 장애·정지·보류 제외와 기존 허용 사례 대조.
+- W5 client/tests/management/followUpStatusView.test.ts 단독. Vite SSR 실제 BatchWatchResults와 CurrentStatusFilter, 정상/수집 장애/개별 미보고·0건 분모·상태 안내·후속 없는 기존 응답 비노출 및 모순 경고를 검증. 기존 시험 패턴 활용.
+- W6 integration/management/batch-retry.test.mjs 단독. 기존 fixture로 후속 조회 뒤 사업장 수집 장애 활성화, 기존 재확인 요청의 무변경 거부, 후속 재조회 outage 및 기존 순번 보존, 해제 후 새 보고 수락 시 이전 요청을 재사용할 수 없음을 시험한다. 제품 변경 없음.
+- 메인 합성 OIDC·Chrome 320px 사업장별 장애 및 최초 미보고 교집합, 선택 해제·무요청 및 서버 재판정 검증.

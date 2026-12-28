@@ -204,6 +204,35 @@ for (const [label, change] of [
   })
 }
 
+test('site outage rejects a prior retry, preserves report evidence, and a new report keeps the retry stale', t => {
+  const f = fixture(t)
+  const body = f.request([second])
+  assert.deepEqual(body.targets.map(({ state, status, lastSequence }) => [state, status, lastSequence]), [
+    ['expired', 'delayed', 2],
+  ])
+
+  f.time(expiry + 1)
+  f.inspect.exec("UPDATE site_review_outage SET active = 1 WHERE site = 's1'")
+  rejectsWithoutWrites(f, () => f.retry(body), stale)
+
+  const duringOutage = f.registry.watchBatch(admin, f.parentId, false, true)
+  assert.equal(duringOutage.asOf, iso(expiry + 1))
+  assert.equal(duringOutage.snapshotHash, f.evidence.snapshotHash)
+  assert.deepEqual(duringOutage.items, f.evidence.items)
+  assert.deepEqual(duringOutage.followUp, f.evidence.followUp.map(item => ({ ...item, status: 'outage' })))
+
+  f.time(expiry + 2)
+  f.inspect.exec("UPDATE site_review_outage SET active = 0 WHERE site = 's1'")
+  f.report(second, 3)
+  rejectsWithoutWrites(f, () => f.retry(body), stale)
+
+  const recovered = f.registry.watchBatch(admin, f.parentId, false, true)
+  assert.deepEqual(recovered.items, f.evidence.items)
+  assert.deepEqual(recovered.followUp.find(item => item.id === second.id), {
+    id: second.id, status: 'normal', lastReportAt: iso(expiry + 2), lastSequence: 3,
+  })
+})
+
 test('retry rejects current status substituted for status at read time', t => {
   const f = fixture(t)
   const body = f.request([second])

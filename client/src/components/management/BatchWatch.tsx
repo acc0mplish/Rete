@@ -11,7 +11,8 @@ import { attemptEvidence, type AttemptKind } from "./attemptEvidence.ts";
 import { attemptLabels } from "./attemptLabels.ts";
 import { BatchBuildRow, BatchBuildSummary } from "./BatchBuilds.tsx";
 import { BatchVersionRow, BatchVersionSummary } from "./BatchVersions.tsx";
-import { BatchFollowUpRow, BatchFollowUpSummary } from "./BatchFollowUp.tsx";
+import { BatchFollowUpRow, BatchFollowUpSummary, CurrentStatusFilter } from "./BatchFollowUp.tsx";
+import { followUpCounts, type StatusFilter } from "./followUpStatus.ts";
 import { RecheckBar, RecheckChoice } from "./BatchRecheck.tsx";
 import { RetryLinks, type RetryLinkDirection } from "./RetryLinks.tsx";
 import { RetryNotice } from "./RetryNotice.tsx";
@@ -403,6 +404,9 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
   } | null>(null);
   const currentAttemptFilter = attemptFilter?.page === page ? attemptFilter : null;
   if (attemptFilter && !currentAttemptFilter) setAttemptFilter(null);
+  const [statusSelection, setStatusSelection] = useState<{ page: BatchWatchPage; value: StatusFilter } | null>(null);
+  if (statusSelection && statusSelection.page !== page) setStatusSelection(null);
+  const currentStatus = statusSelection?.page === page ? statusSelection.value : "all";
   const kind = currentAttemptFilter?.kind ?? "all";
   const generation = currentAttemptFilter?.generation ?? null;
   function changeFilter(next: WatchFilters) {
@@ -413,6 +417,8 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
   const attentionDescriptionId = useId();
   const evidence = page.attempts === undefined ? undefined : attemptEvidence(page);
   if (evidence === null) return <p role="alert">설치본 시도 기록이 일치하지 않아 결과를 표시할 수 없습니다.</p>;
+  const currentCounts = page.followUp === undefined ? undefined : followUpCounts(page);
+  if (currentCounts === null) return <p role="alert">현재 보고 상태 기록이 일치하지 않아 결과를 표시할 수 없습니다.</p>;
 
   const counts = new Map<BatchWatchItem["state"], number>();
   for (const { state } of page.items) counts.set(state, (counts.get(state) ?? 0) + 1);
@@ -423,7 +429,9 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
   const selection = followUp && !builds && !versions ? recheck : undefined;
   const buildsByDevice = new Map(builds?.map(({ id, build }) => [id, build]));
   const versionsByDevice = new Map(versions?.map(row => [row.id, row]));
-  const matchingItems = filterWatchItems(page.items, filters.state, filters.query, filters.attentionOnly, followUpByDevice);
+  const triagedItems = filterWatchItems(page.items, filters.state, filters.query, filters.attentionOnly, followUpByDevice);
+  const matchingItems = currentStatus === "all" ? triagedItems :
+    triagedItems.filter(item => followUpByDevice.get(item.id)?.status === currentStatus);
   const items = evidence ? matchingItems.filter(item =>
     (kind === "all" || evidence.get(item.id) === kind) && (generation === null || item.generation === generation)
   ) : matchingItems;
@@ -449,6 +457,10 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
         {states.map(state => <option key={state} value={state}>{labels[state]}</option>)}
       </select>
     </label>
+    {currentCounts && <CurrentStatusFilter counts={currentCounts} value={currentStatus} onChange={value => {
+      setStatusSelection({ page, value });
+      changeFilter(filters);
+    }} />}
     <label>기기 ID 또는 개별 확인 작업 ID
       <input type="search" data-testid="batch-watch-search" value={filters.query}
         autoComplete="off" autoCapitalize="off" spellCheck={false}
@@ -470,6 +482,7 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
       }} />}
     <button type="button" data-testid="batch-watch-clear" onClick={() => {
       setAttemptFilter(null);
+      setStatusSelection(null);
       changeFilter(emptyFilters);
     }}>필터 초기화</button>
     <p role="status">
@@ -498,6 +511,7 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
             <dt>{followUp ? "원작업 상태" : "상태"}</dt><dd>{labels[item.state]}</dd>
             <dt>안내</dt><dd>{rowEvidence === "checking"
               ? "결과 미확인. 반복 실행을 피하고 현장 저널과 예정 순번을 대조하세요."
+              : followUpRow?.status === "outage" ? "재확인 전에 사업장 수집 경로를 점검하세요."
               : watchAdvice(item.state)}</dd>
             <dt>종료 시각</dt><dd>{item.finishedAt === null ? "—" : watchTime(item.finishedAt)}</dd>
             <dt>수신 순번</dt><dd>{item.sequence ?? "—"}</dd>
