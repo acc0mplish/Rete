@@ -105,6 +105,7 @@ export interface ScopeOptions {
 
 export interface ManagementSession {
   readonly assetBatchSupported?: true;
+  readonly assetBatchFirstReceiptSupported?: true;
   readonly queueEscalationSupported?: true;
   readonly teamBookSupported?: true;
   readonly batchWatchSupported?: true;
@@ -1493,6 +1494,7 @@ export type AssetRecord =
     readonly collectionOutage: boolean;
     readonly event: "registered" | "baseline" | "moved" | "replaced" | "reactivated";
     readonly recordedAt: string;
+    readonly firstReceipt?: DeviceRecord["firstReceipt"];
   }
   | {
     readonly kind: "retired";
@@ -1535,6 +1537,7 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   }): Promise<InventoryResult<AssetLookup>>;
   getAssetBatch?(ids: readonly string[], request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
+    readonly includeFirstReceipt?: true;
   }): Promise<InventoryResult<AssetBatch>>;
   listMemberScopes?(query: MemberScopeQuery, request: {
     readonly scopeRevision: ScopeRevision;

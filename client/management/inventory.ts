@@ -298,7 +298,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     if (!validAssetLookup(result.data, id)) return { ok: false, error: UNAVAILABLE };
     return checkRevision({ ok: true, data: result.data }, scopeRevision);
   },
-  async getAssetBatch(ids, { signal, scopeRevision }) {
+  async getAssetBatch(ids, { signal, scopeRevision, includeFirstReceipt }) {
     signal?.throwIfAborted();
     if (!Array.isArray(ids) || ids.length < 1 || ids.length > 20) {
       return { ok: false, error: { status: 400, code: "invalid-query" } };
@@ -313,10 +313,10 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     }
     const params = new URLSearchParams();
     for (const id of requestedIds) params.append("device", id);
-    const result = await get<unknown>("/asset-batch?" + params, signal, scopeRevision, true);
+    const result = await get<unknown>("/asset-batch?" + params, signal, scopeRevision, true, { includeFirstReceipt });
     if (!result.ok) return result;
     signal?.throwIfAborted();
-    if (!validAssetBatch(result.data, requestedIds)) return { ok: false, error: UNAVAILABLE };
+    if (!validAssetBatch(result.data, requestedIds, includeFirstReceipt)) return { ok: false, error: UNAVAILABLE };
     return checkRevision({ ok: true, data: result.data }, scopeRevision);
   },
   ...batchWatchMethods(API, REQUEST_OPTIONS),

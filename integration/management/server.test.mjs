@@ -3913,11 +3913,13 @@ test('asset lookup HTTPS GET requires a current human administrator and commits 
   }
 });
 
-test('asset batch HTTPS requires a current human administrator and validates only the batch query', async t => {
+test('asset batch HTTPS requires a current human administrator and validates the query and first receipt header', async t => {
   const { config, browserPort } = await serverFixture(t);
   const viewer = config.members[0];
   const admin = { ...viewer, role: 'admin' };
   const route = API + '/asset-batch';
+  const firstReceiptHeader = 'X-Rete-First-Receipt';
+  const firstReceiptHeaders = { [firstReceiptHeader]: '1' };
   const scopeRevision = 'fixture-scope';
   const asOf = '2026-12-28T00:00:00.000Z';
   const sessions = new Map([
@@ -3956,6 +3958,12 @@ test('asset batch HTTPS requires a current human administrator and validates onl
   }
   expectError(await send({ method: 'POST' }), 404, 'not-found');
   expectError(await send({ path: route }), 400, 'invalid-query');
+  expectError(await send({ path: route, headers: firstReceiptHeaders }), 400, 'invalid-query');
+  expectError(await send({ cookie: 'test=viewer', revision: 'viewer-scope', headers: firstReceiptHeaders }),
+    403, 'forbidden');
+  for (const value of ['', '0', '1, 1', ['1', '1']]) {
+    expectError(await send({ headers: { [firstReceiptHeader]: value } }), 400, 'invalid-query');
+  }
   const devices = Array.from({ length: 20 }, (_, i) => ['device', `fixture-${i}`]).reverse();
   for (const query of [
     '', 'device=', 'device=pc1&device=pc1', 'device=pc1&expected=1', 'device=pc%2F1', 'device=pc1%0A',
@@ -3977,16 +3985,21 @@ test('asset batch HTTPS requires a current human administrator and validates onl
     scopeRevision, asOf, items: [{ id: ids[0], record: null }, { id: ids[1], record }],
   });
   assert.deepEqual(assetBatch.mock.calls[0].arguments, [admin, params]);
+  const optedIn = await send({ path: `${route}?${params}`, headers: firstReceiptHeaders });
+  assert.equal(optedIn.status, 200);
+  assert.deepEqual(JSON.parse(optedIn.body), JSON.parse(response.body));
+  assert.deepEqual(assetBatch.mock.calls[1].arguments, [admin, params, true]);
 
   const max = await send({ path: `${route}?${new URLSearchParams(devices)}` });
   assert.equal(max.status, 200);
   assert.deepEqual(JSON.parse(max.body).items, devices.map(([, id]) => ({ id, record: null })));
   assetBatch.mock.mockImplementationOnce(() => { throw new Error('fixture audit failure'); });
-  expectError(await send(), 503, 'unavailable');
+  expectError(await send({ headers: firstReceiptHeaders }), 503, 'unavailable');
 
-  const single = await send({ path: API + '/asset-lookup?device=Asset_1' });
+  const single = await send({ path: API + '/asset-lookup?device=Asset_1', headers: firstReceiptHeaders });
   assert.equal(single.status, 200);
   assert.deepEqual(JSON.parse(single.body), { scopeRevision, asOf, id: 'Asset_1', record });
+  assert.deepEqual(assetLookup.mock.calls[0].arguments, [admin, new URLSearchParams('device=Asset_1')]);
   for (const [cookie, member] of [['test=admin', admin], ['test=viewer', viewer]]) {
     const session = await send({ path: API + '/me', cookie });
     assert.equal(session.status, 200);

@@ -6,6 +6,7 @@ import type { GenerationFilter } from "./assetBatchInput.ts";
 import { assetBatchLabels } from "./assetBatchLabels.ts";
 import { AssetEvidence } from "./AssetEvidence.tsx";
 import { AssetEvidenceFilters } from "./AssetEvidenceFilters.tsx";
+import { AssetFirstReceipt, receiptKind, type ReceiptKind } from "./AssetFirstReceipt.tsx";
 import { matchesAssetEvidence } from "./assetEvidence.ts";
 import type { EventOption, ReportOption } from "./assetEvidence.ts";
 import "./assetBatch.css";
@@ -42,6 +43,8 @@ function BatchResults({ rows, asOf, session }: {
   const [event, setEvent] = useState<EventOption>("all");
   const [report, setReport] = useState<ReportOption>("all");
   const [generation, setGeneration] = useState<GenerationFilter>("all");
+  const [receipt, setReceipt] = useState<ReceiptKind | "all">("all");
+  const supportsFirstReceipt = session.assetBatchFirstReceiptSupported === true;
   const counts = { planned: 0, active: 0, retired: 0, missing: 0 };
   let mismatches = 0;
   const results = rows.map(row => {
@@ -52,7 +55,8 @@ function BatchResults({ rows, asOf, session }: {
     return { ...row, status, comparison };
   });
   const shown = results.filter(({ record, expected }) =>
-    matchesAssetEvidence(record, asOf, event, report) && matchesGeneration(record, expected, generation));
+    matchesAssetEvidence(record, asOf, event, report) && matchesGeneration(record, expected, generation) &&
+    (!supportsFirstReceipt || receipt === "all" || receiptKind(record) === receipt));
 
   return (
     <>
@@ -64,6 +68,7 @@ function BatchResults({ rows, asOf, session }: {
       </p>
       <AssetEvidenceFilters event={event} report={report} onEvent={setEvent} onReport={setReport}
         generation={generation} onGeneration={setGeneration}
+        {...(supportsFirstReceipt ? { receipt, onReceipt: setReceipt } : {})}
         total={results.length} shown={shown.length} />
       {shown.length > 0 && <ul className="onboarding-list">
         {shown.map(({ id, expected, record, status, comparison }) => (
@@ -80,6 +85,7 @@ function BatchResults({ rows, asOf, session }: {
                   ? "등록 세대가 기대보다 높음" : "등록 세대가 기대보다 낮음"}</dd>
               </>}
               <AssetEvidence record={record} asOf={asOf} />
+              {supportsFirstReceipt && record?.kind === "active" && <AssetFirstReceipt record={record} />}
             </dl>
             {record?.kind === "active" && <>
               {record.suspended && <p className="org-notice org-notice--warn">보고 정지</p>}
@@ -127,6 +133,7 @@ function AssetBatchForm({ inventory, session, onAccessError }: AssetBatchProps) 
     try {
       result = await inventory.getAssetBatch?.(parsed.rows.map(row => row.id), {
         scopeRevision: session.scopeRevision, signal: controller.signal,
+        ...(session.assetBatchFirstReceiptSupported === true ? { includeFirstReceipt: true } : {}),
       });
     } catch {
       result = undefined;

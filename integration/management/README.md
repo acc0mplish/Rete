@@ -258,6 +258,12 @@ node integration/management/report.mjs "$TEST_DIR/report.json" --once
 
 합성 시험은 사전 설정된 100대 중 95대의 보고 수락과 나머지 5대의 대기를 대조한다. 실제 100대 배포, 서명 부트스트랩, 30분 내 등록 성능, 원격 실행 권한은 검증 범위 밖이다.
 
+#### 설치본 일괄 조회의 첫 수신 (PRD-196)
+
+콘솔은 관리자 `GET /api/management/me` 응답에 `assetBatchFirstReceiptSupported: true`가 있을 때만 `GET /api/management/asset-batch`에 `X-Rete-First-Receipt: 1`을 한 번 보낸다. 빈 값, 다른 값, 중복 헤더는 `400 invalid-query`다. 기존 관리자 권한, 범위 개정 확인, 조회 감사가 적용된다.
+
+요청 시 `items[].record`의 활성 등록에만 `firstReceipt`가 포함된다. 값은 현재 결속의 `{generation, sequence, receivedAt}` 또는 근거가 없을 때 `null`이다. 첫 수신 시각이 최근 수신 시각보다 늦어도 결과는 요청한 기기 ID 순서로 반환된다. 헤더를 생략하면 기존 응답 형식을 사용한다.
+
 ### 3.3 IdP 설정 (시험용 W6)
 
 ```json

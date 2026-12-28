@@ -476,6 +476,11 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     if (path === ASSET_BATCH && req.method === 'GET') {
       const member = authorizedMember(auth, registry, req, true);
       if (hasBody(req) || !validAssetBatchQuery(params)) return rejectRequest(res, 400, 'invalid-query');
+      const firstReceipt = req.headersDistinct['x-rete-first-receipt'];
+      if (firstReceipt !== undefined) {
+        if (firstReceipt.length !== 1 || firstReceipt[0] !== '1') return fail(res, 400, 'invalid-query');
+        return json(res, 200, registry.assetBatch(member, params, true));
+      }
       return json(res, 200, registry.assetBatch(member, params));
     }
     if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');

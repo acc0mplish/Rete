@@ -1,0 +1,12 @@
+# PRD-196 · 일괄 설치본 대조에서 첫 보고 확인
+
+#58 #59 #71. 현재 결속의 첫 보고를 설치본별 추가 조회 없이 한 번에 확인한다. 등록 세대·사건·보고 필터와 교집합으로 좁힌다. 조회한 최대 20건만 분모로 표시한다. 운영 배포·등록 성공률이나 원격 권한 판정은 하지 않는다.
+
+- 관리자 GET asset-batch의 선택 헤더 X-Rete-First-Receipt: 1. 서버 /me의 assetBatchFirstReceiptSupported:true 지원 시에만 콘솔에서 요청. 요청했다면 active record에만 firstReceipt 필수, PRD-195와 같은 {generation,sequence,receivedAt} 또는 null. 권한·감사·순서·기존 단건과 미요청 형식 유지. 첫 기록 시각이 최근 수신보다 늦을 수 있으므로 순서를 바꾸지 않는다.
+- W1 integration/management/registry.mjs, registry/asset-lookup.mjs, asset-batch.test.mjs. 기존 firstReceipt 인스턴스를 createAssetLookup에 주입. 기존 assetBatch(member,params,includeFirstReceipt=false) 세 번째 true일 때 같은 트랜잭션 안에서 active만 firstReceipt.read(saved). /me 플래그는 assetBatchSupported와 같은 조건. 기존 회귀 보존, 혼합 유형·미보고·첫 보고 유지·권한·기록 손상 시 일괄 차단과 감사 롤백 시험.
+- W2 integration/management/server.mjs, server.test.mjs, README.md 단독. 기존 관리자/쿼리 검사 및 인수 유지, 위 헤더 지정 시만 3번째 true. 중복·잘못된 값 400 invalid-query. HTTP 회귀와 운영 설명.
+- W3 client/src/components/management/contracts.ts, client/management/{inventory.ts,assetLookup.ts} 단독. ManagementSession.assetBatchFirstReceiptSupported?:true, AssetRecord의 active에만 firstReceipt?: DeviceRecord["firstReceipt"], getAssetBatch 두 번째 인수 includeFirstReceipt?:true. 기존 get 헤더 재사용. validAssetBatch 세 번째 선택 인자로 요청 여부. 요청 때 active만 키 필수·미요청/단건/다른 유형 키 거부. null 허용, 객체 정확 키·현재 세대·양의 안전 정수·정규 시각·lastReportAt 필수 검증.
+- W4 client/src/components/management/{AssetBatchPanel.tsx,AssetEvidenceFilters.tsx} 단독. 플래그 true만 요청. W5의 receiptKind, AssetFirstReceipt 연결. AssetEvidenceFilters에 선택적 receipt 및 onReceipt props로 KLIC select data-testid asset-batch-first-filter 추가. 지원할 때만 표시. 전체(all)·첫 수신 기록(received)·첫 보고 대기(waiting)·첫 수신 근거 없음(unknown)·활성 외(inactive). 기존 필터 교집합·초기화·전체 분모·세션 변경·이전 응답 폐기 유지. 활성 행의 dl 내에 W5 컴포넌트를 지원할 때만 표시. 개별 재조회 금지.
+- W5 client/src/components/management/AssetFirstReceipt.tsx 및 client/tests/management/assetFirstReceipt.test.ts 단독. export type ReceiptKind = "received"|"waiting"|"unknown"|"inactive"; export function receiptKind(record:AssetRecord|null):ReceiptKind. 활성 외 inactive, 객체 received, null이고 lastReportAt null이면 waiting, 나머지 unknown. export function AssetFirstReceipt({record}:{record:AssetRecord|null}) dl 하위 dt/dd data-testid asset-batch-first(한 행 한 번), 활성 외·키 미제공 숨김. 순번·UTC 시각, null 구분, 시각 역전 안내. Vite SSR 검증.
+- W6 client/management/assetBatch.test.ts 단독. 기존 inventory 실제 함수로 요청 헤더, 혼합·누락·미요청 추가 필드·세대·시각·순번·null·기존 응답 검사. 기존 테스트 유지.
+- 메인 320px 합성 OIDC mTLS에서 세대 교체 후 첫 보고·대기·예정·퇴역·미확인 구분, 필터 무요청·권한·구 서버 호환 검증.

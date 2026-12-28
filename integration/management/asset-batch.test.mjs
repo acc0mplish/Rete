@@ -45,8 +45,15 @@ function fixture(t) {
   }
 }
 
-const batch = (registry, ids, member = admin) =>
-  registry.assetBatch(member, new URLSearchParams(ids.map(id => ['device', id])))
+const batch = (registry, ids, member = admin, ...options) =>
+  registry.assetBatch(member, new URLSearchParams(ids.map(id => ['device', id])), ...options)
+
+function report(registry, sequence) {
+  const { id, generation, fingerprint } = active
+  assert.deepEqual(registry.report(fingerprint, {
+    id, generation, sequence, os: 'linux', version: '1.0.0',
+  }), { accepted: true })
+}
 
 const single = (registry, id) => registry.assetLookup(admin, new URLSearchParams({ device: id }))
 
@@ -79,13 +86,17 @@ test('asset batch projects four states in request order and matches single looku
     assert.deepEqual(batch(registry, items.map(({ id }) => id)), { scopeRevision, asOf, items })
     const expectedAudit = items.map(({ record }) => auditRecord(Number(record !== null)))
     assert.deepEqual(f.audit(), expectedAudit)
+    const withFirstReceipt = items.map(item => item.record?.kind === 'active'
+      ? { ...item, record: { ...item.record, firstReceipt: null } } : item)
+    assert.deepEqual(batch(registry, items.map(({ id }) => id), admin, true),
+      { scopeRevision, asOf, items: withFirstReceipt })
     for (const { id, record } of items) {
       assert.deepEqual(single(registry, id), { scopeRevision, asOf, id, record })
     }
-    assert.deepEqual(f.audit(), [...expectedAudit, ...expectedAudit])
+    assert.deepEqual(f.audit(), [...expectedAudit, ...expectedAudit, ...expectedAudit])
     assert.throws(() => registry.assetLookup(admin, new URLSearchParams('device=Active&device=Planned')),
       { status: 400, code: 'invalid-query' })
-    assert.deepEqual(f.audit(), [...expectedAudit, ...expectedAudit])
+    assert.deepEqual(f.audit(), [...expectedAudit, ...expectedAudit, ...expectedAudit])
   }, { devices: [active, inconsistent], sites: sites.slice(0, 2) })
 })
 
@@ -107,10 +118,14 @@ test('asset batch enforces current administrator identity and strict batch bound
   const f = fixture(t)
   f.run(registry => {
     assert.equal(registry.me(admin).assetBatchSupported, true)
+    assert.equal(registry.me(admin).assetBatchFirstReceiptSupported, true)
     assert.equal(Object.hasOwn(registry.me(viewer), 'assetBatchSupported'), false)
+    assert.equal(Object.hasOwn(registry.me(viewer), 'assetBatchFirstReceiptSupported'), false)
     assert.throws(() => batch(registry, [active.id], null), { status: 401, code: 'unauthenticated' })
     assert.throws(() => batch(registry, [active.id], { ...viewer, role: 'admin' }),
       { status: 403, code: 'forbidden' })
+    assert.throws(() => batch(registry, [active.id], viewer, true), { status: 403, code: 'forbidden' })
+    assert.throws(() => batch(registry, [active.id], null, true), { status: 401, code: 'unauthenticated' })
     for (const member of [{ ...admin, issuer: 'wrong' }, { ...admin, subject: 'wrong' }]) {
       assert.throws(() => batch(registry, [active.id], member), { status: 403, code: 'no-membership' })
     }
@@ -139,6 +154,44 @@ test('asset batch enforces current administrator identity and strict batch bound
   })
 })
 
+test('asset batch preserves the first receipt when a later sequence has an earlier timestamp', t => {
+  const f = fixture(t)
+  f.run(registry => {
+    const firstAt = '2026-01-01T00:00:01.000Z'
+    t.mock.timers.setTime(Date.parse(firstAt))
+    report(registry, 3)
+    t.mock.timers.setTime(Date.parse(asOf))
+    report(registry, 4)
+
+    const record = { ...activeRecord(active, 'registered'), lastReportAt: asOf }
+    assert.deepEqual(batch(registry, [active.id], admin, true).items, [{
+      id: active.id,
+      record: { ...record, firstReceipt: { generation: 1, sequence: 3, receivedAt: firstAt } },
+    }])
+    assert.deepEqual(batch(registry, [active.id]).items, [{ id: active.id, record }])
+    assert.deepEqual(single(registry, active.id).record, record)
+
+    f.db.exec('DELETE FROM first_receipt')
+    assert.deepEqual(batch(registry, [active.id], admin, true).items, [
+      { id: active.id, record: { ...record, firstReceipt: null } },
+    ])
+  })
+})
+
+test('asset batch fails closed on corrupt first receipt with no committed batch audits', t => {
+  const f = fixture(t)
+  f.run(registry => {
+    report(registry, 1)
+    const ids = [planned.id, active.id]
+    const before = f.audit()
+    f.db.exec('UPDATE first_receipt SET sequence = 2')
+    assert.throws(() => batch(registry, ids, admin, true), { status: 503, code: 'unavailable' })
+    assert.deepEqual(f.audit(), before)
+    assert.deepEqual(batch(registry, ids).items.map(({ record }) => record.kind), ['planned', 'active'])
+    assert.deepEqual(f.audit(), [...before, auditRecord(1), auditRecord(1)])
+  })
+})
+
 for (const [name, timing, mutation] of [
   ['blocked insert', 'BEFORE', "SELECT RAISE(ABORT, 'fixture audit failure')"],
   ['ignored insert', 'BEFORE', 'SELECT RAISE(IGNORE)'],
@@ -156,7 +209,7 @@ for (const [name, timing, mutation] of [
         WHEN NEW.returned_count = 0 BEGIN ${mutation}; END
       `)
       const ids = [active.id, 'missing']
-      assert.throws(() => batch(registry, ids), { status: 503 })
+      assert.throws(() => batch(registry, ids, admin, true), { status: 503 })
       assert.deepEqual(f.audit(), before)
 
       f.db.exec('DROP TRIGGER break_asset_audit')

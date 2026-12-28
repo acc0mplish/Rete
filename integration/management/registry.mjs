@@ -426,6 +426,7 @@ export function createRegistry(config) {
       }),
       ...createAssetLookup({
         db, organizationId: organization.id, scope, transact, devices, plannedAssets, outages, findBound, inScope,
+        firstReceipt,
       }),
       memberScopes: createMemberScopes({
         db, organizationId: organization.id, members, memberTeams, scope, transact, findBound, inScope,
@@ -478,7 +479,7 @@ export function createRegistry(config) {
             bulkPreflightSupported: true, batchWatchSupported: true,
             fieldRecoverySupported: true, fieldRecoveryQueueSupported: true,
             queueEscalationSupported: true,
-            assetBatchSupported: true,
+            assetBatchSupported: true, assetBatchFirstReceiptSupported: true,
           }),
           ...(enrollmentExceptionSupported ? {
             enrollmentExceptionSupported: true, onboardingExceptionSupported: true,

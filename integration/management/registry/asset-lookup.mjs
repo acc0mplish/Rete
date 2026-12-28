@@ -20,7 +20,7 @@ export function reconcileAssetLookup(db) {
 }
 
 export function createAssetLookup({
-  db, organizationId, scope, transact, devices, plannedAssets, outages, findBound, inScope,
+  db, organizationId, scope, transact, devices, plannedAssets, outages, findBound, inScope, firstReceipt,
 }) {
   const planned = new Map(plannedAssets.map(asset => [asset.id, asset]))
   const findInstallation = db.prepare('SELECT active, generation FROM installation WHERE id = ?')
@@ -36,7 +36,7 @@ export function createAssetLookup({
   const readAudit = db.prepare('SELECT * FROM asset_lookup_audit WHERE rowid = ?')
   const totalChanges = db.prepare('SELECT total_changes() AS count')
 
-  function readRecord(id, allowed) {
+  function readRecord(id, allowed, includeFirstReceipt = false) {
     const installation = findInstallation.get(id)
     const event = findEvent.get(id)
     const asset = planned.get(id)
@@ -69,6 +69,7 @@ export function createAssetLookup({
       collectionOutage: outages.has(saved.site),
       event: event.kind,
       recordedAt: event.recorded_at,
+      ...(includeFirstReceipt === true && { firstReceipt: firstReceipt.read(saved) }),
     }
   }
 
@@ -112,7 +113,7 @@ export function createAssetLookup({
     return { scopeRevision: revision, asOf, id, record }
   })
 
-  const assetBatch = (member, params) => transactLookup(() => {
+  const assetBatch = (member, params, includeFirstReceipt = false) => transactLookup(() => {
     const { admin, allowed, configured, revision } = scope(member)
     if (!admin) fail(403, 'forbidden')
     if (params.size < 1 || params.size > 20) fail(400, 'invalid-query')
@@ -121,7 +122,7 @@ export function createAssetLookup({
         !ids.every(isDeviceId)) fail(400, 'invalid-query')
 
     const asOf = new Date().toISOString()
-    const items = ids.map(id => ({ id, record: readRecord(id, allowed) }))
+    const items = ids.map(id => ({ id, record: readRecord(id, allowed, includeFirstReceipt) }))
     saveAudits(items, configured, asOf)
     return { scopeRevision: revision, asOf, items }
   })

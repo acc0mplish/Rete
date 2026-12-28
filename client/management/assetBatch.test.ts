@@ -17,13 +17,13 @@ const page = {
     { id: "retired", record: { kind: "retired", siteId: "lab", generation: 1, retiredAt: asOf } },
     { id: "missing", record: null },
   ],
-} satisfies AssetBatch;
+} as const satisfies AssetBatch;
 const ids = page.items.map(item => item.id);
 const request = { scopeRevision: page.scopeRevision };
 const unavailable = { ok: false, error: { status: 503, code: "unavailable" } };
 
 test("asset batch sends a snapshot of ordered case-sensitive IDs without a body", async t => {
-  const requested = [...ids];
+  const requested: string[] = [...ids];
   const controller = new AbortController();
   const fetch = t.mock.method(globalThis, "fetch", async (input: Request | string | URL, init?: RequestInit) => {
     if (typeof input !== "string" || init === undefined) throw new Error("Expected URL string and fetch options");
@@ -97,4 +97,83 @@ test("asset batch preserves late 401/403 and discards other late responses", asy
   }
   await assert.rejects(read(), { name: "AbortError" });
   assert.equal(fetch.mock.callCount(), 4);
+});
+
+const activeItem = page.items[1];
+const activeRecord = activeItem.record;
+const firstReceipt = { generation: activeRecord.generation, sequence: 3, receivedAt: asOf };
+const reportedActive = { ...activeRecord, lastReportAt: "2026-12-28T11:59:00.000Z" };
+const receiptRequest = { ...request, includeFirstReceipt: true } as const;
+
+function withActiveRecord(record: unknown) {
+  return { ...page, items: [page.items[0], { ...activeItem, record }, ...page.items.slice(2)] };
+}
+
+test("asset batch opts into first receipt evidence on a single mixed request", async t => {
+  const reported = withActiveRecord({ ...reportedActive, firstReceipt });
+  const waiting = withActiveRecord({ ...activeRecord, firstReceipt: null });
+  const unknown = withActiveRecord({ ...reportedActive, firstReceipt: null });
+  let body: unknown;
+  const fetch = t.mock.method(globalThis, "fetch", async (input: Request | string | URL, init?: RequestInit) => {
+    assert.equal(input, "/api/management/asset-batch?device=Device&device=device&device=retired&device=missing");
+    assert.deepEqual(init?.headers, new Headers({
+      Accept: "application/json",
+      "X-Rete-Scope-Revision": request.scopeRevision,
+      "X-Rete-First-Receipt": "1",
+    }));
+    assert.equal(init?.body, undefined);
+    return Response.json(body);
+  });
+  // First receipt can have a later wall-clock timestamp than the latest report.
+  for (const expected of [reported, waiting, unknown]) {
+    body = expected;
+    assert.deepEqual(await getAssetBatch(ids, receiptRequest), { ok: true, data: expected });
+  }
+  assert.equal(fetch.mock.callCount(), 3);
+});
+
+test("asset batch rejects missing and malformed requested first receipts", async t => {
+  let body: unknown;
+  t.mock.method(globalThis, "fetch", async () => Response.json(body));
+
+  const invalidReceipts = [
+    { ...firstReceipt, extra: true },
+    { generation: firstReceipt.generation, sequence: firstReceipt.sequence },
+    { ...firstReceipt, generation: 1 },
+    { ...firstReceipt, receivedAt: "2026-02-30T12:00:00.000Z" },
+    { ...firstReceipt, receivedAt: "2026-12-28T12:00:00Z" },
+    ...[0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, "3"].map(sequence => ({ ...firstReceipt, sequence })),
+  ];
+  const invalidPages = [
+    page,
+    withActiveRecord({ ...activeRecord, firstReceipt }),
+    ...invalidReceipts.map(receipt => withActiveRecord({ ...reportedActive, firstReceipt: receipt })),
+    ...[0, 2, 3].map(index => ({
+      ...page,
+      items: page.items.map((item, itemIndex) => itemIndex === index
+        ? { ...item, record: { ...item.record, firstReceipt: null } }
+        : itemIndex === 1 ? { ...item, record: { ...activeRecord, firstReceipt: null } } : item),
+    })),
+  ];
+  for (const invalid of invalidPages) {
+    body = invalid;
+    assert.deepEqual(await getAssetBatch(ids, receiptRequest), unavailable, JSON.stringify(invalid));
+  }
+});
+
+test("asset batch and single lookup reject unsolicited first receipt evidence", async t => {
+  let body: unknown;
+  t.mock.method(globalThis, "fetch", async (_input: Request | string | URL, init?: RequestInit) => {
+    assert.equal(new Headers(init?.headers).has("X-Rete-First-Receipt"), false);
+    return Response.json(body);
+  });
+  for (const receipt of [null, firstReceipt]) {
+    const record = { ...reportedActive, firstReceipt: receipt };
+    body = withActiveRecord(record);
+    assert.deepEqual(await getAssetBatch(ids, request), unavailable);
+    body = { scopeRevision: page.scopeRevision, asOf, id: activeItem.id, record };
+    assert.deepEqual(await inventory.getAssetLookup!(activeItem.id, { ...request, signal: new AbortController().signal }), unavailable);
+  }
+  body = { scopeRevision: page.scopeRevision, asOf, id: activeItem.id, record: activeRecord };
+  assert.deepEqual(await inventory.getAssetLookup!(activeItem.id, { ...request, signal: new AbortController().signal }), { ok: true, data: body });
 });

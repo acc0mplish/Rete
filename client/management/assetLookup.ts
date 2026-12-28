@@ -8,6 +8,8 @@ const PLANNED_FIELDS = ["kind", "siteId", "name"];
 const ACTIVE_FIELDS = [
   ...PLANNED_FIELDS, "generation", "lastReportAt", "suspended", "collectionOutage", "event", "recordedAt",
 ];
+const ACTIVE_RECEIPT_FIELDS = [...ACTIVE_FIELDS, "firstReceipt"];
+const RECEIPT_FIELDS = ["generation", "sequence", "receivedAt"];
 const RETIRED_FIELDS = ["kind", "siteId", "generation", "retiredAt"];
 const ACTIVE_EVENTS: ReadonlySet<unknown> = new Set(["registered", "baseline", "moved", "replaced", "reactivated"]);
 
@@ -23,16 +25,22 @@ function hasAssetKind(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) && Object.hasOwn(value, "kind");
 }
 
-function validAssetRecord(value: unknown): value is AssetRecord {
+function validAssetRecord(value: unknown, includeFirstReceipt = false): value is AssetRecord {
   if (!hasAssetKind(value)) return false;
   switch (value.kind) {
     case "planned":
       return exactRecord(value, PLANNED_FIELDS) && nonblank(value.siteId) && nonblank(value.name);
-    case "active":
-      return exactRecord(value, ACTIVE_FIELDS) && nonblank(value.siteId) && nonblank(value.name) &&
+    case "active": {
+      const receipt = value.firstReceipt;
+      return exactRecord(value, includeFirstReceipt ? ACTIVE_RECEIPT_FIELDS : ACTIVE_FIELDS) &&
+        nonblank(value.siteId) && nonblank(value.name) &&
         validGeneration(value.generation) && (value.lastReportAt === null || validTimestamp(value.lastReportAt)) &&
         typeof value.suspended === "boolean" && typeof value.collectionOutage === "boolean" &&
-        ACTIVE_EVENTS.has(value.event) && validTimestamp(value.recordedAt);
+        ACTIVE_EVENTS.has(value.event) && validTimestamp(value.recordedAt) &&
+        (!includeFirstReceipt || receipt === null ||
+          (exactRecord(receipt, RECEIPT_FIELDS) && receipt.generation === value.generation &&
+            validGeneration(receipt.sequence) && validTimestamp(receipt.receivedAt) && value.lastReportAt !== null));
+    }
     case "retired":
       return exactRecord(value, RETIRED_FIELDS) && nonblank(value.siteId) &&
         validGeneration(value.generation) && validTimestamp(value.retiredAt);
@@ -48,7 +56,7 @@ export function validAssetLookup(value: unknown, id: string): value is AssetLook
     (value.record === null || validAssetRecord(value.record));
 }
 
-export function validAssetBatch(value: unknown, ids: readonly string[]): value is AssetBatch {
+export function validAssetBatch(value: unknown, ids: readonly string[], includeFirstReceipt?: boolean): value is AssetBatch {
   if (!exactRecord(value, BATCH_FIELDS) ||
       !nonblank(value.scopeRevision) || value.scopeRevision.trim() !== value.scopeRevision ||
       !validTimestamp(value.asOf) || !Array.isArray(value.items) || value.items.length !== ids.length) return false;
@@ -57,6 +65,6 @@ export function validAssetBatch(value: unknown, ids: readonly string[]): value i
   return ids.every((id, index) => {
     const item: unknown = items[index];
     return exactRecord(item, BATCH_ITEM_FIELDS) && item.id === id &&
-      (item.record === null || validAssetRecord(item.record));
+      (item.record === null || validAssetRecord(item.record, includeFirstReceipt === true));
   });
 }
