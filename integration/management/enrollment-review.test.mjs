@@ -9,17 +9,19 @@ import { validEnrollmentCandidates } from './registry/enrollment-review.mjs'
 
 const admin = { id: '관리자 1', role: 'admin', label: 'Admin', issuer: 'issuer', subject: 'a', sites: ['s1'] }
 const viewer = { ...admin, id: 'viewer', role: 'viewer', subject: 'v' }
+const organizationId = '테스트 조직'
 const asset = { id: 'plan-a', site: '서울 2', name: 'Desk' }
 const candidate = { id: asset.id, spkiSha256: 'a'.repeat(64) }
 const stale = { status: 409, code: 'stale-enrollment-review' }
 const missing = { status: 404, code: 'not-found' }
+const unavailable = { status: 503, code: 'unavailable' }
 
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'rete-enrollment-review-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const config = {
     db: join(directory, 'fleet.sqlite'),
-    organization: { id: '테스트 조직', label: 'Organization' },
+    organization: { id: organizationId, label: 'Organization' },
     sites: [{ id: 's1', label: 'First' }, { id: asset.site, label: 'Second' }],
     members: [admin, viewer],
     devices: [],
@@ -67,7 +69,7 @@ test('candidate validation, administrator scope and exact command contract', t =
   const pending = registry.enrollmentReview(admin, asset.id)
   assert.match(pending.revision, /^[0-9a-f]{64}$/)
   assert.deepEqual(pending, {
-    ...candidate, organizationId: '테스트 조직', siteId: asset.site, revision: pending.revision,
+    ...candidate, organizationId, siteId: asset.site, revision: pending.revision,
     state: 'pending', actor: null, changedAt: null,
   })
   assert.throws(() => command(registry, pending, 'revoke'), stale)
@@ -160,3 +162,65 @@ test('audit failure rolls back commands and registration reconciliation', t => {
   assert.deepEqual({ ...db.prepare("SELECT id, actor, site_id FROM enrollment_review_audit WHERE action = 'invalidate'").get() },
     { id: asset.id, actor: 'system', site_id: asset.site })
 })
+
+const commandFaults = [
+  ['ignored audit insert', `BEFORE INSERT ON enrollment_review_audit
+    BEGIN SELECT RAISE(IGNORE); END`],
+  ['deleted audit row', `AFTER INSERT ON enrollment_review_audit
+    BEGIN DELETE FROM enrollment_review_audit WHERE ordinal = NEW.ordinal; END`],
+  ['altered audit row', `AFTER INSERT ON enrollment_review_audit
+    BEGIN UPDATE enrollment_review_audit SET actor = 'changed' WHERE ordinal = NEW.ordinal; END`],
+  ['extra audit write', `AFTER INSERT ON enrollment_review_audit
+    BEGIN
+      INSERT INTO enrollment_review_audit
+        (organization_id, id, site_id, spki_sha256, action, actor, recorded_at)
+      SELECT NEW.organization_id, NEW.id, NEW.site_id, NEW.spki_sha256, 'invalidate', NEW.actor, NEW.recorded_at
+      WHERE NEW.action <> 'invalidate';
+    END`],
+  ['ignored review update', `BEFORE UPDATE ON enrollment_review
+    BEGIN SELECT RAISE(IGNORE); END`],
+  ['altered review row', `AFTER INSERT ON enrollment_review_audit
+    BEGIN UPDATE enrollment_review SET name = 'changed' WHERE id = NEW.id; END`],
+]
+
+for (const action of ['approve', 'revoke']) {
+  const faults = action === 'approve' ? [...commandFaults, [
+    'revocation inserted during approval update', `AFTER UPDATE ON enrollment_review
+      BEGIN
+        INSERT INTO enrollment_review_audit
+          (organization_id, id, site_id, spki_sha256, action, actor, recorded_at)
+        VALUES ('${organizationId}', NEW.id, NEW.site_id, NEW.spki_sha256, 'revoke', NEW.approved_by, NEW.approved_at);
+      END`,
+  ]] : commandFaults
+
+  for (const [fault, trigger] of faults) {
+    test(`${action} rolls back and can retry after ${fault}`, t => {
+      const { open, db } = fixture(t)
+      const registry = open()
+      const pending = registry.enrollmentReview(admin, asset.id)
+      const before = action === 'approve' ? pending : command(registry, pending)
+      const review = db.prepare('SELECT * FROM enrollment_review WHERE id = ?')
+      const audit = db.prepare('SELECT * FROM enrollment_review_audit ORDER BY ordinal')
+      const reviewBefore = review.get(asset.id)
+      const auditBefore = audit.all()
+
+      db.exec(`CREATE TRIGGER command_fault ${trigger}`)
+      assert.throws(() => command(registry, before, action), unavailable)
+      assert.deepEqual(review.get(asset.id), reviewBefore)
+      assert.deepEqual(audit.all(), auditBefore)
+      assert.deepEqual(registry.enrollmentReview(admin, asset.id), before)
+
+      db.exec('DROP TRIGGER command_fault')
+      const after = command(registry, before, action)
+      assert.equal(after.state, action === 'approve' ? 'approved' : 'revoked')
+      assert.deepEqual(registry.enrollmentReview(admin, asset.id), after)
+      const auditAfter = audit.all()
+      assert.deepEqual(auditAfter.slice(0, -1), auditBefore)
+      const { ordinal, ...entry } = auditAfter.at(-1)
+      assert.deepEqual(entry, {
+        organization_id: before.organizationId, id: asset.id, site_id: asset.site,
+        spki_sha256: candidate.spkiSha256, action, actor: admin.id, recorded_at: after.changedAt,
+      })
+    })
+  }
+}

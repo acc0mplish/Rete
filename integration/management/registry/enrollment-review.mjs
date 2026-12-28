@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { assertReviewCleared } from './review-cleared.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
 function exactObject(value, keys) {
@@ -30,14 +31,38 @@ export function validEnrollmentCandidates(value, plannedAssets) {
   return true
 }
 
+const reviewColumns = ['id', 'site_id', 'name', 'spki_sha256', 'binding', 'approved_by', 'approved_at']
+const auditColumns = ['organization_id', 'id', 'site_id', 'spki_sha256', 'action', 'actor', 'recorded_at']
+
+function assertReviewRow(actual, expected) {
+  if (expected === undefined ? actual !== undefined :
+    !actual || reviewColumns.some(column => actual[column] !== expected[column])) {
+    fail(503, 'unavailable')
+  }
+}
+
 function auditWriter(db, organizationId) {
+  const columns = auditColumns.join(', ')
   const insert = db.prepare(`
-    INSERT INTO enrollment_review_audit
-      (organization_id, id, site_id, spki_sha256, action, actor, recorded_at)
+    INSERT INTO enrollment_review_audit (${columns})
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `)
+  const totalChanges = db.prepare('SELECT total_changes() AS count')
+  const find = db.prepare(`SELECT ${columns} FROM enrollment_review_audit WHERE ordinal = ?`)
   return (candidate, action, actor, now) => {
-    insert.run(organizationId, candidate.id, candidate.site_id, candidate.spki_sha256, action, actor, now)
+    const values = [organizationId, candidate.id, candidate.site_id, candidate.spki_sha256, action, actor, now]
+    const before = totalChanges.get().count
+    const { changes, lastInsertRowid } = insert.run(...values)
+    if (changes !== 1 || totalChanges.get().count - before !== 1) fail(503, 'unavailable')
+
+    const assertSaved = () => {
+      const saved = find.get(lastInsertRowid)
+      if (!saved || auditColumns.some((column, index) => saved[column] !== values[index])) {
+        fail(503, 'unavailable')
+      }
+    }
+    assertSaved()
+    return assertSaved
   }
 }
 
@@ -68,6 +93,9 @@ export function reconcileEnrollmentReviews(db, organizationId, plannedAssets, ca
   const assets = new Map(plannedAssets.map(asset => [asset.id, asset]))
   const fingerprints = new Map(candidates.map(candidate => [candidate.id, candidate.spkiSha256]))
   const bindings = new Map()
+  const changed = new Map()
+  const invalidations = []
+  const find = db.prepare('SELECT * FROM enrollment_review WHERE id = ?')
   const remove = db.prepare('DELETE FROM enrollment_review WHERE id = ?')
   const audit = auditWriter(db, organizationId)
   const now = new Date().toISOString()
@@ -78,8 +106,10 @@ export function reconcileEnrollmentReviews(db, organizationId, plannedAssets, ca
       bindings.set(saved.id, saved.binding)
       continue
     }
-    if (saved.approved_by !== null) audit(saved, 'invalidate', 'system', now)
-    remove.run(saved.id)
+    if (saved.approved_by !== null) invalidations.push(audit(saved, 'invalidate', 'system', now))
+    if (remove.run(saved.id).changes !== 1) fail(503, 'unavailable')
+    assertReviewRow(find.get(saved.id), undefined)
+    changed.set(saved.id, undefined)
   }
 
   const insert = db.prepare(`
@@ -89,9 +119,19 @@ export function reconcileEnrollmentReviews(db, organizationId, plannedAssets, ca
     if (bindings.has(id)) continue
     const { site, name } = assets.get(id)
     const binding = randomBytes(32).toString('hex')
-    insert.run(id, site, name, fingerprint, binding)
+    const expected = {
+      id, site_id: site, name, spki_sha256: fingerprint, binding, approved_by: null, approved_at: null,
+    }
+    if (insert.run(id, site, name, fingerprint, binding).changes !== 1) fail(503, 'unavailable')
+    assertReviewRow(find.get(id), expected)
+    changed.set(id, expected)
     bindings.set(id, binding)
   }
+  for (const [id, expected] of changed) {
+    assertReviewRow(find.get(id), expected)
+    assertReviewCleared(db, id)
+  }
+  for (const assertSaved of invalidations) assertSaved()
   return bindings
 }
 
@@ -175,8 +215,15 @@ export function createEnrollmentReview(db, organizationId, bindings, plannedAsse
     const now = new Date().toISOString()
     saved.approved_by = approving ? actor : null
     saved.approved_at = approving ? now : null
-    update.run(saved.approved_by, saved.approved_at, id)
+    if (update.run(saved.approved_by, saved.approved_at, id).changes !== 1) fail(503, 'unavailable')
     audit(saved, body.action, actor, now)
-    return project(saved, organizationId, approving ? null : { actor, recorded_at: now })
+    assertReviewRow(find.get(id), saved)
+    const finalRevocation = findRevocation.get(organizationId, saved.spki_sha256)
+    if (approving ? finalRevocation !== undefined :
+      finalRevocation?.actor !== actor || finalRevocation?.recorded_at !== now) {
+      fail(503, 'unavailable')
+    }
+    assertReviewCleared(db, id)
+    return project(saved, organizationId, finalRevocation)
   }
 }

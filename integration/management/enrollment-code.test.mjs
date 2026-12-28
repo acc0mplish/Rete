@@ -242,6 +242,38 @@ test('approval revocation invalidates immediately', t => {
   assert.throws(() => issue(registry, body), stale)
 })
 
+for (const [cleanup, trigger] of Object.entries({
+  proof: 'BEFORE DELETE ON enrollment_proof',
+  code: 'BEFORE UPDATE OF digest ON enrollment_code WHEN OLD.digest IS NOT NULL AND NEW.digest IS NULL',
+})) {
+  test(`revocation rolls back when ${cleanup} cleanup is ignored`, t => {
+    const { db, open, close, review, proof, checkBody, issue } = fixture(t)
+    let registry = open()
+    const approved = review(registry, 'approve')
+    const body = proof(registry, approved.revision)
+    const check = checkBody(issue(registry, body))
+    const proofs = db.prepare('SELECT count(*) AS count FROM enrollment_proof WHERE id = ?')
+    const activeCodes = db.prepare('SELECT count(*) AS count FROM enrollment_code WHERE id = ? AND digest IS NOT NULL')
+    const cleanupCounts = () => [proofs.get(asset.id).count, activeCodes.get(asset.id).count]
+    assert.deepEqual(cleanupCounts(), [1, 1])
+
+    db.exec(`CREATE TRIGGER ignore_revoke_cleanup ${trigger} BEGIN SELECT RAISE(IGNORE); END;`)
+    assert.throws(() => review(registry, 'revoke'), { status: 503, code: 'unavailable' })
+    assert.deepEqual(registry.enrollmentReview(admin, asset.id), approved)
+    assert.deepEqual(cleanupCounts(), [1, 1])
+
+    db.exec('DROP TRIGGER ignore_revoke_cleanup')
+    assert.equal(review(registry, 'revoke').state, 'revoked')
+    assert.deepEqual(cleanupCounts(), [0, 0])
+    close(registry)
+    registry = open()
+    assert.equal(registry.enrollmentReview(admin, asset.id).state, 'revoked')
+    assert.deepEqual(cleanupCounts(), [0, 0])
+    assert.throws(() => registry.checkEnrollmentCode(check), forbidden)
+    assert.throws(() => issue(registry, body), stale)
+  })
+}
+
 test('clock high water survives restart and rollback invalidation survives recovery', t => {
   const { open, close, review, proof, checkBody, issue } = fixture(t)
   let registry = open()
