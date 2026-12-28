@@ -13,7 +13,7 @@ const koreanModeNames = {
   focus: "원격 화면에 포커스가 있을 때",
 };
 
-export default function ShortcutPresetPicker({ s }: { s: PresetSession }) {
+export default function ShortcutPresetPicker({ s, canChange }: { s: PresetSession; canChange?: () => boolean }) {
   const id = useId();
   const lang = useLang();
   const current = shortcutGuide(s.shortcutMode, lang);
@@ -43,7 +43,7 @@ export default function ShortcutPresetPicker({ s }: { s: PresetSession }) {
               <input type="radio" className="visually-hidden" name={id} value={mode} checked={s.shortcutMode === mode}
                 aria-labelledby={name} aria-describedby={description}
                 onChange={() => {
-                  if (s.canCaptureKeyboard) s.setShortcutMode(mode);
+                  if (canChange?.() === true) s.setShortcutMode(mode);
                 }} />
               <IconCheck className="choice-check" />
               <span id={description} className="muted small shortcut-preset-description">

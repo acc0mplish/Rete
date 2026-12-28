@@ -4,6 +4,8 @@ import { useT } from "../lib/i18n";
 import { pageFullscreen, SHORTCUT_MODES, type ShortcutStatus } from "../lib/keyboard-lock";
 import { OS } from "../lib/platform";
 import type { RemoteSession } from "../lib/session";
+import { isShortcutTarget } from "../lib/shortcut-target";
+import { store } from "../lib/store";
 import { moduleUiRegistration } from "../modules/ui-registry";
 import { IconCheck, IconKeyboard, IconWarn } from "./Icons";
 
@@ -19,7 +21,7 @@ export function ShortcutPicker({ s }: { s: RemoteSession }) {
   if (ShortcutPresetPicker && s.mode === "desktop" && moduleUiRegistration("core.ui-shell")) {
     return (
       <Suspense fallback={null}>
-        <ShortcutPresetPicker s={s} />
+        <ShortcutPresetPicker s={s} canChange={() => isShortcutTarget(s, store.get())} />
       </Suspense>
     );
   }

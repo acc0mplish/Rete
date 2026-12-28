@@ -70,7 +70,19 @@ const DRAG_THRESHOLD = 4;
 function TabStrip({ onOpenParkedTabs }: ParkedTabsProps) {
   const t = useT();
   const allSessions = useStore((s) => s.sessions);
+  const closeEnabled = useTabCloseEnabled();
   const parkedTabs = useParkedTabs();
+  const relaysByCode = new Map<string, Set<string>>();
+  const openRelays = new Set<string>();
+  if (closeEnabled) {
+    for (const { code, server } of allSessions) {
+      const relays = relaysByCode.get(code) ?? new Set<string>();
+      relays.add(server);
+      relaysByCode.set(code, relays);
+      openRelays.add(server);
+    }
+  }
+  const relayOrdinals = new Map([...openRelays].sort().map((relay, index) => [relay, index + 1] as const));
   const sessions = import.meta.env.VITE_RETE_TABS === "1" && parkedTabs.length > 0
     ? allSessions.filter((session) => !parkedTabs.includes(session))
     : allSessions;
@@ -185,7 +197,14 @@ function TabStrip({ onOpenParkedTabs }: ParkedTabsProps) {
       )}
       {sessions.length > 0 && <span className="tab-divider" aria-hidden />}
       {sessions.map((s) => (
-        <SessionTab key={s.id} s={s} active={view === s.id} onPress={press} />
+        <SessionTab
+          key={s.id}
+          s={s}
+          active={view === s.id}
+          closeEnabled={closeEnabled}
+          relayOrdinal={(relaysByCode.get(s.code)?.size ?? 0) > 1 ? relayOrdinals.get(s.server) : undefined}
+          onPress={press}
+        />
       ))}
       {sessions.length > 0 && (
         <button type="button" className="tab-add" title={newTip} aria-label={newTip} onMouseDown={keepFocus} onClick={store.goHome}>
@@ -209,10 +228,14 @@ const useParkedTabs = import.meta.env.VITE_RETE_TABS === "1"
 function SessionTab({
   s,
   active,
+  closeEnabled,
+  relayOrdinal,
   onPress,
 }: {
   s: Session;
   active: boolean;
+  closeEnabled: boolean;
+  relayOrdinal?: number;
   onPress: (e: ReactPointerEvent<HTMLElement>, id: string) => void;
 }) {
   const t = useT();
@@ -223,8 +246,14 @@ function SessionTab({
   const tabName = app ? s.appWindow?.title ?? t("connect.application") : name;
   const mode = t(terminal ? "terminal.label" : `connect.${s.mode}`);
   const multi = useStore((st) => st.servers.length > 1);
-  const closeEnabled = useTabCloseEnabled();
-  const label = `${app && s.appWindow ? `${tabName} · ` : ""}${name} · ${mode} · ${fmtCode(s.code)}${multi ? ` · ${s.server}` : ""}`;
+  const deviceLabel = `${app && s.appWindow ? `${tabName} · ` : ""}${name} · ${mode} · ${fmtCode(s.code)}`;
+  const closeLabel = multi ? `${deviceLabel} · ${s.server}` : deviceLabel;
+  const relayNumber = relayOrdinal === undefined ? undefined : `#${relayOrdinal}`;
+  const label = relayNumber
+    ? `${deviceLabel} · ${t("server.title")} ${relayNumber} (${s.server})`
+    : closeLabel;
+  const activeDetails = import.meta.env.VITE_RETE_TABS === "1" && closeEnabled && active;
+  const connectionState = activeDetails ? tabConnectionState(s) : undefined;
   const closeTitle = import.meta.env.VITE_RETE_TABS === "1" && closeEnabled
     ? tabCloseText().title
     : t(terminal ? "terminal.disconnect" : api.kind === "web" ? "session.disconnect" : "tabs.closeSession");
@@ -251,9 +280,7 @@ function SessionTab({
       <button
         type="button"
         className="tab-select"
-        aria-label={import.meta.env.VITE_RETE_TABS === "1" && closeEnabled && active
-          ? `${label} · ${tabConnectionState(s)}`
-          : label}
+        aria-label={connectionState ? `${label} · ${connectionState}` : label}
         aria-current={active ? "page" : undefined}
         onClick={(e) => { if (e.detail === 0) store.setView(s.id); }}
       >
@@ -276,9 +303,11 @@ function SessionTab({
           )}
         </span>
         <span className="tab-title">{tabName}</span>
-        {import.meta.env.VITE_RETE_TABS === "1" && closeEnabled && active && (
+        {(activeDetails || relayNumber) && (
           <span className="tab-close-device" aria-hidden="true">
-            {fmtCode(s.code)} · {tabConnectionState(s)}
+            {activeDetails ? `${fmtCode(s.code)} · ${connectionState}` : null}
+            {activeDetails && relayNumber ? " · " : null}
+            {relayNumber}
           </span>
         )}
       </button>
@@ -286,7 +315,7 @@ function SessionTab({
         type="button"
         className="tab-close"
         title={closeTitle}
-        aria-label={`${closeTitle} ${label}`}
+        aria-label={`${closeTitle} ${closeLabel}`}
         // 不要触发标签的切换和拖动
         onPointerDown={(e) => e.stopPropagation()}
         onMouseDown={keepFocus}
