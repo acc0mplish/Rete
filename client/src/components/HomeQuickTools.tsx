@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type PointerEventHan
 import { canUseHomeTool, homeTools, type HomeTool, type HomeToolContext } from "../lib/home-tools";
 import { useLang, useT, type Lang, type MsgKey } from "../lib/i18n";
 import { store } from "../lib/store";
+import { localToolEnabled, useLocalToolEnabled } from "../modules/local-tools";
 import { toolContext } from "./homeToolContext";
 import { IconDownload, IconGrid, IconMonitor, IconSearch, IconServer, IconSettings } from "./Icons";
 import "./homeQuickTools.css";
@@ -20,11 +21,12 @@ const renameSelector = ".devices .device-rename";
 export function HomeQuickTools() {
   const t = useT();
   const lang = useLang();
+  const enabled = useLocalToolEnabled("ui.home");
   const state = useSyncExternalStore(store.subscribe, store.get, store.get);
   const group = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
   const context = toolContext(state, editing);
-  const visible = homeTools(context).length > 0;
+  const visible = enabled && homeTools(context).length > 0;
 
   useEffect(() => {
     if (!visible) return;
@@ -40,7 +42,7 @@ export function HomeQuickTools() {
   const activate = (tool: HomeTool) => {
     const current = store.get();
     const pane = group.current?.parentElement;
-    if (!pane || current.selectedServer !== state.selectedServer ||
+    if (!localToolEnabled("ui.home") || !pane || current.selectedServer !== state.selectedServer ||
         !canUseHomeTool(toolContext(current, !!pane.querySelector(renameSelector)), tool)) return;
 
     if (tool === "search") {
@@ -52,6 +54,7 @@ export function HomeQuickTools() {
     }
   };
 
+  if (!visible) return null;
   return (
     <HomeQuickToolsButtons context={context} lang={lang} t={t} group={group} onActivate={activate}
       onPointerDownCapture={(event) => {

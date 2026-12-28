@@ -1,0 +1,11 @@
+# PRD-198 · 선택 빌드의 빠른 도구와 단축키 프리셋 설정
+
+#143 #133 #148. 이미 선택 빌드에 포함한 기능을 사용자가 일반 설정에서 각각 숨기거나 다시 표시한다. 기본 빌드에 기능을 새로 활성화하지 않는다. 동결된 운영 모듈 61종과 무료 후보 시드·광고·권한·entitlement는 그대로 유지한다. 이 제어는 정식 후보 등록이나 원격 정책이 아니다.
+
+- W1 client/src/lib/local-tool-preferences.ts 단독. export type LocalTool="ui.home"|"ui.keys". export function createLocalToolPreferences(storage:Pick<Storage,"getItem"|"setItem">|null) returns {get(tool):boolean,set(tool,value:boolean):boolean,subscribe(listener:()=>void):()=>void,refresh():void}. 두 키 rete.ui.home.v1, rete.ui.keys.v1에 "0" 또는 "1"만 독립 저장. 기본값 true(선택 빌드에서 기존 동작 유지). 읽기 실패·손상 시 기본, 쓰기 실패 시 기존 값 유지 false, 저장·갱신 성공 시 바뀐 경우만 구독 통지. export function localToolPreferences() 브라우저 지연 싱글턴, storage 변경·clear 시 실제 저장소 재조회, SSR 안전. 클래스나 기기 정보 저장 없음.
+- W2 client/src/modules/local-tools.ts 단독. export function localToolAvailable(tool:LocalTool):boolean, localToolEnabled(tool:LocalTool):boolean, useLocalToolEnabled(tool:LocalTool):boolean. 실제 api.kind·OS 및 virtual:rete-module-routes BUILD_PROFILE full/controller, EXCLUDED_MODULE_IDS와 moduleUiRegistration의 소유자 기본 활성 여부 확인. ui.home은 VITE_RETE_HOME==="1" 및 web console.web/desktop core.ui-shell, ui.keys는 RETE_DESKTOP 및 VITE_RETE_KEYS==="1" Windows desktop만 core.ui-shell 및 core.controller 활성 필요. 지원하지 않으면 저장소 조회·구독 금지. W1 값을 useSyncExternalStore로 구독. 후보를 운영 등록으로 표시하지 않는다.
+- W3 client/src/components/{LocalToolSettings.tsx,SettingsView.tsx} 단독. GeneralPage 환경설정에 기존 선택 빌드일 때만 W2 기반 한영 스위치. export function LocalToolSettings({lang}:{lang:"ko"|"en"}). W1 저장 실패 안내와 기존 row·switch 접근성 적용, data-testid local-tool-home / local-tool-keys. 지원 안 되는 항목 숨김. 단축키 프리셋 숨김은 전송 모드 변경이 아님을 알린다.
+- W4 client/src/components/{HomeQuickTools.tsx,HomePalette.tsx,SystemShortcuts.tsx} 단독. W2 훅으로 빠른 도구 영역과 팔레트의 home:search/grid만 숨김. 기존 기기·설정·세션 검색 유지. 단축키 프리셋 끄면 기존 단축키 선택기 복귀, 저장된 세션 모드·캡처를 조작하지 않는다. 오래된 선택을 막도록 실제 실행 직전 localToolEnabled 재검사. 기존 lazy import와 빌드 제외·Hook 순서·기존 테스트용 순수 버튼 유지.
+- W5 client/tests/local-tool-preferences.test.ts 단독. W1 기본값·저장·갱신·격리·저장 실패·구독 해제와 손상 검증.
+- W6 client/tests/local-tools.test.ts 단독. Vite SSR 실제 W2 및 W3. 선택/미포함·지원/제외·Windows 외·비활성 프로필, 유료 잠금 없이 스위치 노출, 기존 후보 2종 무료·비광고·운영 미등록 경계 확인. Vite 환경 주입은 home-palette-integration.test.ts 참고.
+- 메인 Chrome 합성 홈·설정·저장 및 새 탭 동기화와 선택 빌드 회귀를 검증한다. Windows WebView 실기기와 정식 모듈 등록은 별도다.

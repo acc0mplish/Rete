@@ -5,6 +5,7 @@ import { canUseHomeTool, homeTools } from "../lib/home-tools";
 import { useLang, useT } from "../lib/i18n";
 import { currentPaletteAction, type PaletteAction } from "../lib/palette-actions";
 import { isDesktop, selectedRelay, store, useStore } from "../lib/store";
+import { localToolEnabled, useLocalToolEnabled } from "../modules/local-tools";
 import { moduleEnabled, toolContext } from "./homeToolContext";
 import { toolbarPreferencesAvailable } from "./ToolbarPreferences";
 import { CommandPalette } from "./CommandPalette";
@@ -27,7 +28,7 @@ function activeDesktops(sessions: State["sessions"]) {
   return sessions.filter(isDesktop).filter((s) => s.mode === "desktop" && s.state === "live");
 }
 
-function actionsFor(state: State, t: ReturnType<typeof useT>, lang: ReturnType<typeof useLang>): PaletteAction[] {
+function actionsFor(state: State, t: ReturnType<typeof useT>, lang: ReturnType<typeof useLang>, homeEnabled: boolean): PaletteAction[] {
   const context = toolContext(state, false);
   const tools = homeTools(context);
   if (!tools.length) return [];
@@ -48,7 +49,7 @@ function actionsFor(state: State, t: ReturnType<typeof useT>, lang: ReturnType<t
   actions.push({ id: "settings:about", kind: "settings", section: "about", label: t("settings.about"), hint: settings });
 
   const relay = selectedRelay(state);
-  if (import.meta.env.VITE_RETE_PALETTE === "1" && import.meta.env.VITE_RETE_HOME === "1") {
+  if (import.meta.env.VITE_RETE_PALETTE === "1" && import.meta.env.VITE_RETE_HOME === "1" && homeEnabled) {
     if (relay?.server && canUseHomeTool(context, "search")) {
       actions.push({ id: "home:search", kind: "home", tool: "search", server: relay.server,
         label: lang === "ko" ? "기기 검색" : "Find devices", hint: "" });
@@ -100,6 +101,7 @@ export function HomePalette({ onDevice, onSearch }: {
 }) {
   const t = useT();
   const lang = useLang();
+  const homeEnabled = useLocalToolEnabled("ui.home");
   const state = useStore((s) => s);
   const { sessions } = state;
   const subscribe = useCallback((notify: () => void) => {
@@ -115,19 +117,20 @@ export function HomePalette({ onDevice, onSearch }: {
   const context = toolContext(state, false);
   if (state.view !== "home" || !homeTools(context).length) return null;
   return (
-    <CommandPalette actions={actionsFor(state, t, lang)} lang={lang} blocked={context.blocked}
+    <CommandPalette actions={actionsFor(state, t, lang, homeEnabled)} lang={lang} blocked={context.blocked}
       relay={state.selectedServer}
       onChoose={(chosen) => {
         const current = store.get();
         if (current.view !== "home" || toolContext(current, false).blocked ||
           current.selectedServer !== state.selectedServer) return;
-        const action = currentPaletteAction(actionsFor(current, t, lang), chosen);
+        const action = currentPaletteAction(actionsFor(current, t, lang, homeEnabled), chosen);
         if (!action) return;
         switch (action.kind) {
           case "settings": store.openSettings(action.section); break;
           case "device": onDevice(action); break;
           case "session": store.setView(action.sessionId); break;
           case "home":
+            if (!localToolEnabled("ui.home")) return;
             if (action.tool === "search") onSearch();
             else store.setView("grid");
             break;

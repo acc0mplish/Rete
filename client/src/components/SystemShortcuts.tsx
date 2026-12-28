@@ -6,7 +6,7 @@ import { OS } from "../lib/platform";
 import type { RemoteSession } from "../lib/session";
 import { isShortcutTarget } from "../lib/shortcut-target";
 import { store } from "../lib/store";
-import { moduleUiRegistration } from "../modules/ui-registry";
+import { localToolEnabled, useLocalToolEnabled } from "../modules/local-tools";
 import { IconCheck, IconKeyboard, IconWarn } from "./Icons";
 
 // 只有 Windows 桌面版的 WebView2 能在保持原窗口大小的同时进入网页全屏并锁定键盘。
@@ -17,11 +17,14 @@ const ShortcutPresetPicker = import.meta.env.RETE_DESKTOP && import.meta.env.VIT
 
 export function ShortcutPicker({ s }: { s: RemoteSession }) {
   const t = useT();
+  const presetsEnabled = useLocalToolEnabled("ui.keys");
   if (!WINDOWED || s.hostPlatform === "ios") return null;
-  if (ShortcutPresetPicker && s.mode === "desktop" && moduleUiRegistration("core.ui-shell")) {
+  if (import.meta.env.RETE_DESKTOP && import.meta.env.VITE_RETE_KEYS === "1"
+    && ShortcutPresetPicker && s.mode === "desktop" && presetsEnabled) {
     return (
       <Suspense fallback={null}>
-        <ShortcutPresetPicker s={s} canChange={() => isShortcutTarget(s, store.get())} />
+        <ShortcutPresetPicker s={s}
+          canChange={() => isShortcutTarget(s, store.get()) && localToolEnabled("ui.keys")} />
       </Suspense>
     );
   }

@@ -39,6 +39,7 @@ import {
   IconTrash,
   IconWarn,
 } from "./Icons";
+import { LocalToolSettings } from "./LocalToolSettings";
 import { Logo } from "./Logo";
 import { MacPermissionCheck } from "./MacPermissionCheck";
 import { OfflineNotices } from "./OfflineNotices";
@@ -291,6 +292,9 @@ function GeneralPage() {
           <ToolbarPositionPicker />
         </Row>
         {import.meta.env.VITE_RETE_TOOLBAR === "1" && <ToolbarPreferencesRows platform={api.kind} lang={lang} />}
+        {(import.meta.env.VITE_RETE_HOME === "1"
+          || (import.meta.env.RETE_DESKTOP && import.meta.env.VITE_RETE_KEYS === "1"))
+          && <LocalToolSettings lang={lang} />}
         <ToggleRow
           title={t("settings.playRemoteSound")}
           desc={soundSaveFailed ? <span role="alert">{t("settings.soundSaveFailed")}</span> : t("settings.playRemoteSoundHint")}
