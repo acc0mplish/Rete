@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useState } from "react";
 import type { Problem } from "../lib/api";
 import { moduleText, type ModuleLang } from "../lib/module-i18n";
 import { overlayPathFrom, overlayPaths, relayAddressKind, relayPort, symptomFrom, symptoms, type OverlayPath, type Symptom } from "../lib/private-relay";
-import { lastRelayFailure } from "../lib/relay-diagnostics";
+import { lastRelayFailure, relayFollowUp } from "../lib/relay-diagnostics";
 import "./privateRelayCheck.css";
 
 export function PrivateRelayCheck({ address, lang, web, problem }: {
@@ -17,6 +17,7 @@ export function PrivateRelayCheck({ address, lang, web, problem }: {
   const [overlayPath, setOverlayPath] = useState<OverlayPath>("unknown");
   const port = relayPort(address);
   const observed = port === null ? null : lastRelayFailure(problem);
+  const followUp = relayFollowUp(observed, symptom, overlayPath);
   const addressKind = relayAddressKind(address);
   const literalDns = symptom === "dns" && (addressKind === "ipv4" || addressKind === "ipv6");
 
@@ -60,6 +61,9 @@ export function PrivateRelayCheck({ address, lang, web, problem }: {
             ))}
           </select>
           <p aria-live="polite">{moduleText(`privateRelay.overlayAdvice.${overlayPath}`, lang)}</p>
+          {followUp !== null && (
+            <p aria-live="polite" data-testid="relay-follow-up">{moduleText(`privateRelay.followUp.${followUp}`, lang)}</p>
+          )}
           <p>{moduleText("privateRelay.overlayBoundary", lang)}</p>
         </>
       )}

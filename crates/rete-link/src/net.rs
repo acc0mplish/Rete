@@ -847,30 +847,76 @@ mod tests {
         })
         .await
         .unwrap();
+        let problem = client.err().expect("expected relay version mismatch");
         assert!(matches!(
-            client,
-            Err(Problem::Incompatible { server, client: SIGNAL_VERSION })
+            problem,
+            Problem::Incompatible { server, client: SIGNAL_VERSION }
                 if server == bad_version
         ));
+        println!(
+            "RETE_DIAG version {}",
+            serde_json::to_string(&problem).unwrap()
+        );
     }
 
     #[tokio::test]
     async fn relay_dns_failure_has_dns_guidance() {
         // Embedded NUL fails in the system resolver before any DNS packet can be sent.
         let cfg = LinkConfig::new("relay\0invalid:7383", "", "", "").unwrap();
+        let problem = connect_signal(&cfg, Role::Controller, None)
+            .await
+            .err()
+            .expect("expected relay DNS failure");
         assert!(matches!(
-            connect_signal(&cfg, Role::Controller, None).await,
-            Err(Problem::ServerUnreachable { detail }) if detail.contains("중계 DNS 조회 실패")
+            &problem,
+            Problem::ServerUnreachable { detail } if detail.contains("중계 DNS 조회 실패")
         ));
+        println!("RETE_DIAG dns {}", serde_json::to_string(&problem).unwrap());
     }
 
     #[tokio::test]
     async fn silent_udp_relay_times_out_without_claiming_blocking() {
-        let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let cfg = LinkConfig::new(silent.local_addr().unwrap().to_string(), "", "", "").unwrap();
+        let (silent, tcp, addr) = {
+            let mut sockets = None;
+            for _ in 0..16 {
+                let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+                let addr = silent.local_addr().unwrap();
+                match tokio::net::TcpListener::bind(addr).await {
+                    Ok(tcp) => {
+                        sockets = Some((silent, tcp, addr));
+                        break;
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => continue,
+                    Err(err) => panic!("failed to bind loopback TCP listener: {err}"),
+                }
+            }
+            sockets.expect("could not reserve a shared TCP/UDP loopback port")
+        };
+        let probe = tokio::time::timeout(Duration::from_secs(1), async {
+            let stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let (accepted, peer) = tcp.accept().await.unwrap();
+            assert_eq!(peer, stream.local_addr().unwrap());
+            (stream, accepted)
+        })
+        .await
+        .expect("loopback TCP probe timed out");
+        drop(probe);
+
+        let cfg = LinkConfig::new(addr.to_string(), "", "", "").unwrap();
+        let problem = tokio::time::timeout(CONNECT_TIMEOUT + Duration::from_secs(3), async {
+            tokio::select! {
+                biased;
+                accepted = tcp.accept() => panic!("unexpected relay TCP connection: {accepted:?}"),
+                result = connect_signal(&cfg, Role::Controller, None) => result,
+            }
+        })
+        .await
+        .expect("relay connection exceeded the test deadline")
+        .err()
+        .expect("expected silent relay timeout");
         assert!(matches!(
-            connect_signal(&cfg, Role::Controller, None).await,
-            Err(Problem::ServerUnreachable { detail })
+            &problem,
+            Problem::ServerUnreachable { detail }
                 if detail.contains("UDP/QUIC 연결 시간 초과")
                     && detail.contains("UDP 차단 여부는 확인되지 않았습니다")
         ));
@@ -881,6 +927,13 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(len > 0);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), tcp.accept())
+                .await
+                .is_err(),
+            "unexpected relay TCP connection after the QUIC attempt"
+        );
+        println!("RETE_DIAG udp {}", serde_json::to_string(&problem).unwrap());
     }
 
     #[tokio::test]
@@ -902,7 +955,12 @@ mod tests {
         })
         .await
         .unwrap();
-        assert!(matches!(got, Err(Problem::CertMismatch)));
+        let problem = got.err().expect("expected relay certificate mismatch");
+        assert!(matches!(problem, Problem::CertMismatch));
+        println!(
+            "RETE_DIAG trust {}",
+            serde_json::to_string(&problem).unwrap()
+        );
     }
 
     #[tokio::test]

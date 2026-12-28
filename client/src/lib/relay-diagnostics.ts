@@ -1,4 +1,5 @@
 import type { Problem } from "./api";
+import type { OverlayPath, Symptom } from "./private-relay.ts";
 import { validServer } from "./server-config.ts";
 
 export function relayDiagnosis(
@@ -31,6 +32,15 @@ export function relayDiagnosis(
 export function lastRelayFailure(problem: Problem | null | undefined) {
   const diagnosis = relayDiagnosis(problem);
   return diagnosis === "unknown" ? null : diagnosis;
+}
+
+export function relayFollowUp(
+  observed: ReturnType<typeof lastRelayFailure>,
+  symptom: Symptom,
+  overlay: OverlayPath,
+): ReturnType<typeof lastRelayFailure> {
+  if (overlay === "unknown" && (symptom === "unknown" || symptom === observed)) return null;
+  return observed;
 }
 
 export function relayDraftHint(address: string): "scheme" | "port443" | null {

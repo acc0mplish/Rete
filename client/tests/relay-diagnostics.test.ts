@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lastRelayFailure, relayDiagnosis, relayDraftHint } from "../src/lib/relay-diagnostics.ts";
+import { moduleText } from "../src/lib/module-i18n.ts";
+import { overlayPaths, symptoms } from "../src/lib/private-relay.ts";
+import { lastRelayFailure, relayDiagnosis, relayDraftHint, relayFollowUp } from "../src/lib/relay-diagnostics.ts";
+
+const followUpKinds = ["dns", "udp", "trust", "version", "response"] as const;
 
 test("classifies current relay connection error prefixes only at the start", () => {
   const cases = [
@@ -46,6 +50,55 @@ test("last relay failure excludes unknown details and unrelated problems", () =>
     const problem = { kind: "serverUnreachable", detail: detail as string } as const;
     assert.equal(relayDiagnosis(problem), "unknown");
     assert.equal(lastRelayFailure(problem), null);
+  }
+});
+
+test("keeps observed relay follow-up across manual and overlay selections without duplicating advice", () => {
+  const matchingSymptoms = { dns: "dns", udp: null, trust: "trust", version: "version", response: null } as const;
+
+  for (const observed of [...followUpKinds, null]) {
+    for (const symptom of symptoms) {
+      for (const overlay of overlayPaths) {
+        const expected = overlay === "unknown" && (
+          symptom === "unknown" || (observed !== null && symptom === matchingSymptoms[observed])
+        ) ? null : observed;
+        assert.equal(relayFollowUp(observed, symptom, overlay), expected, `${observed}/${symptom}/${overlay}`);
+      }
+    }
+  }
+});
+
+test("does not confuse UDP timeouts with manual blocking or QUIC response delays", () => {
+  const udp = lastRelayFailure({ kind: "serverUnreachable", detail: "중계 UDP/QUIC 연결 시간 초과 (relay.example:443)." });
+  const response = lastRelayFailure({ kind: "serverUnreachable", detail: "중계 QUIC 연결 후 Rete 응답 시간 초과." });
+
+  for (const symptom of ["timeout", "udpBlocked"] as const) {
+    assert.equal(relayFollowUp(udp, symptom, "unknown"), "udp");
+    assert.equal(relayFollowUp(response, symptom, "unknown"), "response");
+  }
+});
+
+test("clears the relay follow-up after recovery with selections retained", () => {
+  assert.equal(relayFollowUp(lastRelayFailure({ kind: "certMismatch" }), "trust", "derp"), "trust");
+  assert.equal(relayFollowUp(lastRelayFailure(null), "trust", "derp"), null);
+});
+
+test("provides five distinct relay follow-up actions with diagnosis-specific guidance in each language", () => {
+  const guidance = {
+    en: { dns: [/DNS/], udp: [/TCP/, /Tailscale/, /UDP/], trust: [/fingerprint/i], version: [/version/i], response: [/QUIC/, /UDP/, /does not prove/i] },
+    ko: { dns: [/DNS/], udp: [/TCP/, /Tailscale/, /UDP/], trust: [/지문/], version: [/버전/], response: [/QUIC/, /UDP/, /단정할 수 없/] },
+  };
+
+  for (const lang of ["en", "ko"] as const) {
+    const messages = followUpKinds.map((kind) => {
+      const message = moduleText(`privateRelay.followUp.${kind}`, lang)?.trim();
+      assert.ok(message, `${lang}/${kind}`);
+      for (const pattern of guidance[lang][kind]) {
+        assert.match(message, pattern, `${lang}/${kind}`);
+      }
+      return message;
+    });
+    assert.equal(new Set(messages).size, followUpKinds.length, lang);
   }
 });
 
