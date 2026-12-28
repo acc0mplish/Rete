@@ -18,7 +18,8 @@
   margin-block-start: var(--klic-component-card-spacing-default);
 }
 
-:is(.onboarding-counts, .onboarding-age-summary) > p {
+:is(.onboarding-counts, .onboarding-age-summary) > p,
+.onboarding-review-note {
   margin: 0;
 }
 

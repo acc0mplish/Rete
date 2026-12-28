@@ -95,8 +95,12 @@ export function reconcileEnrollmentReviews(db, organizationId, plannedAssets, ca
   return bindings
 }
 
+function reviewState(saved, revoked) {
+  return revoked ? 'revoked' : saved.approved_by === null ? 'pending' : 'approved'
+}
+
 function project(saved, organizationId, revocation) {
-  const state = revocation ? 'revoked' : saved.approved_by === null ? 'pending' : 'approved'
+  const state = reviewState(saved, Boolean(revocation))
   const revision = createHash('sha256').update(JSON.stringify([saved.binding, state])).digest('hex')
   return {
     id: saved.id,
@@ -107,6 +111,32 @@ function project(saved, organizationId, revocation) {
     state,
     actor: revocation?.actor ?? saved.approved_by,
     changedAt: revocation?.recorded_at ?? saved.approved_at,
+  }
+}
+
+export function createEnrollmentReviewReader(db, organizationId, bindings, candidates) {
+  const fingerprints = new Map(candidates.map(({ id, spkiSha256 }) => [id, spkiSha256]))
+  const findMany = db.prepare(`
+    SELECT review.id, review.site_id, review.name, review.spki_sha256, review.binding,
+      review.approved_by, revocation.ordinal IS NOT NULL AS revoked
+    FROM json_each(?) AS target
+    JOIN enrollment_review AS review ON review.id = target.value
+    LEFT JOIN enrollment_review_audit AS revocation ON revocation.organization_id = ?
+      AND revocation.spki_sha256 = review.spki_sha256 AND revocation.action = 'revoke'
+  `)
+  return assets => {
+    const configured = assets.filter(({ id }) => fingerprints.has(id))
+    if (configured.length === 0) return new Map()
+    const rows = new Map(findMany.all(JSON.stringify(configured.map(({ id }) => id)), organizationId)
+      .map(saved => [saved.id, saved]))
+    return new Map(configured.map(({ id, site, name }) => {
+      const saved = rows.get(id)
+      if (!saved || saved.binding !== bindings.get(id) || saved.site_id !== site ||
+          saved.name !== name || saved.spki_sha256 !== fingerprints.get(id)) {
+        fail(409, 'stale-enrollment-review')
+      }
+      return [id, { binding: saved.binding, state: reviewState(saved, saved.revoked) }]
+    }))
   }
 }
 

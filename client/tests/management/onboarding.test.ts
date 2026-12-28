@@ -15,6 +15,8 @@ let OnboardingCountSummary: typeof OnboardingView.OnboardingCountSummary;
 let OnboardingAgeSummary: typeof OnboardingView.OnboardingAgeSummary;
 let OnboardingWait: typeof OnboardingView.OnboardingWait;
 let scopeOnboardingPage: typeof OnboardingLoader.scopeOnboardingPage;
+let supportsOnboardingReview: typeof OnboardingLoader.supportsOnboardingReview;
+let canReviewEnrollment: typeof OnboardingLoader.canReviewEnrollment;
 
 before(async () => {
   vite = await createServer({
@@ -26,7 +28,8 @@ before(async () => {
   });
   ({ OnboardingQueue, OnboardingCountSummary, OnboardingAgeSummary, OnboardingWait } =
     await vite.ssrLoadModule("/src/components/management/OnboardingQueue.tsx"));
-  ({ scopeOnboardingPage } = await vite.ssrLoadModule("/src/components/management/useOnboardingQueue.ts"));
+  ({ scopeOnboardingPage, supportsOnboardingReview, canReviewEnrollment } =
+    await vite.ssrLoadModule("/src/components/management/useOnboardingQueue.ts"));
 });
 
 after(async () => {
@@ -65,7 +68,24 @@ test("onboarding is hidden without the adapter or organization administrator acc
   }
   const collapsed = renderToStaticMarkup(createElement(OnboardingQueue, { inventory, session, onAccessError }));
   assert.match(collapsed, /data-testid="onboarding-toggle"[^>]*aria-expanded="false"/);
-  assert.doesNotMatch(collapsed, /data-testid="onboarding-(search|age|wait)"/);
+  assert.doesNotMatch(collapsed, /data-testid="onboarding-(search|age|wait|review)"/);
+});
+
+test("onboarding review filters require both capabilities and retain old-server detail access", () => {
+  const inventory = { enrollmentReview: async () => assert.fail("capability checks must not load detail") };
+  const legacy = { ...session, enrollmentReviewSupported: true } as const;
+  const supported = { ...legacy, onboardingReviewSupported: true } as const;
+  assert.equal(supportsOnboardingReview(inventory, legacy), false);
+  assert.equal(canReviewEnrollment(inventory, legacy, planned), true);
+  assert.equal(supportsOnboardingReview(inventory, supported), true);
+  assert.equal(supportsOnboardingReview({}, supported), false);
+  assert.equal(supportsOnboardingReview(inventory, { ...session, onboardingReviewSupported: true }), false);
+  assert.equal(supportsOnboardingReview(inventory, {
+    ...supported, principal: { ...supported.principal, role: "viewer" },
+  }), false);
+  assert.equal(supportsOnboardingReview(inventory, {
+    ...supported, permissions: { ...supported.permissions, organization: false },
+  }), false);
 });
 
 test("onboarding rejects stale scopes and rows from removed sites", () => {
@@ -105,7 +125,7 @@ test("onboarding shows all count buckets even when the selected conditions retur
   };
   const html = renderToStaticMarkup(createElement(OnboardingCountSummary, { page: empty }));
   assert.match(html, /data-testid="onboarding-counts"/);
-  assert.match(html, /검색어·사업장 기준.*단계·수집 장애·경과 시간 조건 적용 전/);
+  assert.match(html, /검색어·사업장 기준.*단계·수집 장애·경과 시간·사전 승인 상태 조건 적용 전/);
   assert.match(html, /장애 미지정은 정상 작동을 보증하지 않습니다/);
   assert.match(html, /설치 예정<\/strong><div>장애 지정 0대 · 장애 미지정 2대/);
   assert.match(html, /첫 보고 대기<\/strong><div>장애 지정 3대 · 장애 미지정 4대/);

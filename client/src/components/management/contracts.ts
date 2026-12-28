@@ -92,6 +92,7 @@ export interface ManagementSession {
   readonly bulkPreflightSupported?: true;
   readonly reportWatchAuditSupported?: true;
   readonly enrollmentReviewSupported?: true;
+  readonly onboardingReviewSupported?: true;
   readonly enrollmentProofSupported?: true;
   readonly enrollmentCodeSupported?: true;
   readonly enrollmentAuditSupported?: true;
@@ -219,6 +220,7 @@ export interface EnrollmentAuditPage {
 export type OnboardingStage = "planned" | "awaiting" | "suspended";
 export type OnboardingCollection = "all" | "outage" | "unflagged";
 export type OnboardingAge = "all" | "day" | "unknown";
+export type OnboardingReview = "all" | "missing" | "pending" | "approved" | "revoked";
 export type OnboardingCounts = Readonly<Record<
   OnboardingStage, Readonly<Record<Exclude<OnboardingCollection, "all">, number>>
 >>;
@@ -230,6 +232,7 @@ export interface OnboardingQuery {
   readonly cursor: string | null;
   readonly collection?: OnboardingCollection;
   readonly age?: OnboardingAge;
+  readonly review?: OnboardingReview;
 }
 
 export interface OnboardingItem {
@@ -239,6 +242,7 @@ export interface OnboardingItem {
   readonly generation: number | null;
   readonly stage: OnboardingStage;
   readonly collectionOutage: boolean;
+  readonly reviewState?: Exclude<OnboardingReview, "all">;
   readonly since?: null | {
     readonly kind: "registered" | "moved" | "replaced" | "reactivated";
     readonly recordedAt: string;

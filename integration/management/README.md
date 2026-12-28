@@ -313,6 +313,14 @@ Chrome 시험은 관리자 브라우저 세션 두 개와 조회자 세션 하�
 
 `counts`는 검색어·사업장 필터까지 적용한 집계다. `total`과 페이지에는 모든 필터가 적용된다. 결과나 근거가 바뀌면 커서가 만료되며, 수명은 최초 발급부터 5분이다. `age` 생략 시 기존 응답 형식을 사용한다.
 
+### 설치 예정 자산의 공개키 사전 승인 상태 조회
+
+`GET /api/management/onboarding`에 `stage=planned`, `collection=all|outage|unflagged`, `review=all|missing|pending|approved|revoked`를 함께 지정한다. 이 조회는 조직 관리자에게 허용되며 `age`와 함께 쓸 수 없다. 빈 값, 중복 키, 잘못된 조합은 HTTP 400 `invalid-query`로 거부한다. 후보가 설정된 조직의 관리자에게는 `/api/management/me`에서 `enrollmentReviewSupported: true`와 함께 `onboardingReviewSupported: true`를 반환한다.
+
+`review`를 지정한 행에는 조회 시점의 `reviewState`가 추가된다. `missing`은 후보 미설정, `pending`은 승인 대기, `approved`는 사전 승인됨, `revoked`는 철회다. `all`은 네 상태를 모두 조회한다. 현재 설정과 결속을 기준으로 판단하며 조직에서 철회한 지문을 다른 자산에 다시 지정해도 철회가 우선한다. 목록에서 추가로 제공하는 후보 정보는 상태뿐이다. 최신 상태는 기존 사전 승인 상세에서 확인한다. 사전 승인은 등록이나 접속 권한을 부여하지 않는다.
+
+`counts`에는 검색어와 사업장 조건만 적용된다. `total`과 페이지에는 단계, 수집 상태, 사전 승인 상태까지 적용되며 한 페이지에 최대 20개를 반환한다. 조회 조건, 결과 또는 결과 행의 후보 결속이나 상태가 바뀌면 기존 커서는 HTTP 400 `cursor-expired`를 반환한다. `review`를 생략하면 기존 응답 형식을 사용한다.
+
 ### 첫 보고 전 준비 점검
 
 이미 승인된 설치본의 로컬 보고 설정으로 실행한다.

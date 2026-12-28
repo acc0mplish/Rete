@@ -1,7 +1,10 @@
 import { useId, useState } from "react";
-import type { DeviceId, InventoryError, ManagementSession, OnboardingAge, OnboardingCollection, OnboardingItem, OnboardingPage, OnboardingStage } from "./contracts.ts";
+import type {
+  DeviceId, InventoryError, ManagementSession, OnboardingAge, OnboardingCollection, OnboardingItem,
+  OnboardingPage, OnboardingReview, OnboardingStage,
+} from "./contracts.ts";
 import { EnrollmentReviewPanel } from "./EnrollmentReviewPanel.tsx";
-import { canReviewEnrollment, useOnboardingQueue } from "./useOnboardingQueue.ts";
+import { canReviewEnrollment, supportsOnboardingReview, useOnboardingQueue } from "./useOnboardingQueue.ts";
 import type { OnboardingReader } from "./useOnboardingQueue.ts";
 import "./onboarding.css";
 
@@ -22,6 +25,14 @@ const AGE_LABELS: Record<OnboardingAge, string> = {
   all: "전체",
   day: "24시간 이상",
   unknown: "시각 근거 미확인",
+};
+const REVIEWS: readonly OnboardingReview[] = ["all", "missing", "pending", "approved", "revoked"];
+const REVIEW_LABELS: Record<OnboardingReview, string> = {
+  all: "전체",
+  missing: "후보 미설정",
+  pending: "사전 승인 대기",
+  approved: "사전 승인됨",
+  revoked: "철회됨",
 };
 const EVENT_LABELS: Record<NonNullable<OnboardingItem["since"]>["kind"], string> = {
   registered: "등록",
@@ -71,7 +82,7 @@ export function OnboardingCountSummary({ page }: { readonly page: OnboardingPage
   if (!counts) return null;
   return (
     <div className="onboarding-counts" data-testid="onboarding-counts">
-      <p>검색어·사업장 기준 집계입니다. 단계·수집 장애·경과 시간 조건 적용 전 전체 대수입니다.</p>
+      <p>검색어·사업장 기준 집계입니다. 단계·수집 장애·경과 시간·사전 승인 상태 조건 적용 전 전체 대수입니다.</p>
       <p>장애 미지정은 정상 작동을 보증하지 않습니다.</p>
       <ul className="onboarding-rows">
         {STAGES.map(stage => (
@@ -91,7 +102,9 @@ interface OnboardingQueueProps {
   readonly onAccessError: (error: InventoryError) => void;
 }
 
-function OnboardingList({ inventory, session, onAccessError }: OnboardingQueueProps) {
+function OnboardingList({ inventory, session, onAccessError, reviewSupported }: OnboardingQueueProps & {
+  readonly reviewSupported: boolean;
+}) {
   const [selection, setSelection] = useState<DeviceId | null>(null);
   const reviewContent = useId();
   const [q, setQuery] = useState("");
@@ -99,12 +112,14 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
   const [stage, setStage] = useState<OnboardingStage | null>(null);
   const [collection, setCollection] = useState<OnboardingCollection>("all");
   const [age, setAge] = useState<OnboardingAge>("all");
+  const [review, setReview] = useState<OnboardingReview>("all");
   const { page, failure, filters, pageNumber, apply, reset, first, previous, next } =
     useOnboardingQueue(inventory, session, onAccessError);
   const sites = new Map(session.scope.sites.map(option => [option.id, option.label.trim() || option.id]));
   const activeAge = stage === "awaiting" ? age : undefined;
+  const activeReview = stage === "planned" && reviewSupported ? review : undefined;
   const dirty = q !== filters.q || (site || null) !== filters.site || stage !== filters.stage ||
-    collection !== filters.collection || activeAge !== filters.age;
+    collection !== filters.collection || activeAge !== filters.age || activeReview !== filters.review;
   const expired = failure?.code === "cursor-expired";
 
   return (
@@ -112,7 +127,11 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
       <form className="onboarding-filters" onSubmit={event => {
         event.preventDefault();
         setSelection(null);
-        apply({ q, site: site || null, stage, collection, ...(activeAge === undefined ? {} : { age: activeAge }) });
+        apply({
+          q, site: site || null, stage, collection,
+          ...(activeAge === undefined ? {} : { age: activeAge }),
+          ...(activeReview === undefined ? {} : { review: activeReview }),
+        });
       }}>
         <label>
           기기 ID
@@ -135,6 +154,7 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
             const nextStage = STAGES.find(option => option === value) ?? null;
             setStage(nextStage);
             if (nextStage !== "awaiting") setAge("all");
+            if (nextStage !== "planned") setReview("all");
           }} data-testid="onboarding-stage">
             <option value="">전체 단계</option>
             {STAGES.map(value => <option key={value} value={value}>{STAGE_LABELS[value]}</option>)}
@@ -160,6 +180,16 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
             {AGES.map(value => <option key={value} value={value}>{AGE_LABELS[value]}</option>)}
           </select>
         </label>}
+        {activeReview !== undefined && <label>
+          사전 승인 상태
+          <select value={review} onChange={event => {
+            setSelection(null);
+            const value = event.currentTarget.value;
+            setReview(REVIEWS.find(option => option === value) ?? "all");
+          }} data-testid="onboarding-review">
+            {REVIEWS.map(value => <option key={value} value={value}>{REVIEW_LABELS[value]}</option>)}
+          </select>
+        </label>}
         <div className="onboarding-actions">
           <button className="org-button" type="submit" data-testid="onboarding-apply">적용</button>
           <button className="org-button" type="button" data-testid="onboarding-reset" onClick={() => {
@@ -169,6 +199,7 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
             setStage(null);
             setCollection("all");
             setAge("all");
+            setReview("all");
             reset();
           }}>초기화</button>
         </div>
@@ -191,6 +222,9 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
 
       <OnboardingCountSummary page={dirty ? null : page} />
       {!dirty && filters.age !== undefined && page?.asOf && <OnboardingAgeSummary asOf={page.asOf} />}
+      {!dirty && filters.review !== undefined && page && (
+        <p className="onboarding-review-note">상세에서 상태를 변경한 뒤 목록을 갱신하려면 적용을 다시 눌러 주세요.</p>
+      )}
 
       {!dirty && page && page.items.length > 0 && (
         <ul className="onboarding-rows">
@@ -203,7 +237,10 @@ function OnboardingList({ inventory, session, onAccessError }: OnboardingQueuePr
               <div>{COLLECTION_LABELS[row.collectionOutage ? "outage" : "unflagged"]}</div>
               {row.stage === "awaiting" && filters.age !== undefined && page.asOf &&
                 <OnboardingWait since={row.since} asOf={page.asOf} />}
-              {canReviewEnrollment(inventory, session, row) && <>
+              {row.reviewState !== undefined && (
+                <div data-testid="onboarding-review-state">조회 당시 사전 승인 상태 · {REVIEW_LABELS[row.reviewState]}</div>
+              )}
+              {row.reviewState !== "missing" && canReviewEnrollment(inventory, session, row) && <>
                 <button type="button" className="org-button" data-testid="enrollment-toggle"
                   aria-expanded={selection === row.id} aria-controls={reviewContent + row.id}
                   onClick={() => setSelection(selection === row.id ? null : row.id)}>
@@ -236,6 +273,7 @@ export function OnboardingQueue(props: OnboardingQueueProps) {
   const id = useId();
   if (!props.inventory.listOnboarding || props.session.principal.role !== "admin" ||
       !props.session.permissions.organization) return null;
+  const reviewSupported = supportsOnboardingReview(props.inventory, props.session);
   return (
     <section className="org-card onboarding-queue" aria-label="등록·첫 보고 대기">
       <button className="org-button" type="button" data-testid="onboarding-toggle"
@@ -243,7 +281,7 @@ export function OnboardingQueue(props: OnboardingQueueProps) {
         등록·첫 보고 대기
       </button>
       <div id={id} hidden={!open}>
-        {open && <OnboardingList {...props} />}
+        {open && <OnboardingList key={String(reviewSupported)} {...props} reviewSupported={reviewSupported} />}
       </div>
     </section>
   );

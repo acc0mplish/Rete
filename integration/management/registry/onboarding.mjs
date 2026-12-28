@@ -4,10 +4,11 @@ import { fail } from './validation.mjs'
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
 const dayMs = 86_400_000
-const queryKeys = new Set(['q', 'site', 'stage', 'collection', 'age', 'cursor'])
+const queryKeys = new Set(['q', 'site', 'stage', 'collection', 'age', 'review', 'cursor'])
 const stages = new Set(['planned', 'awaiting', 'suspended'])
 const collections = new Set(['all', 'outage', 'unflagged'])
 const ages = new Set(['all', 'day', 'unknown'])
+const reviews = new Set(['all', 'missing', 'pending', 'approved', 'revoked'])
 const enrollmentKinds = new Set(['registered', 'moved', 'replaced', 'reactivated'])
 
 function parseQuery(params) {
@@ -20,12 +21,14 @@ function parseQuery(params) {
   const stage = params.get('stage')
   const collection = params.get('collection')
   const age = params.get('age')
+  const review = params.get('review')
   if (q.length > 64 || /[^A-Za-z0-9_-]/.test(q) || (stage !== null && !stages.has(stage)) ||
       (collection !== null && !collections.has(collection)) ||
-      (age !== null && (!ages.has(age) || stage !== 'awaiting' || collection === null))) {
+      (age !== null && (!ages.has(age) || stage !== 'awaiting' || collection === null)) ||
+      (review !== null && (!reviews.has(review) || stage !== 'planned' || collection === null || age !== null))) {
     fail(400, 'invalid-query')
   }
-  return { q: q.toLowerCase(), site: params.get('site'), stage, collection, age, cursor: params.get('cursor') }
+  return { q: q.toLowerCase(), site: params.get('site'), stage, collection, age, review, cursor: params.get('cursor') }
 }
 
 function firstReportSince(saved, event, now) {
@@ -38,7 +41,8 @@ function firstReportSince(saved, event, now) {
   return { kind: event.kind, recordedAt }
 }
 
-export function createOnboardingReader(plannedAssets, outages, devices, readUnreported, readLatestEvents) {
+export function createOnboardingReader(plannedAssets, outages, devices, readUnreported, readLatestEvents,
+  readEnrollmentReviews) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
 
@@ -64,7 +68,7 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
 
   return ({ revision, allowed, admin }, params) => {
     if (!admin) fail(403, 'forbidden')
-    const { q, site, stage, collection, age, cursor } = parseQuery(params)
+    const { q, site, stage, collection, age, review, cursor } = parseQuery(params)
     const asOfTime = age === null ? null : Date.now()
     const accepts = (id, siteId, rowStage) =>
       (site === null || siteId === site) &&
@@ -115,9 +119,22 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
       }
     }
     matching.sort((a, b) => (a.item.id < b.item.id ? -1 : 1))
-    const snapshot = [revision, q, site, stage, matching]
+    let results = matching
+    if (review !== null) {
+      const current = readEnrollmentReviews(matching.map(({ item }) => ({
+        id: item.id, site: item.siteId, name: item.name,
+      })))
+      for (const row of matching) {
+        const saved = current.get(row.item.id)
+        row.item.reviewState = saved?.state ?? 'missing'
+        row.binding = saved?.binding ?? null
+      }
+      if (review !== 'all') results = matching.filter(({ item }) => item.reviewState === review)
+    }
+    const snapshot = [revision, q, site, stage, results]
     if (counts !== null) snapshot.push(collection, counts)
     if (age !== null) snapshot.push(age)
+    if (review !== null) snapshot.push(review, matching.map(({ item, binding }) => [item.id, binding, item.reviewState]))
     const binding = createHash('sha256')
       .update(JSON.stringify(snapshot)).digest('base64url')
     const now = asOfTime ?? Date.now()
@@ -125,13 +142,13 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
       ? { issuedAt: now, offset: 0 }
       : readCursor(cursor, binding, now)
     const end = offset + pageSize
-    const items = matching.slice(offset, end).map(({ item }) => item)
+    const items = results.slice(offset, end).map(({ item }) => item)
     let nextCursor = null
-    if (end < matching.length) {
+    if (end < results.length) {
       const payload = Buffer.from(JSON.stringify([binding, issuedAt, end])).toString('base64url')
       nextCursor = `${payload}.${sign(payload).toString('base64url')}`
     }
-    return { scopeRevision: revision, total: matching.length, items, nextCursor,
+    return { scopeRevision: revision, total: results.length, items, nextCursor,
       ...(counts === null ? {} : { counts }),
       ...(asOfTime === null ? {} : { asOf: new Date(asOfTime).toISOString() }) }
   }

@@ -889,6 +889,10 @@ test('onboarding HTTPS route authorizes before forwarding validated filters', as
     },
   }, body);
   const invalidAge = '?stage=awaiting&collection=all&age=';
+  const invalidReview = '?stage=planned&collection=all&review=';
+  expectError(await read(invalidReview, 'anonymous'), 401, 'unauthenticated');
+  expectError(await read(invalidReview, 'viewer'), 403, 'forbidden');
+  expectError(await read(invalidReview, 'admin', 'stale'), 403, 'forbidden');
   expectError(await read(invalidAge, 'anonymous'), 401, 'unauthenticated');
   expectError(await read(invalidAge, 'viewer'), 403, 'forbidden');
   expectError(await read(invalidAge, 'admin', 'revision', { Authorization: `Bearer ${'a'.repeat(64)}` }),
@@ -905,6 +909,11 @@ test('onboarding HTTPS route authorizes before forwarding validated filters', as
     '?stage=awaiting&collection=all&age=all&%61ge=day', '?stage=awaiting&age=day',
     '?collection=all&age=all', '?stage=planned&collection=all&age=day',
     '?stage=suspended&collection=all&age=unknown',
+    invalidReview, '?stage=planned&collection=all&review=unknown',
+    '?stage=planned&collection=all&review=all&%72eview=pending',
+    '?stage=planned&review=all', '?collection=all&review=all',
+    '?stage=awaiting&collection=all&review=all', '?stage=suspended&collection=all&review=all',
+    '?stage=planned&collection=unknown&review=all', '?stage=planned&collection=all&review=all&age=all',
     '?retiredFrom=2024-02-29', '?stage=planned&retiredTo=2024-03-01',
   ]) {
     expectError(await read(query), 400, 'invalid-query');
@@ -939,6 +948,14 @@ test('onboarding HTTPS route authorizes before forwarding validated filters', as
     assert.equal(response.status, 200);
     assert.deepEqual(Object.fromEntries(onboarding.mock.calls.at(-1).arguments[1]), query);
   }
+  for (const review of ['all', 'missing', 'pending', 'approved', 'revoked']) {
+    const query = { stage: 'planned', collection: 'all', review };
+    const response = await read('?' + new URLSearchParams(query));
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(response.body), page);
+    assert.deepEqual(Object.fromEntries(onboarding.mock.calls.at(-1).arguments[1]), query);
+  }
+  expectError(await read('?stage=planned&collection=all&review=all&cursor=expired'), 400, 'cursor-expired');
   expectError(await read('?cursor=expired'), 400, 'cursor-expired');
 });
 
@@ -946,20 +963,52 @@ test('onboarding HTTPS keeps counts across 41 rows and expires cursors from thei
   const { config, browserPort } = await serverFixture(t);
   const ca = await readFile(config.tls.deviceCa);
   const operator = { ...config.members[0], role: 'admin', sites: [] };
-  config.members = [operator];
+  const viewer = { ...config.members[0], id: 'onboarding-viewer', role: 'viewer', subject: 'onboarding-viewer' };
+  config.members = [operator, viewer];
   config.sites.push({ id: 's2', label: 'Site 2' });
   config.collectionOutages = [{ site: 's1', lastConfirmedAt: null }];
   config.plannedAssets = Array.from({ length: 42 }, (_, index) => ({
     id: `planned-${String(index).padStart(2, '0')}`, name: `Planned ${index}`,
     site: index === 41 ? 's2' : 's1',
   }));
+  config.enrollmentCandidates = [{ id: 'planned-41', spkiSha256: 'a'.repeat(64) }];
   let registry;
   const server = await startServer(config, {
-    createAuth: () => ({ member: () => operator }),
+    createAuth: () => ({ member: req => req.headers.cookie === 'viewer' ? viewer : operator }),
     createRegistry: config => (registry = createRegistry(config)),
   });
   t.after(() => server.close());
   const revision = registry.me(operator).scopeRevision;
+  for (const cookie of ['operator', 'viewer']) {
+    const response = await exchange({
+      port: browserPort, ca, servername: 'console.localhost', path: `${API}/me`,
+      headers: { Host: `console.localhost:${browserPort}`, Cookie: cookie },
+    });
+    assert.equal(response.status, 200);
+    const session = JSON.parse(response.body);
+    for (const key of ['enrollmentReviewSupported', 'onboardingReviewSupported']) {
+      assert.equal(Object.hasOwn(session, key), cookie === 'operator');
+      if (cookie === 'operator') assert.equal(session[key], true);
+    }
+  }
+  const reviewResponse = await exchange({
+    port: browserPort, ca, servername: 'console.localhost',
+    path: `${API}/onboarding?stage=planned&collection=unflagged&review=pending&site=s2`,
+    headers: { Host: `console.localhost:${browserPort}`, 'X-Rete-Scope-Revision': revision },
+  });
+  assert.equal(reviewResponse.status, 200);
+  assert.deepEqual(JSON.parse(reviewResponse.body), {
+    scopeRevision: revision, total: 1, nextCursor: null,
+    counts: {
+      planned: { outage: 0, unflagged: 1 },
+      awaiting: { outage: 0, unflagged: 0 },
+      suspended: { outage: 0, unflagged: 0 },
+    },
+    items: [{
+      id: 'planned-41', name: 'Planned 41', siteId: 's2', generation: null,
+      stage: 'planned', collectionOutage: false, reviewState: 'pending',
+    }],
+  });
   const send = (cursor, collection = 'outage') => {
     const params = new URLSearchParams({ stage: 'planned', ...(collection && { collection }),
       ...(cursor && { cursor }) });
@@ -1160,6 +1209,7 @@ test('assignment HTTPS route validates origin, media, size and session after bod
   }
   const adminSession = await get('/me', 'admin');
   assert.equal(Object.hasOwn(adminSession, 'enrollmentReviewSupported'), false);
+  assert.equal(Object.hasOwn(adminSession, 'onboardingReviewSupported'), false);
   const revision = adminSession.scopeRevision;
   const { device } = await get('/clients/pc1', 'admin', revision);
   const body = JSON.stringify({

@@ -11,7 +11,8 @@ export type OnboardingReader = Pick<Inventory,
   "listOnboarding" | "enrollmentReview" | "enrollmentProof" | "issueEnrollmentCode" | "enrollmentCodeStatus">;
 
 const ONBOARDING_PAGE_SIZE = 20;
-type OnboardingFilters = Required<Omit<OnboardingQuery, "cursor" | "age">> & Pick<OnboardingQuery, "age">;
+type OnboardingFilters = Required<Omit<OnboardingQuery, "cursor" | "age" | "review">> &
+  Pick<OnboardingQuery, "age" | "review">;
 const EMPTY_FILTERS: OnboardingFilters = { q: "", site: null, stage: null, collection: "all" };
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
@@ -84,9 +85,17 @@ export function useOnboardingQueue(
 
 const fingerprintPattern = /^[0-9a-f]{64}$(?![\s\S])/;
 
-export function canReviewEnrollment(inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem) {
+function supportsEnrollmentReview(inventory: OnboardingReader, session: ManagementSession) {
   return !!inventory.enrollmentReview && session.enrollmentReviewSupported === true &&
-    session.principal.role === "admin" && session.permissions.organization &&
+    session.principal.role === "admin" && session.permissions.organization;
+}
+
+export function supportsOnboardingReview(inventory: OnboardingReader, session: ManagementSession) {
+  return supportsEnrollmentReview(inventory, session) && session.onboardingReviewSupported === true;
+}
+
+export function canReviewEnrollment(inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem) {
+  return supportsEnrollmentReview(inventory, session) &&
     row.stage === "planned" && row.generation === null && session.scope.sites.some(site => site.id === row.siteId);
 }
 

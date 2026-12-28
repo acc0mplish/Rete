@@ -13,7 +13,7 @@ import { createEnrollmentCode } from './registry/enrollment-code.mjs'
 import { createEnrollmentProof } from './registry/enrollment-proof.mjs'
 import { createEnrollmentReader, readEnrollmentBindings, reconcileEnrollment } from './registry/enrollment.mjs'
 import {
-  createEnrollmentReview, reconcileEnrollmentReviews, validEnrollmentCandidates,
+  createEnrollmentReview, createEnrollmentReviewReader, reconcileEnrollmentReviews, validEnrollmentCandidates,
 } from './registry/enrollment-review.mjs'
 import { createFeatureStore, reconcileFeatures } from './registry/feature-store.mjs'
 import { createGroupChanges, reconcileGroupChanges } from './registry/group-changes.mjs'
@@ -350,9 +350,12 @@ export function createRegistry(config) {
         SELECT sequence FROM enrollment_event WHERE id = target.value ORDER BY sequence DESC LIMIT 1
       )
     `)
+    const readEnrollmentReviews = createEnrollmentReviewReader(db, organization.id, enrollmentBindings,
+      enrollmentCandidates)
     const readOnboarding = createOnboardingReader(plannedAssets, outages, devices, allowed =>
       unreported.all().filter(saved => inScope(saved, allowed)), ids =>
-      new Map(latestEnrollmentEvents.all(JSON.stringify(ids)).map(event => [event.id, event])))
+      new Map(latestEnrollmentEvents.all(JSON.stringify(ids)).map(event => [event.id, event])),
+      readEnrollmentReviews)
     const serviceRows = db.prepare(`${bound}
       AND a.site = ? AND a."group" IS NOT NULL AND (? IS NULL OR i.id = ?)
       ORDER BY i.id COLLATE BINARY
@@ -418,7 +421,9 @@ export function createRegistry(config) {
             enrollmentAuditSupported: true, reportWatchAuditSupported: true,
             bulkPreflightSupported: true, batchWatchSupported: true,
           }),
-          ...(admin && enrollmentBindings.size > 0 ? { enrollmentReviewSupported: true, enrollmentProofSupported: true } : {}),
+          ...(admin && enrollmentBindings.size > 0 ? {
+            enrollmentReviewSupported: true, enrollmentProofSupported: true, onboardingReviewSupported: true,
+          } : {}),
           ...(admin && enrollmentCodesEnabled && enrollmentBindings.size > 0 ? { enrollmentCodeSupported: true } : {}),
           scope: {
             sites: [...allowed].map(id => ({ ...sites.get(id) })),
