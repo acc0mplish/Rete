@@ -529,3 +529,7 @@ node integration/management/report.mjs "$TEST_DIR/report.json" --watch-once
 서버는 서비스 조회 범위와 활성 공유를 같은 기준 시각에 평가한다. 성공한 선택 조회는 `group_impact_audit`와 `group_share_impact_audit`에 각 한 행을 기록한다. 두 감사와 DB 변경은 같은 트랜잭션에서 처리된다. 감사 실패 후에도 이미 관측한 만료·시계 역행·결속 무효화는 유효하다. 조회는 배정을 저장하거나 공유를 회수하지 않는다.
 
 합성 레지스트리 회귀는 `node --test integration/management/group-share-impact.test.mjs`로 실행한다.
+
+### 그룹 설치 전 점검 대상 조회
+
+조직 관리자는 `GET /api/management/group-preflight?site=s1&os=linux&reason=space`로 그룹 설치 전 점검 대상을 조회한다. `os`는 선택이며 `windows`, `macos`, `linux`, `unknown` 중 하나만 지정한다. 마지막으로 보고된 OS를 기준으로 하며 지연·정지 보고도 포함하고, `unknown`은 미보고를 뜻한다. 전체 건수(`total`)와 사유별 건수(`counts`)는 OS 필터와 기기 ID 완전 일치 조건을 적용한 뒤 사유 필터를 적용하기 전에 집계한다. `items`는 최대 20건이다. 기기 하나를 재확인하면 콘솔은 `os`와 `reason` 두 검색 조건만 초기화하고, 선택한 기기의 정확한 ID와 사업장·그룹은 유지한다. 이때 기기 설정을 변경하거나 설치를 수행하지 않는다.

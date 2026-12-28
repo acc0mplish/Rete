@@ -53,7 +53,7 @@ test("group preflight starts closed without rendering filters or reading", () =>
     scope, scopeRevision, onAccessError: unexpected, onScopeMissing: unexpected,
   }));
   assert.match(html, /data-testid="group-preflight-toggle" aria-expanded="false"/);
-  assert.doesNotMatch(html, /group-preflight-reason|group-preflight-device|group-preflight-read|group-preflight-row/);
+  assert.doesNotMatch(html, /group-preflight-os|group-preflight-reason|group-preflight-device|group-preflight-read|group-preflight-row/);
 });
 
 test("group preflight renders seven counts, the display limit and actionable evidence", () => {
@@ -74,6 +74,57 @@ test("group preflight renders seven counts, the display limit and actionable evi
   assert.match(empty, /전체 2대 · 현재 0대 표시/);
   assert.match(empty, /조건에 맞는 기기가 없습니다/);
   assert.doesNotMatch(empty, /group-preflight-row"/);
+});
+
+test("group preflight results name the applied OS even when no devices match", () => {
+  const filtered: GroupPreflightPage = {
+    ...page, os: "linux", total: 0, items: [],
+    counts: { space: 0, windows: 0, macos: 0, linux: 0, unknown: 0, evidence: 0, clear: 0 },
+  };
+  const html = renderToStaticMarkup(createElement(view.GroupPreflightResults, {
+    page: filtered, onFollow: unexpected,
+  }));
+  assert.match(html, /적용 운영체제 · Linux/);
+  assert.match(html, /전체 0대 · 현재 0대 표시 · 최대 20대/);
+  assert.match(html, /조건에 맞는 기기가 없습니다/);
+  assert.doesNotMatch(html, /group-preflight-row"/);
+});
+
+test("preflight reads publish only responses that match the requested OS", async () => {
+  const windowsPage: GroupPreflightPage = {
+    ...page, os: "windows", total: 1, items: page.items.slice(0, 1),
+    counts: { ...page.counts, evidence: 0 },
+  };
+  const unknownPage: GroupPreflightPage = {
+    ...page, os: "unknown", total: 1, items: page.items.slice(1),
+    counts: { space: 0, windows: 0, macos: 0, linux: 0, unknown: 0, evidence: 1, clear: 0 },
+  };
+  const unavailable = { ok: false, error: { status: 503, code: "unavailable" } } as const;
+  const windowsQuery: GroupPreflightQuery = { ...query, os: "windows" };
+  const unknownQuery: GroupPreflightQuery = { ...query, os: "unknown" };
+  const cases = [
+    { requested: query, returned: page, expected: { ok: true, data: page } },
+    { requested: windowsQuery, returned: windowsPage, expected: { ok: true, data: windowsPage } },
+    { requested: unknownQuery, returned: unknownPage, expected: { ok: true, data: unknownPage } },
+    { requested: windowsQuery, returned: page, expected: unavailable },
+    { requested: query, returned: windowsPage, expected: unavailable },
+    { requested: windowsQuery, returned: unknownPage, expected: unavailable },
+  ] satisfies {
+    requested: GroupPreflightQuery;
+    returned: GroupPreflightPage;
+    expected: InventoryResult<GroupPreflightPage>;
+  }[];
+  for (const { requested, returned, expected } of cases) {
+    const published: InventoryResult<GroupPreflightPage>[] = [];
+    await view.readGroupPreflight({
+      getGroupPreflight: async actual => {
+        assert.deepEqual(actual, requested);
+        return { ok: true, data: returned };
+      },
+    }, requested, { scopeRevision, signal: new AbortController().signal }, unexpected,
+    result => published.push(result), unexpected);
+    assert.deepEqual(published, [expected], `requested OS ${requested.os}, returned OS ${returned.os}`);
+  }
 });
 
 test("a newer exact device read ignores obsolete success and 404 responses", async () => {

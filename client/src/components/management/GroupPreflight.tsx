@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type {
-  BulkPreflightStatus, GroupHealthQuery, GroupPreflightReason, GroupPreflightPage, GroupPreflightQuery, Inventory,
+  BulkPreflightStatus, DeviceOs, GroupHealthQuery, GroupPreflightReason, GroupPreflightPage, GroupPreflightQuery, Inventory,
   InventoryError, InventoryResult, ScopeRevision,
 } from "./contracts.ts";
 import { OS_LABELS } from "./contracts.ts";
@@ -18,6 +18,7 @@ const REASONS = {
   clear: "수집 항목 내 지적 없음",
 } satisfies Record<GroupPreflightReason, string>;
 const reasonKeys = Object.keys(REASONS) as GroupPreflightReason[];
+const osOptions = Object.keys(OS_LABELS) as DeviceOs[];
 
 const EVIDENCE_GUIDANCE: Partial<Record<BulkPreflightStatus, string>> = {
   suspended: "보고가 정지되었습니다. 관리자에게 보고 재개 가능 여부를 확인하세요.",
@@ -64,7 +65,7 @@ export async function readGroupPreflight(
     if (data.scopeRevision !== request.scopeRevision) {
       result = { ok: false, error: { status: 403, code: "forbidden" } };
     } else if (data.siteId !== query.siteId || data.groupId !== query.groupId
-      || data.reason !== query.reason || data.device !== query.device) {
+      || data.reason !== query.reason || data.device !== query.device || data.os !== query.os) {
       result = unavailable;
     }
   }
@@ -85,11 +86,15 @@ export function GroupPreflightResults({ page, onFollow }: {
   return (
     <div className="group-preflight-result">
       <p>조회 시각 <ReceiptTime value={page.asOf} /></p>
+      <p>적용 운영체제 · {page.os === undefined ? "전체" : OS_LABELS[page.os]}</p>
       <p>범위 내 전체 {page.total}대 · 현재 {page.items.length}대 표시 · 최대 {LIMIT}대</p>
-      <p>사유별 대수는 사유 필터 적용 전 기준입니다. 기기 한 대가 여러 사유에 집계될 수 있습니다.</p>
+      <p>사유별 대수는 운영체제와 기기 ID 조건을 적용한 범위에서 사유 필터를 적용하기 전 기준입니다. 기기 한 대가 여러 사유에 집계될 수 있습니다.</p>
       <dl>
         {reasonKeys.map(key => <div key={key}><dt>{REASONS[key]}</dt><dd>{page.counts[key]}대</dd></div>)}
       </dl>
+      {page.items.length > 0 && (
+        <p>설치본을 다시 조회하면 이 사업장과 그룹에서 해당 ID를 유지하고 운영체제와 사유 조건을 해제합니다. 이후 변경된 운영체제도 확인할 수 있습니다.</p>
+      )}
       {page.items.length === 0 ? <p role="status">조건에 맞는 기기가 없습니다.</p> : (
         <ul className="group-preflight-rows">
           {page.items.map(item => {
@@ -121,6 +126,7 @@ export function GroupPreflightResults({ page, onFollow }: {
 
 function GroupPreflightPanel({ inventory, scope, scopeRevision, onAccessError, onScopeMissing }: Props) {
   const [reason, setReason] = useState<GroupPreflightQuery["reason"]>(null);
+  const [os, setOs] = useState<DeviceOs | "">("");
   const [device, setDevice] = useState("");
   const [state, setState] = useState<State>({ kind: "idle" });
   const active = useRef<AbortController | null>(null);
@@ -133,29 +139,42 @@ function GroupPreflightPanel({ inventory, scope, scopeRevision, onAccessError, o
     setState({ kind: "idle" });
   }
 
-  function read(nextReason: GroupPreflightQuery["reason"], nextDevice: string) {
+  function read(nextReason: GroupPreflightQuery["reason"], nextDevice: string, nextOs: DeviceOs | "") {
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
     setState({ kind: "loading" });
-    void readGroupPreflight(inventory, { ...scope, reason: nextReason, device: nextDevice || null },
+    void readGroupPreflight(inventory, {
+      ...scope, reason: nextReason, device: nextDevice || null, ...(nextOs && { os: nextOs }),
+    },
       { scopeRevision, signal: controller.signal }, onAccessError,
       result => setState({ kind: "settled", result }), onScopeMissing);
   }
 
   function follow(id: string) {
     setReason(null);
+    setOs("");
     setDevice(id);
-    read(null, id);
+    read(null, id, "");
   }
 
   return (
     <>
       <p>현재 보고 근거로 설치 전 현장 확인 대상을 조회합니다. 설치 및 접속 가능 여부는 현장에서 별도로 확인하세요.</p>
+      <p>운영체제 조건은 마지막 보고 기준입니다. 보고 정지, 수집 장애, 오래된 보고는 현재 상태나 설치 가능 여부를 확인할 근거가 되지 않습니다.</p>
       <form className="group-health-controls group-preflight-controls" onSubmit={event => {
         event.preventDefault();
-        read(reason, device);
+        read(reason, device, os);
       }}>
+        <label>보고된 운영체제
+          <select data-testid="group-preflight-os" value={os} onChange={event => {
+            clearResult();
+            setOs(event.currentTarget.value as DeviceOs | "");
+          }}>
+            <option value="">전체</option>
+            {osOptions.map(value => <option key={value} value={value}>{OS_LABELS[value]}</option>)}
+          </select>
+        </label>
         <label>현장 확인 사유
           <select data-testid="group-preflight-reason" value={reason ?? ""} onChange={event => {
             clearResult();

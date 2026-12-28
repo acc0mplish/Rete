@@ -1422,6 +1422,7 @@ export type GroupPreflightReason = "space" | "windows" | "macos" | "linux" | "un
 export interface GroupPreflightQuery extends GroupScope {
   readonly reason: GroupPreflightReason | null;
   readonly device: string | null;
+  readonly os?: DeviceOs;
 }
 
 export interface GroupPreflightPage extends GroupPreflightQuery {

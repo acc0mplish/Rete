@@ -68,11 +68,12 @@ test('group preflight returns exact bulk rows and counts overlapping reasons bef
   report(1, 'macos')
   report(2, 'linux')
   report(3, 'macos', clearMac)
-  report(5, 'windows')
+  report(5, 'macos')
+  report(6, 'macos', clearMac)
   const ids = ['pc1', 'pc2', 'pc3', 'pc4', 'pc5']
   const group = assign(ids[0], 'Private group')
   for (const id of [...ids.slice(1), 'pc6']) assign(id, 'Private group')
-  assign('pc7', 'Other group')
+  const sameSiteGroup = assign('pc7', 'Other group')
 
   const targets = ids.map(id => ({ id, editVersion: detail(id).editVersion }))
   const { items } = registry.previewPreflight(admin, { targets })
@@ -102,6 +103,36 @@ test('group preflight returns exact bulk rows and counts overlapping reasons bef
   }
   const otherGroup = detail('pc6').group.id
   assert.throws(() => read({ group: otherGroup, device: 'absent', reason: 'clear' }), notFound)
+
+  for (const [os, matching, expectedCounts] of [
+    ['windows', [0], counts({ space: 1, windows: 1, unknown: 1 })],
+    ['macos', [1, 3], counts({ macos: 1, clear: 1 })],
+    ['linux', [2], counts({ linux: 1, unknown: 1 })],
+    ['unknown', [4], counts({ evidence: 1 })],
+  ]) {
+    assert.deepEqual(read({ group, os }), {
+      ...page, os, total: matching.length, counts: expectedCounts, items: matching.map(index => items[index]),
+    })
+  }
+  assert.deepEqual(read({ group, os: 'macos', reason: 'clear' }), {
+    ...page, os: 'macos', reason: 'clear', total: 2, counts: counts({ macos: 1, clear: 1 }), items: [items[3]],
+  })
+  assert.deepEqual(read({ group, os: 'macos', reason: 'clear', device: 'pc2' }), {
+    ...page, os: 'macos', reason: 'clear', device: 'pc2', total: 1, counts: counts({ macos: 1 }), items: [],
+  })
+  for (const device of ['pc1', 'PC2', 'pc', 'pc6', 'pc7']) {
+    assert.deepEqual(read({ group, os: 'macos', device }), {
+      ...page, os: 'macos', device, total: 0, counts: counts(), items: [],
+    })
+  }
+  assert.deepEqual(read({ group, os: 'unknown', reason: 'unknown' }), {
+    ...page, os: 'unknown', reason: 'unknown', total: 1, counts: counts({ evidence: 1 }), items: [],
+  })
+  assert.deepEqual(read({ group: sameSiteGroup, os: 'windows' }), {
+    ...page, groupId: sameSiteGroup, os: 'windows', total: 0, counts: counts(), items: [],
+  })
+  assert.throws(() => read({ group: otherGroup, os: 'macos' }), notFound)
+  assert.throws(() => read({ group: otherGroup, os: '' }), notFound)
 })
 
 test('group preflight keeps the inclusive age boundary and suppresses superseded or unavailable evidence', t => {
@@ -125,11 +156,26 @@ test('group preflight keeps the inclusive age boundary and suppresses superseded
   assert.deepEqual(page.items.map(({ preflight }) => preflight),
     [{ ...checks.linux, receivedAt: '2026-01-01T00:02:00.000Z' }, ...Array(6).fill(null)])
   assert.deepEqual(page.counts, counts({ linux: 1, unknown: 1, evidence: 6 }))
+  assert.deepEqual(read({ os: 'linux' }), {
+    ...page, os: 'linux', total: 6, counts: counts({ linux: 1, unknown: 1, evidence: 5 }),
+    items: page.items.filter(({ id }) => id !== 'pc6'),
+  })
+  assert.deepEqual(read({ os: 'unknown' }), {
+    ...page, os: 'unknown', total: 1, counts: counts({ evidence: 1 }),
+    items: [{ id: 'pc6', generation: 1, os: 'unknown', status: 'never', preflight: null }],
+  })
 
   const restarted = open({ collectionOutages: [{ site: 'b', lastConfirmedAt: null }] })
   const outage = [{ id: 'pc8', generation: 1, os: 'linux', status: 'outage', preflight: null }]
   assert.deepEqual(read({ site: 'b' }).items, outage)
   assert.deepEqual(read({ site: 'b' }, restarted).items, outage)
+  for (const source of [registry, restarted]) {
+    const sitePage = read({ site: 'b' }, source)
+    assert.deepEqual(read({ site: 'b', os: 'linux' }, source), { ...sitePage, os: 'linux' })
+    assert.deepEqual(read({ site: 'b', os: 'unknown' }, source), {
+      ...sitePage, os: 'unknown', total: 0, counts: counts(), items: [],
+    })
+  }
   write(db => db.exec("UPDATE site_review_outage SET active = 0 WHERE site = 'b'"))
   assert.equal(read({ site: 'b' }).items[0].status, 'unknown')
   assert.deepEqual(read({ site: 'b' }, restarted).items, outage)
@@ -174,20 +220,43 @@ test('group preflight sorts by ID, caps at 20 and filters before limiting', t =>
   assert.deepEqual(filtered.items.map(({ id }) => id), [last])
 })
 
+test('group preflight scopes counts and the 20-row limit to the selected OS', t => {
+  const { devices, report, read } = fixture(t, Array(22).fill('a'))
+  const ids = devices.map(({ id }) => id).sort()
+  const last = ids.at(-1)
+  for (const [index, { id }] of devices.entries()) {
+    if (id !== ids[0]) report(index, 'macos', id === last ? clearMac : checks.macos)
+  }
+  assert.equal(read().items.some(({ id }) => id === last), false)
+  const page = read({ os: 'macos' })
+  assert.equal(page.os, 'macos')
+  assert.equal(page.total, 21)
+  assert.deepEqual(page.counts, counts({ macos: 20, clear: 1 }))
+  assert.deepEqual(page.items.map(({ id }) => id), ids.slice(1, 21))
+  assert.deepEqual(read({ os: 'macos', reason: 'clear' }), {
+    ...page, reason: 'clear', items: [read({ device: last }).items[0]],
+  })
+})
+
 test('group preflight rechecks membership and rejects invalid queries', t => {
   const { registry, read } = fixture(t, [])
-  const query = new URLSearchParams({ site: 'a' })
+  const query = new URLSearchParams({ site: 'a', os: 'windows' })
   assert.throws(() => registry.groupPreflight(null, query), { status: 401, code: 'unauthenticated' })
   assert.throws(() => registry.groupPreflight({ ...viewer, role: 'admin' }, query),
     { status: 403, code: 'forbidden' })
   assert.throws(() => registry.groupPreflight({ ...admin, subject: 'changed' }, query),
     { status: 403, code: 'no-membership' })
-  assert.throws(() => read({ site: 'missing' }), notFound)
+  assert.throws(() => registry.groupPreflight(viewer, new URLSearchParams({ site: 'a', os: '' })),
+    { status: 403, code: 'forbidden' })
+  assert.throws(() => read({ site: 'missing', os: 'windows' }), notFound)
+  assert.throws(() => read({ site: 'missing', os: '' }), notFound)
   for (const malformed of [
     '', 'site=', 'site=a%0A', 'site=a&site=b', 'site=a&extra=x', 'site=a&group=',
     'site=a&group=bad', `site=a&group=${'A'.repeat(64)}`, `site=a&group=${'a'.repeat(64)}%0A`,
     'site=a&reason=', 'site=a&reason=Linux', 'site=a&reason=clear&reason=linux',
     'site=a&device=', 'site=a&device=pc%2F1', 'site=a&device=pc1&device=pc2',
+    'site=a&os=', 'site=a&os=Windows', 'site=a&os=darwin', 'site=a&os=linux%0A',
+    'site=a&os=windows,linux', 'site=a&os=linux&os=linux', 'site=a&os=windows&os=linux',
   ]) {
     assert.throws(() => registry.groupPreflight(admin, new URLSearchParams(malformed)),
       { status: 400, code: 'invalid-query' })

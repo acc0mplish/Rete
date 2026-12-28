@@ -42,6 +42,7 @@ test("group preflight scopes exact filters and retains pre-filter counts", async
     params.set("reason", "windows");
     if (index === 1) params.set("device", "a");
     assert.equal(url, "/api/management/group-preflight?" + params);
+    assert.ok(options);
     assert.equal(options.signal, request.signal);
     assert.equal(new Headers(options.headers).get("X-Rete-Scope-Revision"), "scope");
     assert.equal(options.body, undefined);
@@ -53,6 +54,7 @@ test("group preflight rejects invalid query values before fetch", async t => {
   for (const invalid of [
     { siteId: " " }, { groupId: "A".repeat(64) }, { reason: "all" }, { reason: "" },
     { device: "" }, { device: 123 }, { device: "a&reason=clear" },
+    { os: "" }, { os: "Windows" }, { os: "android" }, { os: null }, { os: ["windows", "linux"] },
   ]) {
     assert.deepEqual(await getGroupPreflight({ ...query, ...invalid } as GroupPreflightQuery, request), {
       ok: false, error: { status: 400, code: "invalid-query" },
@@ -92,6 +94,70 @@ test("group preflight requires 20 rows for 21 matches and feasible counts for un
   assert.equal(validGroupPreflightPage(capped, query), true);
   assert.equal(validGroupPreflightPage({ ...capped, items: items.slice(1) }, query), false);
   assert.equal(validGroupPreflightPage({ ...capped, counts: { ...capped.counts, clear: 1 } }, query), false);
+});
+
+test("group preflight adapter requires the response to echo the requested OS", async t => {
+  const scoped = { ...query, os: "windows", reason: "clear" } as const satisfies GroupPreflightQuery;
+  const response = { ...page, ...scoped, total: 2, counts: { ...counts, evidence: 0 }, items: [clear] };
+  const { os: _os, ...withoutOs } = response;
+  let body: GroupPreflightPage = response;
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string) => Response.json(body));
+  const unavailable = { ok: false, error: { status: 503, code: "unavailable" } };
+
+  assert.deepEqual(await getGroupPreflight(scoped, request), { ok: true, data: response });
+  const input = fetch.mock.calls[0].arguments[0];
+  assert.ok(typeof input === "string" || input instanceof URL);
+  const url = new URL(input, "https://example.test");
+  assert.equal(url.pathname, "/api/management/group-preflight");
+  assert.deepEqual(url.searchParams.getAll("os"), ["windows"]);
+  assert.equal(url.searchParams.get("reason"), "clear");
+  assert.equal(url.searchParams.get("site"), query.siteId);
+  assert.equal(url.searchParams.get("group"), query.groupId);
+
+  for (body of [
+    withoutOs,
+    { ...response, os: "macos" as const },
+    { ...response, items: [{ ...evidence, id: clear.id }], counts: { ...response.counts, evidence: 1, clear: 0 },
+      reason: "evidence" as const },
+  ]) {
+    const filters = { ...scoped, reason: body.reason };
+    assert.deepEqual(await getGroupPreflight(filters, request), unavailable);
+  }
+  body = response;
+  assert.deepEqual(await getGroupPreflight({ ...query, reason: "clear" }, request), unavailable);
+});
+
+test("group preflight rejects other platform counts hidden by the page limit or reason", () => {
+  const scoped = { ...query, os: "windows" } as const;
+  const items = Array.from({ length: 20 }, (_, index) => ({ ...clear, id: String(index).padStart(2, "0") }));
+  const capped = {
+    ...page, ...scoped, total: 21, items,
+    counts: { space: 0, windows: 1, macos: 0, linux: 0, unknown: 0, evidence: 0, clear: 20 },
+  };
+  assert.equal(validGroupPreflightPage(capped, scoped), true);
+  for (const os of ["macos", "linux"] as const) {
+    const hidden = { ...capped, counts: { ...capped.counts, windows: 0, [os]: 1 } };
+    assert.equal(validGroupPreflightPage(hidden, scoped), false);
+
+    const filtered = { ...scoped, reason: "clear" } as const;
+    const filteredPage = { ...hidden, ...filtered, total: 2, items: [clear], counts: { ...hidden.counts, clear: 1 } };
+    assert.equal(validGroupPreflightPage(filteredPage, filtered), false);
+  }
+});
+
+test("group preflight keeps unknown OS distinct from the diagnostic unknown reason", () => {
+  const scoped = { ...query, os: "unknown", reason: "evidence" } as const;
+  const response = {
+    ...page, ...scoped, total: 2, items: [{ ...evidence, id: "a" }, { ...evidence, id: "b" }],
+    counts: { space: 0, windows: 0, macos: 0, linux: 0, unknown: 0, evidence: 2, clear: 0 },
+  };
+  assert.equal(validGroupPreflightPage(response, scoped), true);
+  assert.equal(validGroupPreflightPage({
+    ...response, items: [evidence], counts: { ...response.counts, evidence: 1, clear: 1 },
+  }, scoped), false);
+
+  const diagnostic = { ...scoped, reason: "unknown" } as const;
+  assert.equal(validGroupPreflightPage({ ...response, ...diagnostic, items: [] }, diagnostic), true);
 });
 
 test("group preflight preserves late authorization failures and cancels other late responses", async t => {
