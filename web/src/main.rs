@@ -22,6 +22,8 @@
 //!   시작 시 파일을 읽고 상태 조회마다 폐기 목록의 유효성을 확인한다.
 //!   폐기 관련 차단 사유는 `Rete-Admin-Revocation-Reason` 응답 헤더에 표시한다.
 //! * `RETE_WEB_PASSWORD`    访问密码（浏览器弹出登录框，用户名随意）；不设置则不需要密码
+//! * `RETE_WEB_PRIVATE_ORIGIN` Restrict the console and WebSocket to one canonical HTTPS origin
+//!   (for example, `https://console.example.com:8443`). Requires `RETE_WEB_PASSWORD` and direct TLS.
 //! * `RETE_WEB_CERT` / `RETE_WEB_KEY`
 //!   HTTPS 证书和私钥（PEM）。文件不存在时生成一张自签名证书写到这里；不设置则每次启动临时生成
 //! * `RETE_WEB_CERT_NAMES`  自动生成证书时写入的域名 / IP，逗号分隔，默认 `localhost`
@@ -35,6 +37,7 @@ mod console;
 mod enrollment;
 mod http;
 mod identity;
+mod private_origin;
 mod tls;
 mod trust;
 
@@ -66,6 +69,20 @@ async fn main() -> Result<()> {
                 .unwrap_or_else(|_| "info,quinn=warn,quinn_proto=warn".into()),
         )
         .init();
+
+    let private_origin = std::env::var_os("RETE_WEB_PRIVATE_ORIGIN")
+        .map(|raw| {
+            let raw = raw
+                .to_str()
+                .context("RETE_WEB_PRIVATE_ORIGIN must be UTF-8")?;
+            private_origin::PrivateOrigin::parse(raw).context("invalid RETE_WEB_PRIVATE_ORIGIN")
+        })
+        .transpose()?;
+    let password = env("RETE_WEB_PASSWORD");
+    ensure!(
+        private_origin.is_none() || password.is_some(),
+        "RETE_WEB_PRIVATE_ORIGIN requires a non-empty RETE_WEB_PASSWORD"
+    );
 
     let organization_trust = std::env::var_os("RETE_WEB_ORG_TRUST")
         .map(|path| enrollment::OrganizationTrust::load(Path::new(&path)))
@@ -131,7 +148,6 @@ async fn main() -> Result<()> {
     };
     info!("HTTPS certificate SHA-256 fingerprint: {}", tls.fingerprint);
 
-    let password = env("RETE_WEB_PASSWORD");
     if password.is_none() {
         info!(
             "RETE_WEB_PASSWORD is not set: anyone who can reach this port can use the console (a control code is still needed for each computer)"
@@ -149,15 +165,28 @@ async fn main() -> Result<()> {
         branding,
     });
     let router = http::router(app.clone(), &root);
+    let private_mode = private_origin.is_some();
+    let router = match private_origin {
+        Some(origin) => origin.protect(router),
+        None => router,
+    };
     let listener = tokio::net::TcpListener::bind(listen)
         .await
         .with_context(|| format!("can't listen on {listen}"))?;
-    info!(
-        relay = %app.link.server,
-        pinned = app.link.pinned(),
-        "Rete web console listening on {listen} (HTTP and HTTPS on the same port). Open http://localhost:{port} on this computer, or https://<this computer's address>:{port} from other computers",
-        port = listen.port(),
-    );
+    if private_mode {
+        info!(
+            relay = %app.link.server,
+            pinned = app.link.pinned(),
+            "Rete web console listening on {listen} (private HTTPS origin required)"
+        );
+    } else {
+        info!(
+            relay = %app.link.server,
+            pinned = app.link.pinned(),
+            "Rete web console listening on {listen} (HTTP and HTTPS on the same port). Open http://localhost:{port} on this computer, or https://<this computer's address>:{port} from other computers",
+            port = listen.port(),
+        );
+    }
 
     http::serve(listener, router, tls.acceptor, shutdown_signal()).await;
     info!("shutting down…");
