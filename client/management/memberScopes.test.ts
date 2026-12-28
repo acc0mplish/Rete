@@ -24,6 +24,54 @@ test("member scopes round-trips site IDs and encodes optional filters", () => {
   assert.equal(memberScopesPath({ ...query, member: "viewer&role=admin" }), null);
 });
 
+const grant = "d9428888-122b-4c38-89f1-356b54c38fcd";
+const deviceTeamQuery = { ...query, role: "viewer", device: "device-1", generation: 2, team: "team-1" } as const;
+const grantQuery = { ...deviceTeamQuery, grant };
+
+test("member scopes appends grant after existing filters on each page", () => {
+  for (const pageCursor of [null, cursor]) {
+    const existingPath = memberScopesPath({ ...deviceTeamQuery, cursor: pageCursor });
+    const cursorParam = pageCursor === null ? "" : `&cursor=${cursor}`;
+    assert.equal(existingPath,
+      `/member-scopes?role=viewer&site=+%EC%84%9C%EC%9A%B8+%2B+%26+%EB%B3%B8%EC%82%AC+${cursorParam}&device=device-1&generation=2&team=team-1`);
+    assert.equal(memberScopesPath({ ...grantQuery, cursor: pageCursor }), `${existingPath}&grant=${grant}`);
+  }
+});
+
+test("member scopes rejects malformed grant queries and unknown request keys", () => {
+  const invalidOverrides = [
+    { grant: undefined }, { grant: null }, { grant: grant.toUpperCase() }, { grant: `${grant}\n` },
+    { grant: grant.replace("4c38", "1c38") }, { grant: grant.replace("89f1", "79f1") },
+    { role: "admin" }, { role: null }, { team: "*" }, { team: "~" }, { team: undefined },
+    { device: undefined, generation: undefined }, { generation: 0 }, { siteId: null },
+    { member: viewer.id }, { name: "조회자" }, { name: undefined }, { extra: true },
+  ];
+  for (const overrides of invalidOverrides) {
+    const invalid = { ...grantQuery, ...overrides } as MemberScopeQuery;
+    assert.equal(memberScopesPath(invalid), null, Object.keys(overrides).join(", "));
+  }
+  const extraFilter = { ...query, extra: undefined };
+  assert.equal(memberScopesPath(extraFilter), null);
+  assert.equal(validMemberScopePage(page, extraFilter), false);
+});
+
+test("member scopes requires the exact grant echo only for grant queries", () => {
+  const sharedPage = {
+    ...page, role: deviceTeamQuery.role, device: deviceTeamQuery.device,
+    generation: deviceTeamQuery.generation, team: deviceTeamQuery.team,
+    teams: [{ id: deviceTeamQuery.team, label: "팀" }],
+    items: [{ ...viewer, teamIds: [deviceTeamQuery.team] }],
+  };
+  const grantedPage = { ...sharedPage, grant };
+  assert.equal(validMemberScopePage(sharedPage, deviceTeamQuery), true);
+  assert.equal(validMemberScopePage(grantedPage, grantQuery), true);
+  assert.equal(validMemberScopePage(grantedPage, deviceTeamQuery), false);
+  assert.equal(validMemberScopePage(sharedPage, grantQuery), false);
+  assert.equal(validMemberScopePage({ ...grantedPage, grant: grant.replace(/^d/, "e") }, grantQuery), false);
+  assert.equal(validMemberScopePage({ ...grantedPage, grant: null }, grantQuery), false);
+  assert.equal(validMemberScopePage({ ...grantedPage, extra: true }, grantQuery), false);
+});
+
 test("member scopes checks exact keys, echoed filters, ordering and viewer site scope", () => {
   assert.equal(validMemberScopePage(page, query), true);
   const allSites = { ...query, siteId: null };
@@ -92,6 +140,7 @@ test("member scopes sends scope revision and preserves authorization errors afte
   const read = () => readMemberScopes(query, { scopeRevision: page.scopeRevision, signal: controller.signal });
   assert.deepEqual(await read(), { ok: true, data: page });
   const [url, options] = fetch.mock.calls[0]!.arguments;
+  assert.ok(options);
   assert.equal(url, "/api/management" + memberScopesPath(query));
   assert.equal(new Headers(options.headers).get("X-Rete-Scope-Revision"), page.scopeRevision);
   assert.equal(options.signal, controller.signal);

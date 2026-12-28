@@ -5,7 +5,7 @@ import { fail, isDeviceId } from './validation.mjs'
 
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
-const queryKeys = new Set(['role', 'site', 'member', 'cursor', 'device', 'generation', 'team', 'name'])
+const queryKeys = new Set(['role', 'site', 'member', 'cursor', 'device', 'generation', 'team', 'name', 'grant'])
 const expired = () => fail(400, 'cursor-expired')
 
 function parseQuery(params, teamIds) {
@@ -20,6 +20,7 @@ function parseQuery(params, teamIds) {
   const siteId = query.get('site') ?? null
   const device = query.get('device') ?? null
   const team = query.get('team') ?? null
+  const grant = query.get('grant') ?? null
   const rawGeneration = query.get('generation') ?? null
   const generation = rawGeneration === null ? null : Number(rawGeneration)
   if ((role !== null && role !== 'admin' && role !== 'viewer') ||
@@ -35,7 +36,12 @@ function parseQuery(params, teamIds) {
   if (team !== null && team !== '*' && team !== '~' && !teamIds.has(team)) {
     fail(400, 'invalid-query')
   }
-  return { role, siteId, member, cursor: query.get('cursor') ?? null, device, generation, team, name }
+  if (grant !== null && (!isOperationId(grant) || role !== 'viewer' || device === null ||
+      siteId === null || siteId.trim() === '' || team === null || team === '*' || team === '~' ||
+      member !== null || name !== null)) {
+    fail(400, 'invalid-query')
+  }
+  return { role, siteId, member, cursor: query.get('cursor') ?? null, device, generation, team, name, grant }
 }
 
 export function reconcileMemberScopes(db) {
@@ -49,7 +55,9 @@ export function reconcileMemberScopes(db) {
   `)
 }
 
-export function createMemberScopes({ db, organizationId, members, memberTeams, scope, transact, findBound, inScope }) {
+export function createMemberScopes({
+  db, organizationId, members, memberTeams, scope, transact, withActiveGrant, findBound, inScope,
+}) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
   const audit = db.prepare(`
@@ -79,10 +87,10 @@ export function createMemberScopes({ db, organizationId, members, memberTeams, s
   return (principal, params) => {
     const access = scope(principal)
     if (!access.admin) fail(403, 'forbidden')
-    const { role, siteId, member, cursor, device, generation, team, name } = parseQuery(params, teamIds)
+    const { role, siteId, member, cursor, device, generation, team, name, grant } = parseQuery(params, teamIds)
     if (siteId !== null && !access.allowed.has(siteId)) fail(404, 'not-found')
 
-    return transact(() => {
+    function readPage() {
       const saved = device === null ? null : findBound.get(device)
       if (device !== null && (!saved || !isOperationId(saved.binding) || !inScope(saved, access.allowed) ||
           saved.site !== siteId || saved.generation !== generation)) fail(404, 'not-found')
@@ -107,6 +115,7 @@ export function createMemberScopes({ db, organizationId, members, memberTeams, s
         ...(saved ? [device, generation, saved.binding] : []),
         ...(team === null ? [] : [team, catalog]),
         ...(name === null ? [] : [name]),
+        ...(grant === null ? [] : [['grant', grant]]),
       ])).digest('hex')
       if (previous && previous.binding !== binding) expired()
 
@@ -128,7 +137,12 @@ export function createMemberScopes({ db, organizationId, members, memberTeams, s
         ...(saved ? { device, generation } : {}),
         ...(team === null ? {} : { team, teams: catalog.map(entry => ({ ...entry })) }),
         ...(name === null ? {} : { name }),
+        ...(grant === null ? {} : { grant }),
       }
-    })
+    }
+
+    return grant === null
+      ? transact(readPage)
+      : withActiveGrant({ grant, device, generation, siteId, team }, readPage)
   }
 }

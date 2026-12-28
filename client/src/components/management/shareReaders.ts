@@ -13,6 +13,7 @@ export type ShareReaderProps = {
 };
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
+const GRANT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
 export function canReadShareViewers({ inventory, session, row }: ShareReaderProps): boolean {
@@ -25,6 +26,8 @@ export function canReadShareViewers({ inventory, session, row }: ShareReaderProp
     session.scope.sites.some(site => site.id === row.siteId) &&
     ID.test(row.id) &&
     ID.test(row.teamId) &&
+    typeof row.grantId === "string" &&
+    GRANT_ID.test(row.grantId) &&
     Number.isSafeInteger(row.generation) &&
     row.generation > 0;
 }
@@ -43,7 +46,7 @@ export async function readShareViewers(
       inventory, session, onAccessError,
       deviceReaders: { target: { device: id, generation, siteId }, onRefreshDetail: () => {} },
     },
-    { role: "viewer", member: null, siteId, team: teamId },
+    { role: "viewer", member: null, siteId, team: teamId, grant: row.grantId },
     cursors,
     signal,
   );

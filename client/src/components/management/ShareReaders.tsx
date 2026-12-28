@@ -74,7 +74,9 @@ function ShareReaderPanel(props: CurrentShareReaderProps) {
           onClick={() => { if (number > 1) load(cursors.slice(0, -1)); }}>이전</button>
         <button type="button" className="rm-assignment-button" data-testid="share-readers-next" disabled={nextCursor === null}
           onClick={() => { if (nextCursor !== null) load([...cursors, nextCursor]); }}>다음</button>
-      </> : failed ? <>
+      </> : failed && state.error.status === 404 ? (
+        <p role="status" data-testid="share-readers-stale">공유가 변경되었거나 만료되었습니다. 공유를 다시 조회해 주세요.</p>
+      ) : failed ? <>
         <p role="status">조회자를 불러오지 못했습니다.</p>
         <button type="button" className="rm-assignment-button" data-testid="share-readers-retry"
           onClick={() => load(FIRST_PAGE)}>다시 시도</button>

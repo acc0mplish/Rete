@@ -84,6 +84,14 @@ test("share readers are hidden without administrator access to the shared device
   }
 });
 
+test("invalid grant IDs hide the share reader disclosure and panel", () => {
+  for (const grantId of ["", "synthetic-grant", "00000000-0000-1000-8000-000000000001"]) {
+    for (const open of [false, true]) {
+      assert.equal(renderReaders({ row: { ...row, grantId }, open }), "", grantId);
+    }
+  }
+});
+
 const emptyPage: MemberScopePage = {
   role: "viewer",
   member: null,
@@ -91,6 +99,7 @@ const emptyPage: MemberScopePage = {
   team: row.teamId,
   device: row.id,
   generation: row.generation,
+  grant: row.grantId,
   scopeRevision: session.scopeRevision,
   teams: [{ id: row.teamId, label: row.teamLabel }],
   counts: { viewer: 0, admin: 987654 },

@@ -16,7 +16,7 @@ const PAGE_SIZE = 20;
 const INLINE_SITE_LIMIT = 3;
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
-type Filters = Pick<MemberScopeQuery, "role" | "siteId" | "member" | "team" | "name">;
+type Filters = Pick<MemberScopeQuery, "role" | "siteId" | "member" | "team" | "name" | "grant">;
 type DeviceReaderTarget = { readonly device: string; readonly generation: number; readonly siteId: string };
 
 interface MemberScopesProps {
@@ -54,6 +54,7 @@ export async function readMemberScopes(
   if (!result || signal.aborted) return UNAVAILABLE;
 
   const page = result.data;
+  if (filters.grant !== undefined && page.grant !== filters.grant) return UNAVAILABLE;
   if (page.team !== filters.team || (page.teams !== undefined) !== (filters.team !== undefined)) {
     return UNAVAILABLE;
   }

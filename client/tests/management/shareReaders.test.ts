@@ -27,6 +27,7 @@ const site = { id: " fixture site +& ", label: "합성 사업장" };
 const otherSite = { ...site, id: "fixture-site-other" };
 const team = { id: "fixture-team-a", label: "합성 팀" };
 const otherTeam = { ...team, id: "fixture-team-b" };
+const otherGrantId = "01234567-89ab-4cde-8fab-0123456789ac";
 const session: ManagementSession = {
   organization: { id: "fixture-org", label: "합성 조직" },
   principal: { id: "fixture-admin", label: "합성 관리자", role: "admin" },
@@ -37,7 +38,7 @@ const session: ManagementSession = {
   syncedAt: "2026-12-28T00:00:00.000Z",
 };
 const row: ShareReaderRow = {
-  grantId: "fixture-grant",
+  grantId: "01234567-89ab-4cde-8fab-0123456789ab",
   id: "fixture-device",
   siteId: site.id,
   generation: 2,
@@ -52,6 +53,7 @@ const query = {
   device: row.id,
   generation: row.generation,
   team: team.id,
+  grant: row.grantId,
 } as const;
 const viewer = {
   id: "fixture-viewer", label: "합성 조회자", role: "viewer",
@@ -84,6 +86,12 @@ test("guard rejects unsupported sessions and invalid share rows before querying"
     ["clients permission", { session: { ...session, permissions: { organization: true, clients: false } } }],
   ];
   const invalidRows: [string, Partial<ShareReaderRow>][] = [
+    ["empty grant", { grantId: "" }],
+    ["malformed grant", { grantId: "fixture-grant" }],
+    ["uppercase grant", { grantId: row.grantId.toUpperCase() }],
+    ["padded grant", { grantId: ` ${row.grantId} ` }],
+    ["wrong grant version", { grantId: row.grantId.replace("-4cde-", "-5cde-") }],
+    ["wrong grant variant", { grantId: row.grantId.replace("-8fab-", "-7fab-") }],
     ["other site", { siteId: "fixture-unknown-site" }],
     ["trimmed site", { siteId: site.id.trim() }],
     ["blank site", { siteId: " " }],
@@ -110,7 +118,7 @@ test("guard rejects unsupported sessions and invalid share rows before querying"
   }
 });
 
-test("both pages query only the selected device, generation, exact site and team ID", async () => {
+test("both pages query the selected grant, device, generation, exact site and team ID", async () => {
   const items = Array.from({ length: 21 }, (_, i) => ({ ...viewer, id: `fixture-viewer-${i + 1}` }));
   const first = { ...page, counts: { admin: 3, viewer: 21 }, items: items.slice(0, 20), nextCursor: "fixture-cursor" };
   const second = { ...first, items: items.slice(20), nextCursor: null };
@@ -129,6 +137,28 @@ test("both pages query only the selected device, generation, exact site and team
   assert.deepEqual(await readers.readShareViewers(props, [null], signal), { ok: true, data: first });
   assert.deepEqual(await readers.readShareViewers(props, [null, first.nextCursor], signal), { ok: true, data: second });
   assert.deepEqual(calls, [{ ...query, cursor: null }, { ...query, cursor: first.nextCursor }]);
+});
+
+test("first and subsequent pages reject missing or incorrect grant echoes", async () => {
+  for (const cursors of [[null], [null, "fixture-cursor"]]) {
+    const { grant, ...pageWithoutGrant } = {
+      ...page,
+      grant: row.grantId,
+      counts: { ...page.counts, viewer: cursors.length === 1 ? 1 : 21 },
+    };
+    const mismatches = [
+      ["missing grant", pageWithoutGrant],
+      ["different grant for the same team", { ...pageWithoutGrant, grant: otherGrantId }],
+      ["uppercase grant", { ...pageWithoutGrant, grant: grant.toUpperCase() }],
+    ] as const;
+    for (const [label, data] of mismatches) {
+      const props: ShareReaderProps = {
+        session, row, onAccessError: unexpected,
+        inventory: { listMemberScopes: async () => ({ ok: true, data }) },
+      };
+      assert.deepEqual(await readers.readShareViewers(props, cursors, new AbortController().signal), unavailable, label);
+    }
+  }
 });
 
 test("rejects responses outside the selected team, site, generation, or viewer role", async () => {
@@ -158,6 +188,7 @@ test("forwards authorization errors and discards a success canceled while in fli
   const errors: InventoryError[] = [
     { status: 401, code: "unauthenticated" },
     { status: 403, code: "forbidden" },
+    { status: 404, code: "not-found" },
     { status: 503, code: "unavailable" },
   ];
   const reported: InventoryError[] = [];
@@ -167,7 +198,8 @@ test("forwards authorization errors and discards a success canceled while in fli
       session, row, onAccessError: error => { reported.push(error); },
       inventory: { listMemberScopes: async () => reply },
     };
-    assert.deepEqual(await readers.readShareViewers(props, [null], new AbortController().signal), reply);
+    const cursors = error.status === 404 ? [null, "fixture-cursor"] : [null];
+    assert.deepEqual(await readers.readShareViewers(props, cursors, new AbortController().signal), reply);
   }
   assert.deepEqual(reported, errors.slice(0, 2));
 
@@ -181,4 +213,24 @@ test("forwards authorization errors and discards a success canceled while in fli
   controller.abort();
   pending.resolve({ ok: true, data: page });
   assert.deepEqual(await result, unavailable);
+});
+
+test("delayed follow-up authorization failures reach the session guard after cancellation", async () => {
+  const errors: InventoryError[] = [
+    { status: 401, code: "unauthenticated" },
+    { status: 403, code: "forbidden" },
+  ];
+  for (const error of errors) {
+    const controller = new AbortController();
+    const pending = Promise.withResolvers<InventoryResult<MemberScopePage>>();
+    const reported: InventoryError[] = [];
+    const result = readers.readShareViewers({
+      session, row, onAccessError: accessError => { reported.push(accessError); },
+      inventory: { listMemberScopes: () => pending.promise },
+    }, [null, "fixture-cursor"], controller.signal);
+    controller.abort();
+    pending.resolve({ ok: false, error });
+    assert.deepEqual(await result, { ok: false, error });
+    assert.deepEqual(reported, [error]);
+  }
 });

@@ -116,6 +116,17 @@ export function createTeamBook({
     return result
   }
 
+  function withActiveGrant({ grant, device, generation, siteId, team }, operation) {
+    return transactWithPruning(() => {
+      const { active } = activeSnapshot()
+      if (!active.some(row => row.grant_id === grant && row.id === device &&
+          row.generation === generation && row.site_id === siteId && row.team_id === team)) {
+        fail(404, 'not-found')
+      }
+      return operation()
+    })
+  }
+
   function withShareCounts(operation) {
     return transactWithPruning(() => operation((siteId, targets) => {
       const counts = new Map(targets.map(({ id }) => [id, 0]))
@@ -179,5 +190,5 @@ export function createTeamBook({
     sequence = nextSequence
     return page
   }
-  return { teamBook, withShareCounts }
+  return { teamBook, withShareCounts, withActiveGrant }
 }

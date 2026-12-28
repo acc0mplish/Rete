@@ -5,7 +5,9 @@ import { exactRecord, validCount } from "./groupHealth.ts";
 const PAGE_SIZE = 20;
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const CURSOR = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/;
+const GRANT = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const ROLES = ["admin", "viewer"] as const;
+const QUERY_FIELDS = new Set<PropertyKey>(["role", "siteId", "member", "cursor", "device", "generation", "team", "name", "grant"]);
 const PAGE_FIELDS = ["scopeRevision", "role", "siteId", "member", "counts", "items", "nextCursor"];
 const DEVICE_PAGE_FIELDS = [...PAGE_FIELDS, "device", "generation"];
 const ITEM_FIELDS = ["id", "label", "role", "siteIds"];
@@ -34,12 +36,22 @@ function validTeamTarget({ team }: MemberScopeQuery): boolean {
   return team === undefined || team === "*" || team === "~" || validId(team);
 }
 
-export function memberScopesPath(query: MemberScopeQuery): string | null {
-  const { role, siteId, member, cursor, device, generation, team, name } = query;
+function validQuery(query: MemberScopeQuery): boolean {
+  const { role, siteId, member, cursor, device, team, name, grant } = query;
   if ((role !== null && !ROLES.includes(role)) || (siteId !== null && !nonblank(siteId)) ||
       (member !== null && !validId(member)) || (cursor !== null && !nonblank(cursor)) ||
       (name !== undefined && !validMemberName(name)) ||
-      !validDeviceTarget(query) || !validTeamTarget(query)) return null;
+      !validDeviceTarget(query) || !validTeamTarget(query) ||
+      Reflect.ownKeys(query).some(key => !QUERY_FIELDS.has(key))) return false;
+  if (grant === undefined) return !Object.hasOwn(query, "grant");
+  return typeof grant === "string" && grant.length === 36 && GRANT.test(grant) &&
+    role === "viewer" && validId(team) && device !== undefined && member === null &&
+    name === undefined && !Object.hasOwn(query, "name");
+}
+
+export function memberScopesPath(query: MemberScopeQuery): string | null {
+  if (!validQuery(query)) return null;
+  const { role, siteId, member, cursor, device, generation, team, name, grant } = query;
 
   const params = new URLSearchParams();
   if (role !== null) params.set("role", role);
@@ -50,6 +62,7 @@ export function memberScopesPath(query: MemberScopeQuery): string | null {
   if (generation !== undefined) params.set("generation", String(generation));
   if (team !== undefined) params.set("team", team);
   if (name !== undefined) params.set("name", name);
+  if (grant !== undefined) params.set("grant", grant);
   return params.size ? "/member-scopes?" + params : "/member-scopes";
 }
 
@@ -109,13 +122,15 @@ function validPageSize(total: number, size: number, nextCursor: unknown, cursor:
 }
 
 export function validMemberScopePage(value: unknown, query: MemberScopeQuery): value is MemberScopePage {
-  const { name } = query;
-  if (!validDeviceTarget(query) || !validTeamTarget(query) ||
-      (name !== undefined && !validMemberName(name))) return false;
+  if (!validQuery(query)) return false;
+  const { name, grant } = query;
   const fields = query.device !== undefined
     ? (query.team !== undefined ? DEVICE_TEAM_PAGE_FIELDS : DEVICE_PAGE_FIELDS)
     : (query.team !== undefined ? TEAM_PAGE_FIELDS : PAGE_FIELDS);
-  if (!exactRecord(value, name === undefined ? fields : [...fields, "name"])) return false;
+  const expectedFields = grant !== undefined ? [...fields, "grant"] :
+    name !== undefined ? [...fields, "name"] : fields;
+  if (!exactRecord(value, expectedFields)) return false;
+  if (grant !== undefined && value.grant !== grant) return false;
   if (name !== undefined && value.name !== name) return false;
   if (query.device !== undefined &&
       (value.device !== query.device || value.generation !== query.generation)) return false;

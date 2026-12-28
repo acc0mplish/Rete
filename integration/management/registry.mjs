@@ -408,7 +408,7 @@ export function createRegistry(config) {
         return serviceRows.all(site, device, device).filter(saved => inScope(saved, allowed))
       },
     }
-    const { teamBook, withShareCounts } = createTeamBook({
+    const { teamBook, withShareCounts, withActiveGrant } = createTeamBook({
       db, organizationId: organization.id, startup, memberTeams, scope, transact,
       findBound, inScope, assignments, allSites: new Set(sites.keys()),
     })
@@ -426,6 +426,7 @@ export function createRegistry(config) {
       }),
       memberScopes: createMemberScopes({
         db, organizationId: organization.id, members, memberTeams, scope, transact, findBound, inScope,
+        withActiveGrant,
       }),
       teamBook,
       teamBookAudit: createTeamBookAudit({ db, organizationId: organization.id, scope, transact }),
