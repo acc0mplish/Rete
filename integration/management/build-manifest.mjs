@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
 import { basename, isAbsolute } from 'node:path';
-import { validDesktopBuild } from './registry/validation.mjs';
+import { validDesktopBuild, validateReport } from './registry/validation.mjs';
 
 const profiles = new Set(['full', 'controller', 'agent']);
 const stringList = (value) =>
@@ -51,6 +51,31 @@ export async function readDesktopBuild(path, os) {
   }
   if (!validDesktopBuild(build) || build.os !== os) throw new Error('Invalid desktop build manifest');
   return Object.freeze(build);
+}
+
+const featureSnapshotFields = ['schemaVersion', 'id', 'generation', 'os', 'version', 'features'];
+
+export async function readFeatureSnapshot(path, binding) {
+  const errorMessage = 'Invalid feature snapshot';
+  try {
+    const { id, generation, os, version } = binding;
+    const snapshot = await readManifest(path, 'feature-status.json', 4096, errorMessage, {
+      verifyAfterRead: true,
+    });
+    if (snapshot === null || typeof snapshot !== 'object' || Array.isArray(snapshot) ||
+        Object.keys(snapshot).length !== featureSnapshotFields.length ||
+        !featureSnapshotFields.every((field) => Object.hasOwn(snapshot, field)) ||
+        snapshot.schemaVersion !== 1 || snapshot.id !== id || snapshot.generation !== generation ||
+        snapshot.os !== os || snapshot.version !== version) {
+      throw new Error(errorMessage);
+    }
+    const { features } = snapshot;
+    validateReport({ id, generation, os, version, features, sequence: 1 });
+    Object.freeze(features.modules);
+    return Object.freeze(features);
+  } catch {
+    throw new Error(errorMessage);
+  }
 }
 
 function matchesReadSnapshot(before, after, length) {

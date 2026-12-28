@@ -1,10 +1,10 @@
 import { randomInt, randomUUID, X509Certificate } from 'node:crypto';
 import { closeSync, constants, lstatSync, openSync } from 'node:fs';
 import { link, lstat, open, readFile, rename, unlink } from 'node:fs/promises';
-import { isAbsolute, dirname, resolve } from 'node:path';
+import { basename, isAbsolute, dirname, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { readDesktopBuild, readFrontendBuild } from './build-manifest.mjs';
+import { readDesktopBuild, readFeatureSnapshot, readFrontendBuild } from './build-manifest.mjs';
 import { probePlatform, validatePreflightProbe } from './probe-platform.mjs';
 import { sendReport } from './report-ack.mjs';
 import { sendReadiness } from './report-readiness.mjs';
@@ -19,6 +19,7 @@ const positive = (value) => Number.isSafeInteger(value) && value > 0;
 const readJson = async (path) => JSON.parse(await readFile(path, 'utf8'));
 const usage = 'node report.mjs CONFIG [--once [--init] | --foreground | --check | --watch-once]';
 const desktopRefreshError = new Error('Desktop build manifest refresh failed');
+const featureRefreshError = new Error('Feature snapshot refresh failed');
 
 export function parseArgs([config, ...flags]) {
   const once = flags.includes('--once');
@@ -181,10 +182,16 @@ export async function runReporter(config, {
   if (typeof refreshDesktopManifest !== 'boolean' || (refreshDesktopManifest && !hasDesktopManifest)) {
     throw new Error('Invalid reporter configuration');
   }
-  const preflightProbe = Object.hasOwn(config, 'preflightProbe')
-    ? await validatePreflightProbe(config.preflightProbe) : undefined;
   const hasFrontendManifest = Object.hasOwn(config, 'frontendManifest');
   const hasFeatures = Object.hasOwn(config, 'features');
+  const hasFeatureSnapshot = Object.hasOwn(config, 'featureSnapshot');
+  const featureSnapshot = hasFeatureSnapshot ? config.featureSnapshot : undefined;
+  if (hasFeatureSnapshot && (hasDesktopManifest || hasFrontendManifest || hasFeatures ||
+      typeof featureSnapshot !== 'string' || !isAbsolute(featureSnapshot) ||
+      basename(featureSnapshot) !== 'feature-status.json' || featureSnapshot.endsWith('/') ||
+      (process.platform === 'win32' && featureSnapshot.endsWith('\\')))) {
+    throw new Error('Invalid reporter configuration');
+  }
   if (hasDesktopManifest && (hasFrontendManifest || hasFeatures)) {
     throw new Error('Invalid reporter configuration');
   }
@@ -197,7 +204,10 @@ export async function runReporter(config, {
       modules: Object.freeze({ ...configuredFeatures.modules }),
     });
   }
-  const frontendBuild = hasFrontendManifest ? await readFrontendBuild(config.frontendManifest) : undefined;
+  const frontendManifest = hasFrontendManifest ? config.frontendManifest : undefined;
+  const preflightProbe = Object.hasOwn(config, 'preflightProbe')
+    ? await validatePreflightProbe(config.preflightProbe) : undefined;
+  const frontendBuild = hasFrontendManifest ? await readFrontendBuild(frontendManifest) : undefined;
   const os = platforms[process.platform];
   if (!os) throw new Error('Unsupported operating system');
   const desktopBuild = hasDesktopManifest ? await readDesktopBuild(desktopManifest, os) : undefined;
@@ -206,10 +216,15 @@ export async function runReporter(config, {
     desktopBuild ?? readJson(new URL('../../client/package.json', import.meta.url)),
     import('node:sqlite'),
   ]);
+  const featureBinding = { id, generation, os, version };
+  if (hasFeatureSnapshot) {
+    features = await readFeatureSnapshot(featureSnapshot, featureBinding);
+    signal.throwIfAborted();
+  }
   const binding = { id, generation, fingerprint };
-  const prepareReport = async (sequence, reportDesktopBuild = desktopBuild) => {
+  const prepareReport = async (sequence, reportDesktopBuild, reportFeatures) => {
     const body = { id, generation, sequence, os, version: reportDesktopBuild?.version ?? version };
-    if (features) body.features = features;
+    if (reportFeatures) body.features = reportFeatures;
     if (frontendBuild) body.frontendBuild = frontendBuild;
     if (reportDesktopBuild) body.desktopBuild = reportDesktopBuild;
     if (preflightProbe) body.preflight = await probePlatform(os, preflightProbe);
@@ -220,7 +235,7 @@ export async function runReporter(config, {
     let sequence = init ? 0 : await readSequence(state, binding);
     if (watchOnce) {
       signal.throwIfAborted();
-      const body = await prepareReport(sequence + 1);
+      const body = await prepareReport(sequence + 1, desktopBuild, features);
       return await runWatchOnce({
         url, tls, body, state, signal, send, lease, journal,
         persistSequence: () => saveSequence(state, { ...binding, sequence: body.sequence }, false),
@@ -229,6 +244,7 @@ export async function runReporter(config, {
     let firstCycle = true;
     while (!signal.aborted) {
       let reportDesktopBuild = desktopBuild;
+      let reportFeatures = features;
       if (!firstCycle && refreshDesktopManifest) {
         try {
           reportDesktopBuild = await readDesktopBuild(desktopManifest, os);
@@ -239,14 +255,24 @@ export async function runReporter(config, {
         }
         if (signal.aborted) break;
       }
+      if (!firstCycle && hasFeatureSnapshot) {
+        try {
+          reportFeatures = await readFeatureSnapshot(featureSnapshot, featureBinding);
+        } catch {
+          if (signal.aborted) break;
+          reportFeatures = undefined;
+          onError(featureRefreshError);
+        }
+        if (signal.aborted) break;
+      }
       firstCycle = false;
-      if (!refreshDesktopManifest || reportDesktopBuild) {
+      if ((!refreshDesktopManifest || reportDesktopBuild) && (!hasFeatureSnapshot || reportFeatures)) {
         sequence += 1;
         if (!positive(sequence)) throw new Error('Reporter sequence exhausted');
         await saveSequence(state, { ...binding, sequence }, init);
         if (signal.aborted) break;
         try {
-          const body = await prepareReport(sequence, reportDesktopBuild);
+          const body = await prepareReport(sequence, reportDesktopBuild, reportFeatures);
           if (signal.aborted) break;
           await send(url, tls, body, signal);
         } catch (error) {
@@ -289,6 +315,8 @@ async function main() {
       once, init, watchOnce, signal: controller.signal,
       onError: (error) => console.error(error === desktopRefreshError
         ? '데스크톱 빌드 근거 갱신 실패. 다음 주기에 다시 확인합니다.'
+        : error === featureRefreshError
+        ? '기능 상태 갱신 실패. 다음 주기에 다시 확인합니다.'
         : controller.signal.aborted
         ? '보고 전송 취소. 순번은 --check로 대조할 수 있습니다.'
         : '보고 수락 확인 불가. --check로 순번을 대조할 수 있습니다. 다음 주기에는 새 순번을 사용합니다.'),
