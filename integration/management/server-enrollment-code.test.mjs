@@ -285,6 +285,58 @@ test('six overlapping requests share one bucket and exact rolling expiry survive
   }
 });
 
+test('separate check routes share a persistent rolling quota across forwarded addresses', async t => {
+  const path = database(t);
+  let time = 100_000;
+  let calls = 0;
+  const registry = {
+    enrollmentCodesCurrent,
+    checkEnrollmentCode() { calls++; return { consumed: true }; },
+  };
+  const limiters = [];
+  t.after(() => {
+    for (const limiter of limiters) limiter.close();
+  });
+  function openRoute() {
+    const limiter = createEnrollmentCodeLimiter(path, () => time);
+    limiters.push(limiter);
+    return enrollmentCodeRoutes(registry, origin, limiter);
+  }
+
+  let routes = [openRoute(), openRoute()];
+  const body = installBody();
+  let address = 0;
+  async function check(route, allowed) {
+    const callsBefore = calls;
+    const ip = `192.0.2.${++address}`;
+    const response = await exchange(route, checkPath, {
+      body, fields: { forwarded: `for=${ip}`, 'x-forwarded-for': ip },
+    });
+    expect(response, allowed ? 200 : 429, allowed ? undefined : 'rate-limited');
+    assert.equal(response.read(), allowed);
+    assert.equal(calls, callsBefore + Number(allowed));
+  }
+
+  for (let index = 0; index < 5; index++) {
+    time = 100_000 + index * 1_000;
+    await check(routes[index % 2], true);
+  }
+  await check(routes[1], false);
+
+  for (const limiter of limiters.splice(0)) limiter.close();
+  time = 90_000;
+  routes = [openRoute(), openRoute()];
+  await check(routes[0], false);
+
+  for (let index = 0; index < 5; index++) {
+    time = 159_999 + index * 1_000;
+    await check(routes[0], false);
+    time++;
+    await check(routes[1], true);
+    await check(routes[0], false);
+  }
+});
+
 const statusPath = '/api/management/enrollment-code-status/asset';
 
 test('status GET requires enabled current configuration and an exact path', async () => {

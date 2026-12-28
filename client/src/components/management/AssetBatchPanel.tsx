@@ -13,6 +13,8 @@ import { AssetHealthFilters } from "./AssetHealthFilters.tsx";
 import { assetHealth, healthLabels, type AssetHealth } from "./assetHealth.ts";
 import { AssetFirstReceipt, receiptKind, type ReceiptKind } from "./AssetFirstReceipt.tsx";
 import { AssetReceiptSummary } from "./AssetReceiptSummary.tsx";
+import { RolloutWindow, rolloutLabels } from "./RolloutWindow.tsx";
+import { parseRolloutStart, rolloutResult } from "./rolloutWindow.ts";
 import { matchesAssetEvidence } from "./assetEvidence.ts";
 import type { EventOption, ReportOption } from "./assetEvidence.ts";
 import "./assetBatch.css";
@@ -45,8 +47,10 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
   const [reviewOnly, setReviewOnly] = useState(false);
   const [site, setSite] = useState("");
   const [health, setHealth] = useState<AssetHealth | "all">("all");
+  const [rolloutInput, setRolloutInput] = useState("");
   const exceptionKey = JSON.stringify([event, report, generation, receipt, reviewOnly, site, health]);
   const supportsFirstReceipt = session.assetBatchFirstReceiptSupported === true;
+  const rolloutStart = supportsFirstReceipt ? parseRolloutStart(rolloutInput) : null;
   const reviewActive = supportsFirstReceipt && reviewOnly;
   const multipleBatches = rows.length > 20;
   const firstRow = rows[0];
@@ -58,6 +62,7 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
     counts[status]++;
     if (comparison === "mismatch") mismatches++;
     return { ...row, status, comparison, recentHealth: assetHealth(row),
+      rollout: rolloutStart === null ? null : rolloutResult(row, rolloutStart),
       reviewReason: reviewActive ? receiptReviewReason(row) : null };
   });
   const shown = results.filter(({ record, expected, asOf, recentHealth, reviewReason }) =>
@@ -78,6 +83,7 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
           </time></>}
       </p>
       {supportsFirstReceipt && <AssetReceiptSummary rows={rows} />}
+      {supportsFirstReceipt && <RolloutWindow rows={rows} value={rolloutInput} onChange={setRolloutInput} />}
       <AssetHealthFilters rows={rows} sites={session.scope.sites} site={site} health={health}
         onSite={setSite} onHealth={setHealth} />
       <AssetEvidenceFilters event={event} report={report} onEvent={setEvent} onReport={setReport}
@@ -85,11 +91,12 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
         onResetHealth={() => {
           setSite("");
           setHealth("all");
+          setRolloutInput("");
         }}
         {...(supportsFirstReceipt ? { receipt, onReceipt: setReceipt, reviewOnly, onReviewOnly: setReviewOnly } : {})}
         total={results.length} shown={shown.length} />
       {shown.length > 0 && <ul className="onboarding-list">
-        {shown.map(({ id, expected, record, status, comparison, asOf, recentHealth, reviewReason }) => (
+        {shown.map(({ id, expected, record, status, comparison, asOf, recentHealth, reviewReason, rollout }) => (
           <li key={id} className="onboarding-row" data-testid="asset-batch-row">
             <strong><bdi className="org-mono">{id}</bdi> · {STATUS_LABELS[status]}</strong>
             <dl>
@@ -112,6 +119,10 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
               <AssetEvidence record={record} asOf={asOf} />
               <dt>최근 보고 상태</dt><dd data-testid="asset-batch-health-row">{healthLabels[recentHealth]}</dd>
               {supportsFirstReceipt && record?.kind === "active" && <AssetFirstReceipt record={record} />}
+              {rollout !== null && <>
+                <dt>등록·첫 수신 대조</dt>
+                <dd data-testid="asset-batch-window-row">{rolloutLabels[rollout]}</dd>
+              </>}
             </dl>
             {record?.kind === "planned" && <AssetException key={exceptionKey}
               inventory={inventory} session={session} id={id} record={record} onAccessError={onAccessError} />}

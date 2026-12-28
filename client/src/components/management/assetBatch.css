@@ -72,3 +72,33 @@
   min-width: 0;
   margin: 0;
 }
+
+.rm-asset-rollout-window,
+.rm-asset-rollout-window label {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rm-asset-rollout-window input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--klic-component-button-size-lg-height);
+  padding-inline: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  color: inherit;
+  font: inherit;
+}
+
+.rm-asset-rollout-window input:focus-visible {
+  outline: 2px solid var(--klic-component-block-color-accent);
+  outline-offset: 2px;
+}
+
+.rm-asset-rollout-window p {
+  margin: 0;
+}

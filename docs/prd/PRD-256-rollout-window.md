@@ -1,0 +1,11 @@
+# PRD-256 조직 일괄 등록 시간 대조와 시험용 요청 제한 (#57 #58 #56)
+
+기존 개발 확인 경로는 127.0.0.1 전용이다. 전달 헤더를 신뢰하거나 기존 공용 한도를 초기화하지 않는다. 같은 DB의 확인 경로들이 공유하는 60초 한도를 검증한다. 실제 운영 IP별 제한과 100대 배포는 별도다. 관리자는 설치본 일괄 대조에서 작업 시작 시각을 입력해 같은 30분 안에 최초 등록과 첫 보고가 관측된 기기 수를 조회한다. 이력만으로 실제 설치나 운영 게이트 통과를 선언하지 않는다. 개인·인증·등록·네트워크·저장소 변경 없음.
+
+- W1 client/src/components/management/rolloutWindow.ts 신규 단독. export function parseRolloutStart(value:string):number|null. 공백 제거 후 YYYY-MM-DDTHH:mm:ss.sssZ 형식 UTC만 허용, 기존 validTimestamp 재사용. export type RolloutResult="within"|"late"|"before"|"unknown". export function rolloutResult(row:AssetReadRow,start:number):RolloutResult. active 및 event registered 한정, 기대 세대·등록 세대·첫 수신 세대 동일한 양의 안전 정수, 첫 수신 순번 양의 안전 정수. 유효 UTC 등록 시각 <= 첫 수신 <= 마지막 보고 <= 행의 asOf. 미충족·자료 없음·입력/종료시각 범위 오류는 unknown. 등록이 시작 전이면 before. 두 시각 모두 시작~시작+1800000ms(포함)이면 within, 이후 late. 이력 기준이므로 현재 정지·장애 여부로 변경하지 않는다.
+- W2 client/src/components/management/RolloutWindow.tsx 신규 및 assetBatch.css 단독. named RolloutWindow props {rows:readonly AssetReadRow[],value:string,onChange:(value:string)=>void}. W1 재사용. KLIC 스타일 label과 UTC 입력 data-testid asset-batch-start, 형식 예시, 자동완성 꺼짐. 빈값 집계 없음, 오류 안내, 유효하면 data-testid asset-batch-window-summary에 전체 기준 '30분 이내 N대', '30분 초과 N대', '시작 전 등록 N대', '미확인 N대'와 UTC 종료 시각. 등록과 첫 수신 기록 대조일 뿐 실제 배포 성공 판정 아님, 교체·이동·세대 불일치·근거 부족 제외 안내. export const rolloutLabels 네 한글 키 값은 위 항목에서 수량 제거.
+- W3 client/src/components/management/AssetBatchPanel.tsx 단독. BatchResults에 시작 시각 로컬 상태. supportsFirstReceipt일 때만 AssetReceiptSummary 다음 W2 장착. 유효 입력일 때만 각 행 dl에 '등록·첫 수신 대조' 및 dd data-testid asset-batch-window-row, W1 판정 W2 라벨 표시. 기존 초기화 버튼과 새 조회에서 초기화, 기존 필터와 요약 유지, 추가 요청 없음.
+- W4 client/tests/management/rolloutWindow.test.ts 및 rolloutWindowView.test.ts 신규 단독. W1 경계·시각 역전·잘못된 세대·미등록·교체·누락·불변, W2 SSR 100대 중 95대 일치, 5대 확인 필요 및 잘못된 입력 검증. 기존 Vite SSR 패턴 사용.
+- W5 integration/management/server-enrollment-code.test.mjs 단독. 기존 임시 DB를 공유하는 두 별도 limiter·라우트의 전달 헤더와 무관한 합산 5건, 6번째 제한, 재열기·역행·가장 오래된 시도부터 순차 만료 대조. 합성 값만, 실제 네트워크·외부 자격 불사용.
+- W6 integration/management/README.md 단독. 화면 경로·UTC 시각 예제·분모와 경계·해석 한계. 개발용 공용 한도와 PRD-3 운영 IP별 제한의 차이, 공통 출구에서 분당 5회·등록 직전 1회용 발급, 100대 30분 내 95대 실측은 별도임을 명시.
+- 메인. 320px 합성 관리자 OIDC 100대 대조, 기존 필터·권한·초기화·무요청 확인. 실제 접속·증명 발급·배포 없음.
