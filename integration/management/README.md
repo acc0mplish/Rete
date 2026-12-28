@@ -8,6 +8,8 @@
 
 보고 인증서 조회(PRD-126)는 관리자 전용 `GET /api/management/clients/:id`에 `X-Rete-Report-Certificate: 1` 헤더를 붙여 사용한다. 응답의 `reportCertificate`는 마지막으로 승인된 기기 mTLS 보고의 인증서 정보가 없으면 `null`, 있으면 `receivedAt`, `expiresAt`, `asOf`를 포함한다. 만료 30일 전부터 경고하며, 이 인증서는 관리자나 릴레이 인증서가 아니고 자동 갱신되지 않으며 현재 신뢰 상태를 뜻하지 않는다.
 
+배치 재확인(PRD-128)은 관리자가 만료·중단·취소된 기기 중 보고가 지연·장기 미보고·미보고 상태이고 이후 보고가 없는 대상을 수동으로 선택해 확인하는 기능이다. 원래 감사된 후속 조회 GET을 다시 실행해 변경된 증거를 비교하며, 재시도나 명령 실행은 하지 않는다.
+
 보고 인증서 상태 조회(PRD-127)는 관리자 전용 `GET /api/management/clients?certificateState=expired|soon|later|unknown|missing`으로 사용한다. 마지막으로 승인된 mTLS 보고의 인증서를 기준으로 첫 `asOf` 이전 또는 같은 시각 만료는 `expired`, 이후 30일 이내(포함)는 `soon`, 그 이후는 `later`, 시계가 거꾸로면 `unknown`, 증거가 없으면 `missing`이며 중지·지연 보고도 포함한다. 전체 결과 선택은 `selectionCursor`로 원래 `asOf`에 고정되고, 이는 현재 신뢰 상태를 뜻하지 않는다.
 
 ## 1. 구성 요소와 경로

@@ -1,16 +1,19 @@
 import { Fragment, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type {
   BatchHistoryItem, BatchWatchItem, BatchWatchPage, BatchWatchRequest, BatchWatchResult, DeviceRow,
-  Inventory, InventoryError, ScopeRevision,
+  DeviceId, Inventory, InventoryError, ScopeRevision,
 } from "./contracts.ts";
 import { BatchDevice, useBatchDevice } from "./BatchDevice.tsx";
 import { BatchHistory, matchesBatchHistoryItem } from "./BatchHistory.tsx";
 import { BatchAttemptRow, BatchAttemptSummary } from "./BatchAttempts.tsx";
 import { BatchBuildRow, BatchBuildSummary } from "./BatchBuilds.tsx";
 import { BatchFollowUpRow, BatchFollowUpSummary } from "./BatchFollowUp.tsx";
+import { RecheckBar, RecheckChoice } from "./BatchRecheck.tsx";
 import { watchTime } from "./WatchAttempts.tsx";
+import { canRecheck, compareRecheck, type RecheckRow } from "./batchRecheck.ts";
 import { filterWatchItems, watchAdvice } from "./batchTriage.ts";
 import "./batchWatch.css";
+import "./batchRecheck.css";
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const labels = {
@@ -53,6 +56,7 @@ interface WatchState {
   error: keyof typeof messages | null;
   pending: boolean;
   filters: WatchFilters;
+  recheck?: { ids: readonly DeviceId[]; results: readonly RecheckRow[] | null };
 }
 
 const emptyWatch: WatchState = {
@@ -62,8 +66,9 @@ type Action =
   | { type: "reset" | "leave" | "discard" | "discard-attempts" | "detail-missing" }
   | { type: "edit"; input: string }
   | { type: "filter"; filters: WatchFilters }
+  | { type: "toggle-recheck"; id: DeviceId }
   | { type: "begin"; startId?: string; historyId?: string }
-  | { type: "success"; page: BatchWatchPage }
+  | { type: "success"; page: BatchWatchPage; comparison?: readonly RecheckRow[] }
   | { type: "failure"; start: boolean; status: keyof typeof messages };
 
 export function canLeaveWatch(state: WatchState) {
@@ -74,16 +79,22 @@ export function batchWatchReducer(state: WatchState = emptyWatch, action: Action
   switch (action.type) {
     case "reset": return emptyWatch;
     case "leave": return canLeaveWatch(state) ? emptyWatch : state;
-    case "discard-attempts": return state.page?.asOf === undefined ? state : { ...state, page: null };
+    case "discard-attempts": return state.page?.asOf === undefined ? state :
+      { ...state, page: null, recheck: undefined };
     case "discard": return {
-      ...state, page: null, pending: false, error: canLeaveWatch(state) ? 404 : null,
+      ...state, page: null, recheck: undefined, pending: false, error: canLeaveWatch(state) ? 404 : null,
     };
-    case "detail-missing": return { ...state, page: null, error: 404 };
+    case "detail-missing": return { ...state, page: null, recheck: undefined, error: 404 };
     case "edit": return {
-      ...state, input: action.input, page: null, error: null,
+      ...state, input: action.input, page: null, recheck: undefined, error: null,
       filters: action.input.trim() === state.input.trim() ? state.filters : emptyFilters,
     };
-    case "filter": return { ...state, filters: action.filters };
+    case "filter": return { ...state, filters: action.filters, recheck: undefined };
+    case "toggle-recheck": {
+      const ids = state.recheck?.ids ?? [];
+      const selected = ids.includes(action.id) ? ids.filter(id => id !== action.id) : [...ids, action.id];
+      return { ...state, recheck: { ids: selected, results: state.recheck?.results ?? null } };
+    }
     case "begin": return {
       ...emptyWatch, pending: true, input: action.startId ?? action.historyId ?? state.input,
       unconfirmedId: action.startId ?? state.unconfirmedId,
@@ -91,10 +102,12 @@ export function batchWatchReducer(state: WatchState = emptyWatch, action: Action
     };
     case "success": return {
       ...state, pending: false, page: action.page,
+      filters: action.comparison ? emptyFilters : state.filters,
+      recheck: action.comparison ? { ids: [], results: action.comparison } : undefined,
       unconfirmedId: state.unconfirmedId === action.page.operationId ? null : state.unconfirmedId,
     };
     case "failure": return {
-      ...state, pending: false,
+      ...state, pending: false, recheck: undefined,
       unconfirmedId: action.start && action.status !== 503 ? null : state.unconfirmedId,
       error: action.start && action.status === 503 ? null : action.status,
     };
@@ -108,6 +121,7 @@ export function canReadBatchWatch(operationId: string, unconfirmedId: string | n
 export function settleBatchWatch(result: BatchWatchResult | undefined, request: {
   signal: AbortSignal; scopeRevision: ScopeRevision; operationId: string; start: boolean; summary?: BatchHistoryItem;
   includeAttempts?: boolean; includeFollowUp?: boolean; includeBuilds?: boolean;
+  recheck?: { before: BatchWatchPage; ids: readonly DeviceId[] };
 }, onAccessError: (error: InventoryError) => void, invalidateHistory?: () => void): Action | null {
   const failure = result && !result.ok ? result.error : null;
   if (failure?.status === 401 || failure?.status === 403) {
@@ -127,7 +141,9 @@ export function settleBatchWatch(result: BatchWatchResult | undefined, request: 
       && (followUp !== undefined) === (includeFollowUp || includeBuilds)
       && (builds !== undefined) === includeBuilds;
     if (matchesMode && (!request.summary || matchesBatchHistoryItem(request.summary, result.data, request.scopeRevision))) {
-      return { type: "success", page: result.data };
+      if (!request.recheck) return { type: "success", page: result.data };
+      const comparison = compareRecheck(request.recheck.before, result.data, request.recheck.ids);
+      if (comparison) return { type: "success", page: result.data, comparison };
     }
   }
   if (request.summary) invalidateHistory?.();
@@ -181,13 +197,19 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
   }, [selectionKey, checking, checkingTargets]);
 
   async function query(body: BatchWatchRequest | null, summary?: BatchHistoryItem, invalidateHistory?: () => void,
-    mode?: "attempts" | "followUp" | "builds") {
+    mode?: "attempts" | "followUp" | "builds" | "recheck") {
     if (active.current || checking) return;
-    const operationId = body?.operationId ?? summary?.operationId ?? readId;
+    let recheck: Parameters<typeof settleBatchWatch>[1]["recheck"];
+    if (mode === "recheck") {
+      if (!open || checkingTargets || !page?.asOf || !page.followUp || page.builds || !state.recheck?.ids.length) return;
+      const selected = new Set(state.recheck.ids);
+      recheck = { before: page, ids: page.items.filter(item => selected.has(item.id)).map(item => item.id) };
+    }
+    const operationId = body?.operationId ?? summary?.operationId ?? recheck?.before.operationId ?? readId;
     if (body ? !canStart : !inventory.getWatchBatch || !canReadBatchWatch(operationId, unconfirmedId)) return;
     const controller = new AbortController();
     const options = mode === "attempts" ? { includeAttempts: true } :
-      mode === "followUp" ? { includeFollowUp: true } :
+      mode === "followUp" || mode === "recheck" ? { includeFollowUp: true } :
       mode === "builds" ? { includeBuilds: true } : {};
     const request = { scopeRevision, signal: controller.signal, ...options };
     const job = { controller, start: body !== null, selected: mode !== undefined };
@@ -202,7 +224,7 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
       // The server may already have created a batch.
     }
     const action = settleBatchWatch(
-      result, { ...request, operationId, start: job.start, summary }, onAccessError, invalidateHistory,
+      result, { ...request, operationId, start: job.start, summary, recheck }, onAccessError, invalidateHistory,
     );
     if (active.current !== job) return;
     active.current = null;
@@ -261,6 +283,12 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
         {page && <BatchWatchResultView key={selectionKey} page={page} filters={state.filters}
           readDevice={open && !checking && !checkingTargets ? inventory.getBatchDevice : undefined}
           onAccessError={onAccessError} onDeviceMissing={() => dispatch({ type: "detail-missing" })}
+          recheck={open && canRead && !checkingTargets ? {
+            ids: state.recheck?.ids ?? [],
+            results: state.recheck?.results ?? null,
+            onToggle: id => dispatch({ type: "toggle-recheck", id }),
+            onCheck: () => { void query(null, undefined, undefined, "recheck"); },
+          } : undefined}
           onFilter={filters => dispatch({ type: "filter", filters })} />}
       </div>
     </div>
@@ -276,13 +304,19 @@ function StandaloneBatchWatchResults({ page }: { readonly page: BatchWatchPage }
   return <BatchWatchResultView page={page} filters={filters} onFilter={setFilters} />;
 }
 
-function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessError, onDeviceMissing }: {
+function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessError, onDeviceMissing, recheck }: {
   readonly page: BatchWatchPage;
   readonly filters: WatchFilters;
   readonly onFilter: (filters: WatchFilters) => void;
   readonly readDevice?: Inventory["getBatchDevice"];
   readonly onAccessError?: (error: InventoryError) => void;
   readonly onDeviceMissing?: () => void;
+  readonly recheck?: {
+    ids: readonly DeviceId[];
+    results: readonly RecheckRow[] | null;
+    onToggle: (id: DeviceId) => void;
+    onCheck: () => void;
+  };
 }) {
   const detailId = useId();
   const device = useBatchDevice(page, readDevice, onAccessError, onDeviceMissing);
@@ -297,6 +331,7 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
   const followUp = page.asOf ? page.followUp : undefined;
   const followUpByDevice = new Map(followUp?.map(row => [row.id, row]));
   const builds = followUp ? page.builds : undefined;
+  const selection = followUp && !builds ? recheck : undefined;
   const buildsByDevice = new Map(builds?.map(({ id, build }) => [id, build]));
   const items = filterWatchItems(page.items, filters.state, filters.query, filters.attentionOnly, followUpByDevice);
   const attemptsByDevice = new Map(page.attempts?.map(row => [row.id, row]));
@@ -339,11 +374,15 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
       결과 {items.length}대 / 전체 {page.items.length}대
       {items.length === 0 && " · 선택한 필터에 맞는 기기가 없습니다."}
     </p>
+    {selection && page.asOf && <RecheckBar count={selection.ids.length} onCheck={selection.onCheck}
+      results={selection.results} asOf={page.asOf} />}
     <ul>
       {items.map(item => {
         const followUpRow = followUpByDevice.get(item.id);
         const build = buildsByDevice.get(item.id);
         return <li key={item.id} data-testid="batch-watch-row">
+          {selection && canRecheck(item, followUpRow) && <RecheckChoice id={item.id}
+            checked={selection.ids.includes(item.id)} onToggle={() => selection.onToggle(item.id)} />}
           <dl>
             <dt>기기 ID</dt><dd><code>{item.id}</code></dd>
             <dt>개별 확인 작업 ID</dt><dd>{item.watchId === null ? "미생성" : <code>{item.watchId}</code>}</dd>

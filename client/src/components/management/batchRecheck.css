@@ -1,0 +1,33 @@
+.rm-batch-recheck {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.rm-batch-recheck * {
+  min-width: 0;
+}
+
+.rm-batch-recheck :where(code, pre, .rm-batch-recheck__id) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.rm-batch-recheck :where(button, [role="button"], .rm-button) {
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (max-width: 320px) {
+  .rm-batch-recheck :where(button, [role="button"], .rm-button) {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    text-align: center;
+  }
+}
