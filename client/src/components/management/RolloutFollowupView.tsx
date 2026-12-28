@@ -1,9 +1,11 @@
 import { useId, useState } from "react";
 import { OS_LABELS } from "./contracts.ts";
 import { PreflightTime } from "./PreflightVersions.tsx";
+import { RolloutPilot } from "./RolloutPilot.tsx";
 import { RolloutStageEvidence, RolloutStageNotice } from "./RolloutStageEvidence.tsx";
 import { RolloutStageFilter } from "./RolloutStageFilter.tsx";
 import type { FollowupRow, RolloutFollowup } from "./rolloutFollowup.ts";
+import { pilotImpact } from "./rolloutPilot.ts";
 import { rolloutProgress, type RolloutProgress } from "./rolloutProgress.ts";
 import { stageKey } from "./rolloutStageEvidence.ts";
 import "./rolloutRows.css";
@@ -41,10 +43,12 @@ function stageLabel(stage: number) {
 export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
   const heading = useId();
   const [stageFilter, setStageFilter] = useState("");
+  const [pilotFilter, setPilotFilter] = useState<"all" | "gaps" | "affected">("all");
   const [filter, setFilter] = useState<"all" | Outcome>("all");
   const [progressFilter, setProgressFilter] = useState<"all" | RolloutProgress>("all");
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
+  const impact = pilotImpact(result.rows);
   const search = query.trim().toLowerCase();
   const progressCounts = { lower: 0, same: 0, higher: 0, unknown: 0 };
   const matched: { row: FollowupRow; progress: RolloutProgress | null }[] = [];
@@ -54,6 +58,7 @@ export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
     const progress = rolloutProgress(row);
     if (progress !== null) progressCounts[progress]++;
     if ((stageFilter === "" || stageFilter === key)
+      && (impact === null || pilotFilter === "all" || impact[pilotFilter].has(row.id))
       && (filter === "all" || row.outcome === filter)
       && (filter !== "below" || progressFilter === "all" || progress === progressFilter)
       && row.id.toLowerCase().includes(search)) {
@@ -93,6 +98,10 @@ export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
     <div className="rm-rollout-rows__controls">
       <RolloutStageFilter stages={stages} value={stageFilter} onChange={value => {
         setStageFilter(value);
+        setLimit(PAGE_SIZE);
+      }} />
+      <RolloutPilot impact={impact} value={pilotFilter} onChange={value => {
+        setPilotFilter(value);
         setLimit(PAGE_SIZE);
       }} />
       <label>후속 결과
