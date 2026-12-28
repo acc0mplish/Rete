@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BulkPreflightItem } from "../../src/components/management/contracts.ts";
-import { platformSignals, platformSignalsFor } from "../../src/components/management/platformSignals.ts";
+import {
+  hasUnknownPlatformSignal, platformSignals, platformSignalsFor,
+} from "../../src/components/management/platformSignals.ts";
 
 const common = {
   arch: "x64", space: "enough", requiredMiB: 256, receivedAt: "2026-12-29T00:00:00.000Z",
@@ -24,6 +26,8 @@ test("publishes the platform signals in filter order", () => {
   assert.deepEqual(platformSignals, [
     "userInstall", "service", "tray", "signedOut", "portalCapture", "portalInput", "blocked", "headless",
     "macScreenDenied", "macScreenRestart", "macScreenUnknown", "macInputDenied", "macInputRestart", "macInputUnknown",
+    "winInstallUnknown", "winServiceUnknown", "winTrayUnknown", "winSessionUnknown",
+    "linuxSessionUnknown", "linuxCaptureUnknown", "linuxInputUnknown",
   ]);
 });
 
@@ -35,7 +39,8 @@ test("distinguishes Windows user installs from stopped or missing system service
     assert.deepEqual(platformSignalsFor(item("windows", { ...user, service })), []);
   }
   assert.deepEqual(platformSignalsFor(item("windows", { ...windows, service: "not-applicable" })), []);
-  assert.deepEqual(platformSignalsFor(item("windows", { ...windows, install: "unknown", service: "unknown" })), []);
+  assert.deepEqual(platformSignalsFor(item("windows", { ...windows, install: "unknown", service: "unknown" })),
+    ["winInstallUnknown", "winServiceUnknown"]);
   assert.deepEqual(platformSignalsFor(item("windows", windows)), []);
 });
 
@@ -77,7 +82,7 @@ test("distinguishes headless sessions and suppresses portal approval outside Way
   })), []);
   assert.deepEqual(platformSignalsFor(item("linux", {
     ...linux, session: "headless", capture: "unknown", input: "unknown",
-  })), ["headless"]);
+  })), ["headless", "linuxCaptureUnknown", "linuxInputUnknown"]);
 });
 
 test("classifies all macOS screen and input permission pairs in filter order", () => {
@@ -89,10 +94,63 @@ test("classifies all macOS screen and input permission pairs in filter order", (
   ] as const;
   for (const [screen, screenSignals] of permissions) {
     for (const [input, , inputSignals] of permissions) {
-      assert.deepEqual(platformSignalsFor(item("macos", { ...macos, screen, input })),
+      const report = item("macos", { ...macos, screen, input });
+      assert.deepEqual(platformSignalsFor(report),
         [...screenSignals, ...inputSignals], `screen=${screen}, input=${input}`);
+      assert.equal(hasUnknownPlatformSignal(report), screen === "unknown" || input === "unknown");
     }
   }
+});
+
+test("classifies each reported Windows and Linux unknown in filter order", () => {
+  const cases = [
+    [item("windows", { ...windows, service: "unknown" }), ["winServiceUnknown"]],
+    [item("windows", { ...windows, tray: "unknown" }), ["winTrayUnknown"]],
+    [item("windows", { ...windows, session: "unknown" }), ["winSessionUnknown"]],
+    [item("windows", {
+      ...windows, install: "unknown", service: "unknown", tray: "unknown", session: "unknown",
+    }), ["winInstallUnknown", "winServiceUnknown", "winTrayUnknown", "winSessionUnknown"]],
+    [item("linux", { ...linux, session: "unknown" }), ["linuxSessionUnknown"]],
+    [item("linux", { ...linux, capture: "unknown" }), ["linuxCaptureUnknown"]],
+    [item("linux", { ...linux, input: "unknown" }), ["linuxInputUnknown"]],
+    [item("linux", { ...linux, session: "unknown", capture: "unknown", input: "unknown" }),
+      ["linuxSessionUnknown", "linuxCaptureUnknown", "linuxInputUnknown"]],
+  ] as const;
+  for (const [report, expected] of cases) {
+    assert.deepEqual(platformSignalsFor(report), expected);
+    assert.equal(hasUnknownPlatformSignal(report), true, expected.join(", "));
+  }
+});
+
+test("excludes absent, inactive, invalid and non-platform unknown reports", () => {
+  const unknownService = { ...windows, service: "unknown" } as const;
+  for (const status of ["never", "missing", "stale", "suspended", "outage"] as const) {
+    assert.equal(hasUnknownPlatformSignal(item("windows", null, status)), false, status);
+    assert.equal(hasUnknownPlatformSignal(item("windows", unknownService, status)), false, status);
+  }
+  const cases = [
+    item("windows", unknownService, "unknown"),
+    item("linux", unknownService),
+    item("windows", { ...windows, install: "unknown" }),
+    item("windows", { ...windows, install: "user", service: "not-applicable" }),
+    item("windows", { ...windows, space: "unknown" }),
+    item("windows", { ...windows, arch: "other" }),
+  ];
+  for (const report of cases) {
+    assert.equal(hasUnknownPlatformSignal(report), false, JSON.stringify(report));
+  }
+  assert.equal(hasUnknownPlatformSignal(item("windows", { ...unknownService, space: "unknown" })), true);
+});
+
+test("clears platform unknowns after the same device sends a known report", () => {
+  const initial = item("windows", { ...windows, service: "unknown", session: "unknown" });
+  const updated = {
+    ...initial,
+    preflight: { ...windows, tray: "stopped", receivedAt: "2026-12-29T00:01:00.000Z" },
+  } as const;
+  assert.equal(hasUnknownPlatformSignal(initial), true);
+  assert.deepEqual(platformSignalsFor(updated), ["tray"]);
+  assert.equal(hasUnknownPlatformSignal(updated), false);
 });
 
 test("rejects invalid or mismatched macOS reports", () => {

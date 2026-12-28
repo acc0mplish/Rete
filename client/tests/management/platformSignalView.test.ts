@@ -77,6 +77,11 @@ test("renders platform signal counts and row labels from current reports without
       { id: "mac-granted", generation: 1, os: "macos", status: "enough", preflight: mac },
       { id: "mac-screen-only", generation: 1, os: "macos", status: "enough",
         preflight: { ...mac, screen: "denied" } },
+      { id: "win-unknown", generation: 1, os: "windows", status: "enough",
+        preflight: { ...user, install: "unknown", service: "unknown", tray: "unknown", session: "unknown" } },
+      { id: "linux-unknown", generation: 1, os: "linux", status: "enough",
+        preflight: { ...wayland, session: "unknown", capture: "unknown", input: "unknown" } },
+      { id: "never-reported", generation: 1, os: "windows", status: "never", preflight: null },
     ],
   };
   const fetchMock = t.mock.method(globalThis, "fetch", async () => assert.fail("SSR requested fresh data"));
@@ -86,7 +91,7 @@ test("renders platform signal counts and row labels from current reports without
   assert.ok(filter);
   const options = [...filter.matchAll(/<option value="([^"]+)"([^>]*)>([^<]+)<\/option>/g)];
   assert.deepEqual(options.map(([, value, , label]) => [value, label]), [
-    ["all", "전체 (11대)"],
+    ["all", "전체 (14대)"],
     ["userInstall", "윈도우 사용자별 설치 (1대)"],
     ["service", "윈도우 서비스 중지 또는 없음 (1대)"],
     ["tray", "윈도우 트레이 중지 (1대)"],
@@ -101,6 +106,13 @@ test("renders platform signal counts and row labels from current reports without
     ["macInputDenied", "macOS 입력 제어 허용 안 됨 (1대)"],
     ["macInputRestart", "macOS 입력 제어 재실행 필요 (1대)"],
     ["macInputUnknown", "macOS 입력 제어 미확인 (1대)"],
+    ["winInstallUnknown", "윈도우 설치 범위 미확인 (1대)"],
+    ["winServiceUnknown", "윈도우 서비스 미확인 (1대)"],
+    ["winTrayUnknown", "윈도우 트레이 미확인 (1대)"],
+    ["winSessionUnknown", "윈도우 로그인 세션 미확인 (1대)"],
+    ["linuxSessionUnknown", "리눅스 그래픽 세션 미확인 (1대)"],
+    ["linuxCaptureUnknown", "리눅스 화면 캡처 미확인 (1대)"],
+    ["linuxInputUnknown", "리눅스 입력 미확인 (1대)"],
   ]);
   assert.deepEqual(options.filter(([, , attrs]) => attrs.includes('selected=""')).map(([, value]) => value), ["all"]);
   const [controls, ...rows] = html.split('data-testid="bulk-preflight-row"');
@@ -113,7 +125,8 @@ test("renders platform signal counts and row labels from current reports without
   const hint = [...controls.matchAll(/<p id="([^"]+)">([^<]+)<\/p>/g)].find(([, id]) => id === hintId)?.[2];
   assert.ok(hint);
   assert.match(hint, /재실행 필요.*보고 시점.*현재 권한.*실제 동작.*보장하지 않/);
-  assert.match(controlText, /필터 결과 11대/);
+  assert.match(controls, /data-testid="bulk-preflight-unknown-summary"[^>]*>\s*플랫폼 항목 미확인 4대/);
+  assert.match(controlText, /필터 결과 14대/);
   assert.equal(rows.length, page.items.length);
   const signals = rows.map((row, index) => {
     assert.ok(row.includes(`<dd>${page.items[index].id}</dd>`));
@@ -134,10 +147,14 @@ test("renders platform signal counts and row labels from current reports without
     ["macOS 화면 기록 미확인", "macOS 입력 제어 허용 안 됨"],
     [],
     ["macOS 화면 기록 허용 안 됨"],
+    ["윈도우 설치 범위 미확인", "윈도우 서비스 미확인", "윈도우 트레이 미확인", "윈도우 로그인 세션 미확인"],
+    ["리눅스 그래픽 세션 미확인", "리눅스 화면 캡처 미확인", "리눅스 입력 미확인"],
+    [],
   ]);
   assert.match(guidance(rows[0], "windows"), /로그인.*트레이/);
   assert.match(guidance(rows[2], "linux"), /화면 캡처.*입력/);
   assert.doesNotMatch(rows[4], /data-testid="(?:linux-report-next|platform-checks)"/);
+  assert.match(rows[13], /미보고/);
   rows.forEach(assertReadOnly);
 });
 

@@ -1,6 +1,6 @@
 import { useId } from "react";
 import type { BulkPreflightItem } from "./contracts.ts";
-import { platformSignals, platformSignalsFor, type PlatformSignal } from "./platformSignals.ts";
+import { hasUnknownPlatformSignal, platformSignals, platformSignalsFor, type PlatformSignal } from "./platformSignals.ts";
 
 export const SIGNAL_LABELS = {
   userInstall: "윈도우 사용자별 설치",
@@ -17,6 +17,13 @@ export const SIGNAL_LABELS = {
   macInputDenied: "macOS 입력 제어 허용 안 됨",
   macInputRestart: "macOS 입력 제어 재실행 필요",
   macInputUnknown: "macOS 입력 제어 미확인",
+  winInstallUnknown: "윈도우 설치 범위 미확인",
+  winServiceUnknown: "윈도우 서비스 미확인",
+  winTrayUnknown: "윈도우 트레이 미확인",
+  winSessionUnknown: "윈도우 로그인 세션 미확인",
+  linuxSessionUnknown: "리눅스 그래픽 세션 미확인",
+  linuxCaptureUnknown: "리눅스 화면 캡처 미확인",
+  linuxInputUnknown: "리눅스 입력 미확인",
 } satisfies Record<PlatformSignal, string>;
 
 type Filter = PlatformSignal | "all";
@@ -28,7 +35,9 @@ export function PlatformSignalFilter({ items, value, onChange }: {
 }) {
   const hintId = useId();
   const counts = new Map<PlatformSignal, number>();
+  let unknownCount = 0;
   for (const item of items) {
+    if (hasUnknownPlatformSignal(item)) unknownCount += 1;
     for (const signal of platformSignalsFor(item)) {
       counts.set(signal, (counts.get(signal) ?? 0) + 1);
     }
@@ -47,6 +56,8 @@ export function PlatformSignalFilter({ items, value, onChange }: {
     <p id={hintId}>
       전체 조회 결과 기준으로 한 기기를 여러 항목에 집계할 수 있습니다. 사용자별 설치는 서비스 장애가 아니며, 포털 승인 대기와 중계 연결 문제는 별개입니다.
       {" "}macOS의 ‘재실행 필요’는 보고 시점의 상태이며 현재 권한이나 실제 동작을 보장하지 않습니다.
+      {" "}미확인 항목은 기기가 보고했지만 확인하지 못한 상태입니다. 보고가 없는 기기는 미확인 대수에서 제외하며, 미확인만으로 장애나 권한 거부를 단정할 수 없습니다.
     </p>
+    <p data-testid="bulk-preflight-unknown-summary">플랫폼 항목 미확인 {unknownCount}대</p>
   </>;
 }
