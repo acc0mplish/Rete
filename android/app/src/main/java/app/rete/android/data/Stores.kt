@@ -45,13 +45,14 @@ internal object JsonFile {
     }
 }
 
-/** Matches res/xml/locales_config.xml. Empty tag follows the system; only English is bundled. */
+/** Matches res/xml/locales_config.xml. An empty tag follows the system. */
 enum class AppLanguage(val tag: String) {
-    SYSTEM(""), ENGLISH("en");
+    SYSTEM(""), ENGLISH("en"), KOREAN("ko");
 
     companion object {
         fun of(tag: String?) = when (tag?.substringBefore('-')) {
             "en" -> ENGLISH
+            "ko" -> KOREAN
             else -> SYSTEM
         }
     }

@@ -55,7 +55,9 @@ class MessagesTest {
 
     // ───────────── strings.xml ─────────────
 
-    private class Strings(val strings: Map<String, String>, val plurals: Map<String, List<String>>)
+    private data class PluralItem(val quantity: String, val text: String)
+
+    private class Strings(val strings: Map<String, String>, val plurals: Map<String, List<PluralItem>>)
 
     private fun load(dir: String): Strings {
         val file = File(repo, "android/app/src/main/res/$dir/strings.xml")
@@ -63,16 +65,20 @@ class MessagesTest {
         val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
         fun elements(tag: String) = doc.getElementsByTagName(tag).let { l -> (0 until l.length).map { l.item(it) as Element } }
         val strings = elements("string")
-            .filter { it.getAttribute("translatable") != "false" }
+            .filter { dir != "values" || it.getAttribute("translatable") != "false" }
             .associate { it.getAttribute("name") to it.textContent }
         val plurals = elements("plurals").associate { p ->
             val items = p.getElementsByTagName("item")
-            p.getAttribute("name") to (0 until items.length).map { items.item(it).textContent }
+            p.getAttribute("name") to (0 until items.length).map {
+                val item = items.item(it) as Element
+                PluralItem(item.getAttribute("quantity"), item.textContent)
+            }
         }
         return Strings(strings, plurals)
     }
 
     private val en by lazy { load("values") }
+    private val ko by lazy { load("values-ko") }
 
     /** 格式参数，例如 `%1$s`、`%2$d` */
     private fun placeholders(s: String): List<String> = Regex("%(\\d+\\$)?[sdf]").findAll(s).map { it.value }.sorted().toList()
@@ -214,6 +220,58 @@ class MessagesTest {
     }
 
     @Test
+    fun koreanLanguageCanBeSelectedAndRestored() {
+        assertEquals("ko", AppLanguage.KOREAN.tag)
+        assertEquals(AppLanguage.KOREAN, AppLanguage.of("ko-KR"))
+        for (language in AppLanguage.entries) {
+            assertEquals(language, AppLanguage.of(language.tag))
+        }
+        assertEquals(AppLanguage.SYSTEM, AppLanguage.of(null))
+        assertEquals(AppLanguage.SYSTEM, AppLanguage.of("fr"))
+        assertEquals(AppLanguage.ENGLISH, AppLanguage.of("en-US"))
+    }
+
+    @Test
+    fun koreanStringsCoverMobileConnectionAndSharing() {
+        val englishKeys = en.strings.keys.toList()
+        val mobileKeys = englishKeys.subList(
+            englishKeys.indexOf("cancel"),
+            englishKeys.indexOf("accessibility_label") + 1,
+        )
+        val required = mobileKeys + listOf(
+            "accessibility_summary", "accessibility_description", "language_system",
+            "settings_language", "notice_android_no_input",
+        ) + englishKeys.filter {
+            it.startsWith("safety_") || it.startsWith("problem_") || it.startsWith("notification_")
+        }
+        assertEquals("Missing Korean strings", emptySet<String>(), required.toSet() - ko.strings.keys)
+        for ((name, translation) in ko.strings) {
+            assertTrue("ko $name is blank", translation.isNotBlank())
+            val original = en.strings[name]
+            assertNotNull("ko $name has no translatable English original", original)
+            assertEquals("ko $name placeholders", placeholders(original!!), placeholders(translation))
+        }
+    }
+
+    @Test
+    fun koreanPluralsHaveOtherAndPreservePlaceholders() {
+        val required = setOf("share_forget_paired", "settings_paired_count", "share_stop_text") +
+            en.plurals.keys.filter { it.startsWith("notification_") }
+        assertEquals("Missing Korean plurals", emptySet<String>(), required - ko.plurals.keys)
+        for ((name, items) in ko.plurals) {
+            val originals = en.plurals[name]
+            assertNotNull("ko $name has no English plural", originals)
+            assertEquals("ko $name must have one other item", 1, items.count { it.quantity == "other" })
+            for ((quantity, translation) in items) {
+                assertTrue("ko $name/$quantity is blank", translation.isNotBlank())
+                val original = originals!!.singleOrNull { it.quantity == quantity }
+                assertNotNull("en $name has no unique $quantity item", original)
+                assertEquals("ko $name/$quantity placeholders", placeholders(original!!.text), placeholders(translation))
+            }
+        }
+    }
+
+    @Test
     fun englishStringsAreCompleteAndHaveNoHanCharacters() {
         assertTrue("no strings loaded", en.strings.size > 100)
         val han = Regex("[\\u3400-\\u4DBF\\u4E00-\\u9FFF]")
@@ -223,7 +281,7 @@ class MessagesTest {
         }
         for ((name, items) in en.plurals) {
             assertTrue("en $name has no items", items.isNotEmpty())
-            for (item in items) assertTrue("en $name contains Han: $item", !han.containsMatchIn(item))
+            for (item in items) assertTrue("en $name contains Han: ${item.text}", !han.containsMatchIn(item.text))
         }
     }
 }

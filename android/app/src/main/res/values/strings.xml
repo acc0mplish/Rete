@@ -281,6 +281,7 @@
     <string name="settings_language">Language</string>
     <string name="language_system">Follow system</string>
     <string name="language_english" translatable="false">English</string>
+    <string name="language_korean" translatable="false">한국어</string>
     <string name="settings_data">Data</string>
     <string name="clear_devices">Clear saved devices</string>
     <string name="clear_devices_desc">%1$d saved</string>

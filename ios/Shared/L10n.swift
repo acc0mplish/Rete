@@ -1,13 +1,21 @@
 import Foundation
 
-/// UI strings (English; mirrors Android's default strings.xml).
+/// Localized UI strings with English fallback.
 enum L {
     static func t(_ key: String) -> String {
-        enTable[key] ?? key
+        localized(key, preferredLanguages: Locale.preferredLanguages)
     }
 
     static func t(_ key: String, _ args: CVarArg...) -> String {
         String(format: t(key), arguments: args)
+    }
+
+    static func localized(_ key: String, preferredLanguages: [String]) -> String {
+        let baseLanguage = preferredLanguages.first?.prefix { $0 != "-" && $0 != "_" }
+        if baseLanguage?.lowercased() == "ko", let translation = koTable[key] {
+            return translation
+        }
+        return enTable[key] ?? key
     }
 
     // MARK: English
