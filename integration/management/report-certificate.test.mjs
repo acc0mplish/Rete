@@ -184,6 +184,49 @@ for (const [column, corrupt] of [
   })
 }
 
+for (const event of ['INSERT', 'UPDATE']) {
+  for (const [fault, mutation] of [
+    ['deletion', 'DELETE FROM report_certificate WHERE binding = NEW.binding'],
+    ['expiry change', `UPDATE report_certificate SET expires_at = '${expiresAt}' WHERE binding = NEW.binding`],
+  ]) {
+    testReportRollback(`certificate ${fault} after ${event}`, `${event} ON report_certificate`,
+      mutation, event === 'INSERT' ? undefined : expiresAt, nextExpiry)
+  }
+}
+
+testReportRollback('certificate expiry change during history insert', 'INSERT ON report_history',
+  `UPDATE report_certificate SET expires_at = '${expiresAt}' WHERE binding = NEW.binding`, expiresAt, nextExpiry)
+testReportRollback('certificate reinsertion after internal report clears evidence', 'INSERT ON report_history',
+  `INSERT INTO report_certificate (binding, sequence, received_at, expires_at)
+    VALUES (NEW.binding, NEW.sequence, NEW.received_at, '${expiresAt}')`,
+  expiresAt, undefined)
+testReportRollback('installation sequence change during history insert', 'INSERT ON report_history',
+  `UPDATE installation SET sequence = NEW.sequence + 1 WHERE id = '${pc.id}'`, expiresAt, undefined)
+
+function testReportRollback(name, trigger, mutation, priorExpiry, expiry) {
+  test(`SQLite ${name} rolls back report acceptance`, t => {
+    const f = fixture(t)
+    assert.deepEqual(f.report(1, priorExpiry), { accepted: true })
+    t.mock.timers.setTime(start + 1_000)
+    const before = f.selected(admin, true, true)
+    const rows = f.rows()
+    const history = f.inspect.prepare('SELECT * FROM report_history ORDER BY sequence')
+    const reports = history.all()
+
+    f.inspect.exec(`CREATE TRIGGER mutate_report AFTER ${trigger} BEGIN ${mutation}; END;`)
+    assert.throws(() => f.report(2, expiry), { status: 503, code: 'unavailable' })
+    assert.deepEqual(f.selected(admin, true, true), before)
+    assert.deepEqual(f.rows(), rows)
+    assert.deepEqual(history.all(), reports)
+
+    f.inspect.exec('DROP TRIGGER mutate_report')
+    assert.deepEqual(f.report(2, expiry), { accepted: true })
+    assert.deepEqual(history.all().map(row => row.sequence), [1, 2])
+    if (expiry === undefined) assert.equal(f.selected().reportCertificate, null)
+    else assertEvidence(f, expiry)
+  })
+}
+
 test('invalid internal certificate times leave the report transaction intact', t => {
   const f = fixture(t)
   f.report(1, expiresAt)

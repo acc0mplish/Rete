@@ -771,6 +771,16 @@ export function createRegistry(config) {
           reportWatches.received(saved, body.sequence, receivedAt)
           if (saved.received_at === null) firstReceipt.write(saved, body.sequence, receivedAt)
           recheckRecovery?.()
+          const stored = findBound.get(body.id)
+          if (!stored || stored.binding !== binding || stored.generation !== saved.generation ||
+              stored.fingerprint !== saved.fingerprint || stored.site !== saved.site ||
+              stored.sequence !== body.sequence || stored.received_at !== receivedAt) {
+            fail(503, 'unavailable')
+          }
+          const certificate = reportCertificates.read(stored, receivedAt)
+          if (certificateExpiresAt === undefined ? certificate !== null : certificate?.expiresAt !== certificateExpiresAt) {
+            fail(503, 'unavailable')
+          }
           return { accepted: true }
         })
       },

@@ -350,7 +350,9 @@ export function DeviceDetail({
             )}
 
             {!refreshing && device.reportCertificate !== undefined && (
-              <ReportCertificatePanel certificate={device.reportCertificate} />
+              <ReportCertificatePanel certificate={device.reportCertificate}
+                generation={device.enrollment?.generation} latest={recentReports?.[0]}
+                lastReportAt={device.lastReportAt} />
             )}
 
             {device.preflight && (
