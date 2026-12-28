@@ -27,6 +27,7 @@ import { readGroupHealth } from './registry/group-health.mjs'
 import { createGroupPolicyReader } from './registry/group-policy.mjs'
 import { createGroupPreflight } from './registry/group-preflight.mjs'
 import { readGroupRecoveries } from './registry/group-recoveries.mjs'
+import { createRecoveryImpactAudit, reconcileRecoveryImpactAudit } from './registry/recovery-impact-audit.mjs'
 import { createMemberScopes, reconcileMemberScopes } from './registry/member-scopes.mjs'
 import { indexMemberTeams, validMemberTeams } from './registry/member-teams.mjs'
 import { createOnboardingReader } from './registry/onboarding.mjs'
@@ -204,6 +205,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcileReportWatchAudit(db)
     reconcileReviews(db, sites, outages)
     reconcileReportRecovery(db)
+    reconcileRecoveryImpactAudit(db)
     reconcileServiceInventory(db)
     reconcileServicePolicy(db)
     reconcileServiceWatches(db)
@@ -287,6 +289,7 @@ export function createRegistry(config) {
     const reportWatches = createReportWatch(db, reportLeases.finish, createWatchAttempts(db, reportLeases.settle))
     const readReportWatchAudit = createReportWatchAudit(db, organization.id)
     const reportRecovery = createReportRecovery(db, outages)
+    const saveRecoveryImpactAudit = createRecoveryImpactAudit(db, organization.id)
     const features = createFeatureStore(db, devices)
     const desktopBuilds = createDesktopBuildStore(db)
     const preflight = createPreflightStore(db)
@@ -512,8 +515,21 @@ export function createRegistry(config) {
         return transact(() => readGroupChanges(scope(member), params))
       },
       groupRecoveries(member, params) {
-        return transaction(db, () =>
-          readGroupRecoveries(scope(member), params, readScopedDevices, outages, reportRecovery), 'BEGIN')
+        if (!(params instanceof URLSearchParams) || !params.has('impact')) {
+          return transaction(db, () =>
+            readGroupRecoveries(scope(member), params, readScopedDevices, outages, reportRecovery), 'BEGIN')
+        }
+        try {
+          return transact(() => {
+            const access = scope(member)
+            const page = readGroupRecoveries(access, params, readScopedDevices, outages, reportRecovery)
+            saveRecoveryImpactAudit(access.configured, page)
+            return page
+          })
+        } catch (error) {
+          if (error.status) throw error
+          fail(503, 'unavailable')
+        }
       },
       detail(member, id, includePolicy = false, includePolicyHistory = false, includeDesktopHistory = false,
         includeReportCertificate = false, includePreflightHistory = false, includeFieldReturn = false) {

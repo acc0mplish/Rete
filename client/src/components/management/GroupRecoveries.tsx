@@ -49,7 +49,10 @@ export async function readGroupRecoveries(
       || data.phase !== query.phase || data.device !== query.device
       || Object.hasOwn(data, "includeCollection")
       || Object.hasOwn(data, "collectionOutage") !== (query.includeCollection === true)
-      || (query.includeCollection === true && data.collectionOutage === undefined)) {
+      || (query.includeCollection === true && data.collectionOutage === undefined)
+      || Object.hasOwn(data, "impact") !== (query.includeImpact === true)
+      || (query.includeImpact === true && (data.impact === undefined
+        || (data.impact === null) !== (data.collectionOutage != null)))) {
       result = unavailable;
     }
   }
@@ -85,6 +88,18 @@ export function GroupRecoveriesResults({ page, onFollow }: {
 
   return (
     <div className="group-recoveries-result">
+      {page.device == null && page.impact != null && <>
+        <p>조회 시점 보고 현황 · 현재 등록 기기 전체 · 단계 필터와 무관</p>
+        <dl data-testid="group-recovery-impact">
+          <dt>전체</dt><dd>{page.impact.total}대</dd>
+          <dt>정상</dt><dd>{page.impact.normal}대</dd>
+          <dt>지연</dt><dd>{page.impact.delayed}대</dd>
+          <dt>장기 미보고</dt><dd>{page.impact.longUnreported}대</dd>
+          <dt>최초 미보고</dt><dd>{page.impact.never}대</dd>
+          <dt>정지</dt><dd>{page.impact.suspended}대</dd>
+          <dt>보류</dt><dd>{page.impact.pending}대</dd>
+        </dl>
+      </>}
       <p>첫 수신 조회 범위 <ReceiptTime value={page.from} /> 이후부터 <ReceiptTime value={page.asOf} />까지</p>
       <p>연속 2회 수신은 지연 원인 해소나 장애 종료를 증명하지 않습니다.</p>
       <dl>
@@ -138,6 +153,7 @@ function GroupRecoveriesPanel({ inventory, scope, scopeRevision, onAccessError, 
     setState({ kind: "loading" });
     void readGroupRecoveries(inventory, {
       ...scope, phase: nextPhase, device: nextDevice || null, includeCollection: true,
+      ...(!nextDevice && { includeImpact: true }),
     },
       { scopeRevision, signal: controller.signal }, onAccessError,
       result => setState({ kind: "settled", result }), onScopeMissing);

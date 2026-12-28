@@ -256,3 +256,65 @@ test("canceled recovery 401 and 403 still reach the originating session handler"
     }
   }
 });
+
+const impactQuery = { ...collectionQuery, includeImpact: true } as const satisfies GroupRecoveriesQuery;
+const impactPage: GroupRecoveriesPage = {
+  ...page, collectionOutage: null,
+  impact: { total: 40, normal: 25, delayed: 1, longUnreported: 2, never: 3, suspended: 4, pending: 5 },
+};
+const deviceQuery = { ...collectionQuery, device: "device-b" };
+const devicePage: GroupRecoveriesPage = {
+  ...page, device: deviceQuery.device, collectionOutage: null,
+  counts: { observing: 0, confirmed: 1 }, items: page.items.slice(1),
+};
+
+test("current reporting totals render separately from recovery counts and rows", () => {
+  const html = renderToStaticMarkup(createElement(view.GroupRecoveriesResults, { page: impactPage, onFollow: unexpected }));
+  const summary = html.match(/<dl\b[^>]*data-testid="group-recovery-impact"[^>]*>(.*?)<\/dl>/s)?.[1];
+  assert.ok(summary);
+  for (const [label, count] of [
+    ["전체", 40], ["정상", 25], ["지연", 1], ["장기 미보고", 2], ["최초 미보고", 3], ["정지", 4], ["보류", 5],
+  ] as const) {
+    assert.ok(summary.includes(`<dt>${label}</dt><dd>${count}대</dd>`), label);
+  }
+  assert.match(html, /조회 시점 보고 현황[^<]*단계 필터와 무관/);
+  assert.match(html, /첫 수신 조회 범위/);
+  assert.match(html, /연속 2회 수신<\/dt><dd>1대/);
+  assert.match(html, /현재 2대 표시 · 최대 20대/);
+  assert.equal([...html.matchAll(/data-testid="group-recovery-row"/g)].length, 2);
+});
+
+test("legacy, device and blocked results omit current reporting totals", () => {
+  for (const resultPage of [page, devicePage, { ...outagePage, impact: null }]) {
+    const html = renderToStaticMarkup(createElement(view.GroupRecoveriesResults, { page: resultPage, onFollow: unexpected }));
+    assert.doesNotMatch(html, /group-recovery-impact/);
+  }
+});
+
+test("recovery read requires impact only for the opt-in and null only during an outage", async () => {
+  const blocked = { ...outagePage, impact: null };
+  const cases = [
+    { requested: impactQuery, data: impactPage, accepted: true },
+    { requested: impactQuery, data: blocked, accepted: true },
+    { requested: impactQuery, data: outagePage, accepted: false },
+    { requested: impactQuery, data: { ...page, collectionOutage: null }, accepted: false },
+    { requested: impactQuery, data: { ...impactPage, impact: undefined }, accepted: false },
+    { requested: impactQuery, data: { ...impactPage, impact: null }, accepted: false },
+    { requested: impactQuery, data: { ...outagePage, impact: impactPage.impact }, accepted: false },
+    { requested: collectionQuery, data: impactPage, accepted: false },
+    { requested: deviceQuery, data: devicePage, accepted: true },
+    { requested: deviceQuery, data: { ...devicePage, impact: impactPage.impact }, accepted: false },
+  ];
+  for (const { requested, data, accepted } of cases) {
+    const result = { ok: true, data } as const;
+    const published: InventoryResult<GroupRecoveriesPage>[] = [];
+    await view.readGroupRecoveries({
+      getGroupRecoveries: async actual => {
+        assert.deepEqual(actual, requested);
+        return result;
+      },
+    }, requested, { scopeRevision, signal: new AbortController().signal }, unexpected,
+    value => published.push(value), unexpected);
+    assert.deepEqual(published, [accepted ? result : { ok: false, error: { status: 503, code: "unavailable" } }]);
+  }
+});

@@ -227,3 +227,81 @@ test("group recovery adapter forwards collection opt-in and rejects invalid quer
     assert.equal(fetch.mock.callCount(), before + 1);
   }
 });
+
+const impactQuery = {
+  ...query, groupId: collectionQuery.groupId, phase: "confirmed", includeCollection: true, includeImpact: true,
+} as const satisfies GroupRecoveriesQuery;
+const { includeImpact: _includeImpact, ...collectionOnlyQuery } = impactQuery;
+const impact = { total: 20, normal: 19, delayed: 1, longUnreported: 0, never: 0, suspended: 0, pending: 0 };
+const impactPage: GroupRecoveriesPage = {
+  ...page, groupId: impactQuery.groupId, phase: impactQuery.phase,
+  items: [confirmed], collectionOutage: null, impact,
+};
+const blockedImpactPage: GroupRecoveriesPage = {
+  ...impactPage, counts: { observing: 0, confirmed: 0 }, items: [],
+  collectionOutage: { lastConfirmedAt: asOf }, impact: null,
+};
+
+test("impact opt-in is last and requires collection without a device", () => {
+  const path = groupRecoveriesPath(impactQuery);
+  assert.ok(path);
+  assert.deepEqual([...new URLSearchParams(path.split("?")[1])], [
+    ["site", query.siteId], ["group", impactQuery.groupId], ["phase", "confirmed"], ["collection", "1"], ["impact", "1"],
+  ]);
+  assert.ok(groupRecoveriesPath(impactQuery)?.endsWith("&impact=1"));
+  assert.equal(new URLSearchParams(groupRecoveriesPath(collectionOnlyQuery)?.split("?")[1]).has("impact"), false);
+  assert.equal(new URLSearchParams(groupRecoveriesPath(query)?.split("?")[1]).has("impact"), false);
+
+  for (const flag of [undefined, null, false, 1, "1", []]) {
+    assert.equal(groupRecoveriesPath({ ...impactQuery, includeImpact: flag as unknown as true }), null);
+  }
+  assert.equal(groupRecoveriesPath({ ...query, includeImpact: true }), null);
+  assert.equal(groupRecoveriesPath({ ...collectionQuery, includeImpact: true }), null);
+});
+
+test("impact response requires exact keys, safe counts and consistency with recovery and collection", () => {
+  const { impact: _impact, ...collectionOnlyPage } = impactPage;
+  assert.equal(validGroupRecoveriesPage(collectionOnlyPage, collectionOnlyQuery), true);
+  assert.equal(validGroupRecoveriesPage(impactPage, impactQuery), true);
+  assert.equal(validGroupRecoveriesPage(blockedImpactPage, impactQuery), true);
+  assert.equal(validGroupRecoveriesPage(impactPage, collectionOnlyQuery), false);
+  assert.equal(validGroupRecoveriesPage({ ...page, impact }, query), false);
+  assert.equal(validGroupRecoveriesPage(collectionOnlyPage, impactQuery), false);
+  assert.equal(validGroupRecoveriesPage({ ...impactPage, includeImpact: true }, impactQuery), false);
+
+  const { pending: _pending, ...missingBucket } = impact;
+  for (const invalid of [
+    undefined, null, [], { ...impact, extra: 0 }, missingBucket,
+    { ...impact, total: 21 },
+    { ...impact, normal: 1, delayed: 19 },
+    ...[-1, 0.5, "1", NaN, Infinity, Number.MAX_SAFE_INTEGER + 1].map(delayed => ({ ...impact, delayed })),
+  ]) {
+    assert.equal(validGroupRecoveriesPage({ ...impactPage, impact: invalid }, impactQuery), false);
+  }
+  assert.equal(validGroupRecoveriesPage({ ...blockedImpactPage, impact }, impactQuery), false);
+  assert.equal(validGroupRecoveriesPage({ ...blockedImpactPage, impact: undefined }, impactQuery), false);
+});
+
+test("impact adapter rejects invalid opt-in locally and preserves server errors without retry", async t => {
+  const getGroupRecoveries = inventory.getGroupRecoveries!;
+  const options = { scopeRevision: page.scopeRevision, signal: new AbortController().signal };
+  let response = Response.json(impactPage);
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _options: RequestInit) => response);
+  assert.deepEqual(await getGroupRecoveries({ ...collectionQuery, includeImpact: true }, options),
+    { ok: false, error: { status: 400, code: "invalid-query" } });
+  assert.equal(fetch.mock.callCount(), 0);
+
+  const read = () => getGroupRecoveries(impactQuery, options);
+  assert.deepEqual(await read(), { ok: true, data: impactPage });
+  assert.equal(fetch.mock.calls[0]?.arguments[0], "/api/management" + groupRecoveriesPath(impactQuery));
+  response = Response.json({ ...impactPage, impact: { ...impact, total: 21 } });
+  assert.deepEqual(await read(), { ok: false, error: { status: 503, code: "unavailable" } });
+  assert.equal(fetch.mock.callCount(), 2);
+
+  for (const [status, code] of [[401, "unauthenticated"], [403, "forbidden"], [503, "unavailable"]] as const) {
+    response = new Response(null, { status });
+    const before = fetch.mock.callCount();
+    assert.deepEqual(await read(), { ok: false, error: { status, code } });
+    assert.equal(fetch.mock.callCount(), before + 1);
+  }
+});

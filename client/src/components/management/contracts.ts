@@ -1403,6 +1403,7 @@ export interface GroupRecoveriesQuery extends GroupScope {
   readonly phase: ReportRecovery["phase"] | null;
   readonly device: DeviceId | null;
   readonly includeCollection?: true;
+  readonly includeImpact?: true;
 }
 
 export interface GroupRecoveryItem {
@@ -1419,6 +1420,10 @@ export interface GroupRecoveriesPage extends GroupRecoveriesQuery {
   readonly counts: Readonly<Record<ReportRecovery["phase"], number>>;
   readonly items: readonly GroupRecoveryItem[];
   readonly collectionOutage?: { readonly lastConfirmedAt: string | null } | null;
+  readonly impact?: Readonly<Record<
+    "total" | "normal" | "delayed" | "longUnreported" | "never" | "suspended" | "pending",
+    number
+  >> | null;
 }
 
 export type GroupPreflightReason = "space" | "windows" | "macos" | "linux" | "unknown" | "evidence" | "clear";

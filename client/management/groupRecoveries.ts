@@ -5,6 +5,9 @@ import { exactRecord, groupScopeParams, validCount, validTimestamp } from "./gro
 
 const PAGE_KEYS = ["scopeRevision", "asOf", "from", "siteId", "groupId", "phase", "device", "counts", "items"];
 const COLLECTION_PAGE_KEYS = [...PAGE_KEYS, "collectionOutage"];
+const IMPACT_PAGE_KEYS = [...COLLECTION_PAGE_KEYS, "impact"];
+const IMPACT_STATES = ["normal", "delayed", "longUnreported", "never", "suspended", "pending"] as const;
+const IMPACT_KEYS = ["total", ...IMPACT_STATES];
 const OUTAGE_KEYS = ["lastConfirmedAt"];
 const ITEM_KEYS = ["id", "generation", "lastReportAt", "recovery"];
 const RECOVERY_KEYS = ["phase", "previousAt", "firstAt", "confirmedAt"];
@@ -17,16 +20,21 @@ function validDeviceId(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
 }
 
-export function groupRecoveriesPath({
-  siteId, groupId, phase, device, includeCollection,
-}: GroupRecoveriesQuery): string | null {
+function validImpactRequest(query: GroupRecoveriesQuery): boolean {
+  return !("includeImpact" in query) ||
+    (query.includeImpact === true && query.includeCollection === true && query.device === null);
+}
+
+export function groupRecoveriesPath(query: GroupRecoveriesQuery): string | null {
+  const { siteId, groupId, phase, device, includeCollection, includeImpact } = query;
   const params = groupScopeParams({ siteId, groupId });
   if (params === null || (phase !== null && !PHASES.includes(phase)) ||
       (device !== null && !validDeviceId(device)) ||
-      (includeCollection !== undefined && includeCollection !== true)) return null;
+      (includeCollection !== undefined && includeCollection !== true) || !validImpactRequest(query)) return null;
   if (phase !== null) params.set("phase", phase);
   if (device !== null) params.set("device", device);
   if (includeCollection === true) params.set("collection", "1");
+  if (includeImpact === true) params.set("impact", "1");
   return "/group-recoveries?" + params;
 }
 
@@ -62,12 +70,26 @@ function ordered(previous: GroupRecoveryItem, current: GroupRecoveryItem): boole
   return previous.id < current.id;
 }
 
+function validImpact(value: unknown, recoveryCount: number): boolean {
+  if (!exactRecord(value, IMPACT_KEYS) || !validCount(value.total) ||
+      !validCount(value.normal) || recoveryCount > value.normal) return false;
+  let remaining = value.total;
+  for (const state of IMPACT_STATES) {
+    const count = value[state];
+    if (!validCount(count) || count > remaining) return false;
+    remaining -= count;
+  }
+  return remaining === 0;
+}
+
 export function validGroupRecoveriesPage(
   value: unknown, query: GroupRecoveriesQuery,
 ): value is GroupRecoveriesPage {
-  const { includeCollection } = query;
-  if (includeCollection !== undefined && includeCollection !== true) return false;
-  if (!exactRecord(value, includeCollection === true ? COLLECTION_PAGE_KEYS : PAGE_KEYS)) return false;
+  const { includeCollection, includeImpact } = query;
+  if ((includeCollection !== undefined && includeCollection !== true) || !validImpactRequest(query)) return false;
+  const pageKeys = includeImpact === true ? IMPACT_PAGE_KEYS :
+    includeCollection === true ? COLLECTION_PAGE_KEYS : PAGE_KEYS;
+  if (!exactRecord(value, pageKeys)) return false;
   const { scopeRevision, asOf, from, siteId, groupId, phase, device, counts, items } = value;
   if (typeof scopeRevision !== "string" || scopeRevision === "" || scopeRevision.trim() !== scopeRevision ||
       !validTimestamp(asOf) || !validTimestamp(from) || siteId !== query.siteId || groupId !== query.groupId ||
@@ -78,16 +100,18 @@ export function validGroupRecoveriesPage(
   const { observing, confirmed } = counts;
   if (asOfMs - fromMs !== WINDOW_MS || !validCount(observing) || !validCount(confirmed)) return false;
 
-  const { collectionOutage } = value;
+  const { collectionOutage, impact } = value;
   if (includeCollection === true && collectionOutage !== null) {
     if (!exactRecord(collectionOutage, OUTAGE_KEYS)) return false;
     const { lastConfirmedAt } = collectionOutage;
     return (lastConfirmedAt === null || (validTimestamp(lastConfirmedAt) && Date.parse(lastConfirmedAt) <= asOfMs)) &&
-      observing === 0 && confirmed === 0 && items.length === 0;
+      observing === 0 && confirmed === 0 && items.length === 0 &&
+      (includeImpact !== true || impact === null);
   }
 
   const total = observing + confirmed;
   if (!Number.isSafeInteger(total) || (query.device !== null && total > 1)) return false;
+  if (includeImpact === true && !validImpact(impact, total)) return false;
   const expectedObserving = query.phase === "confirmed" ? 0 : Math.min(PAGE_SIZE, observing);
   const expectedConfirmed = query.phase === "observing" ? 0 : Math.min(PAGE_SIZE - expectedObserving, confirmed);
   if (items.length !== expectedObserving + expectedConfirmed) return false;
