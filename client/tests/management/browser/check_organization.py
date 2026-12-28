@@ -23,8 +23,9 @@ def check_list(preview, site, group, total):
     expect(preview.by("search")).to_have_value("", timeout=timeout)
     expect(page.get_by_role("button", name=re.compile("^전체 등록"))).to_have_attribute(
         "aria-pressed", "true", timeout=timeout)
-    result = page.get_by_role("status").filter(has_text="조회 결과")
+    result = page.get_by_role("status").filter(has_text="조회 결과").locator("span").first
     expect(result).to_have_text(re.compile(r"^조회 결과\s*" + number(total) + r"대$"), timeout=timeout)
+    expect(preview.by("selection-total")).to_have_text("전체 0대 선택", timeout=timeout)
     preview.rows(50)
     expect(preview.by("previous")).to_be_disabled(timeout=timeout)
     expect(preview.by("device-row").get_by_role("checkbox", checked=True)).to_have_count(0, timeout=timeout)

@@ -1,13 +1,51 @@
 # 조직 콘솔 미리보기 인수 검증
 
-W8 · 계약 버전 1 · 기준 `2fc4ce5`. 통합 담당자가 정적 미리보기를 빌드하고 루프백에서 제공한다. 로컬 Python Playwright 1.48 이상과 설치된 Chromium 또는 Chrome으로 실행한다.
+통합 담당자가 정적 미리보기를 빌드하고 루프백에서 제공한다. 로컬 Python Playwright 1.48 이상과 설치된 Chromium 또는 Chrome으로 실행한다.
+
+## 빌드 분리 검사
+
+저장소 루트에서 Node 26과 설치된 로컬 클라이언트 의존성으로 실행한다. 기본 빌드 설정과 합성 데이터만 사용한다. 사용자 자료, 운영 자격 증명, 운영 URL, 개인 설정 파일은 사용하지 않는다.
 
 ```sh
-python3 client/tests/management/browser/check_preview.py \
-  http://127.0.0.1:4173/ --output-dir /tmp/rete-management-evidence
+node -e 'process.exit(process.versions.node.split(".")[0] === "26" ? 0 : 1)' &&
+  output_root=$(mktemp -d) &&
+  node client/tests/management/preview/build.mjs "$output_root/preview" &&
+  node client/management/build.mjs "$output_root/console" &&
+  node client/scripts/build-profile.mjs --out "$output_root/personal" &&
+  node client/tests/management/preview/check_bundles.ts \
+    "$output_root/preview" "$output_root/console" "$output_root/personal"
 ```
 
-기본 실행은 설치된 Playwright Chromium을 사용한다. 시스템 Chrome은 `--chrome`, 별도 로컬 바이너리는 `--executable-path`를 지정한다. `--settle-ms`는 조합 입력 지연과 시험 어댑터의 응답 지연(1,200ms)보다 길게 지정한다. 기본값은 1,500ms다. 브라우저 컨텍스트마다 루프백 동일 출처 정적 리소스만 허용한다. API, fetch/XHR, WebSocket, 외부 요청 및 HTTP 리디렉션 시도는 차단하고 실패로 기록한다.
+매 실행마다 `mktemp -d`로 전용 루트를 만들고, 아직 존재하지 않는 세 하위 경로를 사용한다. `build-profile.mjs --out`은 기존 출력 폴더를 비우므로 출력 폴더를 재사용하지 않는다. 파일 검사 테스트도 실행마다 새 임시 경로와 합성 파일을 사용한다. 검사 CLI는 별도 변환기 없이 Node 26 기본 타입 제거로 실행한다.
+
+CLI는 `preview`, `console`, `personal` 순서로 로컬 출력 폴더를 받는다. 빈 출력, 중복 루트, 심볼릭 링크, 외부 또는 출력 폴더를 벗어나는 진입점을 거부한다. `index.html`에서 정확한 div 마운트와 비어 있지 않은 로컬 모듈 진입점을 확인한다. 필수 JS 표식은 해당 진입 파일에서 확인하고 금지 표식은 HTML과 모든 JS·MJS 청크에서 확인한다. 미리보기의 실제 CSP meta에 `connect-src 'none'`이 필요하며, 개인용 진입점은 기존 `/api/management/trust` 경로를 포함해야 한다. 위반 시 파일 내용·경로·URL을 출력하지 않고 비정상 종료한다.
+
+표식 검사는 빌드 회귀를 검출한다. 번들 실행과 원격 조회는 하지 않으며 런타임 통신 차단은 아래 브라우저 검사로 확인한다.
+
+## 브라우저 검사
+
+빌드 분리 검사 성공 후 같은 터미널에서 임시 루트 경로를 출력하고 미리보기만 제공한다.
+
+```sh
+printf '%s\n' "$output_root"
+python3 -m http.server 4173 --bind 127.0.0.1 --directory "$output_root/preview"
+```
+
+서버가 시작되면 다른 터미널에서 저장소 루트로 이동한다. 아래 `output_root`에 첫 터미널이 출력한 경로를 넣고 세 검사를 실행한다. 검사 후 첫 터미널에서 Ctrl+C로 서버를 종료한다.
+
+```sh
+output_root='<첫 터미널에서 출력한 경로>'
+python3 client/tests/management/browser/check_preview.py \
+  http://127.0.0.1:4173/ --output-dir "$output_root/evidence"
+python3 client/tests/management/browser/check_organization.py http://127.0.0.1:4173/
+python3 client/tests/management/browser/check_outage.py http://127.0.0.1:4173/
+```
+
+세 검사 모두 기본으로 Playwright Chromium을 사용한다. 시스템 Chrome은 각 명령에 `--chrome`을 추가한다. 조직·장애 검사는 화면별 결과를 터미널에 출력한다.
+
+`check_preview.py`에서만 별도 로컬 바이너리를 `--executable-path`로 지정할 수 있다. `--settle-ms`는 조합 입력 지연과 시험 어댑터의 응답 지연(1,200ms)보다 길게 지정한다. 기본값은 1,500ms다. 브라우저 컨텍스트마다 루프백 동일 출처 정적 리소스만 허용한다. API, fetch/XHR, WebSocket, 외부 요청 및 HTTP 리디렉션 시도는 차단하고 실패로 기록한다.
+
+1440px 데스크톱과 390px 터치 화면 모두 집계·페이지 이동·상세·목록 복귀(A2–A3), 지연 응답·범위 교체·로그아웃 후 접근 회수(A5)를 확인한다. 390px에서는 페이지 이동, 상세 열기·닫기, 로그아웃에 Playwright `tap()`을 사용한다. 기존 키보드 검증은 유지한다. 두 화면에서 상세 열기, 범위 교체, 로그아웃 시 ‘시험 데이터’ 배지를 확인한다. 터치 화면 검증은 Chromium 에뮬레이션으로 수행하며 실제 모바일 OS 검증은 별도다.
 
 ## 인수 기준
 
@@ -20,4 +58,4 @@ python3 client/tests/management/browser/check_preview.py \
 | A5 | 상세 조회와 동시에 범위를 교체한다. 변경된 범위의 36행과 이전 총수 제거를 확인한다. 기존 ID와 미등록 ID 모두 직접 진입 시 같은 조회 불가 경고를 표시해야 한다. 지연 상세 요청 중 로그아웃하고 뒤로 가도 정보가 남지 않는지 검사한다. | 이전 커서 거부, 선택 상태 삭제와 숨긴 탭 재진입은 인벤토리·조립 테스트와 함께 확인한다. |
 | A6 | 1440px와 390px에서 Chromium 한글 조합을 시작한다. 확정 전 기존 목록과 확정 후 빈 목록을 검사한다. 키보드로 상세 열기, 닫기 후 초점 복원과 페이지 가로 넘침을 점검한다. | 실제 한글 입력기로 조합 중복 호출이 없는지 어댑터 호출 기록을 확인한다. 좁은 화면에서 주요 열과 상세가 잘리지 않는지 스크린샷을 확인한다. |
 
-`result.txt`는 화면별 통과 또는 실패와 차단 요청을 기록한다. 성공 단계와 실패 당시 화면은 `desktop-*.png`, `mobile-*.png`에 저장된다. 인수 기록에 검증 SHA, 브라우저 버전, 사용한 명령, 결과·증거 경로를 남긴다. 실제 조직 API 검증, 제품 번들 검증 및 A7 부하 검증은 통합 담당자가 별도 기록한다.
+`result.txt`는 화면별 통과 또는 실패와 차단 요청을 기록한다. 성공 단계와 실패 당시 화면은 `desktop-*.png`, `mobile-*.png`에 저장된다. 인수 기록에 검증 SHA, Node·브라우저 버전, 사용한 명령, 정적 검사 결과와 브라우저 증거 경로를 남긴다. 실제 조직 API 검증 및 A7 부하 검증은 통합 담당자가 별도 기록한다.

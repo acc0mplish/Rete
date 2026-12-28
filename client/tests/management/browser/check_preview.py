@@ -100,9 +100,15 @@ class Preview:
     def hash(self, fragment):
         self.page.evaluate("(fragment) => { location.hash = fragment; }", fragment)
 
+    def activate(self, control):
+        if self.profile == "mobile":
+            control.tap()
+        else:
+            control.click()
+
     def controls(self):
         if not self.by("session").is_visible():
-            self.by("scenarios").click()
+            self.activate(self.by("scenarios"))
         expect(self.by("session")).to_be_visible(timeout=self.wait_ms)
 
     def select(self, name, value):
@@ -120,6 +126,9 @@ class Preview:
     def visible(self, name):
         expect(self.by(name)).to_be_visible(timeout=self.wait_ms)
 
+    def badge(self):
+        expect(self.page.get_by_text("시험 데이터", exact=True)).to_be_visible(timeout=self.wait_ms)
+
     def rows(self, count):
         expect(self.by("device-row")).to_have_count(count, timeout=self.wait_ms)
 
@@ -136,7 +145,7 @@ class Preview:
             button.focus()
             button.press("Enter")
         else:
-            button.click()
+            self.activate(button)
         expect(self.page).to_have_url(re.compile(re.escape(CLIENTS) + r"/[^/?#]+$"),
                                      timeout=self.wait_ms)
         device_route = "#" + urlsplit(self.page.url).fragment
@@ -145,11 +154,13 @@ class Preview:
 
     def detail_id(self, device_id):
         expect(self.by("detail")).to_contain_text(device_id, timeout=self.wait_ms)
+        self.badge()
 
     def no_device(self, device_id):
         expect(self.by("detail").get_by_role("alert")).to_have_text(
             "조회할 수 있는 기기를 찾지 못했습니다.", timeout=self.wait_ms)
         expect(self.by("detail")).not_to_contain_text(device_id, timeout=self.wait_ms)
+        self.badge()
 
     def availability(self, name):
         control = self.by(name)
@@ -196,10 +207,10 @@ class Preview:
             self.tally(count)
         status = self.by("status-delayed")
         expect(status).to_contain_text(re.compile(number(100)), timeout=self.wait_ms)
-        status.click()
+        self.activate(status)
         self.rows(50)
         first_page = self.by("device-row").all_inner_texts()
-        self.by("next").click()
+        self.activate(self.by("next"))
         self.rows(50)
         self.page.wait_for_function(
             """previous => JSON.stringify([...document.querySelectorAll('[data-testid="device-row"]')]
@@ -212,7 +223,7 @@ class Preview:
         second_page = self.by("device-row").all_inner_texts()
         opener, route, device_id = self.open_first(keyboard=True)
         self.detail_id(device_id)
-        self.by("refresh").click()
+        self.activate(self.by("refresh"))
         self.detail_id(device_id)
         self.screenshot("A3-detail")
         self.page.go_back()
@@ -223,10 +234,11 @@ class Preview:
         _, reopened, _ = self.open_first()
         if reopened != route:
             raise AssertionError("갱신과 뒤로 가기 후 열린 설치본 ID가 달라졌습니다.")
-        self.by("close-detail").click()
-        self.by("previous").click()
+        self.activate(self.by("close-detail"))
+        self.hidden("detail")
+        self.activate(self.by("previous"))
         expect(self.by("device-row")).to_have_text(first_page, use_inner_text=True, timeout=self.wait_ms)
-        status.click()
+        self.activate(status)
         self.tally(1212)
 
     def failures(self):
@@ -293,7 +305,7 @@ class Preview:
         self.detail_id(device_id)
         self.layout()
         self.screenshot("A6-keyboard-detail")
-        self.by("close-detail").click()
+        self.activate(self.by("close-detail"))
         self.hidden("detail")
         expect(opener).to_be_focused(timeout=self.wait_ms)
         self.layout()
@@ -320,7 +332,7 @@ class Preview:
         self.rows(50)
         _, route, device_id = self.open_first()
         self.detail_id(device_id)
-        self.by("close-detail").click()
+        self.activate(self.by("close-detail"))
         self.hidden("detail")
         self.enable_delay()
         self.hash(route)
@@ -331,6 +343,7 @@ class Preview:
         self.hash(CLIENTS)
         self.visible("search")
         self.rows(36)
+        self.badge()
         expect(self.page.locator("body")).not_to_contain_text(re.compile(number(1212)), timeout=self.wait_ms)
         self.hash(route)
         self.page.wait_for_timeout(self.settle_ms)
@@ -342,17 +355,20 @@ class Preview:
         self.select("scope", "primary")
         self.hash(CLIENTS)
         self.rows(50)
+        self.badge()
         self.enable_delay()
         self.open_first()
         expect(self.by("detail").get_by_role("status")).to_contain_text(
             "기기 상세를 불러오는 중", timeout=self.wait_ms)
-        self.by("logout").click()
+        self.activate(self.by("logout"))
         self.visible("sign-in")
         self.hidden(*NO_ROWS, "detail", "organization")
+        self.badge()
         self.page.go_back()
         self.page.wait_for_timeout(self.settle_ms)
         self.visible("sign-in")
         self.hidden(*NO_ROWS, "detail", "organization")
+        self.badge()
         self.screenshot("A5-signed-out")
 
     def run(self):
@@ -360,11 +376,12 @@ class Preview:
             self.page.goto(self.url + CLIENTS, wait_until="load")
             if self.profile == "desktop":
                 self.access()
-                self.counts_and_detail()
+            self.rows(50)
+            self.counts_and_detail()
+            if self.profile == "desktop":
                 self.failures()
             self.search()
-            if self.profile == "desktop":
-                self.race_and_revoke()
+            self.race_and_revoke()
         except Exception:
             if not self.page.is_closed():
                 try:
