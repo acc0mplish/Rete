@@ -47,7 +47,7 @@ import type { InputEvent, MouseButton, MouseMode } from "./api";
 import { LocalCursor } from "./cursor.ts";
 import { isPasteKey } from "./file-protocol.ts";
 import { pageFullscreen } from "./keyboard-lock.ts";
-import { LocalIme } from "./local-ime.ts";
+import { isKoreanImeKey, LocalIme } from "./local-ime.ts";
 
 /** 指针在网页里的位置 */
 type Point = Pick<MouseEvent, "clientX" | "clientY">;
@@ -92,6 +92,11 @@ export function physicalCode(e: KeyboardEvent): string {
   return "";
 }
 
+function koreanAlias(e: KeyboardEvent, code: string): "Lang1" | "Lang2" | undefined {
+  if (code === "AltRight" && e.key === "HangulMode") return "Lang1";
+  if (code === "ControlRight" && e.key === "HanjaMode") return "Lang2";
+}
+
 /** 进入 / 退出游戏模式的快捷键：Ctrl+Alt+Shift+M */
 export function isLockShortcut(e: KeyboardEvent): boolean {
   return e.code === "KeyM" && e.ctrlKey && e.altKey && e.shiftKey && !e.metaKey;
@@ -123,12 +128,21 @@ export class RemoteInput {
   /** 上一次发绝对坐标时指针的位置（网页坐标），见 repoint */
   private lastPointer: Point | null = null;
   private pressed = new Set<string>();
+  // Keep the first destination through repeat and keyup, even if the browser changes e.key.
+  private koreanKeys = new Map<string, "Lang1" | "Lang2" | "local" | "released">();
   shouldSwapCtrlCommand: (() => boolean) | null = null;
   shouldSyncCapsLock: (() => boolean) | null = null;
   /** 一组按键全部松开前沿用按下时的映射，避免切换开关后松开了另一个键 */
   private swapForChord = false;
   private outgoingCode(code: string) {
     return this.swapForChord ? CTRL_COMMAND_SWAP.get(code) ?? code : code;
+  }
+  private clearPressed() {
+    this.pressed.clear();
+    // A delayed keyup must not release a modifier after its Lang key was cleared.
+    for (const [code, route] of this.koreanKeys) {
+      if (route !== "local") this.koreanKeys.set(code, "released");
+    }
   }
   /** 按着的鼠标键（PointerEvent.buttons 的位） */
   private buttons = 0;
@@ -285,7 +299,7 @@ export class RemoteInput {
     this.timer = undefined;
     this.scheduled = false;
     this.queue = [];
-    this.pressed.clear();
+    this.clearPressed();
     this.swallowed.clear();
     this.buttons = 0;
     this.wheel = { x: 0, y: 0 };
@@ -306,7 +320,7 @@ export class RemoteInput {
     if (this.captionPress) this.waitForPress = true;
     this.captionPress = null;
     this.cancelEscHold();
-    this.pressed.clear();
+    this.clearPressed();
     this.swallowed.clear();
     this.buttons = 0;
     this.enqueue([{ type: "releaseAll" }], true);
@@ -695,17 +709,23 @@ export class RemoteInput {
     }, { passive: false });
     on("paste", e => { if (this._interactive) this.onPaste?.(e); });
     on("keydown", e => {
+      const code = physicalCode(e);
+      if (!e.repeat) this.koreanKeys.delete(code);
       // 本地按下的键可能在恢复控制后才松开（例如 Esc 结束标注）。
       if (!this._interactive) {
-        this.swallowed.add(physicalCode(e));
+        this.swallowed.add(code);
         return;
       }
       e.stopPropagation();
-      if (this.ime?.handles(e)) return;
+      const route = this.koreanKeys.get(code);
+      if (route === "local" || route === "released") return;
+      if (this.ime?.handles(e)) {
+        if (code && !this.pressed.has(code) && isKoreanImeKey(e)) this.koreanKeys.set(code, "local");
+        return;
+      }
       // 粘贴键：不拦住浏览器，它接着触发 paste 事件（见 onPaste）；这个键放到它后面发
       const paste = this.onPaste !== null && !e.repeat && isPasteKey(e);
       if (!paste) e.preventDefault();
-      const code = physicalCode(e);
       if (!code) return;
       if (!e.repeat) this.swallowed.delete(code);
       if (!this.pressed.size) this.swapForChord = this.shouldSwapCtrlCommand?.() ?? false;
@@ -728,16 +748,21 @@ export class RemoteInput {
       }
       if (IS_MAC && code === "CapsLock") return this.tapCaps(e);
       if (e.repeat && !this.pressed.has(code)) return;
+      const alias = e.repeat ? route : !this.ime ? koreanAlias(e, code) : undefined;
+      if (alias) this.koreanKeys.set(code, alias);
       this.pressed.add(code);
-      this.enqueue([this.keyEvent(e, this.outgoingCode(code), true)], true);
+      this.enqueue([this.keyEvent(e, alias ?? this.outgoingCode(code), true)], true);
     });
     on("keyup", e => {
+      const code = physicalCode(e);
+      const route = this.koreanKeys.get(code);
+      this.koreanKeys.delete(code);
       if (!this._interactive) {
-        this.swallowed.delete(physicalCode(e));
+        this.swallowed.delete(code);
         return;
       }
       e.stopPropagation();
-      const code = physicalCode(e);
+      if (route === "local" || route === "released") return;
       // 输入法确认后 keyup 往往不再带 isComposing。只松开真正发给远端的键。
       if (this.ime && !this.pressed.has(code) && !(IS_MAC && code === "CapsLock")) return;
       e.preventDefault();
@@ -748,6 +773,7 @@ export class RemoteInput {
       // 失焦或换了会话之后才收到的松开不能改变新会话的锁定状态。
       const wasPressed = this.pressed.delete(code);
       if (code === "CapsLock" && !wasPressed) return;
+      if (!wasPressed && koreanAlias(e, code)) return;
       const events: InputEvent[] = [];
       if (IS_MAC && META_KEYS.has(code)) {
         for (const held of this.pressed) {
@@ -756,7 +782,7 @@ export class RemoteInput {
           events.push({ type: "key", code: held, down: false });
         }
       }
-      events.push(this.keyEvent(e, this.outgoingCode(code), false));
+      events.push(this.keyEvent(e, route ?? this.outgoingCode(code), false));
       this.enqueue(events, true);
     });
     on("blur", e => {

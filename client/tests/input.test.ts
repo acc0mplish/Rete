@@ -148,6 +148,34 @@ function appKeyboard() {
   return { input, field, doc, win, sent, emit, key, fire };
 }
 
+const koreanKeyAliases = [
+  { code: "AltRight", key: "HangulMode", modifier: "Alt", lang: "Lang1", flags: { altKey: true } },
+  { code: "ControlRight", key: "HanjaMode", modifier: "Control", lang: "Lang2", flags: { ctrlKey: true } },
+] as const;
+
+test("App streaming keeps Korean input toggles and subsequent repeats and releases of the same physical key local", async () => {
+  const { input, key, sent } = appKeyboard();
+  input.shouldSwapCtrlCommand = () => true;
+  for (const { code, key: name, modifier, flags } of koreanKeyAliases) {
+    assert.equal(key("keydown", code, name, flags), false);
+    assert.equal(key("keydown", code, modifier, { ...flags, repeat: true }), false);
+    assert.equal(key("keyup", code, modifier), false);
+  }
+  await Promise.resolve();
+  assert.deepEqual(sent, []);
+
+  for (const { code, modifier, flags } of koreanKeyAliases) {
+    assert.equal(key("keydown", code, modifier, flags), true);
+    assert.equal(key("keyup", code, modifier), true);
+  }
+  await Promise.resolve();
+  assert.deepEqual(sent, [
+    { type: "key", code: "AltRight", down: true }, { type: "key", code: "AltRight", down: false },
+    { type: "key", code: "MetaRight", down: true }, { type: "key", code: "MetaRight", down: false },
+  ]);
+  input.dispose();
+});
+
 test("本机输入法：拼音和选词按键留在本机，只上屏一次，下一次回车仍发给远端", async () => {
   const { input, field, emit, key, sent } = appKeyboard();
   let mode: ModifierMode = "strict";
@@ -290,6 +318,73 @@ test("Ctrl / Command 按左右互换，开关不改变按住的组合或菜单�
   input.enqueue([{ type: "key", code: "MetaLeft", down: true }, { type: "key", code: "MetaLeft", down: false }], true);
   await Promise.resolve();
   assert.deepEqual(sent, ["MetaLeft+", "MetaLeft-"]);
+  input.dispose();
+});
+
+function desktopKeyboard() {
+  const { canvas, fire } = fakeCanvas();
+  const sent: string[] = [];
+  const input = new RemoteInput(canvas, () => true, events => {
+    for (const e of events) {
+      if (e.type === "key") sent.push(`${e.code}${e.down ? "+" : "-"}`);
+      if (e.type === "releaseAll") sent.push(e.type);
+    }
+  });
+  input.interactive = true;
+  return { input, fire, sent };
+}
+
+test("Desktop preserves the full keystroke cycle for physical Korean keys and their aliases in all three modifier modes", async () => {
+  const { input, fire, sent } = desktopKeyboard();
+  let mode: ModifierMode = "strict";
+  input.shouldSwapCtrlCommand = () => effectiveModifierSwap(mode, "windows", "mac", false);
+  for (const startMode of ["strict", "swap", "hybrid"] as const) {
+    const control = startMode === "strict" ? "Control" : "Meta";
+    for (const { code, key, modifier, lang, flags } of koreanKeyAliases) {
+      mode = startMode;
+      fire("keydown", { code, key, ...flags });
+      mode = startMode === "strict" ? "swap" : "strict";
+      fire("keydown", { code, key: modifier, repeat: true, ...flags });
+      fire("keydown", { code: "ControlLeft", key: "Control", ctrlKey: true });
+      fire("keyup", { code, key: modifier });
+      fire("keyup", { code: "ControlLeft", key: "Control" });
+      await Promise.resolve();
+      assert.deepEqual(sent.splice(0), [`${lang}+`, `${lang}+`, `${control}Left+`, `${lang}-`, `${control}Left-`], startMode);
+
+      mode = startMode;
+      fire("keydown", { code: lang, key: "Unidentified" });
+      fire("keyup", { code: lang, key: "Unidentified" });
+      await Promise.resolve();
+      assert.deepEqual(sent.splice(0), [`${lang}+`, `${lang}-`], startMode);
+    }
+  }
+  input.dispose();
+});
+
+test("Desktop ignores late Korean alias keyup events after release, reset, or focus loss while ordinary modifiers still work", async () => {
+  const { input, fire, sent } = desktopKeyboard();
+  input.shouldSwapCtrlCommand = () => true;
+  for (const [clear, expected] of [
+    [() => input.releaseAll(), ["releaseAll"]],
+    [() => input.reset(), []],
+    [() => fire("blur", {}), ["releaseAll"]],
+  ] as const) {
+    for (const { code, key, flags } of koreanKeyAliases) fire("keydown", { code, key, ...flags });
+    await Promise.resolve();
+    assert.deepEqual(sent.splice(0), ["Lang1+", "Lang2+"]);
+    clear();
+    for (const { code, modifier } of koreanKeyAliases) fire("keyup", { code, key: modifier });
+    fire("keyup", { code: "ShiftLeft", key: "Shift" });
+    await Promise.resolve();
+    assert.deepEqual(sent.splice(0), [...expected, "ShiftLeft-"]);
+
+    for (const { code, modifier, flags } of koreanKeyAliases) {
+      fire("keydown", { code, key: modifier, ...flags });
+      fire("keyup", { code, key: modifier });
+    }
+    await Promise.resolve();
+    assert.deepEqual(sent.splice(0), ["AltRight+", "AltRight-", "MetaRight+", "MetaRight-"]);
+  }
   input.dispose();
 });
 

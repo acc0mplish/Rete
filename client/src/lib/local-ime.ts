@@ -1,3 +1,7 @@
+export function isKoreanImeKey(e: KeyboardEvent): boolean {
+  return e.key === "HangulMode" || e.key === "HanjaMode" || e.code === "Lang1" || e.code === "Lang2";
+}
+
 // 远程应用的画面不是编辑框。让画面所在窗口的输入法在最近一次点击处组字，
 // 只把已确认的文字交给该画面的输入队列，不借用剪贴板。
 export class LocalIme {
@@ -50,6 +54,7 @@ export class LocalIme {
 
   /** 不阻止浏览器处理组字、选词和普通字符；导航键和快捷键仍按物理键发送。 */
   handles(e: KeyboardEvent) {
+    if (isKoreanImeKey(e)) return true;
     if (this.composing || e.isComposing || e.keyCode === 229 || e.key === "Process") return true;
     if (e.key === "Dead" || e.key === "Compose") return true;
     if (e.metaKey || ((e.ctrlKey || e.altKey) && !e.getModifierState("AltGraph"))) return false;
