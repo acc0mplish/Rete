@@ -3,7 +3,7 @@ import { matchesDeviceSearch, normalizeDeviceSearch } from "./device-search.ts";
 export type PaletteAction = { id: string; label: string; hint: string } & (
   | { kind: "settings"; section: "general" | "server" | "about" | "host" | "updates" }
   | { kind: "device"; server: string; code: string; searchName?: string }
-  | { kind: "session"; sessionId: string }
+  | { kind: "session"; sessionId: string; server: string; code: string; instance: number }
   | { kind: "home"; tool: "search" | "grid"; server: string }
 );
 
@@ -11,8 +11,8 @@ export function filterPaletteActions(actions: readonly PaletteAction[], query: s
   const search = normalizeDeviceSearch(query);
   return actions.filter((action) =>
     normalizeDeviceSearch(action.hint).includes(search) ||
-    (action.kind === "device"
-      ? matchesDeviceSearch(action.label, action.searchName ?? "", action.code, query)
+    (action.kind === "device" || action.kind === "session"
+      ? matchesDeviceSearch(action.label, action.kind === "device" ? action.searchName ?? "" : "", action.code, query)
       : normalizeDeviceSearch(action.label).includes(search)),
   );
 }
@@ -42,7 +42,12 @@ export function currentPaletteAction(actions: readonly PaletteAction[], chosen: 
       return current?.kind === "device" && current.server === chosen.server &&
         current.code === chosen.code ? current : null;
     case "session":
-      return current?.kind === "session" && current.sessionId === chosen.sessionId ? current : null;
+      return current?.kind === "session" &&
+        typeof chosen.sessionId === "string" && current.sessionId === chosen.sessionId &&
+        typeof chosen.server === "string" && current.server === chosen.server &&
+        typeof chosen.code === "string" && current.code === chosen.code &&
+        Number.isSafeInteger(chosen.instance) && chosen.instance > 0 &&
+        current.instance === chosen.instance ? current : null;
     case "home":
       return current?.kind === "home" && current.tool === chosen.tool &&
         current.server === chosen.server ? current : null;

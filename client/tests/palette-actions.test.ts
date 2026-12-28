@@ -9,7 +9,7 @@ import {
 
 const settings = { id: "settings", kind: "settings", section: "general", label: "Général", hint: "Open settings" } as const;
 const device = { id: "device", kind: "device", server: "relay", code: "123 456", label: "Office   PC", hint: "Saved device" } as const;
-const session = { id: "session", kind: "session", sessionId: "desktop", label: "Office PC", hint: "Active session" } as const;
+const session = { id: "session", kind: "session", sessionId: "desktop", server: "private-session.example.test:443", code: "987 654", instance: 42, label: "Office PC", hint: "Active session" } as const;
 const actions = [settings, device, session] as const;
 
 test("palette search normalizes Unicode, case, whitespace and device codes", () => {
@@ -22,6 +22,14 @@ test("palette search normalizes Unicode, case, whitespace and device codes", () 
   assert.deepEqual(filterPaletteActions(actions, "23\t45"), [device]);
   assert.deepEqual(filterPaletteActions(actions, "relay"), []);
   assert.deepEqual(filterPaletteActions(actions, " \n "), actions);
+});
+
+test("palette search matches session codes across whitespace and excludes relay and instance metadata", () => {
+  assert.deepEqual(filterPaletteActions(actions, "98\t7\n 654"), [session]);
+  assert.deepEqual(filterPaletteActions(actions, "87\t65"), [session]);
+  for (const query of [session.server, "private-session", String(session.instance)]) {
+    assert.deepEqual(filterPaletteActions(actions, query), [], query);
+  }
 });
 
 test("palette search finds a saved device by alias, original name and numeric code", () => {
@@ -99,6 +107,9 @@ test("palette selection resolves the current object only for a unique, unchanged
     { ...device, server: "other" },
     { ...device, code: "456789" },
     { ...session, sessionId: "closed" },
+    { ...session, server: "other" },
+    { ...session, code: "987655" },
+    { ...session, instance: 43 },
     { ...device, id: settings.id },
   ];
   for (const action of stale) {

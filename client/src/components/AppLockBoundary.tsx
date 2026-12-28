@@ -52,10 +52,20 @@ export function AppLockBoundary({ controller, lang, children }: AppLockBoundaryP
         scheduleTick();
       }, Math.min(2_147_483_647, Math.max(1, remaining)));
     };
-    const handleActivity = (event: Event) => {
-      if (!event.isTrusted || controller.getSnapshot().phase !== 'open') return;
-      controller.tick();
-      if (controller.getSnapshot().phase === 'open') controller.activity();
+    const guardedEvents = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'click'];
+    const guardInput = (event: Event) => {
+      if (controller.getSnapshot().phase === 'open') {
+        controller.tick();
+        if (controller.getSnapshot().phase === 'open' && event.isTrusted &&
+            (event.type === 'keydown' || event.type === 'pointerdown')) {
+          controller.activity();
+        }
+      }
+
+      // The controller can lock before React removes the open screen's listeners.
+      if (controller.getSnapshot().phase === 'open') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
     };
 
     if (document.hidden) {
@@ -66,13 +76,11 @@ export function AppLockBoundary({ controller, lang, children }: AppLockBoundaryP
     controller.tick();
     if (controller.getSnapshot().phase !== 'open') return;
     scheduleTick();
-    window.addEventListener('keydown', handleActivity, true);
-    window.addEventListener('pointerdown', handleActivity, true);
+    for (const type of guardedEvents) window.addEventListener(type, guardInput, true);
 
     return () => {
       window.clearTimeout(timer);
-      window.removeEventListener('keydown', handleActivity, true);
-      window.removeEventListener('pointerdown', handleActivity, true);
+      for (const type of guardedEvents) window.removeEventListener(type, guardInput, true);
     };
   }, [controller, deadline]);
 

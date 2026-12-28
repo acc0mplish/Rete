@@ -79,15 +79,27 @@ function fixtureModules({ platform = "web", profile = "full", excluded = [], wal
 
 const device: SavedDevice = {
   server: relay, code: "123456", alias: "Saved desk", name: "Desk", os: "linux",
-  resume: null, lastUsed: 0, quality: null,
+  resume: null, hostKey: null, lastUsed: 0, quality: null,
 };
 
-function liveDesktop(id: string, hostName: string): Session {
+type DesktopSession = Extract<Session, { kind: "desktop" }>;
+
+function liveDesktop(
+  id: string,
+  hostName: string,
+  server = relay,
+  code = "456789",
+  mode: "desktop" | "viewOnly" = "desktop",
+): DesktopSession {
   // Only the store and palette read this session. No transport is created.
-  return {
-    id, hostName, kind: "desktop", mode: "desktop", state: "live", server: relay, code: "456789",
-    subscribe: () => () => {}, setVisible() {}, setForeground() {}, dispose() {},
-  } as Session;
+  const session: Pick<DesktopSession,
+    "id" | "hostName" | "kind" | "mode" | "initialMode" | "state" | "server" | "code" |
+    "subscribe" | "setVisible" | "setForeground" | "dispose"
+  > = {
+    id, hostName, kind: "desktop", mode, initialMode: mode, state: "live", server, code,
+    subscribe: () => () => true, setVisible() {}, setForeground() {}, dispose() {},
+  };
+  return session as DesktopSession;
 }
 
 async function withPalette(fixture: Fixture, verify: (view: {
@@ -105,10 +117,10 @@ async function withPalette(fixture: Fixture, verify: (view: {
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   try {
-    const { HomePalette }: typeof import("../src/components/HomePalette.tsx") =
-      await vite.ssrLoadModule("/src/components/HomePalette.tsx");
-    const { store }: typeof import("../src/lib/store.ts") = await vite.ssrLoadModule("/src/lib/store.ts");
-    const { setLang }: typeof import("../src/lib/i18n.ts") = await vite.ssrLoadModule("/src/lib/i18n.ts");
+    const { HomePalette } = await vite.ssrLoadModule("/src/components/HomePalette.tsx") as
+      typeof import("../src/components/HomePalette.tsx");
+    const { store } = await vite.ssrLoadModule("/src/lib/store.ts") as typeof import("../src/lib/store.ts");
+    const { setLang } = await vite.ssrLoadModule("/src/lib/i18n.ts") as typeof import("../src/lib/i18n.ts");
     store.configureServers({ server: relay } as AppInfo);
     store.setDevices([device, { ...device, server: "unselected.example:443", alias: "Other relay desk" }]);
     store.setHost({ available: true } as HostState);
@@ -166,6 +178,46 @@ test("actual web palette renders localized actions and only the selected relay's
     assert.match(blocked, /<button\b[^>]*aria-haspopup="dialog"[^>]*\bdisabled=""/);
     assert.ok(!options(blocked).includes("Find devices"));
   });
+});
+
+test("session hints distinguish relays by sorted ordinal without exposing addresses", async () => {
+  const otherRelay = "unselected.example:443";
+  const firstRelay = "first.example:443";
+
+  for (const excluded of [[], ["core.controller"]] satisfies ModuleId[][]) {
+    await withPalette({ excluded }, ({ render, store }) => {
+      store.add(liveDesktop("other", "Other live desktop", otherRelay));
+      store.add(liveDesktop("unique", "Other unique desktop", otherRelay, "789012"));
+      store.add(liveDesktop("view-only", "View-only desktop", firstRelay, undefined, "viewOnly"));
+      store.goHome();
+
+      for (const [language, open, relayLabel] of [
+        ["en", "Open", "Relay"],
+        ["ko", "열기", "중계"],
+      ] as const) {
+        const markup = render(language);
+        assert.ok(!options(markup).includes("Other relay desk"));
+        assert.ok(!options(markup).includes("View-only desktop"));
+        for (const address of [relay, otherRelay, firstRelay]) {
+          assert.ok(!markup.includes(address));
+        }
+        for (const [label, code, ordinal] of [
+          ["Live desktop one", "456 789", 2],
+          ["Live desktop two", "456 789", 2],
+          ["Other live desktop", "456 789", 3],
+          ["Other unique desktop", "789 012", 3],
+        ] as const) {
+          assert.equal(options(markup).includes(label), excluded.length === 0, label);
+          if (!excluded.length) {
+            const hint = `${open} · ${code} · ${relayLabel} #${ordinal}`;
+            assert.ok(markup.includes(
+              `<span>${label}</span><span class="command-palette-hint">${hint}</span>`,
+            ), hint);
+          }
+        }
+      }
+    });
+  }
 });
 
 test("HOME off preserves legacy palette and Toolbar hint while Toolbar off removes the hint", async () => {
@@ -243,7 +295,10 @@ test("all four PALETTE and HOME builds emit only their feature chunks and CSS", 
           },
         },
       });
-      const output = [result].flat().flatMap(({ output }) => output);
+      const output = [result].flat().flatMap((buildResult) => {
+        assert.ok("output" in buildResult, "Expected build output, received a watcher");
+        return buildResult.output;
+      });
       const dynamic = (name: string) => output.some((item) =>
         item.type === "chunk" && item.isDynamicEntry && item.facadeModuleId?.endsWith(`/${name}.tsx`));
       const module = (name: string) => output.some((item) => item.type === "chunk" &&

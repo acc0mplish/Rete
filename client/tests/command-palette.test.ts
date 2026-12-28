@@ -104,6 +104,32 @@ test("Enter release rejects a replaced target, lost focus, canceled press and IM
   }
 });
 
+test("Enter release rejects a session whose instance, relay or code changed while held", () => {
+  const session = {
+    id: "session",
+    kind: "session",
+    sessionId: "desktop",
+    server: "relay",
+    code: "123",
+    instance: 1,
+    label: "Desk",
+    hint: "Active session",
+  } satisfies PaletteAction;
+  const armed = view.paletteEnter(null, session, down);
+  assert.equal(armed.pending, session);
+  for (const change of [{ instance: 2 }, { server: "other" }, { code: "456" }]) {
+    assert.deepEqual(view.paletteEnter(armed.pending, { ...session, ...change }, up), {
+      pending: null,
+      chosen: null,
+    }, JSON.stringify(change));
+  }
+
+  const renamed = { ...session, label: "Renamed desk", hint: "Updated session" };
+  const released = view.paletteEnter(armed.pending, renamed, up);
+  assert.equal(released.chosen, renamed);
+  assert.equal(released.pending, null);
+});
+
 test("close suppresses native Enter clicks until release so repeats cannot reach restored focus", () => {
   const armed = { current: false };
   let prevented = 0;

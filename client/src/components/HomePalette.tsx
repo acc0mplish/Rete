@@ -10,6 +10,18 @@ import { toolbarPreferencesAvailable } from "./ToolbarPreferences";
 import { CommandPalette } from "./CommandPalette";
 
 type State = ReturnType<typeof store.get>;
+type Session = State["sessions"][number];
+
+const sessionInstances = new WeakMap<Session, number>();
+let nextSessionInstance = 1;
+
+function sessionInstance(session: Session): number {
+  const existing = sessionInstances.get(session);
+  if (existing !== undefined) return existing;
+  const instance = nextSessionInstance++;
+  sessionInstances.set(session, instance);
+  return instance;
+}
 
 function activeDesktops(sessions: State["sessions"]) {
   return sessions.filter(isDesktop).filter((s) => s.mode === "desktop" && s.state === "live");
@@ -56,12 +68,27 @@ function actionsFor(state: State, t: ReturnType<typeof useT>, lang: ReturnType<t
       searchName: device.name,
     });
   }
+  const sessionIdCounts = new Map<string, number>();
+  const relaysByCode = new Map<string, Set<string>>();
+  const openRelays = new Set<string>();
+  for (const { id, code, server } of state.sessions) {
+    sessionIdCounts.set(id, (sessionIdCounts.get(id) ?? 0) + 1);
+    const relays = relaysByCode.get(code) ?? new Set<string>();
+    relays.add(server);
+    relaysByCode.set(code, relays);
+    openRelays.add(server);
+  }
+  const relayOrdinals = new Map([...openRelays].sort().map((server, index) => [server, index + 1] as const));
   for (const session of activeDesktops(state.sessions)) {
+    if (sessionIdCounts.get(session.id) !== 1) continue;
     const alias = state.devices.find((d) => d.server === session.server && d.code === session.code)?.alias;
     const code = fmtCode(session.code);
+    const showRelay = session.server !== state.selectedServer || (relaysByCode.get(session.code)?.size ?? 0) > 1;
+    const relayHint = showRelay ? ` · ${lang === "ko" ? "중계" : "Relay"} #${relayOrdinals.get(session.server)}` : "";
     actions.push({
       id: `session:${session.id}`, kind: "session", sessionId: session.id,
-      label: alias || session.hostName || code, hint: `${t("devices.open")} · ${code}`,
+      server: session.server, code: session.code, instance: sessionInstance(session),
+      label: alias || session.hostName || code, hint: `${t("devices.open")} · ${code}${relayHint}`,
     });
   }
   return actions;
@@ -76,11 +103,13 @@ export function HomePalette({ onDevice, onSearch }: {
   const state = useStore((s) => s);
   const { sessions } = state;
   const subscribe = useCallback((notify: () => void) => {
-    const cleanup = sessions.filter(isDesktop).map((s) => s.subscribe(notify));
+    const cleanup = sessions.map((s) => s.subscribe(notify));
     return () => { for (const unsubscribe of cleanup) unsubscribe(); };
   }, [sessions]);
-  const snapshot = useCallback(() => JSON.stringify(activeDesktops(sessions)
-    .map((s) => [s.id, s.hostName])), [sessions]);
+  const snapshot = useCallback(() => JSON.stringify(sessions.map((s) => [
+    s.id, s.server, s.code, sessionInstance(s),
+    isDesktop(s) ? [s.mode, s.state, s.hostName] : null,
+  ])), [sessions]);
   useSyncExternalStore(subscribe, snapshot, snapshot);
 
   const context = toolContext(state, false);
@@ -90,7 +119,8 @@ export function HomePalette({ onDevice, onSearch }: {
       relay={state.selectedServer}
       onChoose={(chosen) => {
         const current = store.get();
-        if (toolContext(current, false).blocked || current.selectedServer !== state.selectedServer) return;
+        if (current.view !== "home" || toolContext(current, false).blocked ||
+          current.selectedServer !== state.selectedServer) return;
         const action = currentPaletteAction(actionsFor(current, t, lang), chosen);
         if (!action) return;
         switch (action.kind) {
