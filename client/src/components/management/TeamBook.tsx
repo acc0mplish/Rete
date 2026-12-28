@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import type {
   DeviceRecord, Inventory, InventoryError, LoadState, ManagementSession,
   TeamBookCommand, TeamBookPage, TeamBookResult,
@@ -6,6 +6,7 @@ import type {
 import { deviceReaderTarget } from "./MemberScopes.tsx";
 import { DeviceShareFilters } from "./DeviceShareFilters.tsx";
 import { TeamBookSearch } from "./TeamBookSearch.tsx";
+import { ShareReaders } from "./ShareReaders.tsx";
 import { deviceExpiryLabel } from "./deviceExpiryLabel.ts";
 import { filterDeviceShares, isShareDue } from "./deviceShares.ts";
 import type { DeviceShareFilter } from "./deviceShares.ts";
@@ -14,8 +15,10 @@ import "./deviceShares.css";
 
 type Target = NonNullable<ReturnType<typeof deviceReaderTarget>> & { editVersion: string };
 type Snapshot = { page: TeamBookPage; deadline: number; sequence: number };
+type ReaderSelection = { snapshot: Snapshot; grantId: string };
 type Confirmation = { action: "share"; teamId: string } | { action: "revoke"; grantId: string };
 const initialShareFilter: DeviceShareFilter = { query: "", soon: false };
+const ignoreReaderInvalidation = () => {};
 
 const formatExpiry = new Intl.DateTimeFormat("ko-KR", {
   dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Seoul",
@@ -42,24 +45,27 @@ export function teamBookTarget(id: string, detail: LoadState<DeviceRecord> | und
 }
 
 type Props = {
-  inventory: Pick<Inventory, "teamBook">;
+  inventory: Pick<Inventory, "teamBook" | "listMemberScopes">;
   session: ManagementSession;
   id: string | null;
   detail?: LoadState<DeviceRecord>;
   checking: boolean;
   onAccessError: (error: InventoryError) => void;
+  onReaderAccessError?: (error: InventoryError) => void;
 };
 
-export function TeamBook({ inventory, session, id, detail, checking, onAccessError }: Props) {
+export function TeamBook({ inventory, session, id, detail, checking, onAccessError, onReaderAccessError }: Props) {
   if (checking || session.teamBookSupported !== true || !session.permissions.clients || !inventory.teamBook) return null;
   const target = id === null ? null : teamBookTarget(id, detail, session);
   if (id !== null && !target) return null;
   const key = JSON.stringify([session.organization.id, session.principal.id, session.principal.role,
     session.scopeRevision, session.scope.sites.map(site => site.id), target]);
-  return <TeamBookPanel key={key} inventory={inventory} session={session} target={target} onAccessError={onAccessError} />;
+  return <TeamBookPanel key={key} inventory={inventory} session={session} target={target}
+    onAccessError={onAccessError} onReaderAccessError={onReaderAccessError ?? onAccessError} />;
 }
 
-function TeamBookPanel({ inventory, session, target, onAccessError }: Pick<Props, "inventory" | "session" | "onAccessError"> & {
+function TeamBookPanel({ inventory, session, target, onAccessError, onReaderAccessError }: Pick<Props, "inventory" | "session" | "onAccessError"> & {
+  onReaderAccessError: Props["onAccessError"];
   target: Target | null;
 }) {
   const sectionId = useId();
@@ -70,9 +76,24 @@ function TeamBookPanel({ inventory, session, target, onAccessError }: Pick<Props
   const [teamId, setTeamId] = useState("");
   const [shareFilter, setShareFilter] = useState(initialShareFilter);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [readerSelection, setReaderSelection] = useState<ReaderSelection | null>(null);
   const request = useRef<AbortController | null>(null);
   const current = useRef<Snapshot | null>(null);
   const sequence = useRef(0);
+
+  const isReaderSnapshotCurrent = useCallback(() => snapshot !== null &&
+    current.current === snapshot && !document.hidden && performance.now() < snapshot.deadline, [snapshot]);
+
+  const invalidateReaderSelection = useCallback(() => {
+    if (readerSelection === null || current.current !== readerSelection.snapshot) return;
+    setReaderSelection(selected => selected === readerSelection ? null : selected);
+  }, [readerSelection]);
+
+  function toggleReaders(grantId: string) {
+    if (snapshot === null || !isReaderSnapshotCurrent() || confirmation !== null) return;
+    setReaderSelection(selected => selected?.grantId === grantId && selected.snapshot === snapshot
+      ? null : { snapshot, grantId });
+  }
 
   function clearSnapshot() {
     current.current = null;
@@ -80,6 +101,7 @@ function TeamBookPanel({ inventory, session, target, onAccessError }: Pick<Props
     setTeamId("");
     setShareFilter(initialShareFilter);
     setConfirmation(null);
+    setReaderSelection(null);
   }
 
   function expire() {
@@ -210,33 +232,51 @@ function TeamBookPanel({ inventory, session, target, onAccessError }: Pick<Props
         {!busy && <button type="button" className="rm-assignment-button" onClick={() => void load(null)}>다시 조회</button>}
         {snapshot && target === null &&
           <TeamBookSearch key={snapshot.sequence} rows={rows} asOf={snapshot.page.asOf} />}
-        {page && target !== null && filteredShares && <>
+        {snapshot && page && target !== null && filteredShares && <>
           <DeviceShareFilters value={shareFilter} total={rows.length} expiring={filteredShares.expiring}
             matched={filteredShares.items.length} onChange={next => {
               setShareFilter(next);
               setConfirmation(null);
+              setReaderSelection(null);
             }} />
           {canChange && <div className="rete-team-book-actions">
             <label htmlFor={sectionId + "-team"}>공유할 팀</label>
             <select id={sectionId + "-team"} data-testid="team-book-team" value={teamId}
-              onChange={event => { setTeamId(event.target.value); setConfirmation(null); }}>
+              onChange={event => {
+                setTeamId(event.target.value);
+                setConfirmation(null);
+                setReaderSelection(null);
+              }}>
               <option value="">팀 선택</option>
               {page.teams.map(team => <option key={team.id} value={team.id}>{team.label} ({team.id})</option>)}
             </select>
             <button type="button" className="rm-assignment-button" data-testid="team-book-share"
               disabled={!shareTeam || rows.some(row => row.teamId === teamId)}
-              onClick={() => setConfirmation({ action: "share", teamId })}>공유</button>
+              onClick={() => {
+                setReaderSelection(null);
+                setConfirmation({ action: "share", teamId });
+              }}>공유</button>
           </div>}
           {filteredShares.items.length > 0 && <ul>
             {filteredShares.items.map(row => {
               const due = isShareDue(row.expiresAt, page.asOf);
+              const readersOpen = readerSelection?.snapshot === snapshot && readerSelection.grantId === row.grantId;
               return <li key={row.grantId} className={due ? "rm-device-share-due" : undefined} data-testid="team-book-row">
                 <strong><bdi>{row.teamLabel}</bdi> (<bdi>{row.teamId}</bdi>)</strong>
                 <span>기기 <bdi>{row.id}</bdi> · 세대 {row.generation} · 사업장 <bdi>{row.siteId}</bdi></span>
                 <span>만료 <time dateTime={row.expiresAt}>{formatExpiry.format(new Date(row.expiresAt))} KST</time></span>
                 <span>{deviceExpiryLabel(due)}</span>
+                {confirmation === null && <ShareReaders key={JSON.stringify([snapshot.sequence, row.grantId])}
+                  inventory={inventory} session={session} onAccessError={onReaderAccessError} row={row}
+                  open={readersOpen}
+                  onToggle={() => toggleReaders(row.grantId)}
+                  isCurrent={isReaderSnapshotCurrent}
+                  onInvalid={readersOpen ? invalidateReaderSelection : ignoreReaderInvalidation} />}
                 {canChange && <button type="button" className="rm-assignment-button" data-testid="team-book-revoke"
-                  onClick={() => setConfirmation({ action: "revoke", grantId: row.grantId })}>회수</button>}
+                  onClick={() => {
+                    setReaderSelection(null);
+                    setConfirmation({ action: "revoke", grantId: row.grantId });
+                  }}>회수</button>}
               </li>;
             })}
           </ul>}

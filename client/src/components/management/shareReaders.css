@@ -1,0 +1,28 @@
+.rete-share-reader-list,
+.rete-share-reader-rows {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+}
+
+.rete-share-reader-list {
+  inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.rete-share-reader-list p {
+  margin: 0;
+}
+
+.rete-share-reader-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+}
+
+.rete-share-reader-row bdi {
+  white-space: pre-wrap;
+}

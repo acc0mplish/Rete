@@ -528,7 +528,8 @@ function ConsoleSession({
                 checking={checking}
                 onRefreshSession={refresh}
                 canAssign={canAssign}
-                onAccessError={onClientAccessError} onSelectionAccessError={onSelectionAccessError} />
+                onAccessError={onClientAccessError} onSelectionAccessError={onSelectionAccessError}
+                onAssetAccessError={onAssetAccessError} />
               : login({ kind: "forbidden" })}
         </main>
       </div>
@@ -549,7 +550,7 @@ export function resolveReceiptCheck(
 
 function ClientWorkspace({
   account, inventory, route, go, browse, checking, sessionRefresh, sessionRevision,
-  onAccessError, onSelectionAccessError, onRefreshSession, canAssign,
+  onAccessError, onSelectionAccessError, onAssetAccessError, onRefreshSession, canAssign,
 }: Pick<ReturnType<typeof useRoute>, "route" | "go"> & {
   account: ManagementSession;
   inventory: LiveInventory;
@@ -561,6 +562,7 @@ function ClientWorkspace({
   onRefreshSession: () => void;
   onAccessError: (error: InventoryError) => void;
   onSelectionAccessError: (error: InventoryError) => void;
+  onAssetAccessError: (error: InventoryError) => void;
 }) {
   const id = route.startsWith(CLIENTS + "/") ? decodeURIComponent(route.slice(CLIENTS.length + 1)) : null;
   const [filters, setFilters] = useState<ClientFilters>(() => {
@@ -957,7 +959,7 @@ function ClientWorkspace({
   const teamBook = !previewControls && sessionRefresh && (id === null || canAssign) && (
     <TeamBook key={JSON.stringify([id, id === null ? [pageKey, pageVersion] : detailVersion])}
       inventory={inventory} session={account} id={id} detail={detail} checking={checking}
-      onAccessError={onSelectionAccessError} />
+      onAccessError={onSelectionAccessError} onReaderAccessError={onAssetAccessError} />
   );
   const shareAuditTarget = id !== null && sessionRefresh && canAssign && !reportChecking &&
     account.teamBookSupported === true && inventory.teamBook && inventory.listTeamBookAudit
