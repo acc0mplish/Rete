@@ -1,0 +1,31 @@
+.about-head > .logo {
+  flex-shrink: 0;
+}
+
+.about-head > div {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+details.offline-notices {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.offline-notices > summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+
+.offline-notices ul {
+  padding-inline-start: 1.5em;
+}
+
+.offline-notices .about-license {
+  max-inline-size: 100%;
+}
+
+.offline-notices :is(summary, button, .about-license):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
