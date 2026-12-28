@@ -68,6 +68,62 @@ test("intersects filters and derives code-unit sorted options from all input row
   assert.equal(searchShares(rows, asOf, { ...all, query: "   " }).items.length, rows.length);
 });
 
+test("counts distinct team IDs per site, device and generation even when labels match", () => {
+  const first = share("first", 5);
+  const second = share("second", 1, { teamId: "Team-A" });
+  const duplicate = share("duplicate", 1);
+  const newGeneration = share("generation", 2, { generation: 2 });
+  const otherSite = share("site", 3, { siteId: "Site-A" });
+  const otherDevice = share("device", 4, { id: "Synthetic-Other" });
+  const repeatedDevice = share("device-repeat", 4, { id: otherDevice.id });
+  // Joining fields with this separator would give the two tuples the same key.
+  const left = share("left", 6, { siteId: "A:B", id: "C" });
+  const right = share("right", 7, { siteId: "A", id: "B:C", teamId: "Team-A" });
+  const original = [
+    first, second, duplicate, newGeneration, otherSite, otherDevice, repeatedDevice, left, right,
+  ];
+  const rows = Object.freeze([...original]);
+
+  assert.deepEqual(searchShares(rows, asOf, { ...all, coverage: "multiple" }).items, [
+    second, duplicate, first,
+  ]);
+  assert.deepEqual(searchShares(rows, asOf, { ...all, coverage: "single" }).items, [
+    newGeneration, otherSite, otherDevice, repeatedDevice, left, right,
+  ]);
+  assert.deepEqual(searchShares(rows, asOf, all).items, [
+    second, duplicate, newGeneration, otherSite, otherDevice, repeatedDevice, first, left, right,
+  ]);
+  assert.deepEqual(rows, original);
+});
+
+test("intersects coverage with existing filters and keeps options from all visible rows", () => {
+  const match = share("match", 1);
+  const single = share("single", 1, { id: "Synthetic-Device-single" });
+  const otherDevice = share("device", 1, { id: "Synthetic-Other" });
+  const otherSite = share("site", 1, { siteId: "Site-A" });
+  const late = share("late", 900_001, { generation: 2 });
+  const rows = [match, single, otherDevice, otherSite, late,
+    ...[match, otherDevice, otherSite, late].map((row) => ({
+      ...row, grantId: `${row.grantId}-partner`, teamId: "Team-A",
+    })),
+    share("extra-option", 1, { teamId: "team-c", siteId: "site-c" }),
+  ];
+  const filters: ShareFilters = {
+    query: " tic-dEv ", team: "Team-Z", site: "Site-Z", soon: true, coverage: "multiple",
+  };
+  const result = searchShares(rows, asOf, filters);
+  assert.deepEqual(result, {
+    items: [match],
+    devices: 1,
+    expiring: 1,
+    teams: ["Team-A", "Team-Z", "team-c"].map((id) => ({ id, label: "합성 팀" })),
+    sites: ["Site-A", "Site-Z", "site-c"],
+  });
+  assert.deepEqual(searchShares(rows, asOf, { ...filters, coverage: "single" }), {
+    ...result, items: [single],
+  });
+});
+
 test("returns empty results and options for an empty snapshot", () => {
   assert.deepEqual(searchShares([], asOf, all), {
     items: [], devices: 0, expiring: 0, teams: [], sites: [],

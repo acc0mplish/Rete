@@ -1,7 +1,14 @@
 import type { Option, TeamBookPage } from "./contracts";
+import { countVisibleTeams } from "./shareMultiplicity.ts";
 
 export type ShareRows = TeamBookPage["items"];
-export type ShareFilters = { query: string; team: string; site: string; soon: boolean };
+export type ShareFilters = {
+  query: string;
+  team: string;
+  site: string;
+  soon: boolean;
+  coverage?: "single" | "multiple";
+};
 
 const soonMs = 15 * 60 * 1000;
 
@@ -14,6 +21,8 @@ export function searchShares(rows: ShareRows, asOf: string, filters: ShareFilter
 } {
   const query = filters.query.trim().toLowerCase();
   const snapshotTime = Date.parse(asOf);
+  const coverage = filters.coverage;
+  const visibleTeams = coverage ? countVisibleTeams(rows) : undefined;
   const teams = new Map<string, Option>();
   const sites = new Set<string>();
   const devices = new Set<string>();
@@ -24,6 +33,10 @@ export function searchShares(rows: ShareRows, asOf: string, filters: ShareFilter
     if (!teams.has(row.teamId)) teams.set(row.teamId, { id: row.teamId, label: row.teamLabel });
     sites.add(row.siteId);
 
+    if (visibleTeams) {
+      const count = visibleTeams(row);
+      if (coverage === "single" ? count !== 1 : count < 2) continue;
+    }
     if (filters.team !== "" && row.teamId !== filters.team) continue;
     if (filters.site !== "" && row.siteId !== filters.site) continue;
     if (query !== "" && !row.id.toLowerCase().includes(query)) continue;

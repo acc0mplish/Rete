@@ -70,6 +70,36 @@ test("distinguishes same-name teams and keeps the visible share fields read-only
   assert.doesNotMatch(html, /grantId|team-book-(?:share|revoke|confirm)|<button\b[^>]*type="submit"|>\s*(?:공유|회수|편집|저장)\s*<\/button>/);
 });
 
+test("renders coverage choices and counts a team share beyond the first page", () => {
+  const laterShare = {
+    ...rows[0],
+    teamId: "synthetic-team-c",
+    teamLabel: "합성 추가 팀",
+    expiresAt: "2026-12-28T16:30:00.000Z",
+    grantId: rows[10].grantId,
+  };
+  const items = [...rows.slice(0, 10), laterShare];
+  const html = render(items);
+  assert.match(html, /같은 사업장·기기·세대에서 필터 적용 전에 열람 가능한 공유만 집계/);
+  const coverage = html.match(/<select\b[^>]*data-testid="team-book-coverage"[^>]*>(.*?)<\/select>/s);
+  assert.ok(coverage);
+  assert.deepEqual(
+    [...coverage[1].matchAll(/<option\b[^>]*value="([^"]*)"[^>]*>([^<]*)<\/option>/g)]
+      .map(([, value, label]) => [value, label]),
+    [["", "전체"], ["single", "한 팀"], ["multiple", "여러 팀"]],
+  );
+
+  const visibleRows = [...html.matchAll(/<li\b[^>]*data-testid="team-book-row"[^>]*>(.*?)<\/li>/gs)];
+  assert.equal(visibleRows.length, 10);
+  assert.match(html, /data-testid="team-book-more"/);
+  assert.match(visibleRows[0][1], /synthetic-team-a/);
+  assert.match(visibleRows[0][1], /조회 범위 내\s+2개 팀/);
+  assert.match(visibleRows[1][1], /synthetic-site-b/);
+  assert.match(visibleRows[1][1], /조회 범위 내\s+1개 팀/);
+  for (const [, row] of visibleRows) assert.doesNotMatch(row, /synthetic-team-c/);
+  for (const { grantId } of items) assert.ok(!html.includes(grantId));
+});
+
 test("renders KST reference and expiry times and marks shares due within fifteen minutes", () => {
   const html = render();
   assert.match(html, /<time date[Tt]ime="2026-12-28T16:00:00\.000Z">[^<]*29\.[^<]*\b0?1:00:00 KST<\/time>/);

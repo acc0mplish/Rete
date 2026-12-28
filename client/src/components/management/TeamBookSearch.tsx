@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { countVisibleTeams } from "./shareMultiplicity.ts";
 import { searchShares, type ShareFilters, type ShareRows } from "./teamBookSearch.ts";
 import "./teamBookSearch.css";
 
@@ -12,6 +13,7 @@ export function TeamBookSearch({ rows, asOf }: { rows: ShareRows; asOf: string }
   const [filters, setFilters] = useState(emptyFilters);
   const [limit, setLimit] = useState(pageSize);
   const { items, devices, expiring, teams, sites } = searchShares(rows, asOf, filters);
+  const visibleTeamCount = countVisibleTeams(rows);
   const visible = items.slice(0, limit);
   const soon = new Set(searchShares(visible, asOf, { ...emptyFilters, soon: true }).items.map(row => row.grantId));
 
@@ -23,6 +25,7 @@ export function TeamBookSearch({ rows, asOf }: { rows: ShareRows; asOf: string }
   return <div className="rete-team-book-search">
     <p>조회 기준 <time dateTime={asOf}>{formatTime.format(new Date(asOf))} KST</time></p>
     <p>만료 예정은 서버 조회 시점부터 15분 이내에 만료되는 공유입니다.</p>
+    <p>공유 범위는 같은 사업장·기기·세대에서 필터 적용 전에 열람 가능한 공유만 집계합니다.</p>
     <div className="rete-team-book-search-filters">
       <label>
         기기 ID 검색
@@ -45,6 +48,18 @@ export function TeamBookSearch({ rows, asOf }: { rows: ShareRows; asOf: string }
           {sites.map(id => <option key={id} value={id}>{id}</option>)}
         </select>
       </label>
+      <label>
+        공유 범위
+        <select data-testid="team-book-coverage" value={filters.coverage ?? ""}
+          onChange={event => {
+            const value = event.currentTarget.value;
+            applyFilters({ ...filters, coverage: value === "single" || value === "multiple" ? value : undefined });
+          }}>
+          <option value="">전체</option>
+          <option value="single">한 팀</option>
+          <option value="multiple">여러 팀</option>
+        </select>
+      </label>
     </div>
     <label className="rete-team-book-search-soon">
       <input type="checkbox" data-testid="team-book-soon" checked={filters.soon}
@@ -62,6 +77,7 @@ export function TeamBookSearch({ rows, asOf }: { rows: ShareRows; asOf: string }
       {visible.map(row => <li key={row.grantId} data-testid="team-book-row">
         <strong><bdi>{row.teamLabel}</bdi> (<bdi>{row.teamId}</bdi>)</strong>
         <span>기기 <bdi>{row.id}</bdi> · 세대 {row.generation} · 사업장 <bdi>{row.siteId}</bdi></span>
+        <span>조회 범위 내 {visibleTeamCount(row)}개 팀</span>
         <span>만료 <time dateTime={row.expiresAt}>{formatTime.format(new Date(row.expiresAt))} KST</time>
           {soon.has(row.grantId) && <strong> · 만료 예정</strong>}
         </span>
