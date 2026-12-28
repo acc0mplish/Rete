@@ -182,7 +182,8 @@ async function watchBatchRoute(auth, registry, origin, req, res, path) {
   const followUp = req.headersDistinct['x-rete-watch-follow-up'];
   const builds = req.headersDistinct['x-rete-watch-builds'];
   const links = req.headersDistinct['x-rete-watch-links'];
-  const selections = [attempts, followUp, builds, links].filter(Boolean);
+  const versions = req.headersDistinct['x-rete-watch-versions'];
+  const selections = [attempts, followUp, builds, links, versions].filter(Boolean);
   const [selection] = selections;
   if (write ? req.method !== 'POST' : !validOperationId(operationId) ||
       (req.method !== 'GET' && !(req.method === 'POST' && selection !== undefined))) {
@@ -194,6 +195,7 @@ async function watchBatchRoute(auth, registry, origin, req, res, path) {
       (selection && (req.method !== 'GET' || selection.length !== 1 || selection[0] !== '1'))) {
     return rejectRequest(res, 400, 'invalid-watch-batch');
   }
+  if (versions) return json(res, 200, registry.watchBatch(member, operationId, false, false, false, false, true));
   if (links) return json(res, 200, registry.watchBatch(member, operationId, false, false, false, true));
   if (builds) return json(res, 200, registry.watchBatch(member, operationId, false, false, true));
   if (followUp) return json(res, 200, registry.watchBatch(member, operationId, false, true));

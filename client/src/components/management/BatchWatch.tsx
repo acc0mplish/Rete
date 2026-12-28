@@ -7,6 +7,7 @@ import { BatchDevice, useBatchDevice } from "./BatchDevice.tsx";
 import { BatchHistory, matchesBatchHistoryItem } from "./BatchHistory.tsx";
 import { BatchAttemptRow, BatchAttemptSummary } from "./BatchAttempts.tsx";
 import { BatchBuildRow, BatchBuildSummary } from "./BatchBuilds.tsx";
+import { BatchVersionRow, BatchVersionSummary } from "./BatchVersions.tsx";
 import { BatchFollowUpRow, BatchFollowUpSummary } from "./BatchFollowUp.tsx";
 import { RecheckBar, RecheckChoice } from "./BatchRecheck.tsx";
 import { RetryLinks, type RetryLinkDirection } from "./RetryLinks.tsx";
@@ -149,6 +150,7 @@ export function canReadBatchWatch(operationId: string, unconfirmedId: string | n
 export function settleBatchWatch(result: BatchWatchResult | undefined, request: {
   signal: AbortSignal; scopeRevision: ScopeRevision; operationId: string; start: boolean; summary?: BatchHistoryItem;
   includeAttempts?: boolean; includeFollowUp?: boolean; includeBuilds?: boolean; includeLinks?: boolean;
+  includeVersions?: boolean;
   backlink?: { direction: RetryLinkDirection; previous: BatchWatchPage };
   recheck?: { before: BatchWatchPage; ids: readonly DeviceId[] };
   retry?: RetryPlan;
@@ -161,17 +163,20 @@ export function settleBatchWatch(result: BatchWatchResult | undefined, request: 
   }
   if (request.signal.aborted) return null;
   if (result?.ok && result.data.scopeRevision === request.scopeRevision && result.data.operationId === request.operationId) {
-    const { asOf, attempts, followUp, builds, links } = result.data;
+    const { asOf, attempts, followUp, builds, links, versions } = result.data;
     const includeAttempts = request.includeAttempts === true;
     const includeFollowUp = request.includeFollowUp === true;
     const includeBuilds = request.includeBuilds === true;
     const includeLinks = request.includeLinks === true;
-    const matchesMode = Number(includeAttempts) + Number(includeFollowUp) + Number(includeBuilds) + Number(includeLinks) <= 1
-      && (asOf !== undefined) === (includeAttempts || includeFollowUp || includeBuilds)
+    const includeVersions = request.includeVersions === true;
+    const matchesMode = [includeAttempts, includeFollowUp, includeBuilds, includeLinks, includeVersions]
+      .filter(Boolean).length <= 1
+      && (asOf !== undefined) === (includeAttempts || includeFollowUp || includeBuilds || includeVersions)
       && (attempts !== undefined) === includeAttempts
-      && (followUp !== undefined) === (includeFollowUp || includeBuilds)
+      && (followUp !== undefined) === (includeFollowUp || includeBuilds || includeVersions)
       && (builds !== undefined) === includeBuilds
-      && (links !== undefined) === includeLinks;
+      && (links !== undefined) === includeLinks
+      && (versions !== undefined) === includeVersions;
     const { backlink } = request;
     const reverse = backlink?.direction === "parent"
       ? links?.children.find(item => item.operationId === backlink.previous.operationId)
@@ -238,13 +243,14 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
   }, [selectionKey, checking, checkingTargets]);
 
   async function query(body: BatchWatchRequest | null, summary?: BatchHistoryItem, invalidateHistory?: () => void,
-    mode?: "attempts" | "followUp" | "builds" | "recheck" | "links", plan?: RetryPlan,
+    mode?: "attempts" | "followUp" | "builds" | "versions" | "recheck" | "links", plan?: RetryPlan,
     linkDirection?: RetryLinkDirection) {
     if (active.current || checking) return;
     if (mode === "links" && !canReadLinks) return;
     let recheck: Parameters<typeof settleBatchWatch>[1]["recheck"];
     if (mode === "recheck") {
-      if (!open || checkingTargets || !page?.asOf || !page.followUp || page.builds || !state.recheck?.ids.length) return;
+      if (!open || checkingTargets || !page?.asOf || !page.followUp || page.builds || page.versions ||
+          !state.recheck?.ids.length) return;
       const selected = new Set(state.recheck.ids);
       recheck = { before: page, ids: page.items.filter(item => selected.has(item.id)).map(item => item.id) };
     }
@@ -256,6 +262,7 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
     const options = mode === "attempts" ? { includeAttempts: true } :
       mode === "followUp" || mode === "recheck" ? { includeFollowUp: true } :
       mode === "builds" ? { includeBuilds: true } :
+      mode === "versions" ? { includeVersions: true } :
       mode === "links" ? { includeLinks: true } : {};
     const backlink = linkDirection && page ? { direction: linkDirection, previous: page } : undefined;
     const request = { scopeRevision, signal: controller.signal, ...options };
@@ -319,6 +326,8 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
             onClick={() => { if (canRead && !pending) void query(null, undefined, undefined, "followUp"); }}>후속 점검</button>
           <button type="button" data-testid="batch-watch-builds" disabled={!canRead || pending}
             onClick={() => { if (canRead && !pending) void query(null, undefined, undefined, "builds"); }}>최신 빌드 근거 조회</button>
+          <button type="button" data-testid="batch-watch-versions" disabled={!canRead || pending}
+            onClick={() => { if (canRead && !pending) void query(null, undefined, undefined, "versions"); }}>보고 버전 대조</button>
         </div>
       </form>
       {pending && <p role="status">확인 중입니다.</p>}
@@ -395,8 +404,10 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
   const followUp = page.asOf ? page.followUp : undefined;
   const followUpByDevice = new Map(followUp?.map(row => [row.id, row]));
   const builds = followUp ? page.builds : undefined;
-  const selection = followUp && !builds ? recheck : undefined;
+  const versions = followUp ? page.versions : undefined;
+  const selection = followUp && !builds && !versions ? recheck : undefined;
   const buildsByDevice = new Map(builds?.map(({ id, build }) => [id, build]));
+  const versionsByDevice = new Map(versions?.map(row => [row.id, row]));
   const items = filterWatchItems(page.items, filters.state, filters.query, filters.attentionOnly, followUpByDevice);
   const attemptsByDevice = new Map(page.attempts?.map(row => [row.id, row]));
   return <>
@@ -412,6 +423,7 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
     {page.asOf && page.attempts && <BatchAttemptSummary asOf={page.asOf} rows={page.attempts} />}
     {page.asOf && followUp && <BatchFollowUpSummary asOf={page.asOf} items={page.items} rows={followUpByDevice} />}
     {builds && <BatchBuildSummary items={page.items} rows={followUpByDevice} builds={buildsByDevice} />}
+    {versions && <BatchVersionSummary rows={versions} />}
     <label>{followUp ? "원작업 보고 확인 상태" : "보고 확인 상태"}
       <select data-testid="batch-watch-filter" value={filters.state}
         onChange={event => changeFilter({ ...filters, state: event.currentTarget.value as Filter })}>
@@ -444,6 +456,7 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
       {items.map(item => {
         const followUpRow = followUpByDevice.get(item.id);
         const build = buildsByDevice.get(item.id);
+        const version = versionsByDevice.get(item.id);
         return <li key={item.id} data-testid="batch-watch-row">
           {selection && canRecheck(item, followUpRow) && <RecheckChoice id={item.id}
             checked={selection.ids.includes(item.id)} onToggle={() => selection.onToggle(item.id)} />}
@@ -459,6 +472,7 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
           {page.asOf && page.attempts && <BatchAttemptRow asOf={page.asOf} row={attemptsByDevice.get(item.id)} />}
           <BatchFollowUpRow row={followUpRow} />
           {followUpRow && build !== undefined && <BatchBuildRow item={item} row={followUpRow} build={build} />}
+          {version && <BatchVersionRow item={item} row={version} />}
           {readDevice && <button type="button" data-testid="batch-device-read"
             aria-expanded={device.state?.id === item.id}
             aria-controls={device.state?.id === item.id ? detailId : undefined}

@@ -17,6 +17,7 @@ export function compareRecheck(
 ): RecheckRow[] | null {
   if (!before.followUp || !after.followUp || !before.asOf || !after.asOf ||
       before.builds !== undefined || after.builds !== undefined ||
+      before.versions !== undefined || after.versions !== undefined ||
       before.attempts !== undefined || after.attempts !== undefined ||
       !(Date.parse(after.asOf) >= Date.parse(before.asOf)) ||
       before.operationId !== after.operationId || before.startedAt !== after.startedAt ||

@@ -22,6 +22,8 @@
 
 배치 재확인(PRD-128)은 관리자가 만료·중단·취소된 기기 중 보고가 지연·장기 미보고·미보고 상태이고 이후 보고가 없는 대상을 수동으로 선택해 확인하는 기능이다. 원래 감사된 후속 조회 GET을 다시 실행해 변경된 증거를 비교하며, 재시도나 명령 실행은 하지 않는다.
 
+보고 버전 대조(PRD-145)는 작업을 시작한 관리자 본인만 `GET /api/management/report-watch-batches/:operationId`에 `X-Rete-Watch-Versions: 1` 헤더를 단독으로 보내 사용한다. 시작 기준 순번과 최신 수락 보고의 버전을 비교하며, 최근 20건을 초과하거나 재결속으로 시작 기준이 없으면 버전을 추정하지 않는다. 이 결과는 설치 성공 여부의 판정이 아니다.
+
 사전 점검 변화 조회(PRD-140)는 관리자 전용 `GET /api/management/clients?preflightChange=space|windows|macos|linux|restart|incomparable`으로 사용한다. 현재 결속에서 같은 OS의 연속된 최근 승인 보고 두 건을 수신 시각이 역행하지 않는 경우에만 비교하며, `space` 비교에는 `requiredMiB`를 포함한다. `restart`는 최신 macOS 보고의 화면·입력 재시작 필요 여부를 다른 항목과 독립적으로 판단한다. 중지·지연 보고도 이력에 포함되며, 이 결과는 현재 권한 상태를 뜻하지 않는다.
 
 사전 점검 이력(PRD-139)은 관리자 전용 `GET /api/management/clients/:id`에 `X-Rete-Preflight-History: 1` 헤더를 붙여 사용한다. 응답의 `preflightHistory`에는 현재 바인딩에서 서버가 수락한 최근 보고가 최대 20건까지 담긴다. 첫 보고 전이나 기기 이동 후 새 보고가 수락되기 전에는 빈 배열(`[]`)이다. 점검 증거가 없는 보고도 이력에 포함되며 해당 항목의 `preflight`만 `null`이다. 같은 OS의 연속된 점검끼리만 변화를 비교하며, 이력 조회는 OS 권한을 요청하거나 변경하지 않는다.

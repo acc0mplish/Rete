@@ -1,0 +1,14 @@
+# PRD-145 시험군 일괄 확인 시작 기준과 최신 수락 버전 대조 (#70 #71 #59 #64 #101)
+관리자가 본인 작업의 각 기기별 개별 확인 시작 기준 순번과 현재 결속의 최신 수락 보고를 대조한다. 보고 버전 문자열만 비교한다. 설치·배포·업그레이드 성공 판정, 새 작업·재시도·개인 경로 변경 없음.
+- 기존 GET /api/management/report-watch-batches/:operationId 단독 X-Rete-Watch-Versions: 1. 기존 선택 모드와 배타. 기존 followUp 응답에 versions 배열 추가. items와 동일 순서·길이 각 {id,baselineSequence:number|null,baseline:RecentReport|null,latest:RecentReport|null}. RecentReport 정확히 {sequence,receivedAt,os,version}. watchId null이면 기준 순번도 null, 아니면 기존 report_watch.baseline_sequence 비음수 안전 정수. 0이면 기준 보고 없음. 양수여도 이력 보존 한도 20건 초과·결속 이동 후 순번만 유지 시 baseline null(근거 없음), 유추 금지. 최신은 followUp.lastSequence 및 lastReportAt과 일치. 기준 보고 있으면 순번 일치. received면 기준보다 수락 순번 큼. 최신과 기준 동일 순번이면 완전 동일. 시각으로 순서 추론 금지.
+- W1 integration/management/registry/batch-watch.mjs 및 새 registry/batch-versions.mjs. watchBatch(member,operationId,false,false,false,false,true) 7번째 includeVersions. 기존 생성자·전체 결속 검증과 같은 트랜잭션, 시각, readDevice 기기별·batch 감사 각 1회. 대상 일괄 조회로 기존 report_history 및 현재 installation 최신 OS·버전·시각·순번 일치 검증, 기준 보고는 같은 binding과 정확한 순번만. 손상·모순 503 감사 롤백. 이동·미수집 구분 불가능하면 기준 근거 없음. 기존 경로 불변.
+- W2 integration/management/server.mjs 및 server.test.mjs 단독 헤더와 HTTPS 회귀. 중복·혼합·POST·잘못된 값 400 invalid-watch-batch, 기존 인자 수 유지.
+- W3 client/src/components/management/contracts.ts 및 client/management/batchWatch.ts, 필요시 batchVersions.ts 단독. BatchWatchPage.versions? 위 구조, getWatchBatch includeVersions?:boolean, 헤더와 배타 모드, 정확한 키·순서·시각·순번·OS·버전·일치 검증. 누락·혼입 거부. 기존 취소·접근 오류 보존.
+- W4 client/src/components/management/BatchWatch.tsx 및 새 BatchVersions.tsx 단독. builds와 같은 명시 버튼 data-testid batch-watch-versions. settleBatchWatch 모드·오류·취소·조회 호환. 기존 후속 점검 상태·미보고 사유·필터 유지하되 재확인 선택 금지. batch-version-summary 전체 기준/최신 동일 OS 새 순번 버전 변경·동일·비교 불가 건수. .rm-batch-version data-testid batch-version-row 기기별 기준·최신 버전 OS 순번과 조회 근거, D1 관계 문구, 기존 batchBuildRelation으로 원작업 수락과 최신 구분. 설치 성공 보장 없음. D3 CSS import.
+- W5 integration/management/batch-versions.test.mjs SQLite 혼합·미보고·후속 교체·20건 초과·제외·권한·재결속·손상·감사 롤백. W6 client/management/batchVersions.test.ts 실제 어댑터 헤더·배타·오류·모순·취소·호환 strict.
+- D1 client/src/components/management/batchVersionLabel.ts export function batchVersionLabel(row:NonNullable<BatchWatchPage["versions"]>[number]):string 우선순위 기준 순번 null "개별 확인 제외", 최신 없음 "최신 보고 없음", 기준 없음 "기준 보고 없음", 같은 순번 "새 보고 없음", OS 다름 "OS 변경", 버전 다름 "버전 변경", 나머지 "버전 동일". D2 integration/management/README.md 운영 안내. D3 batchVersions.css KLIC. D4 client/tests/management/batchVersionLabel.test.ts.
+- 메인 합성 OIDC mTLS 320px 미보고·시작·변화·원작업 이후 보고·권한 및 감사 회귀.
+
+## 검토 반영
+- W1·W5 baselineSequence <= installation.sequence, waiting이면 동일. received의 수락 이력이 남으면 received_at === finishedAt, 기준과 수락 사이 다른 수락 이력 금지. 원작업 수락 행 누락은 20건 모두 더 최신일 때만 허용. 기준 순번이 보존된 최신·최저 범위 내면 기준 행 누락 불가. 위반 503·감사 롤백.
+- W1·W3 최신과 기준 순번 모두 존재하면 latest.sequence >= baselineSequence, waiting이면 동일. 같은 순번의 기준 누락 거부. W4 batchRecheck.ts도 소유, compareRecheck before·after 어느 쪽이든 versions 존재 시 거부. W6 해당 회귀 포함.

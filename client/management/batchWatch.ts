@@ -3,6 +3,7 @@ import type {
 } from "../src/components/management/contracts.ts";
 import { exactRecord, positiveInteger, timestamp, validBatchReport, validItem } from "./batchValidation.ts";
 import { validBatchLinks } from "./batchLinks.ts";
+import { validBatchVersionEntry } from "./batchVersions.ts";
 import { validBulkPreflightRequest } from "./bulkPreflight.ts";
 import { validVersion } from "./desktopBuild.ts";
 import { validAttempts, validReportWatchOperationId, validReportWatchRevision } from "./reportWatch.ts";
@@ -16,6 +17,7 @@ const ATTEMPT_ENTRY_FIELDS = ["id", "watchId", "attempts"];
 const FOLLOW_UP_PAGE_FIELDS = [...PAGE_FIELDS, "asOf", "followUp"];
 const FOLLOW_UP_ENTRY_FIELDS = ["id", "status", "lastReportAt", "lastSequence"];
 const BUILD_PAGE_FIELDS = [...FOLLOW_UP_PAGE_FIELDS, "builds"];
+const VERSION_PAGE_FIELDS = [...FOLLOW_UP_PAGE_FIELDS, "versions"];
 const LINKS_PAGE_FIELDS = [...PAGE_FIELDS, "links"];
 const BUILD_ENTRY_FIELDS = ["id", "build"];
 const BUILD_FIELDS = [
@@ -27,10 +29,10 @@ const NOT_FOUND = { ok: false, error: { status: 404, code: "not-found" } } as co
 type ScopedRequest = LiveInventoryRequest & { readonly scopeRevision: ScopeRevision };
 type BatchCommand = BatchWatchRequest | BatchRetryRequest;
 
-type BatchMode = "default" | "attempts" | "followUp" | "builds" | "links";
+type BatchMode = "default" | "attempts" | "followUp" | "builds" | "links" | "versions";
 const pageFields = {
   default: PAGE_FIELDS, attempts: ATTEMPT_PAGE_FIELDS, followUp: FOLLOW_UP_PAGE_FIELDS, builds: BUILD_PAGE_FIELDS,
-  links: LINKS_PAGE_FIELDS,
+  links: LINKS_PAGE_FIELDS, versions: VERSION_PAGE_FIELDS,
 };
 
 function validBuildEntry(entry: unknown, report: Record<string, unknown>): boolean {
@@ -62,10 +64,12 @@ function validPage(
   })) return false;
   const entries = mode === "attempts" ? data.attempts : data.followUp;
   const builds = data.builds;
+  const versions = data.versions;
   const asOf = timestamp(data.asOf);
   if (mode !== "default" && mode !== "links" && (!Array.isArray(entries) || entries.length !== data.items.length ||
       !Number.isFinite(asOf))) return false;
   if (mode === "builds" && (!Array.isArray(builds) || builds.length !== data.items.length)) return false;
+  if (mode === "versions" && (!Array.isArray(versions) || versions.length !== data.items.length)) return false;
   const expiresAt = mode === "attempts" ? new Date(startedAt + 900_000).toISOString() : "";
   const ids = new Set<string>();
   const watchIds = new Set<string>();
@@ -83,10 +87,11 @@ function validPage(
     }
     if (Array.isArray(entries)) {
       const entry: unknown = entries[index];
-      if (mode === "followUp" || mode === "builds") {
+      if (mode === "followUp" || mode === "builds" || mode === "versions") {
         if (!exactRecord(entry, FOLLOW_UP_ENTRY_FIELDS) || entry.id !== item.id ||
             !validBatchReport(item, asOf, entry)) return false;
         if (Array.isArray(builds) && !validBuildEntry(builds[index], entry)) return false;
+        if (Array.isArray(versions) && !validBatchVersionEntry(versions[index], item, entry)) return false;
         continue;
       }
       if (!exactRecord(entry, ATTEMPT_ENTRY_FIELDS) || entry.id !== item.id ||
@@ -147,6 +152,7 @@ export function batchWatchMethods(api: string, options: RequestInit) {
       if (mode === "followUp") headers.set("X-Rete-Watch-Follow-Up", "1");
       if (mode === "builds") headers.set("X-Rete-Watch-Builds", "1");
       if (mode === "links") headers.set("X-Rete-Watch-Links", "1");
+      if (mode === "versions") headers.set("X-Rete-Watch-Versions", "1");
       if (command !== null) {
         headers.set("Content-Type", "application/json");
         request.method = "POST";
@@ -220,6 +226,7 @@ export function batchWatchMethods(api: string, options: RequestInit) {
         readonly includeFollowUp?: boolean;
         readonly includeBuilds?: boolean;
         readonly includeLinks?: boolean;
+        readonly includeVersions?: boolean;
       },
     ): Promise<BatchWatchResult> {
       request.signal?.throwIfAborted();
@@ -227,12 +234,13 @@ export function batchWatchMethods(api: string, options: RequestInit) {
       const includeFollowUp = request.includeFollowUp === true;
       const includeBuilds = request.includeBuilds === true;
       const includeLinks = request.includeLinks === true;
-      if (Number(includeAttempts) + Number(includeFollowUp) + Number(includeBuilds) + Number(includeLinks) > 1) {
+      const includeVersions = request.includeVersions === true;
+      if ([includeAttempts, includeFollowUp, includeBuilds, includeLinks, includeVersions].filter(Boolean).length > 1) {
         return INVALID;
       }
       if (!validReportWatchOperationId(operationId)) return NOT_FOUND;
       return requestBatch(operationId, null, request,
-        includeLinks ? "links" : includeBuilds ? "builds" :
+        includeVersions ? "versions" : includeLinks ? "links" : includeBuilds ? "builds" :
           includeFollowUp ? "followUp" : includeAttempts ? "attempts" : "default");
     },
   };
