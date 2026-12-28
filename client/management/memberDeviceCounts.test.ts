@@ -36,21 +36,21 @@ test("member device counts serialize through inventory and compose with site, te
   for (const [filters, body, params] of [
     [query, countedPage, {}],
     [
-      { ...query, siteId: "east", team, name: "Assigned" },
+      { ...query, siteId: "east", team, name: "Assigned", devicePresence: "present" },
       {
-        ...countedPage, siteId: "east", team, teams, name: "Assigned",
+        ...countedPage, siteId: "east", team, teams, name: "Assigned", devicePresence: "present",
         counts: { admin: 0, viewer: 1 },
         items: [{ ...viewer, teamIds: [team], deviceCount: 2 }],
       },
-      { site: "east", team, name: "Assigned" },
+      { site: "east", team, name: "Assigned", devicePresence: "present" },
     ],
     [
-      { ...query, role: "viewer", unassigned: true },
+      { ...query, role: "viewer", unassigned: true, devicePresence: "empty" },
       {
-        ...countedPage, role: "viewer", unassigned: true,
+        ...countedPage, role: "viewer", unassigned: true, devicePresence: "empty",
         counts: { admin: 0, viewer: 1 }, items: [{ ...unassigned, deviceCount: 0 }],
       },
-      { role: "viewer", unassigned: "1" },
+      { role: "viewer", unassigned: "1", devicePresence: "empty" },
     ],
   ] as const) {
     response = Response.json(body);
@@ -71,6 +71,12 @@ test("member device counts reject invalid flags and device targets before fetch"
     const malformed = { ...base, deviceCounts } as unknown as MemberScopeQuery;
     assert.deepEqual(await read(malformed, context), invalidQuery);
   }
+  for (const devicePresence of [undefined, null, "", "all", ["empty", "present"]]) {
+    const malformed = { ...query, devicePresence } as unknown as MemberScopeQuery;
+    assert.deepEqual(await read(malformed, context), invalidQuery);
+  }
+  assert.deepEqual(await read({ ...base, devicePresence: "empty" }, context), invalidQuery);
+  assert.deepEqual(await read({ ...query, role: null, unassigned: true, devicePresence: "present" }, context), invalidQuery);
   for (const filters of [
     { device: target.device },
     { generation: target.generation },
@@ -79,8 +85,47 @@ test("member device counts reject invalid flags and device targets before fetch"
     { ...target, role: "viewer", team: "support", grant: "00000000-0000-4000-8000-000000000001" },
   ] as const) {
     assert.deepEqual(await read({ ...query, ...filters }, context), invalidQuery);
+    assert.deepEqual(await read({ ...query, ...filters, devicePresence: "present" }, context), invalidQuery);
   }
   assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("member device presence requires the requested echo and matching rows", async t => {
+  const context = request();
+  let response: Response;
+  t.mock.method(globalThis, "fetch", async () => response);
+  const filters = { ...query, devicePresence: "present" } as const;
+  const body = {
+    ...countedPage, devicePresence: "present",
+    counts: { admin: 1, viewer: 1 }, items: countedPage.items.slice(0, 2),
+  };
+  response = Response.json(body);
+  assert.deepEqual(await read(filters, context), { ok: true, data: body });
+  assert.deepEqual(await read(query, context), unavailable);
+  for (const forged of [
+    { ...body, devicePresence: undefined },
+    { ...body, devicePresence: "empty" },
+    { ...body, items: [body.items[0], { ...viewer, deviceCount: 0 }] },
+  ]) {
+    response = Response.json(forged);
+    assert.deepEqual(await read(filters, context), unavailable);
+  }
+  response = Response.json({ ...body, devicePresence: "empty" });
+  assert.deepEqual(await read({ ...filters, devicePresence: "empty" }, context), unavailable);
+});
+
+test("unassigned and present member scopes require zero totals", async t => {
+  const context = request();
+  const filters = { ...query, role: "viewer", unassigned: true, devicePresence: "present" } as const;
+  const body = {
+    ...countedPage, role: "viewer", unassigned: true, devicePresence: "present",
+    counts: { admin: 0, viewer: 0 }, items: [],
+  };
+  let response = Response.json(body);
+  t.mock.method(globalThis, "fetch", async () => response);
+  assert.deepEqual(await read(filters, context), { ok: true, data: body });
+  response = Response.json({ ...body, counts: { admin: 0, viewer: 1 } });
+  assert.deepEqual(await read(filters, context), unavailable);
 });
 
 test("member device counts reject missing or forged response fields", async t => {
@@ -129,5 +174,7 @@ test("member scopes without device counts retain general and device-bound contra
   const url = new URL(fetch.mock.calls.at(-1)!.arguments[0], "https://example.invalid");
   assert.deepEqual([...url.searchParams].sort(), [["device", "device-1"], ["generation", "1"], ["site", "east"]]);
   response = Response.json({ ...devicePage, deviceCounts: true });
+  assert.deepEqual(await read(deviceQuery, context), unavailable);
+  response = Response.json({ ...devicePage, devicePresence: "present" });
   assert.deepEqual(await read(deviceQuery, context), unavailable);
 });

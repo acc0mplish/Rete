@@ -1478,6 +1478,7 @@ export interface MemberScopeQuery {
   readonly grant?: string;
   readonly unassigned?: true;
   readonly deviceCounts?: true;
+  readonly devicePresence?: "empty" | "present";
 }
 
 export type MemberScopeItem = {

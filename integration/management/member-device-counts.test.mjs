@@ -11,6 +11,7 @@ const member = (id, sites = [], role = 'viewer') =>
   ({ id, label: id, sites, role, subject: id, issuer: 'fixture-issuer' })
 const admin = member('admin', [], 'admin')
 const multi = member('multi', ['west', 'east'])
+const emptyScope = member('empty-scope', ['empty'])
 const unassigned = member('unassigned')
 const viewers = Array.from({ length: 21 }, (_, index) =>
   member(`reader-${String(index).padStart(2, '0')}`, ['west']))
@@ -36,9 +37,10 @@ function fixture(t) {
     db: join(dir, 'registry.sqlite'),
     organization: { id: 'org', label: 'Organization' },
     sites: ['west', 'east', 'north', 'empty'].map(id => ({ id, label: id })),
-    members: [admin, multi, unassigned, ...viewers],
+    members: [admin, multi, emptyScope, unassigned, ...viewers],
     memberTeams: [{ id: 'ops', label: 'Operations', memberIds: viewers.map(({ id }) => id) }],
-    plannedAssets: [{ id: 'planned', name: 'Planned', site: 'west' }],
+    plannedAssets: [{ id: 'planned', name: 'Planned', site: 'west' },
+      { id: 'planned-empty', name: 'Planned in empty site', site: 'empty' }],
   }
   createRegistry({ ...config, devices: [...devices, device('retired', 'west', 'e')] }).close()
   registry = createRegistry({ ...config, devices })
@@ -76,6 +78,83 @@ test('counts current registrations across effective sites, including suspended d
   const withoutSites = read({ ...enabled, role: 'viewer', unassigned: '1' })
   assert.equal(withoutSites.unassigned, true)
   assert.deepEqual(withoutSites.items.map(({ id, deviceCount }) => [id, deviceCount]), [[unassigned.id, 0]])
+})
+
+test('presence filters before team pagination and binds cursors to the filter', t => {
+  const { read, audit } = fixture(t)
+  const query = { ...enabled, team: 'ops', site: 'west', role: 'viewer' }
+  const legacy = read(query)
+  const present = { ...query, devicePresence: 'present' }
+  const first = read(present)
+  assert.equal(Object.hasOwn(legacy, 'devicePresence'), false)
+  assert.equal(first.devicePresence, 'present')
+  assert.deepEqual(first.counts, { admin: 0, viewer: 21 })
+  assert.deepEqual(first.items.map(({ id, deviceCount }) => [id, deviceCount]),
+    viewers.slice(0, 20).map(({ id }) => [id, 2]))
+  assert.ok(legacy.nextCursor)
+  assert.ok(first.nextCursor)
+  const last = read({ ...present, cursor: first.nextCursor })
+  assert.deepEqual(last.counts, first.counts)
+  assert.equal(last.devicePresence, 'present')
+  assert.equal(last.nextCursor, null)
+  assert.deepEqual(last.items.map(({ id, deviceCount }) => [id, deviceCount]), [[viewers[20].id, 2]])
+  assert.throws(() => read({ ...present, cursor: legacy.nextCursor }), expired)
+  assert.throws(() => read({ ...query, cursor: first.nextCursor }), expired)
+  assert.throws(() => read({ ...query, devicePresence: 'empty', cursor: first.nextCursor }), expired)
+  const empty = read({ ...query, devicePresence: 'empty' })
+  assert.equal(empty.devicePresence, 'empty')
+  assert.deepEqual(empty.counts, { admin: 0, viewer: 0 })
+  assert.deepEqual(empty.items, [])
+  assert.equal(empty.nextCursor, null)
+  assert.deepEqual(audit(), [20, 20, 1, 0].map(count => [actorHash(admin), count]))
+})
+
+test('presence distinguishes assigned empty sites from unassigned members and includes suspended registrations', t => {
+  const { registry, read } = fixture(t)
+  const empty = { ...enabled, devicePresence: 'empty' }
+  const present = { ...enabled, devicePresence: 'present' }
+  const withoutSites = { role: 'viewer', unassigned: '1' }
+  assert.deepEqual(read(empty).items.map(({ id, siteIds, deviceCount }) => [id, siteIds, deviceCount]), [
+    [emptyScope.id, ['empty'], 0], [unassigned.id, [], 0],
+  ])
+  const selected = read({ ...empty, site: 'empty' })
+  assert.deepEqual(selected.counts, { admin: 1, viewer: 1 })
+  assert.deepEqual(selected.items.map(({ id, deviceCount }) => [id, deviceCount]),
+    [[admin.id, 0], [emptyScope.id, 0]])
+  assert.deepEqual(read({ ...empty, ...withoutSites }).items.map(({ id }) => id), [unassigned.id])
+  const none = read({ ...present, ...withoutSites })
+  assert.deepEqual(none.counts, { admin: 0, viewer: 0 })
+  assert.deepEqual(none.items, [])
+
+  const { revision } = registry.detail(admin, 'pc-east').device.reportControl
+  assert.equal(registry.controlReport(admin, 'pc-east', { action: 'suspend', revision }).suspended, true)
+  const suspended = read({ ...present, site: 'east', member: multi.id, name: 'MULTI' })
+  assert.deepEqual(suspended.items.map(({ id, deviceCount }) => [id, deviceCount]), [[multi.id, 1]])
+})
+
+test('presence rejects unauthorized and invalid queries and fails closed on a missing audit row', t => {
+  const { read, audit, db } = fixture(t)
+  const present = { ...enabled, devicePresence: 'present' }
+  assert.throws(() => read(present, multi), { status: 403, code: 'forbidden' })
+  for (const query of [
+    'devicePresence=present', 'deviceCounts=0&devicePresence=present', 'deviceCounts=1&devicePresence',
+    'deviceCounts=1&devicePresence=other', 'deviceCounts=1&devicePresence=empty&devicePresence=present',
+    { ...present, device: target.device }, { ...present, generation: target.generation }, { ...present, ...target },
+    { ...present, ...target, role: 'viewer', team: 'ops', grant: '12345678-1234-4234-8234-123456789abc' },
+  ]) {
+    assert.throws(() => read(query), invalid, JSON.stringify(query))
+  }
+  assert.deepEqual(audit(), [])
+  const noMatches = { ...present, site: 'empty' }
+  db.exec(`
+    CREATE TRIGGER member_device_audit_fault BEFORE INSERT ON member_scope_read_audit
+    BEGIN SELECT RAISE(IGNORE); END;
+  `)
+  assert.throws(() => read(noMatches), /audit insertion failed/)
+  assert.deepEqual(audit(), [])
+  db.exec('DROP TRIGGER member_device_audit_fault')
+  assert.deepEqual(read(noMatches).items, [])
+  assert.deepEqual(audit(), [[actorHash(admin), 0]])
 })
 
 test('team pagination binds cursors to the option and current counts while legacy reads keep their shape', t => {

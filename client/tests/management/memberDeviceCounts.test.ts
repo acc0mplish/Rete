@@ -89,6 +89,34 @@ test("unassigned viewers must have zero devices even without the unassigned filt
   }
 });
 
+test("member reads validate presence echoes and row counts independently of inventory", async () => {
+  for (const devicePresence of ["empty", "present"] as const) {
+    const filters = { ...withCounts, devicePresence };
+    const deviceCount = devicePresence === "empty" ? 0 : 5;
+    const item = { ...viewer, deviceCount };
+    const data = { ...counted, devicePresence, items: [item] };
+    assert.deepEqual(await read(data, filters), { ok: true, data });
+    assert.deepEqual(await read(data, withCounts), unavailable);
+    assert.deepEqual(await read(counted, filters), unavailable);
+    const opposite = devicePresence === "empty" ? "present" : "empty";
+    assert.deepEqual(await read({ ...data, devicePresence: opposite }, filters), unavailable);
+    assert.deepEqual(await read({ ...data, items: [{ ...item, deviceCount: deviceCount === 0 ? 1 : 0 }] }, filters), unavailable);
+  }
+});
+
+test("member reads reject presence without counts and contradictory unassigned totals", async () => {
+  const withoutCounts = { ...general, devicePresence: "empty" } as const;
+  const echoed = { ...page, ...withoutCounts };
+  assert.deepEqual(await read(echoed, withoutCounts), unavailable);
+  const undefinedPresence = { ...withCounts, devicePresence: undefined } as unknown as typeof withCounts;
+  assert.deepEqual(await read(counted, undefinedPresence), unavailable);
+
+  const filters = { ...withCounts, unassigned: true, devicePresence: "present" } as const;
+  const data = { ...counted, ...filters, counts: { admin: 0, viewer: 0 }, items: [] };
+  assert.deepEqual(await read(data, filters), { ok: true, data });
+  assert.deepEqual(await read({ ...data, counts: { admin: 0, viewer: 1 } }, filters), unavailable);
+});
+
 test("device and share reader requests remain isolated from member totals", async () => {
   const item = { ...viewer, siteIds: [target.siteId] };
   for (const grant of [undefined, "adcdc5f1-2475-4de2-8b68-671c99a586e6"]) {
@@ -97,5 +125,8 @@ test("device and share reader requests remain isolated from member totals", asyn
     assert.deepEqual(await read(data, filters, target), { ok: true, data });
     assert.deepEqual(await read({ ...data, deviceCounts: true }, filters, target), unavailable);
     assert.deepEqual(await read({ ...data, items: [{ ...item, deviceCount: 1 }] }, filters, target), unavailable);
+    assert.deepEqual(await read({ ...data, devicePresence: "present" }, filters, target), unavailable);
+    const presence = { ...filters, deviceCounts: true, devicePresence: "present" } as const;
+    assert.deepEqual(await read(data, presence, target), unavailable);
   }
 });

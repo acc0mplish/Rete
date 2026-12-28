@@ -12,12 +12,13 @@ import "./onboarding.css";
 import "./memberScopes.css";
 
 const ROLE_LABELS: Record<MemberScopeRole, string> = { admin: "조직 관리자", viewer: "기기 조회자" };
+const PRESENCE_LABELS = { empty: "열람 기기 없음", present: "열람 기기 있음" } as const;
 const EMPTY_FILTERS: Filters = { role: null, siteId: null, member: null };
 const PAGE_SIZE = 20;
 const INLINE_SITE_LIMIT = 3;
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
-type Filters = Pick<MemberScopeQuery, "role" | "siteId" | "member" | "team" | "name" | "grant" | "unassigned" | "deviceCounts">;
+type Filters = Pick<MemberScopeQuery, "role" | "siteId" | "member" | "team" | "name" | "grant" | "unassigned" | "deviceCounts" | "devicePresence">;
 type DeviceReaderTarget = { readonly device: string; readonly generation: number; readonly siteId: string };
 
 interface MemberScopesProps {
@@ -42,9 +43,12 @@ export async function readMemberScopes(
   cursors: readonly (string | null)[],
   signal: AbortSignal,
 ): Promise<InventoryResult<MemberScopePage>> {
-  const { name, unassigned, deviceCounts } = filters;
+  const { name, unassigned, deviceCounts, devicePresence } = filters;
   if (name !== undefined && !validMemberName(name)) return UNAVAILABLE;
   if (deviceCounts !== undefined && (deviceCounts !== true || deviceReaders || filters.grant !== undefined)) return UNAVAILABLE;
+  if ((devicePresence !== undefined || Object.hasOwn(filters, "devicePresence")) &&
+      ((devicePresence !== "empty" && devicePresence !== "present") ||
+        deviceCounts !== true || deviceReaders || filters.grant !== undefined)) return UNAVAILABLE;
   if (unassigned !== undefined && (unassigned !== true || deviceReaders ||
       filters.role !== "viewer" || filters.siteId !== null || filters.grant !== undefined)) return UNAVAILABLE;
   const target = deviceReaders?.target;
@@ -59,6 +63,8 @@ export async function readMemberScopes(
 
   const page = result.data;
   if (page.unassigned !== unassigned || page.deviceCounts !== deviceCounts) return UNAVAILABLE;
+  if (page.devicePresence !== devicePresence ||
+      Object.hasOwn(page, "devicePresence") !== (devicePresence !== undefined)) return UNAVAILABLE;
   if (filters.grant !== undefined && page.grant !== filters.grant) return UNAVAILABLE;
   if (page.team !== filters.team || (page.teams !== undefined) !== (filters.team !== undefined)) {
     return UNAVAILABLE;
@@ -75,6 +81,7 @@ export async function readMemberScopes(
       !Number.isSafeInteger(counts.admin) || counts.admin < 0 ||
       (unassigned && counts.admin !== 0) ||
       !Number.isSafeInteger(counts.viewer) || counts.viewer < 0 ||
+      (unassigned && devicePresence === "present" && total !== 0) ||
       !Number.isSafeInteger(total) || (filters.member !== null && counts.admin + counts.viewer > 1) ||
       remaining < 0 || (cursors.length > 1 && remaining === 0) ||
       page.items.length !== Math.min(PAGE_SIZE, remaining)) return UNAVAILABLE;
@@ -94,6 +101,8 @@ export async function readMemberScopes(
     const { deviceCount } = item;
     const wrongDeviceCount = deviceCounts === true
       ? typeof deviceCount !== "number" || !Number.isSafeInteger(deviceCount) || deviceCount < 0 ||
+        (devicePresence === "empty" && deviceCount !== 0) ||
+        (devicePresence === "present" && deviceCount === 0) ||
         (item.role === "viewer" && item.siteIds?.length === 0 && deviceCount !== 0)
       : deviceCount !== undefined;
     return wrongTeam || wrongDeviceCount || item.role !== expectedRole || (filters.member !== null && item.id !== filters.member) ||
@@ -176,7 +185,14 @@ function MemberScopesList({ inventory, session, onAccessError, deviceReaders }: 
   }
 
   function toggleDeviceCounts(checked: boolean) {
-    setDraft(({ deviceCounts: _deviceCounts, ...current }) => checked ? { ...current, deviceCounts: true } : current);
+    setDraft(({ deviceCounts: _deviceCounts, devicePresence: _devicePresence, ...current }) =>
+      checked ? { ...current, deviceCounts: true } : current);
+    setEditing(true);
+  }
+
+  function editDevicePresence(value: string) {
+    setDraft(({ devicePresence: _devicePresence, ...current }) =>
+      value === "empty" || value === "present" ? { ...current, devicePresence: value } : current);
     setEditing(true);
   }
 
@@ -266,6 +282,15 @@ function MemberScopesList({ inventory, session, onAccessError, deviceReaders }: 
               onChange={event => toggleDeviceCounts(event.currentTarget.checked)} />
             열람 기기 수 포함
           </label>
+          {draft.deviceCounts && <label>
+            열람 기기 유무
+            <select data-testid="member-scopes-presence" value={draft.devicePresence ?? ""}
+              onChange={event => editDevicePresence(event.currentTarget.value)}>
+              <option value="">전체</option>
+              <option value="empty">{PRESENCE_LABELS.empty}</option>
+              <option value="present">{PRESENCE_LABELS.present}</option>
+            </select>
+          </label>}
         </div>}
         {teams && <MemberTeamFilter teams={teams} value={draft.team ?? "*"} onChange={team => edit({ team })} />}
         <div className="onboarding-actions">
@@ -294,8 +319,10 @@ function MemberScopesList({ inventory, session, onAccessError, deviceReaders }: 
         <div role="status">
           {editing ? <p>변경한 조건을 적용해 주세요.</p> : page ? <>
             {page.unassigned && <p>적용 조건 · 사업장 미배정 조회자만</p>}
+            {page.devicePresence && <p>적용 조건 · {PRESENCE_LABELS[page.devicePresence]}</p>}
             {page.deviceCounts && <p>집계 범위 · {page.siteId === null ? "각 구성원의 전체 배정 범위" : sites.get(page.siteId)}
               {page.siteId !== null && <> (<bdi>{page.siteId}</bdi>)</>} · 조회 시점의 등록 기기 수이며 접속 권한과 별개입니다.</p>}
+            {page.deviceCounts && <p>사업장이 배정되어 있어도 집계 범위에 등록 기기가 없으면 0대로 표시됩니다.</p>}
             <p>{page.name !== undefined ? (teamMode ? "팀·사업장·내부 ID·표시 이름 조건 기준" : "사업장·내부 ID·표시 이름 조건 기준")
               : teamMode ? "팀·사업장·내부 ID 조건 기준" : "사업장과 내부 ID 조건 기준"} · 관리자 {page.counts.admin}명 · 조회자 {page.counts.viewer}명</p>
             <p>{page.role === null ? "전체 역할" : ROLE_LABELS[page.role]} {matchingCount(page)}명{matchingCount(page) === 0

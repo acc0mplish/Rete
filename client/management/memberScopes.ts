@@ -7,7 +7,7 @@ const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const CURSOR = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/;
 const GRANT = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const ROLES = ["admin", "viewer"] as const;
-const QUERY_FIELDS = new Set<PropertyKey>(["role", "siteId", "member", "cursor", "device", "generation", "team", "name", "grant", "unassigned", "deviceCounts"]);
+const QUERY_FIELDS = new Set<PropertyKey>(["role", "siteId", "member", "cursor", "device", "generation", "team", "name", "grant", "unassigned", "deviceCounts", "devicePresence"]);
 const PAGE_FIELDS = ["scopeRevision", "role", "siteId", "member", "counts", "items", "nextCursor"];
 const DEVICE_PAGE_FIELDS = [...PAGE_FIELDS, "device", "generation"];
 const ITEM_FIELDS = ["id", "label", "role", "siteIds"];
@@ -37,7 +37,7 @@ function validTeamTarget({ team }: MemberScopeQuery): boolean {
 }
 
 function validQuery(query: MemberScopeQuery): boolean {
-  const { role, siteId, member, cursor, device, generation, team, name, grant, unassigned, deviceCounts } = query;
+  const { role, siteId, member, cursor, device, generation, team, name, grant, unassigned, deviceCounts, devicePresence } = query;
   if ((role !== null && !ROLES.includes(role)) || (siteId !== null && !nonblank(siteId)) ||
       (member !== null && !validId(member)) || (cursor !== null && !nonblank(cursor)) ||
       (name !== undefined && !validMemberName(name)) ||
@@ -45,6 +45,8 @@ function validQuery(query: MemberScopeQuery): boolean {
       Reflect.ownKeys(query).some(key => !QUERY_FIELDS.has(key))) return false;
   if ((deviceCounts !== undefined || Object.hasOwn(query, "deviceCounts")) &&
       (deviceCounts !== true || device !== undefined || generation !== undefined || grant !== undefined)) return false;
+  if ((devicePresence !== undefined || Object.hasOwn(query, "devicePresence")) &&
+      (deviceCounts !== true || (devicePresence !== "empty" && devicePresence !== "present"))) return false;
   if (unassigned !== undefined || Object.hasOwn(query, "unassigned")) {
     return unassigned === true && role === "viewer" && siteId === null &&
       device === undefined && query.generation === undefined &&
@@ -58,7 +60,7 @@ function validQuery(query: MemberScopeQuery): boolean {
 
 export function memberScopesPath(query: MemberScopeQuery): string | null {
   if (!validQuery(query)) return null;
-  const { role, siteId, member, cursor, device, generation, team, name, grant, unassigned, deviceCounts } = query;
+  const { role, siteId, member, cursor, device, generation, team, name, grant, unassigned, deviceCounts, devicePresence } = query;
 
   const params = new URLSearchParams();
   if (role !== null) params.set("role", role);
@@ -72,6 +74,7 @@ export function memberScopesPath(query: MemberScopeQuery): string | null {
   if (grant !== undefined) params.set("grant", grant);
   if (unassigned === true) params.set("unassigned", "1");
   if (deviceCounts === true) params.set("deviceCounts", "1");
+  if (devicePresence !== undefined) params.set("devicePresence", devicePresence);
   return params.size ? "/member-scopes?" + params : "/member-scopes";
 }
 
@@ -107,6 +110,7 @@ function validItem(
   const fields = catalog === undefined ? ITEM_FIELDS : TEAM_ITEM_FIELDS;
   if (!exactRecord(value, query.deviceCounts === true ? [...fields, "deviceCount"] : fields)) return false;
   if (query.deviceCounts === true && !validCount(value.deviceCount)) return false;
+  if (query.devicePresence !== undefined && (value.deviceCount === 0) !== (query.devicePresence === "empty")) return false;
   if (catalog !== undefined && !validMembership(value.teamIds, query.team!, catalog)) return false;
   const { id, label, role, siteIds } = value;
   if (!validId(id) || !nonblank(label) || (query.member !== null && id !== query.member) ||
@@ -136,7 +140,7 @@ function validPageSize(total: number, size: number, nextCursor: unknown, cursor:
 
 export function validMemberScopePage(value: unknown, query: MemberScopeQuery): value is MemberScopePage {
   if (!validQuery(query)) return false;
-  const { name, grant, unassigned, deviceCounts } = query;
+  const { name, grant, unassigned, deviceCounts, devicePresence } = query;
   const fields = query.device !== undefined
     ? (query.team !== undefined ? DEVICE_TEAM_PAGE_FIELDS : DEVICE_PAGE_FIELDS)
     : (query.team !== undefined ? TEAM_PAGE_FIELDS : PAGE_FIELDS);
@@ -146,8 +150,10 @@ export function validMemberScopePage(value: unknown, query: MemberScopeQuery): v
     name !== undefined ? [...fields, "name"] : fields;
   if (unassigned === true) expectedFields = [...expectedFields, "unassigned"];
   if (deviceCounts === true) expectedFields = [...expectedFields, "deviceCounts"];
+  if (devicePresence !== undefined) expectedFields = [...expectedFields, "devicePresence"];
   if (!exactRecord(value, expectedFields)) return false;
   if (deviceCounts === true && value.deviceCounts !== true) return false;
+  if (devicePresence !== undefined && value.devicePresence !== devicePresence) return false;
   if (unassigned === true && value.unassigned !== true) return false;
   if (grant !== undefined && value.grant !== grant) return false;
   if (name !== undefined && value.name !== name) return false;
@@ -174,7 +180,8 @@ export function validMemberScopePage(value: unknown, query: MemberScopeQuery): v
         total !== viewer + otherSites + unassigned) return false;
   }
   const total = admin + viewer;
-  if (!Number.isSafeInteger(total) || (query.member !== null && total > 1)) return false;
+  if (!Number.isSafeInteger(total) || (query.member !== null && total > 1) ||
+      (unassigned === true && devicePresence === "present" && total !== 0)) return false;
   const selectedTotal = query.role === null ? total : query.role === "admin" ? admin : viewer;
   if (!validPageSize(selectedTotal, items.length, nextCursor, query.cursor)) return false;
 
