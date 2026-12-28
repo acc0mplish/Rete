@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check PRD-86 against the default synthetic setup.py HTTPS/OIDC fixture."""
+"""Check PRD-86 and PRD-158 against the default synthetic setup.py HTTPS/OIDC fixture."""
 
 import argparse
 import json
@@ -7,9 +7,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from check import API, DEVICES, api, require, sign_in, spki_pin
+from detail_ime import DetailImeFailure, check_detail_ime
+from search_ime import check_search_ime
 
 
 VIEWPORT = {"width": 390, "height": 844}
+IME_VIEWPORT = {"width": 320, "height": 844}
 QUERY_KEYS = (
     "q", "site", "group", "os", "status", "reportMode", "versionState",
     "feature", "featureStatus", "policyReport", "assignmentGap", "cursor",
@@ -32,7 +35,11 @@ def change(page, action, filters):
     ) as pending:
         action()
     require(pending.value.status == 200, f"Filtered list HTTP {pending.value.status}")
-    pending.value.finished()
+    try:
+        payload = pending.value.json()
+    except Exception:
+        raise AssertionError("Could not read filtered list JSON") from None
+    require(isinstance(payload, dict) and isinstance(payload.get("items"), list), "Expected filtered list items")
     page.locator(".rm-list-result").filter(has_not_text="갱신 중").wait_for(state="visible")
 
 
@@ -233,15 +240,22 @@ def main():
                 args=[f"--ignore-certificate-errors-spki-list={pins}"],
             )
             try:
-                stage = "administrator filters and synthetic IME"
+                stage = "PRD-86 administrator filters and synthetic IME"
                 check_admin(browser.new_page(viewport=VIEWPORT), config["origin"], expect)
-                stage = "viewer scope"
+                stage = "PRD-86 viewer scope"
                 check_viewer(browser.new_page(viewport=VIEWPORT), config["origin"], expect)
+                stage = "PRD-158 search IME"
+                check_search_ime(browser.new_page(viewport=IME_VIEWPORT), config["origin"], expect)
+                stage = "PRD-158 detail IME Escape"
+                check_detail_ime(browser.new_page(viewport=IME_VIEWPORT), config["origin"], expect)
             finally:
                 browser.close()
+    except DetailImeFailure as failure:
+        raise SystemExit(f"FAIL active filters during {stage}: {failure}") from None
     except (Error, AssertionError, RuntimeError):
-        raise SystemExit(f"FAIL PRD-86 during {stage}") from None
-    print("PASS PRD-86 active filters, keyboard focus, synthetic IME, viewer limits and 390px")
+        raise SystemExit(f"FAIL active filters during {stage}") from None
+    print("PASS PRD-86 active filters, keyboard focus, synthetic IME, viewer limits at 390px "
+          "and PRD-158 synthetic search IME and detail Escape at 320px")
 
 
 if __name__ == "__main__":

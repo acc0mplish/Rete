@@ -1087,6 +1087,7 @@ function DetailOverlay({ id, detail, assignmentEditor, assignmentReceipt, report
   }, []);
   useEffect(() => {
     const dismiss = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape" && !event.defaultPrevented && !modal.current?.closest("[inert]")) {
         event.preventDefault();
         onClose();
