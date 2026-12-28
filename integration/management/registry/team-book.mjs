@@ -57,6 +57,7 @@ function requireWrite(result, operation) {
 
 export function createTeamBook({
   db, organizationId, startup, memberTeams, scope, transact, findBound, inScope, assignments, allSites,
+  readScopedDevices,
 }) {
   const { catalog, membership } = memberTeams
   const labels = new Map(catalog.map(({ id, label }) => [id, label]))
@@ -137,9 +138,10 @@ export function createTeamBook({
     }))
   }
 
-  function teamBook(member, body) {
+  function teamBook(member, body, includeCoverage = false) {
     const access = scope(member)
-    if (body !== undefined && !access.admin) fail(403, 'forbidden')
+    if (includeCoverage === true && body !== undefined) fail(400, 'invalid-query')
+    if ((body !== undefined || includeCoverage === true) && !access.admin) fail(403, 'forbidden')
     const { page, nextSequence } = transactWithPruning(() => {
       const { active, now, monotonic, asOf } = activeSnapshot()
 
@@ -176,6 +178,19 @@ export function createTeamBook({
         grantId: row.grant_id, teamId: row.team_id, teamLabel: labels.get(row.team_id),
         id: row.id, siteId: row.site_id, generation: row.generation, expiresAt: expiry(row),
       }))
+      let coverage
+      if (includeCoverage === true) {
+        const registered = new Map(readScopedDevices(access.allowed).map(saved => [saved.id, saved]))
+        const shared = new Set()
+        for (const { id, siteId, generation } of items) {
+          const saved = registered.get(id)
+          if (!saved || saved.site !== siteId || saved.generation !== generation) {
+            throw new Error('team book coverage mismatch')
+          }
+          shared.add(id)
+        }
+        coverage = { registered: registered.size, shared: shared.size, unshared: registered.size - shared.size }
+      }
       requireWrite(audit.run(organizationId, actorHash(access.configured), body?.action ?? 'read', asOf,
         changed?.id ?? null, changed?.team_id ?? null, changed?.site_id ?? null, changed?.generation ?? null,
         changed ? expiry(changed) : null, changed?.grant_id ?? null, changed ? null : items.length), 'audit insertion')
@@ -183,6 +198,7 @@ export function createTeamBook({
         page: {
           scopeRevision: access.revision, asOf, revision: access.admin ? revisionFor(rows, ordinal) : null,
           teams: access.admin ? catalog.map(team => ({ ...team })) : [], items,
+          ...(coverage && { coverage }),
         },
         nextSequence: ordinal,
       }

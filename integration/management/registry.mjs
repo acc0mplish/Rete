@@ -417,7 +417,7 @@ export function createRegistry(config) {
     }
     const { teamBook, withShareCounts, withActiveGrant } = createTeamBook({
       db, organizationId: organization.id, startup, memberTeams, scope, transact,
-      findBound, inScope, assignments, allSites: new Set(sites.keys()),
+      findBound, inScope, assignments, allSites: new Set(sites.keys()), readScopedDevices,
     })
 
     return {

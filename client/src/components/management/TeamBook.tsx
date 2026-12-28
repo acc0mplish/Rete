@@ -84,8 +84,10 @@ function TeamBookPanel({ inventory, session, target, onAccessError, onReaderAcce
   const sequence = useRef(0);
   const invalidationOwner = useRef({});
   const invalidationGeneration = useRef(0);
+  const canViewCoverage = target === null && session.principal.role === "admin" &&
+    session.permissions.organization;
 
-  const isReaderSnapshotCurrent = useCallback(() => snapshot !== null &&
+  const isSnapshotCurrent = useCallback(() => snapshot !== null &&
     current.current === snapshot && !document.hidden && performance.now() < snapshot.deadline, [snapshot]);
 
   const invalidateReaderSelection = useCallback(() => {
@@ -94,7 +96,7 @@ function TeamBookPanel({ inventory, session, target, onAccessError, onReaderAcce
   }, [readerSelection]);
 
   function toggleReaders(grantId: string) {
-    if (snapshot === null || !isReaderSnapshotCurrent() || confirmation !== null) return;
+    if (snapshot === null || !isSnapshotCurrent() || confirmation !== null) return;
     setReaderSelection(selected => selected?.grantId === grantId && selected.snapshot === snapshot
       ? null : { snapshot, grantId });
   }
@@ -174,6 +176,7 @@ function TeamBookPanel({ inventory, session, target, onAccessError, onReaderAcce
     try {
       result = await inventory.teamBook(command, {
         scopeRevision: session.scopeRevision, signal: controller.signal, admin: session.principal.role === "admin",
+        ...(command === null && canViewCoverage ? { includeCoverage: true as const } : {}),
       });
     } catch {
       result = null;
@@ -206,6 +209,11 @@ function TeamBookPanel({ inventory, session, target, onAccessError, onReaderAcce
 
   const page = snapshot?.page;
   const rows = page ? teamBookRows(page, session, target) : [];
+  const coverage = canViewCoverage ? page?.coverage : undefined;
+  const showCoverage = coverage && rows.length === page?.items.length && isSnapshotCurrent() &&
+    [coverage.registered, coverage.shared, coverage.unshared].every(count => Number.isSafeInteger(count) && count >= 0) &&
+    coverage.shared === new Set(rows.map(row => row.id)).size &&
+    coverage.registered - coverage.shared === coverage.unshared;
   const filteredShares = page && target !== null ? filterDeviceShares(rows, page.asOf, shareFilter) : null;
   const shareTeam = page?.teams.find(team => team.id === teamId);
   const confirmedTeam = confirmation?.action === "share"
@@ -250,6 +258,11 @@ function TeamBookPanel({ inventory, session, target, onAccessError, onReaderAcce
           {message}
         </p>}
         {!busy && <button type="button" className="rm-assignment-button" onClick={() => void load(null)}>다시 조회</button>}
+        {page && coverage && showCoverage && <p data-testid="team-book-registry">
+          등록 기기 {coverage.registered}대 · 공유 {coverage.shared}대 · 미공유 {coverage.unshared}대
+          <br />
+          조회 시점 기준 검색 전 전체 등록 기기입니다. 팀 공유로 접속 권한이 부여되지 않습니다.
+        </p>}
         {snapshot && target === null &&
           <TeamBookSearch key={snapshot.sequence} rows={rows} asOf={snapshot.page.asOf} />}
         {snapshot && page && target !== null && filteredShares && <>
@@ -290,7 +303,7 @@ function TeamBookPanel({ inventory, session, target, onAccessError, onReaderAcce
                   inventory={inventory} session={session} onAccessError={onReaderAccessError} row={row}
                   open={readersOpen}
                   onToggle={() => toggleReaders(row.grantId)}
-                  isCurrent={isReaderSnapshotCurrent}
+                  isCurrent={isSnapshotCurrent}
                   onInvalid={readersOpen ? invalidateReaderSelection : ignoreReaderInvalidation} />}
                 {canChange && <button type="button" className="rm-assignment-button" data-testid="team-book-revoke"
                   onClick={() => {

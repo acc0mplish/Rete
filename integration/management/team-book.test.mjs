@@ -58,7 +58,8 @@ function fixture(t, memberTeams = teams) {
     time: offset => t.mock.timers.setTime(start + offset),
     me: actor => registry.me(actor),
     read: (actor = admin) => registry.teamBook(actor),
-    write: (body, actor = admin) => registry.teamBook(actor, body),
+    readCoverage: (actor = admin) => registry.teamBook(actor, undefined, true),
+    write: (body, actor = admin, includeCoverage) => registry.teamBook(actor, body, includeCoverage),
     share: (revision, teamId = 'A', id = 'pc-west') => ({
       action: 'share', revision, id, teamId, editVersion: registry.detail(admin, id).device.editVersion,
     }),
@@ -83,6 +84,45 @@ function expectedRead(actor, count) {
     grant_id: null, returned_count: count,
   }
 }
+
+test('coverage is opt-in and restricted to administrator reads', t => {
+  const f = fixture(t)
+  const initial = f.read()
+  assert.equal(Object.hasOwn(initial, 'coverage'), false)
+  assert.equal(Object.hasOwn(f.read(viewer), 'coverage'), false)
+
+  const before = f.audit()
+  assert.throws(() => f.readCoverage({ ...viewer, role: 'admin' }), { status: 403, code: 'forbidden' })
+  assert.throws(() => f.write(f.share(initial.revision), admin, true), { status: 400 })
+  assert.deepEqual(f.audit(), before)
+  assert.deepEqual(f.readCoverage(), {
+    ...initial, coverage: { registered: 2, shared: 0, unshared: 2 },
+  })
+})
+
+test('coverage counts devices across teams and reflects revocation and generation changes', t => {
+  const f = fixture(t)
+  const single = f.write(f.share(f.read().revision))
+  const double = f.write(f.share(single.revision, 'z'))
+  assert.equal(Object.hasOwn(double, 'coverage'), false)
+  assert.deepEqual(f.readCoverage(), {
+    ...double, coverage: { registered: 2, shared: 1, unshared: 1 },
+  })
+  assert.deepEqual(f.audit().at(-1), expectedRead(admin, 2))
+
+  const revoke = page => f.write({ action: 'revoke', revision: page.revision, grantId: page.items[0].grantId })
+  const remaining = revoke(double)
+  assert.deepEqual(f.readCoverage().coverage, { registered: 2, shared: 1, unshared: 1 })
+  const empty = revoke(remaining)
+  assert.deepEqual(f.readCoverage().coverage, { registered: 2, shared: 0, unshared: 2 })
+
+  f.write(f.share(empty.revision))
+  assert.equal(f.inspect.prepare('UPDATE installation SET generation = generation + 1 WHERE id = ?')
+    .run('pc-west').changes, 1)
+  const changed = f.readCoverage()
+  assert.deepEqual(changed.items, [])
+  assert.deepEqual(changed.coverage, { registered: 1, shared: 0, unshared: 1 })
+})
 
 test('shares intersect current team membership and site access, with exact public fields', t => {
   const f = fixture(t)
@@ -310,6 +350,7 @@ test('read, share and revoke fail closed on audit failure and roll back attempte
   const beforeRead = f.audit()
   f.fault('read', "SELECT RAISE(ABORT, 'fixture audit failure')")
   assert.throws(() => f.read(viewer), /fixture audit failure/)
+  assert.throws(() => f.readCoverage(), /fixture audit failure/)
   f.time(hour)
   assert.throws(() => f.read(), /fixture audit failure/)
   assert.deepEqual(f.audit(), beforeRead)

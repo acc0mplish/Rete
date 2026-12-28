@@ -263,8 +263,14 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     if (path === `${API}/team-book` && (req.method === 'GET' || req.method === 'POST')) {
       const write = req.method === 'POST';
       const member = authorizedMember(auth, registry, req, write);
-      if (req.url !== path || (!write && hasBody(req))) return rejectRequest(res, 400, 'invalid-query');
-      if (!write) return json(res, 200, registry.teamBook(member));
+      const coverage = req.headersDistinct['x-rete-team-coverage'];
+      if (req.url !== path || (!write && hasBody(req)) ||
+          (coverage && (write || coverage.length !== 1 || coverage[0] !== '1'))) {
+        return rejectRequest(res, 400, 'invalid-query');
+      }
+      if (!write) return json(res, 200, coverage
+        ? registry.teamBook(member, undefined, true)
+        : registry.teamBook(member));
       const origins = req.headersDistinct.origin;
       if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
       const body = await teamBookBody(req);

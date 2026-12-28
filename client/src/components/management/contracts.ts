@@ -987,6 +987,11 @@ export interface TeamBookPage {
   readonly asOf: string;
   readonly revision: string | null;
   readonly teams: readonly Option[];
+  readonly coverage?: {
+    readonly registered: number;
+    readonly shared: number;
+    readonly unshared: number;
+  };
   readonly items: readonly {
     readonly grantId: string;
     readonly teamId: string;
@@ -1534,6 +1539,7 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;
     readonly admin: boolean;
+    readonly includeCoverage?: true;
   }): Promise<TeamBookResult>;
   getAssetLookup?(id: string, request: {
     readonly scopeRevision: ScopeRevision;

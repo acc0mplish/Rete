@@ -683,6 +683,8 @@ node integration/management/report.mjs "$TEST_DIR/report.json" --watch-once
 
 인증된 브라우저에서 `GET /api/management/team-book`에 현재 `/me`의 `scopeRevision`을 `X-Rete-Scope-Revision` 헤더로 한 번 보낸다. 쿼리와 GET 본문은 생략한다. 응답의 `asOf`와 `expiresAt`은 UTC 밀리초 ISO 시각이다. 관리자에게는 전체 팀과 변경용 `revision`을 반환한다. 조회자의 `teams`는 빈 배열이고 `revision`은 `null`이다.
 
+조직 관리자는 `GET /api/management/team-book` 요청에 `X-Rete-Team-Coverage: 1` 헤더를 한 번 추가해 팀 주소록 공유 현황을 조회할 수 있다. 응답 최상위의 `coverage`는 주소록 필터를 적용하기 전, 관리자가 조회할 수 있는 전체 레지스트리 범위에서 동일한 스냅샷을 기준으로 등록 기기 수(`registered`), 공유 기기 수(`shared`), 미공유 기기 수(`unshared`)를 중복 없이 집계한다. 보고가 중지돼도 등록 상태를 유지하는 기기는 포함하며, 등록 예정이거나 퇴역한 기기와 세대가 일치하지 않는 기기는 제외한다. 여러 팀에 공유한 기기도 `shared`에 한 번만 집계한다. 이 통계는 주소록에 기기가 표시되는 범위만 나타내며 연결 권한을 부여하지 않는다. 미공유 기기 목록은 제공하지 않는다.
+
 관리자는 같은 URL에 동일 Origin과 같은 scope 헤더를 사용해 JSON 본문(최대 4096바이트)을 POST한다. 공유는 `{action:"share",revision,id,editVersion,teamId}`, 회수는 `{action:"revoke",revision,grantId}`를 보낸다. 공유의 `editVersion`은 현재 기기 상세에서 가져온다. 성공 응답은 갱신된 전체 주소록이다. 팀과 기기 조합마다 활성 공유 하나, 전체 최대 100개를 허용한다. `409 stale-team-book`이 반환되면 목록과 기기 상세를 새로 조회하고, 대상이 맞는지 확인한 뒤 변경을 명시적으로 다시 요청한다.
 
 서버는 조회·공유·회수를 `team_book_audit`에 기록한다. 조회 감사에는 반환 건수가 남는다. 감사 저장에 실패한 요청은 `503 unavailable`로 종료되고 공유·회수 변경은 롤백된다.

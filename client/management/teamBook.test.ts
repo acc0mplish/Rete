@@ -42,6 +42,7 @@ test("team book sends scoped GET and exact POST and checks command results", asy
     const headers = new Headers(options.headers);
     assert.equal(headers.get("Accept"), "application/json");
     assert.equal(headers.get("X-Rete-Scope-Revision"), request.scopeRevision);
+    assert.equal(headers.get("X-Rete-Team-Coverage"), null);
     assert.equal(headers.get("Content-Type"), command ? "application/json" : null);
     assert.equal(options.body, command ? JSON.stringify(command) : undefined);
     if (command) assert.equal(options.referrerPolicy, "strict-origin");
@@ -53,6 +54,59 @@ test("team book sends scoped GET and exact POST and checks command results", asy
   assert.deepEqual(await teamBook(revoke, request), { ok: true, data: payload });
   payload = { ...page, revision: previous };
   assert.deepEqual(await teamBook(share, request), unavailable);
+});
+
+test("team book requests registry coverage only on administrator reads", async t => {
+  const covered = { ...page, coverage: { registered: 3, shared: 1, unshared: 2 } };
+  const coverageRequest = { ...request, includeCoverage: true } as const;
+  let payload: typeof page = covered;
+  const fetch = t.mock.method(globalThis, "fetch", async (_path: string, _init: RequestInit) => Response.json(payload));
+
+  assert.deepEqual(await teamBook(null, coverageRequest), { ok: true, data: covered });
+  const [, options] = fetch.mock.calls[0].arguments;
+  assert.equal(options.method, "GET");
+  assert.equal(new Headers(options.headers).get("X-Rete-Team-Coverage"), "1");
+
+  payload = page;
+  assert.deepEqual(await teamBook(null, coverageRequest), { ok: true, data: page });
+  assert.deepEqual(await teamBook(null, { ...coverageRequest, admin: false }), forbidden);
+  for (const command of [share, revoke]) {
+    assert.deepEqual(await teamBook(command, coverageRequest),
+      { ok: false, error: { status: 400, code: "invalid-query" } });
+  }
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("team book rejects unsolicited or inconsistent registry coverage", async t => {
+  const coverage = { registered: 3, shared: 1, unshared: 2 };
+  const covered = { ...page, coverage };
+  const coverageRequest = { ...request, includeCoverage: true } as const;
+  let payload: unknown = covered;
+  t.mock.method(globalThis, "fetch", async () => Response.json(payload));
+
+  assert.deepEqual(await teamBook(null, request), unavailable);
+  assert.deepEqual(await teamBook(share, request), unavailable);
+  payload = { ...covered, teams: [], revision: null };
+  assert.deepEqual(await teamBook(null, { ...request, admin: false }), unavailable);
+
+  for (const invalid of [
+    null, [], { registered: 3, shared: 1 }, { ...coverage, extra: 0 },
+    { ...coverage, registered: "3" }, { ...coverage, registered: 3.5 },
+    { registered: 0, shared: 1, unshared: -1 },
+    { registered: 2 ** 53, shared: 1, unshared: Number.MAX_SAFE_INTEGER },
+    { ...coverage, unshared: 1 },
+    { registered: 3, shared: 2, unshared: 1 },
+    { registered: 3, shared: 0, unshared: 3 },
+  ]) {
+    payload = { ...page, coverage: invalid };
+    assert.deepEqual(await teamBook(null, coverageRequest), unavailable, JSON.stringify(invalid));
+  }
+
+  payload = { ...covered, items: [row, { ...other, id: "pc2" }] };
+  assert.deepEqual(await teamBook(null, coverageRequest), unavailable);
+  const empty = { ...page, items: [], coverage: { registered: 0, shared: 0, unshared: 0 } };
+  payload = empty;
+  assert.deepEqual(await teamBook(null, coverageRequest), { ok: true, data: empty });
 });
 
 test("team book validates exact fields, scope, role, ordering, consistency and expiration", async t => {
