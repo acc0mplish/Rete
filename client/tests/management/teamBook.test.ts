@@ -59,7 +59,7 @@ function render(overrides: Partial<ComponentProps<typeof view.TeamBook>> = {}) {
 test("eligible list and admin detail render a collapsed, idle toggle in SSR", () => {
   for (const html of [render(), render({ session: viewer }), render({ id, detail })]) {
     assert.match(html, /data-testid="team-book-toggle"[^>]*aria-expanded="false"/);
-    assert.doesNotMatch(html, /team-book-(team|share|row|revoke|confirm)/);
+    assert.doesNotMatch(html, /team-book-(search|summary|team|share|row|revoke|confirm)/);
   }
 });
 
@@ -102,4 +102,13 @@ test("earliest expiry is anchored to request start, including time spent waiting
   assert.equal(view.teamBookDeadline({ ...page, items: [later, row] }, startedAt), 60_123);
   assert.equal(view.teamBookDeadline({ ...page, items: [] }, startedAt), Infinity);
   assert.equal(view.teamBookDeadline({ ...page, items: [{ ...row, expiresAt: asOf }] }, startedAt), startedAt);
+});
+
+test("a row excluded from search results still expires the full snapshot", () => {
+  const visible = { ...row, id: "visible-device", expiresAt: "2026-12-28T00:05:00.000Z" };
+  const hidden = { ...row, id: "hidden-device" };
+  const snapshot = { ...page, items: [visible, hidden] };
+  const rows = view.teamBookRows(snapshot, viewer, null);
+  assert.deepEqual(rows.filter(item => item.id.includes("visible")), [visible]);
+  assert.equal(view.teamBookDeadline(snapshot, 123), 60_123);
 });

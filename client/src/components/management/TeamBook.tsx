@@ -4,10 +4,11 @@ import type {
   TeamBookCommand, TeamBookPage, TeamBookResult,
 } from "./contracts.ts";
 import { deviceReaderTarget } from "./MemberScopes.tsx";
+import { TeamBookSearch } from "./TeamBookSearch.tsx";
 import "./teamBook.css";
 
 type Target = NonNullable<ReturnType<typeof deviceReaderTarget>> & { editVersion: string };
-type Snapshot = { page: TeamBookPage; deadline: number };
+type Snapshot = { page: TeamBookPage; deadline: number; sequence: number };
 type Confirmation = { action: "share"; teamId: string } | { action: "revoke"; grantId: string };
 
 const formatExpiry = new Intl.DateTimeFormat("ko-KR", {
@@ -64,6 +65,7 @@ function TeamBookPanel({ inventory, session, target, onAccessError }: Pick<Props
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const request = useRef<AbortController | null>(null);
   const current = useRef<Snapshot | null>(null);
+  const sequence = useRef(0);
 
   function clearSnapshot() {
     current.current = null;
@@ -142,7 +144,7 @@ function TeamBookPanel({ inventory, session, target, onAccessError }: Pick<Props
         expire();
         return;
       }
-      const next = { page: result.data, deadline };
+      const next = { page: result.data, deadline, sequence: ++sequence.current };
       current.current = next;
       setSnapshot(next);
     } else if (result && !result.ok && (result.error.status === 401 || result.error.status === 403)) {
@@ -197,7 +199,9 @@ function TeamBookPanel({ inventory, session, target, onAccessError }: Pick<Props
         {busy && <p role="status">팀 주소록을 확인하는 중입니다.</p>}
         {message && <p role="alert">{message}</p>}
         {!busy && <button type="button" className="rm-assignment-button" onClick={() => void load(null)}>다시 조회</button>}
-        {page && <>
+        {snapshot && target === null &&
+          <TeamBookSearch key={snapshot.sequence} rows={rows} asOf={snapshot.page.asOf} />}
+        {page && target !== null && <>
           {canChange && <div className="rete-team-book-actions">
             <label htmlFor={sectionId + "-team"}>공유할 팀</label>
             <select id={sectionId + "-team"} data-testid="team-book-team" value={teamId}
