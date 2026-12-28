@@ -30,7 +30,7 @@ function child(executable, args, input) {
     const proc = execFile(executable, args, {
       env, encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL', maxBuffer: 256 * 1024,
     }, (error, stdout, stderr) => {
-      resolve({ ok: !error && !inputFailed, stdout, stderr });
+      resolve({ ok: !error && !inputFailed, code: error?.code ?? 0, stdout, stderr });
     });
     proc.stdin.on('error', () => { inputFailed = true; });
     proc.stdin.end(input);
@@ -140,14 +140,39 @@ async function acceptance(root) {
     assign([...ids, 'pc2'], group); // pc2 shares the label across sites. pc1 has no group.
 
     stage = 'CLI first page';
-    const first = await child(process.execPath, [cli, '--origin', origin.origin, '--ca', config.tls.deviceCa], `${original}\n`);
-    inspect(first.stdout);
-    inspect(first.stderr);
-    requireCheck(first.ok && first.stderr === '');
-    const cursor = getPage(200, JSON.parse(first.stdout), ids.slice(0, 20), 21, true);
+    async function runCli(...flags) {
+      const result = await child(process.execPath,
+        [cli, '--origin', origin.origin, '--ca', config.tls.deviceCa, ...flags], `${original}\n`);
+      inspect(result.stdout);
+      inspect(result.stderr);
+      return result;
+    }
+    async function cliPage(flags, expectedIds, total, more) {
+      const result = await runCli(...flags);
+      requireCheck(result.ok && result.stderr === '');
+      return getPage(200, JSON.parse(result.stdout), expectedIds, total, more);
+    }
+    const cursor = await cliPage([], ids.slice(0, 20), 21, true);
     stage = 'HTTPS continuation';
     const query = '?cursor=' + encodeURIComponent(cursor);
     getPage(...await exchange(original, query), ids.slice(20), 21, false);
+
+    stage = 'CLI report status pagination and empty results';
+    const never = ['--report-status', 'never'];
+    const filteredCursor = await cliPage(never, ids.slice(0, 20), 21, true);
+    await cliPage([...never, '--cursor', filteredCursor], ids.slice(20), 21, false);
+    await cliPage(['--report-status', 'reported'], [], 0, false);
+
+    stage = 'CLI report status cursor scope';
+    for (const flags of [
+      ['--cursor', filteredCursor, '--report-status', 'reported'],
+      ['--cursor', filteredCursor],
+      ['--cursor', cursor, ...never],
+    ]) {
+      const result = await runCli(...flags);
+      requireCheck(result.code === 1 && result.stdout === '' &&
+        result.stderr === 'inventory-request-failed\n');
+    }
 
     stage = 'scope and method boundaries';
     for (const id of ['pc1', 'pc2']) {
@@ -180,7 +205,10 @@ async function acceptance(root) {
     try {
       const rows = db.prepare('SELECT * FROM service_inventory_audit ORDER BY rowid').all();
       const expected = [
-        ['ok', 20], ['ok', 1], ['ok', 0], ['ok', 0], ['ok', 1],
+        ['ok', 20], ['ok', 1],
+        ['ok', 20], ['ok', 1], ['ok', 0],
+        ['cursor-expired', 0], ['cursor-expired', 0], ['cursor-expired', 0],
+        ['ok', 0], ['ok', 0], ['ok', 1],
         ['invalid-query', 0], ['cursor-expired', 0], ['ok', 0], ['ok', 20],
         ['denied', 0, true], ['cursor-expired', 0], ['ok', 20], ['denied', 0],
       ];

@@ -7,7 +7,8 @@ const permission = 'inventory:read'
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
 const versionStates = new Set(['below', 'met', 'unknown', 'unconfigured'])
-const queryKeys = new Set(['device', 'cursor', 'versionState', 'feature', 'featureStatus'])
+const reportStatuses = new Set(['suspended', 'never', 'reported'])
+const queryKeys = new Set(['device', 'cursor', 'versionState', 'feature', 'featureStatus', 'reportStatus'])
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 export function reconcileServiceInventory(db) {
@@ -37,12 +38,19 @@ function parseQuery(params) {
   const versionState = params.get('versionState')
   const feature = params.get('feature')
   const featureStatus = params.get('featureStatus')
+  const reportStatus = params.get('reportStatus')
   if (device !== null && !isDeviceId(device)) fail(400, 'invalid-query')
   if (versionState !== null && !versionStates.has(versionState)) fail(400, 'invalid-query')
+  if (reportStatus !== null && !reportStatuses.has(reportStatus)) fail(400, 'invalid-query')
   if ((feature === null) !== (featureStatus === null) || !validFeatureQuery(feature, featureStatus)) {
     fail(400, 'invalid-query')
   }
-  return { device, versionState, feature, featureStatus, cursor: params.get('cursor') }
+  return { device, versionState, feature, featureStatus, reportStatus, cursor: params.get('cursor') }
+}
+
+function reportStatusOf(row) {
+  if (row.reportSuspended) return 'suspended'
+  return row.lastReportAt === null ? 'never' : 'reported'
 }
 
 function project(saved, targets) {
@@ -104,7 +112,7 @@ export function createServiceInventory({ db, readers = [], organizationId, sites
   }
 
   function read(reader, params, now) {
-    const { device, versionState, feature, featureStatus, cursor } = parseQuery(params)
+    const { device, versionState, feature, featureStatus, reportStatus, cursor } = parseQuery(params)
     const matching = rows(reader.siteId, device)
       .filter(saved => digest([reader.siteId, saved.group_label]) === reader.groupId)
     let projected = matching.map(saved => project(saved, targets))
@@ -119,13 +127,15 @@ export function createServiceInventory({ db, readers = [], organizationId, sites
     const snapshot = [reader, device, versionState, projected, matching.map(saved =>
       [saved.binding, saved.sequence, saved.report_control_revision])]
     if (feature !== null) snapshot.push(feature, featureStatus)
+    if (reportStatus !== null) snapshot.push(reportStatus)
     const binding = digest(snapshot)
     const { issuedAt, offset } = cursor === null
       ? { issuedAt: now, offset: 0 }
       : readCursor(cursor, binding, now)
     const end = offset + pageSize
     const filtered = projected.filter(row => (versionState === null || row.versionState === versionState) &&
-      (featureStatus === null || row.featureReport.status === featureStatus))
+      (featureStatus === null || row.featureReport.status === featureStatus) &&
+      (reportStatus === null || reportStatusOf(row) === reportStatus))
     const items = filtered.slice(offset, end)
     let nextCursor = null
     if (end < filtered.length) {

@@ -15,9 +15,9 @@ const principal = {
   permission: 'inventory:read', expiresAt: '2099-01-01T00:00:00.000Z',
 }
 
-function fixture(t) {
+function fixture(t, groupSize = 21) {
   const directory = mkdtempSync(join(tmpdir(), 'rete-service-inventory-'))
-  const devices = [...Array.from({ length: 21 }, (_, index) => `pc-${String(index).padStart(2, '0')}`),
+  const devices = [...Array.from({ length: groupSize }, (_, index) => `pc-${String(index).padStart(2, '0')}`),
     'ungrouped', 'other-site'].map((id, index) => ({
     id, name: 'Synthetic', generation: 1, site: id === 'other-site' ? 'site-b' : 'site-a',
     fingerprint: (index + 1).toString(16).padStart(64, '0'),
@@ -42,7 +42,7 @@ function fixture(t) {
     targets: ids.map(id => ({ id, editVersion: registry.detail(admin, id).device.editVersion })),
     changes: { group: label },
   })
-  assign(devices.slice(0, 21).map(({ id }) => id), group)
+  assign(devices.slice(0, groupSize).map(({ id }) => id), group)
   assign(['other-site'], group)
   db = new DatabaseSync(settings.db)
   return {
@@ -325,4 +325,116 @@ test('inventory intersects feature, group, device and version before paginating 
   f.db.exec(`CREATE TRIGGER ignore_feature_inventory_audit BEFORE INSERT ON service_inventory_audit
     BEGIN SELECT RAISE(IGNORE); END`)
   assert.throws(() => list(featureQuery), { message: 'service inventory audit insertion failed' })
+})
+
+test('report status classifies active group bindings and intersects inventory filters', t => {
+  const f = fixture(t)
+  const report = ({ fingerprint, id, generation }) => f.registry.report(fingerprint, {
+    id, generation, sequence: 1, os: 'linux', version: '1.9.0',
+    features: { profile: 'full', modules: { terminal: 'available' } },
+  })
+  f.reopen([featureReader])
+  f.assign(['ungrouped'], 'Other group')
+  for (const index of [0, 2, 3, 21, 22]) report(f.devices[index])
+  f.db.prepare('UPDATE installation SET active = 0 WHERE id = ?').run('pc-03')
+  for (const id of ['pc-00', 'pc-01']) {
+    const { revision } = f.registry.detail(admin, id).device.reportControl
+    f.registry.controlReport(admin, id, { action: 'suspend', revision })
+  }
+
+  const list = params => f.list(params, featureReader)
+  const empty = { total: 0, items: [], nextCursor: null }
+  const suspended = list({ reportStatus: 'suspended' })
+  assert.deepEqual(suspended, { total: 2, items: list().items.slice(0, 2), nextCursor: null })
+  assert.deepEqual(suspended.items.map(row => [row.id, row.reportSuspended, row.lastReportAt !== null]), [
+    ['pc-00', true, true], ['pc-01', true, false],
+  ])
+  const reported = list({ reportStatus: 'reported' })
+  assert.deepEqual(reported, { total: 1, items: list({ device: 'pc-02' }).items, nextCursor: null })
+  assert.equal(reported.items[0].reportSuspended, false)
+  assert.ok(reported.items[0].lastReportAt)
+  const never = list({ reportStatus: 'never' })
+  assert.equal(never.total, 17)
+  assert.deepEqual(never.items.map(row => [row.id, row.reportSuspended, row.lastReportAt]),
+    f.devices.slice(4, 21).map(({ id }) => [id, false, null]))
+  assert.equal(never.nextCursor, null)
+
+  const intersection = { ...featureQuery, device: 'pc-00', versionState: 'below', reportStatus: 'suspended' }
+  assert.deepEqual(list(intersection), {
+    total: 1, items: [{ ...suspended.items[0], featureReport: { id: 'terminal', status: 'available' } }],
+    nextCursor: null,
+  })
+  for (const changes of [
+    { device: 'pc-02' }, { versionState: 'met' }, { featureStatus: 'unknown' }, { reportStatus: 'reported' },
+  ]) {
+    assert.deepEqual(list({ ...intersection, ...changes }), empty)
+  }
+  for (const device of ['pc-03', 'ungrouped', 'other-site']) {
+    assert.deepEqual(list({ device, reportStatus: 'reported' }), empty)
+  }
+  assert.throws(() => f.list(intersection, principal), { status: 403, code: 'denied' })
+})
+
+test('report status paginates filtered results and binds the cursor to the full scoped snapshot', t => {
+  const f = fixture(t, 22)
+  const { fingerprint, id, generation } = f.devices[0]
+  const report = sequence => f.registry.report(fingerprint, { id, generation, sequence, os: 'linux', version: '2.0.0' })
+  report(1)
+  const query = { reportStatus: 'never' }
+  const first = f.list(query)
+  assert.equal(first.total, 21)
+  assert.deepEqual(first.items.map(row => row.id), f.devices.slice(1, 21).map(device => device.id))
+  const cursor = first.nextCursor
+  assert.ok(cursor)
+  const last = f.list({ ...query, cursor })
+  assert.equal(last.total, 21)
+  assert.deepEqual(last.items.map(row => row.id), ['pc-21'])
+  assert.equal(last.nextCursor, null)
+  assert.deepEqual(f.list({ reportStatus: 'suspended' }), { total: 0, items: [], nextCursor: null })
+
+  const expired = { status: 400, code: 'cursor-expired' }
+  assert.throws(() => f.list({ cursor }), expired)
+  assert.throws(() => f.list({ cursor, reportStatus: 'reported' }), expired)
+  const unfiltered = f.list()
+  assert.equal(unfiltered.total, 22)
+  assert.ok(unfiltered.nextCursor)
+  assert.throws(() => f.list({ ...query, cursor: unfiltered.nextCursor }), expired)
+  assert.throws(() => f.list({ ...query, cursor }, f.other), expired)
+  report(2)
+  assert.throws(() => f.list({ ...query, cursor }), expired)
+  assert.deepEqual(f.db.prepare('SELECT result, returned_count FROM service_inventory_audit ORDER BY rowid')
+    .all().map(row => [row.result, row.returned_count]), [
+    ['ok', 20], ['ok', 1], ['ok', 0], ['cursor-expired', 0], ['cursor-expired', 0],
+    ['ok', 20], ['cursor-expired', 0], ['cursor-expired', 0], ['cursor-expired', 0],
+  ])
+})
+
+test('report status audits invalid and unauthorized queries and fails closed on audit write failure', t => {
+  const f = fixture(t)
+  const query = { reportStatus: 'never' }
+  const invalid = ['reportStatus=', 'reportStatus=Never', 'reportStatus=unknown', 'reportStatus=never&reportStatus=never']
+  const unauthorized = { ...principal, permission: 'policy:read' }
+  assert.throws(() => f.list(query, unauthorized), { status: 403, code: 'denied' })
+  for (const params of invalid) {
+    assert.throws(() => f.list(params), { status: 400, code: 'invalid-query' })
+  }
+  const audit = () => f.db.prepare(`
+    SELECT service_id, organization_id, site_id, group_id, action, result, returned_count
+    FROM service_inventory_audit ORDER BY rowid
+  `).all().map(row => Object.values(row))
+  const expected = [
+    [null, null, null, null, 'inventory:read', 'denied', 0],
+    ...invalid.map(() => [principal.id, principal.organizationId, principal.siteId, principal.groupId,
+      'inventory:read', 'invalid-query', 0]),
+  ]
+  assert.deepEqual(audit(), expected)
+
+  f.db.exec(`CREATE TRIGGER ignore_report_status_inventory_audit BEFORE INSERT ON service_inventory_audit
+    BEGIN SELECT RAISE(IGNORE); END`)
+  const failure = { message: 'service inventory audit insertion failed' }
+  assert.throws(() => f.list(query), failure)
+  assert.throws(() => f.list({ reportStatus: 'suspended' }), failure)
+  assert.throws(() => f.list(invalid[0]), failure)
+  assert.throws(() => f.list(query, unauthorized), failure)
+  assert.deepEqual(audit(), expected)
 })

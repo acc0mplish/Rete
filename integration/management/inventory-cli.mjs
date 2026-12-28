@@ -10,10 +10,12 @@ import { compareVersions } from './registry/versions.mjs'
 const hostname = 'console.localhost'
 const origin = `https://${hostname}:9443`
 const options = new Set(['--origin', '--ca', '--device', '--cursor'])
+const reportStatuses = ['suspended', 'never', 'reported']
 const inventoryFilters = new Map([
   ['--version-state', ['versionState', ['below', 'met', 'unknown', 'unconfigured']]],
   ['--feature', ['feature', value => validFeatureQuery(value, null)]],
   ['--feature-status', ['featureStatus', featureStatuses]],
+  ['--report-status', ['reportStatus', reportStatuses]],
 ])
 const pageFields = ['total', 'items', 'nextCursor']
 const rowFields = ['id', 'generation', 'os', 'version', 'lastReportAt',
@@ -163,12 +165,21 @@ export async function readServicePage(response, cursor, single, validItems) {
   return page
 }
 
-export async function readPage(response, device, cursor, versionState, feature, featureStatus) {
-  if (!validFeaturePair(feature, featureStatus)) throw new Error('invalid-response')
+function rowReportStatus(row) {
+  if (row.reportSuspended) return 'suspended'
+  return row.lastReportAt === null ? 'never' : 'reported'
+}
+
+export async function readPage(response, device, cursor, versionState, feature, featureStatus, reportStatus) {
+  if (!validFeaturePair(feature, featureStatus) ||
+      (reportStatus !== undefined && !reportStatuses.includes(reportStatus))) {
+    throw new Error('invalid-response')
+  }
   return readServicePage(response, cursor, device !== undefined, items =>
     items.every((row, index) => validRow(row, feature, featureStatus) &&
       (device === undefined || row.id === device) &&
       (versionState === undefined || row.versionState === versionState) &&
+      (reportStatus === undefined || rowReportStatus(row) === reportStatus) &&
       (index === 0 || items[index - 1].id < row.id)))
 }
 
@@ -224,7 +235,7 @@ export async function runServiceCli(parse, readResponse, requestError) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await runServiceCli(parseArgs,
-    (response, { device, cursor, versionState, feature, featureStatus }) =>
-      readPage(response, device, cursor, versionState, feature, featureStatus),
+    (response, { device, cursor, versionState, feature, featureStatus, reportStatus }) =>
+      readPage(response, device, cursor, versionState, feature, featureStatus, reportStatus),
     'inventory-request-failed')
 }
