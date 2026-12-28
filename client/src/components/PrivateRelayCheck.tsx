@@ -1,18 +1,22 @@
 import { useId, useLayoutEffect, useState } from "react";
+import type { Problem } from "../lib/api";
 import { moduleText, type ModuleLang } from "../lib/module-i18n";
 import { overlayPathFrom, overlayPaths, relayAddressKind, relayPort, symptomFrom, symptoms, type OverlayPath, type Symptom } from "../lib/private-relay";
+import { lastRelayFailure } from "../lib/relay-diagnostics";
 import "./privateRelayCheck.css";
 
-export function PrivateRelayCheck({ address, lang, web }: {
+export function PrivateRelayCheck({ address, lang, web, problem }: {
   address: string;
   lang: ModuleLang;
   web: boolean;
+  problem?: Problem | null;
 }) {
   const symptomId = useId();
   const overlayId = useId();
   const [symptom, setSymptom] = useState<Symptom>("unknown");
   const [overlayPath, setOverlayPath] = useState<OverlayPath>("unknown");
   const port = relayPort(address);
+  const observed = port === null ? null : lastRelayFailure(problem);
   const addressKind = relayAddressKind(address);
   const literalDns = symptom === "dns" && (addressKind === "ipv4" || addressKind === "ipv6");
 
@@ -37,6 +41,7 @@ export function PrivateRelayCheck({ address, lang, web }: {
           <p>{moduleText("privateRelay.port", lang)} {port}</p>
           {addressKind !== null && <p>{moduleText(`privateRelay.address.${addressKind}`, lang)}</p>}
           <p>{moduleText("privateRelay.paths", lang)}</p>
+          {observed !== null && <p role="status">{moduleText(`privateRelay.observed.${observed}`, lang)}</p>}
           <label htmlFor={symptomId}>{moduleText("privateRelay.symptom", lang)}</label>
           <select id={symptomId} value={symptom} onChange={(event) => {
             setSymptom(symptomFrom(event.currentTarget.value));

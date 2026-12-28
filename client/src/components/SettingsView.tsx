@@ -898,7 +898,7 @@ function ServerPage() {
                 {!pinned && <span className="badge warn" title={t("server.unpinnedHint")}>{t("server.unpinned")}</span>}
                 {r.problem && <span className="block field-error">{problemText(r.problem)} · {t(r.status.state === "connecting" ? "server.retrying" : "server.retryLater")}</span>}
                 <RelayDiagnostics problem={r.problem} lang={lang} web={web} />
-                {web && <PrivateRelayCheck address={r.server} lang={lang} web={web} />}
+                <PrivateRelayCheck address={r.server} lang={lang} web={web} problem={status === "connected" ? null : r.problem} />
                 {api.serverSettings && inUse && <span className="block">{t("server.inUse")}</span>}
               </>}>
               {r.link && <span className={`status-pill ${tone} ${r.status.state === "connecting" ? "trying" : ""}`}>

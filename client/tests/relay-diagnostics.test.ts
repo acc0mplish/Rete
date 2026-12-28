@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { relayDiagnosis, relayDraftHint } from "../src/lib/relay-diagnostics.ts";
+import { lastRelayFailure, relayDiagnosis, relayDraftHint } from "../src/lib/relay-diagnostics.ts";
 
 test("classifies current relay connection error prefixes only at the start", () => {
   const cases = [
@@ -15,6 +15,10 @@ test("classifies current relay connection error prefixes only at the start", () 
     assert.equal(relayDiagnosis({ kind: "serverUnreachable", detail: `outer error: ${detail}` }), "unknown", detail);
     assert.equal(relayDiagnosis({ kind: "serverLost", detail }), "unknown", detail);
     assert.equal(relayDiagnosis({ kind: "failed", detail }), null, detail);
+    assert.equal(lastRelayFailure({ kind: "serverUnreachable", detail }), expected, detail);
+    assert.equal(lastRelayFailure({ kind: "serverUnreachable", detail: `outer error: ${detail}` }), null, detail);
+    assert.equal(lastRelayFailure({ kind: "serverLost", detail }), null, detail);
+    assert.equal(lastRelayFailure({ kind: "failed", detail }), null, detail);
   }
 });
 
@@ -29,6 +33,20 @@ test("handles typed relay errors and excludes session timeouts", () => {
   assert.equal(relayDiagnosis({ kind: "serverTimeout" }), null);
   assert.equal(relayDiagnosis(null), null);
   assert.equal(relayDiagnosis(undefined), null);
+});
+
+test("last relay failure excludes unknown details and unrelated problems", () => {
+  assert.equal(lastRelayFailure({ kind: "certMismatch" }), "trust");
+  assert.equal(lastRelayFailure({ kind: "incompatible", server: 2, client: 1 }), "version");
+  assert.equal(lastRelayFailure({ kind: "serverTimeout" }), null);
+  assert.equal(lastRelayFailure(null), null);
+  assert.equal(lastRelayFailure(undefined), null);
+
+  for (const detail of ["", "중계 QUIC 연결을 확인하지 못했습니다.", null, undefined, 42, {}]) {
+    const problem = { kind: "serverUnreachable", detail: detail as string } as const;
+    assert.equal(relayDiagnosis(problem), "unknown");
+    assert.equal(lastRelayFailure(problem), null);
+  }
 });
 
 test("draft hint prioritizes the scheme marker and requires a valid address for numeric port 443", () => {

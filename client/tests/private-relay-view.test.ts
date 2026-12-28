@@ -5,6 +5,7 @@ import react from "@vitejs/plugin-react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type * as View from "../src/components/PrivateRelayCheck.tsx";
+import type { Problem } from "../src/lib/api.ts";
 import { moduleText, type ModuleLang, type ModuleMsgKey } from "../src/lib/module-i18n.ts";
 import { createTestServer } from "./vite-test-cache.ts";
 
@@ -33,8 +34,8 @@ function copy(key: ModuleMsgKey, lang: ModuleLang): string {
   return renderToStaticMarkup(message);
 }
 
-function renderCheck(address: string, lang: ModuleLang, web: boolean) {
-  const html = renderToStaticMarkup(createElement(view.PrivateRelayCheck, { address, lang, web }));
+function renderCheck(address: string, lang: ModuleLang, web: boolean, problem?: Problem | null) {
+  const html = renderToStaticMarkup(createElement(view.PrivateRelayCheck, { address, lang, web, problem }));
   const details = html.match(/^<details\b([^>]*)>\s*<summary\b[^>]*>(.*?)<\/summary>(.*?)<\/details>$/s);
   assert.ok(details, "Expected native details with summary first");
   const [, attributes, summary, body] = details;
@@ -102,9 +103,57 @@ const invalidAddresses = [
   { address: "", hidden: [] },
 ];
 
+const privateDetail = "w6-account@w6-error.invalid:9443";
+const observedFailures = {
+  dns: { kind: "serverUnreachable", detail: `중계 DNS 조회 실패 (${privateDetail})` },
+  udp: { kind: "serverUnreachable", detail: `중계 UDP/QUIC 연결 시간 초과 (${privateDetail})` },
+  trust: { kind: "serverUnreachable", detail: `중계 인증서를 확인할 수 없습니다 (${privateDetail})` },
+  version: { kind: "incompatible", server: 987654, client: 876543 },
+  response: { kind: "serverUnreachable", detail: `중계 QUIC 연결 후 Rete 응답 시간 초과. ${privateDetail}` },
+} satisfies Record<string, Problem>;
+const observedKinds = ["dns", "udp", "trust", "version", "response"] as const;
+const statusParagraph = /<p\b[^>]*\srole="status"[^>]*>(.*?)<\/p>/gs;
+
 for (const lang of ["en", "ko"] as const) {
   for (const web of [true, false]) {
     const context = web ? "web" : "desktop";
+
+    test(`private relay shows localized last failures with independent manual defaults in ${lang} on ${context}`, () => {
+      const messages = observedKinds.map((kind) => copy(`privateRelay.observed.${kind}`, lang));
+      assert.equal(new Set(messages).size, observedKinds.length);
+      for (const { address, host } of validAddresses) {
+        for (const [index, kind] of observedKinds.entries()) {
+          const { html, body } = renderCheck(address, lang, web, observedFailures[kind]);
+          const statuses = [...body.matchAll(statusParagraph)];
+          assert.deepEqual(statuses.map(([, message]) => message), [messages[index]]);
+          const pathsIndex = body.indexOf(copy("privateRelay.paths", lang));
+          assert.ok(pathsIndex >= 0 && pathsIndex < statuses[0].index!);
+          assert.ok(statuses[0].index! < body.indexOf("<label"));
+          const selects = [...body.matchAll(/<select\b[^>]*>(.*?)<\/select>/gs)];
+          assert.deepEqual(selects.map(([, options]) =>
+            readOptions(options).filter(({ selected }) => selected).map(({ value }) => value)
+          ), [["unknown"], ["unknown"]]);
+          for (const fragment of [host, "w6-account", "w6-error.invalid", "9443", "987654", "876543"]) {
+            assert.ok(!html.includes(fragment), `Rendered private relay data: ${fragment}`);
+          }
+        }
+      }
+    });
+
+    test(`private relay hides missing or unknown failures and failures on invalid addresses in ${lang} on ${context}`, () => {
+      for (const { address } of validAddresses) {
+        for (const problem of [null, { kind: "serverUnreachable", detail: privateDetail }] as const) {
+          const { html } = renderCheck(address, lang, web, problem);
+          assert.doesNotMatch(html, statusParagraph);
+          assert.doesNotMatch(html, /w6-account|w6-error\.invalid/);
+        }
+      }
+      for (const { address } of invalidAddresses) {
+        const { body } = renderCheck(address, lang, web, observedFailures.dns);
+        assert.doesNotMatch(body, statusParagraph);
+        assert.equal(body.replace(/<[^>]+>/g, "").trim(), copy("privateRelay.invalid", lang));
+      }
+    });
 
     test(`private relay renders ${lang} ${context} guidance and defaults to unknown`, () => {
       for (const { address, host, port, kind } of validAddresses) {

@@ -13,6 +13,7 @@ export function relayDiagnosis(
       return "unknown";
     case "serverUnreachable": {
       const { detail } = problem;
+      if (typeof detail !== "string") return "unknown";
       if (detail.startsWith("중계 DNS 조회 실패 (")) return "dns";
       if (detail.startsWith("중계 UDP/QUIC 연결 시간 초과 (")) return "udp";
       if (
@@ -25,6 +26,11 @@ export function relayDiagnosis(
     default:
       return null;
   }
+}
+
+export function lastRelayFailure(problem: Problem | null | undefined) {
+  const diagnosis = relayDiagnosis(problem);
+  return diagnosis === "unknown" ? null : diagnosis;
 }
 
 export function relayDraftHint(address: string): "scheme" | "port443" | null {
