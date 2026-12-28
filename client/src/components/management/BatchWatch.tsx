@@ -13,6 +13,8 @@ import { BatchBuildRow, BatchBuildSummary } from "./BatchBuilds.tsx";
 import { BatchVersionRow, BatchVersionSummary } from "./BatchVersions.tsx";
 import { BatchFollowUpRow, BatchFollowUpSummary, CurrentStatusFilter } from "./BatchFollowUp.tsx";
 import { followUpCounts, type StatusFilter } from "./followUpStatus.ts";
+import { ReceiptTimingFilter, timingLabels } from "./BatchReceiptTiming.tsx";
+import { receiptTiming, receiptTimingCounts, type ReceiptTiming } from "./batchReceiptTiming.ts";
 import { RecheckBar, RecheckChoice } from "./BatchRecheck.tsx";
 import { RetryLinks, type RetryLinkDirection } from "./RetryLinks.tsx";
 import { RetryNotice } from "./RetryNotice.tsx";
@@ -407,6 +409,12 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
   const [statusSelection, setStatusSelection] = useState<{ page: BatchWatchPage; value: StatusFilter } | null>(null);
   if (statusSelection && statusSelection.page !== page) setStatusSelection(null);
   const currentStatus = statusSelection?.page === page ? statusSelection.value : "all";
+  const [timingSelection, setTimingSelection] = useState<{
+    page: BatchWatchPage;
+    value: ReceiptTiming | "all";
+  } | null>(null);
+  if (timingSelection && timingSelection.page !== page) setTimingSelection(null);
+  const currentTiming = timingSelection?.page === page ? timingSelection.value : "all";
   const kind = currentAttemptFilter?.kind ?? "all";
   const generation = currentAttemptFilter?.generation ?? null;
   function changeFilter(next: WatchFilters) {
@@ -424,6 +432,14 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
   for (const { state } of page.items) counts.set(state, (counts.get(state) ?? 0) + 1);
   const followUp = page.asOf ? page.followUp : undefined;
   const followUpByDevice = new Map(followUp?.map(row => [row.id, row]));
+  const timingCounts = followUp ? receiptTimingCounts(page) : null;
+  const timingByDevice = new Map<DeviceId, ReceiptTiming>();
+  if (timingCounts && page.asOf) {
+    for (const item of page.items) {
+      const row = followUpByDevice.get(item.id);
+      if (row) timingByDevice.set(item.id, receiptTiming(item, row, page.asOf));
+    }
+  }
   const builds = followUp ? page.builds : undefined;
   const versions = followUp ? page.versions : undefined;
   const selection = followUp && !builds && !versions ? recheck : undefined;
@@ -433,8 +449,10 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
   const triagedItems = filterWatchItems(
     page.items, filters.state, filters.query, filters.attentionOnly, followUpByDevice, manual,
   );
-  const matchingItems = currentStatus === "all" ? triagedItems :
-    triagedItems.filter(item => followUpByDevice.get(item.id)?.status === currentStatus);
+  const matchingItems = triagedItems.filter(item =>
+    (currentStatus === "all" || followUpByDevice.get(item.id)?.status === currentStatus) &&
+    (currentTiming === "all" || timingByDevice.get(item.id) === currentTiming)
+  );
   const items = evidence ? matchingItems.filter(item =>
     (kind === "all" || evidence.get(item.id) === kind) && (generation === null || item.generation === generation)
   ) : matchingItems;
@@ -464,6 +482,10 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
       setStatusSelection({ page, value });
       changeFilter(filters);
     }} />}
+    {timingCounts && <ReceiptTimingFilter counts={timingCounts} value={currentTiming} onChange={value => {
+      setTimingSelection({ page, value });
+      changeFilter(filters);
+    }} />}
     <label>기기 ID 또는 개별 확인 작업 ID
       <input type="search" data-testid="batch-watch-search" value={filters.query}
         autoComplete="off" autoCapitalize="off" spellCheck={false}
@@ -488,6 +510,7 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
     <button type="button" data-testid="batch-watch-clear" onClick={() => {
       setAttemptFilter(null);
       setStatusSelection(null);
+      setTimingSelection(null);
       changeFilter(emptyFilters);
     }}>필터 초기화</button>
     <p role="status">
@@ -502,6 +525,7 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
         const build = buildsByDevice.get(item.id);
         const version = versionsByDevice.get(item.id);
         const rowEvidence = evidence?.get(item.id);
+        const timing = timingByDevice.get(item.id);
         return <li key={item.id} data-testid="batch-watch-row">
           {selection && canRecheck(item, followUpRow) && <RecheckChoice id={item.id}
             checked={selection.ids.includes(item.id)} onToggle={() => selection.onToggle(item.id)} />}
@@ -520,6 +544,9 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
               : followUpRow?.status === "outage" ? "재확인 전에 사업장 수집 경로를 점검하세요."
               : watchAdvice(item.state)}</dd>
             <dt>종료 시각</dt><dd>{item.finishedAt === null ? "—" : watchTime(item.finishedAt)}</dd>
+            {timing !== undefined && <>
+              <dt>미완료 종료 시각 대조</dt><dd data-testid="batch-timing-row">{timingLabels[timing]}</dd>
+            </>}
             <dt>수신 순번</dt><dd>{item.sequence ?? "—"}</dd>
           </dl>
           {page.asOf && page.attempts && <BatchAttemptRow asOf={page.asOf} row={attemptsByDevice.get(item.id)} />}

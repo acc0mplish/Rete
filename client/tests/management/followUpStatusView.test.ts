@@ -106,9 +106,65 @@ test("batch results distinguish a site collection outage from an individual miss
   assert.doesNotMatch(advice(never), /사업장.*수집/);
 });
 
+const timingOptions = [
+  ["later", "종료 후 수신"],
+  ["earlier", "종료 시점 또는 이전 수신"],
+  ["missing", "수신 기록 없음"],
+  ["held", "대조 보류"],
+  ["other", "대상 아님"],
+] as const;
+
+function assertTimingOptions(html: string, count: number) {
+  const select = html.match(/<select\b[^>]*data-testid="batch-timing-filter"[^>]*>(.*?)<\/select>/)?.[1];
+  assert.ok(select, "receipt timing select is visible");
+  assert.equal([...select.matchAll(/<option\b/g)].length, timingOptions.length + 1);
+  assert.match(select, new RegExp(`<option value="all" selected="">전체[^<0-9]*${count * timingOptions.length}대[^<]*</option>`));
+  for (const [value, label] of timingOptions) {
+    assert.match(select, new RegExp(`<option value="${value}">${label}[^<0-9]*${count}대[^<]*</option>`));
+  }
+}
+
+test("batch results display receipt timing independently of the original outcome", () => {
+  const html = render({
+    ...selected,
+    items: [
+      ...ordinary.items,
+      { id: "later-device", generation: 1, state: "cancelled", watchId: null, finishedAt: startedAt, sequence: null },
+      { id: "earlier-device", generation: 1, state: "interrupted", watchId: null, finishedAt: asOf, sequence: null },
+    ],
+    followUp: [
+      ...followUp,
+      { id: "later-device", status: "normal", lastReportAt: asOf, lastSequence: 1 },
+      { id: "earlier-device", status: "normal", lastReportAt: asOf, lastSequence: 2 },
+    ],
+  });
+
+  assertTimingOptions(html, 1);
+  assert.match(html, /결과 5대 \/ 전체 5대/);
+  const rows = [...html.matchAll(/<li\b[^>]*data-testid="batch-watch-row"[^>]*>(.*?)<\/li>/g)]
+    .map(([, row]) => row);
+  const expectedRows = [
+    ["normal-device", "수신 확인", "대상 아님"],
+    ["outage-device", "만료됨", "대조 보류"],
+    ["never-device", "만료됨", "수신 기록 없음"],
+    ["later-device", "취소됨", "종료 후 수신"],
+    ["earlier-device", "중단됨", "종료 시점 또는 이전 수신"],
+  ];
+  assert.equal(rows.length, expectedRows.length);
+  for (const [index, [id, original, timing]] of expectedRows.entries()) {
+    assert.match(rows[index], new RegExp(`<code>${id}</code>.*원작업 상태</dt><dd>${original}</dd>`));
+    assert.match(rows[index], new RegExp(`미완료 종료 시각 대조</dt><dd[^>]*data-testid="batch-timing-row"[^>]*>${timing}</dd>`));
+  }
+  const guidance = html.replace(/<[^>]*>/g, " ");
+  assert.match(guidance, /만료[^.!?]*중단[^.!?]*취소/);
+  assert.match(guidance, /수집 장애[^.!?]*보고 정지[^.!?]*보류/);
+  assert.match(guidance, /성공[^.!?]*복구[^.!?]*(?:아닙니다|않습니다|없습니다)/);
+});
+
 test("an empty follow-up page shows zero devices in every option", () => {
   const html = render({ ...selected, items: [], followUp: [] });
   assertStatusOptions(html, "all", true);
+  assertTimingOptions(html, 0);
   assert.match(html, /결과 0대 \/ 전체 0대/);
 });
 
@@ -118,6 +174,7 @@ test("legacy responses without follow-up omit current status controls and advice
     assert.match(html, /data-testid="batch-watch-summary"/);
     assert.match(html, /data-testid="batch-watch-row"/);
     assert.doesNotMatch(html, /batch-current-(status|advice)|batch-follow-up-(summary|row)|role="alert"/);
+    assert.doesNotMatch(html, /batch-timing-(filter|row)|미완료 종료 시각 대조/);
   }
 });
 
@@ -130,5 +187,6 @@ test("contradictory follow-up evidence displays a warning and suppresses batch r
     const html = render(page);
     assert.match(html, /role="alert"[^>]*>[^<]+/);
     assert.doesNotMatch(html, /batch-current-(status|advice)|batch-watch-(summary|row)|batch-follow-up-(summary|row)/);
+    assert.doesNotMatch(html, /batch-timing-(filter|row)/);
   }
 });
