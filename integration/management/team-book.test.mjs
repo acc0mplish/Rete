@@ -69,8 +69,8 @@ function fixture(t, memberTeams = teams) {
              generation, expires_at, grant_id, returned_count
       FROM team_book_audit ORDER BY rowid
     `).all().map(row => ({ ...row })),
-    fault(action, statement) {
-      inspect.exec(`CREATE TRIGGER fixture_audit_fault BEFORE INSERT ON team_book_audit
+    fault(action, statement, timing = 'BEFORE') {
+      inspect.exec(`CREATE TRIGGER fixture_audit_fault ${timing} INSERT ON team_book_audit
         WHEN NEW.action = '${action}' BEGIN ${statement}; END`)
     },
     clearFault: () => inspect.exec('DROP TRIGGER fixture_audit_fault'),
@@ -361,3 +361,48 @@ test('read, share and revoke fail closed on audit failure and roll back attempte
   assert.notEqual(expired.revision, shared.revision)
   assert.throws(() => f.write(revoke), stale)
 })
+
+const auditFaults = {
+  deleted: 'DELETE FROM team_book_audit WHERE rowid = NEW.rowid',
+  changed: "UPDATE team_book_audit SET actor_hash = 'changed' WHERE rowid = NEW.rowid",
+  additional: `INSERT INTO team_book_audit (rowid, organization_id, actor_hash, action, recorded_at)
+    VALUES (-1, NEW.organization_id, NEW.actor_hash, NEW.action, NEW.recorded_at)`,
+}
+
+for (const [fault, statement] of Object.entries(auditFaults)) {
+  test(`team book rolls back when the audit row is ${fault}`, t => {
+    const f = fixture(t)
+    const initial = f.read()
+    const share = f.share(initial.revision)
+
+    function rejectAudited(action, ...requests) {
+      const before = f.audit()
+      f.fault(action, statement, 'AFTER')
+      for (const request of requests) {
+        assert.throws(request, /team book audit insertion failed/)
+        assert.deepEqual(f.audit(), before)
+      }
+      f.clearFault()
+    }
+
+    rejectAudited('share', () => f.write(share))
+    assert.deepEqual(f.read(), initial)
+    assert.deepEqual(f.read(viewer).items, [])
+
+    const shared = f.write(share)
+    assert.equal(shared.items.length, 1)
+    const revoke = { action: 'revoke', revision: shared.revision, grantId: shared.items[0].grantId }
+
+    rejectAudited('read', () => f.read(viewer), () => f.readCoverage())
+    assert.deepEqual(f.read(viewer).items, shared.items)
+    assert.deepEqual(f.readCoverage(), {
+      ...shared, coverage: { registered: 2, shared: 1, unshared: 1 },
+    })
+
+    rejectAudited('revoke', () => f.write(revoke))
+    assert.deepEqual(f.read(), shared)
+    assert.deepEqual(f.read(viewer).items, shared.items)
+    assert.deepEqual(f.write(revoke).items, [])
+    assert.deepEqual(f.read(viewer).items, [])
+  })
+}

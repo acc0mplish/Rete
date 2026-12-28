@@ -310,6 +310,41 @@ test('access audit failure rolls back trigger writes and a retry records exactly
   assert.equal(f.access().length, 1)
 })
 
+const accessFaults = [
+  ['deletes the new access', 'DELETE FROM team_book_audit_access WHERE rowid = NEW.rowid'],
+  ['changes the new access', 'UPDATE team_book_audit_access SET returned_count = 0 WHERE rowid = NEW.rowid'],
+  ['changes existing history', "DELETE FROM team_book_audit WHERE action = 'revoke'"],
+]
+
+for (const [name, statement] of accessFaults) {
+  test(`rolls back and allows a retry when an access trigger ${name}`, t => {
+    const f = fixture(t)
+    const grant = f.share()
+    f.time(1)
+    f.revoke(grant.grantId)
+    const expected = page(f, [event(grant, 'revoke', 1), event(grant, 'share', 0)])
+    assert.deepEqual(f.query(), expected)
+    const accesses = f.access()
+    const history = f.inspect.prepare('SELECT rowid, * FROM team_book_audit ORDER BY rowid')
+    const before = history.all()
+
+    f.time(2)
+    f.inspect.exec(`
+      CREATE TRIGGER fixture_access_failure AFTER INSERT ON team_book_audit_access
+      BEGIN ${statement}; END;
+    `)
+    assert.throws(() => f.query(), unavailable)
+    assert.deepEqual(f.access(), accesses)
+    assert.deepEqual(history.all(), before)
+
+    f.inspect.exec('DROP TRIGGER fixture_access_failure')
+    assert.deepEqual(f.query(), expected)
+    assert.deepEqual(f.access(), [...accesses, {
+      organization_id: 'org', actor_hash: actorHash(admin), recorded_at: iso(2), returned_count: 2,
+    }])
+  })
+}
+
 const pairFaults = [
   ['missing original share', 'revoke', ["DELETE FROM team_book_audit WHERE action = 'share' AND grant_id = ?"]],
   ['duplicate share', 'revoke', ["INSERT INTO team_book_audit SELECT * FROM team_book_audit WHERE action = 'share' AND grant_id = ?"]],

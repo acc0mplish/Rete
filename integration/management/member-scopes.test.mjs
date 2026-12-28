@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createRegistry } from './registry.mjs'
 import { actorHash } from './registry/receipts.mjs'
+import { rejectMemberAuditCommit } from './tests/member-audit-fk.mjs'
 
 const time = '2026-01-01T00:00:00.000Z'
 const site = ' 서울 + 연구 & 개발 '
@@ -27,14 +28,21 @@ function fixture(t, overrides = {}) {
     sites: ['a', site].map(id => ({ id, label: '동명 사업장' })),
     ...overrides,
   }
-  const registry = createRegistry(config)
+  let registry = createRegistry(config)
   const db = new DatabaseSync(config.db)
   t.after(() => {
     db.close()
     registry.close()
     rmSync(dir, { force: true, recursive: true })
   })
-  return { registry, db }
+  return {
+    registry, db,
+    reopen(members) {
+      registry.close()
+      registry = createRegistry({ ...config, members })
+      return registry
+    },
+  }
 }
 
 const read = (registry, query = {}, actor = admin) => registry.memberScopes(actor, new URLSearchParams(query))
@@ -165,17 +173,11 @@ test('member scope audit is strict and atomic for empty reads, INSERT failures a
     assert.deepEqual(read(registry, missing).items, [])
     assert.deepEqual(auditRows(db), [...before, firstAudit])
   }
-  db.exec(`
-    CREATE TABLE fixture_parent (id INTEGER PRIMARY KEY);
-    CREATE TABLE fixture_child (parent INTEGER REFERENCES fixture_parent(id) DEFERRABLE INITIALLY DEFERRED);
-    CREATE TRIGGER audit_fault AFTER INSERT ON member_scope_read_audit
-    BEGIN INSERT INTO fixture_child VALUES (1); END;
-  `)
+  const restoreAuditCommit = rejectMemberAuditCommit(db)
   assert.throws(() => read(registry), /FOREIGN KEY constraint failed/)
   assert.throws(() => read(registry, device), /FOREIGN KEY constraint failed/)
   assert.deepEqual(auditRows(db), [firstAudit, firstAudit, firstAudit])
-  assert.equal(db.prepare('SELECT count(*) AS total FROM fixture_child').get().total, 0)
-  db.exec('DROP TRIGGER audit_fault')
+  restoreAuditCommit()
   assert.equal(read(registry, {}, otherAdmin).items.length, 4)
   assert.deepEqual(auditRows(db), [firstAudit, firstAudit, firstAudit, {
     ...firstAudit, actor_hash: actorHash(otherAdmin), returned_count: 4,
@@ -196,4 +198,43 @@ test('member scope device selector requires an exact ID, site, and canonical saf
   assert.throws(() => read(registry, { site: 'a', device: 'pc1', generation: Number.MAX_SAFE_INTEGER }),
     { status: 404, code: 'not-found' })
   assert.deepEqual(auditRows(db), [])
+})
+
+test('member scopes roll back audit deletion, mutation and extra rows before a successful retry', t => {
+  const { registry, db } = fixture(t)
+  for (const query of [{}, { site: 'a', device: 'pc1', generation: 1 }]) {
+    const expected = read(registry, query)
+    for (const action of [
+      'DELETE FROM member_scope_read_audit WHERE rowid = NEW.rowid',
+      "UPDATE member_scope_read_audit SET actor_hash = 'changed' WHERE rowid = NEW.rowid",
+      `INSERT INTO member_scope_read_audit (rowid, organization_id, actor_hash, recorded_at, returned_count)
+       VALUES (-1, NEW.organization_id, NEW.actor_hash, NEW.recorded_at, NEW.returned_count)`,
+    ]) {
+      const before = auditRows(db)
+      db.exec(`CREATE TRIGGER audit_fault AFTER INSERT ON member_scope_read_audit BEGIN ${action}; END`)
+      assert.throws(() => read(registry, query), /audit insertion failed/)
+      assert.deepEqual(auditRows(db), before)
+      db.exec('DROP TRIGGER audit_fault')
+      assert.deepEqual(read(registry, query), expected)
+      assert.deepEqual(auditRows(db).slice(0, -1), before)
+      assert.equal(auditRows(db).length, before.length + 1)
+    }
+  }
+})
+
+test('member scopes deny the old administrator identity after demotion or removal', t => {
+  const { registry, db, reopen } = fixture(t)
+  assert.ok(read(registry).items.length)
+  const before = auditRows(db)
+  const remaining = [viewer, unassigned, otherAdmin]
+  for (const [members, error] of [
+    [[...remaining, { ...admin, role: 'viewer' }], forbidden],
+    [remaining, { status: 403, code: 'no-membership' }],
+  ]) {
+    const reopened = reopen(members)
+    assert.throws(() => read(reopened), error)
+    assert.throws(() => read(reopened, { site: 'a', device: 'pc1', generation: 1 }), error)
+    assert.throws(() => read(reopened, { deviceCounts: '1' }), error)
+    assert.deepEqual(auditRows(db), before)
+  }
 })

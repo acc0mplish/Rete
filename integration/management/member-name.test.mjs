@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createRegistry } from './registry.mjs'
+import { rejectMemberAuditCommit } from './tests/member-audit-fk.mjs'
 
 const name = '한글 Ops.+'
 const member = (id, label, sites = ['west'], role = 'viewer', subject = id) =>
@@ -157,17 +158,11 @@ test('member name audit omits the search term and rolls back a failed commit', t
   `)
   assert.throws(() => read(query), /audit insertion failed/)
   assert.deepEqual(audit(), before)
-  db.exec(`
-    DROP TRIGGER reject_name_audit;
-    CREATE TABLE fixture_parent (id INTEGER PRIMARY KEY);
-    CREATE TABLE fixture_child (parent INTEGER REFERENCES fixture_parent(id) DEFERRABLE INITIALLY DEFERRED);
-    CREATE TRIGGER reject_name_audit AFTER INSERT ON member_scope_read_audit
-    BEGIN INSERT INTO fixture_child VALUES (1); END;
-  `)
+  db.exec('DROP TRIGGER reject_name_audit')
+  const restoreAuditCommit = rejectMemberAuditCommit(db)
   assert.throws(() => read(query), /FOREIGN KEY constraint failed/)
   assert.deepEqual(audit(), before)
-  assert.deepEqual(db.prepare('SELECT * FROM fixture_child').all(), [])
-  db.exec('DROP TRIGGER reject_name_audit')
+  restoreAuditCommit()
   assert.equal(read(query).name, query.name)
   assert.deepEqual(audit().map(row => row.returned_count), [0, 0])
 })

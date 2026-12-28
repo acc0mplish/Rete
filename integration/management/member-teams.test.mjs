@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createRegistry } from './registry.mjs'
 import { validateConfig } from './server/config.mjs'
+import { rejectMemberAuditCommit } from './tests/member-audit-fk.mjs'
 
 const issuer = 'https://localhost:9445'
 const admin = { issuer, subject: 'admin', id: 'admin', label: '관리자', role: 'admin', sites: [] }
@@ -180,21 +181,19 @@ function checkAuditFailure(t, target) {
   const first = read(registry, query)
   const next = { ...query, cursor: first.nextCursor }
   assert.ok(next.cursor)
-  db.exec(`
-    CREATE TABLE team_fixture_parent (id INTEGER PRIMARY KEY);
-    CREATE TABLE team_fixture_child (parent INTEGER REFERENCES team_fixture_parent(id) DEFERRABLE INITIALLY DEFERRED);
-  `)
-  for (const [timing, action, error] of [
-    ['BEFORE', "SELECT RAISE(ABORT, 'fixture audit failure')", /fixture audit failure/],
-    ['BEFORE', 'SELECT RAISE(IGNORE)', /audit insertion failed/],
-    ['AFTER', 'INSERT INTO team_fixture_child VALUES (1)', /FOREIGN KEY constraint failed/],
+  for (const [action, error] of [
+    ["SELECT RAISE(ABORT, 'fixture audit failure')", /fixture audit failure/],
+    ['SELECT RAISE(IGNORE)', /audit insertion failed/],
   ]) {
-    db.exec(`CREATE TRIGGER team_audit_fault ${timing} INSERT ON member_scope_read_audit BEGIN ${action}; END`)
+    db.exec(`CREATE TRIGGER team_audit_fault BEFORE INSERT ON member_scope_read_audit BEGIN ${action}; END`)
     assert.throws(() => read(registry, next), error)
     assert.deepEqual(audit(), [20])
     db.exec('DROP TRIGGER team_audit_fault')
   }
-  assert.equal(db.prepare('SELECT count(*) AS count FROM team_fixture_child').get().count, 0)
+  const restoreAuditCommit = rejectMemberAuditCommit(db)
+  assert.throws(() => read(registry, next), /FOREIGN KEY constraint failed/)
+  assert.deepEqual(audit(), [20])
+  restoreAuditCommit()
   assert.equal(read(registry, next).items.length, 1)
   assert.deepEqual(read(registry, { ...target, team: '123' }).items, [])
   assert.deepEqual(audit(), [20, 1, 0])

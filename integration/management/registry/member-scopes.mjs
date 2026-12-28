@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { validId } from '../server/config.mjs'
+import { prepareAccessAudit } from './access-audit.mjs'
 import { actorHash, isOperationId } from './receipts.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
@@ -72,10 +73,7 @@ export function createMemberScopes({
 }) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
-  const audit = db.prepare(`
-    INSERT INTO member_scope_read_audit (organization_id, actor_hash, recorded_at, returned_count)
-    VALUES (?, ?, ?, ?)
-  `)
+  const audit = prepareAccessAudit(db, 'member_scope_read_audit')
   const scopes = [...members.keys()].sort().map(id => {
     const { configured, admin, allowed } = scope(members.get(id))
     return { id, label: configured.label, role: configured.role, siteIds: admin ? null : [...allowed].sort() }
@@ -171,8 +169,9 @@ export function createMemberScopes({
         const payload = Buffer.from(JSON.stringify([binding, previous?.issuedAt ?? now, end])).toString('base64url')
         nextCursor = `${payload}.${sign(payload).toString('base64url')}`
       }
-      const result = audit.run(organizationId, actor, new Date(now).toISOString(), items.length)
-      if (result.changes !== 1) throw new Error('member scope audit insertion failed')
+      if (!audit.write(organizationId, actor, new Date(now).toISOString(), items.length)) {
+        throw new Error('member scope audit insertion failed')
+      }
       return {
         scopeRevision: access.revision, role, siteId, member, counts, items, nextCursor,
         ...(saved ? { device, generation } : {}),

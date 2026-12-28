@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { prepareAccessAudit } from './access-audit.mjs'
 import { actorHash, isOperationId } from './receipts.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
@@ -68,11 +69,7 @@ export function createTeamBook({
       binding, edit_version, expires_at_ms, monotonic_deadline, clock_epoch)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
-  const audit = db.prepare(`
-    INSERT INTO team_book_audit (organization_id, actor_hash, action, recorded_at, id,
-      team_id, site_id, generation, expires_at, grant_id, returned_count)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `)
+  const audit = prepareAccessAudit(db, 'team_book_audit')
   let sequence = 0n
   let lastWall = -Infinity
   let clockEpoch = 0
@@ -191,9 +188,11 @@ export function createTeamBook({
         }
         coverage = { registered: registered.size, shared: shared.size, unshared: registered.size - shared.size }
       }
-      requireWrite(audit.run(organizationId, actorHash(access.configured), body?.action ?? 'read', asOf,
+      if (!audit.write(organizationId, actorHash(access.configured), body?.action ?? 'read', asOf,
         changed?.id ?? null, changed?.team_id ?? null, changed?.site_id ?? null, changed?.generation ?? null,
-        changed ? expiry(changed) : null, changed?.grant_id ?? null, changed ? null : items.length), 'audit insertion')
+        changed ? expiry(changed) : null, changed?.grant_id ?? null, changed ? null : items.length)) {
+        throw new Error('team book audit insertion failed')
+      }
       return {
         page: {
           scopeRevision: access.revision, asOf, revision: access.admin ? revisionFor(rows, ordinal) : null,

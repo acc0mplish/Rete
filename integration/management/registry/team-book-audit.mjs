@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { prepareAccessAudit } from './access-audit.mjs'
 import { actorHash, isOperationId } from './receipts.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
@@ -91,10 +92,7 @@ export function createTeamBookAudit({ db, organizationId, scope, transact }) {
     WHERE organization_id = ? AND grant_id = ? AND ${changesOnly}
     ORDER BY rowid LIMIT 3
   `)
-  const audit = db.prepare(`
-    INSERT INTO team_book_audit_access (organization_id, actor_hash, recorded_at, returned_count)
-    VALUES (?, ?, ?, ?)
-  `)
+  const audit = prepareAccessAudit(db, 'team_book_audit_access')
 
   function readCursor(cursor, now) {
     if (cursor.length > 512 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(cursor)) expired()
@@ -142,7 +140,7 @@ export function createTeamBookAudit({ db, organizationId, scope, transact }) {
         const payload = Buffer.from(JSON.stringify([snapshot, previous?.issuedAt ?? now, end])).toString('base64url')
         nextCursor = `${payload}.${sign(payload).toString('base64url')}`
       }
-      if (audit.run(organizationId, actor, new Date(now).toISOString(), items.length).changes !== 1) corrupt()
+      if (!audit.write(organizationId, actor, new Date(now).toISOString(), items.length)) corrupt()
       return {
         scopeRevision: revision, device, team, action, total, items, nextCursor,
         ...(generation === null ? {} : { generation }),

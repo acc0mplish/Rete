@@ -142,3 +142,27 @@ test('rejects unauthorized or incompatible requests and returns counts only afte
   assert.deepEqual(read({ ...enabled, member: 'unknown' }).items, [])
   assert.deepEqual(audit(), [[actorHash(admin), 0]])
 })
+
+test('device count reads roll back audit deletion, mutation and extra rows before a successful retry', t => {
+  const { read, db } = fixture(t)
+  const audit = () => db.prepare('SELECT rowid, * FROM member_scope_read_audit ORDER BY rowid').all()
+  const query = { ...enabled, member: multi.id }
+  const expected = read(query)
+  for (const action of [
+    'DELETE FROM member_scope_read_audit WHERE rowid = NEW.rowid',
+    'UPDATE member_scope_read_audit SET returned_count = 0 WHERE rowid = NEW.rowid',
+    `INSERT INTO member_scope_read_audit (rowid, organization_id, actor_hash, recorded_at, returned_count)
+     VALUES (-1, NEW.organization_id, NEW.actor_hash, NEW.recorded_at, NEW.returned_count)`,
+  ]) {
+    const before = audit()
+    db.exec(`CREATE TRIGGER member_device_audit_fault AFTER INSERT ON member_scope_read_audit BEGIN ${action}; END`)
+    assert.throws(() => read(query), /audit insertion failed/)
+    assert.deepEqual(audit(), before)
+    db.exec('DROP TRIGGER member_device_audit_fault')
+    assert.deepEqual(read(query), expected)
+    const after = audit()
+    assert.equal(after.length, before.length + 1)
+    assert.deepEqual(after.slice(0, -1), before)
+    assert.equal(after.at(-1).returned_count, expected.items.length)
+  }
+})
