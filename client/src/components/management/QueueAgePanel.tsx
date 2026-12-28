@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import type { Option, SiteReviewQueueItem } from "./contracts.ts";
 import type { QueueAge } from "./queueAge.ts";
+import { queueAgeSource } from "./queueAgeSource.ts";
 import "./queueAgePanel.css";
 
 const PAGE_SIZE = 10;
@@ -15,10 +16,11 @@ const time = new Intl.DateTimeFormat("ko-KR", {
 });
 const number = new Intl.NumberFormat("ko-KR");
 
-export function QueueAgePanel({ rows, sites, onOpen }: {
+export function QueueAgePanel({ rows, sites, onOpen, shared = false }: {
   rows: readonly QueueAge[];
   sites: ReadonlyMap<string, Option>;
   onOpen: (site: Option) => void;
+  shared?: boolean;
 }) {
   const heading = useId();
   const [limit, setLimit] = useState(PAGE_SIZE);
@@ -31,7 +33,8 @@ export function QueueAgePanel({ rows, sites, onOpen }: {
     <h3 id={heading}>미확인 사업장 경과</h3>
     <p>대기열 필터와 관계없이 전체 미확인 사업장을 기준으로 집계합니다.
       15분 이상은 점검 권장, 60분 이상은 우선 점검입니다.</p>
-    <p>서버 집계 시각으로 계산한 첫 관측 이후 경과입니다. 실제 장애 시작 시각을 뜻하지 않습니다.
+    <p>{queueAgeSource(shared)} 기준으로 첫 관측부터 서버 집계 시각까지의 경과입니다.
+      실제 장애 시작 시각을 뜻하지 않습니다.
       관측 공백이 3분을 초과하거나 진단 근거가 바뀌면 관측 시작을 초기화합니다.</p>
     <p data-testid="queue-age-summary" role="status" aria-atomic="true">
       15분 이상 {number.format(eligible.length)}곳 · 영향 기기 {affected(eligible)}대

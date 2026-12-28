@@ -91,3 +91,36 @@ test("sorts by observation start, retains current order for ties, and does not m
   assert.deepEqual(previous.rows.map(row => row.item), [first, second, third]);
   assert.deepEqual(current.items, [newest, third, first, second]);
 });
+
+test("shared ages use server starts and omit processed sites", () => {
+  const review = item("review", { escalation: { since: at(2700), level: "review" } });
+  const priority = item("priority", { escalation: { since: at(0), level: "priority" } });
+  const processed = item("processed", { status: "mine", escalation: null });
+  const observation = observeQueue(null, page(3600, [review, processed, priority]), true);
+  assert.deepEqual(observation?.rows, [
+    { item: priority, since: at(0), minutes: 60 },
+    { item: review, since: at(2700), minutes: 15 },
+  ]);
+});
+
+test("switching between local and shared starts isolates age history in both directions", () => {
+  const site = item("site");
+  const local = observeQueue(null, page(3540, [site]));
+  const sharedSite = item("site", { escalation: { since: at(0), level: "priority" } });
+  const shared = observeQueue(local, page(3600, [sharedSite]), true);
+  assert.equal(shared?.rows[0].since, at(0));
+  assert.equal(shared?.rows[0].minutes, 60);
+
+  const restarted = observeQueue(shared, page(3660, [site]));
+  assert.deepEqual(restarted.rows, [{ item: site, since: at(3660), minutes: 0 }]);
+  assert.equal(observeQueue(restarted, page(3720, [site])).rows[0].minutes, 1);
+});
+
+test("missing shared fields suppress the whole age observation", () => {
+  const shared = item("shared", { escalation: { since: at(0), level: "priority" } });
+  const previous = observeQueue(null, page(3600, [shared]), true);
+  assert.ok(previous);
+  for (const missing of [item("missing"), item("processed", { status: "mine" })]) {
+    assert.equal(observeQueue(previous, page(3660, [shared, missing]), true), null);
+  }
+});

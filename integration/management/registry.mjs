@@ -464,6 +464,7 @@ export function createRegistry(config) {
             enrollmentAuditSupported: true, reportWatchAuditSupported: true,
             bulkPreflightSupported: true, batchWatchSupported: true,
             fieldRecoverySupported: true, fieldRecoveryQueueSupported: true,
+            queueEscalationSupported: true,
           }),
           ...(enrollmentExceptionSupported ? {
             enrollmentExceptionSupported: true, onboardingExceptionSupported: true,
@@ -601,8 +602,16 @@ export function createRegistry(config) {
           return result
         })
       },
-      siteReviewQueue(member, params, includeChanges) {
-        return transaction(db, () => reviews.queue(scope(member), params, includeChanges), 'BEGIN')
+      siteReviewQueue(member, params, includeChanges, includeEscalation) {
+        if (includeEscalation !== true) {
+          return transaction(db, () => reviews.queue(scope(member), params, includeChanges), 'BEGIN')
+        }
+        try {
+          return transaction(db, () => reviews.queue(scope(member), params, includeChanges, true))
+        } catch (error) {
+          if (error.code?.startsWith('ERR_SQLITE') || error.code === 'SQLITE_BUSY') fail(503, 'unavailable')
+          throw error
+        }
       },
       siteReview(member, siteId) {
         return transaction(db, () => reviews.read(scope(member), siteId), 'BEGIN')

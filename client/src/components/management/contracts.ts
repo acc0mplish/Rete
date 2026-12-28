@@ -94,6 +94,7 @@ export interface ScopeOptions {
 }
 
 export interface ManagementSession {
+  readonly queueEscalationSupported?: true;
   readonly teamBookSupported?: true;
   readonly batchWatchSupported?: true;
   readonly bulkPreflightSupported?: true;
@@ -1045,6 +1046,10 @@ export interface SiteReviewQueueItem {
   readonly affected: number;
   readonly status: SiteReviewQueueStatus;
   readonly changeRevision?: string;
+  readonly escalation?: {
+    readonly since: string;
+    readonly level: "observing" | "review" | "priority";
+  } | null;
 }
 
 export interface SiteReviewQueuePage {
@@ -1529,6 +1534,7 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;
     readonly includeChanges?: boolean;
+    readonly includeEscalation?: boolean;
   }): Promise<InventoryResult<SiteReviewQueuePage>>;
   reviewSite?(siteId: string, body: { action: "acknowledge" | "claim"; revision: string },
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<SiteReviewResult>;

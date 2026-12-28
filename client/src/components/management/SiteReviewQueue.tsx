@@ -54,10 +54,14 @@ export async function loadSiteReviewQueue(
   signal: AbortSignal,
   onAccessError: QueueProps["onAccessError"],
   includeChanges = false,
+  includeEscalation = false,
 ): Promise<InventoryResult<SiteReviewQueuePage>> {
   const { scopeRevision } = session;
   const response = await inventory.getSiteReviewQueue?.(includeChanges
-    ? { scopeRevision, signal, includeChanges: true }
+    ? {
+      scopeRevision, signal, includeChanges: true,
+      ...(includeEscalation && session.queueEscalationSupported === true ? { includeEscalation: true } : {}),
+    }
     : { scopeRevision, signal });
   if (!response) return { ok: false, error: { status: 503, code: "unavailable" } };
 
@@ -167,12 +171,13 @@ function QueueList({
   const watchHelp = useId();
   const refresh = useRef<HTMLButtonElement>(null);
   const rowFocus = useRef<HTMLButtonElement>(null);
+  const shared = watching && session.queueEscalationSupported === true;
   const load = useCallback(
-    (signal: AbortSignal) => loadSiteReviewQueue(inventory, session, signal, onAccessError, watching),
-    [inventory, session, onAccessError, watching],
+    (signal: AbortSignal) => loadSiteReviewQueue(inventory, session, signal, onAccessError, watching, shared),
+    [inventory, session, onAccessError, watching, shared],
   );
   const paused = watching && (checking || !visible);
-  const state = useLoad(JSON.stringify([version, watching]), load, paused);
+  const state = useLoad(JSON.stringify([version, watching, shared]), load, paused);
   const ready = state.kind === "ready" && !state.refreshing ? state : null;
   const page = ready?.data ?? null;
   const [observed, setObserved] = useState<{
@@ -188,13 +193,15 @@ function QueueList({
   useLayoutEffect(() => {
     if (!watching || state.kind === "error") {
       setObserved(null);
-    } else if (ready) {
-      setObserved(previous => ({
-        ready,
-        observation: observeQueue(previous?.observation ?? null, ready.data),
-      }));
+    } else {
+      setObserved(previous => {
+        const current = (previous?.observation.shared === true) === shared ? previous : null;
+        if (!ready) return current;
+        const observation = observeQueue(current?.observation ?? null, ready.data, shared);
+        return observation && { ready, observation };
+      });
     }
-  }, [watching, state.kind, ready]);
+  }, [watching, state.kind, ready, shared]);
 
   useLayoutEffect(() => {
     if (returnSiteId !== null) refresh.current?.focus();
@@ -245,14 +252,16 @@ function QueueList({
       미확인 사업장 변경 알림
     </label>
     <p id={watchHelp}>이 대기열에서만 표시합니다. 켜면 첫 조회를 기준으로 삼고,
-      화면이 보이는 동안 약 60초마다 세션을 재확인한 뒤 조회합니다. 대기열을 나가면 꺼집니다.</p>
+      화면이 보이는 동안 약 60초마다 세션을 재확인한 뒤 조회합니다. 대기열을 나가면 꺼집니다.
+      {session.queueEscalationSupported === true &&
+        " 켜진 동안 관리자 간 관측 시작을 공유하고 서버에 점검 단계 상향을 기록합니다. 외부로 알림을 보내지 않습니다."}</p>
     {state.kind === "error" && <p role="alert">장애 확인 대기열을 불러오지 못했습니다.</p>}
     {!page && state.kind !== "error" && <p role="status">장애 확인 대기열을 불러오는 중입니다.</p>}
     {watching && baseline && page && <QueueAlerts alerts={queueChanges(baseline, page)} sites={sites}
       onOpen={onOpen} onReset={() => setBaseline(page)} baselineAt={baseline.asOf}
       currentCount={page.items.filter(item => item.status === "new").length} />}
     {watching && observed && observed.ready === ready && <QueueAgePanel rows={observed.observation.rows}
-      sites={sites} onOpen={onOpen} />}
+      sites={sites} onOpen={onOpen} shared={shared} />}
     {page && <SiteReviewQueueResults page={page} sites={sites}
       filters={filters} limit={limit} onOpen={onOpen} onMore={() => setLimit(value => value + PAGE_SIZE)}
       onBrowseClients={session.permissions.clients ? onBrowseClients : undefined}

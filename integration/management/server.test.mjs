@@ -3266,6 +3266,7 @@ test('site review queue HTTPS GET uses the current human administrator scope and
   } finally {
     previousRegistry.close();
   }
+  let queue;
   const server = await startServer(config, {
     createAuth: () => ({
       member(req) {
@@ -3274,7 +3275,26 @@ test('site review queue HTTPS GET uses the current human administrator scope and
         return null;
       },
     }),
-    createRegistry,
+    createRegistry(options) {
+      const registry = createRegistry(options);
+      const readSession = registry.me.bind(registry);
+      t.mock.method(registry, 'me', member => {
+        const session = readSession(member);
+        return member === admin ? { ...session, queueEscalationSupported: true } : session;
+      });
+      const readQueue = registry.siteReviewQueue.bind(registry);
+      queue = t.mock.method(registry, 'siteReviewQueue', (...args) => {
+        const page = readQueue(...args.slice(0, 3));
+        if (args[3] !== true) return page;
+        return {
+          ...page,
+          items: page.items.map(item => ({
+            ...item, escalation: { since: page.asOf, level: 'observing' },
+          })),
+        };
+      });
+      return registry;
+    },
   });
   t.after(() => server.close());
 
@@ -3298,6 +3318,10 @@ test('site review queue HTTPS GET uses the current human administrator scope and
   const viewerSession = await me('test=viewer');
   const revision = session.scopeRevision;
   const changes = { 'X-Rete-Queue-Changes': '1' };
+  const escalation = { 'X-Rete-Queue-Escalation': '1' };
+  const shared = { ...changes, ...escalation };
+  assert.equal(session.queueEscalationSupported, true);
+  assert.equal(Object.hasOwn(viewerSession, 'queueEscalationSupported'), false);
   assert.notEqual(revision, previousRevision);
   expectError(await send({ revision, cookie: 'test=missing' }), 401, 'unauthenticated');
   expectError(await send({ revision, headers: { Authorization: `Bearer ${'a'.repeat(64)}` } }),
@@ -3307,20 +3331,35 @@ test('site review queue HTTPS GET uses the current human administrator scope and
   expectError(await send({ revision: viewerSession.scopeRevision, cookie: 'test=viewer', headers: changes }),
     403, 'forbidden');
   for (const value of ['', '0', 'true', '1, 1', ['1', '1']]) {
-    expectError(await send({ revision, headers: { 'X-Rete-Queue-Changes': value } }), 400, 'invalid-query');
+    const invalidChanges = { 'X-Rete-Queue-Changes': value };
+    expectError(await send({ revision, headers: invalidChanges }), 400, 'invalid-query');
+    expectError(await send({ revision, headers: { ...escalation, ...invalidChanges } }), 400, 'invalid-query');
+    expectError(await send({ revision, headers: { ...changes, 'X-Rete-Queue-Escalation': value } }),
+      400, 'invalid-query');
   }
+  expectError(await send({ revision, headers: escalation }), 400, 'invalid-query');
+  expectError(await send({ revision, cookie: 'test=missing', headers: shared }), 401, 'unauthenticated');
+  expectError(await send({ revision, headers: { ...shared, Authorization: `Bearer ${'a'.repeat(64)}` } }),
+    401, 'unauthenticated');
+  expectError(await send({ revision: viewerSession.scopeRevision, cookie: 'test=viewer', headers: shared }),
+    403, 'forbidden');
   for (const rejected of [undefined, previousRevision, [revision, revision]]) {
     expectError(await send({ revision: rejected }), 403, 'forbidden');
     expectError(await send({ revision: rejected, headers: changes }), 403, 'forbidden');
+    expectError(await send({ revision: rejected, headers: shared }), 403, 'forbidden');
   }
   for (const query of ['?', '?site=s1']) {
     expectError(await send({ revision, url: path + query, headers: changes }), 400, 'invalid-query');
+    expectError(await send({ revision, url: path + query, headers: shared }), 400, 'invalid-query');
   }
   for (const headers of [{ 'Content-Length': 2 }, { 'Transfer-Encoding': 'chunked' }]) {
     expectError(await send({ revision, headers: { ...headers, ...changes }, body: '{}' }), 400, 'invalid-query');
+    expectError(await send({ revision, headers: { ...headers, ...shared }, body: '{}' }), 400, 'invalid-query');
   }
   expectError(await send({ revision, method: 'POST' }), 404, 'not-found');
+  expectError(await send({ revision, method: 'POST', headers: shared }), 404, 'not-found');
   expectError(await send({ revision, url: path + '/s1' }), 404, 'not-found');
+  assert.equal(queue.mock.callCount(), 0);
 
   const db = new DatabaseSync(config.db);
   try {
@@ -3344,6 +3383,18 @@ test('site review queue HTTPS GET uses the current human administrator scope and
     assert.deepEqual(changedPage, {
       ...page, asOf: changedPage.asOf, items: [{ ...page.items[0], changeRevision }],
     });
+    const observed = await send({ revision, headers: shared });
+    assert.equal(observed.status, 200);
+    assert.equal(observed.headers['cache-control'], 'no-store');
+    const observedPage = JSON.parse(observed.body);
+    assert.deepEqual(observedPage, {
+      ...changedPage, asOf: observedPage.asOf,
+      items: [{ ...changedPage.items[0], escalation: { since: observedPage.asOf, level: 'observing' } }],
+    });
+    const params = new URLSearchParams();
+    assert.deepEqual(queue.mock.calls.map(call => call.arguments), [
+      [admin, params], [admin, params, true], [admin, params, true, true],
+    ]);
     const detail = await send({ revision, url: API + '/site-reviews/' + Buffer.from('s1').toString('base64url') });
     assert.equal(detail.status, 200);
     const writeRevision = JSON.parse(detail.body).revision;

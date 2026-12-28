@@ -340,8 +340,15 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       const member = authorizedMember(auth, registry, req, true);
       if (req.url !== path || hasBody(req)) return rejectRequest(res, 400, 'invalid-query');
       const changes = req.headersDistinct['x-rete-queue-changes'];
+      const escalation = req.headersDistinct['x-rete-queue-escalation'];
       if (changes !== undefined && (changes.length !== 1 || changes[0] !== '1')) {
         return rejectRequest(res, 400, 'invalid-query');
+      }
+      if (escalation !== undefined) {
+        if (!changes || escalation.length !== 1 || escalation[0] !== '1') {
+          return rejectRequest(res, 400, 'invalid-query');
+        }
+        return json(res, 200, registry.siteReviewQueue(member, params, true, true));
       }
       return json(res, 200, changes
         ? registry.siteReviewQueue(member, params, true)

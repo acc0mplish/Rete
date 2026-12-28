@@ -87,6 +87,7 @@ async function get<T>(
     "includePolicy" | "includePolicyHistory" | "includeDesktopHistory" | "includeReportCertificate" | "includePreflightHistory">,
   onSuccessHeaders?: (headers: Headers) => void,
   includeQueueChanges?: boolean,
+  includeQueueEscalation?: boolean,
 ): Promise<InventoryResult<T>> {
   try {
     const headers = new Headers({ Accept: "application/json" });
@@ -97,6 +98,7 @@ async function get<T>(
     if (detailOptions?.includePreflightHistory === true) headers.set("X-Rete-Preflight-History", "1");
     if (detailOptions?.includeReportCertificate === true) headers.set("X-Rete-Report-Certificate", "1");
     if (includeQueueChanges === true) headers.set("X-Rete-Queue-Changes", "1");
+    if (includeQueueEscalation === true) headers.set("X-Rete-Queue-Escalation", "1");
     const response = await fetch(API + path, { ...REQUEST_OPTIONS, headers, signal });
     if (!response.ok) {
       if (statusOnlyAuthErrors && (response.status === 401 || response.status === 403)) {
@@ -609,14 +611,19 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     }
   },
   getSiteReview: (siteId, request) => requestSiteReview(siteId, request),
-  async getSiteReviewQueue({ scopeRevision, signal, includeChanges }) {
+  async getSiteReviewQueue({ scopeRevision, signal, includeChanges, includeEscalation }) {
     signal.throwIfAborted();
+    if ((includeChanges !== undefined && typeof includeChanges !== "boolean") ||
+        (includeEscalation !== undefined && typeof includeEscalation !== "boolean") ||
+        (includeEscalation === true && includeChanges !== true)) {
+      return { ok: false, error: { status: 400, code: "invalid-query" } };
+    }
     const result = await get<unknown>("/site-review-queue", signal, scopeRevision, true,
-      undefined, undefined, includeChanges);
+      undefined, undefined, includeChanges, includeEscalation);
     if (!result.ok) return result;
     signal.throwIfAborted();
     const { data } = result;
-    if (!validSiteReviewQueue(data, includeChanges)) return { ok: false, error: UNAVAILABLE };
+    if (!validSiteReviewQueue(data, includeChanges, includeEscalation)) return { ok: false, error: UNAVAILABLE };
     return checkRevision({ ok: true, data }, scopeRevision);
   },
   reviewSite: (siteId, body, request) => requestSiteReview(siteId, request, body),

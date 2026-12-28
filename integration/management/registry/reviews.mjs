@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { createQueueEscalation, reconcileQueueEscalation } from './queue-escalation.mjs'
 import { fail } from './validation.mjs'
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -46,6 +47,7 @@ export function reconcileReviews(db, sites, outages) {
       PRIMARY KEY (site, basis, action)
     ) STRICT;
   `)
+  reconcileQueueEscalation(db)
   const remove = db.prepare('DELETE FROM site_review_outage WHERE site = ?')
   for (const { site } of db.prepare('SELECT site FROM site_review_outage').all()) {
     if (!sites.has(site)) remove.run(site)
@@ -73,6 +75,7 @@ function validateBody(body) {
 }
 
 export function createReviews(db, reportState) {
+  const escalation = createQueueEscalation(db)
   const installations = db.prepare(`
     SELECT installation.*, assignment.binding,
       report_control.suspended AS report_suspended, report_control.revision AS report_control_revision
@@ -134,12 +137,17 @@ export function createReviews(db, reportState) {
   }
 
   return {
-    queue({ admin, allowed, configured, revision }, params, includeChanges) {
+    queue(scope, params, includeChanges, includeEscalation) {
+      const { admin, allowed, configured, revision } = scope
       if (!admin) fail(403, 'forbidden')
       if (!(params instanceof URLSearchParams) || params.size !== 0) fail(400, 'invalid-query')
+      const observing = includeEscalation === true
+      if (observing && includeChanges !== true) fail(400, 'invalid-query')
+      const observer = observing ? escalation.authorize(scope) : null
       const asOf = new Date().toISOString()
       const actor = actorHash(configured)
       const items = []
+      const candidates = observing ? new Map() : null
       for (const siteId of allowed) {
         const current = diagnostic(siteId, asOf)
         if (!current) continue
@@ -152,7 +160,12 @@ export function createReviews(db, reportState) {
         }
         const item = { siteId, cause, affected, status }
         if (includeChanges === true) item.changeRevision = hash([revision, basis])
+        if (status === 'new') candidates?.set(siteId, basis)
         items.push(item)
+      }
+      if (observing) {
+        const observations = escalation.observe(candidates, asOf, observer)
+        for (const item of items) item.escalation = observations.get(item.siteId) ?? null
       }
       return { scopeRevision: revision, asOf, items: items.sort(compareQueueItems) }
     },
