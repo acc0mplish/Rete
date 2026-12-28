@@ -55,6 +55,8 @@ test("group preflight rejects invalid query values before fetch", async t => {
     { siteId: " " }, { groupId: "A".repeat(64) }, { reason: "all" }, { reason: "" },
     { device: "" }, { device: 123 }, { device: "a&reason=clear" },
     { os: "" }, { os: "Windows" }, { os: "android" }, { os: null }, { os: ["windows", "linux"] },
+    { gap: undefined }, { gap: null }, { gap: "" }, { gap: "Stale" }, { gap: "evidence" },
+    { gap: "stale&gap=missing" }, { gap: ["stale", "missing"] }, { gap: 1 },
   ]) {
     assert.deepEqual(await getGroupPreflight({ ...query, ...invalid } as GroupPreflightQuery, request), {
       ok: false, error: { status: 400, code: "invalid-query" },
@@ -181,5 +183,86 @@ test("group preflight preserves late authorization failures and cancels other la
     controller = new AbortController();
     response = result;
     await assert.rejects(getGroupPreflight(query, { ...request, signal: controller.signal }), { name: "AbortError" });
+  }
+});
+
+const gapRows = [
+  { ...evidence, os: "windows", status: "suspended" },
+  { ...evidence, os: "windows", status: "outage" },
+  evidence,
+  { ...evidence, os: "windows", status: "stale" },
+  { ...evidence, os: "windows", status: "missing" },
+] as const satisfies readonly BulkPreflightItem[];
+const gapCounts = { space: 0, windows: 0, macos: 0, linux: 0, unknown: 0, evidence: 1, clear: 0 };
+
+test("group preflight sends each gap after OS and verifies the adapter response echo", async t => {
+  let body: unknown;
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string) => Response.json(body));
+  const unavailable = { ok: false, error: { status: 503, code: "unavailable" } };
+  for (const row of gapRows) {
+    const scoped = { ...query, reason: "evidence" as const, device: row.id, os: row.os, gap: row.status };
+    const response = { ...page, ...scoped, total: 1, counts: gapCounts, items: [row] };
+    const { gap: _gap, ...withoutGap } = response;
+    body = response;
+    assert.deepEqual(await getGroupPreflight(scoped, request), { ok: true, data: response }, row.status);
+    const params = new URLSearchParams({
+      site: scoped.siteId, group: scoped.groupId, reason: scoped.reason, device: scoped.device,
+      os: scoped.os, gap: scoped.gap,
+    });
+    assert.equal(fetch.mock.calls.at(-1)?.arguments[0], "/api/management/group-preflight?" + params);
+    for (body of [withoutGap, { ...response, gap: "unknown" }, { ...response, gap: null },
+      { ...response, gap: row.status === "never" ? "stale" : "never" }]) {
+      assert.deepEqual(await getGroupPreflight(scoped, request), unavailable, row.status);
+    }
+    body = response;
+    const { gap: _queryGap, ...legacy } = scoped;
+    assert.deepEqual(await getGroupPreflight(legacy, request), unavailable, row.status);
+    body = withoutGap;
+    assert.deepEqual(await getGroupPreflight(legacy, request), { ok: true, data: withoutGap }, row.status);
+  }
+});
+
+test("group preflight requires each returned row to match the gap", () => {
+  for (const row of gapRows) {
+    const scoped = { ...query, gap: row.status };
+    const response = { ...page, ...scoped, total: 1, counts: gapCounts, items: [row] };
+    assert.equal(validGroupPreflightPage(response, scoped), true, row.status);
+    for (const other of gapRows) {
+      if (other.status === row.status) continue;
+      assert.equal(validGroupPreflightPage({ ...response, items: [other] }, scoped), false,
+        `${row.status} with ${other.status} row`);
+    }
+    assert.equal(validGroupPreflightPage({ ...response, items: [{ ...row, preflight: windows.preflight }] },
+      scoped), false, row.status);
+  }
+});
+
+test("group preflight rejects non-evidence counts hidden by the row cap or a reason", () => {
+  const scoped = { ...query, gap: "stale" } as const;
+  const stale = { ...evidence, os: "windows", status: "stale" } as const;
+  const capped = {
+    ...page, ...scoped, total: 21, counts: { ...gapCounts, evidence: 21 },
+    items: Array.from({ length: 20 }, (_, index) => ({ ...stale, id: String(index).padStart(2, "0") })),
+  };
+  const filtered = { ...scoped, reason: "linux" } as const;
+  const hidden = { ...capped, ...filtered, items: [] };
+  assert.equal(validGroupPreflightPage(capped, scoped), true);
+  assert.equal(validGroupPreflightPage(hidden, filtered), true);
+  for (const key of ["space", "windows", "macos", "linux", "unknown", "clear"] as const) {
+    const hiddenCounts = { ...gapCounts, evidence: 20, [key]: 1 };
+    assert.equal(validGroupPreflightPage({ ...capped, counts: hiddenCounts }, scoped), false, key);
+    const otherReason = key === "linux" ? { ...filtered, reason: "space" } as const : filtered;
+    assert.equal(validGroupPreflightPage({ ...hidden, ...otherReason, counts: hiddenCounts }, otherReason), false, key);
+  }
+});
+
+test("group preflight accepts empty gap and OS intersections and rejects hidden positive totals", () => {
+  for (const [gap, os] of [["never", "windows"], ["never", "macos"], ["never", "linux"],
+    ["stale", "unknown"], ["missing", "unknown"]] as const) {
+    const scoped = { ...query, gap, os, reason: "clear" } as const;
+    const response = { ...page, ...scoped, total: 0, counts: { ...gapCounts, evidence: 0 }, items: [] };
+    assert.equal(validGroupPreflightPage(response, scoped), true, `${gap}/${os}`);
+    assert.equal(validGroupPreflightPage({ ...response, total: 1, counts: gapCounts }, scoped),
+      false, `${gap}/${os}`);
   }
 });

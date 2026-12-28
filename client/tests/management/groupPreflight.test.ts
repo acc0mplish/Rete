@@ -46,6 +46,12 @@ const page: GroupPreflightPage = {
 };
 const missing = { status: 404, code: "not-found" } as const;
 const unexpected = () => assert.fail("unexpected callback");
+const gapQuery = { ...query, gap: "stale", os: "windows", device: "device-a" } as const;
+const gapPage = {
+  ...page, ...gapQuery, total: 1,
+  counts: { space: 0, windows: 0, macos: 0, linux: 0, unknown: 0, evidence: 1, clear: 0 },
+  items: [{ id: "device-a", generation: 2, os: "windows", status: "stale", preflight: null }],
+} satisfies GroupPreflightPage;
 
 test("group preflight starts closed without rendering filters or reading", () => {
   const html = renderToStaticMarkup(createElement(view.GroupPreflight, {
@@ -68,11 +74,31 @@ test("group preflight renders seven counts, the display limit and actionable evi
   assert.match(html, /Windows 서비스 관리에서 Rete 서비스 상태와 오류를 확인/);
   assert.match(html, /첫 보고 미수신/);
   assert.match(html, /등록 세대<\/dt><dd>3<\/dd>/);
+  assert.doesNotMatch(html, /group-preflight-applied-gap/);
   const empty = renderToStaticMarkup(createElement(view.GroupPreflightResults, {
     page: { ...page, reason: "clear", items: [] }, onFollow: unexpected,
   }));
   assert.match(empty, /전체 2대 · 현재 0대 표시/);
   assert.match(empty, /조건에 맞는 기기가 없습니다/);
+  assert.doesNotMatch(empty, /group-preflight-row"/);
+});
+
+test("group preflight renders the applied gap and the count before reason filtering", () => {
+  const html = renderToStaticMarkup(createElement(view.GroupPreflightResults, {
+    page: gapPage, onFollow: unexpected,
+  }));
+  assert.match(html, /data-testid="group-preflight-applied-gap"[^>]*>[^<]*보고 지연 또는 미래 시각/);
+  assert.match(html, /적용 운영체제 · Windows/);
+  assert.match(html, /전체 1대 · 현재 1대 표시/);
+  assert.match(html, /data-testid="group-preflight-row"/);
+  assert.match(html, /최근 보고가 지연[^<]*보고 시각이 미래/);
+
+  const empty = renderToStaticMarkup(createElement(view.GroupPreflightResults, {
+    page: { ...gapPage, reason: "clear", items: [] }, onFollow: unexpected,
+  }));
+  assert.match(empty, /data-testid="group-preflight-applied-gap"/);
+  assert.match(empty, /전체 1대 · 현재 0대 표시/);
+  assert.match(empty, /운영체제, 기기 ID, 근거 조건[^<]*사유 필터를 적용하기 전/);
   assert.doesNotMatch(empty, /group-preflight-row"/);
 });
 
@@ -127,12 +153,46 @@ test("preflight reads publish only responses that match the requested OS", async
   }
 });
 
-test("a newer exact device read ignores obsolete success and 404 responses", async () => {
-  for (const stale of [{ ok: true, data: page }, { ok: false, error: missing }] as const) {
+test("preflight reads require an exact gap echo and publish request errors", async () => {
+  const legacyQuery: GroupPreflightQuery = { ...query, os: "windows", device: "device-a" };
+  const legacyPage = { ...page, ...legacyQuery, total: 1, items: page.items.slice(0, 1),
+    counts: { ...page.counts, evidence: 0 } };
+  const unavailable = { ok: false, error: { status: 503, code: "unavailable" } } as const;
+  const cases: {
+    requested: GroupPreflightQuery;
+    returned: GroupPreflightPage | null;
+    expected: InventoryResult<GroupPreflightPage>;
+  }[] = [
+    { requested: gapQuery, returned: gapPage, expected: { ok: true, data: gapPage } },
+    { requested: gapQuery, returned: legacyPage, expected: unavailable },
+    { requested: legacyQuery, returned: gapPage, expected: unavailable },
+    { requested: gapQuery, returned: { ...gapPage, gap: "missing",
+      items: [{ ...gapPage.items[0], status: "missing" }] }, expected: unavailable },
+    { requested: legacyQuery, returned: legacyPage, expected: { ok: true, data: legacyPage } },
+    { requested: gapQuery, returned: null, expected: unavailable },
+  ];
+  for (const { requested, returned, expected } of cases) {
+    const signal = new AbortController().signal;
+    const published: InventoryResult<GroupPreflightPage>[] = [];
+    const calls: unknown[] = [];
+    await view.readGroupPreflight({
+      getGroupPreflight: async (actual, request) => {
+        calls.push([actual, request]);
+        if (returned === null) throw new Error("request failed");
+        return { ok: true, data: returned };
+      },
+    }, requested, { scopeRevision, signal }, unexpected, result => published.push(result), unexpected);
+    assert.deepEqual(calls, [[requested, { scopeRevision, signal }]]);
+    assert.deepEqual(published, [expected], `requested gap ${requested.gap}, returned gap ${returned?.gap}`);
+  }
+});
+
+test("a newer exact device read ignores obsolete gap success and 404 responses", async () => {
+  for (const stale of [{ ok: true, data: gapPage }, { ok: false, error: missing }] as const) {
     const canceled = new AbortController();
     const reply = Promise.withResolvers<InventoryResult<GroupPreflightPage>>();
     const original = view.readGroupPreflight({ getGroupPreflight: () => reply.promise },
-      { ...query, reason: "windows" }, { scopeRevision, signal: canceled.signal },
+      gapQuery, { scopeRevision, signal: canceled.signal },
       unexpected, unexpected, unexpected);
     canceled.abort();
 

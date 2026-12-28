@@ -4,6 +4,7 @@ import { fail, isDeviceId, isSiteId } from './validation.mjs'
 
 const emptyCounts = { space: 0, windows: 0, macos: 0, linux: 0, unknown: 0, evidence: 0, clear: 0 }
 const reportedOs = new Set(['windows', 'macos', 'linux', 'unknown'])
+const evidenceGaps = new Set(['suspended', 'outage', 'never', 'stale', 'missing'])
 const itemLimit = 20
 
 function parseQuery(params) {
@@ -13,12 +14,14 @@ function parseQuery(params) {
   const reason = params.get('reason')
   const device = params.get('device')
   const osValues = params.getAll('os')
-  const count = [siteId, groupId, reason, device].filter(value => value !== null).length + osValues.length
+  const gapValues = params.getAll('gap')
+  const count = [siteId, groupId, reason, device].filter(value => value !== null).length +
+    osValues.length + gapValues.length
   if (params.size !== count || !isSiteId(siteId) ||
       (groupId !== null && !/^[0-9a-f]{64}$/.test(groupId)) ||
       (reason !== null && !Object.hasOwn(emptyCounts, reason)) ||
       (device !== null && !isDeviceId(device))) fail(400, 'invalid-query')
-  return { siteId, groupId, reason, device, osValues }
+  return { siteId, groupId, reason, device, osValues, gapValues }
 }
 
 // Keep these predicates in sync with client/src/components/management/preflightTriage.ts.
@@ -55,7 +58,7 @@ export function createGroupPreflight(db, bound, scope, inScope, outages, transac
   return (member, params) => transact(() => {
     const { admin, allowed, revision } = scope(member)
     if (!admin) fail(403, 'forbidden')
-    const { siteId, groupId, reason, device, osValues } = parseQuery(params)
+    const { siteId, groupId, reason, device, osValues, gapValues } = parseQuery(params)
     if (!allowed.has(siteId)) fail(404, 'not-found')
 
     const asOf = new Date().toISOString()
@@ -67,6 +70,8 @@ export function createGroupPreflight(db, bound, scope, inScope, outages, transac
     }
     const [os] = osValues
     if (osValues.length > 1 || (os !== undefined && !reportedOs.has(os))) fail(400, 'invalid-query')
+    const [gap] = gapValues
+    if (gapValues.length > 1 || (gap !== undefined && !evidenceGaps.has(gap))) fail(400, 'invalid-query')
 
     const counts = { ...emptyCounts }
     let total = 0
@@ -75,6 +80,7 @@ export function createGroupPreflight(db, bound, scope, inScope, outages, transac
       if (device !== null && saved.id !== device) continue
       const item = projectPreflight(saved, asOf, outages)
       if (os !== undefined && item.os !== os) continue
+      if (gap !== undefined && item.status !== gap) continue
       total++
       const reasons = checkReasons(item.preflight)
       for (const key of reasons) counts[key]++
@@ -82,6 +88,9 @@ export function createGroupPreflight(db, bound, scope, inScope, outages, transac
     }
     const items = matches.sort((left, right) => left.id < right.id ? -1 : Number(left.id > right.id))
       .slice(0, itemLimit)
-    return { scopeRevision: revision, asOf, siteId, groupId, reason, device, ...(os === undefined ? {} : { os }), total, counts, items }
+    return {
+      scopeRevision: revision, asOf, siteId, groupId, reason, device,
+      ...(os === undefined ? {} : { os }), ...(gap === undefined ? {} : { gap }), total, counts, items,
+    }
   })
 }

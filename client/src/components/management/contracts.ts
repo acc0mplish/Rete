@@ -1436,11 +1436,13 @@ export interface GroupRecoveriesPage extends GroupRecoveriesQuery {
 }
 
 export type GroupPreflightReason = "space" | "windows" | "macos" | "linux" | "unknown" | "evidence" | "clear";
+export type GroupPreflightGap = "suspended" | "outage" | "never" | "stale" | "missing";
 
 export interface GroupPreflightQuery extends GroupScope {
   readonly reason: GroupPreflightReason | null;
   readonly device: string | null;
   readonly os?: DeviceOs;
+  readonly gap?: GroupPreflightGap;
 }
 
 export interface GroupPreflightPage extends GroupPreflightQuery {

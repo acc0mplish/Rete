@@ -651,7 +651,11 @@ API의 선택 쿼리 `site`에는 현재 조회가 허용된 사업장 ID 원문
 
 ### 그룹 설치 전 점검 대상 조회
 
-조직 관리자는 `GET /api/management/group-preflight?site=s1&os=linux&reason=space`로 그룹 설치 전 점검 대상을 조회한다. `os`는 선택이며 `windows`, `macos`, `linux`, `unknown` 중 하나만 지정한다. 마지막으로 보고된 OS를 기준으로 하며 지연·정지 보고도 포함하고, `unknown`은 미보고를 뜻한다. 전체 건수(`total`)와 사유별 건수(`counts`)는 OS 필터와 기기 ID 완전 일치 조건을 적용한 뒤 사유 필터를 적용하기 전에 집계한다. `items`는 최대 20건이다. 기기 하나를 재확인하면 콘솔은 `os`와 `reason` 두 검색 조건만 초기화하고, 선택한 기기의 정확한 ID와 사업장·그룹은 유지한다. 이때 기기 설정을 변경하거나 설치를 수행하지 않는다.
+조직 관리자는 `GET /api/management/group-preflight?site=s1&os=linux&gap=stale&reason=evidence`로 그룹 설치 전 점검 대상을 조회한다. `os`는 선택이며 `windows`, `macos`, `linux`, `unknown` 중 하나만 지정한다. 마지막으로 보고된 OS를 기준으로 하며 지연·정지 보고도 포함하고, `unknown`은 미보고를 뜻한다.
+
+선택 조건 `gap`은 `suspended`(보고 정지), `outage`(사업장 수집 장애), `never`(최초 미보고), `stale`(보고 지연 또는 미래 시각), `missing`(최신 보고에 점검 정보 누락) 중 하나를 받는다. 보고 정지는 사업장 수집 장애보다 우선한다. 수집 장애는 사업장 상태이며 개별 기기의 고장 여부는 이 조회로 판단할 수 없다. 응답 최상위의 `gap`은 지정한 경우에만 표시한다. 권한과 사업장·그룹 존재 확인을 먼저 수행하며, 빈 값·중복·지원하지 않는 값은 `400 invalid-query`다.
+
+사업장·그룹 범위에서 OS, 기기 ID 완전 일치, 근거 상태의 교집합으로 `total`과 `counts`를 집계한다. 이후 `reason`으로 행을 거르고 기기 ID 순으로 최대 20건을 반환한다. `gap`과 `reason=clear`를 함께 쓰면 행은 비어도 `total`과 `counts.evidence`는 집계한 값을 유지한다. 기기 하나를 재확인하면 콘솔은 `os`, `gap`, `reason`을 초기화하고 정확한 기기 ID와 사업장·그룹을 유지한다. 조회 중 기기 설정 변경이나 설치는 수행되지 않는다.
 
 ### Windows 설치 범위와 Linux 포털 보고 대조
 
