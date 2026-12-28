@@ -24,9 +24,10 @@ const invalid = { status: 400, code: 'invalid-watch-batch' }
 const tables = [
   'report_watch', 'report_watch_scope', 'report_watch_audit', 'report_watch_batch',
   'report_watch_batch_target', 'report_watch_batch_retry', 'report_watch_batch_audit', 'report_watch_device_audit',
+  'report_lease', 'report_lease_audit',
 ]
 
-function fixture(t, { cancelled = false } = {}) {
+function fixture(t, { cancelled = false, leaseState } = {}) {
   t.mock.timers.enable({ apis: ['Date'], now: epoch })
   const directory = mkdtempSync(join(tmpdir(), 'rete-batch-retry-'))
   const db = join(directory, 'registry.sqlite')
@@ -69,12 +70,27 @@ function fixture(t, { cancelled = false } = {}) {
   const parentBody = startBody([third, first, second])
   const parentId = parentBody.operationId
   const parent = registry.startWatchBatch(admin, parentBody)
+  if (leaseState) {
+    const claimAt = cancelled ? 1_000 : expiry - 30_000
+    time(claimAt)
+    const { id, generation, fingerprint } = second
+    const claim = { action: 'claim', id, generation, sequence: 3, requestId: randomUUID() }
+    const { state, operationId, attempt } = registry.reportLease(fingerprint, claim)
+    assert.equal(state, 'leased')
+    assert.equal(operationId, parent.items[2].watchId)
+    if (leaseState === 'started') {
+      const started = registry.reportLease(fingerprint, { ...claim, action: 'start', operationId, attempt })
+      assert.equal(started.state, 'started')
+    }
+    if (cancelled) time(claimAt + 1)
+  }
   if (cancelled) {
     for (const [index, device] of [third, first, second].entries()) {
       watch(device, 'cancel', parent.items[index].watchId)
     }
   } else {
     time(expiry)
+    if (leaseState) registry.watchBatch(admin, parentId, true)
   }
   const evidence = registry.watchBatch(admin, parentId, false, true)
   const request = (selected = [third, second], page = evidence) => ({
@@ -88,6 +104,11 @@ function fixture(t, { cancelled = false } = {}) {
   const rows = table => inspect.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()
   return {
     inspect, registry, open, time, report, watch, parentId, evidence, request, startBody, rows,
+    restart() {
+      registry.close()
+      registries.splice(registries.indexOf(registry), 1)
+      return open()
+    },
     snapshot: () => tables.map(rows),
     retry: (body, member = admin, connection = registry) => connection.retryWatchBatch(member, parentId, body),
   }
@@ -97,6 +118,35 @@ function rejectsWithoutWrites(f, attempt, error) {
   const before = f.snapshot()
   assert.throws(attempt, error)
   assert.deepEqual(f.snapshot(), before)
+}
+
+for (const [parentState, cancelled, unstartedState] of [
+  ['cancelled', true, 'closed'],
+  ['expired', false, 'expired'],
+]) {
+  test(`retry rejects a checking attempt on a ${parentState} parent, including after restart`, t => {
+    const f = fixture(t, { cancelled, leaseState: 'started' })
+    const mixed = f.request([third, second])
+    const blocked = f.request([second])
+    assert.equal(blocked.targets[0].state, parentState)
+    assert.deepEqual(f.rows('report_lease').map(row => row.state), ['checking'])
+    rejectsWithoutWrites(f, () => f.retry(mixed), stale)
+    rejectsWithoutWrites(f, () => f.retry(blocked), stale)
+
+    const reopened = f.restart()
+    rejectsWithoutWrites(f, () => f.retry(blocked, admin, reopened), stale)
+    const child = f.retry(f.request([third]), admin, reopened)
+    assert.deepEqual(child.items.map(({ id, state }) => [id, state]), [[third.id, 'waiting']])
+  })
+
+  test(`retry allows a ${parentState} parent after an unstarted lease becomes ${unstartedState}`, t => {
+    const f = fixture(t, { cancelled, leaseState: 'leased' })
+    const body = f.request([second])
+    assert.equal(body.targets[0].state, parentState)
+    assert.deepEqual(f.rows('report_lease').map(row => [row.state, row.started_at]), [[unstartedState, null]])
+    const child = f.retry(body)
+    assert.deepEqual(child.items.map(({ id, state }) => [id, state]), [[second.id, 'waiting']])
+  })
 }
 
 test('retry stores the ordered subset, link and audits, then replays after restart and fresh receipt', t => {

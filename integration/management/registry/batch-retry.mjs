@@ -3,6 +3,7 @@ import { reportState } from './bulk-preflight.mjs'
 import { parseWatchRetry } from './parse-watch-retry.mjs'
 import { actorHash, isOperationId, snapshotHash } from './receipts.mjs'
 import { requireReportWrite } from './report-write.mjs'
+import { createRetryLeaseCheck } from './retry-lease.mjs'
 import { fail } from './validation.mjs'
 
 const stale = () => fail(409, 'stale-watch-batch')
@@ -71,6 +72,7 @@ export function createBatchRetry({
   const latest = db.prepare(`
     SELECT operation_id, baseline_sequence FROM report_watch WHERE binding = ? ORDER BY ordinal DESC LIMIT 1
   `)
+  const checkRetryLease = createRetryLeaseCheck(db)
 
   function matchesLink(operationId, parentId, { snapshotHash: hash, asOf }) {
     const link = findLink.get(operationId)
@@ -113,6 +115,7 @@ export function createBatchRetry({
               status !== target.status || reportState(bound, asOf) !== target.status ||
               lastSequence !== target.lastSequence ||
               (lastReportAt !== null && lastReportAt > item.finishedAt)) stale()
+          checkRetryLease(row, now, item.finishedAt)
           return bound
         })
 

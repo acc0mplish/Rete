@@ -50,6 +50,8 @@
 
 후속 재확인(PRD-129)은 원래 관리자이면서 전체 현재 범위를 가진 경우에만 `POST /api/management/report-watch-batches/:parentOperationId/retries`로 요청한다. 관리자의 감사 기록에 남은 후속 조회 시각(`asOf`)으로부터 120초 이내에 대상 부분집합이 바뀌지 않은 경우에만 요청할 수 있다. 부모 관찰이 끝난 뒤 기기 보고가 없어야 하며, 한 번도 보고하지 않은 기기도 선택할 수 있다. 서버에 15분짜리 새 관찰을 원자적으로 만들고 명령은 보내지 않는다. 복구 시에는 같은 `operationId`와 동일한 본문을 다시 보내며, 관리 콘솔(PRD-130)은 바뀌지 않은 재확인에 대해 준비와 확인을 명시적으로 거친 뒤 요청하고 응답을 잃으면 자식 작업 ID로 GET 조회하며 자동으로 재전송하지 않는다.
 
+새 일괄 재확인(PRD-234)은 원래 보고 대기가 취소·만료·중단됐더라도 설치본의 점유·감사 기록으로 시작 전 종료를 확인할 수 없으면 차단된다. 관리자는 **설치본 시도 조회**에서 해당 작업의 시도와 예정 보고 순번을 확인하고, 설치본의 마지막 온전한 현장 저널 및 서버의 최근 수락 보고 순번과 수동으로 대조한다. 결과가 불확실하면 다시 실행하지 않는다. 서버에 점유와 감사 기록이 모두 없으면 기존 조건으로 재확인을 허용한다. 백업 복구 등으로 두 기록이 모두 유실된 경우 서버는 실제로 점유가 없었던 경우와 구분할 수 없다.
+
 기능 상태 스냅샷([PRD-138 인수 기준](../../docs/prd/PRD-138-feature-acceptance.md))은 `config.featureSnapshot`에 지정한 절대 경로의 `feature-status.json`을 읽는 선택 기능이다. 파일은 UTF-8 기준 최대 4096바이트이며 `tests/feature-status.example.json`의 형식과 일치해야 한다. 스냅샷의 `id`·`generation`·`os`는 기기 값과 같고 `version`은 `client/package.json`의 현재 버전과 같아야 한다. `0.5.7`은 합성 예시 값이다. `featureSnapshot`은 `features`, `desktopManifest`, `frontendManifest` 중 어느 것과도 함께 설정할 수 없다. 스냅샷은 신뢰하는 디렉터리에서 원자적 교체로 기록한다. 초기 스냅샷 로드에 실패하면 시작을 멈추고, 이후 주기의 유효하지 않은 스냅샷은 시퀀스(sequence)를 소비하지 않고 해당 주기만 건너뛴다. 이 기능은 라이브 OS 권한 측정을 하지 않으며 현재 OS 권한 상태를 뜻하지 않는다.
 
 관리자 변경 알림(PRD-141)을 켠 동안 `/me`의 `queueEscalationSupported`가 `true`이면 `GET /api/management/site-review-queue`에 `X-Rete-Queue-Escalation: 1`과 `X-Rete-Queue-Changes: 1`을 각각 한 번 보낸다. 공유 관측을 요청하지 않은 조회는 관측이나 단계 감사를 기록하지 않는다. 외부 발송과 시스템 알림은 없다.

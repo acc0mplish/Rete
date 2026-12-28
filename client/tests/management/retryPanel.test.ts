@@ -70,12 +70,20 @@ test("retry panel offers preparation before exposing confirmation controls", () 
 
 const noticeCases = [
   { kind: "unknown", guidance: [/작업 조회/, /자동(?:으로)?\s*재전송[^.]*?(?:않|없)/] },
-  { kind: "rejected", guidance: [/원작업[^.]*후속 점검[^.]*(?:재대조|다시 대조)/] },
+  {
+    kind: "rejected",
+    guidance: [
+      /원작업[^.]*후속 점검[^.]*(?:재대조|다시 대조)/,
+      /설치본[^.]*시도[^.]*결과[^.]*확인[^.]*재확인[^.]*차단/,
+      /현장 저널[^.]*보고 순번[^.]*수동[^.]*대조/,
+    ],
+  },
   { kind: "started", guidance: [/서버[^.]*대기 작업[^.]*생성/, /수신[^.]*보장[^.]*(?:않|아니|없)/] },
 ] as const;
 
 for (const { kind, guidance } of noticeCases) {
-  test(`retry notice shows both operation IDs and ${kind} guidance`, () => {
+  test(`retry notice shows both operation IDs and ${kind} guidance without retrying`, (t) => {
+    const fetch = t.mock.method(globalThis, "fetch", () => assert.fail("SSR must not send a request"));
     const { parentId, body: { operationId } } = plan;
     const html = renderToStaticMarkup(createElement(RetryNotice, { parentId, operationId, kind }));
     const content = visibleText(html);
@@ -86,5 +94,12 @@ for (const { kind, guidance } of noticeCases) {
     assert.ok(content.includes(parentId));
     assert.ok(content.includes(operationId));
     for (const message of guidance) assert.match(content, message);
+    for (const other of noticeCases) {
+      if (other.kind !== kind) {
+        for (const message of other.guidance) assert.doesNotMatch(content, message);
+      }
+    }
+    assert.doesNotMatch(html, /<(?:button|form|input)\b/);
+    assert.equal(fetch.mock.callCount(), 0);
   });
 }
