@@ -6,7 +6,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from copy import deepcopy
 from pathlib import Path
+from unittest.mock import patch
 
 from check_catalog_coverage import validate_catalog
 from generate_ux_candidates import SEEDS, read_inventory
@@ -102,6 +104,38 @@ class CatalogCoverageTest(unittest.TestCase):
                 row["module"] = {**original, key: value}
                 with self.assertRaises(ValueError):
                     self.validate()
+
+    def test_rejects_matching_generator_and_output_ux_drift(self):
+        for path, value in (
+            (("status",), "active"),
+            (("tier",), "paid"),
+            (("module", "kind"), "Core"),
+            (("module", "entitlement"), "license.required"),
+            (("module", "permissions"), ["session.control"]),
+            (("module", "default_enabled"), True),
+            (("module", "default_enabled"), 0),
+            (("module", "roles"), ["Local", "Host"]),
+            (("module", "platforms", "host"), ["Windows"]),
+            (("module", "depends_on", 0, "target_role"), "Host"),
+            (("module", "depends_on", 0, "runtime_when"), {}),
+            (("module", "role_code_paths", "local"), ["src/palette.rs"]),
+            (("module", "advertised_actions", "host"), ["enable"]),
+            (("module", "advertise_priority"), 1),
+            (("module", "protocol"), {}),
+            (("module", "protocol_variants"), [1]),
+            (("module", "tombstone_extension_id"), 1),
+            (("module", "commands"), ["enable"]),
+            (("module", "lifecycle_hooks"), ["start"]),
+        ):
+            with self.subTest(path=path, value=value):
+                ux = deepcopy(self.ux)
+                target = ux["candidates"][-1]
+                for key in path[:-1]:
+                    target = target[key]
+                target[path[-1]] = value
+                with patch("generate_ux_candidates.render", return_value=json.dumps(ux)):
+                    with self.assertRaisesRegex(ValueError, "free local UX contract"):
+                        validate_catalog(self.inventory, ux, self.catalog)
 
     def test_rejects_noninteger_catalog_schema(self):
         for value in (True, 1.0):

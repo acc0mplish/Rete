@@ -50,6 +50,59 @@ EXPECTED_PROPOSED = (
 EXPECTED_PARENTS = ((115, "core.identity"), (147, "core.identity"))
 
 
+def validate_ux_contract(ux):
+    desktop = ["Windows", "Macos", "Linux"]
+    web = ["Web"]
+    empty_roles = {
+        role: [] for role in ("host", "controller", "relay", "agent", "local", "server")
+    }
+    # Keep the inert declaration independent of the generator and reject new fields.
+    module_contract = {
+        **dict.fromkeys(
+            "conflicts_with permissions protocol_variants commands config_keys actions "
+            "notice_kinds shared_fields provisional_declarations session_modes policy_tags "
+            "shared_data assets services ui_surfaces audit_events lifecycle_hooks".split(),
+            [],
+        ),
+        **dict.fromkeys(
+            "entitlement protocol tombstone_extension_id read_only_semantics coalesce_key "
+            "settings_schema migration max_datagram_rate_per_sec".split(),
+        ),
+        "schema_version": 1,
+        "version": "0.1.0",
+        "kind": "Optional",
+        "depends_on": [
+            {
+                "module": target,
+                "for_role": "Local",
+                "target_role": "Local",
+                "build_when": {"platforms": platforms, "roles": [], "for_role": "Local"},
+                "runtime_when": None,
+            }
+            for target, platforms in (("core.ui-shell", desktop), ("console.web", web))
+        ],
+        "platforms": {**empty_roles, "local": desktop + web},
+        "roles": ["Local"],
+        "sharing": "Shared",
+        "advertised_actions": {"host": [], "controller": []},
+        "advertise_priority": 0,
+        "role_code_paths": empty_roles,
+        "default_enabled": False,
+        "settings_version": 0,
+        "data_version": 0,
+        "data_retention": "KeepOnDisable",
+    }
+    for row, (issue, module_id) in zip(ux["candidates"], EXPECTED_UX):
+        expected = {
+            "github": issue,
+            "status": "candidate",
+            "tier": "free",
+            "module": {**module_contract, "id": module_id},
+        }
+        if not same_json(row, expected):
+            raise ValueError(f"#{issue}: {module_id} differs from the free local UX contract")
+
+
 def same_json(actual, expected):
     if type(actual) is not type(expected):
         return False
@@ -74,6 +127,7 @@ def validate_catalog(inventory, ux, catalog):
     ux_pairs = [[row["github"], row["module"]["id"]] for row in ux["candidates"]]
     if not same_json(ux_pairs, expected_ux_pairs):
         raise ValueError("UX issue and module ID pairs differ from PRD-182")
+    validate_ux_contract(ux)
 
     frozen_ids = {module["id"] for module in inventory["modules"]}
     entries = []
