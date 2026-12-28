@@ -1,0 +1,13 @@
+.mgmt-detail .mgmt-policy-history > summary {
+  cursor: pointer;
+  font-weight: var(--klic-component-heading-font-weight);
+}
+
+.mgmt-detail .mgmt-policy-history > summary:focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color);
+  outline-offset: 2px;
+}
+
+.mgmt-detail .mgmt-policy-history .mgmt-detail__fields dd {
+  overflow-wrap: anywhere;
+}

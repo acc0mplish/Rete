@@ -7,6 +7,7 @@ import { InstallationEvidence } from "./InstallationEvidence.tsx";
 import { PlatformChecks } from "./PlatformChecks.tsx";
 import { PreflightCompare } from "./PreflightCompare.tsx";
 import { PolicyEvidencePanel } from "./PolicyEvidencePanel.tsx";
+import { PolicyHistory } from "./PolicyHistory.tsx";
 import { ReportRecoveryEvidence } from "./ReportRecoveryEvidence.tsx";
 import { formatDeviceTags } from "./tags.ts";
 import { DetailNextStep } from "./DeviceGuidance.tsx";
@@ -409,7 +410,12 @@ export function DeviceDetail({
             </section>
 
             {!refreshing && device.policyEvidence && (
-              <PolicyEvidencePanel evidence={device.policyEvidence} Timestamp={Timestamp} headingRef={policyHeading} />
+              <PolicyEvidencePanel evidence={device.policyEvidence} parseTimestamp={parseUtcTimestamp} headingRef={policyHeading} />
+            )}
+            {!refreshing && device.policyEvidence && device.policyHistory && recentReports
+              && device.reportState === "normal" && !reportSuspended && !outage && device.lastReportAt !== null && (
+                <PolicyHistory key={id} history={device.policyHistory} reports={recentReports}
+                  parseTimestamp={parseUtcTimestamp} />
             )}
 
             {!refreshing && <BuildComparison device={device} />}

@@ -1,5 +1,6 @@
 import { useId } from "react";
-import type { ComponentType, Ref } from "react";
+import type { Ref } from "react";
+import { PolicyReceiptTime } from "./PolicyHistory.tsx";
 import type { PolicyAction, PolicyEvidence, PolicyModule } from "./contracts.ts";
 
 const modules: readonly { id: PolicyModule; label: string }[] = [
@@ -13,10 +14,10 @@ const actionLabels: Record<PolicyAction, string> = {
   deny: "거부",
 };
 
-export function PolicyEvidencePanel({ evidence, Timestamp, headingRef }: {
+export function PolicyEvidencePanel({ evidence, parseTimestamp, headingRef }: {
   evidence: PolicyEvidence;
   headingRef?: Ref<HTMLHeadingElement>;
-  Timestamp: ComponentType<{ value: string }>;
+  parseTimestamp: (value: string) => number;
 }) {
   const headingId = useId();
 
@@ -37,7 +38,8 @@ export function PolicyEvidencePanel({ evidence, Timestamp, headingRef }: {
                 <dt>로컬 설정</dt><dd>{actionLabels[entry.local]}</dd>
                 <dt>유효 설정</dt><dd>{actionLabels[entry.effective]}</dd>
                 <dt>정책 버전</dt><dd>{entry.version}</dd>
-                <dt>서버 수신 시각</dt><dd><Timestamp value={entry.receivedAt} /></dd>
+                <dt>서버 수신 시각</dt>
+                <dd><PolicyReceiptTime receivedAt={entry.receivedAt} instant={parseTimestamp(entry.receivedAt)} /></dd>
               </dl>
             )}
           </div>

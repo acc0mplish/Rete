@@ -1,8 +1,37 @@
 import { validFeatureQuery } from './features.mjs'
+import { validPolicyObservation } from './policy-observation.mjs'
 import { requireReportWrite } from './report-write.mjs'
-import { validateReport } from './validation.mjs'
+import { fail, validateReport } from './validation.mjs'
 
 const historyLimit = 20
+const policyModules = ['terminal', 'clipboard.text-image']
+
+function readPolicyObservation(stored) {
+  if (stored === null) return null
+  let observation
+  try {
+    observation = JSON.parse(stored)
+  } catch {
+    fail(503, 'unavailable')
+  }
+  if (!validPolicyObservation(observation)) fail(503, 'unavailable')
+  return observation
+}
+
+function verifyLatestPolicyReport(latest, observation, { saved, evidence }) {
+  if (!latest || latest.sequence !== saved.sequence || latest.receivedAt !== saved.received_at) {
+    fail(503, 'unavailable')
+  }
+  if (observation === null) return
+  for (const module of policyModules) {
+    const reported = observation[module]
+    const current = evidence[module]
+    if (Boolean(reported) !== Boolean(current) || reported && (
+      reported.version !== current.version || reported.local !== current.local ||
+      reported.effective !== current.effective || current.receivedAt !== latest.receivedAt
+    )) fail(503, 'unavailable')
+  }
+}
 
 function readFeatureModules(stored) {
   if (stored === null) return undefined
@@ -20,8 +49,8 @@ function readFeatureModules(stored) {
 
 function createHistoryWriter(db) {
   const insert = db.prepare(`
-    INSERT INTO report_history (binding, sequence, received_at, os, version, feature_modules)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO report_history (binding, sequence, received_at, os, version, feature_modules, policy_observation)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `)
   const prune = db.prepare(`
     DELETE FROM report_history
@@ -31,9 +60,10 @@ function createHistoryWriter(db) {
     )
   `)
   const overflow = db.prepare('SELECT 1 FROM report_history WHERE binding = ? LIMIT 1 OFFSET ?')
-  return (binding, sequence, receivedAt, os, version, modules) => {
+  return (binding, sequence, receivedAt, os, version, modules, observation) => {
     const featureModules = modules === undefined ? null : JSON.stringify(modules)
-    requireReportWrite(insert.run(binding, sequence, receivedAt, os, version, featureModules))
+    const policyObservation = observation === undefined ? null : JSON.stringify(observation)
+    requireReportWrite(insert.run(binding, sequence, receivedAt, os, version, featureModules, policyObservation))
     prune.run(binding, binding, historyLimit - 1)
     if (overflow.get(binding, historyLimit)) throw new Error('Report history limit exceeded')
   }
@@ -48,6 +78,7 @@ export function reconcileReports(db) {
       os TEXT NOT NULL,
       version TEXT NOT NULL,
       feature_modules TEXT,
+      policy_observation TEXT,
       PRIMARY KEY (binding, sequence)
     ) STRICT;
     CREATE TRIGGER IF NOT EXISTS report_history_rebind
@@ -62,8 +93,12 @@ export function reconcileReports(db) {
       DELETE FROM report_history WHERE binding = OLD.binding;
     END;
   `)
-  if (!db.prepare('PRAGMA table_info(report_history)').all().some(column => column.name === 'feature_modules')) {
+  const columns = new Set(db.prepare('PRAGMA table_info(report_history)').all().map(column => column.name))
+  if (!columns.has('feature_modules')) {
     db.exec('ALTER TABLE report_history ADD COLUMN feature_modules TEXT')
+  }
+  if (!columns.has('policy_observation')) {
+    db.exec('ALTER TABLE report_history ADD COLUMN policy_observation TEXT')
   }
 
   // Installation reconciliation clears observations whose previous assignment cannot be verified.
@@ -93,23 +128,34 @@ export function reconcileReports(db) {
 export function createReports(db) {
   const binding = db.prepare('SELECT binding FROM assignment WHERE id = ? AND site = ? AND generation = ?')
   const recent = db.prepare(`
-    SELECT h.sequence, h.received_at AS receivedAt, h.os, h.version, h.feature_modules
+    SELECT h.sequence, h.received_at AS receivedAt, h.os, h.version, h.feature_modules, h.policy_observation
     FROM assignment AS a JOIN report_history AS h ON h.binding = a.binding
     WHERE a.id = ? AND a.site = ? AND a.generation = ?
     ORDER BY h.sequence DESC LIMIT ?
   `)
   return {
     binding: (id, site, generation) => binding.get(id, site, generation)?.binding,
-    recent(id, site, generation, includeFeatures) {
+    recent(id, site, generation, includeFeatures, policyContext) {
       const featureHistory = []
-      const recentReports = recent.all(id, site, generation, historyLimit).map(({ feature_modules, ...row }) => {
-        if (includeFeatures) {
-          const modules = readFeatureModules(feature_modules)
-          if (modules) featureHistory.push({ sequence: row.sequence, modules })
-        }
-        return row
-      })
-      return { recentReports, ...(featureHistory.length > 0 && { featureHistory }) }
+      const policyHistory = []
+      const recentReports = recent.all(id, site, generation, historyLimit).map(
+        ({ feature_modules, policy_observation, ...row }) => {
+          if (includeFeatures) {
+            const modules = readFeatureModules(feature_modules)
+            if (modules) featureHistory.push({ sequence: row.sequence, modules })
+          }
+          if (policyContext) {
+            policyHistory.push({ sequence: row.sequence, observation: readPolicyObservation(policy_observation) })
+          }
+          return row
+        },
+      )
+      if (policyContext) verifyLatestPolicyReport(recentReports[0], policyHistory[0]?.observation, policyContext)
+      return {
+        recentReports,
+        ...(featureHistory.length > 0 && { featureHistory }),
+        ...(policyContext && { policyHistory }),
+      }
     },
     write: createHistoryWriter(db),
   }

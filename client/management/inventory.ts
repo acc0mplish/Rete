@@ -28,6 +28,7 @@ import { batchHistoryPath, validBatchHistoryCursor, validBatchHistoryPage, valid
 import { bulkPreflightIdentityMismatch, validBulkPreflightPage, validBulkPreflightRequest } from "./bulkPreflight.ts";
 import { validPolicyPreview } from "./policyPreview.ts";
 import { validPolicyEvidence } from "./policyEvidence.ts";
+import { validPolicyHistory } from "./policyHistory.ts";
 import { validReportModePage } from "./reportMode.ts";
 import { retiredPath, validRetiredPage } from "./retired.ts";
 import { onboardingPath, validOnboardingPage } from "./onboarding.ts";
@@ -72,14 +73,15 @@ function responseError(status: number, code: unknown): InventoryError {
 
 async function get<T>(
   path: string, signal?: AbortSignal, revision?: ScopeRevision, statusOnlyAuthErrors = false,
-  includePolicy?: true,
+  policy?: Pick<Parameters<Inventory["getDevice"]>[1], "includePolicy" | "includePolicyHistory">,
   onSuccessHeaders?: (headers: Headers) => void,
   includeQueueChanges?: boolean,
 ): Promise<InventoryResult<T>> {
   try {
     const headers = new Headers({ Accept: "application/json" });
     if (revision !== undefined) headers.set("X-Rete-Scope-Revision", revision);
-    if (includePolicy === true) headers.set("X-Rete-Policy-Observation", "1");
+    if (policy?.includePolicy === true) headers.set("X-Rete-Policy-Observation", "1");
+    if (policy?.includePolicyHistory === true) headers.set("X-Rete-Policy-History", "1");
     if (includeQueueChanges === true) headers.set("X-Rete-Queue-Changes", "1");
     const response = await fetch(API + path, { ...REQUEST_OPTIONS, headers, signal });
     if (!response.ok) {
@@ -782,16 +784,18 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       ? { ok: false, error: UNAVAILABLE }
       : result;
   },
-  async getDevice(id, { signal, scopeRevision, includePolicy }) {
+  async getDevice(id, request) {
+    const { signal, scopeRevision, includePolicy, includePolicyHistory } = request;
     if (!DEVICE_ID.test(id)) return { ok: false, error: { status: 404, code: "not-found" } };
     const result = checkRevision(await get<{ scopeRevision: ScopeRevision; device: DeviceRecord }>(
-      "/clients/" + id, signal, scopeRevision, false, includePolicy,
+      "/clients/" + id, signal, scopeRevision, false, request,
     ), scopeRevision);
     if (!result.ok) return result;
     const { device } = result.data;
     if (device?.id !== id) return { ok: false, error: { status: 404, code: "not-found" } };
     return validDetailReportControl(device) && validDetailReportRecovery(device) &&
-      validPolicyEvidence(device, includePolicy) && validDetailFeatureHistory(device) &&
+      validPolicyEvidence(device, includePolicy) && validPolicyHistory(device, includePolicy, includePolicyHistory) &&
+      validDetailFeatureHistory(device) &&
       validDetailDesktopBuild(device) &&
       (device.reportWatchSupported === undefined || device.reportWatchSupported === true)
       ? result

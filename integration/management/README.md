@@ -93,6 +93,9 @@
 - 조회 권한은 원격 제어·입력·파일 전송 권한을 부여하지 않는다.
 - 미보고 OS·버전은 `unknown`·미보고로 표시한다. 그룹은 조회 가능한 사업장에서 현재 쓰는 분류를 반환한다.
 - 관리자 `GET /api/management/group-health`의 `featureCounts`는 사업장·그룹에 속한 현재 활성 기기의 최신 보고를 기능별로 집계한다. `terminal`, `clipboard.text-image`, `core.host` 각각에 `available`, `not-included`, `policy-blocked`, `permission-required`, `not-applicable`, `unknown` 건수를 반환한다. 미보고 또는 최신 보고에 값이 없는 기능은 `unknown`이며, `not-applicable`은 호스트 기능에만 적용한다. 집계 중 현재 결속을 확인할 수 없는 기기가 있으면 503을 반환한다. 이 값은 실제 사용 가능성이나 접속 권한을 보증하지 않는다.
+- 관리자가 `GET /api/management/clients/:id`에 `X-Rete-Policy-Observation: 1`과 `X-Rete-Policy-History: 1`을 각각 한 번 보내면 조건을 충족하는 현재 결속의 `device.policyHistory`를 받는다. 이력 헤더 단독 사용, 중복 또는 잘못된 값은 `400 invalid-query`, 조회자의 이력 요청은 `403 forbidden`이다. 관측 헤더만 보내면 기존 `policyEvidence` 상세가 적용된다.
+- 이력은 `recentReports`와 같은 순번·길이·순서로 최근 수락 보고 최대 20건을 반환한다. 각 원소는 `sequence`와 `observation`만 담는다. 관측은 `terminal`과 `clipboard.text-image` 중 보고된 모듈별 `version`, `local`, `effective`를 담는다. 미보고, 기존 DB 이행 또는 재구성으로 관측 원본이 없는 행은 `null`이다. 최신 행이 `null`이어도 현재 근거로 소급 채우지 않는다.
+- 보고 정지·수집 장애·비정상 보고 상태·미보고이거나 현재 수신 시각이 유효하지 않거나 응답 기준 시각보다 미래이면 이력 필드를 생략한다. 선택된 관측이 손상되었거나 최신 행의 순번·수신 시각이 현재 설치본과 다르거나 최신 비어 있지 않은 관측이 현재 정책 근거의 모듈·값과 다르면 `503 unavailable`이다. 과거 값은 당시 수신 기록이며 정책 발행·집행이나 사용 허용을 증명하지 않는다.
 - 관리자 기기 상세의 `device.featureHistory`는 현재 결속의 최근 수락 보고 최대 20건 중 기능을 보고한 건의 `sequence`와 `modules`를 최신 순으로 반환한다. 과거 데이터는 소급 채우지 않으며 근거가 없으면 필드를 생략한다. 일반 멤버는 기존 최신 기능 정보를 계속 조회할 수 있다.
 - `reportStates`는 보고 정지·수집 장애 기기도 포함해 기기 목록의 `reportState` 그대로 `normal`, `delayed`, `long-unreported`, `never-reported`, `pending`을 집계한다. 각 기능의 상태 분포와 `reportStates`의 합계는 각각 `total`이다.
 - 목록의 `planned`는 조회 권한이 있는 사업장에서 정확한 `site` 필터와 `q` 검색을 만족하는 설치 예정 자산 수다. 검색은 양끝 공백을 제거하고 NFC 정규화 및 소문자 변환 후 ID 또는 이름의 부분 일치를 확인한다. 이름이 같아도 ID별로 세며 이름이나 제어 코드로 병합하지 않는다.

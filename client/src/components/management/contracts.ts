@@ -466,6 +466,15 @@ export type PolicyEvidence = {
   readonly "clipboard.text-image": PolicyEvidenceEntry | null;
 };
 
+export interface PolicyHistoryEntry {
+  readonly sequence: number;
+  readonly observation: Readonly<Partial<Record<PolicyModule, {
+    readonly version: number;
+    readonly local: "allow" | "deny";
+    readonly effective: PolicyAction;
+  }>>> | null;
+}
+
 export interface FeatureHistoryEntry {
   readonly sequence: number;
   readonly modules: Readonly<Partial<Record<FeatureId, ReportedFeatureStatus>>>;
@@ -473,6 +482,7 @@ export interface FeatureHistoryEntry {
 
 export interface DeviceRecord extends DeviceRow {
   readonly policyEvidence?: PolicyEvidence;
+  readonly policyHistory?: readonly PolicyHistoryEntry[];
   readonly reportControl?: ReportControl;
   readonly reportWatchSupported?: true;
   readonly reportRecovery?: ReportRecovery;
@@ -1270,6 +1280,7 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   getDevice(id: DeviceId, request: Request & {
     readonly scopeRevision: ScopeRevision;
     readonly includePolicy?: true;
+    readonly includePolicyHistory?: true;
   }): Promise<InventoryResult<{
     readonly scopeRevision: ScopeRevision;
     readonly device: DeviceRecord;

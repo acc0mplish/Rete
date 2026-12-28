@@ -77,7 +77,10 @@ test("renders both reported policy settings after the feature states", () => {
   const section = evidenceSection(html);
   assert.match(section, /<h4>터미널<\/h4>.*로컬 설정<\/dt><dd>허용<\/dd>.*유효 설정<\/dt><dd>승인 필요<\/dd>.*정책 버전<\/dt><dd>9<\/dd>/);
   assert.match(section, /<h4>텍스트·이미지 클립보드<\/h4>.*로컬 설정<\/dt><dd>거부<\/dd>.*유효 설정<\/dt><dd>거부<\/dd>.*정책 버전<\/dt><dd>13<\/dd>/);
-  assert.equal(section.split(`dateTime="${receivedAt}"`).length - 1, 2);
+  const kst = new Intl.DateTimeFormat("ko-KR", {
+    dateStyle: "medium", timeStyle: "medium", timeZone: "Asia/Seoul",
+  }).format(new Date(receivedAt));
+  assert.equal(section.split(`<time dateTime="${receivedAt}">${kst} KST</time>`).length - 1, 2);
   assert.match(section, /기기가 보고한 설정입니다.*실제 정책 집행이나 기능 실행 권한을 보장하지 않습니다/);
 });
 

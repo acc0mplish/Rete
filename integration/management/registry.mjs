@@ -426,8 +426,9 @@ export function createRegistry(config) {
         return transaction(db, () =>
           readGroupRecoveries(scope(member), params, readScopedDevices, outages, reportRecovery), 'BEGIN')
       },
-      detail(member, id, includePolicy = false) {
+      detail(member, id, includePolicy = false, includePolicyHistory = false) {
         const { allowed, revision, admin } = scope(member)
+        if (includePolicyHistory === true && includePolicy !== true) fail(400, 'invalid-query')
         if (includePolicy === true && !admin) fail(403, 'forbidden')
         const approved = devices.get(id)
         return transaction(db, () => {
@@ -442,6 +443,15 @@ export function createRegistry(config) {
           const reportedFeatures = desktopBuild ? undefined :
             features.read(id, approved.site, approved.generation, saved.sequence)
           const reportedPreflight = preflight.read(id, approved.site, saved.generation, saved.sequence)
+          const policyEvidence = includePolicy === true
+            ? readPolicyEvidence(saved, asOf, outages, policyObservations.readMany)
+            : undefined
+          const receivedTime = includePolicyHistory === true ? Date.parse(saved.received_at) : NaN
+          const policyContext = Number.isFinite(receivedTime) &&
+            new Date(receivedTime).toISOString() === saved.received_at && saved.received_at <= asOf &&
+            policyObservationEligible(saved, asOf, outages)
+            ? { saved, evidence: policyEvidence }
+            : undefined
           return {
             scopeRevision: revision,
             device: {
@@ -452,14 +462,12 @@ export function createRegistry(config) {
               capabilities: reportedFeatures?.capabilities ?? [],
               lastError: missing(),
               history: assignments.history(id, asOf, admin),
-              ...reports.recent(id, approved.site, saved.generation, admin),
+              ...reports.recent(id, approved.site, saved.generation, admin, policyContext),
               ...(reportedFeatures?.frontendBuild && { frontendBuild: reportedFeatures.frontendBuild }),
               ...(desktopBuild && { desktopBuild }),
               ...(reportedPreflight && { preflight: reportedPreflight }),
               ...(recovery && { reportRecovery: recovery }),
-              ...(includePolicy === true && {
-                policyEvidence: readPolicyEvidence(saved, asOf, outages, policyObservations.readMany),
-              }),
+              ...(policyEvidence && { policyEvidence }),
               ...(admin && {
                 enrollment: readEnrollment(id, saved.generation, allowed),
                 reportControl: reportControl.read(saved),
@@ -588,14 +596,14 @@ export function createRegistry(config) {
           const receivedAt = new Date().toISOString()
           requireReportWrite(updateReport.run(body.sequence, body.os, body.version, receivedAt, body.id))
           const reportedFeatures = Object.hasOwn(body, 'features') ? body.features : undefined
-          reports.write(binding, body.sequence, receivedAt, body.os, body.version, reportedFeatures?.modules)
+          const observation = Object.hasOwn(body, 'policyObservation') ? body.policyObservation : undefined
+          reports.write(binding, body.sequence, receivedAt, body.os, body.version, reportedFeatures?.modules, observation)
           features.write(binding, body.sequence, reportedFeatures,
             Object.hasOwn(body, 'frontendBuild') ? body.frontendBuild : undefined)
           desktopBuilds.write(binding, body.sequence,
             Object.hasOwn(body, 'desktopBuild') ? body.desktopBuild : undefined)
           preflight.write(binding, body.sequence, Object.hasOwn(body, 'preflight') ? body.preflight : undefined)
-          policyObservations.write(binding, body.sequence,
-            Object.hasOwn(body, 'policyObservation') ? body.policyObservation : undefined)
+          policyObservations.write(binding, body.sequence, observation)
           reportRecovery.write(saved, body.sequence, receivedAt)
           reportWatches.received(saved, body.sequence, receivedAt)
           return { accepted: true }

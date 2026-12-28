@@ -532,7 +532,9 @@ function ClientWorkspace({
     void sessionRefresh;
     if (id === null) return { ok: false, error: { status: 404, code: "not-found" } };
     const request = scoped(signal);
-    const result = await inventory.getDevice(id, policyAvailable ? { ...request, includePolicy: true } : request);
+    const result = await inventory.getDevice(id, policyAvailable
+      ? { ...request, includePolicy: true, includePolicyHistory: true }
+      : request);
     if (!result.ok) return result;
     return result.data.scopeRevision === account.scopeRevision
       ? { ok: true, data: { ...result.data.device } }
@@ -541,10 +543,11 @@ function ClientWorkspace({
   const pageResult = useLoad<ClientPage>(pageKey, policyBlocked || assignmentGapBlocked ? null : listClients, checking);
   const detail = useLoad<DeviceRecord>(id ?? "", id === null ? null : getDetail, checking);
   let displayedDetail = detail;
-  if (detail.kind === "ready" && detail.data.policyEvidence !== undefined &&
+  if (detail.kind === "ready" && (detail.data.policyEvidence !== undefined || detail.data.policyHistory !== undefined) &&
       (!policyAvailable || detail.refreshing || detail.data === invalidatedPolicyDetail)) {
     const data = { ...detail.data };
     delete data.policyEvidence;
+    delete data.policyHistory;
     displayedDetail = { ...detail, data };
   }
   const mismatch = pageResult.kind === "ready" && pageResult.data.scopeRevision !== account.scopeRevision;
