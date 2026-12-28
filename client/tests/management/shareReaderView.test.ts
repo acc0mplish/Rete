@@ -111,7 +111,35 @@ test("empty share reader page reports zero viewers without showing the administr
   const html = renderToStaticMarkup(createElement(list.ShareReaderList, { page: emptyPage, number: 1 }));
   assert.match(html.replace(/<[^>]+>/g, ""), /0\s*(?:명|건)/);
   assert.match(html, /조회자가 없습니다/);
-  assert.doesNotMatch(html, /data-testid="share-reader-row"|987654|987,654/);
+  assert.doesNotMatch(html, /data-testid="share-reader-row"|data-testid="share-readers-coverage"|987654|987,654/);
+});
+
+test("share reader coverage reports team totals on both pages", () => {
+  const items = Array.from({ length: 21 }, (_, index) => ({
+    id: `synthetic-reader-${index + 1}`,
+    label: `합성 조회자 ${index + 1}`,
+    role: "viewer" as const,
+    siteIds: [row.siteId],
+    teamIds: [row.teamId],
+  }));
+  const page: MemberScopePage = {
+    ...emptyPage,
+    counts: { ...emptyPage.counts, viewer: items.length },
+    coverage: { total: 26, otherSites: 3, unassigned: 2 },
+    items: items.slice(0, 20),
+    nextCursor: "synthetic-next",
+  };
+  const pages = [page, { ...page, items: items.slice(20), nextCursor: null }];
+  for (const [index, currentPage] of pages.entries()) {
+    const number = index + 1;
+    const html = renderToStaticMarkup(createElement(list.ShareReaderList, { page: currentPage, number }));
+    const visibleText = html.replace(/<[^>]+>/g, "");
+    assert.match(html, /data-testid="share-readers-coverage"/);
+    assert.match(visibleText, /팀 조회자 전체 26명 · 해당 사업장 21명 · 다른 사업장만 3명 · 사업장 미배정 2명/);
+    assert.match(visibleText, new RegExp(`조회자 21명 · ${number}페이지`));
+    assert.equal((html.match(/data-testid="share-reader-row"/g) ?? []).length, number === 1 ? 20 : 1);
+    assert.doesNotMatch(html, /987654|987,654/);
+  }
 });
 
 test("share reader row displays the full escaped name and internal ID in BDI", () => {

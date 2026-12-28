@@ -27,6 +27,13 @@ test("member scopes round-trips site IDs and encodes optional filters", () => {
 const grant = "d9428888-122b-4c38-89f1-356b54c38fcd";
 const deviceTeamQuery = { ...query, role: "viewer", device: "device-1", generation: 2, team: "team-1" } as const;
 const grantQuery = { ...deviceTeamQuery, grant };
+const sharedPage = {
+  ...page, role: deviceTeamQuery.role, device: deviceTeamQuery.device,
+  generation: deviceTeamQuery.generation, team: deviceTeamQuery.team,
+  teams: [{ id: deviceTeamQuery.team, label: "팀" }],
+  items: [{ ...viewer, teamIds: [deviceTeamQuery.team] }],
+};
+const grantedPage = { ...sharedPage, grant };
 
 test("member scopes appends grant after existing filters on each page", () => {
   for (const pageCursor of [null, cursor]) {
@@ -56,13 +63,6 @@ test("member scopes rejects malformed grant queries and unknown request keys", (
 });
 
 test("member scopes requires the exact grant echo only for grant queries", () => {
-  const sharedPage = {
-    ...page, role: deviceTeamQuery.role, device: deviceTeamQuery.device,
-    generation: deviceTeamQuery.generation, team: deviceTeamQuery.team,
-    teams: [{ id: deviceTeamQuery.team, label: "팀" }],
-    items: [{ ...viewer, teamIds: [deviceTeamQuery.team] }],
-  };
-  const grantedPage = { ...sharedPage, grant };
   assert.equal(validMemberScopePage(sharedPage, deviceTeamQuery), true);
   assert.equal(validMemberScopePage(grantedPage, grantQuery), true);
   assert.equal(validMemberScopePage(grantedPage, deviceTeamQuery), false);
@@ -70,6 +70,38 @@ test("member scopes requires the exact grant echo only for grant queries", () =>
   assert.equal(validMemberScopePage({ ...grantedPage, grant: grant.replace(/^d/, "e") }, grantQuery), false);
   assert.equal(validMemberScopePage({ ...grantedPage, grant: null }, grantQuery), false);
   assert.equal(validMemberScopePage({ ...grantedPage, extra: true }, grantQuery), false);
+});
+
+test("member scopes requests coverage only for valid grants and validates adapter responses", async t => {
+  const coverage = { total: 6, otherSites: 2, unassigned: 3 };
+  const coveredPage = { ...grantedPage, coverage };
+  const unavailable = { ok: false, error: { status: 503, code: "unavailable" } };
+  let responseBody: unknown;
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _options: RequestInit) =>
+    Response.json(responseBody));
+  const read = (filters: MemberScopeQuery) => inventory.listMemberScopes!(filters, {
+    scopeRevision: page.scopeRevision, signal: new AbortController().signal,
+  });
+  const cases = [
+    { filters: grantQuery, body: coveredPage, accepted: true, header: "1" },
+    { filters: grantQuery, body: grantedPage, accepted: true, header: "1" },
+    { filters: grantQuery, body: { ...grantedPage, coverage: { ...coverage, total: 7 } }, accepted: false, header: "1" },
+    { filters: grantQuery, body: { ...grantedPage, coverage: { ...coverage, extra: 0 } }, accepted: false, header: "1" },
+    { filters: deviceTeamQuery, body: sharedPage, accepted: true, header: null },
+    { filters: deviceTeamQuery, body: { ...sharedPage, coverage }, accepted: false, header: null },
+    { filters: query, body: { ...page, coverage }, accepted: false, header: null },
+  ];
+  for (const [index, { filters, body, accepted, header }] of cases.entries()) {
+    responseBody = body;
+    assert.deepEqual(await read(filters), accepted ? { ok: true, data: body } : unavailable, `case ${index + 1}`);
+    const [url, options] = fetch.mock.calls[index]!.arguments;
+    assert.equal(url, "/api/management" + memberScopesPath(filters));
+    assert.equal(new Headers(options.headers).get("X-Rete-Share-Coverage"), header);
+  }
+  assert.deepEqual(await read({ ...grantQuery, grant: "invalid" }), {
+    ok: false, error: { status: 400, code: "invalid-query" },
+  });
+  assert.equal(fetch.mock.callCount(), cases.length);
 });
 
 test("member scopes checks exact keys, echoed filters, ordering and viewer site scope", () => {

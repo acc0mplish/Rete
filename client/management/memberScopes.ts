@@ -134,7 +134,9 @@ export function validMemberScopePage(value: unknown, query: MemberScopeQuery): v
   const fields = query.device !== undefined
     ? (query.team !== undefined ? DEVICE_TEAM_PAGE_FIELDS : DEVICE_PAGE_FIELDS)
     : (query.team !== undefined ? TEAM_PAGE_FIELDS : PAGE_FIELDS);
-  const expectedFields = grant !== undefined ? [...fields, "grant"] :
+  const hasCoverage = value !== null && typeof value === "object" && "coverage" in value;
+  if (hasCoverage && grant === undefined) return false;
+  const expectedFields = grant !== undefined ? (hasCoverage ? [...fields, "grant", "coverage"] : [...fields, "grant"]) :
     name !== undefined ? [...fields, "name"] : fields;
   if (!exactRecord(value, unassigned === true ? [...expectedFields, "unassigned"] : expectedFields)) return false;
   if (unassigned === true && value.unassigned !== true) return false;
@@ -155,6 +157,13 @@ export function validMemberScopePage(value: unknown, query: MemberScopeQuery): v
       !exactRecord(counts, ROLES) || !Array.isArray(items)) return false;
   const { admin, viewer } = counts;
   if (!validCount(admin) || !validCount(viewer) || (unassigned === true && admin !== 0)) return false;
+  if (hasCoverage) {
+    const { coverage } = value;
+    if (!exactRecord(coverage, ["total", "otherSites", "unassigned"])) return false;
+    const { total, otherSites, unassigned } = coverage;
+    if (!validCount(total) || !validCount(otherSites) || !validCount(unassigned) ||
+        total !== viewer + otherSites + unassigned) return false;
+  }
   const total = admin + viewer;
   if (!Number.isSafeInteger(total) || (query.member !== null && total > 1)) return false;
   const selectedTotal = query.role === null ? total : query.role === "admin" ? admin : viewer;

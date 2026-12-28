@@ -1481,6 +1481,7 @@ export interface MemberScopePage extends Omit<MemberScopeQuery, "cursor"> {
   readonly scopeRevision: ScopeRevision;
   readonly teams?: readonly { readonly id: string; readonly label: string }[];
   readonly counts: Readonly<Record<MemberScopeRole, number>>;
+  readonly coverage?: { readonly total: number; readonly otherSites: number; readonly unassigned: number };
   readonly items: readonly MemberScopeItem[];
   readonly nextCursor: string | null;
 }

@@ -3651,6 +3651,57 @@ test('group recoveries and preflight HTTPS GET accepts Unicode scope and require
   assert.deepEqual(withHeader, { ...selected, asOf: withHeader.asOf });
 });
 
+test('member scope HTTPS accepts one share coverage opt-in only with a grant', async t => {
+  const { config, browserPort } = await serverFixture(t);
+  const admin = { role: 'admin' };
+  const viewer = { role: 'viewer' };
+  const scopeRevision = 'scope';
+  const grant = 'abcdefab-1234-4000-8000-000000000001';
+  const page = { grant, counts: { admin: 0, viewer: 0 }, items: [], nextCursor: null };
+  const coverage = { total: 2, otherSites: 1, unassigned: 1 };
+  const memberScopes = t.mock.fn((_actor, _params, extended) =>
+    extended ? { ...page, coverage } : page);
+  const server = await startServer(config, {
+    createAuth: () => ({ member: req => ({ admin, viewer })[req.headers.cookie] ?? null }),
+    createRegistry: () => ({
+      me: member => ({ scopeRevision, permissions: { organization: member === admin } }),
+      memberScopes,
+      close() {},
+    }),
+  });
+  t.after(() => server.close());
+
+  const ca = await readFile(config.tls.deviceCa);
+  const path = API + '/member-scopes';
+  const query = 'device=pc1&generation=1&site=s1&team=support&role=viewer';
+  const grantQuery = `${query}&grant=${grant}`;
+  const header = 'X-Rete-Share-Coverage';
+  const send = (value, params = grantQuery, cookie = 'admin') => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path: `${path}?${params}`,
+    headers: {
+      Host: `console.localhost:${browserPort}`, Cookie: cookie, 'X-Rete-Scope-Revision': scopeRevision,
+      ...(value === undefined ? {} : { [header]: value }),
+    },
+  });
+
+  expectError(await send('0', grantQuery, 'missing'), 401, 'unauthenticated');
+  expectError(await send('0', grantQuery, 'viewer'), 403, 'forbidden');
+  for (const value of ['', '0', '01', '1, 1', ['1', '1']]) {
+    expectError(await send(value), 400, 'invalid-query');
+  }
+  expectError(await send('1', query), 400, 'invalid-query');
+  assert.equal(memberScopes.mock.callCount(), 0);
+
+  const legacy = await send();
+  assert.equal(legacy.status, 200);
+  assert.deepEqual(JSON.parse(legacy.body), page);
+  assert.deepEqual(memberScopes.mock.calls[0].arguments, [admin, new URLSearchParams(grantQuery)]);
+  const optedIn = await send('1');
+  assert.equal(optedIn.status, 200);
+  assert.deepEqual(JSON.parse(optedIn.body), { ...page, coverage });
+  assert.deepEqual(memberScopes.mock.calls[1].arguments, [admin, new URLSearchParams(grantQuery), true]);
+});
+
 test('member scope HTTPS GET authenticates before parsing and isolates revisions and cursors across restart', async t => {
   const { config, browserPort } = await serverFixture(t);
   const viewer = config.members[0];

@@ -89,10 +89,11 @@ export function createMemberScopes({
     return { binding, issuedAt, offset }
   }
 
-  return (principal, params) => {
+  return (principal, params, includeCoverage = false) => {
     const access = scope(principal)
     if (!access.admin) fail(403, 'forbidden')
     const { role, siteId, member, cursor, device, generation, team, name, grant, unassigned } = parseQuery(params, teamIds)
+    if (includeCoverage && grant === null) fail(400, 'invalid-query')
     if (siteId !== null && !access.allowed.has(siteId)) fail(404, 'not-found')
 
     function readPage() {
@@ -116,6 +117,17 @@ export function createMemberScopes({
         counts[item.role]++
         return role === null || item.role === role
       })
+      let coverage
+      if (includeCoverage) {
+        let otherSites = 0
+        let unassigned = 0
+        for (const item of withTeams) {
+          if (item.role !== 'viewer' || !item.teamIds.includes(team) || item.siteIds.includes(siteId)) continue
+          if (item.siteIds.length === 0) unassigned++
+          else otherSites++
+        }
+        coverage = { total: counts.viewer + otherSites + unassigned, otherSites, unassigned }
+      }
       const binding = createHash('sha256').update(JSON.stringify([
         organizationId, actor, access.revision, role, siteId, member, matching,
         ...(saved ? [device, generation, saved.binding] : []),
@@ -123,6 +135,7 @@ export function createMemberScopes({
         ...(name === null ? [] : [name]),
         ...(grant === null ? [] : [['grant', grant]]),
         ...(unassigned ? [['unassigned', true]] : []),
+        ...(coverage ? [['coverage', coverage]] : []),
       ])).digest('hex')
       if (previous && previous.binding !== binding) expired()
 
@@ -146,6 +159,7 @@ export function createMemberScopes({
         ...(name === null ? {} : { name }),
         ...(grant === null ? {} : { grant }),
         ...(unassigned ? { unassigned: true } : {}),
+        ...(coverage ? { coverage } : {}),
       }
     }
 

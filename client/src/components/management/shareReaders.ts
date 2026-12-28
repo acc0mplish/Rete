@@ -16,6 +16,20 @@ const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const GRANT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
+function validCoverage(page: MemberScopePage): boolean {
+  if (!("coverage" in page)) return true;
+  const { coverage } = page;
+  if (!coverage || typeof coverage !== "object" || Array.isArray(coverage)) return false;
+
+  const keys = Reflect.ownKeys(coverage);
+  if (keys.length !== 3 || !keys.includes("total") || !keys.includes("otherSites") ||
+      !keys.includes("unassigned")) return false;
+
+  const { total, otherSites, unassigned } = coverage;
+  return [total, otherSites, unassigned].every(count => Number.isSafeInteger(count) && count >= 0) &&
+    total === page.counts.viewer + otherSites + unassigned;
+}
+
 export function canReadShareViewers({ inventory, session, row }: ShareReaderProps): boolean {
   return session.principal.role === "admin" &&
     session.permissions.organization &&
@@ -53,5 +67,5 @@ export async function readShareViewers(
   if (!result.ok) return result;
 
   const team = result.data.teams?.find(option => option.id === teamId);
-  return team && team.label === teamLabel ? result : UNAVAILABLE;
+  return team && team.label === teamLabel && validCoverage(result.data) ? result : UNAVAILABLE;
 }

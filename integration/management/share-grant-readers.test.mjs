@@ -20,7 +20,7 @@ const remote = member('remote-reader', ['east'])
 const outsider = member('unshared-reader', ['west'])
 const target = { device: 'pc-west', generation: 1, site: 'west', team: 'support', role: 'viewer' }
 
-function fixture(t) {
+function fixture(t, coverage = false) {
   t.mock.timers.enable({ apis: ['Date'], now: start })
   const directory = mkdtempSync(join(tmpdir(), 'rete-share-grant-readers-'))
   const db = join(directory, 'registry.sqlite')
@@ -31,6 +31,10 @@ function fixture(t) {
     inspect.close()
     rmSync(directory, { recursive: true, force: true })
   })
+  const unassigned = member('unassigned-reader', [])
+  const teamReaders = coverage
+    ? [member(readers[0].id, ['west', 'east']), ...readers.slice(1), unassigned]
+    : readers
   registry = createRegistry({
     db,
     organization: { id: 'org', label: 'Fixture organization' },
@@ -38,15 +42,18 @@ function fixture(t) {
     devices: [target.device, 'pc-sibling'].map((id, index) => ({
       id, name: id, site: target.site, generation: target.generation, fingerprint: ['a', 'b'][index].repeat(64),
     })),
-    members: [admin, otherAdmin, remote, outsider, ...readers.toReversed()],
+    members: [admin, otherAdmin, remote, outsider, ...teamReaders.toReversed()],
     memberTeams: [
-      { id: target.team, label: 'Support', memberIds: [...readers.map(({ id }) => id), remote.id] },
+      { id: target.team, label: 'Support', memberIds: [
+        ...teamReaders.map(({ id }) => id), remote.id, ...(coverage ? [admin.id] : []),
+      ] },
       { id: 'operations', label: 'Operations', memberIds: [outsider.id] },
     ],
   })
 
   return {
     read: (query, actor = admin) => registry.memberScopes(actor, new URLSearchParams(query)),
+    readCoverage: (query, actor = admin) => registry.memberScopes(actor, new URLSearchParams(query), true),
     share(revision = registry.teamBook(otherAdmin).revision, id = target.device, teamId = target.team) {
       return registry.teamBook(otherAdmin, {
         action: 'share', revision, id, teamId, editVersion: registry.detail(otherAdmin, id).device.editVersion,
@@ -65,6 +72,48 @@ function fixture(t) {
 
 const auditRow = (returned_count, offset = 0) => ({
   organization_id: 'org', actor_hash: actorHash(admin), recorded_at: new Date(start + offset).toISOString(), returned_count,
+})
+
+test('grant coverage counts unique team viewers across pages and keeps excluded identities private', t => {
+  const f = fixture(t, true)
+  const shared = f.share()
+  const grant = shared.items[0].grantId
+  const query = { ...target, grant }
+  assert.throws(() => f.readCoverage(query, readers[0]), { status: 403, code: 'forbidden' })
+
+  const legacy = f.read(query)
+  const first = f.readCoverage(query)
+  assert.equal(Object.hasOwn(legacy, 'coverage'), false)
+  assert.ok(legacy.nextCursor)
+  assert.ok(first.nextCursor)
+  assert.throws(() => f.readCoverage({ ...query, cursor: legacy.nextCursor }), cursorExpired)
+  assert.throws(() => f.read({ ...query, cursor: first.nextCursor }), cursorExpired)
+
+  const second = f.readCoverage({ ...query, cursor: first.nextCursor })
+  for (const page of [first, second]) {
+    assert.equal(page.grant, grant)
+    assert.equal(page.counts.viewer, 21)
+    assert.deepEqual(page.coverage, { total: 23, otherSites: 1, unassigned: 1 })
+  }
+  assert.equal(first.items.length, 20)
+  assert.equal(second.items.length, 1)
+  assert.equal(second.nextCursor, null)
+  assert.deepEqual([...first.items, ...second.items], readers.map(({ id, label, role }) => ({
+    id, label, role, siteIds: [target.site], teamIds: [target.team],
+  })))
+  const excludedIds = new Set([admin.id, remote.id, outsider.id, 'unassigned-reader'])
+  function assertPrivate(value) {
+    if (value !== null && typeof value === 'object') {
+      for (const child of Object.values(value)) assertPrivate(child)
+      return
+    }
+    assert.ok(!excludedIds.has(value), `Excluded reader ID exposed: ${value}`)
+  }
+  assertPrivate([first, second])
+
+  f.revoke(shared.revision, grant)
+  assert.throws(() => f.readCoverage({ ...query, cursor: first.nextCursor }), missing)
+  assert.deepEqual(f.audit(), [20, 20, 1].map(count => auditRow(count)))
 })
 
 test('grant readers page the team and site intersection, then reject revoked grants and reused cursors', t => {

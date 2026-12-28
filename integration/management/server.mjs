@@ -273,8 +273,13 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     }
     if (path === MEMBER_SCOPES && req.method === 'GET') {
       const member = authorizedMember(auth, registry, req, true);
-      if (hasBody(req)) return rejectRequest(res, 400, 'invalid-query');
-      return json(res, 200, registry.memberScopes(member, params));
+      const coverage = req.headersDistinct['x-rete-share-coverage'];
+      if (hasBody(req) || (coverage && (coverage.length !== 1 || coverage[0] !== '1' || !params.has('grant')))) {
+        return rejectRequest(res, 400, 'invalid-query');
+      }
+      return json(res, 200, coverage
+        ? registry.memberScopes(member, params, true)
+        : registry.memberScopes(member, params));
     }
     if (path === `${API}/team-book-audit`) {
       if (req.method !== 'GET') return rejectRequest(res, 404, 'not-found');

@@ -120,7 +120,10 @@ test("guard rejects unsupported sessions and invalid share rows before querying"
 
 test("both pages query the selected grant, device, generation, exact site and team ID", async () => {
   const items = Array.from({ length: 21 }, (_, i) => ({ ...viewer, id: `fixture-viewer-${i + 1}` }));
-  const first = { ...page, counts: { admin: 3, viewer: 21 }, items: items.slice(0, 20), nextCursor: "fixture-cursor" };
+  const first = {
+    ...page, counts: { admin: 3, viewer: 21 }, coverage: { total: 26, otherSites: 2, unassigned: 3 },
+    items: items.slice(0, 20), nextCursor: "fixture-cursor",
+  };
   const second = { ...first, items: items.slice(20), nextCursor: null };
   const signal = new AbortController().signal;
   const calls: unknown[] = [];
@@ -137,6 +140,29 @@ test("both pages query the selected grant, device, generation, exact site and te
   assert.deepEqual(await readers.readShareViewers(props, [null], signal), { ok: true, data: first });
   assert.deepEqual(await readers.readShareViewers(props, [null, first.nextCursor], signal), { ok: true, data: second });
   assert.deepEqual(calls, [{ ...query, cursor: null }, { ...query, cursor: first.nextCursor }]);
+});
+
+test("view model accepts legacy responses and rejects invalid coverage from inventory", async () => {
+  let data: MemberScopePage = page;
+  const props: ShareReaderProps = {
+    session, row, onAccessError: unexpected,
+    inventory: { listMemberScopes: async () => ({ ok: true, data }) },
+  };
+  const signal = new AbortController().signal;
+  assert.deepEqual(await readers.readShareViewers(props, [null], signal), { ok: true, data: page });
+
+  const coverage = { total: 6, otherSites: 2, unassigned: 3 };
+  const invalidCoverage = [
+    ["sum", { ...coverage, total: 7 }],
+    ["extra key", { ...coverage, extra: 0 }],
+    ["negative", { total: 6, otherSites: -1, unassigned: 6 }],
+    ["fractional", { total: 6, otherSites: 2.5, unassigned: 2.5 }],
+    ["unsafe integer", { total: 2 ** 53, otherSites: Number.MAX_SAFE_INTEGER, unassigned: 0 }],
+  ] as const;
+  for (const [label, value] of invalidCoverage) {
+    data = { ...page, coverage: value };
+    assert.deepEqual(await readers.readShareViewers(props, [null], signal), unavailable, label);
+  }
 });
 
 test("first and subsequent pages reject missing or incorrect grant echoes", async () => {

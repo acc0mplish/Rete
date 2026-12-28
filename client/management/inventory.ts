@@ -90,7 +90,7 @@ async function get<T>(
   path: string, signal?: AbortSignal, revision?: ScopeRevision, statusOnlyAuthErrors = false,
   detailOptions?: Pick<Parameters<Inventory["getDevice"]>[1],
     "includePolicy" | "includePolicyHistory" | "includeDesktopHistory" | "includeReportCertificate" |
-    "includePreflightHistory" | "includeFieldReturn" | "includeFirstReceipt">,
+    "includePreflightHistory" | "includeFieldReturn" | "includeFirstReceipt"> & { readonly includeShareCoverage?: boolean },
   onSuccessHeaders?: (headers: Headers) => void,
   includeQueueChanges?: boolean,
   includeQueueEscalation?: boolean,
@@ -105,6 +105,7 @@ async function get<T>(
     if (detailOptions?.includeFieldReturn === true) headers.set("X-Rete-Field-Return", "1");
     if (detailOptions?.includeFirstReceipt === true) headers.set("X-Rete-First-Receipt", "1");
     if (detailOptions?.includeReportCertificate === true) headers.set("X-Rete-Report-Certificate", "1");
+    if (detailOptions?.includeShareCoverage === true) headers.set("X-Rete-Share-Coverage", "1");
     if (includeQueueChanges === true) headers.set("X-Rete-Queue-Changes", "1");
     if (includeQueueEscalation === true) headers.set("X-Rete-Queue-Escalation", "1");
     const response = await fetch(API + path, { ...REQUEST_OPTIONS, headers, signal });
@@ -729,7 +730,9 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     const filters = { ...query };
     const path = memberScopesPath(filters);
     if (path === null) return { ok: false, error: { status: 400, code: "invalid-query" } };
-    const result = await get<unknown>(path, signal, scopeRevision, true);
+    const result = await get<unknown>(path, signal, scopeRevision, true, {
+      includeShareCoverage: filters.grant !== undefined,
+    });
     if (!result.ok) return result;
     signal.throwIfAborted();
     if (!validMemberScopePage(result.data, filters)) return { ok: false, error: UNAVAILABLE };
