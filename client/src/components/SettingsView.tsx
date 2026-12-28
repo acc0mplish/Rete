@@ -43,6 +43,7 @@ import { Logo } from "./Logo";
 import { MacPermissionCheck } from "./MacPermissionCheck";
 import { OfflineNotices } from "./OfflineNotices";
 import { PairingCode } from "./PairingCode";
+import { PrivateRelayCheck } from "./PrivateRelayCheck";
 import { RelayDiagnostics, RelayDraftHint } from "./RelayDiagnostics";
 import { ToolbarPositionPicker } from "./SessionToolbar";
 import { ToolbarPreferencesRows, toolbarPositionHint, toolbarPreferencesAvailable } from "./ToolbarPreferences";
@@ -881,6 +882,7 @@ function ServerPage() {
                 {!pinned && <span className="badge warn" title={t("server.unpinnedHint")}>{t("server.unpinned")}</span>}
                 {r.problem && <span className="block field-error">{problemText(r.problem)} · {t(r.status.state === "connecting" ? "server.retrying" : "server.retryLater")}</span>}
                 <RelayDiagnostics problem={r.problem} lang={lang} web={web} />
+                {web && <PrivateRelayCheck address={r.server} lang={lang} web={web} />}
                 {api.serverSettings && inUse && <span className="block">{t("server.inUse")}</span>}
               </>}>
               {r.link && <span className={`status-pill ${tone} ${r.status.state === "connecting" ? "trying" : ""}`}>
@@ -1113,6 +1115,7 @@ function ServerForm({ original, onCancel, onSaved }: {
         <div id={`${addressId}-hint`} className="relay-draft-description">
           <RelayDraftHint address={address} lang={lang} />
         </div>
+        <PrivateRelayCheck address={address} lang={lang} web={false} />
       </div>
 
       <div className="field">

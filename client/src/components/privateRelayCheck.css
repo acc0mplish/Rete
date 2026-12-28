@@ -1,0 +1,43 @@
+details.private-relay-check {
+  min-width: 0;
+  margin-block-start: var(--klic-component-field-spacing-internal, .5rem);
+  overflow-wrap: anywhere;
+}
+
+details.private-relay-check > summary {
+  width: fit-content;
+  max-width: 100%;
+  color: var(--primary);
+  cursor: pointer;
+}
+
+details.private-relay-check p,
+details.private-relay-check label {
+  max-width: 100%;
+  margin-block: var(--klic-component-field-spacing-internal, .5rem) 0;
+}
+
+details.private-relay-check label {
+  display: block;
+}
+
+details.private-relay-check select {
+  display: block;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--klic-component-input-size-default-height, 2.5rem);
+  margin-block-start: calc(var(--klic-component-field-spacing-internal, .5rem) / 2);
+}
+
+details.private-relay-check > summary:focus-visible,
+details.private-relay-check select:focus-visible {
+  outline: calc(var(--klic-component-field-spacing-internal, .5rem) / 4) solid var(--klic-component-interaction-focus-color, var(--primary));
+  outline-offset: calc(var(--klic-component-field-spacing-internal, .5rem) / 4);
+}
+
+@media (max-width: 320px) {
+  details.private-relay-check select {
+    width: 100%;
+  }
+}

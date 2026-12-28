@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import react from "@vitejs/plugin-react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type * as View from "../src/components/PrivateRelayCheck.tsx";
+import { moduleText, type ModuleLang, type ModuleMsgKey } from "../src/lib/module-i18n.ts";
+import { createTestServer } from "./vite-test-cache.ts";
+
+let vite: Awaited<ReturnType<typeof createTestServer>> | undefined;
+let view: typeof View;
+
+before(async () => {
+  vite = await createTestServer({
+    root: fileURLToPath(new URL("../", import.meta.url)),
+    configFile: false,
+    plugins: [react()],
+    appType: "custom",
+    server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  view = await vite.ssrLoadModule("/src/components/PrivateRelayCheck.tsx") as typeof View;
+});
+
+after(async () => {
+  await vite?.close();
+});
+
+function copy(key: ModuleMsgKey, lang: ModuleLang): string {
+  const message = moduleText(key, lang);
+  assert.ok(message, `Missing ${lang} translation for ${key}`);
+  return renderToStaticMarkup(message);
+}
+
+function renderCheck(address: string, lang: ModuleLang, web: boolean) {
+  const html = renderToStaticMarkup(createElement(view.PrivateRelayCheck, { address, lang, web }));
+  const details = html.match(/^<details\b([^>]*)>\s*<summary\b[^>]*>(.*?)<\/summary>(.*?)<\/details>$/s);
+  assert.ok(details, "Expected native details with summary first");
+  const [, attributes, summary, body] = details;
+  assert.match(attributes, /\bclass="private-relay-check"/);
+  assert.doesNotMatch(attributes, /\sopen(?:[\s=]|$)/);
+  assert.equal(summary, copy("privateRelay.summary", lang));
+  return { html, body };
+}
+
+const choices = ["unknown", "offline", "signedOut", "dns", "timeout", "trust", "direct"] as const;
+
+const validAddresses = [
+  { address: " w6-relay.invalid.:443 ", host: "w6-relay.invalid", port: 443 },
+  { address: "192.0.2.123:3478", host: "192.0.2.123", port: 3478 },
+  { address: "[2001:db8::154]:8443", host: "2001:db8::154", port: 8443 },
+];
+
+const invalidAddresses = [
+  { address: "w6-user@w6-relay.invalid:443", hidden: ["w6-user", "w6-relay.invalid"] },
+  { address: "w6-relay.invalid/w6-path:443", hidden: ["w6-relay.invalid", "w6-path"] },
+  { address: "[2001:db8:::154]:443", hidden: ["2001:db8:::154"] },
+  { address: "192.0.2.256:443", hidden: ["192.0.2.256"] },
+  { address: "192.000.2.123:443", hidden: ["192.000.2.123"] },
+  { address: "w6_bad.invalid:443", hidden: ["w6_bad.invalid"] },
+  { address: "", hidden: [] },
+];
+
+for (const lang of ["en", "ko"] as const) {
+  for (const web of [true, false]) {
+    const context = web ? "web" : "desktop";
+
+    test(`private relay renders ${lang} ${context} guidance and defaults to unknown`, () => {
+      for (const { address, host, port } of validAddresses) {
+        const { html, body } = renderCheck(address, lang, web);
+        assert.ok(!html.includes(host), `Rendered synthetic host ${host}`);
+        assert.ok(body.includes(copy(web ? "privateRelay.web" : "privateRelay.desktop", lang)));
+        assert.ok(!body.includes(copy(web ? "privateRelay.desktop" : "privateRelay.web", lang)));
+        assert.ok(body.includes(copy("privateRelay.paths", lang)));
+        assert.ok(body.includes(copy("privateRelay.symptom", lang)));
+        assert.ok(body.replace(/<[^>]+>/g, "").includes(`${copy("privateRelay.port", lang)} ${port}`));
+
+        const select = body.match(/<select\b[^>]*>(.*?)<\/select>/s);
+        assert.ok(select);
+        const options = [...select[1].matchAll(/<option\b([^>]*)>(.*?)<\/option>/gs)];
+        assert.deepEqual(options.map(([, attributes, label]) => ({
+          value: attributes.match(/\bvalue="([^"]*)"/)?.[1],
+          label,
+          selected: /\sselected(?:[\s=]|$)/.test(attributes),
+        })), choices.map((choice) => ({
+          value: choice,
+          label: copy(`privateRelay.option.${choice}`, lang),
+          selected: choice === "unknown",
+        })));
+        assert.match(body, /\baria-live="polite"/);
+        assert.ok(body.includes(copy("privateRelay.advice.unknown", lang)));
+      }
+    });
+
+    test(`private relay shows only ${lang} address guidance for invalid ${context} inputs`, () => {
+      for (const { address, hidden } of invalidAddresses) {
+        const { html, body } = renderCheck(address, lang, web);
+        assert.equal(body.replace(/<[^>]+>/g, "").trim(), copy("privateRelay.invalid", lang));
+        assert.doesNotMatch(body, /<(?:select|option|input|button)\b/);
+        for (const fragment of hidden) {
+          assert.ok(!html.includes(fragment), `Rendered synthetic address fragment ${fragment}`);
+        }
+      }
+    });
+  }
+}

@@ -1,0 +1,41 @@
+import { validServer } from "./server-config.ts";
+
+export const symptoms = ["unknown", "offline", "signedOut", "dns", "timeout", "trust", "direct"] as const;
+export type Symptom = (typeof symptoms)[number];
+
+export function symptomFrom(value: string): Symptom {
+  return symptoms.find((symptom) => symptom === value) ?? "unknown";
+}
+
+export function relayPort(address: string): number | null {
+  const value = address.trim();
+  if (!validServer(value)) return null;
+
+  const separator = value.lastIndexOf(":");
+  const host = value.slice(0, separator);
+  const port = Number(value.slice(separator + 1));
+
+  if (host.startsWith("[")) {
+    if (!/^\[[0-9a-f:.]+\]$/i.test(host)) return null;
+    try {
+      new URL(`http://${host}`);
+      return port;
+    } catch {
+      return null;
+    }
+  }
+
+  const name = host.endsWith(".") ? host.slice(0, -1) : host;
+  const labels = name.split(".");
+  if (labels.every((label) => /^(?:[0-9]+|0x[0-9a-f]*)$/i.test(label))) {
+    const canonical = host === name && labels.length === 4 && labels.every(
+      (label) => /^(?:0|[1-9][0-9]{0,2})$/.test(label) && Number(label) <= 255,
+    );
+    return canonical ? port : null;
+  }
+
+  const validName = name.length <= 253 && labels.every(
+    (label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label),
+  );
+  return validName ? port : null;
+}
