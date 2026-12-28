@@ -105,7 +105,24 @@ export async function createAuth(config) {
     advanceLogins(session.subject);
   }
 
+  function findMember(subject) {
+    return config.members.find(entry => entry.issuer === issuerId && entry.subject === subject);
+  }
+
+  function removeMismatchedSessions(subject, member) {
+    for (const [key, session] of sessions) {
+      if (session.subject === subject && (!member || session.memberId !== member.id)) {
+        removeSession(key);
+      }
+    }
+  }
+
   function validSession(key, session, now, nowMonotonic) {
+    const member = findMember(session.subject);
+    if (!member || session.memberId !== member.id) {
+      removeMismatchedSessions(session.subject, member);
+      return null;
+    }
     const remainingMs = Math.min(
       session.remainingMs,
       session.expires - now,
@@ -117,14 +134,11 @@ export async function createAuth(config) {
     }
     session.remainingMs = remainingMs;
     session.monotonicExpiry = Math.min(session.monotonicExpiry, nowMonotonic + remainingMs);
-    const member = config.members.find(({ issuer, subject }) => (
-      issuer === issuerId && subject === session.subject
-    ));
-    if (adminMfaRequired && member?.role === 'admin' && !session.mfaSatisfied) {
+    if (adminMfaRequired && member.role === 'admin' && !session.mfaSatisfied) {
       removeSession(key);
       return null;
     }
-    return member ? { key, member, revision: session.revision, remainingMs } : null;
+    return { key, member, revision: session.revision, remainingMs };
   }
 
   function currentSession(req, now = Date.now(), nowMonotonic = performance.now()) {
@@ -231,7 +245,8 @@ export async function createAuth(config) {
         || claims?.iss !== issuerId || typeof subject !== 'string') {
         return deny(res);
       }
-      const member = config.members.find(entry => entry.issuer === issuerId && entry.subject === subject);
+      const member = findMember(subject);
+      removeMismatchedSessions(subject, member);
       if (!member) return deny(res);
       const mfaSatisfied = adminMfaRequired && hasMfa(claims.amr);
       if (adminMfaRequired && member.role === 'admin' && !mfaSatisfied) return deny(res);
@@ -240,6 +255,7 @@ export async function createAuth(config) {
       const now = Date.now();
       remember(sessions, sessionKey, {
         subject,
+        memberId: member.id,
         mfaSatisfied,
         revision: randomBytes(16).toString('hex'),
         startedAt: new Date(now).toISOString(),

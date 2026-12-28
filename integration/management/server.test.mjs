@@ -4219,6 +4219,22 @@ test('my logins HTTPS enforces the browser contract and persists only successful
     createRegistry,
   });
   t.after(() => server.close());
+  const db = new DatabaseSync(config.db);
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE login_action (action TEXT PRIMARY KEY) STRICT;
+    INSERT INTO login_action VALUES ('read'), ('revoke');
+    DROP TABLE console_login_audit;
+    CREATE TABLE console_login_audit (
+      organization_id TEXT NOT NULL,
+      actor_hash TEXT NOT NULL,
+      action TEXT NOT NULL CHECK (action IN ('read', 'revoke'))
+        REFERENCES login_action(action) DEFERRABLE INITIALLY DEFERRED,
+      recorded_at TEXT NOT NULL,
+      other_count INTEGER NOT NULL CHECK (other_count BETWEEN 0 AND 4095 AND
+        (action = 'read' OR other_count > 0))
+    ) STRICT;
+  `);
   const ca = await readFile(config.tls.deviceCa);
   const route = API + '/my-logins';
   const send = ({ path = route, method = 'GET', headers, body } = {}) => exchange({
@@ -4232,8 +4248,6 @@ test('my logins HTTPS enforces the browser contract and persists only successful
   const scoped = { 'X-Rete-Scope-Revision': scopeRevision, 'X-Rete-Session-Revision': sessionRevision };
   const post = { ...scoped, Origin: config.origin, 'X-Rete-Logins-Revision': loginsRevision };
 
-  const db = new DatabaseSync(config.db);
-  t.after(() => db.close());
   const audit = () => db.prepare('SELECT * FROM console_login_audit ORDER BY rowid').all().map(row => ({ ...row }));
   expectError(await send({ headers: { ...scoped, Cookie: 'test=missing' } }), 401, 'unauthenticated');
   expectError(await send({ headers: { ...scoped, Authorization: `Bearer ${'e'.repeat(64)}` } }), 401, 'unauthenticated');
@@ -4278,6 +4292,21 @@ test('my logins HTTPS enforces the browser contract and persists only successful
     db.exec('DROP TRIGGER login_fault');
   }
   expectPage(await send({ headers: scoped }), page);
+  const priorAudit = audit();
+  for (const statement of [
+    'DELETE FROM console_login_audit WHERE rowid = NEW.rowid',
+    'UPDATE console_login_audit SET other_count = NEW.other_count + 1 WHERE rowid = NEW.rowid',
+    `INSERT INTO console_login_audit (organization_id, actor_hash, action, recorded_at, other_count)
+      VALUES (NEW.organization_id, NEW.actor_hash, NEW.action, NEW.recorded_at, NEW.other_count)`,
+  ]) {
+    db.exec(`CREATE TRIGGER login_fault AFTER INSERT ON console_login_audit BEGIN ${statement}; END`);
+    for (const [method, headers] of [['GET', scoped], ['POST', post]]) {
+      expectError(await send({ method, headers }), 503, 'unavailable');
+      assert.deepEqual(audit(), priorAudit);
+      assert.equal(otherCount, 2);
+    }
+    db.exec('DROP TRIGGER login_fault');
+  }
   db.exec(`
     CREATE TABLE login_parent (id INTEGER PRIMARY KEY);
     CREATE TABLE login_child (parent INTEGER REFERENCES login_parent(id) DEFERRABLE INITIALLY DEFERRED);
@@ -4289,6 +4318,13 @@ test('my logins HTTPS enforces the browser contract and persists only successful
   assert.deepEqual(audit().map(row => row.action), ['read']);
   assert.equal(otherCount, 2);
   db.exec('DROP TRIGGER login_fault');
+
+  // A single intact audit row passes the write checks, then fails at COMMIT.
+  db.exec("DELETE FROM login_action WHERE action = 'revoke'");
+  expectError(await send({ method: 'POST', headers: post }), 503, 'unavailable');
+  assert.deepEqual(audit(), priorAudit);
+  assert.equal(otherCount, 2);
+  db.exec("INSERT INTO login_action VALUES ('revoke')");
 
   const empty = { ...page, revision: nextRevision, otherCount: 0, latestOtherAt: null };
   expectPage(await send({ method: 'POST', headers: post }), { ...empty, revokedCount: 2 });

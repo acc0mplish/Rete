@@ -8,6 +8,7 @@ import { createBatchHistory, reconcileBatchHistory } from './registry/batch-hist
 import { createBatchWatch, reconcileBatchWatch } from './registry/batch-watch.mjs'
 import { beginBindingCheck } from './registry/binding-integrity.mjs'
 import { createBulkPreflight, reportState } from './registry/bulk-preflight.mjs'
+import { createConsoleLoginAudit } from './registry/console-login-audit.mjs'
 import { createDesktopBuildStore, reconcileDesktopBuild } from './registry/desktop-build.mjs'
 import { createEnrollmentAudit, reconcileEnrollmentAudit } from './registry/enrollment-audit.mjs'
 import { createFirstReceipt, reconcileFirstReceipt } from './registry/first-receipt.mjs'
@@ -44,7 +45,7 @@ import { previewPolicy } from './registry/policy-preview.mjs'
 import { createPolicyPreviewAudit, reconcilePolicyPreviewAudit } from './registry/policy-preview-audit.mjs'
 import { createPreflightStore, reconcilePreflight } from './registry/preflight-store.mjs'
 import { createReceiptHistory, reconcileReceiptAudit } from './registry/receipt-history.mjs'
-import { actorHash, reconcileReceipts } from './registry/receipts.mjs'
+import { reconcileReceipts } from './registry/receipts.mjs'
 import { createReportCertificates, reconcileReportCertificates } from './registry/report-certificate.mjs'
 import { createReportControl, reconcileReportControl } from './registry/report-control.mjs'
 import { createReportLease, reconcileReportLease } from './registry/report-lease.mjs'
@@ -271,10 +272,7 @@ export function createRegistry(config) {
       db, config, sites, outages, plannedAssets, enrollmentCandidates, members,
     )
     const enrollmentExceptions = createEnrollmentException(db, organization.id, exceptionBindings)
-    const insertConsoleLoginAudit = db.prepare(`
-      INSERT INTO console_login_audit (organization_id, actor_hash, action, recorded_at, other_count)
-      VALUES (?, ?, ?, ?, ?)
-    `)
+    const writeConsoleLoginAudit = createConsoleLoginAudit(db, organization.id)
     const readEnrollmentAudit = createEnrollmentAudit(db, organization.id)
     const reviewEnrollment = createEnrollmentReview(db, organization.id, enrollmentBindings, plannedAssets)
     const readEnrollmentReviews = createEnrollmentReviewReader(db, organization.id, enrollmentBindings,
@@ -460,11 +458,7 @@ export function createRegistry(config) {
         operation => transaction(db, operation, 'BEGIN')),
       auditConsoleLogin(member, action, otherCount) {
         const { configured } = scope(member)
-        transact(() => {
-          const result = insertConsoleLoginAudit.run(organization.id, actorHash(configured),
-            action, new Date().toISOString(), otherCount)
-          if (result.changes !== 1) fail(503, 'unavailable')
-        })
+        transact(() => writeConsoleLoginAudit(configured, action, otherCount))
       },
       me(member) {
         const access = scope(member)

@@ -182,13 +182,16 @@ test('valid signed login, synchronous membership, origin-bound logout and revoca
   config.members = [];
   assert.equal(auth.member(browser), null);
   config.members = [configuredMember];
+  assert.equal(auth.member(browser), null);
+  const fresh = signedIn(await mfaLogin({ auth, begin, grant }, 'restored-member'));
+  const freshCookie = fresh.headers.cookie;
   assert.equal((await request(auth, 'GET', '/')).handled, false);
-  forbidden(await request(auth, 'POST', '/auth/logout', { cookie: session }));
-  assert.equal(auth.member(browser), configuredMember);
-  const logout = await request(auth, 'POST', '/auth/logout', { origin, cookie: session });
+  forbidden(await request(auth, 'POST', '/auth/logout', { cookie: freshCookie }));
+  assert.equal(auth.member(fresh), configuredMember);
+  const logout = await request(auth, 'POST', '/auth/logout', { origin, cookie: freshCookie });
   assert.equal(logout.status, 204);
   assert.equal(logout.body, '');
-  assert.equal(auth.member(browser), null);
+  assert.equal(auth.member(fresh), null);
   assert.ok(logout.headers['set-cookie'].every((value) => value.includes('Max-Age=0')));
 });
 
@@ -212,6 +215,15 @@ test('session revision guards logout across same-member logins and preserves pen
     assert.ok(response.headers[header] === undefined, 'logout omits session revision');
   }
 
+  const removed = await login('removed-login');
+  const removedRevision = auth.sessionRevision(inspect(removed));
+  const pending = await begin();
+  config.members = [];
+  assert.ok(auth.sessionRevision(inspect(removed)) == null, 'current membership is required');
+  checkLogout(await logout(`${removed}; ${pending.browser}`, removedRevision), 409);
+  config.members = [configuredMember];
+  assert.equal(auth.sessionRevision(inspect(removed)), null);
+
   const previous = await login('previous-login');
   const previousRevision = auth.sessionRevision(inspect(previous));
   assert.ok(typeof previousRevision === 'string' && /^[a-f0-9]{32}$/.test(previousRevision), 'revision format');
@@ -223,12 +235,7 @@ test('session revision guards logout across same-member logins and preserves pen
   assert.ok(auth.sessionRevision(inspect(current, false)) == null, 'TLS is required');
   assert.ok(auth.sessionRevision(incoming('GET', '/api/management/me')) == null, 'session is required');
 
-  const pending = await begin();
   const cookies = `${current}; ${pending.browser}`;
-  config.members = [];
-  assert.ok(auth.sessionRevision(inspect(current)) == null, 'current membership is required');
-  checkLogout(await logout(cookies, currentRevision), 409);
-  config.members = [configuredMember];
   checkLogout(await logout(cookies, currentRevision, 'https://other.localhost'), 403);
   checkLogout(await logout(cookies, currentRevision, origin, false), 403);
   checkLogout(await logout(cookies, [currentRevision, currentRevision]), 409);
@@ -358,6 +365,70 @@ function signedIn(response) {
   return incoming('GET', '/api/management/me', { cookie });
 }
 
+test('one cookie observing a removed member revokes every login for that subject', async (t) => {
+  const setup = await fixture(t, { withViewer: true });
+  const { auth, config, configuredMember } = setup;
+  const viewerMember = config.members[1];
+  const login = async (code, options) => signedIn(await mfaLogin(setup, code, options));
+  const start = Date.now();
+  let wall = start;
+  t.mock.method(Date, 'now', () => wall);
+  const observed = await login('removed-observed');
+  wall += 1_000;
+  const sibling = await login('removed-sibling');
+  const viewer = await login('removed-viewer', { subject: 'u2' });
+  assert.equal(auth.member(observed), configuredMember);
+  assert.equal(auth.member(sibling), configuredMember);
+
+  config.members = [viewerMember];
+  wall = start + 1_800_000;
+  assert.equal(auth.member(observed), null, 'expired cookie still observes membership removal');
+  config.members = [configuredMember, viewerMember];
+  assert.equal(auth.member(sibling), null);
+  assert.equal(auth.member(viewer), viewerMember);
+});
+
+test('observing an in-place member ID change revokes prior logins even after ID restoration', async (t) => {
+  const setup = await fixture(t);
+  const { auth, configuredMember } = setup;
+  const first = signedIn(await mfaLogin(setup, 'before-id-change'));
+  const second = signedIn(await mfaLogin(setup, 'before-id-change-sibling'));
+  const originalId = configuredMember.id;
+  configuredMember.id = 'reassigned';
+  assert.equal(auth.sessionRevision(first), null);
+  configuredMember.id = originalId;
+  assert.equal(auth.member(first), null);
+  assert.equal(auth.member(second), null);
+  const fresh = signedIn(await mfaLogin(setup, 'after-id-restoration'));
+  assert.equal(auth.member(fresh), configuredMember);
+});
+
+test('only a verified login callback revokes prior bindings on member ID reassignment', async (t) => {
+  const setup = await fixture(t, { withViewer: true });
+  const { auth, config, configuredMember } = setup;
+  const viewerMember = config.members[1];
+  const login = async (code, options) => signedIn(await mfaLogin(setup, code, options));
+  const first = await login('before-callback');
+  const second = await login('before-callback-sibling');
+  const viewer = await login('callback-viewer', { subject: 'u2' });
+  const reassigned = { ...configuredMember, id: 'reassigned' };
+
+  config.members = [reassigned, viewerMember];
+  forbidden(await mfaLogin(setup, 'unverified-reassignment', { tamper: true }));
+  config.members = [configuredMember, viewerMember];
+  assert.equal(auth.member(first), configuredMember);
+  assert.equal(auth.member(second), configuredMember);
+
+  config.members = [reassigned, viewerMember];
+  const fresh = await login('verified-reassignment');
+  config.members = [configuredMember, viewerMember];
+  assert.equal(auth.member(first), null);
+  assert.equal(auth.member(second), null);
+  config.members = [reassigned, viewerMember];
+  assert.equal(auth.member(fresh), reassigned);
+  assert.equal(auth.member(viewer), viewerMember);
+});
+
 test('admin MFA requires exact evidence from a valid signed ID token for a registered identity', async (t) => {
   const harness = await fixture(t, {
     policy: { requireAdminMfa: true },
@@ -404,20 +475,24 @@ test('admin MFA requires exact evidence from a valid signed ID token for a regis
 
 test('active admin MFA allows viewers and revokes their non-MFA sessions on promotion', async (t) => {
   const harness = await fixture(t, { policy: { requireAdminMfa: true } });
-  const { auth, configuredMember } = harness;
+  const { auth, config, configuredMember } = harness;
   configuredMember.role = 'viewer';
   const unchecked = signedIn(await mfaLogin(harness, 'viewer'));
   const checked = signedIn(await mfaLogin(harness, 'viewer-mfa', { claims: { amr: ['mfa'] } }));
   assert.equal(auth.member(unchecked), configuredMember);
   assert.ok(auth.sessionRevision(unchecked));
-  configuredMember.role = 'admin';
+  const replacement = { ...configuredMember };
+  config.members = [replacement];
+  assert.equal(auth.member(unchecked), replacement);
+  assert.equal(auth.member(checked), replacement);
+  replacement.role = 'admin';
   assert.equal(auth.sessionRevision(unchecked), null);
   assert.equal(auth.member(unchecked), null);
   assert.equal(auth.sessionRemainingMs(unchecked), null);
-  assert.equal(auth.member(checked), configuredMember);
-  configuredMember.role = 'viewer';
+  assert.equal(auth.member(checked), replacement);
+  replacement.role = 'viewer';
   assert.equal(auth.member(unchecked), null);
-  assert.equal(auth.member(checked), configuredMember);
+  assert.equal(auth.member(checked), replacement);
 });
 
 test('omitted and false admin MFA policies preserve existing signed login behavior', async (t) => {
