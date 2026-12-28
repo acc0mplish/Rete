@@ -22,19 +22,22 @@ test("compares only current unreviewed sites in current order", () => {
   const basis = item("basis", { changeRevision: "b".repeat(64) });
   const added = item("added");
   const count = item("count", { affected: 3 });
+  const decrease = item("decrease", { affected: 1 });
   const reopened = item("reopened");
   const cause = item("cause", { cause: "report-delay" });
   const baseline = page(item("reopened", { status: "mine" }), item("basis"), item("count"),
-    item("cause"), item("reviewed"), item("removed"), item("unchanged"));
+    item("cause"), item("decrease"), item("reviewed"), item("removed"), item("unchanged"));
   const current = page(basis, item("reviewed", { status: "unclaimed" }), added,
-    item("unchanged"), count, reopened, cause);
+    item("unchanged"), count, reopened, cause, decrease);
 
+  const previous = { cause: "collection-outage", affected: 2 };
   assert.deepEqual(queueChanges(baseline, current), [
-    { item: basis, kind: "changed" },
+    { item: basis, kind: "changed", previous },
     { item: added, kind: "added" },
-    { item: count, kind: "changed" },
+    { item: count, kind: "changed", previous },
     { item: reopened, kind: "added" },
-    { item: cause, kind: "changed" },
+    { item: cause, kind: "changed", previous },
+    { item: decrease, kind: "changed", previous },
   ]);
   assert.deepEqual(queueChanges(current, current), []);
   assert.deepEqual(queueChanges(baseline, { ...current, scopeRevision: "other-scope" }), []);
@@ -71,10 +74,32 @@ test("alerts SSR shows the KST baseline, totals, ten rows and no revisions", asy
     assert.equal([...html.matchAll(/data-testid="queue-alert-row"/g)].length, 10);
     assert.match(html, /aria-label="지점 &lt;0&gt; 전체 진단 열기"/);
     assert.match(html, /변경 · 보고 지연 · 영향 기기 2대/);
+    assert.equal([...html.matchAll(/data-testid="queue-alert-impact"/g)].length, 1);
     assert.match(html, /data-testid="queue-alert-reset"/);
     assert.match(html, /data-testid="queue-alert-more"/);
     assert.ok(!html.includes(revision));
     assert.ok(!html.includes("지점 &lt;10&gt;"));
+
+    const basisRevision = "b".repeat(64);
+    const impactAlerts = queueChanges(
+      page(item("0"), item("1"), item("2"), item("3")),
+      page(item("0", { affected: 3 }), item("1", { affected: 1 }),
+        item("2", { cause: "report-delay" }), item("3", { changeRevision: basisRevision }), item("4")),
+    );
+    const impactHtml = renderToStaticMarkup(createElement(QueueAlerts, { ...props, alerts: impactAlerts }));
+    const impacts = Array.from(impactHtml.matchAll(/data-testid="queue-alert-impact"[^>]*>(.*?)<\/p>/gs),
+      ([, content]) => (content ?? "").replace(/<[^>]*>/g, ""));
+    assert.equal(impacts.length, 4);
+    const [increase = "", decrease = "", cause = "", basis = ""] = impacts;
+    assert.match(increase, /기준 수집 장애 · 영향 기기 2대 → 현재 수집 장애 · 영향 기기 3대 · 증가/);
+    assert.match(decrease, /기준 수집 장애 · 영향 기기 2대 → 현재 수집 장애 · 영향 기기 1대 · 감소/);
+    assert.match(decrease, /복구를 판단할 수 없습니다/);
+    assert.match(cause, /기준 수집 장애 · 영향 기기 2대 → 현재 보고 지연 · 영향 기기 2대 · 대수 동일/);
+    assert.match(basis, /대수 동일 · 진단 근거 변경/);
+    assert.ok(impacts.every(impact => impact.includes("영향 기기가 동일한지는 알 수 없습니다")));
+    for (const raw of [revision, basisRevision, "collection-outage", "report-delay", "changeRevision"]) {
+      assert.ok(!impactHtml.includes(raw), `unexpected raw value: ${raw}`);
+    }
 
     const initial = renderToStaticMarkup(createElement(QueueAlerts, { ...props, alerts: [] }));
     assert.match(initial, /현재 미확인 11곳 · 기준 대비 신규 0곳 · 변경 0곳/);

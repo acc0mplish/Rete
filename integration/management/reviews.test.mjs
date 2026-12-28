@@ -174,6 +174,71 @@ test('audit failure rolls back the acknowledgement and claim', t => {
   assert.equal(current.owner, admin.id)
 })
 
+for (const action of ['acknowledge', 'claim']) {
+  const stateEvent = action === 'acknowledge' ? 'INSERT' : 'UPDATE'
+  const faults = {
+    'ignored state write': `BEFORE ${stateEvent} ON site_review
+      BEGIN SELECT RAISE(IGNORE); END`,
+    'ignored audit insert': `BEFORE INSERT ON site_review_audit
+      BEGIN SELECT RAISE(IGNORE); END`,
+    'deleted audit row': `AFTER INSERT ON site_review_audit
+      BEGIN DELETE FROM site_review_audit
+        WHERE site = NEW.site AND basis = NEW.basis AND action = NEW.action; END`,
+    'modified audit row': `AFTER INSERT ON site_review_audit
+      BEGIN UPDATE site_review_audit SET actor_hash = 'modified'
+        WHERE site = NEW.site AND basis = NEW.basis AND action = NEW.action; END`,
+    'modified state row': `AFTER ${stateEvent} ON site_review
+      BEGIN UPDATE site_review SET acknowledged_actor = 'modified'
+        WHERE site = NEW.site AND basis = NEW.basis; END`,
+    'extra state write at another site': `AFTER INSERT ON site_review_audit
+      BEGIN UPDATE site_review SET acknowledged_actor = 'modified' WHERE site = 'b'; END`,
+  }
+  for (const [fault, trigger] of Object.entries(faults)) {
+    test(`${action} rolls back on ${fault} and can be retried once`, t => {
+      const fleet = fixture(t)
+      const registry = fleet.open({ devices: [...devices, {
+        ...devices[0], id: 'pc3', site: 'b', fingerprint: '3'.repeat(64),
+      }] })
+      registry.reviewSite(admin, 'b', { action: 'acknowledge', revision: registry.siteReview(admin, 'b').revision })
+      const initial = read(registry)
+      const current = action === 'claim' ? write(registry, admin, 'acknowledge', initial) : initial
+      const member = action === 'claim' ? other : admin
+      const snapshot = () => fleet.inspect(db => ({
+        reviews: db.prepare('SELECT * FROM site_review ORDER BY site, basis').all(),
+        audits: db.prepare('SELECT * FROM site_review_audit ORDER BY site, basis, action').all(),
+      }))
+      const before = snapshot()
+
+      fleet.inspect(db => db.exec(`CREATE TRIGGER review_fault ${trigger};`))
+      assert.throws(() => write(registry, member, action, current), { status: 503, code: 'unavailable' })
+      assert.deepEqual(read(registry), current)
+      assert.deepEqual(snapshot(), before)
+      fleet.inspect(db => db.exec('DROP TRIGGER review_fault'))
+
+      const updated = write(registry, member, action, current)
+      assert.notEqual(updated.revision, current.revision)
+      assert.deepEqual(read(registry), updated)
+      assert.equal(updated.acknowledgedBy, admin.id)
+      if (action === 'claim') {
+        assert.equal(updated.acknowledgedAt, current.acknowledgedAt)
+        assert.equal(updated.owner, other.id)
+      }
+      const after = snapshot()
+      assert.equal(after.audits.length, before.audits.length + 1)
+      const review = after.reviews.find(row => row.site === 'a')
+      const audit = after.audits.find(row => row.site === 'a' && row.action === action)
+      const receivedAt = action === 'claim' ? updated.claimedAt : updated.acknowledgedAt
+      assert.equal(new Date(receivedAt).toISOString(), receivedAt)
+      assert.deepEqual({ ...audit }, {
+        site: 'a', basis: review.basis, action, actor: member.id, received_at: receivedAt,
+        actor_hash: createHash('sha256').update(JSON.stringify([member.issuer, member.subject, member.id])).digest('hex'),
+      })
+      assert.deepEqual(write(registry, member, action, updated), updated)
+      assert.deepEqual(snapshot(), after)
+    })
+  }
+}
+
 for (const collectionOutages of [[], outage]) {
   const cause = collectionOutages.length ? 'collection-outage' : 'report-delay'
   test(`report control invalidates ${cause} reviews across restart and resume`, t => {

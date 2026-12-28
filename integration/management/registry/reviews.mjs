@@ -4,6 +4,9 @@ import { fail } from './validation.mjs'
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const stale = () => fail(409, 'stale-review')
+const unavailable = () => fail(503, 'unavailable')
+const matches = (row, expected) =>
+  row && Object.entries(expected).every(([key, value]) => row[key] === value)
 const delayedStates = new Set(['delayed', 'long-unreported', 'never-reported'])
 const statusOrder = { new: 0, unclaimed: 1, mine: 2, other: 3 }
 const actorHash = ({ issuer, subject, id }) => hash([issuer, subject, id])
@@ -95,6 +98,8 @@ export function createReviews(db, reportState) {
     UPDATE site_review SET owner = ?, owner_actor = ?, claimed_at = ? WHERE site = ? AND basis = ?
   `)
   const audit = db.prepare('INSERT INTO site_review_audit VALUES (?, ?, ?, ?, ?, ?)')
+  const findAudit = db.prepare('SELECT * FROM site_review_audit WHERE site = ? AND basis = ? AND action = ?')
+  const totalChanges = db.prepare('SELECT total_changes() AS count')
 
   function diagnostic(siteId, asOf) {
     const declaration = findOutage.get(siteId)
@@ -191,17 +196,31 @@ export function createReviews(db, reportState) {
       if (body.revision !== dto.revision) stale()
       const { id } = scope.configured
       const actor = actorHash(scope.configured)
-      if (body.action === 'acknowledge') {
+      const { action } = body
+      const before = totalChanges.get().count
+      let expected
+      if (action === 'acknowledge') {
         if (saved?.acknowledged_actor === actor) return response(dto)
         if (saved) stale()
-        acknowledge.run(siteId, basis, id, actor, now)
+        if (acknowledge.run(siteId, basis, id, actor, now).changes !== 1) unavailable()
+        expected = {
+          site: siteId, basis,
+          acknowledged_by: id, acknowledged_actor: actor, acknowledged_at: now,
+          owner: null, owner_actor: null, claimed_at: null,
+        }
       } else {
         if (saved?.owner_actor === actor) return response(dto)
         if (!saved || saved.owner_actor !== null) stale()
-        claim.run(id, actor, now, siteId, basis)
+        if (claim.run(id, actor, now, siteId, basis).changes !== 1) unavailable()
+        expected = { ...saved, owner: id, owner_actor: actor, claimed_at: now }
       }
-      audit.run(siteId, basis, body.action, id, actor, now)
-      return response(project(current, find.get(siteId, basis)))
+      if (audit.run(siteId, basis, action, id, actor, now).changes !== 1 ||
+          totalChanges.get().count - before !== 2) unavailable()
+      const persisted = find.get(siteId, basis)
+      if (!matches(persisted, expected) || !matches(findAudit.get(siteId, basis, action), {
+        site: siteId, basis, action, actor: id, actor_hash: actor, received_at: now,
+      })) unavailable()
+      return response(project(current, persisted))
     },
   }
 }
