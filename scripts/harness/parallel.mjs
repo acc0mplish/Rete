@@ -192,13 +192,21 @@ function clean(dir, what) {
 
 // ── 고르기 ────────────────────────────────────────────────────────
 
+const forecastDependencies = (it) => it.closedPending === true ? it.pendingDependencies : [...it.hard, ...it.partial];
+
 /** 뒤에 남은 일이 긴 이슈일수록 먼저 한다(임계 경로). */
 function tails(issues) {
   const memo = new Map();
+  const visiting = new Set();
   const tail = (id) => {
     if (!memo.has(id)) {
-      const next = [...issues.values()].filter((i) => !i.done && (i.hard.includes(id) || i.partial.includes(id)));
-      memo.set(id, (issues.get(id).done ? 0 : issues.get(id).days) + Math.max(0, ...next.map((i) => tail(i.id))));
+      if (visiting.has(id)) stop(`순환 의존: ${id}`);
+      visiting.add(id);
+      const it = issues.get(id);
+      const next = [...issues.values()].filter((i) => !i.done && forecastDependencies(i).includes(id));
+      const days = it.done || it.closedPending === true ? 0 : it.days;
+      memo.set(id, days + Math.max(0, ...next.map((i) => tail(i.id))));
+      visiting.delete(id);
     }
     return memo.get(id);
   };
@@ -213,7 +221,7 @@ function pick(issues, busy, room, done = (id) => issues.get(id)?.done, forecasti
   const order = [...issues.keys()];
   const ready = order.filter((id) => {
     const it = issues.get(id);
-    if (done(id) || it.outside || it.awaitingGithubState || !it.listed || busy.some((b) => b.id === id)) return false;
+    if (done(id) || it.closedPending === true || it.outside || it.awaitingGithubState || !it.listed || busy.some((b) => b.id === id)) return false;
     return forecasting ? [...it.hard, ...it.partial].every(done) : !lacks(issues, it, done).length;
   });
   ready.sort((a, b) => rank.get(b) - rank.get(a) || order.indexOf(a) - order.indexOf(b));
@@ -230,11 +238,22 @@ function pick(issues, busy, room, done = (id) => issues.get(id)?.done, forecasti
 
 /** 사용자 결정과 배정하지 않는 이슈는 바로 풀린다고 치고 끝까지의 순서를 어림한다. */
 function forecast(issues, max) {
-  const done = new Set([...issues.values()].filter((i) => i.done || i.outside || !i.listed).map((i) => i.id));
+  const pending = [...issues.values()].filter((i) => i.closedPending === true);
+  const done = new Set([...issues.values()].filter((i) => i.closedPending !== true && (i.done || i.outside || !i.listed)).map((i) => i.id));
+  for (const it of pending) {
+    const unknown = it.pendingDependencies.filter((d) => !issues.has(d));
+    if (unknown.length) stop(`${it.id}: 등록되지 않은 선행 이슈: ${unknown.join(", ")}`);
+  }
   const running = [];
   const log = [];
   let t = 0;
   for (;;) {
+    // 배정 없이 끝나는 연쇄 의존을 같은 시점에 모두 반영한다.
+    let previousSize;
+    do {
+      previousSize = done.size;
+      for (const it of pending) if (it.pendingDependencies.every((d) => done.has(d))) done.add(it.id);
+    } while (done.size > previousSize);
     for (const c of pick(issues, running, max - running.length, (id) => done.has(id), true).chosen) {
       const lane = { ...c, from: t, to: t + issues.get(c.id).days };
       running.push(lane);
@@ -266,8 +285,10 @@ function plan(repo, max, all) {
     console.log(`  ${id} ${issues.get(id).title}${before ? ` [앞서 ${before}번 합침. 지금 할 수 있는 일이 남았는지 먼저 볼 것]` : ""}${p.length ? ` [${p.join(", ")} 전에는 일부만]` : ""}\n      ${scope.join(", ")}`);
   }
   if (waiting.length) console.log(`\n선행은 끝났지만 기다림:\n${waiting.map((w) => `  ${w.id}: ${w.why}`).join("\n")}`);
+  const pending = [...issues.values()].filter((i) => i.closedPending === true);
+  if (pending.length) console.log(`\nGitHub 종료 · 선행 완료 대기:\n${pending.map((i) => `  ${i.id}: ${missing(issues, i.pendingDependencies).join(", ")}`).join("\n")}`);
   // 앞이 끝나면 풀리는 것은 빼고, 사람이 풀어야 하는 것만 보인다.
-  const human = [...issues.values()].filter((i) => !i.done && i.listed && !i.of && (i.blocked || i.hard.some((d) => !issues.get(d)?.done && issues.get(d)?.outside)));
+  const human = [...issues.values()].filter((i) => !i.done && i.closedPending !== true && i.listed && !i.of && (i.blocked || i.hard.some((d) => !issues.get(d)?.done && issues.get(d)?.outside)));
   if (human.length) console.log(`\n사용자가 정해야 풀림:\n${human.map((i) => `  ${i.id}: ${[i.blocked, ...i.hard.filter((d) => !issues.get(d)?.done && issues.get(d)?.outside).map((d) => `${d} ${issues.get(d).title} (${issues.get(d).outside})`)].filter(Boolean).join(" / ")}`).join("\n")}`);
   if (unlisted(issues).length) console.log(`\n${LIST}에 없어 배정할 수 없음: ${unlisted(issues).join(", ")}`);
   const off = problems(got).filter((p) => !p.includes("배정할 수 없음"));
@@ -321,6 +342,7 @@ function start(repo, id) {
     init(repo);
     const { issues } = plans(repo);
     const it = issues.get(id) ?? stop(`${id}은(는) docs/prd의 이슈 문서에도 ${LIST}에도 없음`);
+    if (it.closedPending === true) stop(`${id}은(는) GitHub 종료 상태이며 선행 완료 대기 중: ${missing(issues, it.pendingDependencies).join(", ")}`);
     if (it.done) stop(`${id}은(는) 이미 끝난 이슈`);
     if (it.outside) stop(`${id}은(는) 배정하지 않는 이슈: ${it.outside}`);
     if (!it.listed || !it.scope.length) stop(`${LIST}에 ${id}의 쓰기 범위가 없음. 의존과 범위를 적고 커밋한 뒤 시작할 것`);

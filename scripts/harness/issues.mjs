@@ -143,12 +143,14 @@ export function collect(paths, read) {
 
   const cmpPaths = new Map(paths.map((p) => p.match(CMP_DOC)).filter(Boolean).map(([path, id]) => [id, path]));
   const dependency = (id) => issues.has(id) || !id.startsWith("GH-") ? id : byNumber.get(id.slice(3)) ?? id;
+  const closedDependencies = new Map();
   for (const it of [...issues.values()]) {
     const e = list.issues?.[it.id];
     it.githubState = githubStates[it.github];
     it.awaitingGithubState = Boolean(e?.github && !it.githubState);
     it.done = it.githubState === "CLOSED" || (!it.githubState && !it.awaitingGithubState && (it.said || it.mapped));
     it.listed = Boolean(e);
+    const closedCatalog = it.listed && !it.doc && CATALOG_ID.test(it.id) && it.githubState === "CLOSED";
     it.outside = list.outside?.[it.id];
     for (const k of KINDS) it[k] = flat(e?.[k]).map(dependency);
     // CMP 원문과 체크 수는 표시용이다. 조각으로 나누기 전의 직접 의존만 대조한다.
@@ -177,12 +179,31 @@ export function collect(paths, read) {
         met: p.done ? 1 : 0, total: 1, done: Boolean(p.done) || it.done, days: DAYS[p.size] ?? DAYS.M,
         hard: [...it.hard, ...(p.after ?? []).map((l) => it.id + l)], partial: [], soft: [...it.partial, ...it.soft], scope: flat(p.scope),
       });
+      if (closedCatalog) closedDependencies.set(id, [...new Set([...issues.get(id).hard, ...it.partial])]);
     }
     if (parts.length) {
       // 나눈 이슈 자체는 조각을 모두 합친 뒤 수용 기준을 맞춰 보고 닫는 일만 남는다.
       it.parts = parts.map(([l]) => it.id + l);
       Object.assign(it, { hard: [...new Set([...it.hard, ...it.partial, ...it.parts])], partial: [], days: DAYS.S });
     }
+    if (closedCatalog) closedDependencies.set(it.id, [...new Set([...it.hard, ...it.partial])]);
+  }
+  // Seed only independently completed issues. Missing dependencies and cycles cannot unlock themselves.
+  for (const id of closedDependencies.keys()) issues.get(id).done = false;
+  let changed;
+  do {
+    changed = false;
+    for (const [id, dependencies] of closedDependencies) {
+      const it = issues.get(id);
+      if (!it.done && dependencies.every((d) => issues.get(d)?.done)) {
+        it.done = true;
+        changed = true;
+      }
+    }
+  } while (changed);
+  for (const [id, dependencies] of closedDependencies) {
+    const it = issues.get(id);
+    if (!it.done) Object.assign(it, { closedPending: true, pendingDependencies: dependencies });
   }
   for (const it of issues.values()) {
     const unknown = KINDS.flatMap((k) => it[k]).filter((id) => !issues.has(id));
@@ -265,7 +286,8 @@ export function problems({ issues, list, byNumber }) {
     if (state.get(id) === 2 || !issues.has(id)) return;
     if (state.get(id) === 1) return void out.push(`순환 의존: ${[...path.slice(path.indexOf(id)), id].join(" → ")}`);
     state.set(id, 1);
-    for (const d of [...issues.get(id).hard, ...issues.get(id).partial]) visit(d, [...path, id]);
+    const it = issues.get(id);
+    for (const d of it.closedPending ? it.pendingDependencies : [...it.hard, ...it.partial]) visit(d, [...path, id]);
     state.set(id, 2);
   };
   for (const id of issues.keys()) visit(id, []);
@@ -274,7 +296,8 @@ export function problems({ issues, list, byNumber }) {
 
 /** 이 이슈를 막는 것. 없으면 빈 목록. */
 export function lacks(issues, it, done = (id) => issues.get(id)?.done) {
-  const out = it.hard.filter((d) => !done(d)).map((d) => (issues.get(d)?.outside ? `${d}(${issues.get(d).outside})` : d));
+  const dependencies = it.closedPending ? it.pendingDependencies : it.hard;
+  const out = dependencies.filter((d) => !done(d)).map((d) => (issues.get(d)?.outside ? `${d}(${issues.get(d).outside})` : d));
   if (it.blocked) out.push(`결정 필요: ${it.blocked}`);
   return out;
 }
@@ -285,7 +308,7 @@ function main([cmd, arg]) {
   const { issues, list, byNumber } = parse(resolve(fileURLToPath(import.meta.url), "../../.."));
   if (cmd === "status") {
     const all = [...issues.values()].filter((i) => !i.outside);
-    const open = all.filter((i) => !i.done);
+    const open = all.filter((i) => !i.done && !i.closedPending);
     const row = (i) => `  ${i.id}${(i.doc || i.cmpHard) && !i.parts ? ` (${i.met}/${i.total})` : ""} ${i.title}`;
     console.log(`열린 이슈와 조각 ${open.length}`);
     console.log("\n착수 가능:");
@@ -295,7 +318,9 @@ function main([cmd, arg]) {
     }
     console.log("\n대기:");
     for (const i of open.filter((x) => x.listed && lacks(issues, x).length)) console.log(`${row(i)} ← ${lacks(issues, i).join(", ")}`);
-    const rest = [...issues.values()].filter((i) => i.outside && !i.done);
+    const closedPending = [...issues.values()].filter((i) => i.closedPending);
+    if (closedPending.length) console.log(`\nGitHub 종료 · 선행 대기:\n${closedPending.map((i) => `${row(i)} ← ${lacks(issues, i).join(", ")}`).join("\n")}`);
+    const rest = [...issues.values()].filter((i) => i.outside && !i.done && !i.closedPending);
     if (rest.length) console.log(`\n배정하지 않음:\n${rest.map((i) => `  ${i.id} ${i.title}: ${i.outside}`).join("\n")}`);
     if (unlisted(issues).length) console.log(`\n${LIST}에 없어 배정할 수 없음: ${unlisted(issues).join(", ")}`);
     if (unmapped(issues).length) console.log(`\n이슈 문서에는 완료인데 매핑 표(M*-issue-map.md)에 반영되지 않음: ${unmapped(issues).join(", ")}`);
@@ -304,7 +329,7 @@ function main([cmd, arg]) {
   const id = canonical(arg);
   const it = cmd === "show" && (issues.get(id) ?? (id.startsWith("GH-") && issues.get(byNumber.get(id.slice(3)))));
   if (it) {
-    const waits = [...it.hard, ...it.partial];
+    const waits = it.closedPending ? it.pendingDependencies : [...it.hard, ...it.partial];
     const e = list.issues?.[it.of ?? it.id];
     const from = (x) => [CITED, GUESS].flatMap((k) => (x?.[k]?.length ? `${x[k].join(", ")} (${k})` : [])).join("; ");
     console.log(it.body);

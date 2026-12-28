@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -104,17 +105,118 @@ test("sync preserves catalog and mode, rejects partial results and intervening e
   assert.deepEqual(readdirSync(dirname(path)), ["issues.json"]);
 });
 
-test("closed catalog parents require hard and partial predecessors, unlike mapped-only local issues", () => {
+test("closed catalog parents with unfinished hard or partial predecessors stay closed but block dependents", (t) => {
   const list = structuredClone(catalog);
   list.githubStates = { 60: "OPEN", 99: "CLOSED", 145: "CLOSED" };
   list.issues["GH-145"].partial = { 추정: ["CMP-01"] };
   list.issues["GH-145"].soft = { 추정: ["M9-01"] };
   list.issues["M9-01"].hard = { 추정: ["CMP-01"] };
-  const data = collect(Object.keys(docs), (p) => p === LIST ? JSON.stringify(list) : docs[p].replace("[x]", "[ ]"));
+  list.issues["GH-146"] = { github: 146, title: "Dependent", scope, hard: { 추정: ["CMP-44", "GH-145a"] } };
+  list.githubStates[146] = "OPEN";
+  const mappedDocs = { ...docs, [DOC]: docs[DOC].replace("[x]", "[ ]") };
+  const data = collect(Object.keys(mappedDocs), (path) => path === LIST ? JSON.stringify(list) : mappedDocs[path]);
+  const { issues } = data;
+  for (const id of ["CMP-44", "GH-145", "GH-145a"]) {
+    assert.equal(issues.get(id).githubState, "CLOSED", id);
+    assert.equal(issues.get(id).done, false, id);
+    assert.equal(issues.get(id).closedPending, true, id);
+    assert.ok(lacks(issues, issues.get(id)).includes("CMP-01"), id);
+  }
+  assert.equal(issues.get("M9-01").done, true);
+  assert.deepEqual(lacks(issues, issues.get("GH-146")), ["CMP-44", "GH-145a"]);
+  assert.deepEqual(problems(data), []);
+
+  const root = mkdtempSync(join(tmpdir(), "rete-closed-pending-"));
+  t.after(() => rmSync(root, { recursive: true }));
+  const cli = join(root, "scripts/harness/issues.mjs");
+  mkdirSync(dirname(cli), { recursive: true });
+  mkdirSync(join(root, "docs/prd"), { recursive: true });
+  copyFileSync(new URL("./issues.mjs", import.meta.url), cli);
+  writeFileSync(join(root, LIST), JSON.stringify(list));
+  for (const [path, body] of Object.entries(mappedDocs)) writeFileSync(join(root, path), body);
+  const status = execFileSync(process.execPath, [cli, "status"], { encoding: "utf8" });
+  assert.match(status, /^열린 이슈와 조각 3$/m);
+  const ready = status.match(/^착수 가능:\n((?: {2}[^\n]+\n)*)/m)?.[1];
+  assert.ok(ready?.includes("CMP-01a"), status);
+  assert.doesNotMatch(ready, /CMP-44|GH-145|GH-146/);
+  const show = execFileSync(process.execPath, [cli, "show", "GH-145a"], { encoding: "utf8" });
+  assert.match(show, /^선행: .*CMP-01 미완/m);
+
+  issues.get("CMP-44").done = true;
+  issues.get("GH-145").done = true;
   assert.deepEqual(problems(data).sort(), [
     "CMP-44: 완료로 표시됐지만 선행 CMP-01가 미완",
     "GH-145: 완료로 표시됐지만 선행 CMP-01가 미완",
+    "GH-145: 완료로 표시됐지만 선행 GH-145a가 미완",
   ]);
+});
+
+test("closed chains settle in reverse declaration order after hard and partial predecessors finish", () => {
+  const list = {
+    githubStates: { 146: "CLOSED", 145: "CLOSED", 60: "CLOSED", 61: "OPEN", 62: "OPEN" },
+    issues: {
+      "GH-146": { github: 146, title: "Tail", scope, hard: { 추정: ["GH-145b"] } },
+      "GH-145": {
+        github: 145, title: "Split", scope,
+        hard: { 추정: ["CMP-01"] }, partial: { 추정: ["CMP-02"] }, soft: { 추정: ["CMP-03"] },
+        parts: { b: { title: "Second", scope, after: ["a"] }, a: { title: "First", scope, done: true } },
+      },
+      "CMP-01": { github: 60, title: "Middle", scope, hard: { 추정: ["CMP-02"] } },
+      "CMP-02": { github: 61, title: "Predecessor", scope },
+      "CMP-03": { github: 62, title: "Coordination", scope },
+      "M9-01": { scope },
+    },
+  };
+  const expected = {
+    "GH-146": ["GH-145b"],
+    "GH-145": ["CMP-01", "CMP-02", "GH-145a", "GH-145b"],
+    "GH-145b": ["CMP-01", "CMP-02", "GH-145a"],
+    "GH-145a": ["CMP-01", "CMP-02"],
+    "CMP-01": ["CMP-02"],
+  };
+  const pending = fixture(list);
+  assert.deepEqual(problems(pending), []);
+  for (const [id, dependencies] of Object.entries(expected)) {
+    const issue = pending.issues.get(id);
+    assert.equal(issue.done, false, id);
+    assert.equal(issue.closedPending, true, id);
+    assert.deepEqual([...issue.pendingDependencies].sort(), dependencies.sort(), id);
+  }
+
+  list.githubStates[61] = "CLOSED";
+  const settled = fixture(list);
+  assert.deepEqual(problems(settled), []);
+  for (const id of Object.keys(expected)) {
+    assert.equal(settled.issues.get(id).done, true, id);
+    assert.notEqual(settled.issues.get(id).closedPending, true, id);
+  }
+  assert.equal(settled.issues.get("CMP-03").done, false);
+
+  list.githubStates[145] = "OPEN";
+  const reopened = fixture(list);
+  assert.deepEqual(problems(reopened), []);
+  for (const id of ["GH-145", "GH-145b"]) {
+    assert.equal(reopened.issues.get(id).done, false, id);
+    assert.notEqual(reopened.issues.get(id).closedPending, true, id);
+  }
+  assert.equal(reopened.issues.get("GH-145a").done, true);
+  assert.equal(reopened.issues.get("GH-146").closedPending, true);
+});
+
+test("closed pending does not hide missing dependencies or cycles", () => {
+  const list = structuredClone(catalog);
+  list.githubStates = { 60: "CLOSED", 99: "CLOSED", 145: "CLOSED" };
+  list.issues["CMP-01"].partial = { 추정: ["CMP-44"] };
+  list.issues["GH-145"].hard = { 추정: ["GH-404"] };
+  list.issues["GH-145"].parts.a.after = ["b"];
+  const data = fixture(list);
+  for (const id of ["CMP-01", "CMP-44", "GH-145", "GH-145a"]) {
+    assert.equal(data.issues.get(id).done, false, id);
+  }
+  const errors = problems(data).join("\n");
+  assert.match(errors, /순환 의존: .*CMP-01.*CMP-44.*CMP-01/);
+  assert.match(errors, /GH-145: 없는 이슈 GH-404에 의존/);
+  assert.match(errors, /GH-145: 없는 조각 b 뒤로 적힘/);
 });
 
 test("optional CMP brief preserves snapshot authority and checks only direct links", (t) => {

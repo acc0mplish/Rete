@@ -537,6 +537,68 @@ test("결정이 필요한 이슈와 배정하지 않는 이슈는 시작할 수 
   assert.match(git(r.root, "log", "-1", "--format=%s", "lanes/integration"), /\(#33\)$/);
 });
 
+test("GitHub 종료 대기는 배정하지 않고 선행이 끝나야 후속을 시작할 수 있다", { skip }, async () => {
+  const r = fresh();
+  const [prerequisite, closed, parent, next, nextPart] =
+    ["GH-19801", "GH-19802", "GH-19803", "GH-19804", "GH-19805"];
+  const part = `${parent}a`;
+  const scope = (id) => `scripts/fixture/${id}/`;
+  const title = (id) => `Closed dependency fixture (${id})`;
+  const path = "scripts/harness/issues.json";
+  const list = JSON.parse(readFileSync(join(r.root, path), "utf8"));
+  const register = (id, state, dependencies = {}) => {
+    const github = Number(id.slice(3));
+    list.githubStates[github] = state;
+    list.issues[id] = { github, title: title(id), scope: { 추정: [scope(id)] }, ...dependencies };
+  };
+  const snapshot = () => {
+    writeFileSync(join(r.root, path), JSON.stringify(list));
+    git(r.root, "add", path);
+    git(r.root, "commit", "-qm", "closed dependency fixture snapshot");
+    return git(r.root, "rev-parse", "HEAD");
+  };
+
+  register(prerequisite, "OPEN");
+  register(closed, "CLOSED", { hard: { 추정: [prerequisite] } });
+  register(parent, "CLOSED", {
+    partial: { 추정: [prerequisite] },
+    parts: { a: { title: title(part), scope: { 추정: [scope(part)] } } },
+  });
+  register(next, "OPEN", { hard: { 추정: [closed, parent] } });
+  register(nextPart, "OPEN", { hard: { 추정: [part] } });
+  const before = snapshot();
+
+  const pending = [closed, parent, part];
+  const successors = [next, nextPart];
+  const current = await r.good("plan", "--max", "100");
+  assert.ok(current.includes(scope(prerequisite)), current);
+  for (const id of [...pending, ...successors]) assert.ok(!current.includes(scope(id)), current);
+
+  const forecast = await r.good("plan", "--all", "--max", "100");
+  const prerequisiteAt = forecast.indexOf(title(prerequisite));
+  assert.ok(prerequisiteAt >= 0, forecast);
+  for (const id of pending) assert.ok(!forecast.includes(title(id)), forecast);
+  for (const id of successors) assert.ok(forecast.indexOf(title(id)) > prerequisiteAt, forecast);
+
+  for (const id of pending) await r.bad(/GitHub 종료/, "start", id);
+  for (const id of successors) {
+    const result = await r.cli(["start", id]);
+    assert.equal(result.code, 1, result.out);
+    assert.ok(!existsSync(r.lane(id)));
+  }
+
+  // start는 통합 브랜치를 읽으므로 새 GitHub 스냅샷을 거기에도 반영한다.
+  list.githubStates[list.issues[prerequisite].github] = "CLOSED";
+  git(r.root, "update-ref", "refs/heads/lanes/integration", snapshot(), before);
+  const released = await r.good("plan", "--max", "100");
+  for (const id of pending) assert.ok(!released.includes(scope(id)), released);
+  for (const id of successors) {
+    assert.ok(released.includes(scope(id)), released);
+    await r.good("start", id);
+    assert.ok(existsSync(r.lane(id)));
+  }
+});
+
 test("두 작업이 다시 만든 매니페스트가 충돌하면 도구가 다시 만든다", { skip }, async () => {
   const r = fresh();
   await Promise.all([r.good("start", "M9-01"), r.good("start", "M9-E04")]);
