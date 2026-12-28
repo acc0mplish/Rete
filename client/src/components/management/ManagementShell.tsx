@@ -22,6 +22,7 @@ import { BulkPreflight } from "./BulkPreflight.tsx";
 import { PolicyPreviewPanel } from "./PolicyPreviewPanel.tsx";
 import { ReceiptHistory } from "./ReceiptHistory.tsx";
 import { ReportControlPanel } from "./ReportControlPanel.tsx";
+import { FieldRecoveryPanel } from "./FieldRecoveryPanel.tsx";
 import { ReportWatchPanel } from "./ReportWatchPanel.tsx";
 import { BatchWatch } from "./BatchWatch.tsx";
 import { ReportWatchAudit } from "./ReportWatchAudit.tsx";
@@ -456,7 +457,7 @@ function ConsoleSession({
               : login({ kind: "forbidden" })
             : !browseValid ? login({ kind: "checking" }) : account.permissions.clients
               ? <ClientWorkspace key={JSON.stringify([sessionKey, browse !== null])}
-                account={account} inventory={inventory} sessionRefresh={liveSession}
+                account={account} inventory={inventory} sessionRefresh={liveSession} sessionRevision={sessionRevision}
                 route={route} go={go}
                 browse={browse}
                 checking={checking}
@@ -482,13 +483,15 @@ export function resolveReceiptCheck(
 }
 
 function ClientWorkspace({
-  account, inventory, route, go, browse, checking, sessionRefresh, onAccessError, onSelectionAccessError, onRefreshSession, canAssign,
+  account, inventory, route, go, browse, checking, sessionRefresh, sessionRevision,
+  onAccessError, onSelectionAccessError, onRefreshSession, canAssign,
 }: Pick<ReturnType<typeof useRoute>, "route" | "go"> & {
   account: ManagementSession;
   inventory: LiveInventory;
   browse: ClientBrowse | null;
   checking: boolean;
   sessionRefresh?: LoadState<ManagementSession>;
+  sessionRevision?: string;
   canAssign: boolean;
   onRefreshSession: () => void;
   onAccessError: (error: InventoryError) => void;
@@ -844,12 +847,12 @@ function ClientWorkspace({
   }, [canAssign, reportChecking, inventory, detail, id, account]);
   const reportWatch = control && control.id === id && detail.kind === "ready" &&
     detail.data.reportWatchSupported === true && inventory.reportWatch && (
-    <ReportWatchPanel key={JSON.stringify([id, control.generation, control.revision])}
+    <ReportWatchPanel key={JSON.stringify(["ReportWatchPanel", id, control.generation, control.revision])}
       control={control} inventory={inventory} scopeRevision={account.scopeRevision}
       onAccessError={onSelectionAccessError} onReload={() => setDetailVersion(version => version + 1)} />
   );
   const reportControl = control && control.id === id && inventory.controlReport && detail.kind === "ready" && (
-    <ReportControlPanel key={JSON.stringify([control.id, control.generation, control.revision])}
+    <ReportControlPanel key={JSON.stringify(["ReportControlPanel", control.id, control.generation, control.revision])}
       control={control} inventory={inventory} scopeRevision={account.scopeRevision}
       onAccessError={onSelectionAccessError}
       onSubmit={() => setInvalidatedPolicyDetail(detail.data)}
@@ -858,9 +861,16 @@ function ClientWorkspace({
         setPageVersion(version => version + 1);
       }} />
   );
+  const fieldRecovery = !reportChecking && control?.suspended && control.id === id &&
+    detail.kind === "ready" && detail.data.id === id && detail.data !== invalidatedPolicyDetail &&
+    account.fieldRecoverySupported === true && inventory.fieldRecovery && (
+    <FieldRecoveryPanel key={JSON.stringify(["FieldRecoveryPanel", id, control.generation, control.revision, detailVersion, sessionRevision])}
+      control={control} inventory={inventory} scopeRevision={account.scopeRevision} actorId={account.principal.id}
+      onAccessError={onSelectionAccessError} onReload={() => setDetailVersion(version => version + 1)} />
+  );
   const reportWatchAudit = control && control.id === id &&
     account.reportWatchAuditSupported === true && inventory.listReportWatchAudit && (
-    <ReportWatchAudit key={JSON.stringify([id, control.generation, control.revision])}
+    <ReportWatchAudit key={JSON.stringify(["ReportWatchAudit", id, control.generation, control.revision])}
       control={control} inventory={inventory} scopeRevision={account.scopeRevision}
       onAccessError={onSelectionAccessError} onReload={() => setDetailVersion(version => version + 1)} />
   );
@@ -940,7 +950,7 @@ function ClientWorkspace({
       canComparePreflight={preflightAvailable && !checking}
       assignmentReceipt={receipt} reportControl={<div hidden={reportChecking} inert={reportChecking}>
         {teamBook}
-        {reportControl}{reportWatch}{reportWatchAudit}
+        {reportControl}{fieldRecovery}{reportWatch}{reportWatchAudit}
         {deviceReaders && <MemberScopes key={JSON.stringify(Object.values(deviceReaders.target))}
           inventory={inventory} session={account} onAccessError={onSelectionAccessError} deviceReaders={deviceReaders} />}
         <DeviceApprovalHistory id={id} detail={detail} checking={reportChecking}

@@ -17,6 +17,7 @@ import {
   createEnrollmentReview, createEnrollmentReviewReader, reconcileEnrollmentReviews, validEnrollmentCandidates,
 } from './registry/enrollment-review.mjs'
 import { createFeatureStore, reconcileFeatures } from './registry/feature-store.mjs'
+import { createFieldRecovery, reconcileFieldRecovery } from './registry/field-recovery.mjs'
 import { createGroupChanges, reconcileGroupChanges } from './registry/group-changes.mjs'
 import { readGroupHealth } from './registry/group-health.mjs'
 import { createGroupPreflight } from './registry/group-preflight.mjs'
@@ -183,6 +184,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcileReports(db)
     reconcilePolicyObservations(db)
     reconcileReportControl(db)
+    reconcileFieldRecovery(db)
     reconcileReportWatch(db)
     reconcileReportLease(db)
     reconcileBatchWatch(db)
@@ -391,6 +393,7 @@ export function createRegistry(config) {
     })
 
     return {
+      fieldRecovery: createFieldRecovery({ db, scope, transact, findBound, inScope, reportControl }),
       assetLookup: createAssetLookup({
         db, organizationId: organization.id, scope, transact, devices, plannedAssets, outages, findBound, inScope,
       }),
@@ -442,6 +445,7 @@ export function createRegistry(config) {
           ...(admin && {
             enrollmentAuditSupported: true, reportWatchAuditSupported: true,
             bulkPreflightSupported: true, batchWatchSupported: true,
+            fieldRecoverySupported: true,
           }),
           ...(enrollmentExceptionSupported ? {
             enrollmentExceptionSupported: true, onboardingExceptionSupported: true,

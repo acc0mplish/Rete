@@ -1,0 +1,21 @@
+.rm-field-recovery {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  padding: var(--klic-component-card-spacing-default);
+  border: 1px solid var(--klic-component-block-color-border);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.rm-field-recovery p,
+.rm-field-recovery ol {
+  margin: 0;
+}
+
+.rm-field-recovery button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}

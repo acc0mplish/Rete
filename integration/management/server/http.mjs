@@ -305,6 +305,20 @@ function isHex32(value) {
   return typeof value === 'string' && value.length === 64 && /^[0-9a-f]{64}$/.test(value);
 }
 
+export async function fieldRecoveryBody(req) {
+  if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
+    throw new RequestError(415, 'unsupported-media-type');
+  }
+  const invalid = 'invalid-field-recovery';
+  const body = await readJson(req, BODY_LIMIT, invalid, 3);
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).length !== 3 || !isHex32(body.controlRevision) || !isHex32(body.revision) ||
+      (body.action !== 'request' && body.action !== 'confirm')) {
+    throw new RequestError(400, invalid);
+  }
+  return body;
+}
+
 export async function enrollmentExceptionBody(req) {
   if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
     throw new RequestError(415, 'unsupported-media-type');

@@ -103,6 +103,7 @@ export interface ManagementSession {
   readonly enrollmentAuditSupported?: true;
   readonly enrollmentExceptionSupported?: true;
   readonly enrollmentExceptionHistorySupported?: true;
+  readonly fieldRecoverySupported?: true;
   readonly onboardingExceptionSupported?: true;
   readonly organization: Option;
   readonly principal: Option & { readonly role: string };
@@ -348,6 +349,26 @@ export interface ReportControl {
   readonly events: readonly {
     readonly action: ReportControlAction;
     readonly actor: string;
+    readonly recordedAt: string;
+  }[];
+}
+
+export interface FieldRecoveryCommand {
+  readonly controlRevision: string;
+  readonly revision: string;
+  readonly action: "request" | "confirm";
+}
+
+export interface FieldRecovery {
+  readonly scopeRevision: ScopeRevision;
+  readonly id: DeviceId;
+  readonly generation: number;
+  readonly controlRevision: string;
+  readonly revision: string;
+  readonly state: "none" | "pending" | "confirmed";
+  readonly events: readonly {
+    readonly action: FieldRecoveryCommand["action"];
+    readonly actorId: string | null;
     readonly recordedAt: string;
   }[];
 }
@@ -903,6 +924,10 @@ export type TeamBookResult = InventoryResult<TeamBookPage>
 export type ReportControlResult = InventoryResult<ReportControl>
   | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-control" } };
 
+export type FieldRecoveryResult = InventoryResult<FieldRecovery>
+  | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-field-recovery" }
+    | { readonly status: 409; readonly code: "stale-field-recovery" } };
+
 export type EnrollmentReviewResult = InventoryResult<EnrollmentReview>
   | { readonly ok: false; readonly error: { readonly status: 400; readonly code: "invalid-enrollment-review" }
     | { readonly status: 409; readonly code: "stale-enrollment-review" } };
@@ -1390,6 +1415,8 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   }): Promise<PolicyPreviewResult>;
   controlReport?(id: DeviceId, body: { action: ReportControlAction; revision: string },
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<ReportControlResult>;
+  fieldRecovery?(id: DeviceId, body: FieldRecoveryCommand | null,
+    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<FieldRecoveryResult>;
   reportWatch?(id: DeviceId, body: ReportWatchCommand | null,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision; readonly includeAttempts?: boolean }): Promise<ReportWatchResult>;
   startWatchBatch?(body: BatchWatchRequest,

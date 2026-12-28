@@ -9,7 +9,7 @@ import { createEnrollmentCodeLimiter, enrollmentCodeRoutes } from './server/enro
 import { readConfig, resolveUi, validId, validateConfig } from './server/config.mjs';
 import {
   assignmentBody, assignmentOperationId, decodeSiteId, enrollmentExceptionBody, enrollmentProofBody, enrollmentReviewBody,
-  fail, headers, json,
+  fail, fieldRecoveryBody, headers, json,
   policyPreviewBody, preflightPreviewBody,
   rejectRequest, reportBody,
   reportControlBody, reportLeaseBody, reportReadinessBody, reportWatchBody, RequestError, serveStatic, siteReviewBody, target, teamBookBody,
@@ -47,6 +47,7 @@ const ADMIN_DEVICE_ROUTES = [
   [`${API}/enrollment-reviews/`, 'enrollmentReview', 'invalid-enrollment-review', enrollmentReviewBody],
   [`${API}/enrollment-proofs/`, 'enrollmentProof', 'invalid-enrollment-proof', enrollmentProofBody],
   [`${API}/enrollment-exceptions/`, 'enrollmentException', 'invalid-enrollment-exception', enrollmentExceptionBody],
+  [`${API}/field-recoveries/`, 'fieldRecovery', 'invalid-field-recovery', fieldRecoveryBody],
 ];
 const ENROLLMENT_AUDIT = `${API}/enrollment-audit`;
 const ENROLLMENT_EXCEPTION_HISTORY = `${API}/enrollment-exception-history/`;

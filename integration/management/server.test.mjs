@@ -1704,6 +1704,123 @@ test('enrollment exceptions use browser admin scope and exact bounded commands',
   expectError(await send('POST', {}, JSON.stringify({ ...save, reason: 'identity' })), 503, 'unavailable');
 });
 
+test('field recoveries require current HTTPS administrator scope and exact bounded commands', async t => {
+  const { config, dir, browserPort, reportPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, role: 'admin', sites: [] };
+  const id = 'pc1';
+  const empty = {
+    scopeRevision: 'scope', id, generation: 1, controlRevision: 'a'.repeat(64),
+    revision: 'b'.repeat(64), state: 'none', events: [],
+  };
+  const request = { controlRevision: empty.controlRevision, revision: empty.revision, action: 'request' };
+  const pending = {
+    ...empty, revision: 'c'.repeat(64), state: 'pending',
+    events: [{ action: 'request', actorId: admin.id, recordedAt: '2026-12-28T00:00:00.000Z' }],
+  };
+  const confirm = { ...request, revision: pending.revision, action: 'confirm' };
+  const confirmed = {
+    ...pending, revision: 'd'.repeat(64), state: 'confirmed',
+    events: [...pending.events, { action: 'confirm', actorId: admin.id, recordedAt: '2026-12-28T00:01:00.000Z' }],
+  };
+  let current = empty;
+  const fieldRecovery = t.mock.fn((_member, deviceId, body) => {
+    if (deviceId !== id) throw Object.assign(new Error(), { status: 404 });
+    if (body === undefined) return current;
+    if (body.revision !== current.revision) throw Object.assign(new Error(), {
+      status: 409, code: 'stale-field-recovery',
+    });
+    current = body.action === 'request' ? pending : confirmed;
+    return current;
+  });
+  let reads = 0;
+  let onConfirm;
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member: req => {
+        if (req.headers.cookie === 'admin') return ++reads === 2 && onConfirm === 'logout' ? null : admin;
+        return req.headers.cookie === 'viewer' ? viewer : null;
+      },
+    }),
+    createRegistry: () => ({
+      me: member => ({
+        scopeRevision: reads === 2 && onConfirm === 'scope' ? 'changed' : 'scope',
+        permissions: { organization: member === admin && !(reads === 2 && onConfirm === 'role') },
+      }),
+      fieldRecovery,
+      close() {},
+    }),
+  });
+  t.after(() => server.close());
+  const [ca, cert, key] = await Promise.all([
+    readFile(config.tls.deviceCa), readFile(join(dir, 'device.pem')), readFile(join(dir, 'device.key')),
+  ]);
+  const path = API + '/field-recoveries/' + id;
+  const send = (method, headers = {}, data, url = path) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path: url, method,
+    headers: {
+      Host: 'console.localhost:' + browserPort, Cookie: 'admin', 'X-Rete-Scope-Revision': 'scope',
+      ...(method === 'POST' && { Origin: config.origin, 'Content-Type': 'application/json' }), ...headers,
+    },
+  }, data);
+  const encoded = JSON.stringify(request);
+  const invalid = 'invalid-field-recovery';
+  for (const [method, data] of [['GET', undefined], ['POST', encoded]]) {
+    expectError(await send(method, { Cookie: '' }, data), 401, 'unauthenticated');
+    expectError(await send(method, { Cookie: 'viewer' }, data), 403, 'forbidden');
+    for (const revision of ['stale', ['scope', 'scope']]) {
+      expectError(await send(method, { 'X-Rete-Scope-Revision': revision }, data), 403, 'forbidden');
+    }
+    expectError(await send(method, {}, data, path + '?'), 400, invalid);
+    expectError(await send(method, {}, data, path + '/extra'), 404, 'not-found');
+    expectError(await exchange({ port: reportPort, ca, cert, key, path, method }, data), 404, 'not-found');
+  }
+  expectError(await send('GET', { 'Content-Length': 1 }, 'x'), 400, invalid);
+  for (const Origin of ['', 'https://elsewhere.invalid', [config.origin, config.origin]]) {
+    expectError(await send('POST', { Origin }, encoded), 403, 'forbidden');
+  }
+  for (const type of ['text/plain', ['application/json', 'application/json']]) {
+    expectError(await send('POST', { 'Content-Type': type }, encoded), 415, 'unsupported-media-type');
+  }
+  const oversized = encoded.padEnd(BODY_LIMIT + 1);
+  for (const framing of [{ 'Content-Length': BODY_LIMIT + 1 }, { 'Transfer-Encoding': 'chunked' }]) {
+    expectError(await send('POST', framing, oversized), 413, 'body-too-large');
+  }
+  expectError(await send('PUT'), 404, 'not-found');
+  expectError(await send('GET', {}, undefined, API + '/field-recoveries/%70c1'), 404, 'not-found');
+  for (const body of [
+    '{', 'null', '[]', Buffer.from([0xff]), '{"\\u0072evision":null,' + encoded.slice(1),
+    ...[
+      { ...request, actorId: 'other' }, { ...request, action: 'resume' },
+      { ...request, controlRevision: undefined }, { ...request, revision: null },
+      { ...request, controlRevision: 'A'.repeat(64) }, { ...request, revision: request.revision + '\n' },
+    ].map(value => JSON.stringify(value)),
+  ]) {
+    expectError(await send('POST', {}, body), 400, invalid);
+  }
+  for (const [change, status, code] of [
+    ['logout', 401, 'unauthenticated'], ['scope', 403, 'forbidden'], ['role', 403, 'forbidden'],
+  ]) {
+    reads = 0;
+    onConfirm = change;
+    expectError(await send('POST', {}, encoded), status, code);
+    assert.equal(reads, 2);
+  }
+  assert.equal(fieldRecovery.mock.callCount(), 0);
+  onConfirm = undefined;
+
+  for (const [body, expected] of [[undefined, empty], [request, pending], [confirm, confirmed]]) {
+    const response = body ? await send('POST', {}, JSON.stringify(body).padEnd(BODY_LIMIT)) : await send('GET');
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(response.body), expected);
+  }
+  assert.deepEqual(fieldRecovery.mock.calls.map(call => call.arguments), [
+    [admin, id], [admin, id, request], [admin, id, confirm],
+  ]);
+  expectError(await send('POST', {}, encoded), 409, 'stale-field-recovery');
+  expectError(await send('GET', {}, undefined, API + '/field-recoveries/missing'), 404, 'not-found');
+});
+
 test('enrollment exception history requires current HTTPS administrator scope and a bodyless GET', async t => {
   const { config, dir, browserPort, reportPort } = await serverFixture(t);
   const viewer = config.members[0];
