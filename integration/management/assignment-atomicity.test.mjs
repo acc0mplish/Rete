@@ -99,6 +99,41 @@ for (const [label, event, condition, legacy] of [
   })
 }
 
+for (const [label, mutation, firstChanges] of [
+  ['tags', `UPDATE assignment_tags SET tags = '["Corrupted"]'
+    WHERE binding = (SELECT binding FROM assignment WHERE id = '${first}')`, true],
+  ['version', `UPDATE assignment SET version = version - 1 WHERE id = '${first}'`, true],
+  ['unchanged target', `UPDATE assignment SET owner = 'Corrupted' WHERE id = '${first}'`, false],
+]) {
+  test(`assignment rolls back when a later target corrupts earlier ${label}`, t => {
+    const f = fixture(t)
+    const ids = [first, second]
+    const changes = { group: 'B', tags: ['After'] }
+    f.assign({ group: 'A', tags: ['Before'] }, ids)
+    if (!firstChanges) f.assign(changes)
+    ids.forEach(id => f.watch(id))
+    const body = f.request(changes, ids)
+    const operationId = randomUUID()
+    const before = f.snapshot()
+    f.db.exec(`
+      CREATE TRIGGER corrupt_earlier_target AFTER INSERT ON assignment_history
+      WHEN NEW.id = '${second}'
+      BEGIN ${mutation}; END;
+    `)
+
+    assert.throws(() => f.save(body, operationId), internal)
+    assert.deepEqual(f.snapshot(), before)
+    assert.throws(() => f.registry.receipt(admin, operationId), missing)
+
+    f.db.exec('DROP TRIGGER corrupt_earlier_target')
+    const result = { updated: firstChanges ? 2 : 1 }
+    assert.deepEqual(f.save(body, operationId), result)
+    const committed = f.snapshot()
+    assert.deepEqual(f.save(body, operationId), result)
+    assert.deepEqual(f.snapshot(), committed)
+  })
+}
+
 test('watch scope survives no-op and alias edits, and never returns after a group round trip', t => {
   const f = fixture(t)
   const privateWatch = f.watch()

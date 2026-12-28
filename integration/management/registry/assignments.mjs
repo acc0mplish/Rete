@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { createAssignmentVerifier } from './assignment-verification.mjs'
 import { createReceipts, isOperationId } from './receipts.mjs'
 import { migrateTags, parseTags } from './tags.mjs'
 import { fail, isDeviceId } from './validation.mjs'
@@ -105,6 +106,7 @@ export function createAssignments(db, startup, devices, findActive) {
     WHERE binding = ? ORDER BY sequence DESC LIMIT 20
   `)
   const version = saved => digest([startup, saved.id, saved.site, saved.generation, saved.binding, saved.version])
+  const verify = createAssignmentVerifier(db)
   const receipts = createReceipts(db, ({ allowed }, id, generation) => {
     const device = devices.get(id)
     if (!device || !allowed.has(device.site)) return null
@@ -172,7 +174,8 @@ export function createAssignments(db, startup, devices, findActive) {
       })
       const now = new Date().toISOString()
       let updated = 0
-      for (const { saved, fields } of pending) {
+      for (const entry of pending) {
+        const { saved, fields } = entry
         if (!fields.length) continue
         const next = { ...saved, ...changes }
         if (save.run(next.alias, next.group, next.owner, saved.id).changes !== 1) {
@@ -184,9 +187,11 @@ export function createAssignments(db, startup, devices, findActive) {
         if (fields.includes('tags') && saveTags.run(saved.binding, next.tags).changes !== 1) {
           throw new Error('assignment tags write failed')
         }
-        if (log.run(saved.binding, saved.id, saved.generation, configured.id, now, JSON.stringify(fields)).changes !== 1) {
+        const history = log.run(saved.binding, saved.id, saved.generation, configured.id, now, JSON.stringify(fields))
+        if (history.changes !== 1) {
           throw new Error('assignment history insertion failed')
         }
+        entry.sequence = history.lastInsertRowid
         updated++
       }
       if (operationId !== undefined) {
@@ -198,6 +203,7 @@ export function createAssignments(db, startup, devices, findActive) {
           })),
         })
       }
+      verify(pending, changes, configured.id, now)
       return { updated }
     },
   }

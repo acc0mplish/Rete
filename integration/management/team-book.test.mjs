@@ -238,7 +238,19 @@ test('assignment edits invalidate a share and both its book revision and edit ve
   const f = fixture(t)
   const original = f.share(f.read().revision)
   const shared = f.write(original)
-  f.assign({ targets: [{ id: original.id, editVersion: original.editVersion }], changes: { group: 'Fixture group' } })
+  const visible = f.read(viewer).items
+  assert.equal(visible.length, 1)
+  const move = { targets: [{ id: original.id, editVersion: original.editVersion }], changes: { group: 'Fixture group' } }
+  f.inspect.exec(`
+    CREATE TRIGGER restore_assignment_version AFTER UPDATE OF "group" ON assignment
+    WHEN NEW.id = 'pc-west'
+    BEGIN UPDATE assignment SET version = OLD.version WHERE id = NEW.id; END;
+  `)
+  assert.throws(() => f.assign(move), error => error instanceof Error && error.status === undefined)
+  assert.deepEqual(f.read(viewer).items, visible)
+  f.inspect.exec('DROP TRIGGER restore_assignment_version')
+  assert.deepEqual(f.assign(move), { updated: 1 })
+  assert.deepEqual(f.read(viewer).items, [])
   const changed = f.read()
   assert.deepEqual(changed.items, [])
   assert.notEqual(changed.revision, shared.revision)
