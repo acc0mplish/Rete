@@ -127,3 +127,77 @@ test("marks preflight as historical during collection outages or report delays",
     assert.match(checks({ ...overrides, preflight: windows }), /이전 보고의 점검 결과/);
   }
 });
+
+function unattendedLimit(overrides: Partial<DeviceRecord>) {
+  const html = checks(overrides);
+  assert.equal(html.match(/data-testid="unattended-limit"/g)?.length, 1);
+  const match = html.match(/<p\b(?=[^>]*data-testid="unattended-limit")(?=[^>]*class="mgmt-detail__muted")[^>]*>([^<]+)<\/p>/);
+  assert.ok(match);
+  assert.match(match[1], /접속 직전/);
+  assert.match(match[1], /현장/);
+  assert.match(match[1], /정책/);
+  assert.match(match[1], /자동.*잠금\s*해제/);
+  return match[1];
+}
+
+const macos = { ...common, space: "enough", screen: "granted", input: "granted" } as const;
+const linux = { ...common, space: "enough", session: "wayland", capture: "available", input: "available" } as const;
+
+test("distinguishes Windows service and installation reports from unattended support", () => {
+  const system = unattendedLimit({ preflight: { ...windows, install: "system", service: "running" } });
+  const stopped = unattendedLimit({ preflight: { ...windows, install: "system", service: "stopped" } });
+  const user = unattendedLimit({ preflight: windows });
+  const unknown = unattendedLimit({ preflight: { ...windows, install: "unknown", service: "unknown" } });
+  assert.match(system, /시스템 설치.*서비스.*실행/);
+  assert.match(stopped, /시스템 설치.*서비스.*중지/);
+  assert.match(user, /사용자(?:별)? 설치/);
+  assert.match(unknown, /설치.*미확인|미확인.*설치/);
+  for (const guidance of [system, stopped, user, unknown]) {
+    assert.match(guidance, /로그인 전/);
+    assert.match(guidance, /잠금/);
+    assert.match(guidance, /UAC.*보안/);
+    assert.match(guidance, /보고.*(?:없|불가)/);
+  }
+});
+
+test("explains macOS and Linux unattended limits despite favorable reports", () => {
+  const mac = unattendedLimit({ os: "macos", preflight: macos });
+  assert.match(mac, /로그인 전/);
+  assert.match(mac, /잠긴 세션|잠금/);
+  assert.match(mac, /권한.*(?:없|불가)/);
+  assert.doesNotMatch(mac, /UAC|그래픽 로그인/);
+
+  const wayland = unattendedLimit({ os: "linux", preflight: linux });
+  const x11 = unattendedLimit({ os: "linux", preflight: { ...linux, session: "x11" } });
+  assert.match(wayland, /Wayland/);
+  assert.match(x11, /X11/);
+  for (const guidance of [wayland, x11]) {
+    assert.match(guidance, /그래픽.*로그인/);
+    assert.match(guidance, /잠긴 세션|잠금/);
+    assert.doesNotMatch(guidance, /UAC/);
+  }
+});
+
+test("calls for a fresh check when unattended guidance uses a historical report", () => {
+  for (const overrides of [
+    { preflight: windows },
+    { os: "macos", preflight: macos },
+    { os: "linux", preflight: linux },
+  ] as const) {
+    assert.doesNotMatch(unattendedLimit(overrides), /이전 보고/);
+    const historical = unattendedLimit({ ...overrides, reportState: "delayed" });
+    assert.match(historical, /이전 보고/);
+    assert.match(historical, /최신|다시|재확인/);
+  }
+});
+
+test("omits unattended guidance without an OS-matched preflight", () => {
+  assert.doesNotMatch(render(), /data-testid="unattended-limit"/);
+  for (const overrides of [
+    { preflight: macos },
+    { os: "macos", preflight: linux },
+    { os: "linux", preflight: windows },
+  ] as const) {
+    assert.doesNotMatch(checks(overrides), /data-testid="unattended-limit"/);
+  }
+});

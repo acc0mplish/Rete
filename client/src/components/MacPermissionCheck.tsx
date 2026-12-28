@@ -1,21 +1,33 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { t, useLang } from "../lib/i18n";
+import { macPermissionDelta, type MacPermissionResult } from "../lib/macPermissionDelta";
 import "./macPermissionCheck.css";
 
-type Permissions = { screen: boolean; input: boolean };
-type PermissionPane = keyof Permissions;
+type PermissionPane = keyof MacPermissionResult;
+const deltaMessage = {
+  passed: "macPermission.deltaPassed",
+  unknown: "macPermission.deltaUnknown",
+  same: "macPermission.deltaSame",
+} as const;
+
 type CheckState =
   | { kind: "idle" | "checking" | "unavailable" }
-  | { kind: "complete"; permissions: Permissions; checkedAt: Date };
+  | {
+      kind: "complete";
+      permissions: MacPermissionResult;
+      checkedAt: Date;
+      delta: ReturnType<typeof macPermissionDelta>;
+    };
 
 export function MacPermissionCheck({ check, viewOnly, onReview }: {
-  check: () => Promise<Permissions | null>;
+  check: () => Promise<MacPermissionResult | null>;
   viewOnly: boolean;
   onReview?: (pane: PermissionPane) => Promise<void>;
 }) {
   const lang = useLang();
   const titleId = useId();
   const pending = useRef<symbol | null>(null);
+  const lastResult = useRef<MacPermissionResult | null>(null);
   const pendingReview = useRef<{ superseded: boolean } | null>(null);
   const [state, setState] = useState<CheckState>({ kind: "idle" });
   const [reviewing, setReviewing] = useState(false);
@@ -23,18 +35,21 @@ export function MacPermissionCheck({ check, viewOnly, onReview }: {
 
   useEffect(() => () => {
     pending.current = null;
+    lastResult.current = null;
     pendingReview.current = null;
   }, []);
 
   async function runCheck() {
     if (pending.current !== null) return;
+    const previous = lastResult.current;
+    lastResult.current = null;
     const request = Symbol();
     pending.current = request;
     if (pendingReview.current) pendingReview.current.superseded = true;
     setReviewFailed(false);
     setState({ kind: "checking" });
 
-    let permissions: Permissions | null;
+    let permissions: MacPermissionResult | null;
     try {
       permissions = await check();
     } catch {
@@ -42,9 +57,18 @@ export function MacPermissionCheck({ check, viewOnly, onReview }: {
     }
     if (pending.current !== request) return;
     pending.current = null;
-    setState(permissions
-      ? { kind: "complete", permissions, checkedAt: new Date() }
-      : { kind: "unavailable" });
+    if (!permissions) {
+      setState({ kind: "unavailable" });
+      return;
+    }
+    const current = { screen: permissions.screen, input: permissions.input };
+    lastResult.current = current;
+    setState({
+      kind: "complete",
+      permissions: current,
+      checkedAt: new Date(),
+      delta: macPermissionDelta(previous, current),
+    });
   }
 
   async function runReview(pane: PermissionPane) {
@@ -105,6 +129,11 @@ export function MacPermissionCheck({ check, viewOnly, onReview }: {
                         <span className={`row-status ${state.permissions[kind] ? "good" : "warn"}`}>
                           {t(state.permissions[kind] ? "macPermission.passed" : "macPermission.unknown")}
                         </span>
+                        {state.delta && (
+                          <div className="row-desc" data-testid={`mac-permission-delta-${kind}`}>
+                            {t(deltaMessage[state.delta[kind]])}
+                          </div>
+                        )}
                         {!state.permissions[kind] && <div className="row-desc">{t(`macPermission.${kind}Hint`)}</div>}
                         {onReview && !state.permissions[kind] && (
                           <button

@@ -183,6 +183,25 @@ function linuxReportNext(preflight: Extract<PlatformPreflight, { capture: string
   return steps.join(" ") || "화면 캡처와 입력 제어가 사용 가능으로 보고됐습니다. 현재 상태는 현장 Wayland 세션에서 확인하세요.";
 }
 
+function unattendedLimit(os: DeviceOs, preflight: PlatformPreflight) {
+  if (os === "windows" && "install" in preflight) {
+    let installation = "설치 범위가 미확인으로 보고됐습니다.";
+    if (preflight.install === "user") {
+      installation = "사용자별 설치로 보고됐으며 사용자 로그인 세션에서 실행 상태를 확인해야 합니다.";
+    } else if (preflight.install === "system") {
+      installation = `시스템 설치로 보고됐습니다. 보고된 Windows 서비스 상태는 ‘${service[preflight.service][0]}’입니다.`;
+    }
+    return `${installation} 로그인 전, 잠금 화면 및 UAC 보안 화면에서의 무인 지원 여부는 보고만으로 확정할 수 없습니다.`;
+  }
+  if (os === "macos" && "screen" in preflight) {
+    return "화면 기록과 입력 제어 권한이 허용된 것으로 보고돼도 로그인 전이나 잠긴 세션에서 무인 지원이 가능한지는 판단할 수 없습니다.";
+  }
+  if (os === "linux" && "capture" in preflight) {
+    return `보고된 그래픽 세션은 ‘${linuxSession[preflight.session][0]}’입니다. 세션 종류와 권한 보고만으로 그래픽 로그인 화면이나 잠긴 세션에서 무인 지원이 가능한지는 판단할 수 없습니다.`;
+  }
+  return null;
+}
+
 export function PlatformChecks({ os, preflight, historical, receivedAt }: {
   os: DeviceOs;
   preflight: PlatformPreflight;
@@ -191,6 +210,7 @@ export function PlatformChecks({ os, preflight, historical, receivedAt }: {
 }) {
   const headingId = useId();
   const macPreflight = os === "macos" && "screen" in preflight ? preflight : null;
+  const limit = unattendedLimit(os, preflight);
   return (
     <section className="mgmt-detail__section mgmt-detail__preflight" data-testid="platform-checks"
       aria-labelledby={headingId}>
@@ -231,6 +251,13 @@ export function PlatformChecks({ os, preflight, historical, receivedAt }: {
             {" "}관리자 화면의 동작으로 현장 기기의 로컬 점검이 실행되지 않습니다.
           </p>
         </div>
+      )}
+      {limit && (
+        <p data-testid="unattended-limit" className="mgmt-detail__muted">
+          {limit}
+          {historical && " 이전 보고이므로 현장에서 최신 점검이 필요합니다."}
+          {" "}접속 직전 현장 상태와 정책을 다시 확인하세요. 자동 잠금 해제는 지원하지 않습니다.
+        </p>
       )}
       <dl className="mgmt-detail__fields">
         <dt>운영체제</dt><dd>{OS_LABELS[os]}</dd>
