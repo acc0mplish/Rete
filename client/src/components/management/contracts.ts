@@ -1310,24 +1310,32 @@ export interface ServiceAuditSummary {
 export interface GroupHealthQuery {
   readonly siteId: string;
   readonly groupId: string | null;
+  readonly includeBreakdown?: true;
 }
 
-export interface GroupHealth extends GroupHealthQuery {
-  readonly scopeRevision: ScopeRevision;
-  readonly asOf: string;
+export interface GroupBreakdownRow {
+  readonly groupId: string | null;
   readonly total: number;
-  readonly unassigned: number;
   readonly reports: Readonly<Record<
     "suspended" | "outage" | "pending" | "never" | "delayed" | "longUnreported" | "normal", number
   >>;
   readonly versions: Readonly<Record<"below" | "met" | "unknown" | "unconfigured", number>>;
+}
+
+export interface GroupHealth extends GroupBreakdownRow {
+  readonly siteId: string;
+  readonly scopeRevision: ScopeRevision;
+  readonly asOf: string;
+  readonly unassigned: number;
   readonly featureCounts?: Readonly<Record<FeatureId, Readonly<Record<FeatureStatus, number>>>>;
   readonly reportStates?: Readonly<Record<ReportState, number>>;
+  readonly breakdown?: readonly GroupBreakdownRow[];
 }
 
 export type GroupBrowseFilter =
   | { readonly feature: FeatureId; readonly featureStatus: FeatureStatus }
-  | { readonly status: ReportState };
+  | { readonly status: ReportState }
+  | { readonly assignmentGap: "group" };
 
 export type GroupChangeField = "alias" | "group" | "owner" | "tags";
 

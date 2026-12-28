@@ -116,7 +116,10 @@ function Console() {
       const sameSession = previous && current && previous.revision === current.revision &&
         previous.scopeRevision === current.scopeRevision;
       if (previous && !sameSession) {
-        if (window.location.hash.startsWith(CLIENTS + "/")) history.replaceState(null, "", CLIENTS);
+        // Keep the marker so the remounted shell routes unassigned lists and details to organization.
+        if (window.location.hash.startsWith(CLIENTS + "/") && history.state?.unassignedBrowse !== true) {
+          history.replaceState(null, "", CLIENTS);
+        }
         setGeneration(value => value + 1);
       }
       identity.current = current;

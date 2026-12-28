@@ -89,19 +89,28 @@ function canBrowseSite(account: ManagementSession, site: string, group: string |
     (group === null || account.scope.groups.some(option => option.id === group && option.siteId === site));
 }
 
+function isUnassignedBrowse(browse: ClientBrowse | null): boolean {
+  return browse?.filter !== undefined && "assignmentGap" in browse.filter;
+}
+
 function useRoute() {
-  const [navigation, setNavigation] = useState<Navigation>(() => ({ route: readRoute(), browse: null }));
+  const [navigation, setNavigation] = useState<Navigation>(() => ({
+    route: window.history?.state?.unassignedBrowse === true ? ORGANIZATION : readRoute(),
+    browse: null,
+  }));
   useLayoutEffect(() => {
     const sync = () => {
       const route = readRoute();
       const openedFromList = history.state?.openedFromList === true;
+      const unassignedEntry = history.state?.unassignedBrowse === true;
       setNavigation(previous => {
-        if (route === previous.route) return previous;
+        if (route === previous.route && unassignedEntry === isUnassignedBrowse(previous.browse)) return previous;
         // Keep the current list while moving between it and its detail.
         const returning = route === CLIENTS && previous.route.startsWith(CLIENTS + "/");
         const reopening = previous.route === CLIENTS && route.startsWith(CLIENTS + "/") && openedFromList;
         const browse = returning || reopening ? previous.browse : null;
-        return { route, browse };
+        return unassignedEntry && !isUnassignedBrowse(browse)
+          ? { route: ORGANIZATION, browse: null } : { route, browse };
       });
     };
     const scrollRestoration = history.scrollRestoration;
@@ -115,9 +124,19 @@ function useRoute() {
       history.scrollRestoration = scrollRestoration;
     };
   }, []);
+  useLayoutEffect(() => {
+    if (navigation.route === ORGANIZATION && history.state?.unassignedBrowse === true) {
+      history.replaceState(null, "", ORGANIZATION);
+    }
+  }, [navigation]);
   const go = useCallback((hash: string, replace = false, origin?: ListOrigin, browse?: ClientBrowse) => {
     if (replace) history.replaceState(null, "", hash);
-    else if (window.location.hash !== hash) history.pushState({ openedFromList: !!origin, origin }, "", hash);
+    else if (window.location.hash !== hash) {
+      const unassignedBrowse = origin ? history.state?.unassignedBrowse === true : isUnassignedBrowse(browse ?? null);
+      history.pushState({ openedFromList: !!origin, origin, unassignedBrowse }, "", hash);
+    } else if (!origin && history.state?.unassignedBrowse === true) {
+      history.replaceState(null, "", hash);
+    }
     setNavigation(previous => ({ route: hash, browse: origin ? previous.browse : browse ?? null }));
   }, []);
   return { ...navigation, go };
@@ -187,6 +206,7 @@ function ConsoleSession({
   const currentBrowse = useRef<{
     account: ManagementSession;
     sessionKey: string;
+    canBrowseUnassigned: boolean;
   } | null>(null);
   const refresh = useCallback(() => {
     setMyLoginsRefresh(version => version + 1);
@@ -228,22 +248,27 @@ function ConsoleSession({
   }, [liveSession]);
   const session = liveSession ?? previewSession;
   const error = (previousIdentity.current === identity ? accessError : null) ?? (session.kind === "error" ? session.error : null);
+  const unassignedBrowse = isUnassignedBrowse(browse);
   useLayoutEffect(() => {
     if (blocked) return;
     if (error?.status === 401 && route !== LOGIN) {
-      intendedRoute.current = route;
+      intendedRoute.current = unassignedBrowse ? ORGANIZATION : route;
       go(LOGIN, true);
     } else if (!error && session.kind === "ready" && route === LOGIN) {
       go(intendedRoute.current ?? CLIENTS, true);
       intendedRoute.current = null;
     }
-  }, [blocked, error, session.kind, route, go]);
+  }, [blocked, error, session.kind, route, go, unassignedBrowse]);
   const loginState: LoginState = blocked ?? (error?.status === 401 ? { kind: "signed-out" }
     : error?.code === "no-membership" ? { kind: "no-membership" }
     : error?.status === 403 ? { kind: "forbidden" }
     : error ? { kind: "error", error }
     : { kind: "checking" });
   const account = !error && session.kind === "ready" ? session.data : null;
+  const canAssign = !previewControls && account?.principal.role === "admin" && account.permissions.organization;
+  const canCompareGroups = canAssign && !!liveSession;
+  const canBrowseUnassigned = canCompareGroups && account?.permissions.clients === true &&
+    typeof inventory.assign === "function" && typeof inventory.listClients === "function";
   const sessionKey = account
     ? JSON.stringify([identity, account.organization.id, account.principal.id, account.principal.role,
       account.scopeRevision, account.permissions.clients, account.permissions.organization])
@@ -255,11 +280,12 @@ function ConsoleSession({
     }
   }, [myLoginsSession]);
   const browseValid = !browse || !!account && browse.sessionKey === sessionKey &&
-    canBrowseSite(account, browse.site, browse.group);
+    canBrowseSite(account, browse.site, browse.group) &&
+    (!unassignedBrowse || canBrowseUnassigned && browse.group === null);
   useLayoutEffect(() => {
     if (blocked || !browse || browseValid || error?.status === 401) return;
-    go(error ? route : ORGANIZATION, true);
-  }, [blocked, browse, browseValid, error, go, route]);
+    go(error && !unassignedBrowse ? route : ORGANIZATION, true);
+  }, [blocked, browse, browseValid, error, go, route, unassignedBrowse]);
 
   const previousScope = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -279,9 +305,9 @@ function ConsoleSession({
   const browseSession = useMemo(() => (
     account && sessionKey !== null && !blocking &&
       account.permissions.organization && account.permissions.clients
-      ? { account, sessionKey }
+      ? { account, sessionKey, canBrowseUnassigned }
       : null
-  ), [account, sessionKey, blocking, refreshVersion, inventory]);
+  ), [account, sessionKey, blocking, refreshVersion, inventory, canBrowseUnassigned]);
   useLayoutEffect(() => {
     currentBrowse.current = checking ? null : browseSession;
     return () => { currentBrowse.current = null; };
@@ -290,7 +316,8 @@ function ConsoleSession({
     ? (site: string, group: string | null, filter?: GroupBrowseFilter) => {
       const current = currentBrowse.current;
       if (current === browseSession && window.location.hash === ORGANIZATION &&
-          canBrowseSite(current.account, site, group)) {
+          canBrowseSite(current.account, site, group) &&
+          (!(filter && "assignmentGap" in filter) || current.canBrowseUnassigned && group === null)) {
         go(CLIENTS, false, undefined, { site, group, sessionKey: current.sessionKey, filter });
       }
     }
@@ -431,7 +458,8 @@ function ConsoleSession({
                 groupHealth={mountAdminPanels && inventory.getGroupHealth && (
                   <GroupHealth key={JSON.stringify(["GroupHealth", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError}
-                    onBrowseClients={onBrowseClients} />
+                    onBrowseClients={onBrowseClients} canBrowseUnassigned={canBrowseUnassigned}
+                    canCompareGroups={canCompareGroups} />
                 )}
                 receiptHistory={mountAdminPanels && inventory.listReceipts && inventory.getReceipt && <ReceiptHistory
                   key={JSON.stringify(["ReceiptHistory", sessionKey, refreshVersion])} inventory={inventory}
@@ -469,7 +497,7 @@ function ConsoleSession({
                 browse={browse}
                 checking={checking}
                 onRefreshSession={refresh}
-                canAssign={!previewControls && account.permissions.organization && account.principal.role === "admin"}
+                canAssign={canAssign}
                 onAccessError={onClientAccessError} onSelectionAccessError={onSelectionAccessError} />
               : login({ kind: "forbidden" })}
         </main>
@@ -511,6 +539,7 @@ function ClientWorkspace({
     const filter = browse.filter;
     if (!filter) return scoped;
     if ("feature" in filter) return { ...scoped, feature: filter.feature, featureStatus: filter.featureStatus };
+    if ("assignmentGap" in filter) return { ...scoped, assignmentGap: filter.assignmentGap };
     return { ...scoped, status: filter.status };
   });
   const policyAvailable = canAssign && !!inventory.previewPolicy;

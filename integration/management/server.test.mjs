@@ -3188,29 +3188,38 @@ test('group health HTTPS GET requires a scoped browser administrator and rejects
     },
   }, body);
 
-  expectError(await send({ method: 'POST' }), 404, 'not-found');
-  expectError(await send({ headers: { Cookie: 'test=missing' } }), 401, 'unauthenticated');
-  expectError(await send({ headers: { Authorization: `Bearer ${'a'.repeat(64)}` } }), 401, 'unauthenticated');
-  expectError(await send({ revision: registry.me(viewer).scopeRevision, headers: { Cookie: 'test=viewer' } }),
-    403, 'forbidden');
-  for (const revision of [null, 'stale', [scopeRevision, scopeRevision]]) {
-    expectError(await send({ revision }), 403, 'forbidden');
+  for (const query of ['site=s1', 'site=s1&breakdown=1']) {
+    expectError(await send({ query, method: 'POST' }), 404, 'not-found');
+    expectError(await send({ query, headers: { Cookie: 'test=missing' } }), 401, 'unauthenticated');
+    expectError(await send({ query, headers: { Authorization: `Bearer ${'a'.repeat(64)}` } }), 401, 'unauthenticated');
+    expectError(await send({ query, revision: registry.me(viewer).scopeRevision, headers: { Cookie: 'test=viewer' } }),
+      403, 'forbidden');
+    for (const revision of [null, 'stale', [scopeRevision, scopeRevision]]) {
+      expectError(await send({ query, revision }), 403, 'forbidden');
+    }
+    for (const headers of [{ 'Content-Length': 2 }, { 'Transfer-Encoding': 'chunked' }]) {
+      expectError(await send({ query, headers, body: '{}' }), 400, 'invalid-query');
+    }
   }
 
   for (const query of ['', 'site=', 'site=s1%0A', 'site=s1&site=empty', 'site=s1&extra=x',
-    'site=s1&group=', 'site=s1&group=abc', `site=s1&group=${groupId}&group=${groupId}`]) {
+    'site=s1&group=', 'site=s1&group=abc', `site=s1&group=${groupId}&group=${groupId}`,
+    'breakdown=1', 'site=s1&breakdown', 'site=s1&breakdown=0', 'site=s1&breakdown=true',
+    'site=s1&breakdown=1%0A', 'site=s1&breakdown=1&breakdown=1', 'site=s1&breakdown=1&site=s1',
+    'site=s1&breakdown=1&extra=x', `site=s1&group=${groupId}&breakdown=1`]) {
     expectError(await send({ query }), 400, 'invalid-query');
   }
-  for (const headers of [{ 'Content-Length': 2 }, { 'Transfer-Encoding': 'chunked' }]) {
-    expectError(await send({ headers, body: '{}' }), 400, 'invalid-query');
-  }
-  for (const query of ['site=missing', `site=empty&group=${groupId}`, `site=s1&group=${'b'.repeat(64)}`]) {
+  for (const query of ['site=missing', 'site=missing&breakdown=1', `site=empty&group=${groupId}`,
+    `site=s1&group=${'b'.repeat(64)}`]) {
     expectError(await send({ query }), 404, 'not-found');
   }
 
-  for (const [siteId, selectedGroup, total] of [['s1', groupId, 1], ['empty', null, 0]]) {
+  for (const [siteId, selectedGroup, total, includeBreakdown] of [
+    ['s1', groupId, 1], ['s1', null, 1], ['empty', null, 0], ['s1', null, 1, true], ['empty', null, 0, true],
+  ]) {
     const query = new URLSearchParams({ site: siteId });
     if (selectedGroup) query.set('group', selectedGroup);
+    if (includeBreakdown) query.set('breakdown', '1');
     const response = await send({ query });
     assert.equal(response.status, 200);
     assert.equal(response.headers['cache-control'], 'no-store');
@@ -3218,17 +3227,20 @@ test('group health HTTPS GET requires a scoped browser administrator and rejects
     assert.equal(new Date(result.asOf).toISOString(), result.asOf);
     const counts = { available: 0, 'not-included': 0, 'policy-blocked': 0, 'permission-required': 0,
       'not-applicable': 0, unknown: 0 };
-    assert.deepEqual(result, {
+    const reports = { suspended: 0, outage: 0, pending: 0, never: 0, delayed: 0, longUnreported: 0, normal: total };
+    const versions = { below: 0, met: 0, unknown: 0, unconfigured: total };
+    const expected = {
       scopeRevision, asOf: result.asOf, siteId, groupId: selectedGroup, total, unassigned: 0,
-      reports: { suspended: 0, outage: 0, pending: 0, never: 0, delayed: 0, longUnreported: 0, normal: total },
-      versions: { below: 0, met: 0, unknown: 0, unconfigured: total },
+      reports, versions,
       featureCounts: {
         terminal: { ...counts, 'policy-blocked': total },
         'clipboard.text-image': { ...counts, unknown: total },
         'core.host': { ...counts, 'not-applicable': total },
       },
       reportStates: { 'never-reported': 0, delayed: 0, 'long-unreported': 0, normal: total, pending: 0 },
-    });
+    };
+    if (includeBreakdown) expected.breakdown = total ? [{ groupId, total, reports, versions }] : [];
+    assert.deepEqual(result, expected);
   }
 });
 

@@ -3,16 +3,13 @@ import type {
   GroupHealth as Summary, GroupHealthQuery, Inventory, InventoryError, InventoryResult,
   ManagementSession, Option, OrganizationViewProps, ScopeRevision,
 } from "./contracts.ts";
+import { GroupBreakdown, REPORTS } from "./GroupBreakdown.tsx";
 import { GroupChanges } from "./GroupChanges.tsx";
 import { GroupRecoveries } from "./GroupRecoveries.tsx";
 import { GroupPreflight } from "./GroupPreflight.tsx";
 import { GroupFeatures } from "./GroupFeatures.tsx";
 import "./groupHealth.css";
 
-const REPORTS = [
-  ["suspended", "보고 정지"], ["outage", "사업장 보고 장애"], ["pending", "보고 시각 확인 대기"],
-  ["never", "첫 보고 없음"], ["delayed", "보고 지연"], ["longUnreported", "장기 미보고"], ["normal", "정상 보고"],
-] as const;
 const VERSIONS = [
   ["below", "목표 미달"], ["met", "목표 충족"], ["unknown", "버전 확인 불가"], ["unconfigured", "목표 미설정"],
 ] as const;
@@ -47,7 +44,8 @@ export async function readGroupHealth(
   if (result.ok) {
     if (result.data.scopeRevision !== request.scopeRevision) {
       result = { ok: false, error: { status: 403, code: "forbidden" } };
-    } else if (result.data.siteId !== query.siteId || result.data.groupId !== query.groupId) {
+    } else if (result.data.siteId !== query.siteId || result.data.groupId !== query.groupId
+      || (result.data.breakdown !== undefined) !== (query.includeBreakdown === true)) {
       result = unavailable;
     }
   }
@@ -111,41 +109,70 @@ function ScopeOptions({ options }: { options: readonly Option[] }) {
   });
 }
 
-export function GroupHealth({ inventory, session, onAccessError, onBrowseClients }: {
+function matchesSiteGroups(groups: readonly Option[], breakdown: NonNullable<Summary["breakdown"]>) {
+  const remaining = new Set(groups.map(group => group.id));
+  if (remaining.size !== groups.length) return false;
+  for (const { groupId } of breakdown) {
+    if (groupId !== null && !remaining.delete(groupId)) return false;
+  }
+  return remaining.size === 0;
+}
+
+export function GroupHealth({
+  inventory, session, onAccessError, onBrowseClients, canCompareGroups, canBrowseUnassigned,
+}: {
   inventory: HealthInventory;
   session: ManagementSession;
   onAccessError: AccessHandler;
   onBrowseClients?: OrganizationViewProps["onBrowseClients"];
+  canCompareGroups?: boolean;
+  canBrowseUnassigned?: boolean;
 }) {
   const heading = useId();
   const [siteId, setSiteId] = useState("");
   const [groupId, setGroupId] = useState("");
   const [state, setState] = useState<State>({ kind: "idle" });
-  const active = useRef<AbortController | null>(null);
+  const active = useRef<{ controller: AbortController; compare: boolean } | null>(null);
   const canRead = session.principal.role === "admin" && session.permissions.organization && !!inventory.getGroupHealth;
   useLayoutEffect(() => {
     setState({ kind: "idle" });
-    return () => active.current?.abort();
+    return () => active.current?.controller.abort();
   }, [inventory, session.scopeRevision, session.principal.id, canRead]);
+
+  useLayoutEffect(() => {
+    if (canCompareGroups !== true && active.current?.compare) {
+      active.current.controller.abort();
+      active.current = null;
+      setState({ kind: "idle" });
+    }
+  }, [canCompareGroups]);
 
   if (!canRead) return null;
   const groups = session.scope.groups.filter(group => group.siteId === siteId);
   const result = state.kind === "settled" ? state.result : null;
+  const breakdown = result?.ok ? result.data.breakdown : undefined;
+  const comparisonScopeMismatch = breakdown !== undefined && (
+    !session.scope.sites.some(site => site.id === siteId)
+    || !matchesSiteGroups(groups, breakdown)
+  );
   const onScopeMissing = (error: Extract<InventoryError, { status: 404 }>) =>
     setState(current => invalidateGroupHealth(current, state, error));
 
   function clearResult() {
-    active.current?.abort();
+    active.current?.controller.abort();
     active.current = null;
     setState({ kind: "idle" });
   }
 
-  function read() {
-    active.current?.abort();
+  function read(compare: boolean) {
+    if (!siteId || (compare && (groupId || canCompareGroups !== true))) return;
+    active.current?.controller.abort();
     const controller = new AbortController();
-    active.current = controller;
+    active.current = { controller, compare };
     setState({ kind: "loading" });
-    void readGroupHealth(inventory, { siteId, groupId: groupId || null }, {
+    void readGroupHealth(inventory, {
+      siteId, groupId: groupId || null, ...(compare ? { includeBreakdown: true } : {}),
+    }, {
       scopeRevision: session.scopeRevision, signal: controller.signal,
     }, onAccessError, result => setState({ kind: "settled", result }));
   }
@@ -176,14 +203,21 @@ export function GroupHealth({ inventory, session, onAccessError, onBrowseClients
           </select>
         </label>
         <button type="button" className="org-button" data-testid="group-health-read"
-          disabled={!siteId} onClick={read}>{state.kind === "idle" ? "조회" : "다시 조회"}</button>
+          disabled={!siteId} onClick={() => read(false)}>{state.kind === "idle" ? "조회" : "다시 조회"}</button>
+        {canCompareGroups === true && !groupId && <button type="button" className="org-button"
+          data-testid="group-health-compare" disabled={!siteId} onClick={() => read(true)}>그룹 비교</button>}
       </div>
       {state.kind === "loading" && <p role="status">사업장·그룹 상태를 불러오는 중입니다.</p>}
       {result && !result.ok && <p role="alert">{result.error.status === 404
         ? "선택한 사업장 또는 그룹을 조회할 수 없습니다. 조직 정보를 새로고침한 뒤 다시 선택하세요."
         : "사업장·그룹 상태를 불러올 수 없습니다."}</p>}
-      {result?.ok && <>
+      {canCompareGroups === true && comparisonScopeMismatch &&
+        <p role="alert">그룹 정보가 변경되었습니다. 조직 정보를 새로고침한 뒤 다시 비교하세요.</p>}
+      {result?.ok && (breakdown === undefined || (canCompareGroups === true && !comparisonScopeMismatch)) && <>
         <GroupHealthResults summary={result.data} onBrowseClients={onBrowseClients} />
+        {breakdown !== undefined && <GroupBreakdown rows={breakdown} groups={groups}
+          onBrowse={onBrowseClients && ((groupId, filter) => onBrowseClients(siteId, groupId, filter))}
+          canBrowseUnassigned={canBrowseUnassigned === true && canCompareGroups === true} />}
         {inventory.getGroupChanges && <GroupChanges inventory={inventory}
           scope={{ siteId: result.data.siteId, groupId: result.data.groupId }}
           scopeRevision={session.scopeRevision} onAccessError={onAccessError}
