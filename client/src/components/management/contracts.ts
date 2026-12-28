@@ -1382,7 +1382,7 @@ export interface GroupHealth extends GroupBreakdownRow {
 
 export type GroupBrowseFilter =
   | { readonly feature: FeatureId; readonly featureStatus: FeatureStatus }
-  | { readonly status: ReportState }
+  | { readonly status: ReportState; readonly reportMode?: "accepting" }
   | { readonly assignmentGap: "group" }
   | { readonly policyReport: PolicyReport; readonly assignmentGap?: "group" };
 

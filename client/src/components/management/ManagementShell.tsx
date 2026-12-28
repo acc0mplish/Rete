@@ -573,7 +573,11 @@ function ClientWorkspace({
     if ("feature" in filter) return { ...scoped, feature: filter.feature, featureStatus: filter.featureStatus };
     if ("policyReport" in filter) return { ...scoped, policyReport: filter.policyReport, assignmentGap: filter.assignmentGap };
     if ("assignmentGap" in filter) return { ...scoped, assignmentGap: filter.assignmentGap };
-    return { ...scoped, status: filter.status };
+    return {
+      ...scoped,
+      status: filter.status,
+      ...(filter.reportMode === "accepting" ? { reportMode: filter.reportMode } : {}),
+    };
   });
   const policyAvailable = canAssign && !!inventory.previewPolicy;
   const policyComparison = isPolicyComparison(filters.policyReport);

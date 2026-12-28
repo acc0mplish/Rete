@@ -253,7 +253,7 @@ export function GroupHealth({
         {inventory.getGroupRecoveries && <GroupRecoveries inventory={inventory}
           scope={{ siteId: result.data.siteId, groupId: result.data.groupId }}
           scopeRevision={session.scopeRevision} onAccessError={onAccessError}
-          onScopeMissing={onScopeMissing} />}
+          onScopeMissing={onScopeMissing} onBrowseClients={onBrowseClients} />}
         {inventory.getGroupPreflight && <GroupPreflight inventory={inventory}
           scope={{ siteId: result.data.siteId, groupId: result.data.groupId }}
           scopeRevision={session.scopeRevision} onAccessError={onAccessError}

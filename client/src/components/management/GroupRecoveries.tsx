@@ -1,8 +1,9 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type {
   GroupHealthQuery, GroupRecoveriesPage, GroupRecoveriesQuery, Inventory,
-  InventoryError, InventoryResult, ScopeRevision,
+  InventoryError, InventoryResult, OrganizationViewProps, ScopeRevision,
 } from "./contracts.ts";
+import { RecoveryNextSteps } from "./RecoveryNextSteps.tsx";
 import "./groupRecoveries.css";
 
 const PHASES = {
@@ -24,6 +25,7 @@ type Props = {
   scopeRevision: ScopeRevision;
   onAccessError: (error: InventoryError) => void;
   onScopeMissing: (error: Extract<InventoryError, { status: 404 }>) => void;
+  onBrowseClients?: OrganizationViewProps["onBrowseClients"];
 };
 const unavailable = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
@@ -66,9 +68,10 @@ function ReceiptTime({ value }: { value: string }) {
   return <time dateTime={value}>{timestampFormat.format(new Date(value))} KST</time>;
 }
 
-export function GroupRecoveriesResults({ page, onFollow }: {
+export function GroupRecoveriesResults({ page, onFollow, onBrowseClients }: {
   page: GroupRecoveriesPage;
   onFollow: (device: string) => void;
+  onBrowseClients?: Props["onBrowseClients"];
 }) {
   const outage = page.collectionOutage;
   if (outage != null) {
@@ -99,6 +102,7 @@ export function GroupRecoveriesResults({ page, onFollow }: {
           <dt>정지</dt><dd>{page.impact.suspended}대</dd>
           <dt>보류</dt><dd>{page.impact.pending}대</dd>
         </dl>
+        <RecoveryNextSteps page={page} onBrowseClients={onBrowseClients} />
       </>}
       <p>첫 수신 조회 범위 <ReceiptTime value={page.from} /> 이후부터 <ReceiptTime value={page.asOf} />까지</p>
       <p>연속 2회 수신은 지연 원인 해소나 장애 종료를 증명하지 않습니다.</p>
@@ -132,7 +136,9 @@ export function GroupRecoveriesResults({ page, onFollow }: {
   );
 }
 
-function GroupRecoveriesPanel({ inventory, scope, scopeRevision, onAccessError, onScopeMissing }: Props) {
+function GroupRecoveriesPanel({
+  inventory, scope, scopeRevision, onAccessError, onScopeMissing, onBrowseClients,
+}: Props) {
   const [phase, setPhase] = useState<GroupRecoveriesQuery["phase"]>(null);
   const [device, setDevice] = useState("");
   const [state, setState] = useState<State>({ kind: "idle" });
@@ -194,7 +200,8 @@ function GroupRecoveriesPanel({ inventory, scope, scopeRevision, onAccessError, 
       </form>
       {state.kind === "loading" && <p role="status">지연 후 수신 근거를 불러오는 중입니다.</p>}
       {result && !result.ok && <p role="alert">지연 후 수신 근거를 불러올 수 없습니다.</p>}
-      {result?.ok && <GroupRecoveriesResults page={result.data} onFollow={follow} />}
+      {result?.ok && <GroupRecoveriesResults page={result.data} onFollow={follow}
+        onBrowseClients={onBrowseClients} />}
     </>
   );
 }
