@@ -1474,12 +1474,14 @@ export interface MemberScopeQuery {
   readonly name?: string;
   readonly grant?: string;
   readonly unassigned?: true;
+  readonly deviceCounts?: true;
 }
 
 export type MemberScopeItem = {
   readonly id: string;
   readonly label: string;
   readonly teamIds?: readonly string[];
+  readonly deviceCount?: number;
 } & (
   | { readonly role: "admin"; readonly siteIds: null }
   | { readonly role: "viewer"; readonly siteIds: readonly string[] }

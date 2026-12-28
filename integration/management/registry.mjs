@@ -434,7 +434,7 @@ export function createRegistry(config) {
       }),
       memberScopes: createMemberScopes({
         db, organizationId: organization.id, members, memberTeams, scope, transact, findBound, inScope,
-        withActiveGrant,
+        withActiveGrant, readScopedDevices,
       }),
       teamBook,
       teamBookAudit: createTeamBookAudit({ db, organizationId: organization.id, scope, transact }),

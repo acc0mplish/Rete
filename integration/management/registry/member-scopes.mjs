@@ -5,7 +5,8 @@ import { fail, isDeviceId } from './validation.mjs'
 
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
-const queryKeys = new Set(['role', 'site', 'member', 'cursor', 'device', 'generation', 'team', 'name', 'grant', 'unassigned'])
+const queryKeys = new Set(['role', 'site', 'member', 'cursor', 'device', 'generation', 'team', 'name', 'grant',
+  'unassigned', 'deviceCounts'])
 const expired = () => fail(400, 'cursor-expired')
 
 function parseQuery(params, teamIds) {
@@ -24,6 +25,9 @@ function parseQuery(params, teamIds) {
   const rawGeneration = query.get('generation') ?? null
   const generation = rawGeneration === null ? null : Number(rawGeneration)
   const unassigned = query.has('unassigned')
+  const deviceCounts = query.has('deviceCounts')
+  if (deviceCounts && (query.get('deviceCounts') !== '1' ||
+      device !== null || rawGeneration !== null || grant !== null)) fail(400, 'invalid-query')
   if (unassigned && (query.get('unassigned') !== '1' || role !== 'viewer' ||
       siteId !== null || device !== null || rawGeneration !== null || grant !== null)) {
     fail(400, 'invalid-query')
@@ -46,7 +50,10 @@ function parseQuery(params, teamIds) {
       member !== null || name !== null)) {
     fail(400, 'invalid-query')
   }
-  return { role, siteId, member, cursor: query.get('cursor') ?? null, device, generation, team, name, grant, unassigned }
+  return {
+    role, siteId, member, cursor: query.get('cursor') ?? null, device, generation, team, name, grant, unassigned,
+    deviceCounts,
+  }
 }
 
 export function reconcileMemberScopes(db) {
@@ -61,7 +68,7 @@ export function reconcileMemberScopes(db) {
 }
 
 export function createMemberScopes({
-  db, organizationId, members, memberTeams, scope, transact, withActiveGrant, findBound, inScope,
+  db, organizationId, members, memberTeams, scope, transact, withActiveGrant, findBound, inScope, readScopedDevices,
 }) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
@@ -92,7 +99,9 @@ export function createMemberScopes({
   return (principal, params, includeCoverage = false) => {
     const access = scope(principal)
     if (!access.admin) fail(403, 'forbidden')
-    const { role, siteId, member, cursor, device, generation, team, name, grant, unassigned } = parseQuery(params, teamIds)
+    const {
+      role, siteId, member, cursor, device, generation, team, name, grant, unassigned, deviceCounts,
+    } = parseQuery(params, teamIds)
     if (includeCoverage && grant === null) fail(400, 'invalid-query')
     if (siteId !== null && !access.allowed.has(siteId)) fail(404, 'not-found')
 
@@ -128,6 +137,14 @@ export function createMemberScopes({
         }
         coverage = { total: counts.viewer + otherSites + unassigned, otherSites, unassigned }
       }
+      const devicesBySite = new Map()
+      let totalDevices = 0
+      if (deviceCounts) {
+        const allowed = siteId === null ? access.allowed : new Set([siteId])
+        const devices = readScopedDevices(allowed)
+        totalDevices = devices.length
+        for (const { site } of devices) devicesBySite.set(site, (devicesBySite.get(site) ?? 0) + 1)
+      }
       const binding = createHash('sha256').update(JSON.stringify([
         organizationId, actor, access.revision, role, siteId, member, matching,
         ...(saved ? [device, generation, saved.binding] : []),
@@ -136,6 +153,8 @@ export function createMemberScopes({
         ...(grant === null ? [] : [['grant', grant]]),
         ...(unassigned ? [['unassigned', true]] : []),
         ...(coverage ? [['coverage', coverage]] : []),
+        ...(deviceCounts ? [['deviceCounts', [...devicesBySite.keys()].sort().map(site =>
+          [site, devicesBySite.get(site)])]] : []),
       ])).digest('hex')
       if (previous && previous.binding !== binding) expired()
 
@@ -144,6 +163,8 @@ export function createMemberScopes({
       const items = selected.slice(offset, end).map(item => ({
         ...item, siteIds: item.siteIds === null ? null : saved ? [siteId] : [...item.siteIds],
         ...(team === null ? {} : { teamIds: [...item.teamIds] }),
+        ...(deviceCounts ? { deviceCount: item.siteIds === null ? totalDevices :
+          item.siteIds.reduce((total, site) => total + (devicesBySite.get(site) ?? 0), 0) } : {}),
       }))
       let nextCursor = null
       if (end < selected.length) {
@@ -160,6 +181,7 @@ export function createMemberScopes({
         ...(grant === null ? {} : { grant }),
         ...(unassigned ? { unassigned: true } : {}),
         ...(coverage ? { coverage } : {}),
+        ...(deviceCounts ? { deviceCounts: true } : {}),
       }
     }
 

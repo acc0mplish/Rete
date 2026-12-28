@@ -17,7 +17,7 @@ const PAGE_SIZE = 20;
 const INLINE_SITE_LIMIT = 3;
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
-type Filters = Pick<MemberScopeQuery, "role" | "siteId" | "member" | "team" | "name" | "grant" | "unassigned">;
+type Filters = Pick<MemberScopeQuery, "role" | "siteId" | "member" | "team" | "name" | "grant" | "unassigned" | "deviceCounts">;
 type DeviceReaderTarget = { readonly device: string; readonly generation: number; readonly siteId: string };
 
 interface MemberScopesProps {
@@ -42,8 +42,9 @@ export async function readMemberScopes(
   cursors: readonly (string | null)[],
   signal: AbortSignal,
 ): Promise<InventoryResult<MemberScopePage>> {
-  const { name, unassigned } = filters;
+  const { name, unassigned, deviceCounts } = filters;
   if (name !== undefined && !validMemberName(name)) return UNAVAILABLE;
+  if (deviceCounts !== undefined && (deviceCounts !== true || deviceReaders || filters.grant !== undefined)) return UNAVAILABLE;
   if (unassigned !== undefined && (unassigned !== true || deviceReaders ||
       filters.role !== "viewer" || filters.siteId !== null || filters.grant !== undefined)) return UNAVAILABLE;
   const target = deviceReaders?.target;
@@ -57,7 +58,7 @@ export async function readMemberScopes(
   if (!result || signal.aborted) return UNAVAILABLE;
 
   const page = result.data;
-  if (page.unassigned !== unassigned) return UNAVAILABLE;
+  if (page.unassigned !== unassigned || page.deviceCounts !== deviceCounts) return UNAVAILABLE;
   if (filters.grant !== undefined && page.grant !== filters.grant) return UNAVAILABLE;
   if (page.team !== filters.team || (page.teams !== undefined) !== (filters.team !== undefined)) {
     return UNAVAILABLE;
@@ -90,7 +91,12 @@ export async function readMemberScopes(
     const wrongTeam = team === undefined ? ids !== undefined : ids === undefined ||
       ids.some(id => !teamIds.has(id)) ||
       (team === "~" ? ids.length !== 0 : team !== "*" && !ids.includes(team));
-    return wrongTeam || item.role !== expectedRole || (filters.member !== null && item.id !== filters.member) ||
+    const { deviceCount } = item;
+    const wrongDeviceCount = deviceCounts === true
+      ? typeof deviceCount !== "number" || !Number.isSafeInteger(deviceCount) || deviceCount < 0 ||
+        (item.role === "viewer" && item.siteIds?.length === 0 && deviceCount !== 0)
+      : deviceCount !== undefined;
+    return wrongTeam || wrongDeviceCount || item.role !== expectedRole || (filters.member !== null && item.id !== filters.member) ||
       (name !== undefined && (typeof item.label !== "string" || !matchesMemberName(item.label, name))) ||
       (unassigned && (!Array.isArray(item.siteIds) || item.siteIds.length !== 0)) ||
       (item.role === "admin" ? item.siteIds !== null : item.siteIds === null ||
@@ -128,6 +134,7 @@ export function MemberScopeRow({ item, principalId, sites, deviceScoped, teams }
       {item.siteIds === null ? <span>전체 사업장</span> : item.siteIds.length === 0 ? <span>사업장 미배정</span>
         : item.siteIds.length <= INLINE_SITE_LIMIT ? siteList
         : <details><summary>사업장 {item.siteIds.length}곳</summary>{siteList}</details>}
+      {item.deviceCount !== undefined && <span data-testid="member-scopes-device-count">열람 기기 {item.deviceCount}대</span>}
       {teams && item.teamIds && <MemberTeamMembership ids={item.teamIds} teams={teams} />}
     </li>
   );
@@ -165,6 +172,11 @@ function MemberScopesList({ inventory, session, onAccessError, deviceReaders }: 
     setDraft(({ unassigned: _unassigned, ...current }) => checked
       ? { ...current, unassigned: true, role: "viewer", siteId: null }
       : { ...current, role: null });
+    setEditing(true);
+  }
+
+  function toggleDeviceCounts(checked: boolean) {
+    setDraft(({ deviceCounts: _deviceCounts, ...current }) => checked ? { ...current, deviceCounts: true } : current);
     setEditing(true);
   }
 
@@ -249,6 +261,11 @@ function MemberScopesList({ inventory, session, onAccessError, deviceReaders }: 
               onChange={event => toggleUnassigned(event.currentTarget.checked)} />
             사업장 미배정 조회자만
           </label>
+          <label>
+            <input type="checkbox" data-testid="member-scopes-device-counts" checked={draft.deviceCounts === true}
+              onChange={event => toggleDeviceCounts(event.currentTarget.checked)} />
+            열람 기기 수 포함
+          </label>
         </div>}
         {teams && <MemberTeamFilter teams={teams} value={draft.team ?? "*"} onChange={team => edit({ team })} />}
         <div className="onboarding-actions">
@@ -277,6 +294,8 @@ function MemberScopesList({ inventory, session, onAccessError, deviceReaders }: 
         <div role="status">
           {editing ? <p>변경한 조건을 적용해 주세요.</p> : page ? <>
             {page.unassigned && <p>적용 조건 · 사업장 미배정 조회자만</p>}
+            {page.deviceCounts && <p>집계 범위 · {page.siteId === null ? "각 구성원의 전체 배정 범위" : sites.get(page.siteId)}
+              {page.siteId !== null && <> (<bdi>{page.siteId}</bdi>)</>} · 조회 시점의 등록 기기 수이며 접속 권한과 별개입니다.</p>}
             <p>{page.name !== undefined ? (teamMode ? "팀·사업장·내부 ID·표시 이름 조건 기준" : "사업장·내부 ID·표시 이름 조건 기준")
               : teamMode ? "팀·사업장·내부 ID 조건 기준" : "사업장과 내부 ID 조건 기준"} · 관리자 {page.counts.admin}명 · 조회자 {page.counts.viewer}명</p>
             <p>{page.role === null ? "전체 역할" : ROLE_LABELS[page.role]} {matchingCount(page)}명{matchingCount(page) === 0
