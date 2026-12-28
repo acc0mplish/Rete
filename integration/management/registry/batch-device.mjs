@@ -1,6 +1,5 @@
 import { reportState } from './bulk-preflight.mjs'
 import { isOperationId } from './receipts.mjs'
-import { requireReportWrite } from './report-write.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
 const missing = () => fail(404, 'not-found')
@@ -50,7 +49,7 @@ function reportStatus(saved, asOf, outage) {
   return reportState(saved, asOf)
 }
 
-export function createBatchDevice(db, outages, reportWatches) {
+export function createBatchDevice(db, outages, reportWatches, writes) {
   const findWatch = db.prepare(`
     SELECT state, expires_at, finished_at, sequence
     FROM report_watch WHERE operation_id = ? AND binding = ?
@@ -59,10 +58,9 @@ export function createBatchDevice(db, outages, reportWatches) {
   `)
   findWatch.setReadBigInts(true)
   const findOutage = db.prepare('SELECT 1 FROM site_review_outage WHERE site = ? AND active = 1')
-  const audit = db.prepare(`
-    INSERT INTO report_watch_device_audit (operation_id, actor_hash, id, generation, recorded_at)
-    VALUES (?, ?, ?, ?, ?)
-  `)
+  const audit = writes.prepare('report_watch_device_audit', [
+    'operation_id', 'actor_hash', 'id', 'generation', 'recorded_at',
+  ])
 
   return (access, batch, hash, target, saved, asOf) => {
     const { id, generation, binding, watch_id: watchId, exclusion } = target
@@ -85,7 +83,7 @@ export function createBatchDevice(db, outages, reportWatches) {
     }
 
     const status = reportStatus(saved, asOf, outages.has(saved.site) || findOutage.get(saved.site))
-    requireReportWrite(audit.run(batch.operation_id, batch.actor_hash, id, generation, asOf))
+    audit(batch.operation_id, batch.actor_hash, id, generation, asOf)
     return {
       scopeRevision: access.revision, operationId: batch.operation_id,
       startedAt: batch.started_at, snapshotHash: hash, asOf,

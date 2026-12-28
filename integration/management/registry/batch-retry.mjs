@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto'
 import { reportState } from './bulk-preflight.mjs'
 import { parseWatchRetry } from './parse-watch-retry.mjs'
 import { actorHash, isOperationId, snapshotHash } from './receipts.mjs'
-import { requireReportWrite } from './report-write.mjs'
 import { createRetryLeaseCheck } from './retry-lease.mjs'
 import { fail } from './validation.mjs'
 
@@ -48,7 +47,7 @@ function matchesChild(rows, selected) {
 }
 
 export function createBatchRetry({
-  db, transact, administrator, find, authorize, current, readDevice, create, recordAudit, readAndAudit, result,
+  db, writes, transact, administrator, find, authorize, current, readDevice, create, recordAudit, readAndAudit, result,
 }) {
   // The device audit table is created after reconcileBatchRetry.
   db.exec(`
@@ -58,7 +57,9 @@ export function createBatchRetry({
       ON report_watch_device_audit (operation_id, actor_hash, recorded_at, id, generation);
   `)
   const findLink = db.prepare('SELECT * FROM report_watch_batch_retry WHERE operation_id = ?')
-  const insertLink = db.prepare('INSERT INTO report_watch_batch_retry VALUES (?, ?, ?, ?)')
+  const insertLink = writes.prepare('report_watch_batch_retry', [
+    'operation_id', 'parent_operation_id', 'parent_snapshot_hash', 'checked_at',
+  ])
   const parentRead = db.prepare(`
     SELECT 1 FROM report_watch_batch_audit
     WHERE operation_id = ? AND actor_hash = ? AND recorded_at = ? AND action = 'read' AND target_count = ?
@@ -125,7 +126,7 @@ export function createBatchRetry({
         if (!matchesChild(rows, selected) || rows.some(row => row.state !== 'waiting' || row.expires_at !== expiresAt)) {
           throw new Error('Stored retry watches differ from the requested waiting watches')
         }
-        requireReportWrite(insertLink.run(operationId, parentId, hash, asOf))
+        insertLink(operationId, parentId, hash, asOf)
         if (!matchesLink(operationId, parentId, request)) throw new Error('Stored watch batch retry differs from the request')
         recordAudit(parent, now, 'read', parentRows.length)
         return result(access, batch, rows, now)

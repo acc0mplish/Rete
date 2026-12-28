@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createRegistry } from './registry.mjs'
+import { actorHash } from './registry/receipts.mjs'
 
 const admin = { id: 'admin', label: 'Admin', role: 'admin', issuer: 'issuer', subject: 'a', sites: [] }
 const other = { ...admin, id: 'other', subject: 'b' }
@@ -52,18 +53,24 @@ function fixture(t) {
 }
 
 const internal = error => error instanceof Error && error.status === undefined
+const batchAuditMutations = [
+  ['deleted', 'DELETE FROM report_watch_batch_audit WHERE ordinal = NEW.ordinal'],
+  ['rewritten', "UPDATE report_watch_batch_audit SET actor_hash = 'other' WHERE ordinal = NEW.ordinal"],
+]
 
 for (const [label, trigger, error = internal] of [
   ['ignored batch insert', 'BEFORE INSERT ON report_watch_batch BEGIN SELECT RAISE(IGNORE); END'],
   ['ignored second target', 'BEFORE INSERT ON report_watch_batch_target WHEN NEW.ordinal = 1 BEGIN SELECT RAISE(IGNORE); END'],
   ['ignored start audit', "BEFORE INSERT ON report_watch_batch_audit WHEN NEW.action = 'start' BEGIN SELECT RAISE(IGNORE); END"],
+  ...batchAuditMutations.map(([label, sql]) => [`${label} start audit`,
+    `AFTER INSERT ON report_watch_batch_audit WHEN NEW.action = 'start' BEGIN ${sql}; END`]),
   ['rewritten target watch', `AFTER INSERT ON report_watch_batch_target WHEN NEW.ordinal = 1 BEGIN
     UPDATE report_watch_batch_target SET watch_id = NULL, exclusion = 'busy'
     WHERE operation_id = NEW.operation_id AND ordinal = NEW.ordinal; END`],
   ['rewritten exclusion', `AFTER INSERT ON report_watch_batch_target WHEN NEW.ordinal = 1 BEGIN
     UPDATE report_watch_batch_target SET exclusion = 'busy'
     WHERE operation_id = NEW.operation_id AND ordinal = NEW.ordinal; END`],
-  ['failed commit', `AFTER INSERT ON report_watch_batch_audit BEGIN INSERT INTO deferred_child VALUES (1); END`,
+  ['failed commit', `AFTER INSERT ON report_watch_batch BEGIN INSERT INTO deferred_child VALUES (1); END`,
     { code: 'ERR_SQLITE_ERROR', errcode: 787 }],
 ]) {
   test(`batch start rolls back on ${label} and retries the same operation`, t => {
@@ -94,17 +101,19 @@ for (const [label, trigger, error = internal] of [
 }
 
 for (const action of ['read', 'replay']) {
-  test(`ignored ${action} audit rolls back expiry for every batch target`, t => {
+  for (const [label, trigger] of [
+    ['ignored', `BEFORE INSERT ON report_watch_batch_audit WHEN NEW.action = '${action}'
+      BEGIN SELECT RAISE(IGNORE); END`],
+    ...batchAuditMutations.map(([label, sql]) => [label,
+      `AFTER INSERT ON report_watch_batch_audit WHEN NEW.action = '${action}' BEGIN ${sql}; END`]),
+  ]) test(`${label} ${action} audit rolls back expiry for every batch target`, t => {
     const f = fixture(t)
     const body = f.request()
     const started = f.start(body)
     assert.deepEqual(started.items.map(item => item.state), ['waiting', 'waiting'])
     const call = () => action === 'read' ? f.read(body) : f.start(body)
     t.mock.timers.setTime(now + 900_000)
-    f.inspect.exec(`
-      CREATE TRIGGER reject_write BEFORE INSERT ON report_watch_batch_audit WHEN NEW.action = '${action}'
-      BEGIN SELECT RAISE(IGNORE); END;
-    `)
+    f.inspect.exec(`CREATE TRIGGER reject_write ${trigger};`)
     const before = f.snapshot()
     assert.throws(call, internal)
     assert.deepEqual(f.snapshot(), before)
@@ -114,6 +123,28 @@ for (const action of ['read', 'replay']) {
     })))
     assert.deepEqual(f.inspect.prepare('SELECT action FROM report_watch_batch_audit ORDER BY ordinal').all()
       .map(row => row.action), ['start', action])
+  })
+}
+
+for (const [label, sql] of [
+  ['deleted', 'DELETE FROM report_watch_history_audit WHERE rowid = NEW.rowid'],
+  ['rewritten', 'UPDATE report_watch_history_audit SET returned_count = 0 WHERE rowid = NEW.rowid'],
+]) {
+  test(`${label} history audit rolls back and allows a clean retry`, t => {
+    const f = fixture(t)
+    const body = f.request()
+    f.start(body)
+    f.history()
+    f.inspect.exec(`CREATE TRIGGER reject_write AFTER INSERT ON report_watch_history_audit BEGIN ${sql}; END;`)
+    const before = f.snapshot()
+    assert.throws(() => f.history(), internal)
+    assert.deepEqual(f.snapshot(), before)
+    f.inspect.exec('DROP TRIGGER reject_write')
+    assert.deepEqual(f.history().items.map(item => item.operationId), [body.operationId])
+    assert.deepEqual(f.snapshot().at(-1).map(row => ({ ...row })), [
+      ...before.at(-1).map(row => ({ ...row })),
+      { actor_hash: actorHash(admin), recorded_at: new Date(now).toISOString(), returned_count: 1n },
+    ])
   })
 }
 

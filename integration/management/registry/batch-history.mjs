@@ -1,8 +1,8 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { prepareBatchIntegrity } from './batch-integrity.mjs'
+import { createBatchWrites } from './batch-write.mjs'
 import { actorHash, snapshotHash } from './receipts.mjs'
 import { timeTransition } from './report-watch.mjs'
-import { requireReportWrite } from './report-write.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
 const pageSize = 20
@@ -43,10 +43,9 @@ export function createBatchHistory(db, organizationId, readScopedDevices) {
     ORDER BY started_at DESC, operation_id ASC
   `)
   const integrity = prepareBatchIntegrity(db)
-  const audit = db.prepare(`
-    INSERT INTO report_watch_history_audit (actor_hash, recorded_at, returned_count)
-    VALUES (?, ?, ?)
-  `)
+  const audit = createBatchWrites(db).prepare('report_watch_history_audit', [
+    'actor_hash', 'recorded_at', 'returned_count',
+  ])
 
   function readCursor(cursor, now) {
     if (cursor.length > 512 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(cursor)) expired()
@@ -109,7 +108,7 @@ export function createBatchHistory(db, organizationId, readScopedDevices) {
       const payload = Buffer.from(JSON.stringify([binding, previous?.issuedAt ?? now, end])).toString('base64url')
       nextCursor = `${payload}.${sign(payload).toString('base64url')}`
     }
-    requireReportWrite(audit.run(actor, asOf, items.length))
+    audit(actor, asOf, items.length)
     return { scopeRevision: access.revision, total, items, nextCursor, ...(state === null ? {} : { state }) }
   }
 }

@@ -232,3 +232,28 @@ test('failure to save the final linked audit rolls back earlier writes', t => {
   f.inspect.exec('DROP TRIGGER reject_third_link_read')
   assert.equal(readLinks(f.registry, f.child).links.children[0].operationId, f.leaf.operationId)
 })
+
+for (const [label, mutation] of [
+  ['deletes', 'DELETE FROM report_watch_batch_audit'],
+  ['changes', 'UPDATE report_watch_batch_audit SET target_count = target_count + 1'],
+]) {
+  test(`linked read rolls back when the final audit ${label} earlier audits`, t => {
+    const f = fixture(t, { chain: true })
+    f.time(2 * expires + 60)
+    f.inspect.exec(`
+      CREATE TRIGGER alter_link_audits AFTER INSERT ON report_watch_batch_audit
+      WHEN NEW.action = 'read' AND (
+        SELECT COUNT(*) FROM report_watch_batch_audit WHERE recorded_at = NEW.recorded_at
+      ) = 3
+      BEGIN
+        ${mutation}
+        WHERE recorded_at = NEW.recorded_at AND action = 'read' AND ordinal < NEW.ordinal;
+      END;
+    `)
+    rejectsWithoutWrites(f, () => readLinks(f.registry, f.child), Error)
+    f.inspect.exec('DROP TRIGGER alter_link_audits')
+    assert.deepEqual(readLinks(f.registry, f.child).links, {
+      parent: summary(f.root), children: [summary(f.leaf)],
+    })
+  })
+}

@@ -180,10 +180,15 @@ for (const [label, changed] of [
   })
 }
 
-for (const [label, trigger, expected] of [
-  ['ignored audit', 'BEFORE INSERT ON report_watch_device_audit BEGIN SELECT RAISE(IGNORE); END',
-    error => error instanceof Error && error.status === undefined],
-  ['failed commit', 'AFTER INSERT ON report_watch_device_audit BEGIN INSERT INTO deferred_child VALUES (1); END',
+const internal = error => error instanceof Error && error.status === undefined
+
+for (const [label, trigger, expected = internal] of [
+  ['ignored audit', 'BEFORE INSERT ON report_watch_device_audit BEGIN SELECT RAISE(IGNORE); END'],
+  ['deleted audit', `AFTER INSERT ON report_watch_device_audit BEGIN
+    DELETE FROM report_watch_device_audit WHERE rowid = NEW.rowid; END`],
+  ['rewritten audit', `AFTER INSERT ON report_watch_device_audit BEGIN
+    UPDATE report_watch_device_audit SET generation = 2 WHERE rowid = NEW.rowid; END`],
+  ['failed commit', 'AFTER UPDATE ON report_watch BEGIN INSERT INTO deferred_child VALUES (1); END',
     { code: 'ERR_SQLITE_ERROR', errcode: 787 }],
 ]) {
   test(`detail rolls back expiry on ${label} and can retry`, t => {
@@ -201,7 +206,10 @@ for (const [label, trigger, expected] of [
     assert.deepEqual(f.rows('deferred_child'), [])
     f.inspect.exec('DROP TRIGGER reject_read')
     assert.equal(f.read(page).item.state, 'expired')
-    assert.equal(f.audit().length, 1)
+    assert.deepEqual(f.audit(), [{
+      operation_id: page.operationId, actor_hash: actorHash(admin), id: a.id,
+      generation: 1n, recorded_at: iso(900_000),
+    }])
     assert.deepEqual(f.rows('report_watch_batch_audit'), before[2])
   })
 }

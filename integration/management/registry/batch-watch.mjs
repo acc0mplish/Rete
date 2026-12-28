@@ -5,6 +5,7 @@ import { prepareBatchIntegrity } from './batch-integrity.mjs'
 import { createBatchLinks, reconcileBatchLinks } from './batch-links.mjs'
 import { createBatchRetry, reconcileBatchRetry } from './batch-retry.mjs'
 import { createBatchVersions } from './batch-versions.mjs'
+import { createBatchWrites } from './batch-write.mjs'
 import { actorHash, isOperationId, snapshotHash } from './receipts.mjs'
 import { requireReportWrite } from './report-write.mjs'
 import { fail, isDeviceId } from './validation.mjs'
@@ -79,18 +80,21 @@ function requireCreatedTargets(actual, expected) {
   return actual
 }
 
-export function createBatchWatch({ db, scope, inScope, findBound, assignments, reportWatches, transact, outages }) {
+export function createBatchWatch({
+  db, scope, inScope, findBound, assignments, reportWatches, transact: rawTransact, outages,
+}) {
+  const writes = createBatchWrites(db)
+  const transact = operation => rawTransact(() => writes.verify(operation))
   const find = db.prepare('SELECT * FROM report_watch_batch WHERE operation_id = ?')
   const integrity = prepareBatchIntegrity(db)
-  const readDevice = createBatchDevice(db, outages, reportWatches)
+  const readDevice = createBatchDevice(db, outages, reportWatches, writes)
   const readBuilds = createBatchBuilds(db)
   const readVersions = createBatchVersions(db)
   const insert = db.prepare('INSERT INTO report_watch_batch VALUES (?, ?, ?, ?)')
   const insertTarget = db.prepare('INSERT INTO report_watch_batch_target VALUES (?, ?, ?, ?, ?, ?, ?)')
-  const audit = db.prepare(`
-    INSERT INTO report_watch_batch_audit (operation_id, actor_hash, recorded_at, action, target_count)
-    VALUES (?, ?, ?, ?, ?)
-  `)
+  const audit = writes.prepare('report_watch_batch_audit', [
+    'operation_id', 'actor_hash', 'recorded_at', 'action', 'target_count',
+  ])
 
   function administrator(member) {
     const access = scope(member)
@@ -165,7 +169,7 @@ export function createBatchWatch({ db, scope, inScope, findBound, assignments, r
   }
 
   function recordAudit(batch, now, action, count) {
-    requireReportWrite(audit.run(batch.operation_id, batch.actor_hash, now, action, count))
+    audit(batch.operation_id, batch.actor_hash, now, action, count)
   }
 
   function readAndAudit(access, batch, rows, now, action, includeAttempts, includeFollowUp, savedTargets, includeVersions) {
@@ -181,7 +185,7 @@ export function createBatchWatch({ db, scope, inScope, findBound, assignments, r
       requireReportWrite(insertTarget.run(operationId, ordinal, row.id, row.generation, row.binding, watchId, exclusion))
       return { id: row.id, generation: row.generation, binding: row.binding, watchId, exclusion }
     })
-    requireReportWrite(audit.run(operationId, actor, now, 'start', expected.length))
+    audit(operationId, actor, now, 'start', expected.length)
     const created = find.get(operationId)
     if (!created || created.actor_hash !== actor || created.request_hash !== hash || created.started_at !== now) {
       throw new Error('Stored watch batch differs from the request')
@@ -191,7 +195,7 @@ export function createBatchWatch({ db, scope, inScope, findBound, assignments, r
   }
 
   const { isRetry, retryWatchBatch } = createBatchRetry({
-    db, transact, administrator, find, authorize, current, readDevice, create, recordAudit, readAndAudit, result,
+    db, writes, transact, administrator, find, authorize, current, readDevice, create, recordAudit, readAndAudit, result,
   })
   const readLinks = createBatchLinks(db, find, authorize)
 

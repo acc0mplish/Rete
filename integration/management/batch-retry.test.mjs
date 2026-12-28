@@ -346,6 +346,39 @@ for (const [label, trigger] of [
   })
 }
 
+for (const [label, trigger, mutation] of [
+  ['parent audit deletes the new link', 'AFTER INSERT ON report_watch_batch_audit', (f, body) => `
+    WHEN NEW.operation_id = '${f.parentId}' AND NEW.action = 'read'
+    BEGIN
+      DELETE FROM report_watch_batch_retry WHERE operation_id = '${body.operationId}';
+    END
+  `],
+  ['link insert changes a prior audit', 'AFTER INSERT ON report_watch_batch_retry', f => `
+    BEGIN
+      UPDATE report_watch_batch_audit SET target_count = target_count + 1
+      WHERE operation_id = '${f.parentId}' AND action = 'start';
+    END
+  `],
+  ['child insert deletes the new parent device audit', 'AFTER INSERT ON report_watch_batch', (f, body) => `
+    WHEN NEW.operation_id = '${body.operationId}'
+    BEGIN
+      DELETE FROM report_watch_device_audit
+      WHERE operation_id = '${f.parentId}' AND id = '${third.id}' AND recorded_at = NEW.started_at;
+    END
+  `],
+]) {
+  test(`retry rolls back when ${label}`, t => {
+    const f = fixture(t)
+    const body = f.request([third])
+    f.time(expiry + 1)
+    f.inspect.exec(`CREATE TRIGGER alter_retry_write ${trigger} ${mutation(f, body)}`)
+    rejectsWithoutWrites(f, () => f.retry(body), error => error instanceof Error && error.status === undefined)
+    f.inspect.exec('DROP TRIGGER alter_retry_write')
+    assert.equal(f.retry(body).operationId, body.operationId)
+    assert.equal(f.retry(body).operationId, body.operationId)
+  })
+}
+
 for (const [label, sql] of [
   ['missing link', 'DELETE FROM report_watch_batch_retry WHERE operation_id = ?'],
   ['exclusion', "UPDATE report_watch_batch_target SET watch_id = NULL, exclusion = 'busy' WHERE operation_id = ? AND ordinal = 0"],
