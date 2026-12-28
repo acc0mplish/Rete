@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import { appLockLimit } from "./src/lib/appLockBuild.ts";
+import { appLockLimit, validateAppLockCandidate } from "./src/lib/appLockBuild.ts";
 import { parseManagedQuality } from "./src/lib/managed-quality.ts";
 import {
   activeRouteSpecs,
@@ -23,14 +23,21 @@ const desktop = !!process.env.TAURI_ENV_PLATFORM;
 
 const appLockIdleSeconds = process.env.RETE_APP_LOCK_IDLE_SECONDS;
 const appLockSelection = appLockIdleSeconds === undefined ? null : parseBuildSelection(process.env);
-const appLockMs = appLockSelection
-  ? appLockLimit(
-      appLockIdleSeconds,
-      process.env.TAURI_ENV_PLATFORM,
-      appLockSelection.profile,
-      excludedModuleIds(appLockSelection),
-    )
-  : null;
+const appLockMs = appLockLimit(
+  appLockIdleSeconds,
+  process.env.TAURI_ENV_PLATFORM,
+  appLockSelection?.profile ?? null,
+  appLockSelection ? excludedModuleIds(appLockSelection) : [],
+  process.env.RETE_APP_LOCK_MODULE,
+);
+if (appLockMs !== null) {
+  try {
+    const seed = new URL("../crates/rete-module/seeds/ux-candidates.json", import.meta.url);
+    validateAppLockCandidate(JSON.parse(readFileSync(seed, "utf8")));
+  } catch {
+    throw new Error("Invalid or unavailable ui.app-lock candidate seed");
+  }
+}
 
 const managedQuality = parseManagedQuality(process.env.RETE_MANAGED_QUALITY);
 if (managedQuality !== null) {
@@ -287,7 +294,18 @@ function micEncoderBoundary() {
 }
 
 export default defineConfig({
-  plugins: [react(), reteModuleRoutes()],
+  plugins: [
+    react(),
+    reteModuleRoutes(),
+    appLockMs !== null && {
+      name: "rete-app-lock-marker",
+      transformIndexHtml: () => [{
+        tag: "meta",
+        attrs: { name: "rete-app-lock-ms", content: String(appLockMs) },
+        injectTo: "head",
+      }],
+    },
+  ],
   define: {
     "import.meta.env.RETE_DESKTOP": desktop,
     __RETE_APP_LOCK_MS__: JSON.stringify(appLockMs),

@@ -454,6 +454,12 @@ fn show_console_window(app: &AppHandle) {
                 .push(dir.clone());
             builder.data_directory(dir)
         };
+        #[cfg(rete_managed_app_lock)]
+        let builder = builder.initialization_script(concat!(
+            "window.__RETE_NATIVE_LOCK_MS__ = ",
+            env!("RETE_NATIVE_LOCK_MS"),
+            ";"
+        ));
         let builder = builder
             .title(console_title())
             // WebView 数据目录是临时的，建窗时注入当前设置，在第一次连接前就能读到。

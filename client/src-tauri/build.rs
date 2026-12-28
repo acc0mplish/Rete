@@ -7,7 +7,7 @@ fn main() {
     // Match client/src-tauri/src/lib.rs: profile-agent wins when both
     // profile features are enabled, so BASE_PROFILE and the stubs agree.
     let profile = rete_entitlement::resolve_base_profile_from_features(controller, agent);
-    managed_app_lock_build(agent);
+    let app_lock_ms = managed_app_lock_build(agent);
     let base_tauri_config = base_identity_build(profile);
     white_label_build(base_tauri_config);
     // Media Foundation 延迟加载：Windows N/KN 版（未装媒体功能包）没有 mfplat.dll，
@@ -128,26 +128,42 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         profile_info_plist_build(profile);
     }
+    if let Some(ms) = app_lock_ms {
+        if std::env::var("PROFILE").as_deref() == Ok("release") || !tauri_build::is_dev() {
+            verify_app_lock_dist(ms);
+        }
+    }
     tauri_build::build()
 }
 
-fn managed_app_lock_build(agent: bool) {
+fn managed_app_lock_build(agent: bool) -> Option<u32> {
     const SETTING: &str = "RETE_APP_LOCK_IDLE_SECONDS";
+    const MODE: &str = "RETE_APP_LOCK_MODULE";
     println!("cargo:rustc-check-cfg=cfg(rete_managed_app_lock)");
     println!("cargo:rerun-if-env-changed={SETTING}");
-    let Some(raw) = std::env::var_os(SETTING) else {
-        return;
+    println!("cargo:rerun-if-env-changed={MODE}");
+    let raw = std::env::var_os(SETTING);
+    match std::env::var(MODE) {
+        Err(std::env::VarError::NotPresent) => {}
+        Ok(mode) if mode == "0" => {
+            assert!(raw.is_none(), "{MODE}=0 conflicts with {SETTING}");
+        }
+        Ok(mode) if mode == "1" => {
+            assert!(raw.is_some(), "{MODE}=1 requires {SETTING}");
+        }
+        _ => panic!("{MODE} must be unset, 0, or 1"),
+    }
+    let raw = raw?;
+    let seconds = raw
+        .to_str()
+        .filter(|value| {
+            !value.starts_with('0') && value.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|seconds| (1..=86400).contains(seconds));
+    let Some(seconds) = seconds else {
+        panic!("{SETTING} must be a canonical decimal integer from 1 to 86400");
     };
-    assert!(
-        raw.to_str().is_some_and(|value| {
-            !value.starts_with('0')
-                && value.bytes().all(|byte| byte.is_ascii_digit())
-                && value
-                    .parse::<u32>()
-                    .is_ok_and(|seconds| (1..=86400).contains(&seconds))
-        }),
-        "{SETTING} must be a canonical decimal integer from 1 to 86400"
-    );
     assert!(
         !agent && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos"),
         "{SETTING} requires a macOS full or controller build"
@@ -163,6 +179,54 @@ fn managed_app_lock_build(agent: bool) {
         .compile("rete_app_lock");
     println!("cargo:rustc-link-lib=framework=LocalAuthentication");
     println!("cargo:rustc-cfg=rete_managed_app_lock");
+    let ms = seconds * 1_000;
+    println!("cargo:rustc-env=RETE_NATIVE_LOCK_MS={ms}");
+    Some(ms)
+}
+
+fn verify_app_lock_dist(ms: u32) {
+    const BASE_CONFIG: &str = "tauri.conf.json";
+    const MAC_CONFIG: &str = "tauri.macos.conf.json";
+    const INDEX: &str = "../dist/index.html";
+    const MARKER_NAME: &str = "rete-app-lock-ms";
+    for path in [BASE_CONFIG, MAC_CONFIG, INDEX] {
+        println!("cargo:rerun-if-changed={path}");
+    }
+
+    let base = std::fs::read_to_string(BASE_CONFIG).expect("read base Tauri config for app lock");
+    let mac = match std::fs::read_to_string(MAC_CONFIG) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "{}".into(),
+        Err(_) => panic!("read macOS Tauri config for app lock"),
+    };
+    let overrides = std::env::var("TAURI_CONFIG")
+        .unwrap_or_else(|_| panic!("read merged Tauri config for app lock"));
+    for (text, required) in [(&base, true), (&mac, false), (&overrides, false)] {
+        let config: serde_json::Value =
+            serde_json::from_str(text).unwrap_or_else(|_| panic!("invalid Tauri config for app lock"));
+        let dist = config.pointer("/build/frontendDist");
+        let alias = config.pointer("/build/frontend-dist");
+        assert!(
+            config.is_object()
+                && config.get("build").is_none_or(serde_json::Value::is_object)
+                && !(dist.is_some() && alias.is_some())
+                && dist.or(alias).map_or(!required, |value| value.as_str() == Some("../dist")),
+            "managed app lock packages require Tauri frontendDist ../dist"
+        );
+    }
+
+    let html = std::fs::read_to_string(INDEX).expect("read ../dist/index.html for app lock");
+    let marker = format!(r#"<meta name="{MARKER_NAME}" content="{ms}">"#);
+    let matches_head = html
+        .split_once("<head>")
+        .and_then(|(_, rest)| rest.split_once("</head>"))
+        .and_then(|(head, _)| head.split_once(marker.as_str()))
+        .is_some_and(|(before, _)| before.rfind("<!--") <= before.rfind("-->"));
+    // Count marker names too, so a second differently formatted marker is ambiguous.
+    assert!(
+        matches_head && html.to_ascii_lowercase().matches(MARKER_NAME).count() == 1,
+        "managed app lock requires a matching frontend build marker in ../dist/index.html"
+    );
 }
 
 /// Points the effective Tauri configuration at the profile's macOS Info.plist
