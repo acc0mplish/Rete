@@ -137,6 +137,52 @@ function macReportNext({ screen, input }: Extract<PlatformPreflight, { screen: s
   return "두 권한이 허용된 것으로 보고됐습니다. 현재 상태가 필요하면 현장 사용자가 앱에서 수동으로 다시 확인하세요.";
 }
 
+function windowsReportNext(preflight: Extract<PlatformPreflight, { install: string }>, historical: boolean) {
+  if (historical) {
+    return "이전 보고입니다. 현장에서 현재 설치 범위, 서비스, 사용자 로그인과 트레이 상태를 다시 확인하세요.";
+  }
+  if (preflight.install === "user") {
+    return "사용자별 설치는 서비스 장애로 분류하지 않습니다. 현장에서 사용자 로그인과 Rete 트레이 상태를 확인하세요.";
+  }
+  if (preflight.install === "unknown") {
+    return "설치 범위가 미확인입니다. 현장에서 사용자별 설치인지 시스템 설치인지 먼저 확인하세요.";
+  }
+  if (preflight.service === "stopped" || preflight.service === "missing") {
+    return "시스템 설치의 Windows 서비스가 중지됐거나 없다고 보고됐습니다. 관리자가 현장 기기의 Windows 서비스 상태와 설치 상태를 확인하세요.";
+  }
+  return "현장에서 보고된 Windows 서비스, 사용자 로그인과 Rete 트레이 상태를 확인하세요.";
+}
+
+function linuxReportNext(preflight: Extract<PlatformPreflight, { capture: string }>, historical: boolean) {
+  if (historical) {
+    return "이전 보고입니다. 현장에서 현재 그래픽 세션과 화면 캡처·입력 제어 상태를 다시 확인하세요.";
+  }
+  if (preflight.session === "headless") {
+    return "그래픽 세션이 없다고 보고됐습니다. 현장에서 그래픽 데스크톱에 로그인했는지 확인하세요.";
+  }
+  if (preflight.session === "x11") {
+    return "X11 세션으로 보고됐습니다. 현장 X11 세션에서 화면 캡처와 입력 제어 상태를 확인하세요.";
+  }
+  if (preflight.session === "unknown") {
+    return "그래픽 세션이 미확인입니다. 현장에서 세션 종류와 화면 캡처·입력 제어 상태를 확인하세요.";
+  }
+
+  const steps = [];
+  if (preflight.capture === "approval-required") {
+    steps.push("화면 캡처 포털 승인 대기 중입니다. 현장 사용자에게 화면 캡처 승인 창을 확인하도록 안내하세요.");
+  }
+  if (preflight.input === "approval-required") {
+    steps.push("입력 제어 포털 승인 대기 중입니다. 현장 사용자에게 입력 제어 승인 창을 확인하도록 안내하세요.");
+  }
+  if (preflight.capture === "blocked" || preflight.input === "blocked") {
+    steps.push("차단으로 표시된 항목은 현장 Wayland 세션에서 해당 권한을 확인하세요.");
+  }
+  if (preflight.capture === "unknown" || preflight.input === "unknown") {
+    steps.push("미확인으로 표시된 항목은 현장 Wayland 세션에서 상태를 확인하세요.");
+  }
+  return steps.join(" ") || "화면 캡처와 입력 제어가 사용 가능으로 보고됐습니다. 현재 상태는 현장 Wayland 세션에서 확인하세요.";
+}
+
 export function PlatformChecks({ os, preflight, historical, receivedAt }: {
   os: DeviceOs;
   preflight: PlatformPreflight;
@@ -152,6 +198,19 @@ export function PlatformChecks({ os, preflight, historical, receivedAt }: {
       <p className="mgmt-detail__muted">실제 접속 가능 여부는 별도로 확인하세요.</p>
       {historical && (
         <p className="mgmt-detail__notice mgmt-detail__notice--warning">이전 보고의 점검 결과입니다.</p>
+      )}
+      {os === "windows" && "install" in preflight && (
+        <p data-testid="windows-report-next" className="mgmt-detail__muted">
+          {windowsReportNext(preflight, historical)}
+          {" "}이 안내는 수동 점검용이며 자동 권한 상승이나 복구를 실행하지 않습니다.
+        </p>
+      )}
+      {os === "linux" && "capture" in preflight && (
+        <p data-testid="linux-report-next" className="mgmt-detail__muted">
+          {linuxReportNext(preflight, historical)}
+          {" "}Wayland 포털 승인 대기와 중계 연결 장애는 별도입니다.
+          {" "}이 보고만으로 무인 지원 가능 여부를 판단할 수 없습니다.
+        </p>
       )}
       {macPreflight && (
         <div data-testid="mac-local-guidance" className="mgmt-detail__muted">

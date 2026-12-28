@@ -5,6 +5,8 @@ import type {
   DeviceRow, Inventory, InventoryError, ScopeRevision,
 } from "./contracts.ts";
 import { PlatformChecks } from "./PlatformChecks.tsx";
+import { PlatformSignalFilter } from "./PlatformSignalFilter.tsx";
+import { platformSignalsFor, type PlatformSignal } from "./platformSignals.ts";
 import { RolloutPreview } from "./RolloutPreview.tsx";
 import type { RolloutRecheckAccess } from "./RolloutRecheck.tsx";
 import { checkReasons, filterPreflight, type CheckReason } from "./preflightTriage.ts";
@@ -72,6 +74,7 @@ type ReasonFilter = "all" | CheckReason;
 export function BulkPreflightResults({ page, recheck }: { page: BulkPreflightPage; recheck?: RolloutRecheckAccess }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [reason, setReason] = useState<ReasonFilter>("all");
+  const [signal, setSignal] = useState<PlatformSignal | "all">("all");
   const [query, setQuery] = useState("");
   const [versionState, setVersionState] = useState<VersionStateFilter>("all");
   const [versionSource, setVersionSource] = useState<VersionSourceFilter>("all");
@@ -85,11 +88,13 @@ export function BulkPreflightResults({ page, recheck }: { page: BulkPreflightPag
     }
   }
   const visible = filterPreflight(page.items, filter, reason, query)
-    .filter(item => matchesPreflightVersion(item, versionState, versionSource));
+    .filter(item => matchesPreflightVersion(item, versionState, versionSource) &&
+      (signal === "all" || platformSignalsFor(item).includes(signal)));
 
   function resetFilters() {
     setFilter("all");
     setReason("all");
+    setSignal("all");
     setQuery("");
     setVersionState("all");
     setVersionSource("all");
@@ -115,6 +120,7 @@ export function BulkPreflightResults({ page, recheck }: { page: BulkPreflightPag
         {reasons.map(key => <option key={key} value={key}>{REASON_LABELS[key]}</option>)}
       </select>
     </label>
+    <PlatformSignalFilter items={page.items} value={signal} onChange={setSignal} />
     <label>기기 ID 검색
       <input type="search" data-testid="bulk-preflight-query" value={query} onChange={event => setQuery(event.target.value)} />
     </label>
