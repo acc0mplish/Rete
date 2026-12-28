@@ -1,0 +1,77 @@
+import { useEffect, useId, useRef } from "react";
+import "./appLockScreen.css";
+
+type AppLockScreenProps = {
+  lang: "ko" | "en";
+  blocked: boolean;
+  pending: boolean;
+  onUnlock: () => void;
+  onRecover: () => void;
+};
+
+const copy = {
+  ko: {
+    title: "앱 잠김",
+    locked: "계속하려면 본인 확인을 진행하세요.",
+    blocked: "잠금 정책을 확인할 수 없습니다. 관리자에게 문의하세요.",
+    pending: "본인 확인 중입니다. 복구를 선택하면 본인 확인이 취소됩니다.",
+    unlock: "본인 확인",
+    recover: "복구",
+  },
+  en: {
+    title: "App locked",
+    locked: "Verify your identity to continue.",
+    blocked: "The lock policy could not be verified. Contact your administrator.",
+    pending: "Verification in progress. Choose Recovery to cancel verification.",
+    unlock: "Verify identity",
+    recover: "Recovery",
+  },
+};
+
+export function AppLockScreen({
+  lang,
+  blocked,
+  pending,
+  onUnlock,
+  onRecover,
+}: AppLockScreenProps) {
+  const titleId = useId();
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const messages = copy[lang];
+
+  useEffect(() => {
+    titleRef.current?.focus();
+  }, []);
+
+  return (
+    <section
+      className="app-lock-screen"
+      data-testid="app-lock-screen"
+      aria-labelledby={titleId}
+      lang={lang}
+    >
+      <h1 id={titleId} ref={titleRef} tabIndex={-1}>{messages.title}</h1>
+      <p role="status">
+        {blocked ? messages.blocked : pending ? messages.pending : messages.locked}
+      </p>
+      <div>
+        <button
+          type="button"
+          data-testid="app-lock-unlock"
+          disabled={blocked || pending}
+          onClick={onUnlock}
+        >
+          {messages.unlock}
+        </button>
+        <button
+          type="button"
+          data-testid="app-lock-recover"
+          disabled={blocked}
+          onClick={onRecover}
+        >
+          {messages.recover}
+        </button>
+      </div>
+    </section>
+  );
+}

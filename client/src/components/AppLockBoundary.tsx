@@ -1,0 +1,91 @@
+import { useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
+import type { createAppLockController } from '../lib/appLockController';
+import { canReveal } from '../lib/appLockState';
+import { AppLockScreen } from './AppLockScreen';
+
+type AppLockBoundaryProps = {
+  controller: ReturnType<typeof createAppLockController>;
+  lang: 'ko' | 'en';
+  children: ReactNode;
+};
+
+export function AppLockBoundary({ controller, lang, children }: AppLockBoundaryProps) {
+  const state = useSyncExternalStore(
+    controller.subscribe,
+    controller.getSnapshot,
+    controller.getSnapshot,
+  );
+  const enabled = state.phase !== 'off';
+  const deadline = state.phase === 'open' ? state.deadline : null;
+
+  useLayoutEffect(() => {
+    if (!enabled) return;
+
+    const hide = () => controller.hide();
+    const handleVisibilityChange = () => {
+      if (document.hidden) hide();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', hide);
+    handleVisibilityChange();
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', hide);
+      hide();
+    };
+  }, [controller, enabled]);
+
+  useLayoutEffect(() => {
+    if (deadline === null) return;
+
+    let timer: number | undefined;
+    const scheduleTick = () => {
+      const current = controller.getSnapshot();
+      if (current.phase !== 'open') return;
+
+      const remaining = current.deadline - Math.floor(performance.now());
+      timer = window.setTimeout(() => {
+        if (controller.getSnapshot().phase !== 'open') return;
+        controller.tick();
+        scheduleTick();
+      }, Math.min(2_147_483_647, Math.max(1, remaining)));
+    };
+    const handleActivity = (event: Event) => {
+      if (!event.isTrusted || controller.getSnapshot().phase !== 'open') return;
+      controller.tick();
+      if (controller.getSnapshot().phase === 'open') controller.activity();
+    };
+
+    if (document.hidden) {
+      controller.hide();
+      return;
+    }
+
+    controller.tick();
+    if (controller.getSnapshot().phase !== 'open') return;
+    scheduleTick();
+    window.addEventListener('keydown', handleActivity, true);
+    window.addEventListener('pointerdown', handleActivity, true);
+
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', handleActivity, true);
+      window.removeEventListener('pointerdown', handleActivity, true);
+    };
+  }, [controller, deadline]);
+
+  const hiddenWhileOpen = state.phase === 'open' && typeof document !== 'undefined' && document.hidden;
+  if (!hiddenWhileOpen && canReveal(state) && controller.canRender()) return <>{children}</>;
+
+  return (
+    <AppLockScreen
+      lang={lang}
+      blocked={state.phase === 'blocked'}
+      pending={state.challenge !== null}
+      onUnlock={() => void controller.unlock()}
+      onRecover={() => void controller.recover()}
+    />
+  );
+}
