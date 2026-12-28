@@ -9,6 +9,7 @@ import { PlatformChecks } from "./PlatformChecks.tsx";
 import { PreflightCompare } from "./PreflightCompare.tsx";
 import { PreflightHistory } from "./PreflightHistory.tsx";
 import { PolicyEvidencePanel } from "./PolicyEvidencePanel.tsx";
+import { PolicyFeatures } from "./PolicyFeatures.tsx";
 import { PolicyHistory } from "./PolicyHistory.tsx";
 import { ReportRecoveryEvidence } from "./ReportRecoveryEvidence.tsx";
 import { FieldReturnEvidence } from "./FieldReturnEvidence.tsx";
@@ -441,8 +442,16 @@ export function DeviceDetail({
             )}
             {!refreshing && device.policyEvidence && device.policyHistory && recentReports
               && device.reportState === "normal" && !reportSuspended && !outage && device.lastReportAt !== null && (
-                <PolicyHistory key={`PolicyHistory:${id}`} history={device.policyHistory} reports={recentReports}
-                  parseTimestamp={parseUtcTimestamp} />
+                <>
+                  <PolicyHistory key={`PolicyHistory:${id}`} history={device.policyHistory} reports={recentReports}
+                    parseTimestamp={parseUtcTimestamp} />
+                  {device.featureHistory !== undefined && (
+                    <PolicyFeatures
+                      key={JSON.stringify([id, recentReports, device.policyHistory, device.featureHistory])}
+                      device={device}
+                    />
+                  )}
+                </>
             )}
 
             {!refreshing && <BuildComparison device={device} />}

@@ -1,0 +1,12 @@
+# PRD-175 · 터미널과 클립보드의 기능·정책 보고 대조 (#65 #60 #62)
+관리자 기기 상세에서 최대 20개 수락 보고를 순번별로 대조한다. 사용 가능 보고와 유효 설정 거부, 정책 차단 보고와 유효 설정 허용을 빠르게 찾는다. 서로 다른 근거이므로 정책 위반·원인·실제 권한·집행 판단은 금지한다. 기존 상세 계약만 사용한다. 서버·정책 변경·실행·추가 요청·개인 모드 변경 없음.
+- W1 client/src/components/management/policyFeatures.ts 신규. export function policyFeatureRows(device:DeviceRecord) 반환 readonly PolicyFeatureRow[] (타입 export). 각 {sequence:number,receivedAt:string,module:PolicyModule,status:ReportedFeatureStatus|null,effective:PolicyAction|null,version:number|null,kind:"review"|"missing"|"other"}. recentReports 최신순, 각 순번 terminal 다음 clipboard.text-image. 같은 순번 featureHistory.modules와 policyHistory.observation에서만 추출. 없는 값은 null, 타 순번·현재값 대입 금지. 어느 한쪽 없으면 missing. available+deny 또는 policy-blocked+allow만 review, 나머지 other. 전체 근거는 policyEvidence, policyHistory, featureHistory, recentReports 필요. reportState normal·정지 아님·장애 없음·최신 receivedAt===lastReportAt 필수. 이력 순번은 양의 안전 정수·내림차순·최대 20·정책은 전체 보고와 일대일, 기능은 부분집합. 모순·잘못된 시각·지원하지 않는 해당 모듈 상태는 빈 배열. 기존 어댑터 유효성 검증 유지.
+- W2 같은 폴더 PolicyFeatures.tsx 신규 named export PolicyFeatures({device}:{device:DeviceRecord}). W1 결과 없으면 숨김. 기본 접힘 details className mgmt-policy-features data-testid policy-features, summary data-testid policy-features-toggle, 제목 '기능·정책 보고 대조'. 전체·대조 필요·근거 부족 건수는 모듈×보고 기준을 명시. 모듈 select policy-features-module 값 all/terminal/clipboard.text-image, 조건 select policy-features-kind 값 all/review/missing/other. 교집합, 결과 수·빈 안내·초기화 type button policy-features-reset. 각 data-testid policy-features-row에 순번·KST(기존 PolicyReceiptTime)·모듈명·기능 보고 상태·유효 설정·정책 버전·판정. 한쪽 없으면 해당 칸 미확인, other는 '기타 조합'. 대조 필요 조합과 판단 한계 안내. 기존 KLIC·한글. W4 css import.
+- W3 DeviceDetail.tsx 단독. 기존 정책 이력 표시와 같은 권한/갱신 가드 및 featureHistory 있을 때 W2 연결. 기존 정책·기능 이력 유지, 상세 기기와 보고 이력 변경 시 필터 및 접힘 초기화.
+- W4 policyFeatures.css 신규 단독. mgmt-policy-features 전용, data-testid 아닌 클래스 또는 태그 기반. KLIC 기존 토큰·320px 긴 상태명/순번·키보드. W2에서 필터 div className mgmt-policy-features__filters, 목록 ol > li > dl 사용.
+- W5 client/tests/management/policyFeatures.test.ts 신규 W1 조합·순번 공백·일부 보고만 기능 있음·정지·장애·세대 추정 금지·불변·경계 검증.
+- W6 client/tests/management/policyFeaturesView.test.ts 신규 Vite SSR 실제 DeviceDetail에서 W2/W3 기본 접힘·양 모듈·부분 근거·역할별 필드 부재/갱신·정지·기존 이력 유지 확인. vite.ssrLoadModule typeof 캐스트.
+메인 검증은 합성 mTLS 및 320px OIDC 관리자·조회자·미리보기 분리, 교집합 및 초기화·새 보고·정지, 타입과 콘솔 회귀.
+
+## 검토 반영
+기존 어댑터가 policyEvidence의 현재값을 검증한다. W1·W5·W6는 대조 이력 자체의 순번과 시각·값만 검증하며 현재값으로 과거 근거를 채우지 않는다. 시각은 서버의 표준 UTC 밀리초 ISO. W2·W6 미수신 항목은 '미확인', review는 '대조 필요', missing은 '근거 부족'을 표시한다.
