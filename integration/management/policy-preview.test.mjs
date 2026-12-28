@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createRegistry } from './registry.mjs'
+import { actorHash } from './registry/receipts.mjs'
 
 const issuer = 'https://localhost:9445'
 const admin = { id: 'admin', issuer, subject: 'admin', role: 'admin', sites: ['s1', 's2'] }
@@ -38,9 +39,34 @@ function fixture(t, count = 2) {
   return { registry, db, devices, detail, assignGroup, draft, open }
 }
 
+function inspectAudit(t, db) {
+  const reader = new DatabaseSync(db, { readOnly: true })
+  t.after(() => reader.close())
+  const audit = () => reader.prepare('SELECT * FROM policy_preview_audit ORDER BY rowid')
+    .all().map(row => ({ ...row }))
+  const snapshot = () => {
+    const schema = reader.prepare(`
+      SELECT type, name, tbl_name, sql FROM sqlite_schema
+      WHERE tbl_name <> 'policy_preview_audit' ORDER BY type, name
+    `).all()
+    const tables = schema.filter(({ type }) => type === 'table').map(({ name }) =>
+      reader.prepare(`SELECT * FROM "${name.replaceAll('"', '""')}"`).all())
+    return { schema, tables }
+  }
+  return { audit, snapshot }
+}
+
+function auditRow(module, target_count, observation_requested, observed_count) {
+  return {
+    organization_id: 'org', actor_hash: actorHash(admin), recorded_at: new Date().toISOString(),
+    module, target_count, observation_requested, observed_count,
+  }
+}
+
 test('preview exposes only fresh, selected-module observations for opted-in administrators', t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
-  const { registry, devices: [device], detail, draft, open } = fixture(t)
+  const { registry, db, devices: [device], detail, draft, open } = fixture(t)
+  const { audit } = inspectAudit(t, db)
   const report = { id: device.id, generation: device.generation, sequence: 1, os: 'linux', version: '1.2.3' }
   const observed = { version: 2, local: 'allow', effective: 'approval_required' }
   registry.report(device.fingerprint, { ...report, policyObservation: { terminal: observed } })
@@ -60,6 +86,12 @@ test('preview exposes only fresh, selected-module observations for opted-in admi
   const otherModule = { ...body, module: 'clipboard.text-image' }
   assert.deepEqual(registry.previewPolicy(admin, otherModule, true), registry.previewPolicy(admin, otherModule))
   assert.throws(() => registry.previewPolicy(viewer, body, true), { status: 403, code: 'forbidden' })
+  assert.deepEqual(audit(), [
+    auditRow(body.module, 2, 0, 0),
+    auditRow(body.module, 2, 1, 1),
+    auditRow(otherModule.module, 2, 1, 0),
+    auditRow(otherModule.module, 2, 0, 0),
+  ])
 
   const outage = open({ collectionOutages: [{ site: device.site, lastConfirmedAt: receivedAt }] })
   t.after(() => outage.close())
@@ -83,7 +115,9 @@ test('preview exposes only fresh, selected-module observations for opted-in admi
 })
 
 test('preview preserves order and matches exceptions by current site-specific group and installation ID', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const { registry, db, detail, assignGroup, draft } = fixture(t, 3)
+  const { audit, snapshot } = inspectAudit(t, db)
   assignGroup('pc1', 'Office')
   assignGroup('pc2', 'Office')
   const firstGroup = detail('pc1').group.id
@@ -95,7 +129,8 @@ test('preview preserves order and matches exceptions by current site-specific gr
     group: { id: firstGroup, action: 'approval_required' },
     device: { id: 'pc1', action: 'deny' },
   }
-  const before = readFileSync(db)
+  const before = snapshot()
+  const beforeAudit = audit()
   assert.deepEqual(registry.previewPolicy(admin, body), {
     scopeRevision: registry.me(admin).scopeRevision, module: 'clipboard.text-image',
     items: [
@@ -122,11 +157,13 @@ test('preview preserves order and matches exceptions by current site-specific gr
   const [, equal] = registry.previewPolicy(admin, equalActions).items
   assert.equal(equal.proposed, 'approval_required')
   assert.equal(equal.conflict, false)
-  assert.deepEqual(readFileSync(db), before)
+  assert.deepEqual(snapshot(), before)
+  assert.deepEqual(audit(), [...beforeAudit, auditRow(body.module, 3, 0, 0), auditRow(body.module, 3, 0, 0)])
 })
 
 test('preview checks administrator, shape, access, versions and exception membership in order', t => {
-  const { registry, detail, assignGroup, draft } = fixture(t)
+  const { registry, db, detail, assignGroup, draft } = fixture(t)
+  const { audit } = inspectAudit(t, db)
   assignGroup('pc1', 'Office')
   const original = {
     ...draft(), group: { id: detail('pc1').group.id, action: 'deny' },
@@ -146,6 +183,7 @@ test('preview checks administrator, shape, access, versions and exception member
   assert.throws(() => registry.previewPolicy(admin, {
     ...draft(), device: { id: 'pc2', action: 'deny' },
   }), invalid)
+  assert.deepEqual(audit(), [])
 })
 
 test('preview accepts 100 targets and rejects malformed or duplicate input', t => {

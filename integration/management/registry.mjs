@@ -40,6 +40,7 @@ import { createPreflightChanges } from './registry/preflight-changes.mjs'
 import { policyObservationEligible, readPolicyEvidence } from './registry/policy-filter.mjs'
 import { createPolicyObservations, reconcilePolicyObservations } from './registry/policy-observation.mjs'
 import { previewPolicy } from './registry/policy-preview.mjs'
+import { createPolicyPreviewAudit, reconcilePolicyPreviewAudit } from './registry/policy-preview-audit.mjs'
 import { createPreflightStore, reconcilePreflight } from './registry/preflight-store.mjs'
 import { createReceiptHistory, reconcileReceiptAudit } from './registry/receipt-history.mjs'
 import { actorHash, reconcileReceipts } from './registry/receipts.mjs'
@@ -192,6 +193,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcileReceiptAudit(db)
     reconcileReports(db)
     reconcilePolicyObservations(db)
+    reconcilePolicyPreviewAudit(db)
     reconcileReportControl(db)
     reconcileFieldRecovery(db)
     reconcileFieldReturn(db)
@@ -293,6 +295,7 @@ export function createRegistry(config) {
     const readReportWatchAudit = createReportWatchAudit(db, organization.id)
     const reportRecovery = createReportRecovery(db, outages)
     const saveRecoveryImpactAudit = createRecoveryImpactAudit(db, organization.id)
+    const savePolicyPreviewAudit = createPolicyPreviewAudit(db, organization.id)
     const features = createFeatureStore(db, devices)
     const desktopBuilds = createDesktopBuildStore(db)
     const preflight = createPreflightStore(db)
@@ -610,21 +613,28 @@ export function createRegistry(config) {
         return transaction(db, () => assignments.assign(scope(member), body, operationId))
       },
       previewPolicy(member, body, includeObservation = false) {
-        return transaction(db, () => {
-          const access = scope(member)
-          return previewPolicy(access, body, ids => {
-            const scoped = findPreviewTargets.all(JSON.stringify(ids))
-              .filter(saved => inScope(saved, access.allowed))
-            const metadata = assignments.projectScoped(scoped.map(saved => saved.id), true)
-            const asOf = includeObservation ? new Date().toISOString() : null
-            return new Map(scoped.map(saved => [saved.id, {
-              generation: saved.generation,
-              groupId: metadata.get(saved.id).group?.id ?? null,
-              editVersion: metadata.get(saved.id).editVersion,
-              observationEligible: asOf !== null && policyObservationEligible(saved, asOf, outages),
-            }]))
-          }, includeObservation ? policyObservations.readMany : undefined)
-        }, 'BEGIN')
+        try {
+          return transact(() => {
+            const access = scope(member)
+            const page = previewPolicy(access, body, ids => {
+              const scoped = findPreviewTargets.all(JSON.stringify(ids))
+                .filter(saved => inScope(saved, access.allowed))
+              const metadata = assignments.projectScoped(scoped.map(saved => saved.id), true)
+              const asOf = includeObservation ? new Date().toISOString() : null
+              return new Map(scoped.map(saved => [saved.id, {
+                generation: saved.generation,
+                groupId: metadata.get(saved.id).group?.id ?? null,
+                editVersion: metadata.get(saved.id).editVersion,
+                observationEligible: asOf !== null && policyObservationEligible(saved, asOf, outages),
+              }]))
+            }, includeObservation ? policyObservations.readMany : undefined)
+            savePolicyPreviewAudit(access.configured, page, includeObservation)
+            return page
+          })
+        } catch (error) {
+          if (error.status) throw error
+          fail(503, 'unavailable')
+        }
       },
       receipts(member, params) {
         const access = scope(member)
