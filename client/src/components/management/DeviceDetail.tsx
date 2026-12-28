@@ -12,6 +12,7 @@ import { ReportRecoveryEvidence } from "./ReportRecoveryEvidence.tsx";
 import { formatDeviceTags } from "./tags.ts";
 import { DetailNextStep } from "./DeviceGuidance.tsx";
 import { FeatureHistory, reportedFeatureLabels } from "./FeatureHistory.tsx";
+import { DesktopHistory } from "./DesktopHistory.tsx";
 import "./detail.css";
 
 const missingLabels: Record<Extract<Observation<unknown>, { kind: "missing" }>["reason"], string> = {
@@ -427,6 +428,9 @@ export function DeviceDetail({
             />
 
             {recentReports !== undefined && <RecentReports key={id} reports={recentReports} device={device} />}
+            {!refreshing && device.desktopHistory !== undefined && recentReports !== undefined && (
+              <DesktopHistory key={id} history={device.desktopHistory} reports={recentReports} />
+            )}
             {device.featureHistory !== undefined && (
               <FeatureHistory history={device.featureHistory} reports={recentReports ?? []}
                 canCompare={canCompareReports} Timestamp={Timestamp} />

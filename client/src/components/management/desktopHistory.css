@@ -1,0 +1,13 @@
+.mgmt-detail .mgmt-desktop-history > summary {
+  cursor: pointer;
+  font-weight: var(--klic-component-heading-font-weight);
+}
+
+.mgmt-detail .mgmt-desktop-history > summary:focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color);
+  outline-offset: 2px;
+}
+
+.mgmt-detail .mgmt-desktop-history :is(dt, dd) {
+  overflow-wrap: anywhere;
+}

@@ -459,11 +459,18 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     if (!list) {
       const observation = req.headersDistinct['x-rete-policy-observation'];
       const history = req.headersDistinct['x-rete-policy-history'];
+      const desktopHistory = req.headersDistinct['x-rete-desktop-history'];
       if (observation !== undefined && (observation.length !== 1 || observation[0] !== '1')) {
         return fail(res, 400, 'invalid-query');
       }
       if (history !== undefined && (!observation || history.length !== 1 || history[0] !== '1')) {
         return fail(res, 400, 'invalid-query');
+      }
+      if (desktopHistory !== undefined) {
+        if (desktopHistory.length !== 1 || desktopHistory[0] !== '1') {
+          return fail(res, 400, 'invalid-query');
+        }
+        return json(res, 200, registry.detail(member, id, Boolean(observation), Boolean(history), true));
       }
       if (history) return json(res, 200, registry.detail(member, id, true, true));
       return json(res, 200, observation

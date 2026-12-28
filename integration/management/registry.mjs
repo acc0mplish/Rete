@@ -456,10 +456,10 @@ export function createRegistry(config) {
         return transaction(db, () =>
           readGroupRecoveries(scope(member), params, readScopedDevices, outages, reportRecovery), 'BEGIN')
       },
-      detail(member, id, includePolicy = false, includePolicyHistory = false) {
+      detail(member, id, includePolicy = false, includePolicyHistory = false, includeDesktopHistory = false) {
         const { allowed, revision, admin } = scope(member)
         if (includePolicyHistory === true && includePolicy !== true) fail(400, 'invalid-query')
-        if (includePolicy === true && !admin) fail(403, 'forbidden')
+        if ((includePolicy === true || includeDesktopHistory === true) && !admin) fail(403, 'forbidden')
         const approved = devices.get(id)
         return transaction(db, () => {
           const saved = approved && findBound.get(id)
@@ -492,7 +492,10 @@ export function createRegistry(config) {
               capabilities: reportedFeatures?.capabilities ?? [],
               lastError: missing(),
               history: assignments.history(id, asOf, admin),
-              ...reports.recent(id, approved.site, saved.generation, admin, policyContext),
+              ...(includeDesktopHistory === true
+                ? reports.recent(id, approved.site, saved.generation, admin, policyContext,
+                  { sequence: saved.sequence, received_at: saved.received_at, desktopBuild })
+                : reports.recent(id, approved.site, saved.generation, admin, policyContext)),
               ...(reportedFeatures?.frontendBuild && { frontendBuild: reportedFeatures.frontendBuild }),
               ...(desktopBuild && { desktopBuild }),
               ...(reportedPreflight && { preflight: reportedPreflight }),
@@ -627,11 +630,12 @@ export function createRegistry(config) {
           requireReportWrite(updateReport.run(body.sequence, body.os, body.version, receivedAt, body.id))
           const reportedFeatures = Object.hasOwn(body, 'features') ? body.features : undefined
           const observation = Object.hasOwn(body, 'policyObservation') ? body.policyObservation : undefined
-          reports.write(binding, body.sequence, receivedAt, body.os, body.version, reportedFeatures?.modules, observation)
+          const desktopBuild = Object.hasOwn(body, 'desktopBuild') ? body.desktopBuild : undefined
+          reports.write(binding, body.sequence, receivedAt, body.os, body.version,
+            reportedFeatures?.modules, observation, desktopBuild)
           features.write(binding, body.sequence, reportedFeatures,
             Object.hasOwn(body, 'frontendBuild') ? body.frontendBuild : undefined)
-          desktopBuilds.write(binding, body.sequence,
-            Object.hasOwn(body, 'desktopBuild') ? body.desktopBuild : undefined)
+          desktopBuilds.write(binding, body.sequence, desktopBuild)
           preflight.write(binding, body.sequence, Object.hasOwn(body, 'preflight') ? body.preflight : undefined)
           policyObservations.write(binding, body.sequence, observation)
           reportRecovery.write(saved, body.sequence, receivedAt)

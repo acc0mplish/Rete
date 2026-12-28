@@ -554,23 +554,32 @@ function ClientWorkspace({
     void sessionRefresh;
     if (id === null) return { ok: false, error: { status: 404, code: "not-found" } };
     const request = scoped(signal);
-    const result = await inventory.getDevice(id, policyAvailable
-      ? { ...request, includePolicy: true, includePolicyHistory: true }
-      : request);
+    const result = await inventory.getDevice(id, {
+      ...request,
+      ...(policyAvailable && { includePolicy: true, includePolicyHistory: true }),
+      ...(canAssign && { includeDesktopHistory: true }),
+    });
     if (!result.ok) return result;
     return result.data.scopeRevision === account.scopeRevision
       ? { ok: true, data: { ...result.data.device } }
       : { ok: false, error: FORBIDDEN };
-  }, [id, inventory, scoped, account.scopeRevision, detailVersion, policyAvailable, sessionRefresh]);
+  }, [id, inventory, scoped, account.scopeRevision, detailVersion, policyAvailable, canAssign, sessionRefresh]);
   const pageResult = useLoad<ClientPage>(pageKey, policyBlocked || assignmentGapBlocked ? null : listClients, checking);
   const detail = useLoad<DeviceRecord>(id ?? "", id === null ? null : getDetail, checking);
   let displayedDetail = detail;
-  if (detail.kind === "ready" && (detail.data.policyEvidence !== undefined || detail.data.policyHistory !== undefined) &&
-      (!policyAvailable || detail.refreshing || detail.data === invalidatedPolicyDetail)) {
-    const data = { ...detail.data };
-    delete data.policyEvidence;
-    delete data.policyHistory;
-    displayedDetail = { ...detail, data };
+  if (detail.kind === "ready") {
+    const hidePolicy = (detail.data.policyEvidence !== undefined || detail.data.policyHistory !== undefined) &&
+      (!policyAvailable || detail.refreshing || detail.data === invalidatedPolicyDetail);
+    const hideDesktopHistory = detail.data.desktopHistory !== undefined && (!canAssign || detail.refreshing);
+    if (hidePolicy || hideDesktopHistory) {
+      const data = { ...detail.data };
+      if (hidePolicy) {
+        delete data.policyEvidence;
+        delete data.policyHistory;
+      }
+      if (hideDesktopHistory) delete data.desktopHistory;
+      displayedDetail = { ...detail, data };
+    }
   }
   const mismatch = pageResult.kind === "ready" && pageResult.data.scopeRevision !== account.scopeRevision;
   const page = mismatch ? LOADING : pageResult;

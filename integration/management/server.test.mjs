@@ -1681,13 +1681,17 @@ test('enrollment proofs use browser admin scope and exact bounded commands', asy
   ]), 'unexpected proof registry calls');
 });
 
-test('device detail HTTPS GET requires a single policy opt-in and current administrator scope', async t => {
+test('device detail HTTPS GET validates independent history opt-ins and administrator scope', async t => {
   const { config, browserPort } = await serverFixture(t);
   const viewer = config.members[0];
   const admin = { ...viewer, id: 'm2', subject: 'admin', role: 'admin' };
   config.members.push(admin);
   const features = { profile: 'controller', modules: { terminal: 'available', 'core.host': 'not-applicable' } };
   const terminal = { version: 3, local: 'allow', effective: 'deny' };
+  const build = {
+    schemaVersion: 1, version: '0.9.0', os: 'linux', profile: 'agent',
+    terminalExcluded: false, microphoneExcluded: true,
+  };
   const { id, generation, fingerprint } = config.devices[0];
   const server = await startServer(config, {
     createAuth: () => ({
@@ -1701,7 +1705,10 @@ test('device detail HTTPS GET requires a single policy opt-in and current admini
       const registry = createRegistry(options);
       try {
         registry.report(fingerprint, {
-          id, generation, sequence: 1, os: 'linux', version: '1.0.0',
+          id, generation, sequence: 1, os: build.os, version: build.version, desktopBuild: build,
+        });
+        registry.report(fingerprint, {
+          id, generation, sequence: 2, os: 'linux', version: '1.0.0',
           features, policyObservation: { terminal },
         });
         return registry;
@@ -1721,6 +1728,9 @@ test('device detail HTTPS GET requires a single policy opt-in and current admini
   const revisionHeader = 'X-Rete-Scope-Revision';
   const policyHeader = 'X-Rete-Policy-Observation';
   const optIn = { [policyHeader]: '1' };
+  const policyHistory = { 'X-Rete-Policy-History': '1' };
+  const desktopHeader = 'X-Rete-Desktop-History';
+  const desktopOptIn = { [desktopHeader]: '1' };
   async function scoped(actor) {
     const headers = { Cookie: `test=${actor}` };
     const session = await get('/me', headers);
@@ -1732,30 +1742,40 @@ test('device detail HTTPS GET requires a single policy opt-in and current admini
   const adminHeaders = await scoped('admin');
   const viewerHeaders = await scoped('viewer');
   expectError(await get(path, optIn), 401, 'unauthenticated');
+  expectError(await get(path, desktopOptIn), 401, 'unauthenticated');
   expectError(await get(path, { Cookie: adminHeaders.Cookie, ...optIn }), 403, 'forbidden');
+  expectError(await get(path, { Cookie: adminHeaders.Cookie, ...desktopOptIn }), 403, 'forbidden');
   const revision = adminHeaders[revisionHeader];
   for (const value of ['stale', viewerHeaders[revisionHeader], [revision, revision]]) {
     expectError(await get(path, { ...adminHeaders, ...optIn, [revisionHeader]: value }), 403, 'forbidden');
+    expectError(await get(path, { ...adminHeaders, ...desktopOptIn, [revisionHeader]: value }), 403, 'forbidden');
   }
   for (const value of ['', '0', '01', '1, 1', ['1', '1'], ['1', '0']]) {
     expectError(await get(path, { ...adminHeaders, [policyHeader]: value }), 400, 'invalid-query');
+    expectError(await get(path, { ...adminHeaders, ...optIn, [desktopHeader]: value }), 400, 'invalid-query');
   }
   const viewerResponse = await get(path, viewerHeaders);
   assert.equal(viewerResponse.status, 200);
   const viewerDevice = JSON.parse(viewerResponse.body).device;
   assert.equal(Object.hasOwn(viewerDevice, 'policyEvidence'), false);
   assert.equal(Object.hasOwn(viewerDevice, 'featureHistory'), false);
+  assert.equal(Object.hasOwn(viewerDevice, 'desktopHistory'), false);
   assert.deepEqual(viewerDevice.capabilities.map(({ id, reportedStatus }) => [id, reportedStatus]),
     Object.entries(features.modules));
   expectError(await get(path, { ...viewerHeaders, ...optIn }), 403, 'forbidden');
+  expectError(await get(path, { ...viewerHeaders, ...desktopOptIn }), 403, 'forbidden');
+  expectError(await get(path, { ...viewerHeaders, ...optIn, ...policyHistory, ...desktopOptIn }), 403, 'forbidden');
 
   const ordinary = await get(path, adminHeaders);
   assert.equal(ordinary.status, 200);
   const baseline = JSON.parse(ordinary.body);
   assert.equal(Object.hasOwn(baseline.device, 'policyEvidence'), false);
-  assert.deepEqual(baseline.device.featureHistory, [{ sequence: 1, modules: features.modules }]);
-  assert.deepEqual(baseline.device.recentReports,
-    [{ sequence: 1, receivedAt: baseline.device.lastReportAt, os: 'linux', version: '1.0.0' }]);
+  assert.equal(Object.hasOwn(baseline.device, 'desktopHistory'), false);
+  assert.deepEqual(baseline.device.featureHistory, [{ sequence: 2, modules: features.modules }]);
+  assert.deepEqual(baseline.device.recentReports, [
+    { sequence: 2, receivedAt: baseline.device.lastReportAt, os: 'linux', version: '1.0.0' },
+    { sequence: 1, receivedAt: baseline.device.recentReports[1].receivedAt, os: build.os, version: build.version },
+  ]);
   const response = await get(path, { ...adminHeaders, ...optIn });
   assert.equal(response.status, 200);
   const detail = JSON.parse(response.body);
@@ -1775,12 +1795,34 @@ test('device detail HTTPS GET requires a single policy opt-in and current admini
       },
     },
   });
-  const list = await get('/clients', { ...adminHeaders, ...optIn });
+  expectError(await get(path, { ...adminHeaders, ...policyHistory, ...desktopOptIn }), 400, 'invalid-query');
+  const policyHistoryResponse = await get(path, { ...adminHeaders, ...optIn, ...policyHistory });
+  assert.equal(policyHistoryResponse.status, 200);
+  const policyHistoryDevice = JSON.parse(policyHistoryResponse.body).device;
+  assert.equal(Object.hasOwn(policyHistoryDevice, 'desktopHistory'), false);
+  assert.deepEqual(policyHistoryDevice.policyHistory.map(({ sequence }) => sequence), [2, 1]);
+
+  for (const [policyHeaders, policyDevice] of [
+    [{}, baseline.device],
+    [optIn, detail.device],
+    [{ ...optIn, ...policyHistory }, policyHistoryDevice],
+  ]) {
+    const result = await get(path, { ...adminHeaders, ...policyHeaders, ...desktopOptIn });
+    assert.equal(result.status, 200);
+    const { device } = JSON.parse(result.body);
+    assert.deepEqual(device, {
+      ...policyDevice,
+      history: { ...policyDevice.history, observedAt: device.history.observedAt },
+      desktopHistory: [{ sequence: 2, build: null }, { sequence: 1, build }],
+    });
+  }
+  const list = await get('/clients', { ...adminHeaders, ...optIn, ...desktopOptIn });
   assert.equal(list.status, 200);
   const { items } = JSON.parse(list.body);
   assert.deepEqual(items.map(item => item.id), [id]);
   assert.equal(Object.hasOwn(items[0], 'policyEvidence'), false);
   assert.equal(Object.hasOwn(items[0], 'featureHistory'), false);
+  assert.equal(Object.hasOwn(items[0], 'desktopHistory'), false);
 });
 
 test('policy preview HTTPS POST checks access before and after reading bounded JSON', async t => {

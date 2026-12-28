@@ -156,6 +156,11 @@ export interface DesktopBuild {
   readonly receivedAt: string;
 }
 
+export interface DesktopHistoryEntry {
+  readonly sequence: number;
+  readonly build: Omit<DesktopBuild, "receivedAt"> | null;
+}
+
 export interface EnrollmentEvent {
   readonly kind: "registered" | "moved" | "replaced" | "retired" | "reactivated" | "baseline";
   readonly generation: number;
@@ -514,6 +519,7 @@ export interface DeviceRecord extends DeviceRow {
   readonly featureHistory?: readonly FeatureHistoryEntry[];
   readonly frontendBuild?: FrontendBuild;
   readonly desktopBuild?: DesktopBuild;
+  readonly desktopHistory?: readonly DesktopHistoryEntry[];
   readonly preflight?: PlatformPreflight;
   readonly enrollment?: EnrollmentHistory;
 }
@@ -1306,6 +1312,7 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     readonly scopeRevision: ScopeRevision;
     readonly includePolicy?: true;
     readonly includePolicyHistory?: true;
+    readonly includeDesktopHistory?: true;
   }): Promise<InventoryResult<{
     readonly scopeRevision: ScopeRevision;
     readonly device: DeviceRecord;
