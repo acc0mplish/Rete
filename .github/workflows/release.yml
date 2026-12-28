@@ -388,6 +388,12 @@ jobs:
           npm ci --no-audit --no-fund
           node scripts/white-label-tauri.mjs build --target ${{ matrix.target }} --bundles app
 
+      - name: Validate macOS app bundle notices
+        run: |
+          python3 scripts/ci/check_macos_notices.py \
+            --bundle-dir "client/src-tauri/target/${{ matrix.target }}/release/bundle/macos" \
+            --profile "$RETE_PROFILE"
+
       - name: Sign, notarize, staple
         env:
           RETE_MACOS_SIGNING_IDENTITY: ${{ secrets.RETE_MACOS_SIGNING_IDENTITY }}
@@ -606,6 +612,12 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           node scripts/white-label-tauri.mjs build --target ${{ matrix.tauri_target }}
+
+      - name: Validate macOS app bundle notices
+        run: |
+          python3 scripts/ci/check_macos_notices.py \
+            --bundle-dir "client/src-tauri/target/${{ matrix.tauri_target }}/release/bundle/macos" \
+            --profile "$RETE_PROFILE"
 
       - name: Collect
         run: |

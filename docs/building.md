@@ -110,6 +110,36 @@ Windows 로컬 빌드에서 usbip-win2 다운로드가 생략되면 해당 고�
 별도로 확인합니다.
 
 
+#### macOS 앱 번들에서 오프라인 고지 열기
+
+Finder에서 기본 빌드는 `Rete.app`, 화이트라벨 빌드는 해당 브랜드명의 `.app`을
+Control-클릭하고 **패키지 내용 보기**를 선택합니다. `Contents`의 `Resources` 폴더에서
+`rete-package-notices.html`을 브라우저로 엽니다. 앱 실행이나 인터넷 연결 없이 읽을 수
+있습니다. 앱을 실행 중이면 **설정 → 앱 정보 → 패키지 구성 및 고지**에서도 같은
+원문을 읽을 수 있습니다. 설치 전에 보려면 릴리스의 `<설치 파일명>.notices.html`을
+미리 내려받아 오프라인에서 엽니다.
+
+릴리스 전에는 기본과 화이트라벨 `.app`을 각각 별도의 임시 폴더로 복사합니다.
+브라우저의 네트워크를 차단한 상태에서 Finder로 각 복사본의 고지를 열고, 로컬
+`file://` 페이지에서 해당 설치본의 프로필, 플랫폼, 고지 원문을 읽을 수 있는지
+확인합니다. 빌드에 사용한 소스 체크아웃의 루트에서 아래 명령으로 번들 안 파일과
+생성 원문의 바이트 일치도 확인합니다.
+
+```sh
+python3 scripts/ci/check_macos_notices.py \
+  --bundle-dir client/src-tauri/target/release/bundle/macos --profile full
+```
+
+`--bundle-dir`에는 `.app` 하나가 직접 들어 있는 상위 폴더를 지정합니다. 위 경로는
+기본 로컬 빌드 예시입니다. 대상을 명시한 빌드는 `target/<target>/release/bundle/macos`를,
+복사본을 검사할 때는 각 임시 폴더를 지정합니다. 화이트라벨은 브랜드 앱의 폴더에서
+같은 명령을 실행합니다. `--profile`에는 각 앱의 실제 빌드 프로필(`full`,
+`controller`, `agent`)을 넣습니다.
+
+`RETE_PACKAGE_NOTICES=1` 지정과 고지 스테이징이 모두 없는 일반 개발 빌드에는 이
+리소스가 빠질 수 있습니다. 위 검사는 고지의 포함 여부와 내용만 확인하며, 코드 서명,
+공증, Gatekeeper에서의 실행 가능 여부는 별도 검증 대상입니다.
+
 ### Updates
 
 Which GitHub repository's Releases a client checks for [updates](usage.md#updates) is set at build time with the `RETE_UPDATE_REPO` environment variable (`owner/repo`), the same for desktop, Android and iOS. The release workflow (`.github/workflows/release.yml`) sets it to the repository itself, so released clients update from [sqlpxc/rete](https://github.com/sqlpxc/rete/releases) (a fork's own releases when run in a fork).

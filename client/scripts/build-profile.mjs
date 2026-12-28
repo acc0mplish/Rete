@@ -94,7 +94,7 @@ const hasStaged = existsSync(staged);
 const generate = env.RETE_PACKAGE_NOTICES === "1";
 const notices = (...args) => run(process.platform === "win32" ? "python" : "python3", [
   path.join(clientDir, "../scripts/ci/generate_sbom.py"),
-  "--profile", env.RETE_PROFILE, "--platform", platform, ...args,
+  "--profile", env.RETE_PROFILE, "--platform", platform === "darwin" ? "macos" : platform, ...args,
 ]);
 if ((hasStaged || generate) && !platform) {
   throw new Error(`Web build cannot include desktop notices. Remove public/${noticeName} and unset RETE_PACKAGE_NOTICES.`);

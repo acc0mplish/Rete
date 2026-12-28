@@ -14,6 +14,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateBuildIdentity } from "./build-identity.mjs";
+import { macNoticeConfigs } from "./mac-notices.mjs";
 import {
   DESKTOP_PROFILES,
   ensureProfileFeature,
@@ -56,12 +57,15 @@ try {
     throw new Error(`unsupported desktop profile: ${profile}`);
   }
   const profileArgs = ensureProfileFeature(originalArgs, profile);
-  const plistConfigs = profileInfoPlistConfigs(clientDir, profile, {
+  const configOptions = {
     args: profileArgs,
     env: process.env,
     platform: process.platform,
-  });
-  args = tauriArgs(profileArgs, loaded.paths.tauriPath, plistConfigs);
+  };
+  args = tauriArgs(profileArgs, loaded.paths.tauriPath, [
+    ...profileInfoPlistConfigs(clientDir, profile, configOptions),
+    ...macNoticeConfigs(clientDir, configOptions),
+  ]);
 } catch (error) {
   const label = rawConfig ? "white-label build failed" : "build identity validation failed";
   console.error(`${label}: ${error instanceof Error ? error.message : error}`);

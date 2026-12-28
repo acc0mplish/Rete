@@ -66,7 +66,7 @@ test("release staging accepts only matching desktop notices before Vite runs", (
   assert.equal(release.status, 0, release.stderr);
   assert.deepEqual(readFileSync(packaged), readFileSync(staged));
   rmSync(packaged);
-  for (const [platform, profile] of [[undefined], ["linux", "controller"], ["macos"]]) {
+  for (const [platform, profile] of [[undefined], ["linux", "controller"], ["macos"], ["darwin"]]) {
     const result = build(platform, profile);
     assert.equal(result.status, 1, result.stderr);
     assert.equal(existsSync(packaged), false);
@@ -77,4 +77,18 @@ test("release staging accepts only matching desktop notices before Vite runs", (
   writeFileSync(staged, stale);
   assert.equal(build("linux").status, 1);
   assert.equal(existsSync(packaged), false);
+});
+
+test("Tauri darwin builds generate and stage macos notices", (t) => {
+  const { build, staged, packaged } = fixture(t);
+  const generated = build("darwin", "full", true);
+  assert.equal(generated.status, 0, generated.stderr);
+  assert.match(readFileSync(packaged, "utf8"), / · full · macos</);
+  assert.equal(existsSync(staged), false);
+
+  copyFileSync(packaged, staged);
+  rmSync(packaged);
+  const release = build("darwin");
+  assert.equal(release.status, 0, release.stderr);
+  assert.deepEqual(readFileSync(packaged), readFileSync(staged));
 });
