@@ -116,6 +116,45 @@ test("DeviceDetail renders a collapsed policy and feature comparison alongside e
   }
 });
 
+test("DeviceDetail exposes feature status filters and keeps all report states visible by default", () => {
+  const html = render({
+    ...device,
+    featureHistory: [
+      { sequence: latest.sequence, modules: { terminal: "permission-required", "clipboard.text-image": "not-included" } },
+      { sequence: previous.sequence, modules: { "clipboard.text-image": "available" } },
+    ],
+  });
+  const comparison = html.match(/<details\b[^>]*data-testid="policy-features"[^>]*>(.*?)<\/details>/s);
+  assert.ok(comparison);
+  const [, body] = comparison;
+  const statusFilter = body.match(/<select\b[^>]*data-testid="policy-features-status"[^>]*>(.*?)<\/select>/s);
+  assert.ok(statusFilter);
+  const options = [...statusFilter[1].matchAll(/<option\b[^>]*value="([^"]+)"[^>]*>(.*?)<\/option>/gs)]
+    .map(([, value, label]) => [value, visibleText(label)]);
+  assert.equal(options.length, 6);
+  assert.deepEqual(Object.fromEntries(options), {
+    all: "전체",
+    available: "사용 가능으로 보고됨",
+    missing: "미보고",
+    "not-included": "빌드 미포함",
+    "permission-required": "현장 권한 필요",
+    "policy-blocked": "정책 차단",
+  });
+  assert.match(statusFilter[1], /<option\b[^>]*value="all"[^>]*\bselected(?:=""|(?=\s|>))/);
+  for (const marker of ["policy-features-module", "policy-features-kind", "policy-features-reset"]) {
+    assert.ok(body.includes(`data-testid="${marker}"`), marker);
+  }
+  const rows = [...body.matchAll(/<li\b[^>]*data-testid="policy-features-row"[^>]*>(.*?)<\/li>/gs)]
+    .map(([, row]) => visibleText(row));
+  assert.equal(rows.length, 4);
+  assert.match(rows[0], /\b42\b.*터미널.*현장 권한 필요.*거부.*\b21\b.*기타 조합/);
+  assert.match(rows[1], /\b42\b.*클립보드.*빌드 미포함.*허용.*\b34\b/);
+  assert.match(rows[2], /\b40\b.*터미널.*미확인.*거부.*\b20\b.*근거 부족/);
+  assert.match(rows[3], /\b40\b.*클립보드.*사용 가능.*미확인.*미확인.*근거 부족/);
+  assert.match(visibleText(body), /전체 4건 중 4건 일치/);
+  assert.match(visibleText(body), /권한 필요 보고만으로는.*OS 권한 변경.*정책 거부 여부를 판단할 수 없습니다/);
+});
+
 test("DeviceDetail hides the comparison when role-scoped evidence is absent", () => {
   const cases = [
     { policyEvidence: undefined, policyHistory: undefined, featureHistory: undefined },

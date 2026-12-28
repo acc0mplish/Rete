@@ -38,6 +38,20 @@ const unreported: PolicyPreviewItem = {
   proposed: "allow", conflict: false, local: "unknown", effective: "unknown",
 };
 
+const tiedDenial: PolicyPreviewItem = {
+  ...reported, id: "tied-denial",
+  organization: "deny", group: "deny", device: "deny", proposed: "deny", conflict: false,
+};
+
+const approval: PolicyPreviewItem = {
+  ...reported, id: "approval", local: "allow",
+};
+
+const allowed: PolicyPreviewItem = {
+  ...unreported, id: "allowed",
+  local: "allow", effective: "deny", observation: reported.observation,
+};
+
 function visibleText(html: string) {
   return html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 }
@@ -61,6 +75,51 @@ test("shows the draft source without a local denial gap for an unreported device
     createElement(view.PolicyRuleSourceFields, { item: unreported })));
   assert.match(html, /data-testid="policy-sources"[^>]*>\s*조직\s*<\/dd>/);
   assert.doesNotMatch(html, /data-testid="policy-local-gap"/);
+});
+
+test("renders the projected action and matching sources in Korean", () => {
+  const cases = [
+    [reported, "거부", "로컬"],
+    [tiedDenial, "거부", "조직 · 그룹 · 기기 · 로컬"],
+    [approval, "승인 필요", "그룹 · 기기"],
+    [allowed, "허용", "조직 · 로컬"],
+    [unreported, "미확인", null],
+  ] as const;
+  for (const [item, action, sources] of cases) {
+    const html = renderToStaticMarkup(createElement("dl", null,
+      createElement(view.PolicyRuleSourceFields, { item })));
+    assert.match(html, /<dt[^>]*>로컬 반영 예상값<\/dt>/, item.id);
+    const projection = html.match(/<dd\b[^>]*data-testid="policy-local-projection"[^>]*>(.*?)<\/dd>/s);
+    assert.ok(projection, item.id);
+    assert.equal(visibleText(projection[1]), action, item.id);
+
+    const localSources = html.match(/<[^>]+data-testid="policy-local-sources"[^>]*>([^<]*)<\//);
+    if (sources === null) {
+      assert.doesNotMatch(html, /data-testid="policy-local-sources"/, item.id);
+    } else {
+      assert.ok(localSources, item.id);
+      assert.equal(visibleText(localSources[1]), sources, item.id);
+    }
+  }
+});
+
+test("summarizes projected actions across all items and explains the limits of the projection", () => {
+  const html = renderToStaticMarkup(createElement(view.PolicySourceFilter, {
+    items: [reported, tiedDenial, approval, allowed, unreported],
+    value: "localDeny",
+    onChange: () => assert.fail("render must not change the selected filter"),
+  }));
+  const summary = html.match(/<([\w-]+)\b[^>]*data-testid="policy-local-summary"[^>]*>(.*?)<\/\1>/s);
+  assert.ok(summary);
+  const counts = visibleText(summary[2]);
+  assert.match(counts, /거부\s*2\s*대/);
+  assert.match(counts, /승인 필요\s*1\s*대/);
+  assert.match(counts, /허용\s*1\s*대/);
+  assert.match(counts, /미확인\s*1\s*대/);
+
+  const copy = visibleText(html);
+  assert.match(copy, /로컬 설정[^.]*유지/);
+  assert.match(copy, /실제 (?:정책 )?집행[^.]*권한[^.]*판단할 수 없/);
 });
 
 test("keeps the supplied filter selected and counts local denial gaps across all results", () => {

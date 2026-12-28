@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PolicyAction, PolicyPreviewItem } from "../../src/components/management/contracts.ts";
 import {
-  localDenialGap, matchesRuleSource, ruleSources,
+  localDenialGap, localProjection, matchesRuleSource, ruleSources,
   type RuleSource, type SourceFilter,
 } from "../../src/components/management/policyRuleSources.ts";
 
@@ -42,9 +42,28 @@ test("returns every winning source in organization, group, device order across a
           assert.equal(matchesRuleSource(item, source), expected.includes(source), `${source}: ${context}`);
         }
         assert.equal(matchesRuleSource(item, "multiple"), expected.length >= 2, context);
+
+        assert.deepEqual(localProjection({ ...item, observation, local: "allow", effective: "allow" }), {
+          action: proposed,
+          sources: proposed === "allow" ? [...expected, "local"] : expected,
+        }, context);
+        assert.deepEqual(localProjection({ ...item, observation, local: "deny", effective: "deny" }), {
+          action: "deny",
+          sources: [...sourceOrder.filter(source => rules[source] === "deny"), "local"],
+        }, context);
       }
     }
   }
+});
+
+test("local projection requires known report values and does not use the historical effective action", () => {
+  assert.equal(localProjection(base), null);
+  assert.equal(localProjection({ ...base, local: "deny", effective: "deny" }), null);
+  assert.equal(localProjection({ ...base, observation, effective: "deny" }), null);
+  assert.equal(localProjection({ ...base, observation, local: "deny" }), null);
+  assert.deepEqual(localProjection({
+    ...base, observation, local: "allow", effective: "deny",
+  }), { action: "allow", sources: ["organization", "local"] });
 });
 
 test("local denial gap requires a reported local deny and a permissive draft, regardless of effective action", () => {

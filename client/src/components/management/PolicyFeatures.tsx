@@ -25,18 +25,22 @@ const kindLabels: Record<PolicyFeatureRow["kind"], string> = {
 
 type ModuleFilter = PolicyModule | "all";
 type KindFilter = PolicyFeatureRow["kind"] | "all";
+const reportedStatuses = ["available", "permission-required", "policy-blocked", "not-included"] as const;
+type StatusFilter = (typeof reportedStatuses)[number] | "all" | "missing";
 
 export function PolicyFeatures({ device }: { device: DeviceRecord }) {
   const [moduleFilter, setModuleFilter] = useState<ModuleFilter>("all");
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const rows = policyFeatureRows(device);
   if (rows.length === 0) return null;
 
   const reviewCount = rows.filter(({ kind }) => kind === "review").length;
   const missingCount = rows.filter(({ kind }) => kind === "missing").length;
-  const visibleRows = rows.filter(({ module, kind }) =>
+  const visibleRows = rows.filter(({ module, kind, status }) =>
     (moduleFilter === "all" || moduleFilter === module) &&
-    (kindFilter === "all" || kindFilter === kind));
+    (kindFilter === "all" || kindFilter === kind) &&
+    (statusFilter === "all" || (statusFilter === "missing" ? status === null : statusFilter === status)));
 
   return (
     <details className="mgmt-policy-features" data-testid="policy-features">
@@ -46,6 +50,7 @@ export function PolicyFeatures({ device }: { device: DeviceRecord }) {
         같은 순번의 같은 모듈에서 사용 가능 보고와 유효 설정 거부가 함께 나오거나, 정책 차단 보고와
         유효 설정 허용이 함께 나오면 대조 필요로 표시합니다. 이 보고만으로는 정책 위반 여부, 원인,
         실제 실행 권한 또는 정책 집행 여부를 판단할 수 없습니다.
+        현장 권한 필요 보고만으로는 실제 OS 권한 변경이나 정책 거부 여부를 판단할 수 없습니다.
       </p>
       <div className="mgmt-policy-features__filters">
         <label>
@@ -67,9 +72,21 @@ export function PolicyFeatures({ device }: { device: DeviceRecord }) {
             <option value="other">{kindLabels.other}</option>
           </select>
         </label>
+        <label>
+          기능 보고 상태
+          <select data-testid="policy-features-status" value={statusFilter}
+            onChange={event => setStatusFilter(event.currentTarget.value as StatusFilter)}>
+            <option value="all">전체</option>
+            {reportedStatuses.map(status => (
+              <option key={status} value={status}>{reportedFeatureLabels[status]}</option>
+            ))}
+            <option value="missing">미보고</option>
+          </select>
+        </label>
         <button type="button" data-testid="policy-features-reset" onClick={() => {
           setModuleFilter("all");
           setKindFilter("all");
+          setStatusFilter("all");
         }}>
           초기화
         </button>
