@@ -45,7 +45,7 @@ function isCanonicalReceipt(value: unknown): value is string {
   return Number.isFinite(instant.getTime()) && instant.toISOString() === value;
 }
 
-function copyPreflight(os: DeviceRecord["os"], value: PlatformPreflight | undefined): PlatformPreflight | null {
+export function copyPreflight(os: DeviceRecord["os"], value: PlatformPreflight | undefined): PlatformPreflight | null {
   if (os === "unknown" || !Object.hasOwn(platformFields, os) || !value || typeof value !== "object" ||
       ![Object.prototype, null].includes(Object.getPrototypeOf(value))) return null;
 

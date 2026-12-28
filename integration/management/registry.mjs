@@ -500,11 +500,11 @@ export function createRegistry(config) {
           readGroupRecoveries(scope(member), params, readScopedDevices, outages, reportRecovery), 'BEGIN')
       },
       detail(member, id, includePolicy = false, includePolicyHistory = false, includeDesktopHistory = false,
-        includeReportCertificate = false) {
+        includeReportCertificate = false, includePreflightHistory = false) {
         const { allowed, revision, admin } = scope(member)
         if (includePolicyHistory === true && includePolicy !== true) fail(400, 'invalid-query')
-        if ((includePolicy === true || includeDesktopHistory === true || includeReportCertificate === true) &&
-            !admin) fail(403, 'forbidden')
+        if (!admin && (includePolicy === true || includeDesktopHistory === true ||
+            includeReportCertificate === true || includePreflightHistory === true)) fail(403, 'forbidden')
         const approved = devices.get(id)
         return transaction(db, () => {
           const saved = approved && findBound.get(id)
@@ -527,6 +527,15 @@ export function createRegistry(config) {
             policyObservationEligible(saved, asOf, outages)
             ? { saved, evidence: policyEvidence }
             : undefined
+          const desktopContext = includeDesktopHistory === true
+            ? { sequence: saved.sequence, received_at: saved.received_at, desktopBuild }
+            : undefined
+          const preflightContext = includePreflightHistory === true
+            ? {
+                sequence: saved.sequence, received_at: saved.received_at,
+                os: saved.os, version: saved.version, preflight: reportedPreflight,
+              }
+            : undefined
           return {
             scopeRevision: revision,
             device: {
@@ -537,10 +546,8 @@ export function createRegistry(config) {
               capabilities: reportedFeatures?.capabilities ?? [],
               lastError: missing(),
               history: assignments.history(id, asOf, admin),
-              ...(includeDesktopHistory === true
-                ? reports.recent(id, approved.site, saved.generation, admin, policyContext,
-                  { sequence: saved.sequence, received_at: saved.received_at, desktopBuild })
-                : reports.recent(id, approved.site, saved.generation, admin, policyContext)),
+              ...reports.recent(id, approved.site, saved.generation, admin, policyContext,
+                desktopContext, preflightContext),
               ...(reportedFeatures?.frontendBuild && { frontendBuild: reportedFeatures.frontendBuild }),
               ...(desktopBuild && { desktopBuild }),
               ...(reportedPreflight && { preflight: reportedPreflight }),
@@ -684,12 +691,13 @@ export function createRegistry(config) {
           const reportedFeatures = Object.hasOwn(body, 'features') ? body.features : undefined
           const observation = Object.hasOwn(body, 'policyObservation') ? body.policyObservation : undefined
           const desktopBuild = Object.hasOwn(body, 'desktopBuild') ? body.desktopBuild : undefined
+          const reportedPreflight = Object.hasOwn(body, 'preflight') ? body.preflight : undefined
           reports.write(binding, body.sequence, receivedAt, body.os, body.version,
-            reportedFeatures?.modules, observation, desktopBuild)
+            reportedFeatures?.modules, observation, desktopBuild, reportedPreflight)
           features.write(binding, body.sequence, reportedFeatures,
             Object.hasOwn(body, 'frontendBuild') ? body.frontendBuild : undefined)
           desktopBuilds.write(binding, body.sequence, desktopBuild)
-          preflight.write(binding, body.sequence, Object.hasOwn(body, 'preflight') ? body.preflight : undefined)
+          preflight.write(binding, body.sequence, reportedPreflight)
           policyObservations.write(binding, body.sequence, observation)
           reportRecovery.write(saved, body.sequence, receivedAt)
           reportWatches.received(saved, body.sequence, receivedAt)

@@ -151,6 +151,11 @@ export interface RecentReport {
   readonly version: string;
 }
 
+export interface PreflightHistoryEntry {
+  readonly sequence: number;
+  readonly preflight: PlatformPreflight | null;
+}
+
 export interface FrontendBuild {
   readonly profile: "full" | "controller" | "agent";
   readonly terminal: boolean;
@@ -648,6 +653,7 @@ export interface DeviceRecord extends DeviceRow {
   readonly desktopBuild?: DesktopBuild;
   readonly desktopHistory?: readonly DesktopHistoryEntry[];
   readonly preflight?: PlatformPreflight;
+  readonly preflightHistory?: readonly PreflightHistoryEntry[];
   readonly enrollment?: EnrollmentHistory;
 }
 
@@ -1510,6 +1516,7 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     readonly includePolicy?: true;
     readonly includePolicyHistory?: true;
     readonly includeDesktopHistory?: true;
+    readonly includePreflightHistory?: true;
     readonly includeReportCertificate?: true;
   }): Promise<InventoryResult<{
     readonly scopeRevision: ScopeRevision;

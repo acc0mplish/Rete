@@ -2152,11 +2152,14 @@ test('report certificate routes use mTLS expiry and require an administrator det
   const observation = { 'X-Rete-Policy-Observation': '1' };
   const history = { ...observation, 'X-Rete-Policy-History': '1' };
   const desktop = { 'X-Rete-Desktop-History': '1' };
+  const preflightHistory = { 'X-Rete-Preflight-History': '1' };
   for (const [headers, flags] of [
     [{}, []], [observation, [true]], [history, [true, true]],
     [desktop, [false, false, true]],
     [{ [certificateHeader]: '1' }, [false, false, false, true]],
     [{ ...history, ...desktop, [certificateHeader]: '1' }, [true, true, true, true]],
+    [preflightHistory, [false, false, false, false, true]],
+    [{ ...history, ...desktop, ...preflightHistory, [certificateHeader]: '1' }, [true, true, true, true, true]],
   ]) {
     assert.equal((await get(headers)).status, 200);
     assert.deepEqual(detail.mock.calls.at(-1).arguments, [admin, 'pc1', ...flags]);
@@ -2170,6 +2173,10 @@ test('device detail HTTPS GET validates independent history opt-ins and administ
   config.members.push(admin);
   const features = { profile: 'controller', modules: { terminal: 'available', 'core.host': 'not-applicable' } };
   const terminal = { version: 3, local: 'allow', effective: 'deny' };
+  const preflight = {
+    arch: 'x64', space: 'enough', requiredMiB: 512,
+    session: 'wayland', capture: 'approval-required', input: 'unknown',
+  };
   const build = {
     schemaVersion: 1, version: '0.9.0', os: 'linux', profile: 'agent',
     terminalExcluded: false, microphoneExcluded: true,
@@ -2191,7 +2198,7 @@ test('device detail HTTPS GET validates independent history opt-ins and administ
         });
         registry.report(fingerprint, {
           id, generation, sequence: 2, os: 'linux', version: '1.0.0',
-          features, policyObservation: { terminal },
+          features, policyObservation: { terminal }, preflight,
         });
         return registry;
       } catch (error) {
@@ -2213,6 +2220,8 @@ test('device detail HTTPS GET validates independent history opt-ins and administ
   const policyHistory = { 'X-Rete-Policy-History': '1' };
   const desktopHeader = 'X-Rete-Desktop-History';
   const desktopOptIn = { [desktopHeader]: '1' };
+  const preflightHeader = 'X-Rete-Preflight-History';
+  const preflightOptIn = { [preflightHeader]: '1' };
   async function scoped(actor) {
     const headers = { Cookie: `test=${actor}` };
     const session = await get('/me', headers);
@@ -2225,16 +2234,19 @@ test('device detail HTTPS GET validates independent history opt-ins and administ
   const viewerHeaders = await scoped('viewer');
   expectError(await get(path, optIn), 401, 'unauthenticated');
   expectError(await get(path, desktopOptIn), 401, 'unauthenticated');
+  expectError(await get(path, preflightOptIn), 401, 'unauthenticated');
   expectError(await get(path, { Cookie: adminHeaders.Cookie, ...optIn }), 403, 'forbidden');
   expectError(await get(path, { Cookie: adminHeaders.Cookie, ...desktopOptIn }), 403, 'forbidden');
   const revision = adminHeaders[revisionHeader];
   for (const value of ['stale', viewerHeaders[revisionHeader], [revision, revision]]) {
     expectError(await get(path, { ...adminHeaders, ...optIn, [revisionHeader]: value }), 403, 'forbidden');
     expectError(await get(path, { ...adminHeaders, ...desktopOptIn, [revisionHeader]: value }), 403, 'forbidden');
+    expectError(await get(path, { ...adminHeaders, ...preflightOptIn, [revisionHeader]: value }), 403, 'forbidden');
   }
   for (const value of ['', '0', '01', '1, 1', ['1', '1'], ['1', '0']]) {
     expectError(await get(path, { ...adminHeaders, [policyHeader]: value }), 400, 'invalid-query');
     expectError(await get(path, { ...adminHeaders, ...optIn, [desktopHeader]: value }), 400, 'invalid-query');
+    expectError(await get(path, { ...adminHeaders, ...desktopOptIn, [preflightHeader]: value }), 400, 'invalid-query');
   }
   const viewerResponse = await get(path, viewerHeaders);
   assert.equal(viewerResponse.status, 200);
@@ -2242,10 +2254,12 @@ test('device detail HTTPS GET validates independent history opt-ins and administ
   assert.equal(Object.hasOwn(viewerDevice, 'policyEvidence'), false);
   assert.equal(Object.hasOwn(viewerDevice, 'featureHistory'), false);
   assert.equal(Object.hasOwn(viewerDevice, 'desktopHistory'), false);
+  assert.equal(Object.hasOwn(viewerDevice, 'preflightHistory'), false);
   assert.deepEqual(viewerDevice.capabilities.map(({ id, reportedStatus }) => [id, reportedStatus]),
     Object.entries(features.modules));
   expectError(await get(path, { ...viewerHeaders, ...optIn }), 403, 'forbidden');
   expectError(await get(path, { ...viewerHeaders, ...desktopOptIn }), 403, 'forbidden');
+  expectError(await get(path, { ...viewerHeaders, ...preflightOptIn }), 403, 'forbidden');
   expectError(await get(path, { ...viewerHeaders, ...optIn, ...policyHistory, ...desktopOptIn }), 403, 'forbidden');
 
   const ordinary = await get(path, adminHeaders);
@@ -2253,6 +2267,7 @@ test('device detail HTTPS GET validates independent history opt-ins and administ
   const baseline = JSON.parse(ordinary.body);
   assert.equal(Object.hasOwn(baseline.device, 'policyEvidence'), false);
   assert.equal(Object.hasOwn(baseline.device, 'desktopHistory'), false);
+  assert.equal(Object.hasOwn(baseline.device, 'preflightHistory'), false);
   assert.deepEqual(baseline.device.featureHistory, [{ sequence: 2, modules: features.modules }]);
   assert.deepEqual(baseline.device.recentReports, [
     { sequence: 2, receivedAt: baseline.device.lastReportAt, os: 'linux', version: '1.0.0' },
@@ -2298,13 +2313,35 @@ test('device detail HTTPS GET validates independent history opt-ins and administ
       desktopHistory: [{ sequence: 2, build: null }, { sequence: 1, build }],
     });
   }
-  const list = await get('/clients', { ...adminHeaders, ...optIn, ...desktopOptIn });
+  const certificateOptIn = { 'X-Rete-Report-Certificate': '1' };
+  const certificateResponse = await get(path, { ...adminHeaders, ...optIn, ...policyHistory,
+    ...desktopOptIn, ...certificateOptIn });
+  assert.equal(certificateResponse.status, 200);
+  const certificateDevice = JSON.parse(certificateResponse.body).device;
+  for (const [headers, expected] of [
+    [{}, baseline.device],
+    [{ ...optIn, ...policyHistory, ...desktopOptIn, ...certificateOptIn }, certificateDevice],
+  ]) {
+    const result = await get(path, { ...adminHeaders, ...headers, ...preflightOptIn });
+    assert.equal(result.status, 200);
+    const { device } = JSON.parse(result.body);
+    assert.deepEqual(device, {
+      ...expected,
+      history: { ...expected.history, observedAt: device.history.observedAt },
+      preflightHistory: [
+        { sequence: 2, preflight: { ...preflight, receivedAt: expected.lastReportAt } },
+        { sequence: 1, preflight: null },
+      ],
+    });
+  }
+  const list = await get('/clients', { ...adminHeaders, ...optIn, ...desktopOptIn, ...preflightOptIn });
   assert.equal(list.status, 200);
   const { items } = JSON.parse(list.body);
   assert.deepEqual(items.map(item => item.id), [id]);
   assert.equal(Object.hasOwn(items[0], 'policyEvidence'), false);
   assert.equal(Object.hasOwn(items[0], 'featureHistory'), false);
   assert.equal(Object.hasOwn(items[0], 'desktopHistory'), false);
+  assert.equal(Object.hasOwn(items[0], 'preflightHistory'), false);
 });
 
 test('policy preview HTTPS POST checks access before and after reading bounded JSON', async t => {

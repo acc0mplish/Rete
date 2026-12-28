@@ -567,7 +567,7 @@ function ClientWorkspace({
     const result = await inventory.getDevice(id, {
       ...request,
       ...(policyAvailable && { includePolicy: true, includePolicyHistory: true }),
-      ...(canAssign && { includeDesktopHistory: true, includeReportCertificate: true }),
+      ...(canAssign && { includeDesktopHistory: true, includeReportCertificate: true, includePreflightHistory: true }),
     });
     if (!result.ok) return result;
     return result.data.scopeRevision === account.scopeRevision
@@ -581,14 +581,16 @@ function ClientWorkspace({
     const hidePolicy = (detail.data.policyEvidence !== undefined || detail.data.policyHistory !== undefined) &&
       (!policyAvailable || detail.refreshing || detail.data === invalidatedPolicyDetail);
     const hideDesktopHistory = detail.data.desktopHistory !== undefined && (!canAssign || detail.refreshing);
+    const hidePreflightHistory = detail.data.preflightHistory !== undefined && (!canAssign || detail.refreshing);
     const hideReportCertificate = detail.data.reportCertificate !== undefined && (!canAssign || detail.refreshing);
-    if (hidePolicy || hideDesktopHistory || hideReportCertificate) {
+    if (hidePolicy || hideDesktopHistory || hidePreflightHistory || hideReportCertificate) {
       const data = { ...detail.data };
       if (hidePolicy) {
         delete data.policyEvidence;
         delete data.policyHistory;
       }
       if (hideDesktopHistory) delete data.desktopHistory;
+      if (hidePreflightHistory) delete data.preflightHistory;
       if (hideReportCertificate) delete data.reportCertificate;
       displayedDetail = { ...detail, data };
     }

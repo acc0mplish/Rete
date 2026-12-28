@@ -1,5 +1,6 @@
 import { validFeatureQuery } from './features.mjs'
 import { validPolicyObservation } from './policy-observation.mjs'
+import { validPreflight } from './preflight.mjs'
 import { requireReportWrite } from './report-write.mjs'
 import { fail, validDesktopBuild, validateReport } from './validation.mjs'
 
@@ -77,12 +78,58 @@ export function verifyLatestDesktopReport(latest, build, stored, { sequence, rec
   }
 }
 
+function readPreflightReport(stored, origin, { sequence, receivedAt, os, version }, id, generation) {
+  try {
+    validateReport({ id, generation, sequence, os, version })
+  } catch (error) {
+    if (error.code !== 'invalid-report') throw error
+    fail(503, 'unavailable')
+  }
+  const time = Date.parse(receivedAt)
+  if (typeof receivedAt !== 'string' || receivedAt.length !== 24 ||
+      !Number.isFinite(time) || new Date(time).toISOString() !== receivedAt) {
+    fail(503, 'unavailable')
+  }
+  if (origin === 'legacy' || origin === 'restored') {
+    if (stored !== null) fail(503, 'unavailable')
+    return null
+  }
+  if (origin !== 'reported' || typeof stored !== 'string') fail(503, 'unavailable')
+  let preflight
+  try {
+    preflight = JSON.parse(stored)
+  } catch {
+    fail(503, 'unavailable')
+  }
+  if (preflight === null) return null
+  if (!validPreflight(os, preflight)) fail(503, 'unavailable')
+  return { ...preflight, receivedAt }
+}
+
+function verifyLatestPreflightReport(latest, preflight, { sequence, received_at, os, version, preflight: current }) {
+  if (received_at === null && Number.isSafeInteger(sequence) && sequence >= 0 &&
+      !latest && current == null) return
+  if (!latest || latest.sequence !== sequence || latest.receivedAt !== received_at ||
+      latest.os !== os || latest.version !== version ||
+      latest.preflight_origin === 'restored') fail(503, 'unavailable')
+  if (current != null) {
+    const { receivedAt, ...value } = current
+    if (receivedAt !== latest.receivedAt || !validPreflight(latest.os, value)) fail(503, 'unavailable')
+  }
+  if (latest.preflight_origin === 'legacy') return
+  if (preflight === null ? current != null :
+    current == null || Object.keys(preflight).some(key => preflight[key] !== current[key])) {
+    fail(503, 'unavailable')
+  }
+}
+
 function createHistoryWriter(db) {
   const insert = db.prepare(`
     INSERT INTO report_history (
-      binding, sequence, received_at, os, version, feature_modules, policy_observation, desktop_build
+      binding, sequence, received_at, os, version, feature_modules, policy_observation, desktop_build,
+      preflight, preflight_origin
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   const prune = db.prepare(`
     DELETE FROM report_history
@@ -92,11 +139,13 @@ function createHistoryWriter(db) {
     )
   `)
   const overflow = db.prepare('SELECT 1 FROM report_history WHERE binding = ? LIMIT 1 OFFSET ?')
-  return (binding, sequence, receivedAt, os, version, modules, observation, storedDesktopBuild = null) => {
+  return (binding, sequence, receivedAt, os, version, modules, observation, storedDesktopBuild = null,
+    storedPreflight = null, preflightOrigin = 'restored') => {
     const featureModules = modules === undefined ? null : JSON.stringify(modules)
     const policyObservation = observation === undefined ? null : JSON.stringify(observation)
     requireReportWrite(insert.run(
       binding, sequence, receivedAt, os, version, featureModules, policyObservation, storedDesktopBuild,
+      storedPreflight, preflightOrigin,
     ))
     prune.run(binding, binding, historyLimit - 1)
     if (overflow.get(binding, historyLimit)) throw new Error('Report history limit exceeded')
@@ -138,6 +187,15 @@ export function reconcileReports(db) {
   if (!columns.has('desktop_build')) {
     db.exec('ALTER TABLE report_history ADD COLUMN desktop_build TEXT')
   }
+  if (!columns.has('preflight')) {
+    // Only rows present at migration qualify for the legacy latest-row exception.
+    db.exec(`
+      ALTER TABLE report_history ADD COLUMN preflight TEXT;
+      ALTER TABLE report_history ADD COLUMN preflight_origin TEXT NOT NULL DEFAULT 'reported'
+        CHECK (preflight_origin IN ('reported', 'legacy', 'restored'));
+      UPDATE report_history SET preflight_origin = 'legacy';
+    `)
+  }
 
   // Installation reconciliation clears observations whose previous assignment cannot be verified.
   const latest = db.prepare(`
@@ -168,20 +226,21 @@ export function createReports(db) {
   const binding = db.prepare('SELECT binding FROM assignment WHERE id = ? AND site = ? AND generation = ?')
   const recent = db.prepare(`
     SELECT h.sequence, h.received_at AS receivedAt, h.os, h.version,
-      h.feature_modules, h.policy_observation, h.desktop_build
+      h.feature_modules, h.policy_observation, h.desktop_build, h.preflight, h.preflight_origin
     FROM assignment AS a JOIN report_history AS h ON h.binding = a.binding
     WHERE a.id = ? AND a.site = ? AND a.generation = ?
     ORDER BY h.sequence DESC LIMIT ?
   `)
   return {
     binding: (id, site, generation) => binding.get(id, site, generation)?.binding,
-    recent(id, site, generation, includeFeatures, policyContext, desktopContext) {
+    recent(id, site, generation, includeFeatures, policyContext, desktopContext, preflightContext) {
       const featureHistory = []
       const policyHistory = []
       const desktopHistory = []
+      const preflightHistory = []
       const rows = recent.all(id, site, generation, historyLimit)
       const recentReports = rows.map(
-        ({ feature_modules, policy_observation, desktop_build, ...row }) => {
+        ({ feature_modules, policy_observation, desktop_build, preflight, preflight_origin, ...row }) => {
           if (includeFeatures) {
             const modules = readFeatureModules(feature_modules)
             if (modules) featureHistory.push({ sequence: row.sequence, modules })
@@ -195,6 +254,12 @@ export function createReports(db) {
               build: readDesktopBuild(desktop_build, feature_modules, row),
             })
           }
+          if (preflightContext) {
+            preflightHistory.push({
+              sequence: row.sequence,
+              preflight: readPreflightReport(preflight, preflight_origin, row, id, generation),
+            })
+          }
           return row
         },
       )
@@ -202,15 +267,20 @@ export function createReports(db) {
       if (desktopContext) {
         verifyLatestDesktopReport(recentReports[0], desktopHistory[0]?.build, rows[0]?.desktop_build, desktopContext)
       }
+      if (preflightContext) {
+        verifyLatestPreflightReport(rows[0], preflightHistory[0]?.preflight, preflightContext)
+      }
       return {
         recentReports,
         ...(featureHistory.length > 0 && { featureHistory }),
         ...(policyContext && { policyHistory }),
         ...(desktopContext && { desktopHistory }),
+        ...(preflightContext && { preflightHistory }),
       }
     },
-    write(binding, sequence, receivedAt, os, version, modules, observation, desktopBuild) {
-      write(binding, sequence, receivedAt, os, version, modules, observation, JSON.stringify(desktopBuild ?? null))
+    write(binding, sequence, receivedAt, os, version, modules, observation, desktopBuild, preflight) {
+      write(binding, sequence, receivedAt, os, version, modules, observation,
+        JSON.stringify(desktopBuild ?? null), JSON.stringify(preflight ?? null), 'reported')
     },
   }
 }

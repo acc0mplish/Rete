@@ -7,6 +7,7 @@ import { FeatureComparison } from "./FeatureComparison.tsx";
 import { InstallationEvidence } from "./InstallationEvidence.tsx";
 import { PlatformChecks } from "./PlatformChecks.tsx";
 import { PreflightCompare } from "./PreflightCompare.tsx";
+import { PreflightHistory } from "./PreflightHistory.tsx";
 import { PolicyEvidencePanel } from "./PolicyEvidencePanel.tsx";
 import { PolicyHistory } from "./PolicyHistory.tsx";
 import { ReportRecoveryEvidence } from "./ReportRecoveryEvidence.tsx";
@@ -346,6 +347,11 @@ export function DeviceDetail({
               <PreflightCompare key={`preflight-compare:${device.id}`} device={device} refreshing={refreshing} onRefresh={onRetry} />
             )}
 
+            {!refreshing && device.enrollment !== undefined && device.preflightHistory !== undefined
+              && recentReports !== undefined && (
+                <PreflightHistory key={`PreflightHistory:${id}`} history={device.preflightHistory} reports={recentReports} />
+            )}
+
             {device.versionTarget && (
               <section className="mgmt-detail__section" data-testid="detail-version-target">
                 <h3 ref={versionHeading} tabIndex={-1}>버전 목표</h3>
@@ -421,7 +427,7 @@ export function DeviceDetail({
             )}
             {!refreshing && device.policyEvidence && device.policyHistory && recentReports
               && device.reportState === "normal" && !reportSuspended && !outage && device.lastReportAt !== null && (
-                <PolicyHistory key={id} history={device.policyHistory} reports={recentReports}
+                <PolicyHistory key={`PolicyHistory:${id}`} history={device.policyHistory} reports={recentReports}
                   parseTimestamp={parseUtcTimestamp} />
             )}
 
@@ -434,9 +440,9 @@ export function DeviceDetail({
               Timestamp={Timestamp}
             />
 
-            {recentReports !== undefined && <RecentReports key={id} reports={recentReports} device={device} />}
+            {recentReports !== undefined && <RecentReports key={`RecentReports:${id}`} reports={recentReports} device={device} />}
             {!refreshing && device.desktopHistory !== undefined && recentReports !== undefined && (
-              <DesktopHistory key={id} history={device.desktopHistory} reports={recentReports} />
+              <DesktopHistory key={`DesktopHistory:${id}`} history={device.desktopHistory} reports={recentReports} />
             )}
             {device.featureHistory !== undefined && (
               <FeatureHistory history={device.featureHistory} reports={recentReports ?? []}

@@ -1,0 +1,16 @@
+.mgmt-preflight-history {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.mgmt-preflight-history ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mgmt-preflight-history li + li {
+  border-top: 1px solid var(--klic-component-block-color-border);
+  margin-top: var(--klic-component-field-spacing-internal);
+  padding-top: var(--klic-component-field-spacing-internal);
+}

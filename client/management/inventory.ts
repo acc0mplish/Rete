@@ -27,6 +27,7 @@ import { validDetailReportRecovery } from "./reportRecovery.ts";
 import { validDetailFeatureHistory } from "./featureHistory.ts";
 import { validDetailDesktopBuild } from "./desktopBuild.ts";
 import { validDesktopHistory } from "./desktopHistory.ts";
+import { validPreflightHistory } from "./preflightHistory.ts";
 import { validReportCertificate } from "./reportCertificate.ts";
 import { validReportWatch, validReportWatchOperationId, validReportWatchRevision } from "./reportWatch.ts";
 import { reportWatchAuditPath, validReportWatchAuditPage } from "./reportWatchAudit.ts";
@@ -83,7 +84,7 @@ function responseError(status: number, code: unknown): InventoryError {
 async function get<T>(
   path: string, signal?: AbortSignal, revision?: ScopeRevision, statusOnlyAuthErrors = false,
   detailOptions?: Pick<Parameters<Inventory["getDevice"]>[1],
-    "includePolicy" | "includePolicyHistory" | "includeDesktopHistory" | "includeReportCertificate">,
+    "includePolicy" | "includePolicyHistory" | "includeDesktopHistory" | "includeReportCertificate" | "includePreflightHistory">,
   onSuccessHeaders?: (headers: Headers) => void,
   includeQueueChanges?: boolean,
 ): Promise<InventoryResult<T>> {
@@ -93,6 +94,7 @@ async function get<T>(
     if (detailOptions?.includePolicy === true) headers.set("X-Rete-Policy-Observation", "1");
     if (detailOptions?.includePolicyHistory === true) headers.set("X-Rete-Policy-History", "1");
     if (detailOptions?.includeDesktopHistory === true) headers.set("X-Rete-Desktop-History", "1");
+    if (detailOptions?.includePreflightHistory === true) headers.set("X-Rete-Preflight-History", "1");
     if (detailOptions?.includeReportCertificate === true) headers.set("X-Rete-Report-Certificate", "1");
     if (includeQueueChanges === true) headers.set("X-Rete-Queue-Changes", "1");
     const response = await fetch(API + path, { ...REQUEST_OPTIONS, headers, signal });
@@ -925,7 +927,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
   },
   async getDevice(id, request) {
     const { signal, scopeRevision, includePolicy, includePolicyHistory, includeDesktopHistory,
-      includeReportCertificate } = request;
+      includeReportCertificate, includePreflightHistory } = request;
     if (!DEVICE_ID.test(id)) return { ok: false, error: { status: 404, code: "not-found" } };
     const result = checkRevision(await get<{ scopeRevision: ScopeRevision; device: DeviceRecord }>(
       "/clients/" + id, signal, scopeRevision, false, request,
@@ -937,6 +939,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       validPolicyEvidence(device, includePolicy) && validPolicyHistory(device, includePolicy, includePolicyHistory) &&
       validDetailFeatureHistory(device) &&
       validDetailDesktopBuild(device) && validDesktopHistory(device, includeDesktopHistory) &&
+      validPreflightHistory(device, includePreflightHistory) &&
       validReportCertificate(device, includeReportCertificate) &&
       (device.reportWatchSupported === undefined || device.reportWatchSupported === true)
       ? result
