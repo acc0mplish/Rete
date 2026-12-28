@@ -220,6 +220,23 @@ test('pre-tag SQLite data migrates and old binding updates and deletes cannot re
     `).run(binding, a.id, a.generation, admin.id, '2026-01-01T00:00:00.000Z', '["alias"]')
   })
 
+  assert.throws(() => fleet.open(), { status: 400, code: 'organization-mismatch' })
+  legacyWrite(fleet.db, db => {
+    db.exec(`
+      CREATE TABLE organization (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), id TEXT NOT NULL) STRICT;
+      CREATE TABLE installation (
+        id TEXT PRIMARY KEY, generation INTEGER NOT NULL, fingerprint TEXT NOT NULL UNIQUE,
+        active INTEGER NOT NULL CHECK (active IN (0, 1)), sequence INTEGER NOT NULL DEFAULT 0,
+        os TEXT, version TEXT, received_at TEXT
+      ) STRICT;
+      CREATE TABLE used_certificate (fingerprint TEXT PRIMARY KEY) STRICT;
+      INSERT INTO organization VALUES (1, 'org');
+    `)
+    db.prepare('INSERT INTO used_certificate VALUES (?)').run(a.fingerprint)
+    db.prepare('INSERT INTO installation (id, generation, fingerprint, active) VALUES (?, ?, ?, 1)')
+      .run(a.id, a.generation, a.fingerprint)
+  })
+
   let registry = fleet.open()
   const migrated = detail(registry)
   assert.deepEqual(migrated.tags, [])

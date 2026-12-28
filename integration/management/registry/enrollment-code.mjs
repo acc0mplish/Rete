@@ -56,8 +56,12 @@ function configure(db, enabled, admins) {
   return generation
 }
 
-export function createEnrollmentCode(options) {
-  return options.transact(() => initializeEnrollmentCode(options))
+export function createEnrollmentCode(options, checkBindings = undefined) {
+  return options.transact(() => {
+    const enrollmentCode = initializeEnrollmentCode(options)
+    checkBindings?.()
+    return enrollmentCode
+  })
 }
 
 function initializeEnrollmentCode({

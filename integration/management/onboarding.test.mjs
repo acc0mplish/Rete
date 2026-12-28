@@ -263,6 +263,9 @@ test('excludes retired and stale bindings and shows planned registration and re-
     assert.throws(() => read(registry, { cursor }), expired)
     sql("UPDATE assignment SET generation = 1 WHERE id = 'A'")
   })
+  assert.throws(() => run(() => {}), { status: 503 })
+  sql(`DELETE FROM assignment WHERE id = 'ghost';
+    DELETE FROM installation WHERE id = 'ghost';`)
   const newDevice = registered('p_00')
   run(registry => {
     assert.equal(read(registry, { q: 'p_00', stage: 'planned' }).total, 0)

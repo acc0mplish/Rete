@@ -6,6 +6,7 @@ import { createGroupImpact } from './registry/group-impact.mjs'
 import { reconcileBatchDevice } from './registry/batch-device.mjs'
 import { createBatchHistory, reconcileBatchHistory } from './registry/batch-history.mjs'
 import { createBatchWatch, reconcileBatchWatch } from './registry/batch-watch.mjs'
+import { beginBindingCheck } from './registry/binding-integrity.mjs'
 import { createBulkPreflight, reportState } from './registry/bulk-preflight.mjs'
 import { createDesktopBuildStore, reconcileDesktopBuild } from './registry/desktop-build.mjs'
 import { createEnrollmentAudit, reconcileEnrollmentAudit } from './registry/enrollment-audit.mjs'
@@ -107,6 +108,7 @@ function readinessState(saved, localSequence) {
 
 function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidates, members) {
   return transaction(db, () => {
+    const checkBindings = beginBindingCheck(db, config.organization.id)
     db.exec(`
       CREATE TABLE IF NOT EXISTS organization (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -174,12 +176,12 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
       if ((previous && generation <= previous.generation) || used.get(fingerprint)) {
         fail(400, 'invalid-device-binding')
       }
-      saveCertificate.run(fingerprint)
-      bind.run(id, generation, fingerprint)
+      if (saveCertificate.run(fingerprint).changes !== 1) fail(503, 'unavailable')
+      if (bind.run(id, generation, fingerprint).changes !== 1) fail(503, 'unavailable')
     }
     const retire = db.prepare('UPDATE installation SET active = 0 WHERE id = ?')
     for (const { id } of db.prepare('SELECT id FROM installation WHERE active = 1').all()) {
-      if (!approved.has(id)) retire.run(id)
+      if (!approved.has(id) && retire.run(id).changes !== 1) fail(503, 'unavailable')
     }
     reconcileAssignments(db, config.devices)
     reconcileFirstReceipt(db)
@@ -220,7 +222,8 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     const exceptionBindings = reconcileEnrollmentExceptions(
       db, config.organization.id, plannedAssets, enrollmentCandidates, members,
     )
-    return { enrollmentBindings: bindings, exceptionBindings }
+    checkBindings(config.devices)
+    return { enrollmentBindings: bindings, exceptionBindings, checkBindings }
   })
 }
 
@@ -264,7 +267,7 @@ export function createRegistry(config) {
   const db = new DatabaseSync(config.db)
   const transact = operation => transaction(db, operation)
   try {
-    const { enrollmentBindings, exceptionBindings } = reconcile(
+    const { enrollmentBindings, exceptionBindings, checkBindings } = reconcile(
       db, config, sites, outages, plannedAssets, enrollmentCandidates, members,
     )
     const enrollmentExceptions = createEnrollmentException(db, organization.id, exceptionBindings)
@@ -281,7 +284,7 @@ export function createRegistry(config) {
     const enrollmentCodes = createEnrollmentCode({
       db, enabled: enrollmentCodesEnabled, members, reviewEnrollment, scope, transact,
       organizationId: organization.id, plannedAssets, readEnrollmentReviews,
-    })
+    }, checkBindings.bind(null, config.devices))
     const reviews = createReviews(db, reportState)
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
     const assignments = createAssignments(db, startup, devices, findActive)
