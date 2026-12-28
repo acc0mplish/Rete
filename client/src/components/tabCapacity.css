@@ -1,0 +1,11 @@
+.tab-capacity {
+  margin: 0;
+  min-inline-size: 0;
+  padding: var(--klic-component-field-spacing-internal, .5rem);
+  border-radius: var(--r-sm);
+  background: var(--well);
+  color: var(--text-2);
+  font-size: var(--type-caption);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}

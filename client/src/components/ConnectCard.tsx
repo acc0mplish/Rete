@@ -13,9 +13,12 @@ import { getLang, useT, type MsgKey } from "../lib/i18n";
 import { problemText } from "../lib/messages";
 import { CODEC_LABEL, PRESETS, presetDesc, presetName, presetSettings } from "../lib/presets";
 import { selectedRelay, store, useStore } from "../lib/store";
+import { tabsEnabled } from "../lib/tab-close";
+import { isTabLimitProblem, tabLimitReached } from "../lib/tab-limit";
 import { IconAppWindow, IconArrowRight, IconChevron, IconClipboard, IconClose, IconExtension, IconEye, IconInfo, IconMonitor, IconServer, IconTerminal, IconWarn } from "./Icons";
 import { ConnectionProfile, desktopConnectionProfile, profilesRegistered } from "./ConnectionProfile";
 import { GlassSelect, LiquidChoices } from "./LiquidGlass";
+import { TabCapacity } from "./TabCapacity";
 import { ExtensionPositionPicker } from "../modules/lazy";
 import crystal from "./crystal.svg";
 
@@ -140,6 +143,10 @@ const useProfileChoice = import.meta.env.VITE_RETE_PROFILES === "1"
     }
   : () => null;
 
+const useBelowTabLimit = import.meta.env.VITE_RETE_TABS === "1"
+  ? () => useStore((s) => tabsEnabled() && !tabLimitReached(s.sessions, false))
+  : () => false;
+
 export function ConnectCard() {
   const t = useT();
   const { code, preset, mode, pairing, busy, error, resolution } = useStore((s) => s.draft);
@@ -171,7 +178,9 @@ export function ConnectCard() {
   const pairingProblem = requestsPairing(error?.kind);
   const showPairing = pairingProblem || !!pairing || editingPairing;
   const invalidCode = feedback === "connect.invalid" || error?.kind === "invalidCode";
-  const showError = error && error.kind !== "pairingRequired" && !(error.kind === "pairingFailed" && pairing);
+  const belowTabLimit = useBelowTabLimit();
+  const showError = error && error.kind !== "pairingRequired" && !(error.kind === "pairingFailed" && pairing)
+    && !(import.meta.env.VITE_RETE_TABS === "1" && belowTabLimit && isTabLimitProblem(error));
 
   // 只在进入主页、取消或连接失败时聚焦。编辑控制码导致配对栏收起时，不能再选中刚输入的数字。
   useEffect(() => {
@@ -256,6 +265,7 @@ export function ConnectCard() {
         e.preventDefault();
         connect();
       }}>
+        {import.meta.env.VITE_RETE_TABS === "1" && tabsEnabled() && <TabCapacity />}
         {servers.length > 1 && (
           <div className="field">
             <div className="field-label">
