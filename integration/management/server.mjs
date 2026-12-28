@@ -626,11 +626,11 @@ function reportRoutes(registry) {
     }
     if (command) {
       if (req.url !== path) return rejectRequest(res, 400, command[1]);
-      const { cookie, origin, authorization } = req.headersDistinct;
-      if (cookie || origin || authorization) return rejectRequest(res, 403, 'forbidden');
     } else if (params.size) {
       return rejectRequest(res, 400, 'invalid-report');
     }
+    const { cookie, origin, authorization } = req.headersDistinct;
+    if (cookie || origin || authorization) return rejectRequest(res, 403, 'forbidden');
     const certificate = req.socket.getPeerCertificate();
     if (!req.socket.authorized || !certificate?.raw) {
       return rejectRequest(res, 403, 'forbidden');

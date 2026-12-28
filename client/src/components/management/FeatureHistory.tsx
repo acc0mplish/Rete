@@ -37,7 +37,8 @@ export function FeatureHistory({ history, reports, canCompare, Timestamp }: {
           const status = latest && modulesBySequence.get(latest.sequence)?.[feature];
           const previousStatus = previous && modulesBySequence.get(previous.sequence)?.[feature];
           let comparable = 0;
-          let change: { from: ReportedFeatureStatus; to: ReportedFeatureStatus; report: RecentReport } | undefined;
+          let gaps = 0;
+          let change: { from: ReportedFeatureStatus; to: ReportedFeatureStatus; before: RecentReport; after: RecentReport } | undefined;
 
           for (let index = 1; index < recent.length; index += 1) {
             const after = recent[index - 1];
@@ -47,7 +48,8 @@ export function FeatureHistory({ history, reports, canCompare, Timestamp }: {
             if (from === undefined || to === undefined || !canCompare(after, before)) continue;
 
             comparable += 1;
-            if (from !== to) change ??= { from, to, report: after };
+            if (after.sequence - before.sequence >= 2) gaps += 1;
+            if (from !== to) change ??= { from, to, before, after };
           }
 
           return (
@@ -68,10 +70,16 @@ export function FeatureHistory({ history, reports, canCompare, Timestamp }: {
                   <>
                     {reportedFeatureLabels[change.from]} → {reportedFeatureLabels[change.to]}
                     <small className="mgmt-detail__timestamp">
-                      이후 보고 순번 {change.report.sequence} · 서버 수신 <Timestamp value={change.report.receivedAt} />
+                      이전 보고 순번 {change.before.sequence} · 이후 보고 순번 {change.after.sequence} · 서버 수신 <Timestamp value={change.after.receivedAt} />
                     </small>
                   </>
                 ) : comparable > 0 ? "비교 가능한 보고에서 상태 변경 없음" : "비교 가능한 보고 쌍 없음"}</dd>
+                {gaps > 0 && (
+                  <>
+                    <dt>순번 공백</dt>
+                    <dd data-testid="feature-history-gaps">비교한 {gaps}쌍에서 중간 보고를 확인할 수 없습니다.</dd>
+                  </>
+                )}
                 {comparable > 0 && comparable < adjacentCount && (
                   <>
                     <dt>비교 범위</dt>

@@ -481,7 +481,7 @@ export function DeviceDetail({
             {!refreshing && device.desktopHistory !== undefined && recentReports !== undefined && (
               <DesktopHistory key={`DesktopHistory:${id}`} history={device.desktopHistory} reports={recentReports} />
             )}
-            {device.featureHistory !== undefined && (
+            {!refreshing && device.featureHistory !== undefined && (
               <FeatureHistory history={device.featureHistory} reports={recentReports ?? []}
                 canCompare={canCompareReports} Timestamp={Timestamp} />
             )}

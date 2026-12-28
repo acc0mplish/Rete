@@ -49,10 +49,10 @@ function report(sequence: number, receivedAt = new Date(Date.UTC(2026, 11, 27, 0
   return { sequence, receivedAt, os: "windows", version: "1.0.0" };
 }
 
-function render(recentReports: readonly RecentReport[], featureHistory?: readonly FeatureHistoryEntry[]) {
+function render(recentReports: readonly RecentReport[], featureHistory?: readonly FeatureHistoryEntry[], refreshing = false) {
   return renderToStaticMarkup(createElement(DeviceDetail, {
     id: device.id,
-    detail: { kind: "ready", data: { ...device, recentReports, featureHistory }, refreshing: false },
+    detail: { kind: "ready", data: { ...device, recentReports, featureHistory }, refreshing },
     layout: "panel",
     onClose: () => {},
     onRetry: () => {},
@@ -85,9 +85,13 @@ test("shows the latest adjacent change with receipt evidence despite sequence ga
   ]);
   const terminal = feature(html, "terminal");
   assert.match(terminal, /정책 차단 → 사용 가능으로 보고됨/);
-  assert.match(terminal, /이후 보고 순번 9 · 서버 수신 <time datetime="2026-12-27T00:09:00\.000Z"/i);
+  assert.match(terminal, /이전 보고 순번 7 · 이후 보고 순번 9 · 서버 수신 <time datetime="2026-12-27T00:09:00\.000Z"/i);
   assert.doesNotMatch(terminal, /현장 권한 필요/);
-  assert.match(feature(html, "core.host"), /비교 가능한 보고에서 상태 변경 없음/);
+  const host = feature(html, "core.host");
+  assert.match(host, /비교 가능한 보고에서 상태 변경 없음/);
+  for (const row of [terminal, host]) {
+    assert.match(row, /<dt>순번 공백<\/dt><dd data-testid="feature-history-gaps">비교한 2쌍에서 중간 보고를 확인할 수 없습니다\.<\/dd>/);
+  }
 });
 
 test("distinguishes partial omissions, an entirely omitted report, and no immediate evidence", () => {
@@ -100,7 +104,9 @@ test("distinguishes partial omissions, an entirely omitted report, and no immedi
   const omitted = render(reports, entries);
   for (const html of [partial, omitted]) {
     assert.match(feature(html, "terminal"), /미확인 · 최신 보고에서 누락.*직전 보고 순번 4 · 정책 차단.*사용 가능으로 보고됨 → 정책 차단.*일부 보고만 비교 가능 \(1\/2쌍\)/s);
+    assert.match(feature(html, "terminal"), /data-testid="feature-history-gaps">비교한 1쌍에서 중간 보고를 확인할 수 없습니다\./);
     assert.match(feature(html, "clipboard.text-image"), /<dd>미확인<\/dd>.*비교 가능한 보고 쌍 없음/s);
+    assert.doesNotMatch(feature(html, "clipboard.text-image"), /feature-history-gaps/);
   }
   assert.match(feature(omitted, "core.host"), /<dd>미확인<\/dd>.*비교 가능한 보고 쌍 없음/s);
 });
@@ -117,6 +123,20 @@ test("does not bridge missing evidence or compare invalid and reversed receipt t
   ]) {
     const terminal = feature(render(reports, entries), "terminal");
     assert.match(terminal, /비교 가능한 보고 쌍 없음/);
-    assert.doesNotMatch(terminal, /→|상태 변경 없음/);
+    assert.doesNotMatch(terminal, /→|상태 변경 없음|feature-history-gaps/);
   }
+});
+
+test("shows consecutive report changes without gaps and hides history while refreshing", () => {
+  const reports = [report(2), report(1)];
+  const entries = [
+    { sequence: 2, modules: { terminal: "available" } },
+    { sequence: 1, modules: { terminal: "policy-blocked" } },
+  ] satisfies readonly FeatureHistoryEntry[];
+  const html = render(reports, entries);
+  assert.match(feature(html, "terminal"), /정책 차단 → 사용 가능으로 보고됨.*이전 보고 순번 1 · 이후 보고 순번 2/s);
+  assert.doesNotMatch(html, /feature-history-gaps/);
+  const refreshing = render(reports, entries, true);
+  assert.match(refreshing, /기기 상세를 새로고침하는 중입니다\./);
+  assert.doesNotMatch(refreshing, /data-testid="feature-history"/);
 });

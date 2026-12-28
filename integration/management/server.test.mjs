@@ -777,6 +777,18 @@ test('HTTPS console and mTLS report listeners enforce distinct boundaries', asyn
   expectError(await send({ ...report, hostname: 'private' }), 400, 'invalid-report');
   expectError(await send({ ...report, policyObservation: { terminal: 'allow' } }), 400, 'invalid-report');
   expectError(await send({ ...report, version: 'x'.repeat(4100) }), 413, 'body-too-large');
+  const browserHeaders = {
+    Cookie: signedIn.Cookie,
+    Authorization: `Bearer ${'a'.repeat(64)}`,
+    Origin: config.origin,
+  };
+  for (const [header, value] of Object.entries(browserHeaders)) {
+    expectError(await send(report, {}, { [header]: value }), 403, 'forbidden');
+    expectError(await send(report, {}, { [header]: '' }), 403, 'forbidden');
+  }
+  expectError(await send(report, {}, browserHeaders), 403, 'forbidden');
+  expectError(await send({ ...report, version: 'x'.repeat(4100) }, {}, browserHeaders), 403, 'forbidden');
+  assert.deepEqual(reports, []);
   const observed = {
     ...report, policyObservation: { terminal: { version: 1, local: 'allow', effective: 'deny' } },
   };
