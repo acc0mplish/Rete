@@ -72,7 +72,35 @@ export function createAssetLookup({
     }
   }
 
-  const assetLookup = (member, params) => transact(() => {
+  function saveAudits(items, configured, asOf) {
+    const actor = actorHash(configured)
+    const before = totalChanges.get().count
+    const expectedAudits = items.map(({ record }) => {
+      const count = record === null ? 0 : 1
+      const inserted = audit.run(organizationId, actor, asOf, count)
+      if (inserted.changes !== 1) fail(503, 'unavailable')
+      return { rowid: inserted.lastInsertRowid, count }
+    })
+
+    // Count trigger writes and verify the saved rows after all inserts.
+    if (totalChanges.get().count - before !== items.length) fail(503, 'unavailable')
+    for (const { rowid, count } of expectedAudits) {
+      const saved = readAudit.get(rowid)
+      if (!saved || saved.organization_id !== organizationId || saved.actor_hash !== actor ||
+          saved.recorded_at !== asOf || saved.returned_count !== count) fail(503, 'unavailable')
+    }
+  }
+
+  function transactLookup(operation) {
+    try {
+      return transact(operation)
+    } catch (error) {
+      if (error.status) throw error
+      fail(503, 'unavailable')
+    }
+  }
+
+  const assetLookup = (member, params) => transactLookup(() => {
     const { admin, allowed, configured, revision } = scope(member)
     if (!admin) fail(403, 'forbidden')
     const id = params.get('device')
@@ -80,46 +108,23 @@ export function createAssetLookup({
 
     const asOf = new Date().toISOString()
     const record = readRecord(id, allowed)
-    const { changes } = audit.run(organizationId, actorHash(configured), asOf, record === null ? 0 : 1)
-    if (changes !== 1) throw new Error('asset lookup audit insertion failed')
+    saveAudits([{ record }], configured, asOf)
     return { scopeRevision: revision, asOf, id, record }
   })
 
-  function assetBatch(member, params) {
-    try {
-      return transact(() => {
-        const { admin, allowed, configured, revision } = scope(member)
-        if (!admin) fail(403, 'forbidden')
-        if (params.size < 1 || params.size > 20) fail(400, 'invalid-query')
-        const ids = params.getAll('device')
-        if (ids.length !== params.size || new Set(ids).size !== ids.length ||
-            !ids.every(isDeviceId)) fail(400, 'invalid-query')
+  const assetBatch = (member, params) => transactLookup(() => {
+    const { admin, allowed, configured, revision } = scope(member)
+    if (!admin) fail(403, 'forbidden')
+    if (params.size < 1 || params.size > 20) fail(400, 'invalid-query')
+    const ids = params.getAll('device')
+    if (ids.length !== params.size || new Set(ids).size !== ids.length ||
+        !ids.every(isDeviceId)) fail(400, 'invalid-query')
 
-        const asOf = new Date().toISOString()
-        const items = ids.map(id => ({ id, record: readRecord(id, allowed) }))
-        const actor = actorHash(configured)
-        const before = totalChanges.get().count
-        const expectedAudits = items.map(({ record }) => {
-          const count = record === null ? 0 : 1
-          const inserted = audit.run(organizationId, actor, asOf, count)
-          if (inserted.changes !== 1) fail(503, 'unavailable')
-          return { rowid: inserted.lastInsertRowid, count }
-        })
-
-        // Count trigger writes and verify the saved rows after all inserts.
-        if (totalChanges.get().count - before !== items.length) fail(503, 'unavailable')
-        for (const { rowid, count } of expectedAudits) {
-          const saved = readAudit.get(rowid)
-          if (!saved || saved.organization_id !== organizationId || saved.actor_hash !== actor ||
-              saved.recorded_at !== asOf || saved.returned_count !== count) fail(503, 'unavailable')
-        }
-        return { scopeRevision: revision, asOf, items }
-      })
-    } catch (error) {
-      if (error.status) throw error
-      fail(503, 'unavailable')
-    }
-  }
+    const asOf = new Date().toISOString()
+    const items = ids.map(id => ({ id, record: readRecord(id, allowed) }))
+    saveAudits(items, configured, asOf)
+    return { scopeRevision: revision, asOf, items }
+  })
 
   return { assetLookup, assetBatch }
 }

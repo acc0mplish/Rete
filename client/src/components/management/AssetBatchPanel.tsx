@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { AssetBatch, AssetRecord, Inventory, InventoryError, InventoryResult, ManagementSession } from "./contracts.ts";
-import { compareAssetGeneration, parseAssetBatch } from "./assetBatchInput.ts";
+import { compareAssetGeneration, matchesGeneration, parseAssetBatch } from "./assetBatchInput.ts";
+import type { GenerationFilter } from "./assetBatchInput.ts";
 import { assetBatchLabels } from "./assetBatchLabels.ts";
 import { AssetEvidence } from "./AssetEvidence.tsx";
 import { AssetEvidenceFilters } from "./AssetEvidenceFilters.tsx";
@@ -40,6 +41,7 @@ function BatchResults({ rows, asOf, session }: {
 }) {
   const [event, setEvent] = useState<EventOption>("all");
   const [report, setReport] = useState<ReportOption>("all");
+  const [generation, setGeneration] = useState<GenerationFilter>("all");
   const counts = { planned: 0, active: 0, retired: 0, missing: 0 };
   let mismatches = 0;
   const results = rows.map(row => {
@@ -49,7 +51,8 @@ function BatchResults({ rows, asOf, session }: {
     if (comparison === "mismatch") mismatches++;
     return { ...row, status, comparison };
   });
-  const shown = results.filter(({ record }) => matchesAssetEvidence(record, asOf, event, report));
+  const shown = results.filter(({ record, expected }) =>
+    matchesAssetEvidence(record, asOf, event, report) && matchesGeneration(record, expected, generation));
 
   return (
     <>
@@ -60,6 +63,7 @@ function BatchResults({ rows, asOf, session }: {
         조회 기준 시각 <time dateTime={asOf}>{asOf.replace("T", " ").replace("Z", " UTC")}</time>
       </p>
       <AssetEvidenceFilters event={event} report={report} onEvent={setEvent} onReport={setReport}
+        generation={generation} onGeneration={setGeneration}
         total={results.length} shown={shown.length} />
       {shown.length > 0 && <ul className="onboarding-list">
         {shown.map(({ id, expected, record, status, comparison }) => (
@@ -71,6 +75,10 @@ function BatchResults({ rows, asOf, session }: {
               <dt>기대 세대</dt><dd>{expected ?? "—"}</dd>
               <dt>등록 세대</dt><dd>{record && record.kind !== "planned" ? record.generation : "—"}</dd>
               <dt>대조 결과</dt><dd>{assetBatchLabels[comparison]}</dd>
+              {comparison === "mismatch" && <>
+                <dt>불일치 방향</dt><dd>{matchesGeneration(record, expected, "higher")
+                  ? "등록 세대가 기대보다 높음" : "등록 세대가 기대보다 낮음"}</dd>
+              </>}
               <AssetEvidence record={record} asOf={asOf} />
             </dl>
             {record?.kind === "active" && <>

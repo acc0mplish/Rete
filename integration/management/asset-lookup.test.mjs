@@ -47,6 +47,10 @@ const lookup = (registry, id = device.id, member = admin) =>
 const auditRows = db => db.prepare('SELECT * FROM asset_lookup_audit ORDER BY rowid')
   .all().map(row => ({ ...row }))
 
+const auditRecord = returned_count => ({
+  organization_id: 'org', actor_hash: actorHash(admin), recorded_at: time, returned_count,
+})
+
 function expectRecord(registry, record, id = device.id) {
   assert.deepEqual(lookup(registry, id), {
     scopeRevision: registry.me(admin).scopeRevision, asOf: time, id, record,
@@ -104,9 +108,7 @@ test('asset lookup projects the current registration lifecycle without changing 
 
   const restored = { ...replaced, site, generation: 3, fingerprint: 'c'.repeat(64) }
   run(registry => expectRecord(registry, active(restored, 'reactivated')), { devices: [restored] })
-  assert.deepEqual(auditRows(db), [1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 0, 1].map(returned_count => ({
-    organization_id: 'org', actor_hash: actorHash(admin), recorded_at: time, returned_count,
-  })))
+  assert.deepEqual(auditRows(db), [1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 0, 1].map(auditRecord))
 })
 
 test('asset lookup rejects inconsistent current bindings and uses event sequence before site or time', t => {
@@ -197,3 +199,37 @@ test('asset lookup revalidates identity and administrator role before strict que
     assert.deepEqual(auditRows(db), [])
   }, { devices: [device] })
 })
+
+for (const [name, timing, mutation] of [
+  ['ignored insert', 'BEFORE', 'SELECT RAISE(IGNORE)'],
+  ['deleted insert', 'AFTER', 'DELETE FROM asset_lookup_audit WHERE rowid = NEW.rowid'],
+  ['altered insert', 'AFTER', "UPDATE asset_lookup_audit SET actor_hash = 'wrong' WHERE rowid = NEW.rowid"],
+  ['extra insert', 'AFTER', `
+    INSERT INTO asset_lookup_audit (organization_id, actor_hash, recorded_at, returned_count)
+    VALUES (NEW.organization_id, NEW.actor_hash, NEW.recorded_at, 1)
+  `],
+  ['altered prior audit', 'AFTER', 'UPDATE asset_lookup_audit SET returned_count = 0 WHERE rowid < NEW.rowid'],
+  ['failed insert', 'BEFORE', "SELECT RAISE(ABORT, 'fixture audit failure')"],
+]) {
+  test(`asset lookup rolls back audit writes on ${name} and permits retry`, t => {
+    const { db, run } = fixture(t)
+    run(registry => {
+      const record = active(device, 'registered')
+      expectRecord(registry, record)
+      const before = auditRows(db)
+      assert.deepEqual(before, [auditRecord(1)])
+
+      db.exec(`
+        CREATE TRIGGER break_asset_audit ${timing} INSERT ON asset_lookup_audit
+        WHEN NEW.returned_count = 0 BEGIN ${mutation}; END
+      `)
+      assert.throws(() => lookup(registry, 'missing'), { status: 503, code: 'unavailable' })
+      assert.deepEqual(auditRows(db), before)
+
+      db.exec('DROP TRIGGER break_asset_audit')
+      expectRecord(registry, null, 'missing')
+      expectRecord(registry, record)
+      assert.deepEqual(auditRows(db), [...before, auditRecord(0), auditRecord(1)])
+    }, { devices: [device] })
+  })
+}

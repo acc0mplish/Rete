@@ -1,17 +1,31 @@
 import { useId } from "react";
+import { generationFilters, type GenerationFilter } from "./assetBatchInput.ts";
 import { eventOptions, reportOptions, type EventOption, type ReportOption } from "./assetEvidence.ts";
 import { eventLabels, reportLabels } from "./assetEvidenceLabels.ts";
 import "./assetEvidence.css";
 
-export function AssetEvidenceFilters({ event, report, onEvent, onReport, total, shown }: {
+const generationLabels: Record<GenerationFilter, string> = {
+  all: "전체",
+  match: "일치",
+  mismatch: "불일치",
+  higher: "등록 세대가 높음",
+  lower: "등록 세대가 낮음",
+  unknown: "비교 불가",
+  omitted: "기대 세대 미입력",
+};
+
+export function AssetEvidenceFilters({ event, report, generation, onEvent, onReport, onGeneration, total, shown }: {
   readonly event: EventOption;
   readonly report: ReportOption;
+  readonly generation: GenerationFilter;
   readonly onEvent: (value: EventOption) => void;
   readonly onReport: (value: ReportOption) => void;
+  readonly onGeneration: (value: GenerationFilter) => void;
   readonly total: number;
   readonly shown: number;
 }) {
   const reportHintId = useId();
+  const generationHintId = useId();
   return (
     <div className="rm-asset-evidence">
       <label>등록 사건
@@ -32,9 +46,19 @@ export function AssetEvidenceFilters({ event, report, onEvent, onReport, total, 
           {reportOptions.map(option => <option key={option} value={option}>{reportLabels[option]}</option>)}
         </select>
       </label>
+      <label>세대 대조
+        <select data-testid="asset-batch-generation" value={generation} aria-describedby={generationHintId} onChange={change => {
+          const value = change.currentTarget.value;
+          const option = generationFilters.find(option => option === value);
+          if (option !== undefined) onGeneration(option);
+        }}>
+          {generationFilters.map(option => <option key={option} value={option}>{generationLabels[option]}</option>)}
+        </select>
+      </label>
       <button type="button" className="org-button" data-testid="asset-batch-reset" onClick={() => {
         onEvent("all");
         onReport("all");
+        onGeneration("all");
       }}>필터 초기화</button>
       <p role="status" data-testid="asset-batch-visible">
         전체 {total}건 중 {shown}건{shown === 0 && " · 조건에 맞는 기록이 없습니다."}
@@ -43,6 +67,7 @@ export function AssetEvidenceFilters({ event, report, onEvent, onReport, total, 
         개별 보고 조건은 활성 기록에만 적용되며, 정지 상태이거나 수집기에 장애가 있어도 수신 기록이 남아 있을 수 있습니다.
         수신 기록으로 현재 연결 상태, 작업 실행 여부, 교체 후 수신 여부를 확인할 수 없습니다.
       </p>
+      <p id={generationHintId}>세대 대조로 이전 키 폐기를 확인할 수 없습니다.</p>
     </div>
   );
 }

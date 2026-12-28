@@ -104,13 +104,15 @@ test("filters render labeled selects, selected options, reset, and a zero-result
   const html = renderToStaticMarkup(createElement(filters.AssetEvidenceFilters, {
     event: "replaced",
     report: "outage",
+    generation: "higher",
     onEvent: () => {},
     onReport: () => {},
+    onGeneration: () => {},
     total: 3,
     shown: 0,
   }));
 
-  for (const [control, selection] of [["event", "replaced"], ["report", "outage"]] as const) {
+  for (const [control, selection] of [["event", "replaced"], ["report", "outage"], ["generation", "higher"]] as const) {
     const select = html.match(new RegExp(`(<select\\b[^>]*data-testid="asset-batch-${control}"[^>]*>)(.*?)</select>`, "s"));
     assert.ok(select, control);
     const [, tag, options] = select;
@@ -123,6 +125,25 @@ test("filters render labeled selects, selected options, reset, and a zero-result
         .map(attrs => attrs.match(/\bvalue="([^"]+)"/)?.[1]),
       [selection],
     );
+    if (control === "generation") {
+      assert.ok(labels.some(([, , body]) => body.startsWith("세대 대조") && body.includes(tag)));
+      assert.deepEqual(
+        Array.from(options.matchAll(/<option\b[^>]*\bvalue="([^"]+)"[^>]*>([^<]+)<\/option>/g),
+          ([, value, label]) => [value, label]),
+        [
+          ["all", "전체"],
+          ["match", "일치"],
+          ["mismatch", "불일치"],
+          ["higher", "등록 세대가 높음"],
+          ["lower", "등록 세대가 낮음"],
+          ["unknown", "비교 불가"],
+          ["omitted", "기대 세대 미입력"],
+        ],
+      );
+      const description = tag.match(/\baria-describedby="([^"]+)"/)?.[1];
+      assert.ok(description);
+      assert.ok(html.includes(`<p id="${description}">세대 대조로 이전 키 폐기를 확인할 수 없습니다.</p>`));
+    }
   }
 
   const reset = html.match(/<button\b[^>]*data-testid="asset-batch-reset"[^>]*>/);
