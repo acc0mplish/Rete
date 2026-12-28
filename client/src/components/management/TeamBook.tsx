@@ -4,12 +4,18 @@ import type {
   TeamBookCommand, TeamBookPage, TeamBookResult,
 } from "./contracts.ts";
 import { deviceReaderTarget } from "./MemberScopes.tsx";
+import { DeviceShareFilters } from "./DeviceShareFilters.tsx";
 import { TeamBookSearch } from "./TeamBookSearch.tsx";
+import { deviceExpiryLabel } from "./deviceExpiryLabel.ts";
+import { filterDeviceShares, isShareDue } from "./deviceShares.ts";
+import type { DeviceShareFilter } from "./deviceShares.ts";
 import "./teamBook.css";
+import "./deviceShares.css";
 
 type Target = NonNullable<ReturnType<typeof deviceReaderTarget>> & { editVersion: string };
 type Snapshot = { page: TeamBookPage; deadline: number; sequence: number };
 type Confirmation = { action: "share"; teamId: string } | { action: "revoke"; grantId: string };
+const initialShareFilter: DeviceShareFilter = { query: "", soon: false };
 
 const formatExpiry = new Intl.DateTimeFormat("ko-KR", {
   dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Seoul",
@@ -62,6 +68,7 @@ function TeamBookPanel({ inventory, session, target, onAccessError }: Pick<Props
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [message, setMessage] = useState("");
   const [teamId, setTeamId] = useState("");
+  const [shareFilter, setShareFilter] = useState(initialShareFilter);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const request = useRef<AbortController | null>(null);
   const current = useRef<Snapshot | null>(null);
@@ -71,6 +78,7 @@ function TeamBookPanel({ inventory, session, target, onAccessError }: Pick<Props
     current.current = null;
     setSnapshot(null);
     setTeamId("");
+    setShareFilter(initialShareFilter);
     setConfirmation(null);
   }
 
@@ -158,11 +166,12 @@ function TeamBookPanel({ inventory, session, target, onAccessError }: Pick<Props
 
   const page = snapshot?.page;
   const rows = page ? teamBookRows(page, session, target) : [];
+  const filteredShares = page && target !== null ? filterDeviceShares(rows, page.asOf, shareFilter) : null;
   const shareTeam = page?.teams.find(team => team.id === teamId);
   const confirmedTeam = confirmation?.action === "share"
     ? page?.teams.find(team => team.id === confirmation.teamId) : undefined;
   const confirmedRow = confirmation?.action === "revoke"
-    ? rows.find(row => row.grantId === confirmation.grantId) : undefined;
+    ? filteredShares?.items.find(row => row.grantId === confirmation.grantId) : undefined;
   const canChange = target !== null && !!page?.revision;
 
   function confirm() {
@@ -172,7 +181,7 @@ function TeamBookPanel({ inventory, session, target, onAccessError }: Pick<Props
       expire();
       return;
     }
-    if (confirmedTeam) {
+    if (confirmedTeam && !rows.some(row => row.teamId === confirmedTeam.id)) {
       void load({ action: "share", revision: page.revision, id: target.device,
         editVersion: target.editVersion, teamId: confirmedTeam.id });
     } else if (confirmedRow) {
@@ -201,7 +210,12 @@ function TeamBookPanel({ inventory, session, target, onAccessError }: Pick<Props
         {!busy && <button type="button" className="rm-assignment-button" onClick={() => void load(null)}>다시 조회</button>}
         {snapshot && target === null &&
           <TeamBookSearch key={snapshot.sequence} rows={rows} asOf={snapshot.page.asOf} />}
-        {page && target !== null && <>
+        {page && target !== null && filteredShares && <>
+          <DeviceShareFilters value={shareFilter} total={rows.length} expiring={filteredShares.expiring}
+            matched={filteredShares.items.length} onChange={next => {
+              setShareFilter(next);
+              setConfirmation(null);
+            }} />
           {canChange && <div className="rete-team-book-actions">
             <label htmlFor={sectionId + "-team"}>공유할 팀</label>
             <select id={sectionId + "-team"} data-testid="team-book-team" value={teamId}
@@ -213,14 +227,18 @@ function TeamBookPanel({ inventory, session, target, onAccessError }: Pick<Props
               disabled={!shareTeam || rows.some(row => row.teamId === teamId)}
               onClick={() => setConfirmation({ action: "share", teamId })}>공유</button>
           </div>}
-          {rows.length === 0 ? <p>공유된 기기가 없습니다.</p> : <ul>
-            {rows.map(row => <li key={row.grantId} data-testid="team-book-row">
-              <strong><bdi>{row.teamLabel}</bdi> (<bdi>{row.teamId}</bdi>)</strong>
-              <span>기기 <bdi>{row.id}</bdi> · 세대 {row.generation} · 사업장 <bdi>{row.siteId}</bdi></span>
-              <span>만료 <time dateTime={row.expiresAt}>{formatExpiry.format(new Date(row.expiresAt))} KST</time></span>
-              {canChange && <button type="button" className="rm-assignment-button" data-testid="team-book-revoke"
-                onClick={() => setConfirmation({ action: "revoke", grantId: row.grantId })}>회수</button>}
-            </li>)}
+          {filteredShares.items.length > 0 && <ul>
+            {filteredShares.items.map(row => {
+              const due = isShareDue(row.expiresAt, page.asOf);
+              return <li key={row.grantId} className={due ? "rm-device-share-due" : undefined} data-testid="team-book-row">
+                <strong><bdi>{row.teamLabel}</bdi> (<bdi>{row.teamId}</bdi>)</strong>
+                <span>기기 <bdi>{row.id}</bdi> · 세대 {row.generation} · 사업장 <bdi>{row.siteId}</bdi></span>
+                <span>만료 <time dateTime={row.expiresAt}>{formatExpiry.format(new Date(row.expiresAt))} KST</time></span>
+                <span>{deviceExpiryLabel(due)}</span>
+                {canChange && <button type="button" className="rm-assignment-button" data-testid="team-book-revoke"
+                  onClick={() => setConfirmation({ action: "revoke", grantId: row.grantId })}>회수</button>}
+              </li>;
+            })}
           </ul>}
           {target && (confirmedTeam || confirmedRow) && <div className="rete-team-book-confirm" role="group" aria-label="팀 공유 변경 확인">
             <p>팀 <bdi>{confirmedTeam?.label ?? confirmedRow?.teamLabel}</bdi> ({confirmedTeam?.id ?? confirmedRow?.teamId}),

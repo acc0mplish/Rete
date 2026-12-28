@@ -35,7 +35,7 @@ import { FieldRecoveryQueue } from "./FieldRecoveryQueue.tsx";
 import { OnboardingQueue } from "./OnboardingQueue.tsx";
 import { RetiredInventory } from "./RetiredInventory.tsx";
 import { SelectedVersions } from "./SelectedVersions.tsx";
-import { TeamBook } from "./TeamBook.tsx";
+import { TeamBook, teamBookTarget } from "./TeamBook.tsx";
 import {
   FEATURE_UNAVAILABLE, REPORT_MODE_UNAVAILABLE, matchesFeaturePage, matchesReportModePage,
   policyFilterBlocked, shouldClearAssignmentSelection, shouldClearPolicySelection, shouldClearVersionSourceSelection, validatePolicyPage,
@@ -893,6 +893,9 @@ function ClientWorkspace({
       inventory={inventory} session={account} id={id} detail={detail} checking={checking}
       onAccessError={onSelectionAccessError} />
   );
+  const shareAuditTarget = id !== null && sessionRefresh && canAssign && !reportChecking &&
+    account.teamBookSupported === true && inventory.teamBook && inventory.listTeamBookAudit
+    ? teamBookTarget(id, detail, account) : null;
   return <>
     <div inert={id !== null}>
       {id === null && teamBook}
@@ -962,6 +965,9 @@ function ClientWorkspace({
       canComparePreflight={preflightAvailable && !checking}
       assignmentReceipt={receipt} reportControl={<div hidden={reportChecking} inert={reportChecking}>
         {teamBook}
+        {shareAuditTarget && <TeamBookAudit key={JSON.stringify([shareAuditTarget, detailVersion, sessionRevision])}
+          fixedDevice={{ id: shareAuditTarget.device, generation: shareAuditTarget.generation }}
+          inventory={inventory} session={account} onAccessError={onSelectionAccessError} />}
         {reportControl}{fieldRecovery}{reportWatch}{reportWatchAudit}
         {deviceReaders && <MemberScopes key={JSON.stringify(Object.values(deviceReaders.target))}
           inventory={inventory} session={account} onAccessError={onSelectionAccessError} deviceReaders={deviceReaders} />}
