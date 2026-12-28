@@ -163,6 +163,63 @@ test("team book audit checks 20+1 pagination and opaque cursor shape", () => {
   assert.equal(validTeamBookAuditPage({ ...later, items: [], total: 20 }, { ...query, cursor }), false);
 });
 
+const grantQuery = { ...generationQuery, site: share.siteId, grant: share.grantId };
+const grantPage = { ...generationPage, site: grantQuery.site, grant: grantQuery.grant };
+
+test("grant audit requires all bindings and serializes one grant without action or cursor", () => {
+  const path = teamBookAuditPath(grantQuery);
+  assert.ok(path);
+  assert.ok(path.startsWith("/team-book-audit?"));
+  assert.deepEqual([...new URLSearchParams(path.split("?")[1])].sort(), [
+    ["device", share.id], ["generation", String(share.generation)], ["grant", share.grantId],
+    ["site", share.siteId], ["team", share.teamId],
+  ]);
+
+  for (const key of ["device", "team", "generation", "site"] as const) {
+    const missing = { ...grantQuery };
+    Reflect.deleteProperty(missing, key);
+    assert.equal(teamBookAuditPath(missing), null, key);
+  }
+  for (const patch of [
+    { grant: undefined }, { grant: null }, { grant: "" }, { grant: "not-an-operation-id" },
+    { grant: share.grantId + "&action=share" }, { device: null }, { team: null },
+    { generation: 0 }, { site: " " }, { action: "share" }, { action: "revoke" }, { cursor },
+  ]) {
+    assert.equal(teamBookAuditPath({ ...grantQuery, ...patch } as TeamBookAuditQuery), null);
+  }
+});
+
+test("grant audit requires an exact echo and isolates ordinary pages", () => {
+  const ordinaryQuery = { ...generationQuery, site: grantQuery.site };
+  for (const items of [[], [share], [revoke, share]]) {
+    const ordinary = { ...generationPage, site: ordinaryQuery.site, items, total: items.length };
+    const selectedPage = { ...ordinary, grant: grantQuery.grant };
+    assert.ok(validTeamBookAuditPage(selectedPage, grantQuery));
+    assert.ok(validTeamBookAuditPage(ordinary, ordinaryQuery));
+    assert.equal(validTeamBookAuditPage(ordinary, grantQuery), false);
+    assert.equal(validTeamBookAuditPage(selectedPage, ordinaryQuery), false);
+    assert.equal(validTeamBookAuditPage({ ...ordinary, grant: undefined }, ordinaryQuery), false);
+    for (const echo of [undefined, null, previousGenerationShare.grantId]) {
+      assert.equal(validTeamBookAuditPage({ ...selectedPage, grant: echo }, grantQuery), false);
+    }
+  }
+});
+
+test("grant audit rejects invalid pair shape, chronology, and row bindings", () => {
+  for (const items of [
+    [revoke], [share, revoke], [revoke, revoke], [share, share], [revoke, share, share],
+    [{ ...revoke, recordedAt: "2026-01-01T00:59:59.000Z", expiresAt: "2026-01-01T01:59:59.000Z" }, share],
+    [{ ...revoke, expiresAt: "2026-01-01T02:01:00.000Z" }, share],
+    ...[
+      { id: "other-device" }, { teamId: "other-team" }, { siteId: "other-site" },
+      { generation: 1 }, { grantId: previousGenerationShare.grantId },
+    ].map(binding => [{ ...revoke, ...binding }, share]),
+  ]) {
+    assert.equal(validTeamBookAuditPage({ ...grantPage, items, total: items.length }, grantQuery), false);
+  }
+  assert.equal(validTeamBookAuditPage({ ...grantPage, nextCursor: cursor }, grantQuery), false);
+});
+
 test("team book audit uses scoped GET and maps failures", async t => {
   const signal = new AbortController().signal;
   const request = { scopeRevision: page.scopeRevision, signal };

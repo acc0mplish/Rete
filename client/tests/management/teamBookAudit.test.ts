@@ -230,6 +230,27 @@ test("rejects a generation without an effective device before calling inventory"
   assert.deepEqual(result, unavailable);
 });
 
+test("ordinary audit reader rejects injected grant filters before calling inventory", async () => {
+  for (const grant of [item.grantId, undefined]) {
+    const selected = { ...generationFilters, site: item.siteId, action: null, grant };
+    const result = await view.readTeamBookAudit({
+      session, onAccessError: unexpected,
+      inventory: { listTeamBookAudit: async () => unexpected() },
+    }, selected, [null], new AbortController().signal);
+    assert.deepEqual(result, unavailable);
+  }
+});
+
+test("ordinary audit reader rejects pages carrying a grant echo", async () => {
+  const selected = { ...generationFilters, site: item.siteId, action: null };
+  const ordinary = { ...page, ...selected, items: [], total: 0 };
+  assert.deepEqual(await read(ordinary, [null], selected), { ok: true, data: ordinary });
+  for (const grant of [item.grantId, undefined]) {
+    const mixed = { ...ordinary, grant };
+    assert.deepEqual(await read(mixed, [null], selected), unavailable);
+  }
+});
+
 test("canceled reads discard success and report 401/403 only to the originating active session", async () => {
   const selected = { ...page, generation: item.generation };
   const replies: InventoryResult<TeamBookAuditPage>[] = [

@@ -1015,6 +1015,7 @@ export interface TeamBookAuditQuery {
   readonly cursor: string | null;
   readonly generation?: number;
   readonly site?: string;
+  readonly grant?: string;
 }
 
 export interface TeamBookAuditItem {

@@ -23,6 +23,17 @@ function validSite(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+function validGrantId(value: unknown): value is string {
+  return typeof value === "string" && value.length === 36 && GRANT_ID.test(value);
+}
+
+function validGrantFilter(query: TeamBookAuditQuery): boolean {
+  return !Object.hasOwn(query, "grant") ||
+    (validGrantId(query.grant) && validId(query.device) && validId(query.team) &&
+      Object.hasOwn(query, "generation") && Object.hasOwn(query, "site") &&
+      validSite(query.site) && query.action === null && query.cursor === null);
+}
+
 export function validTeamBookAuditCursor(value: unknown): value is string {
   return typeof value === "string" && value.length <= 512 && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value);
 }
@@ -30,9 +41,12 @@ export function validTeamBookAuditCursor(value: unknown): value is string {
 export function teamBookAuditPath(query: TeamBookAuditQuery): string | null {
   const hasGeneration = query != null && Object.hasOwn(query, "generation");
   const hasSite = query != null && Object.hasOwn(query, "site");
-  const fields = hasGeneration ? GENERATION_QUERY_FIELDS : QUERY_FIELDS;
-  if (!exactRecord(query, hasSite ? [...fields, "site"] : fields) ||
-      !validGenerationFilter(query)) return null;
+  const hasGrant = query != null && Object.hasOwn(query, "grant");
+  const fields: string[] = [...(hasGeneration ? GENERATION_QUERY_FIELDS : QUERY_FIELDS)];
+  if (hasSite) fields.push("site");
+  if (hasGrant) fields.push("grant");
+  if (!exactRecord(query, fields) || !validGenerationFilter(query) ||
+      !validGrantFilter(query)) return null;
   const { device, team, action, cursor, site } = query;
   if ((device !== null && !validId(device)) || (team !== null && !validId(team)) ||
       (action !== null && action !== "share" && action !== "revoke") ||
@@ -48,6 +62,7 @@ export function teamBookAuditPath(query: TeamBookAuditQuery): string | null {
     if (!validSite(site)) return null;
     params.set("site", site);
   }
+  if (hasGrant && validGrantId(query.grant)) params.set("grant", query.grant);
   return params.size ? "/team-book-audit?" + params : "/team-book-audit";
 }
 
@@ -83,23 +98,30 @@ function validPageSize(total: number, size: number, next: unknown, cursor: strin
 export function validTeamBookAuditPage(value: unknown, query: TeamBookAuditQuery): value is TeamBookAuditPage {
   const hasGeneration = Object.hasOwn(query, "generation");
   const hasSite = Object.hasOwn(query, "site");
-  const fields = hasGeneration ? GENERATION_PAGE_FIELDS : PAGE_FIELDS;
-  if (!validGenerationFilter(query) ||
-      !exactRecord(value, hasSite ? [...fields, "site"] : fields)) return false;
+  const hasGrant = Object.hasOwn(query, "grant");
+  const fields = [...(hasGeneration ? GENERATION_PAGE_FIELDS : PAGE_FIELDS)];
+  if (hasSite) fields.push("site");
+  if (hasGrant) fields.push("grant");
+  if (!validGenerationFilter(query) || !validGrantFilter(query) ||
+      !exactRecord(value, fields)) return false;
   const selectedGeneration = hasGeneration ? query.generation : undefined;
   const selectedSite = hasSite ? query.site : undefined;
   if (hasGeneration && value.generation !== selectedGeneration) return false;
   if (hasSite && (!validSite(selectedSite) || value.site !== selectedSite)) return false;
+  if (hasGrant && value.grant !== query.grant) return false;
   const { scopeRevision, device, team, action, total, items, nextCursor } = value;
   if (typeof scopeRevision !== "string" || !scopeRevision || scopeRevision.trim() !== scopeRevision ||
       device !== query.device || team !== query.team || action !== query.action ||
       !validCount(total) || !Array.isArray(items) || !validPageSize(total, items.length, nextCursor, query.cursor)) {
     return false;
   }
+  if (hasGrant && (total > 2 || nextCursor !== null ||
+      (total === 1 && items[0]?.action !== "share"))) return false;
 
   const grants = new Map<string, TeamBookAuditItem>();
   for (const item of items) {
-    if (!validItem(item, query, selectedGeneration, selectedSite)) return false;
+    if (!validItem(item, query, selectedGeneration, selectedSite) ||
+        (hasGrant && item.grantId !== query.grant)) return false;
     const newer = grants.get(item.grantId);
     if (newer && (newer.action !== "revoke" || item.action !== "share" || newer.recordedAt < item.recordedAt ||
         newer.id !== item.id || newer.teamId !== item.teamId || newer.siteId !== item.siteId ||

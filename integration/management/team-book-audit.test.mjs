@@ -79,13 +79,84 @@ function event(grant, action, offset, actor = 'self') {
   return { ...grant, action, recordedAt: iso(offset), actor }
 }
 
-function page(f, items, { device = null, team = null, action = null, generation = undefined } = {}, actor = admin) {
+function page(f, items, { device = null, team = null, action = null, generation, site, grant } = {}, actor = admin) {
   return {
     scopeRevision: f.me(actor).scopeRevision, device, team, action,
     ...(generation === undefined ? {} : { generation: Number(generation) }),
+    ...(site === undefined ? {} : { site }),
+    ...(grant === undefined ? {} : { grant }),
     total: items.length, items, nextCursor: null,
   }
 }
+
+function grantQuery({ id, teamId, siteId, generation, grantId }) {
+  return { device: id, team: teamId, site: siteId, generation: String(generation), grant: grantId }
+}
+
+test('selects one share and its direct revoke across repeated shares and device generations', t => {
+  const f = fixture(t)
+  const first = f.share()
+  f.time(1)
+  f.revoke(first.grantId, otherAdmin)
+  f.time(2)
+  const second = f.share()
+  f.time(3)
+  f.revoke(second.grantId)
+  const replacement = { ...devices[0], generation: 3, fingerprint: '2'.repeat(64) }
+  f.open({ assets: [replacement, devices[1]] })
+  f.time(4)
+  const current = f.share()
+
+  const selected = grantQuery(first)
+  assert.deepEqual(f.query(selected, otherAdmin), page(f, [
+    event(first, 'revoke', 1), event(first, 'share', 0, 'admin'),
+  ], selected, otherAdmin))
+  const repeated = grantQuery(second)
+  assert.deepEqual(f.query(repeated), page(f, [event(second, 'revoke', 3), event(second, 'share', 2)], repeated))
+  const shareOnly = grantQuery(current)
+  assert.deepEqual(f.query(shareOnly), page(f, [event(current, 'share', 4)], shareOnly))
+  for (const change of [
+    { device: 'pc-east' }, { team: 'Beta' }, { site: 'east' },
+    { generation: shareOnly.generation }, { grant: '00000000-0000-4000-8000-000000000000' },
+  ]) {
+    const mismatched = { ...selected, ...change }
+    assert.deepEqual(f.query(mismatched), page(f, [], mismatched))
+  }
+  const { device, team, generation, site } = selected
+  const ordinary = { device, team, generation, site }
+  assert.deepEqual(f.query(ordinary), page(f, [
+    event(second, 'revoke', 3), event(second, 'share', 2),
+    event(first, 'revoke', 1, 'admin'), event(first, 'share', 0),
+  ], ordinary))
+  assert.deepEqual(f.access(), [
+    [otherAdmin, 2], [admin, 2], [admin, 1], [admin, 0], [admin, 0], [admin, 0], [admin, 0], [admin, 0], [admin, 4],
+  ].map(([actor, count]) => ({
+    organization_id: 'org', actor_hash: actorHash(actor), recorded_at: iso(4), returned_count: count,
+  })))
+})
+
+test('grant lookup requires administrator access and exactly one complete binding', t => {
+  const f = fixture(t)
+  const selected = grantQuery(f.share())
+  assert.throws(() => f.query(selected, viewer), { status: 403, code: 'forbidden' })
+  for (const key of ['device', 'team', 'generation', 'site']) {
+    const missing = new URLSearchParams(selected)
+    missing.delete(key)
+    assert.throws(() => f.query(missing), { status: 400, code: 'invalid-query' }, key)
+  }
+  for (const extra of [
+    'action=share', 'cursor=bad', 'grant=', 'grant=bad', 'device=pc-west',
+    'team=Alpha', 'generation=1', 'site=west',
+  ]) {
+    const query = new URLSearchParams(selected)
+    for (const [key, value] of new URLSearchParams(extra)) query.append(key, value)
+    assert.throws(() => f.query(query), { status: 400, code: 'invalid-query' }, extra)
+  }
+  for (const grant of ['', 'bad']) {
+    assert.throws(() => f.query({ ...selected, grant }), { status: 400, code: 'invalid-query' }, grant)
+  }
+  assert.deepEqual(f.access(), [])
+})
 
 test('returns exact historical fields, exact intersecting filters, and principal-relative actors', t => {
   const f = fixture(t)
@@ -178,6 +249,8 @@ test('history persists across restart and catalog loss, with current organizatio
   assert.deepEqual(f.query(filters), page(f, westHistory, filters))
   const past = { ...filters, generation: '1' }
   assert.deepEqual(f.query(past), page(f, westHistory, past))
+  const selected = grantQuery(west)
+  assert.deepEqual(f.query(selected), page(f, [event(west, 'share', 0)], selected))
   const hiddenSite = { device: east.id, generation: '2' }
   assert.deepEqual(f.query(hiddenSite), page(f, [], hiddenSite))
 
@@ -293,21 +366,25 @@ test('continuation pages keep the original cursor issue time', t => {
   assert.deepEqual(f.access().map(row => row.returned_count), [20, 20, 1])
 })
 
-test('access audit failure rolls back trigger writes and a retry records exactly one access', t => {
+test('access audit failure rolls back trigger writes and records one access per successful retry', t => {
   const f = fixture(t)
   const grant = f.share()
   const filters = { action: 'share' }
+  const selected = grantQuery(grant)
   f.inspect.exec(`
     CREATE TABLE fixture_probe (attempt INTEGER NOT NULL);
     CREATE TRIGGER fixture_access_failure BEFORE INSERT ON team_book_audit_access
     BEGIN INSERT INTO fixture_probe VALUES (1); SELECT RAISE(IGNORE); END;
   `)
   assert.throws(() => f.query(filters), unavailable)
+  assert.throws(() => f.query(selected), unavailable)
   assert.deepEqual(f.access(), [])
   assert.deepEqual(f.inspect.prepare('SELECT attempt FROM fixture_probe').all(), [])
   f.inspect.exec('DROP TRIGGER fixture_access_failure')
   assert.deepEqual(f.query(filters), page(f, [event(grant, 'share', 0)], filters))
-  assert.equal(f.access().length, 1)
+  assert.deepEqual(f.access().map(row => row.returned_count), [1])
+  assert.deepEqual(f.query(selected), page(f, [event(grant, 'share', 0)], selected))
+  assert.deepEqual(f.access().map(row => row.returned_count), [1, 1])
 })
 
 const accessFaults = [

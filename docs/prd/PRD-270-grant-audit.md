@@ -1,0 +1,9 @@
+# PRD-270 공유 건별 직접 회수 대조 (#63 #55 #64)
+조직 관리자는 팀 주소록 변경 이력에서 선택한 한 건의 공유와 직접 회수를 한 화면에서 대조한다. 여러 번 공유하거나 기기가 이동해도 다른 건의 회수 시각을 섞지 않는다. 회수 기록 부재로 유효 권한을 추정하지 않는다. 관리자 읽기 전용, 실제 권한·개인 주소록·데이터 저장 정책 불변.
+- W1 integration/management/registry/team-book-audit.mjs만. 기존 GET /team-book-audit에서 선택 grant=<isOperationId> 사용 시 device, team, generation, site 모두 필수, action·cursor 금지. 중복·잘못된 조합 400. 기존 관리자·조직·허용 사업장과 모든 필터 교집합, SQL 바인딩. 요청 시에만 최상위 grant echo. 0개 또는 공유 1개 또는 회수→공유 2개(기존 최신순), 기존 validateGrant 및 감사 트랜잭션 유지. 타 조건 불일치는 0개. 일반 페이지 불변.
+- W2 client/src/components/management/contracts.ts TeamBookAuditQuery.grant?:string 및 client/management/teamBookAudit.ts만. W1 제약을 엄격히 검증·직렬화. 명시적 undefined, 누락·비요청·불일치 echo, 행 grantId 불일치, 1개 회수만 또는 2개 순서·시각·결속 오류, 3개 이상, 커서 거부. 0개 허용. 기존 응답 보존.
+- W3 client/src/components/management/TeamBookAudit.tsx 및 새 GrantAuditPair.tsx만. 조직·기기 상세의 AuditList 행에 선택적으로 KLIC org-button data-testid=team-audit-pair-toggle '공유·회수 대조' 및 접기. 퇴역 공유 행 변경 금지. 펼칠 때만 선택한 행의 5개 식별값, action:null,cursor:null로 listTeamBookAudit, useLoad 등 기존 취소·접근 오류 정책 사용. validTeamBookAuditPage 재사용과 세션 revision, 허용 사업장, 원래 선택 행의 모든 필드 일치 추가 검증. 0건/불일치/실패는 과거 결과 숨김과 재조회 안내. 정상은 data-testid=team-audit-pair에 KST 공유·회수 시각, 각 기록 주체 본인/다른 관리자 표시. 회수 없음은 '직접 회수 기록 없음', 현재 효력 판단 불가·만료나 배정 변경 등 별개임을 명시. 목록 편집·새로고침·접기·대상 변경 시 결과 폐기. 기존 readTeamBookAudit의 일반 조회에 grant 주입·응답 혼입도 차단. 개인정보·원문 에러 노출 금지.
+- W4 integration/management/team-book-audit.test.mjs만. 반복 공유·회수, 공유만, 틀린 결속 0, 403, 잘못된 조합, 감사 수와 감사 실패, 기존 동작 검증.
+- W5 client/management/teamBookAudit.test.ts 및 client/tests/management/teamBookAudit.test.ts만. W2 경계, 응답 변조·일반 응답 격리, W3 일반 reader의 혼입 차단 검증. 클릭은 메인.
+- W6 integration/management/README.md만. 조건, 감사 및 회수 부재 해석 한계와 수동 재조회 기록.
+- 메인 합성 320px OIDC에서 동일 기기 이전 세대 회수와 새 세대 공유를 구분하고 조회자 차단·감사와 조건 격리 확인. 위임·복구함 별도.

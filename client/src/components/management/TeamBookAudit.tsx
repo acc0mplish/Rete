@@ -1,13 +1,15 @@
 import { useCallback, useId, useState } from "react";
+import type { ReactNode } from "react";
 import type {
   Inventory, InventoryError, InventoryResult, ManagementSession, TeamBookAuditPage, TeamBookAuditQuery,
 } from "./contracts.ts";
 import { useLoad } from "./useLoad.ts";
+import { AuditTime, GrantAuditPair } from "./GrantAuditPair.tsx";
 import { auditGenerationLabel } from "./auditGenerationLabel.ts";
 import "./onboarding.css";
 import "./teamBookAudit.css";
 
-type Filters = Omit<TeamBookAuditQuery, "cursor">;
+type Filters = Omit<TeamBookAuditQuery, "cursor" | "grant">;
 type Draft = Omit<Filters, "generation" | "site"> & { generationText: string; site: string };
 type AuditItem = TeamBookAuditPage["items"][number];
 const EMPTY_FILTERS: Filters = { device: null, team: null, action: null };
@@ -18,10 +20,6 @@ const GENERATION_PATTERN = /^[1-9][0-9]*$/;
 const CURSOR_PATTERN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 const ACTIONS = { share: "공유", revoke: "회수" } as const;
-const KST = new Intl.DateTimeFormat("ko-KR", {
-  timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit",
-  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-});
 
 interface Props {
   readonly inventory: Pick<Inventory, "listTeamBookAudit">;
@@ -36,6 +34,7 @@ export async function readTeamBookAudit(
   cursors: readonly (string | null)[],
   signal: AbortSignal,
 ): Promise<InventoryResult<TeamBookAuditPage>> {
+  if (Object.hasOwn(filters, "grant")) return UNAVAILABLE;
   const device = fixedDevice?.id ?? filters.device;
   const generation = filters.generation;
   const hasGeneration = Object.hasOwn(filters, "generation");
@@ -59,6 +58,7 @@ export async function readTeamBookAudit(
   if (!result || signal.aborted) return UNAVAILABLE;
 
   const page = result.data;
+  if (Object.hasOwn(page, "grant")) return UNAVAILABLE;
   const remaining = page.total - (cursors.length - 1) * PAGE_SIZE;
   if (page.scopeRevision !== session.scopeRevision || page.device !== device ||
       page.team !== filters.team || page.action !== filters.action ||
@@ -84,13 +84,10 @@ export async function readTeamBookAudit(
   return result;
 }
 
-function AuditTime({ value }: { readonly value: string }) {
-  return <time dateTime={value}>{KST.format(new Date(value))} KST</time>;
-}
-
-export function TeamBookAuditRow({ item, currentGeneration }: {
+export function TeamBookAuditRow({ item, currentGeneration, children }: {
   readonly item: AuditItem;
   readonly currentGeneration?: number;
+  readonly children?: ReactNode;
 }) {
   return <li className="onboarding-row" data-testid="team-audit-row">
     <strong>{ACTIONS[item.action]}</strong>
@@ -102,6 +99,7 @@ export function TeamBookAuditRow({ item, currentGeneration }: {
     <span>공유 ID <bdi className="org-mono">{item.grantId}</bdi></span>
     <span>기록 주체 {item.actor === "self" ? "본인" : "다른 관리자"}</span>
     <span>공유 당시 예정 만료 <AuditTime value={item.expiresAt} /></span>
+    {children}
   </li>;
 }
 
@@ -109,6 +107,7 @@ function AuditList({ inventory, session, onAccessError, fixedDevice }: Props) {
   const [draft, setDraft] = useState<Draft>({ ...EMPTY_FILTERS, generationText: "", site: "" });
   const generationErrorId = useId();
   const [editing, setEditing] = useState(false);
+  const [selectedPair, setSelectedPair] = useState<AuditItem | null>(null);
   const [{ filters, cursors, version }, setRequest] = useState({
     filters: EMPTY_FILTERS, cursors: [null] as readonly (string | null)[], version: 0,
   });
@@ -130,11 +129,13 @@ function AuditList({ inventory, session, onAccessError, fixedDevice }: Props) {
   }
 
   function edit(changes: Partial<Draft>) {
+    setSelectedPair(null);
     setDraft(current => ({ ...current, ...changes }));
     setEditing(true);
   }
 
   function apply(next: Filters) {
+    setSelectedPair(null);
     const { device, team, action, generation, site } = next;
     setDraft({ device, team, action, generationText: generation === undefined ? "" : String(generation), site: site ?? "" });
     setEditing(false);
@@ -143,6 +144,7 @@ function AuditList({ inventory, session, onAccessError, fixedDevice }: Props) {
 
   function navigate(back: boolean) {
     if (!page || (back ? cursors.length === 1 : page.nextCursor === null)) return;
+    setSelectedPair(null);
     setRequest({ filters, cursors: back ? cursors.slice(0, -1) : [...cursors, page.nextCursor], version: version + 1 });
   }
 
@@ -218,7 +220,10 @@ function AuditList({ inventory, session, onAccessError, fixedDevice }: Props) {
       : `전체 ${page.total}건 · ${cursors.length}페이지`}</p>}
     {page && page.items.length > 0 && <ul className="onboarding-rows">
       {page.items.map(item => <TeamBookAuditRow key={`${item.grantId}:${item.action}`} item={item}
-        currentGeneration={fixedDevice?.generation} />)}
+        currentGeneration={fixedDevice?.generation}>
+        <GrantAuditPair item={item} inventory={inventory} session={session} onAccessError={onAccessError}
+          open={selectedPair === item} onToggle={() => setSelectedPair(current => current === item ? null : item)} />
+      </TeamBookAuditRow>)}
     </ul>}
     <nav className="onboarding-actions" aria-label="팀 주소록 공유 이력 페이지">
       <button className="org-button" type="button" data-testid="team-audit-prev" onClick={() => navigate(true)}
