@@ -865,9 +865,10 @@ test('onboarding HTTPS route authorizes before forwarding validated filters', as
   const { config, browserPort } = await serverFixture(t);
   const ca = await readFile(config.tls.deviceCa);
   const page = { scopeRevision: 'revision', total: 0, items: [], nextCursor: null };
+  const exceptionPage = { ...page, exceptionCounts: { none: 0, blocked: 0, ready: 0, scheduled: 0, mine: 0 } };
   const onboarding = t.mock.fn((_member, params) => {
     if (params.get('cursor') === 'expired') throw Object.assign(new Error(), { status: 400, code: 'cursor-expired' });
-    return page;
+    return params.has('exception') ? exceptionPage : page;
   });
   const server = await startServer(config, {
     createAuth: () => ({
@@ -891,6 +892,10 @@ test('onboarding HTTPS route authorizes before forwarding validated filters', as
   }, body);
   const invalidAge = '?stage=awaiting&collection=all&age=';
   const invalidReview = '?stage=planned&collection=all&review=';
+  const invalidException = '?stage=planned&collection=all&exception=';
+  expectError(await read(invalidException, 'anonymous'), 401, 'unauthenticated');
+  expectError(await read(invalidException, 'viewer'), 403, 'forbidden');
+  expectError(await read(invalidException, 'admin', 'stale'), 403, 'forbidden');
   expectError(await read(invalidReview, 'anonymous'), 401, 'unauthenticated');
   expectError(await read(invalidReview, 'viewer'), 403, 'forbidden');
   expectError(await read(invalidReview, 'admin', 'stale'), 403, 'forbidden');
@@ -915,6 +920,11 @@ test('onboarding HTTPS route authorizes before forwarding validated filters', as
     '?stage=planned&review=all', '?collection=all&review=all',
     '?stage=awaiting&collection=all&review=all', '?stage=suspended&collection=all&review=all',
     '?stage=planned&collection=unknown&review=all', '?stage=planned&collection=all&review=all&age=all',
+    invalidException, '?stage=planned&collection=all&exception=All',
+    '?stage=planned&collection=all&exception=all&%65xception=mine',
+    '?stage=planned&exception=all', '?collection=all&exception=all',
+    '?stage=awaiting&collection=all&exception=all', '?stage=suspended&collection=all&exception=all',
+    '?stage=planned&collection=all&age=all&exception=all',
     '?retiredFrom=2024-02-29', '?stage=planned&retiredTo=2024-03-01',
   ]) {
     expectError(await read(query), 400, 'invalid-query');
@@ -956,6 +966,17 @@ test('onboarding HTTPS route authorizes before forwarding validated filters', as
     assert.deepEqual(JSON.parse(response.body), page);
     assert.deepEqual(Object.fromEntries(onboarding.mock.calls.at(-1).arguments[1]), query);
   }
+  for (const exception of ['all', 'none', 'blocked', 'ready', 'scheduled', 'mine']) {
+    const query = { stage: 'planned', collection: 'unflagged', review: 'pending',
+      q: 'Pc_1', site: '서울 + &', cursor: 'opaque+/=', exception };
+    const response = await read('?' + new URLSearchParams(query));
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(response.body), exceptionPage);
+    const [member, params] = onboarding.mock.calls.at(-1).arguments;
+    assert.deepEqual(member, { role: 'admin' });
+    assert.deepEqual(Object.fromEntries(params), query);
+  }
+  expectError(await read('?stage=planned&collection=all&exception=mine&cursor=expired'), 400, 'cursor-expired');
   expectError(await read('?stage=planned&collection=all&review=all&cursor=expired'), 400, 'cursor-expired');
   expectError(await read('?cursor=expired'), 400, 'cursor-expired');
 });
@@ -987,7 +1008,8 @@ test('onboarding HTTPS keeps counts across 41 rows and expires cursors from thei
     });
     assert.equal(response.status, 200);
     const session = JSON.parse(response.body);
-    for (const key of ['enrollmentReviewSupported', 'onboardingReviewSupported']) {
+    for (const key of ['enrollmentReviewSupported', 'onboardingReviewSupported',
+      'enrollmentExceptionSupported', 'onboardingExceptionSupported']) {
       assert.equal(Object.hasOwn(session, key), cookie === 'operator');
       if (cookie === 'operator') assert.equal(session[key], true);
     }

@@ -373,7 +373,7 @@ export function createRegistry(config) {
     const readOnboarding = createOnboardingReader(plannedAssets, outages, devices, allowed =>
       unreported.all().filter(saved => inScope(saved, allowed)), ids =>
       new Map(latestEnrollmentEvents.all(JSON.stringify(ids)).map(event => [event.id, event])),
-      readEnrollmentReviews)
+      readEnrollmentReviews, enrollmentExceptions)
     const serviceRows = db.prepare(`${bound}
       AND a.site = ? AND a."group" IS NOT NULL AND (? IS NULL OR i.id = ?)
       ORDER BY i.id COLLATE BINARY
@@ -443,7 +443,9 @@ export function createRegistry(config) {
             enrollmentAuditSupported: true, reportWatchAuditSupported: true,
             bulkPreflightSupported: true, batchWatchSupported: true,
           }),
-          ...(enrollmentExceptionSupported ? { enrollmentExceptionSupported: true } : {}),
+          ...(enrollmentExceptionSupported ? {
+            enrollmentExceptionSupported: true, onboardingExceptionSupported: true,
+          } : {}),
           ...(admin && enrollmentBindings.size > 0 ? {
             enrollmentReviewSupported: true, enrollmentProofSupported: true, onboardingReviewSupported: true,
           } : {}),
@@ -466,7 +468,8 @@ export function createRegistry(config) {
         return transaction(db, () => readRetired(scope(member), params), 'BEGIN')
       },
       onboarding(member, params) {
-        return transaction(db, () => readOnboarding(scope(member), params), 'BEGIN')
+        return transaction(db, () => readOnboarding(scope(member), params),
+          params.has('exception') ? 'BEGIN IMMEDIATE' : 'BEGIN')
       },
       groupHealth(member, params) {
         return transaction(db, () =>

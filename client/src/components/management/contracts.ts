@@ -102,6 +102,7 @@ export interface ManagementSession {
   readonly enrollmentCodeSupported?: true;
   readonly enrollmentAuditSupported?: true;
   readonly enrollmentExceptionSupported?: true;
+  readonly onboardingExceptionSupported?: true;
   readonly organization: Option;
   readonly principal: Option & { readonly role: string };
   readonly permissions: { readonly clients: boolean; readonly organization: boolean };
@@ -248,6 +249,8 @@ export interface EnrollmentException extends EnrollmentExceptionCommand {
 export type OnboardingCollection = "all" | "outage" | "unflagged";
 export type OnboardingAge = "all" | "day" | "unknown";
 export type OnboardingReview = "all" | "missing" | "pending" | "approved" | "revoked";
+export type OnboardingException = "all" | "none" | "blocked" | "ready" | "scheduled" | "mine";
+export type OnboardingExceptionCounts = Readonly<Record<Exclude<OnboardingException, "all">, number>>;
 export type OnboardingCounts = Readonly<Record<
   OnboardingStage, Readonly<Record<Exclude<OnboardingCollection, "all">, number>>
 >>;
@@ -260,6 +263,7 @@ export interface OnboardingQuery {
   readonly collection?: OnboardingCollection;
   readonly age?: OnboardingAge;
   readonly review?: OnboardingReview;
+  readonly exception?: OnboardingException;
 }
 
 export interface OnboardingItem {
@@ -270,6 +274,12 @@ export interface OnboardingItem {
   readonly stage: OnboardingStage;
   readonly collectionOutage: boolean;
   readonly reviewState?: Exclude<OnboardingReview, "all">;
+  readonly exception?: null | {
+    readonly reason: NonNullable<EnrollmentExceptionCommand["reason"]>;
+    readonly retry: NonNullable<EnrollmentExceptionCommand["retry"]>;
+    readonly ownerId: string;
+    readonly mine: boolean;
+  };
   readonly since?: null | {
     readonly kind: "registered" | "moved" | "replaced" | "reactivated";
     readonly recordedAt: string;
@@ -282,6 +292,7 @@ export interface OnboardingPage {
   readonly items: readonly OnboardingItem[];
   readonly nextCursor: string | null;
   readonly counts?: OnboardingCounts;
+  readonly exceptionCounts?: OnboardingExceptionCounts;
   readonly asOf?: string;
 }
 

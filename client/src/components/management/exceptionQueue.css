@@ -1,0 +1,25 @@
+.rm-exception-queue {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.rm-exception-queue p,
+.rm-exception-queue dl,
+.rm-exception-queue dd {
+  margin: 0;
+}
+
+dl.rm-exception-queue > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--klic-component-field-spacing-internal);
+  align-items: baseline;
+  min-inline-size: 0;
+}
+
+.rm-exception-queue dd {
+  overflow-wrap: anywhere;
+}

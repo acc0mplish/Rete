@@ -123,6 +123,7 @@ const ONBOARDING_STAGES = new Set(['planned', 'awaiting', 'suspended']);
 const ONBOARDING_COLLECTIONS = new Set(['all', 'outage', 'unflagged']);
 const ONBOARDING_AGES = new Set(['all', 'day', 'unknown']);
 const ONBOARDING_REVIEWS = new Set(['all', 'missing', 'pending', 'approved', 'revoked']);
+const ONBOARDING_EXCEPTIONS = new Set(['all', 'none', 'blocked', 'ready', 'scheduled', 'mine']);
 
 function validOnboardingQuery(params) {
   const seen = new Set();
@@ -133,11 +134,14 @@ function validOnboardingQuery(params) {
       : key === 'collection' ? !ONBOARDING_COLLECTIONS.has(value)
       : key === 'age' ? !ONBOARDING_AGES.has(value)
       : key === 'review' ? !ONBOARDING_REVIEWS.has(value)
+      : key === 'exception' ? !ONBOARDING_EXCEPTIONS.has(value)
       : key !== 'site' && key !== 'cursor') return false;
     seen.add(key);
   }
   const stage = params.get('stage');
-  if (seen.has('review')) return stage === 'planned' && seen.has('collection') && !seen.has('age');
+  if (seen.has('review') || seen.has('exception')) {
+    return stage === 'planned' && seen.has('collection') && !seen.has('age');
+  }
   return !seen.has('age') || (stage === 'awaiting' && seen.has('collection'));
 }
 

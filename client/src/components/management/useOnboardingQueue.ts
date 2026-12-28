@@ -4,7 +4,7 @@ import type {
   EnrollmentException, EnrollmentExceptionCommand, EnrollmentExceptionResult,
   EnrollmentProof, EnrollmentProofCommand, EnrollmentProofResult,
   EnrollmentReview, EnrollmentReviewCommand, EnrollmentReviewResult, Inventory, InventoryError,
-  InventoryResult, ManagementSession, OnboardingItem, OnboardingPage, OnboardingQuery,
+  InventoryResult, ManagementSession, OnboardingException, OnboardingItem, OnboardingPage, OnboardingQuery,
 } from "./contracts.ts";
 import { useLoad } from "./useLoad.ts";
 
@@ -13,8 +13,8 @@ export type OnboardingReader = Pick<Inventory,
   "enrollmentException">;
 
 const ONBOARDING_PAGE_SIZE = 20;
-type OnboardingFilters = Required<Omit<OnboardingQuery, "cursor" | "age" | "review">> &
-  Pick<OnboardingQuery, "age" | "review">;
+type OnboardingFilters = Required<Pick<OnboardingQuery, "q" | "site" | "stage" | "collection">> &
+  Pick<OnboardingQuery, "age" | "review" | "exception">;
 const EMPTY_FILTERS: OnboardingFilters = { q: "", site: null, stage: null, collection: "all" };
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
@@ -22,6 +22,7 @@ export function scopeOnboardingPage(
   page: OnboardingPage,
   session: ManagementSession,
   cursors: readonly (string | null)[] = [null],
+  exception?: OnboardingException,
 ): InventoryResult<OnboardingPage> {
   const remaining = page.total - (cursors.length - 1) * ONBOARDING_PAGE_SIZE;
   if (!Number.isSafeInteger(page.total) || cursors.length < 1 || remaining < 0 ||
@@ -33,6 +34,13 @@ export function scopeOnboardingPage(
 
   const allowed = new Set(session.scope.sites.map(site => site.id));
   if (page.scopeRevision !== session.scopeRevision || page.items.some(row => !allowed.has(row.siteId))) {
+    return UNAVAILABLE;
+  }
+  if (exception === undefined) {
+    if (page.exceptionCounts !== undefined || page.items.some(row => row.exception !== undefined)) return UNAVAILABLE;
+  } else if (!supportsOnboardingException(session) || !page.exceptionCounts || page.items.some(row =>
+    row.exception === undefined || (row.exception !== null &&
+      row.exception.mine !== (row.exception.ownerId === session.principal.id)))) {
     return UNAVAILABLE;
   }
   return { ok: true, data: page };
@@ -59,7 +67,7 @@ export function useOnboardingQueue(
     if (result && !result.ok && (result.error.status === 401 || result.error.status === 403)) {
       onAccessError(result.error);
     }
-    return result?.ok ? scopeOnboardingPage(result.data, session, cursors) : result ?? UNAVAILABLE;
+    return result?.ok ? scopeOnboardingPage(result.data, session, cursors, filters.exception) : result ?? UNAVAILABLE;
   }, [inventory, session, filters, cursor, cursors, onAccessError]);
 
   const state = useLoad(String(version), read);
@@ -94,6 +102,11 @@ function supportsEnrollmentReview(inventory: OnboardingReader, session: Manageme
 
 export function supportsOnboardingReview(inventory: OnboardingReader, session: ManagementSession) {
   return supportsEnrollmentReview(inventory, session) && session.onboardingReviewSupported === true;
+}
+
+export function supportsOnboardingException(session: ManagementSession) {
+  return session.enrollmentExceptionSupported === true && session.onboardingExceptionSupported === true &&
+    session.principal.role === "admin" && session.permissions.organization;
 }
 
 export function canReviewEnrollment(inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem) {

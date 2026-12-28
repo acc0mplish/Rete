@@ -1,5 +1,6 @@
 import type { OnboardingCounts, OnboardingItem, OnboardingPage, OnboardingQuery, OnboardingStage } from "../src/components/management/contracts.ts";
 import { exactRecord, validTimestamp } from "./groupHealth.ts";
+import { validOnboardingExceptionQuery, validOnboardingExceptions } from "./onboardingExceptions.ts";
 
 const PAGE_SIZE = 20;
 const MAX_CURSOR_LENGTH = 512;
@@ -17,13 +18,15 @@ const SINCE_FIELDS = ["kind", "recordedAt"];
 const EVENT_KINDS = new Set(["registered", "moved", "replaced", "reactivated"]);
 const DAY_MS = 86_400_000;
 
-export function onboardingPath({ q, site, stage, cursor, collection, age, review }: OnboardingQuery): string | null {
+export function onboardingPath(query: OnboardingQuery): string | null {
+  const { q, site, stage, cursor, collection, age, review, exception } = query;
   const validCollection = collection === "all" || collection === "outage" || collection === "unflagged";
   if (age !== undefined && (stage !== "awaiting" ||
       !validCollection ||
       (age !== "all" && age !== "day" && age !== "unknown"))) return null;
   if (review !== undefined && (stage !== "planned" || !validCollection || age !== undefined ||
       (review !== "all" && !REVIEW_STATES.has(review)))) return null;
+  if (!validOnboardingExceptionQuery(query)) return null;
   const params = new URLSearchParams();
   if (q !== "") params.set("q", q);
   if (site !== null) params.set("site", site);
@@ -32,6 +35,7 @@ export function onboardingPath({ q, site, stage, cursor, collection, age, review
   if (collection !== undefined) params.set("collection", collection);
   if (age !== undefined) params.set("age", age);
   if (review !== undefined) params.set("review", review);
+  if (exception !== undefined) params.set("exception", exception);
   return params.size ? "/onboarding?" + params : "/onboarding";
 }
 
@@ -43,36 +47,43 @@ function validGeneration(value: number | null): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 
-function validCounts(counts: OnboardingCounts | undefined, query: OnboardingQuery, total: number): boolean {
-  if (!exactRecord(counts, [...STAGES])) return false;
+function selectedCount(counts: OnboardingCounts | undefined, query: OnboardingQuery): number | null {
+  if (!exactRecord(counts, [...STAGES])) return null;
   let overall = 0;
   let selected = 0;
   for (const stage of STAGES) {
     const bucket = counts[stage];
     if (!exactRecord(bucket, ["outage", "unflagged"]) ||
         !Number.isSafeInteger(bucket.outage) || bucket.outage < 0 ||
-        !Number.isSafeInteger(bucket.unflagged) || bucket.unflagged < 0) return false;
+        !Number.isSafeInteger(bucket.unflagged) || bucket.unflagged < 0) return null;
     overall += bucket.outage + bucket.unflagged;
     if (query.stage === null || query.stage === stage) {
       if (query.collection !== "unflagged") selected += bucket.outage;
       if (query.collection !== "outage") selected += bucket.unflagged;
     }
   }
-  const narrowsCounts = query.age === "day" || query.age === "unknown" ||
-    (query.review !== undefined && query.review !== "all");
-  return Number.isSafeInteger(overall) && (narrowsCounts ? total <= selected : total === selected);
+  return Number.isSafeInteger(overall) ? selected : null;
 }
 
 export function validOnboardingPage(data: OnboardingPage, query: OnboardingQuery): boolean {
   const includesAge = query.age !== undefined;
   const includesReview = query.review !== undefined;
   const includesCounts = query.collection !== undefined;
-  const fields = includesAge ? AGE_PAGE_FIELDS : includesCounts ? COUNT_PAGE_FIELDS : PAGE_FIELDS;
-  const rowFields = includesAge ? AGE_ROW_FIELDS : includesReview ? REVIEW_ROW_FIELDS : ROW_FIELDS;
+  const exception = query.exception;
+  if (!validOnboardingExceptionQuery(query)) return false;
+  const baseFields = includesAge ? AGE_PAGE_FIELDS : includesCounts ? COUNT_PAGE_FIELDS : PAGE_FIELDS;
+  const baseRowFields = includesAge ? AGE_ROW_FIELDS : includesReview ? REVIEW_ROW_FIELDS : ROW_FIELDS;
+  const fields = exception === undefined ? baseFields : [...baseFields, "exceptionCounts"];
+  const rowFields = exception === undefined ? baseRowFields : [...baseRowFields, "exception"];
   if (!exactRecord(data, fields) || !nonempty(data.scopeRevision) ||
       !Number.isSafeInteger(data.total) || !Array.isArray(data.items) ||
       data.items.length > PAGE_SIZE || data.items.length > data.total) return false;
-  if (includesCounts ? !validCounts(data.counts, query, data.total) : "counts" in data) return false;
+  const selected = includesCounts ? selectedCount(data.counts, query) : null;
+  const narrowedByReview = includesReview && query.review !== "all";
+  if (includesCounts) {
+    const narrowed = narrowedByReview || query.age === "day" || query.age === "unknown" || exception !== undefined;
+    if (selected === null || (narrowed ? data.total > selected : data.total !== selected)) return false;
+  } else if ("counts" in data) return false;
 
   const asOf = data.asOf;
   if (includesAge && !validTimestamp(asOf)) return false;
@@ -125,5 +136,6 @@ export function validOnboardingPage(data: OnboardingPage, query: OnboardingQuery
     if (data.counts && ++observed[row.stage][bucket] > data.counts[row.stage][bucket]) return false;
     previousId = row.id;
   }
-  return true;
+  return exception === undefined ||
+    (selected !== null && validOnboardingExceptions(data, exception, selected, narrowedByReview));
 }

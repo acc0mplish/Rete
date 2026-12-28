@@ -4,11 +4,12 @@ import { fail } from './validation.mjs'
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
 const dayMs = 86_400_000
-const queryKeys = new Set(['q', 'site', 'stage', 'collection', 'age', 'review', 'cursor'])
+const queryKeys = new Set(['q', 'site', 'stage', 'collection', 'age', 'review', 'exception', 'cursor'])
 const stages = new Set(['planned', 'awaiting', 'suspended'])
 const collections = new Set(['all', 'outage', 'unflagged'])
 const ages = new Set(['all', 'day', 'unknown'])
 const reviews = new Set(['all', 'missing', 'pending', 'approved', 'revoked'])
+const exceptions = new Set(['all', 'none', 'blocked', 'ready', 'scheduled', 'mine'])
 const enrollmentKinds = new Set(['registered', 'moved', 'replaced', 'reactivated'])
 
 function parseQuery(params) {
@@ -22,13 +23,16 @@ function parseQuery(params) {
   const collection = params.get('collection')
   const age = params.get('age')
   const review = params.get('review')
+  const exception = params.get('exception')
   if (q.length > 64 || /[^A-Za-z0-9_-]/.test(q) || (stage !== null && !stages.has(stage)) ||
       (collection !== null && !collections.has(collection)) ||
       (age !== null && (!ages.has(age) || stage !== 'awaiting' || collection === null)) ||
-      (review !== null && (!reviews.has(review) || stage !== 'planned' || collection === null || age !== null))) {
+      (review !== null && (!reviews.has(review) || stage !== 'planned' || collection === null || age !== null)) ||
+      (exception !== null && (!exceptions.has(exception) || stage !== 'planned' || collection === null || age !== null))) {
     fail(400, 'invalid-query')
   }
-  return { q: q.toLowerCase(), site: params.get('site'), stage, collection, age, review, cursor: params.get('cursor') }
+  return { q: q.toLowerCase(), site: params.get('site'), stage, collection, age, review, exception,
+    cursor: params.get('cursor') }
 }
 
 function firstReportSince(saved, event, now) {
@@ -42,7 +46,7 @@ function firstReportSince(saved, event, now) {
 }
 
 export function createOnboardingReader(plannedAssets, outages, devices, readUnreported, readLatestEvents,
-  readEnrollmentReviews) {
+  readEnrollmentReviews, enrollmentExceptions) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
 
@@ -66,9 +70,10 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
     return { id, name, siteId: site, generation, stage, collectionOutage: outages.has(site) }
   }
 
-  return ({ revision, allowed, admin }, params) => {
+  return (scope, params) => {
+    const { revision, allowed, admin } = scope
     if (!admin) fail(403, 'forbidden')
-    const { q, site, stage, collection, age, review, cursor } = parseQuery(params)
+    const { q, site, stage, collection, age, review, exception, cursor } = parseQuery(params)
     const asOfTime = age === null ? null : Date.now()
     const accepts = (id, siteId, rowStage) =>
       (site === null || siteId === site) &&
@@ -131,10 +136,25 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
       }
       if (review !== 'all') results = matching.filter(({ item }) => item.reviewState === review)
     }
+    let exceptionQueue
+    let exceptionCounts
+    if (exception !== null) {
+      exceptionQueue = enrollmentExceptions.readQueue(scope, results.map(({ item }) => item.id))
+      exceptionCounts = { none: 0, blocked: 0, ready: 0, scheduled: 0, mine: 0 }
+      results = results.filter(({ item }) => {
+        const state = exceptionQueue.rows.get(item.id).exception
+        const bucket = state?.retry ?? 'none'
+        item.exception = state
+        exceptionCounts[bucket]++
+        if (state?.mine) exceptionCounts.mine++
+        return exception === 'all' || exception === bucket || (exception === 'mine' && state?.mine)
+      })
+    }
     const snapshot = [revision, q, site, stage, results]
     if (counts !== null) snapshot.push(collection, counts)
     if (age !== null) snapshot.push(age)
     if (review !== null) snapshot.push(review, matching.map(({ item, binding }) => [item.id, binding, item.reviewState]))
+    if (exceptionQueue) snapshot.push(exception, [...exceptionQueue.rows.values()].map(row => row.snapshot))
     const binding = createHash('sha256')
       .update(JSON.stringify(snapshot)).digest('base64url')
     const now = asOfTime ?? Date.now()
@@ -148,8 +168,10 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
       const payload = Buffer.from(JSON.stringify([binding, issuedAt, end])).toString('base64url')
       nextCursor = `${payload}.${sign(payload).toString('base64url')}`
     }
+    if (exceptionQueue) enrollmentExceptions.auditQueue(exceptionQueue.actor, exception, results.length, items.length)
     return { scopeRevision: revision, total: results.length, items, nextCursor,
       ...(counts === null ? {} : { counts }),
+      ...(exceptionQueue ? { exceptionCounts } : {}),
       ...(asOfTime === null ? {} : { asOf: new Date(asOfTime).toISOString() }) }
   }
 }

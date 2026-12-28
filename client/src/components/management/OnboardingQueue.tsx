@@ -1,12 +1,14 @@
 import { useId, useState } from "react";
 import type {
   DeviceId, InventoryError, ManagementSession, OnboardingAge, OnboardingCollection, OnboardingItem,
-  OnboardingPage, OnboardingReview, OnboardingStage,
+  OnboardingException, OnboardingPage, OnboardingReview, OnboardingStage,
 } from "./contracts.ts";
 import { EnrollmentReviewPanel } from "./EnrollmentReviewPanel.tsx";
 import { EnrollmentExceptionPanel } from "./EnrollmentExceptionPanel.tsx";
+import { OnboardingExceptionCounts, OnboardingExceptionRow, OnboardingExceptionSelect } from "./OnboardingExceptions.tsx";
 import {
-  canManageEnrollmentException, canReviewEnrollment, supportsOnboardingReview, useOnboardingQueue,
+  canManageEnrollmentException, canReviewEnrollment, supportsOnboardingException, supportsOnboardingReview,
+  useOnboardingQueue,
 } from "./useOnboardingQueue.ts";
 import type { OnboardingReader } from "./useOnboardingQueue.ts";
 import "./onboarding.css";
@@ -105,8 +107,9 @@ interface OnboardingQueueProps {
   readonly onAccessError: (error: InventoryError) => void;
 }
 
-function OnboardingList({ inventory, session, onAccessError, reviewSupported }: OnboardingQueueProps & {
+function OnboardingList({ inventory, session, onAccessError, reviewSupported, exceptionSupported }: OnboardingQueueProps & {
   readonly reviewSupported: boolean;
+  readonly exceptionSupported: boolean;
 }) {
   const [selection, setSelection] = useState<{ id: DeviceId; kind: "review" | "exception" } | null>(null);
   const reviewContent = useId();
@@ -117,13 +120,17 @@ function OnboardingList({ inventory, session, onAccessError, reviewSupported }: 
   const [collection, setCollection] = useState<OnboardingCollection>("all");
   const [age, setAge] = useState<OnboardingAge>("all");
   const [review, setReview] = useState<OnboardingReview>("all");
+  const [exception, setException] = useState<OnboardingException | "">("");
   const { page, failure, filters, pageNumber, apply, reset, first, previous, next } =
     useOnboardingQueue(inventory, session, onAccessError);
   const sites = new Map(session.scope.sites.map(option => [option.id, option.label.trim() || option.id]));
   const activeAge = stage === "awaiting" ? age : undefined;
   const activeReview = stage === "planned" && reviewSupported ? review : undefined;
+  const showException = stage === "planned" && exceptionSupported;
+  const activeException = showException ? exception || undefined : undefined;
   const dirty = q !== filters.q || (site || null) !== filters.site || stage !== filters.stage ||
-    collection !== filters.collection || activeAge !== filters.age || activeReview !== filters.review;
+    collection !== filters.collection || activeAge !== filters.age || activeReview !== filters.review ||
+    activeException !== filters.exception;
   const expired = failure?.code === "cursor-expired";
 
   return (
@@ -135,6 +142,7 @@ function OnboardingList({ inventory, session, onAccessError, reviewSupported }: 
           q, site: site || null, stage, collection,
           ...(activeAge === undefined ? {} : { age: activeAge }),
           ...(activeReview === undefined ? {} : { review: activeReview }),
+          ...(activeException === undefined ? {} : { exception: activeException }),
         });
       }}>
         <label>
@@ -158,7 +166,10 @@ function OnboardingList({ inventory, session, onAccessError, reviewSupported }: 
             const nextStage = STAGES.find(option => option === value) ?? null;
             setStage(nextStage);
             if (nextStage !== "awaiting") setAge("all");
-            if (nextStage !== "planned") setReview("all");
+            if (nextStage !== "planned") {
+              setReview("all");
+              setException("");
+            }
           }} data-testid="onboarding-stage">
             <option value="">전체 단계</option>
             {STAGES.map(value => <option key={value} value={value}>{STAGE_LABELS[value]}</option>)}
@@ -194,6 +205,10 @@ function OnboardingList({ inventory, session, onAccessError, reviewSupported }: 
             {REVIEWS.map(value => <option key={value} value={value}>{REVIEW_LABELS[value]}</option>)}
           </select>
         </label>}
+        {showException && <OnboardingExceptionSelect value={exception} onChange={value => {
+          setSelection(null);
+          setException(value);
+        }} />}
         <div className="onboarding-actions">
           <button className="org-button" type="submit" data-testid="onboarding-apply">적용</button>
           <button className="org-button" type="button" data-testid="onboarding-reset" onClick={() => {
@@ -204,6 +219,7 @@ function OnboardingList({ inventory, session, onAccessError, reviewSupported }: 
             setCollection("all");
             setAge("all");
             setReview("all");
+            setException("");
             reset();
           }}>초기화</button>
         </div>
@@ -225,6 +241,8 @@ function OnboardingList({ inventory, session, onAccessError, reviewSupported }: 
       )}
 
       <OnboardingCountSummary page={dirty ? null : page} />
+      {!dirty && filters.exception !== undefined && page?.exceptionCounts &&
+        <OnboardingExceptionCounts counts={page.exceptionCounts} />}
       {!dirty && filters.age !== undefined && page?.asOf && <OnboardingAgeSummary asOf={page.asOf} />}
       {!dirty && filters.review !== undefined && page && (
         <p className="onboarding-review-note">상세에서 상태를 변경한 뒤 목록을 갱신하려면 적용을 다시 눌러 주세요.</p>
@@ -247,6 +265,8 @@ function OnboardingList({ inventory, session, onAccessError, reviewSupported }: 
                 {row.reviewState !== undefined && (
                   <div data-testid="onboarding-review-state">조회 당시 사전 승인 상태 · {REVIEW_LABELS[row.reviewState]}</div>
                 )}
+                {filters.exception !== undefined && row.exception !== undefined &&
+                  <OnboardingExceptionRow exception={row.exception} />}
                 {row.reviewState !== "missing" && canReviewEnrollment(inventory, session, row) && <>
                   <button type="button" className="org-button" data-testid="enrollment-toggle"
                     aria-expanded={reviewOpen} aria-controls={reviewContent + row.id}
@@ -294,6 +314,7 @@ export function OnboardingQueue(props: OnboardingQueueProps) {
   if (!props.inventory.listOnboarding || props.session.principal.role !== "admin" ||
       !props.session.permissions.organization) return null;
   const reviewSupported = supportsOnboardingReview(props.inventory, props.session);
+  const exceptionSupported = supportsOnboardingException(props.session);
   return (
     <section className="org-card onboarding-queue" aria-label="등록·첫 보고 대기">
       <button className="org-button" type="button" data-testid="onboarding-toggle"
@@ -301,7 +322,8 @@ export function OnboardingQueue(props: OnboardingQueueProps) {
         등록·첫 보고 대기
       </button>
       <div id={id} hidden={!open}>
-        {open && <OnboardingList key={String(reviewSupported)} {...props} reviewSupported={reviewSupported} />}
+        {open && <OnboardingList key={JSON.stringify([reviewSupported, exceptionSupported])} {...props}
+          reviewSupported={reviewSupported} exceptionSupported={exceptionSupported} />}
       </div>
     </section>
   );

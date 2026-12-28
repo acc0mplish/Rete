@@ -100,6 +100,13 @@ export function reconcileEnrollmentExceptions(db, organizationId, plannedAssets,
       previous_owner_id TEXT,
       previous_owner_hash TEXT
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS enrollment_exception_queue_audit (
+      actor TEXT NOT NULL,
+      recorded_at TEXT NOT NULL,
+      filter TEXT NOT NULL CHECK (filter IN ('all', 'none', 'blocked', 'ready', 'scheduled', 'mine')),
+      matched_count INTEGER NOT NULL CHECK (matched_count >= 0),
+      returned_count INTEGER NOT NULL CHECK (returned_count BETWEEN 0 AND matched_count)
+    ) STRICT;
   `)
   const admins = new Map([...members.values()].filter(member => member.role === 'admin')
     .map(member => [member.id, actorHash(member)]))
@@ -151,9 +158,37 @@ export function createEnrollmentException(db, organizationId, bindings) {
   const find = db.prepare('SELECT * FROM enrollment_exception WHERE id = ?')
   const findAdmin = db.prepare('SELECT actor_hash FROM enrollment_exception_admin WHERE id = ?')
   const findInstallation = db.prepare('SELECT 1 FROM installation WHERE id = ?')
+  const findMany = db.prepare(`
+    SELECT target.value AS requested_id, exception.*, installation.id IS NOT NULL AS registered,
+      owner.actor_hash AS current_owner_hash
+    FROM json_each(?) AS target
+    LEFT JOIN enrollment_exception AS exception ON exception.id = target.value
+    LEFT JOIN installation ON installation.id = target.value
+    LEFT JOIN enrollment_exception_admin AS owner ON owner.id = exception.owner_id
+  `)
+  const insertQueueAudit = db.prepare(`
+    INSERT INTO enrollment_exception_queue_audit (actor, recorded_at, filter, matched_count, returned_count)
+    VALUES (?, ?, ?, ?, ?)
+  `)
   const audit = auditWriter(db)
   const write = stateWriter(db)
   const isCurrentAdmin = (id, hash) => findAdmin.get(id)?.actor_hash === hash
+
+  function requireAdmin({ configured, admin }) {
+    if (!admin) fail(403, 'forbidden')
+    const actor = actorHash(configured)
+    if (!isCurrentAdmin(configured.id, actor)) fail(403, 'forbidden')
+    return actor
+  }
+
+  function validateAsset(saved, asset) {
+    validateState(saved)
+    if (saved.binding !== asset.binding) fail(409, 'stale-enrollment-exception')
+    if (saved.organization_id !== organizationId || saved.site_id !== asset.site ||
+        saved.name !== asset.name || saved.spki_sha256 !== asset.fingerprint) {
+      fail(503, 'unavailable')
+    }
+  }
 
   function supported({ configured, admin, allowed }) {
     if (!admin || !isCurrentAdmin(configured.id, actorHash(configured))) return false
@@ -163,18 +198,15 @@ export function createEnrollmentException(db, organizationId, bindings) {
     return false
   }
 
-  function access({ configured, admin, allowed, revision }, id, body) {
-    const actor = actorHash(configured)
-    if (!admin || !isCurrentAdmin(configured.id, actor)) fail(403, 'forbidden')
+  function access(scope, id, body) {
+    const { configured, allowed, revision } = scope
+    const actor = requireAdmin(scope)
     const asset = bindings.get(id)
     if (!asset || !allowed.has(asset.site) || findInstallation.get(id)) fail(404, 'not-found')
     let saved = find.get(id)
     if (!saved) fail(404, 'not-found')
-    validateState(saved)
-    if (saved.binding !== asset.binding) fail(409, 'stale-enrollment-exception')
-    if (saved.organization_id !== organizationId || saved.site_id !== asset.site ||
-        saved.name !== asset.name || saved.spki_sha256 !== asset.fingerprint ||
-        (saved.owner_id !== null && !isCurrentAdmin(saved.owner_id, saved.owner_hash))) {
+    validateAsset(saved, asset)
+    if (saved.owner_id !== null && !isCurrentAdmin(saved.owner_id, saved.owner_hash)) {
       fail(503, 'unavailable')
     }
 
@@ -205,5 +237,35 @@ export function createEnrollmentException(db, organizationId, bindings) {
     }
   }
 
-  return { access, supported }
+  function readQueue(scope, ids) {
+    const actor = requireAdmin(scope)
+    const rows = new Map()
+    for (const saved of findMany.all(JSON.stringify(ids))) {
+      const asset = bindings.get(saved.requested_id)
+      if (!asset || !scope.allowed.has(asset.site) || saved.registered || saved.id === null) {
+        fail(404, 'not-found')
+      }
+      validateAsset(saved, asset)
+      if (saved.owner_id !== null && saved.current_owner_hash !== saved.owner_hash) {
+        fail(503, 'unavailable')
+      }
+      const exception = saved.reason === null ? null : {
+        reason: saved.reason,
+        retry: saved.retry,
+        ownerId: saved.owner_id,
+        mine: saved.owner_id === scope.configured.id && saved.owner_hash === actor,
+      }
+      rows.set(saved.id, {
+        exception,
+        snapshot: [saved.id, saved.binding, saved.revision, exception, saved.owner_hash, saved.changed_at],
+      })
+    }
+    return { actor, rows }
+  }
+
+  function auditQueue(actor, filter, matchedCount, returnedCount) {
+    requireWrite(insertQueueAudit.run(actor, new Date().toISOString(), filter, matchedCount, returnedCount))
+  }
+
+  return { access, supported, readQueue, auditQueue }
 }

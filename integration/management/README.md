@@ -14,6 +14,8 @@
 
 계획 자산 등록 예외(PRD-132)는 관리 콘솔의 등록 예외 버튼에서 사유를 입력해 저장하면 현재 관리자에게 소유권이 귀속되고 재시도 상태를 확인하며 예외를 해제할 수 있는 기능이다. 관리자 전용 `GET`·`POST /api/management/enrollment-exceptions/:id`를 사용하고 충돌 시 최신 상태를 새로 고쳐 다시 시도한다. 등록, 일정 예약, 자격 증명 발급, 기기 변경은 수행하지 않는다.
 
+등록 예외 검토(PRD-133)는 관리자 전용 `GET /api/management/onboarding`에서 `stage=planned`와 명시적인 `collection`을 지정하고 선택적으로 `exception=all|none|blocked|ready|scheduled|mine` 필터를 함께 사용한다. 다른 검토 조건과 예외 필터가 함께 오면 교집합만 반환하며, 상태별 개수는 예외 필터를 적용하기 전에 조건에 맞는 계획 자산 전체를 기준으로 집계하고 `mine`은 그 부분집합이다. 기기 작업은 수행하지 않는다.
+
 재확인 연결(PRD-131)은 관리자가 `재확인 이력` 버튼으로 직계 부모와 자식 작업 사이를 이동하는 기능이다. `X-Rete-Watch-Links: 1` 헤더를 붙여 `GET /api/management/report-watch-batches/:operationId`를 호출하며, 원래 작성자의 기존 범위와 연결된 모든 대상에 대한 접근 범위를 모두 충족해야 한다. 각 조회는 감사 기록에 남고, 새 관찰이나 재확인 작업은 만들지 않는다.
 
 보고 인증서 상태 조회(PRD-127)는 관리자 전용 `GET /api/management/clients?certificateState=expired|soon|later|unknown|missing`으로 사용한다. 마지막으로 승인된 mTLS 보고의 인증서를 기준으로 첫 `asOf` 이전 또는 같은 시각 만료는 `expired`, 이후 30일 이내(포함)는 `soon`, 그 이후는 `later`, 시계가 거꾸로면 `unknown`, 증거가 없으면 `missing`이며 중지·지연 보고도 포함한다. 전체 결과 선택은 `selectionCursor`로 원래 `asOf`에 고정되고, 이는 현재 신뢰 상태를 뜻하지 않는다.
