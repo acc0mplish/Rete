@@ -1,8 +1,9 @@
 import type {
   BatchWatchPage, BatchWatchRequest, BatchWatchResult, LiveInventoryRequest, ScopeRevision,
 } from "../src/components/management/contracts.ts";
-import { exactRecord, timestamp, validBatchReport, validItem } from "./batchValidation.ts";
+import { exactRecord, positiveInteger, timestamp, validBatchReport, validItem } from "./batchValidation.ts";
 import { validBulkPreflightRequest } from "./bulkPreflight.ts";
+import { validVersion } from "./desktopBuild.ts";
 import { validAttempts, validReportWatchOperationId, validReportWatchRevision } from "./reportWatch.ts";
 
 const PAGE_FIELDS = ["scopeRevision", "operationId", "startedAt", "snapshotHash", "items"];
@@ -10,15 +11,32 @@ const ATTEMPT_PAGE_FIELDS = [...PAGE_FIELDS, "asOf", "attempts"];
 const ATTEMPT_ENTRY_FIELDS = ["id", "watchId", "attempts"];
 const FOLLOW_UP_PAGE_FIELDS = [...PAGE_FIELDS, "asOf", "followUp"];
 const FOLLOW_UP_ENTRY_FIELDS = ["id", "status", "lastReportAt", "lastSequence"];
+const BUILD_PAGE_FIELDS = [...FOLLOW_UP_PAGE_FIELDS, "builds"];
+const BUILD_ENTRY_FIELDS = ["id", "build"];
+const BUILD_FIELDS = [
+  "schemaVersion", "version", "os", "profile", "terminalExcluded", "microphoneExcluded", "receivedAt",
+];
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 const INVALID = { ok: false, error: { status: 400, code: "invalid-watch-batch" } } as const;
 const NOT_FOUND = { ok: false, error: { status: 404, code: "not-found" } } as const;
 type ScopedRequest = LiveInventoryRequest & { readonly scopeRevision: ScopeRevision };
 
-type BatchMode = "default" | "attempts" | "followUp";
+type BatchMode = "default" | "attempts" | "followUp" | "builds";
 const pageFields = {
-  default: PAGE_FIELDS, attempts: ATTEMPT_PAGE_FIELDS, followUp: FOLLOW_UP_PAGE_FIELDS,
+  default: PAGE_FIELDS, attempts: ATTEMPT_PAGE_FIELDS, followUp: FOLLOW_UP_PAGE_FIELDS, builds: BUILD_PAGE_FIELDS,
 };
+
+function validBuildEntry(entry: unknown, report: Record<string, unknown>): boolean {
+  if (!exactRecord(entry, BUILD_ENTRY_FIELDS) || entry.id !== report.id) return false;
+  if (entry.build === null) return true;
+  if (!exactRecord(entry.build, BUILD_FIELDS)) return false;
+  const { schemaVersion, version, os, profile, terminalExcluded, microphoneExcluded, receivedAt } = entry.build;
+  return schemaVersion === 1 && validVersion(version) &&
+    (os === "macos" || os === "windows" || os === "linux") &&
+    (profile === "full" || profile === "controller" || profile === "agent") &&
+    typeof terminalExcluded === "boolean" && typeof microphoneExcluded === "boolean" &&
+    typeof receivedAt === "string" && receivedAt === report.lastReportAt && positiveInteger(report.lastSequence);
+}
 
 function validPage(
   data: unknown, operationId: string, scopeRevision: ScopeRevision, command: BatchWatchRequest | null,
@@ -32,10 +50,12 @@ function validPage(
   if (typeof startedAtText !== "string") return false;
   const startedAt = timestamp(startedAtText);
   if (!Number.isFinite(startedAt)) return false;
-  const entries = mode === "default" ? undefined : data[mode];
+  const entries = mode === "attempts" ? data.attempts : data.followUp;
+  const builds = data.builds;
   const asOf = timestamp(data.asOf);
   if (mode !== "default" && (!Array.isArray(entries) || entries.length !== data.items.length ||
       !Number.isFinite(asOf))) return false;
+  if (mode === "builds" && (!Array.isArray(builds) || builds.length !== data.items.length)) return false;
   const expiresAt = mode === "attempts" ? new Date(startedAt + 900_000).toISOString() : "";
   const ids = new Set<string>();
   const watchIds = new Set<string>();
@@ -49,9 +69,10 @@ function validPage(
     }
     if (Array.isArray(entries)) {
       const entry: unknown = entries[index];
-      if (mode === "followUp") {
+      if (mode === "followUp" || mode === "builds") {
         if (!exactRecord(entry, FOLLOW_UP_ENTRY_FIELDS) || entry.id !== item.id ||
             !validBatchReport(item, asOf, entry)) return false;
+        if (Array.isArray(builds) && !validBuildEntry(builds[index], entry)) return false;
         continue;
       }
       if (!exactRecord(entry, ATTEMPT_ENTRY_FIELDS) || entry.id !== item.id ||
@@ -82,6 +103,7 @@ export function batchWatchMethods(api: string, options: RequestInit) {
       const request: RequestInit = { ...options, headers, signal, method: "GET" };
       if (mode === "attempts") headers.set("X-Rete-Watch-Attempts", "1");
       if (mode === "followUp") headers.set("X-Rete-Watch-Follow-Up", "1");
+      if (mode === "builds") headers.set("X-Rete-Watch-Builds", "1");
       if (command !== null) {
         headers.set("Content-Type", "application/json");
         request.method = "POST";
@@ -142,15 +164,20 @@ export function batchWatchMethods(api: string, options: RequestInit) {
       return requestBatch(command.operationId, command, request);
     },
     async getWatchBatch(
-      operationId: string, request: ScopedRequest & { readonly includeAttempts?: boolean; readonly includeFollowUp?: boolean },
+      operationId: string, request: ScopedRequest & {
+        readonly includeAttempts?: boolean;
+        readonly includeFollowUp?: boolean;
+        readonly includeBuilds?: boolean;
+      },
     ): Promise<BatchWatchResult> {
       request.signal?.throwIfAborted();
       const includeAttempts = request.includeAttempts === true;
       const includeFollowUp = request.includeFollowUp === true;
-      if (includeAttempts && includeFollowUp) return INVALID;
+      const includeBuilds = request.includeBuilds === true;
+      if (Number(includeAttempts) + Number(includeFollowUp) + Number(includeBuilds) > 1) return INVALID;
       if (!validReportWatchOperationId(operationId)) return NOT_FOUND;
       return requestBatch(operationId, null, request,
-        includeFollowUp ? "followUp" : includeAttempts ? "attempts" : "default");
+        includeBuilds ? "builds" : includeFollowUp ? "followUp" : includeAttempts ? "attempts" : "default");
     },
   };
 }

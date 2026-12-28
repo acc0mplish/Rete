@@ -6,6 +6,7 @@ import type {
 import { BatchDevice, useBatchDevice } from "./BatchDevice.tsx";
 import { BatchHistory, matchesBatchHistoryItem } from "./BatchHistory.tsx";
 import { BatchAttemptRow, BatchAttemptSummary } from "./BatchAttempts.tsx";
+import { BatchBuildRow, BatchBuildSummary } from "./BatchBuilds.tsx";
 import { BatchFollowUpRow, BatchFollowUpSummary } from "./BatchFollowUp.tsx";
 import { watchTime } from "./WatchAttempts.tsx";
 import { filterWatchItems, watchAdvice } from "./batchTriage.ts";
@@ -106,7 +107,7 @@ export function canReadBatchWatch(operationId: string, unconfirmedId: string | n
 
 export function settleBatchWatch(result: BatchWatchResult | undefined, request: {
   signal: AbortSignal; scopeRevision: ScopeRevision; operationId: string; start: boolean; summary?: BatchHistoryItem;
-  includeAttempts?: boolean; includeFollowUp?: boolean;
+  includeAttempts?: boolean; includeFollowUp?: boolean; includeBuilds?: boolean;
 }, onAccessError: (error: InventoryError) => void, invalidateHistory?: () => void): Action | null {
   const failure = result && !result.ok ? result.error : null;
   if (failure?.status === 401 || failure?.status === 403) {
@@ -116,13 +117,15 @@ export function settleBatchWatch(result: BatchWatchResult | undefined, request: 
   }
   if (request.signal.aborted) return null;
   if (result?.ok && result.data.scopeRevision === request.scopeRevision && result.data.operationId === request.operationId) {
-    const { asOf, attempts, followUp } = result.data;
+    const { asOf, attempts, followUp, builds } = result.data;
     const includeAttempts = request.includeAttempts === true;
     const includeFollowUp = request.includeFollowUp === true;
-    const matchesMode = !(includeAttempts && includeFollowUp)
-      && (asOf !== undefined) === (includeAttempts || includeFollowUp)
+    const includeBuilds = request.includeBuilds === true;
+    const matchesMode = Number(includeAttempts) + Number(includeFollowUp) + Number(includeBuilds) <= 1
+      && (asOf !== undefined) === (includeAttempts || includeFollowUp || includeBuilds)
       && (attempts !== undefined) === includeAttempts
-      && (followUp !== undefined) === includeFollowUp;
+      && (followUp !== undefined) === (includeFollowUp || includeBuilds)
+      && (builds !== undefined) === includeBuilds;
     if (matchesMode && (!request.summary || matchesBatchHistoryItem(request.summary, result.data, request.scopeRevision))) {
       return { type: "success", page: result.data };
     }
@@ -178,13 +181,14 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
   }, [selectionKey, checking, checkingTargets]);
 
   async function query(body: BatchWatchRequest | null, summary?: BatchHistoryItem, invalidateHistory?: () => void,
-    mode?: "attempts" | "followUp") {
+    mode?: "attempts" | "followUp" | "builds") {
     if (active.current || checking) return;
     const operationId = body?.operationId ?? summary?.operationId ?? readId;
     if (body ? !canStart : !inventory.getWatchBatch || !canReadBatchWatch(operationId, unconfirmedId)) return;
     const controller = new AbortController();
     const options = mode === "attempts" ? { includeAttempts: true } :
-      mode === "followUp" ? { includeFollowUp: true } : {};
+      mode === "followUp" ? { includeFollowUp: true } :
+      mode === "builds" ? { includeBuilds: true } : {};
     const request = { scopeRevision, signal: controller.signal, ...options };
     const job = { controller, start: body !== null, selected: mode !== undefined };
     active.current = job;
@@ -233,6 +237,8 @@ export function BatchWatch({ rows, inventory, scopeRevision, checking, checkingT
             onClick={() => { if (canRead && !pending) void query(null, undefined, undefined, "attempts"); }}>설치본 시도 조회</button>
           <button type="button" data-testid="batch-watch-follow-up" disabled={!canRead || pending}
             onClick={() => { if (canRead && !pending) void query(null, undefined, undefined, "followUp"); }}>후속 점검</button>
+          <button type="button" data-testid="batch-watch-builds" disabled={!canRead || pending}
+            onClick={() => { if (canRead && !pending) void query(null, undefined, undefined, "builds"); }}>최신 빌드 근거 조회</button>
         </div>
       </form>
       {pending && <p role="status">확인 중입니다.</p>}
@@ -290,6 +296,8 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
   for (const { state } of page.items) counts.set(state, (counts.get(state) ?? 0) + 1);
   const followUp = page.asOf ? page.followUp : undefined;
   const followUpByDevice = new Map(followUp?.map(row => [row.id, row]));
+  const builds = followUp ? page.builds : undefined;
+  const buildsByDevice = new Map(builds?.map(({ id, build }) => [id, build]));
   const items = filterWatchItems(page.items, filters.state, filters.query, filters.attentionOnly, followUpByDevice);
   const attemptsByDevice = new Map(page.attempts?.map(row => [row.id, row]));
   return <>
@@ -304,6 +312,7 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
     </dl>
     {page.asOf && page.attempts && <BatchAttemptSummary asOf={page.asOf} rows={page.attempts} />}
     {page.asOf && followUp && <BatchFollowUpSummary asOf={page.asOf} items={page.items} rows={followUpByDevice} />}
+    {builds && <BatchBuildSummary items={page.items} rows={followUpByDevice} builds={buildsByDevice} />}
     <label>{followUp ? "원작업 보고 확인 상태" : "보고 확인 상태"}
       <select data-testid="batch-watch-filter" value={filters.state}
         onChange={event => changeFilter({ ...filters, state: event.currentTarget.value as Filter })}>
@@ -331,30 +340,35 @@ function BatchWatchResultView({ page, filters, onFilter, readDevice, onAccessErr
       {items.length === 0 && " · 선택한 필터에 맞는 기기가 없습니다."}
     </p>
     <ul>
-      {items.map(item => <li key={item.id} data-testid="batch-watch-row">
-        <dl>
-          <dt>기기 ID</dt><dd><code>{item.id}</code></dd>
-          <dt>개별 확인 작업 ID</dt><dd>{item.watchId === null ? "미생성" : <code>{item.watchId}</code>}</dd>
-          <dt>세대</dt><dd>{item.generation}</dd>
-          <dt>{followUp ? "원작업 상태" : "상태"}</dt><dd>{labels[item.state]}</dd>
-          <dt>안내</dt><dd>{watchAdvice(item.state)}</dd>
-          <dt>종료 시각</dt><dd>{item.finishedAt === null ? "—" : watchTime(item.finishedAt)}</dd>
-          <dt>수신 순번</dt><dd>{item.sequence ?? "—"}</dd>
-        </dl>
-        {page.asOf && page.attempts && <BatchAttemptRow asOf={page.asOf} row={attemptsByDevice.get(item.id)} />}
-        <BatchFollowUpRow row={followUpByDevice.get(item.id)} />
-        {readDevice && <button type="button" data-testid="batch-device-read"
-          aria-expanded={device.state?.id === item.id}
-          aria-controls={device.state?.id === item.id ? detailId : undefined}
-          onClick={() => {
-            if (device.state?.id === item.id) device.close();
-            else void device.query(item);
-          }}>현재 보고 대조</button>}
-        {readDevice && device.state?.id === item.id && <BatchDevice state={device.state}
-          panelId={detailId} labels={labels} time={watchTime}
-          onRefresh={() => { void device.query(item, true); }}
-          onClose={device.close} />}
-      </li>)}
+      {items.map(item => {
+        const followUpRow = followUpByDevice.get(item.id);
+        const build = buildsByDevice.get(item.id);
+        return <li key={item.id} data-testid="batch-watch-row">
+          <dl>
+            <dt>기기 ID</dt><dd><code>{item.id}</code></dd>
+            <dt>개별 확인 작업 ID</dt><dd>{item.watchId === null ? "미생성" : <code>{item.watchId}</code>}</dd>
+            <dt>세대</dt><dd>{item.generation}</dd>
+            <dt>{followUp ? "원작업 상태" : "상태"}</dt><dd>{labels[item.state]}</dd>
+            <dt>안내</dt><dd>{watchAdvice(item.state)}</dd>
+            <dt>종료 시각</dt><dd>{item.finishedAt === null ? "—" : watchTime(item.finishedAt)}</dd>
+            <dt>수신 순번</dt><dd>{item.sequence ?? "—"}</dd>
+          </dl>
+          {page.asOf && page.attempts && <BatchAttemptRow asOf={page.asOf} row={attemptsByDevice.get(item.id)} />}
+          <BatchFollowUpRow row={followUpRow} />
+          {followUpRow && build !== undefined && <BatchBuildRow item={item} row={followUpRow} build={build} />}
+          {readDevice && <button type="button" data-testid="batch-device-read"
+            aria-expanded={device.state?.id === item.id}
+            aria-controls={device.state?.id === item.id ? detailId : undefined}
+            onClick={() => {
+              if (device.state?.id === item.id) device.close();
+              else void device.query(item);
+            }}>현재 보고 대조</button>}
+          {readDevice && device.state?.id === item.id && <BatchDevice state={device.state}
+            panelId={detailId} labels={labels} time={watchTime}
+            onRefresh={() => { void device.query(item, true); }}
+            onClose={device.close} />}
+        </li>;
+      })}
     </ul>
   </>;
 }

@@ -1,0 +1,28 @@
+.rm-batch-build dl {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin: 0;
+}
+
+.rm-batch-build dl > dt,
+.rm-batch-build dl > dd {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.rm-batch-build dl > dt {
+  color: var(--klic-component-block-color-muted);
+}
+
+@media (max-width: 30rem) {
+  .rm-batch-build dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--klic-component-field-spacing-internal);
+  }
+}

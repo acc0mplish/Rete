@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { createBatchBuilds } from './batch-builds.mjs'
 import { createBatchDevice, parseBatchDevice } from './batch-device.mjs'
 import { prepareBatchIntegrity } from './batch-integrity.mjs'
 import { actorHash, isOperationId, snapshotHash } from './receipts.mjs'
@@ -76,6 +77,7 @@ export function createBatchWatch({ db, scope, inScope, findBound, assignments, r
   const find = db.prepare('SELECT * FROM report_watch_batch WHERE operation_id = ?')
   const integrity = prepareBatchIntegrity(db)
   const readDevice = createBatchDevice(db, outages, reportWatches)
+  const readBuilds = createBatchBuilds(db)
   const insert = db.prepare('INSERT INTO report_watch_batch VALUES (?, ?, ?, ?)')
   const insertTarget = db.prepare('INSERT INTO report_watch_batch_target VALUES (?, ?, ?, ?, ?, ?, ?)')
   const audit = db.prepare(`
@@ -95,26 +97,34 @@ export function createBatchWatch({ db, scope, inScope, findBound, assignments, r
     return saved
   }
 
-  function authorize(access, batch, actor) {
+  function authorize(access, batch, actor, buildTargets) {
     if (!batch || batch.actor_hash !== actor) missing()
     const rows = integrity.readExisting(batch)
     if (!rows) missing()
     for (const row of rows) {
-      const saved = current(access, row.id)
+      let saved
+      try {
+        saved = current(access, row.id)
+      } catch (error) {
+        if (buildTargets && error.code === 'ERR_OUT_OF_RANGE') fail(503, 'unavailable')
+        throw error
+      }
       if (saved.binding !== row.binding || saved.generation !== row.generation) missing()
+      buildTargets?.push(saved)
     }
     return rows
   }
 
-  function result(access, batch, rows, now, includeAttempts, includeFollowUp) {
+  function result(access, batch, rows, now, includeAttempts, includeFollowUp, buildTargets) {
     const hash = snapshotHash(rows)
-    const followUp = includeFollowUp === true ? [] : undefined
+    const builds = buildTargets && readBuilds(buildTargets)
+    const followUp = includeFollowUp === true || builds ? [] : undefined
     const attempts = includeAttempts === true ? [] : undefined
-    const items = rows.map(row => {
+    const items = rows.map((row, ordinal) => {
       const { id, generation, binding, watch_id: watchId, exclusion } = row
       if (followUp) {
         const { item, status, lastReportAt, lastSequence } =
-          readDevice(access, batch, hash, row, findBound.get(id), now)
+          readDevice(access, batch, hash, row, buildTargets?.[ordinal] ?? findBound.get(id), now)
         followUp.push({ id, status, lastReportAt, lastSequence })
         return item
       }
@@ -132,11 +142,12 @@ export function createBatchWatch({ db, scope, inScope, findBound, assignments, r
       startedAt: batch.started_at, snapshotHash: hash, items,
       ...(attempts ? { asOf: now, attempts } : {}),
       ...(followUp ? { asOf: now, followUp } : {}),
+      ...(builds ? { builds } : {}),
     }
   }
 
-  function readAndAudit(access, batch, rows, now, action, includeAttempts, includeFollowUp) {
-    const response = result(access, batch, rows, now, includeAttempts, includeFollowUp)
+  function readAndAudit(access, batch, rows, now, action, includeAttempts, includeFollowUp, buildTargets) {
+    const response = result(access, batch, rows, now, includeAttempts, includeFollowUp, buildTargets)
     requireReportWrite(audit.run(batch.operation_id, batch.actor_hash, now, action, rows.length))
     return response
   }
@@ -176,14 +187,17 @@ export function createBatchWatch({ db, scope, inScope, findBound, assignments, r
         return result(access, created, rows, now)
       })
     },
-    watchBatch(member, operationId, includeAttempts, includeFollowUp) {
+    watchBatch(member, operationId, includeAttempts, includeFollowUp, includeBuilds) {
       return transact(() => {
         const access = administrator(member)
         if (!isOperationId(operationId)) missing()
-        if (includeAttempts === true && includeFollowUp === true) invalid()
+        const modes = [includeAttempts, includeFollowUp, includeBuilds]
+        if (modes.filter(mode => mode === true).length > 1) invalid()
         const batch = find.get(operationId)
-        const rows = authorize(access, batch, actorHash(access.configured))
-        return readAndAudit(access, batch, rows, new Date().toISOString(), 'read', includeAttempts, includeFollowUp)
+        const buildTargets = includeBuilds === true ? [] : undefined
+        const rows = authorize(access, batch, actorHash(access.configured), buildTargets)
+        return readAndAudit(access, batch, rows, new Date().toISOString(), 'read',
+          includeAttempts, includeFollowUp, buildTargets)
       })
     },
     batchDevice(member, params) {

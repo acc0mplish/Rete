@@ -4,6 +4,8 @@
 
 데스크톱 변경 조회(PRD-124)는 관리자 전용 `GET /api/management/clients?desktopChange=version|profile|terminal|microphone|incomparable`으로 사용한다. 같은 바인딩과 같은 OS의 최근 승인 보고 두 건을 비교하며 중지·지연 보고도 포함한다. `version`(메타데이터 포함 버전 문자열), `profile`, `terminalExcluded`, `microphoneExcluded`의 차이를 구분하고, 보고가 부족하거나 OS가 다르면 `incomparable`로 본다. 다른 필터는 함께 교집합으로 적용되며, 이 결과는 설치 성공이나 현재 권한 상태를 뜻하지 않는다.
 
+배치 빌드 조회(PRD-125)는 관리자이자 생성자인 경우에만 `GET /api/management/report-watch-batches/:operationId`에 `X-Rete-Watch-Builds: 1` 헤더를 붙여 사용한다. 요청 시 모든 대상이 다시 검증되며, `X-Rete-Watch-Attempts` 또는 `X-Rete-Watch-Follow-Up` 헤더와 함께 쓸 수 없다. 응답에는 `followUp`과 `builds`(`id`, nullable `build`)가 포함되고, 현재 빌드는 원래 값이 아니라 최신 보고 기준이며 시퀀스가 같을 때만 원래 보고와 같다. 이 조회는 업데이트 성공 여부를 뜻하지 않으며, 기존 정산과 감사 외에는 쓰기를 하지 않는다.
+
 ## 1. 구성 요소와 경로
 
 | 구성 | 위치 | 실행/산출 (별도 표시 없으면 저장소 루트) |
