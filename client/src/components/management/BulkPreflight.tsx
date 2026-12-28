@@ -10,6 +10,8 @@ import { platformSignalsFor, type PlatformSignal } from "./platformSignals.ts";
 import { RolloutPreview } from "./RolloutPreview.tsx";
 import type { RolloutRecheckAccess } from "./RolloutRecheck.tsx";
 import { checkReasons, filterPreflight, type CheckReason } from "./preflightTriage.ts";
+import { actionLabels, PreflightActions } from "./PreflightActions.tsx";
+import { preflightAction, type PreflightAction } from "./preflightActions.ts";
 import {
   matchesPreflightVersion, PreflightTime, PreflightVersionFilters, PreflightVersionRow,
   type VersionSourceFilter, type VersionStateFilter,
@@ -74,6 +76,7 @@ type ReasonFilter = "all" | CheckReason;
 export function BulkPreflightResults({ page, recheck }: { page: BulkPreflightPage; recheck?: RolloutRecheckAccess }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [reason, setReason] = useState<ReasonFilter>("all");
+  const [action, setAction] = useState<PreflightAction | "all">("all");
   const [signal, setSignal] = useState<PlatformSignal | "all">("all");
   const [query, setQuery] = useState("");
   const [versionState, setVersionState] = useState<VersionStateFilter>("all");
@@ -89,11 +92,13 @@ export function BulkPreflightResults({ page, recheck }: { page: BulkPreflightPag
   }
   const visible = filterPreflight(page.items, filter, reason, query)
     .filter(item => matchesPreflightVersion(item, versionState, versionSource) &&
+      (action === "all" || preflightAction(item) === action) &&
       (signal === "all" || platformSignalsFor(item).includes(signal)));
 
   function resetFilters() {
     setFilter("all");
     setReason("all");
+    setAction("all");
     setSignal("all");
     setQuery("");
     setVersionState("all");
@@ -106,6 +111,7 @@ export function BulkPreflightResults({ page, recheck }: { page: BulkPreflightPag
       <p>기준 시각 <PreflightTime value={page.asOf} localized={hasVersionEvidence} /></p>
       <p>현장 조치 이유별 대수 (전체 결과 기준, 중복 집계) · {reasons.map(key => `${REASON_LABELS[key]} ${reasonCounts.get(key) ?? 0}대`).join(" · ")}</p>
     </div>
+    <PreflightActions items={page.items} value={action} onChange={setAction} />
     <p>공간 충족은 설치 공간 기준만 충족한 상태입니다. 배포 적합성과 실제 접속 가능 여부는 별도로 확인하세요.</p>
     {hasVersionEvidence && <RolloutPreview page={page} recheck={recheck} />}
     <label>점검 상태 필터
@@ -135,6 +141,7 @@ export function BulkPreflightResults({ page, recheck }: { page: BulkPreflightPag
           <dt>등록 세대</dt><dd>{item.generation}</dd>
           <dt>운영체제</dt><dd>{OS_LABELS[item.os]}</dd>
           <dt>상태</dt><dd>{STATUS_LABELS[item.status]}</dd>
+          <dt>후속 조치</dt><dd data-testid="bulk-preflight-row-action">{actionLabels[preflightAction(item)]}</dd>
           <dt>현장 조치 이유</dt><dd data-testid="bulk-preflight-reasons">
             {checkReasons(item).map(key => REASON_LABELS[key]).join(" · ") || "해당 없음"}
           </dd>
