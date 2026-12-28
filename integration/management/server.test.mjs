@@ -172,6 +172,7 @@ test('report body validation enforces the schema and caps chunked input', async 
     { ...report, policyObservation: {} },
     { ...report, policyObservation: { terminal: { version: 1, local: 'deny', effective: 'allow' } } },
     { ...report, sequence: 0 }, { ...report, os: 'unknown' }, { ...report, ip: 'private' },
+    { ...report, certificateExpiresAt: '2099-01-01T00:00:00.000Z' },
     { ...report, features: null }, { ...report, features: { ...features, modules: {} } },
     { ...featuredReport, ip: 'private' }, { ...featuredReport, version: undefined },
     { ...featuredReport, frontendBuild }, { ...report, frontendBuild: null },
@@ -1679,6 +1680,68 @@ test('enrollment proofs use browser admin scope and exact bounded commands', asy
     [admin, none.id], [admin, none.id, challenge], [admin, none.id, verify],
     [admin, none.id, stale], [admin, 'unknown'],
   ]), 'unexpected proof registry calls');
+});
+
+test('report certificate routes use mTLS expiry and require an administrator detail opt-in', async t => {
+  const { config, dir, browserPort, reportPort } = await serverFixture(t);
+  const [ca, cert, key] = await Promise.all([
+    readFile(config.tls.deviceCa), readFile(join(dir, 'device.pem')), readFile(join(dir, 'device.key')),
+  ]);
+  const viewer = config.members[0];
+  const admin = { ...viewer, id: 'm2', subject: 'admin', role: 'admin' };
+  config.members.push(admin);
+  const report = t.mock.fn(() => ({}));
+  const detail = t.mock.fn(() => ({}));
+  const server = await startServer(config, {
+    createAuth: () => ({
+      member: req => req.headers.cookie === 'test=admin' ? admin : viewer,
+    }),
+    createRegistry: () => ({
+      me: member => ({ scopeRevision: 'scope', permissions: { organization: member === admin } }),
+      report, detail, close() {},
+    }),
+  });
+  t.after(() => server.close());
+
+  const certificateHeader = 'X-Rete-Report-Certificate';
+  const spoofedExpiry = '2099-01-01T00:00:00.000Z';
+  const payload = { id: 'pc1', generation: 1, sequence: 1, os: 'linux', version: '1.0.0' };
+  const send = (body, credentials = { cert, key }) => exchange({
+    port: reportPort, ca, ...credentials, method: 'POST', path: API + '/reports',
+    headers: { 'Content-Type': 'application/json', [certificateHeader]: spoofedExpiry },
+  }, JSON.stringify(body));
+  await assert.rejects(send(payload, {}));
+  expectError(await send({ ...payload, certificateExpiresAt: spoofedExpiry }), 400, 'invalid-report');
+  assert.equal(report.mock.callCount(), 0);
+  assert.equal((await send(payload)).status, 200);
+  const peer = new X509Certificate(cert);
+  assert.equal(report.mock.callCount(), 1);
+  assert.deepEqual(report.mock.calls[0].arguments, [
+    peer.fingerprint256.replaceAll(':', '').toLowerCase(), payload, peer.validToDate.toISOString(),
+  ]);
+
+  const get = (headers = {}) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path: API + '/clients/pc1',
+    headers: { Host: `console.localhost:${browserPort}`, Cookie: 'test=admin',
+      'X-Rete-Scope-Revision': 'scope', ...headers },
+  });
+  for (const value of ['', '0', '1, 1', ['1', '1']]) {
+    expectError(await get({ [certificateHeader]: value }), 400, 'invalid-query');
+  }
+  expectError(await get({ Cookie: 'test=viewer', [certificateHeader]: '1' }), 403, 'forbidden');
+  assert.equal(detail.mock.callCount(), 0);
+  const observation = { 'X-Rete-Policy-Observation': '1' };
+  const history = { ...observation, 'X-Rete-Policy-History': '1' };
+  const desktop = { 'X-Rete-Desktop-History': '1' };
+  for (const [headers, flags] of [
+    [{}, []], [observation, [true]], [history, [true, true]],
+    [desktop, [false, false, true]],
+    [{ [certificateHeader]: '1' }, [false, false, false, true]],
+    [{ ...history, ...desktop, [certificateHeader]: '1' }, [true, true, true, true]],
+  ]) {
+    assert.equal((await get(headers)).status, 200);
+    assert.deepEqual(detail.mock.calls.at(-1).arguments, [admin, 'pc1', ...flags]);
+  }
 });
 
 test('device detail HTTPS GET validates independent history opt-ins and administrator scope', async t => {

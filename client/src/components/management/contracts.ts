@@ -501,7 +501,14 @@ export interface FeatureHistoryEntry {
   readonly modules: Readonly<Partial<Record<FeatureId, ReportedFeatureStatus>>>;
 }
 
+export interface ReportCertificate {
+  readonly receivedAt: string;
+  readonly expiresAt: string;
+  readonly asOf: string;
+}
+
 export interface DeviceRecord extends DeviceRow {
+  readonly reportCertificate?: ReportCertificate | null;
   readonly policyEvidence?: PolicyEvidence;
   readonly policyHistory?: readonly PolicyHistoryEntry[];
   readonly reportControl?: ReportControl;
@@ -1343,6 +1350,7 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     readonly includePolicy?: true;
     readonly includePolicyHistory?: true;
     readonly includeDesktopHistory?: true;
+    readonly includeReportCertificate?: true;
   }): Promise<InventoryResult<{
     readonly scopeRevision: ScopeRevision;
     readonly device: DeviceRecord;

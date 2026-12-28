@@ -1,0 +1,19 @@
+.rm-report-certificate dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  margin: 0;
+}
+
+.rm-report-certificate dt {
+  min-width: 0;
+  color: var(--klic-component-block-color-muted);
+  overflow-wrap: anywhere;
+}
+
+.rm-report-certificate dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}

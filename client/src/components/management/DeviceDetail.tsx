@@ -13,6 +13,7 @@ import { formatDeviceTags } from "./tags.ts";
 import { DetailNextStep } from "./DeviceGuidance.tsx";
 import { FeatureHistory, reportedFeatureLabels } from "./FeatureHistory.tsx";
 import { DesktopHistory } from "./DesktopHistory.tsx";
+import { ReportCertificatePanel } from "./ReportCertificatePanel.tsx";
 import "./detail.css";
 
 const missingLabels: Record<Extract<Observation<unknown>, { kind: "missing" }>["reason"], string> = {
@@ -330,6 +331,10 @@ export function DeviceDetail({
               </dl>
               <ReportRecoveryEvidence device={device} />
             </section>
+
+            {!refreshing && device.reportCertificate !== undefined && (
+              <ReportCertificatePanel certificate={device.reportCertificate} />
+            )}
 
             {device.preflight && (
               <PlatformChecks os={device.os} preflight={device.preflight}

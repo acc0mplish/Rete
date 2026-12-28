@@ -462,16 +462,26 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       const observation = req.headersDistinct['x-rete-policy-observation'];
       const history = req.headersDistinct['x-rete-policy-history'];
       const desktopHistory = req.headersDistinct['x-rete-desktop-history'];
+      const reportCertificate = req.headersDistinct['x-rete-report-certificate'];
       if (observation !== undefined && (observation.length !== 1 || observation[0] !== '1')) {
         return fail(res, 400, 'invalid-query');
       }
       if (history !== undefined && (!observation || history.length !== 1 || history[0] !== '1')) {
         return fail(res, 400, 'invalid-query');
       }
-      if (desktopHistory !== undefined) {
-        if (desktopHistory.length !== 1 || desktopHistory[0] !== '1') {
+      if (desktopHistory !== undefined && (desktopHistory.length !== 1 || desktopHistory[0] !== '1')) {
+        return fail(res, 400, 'invalid-query');
+      }
+      if (reportCertificate !== undefined) {
+        if (reportCertificate.length !== 1 || reportCertificate[0] !== '1') {
           return fail(res, 400, 'invalid-query');
         }
+        if (!session.permissions.organization) return fail(res, 403, 'forbidden');
+        return json(res, 200, registry.detail(
+          member, id, Boolean(observation), Boolean(history), Boolean(desktopHistory), true,
+        ));
+      }
+      if (desktopHistory) {
         return json(res, 200, registry.detail(member, id, Boolean(observation), Boolean(history), true));
       }
       if (history) return json(res, 200, registry.detail(member, id, true, true));
@@ -506,7 +516,9 @@ function reportRoutes(registry) {
       const [operation, , readCommand] = command;
       return json(res, 200, registry[operation](fingerprint, await readCommand(req)));
     }
-    return json(res, 200, registry.report(fingerprint, await reportBody(req)));
+    const body = await reportBody(req);
+    const certificateExpiresAt = new X509Certificate(certificate.raw).validToDate.toISOString();
+    return json(res, 200, registry.report(fingerprint, body, certificateExpiresAt));
   };
 }
 

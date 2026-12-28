@@ -33,6 +33,7 @@ import { previewPolicy } from './registry/policy-preview.mjs'
 import { createPreflightStore, reconcilePreflight } from './registry/preflight-store.mjs'
 import { createReceiptHistory, reconcileReceiptAudit } from './registry/receipt-history.mjs'
 import { actorHash, reconcileReceipts } from './registry/receipts.mjs'
+import { createReportCertificates, reconcileReportCertificates } from './registry/report-certificate.mjs'
 import { createReportControl, reconcileReportControl } from './registry/report-control.mjs'
 import { createReportLease, reconcileReportLease } from './registry/report-lease.mjs'
 import { validateReportLease } from './registry/report-lease-input.mjs'
@@ -170,6 +171,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
       if (!approved.has(id)) retire.run(id)
     }
     reconcileAssignments(db, config.devices)
+    reconcileReportCertificates(db)
     reconcileGroupChanges(db)
     reconcileEnrollment(db, enrollmentBefore)
     reconcileFeatures(db)
@@ -258,6 +260,7 @@ export function createRegistry(config) {
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
     const assignments = createAssignments(db, startup, devices, findActive)
     const reports = createReports(db)
+    const reportCertificates = createReportCertificates(db)
     const policyObservations = createPolicyObservations(db)
     const reportControl = createReportControl(db, startup)
     const reportLeases = createReportLease(db)
@@ -461,10 +464,12 @@ export function createRegistry(config) {
         return transaction(db, () =>
           readGroupRecoveries(scope(member), params, readScopedDevices, outages, reportRecovery), 'BEGIN')
       },
-      detail(member, id, includePolicy = false, includePolicyHistory = false, includeDesktopHistory = false) {
+      detail(member, id, includePolicy = false, includePolicyHistory = false, includeDesktopHistory = false,
+        includeReportCertificate = false) {
         const { allowed, revision, admin } = scope(member)
         if (includePolicyHistory === true && includePolicy !== true) fail(400, 'invalid-query')
-        if ((includePolicy === true || includeDesktopHistory === true) && !admin) fail(403, 'forbidden')
+        if ((includePolicy === true || includeDesktopHistory === true || includeReportCertificate === true) &&
+            !admin) fail(403, 'forbidden')
         const approved = devices.get(id)
         return transaction(db, () => {
           const saved = approved && findBound.get(id)
@@ -506,6 +511,7 @@ export function createRegistry(config) {
               ...(reportedPreflight && { preflight: reportedPreflight }),
               ...(recovery && { reportRecovery: recovery }),
               ...(policyEvidence && { policyEvidence }),
+              ...(includeReportCertificate === true && { reportCertificate: reportCertificates.read(saved, asOf) }),
               ...(admin && {
                 enrollment: readEnrollment(id, saved.generation, allowed),
                 reportControl: reportControl.read(saved),
@@ -624,7 +630,7 @@ export function createRegistry(config) {
           return result
         })
       },
-      report(fingerprint, body) {
+      report(fingerprint, body, certificateExpiresAt) {
         validateReport(body)
         return transaction(db, () => {
           const saved = requireReportBinding(fingerprint, body)
@@ -633,6 +639,7 @@ export function createRegistry(config) {
           const { binding } = saved
           const receivedAt = new Date().toISOString()
           requireReportWrite(updateReport.run(body.sequence, body.os, body.version, receivedAt, body.id))
+          reportCertificates.write(binding, body.sequence, receivedAt, certificateExpiresAt)
           const reportedFeatures = Object.hasOwn(body, 'features') ? body.features : undefined
           const observation = Object.hasOwn(body, 'policyObservation') ? body.policyObservation : undefined
           const desktopBuild = Object.hasOwn(body, 'desktopBuild') ? body.desktopBuild : undefined

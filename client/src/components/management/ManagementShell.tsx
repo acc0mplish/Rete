@@ -557,7 +557,7 @@ function ClientWorkspace({
     const result = await inventory.getDevice(id, {
       ...request,
       ...(policyAvailable && { includePolicy: true, includePolicyHistory: true }),
-      ...(canAssign && { includeDesktopHistory: true }),
+      ...(canAssign && { includeDesktopHistory: true, includeReportCertificate: true }),
     });
     if (!result.ok) return result;
     return result.data.scopeRevision === account.scopeRevision
@@ -571,13 +571,15 @@ function ClientWorkspace({
     const hidePolicy = (detail.data.policyEvidence !== undefined || detail.data.policyHistory !== undefined) &&
       (!policyAvailable || detail.refreshing || detail.data === invalidatedPolicyDetail);
     const hideDesktopHistory = detail.data.desktopHistory !== undefined && (!canAssign || detail.refreshing);
-    if (hidePolicy || hideDesktopHistory) {
+    const hideReportCertificate = detail.data.reportCertificate !== undefined && (!canAssign || detail.refreshing);
+    if (hidePolicy || hideDesktopHistory || hideReportCertificate) {
       const data = { ...detail.data };
       if (hidePolicy) {
         delete data.policyEvidence;
         delete data.policyHistory;
       }
       if (hideDesktopHistory) delete data.desktopHistory;
+      if (hideReportCertificate) delete data.reportCertificate;
       displayedDetail = { ...detail, data };
     }
   }
