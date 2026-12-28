@@ -15,6 +15,7 @@ const copy = {
     locked: "계속하려면 본인 확인을 진행하세요.",
     blocked: "잠금 정책을 확인할 수 없습니다. 관리자에게 문의하세요.",
     pending: "본인 확인 중입니다. 복구를 선택하면 본인 확인이 취소됩니다.",
+    shortcut: "이 창에서 Ctrl+Shift+L을 누르면 화면이 즉시 숨겨집니다. 다시 열려면 본인 확인이 필요합니다.",
     unlock: "본인 확인",
     recover: "복구",
   },
@@ -23,6 +24,7 @@ const copy = {
     locked: "Verify your identity to continue.",
     blocked: "The lock policy could not be verified. Contact your administrator.",
     pending: "Verification in progress. Choose Recovery to cancel verification.",
+    shortcut: "Press Ctrl+Shift+L in this window to hide the screen immediately. Verify your identity again to reopen it.",
     unlock: "Verify identity",
     recover: "Recovery",
   },
@@ -54,6 +56,7 @@ export function AppLockScreen({
       <p role="status">
         {blocked ? messages.blocked : pending ? messages.pending : messages.locked}
       </p>
+      {!blocked && <p>{messages.shortcut}</p>}
       <div>
         <button
           type="button"

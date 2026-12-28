@@ -229,3 +229,144 @@ test("snapshots are stable between updates and unsubscribe stops notifications",
   assert.equal(controller.getSnapshot().phase, "locked");
   assert.equal(observed.length, notifications);
 });
+
+test("tightening conceals immediately and fresh verification uses the shorter deadline", async () => {
+  let now = 100;
+  const controller = createAppLockController(personal, async () => true, async () => {}, () => now);
+  await controller.unlock();
+  assert.equal(controller.canRender(), true);
+
+  controller.tightenIdleLimit(1000);
+  assert.deepEqual(controller.getSnapshot(), { phase: "locked", challenge: null, idleMs: 1000, now });
+  assert.equal(controller.canRender(), false);
+
+  now = 200;
+  await controller.unlock();
+  assert.deepEqual(controller.getSnapshot(), {
+    phase: "open", challenge: null, idleMs: 1000, now, deadline: 1200,
+  });
+  now = 1199;
+  controller.tick();
+  assert.equal(controller.canRender(), true);
+  now = 1200;
+  controller.tick();
+  assert.equal(controller.getSnapshot().phase, "locked");
+});
+
+test("equal and looser caps preserve the open deadline and still check expiry", async () => {
+  let now = 0;
+  const controller = createAppLockController(personal, async () => true, async () => {}, () => now);
+  await controller.unlock();
+  const open = controller.getSnapshot();
+  controller.tightenIdleLimit(5000);
+  controller.tightenIdleLimit(86_400_000);
+  assert.equal(controller.getSnapshot(), open);
+
+  now = 5000;
+  controller.tightenIdleLimit(86_400_000);
+  assert.deepEqual(controller.getSnapshot(), { phase: "locked", challenge: null, idleMs: 5000, now });
+});
+
+test("tightening publishes a locked snapshot even at the same clock reading", () => {
+  const controller = createAppLockController(personal, async () => true, async () => {}, () => 0);
+  const snapshots: ReturnType<typeof controller.getSnapshot>[] = [];
+  controller.subscribe(() => snapshots.push(controller.getSnapshot()));
+
+  controller.tightenIdleLimit(2000);
+  controller.tightenIdleLimit(2000);
+  controller.tightenIdleLimit(3000);
+  assert.deepEqual(snapshots, [{ phase: "locked", challenge: null, idleMs: 2000, now: 0 }]);
+});
+
+test("invalid caps or a regressing clock block the controller", async () => {
+  const cases = [
+    ...[999, 1000.5, 86_400_001, NaN, Infinity].map((cap) => ({ cap, now: 100 })),
+    { cap: 1000, now: 99 },
+    { cap: 5000, now: 99 },
+  ];
+  for (const { cap, now } of cases) {
+    let clock = 100;
+    const controller = createAppLockController(personal, async () => true, async () => {}, () => clock);
+    await controller.unlock();
+    clock = now;
+    controller.tightenIdleLimit(cap);
+    assert.deepEqual(controller.getSnapshot(), { phase: "blocked", challenge: null });
+    assert.equal(controller.canRender(), false);
+  }
+});
+
+test("tightening discards stale verification while preserving the fresh challenge", async () => {
+  const stale = deferred<boolean>();
+  const fresh = deferred<boolean>();
+  let calls = 0;
+  const controller = createAppLockController(
+    personal, () => (++calls === 1 ? stale.promise : fresh.promise), async () => {}, () => 0,
+  );
+  const unlocking = controller.unlock();
+  const originalChallenge = controller.getSnapshot().challenge;
+  assert.ok(originalChallenge);
+  controller.tightenIdleLimit(5000);
+  controller.tightenIdleLimit(6000);
+  assert.equal(controller.getSnapshot().challenge, originalChallenge);
+
+  controller.tightenIdleLimit(1000);
+  assert.equal(controller.getSnapshot().challenge, null);
+  const retry = controller.unlock();
+  const freshChallenge = controller.getSnapshot().challenge;
+  assert.ok(freshChallenge);
+  assert.notEqual(freshChallenge, originalChallenge);
+
+  stale.resolve(true);
+  await unlocking;
+  assert.equal(controller.canRender(), false);
+  assert.equal(controller.getSnapshot().challenge, freshChallenge);
+  fresh.resolve(true);
+  await retry;
+  assert.equal(controller.canRender(), true);
+});
+
+test("tightening during recovery stays concealed and retains the new limit", async () => {
+  const recovery = deferred<void>();
+  let verificationCalls = 0;
+  const controller = createAppLockController(personal, async () => {
+    verificationCalls++;
+    return true;
+  }, () => recovery.promise, () => 0);
+  await controller.unlock();
+  const recovering = controller.recover();
+
+  controller.tightenIdleLimit(1000);
+  await controller.unlock();
+  assert.equal(verificationCalls, 1);
+  assert.equal(controller.canRender(), false);
+  recovery.resolve(undefined);
+  await recovering;
+  assert.deepEqual(controller.getSnapshot(), { phase: "locked", challenge: null, idleMs: 1000, now: 0 });
+
+  await controller.unlock();
+  assert.equal(verificationCalls, 2);
+  assert.deepEqual(controller.getSnapshot(), {
+    phase: "open", challenge: null, idleMs: 1000, now: 0, deadline: 1000,
+  });
+});
+
+test("forcing a cap blocks an inactive controller and keeps blocked controllers blocked", async () => {
+  let calls = 0;
+  const unexpected = async () => {
+    calls++;
+    return true;
+  };
+  for (const overrides of [{ userIdleMs: null }, { moduleEnabled: false }, { verifierReady: false }]) {
+    const controller = createAppLockController(
+      { ...personal, ...overrides }, unexpected, async () => { calls++; }, () => 0,
+    );
+    assert.equal(controller.getSnapshot().phase, "verifierReady" in overrides ? "blocked" : "off");
+    controller.tightenIdleLimit(1000);
+    controller.tightenIdleLimit(2000);
+    await controller.unlock();
+    await controller.recover();
+    assert.deepEqual(controller.getSnapshot(), { phase: "blocked", challenge: null });
+    assert.equal(controller.canRender(), false);
+  }
+  assert.equal(calls, 0);
+});

@@ -23,9 +23,9 @@ export function createAppLockController(
   function publish(next: LockState): void {
     if (next === state) return;
     if (next.phase === 'locked' && state.phase === 'locked' &&
-        next.now === state.now && next.challenge === state.challenge) return;
+        next.now === state.now && next.challenge === state.challenge && next.idleMs === state.idleMs) return;
     if (next.phase === 'open' && state.phase === 'open' &&
-        next.now === state.now && next.deadline === state.deadline) return;
+        next.now === state.now && next.deadline === state.deadline && next.idleMs === state.idleMs) return;
 
     state = next;
     for (const listener of [...listeners]) {
@@ -41,6 +41,24 @@ export function createAppLockController(
     if (state.phase === 'off' || state.phase === 'blocked') return;
     const time = readClock();
     publish(stepLock(state, { type, now: time }));
+  }
+
+  function tightenIdleLimit(maxIdleMs: number): void {
+    if (state.phase === 'blocked') return;
+    if (state.phase === 'off' || !Number.isSafeInteger(maxIdleMs) ||
+        maxIdleMs < 1_000 || maxIdleMs > 86_400_000) {
+      publish({ phase: 'blocked', challenge: null });
+      return;
+    }
+
+    const time = readClock();
+    // The clock callback can reenter the controller. Use the latest policy.
+    const current = getSnapshot();
+    if (current.phase !== 'open' && current.phase !== 'locked') return;
+    const next = stepLock(current, { type: maxIdleMs < current.idleMs ? 'hide' : 'tick', now: time });
+    publish(next.phase === 'locked' && maxIdleMs < next.idleMs
+      ? { ...next, idleMs: maxIdleMs }
+      : next);
   }
 
   async function unlock(): Promise<void> {
@@ -102,6 +120,7 @@ export function createAppLockController(
       return () => { listeners.delete(subscription); };
     },
     unlock,
+    tightenIdleLimit,
     recover: requestRecovery,
     hide: () => dispatch('hide'),
     tick: () => dispatch('tick'),

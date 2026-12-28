@@ -1,5 +1,6 @@
-import { useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
+import { useInsertionEffect, useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
 import type { createAppLockController } from '../lib/appLockController';
+import { isAppLockShortcut } from '../lib/appLockShortcut';
 import { canReveal } from '../lib/appLockState';
 import { AppLockScreen } from './AppLockScreen';
 
@@ -17,6 +18,42 @@ export function AppLockBoundary({ controller, lang, children }: AppLockBoundaryP
   );
   const enabled = state.phase !== 'off';
   const deadline = state.phase === 'open' ? state.deadline : null;
+
+  // Register before child dialogs install their window capture listeners.
+  useInsertionEffect(() => {
+    if (!enabled) return;
+
+    let held = false;
+    const consume = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.isTrusted || event.code !== 'KeyL') return;
+      if (!event.repeat) held = false;
+
+      const current = controller.getSnapshot();
+      const shouldHide = (current.phase === 'open' || current.challenge !== null) &&
+        isAppLockShortcut(event);
+      if (!held && !shouldHide) return;
+
+      held = true;
+      consume(event);
+      if (shouldHide) controller.hide();
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (!held || !event.isTrusted || event.code !== 'KeyL') return;
+      held = false;
+      consume(event);
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+    };
+  }, [controller, enabled]);
 
   useLayoutEffect(() => {
     if (!enabled) return;

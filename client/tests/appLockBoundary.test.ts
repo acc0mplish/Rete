@@ -84,11 +84,14 @@ test("off reveals the private home while a blocked policy hides it", () => {
   render(off, "en", true);
 
   const blocked = controls.createAppLockController({ ...armed, verifierReady: false }, verify, recover, () => 0);
-  const html = render(blocked, "en", false);
-  assert.match(html, /admin/i);
-  for (const action of ["unlock", "recover"] as const) {
-    const tag = button(html, action);
-    if (tag) assert.match(tag, disabled);
+  for (const [lang, admin] of [["ko", /관리자/], ["en", /admin/i]] as const) {
+    const html = render(blocked, lang, false);
+    assert.match(html, admin);
+    assert.doesNotMatch(html, /Ctrl\+Shift\+L/);
+    for (const action of ["unlock", "recover"] as const) {
+      const tag = button(html, action);
+      if (tag) assert.match(tag, disabled);
+    }
   }
 });
 
@@ -99,6 +102,11 @@ test("locked screen localizes its title and offers unlock and recovery in both l
     const heading = html.match(/<h[1-6]\b[^>]*>(.*?)<\/h[1-6]>/s);
     assert.ok(heading, `Missing lock screen heading in ${lang}`);
     assert.equal(heading[1], title);
+    const hint = html.match(/<p\b[^>]*>([^<]*Ctrl\+Shift\+L[^<]*)<\/p>/)?.[1];
+    assert.ok(hint, `Missing quick-lock hint in ${lang}`);
+    assert.match(hint, lang === "ko" ? /이 창/ : /this window/i);
+    assert.match(hint, lang === "ko" ? /즉시 숨/ : /hide.*immediately/i);
+    assert.match(hint, lang === "ko" ? /다시.*본인 확인|본인 확인.*다시/ : /verif\w*.*again|again.*verif/i);
     for (const action of ["unlock", "recover"] as const) {
       const tag = button(html, action);
       assert.ok(tag, `Missing ${action} button in ${lang}`);
