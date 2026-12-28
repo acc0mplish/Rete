@@ -31,14 +31,34 @@ export function OnboardingExceptionSelect({ value, onChange }: {
   );
 }
 
-export function OnboardingExceptionCounts({ counts }: {
+export function OnboardingReasonSelect({ value, onChange }: {
+  readonly value: keyof typeof exceptionReasons | "";
+  readonly onChange: (value: keyof typeof exceptionReasons | "") => void;
+}) {
+  const options = Object.keys(exceptionReasons) as (keyof typeof exceptionReasons)[];
+  return (
+    <label>
+      등록 예외 사유
+      <select value={value} data-testid="onboarding-reason" onChange={event => {
+        const value = event.currentTarget.value;
+        onChange(options.find(option => option === value) ?? "");
+      }}>
+        <option value="">전체 사유</option>
+        {options.map(option => <option key={option} value={option}>{exceptionReasons[option]}</option>)}
+      </select>
+    </label>
+  );
+}
+
+export function OnboardingExceptionCounts({ counts, reason }: {
   readonly counts: NonNullable<OnboardingPage["exceptionCounts"]>;
+  readonly reason?: keyof typeof exceptionReasons;
 }) {
   const active = counts.blocked + counts.ready + counts.scheduled;
   const categories = ["none", "blocked", "ready", "scheduled", "mine"] as const;
   return (
     <div className="rm-exception-queue" data-testid="onboarding-exception-counts">
-      <p>조회 당시 등록 예외 필터 적용 전 전체 {active + counts.none}대 · {exceptionCount(active)}</p>
+      <p>조회 당시 {reason !== undefined && `${exceptionReasons[reason]} 사유 적용 후 · `}등록 예외 필터 적용 전 전체 {active + counts.none}대 · {exceptionCount(active)}</p>
       <dl className="rm-exception-queue">
         {categories.map(category => (
           <div key={category}>

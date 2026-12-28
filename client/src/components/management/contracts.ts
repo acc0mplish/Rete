@@ -121,6 +121,7 @@ export interface ManagementSession {
   readonly fieldRecoverySupported?: true;
   readonly fieldRecoveryQueueSupported?: true;
   readonly onboardingExceptionSupported?: true;
+  readonly onboardingReasonSupported?: true;
   readonly organization: Option;
   readonly principal: Option & { readonly role: string };
   readonly permissions: { readonly clients: boolean; readonly organization: boolean };
@@ -306,6 +307,7 @@ export interface OnboardingQuery {
   readonly age?: OnboardingAge;
   readonly review?: OnboardingReview;
   readonly exception?: OnboardingException;
+  readonly reason?: NonNullable<EnrollmentExceptionCommand["reason"]>;
 }
 
 export interface OnboardingItem {
@@ -335,6 +337,7 @@ export interface OnboardingPage {
   readonly nextCursor: string | null;
   readonly counts?: OnboardingCounts;
   readonly exceptionCounts?: OnboardingExceptionCounts;
+  readonly reason?: NonNullable<EnrollmentExceptionCommand["reason"]>;
   readonly asOf?: string;
 }
 

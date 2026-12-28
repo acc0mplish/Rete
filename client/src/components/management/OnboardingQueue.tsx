@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import type {
-  DeviceId, InventoryError, ManagementSession, OnboardingAge, OnboardingCollection, OnboardingItem,
+  DeviceId, EnrollmentExceptionCommand, InventoryError, ManagementSession, OnboardingAge, OnboardingCollection, OnboardingItem,
   OnboardingException, OnboardingPage, OnboardingReview, OnboardingStage,
 } from "./contracts.ts";
 import { EnrollmentReviewPanel } from "./EnrollmentReviewPanel.tsx";
@@ -8,9 +8,11 @@ import { EnrollmentExceptionPanel } from "./EnrollmentExceptionPanel.tsx";
 import { EnrollmentCodeSummaryPanel } from "./EnrollmentCodeSummaryPanel.tsx";
 import { PlannedAudit } from "./PlannedAudit.tsx";
 import { RegistryRecheck } from "./RegistryRecheck.tsx";
-import { OnboardingExceptionCounts, OnboardingExceptionRow, OnboardingExceptionSelect } from "./OnboardingExceptions.tsx";
 import {
-  canManageEnrollmentException, canReviewEnrollment, supportsOnboardingException, supportsOnboardingReview,
+  OnboardingExceptionCounts, OnboardingExceptionRow, OnboardingExceptionSelect, OnboardingReasonSelect,
+} from "./OnboardingExceptions.tsx";
+import {
+  canManageEnrollmentException, canReviewEnrollment, supportsOnboardingException, supportsOnboardingReason, supportsOnboardingReview,
   useOnboardingQueue,
 } from "./useOnboardingQueue.ts";
 import type { OnboardingReader } from "./useOnboardingQueue.ts";
@@ -115,9 +117,10 @@ type OnboardingSelection =
   | { id: DeviceId; kind: "review" | "exception" }
   | { id: DeviceId; siteId: OnboardingItem["siteId"]; kind: "audit" | "registry" };
 
-function OnboardingList({ inventory, session, onAccessError, onAssetAccessError, reviewSupported, exceptionSupported }: OnboardingQueueProps & {
+function OnboardingList({ inventory, session, onAccessError, onAssetAccessError, reviewSupported, exceptionSupported, reasonSupported }: OnboardingQueueProps & {
   readonly reviewSupported: boolean;
   readonly exceptionSupported: boolean;
+  readonly reasonSupported: boolean;
 }) {
   const [selection, setSelection] = useState<OnboardingSelection | null>(null);
   const reviewContent = useId();
@@ -129,6 +132,7 @@ function OnboardingList({ inventory, session, onAccessError, onAssetAccessError,
   const [age, setAge] = useState<OnboardingAge>("all");
   const [review, setReview] = useState<OnboardingReview>("all");
   const [exception, setException] = useState<OnboardingException | "">("");
+  const [reason, setReason] = useState<NonNullable<EnrollmentExceptionCommand["reason"]> | "">("");
   const { page, failure, filters, pageNumber, apply, reset, first, previous, next } =
     useOnboardingQueue(inventory, session, onAccessError);
   const sites = new Map(session.scope.sites.map(option => [option.id, option.label.trim() || option.id]));
@@ -136,9 +140,11 @@ function OnboardingList({ inventory, session, onAccessError, onAssetAccessError,
   const activeReview = stage === "planned" && reviewSupported ? review : undefined;
   const showException = stage === "planned" && exceptionSupported;
   const activeException = showException ? exception || undefined : undefined;
+  const showReason = reasonSupported && activeException !== undefined && activeException !== "none";
+  const activeReason = showReason ? reason || undefined : undefined;
   const dirty = q !== filters.q || (site || null) !== filters.site || stage !== filters.stage ||
     collection !== filters.collection || activeAge !== filters.age || activeReview !== filters.review ||
-    activeException !== filters.exception;
+    activeException !== filters.exception || activeReason !== filters.reason;
   const expired = failure?.code === "cursor-expired";
   const showLookups = selection === null || selection.kind === "audit" || selection.kind === "registry";
 
@@ -152,6 +158,7 @@ function OnboardingList({ inventory, session, onAccessError, onAssetAccessError,
           ...(activeAge === undefined ? {} : { age: activeAge }),
           ...(activeReview === undefined ? {} : { review: activeReview }),
           ...(activeException === undefined ? {} : { exception: activeException }),
+          ...(activeReason === undefined ? {} : { reason: activeReason }),
         });
       }}>
         <label>
@@ -178,6 +185,7 @@ function OnboardingList({ inventory, session, onAccessError, onAssetAccessError,
             if (nextStage !== "planned") {
               setReview("all");
               setException("");
+              setReason("");
             }
           }} data-testid="onboarding-stage">
             <option value="">전체 단계</option>
@@ -217,6 +225,11 @@ function OnboardingList({ inventory, session, onAccessError, onAssetAccessError,
         {showException && <OnboardingExceptionSelect value={exception} onChange={value => {
           setSelection(null);
           setException(value);
+          if (value === "" || value === "none") setReason("");
+        }} />}
+        {showReason && <OnboardingReasonSelect value={reason} onChange={value => {
+          setSelection(null);
+          setReason(value);
         }} />}
         <div className="onboarding-actions">
           <button className="org-button" type="submit" data-testid="onboarding-apply">적용</button>
@@ -229,6 +242,7 @@ function OnboardingList({ inventory, session, onAccessError, onAssetAccessError,
             setAge("all");
             setReview("all");
             setException("");
+            setReason("");
             reset();
           }}>초기화</button>
         </div>
@@ -251,7 +265,7 @@ function OnboardingList({ inventory, session, onAccessError, onAssetAccessError,
 
       <OnboardingCountSummary page={dirty ? null : page} />
       {!dirty && filters.exception !== undefined && page?.exceptionCounts &&
-        <OnboardingExceptionCounts counts={page.exceptionCounts} />}
+        <OnboardingExceptionCounts counts={page.exceptionCounts} reason={filters.reason} />}
       {!dirty && filters.age !== undefined && page?.asOf && <OnboardingAgeSummary asOf={page.asOf} />}
       {!dirty && filters.review !== undefined && page && (
         <p className="onboarding-review-note">상세에서 상태를 변경한 뒤 목록을 갱신하려면 적용을 다시 눌러 주세요.</p>
@@ -340,6 +354,7 @@ export function OnboardingQueue(props: OnboardingQueueProps) {
       !props.session.permissions.organization) return null;
   const reviewSupported = supportsOnboardingReview(props.inventory, props.session);
   const exceptionSupported = supportsOnboardingException(props.session);
+  const reasonSupported = supportsOnboardingReason(props.session);
   const { organization, principal, scopeRevision } = props.session;
   return (
     <section className="org-card onboarding-queue" aria-label="등록·첫 보고 대기">
@@ -349,8 +364,8 @@ export function OnboardingQueue(props: OnboardingQueueProps) {
       </button>
       <div id={id} hidden={!open}>
         {open && <OnboardingList
-          key={JSON.stringify([organization.id, principal.id, scopeRevision, reviewSupported, exceptionSupported])} {...props}
-          reviewSupported={reviewSupported} exceptionSupported={exceptionSupported} />}
+          key={JSON.stringify([organization.id, principal.id, scopeRevision, reviewSupported, exceptionSupported, reasonSupported])} {...props}
+          reviewSupported={reviewSupported} exceptionSupported={exceptionSupported} reasonSupported={reasonSupported} />}
       </div>
     </section>
   );

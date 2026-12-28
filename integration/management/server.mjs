@@ -128,6 +128,7 @@ const ONBOARDING_COLLECTIONS = new Set(['all', 'outage', 'unflagged']);
 const ONBOARDING_AGES = new Set(['all', 'day', 'unknown']);
 const ONBOARDING_REVIEWS = new Set(['all', 'missing', 'pending', 'approved', 'revoked']);
 const ONBOARDING_EXCEPTIONS = new Set(['all', 'none', 'blocked', 'ready', 'scheduled', 'mine']);
+const ONBOARDING_REASONS = new Set(['identity', 'approval', 'network', 'installation', 'other']);
 const FIELD_RECOVERY_STATES = new Set(['all', 'none', 'pending', 'confirmed']);
 
 function validAssetBatchQuery(params) {
@@ -162,10 +163,14 @@ function validOnboardingQuery(params) {
       : key === 'age' ? !ONBOARDING_AGES.has(value)
       : key === 'review' ? !ONBOARDING_REVIEWS.has(value)
       : key === 'exception' ? !ONBOARDING_EXCEPTIONS.has(value)
+      : key === 'reason' ? !ONBOARDING_REASONS.has(value)
       : key !== 'site' && key !== 'cursor') return false;
     seen.add(key);
   }
   const stage = params.get('stage');
+  if (seen.has('reason') && (!seen.has('exception') || params.get('exception') === 'none')) {
+    return false;
+  }
   if (seen.has('review') || seen.has('exception')) {
     return stage === 'planned' && seen.has('collection') && !seen.has('age');
   }

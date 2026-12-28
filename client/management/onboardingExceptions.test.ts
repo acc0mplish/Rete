@@ -170,3 +170,101 @@ test("console session keeps the queue capability separate from the legacy detail
     assert.equal(fetch.mock.calls.at(-1)!.arguments[0], "/api/management/me");
   }
 });
+
+test("onboarding appends each reason and preserves collection counts across exception filters", async t => {
+  let body: unknown;
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string) => Response.json(body));
+  const reasons = ["identity", "approval", "network", "installation", "other"] as const;
+  for (const reason of reasons) {
+    for (const exception of ["all", "blocked", "ready", "scheduled", "mine"] as const) {
+      const matching = [
+        { ...items[1]!, exception: { ...blocked, reason } },
+        { ...items[2]!, exception: { ...ready, reason } },
+        { ...items[3]!, exception: { ...scheduled, reason } },
+      ];
+      const selected = matching.filter(({ exception: entry }) =>
+        exception === "all" || exception === entry.retry || (exception === "mine" && entry.mine));
+      body = {
+        ...page, reason, items: selected, total: selected.length,
+        exceptionCounts: { none: 0, blocked: 1, ready: 1, scheduled: 1, mine: 2 },
+      };
+      assert.deepEqual(
+        await inventory.listOnboarding!({ ...query, exception, reason }, request),
+        { ok: true, data: body }, `${reason}/${exception}`,
+      );
+      const url = onboardingUrl(fetch.mock.calls.at(-1)!.arguments[0]);
+      assert.deepEqual([...url.searchParams], [
+        ["q", query.q], ["site", query.site], ["stage", query.stage],
+        ["collection", query.collection], ["review", query.review], ["exception", exception], ["reason", reason],
+      ]);
+    }
+  }
+});
+
+test("onboarding rejects invalid reason values and combinations before fetch", async t => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json(page));
+  const filters = { ...query, exception: "all", reason: "identity" } as const;
+  for (const [label, overrides] of Object.entries({
+    "explicit undefined": { reason: undefined },
+    "null": { reason: null },
+    "empty": { reason: "" },
+    "whitespace": { reason: " identity " },
+    "unknown": { reason: "misc" },
+    "duplicate": { reason: "identity&reason=other" },
+    "array": { reason: ["identity", "other"] },
+    "missing exception": { exception: undefined },
+    "none exception": { exception: "none" },
+    "missing collection": { collection: undefined },
+    "wrong stage": { stage: "awaiting" },
+    "age mixed in": { age: "all" },
+  })) {
+    assert.deepEqual(
+      await inventory.listOnboarding!({ ...filters, ...overrides } as OnboardingQuery, request),
+      invalidQuery, label,
+    );
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("onboarding validates the exact reason echo, matching rows and narrowed aggregates", async t => {
+  const filters = {
+    q: query.q, site: query.site, stage: query.stage, cursor: query.cursor,
+    collection: query.collection, exception: "mine", reason: "identity",
+  } as const;
+  const { reviewState: _reviewState, ...matching } = items[1]!;
+  const aggregate = { none: 0, blocked: 1, ready: 1, scheduled: 0, mine: 1 };
+  const filtered = { ...page, reason: filters.reason, total: 1, items: [matching], exceptionCounts: aggregate };
+  let body: unknown = filtered;
+  t.mock.method(globalThis, "fetch", async () => Response.json(body));
+  assert.deepEqual(await inventory.listOnboarding!(filters, request), { ok: true, data: filtered });
+
+  for (const [label, invalid] of Object.entries({
+    "missing echo": { ...filtered, reason: undefined },
+    "null echo": { ...filtered, reason: null },
+    "wrong echo": { ...filtered, reason: "approval" },
+    "extra key": { ...filtered, reasonCounts: {} },
+    "missing row exception": { ...filtered, items: [{ ...matching, exception: undefined }] },
+    "unconfigured row": { ...filtered, items: [{ ...matching, exception: null }] },
+    "row with another reason": { ...filtered, items: [{ ...matching, exception: { ...blocked, reason: "other" } }] },
+    "positive none": { ...filtered, exceptionCounts: { ...aggregate, none: 1 } },
+    "collection bound": { ...filtered, exceptionCounts: { ...aggregate, ready: 8 } },
+    "mine exceeds active": { ...filtered, exceptionCounts: { ...aggregate, mine: 3 } },
+    "total differs from mine": { ...filtered, exceptionCounts: { ...aggregate, mine: 2 } },
+    "returned bucket is empty": { ...filtered, exceptionCounts: { ...aggregate, blocked: 0 } },
+  })) {
+    body = invalid;
+    assert.deepEqual(await inventory.listOnboarding!(filters, request), unavailable, label);
+  }
+});
+
+test("onboarding keeps unfiltered exception replies compatible and rejects unsolicited reason echoes", async t => {
+  let body: unknown = page;
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string) => Response.json(body));
+  const filters = { ...query, exception: "all" } as const;
+  assert.deepEqual(await inventory.listOnboarding!(filters, request), { ok: true, data: page });
+  assert.equal(onboardingUrl(fetch.mock.calls[0]!.arguments[0]).searchParams.has("reason"), false);
+  body = { ...page, reason: "identity" };
+  assert.deepEqual(await inventory.listOnboarding!(filters, request), unavailable);
+  body = { scopeRevision: request.scopeRevision, total: 1, items: [row], nextCursor: null, counts, reason: "identity" };
+  assert.deepEqual(await inventory.listOnboarding!(query, request), unavailable);
+});

@@ -4,12 +4,13 @@ import { fail } from './validation.mjs'
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
 const dayMs = 86_400_000
-const queryKeys = new Set(['q', 'site', 'stage', 'collection', 'age', 'review', 'exception', 'cursor'])
+const queryKeys = new Set(['q', 'site', 'stage', 'collection', 'age', 'review', 'exception', 'reason', 'cursor'])
 const stages = new Set(['planned', 'awaiting', 'suspended'])
 const collections = new Set(['all', 'outage', 'unflagged'])
 const ages = new Set(['all', 'day', 'unknown'])
 const reviews = new Set(['all', 'missing', 'pending', 'approved', 'revoked'])
 const exceptions = new Set(['all', 'none', 'blocked', 'ready', 'scheduled', 'mine'])
+const reasons = new Set(['identity', 'approval', 'network', 'installation', 'other'])
 const enrollmentKinds = new Set(['registered', 'moved', 'replaced', 'reactivated'])
 
 function parseQuery(params) {
@@ -24,14 +25,16 @@ function parseQuery(params) {
   const age = params.get('age')
   const review = params.get('review')
   const exception = params.get('exception')
+  const reason = params.get('reason')
   if (q.length > 64 || /[^A-Za-z0-9_-]/.test(q) || (stage !== null && !stages.has(stage)) ||
       (collection !== null && !collections.has(collection)) ||
       (age !== null && (!ages.has(age) || stage !== 'awaiting' || collection === null)) ||
       (review !== null && (!reviews.has(review) || stage !== 'planned' || collection === null || age !== null)) ||
-      (exception !== null && (!exceptions.has(exception) || stage !== 'planned' || collection === null || age !== null))) {
+      (exception !== null && (!exceptions.has(exception) || stage !== 'planned' || collection === null || age !== null)) ||
+      (reason !== null && (!reasons.has(reason) || exception === null || exception === 'none'))) {
     fail(400, 'invalid-query')
   }
-  return { q: q.toLowerCase(), site: params.get('site'), stage, collection, age, review, exception,
+  return { q: q.toLowerCase(), site: params.get('site'), stage, collection, age, review, exception, reason,
     cursor: params.get('cursor') }
 }
 
@@ -73,7 +76,7 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
   return (scope, params) => {
     const { revision, allowed, admin } = scope
     if (!admin) fail(403, 'forbidden')
-    const { q, site, stage, collection, age, review, exception, cursor } = parseQuery(params)
+    const { q, site, stage, collection, age, review, exception, reason, cursor } = parseQuery(params)
     const asOfTime = age === null ? null : Date.now()
     const accepts = (id, siteId, rowStage) =>
       (site === null || siteId === site) &&
@@ -143,6 +146,7 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
       exceptionCounts = { none: 0, blocked: 0, ready: 0, scheduled: 0, mine: 0 }
       results = results.filter(({ item }) => {
         const state = exceptionQueue.rows.get(item.id).exception
+        if (reason !== null && state?.reason !== reason) return false
         const bucket = state?.retry ?? 'none'
         item.exception = state
         exceptionCounts[bucket]++
@@ -155,6 +159,7 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
     if (age !== null) snapshot.push(age)
     if (review !== null) snapshot.push(review, matching.map(({ item, binding }) => [item.id, binding, item.reviewState]))
     if (exceptionQueue) snapshot.push(exception, [...exceptionQueue.rows.values()].map(row => row.snapshot))
+    if (reason !== null) snapshot.push(reason)
     const binding = createHash('sha256')
       .update(JSON.stringify(snapshot)).digest('base64url')
     const now = asOfTime ?? Date.now()
@@ -172,6 +177,7 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
     return { scopeRevision: revision, total: results.length, items, nextCursor,
       ...(counts === null ? {} : { counts }),
       ...(exceptionQueue ? { exceptionCounts } : {}),
+      ...(reason === null ? {} : { reason }),
       ...(asOfTime === null ? {} : { asOf: new Date(asOfTime).toISOString() }) }
   }
 }

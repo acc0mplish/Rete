@@ -54,6 +54,10 @@
 
 등록 예외 검토(PRD-133)는 관리자 전용 `GET /api/management/onboarding`에서 `stage=planned`와 명시적인 `collection`을 지정하고 선택적으로 `exception=all|none|blocked|ready|scheduled|mine` 필터를 함께 사용한다. 다른 검토 조건과 예외 필터가 함께 오면 교집합만 반환하며, 상태별 개수는 예외 필터를 적용하기 전에 조건에 맞는 계획 자산 전체를 기준으로 집계하고 `mine`은 그 부분집합이다. 기기 작업은 수행하지 않는다.
 
+사유별 조회(PRD-194)를 지원하는 관리자 세션에는 `/api/management/me`가 `onboardingExceptionSupported: true`와 함께 `onboardingReasonSupported: true`를 반환한다. 예를 들어 `GET /api/management/onboarding?stage=planned&collection=all&exception=mine&reason=network`로 내 담당 네트워크 예외를 조회한다. `reason`은 `identity|approval|network|installation|other` 중 하나이며, `stage=planned`, 명시적인 `collection`, `exception=all|blocked|ready|scheduled|mine`과 함께 지정한다. 빈 값, 중복 키, 잘못된 값이나 조합은 `400 invalid-query`다. 다음 페이지에는 같은 조건과 커서를 보내며, 사유를 추가·변경·삭제하면 첫 페이지부터 다시 조회한다.
+
+사유를 지정하면 응답 최상위에 요청한 `reason`을 반환하고 해당 사유가 설정된 행만 포함한다. 기존 `counts`는 유지된다. `exceptionCounts`는 검색·사업장·수집·승인·사유 조건을 적용한 뒤 예외 상태나 담당 필터를 적용하기 전에 집계하므로 `none`은 0이다. `total`은 모든 조건의 교집합 건수다. 성공한 예외 조회는 기존 감사에 조회자, 예외 필터, 최종 일치 건수와 해당 페이지 반환 건수를 기록한다. 사유를 생략하면 기존 응답 형식을 사용한다.
+
 재확인 연결(PRD-131)은 관리자가 `재확인 이력` 버튼으로 직계 부모와 자식 작업 사이를 이동하는 기능이다. `X-Rete-Watch-Links: 1` 헤더를 붙여 `GET /api/management/report-watch-batches/:operationId`를 호출하며, 원래 작성자의 기존 범위와 연결된 모든 대상에 대한 접근 범위를 모두 충족해야 한다. 각 조회는 감사 기록에 남고, 새 관찰이나 재확인 작업은 만들지 않는다.
 
 보고 인증서 상태 조회(PRD-127)는 관리자 전용 `GET /api/management/clients?certificateState=expired|soon|later|unknown|missing`으로 사용한다. 마지막으로 승인된 mTLS 보고의 인증서를 기준으로 첫 `asOf` 이전 또는 같은 시각 만료는 `expired`, 이후 30일 이내(포함)는 `soon`, 그 이후는 `later`, 시계가 거꾸로면 `unknown`, 증거가 없으면 `missing`이며 중지·지연 보고도 포함한다. 전체 결과 선택은 `selectionCursor`로 원래 `asOf`에 고정되고, 이는 현재 신뢰 상태를 뜻하지 않는다.

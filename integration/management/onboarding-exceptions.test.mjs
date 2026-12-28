@@ -267,3 +267,143 @@ test('a competing SQLite write prevents an unaudited queue response', t => {
   assert.deepEqual(read(registry), before)
   assert.equal(audit().length, entries.length + 1)
 })
+
+test('reason filters count configured assets before applying the exception filter', t => {
+  const cases = [
+    ['identity', 'blocked', admin],
+    ['approval', 'ready', other],
+    ['network', 'blocked', admin],
+    ['installation', 'scheduled', other],
+    ['other', 'ready', admin],
+  ]
+  const assets = [
+    ...cases.map(([reason]) => asset(`pc-${reason}`, 's2')),
+    asset('pc-network-ready', 's2'),
+    asset('pc-unset', 's2'),
+    asset('pc-unreviewed', 's2'),
+    asset('pc-north'),
+    asset('unrelated', 's2'),
+  ]
+  const candidates = assets.filter(({ id }) => id !== 'pc-unreviewed')
+    .map(({ id }, index) => ({ id, spkiSha256: (index + 1).toString(16).padStart(64, '0') }))
+  const { registry, audit } = fixture(t, assets, candidates)
+  for (const [reason, retry, owner] of cases) save(registry, `pc-${reason}`, { reason, retry }, owner)
+  save(registry, 'pc-network-ready', { reason: 'network', retry: 'ready' }, other)
+  for (const id of ['pc-unreviewed', 'pc-north', 'unrelated']) save(registry, id)
+
+  const filters = { q: 'PC-', collection: 'outage', review: 'pending' }
+  const legacy = read(registry, null, filters)
+  assert.equal(legacy.total, 7)
+  assert.equal(Object.hasOwn(legacy, 'reason'), false)
+  assert.ok(legacy.items.some(({ id }) => id === 'pc-unset'))
+
+  for (const [reason, retry, owner] of cases) {
+    const option = { ...filters, reason }
+    const page = read(registry, 'all', option)
+    const network = reason === 'network'
+    assert.equal(page.reason, reason)
+    assert.deepEqual(page.counts, legacy.counts)
+    assert.equal(page.total, network ? 2 : 1)
+    assert.equal(page.nextCursor, null)
+    assert.deepEqual(page.exceptionCounts, {
+      none: 0, blocked: Number(retry === 'blocked'),
+      ready: Number(retry === 'ready' || network),
+      scheduled: Number(retry === 'scheduled'), mine: Number(owner === admin),
+    })
+    const expected = [{
+      ...legacy.items.find(({ id }) => id === `pc-${reason}`),
+      exception: { reason, retry, ownerId: owner.id, mine: owner === admin },
+    }]
+    if (network) expected.push({
+      ...legacy.items.find(({ id }) => id === 'pc-network-ready'),
+      exception: { reason, retry: 'ready', ownerId: other.id, mine: false },
+    })
+    assert.deepEqual(page.items, expected)
+    assert.deepEqual(read(registry, retry, option), { ...page, total: 1, items: expected.slice(0, 1) })
+    const mine = owner === admin ? expected.slice(0, 1) : []
+    assert.deepEqual(read(registry, 'mine', option), { ...page, total: mine.length, items: mine })
+  }
+  const approved = read(registry, 'all', { ...filters, review: 'approved', reason: 'network' })
+  assert.equal(approved.total, 0)
+  assert.deepEqual(approved.items, [])
+  assert.deepEqual(approved.exceptionCounts, { none: 0, blocked: 0, ready: 0, scheduled: 0, mine: 0 })
+  const otherPage = read(registry, 'mine', { ...filters, reason: 'network' }, other)
+  assert.deepEqual(otherPage.items.map(({ id }) => id), ['pc-network-ready'])
+  assert.deepEqual(audit().map(({ actor, filter, matched_count, returned_count }) =>
+    [actor, filter, matched_count, returned_count]), [
+    ...cases.flatMap(([reason, retry, owner]) => [
+      ['all', reason === 'network' ? 2 : 1], [retry, 1], ['mine', Number(owner === admin)],
+    ]).map(([filter, count]) => [actorHash(admin), filter, count, count]),
+    [actorHash(admin), 'all', 0, 0],
+    [actorHash(other), 'mine', 1, 1],
+  ])
+})
+
+test('reason rejects invalid combinations and unauthorized readers without writing audit rows', t => {
+  const { registry, audit } = fixture(t, [asset('pc-planned')])
+  const invalid = { status: 400, code: 'invalid-query' }
+  for (const query of [
+    'stage=planned&collection=all&reason=network',
+    'stage=planned&exception=all&reason=network',
+    'collection=all&exception=all&reason=network',
+    'stage=awaiting&collection=all&exception=all&reason=network',
+    'stage=planned&collection=all&exception=none&reason=network',
+    'stage=planned&collection=all&exception=all&reason=network&age=all',
+  ]) {
+    assert.throws(() => registry.onboarding(admin, new URLSearchParams(query)), invalid, query)
+  }
+  for (const reason of ['', ' ', 'Network', 'unknown']) {
+    assert.throws(() => read(registry, 'all', { reason }), invalid)
+  }
+  const duplicate = new URLSearchParams('stage=planned&collection=all&exception=all&reason=network&reason=network')
+  assert.throws(() => registry.onboarding(admin, duplicate), invalid)
+
+  for (const [member, error] of [
+    [null, { status: 401, code: 'unauthenticated' }],
+    [viewer, { status: 403, code: 'forbidden' }],
+    [{ ...viewer, role: 'admin' }, { status: 403, code: 'forbidden' }],
+    [{ ...admin, subject: other.subject }, { status: 403, code: 'no-membership' }],
+  ]) {
+    assert.throws(() => read(registry, 'all', { reason: 'network' }, member), error)
+  }
+  assert.deepEqual(audit(), [])
+})
+
+test('reason binds 20+1 cursors even when removing it leaves the same results', t => {
+  const assets = Array.from({ length: 22 }, (_, index) => asset(`pc-${String(index).padStart(2, '0')}`))
+  const { registry, sql, audit } = fixture(t, assets)
+  for (const { id } of assets.slice(0, 21)) save(registry, id)
+  const reason = 'network'
+  const first = read(registry, 'blocked', { reason })
+  const cursor = first.nextCursor
+  assert.ok(cursor)
+  assert.equal(first.reason, reason)
+  assert.equal(first.total, 21)
+  assert.deepEqual(first.exceptionCounts, { none: 0, blocked: 21, ready: 0, scheduled: 0, mine: 21 })
+  assert.deepEqual(first.items.map(({ id }) => id), assets.slice(0, 20).map(({ id }) => id))
+  const next = read(registry, 'blocked', { reason, cursor })
+  assert.deepEqual(next, {
+    ...first,
+    items: [{ ...first.items[0], id: assets[20].id, name: assets[20].name }],
+    nextCursor: null,
+  })
+  const unfiltered = read(registry, 'blocked')
+  assert.equal(unfiltered.total, first.total)
+  assert.deepEqual(unfiltered.items, first.items)
+  assert.throws(() => read(registry, 'blocked', { cursor }), expired)
+  assert.throws(() => read(registry, 'blocked', { reason: 'identity', cursor }), expired)
+  assert.throws(() => read(registry, 'blocked', { reason, cursor: unfiltered.nextCursor }), expired)
+  assert.throws(() => read(registry, 'blocked', { reason, cursor }, other), expired)
+
+  sql.exec(`
+    CREATE TRIGGER ignore_reason_queue_audit BEFORE INSERT ON enrollment_exception_queue_audit
+    BEGIN SELECT RAISE(IGNORE); END;
+  `)
+  assert.throws(() => read(registry, 'blocked', { reason, cursor }), unavailable)
+  assert.deepEqual(audit().map(({ actor, filter, matched_count, returned_count }) =>
+    [actor, filter, matched_count, returned_count]), [
+    [actorHash(admin), 'blocked', 21, 20],
+    [actorHash(admin), 'blocked', 21, 1],
+    [actorHash(admin), 'blocked', 21, 20],
+  ])
+})

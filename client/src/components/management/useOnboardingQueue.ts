@@ -14,7 +14,7 @@ export type OnboardingReader = Pick<Inventory,
 
 const ONBOARDING_PAGE_SIZE = 20;
 type OnboardingFilters = Required<Pick<OnboardingQuery, "q" | "site" | "stage" | "collection">> &
-  Pick<OnboardingQuery, "age" | "review" | "exception">;
+  Pick<OnboardingQuery, "age" | "review" | "exception" | "reason">;
 const EMPTY_FILTERS: OnboardingFilters = { q: "", site: null, stage: null, collection: "all" };
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
@@ -23,6 +23,7 @@ export function scopeOnboardingPage(
   session: ManagementSession,
   cursors: readonly (string | null)[] = [null],
   exception?: OnboardingException,
+  reason?: OnboardingQuery["reason"],
 ): InventoryResult<OnboardingPage> {
   const remaining = page.total - (cursors.length - 1) * ONBOARDING_PAGE_SIZE;
   if (!Number.isSafeInteger(page.total) || cursors.length < 1 || remaining < 0 ||
@@ -43,6 +44,10 @@ export function scopeOnboardingPage(
       row.exception.mine !== (row.exception.ownerId === session.principal.id)))) {
     return UNAVAILABLE;
   }
+  if (page.reason !== reason || (reason !== undefined && (
+    !supportsOnboardingReason(session) || exception === undefined || exception === "none" ||
+    page.items.some(row => row.exception?.reason !== reason)
+  ))) return UNAVAILABLE;
   return { ok: true, data: page };
 }
 
@@ -67,7 +72,9 @@ export function useOnboardingQueue(
     if (result && !result.ok && (result.error.status === 401 || result.error.status === 403)) {
       onAccessError(result.error);
     }
-    return result?.ok ? scopeOnboardingPage(result.data, session, cursors, filters.exception) : result ?? UNAVAILABLE;
+    return result?.ok
+      ? scopeOnboardingPage(result.data, session, cursors, filters.exception, filters.reason)
+      : result ?? UNAVAILABLE;
   }, [inventory, session, filters, cursor, cursors, onAccessError]);
 
   const state = useLoad(String(version), read);
@@ -107,6 +114,10 @@ export function supportsOnboardingReview(inventory: OnboardingReader, session: M
 export function supportsOnboardingException(session: ManagementSession) {
   return session.enrollmentExceptionSupported === true && session.onboardingExceptionSupported === true &&
     session.principal.role === "admin" && session.permissions.organization;
+}
+
+export function supportsOnboardingReason(session: ManagementSession) {
+  return supportsOnboardingException(session) && session.onboardingReasonSupported === true;
 }
 
 export function canReviewEnrollment(inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem) {
