@@ -1,10 +1,17 @@
 import { validServer } from "./server-config.ts";
 
-export const symptoms = ["unknown", "offline", "signedOut", "dns", "timeout", "trust", "direct"] as const;
+export const symptoms = ["unknown", "offline", "signedOut", "dns", "timeout", "trust", "direct", "udpBlocked"] as const;
 export type Symptom = (typeof symptoms)[number];
 
 export function symptomFrom(value: string): Symptom {
   return symptoms.find((symptom) => symptom === value) ?? "unknown";
+}
+
+export const overlayPaths = ["unknown", "direct", "peerRelay", "derp"] as const;
+export type OverlayPath = (typeof overlayPaths)[number];
+
+export function overlayPathFrom(value: string): OverlayPath {
+  return overlayPaths.find((path) => path === value) ?? "unknown";
 }
 
 export function relayPort(address: string): number | null {

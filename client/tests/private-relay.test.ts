@@ -1,16 +1,29 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { relayPort, symptomFrom, symptoms, type Symptom } from "../src/lib/private-relay.ts";
+import {
+  overlayPathFrom, overlayPaths, relayPort, symptomFrom, symptoms, type OverlayPath, type Symptom,
+} from "../src/lib/private-relay.ts";
 import { validServer } from "../src/lib/server-config.ts";
 
 test("증상 허용목록은 정확한 키만 그대로 반환한다", () => {
-  const expected = ["unknown", "offline", "signedOut", "dns", "timeout", "trust", "direct"] as const satisfies readonly Symptom[];
+  const expected = ["unknown", "offline", "signedOut", "dns", "timeout", "trust", "direct", "udpBlocked"] as const satisfies readonly Symptom[];
   assert.deepEqual(symptoms, expected);
   for (const symptom of expected) {
     assert.equal(symptomFrom(symptom), symptom);
   }
-  for (const value of ["", "Offline", " offline ", "signedout", "signed-out", "constructor", "__proto__"]) {
+  for (const value of ["", "Offline", " offline ", "signedout", "signed-out", "udpblocked", " udpBlocked ", "peerRelay", "derp", "constructor", "__proto__"]) {
     assert.equal(symptomFrom(value), "unknown", JSON.stringify(value));
+  }
+});
+
+test("Tailscale 경로 허용목록은 정확한 키만 그대로 반환한다", () => {
+  const expected = ["unknown", "direct", "peerRelay", "derp"] as const satisfies readonly OverlayPath[];
+  assert.deepEqual(overlayPaths, expected);
+  for (const path of expected) {
+    assert.equal(overlayPathFrom(path), path);
+  }
+  for (const value of ["", "Direct", " peerRelay ", "peer-relay", "DERP", "timeout", "udpBlocked", "constructor", "__proto__"]) {
+    assert.equal(overlayPathFrom(value), "unknown", JSON.stringify(value));
   }
 });
 

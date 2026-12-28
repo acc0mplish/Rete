@@ -44,7 +44,25 @@ function renderCheck(address: string, lang: ModuleLang, web: boolean) {
   return { html, body };
 }
 
-const choices = ["unknown", "offline", "signedOut", "dns", "timeout", "trust", "direct"] as const;
+const symptomChoices = ["unknown", "offline", "signedOut", "dns", "timeout", "trust", "direct", "udpBlocked"] as const;
+const overlayChoices = ["unknown", "direct", "peerRelay", "derp"] as const;
+
+function readOptions(markup: string) {
+  return [...markup.matchAll(/<option\b([^>]*)>(.*?)<\/option>/gs)].map(([, attributes, label]) => ({
+    value: attributes.match(/\bvalue="([^"]*)"/)?.[1],
+    label,
+    selected: /\sselected(?:[\s=]|$)/.test(attributes),
+  }));
+}
+
+for (const lang of ["en", "ko"] as const) {
+  test(`private relay distinguishes UDP blocking from delay and covers overlay advice in ${lang}`, () => {
+    assert.notEqual(copy("privateRelay.option.udpBlocked", lang), copy("privateRelay.option.timeout", lang));
+    assert.notEqual(copy("privateRelay.advice.udpBlocked", lang), copy("privateRelay.advice.timeout", lang));
+    const advice = overlayChoices.map((choice) => copy(`privateRelay.overlayAdvice.${choice}`, lang));
+    assert.equal(new Set(advice).size, overlayChoices.length);
+  });
+}
 
 const validAddresses = [
   { address: " w6-relay.invalid.:443 ", host: "w6-relay.invalid", port: 443 },
@@ -73,23 +91,34 @@ for (const lang of ["en", "ko"] as const) {
         assert.ok(body.includes(copy(web ? "privateRelay.web" : "privateRelay.desktop", lang)));
         assert.ok(!body.includes(copy(web ? "privateRelay.desktop" : "privateRelay.web", lang)));
         assert.ok(body.includes(copy("privateRelay.paths", lang)));
-        assert.ok(body.includes(copy("privateRelay.symptom", lang)));
         assert.ok(body.replace(/<[^>]+>/g, "").includes(`${copy("privateRelay.port", lang)} ${port}`));
 
-        const select = body.match(/<select\b[^>]*>(.*?)<\/select>/s);
-        assert.ok(select);
-        const options = [...select[1].matchAll(/<option\b([^>]*)>(.*?)<\/option>/gs)];
-        assert.deepEqual(options.map(([, attributes, label]) => ({
-          value: attributes.match(/\bvalue="([^"]*)"/)?.[1],
-          label,
-          selected: /\sselected(?:[\s=]|$)/.test(attributes),
-        })), choices.map((choice) => ({
+        const selects = [...body.matchAll(/<select\b[^>]*\sid="([^"]+)"[^>]*>(.*?)<\/select>/gs)];
+        assert.equal(selects.length, 2);
+        const [, symptomId, symptomOptions] = selects[0];
+        const [, overlayId, overlayOptions] = selects[1];
+        assert.notEqual(symptomId, overlayId);
+        const labels = [...body.matchAll(/<label\b[^>]*\sfor="([^"]+)"[^>]*>(.*?)<\/label>/gs)];
+        assert.deepEqual(labels.map(([, id, label]) => [id, label]), [
+          [symptomId, copy("privateRelay.symptom", lang)],
+          [overlayId, copy("privateRelay.overlayLabel", lang)],
+        ]);
+        assert.deepEqual(readOptions(symptomOptions), symptomChoices.map((choice) => ({
           value: choice,
           label: copy(`privateRelay.option.${choice}`, lang),
           selected: choice === "unknown",
         })));
-        assert.match(body, /\baria-live="polite"/);
-        assert.ok(body.includes(copy("privateRelay.advice.unknown", lang)));
+        assert.deepEqual(readOptions(overlayOptions), overlayChoices.map((choice) => ({
+          value: choice,
+          label: copy(`privateRelay.overlayOption.${choice}`, lang),
+          selected: choice === "unknown",
+        })));
+        const liveAdvice = [...body.matchAll(/<p\b[^>]*\saria-live="polite"[^>]*>(.*?)<\/p>/gs)];
+        assert.deepEqual(liveAdvice.map(([, message]) => message), [
+          copy("privateRelay.advice.unknown", lang),
+          copy("privateRelay.overlayAdvice.unknown", lang),
+        ]);
+        assert.ok(body.includes(copy("privateRelay.overlayBoundary", lang)));
       }
     });
 

@@ -1,6 +1,7 @@
 import { useCallback, useId, useState } from "react";
 import type { RoutePolicy, RouteStats } from "../lib/api";
-import { useT } from "../lib/i18n";
+import { useLang, useT } from "../lib/i18n";
+import { moduleText } from "../lib/module-i18n";
 import { store, useStore } from "../lib/store";
 import { IconCheck, IconChevron, IconLink, IconServer, IconSettings } from "./Icons";
 import { Popover } from "./Popover";
@@ -46,6 +47,7 @@ export function RouteIndicator({ route, direct, target, popout = false }: {
   popout?: boolean;
 }) {
   const t = useT();
+  const lang = useLang();
   const id = useId();
   const [open, setOpen] = useState(false);
   const close = useCallback(() => {
@@ -90,6 +92,8 @@ export function RouteIndicator({ route, direct, target, popout = false }: {
                 <p className="route-note">{t("session.pathTitle")}</p>
               </>
             )}
+            <p className="route-note">{moduleText(direct ? "privateRelay.mediaDirect" : "privateRelay.mediaRelayed", lang)}</p>
+            <p className="route-note">{moduleText("privateRelay.overlayBoundary", lang)}</p>
             {!popout && (
               <button type="button" className="route-settings" onClick={() => {
                 setOpen(false);

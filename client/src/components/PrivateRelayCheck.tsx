@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useState } from "react";
 import { moduleText, type ModuleLang } from "../lib/module-i18n";
-import { relayPort, symptomFrom, symptoms, type Symptom } from "../lib/private-relay";
+import { overlayPathFrom, overlayPaths, relayPort, symptomFrom, symptoms, type OverlayPath, type Symptom } from "../lib/private-relay";
 import "./privateRelayCheck.css";
 
 export function PrivateRelayCheck({ address, lang, web }: {
@@ -9,16 +9,22 @@ export function PrivateRelayCheck({ address, lang, web }: {
   web: boolean;
 }) {
   const symptomId = useId();
+  const overlayId = useId();
   const [symptom, setSymptom] = useState<Symptom>("unknown");
+  const [overlayPath, setOverlayPath] = useState<OverlayPath>("unknown");
   const port = relayPort(address);
 
   useLayoutEffect(() => {
     setSymptom("unknown");
-  }, [address]);
+    setOverlayPath("unknown");
+  }, [address, web]);
 
   return (
     <details className="private-relay-check" onToggle={(event) => {
-      if (!event.currentTarget.open) setSymptom("unknown");
+      if (!event.currentTarget.open) {
+        setSymptom("unknown");
+        setOverlayPath("unknown");
+      }
     }}>
       <summary>{moduleText("privateRelay.summary", lang)}</summary>
       {port === null ? (
@@ -37,6 +43,16 @@ export function PrivateRelayCheck({ address, lang, web }: {
             ))}
           </select>
           <p aria-live="polite">{moduleText(`privateRelay.advice.${symptom}`, lang)}</p>
+          <label htmlFor={overlayId}>{moduleText("privateRelay.overlayLabel", lang)}</label>
+          <select id={overlayId} value={overlayPath} onChange={(event) => {
+            setOverlayPath(overlayPathFrom(event.currentTarget.value));
+          }}>
+            {overlayPaths.map((option) => (
+              <option key={option} value={option}>{moduleText(`privateRelay.overlayOption.${option}`, lang)}</option>
+            ))}
+          </select>
+          <p aria-live="polite">{moduleText(`privateRelay.overlayAdvice.${overlayPath}`, lang)}</p>
+          <p>{moduleText("privateRelay.overlayBoundary", lang)}</p>
         </>
       )}
     </details>
