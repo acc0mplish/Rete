@@ -165,7 +165,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
   }, [s.viewOnly]);
   const [toast, setToast] = useState<string | null>(null);
   useEffect(() => {
-    if (s.monitorLayoutWarning) setToast("일부 분리 창을 열거나 저장된 위치로 이동할 수 없었습니다.");
+    if (s.monitorLayoutWarning) setToast(t("session.layoutWarning"));
   }, [s, s.monitorLayoutWarning]);
   const filesModule = useRef<ClipboardFilesEntry | null>(null);
   useEffect(() => {
@@ -503,12 +503,12 @@ export function SessionView({ s }: { s: RemoteSession }) {
                       <button type="button" className="dd-item" onClick={() => {
                         closeMenu();
                         void s.saveMonitorLayout().then((result) => setToast(
-                          result === "saved" ? "모니터 배치를 저장했습니다."
-                            : result === "partial" ? "모니터 배치를 저장했습니다. 일부 창 위치는 저장할 수 없었습니다."
-                            : "모니터 배치를 저장할 수 없습니다.",
+                          t(result === "saved" ? "session.layoutSaved"
+                            : result === "partial" ? "session.layoutPartial"
+                            : "session.layoutFailed"),
                         ));
                       }}>
-                        모니터 배치 저장
+                        {t("session.layoutSave")}
                       </button>
                       {s.hasMonitorLayout && (
                         <>
@@ -516,18 +516,21 @@ export function SessionView({ s }: { s: RemoteSession }) {
                             setMenu(null);
                             s.restoreMonitorLayout();
                           }}>
-                            저장한 모니터 배치 복원
+                            {t("session.layoutRestore")}
                           </button>
                           <button type="button" className="dd-item" onClick={() => {
                             closeMenu();
-                            setToast(s.resetMonitorLayout()
-                              ? "모니터 배치를 초기화했습니다." : "모니터 배치를 초기화할 수 없습니다.");
+                            setToast(t(s.resetMonitorLayout()
+                              ? "session.layoutResetDone" : "session.layoutResetFailed"));
                           }}>
-                            모니터 배치 초기화
+                            {t("session.layoutReset")}
                           </button>
                         </>
                       )}
                     </>
+                  )}
+                  {s.monitorLayoutWarning && (
+                    <div className="dd-foot muted small">{t("session.layoutWarning")}</div>
                   )}
                 </Dropdown>
               )}

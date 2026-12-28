@@ -117,6 +117,55 @@ test("Korean navigation, errors, fallback and module lookup", () => {
   }
 });
 
+test("monitor layout and display controls have explicit English and Korean copy", () => {
+  const keys = [
+    "session.layoutSave",
+    "session.layoutRestore",
+    "session.layoutReset",
+    "session.layoutSaved",
+    "session.layoutPartial",
+    "session.layoutFailed",
+    "session.layoutResetDone",
+    "session.layoutResetFailed",
+    "session.layoutWarning",
+    "session.switchDisplay",
+    "session.display",
+    "session.primary",
+    "session.allDisplays",
+    "session.showAll",
+    "session.showAllHint",
+    "session.showAllLimit",
+    "session.popOut",
+    "session.popIn",
+    "session.inWindow",
+    "session.popOutHint",
+    "session.popOutFailed",
+    "session.popoutClosedHint",
+  ] as const satisfies readonly MsgKey[];
+  const before = getLang();
+  try {
+    for (const key of keys) {
+      assert.ok(Object.hasOwn(en, key), `missing English copy for ${key}`);
+      assert.ok(Object.hasOwn(ko, key), `missing Korean copy for ${key}`);
+      setLang("en");
+      const english = t(key, { n: 42 });
+      setLang("ko");
+      const korean = t(key, { n: 42 });
+      assert.match(english, /[A-Za-z]/, key);
+      assert.match(korean, /[가-힣]/, key);
+      assert.notEqual(english, key);
+      for (const copy of [english, korean]) {
+        assert.doesNotMatch(copy, /\{\w+\}/, key);
+        if (key === "session.display" || key === "session.showAllLimit") {
+          assert.match(copy, /42/, key);
+        }
+      }
+    }
+  } finally {
+    setLang(before);
+  }
+});
+
 test("Korean translations preserve English placeholders", () => {
   const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
   const args = { n: 42, server: 3, client: 2, peer: 1, ours: 2, screen: true, input: false };

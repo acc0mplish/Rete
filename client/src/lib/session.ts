@@ -227,7 +227,13 @@ export class RemoteSession implements GamepadTarget {
   allDisplays = false;
   private monitorLayout: MonitorLayout | null = null;
   private layoutRestorePending = false;
+  private initialWebLayoutPending = false;
   private layoutRevision = 0;
+  private monitorConnection = 0;
+  private displayConnection = 0;
+  private readonly automaticOpenings = new WeakSet<Popout>();
+  private readonly restoreOpenings = new WeakSet<Popout>();
+  private readonly interruptedOpenings = new Set<string>();
   monitorLayoutWarning = false;
   hostCodecs?: Codec[];
   /** 对方报告的平台（hello 之前为 null，这时按 hostOs 猜） */
@@ -512,6 +518,7 @@ export class RemoteSession implements GamepadTarget {
         this.wantName = selected;
         this.allDisplays = all;
         this.layoutRestorePending = api.kind === "desktop";
+        this.initialWebLayoutPending = api.kind === "web";
       }
     }
     this.pairing = pairing ?? null;
@@ -873,6 +880,7 @@ export class RemoteSession implements GamepadTarget {
    */
   private scheduleRetry(reason: Problem | null) {
     if (this.disposed) return;
+    this.invalidateMonitorConnection();
     this.clearQualityConnection();
     this.qualityReports = null;
     this.sid = null;
@@ -943,6 +951,7 @@ export class RemoteSession implements GamepadTarget {
   /** 手动重连（关闭状态下） */
   reconnect() {
     if (this.disposed) return;
+    this.invalidateMonitorConnection();
     this.clearQualityConnection();
     if (!this.attempt.attempting) this.qualityReports = null;
     this.retries = 0;
@@ -953,6 +962,7 @@ export class RemoteSession implements GamepadTarget {
 
   dispose() {
     this.disposed = true;
+    this.invalidateMonitorConnection();
     this.clearQualityConnection();
     this.qualityReports = null;
     this.stopNative();
@@ -1192,6 +1202,7 @@ export class RemoteSession implements GamepadTarget {
           this.scheduleRetry(ev.reason);
         } else {
           // 对方主动断开：不自动重连
+          this.invalidateMonitorConnection();
           this.sid = null;
           this.stopUsbVideo();
           this.syncAudio();
@@ -1693,21 +1704,58 @@ export class RemoteSession implements GamepadTarget {
 
   /** 对方说了现在的显示器列表和每一路画面是哪个显示器（对方没说的时候只有第 0 路） */
   private setShown(displays: DisplayInfo[], current: number, shown: number[] | undefined) {
+    if (this.state === "live") this.displayConnection = this.monitorConnection;
     this.displays = displays;
     this.currentDisplay = current;
     this.shown = shown?.length ? shown : [current];
     // 第一次：只看一个显示器时就看对方开始时给的那个（主显示器）
     if (this.wantName === null) this.wantName = displays[current]?.name ?? null;
-    // 弹出去的显示器没了（对方拔掉了）、对方不能同时发好几路了：关掉它的窗口
-    for (const name of [...this.popouts.keys()]) {
-      if (this.maxStreams < 2 || (displays.length > 0 && !displays.some((d) => d.name === name))) this.dropPopout(name);
+    if (displays.length && this.initialWebLayoutPending) {
+      this.initialWebLayoutPending = false;
+      const savedSelection = this.monitorLayout?.selected;
+      if (savedSelection !== undefined && !displays.some((d) => d.name === savedSelection)) {
+        this.monitorLayoutWarning = true;
+      }
+    }
+    if (this.canStoreMonitorLayout) {
+      for (const [name, { popout }] of this.popouts) {
+        if (popout?.closed || popout?.win?.closed) this.dropPopout(name);
+      }
+      for (const [name, popout] of this.opening) {
+        if (!popout.closed && !popout.win?.closed) continue;
+        popout.close();
+        if (this.opening.get(name) === popout) popout.onClosed?.();
+        if (this.opening.get(name) === popout) this.opening.delete(name);
+      }
+      const available = new Set(displays.map((d) => d.name));
+      const limit = Math.max(0, Math.min(this.maxStreams, MAX_STREAMS) - 1);
+      let kept = 0;
+      for (const name of new Set([...this.popouts.keys(), ...this.opening.keys()])) {
+        if (kept < limit && (!displays.length || available.has(name))) {
+          kept++;
+          continue;
+        }
+        this.monitorLayoutWarning = true;
+        this.closeOpeningMonitor(name);
+        this.dropPopout(name);
+      }
+    } else {
+      for (const name of [...this.popouts.keys()]) {
+        if (this.maxStreams < 2 || (displays.length > 0 && !displays.some((d) => d.name === name))) this.dropPopout(name);
+      }
     }
     if (displays.length && !this.extension) {
       const detached = new Set([...this.popouts.keys(), ...this.opening.keys()]);
+      // Keep an explicit selection, but reserve pending windows when choosing a replacement.
+      if (!this.allDisplays && this.interruptedOpenings.size
+        && displays.some((d) => !detached.has(d.name) && !this.interruptedOpenings.has(d.name))) {
+        for (const name of this.interruptedOpenings) detached.add(name);
+      }
       const { selected, allDetached } = resolveMonitorSelection(this.wantName, displays, detached);
       this.wantName = selected;
       if (allDetached && selected !== null) {
-        this.opening.get(selected)?.close();
+        this.monitorLayoutWarning = true;
+        this.closeOpeningMonitor(selected);
         this.dropPopout(selected);
       }
     }
@@ -2402,18 +2450,52 @@ export class RemoteSession implements GamepadTarget {
     return this.monitorLayout !== null;
   }
 
+  private closeOpeningMonitor(name: string) {
+    const popout = this.opening.get(name);
+    if (!popout) return;
+    this.opening.delete(name);
+    popout.close();
+  }
+
+  private invalidateMonitorConnection() {
+    if (!this.canStoreMonitorLayout) return;
+    ++this.monitorConnection;
+    ++this.layoutRevision;
+    for (const [name, popout] of this.opening) {
+      if (!this.disposed && this.automaticOpenings.has(popout) && !popout.closed && !popout.win.closed) {
+        this.interruptedOpenings.add(name);
+        this.layoutRestorePending = true;
+      } else if (!this.disposed && this.restoreOpenings.has(popout)) {
+        this.monitorLayoutWarning = true;
+      }
+      this.closeOpeningMonitor(name);
+    }
+  }
+
   async saveMonitorLayout(): Promise<"saved" | "partial" | "failed"> {
     const selected = this.displays[this.wanted()[0]]?.name;
-    if (!this.canStoreMonitorLayout || this.state !== "live" || !selected || this.opening.size) return "failed";
+    const sid = this.sid;
+    if (!this.canStoreMonitorLayout || this.disposed || this.state !== "live" || sid === null
+      || !selected || this.opening.size) return "failed";
     const revision = ++this.layoutRevision;
-    const { allDisplays: all, scaleMode: mode, zoom } = this;
-    const windows = await Promise.all([...this.popouts.values()].map(async ({ name, popout }) => ({
+    const { allDisplays: all, scaleMode: mode, zoom, maxStreams } = this;
+    const displays = this.displays.map((display) => ({ ...display }));
+    const popouts = [...this.popouts.values()];
+    if (popouts.some(({ popout }) => popout.closed || popout.win.closed)) return "failed";
+    const windows = await Promise.all(popouts.map(async ({ name, popout }) => ({
       display: name,
       placement: popout.fullscreen || popout.hidden ? null
         : await captureWindowPlacement(popout, api.kind === "desktop").catch(() => null),
     })));
-    if (this.disposed || revision !== this.layoutRevision || this.state !== "live"
-      || windows.length !== this.popouts.size || windows.some((w) => !this.popouts.has(w.display))) return "failed";
+    if (this.disposed || revision !== this.layoutRevision || this.state !== "live" || this.sid !== sid
+      || this.displays[this.wanted()[0]]?.name !== selected || this.allDisplays !== all
+      || this.scaleMode !== mode || this.zoom !== zoom || this.maxStreams !== maxStreams || this.opening.size
+      || displays.length !== this.displays.length || displays.some((before, i) => {
+        const after = this.displays[i];
+        return before.name !== after.name || before.primary !== after.primary
+          || before.width !== after.width || before.height !== after.height || before.x !== after.x || before.y !== after.y;
+      }) || popouts.length !== this.popouts.size || popouts.some(({ name, popout }) =>
+        this.popouts.get(name)?.popout !== popout || popout.closed || popout.win.closed)) return "failed";
     const layout = { selected, all, mode, zoom, windows };
     try {
       globalThis.localStorage.setItem(monitorLayoutKey(this.server, this.code), JSON.stringify(layout));
@@ -2421,7 +2503,9 @@ export class RemoteSession implements GamepadTarget {
       return "failed";
     }
     this.monitorLayout = layout;
+    this.interruptedOpenings.clear();
     this.layoutRestorePending = false;
+    this.initialWebLayoutPending = false;
     this.monitorLayoutWarning = false;
     this.emit();
     return windows.some((w) => !w.placement) ? "partial" : "saved";
@@ -2429,20 +2513,60 @@ export class RemoteSession implements GamepadTarget {
 
   private restorePendingMonitorWindows() {
     if (this.layoutRestorePending && this.foreground && this.state === "live"
-      && this.sid !== null && this.displays.length) {
-      this.restoreMonitorLayout();
+      && this.sid !== null && this.displayConnection === this.monitorConnection && this.displays.length) {
+      this.applyMonitorLayout(true);
     }
   }
 
   restoreMonitorLayout() {
+    this.applyMonitorLayout(false);
+  }
+
+  private applyMonitorLayout(automatic: boolean) {
     const layout = this.monitorLayout;
-    if (!layout || !this.canStoreMonitorLayout || this.disposed || this.state !== "live" || !this.displays.length) return;
+    if (!layout || !this.canStoreMonitorLayout || this.disposed || this.state !== "live"
+      || this.sid === null || !this.displays.length) return;
     this.layoutRestorePending = false;
-    this.monitorLayoutWarning = false;
+    this.initialWebLayoutPending = false;
     const revision = ++this.layoutRevision;
+    for (const [name, { popout }] of this.popouts) {
+      if (popout.closed || popout.win.closed) this.dropPopout(name);
+    }
+    // Resume only unfinished windows. Keep the current selection, scale and other windows.
+    const retry = automatic && this.interruptedOpenings.size > 0;
+    const pending = layout.windows.filter(({ display }) => this.interruptedOpenings.has(display));
+    this.interruptedOpenings.clear();
+    if (retry) {
+      if (!this.displays.some((d) => d.name === layout.selected)) this.monitorLayoutWarning = true;
+      const { wantName, allDisplays } = this;
+      const current = this.displays[this.wanted()[0]].name;
+      const attached = this.displays.filter((_, i) => !this.isPopped(i));
+      const requested = new Set(pending.map((w) => w.display));
+      // Leave one stream for the main window without filling spare slots with other displays.
+      let main = current;
+      if (allDisplays && (requested.has(current) || !attached.some((d) => d.name === current))) {
+        main = attached.find((d) => !requested.has(d.name))?.name
+          ?? attached.find((d) => d.name === current)?.name ?? attached[0]?.name ?? current;
+      }
+      try {
+        this.wantName = main;
+        this.allDisplays = false;
+        for (const { display, placement } of pending) {
+          if (this.opening.has(display) || this.popouts.has(display)) continue;
+          const index = this.displays.findIndex((d) => d.name === display);
+          if (index < 0 || !this.popOut(index, { placement, revision, retry: true })) this.monitorLayoutWarning = true;
+        }
+      } finally {
+        this.wantName = wantName;
+        this.allDisplays = allDisplays;
+      }
+      this.popoutsChanged();
+      return;
+    }
     const { selected, windows } = resolveMonitorLayout(layout, this.displays, Math.min(this.maxStreams, MAX_STREAMS));
+    this.monitorLayoutWarning = selected !== layout.selected || windows.length !== layout.windows.length;
     const retained = new Set(windows.map((w) => w.display));
-    for (const popout of [...this.opening.values()]) popout.close();
+    for (const name of this.opening.keys()) this.closeOpeningMonitor(name);
     for (const name of [...this.popouts.keys()]) if (!retained.has(name)) this.dropPopout(name);
 
     this.releaseAll();
@@ -2454,11 +2578,11 @@ export class RemoteSession implements GamepadTarget {
     for (const { display, placement } of windows) {
       const existing = this.popouts.get(display)?.popout;
       if (existing) {
-        this.restoreMonitorWindow(existing, placement, revision);
+        this.restoreMonitorWindow(display, existing, placement, revision);
         continue;
       }
       const index = this.displays.findIndex((d) => d.name === display);
-      if (!this.popOut(index, { placement, revision })) this.monitorLayoutWarning = true;
+      if (!this.popOut(index, { placement, revision, automatic })) this.monitorLayoutWarning = true;
     }
     this.wantName = selected;
     this.allDisplays = layout.all;
@@ -2475,9 +2599,11 @@ export class RemoteSession implements GamepadTarget {
     }
     ++this.layoutRevision;
     this.monitorLayout = null;
+    this.interruptedOpenings.clear();
     this.layoutRestorePending = false;
+    this.initialWebLayoutPending = false;
     this.monitorLayoutWarning = false;
-    for (const popout of [...this.opening.values()]) popout.close();
+    for (const name of this.opening.keys()) this.closeOpeningMonitor(name);
     for (const name of [...this.popouts.keys()]) this.dropPopout(name);
     this.releaseAll();
     this.wantName = (this.displays.find((d) => d.primary) ?? this.displays[0])?.name ?? null;
@@ -2488,13 +2614,18 @@ export class RemoteSession implements GamepadTarget {
     return true;
   }
 
-  private restoreMonitorWindow(popout: Popout, placement: WindowPlacement | null, revision: number) {
-    const active = () => !this.disposed && !popout.closed && this.layoutRevision === revision;
+  private restoreMonitorWindow(name: string, popout: Popout, placement: WindowPlacement | null, revision: number) {
+    const sid = this.sid;
+    const connection = this.monitorConnection;
+    const active = () => this.monitorConnection === connection && this.sid === sid && sid !== null
+      && this.state === "live" && !this.disposed && this.layoutRevision === revision
+      && this.popouts.get(name)?.popout === popout && !popout.closed && !popout.win.closed;
     const failed = () => {
       if (!active()) return;
       this.monitorLayoutWarning = true;
       this.emit();
     };
+    if (!active()) return;
     if (!placement || popout.fullscreen || popout.hidden) return failed();
     void applyWindowPlacement(popout, placement, api.kind === "desktop", active).then((applied) => {
       if (!applied) failed();
@@ -2618,7 +2749,8 @@ export class RemoteSession implements GamepadTarget {
    */
   canPopOut(index: number): boolean {
     if (this.application) return index === 0 && !!this.appWindow && this.state === "live" && !this.isPopped(0);
-    if (this.extension || !this.displays[index] || this.state !== "live" || this.maxStreams < 2 || this.isPopped(index)) return false;
+    if (this.extension || this.sid === null || !this.displays[index] || this.state !== "live" || this.isPopped(index)
+      || this.popouts.size + this.opening.size >= Math.min(this.maxStreams, MAX_STREAMS) - 1) return false;
     const want = this.wanted();
     if (want.includes(index)) return want.filter((i) => !this.isPopped(i)).length > 1;
     const pending = [...this.opening.keys()].filter((name) => !want.some((i) => this.displays[i].name === name));
@@ -2629,12 +2761,16 @@ export class RemoteSession implements GamepadTarget {
    * 把第 index 个显示器放到单独的窗口里（要在点击里调用：浏览器只在用户操作里让开新窗口）。
    * 窗口准备好了才把画面换过去；打不开（例如浏览器拦住了）时返回 false
    */
-  popOut(index: number, restore?: { placement: WindowPlacement | null; revision: number }): boolean {
+  popOut(index: number, restore?: { placement: WindowPlacement | null; revision: number; automatic?: boolean; retry?: boolean }): boolean {
     if (!this.canPopOut(index)) return false;
     const name = this.displays[index].name;
+    const sid = this.sid;
+    const connection = this.monitorConnection;
     const popout = Popout.open(this.appWindow?.title || this.hostName || this.code, this.appWindow ?? undefined);
     if (!popout) return false;
     this.opening.set(name, popout);
+    if (restore?.automatic) this.automaticOpenings.add(popout);
+    if (restore) this.restoreOpenings.add(popout);
     popout.onClosed = () => {
       if (this.opening.get(name) === popout) {
         this.opening.delete(name);
@@ -2644,11 +2780,18 @@ export class RemoteSession implements GamepadTarget {
       this.emit();
     };
     popout.onReady = () => {
+      if (this.opening.get(name) !== popout) return;
       this.opening.delete(name);
-      if (this.disposed || this.popouts.has(name) || !this.displays.some((d) => d.name === name)) popout.close();
-      else {
+      if (this.disposed || popout.closed || popout.win.closed || this.popouts.has(name)
+        || !this.displays.some((d) => d.name === name)
+        || (!this.application && (this.monitorConnection !== connection || this.state !== "live"
+          || sid === null || this.sid !== sid))) {
+        if (restore && restore.revision === this.layoutRevision && !this.disposed) this.monitorLayoutWarning = true;
+        popout.close();
+        this.emit();
+      } else {
         this.attachPopout(name, popout);
-        if (restore) this.restoreMonitorWindow(popout, restore.placement, restore.revision);
+        if (restore) this.restoreMonitorWindow(name, popout, restore.placement, restore.revision);
       }
     };
     this.emit();

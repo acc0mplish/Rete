@@ -108,9 +108,21 @@ export function restorePlacement(
 
 type BrowserScreen = Screen & { availLeft?: number; availTop?: number };
 
-function browserWorkArea(s: BrowserScreen): WorkArea | null {
-  if (s.availLeft === undefined || s.availTop === undefined || s.availWidth <= 0 || s.availHeight <= 0) return null;
-  const area = { x: s.availLeft, y: s.availTop, w: s.availWidth, h: s.availHeight };
+function validBrowserRect(rect: Rect): boolean {
+  return Number.isFinite(rect.x) && Number.isFinite(rect.y)
+    && Number.isFinite(rect.w) && rect.w > 0 && Number.isFinite(rect.h) && rect.h > 0;
+}
+
+function browserBounds(win: Window): Rect {
+  return { x: win.screenX, y: win.screenY, w: win.outerWidth, h: win.outerHeight };
+}
+
+function browserWorkArea(s: BrowserScreen | null | undefined): WorkArea | null {
+  if (!s) return null;
+  const { availLeft: x, availTop: y, availWidth: w, availHeight: h } = s;
+  if (x === undefined || y === undefined) return null;
+  const area = { x, y, w, h };
+  if (!validBrowserRect(area)) return null;
   return { id: `web:${area.x},${area.y}`, area, scale: 1 };
 }
 
@@ -152,9 +164,10 @@ export async function captureWindowPlacement(target: LayoutWindow, desktop: bool
   if (!desktop) {
     const { win } = target;
     const area = browserWorkArea(win.screen);
-    return area && win.outerWidth > 0 && win.outerHeight > 0
-      ? capturePlacement({ x: win.screenX, y: win.screenY, w: win.outerWidth, h: win.outerHeight }, area)
-      : null;
+    const bounds = browserBounds(win);
+    if (!area || !validBrowserRect(bounds)) return null;
+    const placement = capturePlacement(bounds, area);
+    return validPlacement(placement) ? placement : null;
   }
   const { Window: NativeWindow, monitorFromPoint } = await import("@tauri-apps/api/window");
   const win = await NativeWindow.getByLabel(target.label);
@@ -175,15 +188,18 @@ export async function applyWindowPlacement(
   if (!desktop) {
     const { win } = target;
     const area = browserWorkArea(win.screen);
-    if (!area || !active()) return false;
+    if (!area || !validPlacement(placement) || !active()) return false;
     const areas = await browserWorkAreas(win, area);
-    if (!active()) return false;
+    if (!active() || !validBrowserRect(browserBounds(win))) return false;
     const rect = restorePlacement(placement, areas, area);
+    if (!validBrowserRect(rect)) return false;
     win.moveTo(rect.x, rect.y);
     win.resizeTo(rect.w, rect.h);
     await new Promise((resolve) => setTimeout(resolve, 150));
-    return active() && Math.abs(win.screenX - rect.x) <= 16 && Math.abs(win.screenY - rect.y) <= 16
-      && Math.abs(win.outerWidth - rect.w) <= 16 && Math.abs(win.outerHeight - rect.h) <= 16;
+    if (!active()) return false;
+    const actual = browserBounds(win);
+    return validBrowserRect(actual) && Math.abs(actual.x - rect.x) <= 16 && Math.abs(actual.y - rect.y) <= 16
+      && Math.abs(actual.w - rect.w) <= 16 && Math.abs(actual.h - rect.h) <= 16;
   }
   const { Window: NativeWindow, PhysicalPosition, PhysicalSize, availableMonitors, currentMonitor,
     monitorFromPoint, primaryMonitor } = await import("@tauri-apps/api/window");
