@@ -1,6 +1,7 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { useT } from "../lib/i18n";
+import { isImeKey } from "../lib/ime-key";
 import type { RemoteSession } from "../lib/session";
 import { IconAppWindow, IconArrowRight, IconPopIn, IconPopOut, IconRefresh, IconSearch } from "./Icons";
 
@@ -9,13 +10,15 @@ export function ApplicationPicker({ s }: { s: RemoteSession }) {
   const t = useT();
   const [query, setQuery] = useState("");
   const [separate, setSeparate] = useState(s.appSeparate);
+  const composing = useRef(false);
   const search = useId();
-  const filter = query.trim().toLocaleLowerCase();
-  const windows = s.appWindows.filter((w) => w.title.toLocaleLowerCase().includes(filter));
+  const filter = query.trim().toLocaleLowerCase().normalize("NFC");
+  const windows = s.appWindows.filter((w) => w.title.toLocaleLowerCase().normalize("NFC").includes(filter));
   const loading = !s.appState || s.sid === null;
   const locked = s.appState === "locked";
   const status = loading ? t("apps.loading") : locked ? t("apps.locked")
     : s.appState === "closed" ? t("apps.closed") : s.appState === "failed" ? t("apps.failed") : null;
+  const canSelect = status === null;
   return (
     <section className="app-picker">
       <div className="app-chooser">
@@ -31,8 +34,12 @@ export function ApplicationPicker({ s }: { s: RemoteSession }) {
           <IconSearch size={17} />
           <input id={search} type="search" autoFocus autoComplete="off" spellCheck={false}
             placeholder={t("apps.search")} value={query} onChange={(e) => setQuery(e.currentTarget.value)}
+            onCompositionStart={() => { composing.current = true; }}
+            onCompositionEnd={() => { composing.current = false; }}
+            onBlur={() => { composing.current = false; }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229 && windows.length === 1) {
+              if (e.key === "Enter" && !isImeKey(e.nativeEvent, composing.current)
+                && !e.repeat && canSelect && windows.length === 1) {
                 e.preventDefault();
                 s.selectApplication(windows[0].id, separate);
               }
@@ -45,7 +52,7 @@ export function ApplicationPicker({ s }: { s: RemoteSession }) {
           <ul className="app-list" role="list">
             {windows.map((w) => (
               <li key={w.id}>
-                <button type="button" title={w.title} disabled={loading} onClick={() => s.selectApplication(w.id, separate)}>
+                <button type="button" title={w.title} disabled={!canSelect} onClick={() => s.selectApplication(w.id, separate)}>
                   <IconAppWindow size={19} />
                   <bdi className="ellipsis">{w.title}</bdi>
                   <span className="muted small">{w.width} × {w.height}</span>

@@ -55,6 +55,37 @@ test("palette search finds a saved device by alias, original name and numeric co
   }
 });
 
+test("palette search matches Korean names, aliases, sessions and settings across NFC and NFD", () => {
+  for (const [labelForm, queryForm] of [["NFC", "NFD"], ["NFD", "NFC"]] as const) {
+    const koreanDevice = {
+      ...device,
+      label: "회의실 노트북".normalize(labelForm),
+      searchName: "서울 업무용".normalize(labelForm),
+      server: "비공개 기기 중계.example.test:443".normalize(labelForm),
+    } satisfies PaletteAction;
+    const koreanSession = {
+      ...session,
+      label: "원격 데스크톱".normalize(labelForm),
+      server: "비공개 세션 중계.example.test:443".normalize(labelForm),
+    } satisfies PaletteAction;
+    const koreanSettings = { ...settings, label: "일반 설정".normalize(labelForm) };
+    const candidates = [koreanDevice, koreanSession, koreanSettings];
+
+    for (const [query, expected] of [
+      ["회의실", koreanDevice],
+      ["서울 업무용", koreanDevice],
+      ["데스크톱", koreanSession],
+      ["일반 설정", koreanSettings],
+    ] as const) {
+      assert.deepEqual(filterPaletteActions(candidates, query.normalize(queryForm)), [expected], query);
+    }
+
+    for (const query of [koreanDevice.server, koreanSession.server, "비공개", "example.test:443"]) {
+      assert.deepEqual(filterPaletteActions(candidates, query.normalize(queryForm)), [], query);
+    }
+  }
+});
+
 test("duplicate device names keep their input order, references and distinct targets", () => {
   const first = { ...device, searchName: "Shared Workstation" } satisfies PaletteAction;
   const second = {

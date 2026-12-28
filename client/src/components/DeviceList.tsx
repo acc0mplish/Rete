@@ -6,6 +6,7 @@ import { api, type DevicePresence, type SavedDevice } from "../lib/api";
 import { bestCodec } from "../lib/codec";
 import { devicePlatform, deviceTitle, fmtCode, matchDevice, relativeTime, sameDevice, type DeviceId } from "../lib/devices";
 import { getLang, useT } from "../lib/i18n";
+import { isImeKey } from "../lib/ime-key";
 import { sessionStateText } from "../lib/messages";
 import { matchPreset, presetName, presetSettings } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
@@ -128,6 +129,7 @@ export function DeviceList() {
   const codec = bestCodec(decoders);
   const profiles = import.meta.env.VITE_RETE_PROFILES === "1" && profilesRegistered(api.kind);
   const search = useRef<HTMLInputElement>(null);
+  const searchComposing = useRef(false);
   const { query, updateQuery, shown, grid, palette } = useDeviceSearch(devices, relay.server, search);
   const [removed, setRemoved] = useState<SavedDevice | null>(null);
   const web = api.kind === "web";
@@ -160,8 +162,16 @@ export function DeviceList() {
           <input type="search" name="devices" ref={search} value={query} autoComplete="off" spellCheck={false}
             placeholder={t("devices.search")} aria-label={t("devices.search")}
             onChange={(e) => updateQuery(e.currentTarget.value)}
+            onCompositionStart={() => { searchComposing.current = true; }}
+            onCompositionEnd={() => { searchComposing.current = false; }}
+            onBlur={() => { searchComposing.current = false; }}
             onKeyDown={(e) => {
-              if (e.key === "Escape" && !e.nativeEvent.isComposing) updateQuery("");
+              if (e.key !== "Escape" && e.key !== "Enter") return;
+              if (isImeKey(e.nativeEvent, searchComposing.current)) {
+                e.stopPropagation();
+                return;
+              }
+              if (e.key === "Escape") updateQuery("");
             }} />
         </search>
       )}
@@ -243,6 +253,7 @@ function DeviceItem({ device, online, session, disabled, videoReady, profile, on
   const t = useT();
   useSession(session);
   const [editing, setEditing] = useState(false);
+  const renameComposing = useRef(false);
   const [expanded, setExpanded] = useState(false);
   const more = useRef<HTMLButtonElement>(null);
   const actions = useRef<HTMLDivElement>(null);
@@ -303,15 +314,18 @@ function DeviceItem({ device, online, session, disabled, videoReady, profile, on
           <input className="device-rename" autoFocus defaultValue={title} maxLength={60} aria-label={t("devices.rename")}
             autoComplete="off" spellCheck={false} enterKeyHint="done"
             onFocus={(e) => e.currentTarget.select()}
+            onCompositionStart={() => { renameComposing.current = true; }}
+            onCompositionEnd={() => { renameComposing.current = false; }}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+              if (e.key !== "Escape" && e.key !== "Enter") return;
+              e.stopPropagation();
+              if (isImeKey(e.nativeEvent, renameComposing.current)) return;
               if (e.key === "Escape") e.currentTarget.value = title;
-              if (e.key === "Escape" || e.key === "Enter") {
-                e.preventDefault();
-                e.currentTarget.blur();
-              }
+              e.preventDefault();
+              e.currentTarget.blur();
             }}
             onBlur={(e) => {
+              renameComposing.current = false;
               if (e.currentTarget.value !== title) renameDevice(device, e.currentTarget.value);
               setEditing(false);
             }} />
