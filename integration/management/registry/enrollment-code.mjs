@@ -1,7 +1,10 @@
 import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify } from 'node:crypto'
 import { actorHash } from './receipts.mjs'
 import { fail, isDeviceId } from './validation.mjs'
-import { createCodeClock, createCodeReaders, iso, lifetimeMs, prepareSchema } from './enrollment-code-status.mjs'
+import { createCodeObserver } from './enrollment-code-clock.mjs'
+import {
+  createCodeClock, createCodeReaders, iso, lifetimeMs, prepareSchema, stateAt, verificationTime,
+} from './enrollment-code-status.mjs'
 import { createCodeWrites } from './enrollment-code-writes.mjs'
 
 const issueFields = ['revision', 'verifiedAt']
@@ -92,14 +95,10 @@ function initializeEnrollmentCode({
   const findProof = db.prepare('SELECT revision, verified_at FROM enrollment_proof WHERE id = ? AND actor_hash = ?')
   const findActive = db.prepare('SELECT * FROM enrollment_code WHERE id = ? AND digest IS NOT NULL')
   const invalidate = db.prepare('UPDATE enrollment_code SET digest = NULL WHERE id = ? AND digest IS NOT NULL')
-  const expire = db.prepare('UPDATE enrollment_code SET digest = NULL WHERE digest IS NOT NULL AND expires_at <= ?')
   const clockForward = createCodeClock(db)
   const consume = db.prepare(`
     UPDATE enrollment_code SET digest = NULL, consumed_at = ?
     WHERE id = ? AND digest IS NOT NULL AND consumed_at IS NULL
-  `)
-  const saveClock = db.prepare(`
-    INSERT INTO enrollment_code_clock VALUES (1, ?) ON CONFLICT (singleton) DO UPDATE SET observed_at = excluded.observed_at
   `)
   const exists = db.prepare('SELECT 1 FROM enrollment_code WHERE id = ? AND actor_hash = ? AND revision = ? AND verified_at = ?')
   const insert = db.prepare(`
@@ -112,16 +111,7 @@ function initializeEnrollmentCode({
       AND digest IS NULL AND consumed_at = ?
   `)
   const { record, writeOne } = createCodeWrites(db)
-
-  function observe(now) {
-    if (!clockForward(now)) {
-      db.exec('UPDATE enrollment_code SET digest = NULL WHERE digest IS NOT NULL')
-      return false
-    }
-    saveClock.run(now)
-    expire.run(now)
-    return true
-  }
+  const observe = createCodeObserver(db, clockForward, writeOne)
 
   function readReview(access, id) {
     try {
@@ -211,9 +201,10 @@ function initializeEnrollmentCode({
     const result = transact(() => {
       requireCurrentConfig()
       const now = Date.now()
-      const forward = observe(now)
       const saved = parsed && findActive.get(body.id)
-      if (!forward || !saved || now < saved.issued_at || !current(saved) ||
+      const forward = observe(now)
+      if (!forward || !saved || !current(saved) ||
+          stateAt(saved, verificationTime(saved.verified_at, now), now) !== 'pending' ||
           !timingSafeEqual(saved.digest, digest(body, saved.spki_sha256)) ||
           sha256(parsed.spki).toString('hex') !== saved.spki_sha256 ||
           !verify(null, Buffer.from(JSON.stringify(message(body)), 'utf8'), parsed.key, parsed.signature)) {

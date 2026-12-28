@@ -607,22 +607,61 @@ for (const failure of ["RAISE(ABORT, 'synthetic audit failure')", 'RAISE(IGNORE)
   })
 }
 
-test('GET fails closed on commit failure and leaves no lookup audit', async t => {
+for (const [fault, statement] of Object.entries({
+  deleted: 'DELETE FROM enrollment_code_status_audit WHERE rowid = NEW.rowid',
+  altered: "UPDATE enrollment_code_status_audit SET organization_id = 'altered' WHERE rowid = NEW.rowid",
+  duplicated: `INSERT INTO enrollment_code_status_audit (organization_id, site_id, id, actor_hash, recorded_at)
+    VALUES (NEW.organization_id, NEW.site_id, NEW.id, NEW.actor_hash, NEW.recorded_at)`,
+})) {
+  test(`GET rejects a ${fault} status audit, rolls back and allows retry`, async t => {
+    const { db, open, review, proof, issue } = fixture(t)
+    const registry = open()
+    issue(registry, proof(registry, review(registry, 'approve').revision))
+    const expected = status(registry)
+    const audits = db.prepare('SELECT rowid, * FROM enrollment_code_status_audit ORDER BY rowid')
+    const codes = db.prepare('SELECT * FROM enrollment_code ORDER BY rowid')
+    const clock = db.prepare('SELECT * FROM enrollment_code_clock')
+    const before = { audits: audits.all(), codes: codes.all(), clock: clock.all() }
+
+    t.mock.timers.tick(1)
+    const asOf = new Date().toISOString()
+    db.exec(`
+      CREATE TRIGGER break_status_audit AFTER INSERT ON enrollment_code_status_audit
+      BEGIN ${statement}; END;
+    `)
+    assert.deepEqual(await getStatus(registry), { status: 503, body: { code: 'unavailable' } })
+    assert.deepEqual({ audits: audits.all(), codes: codes.all(), clock: clock.all() }, before)
+
+    db.exec('DROP TRIGGER break_status_audit')
+    assert.deepEqual(await getStatus(registry), { status: 200, body: { ...expected, asOf } })
+    const rows = audits.all()
+    assert.equal(rows.length, before.audits.length + 1)
+    assert.deepEqual(rows.slice(0, -1), before.audits)
+    assert.deepEqual({ ...rows.at(-1) }, {
+      ...before.audits[0], rowid: rows.at(-1).rowid, recorded_at: asOf,
+    })
+  })
+}
+
+test('GET fails closed on deferred commit failure and leaves no lookup audit', async t => {
   const { db, open, review, proof } = fixture(t)
   const registry = open()
   proof(registry, review(registry, 'approve').revision)
   db.exec(`
-    CREATE TABLE required_status_parent (id INTEGER PRIMARY KEY);
-    CREATE TABLE required_status_child (
-      id INTEGER REFERENCES required_status_parent(id) DEFERRABLE INITIALLY DEFERRED
-    );
-    CREATE TRIGGER fail_status_commit AFTER INSERT ON enrollment_code_status_audit
-    BEGIN INSERT INTO required_status_child VALUES (1); END;
+    CREATE TABLE required_status_parent (id TEXT PRIMARY KEY) STRICT;
+    DROP TABLE enrollment_code_status_audit;
+    CREATE TABLE enrollment_code_status_audit (
+      organization_id TEXT NOT NULL, site_id TEXT NOT NULL, id TEXT NOT NULL,
+      actor_hash TEXT NOT NULL, recorded_at TEXT NOT NULL,
+      FOREIGN KEY (id) REFERENCES required_status_parent(id) DEFERRABLE INITIALLY DEFERRED
+    ) STRICT;
+    CREATE INDEX enrollment_code_status_audit_clock ON enrollment_code_status_audit (recorded_at);
   `)
   assert.deepEqual(await getStatus(registry), { status: 503, body: { code: 'unavailable' } })
   assert.equal(db.prepare('SELECT count(*) AS count FROM enrollment_code_status_audit').get().count, 0)
-  db.exec('INSERT INTO required_status_parent VALUES (1)')
+  db.prepare('INSERT INTO required_status_parent (id) VALUES (?)').run(asset.id)
   assert.equal(status(registry).state, 'none')
+  assert.equal(db.prepare('SELECT id FROM enrollment_code_status_audit').get().id, asset.id)
 })
 
 test('GET refuses inconsistent recorded expiry', async t => {

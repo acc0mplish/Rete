@@ -82,7 +82,7 @@ export function createCodeClock(db) {
   }
 }
 
-function stateAt(saved, verified, now) {
+export function stateAt(saved, verified, now) {
   if (!saved) return 'none'
   const { issued_at: issued, expires_at: expires, consumed_at: consumed, digest } = saved
   if (!Number.isSafeInteger(issued) || !Number.isSafeInteger(expires) ||
@@ -98,7 +98,7 @@ function stateAt(saved, verified, now) {
   return digest === null ? 'inactive' : 'pending'
 }
 
-function verificationTime(verifiedAt, now) {
+export function verificationTime(verifiedAt, now) {
   const verified = Date.parse(verifiedAt)
   if (!Number.isFinite(verified) || iso(verified) !== verifiedAt || verified > now) fail(503, 'unavailable')
   return verified
@@ -127,7 +127,16 @@ export function createCodeReaders({
     FROM enrollment_code_status_audit WHERE rowid = ?
   `)
 
-  const enrollmentCodeStatus = (member, id) => transact(() => {
+  function transactRead(operation) {
+    try {
+      return transact(operation)
+    } catch (error) {
+      if (error.code?.startsWith('ERR_SQLITE') || error.code === 'ERR_OUT_OF_RANGE') fail(503, 'unavailable')
+      throw error
+    }
+  }
+
+  const enrollmentCodeStatus = (member, id) => transactRead(() => {
     requireCurrentConfig()
     const access = scope(member)
     if (!access.admin) fail(403, 'forbidden')
@@ -135,10 +144,11 @@ export function createCodeReaders({
     const actor = actorHash(access.configured)
     const review = readReview(access, id)
     const proof = findProof.get(id, actor)
-    if (review?.state !== 'approved' || proof?.revision !== review.revision ||
+    if (review?.state !== 'approved' || review.organizationId !== organizationId ||
+        proof?.revision !== review.revision ||
         proof.verified_at === null) fail(404, 'not-found')
 
-    const { organizationId, siteId, revision } = review
+    const { siteId, revision } = review
     const verifiedAt = proof.verified_at
     const saved = find.get(id, actor, revision, verifiedAt)
     if (saved && (saved.detached !== 0 || !matchesReview(saved, review))) fail(404, 'not-found')
@@ -148,7 +158,7 @@ export function createCodeReaders({
     if (!clockForward(now)) fail(503, 'unavailable')
     const state = stateAt(saved, verified, now)
     const asOf = iso(now)
-    if (audit.run(organizationId, siteId, id, actor, asOf).changes !== 1) fail(503, 'unavailable')
+    auditSummary([{ id, siteId }], review.organizationId, actor, asOf)
     return {
       scopeRevision: access.revision, id, organizationId, siteId, revision, verifiedAt, asOf, state,
       issuedAt: saved ? iso(saved.issued_at) : null,
@@ -191,10 +201,10 @@ export function createCodeReaders({
     return stateAt(saved, verified, now)
   }
 
-  function auditSummary(items, actor, asOf) {
+  function auditSummary(items, expectedOrganizationId, actor, asOf) {
     const before = totalChanges.get().count
     const rowids = items.map(({ id, siteId }) => {
-      const result = audit.run(organizationId, siteId, id, actor, asOf)
+      const result = audit.run(expectedOrganizationId, siteId, id, actor, asOf)
       if (result.changes !== 1) fail(503, 'unavailable')
       return result.lastInsertRowid
     })
@@ -202,35 +212,28 @@ export function createCodeReaders({
         new Set(rowids).size !== items.length) fail(503, 'unavailable')
     for (const [index, { id, siteId }] of items.entries()) {
       const saved = readAudit.get(rowids[index])
-      if (saved?.organization_id !== organizationId || saved.site_id !== siteId ||
+      if (saved?.organization_id !== expectedOrganizationId || saved.site_id !== siteId ||
           saved.id !== id || saved.actor_hash !== actor || saved.recorded_at !== asOf) fail(503, 'unavailable')
     }
   }
 
-  function enrollmentCodeSummary(member, ids) {
-    try {
-      return transact(() => {
-        requireCurrentConfig()
-        const access = scope(member)
-        if (!access.admin) fail(403, 'forbidden')
-        if (!Array.isArray(ids) || ids.length < 1 || ids.length > 20 ||
-            ![...ids].every(isDeviceId) || new Set(ids).size !== ids.length) fail(400, 'invalid-enrollment-code')
-        const reviews = approvedReviews(access, ids)
-        const now = Date.now()
-        if (!clockForward(now)) fail(503, 'unavailable')
-        const asOf = iso(now)
-        const actor = actorHash(access.configured)
-        const items = reviews.map(review => ({
-          id: review.id, siteId: review.siteId, state: summaryState(review, actor, now),
-        }))
-        auditSummary(items, actor, asOf)
-        return { scopeRevision: access.revision, organizationId, asOf, items }
-      })
-    } catch (error) {
-      if (error.code?.startsWith('ERR_SQLITE') || error.code === 'ERR_OUT_OF_RANGE') fail(503, 'unavailable')
-      throw error
-    }
-  }
+  const enrollmentCodeSummary = (member, ids) => transactRead(() => {
+    requireCurrentConfig()
+    const access = scope(member)
+    if (!access.admin) fail(403, 'forbidden')
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > 20 ||
+        ![...ids].every(isDeviceId) || new Set(ids).size !== ids.length) fail(400, 'invalid-enrollment-code')
+    const reviews = approvedReviews(access, ids)
+    const now = Date.now()
+    if (!clockForward(now)) fail(503, 'unavailable')
+    const asOf = iso(now)
+    const actor = actorHash(access.configured)
+    const items = reviews.map(review => ({
+      id: review.id, siteId: review.siteId, state: summaryState(review, actor, now),
+    }))
+    auditSummary(items, organizationId, actor, asOf)
+    return { scopeRevision: access.revision, organizationId, asOf, items }
+  })
 
   return { enrollmentCodeStatus, enrollmentCodeSummary }
 }
