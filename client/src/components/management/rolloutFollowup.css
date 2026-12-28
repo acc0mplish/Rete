@@ -11,3 +11,9 @@
 .rm-rollout-followup time {
   white-space: normal;
 }
+
+.rm-rollout-followup [data-testid="rollout-progress-summary"] {
+  padding: var(--klic-component-field-spacing-internal);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+}

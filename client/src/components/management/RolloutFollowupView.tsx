@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { OS_LABELS } from "./contracts.ts";
 import { PreflightTime } from "./PreflightVersions.tsx";
 import type { FollowupRow, RolloutFollowup } from "./rolloutFollowup.ts";
+import { rolloutProgress, type RolloutProgress } from "./rolloutProgress.ts";
 import "./rolloutRows.css";
 import "./rolloutFollowup.css";
 
@@ -16,6 +17,13 @@ const OUTCOMES = {
 
 type Outcome = keyof typeof OUTCOMES;
 const outcomes = Object.keys(OUTCOMES) as Outcome[];
+const PROGRESS_LABELS = {
+  lower: "버전 하락",
+  same: "버전 동일",
+  higher: "버전 상승",
+  unknown: "비교 불가",
+} satisfies Record<RolloutProgress, string>;
+const progressOptions = Object.keys(PROGRESS_LABELS) as RolloutProgress[];
 
 function outcomeCounts(rows: readonly FollowupRow[]) {
   const counts = { met: 0, below: 0, waiting: 0, unverified: 0, changed: 0 };
@@ -30,20 +38,28 @@ function stageLabel(stage: number) {
 export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
   const heading = useId();
   const [filter, setFilter] = useState<"all" | Outcome>("all");
+  const [progressFilter, setProgressFilter] = useState<"all" | RolloutProgress>("all");
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const search = query.trim().toLowerCase();
-  const matched = result.rows.filter(row =>
-    (filter === "all" || row.outcome === filter) && row.id.toLowerCase().includes(search),
-  );
-  const visible = matched.slice(0, limit);
+  const progressCounts = { lower: 0, same: 0, higher: 0, unknown: 0 };
+  const matched: { row: FollowupRow; progress: RolloutProgress | null }[] = [];
   const stages = new Map<string, FollowupRow[]>();
   for (const row of result.rows) {
+    const progress = rolloutProgress(row);
+    if (progress !== null) progressCounts[progress]++;
+    if ((filter === "all" || row.outcome === filter)
+      && (filter !== "below" || progressFilter === "all" || progress === progressFilter)
+      && row.id.toLowerCase().includes(search)) {
+      matched.push({ row, progress });
+    }
+
     const key = JSON.stringify([row.os, row.arch, row.target, row.stage]);
     const stage = stages.get(key);
     if (stage) stage.push(row);
     else stages.set(key, [row]);
   }
+  const visible = matched.slice(0, limit);
 
   return <section className="rm-rollout-followup rm-rollout-rows" aria-labelledby={heading}
     data-testid="rollout-followup">
@@ -52,6 +68,10 @@ export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
     <p>후속 확인 <PreflightTime value={result.asOf} localized /></p>
     <p>최초 후보 {result.rows.length}대 · 최초 제외 {result.excluded}대</p>
     <p>{outcomeCounts(result.rows)}</p>
+    <p data-testid="rollout-progress-summary">
+      목표 미달 중 {progressOptions.map(progress => `${PROGRESS_LABELS[progress]} ${progressCounts[progress]}대`).join(" · ")}
+    </p>
+    <p>목표 미달 기기의 이전·이후 데스크톱 빌드 버전을 SemVer 우선순위로 비교하며 빌드 메타데이터는 제외합니다.</p>
     <p>목표 충족은 데스크톱 빌드 보고 기준입니다. 업데이트 성공이나 확대 승인을 뜻하지 않습니다.</p>
     {stages.size > 0 && <ul className="rm-rollout-rows__list" aria-label="최초 그룹과 단계별 결과">
       {Array.from(stages, ([key, rows]) => {
@@ -67,12 +87,23 @@ export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
       <label>후속 결과
         <select data-testid="rollout-followup-filter" value={filter} onChange={event => {
           setFilter(event.currentTarget.value as "all" | Outcome);
+          setProgressFilter("all");
           setLimit(PAGE_SIZE);
         }}>
           <option value="all">전체</option>
           {outcomes.map(outcome => <option key={outcome} value={outcome}>{OUTCOMES[outcome]}</option>)}
         </select>
       </label>
+      {filter === "below" && <label>목표 미달 버전 변화
+        <select data-testid="rollout-progress-filter" value={progressFilter} onChange={event => {
+          setProgressFilter(event.currentTarget.value as "all" | RolloutProgress);
+          setLimit(PAGE_SIZE);
+        }}>
+          <option value="all">전체</option>
+          {progressOptions.map(progress =>
+            <option key={progress} value={progress}>{PROGRESS_LABELS[progress]}</option>)}
+        </select>
+      </label>}
       <label>기기 ID 검색
         <input type="search" autoComplete="off" data-testid="rollout-followup-search" value={query}
           onChange={event => {
@@ -85,7 +116,7 @@ export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
       {matched.length === 0 && " · 조건에 맞는 기기가 없습니다."}
     </p>
     {visible.length > 0 && <ul className="rm-rollout-rows__list" aria-label="후속 보고 기기">
-      {visible.map(row => <li key={row.id} data-testid="rollout-followup-row" data-device-id={row.id}>
+      {visible.map(({ row, progress }) => <li key={row.id} data-testid="rollout-followup-row" data-device-id={row.id}>
         <dl>
           <dt>기기 ID</dt><dd><code>{row.id}</code></dd>
           <dt>기준 등록 세대</dt><dd>{row.generation}</dd>
@@ -94,6 +125,9 @@ export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
           <dt>단계</dt><dd>{stageLabel(row.stage)}</dd>
           <dt>목표 버전</dt><dd>{row.target}</dd>
           <dt>후속 결과</dt><dd>{OUTCOMES[row.outcome]}</dd>
+          {progress !== null && <>
+            <dt>버전 변화</dt><dd data-testid="rollout-progress-row">{PROGRESS_LABELS[progress]}</dd>
+          </>}
           <dt>이전 버전</dt><dd>{row.before}</dd>
           <dt>이후 버전</dt><dd>{row.after ?? "확인 불가"}</dd>
           <dt>서버 수신 시각</dt><dd>{row.receivedAt
