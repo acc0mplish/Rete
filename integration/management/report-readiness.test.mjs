@@ -39,15 +39,16 @@ test('readiness reads bound state without creating a lock or running feature pro
   config.frontendManifest = join(dir, 'missing-manifest');
   async function check(localSequence) {
     let calls = 0;
+    const expected = localSequence === null ? result : { ...result, state: 'current' };
     const reply = await runReadiness(config, { send: async (url, tls, body) => {
       calls++;
       assert.equal(url.href, endpoint);
       assert.equal(tls.cert.toString(), rootCertificates[0]);
       assert.deepEqual(body, { id: config.id, generation: config.generation, localSequence });
-      return result;
+      return expected;
     } });
     assert.equal(calls, 1);
-    assert.deepEqual(reply, result);
+    assert.deepEqual(reply, expected);
   }
   await check(null);
   assert.deepEqual(await readdir(dir), ['cert.pem']);
@@ -105,7 +106,9 @@ for (const kind of ['valid', 'dangling']) {
   });
 }
 
-function transport(chunks, { statusCode = 200, mime = 'application/json' } = {}) {
+function transport(chunks, localSequence, {
+  statusCode = 200, contentTypes = ['application/json'], complete = true, streamError,
+} = {}) {
   let calls = 0;
   return (url, options, respond) => {
     assert.equal(++calls, 1);
@@ -118,38 +121,93 @@ function transport(chunks, { statusCode = 200, mime = 'application/json' } = {})
     const req = new EventEmitter();
     req.end = (payload) => {
       assert.equal(options.headers['Content-Length'], Buffer.byteLength(payload));
-      assert.deepEqual(JSON.parse(payload), { id: 'pc1', generation: 2, localSequence: null });
-      const response = Readable.from(chunks.map((chunk) => Buffer.from(chunk)));
-      Object.assign(response, { statusCode, headers: { 'content-type': mime } });
+      const response = Readable.from((function* () {
+        yield* chunks;
+        if (streamError) throw streamError;
+      })());
+      assert.deepEqual(JSON.parse(payload), { id: 'pc1', generation: 2, localSequence });
+      Object.assign(response, {
+        statusCode,
+        complete,
+        headers: { 'content-type': contentTypes[0] },
+        headersDistinct: { 'content-type': contentTypes },
+        rawHeaders: contentTypes.flatMap((value, index) => [
+          index === 0 ? 'Content-Type' : 'content-type', value,
+        ]),
+      });
       respond(response);
     };
     return req;
   };
 }
 
-function send(chunks, response) {
+function send(chunks, response, localSequence = null) {
   return sendReadiness(new URL(endpoint), { cert: 'synthetic-cert' },
-    { id: 'pc1', generation: 2, localSequence: null }, new AbortController().signal,
-    transport(chunks, response));
+    { id: 'pc1', generation: 2, localSequence }, new AbortController().signal,
+    transport(chunks, localSequence, response));
 }
 
 test('readiness transport returns all five states and accepts exactly 4096 bytes', async () => {
-  for (const state of ['initial', 'behind', 'current', 'ahead', 'suspended']) {
+  for (const [state, localSequence] of [
+    ['initial', null], ['behind', null], ['behind', 9], ['current', 9],
+    ['ahead', 9], ['suspended', null], ['suspended', 9],
+  ]) {
     const body = { ...result, state, collectionOutage: true };
-    const json = JSON.stringify(body);
-    assert.deepEqual(await send([json, ' '.repeat(4096 - json.length)],
-      { mime: 'application/json; charset=utf-8' }), body);
+    const json = Buffer.from(JSON.stringify(body));
+    const chunks = [json.subarray(0, 8), json.subarray(8), Buffer.alloc(4096 - json.length, 0x20)];
+    assert.deepEqual(await send(chunks,
+      { contentTypes: ['application/json; charset=utf-8'] }, localSequence), body);
   }
 });
 
 test('readiness rejects redirects, other errors, wrong MIME, malformed DTOs and oversized responses', async () => {
-  const json = JSON.stringify(result);
+  const json = Buffer.from(JSON.stringify(result));
   for (const statusCode of [302, 403]) await assert.rejects(send([json], { statusCode }));
-  await assert.rejects(send([json], { mime: 'application/jsonp' }));
-  await assert.rejects(send([json, ' '.repeat(4097 - json.length)]));
+  for (const contentTypes of [[], ['application/jsonp'], ['application/json; charset=latin1']]) {
+    await assert.rejects(send([json], { contentTypes }));
+  }
+  await assert.rejects(send([json, Buffer.alloc(4096 - json.length, 0x20), Buffer.from(' ')]));
   for (const body of ['', '{', 'null', '[]', JSON.stringify({ ...result, state: 'unknown' }),
     JSON.stringify({ ...result, hasReport: 0 }), JSON.stringify({ ...result, collectionOutage: 'false' }),
     JSON.stringify({ ...result, sequence: 0 }), JSON.stringify({ state: 'current', hasReport: true })]) {
-    await assert.rejects(send([body]));
+    await assert.rejects(send([Buffer.from(body)]));
   }
+});
+
+test('readiness rejects DTOs that contradict the requested sequence or report history', async () => {
+  for (const [body, localSequence] of [
+    [result, 9],
+    [{ ...result, state: 'current' }, null],
+    [{ ...result, state: 'ahead' }, null],
+    [{ ...result, hasReport: true }, null],
+  ]) {
+    await assert.rejects(send([Buffer.from(JSON.stringify(body))], {}, localSequence));
+  }
+  await assert.rejects(send([
+    Buffer.from('{"state":"current","state":"initial","hasReport":false,"collectionOutage":false}'),
+  ]));
+});
+
+test('readiness rejects duplicate Content-Type even when the normalized header is valid', async () => {
+  const json = Buffer.from(JSON.stringify(result));
+  for (const secondType of ['application/json', 'text/plain']) {
+    await assert.rejects(send([json], { contentTypes: ['application/json', secondType] }));
+  }
+});
+
+test('readiness requires a complete response with only Buffer chunks', async () => {
+  const json = Buffer.from(JSON.stringify(result));
+  await assert.rejects(send([json], { complete: false }));
+  await assert.rejects(send([json.subarray(0, -1)], { complete: false }));
+  await assert.rejects(send([json.toString()]));
+});
+
+test('readiness rejects a response stream error without exposing its message', async () => {
+  const json = Buffer.from(JSON.stringify(result));
+  const streamError = new Error('synthetic-stream-error-detail');
+  await assert.rejects(send([json], { streamError }), (error) => {
+    assert.ok(error instanceof Error);
+    assert.doesNotMatch(error.message, /synthetic-stream-error-detail/);
+    return true;
+  });
 });
