@@ -994,6 +994,7 @@ export interface TeamBookAuditQuery {
   readonly team: string | null;
   readonly action: "share" | "revoke" | null;
   readonly cursor: string | null;
+  readonly generation?: number;
 }
 
 export interface TeamBookAuditItem {

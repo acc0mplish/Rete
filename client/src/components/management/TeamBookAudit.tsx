@@ -8,10 +8,13 @@ import "./onboarding.css";
 import "./teamBookAudit.css";
 
 type Filters = Omit<TeamBookAuditQuery, "cursor">;
+type Draft = Omit<Filters, "generation"> & { generationText: string };
 type AuditItem = TeamBookAuditPage["items"][number];
 const EMPTY_FILTERS: Filters = { device: null, team: null, action: null };
 const PAGE_SIZE = 20;
 const ID_PATTERN = "[A-Za-z0-9_\\-]{1,64}";
+const DEVICE_PATTERN = new RegExp(`^${ID_PATTERN}$`);
+const GENERATION_PATTERN = /^[1-9][0-9]*$/;
 const CURSOR_PATTERN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 const ACTIONS = { share: "공유", revoke: "회수" } as const;
@@ -34,6 +37,13 @@ export async function readTeamBookAudit(
   signal: AbortSignal,
 ): Promise<InventoryResult<TeamBookAuditPage>> {
   const device = fixedDevice?.id ?? filters.device;
+  const generation = filters.generation;
+  const hasGeneration = Object.hasOwn(filters, "generation");
+  if (device !== null && (typeof device !== "string" || !DEVICE_PATTERN.test(device))) return UNAVAILABLE;
+  if (hasGeneration && (device === null ||
+      typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 1)) {
+    return UNAVAILABLE;
+  }
   const result = await inventory.listTeamBookAudit?.(
     { ...filters, device, cursor: cursors.at(-1) ?? null }, { scopeRevision: session.scopeRevision, signal },
   );
@@ -48,6 +58,8 @@ export async function readTeamBookAudit(
   const remaining = page.total - (cursors.length - 1) * PAGE_SIZE;
   if (page.scopeRevision !== session.scopeRevision || page.device !== device ||
       page.team !== filters.team || page.action !== filters.action ||
+      Object.hasOwn(page, "generation") !== hasGeneration ||
+      (hasGeneration && page.generation !== generation) ||
       !Number.isSafeInteger(page.total) || remaining < 0 || (remaining === 0 && cursors.length > 1) ||
       page.items.length !== Math.min(remaining, PAGE_SIZE)) return UNAVAILABLE;
 
@@ -59,6 +71,7 @@ export async function readTeamBookAudit(
   const sites = new Set(session.scope.sites.map(site => site.id));
   if (page.items.some(item => !sites.has(item.siteId) ||
       (device !== null && item.id !== device) ||
+      (hasGeneration && item.generation !== generation) ||
       (filters.team !== null && item.teamId !== filters.team) ||
       (filters.action !== null && item.action !== filters.action))) return UNAVAILABLE;
 
@@ -87,7 +100,8 @@ export function TeamBookAuditRow({ item, currentGeneration }: {
 }
 
 function AuditList({ inventory, session, onAccessError, fixedDevice }: Props) {
-  const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS);
+  const [draft, setDraft] = useState<Draft>({ device: null, team: null, action: null, generationText: "" });
+  const generationErrorId = useId();
   const [editing, setEditing] = useState(false);
   const [{ filters, cursors, version }, setRequest] = useState({
     filters: EMPTY_FILTERS, cursors: [null] as readonly (string | null)[], version: 0,
@@ -99,14 +113,24 @@ function AuditList({ inventory, session, onAccessError, fixedDevice }: Props) {
   const page = !editing && state.kind === "ready" && !state.refreshing ? state.data : null;
   const error = !editing && state.kind === "error" ? state.error : null;
   const expired = error?.status === 400 && error.code === "cursor-expired";
+  const generation = draft.generationText === "" ? undefined : Number(draft.generationText);
+  let generationError: string | null = null;
+  if (generation !== undefined) {
+    if (!GENERATION_PATTERN.test(draft.generationText) || !Number.isSafeInteger(generation)) {
+      generationError = "등록 세대는 앞에 0이 없는 양의 정수(최대 9007199254740991)로 입력해 주세요.";
+    } else if (!(fixedDevice?.id ?? draft.device)) {
+      generationError = "등록 세대를 지정하려면 기기 ID를 입력해 주세요.";
+    }
+  }
 
-  function edit(changes: Partial<Filters>) {
+  function edit(changes: Partial<Draft>) {
     setDraft(current => ({ ...current, ...changes }));
     setEditing(true);
   }
 
   function apply(next: Filters) {
-    setDraft(next);
+    const { device, team, action, generation } = next;
+    setDraft({ device, team, action, generationText: generation === undefined ? "" : String(generation) });
     setEditing(false);
     setRequest(current => ({ filters: next, cursors: [null], version: current.version + 1 }));
   }
@@ -120,12 +144,26 @@ function AuditList({ inventory, session, onAccessError, fixedDevice }: Props) {
     <p>명시적으로 공유하거나 회수한 기록입니다. 만료, 서버 재시작, 배정 변경은 회수로 기록하지 않습니다.
       현재 주소록이나 접근 권한은 이 기록에서 확인할 수 없습니다.</p>
     {fixedDevice && <p>기기 ID <bdi className="org-mono">{fixedDevice.id}</bdi> · 현재 세대 {fixedDevice.generation}.
-      다른 세대의 기록도 표시합니다. 공유·회수 직후에는 이력이 자동 갱신되지 않습니다.</p>}
-    <form className="onboarding-filters" onSubmit={event => { event.preventDefault(); apply(draft); }}>
+      {!editing && (filters.generation === undefined ? " 다른 세대의 기록도 표시합니다."
+        : ` 세대 ${filters.generation}의 기록만 표시합니다.`)}
+      {" "}공유·회수 직후에는 이력이 자동 갱신되지 않습니다.</p>}
+    <form className="onboarding-filters" onSubmit={event => {
+      event.preventDefault();
+      if (generationError) return;
+      const { device, team, action } = draft;
+      apply(generation === undefined ? { device, team, action } : { device, team, action, generation });
+    }}>
       {!fixedDevice && <label>기기 ID (완전 일치)
         <input type="search" data-testid="team-audit-device" value={draft.device ?? ""}
           maxLength={64} pattern={ID_PATTERN} onChange={event => edit({ device: event.currentTarget.value || null })} />
       </label>}
+      <label>등록 세대 (빈칸은 전체)
+        <input type="text" inputMode="numeric" data-testid="team-audit-generation"
+          value={draft.generationText} aria-invalid={generationError !== null}
+          aria-describedby={generationError ? generationErrorId : undefined}
+          onChange={event => edit({ generationText: event.currentTarget.value })} />
+      </label>
+      {generationError && <p id={generationErrorId} role="alert">{generationError}</p>}
       <label>팀 ID (완전 일치)
         <input type="search" data-testid="team-audit-team" value={draft.team ?? ""}
           maxLength={64} pattern={ID_PATTERN} onChange={event => edit({ team: event.currentTarget.value || null })} />
@@ -141,7 +179,10 @@ function AuditList({ inventory, session, onAccessError, fixedDevice }: Props) {
         </select>
       </label>
       <div className="onboarding-actions">
-        <button className="org-button" type="submit" data-testid="team-audit-apply">적용</button>
+        <button className="org-button" type="submit" data-testid="team-audit-apply"
+          disabled={generationError !== null}>적용</button>
+        {fixedDevice && <button className="org-button" type="button" data-testid="team-audit-current"
+          onClick={() => edit({ generationText: String(fixedDevice.generation) })}>현재 세대만</button>}
         <button className="org-button" type="button" data-testid="team-audit-reset"
           onClick={() => apply(EMPTY_FILTERS)}>초기화</button>
         {fixedDevice && <button className="org-button" type="button" data-testid="team-audit-refresh"

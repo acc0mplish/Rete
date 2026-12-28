@@ -79,8 +79,12 @@ function event(grant, action, offset, actor = 'self') {
   return { ...grant, action, recordedAt: iso(offset), actor }
 }
 
-function page(f, items, { device = null, team = null, action = null } = {}, actor = admin) {
-  return { scopeRevision: f.me(actor).scopeRevision, device, team, action, total: items.length, items, nextCursor: null }
+function page(f, items, { device = null, team = null, action = null, generation = undefined } = {}, actor = admin) {
+  return {
+    scopeRevision: f.me(actor).scopeRevision, device, team, action,
+    ...(generation === undefined ? {} : { generation: Number(generation) }),
+    total: items.length, items, nextCursor: null,
+  }
 }
 
 test('returns exact historical fields, exact intersecting filters, and principal-relative actors', t => {
@@ -123,6 +127,18 @@ test('requires current human administrator membership and rejects invalid query 
   ]) {
     assert.throws(() => f.query(query), { status: 400, code: 'invalid-query' }, query)
   }
+  const generationQuery = { device: 'pc-west', generation: '1' }
+  assert.throws(() => f.query(generationQuery, null), { status: 401, code: 'unauthenticated' })
+  assert.throws(() => f.query(generationQuery, { ...admin, subject: 'unknown' }), { status: 403, code: 'no-membership' })
+  assert.throws(() => f.query(generationQuery, { ...viewer, role: 'admin' }), { status: 403, code: 'forbidden' })
+  for (const query of ['generation=1', 'device=&generation=1', 'device=pc-west&generation=1&generation=1']) {
+    assert.throws(() => f.query(query), { status: 400, code: 'invalid-query' }, query)
+  }
+  for (const generation of ['', '0', '01', '+1', '-1', '1.0', '1e0', '0x1', ' 1', '1 ', '1\n', '１',
+    '9007199254740992']) {
+    assert.throws(() => f.query({ ...generationQuery, generation }), { status: 400, code: 'invalid-query' },
+      JSON.stringify(generation))
+  }
   assert.deepEqual(f.access(), [])
 })
 
@@ -160,10 +176,15 @@ test('history persists across restart and catalog loss, with current organizatio
   ]))
   const filters = { device: west.id, team: west.teamId }
   assert.deepEqual(f.query(filters), page(f, westHistory, filters))
+  const past = { ...filters, generation: '1' }
+  assert.deepEqual(f.query(past), page(f, westHistory, past))
+  const hiddenSite = { device: east.id, generation: '2' }
+  assert.deepEqual(f.query(hiddenSite), page(f, [], hiddenSite))
 
   f.open({ sites: ['west'], assets: [], catalog: null })
   f.inspect.prepare('DELETE FROM installation WHERE id = ?').run(west.id)
   assert.deepEqual(f.query(filters), page(f, westHistory, filters))
+  assert.deepEqual(f.query(past), page(f, westHistory, past))
 })
 
 function shareHistory(f, count) {
@@ -176,6 +197,46 @@ function shareHistory(f, count) {
   }
   return grants
 }
+
+test('paginates a single generation after intersecting device, team, action and site', t => {
+  const f = fixture(t)
+  const old = f.share()
+  f.revoke(old.grantId, otherAdmin)
+  const generation = String(Number.MAX_SAFE_INTEGER)
+  const replacement = { ...devices[0], generation: Number.MAX_SAFE_INTEGER, fingerprint: '2'.repeat(64) }
+  const east = { ...devices[1], generation: Number.MAX_SAFE_INTEGER, fingerprint: '3'.repeat(64) }
+  f.open({ assets: [replacement, east] })
+  const expected = shareHistory(f, 21)
+  const currentBeta = f.share({ teamId: 'Beta' })
+  f.share({ id: east.id })
+
+  const filters = { device: old.id, team: old.teamId, action: 'share', generation }
+  const first = f.query(filters)
+  const cursor = first.nextCursor
+  assert.match(cursor, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/)
+  assert.deepEqual(first, { ...page(f, expected, filters), items: expected.slice(0, 20), nextCursor: cursor })
+  for (const changed of [
+    { ...filters, generation: '1' }, { ...filters, generation: '2' },
+    { device: old.id, team: old.teamId, action: 'share' }, { ...filters, team: currentBeta.teamId },
+    { ...filters, action: 'revoke' }, { ...filters, device: east.id },
+  ]) {
+    assert.throws(() => f.query({ ...changed, cursor }), expired)
+  }
+  assert.throws(() => f.query({ ...filters, cursor }, otherAdmin), expired)
+  assert.deepEqual(f.query({ ...filters, cursor }), { ...page(f, expected.slice(20), filters), total: 21 })
+
+  const past = { device: old.id, generation: '1' }
+  assert.deepEqual(f.query(past, otherAdmin), page(f, [
+    event(old, 'revoke', 0), event(old, 'share', 0, 'admin'),
+  ], past, otherAdmin))
+  const absent = { ...past, generation: '2' }
+  assert.deepEqual(f.query(absent), page(f, [], absent))
+  assert.deepEqual(f.access(), [
+    [admin, 20, 20], [admin, 20, 1], [otherAdmin, 20, 2], [admin, 20, 0],
+  ].map(([actor, offset, count]) => ({
+    organization_id: 'org', actor_hash: actorHash(actor), recorded_at: iso(offset), returned_count: count,
+  })))
+})
 
 test('paginates 20+1 and binds the cursor to principal, filters and matching changes', t => {
   const f = fixture(t)

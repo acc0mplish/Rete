@@ -16,6 +16,11 @@ const page: TeamBookAuditPage = {
   items: [revoke, share], total: 2, nextCursor: null,
 };
 const cursor = "cGFnZQ.c2ln";
+const generationQuery = { ...query, generation: share.generation };
+const generationPage = { ...page, generation: share.generation };
+const previousGenerationShare = {
+  ...share, generation: 1, grantId: "00000000-0000-4000-8000-000000000002",
+};
 
 test("team book audit serializes only the exact query", () => {
   assert.equal(teamBookAuditPath({ device: null, team: null, action: null, cursor: null }), "/team-book-audit");
@@ -43,6 +48,52 @@ test("team book audit rejects invalid rows and mismatched filters", () => {
     { ...page, action: "share" }, { ...page, items: [share, revoke] }, { ...page, items: [share, share] },
     { ...page, items: [revoke, { ...share, generation: 1 }] },
   ]) assert.equal(validTeamBookAuditPage(invalid, query), false);
+});
+
+test("team book audit serializes generation without changing existing parameter order", () => {
+  const path = teamBookAuditPath({ ...generationQuery, action: "revoke", cursor });
+  assert.ok(path);
+  assert.ok(path.startsWith("/team-book-audit?"));
+  const params = new URLSearchParams(path.slice("/team-book-audit?".length));
+  assert.deepEqual(params.getAll("generation"), ["2"]);
+  params.delete("generation");
+  assert.equal(params.toString(), "device=Device_1&team=team-1&action=revoke&cursor=" + cursor);
+
+  assert.equal(teamBookAuditPath({ ...generationQuery, device: null }), null);
+  assert.equal(teamBookAuditPath({ ...generationQuery, extra: true } as TeamBookAuditQuery), null);
+});
+
+test("team book audit accepts only positive safe integer generations", () => {
+  for (const generation of [1, Number.MAX_SAFE_INTEGER]) {
+    const selected = { ...query, generation };
+    const path = teamBookAuditPath(selected);
+    assert.ok(path);
+    assert.deepEqual(new URLSearchParams(path.split("?")[1]).getAll("generation"), [String(generation)]);
+    assert.ok(validTeamBookAuditPage({ ...page, generation, items: [{ ...share, generation }], total: 1 }, selected));
+  }
+
+  for (const generation of [undefined, null, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, NaN, Infinity, "2"]) {
+    const invalid = { ...query, generation } as TeamBookAuditQuery;
+    assert.equal(teamBookAuditPath(invalid), null);
+    assert.equal(validTeamBookAuditPage({ ...generationPage, generation }, generationQuery), false);
+  }
+});
+
+test("team book audit requires an exact generation echo and matching rows", () => {
+  assert.ok(validTeamBookAuditPage(generationPage, generationQuery));
+  const empty = { ...generationPage, items: [], total: 0 };
+  assert.ok(validTeamBookAuditPage(empty, generationQuery));
+  assert.equal(validTeamBookAuditPage({ ...page, items: [], total: 0 }, generationQuery), false);
+  assert.equal(validTeamBookAuditPage(page, generationQuery), false);
+  assert.equal(validTeamBookAuditPage(generationPage, query), false);
+  assert.equal(validTeamBookAuditPage({ ...generationPage, generation: 1 }, generationQuery), false);
+  assert.equal(validTeamBookAuditPage({ ...generationPage, extra: true }, generationQuery), false);
+
+  const mixed = { ...page, items: [share, previousGenerationShare] };
+  assert.ok(validTeamBookAuditPage(mixed, query));
+  assert.equal(validTeamBookAuditPage({ ...mixed, generation: 2 }, generationQuery), false);
+  assert.ok(validTeamBookAuditPage({ ...page, generation: 1, items: [previousGenerationShare], total: 1 },
+    { ...query, generation: 1 }));
 });
 
 test("team book audit checks 20+1 pagination and opaque cursor shape", () => {

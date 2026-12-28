@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer, type ViteDevServer } from "vite";
 import type {
-  InventoryError, InventoryResult, ManagementSession, TeamBookAuditItem, TeamBookAuditPage,
+  InventoryError, InventoryResult, ManagementSession, TeamBookAuditItem, TeamBookAuditPage, TeamBookAuditQuery,
 } from "../../src/components/management/contracts.ts";
 
 let vite: ViteDevServer;
@@ -46,6 +46,7 @@ const item: TeamBookAuditItem = {
   actor: "admin",
 };
 const filters = { device: item.id, team: item.teamId, action: item.action };
+const generationFilters = { ...filters, generation: item.generation };
 const page: TeamBookAuditPage = {
   ...filters, scopeRevision: session.scopeRevision, total: 1, items: [item], nextCursor: null,
 };
@@ -119,9 +120,62 @@ test("enforces cursor shape, page size, and cursor history for 20+1 rows", async
   assert.deepEqual(await read({ ...first, total: 41 }, [null, cursor]), unavailable);
 });
 
+test("fixed device overrides the draft device and keeps the selected historical generation across pages", async () => {
+  const fixedDevice = { id: item.id, generation: item.generation + 1 };
+  const draft = { ...generationFilters, device: "other-device" };
+  const cursor = "fixture.generation";
+  const first = {
+    ...page, generation: item.generation, total: 21, nextCursor: cursor,
+    items: Array.from({ length: 20 }, (_, index) => ({
+      ...item, grantId: `00000000-0000-4000-8000-${String(index + 2).padStart(12, "0")}`,
+    })),
+  };
+  const second = { ...page, generation: item.generation, total: 21 };
+  const signal = new AbortController().signal;
+  const queries: TeamBookAuditQuery[] = [];
+  const props: Parameters<typeof view.readTeamBookAudit>[0] = {
+    session, fixedDevice, onAccessError: unexpected,
+    inventory: { listTeamBookAudit: async (query, request) => {
+      queries.push(query);
+      assert.deepEqual(request, { scopeRevision: session.scopeRevision, signal });
+      return { ok: true, data: query.cursor === null ? first : second };
+    } },
+  };
+  assert.deepEqual(await view.readTeamBookAudit(props, draft, [null], signal), { ok: true, data: first });
+  assert.deepEqual(await view.readTeamBookAudit(props, draft, [null, cursor], signal), { ok: true, data: second });
+  assert.deepEqual(queries, [
+    { ...generationFilters, cursor: null },
+    { ...generationFilters, cursor },
+  ]);
+});
+
+test("rejects missing or mismatched generation echoes and mixed generations", async () => {
+  const selected = { ...page, generation: item.generation };
+  const mixed = { ...selected, total: 2, items: [item, { ...item, generation: item.generation + 1 }] };
+  const signal = new AbortController().signal;
+  for (const data of [page, { ...selected, generation: item.generation + 1 }, mixed]) {
+    const result = await view.readTeamBookAudit({
+      session, onAccessError: unexpected,
+      inventory: { listTeamBookAudit: async () => ({ ok: true, data }) },
+    }, generationFilters, [null], signal);
+    assert.deepEqual(result, unavailable);
+  }
+  assert.deepEqual(await read(selected), unavailable);
+});
+
+test("rejects a generation without an effective device before calling inventory", async () => {
+  const draft = { ...generationFilters, device: null };
+  const result = await view.readTeamBookAudit({
+    session, onAccessError: unexpected,
+    inventory: { listTeamBookAudit: async () => unexpected() },
+  }, draft, [null], new AbortController().signal);
+  assert.deepEqual(result, unavailable);
+});
+
 test("canceled reads discard success and report 401/403 only to the originating active session", async () => {
+  const selected = { ...page, generation: item.generation };
   const replies: InventoryResult<TeamBookAuditPage>[] = [
-    { ok: true, data: page },
+    { ok: true, data: selected },
     { ok: false, error: { status: 401, code: "unauthenticated" } },
     { ok: false, error: { status: 403, code: "forbidden" } },
   ];
@@ -135,7 +189,7 @@ test("canceled reads discard success and report 401/403 only to the originating 
       const request = view.readTeamBookAudit({
         session, inventory: { listTeamBookAudit: () => pending.promise },
         onAccessError: error => reportSessionAccessError(current, origin, error),
-      }, filters, [null], controller.signal);
+      }, generationFilters, [null], controller.signal);
 
       controller.abort();
       if (replaced) current = { ...current, session: {} };
