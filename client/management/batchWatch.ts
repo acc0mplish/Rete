@@ -1,5 +1,5 @@
 import type {
-  BatchWatchPage, BatchWatchRequest, BatchWatchResult, LiveInventoryRequest, ScopeRevision,
+  BatchRetryRequest, BatchWatchPage, BatchWatchRequest, BatchWatchResult, LiveInventoryRequest, ScopeRevision,
 } from "../src/components/management/contracts.ts";
 import { exactRecord, positiveInteger, timestamp, validBatchReport, validItem } from "./batchValidation.ts";
 import { validBulkPreflightRequest } from "./bulkPreflight.ts";
@@ -7,6 +7,9 @@ import { validVersion } from "./desktopBuild.ts";
 import { validAttempts, validReportWatchOperationId, validReportWatchRevision } from "./reportWatch.ts";
 
 const PAGE_FIELDS = ["scopeRevision", "operationId", "startedAt", "snapshotHash", "items"];
+const RETRY_FIELDS = ["operationId", "snapshotHash", "asOf", "targets"];
+const RETRY_TARGET_FIELDS = ["id", "generation", "watchId", "state", "status", "lastSequence"];
+const DEVICE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const ATTEMPT_PAGE_FIELDS = [...PAGE_FIELDS, "asOf", "attempts"];
 const ATTEMPT_ENTRY_FIELDS = ["id", "watchId", "attempts"];
 const FOLLOW_UP_PAGE_FIELDS = [...PAGE_FIELDS, "asOf", "followUp"];
@@ -20,6 +23,7 @@ const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } a
 const INVALID = { ok: false, error: { status: 400, code: "invalid-watch-batch" } } as const;
 const NOT_FOUND = { ok: false, error: { status: 404, code: "not-found" } } as const;
 type ScopedRequest = LiveInventoryRequest & { readonly scopeRevision: ScopeRevision };
+type BatchCommand = BatchWatchRequest | BatchRetryRequest;
 
 type BatchMode = "default" | "attempts" | "followUp" | "builds";
 const pageFields = {
@@ -39,7 +43,7 @@ function validBuildEntry(entry: unknown, report: Record<string, unknown>): boole
 }
 
 function validPage(
-  data: unknown, operationId: string, scopeRevision: ScopeRevision, command: BatchWatchRequest | null,
+  data: unknown, operationId: string, scopeRevision: ScopeRevision, command: BatchCommand | null,
   mode: BatchMode,
 ): data is BatchWatchPage {
   if (!exactRecord(data, pageFields[mode]) || data.scopeRevision !== scopeRevision ||
@@ -59,9 +63,13 @@ function validPage(
   const expiresAt = mode === "attempts" ? new Date(startedAt + 900_000).toISOString() : "";
   const ids = new Set<string>();
   const watchIds = new Set<string>();
+  const retry = command !== null && "asOf" in command ? command : null;
+  const parentWatchIds = new Set(retry?.targets.map(({ watchId }) => watchId));
   for (const [index, item] of data.items.entries()) {
     if (!validItem(item, startedAt) || ids.has(item.id) ||
         (command !== null && item.id !== command.targets[index]?.id)) return false;
+    if (retry !== null && (item.generation !== retry.targets[index]?.generation ||
+        item.watchId === null || parentWatchIds.has(item.watchId))) return false;
     ids.add(item.id);
     if (item.watchId !== null) {
       if (watchIds.has(item.watchId)) return false;
@@ -91,12 +99,40 @@ function snapshot(page: BatchWatchPage): string {
   return JSON.stringify(page.items.map(({ id, generation }) => [id, generation]));
 }
 
+function exactRetryRecord(value: unknown, fields: readonly string[]): value is Record<string, unknown> {
+  return exactRecord(value, fields) && Reflect.ownKeys(value).length === fields.length &&
+    [Object.prototype, null].includes(Object.getPrototypeOf(value));
+}
+
+function copyRetry(parentOperationId: string, body: unknown): BatchRetryRequest | null {
+  if (!validReportWatchOperationId(parentOperationId) || !exactRetryRecord(body, RETRY_FIELDS)) return null;
+  const { operationId, snapshotHash, asOf, targets } = body;
+  if (!validReportWatchOperationId(operationId) || operationId === parentOperationId ||
+      !validReportWatchRevision(snapshotHash) || typeof asOf !== "string" || !Number.isFinite(timestamp(asOf)) ||
+      !Array.isArray(targets) || targets.length < 1 || targets.length > 100) return null;
+  const copied: BatchRetryRequest["targets"][number][] = [];
+  const ids = new Set<string>();
+  for (const target of targets) {
+    if (!exactRetryRecord(target, RETRY_TARGET_FIELDS)) return null;
+    const { id, generation, watchId, state, status, lastSequence } = target;
+    if (typeof id !== "string" || !DEVICE_ID.test(id) || ids.has(id) ||
+        !positiveInteger(generation) || !validReportWatchOperationId(watchId) ||
+        (state !== "expired" && state !== "interrupted" && state !== "cancelled") ||
+        (status !== "delayed" && status !== "long-unreported" && status !== "never-reported")) return null;
+    if ((lastSequence !== null && !positiveInteger(lastSequence)) ||
+        (status === "never-reported") !== (lastSequence === null)) return null;
+    ids.add(id);
+    copied.push({ id, generation, watchId, state, status, lastSequence });
+  }
+  return { operationId, snapshotHash, asOf, targets: copied };
+}
+
 export function batchWatchMethods(api: string, options: RequestInit) {
   const endpoint = api + "/report-watch-batches";
 
   async function requestBatch(
-    operationId: string, command: BatchWatchRequest | null, { signal, scopeRevision }: ScopedRequest,
-    mode: BatchMode = "default",
+    operationId: string, command: BatchCommand | null, { signal, scopeRevision }: ScopedRequest,
+    mode: BatchMode = "default", url = command === null ? endpoint + "/" + operationId : endpoint,
   ): Promise<BatchWatchResult> {
     try {
       const headers = new Headers({ Accept: "application/json", "X-Rete-Scope-Revision": scopeRevision });
@@ -110,7 +146,7 @@ export function batchWatchMethods(api: string, options: RequestInit) {
         request.referrerPolicy = "strict-origin";
         request.body = JSON.stringify(command);
       }
-      const response = await fetch(command === null ? endpoint + "/" + operationId : endpoint, request);
+      const response = await fetch(url, request);
       if (response.status === 401 || response.status === 403) {
         void response.body?.cancel().catch(() => {});
         return response.status === 401
@@ -162,6 +198,14 @@ export function batchWatchMethods(api: string, options: RequestInit) {
         targets: body.targets.map(({ id, editVersion }) => ({ id, editVersion })),
       };
       return requestBatch(command.operationId, command, request);
+    },
+    async retryWatchBatch(
+      parentOperationId: string, body: BatchRetryRequest, request: ScopedRequest,
+    ): Promise<BatchWatchResult> {
+      request.signal?.throwIfAborted();
+      const command = copyRetry(parentOperationId, body);
+      if (command === null) return INVALID;
+      return requestBatch(command.operationId, command, request, "default", endpoint + "/" + parentOperationId + "/retries");
     },
     async getWatchBatch(
       operationId: string, request: ScopedRequest & {

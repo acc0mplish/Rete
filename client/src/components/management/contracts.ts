@@ -406,6 +406,20 @@ export interface BatchWatchRequest {
   readonly targets: readonly { readonly id: DeviceId; readonly editVersion: string }[];
 }
 
+export interface BatchRetryRequest {
+  readonly operationId: string;
+  readonly snapshotHash: string;
+  readonly asOf: string;
+  readonly targets: readonly {
+    readonly id: DeviceId;
+    readonly generation: number;
+    readonly watchId: string;
+    readonly state: "expired" | "interrupted" | "cancelled";
+    readonly status: "delayed" | "long-unreported" | "never-reported";
+    readonly lastSequence: number | null;
+  }[];
+}
+
 export interface BatchWatchItem {
   readonly id: DeviceId;
   readonly generation: number;
@@ -1326,6 +1340,8 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
   reportWatch?(id: DeviceId, body: ReportWatchCommand | null,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision; readonly includeAttempts?: boolean }): Promise<ReportWatchResult>;
   startWatchBatch?(body: BatchWatchRequest,
+    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<BatchWatchResult>;
+  retryWatchBatch?(parentOperationId: string, body: BatchRetryRequest,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<BatchWatchResult>;
   getWatchBatch?(operationId: string,
     request: LiveInventoryRequest & {

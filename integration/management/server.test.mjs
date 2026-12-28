@@ -2249,7 +2249,7 @@ test('bulk preflight HTTPS POST protects the full bounded request', async t => {
   expectError(await send(), 503, 'unavailable');
 });
 
-test('report watch batch HTTPS routes protect start and lookup', async t => {
+test('report watch batch HTTPS routes protect start, retry and lookup', async t => {
   const { config, browserPort } = await serverFixture(t);
   const viewer = config.members[0];
   const admin = { ...viewer, role: 'admin' };
@@ -2258,6 +2258,15 @@ test('report watch batch HTTPS routes protect start and lookup', async t => {
   const body = { operationId, targets: [target] };
   const path = API + '/report-watch-batches';
   const detail = path + '/' + operationId;
+  const retryPath = detail + '/retries';
+  const retryTarget = {
+    id: 'pc1', generation: 1, watchId: 'abcdefab-1234-4000-8000-000000000002',
+    state: 'expired', status: 'never-reported', lastSequence: null,
+  };
+  const retryBody = {
+    operationId: 'abcdefab-1234-4000-8000-000000000003', snapshotHash: 'b'.repeat(64),
+    asOf: '2026-12-27T00:00:00.000Z', targets: [retryTarget],
+  };
   let revision = 'scope';
   let remaining = Infinity;
   let changeScope = false;
@@ -2271,6 +2280,11 @@ test('report watch batch HTTPS routes protect start and lookup', async t => {
     };
   };
   const startWatchBatch = t.mock.fn(result);
+  const retryResult = () => ({
+    ...result(), operationId: retryBody.operationId,
+    items: [{ ...result().items[0], state: 'waiting', watchId: 'abcdefab-1234-4000-8000-000000000004' }],
+  });
+  const retryWatchBatch = t.mock.fn(retryResult);
   const buildsResult = () => ({
     ...result(),
     asOf: '2026-12-27T00:00:00.000Z',
@@ -2291,7 +2305,7 @@ test('report watch batch HTTPS routes protect start and lookup', async t => {
         scopeRevision: changeScope && remaining === 0 ? 'changed' : revision,
         permissions: { organization: member === admin },
       }),
-      startWatchBatch, watchBatch, close() {},
+      startWatchBatch, retryWatchBatch, watchBatch, close() {},
     }),
   });
   t.after(() => server.close());
@@ -2306,6 +2320,7 @@ test('report watch batch HTTPS routes protect start and lookup', async t => {
   const post = (headers = {}, data = JSON.stringify(body), url = path) => send('POST', url, {
     Origin: config.origin, 'Content-Type': 'application/json', ...headers,
   }, data);
+  const retry = (headers = {}, data = JSON.stringify(retryBody), url = retryPath) => post(headers, data, url);
   const get = (headers, url = detail, data) => send('GET', url, headers, data);
   const buildsHeader = { 'X-Rete-Watch-Builds': '1' };
   const attemptsHeader = { 'X-Rete-Watch-Attempts': '1' };
@@ -2316,7 +2331,9 @@ test('report watch batch HTTPS routes protect start and lookup', async t => {
   expectError(await send('DELETE', detail), 404, 'not-found');
   expectError(await get({}, path + '/' + operationId.toUpperCase()), 404, 'not-found');
   expectError(await get({}, detail + '/extra'), 404, 'not-found');
-  for (const request of [get, post]) {
+  expectError(await get({}, retryPath), 404, 'not-found');
+  expectError(await retry({}, undefined, retryPath + '/extra'), 404, 'not-found');
+  for (const request of [get, post, retry]) {
     expectError(await request({ Cookie: 'test=missing' }), 401, 'unauthenticated');
     expectError(await request({ Authorization: `Bearer ${'0'.repeat(64)}` }), 401, 'unauthenticated');
     expectError(await request({ Cookie: 'test=viewer' }), 403, 'forbidden');
@@ -2360,20 +2377,52 @@ test('report watch batch HTTPS routes protect start and lookup', async t => {
     expectError(await post({}, invalid), 400, 'invalid-watch-batch');
   }
 
+  expectError(await retry({ Origin: [config.origin, config.origin] }), 403, 'forbidden');
+  expectError(await retry({ Origin: 'https://other.localhost' }), 403, 'forbidden');
+  expectError(await retry({ 'Content-Type': 'text/plain' }), 415, 'unsupported-media-type');
+  expectError(await retry({}, undefined, retryPath + '?'), 400, 'invalid-watch-batch');
+  expectError(await retry({}, undefined, path + '/invalid/retries'), 400, 'invalid-watch-batch');
+  for (const headers of [attemptsHeader, followUpHeader, buildsHeader]) {
+    expectError(await retry(headers), 400, 'invalid-watch-batch');
+  }
+  const retryOversized = ' '.repeat(65537);
+  expectError(await retry({ 'Content-Length': 65537 }, retryOversized), 413, 'body-too-large');
+  expectError(await retry({ 'Transfer-Encoding': 'chunked' }, retryOversized), 413, 'body-too-large');
+  for (const invalid of [
+    '{',
+    JSON.stringify({ ...retryBody, extra: true }),
+    JSON.stringify({ ...retryBody, operationId }),
+    JSON.stringify({ ...retryBody, targets: [retryTarget, retryTarget] }),
+    JSON.stringify({ ...retryBody, targets: [{ ...retryTarget, lastSequence: 1 }] }),
+  ]) {
+    expectError(await retry({}, invalid), 400, 'invalid-watch-batch');
+  }
+
   remaining = 1;
   expectError(await post({}, '{'), 401, 'unauthenticated');
   remaining = 2;
   changeScope = true;
   expectError(await post(), 403, 'forbidden');
+  changeScope = false;
+  remaining = 1;
+  expectError(await retry({}, '{}'), 401, 'unauthenticated');
+  remaining = 2;
+  changeScope = true;
+  expectError(await retry(), 403, 'forbidden');
   remaining = Infinity;
   changeScope = false;
   assert.equal(startWatchBatch.mock.callCount(), 0);
+  assert.equal(retryWatchBatch.mock.callCount(), 0);
   assert.equal(watchBatch.mock.callCount(), 0);
 
   const started = await post({}, JSON.stringify(body).padEnd(32768));
   assert.equal(started.status, 200);
   assert.deepEqual(JSON.parse(started.body), result());
   assert.deepEqual(startWatchBatch.mock.calls[0].arguments, [admin, body]);
+  const retried = await retry({}, JSON.stringify(retryBody).padEnd(65536));
+  assert.equal(retried.status, 200);
+  assert.deepEqual(JSON.parse(retried.body), retryResult());
+  assert.deepEqual(retryWatchBatch.mock.calls[0].arguments, [admin, operationId, retryBody]);
 
   revision = 'fresh-scope';
   const read = await get();
@@ -2394,11 +2443,14 @@ test('report watch batch HTTPS routes protect start and lookup', async t => {
 
   failure = { status: 409, code: 'stale-watch-batch' };
   expectError(await post(), 409, 'stale-watch-batch');
+  expectError(await retry(), 409, 'stale-watch-batch');
   failure = { status: 404 };
   expectError(await post(), 404, 'not-found');
+  expectError(await retry(), 404, 'not-found');
   expectError(await get(), 404, 'not-found');
   failure = {};
   expectError(await post(), 503, 'unavailable');
+  expectError(await retry(), 503, 'unavailable');
   expectError(await get(), 503, 'unavailable');
 });
 

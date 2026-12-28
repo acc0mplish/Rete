@@ -12,7 +12,7 @@ import {
   policyPreviewBody, preflightPreviewBody,
   rejectRequest, reportBody,
   reportControlBody, reportLeaseBody, reportReadinessBody, reportWatchBody, RequestError, serveStatic, siteReviewBody, target, teamBookBody,
-  validClientQuery, validOperationId, watchBatchBody,
+  validClientQuery, validOperationId, watchBatchBody, watchRetryBody,
 } from './server/http.mjs';
 import {
   hasServiceBearer, SERVICE_INVENTORY_PATH, SERVICE_POLICY_PATH, SERVICE_WATCHES_PATH,
@@ -154,16 +154,18 @@ function validReceiptQuery(params) {
 async function watchBatchRoute(auth, registry, origin, req, res, path) {
   const start = path === WATCH_BATCHES;
   const operationId = start ? null : path.slice(WATCH_BATCH_DETAIL.length);
+  const retry = start ? null : operationId.match(/^([^/]+)\/retries$/);
+  const write = start || retry !== null;
   const attempts = req.headersDistinct['x-rete-watch-attempts'];
   const followUp = req.headersDistinct['x-rete-watch-follow-up'];
   const builds = req.headersDistinct['x-rete-watch-builds'];
   const selection = attempts ?? followUp ?? builds;
-  if (start ? req.method !== 'POST' : !validOperationId(operationId) ||
+  if (write ? req.method !== 'POST' : !validOperationId(operationId) ||
       (req.method !== 'GET' && !(req.method === 'POST' && selection !== undefined))) {
     return rejectRequest(res, 404, 'not-found');
   }
   let member = authorizedMember(auth, registry, req, true);
-  if (req.url !== path || (!start && hasBody(req)) ||
+  if (req.url !== path || (!write && hasBody(req)) ||
       (attempts && followUp) || (builds && (attempts || followUp)) ||
       (selection && (req.method !== 'GET' || selection.length !== 1 || selection[0] !== '1'))) {
     return rejectRequest(res, 400, 'invalid-watch-batch');
@@ -171,17 +173,19 @@ async function watchBatchRoute(auth, registry, origin, req, res, path) {
   if (builds) return json(res, 200, registry.watchBatch(member, operationId, false, false, true));
   if (followUp) return json(res, 200, registry.watchBatch(member, operationId, false, true));
   if (attempts) return json(res, 200, registry.watchBatch(member, operationId, true));
-  if (!start) return json(res, 200, registry.watchBatch(member, operationId));
+  if (!write) return json(res, 200, registry.watchBatch(member, operationId));
 
   const origins = req.headersDistinct.origin;
   if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
   let body;
   try {
-    body = await watchBatchBody(req);
+    body = await (retry ? watchRetryBody(req, retry[1]) : watchBatchBody(req));
   } finally {
     member = authorizedMember(auth, registry, req, true);
   }
-  return json(res, 200, registry.startWatchBatch(member, body));
+  return json(res, 200, retry
+    ? registry.retryWatchBatch(member, retry[1], body)
+    : registry.startWatchBatch(member, body));
 }
 
 function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimit) {

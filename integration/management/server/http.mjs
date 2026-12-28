@@ -2,6 +2,7 @@ import { open, realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { extname, join, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { parseWatchRetry } from '../registry/parse-watch-retry.mjs';
 import { validFeatureQuery } from '../registry/features.mjs';
 import {
   validAssignmentGap, validCertificateState, validDesktopChange, validReportMode, validVersionSource,
@@ -237,6 +238,13 @@ export async function watchBatchBody(req) {
     throw new RequestError(400, code);
   }
   return body;
+}
+
+export async function watchRetryBody(req, parentOperationId) {
+  if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
+    throw new RequestError(415, 'unsupported-media-type');
+  }
+  return parseWatchRetry(parentOperationId, await readJson(req, 64 * 1024, 'invalid-watch-batch'));
 }
 
 export async function reportControlBody(req) {
