@@ -2,7 +2,7 @@ import { useId } from "react";
 import type { BulkPreflightItem } from "./contracts.ts";
 import { platformSignals, platformSignalsFor, type PlatformSignal } from "./platformSignals.ts";
 
-const SIGNAL_LABELS = {
+export const SIGNAL_LABELS = {
   userInstall: "윈도우 사용자별 설치",
   service: "윈도우 서비스 중지 또는 없음",
   tray: "윈도우 트레이 중지",
@@ -11,6 +11,12 @@ const SIGNAL_LABELS = {
   portalInput: "Wayland 입력 승인 대기",
   blocked: "리눅스 화면 캡처 또는 입력 차단",
   headless: "리눅스 헤드리스",
+  macScreenDenied: "macOS 화면 기록 허용 안 됨",
+  macScreenRestart: "macOS 화면 기록 재실행 필요",
+  macScreenUnknown: "macOS 화면 기록 미확인",
+  macInputDenied: "macOS 입력 제어 허용 안 됨",
+  macInputRestart: "macOS 입력 제어 재실행 필요",
+  macInputUnknown: "macOS 입력 제어 미확인",
 } satisfies Record<PlatformSignal, string>;
 
 type Filter = PlatformSignal | "all";
@@ -38,6 +44,9 @@ export function PlatformSignalFilter({ items, value, onChange }: {
         ))}
       </select>
     </label>
-    <p id={hintId}>전체 조회 결과 기준으로 한 기기를 여러 항목에 집계할 수 있습니다. 사용자별 설치는 서비스 장애가 아니며, 포털 승인 대기와 중계 연결 문제는 별개입니다.</p>
+    <p id={hintId}>
+      전체 조회 결과 기준으로 한 기기를 여러 항목에 집계할 수 있습니다. 사용자별 설치는 서비스 장애가 아니며, 포털 승인 대기와 중계 연결 문제는 별개입니다.
+      {" "}macOS의 ‘재실행 필요’는 보고 시점의 상태이며 현재 권한이나 실제 동작을 보장하지 않습니다.
+    </p>
   </>;
 }

@@ -10,6 +10,7 @@ const windows = {
   ...common, install: "system", service: "running", tray: "running", session: "active",
 } as const;
 const linux = { ...common, session: "wayland", capture: "available", input: "available" } as const;
+const macos = { ...common, screen: "denied", input: "denied" } as const;
 
 function item(
   os: BulkPreflightItem["os"],
@@ -22,6 +23,7 @@ function item(
 test("publishes the platform signals in filter order", () => {
   assert.deepEqual(platformSignals, [
     "userInstall", "service", "tray", "signedOut", "portalCapture", "portalInput", "blocked", "headless",
+    "macScreenDenied", "macScreenRestart", "macScreenUnknown", "macInputDenied", "macInputRestart", "macInputUnknown",
   ]);
 });
 
@@ -78,6 +80,40 @@ test("distinguishes headless sessions and suppresses portal approval outside Way
   })), ["headless"]);
 });
 
+test("classifies all macOS screen and input permission pairs in filter order", () => {
+  const permissions = [
+    ["granted", [], []],
+    ["denied", ["macScreenDenied"], ["macInputDenied"]],
+    ["restart-required", ["macScreenRestart"], ["macInputRestart"]],
+    ["unknown", ["macScreenUnknown"], ["macInputUnknown"]],
+  ] as const;
+  for (const [screen, screenSignals] of permissions) {
+    for (const [input, , inputSignals] of permissions) {
+      assert.deepEqual(platformSignalsFor(item("macos", { ...macos, screen, input })),
+        [...screenSignals, ...inputSignals], `screen=${screen}, input=${input}`);
+    }
+  }
+});
+
+test("rejects invalid or mismatched macOS reports", () => {
+  for (const field of ["screen", "input"] as const) {
+    const invalid = { ...macos, [field]: "available" } as BulkPreflightItem["preflight"];
+    assert.deepEqual(platformSignalsFor(item("macos", invalid)), [], field);
+  }
+  const incomplete = { ...common, screen: "denied" } as BulkPreflightItem["preflight"];
+  assert.deepEqual(platformSignalsFor(item("macos", incomplete)), []);
+  const mixed = { ...macos, session: linux.session };
+  assert.deepEqual(platformSignalsFor(item("macos", mixed)), []);
+  assert.deepEqual(platformSignalsFor(item("macos", linux)), []);
+  for (const os of ["windows", "linux", "unknown"] as const) {
+    assert.deepEqual(platformSignalsFor(item(os, macos)), [], os);
+  }
+  for (const status of ["never", "missing", "stale", "suspended", "outage", "insufficient", "unknown"] as const) {
+    assert.deepEqual(platformSignalsFor(item("macos", macos, status)), [], status);
+  }
+  assert.deepEqual(platformSignalsFor(item("macos", null, "enough")), []);
+});
+
 test("requires a current report whose platform and space status match", () => {
   const stopped = { ...windows, service: "stopped" } as const;
   for (const status of ["never", "missing", "stale", "suspended", "outage"] as const) {
@@ -89,13 +125,27 @@ test("requires a current report whose platform and space status match", () => {
   for (const os of ["linux", "macos", "unknown"] as const) {
     assert.deepEqual(platformSignalsFor(item(os, stopped)), [], os);
   }
-  assert.deepEqual(platformSignalsFor(item("macos", { ...common, screen: "denied", input: "denied" })), []);
 
   const incomplete = {
     arch: common.arch, space: common.space, requiredMiB: common.requiredMiB, receivedAt: common.receivedAt,
     install: "system", service: "stopped", tray: "stopped",
   } as const;
   assert.deepEqual(platformSignalsFor(item("windows", incomplete as BulkPreflightItem["preflight"])), []);
+});
+
+test("replaces macOS permission signals when the same device reports again", () => {
+  const initial = item("macos", macos);
+  const changed = {
+    ...initial, status: "insufficient",
+    preflight: { ...macos, space: "insufficient", screen: "granted", input: "restart-required",
+      receivedAt: "2026-12-29T00:01:00.000Z" },
+  } as const;
+  const cleared = {
+    ...changed, preflight: { ...changed.preflight, input: "granted", receivedAt: "2026-12-29T00:02:00.000Z" },
+  } as const;
+  assert.deepEqual(platformSignalsFor(initial), ["macScreenDenied", "macInputDenied"]);
+  assert.deepEqual(platformSignalsFor(changed), ["macInputRestart"]);
+  assert.deepEqual(platformSignalsFor(cleared), []);
 });
 
 test("reclassifies the same device from current report status and clears old signals", () => {

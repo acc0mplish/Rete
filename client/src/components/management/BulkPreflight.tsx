@@ -5,7 +5,7 @@ import type {
   DeviceRow, Inventory, InventoryError, ScopeRevision,
 } from "./contracts.ts";
 import { PlatformChecks } from "./PlatformChecks.tsx";
-import { PlatformSignalFilter } from "./PlatformSignalFilter.tsx";
+import { PlatformSignalFilter, SIGNAL_LABELS } from "./PlatformSignalFilter.tsx";
 import { platformSignalsFor, type PlatformSignal } from "./platformSignals.ts";
 import { RolloutPreview } from "./RolloutPreview.tsx";
 import type { RolloutRecheckAccess } from "./RolloutRecheck.tsx";
@@ -92,8 +92,9 @@ export function BulkPreflightResults({ page, recheck }: { page: BulkPreflightPag
   }
   const visible = filterPreflight(page.items, filter, reason, query)
     .filter(item => matchesPreflightVersion(item, versionState, versionSource) &&
-      (action === "all" || preflightAction(item) === action) &&
-      (signal === "all" || platformSignalsFor(item).includes(signal)));
+      (action === "all" || preflightAction(item) === action))
+    .map(item => ({ item, signals: platformSignalsFor(item) }))
+    .filter(({ signals }) => signal === "all" || signals.includes(signal));
 
   function resetFilters() {
     setFilter("all");
@@ -135,7 +136,7 @@ export function BulkPreflightResults({ page, recheck }: { page: BulkPreflightPag
     <button type="button" data-testid="bulk-preflight-reset" onClick={resetFilters}>전체 조건 초기화</button>
     <p aria-live="polite">필터 결과 {visible.length}대{visible.length === 0 && " · 조건에 맞는 기기가 없습니다."}</p>
     <ul>
-      {visible.map(item => <li key={item.id} data-testid="bulk-preflight-row">
+      {visible.map(({ item, signals }) => <li key={item.id} data-testid="bulk-preflight-row">
         <dl>
           <dt>기기 ID</dt><dd>{item.id}</dd>
           <dt>등록 세대</dt><dd>{item.generation}</dd>
@@ -145,6 +146,11 @@ export function BulkPreflightResults({ page, recheck }: { page: BulkPreflightPag
           <dt>현장 조치 이유</dt><dd data-testid="bulk-preflight-reasons">
             {checkReasons(item).map(key => REASON_LABELS[key]).join(" · ") || "해당 없음"}
           </dd>
+          {signals.length > 0 && <>
+            <dt>플랫폼 점검 항목</dt><dd data-testid="bulk-preflight-row-signals">
+              {signals.map(key => SIGNAL_LABELS[key]).join(" · ")}
+            </dd>
+          </>}
         </dl>
         {item.versionEvidence && <PreflightVersionRow evidence={item.versionEvidence} status={item.status} />}
         <details>

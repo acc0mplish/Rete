@@ -1,14 +1,18 @@
 import type { BulkPreflightItem } from "./contracts.ts";
 import { copyPreflight } from "./preflightCompare.ts";
 
-export const platformSignals = ["userInstall", "service", "tray", "signedOut", "portalCapture", "portalInput", "blocked", "headless"] as const;
+export const platformSignals = [
+  "userInstall", "service", "tray", "signedOut", "portalCapture", "portalInput", "blocked", "headless",
+  "macScreenDenied", "macScreenRestart", "macScreenUnknown",
+  "macInputDenied", "macInputRestart", "macInputUnknown",
+] as const;
 
 export type PlatformSignal = (typeof platformSignals)[number];
 
 export function platformSignalsFor(item: BulkPreflightItem): PlatformSignal[] {
   const { os, status } = item;
   if (status !== "enough" && status !== "insufficient" && status !== "unknown") return [];
-  if (os !== "windows" && os !== "linux") return [];
+  if (os !== "windows" && os !== "linux" && os !== "macos") return [];
 
   const preflight = copyPreflight(os, item.preflight ?? undefined);
   if (!preflight || preflight.space !== status) return [];
@@ -26,6 +30,14 @@ export function platformSignalsFor(item: BulkPreflightItem): PlatformSignal[] {
     if (session === "wayland" && input === "approval-required") signals.push("portalInput");
     if (capture === "blocked" || input === "blocked") signals.push("blocked");
     if (session === "headless") signals.push("headless");
+  } else if (os === "macos" && "screen" in preflight) {
+    const { screen, input } = preflight;
+    if (screen === "denied") signals.push("macScreenDenied");
+    if (screen === "restart-required") signals.push("macScreenRestart");
+    if (screen === "unknown") signals.push("macScreenUnknown");
+    if (input === "denied") signals.push("macInputDenied");
+    if (input === "restart-required") signals.push("macInputRestart");
+    if (input === "unknown") signals.push("macInputUnknown");
   }
   return signals;
 }
