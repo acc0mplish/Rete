@@ -2,6 +2,7 @@ import { useState } from "react";
 import type {
   EnrollmentException, EnrollmentExceptionCommand, InventoryError, ManagementSession, OnboardingItem,
 } from "./contracts.ts";
+import { enrollmentRecovery, type EnrollmentOperation } from "./enrollmentRecovery.ts";
 import { exceptionReasons, exceptionRetries } from "./exceptionLabels.ts";
 import { ExceptionHistory } from "./ExceptionHistory.tsx";
 import { useEnrollmentException, useExceptionHistory } from "./useOnboardingQueue.ts";
@@ -13,10 +14,9 @@ const seoulTime = new Intl.DateTimeFormat("ko-KR", {
 });
 
 const errors = {
-  missing: "설치 예정 기기를 찾을 수 없습니다.",
-  unavailable: "등록 예외를 조회할 수 없습니다.",
+  missing: "설치 예정 기기를 찾을 수 없습니다. 목록을 다시 조회해 기기가 있는지 확인해 주세요.",
+  unavailable: "등록 예외를 조회할 수 없습니다. 갱신을 눌러 다시 조회해 주세요.",
   stale: "등록 예외가 이미 변경되었습니다. 갱신 후 다시 시도해 주세요.",
-  unconfirmed: "변경 결과를 확인할 수 없습니다. 갱신 후 다시 시도해 주세요.",
   denied: "등록 예외에 접근할 권한이 없습니다.",
 };
 
@@ -67,8 +67,17 @@ export function EnrollmentExceptionPanel({ inventory, session, row, onAccessErro
   const { state, query } = useEnrollmentException(inventory, session, row, onAccessError);
   const history = useExceptionHistory(inventory, session, row, state.kind === "ready" ? state.data : null,
     onAccessError);
+  const [recovery, setRecovery] = useState<{
+    operation: Extract<EnrollmentOperation, "save" | "clear">;
+    checking: boolean;
+  } | null>(null);
 
   function refresh(command: EnrollmentExceptionCommand | null) {
+    if (command) {
+      setRecovery({ operation: command.reason === null ? "clear" : "save", checking: false });
+    } else if (state.kind === "unconfirmed" && recovery) {
+      setRecovery({ operation: recovery.operation, checking: true });
+    }
     history.close();
     void query(command);
   }
@@ -85,10 +94,16 @@ export function EnrollmentExceptionPanel({ inventory, session, row, onAccessErro
               {seoulTime.format(new Date(state.data.changedAt))} KST
             </time>}</dd>
           </dl>}
+          {recovery?.checking && <p role="status" data-testid="exception-reconciled">
+            {enrollmentRecovery(recovery.operation, true)}
+          </p>}
           <ExceptionActions key={state.data.revision} data={state.data} principalId={session.principal.id}
             submit={refresh} />
           {history.supported && <ExceptionHistory state={history.state} read={history.read} close={history.close} />}
-        </> : <p role="alert">{errors[state.kind]}</p>}
+        </> : <p role="alert">{state.kind === "unconfirmed"
+          ? (recovery ? enrollmentRecovery(recovery.operation, false)
+            : "변경 결과를 확인할 수 없습니다. 다시 전송하지 말고 갱신해 주세요.")
+          : errors[state.kind]}</p>}
       {state.kind !== "denied" && <button className="org-button" type="button" data-testid="exception-refresh"
         disabled={state.kind === "loading"} onClick={() => refresh(null)}>
         갱신

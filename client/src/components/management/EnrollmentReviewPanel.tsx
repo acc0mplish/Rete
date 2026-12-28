@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { EnrollmentProofPanel } from "./EnrollmentProofPanel.tsx";
+import { enrollmentRecovery } from "./enrollmentRecovery.ts";
 import type {
   EnrollmentReview, EnrollmentReviewCommand, InventoryError, ManagementSession, OnboardingItem,
 } from "./contracts.ts";
@@ -14,12 +15,12 @@ const stateLabels: Record<EnrollmentReview["state"], string> = {
 };
 
 const errors = {
-  missing: "이 자산에 사전 승인 후보가 없습니다.",
-  unavailable: "사전 승인 기록을 조회하지 못했습니다.",
-  unconfirmed: "변경 결과를 확인하지 못했습니다. 다시 조회해 주세요.",
+  missing: "이 자산에 사전 승인 후보가 없습니다. 설치 예정 목록에서 대상 자산을 확인해 주세요.",
+  unavailable: "사전 승인 기록을 조회하지 못했습니다. 연결을 확인한 뒤 다시 조회해 주세요.",
+  unconfirmed: "변경 결과를 확인하지 못했습니다. 다시 전송하지 말고 먼저 다시 조회해 주세요.",
   mismatch: "응답의 조직, 사업장 또는 자산 정보를 확인할 수 없습니다.",
   stale: "사전 승인 정보가 변경되었습니다. 다시 조회해 주세요.",
-  invalid: "사전 승인 요청이 거부되었습니다. 다시 조회해 주세요.",
+  invalid: "사전 승인 요청이 거부되었습니다. 다시 조회한 뒤 현재 상태와 지문을 확인해 주세요.",
   denied: "사전 승인 기록에 접근할 권한이 없습니다.",
 };
 
@@ -64,6 +65,24 @@ export function EnrollmentReviewPanel({ inventory, session, row, onAccessError }
   readonly onAccessError: (error: InventoryError) => void;
 }) {
   const { state, query, version } = useEnrollmentReview(inventory, session, row, onAccessError);
+  const [submitted, setSubmitted] = useState<EnrollmentReviewCommand["action"] | null>(null);
+  const [reconciling, setReconciling] = useState<EnrollmentReviewCommand["action"] | null>(null);
+
+  useEffect(() => {
+    if (state.kind !== "loading" && state.kind !== "unconfirmed") setSubmitted(null);
+  }, [state.kind]);
+
+  function submit(command: EnrollmentReviewCommand) {
+    setReconciling(null);
+    setSubmitted(command.action);
+    void query(command);
+  }
+
+  function refresh() {
+    if (state.kind === "unconfirmed" && submitted) setReconciling(submitted);
+    setSubmitted(null);
+    void query(null);
+  }
 
   return (
     <section className="enrollment-review" aria-label="공개키 사전 승인">
@@ -82,13 +101,18 @@ export function EnrollmentReviewPanel({ inventory, session, row, onAccessError }
             <dt>변경 시각 (UTC)</dt>
             <dd>{state.review.changedAt ? <time dateTime={state.review.changedAt}>{state.review.changedAt}</time> : "없음"}</dd>
           </dl>
-          <ReviewActions key={version} review={state.review} submit={command => void query(command)} />
+          {reconciling && <p role="status" data-testid="enrollment-reconciled">
+            {enrollmentRecovery(reconciling, true)}
+          </p>}
+          <ReviewActions key={version} review={state.review} submit={submit} />
           <EnrollmentProofPanel key={JSON.stringify([
             session.organization.id, session.principal.id, session.scopeRevision, row.id, row.siteId, state.review.revision,
           ])} inventory={inventory} session={session} row={row} review={state.review} onAccessError={onAccessError} />
-        </> : <p role="alert">{errors[state.kind]}</p>}
+        </> : <p role="alert">
+          {state.kind === "unconfirmed" && submitted ? enrollmentRecovery(submitted, false) : errors[state.kind]}
+        </p>}
       {state.kind !== "denied" && <button className="org-button" type="button" data-testid="enrollment-refresh"
-        disabled={state.kind === "loading"} onClick={() => void query(null)}>
+        disabled={state.kind === "loading"} onClick={refresh}>
         다시 조회
       </button>}
     </section>

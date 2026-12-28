@@ -1,5 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { EnrollmentCodePanel } from "./EnrollmentCodePanel.tsx";
+import { enrollmentRecovery } from "./enrollmentRecovery.ts";
+import type { EnrollmentOperation } from "./enrollmentRecovery.ts";
 import type {
   EnrollmentProof, EnrollmentProofCommand, EnrollmentReview, InventoryError, ManagementSession, OnboardingItem,
 } from "./contracts.ts";
@@ -19,11 +21,10 @@ type Props = {
 
 const messages = {
   loading: "서명 확인 상태를 불러오는 중입니다.",
-  missing: "이 자산에 사전 승인 후보가 없습니다.",
-  unavailable: "서명 확인 상태를 조회하지 못했습니다.",
-  unconfirmed: "전송 결과를 확인하지 못했습니다. 다시 조회해 주세요.",
-  stale: "승인 또는 질문이 변경되었거나 서명 확인에 실패했습니다. 다시 조회해 주세요.",
-  invalid: "서명 확인 요청이 거부되었습니다. 다시 조회해 주세요.",
+  missing: "이 자산의 사전 승인 후보를 찾을 수 없습니다. 공개키 사전 승인 영역에서 다시 조회해 주세요.",
+  unavailable: "서명 확인 상태를 조회하지 못했습니다. 연결을 확인한 뒤 다시 조회해 주세요.",
+  stale: "승인 또는 질문이 변경되었거나 서명 확인에 실패했습니다. 다시 조회해 현재 질문과 만료 시각을 확인해 주세요.",
+  invalid: "서명 확인 요청이 거부되었습니다. 다시 조회한 뒤 현재 질문과 공개키·서명 형식을 확인해 주세요.",
   denied: "서명 확인에 접근할 권한이 없습니다.",
 };
 
@@ -58,9 +59,17 @@ function ProofSignature({ proof, submit }: {
 
 function OpenProof({ inventory, session, row, review, onAccessError }: Props) {
   const [state, setState] = useState<EnrollmentProofState>({ kind: "loading" });
+  const [recovery, setRecovery] = useState<EnrollmentOperation | null>(null);
+  const operation = useRef<EnrollmentProofCommand["action"] | null>(null);
   const request = useRef<ReturnType<typeof createEnrollmentProofRequest> | null>(null);
   useLayoutEffect(() => {
-    const current = createEnrollmentProofRequest(inventory, session, row, review, setState, onAccessError);
+    operation.current = null;
+    setRecovery(null);
+    const current = createEnrollmentProofRequest(inventory, session, row, review, next => {
+      if (next.kind === "unconfirmed") setRecovery(operation.current);
+      if (next.kind !== "loading") operation.current = null;
+      setState(next);
+    }, onAccessError);
     request.current = current;
     void current.query(null);
     return () => {
@@ -69,7 +78,14 @@ function OpenProof({ inventory, session, row, review, onAccessError }: Props) {
     };
   }, [inventory, session, row, review, onAccessError]);
 
-  const query = (body: EnrollmentProofCommand | null) => { void request.current?.query(body); };
+  const query = (body: EnrollmentProofCommand | null) => {
+    if (body) {
+      if (operation.current !== null || state.kind !== "ready") return;
+      operation.current = body.action;
+      setRecovery(null);
+    }
+    void request.current?.query(body);
+  };
   const proof = state.kind === "ready" ? state.proof : null;
   return <>
     <p>사전 승인된 공개키의 서명만 확인합니다. 기기 등록과 인증서 발급, 보고 및 원격 접속 권한은 기존 절차를 따릅니다.
@@ -77,8 +93,11 @@ function OpenProof({ inventory, session, row, review, onAccessError }: Props) {
     <p data-testid="proof-state" role={proof || state.kind === "loading" ? "status" : "alert"}>
       {proof ? proof.state === "verified" ? <>
         서명 확인됨 <time dateTime={proof.verifiedAt ?? undefined}>{proof.verifiedAt}</time>
-      </> : proof.state === "pending" ? "서명 확인 대기" : "서명 확인 기록 없음" : state.kind !== "ready" && messages[state.kind]}
+      </> : proof.state === "pending" ? "서명 확인 대기" : "서명 확인 기록 없음"
+        : state.kind === "unconfirmed" ? recovery && enrollmentRecovery(recovery, false)
+        : state.kind !== "ready" && messages[state.kind]}
     </p>
+    {proof && recovery && <p role="status" data-testid="proof-reconciled">{enrollmentRecovery(recovery, true)}</p>}
     {proof?.state === "pending" && <ProofSignature key={proof.nonce} proof={proof} submit={query} />}
     {proof?.state === "verified" && <EnrollmentCodePanel
       key={proof.verifiedAt} inventory={inventory} session={session} row={row}
