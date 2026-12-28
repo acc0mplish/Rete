@@ -1,0 +1,10 @@
+# PRD-114 조직 미확인 사업장 경과 및 우선 점검 (#72 #61 #64 #101)
+관리자가 기존 변경 알림을 켠 동안 같은 근거로 계속 관측된 미확인 사업장을 놓치지 않도록 한다. 서버 집계 시각 기준 첫 관측부터의 시간이며 실제 장애 시작이나 SLA로 해석하지 않는다. 15분 이상 점검 권장, 60분 이상 우선 점검. 기존 기준 갱신과 독립. 대기열 조회 외 통신·저장·감사 쓰기·자동 조치 없음. 개인·미리보기·권한·기존 알림 유지.
+- W1 client/src/components/management/queueAge.ts 및 client/tests/management/queueAge.test.ts 단독. export type QueueAge = {readonly item:SiteReviewQueueItem;readonly since:string;readonly minutes:number}; export type QueueObservation={readonly scopeRevision:string;readonly asOf:string;readonly rows:readonly QueueAge[]}; export function observeQueue(previous:QueueObservation|null,page:SiteReviewQueuePage):QueueObservation. 유효 changeRevision 있는 new만, siteId·revision·cause·affected 동일할 때만 since 유지. 범위 변경·시각 역행·직전 성공과 180초 초과 간격 시 전체 새로 시작. 사라짐·처리·근거 변경은 해당 대상 재시작. 서버 asOf 차이 내림. 오래된 순, 동률 현재 순서. 경계 및 비변이 검사.
+- W2 client/src/components/management/QueueAgePanel.tsx 및 queueAgePanel.css 단독. export function QueueAgePanel({rows,sites,onOpen}) props rows:readonly QueueAge[], sites:ReadonlyMap<string,Option>, onOpen:(site:Option)=>void. data-testid=queue-age, queue-age-summary, queue-age-row, queue-age-more, queue-age-open. 전체 미확인 중 15분 이상과 그중 60분 이상 수·영향 대수 안내, 15분 이상만 10곳씩 더 보기, 우선순·단계·분·관측 시작 KST·사업장·원인·대수·전체 진단 열기. 0건도 기준 설명, 필터와 무관, 실제 장애 시작 아님·3분 초과 관측 공백 및 근거 변경 시 초기화 명시. KLIC CSS 320px. 내부 키 미노출.
+- W3 client/src/components/management/SiteReviewQueue.tsx 단독. 기존 watch 성공 페이지마다 W1 관측, W2에 연결. 이전 결과 깜박임 없이 현재 페이지에 대응하는 관측만. 알림 기준 갱신·필터 유지, 실패 때 시간 기록 초기화, 로딩 동안 숨김. 감시 해제·이동·종료·세션 교체 시 파기. 기존 새로고침·알림·권한 유지.
+- W4 client/tests/management/queueAgePanel.test.ts 및 integration/management/README.md 단독. W2 SSR 14/15/59/60 경계·10+1·기준 안내·식별자 보호·중복 라벨 검증 및 관리자 사용 안내. W2와 문구 독립적으로 구조와 의미 검증.
+- 메인 합성 HTTPS Chrome 서버 집계 시각 모의 경계, 기준 갱신·오류·이동·미리보기, 단위와 타입, 독립 검토 두 건.
+
+## 교차 검수 반영
+- 내부 키는 changeRevision·scopeRevision 등 비공개 키다. 대기열의 reviewQueueSiteOptions가 만든 공개 사업장 표시명은 동일하게 유지한다. 대상 순번으로 대체하면 다른 행이 사라질 때 이름이 바뀌고 진단과 대조할 수 없다. 중복 이름의 한 곳만 남을 때도 표시명과 버튼 이름을 유지한다.

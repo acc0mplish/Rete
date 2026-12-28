@@ -4,7 +4,9 @@ import type {
   SiteReviewAccess, SiteReviewQueueItem, SiteReviewQueuePage, SiteReviewQueueStatus,
 } from "./contracts.ts";
 import { SiteReviewContent } from "./SiteReviewPanel.tsx";
+import { QueueAgePanel } from "./QueueAgePanel.tsx";
 import { QueueAlerts } from "./QueueAlerts.tsx";
+import { observeQueue, type QueueObservation } from "./queueAge.ts";
 import { queueChanges } from "./queueChanges.ts";
 import { filterQueue, type QueueFilters } from "./reviewQueueFilter.ts";
 import { useLoad } from "./useLoad.ts";
@@ -171,12 +173,28 @@ function QueueList({
   );
   const paused = watching && (checking || !visible);
   const state = useLoad(JSON.stringify([version, watching]), load, paused);
-  const page = state.kind === "ready" && !state.refreshing ? state.data : null;
+  const ready = state.kind === "ready" && !state.refreshing ? state : null;
+  const page = ready?.data ?? null;
+  const [observed, setObserved] = useState<{
+    ready: NonNullable<typeof ready>;
+    observation: QueueObservation;
+  } | null>(null);
   const sites = reviewQueueSiteOptions(session.scope.sites);
 
   useLayoutEffect(() => {
     if (watching && page) setBaseline(current => current ?? page);
   }, [watching, page]);
+
+  useLayoutEffect(() => {
+    if (!watching || state.kind === "error") {
+      setObserved(null);
+    } else if (ready) {
+      setObserved(previous => ({
+        ready,
+        observation: observeQueue(previous?.observation ?? null, ready.data),
+      }));
+    }
+  }, [watching, state.kind, ready]);
 
   useLayoutEffect(() => {
     if (returnSiteId !== null) refresh.current?.focus();
@@ -233,6 +251,8 @@ function QueueList({
     {watching && baseline && page && <QueueAlerts alerts={queueChanges(baseline, page)} sites={sites}
       onOpen={onOpen} onReset={() => setBaseline(page)} baselineAt={baseline.asOf}
       currentCount={page.items.filter(item => item.status === "new").length} />}
+    {watching && observed && observed.ready === ready && <QueueAgePanel rows={observed.observation.rows}
+      sites={sites} onOpen={onOpen} />}
     {page && <SiteReviewQueueResults page={page} sites={sites}
       filters={filters} limit={limit} onOpen={onOpen} onMore={() => setLimit(value => value + PAGE_SIZE)}
       onBrowseClients={session.permissions.clients ? onBrowseClients : undefined}
