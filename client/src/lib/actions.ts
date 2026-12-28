@@ -7,6 +7,8 @@ import { localScreen } from "./local-screen";
 import { OS } from "./platform";
 import { RemoteSession, type DesktopMode } from "./session";
 import { emptyDraft, isDesktop, selectedRelay, store, type Session } from "./store";
+import { tabsEnabled } from "./tab-close";
+import { tabLimitProblem, tabLimitReached } from "./tab-limit";
 import type { TerminalSession } from "./terminal";
 import { loadModuleEntry, type TerminalEntry } from "../modules/runtime";
 
@@ -34,33 +36,64 @@ function targetFor(opts: OpenOptions) {
   return { server, link };
 }
 
+function matchingDesktop(st: ReturnType<typeof store.get>, id: devices.DeviceId, mode: DesktopMode) {
+  // View-only sessions must never reuse a controllable tab. Applications each get their own tab.
+  return mode !== "application"
+    ? st.sessions.find((s) => isDesktop(s) && s.mode === mode && devices.sameDevice(s, id))
+    : undefined;
+}
+
+function allowTabOpen(st: ReturnType<typeof store.get>, code: string, opts: OpenOptions, mode?: DesktopMode): boolean {
+  const server = opts.server ?? st.selectedServer;
+  if (st.savingServers || !server || !st.servers.some((relay) => relay.server === server)) return false;
+  const existing = mode && matchingDesktop(st, { server, code }, mode);
+  if (existing && existing.state !== "closed") return true;
+  if (st.draft.busy || pending) return false;
+  if (!tabLimitReached(st.sessions, !!existing)) return true;
+
+  if (st.view !== "home") store.setView("home");
+  store.patchDraft({ error: tabLimitProblem(), pairing: "", resolutionError: false });
+  return false;
+}
+
 /**
  * 连接控制码为 `code` 的电脑，在主页上显示进度和错误，连上后打开一个会话标签。
  * 已经有这台电脑的活动标签：切过去。已断开的标签从主页重新连接时按新会话处理。
  */
 export async function openSession(code: string, settings: QualitySettings, opts: OpenOptions & { mode?: DesktopMode; extension?: ExtensionChoice } = {}): Promise<void> {
-  const target = targetFor(opts);
-  if (!target) return;
-  const st = store.get();
   const mode = opts.mode ?? "desktop";
+  const limited = import.meta.env.VITE_RETE_TABS === "1" && tabsEnabled();
+  let target = limited ? null : targetFor(opts);
+  if (!limited && !target) return;
+  let st = store.get();
+  if (limited && !allowTabOpen(st, code, opts, mode)) return;
   let extension = mode === "extension" ? opts.extension : undefined;
   if (mode === "extension" && !extension) {
     const draft = st.draft.resolution;
     const follow = followsScreen(draft);
     const screen = draft.local || follow ? await localScreen() : undefined;
     // 读系统显示器期间可能换了目标，或者已经从另一个入口发起连接。
-    if (store.get().draft !== st.draft || store.get().view !== st.view) return;
-    const size = extensionResolution(draft, screen);
-    if (!size) {
-      // 从设备列表进入时，修正分辨率后要连刚选的设备，不能沿用表单里另一台的控制码或配对码。
-      store.patchDraft({ code, pairing: opts.pairing ?? "", mode, error: null, resolutionError: true });
-      return;
+    const current = store.get();
+    if (current.draft !== st.draft || current.view !== st.view) return;
+    if (limited) {
+      if (current.selectedServer !== st.selectedServer || !allowTabOpen(current, code, opts, mode)) return;
+      st = current;
     }
-    extension = { ...size, follow, position: draft.position ?? "right" };
+    const size = extensionResolution(draft, screen);
+    if (size) extension = { ...size, follow, position: draft.position ?? "right" };
   }
-  // 仅观看绝不能复用能操作的标签。同一台电脑的不同应用仍可同时打开。
+  if (limited) {
+    target = targetFor(opts);
+    st = store.get();
+  }
+  if (!target) return;
+  if (mode === "extension" && !extension) {
+    // After correcting the resolution, connect to the device selected from the list. Never reuse another device's control or pairing code from the form.
+    store.patchDraft({ code, pairing: opts.pairing ?? "", mode, error: null, resolutionError: true });
+    return;
+  }
   const id = { server: target.server, code };
-  const dup = mode !== "application" && st.sessions.filter(isDesktop).find((s) => s.mode === mode && devices.sameDevice(s, id));
+  const dup = matchingDesktop(st, id, mode);
   if (dup && dup.state !== "closed") {
     store.setView(dup.id);
     return;
@@ -103,6 +136,7 @@ export async function openSession(code: string, settings: QualitySettings, opts:
  * 同一台电脑可以开好几个终端（每个标签一个）
  */
 export async function openTerminal(code: string, opts: OpenOptions = {}): Promise<void> {
+  if (import.meta.env.VITE_RETE_TABS === "1" && tabsEnabled() && !allowTabOpen(store.get(), code, opts)) return;
   const target = targetFor(opts);
   if (!target) return;
   const st = store.get();
