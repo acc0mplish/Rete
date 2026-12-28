@@ -179,6 +179,13 @@ function hasJsonType(req) {
   return /^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] ?? '');
 }
 
+export async function teamBookBody(req) {
+  if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) {
+    throw new RequestError(415, 'unsupported-media-type');
+  }
+  return readJson(req, BODY_LIMIT, 'invalid-query');
+}
+
 export async function assignmentBody(req) {
   if (req.headersDistinct['content-type']?.length !== 1 || !hasJsonType(req)) throw new RequestError(415, 'unsupported-media-type');
   return readJson(req, 32 * 1024, 'invalid-assignment');

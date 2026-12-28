@@ -46,6 +46,7 @@ import { createServiceAuditSummary, reconcileServiceAuditSummary } from './regis
 import { createServiceInventory, reconcileServiceInventory } from './registry/service-inventory.mjs'
 import { createServicePolicy, reconcileServicePolicy } from './registry/service-policy.mjs'
 import { createServiceWatches, reconcileServiceWatches } from './registry/service-watches.mjs'
+import { createTeamBook, reconcileTeamBook } from './registry/team-book.mjs'
 import { fail, isDeviceId, validateReport, validPlannedAssets, validVersionTargets } from './registry/validation.mjs'
 import { projectVersionTarget } from './registry/versions.mjs'
 import { validId } from './server/config.mjs'
@@ -174,6 +175,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
     reconcileBatchDevice(db)
     reconcileBatchHistory(db)
     reconcileMemberScopes(db)
+    reconcileTeamBook(db)
     reconcileReportWatchAudit(db)
     reconcileReviews(db, sites, outages)
     reconcileReportRecovery(db)
@@ -221,6 +223,7 @@ export function createRegistry(config) {
   const members = new Map(config.members.map(member => [member.id, { ...member, sites: [...member.sites] }]))
   if (!validMemberTeams(config.memberTeams, members, validId)) fail(400, 'invalid-member-teams')
   const memberTeams = indexMemberTeams(config.memberTeams)
+  const teamBookConfigured = config.memberTeams !== undefined
   const organization = { id: config.organization.id, label: config.organization.label }
   const syncedAt = new Date().toISOString()
   const startup = randomBytes(32).toString('hex')
@@ -350,6 +353,10 @@ export function createRegistry(config) {
       memberScopes: createMemberScopes({
         db, organizationId: organization.id, members, memberTeams, scope, transact, findBound, inScope,
       }),
+      teamBook: createTeamBook({
+        db, organizationId: organization.id, startup, memberTeams, scope, transact,
+        findBound, inScope, assignments, allSites: new Set(sites.keys()),
+      }),
       serviceAuditSummary: createServiceAuditSummary({ db, organizationId: organization.id, scope, transact }),
       ...createServiceInventory({ ...serviceScope, targets, readStatuses: features.readStatuses }),
       ...createServicePolicy({ ...serviceScope, outages, readMany: policyObservations.readMany }),
@@ -374,6 +381,8 @@ export function createRegistry(config) {
           principal: { id: configured.id, label: configured.label, role: configured.role },
           permissions: { clients: true, organization: admin },
           scopeRevision: revision,
+          ...(teamBookConfigured && (admin || memberTeams.membership.has(configured.id))
+            ? { teamBookSupported: true } : {}),
           ...(admin && {
             enrollmentAuditSupported: true, reportWatchAuditSupported: true,
             bulkPreflightSupported: true, batchWatchSupported: true,

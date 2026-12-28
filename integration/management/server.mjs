@@ -10,7 +10,7 @@ import {
   assignmentBody, assignmentOperationId, decodeSiteId, enrollmentProofBody, enrollmentReviewBody, fail, headers, json,
   policyPreviewBody, preflightPreviewBody,
   rejectRequest, reportBody,
-  reportControlBody, reportLeaseBody, reportReadinessBody, reportWatchBody, RequestError, serveStatic, siteReviewBody, target,
+  reportControlBody, reportLeaseBody, reportReadinessBody, reportWatchBody, RequestError, serveStatic, siteReviewBody, target, teamBookBody,
   validClientQuery, validOperationId, watchBatchBody,
 } from './server/http.mjs';
 import {
@@ -188,6 +188,17 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
     if (serviceRoute) return serviceRoute(req, res, params);
     if ((path === API || path.startsWith(`${API}/`)) && hasServiceBearer(req)) {
       return rejectRequest(res, 401, 'unauthenticated');
+    }
+    if (path === `${API}/team-book` && (req.method === 'GET' || req.method === 'POST')) {
+      const write = req.method === 'POST';
+      const member = authorizedMember(auth, registry, req, write);
+      if (req.url !== path || (!write && hasBody(req))) return rejectRequest(res, 400, 'invalid-query');
+      if (!write) return json(res, 200, registry.teamBook(member));
+      const origins = req.headersDistinct.origin;
+      if (origins?.length !== 1 || origins[0] !== origin) return rejectRequest(res, 403, 'forbidden');
+      const body = await teamBookBody(req);
+      const confirmed = authorizedMember(auth, registry, req, true);
+      return json(res, 200, registry.teamBook(confirmed, body));
     }
     if (path === MEMBER_SCOPES && req.method === 'GET') {
       const member = authorizedMember(auth, registry, req, true);

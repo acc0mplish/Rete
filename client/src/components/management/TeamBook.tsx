@@ -1,0 +1,236 @@
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import type {
+  DeviceRecord, Inventory, InventoryError, LoadState, ManagementSession,
+  TeamBookCommand, TeamBookPage, TeamBookResult,
+} from "./contracts.ts";
+import { deviceReaderTarget } from "./MemberScopes.tsx";
+import "./teamBook.css";
+
+type Target = NonNullable<ReturnType<typeof deviceReaderTarget>> & { editVersion: string };
+type Snapshot = { page: TeamBookPage; deadline: number };
+type Confirmation = { action: "share"; teamId: string } | { action: "revoke"; grantId: string };
+
+const formatExpiry = new Intl.DateTimeFormat("ko-KR", {
+  dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Seoul",
+});
+
+export function teamBookDeadline(page: TeamBookPage, startedAt: number): number {
+  const asOf = Date.parse(page.asOf);
+  return page.items.reduce((deadline, item) =>
+    Math.min(deadline, startedAt + (Date.parse(item.expiresAt) - asOf)), Infinity);
+}
+
+export function teamBookRows(page: TeamBookPage, session: ManagementSession, target: Target | null) {
+  const sites = new Set(session.scope.sites.map(site => site.id));
+  return page.items.filter(item => sites.has(item.siteId) && (!target ||
+    (item.id === target.device && item.siteId === target.siteId && item.generation === target.generation)));
+}
+
+export function teamBookTarget(id: string, detail: LoadState<DeviceRecord> | undefined, session: ManagementSession): Target | null {
+  if (session.principal.role !== "admin" || !session.permissions.organization ||
+      detail?.kind !== "ready" || detail.refreshing) return null;
+  const target = deviceReaderTarget(id, detail.data, session);
+  const { editVersion } = detail.data;
+  return target && editVersion && /^[0-9a-f]{64}$/.test(editVersion) ? { ...target, editVersion } : null;
+}
+
+type Props = {
+  inventory: Pick<Inventory, "teamBook">;
+  session: ManagementSession;
+  id: string | null;
+  detail?: LoadState<DeviceRecord>;
+  checking: boolean;
+  onAccessError: (error: InventoryError) => void;
+};
+
+export function TeamBook({ inventory, session, id, detail, checking, onAccessError }: Props) {
+  if (checking || session.teamBookSupported !== true || !session.permissions.clients || !inventory.teamBook) return null;
+  const target = id === null ? null : teamBookTarget(id, detail, session);
+  if (id !== null && !target) return null;
+  const key = JSON.stringify([session.organization.id, session.principal.id, session.principal.role,
+    session.scopeRevision, session.scope.sites.map(site => site.id), target]);
+  return <TeamBookPanel key={key} inventory={inventory} session={session} target={target} onAccessError={onAccessError} />;
+}
+
+function TeamBookPanel({ inventory, session, target, onAccessError }: Pick<Props, "inventory" | "session" | "onAccessError"> & {
+  target: Target | null;
+}) {
+  const sectionId = useId();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [message, setMessage] = useState("");
+  const [teamId, setTeamId] = useState("");
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const current = useRef<Snapshot | null>(null);
+
+  function clearSnapshot() {
+    current.current = null;
+    setSnapshot(null);
+    setTeamId("");
+    setConfirmation(null);
+  }
+
+  function expire() {
+    clearSnapshot();
+    setMessage("공유가 만료되었습니다. 다시 조회해 주세요.");
+  }
+
+  useLayoutEffect(() => {
+    setOpen(false);
+    setBusy(false);
+    setMessage("");
+    clearSnapshot();
+    return () => {
+      request.current?.abort();
+      request.current = null;
+      current.current = null;
+    };
+  }, [inventory, session]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const checkExpiry = () => {
+      const value = current.current;
+      if (value && performance.now() >= value.deadline) expire();
+    };
+    const visibility = () => {
+      if (document.hidden) {
+        request.current?.abort();
+        clearSnapshot();
+        setMessage("");
+      } else {
+        checkExpiry();
+      }
+    };
+    const timer = snapshot && Number.isFinite(snapshot.deadline)
+      ? window.setTimeout(checkExpiry, Math.max(0, Math.ceil(snapshot.deadline - performance.now())))
+      : undefined;
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("focus", checkExpiry);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("focus", checkExpiry);
+    };
+  }, [open, snapshot]);
+
+  async function load(command: TeamBookCommand | null) {
+    if (request.current || document.hidden || !inventory.teamBook) return;
+    const controller = new AbortController();
+    const startedAt = performance.now();
+    request.current = controller;
+    clearSnapshot();
+    setMessage("");
+    setBusy(true);
+    let result: TeamBookResult | null;
+    try {
+      result = await inventory.teamBook(command, {
+        scopeRevision: session.scopeRevision, signal: controller.signal, admin: session.principal.role === "admin",
+      });
+    } catch {
+      result = null;
+    }
+    if (request.current !== controller) return;
+    request.current = null;
+    setBusy(false);
+    if (controller.signal.aborted || document.hidden) return;
+    if (result?.ok && result.data.scopeRevision === session.scopeRevision) {
+      const deadline = teamBookDeadline(result.data, startedAt);
+      if (!(performance.now() < deadline)) {
+        expire();
+        return;
+      }
+      const next = { page: result.data, deadline };
+      current.current = next;
+      setSnapshot(next);
+    } else if (result && !result.ok && (result.error.status === 401 || result.error.status === 403)) {
+      onAccessError(result.error);
+    } else {
+      setMessage(result && !result.ok && result.error.status === 409
+        ? "공유 정보가 변경되었습니다. 다시 조회해 주세요."
+        : "팀 주소록 결과를 확인하지 못했습니다. 다시 조회해 주세요.");
+    }
+  }
+
+  const page = snapshot?.page;
+  const rows = page ? teamBookRows(page, session, target) : [];
+  const shareTeam = page?.teams.find(team => team.id === teamId);
+  const confirmedTeam = confirmation?.action === "share"
+    ? page?.teams.find(team => team.id === confirmation.teamId) : undefined;
+  const confirmedRow = confirmation?.action === "revoke"
+    ? rows.find(row => row.grantId === confirmation.grantId) : undefined;
+  const canChange = target !== null && !!page?.revision;
+
+  function confirm() {
+    if (!target || !page?.revision || !snapshot || current.current !== snapshot ||
+        request.current || document.hidden) return;
+    if (performance.now() >= snapshot.deadline) {
+      expire();
+      return;
+    }
+    if (confirmedTeam) {
+      void load({ action: "share", revision: page.revision, id: target.device,
+        editVersion: target.editVersion, teamId: confirmedTeam.id });
+    } else if (confirmedRow) {
+      void load({ action: "revoke", revision: page.revision, grantId: confirmedRow.grantId });
+    }
+  }
+
+  return <section className="rete-team-book" aria-label={target ? "이 기기의 팀 공유" : "팀 주소록"}>
+    <button type="button" className="rm-assignment-button" data-testid="team-book-toggle"
+      aria-expanded={open} aria-controls={sectionId} disabled={!open && busy} onClick={() => {
+        if (open) {
+          request.current?.abort();
+          clearSnapshot();
+          setMessage("");
+          setOpen(false);
+        } else {
+          setOpen(true);
+          void load(null);
+        }
+      }}>팀 주소록</button>
+    <div id={sectionId} hidden={!open}>
+      {open && <div className="rete-team-book-content">
+        <p>공유는 최대 1시간 유지되며 서버가 재시작되면 만료됩니다.</p>
+        {busy && <p role="status">팀 주소록을 확인하는 중입니다.</p>}
+        {message && <p role="alert">{message}</p>}
+        {!busy && <button type="button" className="rm-assignment-button" onClick={() => void load(null)}>다시 조회</button>}
+        {page && <>
+          {canChange && <div className="rete-team-book-actions">
+            <label htmlFor={sectionId + "-team"}>공유할 팀</label>
+            <select id={sectionId + "-team"} data-testid="team-book-team" value={teamId}
+              onChange={event => { setTeamId(event.target.value); setConfirmation(null); }}>
+              <option value="">팀 선택</option>
+              {page.teams.map(team => <option key={team.id} value={team.id}>{team.label} ({team.id})</option>)}
+            </select>
+            <button type="button" className="rm-assignment-button" data-testid="team-book-share"
+              disabled={!shareTeam || rows.some(row => row.teamId === teamId)}
+              onClick={() => setConfirmation({ action: "share", teamId })}>공유</button>
+          </div>}
+          {rows.length === 0 ? <p>공유된 기기가 없습니다.</p> : <ul>
+            {rows.map(row => <li key={row.grantId} data-testid="team-book-row">
+              <strong><bdi>{row.teamLabel}</bdi> (<bdi>{row.teamId}</bdi>)</strong>
+              <span>기기 <bdi>{row.id}</bdi> · 세대 {row.generation} · 사업장 <bdi>{row.siteId}</bdi></span>
+              <span>만료 <time dateTime={row.expiresAt}>{formatExpiry.format(new Date(row.expiresAt))} KST</time></span>
+              {canChange && <button type="button" className="rm-assignment-button" data-testid="team-book-revoke"
+                onClick={() => setConfirmation({ action: "revoke", grantId: row.grantId })}>회수</button>}
+            </li>)}
+          </ul>}
+          {target && (confirmedTeam || confirmedRow) && <div className="rete-team-book-confirm" role="group" aria-label="팀 공유 변경 확인">
+            <p>팀 <bdi>{confirmedTeam?.label ?? confirmedRow?.teamLabel}</bdi> ({confirmedTeam?.id ?? confirmedRow?.teamId}),
+              기기 <bdi>{target.device}</bdi> · 세대 {target.generation} · 사업장 <bdi>{target.siteId}</bdi>
+              {confirmedTeam ? " 공유를 진행할까요?" : " 공유를 회수할까요?"}</p>
+            <div className="rete-team-book-actions">
+              <button type="button" className="rm-assignment-button" data-testid="team-book-confirm" onClick={confirm}>
+                {confirmedTeam ? "공유 확인" : "회수 확인"}
+              </button>
+              <button type="button" className="rm-assignment-button" onClick={() => setConfirmation(null)}>취소</button>
+            </div>
+          </div>}
+        </>}
+      </div>}
+    </div>
+  </section>;
+}

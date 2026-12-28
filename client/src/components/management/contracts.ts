@@ -85,6 +85,7 @@ export interface ScopeOptions {
 }
 
 export interface ManagementSession {
+  readonly teamBookSupported?: true;
   readonly batchWatchSupported?: true;
   readonly bulkPreflightSupported?: true;
   readonly reportWatchAuditSupported?: true;
@@ -683,6 +684,30 @@ export type InventoryResult<Value> =
   | { readonly ok: true; readonly data: Value }
   | { readonly ok: false; readonly error: InventoryError };
 
+export interface TeamBookPage {
+  readonly scopeRevision: ScopeRevision;
+  readonly asOf: string;
+  readonly revision: string | null;
+  readonly teams: readonly Option[];
+  readonly items: readonly {
+    readonly grantId: string;
+    readonly teamId: string;
+    readonly teamLabel: string;
+    readonly id: DeviceId;
+    readonly siteId: string;
+    readonly generation: number;
+    readonly expiresAt: string;
+  }[];
+}
+
+export type TeamBookCommand =
+  | { readonly action: "share"; readonly revision: string; readonly id: DeviceId;
+      readonly editVersion: string; readonly teamId: string }
+  | { readonly action: "revoke"; readonly revision: string; readonly grantId: string };
+
+export type TeamBookResult = InventoryResult<TeamBookPage>
+  | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-team-book" } };
+
 export type ReportControlResult = InventoryResult<ReportControl>
   | { readonly ok: false; readonly error: { readonly status: 409; readonly code: "stale-control" } };
 
@@ -1110,6 +1135,11 @@ export interface AssetLookup {
 }
 
 export interface Inventory<Request extends LiveInventoryRequest = InventoryRequest> {
+  teamBook?(body: TeamBookCommand | null, request: {
+    readonly scopeRevision: ScopeRevision;
+    readonly signal: AbortSignal;
+    readonly admin: boolean;
+  }): Promise<TeamBookResult>;
   getAssetLookup?(id: string, request: {
     readonly scopeRevision: ScopeRevision;
     readonly signal: AbortSignal;

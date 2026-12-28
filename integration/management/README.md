@@ -379,3 +379,13 @@ node integration/management/report.mjs "$TEST_DIR/report.json" --watch-once
 응답의 `asOf`는 전체 조회에 공통으로 적용한 UTC 밀리초 정밀도 기준 시각이다. `followUp`은 `items`와 같은 길이·순서의 `{id, status, lastReportAt, lastSequence}` 목록이다. 상태와 보고 필드는 일괄 확인 기기 상세와 같은 의미를 가진다. 후속 점검에서 확인 필요 필터를 켜면 원작업의 제외·미완료 또는 현재 상태가 `normal` 외인 행을 확인할 수 있다. 원작업 결과는 `items`에 남는다.
 
 서버는 최대 100대 전체의 현재 등록 결속과 조회 권한을 다시 확인한다. 기기별 조회 감사와 일괄 조회 감사를 한 트랜잭션에 기록하며, 대상 불일치나 감사 실패 시 전체 조회를 거부하고 정산·감사 기록을 롤백한다. 후속 점검은 조회 기능이며 새 일괄 작업이나 재시도를 시작하지 않는다.
+
+### 팀 주소록에서 임시 기기 공유
+
+`memberTeams`를 설정하면 관리자는 조직 클라이언트 목록의 **팀 주소록**에서 전체 공유를 확인할 수 있다. 공유 또는 회수는 기기 상세의 **팀 주소록**에서 대상을 확인한 뒤 실행한다. 조회자는 현재 소속 팀에 공유된 기기 중 자신의 사업장 범위에 속한 기기만 볼 수 있다. 공유는 기기 참조를 1시간 동안 표시한다. 서버가 재시작되거나 기기의 현재 등록 결속 또는 배정이 바뀌면 공유가 만료된다. 접속·실행 권한과 개인 주소록은 기존 방식으로 관리한다.
+
+인증된 브라우저에서 `GET /api/management/team-book`에 현재 `/me`의 `scopeRevision`을 `X-Rete-Scope-Revision` 헤더로 한 번 보낸다. 쿼리와 GET 본문은 생략한다. 응답의 `asOf`와 `expiresAt`은 UTC 밀리초 ISO 시각이다. 관리자에게는 전체 팀과 변경용 `revision`을 반환한다. 조회자의 `teams`는 빈 배열이고 `revision`은 `null`이다.
+
+관리자는 같은 URL에 동일 Origin과 같은 scope 헤더를 사용해 JSON 본문(최대 4096바이트)을 POST한다. 공유는 `{action:"share",revision,id,editVersion,teamId}`, 회수는 `{action:"revoke",revision,grantId}`를 보낸다. 공유의 `editVersion`은 현재 기기 상세에서 가져온다. 성공 응답은 갱신된 전체 주소록이다. 팀과 기기 조합마다 활성 공유 하나, 전체 최대 100개를 허용한다. `409 stale-team-book`이 반환되면 목록과 기기 상세를 새로 조회하고, 대상이 맞는지 확인한 뒤 변경을 명시적으로 다시 요청한다.
+
+서버는 조회·공유·회수를 `team_book_audit`에 기록한다. 조회 감사에는 반환 건수가 남는다. 감사 저장에 실패한 요청은 `503 unavailable`로 종료되고 공유·회수 변경은 롤백된다.

@@ -42,6 +42,7 @@ import { memberScopesPath, validMemberScopePage } from "./memberScopes.ts";
 import { validAssetLookup } from "./assetLookup.ts";
 import { groupImpactPreview } from "./groupImpact.ts";
 import { SESSION_REVISION_HEADER, validSessionRevision } from "./sessionIdentity.ts";
+import { teamBookRequest } from "./teamBook.ts";
 
 const API = "/api/management";
 const UNAVAILABLE = { status: 503, code: "unavailable" } as const;
@@ -238,6 +239,7 @@ async function requestSiteReview(
 }
 
 export const inventory: Inventory<LiveInventoryRequest> = {
+  teamBook: teamBookRequest(API, REQUEST_OPTIONS, responseError),
   previewGroupImpact: groupImpactPreview(API, REQUEST_OPTIONS, responseError),
   async getAssetLookup(id, { signal, scopeRevision }) {
     if (typeof id !== "string" || !DEVICE_ID.test(id)) {

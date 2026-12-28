@@ -1,0 +1,52 @@
+.rete-team-book {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin-block: var(--klic-component-card-spacing-default);
+}
+
+.rete-team-book-content,
+.rete-team-book li,
+.rete-team-book-confirm {
+  display: grid;
+  justify-items: start;
+  gap: var(--klic-component-field-spacing-internal);
+  padding: var(--klic-component-card-spacing-default);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+}
+
+.rete-team-book-content {
+  margin-top: var(--klic-component-field-spacing-internal);
+}
+
+.rete-team-book :is(ul, p) {
+  margin: 0;
+}
+
+.rete-team-book ul {
+  display: grid;
+  gap: var(--klic-component-field-spacing-internal);
+  width: 100%;
+  padding: 0;
+  list-style: none;
+}
+
+.rete-team-book-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--klic-component-field-spacing-internal);
+  max-width: 100%;
+}
+
+.rete-team-book select {
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-block-color-border);
+  border-radius: var(--klic-component-card-radius-default);
+  background: var(--klic-component-card-background-default);
+  color: var(--klic-component-block-color-text);
+  font: inherit;
+}

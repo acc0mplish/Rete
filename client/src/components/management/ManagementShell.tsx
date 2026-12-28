@@ -31,6 +31,7 @@ import { GroupHealth } from "./GroupHealth.tsx";
 import { OnboardingQueue } from "./OnboardingQueue.tsx";
 import { RetiredInventory } from "./RetiredInventory.tsx";
 import { SelectedVersions } from "./SelectedVersions.tsx";
+import { TeamBook } from "./TeamBook.tsx";
 import {
   FEATURE_UNAVAILABLE, REPORT_MODE_UNAVAILABLE, matchesFeaturePage, matchesReportModePage,
   policyFilterBlocked, shouldClearAssignmentSelection, shouldClearPolicySelection, shouldClearVersionSourceSelection, validatePolicyPage,
@@ -812,8 +813,14 @@ function ClientWorkspace({
   );
   const nextCursor = page.kind === "ready" ? page.data.nextCursor : null;
   const canReview = canAssign && !checking && id === null && !!inventory.getSiteReview && !!inventory.reviewSite;
+  const teamBook = !previewControls && sessionRefresh && (id === null || canAssign) && (
+    <TeamBook key={JSON.stringify([id, id === null ? [pageKey, pageVersion] : detailVersion])}
+      inventory={inventory} session={account} id={id} detail={detail} checking={checking}
+      onAccessError={onSelectionAccessError} />
+  );
   return <>
     <div inert={id !== null}>
+      {id === null && teamBook}
       {batchWatchAvailable && <div hidden={id !== null}><BatchWatch
         rows={selected} inventory={inventory} scopeRevision={account.scopeRevision}
         checking={checking || id !== null} checkingTargets={checkingTargets || collecting || saveState === "saving"}
@@ -879,6 +886,7 @@ function ClientWorkspace({
     {id !== null && <DetailOverlay key={id} id={id} detail={displayedDetail} assignmentEditor={<>{feedback}{detailEditor}</>}
       canComparePreflight={preflightAvailable && !checking}
       assignmentReceipt={receipt} reportControl={<div hidden={reportChecking} inert={reportChecking}>
+        {teamBook}
         {reportControl}{reportWatch}{reportWatchAudit}
         {deviceReaders && <MemberScopes key={JSON.stringify(Object.values(deviceReaders.target))}
           inventory={inventory} session={account} onAccessError={onSelectionAccessError} deviceReaders={deviceReaders} />}
