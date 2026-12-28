@@ -14,6 +14,7 @@ import { enrollmentAuditPath, validEnrollmentAuditPage } from "./enrollmentAudit
 import {
   enrollmentExceptionError, INVALID_ENROLLMENT_EXCEPTION, validEnrollmentException, validEnrollmentExceptionCommand,
 } from "./enrollmentException.ts";
+import { validEnrollmentExceptionHistory } from "./exceptionHistory.ts";
 import {
   enrollmentCodeError, enrollmentCodeRequest, freshEnrollmentVerification, INVALID_ENROLLMENT_CODE,
   STALE_ENROLLMENT_CODE, validEnrollmentCode,
@@ -790,6 +791,20 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       signal?.throwIfAborted();
       return { ok: false, error: UNAVAILABLE };
     }
+  },
+  async enrollmentExceptionHistory(id, { signal, scopeRevision }) {
+    signal?.throwIfAborted();
+    if (typeof id !== "string" || !DEVICE_ID.test(id)) {
+      return { ok: false, error: { status: 404, code: "not-found" } };
+    }
+    if (typeof scopeRevision !== "string" || !scopeRevision || scopeRevision.trim() !== scopeRevision) {
+      return { ok: false, error: FORBIDDEN };
+    }
+    const result = await get<unknown>("/enrollment-exception-history/" + id, signal, scopeRevision, true);
+    if (!result.ok) return result;
+    signal?.throwIfAborted();
+    if (!validEnrollmentExceptionHistory(result.data, id)) return { ok: false, error: UNAVAILABLE };
+    return checkRevision({ ok: true, data: result.data }, scopeRevision);
   },
   async listOnboarding(query, { signal, scopeRevision }) {
     const filters = { ...query };

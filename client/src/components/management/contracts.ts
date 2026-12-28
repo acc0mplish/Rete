@@ -102,6 +102,7 @@ export interface ManagementSession {
   readonly enrollmentCodeSupported?: true;
   readonly enrollmentAuditSupported?: true;
   readonly enrollmentExceptionSupported?: true;
+  readonly enrollmentExceptionHistorySupported?: true;
   readonly onboardingExceptionSupported?: true;
   readonly organization: Option;
   readonly principal: Option & { readonly role: string };
@@ -245,6 +246,24 @@ export interface EnrollmentException extends EnrollmentExceptionCommand {
   readonly siteId: string;
   readonly ownerId: string | null;
   readonly changedAt: string | null;
+}
+
+export interface EnrollmentExceptionEvent {
+  readonly action: "save" | "takeover" | "clear" | "invalidate";
+  readonly recordedAt: string;
+  readonly reason: NonNullable<EnrollmentExceptionCommand["reason"]>;
+  readonly retry: NonNullable<EnrollmentExceptionCommand["retry"]>;
+  readonly actorId: string | null;
+  readonly previousOwnerId: string | null;
+}
+
+export interface EnrollmentExceptionHistory {
+  readonly scopeRevision: ScopeRevision;
+  readonly id: DeviceId;
+  readonly siteId: string;
+  readonly revision: string;
+  readonly hasMore: boolean;
+  readonly events: readonly EnrollmentExceptionEvent[];
 }
 export type OnboardingCollection = "all" | "outage" | "unflagged";
 export type OnboardingAge = "all" | "day" | "unknown";
@@ -1408,6 +1427,8 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<EnrollmentAuditPage>>;
   enrollmentException?(id: DeviceId, body: EnrollmentExceptionCommand | null,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<EnrollmentExceptionResult>;
+  enrollmentExceptionHistory?(id: DeviceId,
+    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<EnrollmentExceptionHistory>>;
   listOnboarding?(query: OnboardingQuery, request: LiveInventoryRequest & {
     readonly scopeRevision: ScopeRevision;
   }): Promise<InventoryResult<OnboardingPage>>;

@@ -49,6 +49,7 @@ const ADMIN_DEVICE_ROUTES = [
   [`${API}/enrollment-exceptions/`, 'enrollmentException', 'invalid-enrollment-exception', enrollmentExceptionBody],
 ];
 const ENROLLMENT_AUDIT = `${API}/enrollment-audit`;
+const ENROLLMENT_EXCEPTION_HISTORY = `${API}/enrollment-exception-history/`;
 const SITE_REVIEWS = `${API}/site-reviews/`;
 const SITE_REVIEW_QUEUE = `${API}/site-review-queue`;
 const AUTH_ROUTES = new Map([
@@ -279,6 +280,13 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       const member = authorizedMember(auth, registry, req, true);
       if (hasBody(req)) return rejectRequest(res, 400, 'invalid-request');
       return json(res, 200, registry.reportWatchAudit(member, id, params));
+    }
+    if (path.startsWith(ENROLLMENT_EXCEPTION_HISTORY)) {
+      const id = path.slice(ENROLLMENT_EXCEPTION_HISTORY.length);
+      if (req.method !== 'GET' || !validId(id)) return rejectRequest(res, 404, 'not-found');
+      const member = authorizedMember(auth, registry, req, true);
+      if (req.url !== path || hasBody(req)) return rejectRequest(res, 400, 'invalid-query');
+      return json(res, 200, registry.enrollmentExceptionHistory(member, id));
     }
     const deviceRoute = ADMIN_DEVICE_ROUTES.find(([prefix]) => path.startsWith(prefix));
     if (deviceRoute && (req.method === 'GET' || req.method === 'POST')) {

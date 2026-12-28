@@ -1,0 +1,34 @@
+.rm-exception-history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--klic-component-field-spacing-internal);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.rm-exception-history dl,
+.rm-exception-history dd,
+.rm-exception-history ol {
+  margin: 0;
+}
+
+.rm-exception-history ol {
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+.rm-exception-history li + li {
+  margin-block-start: var(--klic-component-field-spacing-internal);
+  padding-block-start: var(--klic-component-field-spacing-internal);
+  border-block-start: 1px solid var(--klic-component-input-border-default);
+}
+
+.rm-exception-history time {
+  display: block;
+}
+
+.rm-exception-history dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--klic-component-field-spacing-internal);
+}

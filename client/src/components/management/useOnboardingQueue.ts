@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type {
   EnrollmentCode, EnrollmentCodeRequest, EnrollmentCodeResult, EnrollmentCodeStatus,
-  EnrollmentException, EnrollmentExceptionCommand, EnrollmentExceptionResult,
+  EnrollmentException, EnrollmentExceptionCommand, EnrollmentExceptionHistory, EnrollmentExceptionResult,
   EnrollmentProof, EnrollmentProofCommand, EnrollmentProofResult,
   EnrollmentReview, EnrollmentReviewCommand, EnrollmentReviewResult, Inventory, InventoryError,
   InventoryResult, ManagementSession, OnboardingException, OnboardingItem, OnboardingPage, OnboardingQuery,
@@ -10,7 +10,7 @@ import { useLoad } from "./useLoad.ts";
 
 export type OnboardingReader = Pick<Inventory,
   "listOnboarding" | "enrollmentReview" | "enrollmentProof" | "issueEnrollmentCode" | "enrollmentCodeStatus" |
-  "enrollmentException">;
+  "enrollmentException" | "enrollmentExceptionHistory">;
 
 const ONBOARDING_PAGE_SIZE = 20;
 type OnboardingFilters = Required<Pick<OnboardingQuery, "q" | "site" | "stage" | "collection">> &
@@ -190,6 +190,73 @@ export function useEnrollmentException(
   }, [query]);
 
   return { state, query };
+}
+
+export type ExceptionHistoryState =
+  | { kind: "closed" | "loading" | "unavailable" | "mismatch" | "denied" }
+  | { kind: "ready"; data: EnrollmentExceptionHistory };
+
+export function useExceptionHistory(
+  inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem,
+  detail: EnrollmentException | null, onAccessError: (error: InventoryError) => void,
+) {
+  const [state, setState] = useState<ExceptionHistoryState>({ kind: "closed" });
+  const active = useRef<AbortController | null>(null);
+  const { id, siteId } = row;
+  const { scopeRevision } = session;
+  const supported = detail !== null && session.enrollmentExceptionHistorySupported === true &&
+    !!inventory.enrollmentExceptionHistory && canManageEnrollmentException(inventory, session, row) &&
+    detail.scopeRevision === scopeRevision && detail.id === id && detail.siteId === siteId;
+
+  const cancel = useCallback(() => {
+    const controller = active.current;
+    active.current = null;
+    controller?.abort();
+  }, []);
+
+  const close = useCallback(() => {
+    cancel();
+    setState({ kind: "closed" });
+  }, [cancel]);
+
+  const read = useCallback(async () => {
+    if (!supported || !detail || !inventory.enrollmentExceptionHistory || active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setState({ kind: "loading" });
+
+    let result: InventoryResult<EnrollmentExceptionHistory> = UNAVAILABLE;
+    try {
+      result = await inventory.enrollmentExceptionHistory(id, { scopeRevision, signal: controller.signal });
+    } catch {
+      // Retry requires another explicit request.
+    }
+    if (!result.ok && (result.error.status === 401 || result.error.status === 403)) {
+      if (active.current === controller) {
+        active.current = null;
+        setState({ kind: "denied" });
+      }
+      // The parent applies access errors only to the session that started the request.
+      onAccessError(result.error);
+      return;
+    }
+    if (active.current !== controller) return;
+    active.current = null;
+    if (!result.ok) {
+      setState({ kind: "unavailable" });
+      return;
+    }
+    const { data } = result;
+    setState(data.scopeRevision === scopeRevision && data.id === id && data.siteId === siteId &&
+      data.revision === detail.revision ? { kind: "ready", data } : { kind: "mismatch" });
+  }, [supported, detail, inventory, id, siteId, scopeRevision, session, onAccessError]);
+
+  useLayoutEffect(() => {
+    close();
+    return cancel;
+  }, [read, close, cancel]);
+
+  return { state, supported, close, read };
 }
 
 export function matchesEnrollmentReview(

@@ -3,7 +3,8 @@ import type {
   EnrollmentException, EnrollmentExceptionCommand, InventoryError, ManagementSession, OnboardingItem,
 } from "./contracts.ts";
 import { exceptionReasons, exceptionRetries } from "./exceptionLabels.ts";
-import { useEnrollmentException } from "./useOnboardingQueue.ts";
+import { ExceptionHistory } from "./ExceptionHistory.tsx";
+import { useEnrollmentException, useExceptionHistory } from "./useOnboardingQueue.ts";
 import type { OnboardingReader } from "./useOnboardingQueue.ts";
 import "./enrollmentException.css";
 
@@ -64,6 +65,13 @@ export function EnrollmentExceptionPanel({ inventory, session, row, onAccessErro
   readonly onAccessError: (error: InventoryError) => void;
 }) {
   const { state, query } = useEnrollmentException(inventory, session, row, onAccessError);
+  const history = useExceptionHistory(inventory, session, row, state.kind === "ready" ? state.data : null,
+    onAccessError);
+
+  function refresh(command: EnrollmentExceptionCommand | null) {
+    history.close();
+    void query(command);
+  }
 
   return (
     <section className="rm-enrollment-exception" aria-label="등록 예외">
@@ -78,10 +86,11 @@ export function EnrollmentExceptionPanel({ inventory, session, row, onAccessErro
             </time>}</dd>
           </dl>}
           <ExceptionActions key={state.data.revision} data={state.data} principalId={session.principal.id}
-            submit={command => void query(command)} />
+            submit={refresh} />
+          {history.supported && <ExceptionHistory state={history.state} read={history.read} close={history.close} />}
         </> : <p role="alert">{errors[state.kind]}</p>}
       {state.kind !== "denied" && <button className="org-button" type="button" data-testid="exception-refresh"
-        disabled={state.kind === "loading"} onClick={() => void query(null)}>
+        disabled={state.kind === "loading"} onClick={() => refresh(null)}>
         갱신
       </button>}
     </section>

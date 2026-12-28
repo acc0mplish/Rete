@@ -445,6 +445,7 @@ export function createRegistry(config) {
           }),
           ...(enrollmentExceptionSupported ? {
             enrollmentExceptionSupported: true, onboardingExceptionSupported: true,
+            enrollmentExceptionHistorySupported: true,
           } : {}),
           ...(admin && enrollmentBindings.size > 0 ? {
             enrollmentReviewSupported: true, enrollmentProofSupported: true, onboardingReviewSupported: true,
@@ -600,6 +601,9 @@ export function createRegistry(config) {
       },
       enrollmentException(member, id, body) {
         return transact(() => enrollmentExceptions.access(scope(member), id, body))
+      },
+      enrollmentExceptionHistory(member, id) {
+        return transact(() => enrollmentExceptions.history(scope(member), id))
       },
       enrollmentReview(member, id, body) {
         return transaction(db, () => reviewEnrollment(scope(member), id, body),

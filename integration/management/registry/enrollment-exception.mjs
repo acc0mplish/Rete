@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { actorHash } from './receipts.mjs'
-import { fail } from './validation.mjs'
+import { fail, isDeviceId } from './validation.mjs'
 
 const reasons = new Set(['identity', 'approval', 'network', 'installation', 'other'])
 const retries = new Set(['blocked', 'ready', 'scheduled'])
@@ -9,6 +9,16 @@ const isToken = value => typeof value === 'string' && value.length === 64 && /^[
 
 function validValues(reason, retry) {
   return (reason === null && retry === null) || (reasons.has(reason) && retries.has(retry))
+}
+
+function validOwner(id, hash) {
+  return isDeviceId(id) && isToken(hash)
+}
+
+function validTimestamp(value) {
+  if (typeof value !== 'string' || value.length !== 24) return false
+  const timestamp = Date.parse(value)
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value
 }
 
 function validateCommand(body) {
@@ -24,12 +34,61 @@ function validateCommand(body) {
 function validateState(saved) {
   const { binding, revision, reason, retry, owner_id: ownerId, owner_hash: ownerHash,
     changed_at: changedAt } = saved
-  const timestamp = Date.parse(changedAt)
-  const validOwner = reason === null
+  const ownerMatchesState = reason === null
     ? ownerId === null && ownerHash === null && changedAt === null
-    : typeof ownerId === 'string' && ownerId.length > 0 && isToken(ownerHash) &&
-      Number.isFinite(timestamp) && new Date(timestamp).toISOString() === changedAt
-  if (!isToken(binding) || !isToken(revision) || !validValues(reason, retry) || !validOwner) {
+    : validOwner(ownerId, ownerHash) && validTimestamp(changedAt)
+  if (!isToken(binding) || !isToken(revision) || !validValues(reason, retry) || !ownerMatchesState) {
+    fail(503, 'unavailable')
+  }
+}
+
+function validateHistory(rows, saved, findActor) {
+  function validHistoryOwner(id, hash) {
+    if (!validOwner(id, hash)) return false
+    const current = findActor.get(hash)
+    return !current || current.id === id
+  }
+
+  for (const [index, row] of rows.entries()) {
+    const previous = rows[index + 1]
+    const previousIsActive = previous?.action === 'save'
+    const previousOwnerMatches = previous || row.first_change
+      ? row.previous_owner_id === (previousIsActive ? previous.owner_id : null) &&
+        row.previous_owner_hash === (previousIsActive ? previous.owner_hash : null)
+      : true
+    const sameOwner = row.owner_id === row.previous_owner_id &&
+      row.owner_hash === row.previous_owner_hash
+    const emptyPrevious = row.previous_owner_id === null && row.previous_owner_hash === null
+    if (!validHistoryOwner(row.owner_id, row.owner_hash) ||
+        (!emptyPrevious && !validHistoryOwner(row.previous_owner_id, row.previous_owner_hash)) ||
+        (row.owner_hash === row.previous_owner_hash && !sameOwner) ||
+        !previousOwnerMatches || !reasons.has(row.reason) || !retries.has(row.retry) ||
+        !validTimestamp(row.recorded_at)) {
+      fail(503, 'unavailable')
+    }
+    switch (row.action) {
+      case 'save':
+        if (row.actor !== row.owner_hash) fail(503, 'unavailable')
+        break
+      case 'clear':
+      case 'invalidate':
+        if (!sameOwner || (row.action === 'clear' ? !isToken(row.actor) : row.actor !== 'system') ||
+            (previous && (!previousIsActive || row.reason !== previous.reason ||
+              row.retry !== previous.retry))) {
+          fail(503, 'unavailable')
+        }
+        break
+      default:
+        fail(503, 'unavailable')
+    }
+  }
+
+  const latest = rows[0]
+  if (latest?.action === 'save'
+    ? saved.reason !== latest.reason || saved.retry !== latest.retry ||
+      saved.owner_id !== latest.owner_id || saved.owner_hash !== latest.owner_hash ||
+      saved.changed_at !== latest.recorded_at
+    : saved.reason !== null) {
     fail(503, 'unavailable')
   }
 }
@@ -100,6 +159,8 @@ export function reconcileEnrollmentExceptions(db, organizationId, plannedAssets,
       previous_owner_id TEXT,
       previous_owner_hash TEXT
     ) STRICT;
+    CREATE INDEX IF NOT EXISTS enrollment_exception_history_by_binding
+      ON enrollment_exception_audit (id, binding, ordinal DESC) WHERE action <> 'read';
     CREATE TABLE IF NOT EXISTS enrollment_exception_queue_audit (
       actor TEXT NOT NULL,
       recorded_at TEXT NOT NULL,
@@ -157,6 +218,19 @@ export function reconcileEnrollmentExceptions(db, organizationId, plannedAssets,
 export function createEnrollmentException(db, organizationId, bindings) {
   const find = db.prepare('SELECT * FROM enrollment_exception WHERE id = ?')
   const findAdmin = db.prepare('SELECT actor_hash FROM enrollment_exception_admin WHERE id = ?')
+  const findActor = db.prepare('SELECT id FROM enrollment_exception_admin WHERE actor_hash = ?')
+  const findHistory = db.prepare(`
+    SELECT actor, action, recorded_at, reason, retry, owner_id, owner_hash,
+      previous_owner_id, previous_owner_hash,
+      ordinal = (
+        SELECT ordinal FROM enrollment_exception_audit
+        WHERE id = ?1 AND binding = ?2 AND action <> 'read'
+        ORDER BY ordinal LIMIT 1
+      ) AS first_change
+    FROM enrollment_exception_audit
+    WHERE id = ?1 AND binding = ?2 AND action <> 'read'
+    ORDER BY ordinal DESC LIMIT 21
+  `)
   const findInstallation = db.prepare('SELECT 1 FROM installation WHERE id = ?')
   const findMany = db.prepare(`
     SELECT target.value AS requested_id, exception.*, installation.id IS NOT NULL AS registered,
@@ -198,7 +272,26 @@ export function createEnrollmentException(db, organizationId, bindings) {
     return false
   }
 
-  function access(scope, id, body) {
+  function history(saved, scopeRevision) {
+    const rows = findHistory.all(saved.id, saved.binding)
+    const hasMore = rows.length === 21
+    validateHistory(rows, saved, findActor)
+    const events = rows.slice(0, 20).map(row => ({
+      action: row.action === 'save' && row.previous_owner_hash !== null &&
+        row.previous_owner_hash !== row.actor ? 'takeover' : row.action,
+      recordedAt: row.recorded_at,
+      reason: row.reason,
+      retry: row.retry,
+      actorId: row.action === 'save'
+        ? (isCurrentAdmin(row.owner_id, row.actor) ? row.owner_id : null)
+        : (row.action === 'clear' ? findActor.get(row.actor)?.id ?? null : null),
+      previousOwnerId: isCurrentAdmin(row.previous_owner_id, row.previous_owner_hash)
+        ? row.previous_owner_id : null,
+    }))
+    return { scopeRevision, id: saved.id, siteId: saved.site_id, revision: saved.revision, hasMore, events }
+  }
+
+  function access(scope, id, body, readHistory = false) {
     const { configured, allowed, revision } = scope
     const actor = requireAdmin(scope)
     const asset = bindings.get(id)
@@ -213,6 +306,7 @@ export function createEnrollmentException(db, organizationId, bindings) {
     const now = new Date().toISOString()
     if (body === undefined) {
       audit(saved, 'read', actor, now)
+      if (readHistory) return history(saved, revision)
     } else {
       validateCommand(body)
       const clearing = body.reason === null
@@ -267,5 +361,5 @@ export function createEnrollmentException(db, organizationId, bindings) {
     requireWrite(insertQueueAudit.run(actor, new Date().toISOString(), filter, matchedCount, returnedCount))
   }
 
-  return { access, supported, readQueue, auditQueue }
+  return { access, history: (scope, id) => access(scope, id, undefined, true), supported, readQueue, auditQueue }
 }

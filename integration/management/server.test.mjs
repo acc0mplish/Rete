@@ -1704,6 +1704,87 @@ test('enrollment exceptions use browser admin scope and exact bounded commands',
   expectError(await send('POST', {}, JSON.stringify({ ...save, reason: 'identity' })), 503, 'unavailable');
 });
 
+test('enrollment exception history requires current HTTPS administrator scope and a bodyless GET', async t => {
+  const { config, dir, browserPort, reportPort } = await serverFixture(t);
+  const viewer = config.members[0];
+  const admin = { ...viewer, id: 'admin', subject: 'fixture-admin', role: 'admin', sites: [] };
+  config.members.push(admin);
+  const id = 'planned1';
+  config.plannedAssets = [{ id, name: 'Planned device', site: 's1' }];
+  const members = new Map([['test=admin', admin], ['test=viewer', viewer]]);
+  const server = await startServer(config, {
+    createAuth: () => ({ member: req => members.get(req.headers.cookie) ?? null }),
+    createRegistry,
+  });
+  t.after(() => server.close());
+  const [ca, cert, key] = await Promise.all([
+    readFile(config.tls.deviceCa), readFile(join(dir, 'device.pem')), readFile(join(dir, 'device.key')),
+  ]);
+  const route = API + '/enrollment-exception-history/';
+  const detail = API + '/enrollment-exceptions/' + id;
+  let revision;
+  const send = ({
+    path = route + id, cookie = 'test=admin', scope = revision, method = 'GET', headers, body,
+  } = {}) => exchange({
+    port: browserPort, ca, servername: 'console.localhost', path, method,
+    headers: {
+      Host: `console.localhost:${browserPort}`, Cookie: cookie,
+      ...(scope === null || scope === undefined ? {} : { 'X-Rete-Scope-Revision': scope }), ...headers,
+    },
+  }, body);
+  const session = async cookie => {
+    const response = await send({ path: API + '/me', cookie });
+    assert.equal(response.status, 200);
+    return JSON.parse(response.body);
+  };
+  const adminSession = await session('test=admin');
+  const viewerSession = await session('test=viewer');
+  revision = adminSession.scopeRevision;
+  expectError(await send({ cookie: 'test=expired' }), 401, 'unauthenticated');
+  expectError(await send({ headers: { Authorization: `Bearer ${'a'.repeat(64)}` } }), 401, 'unauthenticated');
+  expectError(await send({ cookie: 'test=viewer', scope: viewerSession.scopeRevision }), 403, 'forbidden');
+  for (const scope of [null, 'stale', [revision, revision]]) {
+    expectError(await send({ scope }), 403, 'forbidden');
+  }
+  expectError(await send({ method: 'POST', headers: { Origin: config.origin } }), 404, 'not-found');
+  expectError(await exchange({
+    port: reportPort, ca, cert, key, path: route + id, method: 'GET',
+  }), 404, 'not-found');
+  for (const invalid of ['', 'bad/id', 'bad%2Fid', 'a'.repeat(65)]) {
+    expectError(await send({ path: route + invalid }), 404, 'not-found');
+  }
+  for (const query of ['?', '?site=s1']) {
+    expectError(await send({ path: route + id + query }), 400, 'invalid-query');
+  }
+  for (const headers of [{ 'Content-Length': 2 }, { 'Transfer-Encoding': 'chunked' }]) {
+    expectError(await send({ headers, body: '{}' }), 400, 'invalid-query');
+  }
+  assert.equal(adminSession.enrollmentExceptionHistorySupported, true);
+  assert.equal(Object.hasOwn(viewerSession, 'enrollmentExceptionHistorySupported'), false);
+  expectError(await send({ path: route + 'missing' }), 404, 'not-found');
+
+  const original = await send({ path: detail });
+  assert.equal(original.status, 200);
+  const command = { revision: JSON.parse(original.body).revision, reason: 'network', retry: 'ready' };
+  const saved = await send({
+    path: detail, method: 'POST',
+    headers: { Origin: config.origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify(command),
+  });
+  assert.equal(saved.status, 200);
+  const exception = JSON.parse(saved.body);
+  const response = await send();
+  assert.equal(response.status, 200);
+  assert.equal(response.headers['cache-control'], 'no-store');
+  assert.deepEqual(JSON.parse(response.body), {
+    scopeRevision: revision, id, siteId: 's1', revision: exception.revision, hasMore: false,
+    events: [{
+      action: 'save', recordedAt: exception.changedAt, reason: command.reason, retry: command.retry,
+      actorId: admin.id, previousOwnerId: null,
+    }],
+  });
+});
+
 test('enrollment proofs use browser admin scope and exact bounded commands', async t => {
   const { config, dir, browserPort, reportPort } = await serverFixture(t);
   const viewer = config.members[0];

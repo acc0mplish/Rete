@@ -14,6 +14,8 @@
 
 계획 자산 등록 예외(PRD-132)는 관리 콘솔의 등록 예외 버튼에서 사유를 입력해 저장하면 현재 관리자에게 소유권이 귀속되고 재시도 상태를 확인하며 예외를 해제할 수 있는 기능이다. 관리자 전용 `GET`·`POST /api/management/enrollment-exceptions/:id`를 사용하고 충돌 시 최신 상태를 새로 고쳐 다시 시도한다. 등록, 일정 예약, 자격 증명 발급, 기기 변경은 수행하지 않는다.
 
+계획 자산 등록 예외 이력(PRD-134)은 관리자 전용 `GET /api/management/enrollment-exception-history/:id`로 현재 계획 자산의 최근 저장·인수·해제·무효화 이벤트 20건을 삽입 역순으로 조회한다. 탈퇴한 관리자의 행위자 신원은 숨기고, 상세가 변경되면 새로 고쳐 조회하며 자격 증명은 포함하지 않는다.
+
 등록 예외 검토(PRD-133)는 관리자 전용 `GET /api/management/onboarding`에서 `stage=planned`와 명시적인 `collection`을 지정하고 선택적으로 `exception=all|none|blocked|ready|scheduled|mine` 필터를 함께 사용한다. 다른 검토 조건과 예외 필터가 함께 오면 교집합만 반환하며, 상태별 개수는 예외 필터를 적용하기 전에 조건에 맞는 계획 자산 전체를 기준으로 집계하고 `mine`은 그 부분집합이다. 기기 작업은 수행하지 않는다.
 
 재확인 연결(PRD-131)은 관리자가 `재확인 이력` 버튼으로 직계 부모와 자식 작업 사이를 이동하는 기능이다. `X-Rete-Watch-Links: 1` 헤더를 붙여 `GET /api/management/report-watch-batches/:operationId`를 호출하며, 원래 작성자의 기존 범위와 연결된 모든 대상에 대한 접근 범위를 모두 충족해야 한다. 각 조회는 감사 기록에 남고, 새 관찰이나 재확인 작업은 만들지 않는다.
