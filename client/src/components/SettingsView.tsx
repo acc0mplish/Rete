@@ -6,7 +6,7 @@
 // * 服务器：连接状态、地址和证书指纹（桌面版可以改）；
 // * 更新（桌面版，有更新源的构建才有）；
 // * 关于：版本、GitHub 仓库、配置文件、快捷键、卸载（macOS）、退出 Rete。
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, toProblem, type HostState, type PrivacyChange, type Problem, type Relay, type ServerConfig, type UpdateChannel, type UpdateStatus } from "../lib/api";
 import { hostAction, trackAppearanceSave } from "../lib/actions";
 import { selectLanguage, t, useLang, useT, type Lang, type MsgKey } from "../lib/i18n";
@@ -57,6 +57,11 @@ import { moduleText } from "../lib/module-i18n";
 import { appInfoView, MISSING_ATTRIBUTION } from "../lib/app-info";
 import { entitlementView } from "../lib/entitlement";
 import { moduleUiRegistration, paidProductDisplay } from "../modules/ui-registry";
+
+const otpPolicy = typeof __RETE_OTP_POLICY__ === "undefined" ? null : __RETE_OTP_POLICY__;
+const OtpPolicyStatus = import.meta.env.RETE_DESKTOP && otpPolicy
+  ? lazy(() => import("./OtpPolicyStatus"))
+  : null;
 
 const SECTIONS: { id: SettingsSection; label: MsgKey; icon: typeof IconSettings }[] = [
   { id: "general", label: "settings.general", icon: IconSettings },
@@ -309,6 +314,11 @@ function GeneralPage() {
           || import.meta.env.VITE_RETE_PALETTE === "1"
           || (import.meta.env.RETE_DESKTOP && import.meta.env.VITE_RETE_KEYS === "1"))
           && <LocalToolSettings lang={lang} />}
+        {!web && OtpPolicyStatus && otpPolicy && (
+          <Suspense fallback={null}>
+            <OtpPolicyStatus lang={lang} policy={otpPolicy} />
+          </Suspense>
+        )}
         <ToggleRow
           title={t("settings.playRemoteSound")}
           desc={soundSaveFailed ? <span role="alert">{t("settings.soundSaveFailed")}</span> : t("settings.playRemoteSoundHint")}

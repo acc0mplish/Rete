@@ -5,6 +5,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { appLockLimit, validateAppLockCandidate } from "./src/lib/appLockBuild.ts";
 import { parseManagedQuality } from "./src/lib/managed-quality.ts";
+import { otpBuild } from "./src/lib/otpBuild.ts";
 import {
   activeRouteSpecs,
   excludedModuleIds,
@@ -21,13 +22,15 @@ import { buildBrandingForVite, readBuildEnv } from "./scripts/white-label.mjs";
 // console build leaves this unset and keeps the real web backend/UI.
 const desktop = !!process.env.TAURI_ENV_PLATFORM;
 
+const otpMode = process.env.RETE_OTP_MODULE;
+const otpSelection = otpMode === "1" ? parseBuildSelection(process.env) : null;
 const appLockIdleSeconds = process.env.RETE_APP_LOCK_IDLE_SECONDS;
-const appLockSelection = appLockIdleSeconds === undefined ? null : parseBuildSelection(process.env);
+const appLockSelection = appLockIdleSeconds === undefined ? null : otpSelection ?? parseBuildSelection(process.env);
 const appLockMs = appLockLimit(
   appLockIdleSeconds,
   process.env.TAURI_ENV_PLATFORM,
   appLockSelection?.profile ?? null,
-  appLockSelection ? excludedModuleIds(appLockSelection) : [],
+  otpSelection?.excludeModules ?? (appLockSelection ? excludedModuleIds(appLockSelection) : []),
   process.env.RETE_APP_LOCK_MODULE,
 );
 if (appLockMs !== null) {
@@ -38,6 +41,15 @@ if (appLockMs !== null) {
     throw new Error("Invalid or unavailable ui.app-lock candidate seed");
   }
 }
+
+const otpPolicy = otpBuild(
+  otpMode,
+  process.env.RETE_OTP_REGISTRATION,
+  process.env.TAURI_ENV_PLATFORM,
+  otpSelection?.profile ?? null,
+  appLockMs,
+  otpSelection?.excludeModules ?? [],
+);
 
 const managedQuality = parseManagedQuality(process.env.RETE_MANAGED_QUALITY);
 if (managedQuality !== null) {
@@ -309,6 +321,7 @@ export default defineConfig({
   define: {
     "import.meta.env.RETE_DESKTOP": desktop,
     __RETE_APP_LOCK_MS__: JSON.stringify(appLockMs),
+    __RETE_OTP_POLICY__: JSON.stringify(otpPolicy),
     __RETE_MANAGED_QUALITY__: JSON.stringify(managedQuality),
     ...(whiteLabelBranding ? { __RETE_BRANDING__: JSON.stringify(whiteLabelBranding) } : {}),
   },

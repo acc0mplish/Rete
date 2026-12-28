@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import { createAppLockController } from "../lib/appLockController";
 import { getLang, useLang } from "../lib/i18n";
 import { AppLockBoundary } from "./AppLockBoundary";
+import { OtpLockContext } from "./otpLockContext";
 
 export default function ManagedAppLock({ children, idleMs }: { children: ReactNode; idleMs: number }) {
   const lang = useLang();
@@ -23,5 +24,12 @@ export default function ManagedAppLock({ children, idleMs }: { children: ReactNo
     () => Math.floor(performance.now()),
   ));
 
-  return <AppLockBoundary controller={controller} lang={lang}>{children}</AppLockBoundary>;
+  return (
+    <AppLockBoundary controller={controller} lang={lang}>
+      {import.meta.env.RETE_DESKTOP
+        && typeof __RETE_OTP_POLICY__ !== "undefined" && __RETE_OTP_POLICY__
+        ? <OtpLockContext.Provider value={controller}>{children}</OtpLockContext.Provider>
+        : children}
+    </AppLockBoundary>
+  );
 }
