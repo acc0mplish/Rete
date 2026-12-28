@@ -1,4 +1,5 @@
 import type { BulkPreflightPage, DeviceOs } from "./contracts.ts";
+import { rolloutAction, type RolloutAction } from "./rolloutAction.ts";
 import { rolloutPlan } from "./rolloutPlan.ts";
 import { rolloutReport, type ReportOutcome } from "./rolloutReport.ts";
 
@@ -13,6 +14,7 @@ export type FollowupRow = {
   after: string | null;
   receivedAt: string | null;
   outcome: ReportOutcome;
+  action?: RolloutAction;
 };
 
 export type RolloutFollowup = {
@@ -46,6 +48,7 @@ export function rolloutFollowup(original: BulkPreflightPage, current: BulkPrefli
           id, generation, os, arch, target, stage, before: version, outcome,
           after: evidence?.version ?? null,
           receivedAt: evidence?.receivedAt ?? null,
+          ...(outcome === "unverified" ? { action: rolloutAction(item) } : {}),
         });
       }
     }

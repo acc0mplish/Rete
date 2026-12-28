@@ -1,10 +1,12 @@
 import { useId, useState } from "react";
 import { OS_LABELS } from "./contracts.ts";
 import { PreflightTime } from "./PreflightVersions.tsx";
+import { RolloutActionFilter, RolloutActionRow } from "./RolloutActionFilter.tsx";
 import { RolloutPilot } from "./RolloutPilot.tsx";
 import { RolloutSequence } from "./RolloutSequence.tsx";
 import { RolloutStageEvidence, RolloutStageNotice } from "./RolloutStageEvidence.tsx";
 import { RolloutStageFilter } from "./RolloutStageFilter.tsx";
+import type { RolloutAction } from "./rolloutAction.ts";
 import type { FollowupRow, RolloutFollowup } from "./rolloutFollowup.ts";
 import { pilotImpact } from "./rolloutPilot.ts";
 import { rolloutProgress, type RolloutProgress } from "./rolloutProgress.ts";
@@ -49,6 +51,7 @@ export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
   const [sequenceFilter, setSequenceFilter] = useState<"all" | "gaps" | "affected">("all");
   const [filter, setFilter] = useState<"all" | Outcome>("all");
   const [progressFilter, setProgressFilter] = useState<"all" | RolloutProgress>("all");
+  const [actionFilter, setActionFilter] = useState<"all" | RolloutAction>("all");
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const impact = pilotImpact(result.rows);
@@ -66,6 +69,7 @@ export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
       && (sequenceImpact === null || sequenceFilter === "all" || sequenceImpact[sequenceFilter].has(row.id))
       && (filter === "all" || row.outcome === filter)
       && (filter !== "below" || progressFilter === "all" || progress === progressFilter)
+      && (filter !== "unverified" || actionFilter === "all" || (row.action ?? "evidence") === actionFilter)
       && row.id.toLowerCase().includes(search)) {
       matched.push({ row, progress });
     }
@@ -117,6 +121,7 @@ export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
         <select data-testid="rollout-followup-filter" value={filter} onChange={event => {
           setFilter(event.currentTarget.value as "all" | Outcome);
           setProgressFilter("all");
+          setActionFilter("all");
           setLimit(PAGE_SIZE);
         }}>
           <option value="all">전체</option>
@@ -133,6 +138,10 @@ export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
             <option key={progress} value={progress}>{PROGRESS_LABELS[progress]}</option>)}
         </select>
       </label>}
+      {filter === "unverified" && <RolloutActionFilter rows={result.rows} value={actionFilter} onChange={value => {
+        setActionFilter(value);
+        setLimit(PAGE_SIZE);
+      }} />}
       <label>기기 ID 검색
         <input type="search" autoComplete="off" data-testid="rollout-followup-search" value={query}
           onChange={event => {
@@ -154,6 +163,7 @@ export function RolloutFollowupView({ result }: { result: RolloutFollowup }) {
           <dt>단계</dt><dd>{stageLabel(row.stage)}</dd>
           <dt>목표 버전</dt><dd>{row.target}</dd>
           <dt>후속 결과</dt><dd>{OUTCOMES[row.outcome]}</dd>
+          {row.outcome === "unverified" && <RolloutActionRow row={row} />}
           {progress !== null && <>
             <dt>버전 변화</dt><dd data-testid="rollout-progress-row">{PROGRESS_LABELS[progress]}</dd>
           </>}
