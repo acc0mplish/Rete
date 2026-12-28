@@ -25,7 +25,8 @@ const receiptLabels: Record<ReceiptKind | "all", string> = {
 };
 
 export function AssetEvidenceFilters({
-  event, report, generation, receipt, reviewOnly, onEvent, onReport, onGeneration, onReceipt, onReviewOnly, total, shown,
+  event, report, generation, receipt, reviewOnly, onEvent, onReport, onGeneration, onReceipt, onReviewOnly,
+  onResetHealth, total, shown,
 }: {
   readonly event: EventOption;
   readonly report: ReportOption;
@@ -37,6 +38,7 @@ export function AssetEvidenceFilters({
   readonly onGeneration: (value: GenerationFilter) => void;
   readonly onReceipt?: (value: ReceiptKind | "all") => void;
   readonly onReviewOnly?: (value: boolean) => void;
+  readonly onResetHealth?: () => void;
   readonly total: number;
   readonly shown: number;
 }) {
@@ -95,6 +97,7 @@ export function AssetEvidenceFilters({
         onGeneration("all");
         onReceipt?.("all");
         onReviewOnly?.(false);
+        onResetHealth?.();
       }}>필터 초기화</button>
       <p role="status" data-testid="asset-batch-visible">
         전체 {total}건 중 {shown}건{shown === 0 && " · 조건에 맞는 기록이 없습니다."}

@@ -9,6 +9,8 @@ import { receiptReviewReason } from "./assetReceiptReview.ts";
 import { AssetException } from "./AssetException.tsx";
 import { AssetEvidence } from "./AssetEvidence.tsx";
 import { AssetEvidenceFilters } from "./AssetEvidenceFilters.tsx";
+import { AssetHealthFilters } from "./AssetHealthFilters.tsx";
+import { assetHealth, healthLabels, type AssetHealth } from "./assetHealth.ts";
 import { AssetFirstReceipt, receiptKind, type ReceiptKind } from "./AssetFirstReceipt.tsx";
 import { AssetReceiptSummary } from "./AssetReceiptSummary.tsx";
 import { matchesAssetEvidence } from "./assetEvidence.ts";
@@ -41,7 +43,9 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
   const [generation, setGeneration] = useState<GenerationFilter>("all");
   const [receipt, setReceipt] = useState<ReceiptKind | "all">("all");
   const [reviewOnly, setReviewOnly] = useState(false);
-  const exceptionKey = JSON.stringify([event, report, generation, receipt, reviewOnly]);
+  const [site, setSite] = useState("");
+  const [health, setHealth] = useState<AssetHealth | "all">("all");
+  const exceptionKey = JSON.stringify([event, report, generation, receipt, reviewOnly, site, health]);
   const supportsFirstReceipt = session.assetBatchFirstReceiptSupported === true;
   const reviewActive = supportsFirstReceipt && reviewOnly;
   const multipleBatches = rows.length > 20;
@@ -53,9 +57,11 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
     const comparison = compareAssetGeneration(row.record, row.expected);
     counts[status]++;
     if (comparison === "mismatch") mismatches++;
-    return { ...row, status, comparison, reviewReason: reviewActive ? receiptReviewReason(row) : null };
+    return { ...row, status, comparison, recentHealth: assetHealth(row),
+      reviewReason: reviewActive ? receiptReviewReason(row) : null };
   });
-  const shown = results.filter(({ record, expected, asOf, reviewReason }) =>
+  const shown = results.filter(({ record, expected, asOf, recentHealth, reviewReason }) =>
+    (site === "" || record?.siteId === site) && (health === "all" || recentHealth === health) &&
     matchesAssetEvidence(record, asOf, event, report) && matchesGeneration(record, expected, generation) &&
     (!supportsFirstReceipt || receipt === "all" || receiptKind(record) === receipt) &&
     (!reviewActive || reviewReason !== null));
@@ -72,12 +78,18 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
           </time></>}
       </p>
       {supportsFirstReceipt && <AssetReceiptSummary rows={rows} />}
+      <AssetHealthFilters rows={rows} sites={session.scope.sites} site={site} health={health}
+        onSite={setSite} onHealth={setHealth} />
       <AssetEvidenceFilters event={event} report={report} onEvent={setEvent} onReport={setReport}
         generation={generation} onGeneration={setGeneration}
+        onResetHealth={() => {
+          setSite("");
+          setHealth("all");
+        }}
         {...(supportsFirstReceipt ? { receipt, onReceipt: setReceipt, reviewOnly, onReviewOnly: setReviewOnly } : {})}
         total={results.length} shown={shown.length} />
       {shown.length > 0 && <ul className="onboarding-list">
-        {shown.map(({ id, expected, record, status, comparison, asOf, reviewReason }) => (
+        {shown.map(({ id, expected, record, status, comparison, asOf, recentHealth, reviewReason }) => (
           <li key={id} className="onboarding-row" data-testid="asset-batch-row">
             <strong><bdi className="org-mono">{id}</bdi> · {STATUS_LABELS[status]}</strong>
             <dl>
@@ -98,6 +110,7 @@ function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchPro
                 <dd><time dateTime={asOf}>{asOf.replace("T", " ").replace("Z", " UTC")}</time></dd>
               </>}
               <AssetEvidence record={record} asOf={asOf} />
+              <dt>최근 보고 상태</dt><dd data-testid="asset-batch-health-row">{healthLabels[recentHealth]}</dd>
               {supportsFirstReceipt && record?.kind === "active" && <AssetFirstReceipt record={record} />}
             </dl>
             {record?.kind === "planned" && <AssetException key={exceptionKey}
