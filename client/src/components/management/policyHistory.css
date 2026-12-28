@@ -11,3 +11,45 @@
 .mgmt-detail .mgmt-policy-history .mgmt-detail__fields dd {
   overflow-wrap: anywhere;
 }
+
+.mgmt-policy-history__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--klic-component-field-spacing-internal);
+  margin-block-start: var(--klic-component-field-spacing-internal);
+}
+
+.mgmt-policy-history__filters label {
+  display: grid;
+  flex: 1 1 11rem;
+  min-inline-size: 0;
+  gap: var(--klic-component-field-spacing-internal);
+}
+
+.mgmt-policy-history__filters :is(select, button) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding-inline: var(--klic-component-field-spacing-internal);
+  border: 1px solid var(--klic-component-input-border-default);
+  border-radius: var(--klic-component-card-radius-default);
+  color: inherit;
+  font: inherit;
+}
+
+.mgmt-policy-history__filters select {
+  min-block-size: var(--klic-component-input-size-default-height);
+  background: var(--klic-component-card-background-default);
+}
+
+.mgmt-policy-history__filters button {
+  min-block-size: var(--klic-component-button-size-default-height);
+  background: var(--klic-component-button-background-default);
+  color: var(--klic-component-block-color-on-accent);
+  cursor: pointer;
+}
+
+.mgmt-policy-history__filters :is(select, button):focus-visible {
+  outline: 2px solid var(--klic-component-interaction-focus-color);
+  outline-offset: 2px;
+}

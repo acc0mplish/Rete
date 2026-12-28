@@ -8,6 +8,9 @@ import type { ViteDevServer } from "vite";
 import type { DeviceRecord, PolicyEvidence, PolicyHistoryEntry, RecentReport } from "../../src/components/management/contracts.ts";
 import type { DeviceDetail as DeviceDetailComponent } from "../../src/components/management/DeviceDetail.tsx";
 
+import type { filterPolicyHistory as PolicyHistoryFilter } from "../../src/components/management/PolicyHistory.tsx";
+
+let filterPolicyHistory: typeof PolicyHistoryFilter;
 let vite: ViteDevServer | undefined;
 let DeviceDetail: typeof DeviceDetailComponent;
 
@@ -19,6 +22,7 @@ before(async () => {
     server: { middlewareMode: true, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
+  ({ filterPolicyHistory } = await vite.ssrLoadModule("/src/components/management/PolicyHistory.tsx"));
   ({ DeviceDetail } = await vite.ssrLoadModule("/src/components/management/DeviceDetail.tsx"));
 });
 
@@ -86,6 +90,10 @@ test("renders collapsed history below current evidence with newest-first KST rec
   ], [report(20), report(19, "2026-12-26T23:59:00Z"), report(18, "2026-12-26T23:58:00Z")]));
   assert.match(html, /data-testid="policy-evidence".*?<\/section><details[^>]+data-testid="policy-history"><summary data-testid="policy-history-toggle">최근 정책 보고 이력/s);
   assert.doesNotMatch(html, /<details[^>]*data-testid="policy-history"[^>]*\bopen\b/);
+  assert.match(html, /data-testid="policy-history-module"><option value="all" selected="">전체<\/option>.*value="terminal".*value="clipboard.text-image"/s);
+  assert.match(html, /data-testid="policy-history-filter"><option value="all" selected="">전체<\/option>.*value="lower".*value="changed".*value="missing"/s);
+  assert.match(html, /data-testid="policy-history-reset">초기화<\/button>/);
+  assert.match(html, /role="status">전체 3건 중 3건 일치<\/p>/);
   const rows = historyRows(html);
   assert.equal(rows.length, 3);
   const kst = new Intl.DateTimeFormat("ko-KR", {
@@ -132,5 +140,45 @@ test("hides history without eligible current evidence and during refresh", () =>
     { lastReportAt: null },
   ] satisfies Partial<DeviceRecord>[]) {
     assert.doesNotMatch(render({ ...data, ...overrides }), /data-testid="policy-history"/);
+  }
+});
+
+test("cross-filters original report rows and projects only the selected module", () => {
+  const history: PolicyHistoryEntry[] = [
+    { sequence: 7, observation: { terminal, "clipboard.text-image": clipboard } },
+    { sequence: 6, observation: {
+      terminal: { ...terminal, version: 10 }, "clipboard.text-image": { ...clipboard, effective: "allow" },
+    } },
+    { sequence: 5, observation: { terminal: { ...terminal, version: 10 } } },
+    { sequence: 4, observation: null },
+  ];
+  const reports = history.map(entry => report(entry.sequence));
+  const select = (module: Parameters<typeof filterPolicyHistory>[3], condition: Parameters<typeof filterPolicyHistory>[4]) =>
+    filterPolicyHistory(history, reports, Date.parse, module, condition);
+  const sequences = (rows: ReturnType<typeof select>) => rows.map(row => row.sequence);
+
+  assert.deepEqual(sequences(select("all", "all")), [7, 6, 5, 4]);
+  assert.deepEqual(sequences(select("all", "lower")), [7]);
+  assert.deepEqual(sequences(select("all", "changed")), [7]);
+  assert.deepEqual(sequences(select("all", "missing")), [5, 4]);
+  assert.deepEqual(sequences(select("terminal", "missing")), [4]);
+  assert.deepEqual(sequences(select("clipboard.text-image", "missing")), [5, 4]);
+  assert.deepEqual(sequences(select("terminal", "changed")), []);
+  assert.deepEqual(sequences(select("clipboard.text-image", "lower")), []);
+  const [row] = select("clipboard.text-image", "changed");
+  assert.deepEqual(row.selectedModules.map(({ module }) => module), ["clipboard.text-image"]);
+  assert.equal(row.selectedModules[0].prior?.effective, "allow");
+});
+
+test("filter comparisons cannot cross a sequence gap, reversed time, or absent evidence", () => {
+  const newer = { sequence: 5, observation: { terminal } };
+  const older = { sequence: 4, observation: { terminal: { ...terminal, version: 10 } } };
+  for (const [history, reports] of [
+    [[newer, { ...older, sequence: 3 }], [report(5), report(3)]],
+    [[newer, older], [report(5, "2026-12-26T23:59:00Z"), report(4)]],
+    [[newer, older], [report(5), report(4, "invalid")]],
+    [[newer, { sequence: 4, observation: {} }, { ...older, sequence: 3 }], [report(5), report(4), report(3)]],
+  ] satisfies [PolicyHistoryEntry[], RecentReport[]][]) {
+    assert.deepEqual(filterPolicyHistory(history, reports, Date.parse, "terminal", "lower"), []);
   }
 });
