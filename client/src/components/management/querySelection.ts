@@ -1,5 +1,5 @@
-import { ASSIGNMENT_UNAVAILABLE, DESKTOP_CHANGE_UNAVAILABLE, MAX_PAGE_SIZE, POLICY_UNAVAILABLE, VERSION_SOURCES, VERSION_SOURCE_UNAVAILABLE,
-  clientQuery, matchesAssignmentPage, matchesDesktopChangePage, matchesPolicyPage, matchesVersionSourcePage } from "./contracts.ts";
+import { ASSIGNMENT_UNAVAILABLE, CERTIFICATE_STATE_UNAVAILABLE, DESKTOP_CHANGE_UNAVAILABLE, MAX_PAGE_SIZE, POLICY_UNAVAILABLE, VERSION_SOURCES, VERSION_SOURCE_UNAVAILABLE,
+  clientQuery, matchesAssignmentPage, matchesCertificateStatePage, matchesDesktopChangePage, matchesPolicyPage, matchesVersionSourcePage } from "./contracts.ts";
 import type {
   ClientFilters, ClientPage, DeviceRow, FeatureStatus, Inventory, InventoryError, InventoryResult, LiveInventoryRequest,
   ScopeRevision, VersionSource,
@@ -50,11 +50,12 @@ export function matchesReportModePage(filters: ClientFilters, page: ClientPage):
 }
 
 export function policyFilterBlocked(filters: ClientFilters, policyAvailable: boolean): boolean {
-  return !policyAvailable && (filters.policyReport != null || filters.desktopChange != null);
+  return !policyAvailable && (filters.policyReport != null || filters.desktopChange != null || filters.certificateState != null);
 }
 
 export function validatePolicyPage(filters: ClientFilters, result: InventoryResult<ClientPage>): InventoryResult<ClientPage> {
   if (!result.ok) return result;
+  if (!matchesCertificateStatePage(filters, result.data)) return CERTIFICATE_STATE_UNAVAILABLE;
   if (!matchesDesktopChangePage(filters, result.data)) return DESKTOP_CHANGE_UNAVAILABLE;
   return matchesPolicyPage(filters, result.data) ? result : POLICY_UNAVAILABLE;
 }
@@ -68,8 +69,9 @@ export function shouldClearVersionSourceSelection(filters: ClientFilters, error:
 }
 
 export function shouldClearPolicySelection(filters: ClientFilters, error: InventoryError): boolean {
-  return filters.policyReport != null || filters.desktopChange != null ||
-    (error.status === 503 && (error.policyMismatch === true || error.desktopChangeMismatch === true));
+  return filters.policyReport != null || filters.desktopChange != null || filters.certificateState != null ||
+    (error.status === 503 && (error.policyMismatch === true || error.desktopChangeMismatch === true ||
+      error.certificateStateMismatch === true));
 }
 
 export function selectionFailureAction(filters: ClientFilters, error: InventoryError) {
@@ -84,15 +86,27 @@ export async function collectSelection(
   inventory: Inventory<LiveInventoryRequest>,
   filters: ClientFilters,
   request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision },
+  origin?: ClientPage,
 ): Promise<InventoryResult<readonly DeviceRow[]>> {
   const snapshot = { ...filters, sort: { ...filters.sort } };
   const { signal, scopeRevision } = request;
   const rows: DeviceRow[] = [];
   const ids = new Set<string>();
   const cursors = new Set<string>();
-  let cursor: string | null = null;
-  let asOf: string | undefined;
-  let total: number | undefined;
+  const certificateFiltered = snapshot.certificateState != null;
+  const selectionPage = certificateFiltered ? origin : undefined;
+  if (certificateFiltered && (!selectionPage || !matchesCertificateStatePage(snapshot, selectionPage))) {
+    return CERTIFICATE_STATE_UNAVAILABLE;
+  }
+  if (selectionPage && selectionPage.scopeRevision !== scopeRevision) return FORBIDDEN;
+  const selectionCursor = selectionPage?.selectionCursor;
+  let cursor = selectionCursor ?? null;
+  if (cursor !== null) cursors.add(cursor);
+  let asOf = selectionPage?.asOf;
+  let total = selectionPage?.total;
+  if (selectionPage && (selectionPage.total < 1 || selectionPage.total > MAX_PAGES * MAX_PAGE_SIZE)) {
+    return INVALID_QUERY;
+  }
   let sourceCounts: ClientPage["versionSourceCounts"];
   const sourceRows: Record<VersionSource, number> = { desktop: 0, other: 0, unreported: 0 };
 
@@ -121,7 +135,9 @@ export async function collectSelection(
     if (!matchesReportModePage(snapshot, data)) return REPORT_MODE_UNAVAILABLE;
     if (snapshot.versionState != null && data.versionCounts === undefined) return INVALID_QUERY;
     if (!matchesFeaturePage(snapshot, data)) return FEATURE_UNAVAILABLE;
-    if (page === 0) {
+    if (certificateFiltered && (data.selectionCursor !== selectionCursor ||
+      data.asOf !== asOf || data.total !== total)) return CERTIFICATE_STATE_UNAVAILABLE;
+    if (page === 0 && !certificateFiltered) {
       asOf = data.asOf;
       total = data.total;
     }

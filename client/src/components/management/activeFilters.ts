@@ -1,7 +1,7 @@
 import { OS_LABELS, REPORT_STATE_LABELS, VERSION_STATE_LABELS } from "./contracts.ts";
 import type { ClientFilters, ScopeOptions, VersionSource } from "./contracts.ts";
 import {
-  ASSIGNMENT_GAP_OPTIONS, DESKTOP_CHANGE_LABELS, FEATURE_LABELS, FEATURE_STATUS_LABELS, POLICY_REPORT_LABELS, REPORT_MODE_LABELS,
+  ASSIGNMENT_GAP_OPTIONS, CERTIFICATE_STATE_LABELS, DESKTOP_CHANGE_LABELS, FEATURE_LABELS, FEATURE_STATUS_LABELS, POLICY_REPORT_LABELS, REPORT_MODE_LABELS,
 } from "./filterLabels.ts";
 
 export type ActiveFilterKey = Exclude<keyof ClientFilters, "sort">;
@@ -21,7 +21,7 @@ export function activeFilters(
   assignmentGapAvailable: boolean,
 ): readonly { key: ActiveFilterKey; label: string }[] {
   const { q, site, group, os, status, reportMode, versionState, versionSource,
-    feature, featureStatus, policyReport, assignmentGap, desktopChange } = filters;
+    feature, featureStatus, policyReport, certificateState, assignmentGap, desktopChange } = filters;
   const items: { key: ActiveFilterKey; label: string }[] = [];
 
   if (q) items.push({ key: "q", label: `검색어: ${q.trim() ? q : "공백"}` });
@@ -53,6 +53,9 @@ export function activeFilters(
   }
   if (policyAvailable && policyReport) {
     items.push({ key: "policyReport", label: `보고된 정책: ${POLICY_REPORT_LABELS[policyReport]}` });
+  }
+  if (policyAvailable && certificateState) {
+    items.push({ key: "certificateState", label: `보고 인증서 만료 상태: ${CERTIFICATE_STATE_LABELS[certificateState]}` });
   }
   if (policyAvailable && desktopChange) {
     items.push({ key: "desktopChange", label: `데스크톱 빌드 변화: ${DESKTOP_CHANGE_LABELS[desktopChange]}` });

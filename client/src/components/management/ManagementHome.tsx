@@ -10,7 +10,8 @@ import { ReportModeFilter } from "./ReportModeFilter.tsx";
 import { VersionSourceFilter } from "./VersionSourceFilter.tsx";
 import { PolicyReportFilter } from "./PolicyReportFilter.tsx";
 import { DesktopChangeFilter } from "./DesktopChangeFilter.tsx";
-import { DESKTOP_CHANGE_LABELS } from "./filterLabels.ts";
+import { CertificateStateFilter } from "./CertificateStateFilter.tsx";
+import { CERTIFICATE_STATE_LABELS, DESKTOP_CHANGE_LABELS } from "./filterLabels.ts";
 import { AssignmentGapFilter } from "./AssignmentGapFilter.tsx";
 import { GroupVersionReview } from "./GroupVersionReview.tsx";
 import { DeviceNextStep } from "./DeviceGuidance.tsx";
@@ -212,6 +213,12 @@ function DeviceTable({ data, filters, selection, activeDeviceId, onOpenDevice, o
                         {DESKTOP_CHANGE_LABELS[filters.desktopChange]}
                       </span>
                     )}
+                  {policyAvailable && filters.certificateState && data.certificateState === filters.certificateState &&
+                    row.certificateState === filters.certificateState && (
+                      <span className="rm-list-secondary" data-testid="device-certificate-state">
+                        {CERTIFICATE_STATE_LABELS[filters.certificateState]}
+                      </span>
+                    )}
                   {showGuidance && (
                     <DeviceNextStep row={row} outage={outageForSite(data.collection, row.site)}
                       selectedFeature={data.featureFilters === true ? filters.feature : null}
@@ -365,7 +372,8 @@ function ClientList(props: HomeProps) {
   const groupConflict = filters.group !== null && assignmentGap === "group";
   const filtering = Boolean(filters.q || filters.site || filters.group || filters.os || filters.status ||
     filters.reportMode || filters.versionState || filters.versionSource || filters.feature || filters.featureStatus ||
-    (props.policyAvailable && (filters.policyReport || filters.desktopChange)) || assignmentGap);
+    (props.policyAvailable && (filters.policyReport || filters.desktopChange || filters.certificateState)) ||
+    assignmentGap);
   const resetInMessage = data?.items.length === 0 || (page.kind === "error" && page.error.code === "invalid-query");
   const selectedCount = data ? pageSelection(data.items, selection.ids).count : 0;
   const totalSelected = selection.totalSelected ?? selectedCount;
@@ -429,6 +437,8 @@ function ClientList(props: HomeProps) {
             onChange={assignmentGap => onFiltersChange({ ...filters, assignmentGap })} />}
           {props.policyAvailable && <DesktopChangeFilter value={filters.desktopChange}
             onChange={desktopChange => onFiltersChange({ ...filters, desktopChange })} />}
+          {props.policyAvailable && <CertificateStateFilter value={filters.certificateState}
+            onChange={certificateState => onFiltersChange({ ...filters, certificateState })} />}
           {filtering && !resetInMessage && <button type="button" onClick={resetFilters}>조건 초기화</button>}
         </div>
         <ActiveFilterSummary items={activeFilters(filters, scope, props.policyAvailable === true,

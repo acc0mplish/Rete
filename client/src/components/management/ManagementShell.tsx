@@ -585,13 +585,15 @@ function ClientWorkspace({
   }
   const mismatch = pageResult.kind === "ready" && pageResult.data.scopeRevision !== account.scopeRevision;
   const page = mismatch ? LOADING : pageResult;
+  const settledPage = page.kind === "ready" && !page.refreshing ? page.data : null;
   const items = page.kind === "ready" ? page.data.items : [];
   const resetVersionFilter = useCallback(() => {
     setFilters(previous => ({ ...previous, versionState: null }));
     setCursors(FIRST_PAGE);
   }, []);
   const { selected, collecting, message, cancel, clear, toggle, collect, pending } =
-    useFleetSelection(inventory, filters, scoped, onSelectionAccessError, resetVersionFilter);
+    useFleetSelection(inventory, filters, scoped, onSelectionAccessError, resetVersionFilter,
+      policyAvailable && !checking ? settledPage ?? undefined : undefined);
   const selectedSet = new Set(selected.map(row => row.id));
   const selectedIds = items.filter(row => selectedSet.has(row.id)).map(row => row.id);
   useLayoutEffect(() => {
@@ -604,6 +606,7 @@ function ClientWorkspace({
       ...previous,
       ...(previous.policyReport != null && { policyReport: null }),
       ...(previous.desktopChange != null && { desktopChange: null }),
+      ...(previous.certificateState != null && { certificateState: null }),
     }));
     setCursors(FIRST_PAGE);
     clear();
@@ -618,7 +621,8 @@ function ClientWorkspace({
 
   useLayoutEffect(() => {
     if (mismatch) {
-      if (filters.assignmentGap != null || filters.versionSource != null || filters.desktopChange != null) clear();
+      if (filters.assignmentGap != null || filters.versionSource != null ||
+        filters.desktopChange != null || filters.certificateState != null) clear();
       onAccessError(FORBIDDEN);
       return;
     }
@@ -656,8 +660,6 @@ function ClientWorkspace({
       clear();
     }
   }, [mismatch, pageResult, detail, cursor, filters, onAccessError, cancel, clear, resetVersionFilter]);
-
-  const settledPage = page.kind === "ready" && !page.refreshing ? page.data : null;
 
   const registerHeading = useCallback((element: HTMLElement | null) => { heading.current = element; }, []);
   useLayoutEffect(() => {
@@ -804,8 +806,14 @@ function ClientWorkspace({
   const selection = {
     ids: selectedIds,
     totalSelected: selected.length,
-    onToggle: (deviceId: DeviceId) => toggle(items.filter(row => row.id === deviceId)),
-    onTogglePage: () => toggle(items),
+    onToggle: (deviceId: DeviceId) => {
+      if (filters.certificateState == null || (policyAvailable && !checkingTargets)) {
+        toggle(items.filter(row => row.id === deviceId));
+      }
+    },
+    onTogglePage: () => {
+      if (filters.certificateState == null || (policyAvailable && !checkingTargets)) toggle(items);
+    },
     onSelectAll: selectionAvailable ? () => {
       if (id === null && !checkingTargets && !saving.current && total > 0 && total <= MAX_SELECTION) void collect();
     } : undefined,

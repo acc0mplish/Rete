@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import type { ClientFilters, DeviceRow, Inventory, InventoryError, InventoryResult, LiveInventoryRequest, ScopeRevision } from "./contracts.ts";
+import type { ClientFilters, ClientPage, DeviceRow, Inventory, InventoryError, InventoryResult, LiveInventoryRequest, ScopeRevision } from "./contracts.ts";
 import { collectSelection, selectionFailureAction, shouldClearAssignmentSelection, shouldClearPolicySelection,
   shouldClearVersionSourceSelection, toggleSelection } from "./querySelection.ts";
 
@@ -15,6 +15,7 @@ export function useFleetSelection(
   scoped: (signal: AbortSignal) => LiveInventoryRequest & { readonly scopeRevision: ScopeRevision },
   onAccessError: (error: InventoryError) => void,
   resetVersionFilter: () => void,
+  origin?: ClientPage,
 ) {
   const [selection, setSelection] = useState<{ selected: readonly DeviceRow[]; message?: string }>({ selected: [] });
   const [collecting, setCollecting] = useState(false);
@@ -37,6 +38,24 @@ export function useFleetSelection(
       ? previous : { selected: [], message });
   }, [cancel]);
 
+  const certificateFiltered = filters.certificateState != null;
+  const snapshot = certificateFiltered && origin
+    ? JSON.stringify([origin.asOf, origin.total, origin.selectionCursor])
+    : null;
+  const previousSnapshot = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!certificateFiltered) {
+      previousSnapshot.current = null;
+      return;
+    }
+    if (snapshot === null) {
+      cancel();
+      return;
+    }
+    if (previousSnapshot.current !== null && previousSnapshot.current !== snapshot) clear();
+    previousSnapshot.current = snapshot;
+  }, [certificateFiltered, snapshot, cancel, clear]);
+
   const apply = (update: (previous: readonly DeviceRow[]) => readonly DeviceRow[]) => {
     setSelection(({ selected }) => {
       const next = update(selected);
@@ -47,7 +66,7 @@ export function useFleetSelection(
     if (!pending.current && rows.length > 0) apply(previous => toggleSelection(previous, rows));
   };
   const collect = async () => {
-    if (pending.current) return;
+    if (pending.current || (certificateFiltered && !origin)) return;
     const controller = new AbortController();
     pending.current = controller;
     setCollecting(true);
@@ -55,7 +74,7 @@ export function useFleetSelection(
 
     let result: InventoryResult<readonly DeviceRow[]>;
     try {
-      result = await collectSelection(inventory, filters, scoped(controller.signal));
+      result = await collectSelection(inventory, filters, scoped(controller.signal), origin);
     } catch {
       result = { ok: false, error: { status: 503, code: "unavailable" } };
     }
@@ -84,6 +103,10 @@ export function useFleetSelection(
     }
 
     const collected = result.data;
+    if (certificateFiltered) {
+      apply(() => collected);
+      return;
+    }
     apply(previous => {
       const byId = new Map(previous.map(row => [row.id, row]));
       for (const row of collected) {

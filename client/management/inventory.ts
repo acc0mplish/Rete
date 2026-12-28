@@ -6,8 +6,8 @@ import type {
   LiveInventoryRequest, ManagementSession, OnboardingPage, PolicyPreviewResult, ReceiptPage, ReportControlResult,
   ReportWatchAuditPage, ReportWatchCommand, ReportWatchResult, RetiredPage, ScopeRevision, SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
-import { ASSIGNMENT_UNAVAILABLE, DESKTOP_CHANGE_UNAVAILABLE, POLICY_UNAVAILABLE, VERSION_SOURCE_UNAVAILABLE,
-  matchesAssignmentPage, matchesDesktopChangePage, matchesPolicyPage, matchesVersionSourcePage } from "../src/components/management/contracts.ts";
+import { ASSIGNMENT_UNAVAILABLE, CERTIFICATE_STATE_UNAVAILABLE, DESKTOP_CHANGE_UNAVAILABLE, POLICY_UNAVAILABLE, VERSION_SOURCE_UNAVAILABLE,
+  matchesAssignmentPage, matchesCertificateStatePage, matchesDesktopChangePage, matchesPolicyPage, matchesVersionSourcePage } from "../src/components/management/contracts.ts";
 import { enrollmentReviewError, validEnrollmentReview, validEnrollmentReviewCommand } from "./enrollmentReview.ts";
 import { enrollmentProofCommand, enrollmentProofError, validEnrollmentProof } from "./enrollmentProof.ts";
 import { enrollmentAuditPath, validEnrollmentAuditPage } from "./enrollmentAudit.ts";
@@ -781,13 +781,14 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     });
     for (const key of [
       "site", "group", "os", "status", "cursor", "versionState", "feature", "featureStatus", "reportMode", "policyReport",
-      "assignmentGap", "versionSource", "desktopChange",
+      "assignmentGap", "versionSource", "desktopChange", "certificateState",
     ] as const) {
       const value = query[key];
       if (value !== null && value !== undefined) params.set(key, value);
     }
     const result = checkRevision(await get<FeaturePage>("/clients?" + params, signal, scopeRevision), scopeRevision);
     if (result.ok && !matchesVersionSourcePage(query, result.data)) return VERSION_SOURCE_UNAVAILABLE;
+    if (result.ok && !matchesCertificateStatePage(query, result.data)) return CERTIFICATE_STATE_UNAVAILABLE;
     if (result.ok && !matchesDesktopChangePage(query, result.data)) return DESKTOP_CHANGE_UNAVAILABLE;
     if (result.ok && !matchesPolicyPage(query, result.data)) return POLICY_UNAVAILABLE;
     if (result.ok && !matchesAssignmentPage(query, result.data)) return ASSIGNMENT_UNAVAILABLE;

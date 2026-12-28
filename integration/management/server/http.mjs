@@ -3,7 +3,9 @@ import { constants } from 'node:fs';
 import { extname, join, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { validFeatureQuery } from '../registry/features.mjs';
-import { validAssignmentGap, validDesktopChange, validReportMode, validVersionSource } from '../registry/page.mjs';
+import {
+  validAssignmentGap, validCertificateState, validDesktopChange, validReportMode, validVersionSource,
+} from '../registry/page.mjs';
 import { validPolicyReport } from '../registry/policy-filter.mjs';
 import { validateReportLease } from '../registry/report-lease-input.mjs';
 import { validReportEvidence } from '../registry/validation.mjs';
@@ -34,6 +36,7 @@ const CSP = [
 const CLIENT_QUERY_KEYS = new Set([
   'q', 'site', 'group', 'os', 'status', 'sort', 'direction', 'cursor', 'limit', 'versionState',
   'feature', 'featureStatus', 'reportMode', 'policyReport', 'assignmentGap', 'versionSource', 'desktopChange',
+  'certificateState',
 ]);
 const SORT_FIELDS = ['name', 'lastReportAt', 'version'];
 
@@ -91,6 +94,7 @@ export function validClientQuery(params) {
     validReportMode(params.get('reportMode')) &&
     validVersionSource(params.get('versionSource')) &&
     validDesktopChange(params.get('desktopChange')) &&
+    validCertificateState(params.get('certificateState')) &&
     validAssignmentGap(params.get('assignmentGap')) &&
     validPolicyReport(params.get('policyReport')) &&
     validFeatureQuery(params.get('feature'), params.get('featureStatus'));

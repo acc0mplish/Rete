@@ -23,6 +23,8 @@ export type PolicyReport = (typeof POLICY_REPORTS)[number];
 
 export const DESKTOP_CHANGES = ["version", "profile", "terminal", "microphone", "incomparable"] as const;
 export type DesktopChange = (typeof DESKTOP_CHANGES)[number];
+export const CERTIFICATE_STATES = ["expired", "soon", "later", "unknown", "missing"] as const;
+export type CertificateState = (typeof CERTIFICATE_STATES)[number];
 
 export const REPORT_STATES = [
   "normal", "delayed", "long-unreported", "never-reported", "pending",
@@ -126,6 +128,7 @@ export interface DeviceRow {
   readonly featureReport?: { readonly id: FeatureId; readonly status: FeatureStatus };
   readonly policyReport?: PolicyReport;
   readonly desktopChange?: DesktopChange;
+  readonly certificateState?: CertificateState;
 }
 
 export type Observation<Value> =
@@ -589,6 +592,7 @@ export interface ClientFilters {
   readonly featureStatus?: FeatureStatus | null;
   readonly policyReport?: PolicyReport | null;
   readonly desktopChange?: DesktopChange | null;
+  readonly certificateState?: CertificateState | null;
   readonly assignmentGap?: AssignmentGap | null;
   readonly sort: {
     readonly by: "name" | "lastReportAt" | "version";
@@ -597,7 +601,7 @@ export interface ClientFilters {
 }
 
 export function clientQuery(filters: ClientFilters, cursor: string | null, limit: number): ClientQuery {
-  const { reportMode, versionSource, versionState, feature, featureStatus, policyReport, desktopChange, assignmentGap, ...rest } = filters;
+  const { reportMode, versionSource, versionState, feature, featureStatus, policyReport, desktopChange, certificateState, assignmentGap, ...rest } = filters;
   return {
     ...rest,
     ...(reportMode == null ? {} : { reportMode }),
@@ -607,6 +611,7 @@ export function clientQuery(filters: ClientFilters, cursor: string | null, limit
     ...(featureStatus == null ? {} : { featureStatus }),
     ...(policyReport == null ? {} : { policyReport }),
     ...(desktopChange == null ? {} : { desktopChange }),
+    ...(certificateState == null ? {} : { certificateState }),
     ...(assignmentGap == null ? {} : { assignmentGap }),
     cursor,
     limit,
@@ -620,9 +625,11 @@ export interface ClientQuery extends ClientFilters {
 
 export interface ClientPage {
   readonly asOf: string;
+  readonly selectionCursor?: string;
   readonly scopeRevision: ScopeRevision;
   readonly policyReport?: PolicyReport;
   readonly desktopChange?: DesktopChange;
+  readonly certificateState?: CertificateState;
   readonly assignmentGap?: AssignmentGap;
   readonly versionSource?: VersionSource;
   readonly versionSourceCounts?: Readonly<Record<VersionSource, number>>;
@@ -685,6 +692,27 @@ export function matchesDesktopChangePage(
       row != null && Object.hasOwn(row, "desktopChange") && row.desktopChange === desktopChange);
 }
 
+export function matchesCertificateStatePage(
+  { certificateState }: Pick<ClientFilters, "certificateState">, page: ClientPage,
+): boolean {
+  if (page == null) return false;
+  const { asOf, items, selectionCursor, total } = page;
+  const hasEcho = Object.hasOwn(page, "certificateState");
+  const hasCursor = Object.hasOwn(page, "selectionCursor");
+  if (certificateState == null) {
+    return !hasEcho && !hasCursor && !(Array.isArray(items) && items.some(row =>
+      row != null && (Object.hasOwn(row, "certificateState") || Object.hasOwn(row, "selectionCursor"))));
+  }
+  const timestamp = typeof asOf === "string" && asOf.length === 24 ? Date.parse(asOf) : NaN;
+  return CERTIFICATE_STATES.includes(certificateState) && hasEcho && page.certificateState === certificateState &&
+    hasCursor && typeof selectionCursor === "string" && selectionCursor.trim() !== "" &&
+    Number.isFinite(timestamp) && new Date(timestamp).toISOString() === asOf &&
+    page.planned === 0 && Number.isSafeInteger(total) && total >= 0 &&
+    Array.isArray(items) && items.length <= total && items.every(row =>
+      row != null && Object.hasOwn(row, "certificateState") && row.certificateState === certificateState &&
+      !Object.hasOwn(row, "selectionCursor"));
+}
+
 export function matchesVersionSourcePage(
   { versionSource, reportMode, featureStatus, versionState, status }: ClientFilters, page: ClientPage,
 ): boolean {
@@ -731,6 +759,9 @@ export const ASSIGNMENT_UNAVAILABLE = { ok: false, error: { status: 503, code: "
 export const DESKTOP_CHANGE_UNAVAILABLE = {
   ok: false, error: { status: 503, code: "unavailable", desktopChangeMismatch: true },
 } as const;
+export const CERTIFICATE_STATE_UNAVAILABLE = {
+  ok: false, error: { status: 503, code: "unavailable", certificateStateMismatch: true },
+} as const;
 export const POLICY_UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable", policyMismatch: true } } as const;
 
 export type InventoryError =
@@ -738,7 +769,7 @@ export type InventoryError =
   | { readonly status: 401; readonly code: "unauthenticated" }
   | { readonly status: 403; readonly code: "forbidden" | "no-membership" }
   | { readonly status: 404; readonly code: "not-found" }
-  | { readonly status: 503; readonly code: "unavailable"; readonly policyMismatch?: true; readonly desktopChangeMismatch?: true; readonly assignmentMismatch?: true; readonly versionSourceMismatch?: true };
+  | { readonly status: 503; readonly code: "unavailable"; readonly policyMismatch?: true; readonly desktopChangeMismatch?: true; readonly certificateStateMismatch?: true; readonly assignmentMismatch?: true; readonly versionSourceMismatch?: true };
 
 export type InventoryResult<Value> =
   | { readonly ok: true; readonly data: Value }

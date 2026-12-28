@@ -1,4 +1,4 @@
-import type { AssignmentGap, DesktopChange, FeatureId, FeatureStatus, PolicyReport, ReportMode } from "./contracts.ts";
+import type { AssignmentGap, CertificateState, DesktopChange, FeatureId, FeatureStatus, PolicyReport, ReportMode } from "./contracts.ts";
 
 export const FEATURE_LABELS: Readonly<Record<FeatureId, string>> = {
   terminal: "터미널",
@@ -49,4 +49,12 @@ export const DESKTOP_CHANGE_LABELS: Readonly<Record<DesktopChange, string>> = {
   terminal: "터미널 제외 설정 변경",
   microphone: "마이크 제외 설정 변경",
   incomparable: "비교 불가",
+};
+
+export const CERTIFICATE_STATE_LABELS: Readonly<Record<CertificateState, string>> = {
+  expired: "만료",
+  soon: "30일 이내 만료 예정",
+  later: "30일 초과",
+  unknown: "시간 확인 필요",
+  missing: "미수집",
 };
