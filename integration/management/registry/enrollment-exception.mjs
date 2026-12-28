@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { prepareAccessAudit } from './access-audit.mjs'
 import { actorHash } from './receipts.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 
@@ -93,20 +94,24 @@ function validateHistory(rows, saved, findActor) {
   }
 }
 
-function requireWrite(result) {
-  if (result.changes !== 1) fail(503, 'unavailable')
+function checkedWriter(db) {
+  const totalChanges = db.prepare('SELECT total_changes() AS count')
+  return (statement, expected, ...values) => {
+    const before = totalChanges.get().count
+    const { changes } = statement.run(...values)
+    if (changes !== expected || totalChanges.get().count - before !== expected) {
+      fail(503, 'unavailable')
+    }
+  }
 }
 
 function auditWriter(db) {
-  const insert = db.prepare(`
-    INSERT INTO enrollment_exception_audit
-      (id, actor, action, recorded_at, binding, reason, retry, owner_id, owner_hash,
-        previous_owner_id, previous_owner_hash)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `)
+  const audit = prepareAccessAudit(db, 'enrollment_exception_audit')
   return (saved, action, actor, now, previous = saved) => {
-    requireWrite(insert.run(saved.id, actor, action, now, saved.binding, saved.reason,
-      saved.retry, saved.owner_id, saved.owner_hash, previous.owner_id, previous.owner_hash))
+    if (!audit.write(saved.id, actor, action, now, saved.binding, saved.reason,
+      saved.retry, saved.owner_id, saved.owner_hash, previous.owner_id, previous.owner_hash)) {
+      fail(503, 'unavailable')
+    }
   }
 }
 
@@ -116,12 +121,19 @@ function stateWriter(db) {
     SET revision = ?, reason = ?, retry = ?, owner_id = ?, owner_hash = ?, changed_at = ?
     WHERE id = ? AND binding = ? AND revision = ?
   `)
+  const find = db.prepare('SELECT * FROM enrollment_exception WHERE id = ?')
+  const writeChecked = checkedWriter(db)
   return (saved, reason, retry, ownerId, ownerHash, changedAt) => {
     const revision = token()
-    requireWrite(update.run(revision, reason, retry, ownerId, ownerHash, changedAt,
-      saved.id, saved.binding, saved.revision))
-    return { ...saved, revision, reason, retry, owner_id: ownerId, owner_hash: ownerHash,
+    const expected = { ...saved, revision, reason, retry, owner_id: ownerId, owner_hash: ownerHash,
       changed_at: changedAt }
+    writeChecked(update, 1, revision, reason, retry, ownerId, ownerHash, changedAt,
+      saved.id, saved.binding, saved.revision)
+    const actual = find.get(saved.id)
+    if (!actual || Object.keys(expected).some(key => actual[key] !== expected[key])) {
+      fail(503, 'unavailable')
+    }
+    return expected
   }
 }
 
@@ -172,11 +184,10 @@ export function reconcileEnrollmentExceptions(db, organizationId, plannedAssets,
   const admins = new Map([...members.values()].filter(member => member.role === 'admin')
     .map(member => [member.id, actorHash(member)]))
   const { count } = db.prepare('SELECT count(*) AS count FROM enrollment_exception_admin').get()
-  if (db.prepare('DELETE FROM enrollment_exception_admin').run().changes !== count) {
-    fail(503, 'unavailable')
-  }
+  const writeChecked = checkedWriter(db)
+  writeChecked(db.prepare('DELETE FROM enrollment_exception_admin'), count)
   const insertAdmin = db.prepare('INSERT INTO enrollment_exception_admin VALUES (?, ?)')
-  for (const [id, hash] of admins) requireWrite(insertAdmin.run(id, hash))
+  for (const [id, hash] of admins) writeChecked(insertAdmin, 1, id, hash)
 
   const fingerprints = new Map(candidates.map(({ id, spkiSha256 }) => [id, spkiSha256]))
   const assets = new Map(plannedAssets.map(asset => [
@@ -199,7 +210,7 @@ export function reconcileEnrollmentExceptions(db, organizationId, plannedAssets,
       bindings.set(saved.id, { ...asset, binding: saved.binding })
     } else {
       if (saved.reason !== null) audit(saved, 'invalidate', 'system', now)
-      requireWrite(remove.run(saved.id))
+      writeChecked(remove, 1, saved.id)
     }
   }
   const insert = db.prepare(`
@@ -209,7 +220,7 @@ export function reconcileEnrollmentExceptions(db, organizationId, plannedAssets,
   for (const [id, asset] of assets) {
     if (bindings.has(id)) continue
     const binding = token()
-    requireWrite(insert.run(id, organizationId, asset.site, asset.name, asset.fingerprint, binding, token()))
+    writeChecked(insert, 1, id, organizationId, asset.site, asset.name, asset.fingerprint, binding, token())
     bindings.set(id, { ...asset, binding })
   }
   return bindings
@@ -240,10 +251,7 @@ export function createEnrollmentException(db, organizationId, bindings) {
     LEFT JOIN installation ON installation.id = target.value
     LEFT JOIN enrollment_exception_admin AS owner ON owner.id = exception.owner_id
   `)
-  const insertQueueAudit = db.prepare(`
-    INSERT INTO enrollment_exception_queue_audit (actor, recorded_at, filter, matched_count, returned_count)
-    VALUES (?, ?, ?, ?, ?)
-  `)
+  const queueAudit = prepareAccessAudit(db, 'enrollment_exception_queue_audit')
   const audit = auditWriter(db)
   const write = stateWriter(db)
   const isCurrentAdmin = (id, hash) => findAdmin.get(id)?.actor_hash === hash
@@ -358,7 +366,9 @@ export function createEnrollmentException(db, organizationId, bindings) {
   }
 
   function auditQueue(actor, filter, matchedCount, returnedCount) {
-    requireWrite(insertQueueAudit.run(actor, new Date().toISOString(), filter, matchedCount, returnedCount))
+    if (!queueAudit.write(actor, new Date().toISOString(), filter, matchedCount, returnedCount)) {
+      fail(503, 'unavailable')
+    }
   }
 
   return { access, history: (scope, id) => access(scope, id, undefined, true), supported, readQueue, auditQueue }

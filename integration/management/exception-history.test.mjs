@@ -189,6 +189,72 @@ test('a suppressed history read audit fails closed and can be retried', t => {
   expectHistory(registry, admin, current, [event('save', blocked, admin.id, null)])
 })
 
+for (const [label, mutation] of [
+  ['deletes', 'DELETE FROM enrollment_exception_audit WHERE ordinal = NEW.ordinal'],
+  ['rewrites', "UPDATE enrollment_exception_audit SET actor = 'system' WHERE ordinal = NEW.ordinal"],
+]) {
+  test(`history fails closed when a trigger ${label} its read audit`, t => {
+    const { registry, sql, audit, state } = fixture(t)
+    const current = change(registry, detail(registry), blocked)
+    const before = [state(), audit()]
+    sql.exec(`
+      CREATE TRIGGER corrupt_history_read_audit AFTER INSERT ON enrollment_exception_audit
+      WHEN NEW.action = 'read'
+      BEGIN ${mutation}; END;
+    `)
+    assert.throws(() => history(registry), unavailable)
+    assert.deepEqual([state(), audit()], before)
+    sql.exec('DROP TRIGGER corrupt_history_read_audit')
+    expectHistory(registry, admin, current, [event('save', blocked, admin.id, null)])
+    assert.deepEqual(state(), before[0])
+    assert.deepEqual(audit().slice(0, -1), before[1])
+    assert.equal(audit().at(-1).actor, actorHash(admin))
+    assert.equal(audit().at(-1).action, 'read')
+  })
+}
+
+for (const [label, trigger] of [
+  ['its audit insert deletes the new row', `
+    AFTER INSERT ON enrollment_exception_audit WHEN NEW.action = 'invalidate'
+    BEGIN DELETE FROM enrollment_exception_audit WHERE ordinal = NEW.ordinal; END
+  `],
+  ['its audit insert rewrites the new row', `
+    AFTER INSERT ON enrollment_exception_audit WHEN NEW.action = 'invalidate'
+    BEGIN UPDATE enrollment_exception_audit SET reason = 'installation'
+      WHERE ordinal = NEW.ordinal; END
+  `],
+  ['its state update deletes the audit row', `
+    AFTER UPDATE ON enrollment_exception WHEN OLD.owner_id IS NOT NULL AND NEW.owner_id IS NULL
+    BEGIN DELETE FROM enrollment_exception_audit WHERE id = NEW.id AND action = 'invalidate'; END
+  `],
+]) {
+  test(`restart rolls back owner invalidation when ${label}`, t => {
+    const { registry, open, sql, audit, state } = fixture(t)
+    const current = change(registry, detail(registry), blocked)
+    const admins = () => sql.prepare('SELECT * FROM enrollment_exception_admin ORDER BY id').all()
+    const before = [state(), audit(), admins()]
+    const overrides = { members: [other, viewer] }
+    sql.exec(`CREATE TRIGGER corrupt_invalidation ${trigger};`)
+    assert.throws(() => open(overrides), unavailable)
+    assert.deepEqual([state(), audit(), admins()], before)
+
+    sql.exec('DROP TRIGGER corrupt_invalidation')
+    const restarted = open(overrides)
+    const after = audit()
+    assert.deepEqual(after.slice(0, -1), before[1])
+    assert.equal(after.at(-1).action, 'invalidate')
+    assert.equal(after.at(-1).actor, 'system')
+    const invalidated = detail(restarted, other)
+    assert.notEqual(invalidated.revision, current.revision)
+    assert.deepEqual([invalidated.reason, invalidated.retry, invalidated.ownerId, invalidated.changedAt],
+      [null, null, null, null])
+    expectHistory(restarted, other, invalidated, [
+      event('invalidate', blocked, null, null),
+      event('save', blocked, null, null),
+    ])
+  })
+}
+
 for (const [label, action, assignments, parameters = []] of [
   ['a save actor different from its owner', 'save', 'actor = ?', [actorHash(other)]],
   ['an incomplete previous owner pair', 'clear', 'previous_owner_hash = NULL'],

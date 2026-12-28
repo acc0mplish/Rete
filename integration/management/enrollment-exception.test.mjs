@@ -293,3 +293,45 @@ test('missing state update rolls back its audit and corrupt current state fails 
   assert.throws(() => write(registry, saved, ready), unavailable)
   assert.deepEqual(audit(), before[1])
 })
+
+for (const [operation, values, member] of [
+  ['save', blocked, admin],
+  ['takeover', ready, other],
+  ['clear', cleared, other],
+]) {
+  for (const [fault, trigger] of [
+    ['owner rewrite', `AFTER UPDATE ON enrollment_exception
+      BEGIN UPDATE enrollment_exception SET owner_id = 'viewer' WHERE id = NEW.id; END`],
+    ['state rewrite', `AFTER UPDATE ON enrollment_exception
+      BEGIN
+        UPDATE enrollment_exception SET retry = CASE WHEN NEW.retry = 'ready' THEN 'blocked' ELSE 'ready' END
+        WHERE id = NEW.id;
+      END`],
+    ['audit deletion', `AFTER INSERT ON enrollment_exception_audit
+      BEGIN DELETE FROM enrollment_exception_audit WHERE ordinal = NEW.ordinal; END`],
+    ['audit rewrite', `AFTER INSERT ON enrollment_exception_audit
+      BEGIN UPDATE enrollment_exception_audit SET actor = 'system' WHERE ordinal = NEW.ordinal; END`],
+  ]) {
+    test(`${operation} rolls back ${fault} and accepts the original revision on retry`, t => {
+      const { registry, sql, state, audit } = fixture(t)
+      const initial = read(registry)
+      const current = operation === 'save' ? initial : write(registry, initial, blocked)
+      const before = [state(), audit()]
+      sql.exec(`CREATE TRIGGER corrupt_exception ${trigger};`)
+      assert.throws(() => write(registry, current, values, member), { status: 503, code: 'unavailable' })
+      assert.deepEqual([state(), audit()], before)
+
+      sql.exec('DROP TRIGGER corrupt_exception')
+      const result = write(registry, current, values, member)
+      assert.notEqual(result.revision, current.revision)
+      expectState(registry, member, result, operation === 'clear' ? empty : {
+        ...values, ownerId: member.id, changedAt: state().find(row => row.id === planned.id).changed_at,
+      })
+      assert.equal(audit().length, before[1].length + 1)
+      const entry = audit().at(-1)
+      assert.equal(entry.action, operation === 'clear' ? 'clear' : 'save')
+      assert.equal(entry.actor, actorHash(member))
+      assert.deepEqual(read(registry, member), result)
+    })
+  }
+}

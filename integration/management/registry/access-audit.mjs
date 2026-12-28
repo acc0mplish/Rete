@@ -6,6 +6,13 @@ const auditColumns = new Map([
     'organization_id', 'actor_hash', 'action', 'recorded_at', 'id', 'team_id',
     'site_id', 'generation', 'expires_at', 'grant_id', 'returned_count',
   ]],
+  ['enrollment_exception_audit', [
+    'id', 'actor', 'action', 'recorded_at', 'binding', 'reason', 'retry', 'owner_id',
+    'owner_hash', 'previous_owner_id', 'previous_owner_hash',
+  ]],
+  ['enrollment_exception_queue_audit', [
+    'actor', 'recorded_at', 'filter', 'matched_count', 'returned_count',
+  ]],
 ])
 
 export function prepareAccessAudit(db, table) {

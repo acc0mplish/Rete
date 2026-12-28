@@ -513,4 +513,29 @@ test('ownership binds cursors even when dropping it leaves the same results', t 
     [actorHash(admin), 'blocked', 21, 20],
     [actorHash(admin), 'blocked', 21, 1],
   ])
+  sql.exec('DROP TRIGGER ignore_ownership_queue_audit')
+
+  const state = () => sql.prepare('SELECT * FROM enrollment_exception ORDER BY id').all()
+  const saved = state()
+  for (const [fault, statement] of [
+    ['deletion', 'DELETE FROM enrollment_exception_queue_audit WHERE rowid = NEW.rowid'],
+    ['mutation', "UPDATE enrollment_exception_queue_audit SET filter = 'ready' WHERE rowid = NEW.rowid"],
+    ['side effect', "UPDATE enrollment_exception SET retry = 'ready' WHERE id = 'pc-20'"],
+  ]) {
+    const entries = audit()
+    sql.exec(`
+      CREATE TRIGGER alter_ownership_queue_audit AFTER INSERT ON enrollment_exception_queue_audit
+      BEGIN ${statement}; END;
+    `)
+    assert.throws(() => read(registry, 'blocked', { ...filters, cursor }), unavailable, fault)
+    assert.deepEqual(audit(), entries, fault)
+    assert.deepEqual(state(), saved, fault)
+
+    sql.exec('DROP TRIGGER alter_ownership_queue_audit')
+    assert.deepEqual(read(registry, 'blocked', { ...filters, cursor }), next, fault)
+    const retried = audit()
+    assert.deepEqual(retried.slice(0, -1), entries, fault)
+    const { actor, filter, matched_count, returned_count } = retried.at(-1)
+    assert.deepEqual([actor, filter, matched_count, returned_count], [actorHash(admin), 'blocked', 21, 1], fault)
+  }
 })
