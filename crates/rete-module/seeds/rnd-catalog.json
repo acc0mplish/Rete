@@ -1,0 +1,170 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "github": 102,
+      "module": "codec.color",
+      "status": "proposed"
+    },
+    {
+      "github": 104,
+      "module": "input.pen",
+      "status": "proposed"
+    },
+    {
+      "github": 105,
+      "module": "session.collab",
+      "status": "proposed"
+    },
+    {
+      "github": 108,
+      "module": "devices.printer",
+      "status": "proposed"
+    },
+    {
+      "github": 109,
+      "module": "usb.passthrough",
+      "status": "proposed"
+    },
+    {
+      "github": 110,
+      "module": "ui.ocr",
+      "status": "proposed"
+    },
+    {
+      "github": 112,
+      "module": "session.chat",
+      "status": "proposed"
+    },
+    {
+      "github": 113,
+      "module": "console.terminal",
+      "status": "proposed"
+    },
+    {
+      "github": 115,
+      "module": "core.identity",
+      "status": "existing-parent"
+    },
+    {
+      "github": 116,
+      "module": "ops.inventory",
+      "status": "proposed"
+    },
+    {
+      "github": 117,
+      "module": "ops.patch",
+      "status": "proposed"
+    },
+    {
+      "github": 118,
+      "module": "session.watermark",
+      "status": "proposed"
+    },
+    {
+      "github": 126,
+      "module": "ui.palette",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 127,
+      "module": "ui.profiles",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 128,
+      "module": "ui.resume",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 129,
+      "module": "ui.drop",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 130,
+      "module": "ui.capture",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 131,
+      "module": "ui.cursor",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 132,
+      "module": "ui.text-send",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 133,
+      "module": "ui.keys",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 134,
+      "module": "ui.minimap",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 135,
+      "module": "ui.tabs",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 136,
+      "module": "ui.view-filter",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 138,
+      "module": "ui.keystroke",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 139,
+      "module": "ui.history",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 140,
+      "module": "ui.toolbar",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 141,
+      "module": "ui.app-lock",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 142,
+      "module": "ui.backup",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 143,
+      "module": "ui.home",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 144,
+      "module": "ui.modifier",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 145,
+      "module": "ui.workspace",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 146,
+      "module": "ui.snippets",
+      "status": "ux-candidate"
+    },
+    {
+      "github": 147,
+      "module": "core.identity",
+      "status": "existing-parent"
+    }
+  ]
+}

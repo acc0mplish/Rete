@@ -113,6 +113,13 @@ def gate_plan(gate_id: str, root: Path, args: argparse.Namespace, out_dir: Path)
                 "command": cmd(root / "crates/rete-module/scripts/generate_profile_matrix.py", "--check"),
                 "patterns": [r"OK: profile matrix oracle matches PRD-1"],
             },
+            {
+                "command": cmd(root / "crates/rete-module/scripts/check_catalog_coverage.py"),
+                "patterns": [
+                    r"^RND catalog OK: 33 issues, 20 free UX, 11 proposed, 2 existing-parent, "
+                    r"18/21 advertised, 14 tombstones$",
+                ],
+            },
         ]
     if gate_id == "appendix-references":
         return [{
