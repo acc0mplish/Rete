@@ -1,6 +1,7 @@
 import type { RefObject } from "react";
 import type { CollectionOutage, DeviceRecord, DeviceRow, FeatureId, PolicyReport } from "./contracts.ts";
 import { detailGuidance, deviceGuidance } from "./device-guidance.ts";
+import { POLICY_REPORT_LABELS } from "./filterLabels.ts";
 
 export function DeviceNextStep({ row, outage, selectedFeature, selectedPolicy }: {
   readonly row: DeviceRow;
@@ -13,15 +14,16 @@ export function DeviceNextStep({ row, outage, selectedFeature, selectedPolicy }:
   const policyReport = selectedPolicy === row.policyReport ? row.policyReport : undefined;
   const { label } = deviceGuidance({ ...row, featureReport, policyReport }, outage);
   const [module, action] = policyReport?.split(":") ?? [];
-  const actionLabel = action === "allow" ? "허용" : action === "approval_required" ? "승인 필요"
-    : action === "deny" ? "차단" : "미확인";
+  const policyLabel = policyReport && POLICY_REPORT_LABELS[policyReport];
+  const legacyClipboard = module === "clipboard.text-image" &&
+    (action === "allow" || action === "approval_required" || action === "deny" || action === "unknown");
 
   return (
     <>
       <span className="rm-list-secondary rm-list-next-step" data-testid="device-next-step">{label}</span>
-      {policyReport && (
+      {policyLabel && (
         <span className="rm-list-secondary rm-list-policy-report" data-testid="device-policy-report">
-          {module === "terminal" ? "터미널" : "클립보드(텍스트·이미지)"} · {actionLabel}
+          {legacyClipboard ? policyLabel.replace("클립보드 · ", "클립보드(텍스트·이미지) · ") : policyLabel}
         </span>
       )}
     </>

@@ -6,7 +6,7 @@ import { fail, validateReport } from './validation.mjs'
 const historyLimit = 20
 const policyModules = ['terminal', 'clipboard.text-image']
 
-function readPolicyObservation(stored) {
+export function readPolicyObservation(stored) {
   if (stored === null) return null
   let observation
   try {
@@ -18,7 +18,7 @@ function readPolicyObservation(stored) {
   return observation
 }
 
-function verifyLatestPolicyReport(latest, observation, { saved, evidence }) {
+export function verifyLatestPolicyReport(latest, observation, { saved, evidence }) {
   if (!latest || latest.sequence !== saved.sequence || latest.receivedAt !== saved.received_at) {
     fail(503, 'unavailable')
   }

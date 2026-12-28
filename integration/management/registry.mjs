@@ -25,6 +25,7 @@ import { indexMemberTeams, validMemberTeams } from './registry/member-teams.mjs'
 import { createOnboardingReader } from './registry/onboarding.mjs'
 import { validateOutages } from './registry/outages.mjs'
 import { createPageReader } from './registry/page.mjs'
+import { createPolicyChanges } from './registry/policy-changes.mjs'
 import { policyObservationEligible, readPolicyEvidence } from './registry/policy-filter.mjs'
 import { createPolicyObservations, reconcilePolicyObservations } from './registry/policy-observation.mjs'
 import { previewPolicy } from './registry/policy-preview.mjs'
@@ -324,8 +325,12 @@ export function createRegistry(config) {
         .map(saved => saved.id)
       return policyObservations.readMany(eligible, module)
     }
+    const policyChanges = createPolicyChanges(db, outages)
+    const readPolicyChanges = (ids, allowed, module, condition, asOf) => policyChanges(
+      findPreviewTargets.all(JSON.stringify(ids)).filter(saved => inScope(saved, allowed)), module, condition, asOf,
+    )
     const readPage = createPageReader(rows, plannedAssets, outages, versionTargets !== null, features.readStatuses,
-      readPolicyReports, desktopBuilds.readIds)
+      readPolicyReports, desktopBuilds.readIds, readPolicyChanges)
     const latestEnrollmentEvents = db.prepare(`
       SELECT e.id, CAST(e.sequence AS TEXT) AS sequence, e.kind, e.site, e.generation, e.recorded_at
       FROM json_each(?) AS target

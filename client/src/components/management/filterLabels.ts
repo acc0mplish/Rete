@@ -19,10 +19,16 @@ export const POLICY_REPORT_LABELS: Readonly<Record<PolicyReport, string>> = {
   "terminal:approval_required": "터미널 · 승인 필요",
   "terminal:deny": "터미널 · 차단",
   "terminal:unknown": "터미널 · 미확인",
+  "terminal:lower": "터미널 · 버전 하락",
+  "terminal:changed": "터미널 · 동일 버전 유효값 변경",
+  "terminal:incomparable": "터미널 · 비교 불가",
   "clipboard.text-image:allow": "클립보드 · 허용",
   "clipboard.text-image:approval_required": "클립보드 · 승인 필요",
   "clipboard.text-image:deny": "클립보드 · 차단",
   "clipboard.text-image:unknown": "클립보드 · 미확인",
+  "clipboard.text-image:lower": "클립보드 · 버전 하락",
+  "clipboard.text-image:changed": "클립보드 · 동일 버전 유효값 변경",
+  "clipboard.text-image:incomparable": "클립보드 · 비교 불가",
 };
 
 export const ASSIGNMENT_GAP_OPTIONS = [

@@ -149,6 +149,7 @@
 
 .rm-list-filters select { min-height: calc(var(--klic-component-input-size-default-height) + var(--klic-component-field-spacing-internal)); min-width: 0; max-width: min(160px, 100%); }
 .rm-list-filters select[data-testid="report-mode-filter"],
+.rm-list-filters select[data-testid="policy-report-filter"],
 .rm-list-filters select[data-testid="version-source-filter"] { max-width: 100%; }
 .rm-list-filters button:hover, .rm-list-message button:hover, .rm-list-footer button:not(:disabled):hover,
 .rm-list-selection button:not(:disabled):hover, .rm-site-diagnostics button:hover { background: var(--klic-component-block-color-surface); }
@@ -367,6 +368,7 @@
   .rm-list-search { flex-basis: 100%; max-width: none; }
   .rm-list-filters select { max-width: calc((100% - calc(var(--klic-component-field-spacing-internal) * 2)) / 3); padding-inline: calc(var(--klic-component-field-spacing-internal) * 5 / 8); }
   .rm-list-filters select[data-testid="version-state-filter"] { max-width: 100%; }
+  .rm-list-filters select[data-testid="policy-report-filter"],
   .rm-list-filters select[data-testid="version-source-filter"],
   .rm-list-filters select[data-testid="assignment-gap-filter"],
   .rm-list-filters select[data-testid="feature-filter"],

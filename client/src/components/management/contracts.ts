@@ -14,8 +14,10 @@ export const MAX_PAGE_SIZE = 100;
 
 export const POLICY_REPORTS = [
   "terminal:allow", "terminal:approval_required", "terminal:deny", "terminal:unknown",
+  "terminal:lower", "terminal:changed", "terminal:incomparable",
   "clipboard.text-image:allow", "clipboard.text-image:approval_required",
   "clipboard.text-image:deny", "clipboard.text-image:unknown",
+  "clipboard.text-image:lower", "clipboard.text-image:changed", "clipboard.text-image:incomparable",
 ] as const;
 export type PolicyReport = (typeof POLICY_REPORTS)[number];
 

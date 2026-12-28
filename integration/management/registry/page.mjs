@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { featureStatuses, validFeatureQuery } from './features.mjs'
-import { validPolicyReport } from './policy-filter.mjs'
+import { isPolicyChangeCondition, validPolicyReport } from './policy-filter.mjs'
 import { collectSiteDiagnostics } from './site-diagnostics.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 import { versionStates } from './versions.mjs'
@@ -112,7 +112,7 @@ function matchesSearch(q, values) {
 }
 
 export function createPageReader(rows, plannedAssets, outages, hasVersionTargets, readFeatureStatuses,
-  readPolicyReports, readDesktopBuildIds) {
+  readPolicyReports, readDesktopBuildIds, readPolicyChanges) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
 
@@ -161,12 +161,19 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
         row.name, row.id, row.version, row.alias, row.group?.label, row.owner, ...(row.tags ?? []),
       ]),
     )
+    let policyChangeEvidence
     if (query.policyReport !== undefined) {
       const [module, action] = query.policyReport.split(':')
-      const reported = readPolicyReports(
-        sourceScope.map(row => row.id), allowed, module, new Date(now).toISOString(),
-      )
-      sourceScope = sourceScope.filter(row => (reported.get(row.id)?.effective ?? 'unknown') === action)
+      const ids = sourceScope.map(row => row.id)
+      const currentTime = new Date(now).toISOString()
+      if (isPolicyChangeCondition(action)) {
+        const matching = readPolicyChanges(ids, allowed, module, action, currentTime)
+        sourceScope = sourceScope.filter(row => matching.has(row.id))
+        policyChangeEvidence = [...matching].sort(([left], [right]) => binaryCompare(left, right))
+      } else {
+        const reported = readPolicyReports(ids, allowed, module, currentTime)
+        sourceScope = sourceScope.filter(row => (reported.get(row.id)?.effective ?? 'unknown') === action)
+      }
     }
     const desktopIds = readDesktopBuildIds(sourceScope.filter(row => row.lastReportAt !== null).map(row => row.id))
     const versionSourceCounts = { desktop: 0, other: 0, unreported: 0 }
@@ -201,7 +208,9 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
       })
     }
     const snapshot = createHash('sha256')
-      .update(JSON.stringify([versionSourceCounts, versionSources, reportModes, scoped, collection])).digest('hex')
+      .update(JSON.stringify([versionSourceCounts, versionSources, reportModes, scoped, collection,
+        ...(policyChangeEvidence === undefined ? [] : [policyChangeEvidence]),
+      ])).digest('hex')
     if (previous && previous.snapshot !== snapshot) fail(400, 'cursor-expired')
     const featureMatching = query.featureStatus === null
       ? scoped

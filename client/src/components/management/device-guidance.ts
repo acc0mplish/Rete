@@ -30,6 +30,12 @@ const featurePriority: readonly FeatureCheck[] = [
 ];
 
 type PolicyValue = PolicyAction | "unknown";
+type PolicyChange = "lower" | "changed" | "incomparable";
+const policyChangeChecks: Record<PolicyChange, readonly [string, string]> = {
+  lower: ["정책 이력 확인", "상세 정책 보고 이력에서 최신과 직전 버전을 확인하세요."],
+  changed: ["정책 이력 확인", "상세 정책 보고 이력에서 최신과 직전 유효값을 확인하세요."],
+  incomparable: ["수신 기록 확인", "상세에서 보고 수신 상태와 정책 보고 이력을 확인하세요."],
+};
 const policyChecks: Record<PolicyValue, readonly [string, string]> = {
   deny: ["정책 거부 보고 확인", "유효 설정이 거부로 보고됐습니다."],
   approval_required: ["정책 승인 조건 확인", "유효 설정이 승인 필요로 보고됐습니다."],
@@ -83,7 +89,11 @@ export function deviceGuidance(row: DeviceRow, outage: CollectionOutage | null):
   const feature = row.featureReport;
   if (feature && feature.status !== "available") return featureGuidance(feature.id, feature.status);
   if (row.policyReport) {
-    const [module, value] = row.policyReport.split(":") as [PolicyModule, PolicyValue];
+    const [module, value] = row.policyReport.split(":") as [PolicyModule, PolicyValue | PolicyChange];
+    if (value === "lower" || value === "changed" || value === "incomparable") {
+      const [label, reason] = policyChangeChecks[value];
+      return { area: "policy", label, detail: `${featureNames[module]} · ${reason}` };
+    }
     return policyGuidance(module, value);
   }
   return normalGuidance();

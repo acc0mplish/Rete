@@ -22,6 +22,9 @@ export function PolicyReportFilter({ value, onChange }: {
     <span id={descriptionId} className="rm-list-secondary">
       터미널과 클립보드(텍스트·이미지)의 기기 보고값입니다. 정책 발행·집행을 증명하지 않습니다.
       미확인은 현재 유효한 보고값을 확인할 수 없는 상태입니다.
+      {value?.endsWith(":lower") && " 직전 보고보다 버전이 낮으면 유효값이 같아도 포함합니다."}
+      {value?.endsWith(":changed") && " 직전 보고와 버전은 같고 유효값만 달라졌습니다."}
+      {value?.endsWith(":incomparable") && " 보고 부족·값 누락·순번 단절·수신 시각 역전 등으로 비교할 수 없습니다."}
     </span>
   </>;
 }
