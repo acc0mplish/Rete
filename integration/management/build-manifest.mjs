@@ -43,7 +43,9 @@ export async function readFrontendBuild(path) {
 export async function readDesktopBuild(path, os) {
   let build;
   try {
-    build = await readManifest(path, 'desktop-build.json', 4096, 'Invalid desktop build manifest file');
+    build = await readManifest(path, 'desktop-build.json', 4096, 'Invalid desktop build manifest file', {
+      verifyAfterRead: true,
+    });
   } catch {
     throw new Error('Invalid desktop build manifest file');
   }
@@ -51,7 +53,13 @@ export async function readDesktopBuild(path, os) {
   return Object.freeze(build);
 }
 
-async function readManifest(path, name, maxBytes, fileError) {
+function matchesReadSnapshot(before, after, length) {
+  return after.isFile() && after.dev === before.dev && after.ino === before.ino &&
+    after.size === BigInt(length) && after.size === before.size &&
+    after.mtimeNs === before.mtimeNs && after.ctimeNs === before.ctimeNs;
+}
+
+async function readManifest(path, name, maxBytes, fileError, { verifyAfterRead = false } = {}) {
   if (typeof path !== 'string' || !isAbsolute(path) || basename(path) !== name) {
     throw new Error('Invalid reporter configuration');
   }
@@ -70,6 +78,12 @@ async function readManifest(path, name, maxBytes, fileError) {
       length += bytesRead;
     }
     if (length > maxBytes) throw new Error(fileError);
+    if (verifyAfterRead) {
+      const afterRead = await file.stat({ bigint: true });
+      const currentEntry = await lstat(path, { bigint: true });
+      if (!matchesReadSnapshot(info, afterRead, length) ||
+          !matchesReadSnapshot(info, currentEntry, length)) throw new Error(fileError);
+    }
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, length)));
   } finally {
     await file.close();
