@@ -9,7 +9,7 @@ import test, { after, beforeEach } from "node:test";
 import { fileURLToPath } from "node:url";
 import { CHECKS, python, quick, repoRoot, run } from "./checks.mjs";
 import { canonical, collect, LIST, parse, problems, unlisted, unmapped } from "./issues.mjs";
-import { SUITES, triggered } from "./verify.mjs";
+import { managementSourcesPresent, SUITES, triggered } from "./verify.mjs";
 import { DOC, MAP, writeIssues } from "./fixture.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -245,6 +245,80 @@ test("verify: 바뀐 파일이 그 파일을 쓰는 테스트 묶음을 모두 �
   const ci = readFileSync(join(repoRoot(here), ".github/workflows/ci.yml"), "utf8");
   for (const [name, , , cmd] of SUITES) if (cmd[0] === "cargo") assert.ok(ci.split("\n").some((l) => /cargo test/.test(l) && cmd.every((a) => l.includes(a))), name);
   assert.ok(SUITES.find(([name]) => name === "android")[3].includes("-Prete.abis=x86_64"));
+});
+
+test("verify: 변경 경로에 맞는 관리 묶음만 고른다", () => {
+  const both = ["management-console", "management-server"];
+  const consoleOnly = ["management-console"];
+  const cases = {
+    "integration/management/server.mjs": both,
+    "integration/management/registry/example.test.mjs": both,
+    "client/package.json": both,
+    "client/package-lock.json": consoleOnly,
+    "client/management/example.ts": consoleOnly,
+    "client/src/components/management/example.tsx": consoleOnly,
+    "client/tests/management/example.test.ts": consoleOnly,
+    "client/tests/example.test.ts": [],
+    "scripts/harness/verify.mjs": [],
+    "docs/prd/PRD-164-m2-validation.md": [],
+  };
+  for (const [file, expected] of Object.entries(cases)) {
+    assert.deepEqual(triggered([file]).filter((name) => both.includes(name)).sort(), expected, file);
+  }
+});
+
+const managementCases = [
+  ["management-server", ".", ["integration/management/*.test.mjs", "integration/management/registry/*.test.mjs"], "integration/management"],
+  ["management-console", "client", ["tests/management/*.test.ts", "management/*.test.ts"], "client"],
+];
+
+for (const [name, cwd, globs, dependencyDir] of managementCases) {
+  test(`verify: ${name} 명령과 의존성 누락 안내`, (t) => {
+    const fixture = mkdtempSync(join(tmp, "management-deps-"));
+    t.after(() => rmSync(fixture, { recursive: true, force: true }));
+    const [, , dir, command, blocked, extra] = SUITES.find(([suite]) => suite === name);
+    assert.equal(dir, cwd);
+    assert.deepEqual(command, ["node", "--test", ...globs]);
+    assert.equal(extra, undefined);
+    const reason = blocked(fixture);
+    assert.match(reason, /npm ci/);
+    assert.ok(reason.includes(dependencyDir), reason);
+  });
+
+  test(`verify: ${name}의 두 glob 모두 일반 파일이 필요하다`, (t) => {
+    const fixture = mkdtempSync(join(tmp, "management-sources-"));
+    t.after(() => rmSync(fixture, { recursive: true, force: true }));
+    const [first, second] = globs.map((glob) => join(fixture, cwd, glob.replace("*", "example")));
+    mkdirSync(dirname(first), { recursive: true });
+    mkdirSync(dirname(second), { recursive: true });
+    writeFileSync(second, "");
+    assert.equal(managementSourcesPresent(fixture, name), false, "첫 glob 누락");
+    writeFileSync(first, "");
+    assert.equal(managementSourcesPresent(fixture, name), true);
+    rmSync(second);
+    assert.equal(managementSourcesPresent(fixture, name), false, "둘째 glob 누락");
+    mkdirSync(second);
+    assert.equal(managementSourcesPresent(fixture, name), false, "이름만 일치하는 디렉터리");
+  });
+}
+
+test("verify: OpenSSL CLI 부재 시 관리 서버 검사를 막는다", (t) => {
+  const fixture = mkdtempSync(join(tmp, "management-openssl-"));
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  mkdirSync(join(fixture, "integration/management/node_modules"), { recursive: true });
+  mkdirSync(join(fixture, "client/node_modules"), { recursive: true });
+  const emptyPath = join(fixture, "bin");
+  mkdirSync(emptyPath);
+  const [, , , , blocked] = SUITES.find(([name]) => name === "management-server");
+  const originalPath = process.env.PATH;
+  try {
+    process.env.PATH = emptyPath;
+    assert.equal(spawnSync("openssl", ["version"]).error?.code, "ENOENT");
+    assert.match(blocked(fixture), /openssl/i);
+  } finally {
+    if (originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = originalPath;
+  }
 });
 
 test("tests: 이름을 바꿔 돌지 않게 된 파이썬 테스트를 잡는다", () => {

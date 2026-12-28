@@ -2,6 +2,17 @@
 
 **판정 보류.** 2026-12-27 M2-11(#52) 및 M2 Epic(#40)의 선행 증거는 `8143dd4` 스냅샷에 근거한다. 당시 진입 근거, 단계 값, 로컬 이슈 상태를 확인했다. 최종 통합 SHA의 CI·산출물·실기기·Apple 서명 증거와 제품 결정이 남았다. 판정 기준은 [PRD-3 §16](PRD-3-policy-entitlement.md), [M2-11 수용 기준 및 §2 체크리스트](M2-issues.md)다.
 
+## 2026-12-28 KST · PRD-164 기준선 검증
+
+코디네이터가 깨끗한 `lanes/integration`의 `5b3ac10634c6f1de9a8a2b21eaf5f513ada030f0`에서 확인했다.
+
+- 기존 `RUST_TEST_THREADS=1 node scripts/harness/parallel.mjs full`은 스위트 9개 통과·실패 0개·미실행 2개. 통과 건수는 `harness` 60, `python` 248, `scripts` 44, `rust` 1084, `link-wire-only` 65, `web` 29, `client-ui` 535, `client-rust` 353이다. `ci-gates`는 통과했고 세부 건수는 미제공이다. Android SDK는 감지되지 않았다. iOS는 `Rete.xcodeproj`와 `xcodegen`이 없었고 Xcode 27.3에서 사용 가능한 런타임이 없었다.
+- 같은 SHA의 별도 로컬 검증에서 `client`의 `npm ci --no-audit --no-fund` 후 `node scripts/build-riv-web.mjs`가 성공했다. `python3 -B scripts/ci/run_gates.py --baseline-ref main --out-dir <임시 디렉터리>`는 `main`(`b157c15`) 대비 14/14 통과했다. 식별자 검사 `unexpected 0`, 프로필 오라클 전체 19셀·게이트 12셀·유예 7셀, 계약 러너 3개, Optional 등록 20종 × 11셀에서 누락·중복 각 0건을 확인했다. 식별자 테스트 28건, 개명 테스트 31건, `node --test .github/scripts/sign-update.test.mjs` 17건이 통과했다.
+- Node v26.5.1 별도 실행에서 루트의 `node --test "integration/management/*.test.mjs" "integration/management/registry/*.test.mjs"`로 `management-server` 1,300건, `client`의 `node --test "tests/management/*.test.ts" "management/*.test.ts"`로 `management-console` 1,136건이 통과했다. 새 합성 HTTPS OIDC 환경의 Chrome 인수 시험 `session_lifecycle.py`, `active_filters.py`, `detail_return.py`도 `--chrome`으로 통과했다.
+- 원격 조회에서 `gh run list --commit 5b3ac10634c6f1de9a8a2b21eaf5f513ada030f0` 실행 0건. #35·#37·#39 및 #41–#51은 `CLOSED`, #40·#52는 `OPEN`이었다.
+
+M2 판정은 보류한다. 보고서 반영 후 최종 통합 SHA의 별도 `full` 검증에서 깨끗한 체크아웃과 SHA 일치, 두 관리 스위트의 통과 및 개별 실행과 일치하는 양수 건수를 확인해야 한다. 최종 SHA의 원격 CI, 실제 산출물·실기기·Apple 서명 증거가 남았다.
+
 ## 2026-12-28 KST 로컬 검증
 
 코디네이터가 로컬 `lanes/integration`의 깨끗한 기준선 `01df11460f209a8fcea003cac08968d80560d561`에서 확인했다.

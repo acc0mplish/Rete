@@ -11,8 +11,8 @@
 // 테스트 명령의 원본은 .github/workflows/ci.yml과 docs/development.md다. 돌리지 못한 테스트는 통과로 세지 않고 "미실행"으로, 네트워크나 디스크처럼
 // 코드 밖의 이유로 멈춘 것은 "환경 문제"로 적는다. 종료 코드가 0이어도 돈 테스트가 0개면 실패다.
 // 종료 코드: 0 모두 통과, 1 실패, 2 실행 불가, 3 실패는 없지만 미실행이 있음, 4 실패는 없지만 환경 문제가 있음.
-import { spawn } from "node:child_process";
-import { existsSync, realpathSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, globSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -41,6 +41,21 @@ const pythonTests = (root) => [
 /** 제품 이름을 여기에 적으면 신원 단일 출처 검사에 걸리므로 프로젝트 정의에서 읽는다. */
 const xcode = (root) => now(root, "ios/project.yml").match(/^name: *(\S+)/m)?.[1] ?? "";
 
+const MANAGEMENT_SERVER = ["integration/management/*.test.mjs", "integration/management/registry/*.test.mjs"];
+const MANAGEMENT_CONSOLE = ["tests/management/*.test.ts", "management/*.test.ts"];
+const MANAGEMENT_INTEGRATION = /^integration\/management\//;
+const CLIENT_PACKAGE = /^client\/package\.json$/;
+
+export function managementSourcesPresent(root, name) {
+  if (name === "management-server") {
+    return MANAGEMENT_SERVER.every((pattern) => globSync(pattern, { cwd: root, withFileTypes: true }).some((entry) => entry.isFile()));
+  }
+  if (name === "management-console") {
+    return MANAGEMENT_CONSOLE.every((pattern) => globSync(pattern, { cwd: join(root, "client"), withFileTypes: true }).some((entry) => entry.isFile()));
+  }
+  return false;
+}
+
 // [이름, 걸리는 경로, 디렉터리, 명령, 돌릴 수 없는 이유, 덧붙일 인자]. 명령 자리에 함수가 있으면 인자 목록마다 파이썬을 하나씩 함께 띄운다.
 export const SUITES = [
   // issues.json은 규칙 검사가 본다. 자기 항목을 고칠 때마다 도구 전체를 시험할 필요는 없다.
@@ -54,6 +69,14 @@ export const SUITES = [
   ["link-wire-only", PROTO, ".", ["cargo", "test", "-p", "rete-link", "--no-default-features", "--locked"]],
   ["web", on(PROTO, IDENTITY, "^web/"), "web", ["cargo", "test", "--locked"]],
   ["client-ui", on(PROTO, "^client/"), "client", ["npm", "test"],
+    (root) => !existsSync(join(root, "client/node_modules")) && "client/node_modules 없음 (client에서 npm ci)"],
+  ["management-server", on(MANAGEMENT_INTEGRATION, CLIENT_PACKAGE), ".", ["node", "--test", ...MANAGEMENT_SERVER],
+    (root) => {
+      if (!existsSync(join(root, "integration/management/node_modules"))) return "integration/management/node_modules 없음 (integration/management에서 npm ci)";
+      if (spawnSync("openssl", ["version"], { stdio: "ignore" }).error?.code === "ENOENT") return "OpenSSL CLI 없음 (openssl)";
+    }],
+  ["management-console", on(MANAGEMENT_INTEGRATION, CLIENT_PACKAGE, /^client\/(?:management|src\/components\/management|tests\/management)\//, /^client\/package-lock\.json$/),
+    "client", ["node", "--test", ...MANAGEMENT_CONSOLE],
     (root) => !existsSync(join(root, "client/node_modules")) && "client/node_modules 없음 (client에서 npm ci)"],
   ["client-rust", on(PROTO, IDENTITY, "^client/src-tauri/"), "client/src-tauri", ["cargo", "test", "--lib", "--locked"]],
   ["android", on(PROTO, IDENTITY, "^android/"), "android", [win ? "gradlew.bat" : "./gradlew", "testDebugUnitTest", "-Prete.abis=x86_64"],
@@ -134,6 +157,9 @@ async function tests(root, files, all) {
     if (!all && !touched) continue;
     const why = blocked?.(root);
     if (why) set(name, "unrun", `${why}: ${line}`);
+    else if ((name === "management-server" || name === "management-console") && !managementSourcesPresent(root, name)) {
+      set(name, "fail", `각 glob에 일반 테스트 파일이 하나 이상 필요함: ${line}`, 0);
+    }
     else {
       console.log(`\n▶ ${name}: ${line}`);
       const r = many ? await pythons(root, many) : await tee(cmd, args, join(root, dir));

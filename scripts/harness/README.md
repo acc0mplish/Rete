@@ -73,3 +73,34 @@ node scripts/harness/parallel.mjs full
 ```
 
 검토 기록은 통합 담당의 확인에 의존한다. 검토자의 실명이나 보고서 내용은 자동 인증하지 않는다. 통합 커밋의 `Lane-Review`에서 근거를 추적한다. `--no-test`로 검토를 생략할 수 없다. 전체 검증 결과와 미실행 항목을 확인하고 반영 승인을 받은 뒤에만 `land`를 사용한다.
+
+## 4. 조직 관리 회귀 검사
+
+검증할 체크아웃에서 `node --version`으로 Node 26을 확인한다. `management-server`는 PATH에 `openssl` CLI도 필요하다. 저장소 루트에서 두 묶음의 의존성을 설치한다.
+
+```sh
+npm ci --prefix integration/management
+npm ci --prefix client
+```
+
+`verify.mjs --all`과 `parallel.mjs full`은 두 묶음을 모두 선택한다. `verify.mjs --test`는 변경 경로에 따라 선택한다.
+
+- `integration/management/` 또는 `client/package.json` 변경은 두 묶음을 모두 선택한다.
+- `client/management/`, `client/src/components/management/`, `client/tests/management/` 또는 `client/package-lock.json` 변경은 `management-console`을 선택한다.
+- 하네스나 무관한 문서 변경만으로는 두 관리 묶음을 선택하지 않는다.
+
+개별 묶음을 재현하려면 `management-server`는 저장소 루트, `management-console`은 `client/`에서 각각 다음 명령을 실행한다. 따옴표를 유지해 셸 대신 Node 26이 glob을 해석하게 한다.
+
+```sh
+node --test "integration/management/*.test.mjs" "integration/management/registry/*.test.mjs"
+```
+
+```sh
+node --test "tests/management/*.test.ts" "management/*.test.ts"
+```
+
+선택된 묶음에서 해당 `node_modules`가 없으면 하네스는 해당 디렉터리의 `npm ci`를 안내하고 `unrun`을 기록한다. 서버 묶음은 `openssl`이 없어도 `unrun`이다. 의존성이 준비된 경우 두 glob 각각에 매칭되는 일반 파일이 하나 이상 있어야 한다. 한쪽이라도 비면 실행 전에 `fail`을 기록하며, 자동 테스트 탐색으로 넘어가지 않는다.
+
+최종 `full` 검증은 증거 JSON에서 커밋 SHA가 검증 대상과 일치하고 `dirty`가 `false`인지 확인한다. 두 묶음 각각 `state`가 `pass`이고 `count`가 양수이며 위 개별 명령의 실행 건수와 일치해야 한다.
+
+네트워크를 사용하는 Chrome 인수 시험은 별도로 실행한다. [조직 관리 인수 시험 절차](../../integration/management/README.md)에 따라 합성 환경의 로컬 서버를 기동한 뒤, 저장소 루트에서 해당 `--chrome` 인수 시험을 실행한다.
