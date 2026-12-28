@@ -20,6 +20,7 @@ import { FeatureHistory, reportedFeatureLabels } from "./FeatureHistory.tsx";
 import { controllerHost } from "./featureContext.ts";
 import { DesktopHistory } from "./DesktopHistory.tsx";
 import { ReportCertificatePanel } from "./ReportCertificatePanel.tsx";
+import { RegistrationEvidence } from "./RegistrationEvidence.tsx";
 import "./detail.css";
 
 const missingLabels: Record<Extract<Observation<unknown>, { kind: "missing" }>["reason"], string> = {
@@ -354,6 +355,7 @@ export function DeviceDetail({
                 generation={device.enrollment?.generation} latest={recentReports?.[0]}
                 lastReportAt={device.lastReportAt} />
             )}
+            {!refreshing && <RegistrationEvidence device={device} />}
 
             {device.preflight && (
               <PlatformChecks os={device.os} preflight={device.preflight}

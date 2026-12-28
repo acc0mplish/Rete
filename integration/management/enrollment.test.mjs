@@ -193,6 +193,42 @@ test('ignored replacement event rolls back the binding and allows retry with the
   ])
 })
 
+for (const { mutation, statement } of [
+  { mutation: 'deletes the new event', statement: 'DELETE FROM enrollment_event WHERE sequence = NEW.sequence' },
+  {
+    mutation: 'changes the new generation',
+    statement: 'UPDATE enrollment_event SET generation = NEW.generation + 1 WHERE sequence = NEW.sequence',
+  },
+  {
+    mutation: 'inserts an extra event',
+    statement: `INSERT INTO enrollment_event (id, kind, generation, site, recorded_at)
+      VALUES (NEW.id, 'moved', NEW.generation, NEW.site, NEW.recorded_at)`,
+  },
+  {
+    mutation: 'changes the previous event',
+    statement: `UPDATE enrollment_event SET site = NEW.site WHERE id = NEW.id AND kind = 'registered'`,
+  },
+]) {
+  test(`replacement rolls back when an insert trigger ${mutation}`, t => {
+    const { run, sql, snapshot } = fixture(t)
+    run([device('s1')])
+    const replacement = device('s2', 2)
+    sql(`
+      CREATE TRIGGER mutate_enrollment_event AFTER INSERT ON enrollment_event
+      WHEN NEW.kind = 'replaced'
+      BEGIN ${statement}; END;
+    `)
+    const before = snapshot()
+    assert.throws(() => run([replacement]), /enrollment event insertion failed/)
+    assert.deepEqual(snapshot(), before)
+
+    sql('DROP TRIGGER mutate_enrollment_event')
+    assert.deepEqual(transitions(run([replacement], enrollment)), [
+      ['replaced', 2, 's2'], ['registered', 1, 's1'],
+    ])
+  })
+}
+
 for (const { binding, prepare, expected } of [
   { binding: 'previous', prepare: '', expected: [['moved', 1, 's2'], ['baseline', 1, 's1']] },
   { binding: 'current', prepare: 'DELETE FROM assignment;', expected: [['baseline', 1, 's2']] },

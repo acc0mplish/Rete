@@ -35,9 +35,21 @@ export function reconcileEnrollment(db, before) {
   const insert = db.prepare(`
     INSERT INTO enrollment_event (id, kind, generation, site, recorded_at) VALUES (?, ?, ?, ?, ?)
   `)
+  insert.setReadBigInts(true)
+  const totalChanges = db.prepare('SELECT total_changes() AS count')
+  totalChanges.setReadBigInts(true)
+  const findInserted = db.prepare(`
+    SELECT id, kind, generation, site, recorded_at FROM enrollment_event WHERE rowid = ?
+  `)
+  findInserted.setReadBigInts(true)
   const recordedAt = new Date().toISOString()
   const record = (id, kind, generation, site) => {
-    if (insert.run(id, kind, generation, site, recordedAt).changes !== 1) {
+    const { count } = totalChanges.get()
+    const { changes, lastInsertRowid } = insert.run(id, kind, generation, site, recordedAt)
+    const row = findInserted.get(lastInsertRowid)
+    if (changes !== 1n || totalChanges.get().count - count !== 1n ||
+        row?.id !== id || row.kind !== kind || row.generation !== BigInt(generation) ||
+        row.site !== site || row.recorded_at !== recordedAt) {
       throw new Error('enrollment event insertion failed')
     }
   }
