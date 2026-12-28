@@ -19,15 +19,21 @@ function validGenerationFilter(query: TeamBookAuditQuery): boolean {
     (validId(query.device) && validCount(query.generation) && query.generation > 0);
 }
 
+function validSite(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
 export function validTeamBookAuditCursor(value: unknown): value is string {
   return typeof value === "string" && value.length <= 512 && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value);
 }
 
 export function teamBookAuditPath(query: TeamBookAuditQuery): string | null {
   const hasGeneration = query != null && Object.hasOwn(query, "generation");
-  if (!exactRecord(query, hasGeneration ? GENERATION_QUERY_FIELDS : QUERY_FIELDS) ||
+  const hasSite = query != null && Object.hasOwn(query, "site");
+  const fields = hasGeneration ? GENERATION_QUERY_FIELDS : QUERY_FIELDS;
+  if (!exactRecord(query, hasSite ? [...fields, "site"] : fields) ||
       !validGenerationFilter(query)) return null;
-  const { device, team, action, cursor } = query;
+  const { device, team, action, cursor, site } = query;
   if ((device !== null && !validId(device)) || (team !== null && !validId(team)) ||
       (action !== null && action !== "share" && action !== "revoke") ||
       (cursor !== null && (typeof cursor !== "string" || !cursor.trim()))) return null;
@@ -38,19 +44,29 @@ export function teamBookAuditPath(query: TeamBookAuditQuery): string | null {
     if (value !== null) params.set(field, value);
   }
   if (hasGeneration) params.set("generation", String(query.generation));
+  if (hasSite) {
+    if (!validSite(site)) return null;
+    params.set("site", site);
+  }
   return params.size ? "/team-book-audit?" + params : "/team-book-audit";
 }
 
-function validItem(value: unknown, query: TeamBookAuditQuery, selectedGeneration: number | undefined): value is TeamBookAuditItem {
+function validItem(
+  value: unknown,
+  query: TeamBookAuditQuery,
+  selectedGeneration: number | undefined,
+  selectedSite: string | undefined,
+): value is TeamBookAuditItem {
   if (!exactRecord(value, ITEM_FIELDS)) return false;
   const { action, recordedAt, expiresAt, id, teamId, siteId, generation, grantId, actor } = value;
   if ((action !== "share" && action !== "revoke") || (actor !== "self" && actor !== "admin") ||
-      !validId(id) || !validId(teamId) || typeof siteId !== "string" || !siteId.trim() ||
+      !validId(id) || !validId(teamId) || !validSite(siteId) ||
       !validCount(generation) || generation === 0 || typeof grantId !== "string" || !GRANT_ID.test(grantId) ||
       !validTimestamp(recordedAt) || !validTimestamp(expiresAt) ||
       (query.device !== null && id !== query.device) || (query.team !== null && teamId !== query.team) ||
       (query.action !== null && action !== query.action) ||
-      (selectedGeneration !== undefined && generation !== selectedGeneration)) return false;
+      (selectedGeneration !== undefined && generation !== selectedGeneration) ||
+      (selectedSite !== undefined && siteId !== selectedSite)) return false;
 
   const remaining = Date.parse(expiresAt) - Date.parse(recordedAt);
   return action === "share" ? remaining === HOUR_MS : remaining > 0 && remaining <= HOUR_MS;
@@ -66,10 +82,14 @@ function validPageSize(total: number, size: number, next: unknown, cursor: strin
 
 export function validTeamBookAuditPage(value: unknown, query: TeamBookAuditQuery): value is TeamBookAuditPage {
   const hasGeneration = Object.hasOwn(query, "generation");
+  const hasSite = Object.hasOwn(query, "site");
+  const fields = hasGeneration ? GENERATION_PAGE_FIELDS : PAGE_FIELDS;
   if (!validGenerationFilter(query) ||
-      !exactRecord(value, hasGeneration ? GENERATION_PAGE_FIELDS : PAGE_FIELDS)) return false;
+      !exactRecord(value, hasSite ? [...fields, "site"] : fields)) return false;
   const selectedGeneration = hasGeneration ? query.generation : undefined;
+  const selectedSite = hasSite ? query.site : undefined;
   if (hasGeneration && value.generation !== selectedGeneration) return false;
+  if (hasSite && (!validSite(selectedSite) || value.site !== selectedSite)) return false;
   const { scopeRevision, device, team, action, total, items, nextCursor } = value;
   if (typeof scopeRevision !== "string" || !scopeRevision || scopeRevision.trim() !== scopeRevision ||
       device !== query.device || team !== query.team || action !== query.action ||
@@ -79,7 +99,7 @@ export function validTeamBookAuditPage(value: unknown, query: TeamBookAuditQuery
 
   const grants = new Map<string, TeamBookAuditItem>();
   for (const item of items) {
-    if (!validItem(item, query, selectedGeneration)) return false;
+    if (!validItem(item, query, selectedGeneration, selectedSite)) return false;
     const newer = grants.get(item.grantId);
     if (newer && (newer.action !== "revoke" || item.action !== "share" || newer.recordedAt < item.recordedAt ||
         newer.id !== item.id || newer.teamId !== item.teamId || newer.siteId !== item.siteId ||

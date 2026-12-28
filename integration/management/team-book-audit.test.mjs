@@ -121,7 +121,7 @@ test('requires current human administrator membership and rejects invalid query 
   assert.throws(() => f.query({}, { ...admin, subject: 'unknown' }), { status: 403, code: 'no-membership' })
   assert.throws(() => f.query({}, { ...viewer, role: 'admin' }), { status: 403, code: 'forbidden' })
   for (const query of [
-    'device=', 'team=', 'action=', 'cursor=', 'site=west', 'action=read', 'action=SHARE',
+    'device=', 'team=', 'action=', 'cursor=', 'siteId=west', 'site=missing', 'action=read', 'action=SHARE',
     'device=pc%2Fwest', 'team=Alpha%0A', 'device=pc-west&device=pc-west',
     'team=Alpha&team=Alpha', 'action=share&action=revoke', 'cursor=a&cursor=b',
   ]) {

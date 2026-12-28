@@ -27,7 +27,7 @@ test("team book audit serializes only the exact query", () => {
   assert.equal(teamBookAuditPath({ ...query, action: "revoke", cursor }),
     "/team-book-audit?device=Device_1&team=team-1&action=revoke&cursor=" + cursor);
   for (const invalid of [
-    { ...query, site: "synthetic" }, { ...query, device: "" }, { ...query, team: "x&action=share" },
+    { ...query, extra: "synthetic" }, { ...query, device: "" }, { ...query, team: "x&action=share" },
     { ...query, action: "read" }, { ...query, cursor: "" }, { ...query, team: undefined },
   ]) assert.equal(teamBookAuditPath(invalid as TeamBookAuditQuery), null);
 });
@@ -94,6 +94,56 @@ test("team book audit requires an exact generation echo and matching rows", () =
   assert.equal(validTeamBookAuditPage({ ...mixed, generation: 2 }, generationQuery), false);
   assert.ok(validTeamBookAuditPage({ ...page, generation: 1, items: [previousGenerationShare], total: 1 },
     { ...query, generation: 1 }));
+});
+
+const site = "  합성 사업장 +&  ";
+
+test("team book audit preserves site text across all site and generation combinations", () => {
+  const basePath = "/team-book-audit?device=Device_1&team=team-1";
+  const siteParameter = "&site=++%ED%95%A9%EC%84%B1+%EC%82%AC%EC%97%85%EC%9E%A5+%2B%26++";
+  const sitePage = { ...page, site, items: [{ ...revoke, siteId: site }, { ...share, siteId: site }] };
+
+  for (const [selected, response, expectedPath] of [
+    [query, page, basePath],
+    [generationQuery, generationPage, basePath + "&generation=2"],
+    [{ ...query, site }, sitePage, basePath + siteParameter],
+    [{ ...generationQuery, site }, { ...sitePage, generation: 2 }, basePath + "&generation=2" + siteParameter],
+  ] as const) {
+    assert.equal(teamBookAuditPath(selected), expectedPath);
+    assert.ok(validTeamBookAuditPage(response, selected));
+  }
+
+  const path = teamBookAuditPath({ device: null, team: null, action: null, cursor: null, site });
+  assert.equal(path, "/team-book-audit?" + siteParameter.slice(1));
+});
+
+test("team book audit rejects invalid site query values and extra keys", () => {
+  for (const selected of [query, generationQuery]) {
+    for (const invalid of [undefined, null, "", " \t\n", 1]) {
+      assert.equal(teamBookAuditPath({ ...selected, site: invalid } as TeamBookAuditQuery), null);
+    }
+    assert.equal(teamBookAuditPath({ ...selected, site, extra: true } as TeamBookAuditQuery), null);
+  }
+});
+
+test("team book audit requires an exact site echo and matching rows", () => {
+  const empty = { ...page, items: [], total: 0 };
+  const otherSiteShare = { ...previousGenerationShare, generation: share.generation };
+  const siteShare = { ...share, siteId: site };
+  const mixed = { ...page, items: [siteShare, otherSiteShare] };
+  assert.ok(validTeamBookAuditPage(mixed, query));
+
+  for (const [selected, response] of [[query, empty], [generationQuery, { ...empty, generation: 2 }]] as const) {
+    const siteQuery = { ...selected, site };
+    assert.ok(validTeamBookAuditPage({ ...response, site }, siteQuery));
+    assert.equal(validTeamBookAuditPage(response, siteQuery), false);
+    assert.equal(validTeamBookAuditPage({ ...response, site }, selected), false);
+    assert.equal(validTeamBookAuditPage({ ...response, site, extra: true }, siteQuery), false);
+    for (const invalid of [undefined, null, "", site.trim(), otherSiteShare.siteId, 1]) {
+      assert.equal(validTeamBookAuditPage({ ...response, site: invalid }, siteQuery), false);
+    }
+    assert.equal(validTeamBookAuditPage({ ...response, site, items: mixed.items, total: 2 }, siteQuery), false);
+  }
 });
 
 test("team book audit checks 20+1 pagination and opaque cursor shape", () => {

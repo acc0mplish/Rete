@@ -8,7 +8,7 @@ import "./onboarding.css";
 import "./teamBookAudit.css";
 
 type Filters = Omit<TeamBookAuditQuery, "cursor">;
-type Draft = Omit<Filters, "generation"> & { generationText: string };
+type Draft = Omit<Filters, "generation" | "site"> & { generationText: string; site: string };
 type AuditItem = TeamBookAuditPage["items"][number];
 const EMPTY_FILTERS: Filters = { device: null, team: null, action: null };
 const PAGE_SIZE = 20;
@@ -39,11 +39,15 @@ export async function readTeamBookAudit(
   const device = fixedDevice?.id ?? filters.device;
   const generation = filters.generation;
   const hasGeneration = Object.hasOwn(filters, "generation");
+  const site = filters.site;
+  const hasSite = Object.hasOwn(filters, "site");
+  const sites = new Set(session.scope.sites.map(site => site.id));
   if (device !== null && (typeof device !== "string" || !DEVICE_PATTERN.test(device))) return UNAVAILABLE;
   if (hasGeneration && (device === null ||
       typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 1)) {
     return UNAVAILABLE;
   }
+  if (hasSite && (typeof site !== "string" || site.trim() === "" || !sites.has(site))) return UNAVAILABLE;
   const result = await inventory.listTeamBookAudit?.(
     { ...filters, device, cursor: cursors.at(-1) ?? null }, { scopeRevision: session.scopeRevision, signal },
   );
@@ -60,6 +64,8 @@ export async function readTeamBookAudit(
       page.team !== filters.team || page.action !== filters.action ||
       Object.hasOwn(page, "generation") !== hasGeneration ||
       (hasGeneration && page.generation !== generation) ||
+      Object.hasOwn(page, "site") !== hasSite ||
+      (hasSite && page.site !== site) ||
       !Number.isSafeInteger(page.total) || remaining < 0 || (remaining === 0 && cursors.length > 1) ||
       page.items.length !== Math.min(remaining, PAGE_SIZE)) return UNAVAILABLE;
 
@@ -68,8 +74,8 @@ export async function readTeamBookAudit(
     ? !next || next.length > 512 || !CURSOR_PATTERN.test(next) || cursors.includes(next)
     : next !== null) return UNAVAILABLE;
 
-  const sites = new Set(session.scope.sites.map(site => site.id));
   if (page.items.some(item => !sites.has(item.siteId) ||
+      (hasSite && item.siteId !== site) ||
       (device !== null && item.id !== device) ||
       (hasGeneration && item.generation !== generation) ||
       (filters.team !== null && item.teamId !== filters.team) ||
@@ -100,7 +106,7 @@ export function TeamBookAuditRow({ item, currentGeneration }: {
 }
 
 function AuditList({ inventory, session, onAccessError, fixedDevice }: Props) {
-  const [draft, setDraft] = useState<Draft>({ device: null, team: null, action: null, generationText: "" });
+  const [draft, setDraft] = useState<Draft>({ ...EMPTY_FILTERS, generationText: "", site: "" });
   const generationErrorId = useId();
   const [editing, setEditing] = useState(false);
   const [{ filters, cursors, version }, setRequest] = useState({
@@ -129,8 +135,8 @@ function AuditList({ inventory, session, onAccessError, fixedDevice }: Props) {
   }
 
   function apply(next: Filters) {
-    const { device, team, action, generation } = next;
-    setDraft({ device, team, action, generationText: generation === undefined ? "" : String(generation) });
+    const { device, team, action, generation, site } = next;
+    setDraft({ device, team, action, generationText: generation === undefined ? "" : String(generation), site: site ?? "" });
     setEditing(false);
     setRequest(current => ({ filters: next, cursors: [null], version: current.version + 1 }));
   }
@@ -142,7 +148,7 @@ function AuditList({ inventory, session, onAccessError, fixedDevice }: Props) {
 
   return <div className="onboarding-list team-audit-list">
     <p>명시적으로 공유하거나 회수한 기록입니다. 만료, 서버 재시작, 배정 변경은 회수로 기록하지 않습니다.
-      현재 주소록이나 접근 권한은 이 기록에서 확인할 수 없습니다.</p>
+      사업장은 공유 당시 기준입니다. 현재 사업장, 주소록, 실제 접근 권한은 이 기록에서 확인할 수 없습니다.</p>
     {fixedDevice && <p>기기 ID <bdi className="org-mono">{fixedDevice.id}</bdi> · 현재 세대 {fixedDevice.generation}.
       {!editing && (filters.generation === undefined ? " 다른 세대의 기록도 표시합니다."
         : ` 세대 ${filters.generation}의 기록만 표시합니다.`)}
@@ -150,8 +156,12 @@ function AuditList({ inventory, session, onAccessError, fixedDevice }: Props) {
     <form className="onboarding-filters" onSubmit={event => {
       event.preventDefault();
       if (generationError) return;
-      const { device, team, action } = draft;
-      apply(generation === undefined ? { device, team, action } : { device, team, action, generation });
+      const { device, team, action, site } = draft;
+      apply({
+        device, team, action,
+        ...(generation === undefined ? {} : { generation }),
+        ...(site === "" ? {} : { site }),
+      });
     }}>
       {!fixedDevice && <label>기기 ID (완전 일치)
         <input type="search" data-testid="team-audit-device" value={draft.device ?? ""}
@@ -176,6 +186,13 @@ function AuditList({ inventory, session, onAccessError, fixedDevice }: Props) {
           <option value="">전체 작업</option>
           <option value="share">{ACTIONS.share}</option>
           <option value="revoke">{ACTIONS.revoke}</option>
+        </select>
+      </label>
+      <label>공유 당시 사업장
+        <select data-testid="team-audit-site" value={draft.site}
+          onChange={event => edit({ site: event.currentTarget.value })}>
+          <option value="">전체 사업장</option>
+          {session.scope.sites.map(({ id, label }) => <option key={id} value={id}>{label} ({id})</option>)}
         </select>
       </label>
       <div className="onboarding-actions">
@@ -222,6 +239,7 @@ export function TeamBookAudit(props: Props) {
     <button className="org-button" type="button" data-testid="team-audit-toggle" aria-expanded={open}
       aria-controls={id} onClick={() => setOpen(value => !value)}>팀 주소록 공유 이력</button>
     <div id={id} hidden={!open}>{open && <AuditList
-      key={fixedDevice && JSON.stringify([fixedDevice.id, fixedDevice.generation])} {...props} />}</div>
+      key={JSON.stringify([session.scopeRevision, session.scope.sites.map(site => site.id),
+        fixedDevice?.id, fixedDevice?.generation])} {...props} />}</div>
   </section>;
 }

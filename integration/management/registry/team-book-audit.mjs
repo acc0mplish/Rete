@@ -5,14 +5,14 @@ import { fail, isDeviceId } from './validation.mjs'
 const pageSize = 20
 const grantLifetime = 60 * 60_000
 const cursorLifetime = 5 * 60_000
-const queryKeys = new Set(['device', 'team', 'action', 'generation', 'cursor'])
+const queryKeys = new Set(['device', 'team', 'action', 'generation', 'site', 'cursor'])
 const expired = () => fail(400, 'cursor-expired')
 const corrupt = () => fail(503, 'unavailable')
 const changesOnly = "action IN ('share', 'revoke')"
 const columns = `CAST(rowid AS TEXT) AS ordinal, actor_hash, action, recorded_at,
   expires_at, id, team_id, site_id, generation, grant_id, returned_count`
 
-function parseQuery(params) {
+function parseQuery(params, allowed) {
   const query = new Map()
   for (const [key, value] of params) {
     if (!queryKeys.has(key) || query.has(key) || value === '') fail(400, 'invalid-query')
@@ -21,13 +21,15 @@ function parseQuery(params) {
   const device = query.get('device') ?? null
   const team = query.get('team') ?? null
   const action = query.get('action') ?? null
+  const site = query.get('site') ?? null
   const generationText = query.get('generation') ?? null
   const generation = generationText === null ? null : Number(generationText)
   if ((device !== null && !isDeviceId(device)) || (team !== null && !isDeviceId(team)) ||
       (action !== null && action !== 'share' && action !== 'revoke')) fail(400, 'invalid-query')
   if (generation !== null && (device === null || !Number.isSafeInteger(generation) ||
       generation < 1 || String(generation) !== generationText)) fail(400, 'invalid-query')
-  return { device, team, action, generation, cursor: query.get('cursor') ?? null }
+  if (site !== null && (site.trim() === '' || !allowed.has(site))) fail(400, 'invalid-query')
+  return { device, team, action, generation, site, cursor: query.get('cursor') ?? null }
 }
 
 function timestamp(value) {
@@ -81,7 +83,7 @@ export function createTeamBookAudit({ db, organizationId, scope, transact }) {
     WHERE organization_id = ? AND ${changesOnly}
       AND site_id IN (SELECT value FROM json_each(?))
       AND (? IS NULL OR id = ?) AND (? IS NULL OR team_id = ?) AND (? IS NULL OR action = ?)
-      AND (? IS NULL OR generation = ?)
+      AND (? IS NULL OR generation = ?) AND (? IS NULL OR site_id = ?)
     ORDER BY rowid DESC
   `)
   const byGrant = db.prepare(`
@@ -107,7 +109,7 @@ export function createTeamBookAudit({ db, organizationId, scope, transact }) {
   return (member, params) => {
     const { configured, admin, allowed, revision } = scope(member)
     if (!admin) fail(403, 'forbidden')
-    const { device, team, action, generation, cursor } = parseQuery(params)
+    const { device, team, action, generation, site, cursor } = parseQuery(params, allowed)
     const actor = actorHash(configured)
     return transact(() => {
       const now = Date.now()
@@ -118,9 +120,10 @@ export function createTeamBookAudit({ db, organizationId, scope, transact }) {
       let total = 0
       const filters = [organizationId, actor, revision, device, team, action]
       if (generation !== null) filters.push(generation)
+      if (site !== null) filters.push(site)
       const hash = createHash('sha256').update(JSON.stringify(filters))
       for (const row of matching.iterate(organizationId, JSON.stringify([...allowed]),
-        device, device, team, team, action, action, generation, generation)) {
+        device, device, team, team, action, action, generation, generation, site, site)) {
         validateGrant(row, byGrant.all(organizationId, row.grant_id))
         hash.update(JSON.stringify(row))
         if (total >= offset && total < end) {
@@ -143,6 +146,7 @@ export function createTeamBookAudit({ db, organizationId, scope, transact }) {
       return {
         scopeRevision: revision, device, team, action, total, items, nextCursor,
         ...(generation === null ? {} : { generation }),
+        ...(site === null ? {} : { site }),
       }
     })
   }

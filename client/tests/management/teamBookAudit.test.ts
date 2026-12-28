@@ -25,13 +25,21 @@ before(async () => {
 });
 after(async () => { await vite?.close(); });
 
+const historicalSite = "  이전 사업장 + R&D  ";
 const session: ManagementSession = {
   organization: { id: "fixture-org", label: "합성 조직" },
   principal: { id: "fixture-admin", label: "합성 관리자", role: "admin" },
   permissions: { organization: true, clients: true },
   scopeRevision: "fixture-revision",
   syncedAt: "2026-12-27T00:00:00.000Z",
-  scope: { sites: [{ id: "fixture-site", label: "현재 사업장 이름" }], groups: [], os: [] },
+  scope: {
+    sites: [
+      { id: "fixture-site", label: "현재 사업장 이름" },
+      { id: historicalSite, label: "이전 사업장 이름" },
+    ],
+    groups: [],
+    os: [],
+  },
 };
 
 const item: TeamBookAuditItem = {
@@ -79,17 +87,67 @@ test("SSR row shows historical IDs, generation, actor, and original expiry in KS
   assert.match(render({ ...item, actor: "self" }), /기록 주체 본인/);
 });
 
-function read(data: TeamBookAuditPage, cursors: readonly (string | null)[] = [null]) {
+function read(
+  data: TeamBookAuditPage,
+  cursors: readonly (string | null)[] = [null],
+  selected: Parameters<typeof view.readTeamBookAudit>[1] = filters,
+) {
   const signal = new AbortController().signal;
   return view.readTeamBookAudit({
     session, onAccessError: unexpected,
     inventory: { listTeamBookAudit: async (query, request) => {
-      assert.deepEqual(query, { ...filters, cursor: cursors.at(-1) });
+      assert.deepEqual(query, { ...selected, cursor: cursors.at(-1) });
       assert.deepEqual(request, { scopeRevision: session.scopeRevision, signal });
       return { ok: true, data };
     } },
-  }, filters, cursors, signal);
+  }, selected, cursors, signal);
 }
+
+test("preserves the exact historical site and supports each site and generation combination", async () => {
+  const historicalItem = { ...item, siteId: historicalSite };
+  const sitePage = { ...page, site: historicalSite, items: [historicalItem] };
+  const siteFilters = { ...filters, site: historicalSite };
+  const cases = [
+    { selected: filters, data: page },
+    { selected: generationFilters, data: { ...page, generation: item.generation } },
+    { selected: siteFilters, data: sitePage },
+    { selected: { ...generationFilters, site: historicalSite }, data: { ...sitePage, generation: item.generation } },
+  ];
+  for (const { selected, data } of cases) {
+    assert.deepEqual(await read(data, [null], selected), { ok: true, data });
+  }
+  const empty = { ...sitePage, total: 0, items: [] };
+  assert.deepEqual(await read(empty, [null], siteFilters), { ok: true, data: empty });
+});
+
+test("rejects invalid historical site filters before calling inventory", async () => {
+  const signal = new AbortController().signal;
+  for (const site of [undefined, null, 1, "", " \t", "other-site", historicalSite.trim()]) {
+    const selected = { ...filters, site } as Parameters<typeof view.readTeamBookAudit>[1];
+    const result = await view.readTeamBookAudit({
+      session, onAccessError: unexpected,
+      inventory: { listTeamBookAudit: async () => unexpected() },
+    }, selected, [null], signal);
+    assert.deepEqual(result, unavailable, JSON.stringify(site));
+  }
+});
+
+test("rejects missing, changed, or unexpected site echoes and rows from another allowed site", async () => {
+  const siteFilters = { ...filters, site: historicalSite };
+  const historicalItem = { ...item, siteId: historicalSite };
+  const historicalPage = { ...page, items: [historicalItem] };
+  const sitePage = { ...historicalPage, site: historicalSite };
+  for (const data of [
+    historicalPage,
+    { ...sitePage, site: historicalSite.trim() },
+    { ...sitePage, site: item.siteId },
+    { ...sitePage, total: 2, items: [historicalItem, item] },
+  ]) {
+    assert.deepEqual(await read(data, [null], siteFilters), unavailable);
+  }
+  assert.deepEqual(await read(sitePage), unavailable);
+  assert.deepEqual(await read(historicalPage), { ok: true, data: historicalPage });
+});
 
 test("rejects an entire page with out-of-scope rows or mismatched filters or revision", async () => {
   assert.deepEqual(await read(page), { ok: true, data: page });
