@@ -338,7 +338,7 @@ export class RemoteSession implements GamepadTarget {
   /** 按设备记住的偏好，只在对方报告 mac 平台时用于输入 */
   swapCtrlCommand = false;
   modifierMode?: ModifierMode;
-  onInputSettingsChange: ((s: RemoteSession) => void) | null = null;
+  onInputSettingsChange: ((s: RemoteSession, intent?: "reset-modifier") => void) | null = null;
   onDisplaySettingsChange: ((patch: Pick<SavedDevice, "viewStyle" | "virtualDisplay" | "virtualLayout">) => void) | null = null;
   /** 系统快捷键只对本次连接生效（包括它的独立窗口），不影响其它电脑。 */
   shortcutMode: ShortcutMode = "fullscreen";
@@ -2921,6 +2921,14 @@ export class RemoteSession implements GamepadTarget {
       && isModifierMode(mode) && this.modifierMode !== mode) {
       this.modifierMode = mode;
       this.onInputSettingsChange?.(this);
+      this.emit();
+    }
+  }
+
+  resetModifierMode() {
+    if (modifierEnabled && this.canSetModifierMode && isModifierMode(this.modifierMode)) {
+      this.modifierMode = undefined;
+      this.onInputSettingsChange?.(this, "reset-modifier");
       this.emit();
     }
   }

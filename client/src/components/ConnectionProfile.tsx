@@ -37,6 +37,8 @@ const copy = {
     global: "Global preset",
     policy: "Policy quality",
     native: "Native resolution",
+    adaptiveOn: "Adaptive on",
+    adaptiveOff: "Adaptive off",
     stale: "Saved quality is unavailable on this client. Using the global preset.",
     blocked: "No compatible connection quality. Check decoder availability.",
     useGlobal: "Use global preset",
@@ -48,6 +50,8 @@ const copy = {
     global: "전역 프리셋",
     policy: "정책 품질",
     native: "원본 해상도",
+    adaptiveOn: "적응형 켜짐",
+    adaptiveOff: "적응형 꺼짐",
     stale: "이 클라이언트에서 저장 품질을 사용할 수 없어 전역 프리셋을 적용합니다.",
     blocked: "호환되는 연결 품질이 없습니다. 디코더 지원 여부를 확인하세요.",
     useGlobal: "전역 프리셋 사용",
@@ -74,6 +78,7 @@ export function ConnectionProfile({ profile, lang, disabled, canRestore, onUseSa
       <p className="field-hint" role="status">
         <strong>{messages[source]}</strong>
         {" · "}{quality.fps} fps · {resolution} · {quality.bitrateKbps} kbps · {CODEC_LABEL[quality.codec]}
+        {" · "}{quality.adaptive ? messages.adaptiveOn : messages.adaptiveOff}
         {stale && <span>{messages.stale}</span>}
       </p>
       {onUseSaved && showToggle && (

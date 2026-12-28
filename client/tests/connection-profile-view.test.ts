@@ -30,7 +30,7 @@ after(async () => {
 
 const quality: QualitySettings = { codec: "h264", fps: 90, maxShort: 1440, bitrateKbps: 15000, adaptive: false };
 const saved: SavedDevice = {
-  server: "relay.example", code: "123456", name: "Test device", os: "", alias: null, resume: null, lastUsed: 0, quality,
+  server: "relay.example", code: "123456", name: "Test device", os: "", alias: null, resume: null, hostKey: null, lastUsed: 0, quality,
 };
 
 test("registered platforms resolve saved quality only for the exact relay and code", () => {
@@ -67,16 +67,32 @@ test("SSR shows effective quality, override guidance, fallback, and blocking in 
     const render = (profile: View.ProfileResolution) => renderToStaticMarkup(createElement(view.ConnectionProfile, {
       profile, lang, canRestore: true, onUseSaved: () => {},
     }));
+    const adaptiveOn = lang === "en" ? /Adaptive on/ : /적응형 켜짐/;
+    const adaptiveOff = lang === "en" ? /Adaptive off/ : /적응형 꺼짐/;
     const deviceHtml = render(device);
+    assert.match(deviceHtml, lang === "en" ? /<strong>Saved device quality<\/strong>/ : /<strong>기기 저장 품질<\/strong>/);
     assert.match(deviceHtml, /90 fps · 1440p · 15000 kbps · H\.264/);
+    assert.match(deviceHtml, adaptiveOff);
+    assert.doesNotMatch(deviceHtml, adaptiveOn);
     assert.match(deviceHtml, lang === "en" ? /Use global preset/ : /전역 프리셋 사용/);
     assert.doesNotMatch(deviceHtml, /30 fps/);
     const override = render(global);
+    assert.match(override, lang === "en" ? /<strong>Global preset<\/strong>/ : /<strong>전역 프리셋<\/strong>/);
     assert.match(override, /30 fps · 1080p · 4000 kbps · H\.264/);
+    assert.match(override, adaptiveOn);
+    assert.doesNotMatch(override, adaptiveOff);
     assert.match(override, lang === "en" ? /may replace saved quality/ : /저장 품질이 바뀔 수 있습니다/);
+    const policy = render({ source: "policy", quality, stale: false });
+    assert.match(policy, lang === "en" ? /<strong>Policy quality<\/strong>/ : /<strong>정책 품질<\/strong>/);
+    assert.match(policy, adaptiveOff);
+    assert.doesNotMatch(policy, adaptiveOn);
     const stale = render({ ...global, stale: true });
     assert.match(stale, lang === "en" ? /Saved quality is unavailable/ : /저장 품질을 사용할 수 없어/);
-    assert.match(render(null), /role="alert"/);
+    assert.match(stale, adaptiveOn);
+    const blocked = render(null);
+    assert.match(blocked, /role="alert"/);
+    assert.doesNotMatch(blocked, /role="status"/);
+    assert.doesNotMatch(blocked, /Adaptive (?:on|off)|적응형 (?:켜짐|꺼짐)/);
   }
 });
 
@@ -102,9 +118,10 @@ test("OFF strips profile hooks, resolver and copy from both connection views", a
         },
       },
     });
-    const code = [result].flat().flatMap(({ output }) =>
-      output.map((item) => item.type === "chunk" ? item.code : ""),
-    ).join("\n");
+    const code = [result].flat().flatMap((buildResult) => {
+      assert.ok("output" in buildResult, "Expected build output, received a watcher");
+      return buildResult.output.map((item) => item.type === "chunk" ? item.code : "");
+    }).join("\n");
     for (const marker of ["useProfileChoice", "globalTarget", "resolveQuality", "Saved device quality", "전역 프리셋 사용"]) {
       assert.equal(code.includes(marker), enabled, marker);
     }

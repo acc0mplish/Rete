@@ -113,7 +113,21 @@ export function inputSettingsHandler(
   persist: (list: SavedDevice[]) => void,
 ) {
   let previousMode = initial.modifierMode;
-  return (session: InputSettings) => {
+  return (session: InputSettings, intent?: "reset-modifier") => {
+    if (intent === "reset-modifier") {
+      const { modifierMode: resetMode } = modifierPreference(previousMode);
+      if (modifierEnabled && session.modifierMode === undefined && resetMode !== undefined) {
+        previousMode = undefined;
+        const list = current();
+        const saved = list.find((device) => sameDevice(device, session));
+        if (saved && session.hostKey && saved.hostKey === session.hostKey && saved.modifierMode === resetMode) {
+          const { modifierMode: _mode, ...device } = saved;
+          updateMemory(list.map((entry) => entry === saved ? device : entry));
+        }
+      }
+      return;
+    }
+
     const list = current();
     if (modifierEnabled && session.modifierMode !== previousMode) {
       previousMode = session.modifierMode;
