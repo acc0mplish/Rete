@@ -1,10 +1,11 @@
-import { lazy, Suspense, useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { GridView } from "./components/GridView";
 import { HomeView } from "./components/HomeView";
 import { Popouts } from "./components/PopoutView";
 import { SessionView } from "./components/SessionView";
 import { SettingsView } from "./components/SettingsView";
+import { ParkedTabs } from "./components/ParkedTabs";
 import { TabCloseDialog } from "./components/TabCloseDialog";
 import { TitleBar } from "./components/TitleBar";
 import { WallpaperProvider } from "./components/Wallpaper";
@@ -15,7 +16,7 @@ import { supportedWebDecoders } from "./lib/codec";
 import { entitlementView } from "./lib/entitlement";
 import { setLang, useLang } from "./lib/i18n";
 import { markPlatform } from "./lib/platform";
-import { isDesktop, observeServer, store, useStore } from "./lib/store";
+import { isDesktop, observeServer, store, useStore, type Session } from "./lib/store";
 import { requestTabClose, tabsEnabled } from "./lib/tab-close";
 import { setEntitlementFallback } from "./lib/theme";
 import { watchVisibility } from "./lib/visibility";
@@ -67,6 +68,7 @@ function shortcut(e: KeyboardEvent): boolean {
 }
 
 function Main() {
+  const [parkedTargets, setParkedTargets] = useState<readonly Session[] | null>(null);
   const view = useStore((s) => s.view);
   const sessions = useStore((s) => s.sessions);
   const immersive = useStore((s) => s.immersive);
@@ -172,7 +174,7 @@ function Main() {
   return (
     <div className={`app ${immersive ? "immersive" : ""}`}>
       <WallpaperProvider visible={!active && !immersive}>
-        {!immersive && <TitleBar />}
+        {!immersive && <TitleBar onOpenParkedTabs={import.meta.env.VITE_RETE_TABS === "1" ? setParkedTargets : undefined} />}
         <main className="main">
           {view === "settings" ? (
             <SettingsView />
@@ -190,7 +192,12 @@ function Main() {
         </main>
       </WallpaperProvider>
       <ConfirmDialog />
-      {import.meta.env.VITE_RETE_TABS === "1" && <TabCloseDialog />}
+      {import.meta.env.VITE_RETE_TABS === "1" && (
+        <>
+          <TabCloseDialog />
+          <ParkedTabs targets={parkedTargets} setTargets={setParkedTargets} />
+        </>
+      )}
       {/* 放在单独窗口里的显示器：界面渲染到那些窗口里（portal） */}
       <Popouts />
     </div>

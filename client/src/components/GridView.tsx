@@ -6,11 +6,12 @@ import { isDesktop, store, useSession, useSessionTitle, useStore } from "../lib/
 import { IconClose, IconPlus } from "./Icons";
 import { CanvasHost } from "./SessionView";
 
-/** 多屏总览：所有桌面会话的实时画面（终端不在这里），点击进入控制 */
+/** Live previews of unparked desktop sessions. Click a preview to take control. */
 export function GridView() {
   const t = useT();
   const all = useStore((s) => s.sessions);
-  const sessions = all.filter(isDesktop);
+  const parked = new Set(useStore((s) => s.parkedTabs));
+  const sessions = all.filter((s): s is RemoteSession => isDesktop(s) && !parked.has(s));
   const n = sessions.length;
   const total = n + 1;
   const cols = total <= 1 ? 1 : total <= 4 ? 2 : total <= 9 ? 3 : 4;

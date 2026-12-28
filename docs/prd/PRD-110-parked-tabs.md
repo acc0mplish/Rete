@@ -1,0 +1,10 @@
+# PRD-110 연결을 유지한 탭 숨김과 복귀 (#135 #73)
+VITE_RETE_TABS=1 및 기존 tabsEnabled() 활성 상태에서만 '연결 유지'로 해당 탭을 숨긴다. 숨겨도 연결과 세션 객체 및 종료 확인은 유지한다. 저장·서버 명령·자동 종료·재연결·원격 입력 전송 없음. 개인 기본 빌드는 기존 동작 유지. 세션 수 임의 제한 없음.
+- W1 client/src/lib/store.ts 및 client/src/components/GridView.tsx. State.parkedTabs: readonly Session[] 초기 []. store.parkTab(target:Session), store.restoreTab(target:Session) 제공. 객체 동일성 검증, 중복·미존재·교체 거부. parking 중 active면 home, 비활성이면 현재 화면 유지, grid에서 보이는 마지막 데스크톱 숨길 때 home. 복귀는 탭 표시만, 활성·포커스 자동 변경 금지. 직접 기존 세션 store.setView(id) 지정 시 해당 숨김 해제 후 이동. 설정 복귀·remove fallback에서 숨긴 탭 자동 선택 금지. 제거 시 참조 정리. tabOrder, cycle/selectTab, showGrid 및 grid 타일·표시, setVisible·setForeground에 반영. 기존 비활성 background 5fps 및 숨김 paused 로직 유지, popout/OBS 계약 변경 금지. store.move(id,to)는 보이는 탭 인덱스 기준으로 숨긴 세션 상대 순서 유지. 전체 state.sessions는 연결 및 중복 확인에 유지. OFF 변경 최소화.
+- W2 client/src/components/{TitleBar.tsx,TabCloseDialog.tsx,ParkedTabs.tsx,parkedTabs.css}. 노출 탭과 그리드 수에서 parkedTabs 제외. titlebar에 숨긴 탭 수 버튼 data-testid=parked-tabs-open. 클릭하면 홈으로 이동한 뒤 홈에서만 복귀 선택용 native dialog. 대상별 코드·중계·이름·상태와 탭 복원 버튼 data-testid=parked-tabs-restore, 복원해도 활성화되지 않음을 명시. 취소 기본 포커스, Esc와 기존 guardTabCloseKeys 등 재사용. 다른 화면·확인·대상 교체 시 안전 취소. 기존 닫기 안내의 유지 문구를 탭 숨김으로 정정하되 버튼명 Keep connected/연결 유지 유지. 한영, 기존 토큰과 좁은 화면. VITE_RETE_TABS 정적 분기 및 tabsEnabled, CSS inline으로 OFF 번들 제외. 드래그 인덱스 W1 계약.
+- W3 client/src/lib/tab-close.ts, client/tests/{tab-close.test.ts,parked-tabs.test.ts}. resolveTabClose keep일 때 기존 대상과 모달·세션 동일성 확인 후 store.parkTab(target) 호출. 절대 dispose 금지. 테스트 대역 갱신 및 실제 store의 숨김·복귀·비활성·그리드·교체·정렬·키보드 순서·제거 회귀 추가. 다른 작업자 파일 변경 금지.
+- 메인 합성 브라우저 Vite, ON/OFF와 타입·기존 테스트, 통합. 세션 수 상한 별도.
+
+## 검토 반영
+- W1·W3 마지막 노출 데스크톱 계산에 숨긴 세션 제외. grid에서 마지막 노출 데스크톱의 disconnect·closed·직접 제거 시 다른 터미널이나 숨긴 데스크톱 자동 활성화 없이 home. W1 store.move는 보이는 인덱스를 받도록 하고 W2는 기존 인덱스 전달.
+- W2 client/src/App.tsx, client/tests/tab-close-view.test.ts 추가 허용. 복귀 목록에서 동일 기기 복수 연결 식별을 위해 모드·터미널 번호·가능시 앱 창 제목·구분 가능한 세션 표시(비밀 노출 금지), 복원 직전 객체 동일성 검증. 키 보호는 화면 이탈·대상 무효화 후 물리적 keyup까지 유지. 예를 들어 App의 기존 TabCloseDialog 옆에 항상 마운트한 native dialog 및 guard 재사용. 반복 입력 회귀 확인. OFF일 때 번들 제외.

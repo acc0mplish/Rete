@@ -47,7 +47,8 @@ export function useTabClose(): Session | null {
 
 function isLastGridDesktop(target: Session, state: ReturnType<typeof store.get>): boolean {
   return state.view === "grid" && isDesktop(target) &&
-    !state.sessions.some((session) => session !== target && isDesktop(session));
+    !state.sessions.some((session) =>
+      session !== target && isDesktop(session) && !state.parkedTabs.includes(session));
 }
 
 export function requestTabClose(target: Session): void {
@@ -74,13 +75,17 @@ export function resolveTabClose(target: Session, choice: "cancel" | "keep" | "di
   request.resolving = true;
   try {
     if (choice === "cancel" || getSnapshot() !== target) return;
+    if (choice === "keep") {
+      if (tabsEnabled()) store.parkTab(target);
+      return;
+    }
 
     const state = store.get();
-    if (state.view === target.id || (choice === "disconnect" && isLastGridDesktop(target, state))) {
+    if (state.view === target.id || isLastGridDesktop(target, state)) {
       store.setView("home");
     }
     // Store listeners run during navigation and can replace the session or open a confirm.
-    if (choice === "disconnect" && pending === request && getSnapshot() === target) closeTab(target.id);
+    if (pending === request && getSnapshot() === target) closeTab(target.id);
   } finally {
     if (pending === request) clearPending();
   }

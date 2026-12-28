@@ -15,7 +15,7 @@ const copy = {
     state: "Connection status",
     live: "Connected",
     keep: "Keep connected",
-    keepHint: "The tab and connection stay open. If this tab is active, go to Home.",
+    keepHint: "Hide this tab and keep its connection open. If this tab is active, go to Home.",
     disconnect: "Disconnect and close",
     disconnectHint: "Disconnect this session and remove its tab.",
     terminalHint: "Disconnect this terminal session and remove its tab. This does not send a command to end the remote terminal process.",
@@ -27,7 +27,7 @@ const copy = {
     state: "연결 상태",
     live: "연결됨",
     keep: "연결 유지",
-    keepHint: "탭과 연결을 유지합니다. 현재 탭이면 홈으로 이동합니다.",
+    keepHint: "연결을 유지한 채 이 탭을 숨깁니다. 현재 탭이면 홈으로 이동합니다.",
     disconnect: "연결 해제 후 닫기",
     disconnectHint: "이 세션의 연결을 해제하고 탭을 닫습니다.",
     terminalHint: "이 터미널 세션의 연결을 해제하고 탭을 닫습니다. 원격 터미널 프로세스 종료 명령은 보내지 않습니다.",
@@ -42,17 +42,55 @@ export function tabConnectionState(session: Session) {
 
 type Choice = Parameters<typeof resolveTabClose>[1];
 
-// Capture before remote input and App shortcuts. Remember held keys across a
-// pointer dismissal or an invalidated target until their physical release.
-export function guardTabCloseKeys(host: Window, panel: HTMLDialogElement, desktop: boolean, cancel: () => void) {
+type DialogGuard = {
+  panel: HTMLDialogElement;
+  disarm: () => void;
+  onKey: (event: KeyboardEvent, alreadyHeld: boolean) => void;
+};
+
+const dispatchers = new WeakMap<Window, ReturnType<typeof createDispatcher>>();
+
+function createDispatcher(host: Window) {
+  const guards = new Set<DialogGuard>();
   const held = new Set<string>();
+  function dispatch(event: KeyboardEvent) {
+    const code = event.code || event.key;
+    const alreadyHeld = held.has(code);
+    // Release belongs to the window even if the dialog changed since keydown.
+    if (event.type === "keyup") held.delete(code);
+    for (const guard of guards) {
+      if (!guard.panel.open) continue;
+      if (event.type === "keydown") held.add(code);
+      event.stopImmediatePropagation();
+      guard.onKey(event, alreadyHeld);
+      return;
+    }
+    if (alreadyHeld) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }
+  function onBlur() {
+    // Blur cancels gestures, but only keyup releases a held shortcut.
+    for (const guard of guards) guard.disarm();
+  }
+  host.addEventListener("keydown", dispatch, true);
+  host.addEventListener("keyup", dispatch, true);
+  host.addEventListener("blur", onBlur);
+  return {
+    guards,
+    dispose() {
+      host.removeEventListener("keydown", dispatch, true);
+      host.removeEventListener("keyup", dispatch, true);
+      host.removeEventListener("blur", onBlur);
+      dispatchers.delete(host);
+    },
+  };
+}
+
+export function guardTabCloseKeys(host: Window, panel: HTMLDialogElement, desktop: boolean, cancel: () => void) {
   let armed: { code: string; target: EventTarget | null } | null = null;
   let composing = false;
-  const reset = () => {
-    held.clear();
-    armed = null;
-    composing = false;
-  };
   const startComposition = () => { composing = true; armed = null; };
   const endComposition = () => { composing = false; };
   const disarm = () => { armed = null; composing = false; };
@@ -61,22 +99,9 @@ export function guardTabCloseKeys(host: Window, panel: HTMLDialogElement, deskto
     if (!composing) cancel();
   };
 
-  function onKey(event: KeyboardEvent) {
+  function onKey(event: KeyboardEvent, alreadyHeld: boolean) {
     const code = event.code || event.key;
     const down = event.type === "keydown";
-    if (!panel.open) {
-      const swallowed = held.delete(code);
-      if (swallowed && (!down || event.repeat)) {
-        if (down) held.add(code);
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }
-      return;
-    }
-
-    event.stopImmediatePropagation();
-    if (down) held.add(code);
-    else held.delete(code);
 
     const escape = event.key === "Escape";
     const activate = event.key === "Enter" || event.key === " ";
@@ -95,7 +120,7 @@ export function guardTabCloseKeys(host: Window, panel: HTMLDialogElement, deskto
       return;
     }
     if (down) {
-      if (!event.repeat) armed = { code, target: event.target };
+      if (!alreadyHeld && !event.repeat) armed = { code, target: event.target };
       return;
     }
     const pending = armed;
@@ -105,18 +130,17 @@ export function guardTabCloseKeys(host: Window, panel: HTMLDialogElement, deskto
     else if (event.target instanceof HTMLButtonElement && panel.contains(event.target)) event.target.click();
   }
 
-  host.addEventListener("keydown", onKey, true);
-  host.addEventListener("keyup", onKey, true);
-  host.addEventListener("blur", reset);
+  const dispatcher = dispatchers.get(host) ?? createDispatcher(host);
+  dispatchers.set(host, dispatcher);
+  const guard = { panel, disarm, onKey };
+  dispatcher.guards.add(guard);
   panel.addEventListener("compositionstart", startComposition);
   panel.addEventListener("compositionend", endComposition);
   panel.addEventListener("cancel", onCancel);
   return {
     disarm,
     dispose() {
-      host.removeEventListener("keydown", onKey, true);
-      host.removeEventListener("keyup", onKey, true);
-      host.removeEventListener("blur", reset);
+      if (dispatcher.guards.delete(guard) && !dispatcher.guards.size) dispatcher.dispose();
       panel.removeEventListener("compositionstart", startComposition);
       panel.removeEventListener("compositionend", endComposition);
       panel.removeEventListener("cancel", onCancel);

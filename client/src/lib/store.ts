@@ -12,6 +12,7 @@ import { OS } from "./platform";
 import { SCROLL_STYLES, type ScrollStyle } from "./scroll-style";
 import { DEFAULT_PRESET, type PresetId } from "./presets";
 import type { DesktopMode, RemoteSession } from "./session";
+import { tabsEnabled } from "./tab-close";
 import type { TerminalSession } from "./terminal";
 import { TOOLBAR_EDGES, type ToolbarEdge } from "./toolbar";
 
@@ -81,6 +82,7 @@ function idleRelay(r: Relay): RelayState {
 interface State {
   /** 顺序就是标签的顺序（桌面和终端都在里面） */
   sessions: Session[];
+  parkedTabs: readonly Session[];
   view: View;
   /** 控制台最小化或网页隐藏，只影响视频，不改变选中的标签。 */
   consoleHidden: boolean;
@@ -227,6 +229,7 @@ export const emptyDraft = (): Draft => ({
 
 let state: State = {
   sessions: [],
+  parkedTabs: [],
   view: "home",
   consoleHidden: false,
   settingsFrom: "home",
@@ -268,15 +271,29 @@ function set(patch: Partial<State>) {
 
 /** 视频还要看窗口是否隐藏；声音、麦克风和手柄归属只跟随标签。 */
 function syncVisibility() {
+  const parked = state.parkedTabs.length ? new Set(state.parkedTabs) : null;
   for (const s of state.sessions) {
-    if (isDesktop(s)) s.setVisible(state.view === "grid" || state.view === s.id, state.consoleHidden);
-    s.setForeground(state.view === s.id);
+    const visible = !parked?.has(s);
+    const foreground = visible && state.view === s.id;
+    if (isDesktop(s)) s.setVisible(visible && (foreground || state.view === "grid"), state.consoleHidden);
+    s.setForeground(foreground);
   }
+}
+
+function visibleSessions(sessions: Session[], parkedTabs: readonly Session[]): Session[] {
+  if (!parkedTabs.length) return sessions;
+  const parked = new Set(parkedTabs);
+  return sessions.filter((s) => !parked.has(s));
+}
+
+function parkingEnabled(): boolean {
+  // The standalone store test harness evaluates this module without imports.
+  return typeof tabsEnabled === "function" && tabsEnabled();
 }
 
 /** 多屏总览标签：两台以上（桌面会话，终端不在总览里）才有意义；正在看的时候不消失 */
 export const showGrid = (st: State) => {
-  const n = st.sessions.filter(isDesktop).length;
+  const n = visibleSessions(st.sessions, st.parkedTabs).filter(isDesktop).length;
   return n >= 2 || (st.view === "grid" && n > 0);
 };
 
@@ -383,7 +400,7 @@ function setEntitlement(info: Pick<AppInfo, "entitlement" | "brandTheme">) {
 
 /** 标签栏从左到右的顺序（设置不是标签） */
 export function tabOrder(st: State = state): View[] {
-  return ["home", ...(showGrid(st) ? ["grid"] : []), ...st.sessions.map((s) => s.id)];
+  return ["home", ...(showGrid(st) ? ["grid"] : []), ...visibleSessions(st.sessions, st.parkedTabs).map((s) => s.id)];
 }
 
 /** 有几个控制端正在控制本机（标题栏、主页上提示） */
@@ -408,8 +425,13 @@ export const store = {
   },
   setView: (view: View) => {
     if (view === "settings") return store.openSettings();
-    const isSession = state.sessions.some((s) => s.id === view);
-    set({ view: isSession || view === "grid" ? view : "home", immersive: isSession ? state.immersive : false });
+    const session = state.sessions.find((s) => s.id === view);
+    const grid = view === "grid" &&
+      (!parkingEnabled() || visibleSessions(state.sessions, state.parkedTabs).some(isDesktop));
+    const parkedTabs = session && state.parkedTabs.includes(session)
+      ? state.parkedTabs.filter((s) => s !== session)
+      : state.parkedTabs;
+    set({ view: session || grid ? view : "home", immersive: session ? state.immersive : false, parkedTabs });
   },
   setImmersive: (immersive: boolean) => {
     set({ immersive });
@@ -475,7 +497,8 @@ export const store = {
   closeSettings: () => {
     if (state.view !== "settings") return;
     const back = state.settingsFrom;
-    const ok = back === "grid" ? showGrid(state) : state.sessions.some((s) => s.id === back);
+    const ok = back === "grid" ? showGrid(state) :
+      visibleSessions(state.sessions, state.parkedTabs).some((s) => s.id === back);
     set({ view: ok ? back : "home" });
   },
   /** 连上了：清空控制码，保留画质。连续打开仅观看会话时不能自动切回控制。 */
@@ -487,6 +510,19 @@ export const store = {
         mode: isDesktop(s) && (s.initialMode === "viewOnly" || s.extension) ? s.initialMode : "desktop" },
       recent: state.recent.filter((r) => !sameDevice(r, s) || r.mode !== sessionMode(s)),
     }),
+  parkTab: (target: Session) => {
+    if (!parkingEnabled() || state.sessions.find((s) => s.id === target.id) !== target ||
+      state.parkedTabs.includes(target)) return;
+    const parkedTabs = [...state.parkedTabs, target];
+    const goHome = state.view === target.id ||
+      (state.view === "grid" && isDesktop(target) && !visibleSessions(state.sessions, parkedTabs).some(isDesktop));
+    set(goHome ? { parkedTabs, view: "home", immersive: false } : { parkedTabs });
+  },
+  restoreTab: (target: Session) => {
+    if (!parkingEnabled() || state.sessions.find((s) => s.id === target.id) !== target ||
+      !state.parkedTabs.includes(target)) return;
+    set({ parkedTabs: state.parkedTabs.filter((s) => s !== target) });
+  },
   /** 关闭会话标签（断开连接）。和浏览器一样，关掉当前标签后显示右边的，没有就显示左边的 */
   remove: (id: string) => {
     const idx = state.sessions.findIndex((s) => s.id === id);
@@ -494,6 +530,9 @@ export const store = {
     const s = state.sessions[idx];
     s.dispose();
     const sessions = state.sessions.filter((x) => x.id !== id);
+    const parkedTabs = state.parkedTabs.some((x) => x.id === id)
+      ? state.parkedTabs.filter((x) => x.id !== id)
+      : state.parkedTabs;
     const settings = isDesktop(s) ? s.settings : null;
     const mode = sessionMode(s);
     const recent = [
@@ -501,19 +540,26 @@ export const store = {
       ...state.recent.filter((r) => !sameDevice(r, s) || r.mode !== mode),
     ].slice(0, MAX_RECENT);
     let { view } = state;
-    if (view === id || (view === "grid" && !sessions.some(isDesktop))) {
-      view = sessions[idx]?.id ?? sessions[idx - 1]?.id ?? "home";
+    const visible = visibleSessions(sessions, parkedTabs);
+    if (view === "grid" && !visible.some(isDesktop)) {
+      view = parkingEnabled() ? "home" : sessions[idx]?.id ?? sessions[idx - 1]?.id ?? "home";
+    } else if (view === id) {
+      const from = visibleSessions(state.sessions, state.parkedTabs).indexOf(s);
+      view = visible[from]?.id ?? visible[from - 1]?.id ?? "home";
     }
     const servers = activeLinks(state.servers, state.selectedServer, sessions);
-    set({ sessions, servers, view, recent, immersive: view === state.view ? state.immersive : false });
+    set({ sessions, parkedTabs, servers, view, recent, immersive: view === state.view ? state.immersive : false });
   },
   /** 拖动标签：把会话移到第 `to` 个（只在会话之间排序） */
   move: (id: string, to: number) => {
-    const from = state.sessions.findIndex((s) => s.id === id);
-    if (from < 0 || from === to || to < 0 || to >= state.sessions.length) return;
-    const sessions = [...state.sessions];
-    const [s] = sessions.splice(from, 1);
-    sessions.splice(to, 0, s);
+    const visible = [...visibleSessions(state.sessions, state.parkedTabs)];
+    const from = visible.findIndex((s) => s.id === id);
+    if (from < 0 || from === to || !Number.isInteger(to) || to < 0 || to >= visible.length) return;
+    const [s] = visible.splice(from, 1);
+    visible.splice(to, 0, s);
+    const parked = new Set(state.parkedTabs);
+    let next = 0;
+    const sessions = state.sessions.map((session) => parked.has(session) ? session : visible[next++]);
     set({ sessions });
   },
   /** 切到相邻的标签（循环） */

@@ -1,0 +1,36 @@
+.tab.pinned.parked-tabs-open {
+  flex: none;
+  width: max-content;
+  padding-inline: var(--klic-component-field-spacing-internal, .5rem);
+  white-space: nowrap;
+}
+
+.parked-tabs-dialog {
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.parked-tabs-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.parked-tabs-list li {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+}
+
+.parked-tabs-list h2,
+.parked-tabs-list p {
+  margin: 0;
+  font-size: var(--type-ui);
+}
+
+.parked-tabs-list .tab-close-details {
+  margin: 8px 0;
+}

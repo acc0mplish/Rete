@@ -19,7 +19,8 @@ test("tab close uses the current session object and the existing close action", 
   const neighbor = session("neighbor", "terminal");
   const listeners = new Set<() => void>();
   const closeCalls: [string, string][] = [];
-  const state = { sessions: [target, neighbor], view: target.id, confirm: false };
+  const parkCalls: Session[] = [];
+  const state = { sessions: [target, neighbor], parkedTabs: [] as Session[], view: target.id, confirm: false };
   const fixture = {
     api: { kind: "web" },
     excluded: [] as string[],
@@ -43,6 +44,7 @@ test("tab close uses the current session object and the existing close action", 
     store: {
       get: () => state,
       setView: (view: string) => fixture.update({ view }),
+      parkTab: (session: Session) => { parkCalls.push(session); },
       subscribe(listener: () => void) {
         listeners.add(listener);
         return () => { listeners.delete(listener); };
@@ -106,32 +108,46 @@ test("tab close uses the current session object and the existing close action", 
     assert.deepEqual(closeCalls, []);
   });
 
-  await t.test("keep navigates home only for the active tab", () => {
+  await t.test("keep parks the requested object without navigating or invoking close", () => {
     requestTabClose(neighbor);
     resolveTabClose(neighbor, "keep");
     assert.equal(state.view, target.id);
     requestTabClose(target);
     resolveTabClose(target, "keep");
-    assert.equal(state.view, "home");
+    assert.equal(state.view, target.id);
+    assert.deepEqual(parkCalls.splice(0), [neighbor, target]);
     assert.deepEqual(closeCalls, []);
   });
 
+  await t.test("keep checks tab availability again before parking", () => {
+    requestTabClose(target);
+    fixture.excluded.push("console.web");
+    resolveTabClose(target, "keep");
+    fixture.excluded.pop();
+    assert.deepEqual(parkCalls, []);
+    assert.equal(useTabClose(), null);
+  });
+
   await t.test("disconnect goes home for an active tab or the last desktop in grid", () => {
+    const parked = session("parked");
+    fixture.update({ sessions: [target, neighbor, parked], parkedTabs: [parked] });
     for (const view of [target.id, neighbor.id, "grid"]) {
       fixture.update({ view });
       requestTabClose(target);
       resolveTabClose(target, "disconnect");
     }
     assert.deepEqual(closeCalls.splice(0), [[target.id, "home"], [target.id, neighbor.id], [target.id, "home"]]);
+    fixture.update({ sessions: [target, neighbor], parkedTabs: [] });
   });
 
   await t.test("closed tabs skip confirmation, including the last grid desktop", () => {
     const closed = session("closed", "desktop", "closed");
-    fixture.update({ sessions: [closed, neighbor], view: "grid" });
+    const parked = session("parked");
+    fixture.update({ sessions: [closed, neighbor, parked], parkedTabs: [parked], view: "grid" });
     requestTabClose(closed);
     assert.equal(useTabClose(), null);
     assert.deepEqual(closeCalls.splice(0), [[closed.id, "home"]]);
-    fixture.update({ sessions: [target, neighbor] });
+    fixture.update({ sessions: [target, neighbor], parkedTabs: [] });
   });
 
   await t.test("existing confirms block requests and new confirms withdraw them", () => {
@@ -142,10 +158,11 @@ test("tab close uses the current session object and the existing close action", 
     requestTabClose(neighbor);
     fixture.update({ confirm: true });
     fixture.update({ confirm: false });
-    resolveTabClose(neighbor, "disconnect");
+    resolveTabClose(neighbor, "keep");
     assert.equal(useTabClose(), null);
     assert.equal(listeners.size, 0);
     assert.deepEqual(closeCalls, []);
+    assert.deepEqual(parkCalls, []);
   });
 
   await t.test("removal or same-ID replacement withdraws the request", () => {
@@ -155,11 +172,12 @@ test("tab close uses the current session object and the existing close action", 
       requestTabClose(target);
       fixture.update({ sessions });
       requestTabClose(target);
-      resolveTabClose(target, "disconnect");
+      resolveTabClose(target, "keep");
       assert.equal(useTabClose(), null);
       assert.equal(listeners.size, 0);
     }
     assert.deepEqual(closeCalls, []);
+    assert.deepEqual(parkCalls, []);
   });
 
   await t.test("rechecks identity after navigating home before disconnect", () => {

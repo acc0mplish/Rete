@@ -43,12 +43,15 @@ import {
 } from "./Icons";
 import { useGlassNav } from "./LiquidGlass";
 import { Logo } from "./Logo";
+import { ParkedTabsButton } from "./ParkedTabs";
 import { tabCloseText, tabConnectionState } from "./TabCloseDialog";
 
-export function TitleBar() {
+type ParkedTabsProps = { onOpenParkedTabs?: (targets: readonly Session[]) => void };
+
+export function TitleBar({ onOpenParkedTabs }: ParkedTabsProps) {
   return (
     <header className={`titlebar ${NATIVE_WINDOW_BUTTONS ? "native-buttons" : ""}`} data-tauri-drag-region="deep">
-      <TabStrip />
+      <TabStrip onOpenParkedTabs={onOpenParkedTabs} />
       <div className="title-actions">
         <ControlledIndicator />
         <ServerIndicator />
@@ -64,9 +67,14 @@ export function TitleBar() {
 /** 拖动多远才算拖动（不然就只是点一下） */
 const DRAG_THRESHOLD = 4;
 
-function TabStrip() {
+function TabStrip({ onOpenParkedTabs }: ParkedTabsProps) {
   const t = useT();
-  const sessions = useStore((s) => s.sessions);
+  const allSessions = useStore((s) => s.sessions);
+  const parkedTabs = useParkedTabs();
+  const sessions = import.meta.env.VITE_RETE_TABS === "1" && parkedTabs.length > 0
+    ? allSessions.filter((session) => !parkedTabs.includes(session))
+    : allSessions;
+  const desktopCount = sessions.filter(isDesktop).length;
   const view = useStore((s) => s.view);
   const grid = useStore(showGrid);
   const web = api.kind === "web";
@@ -162,15 +170,18 @@ function TabStrip() {
         <button
           type="button"
           aria-current={view === "grid" ? "page" : undefined}
-          aria-label={`${t("tabs.grid")} ${sessions.filter(isDesktop).length}`}
+          aria-label={`${t("tabs.grid")} ${desktopCount}`}
           className={`tab pinned ${view === "grid" ? "active" : ""}`}
           title={t("tabs.grid")}
           onMouseDown={keepFocus}
           onClick={() => store.setView("grid")}
         >
           <IconGrid size={17} />
-          <span className="tab-count">{sessions.filter(isDesktop).length}</span>
+          <span className="tab-count">{desktopCount}</span>
         </button>
+      )}
+      {import.meta.env.VITE_RETE_TABS === "1" && onOpenParkedTabs && parkedTabs.length > 0 && (
+        <ParkedTabsButton count={parkedTabs.length} onOpen={onOpenParkedTabs} />
       )}
       {sessions.length > 0 && <span className="tab-divider" aria-hidden />}
       {sessions.map((s) => (
@@ -189,6 +200,11 @@ const BUSY = new Set(["connecting", "reconnecting"]);
 const useTabCloseEnabled = import.meta.env.VITE_RETE_TABS === "1"
   ? () => useStore(tabsEnabled)
   : () => false;
+
+const noParkedTabs: readonly Session[] = [];
+const useParkedTabs = import.meta.env.VITE_RETE_TABS === "1"
+  ? () => useStore((state) => tabsEnabled() ? state.parkedTabs : noParkedTabs)
+  : () => noParkedTabs;
 
 function SessionTab({
   s,
