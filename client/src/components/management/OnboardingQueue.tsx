@@ -5,6 +5,7 @@ import type {
 } from "./contracts.ts";
 import { EnrollmentReviewPanel } from "./EnrollmentReviewPanel.tsx";
 import { EnrollmentExceptionPanel } from "./EnrollmentExceptionPanel.tsx";
+import { EnrollmentCodeSummaryPanel } from "./EnrollmentCodeSummaryPanel.tsx";
 import { OnboardingExceptionCounts, OnboardingExceptionRow, OnboardingExceptionSelect } from "./OnboardingExceptions.tsx";
 import {
   canManageEnrollmentException, canReviewEnrollment, supportsOnboardingException, supportsOnboardingReview,
@@ -247,6 +248,11 @@ function OnboardingList({ inventory, session, onAccessError, reviewSupported, ex
       {!dirty && filters.review !== undefined && page && (
         <p className="onboarding-review-note">상세에서 상태를 변경한 뒤 목록을 갱신하려면 적용을 다시 눌러 주세요.</p>
       )}
+      {!dirty && !failure && !selection && page && filters.stage === "planned" &&
+        filters.review !== undefined && reviewSupported && session.enrollmentCodeSupported === true &&
+        session.enrollmentCodeSummarySupported === true && inventory.enrollmentCodeSummary &&
+        page.items.some(row => row.stage === "planned" && row.generation === null && row.reviewState === "approved") &&
+        <EnrollmentCodeSummaryPanel inventory={inventory} session={session} page={page} onAccessError={onAccessError} />}
 
       {!dirty && page && page.items.length > 0 && (
         <ul className="onboarding-rows">

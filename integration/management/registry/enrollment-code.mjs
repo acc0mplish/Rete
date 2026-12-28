@@ -1,7 +1,7 @@
 import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify } from 'node:crypto'
 import { actorHash } from './receipts.mjs'
 import { fail, isDeviceId } from './validation.mjs'
-import { createCodeClock, createCodeStatus, iso, lifetimeMs, prepareSchema } from './enrollment-code-status.mjs'
+import { createCodeClock, createCodeReaders, iso, lifetimeMs, prepareSchema } from './enrollment-code-status.mjs'
 
 const issueFields = ['revision', 'verifiedAt']
 const checkFields = ['id', 'organizationId', 'siteId', 'revision', 'code', 'publicKey', 'signature']
@@ -60,7 +60,9 @@ export function createEnrollmentCode(options) {
   return options.transact(() => initializeEnrollmentCode(options))
 }
 
-function initializeEnrollmentCode({ db, enabled, members, reviewEnrollment, transact, scope }) {
+function initializeEnrollmentCode({
+  db, enabled, members, reviewEnrollment, transact, scope, organizationId, plannedAssets, readEnrollmentReviews,
+}) {
   const admins = new Map([...members.values()].filter(member => member.role === 'admin')
     .map(member => [actorHash(member), scope(member)]))
   const generation = configure(db, enabled, admins)
@@ -72,7 +74,7 @@ function initializeEnrollmentCode({ db, enabled, members, reviewEnrollment, tran
     const disabled = () => fail(404, 'not-found')
     return {
       enrollmentCodesCurrent: () => false, issueEnrollmentCode: disabled, checkEnrollmentCode: disabled,
-      enrollmentCodeStatus: disabled,
+      enrollmentCodeStatus: disabled, enrollmentCodeSummary: disabled,
     }
   }
 
@@ -217,8 +219,9 @@ function initializeEnrollmentCode({ db, enabled, members, reviewEnrollment, tran
     return { consumed: true }
   }
 
-  const enrollmentCodeStatus = createCodeStatus({
+  const readers = createCodeReaders({
     db, scope, transact, readReview, findProof, requireCurrentConfig, clockForward,
+    organizationId, plannedAssets, readEnrollmentReviews,
   })
-  return { enrollmentCodesCurrent, issueEnrollmentCode, checkEnrollmentCode, enrollmentCodeStatus }
+  return { enrollmentCodesCurrent, issueEnrollmentCode, checkEnrollmentCode, ...readers }
 }

@@ -1,5 +1,7 @@
 # 조직 관리 통합 환경 안내
 
+등록 코드 요약(PRD-151)은 개발용 관리자 전용 `GET /api/management/enrollment-code-summary?device=id&device=id`로 현재 페이지 승인 후보 1~20개의 본인 서명 증명에 연결된 코드 상태만 조회한다. `unavailable`은 본인 확인 근거 없음, `none`은 미발급을 구분한다. 코드 발급·사용·등록이나 원문 재표시는 하지 않는다.
+
 정책 대조(PRD-150)는 관리자 전용 `GET /api/management/clients?policyReport=terminal:different`처럼 `terminal`·`clipboard.text-image` 모듈에 `:same`(일치), `:different`(차이), `:unverified`(미확인)를 지정해 그룹 대조의 로컬·유효 정책 일치·차이·미확인을 조회한다. 기존 `:unknown`은 유효값 미확인, `:unverified`는 최신 이력까지 검증할 수 없는 경우다. 결과는 목록 조회 시점에 다시 확인한 값이며 설치 성공을 보증하지 않는다.
 
 정책 일치 집계(PRD-149)는 관리자 전용 `GET /api/management/group-health?site=ID&policy=1`로 단일 `group` 지정 또는 `breakdown=1` 조합에서 터미널·클립보드의 로컬 선택과 유효값이 일치·차이·미확인인 건수를 집계한다. 정상 외 상태이거나 비교 근거가 없으면 미확인으로 보며, 차이는 정책 위반이나 설치 성공 판정을 뜻하지 않는다.

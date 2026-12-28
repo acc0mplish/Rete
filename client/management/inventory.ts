@@ -24,6 +24,7 @@ import {
   STALE_ENROLLMENT_CODE, validEnrollmentCode,
 } from "./enrollmentCode.ts";
 import { validEnrollmentCodeStatus } from "./enrollmentCodeStatus.ts";
+import { validEnrollmentCodeSummary } from "./enrollmentCodeSummary.ts";
 import { validDetailReportControl, validReportControl } from "./reportControl.ts";
 import { validDetailReportRecovery } from "./reportRecovery.ts";
 import { validDetailFeatureHistory } from "./featureHistory.ts";
@@ -346,6 +347,23 @@ export const inventory: Inventory<LiveInventoryRequest> = {
     if (!result.ok) return result;
     signal?.throwIfAborted();
     if (!validEnrollmentCodeStatus(result.data, id)) return { ok: false, error: UNAVAILABLE };
+    return checkRevision({ ok: true, data: result.data }, scopeRevision);
+  },
+  async enrollmentCodeSummary(ids, { signal, scopeRevision }) {
+    signal?.throwIfAborted();
+    const invalidQuery = { ok: false, error: { status: 400, code: "invalid-query" } } as const;
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > 20) return invalidQuery;
+    const requestedIds = [...ids];
+    if (requestedIds.some(id => typeof id !== "string" || !DEVICE_ID.test(id)) ||
+        new Set(requestedIds).size !== requestedIds.length) return invalidQuery;
+    if (typeof scopeRevision !== "string" || !scopeRevision || scopeRevision.trim() !== scopeRevision) {
+      return { ok: false, error: FORBIDDEN };
+    }
+    const query = new URLSearchParams(requestedIds.map(id => ["device", id]));
+    const result = await get<unknown>("/enrollment-code-summary?" + query, signal, scopeRevision, true);
+    if (!result.ok) return result;
+    signal?.throwIfAborted();
+    if (!validEnrollmentCodeSummary(result.data, requestedIds)) return { ok: false, error: UNAVAILABLE };
     return checkRevision({ ok: true, data: result.data }, scopeRevision);
   },
   async issueEnrollmentCode(id, body, { signal, scopeRevision }): Promise<EnrollmentCodeResult> {

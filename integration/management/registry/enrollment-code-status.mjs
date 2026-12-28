@@ -98,7 +98,22 @@ function stateAt(saved, verified, now) {
   return digest === null ? 'inactive' : 'pending'
 }
 
-export function createCodeStatus({ db, scope, transact, readReview, findProof, requireCurrentConfig, clockForward }) {
+function verificationTime(verifiedAt, now) {
+  const verified = Date.parse(verifiedAt)
+  if (!Number.isFinite(verified) || iso(verified) !== verifiedAt || verified > now) fail(503, 'unavailable')
+  return verified
+}
+
+function matchesReview(saved, review) {
+  return saved.organization_id === review.organizationId && saved.site_id === review.siteId &&
+    saved.spki_sha256 === review.spkiSha256
+}
+
+export function createCodeReaders({
+  db, scope, transact, readReview, findProof, requireCurrentConfig, clockForward,
+  organizationId, plannedAssets, readEnrollmentReviews,
+}) {
+  const assets = new Map(plannedAssets.map(asset => [asset.id, asset]))
   const find = db.prepare(`
     SELECT * FROM enrollment_code WHERE id = ? AND actor_hash = ? AND revision = ? AND verified_at = ?
   `)
@@ -106,8 +121,13 @@ export function createCodeStatus({ db, scope, transact, readReview, findProof, r
     INSERT INTO enrollment_code_status_audit (organization_id, site_id, id, actor_hash, recorded_at)
     VALUES (?, ?, ?, ?, ?)
   `)
+  const totalChanges = db.prepare('SELECT total_changes() AS count')
+  const readAudit = db.prepare(`
+    SELECT organization_id, site_id, id, actor_hash, recorded_at
+    FROM enrollment_code_status_audit WHERE rowid = ?
+  `)
 
-  return (member, id) => transact(() => {
+  const enrollmentCodeStatus = (member, id) => transact(() => {
     requireCurrentConfig()
     const access = scope(member)
     if (!access.admin) fail(403, 'forbidden')
@@ -118,16 +138,14 @@ export function createCodeStatus({ db, scope, transact, readReview, findProof, r
     if (review?.state !== 'approved' || proof?.revision !== review.revision ||
         proof.verified_at === null) fail(404, 'not-found')
 
-    const { organizationId, siteId, revision, spkiSha256 } = review
+    const { organizationId, siteId, revision } = review
     const verifiedAt = proof.verified_at
     const saved = find.get(id, actor, revision, verifiedAt)
-    if (saved && (saved.detached !== 0 || saved.organization_id !== organizationId ||
-        saved.site_id !== siteId || saved.spki_sha256 !== spkiSha256)) fail(404, 'not-found')
+    if (saved && (saved.detached !== 0 || !matchesReview(saved, review))) fail(404, 'not-found')
 
     const now = Date.now()
-    const verified = Date.parse(verifiedAt)
-    if (!Number.isFinite(verified) || iso(verified) !== verifiedAt || verified > now ||
-        !clockForward(now)) fail(503, 'unavailable')
+    const verified = verificationTime(verifiedAt, now)
+    if (!clockForward(now)) fail(503, 'unavailable')
     const state = stateAt(saved, verified, now)
     const asOf = iso(now)
     if (audit.run(organizationId, siteId, id, actor, asOf).changes !== 1) fail(503, 'unavailable')
@@ -138,4 +156,81 @@ export function createCodeStatus({ db, scope, transact, readReview, findProof, r
       consumedAt: saved?.consumed_at == null ? null : iso(saved.consumed_at),
     }
   })
+
+  function approvedReviews(access, ids) {
+    const candidates = ids.map(id => {
+      const asset = assets.get(id)
+      if (!asset || !access.allowed.has(asset.site)) fail(404, 'not-found')
+      return asset
+    })
+    let current
+    try {
+      current = readEnrollmentReviews(candidates)
+    } catch (error) {
+      if (error.status === 409 && error.code === 'stale-enrollment-review') fail(404, 'not-found')
+      throw error
+    }
+    return candidates.map(({ id, site }) => {
+      if (current.get(id)?.state !== 'approved') fail(404, 'not-found')
+      const review = readReview(access, id)
+      if (review?.state !== 'approved' || review.organizationId !== organizationId ||
+          review.siteId !== site) fail(404, 'not-found')
+      return review
+    })
+  }
+
+  function summaryState(review, actor, now) {
+    const { id, revision } = review
+    const proof = findProof.get(id, actor)
+    if (proof?.revision !== revision || proof.verified_at === null) return 'unavailable'
+    const verified = verificationTime(proof.verified_at, now)
+    const saved = find.get(id, actor, revision, proof.verified_at)
+    if (saved?.detached === 1) return 'unavailable'
+    if (saved && saved.detached !== 0) fail(503, 'unavailable')
+    if (saved && !matchesReview(saved, review)) fail(404, 'not-found')
+    return stateAt(saved, verified, now)
+  }
+
+  function auditSummary(items, actor, asOf) {
+    const before = totalChanges.get().count
+    const rowids = items.map(({ id, siteId }) => {
+      const result = audit.run(organizationId, siteId, id, actor, asOf)
+      if (result.changes !== 1) fail(503, 'unavailable')
+      return result.lastInsertRowid
+    })
+    if (totalChanges.get().count - before !== items.length ||
+        new Set(rowids).size !== items.length) fail(503, 'unavailable')
+    for (const [index, { id, siteId }] of items.entries()) {
+      const saved = readAudit.get(rowids[index])
+      if (saved?.organization_id !== organizationId || saved.site_id !== siteId ||
+          saved.id !== id || saved.actor_hash !== actor || saved.recorded_at !== asOf) fail(503, 'unavailable')
+    }
+  }
+
+  function enrollmentCodeSummary(member, ids) {
+    try {
+      return transact(() => {
+        requireCurrentConfig()
+        const access = scope(member)
+        if (!access.admin) fail(403, 'forbidden')
+        if (!Array.isArray(ids) || ids.length < 1 || ids.length > 20 ||
+            ![...ids].every(isDeviceId) || new Set(ids).size !== ids.length) fail(400, 'invalid-enrollment-code')
+        const reviews = approvedReviews(access, ids)
+        const now = Date.now()
+        if (!clockForward(now)) fail(503, 'unavailable')
+        const asOf = iso(now)
+        const actor = actorHash(access.configured)
+        const items = reviews.map(review => ({
+          id: review.id, siteId: review.siteId, state: summaryState(review, actor, now),
+        }))
+        auditSummary(items, actor, asOf)
+        return { scopeRevision: access.revision, organizationId, asOf, items }
+      })
+    } catch (error) {
+      if (error.code?.startsWith('ERR_SQLITE') || error.code === 'ERR_OUT_OF_RANGE') fail(503, 'unavailable')
+      throw error
+    }
+  }
+
+  return { enrollmentCodeStatus, enrollmentCodeSummary }
 }

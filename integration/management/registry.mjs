@@ -268,10 +268,13 @@ export function createRegistry(config) {
     `)
     const readEnrollmentAudit = createEnrollmentAudit(db, organization.id)
     const reviewEnrollment = createEnrollmentReview(db, organization.id, enrollmentBindings, plannedAssets)
+    const readEnrollmentReviews = createEnrollmentReviewReader(db, organization.id, enrollmentBindings,
+      enrollmentCandidates)
     const enrollmentProof = createEnrollmentProof(db, reviewEnrollment, transact, scope)
     const enrollmentCodesEnabled = config.developmentEnrollmentCodes === true
     const enrollmentCodes = createEnrollmentCode({
       db, enabled: enrollmentCodesEnabled, members, reviewEnrollment, scope, transact,
+      organizationId: organization.id, plannedAssets, readEnrollmentReviews,
     })
     const reviews = createReviews(db, reportState)
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
@@ -387,8 +390,6 @@ export function createRegistry(config) {
         SELECT sequence FROM enrollment_event WHERE id = target.value ORDER BY sequence DESC LIMIT 1
       )
     `)
-    const readEnrollmentReviews = createEnrollmentReviewReader(db, organization.id, enrollmentBindings,
-      enrollmentCandidates)
     const readOnboarding = createOnboardingReader(plannedAssets, outages, devices, allowed =>
       unreported.all().filter(saved => inScope(saved, allowed)), ids =>
       new Map(latestEnrollmentEvents.all(JSON.stringify(ids)).map(event => [event.id, event])),
@@ -478,7 +479,9 @@ export function createRegistry(config) {
           ...(admin && enrollmentBindings.size > 0 ? {
             enrollmentReviewSupported: true, enrollmentProofSupported: true, onboardingReviewSupported: true,
           } : {}),
-          ...(admin && enrollmentCodesEnabled && enrollmentBindings.size > 0 ? { enrollmentCodeSupported: true } : {}),
+          ...(admin && enrollmentCodesEnabled && enrollmentBindings.size > 0 ? {
+            enrollmentCodeSupported: true, enrollmentCodeSummarySupported: true,
+          } : {}),
           scope: {
             sites: [...allowed].map(id => ({ ...sites.get(id) })),
             groups: [...new Map(scoped.flatMap(row =>

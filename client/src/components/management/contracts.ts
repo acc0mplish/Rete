@@ -113,6 +113,7 @@ export interface ManagementSession {
   readonly onboardingReviewSupported?: true;
   readonly enrollmentProofSupported?: true;
   readonly enrollmentCodeSupported?: true;
+  readonly enrollmentCodeSummarySupported?: true;
   readonly enrollmentAuditSupported?: true;
   readonly enrollmentExceptionSupported?: true;
   readonly enrollmentExceptionHistorySupported?: true;
@@ -472,6 +473,17 @@ export interface EnrollmentCodeStatus extends EnrollmentCodeRequest {
   readonly issuedAt: string | null;
   readonly expiresAt: string | null;
   readonly consumedAt: string | null;
+}
+
+export interface EnrollmentCodeSummary {
+  readonly scopeRevision: ScopeRevision;
+  readonly organizationId: string;
+  readonly asOf: string;
+  readonly items: readonly {
+    readonly id: DeviceId;
+    readonly siteId: string;
+    readonly state: EnrollmentCodeStatus["state"] | "unavailable";
+  }[];
 }
 
 export interface EnrollmentCode extends EnrollmentCodeRequest {
@@ -1569,6 +1581,8 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<EnrollmentCodeResult>;
   enrollmentCodeStatus?(id: DeviceId,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<EnrollmentCodeStatus>>;
+  enrollmentCodeSummary?(ids: readonly DeviceId[],
+    request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<EnrollmentCodeSummary>>;
   listEnrollmentAudit?(query: EnrollmentAuditQuery,
     request: LiveInventoryRequest & { readonly scopeRevision: ScopeRevision }): Promise<InventoryResult<EnrollmentAuditPage>>;
   enrollmentException?(id: DeviceId, body: EnrollmentExceptionCommand | null,

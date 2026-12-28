@@ -5,10 +5,17 @@ import { hasServiceBearer } from './service-readers.mjs';
 
 const ISSUE_PREFIX = '/api/management/enrollment-codes/';
 const STATUS_PREFIX = '/api/management/enrollment-code-status/';
+const SUMMARY_PATH = '/api/management/enrollment-code-summary';
 const CHECK_PATH = '/api/development/v1/enrollment-code-check';
 const INVALID = 'invalid-enrollment-code';
 const WINDOW_MS = 60_000;
 const ATTEMPT_LIMIT = 5;
+const SUMMARY_LIMIT = 20;
+
+function hasBodyFraming(req) {
+  const { 'content-length': length, 'transfer-encoding': encoding } = req.headersDistinct;
+  return encoding || (length && (length.length !== 1 || length[0] !== '0'));
+}
 
 export function createEnrollmentCodeLimiter(path, now = Date.now) {
   const db = new DatabaseSync(path);
@@ -98,8 +105,7 @@ export function enrollmentCodeRoutes(registry, origin, limiter, authorize) {
     if (!validId(id) || req.url.split('?', 1)[0] !== path) return rejectRequest(res, 404, 'not-found');
     if (hasServiceBearer(req)) return rejectRequest(res, 401, 'unauthenticated');
     const member = authorize(req);
-    const { 'content-length': length, 'transfer-encoding': encoding } = req.headersDistinct;
-    if (req.url !== path || encoding || (length && (length.length !== 1 || length[0] !== '0'))) {
+    if (req.url !== path || hasBodyFraming(req)) {
       return rejectRequest(res, 400, INVALID);
     }
     try {
@@ -110,13 +116,37 @@ export function enrollmentCodeRoutes(registry, origin, limiter, authorize) {
     }
   }
 
+  function summary(req, res) {
+    if (hasServiceBearer(req)) return rejectRequest(res, 401, 'unauthenticated');
+    const member = authorize(req);
+    if (hasBodyFraming(req)) return rejectRequest(res, 400, INVALID);
+    const ids = new Set();
+    for (const [key, id] of new URLSearchParams(req.url.slice(SUMMARY_PATH.length))) {
+      if (key !== 'device' || !validId(id) || ids.has(id) || ids.size === SUMMARY_LIMIT) {
+        return rejectRequest(res, 400, INVALID);
+      }
+      ids.add(id);
+    }
+    if (!ids.size) return rejectRequest(res, 400, INVALID);
+    try {
+      return json(res, 200, registry.enrollmentCodeSummary(member, [...ids]));
+    } catch (error) {
+      if (error?.status === 401) throw new RequestError(401, 'unauthenticated');
+      if (error?.status === 403) throw new RequestError(403, 'forbidden');
+      if (error?.status === 404) throw new RequestError(404, 'not-found');
+      throw new RequestError(503, 'unavailable');
+    }
+  }
+
   return path => {
     const statusRead = path === STATUS_PREFIX.slice(0, -1) || path.startsWith(STATUS_PREFIX);
+    const summaryRead = path === SUMMARY_PATH;
     const installation = path === CHECK_PATH;
-    if (!statusRead && !installation && !path.startsWith(ISSUE_PREFIX)) return null;
+    if (!statusRead && !summaryRead && !installation && !path.startsWith(ISSUE_PREFIX)) return null;
     return (req, res) => {
-      const method = statusRead ? 'GET' : 'POST';
+      const method = statusRead || summaryRead ? 'GET' : 'POST';
       if (!limiter || req.method !== method || !isCurrent()) return rejectRequest(res, 404, 'not-found');
+      if (summaryRead) return summary(req, res);
       if (statusRead) return status(req, res, path);
       return installation ? check(req, res) : issue(req, res);
     };

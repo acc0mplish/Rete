@@ -267,3 +267,90 @@ test('status GET admits current admin session only and rejects query or framed b
   assert.deepEqual(response.body, receipt);
   assert.deepEqual(calls, [[admin, 'asset']]);
 });
+
+const summaryPath = '/api/management/enrollment-code-summary';
+
+test('summary matches only its exact path and requires current development GET', async () => {
+  const authorize = () => assert.fail('Unexpected authorization');
+  const registry = { enrollmentCodesCurrent };
+  const limiter = { take: () => assert.fail('Unexpected charge') };
+  const enabled = enrollmentCodeRoutes(registry, origin, limiter, authorize);
+  assert.equal(enabled(summaryPath + '/'), null);
+  assert.equal(enabled(summaryPath.replace('summary', '%73ummary')), null);
+  const disabled = enrollmentCodeRoutes(registry, origin, undefined, authorize);
+  const stale = enrollmentCodeRoutes({ enrollmentCodesCurrent: () => false }, origin, limiter, authorize);
+  for (const [routes, method] of [[disabled, 'GET'], [stale, 'GET'], [enabled, 'POST'], [enabled, 'HEAD']]) {
+    const response = await exchange(routes, summaryPath + '?device=asset', { method });
+    expect(response, 404, 'not-found');
+    assert.equal(response.read(), false);
+  }
+});
+
+test('summary authorizes current administrators and validates ordered IDs and body framing', async () => {
+  const admin = { id: 'admin' };
+  const fields = { cookie: 'admin', 'x-rete-scope-revision': revision };
+  const calls = [];
+  const registry = {
+    enrollmentCodesCurrent,
+    enrollmentCodeSummary(member, ids) {
+      calls.push([member, ids]);
+      return {
+        scopeRevision: revision, organizationId: 'org', asOf: '2026-01-01T00:00:00.000Z',
+        items: ids.map(id => ({ id, siteId: 'site', state: 'unavailable' })),
+      };
+    },
+  };
+  const routes = enrollmentCodeRoutes(registry, origin, { take: () => assert.fail('Unexpected charge') }, req => {
+    if (!req.headers.cookie) throw new RequestError(401, 'unauthenticated');
+    if (req.headers.cookie !== 'admin' || req.headers['x-rete-scope-revision'] !== revision) {
+      throw new RequestError(403, 'forbidden');
+    }
+    return admin;
+  });
+  const ids = Array.from({ length: 20 }, (_, index) => `asset-${20 - index}`);
+  const query = '?' + ids.map(id => `device=${id}`).join('&');
+  for (const [suffix, requestFields, status, code] of [
+    ['?device=asset', {}, 401, 'unauthenticated'],
+    ['?device=asset', { ...fields, authorization: `Bearer ${revision}` }, 401, 'unauthenticated'],
+    ['?device=asset', { ...fields, cookie: 'viewer' }, 403, 'forbidden'],
+    ['?device=asset', { ...fields, 'x-rete-scope-revision': 'stale' }, 403, 'forbidden'],
+    ...['', '?', '?device=', '?device=a&device=%61', '?device=a&site=site', '?device=a%2Fb',
+      '?device=a%0A', `?device=${'a'.repeat(65)}`, query + '&device=extra'].map(suffix =>
+      [suffix, fields, 400, 'invalid-enrollment-code']),
+    ['?device=asset', { ...fields, 'content-length': '2' }, 400, 'invalid-enrollment-code'],
+    ['?device=asset', { ...fields, 'transfer-encoding': 'chunked' }, 400, 'invalid-enrollment-code'],
+  ]) {
+    const response = await exchange(routes, summaryPath + suffix, { method: 'GET', fields: requestFields });
+    expect(response, status, code);
+    assert.equal(response.read(), false);
+  }
+  assert.deepEqual(calls, []);
+  const response = await exchange(routes, summaryPath + query, {
+    method: 'GET', fields: { ...fields, 'content-length': '0' },
+  });
+  expect(response, 200);
+  assert.equal(response.read(), false);
+  assert.deepEqual(calls, [[admin, ids]]);
+  assert.deepEqual(response.body, {
+    scopeRevision: revision, organizationId: 'org', asOf: '2026-01-01T00:00:00.000Z',
+    items: ids.map(id => ({ id, siteId: 'site', state: 'unavailable' })),
+  });
+});
+
+test('summary preserves registry access failures and masks internal errors', async () => {
+  for (const [error, status, code] of [
+    [new RequestError(401, 'private-detail'), 401, 'unauthenticated'],
+    [new RequestError(403, 'private-detail'), 403, 'forbidden'],
+    [new RequestError(404, 'private-detail'), 404, 'not-found'],
+    [new RequestError(503, 'private-detail'), 503, 'unavailable'],
+    [new Error('private-detail'), 503, 'unavailable'],
+  ]) {
+    const routes = enrollmentCodeRoutes({
+      enrollmentCodesCurrent,
+      enrollmentCodeSummary() { throw error; },
+    }, origin, {}, () => ({ id: 'admin' }));
+    const response = await exchange(routes, summaryPath + '?device=asset', { method: 'GET' });
+    expect(response, status, code);
+    assert.deepEqual(response.body, { code });
+  }
+});
