@@ -80,6 +80,7 @@ function render(data: DeviceRecord = device, refreshing = false): string {
 }
 
 const comparisonMarker = /data-testid="policy-features"/;
+const transitionMarker = /data-testid="policy-features-(?:change|transition)"/;
 
 function visibleText(html: string): string {
   return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
@@ -107,6 +108,9 @@ test("DeviceDetail renders a collapsed policy and feature comparison alongside e
   assert.match(previousTerminal.text, /\b40\b.*터미널.*미확인.*거부.*\b20\b.*근거 부족/);
   assert.match(previousClipboard.text, /\b40\b.*클립보드.*사용 가능.*미확인.*미확인.*근거 부족/);
   assert.doesNotMatch(previousClipboard.text, /허용|\b34\b/);
+  for (const row of rows) {
+    assert.match(row.html, /<dd\b[^>]*data-testid="policy-features-transition"[^>]*>비교 불가<\/dd>/);
+  }
   const kst = new Intl.DateTimeFormat("ko-KR", {
     dateStyle: "medium", timeStyle: "medium", timeZone: "Asia/Seoul",
   });
@@ -155,6 +159,53 @@ test("DeviceDetail exposes feature status filters and keeps all report states vi
   assert.match(visibleText(body), /권한 필요 보고만으로는.*OS 권한 변경.*정책 거부 여부를 판단할 수 없습니다/);
 });
 
+test("DeviceDetail renders transition choices and compares consecutive reports for each module", () => {
+  const intermediate: RecentReport = { ...previous, sequence: 41 };
+  const html = render({
+    ...device,
+    recentReports: [latest, intermediate, previous],
+    policyHistory: [
+      device.policyHistory![0],
+      { sequence: 41, observation: {
+        terminal: { ...terminal, effective: "allow" },
+        "clipboard.text-image": { ...clipboard, version: 33 },
+      } },
+      device.policyHistory![1],
+    ],
+    featureHistory: [
+      device.featureHistory![0],
+      { sequence: 41, modules: { terminal: "policy-blocked", "clipboard.text-image": "policy-blocked" } },
+      device.featureHistory![1],
+    ],
+  });
+  const filter = html.match(/<select\b[^>]*data-testid="policy-features-change"[^>]*>(.*?)<\/select>/s);
+  assert.ok(filter);
+  const options = [...filter[1].matchAll(/<option\b[^>]*value="([^"]+)"[^>]*>(.*?)<\/option>/gs)]
+    .map(([, value, label]) => [value, visibleText(label)]);
+  assert.equal(options.length, 6);
+  assert.deepEqual(Object.fromEntries(options), {
+    all: "전체",
+    both: "기능·유효 설정 모두 변경",
+    feature: "기능 상태만 변경",
+    policy: "유효 설정만 변경",
+    same: "변화 없음",
+    unknown: "비교 불가",
+  });
+  assert.match(filter[1], /<option\b[^>]*value="all"[^>]*\bselected(?:=""|(?=\s|>))/);
+  const rows = [...html.matchAll(/<li\b[^>]*data-testid="policy-features-row"[^>]*>(.*?)<\/li>/gs)]
+    .map(([, row]) => {
+      const transition = row.match(/<dt>직전 순번 대비<\/dt>\s*<dd\b[^>]*data-testid="policy-features-transition"[^>]*>(.*?)<\/dd>/s);
+      assert.ok(transition);
+      return visibleText(transition[1]);
+    });
+  assert.deepEqual(rows, [
+    "기능·유효 설정 모두 변경", "변화 없음",
+    "비교 불가", "비교 불가",
+    "비교 불가", "비교 불가",
+  ]);
+  assert.match(visibleText(html), /전체 6건 중 6건 일치/);
+});
+
 test("DeviceDetail hides the comparison when role-scoped evidence is absent", () => {
   const cases = [
     { policyEvidence: undefined, policyHistory: undefined, featureHistory: undefined },
@@ -167,6 +218,7 @@ test("DeviceDetail hides the comparison when role-scoped evidence is absent", ()
   for (const overrides of cases) {
     const html = render({ ...device, ...overrides });
     assert.doesNotMatch(html, comparisonMarker, Object.keys(overrides).join(", "));
+    assert.doesNotMatch(html, transitionMarker);
     assert.match(html, /data-testid="reported-features"/);
   }
 });
