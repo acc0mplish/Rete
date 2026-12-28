@@ -6,8 +6,9 @@ import type {
   LiveInventoryRequest, ManagementSession, OnboardingPage, PolicyPreviewResult, ReceiptPage, ReportControlResult,
   ReportWatchAuditPage, ReportWatchCommand, ReportWatchResult, RetiredPage, ScopeRevision, SiteReview, SiteReviewResult,
 } from "../src/components/management/contracts.ts";
-import { ASSIGNMENT_UNAVAILABLE, CERTIFICATE_STATE_UNAVAILABLE, DESKTOP_CHANGE_UNAVAILABLE, POLICY_UNAVAILABLE, PREFLIGHT_CHANGE_UNAVAILABLE, VERSION_SOURCE_UNAVAILABLE,
-  matchesAssignmentPage, matchesCertificateStatePage, matchesDesktopChangePage, matchesPolicyPage, matchesPreflightChangePage, matchesVersionSourcePage } from "../src/components/management/contracts.ts";
+import { ASSIGNMENT_UNAVAILABLE, VERSION_SOURCE_UNAVAILABLE,
+  matchesAssignmentPage, matchesVersionSourcePage } from "../src/components/management/contracts.ts";
+import { validatePolicyPage } from "../src/components/management/querySelection.ts";
 import { enrollmentReviewError, validEnrollmentReview, validEnrollmentReviewCommand } from "./enrollmentReview.ts";
 import { enrollmentProofCommand, enrollmentProofError, validEnrollmentProof } from "./enrollmentProof.ts";
 import { enrollmentAuditPath, validEnrollmentAuditPage } from "./enrollmentAudit.ts";
@@ -927,12 +928,9 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       const value = query[key];
       if (value !== null && value !== undefined) params.set(key, value);
     }
-    const result = checkRevision(await get<FeaturePage>("/clients?" + params, signal, scopeRevision), scopeRevision);
-    if (result.ok && !matchesVersionSourcePage(query, result.data)) return VERSION_SOURCE_UNAVAILABLE;
-    if (result.ok && !matchesPreflightChangePage(query, result.data)) return PREFLIGHT_CHANGE_UNAVAILABLE;
-    if (result.ok && !matchesCertificateStatePage(query, result.data)) return CERTIFICATE_STATE_UNAVAILABLE;
-    if (result.ok && !matchesDesktopChangePage(query, result.data)) return DESKTOP_CHANGE_UNAVAILABLE;
-    if (result.ok && !matchesPolicyPage(query, result.data)) return POLICY_UNAVAILABLE;
+    const response = checkRevision(await get<FeaturePage>("/clients?" + params, signal, scopeRevision), scopeRevision);
+    if (response.ok && !matchesVersionSourcePage(query, response.data)) return VERSION_SOURCE_UNAVAILABLE;
+    const result = validatePolicyPage(query, response);
     if (result.ok && !matchesAssignmentPage(query, result.data)) return ASSIGNMENT_UNAVAILABLE;
     return result.ok && (!validReportModePage(result.data, query) ||
       (query.feature != null && !validFeaturePage(result.data, query)))

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ASSIGNMENT_UNAVAILABLE, DEFAULT_PAGE_SIZE, VERSION_SOURCE_UNAVAILABLE,
-  clientQuery, matchesAssignmentPage, matchesVersionSourcePage } from "./contracts.ts";
+  clientQuery, isPolicyComparison, matchesAssignmentPage, matchesVersionSourcePage } from "./contracts.ts";
 import type {
   Assignment, AssignmentReceipt, AssignmentResult, ClientFilters, ClientPage, DeviceId, DeviceRecord, DeviceRow,
   GroupBrowseFilter, Inventory, InventoryError, InventoryResult,
@@ -93,9 +93,18 @@ function isUnassignedBrowse(browse: ClientBrowse | null): boolean {
   return browse?.filter !== undefined && "assignmentGap" in browse.filter;
 }
 
+function isPolicyBrowse(filter: GroupBrowseFilter | undefined): boolean {
+  return filter !== undefined && "policyReport" in filter && isPolicyComparison(filter.policyReport);
+}
+
+export function hasProtectedClientBrowseEntry(): boolean {
+  const state = typeof window === "undefined" ? undefined : window.history?.state;
+  return state?.unassignedBrowse === true || state?.policyBrowse === true;
+}
+
 function useRoute() {
   const [navigation, setNavigation] = useState<Navigation>(() => ({
-    route: window.history?.state?.unassignedBrowse === true ? ORGANIZATION : readRoute(),
+    route: hasProtectedClientBrowseEntry() ? ORGANIZATION : readRoute(),
     browse: null,
   }));
   useLayoutEffect(() => {
@@ -103,13 +112,16 @@ function useRoute() {
       const route = readRoute();
       const openedFromList = history.state?.openedFromList === true;
       const unassignedEntry = history.state?.unassignedBrowse === true;
+      const policyEntry = history.state?.policyBrowse === true;
+      const matchesEntry = (browse: ClientBrowse | null) =>
+        unassignedEntry === isUnassignedBrowse(browse) && policyEntry === isPolicyBrowse(browse?.filter);
       setNavigation(previous => {
-        if (route === previous.route && unassignedEntry === isUnassignedBrowse(previous.browse)) return previous;
+        if (route === previous.route && matchesEntry(previous.browse)) return previous;
         // Keep the current list while moving between it and its detail.
         const returning = route === CLIENTS && previous.route.startsWith(CLIENTS + "/");
         const reopening = previous.route === CLIENTS && route.startsWith(CLIENTS + "/") && openedFromList;
-        const browse = returning || reopening ? previous.browse : null;
-        return unassignedEntry && !isUnassignedBrowse(browse)
+        const browse = (returning || reopening) && matchesEntry(previous.browse) ? previous.browse : null;
+        return (unassignedEntry || policyEntry) && !browse
           ? { route: ORGANIZATION, browse: null } : { route, browse };
       });
     };
@@ -125,7 +137,7 @@ function useRoute() {
     };
   }, []);
   useLayoutEffect(() => {
-    if (navigation.route === ORGANIZATION && history.state?.unassignedBrowse === true) {
+    if (navigation.route === ORGANIZATION && hasProtectedClientBrowseEntry()) {
       history.replaceState(null, "", ORGANIZATION);
     }
   }, [navigation]);
@@ -133,8 +145,9 @@ function useRoute() {
     if (replace) history.replaceState(null, "", hash);
     else if (window.location.hash !== hash) {
       const unassignedBrowse = origin ? history.state?.unassignedBrowse === true : isUnassignedBrowse(browse ?? null);
-      history.pushState({ openedFromList: !!origin, origin, unassignedBrowse }, "", hash);
-    } else if (!origin && history.state?.unassignedBrowse === true) {
+      const policyBrowse = origin ? history.state?.policyBrowse === true : isPolicyBrowse(browse?.filter);
+      history.pushState({ openedFromList: !!origin, origin, unassignedBrowse, policyBrowse }, "", hash);
+    } else if (!origin && hasProtectedClientBrowseEntry()) {
       history.replaceState(null, "", hash);
     }
     setNavigation(previous => ({ route: hash, browse: origin ? previous.browse : browse ?? null }));
@@ -207,6 +220,7 @@ function ConsoleSession({
     account: ManagementSession;
     sessionKey: string;
     canBrowseUnassigned: boolean;
+    canBrowsePolicy: boolean;
   } | null>(null);
   const refresh = useCallback(() => {
     setMyLoginsRefresh(version => version + 1);
@@ -249,16 +263,18 @@ function ConsoleSession({
   const session = liveSession ?? previewSession;
   const error = (previousIdentity.current === identity ? accessError : null) ?? (session.kind === "error" ? session.error : null);
   const unassignedBrowse = isUnassignedBrowse(browse);
+  const policyBrowse = isPolicyBrowse(browse?.filter);
+  const protectedBrowse = unassignedBrowse || policyBrowse;
   useLayoutEffect(() => {
     if (blocked) return;
     if (error?.status === 401 && route !== LOGIN) {
-      intendedRoute.current = unassignedBrowse ? ORGANIZATION : route;
+      intendedRoute.current = protectedBrowse ? ORGANIZATION : route;
       go(LOGIN, true);
     } else if (!error && session.kind === "ready" && route === LOGIN) {
       go(intendedRoute.current ?? CLIENTS, true);
       intendedRoute.current = null;
     }
-  }, [blocked, error, session.kind, route, go, unassignedBrowse]);
+  }, [blocked, error, session.kind, route, go, protectedBrowse]);
   const loginState: LoginState = blocked ?? (error?.status === 401 ? { kind: "signed-out" }
     : error?.code === "no-membership" ? { kind: "no-membership" }
     : error?.status === 403 ? { kind: "forbidden" }
@@ -269,6 +285,8 @@ function ConsoleSession({
   const canCompareGroups = canAssign && !!liveSession;
   const canBrowseUnassigned = canCompareGroups && account?.permissions.clients === true &&
     typeof inventory.assign === "function" && typeof inventory.listClients === "function";
+  const canBrowsePolicy = canCompareGroups && account?.permissions.clients === true &&
+    typeof inventory.previewPolicy === "function" && typeof inventory.listClients === "function";
   const sessionKey = account
     ? JSON.stringify([identity, account.organization.id, account.principal.id, account.principal.role,
       account.scopeRevision, account.permissions.clients, account.permissions.organization])
@@ -281,11 +299,12 @@ function ConsoleSession({
   }, [myLoginsSession]);
   const browseValid = !browse || !!account && browse.sessionKey === sessionKey &&
     canBrowseSite(account, browse.site, browse.group) &&
-    (!unassignedBrowse || canBrowseUnassigned && browse.group === null);
+    (!unassignedBrowse || canBrowseUnassigned && browse.group === null) &&
+    (!policyBrowse || canBrowsePolicy);
   useLayoutEffect(() => {
     if (blocked || !browse || browseValid || error?.status === 401) return;
-    go(error && !unassignedBrowse ? route : ORGANIZATION, true);
-  }, [blocked, browse, browseValid, error, go, route, unassignedBrowse]);
+    go(error && !protectedBrowse ? route : ORGANIZATION, true);
+  }, [blocked, browse, browseValid, error, go, route, protectedBrowse]);
 
   const previousScope = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -305,9 +324,9 @@ function ConsoleSession({
   const browseSession = useMemo(() => (
     account && sessionKey !== null && !blocking &&
       account.permissions.organization && account.permissions.clients
-      ? { account, sessionKey, canBrowseUnassigned }
+      ? { account, sessionKey, canBrowseUnassigned, canBrowsePolicy }
       : null
-  ), [account, sessionKey, blocking, refreshVersion, inventory, canBrowseUnassigned]);
+  ), [account, sessionKey, blocking, refreshVersion, inventory, canBrowseUnassigned, canBrowsePolicy]);
   useLayoutEffect(() => {
     currentBrowse.current = checking ? null : browseSession;
     return () => { currentBrowse.current = null; };
@@ -317,6 +336,7 @@ function ConsoleSession({
       const current = currentBrowse.current;
       if (current === browseSession && window.location.hash === ORGANIZATION &&
           canBrowseSite(current.account, site, group) &&
+          (!isPolicyBrowse(filter) || current.canBrowsePolicy) &&
           (!(filter && "assignmentGap" in filter) || current.canBrowseUnassigned && group === null)) {
         go(CLIENTS, false, undefined, { site, group, sessionKey: current.sessionKey, filter });
       }
@@ -459,6 +479,7 @@ function ConsoleSession({
                   <GroupHealth key={JSON.stringify(["GroupHealth", sessionKey, refreshVersion])}
                     inventory={inventory} session={account} onAccessError={onSelectionAccessError}
                     onBrowseClients={onBrowseClients} canBrowseUnassigned={canBrowseUnassigned}
+                    canBrowsePolicy={canBrowsePolicy}
                     canCompareGroups={canCompareGroups} />
                 )}
                 receiptHistory={mountAdminPanels && inventory.listReceipts && inventory.getReceipt && <ReceiptHistory
@@ -539,10 +560,12 @@ function ClientWorkspace({
     const filter = browse.filter;
     if (!filter) return scoped;
     if ("feature" in filter) return { ...scoped, feature: filter.feature, featureStatus: filter.featureStatus };
+    if ("policyReport" in filter) return { ...scoped, policyReport: filter.policyReport, assignmentGap: filter.assignmentGap };
     if ("assignmentGap" in filter) return { ...scoped, assignmentGap: filter.assignmentGap };
     return { ...scoped, status: filter.status };
   });
   const policyAvailable = canAssign && !!inventory.previewPolicy;
+  const policyComparison = isPolicyComparison(filters.policyReport);
   const policyBlocked = policyFilterBlocked(filters, policyAvailable);
   const assignmentGapAvailable = canAssign && !!inventory.assign;
   const assignmentGapBlocked = !assignmentGapAvailable && filters.assignmentGap != null;
@@ -668,7 +691,7 @@ function ClientWorkspace({
 
   useLayoutEffect(() => {
     if (mismatch) {
-      if (filters.assignmentGap != null || filters.versionSource != null ||
+      if (policyComparison || filters.assignmentGap != null || filters.versionSource != null ||
         filters.desktopChange != null || filters.preflightChange != null || filters.certificateState != null) clear();
       onAccessError(FORBIDDEN);
       return;
@@ -706,7 +729,7 @@ function ClientWorkspace({
     } else if (clearOnError) {
       clear();
     }
-  }, [mismatch, pageResult, detail, cursor, filters, onAccessError, cancel, clear, resetVersionFilter]);
+  }, [mismatch, pageResult, detail, cursor, filters, policyComparison, onAccessError, cancel, clear, resetVersionFilter]);
 
   const registerHeading = useCallback((element: HTMLElement | null) => { heading.current = element; }, []);
   useLayoutEffect(() => {
@@ -850,7 +873,7 @@ function ClientWorkspace({
     !!inventory.startWatchBatch && !!inventory.getWatchBatch;
   const selectionAvailable = assignmentGapAvailable || policyAvailable || preflightAvailable || batchWatchAvailable;
   const total = page.kind === "ready" ? page.data.total : 0;
-  const canToggleSelection = (filters.certificateState == null && filters.preflightChange == null) ||
+  const canToggleSelection = (!policyComparison && filters.certificateState == null && filters.preflightChange == null) ||
     (policyAvailable && !checkingTargets);
   const selection = {
     ids: selectedIds,

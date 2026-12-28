@@ -1,5 +1,7 @@
 # 조직 관리 통합 환경 안내
 
+정책 대조(PRD-150)는 관리자 전용 `GET /api/management/clients?policyReport=terminal:different`처럼 `terminal`·`clipboard.text-image` 모듈에 `:same`(일치), `:different`(차이), `:unverified`(미확인)를 지정해 그룹 대조의 로컬·유효 정책 일치·차이·미확인을 조회한다. 기존 `:unknown`은 유효값 미확인, `:unverified`는 최신 이력까지 검증할 수 없는 경우다. 결과는 목록 조회 시점에 다시 확인한 값이며 설치 성공을 보증하지 않는다.
+
 정책 일치 집계(PRD-149)는 관리자 전용 `GET /api/management/group-health?site=ID&policy=1`로 단일 `group` 지정 또는 `breakdown=1` 조합에서 터미널·클립보드의 로컬 선택과 유효값이 일치·차이·미확인인 건수를 집계한다. 정상 외 상태이거나 비교 근거가 없으면 미확인으로 보며, 차이는 정책 위반이나 설치 성공 판정을 뜻하지 않는다.
 
 그룹 보고 상태(PRD-148)는 관리자 전용 `GET /api/management/group-health?site=ID&breakdown=1`로 단일 사업장의 그룹 보고 상태와 정상 보고 버전 목표 집계를 조회한다. `group` 필터와 함께 쓸 수 없으며 미분류는 별도로 집계한다. 정상 보고는 접속이나 설치 성공을 보장하지 않는다.

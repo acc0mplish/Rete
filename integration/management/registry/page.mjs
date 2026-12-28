@@ -1,6 +1,9 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { reportState } from './bulk-preflight.mjs'
 import { featureStatuses, validFeatureQuery } from './features.mjs'
-import { isPolicyChangeCondition, validPolicyReport } from './policy-filter.mjs'
+import { reportKey } from './group-health.mjs'
+import { policyComparison } from './group-policy.mjs'
+import { isPolicyChangeCondition, isPolicyComparisonCondition, validPolicyReport } from './policy-filter.mjs'
 import { collectSiteDiagnostics } from './site-diagnostics.mjs'
 import { fail, isDeviceId } from './validation.mjs'
 import { versionStates } from './versions.mjs'
@@ -135,7 +138,7 @@ function matchesSearch(q, values) {
 
 export function createPageReader(rows, plannedAssets, outages, hasVersionTargets, readFeatureStatuses,
   readPolicyReports, readDesktopBuildIds, readPolicyChanges, readDesktopChanges, readMatchingCertificates,
-  readPreflightChanges) {
+  readPreflightChanges, readGroupPolicy) {
   const key = randomBytes(32)
   const sign = payload => createHmac('sha256', key).update(payload).digest()
 
@@ -169,7 +172,9 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
   return ({ revision, allowed, admin }, params) => {
     const { cursor, ...query } = parseQuery(params, hasVersionTargets)
     const { certificateState, preflightChange } = query
-    const hasSelectionCursor = certificateState !== undefined || preflightChange !== undefined
+    const [policyModule, policyCondition] = query.policyReport?.split(':') ?? []
+    const comparePolicy = isPolicyComparisonCondition(policyCondition)
+    const hasSelectionCursor = certificateState !== undefined || preflightChange !== undefined || comparePolicy
     if (!admin && (query.policyReport !== undefined || query.assignmentGap !== undefined ||
         query.desktopChange !== undefined || hasSelectionCursor)) fail(403, 'forbidden')
     const now = Date.now()
@@ -196,18 +201,34 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
         row.name, row.id, row.version, row.alias, row.group?.label, row.owner, ...(row.tags ?? []),
       ]),
     )
+    let policyComparisonEvidence
     let policyChangeEvidence
-    if (query.policyReport !== undefined) {
-      const [module, action] = query.policyReport.split(':')
+    if (policyModule !== undefined) {
       const ids = sourceScope.map(row => row.id)
       const currentTime = new Date(now).toISOString()
-      if (isPolicyChangeCondition(action)) {
-        const matching = readPolicyChanges(ids, allowed, module, action, currentTime)
+      if (comparePolicy) {
+        const normalIds = new Set(sourceScope.filter(row => reportKey({
+          ...row,
+          reportState: reportState({ received_at: row.lastReportAt }, currentTime),
+        }, currentTime, outages) === 'normal').map(row => row.id))
+        const observations = readGroupPolicy(ids, normalIds)
+        policyComparisonEvidence = []
+        sourceScope = sourceScope.filter(row => {
+          const evidence = observations.get(row.id)
+          if (!evidence) fail(503, 'unavailable')
+          const { observation, binding, sequence } = evidence
+          if (policyComparison(observation, policyModule) !== policyCondition) return false
+          policyComparisonEvidence.push([row.id, binding, sequence])
+          return true
+        })
+        policyComparisonEvidence.sort(([left], [right]) => binaryCompare(left, right))
+      } else if (isPolicyChangeCondition(policyCondition)) {
+        const matching = readPolicyChanges(ids, allowed, policyModule, policyCondition, currentTime)
         sourceScope = sourceScope.filter(row => matching.has(row.id))
         policyChangeEvidence = [...matching].sort(([left], [right]) => binaryCompare(left, right))
       } else {
-        const reported = readPolicyReports(ids, allowed, module, currentTime)
-        sourceScope = sourceScope.filter(row => (reported.get(row.id)?.effective ?? 'unknown') === action)
+        const reported = readPolicyReports(ids, allowed, policyModule, currentTime)
+        sourceScope = sourceScope.filter(row => (reported.get(row.id)?.effective ?? 'unknown') === policyCondition)
       }
     }
     let desktopChangeEvidence
@@ -262,6 +283,7 @@ export function createPageReader(rows, plannedAssets, outages, hasVersionTargets
     }
     const snapshot = createHash('sha256')
       .update(JSON.stringify([versionSourceCounts, versionSources, reportModes, scoped, collection,
+        ...(policyComparisonEvidence === undefined ? [] : [policyComparisonEvidence]),
         ...(policyChangeEvidence === undefined ? [] : [policyChangeEvidence]),
         ...(desktopChangeEvidence === undefined ? [] : [desktopChangeEvidence]),
         ...(preflightChangeEvidence === undefined ? [] : [preflightChangeEvidence]),

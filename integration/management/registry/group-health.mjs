@@ -12,7 +12,7 @@ const reportKeys = {
   pending: 'pending',
 }
 
-function reportKey(row, asOf, outages) {
+export function reportKey(row, asOf, outages) {
   if (row.reportSuspended === true) return 'suspended'
   if (outages.has(row.site.id)) return 'outage'
   if (row.lastReportAt !== null && row.lastReportAt > asOf) return 'pending'
@@ -93,7 +93,7 @@ export function readGroupHealth({ admin, allowed, revision }, params, rows, outa
     }
     for (const row of normalRows) {
       if (!observations.has(row.id)) fail(503, 'unavailable')
-      const observation = observations.get(row.id)
+      const { observation } = observations.get(row.id)
       addGroupPolicyCounts(result.policyCounts, observation)
       if (groups) addGroupPolicyCounts(groups.get(row.group?.id ?? null).policyCounts, observation)
     }

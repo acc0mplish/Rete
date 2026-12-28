@@ -1,12 +1,18 @@
 import { reportState } from './bulk-preflight.mjs'
 
 const policyChangeConditions = new Set(['lower', 'changed', 'incomparable'])
+const policyComparisonConditions = new Set(['same', 'different', 'unverified'])
 const policyReports = new Set(['terminal', 'clipboard.text-image'].flatMap(module =>
-  ['allow', 'approval_required', 'deny', 'unknown', ...policyChangeConditions].map(action => `${module}:${action}`),
+  ['allow', 'approval_required', 'deny', 'unknown', ...policyChangeConditions, ...policyComparisonConditions]
+    .map(action => `${module}:${action}`),
 ))
 
 export function isPolicyChangeCondition(condition) {
   return policyChangeConditions.has(condition)
+}
+
+export function isPolicyComparisonCondition(condition) {
+  return policyComparisonConditions.has(condition)
 }
 
 export function validPolicyReport(value) {

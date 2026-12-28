@@ -58,10 +58,12 @@ export async function readGroupHealth(
   if (!request.signal.aborted) publish(result);
 }
 
-export function GroupHealthResults({ summary, onBrowseClients }: {
+export function GroupHealthResults({ summary, onBrowseClients, canBrowsePolicy }: {
   summary: Summary;
   onBrowseClients?: OrganizationViewProps["onBrowseClients"];
+  canBrowsePolicy?: boolean;
 }) {
+  const browsePolicy = canBrowsePolicy === true && onBrowseClients;
   return (
     <div className="group-health-result" data-testid="group-health-result">
       <p>집계 기준 <time dateTime={summary.asOf}>{formatTime.format(new Date(summary.asOf))} KST</time></p>
@@ -90,7 +92,9 @@ export function GroupHealthResults({ summary, onBrowseClients }: {
       {summary.policyCounts && <>
         <p>최신 정상 보고에서 터미널·클립보드의 로컬 선택과 유효 정책을 대조한 기기 수입니다.
           차이는 규정 위반이나 배포 성공을 뜻하지 않습니다. 미확인은 정상 보고가 없거나 정책을 대조할 근거가 없는 기기입니다.</p>
-        <GroupPolicySummary counts={summary.policyCounts} />
+        {browsePolicy && <p>기기 목록을 열면 현재 보고를 기준으로 다시 대조하므로 집계와 목록의 기기 수가 다를 수 있습니다.</p>}
+        <GroupPolicySummary counts={summary.policyCounts}
+          onBrowse={browsePolicy ? policyReport => browsePolicy(summary.siteId, summary.groupId, { policyReport }) : undefined} />
       </>}
       {summary.featureCounts && summary.reportStates &&
         <GroupFeatures featureCounts={summary.featureCounts} reportStates={summary.reportStates}
@@ -128,7 +132,7 @@ function matchesSiteGroups(groups: readonly Option[], breakdown: NonNullable<Sum
 }
 
 export function GroupHealth({
-  inventory, session, onAccessError, onBrowseClients, canCompareGroups, canBrowseUnassigned,
+  inventory, session, onAccessError, onBrowseClients, canCompareGroups, canBrowseUnassigned, canBrowsePolicy,
 }: {
   inventory: HealthInventory;
   session: ManagementSession;
@@ -136,6 +140,7 @@ export function GroupHealth({
   onBrowseClients?: OrganizationViewProps["onBrowseClients"];
   canCompareGroups?: boolean;
   canBrowseUnassigned?: boolean;
+  canBrowsePolicy?: boolean;
 }) {
   const heading = useId();
   const [siteId, setSiteId] = useState("");
@@ -236,9 +241,10 @@ export function GroupHealth({
         <p role="alert">그룹 정보가 변경되었습니다. 조직 정보를 새로고침한 뒤 다시 비교하세요.</p>}
       {result?.ok && (breakdown === undefined || (canCompareGroups === true && !comparisonScopeMismatch)) &&
         (!result.data.policyCounts || (canCompareGroups === true && hasPolicyScope)) && <>
-        <GroupHealthResults summary={result.data} onBrowseClients={onBrowseClients} />
+        <GroupHealthResults summary={result.data} onBrowseClients={onBrowseClients} canBrowsePolicy={canBrowsePolicy} />
         {breakdown !== undefined && <GroupBreakdown rows={breakdown} groups={groups}
           onBrowse={onBrowseClients && ((groupId, filter) => onBrowseClients(siteId, groupId, filter))}
+          canBrowsePolicy={canBrowsePolicy}
           canBrowseUnassigned={canBrowseUnassigned === true && canCompareGroups === true} />}
         {inventory.getGroupChanges && <GroupChanges inventory={inventory}
           scope={{ siteId: result.data.siteId, groupId: result.data.groupId }}

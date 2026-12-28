@@ -12,14 +12,24 @@ export const CONTRACT_VERSION = 1;
 export const DEFAULT_PAGE_SIZE = 50;
 export const MAX_PAGE_SIZE = 100;
 
+const POLICY_COMPARISONS = [
+  "terminal:same", "terminal:different", "terminal:unverified",
+  "clipboard.text-image:same", "clipboard.text-image:different", "clipboard.text-image:unverified",
+] as const;
+
 export const POLICY_REPORTS = [
   "terminal:allow", "terminal:approval_required", "terminal:deny", "terminal:unknown",
   "terminal:lower", "terminal:changed", "terminal:incomparable",
   "clipboard.text-image:allow", "clipboard.text-image:approval_required",
   "clipboard.text-image:deny", "clipboard.text-image:unknown",
   "clipboard.text-image:lower", "clipboard.text-image:changed", "clipboard.text-image:incomparable",
+  ...POLICY_COMPARISONS,
 ] as const;
 export type PolicyReport = (typeof POLICY_REPORTS)[number];
+
+export function isPolicyComparison(value: PolicyReport | null | undefined): value is (typeof POLICY_COMPARISONS)[number] {
+  return POLICY_COMPARISONS.some(report => report === value);
+}
 
 export const DESKTOP_CHANGES = ["version", "profile", "terminal", "microphone", "incomparable"] as const;
 export type DesktopChange = (typeof DESKTOP_CHANGES)[number];
@@ -810,7 +820,8 @@ export function matchesPolicyPage({ policyReport }: Pick<ClientFilters, "policyR
       !(Array.isArray(items) && items.some(row => row?.policyReport !== undefined));
   }
   return POLICY_REPORTS.includes(policyReport) && page?.policyReport === policyReport &&
-    page.planned === 0 && Array.isArray(items) && items.every(row => row?.policyReport === policyReport);
+    page.planned === 0 && Array.isArray(items) && items.every(row => row?.policyReport === policyReport) &&
+    (!isPolicyComparison(policyReport) || validSelectionSnapshot(page));
 }
 
 export function matchesDesktopChangePage(
@@ -854,13 +865,14 @@ export function matchesPreflightChangePage(
 }
 
 export function matchesCertificateStatePage(
-  { certificateState, preflightChange }: Pick<ClientFilters, "certificateState" | "preflightChange">, page: ClientPage,
+  { certificateState, preflightChange, policyReport }: Pick<ClientFilters, "certificateState" | "preflightChange" | "policyReport">,
+  page: ClientPage,
 ): boolean {
   if (page == null) return false;
   const { items } = page;
   const hasEcho = Object.hasOwn(page, "certificateState");
   if (certificateState == null) {
-    return !hasEcho && (preflightChange != null || !Object.hasOwn(page, "selectionCursor")) &&
+    return !hasEcho && (preflightChange != null || isPolicyComparison(policyReport) || !Object.hasOwn(page, "selectionCursor")) &&
       !(Array.isArray(items) && items.some(row =>
         row != null && (Object.hasOwn(row, "certificateState") || Object.hasOwn(row, "selectionCursor"))));
   }
@@ -1345,7 +1357,8 @@ export interface GroupHealth extends GroupBreakdownRow {
 export type GroupBrowseFilter =
   | { readonly feature: FeatureId; readonly featureStatus: FeatureStatus }
   | { readonly status: ReportState }
-  | { readonly assignmentGap: "group" };
+  | { readonly assignmentGap: "group" }
+  | { readonly policyReport: PolicyReport; readonly assignmentGap?: "group" };
 
 export type GroupChangeField = "alias" | "group" | "owner" | "tags";
 

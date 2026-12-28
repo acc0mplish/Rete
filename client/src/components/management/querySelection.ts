@@ -1,5 +1,5 @@
 import { ASSIGNMENT_UNAVAILABLE, CERTIFICATE_STATE_UNAVAILABLE, DESKTOP_CHANGE_UNAVAILABLE, MAX_PAGE_SIZE, POLICY_UNAVAILABLE, PREFLIGHT_CHANGE_UNAVAILABLE, VERSION_SOURCES, VERSION_SOURCE_UNAVAILABLE,
-  clientQuery, matchesAssignmentPage, matchesCertificateStatePage, matchesDesktopChangePage, matchesPolicyPage, matchesPreflightChangePage, matchesVersionSourcePage } from "./contracts.ts";
+  clientQuery, isPolicyComparison, matchesAssignmentPage, matchesCertificateStatePage, matchesDesktopChangePage, matchesPolicyPage, matchesPreflightChangePage, matchesVersionSourcePage } from "./contracts.ts";
 import type {
   ClientFilters, ClientPage, DeviceRow, FeatureStatus, Inventory, InventoryError, InventoryResult, LiveInventoryRequest,
   ScopeRevision, VersionSource,
@@ -56,10 +56,12 @@ export function policyFilterBlocked(filters: ClientFilters, policyAvailable: boo
 
 export function validatePolicyPage(filters: ClientFilters, result: InventoryResult<ClientPage>): InventoryResult<ClientPage> {
   if (!result.ok) return result;
+  const policyComparison = isPolicyComparison(filters.policyReport);
+  if (policyComparison && !matchesPolicyPage(filters, result.data)) return POLICY_UNAVAILABLE;
   if (!matchesPreflightChangePage(filters, result.data)) return PREFLIGHT_CHANGE_UNAVAILABLE;
   if (!matchesCertificateStatePage(filters, result.data)) return CERTIFICATE_STATE_UNAVAILABLE;
   if (!matchesDesktopChangePage(filters, result.data)) return DESKTOP_CHANGE_UNAVAILABLE;
-  return matchesPolicyPage(filters, result.data) ? result : POLICY_UNAVAILABLE;
+  return policyComparison || matchesPolicyPage(filters, result.data) ? result : POLICY_UNAVAILABLE;
 }
 
 export function shouldClearAssignmentSelection(filters: ClientFilters, error: InventoryError): boolean {
@@ -96,8 +98,10 @@ export async function collectSelection(
   const rows: DeviceRow[] = [];
   const ids = new Set<string>();
   const cursors = new Set<string>();
-  const snapshotFiltered = snapshot.certificateState != null || snapshot.preflightChange != null;
-  const snapshotUnavailable = snapshot.preflightChange != null ? PREFLIGHT_CHANGE_UNAVAILABLE : CERTIFICATE_STATE_UNAVAILABLE;
+  const policyComparison = isPolicyComparison(snapshot.policyReport);
+  const snapshotFiltered = policyComparison || snapshot.certificateState != null || snapshot.preflightChange != null;
+  const snapshotUnavailable = policyComparison ? POLICY_UNAVAILABLE
+    : snapshot.preflightChange != null ? PREFLIGHT_CHANGE_UNAVAILABLE : CERTIFICATE_STATE_UNAVAILABLE;
   const selectionPage = snapshotFiltered ? origin : undefined;
   if (snapshotFiltered && !selectionPage) return snapshotUnavailable;
   if (selectionPage) {

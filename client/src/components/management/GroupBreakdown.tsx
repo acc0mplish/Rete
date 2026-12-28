@@ -11,11 +11,12 @@ export const REPORTS = [
 const PAGE_SIZE = 10;
 const formatCount = new Intl.NumberFormat("ko-KR");
 
-export function GroupBreakdown({ rows, groups, onBrowse, canBrowseUnassigned }: {
+export function GroupBreakdown({ rows, groups, onBrowse, canBrowseUnassigned, canBrowsePolicy }: {
   rows: readonly GroupBreakdownRow[];
   groups: readonly GroupOption[];
   onBrowse?: (groupId: string | null, filter?: GroupBrowseFilter) => void;
   canBrowseUnassigned: boolean;
+  canBrowsePolicy?: boolean;
 }) {
   const heading = useId();
   const [limit, setLimit] = useState(PAGE_SIZE);
@@ -54,7 +55,12 @@ export function GroupBreakdown({ rows, groups, onBrowse, canBrowseUnassigned }: 
                 ))}
                 <div><dt>정상 보고 중 목표 미달</dt><dd>{formatCount.format(row.versions.below)}</dd></div>
               </dl>
-              {row.policyCounts && <GroupPolicySummary counts={row.policyCounts} />}
+              {row.policyCounts && <GroupPolicySummary counts={row.policyCounts}
+                onBrowse={canBrowsePolicy === true && onBrowse && (groupId !== null || canBrowseUnassigned)
+                  ? policyReport => groupId === null
+                    ? onBrowse(null, { policyReport, assignmentGap: "group" })
+                    : onBrowse(groupId, { policyReport })
+                  : undefined} />}
               {onBrowse && (groupId !== null || canBrowseUnassigned) &&
                 <button type="button" className="org-button" data-testid="group-breakdown-browse"
                   aria-label={`${displayLabel} 기기 보기`}

@@ -1,6 +1,8 @@
 import type {
   CollectionOutage, DeviceRecord, DeviceRow, FeatureId, FeatureStatus, PolicyAction, PolicyModule,
 } from "./contracts.ts";
+import { isPolicyComparison } from "./contracts.ts";
+import { POLICY_REPORT_LABELS } from "./filterLabels.ts";
 
 type Guidance = {
   area: "report" | "version" | "features" | "policy";
@@ -89,6 +91,9 @@ export function deviceGuidance(row: DeviceRow, outage: CollectionOutage | null):
   const feature = row.featureReport;
   if (feature && feature.status !== "available") return featureGuidance(feature.id, feature.status);
   if (row.policyReport) {
+    if (isPolicyComparison(row.policyReport)) {
+      return { area: "policy", label: "정책 대조 확인", detail: POLICY_REPORT_LABELS[row.policyReport] };
+    }
     const [module, value] = row.policyReport.split(":") as [PolicyModule, PolicyValue | PolicyChange];
     if (value === "lower" || value === "changed" || value === "incomparable") {
       const [label, reason] = policyChangeChecks[value];

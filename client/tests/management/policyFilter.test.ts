@@ -99,8 +99,8 @@ test("select all sends every change filter and preserves the active site across 
     assert.deepEqual(result, {
       ok: true, data: [{ ...row, policyReport }, { ...row, id: "b", policyReport }],
     });
-    assert.deepEqual(fetch.mock.calls.map(call =>
-      new URL(call.arguments[0], "https://rete.invalid").searchParams.get("cursor")), [null, "next"]);
+    assert.deepEqual(fetch.mock.calls.map(({ arguments: [input] }) =>
+      new URL(input instanceof Request ? input.url : input, "https://rete.invalid").searchParams.get("cursor")), [null, "next"]);
   }
 });
 
@@ -149,7 +149,7 @@ test("list renders fourteen policy options and report limitations only with poli
     }
   }
   const select = allowed.match(/<select[^>]*data-testid="policy-report-filter"[^>]*>(.*?)<\/select>/)?.[1] ?? "";
-  assert.equal([...select.matchAll(/<option /g)].length, 15);
+  assert.equal([...select.matchAll(/<option /g)].length, 21);
   for (const report of changeReports) assert.ok(select.includes(`>${changeLabels[report]}</option>`));
   for (const report of POLICY_REPORTS) assert.ok(allowed.includes(`value="${report}"`));
   assert.doesNotMatch(render(false, "terminal:lower"), /policy-report-filter|terminal:lower|직전 보고보다/);

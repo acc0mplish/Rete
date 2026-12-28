@@ -1,0 +1,15 @@
+# PRD-150 그룹 정책 대조에서 해당 기기 목록 열기 (#65 #61 #63 #71 #101)
+관리자가 조직 화면의 일치·차이·미확인 대수에서 조건이 맞는 기기 목록을 연다. 목록 시점에 재검사하며 배포·정책 위반 판단 없음. 기존 개인·조회자·서비스·정책 필터 유지.
+- 관리자 GET clients?policyReport=terminal|clipboard.text-image 뒤 :same|:different|:unverified 선택. PRD-149 group-policy.mjs 검증 근거와 7상태 분류 재사용. 정상 최신 수락 보고만 local===effective 또는 다름, 정상 외·해당 모듈 누락·최신 SQL NULL 이행 예외는 unverified. 기존 :unknown은 그대로. 최초 집계와 목록 조회 시점 차이 안내. 명시 범위·기기 목록 응답 형태·planned=0·필터 교집합 및 선택 커서 유지.
+- W1 integration/management/registry.mjs 및 registry/{policy-filter.mjs,page.mjs,group-policy.mjs,group-health.mjs} 단독. 기존 그룹 대조와 판정 일치, 선택 범위 먼저 축소, 같은 트랜잭션 일괄 조회. 기기별 반복 SQL 금지. 커서에서 현재 시각 재검사와 일치 행 binding·sequence 변경 검출, 같은 밀리초도 무효. 권한·손상 오류 유지. 기존 정책 이력 변경 필터 유지.
+- W2 integration/management/policy-comparison.test.mjs 단독 실제 SQLite 6조건·그룹·미분류·손상·미수집·시간·권한·이동·커서·전체 결과 선택 일치 회귀.
+- W3 client/src/components/management/{contracts.ts,filterLabels.ts,PolicyReportFilter.tsx} 및 필요시 client/management/inventory.ts. POLICY_REPORTS 6종 및 한글 문구·기존 조건 구분. GroupBrowseFilter 유니온에 {readonly policyReport:PolicyReport;readonly assignmentGap?:"group"} 추가. 기존 응답 일치·선택 유지.
+- W4 client/src/components/management/{GroupHealth.tsx,GroupBreakdown.tsx,GroupPolicySummary.tsx} 단독. canBrowsePolicy?:boolean prop true이고 기존 onBrowseClients 가능할 때만 0 초과 정책 대수에 버튼 data-testid group-policy-browse, aria-label 모듈·상태·대수 명시. D1로 값 매핑. 전체·단일 그룹·카드에서 siteId 및 groupId 정확히 유지, 미분류는 canBrowseUnassigned 필요·groupId null·assignmentGap:"group" 동시 전달. 현재 보고 재검사 안내. 권한 없을 때 정적 표시 유지. className rm-policy-count.
+- W5 client/management/policyComparison.test.ts 및 필요시 client/tests/management/groupPolicySummary.test.ts 어댑터 6종·응답 혼입·기존 조건·미분류+정책 조합, strict. W6 client/src/components/management/ManagementShell.tsx 및 client/management/main.tsx 단독. live 관리자·목록·inventory.previewPolicy 지원에만 canBrowsePolicy 전달. 미분류는 기존 권한도 추가 확인. 두 조건 모두 초기 필터 유지. 기존 미분류 이탈 방지와 동일하게 정책 이동도 권한·세션·지원 소실 또는 상세 재로드 시 조직 복귀, 필터 없는 목록 요청 0건. 기존 이동 유지.
+- D1 client/src/components/management/groupPolicyFilter.ts export function groupPolicyFilter(module:"terminal"|"clipboard",status:"same"|"different"|"unknown"):PolicyReport. clipboard는 clipboard.text-image, unknown은 unverified로 매핑. D2 integration/management/README.md 운영 안내. D3 client/src/components/management/groupPolicySummary.css .rm-policy-count KLIC. D4 client/tests/management/groupPolicyFilter.test.ts 매핑.
+- 메인 합성 320px OIDC mTLS 그룹·전체·미분류·세션 변경·기존 필터 및 100개 초과 선택 검증.
+
+## 검토 반영
+- W1·W2 신규 6개 조건은 인증서·사전점검과 동일하게 첫 페이지부터 selectionCursor 발급, 동일 밀리초 재보고 포함 최초 목록·전체 선택 사이 변경은 cursor-expired. 기존 정책 조건 단독일 때 커서 추가 금지.
+- W3 client/src/components/management/{querySelection.ts,useFleetSelection.ts,device-guidance.ts} 추가 단독. contracts.ts에 export function isPolicyComparison(value:PolicyReport|null|undefined):boolean 추가. 신규 6조건 커서 필수 검증 및 다른 조건과 조합, 최초 목록 커서로 선택, 스냅샷 변경 시 해제, 실패 시 POLICY_UNAVAILABLE. 정상 기기 안내 대조 전용 분기.
+- W6 위 isPolicyComparison을 사용해 선택 잠금 및 결과 불일치 해제 적용. W5 client/tests/management/policyComparison.test.ts 추가 소유. 두 모듈×세 상태 정상 기기 안내·목록 렌더링·선택 만료 회귀.

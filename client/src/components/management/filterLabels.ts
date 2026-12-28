@@ -29,6 +29,12 @@ export const POLICY_REPORT_LABELS: Readonly<Record<PolicyReport, string>> = {
   "clipboard.text-image:lower": "클립보드 · 버전 하락",
   "clipboard.text-image:changed": "클립보드 · 동일 버전 유효값 변경",
   "clipboard.text-image:incomparable": "클립보드 · 비교 불가",
+  "terminal:same": "터미널 · 로컬·유효값 일치",
+  "terminal:different": "터미널 · 로컬·유효값 차이",
+  "terminal:unverified": "터미널 · 로컬·유효값 대조 미확인",
+  "clipboard.text-image:same": "클립보드 · 로컬·유효값 일치",
+  "clipboard.text-image:different": "클립보드 · 로컬·유효값 차이",
+  "clipboard.text-image:unverified": "클립보드 · 로컬·유효값 대조 미확인",
 };
 
 export const ASSIGNMENT_GAP_OPTIONS = [

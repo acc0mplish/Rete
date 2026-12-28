@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { isPolicyComparison } from "./contracts.ts";
 import type { ClientFilters, ClientPage, DeviceRow, Inventory, InventoryError, InventoryResult, LiveInventoryRequest, ScopeRevision } from "./contracts.ts";
 import { collectSelection, selectionFailureAction, shouldClearAssignmentSelection, shouldClearPolicySelection,
   shouldClearVersionSourceSelection, toggleSelection } from "./querySelection.ts";
@@ -38,7 +39,7 @@ export function useFleetSelection(
       ? previous : { selected: [], message });
   }, [cancel]);
 
-  const snapshotFiltered = filters.certificateState != null || filters.preflightChange != null;
+  const snapshotFiltered = isPolicyComparison(filters.policyReport) || filters.certificateState != null || filters.preflightChange != null;
   const snapshot = snapshotFiltered && origin
     ? JSON.stringify([origin.scopeRevision, origin.asOf, origin.total, origin.selectionCursor])
     : null;

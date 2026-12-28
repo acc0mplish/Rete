@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { ManagementShell } from "../src/components/management/ManagementShell.tsx";
+import { ManagementShell, hasProtectedClientBrowseEntry } from "../src/components/management/ManagementShell.tsx";
 import type { InventoryError, LoadState, ManagementSession } from "../src/components/management/contracts.ts";
 import { inventory, postLogout, readConsoleSession } from "./inventory.ts";
 import { compareLogoutSession, openSessionChannel } from "./sessionChannel.ts";
@@ -116,8 +116,8 @@ function Console() {
       const sameSession = previous && current && previous.revision === current.revision &&
         previous.scopeRevision === current.scopeRevision;
       if (previous && !sameSession) {
-        // Keep the marker so the remounted shell routes unassigned lists and details to organization.
-        if (window.location.hash.startsWith(CLIENTS + "/") && history.state?.unassignedBrowse !== true) {
+        // Keep the marker so the remounted shell routes protected lists and details to organization.
+        if (window.location.hash.startsWith(CLIENTS + "/") && !hasProtectedClientBrowseEntry()) {
           history.replaceState(null, "", CLIENTS);
         }
         setGeneration(value => value + 1);

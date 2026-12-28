@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  clientQuery, matchesPolicyPage, POLICY_REPORTS, POLICY_UNAVAILABLE,
+  clientQuery, isPolicyComparison, matchesPolicyPage, POLICY_REPORTS, POLICY_UNAVAILABLE,
 } from "../src/components/management/contracts.ts";
 import type { ClientFilters, ClientPage, PolicyReport } from "../src/components/management/contracts.ts";
 import { inventory } from "./inventory.ts";
@@ -31,6 +31,7 @@ test("clientQuery omits null policy filters and matches all allowed policy repor
     assert.equal(clientQuery({ ...filters, policyReport: report }, null, 25).policyReport, report);
     assert.equal(matchesPolicyPage({ policyReport: report }, {
       ...filteredPage, policyReport: report, items: [{ ...row, policyReport: report }],
+      ...(isPolicyComparison(report) ? { selectionCursor: "snapshot+/=" } : {}),
     }), true);
   }
   const invalid = "terminal:approve" as PolicyReport;
@@ -51,7 +52,8 @@ test("inventory omits an unset filter and serializes a policy report with existi
     ...filters, site: "site1", os: "macos", reportMode: "accepting", policyReport,
   }, "opaque+/=", 25);
   assert.deepEqual(await inventory.listClients(query, request), { ok: true, data: payload });
-  const urls = fetch.mock.calls.map(call => new URL(call.arguments[0], "https://rete.invalid"));
+  const urls = fetch.mock.calls.map(({ arguments: [input] }) =>
+    new URL(input instanceof Request ? input.url : input, "https://rete.invalid"));
   assert.equal(urls[0].searchParams.has("policyReport"), false);
   assert.equal(urls[1].searchParams.has("policyReport"), false);
   assert.equal(urls[2].pathname, "/api/management/clients");
