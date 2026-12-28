@@ -1,6 +1,7 @@
 // "我的设备"的列表操作（纯函数）。保存在 config.toml 的 [[device]] 里（见 Rust 端 devices.rs），
 // Modifier key mode stays in memory only.
 import type { ModifierMode, MouseMode, Platform, QualitySettings, ResumeToken, SavedDevice } from "./api";
+import { matchesDeviceSearch } from "./device-search.ts";
 
 /** 最多保存多少台（与 Rust 端 devices::MAX 相同） */
 export const MAX_DEVICES = 50;
@@ -146,14 +147,7 @@ export const restoreDevice = (list: SavedDevice[], d: SavedDevice) =>
 
 /** 搜索：名字（不分大小写）或控制码（可以带空格） */
 export function matchDevice(d: SavedDevice, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  const digits = q.replace(/\s/g, "");
-  return (
-    deviceTitle(d).toLowerCase().includes(q) ||
-    d.name.toLowerCase().includes(q) ||
-    (/^\d+$/.test(digits) && d.code.includes(digits))
-  );
+  return matchesDeviceSearch(deviceTitle(d), d.name, d.code, query);
 }
 
 /** "刚刚" / "5 分钟前" / "3 天前" / 很久以前的写日期 */

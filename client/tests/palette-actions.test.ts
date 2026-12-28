@@ -24,6 +24,47 @@ test("palette search normalizes Unicode, case, whitespace and device codes", () 
   assert.deepEqual(filterPaletteActions(actions, " \n "), actions);
 });
 
+test("palette search finds a saved device by alias, original name and numeric code", () => {
+  const saved = {
+    ...device,
+    label: "회의실   PC",
+    searchName: "서울   Workstation",
+    server: "private relay",
+  } satisfies PaletteAction;
+  const candidates = [settings, saved, session];
+
+  for (const query of [
+    "  회의실\tpc ".normalize("NFD"),
+    " 서울\nWORKSTATION ".normalize("NFD"),
+    "23\t4\n5",
+  ]) {
+    const matches = filterPaletteActions(candidates, query);
+    assert.equal(matches.length, 1, query);
+    assert.equal(matches[0], saved, query);
+  }
+  for (const query of ["private relay", "23-45", "２３４５"]) {
+    assert.deepEqual(filterPaletteActions(candidates, query), [], query);
+  }
+});
+
+test("duplicate device names keep their input order, references and distinct targets", () => {
+  const first = { ...device, searchName: "Shared Workstation" } satisfies PaletteAction;
+  const second = {
+    ...first,
+    id: "second-device",
+    code: "654 321",
+    label: "Spare PC",
+  } satisfies PaletteAction;
+  const candidates = [second, settings, first, session];
+  const matches = filterPaletteActions(candidates, "shared\tworkstation");
+
+  assert.equal(matches.length, 2);
+  assert.equal(matches[0], second);
+  assert.equal(matches[1], first);
+  assert.equal(currentPaletteAction(candidates, { ...first, searchName: "Old name" }), first);
+  assert.equal(currentPaletteAction(candidates, { ...second, code: first.code }), null);
+});
+
 test("palette shortcut requires one primary modifier and a fresh, unhandled K", () => {
   const ctrlK = {
     key: "k",

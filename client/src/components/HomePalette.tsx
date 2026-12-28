@@ -53,6 +53,7 @@ function actionsFor(state: State, t: ReturnType<typeof useT>, lang: ReturnType<t
       id: `device:${JSON.stringify([device.server, device.code])}`,
       kind: "device", server: device.server, code: device.code,
       label: deviceTitle(device), hint: fmtCode(device.code),
+      searchName: device.name,
     });
   }
   for (const session of activeDesktops(state.sessions)) {

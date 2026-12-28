@@ -273,7 +273,8 @@ export function CommandPalette({ actions, lang, onChoose, blocked, relay }: {
           }} />
         <ul id={`${id}-results`} className="command-palette-results" role="listbox" aria-label={t.search}>
           {results.map((action, index) => (
-            <li key={`${index}:${JSON.stringify(action)}`} id={`${id}-option-${index}`} role="option" aria-selected={index === activeIndex}
+            <li key={`${index}:${JSON.stringify(action, (key, value: unknown) => key === "searchName" ? undefined : value)}`}
+              id={`${id}-option-${index}`} role="option" aria-selected={index === activeIndex}
               className="command-palette-option" onClick={() => choose(action)}>
               <span>{action.label}</span>
               {action.hint && <span className="command-palette-hint">{action.hint}</span>}

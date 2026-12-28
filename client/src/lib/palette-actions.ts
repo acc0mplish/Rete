@@ -1,22 +1,19 @@
+import { matchesDeviceSearch, normalizeDeviceSearch } from "./device-search.ts";
+
 export type PaletteAction = { id: string; label: string; hint: string } & (
   | { kind: "settings"; section: "general" | "server" | "about" | "host" | "updates" }
-  | { kind: "device"; server: string; code: string }
+  | { kind: "device"; server: string; code: string; searchName?: string }
   | { kind: "session"; sessionId: string }
   | { kind: "home"; tool: "search" | "grid"; server: string }
 );
 
-function normalizeSearch(text: string): string {
-  return text.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
-}
-
 export function filterPaletteActions(actions: readonly PaletteAction[], query: string): PaletteAction[] {
-  const search = normalizeSearch(query);
-  const compactSearch = search.replace(/ /g, "");
+  const search = normalizeDeviceSearch(query);
   return actions.filter((action) =>
-    normalizeSearch(action.label).includes(search) ||
-    normalizeSearch(action.hint).includes(search) ||
-    (action.kind === "device" &&
-      normalizeSearch(action.code).replace(/ /g, "").includes(compactSearch)),
+    normalizeDeviceSearch(action.hint).includes(search) ||
+    (action.kind === "device"
+      ? matchesDeviceSearch(action.label, action.searchName ?? "", action.code, query)
+      : normalizeDeviceSearch(action.label).includes(search)),
   );
 }
 

@@ -179,6 +179,55 @@ test("搜索名字或控制码", () => {
   assert.ok(!matchDevice(d, "mac"));
 });
 
+test("saved device search normalizes alias and original name without changing their display", () => {
+  const alias = "서울\t  LAB".normalize("NFD");
+  const name = "부산  DESIGN-WS";
+  const device = Object.freeze({ ...remember([], seen("482913", name), 1)[0], alias });
+
+  assert.equal(matchDevice(device, "  서울 lab\n"), true);
+  assert.equal(matchDevice(device, "부산\t DeSiGn".normalize("NFD")), true);
+  assert.equal(matchDevice(device, "DESIGN-WS"), true);
+  assert.equal(matchDevice(device, "서울 부산"), false);
+  assert.equal(deviceTitle(device), alias);
+  assert.equal(device.name, name);
+});
+
+test("saved device search accepts blank queries and finds codes when names are empty", () => {
+  const device = remember([], seen("482913", ""), 1)[0];
+
+  assert.equal(matchDevice(device, ""), true);
+  assert.equal(matchDevice(device, " \t\n "), true);
+  assert.equal(matchDevice(device, "482913"), true);
+  assert.equal(matchDevice(device, " 82\t 91 "), true);
+  assert.equal(matchDevice(device, "999"), false);
+  assert.equal(deviceTitle(device), "482 913");
+});
+
+test("saved device search removes whitespace from both sides of numeric code matching", () => {
+  const code = "48\t29 13";
+  const device = Object.freeze({ ...remember([], seen(code, "DESIGN-WS"), 1)[0], alias: "Lab" });
+
+  assert.equal(matchDevice(device, "482913"), true);
+  assert.equal(matchDevice(device, "8 29\n1"), true);
+  assert.equal(matchDevice(device, "48-29-13"), false);
+  assert.equal(matchDevice(device, "４８２９１３"), false);
+  assert.equal(device.code, code);
+});
+
+test("saved device search excludes relay, OS, and session metadata", () => {
+  const device = remember([], {
+    ...seen("482913", "DESIGN-WS"),
+    server: "relay-only.example:4433",
+    os: "Windows 11",
+    hostKey: "ab".repeat(32),
+    resume: [77, 88],
+  }, 7654321)[0];
+
+  for (const query of ["relay-only", "4433", "windows", "abab", "77", "7654321", "4000"]) {
+    assert.equal(matchDevice(device, query), false, query);
+  }
+});
+
 test("不同中转服务器上的相同控制码不共享凭证、别名、画质或删除操作", () => {
   const a = { ...seen("482913"), hostKey: "aa".repeat(32) };
   const b = { ...seen("482913"), server: "b:4433", resume: null, quality: null };
