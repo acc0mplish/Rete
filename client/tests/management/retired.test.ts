@@ -95,6 +95,32 @@ test("retired drafts omit blank dates and block invalid ranges before applying",
   assert.equal(buildRetiredFilters("", "", "2026-12-28", "2026-12-27"), null);
 });
 
+test("retired drafts combine a generation with inclusive KST dates", () => {
+  assert.deepEqual(buildRetiredFilters("device", "allowed", "2024-02-29", "2024-02-29", "2"), {
+    q: "device", site: "allowed", retiredFrom: "2024-02-29", retiredTo: "2024-02-29", generation: 2,
+  });
+  assert.equal(buildRetiredFilters("", "", "2025-02-29", "", "2"), null);
+  assert.equal(buildRetiredFilters("", "", "2026-12-28", "2026-12-27", "2"), null);
+});
+
+test("retired drafts accept safe generation boundaries and omit an empty generation", () => {
+  for (const generation of [1, Number.MAX_SAFE_INTEGER]) {
+    assert.deepEqual(buildRetiredFilters("", "", "", "", String(generation)), {
+      q: "", site: null, generation,
+    });
+  }
+  const expected = { q: "device", site: "allowed", retiredTo: "2026-12-27" };
+  assert.deepEqual(buildRetiredFilters("device", "allowed", "", "2026-12-27"), expected);
+  assert.deepEqual(buildRetiredFilters("device", "allowed", "", "2026-12-27", ""), expected);
+});
+
+test("retired drafts block malformed and unsafe generations", () => {
+  for (const generation of ["0", "01", "-1", "+1", "1.0", "1e2", "0x2", "1,2", " ", " 1", "1\n", "１", "9007199254740992"]) {
+    assert.equal(buildRetiredFilters("device", "allowed", "2024-02-29", "", generation), null,
+      `generation ${JSON.stringify(generation)}`);
+  }
+});
+
 test("retired history and generation comparison both use fixed UTC+09:00", () => {
   const row = page.items[0]!;
   const recordedAt = "1988-07-01T14:30:00Z";

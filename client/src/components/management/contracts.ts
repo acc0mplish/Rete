@@ -214,6 +214,7 @@ export interface RetiredQuery {
   readonly cursor: string | null;
   readonly retiredFrom?: string;
   readonly retiredTo?: string;
+  readonly generation?: number;
 }
 
 export interface RetiredInstallation {
@@ -229,6 +230,7 @@ export interface RetiredPage {
   readonly total: number;
   readonly items: readonly RetiredInstallation[];
   readonly nextCursor: string | null;
+  readonly generation?: number;
 }
 
 export type EnrollmentAuditAction = "approve" | "revoke" | "invalidate";

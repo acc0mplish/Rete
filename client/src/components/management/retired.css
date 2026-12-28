@@ -27,6 +27,10 @@
   margin: 0;
 }
 
+.retired-filter-note[role="alert"] {
+  color: var(--klic-component-block-color-danger);
+}
+
 .retired-filters input[type="date"]::-webkit-date-and-time-value {
   min-inline-size: 0;
   text-align: start;

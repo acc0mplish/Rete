@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import type { EnrollmentEvent, InventoryError, ManagementSession, RetiredInstallation } from "./contracts.ts";
 import { GenerationComparison, EnrollmentTime } from "./GenerationComparison.tsx";
-import { buildRetiredFilters, useRetiredInventory } from "./useRetiredInventory.ts";
+import { buildRetiredFilters, useRetiredInventory, validRetiredGeneration } from "./useRetiredInventory.ts";
 import type { RetiredReader } from "./useRetiredInventory.ts";
 import "./retired.css";
 
@@ -91,10 +91,13 @@ export function RetiredList({ inventory, session, onAccessError }: RetiredInvent
   const [site, setSite] = useState("");
   const [retiredFrom, setRetiredFrom] = useState("");
   const [retiredTo, setRetiredTo] = useState("");
+  const [generation, setGeneration] = useState("");
   const dateHelpId = useId();
   const dateErrorId = useId();
-  const draft = buildRetiredFilters(q, site, retiredFrom, retiredTo);
-  const dateDescription = draft ? dateHelpId : `${dateHelpId} ${dateErrorId}`;
+  const generationErrorId = useId();
+  const datesValid = buildRetiredFilters(q, site, retiredFrom, retiredTo) !== null;
+  const generationValid = validRetiredGeneration(generation);
+  const dateDescription = datesValid ? dateHelpId : `${dateHelpId} ${dateErrorId}`;
   const {
     page, failure, pageNumber, version, filters, apply, reset, first, retry, previous, next,
   } = useRetiredInventory(inventory, session, onAccessError);
@@ -105,6 +108,7 @@ export function RetiredList({ inventory, session, onAccessError }: RetiredInvent
     <div className="retired-list">
       <form className="retired-filters" onSubmit={event => {
         event.preventDefault();
+        const draft = buildRetiredFilters(q, site, retiredFrom, retiredTo, generation);
         if (draft) apply(draft);
       }}>
         <label>
@@ -121,23 +125,33 @@ export function RetiredList({ inventory, session, onAccessError }: RetiredInvent
           </select>
         </label>
         <label>
+          퇴역 세대
+          <input type="text" inputMode="numeric" data-testid="retired-generation" value={generation}
+            placeholder="전체" aria-invalid={!generationValid}
+            aria-describedby={generationValid ? undefined : generationErrorId}
+            onChange={event => setGeneration(event.target.value)} />
+        </label>
+        <label>
           퇴역 시작일
           <input type="date" data-testid="retired-from" value={retiredFrom}
-            aria-describedby={dateDescription} aria-invalid={!draft}
+            aria-describedby={dateDescription} aria-invalid={!datesValid}
             onChange={event => setRetiredFrom(event.target.value)} />
         </label>
         <label>
           퇴역 종료일
           <input type="date" data-testid="retired-to" value={retiredTo}
-            aria-describedby={dateDescription} aria-invalid={!draft}
+            aria-describedby={dateDescription} aria-invalid={!datesValid}
             onChange={event => setRetiredTo(event.target.value)} />
         </label>
         <p id={dateHelpId} className="retired-filter-note">
           마지막 퇴역일을 한국 시간(KST, UTC+09:00)으로 조회합니다. 시작일과 종료일을 모두 포함합니다.
           등록 이력은 조회 권한 범위에서 날짜 조건과 관계없이 표시합니다.
         </p>
-        {!draft && <p id={dateErrorId} className="retired-filter-note" role="alert">
+        {!datesValid && <p id={dateErrorId} className="retired-filter-note" role="alert">
           날짜는 0001년부터 9999년까지 입력할 수 있습니다. 시작일은 종료일 이하여야 합니다.
+        </p>}
+        {!generationValid && <p id={generationErrorId} className="retired-filter-note" role="alert">
+          퇴역 세대는 1부터 9007199254740991까지 앞에 0을 붙이지 않고 입력해 주세요.
         </p>}
         <div className="retired-actions">
           <button className="org-button" type="submit" data-testid="retired-apply">적용</button>
@@ -146,6 +160,7 @@ export function RetiredList({ inventory, session, onAccessError }: RetiredInvent
             setSite("");
             setRetiredFrom("");
             setRetiredTo("");
+            setGeneration("");
             reset();
           }}>초기화</button>
         </div>
@@ -153,6 +168,7 @@ export function RetiredList({ inventory, session, onAccessError }: RetiredInvent
 
       <p className="retired-filter-note" data-testid="retired-applied">
         적용된 조건 · 기기 ID {filters.q || "전체"} · 사업장 {sites.get(filters.site ?? "") ?? "전체"}
+        {" · "}퇴역 세대 {filters.generation ?? "전체"}
         {" · "}시작일 {filters.retiredFrom ?? "제한 없음"} · 종료일 {filters.retiredTo ?? "제한 없음"}
       </p>
 

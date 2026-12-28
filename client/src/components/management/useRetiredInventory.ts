@@ -12,12 +12,23 @@ type RetiredFilters = Omit<RetiredQuery, "cursor">;
 const EMPTY_FILTERS: RetiredFilters = { q: "", site: null };
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
-export function buildRetiredFilters(q: string, site: string, retiredFrom: string, retiredTo: string) {
+export function validRetiredGeneration(generation: string) {
+  return generation === "" || (
+    !generation.startsWith("0") && !/[^0-9]/.test(generation) &&
+    Number.isSafeInteger(Number(generation))
+  );
+}
+
+export function buildRetiredFilters(
+  q: string, site: string, retiredFrom: string, retiredTo: string, generation = "",
+) {
+  if (!validRetiredGeneration(generation)) return null;
   const filters: RetiredFilters = {
     q,
     site: site || null,
     ...(retiredFrom === "" ? {} : { retiredFrom }),
     ...(retiredTo === "" ? {} : { retiredTo }),
+    ...(generation === "" ? {} : { generation: Number(generation) }),
   };
   return validRetiredDates(filters) ? filters : null;
 }
@@ -26,7 +37,12 @@ export function scopeRetiredPage(
   page: RetiredPage,
   session: ManagementSession,
   cursors: readonly (string | null)[] = [null],
+  generation?: number,
 ): InventoryResult<RetiredPage> {
+  if (page.generation !== generation ||
+      (generation !== undefined && page.items.some(row => row.generation !== generation))) {
+    return UNAVAILABLE;
+  }
   const remaining = page.total - (cursors.length - 1) * RETIRED_PAGE_SIZE;
   if (!Number.isSafeInteger(page.total) || cursors.length < 1 || remaining < 0 ||
       (remaining === 0 && cursors.length > 1) ||
@@ -71,7 +87,7 @@ export function useRetiredInventory(
     if (result && !result.ok && (result.error.status === 401 || result.error.status === 403)) {
       onAccessError(result.error);
     }
-    return result?.ok ? scopeRetiredPage(result.data, session, cursors) : result ?? UNAVAILABLE;
+    return result?.ok ? scopeRetiredPage(result.data, session, cursors, filters.generation) : result ?? UNAVAILABLE;
   }, [inventory, session, filters, cursor, cursors, onAccessError]);
 
   const state = useLoad(String(version), read);

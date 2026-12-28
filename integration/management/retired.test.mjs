@@ -48,6 +48,77 @@ function read(registry, query = {}, member = admin) {
   return registry.retired(member, new URLSearchParams(query))
 }
 
+test('matches the last retired generation after a replacement and keeps earlier history', t => {
+  const { run } = fixture(t)
+  run([device(1), device(2), device(3, 's1', Number.MAX_SAFE_INTEGER)])
+  run([device(1, 's1', 2), device(2), device(3, 's1', Number.MAX_SAFE_INTEGER)])
+  run([], registry => {
+    const page = read(registry, { generation: '2' })
+    assert.equal(page.generation, 2)
+    assert.equal(page.total, 1)
+    assert.equal(page.items.length, 1)
+    const [row] = page.items
+    assert.equal(row.id, 'Device_1')
+    assert.equal(row.generation, 2)
+    assert.deepEqual(row.events.map(({ kind, generation }) => [kind, generation]), [
+      ['retired', 2], ['replaced', 2], ['registered', 1],
+    ])
+    assert.deepEqual(read(registry, { generation: '1' }).items.map(item => item.id), ['Device_2'])
+    const max = read(registry, { generation: String(Number.MAX_SAFE_INTEGER) })
+    assert.equal(max.generation, Number.MAX_SAFE_INTEGER)
+    assert.deepEqual(max.items.map(item => item.id), ['Device_3'])
+    const empty = read(registry, { generation: '3' })
+    assert.equal(empty.generation, 3)
+    assert.equal(empty.total, 0)
+    assert.deepEqual(empty.items, [])
+  })
+})
+
+test('intersects retired generation with search, site and KST dates before paging', t => {
+  const { run, sql } = fixture(t)
+  const fleet = Array.from({ length: 21 }, (_, index) => device(index, 's1', 2))
+  run([...fleet, device(21, 's2', 2), device(22, 's1', 2), device(23),
+    { ...device(24, 's1', 2), id: 'Other_24' }])
+  run([])
+  sql(`
+    UPDATE enrollment_event SET recorded_at = CASE id
+      WHEN 'Device_22' THEN '2024-02-29T15:00:00.000Z'
+      ELSE '2024-02-28T15:00:00.000Z'
+    END WHERE kind = 'retired';
+  `)
+  run([], registry => {
+    const query = { q: 'dEVICE_', site: 's1', retiredFrom: '2024-02-29', retiredTo: '2024-02-29' }
+    const first = read(registry, { ...query, generation: '2' })
+    assert.equal(first.total, 21)
+    assert.deepEqual(first.items.map(({ id, generation }) => [id, generation]),
+      fleet.slice(1).reverse().map(({ id, generation }) => [id, generation]))
+    assert.ok(first.nextCursor)
+    const second = read(registry, { ...query, generation: '2', cursor: first.nextCursor })
+    assert.equal(second.generation, 2)
+    assert.equal(second.total, 21)
+    assert.deepEqual(second.items.map(row => row.id), ['Device_0'])
+    assert.equal(second.nextCursor, null)
+    const legacy = read(registry, query)
+    assert.deepEqual(Object.keys(legacy).sort(), ['items', 'nextCursor', 'scopeRevision', 'total'])
+    assert.equal(legacy.total, 22)
+    assert.equal(legacy.items[0].id, 'Device_23')
+    assert.throws(() => read(registry, { ...query, generation: '1', cursor: first.nextCursor }), expired)
+  })
+  // Leave identical matching rows with and without the generation condition.
+  sql("UPDATE enrollment_event SET recorded_at = '2024-02-29T15:00:00.000Z' WHERE id = 'Device_23' AND kind = 'retired'")
+  run([], registry => {
+    const query = { q: 'device_', site: 's1', retiredTo: '2024-02-29' }
+    const legacy = read(registry, query)
+    const filtered = read(registry, { ...query, generation: '2' })
+    assert.equal(legacy.total, filtered.total)
+    assert.deepEqual(legacy.items, filtered.items)
+    assert.ok(legacy.nextCursor)
+    assert.ok(filtered.nextCursor)
+    assert.throws(() => read(registry, { ...query, cursor: filtered.nextCursor }), expired)
+    assert.throws(() => read(registry, { ...query, generation: '2', cursor: legacy.nextCursor }), expired)
+  })
+})
+
 test('pages retired installations in stable order with scoped filters and event projections', t => {
   const { run } = fixture(t)
   const fleet = Array.from({ length: 22 }, (_, index) => device(index, index % 2 ? 's1' : 's2'))
@@ -103,6 +174,12 @@ test('revalidates administrator access and rejects invalid queries', t => {
     for (const params of ['q=', 'site=', 'cursor=', 'q=x&q=y', 'limit=20', 'q=%C3%A9', 'q=x%0A', `q=${'x'.repeat(65)}`]) {
       assert.throws(() => registry.retired(admin, new URLSearchParams(params)), invalidQuery)
     }
+    for (const generation of ['', '0', '01', '+1', '-1', '1.0', '1e1', ' 1', '1 ', '1\n', '１', '9007199254740992']) {
+      assert.throws(() => read(registry, { generation }), invalidQuery, JSON.stringify(generation))
+    }
+    assert.throws(() => read(registry, [['generation', '1'], ['generation', '1']]), invalidQuery)
+    assert.throws(() => read(registry, { generation: '1' }, null), { status: 401, code: 'unauthenticated' })
+    assert.throws(() => read(registry, { generation: '1' }, viewer), { status: 403, code: 'forbidden' })
   })
 })
 

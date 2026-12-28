@@ -32,13 +32,14 @@ export function validRetiredDates(query: RetiredDates): boolean {
   return start < end;
 }
 
-export function retiredPath({ q, site, cursor, retiredFrom, retiredTo }: RetiredQuery): string {
+export function retiredPath({ q, site, cursor, retiredFrom, retiredTo, generation }: RetiredQuery): string {
   const params = new URLSearchParams();
   if (q !== "") params.set("q", q);
   if (site !== null) params.set("site", site);
   if (cursor !== null) params.set("cursor", cursor);
   if (retiredFrom !== undefined) params.set("retiredFrom", retiredFrom);
   if (retiredTo !== undefined) params.set("retiredTo", retiredTo);
+  if (validGeneration(generation)) params.set("generation", String(generation));
   return params.size ? "/retired?" + params : "/retired";
 }
 
@@ -54,14 +55,18 @@ function validTimestamp(value: unknown): boolean {
     new Date(time).toISOString() === (value.includes(".") ? value : value.replace("Z", ".000Z"));
 }
 
-function validGeneration(value: number): boolean {
-  return Number.isSafeInteger(value) && value >= 1;
+export function validGeneration(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 
 export function validRetiredPage(data: RetiredPage, query: RetiredQuery): boolean {
   const [start, end] = retiredBounds(query);
+  const { generation } = query;
+  const hasGeneration = generation !== undefined;
   if (!(start < end)) return false;
-  if (!nonempty(data?.scopeRevision) || Object.keys(data).length !== 4 ||
+  if (!nonempty(data?.scopeRevision) || Object.keys(data).length !== (hasGeneration ? 5 : 4) ||
+      Object.prototype.hasOwnProperty.call(data, "generation") !== hasGeneration ||
+      data.generation !== generation || (hasGeneration && !validGeneration(generation)) ||
       !Number.isSafeInteger(data.total) || !Array.isArray(data.items) ||
       data.items.length > PAGE_SIZE || data.items.length > data.total) return false;
 
@@ -82,7 +87,8 @@ export function validRetiredPage(data: RetiredPage, query: RetiredQuery): boolea
   for (const row of data.items) {
     if (typeof row?.id !== "string" || !DEVICE_ID.test(row.id) || ids.has(row.id) ||
         Object.keys(row).length !== 5 || !row.id.toLowerCase().includes(q) ||
-        !validGeneration(row.generation) || !nonempty(row.siteId) ||
+        !validGeneration(row.generation) || (hasGeneration && row.generation !== generation) ||
+        !nonempty(row.siteId) ||
         (query.site !== null && row.siteId !== query.site) || !validTimestamp(row.retiredAt) ||
         !Array.isArray(row.events) || row.events.length < 1 || row.events.length > PAGE_SIZE) return false;
 

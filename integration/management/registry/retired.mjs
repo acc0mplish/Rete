@@ -3,7 +3,7 @@ import { fail } from './validation.mjs'
 
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
-const queryKeys = new Set(['q', 'site', 'cursor', 'retiredFrom', 'retiredTo'])
+const queryKeys = new Set(['q', 'site', 'cursor', 'retiredFrom', 'retiredTo', 'generation'])
 const dayMilliseconds = 24 * 60 * 60_000
 
 function koreanMidnight(date) {
@@ -29,7 +29,13 @@ export function parseRetiredQuery(params) {
   const from = koreanMidnight(params.get('retiredFrom'))
   const to = koreanMidnight(params.get('retiredTo'))
   if (from !== null && to !== null && from > to) fail(400, 'invalid-query')
-  return { q: q.toLowerCase(), site: params.get('site'), cursor: params.get('cursor'), from, to }
+  const rawGeneration = params.get('generation')
+  const generation = rawGeneration === null ? null : Number(rawGeneration)
+  if (rawGeneration !== null
+    && (!/^[1-9]/.test(rawGeneration) || /[^0-9]/.test(rawGeneration) || !Number.isSafeInteger(generation))) {
+    fail(400, 'invalid-query')
+  }
+  return { q: q.toLowerCase(), site: params.get('site'), cursor: params.get('cursor'), from, to, generation }
 }
 
 function digest(value) {
@@ -50,6 +56,7 @@ export function createRetiredReader(db) {
       AND e.site IN (SELECT value FROM json_each(?))
       AND (? IS NULL OR e.site = ?)
       AND instr(lower(i.id), ?) > 0
+      AND (? IS NULL OR i.generation = ?)
     ORDER BY e.recorded_at DESC, e.sequence DESC
   `)
   const history = db.prepare(`
@@ -83,16 +90,18 @@ export function createRetiredReader(db) {
 
   return ({ revision, allowed, admin }, params) => {
     if (!admin) fail(403, 'forbidden')
-    const { q, site, cursor, from, to } = parseRetiredQuery(params)
+    const { q, site, cursor, from, to, generation } = parseRetiredQuery(params)
     const allowedSites = JSON.stringify([...allowed])
-    const rows = list.all(allowedSites, site, site, q)
+    const rows = list.all(allowedSites, site, site, q, generation, generation)
     const dateFiltered = from !== null || to !== null
     const matching = dateFiltered ? rows.filter(({ retiredAt }) => {
       const instant = Date.parse(retiredAt)
       return Number.isFinite(instant) && (from === null || instant >= from)
         && (to === null || instant < to + dayMilliseconds)
     }) : rows
-    const binding = digest(dateFiltered ? [revision, q, site, matching, from, to] : [revision, q, site, matching])
+    const conditions = dateFiltered ? [revision, q, site, matching, from, to] : [revision, q, site, matching]
+    if (generation !== null) conditions.push(generation)
+    const binding = digest(conditions)
     const now = Date.now()
     const { issuedAt, offset } = cursor === null
       ? { issuedAt: now, offset: 0 }
@@ -112,6 +121,9 @@ export function createRetiredReader(db) {
       const payload = Buffer.from(JSON.stringify([binding, issuedAt, end])).toString('base64url')
       nextCursor = `${payload}.${sign(payload).toString('base64url')}`
     }
-    return { scopeRevision: revision, total: matching.length, items, nextCursor }
+    return {
+      scopeRevision: revision, total: matching.length, items, nextCursor,
+      ...(generation === null ? {} : { generation }),
+    }
   }
 }
