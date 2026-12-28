@@ -120,6 +120,14 @@ def gate_plan(gate_id: str, root: Path, args: argparse.Namespace, out_dir: Path)
                     r"18/21 advertised, 14 tombstones$",
                 ],
             },
+            {
+                "command": cmd(root / "crates/rete-module/scripts/generate_proposed_candidates.py", "--check"),
+                "patterns": [r"^Proposed seed drift 0$"],
+            },
+            {
+                "command": cmd(root / "crates/rete-module/scripts/check_proposed_candidates.py"),
+                "patterns": [r"^Proposed seeds OK: 11 candidates, 0 advertised, 0 tombstones$"],
+            },
         ]
     if gate_id == "appendix-references":
         return [{

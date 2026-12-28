@@ -2,6 +2,14 @@
 
 **판정 보류.** 2026-12-27 M2-11(#52) 및 M2 Epic(#40)의 선행 증거는 `8143dd4` 스냅샷에 근거한다. 당시 진입 근거, 단계 값, 로컬 이슈 상태를 확인했다. 최종 통합 SHA의 CI·산출물·실기기·Apple 서명 증거와 제품 결정이 남았다. 판정 기준은 [PRD-3 §16](PRD-3-policy-entitlement.md), [M2-11 수용 기준 및 §2 체크리스트](M2-issues.md)다.
 
+## 2026-12-29 KST · PRD-251 기준선 및 로컬 후보 검증
+
+- `lanes/integration` 기준선 `2ed5e0649f84ebe12cf5639d64c140b4e0282f40`에서 `python3 -B scripts/ci/run_gates.py --baseline-ref main --out-dir <temporary>` 14/14 통과. `gh run list -R acc0mplish/Rete --commit 2ed5e0649f84ebe12cf5639d64c140b4e0282f40` 조회 결과 CI 실행 0건.
+- PRD-251 로컬 후보에서 같은 게이트 명령을 별도 실행해 `manifest-drift` 포함 14/14 통과. 모듈 스크립트 단위 테스트 86건 통과.
+- GitHub 항목 33건은 격리 후보 31건(UX 20건, 제안 11건)과 기존 상위 항목 참조 2건으로 대조했다. 운영 시드 61개, 광고 18/21, tombstone 14개는 그대로 유지됐다.
+
+M2 판정은 보류한다. 원격 CI·서명·실기기 검증 증거는 미확보다.
+
 ## 2026-12-28 KST · PRD-197 기준선 검증
 
 코디네이터가 깨끗한 `lanes/integration` 기준선 `90a5674ee28b2e9d970927044f604a6b0f103c8b`에서 확인했다.
