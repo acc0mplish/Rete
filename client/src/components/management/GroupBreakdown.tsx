@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import type { GroupBreakdownRow, GroupBrowseFilter, GroupOption } from "./contracts.ts";
 import { groupAttention } from "./groupAttention.ts";
+import { GroupPolicySummary } from "./GroupPolicySummary.tsx";
 import "./groupBreakdown.css";
 
 export const REPORTS = [
@@ -53,6 +54,7 @@ export function GroupBreakdown({ rows, groups, onBrowse, canBrowseUnassigned }: 
                 ))}
                 <div><dt>정상 보고 중 목표 미달</dt><dd>{formatCount.format(row.versions.below)}</dd></div>
               </dl>
+              {row.policyCounts && <GroupPolicySummary counts={row.policyCounts} />}
               {onBrowse && (groupId !== null || canBrowseUnassigned) &&
                 <button type="button" className="org-button" data-testid="group-breakdown-browse"
                   aria-label={`${displayLabel} 기기 보기`}

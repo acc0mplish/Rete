@@ -16,7 +16,9 @@
   list-style: none;
 }
 
-.rm-group-breakdown :is(h3, h4, p, ul, dl, dd) {
+.rm-group-breakdown :is(h3, h4, p, ul),
+.rm-group-breakdown :is(article, li) > dl,
+.rm-group-breakdown :is(article, li) > dl > div > dd {
   margin: 0;
 }
 
@@ -36,28 +38,36 @@
   color: var(--klic-component-block-color-text);
 }
 
-@supports (grid-template-rows: subgrid) {
+.rm-group-breakdown :is(article, li):where(:has(> .rm-group-policy)) {
+  grid-template-rows: auto auto 1fr auto;
+}
+
+@supports (grid-template-rows: subgrid) and selector(:has(> .rm-group-policy)) {
   .rm-group-breakdown :is(article, li) {
     grid-row: span 3;
     grid-template-rows: subgrid;
   }
+
+  .rm-group-breakdown :is(article, li):has(> .rm-group-policy) {
+    grid-row: span 4;
+  }
 }
 
-.rm-group-breakdown dl {
+.rm-group-breakdown :is(article, li) > dl {
   display: grid;
   align-content: start;
   gap: calc(var(--klic-component-field-spacing-internal) / 2);
   min-inline-size: 0;
 }
 
-.rm-group-breakdown dl > div {
+.rm-group-breakdown :is(article, li) > dl > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr) fit-content(50%);
   align-items: baseline;
   column-gap: var(--klic-component-field-spacing-internal);
 }
 
-.rm-group-breakdown dd {
+.rm-group-breakdown :is(article, li) > dl > div > dd {
   text-align: end;
   font-variant-numeric: tabular-nums;
 }

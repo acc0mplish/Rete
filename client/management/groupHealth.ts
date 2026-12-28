@@ -1,9 +1,17 @@
-import { REPORT_STATES, type FeatureId, type FeatureStatus, type GroupBreakdownRow, type GroupHealth, type GroupHealthQuery } from "../src/components/management/contracts.ts";
+import {
+  REPORT_STATES, type FeatureId, type FeatureStatus, type GroupBreakdownRow, type GroupHealth,
+  type GroupHealthQuery, type GroupPolicyCounts, type GroupScope,
+} from "../src/components/management/contracts.ts";
 
 const FIELDS = ["scopeRevision", "asOf", "siteId", "groupId", "total", "unassigned", "reports", "versions"];
 const EXTENDED_FIELDS = [...FIELDS, "featureCounts", "reportStates"];
 const BREAKDOWN_FIELDS = [...EXTENDED_FIELDS, "breakdown"];
 const ROW_FIELDS = ["groupId", "total", "reports", "versions"];
+const POLICY_FIELDS = [...EXTENDED_FIELDS, "policyCounts"];
+const POLICY_BREAKDOWN_FIELDS = [...BREAKDOWN_FIELDS, "policyCounts"];
+const POLICY_ROW_FIELDS = [...ROW_FIELDS, "policyCounts"];
+const POLICY_MODULES = ["terminal", "clipboard"] as const;
+const POLICY_KEYS = ["same", "different", "unknown"] as const;
 const FEATURE_IDS = ["terminal", "clipboard.text-image", "core.host"] as const satisfies readonly FeatureId[];
 const FEATURE_STATUSES = [
   "available", "not-included", "policy-blocked", "permission-required", "not-applicable", "unknown",
@@ -15,7 +23,7 @@ const VERSION_KEYS = [
   "below", "met", "unknown", "unconfigured",
 ] as const satisfies readonly (keyof GroupHealth["versions"])[];
 
-export function groupScopeParams({ siteId, groupId }: GroupHealthQuery): URLSearchParams | null {
+export function groupScopeParams({ siteId, groupId }: GroupScope): URLSearchParams | null {
   if (typeof siteId !== "string" || !/^[\p{L}\p{M}\p{N} _-]{1,64}$/u.test(siteId) ||
       siteId.trim() === "") return null;
   if (groupId !== null && !validGroupId(groupId)) return null;
@@ -25,10 +33,11 @@ export function groupScopeParams({ siteId, groupId }: GroupHealthQuery): URLSear
 }
 
 export function groupHealthPath(query: GroupHealthQuery): string | null {
-  if (!validBreakdownQuery(query)) return null;
+  if (!validGroupHealthMode(query)) return null;
   const params = groupScopeParams(query);
   if (params === null) return null;
   if (query.includeBreakdown === true) params.set("breakdown", "1");
+  if (query.includePolicy === true) params.set("policy", "1");
   return "/group-health?" + params;
 }
 
@@ -36,8 +45,9 @@ function validGroupId(value: unknown): value is string {
   return typeof value === "string" && value.length === 64 && /^[0-9a-f]{64}$/.test(value);
 }
 
-function validBreakdownQuery({ groupId, includeBreakdown }: GroupHealthQuery): boolean {
-  return includeBreakdown === undefined || (includeBreakdown === true && groupId === null);
+function validGroupHealthMode({ groupId, includeBreakdown, includePolicy }: GroupHealthQuery): boolean {
+  return (includePolicy === undefined || includePolicy === true) &&
+    (includeBreakdown === undefined || (includeBreakdown === true && groupId === null));
 }
 
 export function exactRecord(value: unknown, fields: readonly string[]): value is Record<string, unknown> {
@@ -69,11 +79,15 @@ function countsMatch<Key extends string>(
 }
 
 export function validGroupHealth(value: unknown, query: GroupHealthQuery): value is GroupHealth {
-  if (!validBreakdownQuery(query)) return false;
+  if (!validGroupHealthMode(query) || groupScopeParams(query) === null) return false;
   const compare = query.includeBreakdown === true;
-  const extended = exactRecord(value, compare ? BREAKDOWN_FIELDS : EXTENDED_FIELDS);
-  if (!extended && (compare || !exactRecord(value, FIELDS))) return false;
-  const { scopeRevision, asOf, siteId, groupId, total, unassigned, reports, versions } = value;
+  const policy = query.includePolicy === true;
+  const extendedFields = compare
+    ? (policy ? POLICY_BREAKDOWN_FIELDS : BREAKDOWN_FIELDS)
+    : (policy ? POLICY_FIELDS : EXTENDED_FIELDS);
+  const extended = exactRecord(value, extendedFields);
+  if (!extended && (compare || policy || !exactRecord(value, FIELDS))) return false;
+  const { scopeRevision, asOf, siteId, groupId, total, unassigned, reports, versions, policyCounts } = value;
   return typeof scopeRevision === "string" && scopeRevision !== "" && scopeRevision.trim() === scopeRevision &&
     validTimestamp(asOf) && siteId === query.siteId && groupId === query.groupId &&
     validCount(total) && validCount(unassigned) && unassigned <= total &&
@@ -82,7 +96,18 @@ export function validGroupHealth(value: unknown, query: GroupHealthQuery): value
     (!extended || (
       validFeatureCounts(value.featureCounts, total) && countsMatch(value.reportStates, REPORT_STATES, total)
     )) &&
-    (!compare || validBreakdown(value.breakdown, { total, reports, versions }, unassigned));
+    (policy
+      ? validPolicyCounts(policyCounts, total, reports.normal) &&
+        (!compare || validBreakdown(value.breakdown, { total, reports, versions, policyCounts }, unassigned))
+      : (!compare || validBreakdown(value.breakdown, { total, reports, versions }, unassigned)));
+}
+
+function validPolicyCounts(value: unknown, total: number, normal: number): value is GroupPolicyCounts {
+  if (!exactRecord(value, POLICY_MODULES)) return false;
+  return POLICY_MODULES.every(module => {
+    const counts = value[module];
+    return countsMatch(counts, POLICY_KEYS, total) && counts.unknown >= total - normal;
+  });
 }
 
 function validBreakdown(
@@ -92,11 +117,16 @@ function validBreakdown(
   let remainingTotal = site.total;
   const remainingReports = { ...site.reports };
   const remainingVersions = { ...site.versions };
+  const { policyCounts } = site;
+  const remainingPolicy = policyCounts && {
+    terminal: { ...policyCounts.terminal },
+    clipboard: { ...policyCounts.clipboard },
+  };
   let previousGroupId = "";
   let unassignedTotal = 0;
 
   for (const [index, row] of value.entries()) {
-    if (!exactRecord(row, ROW_FIELDS)) return false;
+    if (!exactRecord(row, remainingPolicy ? POLICY_ROW_FIELDS : ROW_FIELDS)) return false;
     const { groupId, total, reports, versions } = row;
     if (!validCount(total) || total === 0 || total > remainingTotal ||
         !countsMatch(reports, REPORT_KEYS, total) || !countsMatch(versions, VERSION_KEYS, reports.normal)) return false;
@@ -116,11 +146,23 @@ function validBreakdown(
       remainingVersions[key] -= versions[key];
       if (remainingVersions[key] < 0) return false;
     }
+    if (remainingPolicy) {
+      const counts = row.policyCounts;
+      if (!validPolicyCounts(counts, total, reports.normal)) return false;
+      for (const module of POLICY_MODULES) {
+        for (const key of POLICY_KEYS) {
+          remainingPolicy[module][key] -= counts[module][key];
+          if (remainingPolicy[module][key] < 0) return false;
+        }
+      }
+    }
   }
 
   return remainingTotal === 0 && unassignedTotal === unassigned &&
     REPORT_KEYS.every(key => remainingReports[key] === 0) &&
-    VERSION_KEYS.every(key => remainingVersions[key] === 0);
+    VERSION_KEYS.every(key => remainingVersions[key] === 0) &&
+    (!remainingPolicy || POLICY_MODULES.every(module =>
+      POLICY_KEYS.every(key => remainingPolicy[module][key] === 0)));
 }
 
 function validFeatureCounts(value: unknown, total: number): boolean {

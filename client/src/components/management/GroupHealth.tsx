@@ -8,6 +8,7 @@ import { GroupChanges } from "./GroupChanges.tsx";
 import { GroupRecoveries } from "./GroupRecoveries.tsx";
 import { GroupPreflight } from "./GroupPreflight.tsx";
 import { GroupFeatures } from "./GroupFeatures.tsx";
+import { GroupPolicySummary } from "./GroupPolicySummary.tsx";
 import "./groupHealth.css";
 
 const VERSIONS = [
@@ -21,6 +22,7 @@ const formatCount = new Intl.NumberFormat("ko-KR");
 type HealthInventory = Pick<Inventory, "getGroupHealth" | "getGroupChanges" | "getGroupRecoveries" | "getGroupPreflight">;
 type AccessHandler = (error: InventoryError) => void;
 type HealthResult = InventoryResult<Summary>;
+type ReadMode = "default" | "compare" | "policy";
 type State = { kind: "idle" | "loading" } | { kind: "settled"; result: HealthResult };
 const unavailable = { ok: false, error: { status: 503, code: "unavailable" } } as const;
 
@@ -45,7 +47,9 @@ export async function readGroupHealth(
     if (result.data.scopeRevision !== request.scopeRevision) {
       result = { ok: false, error: { status: 403, code: "forbidden" } };
     } else if (result.data.siteId !== query.siteId || result.data.groupId !== query.groupId
-      || (result.data.breakdown !== undefined) !== (query.includeBreakdown === true)) {
+      || (result.data.breakdown !== undefined) !== (query.includeBreakdown === true)
+      || (result.data.policyCounts !== undefined) !== (query.includePolicy === true)
+      || result.data.breakdown?.some(row => (row.policyCounts !== undefined) !== (query.includePolicy === true))) {
       result = unavailable;
     }
   }
@@ -83,6 +87,11 @@ export function GroupHealthResults({ summary, onBrowseClients }: {
           </dl>
         </div>
       </div>
+      {summary.policyCounts && <>
+        <p>최신 정상 보고에서 터미널·클립보드의 로컬 선택과 유효 정책을 대조한 기기 수입니다.
+          차이는 규정 위반이나 배포 성공을 뜻하지 않습니다. 미확인은 정상 보고가 없거나 정책을 대조할 근거가 없는 기기입니다.</p>
+        <GroupPolicySummary counts={summary.policyCounts} />
+      </>}
       {summary.featureCounts && summary.reportStates &&
         <GroupFeatures featureCounts={summary.featureCounts} reportStates={summary.reportStates}
           onBrowse={onBrowseClients && (filter => onBrowseClients(summary.siteId, summary.groupId, filter))} />}
@@ -132,27 +141,32 @@ export function GroupHealth({
   const [siteId, setSiteId] = useState("");
   const [groupId, setGroupId] = useState("");
   const [state, setState] = useState<State>({ kind: "idle" });
-  const active = useRef<{ controller: AbortController; compare: boolean } | null>(null);
+  const active = useRef<{ controller: AbortController; mode: ReadMode } | null>(null);
   const canRead = session.principal.role === "admin" && session.permissions.organization && !!inventory.getGroupHealth;
+  const groups = session.scope.groups.filter(group => group.siteId === siteId);
+  const hasSite = session.scope.sites.some(site => site.id === siteId);
+  const hasPolicyScope = hasSite && (!groupId || groups.some(group => group.id === groupId));
   useLayoutEffect(() => {
+    active.current = null;
     setState({ kind: "idle" });
     return () => active.current?.controller.abort();
   }, [inventory, session.scopeRevision, session.principal.id, canRead]);
 
   useLayoutEffect(() => {
-    if (canCompareGroups !== true && active.current?.compare) {
-      active.current.controller.abort();
+    const request = active.current;
+    if (request && request.mode !== "default" &&
+      (canCompareGroups !== true || (request.mode === "policy" && !hasPolicyScope))) {
+      request.controller.abort();
       active.current = null;
       setState({ kind: "idle" });
     }
-  }, [canCompareGroups]);
+  }, [canCompareGroups, hasPolicyScope]);
 
   if (!canRead) return null;
-  const groups = session.scope.groups.filter(group => group.siteId === siteId);
   const result = state.kind === "settled" ? state.result : null;
   const breakdown = result?.ok ? result.data.breakdown : undefined;
   const comparisonScopeMismatch = breakdown !== undefined && (
-    !session.scope.sites.some(site => site.id === siteId)
+    !hasSite
     || !matchesSiteGroups(groups, breakdown)
   );
   const onScopeMissing = (error: Extract<InventoryError, { status: 404 }>) =>
@@ -164,14 +178,19 @@ export function GroupHealth({
     setState({ kind: "idle" });
   }
 
-  function read(compare: boolean) {
-    if (!siteId || (compare && (groupId || canCompareGroups !== true))) return;
+  function read(mode: ReadMode) {
+    if (!siteId || (mode !== "default" && canCompareGroups !== true)) return;
+    if (mode === "compare" && groupId) return;
+    if (mode === "policy" && !hasPolicyScope) return;
+    const includeBreakdown = mode === "compare" || (mode === "policy" && !groupId);
     active.current?.controller.abort();
     const controller = new AbortController();
-    active.current = { controller, compare };
+    active.current = { controller, mode };
     setState({ kind: "loading" });
     void readGroupHealth(inventory, {
-      siteId, groupId: groupId || null, ...(compare ? { includeBreakdown: true } : {}),
+      siteId, groupId: groupId || null,
+      ...(includeBreakdown ? { includeBreakdown: true } : {}),
+      ...(mode === "policy" ? { includePolicy: true } : {}),
     }, {
       scopeRevision: session.scopeRevision, signal: controller.signal,
     }, onAccessError, result => setState({ kind: "settled", result }));
@@ -203,9 +222,11 @@ export function GroupHealth({
           </select>
         </label>
         <button type="button" className="org-button" data-testid="group-health-read"
-          disabled={!siteId} onClick={() => read(false)}>{state.kind === "idle" ? "조회" : "다시 조회"}</button>
+          disabled={!siteId} onClick={() => read("default")}>{state.kind === "idle" ? "조회" : "다시 조회"}</button>
         {canCompareGroups === true && !groupId && <button type="button" className="org-button"
-          data-testid="group-health-compare" disabled={!siteId} onClick={() => read(true)}>그룹 비교</button>}
+          data-testid="group-health-compare" disabled={!siteId} onClick={() => read("compare")}>그룹 비교</button>}
+        {canCompareGroups === true && <button type="button" className="org-button"
+          data-testid="group-health-policy" disabled={!hasPolicyScope} onClick={() => read("policy")}>정책 대조</button>}
       </div>
       {state.kind === "loading" && <p role="status">사업장·그룹 상태를 불러오는 중입니다.</p>}
       {result && !result.ok && <p role="alert">{result.error.status === 404
@@ -213,7 +234,8 @@ export function GroupHealth({
         : "사업장·그룹 상태를 불러올 수 없습니다."}</p>}
       {canCompareGroups === true && comparisonScopeMismatch &&
         <p role="alert">그룹 정보가 변경되었습니다. 조직 정보를 새로고침한 뒤 다시 비교하세요.</p>}
-      {result?.ok && (breakdown === undefined || (canCompareGroups === true && !comparisonScopeMismatch)) && <>
+      {result?.ok && (breakdown === undefined || (canCompareGroups === true && !comparisonScopeMismatch)) &&
+        (!result.data.policyCounts || (canCompareGroups === true && hasPolicyScope)) && <>
         <GroupHealthResults summary={result.data} onBrowseClients={onBrowseClients} />
         {breakdown !== undefined && <GroupBreakdown rows={breakdown} groups={groups}
           onBrowse={onBrowseClients && ((groupId, filter) => onBrowseClients(siteId, groupId, filter))}

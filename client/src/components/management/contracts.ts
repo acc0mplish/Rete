@@ -1307,10 +1307,19 @@ export interface ServiceAuditSummary {
   readonly items: readonly ServiceAuditSummaryItem[];
 }
 
-export interface GroupHealthQuery {
+export interface GroupScope {
   readonly siteId: string;
   readonly groupId: string | null;
+}
+
+export interface GroupHealthQuery extends GroupScope {
   readonly includeBreakdown?: true;
+  readonly includePolicy?: true;
+}
+
+export interface GroupPolicyCounts {
+  readonly terminal: Readonly<Record<"same" | "different" | "unknown", number>>;
+  readonly clipboard: GroupPolicyCounts["terminal"];
 }
 
 export interface GroupBreakdownRow {
@@ -1320,6 +1329,7 @@ export interface GroupBreakdownRow {
     "suspended" | "outage" | "pending" | "never" | "delayed" | "longUnreported" | "normal", number
   >>;
   readonly versions: Readonly<Record<"below" | "met" | "unknown" | "unconfigured", number>>;
+  readonly policyCounts?: GroupPolicyCounts;
 }
 
 export interface GroupHealth extends GroupBreakdownRow {
@@ -1339,7 +1349,7 @@ export type GroupBrowseFilter =
 
 export type GroupChangeField = "alias" | "group" | "owner" | "tags";
 
-export interface GroupChangesQuery extends GroupHealthQuery {
+export interface GroupChangesQuery extends GroupScope {
   readonly field: GroupChangeField | null;
   readonly device: DeviceId | null;
 }
@@ -1359,7 +1369,7 @@ export interface GroupChangesPage extends GroupChangesQuery {
   readonly items: readonly GroupChangeItem[];
 }
 
-export interface GroupRecoveriesQuery extends GroupHealthQuery {
+export interface GroupRecoveriesQuery extends GroupScope {
   readonly phase: ReportRecovery["phase"] | null;
   readonly device: DeviceId | null;
 }
@@ -1381,7 +1391,7 @@ export interface GroupRecoveriesPage extends GroupRecoveriesQuery {
 
 export type GroupPreflightReason = "space" | "windows" | "macos" | "linux" | "unknown" | "evidence" | "clear";
 
-export interface GroupPreflightQuery extends GroupHealthQuery {
+export interface GroupPreflightQuery extends GroupScope {
   readonly reason: GroupPreflightReason | null;
   readonly device: string | null;
 }

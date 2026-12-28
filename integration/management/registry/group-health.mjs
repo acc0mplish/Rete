@@ -1,4 +1,5 @@
 import { featureStatuses, validFeatureQuery } from './features.mjs'
+import { addGroupPolicyCounts, groupPolicyCounts } from './group-policy.mjs'
 import { fail, isSiteId } from './validation.mjs'
 import { versionStates } from './versions.mjs'
 
@@ -25,22 +26,26 @@ function healthCounts() {
   }
 }
 
-export function readGroupHealth({ admin, allowed, revision }, params, rows, outages, readFeatureStatuses) {
+export function readGroupHealth({ admin, allowed, revision }, params, rows, outages, readFeatureStatuses, readGroupPolicy) {
   if (!admin) fail(403, 'forbidden')
   if (!(params instanceof URLSearchParams)) fail(400, 'invalid-query')
   const siteId = params.get('site')
   const groupId = params.get('group')
   const breakdownParam = params.get('breakdown')
   const includeBreakdown = breakdownParam !== null
+  const policyParam = params.get('policy')
+  const includePolicy = policyParam !== null
   if (!isSiteId(siteId) || (groupId !== null && !/^[0-9a-f]{64}$/.test(groupId)) ||
       (includeBreakdown && (breakdownParam !== '1' || groupId !== null)) ||
-      params.size !== (groupId !== null || includeBreakdown ? 2 : 1)) fail(400, 'invalid-query')
+      (includePolicy && policyParam !== '1') ||
+      params.size !== 1 + Number(groupId !== null || includeBreakdown) + Number(includePolicy)) fail(400, 'invalid-query')
   if (!allowed.has(siteId)) fail(404, 'not-found')
 
   const asOf = new Date().toISOString()
   const { reports, versions } = healthCounts()
   const reportStates = Object.fromEntries(Object.keys(reportKeys).map(state => [state, 0]))
   const groups = includeBreakdown ? new Map() : null
+  const normalRows = includePolicy ? [] : null
   const ids = []
   let unassigned = 0
   for (const row of rows(new Set([siteId]), asOf, false)) {
@@ -50,6 +55,7 @@ export function readGroupHealth({ admin, allowed, revision }, params, rows, outa
     if (!row.group) unassigned++
     const key = reportKey(row, asOf, outages)
     reports[key]++
+    if (key === 'normal' && normalRows) normalRows.push(row)
     const version = key === 'normal' ? row.versionTarget?.state ?? 'unconfigured' : null
     if (version !== null) versions[version]++
     if (groups) {
@@ -79,6 +85,19 @@ export function readGroupHealth({ admin, allowed, revision }, params, rows, outa
     featureCounts[feature] = counts
   }
   const result = { scopeRevision: revision, asOf, siteId, groupId, total, unassigned, reports, versions, featureCounts, reportStates }
+  if (normalRows) {
+    const observations = readGroupPolicy(normalRows.map(row => row.id))
+    result.policyCounts = groupPolicyCounts(total)
+    if (groups) {
+      for (const counts of groups.values()) counts.policyCounts = groupPolicyCounts(counts.total)
+    }
+    for (const row of normalRows) {
+      if (!observations.has(row.id)) fail(503, 'unavailable')
+      const observation = observations.get(row.id)
+      addGroupPolicyCounts(result.policyCounts, observation)
+      if (groups) addGroupPolicyCounts(groups.get(row.group?.id ?? null).policyCounts, observation)
+    }
+  }
   if (groups) {
     const unassignedGroup = groups.get(null)
     groups.delete(null)

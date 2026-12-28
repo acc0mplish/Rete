@@ -3172,6 +3172,10 @@ test('group health HTTPS GET requires a scoped browser administrator and rejects
       const { id, generation, fingerprint } = config.devices[0];
       registry.report(fingerprint, { id, generation, sequence: 1, os: 'linux', version: '1.0.0',
         features: { profile: 'controller', modules: { terminal: 'policy-blocked', 'core.host': 'not-applicable' } },
+        policyObservation: {
+          terminal: { version: 1, local: 'allow', effective: 'deny' },
+          'clipboard.text-image': { version: 2, local: 'deny', effective: 'deny' },
+        },
       });
       return registry;
     },
@@ -3188,7 +3192,8 @@ test('group health HTTPS GET requires a scoped browser administrator and rejects
     },
   }, body);
 
-  for (const query of ['site=s1', 'site=s1&breakdown=1']) {
+  for (const query of ['site=s1', 'site=s1&breakdown=1', 'site=s1&policy=1',
+    'site=s1&breakdown=1&policy=1', `site=s1&group=${groupId}&policy=1`]) {
     expectError(await send({ query, method: 'POST' }), 404, 'not-found');
     expectError(await send({ query, headers: { Cookie: 'test=missing' } }), 401, 'unauthenticated');
     expectError(await send({ query, headers: { Authorization: `Bearer ${'a'.repeat(64)}` } }), 401, 'unauthenticated');
@@ -3206,11 +3211,15 @@ test('group health HTTPS GET requires a scoped browser administrator and rejects
     'site=s1&group=', 'site=s1&group=abc', `site=s1&group=${groupId}&group=${groupId}`,
     'breakdown=1', 'site=s1&breakdown', 'site=s1&breakdown=0', 'site=s1&breakdown=true',
     'site=s1&breakdown=1%0A', 'site=s1&breakdown=1&breakdown=1', 'site=s1&breakdown=1&site=s1',
-    'site=s1&breakdown=1&extra=x', `site=s1&group=${groupId}&breakdown=1`]) {
+    'site=s1&breakdown=1&extra=x', `site=s1&group=${groupId}&breakdown=1`,
+    'policy=1', 'site=s1&policy', 'site=s1&policy=', 'site=s1&policy=0', 'site=s1&policy=true',
+    'site=s1&policy=1%0A', 'site=s1&policy=1&policy=1', 'site=s1&policy=1&site=s1',
+    'site=s1&policy=1&extra=x', `site=s1&group=${groupId}&breakdown=1&policy=1`]) {
     expectError(await send({ query }), 400, 'invalid-query');
   }
   for (const query of ['site=missing', 'site=missing&breakdown=1', `site=empty&group=${groupId}`,
-    `site=s1&group=${'b'.repeat(64)}`]) {
+    `site=s1&group=${'b'.repeat(64)}`, 'site=missing&policy=1',
+    `site=empty&group=${groupId}&policy=1`]) {
     expectError(await send({ query }), 404, 'not-found');
   }
 
@@ -3241,7 +3250,38 @@ test('group health HTTPS GET requires a scoped browser administrator and rejects
     };
     if (includeBreakdown) expected.breakdown = total ? [{ groupId, total, reports, versions }] : [];
     assert.deepEqual(result, expected);
+
+    query.set('policy', '1');
+    const extended = await send({ query });
+    assert.equal(extended.status, 200);
+    assert.equal(extended.headers['cache-control'], 'no-store');
+    const policyCounts = {
+      terminal: { same: 0, different: total, unknown: 0 },
+      clipboard: { same: total, different: 0, unknown: 0 },
+    };
+    const extendedResult = JSON.parse(extended.body);
+    assert.equal(new Date(extendedResult.asOf).toISOString(), extendedResult.asOf);
+    assert.deepEqual(extendedResult, {
+      ...expected, asOf: extendedResult.asOf, policyCounts,
+      ...(includeBreakdown && { breakdown: expected.breakdown.map(row => ({ ...row, policyCounts })) }),
+    });
   }
+
+  const sql = new DatabaseSync(config.db);
+  try {
+    sql.exec("UPDATE report_history SET policy_observation = '{broken'");
+  } finally {
+    sql.close();
+  }
+  for (const query of ['site=s1&policy=1', 'site=s1&breakdown=1&policy=1',
+    `site=s1&group=${groupId}&policy=1`]) {
+    expectError(await send({ query }), 503, 'unavailable');
+  }
+  const ordinary = await send({ query: 'site=s1&breakdown=1' });
+  assert.equal(ordinary.status, 200);
+  const result = JSON.parse(ordinary.body);
+  assert.equal(Object.hasOwn(result, 'policyCounts'), false);
+  assert.equal(Object.hasOwn(result.breakdown[0], 'policyCounts'), false);
 });
 
 test('group changes HTTPS GET requires a browser administrator and a persisted read audit', async t => {

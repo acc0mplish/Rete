@@ -1,0 +1,37 @@
+.rm-group-policy {
+  display: grid;
+  align-content: start;
+  gap: var(--klic-component-field-spacing-internal);
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  padding-block-start: var(--klic-component-field-spacing-internal);
+  border-block-start: 1px solid var(--klic-component-block-color-border);
+  font-size: var(--klic-component-block-typography-label-font-size);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.rm-group-policy > div {
+  min-inline-size: 0;
+}
+
+.rm-group-policy dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(var(--klic-component-field-spacing-internal) / 2);
+  margin: calc(var(--klic-component-field-spacing-internal) / 2) 0 0;
+  text-align: center;
+}
+
+.rm-group-policy dt {
+  margin: 0;
+  color: var(--klic-component-block-color-muted);
+}
+
+.rm-group-policy dd {
+  margin: 0;
+  color: var(--klic-component-block-color-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}

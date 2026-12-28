@@ -24,6 +24,7 @@ import {
 import { createFieldReturn, reconcileFieldReturn } from './registry/field-return.mjs'
 import { createGroupChanges, reconcileGroupChanges } from './registry/group-changes.mjs'
 import { readGroupHealth } from './registry/group-health.mjs'
+import { createGroupPolicyReader } from './registry/group-policy.mjs'
 import { createGroupPreflight } from './registry/group-preflight.mjs'
 import { readGroupRecoveries } from './registry/group-recoveries.mjs'
 import { createMemberScopes, reconcileMemberScopes } from './registry/member-scopes.mjs'
@@ -342,6 +343,7 @@ export function createRegistry(config) {
     const fieldReturn = createFieldReturn(db)
     const readScopedDevices = allowed => active.all().filter(saved => inScope(saved, allowed))
     const readGroupChanges = createGroupChanges(db, organization.id, readScopedDevices)
+    const readGroupPolicy = createGroupPolicyReader(db)
     const receiptHistory = createReceiptHistory(db, organization.id, readScopedDevices)
     const readBatchHistory = createBatchHistory(db, organization.id, readScopedDevices)
 
@@ -500,7 +502,7 @@ export function createRegistry(config) {
       },
       groupHealth(member, params) {
         return transaction(db, () =>
-          readGroupHealth(scope(member), params, rows, outages, features.readStatuses), 'BEGIN')
+          readGroupHealth(scope(member), params, rows, outages, features.readStatuses, readGroupPolicy), 'BEGIN')
       },
       groupChanges(member, params) {
         return transact(() => readGroupChanges(scope(member), params))
