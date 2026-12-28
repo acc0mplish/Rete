@@ -134,3 +134,96 @@ test("group recoveries forwards scope revision, filters and late authorization e
     await assert.rejects(read(), { name: "AbortError" });
   }
 });
+
+const collectionQuery = {
+  ...query, groupId: "a".repeat(64), phase: "confirmed", device: confirmed.id, includeCollection: true,
+} as const satisfies GroupRecoveriesQuery;
+const filteredPage: GroupRecoveriesPage = {
+  ...page, groupId: collectionQuery.groupId, phase: collectionQuery.phase, device: collectionQuery.device,
+  counts: { observing: 0, confirmed: 1 }, items: [confirmed],
+};
+const outagePage: GroupRecoveriesPage = {
+  ...filteredPage, counts: { observing: 0, confirmed: 0 }, items: [],
+  collectionOutage: { lastConfirmedAt: asOf },
+};
+
+test("group recoveries only serializes the true collection opt-in", () => {
+  const path = groupRecoveriesPath(collectionQuery);
+  assert.ok(path?.startsWith("/group-recoveries?"));
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(path?.split("?")[1])), {
+    site: query.siteId, group: collectionQuery.groupId, phase: "confirmed", device: confirmed.id, collection: "1",
+  });
+  assert.equal(new URLSearchParams(groupRecoveriesPath(query)?.split("?")[1]).has("collection"), false);
+  for (const flag of [false, null, 0, 1, "", "1", "true", []]) {
+    assert.equal(groupRecoveriesPath({ ...query, includeCollection: flag as unknown as true }), null);
+  }
+});
+
+test("group recoveries enforces exact collection response keys, timestamps and empty outage results", () => {
+  for (const valid of [
+    { ...filteredPage, collectionOutage: null },
+    outagePage,
+    { ...outagePage, collectionOutage: { lastConfirmedAt: null } },
+    { ...outagePage, collectionOutage: { lastConfirmedAt: "2026-12-26T09:00:00.000Z" } },
+  ]) {
+    assert.equal(validGroupRecoveriesPage(valid, collectionQuery), true);
+  }
+  const legacyQuery = { ...query, groupId: collectionQuery.groupId, phase: collectionQuery.phase, device: confirmed.id };
+  assert.equal(validGroupRecoveriesPage(filteredPage, legacyQuery), true);
+  for (const unexpected of [null, outagePage.collectionOutage]) {
+    assert.equal(validGroupRecoveriesPage({ ...filteredPage, collectionOutage: unexpected }, legacyQuery), false);
+  }
+  for (const invalid of [
+    filteredPage,
+    { ...outagePage, includeCollection: true },
+    { ...outagePage, collectionOutage: undefined },
+    { ...outagePage, collectionOutage: false },
+    { ...outagePage, collectionOutage: [] },
+    { ...outagePage, collectionOutage: {} },
+    { ...outagePage, collectionOutage: { lastConfirmedAt: asOf, reason: "synthetic" } },
+    ...[0, "", "2026-12-28T12:00:00Z", "2026-02-30T12:00:00.000Z", "2026-12-28T12:00:00.001Z"].map(
+      lastConfirmedAt => ({ ...outagePage, collectionOutage: { lastConfirmedAt } }),
+    ),
+    { ...outagePage, counts: { observing: 1, confirmed: 0 } },
+    { ...outagePage, counts: { observing: 0, confirmed: 1 } },
+    { ...outagePage, items: [confirmed] },
+    { ...filteredPage, collectionOutage: { lastConfirmedAt: asOf } },
+  ]) {
+    assert.equal(validGroupRecoveriesPage(invalid, collectionQuery), false, JSON.stringify(invalid));
+  }
+});
+
+test("group recovery adapter forwards collection opt-in and rejects invalid queries and responses without retry", async t => {
+  const getGroupRecoveries = inventory.getGroupRecoveries!;
+  const options = { scopeRevision: page.scopeRevision, signal: new AbortController().signal };
+  let payload: unknown = outagePage;
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _options: RequestInit) => Response.json(payload));
+
+  assert.deepEqual(await getGroupRecoveries({ ...query, includeCollection: false as unknown as true }, options),
+    { ok: false, error: { status: 400, code: "invalid-query" } });
+  assert.equal(fetch.mock.callCount(), 0);
+
+  assert.deepEqual(await getGroupRecoveries(collectionQuery, options), { ok: true, data: outagePage });
+  assert.equal(fetch.mock.callCount(), 1);
+  const [url, init] = fetch.mock.calls[0]!.arguments;
+  assert.ok(typeof url === "string");
+  const request = new URL(url, "https://example.invalid");
+  assert.equal(request.pathname, "/api/management/group-recoveries");
+  assert.deepEqual(request.searchParams.getAll("collection"), ["1"]);
+  assert.ok(init !== undefined);
+  assert.equal(new Headers(init.headers).get("X-Rete-Scope-Revision"), page.scopeRevision);
+
+  const rejected = [
+    { query: collectionQuery, payload: filteredPage },
+    { query: collectionQuery, payload: { ...outagePage, includeCollection: true } },
+    { query: collectionQuery, payload: { ...filteredPage, collectionOutage: { lastConfirmedAt: asOf } } },
+    { query, payload: { ...page, collectionOutage: null } },
+  ];
+  for (const entry of rejected) {
+    payload = entry.payload;
+    const before = fetch.mock.callCount();
+    assert.deepEqual(await getGroupRecoveries(entry.query, options),
+      { ok: false, error: { status: 503, code: "unavailable" } });
+    assert.equal(fetch.mock.callCount(), before + 1);
+  }
+});

@@ -34,6 +34,7 @@ after(async () => { await vite?.close(); });
 
 const scope = { siteId: "서울 사업장", groupId: "a".repeat(64) };
 const query: GroupRecoveriesQuery = { ...scope, phase: null, device: null };
+const collectionQuery: GroupRecoveriesQuery = { ...query, includeCollection: true };
 const scopeRevision = "revision";
 const firstAt = "2026-12-28T00:00:00.001Z";
 const confirmedAt = "2026-12-28T00:00:45.012Z";
@@ -53,6 +54,10 @@ const page: GroupRecoveriesPage = {
 };
 const missing = { status: 404, code: "not-found" } as const;
 const unexpected = () => assert.fail("unexpected callback");
+const outagePage: GroupRecoveriesPage = {
+  ...page, collectionOutage: { lastConfirmedAt: confirmedAt },
+  counts: { observing: 0, confirmed: 0 }, items: [],
+};
 
 test("the recovery panel starts closed without reading", () => {
   const html = renderToStaticMarkup(createElement(view.GroupRecoveries, {
@@ -81,6 +86,62 @@ test("results show current evidence, counts, timestamps and a follow action per 
   assert.match(empty, /현재 0대 표시/);
   assert.match(empty, /조건에 맞는 기기가 없습니다/);
   assert.doesNotMatch(empty, /group-recovery-row/);
+});
+
+test("collection outage defers recovery judgment with a KST or unknown confirmation time", () => {
+  for (const lastConfirmedAt of [confirmedAt, null]) {
+    const html = renderToStaticMarkup(createElement(view.GroupRecoveriesResults, {
+      page: { ...outagePage, collectionOutage: { lastConfirmedAt } }, onFollow: unexpected,
+    }));
+    assert.match(html, /data-testid="group-recovery-outage"/);
+    assert.ok(html.includes(scope.siteId));
+    assert.match(html, new RegExp(`datetime="${page.asOf}">[^<]*09:01:00[.,]000 KST`, "i"));
+    assert.match(html, /수집 장애.*판단.*보류/s);
+    assert.match(html, /수집 상태.*확인.*다시 조회/s);
+    assert.doesNotMatch(html, /0대|조건에 맞는 기기가 없습니다|group-recovery-row|group-recovery-follow/);
+    if (lastConfirmedAt === null) {
+      assert.match(html, /미확인/);
+      assert.ok(!html.includes(confirmedAt));
+    } else {
+      assert.match(html, new RegExp(`datetime="${confirmedAt}">[^<]*09:00:45[.,]012 KST`, "i"));
+    }
+  }
+});
+
+test("regular recovery results keep the evidence and explain the limits of two receipts", () => {
+  const html = renderToStaticMarkup(createElement(view.GroupRecoveriesResults, {
+    page: { ...page, collectionOutage: null }, onFollow: unexpected,
+  }));
+  assert.match(html, /현재 2대 표시/);
+  assert.match(html, /연속 2회 수신은[^<]*원인 해소[^<]*장애 종료[^<]*증명하지 않습니다/);
+  assert.doesNotMatch(html, /group-recovery-outage|수집 상태 정상|정상 수집 중/);
+});
+
+test("recovery read requires collection metadata exactly when requested", async () => {
+  const noOutagePage = { ...page, collectionOutage: null };
+  const cases = [
+    { requested: collectionQuery, data: outagePage, accepted: true },
+    { requested: collectionQuery, data: noOutagePage, accepted: true },
+    { requested: collectionQuery, data: page, accepted: false },
+    { requested: query, data: outagePage, accepted: false },
+    { requested: query, data: noOutagePage, accepted: false },
+    { requested: query, data: page, accepted: true },
+  ];
+  for (const { requested, data, accepted } of cases) {
+    const result = { ok: true, data } as const;
+    const published: InventoryResult<GroupRecoveriesPage>[] = [];
+    let reads = 0;
+    await view.readGroupRecoveries({
+      getGroupRecoveries: async actual => {
+        assert.deepEqual(actual, requested);
+        reads++;
+        return result;
+      },
+    }, requested, { scopeRevision, signal: new AbortController().signal }, unexpected,
+    value => published.push(value), unexpected);
+    assert.equal(reads, 1);
+    assert.deepEqual(published, [accepted ? result : { ok: false, error: { status: 503, code: "unavailable" } }]);
+  }
 });
 
 test("canceled recovery success cannot replace a newer result", async () => {

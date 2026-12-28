@@ -193,6 +193,47 @@ test('group movement, suspension, outage and replacement respect current scope a
   assert.deepEqual(f.read({}, current).items, [])
 })
 
+test('collection opt-in adds only site-local outage metadata and preserves the legacy response', t => {
+  const f = fixture(t, [['pc1', site], ['outside', 'other']])
+  const [pc, outside] = f.devices
+  const group = f.assign(pc.id, 'Private group')
+  const otherGroup = f.assign(outside.id, 'Private group')
+  for (const device of f.devices) f.report(device, 1)
+  f.at(gap)
+  for (const device of f.devices) f.report(device, 2)
+  f.report(pc, 3)
+
+  const legacy = f.read({ group })
+  assert.equal(Object.hasOwn(legacy, 'collectionOutage'), false)
+  assert.deepEqual(legacy.counts, { observing: 0, confirmed: 1 })
+  assert.deepEqual(legacy.items, [item(pc.id, 0, gap, gap)])
+  assert.deepEqual(f.read({ group, collection: '1' }), { ...legacy, collectionOutage: null })
+
+  const outage = f.open({
+    collectionOutages: [{ site, lastConfirmedAt: iso(gap) }, { site: 'empty', lastConfirmedAt: null }],
+  })
+  const emptyResult = { counts: { observing: 0, confirmed: 0 }, items: [] }
+  const legacyOutage = f.read({ group }, outage)
+  assert.equal(Object.hasOwn(legacyOutage, 'collectionOutage'), false)
+  assert.deepEqual(legacyOutage.counts, emptyResult.counts)
+  assert.deepEqual(legacyOutage.items, emptyResult.items)
+  const collectionOutage = { lastConfirmedAt: iso(gap) }
+  assert.deepEqual(f.read({ group, collection: '1' }, outage), { ...legacyOutage, collectionOutage })
+  for (const device of ['missing', outside.id]) {
+    assert.deepEqual(f.read({ group, device, phase: 'confirmed', collection: '1' }, outage), {
+      ...legacyOutage, ...emptyResult, device, phase: 'confirmed', collectionOutage,
+    })
+  }
+  assert.deepEqual(f.read({ site: 'empty', collection: '1' }, outage), {
+    ...f.read({ site: 'empty' }, outage), ...emptyResult, collectionOutage: { lastConfirmedAt: null },
+  })
+  assert.deepEqual(f.read({ site: 'other', group: otherGroup, collection: '1' }, outage), {
+    ...f.read({ site: 'other', group: otherGroup }, outage), collectionOutage: null,
+  })
+  assert.throws(() => f.read({ group: otherGroup, collection: '1' }, outage), missing)
+  assert.throws(() => f.read({ site: 'missing', collection: '1' }, outage), missing)
+})
+
 test('all three group reads preserve Unicode site IDs and recovery validates scope and query', t => {
   const f = fixture(t)
   const group = f.assign('pc1', 'Private group')
@@ -210,11 +251,16 @@ test('all three group reads preserve Unicode site IDs and recovery validates sco
     { status: 403, code: 'forbidden' })
   assert.throws(() => f.registry.groupRecoveries({ ...admin, subject: 'changed' }, params),
     { status: 403, code: 'no-membership' })
+  const collectionParams = new URLSearchParams({ site, group, collection: '1' })
+  assert.throws(() => f.registry.groupRecoveries(null, collectionParams), { status: 401, code: 'unauthenticated' })
+  assert.throws(() => f.registry.groupRecoveries(viewer, collectionParams), { status: 403, code: 'forbidden' })
   for (const query of [
     '', 'site=', 'site=++', 'site=a%0A', 'site=a!', `site=${'한'.repeat(65)}`, 'site=a&site=b', 'site=a&extra=x',
     'site=a&group=', 'site=a&group=abc', `site=a&group=${'A'.repeat(64)}`, `site=a&group=${group}&group=${group}`,
     'site=a&phase=', 'site=a&phase=Confirmed', 'site=a&phase=observing&phase=confirmed',
     'site=a&device=', 'site=a&device=pc%2F1', 'site=a&device=pc1&device=pc2',
+    'site=a&collection=', 'site=a&collection=0', 'site=a&collection=true', 'site=a&collection=1+',
+    'site=a&collection=1&collection=1', 'site=a&collection=1&collection=0',
   ]) {
     assert.throws(() => f.registry.groupRecoveries(admin, new URLSearchParams(query)),
       { status: 400, code: 'invalid-query' })

@@ -11,12 +11,14 @@ function parseQuery(params) {
   const groupId = params.get('group')
   const phase = params.get('phase')
   const device = params.get('device')
-  const count = [siteId, groupId, phase, device].filter(value => value !== null).length
+  const collection = params.get('collection')
+  const count = [siteId, groupId, phase, device, collection].filter(value => value !== null).length
   if (params.size !== count || !isSiteId(siteId) ||
       (groupId !== null && !/^[0-9a-f]{64}$/.test(groupId)) ||
       (phase !== null && phase !== 'observing' && phase !== 'confirmed') ||
-      (device !== null && !isDeviceId(device))) fail(400, 'invalid-query')
-  return { siteId, groupId, phase, device }
+      (device !== null && !isDeviceId(device)) ||
+      (collection !== null && collection !== '1')) fail(400, 'invalid-query')
+  return { siteId, groupId, phase, device, includeCollection: collection === '1' }
 }
 
 function compareItems(left, right) {
@@ -30,12 +32,11 @@ function compareItems(left, right) {
 
 export function readGroupRecoveries(access, params, readScopedDevices, outages, reportRecovery) {
   if (!access.admin) fail(403, 'forbidden')
-  const { siteId, groupId, phase, device } = parseQuery(params)
+  const { siteId, groupId, phase, device, includeCollection } = parseQuery(params)
   if (!access.allowed.has(siteId)) fail(404, 'not-found')
 
   const asOf = new Date().toISOString()
   const from = new Date(Date.parse(asOf) - windowMs).toISOString()
-  const outage = outages.get(siteId)
   let current = readScopedDevices(new Set([siteId]))
   if (groupId !== null) {
     current = current.filter(({ group_label }) => group_label !== null &&
@@ -44,10 +45,20 @@ export function readGroupRecoveries(access, params, readScopedDevices, outages, 
   }
 
   const counts = { observing: 0, confirmed: 0 }
+  const page = { scopeRevision: access.revision, asOf, from, siteId, groupId, phase, device, counts }
+  const outage = outages.get(siteId)
+  if (outage) {
+    return {
+      ...page,
+      items: [],
+      ...(includeCollection && { collectionOutage: { lastConfirmedAt: outage.lastConfirmedAt } }),
+    }
+  }
+
   const matches = []
   for (const saved of current) {
     if (device !== null && saved.id !== device) continue
-    if (reportState(saved, asOf, outage) !== 'normal') continue
+    if (reportState(saved, asOf) !== 'normal') continue
     const recovery = reportRecovery.read(saved, asOf)
     if (!recovery || recovery.firstAt <= from || recovery.firstAt > asOf) continue
     counts[recovery.phase]++
@@ -56,5 +67,5 @@ export function readGroupRecoveries(access, params, readScopedDevices, outages, 
     }
   }
   const items = matches.sort(compareItems).slice(0, itemLimit)
-  return { scopeRevision: access.revision, asOf, from, siteId, groupId, phase, device, counts, items }
+  return { ...page, items, ...(includeCollection && { collectionOutage: null }) }
 }

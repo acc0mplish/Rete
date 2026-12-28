@@ -40,6 +40,10 @@
   border-radius: var(--klic-component-card-radius-default);
 }
 
+.group-recoveries-result {
+  container-type: inline-size;
+}
+
 .group-recoveries-result dl {
   display: grid;
   grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
@@ -51,3 +55,13 @@
 .group-recoveries-result dt { color: var(--klic-component-block-color-muted); }
 .group-recoveries-result dd { margin: 0; }
 .group-recoveries-result time { font-variant-numeric: tabular-nums; }
+
+@container (max-width: 25rem) {
+  .group-recoveries-result dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .group-recoveries-result dd + dt {
+    margin-block-start: var(--klic-component-field-spacing-internal);
+  }
+}

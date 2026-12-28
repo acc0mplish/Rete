@@ -40,3 +40,13 @@ node --test integration/management/outage.test.mjs
 5. 장애를 유지한 채 같은 보고 설정으로 `--once`를 실행한다. 수락 후 다시 첫 페이지를 조회해 새 `nextCursor`를 기록하고, `pc1` 상세에서 기준 이후의 실제 수신 시각과 `pending`을 확인한다. 보고 설정과 순번 파일을 그대로 사용한다.
 6. 통합 서버만 중지하고 `collectionOutages`를 제거한 뒤 같은 DB로 재시작한다. 이전 세션의 401을 다시 확인하고, 재로그인 후 새 범위 리비전으로 첫 페이지와 상세를 조회한다. 목록 `collection`은 빈 배열이고 상세 `collectionOutage`는 `null`이다. 최신 수신 시각과 버전은 유지되고, 상태는 경과 시간에 따라 즉시 재판정된다. 180초 이내에 재조회하면 `pc1`은 `normal`이다.
 7. 새 세션과 새 범위 리비전으로 `/api/management/clients?limit=1&cursor=<인코딩한 이전 커서>`를 요청한다. 5단계에서 기록한 커서를 `URLSearchParams`로 인코딩한다. HTTP 400과 `cursor-expired`를 확인한다. 커서를 생략한 첫 페이지와 상세는 200이어야 한다.
+
+## PRD-159 · 그룹 복구
+
+저장소 루트에서 다음 검사를 실행한다.
+
+```sh
+node --test integration/management/group-recoveries.test.mjs
+```
+
+그룹 복구 조회에는 사업장 ID를 지정하는 `site`가 필수다. `GET /api/management/group-recoveries?site=a&collection=1`처럼 `collection=1`을 추가하면 응답에 `collectionOutage` 필드가 포함된다. `collectionOutage: null`은 해당 사업장에 수집 장애가 설정되어 있지 않다는 뜻이며, 수집이 정상임을 보장하지 않는다. `collectionOutage`가 객체이면 수집 장애가 설정된 상태다. 이 객체의 `lastConfirmedAt: null`은 마지막 확인 시각을 알 수 없다는 뜻이다. 요청에서 `collection`을 생략하면 응답에 `collectionOutage` 필드 자체가 없다. 조직의 그룹 복구 패널은 수집 장애 동안 판정을 보류하고 다시 확인할 수 있게 한다.

@@ -46,7 +46,10 @@ export async function readGroupRecoveries(
     if (data.scopeRevision !== request.scopeRevision) {
       result = { ok: false, error: { status: 403, code: "forbidden" } };
     } else if (data.siteId !== query.siteId || data.groupId !== query.groupId
-      || data.phase !== query.phase || data.device !== query.device) {
+      || data.phase !== query.phase || data.device !== query.device
+      || Object.hasOwn(data, "includeCollection")
+      || Object.hasOwn(data, "collectionOutage") !== (query.includeCollection === true)
+      || (query.includeCollection === true && data.collectionOutage === undefined)) {
       result = unavailable;
     }
   }
@@ -64,9 +67,26 @@ export function GroupRecoveriesResults({ page, onFollow }: {
   page: GroupRecoveriesPage;
   onFollow: (device: string) => void;
 }) {
+  const outage = page.collectionOutage;
+  if (outage != null) {
+    return (
+      <div className="group-recoveries-result" data-testid="group-recovery-outage" role="status">
+        <p>사업장 수집 장애 설정이 있어 지연 후 수신 판단을 보류합니다.</p>
+        <dl>
+          <dt>사업장 ID</dt><dd>{page.siteId}</dd>
+          <dt>조회 기준</dt><dd><ReceiptTime value={page.asOf} /></dd>
+          <dt>마지막 수집 확인 시각</dt><dd>{outage.lastConfirmedAt === null
+            ? "미확인" : <ReceiptTime value={outage.lastConfirmedAt} />}</dd>
+        </dl>
+        <p>수집 상태를 확인한 후 다시 조회하세요.</p>
+      </div>
+    );
+  }
+
   return (
     <div className="group-recoveries-result">
       <p>첫 수신 조회 범위 <ReceiptTime value={page.from} /> 이후부터 <ReceiptTime value={page.asOf} />까지</p>
+      <p>연속 2회 수신은 지연 원인 해소나 장애 종료를 증명하지 않습니다.</p>
       <dl>
         <dt>{PHASES.observing}</dt><dd>{page.counts.observing}대</dd>
         <dt>{PHASES.confirmed}</dt><dd>{page.counts.confirmed}대</dd>
@@ -116,7 +136,9 @@ function GroupRecoveriesPanel({ inventory, scope, scopeRevision, onAccessError, 
     const controller = new AbortController();
     active.current = controller;
     setState({ kind: "loading" });
-    void readGroupRecoveries(inventory, { ...scope, phase: nextPhase, device: nextDevice || null },
+    void readGroupRecoveries(inventory, {
+      ...scope, phase: nextPhase, device: nextDevice || null, includeCollection: true,
+    },
       { scopeRevision, signal: controller.signal }, onAccessError,
       result => setState({ kind: "settled", result }), onScopeMissing);
   }

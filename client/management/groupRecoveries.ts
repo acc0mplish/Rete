@@ -4,6 +4,8 @@ import type {
 import { exactRecord, groupScopeParams, validCount, validTimestamp } from "./groupHealth.ts";
 
 const PAGE_KEYS = ["scopeRevision", "asOf", "from", "siteId", "groupId", "phase", "device", "counts", "items"];
+const COLLECTION_PAGE_KEYS = [...PAGE_KEYS, "collectionOutage"];
+const OUTAGE_KEYS = ["lastConfirmedAt"];
 const ITEM_KEYS = ["id", "generation", "lastReportAt", "recovery"];
 const RECOVERY_KEYS = ["phase", "previousAt", "firstAt", "confirmedAt"];
 const PHASES = ["observing", "confirmed"] as const;
@@ -15,12 +17,16 @@ function validDeviceId(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
 }
 
-export function groupRecoveriesPath({ siteId, groupId, phase, device }: GroupRecoveriesQuery): string | null {
+export function groupRecoveriesPath({
+  siteId, groupId, phase, device, includeCollection,
+}: GroupRecoveriesQuery): string | null {
   const params = groupScopeParams({ siteId, groupId });
   if (params === null || (phase !== null && !PHASES.includes(phase)) ||
-      (device !== null && !validDeviceId(device))) return null;
+      (device !== null && !validDeviceId(device)) ||
+      (includeCollection !== undefined && includeCollection !== true)) return null;
   if (phase !== null) params.set("phase", phase);
   if (device !== null) params.set("device", device);
+  if (includeCollection === true) params.set("collection", "1");
   return "/group-recoveries?" + params;
 }
 
@@ -59,7 +65,9 @@ function ordered(previous: GroupRecoveryItem, current: GroupRecoveryItem): boole
 export function validGroupRecoveriesPage(
   value: unknown, query: GroupRecoveriesQuery,
 ): value is GroupRecoveriesPage {
-  if (!exactRecord(value, PAGE_KEYS)) return false;
+  const { includeCollection } = query;
+  if (includeCollection !== undefined && includeCollection !== true) return false;
+  if (!exactRecord(value, includeCollection === true ? COLLECTION_PAGE_KEYS : PAGE_KEYS)) return false;
   const { scopeRevision, asOf, from, siteId, groupId, phase, device, counts, items } = value;
   if (typeof scopeRevision !== "string" || scopeRevision === "" || scopeRevision.trim() !== scopeRevision ||
       !validTimestamp(asOf) || !validTimestamp(from) || siteId !== query.siteId || groupId !== query.groupId ||
@@ -69,6 +77,14 @@ export function validGroupRecoveriesPage(
   const fromMs = Date.parse(from);
   const { observing, confirmed } = counts;
   if (asOfMs - fromMs !== WINDOW_MS || !validCount(observing) || !validCount(confirmed)) return false;
+
+  const { collectionOutage } = value;
+  if (includeCollection === true && collectionOutage !== null) {
+    if (!exactRecord(collectionOutage, OUTAGE_KEYS)) return false;
+    const { lastConfirmedAt } = collectionOutage;
+    return (lastConfirmedAt === null || (validTimestamp(lastConfirmedAt) && Date.parse(lastConfirmedAt) <= asOfMs)) &&
+      observing === 0 && confirmed === 0 && items.length === 0;
+  }
 
   const total = observing + confirmed;
   if (!Number.isSafeInteger(total) || (query.device !== null && total > 1)) return false;
