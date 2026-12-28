@@ -232,6 +232,11 @@ def main():
 
                 stage = "실제 세션 무효화 후 재확인"
                 check_expiry(page, expect, logout_requests, invalidate)
+
+                stage = "내 로그인 종료 결과 미확인 및 재조회"
+                from login_outcome import check_login_outcome
+
+                check_login_outcome(browser, expect)
             finally:
                 browser.close()
     except Exception:

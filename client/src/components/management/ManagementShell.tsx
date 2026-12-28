@@ -210,6 +210,7 @@ function ConsoleSession({
 }) {
   const [myLoginsRefresh, setMyLoginsRefresh] = useState(0);
   const [staleLoginsSession, setStaleLoginsSession] = useState<string | null>(null);
+  const [uncertainLoginsSession, setUncertainLoginsSession] = useState<string | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [contact, setContact] = useState(false);
   const [accessError, setAccessError] = useState<InventoryError | null>(null);
@@ -295,6 +296,7 @@ function ConsoleSession({
   useLayoutEffect(() => {
     if (myLoginsSession) {
       setStaleLoginsSession(previous => previous === myLoginsSession ? previous : null);
+      setUncertainLoginsSession(previous => previous === myLoginsSession ? previous : null);
     }
   }, [myLoginsSession]);
   const browseValid = !browse || !!account && browse.sessionKey === sessionKey &&
@@ -444,9 +446,15 @@ function ConsoleSession({
             <MyLogins key={JSON.stringify([myLoginsSession, myLoginsRefresh])}
               read={inventory.myLogins} scopeRevision={account.scopeRevision} sessionRevision={sessionRevision}
               needsRead={staleLoginsSession === myLoginsSession}
-              onRead={() => setStaleLoginsSession(null)}
+              uncertain={uncertainLoginsSession === myLoginsSession}
+              onRevokeStart={() => setUncertainLoginsSession(myLoginsSession)}
+              onRead={() => {
+                setStaleLoginsSession(null);
+                setUncertainLoginsSession(null);
+              }}
               onStale={() => {
                 setStaleLoginsSession(myLoginsSession);
+                setUncertainLoginsSession(null);
                 refresh();
               }}
               onAccessError={onSelectionAccessError} />}

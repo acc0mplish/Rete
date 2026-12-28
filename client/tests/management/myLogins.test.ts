@@ -64,6 +64,7 @@ test("live console shows the collapsed login panel for both roles and keeps revi
     const markup = render({ liveSession: { kind: "ready", data, refreshing: false } });
     assert.match(markup, /data-testid="my-logins-toggle" aria-expanded="false"/);
     assert.doesNotMatch(markup, /data-testid="my-logins-(refresh|count|revoke|confirm|cancel)"/);
+    assert.doesNotMatch(markup, /data-testid="my-logins-uncertain"/);
     assert.ok(!markup.includes(sessionRevision));
   }
 });
@@ -77,7 +78,7 @@ test("blocked, checking and unavailable login controls stay out of SSR output", 
     { blocked: { kind: "checking" } },
     { inventory: { ...inventory, myLogins: undefined } },
   ] satisfies Partial<ShellProps>[]) {
-    assert.doesNotMatch(render(state), /my-logins-toggle/);
+    assert.doesNotMatch(render(state), /data-testid="my-logins-(toggle|uncertain)"/);
   }
 });
 
@@ -87,7 +88,21 @@ test("a stale login notice renders collapsed without exposing the session revisi
     read: unexpected, onRead: unexpected, onStale: unexpected, onAccessError: unexpected,
   }));
   assert.match(markup, /role="status"[^>]*>로그인 상태가 바뀌었습니다/);
+  assert.doesNotMatch(markup, /data-testid="my-logins-uncertain"/);
   assert.ok(!markup.includes(sessionRevision));
+});
+
+test("an uncertain login outcome shows a collapsed status without exposing revisions or controls", () => {
+  const markup = renderToStaticMarkup(createElement(panel.MyLogins, {
+    scopeRevision: account.scopeRevision, sessionRevision, needsRead: false,
+    uncertain: true, onRevokeStart: unexpected,
+    read: unexpected, onRead: unexpected, onStale: unexpected, onAccessError: unexpected,
+  }));
+  assert.match(markup, /data-testid="my-logins-toggle" aria-expanded="false"/);
+  assert.match(markup, /<p(?=[^>]*\brole="status")(?=[^>]*\bdata-testid="my-logins-uncertain")[^>]*>[^<]*종료 결과[^<]*다시 조회[^<]*<\/p>/);
+  assert.doesNotMatch(markup, /data-testid="my-logins-(refresh|count|revoke|confirm|cancel)"/);
+  assert.ok(!markup.includes(sessionRevision));
+  assert.ok(!markup.includes(account.scopeRevision));
 });
 
 test("closing the panel preserves access errors and discards late success and conflicts", () => {

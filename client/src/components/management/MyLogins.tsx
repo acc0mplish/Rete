@@ -11,8 +11,10 @@ type Props = {
   scopeRevision: string;
   sessionRevision: string;
   needsRead: boolean;
+  uncertain?: boolean;
   onRead: () => void;
   onStale: () => void;
+  onRevokeStart?: () => void;
   onAccessError: (error: InventoryError) => void;
 };
 
@@ -24,23 +26,32 @@ export function handleLoginResult(result: MyLoginsResult, signal: AbortSignal, o
   return signal.aborted ? null : result;
 }
 
-export function MyLogins({ read, scopeRevision, sessionRevision, needsRead, onRead, onStale, onAccessError }: Props) {
+export function MyLogins({
+  read, scopeRevision, sessionRevision, needsRead, uncertain = false, onRead, onStale, onRevokeStart, onAccessError,
+}: Props) {
   const panelId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
+  const revoke = useRef<HTMLButtonElement>(null);
+  const restoreRevokeFocus = useRef(false);
   const request = useRef<AbortController | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState<MyLoginsPage | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [message, setMessage] = useState("");
+  const showUncertain = uncertain && !busy;
 
   useLayoutEffect(() => () => request.current?.abort(), []);
 
   useLayoutEffect(() => {
-    if (!confirming || !panel.current) return;
-    panel.current.scrollTop = panel.current.scrollHeight;
-    cancel.current?.focus({ preventScroll: true });
+    if (confirming && panel.current) {
+      panel.current.scrollTop = panel.current.scrollHeight;
+      cancel.current?.focus({ preventScroll: true });
+    } else if (restoreRevokeFocus.current) {
+      restoreRevokeFocus.current = false;
+      revoke.current?.focus();
+    }
   }, [confirming]);
 
   const toggle = () => {
@@ -65,6 +76,7 @@ export function MyLogins({ read, scopeRevision, sessionRevision, needsRead, onRe
     setPage(null);
     setMessage("");
     try {
+      if (expected) onRevokeStart?.();
       const response = await read(expected, { scopeRevision, sessionRevision, signal });
       const result = handleLoginResult(response, signal, onAccessError);
       if (!result) return;
@@ -92,22 +104,31 @@ export function MyLogins({ read, scopeRevision, sessionRevision, needsRead, onRe
       <button type="button" data-testid="my-logins-toggle" aria-expanded={open}
         aria-controls={panelId} onClick={toggle}>내 로그인</button>
     </div>
-    {!open && needsRead && <p role="status">로그인 상태가 바뀌었습니다. 내 로그인을 열고 다시 조회하세요.</p>}
+    {showUncertain && <p data-testid="my-logins-uncertain" role="status">
+      {open
+        ? "종료 결과를 확인할 수 없습니다. 현재 로그인 상태를 다시 조회하세요."
+        : "종료 결과를 확인할 수 없습니다. 내 로그인을 열고 현재 로그인 상태를 다시 조회하세요."}
+    </p>}
+    {!open && needsRead && !showUncertain &&
+      <p role="status">로그인 상태가 바뀌었습니다. 내 로그인을 열고 다시 조회하세요.</p>}
     <section id={panelId} aria-label="내 로그인" hidden={!open}>
       {open && (confirming && page ? <div role="group" aria-label="다른 로그인 종료 확인">
         <p id={`${panelId}-question`}>이 조직 콘솔에서 같은 계정의 다른 로그인 <span data-testid="my-logins-count">{page.otherCount}개</span>만 종료할까요?</p>
         <div className="rete-ms-actions">
           <button type="button" data-testid="my-logins-confirm" onClick={() => void load(page)}>종료 확인</button>
           <button ref={cancel} type="button" data-testid="my-logins-cancel" aria-describedby={`${panelId}-question`}
-            onClick={() => setConfirming(false)}>취소</button>
+            onClick={() => {
+              restoreRevokeFocus.current = true;
+              setConfirming(false);
+            }}>취소</button>
         </div>
       </div> : <>
         <p>이 조직 콘솔에서 같은 계정의 다른 로그인만 종료합니다. 현재 로그인과 이를 공유하는 탭, 다른 계정, 외부 로그인, 기기 인증, 원격 제어 및 개인 모드는 유지됩니다.</p>
         <div className="rete-ms-actions">
           <button type="button" data-testid="my-logins-refresh" disabled={busy}
-            onClick={() => void load(null)}>{page || message || needsRead ? "다시 조회" : "조회"}</button>
+            onClick={() => void load(null)}>{page || message || needsRead || uncertain ? "다시 조회" : "조회"}</button>
         </div>
-        {(busy || message || (needsRead && !page)) && <p role="status">
+        {!showUncertain && (busy || message || (needsRead && !page)) && <p role="status">
           {busy ? "처리 중입니다." : message || "로그인 상태가 바뀌었습니다. 다시 조회하세요."}
         </p>}
         {page && <>
@@ -122,7 +143,8 @@ export function MyLogins({ read, scopeRevision, sessionRevision, needsRead, onRe
               : "없음"}</dd>
           </dl>
           {page.otherCount > 0 && <div className="rete-ms-actions">
-            <button type="button" data-testid="my-logins-revoke" onClick={() => setConfirming(true)}>다른 로그인 종료</button>
+            <button ref={revoke} type="button" data-testid="my-logins-revoke"
+              onClick={() => setConfirming(true)}>다른 로그인 종료</button>
           </div>}
         </>}
       </>)}
