@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { build, type Plugin } from "vite";
 import { createTestServer } from "./vite-test-cache.ts";
 import type * as View from "../src/components/ViewFilter.tsx";
@@ -50,7 +52,7 @@ function viewServer(fixture: typeof fixtures[number], plugins: Plugin[] = []) {
         },
         load(id) {
           if (id === "\0view-filter-api") return 'export const api = { kind: "web" };';
-          if (id === "\0view-filter-store") return "export const isDesktop = () => false, useStore = () => {};";
+          if (id === "\0view-filter-store") return "export const isDesktop = () => false, useStore = () => false;";
           return null;
         },
       },
@@ -74,6 +76,47 @@ for (const fixture of fixtures) {
     }
   });
 }
+
+test("AV1 High selection or encoder use disables viewing aids with localized status", async (t) => {
+  const vite = await viewServer(fixtures[0], [{
+    name: "fixture-view-filter-controls-ssr",
+    enforce: "pre",
+    transform(code, id, options) {
+      if (!options?.ssr) return;
+      if (id.endsWith("/src/lib/i18n.ts")) {
+        return code.replaceAll(
+          "useSyncExternalStore(subscribe, getLang)",
+          "useSyncExternalStore(subscribe, getLang, getLang)",
+        );
+      }
+      if (id.endsWith("/components/ViewFilter.tsx")) {
+        // Run the initial effect refresh during SSR and supply the options snapshot.
+        return code.replaceAll("useEffect", "useMemo")
+          .replace("    () => viewOptions(s),", "    () => viewOptions(s),\n    () => viewOptions(s),")
+          + "\nconst document = { hidden: false, addEventListener() {}, removeEventListener() {} };";
+      }
+    },
+  }]);
+  t.after(() => vite.close());
+  const { default: ViewFilterControls } =
+    await vite.ssrLoadModule("/src/components/ViewFilter.tsx") as typeof View;
+  const { setLang } = await vite.ssrLoadModule("/src/lib/i18n.ts") as typeof import("../src/lib/i18n.ts");
+  const messages = {
+    en: "Viewing aids are paused while AV1 High (True Color) is selected or in use.",
+    ko: "AV1 High(트루컬러)가 선택되어 있거나 사용 중이면 보기 보조가 일시 중지됩니다.",
+  };
+  for (const lang of ["en", "ko"] as const) {
+    setLang(lang);
+    for (const [selected, encoder] of [["av1High", "av1"], ["av1", "av1High"]]) {
+      const s = {
+        state: "live", mode: "desktop", settings: { codec: selected }, encoder: { codec: encoder },
+      } as Parameters<typeof ViewFilterControls>[0]["s"];
+      const html = renderToStaticMarkup(createElement(ViewFilterControls, { s }));
+      assert.match(html, /<fieldset\b[^>]*\bdisabled=""[^>]*>/);
+      assert.equal(html.match(/<p\b[^>]*role="status"[^>]*>([^<]*)<\/p>/)?.[1], messages[lang]);
+    }
+  }
+});
 
 test("main and QualityPanel lazily include view-filter JS and CSS only with the flag", async () => {
   const bundledImports = new Set([
