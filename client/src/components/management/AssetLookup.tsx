@@ -4,6 +4,7 @@ import type {
   AssetLookup as Lookup, AssetRecord, Inventory, InventoryError, InventoryResult, ManagementSession,
 } from "./contracts.ts";
 import { AssetBatchPanel } from "./AssetBatchPanel.tsx";
+import { AssetException } from "./AssetException.tsx";
 import "./onboarding.css";
 import "./assetLookup.css";
 
@@ -18,7 +19,7 @@ const EVENTS: Record<Extract<AssetRecord, { kind: "active" }>["event"], string> 
 };
 
 interface AssetLookupProps {
-  readonly inventory: Pick<Inventory, "getAssetLookup" | "getAssetBatch">;
+  readonly inventory: Pick<Inventory, "getAssetLookup" | "getAssetBatch" | "enrollmentException">;
   readonly session: ManagementSession;
   readonly onAccessError: (error: InventoryError) => void;
 }
@@ -167,6 +168,10 @@ function AssetLookupForm(props: AssetLookupProps) {
         {state.kind === "loading" && <p>설치본 기록을 조회하는 중입니다.</p>}
         {state.kind === "ready" && <AssetLookupResult data={state.data} expected={state.expected} />}
       </div>
+      {state.kind === "ready" && (
+        <AssetException inventory={props.inventory} session={props.session} id={state.data.id}
+          record={state.data.record} onAccessError={props.onAccessError} />
+      )}
     </div>
   );
 }

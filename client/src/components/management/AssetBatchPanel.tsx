@@ -5,6 +5,7 @@ import { compareAssetGeneration, matchesGeneration, parseAssetBatch } from "./as
 import type { GenerationFilter } from "./assetBatchInput.ts";
 import { assetBatchLabels } from "./assetBatchLabels.ts";
 import { readAssetBatches, type AssetReadRow } from "./assetBatchRead.ts";
+import { AssetException } from "./AssetException.tsx";
 import { AssetEvidence } from "./AssetEvidence.tsx";
 import { AssetEvidenceFilters } from "./AssetEvidenceFilters.tsx";
 import { AssetFirstReceipt, receiptKind, type ReceiptKind } from "./AssetFirstReceipt.tsx";
@@ -14,7 +15,7 @@ import type { EventOption, ReportOption } from "./assetEvidence.ts";
 import "./assetBatch.css";
 
 interface AssetBatchProps {
-  readonly inventory: Pick<Inventory, "getAssetBatch">;
+  readonly inventory: Pick<Inventory, "getAssetBatch" | "enrollmentException">;
   readonly session: ManagementSession;
   readonly onAccessError: (error: InventoryError) => void;
 }
@@ -31,14 +32,14 @@ type BatchState =
   | { kind: "invalid"; line: number }
   | { kind: "ready"; rows: readonly AssetReadRow[] };
 
-function BatchResults({ rows, session }: {
+function BatchResults({ rows, inventory, session, onAccessError }: AssetBatchProps & {
   rows: readonly AssetReadRow[];
-  session: ManagementSession;
 }) {
   const [event, setEvent] = useState<EventOption>("all");
   const [report, setReport] = useState<ReportOption>("all");
   const [generation, setGeneration] = useState<GenerationFilter>("all");
   const [receipt, setReceipt] = useState<ReceiptKind | "all">("all");
+  const exceptionKey = JSON.stringify([event, report, generation, receipt]);
   const supportsFirstReceipt = session.assetBatchFirstReceiptSupported === true;
   const multipleBatches = rows.length > 20;
   const firstRow = rows[0];
@@ -92,6 +93,8 @@ function BatchResults({ rows, session }: {
               <AssetEvidence record={record} asOf={asOf} />
               {supportsFirstReceipt && record?.kind === "active" && <AssetFirstReceipt record={record} />}
             </dl>
+            {record?.kind === "planned" && <AssetException key={exceptionKey}
+              inventory={inventory} session={session} id={id} record={record} onAccessError={onAccessError} />}
             {record?.kind === "active" && <>
               {record.suspended && <p className="org-notice org-notice--warn">보고 정지</p>}
               {record.collectionOutage && <p className="org-notice org-notice--warn">사업장 보고 수집 장애</p>}
@@ -183,7 +186,8 @@ function AssetBatchForm({ inventory, session, onAccessError }: AssetBatchProps) 
       <div role="status">
         {state.kind === "loading" && <p>설치본 기록을 조회하는 중입니다.</p>}
       </div>
-      {state.kind === "ready" && <BatchResults rows={state.rows} session={session} />}
+      {state.kind === "ready" && <BatchResults rows={state.rows} inventory={inventory}
+        session={session} onAccessError={onAccessError} />}
     </>
   );
 }

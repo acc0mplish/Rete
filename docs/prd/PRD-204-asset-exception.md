@@ -1,0 +1,11 @@
+# PRD-204 · 설치 예정 자산의 등록 예외 확인
+
+#57 #58 #71 · 관리자는 설치본 ID 단건·일괄 대조 결과의 설치 예정 행에서만 담당자, 장애 사유, 재시도 준비 상태를 직접 조회한다. 대조 후 바뀔 수 있는 별도 조회이며 등록·작업 실행·재시도·담당 변경은 하지 않는다. 개인 사용과 서버 계약은 그대로 둔다.
+
+- W1 client/src/components/management/assetException.ts 단독. export type AssetExceptionProps={inventory:Pick<Inventory,"enrollmentException">;session:ManagementSession;id:string;record:AssetRecord|null;onAccessError:(error:InventoryError)=>void}. export function canReadAssetException(props:AssetExceptionProps):boolean. 관리자, organization 권한, 지원 플래그 enrollmentExceptionSupported, API, 유효 ID, 현재 사업장 내 planned 필요. export async function readAssetException(props:AssetExceptionProps,signal:AbortSignal):Promise<InventoryResult<EnrollmentException>|null>. 사전 취소·미지원 null. 기존 enrollmentException(id,null,{scopeRevision,signal})만 사용. 지연된 401/403도 onAccessError 후 null. 성공의 scopeRevision 불일치 403 전달, 취소 성공 폐기, 같은 id·siteId·validEnrollmentException(기존 client/management/enrollmentException.ts) 확인. 404 유지, 기타 실패 503 unavailable. 예외나 잘못된 응답으로 운영 메모 노출 금지.
+- W2 같은 폴더 AssetException.tsx 단독. export function AssetException(props:AssetExceptionProps). W1 사용. 닫힘 기본, 지원 시만 data-testid asset-exception-toggle 버튼. 클릭으로 열 때만 조회. 펼쳐진 상태 접기와 asset-exception-refresh 수동 갱신, 로딩 중 중복 방지, 취소·대상 전환 시 이전 성공 결과 폐기. export function AssetExceptionDetails({data}:{data:EnrollmentException}) data-testid asset-exception-details. 미설정과 설정 구분, exceptionReasons 및 exceptionRetries 한글 라벨·담당자 ID·변경 시각 UTC. 읽기 전용, 실제 재시도 실행 아님 명시. 404는 설치본 다시 대조 안내, 기타 오류 별도. KLIC org-button 등 기존 스타일, aria-expanded.
+- W3 같은 폴더 AssetLookup.tsx 단독. inventory 타입 enrollmentException 추가, 단건 결과 ready 시 기존 role=status 외부에 W2에 id=data.id, record=data.record와 inventory/session/onAccessError 전달. 입력 변경·접기·재조회 시 이전 정보 폐기.
+- W4 같은 폴더 AssetBatchPanel.tsx 단독. inventory 타입 enrollmentException 추가, BatchResults 안에 inventory·onAccessError 전달, 표시되는 planned 행에만 W2 추가. 필터 변경 시 열린 패널의 정보가 남지 않도록 key에 필터 반영. 100건 대조·필터만으로 예외 API 요청 금지.
+- W5 client/tests/management/assetException.test.ts 단독. W1 지원·권한·사업장·대상·GET 전용·응답 결속·오류·취소·늦은 권한 실패 검증.
+- W6 client/tests/management/assetExceptionView.test.ts 및 integration/management/README.md. Vite SSR W2 비지원·초기 닫힘 무요청, 설정·미설정·라벨·조회 전용 검증, 동작·한계 문서화.
+- 메인 320px 합성 OIDC에서 단건·일괄, 변경 후 수동 갱신, 필터 폐기, 응답 지연과 권한 거부, 대량 조회 무추가 요청 확인.
