@@ -8,9 +8,11 @@ import type {
   GroupRecoveriesPage, OrganizationViewProps,
 } from "../../src/components/management/contracts.ts";
 import type * as RecoveriesView from "../../src/components/management/GroupRecoveries.tsx";
+import type * as NextStepsView from "../../src/components/management/RecoveryNextSteps.tsx";
 
 let vite: ViteDevServer | undefined;
 let view: typeof RecoveriesView;
+let nextStepsView: typeof NextStepsView;
 
 before(async () => {
   vite = await createServer({
@@ -21,6 +23,7 @@ before(async () => {
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   view = await vite.ssrLoadModule("/src/components/management/GroupRecoveries.tsx") as typeof RecoveriesView;
+  nextStepsView = await vite.ssrLoadModule("/src/components/management/RecoveryNextSteps.tsx") as typeof NextStepsView;
 });
 after(async () => { await vite?.close(); });
 
@@ -45,6 +48,7 @@ const browse = /data-testid="group-recovery-browse-/;
 const recount = /현재 상태를 다시 조회하므로 대수가 달라질 수 있습니다/g;
 const suspendedButton = /<button\b[^>]*data-testid="group-recovery-browse-suspended"[^>]*>보고 정지 기기 보기 \(1대\)<\/button>/;
 const clock = /data-testid="group-recovery-clock"/;
+const breakdown = /<dl\b[^>]*data-testid="group-recovery-breakdown"[^>]*>(.*?)<\/dl>/s;
 
 const emptyPage: GroupRecoveriesPage = {
   ...page, phase: null, counts: { observing: 0, confirmed: 0 }, items: [],
@@ -148,4 +152,62 @@ test("rendering results with browse actions issues no request", context => {
   });
   assert.match(nextSteps(render(page, unexpected)), suspendedButton);
   assert.equal(fetch.mock.callCount(), 0);
+});
+
+function renderEvidence(result: GroupRecoveriesPage, onPhase?: (phase: GroupRecoveriesPage["phase"]) => void) {
+  return renderToStaticMarkup(createElement(nextStepsView.RecoveryNextSteps, { page: result, onPhase }));
+}
+
+function phaseActions(html: string) {
+  return [...html.matchAll(/<button\b([^>]*data-testid="group-recovery-show-([^"]+)"[^>]*)>([^<]*)<\/button>/g)]
+    .map(([, attributes, action, label]) => {
+      assert.match(attributes, /\btype="button"/);
+      assert.match(attributes, /\bclass="[^"]*\borg-button\b/);
+      return [action, label];
+    });
+}
+
+test("recovery comparison uses group totals across phases and beyond the displayed rows", () => {
+  const evidence = { ...page, counts: { observing: 3, confirmed: 22 } };
+  for (const phase of [null, "observing", "confirmed"] as const) {
+    const html = renderEvidence({ ...evidence, phase, items: phase === "confirmed" ? page.items : [] });
+    const comparison = html.match(breakdown);
+    assert.ok(comparison);
+    const counts = [...comparison[1].matchAll(/<dd>(\d+)대<\/dd>/g)].map(match => Number(match[1]));
+    assert.deepEqual(counts, [30, 3, 22, 5]);
+    assert.deepEqual(phaseActions(html), []);
+  }
+});
+
+test("recovery phase actions skip the current phase and zero counts but allow clearing an empty selection", () => {
+  const cases: { result: GroupRecoveriesPage; expected: string[] }[] = [
+    { result: { ...page, phase: null }, expected: ["confirmed", "observing"] },
+    { result: { ...page, phase: "observing", items: [] }, expected: ["all", "confirmed"] },
+    { result: page, expected: ["all", "observing"] },
+    { result: { ...emptyPage, phase: "confirmed" }, expected: ["all"] },
+    { result: emptyPage, expected: [] },
+  ];
+  for (const { result, expected } of cases) {
+    const html = renderEvidence(result, unexpected);
+    const actions = phaseActions(html);
+    assert.deepEqual(actions.map(([action]) => action).sort(), expected);
+    for (const [action, label] of actions) {
+      if (action === "observing" || action === "confirmed") {
+        assert.match(label, new RegExp(`\\b${result.counts[action]}대`));
+      }
+    }
+    if (actions.length > 0) assert.match(html, /재조회|다시 조회/);
+  }
+});
+
+test("recovery comparison and phase actions are hidden for device, outage and missing impact", () => {
+  for (const result of [
+    { ...page, device: page.items[0].id, items: page.items.slice(0, 1) },
+    { ...page, collectionOutage: { lastConfirmedAt: null }, items: [] },
+    { ...page, impact: null },
+    { ...page, impact: undefined },
+  ]) {
+    const html = renderEvidence(result, unexpected);
+    assert.doesNotMatch(html, /data-testid="group-recovery-(breakdown|show-)/);
+  }
 });

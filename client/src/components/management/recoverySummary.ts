@@ -5,6 +5,20 @@ type RecoveryTarget = {
   count: number;
 };
 
+export function recoveryBreakdown(page: GroupRecoveriesPage) {
+  const { impact, counts } = page;
+  if (page.device !== null || page.collectionOutage || !impact) return null;
+
+  const { normal } = impact;
+  const { observing, confirmed } = counts;
+  if (![normal, observing, confirmed].every(count => Number.isSafeInteger(count) && count >= 0)) return null;
+
+  const evidence = observing + confirmed;
+  if (evidence > normal) return null;
+
+  return { normal, observing, confirmed, withoutEvidence: normal - evidence };
+}
+
 export function recoverySummary(page: GroupRecoveriesPage) {
   const { impact, counts, phase } = page;
   if (page.device !== null || page.collectionOutage || !impact) return null;

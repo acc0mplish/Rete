@@ -69,10 +69,11 @@ function ReceiptTime({ value }: { value: string }) {
   return <time dateTime={value}>{timestampFormat.format(new Date(value))} KST</time>;
 }
 
-export function GroupRecoveriesResults({ page, onFollow, onBrowseClients }: {
+export function GroupRecoveriesResults({ page, onFollow, onBrowseClients, onPhase }: {
   page: GroupRecoveriesPage;
   onFollow: (device: string) => void;
   onBrowseClients?: Props["onBrowseClients"];
+  onPhase?: (phase: GroupRecoveriesPage["phase"]) => void;
 }) {
   const outage = page.collectionOutage;
   if (outage != null) {
@@ -103,7 +104,7 @@ export function GroupRecoveriesResults({ page, onFollow, onBrowseClients }: {
           <dt>정지</dt><dd>{page.impact.suspended}대</dd>
           <dt>보류</dt><dd>{page.impact.pending}대</dd>
         </dl>
-        <RecoveryNextSteps page={page} onBrowseClients={onBrowseClients} />
+        <RecoveryNextSteps page={page} onBrowseClients={onBrowseClients} onPhase={onPhase} />
       </>}
       <p>첫 수신 조회 범위 <ReceiptTime value={page.from} /> 이후부터 <ReceiptTime value={page.asOf} />까지</p>
       <p>연속 2회 수신은 지연 원인 해소나 장애 종료를 증명하지 않습니다.</p>
@@ -208,7 +209,11 @@ function GroupRecoveriesPanel({
       {state.kind === "loading" && <p role="status">지연 후 수신 근거를 불러오는 중입니다.</p>}
       {result && !result.ok && <p role="alert">지연 후 수신 근거를 불러올 수 없습니다.</p>}
       {result?.ok && <GroupRecoveriesResults page={result.data} onFollow={follow}
-        onBrowseClients={onBrowseClients} />}
+        onBrowseClients={onBrowseClients} onPhase={nextPhase => {
+          setPhase(nextPhase);
+          setDevice("");
+          read(nextPhase, "");
+        }} />}
     </>
   );
 }
