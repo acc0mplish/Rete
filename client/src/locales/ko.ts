@@ -61,6 +61,11 @@ export const koModuleStrings: Record<ModuleMsgKey, string> = {
   "privateRelay.overlayAdvice.peerRelay": "Tailscale 네트워크 안의 다른 기기를 거치는 경로입니다.",
   "privateRelay.overlayAdvice.derp": "Tailscale의 DERP 서버를 거치는 경로입니다.",
   "privateRelay.overlayBoundary": "Tailscale 직결·Peer Relay·DERP는 Rete 미디어 경로와 별개입니다. Tailscale에 기기가 표시되어도 서비스 이용이나 기기 제어 권한이 확인된 것은 아닙니다.",
+  "relayReview.address": "중계 주소 또는 포트가 바뀝니다. 새 주소에서 이전 지문을 그대로 신뢰하지 마세요.",
+  "relayReview.replace": "지문 고정값을 바꾸면 다른 중계 인증서 지문을 신뢰하게 됩니다.",
+  "relayReview.unpin": "지문 고정을 해제하면 연결할 때 고정 지문과의 일치를 요구하지 않습니다.",
+  "relayReview.boundary": "Tailscale 연결 및 관리 HTTPS는 중계 인증서나 조직 등록의 신뢰를 보장하지 않습니다. 저장 전에 별도의 신뢰할 수 있는 경로로 중계 주소, 지문, 변경 내용을 확인하세요.",
+  "relayReview.confirm": "이 중계 설정 변경을 저장하겠습니다.",
   "privateRelay.mediaDirect": "현재 Rete 미디어 경로는 직결입니다.",
   "privateRelay.mediaRelayed": "현재 Rete 미디어 경로는 중계입니다.",
 

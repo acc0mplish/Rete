@@ -971,6 +971,11 @@ export const moduleStrings = {
   "privateRelay.overlayAdvice.peerRelay": "Tailscale connects through another device on your network.",
   "privateRelay.overlayAdvice.derp": "Tailscale connects through a DERP relay.",
   "privateRelay.overlayBoundary": "Tailscale Direct, Peer Relay, and DERP paths are independent of the Rete media path. Seeing a device in Tailscale does not confirm permission to use a service or control the device.",
+  "relayReview.address": "The relay address or port is changing. Do not automatically trust the previous fingerprint at the new address.",
+  "relayReview.replace": "Changing the pin means trusting a different relay certificate fingerprint.",
+  "relayReview.unpin": "Removing the pin means connections will no longer require the pinned fingerprint.",
+  "relayReview.boundary": "Tailscale connectivity and management HTTPS do not establish trust in the relay certificate or organization enrollment. Verify the relay address, fingerprint, and intended change through a separate trusted channel before saving.",
+  "relayReview.confirm": "I want to save this relay change.",
   "privateRelay.mediaDirect": "Current Rete media path is direct.",
   "privateRelay.mediaRelayed": "Current Rete media path uses a relay.",
 

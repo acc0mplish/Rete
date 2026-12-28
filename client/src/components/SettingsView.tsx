@@ -14,6 +14,7 @@ import { fetchManagementTrustReport } from "../lib/management-trust";
 import { problemText, updateProblemText } from "../lib/messages";
 import { localImage } from "../lib/local-image";
 import { OS } from "../lib/platform";
+import { relayReview } from "../lib/relay-trust-review";
 import { normalizeFingerprint, validServer } from "../lib/server-config";
 import { serverStatus, store, useStore, type SettingsSection } from "../lib/store";
 import { THEMES, setThemePref, useResolvedTheme, useThemePref, type ThemePref } from "../lib/theme";
@@ -46,6 +47,7 @@ import { OfflineNotices } from "./OfflineNotices";
 import { PairingCode } from "./PairingCode";
 import { PrivateRelayCheck } from "./PrivateRelayCheck";
 import { RelayDiagnostics, RelayDraftHint } from "./RelayDiagnostics";
+import { RelayTrustReview } from "./RelayTrustReview";
 import { ToolbarPositionPicker } from "./SessionToolbar";
 import { ToolbarPreferencesRows, toolbarPositionHint, toolbarPreferencesAvailable } from "./ToolbarPreferences";
 import { RoutePreference } from "./Route";
@@ -1010,6 +1012,7 @@ function ServerForm({ original, onCancel, onSaved }: {
   const [removing, setRemoving] = useState(false);
   const [address, setAddress] = useState("");
   const [fingerprint, setFingerprint] = useState("");
+  const [reviewConfirmed, setReviewConfirmed] = useState(false);
   const busy = useStore((s) => s.savingServers);
   const [error, setError] = useState<Problem | null>(null);
   const addressId = useId();
@@ -1018,9 +1021,11 @@ function ServerForm({ original, onCancel, onSaved }: {
 
   useEffect(() => {
     let live = true;
+    setReviewConfirmed(false);
     settings.get().then(
       (c) => {
         if (!live) return;
+        setReviewConfirmed(false);
         const existing = c.relays.find((r) => r.server === original);
         if (original && original !== c.server && !existing) {
           setError({ kind: "failed", detail: t("server.notFound") });
@@ -1063,7 +1068,8 @@ function ServerForm({ original, onCancel, onSaved }: {
   const isDefault = server === cfg.defaultServer && fp === cfg.defaultFingerprint;
   // 没有固定指纹、还是这个服务器时，给看第一次连接时记住的证书（可以和服务器日志对一下，一键固定）
   const remembered = !fp && server === original ? previous?.remembered : null;
-  const canSave = addressOk && fp !== null && changed && !busy;
+  const review = addressOk ? relayReview(original, previous, server, fp) : null;
+  const canSave = addressOk && fp !== null && changed && !busy && (!review || reviewConfirmed);
 
   const save = async (remove = false) => {
     if (store.get().savingServers || (!remove && !canSave)) return;
@@ -1122,7 +1128,10 @@ function ServerForm({ original, onCancel, onSaved }: {
           autoCapitalize="off"
           autoFocus={primary}
           disabled={busy}
-          onChange={(e) => setAddress(e.target.value)}
+          onChange={(e) => {
+            setReviewConfirmed(false);
+            setAddress(e.target.value);
+          }}
         />
         {addressError && <div id={addressError} className="field-error">{t(duplicate ? "server.duplicate" : "server.invalidAddress")}</div>}
         <div id={`${addressId}-hint`} className="relay-draft-description">
@@ -1150,7 +1159,10 @@ function ServerForm({ original, onCancel, onSaved }: {
           autoComplete="off"
           autoCapitalize="off"
           disabled={busy}
-          onChange={(e) => setFingerprint(e.target.value)}
+          onChange={(e) => {
+            setReviewConfirmed(false);
+            setFingerprint(e.target.value);
+          }}
           // 指纹里没有换行：回车和地址栏一样是保存
           onKeyDown={(e) => {
             if (!removing && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
@@ -1168,7 +1180,10 @@ function ServerForm({ original, onCancel, onSaved }: {
           <div className="remembered">
             <div className="remembered-head">
               <span>{t("server.remembered")}</span>
-              <button type="button" className="text-btn" disabled={busy} onClick={() => setFingerprint(remembered)}>
+              <button type="button" className="text-btn" disabled={busy} onClick={() => {
+                setReviewConfirmed(false);
+                setFingerprint(remembered);
+              }}>
                 {t("server.pinRemembered")}
               </button>
             </div>
@@ -1177,6 +1192,8 @@ function ServerForm({ original, onCancel, onSaved }: {
         )}
       </div>
 
+      {review && <RelayTrustReview kind={review} lang={lang} checked={reviewConfirmed}
+        disabled={busy || removing} onChange={setReviewConfirmed} />}
       {primary && <div className="field-hint">{t("server.applyHint")}</div>}
       {removing && <div className="alert warn" role="alert">{t("server.removeHint", { server: original })}</div>}
 
@@ -1195,6 +1212,7 @@ function ServerForm({ original, onCancel, onSaved }: {
             title={t("server.useDefaultHint")}
             disabled={busy}
             onClick={() => {
+              setReviewConfirmed(false);
               setAddress(cfg.defaultServer);
               setFingerprint(cfg.defaultFingerprint);
             }}
@@ -1203,7 +1221,10 @@ function ServerForm({ original, onCancel, onSaved }: {
           </button>
         )}
         {!primary && original && !removing && <button type="button" className="danger-ghost" disabled={busy}
-          onClick={() => setRemoving(true)}>{t("server.remove")}</button>}
+          onClick={() => {
+            setReviewConfirmed(false);
+            setRemoving(true);
+          }}>{t("server.remove")}</button>}
         <span className="spacer" />
         <button type="button" className="ghost-btn" disabled={busy} onClick={() => removing ? setRemoving(false) : onCancel()}>
           {t("confirm.cancel")}
