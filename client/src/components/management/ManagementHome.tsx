@@ -208,7 +208,9 @@ function DeviceTable({ data, filters, selection, activeDeviceId, onOpenDevice, o
                       {VERSION_STATE_LABELS[row.versionTarget.state]} · 마지막 보고 기준
                     </span>
                   )}
-                  {data.featureFilters && <FeatureReport report={row.featureReport} feature={filters.feature} />}
+                  {data.featureFilters && (
+                    <FeatureReport row={row} feature={filters.feature} outage={outageForSite(data.collection, row.site)} />
+                  )}
                   {policyAvailable && filters.desktopChange && data.desktopChange === filters.desktopChange &&
                     row.desktopChange === filters.desktopChange && (
                       <span className="rm-list-secondary" data-testid="device-desktop-change">

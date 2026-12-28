@@ -15,6 +15,7 @@ import { FieldReturnEvidence } from "./FieldReturnEvidence.tsx";
 import { formatDeviceTags } from "./tags.ts";
 import { DetailNextStep } from "./DeviceGuidance.tsx";
 import { FeatureHistory, reportedFeatureLabels } from "./FeatureHistory.tsx";
+import { controllerHost } from "./featureContext.ts";
 import { DesktopHistory } from "./DesktopHistory.tsx";
 import { ReportCertificatePanel } from "./ReportCertificatePanel.tsx";
 import "./detail.css";
@@ -221,6 +222,7 @@ export function DeviceDetail({
     ? "최신 수신 보고의 기능 상태" : historicalReport ? "이전 보고의 기능 상태" : "보고된 기능 상태";
   const recentReports = device?.recentReports;
   const hasReportedFeatures = device?.capabilities.some(capability => capability.reportedStatus !== undefined);
+  const isControllerHost = device != null && controllerHost(device);
   const classificationHistory = recentReports !== undefined || Boolean(device?.editVersion);
   const history = device?.history;
   const showHistory = history && !(recentReports !== undefined && history.kind === "missing" && history.reason === "forbidden");
@@ -404,16 +406,23 @@ export function DeviceDetail({
                         <ObservationValue
                           observation={capability.available}
                           timestampLabel={capability.reportedStatus === undefined ? undefined : "서버 수신 시각"}
-                          render={value => capability.reportedStatus === undefined
-                            ? (value ? reportedFeatureLabels.available : "사용 불가로 보고됨")
-                            : <>
-                              {reportedFeatureLabels[capability.reportedStatus]}
-                              {reportedFeatureGuidance[capability.reportedStatus] && (
+                          render={value => {
+                            const status = capability.reportedStatus;
+                            if (status === undefined) {
+                              return value ? reportedFeatureLabels.available : "사용 불가로 보고됨";
+                            }
+                            const guidance = isControllerHost && capability.id === "core.host" && status === "not-applicable"
+                              ? "제어 전용 프로필에서는 호스트 기능을 제공하지 않습니다."
+                              : reportedFeatureGuidance[status];
+                            return <>
+                              {reportedFeatureLabels[status]}
+                              {guidance && (
                                 <small className="mgmt-detail__feature-check">
-                                  {reportedFeatureGuidance[capability.reportedStatus]}
+                                  {guidance}
                                 </small>
                               )}
-                            </>}
+                            </>;
+                          }}
                         />
                       </dd>
                     </div>

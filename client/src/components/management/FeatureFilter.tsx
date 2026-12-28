@@ -1,6 +1,7 @@
 import { FEATURE_LABELS, FEATURE_STATUS_LABELS } from "./filterLabels.ts";
+import { featureContext } from "./featureContext.ts";
 import { useId, useLayoutEffect, useState } from "react";
-import type { ClientFilters, DeviceRow, FeatureId, FeatureStatus, ManagementHomeProps } from "./contracts.ts";
+import type { ClientFilters, CollectionOutage, DeviceRow, FeatureId, FeatureStatus, ManagementHomeProps } from "./contracts.ts";
 
 const numbers = new Intl.NumberFormat("ko-KR");
 const featureIds = Object.keys(FEATURE_LABELS) as FeatureId[];
@@ -47,16 +48,32 @@ export function FeatureFilter({ filters, page, onFiltersChange }:
         ))}
       </select>
       <span id={hintId} className="rm-list-secondary rm-list-feature-hint">
-        마지막 보고 기준이며 현재 실행 승인 여부와 무관합니다.
+        <span>마지막 보고 기준이며 현재 실행 승인 여부와 무관합니다.</span>
+        {feature !== null && (
+          <span> 기능 상태 집계는 기능 상태·버전 목표·보고 상태 필터와 페이지 나누기를 적용하기 전 기준입니다.</span>
+        )}
       </span>
     </>
   );
 }
 
-export function FeatureReport({ report, feature }: {
-  readonly report: DeviceRow["featureReport"];
+export function FeatureReport({ row, feature, outage }: {
+  readonly row: DeviceRow;
   readonly feature: ClientFilters["feature"];
+  readonly outage: CollectionOutage | null;
 }) {
+  const report = row.featureReport;
   if (!report || report.id !== feature) return null;
-  return <span className="rm-list-secondary" data-testid="feature-report">{FEATURE_LABELS[report.id]} · {FEATURE_STATUS_LABELS[report.status]}</span>;
+  const status = row.lastReportAt === null ? "unknown" : report.status;
+  const controllerOnly = report.id === "core.host" && status === "not-applicable";
+  return (
+    <>
+      <span className="rm-list-secondary" data-testid="feature-report">
+        {FEATURE_LABELS[report.id]} · {FEATURE_STATUS_LABELS[status]}
+      </span>
+      <span className="rm-list-secondary" data-testid="feature-context">
+        {controllerOnly && "제어 전용으로 보고됨 · "}{featureContext(row, outage)}
+      </span>
+    </>
+  );
 }

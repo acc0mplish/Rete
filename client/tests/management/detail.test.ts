@@ -541,3 +541,55 @@ test("hides absent evidence sections and keeps the current generation with an em
   assert.match(html, /data-testid="enrollment-history".*현재 등록 세대<\/dt><dd>2<\/dd>/);
   assert.match(html, /표시할 등록 변경 이력이 없습니다/);
 });
+
+test("shows controller-only host guidance only with matching receipt evidence", () => {
+  const controllerProfile = { kind: "observed", value: "controller", observedAt } as const;
+  const host = {
+    id: "core.host",
+    label: "호스트",
+    available: { kind: "observed", value: false, observedAt },
+    reportedStatus: "not-applicable",
+  } as const;
+  const policy = {
+    id: "terminal",
+    label: "터미널",
+    available: host.available,
+    reportedStatus: "policy-blocked",
+  } as const;
+  const sameInstantDifferentText = "2026-12-27T00:00:00.000Z";
+  const cases: readonly {
+    name: string;
+    overrides: Partial<DeviceRecord>;
+    controllerOnly: boolean;
+  }[] = [
+    { name: "matching receipt", overrides: {}, controllerOnly: true },
+    { name: "report suspended", overrides: { reportSuspended: true }, controllerOnly: true },
+    { name: "missing receipt", overrides: { lastReportAt: null }, controllerOnly: false },
+    { name: "agent profile", overrides: { profile: device.profile }, controllerOnly: false },
+    {
+      name: "profile receipt differs",
+      overrides: { profile: { ...controllerProfile, observedAt: sameInstantDifferentText } },
+      controllerOnly: false,
+    },
+    {
+      name: "host receipt differs",
+      overrides: { capabilities: [{ ...host, available: { ...host.available, observedAt: sameInstantDifferentText } }, policy] },
+      controllerOnly: false,
+    },
+  ];
+
+  for (const { name, overrides, controllerOnly } of cases) {
+    const html = render({ detail: { kind: "ready", refreshing: false, data: {
+      ...device, profile: controllerProfile, capabilities: [host, policy], ...overrides,
+    } } });
+    const section = html.match(/data-testid="reported-features"[^>]*>(.*?)<\/section>/)?.[1] ?? "";
+    assert.match(section, /data-feature-id="core.host".*해당 없음.*서버 수신 시각/i, name);
+    assert.match(section, /data-feature-id="terminal".*정책 차단.*기기에서 현재 정책 설정을 확인하세요/, name);
+    const role = /제어 전용 프로필에서는 호스트 기능을 제공하지 않습니다/;
+    const support = /기기의 운영체제와 기능 지원 조건을 확인하세요/;
+    assert.equal(role.test(section), controllerOnly, name);
+    assert.equal(support.test(section), !controllerOnly, name);
+    assert.match(html, /보고 수집 장애/, name);
+    if (overrides.reportSuspended) assert.match(html, /data-testid="report-suspended-detail"/, name);
+  }
+});

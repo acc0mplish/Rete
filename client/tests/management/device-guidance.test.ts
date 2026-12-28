@@ -32,7 +32,7 @@ const capability = (id: string, reportedStatus?: Capability["reportedStatus"]): 
 });
 
 test("list guidance prioritizes suspension, same-site outage and report state over version and filters", () => {
-  const base = { ...row, versionTarget: belowTarget, featureReport, policyReport };
+  const base: DeviceRow = { ...row, versionTarget: belowTarget, featureReport, policyReport };
   const foreignOutage = { ...outage, site: { ...outage.site, id: "west" } };
   assert.equal(deviceGuidance({ ...base, reportSuspended: true, reportState: "pending" }, outage).label, "보고 정지 확인");
   assert.equal(deviceGuidance({ ...base, reportState: "never-reported" }, outage).label, "사업장 수집 확인");
@@ -137,4 +137,55 @@ test("detail ranks current effective policy values, skips absent fields and iden
     ...device, policyEvidence: { terminal: null, "clipboard.text-image": policyEntry("allow") },
   });
   assert.match(unknown.detail, /터미널.*미확인/);
+});
+
+const hostNotApplicable = capability("core.host", "not-applicable");
+const controller: DeviceRecord = {
+  ...device,
+  profile: { kind: "observed", value: "controller", observedAt: receivedAt },
+  capabilities: [hostNotApplicable],
+};
+
+test("list guidance skips host non-applicability while preserving policy and higher priorities", () => {
+  const filtered: DeviceRow = { ...row, featureReport: { id: "core.host", status: "not-applicable" } };
+  assert.deepEqual(deviceGuidance(filtered, null), deviceGuidance(row, null));
+  assert.match(deviceGuidance({ ...filtered, policyReport }, null).detail, /클립보드.*거부/);
+  assert.equal(deviceGuidance({ ...filtered, versionTarget: belowTarget }, null).area, "version");
+  assert.equal(deviceGuidance({ ...filtered, reportState: "delayed" }, null).label, "보고 지연 확인");
+  assert.equal(deviceGuidance(filtered, outage).label, "사업장 수집 확인");
+  assert.equal(deviceGuidance({ ...filtered, reportSuspended: true }, outage).label, "보고 정지 확인");
+});
+
+test("detail guidance skips only a confirmed controller host and keeps other actions", () => {
+  assert.deepEqual(detailGuidance(controller), detailGuidance(device));
+  const withPolicy: DeviceRecord = {
+    ...controller, policyEvidence: { terminal: policyEntry("deny"), "clipboard.text-image": null },
+  };
+  assert.match(detailGuidance(withPolicy).detail, /^터미널.*거부/);
+  assert.match(detailGuidance({
+    ...withPolicy, capabilities: [hostNotApplicable, capability("terminal", "permission-required")],
+  }).detail, /^터미널.*현장 권한/);
+  assert.match(detailGuidance({
+    ...withPolicy, capabilities: [hostNotApplicable, capability("terminal")],
+  }).detail, /^터미널.*보고되지 않았습니다/);
+  assert.equal(detailGuidance({ ...withPolicy, versionTarget: belowTarget }).area, "version");
+  assert.equal(detailGuidance({ ...withPolicy, reportState: "delayed" }).label, "보고 지연 확인");
+  assert.equal(detailGuidance({ ...withPolicy, collectionOutage: outage }).label, "사업장 수집 확인");
+  assert.equal(detailGuidance({
+    ...withPolicy, collectionOutage: outage, reportControl: suspended,
+  }).label, "보고 정지 확인");
+});
+
+test("detail guidance retains host advice when controller evidence is insufficient", () => {
+  const incompleteEvidence: readonly Partial<DeviceRecord>[] = [
+    { profile: missing },
+    { profile: { kind: "observed", value: "host", observedAt: receivedAt } },
+    { profile: { kind: "observed", value: "controller", observedAt: "2026-12-26T00:00:00Z" } },
+    { capabilities: [hostNotApplicable, hostNotApplicable] },
+  ];
+  for (const override of incompleteEvidence) {
+    const guidance = detailGuidance({ ...controller, ...override });
+    assert.equal(guidance.area, "features");
+    assert.match(guidance.detail, /^호스트.*해당 없음/);
+  }
 });

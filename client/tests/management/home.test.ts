@@ -215,6 +215,7 @@ test("혼합 목록에서 현재 정상, 마지막 확인 정상, 판정 보류�
   const mixed = { ...page, collection: [{ site, lastConfirmedAt }], items: [current, frozen, pending] };
   const html = render({ filters, page: { kind: "ready", data: mixed, refreshing: false } });
   const [currentRow, frozenRow, pendingRow] = html.match(/<tr[^>]*data-testid="device-row"[^>]*>.*?<\/tr>/g) ?? [];
+  assert.ok(currentRow);
   assert.match(currentRow, /rm-list-pill rm-list-normal[^>]*>.*보고 정상/);
   assert.doesNotMatch(currentRow, /마지막 확인 상태|수집 장애|판정 보류/);
   assert.match(frozenRow, /마지막 확인 상태.*rm-list-pill rm-list-frozen[^>]*>.*보고 정상/);
@@ -422,6 +423,7 @@ test("기능 보고 사유별 범위 집계와 행별 미보고를 표시한다"
   assert.doesNotMatch(html, /value="not-applicable"/);
   assert.match(html, /data-testid="feature-report">터미널 · 사용 가능으로 보고됨.*data-testid="feature-report">터미널 · 미보고/);
   assert.match(html, /마지막 보고 기준이며 현재 실행 승인 여부와 무관합니다/);
+  assert.match(html, /기능 상태 집계는 기능 상태·버전 목표·보고 상태 필터와 페이지 나누기를 적용하기 전 기준/);
   assert.match(html, /조건 초기화/);
   const host = render({
     filters: { ...filters, feature: "core.host", featureStatus: "not-applicable" },
@@ -476,4 +478,82 @@ test("조건 변경 후 로딩과 503에서는 버전 선택만 유지하고 이
   }
   assert.match(renderFilter("west", ready(0), true), /목표 미달 \(0\)/);
   assert.equal(renderFilter("west", props.page, true), "");
+});
+
+test("adds receipt context only for the selected feature report", () => {
+  const row: DeviceRow = {
+    ...device,
+    reportState: "normal",
+    featureReport: { id: "terminal", status: "available" },
+  };
+  const renderFeature = (feature: ClientFilters["feature"]) => render({
+    filters: { ...filters, feature },
+    page: { kind: "ready", refreshing: false, data: { ...page, featureFilters: true, items: [row] } },
+  });
+
+  assert.match(renderFeature("terminal"),
+    /data-testid="feature-report">터미널 · 사용 가능으로 보고됨<\/[^>]+><[^>]*data-testid="feature-context"[^>]*>[^<]*마지막 보고 기준/);
+  for (const feature of ["core.host", null] as const) {
+    assert.doesNotMatch(renderFeature(feature), /data-testid="feature-(?:report|context)"/);
+  }
+});
+
+test("qualifies the selected feature by receipt, suspension, collection site and report state", () => {
+  const outage = { site, lastConfirmedAt: page.asOf };
+  const otherOutage = { ...outage, site: { id: "west", label: "서부 사업장" } };
+  const cases: readonly {
+    row: Partial<DeviceRow>;
+    collection: ClientPage["collection"];
+    expected: RegExp;
+  }[] = [
+    { row: { lastReportAt: null, reportSuspended: true }, collection: [outage], expected: /수신 기록 없음/ },
+    { row: { reportSuspended: true }, collection: [outage], expected: /보고 정지/ },
+    { row: {}, collection: [outage], expected: /수집 장애/ },
+    { row: { reportState: "pending" }, collection: [], expected: /판정 보류/ },
+    { row: {}, collection: [otherOutage], expected: /보고 지연/ },
+    { row: { reportState: "long-unreported" }, collection: [], expected: /장기 미보고/ },
+  ];
+
+  for (const { row, collection, expected } of cases) {
+    const html = render({
+      filters: { ...filters, feature: "terminal" },
+      page: {
+        kind: "ready", refreshing: false, data: {
+          ...page, featureFilters: true, collection,
+          items: [{ ...device, ...row, featureReport: { id: "terminal", status: "available" } }],
+        },
+      },
+    });
+    const context = html.match(/data-testid="feature-context"[^>]*>(.*?)<\/[^>]+>/)?.[1] ?? "";
+    assert.match(context, expected);
+    const label = row.lastReportAt === null ? "미보고" : "사용 가능으로 보고됨";
+    assert.ok(html.includes(`data-testid="feature-report">터미널 · ${label}</`));
+  }
+});
+
+test("puts the reported controller role in context while preserving the host status label", () => {
+  for (const lastReportAt of [device.lastReportAt, null]) {
+    const html = render({
+      filters: { ...filters, feature: "core.host" },
+      page: {
+        kind: "ready", refreshing: false, data: {
+          ...page, featureFilters: true,
+          items: [{
+            ...device, lastReportAt, reportState: lastReportAt === null ? "never-reported" : "normal",
+            featureReport: { id: "core.host", status: "not-applicable" },
+          }],
+        },
+      },
+    });
+    const label = lastReportAt === null ? "미보고" : "해당 없음";
+    assert.ok(html.includes(`data-testid="feature-report">호스트 · ${label}</`));
+    const context = html.match(/data-testid="feature-context"[^>]*>(.*?)<\/[^>]+>/)?.[1] ?? "";
+    if (lastReportAt === null) {
+      assert.match(context, /수신 기록 없음/);
+      assert.doesNotMatch(context, /제어 전용/);
+    } else {
+      assert.match(context, /제어 전용으로 보고됨/);
+      assert.match(context, /마지막 보고 기준/);
+    }
+  }
 });

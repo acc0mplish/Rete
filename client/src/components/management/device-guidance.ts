@@ -2,6 +2,7 @@ import type {
   CollectionOutage, DeviceRecord, DeviceRow, FeatureId, FeatureStatus, PolicyAction, PolicyModule,
 } from "./contracts.ts";
 import { isPolicyComparison } from "./contracts.ts";
+import { controllerHost } from "./featureContext.ts";
 import { POLICY_REPORT_LABELS } from "./filterLabels.ts";
 
 type Guidance = {
@@ -89,7 +90,10 @@ export function deviceGuidance(row: DeviceRow, outage: CollectionOutage | null):
   const check = reportOrVersion(row, outage, row.reportSuspended === true);
   if (check) return check;
   const feature = row.featureReport;
-  if (feature && feature.status !== "available") return featureGuidance(feature.id, feature.status);
+  if (feature && feature.status !== "available" &&
+      !(feature.id === "core.host" && feature.status === "not-applicable")) {
+    return featureGuidance(feature.id, feature.status);
+  }
   if (row.policyReport) {
     if (isPolicyComparison(row.policyReport)) {
       return { area: "policy", label: "정책 대조 확인", detail: POLICY_REPORT_LABELS[row.policyReport] };
@@ -118,9 +122,12 @@ export function detailGuidance(device: DeviceRecord): Guidance {
   if (check) return check;
 
   for (const status of featurePriority) {
-    const id = featureOrder.find(feature => device.capabilities.some(
-      capability => capability.id === feature && currentFeatureStatus(capability) === status,
-    ));
+    const id = featureOrder.find(feature =>
+      !(feature === "core.host" && status === "not-applicable" && controllerHost(device)) &&
+      device.capabilities.some(
+        capability => capability.id === feature && currentFeatureStatus(capability) === status,
+      ),
+    );
     if (id !== undefined) return featureGuidance(id, status);
   }
 
