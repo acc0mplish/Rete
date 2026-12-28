@@ -2,6 +2,17 @@
 
 **판정 보류.** 2026-12-27 M2-11(#52) 및 M2 Epic(#40)의 선행 증거는 `8143dd4` 스냅샷에 근거한다. 당시 진입 근거, 단계 값, 로컬 이슈 상태를 확인했다. 최종 통합 SHA의 CI·산출물·실기기·Apple 서명 증거와 제품 결정이 남았다. 판정 기준은 [PRD-3 §16](PRD-3-policy-entitlement.md), [M2-11 수용 기준 및 §2 체크리스트](M2-issues.md)다.
 
+## 2026-12-28 KST · PRD-197 기준선 검증
+
+코디네이터가 깨끗한 `lanes/integration` 기준선 `90a5674ee28b2e9d970927044f604a6b0f103c8b`에서 확인했다.
+
+- `RUST_TEST_THREADS=1 node .lanes/_integration/scripts/harness/parallel.mjs full`은 exit 0, `rules:"pass"`, `all:true`, `dirty:false`였다. 스위트 11개 통과·실패 0개·미실행 2개. Android SDK와 iOS 생성 Xcode 프로젝트를 사용할 수 없었다. 증거는 `.git/rete-lanes/evidence/90a5674ee28b2e9d970927044f604a6b0f103c8b.json`에 있다.
+- 통과 건수는 `harness` 69, `python` 275, `scripts` 44, `rust` 1084, `link-wire-only` 65, `web` 29, `client-ui` 632, `client-rust` 353이다. `management-server` 1376건과 `management-console` 1306건은 각각 독립 실행 결과와 일치했다. `ci-gates`는 통과했고 건수는 `null`이다.
+- 별도 실행한 `python3 -B scripts/ci/run_gates.py --baseline-ref main --out-dir <temporary>`는 `manifest-drift`를 포함해 14/14 통과했고 식별자 검사 `unexpected 0`을 확인했다. PRD-1 §7의 5개 프로필 단계 M2는 JSON과 Rust `Stage(2)`에 일치했다. 매트릭스 `--check`와 `--validate-contract`는 전체 19셀·게이트 12셀·유예 7셀을 확인했다.
+- GitHub에서 이 SHA의 CI 실행은 0건이었다. #35·#37·#39·#41–#51은 종료, #40·#52는 열려 있다. PRD-197 후보 워크플로 단계는 로컬 재현에서 통과했으며 원격 실행 증거는 미확보다.
+
+M2 판정은 보류한다. 최종 SHA의 원격 CI, 실제 패키징·실기기·서명 증거와 제품·릴리스 결정이 남았다.
+
 ## 2026-12-28 KST · PRD-164 기준선 검증
 
 코디네이터가 깨끗한 `lanes/integration`의 `5b3ac10634c6f1de9a8a2b21eaf5f513ada030f0`에서 확인했다.
@@ -11,7 +22,7 @@
 - Node v26.5.1 별도 실행에서 루트의 `node --test "integration/management/*.test.mjs" "integration/management/registry/*.test.mjs"`로 `management-server` 1,300건, `client`의 `node --test "tests/management/*.test.ts" "management/*.test.ts"`로 `management-console` 1,136건이 통과했다. 새 합성 HTTPS OIDC 환경의 Chrome 인수 시험 `session_lifecycle.py`, `active_filters.py`, `detail_return.py`도 `--chrome`으로 통과했다.
 - 원격 조회에서 `gh run list --commit 5b3ac10634c6f1de9a8a2b21eaf5f513ada030f0` 실행 0건. #35·#37·#39 및 #41–#51은 `CLOSED`, #40·#52는 `OPEN`이었다.
 
-M2 판정은 보류한다. 보고서 반영 후 최종 통합 SHA의 별도 `full` 검증에서 깨끗한 체크아웃과 SHA 일치, 두 관리 스위트의 통과 및 개별 실행과 일치하는 양수 건수를 확인해야 한다. 최종 SHA의 원격 CI, 실제 산출물·실기기·Apple 서명 증거가 남았다.
+당시 M2 판정은 보류했다. 보고서 반영 후 최종 통합 SHA의 별도 `full` 검증에서 깨끗한 체크아웃과 SHA 일치, 두 관리 스위트의 통과 및 개별 실행과 일치하는 양수 건수를 확인하는 것이 후속 조건이었다. 해당 로컬 검증은 위 PRD-197 절에 기록했다. 최종 SHA의 원격 CI, 실제 산출물·실기기·Apple 서명 증거는 미확보다.
 
 ## 2026-12-28 KST 로컬 검증
 
@@ -32,9 +43,9 @@ M2 판정은 보류한다. 보고서 반영 후 최종 통합 SHA의 별도 `ful
 
 ## 진입 전제
 
-- **M1 완료 기록 확인.** 2026-12-26 판정은 terminal·mic 파일럿의 PRD-3 §15 전 기준 충족, agent/controller 각 3셀 출하 제외 검사 0건, #35 A안 및 lifecycle seed 결정 A 수락에 근거한다. `165daa0`의 CI attempt 2 성공은 선행 기준선이다. [M1 게이트 보고서](M1-gate-report.md) · [CI 51929584049](https://github.com/acc0mplish/Rete/actions/runs/51929584049)
+- **M1 완료 기록 확인.** 2026-12-26 판정은 terminal·mic 파일럿의 PRD-3 §15 전 기준 충족, agent/controller 각 3셀 출하 제외 검사 0건, #35 A안 및 lifecycle seed 결정 A 수락에 근거한다. `165daa0`의 CI attempt #2 성공은 선행 기준선이다. [M1 게이트 보고서](M1-gate-report.md) · [CI 51929584049 attempt #2](https://github.com/acc0mplish/Rete/actions/runs/51929584049/attempts/2)
 - **#35 범위 수락 확인.** 외부 endpoint 설정과 `ApprovalTransport` fixture가 승인 범위다. 프로덕션 승인 서버와 HTTP binding은 미구현 후속이다. M1 lifecycle 결정 A는 pure dispatch·host 연결과 당시 seed 61종 빈 선언을 수락했고, 실제 seed 소비는 M2-03으로 이관했다. [#35 승인 결정](M1-approval-org-server-decision.md) · [결정 D7](M2-decision-record.md)
-- **M2-01 bulk 검증 기록 확인.** 보고서에 `clipboard.files` 프레임·정책·승인·감사·실행 명령과 §15 미검증 목록을 매핑했다. 이슈 문서는 후속 `648d2d3` CI `51949662577` 성공(14/14 게이트, 19/19 매트릭스)을 기록한다. 두 실행 모두 최종 M2 SHA 검증으로 승계할 수 없다. [bulk 검증 보고서](M2-01-clipboard-files-report.md) · [M2-01 상태](M2-issues.md)
+- **M2-01 bulk 검증 기록 확인.** 보고서에 `clipboard.files` 프레임·정책·승인·감사·실행 명령과 §15 미검증 목록을 매핑했다. 후속 `648d2d3`의 CI `51949662577` attempt #1은 매트릭스 게이트를 포함한 22개 잡이 성공했다(14/14 게이트, 19/19 매트릭스). attempt #2는 취소됐다. 이 CI는 선행 SHA의 증거다. [CI attempt #1](https://github.com/acc0mplish/Rete/actions/runs/51949662577/attempts/1) · [CI attempt #2](https://github.com/acc0mplish/Rete/actions/runs/51949662577/attempts/2) [bulk 검증 보고서](M2-01-clipboard-files-report.md) · [M2-01 상태](M2-issues.md)
 - **M2-E01 문서 범위 확인.** PRD-rest §12·13·14·17·19 및 결정 추적표가 작성됐다. 2026-12-27 상표·스토어 유예는 이름 집행을 허용한다. 확인 증거와 법적 clearance는 미확인이다. [PRD-rest](PRD-rest-categories.md) · [결정 기록 §7.4](M2-decision-record.md) · [개명 보고서 §4](M2-06-rename-gate-report.md)
 
 ## PRD-3 §16 게이트 5항목

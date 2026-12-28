@@ -199,6 +199,47 @@ jobs:
         working-directory: client
         run: npm test
 
+  management-tests:
+    name: Management server and console tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            client/package-lock.json
+            integration/management/package-lock.json
+      - name: Check OpenSSL
+        run: openssl version
+      - name: Install client dependencies
+        working-directory: client
+        run: npm ci --no-audit --no-fund
+      - name: Install management server dependencies
+        working-directory: integration/management
+        run: npm ci --no-audit --no-fund
+      - name: Client typecheck
+        working-directory: client
+        run: npm run typecheck
+      - name: Check management test sources
+        run: |
+          node --input-type=module -e '
+            import { managementSourcesPresent } from "./scripts/harness/verify.mjs";
+            for (const suite of ["management-server", "management-console"]) {
+              if (!managementSourcesPresent(process.cwd(), suite)) {
+                console.error(`${suite}: missing test files for one or more required globs`);
+                process.exitCode = 1;
+              }
+            }
+          '
+      - name: Management server test suite
+        run: node --test "integration/management/*.test.mjs" "integration/management/registry/*.test.mjs"
+      - name: Management console test suite
+        working-directory: client
+        run: node --test "tests/management/*.test.ts" "management/*.test.ts"
+
   matrix-plan:
     name: Plan profile matrix
     runs-on: ubuntu-latest

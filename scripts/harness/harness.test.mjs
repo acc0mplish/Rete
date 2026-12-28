@@ -272,6 +272,72 @@ const managementCases = [
   ["management-console", "client", ["tests/management/*.test.ts", "management/*.test.ts"], "client"],
 ];
 
+test("verify: CI 관리 job의 환경과 실행 명령이 하네스와 일치한다", () => {
+  const ci = readFileSync(join(repoRoot(here), ".github/workflows/ci.yml"), "utf8");
+  // 이 워크플로의 블록 들여쓰기로 job과 step 경계를 구분한다.
+  const jobs = ci.match(/^jobs:[^\n]*\n((?:^[ \t#][^\n]*\n?|^\n)*)/m)?.[1];
+  assert.ok(jobs, "CI jobs");
+  const job = jobs.split(/^  (?=\S)/m).find((block) => /^management-tests:[ \t]*\n/.test(block));
+  assert.ok(job, "management-tests job");
+  assert.doesNotMatch(job, /^    (?:defaults|continue-on-error|if):/m);
+
+  const stepList = job.split(/^    steps:\s*\n/m)[1];
+  assert.ok(stepList, "management-tests steps");
+  const steps = stepList.split(/^      - /m).slice(1);
+  const nodeSetup = steps.findIndex((step) => /^(?:uses:|        uses:) actions\/setup-node@v6\s*$/m.test(step));
+  assert.notEqual(nodeSetup, -1, "management-tests setup-node@v6");
+  assert.match(steps[nodeSetup], /^          node-version: (?:26|"26"|'26')\s*$/m);
+
+  const runs = steps.map((step) => {
+    const dir = step.match(/^        working-directory: (\S+)\s*$/m)?.[1] ?? ".";
+    const command = step.match(/^(?:run:|        run:) ([^\n]*)\n?/m);
+    if (!command) return { dir, run: "", step };
+    const body = /^\|[-+]?$/.test(command[1])
+      ? step.slice(command.index + command[0].length).match(/^(?: {10}[^\n]*(?:\n|$)|\n)*/)[0].trim()
+      : command[1].trim();
+    return { dir, run: body, step };
+  });
+  function requireRun(dir, matches, label) {
+    const index = runs.findIndex((entry) => entry.dir === dir && matches(entry.run));
+    assert.notEqual(index, -1, label);
+    assert.doesNotMatch(runs[index].step, /^(?:        )?(?:if|continue-on-error):/m, label);
+    return index;
+  }
+
+  const openssl = requireRun(".", (run) => run === "openssl version", "OpenSSL");
+  const install = (dir) => requireRun(dir, (run) => run === "npm ci --no-audit --no-fund", `npm ci (${dir})`);
+  const clientInstall = install("client");
+  const serverInstall = install("integration/management");
+  const typecheck = requireRun("client", (run) => run === "npm run typecheck", "client typecheck");
+  assert.ok(nodeSetup < clientInstall && nodeSetup < serverInstall && clientInstall < typecheck);
+
+  const preflight = requireRun(".", (run) =>
+    /^node\s+--input-type=module\s+-e\s+['"]/.test(run) &&
+    /\bimport\s*\{\s*managementSourcesPresent\s*\}\s*from\s*['"]\.\/scripts\/harness\/verify\.mjs['"]/.test(run),
+    "managementSourcesPresent preflight");
+  assert.ok(nodeSetup < preflight);
+  const sourceCheck = runs[preflight].run;
+  const suiteLoop = sourceCheck.match(/for\s*\(const (\w+) of \[([^\]]*)\]\)\s*\{/);
+  assert.ok(suiteLoop, "preflight suite loop");
+  const [, suiteVariable, suiteNames] = suiteLoop;
+  assert.deepEqual(suiteNames.split(",").map((name) => name.trim()), managementCases.map(([name]) => JSON.stringify(name)));
+  const missingSource = sourceCheck.match(/if\s*\(!managementSourcesPresent\(process\.cwd\(\),\s*(\w+)\)\)\s*\{([\s\S]*?)^\s*\}/m);
+  assert.ok(missingSource, "preflight missing-source check");
+  assert.equal(missingSource[1], suiteVariable);
+  assert.match(missingSource[2], /\bprocess\.(?:exitCode\s*=\s*1\b|exit\(1\))/);
+
+  for (const [name] of managementCases) {
+    const [, , dir, [node, flag, ...globs]] = SUITES.find(([suite]) => suite === name);
+    const quote = (glob, mark) => `${mark}${glob}${mark}`;
+    const suiteStep = requireRun(dir, (run) => {
+      const [executable, option, ...args] = run.split(/\s+/);
+      return executable === node && option === flag && args.length === globs.length &&
+        globs.every((glob, index) => args[index] === quote(glob, '"') || args[index] === quote(glob, "'"));
+    }, name);
+    assert.ok(Math.max(openssl, clientInstall, serverInstall, typecheck, preflight) < suiteStep, name);
+  }
+});
+
 for (const [name, cwd, globs, dependencyDir] of managementCases) {
   test(`verify: ${name} 명령과 의존성 누락 안내`, (t) => {
     const fixture = mkdtempSync(join(tmp, "management-deps-"));

@@ -16,5 +16,5 @@
     "types": ["vite/client"],
     "noEmit": true
   },
-  "include": ["src", "tests/protocol-contract.ts"]
+  "include": ["src", "tests/protocol-contract.ts", "management/main.tsx"]
 }
