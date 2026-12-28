@@ -14,9 +14,15 @@ export type OnboardingReader = Pick<Inventory,
 
 const ONBOARDING_PAGE_SIZE = 20;
 type OnboardingFilters = Required<Pick<OnboardingQuery, "q" | "site" | "stage" | "collection">> &
-  Pick<OnboardingQuery, "age" | "review" | "exception" | "reason">;
+  Pick<OnboardingQuery, "age" | "review" | "exception" | "reason" | "ownership">;
 const EMPTY_FILTERS: OnboardingFilters = { q: "", site: null, stage: null, collection: "all" };
 const UNAVAILABLE = { ok: false, error: { status: 503, code: "unavailable" } } as const;
+
+export function allowsOnboardingOwnership(
+  exception: OnboardingException | "" | undefined,
+): exception is Exclude<OnboardingException, "none" | "mine"> {
+  return exception === "all" || exception === "blocked" || exception === "ready" || exception === "scheduled";
+}
 
 export function scopeOnboardingPage(
   page: OnboardingPage,
@@ -24,6 +30,7 @@ export function scopeOnboardingPage(
   cursors: readonly (string | null)[] = [null],
   exception?: OnboardingException,
   reason?: OnboardingQuery["reason"],
+  ownership?: OnboardingQuery["ownership"],
 ): InventoryResult<OnboardingPage> {
   const remaining = page.total - (cursors.length - 1) * ONBOARDING_PAGE_SIZE;
   if (!Number.isSafeInteger(page.total) || cursors.length < 1 || remaining < 0 ||
@@ -48,6 +55,25 @@ export function scopeOnboardingPage(
     !supportsOnboardingReason(session) || exception === undefined || exception === "none" ||
     page.items.some(row => row.exception?.reason !== reason)
   ))) return UNAVAILABLE;
+  if (ownership === undefined) {
+    if ("ownership" in page) return UNAVAILABLE;
+  } else {
+    const counts = page.exceptionCounts;
+    if (page.ownership !== ownership || (ownership !== "mine" && ownership !== "others") ||
+        !supportsOnboardingOwnership(session) || !allowsOnboardingOwnership(exception) ||
+        !counts || counts.none !== 0) return UNAVAILABLE;
+    const retries = ["blocked", "ready", "scheduled"] as const;
+    const active = counts.blocked + counts.ready + counts.scheduled;
+    if (!Number.isSafeInteger(active) || retries.some(retry =>
+      !Number.isSafeInteger(counts[retry]) || counts[retry] < 0 ||
+      page.items.filter(row => row.exception?.retry === retry).length > counts[retry]
+    ) || counts.mine !== (ownership === "mine" ? active : 0) ||
+      page.total !== (exception === "all" ? active : counts[exception]) ||
+      page.items.some(row => row.stage !== "planned" || !row.exception || row.exception.mine !== (ownership === "mine") ||
+        !retries.includes(row.exception.retry) || (exception !== "all" && row.exception.retry !== exception))) {
+      return UNAVAILABLE;
+    }
+  }
   return { ok: true, data: page };
 }
 
@@ -60,8 +86,9 @@ export function useOnboardingQueue(
     filters: EMPTY_FILTERS,
     cursors: [null] as readonly (string | null)[],
     version: 0,
+    discarded: false,
   });
-  const { filters, cursors, version } = request;
+  const { filters, cursors, version, discarded } = request;
   const cursor = cursors[cursors.length - 1] ?? null;
   const read = useCallback(async (signal: AbortSignal) => {
     const result = await inventory.listOnboarding?.({ ...filters, cursor }, {
@@ -73,27 +100,28 @@ export function useOnboardingQueue(
       onAccessError(result.error);
     }
     return result?.ok
-      ? scopeOnboardingPage(result.data, session, cursors, filters.exception, filters.reason)
+      ? scopeOnboardingPage(result.data, session, cursors, filters.exception, filters.reason, filters.ownership)
       : result ?? UNAVAILABLE;
   }, [inventory, session, filters, cursor, cursors, onAccessError]);
 
-  const state = useLoad(String(version), read);
+  const state = useLoad(String(version), discarded ? null : read);
   const failure = state.kind === "error" ? state.error : null;
 
   const page = state.kind === "ready" && !state.refreshing ? state.data : null;
   function apply(next: OnboardingFilters) {
-    setRequest(current => ({ filters: next, cursors: [null], version: current.version + 1 }));
+    setRequest(current => ({ filters: next, cursors: [null], version: current.version + 1, discarded: false }));
   }
   function previous() {
     if (!page || cursors.length === 1) return;
-    setRequest({ filters, cursors: cursors.slice(0, -1), version: version + 1 });
+    setRequest({ ...request, cursors: cursors.slice(0, -1), version: version + 1 });
   }
   function next() {
     if (!page?.nextCursor) return;
-    setRequest({ filters, cursors: [...cursors, page.nextCursor], version: version + 1 });
+    setRequest({ ...request, cursors: [...cursors, page.nextCursor], version: version + 1 });
   }
   return {
-    page, failure, filters, apply, previous, next,
+    page, failure, filters, apply, previous, next, discarded,
+    discard: () => setRequest(current => ({ ...current, discarded: true })),
     pageNumber: cursors.length,
     reset: () => apply(EMPTY_FILTERS),
     first: () => apply(filters),
@@ -118,6 +146,10 @@ export function supportsOnboardingException(session: ManagementSession) {
 
 export function supportsOnboardingReason(session: ManagementSession) {
   return supportsOnboardingException(session) && session.onboardingReasonSupported === true;
+}
+
+export function supportsOnboardingOwnership(session: ManagementSession) {
+  return supportsOnboardingException(session) && session.onboardingOwnershipSupported === true;
 }
 
 export function canReviewEnrollment(inventory: OnboardingReader, session: ManagementSession, row: OnboardingItem) {

@@ -4,7 +4,7 @@ import { fail } from './validation.mjs'
 const pageSize = 20
 const cursorLifetime = 5 * 60_000
 const dayMs = 86_400_000
-const queryKeys = new Set(['q', 'site', 'stage', 'collection', 'age', 'review', 'exception', 'reason', 'cursor'])
+const queryKeys = new Set(['q', 'site', 'stage', 'collection', 'age', 'review', 'exception', 'reason', 'ownership', 'cursor'])
 const stages = new Set(['planned', 'awaiting', 'suspended'])
 const collections = new Set(['all', 'outage', 'unflagged'])
 const ages = new Set(['all', 'day', 'unknown'])
@@ -26,15 +26,18 @@ function parseQuery(params) {
   const review = params.get('review')
   const exception = params.get('exception')
   const reason = params.get('reason')
+  const ownership = params.get('ownership')
   if (q.length > 64 || /[^A-Za-z0-9_-]/.test(q) || (stage !== null && !stages.has(stage)) ||
       (collection !== null && !collections.has(collection)) ||
       (age !== null && (!ages.has(age) || stage !== 'awaiting' || collection === null)) ||
       (review !== null && (!reviews.has(review) || stage !== 'planned' || collection === null || age !== null)) ||
       (exception !== null && (!exceptions.has(exception) || stage !== 'planned' || collection === null || age !== null)) ||
-      (reason !== null && (!reasons.has(reason) || exception === null || exception === 'none'))) {
+      (reason !== null && (!reasons.has(reason) || exception === null || exception === 'none')) ||
+      (ownership !== null && ((ownership !== 'mine' && ownership !== 'others') ||
+        exception === null || exception === 'none' || exception === 'mine'))) {
     fail(400, 'invalid-query')
   }
-  return { q: q.toLowerCase(), site: params.get('site'), stage, collection, age, review, exception, reason,
+  return { q: q.toLowerCase(), site: params.get('site'), stage, collection, age, review, exception, reason, ownership,
     cursor: params.get('cursor') }
 }
 
@@ -76,7 +79,7 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
   return (scope, params) => {
     const { revision, allowed, admin } = scope
     if (!admin) fail(403, 'forbidden')
-    const { q, site, stage, collection, age, review, exception, reason, cursor } = parseQuery(params)
+    const { q, site, stage, collection, age, review, exception, reason, ownership, cursor } = parseQuery(params)
     const asOfTime = age === null ? null : Date.now()
     const accepts = (id, siteId, rowStage) =>
       (site === null || siteId === site) &&
@@ -147,6 +150,7 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
       results = results.filter(({ item }) => {
         const state = exceptionQueue.rows.get(item.id).exception
         if (reason !== null && state?.reason !== reason) return false
+        if (ownership !== null && (!state || state.mine !== (ownership === 'mine'))) return false
         const bucket = state?.retry ?? 'none'
         item.exception = state
         exceptionCounts[bucket]++
@@ -160,6 +164,7 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
     if (review !== null) snapshot.push(review, matching.map(({ item, binding }) => [item.id, binding, item.reviewState]))
     if (exceptionQueue) snapshot.push(exception, [...exceptionQueue.rows.values()].map(row => row.snapshot))
     if (reason !== null) snapshot.push(reason)
+    if (ownership !== null) snapshot.push(['ownership', ownership])
     const binding = createHash('sha256')
       .update(JSON.stringify(snapshot)).digest('base64url')
     const now = asOfTime ?? Date.now()
@@ -178,6 +183,7 @@ export function createOnboardingReader(plannedAssets, outages, devices, readUnre
       ...(counts === null ? {} : { counts }),
       ...(exceptionQueue ? { exceptionCounts } : {}),
       ...(reason === null ? {} : { reason }),
+      ...(ownership === null ? {} : { ownership }),
       ...(asOfTime === null ? {} : { asOf: new Date(asOfTime).toISOString() }) }
   }
 }

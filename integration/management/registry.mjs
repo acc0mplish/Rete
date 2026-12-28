@@ -484,6 +484,7 @@ export function createRegistry(config) {
           ...(enrollmentExceptionSupported ? {
             enrollmentExceptionSupported: true, onboardingExceptionSupported: true,
             enrollmentExceptionHistorySupported: true, onboardingReasonSupported: true,
+            onboardingOwnershipSupported: true,
           } : {}),
           ...(admin && enrollmentBindings.size > 0 ? {
             enrollmentReviewSupported: true, enrollmentProofSupported: true, onboardingReviewSupported: true,

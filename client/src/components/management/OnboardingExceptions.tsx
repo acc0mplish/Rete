@@ -12,6 +12,30 @@ const EXCEPTION_LABELS = {
   mine: "내 담당",
 } satisfies Record<OnboardingException, string>;
 
+const OWNERSHIP_LABELS = {
+  "": "전체 담당",
+  mine: "내 담당",
+  others: "다른 담당자",
+} satisfies Record<NonNullable<OnboardingPage["ownership"]> | "", string>;
+
+export function OnboardingOwnershipSelect({ value, onChange }: {
+  readonly value: keyof typeof OWNERSHIP_LABELS;
+  readonly onChange: (value: keyof typeof OWNERSHIP_LABELS) => void;
+}) {
+  return (
+    <label>
+      등록 예외 담당
+      <select value={value} data-testid="onboarding-ownership" onChange={event => {
+        const value = event.currentTarget.value;
+        onChange(value === "mine" || value === "others" ? value : "");
+      }}>
+        {Object.entries(OWNERSHIP_LABELS).map(([option, label]) =>
+          <option key={option} value={option}>{label}</option>)}
+      </select>
+    </label>
+  );
+}
+
 export function OnboardingExceptionSelect({ value, onChange }: {
   readonly value: OnboardingException | "";
   readonly onChange: (value: OnboardingException | "") => void;
@@ -50,15 +74,18 @@ export function OnboardingReasonSelect({ value, onChange }: {
   );
 }
 
-export function OnboardingExceptionCounts({ counts, reason }: {
+export function OnboardingExceptionCounts({ counts, reason, ownership }: {
   readonly counts: NonNullable<OnboardingPage["exceptionCounts"]>;
   readonly reason?: keyof typeof exceptionReasons;
+  readonly ownership?: NonNullable<OnboardingPage["ownership"]>;
 }) {
   const active = counts.blocked + counts.ready + counts.scheduled;
   const categories = ["none", "blocked", "ready", "scheduled", "mine"] as const;
   return (
     <div className="rm-exception-queue" data-testid="onboarding-exception-counts">
-      <p>조회 당시 {reason !== undefined && `${exceptionReasons[reason]} 사유 적용 후 · `}등록 예외 필터 적용 전 전체 {active + counts.none}대 · {exceptionCount(active)}</p>
+      <p>조회 당시 {reason !== undefined && `${exceptionReasons[reason]} 사유 적용 후 · `}
+        {ownership !== undefined && `${OWNERSHIP_LABELS[ownership]} 적용 후 · `}
+        등록 예외 필터 적용 전 전체 {active + counts.none}대 · {exceptionCount(active)}</p>
       <dl className="rm-exception-queue">
         {categories.map(category => (
           <div key={category}>

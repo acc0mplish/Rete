@@ -19,7 +19,7 @@ const EVENT_KINDS = new Set(["registered", "moved", "replaced", "reactivated"]);
 const DAY_MS = 86_400_000;
 
 export function onboardingPath(query: OnboardingQuery): string | null {
-  const { q, site, stage, cursor, collection, age, review, exception, reason } = query;
+  const { q, site, stage, cursor, collection, age, review, exception, reason, ownership } = query;
   const validCollection = collection === "all" || collection === "outage" || collection === "unflagged";
   if (age !== undefined && (stage !== "awaiting" ||
       !validCollection ||
@@ -37,6 +37,7 @@ export function onboardingPath(query: OnboardingQuery): string | null {
   if (review !== undefined) params.set("review", review);
   if (exception !== undefined) params.set("exception", exception);
   if (reason !== undefined) params.set("reason", reason);
+  if (ownership !== undefined) params.set("ownership", ownership);
   return params.size ? "/onboarding?" + params : "/onboarding";
 }
 
@@ -70,15 +71,17 @@ export function validOnboardingPage(data: OnboardingPage, query: OnboardingQuery
   const includesAge = query.age !== undefined;
   const includesReview = query.review !== undefined;
   const includesCounts = query.collection !== undefined;
-  const { exception, reason } = query;
+  const { exception, reason, ownership } = query;
   if (!validOnboardingExceptionQuery(query)) return false;
   const baseFields = includesAge ? AGE_PAGE_FIELDS : includesCounts ? COUNT_PAGE_FIELDS : PAGE_FIELDS;
   const baseRowFields = includesAge ? AGE_ROW_FIELDS : includesReview ? REVIEW_ROW_FIELDS : ROW_FIELDS;
   const fields = [...baseFields];
   if (exception !== undefined) fields.push("exceptionCounts");
   if (reason !== undefined) fields.push("reason");
+  if (ownership !== undefined) fields.push("ownership");
   const rowFields = exception === undefined ? baseRowFields : [...baseRowFields, "exception"];
-  if (!exactRecord(data, fields) || data.reason !== reason || !nonempty(data.scopeRevision) ||
+  if (!exactRecord(data, fields) || data.reason !== reason || data.ownership !== ownership ||
+      !nonempty(data.scopeRevision) ||
       !Number.isSafeInteger(data.total) || !Array.isArray(data.items) ||
       data.items.length > PAGE_SIZE || data.items.length > data.total) return false;
   const selected = includesCounts ? selectedCount(data.counts, query) : null;
@@ -140,5 +143,5 @@ export function validOnboardingPage(data: OnboardingPage, query: OnboardingQuery
     previousId = row.id;
   }
   return exception === undefined ||
-    (selected !== null && validOnboardingExceptions(data, exception, selected, narrowedByReview, reason));
+    (selected !== null && validOnboardingExceptions(data, exception, selected, narrowedByReview, reason, ownership));
 }

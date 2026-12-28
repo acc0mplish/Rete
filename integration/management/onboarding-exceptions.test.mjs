@@ -407,3 +407,110 @@ test('reason binds 20+1 cursors even when removing it leaves the same results', 
     [actorHash(admin), 'blocked', 21, 20],
   ])
 })
+
+test('ownership scopes reason counts before retry filtering and follows the current reader', t => {
+  const { registry, audit } = fixture(t, ['blocked', 'ready', 'scheduled', 'identity', 'unset'].map(id => asset(`pc-${id}`)))
+  save(registry, 'pc-blocked')
+  save(registry, 'pc-ready', { reason: 'network', retry: 'ready' })
+  save(registry, 'pc-scheduled', { reason: 'network', retry: 'scheduled' }, other)
+  save(registry, 'pc-identity', { reason: 'identity', retry: 'blocked' }, other)
+
+  const legacy = read(registry, 'all')
+  assert.equal(Object.hasOwn(legacy, 'ownership'), false)
+  assert.equal(legacy.exceptionCounts.none, 1)
+  const mine = read(registry, 'blocked', { reason: 'network', ownership: 'mine' })
+  assert.deepEqual(mine, {
+    ...legacy, reason: 'network', ownership: 'mine', total: 1,
+    items: [legacy.items.find(({ id }) => id === 'pc-blocked')],
+    exceptionCounts: { none: 0, blocked: 1, ready: 1, scheduled: 0, mine: 2 },
+  })
+  const others = read(registry, 'all', { reason: 'network', ownership: 'others' })
+  assert.deepEqual(others, {
+    ...legacy, reason: 'network', ownership: 'others', total: 1,
+    items: [legacy.items.find(({ id }) => id === 'pc-scheduled')],
+    exceptionCounts: { none: 0, blocked: 0, ready: 0, scheduled: 1, mine: 0 },
+  })
+  const otherMine = read(registry, 'scheduled', { reason: 'network', ownership: 'mine' }, other)
+  assert.notEqual(otherMine.scopeRevision, others.scopeRevision)
+  assert.deepEqual(otherMine, {
+    ...others, scopeRevision: otherMine.scopeRevision, ownership: 'mine',
+    exceptionCounts: { ...others.exceptionCounts, mine: 1 },
+    items: [{ ...others.items[0], exception: { ...others.items[0].exception, mine: true } }],
+  })
+  assert.deepEqual(read(registry, 'ready', { reason: 'network', ownership: 'others' }), {
+    ...others, items: [], total: 0,
+  })
+  assert.deepEqual(audit().map(({ actor, filter, matched_count, returned_count }) =>
+    [actor, filter, matched_count, returned_count]), [
+    [actorHash(admin), 'all', 5, 5],
+    [actorHash(admin), 'blocked', 1, 1],
+    [actorHash(admin), 'all', 1, 1],
+    [actorHash(other), 'scheduled', 1, 1],
+    [actorHash(admin), 'ready', 0, 0],
+  ])
+})
+
+test('ownership rejects invalid queries and unauthorized readers without audit rows', t => {
+  const { registry, audit } = fixture(t, [asset('pc-planned')])
+  const invalid = { status: 400, code: 'invalid-query' }
+  for (const query of [
+    'stage=planned&collection=all',
+    'stage=planned&exception=all',
+    'collection=all&exception=all',
+    'stage=awaiting&collection=all&exception=all',
+    'stage=planned&collection=all&exception=mine',
+    'stage=planned&collection=all&exception=none',
+    'stage=planned&collection=all&exception=all&ownership=mine',
+  ]) {
+    assert.throws(() => registry.onboarding(admin, new URLSearchParams(`${query}&ownership=mine`)), invalid, query)
+  }
+  for (const ownership of ['', ' ', 'Mine', 'unknown']) {
+    assert.throws(() => read(registry, 'all', { ownership }), invalid)
+  }
+  for (const [member, error] of [
+    [null, { status: 401, code: 'unauthenticated' }],
+    [viewer, { status: 403, code: 'forbidden' }],
+    [{ ...viewer, role: 'admin' }, { status: 403, code: 'forbidden' }],
+    [{ ...admin, subject: other.subject }, { status: 403, code: 'no-membership' }],
+  ]) {
+    assert.throws(() => read(registry, 'all', { ownership: 'mine' }, member), error)
+  }
+  assert.deepEqual(audit(), [])
+})
+
+test('ownership binds cursors even when dropping it leaves the same results', t => {
+  const assets = Array.from({ length: 21 }, (_, index) => asset(`pc-${String(index).padStart(2, '0')}`))
+  const { registry, sql, audit } = fixture(t, assets)
+  for (const { id } of assets) save(registry, id)
+  const filters = { reason: 'network', ownership: 'mine' }
+  const first = read(registry, 'blocked', filters)
+  const cursor = first.nextCursor
+  assert.ok(cursor)
+  const unfiltered = read(registry, 'blocked', { reason: filters.reason })
+  assert.deepEqual(unfiltered.items, first.items)
+  assert.deepEqual(unfiltered.exceptionCounts, first.exceptionCounts)
+  assert.equal(unfiltered.total, first.total)
+  assert.ok(unfiltered.nextCursor)
+  assert.throws(() => read(registry, 'blocked', { reason: filters.reason, cursor }), expired)
+  assert.throws(() => read(registry, 'blocked', { ...filters, cursor: unfiltered.nextCursor }), expired)
+  assert.throws(() => read(registry, 'blocked', { ...filters, ownership: 'others', cursor }), expired)
+  assert.throws(() => read(registry, 'blocked', { ...filters, cursor }, other), expired)
+  const next = read(registry, 'blocked', { ...filters, cursor })
+  assert.deepEqual(next, {
+    ...first,
+    items: [{ ...first.items[0], id: assets[20].id, name: assets[20].name }],
+    nextCursor: null,
+  })
+
+  sql.exec(`
+    CREATE TRIGGER ignore_ownership_queue_audit BEFORE INSERT ON enrollment_exception_queue_audit
+    BEGIN SELECT RAISE(IGNORE); END;
+  `)
+  assert.throws(() => read(registry, 'blocked', { ...filters, cursor }), unavailable)
+  assert.deepEqual(audit().map(({ actor, filter, matched_count, returned_count }) =>
+    [actor, filter, matched_count, returned_count]), [
+    [actorHash(admin), 'blocked', 21, 20],
+    [actorHash(admin), 'blocked', 21, 20],
+    [actorHash(admin), 'blocked', 21, 1],
+  ])
+})

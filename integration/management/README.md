@@ -80,6 +80,10 @@
 
 사유별 조회(PRD-194)를 지원하는 관리자 세션에는 `/api/management/me`가 `onboardingExceptionSupported: true`와 함께 `onboardingReasonSupported: true`를 반환한다. 예를 들어 `GET /api/management/onboarding?stage=planned&collection=all&exception=mine&reason=network`로 내 담당 네트워크 예외를 조회한다. `reason`은 `identity|approval|network|installation|other` 중 하나이며, `stage=planned`, 명시적인 `collection`, `exception=all|blocked|ready|scheduled|mine`과 함께 지정한다. 빈 값, 중복 키, 잘못된 값이나 조합은 `400 invalid-query`다. 다음 페이지에는 같은 조건과 커서를 보내며, 사유를 추가·변경·삭제하면 첫 페이지부터 다시 조회한다.
 
+담당별 조회(PRD-238)는 같은 관리자 세션에 `onboardingOwnershipSupported: true`를 반환한다. `stage=planned`, 명시적인 `collection`, `exception=all|blocked|ready|scheduled`와 함께 `ownership=mine|others`를 지정한다. 예를 들어 `GET /api/management/onboarding?stage=planned&collection=all&exception=ready&reason=network&ownership=others`로 다른 담당자의 재시도 준비 상태인 네트워크 예외를 조회한다. 기존 `exception=mine`은 `ownership` 없이 계속 사용할 수 있다. `exception=mine|none`과 `ownership`을 함께 쓰거나 빈 값, 중복 키, 잘못된 값을 보내면 `400 invalid-query`다.
+
+담당별 조회는 예외가 설정된 자산에 사유와 담당 조건을 적용한 뒤, `exception` 상태 필터 적용 전에 `exceptionCounts`를 집계한다. `none`은 0이고, `mine`은 `ownership=mine`일 때 `active`와 같으며 `ownership=others`일 때 0이다. 기존 `counts`는 유지한다. 응답 최상위 `ownership`은 요청에 지정했을 때만 반환한다. 다음 페이지에는 같은 조건과 커서를 보내고 담당 조건을 바꾸면 첫 페이지부터 다시 조회한다. 기존 조회 감사는 유지되며, 등록·담당 변경·재실행은 수행하지 않는다.
+
 사유를 지정하면 응답 최상위에 요청한 `reason`을 반환하고 해당 사유가 설정된 행만 포함한다. 기존 `counts`는 유지된다. `exceptionCounts`는 검색·사업장·수집·승인·사유 조건을 적용한 뒤 예외 상태나 담당 필터를 적용하기 전에 집계하므로 `none`은 0이다. `total`은 모든 조건의 교집합 건수다. 성공한 예외 조회는 기존 감사에 조회자, 예외 필터, 최종 일치 건수와 해당 페이지 반환 건수를 기록한다. 사유를 생략하면 기존 응답 형식을 사용한다.
 
 재확인 연결(PRD-131)은 관리자가 `재확인 이력` 버튼으로 직계 부모와 자식 작업 사이를 이동하는 기능이다. `X-Rete-Watch-Links: 1` 헤더를 붙여 `GET /api/management/report-watch-batches/:operationId`를 호출하며, 원래 작성자의 기존 범위와 연결된 모든 대상에 대한 접근 범위를 모두 충족해야 한다. 각 조회는 감사 기록에 남고, 새 관찰이나 재확인 작업은 만들지 않는다.
