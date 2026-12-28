@@ -5,6 +5,7 @@ import type { DeviceDetailProps, DeviceRecord, InventoryError, Observation, Rece
 import { BuildComparison } from "./BuildComparison.tsx";
 import { FeatureComparison } from "./FeatureComparison.tsx";
 import { InstallationEvidence } from "./InstallationEvidence.tsx";
+import { FirstReceipt } from "./FirstReceipt.tsx";
 import { PlatformChecks } from "./PlatformChecks.tsx";
 import { PreflightCompare } from "./PreflightCompare.tsx";
 import { PreflightHistory } from "./PreflightHistory.tsx";
@@ -462,6 +463,7 @@ export function DeviceDetail({
               enrollment={device.enrollment}
               Timestamp={Timestamp}
             />
+            {!refreshing && <FirstReceipt device={device} />}
 
             {recentReports !== undefined && <RecentReports key={`RecentReports:${id}`} reports={recentReports} device={device} />}
             {!refreshing && device.desktopHistory !== undefined && recentReports !== undefined && (

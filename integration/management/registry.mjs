@@ -9,6 +9,7 @@ import { createBatchWatch, reconcileBatchWatch } from './registry/batch-watch.mj
 import { createBulkPreflight, reportState } from './registry/bulk-preflight.mjs'
 import { createDesktopBuildStore, reconcileDesktopBuild } from './registry/desktop-build.mjs'
 import { createEnrollmentAudit, reconcileEnrollmentAudit } from './registry/enrollment-audit.mjs'
+import { createFirstReceipt, reconcileFirstReceipt } from './registry/first-receipt.mjs'
 import { createEnrollmentException, reconcileEnrollmentExceptions } from './registry/enrollment-exception.mjs'
 import { createEnrollmentCode } from './registry/enrollment-code.mjs'
 import { createEnrollmentProof } from './registry/enrollment-proof.mjs'
@@ -180,6 +181,7 @@ function reconcile(db, config, sites, outages, plannedAssets, enrollmentCandidat
       if (!approved.has(id)) retire.run(id)
     }
     reconcileAssignments(db, config.devices)
+    reconcileFirstReceipt(db)
     reconcileReportCertificates(db)
     reconcileGroupChanges(db)
     reconcileEnrollment(db, enrollmentBefore)
@@ -282,6 +284,7 @@ export function createRegistry(config) {
     const findActive = db.prepare('SELECT * FROM installation WHERE id = ? AND active = 1')
     const assignments = createAssignments(db, startup, devices, findActive)
     const reports = createReports(db)
+    const firstReceipt = createFirstReceipt(db)
     const reportCertificates = createReportCertificates(db)
     const policyObservations = createPolicyObservations(db)
     const reportControl = createReportControl(db, startup)
@@ -533,13 +536,14 @@ export function createRegistry(config) {
         }
       },
       detail(member, id, includePolicy = false, includePolicyHistory = false, includeDesktopHistory = false,
-        includeReportCertificate = false, includePreflightHistory = false, includeFieldReturn = false) {
+        includeReportCertificate = false, includePreflightHistory = false, includeFieldReturn = false,
+        includeFirstReceipt = false) {
         const access = scope(member)
         const { allowed, revision, admin } = access
         if (includePolicyHistory === true && includePolicy !== true) fail(400, 'invalid-query')
         if (!admin && (includePolicy === true || includeDesktopHistory === true ||
             includeReportCertificate === true || includePreflightHistory === true ||
-            includeFieldReturn === true)) fail(403, 'forbidden')
+            includeFieldReturn === true || includeFirstReceipt === true)) fail(403, 'forbidden')
         const approved = devices.get(id)
         return transaction(db, () => {
           const fieldReturnActor = includeFieldReturn === true ? authorizeFieldRecovery(access) : undefined
@@ -591,6 +595,7 @@ export function createRegistry(config) {
               ...(policyEvidence && { policyEvidence }),
               ...(includeReportCertificate === true && { reportCertificate: reportCertificates.read(saved, asOf) }),
               ...(includeFieldReturn === true && { fieldReturn: fieldReturn.read(saved, fieldReturnActor) }),
+              ...(includeFirstReceipt === true && { firstReceipt: firstReceipt.read(saved) }),
               ...(admin && {
                 enrollment: readEnrollment(id, saved.generation, allowed),
                 reportControl: reportControl.read(saved),
@@ -755,6 +760,7 @@ export function createRegistry(config) {
           policyObservations.write(binding, body.sequence, observation)
           reportRecovery.write(saved, body.sequence, receivedAt)
           reportWatches.received(saved, body.sequence, receivedAt)
+          if (saved.received_at === null) firstReceipt.write(saved, body.sequence, receivedAt)
           return { accepted: true }
         })
       },

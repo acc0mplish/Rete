@@ -2101,7 +2101,7 @@ test('enrollment proofs use browser admin scope and exact bounded commands', asy
   ]), 'unexpected proof registry calls');
 });
 
-test('report certificate routes use mTLS expiry and require an administrator detail opt-in', async t => {
+test('report certificate uses mTLS expiry and device detail preserves administrator opt-ins', async t => {
   const { config, dir, browserPort, reportPort } = await serverFixture(t);
   const [ca, cert, key] = await Promise.all([
     readFile(config.tls.deviceCa), readFile(join(dir, 'device.pem')), readFile(join(dir, 'device.key')),
@@ -2110,7 +2110,8 @@ test('report certificate routes use mTLS expiry and require an administrator det
   const admin = { ...viewer, id: 'm2', subject: 'admin', role: 'admin' };
   config.members.push(admin);
   const report = t.mock.fn(() => ({}));
-  const detail = t.mock.fn(() => ({}));
+  const firstReceipt = { generation: 2, sequence: 7, receivedAt: '2026-01-01T00:00:00.000Z' };
+  const detail = t.mock.fn((...args) => args[8] ? { device: { firstReceipt } } : {});
   const server = await startServer(config, {
     createAuth: () => ({
       member: req => req.headers.cookie === 'test=admin' ? admin : viewer,
@@ -2144,10 +2145,13 @@ test('report certificate routes use mTLS expiry and require an administrator det
     headers: { Host: `console.localhost:${browserPort}`, Cookie: 'test=admin',
       'X-Rete-Scope-Revision': 'scope', ...headers },
   });
+  const firstReceiptHeader = 'X-Rete-First-Receipt';
   for (const value of ['', '0', '1, 1', ['1', '1']]) {
     expectError(await get({ [certificateHeader]: value }), 400, 'invalid-query');
+    expectError(await get({ [firstReceiptHeader]: value }), 400, 'invalid-query');
   }
   expectError(await get({ Cookie: 'test=viewer', [certificateHeader]: '1' }), 403, 'forbidden');
+  expectError(await get({ Cookie: 'test=viewer', [firstReceiptHeader]: '1' }), 403, 'forbidden');
   assert.equal(detail.mock.callCount(), 0);
   const observation = { 'X-Rete-Policy-Observation': '1' };
   const history = { ...observation, 'X-Rete-Policy-History': '1' };
@@ -2164,10 +2168,13 @@ test('report certificate routes use mTLS expiry and require an administrator det
     [fieldReturn, [false, false, false, false, false, true]],
     [{ ...history, ...desktop, ...preflightHistory, ...fieldReturn, [certificateHeader]: '1' },
       [true, true, true, true, true, true]],
+    [{ [firstReceiptHeader]: '1' }, [false, false, false, false, false, false, true]],
+    [{ ...history, ...desktop, ...preflightHistory, ...fieldReturn, [certificateHeader]: '1', [firstReceiptHeader]: '1' },
+      [true, true, true, true, true, true, true]],
   ]) {
     const result = await get(headers);
     assert.equal(result.status, 200);
-    assert.deepEqual(JSON.parse(result.body), {});
+    assert.deepEqual(JSON.parse(result.body), headers[firstReceiptHeader] ? { device: { firstReceipt } } : {});
     assert.deepEqual(detail.mock.calls.at(-1).arguments, [admin, 'pc1', ...flags]);
   }
 });

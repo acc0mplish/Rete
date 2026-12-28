@@ -250,6 +250,14 @@ node integration/management/report.mjs "$TEST_DIR/report.json" --once
 
 관리자 API는 `GET /api/management/clients/:id` 요청에 `X-Rete-Desktop-History: 1`을 한 번 보내 이력을 요청한다. 정책 조회 헤더와 함께 사용할 수 있다. 중복 또는 다른 헤더 값은 `400 invalid-query`, 조회자의 이력 요청은 `403`이다. 응답의 `device.desktopHistory`는 `recentReports`와 같은 길이·순서·순번을 가진 `{sequence, build}` 배열이다. `build`는 `receivedAt`을 뺀 스키마 버전 1의 데스크톱 빌드 근거 또는 `null`이다. 헤더를 생략하거나 서버가 이력을 지원하지 않으면 이력 필드가 생략된다.
 
+#### 현재 등록 결속의 첫 수신 (PRD-195)
+
+관리자가 `GET /api/management/clients/:id`에 `X-Rete-First-Receipt: 1`을 한 번 보내면 `device.firstReceipt`를 받는다. 기존 상세 옵션과 함께 보낼 수 있다. 빈 값, 다른 값, 중복 헤더는 `400 invalid-query`이며 조회자의 요청은 `403 forbidden`이다. 헤더를 생략하거나 구버전 서버가 응답하면 필드를 생략한다.
+
+`{generation, sequence, receivedAt}`은 현재 등록 세대·사업장 결속에서 처음 수락한 보고의 근거다. 최근 20건이 교체돼도 유지되며, 현장 복귀 후 첫 보고는 별도 필드에서 조회한다. 현재 결속의 첫 수락 근거가 없으면 `null`이다. 이전 DB에 이미 보고 이력이 있는 경우 과거 첫 수신을 추정하지 않는다.
+
+합성 시험은 사전 설정된 100대 중 95대의 보고 수락과 나머지 5대의 대기를 대조한다. 실제 100대 배포, 서명 부트스트랩, 30분 내 등록 성능, 원격 실행 권한은 검증 범위 밖이다.
+
 ### 3.3 IdP 설정 (시험용 W6)
 
 ```json

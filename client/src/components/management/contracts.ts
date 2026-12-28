@@ -668,6 +668,11 @@ export interface FieldReturn {
 }
 
 export interface DeviceRecord extends DeviceRow {
+  readonly firstReceipt?: {
+    readonly generation: number;
+    readonly sequence: number;
+    readonly receivedAt: string;
+  } | null;
   readonly fieldReturn?: FieldReturn | null;
   readonly reportCertificate?: ReportCertificate | null;
   readonly policyEvidence?: PolicyEvidence;
@@ -1647,6 +1652,7 @@ export interface Inventory<Request extends LiveInventoryRequest = InventoryReque
     readonly includeDesktopHistory?: true;
     readonly includePreflightHistory?: true;
     readonly includeFieldReturn?: true;
+    readonly includeFirstReceipt?: true;
     readonly includeReportCertificate?: true;
   }): Promise<InventoryResult<{
     readonly scopeRevision: ScopeRevision;

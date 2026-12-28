@@ -632,7 +632,7 @@ function ClientWorkspace({
       ...(policyAvailable && { includePolicy: true, includePolicyHistory: true }),
       ...(canAssign && {
         includeDesktopHistory: true, includeReportCertificate: true, includePreflightHistory: true,
-        includeFieldReturn: true,
+        includeFieldReturn: true, includeFirstReceipt: true,
       }),
     });
     if (!result.ok) return result;
@@ -650,7 +650,8 @@ function ClientWorkspace({
     const hidePreflightHistory = detail.data.preflightHistory !== undefined && (!canAssign || detail.refreshing);
     const hideFieldReturn = detail.data.fieldReturn !== undefined && (!canAssign || detail.refreshing);
     const hideReportCertificate = detail.data.reportCertificate !== undefined && (!canAssign || detail.refreshing);
-    if (hidePolicy || hideDesktopHistory || hidePreflightHistory || hideReportCertificate || hideFieldReturn) {
+    const hideFirstReceipt = detail.data.firstReceipt !== undefined && (!canAssign || detail.refreshing);
+    if (hidePolicy || hideDesktopHistory || hidePreflightHistory || hideReportCertificate || hideFieldReturn || hideFirstReceipt) {
       const data = { ...detail.data };
       if (hidePolicy) {
         delete data.policyEvidence;
@@ -660,6 +661,7 @@ function ClientWorkspace({
       if (hidePreflightHistory) delete data.preflightHistory;
       if (hideFieldReturn) delete data.fieldReturn;
       if (hideReportCertificate) delete data.reportCertificate;
+      if (hideFirstReceipt) delete data.firstReceipt;
       displayedDetail = { ...detail, data };
     }
   }

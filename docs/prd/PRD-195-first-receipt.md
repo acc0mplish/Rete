@@ -1,0 +1,12 @@
+# PRD-195 · 현재 등록 결속에서 처음 수락된 보고
+
+#57 #58 #59. 관리자는 설치본 상세에서 현재 등록 세대·사업장 결속의 첫 수신 시각과 순번을 본다. 최신 20건이 교체돼도 보존한다. 현장 복귀 후 첫 보고와 별개다. 이전 DB의 이미 보고된 설치본은 과거 첫 수신을 추정하지 않는다. 원격 권한, 운영 등록증 발급, 개인 모드 변경 없음.
+
+- GET /api/management/clients/:id 관리자 전용 선택 헤더 X-Rete-First-Receipt: 1. 정확히 한 번만, 잘못된 값·중복 400 invalid-query, 조회자 403. 요청한 경우에만 device.firstReceipt: null 또는 {generation:number,sequence:number,receivedAt:string}. null은 현재 결속의 첫 수락 근거 없음. 기존 서버 응답 키 생략 허용. 모든 기존 헤더 동시 사용 가능.
+- W1 integration/management/registry.mjs 및 registry/first-receipt.mjs 단독. STRICT first_receipt(binding TEXT PRIMARY KEY,generation INTEGER,sequence INTEGER,received_at TEXT) 모두 NOT NULL. 현재 assignment에 없는 결속 정리. report 트랜잭션 안에서 기존 saved.received_at===null일 때만 기록, 최초 순번은 1이 아닐 수 있음. 감사 저장 패턴처럼 변경량·저장값 재검증, 실패 시 전체 롤백. 일반 후속 수신·재시작·정지 복귀 때 덮지 않는다. detail 마지막 9번째 인자 includeFirstReceipt=false, admin 검사. 현재 결속의 세대·순번·ISO 시각 검증, 최신 순번 초과·동일 순번 시각 불일치·미보고 모순 503. 시계 역전 허용.
+- W2 integration/management/server.mjs, server.test.mjs 및 README.md 단독. 헤더 파싱·권한·기존 인수 개수 유지·동시 옵션과 명시 요청만 9번째 true 전달. HTTP 회귀와 합성 시험 한계 문서화.
+- W3 integration/management/first-receipt.test.mjs 단독. 임시 SQLite createRegistry로 사전 설정한 100대 중 95대 수신, 5대 대기와 기존 등록부 대조. 최근 20건 초과, 재시작·이동(순번 유지)·세대 변경, 정지 복귀·중복·기존 DB 후속 수신 미추정·권한 및 INSERT 무시 롤백 검증. detail(admin,id,false,false,false,false,false,false,true). 운영 대량 등록 성공으로 해석 금지.
+- W4 client/src/components/management/contracts.ts 및 client/management/{inventory.ts,firstReceipt.ts} 단독. DeviceRecord.firstReceipt?:{readonly generation:number;readonly sequence:number;readonly receivedAt:string}|null, getDevice includeFirstReceipt?:true. 헤더 전송, export validFirstReceipt(device:DeviceRecord,requested?:boolean):boolean. 미요청 키 금지·키 생략 허용·엄격한 양의 안전 정수/시간/정확 키와 enrollment.generation 일치, recentReports 내 가장 오래된 행과 같은 순번·시각 또는 20건 꽉 찬 경우 더 작은 순번만. lastReportAt 없는 상태에 근거 금지. 다른 옵션 보존.
+- W5 client/src/components/management/{ManagementShell.tsx,DeviceDetail.tsx,FirstReceipt.tsx} 단독. canAssign 때만 includeFirstReceipt 요청, 갱신/권한 상실 시 이전 값 즉시 숨김. export function FirstReceipt({device}:{device:DeviceRecord})를 등록 이력 근처에 연결. 미제공·등록 이력 없음은 숨김. data-testid first-receipt, KLIC 기존 상세 패턴, 현재 결속 세대와 첫 수신 순번·시각(KST), null일 때 lastReportAt null이면 첫 보고 대기, 아니면 첫 수신 근거 없음. 실제 배포 성공이나 원격 권한 증명 아님을 표시.
+- W6 client/management/firstReceipt.test.ts 및 client/tests/management/firstReceipt.test.ts 단독. W4 요청 헤더·오류·이전 응답·순번/세대/시각 회귀, W5 Vite SSR 표시·숨김. 기존 시험 패턴 준수.
+- 메인 합성 OIDC mTLS Chrome 320px 관리자·조회자 및 20건 이후 검증. 100대 실배포·서명 부트스트랩·30분 등록 성능 검증은 미포함.

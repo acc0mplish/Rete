@@ -18,6 +18,7 @@ import {
 import { validEnrollmentExceptionHistory } from "./exceptionHistory.ts";
 import { fieldRecoveryError, INVALID_FIELD_RECOVERY, validFieldRecovery, validFieldRecoveryCommand } from "./fieldRecovery.ts";
 import { validFieldReturn } from "./fieldReturn.ts";
+import { validFirstReceipt } from "./firstReceipt.ts";
 import { fieldQueuePath, validFieldQueueCursor, validFieldQueuePage } from "./fieldQueue.ts";
 import {
   enrollmentCodeError, enrollmentCodeRequest, freshEnrollmentVerification, INVALID_ENROLLMENT_CODE,
@@ -89,7 +90,7 @@ async function get<T>(
   path: string, signal?: AbortSignal, revision?: ScopeRevision, statusOnlyAuthErrors = false,
   detailOptions?: Pick<Parameters<Inventory["getDevice"]>[1],
     "includePolicy" | "includePolicyHistory" | "includeDesktopHistory" | "includeReportCertificate" |
-    "includePreflightHistory" | "includeFieldReturn">,
+    "includePreflightHistory" | "includeFieldReturn" | "includeFirstReceipt">,
   onSuccessHeaders?: (headers: Headers) => void,
   includeQueueChanges?: boolean,
   includeQueueEscalation?: boolean,
@@ -102,6 +103,7 @@ async function get<T>(
     if (detailOptions?.includeDesktopHistory === true) headers.set("X-Rete-Desktop-History", "1");
     if (detailOptions?.includePreflightHistory === true) headers.set("X-Rete-Preflight-History", "1");
     if (detailOptions?.includeFieldReturn === true) headers.set("X-Rete-Field-Return", "1");
+    if (detailOptions?.includeFirstReceipt === true) headers.set("X-Rete-First-Receipt", "1");
     if (detailOptions?.includeReportCertificate === true) headers.set("X-Rete-Report-Certificate", "1");
     if (includeQueueChanges === true) headers.set("X-Rete-Queue-Changes", "1");
     if (includeQueueEscalation === true) headers.set("X-Rete-Queue-Escalation", "1");
@@ -978,7 +980,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
   },
   async getDevice(id, request) {
     const { signal, scopeRevision, includePolicy, includePolicyHistory, includeDesktopHistory,
-      includeReportCertificate, includePreflightHistory, includeFieldReturn } = request;
+      includeReportCertificate, includePreflightHistory, includeFieldReturn, includeFirstReceipt } = request;
     if (!DEVICE_ID.test(id)) return { ok: false, error: { status: 404, code: "not-found" } };
     const result = checkRevision(await get<{ scopeRevision: ScopeRevision; device: DeviceRecord }>(
       "/clients/" + id, signal, scopeRevision, false, request,
@@ -992,6 +994,7 @@ export const inventory: Inventory<LiveInventoryRequest> = {
       validDetailDesktopBuild(device) && validDesktopHistory(device, includeDesktopHistory) &&
       validPreflightHistory(device, includePreflightHistory) &&
       validFieldReturn(device, includeFieldReturn) &&
+      validFirstReceipt(device, includeFirstReceipt) &&
       validReportCertificate(device, includeReportCertificate) &&
       (device.reportWatchSupported === undefined || device.reportWatchSupported === true)
       ? result

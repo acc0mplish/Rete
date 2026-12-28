@@ -544,6 +544,7 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       const reportCertificate = req.headersDistinct['x-rete-report-certificate'];
       const preflightHistory = req.headersDistinct['x-rete-preflight-history'];
       const fieldReturn = req.headersDistinct['x-rete-field-return'];
+      const firstReceipt = req.headersDistinct['x-rete-first-receipt'];
       if (observation !== undefined && (observation.length !== 1 || observation[0] !== '1')) {
         return fail(res, 400, 'invalid-query');
       }
@@ -553,12 +554,18 @@ function browserRoutes(auth, registry, ui, origin, serviceRoutes, enrollmentLimi
       if (desktopHistory !== undefined && (desktopHistory.length !== 1 || desktopHistory[0] !== '1')) {
         return fail(res, 400, 'invalid-query');
       }
-      if ([reportCertificate, preflightHistory, fieldReturn].some(values =>
+      if ([reportCertificate, preflightHistory, fieldReturn, firstReceipt].some(values =>
         values !== undefined && (values.length !== 1 || values[0] !== '1'))) {
         return fail(res, 400, 'invalid-query');
       }
-      if ((reportCertificate || preflightHistory || fieldReturn) && !session.permissions.organization) {
+      if ((reportCertificate || preflightHistory || fieldReturn || firstReceipt) && !session.permissions.organization) {
         return fail(res, 403, 'forbidden');
+      }
+      if (firstReceipt) {
+        return json(res, 200, registry.detail(
+          member, id, Boolean(observation), Boolean(history), Boolean(desktopHistory),
+          Boolean(reportCertificate), Boolean(preflightHistory), Boolean(fieldReturn), true,
+        ));
       }
       if (fieldReturn) {
         return json(res, 200, registry.detail(
